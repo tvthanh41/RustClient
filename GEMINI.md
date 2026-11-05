@@ -7,22 +7,26 @@
 
 ---
 
-## 1. Quy Trình Tiếp Nhận Yêu Cầu 5 Bước (Strict Execution Flow)
+## 1. Quy Trình Tiếp Nhận & Triển Khai Tính Năng (Strict Execution Flow)
 
-Mỗi khi người dùng đưa ra yêu cầu triển khai một tính năng hoặc một phần hệ thống, AI Agent phải tuần tự thực hiện đúng 5 bước sau:
+Mỗi khi người dùng đưa ra yêu cầu triển khai một tính năng hoặc một phần hệ thống, AI Agent phải tuần tự thực hiện đúng quy trình sau:
 
 ```mermaid
 flowchart TD
     STEP1["BƯỚC 1: Đọc Kiến Trúc Tổng Thể<br/>docs/00_INDEX_AND_ARCHITECTURE.md<br/>Nắm vị trí tầng, quan hệ phụ thuộc & crate đích"]
     STEP2["BƯỚC 2: Đọc High-Level Feature Doc<br/>docs/features/FEAT-XX-*.md<br/>Hiểu phạm vi tính năng & các rủi ro ban đầu"]
     STEP3["BƯỚC 3: Dùng /reverse-engineer-anything Nghiên Cứu Sâu<br/>Dịch ngược binary gốc, phân tích gói tin, kiểm tra settings<br/>Phân chia Phase & Thiết lập docs/tasks/FEAT-XX/Task-XX-YY.md"]
-    STEP4["BƯỚC 4: ĐIỂM DỪNG BẮT BUỘC (MANDATORY USER REVIEW GATE)<br/>Dừng lại, báo cáo toàn bộ danh sách task, AC & giải pháp cho User<br/>TUYỆT ĐỐI KHÔNG TỰ Ý CODE KHI CHƯA ĐƯỢC PHÊ DUYỆT"]
-    STEP5["BƯỚC 5: 'Think First - Code Later' & Triển Khai Từng Task<br/>Lập trình tối ưu theo chuẩn Rust hiện đại<br/>Viết test tự động, nghiệm thu theo AC & cập nhật Task log"]
+    STEP4["BƯỚC 4: ĐIỂM DỪNG 1 - DUYỆT KẾ HOẠCH (PLAN REVIEW GATE)<br/>Dừng lại, báo cáo toàn bộ danh sách task, AC & giải pháp cho User<br/>TUYỆT ĐỐI KHÔNG TỰ Ý CODE KHI CHƯA ĐƯỢC PHÊ DUYỆT"]
+    STEP5["BƯỚC 5: Tạo Branch Mới & Triển Khai Từng Task<br/>Tạo branch feat/FEAT-XX-* tách từ main<br/>Lập trình 'Think First - Code Later', viết test & cập nhật task log"]
+    STEP6["BƯỚC 6: ĐIỂM DỪNG 2 - DUYỆT HOÀN THÀNH (FINAL REVIEW GATE)<br/>Hoàn thành toàn bộ task, kiểm thử toàn diện, báo cáo User review<br/>TUYỆT ĐỐI KHÔNG TỰ Ý MERGE KHI CHƯA CÓ SỰ ĐỒNG Ý CỦA USER"]
+    STEP7["BƯỚC 7: Merge Về Branch main<br/>Chỉ khi User xác nhận OK, tiến hành merge branch tính năng về main"]
 
     STEP1 --> STEP2
     STEP2 --> STEP3
     STEP3 --> STEP4
-    STEP4 -->|Chỉ khi User đồng ý / phê duyệt| STEP5
+    STEP4 -->|Chỉ khi User phê duyệt kế hoạch| STEP5
+    STEP5 -->|Hoàn thành toàn bộ tasks & pass 100% test| STEP6
+    STEP6 -->|Chỉ khi User review & xác nhận OK| STEP7
 ```
 
 ---
@@ -71,7 +75,7 @@ Trước khi viết bất kỳ dòng mã nào:
 
 ---
 
-### Bước 4: ĐIỂM DỪNG BẮT BUỘC — Yêu Cầu User Review & Phê Duyệt Kế Hoạch (Mandatory Review Gate)
+### Bước 4: ĐIỂM DỪNG BẮT BUỘC 1 — Yêu Cầu User Review & Phê Duyệt Kế Hoạch (Plan Review Gate)
 > [!CAUTION]
 > **ĐIỀU KIỆN TIÊN QUYẾT BẮT BUỘC:** Sau khi hoàn thành Bước 3 (nghiên cứu sâu và lập xong toàn bộ danh sách `Task-XX-YY.md` cho một feature/phase), **AI AGENT PHẢI DỪNG LẠI NGAY LẬP TỨC**.
 > 
@@ -83,22 +87,30 @@ Agent phải:
    - Bảng danh sách các task chi tiết đã lập trong `docs/tasks/FEAT-XX/INDEX.md` kèm thời lượng ước tính và Acceptance Criteria (AC).
    - Đề xuất task đầu tiên sẽ thực hiện.
 2. Đặt câu hỏi hoặc chờ tín hiệu phê duyệt rõ ràng từ người dùng (ví dụ: *"Bạn có đồng ý với kế hoạch và danh sách task trên để bắt đầu triển khai Task-XX-01 không?"*).
-3. **Chỉ khi người dùng xác nhận đồng ý/phê duyệt**, Agent mới được phép tiến sang Bước 5 để bắt đầu viết mã.
+3. **Chỉ khi người dùng xác nhận đồng ý/phê duyệt**, Agent mới được phép tiến sang Bước 5.
 
 ---
 
-### Bước 5: Triết lý "Think First - Code Later" & Áp Dụng Công Nghệ Tối Ưu Hiện Đại
+### Bước 5: Tạo Branch Tính Năng Mới & Triển Khai ("Think First - Code Later")
+> [!IMPORTANT]
+> **QUY TẮC NHÁNH GIT BẮT BUỘC:** Mỗi lần thực hiện bất kỳ tính năng nào, Agent **BẮT BUỘC PHẢI TẠO 1 BRANCH MỚI** tách từ `main` cho tính năng đó (ví dụ: `git checkout -b feat/FEAT-XX-<short-name>`).
+> Tuyệt đối không được code trực tiếp trên branch `main`.
 
-#### 1. Triết lý "Think First - Code Later":
-- Dành tối đa thời gian suy nghĩ, phân tích và so sánh các phương án thiết kế trước khi gõ phím.
-- Tiêu chí lựa chọn giải pháp:
-  1. **Hiệu năng cao nhất (High Performance):** Zero-copy, cache locality, SIMD, đa luồng an toàn.
-  2. **Ít lỗi nhất (Fewest Bugs / Memory-Safe):** Tận dụng hệ thống kiểu của Rust (`enum`, `Option`, `Result`) để loại trừ lỗi tại thời điểm biên dịch (`Compile-time safety`).
-  3. **Khả năng mở rộng (Extensibility):** Hỗ trợ thêm tính năng mới mà không phải sửa nát code cũ.
-  4. **Khả năng bảo trì (Maintainability):** Code sạch, module hóa rõ ràng, tài liệu hóa từng hàm.
-  5. **Tối ưu thời gian (Development Velocity):** Tránh viết những thứ phức tạp không cần thiết (KISS principle).
+1. **Khởi tạo branch cho tính năng:**
+   - Đảm bảo branch `main` đang ở trạng thái sạch: `git checkout main`.
+   - Tạo và chuyển sang branch tính năng mới: `git checkout -b feat/FEAT-XX-<ten-tinh-nang>`.
+2. **Triển khai từng task theo triết lý "Think First - Code Later":**
+   - Dành tối đa thời gian suy nghĩ, phân tích và so sánh các phương án thiết kế trước khi gõ phím.
+   - Tiêu chí lựa chọn giải pháp:
+     1. **Hiệu năng cao nhất (High Performance):** Zero-copy, cache locality, SIMD, đa luồng an toàn.
+     2. **Ít lỗi nhất (Fewest Bugs / Memory-Safe):** Tận dụng hệ thống kiểu của Rust (`enum`, `Option`, `Result`) để loại trừ lỗi tại thời điểm biên dịch (`Compile-time safety`).
+     3. **Khả năng mở rộng (Extensibility):** Hỗ trợ thêm tính năng mới mà không phải sửa nát code cũ.
+     4. **Khả năng bảo trì (Maintainability):** Code sạch, module hóa rõ ràng, tài liệu hóa từng hàm.
+     5. **Tối ưu thời gian (Development Velocity):** Tránh viết những thứ phức tạp không cần thiết (KISS principle).
+   - Viết test tự động (`cargo test`), chạy linter (`cargo clippy`), kiểm tra tài nguyên thật và ghi log đầy đủ vào file task.
+   - Thực hiện commit rõ ràng cho từng task sau khi hoàn thành.
 
-#### 2. Cải tiến hiệu năng so với Client Kingsoft 2005-2008:
+#### Cải tiến hiệu năng so với Client Kingsoft 2005-2008:
 Client gốc của Kingsoft chứa nhiều giới hạn kỹ thuật của kỷ nguyên 32-bit cũ. Khi xây dựng lại bằng Rust, chúng ta **bắt buộc phải áp dụng các tiến bộ công nghệ của những năm gần đây**:
 
 | Phân Hệ | Điểm Hạn Chế Của Kingsoft (2005-2008) | Giải Pháp Tối Ưu Hiện Đại Trong Rust (2024+) |
@@ -114,9 +126,58 @@ Client gốc của Kingsoft chứa nhiều giới hạn kỹ thuật của kỷ 
 
 ---
 
-## 3. Checklist Bắt Buộc Trước Khi Báo Cáo Hoàn Thành Task
+### Bước 6: ĐIỂM DỪNG BẮT BUỘC 2 — Yêu Cầu User Review Toàn Bộ Tính Năng (Final Review Gate)
+> [!CAUTION]
+> **ĐIỀU KIỆN TIÊN QUYẾT BẮT BUỘC:** Sau khi hoàn thành toàn bộ task của một tính năng (feature), **AI AGENT PHẢI DỪNG LẠI HOÀN TOÀN**.
+> 
+> **Tuyệt đối KHÔNG ĐƯỢC TỰ Ý MERGE branch tính năng về branch `main` khi chưa có sự xác nhận/phê duyệt rõ ràng từ người dùng.**
+
+Agent phải:
+1. Đảm bảo toàn bộ tiêu chí kỹ thuật đã đạt 100%:
+   - Tất cả unit test & integration test của tính năng đều PASS (`cargo test`).
+   - Kiểm tra linter sạch sẽ, không có warning rác (`cargo clippy`).
+   - Toàn bộ task trong `docs/tasks/FEAT-XX/` đã được cập nhật nghiệm thu và đánh dấu `[x]`.
+2. Trình bày báo cáo tổng kết toàn diện cho người dùng:
+   - Tóm tắt các module và chức năng đã hoàn thành trên branch tính năng.
+   - Kết quả kiểm thử tự động và đối soát dữ liệu gốc.
+   - Thống kê các file thay đổi (`git diff --stat main`).
+3. Đặt câu hỏi yêu cầu người dùng review:
+   > *"Tính năng `FEAT-XX` đã hoàn thành toàn bộ task và vượt qua 100% bài kiểm tra trên branch `<tên-branch>`. Bạn vui lòng review lại toàn bộ thay đổi. Nếu bạn thấy OK và đồng ý, tôi sẽ tiến hành merge branch này về branch `main`."*
+4. **Dừng lại và chờ đợi phản hồi từ người dùng.**
+
+---
+
+### Bước 7: Merge Về Branch `main` Sau Khi Được Phê Duyệt
+Chỉ sau khi người dùng phản hồi rõ ràng là đồng ý / OK:
+1. Chuyển về branch `main`: `git checkout main`.
+2. Tiến hành merge branch tính năng vào `main`: `git merge feat/FEAT-XX-<ten-tinh-nang>`.
+3. Chạy lại bài kiểm tra kiểm chứng trên branch `main` (`cargo test`) để đảm bảo không phát sinh xung đột hồi quy.
+4. Báo cáo hoàn tất quá trình merge thành công cho người dùng.
+
+---
+
+## 3. Quy Chuẩn Quản Lý Git Branch & Quy Trình Merge Bắt Buộc
+
+| Quy Trình | Thao Tác Git Chuẩn | Quy Tắc Bắt Buộc |
+| :--- | :--- | :--- |
+| **1. Bắt đầu tính năng** | `git checkout main`<br/>`git checkout -b feat/FEAT-XX-<ten-tinh-nang>` | Tách branch từ `main`. Tên branch theo chuẩn `feat/FEAT-XX-...`. **Tuyệt đối không code trên `main`.** |
+| **2. Commit từng task** | `git add <files>`<br/>`git commit -m "feat(FEAT-XX): <mô tả task>"` | Commit sau khi task hoàn thành và pass test. Message chuẩn Convention Commits. |
+| **3. Báo cáo hoàn thành** | `git status`<br/>`git diff --stat main` | **DỪNG LẠI HOÀN TOÀN.** Báo cáo User review. Không được tự ý merge! |
+| **4. Merge sau khi User OK** | `git checkout main`<br/>`git merge feat/FEAT-XX-<ten-tinh-nang>` | Chỉ chạy lệnh này khi User phản hồi đồng ý/OK. |
+
+---
+
+## 4. Checklist Bắt Buộc Trước Khi Yêu Cầu Review & Merge Feature
+
+### A. Checklist Từng Task (Nội bộ):
 - [ ] Đã viết Unit Test hoặc Integration Test kiểm chứng tính năng.
 - [ ] Chạy `cargo clippy` và `cargo test` vượt qua 100%, không còn warning rác.
 - [ ] Kiểm tra thực tế với tài nguyên thật từ thư mục `D:\Games\Volam\Client-2021-Offline-Original`.
 - [ ] Cập nhật kết quả nghiệm thu, ngày hoàn thành và log lỗi (nếu có) vào tệp `docs/tasks/FEAT-XX/Task-XX-YY.md`.
 - [ ] Cập nhật trạng thái `[x]` vào `docs/tasks/FEAT-XX/INDEX.md` và `docs/tasks/MASTER_TASK_INDEX.md`.
+
+### B. Checklist Toàn Bộ Tính Năng (Trước Khi Merge về `main`):
+- [ ] Toàn bộ task trong `docs/tasks/FEAT-XX/` đã hoàn thành 100% (`[x]`).
+- [ ] Chạy `cargo test --all` vượt qua 100% trên toàn workspace.
+- [ ] Đang đứng đúng trên branch của tính năng (`feat/FEAT-XX-...`).
+- [ ] **Đã trình bày báo cáo tổng thể và được Người Dùng xác nhận OK/phê duyệt merge về `main`.**

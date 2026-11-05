@@ -7,9 +7,11 @@
 
 ---
 
-### Tóm Tắt Quy Trình 5 Bước Bắt Buộc:
+### Tóm Tắt Quy Trình Bắt Buộc & Quản Lý Nhánh Git:
 1. **Bước 1:** Đọc kiến trúc tổng quan tại [`docs/00_INDEX_AND_ARCHITECTURE.md`](file:///d:/Games/Volam/RustClient/docs/00_INDEX_AND_ARCHITECTURE.md).
 2. **Bước 2:** Đọc tài liệu tính năng tương ứng tại [`docs/features/FEAT-XX-*.md`](file:///d:/Games/Volam/RustClient/docs/features/).
-3. **Bước 3:** Sử dụng skill `/reverse-engineer-anything` để nghiên cứu sâu dữ liệu binary, packet và cấu hình từ `D:\Games\Volam\Client-2021-Offline-Original`. Chia nhỏ thành nhiều Phase nếu tính năng quá lớn. Lập danh sách task chi tiết dạng `docs/tasks/FEAT-XX/Task-XX-YY.md` với đầy đủ yêu cầu, Acceptance Criteria (AC), và Definition of Done (DoD).
-4. **Bước 4 (ĐIỂM DỪNG BẮT BUỘC - MANDATORY REVIEW GATE):** Dừng lại hoàn toàn, trình bày toàn bộ kế hoạch và danh sách task cho người dùng xem xét (review). **Tuyệt đối không được tự ý viết code khi chưa có sự xác nhận/phê duyệt rõ ràng từ người dùng.**
-5. **Bước 5:** Sau khi người dùng đồng ý, áp dụng triết lý **"Think First - Code Later"**, chọn giải pháp tối ưu nhất về hiệu năng, độ bền vững và ít lỗi nhất trước khi viết code. Cập nhật nhật ký công việc và bug fix log vào trực tiếp file `Task-XX-YY.md`.
+3. **Bước 3:** Nghiên cứu sâu binary/packet/settings gốc với skill `/reverse-engineer-anything`. Lập danh sách task chi tiết dạng `docs/tasks/FEAT-XX/Task-XX-YY.md` với đầy đủ yêu cầu, Acceptance Criteria (AC).
+4. **Bước 4 (ĐIỂM DỪNG 1 - DUYỆT KẾ HOẠCH):** Dừng lại hoàn toàn, trình bày toàn bộ kế hoạch và danh sách task cho người dùng review. **Tuyệt đối không được tự ý viết code khi chưa có phê duyệt.**
+5. **Bước 5 (TẠO BRANCH & TRIỂN KHAI):** Sau khi được duyệt, **bắt buộc tạo branch mới** tách từ `main` cho tính năng đó (ví dụ: `git checkout -b feat/FEAT-XX-<ten-tinh-nang>`). Tuyệt đối không code trực tiếp trên `main`. Áp dụng triết lý **"Think First - Code Later"**, triển khai từng task, pass test và cập nhật task log.
+6. **Bước 6 (ĐIỂM DỪNG 2 - DUYỆT HOÀN THÀNH TÍNH NĂNG):** Sau khi hoàn thành toàn bộ task của tính năng, **dừng lại hoàn toàn**, trình bày báo cáo nghiệm thu và yêu cầu người dùng review lại toàn bộ thay đổi. **Tuyệt đối không tự ý merge khi chưa có sự đồng ý của người dùng.**
+7. **Bước 7 (MERGE VỀ MAIN):** Chỉ khi người dùng xác nhận "OK"/đồng ý, Agent mới tiến hành merge branch tính năng về branch `main`.
