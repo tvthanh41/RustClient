@@ -11,7 +11,7 @@
 
 | Mã Feature | Tên Phân Hệ | Tổng Task | Đã Xong | Đang Làm | Chưa Làm | Thư Mục Chi Tiết |
 | :---: | :--- | :---: | :---: | :---: | :---: | :--- |
-| **FEAT-01** | Hệ Thống Tệp Ảo & Gói PAK | 4 | 0 | 0 | 4 | [`docs/tasks/FEAT-01/INDEX.md`](FEAT-01/INDEX.md) |
+| **FEAT-01** | Hệ Thống Tệp Ảo & Gói PAK | 4 | 4 | 0 | 0 | [`docs/tasks/FEAT-01/INDEX.md`](FEAT-01/INDEX.md) |
 | **FEAT-02** | Khởi Tạo Cửa Sổ & Game Loop | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-02/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-03** | Cấu Hình INI & Bảng TSV/TXT | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-03/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-04** | Tầng Mạng TCP & Quản Lý Phiên | 5 | 0 | 0 | 5 | `docs/tasks/FEAT-04/INDEX.md` (Chờ khởi tạo) |
@@ -30,10 +30,10 @@
 | **FEAT-17** | Kênh Chat, Bang, Tổ Đội & Giao Dịch | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-17/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-18** | Máy Ảo Lua & Phím Nóng SmartEsc | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-18/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-19** | Đa Nền Tảng Linux/macOS & Đóng Gói | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-19/INDEX.md` (Chờ khởi tạo) |
-| **TỔNG CỘNG** | **19 Phân Hệ Lớn** | **98** | **0** | **0** | **98** | *(Ước tính ~490 giờ làm việc)* |
+| **TỔNG CỘNG** | **19 Phân Hệ Lớn** | **98** | **4** | **0** | **94** | *(Ước tính ~490 giờ làm việc)* |
 
 ---
 
 ## 🎯 Task Tiếp Theo Đang Chờ Thực Thi
-- 👉 **[TASK-01-01: Cài đặt thuật toán g_FileNameHash & Chuẩn hóa đường dẫn](FEAT-01/Task-01-01.md)** (`crates/jx2-vfs`, Ước tính: `2.5 giờ`).
+- 👉 **FEAT-02: Khởi Tạo Cửa Sổ & Vòng Lặp Game Loop** (Tham chiếu: [`docs/features/FEAT-02-PLATFORM-AND-LOOP.md`](../features/FEAT-02-PLATFORM-AND-LOOP.md), `crates/jx2-app`).
 

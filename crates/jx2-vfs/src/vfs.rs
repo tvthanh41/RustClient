@@ -1,0 +1,401 @@
+//! Module điều phối Hệ thống Tệp Ảo (Virtual File System - VFS).
+//!
+//! Tái hiện lại tầng VFS cốt lõi từ `Engine.dll` (`0x10002260` `g_LoadPackageFiles`,
+//! `0x10002340` `g_OpenFile`, `0x1000CA30`, và biến `g_nFindFileMode` tại `0x10037030`):
+//! - Đọc và phân tích tệp cấu hình `package.ini`.
+//! - Quản lý chuỗi ưu tiên gói PAK (slot nhỏ hơn ưu tiên cao hơn, từ 0 đến 31).
+//! - Cơ chế tìm kiếm ưu tiên đĩa `DiskFirst` hoặc ưu tiên gói `PakFirst`.
+//! - Ánh xạ đường dẫn đa nền tảng (Windows, Linux, macOS) và an toàn đa luồng (`Send + Sync`).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::error::VfsError;
+use crate::hash::hash_virtual_path;
+use crate::pak::PakArchive;
+
+/// Chế độ tìm kiếm tệp ảo của VFS (tương đương `g_nFindFileMode`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FindFileMode {
+    /// Mặc định (Kingsoft `g_nFindFileMode == 0`): Kiểm tra tệp rời ngoài đĩa trước.
+    /// Nếu không có mới quét vào các gói PAK theo thứ tự ưu tiên.
+    #[default]
+    DiskFirst,
+
+    /// Ưu tiên tìm kiếm trong các gói PAK trước.
+    /// Nếu không có mới tìm tệp ngoài đĩa.
+    PakFirst,
+}
+
+/// Cấu hình khởi tạo Virtual File System.
+#[derive(Debug, Clone)]
+pub struct VfsConfig {
+    /// Thư mục gốc của game client (chứa thư mục `data`, `package.ini`, `settings`...).
+    pub root_dir: PathBuf,
+    /// Tên tệp cấu hình gói (mặc định là `"package.ini"`).
+    pub package_ini_name: String,
+    /// Chế độ tìm kiếm tệp (DiskFirst hoặc PakFirst).
+    pub find_mode: FindFileMode,
+}
+
+impl Default for VfsConfig {
+    fn default() -> Self {
+        Self {
+            root_dir: PathBuf::from("."),
+            package_ini_name: String::from("package.ini"),
+            find_mode: FindFileMode::DiskFirst,
+        }
+    }
+}
+
+/// Hệ thống tệp ảo hoàn chỉnh của Game Client Võ Lâm Truyền Kỳ 2.
+#[derive(Debug)]
+pub struct VirtualFileSystem {
+    root_dir: PathBuf,
+    packages: Vec<PakArchive>,
+    find_mode: FindFileMode,
+}
+
+impl VirtualFileSystem {
+    /// Khởi tạo VFS từ cấu hình và tự động nạp `package.ini`.
+    pub fn init(config: VfsConfig) -> Result<Self, VfsError> {
+        let mut vfs = Self {
+            root_dir: config.root_dir.clone(),
+            packages: Vec::new(),
+            find_mode: config.find_mode,
+        };
+
+        let ini_path = vfs.root_dir.join(&config.package_ini_name);
+        if ini_path.is_file() {
+            vfs.load_package_ini(&ini_path)?;
+        }
+
+        Ok(vfs)
+    }
+
+    /// Khởi tạo VFS trống chỉ với thư mục gốc và chế độ tìm kiếm.
+    pub fn new<P: AsRef<Path>>(root_dir: P, find_mode: FindFileMode) -> Self {
+        Self {
+            root_dir: root_dir.as_ref().to_path_buf(),
+            packages: Vec::new(),
+            find_mode,
+        }
+    }
+
+    /// Đọc và nạp danh sách các file PAK từ `package.ini`.
+    pub fn load_package_ini<P: AsRef<Path>>(&mut self, ini_path: P) -> Result<(), VfsError> {
+        let content = fs::read_to_string(ini_path)?;
+        let (data_dir_rel, pak_files) = parse_package_ini_content(&content);
+
+        let data_dir = if data_dir_rel.is_empty() {
+            self.root_dir.clone()
+        } else {
+            let clean_rel = data_dir_rel.trim_start_matches(['/', '\\']);
+            self.root_dir.join(clean_rel)
+        };
+
+        for pak_name in pak_files {
+            let pak_full_path = data_dir.join(&pak_name);
+            if pak_full_path.is_file() {
+                match PakArchive::open(&pak_full_path) {
+                    Ok(archive) => self.packages.push(archive),
+                    Err(e) => {
+                        eprintln!(
+                            "[VFS Warning] Không thể mở gói PAK '{}': {:?}",
+                            pak_full_path.display(),
+                            e
+                        );
+                    }
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Thêm một gói PAK vào chuỗi ưu tiên (gói thêm trước có độ ưu tiên cao hơn).
+    pub fn add_package(&mut self, archive: PakArchive) {
+        self.packages.push(archive);
+    }
+
+    /// Nạp một file PAK từ đĩa và thêm vào cuối chuỗi ưu tiên.
+    pub fn load_package<P: AsRef<Path>>(&mut self, path: P) -> Result<(), VfsError> {
+        let archive = PakArchive::open(path)?;
+        self.packages.push(archive);
+        Ok(())
+    }
+
+    /// Lấy danh sách các gói PAK hiện đang quản lý.
+    #[inline]
+    pub fn packages(&self) -> &[PakArchive] {
+        &self.packages
+    }
+
+    /// Số lượng gói PAK đã nạp.
+    #[inline]
+    pub fn package_count(&self) -> usize {
+        self.packages.len()
+    }
+
+    /// Lấy chế độ tìm kiếm hiện tại.
+    #[inline]
+    pub fn find_mode(&self) -> FindFileMode {
+        self.find_mode
+    }
+
+    /// Thiết lập chế độ tìm kiếm.
+    #[inline]
+    pub fn set_find_mode(&mut self, mode: FindFileMode) {
+        self.find_mode = mode;
+    }
+
+    /// Đọc toàn bộ nội dung tệp ảo ra byte buffer.
+    ///
+    /// Tuân thủ quy tắc ưu tiên `DiskFirst` hoặc `PakFirst`.
+    pub fn read_file(&self, virtual_path: &str) -> Result<Vec<u8>, VfsError> {
+        match self.find_mode {
+            FindFileMode::DiskFirst => {
+                if let Some(data) = self.try_read_from_disk(virtual_path) {
+                    return Ok(data);
+                }
+                self.read_from_packages(virtual_path)
+            }
+            FindFileMode::PakFirst => {
+                match self.read_from_packages(virtual_path) {
+                    Ok(data) => Ok(data),
+                    Err(_) => {
+                        if let Some(data) = self.try_read_from_disk(virtual_path) {
+                            Ok(data)
+                        } else {
+                            Err(VfsError::FileNotFound(virtual_path.to_string()))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Đọc toàn bộ nội dung tệp ảo và chuyển thành chuỗi `String`.
+    ///
+    /// Tự động loại bỏ UTF-8 BOM nếu có. Nếu chuỗi không phải UTF-8 hợp lệ
+    /// (ví dụ mã ANSI/TCVN3/GBK trong game cổ), tự động giải mã bảo toàn từng byte.
+    pub fn read_to_string(&self, virtual_path: &str) -> Result<String, VfsError> {
+        let bytes = self.read_file(virtual_path)?;
+        let slice = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+            &bytes[3..]
+        } else {
+            &bytes[..]
+        };
+
+        match String::from_utf8(slice.to_vec()) {
+            Ok(s) => Ok(s),
+            Err(_) => {
+                // Fallback: giải mã bảo toàn byte-to-char (Latin1 / ANSI) không làm mất mát byte
+                Ok(slice.iter().map(|&b| b as char).collect())
+            }
+        }
+    }
+
+    /// Kiểm tra xem một tệp ảo có tồn tại trên đĩa hoặc trong các gói PAK hay không.
+    pub fn exists(&self, virtual_path: &str) -> bool {
+        match self.find_mode {
+            FindFileMode::DiskFirst => {
+                self.resolve_disk_path(virtual_path).is_some() || self.exists_in_packages(virtual_path)
+            }
+            FindFileMode::PakFirst => {
+                self.exists_in_packages(virtual_path) || self.resolve_disk_path(virtual_path).is_some()
+            }
+        }
+    }
+
+    /// Lấy kích thước tệp thật (bytes) của tệp ảo.
+    pub fn get_file_size(&self, virtual_path: &str) -> Result<usize, VfsError> {
+        match self.find_mode {
+            FindFileMode::DiskFirst => {
+                if let Some(disk_path) = self.resolve_disk_path(virtual_path) {
+                    let meta = fs::metadata(disk_path)?;
+                    return Ok(meta.len() as usize);
+                }
+                self.get_pak_file_size(virtual_path)
+            }
+            FindFileMode::PakFirst => {
+                match self.get_pak_file_size(virtual_path) {
+                    Ok(size) => Ok(size),
+                    Err(_) => {
+                        if let Some(disk_path) = self.resolve_disk_path(virtual_path) {
+                            let meta = fs::metadata(disk_path)?;
+                            Ok(meta.len() as usize)
+                        } else {
+                            Err(VfsError::FileNotFound(virtual_path.to_string()))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Đọc trực tiếp từ tệp rời trên ổ đĩa nếu tồn tại.
+    fn try_read_from_disk(&self, virtual_path: &str) -> Option<Vec<u8>> {
+        let disk_path = self.resolve_disk_path(virtual_path)?;
+        fs::read(disk_path).ok()
+    }
+
+    /// Tìm kiếm và đọc tệp trong chuỗi các gói PAK theo thứ tự ưu tiên (slot nhỏ trước).
+    fn read_from_packages(&self, virtual_path: &str) -> Result<Vec<u8>, VfsError> {
+        let hash = hash_virtual_path(virtual_path);
+        for archive in &self.packages {
+            if let Some(entry) = archive.find_entry(hash) {
+                return archive.read_entry(entry);
+            }
+        }
+        Err(VfsError::FileNotFound(virtual_path.to_string()))
+    }
+
+    /// Kiểm tra sự tồn tại trong các gói PAK.
+    fn exists_in_packages(&self, virtual_path: &str) -> bool {
+        let hash = hash_virtual_path(virtual_path);
+        for archive in &self.packages {
+            if archive.contains_hash(hash) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Lấy kích thước tệp thật trong các gói PAK.
+    fn get_pak_file_size(&self, virtual_path: &str) -> Result<usize, VfsError> {
+        let hash = hash_virtual_path(virtual_path);
+        for archive in &self.packages {
+            if let Some(entry) = archive.find_entry(hash) {
+                return Ok(entry.uncompressed_size as usize);
+            }
+        }
+        Err(VfsError::FileNotFound(virtual_path.to_string()))
+    }
+
+    /// Phân giải đường dẫn tệp rời trên đĩa hỗ trợ đa nền tảng.
+    fn resolve_disk_path(&self, virtual_path: &str) -> Option<PathBuf> {
+        let clean_path = virtual_path.trim().trim_start_matches(['/', '\\']);
+        if clean_path.is_empty() {
+            return None;
+        }
+
+        // 1. Thử đường dẫn trực tiếp (rất nhanh trên Windows)
+        let direct_path = self.root_dir.join(clean_path);
+        if direct_path.is_file() {
+            return Some(direct_path);
+        }
+
+        // 2. Thử chuẩn hóa đường dẫn theo từng phần cho Linux/macOS
+        let mut current = self.root_dir.clone();
+        for segment in clean_path.split(['/', '\\']) {
+            if segment.is_empty() || segment == "." {
+                continue;
+            }
+            if segment == ".." {
+                current.pop();
+                continue;
+            }
+
+            let direct_seg = current.join(segment);
+            if direct_seg.exists() {
+                current = direct_seg;
+                continue;
+            }
+
+            // Tra cứu case-insensitive trong thư mục hiện tại
+            let entries = fs::read_dir(&current).ok()?;
+            let mut found = false;
+            for entry in entries.flatten() {
+                if let Ok(name) = entry.file_name().into_string() {
+                    if name.eq_ignore_ascii_case(segment) {
+                        current = entry.path();
+                        found = true;
+                        break;
+                    }
+                }
+            }
+
+            if !found {
+                return None;
+            }
+        }
+
+        if current.is_file() {
+            Some(current)
+        } else {
+            None
+        }
+    }
+}
+
+/// Phân tích nội dung tệp `package.ini`.
+///
+/// Trả về `(data_path_relative, sorted_pak_filenames)`.
+fn parse_package_ini_content(content: &str) -> (String, Vec<String>) {
+    let mut data_path = String::new();
+    let mut slots: Vec<(u32, String)> = Vec::new();
+    let mut in_package_section = false;
+
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with(';') || trimmed.starts_with('#') {
+            continue;
+        }
+
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            let section = &trimmed[1..trimmed.len() - 1].trim();
+            in_package_section = section.eq_ignore_ascii_case("Package");
+            continue;
+        }
+
+        if in_package_section {
+            if let Some((key, val)) = trimmed.split_once('=') {
+                let k = key.trim();
+                let v = val.trim();
+                if k.eq_ignore_ascii_case("Path") {
+                    data_path = v.to_string();
+                } else if let Ok(slot_idx) = k.parse::<u32>() {
+                    slots.push((slot_idx, v.to_string()));
+                }
+            }
+        }
+    }
+
+    // Sắp xếp theo slot_idx tăng dần (slot 0 ưu tiên cao nhất)
+    slots.sort_by_key(|&(idx, _)| idx);
+
+    let pak_files = slots.into_iter().map(|(_, name)| name).collect();
+    (data_path, pak_files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_package_ini() {
+        let ini = r#"
+[Package]
+Path=\data
+
+0=serverlist.pak
+1=eopi.pak
+13=font.pak
+2=update_c.pak
+"#;
+        let (path, files) = parse_package_ini_content(ini);
+        assert_eq!(path, r"\data");
+        // Kiểm tra thứ tự sắp xếp theo slot: 0, 1, 2, 13
+        assert_eq!(
+            files,
+            vec![
+                "serverlist.pak",
+                "eopi.pak",
+                "update_c.pak",
+                "font.pak"
+            ]
+        );
+    }
+}
+

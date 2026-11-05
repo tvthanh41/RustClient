@@ -1,23 +1,6 @@
 [workspace]
 members = [
-    "crates/jx2-vfs",
-    "crates/jx2-app",
-    "crates/jx2-data",
-    "crates/jx2-net",
-    "crates/jx2-protocol",
-    "crates/jx2-render",
-    "crates/jx2-text",
-    "crates/jx2-audio",
-    "crates/jx2-ui",
-    "crates/jx2-world",
-    "crates/jx2-nav",
-    "crates/jx2-combat",
-    "crates/jx2-item",
-    "crates/jx2-screens",
-    "crates/jx2-quest",
-    "crates/jx2-social",
-    "crates/jx2-script",
-    "crates/jx2-desktop",
+    "crates/*",
 ]
 resolver = "2"
 
