@@ -17,15 +17,18 @@ flowchart TD
     STEP2["BƯỚC 2: Đọc High-Level Feature Doc<br/>docs/features/FEAT-XX-*.md<br/>Hiểu phạm vi tính năng & các rủi ro ban đầu"]
     STEP3["BƯỚC 3: Dùng /reverse-engineer-anything Nghiên Cứu Sâu<br/>Dịch ngược binary gốc, phân tích gói tin, kiểm tra settings<br/>Phân chia Phase & Thiết lập docs/tasks/FEAT-XX/Task-XX-YY.md"]
     STEP4["BƯỚC 4: ĐIỂM DỪNG 1 - DUYỆT KẾ HOẠCH (PLAN REVIEW GATE)<br/>Dừng lại, báo cáo toàn bộ danh sách task, AC & giải pháp cho User<br/>TUYỆT ĐỐI KHÔNG TỰ Ý CODE KHI CHƯA ĐƯỢC PHÊ DUYỆT"]
-    STEP5["BƯỚC 5: Tạo Branch Mới & Triển Khai Từng Task<br/>Tạo branch feat/FEAT-XX-* tách từ main<br/>Lập trình 'Think First - Code Later', viết test & cập nhật task log"]
-    STEP6["BƯỚC 6: ĐIỂM DỪNG 2 - DUYỆT HOÀN THÀNH (FINAL REVIEW GATE)<br/>Hoàn thành toàn bộ task, kiểm thử toàn diện, báo cáo User review<br/>TUYỆT ĐỐI KHÔNG TỰ Ý MERGE KHI CHƯA CÓ SỰ ĐỒNG Ý CỦA USER"]
+    STEP5["BƯỚC 5: Tạo Branch Mới & Triển Khai Từng Task<br/>Tạo branch feat/FEAT-XX-* tách từ main<br/>Lập trình 'Think First - Code Later', hoàn thành task, pass test & commit"]
+    GATE_TASK["ĐIỂM DỪNG SAU MỖI TASK (TASK REVIEW GATE)<br/>Báo cáo kết quả task. TUYỆT ĐỐI KHÔNG TỰ Ý BẮT ĐẦU TASK SAU<br/>Chỉ tiếp tục khi User đồng ý"]
+    STEP6["BƯỚC 6: ĐIỂM DỪNG 2 - DUYỆT HOÀN THÀNH TÍNH NĂNG (FINAL REVIEW GATE)<br/>Hoàn thành toàn bộ task, kiểm thử toàn diện, báo cáo User review<br/>TUYỆT ĐỐI KHÔNG TỰ Ý MERGE KHI CHƯA CÓ SỰ ĐỒNG Ý CỦA USER"]
     STEP7["BƯỚC 7: Merge Về Branch main<br/>Chỉ khi User xác nhận OK, tiến hành merge branch tính năng về main"]
 
     STEP1 --> STEP2
     STEP2 --> STEP3
     STEP3 --> STEP4
     STEP4 -->|Chỉ khi User phê duyệt kế hoạch| STEP5
-    STEP5 -->|Hoàn thành toàn bộ tasks & pass 100% test| STEP6
+    STEP5 --> GATE_TASK
+    GATE_TASK -->|Còn task & User đồng ý tiếp tục| STEP5
+    GATE_TASK -->|Hoàn thành 100% tasks & pass tests| STEP6
     STEP6 -->|Chỉ khi User review & xác nhận OK| STEP7
 ```
 
@@ -109,6 +112,16 @@ Agent phải:
      5. **Tối ưu thời gian (Development Velocity):** Tránh viết những thứ phức tạp không cần thiết (KISS principle).
    - Viết test tự động (`cargo test`), chạy linter (`cargo clippy`), kiểm tra tài nguyên thật và ghi log đầy đủ vào file task.
    - Thực hiện commit rõ ràng cho từng task sau khi hoàn thành.
+3. **ĐIỂM DỪNG BẮT BUỘC SAU MỖI TASK (TASK REVIEW GATE):**
+   > [!CAUTION]
+   > **QUY TẮC PHÊ DUYỆT TỪNG TASK:** Sau khi hoàn thành MỖI task (chạy pass 100% test, cập nhật living bug fix log, cập nhật trạng thái `[x]` vào `INDEX.md`, và commit git):
+   > 
+   > **AI AGENT BẮT BUỘC PHẢI DỪNG LẠI HOÀN TOÀN.**
+   > 
+   > Agent phải:
+   > 1. Báo cáo ngắn gọn kết quả task vừa hoàn thành (kết quả test, file đã tạo/sửa).
+   > 2. **HỎI Ý KIẾN NGƯỜI DÙNG** xem có đồng ý để bắt đầu task tiếp theo hay không.
+   > 3. **TUYỆT ĐỐI KHÔNG ĐƯỢC TỰ TIỆN BẮT ĐẦU TASK KẾ TIẾP KHI CHƯA CÓ SỰ ĐỒNG Ý CỦA NGƯỜI DÙNG.**
 
 #### Cải tiến hiệu năng so với Client Kingsoft 2005-2008:
 Client gốc của Kingsoft chứa nhiều giới hạn kỹ thuật của kỷ nguyên 32-bit cũ. Khi xây dựng lại bằng Rust, chúng ta **bắt buộc phải áp dụng các tiến bộ công nghệ của những năm gần đây**:
@@ -161,7 +174,7 @@ Chỉ sau khi người dùng phản hồi rõ ràng là đồng ý / OK:
 | Quy Trình | Thao Tác Git Chuẩn | Quy Tắc Bắt Buộc |
 | :--- | :--- | :--- |
 | **1. Bắt đầu tính năng** | `git checkout main`<br/>`git checkout -b feat/FEAT-XX-<ten-tinh-nang>` | Tách branch từ `main`. Tên branch theo chuẩn `feat/FEAT-XX-...`. **Tuyệt đối không code trên `main`.** |
-| **2. Commit từng task** | `git add <files>`<br/>`git commit -m "feat(FEAT-XX): <mô tả task>"` | Commit sau khi task hoàn thành và pass test. Message chuẩn Convention Commits. |
+| **2. Commit từng task** | `git add <files>`<br/>`git commit -m "feat(FEAT-XX): <mô tả task>"` | Commit sau khi task hoàn thành và pass test. Message chuẩn Convention Commits.<br/>**BẮT BUỘC DỪNG LẠI HỎI Ý KIẾN USER trước khi qua task mới.** |
 | **3. Báo cáo hoàn thành** | `git status`<br/>`git diff --stat main` | **DỪNG LẠI HOÀN TOÀN.** Báo cáo User review. Không được tự ý merge! |
 | **4. Merge sau khi User OK** | `git checkout main`<br/>`git merge feat/FEAT-XX-<ten-tinh-nang>` | Chỉ chạy lệnh này khi User phản hồi đồng ý/OK. |
 
@@ -175,6 +188,8 @@ Chỉ sau khi người dùng phản hồi rõ ràng là đồng ý / OK:
 - [ ] Kiểm tra thực tế với tài nguyên thật từ thư mục `D:\Games\Volam\Client-2021-Offline-Original`.
 - [ ] Cập nhật kết quả nghiệm thu, ngày hoàn thành và log lỗi (nếu có) vào tệp `docs/tasks/FEAT-XX/Task-XX-YY.md`.
 - [ ] Cập nhật trạng thái `[x]` vào `docs/tasks/FEAT-XX/INDEX.md` và `docs/tasks/MASTER_TASK_INDEX.md`.
+- [ ] Đã thực hiện git commit cho task theo chuẩn Conventional Commits.
+- [ ] **ĐÃ DỪNG LẠI BÁO CÁO VÀ ĐƯỢC NGƯỜI DÙNG PHÊ DUYỆT MỚI BẮT ĐẦU TASK KẾ TIẾP.**
 
 ### B. Checklist Toàn Bộ Tính Năng (Trước Khi Merge về `main`):
 - [ ] Toàn bộ task trong `docs/tasks/FEAT-XX/` đã hoàn thành 100% (`[x]`).
