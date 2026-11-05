@@ -1,0 +1,15 @@
+[package]
+name = "jx2-app"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Cross-platform Application Windowing, Dual-Rate Game Loop & Input for JX2 Client"
+
+[dependencies]
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
+thiserror = "2.0"
+tracing = "0.1"
+
+[dev-dependencies]
+tracing-subscriber = "0.3"

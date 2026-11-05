@@ -12,7 +12,7 @@
 | Mã Feature | Tên Phân Hệ | Tổng Task | Đã Xong | Đang Làm | Chưa Làm | Thư Mục Chi Tiết |
 | :---: | :--- | :---: | :---: | :---: | :---: | :--- |
 | **FEAT-01** | Hệ Thống Tệp Ảo & Gói PAK | 4 | 4 | 0 | 0 | [`docs/tasks/FEAT-01/INDEX.md`](FEAT-01/INDEX.md) |
-| **FEAT-02** | Khởi Tạo Cửa Sổ & Game Loop | 3 | 0 | 0 | 3 | [`docs/tasks/FEAT-02/INDEX.md`](FEAT-02/INDEX.md) |
+| **FEAT-02** | Khởi Tạo Cửa Sổ & Game Loop | 3 | 1 | 0 | 2 | [`docs/tasks/FEAT-02/INDEX.md`](FEAT-02/INDEX.md) |
 | **FEAT-03** | Cấu Hình INI & Bảng TSV/TXT | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-03/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-04** | Tầng Mạng TCP & Quản Lý Phiên | 5 | 0 | 0 | 5 | `docs/tasks/FEAT-04/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-05** | Bộ Đóng/Gói Giao Thức Mạng | 8 | 0 | 0 | 8 | `docs/tasks/FEAT-05/INDEX.md` (Chờ khởi tạo) |

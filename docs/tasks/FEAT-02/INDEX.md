@@ -14,7 +14,7 @@
 
 | Mã Task | Giai Đoạn (Phase) | Tên Nhiệm Vụ | Thời Lượng | Ưu Tiên | Trạng Thái | File Đặc Tả & Living Log |
 | :---: | :--- | :--- | :---: | :---: | :---: | :--- |
-| **TASK-02-01** | Phase 1 | Cấu hình khởi tạo cửa sổ & Phân tích `config.ini` | 3.5h | P0 | `[ ] Planned` | [Task-02-01.md](Task-02-01.md) |
+| **TASK-02-01** | Phase 1 | Cấu hình khởi tạo cửa sổ & Phân tích `config.ini` | 3.5h | P0 | `[x] Completed` | [Task-02-01.md](Task-02-01.md) |
 | **TASK-02-02** | Phase 2 | Cài đặt Dual-Rate Game Loop (18 TPS Fixed + Variable Render) | 4.5h | P0 | `[ ] Planned` | [Task-02-02.md](Task-02-02.md) |
 | **TASK-02-03** | Phase 3 | Bộ thu thập & chuẩn hóa sự kiện ngoại vi (Input Pipeline) | 4.0h | P0 | `[ ] Planned` | [Task-02-03.md](Task-02-03.md) |
 

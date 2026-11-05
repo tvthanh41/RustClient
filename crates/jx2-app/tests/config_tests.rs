@@ -1,0 +1,134 @@
+use jx2_app::config::{AppConfig, WindowMode, MIN_WIDTH};
+use std::path::Path;
+
+#[test]
+fn test_default_config() {
+    let config = AppConfig::default();
+    assert_eq!(config.width, 800);
+    assert_eq!(config.height, 600);
+    assert_eq!(config.mode, WindowMode::Windowed);
+    assert_eq!(config.paint_fps, 60);
+    assert!(config.prerender_ground);
+    assert!(config.dynamic_light);
+    assert_eq!(config.cap_path, "screenshot");
+    assert_eq!(config.represent, 3);
+}
+
+#[test]
+fn test_parse_real_kingsoft_config_ini() {
+    let real_path = Path::new(r"D:\Games\Volam\Client-2021-Offline-Original\config.ini");
+    if real_path.exists() {
+        let config = AppConfig::from_file(real_path).expect("Failed to parse real config.ini");
+        assert_eq!(config.mode, WindowMode::ExclusiveFullscreen);
+        assert_eq!(config.paint_fps, 100);
+        assert!(config.prerender_ground);
+        assert!(config.dynamic_light);
+        assert_eq!(config.cap_path, "screenshot");
+        assert_eq!(config.represent, 3);
+
+        // Check extra section [TIMEAMBIENT]
+        let midnight = config.get_extra_value("timeambient", "midnight");
+        assert_eq!(midnight, Some("0,120,150,180"));
+
+        let gameserv_port = config.get_extra_value("server", "gameservport");
+        assert_eq!(gameserv_port, Some("32489"));
+    }
+}
+
+#[test]
+fn test_parse_custom_ini_string() {
+    let ini = r#"
+    # Window configuration
+    [Client]
+    FullScreen = 0
+    PaintFps = 144
+    Width = 1280
+    Height = 720
+    PrerenderGround = false ; disable for low end
+    DynamicLight = 0
+    CapPath = custom_screenshots
+    Represent = 3
+
+    [CustomSection]
+    CustomKey = HelloJX2
+    "#;
+
+    let config = AppConfig::parse_ini_str(ini);
+    assert_eq!(config.mode, WindowMode::Windowed);
+    assert_eq!(config.paint_fps, 144);
+    assert_eq!(config.width, 1280);
+    assert_eq!(config.height, 720);
+    assert!(!config.prerender_ground);
+    assert!(!config.dynamic_light);
+    assert_eq!(config.cap_path, "custom_screenshots");
+    assert_eq!(
+        config.get_extra_value("customsection", "customkey"),
+        Some("HelloJX2")
+    );
+}
+
+#[test]
+fn test_borderless_mode_parsing() {
+    let ini = "[Client]\nFullScreen=2\n";
+    let config = AppConfig::parse_ini_str(ini);
+    assert_eq!(config.mode, WindowMode::Borderless);
+
+    let ini_word = "[Client]\nFullScreen=borderless\n";
+    let config_word = AppConfig::parse_ini_str(ini_word);
+    assert_eq!(config_word.mode, WindowMode::Borderless);
+}
+
+#[test]
+fn test_edge_cases_and_clamping() {
+    // Empty text
+    let empty_config = AppConfig::parse_ini_str("");
+    assert_eq!(empty_config.width, 800);
+    assert_eq!(empty_config.height, 600);
+
+    // Negative and absurd numbers
+    let invalid_ini = r#"
+    [Client]
+    Width = 100
+    Height = 100000
+    PaintFps = 10
+    FullScreen = invalid_mode
+    "#;
+
+    let clamped = AppConfig::parse_ini_str(invalid_ini);
+    // Width should be clamped to MIN_WIDTH
+    assert_eq!(clamped.width, MIN_WIDTH);
+    // Height should be clamped to MAX_HEIGHT
+    assert_eq!(clamped.height, jx2_app::config::MAX_HEIGHT);
+    // PaintFps below 15 should clamp to 15
+    assert_eq!(clamped.paint_fps, 15);
+    // Invalid mode defaults to Windowed
+    assert_eq!(clamped.mode, WindowMode::Windowed);
+}
+
+#[test]
+fn test_roundtrip_serialization() {
+    let original = AppConfig {
+        title: "Test".to_string(),
+        width: 1024,
+        height: 768,
+        mode: WindowMode::Borderless,
+        paint_fps: 120,
+        prerender_ground: false,
+        dynamic_light: true,
+        cap_path: "snaps".to_string(),
+        represent: 3,
+        vsync: true,
+        extra_sections: Default::default(),
+    };
+
+    let serialized = original.to_ini_string();
+    let parsed = AppConfig::parse_ini_str(&serialized);
+
+    assert_eq!(parsed.width, 1024);
+    assert_eq!(parsed.height, 768);
+    assert_eq!(parsed.mode, WindowMode::Borderless);
+    assert_eq!(parsed.paint_fps, 120);
+    assert!(!parsed.prerender_ground);
+    assert!(parsed.dynamic_light);
+    assert_eq!(parsed.cap_path, "snaps");
+}
