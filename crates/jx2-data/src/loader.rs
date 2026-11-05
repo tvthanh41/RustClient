@@ -46,3 +46,4 @@ pub fn load_tab_from_file(path: impl AsRef<Path>) -> Result<TabDocument, DataErr
     let text = decode_text(&bytes);
     TabDocument::parse(&text)
 }
+

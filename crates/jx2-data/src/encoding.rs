@@ -163,3 +163,4 @@ pub fn decode_text(bytes: &[u8]) -> String {
     // 3. Fallback sang TCVN3
     tcvn3_to_utf8(data)
 }
+
