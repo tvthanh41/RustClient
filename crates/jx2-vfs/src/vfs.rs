@@ -56,6 +56,12 @@ pub struct VirtualFileSystem {
     find_mode: FindFileMode,
 }
 
+impl Default for VirtualFileSystem {
+    fn default() -> Self {
+        Self::new(".", FindFileMode::DiskFirst)
+    }
+}
+
 impl VirtualFileSystem {
     /// Khởi tạo VFS từ cấu hình và tự động nạp `package.ini`.
     pub fn init(config: VfsConfig) -> Result<Self, VfsError> {
@@ -80,6 +86,11 @@ impl VirtualFileSystem {
             packages: Vec::new(),
             find_mode,
         }
+    }
+
+    /// Thiết lập thư mục gốc của VFS.
+    pub fn set_root_dir<P: AsRef<Path>>(&mut self, root_dir: P) {
+        self.root_dir = root_dir.as_ref().to_path_buf();
     }
 
     /// Đọc và nạp danh sách các file PAK từ `package.ini`.
@@ -147,6 +158,12 @@ impl VirtualFileSystem {
     #[inline]
     pub fn set_find_mode(&mut self, mode: FindFileMode) {
         self.find_mode = mode;
+    }
+
+    /// Đọc toàn bộ nội dung tệp ảo ra byte buffer (bí danh ngắn gọn của `read_file`).
+    #[inline]
+    pub fn read(&self, virtual_path: &str) -> Result<Vec<u8>, VfsError> {
+        self.read_file(virtual_path)
     }
 
     /// Đọc toàn bộ nội dung tệp ảo ra byte buffer.

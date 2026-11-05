@@ -10,6 +10,7 @@ description = "Configuration (INI) & Tab-Separated Data (TSV) parser for JX2 Cli
 indexmap = "2.7"
 thiserror = "2.0"
 parking_lot = "0.12"
+jx2-vfs = { path = "../jx2-vfs" }
 
 [dev-dependencies]
 

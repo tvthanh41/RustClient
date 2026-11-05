@@ -13,7 +13,7 @@
 | :---: | :--- | :---: | :---: | :---: | :---: | :--- |
 | **FEAT-01** | Hệ Thống Tệp Ảo & Gói PAK | 4 | 4 | 0 | 0 | [`docs/tasks/FEAT-01/INDEX.md`](FEAT-01/INDEX.md) |
 | **FEAT-02** | Khởi Tạo Cửa Sổ & Game Loop | 3 | 3 | 0 | 0 | [`docs/tasks/FEAT-02/INDEX.md`](FEAT-02/INDEX.md) |
-| **FEAT-03** | Cấu Hình INI & Bảng TSV/TXT | 3 | 2 | 0 | 1 | [`docs/tasks/FEAT-03/INDEX.md`](FEAT-03/INDEX.md) |
+| **FEAT-03** | Cấu Hình INI & Bảng TSV/TXT | 3 | 3 | 0 | 0 | [`docs/tasks/FEAT-03/INDEX.md`](FEAT-03/INDEX.md) |
 | **FEAT-04** | Tầng Mạng TCP & Quản Lý Phiên | 5 | 0 | 0 | 5 | `docs/tasks/FEAT-04/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-05** | Bộ Đóng/Gói Giao Thức Mạng | 8 | 0 | 0 | 8 | `docs/tasks/FEAT-05/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-06** | Bản Đồ 2.5D Isometric & WGPU | 7 | 0 | 0 | 7 | `docs/tasks/FEAT-06/INDEX.md` (Chờ khởi tạo) |
@@ -30,10 +30,10 @@
 | **FEAT-17** | Kênh Chat, Bang, Tổ Đội & Giao Dịch | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-17/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-18** | Máy Ảo Lua & Phím Nóng SmartEsc | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-18/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-19** | Đa Nền Tảng Linux/macOS & Đóng Gói | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-19/INDEX.md` (Chờ khởi tạo) |
-| **TỔNG CỘNG** | **19 Phân Hệ Lớn** | **98** | **9** | **0** | **89** | *(Ước tính ~490 giờ làm việc)* |
+| **TỔNG CỘNG** | **19 Phân Hệ Lớn** | **98** | **10** | **0** | **88** | *(Ước tính ~490 giờ làm việc)* |
 
 ---
 
 ## 🎯 Task Tiếp Theo Đang Chờ Thực Thi
-- 👉 **FEAT-03: Bộ Phân Tích Cấu Hình & Bảng Dữ Liệu TSV/INI** (Tham chiếu: [`docs/features/FEAT-03-CONFIG-AND-DATA.md`](../features/FEAT-03-CONFIG-AND-DATA.md), `crates/jx2-data`).
+- 👉 **FEAT-04: Tầng Mạng TCP, Mã Hóa & Quản Lý Session** (Tham chiếu: [`docs/features/FEAT-04-NETWORK-TRANSPORT.md`](../features/FEAT-04-NETWORK-TRANSPORT.md), `crates/jx2-net`).
 

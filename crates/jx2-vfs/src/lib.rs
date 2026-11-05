@@ -29,3 +29,4 @@ pub use pak::{
     PAK_INDEX_ENTRY_SIZE,
 };
 pub use vfs::{FindFileMode, VfsConfig, VirtualFileSystem};
+pub type Vfs = VirtualFileSystem;

@@ -175,3 +175,4 @@ fn test_real_npcs_txt_performance_and_accuracy() {
     assert_eq!(doc.get_int_by_name(1, "Series"), Some(1));
     assert_eq!(doc.get_int_by_name(1, "CorpseIdx"), Some(44));
 }
+
