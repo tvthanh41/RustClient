@@ -11,7 +11,7 @@
 
 | Mã Task | Tên Nhiệm Vụ | Thời Lượng | Ưu Tiên | Trạng Thái | File Đặc Tả Chi Tiết |
 | :---: | :--- | :---: | :---: | :---: | :--- |
-| **TASK-04-01** | Cài đặt bộ đóng khung Packet Framer và Ring Buffer | 4.0h | P0 | `[ ]` | [`Task-04-01.md`](Task-04-01.md) |
+| **TASK-04-01** | Cài đặt bộ đóng khung Packet Framer và Ring Buffer | 4.0h | P0 | `[x]` | [`Task-04-01.md`](Task-04-01.md) |
 | **TASK-04-02** | Cài đặt thuật toán mã hóa Kingsoft Stream Cipher Mode 0 & S-Box 5679 | 4.5h | P0 | `[ ]` | [`Task-04-02.md`](Task-04-02.md) |
 | **TASK-04-03** | Cài đặt thuật toán sinh & kiểm chứng IdentifyCode (KSG_Gen/Verify) | 3.5h | P0 | `[ ]` | [`Task-04-03.md`](Task-04-03.md) |
 | **TASK-04-04** | Xây dựng cơ chế bắt tay bảo mật Handshake & Ping Heartbeat | 4.0h | P0 | `[ ]` | [`Task-04-04.md`](Task-04-04.md) |
