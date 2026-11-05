@@ -105,3 +105,4 @@ fn test_context_setters_and_getters() {
     let gen = ctx.generate();
     assert_eq!(peek, gen);
 }
+
