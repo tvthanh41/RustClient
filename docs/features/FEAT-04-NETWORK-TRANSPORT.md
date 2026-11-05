@@ -22,8 +22,10 @@ Mô hình mạng của game Võ Lâm Truyền Kỳ 2 sử dụng giao thức tru
    - Sau khi chọn nhân vật, client ngắt kết nối Bishop và mở kết nối TCP mới tới máy chủ thế giới `GameServer` (cổng cấu hình trong `config.ini`: `GameServPort=32489`).
    - Gửi yêu cầu gia nhập thế giới (Enter World) mang kèm vé chứng thực.
 3. **Cơ chế đóng khung gói tin (Packet Framing & Codec):**
-   - Luồng TCP là dòng byte liên tục (Stream), do đó client phải đóng khung: `[2 bytes: Packet Length] + [1-2 bytes: Packet ID] + [Payload] + [CRC Checksum]`.
-   - Toàn bộ nội dung gói tin sau khi đóng khung được mã hóa đối xứng (thuật toán TEA hoặc Kingsoft Stream Cipher) để chống nghe lén và làm giả dữ liệu trên đường truyền.
+   - Luồng TCP là dòng byte liên tục (Stream), client và server sử dụng cấu trúc đóng khung:
+     - Header cơ bản (Mode 0): `[2 bytes: u16 Packet Length] + [Payload mã hóa]`.
+     - Header bảo mật có mã xác minh (IdentifyMode): `[2 bytes: u16 Packet Length] + [1 byte: u8 Identify Code] + [Payload mã hóa]`.
+   - Toàn bộ nội dung gói tin sau header được mã hóa đối xứng bằng thuật toán **Kingsoft Stream Cipher Mode 0** (với bảng thay thế S-Box 5,679 phần tử tĩnh `0x2e6d23c1` và bước chuyển khóa LCG `key = key * 31 + 134775813`) để chống nghe lén và làm giả dữ liệu trên đường truyền.
 4. **Duy trì kết nối & Khôi phục (Heartbeat & Keepalive):**
    - Định kỳ gửi gói tin nhịp tim (Ping) mỗi 10-15 giây để kiểm tra chất lượng đường truyền và giữ cho kết nối socket không bị router/tường lửa ngắt quãng.
 
@@ -46,12 +48,13 @@ Mô hình mạng của game Võ Lâm Truyền Kỳ 2 sử dụng giao thức tru
 1. **SUB-04.1: Tầng Truyền Vận TCP Bất Đồng Bộ (`TcpTransport`)**
    - Quản lý vòng đời kết nối: `connect`, `disconnect`, `reconnect`.
    - Bộ đệm vòng thu nhận (Ring Buffer) xử lý triệt để hiện tượng gói tin bị phân mảnh (TCP Fragmentation) hoặc gộp gói (Sticky Packets).
-2. **SUB-04.2: Đóng Khung Gói Tin & Tính Mã Kiểm Tra (Packet Framing & CRC)**
-   - Đọc 2 bytes kích thước đầu gói tin để xác định chiều dài payload.
-   - Tính toán mã kiểm tra toàn vẹn (CRC16/CRC32 hoặc Checksum modulo).
-3. **SUB-04.3: Bộ Mã Hóa & Giải Mã Đối Xứng (Cryptographic Engine)**
-   - Cài đặt thuật toán TEA (Tiny Encryption Algorithm) hoặc Kingsoft Stream Cipher.
-   - Quản lý cặp khóa mã hóa động (Dynamic Symmetric Keys) được trao đổi sau khi bắt tay kết nối.
+2. **SUB-04.2: Đóng Khung Gói Tin & Mã Xác Minh (Packet Framing & IdentifyCode)**
+   - Đọc 2 bytes kích thước đầu gói tin (`u16`) để xác định chiều dài toàn bộ gói (bao gồm cả header).
+   - Hỗ trợ giải mã trường xác minh `u8 Identify Code` và thuật toán `KSG_VerifyIdentifyCode` / `KSG_GenIdentifyCode`.
+3. **SUB-04.3: Bộ Mã Hóa & Giải Mã Đối Xứng (Kingsoft Stream Cipher)**
+   - Cài đặt thuật toán Kingsoft Stream Cipher Mode 0 với bảng S-Box 5,679 phần tử tĩnh.
+   - Quản lý cặp khóa động `SendKey` và `RecvKey` được trích xuất từ gói bắt tay `ACCOUNT_BEGIN` / `EASYCRYPT_ACCOUNT_BEGIN`.
+   - Cập nhật con trỏ khóa tự động theo công thức LCG sau mỗi gói tin gửi hoặc nhận.
 4. **SUB-04.4: Máy Trạng Thái Phiên & Giữ Kết Nối (Session State Machine & Ping)**
    - Quản lý trạng thái: `Disconnected`, `Connecting`, `Handshaking`, `Authenticated`, `InGame`.
    - Tác vụ gửi Ping/Heartbeat tự động theo chu kỳ và đo độ trễ (Latency/Ping in ms).
@@ -82,12 +85,12 @@ Mô hình mạng của game Võ Lâm Truyền Kỳ 2 sử dụng giao thức tru
 - **Thời lượng ước tính:** `4.5 giờ`
 - **Mức độ ưu tiên:** `P0`
 - **Mục tiêu phiên:** Viết bộ mã hóa và giải mã nội dung gói tin bằng Rust, hỗ trợ khởi tạo khóa ban đầu và cập nhật trạng thái con trỏ mã hóa.
-- **Tài liệu tham chiếu:** Thuật toán mã hóa trong `rainbow.dll` và `Server2017/Sword3Engine/Source/Rainbow/`.
+- **Tài liệu tham chiếu:** Thuật toán mã hóa trong `rainbow.dll` (`D:\Games\Volam\Client-2021-Offline-Original\rainbow.dll`) và `SO2GameSvrD_unpacked.bin` (`D:\Games\Volam\Dev2021\GameServer2021\`).
 - **Đầu vào:** Vector byte dữ liệu gói tin chưa mã hóa và khóa bí mật.
 - **Đầu ra:** File `crates/jx2-net/src/codec/crypto.rs`.
 - **Tiêu chuẩn hoàn thành (DoD):**
   - [ ] Mã hóa gói tin và giải mã ngược lại thu được đúng 100% dữ liệu gốc.
-  - [ ] Tương thích hoàn toàn với thuật toán mã hóa trên GameServer hiện có tại `D:\Games\Volam\1ClickVMFull QLSV2.0.1`.
+  - [ ] Tương thích hoàn toàn với thuật toán mã hóa trên GameServer hiện có tại `D:\Games\Volam\Dev2021\GameServer2021`.
   - [ ] Đạt tốc độ mã hóa/giải mã tối thiểu >100 MB/s.
 - **Lệnh kiểm thử:**
   ```powershell
@@ -96,53 +99,55 @@ Mô hình mạng của game Võ Lâm Truyền Kỳ 2 sử dụng giao thức tru
 
 ---
 
-### TASK-04-03: Xây dựng client kết nối TCP bất đồng bộ bằng Tokio
-- **Thời lượng ước tính:** `4.5 giờ`
+### TASK-04-03: Cài đặt thuật toán sinh & kiểm chứng IdentifyCode
+- **Thời lượng ước tính:** `3.5 giờ`
 - **Mức độ ưu tiên:** `P0`
-- **Mục tiêu phiên:** Xây dựng struct `AsyncTcpClient` kết nối tới địa chỉ IP và Port chỉ định, chạy 2 luồng đọc/ghi riêng biệt.
-- **Tài liệu tham chiếu:** Cấu hình server trong `settings/serverlist.ini`.
-- **Đầu vào:** Địa chỉ IP máy chủ local (ví dụ `127.0.0.1:32489` hoặc server ảo).
-- **Đầu ra:** File `crates/jx2-net/src/transport.rs`.
+- **Mục tiêu phiên:** Cài đặt hai thuật toán `KSG_GenIdentifyCode` và `KSG_VerifyIdentifyCode` để chèn và kiểm tra mã nhận diện `u8` trong header gói tin bảo mật.
+- **Tài liệu tham chiếu:** Hàm `KSG_GenIdentifyCode` (VA `0x10009280`) và `KSG_VerifyIdentifyCode` (VA `0x10009320`) trong `rainbow.dll` và `SO2GameSvrD_unpacked.bin`.
+- **Đầu vào:** Con trỏ khóa `u32` và mã nhận diện `u8`.
+- **Đầu ra:** File `crates/jx2-net/src/codec/identify.rs`.
 - **Tiêu chuẩn hoàn thành (DoD):**
-  - [ ] Kết nối thành công tới cổng TCP mở sẵn trên máy hoặc VM.
-  - [ ] Bắt được sự kiện ngắt kết nối từ phía server một cách êm ái, không panic.
-  - [ ] Giao tiếp bằng kênh `mpsc::Sender<RawPacket>` và `mpsc::Receiver<RawPacket>`.
+  - [ ] Khớp 100% từng byte mã sinh ra và kiểm tra so với hàm gốc của Kingsoft.
+  - [ ] Cập nhật con trỏ khóa `key = key * 0x98920d + 0x8088405` chuẩn xác.
+  - [ ] Unit test 10,000 vòng sinh và xác thực liên tục không phát sinh lỗi.
 - **Lệnh kiểm thử:**
   ```powershell
-  cargo test -p jx2-net --test transport_tests
+  cargo test -p jx2-net --test identify_tests
   ```
 
 ---
 
-### TASK-04-04: Xây dựng cơ chế bắt tay kết nối và định kỳ Ping Heartbeat
-- **Thời lượng ước tính:** `3.5 giờ`
+### TASK-04-04: Xây dựng cơ chế bắt tay bảo mật Handshake và định kỳ Ping Heartbeat
+- **Thời lượng ước tính:** `4.0 giờ`
 - **Mức độ ưu tiên:** `P0`
-- **Mục tiêu phiên:** Hoàn thành quy trình bắt tay trao đổi mã bí mật khi vừa mở kết nối và gửi định kỳ Ping mỗi 10 giây.
-- **Tài liệu tham chiếu:** Quy trình handshake trong Bishop và GameServer.
-- **Đầu vào:** Socket đã kết nối.
+- **Mục tiêu phiên:** Cài đặt bộ giải mã gói tin bắt tay `ACCOUNT_BEGIN` (42 bytes) và `EASYCRYPT_ACCOUNT_BEGIN` (32 bytes), trích xuất cặp khóa bí mật `SendKey` và `RecvKey`, cùng tác vụ gửi nhịp tim định kỳ.
+- **Tài liệu tham chiếu:** Hàm `_RecvSecurityKey` (VA `0x1000afa0`) trong `rainbow.dll` và `SO2GameSvrD_unpacked.bin`.
+- **Đầu vào:** Buffer gói tin bắt tay nhận được từ server khi vừa mở kết nối.
 - **Đầu ra:** File `crates/jx2-net/src/handshake.rs`, `crates/jx2-net/src/heartbeat.rs`.
 - **Tiêu chuẩn hoàn thành (DoD):**
-  - [ ] Hoàn thành handshake không bị server đá ra ngoài.
+  - [ ] Phân tích đúng cấu trúc gói bắt tay với ProtocolType `0x20` (`CIPHER_PROTOCOL_TYPE`) và Mode `0`.
+  - [ ] Tính toán chính xác cặp khóa `SendKey` và `RecvKey` theo công thức XOR `0x2e6d23cf`, trừ `0x2e6d2399`, đảo bit và đảo byte.
   - [ ] Tự động gửi gói ping và nhận phản hồi tính thời gian trễ vòng (Round-Trip Time RTT).
   - [ ] Kích hoạt sự kiện mất kết nối (Timeout) nếu quá 30 giây không nhận được phản hồi từ server.
 - **Lệnh kiểm thử:**
   ```powershell
-  cargo test -p jx2-net --test heartbeat_tests
+  cargo test -p jx2-net --test handshake_tests
   ```
 
 ---
 
-### TASK-04-05: Đóng gói Client Network Session hoàn chỉnh
-- **Thời lượng ước tính:** `4.0 giờ`
+### TASK-04-05: Xây dựng Client TCP bất đồng bộ bằng Tokio và NetworkSession
+- **Thời lượng ước tính:** `4.5 giờ`
 - **Mức độ ưu tiên:** `P0`
-- **Mục tiêu phiên:** Kết hợp framer, crypto, transport và session manager thành struct `NetworkSession` cung cấp API đơn giản cho tầng protocol.
-- **Tài liệu tham chiếu:** Interface `iRainbow` trong `rainbow.dll`.
-- **Đầu vào:** Toàn bộ các module trong `crates/jx2-net`.
-- **Đầu ra:** File `crates/jx2-net/src/session.rs` và `crates/jx2-net/src/lib.rs`.
+- **Mục tiêu phiên:** Kết hợp Framer, Crypto, IdentifyCode, Handshake và Async Socket vào struct `NetworkSession`, chạy 2 luồng đọc/ghi nền bằng Tokio, cung cấp API trực quan cho tầng logic game.
+- **Tài liệu tham chiếu:** Interface `IClient` trong `rainbow.dll` (`CGameClient`).
+- **Đầu vào:** Địa chỉ IP và Port máy chủ GameServer (`192.168.45.129:6666` hoặc localhost) và Bishop (`GameServPort=32489`).
+- **Đầu ra:** File `crates/jx2-net/src/transport.rs`, `crates/jx2-net/src/session.rs`, `crates/jx2-net/src/lib.rs`.
 - **Tiêu chuẩn hoàn thành (DoD):**
-  - [ ] Cung cấp các hàm cấp cao: `session.connect(addr)`, `session.send(packet)`, `session.recv()`.
+  - [ ] Kết nối thành công tới cổng TCP mở sẵn trên máy chủ hoặc server giả lập.
+  - [ ] Tách biệt hoàn toàn `ReadLoop` và `WriteLoop`, giao tiếp qua kênh `mpsc`.
   - [ ] Tự động chuyển đổi mượt mà giữa session Bishop và session GameServer.
-  - [ ] Xuất bản bản build alpha của crate `jx2-net`.
+  - [ ] Bắt được sự kiện ngắt kết nối một cách êm ái, không gây panic.
 - **Lệnh kiểm thử:**
   ```powershell
   cargo test -p jx2-net
