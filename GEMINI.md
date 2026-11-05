@@ -1,0 +1,122 @@
+# QUY TẮC PHÁT TRIỂN & CHỈ THỊ BẮT BUỘC DÀNH CHO AI AGENT (ANTIGRAVITY)
+## Mandatory Project Guidelines, "Think First - Code Later" Protocol & Architecture Governance
+
+> [!IMPORTANT]
+> **CHỈ THỊ BẮT BUỘC:** Mọi AI Agent (bao gồm Antigravity, Subagents, Autonomous Workers) **BẮT BUỘC PHẢI ĐỌC VÀ TUÂN THỦ NGHIÊM NGẶT** quy chuẩn trong tài liệu này trước khi tiếp nhận, nghiên cứu hoặc thực thi bất kỳ yêu cầu code/triển khai tính năng nào trong dự án tái xây dựng Game Client Võ Lâm Truyền Kỳ 2 (`RustClient`).
+> Tuyệt đối không được nhảy vào viết code ngay khi chưa hoàn thành giai đoạn nghiên cứu và lập tài liệu task chi tiết.
+
+---
+
+## 1. Quy Trình Tiếp Nhận Yêu Cầu 5 Bước (Strict Execution Flow)
+
+Mỗi khi người dùng đưa ra yêu cầu triển khai một tính năng hoặc một phần hệ thống, AI Agent phải tuần tự thực hiện đúng 5 bước sau:
+
+```mermaid
+flowchart TD
+    STEP1["BƯỚC 1: Đọc Kiến Trúc Tổng Thể<br/>docs/00_INDEX_AND_ARCHITECTURE.md<br/>Nắm vị trí tầng, quan hệ phụ thuộc & crate đích"]
+    STEP2["BƯỚC 2: Đọc High-Level Feature Doc<br/>docs/features/FEAT-XX-*.md<br/>Hiểu phạm vi tính năng & các rủi ro ban đầu"]
+    STEP3["BƯỚC 3: Dùng /reverse-engineer-anything Nghiên Cứu Sâu<br/>Dịch ngược binary gốc, phân tích gói tin, kiểm tra settings<br/>Phân chia Phase & Thiết lập docs/tasks/FEAT-XX/Task-XX-YY.md"]
+    STEP4["BƯỚC 4: ĐIỂM DỪNG BẮT BUỘC (MANDATORY USER REVIEW GATE)<br/>Dừng lại, báo cáo toàn bộ danh sách task, AC & giải pháp cho User<br/>TUYỆT ĐỐI KHÔNG TỰ Ý CODE KHI CHƯA ĐƯỢC PHÊ DUYỆT"]
+    STEP5["BƯỚC 5: 'Think First - Code Later' & Triển Khai Từng Task<br/>Lập trình tối ưu theo chuẩn Rust hiện đại<br/>Viết test tự động, nghiệm thu theo AC & cập nhật Task log"]
+
+    STEP1 --> STEP2
+    STEP2 --> STEP3
+    STEP3 --> STEP4
+    STEP4 -->|Chỉ khi User đồng ý / phê duyệt| STEP5
+```
+
+---
+
+## 2. Chi Tiết Các Bước Bắt Buộc
+
+### Bước 1: Đọc tài liệu chỉ mục kiến trúc gốc
+- **Tài liệu bắt buộc:** [`docs/00_INDEX_AND_ARCHITECTURE.md`](file:///d:/Games/Volam/RustClient/docs/00_INDEX_AND_ARCHITECTURE.md).
+- **Mục tiêu:** Xác định tính năng thuộc tầng nào trong 7 tầng kiến trúc, nằm trong crate nào trong `crates/`, và các crate nào phụ thuộc vào nó.
+- **Tiết kiệm token:** Chỉ đọc các phần liên quan đến phân hệ cần thực hiện, không nạp toàn bộ file nếu không cần thiết.
+
+---
+
+### Bước 2: Đọc tài liệu tính năng High-Level tương ứng
+- **Tài liệu:** Đọc file tương ứng trong [`docs/features/FEAT-XX-*.md`](file:///d:/Games/Volam/RustClient/docs/features/).
+- **Lưu ý tối quan trọng:** Các tài liệu `FEAT-XX` hiện tại chỉ ở mức định hướng sơ lược cấp cao (High-Level Framework), đặc biệt là phần task trong đó chỉ là khung tổng quát ban đầu.
+- **Yêu cầu:** Không được coi các task trong `FEAT-XX` là bản đặc tả cuối cùng để code ngay. Agent bắt buộc phải tiến hành bước nghiên cứu sâu ở Bước 3.
+
+---
+
+### Bước 3: Nghiên cứu chuyên sâu với `/reverse-engineer-anything` & Phân rã Task
+Trước khi viết bất kỳ dòng mã nào:
+1. **Kích hoạt kỹ năng `/reverse-engineer-anything`:**
+   - Soi chiếu trực tiếp vào tệp nhị phân gốc `z.exe` (hoặc `z_unpacked.exe`, `SO2Game.exe`), các DLL nền tảng (`engine.dll`, `Shiina.dll`, `represent3.dll`, `rainbow.dll`, `sound.dll`, `lualibdll.dll`) trong `D:\Games\Volam\Client-2021-Offline-Original`.
+   - Đối chiếu với các kết quả nghiên cứu đã có sẵn tại:
+     - `D:\Games\Volam\Jx2_2017_Research\` (các đặc tả PAK, hash, packer, script).
+     - `D:\Games\Volam\Dev2021\JX2-2008\docs\` (các tài liệu phân tích offset C++, VTable, struct binary).
+   - Kiểm tra các mẫu dữ liệu thực tế: file `.pak`, file `.spr`, file `.wor`/`.map`, file `settings/*.txt`.
+2. **Chia nhỏ thành nhiều Phase nếu tính năng lớn:**
+   - Nếu một tính năng quá rộng (ví dụ: FEAT-06 Render Map, FEAT-07 Animation, FEAT-13 Kỹ năng), Agent **bắt buộc phải chia nhỏ thành các Phase tiến hóa** (Phase 1: Parse dữ liệu cơ bản; Phase 2: Dựng pipeline tối thiểu; Phase 3: Hoàn thiện tính năng mở rộng; Phase 4: Tối ưu hiệu năng).
+3. **Thiết lập tài liệu Task chi tiết `Task-XX-YY.md`:**
+   - Tạo thư mục: `docs/tasks/FEAT-XX/` (trong đó `XX` là mã 2 chữ số của feature, ví dụ `FEAT-01`).
+   - Tạo các file task: `Task-XX-YY.md` (trong đó `YY` là thứ tự task, ví dụ `Task-01-01.md`).
+   - Mỗi file task phải tuân thủ nghiêm ngặt mẫu chuẩn [`docs/tasks/TASK_TEMPLATE.md`](file:///d:/Games/Volam/RustClient/docs/tasks/TASK_TEMPLATE.md), bao gồm:
+     - Mục tiêu cụ thể, bối cảnh kỹ thuật trích xuất từ binary/settings gốc.
+     - Đầu vào chính xác (file mẫu, struct offset, opcode packet).
+     - Đầu ra mã nguồn cụ thể (`crates/jx2-...`).
+     - Yêu cầu chi tiết & các trường hợp góc (Edge Cases).
+     - **Tiêu chuẩn nghiệm thu chi tiết (Acceptance Criteria - AC / DoD)** rõ ràng, có thể kiểm chứng.
+     - Lệnh kiểm thử tự động (`cargo test`).
+     - **Nhật ký chỉnh sửa & Bug Fix Log:** Nếu trong quá trình làm hoặc sau này phát sinh bug liên quan đến task này, **BẮT BUỘC PHẢI CẬP NHẬT TRỰC TIẾP LỖI VÀ CÁCH KHẮC PHỤC VÀO FILE NÀY** để lưu vết tri thức cho các session sau.
+4. **Chiến lược tiết kiệm Token thông minh (Token-Efficient Indexing):**
+   - Mỗi thư mục `docs/tasks/FEAT-XX/` phải có một file [`INDEX.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-01/INDEX.md) siêu ngắn gọn liệt kê danh sách các task, trạng thái (`[ ]`, `[/]`, `[x]`), và 1 câu tóm tắt.
+   - Quản lý bảng tổng tại [`docs/tasks/MASTER_TASK_INDEX.md`](file:///d:/Games/Volam/RustClient/docs/tasks/MASTER_TASK_INDEX.md).
+   - Khi AI Agent bắt đầu một phiên, nó **CHỈ ĐỌC file `INDEX.md`** để tìm đúng task cần làm, sau đó **CHỈ NẠP DUY NHẤT file `Task-XX-YY.md` tương ứng**, tiết kiệm 80-90% token so với việc đọc toàn bộ lịch sử!
+
+---
+
+### Bước 4: ĐIỂM DỪNG BẮT BUỘC — Yêu Cầu User Review & Phê Duyệt Kế Hoạch (Mandatory Review Gate)
+> [!CAUTION]
+> **ĐIỀU KIỆN TIÊN QUYẾT BẮT BUỘC:** Sau khi hoàn thành Bước 3 (nghiên cứu sâu và lập xong toàn bộ danh sách `Task-XX-YY.md` cho một feature/phase), **AI AGENT PHẢI DỪNG LẠI NGAY LẬP TỨC**.
+> 
+> **Tuyệt đối không được tự ý viết bất kỳ dòng mã (implement) nào tại thời điểm này.**
+
+Agent phải:
+1. Trình bày ngắn gọn, rõ ràng cho người dùng:
+   - Tóm tắt kết quả nghiên cứu nhị phân / dữ liệu gốc.
+   - Bảng danh sách các task chi tiết đã lập trong `docs/tasks/FEAT-XX/INDEX.md` kèm thời lượng ước tính và Acceptance Criteria (AC).
+   - Đề xuất task đầu tiên sẽ thực hiện.
+2. Đặt câu hỏi hoặc chờ tín hiệu phê duyệt rõ ràng từ người dùng (ví dụ: *"Bạn có đồng ý với kế hoạch và danh sách task trên để bắt đầu triển khai Task-XX-01 không?"*).
+3. **Chỉ khi người dùng xác nhận đồng ý/phê duyệt**, Agent mới được phép tiến sang Bước 5 để bắt đầu viết mã.
+
+---
+
+### Bước 5: Triết lý "Think First - Code Later" & Áp Dụng Công Nghệ Tối Ưu Hiện Đại
+
+#### 1. Triết lý "Think First - Code Later":
+- Dành tối đa thời gian suy nghĩ, phân tích và so sánh các phương án thiết kế trước khi gõ phím.
+- Tiêu chí lựa chọn giải pháp:
+  1. **Hiệu năng cao nhất (High Performance):** Zero-copy, cache locality, SIMD, đa luồng an toàn.
+  2. **Ít lỗi nhất (Fewest Bugs / Memory-Safe):** Tận dụng hệ thống kiểu của Rust (`enum`, `Option`, `Result`) để loại trừ lỗi tại thời điểm biên dịch (`Compile-time safety`).
+  3. **Khả năng mở rộng (Extensibility):** Hỗ trợ thêm tính năng mới mà không phải sửa nát code cũ.
+  4. **Khả năng bảo trì (Maintainability):** Code sạch, module hóa rõ ràng, tài liệu hóa từng hàm.
+  5. **Tối ưu thời gian (Development Velocity):** Tránh viết những thứ phức tạp không cần thiết (KISS principle).
+
+#### 2. Cải tiến hiệu năng so với Client Kingsoft 2005-2008:
+Client gốc của Kingsoft chứa nhiều giới hạn kỹ thuật của kỷ nguyên 32-bit cũ. Khi xây dựng lại bằng Rust, chúng ta **bắt buộc phải áp dụng các tiến bộ công nghệ của những năm gần đây**:
+
+| Phân Hệ | Điểm Hạn Chế Của Kingsoft (2005-2008) | Giải Pháp Tối Ưu Hiện Đại Trong Rust (2024+) |
+| :--- | :--- | :--- |
+| **Đọc Dữ Liệu VFS** | Đọc file từng block nhỏ bằng Win32 `ReadFile`, cấp phát heap liên tục | Ánh xạ bộ nhớ `memmap2`, zero-copy string slice (`&str`), nạp song song đa luồng bằng `rayon`. |
+| **Hiển Thị Đồ Họa** | DirectX 9 fixed-function pipeline, vẽ từng quad riêng lẻ gây nghẽn draw call CPU | Chuẩn `wgpu` (DirectX 12 / Vulkan / Metal), Instanced Batch Rendering gom hàng ngàn quad trong 1 draw call. |
+| **Mạng & Socket** | Winsock2 đồng bộ hoặc `WSAAsyncSelect` gắn chặt vào cửa sổ Win32, dễ khựng hình | Runtime bất đồng bộ `tokio`, luồng I/O ngầm độc lập với nhịp vẽ đồ họa, Ring Buffer an toàn. |
+| **Quản Lý Bộ Nhớ** | Con trỏ C++ thô (`void*`, `reinterpret_cast`), mảng tĩnh cố định (`Npc[1024]`) dễ tràn bộ nhớ | Bộ quản lý thực thể `SlotMap` với Generational Indexing (an toàn tuyệt đối khỏi use-after-free), dynamic bounds. |
+| **Bản Địa Hóa Text** | Render font GDI cũ của Windows, bảng mã TCVN3 1-byte chắp vá, lỗi font trên Linux/Mac | Engine font TrueType đa nền tảng (`ab_glyph`/`cosmic-text`), chuyển mã TCVN3 sang UTF-8 nội bộ 100%. |
+| **Âm Thanh** | DirectSound 8 cũ kỹ, chặn luồng khi nạp file WAV | Engine âm thanh stream không khóa `kira`/`rodio`, chạy trên Audio Thread riêng biệt. |
+| **Giao Diện UI** | Cây con trỏ C++ đa hình phức tạp, dễ xung đột modal window gây crash khi bấm Esc | Cây Widget hướng dữ liệu (Data-driven UI), kiểm tra trạng thái độc quyền an toàn (`SmartEsc`). |
+| **Hệ Điều Hành** | Bị trói buộc 100% vào Windows PE x86 32-bit | Tầng trừu tượng HAL độc lập, sẵn sàng biên dịch native cho Windows x64, Linux (Steam Deck) và macOS. |
+
+---
+
+## 3. Checklist Bắt Buộc Trước Khi Báo Cáo Hoàn Thành Task
+- [ ] Đã viết Unit Test hoặc Integration Test kiểm chứng tính năng.
+- [ ] Chạy `cargo clippy` và `cargo test` vượt qua 100%, không còn warning rác.
+- [ ] Kiểm tra thực tế với tài nguyên thật từ thư mục `D:\Games\Volam\Client-2021-Offline-Original`.
+- [ ] Cập nhật kết quả nghiệm thu, ngày hoàn thành và log lỗi (nếu có) vào tệp `docs/tasks/FEAT-XX/Task-XX-YY.md`.
+- [ ] Cập nhật trạng thái `[x]` vào `docs/tasks/FEAT-XX/INDEX.md` và `docs/tasks/MASTER_TASK_INDEX.md`.
