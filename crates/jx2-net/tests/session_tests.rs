@@ -1,0 +1,350 @@
+use std::time::{Duration, Instant};
+
+use bytes::BytesMut;
+use jx2_net::{
+    build_account_begin, build_easycrypt_account_begin, encode_frame, ksg_gen_identify_code,
+    ksg_verify_identify_code, FramerMode, HandshakeKind, KingsoftCipher, NetworkSession,
+    PacketFramer, SessionConfig, SessionError, SessionEvent, SessionState,
+};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+#[tokio::test]
+async fn test_session_lifecycle_with_account_begin() {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("Failed to bind listener");
+    let addr = listener.local_addr().unwrap();
+
+    let server_send_key = 0x8765_4321u32; // Client's recv_key
+    let server_recv_key = 0x1234_5678u32; // Client's send_key
+
+    // Spawn mock server
+    let server_handle = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+
+        // 1. Send Handshake packet (ACCOUNT_BEGIN 42 bytes)
+        let handshake_payload = build_account_begin(server_recv_key, server_send_key);
+        let frame = encode_frame(
+            FramerMode::Standard,
+            None,
+            &handshake_payload,
+        )
+        .unwrap();
+        socket.write_all(&frame).await.unwrap();
+        socket.flush().await.unwrap();
+
+        // 2. Setup Server Crypto & Identify
+        let mut server_cipher_send = KingsoftCipher::new(server_send_key);
+        let mut server_cipher_recv = KingsoftCipher::new(server_recv_key);
+        let mut server_identify_send = server_send_key;
+        let mut server_identify_recv = server_recv_key;
+        let mut framer = PacketFramer::new(FramerMode::WithIdentify);
+
+        let mut buf = vec![0u8; 4096];
+
+        // Receive 5 packets from client, verify, and echo back
+        for i in 0..5 {
+            let received_frame = loop {
+                if let Some(f) = framer.poll_next().unwrap() {
+                    break f;
+                }
+                let n = socket.read(&mut buf).await.unwrap();
+                assert!(n > 0);
+                framer.feed_bytes(BytesMut::from(&buf[..n]));
+            };
+
+            // Verify identify code
+            let code = received_frame.identify_code.unwrap();
+            assert!(ksg_verify_identify_code(code, &mut server_identify_recv));
+
+            // Decrypt
+            let mut payload = BytesMut::from(received_frame.payload);
+            server_cipher_recv.decrypt(&mut payload);
+            assert_eq!(&payload[..], format!("Hello #{}", i).as_bytes());
+
+            // Echo back to client
+            let mut echo_payload = payload;
+            server_cipher_send.encrypt(&mut echo_payload);
+            let echo_code = ksg_gen_identify_code(&mut server_identify_send);
+            let echo_frame = encode_frame(
+                FramerMode::WithIdentify,
+                Some(echo_code),
+                &echo_payload,
+            )
+            .unwrap();
+            socket.write_all(&echo_frame).await.unwrap();
+            socket.flush().await.unwrap();
+        }
+    });
+
+    // Client connects
+    let config = SessionConfig {
+        connect_timeout: Duration::from_secs(2),
+        handshake_timeout: Duration::from_secs(2),
+        ..Default::default()
+    };
+
+    let (session, mut event_rx) = NetworkSession::connect(addr, config)
+        .await
+        .expect("Client failed to connect");
+
+    assert_eq!(session.state(), SessionState::Connected);
+    assert!(session.is_connected());
+
+    // Expect Connected event
+    match event_rx.recv().await.unwrap() {
+        SessionEvent::Connected {
+            send_key,
+            recv_key,
+            kind,
+        } => {
+            assert_eq!(send_key, server_recv_key);
+            assert_eq!(recv_key, server_send_key);
+            assert_eq!(kind, HandshakeKind::AccountBegin);
+        }
+        other => panic!("Unexpected event: {:?}", other),
+    }
+
+    // Send 5 packets
+    for i in 0..5 {
+        let msg = format!("Hello #{}", i);
+        session
+            .send(BytesMut::from(msg.as_bytes()))
+            .await
+            .expect("Failed to send");
+    }
+
+    // Receive 5 echoed packets
+    for i in 0..5 {
+        match event_rx.recv().await.unwrap() {
+            SessionEvent::Packet(payload) => {
+                assert_eq!(&payload[..], format!("Hello #{}", i).as_bytes());
+            }
+            other => panic!("Unexpected event: {:?}", other),
+        }
+    }
+
+    assert_eq!(session.packets_sent(), 5);
+    assert_eq!(session.packets_received(), 5);
+
+    // Disconnect
+    session.disconnect();
+    assert_eq!(session.state(), SessionState::Closed);
+    assert!(!session.is_connected());
+
+    server_handle.await.unwrap();
+}
+
+#[tokio::test]
+async fn test_session_lifecycle_with_easycrypt() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let server_send_key = 0x9988_7766u32;
+    let server_recv_key = 0x5544_3322u32;
+
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+
+        // Send EASYCRYPT handshake (32 bytes)
+        let handshake_payload = build_easycrypt_account_begin(server_recv_key, server_send_key);
+        let frame = encode_frame(
+            FramerMode::Standard,
+            None,
+            &handshake_payload,
+        )
+        .unwrap();
+        socket.write_all(&frame).await.unwrap();
+        socket.flush().await.unwrap();
+    });
+
+    let (session, mut event_rx) = NetworkSession::connect(addr, SessionConfig::default())
+        .await
+        .unwrap();
+
+    match event_rx.recv().await.unwrap() {
+        SessionEvent::Connected {
+            send_key,
+            recv_key,
+            kind,
+        } => {
+            assert_eq!(send_key, server_recv_key);
+            assert_eq!(recv_key, server_send_key);
+            assert_eq!(kind, HandshakeKind::EasyCrypt);
+        }
+        other => panic!("Unexpected event: {:?}", other),
+    }
+
+    session.disconnect();
+}
+
+#[tokio::test]
+async fn test_session_throughput_1000_packets_echo() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let server_send_key = 0xa1b2_c3d4u32;
+    let server_recv_key = 0xd4c3_b2a1u32;
+    const NUM_PACKETS: usize = 1000;
+
+    let server_handle = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let _ = socket.set_nodelay(true);
+
+        // Handshake
+        let handshake = build_account_begin(server_recv_key, server_send_key);
+        let frame = encode_frame(FramerMode::Standard, None, &handshake).unwrap();
+        socket.write_all(&frame).await.unwrap();
+        socket.flush().await.unwrap();
+
+        let mut cipher_send = KingsoftCipher::new(server_send_key);
+        let mut cipher_recv = KingsoftCipher::new(server_recv_key);
+        let mut id_send = server_send_key;
+        let mut id_recv = server_recv_key;
+        let mut framer = PacketFramer::new(FramerMode::WithIdentify);
+
+        let mut buf = vec![0u8; 16384];
+
+        for _ in 0..NUM_PACKETS {
+            let frame = loop {
+                if let Some(f) = framer.poll_next().unwrap() {
+                    break f;
+                }
+                let n = socket.read(&mut buf).await.unwrap();
+                if n == 0 {
+                    panic!("Premature socket close");
+                }
+                framer.feed_bytes(BytesMut::from(&buf[..n]));
+            };
+
+            let code = frame.identify_code.unwrap();
+            assert!(ksg_verify_identify_code(code, &mut id_recv));
+            let mut payload = BytesMut::from(frame.payload);
+            cipher_recv.decrypt(&mut payload);
+
+            // Echo
+            let mut echo_payload = payload;
+            cipher_send.encrypt(&mut echo_payload);
+            let echo_code = ksg_gen_identify_code(&mut id_send);
+            let echo_frame = encode_frame(FramerMode::WithIdentify, Some(echo_code), &echo_payload).unwrap();
+            socket.write_all(&echo_frame).await.unwrap();
+        }
+        socket.flush().await.unwrap();
+    });
+
+    let config = SessionConfig {
+        channel_capacity: 2048,
+        ..Default::default()
+    };
+
+    let (session, mut event_rx) = NetworkSession::connect(addr, config).await.unwrap();
+
+    // Consume Connected event
+    let _ = event_rx.recv().await.unwrap();
+
+    let start = Instant::now();
+
+    // Spawn sender task
+    let session_clone = session.clone();
+    let sender_handle = tokio::spawn(async move {
+        for i in 0..NUM_PACKETS {
+            let mut payload = BytesMut::with_capacity(32);
+            payload.extend_from_slice(&(i as u32).to_le_bytes());
+            payload.extend_from_slice(b"TEST_PACKET_THROUGHPUT_DATA_PAYLOAD");
+            session_clone.send(payload).await.unwrap();
+        }
+    });
+
+    // Receive 1,000 packets
+    for i in 0..NUM_PACKETS {
+        match event_rx.recv().await.unwrap() {
+            SessionEvent::Packet(payload) => {
+                let seq = u32::from_le_bytes(payload[0..4].try_into().unwrap());
+                assert_eq!(seq, i as u32);
+                assert_eq!(&payload[4..], b"TEST_PACKET_THROUGHPUT_DATA_PAYLOAD");
+            }
+            other => panic!("Unexpected event during throughput test: {:?}", other),
+        }
+    }
+
+    sender_handle.await.unwrap();
+    server_handle.await.unwrap();
+
+    let elapsed = start.elapsed();
+    let packets_per_sec = (NUM_PACKETS as f64) / elapsed.as_secs_f64();
+    println!(
+        "Throughput: {} packets in {:.3?} ({:.0} packets/sec)",
+        NUM_PACKETS, elapsed, packets_per_sec
+    );
+
+    assert_eq!(session.packets_sent(), NUM_PACKETS as u64);
+    assert_eq!(session.packets_received(), NUM_PACKETS as u64);
+
+    // AC-2: Ensure high throughput on loopback (at least 2,000 pkts/s even in debug mode)
+    assert!(
+        packets_per_sec > 2000.0,
+        "Throughput too low: {:.0} pkts/s",
+        packets_per_sec
+    );
+
+    session.disconnect();
+}
+
+#[tokio::test]
+async fn test_session_disconnect_and_channel_closure() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let handshake = build_account_begin(0x1111_1111, 0x2222_2222);
+        let frame = encode_frame(FramerMode::Standard, None, &handshake).unwrap();
+        socket.write_all(&frame).await.unwrap();
+        socket.flush().await.unwrap();
+
+        // Wait a bit then close
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    });
+
+    let (session, mut event_rx) = NetworkSession::connect(addr, SessionConfig::default())
+        .await
+        .unwrap();
+
+    let _ = event_rx.recv().await.unwrap(); // Connected
+
+    assert!(session.is_connected());
+
+    // Disconnect
+    session.disconnect();
+    assert_eq!(session.state(), SessionState::Closed);
+    assert!(!session.is_connected());
+
+    // Sending should fail with NotConnected
+    let res = session.send(BytesMut::from(&b"fail"[..])).await;
+    assert!(matches!(res, Err(SessionError::NotConnected(_))));
+
+    let try_res = session.try_send(BytesMut::from(&b"fail"[..]));
+    assert!(matches!(try_res, Err(SessionError::NotConnected(_))));
+}
+
+#[tokio::test]
+async fn test_session_timeout_on_unresponsive_server() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    tokio::spawn(async move {
+        // Accept socket but never send handshake
+        let (_socket, _) = listener.accept().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    });
+
+    let config = SessionConfig {
+        connect_timeout: Duration::from_millis(100),
+        handshake_timeout: Duration::from_millis(100),
+        ..Default::default()
+    };
+
+    let res = NetworkSession::connect(addr, config).await;
+    assert!(matches!(res, Err(SessionError::HandshakeTimeout(_))));
+}

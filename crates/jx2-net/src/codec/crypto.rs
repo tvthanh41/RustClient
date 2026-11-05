@@ -94,5 +94,17 @@ impl KingsoftCipher {
         // Advance key state according to Kingsoft LCG formula
         self.key = initial_key.wrapping_mul(LCG_MULTIPLIER).wrapping_add(LCG_ADD_CONST);
     }
+
+    /// Alias for [`process`] (since Kingsoft Stream Cipher Mode 0 is an involutory cipher).
+    #[inline]
+    pub fn encrypt(&mut self, data: &mut [u8]) {
+        self.process(data);
+    }
+
+    /// Alias for [`process`] (since Kingsoft Stream Cipher Mode 0 is an involutory cipher).
+    #[inline]
+    pub fn decrypt(&mut self, data: &mut [u8]) {
+        self.process(data);
+    }
 }
 

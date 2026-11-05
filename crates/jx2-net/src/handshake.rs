@@ -231,3 +231,4 @@ pub fn build_easycrypt_account_begin(
 
     buf
 }
+

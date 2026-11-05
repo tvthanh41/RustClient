@@ -245,3 +245,4 @@ fn test_heartbeat_high_latency_and_timeout() {
     assert!(!tracker.is_timed_out(t_silent));
     assert_eq!(tracker.check_status(t_silent), HeartbeatStatus::Healthy);
 }
+

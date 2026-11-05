@@ -6,6 +6,8 @@
 pub mod codec;
 pub mod handshake;
 pub mod heartbeat;
+pub mod session;
+pub mod transport;
 
 pub use codec::{
     encode_frame, ksg_gen_identify_code, ksg_peek_identify_code, ksg_verify_identify_code,
@@ -25,3 +27,8 @@ pub use heartbeat::{
     DEFAULT_HIGH_LATENCY_THRESHOLD, DEFAULT_PING_INTERVAL, DEFAULT_TIMEOUT_THRESHOLD,
     PING_PAYLOAD_SIZE,
 };
+pub use session::{
+    NetworkSession, SessionConfig, SessionError, SessionEvent, SessionState, SessionStats,
+    DEFAULT_CHANNEL_CAPACITY, DEFAULT_CONNECT_TIMEOUT, DEFAULT_HANDSHAKE_TIMEOUT,
+};
+pub use transport::{FramedReader, FramedWriter, TransportError, READ_BUFFER_SIZE};
