@@ -6,5 +6,7 @@
 pub mod codec;
 
 pub use codec::{
-    encode_frame, FramerError, FramerMode, PacketFramer, RawFrame, DEFAULT_MAX_PACKET_SIZE,
+    encode_frame, FramerError, FramerMode, KingsoftCipher, PacketFramer, RawFrame,
+    CIPHER_ADD_CONST, DEFAULT_MAX_PACKET_SIZE, LCG_ADD_CONST, LCG_MULTIPLIER, SBOX, SBOX_SHA256,
+    SBOX_SIZE,
 };
