@@ -213,3 +213,4 @@ fn test_real_option_ini() {
     assert_eq!(txt_music_rect, Rect::new(20, 40, 24, 12));
     assert_eq!(doc.get("TxtMusic", "Color"), Some("0,0,0"));
 }
+

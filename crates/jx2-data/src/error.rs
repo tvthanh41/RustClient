@@ -18,3 +18,4 @@ pub enum DataError {
     #[error("Lỗi I/O: {0}")]
     Io(#[from] std::io::Error),
 }
+
