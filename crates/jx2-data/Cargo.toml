@@ -1,0 +1,14 @@
+[package]
+name = "jx2-data"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Configuration (INI) & Tab-Separated Data (TSV) parser for JX2 Client"
+
+[dependencies]
+indexmap = "2.7"
+thiserror = "2.0"
+parking_lot = "0.12"
+
+[dev-dependencies]
