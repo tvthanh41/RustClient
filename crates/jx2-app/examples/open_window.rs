@@ -108,3 +108,4 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("Window test completed successfully");
     Ok(())
 }
+

@@ -146,3 +146,4 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("Input test finished cleanly");
     Ok(())
 }
+
