@@ -2,4 +2,6 @@
 
 pub mod config;
 pub mod error;
+pub mod game_loop;
+pub mod timer;
 pub mod window;
