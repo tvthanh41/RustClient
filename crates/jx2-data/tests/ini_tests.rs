@@ -72,7 +72,7 @@ b9 = invalid
     assert_eq!(doc.get_bool("Flags", "b7"), Some(true));
     assert_eq!(doc.get_bool("Flags", "b8"), Some(false));
     assert_eq!(doc.get_bool("Flags", "b9"), None);
-    assert_eq!(doc.get_bool_default("Flags", "b9", true), true);
+    assert!(doc.get_bool_default("Flags", "b9", true));
 }
 
 #[test]

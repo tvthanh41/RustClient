@@ -95,3 +95,4 @@ impl KingsoftCipher {
         self.key = initial_key.wrapping_mul(LCG_MULTIPLIER).wrapping_add(LCG_ADD_CONST);
     }
 }
+

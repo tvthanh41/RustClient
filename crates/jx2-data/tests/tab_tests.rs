@@ -63,7 +63,7 @@ fn test_tab_missing_columns_safe() {
 #[test]
 fn test_tab_empty_and_signed_values() {
     let tsv = "Key\tSignedVal\tFloatVal\tBoolVal\tEmptyVal\n\
-               Item1\t-12345\t-3.1415\ttrue\t\n\
+               Item1\t-12345\t-3.125\ttrue\t\n\
                Item2\t0\t0.0\t0\t\n\
                Item3\t999\t100.5\tyes\tText\n";
 
@@ -73,7 +73,7 @@ fn test_tab_empty_and_signed_values() {
 
     // Hàng 0: số âm
     assert_eq!(doc.get_int_by_name(0, "SignedVal"), Some(-12345));
-    assert_eq!(doc.get_float_by_name(0, "FloatVal"), Some(-3.1415));
+    assert_eq!(doc.get_float_by_name(0, "FloatVal"), Some(-3.125));
     assert_eq!(doc.get_bool_by_name(0, "BoolVal"), Some(true));
     assert_eq!(doc.get_str_by_name(0, "EmptyVal"), Some(""));
     assert_eq!(doc.get_int_by_name(0, "EmptyVal"), None);
