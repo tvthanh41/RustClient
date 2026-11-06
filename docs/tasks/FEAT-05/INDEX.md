@@ -14,7 +14,7 @@
 
 ### Phase 3: Combat, Inventory, Trade & Social Protocols
 - [x] [`Task-05-05.md`](./Task-05-05.md) — Định nghĩa gói tin Kỹ năng, Chiến đấu, PK & Vật thể mặt đất: `S2C_SkillLevelSync` (`0x3b`, 7B), `S2C_SkillExpSync` (`0x44`, 9B), `S2C_ObjAddSync` (`0x2b`, 21B), `C2S_PK` (`0x2b`), `C2S_SetQuickBar` (`0x29`).
-- [ ] [`Task-05-06.md`](./Task-05-06.md) — Định nghĩa gói tin Vật phẩm, Túi đồ, Cửa hàng & Giao dịch: `S2C_ItemSync` (`0x31`, 97+len B), `S2C_PlayerMoveItemSync` (`0x38`, 9B), `S2C_OpenSaleBoxSync` (`0x43`, 21B), `C2S_PlayerMoveItem` (`0x25`, 7B), `C2S_PlayerBuyCmd` (`0x27`, 7B), `C2S_Trade*` (`0x34..=0x39`).
+- [x] [`Task-05-06.md`](./Task-05-06.md) — Định nghĩa gói tin Vật phẩm, Túi đồ, Cửa hàng & Giao dịch: `S2C_ItemSync` (`0x31`, 97+len B), `S2C_PlayerMoveItemSync` (`0x38`, 9B), `S2C_OpenSaleBoxSync` (`0x43`, 21B), `C2S_PlayerMoveItem` (`0x25`, 7B), `C2S_PlayerBuyCmd` (`0x27`, 7B), `C2S_Trade*` (`0x34..=0x39`).
 - [ ] [`Task-05-07.md`](./Task-05-07.md) — Định nghĩa gói tin Tán gẫu (Chat), Tổ đội (Team), Hội thoại NPC & Sub-opcode `Notify`: `S2C_PlayerShowChat` (`0x28`), `S2C_TeamSync` (`0x39`), `C2S_Team` (`0x2a`, 10B), `C2S_PlayerSelectResult` (`0x65`), `C2S_Notify` (`0x26`) / `C2S_NotifyBig` (`0x55`).
 
 ### Phase 4: Central Dispatcher & Network Codec Integration

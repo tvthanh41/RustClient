@@ -8,6 +8,7 @@
 pub mod codec;
 pub mod combat;
 pub mod error;
+pub mod item;
 pub mod npc;
 pub mod opcode;
 pub mod player;
@@ -15,6 +16,11 @@ pub mod player;
 pub use codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 pub use combat::{C2sPkCommand, C2sSetQuickBar, S2cObjAddSync, S2cSkillExpSync, S2cSkillLevelSync};
 pub use error::ProtocolError;
+pub use item::{
+    C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem,
+    C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange, ItemGridCoord,
+    S2cItemSync, S2cOpenSaleBoxSync, S2cPlayerMoveItemSync,
+};
 pub use npc::{
     C2sNpcCommandSync, C2sNpcImmedCommandSync, NpcCommandKind, PackedNpcPosition, S2cNpcCommandSync,
     S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos,
