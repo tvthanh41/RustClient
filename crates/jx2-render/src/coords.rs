@@ -452,9 +452,9 @@ pub fn build_entity_world_transform(
     let (sin_y, cos_y) = yaw_radians.sin_cos();
 
     [
-        [s * cos_y, s * sin_y, 0.0, 0.0],
+        [s * cos_y, -s * sin_y, 0.0, 0.0],
         [0.0, 0.0, s_z, 0.0],
-        [-s * sin_y, s * cos_y, 0.0, 0.0],
+        [-s * sin_y, -s * cos_y, 0.0, 0.0],
         [mps.x as f32, mps.y as f32, mps.z as f32, 1.0],
     ]
 }

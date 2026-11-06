@@ -287,13 +287,13 @@ impl TerrainTextureAtlas {
             });
             let v = tex.create_view(&wgpu::TextureViewDescriptor::default());
             let s = dev.create_sampler(&wgpu::SamplerDescriptor {
-                label: Some("jx2_terrain_nearest_sampler"),
+                label: Some("jx2_terrain_linear_sampler"),
                 address_mode_u: wgpu::AddressMode::ClampToEdge,
                 address_mode_v: wgpu::AddressMode::ClampToEdge,
                 address_mode_w: wgpu::AddressMode::ClampToEdge,
-                mag_filter: wgpu::FilterMode::Nearest,
-                min_filter: wgpu::FilterMode::Nearest,
-                mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Linear,
                 ..Default::default()
             });
             (Some(tex), Some(v), Some(s))

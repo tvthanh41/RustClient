@@ -10,6 +10,7 @@ use jx2_data::TabDocument;
 use jx2_vfs::{hash_bytes, normalize_virtual_path, VirtualFileSystem};
 
 use crate::error::RenderError;
+use crate::material::MaterialFile;
 
 /// Player character body type variants (`人物显示类型`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -582,25 +583,39 @@ impl NpcResRegistry {
         let base_dir = char_entry.base_dir.trim_end_matches('\\');
 
         let find_part = |table_name: &str| -> Option<String> {
-            let mut candidates: Vec<(&String, &String)> = self
+            let mut candidates: Vec<(&String, &String, &String)> = self
                 .equipment_parts
                 .iter()
-                .filter_map(|((tbl, disp), (mesh, _mtl))| {
+                .filter_map(|((tbl, disp), (mesh, mtl))| {
                     if tbl == table_name && !mesh.is_empty() && disp != "马00" {
-                        Some((disp, mesh))
+                        Some((disp, mesh, mtl))
                     } else {
                         None
                     }
                 })
                 .collect();
-            candidates.sort_by(|a, b| a.0.cmp(b.0));
-            for (disp, mesh) in &candidates {
+
+            // Prioritize candidates with "mod" in mesh filename, then sort by name
+            candidates.sort_by(|a, b| {
+                let a_is_mod = a.1.contains("mod");
+                let b_is_mod = b.1.contains("mod");
+                b_is_mod.cmp(&a_is_mod).then_with(|| a.0.cmp(b.0))
+            });
+
+            for (disp, mesh, mtl) in &candidates {
                 let full_mesh = format!(r"{}\{}", base_dir, mesh);
-                if vfs.contains_hash(hash_gbk_path(&full_mesh)) {
-                    return Some((*disp).clone());
+                let full_mtl = format!(r"{}\{}", base_dir, mtl);
+                if vfs.contains_hash(hash_gbk_path(&full_mesh))
+                    && vfs.contains_hash(hash_gbk_path(&full_mtl))
+                {
+                    if let Ok(bytes) = read_vfs_gbk(vfs, &full_mtl) {
+                        if MaterialFile::parse(&bytes).is_ok() {
+                            return Some((*disp).clone());
+                        }
+                    }
                 }
             }
-            candidates.first().map(|(disp, _)| (*disp).clone())
+            candidates.first().map(|(disp, _, _)| (*disp).clone())
         };
 
         let head_eq = find_part(&char_entry.head_table);
@@ -612,12 +627,24 @@ impl NpcResRegistry {
             None
         };
 
+        // Pick requested weapon or fall back to default single blade
+        let weapon_resolved = match weapon {
+            Some(w) if self.weapons.contains_key(w) => Some(w),
+            _ => {
+                if self.weapons.contains_key("单刀1c") {
+                    Some("单刀1c")
+                } else {
+                    None
+                }
+            }
+        };
+
         let query = PlayerEquipmentQuery {
             head: head_eq.as_deref(),
             body: body_eq.as_deref(),
             leg: leg_eq.as_deref(),
             mount: mount_eq.as_deref(),
-            weapon,
+            weapon: weapon_resolved,
         };
 
         self.resolve_player_paperdoll(body_type, &query, action)

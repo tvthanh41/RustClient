@@ -166,7 +166,7 @@ fn build_player_paperdoll(
     action: LogicalAction,
 ) -> Option<PaperdollCharacter> {
     let resolved = registry
-        .resolve_default_player_paperdoll(vfs, body_type, mounted, Some("单手剑"), action)
+        .resolve_default_player_paperdoll(vfs, body_type, mounted, Some("单刀1c"), action)
         .or_else(|_| {
             registry.resolve_default_player_paperdoll(vfs, body_type, mounted, None, action)
         })
@@ -372,7 +372,7 @@ fn run_smoke_test(client_path: &Path) -> Result<(), Box<dyn std::error::Error>> 
     // 4. Open WorldMapScene
     let mut scene = WorldMapScene::open_map(&vfs, qz, 800, 600, Some(&ctx), None)?;
     assert_eq!(scene.grid.map_id(), 100);
-    assert_eq!(scene.grid.active_coords().len(), 9);
+    assert_eq!(scene.grid.active_coords().len(), 25);
     assert!(
         scene.atlas.packer().allocation_count() > 0,
         "Atlas must have uploaded SPR tiles"
@@ -380,23 +380,33 @@ fn run_smoke_test(client_path: &Path) -> Result<(), Box<dyn std::error::Error>> 
 
     // 5. Verify all 4 player body types & horse mount load via NpcResRegistry
     for body_type in BODY_TYPES {
-        let pd = build_player_paperdoll(
-            &vfs,
-            &npc_res,
-            ctx.device(),
-            ctx.queue(),
-            &mut tex_cache,
-            &mut tex_map,
-            body_type,
-            false,
-            LogicalAction::NormalStand,
-        )
-        .expect("Player paperdoll must resolve for body type");
-        assert!(
-            pd.body.is_some(),
-            "Body mesh must be loaded for {:?}",
-            body_type
-        );
+        for mounted in [false, true] {
+            let pd = build_player_paperdoll(
+                &vfs,
+                &npc_res,
+                ctx.device(),
+                ctx.queue(),
+                &mut tex_cache,
+                &mut tex_map,
+                body_type,
+                mounted,
+                LogicalAction::NormalStand,
+            )
+            .expect("Player paperdoll must resolve for body type");
+            assert!(
+                pd.body.is_some(),
+                "Body mesh must be loaded for {:?} mounted={}",
+                body_type,
+                mounted
+            );
+            if mounted {
+                assert!(
+                    pd.mount.is_some(),
+                    "Mount mesh must be loaded for {:?} mounted=true",
+                    body_type
+                );
+            }
+        }
     }
 
     let mut paperdoll = build_player_paperdoll(
@@ -411,6 +421,15 @@ fn run_smoke_test(client_path: &Path) -> Result<(), Box<dyn std::error::Error>> 
         LogicalAction::NormalStand,
     )
     .expect("StandardMale paperdoll must load");
+    println!(
+        "[map_demo] Paperdoll textures loaded: {} entries in tex_map",
+        tex_map.len()
+    );
+    assert!(
+        tex_map.len() >= 3,
+        "Paperdoll must have at least 3 uploaded textures (head, body, leg), got {}",
+        tex_map.len()
+    );
 
     let mut npc = build_npc_model(
         &vfs,
@@ -628,13 +647,17 @@ struct MapDemoApp {
     blade_trail: BladeTrail,
     player_mps: WorldMpsCoord,
     spawn_origin_mps: WorldMpsCoord,
+    player_f_x: f32,
+    player_f_y: f32,
     player_yaw: f32,
     player_scale: f32,
     target_mps: Option<WorldMpsCoord>,
+    is_left_down: bool,
     is_moving: bool,
     is_mounted: bool,
     is_attacking: bool,
     current_action: LogicalAction,
+    ani_cache: HashMap<String, Arc<AnimationSetFile>>,
     attack_timer: f32,
     total_time_ms: f32,
     is_right_dragging: bool,
@@ -674,13 +697,17 @@ impl MapDemoApp {
             blade_trail: BladeTrail::new(blade_config),
             player_mps: initial_mps,
             spawn_origin_mps: initial_mps,
+            player_f_x: initial_mps.x as f32,
+            player_f_y: initial_mps.y as f32,
             player_yaw: 0.0,
             player_scale: 60.0,
             target_mps: None,
+            is_left_down: false,
             is_moving: false,
             is_mounted: false,
             is_attacking: false,
             current_action: LogicalAction::NormalStand,
+            ani_cache: HashMap::new(),
             attack_timer: 0.0,
             total_time_ms: 0.0,
             is_right_dragging: false,
@@ -736,6 +763,8 @@ impl MapDemoApp {
                 }
 
                 self.player_mps = spawn_mps;
+                self.player_f_x = spawn_mps.x as f32;
+                self.player_f_y = spawn_mps.y as f32;
                 self.spawn_origin_mps = spawn_mps;
                 self.target_mps = None;
                 self.is_moving = false;
@@ -789,8 +818,86 @@ impl MapDemoApp {
     fn set_action(&mut self, action: LogicalAction) {
         if self.current_action != action {
             self.current_action = action;
-            self.rebuild_paperdoll();
+            self.update_action_animation();
         }
+    }
+
+    fn update_action_animation(&mut self) {
+        let (vfs, registry) = match (&self.vfs, &self.npc_res) {
+            (Some(v), Some(r)) => (v, r),
+            _ => return,
+        };
+
+        let body_type = BODY_TYPES[self.current_body_idx.min(BODY_TYPES.len() - 1)];
+        let resolved = match registry.resolve_default_player_paperdoll(
+            vfs,
+            body_type,
+            self.is_mounted,
+            Some("单刀1c"),
+            self.current_action,
+        ) {
+            Ok(r) => r,
+            Err(_) => return,
+        };
+
+        let body_ani_arc = match self.ani_cache.get(&resolved.body_ani_path) {
+            Some(arc) => Some(arc.clone()),
+            None => {
+                if let Ok(bytes) = read_vfs_gbk(vfs, &resolved.body_ani_path) {
+                    if let Ok(ani) = AnimationSetFile::parse(&bytes) {
+                        let arc = Arc::new(ani);
+                        self.ani_cache.insert(resolved.body_ani_path.clone(), arc.clone());
+                        Some(arc)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+        };
+
+        if let Some(ani) = body_ani_arc {
+            for part in [&mut self.paperdoll.head, &mut self.paperdoll.body, &mut self.paperdoll.leg]
+                .into_iter()
+                .flatten()
+            {
+                part.anim_set = Some(ani.clone());
+                if let Some(first_clip) = ani.clips.first() {
+                    let clip_name = first_clip.name.clone();
+                    part.set_clip(&clip_name);
+                }
+            }
+        }
+
+        if let Some(mount_path) = resolved.mount_ani_path.as_deref() {
+            let mount_ani_arc = match self.ani_cache.get(mount_path) {
+                Some(arc) => Some(arc.clone()),
+                None => {
+                    if let Ok(bytes) = read_vfs_gbk(vfs, mount_path) {
+                        if let Ok(ani) = AnimationSetFile::parse(&bytes) {
+                            let arc = Arc::new(ani);
+                            self.ani_cache.insert(mount_path.to_string(), arc.clone());
+                            Some(arc)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                }
+            };
+
+            if let (Some(m), Some(m_ani)) = (&mut self.paperdoll.mount, mount_ani_arc) {
+                m.anim_set = Some(m_ani.clone());
+                if let Some(first_clip) = m_ani.clips.first() {
+                    let clip_name = first_clip.name.clone();
+                    m.set_clip(&clip_name);
+                }
+            }
+        }
+
+        self.paperdoll.elapsed_ms = 0.0;
     }
 }
 
@@ -921,24 +1028,43 @@ impl ApplicationHandler for MapDemoApp {
                             .camera_controller
                             .pan_by_screen_delta(&mut scene.camera, &wor, dx, dy);
                     }
-                }
-                self.last_cursor_pos = current_screen;
-            }
-
-            WindowEvent::MouseInput { state, button, .. } => match button {
-                MouseButton::Left if state == ElementState::Pressed => {
+                } else if self.is_left_down {
                     if let Some(scene) = &self.scene {
-                        let pick = scene.pick_screen_point(self.last_cursor_pos);
+                        let pick = scene.pick_screen_point(current_screen);
                         if pick.is_walkable {
-                            let dx = (pick.world_mps.x - self.player_mps.x) as f32;
-                            let dy = (pick.world_mps.y - self.player_mps.y) as f32;
+                            let dx = pick.world_mps.x as f32 - self.player_f_x;
+                            let dy = pick.world_mps.y as f32 - self.player_f_y;
                             if dx.abs() > 1.0 || dy.abs() > 1.0 {
-                                self.player_yaw = (-dx).atan2(dy);
+                                self.player_yaw = dx.atan2(dy);
                             }
                             self.target_mps = Some(pick.world_mps);
                             self.is_moving = true;
                             if !self.is_attacking {
                                 self.set_action(LogicalAction::Run);
+                            }
+                        }
+                    }
+                }
+                self.last_cursor_pos = current_screen;
+            }
+
+            WindowEvent::MouseInput { state, button, .. } => match button {
+                MouseButton::Left => {
+                    self.is_left_down = state == ElementState::Pressed;
+                    if self.is_left_down {
+                        if let Some(scene) = &self.scene {
+                            let pick = scene.pick_screen_point(self.last_cursor_pos);
+                            if pick.is_walkable {
+                                let dx = pick.world_mps.x as f32 - self.player_f_x;
+                                let dy = pick.world_mps.y as f32 - self.player_f_y;
+                                if dx.abs() > 1.0 || dy.abs() > 1.0 {
+                                    self.player_yaw = dx.atan2(dy);
+                                }
+                                self.target_mps = Some(pick.world_mps);
+                                self.is_moving = true;
+                                if !self.is_attacking {
+                                    self.set_action(LogicalAction::Run);
+                                }
                             }
                         }
                     }
@@ -994,27 +1120,47 @@ impl ApplicationHandler for MapDemoApp {
                         }
                         PhysicalKey::Code(WinitKeyCode::KeyW)
                         | PhysicalKey::Code(WinitKeyCode::ArrowUp) => {
-                            self.player_mps.y -= 32;
+                            self.player_f_y -= 48.0;
+                            self.player_mps.y = self.player_f_y.round() as i32;
                             self.player_yaw = std::f32::consts::PI;
                             self.target_mps = None;
+                            self.is_moving = true;
+                            if !self.is_attacking {
+                                self.set_action(LogicalAction::Run);
+                            }
                         }
                         PhysicalKey::Code(WinitKeyCode::KeyS)
                         | PhysicalKey::Code(WinitKeyCode::ArrowDown) => {
-                            self.player_mps.y += 32;
+                            self.player_f_y += 48.0;
+                            self.player_mps.y = self.player_f_y.round() as i32;
                             self.player_yaw = 0.0;
                             self.target_mps = None;
+                            self.is_moving = true;
+                            if !self.is_attacking {
+                                self.set_action(LogicalAction::Run);
+                            }
                         }
                         PhysicalKey::Code(WinitKeyCode::KeyA)
                         | PhysicalKey::Code(WinitKeyCode::ArrowLeft) => {
-                            self.player_mps.x -= 32;
-                            self.player_yaw = std::f32::consts::FRAC_PI_2;
+                            self.player_f_x -= 48.0;
+                            self.player_mps.x = self.player_f_x.round() as i32;
+                            self.player_yaw = -std::f32::consts::FRAC_PI_2;
                             self.target_mps = None;
+                            self.is_moving = true;
+                            if !self.is_attacking {
+                                self.set_action(LogicalAction::Run);
+                            }
                         }
                         PhysicalKey::Code(WinitKeyCode::KeyD)
                         | PhysicalKey::Code(WinitKeyCode::ArrowRight) => {
-                            self.player_mps.x += 32;
-                            self.player_yaw = -std::f32::consts::FRAC_PI_2;
+                            self.player_f_x += 48.0;
+                            self.player_mps.x = self.player_f_x.round() as i32;
+                            self.player_yaw = std::f32::consts::FRAC_PI_2;
                             self.target_mps = None;
+                            self.is_moving = true;
+                            if !self.is_attacking {
+                                self.set_action(LogicalAction::Run);
+                            }
                         }
                         _ => {}
                     }
@@ -1039,15 +1185,17 @@ impl ApplicationHandler for MapDemoApp {
                     self.fps_instant = now;
                 }
 
-                // Smooth movement towards target MPS
+                // Smooth continuous movement towards target MPS
                 if let Some(target) = self.target_mps {
-                    let dx = (target.x - self.player_mps.x) as f32;
-                    let dy = (target.y - self.player_mps.y) as f32;
+                    let dx = target.x as f32 - self.player_f_x;
+                    let dy = target.y as f32 - self.player_f_y;
                     let dist = (dx * dx + dy * dy).sqrt();
 
-                    let speed = if self.is_mounted { 420.0 } else { 260.0 };
+                    let speed = if self.is_mounted { 450.0 } else { 280.0 };
                     let move_dist = speed * dt;
                     if dist <= move_dist || dist < 4.0 {
+                        self.player_f_x = target.x as f32;
+                        self.player_f_y = target.y as f32;
                         self.player_mps = target;
                         self.target_mps = None;
                         self.is_moving = false;
@@ -1055,9 +1203,11 @@ impl ApplicationHandler for MapDemoApp {
                             self.set_action(LogicalAction::NormalStand);
                         }
                     } else {
-                        self.player_yaw = (-dx).atan2(dy);
-                        self.player_mps.x += (dx / dist * move_dist) as i32;
-                        self.player_mps.y += (dy / dist * move_dist) as i32;
+                        self.player_yaw = dx.atan2(dy);
+                        self.player_f_x += dx / dist * move_dist;
+                        self.player_f_y += dy / dist * move_dist;
+                        self.player_mps.x = self.player_f_x.round() as i32;
+                        self.player_mps.y = self.player_f_y.round() as i32;
                     }
                 }
 

@@ -15,8 +15,8 @@ use crate::map_data::{MapListEntry, ObstacleKind, RegionData, WorFile};
 
 /// Default maximum number of regions stored in memory before evicting inactive ones.
 ///
-/// Keeps 9 active regions + 27 boundary buffer regions.
-pub const DEFAULT_GRID_CACHE_CAPACITY: usize = 36;
+/// Keeps 25 active regions + 39 boundary buffer regions.
+pub const DEFAULT_GRID_CACHE_CAPACITY: usize = 64;
 
 /// Detailed diff of region transitions when camera/player focus moves across regions.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -40,9 +40,11 @@ pub struct ActiveRegionGrid {
     folder_raw_bytes: Vec<u8>,
     /// World boundary and descriptor (.wor).
     wor: WorFile,
+    /// Radius of active regions around center (1 = 3x3 / 9 regions, 2 = 5x5 / 25 regions).
+    streaming_radius: i32,
     /// Current center region coordinate.
     center_region: Option<RegionCoord>,
-    /// Active 3x3 region coordinates within WOR bounds, sorted back-to-front (ry asc, rx asc).
+    /// Active region coordinates within WOR bounds, sorted back-to-front (ry asc, rx asc).
     active_coords: Vec<RegionCoord>,
     /// In-memory cache of loaded region data.
     cache: HashMap<RegionCoord, RegionData>,
@@ -63,6 +65,7 @@ impl ActiveRegionGrid {
             map_id: map_entry.id,
             folder_raw_bytes: map_entry.folder_raw_bytes.clone(),
             wor,
+            streaming_radius: 1,
             center_region: None,
             active_coords: Vec::with_capacity(9),
             cache: HashMap::new(),
@@ -76,6 +79,7 @@ impl ActiveRegionGrid {
             map_id,
             folder_raw_bytes,
             wor,
+            streaming_radius: 1,
             center_region: None,
             active_coords: Vec::with_capacity(9),
             cache: HashMap::new(),
@@ -99,6 +103,22 @@ impl ActiveRegionGrid {
     #[inline]
     pub fn folder_raw_bytes(&self) -> &[u8] {
         &self.folder_raw_bytes
+    }
+
+    /// Returns the current streaming radius around center region (1 = 3x3, 2 = 5x5).
+    #[inline]
+    pub fn streaming_radius(&self) -> i32 {
+        self.streaming_radius
+    }
+
+    /// Sets the streaming radius around center region (1 = 3x3, 2 = 5x5).
+    pub fn set_streaming_radius(&mut self, radius: i32) {
+        let r = radius.clamp(1, 3);
+        if self.streaming_radius != r {
+            self.streaming_radius = r;
+            self.active_coords.clear();
+            self.center_region = None;
+        }
     }
 
     /// Returns the current center region coordinate, if initialized.
@@ -160,10 +180,12 @@ impl ActiveRegionGrid {
             return Ok(RegionUpdateDiff::default());
         }
 
-        // Generate 3x3 region coordinates around new center (clamped by WorFile bounds)
-        let mut new_active = Vec::with_capacity(9);
-        for dy in -1..=1 {
-            for dx in -1..=1 {
+        // Generate region coordinates around new center (clamped by WorFile bounds)
+        let r = self.streaming_radius;
+        let capacity = ((2 * r + 1) * (2 * r + 1)) as usize;
+        let mut new_active = Vec::with_capacity(capacity);
+        for dy in -r..=r {
+            for dx in -r..=r {
                 let coord = RegionCoord::new(new_center.rx + dx, new_center.ry + dy);
                 if self.wor.contains_region(coord) {
                     new_active.push(coord);

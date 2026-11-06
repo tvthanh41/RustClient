@@ -45,6 +45,9 @@ impl WorldMapScene {
         time_table: Option<TimeAmbientTable>,
     ) -> Result<Self, RenderError> {
         let mut grid = ActiveRegionGrid::open_map(vfs, map_entry)?;
+        // Radius 2 (5x5 = 25 active regions) guarantees full screen coverage at modern resolutions
+        // without black border diamond artifacts.
+        grid.set_streaming_radius(2);
 
         // Center camera in the middle of the world bounds
         let center_rx = (grid.wor().rect_left + grid.wor().rect_right) / 2;

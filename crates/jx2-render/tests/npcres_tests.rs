@@ -323,6 +323,20 @@ fn test_real_client_npcres_registry_load_and_lookup() {
     assert!(vfs.contains_hash(jx2_render::hash_gbk_path(&bee.ani_path)));
 
     // AC-3: Resolve player "标准男主角" with default equipment
+    let default_player = registry
+        .resolve_default_player_paperdoll(
+            &vfs,
+            CharacterBodyType::StandardMale,
+            false,
+            None,
+            LogicalAction::NormalStand,
+        )
+        .expect("Resolve default player");
+
+    let def_body = default_player.body.as_ref().expect("Default body");
+    assert!(def_body.mesh_path.contains("m2_bd_mod"));
+    assert!(default_player.right_weapon.is_some());
+
     let equip_blade = PlayerEquipmentQuery {
         head: Some("标准男头部001"),
         body: Some("标准男躯干000"),
@@ -349,6 +363,19 @@ fn test_real_client_npcres_registry_load_and_lookup() {
     assert_eq!(body.mtl_path, r"\image\player\m2_bd_mod001a.mtl");
     assert!(vfs.contains_hash(jx2_render::hash_gbk_path(&body.mesh_path)));
     assert!(vfs.contains_hash(jx2_render::hash_gbk_path(&body.mtl_path)));
+
+    let mtl_raw = vfs.read_file_by_hash(jx2_render::hash_gbk_path(&body.mtl_path)).unwrap();
+    let mtl_file = jx2_render::MaterialFile::parse(&mtl_raw).unwrap();
+    for (si, subset) in mtl_file.subsets.iter().enumerate() {
+        for (ti, stage) in subset.stages.iter().enumerate() {
+            println!("Subset {} stage {}: filename='{}', raw_path='{}'", si, ti, stage.texture_filename, stage.raw_texture_path);
+            let candidates = jx2_render::candidate_texture_virtual_paths(&body.mtl_path, stage);
+            for c in &candidates {
+                let h = jx2_render::hash_gbk_path(c);
+                println!("  Candidate: '{}' -> in VFS: {}", c, vfs.contains_hash(h));
+            }
+        }
+    }
 
     let leg = player.leg.expect("Leg mesh");
     assert_eq!(leg.mesh_path, r"\image\player\m2_le_mod001.mesh");
