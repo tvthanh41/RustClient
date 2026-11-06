@@ -425,6 +425,77 @@ pub struct GroundObjectRef {
     pub sort_order: i16,
 }
 
+/// Buildin 2.5D scene object in Section 5 (`KIpotBuildinObj`, 228 bytes per record: trees, houses, shops, walls).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct BuildinObjectRef {
+    /// Object kind / flags (`+0x00`, e.g., `0x3` for foliage/tree, `0x117` for sliced building wall).
+    pub kind: u32,
+    /// Top-left World MPS X position (`+0x04`).
+    pub x1: i32,
+    /// Top-left World MPS Y position (`+0x08`).
+    pub y1: i32,
+    /// Top-left World MPS Z elevation (`+0x0C`).
+    pub z1: i32,
+    /// Sprite display width in screen pixels (`+0x34`).
+    pub width: u16,
+    /// Sprite display height in screen pixels (`+0x36`).
+    pub height: u16,
+    /// Raw GBK path bytes to the `.spr` file (`+0x38..0xB8`).
+    pub spr_path_bytes: Vec<u8>,
+    /// Sprite frame index (`+0xBC`).
+    pub frame_index: u16,
+    /// Total sprite frames in set (`+0xBE`).
+    pub frame_count: u16,
+    /// Ground footprint sort anchor 1 X (`+0xC4`).
+    pub sort_x1: i32,
+    /// Ground footprint sort anchor 1 Y (`+0xC8`).
+    pub sort_y1: i32,
+    /// Ground footprint sort anchor 1 Z (`+0xCC`).
+    pub sort_z1: i32,
+    /// Ground footprint sort anchor 2 X (`+0xD0`).
+    pub sort_x2: i32,
+    /// Ground footprint sort anchor 2 Y (`+0xD4`).
+    pub sort_y2: i32,
+    /// Ground footprint sort anchor 2 Z (`+0xD8`).
+    pub sort_z2: i32,
+}
+
+impl BuildinObjectRef {
+    /// Returns the projected ground-plane `WorldMpsCoord` for the top-left corner of this sprite.
+    ///
+    /// In Section 5 (`KIpotBuildinObj`), `z1` is projected onto `MPS_Y` via `((z1 * 887) >> 9)`
+    /// before isometric 2:1 vertical foreshortening.
+    #[inline]
+    pub fn top_left_mps(&self) -> crate::coords::WorldMpsCoord {
+        let projected_mps_y = self.y1 - ((self.z1 * 887) >> 9);
+        crate::coords::WorldMpsCoord::new(self.x1, projected_mps_y, 0)
+    }
+
+    /// Representative World MPS Y coordinate for isometric back-to-front depth sorting.
+    #[inline]
+    pub fn sort_mps_y(&self) -> i32 {
+        if self.sort_y2 != 0 && self.sort_y1 != 0 {
+            (self.sort_y1 + self.sort_y2) / 2
+        } else if self.sort_y1 != 0 {
+            self.sort_y1
+        } else {
+            self.y1
+        }
+    }
+
+    /// Representative World MPS X coordinate for isometric depth tie-breaking.
+    #[inline]
+    pub fn sort_mps_x(&self) -> i32 {
+        if self.sort_x2 != 0 && self.sort_x1 != 0 {
+            (self.sort_x1 + self.sort_x2) / 2
+        } else if self.sort_x1 != 0 {
+            self.sort_x1
+        } else {
+            self.x1
+        }
+    }
+}
+
 /// Comprehensive decoded data of a single `512 x 1024` MPS Region.
 #[derive(Debug, Clone)]
 pub struct RegionData {
@@ -442,6 +513,8 @@ pub struct RegionData {
     pub ground_objects: Vec<GroundObjectRef>,
     /// Total count of buildin scene objects in Section 5.
     pub buildin_object_count: u32,
+    /// Decoded buildin scene objects from Section 5 (trees, buildings, walls).
+    pub buildin_objects: Vec<BuildinObjectRef>,
 }
 
 impl RegionData {
@@ -455,6 +528,7 @@ impl RegionData {
             ground_tiles: Vec::new(),
             ground_objects: Vec::new(),
             buildin_object_count: 0,
+            buildin_objects: Vec::new(),
         }
     }
 
@@ -506,6 +580,7 @@ impl RegionData {
         let mut ground_tiles = Vec::new();
         let mut ground_objects = Vec::new();
         let mut buildin_object_count = 0;
+        let mut buildin_objects = Vec::new();
 
         // Section 0: Obstacle Matrix (16 x 32 cells = 512 entries * 4 bytes = 2048 bytes)
         if let Some(sec0) = sections.first() {
@@ -648,15 +723,65 @@ impl RegionData {
             }
         }
 
-        // Section 5: Buildin Scene Objects
+        // Section 5: Buildin Scene Objects (16-byte header + count * 228 bytes)
         if sections.len() > 5 {
             let sec5 = &sections[5];
             if sec5.length >= 4 {
                 let sec_end = sec5.offset.checked_add(sec5.length).unwrap_or(bytes.len()).min(bytes.len());
                 if sec5.offset + 4 <= sec_end {
+                    let sec_bytes = &bytes[sec5.offset..sec_end];
                     buildin_object_count = u32::from_le_bytes(
-                        bytes[sec5.offset..sec5.offset + 4].try_into().unwrap(),
+                        sec_bytes[0..4].try_into().unwrap(),
                     );
+                    if sec_bytes.len() >= 16 {
+                        for obj_idx in 0..(buildin_object_count as usize) {
+                            let rec_start = 16 + obj_idx * 228;
+                            if rec_start + 228 > sec_bytes.len() {
+                                break;
+                            }
+                            let rec = &sec_bytes[rec_start..rec_start + 228];
+                            let kind = u32::from_le_bytes(rec[0..4].try_into().unwrap());
+                            let x1 = i32::from_le_bytes(rec[4..8].try_into().unwrap());
+                            let y1 = i32::from_le_bytes(rec[8..12].try_into().unwrap());
+                            let z1 = i32::from_le_bytes(rec[12..16].try_into().unwrap());
+                            let width = u16::from_le_bytes(rec[52..54].try_into().unwrap());
+                            let height = u16::from_le_bytes(rec[54..56].try_into().unwrap());
+
+                            let raw_path = &rec[56..184];
+                            let path_len = raw_path.iter().position(|&b| b == 0).unwrap_or(raw_path.len());
+                            let spr_path_bytes = raw_path[..path_len].to_vec();
+
+                            let frame_index = u16::from_le_bytes(rec[188..190].try_into().unwrap());
+                            let frame_count = u16::from_le_bytes(rec[190..192].try_into().unwrap());
+
+                            let sort_x1 = i32::from_le_bytes(rec[196..200].try_into().unwrap());
+                            let sort_y1 = i32::from_le_bytes(rec[200..204].try_into().unwrap());
+                            let sort_z1 = i32::from_le_bytes(rec[204..208].try_into().unwrap());
+                            let sort_x2 = i32::from_le_bytes(rec[208..212].try_into().unwrap());
+                            let sort_y2 = i32::from_le_bytes(rec[212..216].try_into().unwrap());
+                            let sort_z2 = i32::from_le_bytes(rec[216..220].try_into().unwrap());
+
+                            if !spr_path_bytes.is_empty() && width > 0 && height > 0 {
+                                buildin_objects.push(BuildinObjectRef {
+                                    kind,
+                                    x1,
+                                    y1,
+                                    z1,
+                                    width,
+                                    height,
+                                    spr_path_bytes,
+                                    frame_index,
+                                    frame_count,
+                                    sort_x1,
+                                    sort_y1,
+                                    sort_z1,
+                                    sort_x2,
+                                    sort_y2,
+                                    sort_z2,
+                                });
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -669,6 +794,7 @@ impl RegionData {
             ground_tiles,
             ground_objects,
             buildin_object_count,
+            buildin_objects,
         })
     }
 

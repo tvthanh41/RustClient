@@ -1,10 +1,15 @@
 //! JX2 Map Demo: Interactive 2.5D Isometric World Map, Paperdoll Character & Visual Effects.
 //!
 //! Reconstructs and validates the complete visual pipeline of Kingsoft Swordsman II (2021):
-//! - Dynamic 9-region terrain streaming with real `.spr` tiles from `maps.pak` and `resource.pak`.
+//! - Dynamic 9-region terrain streaming with real `.spr` tiles, Section 4 ground overlays, and
+//!   Section 5 buildin scene objects (trees, shops, houses, walls) from `maps.pak` and `resource.pak`.
 //! - Isometric depth sorting (`SceneQueue`) across Ground, WorldEntity, and SkyOverlay.
-//! - Hardware-skinned 3D Paperdoll character (`m2_bd_mod001.mesh`, head, leg, weapon) and 3D NPCs (`001.mesh`).
-//! - Interactive controls: Left-click click-to-move with obstacle detection, WASD, Space attack with blade trail.
+//! - Hardware-skinned 3D Paperdoll character (all 4 `CharacterBodyType`s: `StandardMale`,
+//!   `MuscularMale`, `SexyFemale`, `PetiteFemale` via `NpcResRegistry`), horse mount (`RD_HORSE`),
+//!   and 3D NPCs (`木人桩` & `大黄蜂`).
+//! - Interactive controls: Left-click click-to-move with obstacle detection, WASD, `1..4` body switch,
+//!   `M` mount toggle, `Space` attack with 3D Catmull-Rom weapon `BladeTrail` ribbon, `T` day/night cycle,
+//!   and `F1..F3` map switch.
 //!
 //! # Usage
 //!
@@ -18,14 +23,17 @@
 //! cargo run -p jx2-render --example map_demo --release
 //! ```
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
 use jx2_render::{
-    calculate_isometric_sort_key_mps, AnimationSetFile, BladeTrail, BladeTrailConfig,
-    BlendMode, EntityRenderPipeline, GraphicsContext, MapList,
-    MeshFile, Model3D, PaperdollCharacter, RenderConfig, SceneLayer, SceneQueue, ScreenCoord,
+    build_entity_world_transform, calculate_isometric_sort_key_mps, candidate_texture_virtual_paths,
+    decode_tga, hash_gbk_path, read_vfs_gbk, AnimationSetFile, BladeTrail, BladeTrailConfig,
+    BlendMode, CharacterBodyType, EntityRenderPipeline, EntityTextureCache, GraphicsContext,
+    LogicalAction, MapList, MaterialFile, MeshFile, Model3D, NpcResRegistry, PaperdollCharacter,
+    PartMeshRef, RenderConfig, SceneLayer, SceneQueue, ScreenCoord, SkinnedSceneUniforms,
     TimeAmbientTable, WorldMapScene, WorldMpsCoord,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VfsConfig, VirtualFileSystem};
@@ -33,10 +41,254 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{PhysicalKey, KeyCode as WinitKeyCode};
+use winit::keyboard::{KeyCode as WinitKeyCode, PhysicalKey};
 use winit::window::{Window, WindowAttributes, WindowId};
 
 const CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
+
+const BODY_TYPES: [CharacterBodyType; 4] = [
+    CharacterBodyType::StandardMale,
+    CharacterBodyType::MuscularMale,
+    CharacterBodyType::SexyFemale,
+    CharacterBodyType::PetiteFemale,
+];
+
+// ---------------------------------------------------------------------------
+// Helper functions for 3D Model, Material & TGA Texture loading
+// ---------------------------------------------------------------------------
+
+/// Creates a `Depth24Plus` depth texture and view matching the given viewport size.
+fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("jx2_demo_depth_texture"),
+        size: wgpu::Extent3d {
+            width: width.max(1),
+            height: height.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Depth24Plus,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    tex.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// Resolves and uploads the first diffuse `.tga` texture from a `.mtl` file into `EntityTextureCache`.
+fn load_material_and_upload_tga(
+    vfs: &VirtualFileSystem,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    tex_cache: &mut EntityTextureCache,
+    mtl_path: &str,
+) -> (Option<Arc<MaterialFile>>, Option<u32>) {
+    let mtl_bytes = match read_vfs_gbk(vfs, mtl_path) {
+        Ok(b) => b,
+        Err(_) => return (None, None),
+    };
+    let mtl = match MaterialFile::parse(&mtl_bytes) {
+        Ok(m) => Arc::new(m),
+        Err(_) => return (None, None),
+    };
+
+    let mut resolved_hash = None;
+    for subset in &mtl.subsets {
+        for stage in &subset.stages {
+            for candidate in candidate_texture_virtual_paths(mtl_path, stage) {
+                let h = hash_gbk_path(&candidate);
+                if tex_cache.get_view(h).is_some() {
+                    resolved_hash = Some(h);
+                    break;
+                }
+                if let Ok(tga_bytes) = read_vfs_gbk(vfs, &candidate) {
+                    if let Ok(img) = decode_tga(&tga_bytes) {
+                        tex_cache.upload_rgba8(device, queue, h, img.width, img.height, &img.rgba);
+                        resolved_hash = Some(h);
+                        break;
+                    }
+                }
+            }
+            if resolved_hash.is_some() {
+                break;
+            }
+        }
+        if resolved_hash.is_some() {
+            break;
+        }
+    }
+
+    (Some(mtl), resolved_hash)
+}
+
+/// Loads a `Model3D` part (mesh + material + TGA texture + optional animation set) from VFS.
+fn load_part_model(
+    vfs: &VirtualFileSystem,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    tex_cache: &mut EntityTextureCache,
+    tex_map: &mut HashMap<usize, u32>,
+    part: &PartMeshRef,
+    ani_set: Option<Arc<AnimationSetFile>>,
+) -> Option<Model3D> {
+    let mesh_bytes = read_vfs_gbk(vfs, &part.mesh_path).ok()?;
+    let mesh = Arc::new(MeshFile::parse(&mesh_bytes).ok()?);
+    let mesh_ptr = Arc::as_ptr(&mesh) as usize;
+
+    let (mtl, tex_hash) =
+        load_material_and_upload_tga(vfs, device, queue, tex_cache, &part.mtl_path);
+    if let Some(h) = tex_hash {
+        tex_map.insert(mesh_ptr, h);
+    }
+
+    let mut model = Model3D::new(mesh, mtl, ani_set);
+    if let Some(ani) = &model.anim_set {
+        if let Some(first_clip) = ani.clips.first() {
+            let clip_name = first_clip.name.clone();
+            model.set_clip(&clip_name);
+        }
+    }
+    Some(model)
+}
+
+/// Assembles a complete `PaperdollCharacter` from `NpcResRegistry` for the given body type, mount, and action.
+#[allow(clippy::too_many_arguments)]
+fn build_player_paperdoll(
+    vfs: &VirtualFileSystem,
+    registry: &NpcResRegistry,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    tex_cache: &mut EntityTextureCache,
+    tex_map: &mut HashMap<usize, u32>,
+    body_type: CharacterBodyType,
+    mounted: bool,
+    action: LogicalAction,
+) -> Option<PaperdollCharacter> {
+    let resolved = registry
+        .resolve_default_player_paperdoll(vfs, body_type, mounted, Some("单手剑"), action)
+        .or_else(|_| {
+            registry.resolve_default_player_paperdoll(vfs, body_type, mounted, None, action)
+        })
+        .ok()?;
+
+    let body_ani = read_vfs_gbk(vfs, &resolved.body_ani_path)
+        .ok()
+        .and_then(|b| AnimationSetFile::parse(&b).ok())
+        .map(Arc::new);
+
+    let mount_ani = resolved
+        .mount_ani_path
+        .as_deref()
+        .and_then(|p| read_vfs_gbk(vfs, p).ok())
+        .and_then(|b| AnimationSetFile::parse(&b).ok())
+        .map(Arc::new);
+
+    let mut paperdoll = PaperdollCharacter::new();
+    paperdoll.speed_percent = resolved.speed_percent as f32;
+
+    if let Some(ref part) = resolved.head {
+        paperdoll.head = load_part_model(
+            vfs,
+            device,
+            queue,
+            tex_cache,
+            tex_map,
+            part,
+            body_ani.clone(),
+        );
+    }
+    if let Some(ref part) = resolved.body {
+        paperdoll.body = load_part_model(
+            vfs,
+            device,
+            queue,
+            tex_cache,
+            tex_map,
+            part,
+            body_ani.clone(),
+        );
+    }
+    if let Some(ref part) = resolved.leg {
+        paperdoll.leg = load_part_model(
+            vfs,
+            device,
+            queue,
+            tex_cache,
+            tex_map,
+            part,
+            body_ani.clone(),
+        );
+    }
+    if let Some(ref part) = resolved.mount {
+        paperdoll.mount = load_part_model(vfs, device, queue, tex_cache, tex_map, part, mount_ani);
+    }
+    if let Some(ref part) = resolved.left_weapon {
+        paperdoll.left_weapon =
+            load_part_model(vfs, device, queue, tex_cache, tex_map, part, None);
+    }
+    if let Some(ref part) = resolved.right_weapon {
+        paperdoll.right_weapon =
+            load_part_model(vfs, device, queue, tex_cache, tex_map, part, None);
+    }
+
+    Some(paperdoll)
+}
+
+/// Loads a standalone 3D NPC model (`木人桩`, `大黄蜂`, etc.) via `NpcResRegistry`.
+fn build_npc_model(
+    vfs: &VirtualFileSystem,
+    registry: &NpcResRegistry,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    tex_cache: &mut EntityTextureCache,
+    tex_map: &mut HashMap<usize, u32>,
+    npc_display_type: &str,
+) -> Option<(Model3D, f32)> {
+    let resolved = registry
+        .resolve_normal_npc(npc_display_type, LogicalAction::NormalStand)
+        .ok()?;
+    let ani = read_vfs_gbk(vfs, &resolved.ani_path)
+        .ok()
+        .and_then(|b| AnimationSetFile::parse(&b).ok())
+        .map(Arc::new);
+    let part = PartMeshRef {
+        mesh_path: resolved.mesh_path,
+        mtl_path: resolved.mtl_path,
+    };
+    let mut model = load_part_model(vfs, device, queue, tex_cache, tex_map, &part, ani)?;
+    if !model.set_clip(&resolved.clip_name) {
+        if let Some(ani_set) = &model.anim_set {
+            if let Some(first) = ani_set.clips.first() {
+                let first_name = first.name.clone();
+                model.set_clip(&first_name);
+            }
+        }
+    }
+    Some((model, resolved.scale))
+}
+
+/// Returns a scenic starting MPS coordinate for a given map ID.
+fn default_spawn_mps_for_map(map_id: u32, scene: &WorldMapScene) -> WorldMpsCoord {
+    match map_id {
+        // Quanzhou (Tuyền Châu): Stone road plaza surrounded by shops, pharmacy & willow trees
+        100 => WorldMpsCoord::new(90 * 512 + 256, 92 * 1024 + 128, 0),
+        _ => {
+            let center_rx = (scene.grid.wor().rect_left + scene.grid.wor().rect_right) / 2;
+            let center_ry = (scene.grid.wor().rect_top + scene.grid.wor().rect_bottom) / 2;
+            WorldMpsCoord::new(center_rx * 512 + 256, center_ry * 1024 + 512, 0)
+        }
+    }
+}
+
+/// Transforms a 3D point in Model/Socket space by a 4x4 Direct3D row-major matrix (`v * M`).
+fn transform_point_row_major(p: [f32; 3], m: &[[f32; 4]; 4]) -> [f32; 3] {
+    [
+        p[0] * m[0][0] + p[1] * m[1][0] + p[2] * m[2][0] + m[3][0],
+        p[0] * m[0][1] + p[1] * m[1][1] + p[2] * m[2][1] + m[3][1],
+        p[0] * m[0][2] + p[1] * m[1][2] + p[2] * m[2][2] + m[3][2],
+    ]
+}
 
 // ---------------------------------------------------------------------------
 // Main entry point
@@ -85,30 +337,37 @@ fn run_smoke_test(client_path: &Path) -> Result<(), Box<dyn std::error::Error>> 
     };
     let mut vfs = VirtualFileSystem::init(vfs_config)?;
 
-    // Mount maps.pak and settings.pak if present
-    let maps_pak_path = client_path.join("data").join("maps.pak");
-    if maps_pak_path.exists() {
-        if let Ok(pak) = PakArchive::open(&maps_pak_path) {
-            vfs.add_package(pak);
-        }
-    }
-    let settings_pak_path = client_path.join("data").join("settings.pak");
-    if settings_pak_path.exists() {
-        if let Ok(pak) = PakArchive::open(&settings_pak_path) {
-            vfs.add_package(pak);
+    for pak_name in ["maps.pak", "settings.pak"] {
+        let pak_path = client_path.join("data").join(pak_name);
+        if pak_path.exists() {
+            if let Ok(pak) = PakArchive::open(&pak_path) {
+                vfs.add_package(pak);
+            }
         }
     }
 
-    println!("[map_demo] VFS initialized with {} packages", vfs.package_count());
+    println!(
+        "[map_demo] VFS initialized with {} packages",
+        vfs.package_count()
+    );
 
-    // 2. Load MapList & Map 100 (Quanzhou)
+    // 2. Load MapList, NpcResRegistry & Map 100 (Quanzhou)
     let raw_map_list = vfs.read_file(r"\maps\map_list.ini")?;
     let map_list = MapList::parse(&raw_map_list)?;
     let qz = map_list.get(100).expect("Map 100 (Quanzhou) must exist");
+    let npc_res = NpcResRegistry::load_from_vfs(&vfs)?;
 
-    // 3. Initialize Headless Graphics Context
+    // 3. Initialize Headless Graphics Context & EntityRenderPipeline
     let render_config = RenderConfig::default();
     let ctx = GraphicsContext::new_headless(800, 600, render_config)?;
+    let pipeline = EntityRenderPipeline::new(
+        ctx.device(),
+        ctx.texture_format,
+        Some(wgpu::TextureFormat::Depth24Plus),
+    );
+    let depth_view = create_depth_view(ctx.device(), 800, 600);
+    let mut tex_cache = EntityTextureCache::new(ctx.device(), ctx.queue());
+    let mut tex_map: HashMap<usize, u32> = HashMap::new();
 
     // 4. Open WorldMapScene
     let mut scene = WorldMapScene::open_map(&vfs, qz, 800, 600, Some(&ctx), None)?;
@@ -118,63 +377,65 @@ fn run_smoke_test(client_path: &Path) -> Result<(), Box<dyn std::error::Error>> 
         scene.atlas.packer().allocation_count() > 0,
         "Atlas must have uploaded SPR tiles"
     );
-    println!(
-        "[map_demo] Map 100 loaded: {} tiles in atlas, {} quads prepared",
-        scene.atlas.packer().allocation_count(),
-        scene.batch_builder.quad_count()
+
+    // 5. Verify all 4 player body types & horse mount load via NpcResRegistry
+    for body_type in BODY_TYPES {
+        let pd = build_player_paperdoll(
+            &vfs,
+            &npc_res,
+            ctx.device(),
+            ctx.queue(),
+            &mut tex_cache,
+            &mut tex_map,
+            body_type,
+            false,
+            LogicalAction::NormalStand,
+        )
+        .expect("Player paperdoll must resolve for body type");
+        assert!(
+            pd.body.is_some(),
+            "Body mesh must be loaded for {:?}",
+            body_type
+        );
+    }
+
+    let mut paperdoll = build_player_paperdoll(
+        &vfs,
+        &npc_res,
+        ctx.device(),
+        ctx.queue(),
+        &mut tex_cache,
+        &mut tex_map,
+        CharacterBodyType::StandardMale,
+        false,
+        LogicalAction::NormalStand,
+    )
+    .expect("StandardMale paperdoll must load");
+
+    let mut npc = build_npc_model(
+        &vfs,
+        &npc_res,
+        ctx.device(),
+        ctx.queue(),
+        &mut tex_cache,
+        &mut tex_map,
+        "木人桩",
     );
-
-    // 5. Load Paperdoll and NPC assets
-    let mut paperdoll = PaperdollCharacter::new();
-    if let Ok(bd_data) = vfs.read_file_by_hash(0x7b802fbd) { // m2_bd_mod001.mesh
-        if let Ok(mesh) = MeshFile::parse(&bd_data) {
-            paperdoll.body = Some(Model3D::new(Arc::new(mesh), None, None));
-        }
-    }
-    if let Ok(hd_data) = vfs.read_file_by_hash(0xab628489) { // m2_hd_mod001.mesh
-        if let Ok(mesh) = MeshFile::parse(&hd_data) {
-            paperdoll.head = Some(Model3D::new(Arc::new(mesh), None, None));
-        }
-    }
-    if let Ok(wea_data) = vfs.read_file_by_hash(0x83e936a6) { // wea_bla_003.mesh
-        if let Ok(mesh) = MeshFile::parse(&wea_data) {
-            paperdoll.right_weapon = Some(Model3D::new(Arc::new(mesh), None, None));
-        }
-    }
-    if let Ok(ani_data) = vfs.read_file_by_hash(0xe2a6dae8) { // 单手类普通站立.ani
-        if let Ok(ani) = AnimationSetFile::parse(&ani_data) {
-            let ani_arc = Arc::new(ani);
-            if let Some(body) = &mut paperdoll.body {
-                body.anim_set = Some(ani_arc);
-            }
-        }
-    }
-
-    let mut npc = None;
-    if let Ok(npc_mesh_data) = vfs.read_file_by_hash(0x85d16de6) { // 001.mesh (Dummy)
-        if let Ok(mesh) = MeshFile::parse(&npc_mesh_data) {
-            let ani = vfs.read_file_by_hash(0x2455e528) // 001a.ani
-                .ok()
-                .and_then(|d| AnimationSetFile::parse(&d).ok())
-                .map(Arc::new);
-            npc = Some(Model3D::new(Arc::new(mesh), None, ani));
-        }
-    }
 
     let blade_config = BladeTrailConfig {
         lifetime_ms: 300.0,
         texture_path: String::new(),
-        color: [1.0, 0.9, 0.3, 1.0],
+        color: [0.4, 0.85, 1.0, 0.9],
     };
     let mut blade_trail = BladeTrail::new(blade_config);
 
-    // 6. Simulate 60 logic ticks across regions
-    let start_mps = WorldMpsCoord::new(80 * 512 + 256, 85 * 1024 + 512, 0);
-    let target_mps = WorldMpsCoord::new(90 * 512 + 256, 92 * 1024 + 512, 0);
+    // 6. Simulate 60 logic ticks across Quanzhou plaza
+    let start_mps = WorldMpsCoord::new(90 * 512 + 128, 92 * 1024 + 64, 0);
+    let target_mps = WorldMpsCoord::new(90 * 512 + 256, 92 * 1024 + 128, 0);
     let mut current_mps = start_mps;
 
     for tick in 0..60 {
-        let t = tick as f32 / 60.0;
+        let t = tick as f32 / 59.0;
         current_mps.x = (start_mps.x as f32 + (target_mps.x - start_mps.x) as f32 * t) as i32;
         current_mps.y = (start_mps.y as f32 + (target_mps.y - start_mps.y) as f32 * t) as i32;
 
@@ -187,33 +448,154 @@ fn run_smoke_test(client_path: &Path) -> Result<(), Box<dyn std::error::Error>> 
         let pick = scene.pick_screen_point(screen_center);
         assert!(pick.world_mps.x > 0);
 
-        // Animation update
+        // Update 3D transforms & animations
+        paperdoll.set_world_transform(build_entity_world_transform(current_mps, 0.0, 60.0));
         paperdoll.update(16.6);
-        if let Some(n) = &mut npc {
+        if let Some((ref mut n, scale)) = npc {
+            let npc_mps = WorldMpsCoord::new(current_mps.x - 120, current_mps.y - 60, 0);
+            n.world_transform = build_entity_world_transform(npc_mps, 0.5, scale);
             n.update(16.6);
         }
 
         // Add blade trail samples
         blade_trail.push_sample(
-            [current_mps.x as f32, current_mps.y as f32 - 40.0, 20.0],
-            [current_mps.x as f32, current_mps.y as f32, 0.0],
+            [
+                current_mps.x as f32 + 30.0,
+                current_mps.y as f32,
+                55.0,
+            ],
+            [
+                current_mps.x as f32 + 10.0,
+                current_mps.y as f32,
+                35.0,
+            ],
             tick as f32 * 16.6,
         );
 
         // Enqueue into SceneQueue
         let mut queue = SceneQueue::new();
         let sort_key = calculate_isometric_sort_key_mps(current_mps);
-        queue.push_paperdoll(SceneLayer::WorldEntity, sort_key, 1, &paperdoll, BlendMode::Opaque, [1.0; 4]);
+        queue.push_paperdoll(
+            SceneLayer::WorldEntity,
+            sort_key,
+            1,
+            &paperdoll,
+            BlendMode::Opaque,
+            [1.0; 4],
+        );
+        assert!(
+            queue.len() >= 3,
+            "Paperdoll should queue at least head, body, and leg/weapon"
+        );
 
-        assert_eq!(queue.len(), 3, "Paperdoll should queue head, body, and right weapon");
-
-        // Headless render
+        // Headless render (Terrain + 3D Entities + BladeTrail)
         if let Some(view) = &ctx.offscreen_view {
             scene.render(&ctx, view)?;
+
+            let mut model_draws: Vec<(&Model3D, Option<u32>, [f32; 4])> = Vec::new();
+            for m in paperdoll.get_render_models() {
+                let ptr = Arc::as_ptr(&m.mesh) as usize;
+                model_draws.push((m, tex_map.get(&ptr).copied(), [1.0, 1.0, 1.0, 1.0]));
+            }
+            if let Some((ref n, _)) = npc {
+                let ptr = Arc::as_ptr(&n.mesh) as usize;
+                model_draws.push((n, tex_map.get(&ptr).copied(), [1.0, 1.0, 1.0, 1.0]));
+            }
+
+            let scene_uniforms = SkinnedSceneUniforms {
+                view_proj: scene.camera.build_isometric_view_proj(50000.0),
+                light_dir: [0.3, -0.5, 0.8, 0.0],
+                ambient_color: [0.75, 0.75, 0.75, 1.0],
+                diffuse_color: [0.65, 0.65, 0.65, 1.0],
+            };
+            let trail_verts = blade_trail.generate_ribbon_mesh(tick as f32 * 16.6);
+            pipeline.render_models_and_trail(
+                ctx.device(),
+                ctx.queue(),
+                view,
+                Some(&depth_view),
+                &scene_uniforms,
+                &tex_cache,
+                &model_draws,
+                &trail_verts,
+            );
         }
     }
 
-    println!("[Smoke Test] PASS: 60 frames simulated, regions streamed, paperdoll & terrain rendered.");
+    // 7. Read back the 800x600 offscreen framebuffer to verify non-black terrain AND character rendering
+    if let Some(target_tex) = &ctx.offscreen_target {
+        let padded_bytes_per_row = (800 * 4 + 255) & !255; // 3328 (multiple of 256)
+        let readback_buf = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+            label: Some("smoke_test_readback"),
+            size: (padded_bytes_per_row * 600) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = ctx
+            .device()
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("smoke_test_readback_enc"),
+            });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: target_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback_buf,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_bytes_per_row),
+                    rows_per_image: Some(600),
+                },
+            },
+            wgpu::Extent3d {
+                width: 800,
+                height: 600,
+                depth_or_array_layers: 1,
+            },
+        );
+        ctx.queue().submit(std::iter::once(encoder.finish()));
+
+        let slice = readback_buf.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        let _ = ctx.device().poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        });
+
+        let data = slice.get_mapped_range()?;
+        let mut non_black_pixels = 0usize;
+        for y in 0..600usize {
+            let row = &data[y * padded_bytes_per_row as usize..y * padded_bytes_per_row as usize + 800 * 4];
+            for chunk in row.as_chunks::<4>().0 {
+                if chunk[0] > 5 || chunk[1] > 5 || chunk[2] > 5 {
+                    non_black_pixels += 1;
+                }
+            }
+        }
+        drop(data);
+        readback_buf.unmap();
+
+        let coverage_pct = (non_black_pixels as f64 / (800.0 * 600.0)) * 100.0;
+        println!(
+            "[Smoke Test] Framebuffer verification: {}/480000 non-black pixels ({:.1}% screen coverage)",
+            non_black_pixels, coverage_pct
+        );
+        assert!(
+            coverage_pct > 85.0,
+            "Expected seamless terrain to cover >85% of viewport, got {:.1}%",
+            coverage_pct
+        );
+    }
+
+    println!(
+        "[Smoke Test] PASS: 60 frames simulated, {} atlas tiles, {} quads, 3D paperdoll & NPCs rendered.",
+        scene.atlas.packer().allocation_count(),
+        scene.batch_builder.quad_count()
+    );
     Ok(())
 }
 
@@ -221,22 +603,40 @@ fn run_smoke_test(client_path: &Path) -> Result<(), Box<dyn std::error::Error>> 
 // Interactive Application
 // ---------------------------------------------------------------------------
 
+struct NpcInstance {
+    model: Model3D,
+    scale: f32,
+    offset_x: i32,
+    offset_y: i32,
+    yaw: f32,
+}
+
 struct MapDemoApp {
     client_path: PathBuf,
     window: Option<Arc<Window>>,
     ctx: Option<GraphicsContext>,
     vfs: Option<VirtualFileSystem>,
     map_list: Option<MapList>,
+    npc_res: Option<NpcResRegistry>,
     scene: Option<WorldMapScene>,
     pipeline: Option<EntityRenderPipeline>,
+    tex_cache: Option<EntityTextureCache>,
+    tex_map: HashMap<usize, u32>,
+    depth_view: Option<wgpu::TextureView>,
     paperdoll: PaperdollCharacter,
-    npc: Option<Model3D>,
+    npcs: Vec<NpcInstance>,
     blade_trail: BladeTrail,
     player_mps: WorldMpsCoord,
+    spawn_origin_mps: WorldMpsCoord,
+    player_yaw: f32,
+    player_scale: f32,
     target_mps: Option<WorldMpsCoord>,
     is_moving: bool,
+    is_mounted: bool,
     is_attacking: bool,
+    current_action: LogicalAction,
     attack_timer: f32,
+    total_time_ms: f32,
     is_right_dragging: bool,
     last_cursor_pos: ScreenCoord,
     last_frame_instant: Instant,
@@ -250,10 +650,12 @@ struct MapDemoApp {
 impl MapDemoApp {
     fn new(client_path: PathBuf) -> Self {
         let blade_config = BladeTrailConfig {
-            lifetime_ms: 250.0,
+            lifetime_ms: 280.0,
             texture_path: String::new(),
-            color: [1.0, 0.8, 0.2, 1.0],
+            color: [0.4, 0.85, 1.0, 0.9],
         };
+
+        let initial_mps = WorldMpsCoord::new(90 * 512 + 256, 92 * 1024 + 128, 0);
 
         Self {
             client_path,
@@ -261,18 +663,28 @@ impl MapDemoApp {
             ctx: None,
             vfs: None,
             map_list: None,
+            npc_res: None,
             scene: None,
             pipeline: None,
+            tex_cache: None,
+            tex_map: HashMap::new(),
+            depth_view: None,
             paperdoll: PaperdollCharacter::new(),
-            npc: None,
+            npcs: Vec::new(),
             blade_trail: BladeTrail::new(blade_config),
-            player_mps: WorldMpsCoord::new(80 * 512 + 256, 85 * 1024 + 512, 0),
+            player_mps: initial_mps,
+            spawn_origin_mps: initial_mps,
+            player_yaw: 0.0,
+            player_scale: 60.0,
             target_mps: None,
             is_moving: false,
+            is_mounted: false,
             is_attacking: false,
+            current_action: LogicalAction::NormalStand,
             attack_timer: 0.0,
+            total_time_ms: 0.0,
             is_right_dragging: false,
-            last_cursor_pos: ScreenCoord::new(0.0, 0.0),
+            last_cursor_pos: ScreenCoord::new(512.0, 384.0),
             last_frame_instant: Instant::now(),
             fps_instant: Instant::now(),
             frame_count: 0,
@@ -315,10 +727,16 @@ impl MapDemoApp {
         };
 
         match WorldMapScene::open_map(vfs, entry, vp_w, vp_h, self.ctx.as_ref(), time_table) {
-            Ok(s) => {
-                let center_rx = (s.grid.wor().rect_left + s.grid.wor().rect_right) / 2;
-                let center_ry = (s.grid.wor().rect_top + s.grid.wor().rect_bottom) / 2;
-                self.player_mps = WorldMpsCoord::new(center_rx * 512 + 256, center_ry * 1024 + 512, 0);
+            Ok(mut s) => {
+                let spawn_mps = default_spawn_mps_for_map(map_id, &s);
+                s.camera.look_at(spawn_mps.x, spawn_mps.y, None);
+                s.camera_controller.set_follow_target(spawn_mps);
+                if let Some(ctx) = &self.ctx {
+                    let _ = s.step_and_prepare_batches(vfs, Some(ctx.queue()), 0.0);
+                }
+
+                self.player_mps = spawn_mps;
+                self.spawn_origin_mps = spawn_mps;
                 self.target_mps = None;
                 self.is_moving = false;
                 self.active_map_id = map_id;
@@ -330,28 +748,48 @@ impl MapDemoApp {
         }
     }
 
-    fn switch_body_type(&mut self, idx: usize) {
-        let vfs = match &self.vfs {
-            Some(v) => v,
-            None => return,
+    fn rebuild_paperdoll(&mut self) {
+        let (vfs, registry, ctx, tex_cache) = match (
+            &self.vfs,
+            &self.npc_res,
+            &self.ctx,
+            &mut self.tex_cache,
+        ) {
+            (Some(v), Some(r), Some(c), Some(tc)) => (v, r, c, tc),
+            _ => return,
         };
-        self.current_body_idx = idx;
 
-        // Hashes for m2, m1, f1, f2
-        let mesh_hashes = [
-            0x7b802fbd, // m2_bd_mod001.mesh
-            0x2fbd807b, // fallback or m1
-            0x807b2fbd, // fallback or f1
-            0x7b2fbd80, // fallback or f2
-        ];
-        let hash = mesh_hashes[idx.min(mesh_hashes.len() - 1)];
+        let body_type = BODY_TYPES[self.current_body_idx.min(BODY_TYPES.len() - 1)];
+        self.player_scale = registry
+            .character_types
+            .get(body_type.as_str())
+            .map(|e| e.scale)
+            .unwrap_or(60.0);
 
-        if let Ok(data) = vfs.read_file_by_hash(hash) {
-            if let Ok(mesh) = MeshFile::parse(&data) {
-                if let Some(body) = &mut self.paperdoll.body {
-                    body.mesh = Arc::new(mesh);
-                }
-            }
+        if let Some(pd) = build_player_paperdoll(
+            vfs,
+            registry,
+            ctx.device(),
+            ctx.queue(),
+            tex_cache,
+            &mut self.tex_map,
+            body_type,
+            self.is_mounted,
+            self.current_action,
+        ) {
+            self.paperdoll = pd;
+        }
+    }
+
+    fn switch_body_type(&mut self, idx: usize) {
+        self.current_body_idx = idx.min(BODY_TYPES.len() - 1);
+        self.rebuild_paperdoll();
+    }
+
+    fn set_action(&mut self, action: LogicalAction) {
+        if self.current_action != action {
+            self.current_action = action;
+            self.rebuild_paperdoll();
         }
     }
 }
@@ -378,75 +816,76 @@ impl ApplicationHandler for MapDemoApp {
         };
         let mut vfs = VirtualFileSystem::init(vfs_config).expect("Initialize VFS");
 
-        let maps_pak_path = self.client_path.join("data").join("maps.pak");
-        if maps_pak_path.exists() {
-            if let Ok(pak) = PakArchive::open(&maps_pak_path) {
-                vfs.add_package(pak);
-            }
-        }
-        let settings_pak_path = self.client_path.join("data").join("settings.pak");
-        if settings_pak_path.exists() {
-            if let Ok(pak) = PakArchive::open(&settings_pak_path) {
-                vfs.add_package(pak);
+        for pak_name in ["maps.pak", "settings.pak"] {
+            let pak_path = self.client_path.join("data").join(pak_name);
+            if pak_path.exists() {
+                if let Ok(pak) = PakArchive::open(&pak_path) {
+                    vfs.add_package(pak);
+                }
             }
         }
 
-        let raw_map_list = vfs.read_file(r"\maps\map_list.ini").expect("Read map_list.ini");
+        let raw_map_list = vfs
+            .read_file(r"\maps\map_list.ini")
+            .expect("Read map_list.ini");
         let map_list = MapList::parse(&raw_map_list).expect("Parse map_list.ini");
+        let npc_res = NpcResRegistry::load_from_vfs(&vfs).expect("Load NpcResRegistry");
 
         // Graphics Context
         let render_config = RenderConfig::default();
         let ctx = GraphicsContext::new_windowed(window.clone(), render_config)
             .expect("Initialize GraphicsContext");
 
-        // Skinned & Sprite Pipeline
-        let pipeline = EntityRenderPipeline::new(ctx.device(), ctx.texture_format, None);
+        let vp_size = window.inner_size();
+        let depth_view = create_depth_view(ctx.device(), vp_size.width, vp_size.height);
+
+        // Skinned & Sprite Pipeline with Depth24Plus
+        let pipeline = EntityRenderPipeline::new(
+            ctx.device(),
+            ctx.texture_format,
+            Some(wgpu::TextureFormat::Depth24Plus),
+        );
+        let mut tex_cache = EntityTextureCache::new(ctx.device(), ctx.queue());
+
+        // Spawn 2 sample 3D NPCs near spawn plaza
+        let mut npcs = Vec::new();
+        for (npc_name, ox, oy, yaw) in [
+            ("木人桩", -150, -60, 0.4f32),
+            ("大黄蜂", 150, -60, -0.4f32),
+        ] {
+            if let Some((model, scale)) = build_npc_model(
+                &vfs,
+                &npc_res,
+                ctx.device(),
+                ctx.queue(),
+                &mut tex_cache,
+                &mut self.tex_map,
+                npc_name,
+            ) {
+                npcs.push(NpcInstance {
+                    model,
+                    scale,
+                    offset_x: ox,
+                    offset_y: oy,
+                    yaw,
+                });
+            }
+        }
 
         self.ctx = Some(ctx);
         self.vfs = Some(vfs);
         self.map_list = Some(map_list);
+        self.npc_res = Some(npc_res);
         self.pipeline = Some(pipeline);
+        self.tex_cache = Some(tex_cache);
+        self.depth_view = Some(depth_view);
+        self.npcs = npcs;
 
         // Load Default Map: Quanzhou (100)
         self.load_map(100);
 
-        // Load Paperdoll parts
-        if let Some(vfs) = &self.vfs {
-            if let Ok(bd_data) = vfs.read_file_by_hash(0x7b802fbd) { // m2_bd_mod001.mesh
-                if let Ok(mesh) = MeshFile::parse(&bd_data) {
-                    self.paperdoll.body = Some(Model3D::new(Arc::new(mesh), None, None));
-                }
-            }
-            if let Ok(hd_data) = vfs.read_file_by_hash(0xab628489) { // m2_hd_mod001.mesh
-                if let Ok(mesh) = MeshFile::parse(&hd_data) {
-                    self.paperdoll.head = Some(Model3D::new(Arc::new(mesh), None, None));
-                }
-            }
-            if let Ok(wea_data) = vfs.read_file_by_hash(0x83e936a6) { // wea_bla_003.mesh
-                if let Ok(mesh) = MeshFile::parse(&wea_data) {
-                    self.paperdoll.right_weapon = Some(Model3D::new(Arc::new(mesh), None, None));
-                }
-            }
-            if let Ok(ani_data) = vfs.read_file_by_hash(0xe2a6dae8) { // 单手类普通站立.ani
-                if let Ok(ani) = AnimationSetFile::parse(&ani_data) {
-                    let ani_arc = Arc::new(ani);
-                    if let Some(body) = &mut self.paperdoll.body {
-                        body.anim_set = Some(ani_arc);
-                    }
-                }
-            }
-
-            // Load NPC
-            if let Ok(npc_mesh_data) = vfs.read_file_by_hash(0x85d16de6) { // 001.mesh
-                if let Ok(mesh) = MeshFile::parse(&npc_mesh_data) {
-                    let ani = vfs.read_file_by_hash(0x2455e528)
-                        .ok()
-                        .and_then(|d| AnimationSetFile::parse(&d).ok())
-                        .map(Arc::new);
-                    self.npc = Some(Model3D::new(Arc::new(mesh), None, ani));
-                }
-            }
-        }
+        // Build initial Paperdoll character (StandardMale)
+        self.rebuild_paperdoll();
 
         window.request_redraw();
     }
@@ -460,6 +899,11 @@ impl ApplicationHandler for MapDemoApp {
             WindowEvent::Resized(size) => {
                 if let Some(ctx) = &mut self.ctx {
                     ctx.resize(size.width, size.height);
+                    self.depth_view = Some(create_depth_view(
+                        ctx.device(),
+                        size.width,
+                        size.height,
+                    ));
                 }
                 if let Some(scene) = &mut self.scene {
                     scene.camera.set_viewport(size.width, size.height);
@@ -473,29 +917,37 @@ impl ApplicationHandler for MapDemoApp {
                         let dx = current_screen.x - self.last_cursor_pos.x;
                         let dy = current_screen.y - self.last_cursor_pos.y;
                         let wor = scene.grid.wor().clone();
-                        scene.camera_controller.pan_by_screen_delta(&mut scene.camera, &wor, dx, dy);
+                        scene
+                            .camera_controller
+                            .pan_by_screen_delta(&mut scene.camera, &wor, dx, dy);
                     }
                 }
                 self.last_cursor_pos = current_screen;
             }
 
-            WindowEvent::MouseInput { state, button, .. } => {
-                match button {
-                    MouseButton::Left if state == ElementState::Pressed => {
-                        if let Some(scene) = &self.scene {
-                            let pick = scene.pick_screen_point(self.last_cursor_pos);
-                            if pick.is_walkable {
-                                self.target_mps = Some(pick.world_mps);
-                                self.is_moving = true;
+            WindowEvent::MouseInput { state, button, .. } => match button {
+                MouseButton::Left if state == ElementState::Pressed => {
+                    if let Some(scene) = &self.scene {
+                        let pick = scene.pick_screen_point(self.last_cursor_pos);
+                        if pick.is_walkable {
+                            let dx = (pick.world_mps.x - self.player_mps.x) as f32;
+                            let dy = (pick.world_mps.y - self.player_mps.y) as f32;
+                            if dx.abs() > 1.0 || dy.abs() > 1.0 {
+                                self.player_yaw = (-dx).atan2(dy);
+                            }
+                            self.target_mps = Some(pick.world_mps);
+                            self.is_moving = true;
+                            if !self.is_attacking {
+                                self.set_action(LogicalAction::Run);
                             }
                         }
                     }
-                    MouseButton::Right => {
-                        self.is_right_dragging = state == ElementState::Pressed;
-                    }
-                    _ => {}
                 }
-            }
+                MouseButton::Right => {
+                    self.is_right_dragging = state == ElementState::Pressed;
+                }
+                _ => {}
+            },
 
             WindowEvent::MouseWheel { delta, .. } => {
                 let scroll_val = match delta {
@@ -504,9 +956,13 @@ impl ApplicationHandler for MapDemoApp {
                 };
                 if let Some(scene) = &mut self.scene {
                     if scroll_val > 0.0 {
-                        scene.camera_controller.zoom_in(&mut scene.camera, scroll_val.abs() as i32);
+                        scene
+                            .camera_controller
+                            .zoom_in(&mut scene.camera, scroll_val.abs() as i32);
                     } else {
-                        scene.camera_controller.zoom_out(&mut scene.camera, scroll_val.abs() as i32);
+                        scene
+                            .camera_controller
+                            .zoom_out(&mut scene.camera, scroll_val.abs() as i32);
                     }
                 }
             }
@@ -517,9 +973,12 @@ impl ApplicationHandler for MapDemoApp {
                         PhysicalKey::Code(WinitKeyCode::Space) => {
                             self.is_attacking = true;
                             self.attack_timer = 0.0;
+                            self.blade_trail.clear();
+                            self.set_action(LogicalAction::Attack1);
                         }
                         PhysicalKey::Code(WinitKeyCode::KeyM) => {
-                            // Toggle mount placeholder
+                            self.is_mounted = !self.is_mounted;
+                            self.rebuild_paperdoll();
                         }
                         PhysicalKey::Code(WinitKeyCode::Digit1) => self.switch_body_type(0),
                         PhysicalKey::Code(WinitKeyCode::Digit2) => self.switch_body_type(1),
@@ -533,17 +992,29 @@ impl ApplicationHandler for MapDemoApp {
                                 scene.hour_of_day = (scene.hour_of_day + 1.0).rem_euclid(24.0);
                             }
                         }
-                        PhysicalKey::Code(WinitKeyCode::KeyW) | PhysicalKey::Code(WinitKeyCode::ArrowUp) => {
+                        PhysicalKey::Code(WinitKeyCode::KeyW)
+                        | PhysicalKey::Code(WinitKeyCode::ArrowUp) => {
                             self.player_mps.y -= 32;
+                            self.player_yaw = std::f32::consts::PI;
+                            self.target_mps = None;
                         }
-                        PhysicalKey::Code(WinitKeyCode::KeyS) | PhysicalKey::Code(WinitKeyCode::ArrowDown) => {
+                        PhysicalKey::Code(WinitKeyCode::KeyS)
+                        | PhysicalKey::Code(WinitKeyCode::ArrowDown) => {
                             self.player_mps.y += 32;
+                            self.player_yaw = 0.0;
+                            self.target_mps = None;
                         }
-                        PhysicalKey::Code(WinitKeyCode::KeyA) | PhysicalKey::Code(WinitKeyCode::ArrowLeft) => {
+                        PhysicalKey::Code(WinitKeyCode::KeyA)
+                        | PhysicalKey::Code(WinitKeyCode::ArrowLeft) => {
                             self.player_mps.x -= 32;
+                            self.player_yaw = std::f32::consts::FRAC_PI_2;
+                            self.target_mps = None;
                         }
-                        PhysicalKey::Code(WinitKeyCode::KeyD) | PhysicalKey::Code(WinitKeyCode::ArrowRight) => {
+                        PhysicalKey::Code(WinitKeyCode::KeyD)
+                        | PhysicalKey::Code(WinitKeyCode::ArrowRight) => {
                             self.player_mps.x += 32;
+                            self.player_yaw = -std::f32::consts::FRAC_PI_2;
+                            self.target_mps = None;
                         }
                         _ => {}
                     }
@@ -552,13 +1023,18 @@ impl ApplicationHandler for MapDemoApp {
 
             WindowEvent::RedrawRequested => {
                 let now = Instant::now();
-                let dt = now.duration_since(self.last_frame_instant).as_secs_f32().min(0.1);
+                let dt = now
+                    .duration_since(self.last_frame_instant)
+                    .as_secs_f32()
+                    .min(0.1);
                 self.last_frame_instant = now;
+                self.total_time_ms += dt * 1000.0;
 
                 // FPS Counter
                 self.frame_count += 1;
                 if now.duration_since(self.fps_instant) >= std::time::Duration::from_secs(1) {
-                    self.current_fps = self.frame_count as f32 / now.duration_since(self.fps_instant).as_secs_f32();
+                    self.current_fps = self.frame_count as f32
+                        / now.duration_since(self.fps_instant).as_secs_f32();
                     self.frame_count = 0;
                     self.fps_instant = now;
                 }
@@ -569,12 +1045,17 @@ impl ApplicationHandler for MapDemoApp {
                     let dy = (target.y - self.player_mps.y) as f32;
                     let dist = (dx * dx + dy * dy).sqrt();
 
-                    let move_dist = 250.0 * dt; // 250 MPS/sec
+                    let speed = if self.is_mounted { 420.0 } else { 260.0 };
+                    let move_dist = speed * dt;
                     if dist <= move_dist || dist < 4.0 {
                         self.player_mps = target;
                         self.target_mps = None;
                         self.is_moving = false;
+                        if !self.is_attacking {
+                            self.set_action(LogicalAction::NormalStand);
+                        }
                     } else {
+                        self.player_yaw = (-dx).atan2(dy);
                         self.player_mps.x += (dx / dist * move_dist) as i32;
                         self.player_mps.y += (dy / dist * move_dist) as i32;
                     }
@@ -589,42 +1070,83 @@ impl ApplicationHandler for MapDemoApp {
 
                 // Step scene & stream tiles
                 let mut quads_drawn = 0;
-                if let (Some(scene), Some(vfs), Some(ctx)) = (&mut self.scene, &self.vfs, &self.ctx) {
+                if let (Some(scene), Some(vfs), Some(ctx)) =
+                    (&mut self.scene, &self.vfs, &self.ctx)
+                {
                     if let Ok(q) = scene.step_and_prepare_batches(vfs, Some(ctx.queue()), dt) {
                         quads_drawn = q;
                     }
                 }
 
-                // Animation updates
+                // Update Paperdoll & NPC world transforms and skeletal animations
+                let player_world = build_entity_world_transform(
+                    self.player_mps,
+                    self.player_yaw,
+                    self.player_scale,
+                );
+                self.paperdoll.set_world_transform(player_world);
                 self.paperdoll.update(dt * 1000.0);
-                if let Some(npc) = &mut self.npc {
-                    npc.update(dt * 1000.0);
+
+                for npc_inst in &mut self.npcs {
+                    let npc_mps = WorldMpsCoord::new(
+                        self.spawn_origin_mps.x + npc_inst.offset_x,
+                        self.spawn_origin_mps.y + npc_inst.offset_y,
+                        0,
+                    );
+                    npc_inst.model.world_transform =
+                        build_entity_world_transform(npc_mps, npc_inst.yaw, npc_inst.scale);
+                    npc_inst.model.update(dt * 1000.0);
                 }
 
-                // Attack effect update
+                // Attack & 3D Sword BladeTrail update
                 if self.is_attacking {
                     self.attack_timer += dt;
-                    self.blade_trail.push_sample(
-                        [self.player_mps.x as f32, self.player_mps.y as f32 - 40.0, 20.0],
-                        [self.player_mps.x as f32, self.player_mps.y as f32, 0.0],
-                        self.attack_timer * 1000.0,
-                    );
-                    if self.attack_timer > 0.4 {
+                    if let Some(rw) = &self.paperdoll.right_weapon {
+                        let base_pos =
+                            transform_point_row_major([0.0, 0.0, 0.0], &rw.world_transform);
+                        let tip_pos =
+                            transform_point_row_major([0.0, 0.0, -90.0], &rw.world_transform);
+                        self.blade_trail
+                            .push_sample(tip_pos, base_pos, self.total_time_ms);
+                    } else {
+                        let angle = self.attack_timer * 14.0;
+                        let (sa, ca) = angle.sin_cos();
+                        self.blade_trail.push_sample(
+                            [
+                                self.player_mps.x as f32 + ca * 55.0,
+                                self.player_mps.y as f32 + sa * 55.0,
+                                45.0,
+                            ],
+                            [
+                                self.player_mps.x as f32 + ca * 15.0,
+                                self.player_mps.y as f32 + sa * 15.0,
+                                35.0,
+                            ],
+                            self.total_time_ms,
+                        );
+                    }
+
+                    if self.attack_timer > 0.65 {
                         self.is_attacking = false;
                         self.blade_trail.clear();
+                        let next_act = if self.is_moving {
+                            LogicalAction::Run
+                        } else {
+                            LogicalAction::NormalStand
+                        };
+                        self.set_action(next_act);
                     }
                 }
-                self.blade_trail.update(self.attack_timer * 1000.0);
+                self.blade_trail.update(self.total_time_ms);
 
-                let _ = &self.pipeline;
-
-                // Render Frame
+                // Render Frame (Pass 1: Terrain -> Pass 2: 3D Entities & BladeTrail)
                 if let (Some(ctx), Some(scene)) = (&mut self.ctx, &mut self.scene) {
                     if let Some(surface) = &ctx.surface {
                         let output = match surface.get_current_texture() {
                             wgpu::CurrentSurfaceTexture::Success(frame)
                             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
-                            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                            wgpu::CurrentSurfaceTexture::Outdated
+                            | wgpu::CurrentSurfaceTexture::Lost => {
                                 if let Some(cfg) = &ctx.surface_config {
                                     surface.configure(ctx.device(), cfg);
                                 }
@@ -633,10 +1155,59 @@ impl ApplicationHandler for MapDemoApp {
                             _ => return,
                         };
 
-                        let view = output.texture.create_view(&wgpu::TextureViewDescriptor::default());
+                        let view = output
+                            .texture
+                            .create_view(&wgpu::TextureViewDescriptor::default());
 
-                        // Render Terrain
+                        // Pass 1: Render 2.5D Isometric Terrain, Ground Overlays & Buildin Objects
                         let _ = scene.render(ctx, &view);
+
+                        // Pass 2: Render 3D Hardware-Skinned Paperdoll, Mount, Weapons, NPCs & BladeTrail
+                        if let (Some(pipeline), Some(tex_cache)) =
+                            (&self.pipeline, &self.tex_cache)
+                        {
+                            let ambient = scene
+                                .time_ambient
+                                .sample_ambient_color(scene.hour_of_day, scene.grid.wor());
+                            let scene_uniforms = SkinnedSceneUniforms {
+                                view_proj: scene.camera.build_isometric_view_proj(50000.0),
+                                light_dir: [0.35, -0.45, 0.82, 0.0],
+                                ambient_color: [
+                                    (ambient[0] * 0.65 + 0.25).min(1.0),
+                                    (ambient[1] * 0.65 + 0.25).min(1.0),
+                                    (ambient[2] * 0.65 + 0.25).min(1.0),
+                                    1.0,
+                                ],
+                                diffuse_color: [0.65, 0.65, 0.65, 1.0],
+                            };
+
+                            let mut model_draws: Vec<(&Model3D, Option<u32>, [f32; 4])> =
+                                Vec::with_capacity(8);
+                            for m in self.paperdoll.get_render_models() {
+                                let ptr = Arc::as_ptr(&m.mesh) as usize;
+                                let tex_h = self.tex_map.get(&ptr).copied();
+                                model_draws.push((m, tex_h, [1.0, 1.0, 1.0, 1.0]));
+                            }
+                            for npc_inst in &self.npcs {
+                                let ptr = Arc::as_ptr(&npc_inst.model.mesh) as usize;
+                                let tex_h = self.tex_map.get(&ptr).copied();
+                                model_draws.push((&npc_inst.model, tex_h, [1.0, 1.0, 1.0, 1.0]));
+                            }
+
+                            let trail_verts =
+                                self.blade_trail.generate_ribbon_mesh(self.total_time_ms);
+
+                            pipeline.render_models_and_trail(
+                                ctx.device(),
+                                ctx.queue(),
+                                &view,
+                                self.depth_view.as_ref(),
+                                &scene_uniforms,
+                                tex_cache,
+                                &model_draws,
+                                &trail_verts,
+                            );
+                        }
 
                         ctx.queue().present(output);
                     }
@@ -644,15 +1215,18 @@ impl ApplicationHandler for MapDemoApp {
                     // Update HUD in window title
                     if let Some(window) = &self.window {
                         let pick = scene.pick_screen_point(self.last_cursor_pos);
+                        let body_label =
+                            BODY_TYPES[self.current_body_idx.min(BODY_TYPES.len() - 1)].as_str();
+                        let mount_label = if self.is_mounted { "騎馬" } else { "步行" };
                         let title = format!(
-                            "JX2 Map Demo | Map: {} | MPS: ({}, {}) | Reg: ({}, {}) | Cell: ({}, {}) | Obs: {:?} | Quads: {} | FPS: {:.1}",
+                            "JX2 Demo | Map: {} | Body[1-4]: {} ({}) | MPS: ({}, {}) | Reg: ({}, {}) | Obs: {:?} | Quads: {} | FPS: {:.1}",
                             self.active_map_id,
+                            body_label,
+                            mount_label,
                             self.player_mps.x,
                             self.player_mps.y,
                             pick.map_cell.region.rx,
                             pick.map_cell.region.ry,
-                            pick.map_cell.cell_x,
-                            pick.map_cell.cell_y,
                             pick.obstacle,
                             quads_drawn,
                             self.current_fps

@@ -382,12 +382,17 @@ impl IsometricCamera {
         };
 
         let col0 = [2.0 * scale / w, 0.0, 0.0, 0.0];
-        let col1 = [0.0, -scale / h, 1.0 / (2.0 * depth_half), 0.0];
-        let col2 = [0.0, 2.0 * scale * elevation_factor / h, 0.5 / (2.0 * depth_half), 0.0];
+        let col1 = [0.0, -scale / h, -1.0 / (2.0 * depth_half), 0.0];
+        let col2 = [
+            0.0,
+            2.0 * scale * elevation_factor / h,
+            -0.5 / (2.0 * depth_half),
+            0.0,
+        ];
         let col3 = [
             -(2.0 * scale / w) * cam_x,
             (scale / h) * cam_y - (2.0 * scale * elevation_factor / h) * focus_z,
-            0.5 - cam_y / (2.0 * depth_half),
+            0.5 + cam_y / (2.0 * depth_half),
             1.0,
         ];
 
@@ -428,6 +433,30 @@ impl IsometricCamera {
     pub fn mps_to_map(mps: WorldMpsCoord) -> MapCellCoord {
         mps_to_map(mps)
     }
+}
+
+/// Builds a 4x4 Direct3D row-major Model-to-World transformation matrix for a 3D entity
+/// standing at `mps` with yaw angle `yaw_radians` (`0.0` = facing South / towards viewer)
+/// and scale percentage `scale_pct` (e.g. `60.0` for standard character, `50.0` for NPC).
+///
+/// Maps 3D Model Space `(mx, my_up, mz_depth)` to 2.5D World MPS Space `(wx, wy, wz_elevation)`
+/// so that `my_up` projects straight up on screen without vertical distortion.
+pub fn build_entity_world_transform(
+    mps: WorldMpsCoord,
+    yaw_radians: f32,
+    scale_pct: f32,
+) -> [[f32; 4]; 4] {
+    let s = (scale_pct / 100.0).max(0.01);
+    let elev_factor = Z_ELEVATION_FACTOR as f32 / (1 << Z_ELEVATION_SHIFT) as f32; // 887.0 / 512.0
+    let s_z = s / elev_factor;
+    let (sin_y, cos_y) = yaw_radians.sin_cos();
+
+    [
+        [s * cos_y, s * sin_y, 0.0, 0.0],
+        [0.0, 0.0, s_z, 0.0],
+        [-s * sin_y, s * cos_y, 0.0, 0.0],
+        [mps.x as f32, mps.y as f32, mps.z as f32, 1.0],
+    ]
 }
 
 #[cfg(test)]

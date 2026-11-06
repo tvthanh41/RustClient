@@ -64,7 +64,7 @@ impl WorldMapScene {
         let time_ambient = time_table.unwrap_or_default();
         let hour_of_day = 12.0f32; // Default to noon (full daylight)
 
-        let atlas = TerrainTextureAtlas::new(2048, 2048, ctx.map(|c| c.device()));
+        let atlas = TerrainTextureAtlas::new(4096, 4096, ctx.map(|c| c.device()));
         let queue = ctx.map(|c| c.queue());
 
         let renderer = ctx.map(|c| TerrainRenderer::new(c, c.config.max_batched_quad_count));
@@ -118,7 +118,8 @@ impl WorldMapScene {
                 let hash = jx2_vfs::hash_bytes(&tile.spr_path_bytes);
                 let upload_res = if let Ok(data) = vfs.read_file_by_hash(hash) {
                     if let Ok(spr) = SprFile::parse(&data) {
-                        let frame_idx = (tile.frame_index as usize).min(spr.frame_count().saturating_sub(1));
+                        let frame_idx =
+                            (tile.frame_index as usize).min(spr.frame_count().saturating_sub(1));
                         if let Ok(decoded) = spr.decode_frame(frame_idx) {
                             if decoded.width > 0 && decoded.height > 0 && !decoded.rgba.is_empty() {
                                 self.atlas.upload_tile(
@@ -162,7 +163,36 @@ impl WorldMapScene {
                 let hash = jx2_vfs::hash_bytes(&obj.spr_path_bytes);
                 if let Ok(data) = vfs.read_file_by_hash(hash) {
                     if let Ok(spr) = SprFile::parse(&data) {
-                        let frame_idx = (obj.frame_index as usize).min(spr.frame_count().saturating_sub(1));
+                        let frame_idx =
+                            (obj.frame_index as usize).min(spr.frame_count().saturating_sub(1));
+                        if let Ok(decoded) = spr.decode_frame(frame_idx) {
+                            if decoded.width > 0 && decoded.height > 0 && !decoded.rgba.is_empty() {
+                                let _ = self.atlas.upload_tile(
+                                    queue,
+                                    key,
+                                    decoded.width as u32,
+                                    decoded.height as u32,
+                                    &decoded.rgba,
+                                );
+                                uploaded_count += 1;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Process Section 5 Buildin Scene Objects (trees, shops, houses, walls)
+            for obj in &region.buildin_objects {
+                let key = TileAtlasKey::from_path_bytes(&obj.spr_path_bytes, obj.frame_index);
+                if self.atlas.packer().contains(&key) {
+                    continue;
+                }
+
+                let hash = jx2_vfs::hash_bytes(&obj.spr_path_bytes);
+                if let Ok(data) = vfs.read_file_by_hash(hash) {
+                    if let Ok(spr) = SprFile::parse(&data) {
+                        let frame_idx =
+                            (obj.frame_index as usize).min(spr.frame_count().saturating_sub(1));
                         if let Ok(decoded) = spr.decode_frame(frame_idx) {
                             if decoded.width > 0 && decoded.height > 0 && !decoded.rgba.is_empty() {
                                 let _ = self.atlas.upload_tile(

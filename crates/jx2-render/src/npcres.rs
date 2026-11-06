@@ -565,6 +565,64 @@ impl NpcResRegistry {
         })
     }
 
+    /// Resolves a default playable Paperdoll loadout for any of the 4 `CharacterBodyType`s,
+    /// automatically picking the first valid Head, Body, Leg, and optional Mount that exists in `vfs`.
+    pub fn resolve_default_player_paperdoll(
+        &self,
+        vfs: &VirtualFileSystem,
+        body_type: CharacterBodyType,
+        mounted: bool,
+        weapon: Option<&str>,
+        action: LogicalAction,
+    ) -> Result<PlayerPaperdollResolvedRes, RenderError> {
+        let type_name = body_type.as_str();
+        let char_entry = self.character_types.get(type_name).ok_or_else(|| {
+            RenderError::NpcResError(format!("CharacterBodyType not found: {}", type_name))
+        })?;
+        let base_dir = char_entry.base_dir.trim_end_matches('\\');
+
+        let find_part = |table_name: &str| -> Option<String> {
+            let mut candidates: Vec<(&String, &String)> = self
+                .equipment_parts
+                .iter()
+                .filter_map(|((tbl, disp), (mesh, _mtl))| {
+                    if tbl == table_name && !mesh.is_empty() && disp != "马00" {
+                        Some((disp, mesh))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            candidates.sort_by(|a, b| a.0.cmp(b.0));
+            for (disp, mesh) in &candidates {
+                let full_mesh = format!(r"{}\{}", base_dir, mesh);
+                if vfs.contains_hash(hash_gbk_path(&full_mesh)) {
+                    return Some((*disp).clone());
+                }
+            }
+            candidates.first().map(|(disp, _)| (*disp).clone())
+        };
+
+        let head_eq = find_part(&char_entry.head_table);
+        let body_eq = find_part(&char_entry.body_table);
+        let leg_eq = find_part(&char_entry.leg_table);
+        let mount_eq = if mounted {
+            find_part(&char_entry.mount_table)
+        } else {
+            None
+        };
+
+        let query = PlayerEquipmentQuery {
+            head: head_eq.as_deref(),
+            body: body_eq.as_deref(),
+            leg: leg_eq.as_deref(),
+            mount: mount_eq.as_deref(),
+            weapon,
+        };
+
+        self.resolve_player_paperdoll(body_type, &query, action)
+    }
+
     /// Parses `人物类型.txt` into `character_types`.
     pub fn parse_character_types(&mut self, tab: &TabDocument) {
         let col_disp = tab.find_column("人物显示类型");

@@ -296,3 +296,4 @@ mod tests {
         assert_eq!(&img.rgba[12..16], &[0, 255, 0, 100]);
     }
 }
+

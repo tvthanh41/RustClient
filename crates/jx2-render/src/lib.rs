@@ -31,14 +31,16 @@ pub use atlas::{AtlasAllocation, ShelfAtlasPacker, TerrainTextureAtlas, TileAtla
 pub use camera_controller::{CameraController, CameraMode, MapPickResult, MAX_ZOOM, MIN_ZOOM};
 pub use context::{GraphicsContext, RenderConfig};
 pub use coords::{
-    map_to_mps, mps_to_map, IsometricCamera, MapCellCoord, RegionCoord, ScreenCoord, WorldMpsCoord,
-    BASE_ZOOM_DIVISOR, BASE_ZOOM_OFFSET, CELL_MPS_SIZE, DEFAULT_CAMERA_ZOOM, LOOKAT_Y_OFFSET,
-    REGION_CELL_HEIGHT, REGION_CELL_WIDTH, REGION_MPS_HEIGHT, REGION_MPS_WIDTH,
-    SUBCELL_FIXED_SCALE, SUBCELL_FIXED_SHIFT, Z_ELEVATION_FACTOR, Z_ELEVATION_SHIFT,
+    build_entity_world_transform, map_to_mps, mps_to_map, IsometricCamera, MapCellCoord,
+    RegionCoord, ScreenCoord, WorldMpsCoord, BASE_ZOOM_DIVISOR, BASE_ZOOM_OFFSET, CELL_MPS_SIZE,
+    DEFAULT_CAMERA_ZOOM, LOOKAT_Y_OFFSET, REGION_CELL_HEIGHT, REGION_CELL_WIDTH,
+    REGION_MPS_HEIGHT, REGION_MPS_WIDTH, SUBCELL_FIXED_SCALE, SUBCELL_FIXED_SHIFT,
+    Z_ELEVATION_FACTOR, Z_ELEVATION_SHIFT,
 };
 pub use entity_pipeline::{
-    BonePaletteUniform, EntityRenderPipeline, GpuSkinnedVertex, GpuSpriteVertex, ModelUniforms,
-    SkinnedSceneUniforms, MAX_BONES_PER_PALETTE, SKINNED_MESH_SHADER_WGSL, SPRITE_SHADER_WGSL,
+    BonePaletteUniform, EntityRenderPipeline, EntityTextureCache, GpuSkinnedVertex,
+    GpuSpriteVertex, ModelUniforms, SkinnedSceneUniforms, MAX_BONES_PER_PALETTE,
+    SKINNED_MESH_SHADER_WGSL, SPRITE_SHADER_WGSL,
 };
 pub use error::RenderError;
 pub use fx::{
@@ -48,8 +50,8 @@ pub use fx::{
     EXTENDED_3E_HEADER_SIZE, MIN_3E_HEADER_SIZE,
 };
 pub use map_data::{
-    GroundObjectRef, GroundTileRef, MapList, MapListEntry, ObstacleKind, RegionData, TrapCell,
-    WorFile,
+    BuildinObjectRef, GroundObjectRef, GroundTileRef, MapList, MapListEntry, ObstacleKind,
+    RegionData, TrapCell, WorFile,
 };
 pub use material::{
     candidate_texture_virtual_paths, extract_filename, resolve_texture_virtual_path, D3dMaterial,

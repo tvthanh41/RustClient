@@ -9,8 +9,12 @@
 //! - 4 Alpha Blending modes: `Opaque`, `AlphaTest` (alpha < 0.5 discard), `AlphaBlend`, and `Additive`.
 //! - Seamless depth testing and 2.5D Isometric projection matching `world_to_screen`.
 
+use std::collections::HashMap;
+use wgpu::util::DeviceExt;
+
+use crate::fx::BladeRibbonVertex;
 use crate::mesh::MeshVertex;
-use crate::model::{SkeletalPose, MAT4_IDENTITY};
+use crate::model::{Model3D, SkeletalPose, MAT4_IDENTITY};
 use crate::scene_queue::BlendMode;
 use crate::spr_anim::SpriteQuad;
 
@@ -576,6 +580,417 @@ impl EntityRenderPipeline {
             BlendMode::AlphaBlend => &self.skinned_alpha_blend,
             BlendMode::Additive => &self.skinned_additive,
         }
+    }
+
+    /// Executes a GPU render pass drawing 3D hardware-skinned models (Paperdoll parts & NPCs)
+    /// and an optional 3D weapon `BladeTrail` ribbon over an already-rendered terrain target view.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_models_and_trail(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target_view: &wgpu::TextureView,
+        depth_view: Option<&wgpu::TextureView>,
+        scene_uniforms: &SkinnedSceneUniforms,
+        tex_cache: &EntityTextureCache,
+        models: &[(&Model3D, Option<u32>, [f32; 4])],
+        trail_vertices: &[BladeRibbonVertex],
+    ) {
+        if models.is_empty() && trail_vertices.is_empty() {
+            return;
+        }
+
+        let scene_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("jx2_skinned_scene_uniform_buf"),
+            contents: bytemuck::bytes_of(scene_uniforms),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+
+        let scene_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("jx2_skinned_scene_bg"),
+            layout: &self.scene_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: scene_buffer.as_entire_binding(),
+            }],
+        });
+
+        struct PreparedDraw {
+            vertex_buffer: wgpu::Buffer,
+            index_buffer: wgpu::Buffer,
+            index_count: u32,
+            bind_group: wgpu::BindGroup,
+            blend_mode: BlendMode,
+        }
+
+        let mut prepared = Vec::with_capacity(models.len() + 1);
+
+        for &(model, tex_hash, tint_color) in models {
+            if model.mesh.vertices.is_empty() || model.mesh.indices.is_empty() {
+                continue;
+            }
+
+            let morph_positions = model.evaluate_morph_positions();
+            let gpu_vertices: Vec<GpuSkinnedVertex> = model
+                .mesh
+                .vertices
+                .iter()
+                .enumerate()
+                .map(|(idx, v)| {
+                    let mut gv = GpuSkinnedVertex::from_mesh_vertex(v);
+                    if let Some(ref morph) = morph_positions {
+                        if let Some(&pos) = morph.get(idx) {
+                            gv.pos = pos;
+                            gv.bone_weights = [0.0; 4];
+                        }
+                    }
+                    gv
+                })
+                .collect();
+
+            let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("jx2_model_vb"),
+                contents: bytemuck::cast_slice(&gpu_vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+
+            let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("jx2_model_ib"),
+                contents: bytemuck::cast_slice(&model.mesh.indices),
+                usage: wgpu::BufferUsages::INDEX,
+            });
+
+            let pose = model.evaluate_pose();
+            let bone_uniform = BonePaletteUniform::from_pose(&pose);
+            let model_uniform = ModelUniforms {
+                world_transform: model.world_transform,
+                tint_color,
+            };
+
+            let model_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("jx2_model_uniform_buf"),
+                contents: bytemuck::bytes_of(&model_uniform),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+
+            let bone_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("jx2_bone_uniform_buf"),
+                contents: bytemuck::bytes_of(&bone_uniform),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+
+            let tex_view = tex_hash
+                .and_then(|h| tex_cache.get_view(h))
+                .unwrap_or(&tex_cache.fallback_view);
+
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("jx2_model_bg"),
+                layout: &self.model_bind_group_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: model_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: bone_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(tex_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::Sampler(&tex_cache.sampler),
+                    },
+                ],
+            });
+
+            let blend_mode = model
+                .material
+                .as_ref()
+                .and_then(|m| m.subsets.first())
+                .map(|s| {
+                    if s.flags.is_additive_blend() {
+                        BlendMode::Additive
+                    } else if s.flags.is_alpha_blend() {
+                        BlendMode::AlphaBlend
+                    } else if s.flags.is_alpha_test() {
+                        BlendMode::AlphaTest
+                    } else {
+                        BlendMode::Opaque
+                    }
+                })
+                .unwrap_or(BlendMode::Opaque);
+
+            prepared.push(PreparedDraw {
+                vertex_buffer,
+                index_buffer,
+                index_count: model.mesh.indices.len() as u32,
+                bind_group,
+                blend_mode,
+            });
+        }
+
+        // Optional 3D BladeTrail ribbon draw
+        if !trail_vertices.is_empty() {
+            let gpu_trail_verts: Vec<GpuSkinnedVertex> = trail_vertices
+                .iter()
+                .map(|tv| GpuSkinnedVertex {
+                    pos: tv.position,
+                    normal: [0.0, 0.0, 1.0],
+                    uv: tv.uv,
+                    bone_indices: [0; 4],
+                    bone_weights: [0.0; 4], // static unskinned world-space ribbon
+                })
+                .collect();
+            let trail_indices_u32: Vec<u32> = (0..gpu_trail_verts.len() as u32).collect();
+
+            let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("jx2_trail_vb"),
+                contents: bytemuck::cast_slice(&gpu_trail_verts),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+            let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("jx2_trail_ib"),
+                contents: bytemuck::cast_slice(&trail_indices_u32),
+                usage: wgpu::BufferUsages::INDEX,
+            });
+
+            let model_uniform = ModelUniforms {
+                world_transform: MAT4_IDENTITY,
+                tint_color: [0.4, 0.85, 1.0, 0.85], // glowing sword aura tint
+            };
+            let bone_uniform = BonePaletteUniform::default();
+
+            let model_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("jx2_trail_model_buf"),
+                contents: bytemuck::bytes_of(&model_uniform),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            let bone_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("jx2_trail_bone_buf"),
+                contents: bytemuck::bytes_of(&bone_uniform),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("jx2_trail_bg"),
+                layout: &self.model_bind_group_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: model_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: bone_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&tex_cache.fallback_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::Sampler(&tex_cache.sampler),
+                    },
+                ],
+            });
+
+            prepared.push(PreparedDraw {
+                vertex_buffer,
+                index_buffer,
+                index_count: trail_indices_u32.len() as u32,
+                bind_group,
+                blend_mode: BlendMode::Additive,
+            });
+        }
+
+        if prepared.is_empty() {
+            return;
+        }
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("jx2_entity_render_encoder"),
+        });
+
+        {
+            let depth_stencil_attachment =
+                depth_view.map(|dv| wgpu::RenderPassDepthStencilAttachment {
+                    view: dv,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                });
+
+            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("jx2_entity_render_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load, // preserve terrain rendered underneath!
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+
+            for draw in &prepared {
+                rpass.set_pipeline(self.get_skinned_pipeline(draw.blend_mode));
+                rpass.set_bind_group(0, &scene_bind_group, &[]);
+                rpass.set_bind_group(1, &draw.bind_group, &[]);
+                rpass.set_vertex_buffer(0, draw.vertex_buffer.slice(..));
+                rpass.set_index_buffer(draw.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                rpass.draw_indexed(0..draw.index_count, 0, 0..1);
+            }
+        }
+
+        queue.submit(std::iter::once(encoder.finish()));
+    }
+}
+
+/// GPU 2D Texture Cache for 3D Entity `.tga` textures.
+pub struct EntityTextureCache {
+    /// Default fallback 4x4 white/shaded texture when an entity lacks a `.tga` texture.
+    pub fallback_texture: wgpu::Texture,
+    /// View into `fallback_texture`.
+    pub fallback_view: wgpu::TextureView,
+    /// Linear filtering sampler with repeat wrap mode.
+    pub sampler: wgpu::Sampler,
+    /// Uploaded textures keyed by 32-bit VFS path hash.
+    textures: HashMap<u32, (wgpu::Texture, wgpu::TextureView)>,
+}
+
+impl EntityTextureCache {
+    /// Creates a new `EntityTextureCache` with an initialized fallback white texture and linear sampler.
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let size = wgpu::Extent3d {
+            width: 4,
+            height: 4,
+            depth_or_array_layers: 1,
+        };
+        let fallback_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("jx2_entity_fallback_tex"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let white_pixels = [240u8; 4 * 4 * 4];
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &fallback_texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &white_pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * 4),
+                rows_per_image: Some(4),
+            },
+            size,
+        );
+        let fallback_view = fallback_texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("jx2_entity_linear_sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            address_mode_w: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+
+        Self {
+            fallback_texture,
+            fallback_view,
+            sampler,
+            textures: HashMap::new(),
+        }
+    }
+
+    /// Uploads an RGBA8 image into the cache under `tex_hash` if not already present.
+    pub fn upload_rgba8(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        tex_hash: u32,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) {
+        if self.textures.contains_key(&tex_hash) || width == 0 || height == 0 {
+            return;
+        }
+        let expected_len = (width as usize) * (height as usize) * 4;
+        if rgba.len() < expected_len {
+            return;
+        }
+
+        let size = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("jx2_entity_tga_tex"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &rgba[..expected_len],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            size,
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.textures.insert(tex_hash, (texture, view));
+    }
+
+    /// Looks up a cached texture view by its 32-bit VFS path hash.
+    #[inline]
+    pub fn get_view(&self, tex_hash: u32) -> Option<&wgpu::TextureView> {
+        self.textures.get(&tex_hash).map(|(_, v)| v)
+    }
+
+    /// Returns the number of uploaded textures in the cache.
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.textures.len()
+    }
+
+    /// Returns `true` if no textures have been uploaded.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.textures.is_empty()
     }
 }
 
