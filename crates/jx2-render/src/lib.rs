@@ -11,6 +11,7 @@ pub mod error;
 pub mod map_data;
 pub mod material;
 pub mod mesh;
+pub mod model;
 pub mod npcres;
 pub mod region_grid;
 pub mod scene;
@@ -44,6 +45,10 @@ pub use material::{
 pub use mesh::{
     BoneKind, MeshBone, MeshFile, MeshSocket, MeshSubset, MeshVertex, MESH_MAGIC,
     MIN_MESH_HEADER_SIZE,
+};
+pub use model::{
+    mat4_lerp, mat4_mul, Model3D, PaperdollCharacter, SkeletalPose, SocketAttachment,
+    MAT4_IDENTITY,
 };
 pub use npcres::{
     decode_gbk_text, hash_gbk_path, read_vfs_gbk, CharacterBodyType, CharacterTypeEntry,

@@ -1,0 +1,512 @@
+//! 3D Entity Model (`model_t`), Paperdoll Assembly, Bone Hierarchy & Socket Attachment.
+//!
+//! Re-engineered from `represent3.dll` (`VA 0x1001ef00..0x1002169a`).
+//! Implements hardware skeletal animation pose evaluation, vertex morphing,
+//! socket attachment (weapons/mounts), and synchronized multi-part Paperdoll rendering.
+
+use std::sync::Arc;
+
+use crate::animation::{AnimationClip, AnimationSetFile};
+use crate::material::MaterialFile;
+use crate::mesh::MeshFile;
+
+/// 4x4 Identity Matrix in Direct3D row-major layout.
+pub const MAT4_IDENTITY: [[f32; 4]; 4] = [
+    [1.0, 0.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0],
+    [0.0, 0.0, 0.0, 1.0],
+];
+
+/// Multiplies two 4x4 matrices: `C = A * B`.
+///
+/// Follows Direct3D row-vector convention: `v_out = v_in * A * B`.
+pub fn mat4_mul(a: &[[f32; 4]; 4], b: &[[f32; 4]; 4]) -> [[f32; 4]; 4] {
+    let mut out = [[0.0f32; 4]; 4];
+    for r in 0..4 {
+        for c in 0..4 {
+            out[r][c] = a[r][0] * b[0][c]
+                + a[r][1] * b[1][c]
+                + a[r][2] * b[2][c]
+                + a[r][3] * b[3][c];
+        }
+    }
+    out
+}
+
+/// Linearly interpolates between two 4x4 matrices: `(1 - t) * A + t * B`.
+pub fn mat4_lerp(a: &[[f32; 4]; 4], b: &[[f32; 4]; 4], t: f32) -> [[f32; 4]; 4] {
+    let mut out = [[0.0f32; 4]; 4];
+    let inv_t = 1.0 - t;
+    for r in 0..4 {
+        for c in 0..4 {
+            out[r][c] = a[r][c] * inv_t + b[r][c] * t;
+        }
+    }
+    out
+}
+
+/// Evaluated skeletal pose containing final bone skinning and socket matrices.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkeletalPose {
+    /// Palette of final bone transformation matrices for GPU vertex skinning:
+    /// `M_final[i] = M_offset[i] * M_anim[i]`.
+    pub bone_palette: Vec<[[f32; 4]; 4]>,
+    /// Model-space matrices for each socket on the mesh:
+    /// `M_socket[s] = M_local_socket[s] * M_anim[parent_bone]`.
+    pub socket_matrices: Vec<[[f32; 4]; 4]>,
+}
+
+impl SkeletalPose {
+    /// Returns the model-space transformation matrix for a named socket (case-insensitive).
+    pub fn find_socket_matrix(&self, mesh: &MeshFile, socket_name: &str) -> Option<[[f32; 4]; 4]> {
+        let idx = mesh
+            .sockets
+            .iter()
+            .position(|s| s.name.eq_ignore_ascii_case(socket_name))?;
+        self.socket_matrices.get(idx).copied()
+    }
+}
+
+/// Standalone 3D Model entity managing a Mesh, Material, and active Animation.
+#[derive(Debug, Clone)]
+pub struct Model3D {
+    /// Mesh geometry (vertices, bones, sockets, triangles).
+    pub mesh: Arc<MeshFile>,
+    /// Material properties and texture stages.
+    pub material: Option<Arc<MaterialFile>>,
+    /// Animation set file containing animation clips.
+    pub anim_set: Option<Arc<AnimationSetFile>>,
+    /// Currently playing animation clip name.
+    pub active_clip: Option<String>,
+    /// Elapsed playback time in milliseconds.
+    pub elapsed_ms: f32,
+    /// Playback speed percentage (default 100.0).
+    pub speed_percent: f32,
+    /// Whether the animation loops continuously.
+    pub is_looping: bool,
+    /// Whether non-looping playback has reached the end.
+    pub is_finished: bool,
+    /// Model-to-world transformation matrix.
+    pub world_transform: [[f32; 4]; 4],
+    /// Pre-bound bone map: maps `mesh.bones[i]` -> `clip.bone_names` index for O(1) pose evaluation.
+    bone_map: Vec<Option<usize>>,
+}
+
+impl Model3D {
+    /// Creates a new `Model3D` from a mesh, material, and optional animation set.
+    pub fn new(
+        mesh: Arc<MeshFile>,
+        material: Option<Arc<MaterialFile>>,
+        anim_set: Option<Arc<AnimationSetFile>>,
+    ) -> Self {
+        let bone_count = mesh.bones.len();
+        Self {
+            mesh,
+            material,
+            anim_set,
+            active_clip: None,
+            elapsed_ms: 0.0,
+            speed_percent: 100.0,
+            is_looping: true,
+            is_finished: false,
+            world_transform: MAT4_IDENTITY,
+            bone_map: vec![None; bone_count],
+        }
+    }
+
+    /// Sets the active animation clip by name and precomputes bone mapping in O(B).
+    pub fn set_clip(&mut self, clip_name: &str) -> bool {
+        self.active_clip = Some(clip_name.to_string());
+        self.elapsed_ms = 0.0;
+        self.is_finished = false;
+        self.rebind_bone_map();
+        self.active_clip.is_some()
+    }
+
+    /// Rebinds the bone mapping between `self.mesh` and the currently active animation clip.
+    pub fn rebind_bone_map(&mut self) {
+        let bone_count = self.mesh.bones.len();
+        let clip = match self.get_active_clip() {
+            Some(c) => c,
+            None => {
+                self.bone_map.clear();
+                self.bone_map.resize(bone_count, None);
+                return;
+            }
+        };
+
+        let new_map = if let Some(skel) = clip.as_skeletal() {
+            self.mesh
+                .bones
+                .iter()
+                .map(|bone| skel.find_bone_index(&bone.name))
+                .collect()
+        } else {
+            vec![None; bone_count]
+        };
+
+        self.bone_map = new_map;
+    }
+
+    /// Retrieves a reference to the active `AnimationClip`.
+    pub fn get_active_clip(&self) -> Option<&AnimationClip> {
+        let anim_set = self.anim_set.as_ref()?;
+        let clip_name = self.active_clip.as_ref()?;
+        anim_set.find_clip(clip_name)
+    }
+
+    /// Advances animation playback time by `dt_ms` milliseconds.
+    pub fn update(&mut self, dt_ms: f32) {
+        if self.is_finished {
+            return;
+        }
+
+        let clip = match self.get_active_clip() {
+            Some(c) => c,
+            None => return,
+        };
+
+        let total_dur = clip.total_duration_ms();
+        if total_dur <= 0.0 {
+            return;
+        }
+
+        let effective_speed = (self.speed_percent / 100.0).max(0.01);
+        self.elapsed_ms += dt_ms * effective_speed;
+
+        if self.elapsed_ms >= total_dur {
+            if self.is_looping {
+                self.elapsed_ms %= total_dur;
+            } else {
+                self.elapsed_ms = total_dur;
+                self.is_finished = true;
+            }
+        }
+    }
+
+    /// Evaluates the current skeletal skinning pose and socket matrices.
+    pub fn evaluate_pose(&self) -> SkeletalPose {
+        let bone_count = self.mesh.bones.len();
+        let socket_count = self.mesh.sockets.len();
+
+        let clip = match self.get_active_clip() {
+            Some(c) => c,
+            None => return self.default_bind_pose(),
+        };
+
+        let skel = match clip.as_skeletal() {
+            Some(s) => s,
+            None => return self.default_bind_pose(),
+        };
+
+        if skel.num_frames == 0 || skel.frame_interval <= 0.0 {
+            return self.default_bind_pose();
+        }
+
+        let frames = skel.num_frames as f32;
+        let interval = skel.frame_interval;
+        let total_dur = frames * interval;
+
+        let curr_time = if self.is_looping && total_dur > 0.0 {
+            self.elapsed_ms % total_dur
+        } else {
+            self.elapsed_ms.min(total_dur)
+        };
+
+        let frame_f = (curr_time / interval).max(0.0);
+        let frame_a = (frame_f.floor() as usize).min(skel.num_frames as usize - 1);
+        let frame_b = if self.is_looping {
+            (frame_a + 1) % (skel.num_frames as usize)
+        } else {
+            (frame_a + 1).min(skel.num_frames as usize - 1)
+        };
+        let t = frame_f.fract();
+
+        // 1. Evaluate final skinning bone matrices
+        let mut bone_palette = Vec::with_capacity(bone_count);
+        for (i, bone) in self.mesh.bones.iter().enumerate() {
+            let anim_m = if let Some(Some(track_idx)) = self.bone_map.get(i) {
+                let m_a = skel
+                    .get_bone_matrix(*track_idx, frame_a)
+                    .unwrap_or(bone.base_transform);
+                let m_b = skel
+                    .get_bone_matrix(*track_idx, frame_b)
+                    .unwrap_or(bone.base_transform);
+                mat4_lerp(&m_a, &m_b, t)
+            } else {
+                bone.base_transform
+            };
+
+            // M_final = M_offset * M_anim
+            let final_m = mat4_mul(&bone.offset_matrix, &anim_m);
+            bone_palette.push(final_m);
+        }
+
+        // 2. Evaluate socket model-space matrices
+        let mut socket_matrices = Vec::with_capacity(socket_count);
+        for socket in &self.mesh.sockets {
+            let parent_anim_m = if let Some(parent_idx) = socket.parent_bone_index {
+                if let Some(Some(track_idx)) = self.bone_map.get(parent_idx) {
+                    let m_a = skel
+                        .get_bone_matrix(*track_idx, frame_a)
+                        .unwrap_or(MAT4_IDENTITY);
+                    let m_b = skel
+                        .get_bone_matrix(*track_idx, frame_b)
+                        .unwrap_or(MAT4_IDENTITY);
+                    mat4_lerp(&m_a, &m_b, t)
+                } else {
+                    self.mesh
+                        .bones
+                        .get(parent_idx)
+                        .map(|b| b.base_transform)
+                        .unwrap_or(MAT4_IDENTITY)
+                }
+            } else {
+                MAT4_IDENTITY
+            };
+
+            // M_socket = M_local_socket * M_parent_anim
+            let socket_m = mat4_mul(&socket.local_matrix, &parent_anim_m);
+            socket_matrices.push(socket_m);
+        }
+
+        SkeletalPose {
+            bone_palette,
+            socket_matrices,
+        }
+    }
+
+    /// Evaluates interpolated vertex positions if the active clip is a Vertex Morph animation.
+    pub fn evaluate_morph_positions(&self) -> Option<Vec<[f32; 3]>> {
+        let clip = self.get_active_clip()?;
+        let morph = clip.as_morph()?;
+
+        if morph.num_frames == 0 || morph.frame_interval <= 0.0 {
+            return None;
+        }
+
+        let frames = morph.num_frames as f32;
+        let total_dur = frames * morph.frame_interval;
+        let curr_time = if self.is_looping && total_dur > 0.0 {
+            self.elapsed_ms % total_dur
+        } else {
+            self.elapsed_ms.min(total_dur)
+        };
+
+        let frame_f = (curr_time / morph.frame_interval).max(0.0);
+        let frame_a = (frame_f.floor() as usize).min(morph.num_frames as usize - 1);
+        let frame_b = if self.is_looping {
+            (frame_a + 1) % (morph.num_frames as usize)
+        } else {
+            (frame_a + 1).min(morph.num_frames as usize - 1)
+        };
+        let t = frame_f.fract();
+        let inv_t = 1.0 - t;
+
+        let vert_count = morph.vertex_indices.len();
+        let mut positions = Vec::with_capacity(vert_count);
+
+        for v_idx in 0..vert_count {
+            let p_a = morph.get_vertex_position(v_idx, frame_a)?;
+            let p_b = morph.get_vertex_position(v_idx, frame_b)?;
+            let x = p_a[0] * inv_t + p_b[0] * t;
+            let y = p_a[1] * inv_t + p_b[1] * t;
+            let z = p_a[2] * inv_t + p_b[2] * t;
+            positions.push([x, y, z]);
+        }
+
+        Some(positions)
+    }
+
+    /// Computes the default un-animated bind pose.
+    pub fn default_bind_pose(&self) -> SkeletalPose {
+        let bone_count = self.mesh.bones.len();
+        let bone_palette = vec![MAT4_IDENTITY; bone_count];
+        let socket_matrices = self.mesh.sockets.iter().map(|s| s.local_matrix).collect();
+        SkeletalPose {
+            bone_palette,
+            socket_matrices,
+        }
+    }
+
+    /// Computes the world-space transformation matrix for a named socket on this model.
+    pub fn get_socket_world_matrix(&self, socket_name: &str) -> Option<[[f32; 4]; 4]> {
+        let pose = self.evaluate_pose();
+        let local_socket = pose.find_socket_matrix(&self.mesh, socket_name)?;
+        Some(mat4_mul(&local_socket, &self.world_transform))
+    }
+}
+
+/// Socket attachment linking a child model to a named socket on a parent model.
+#[derive(Debug, Clone)]
+pub struct SocketAttachment {
+    /// Socket name on parent model (e.g. `"S_HR"`, `"s_hand_r"`).
+    pub socket_name: String,
+    /// Attached child 3D model.
+    pub child_model: Model3D,
+    /// Additional local transformation offset matrix.
+    pub local_transform: [[f32; 4]; 4],
+}
+
+impl SocketAttachment {
+    /// Creates a new socket attachment.
+    pub fn new(socket_name: impl Into<String>, child_model: Model3D) -> Self {
+        Self {
+            socket_name: socket_name.into(),
+            child_model,
+            local_transform: MAT4_IDENTITY,
+        }
+    }
+
+    /// Updates child world transformation given parent's socket world matrix.
+    ///
+    /// `M_child_world = M_child_local * M_socket_parent_world`.
+    pub fn update_world_transform(&mut self, parent_socket_world: &[[f32; 4]; 4]) {
+        self.child_model.world_transform =
+            mat4_mul(&self.local_transform, parent_socket_world);
+    }
+}
+
+/// Fully assembled Paperdoll player character model.
+///
+/// Coordinates synchronous playback across Head, Body, and Leg parts,
+/// and attaches Left/Right weapons and Mount via sockets.
+#[derive(Debug, Clone, Default)]
+pub struct PaperdollCharacter {
+    /// Head part model.
+    pub head: Option<Model3D>,
+    /// Body armor model (holds hand weapon sockets `S_HL` and `S_HR`).
+    pub body: Option<Model3D>,
+    /// Leg armor model.
+    pub leg: Option<Model3D>,
+    /// Mount / horse model.
+    pub mount: Option<Model3D>,
+    /// Left hand weapon model.
+    pub left_weapon: Option<Model3D>,
+    /// Right hand weapon model.
+    pub right_weapon: Option<Model3D>,
+    /// Root character-to-world transformation matrix.
+    pub world_transform: [[f32; 4]; 4],
+    /// Synchronized animation playback elapsed time in milliseconds.
+    pub elapsed_ms: f32,
+    /// Playback speed percentage.
+    pub speed_percent: f32,
+    /// Looping playback flag.
+    pub is_looping: bool,
+}
+
+impl PaperdollCharacter {
+    /// Creates a new empty Paperdoll character with default settings.
+    pub fn new() -> Self {
+        Self {
+            head: None,
+            body: None,
+            leg: None,
+            mount: None,
+            left_weapon: None,
+            right_weapon: None,
+            world_transform: MAT4_IDENTITY,
+            elapsed_ms: 0.0,
+            speed_percent: 100.0,
+            is_looping: true,
+        }
+    }
+
+    /// Sets the character root world transformation matrix.
+    pub fn set_world_transform(&mut self, transform: [[f32; 4]; 4]) {
+        self.world_transform = transform;
+    }
+
+    /// Sets the animation clip across all character parts (Head, Body, Leg).
+    pub fn set_clip(&mut self, clip_name: &str) {
+        if let Some(h) = &mut self.head {
+            h.set_clip(clip_name);
+        }
+        if let Some(b) = &mut self.body {
+            b.set_clip(clip_name);
+        }
+        if let Some(l) = &mut self.leg {
+            l.set_clip(clip_name);
+        }
+        self.elapsed_ms = 0.0;
+    }
+
+    /// Advances animation playback time and synchronizes all part transforms and sockets.
+    pub fn update(&mut self, dt_ms: f32) {
+        let effective_speed = (self.speed_percent / 100.0).max(0.01);
+        self.elapsed_ms += dt_ms * effective_speed;
+
+        // 1. If mounted, update mount and compute rider anchor matrix
+        let rider_world = if let Some(m) = &mut self.mount {
+            m.speed_percent = self.speed_percent;
+            m.is_looping = self.is_looping;
+            m.world_transform = self.world_transform;
+            m.update(dt_ms);
+
+            // Check if mount has rider socket (e.g. "Bone01" or "s_rider")
+            m.get_socket_world_matrix("s_rider")
+                .or_else(|| m.get_socket_world_matrix("Bone01"))
+                .unwrap_or(self.world_transform)
+        } else {
+            self.world_transform
+        };
+
+        // 2. Synchronize Head, Body, Leg with rider_world and shared elapsed_ms
+        for part in [&mut self.head, &mut self.body, &mut self.leg]
+            .into_iter()
+            .flatten()
+        {
+            part.elapsed_ms = self.elapsed_ms;
+            part.speed_percent = self.speed_percent;
+            part.is_looping = self.is_looping;
+            part.world_transform = rider_world;
+            part.update(0.0); // sync state without double-advancing elapsed_ms
+        }
+
+        // 3. Update weapons attached to Body sockets
+        if let Some(b) = &self.body {
+            // Right hand weapon socket: S_HR or s_hand_r
+            if let Some(rw) = &mut self.right_weapon {
+                let socket_m = b
+                    .get_socket_world_matrix("S_HR")
+                    .or_else(|| b.get_socket_world_matrix("s_hand_r"))
+                    .unwrap_or(rider_world);
+                rw.world_transform = socket_m;
+            }
+
+            // Left hand weapon socket: S_HL or s_hand_l
+            if let Some(lw) = &mut self.left_weapon {
+                let socket_m = b
+                    .get_socket_world_matrix("S_HL")
+                    .or_else(|| b.get_socket_world_matrix("s_hand_l"))
+                    .unwrap_or(rider_world);
+                lw.world_transform = socket_m;
+            }
+        }
+    }
+
+    /// Returns references to all active 3D models in render order (Mount -> Leg -> Body -> Head -> Weapons).
+    pub fn get_render_models(&self) -> Vec<&Model3D> {
+        let mut models = Vec::with_capacity(6);
+        if let Some(m) = &self.mount {
+            models.push(m);
+        }
+        if let Some(l) = &self.leg {
+            models.push(l);
+        }
+        if let Some(b) = &self.body {
+            models.push(b);
+        }
+        if let Some(h) = &self.head {
+            models.push(h);
+        }
+        if let Some(lw) = &self.left_weapon {
+            models.push(lw);
+        }
+        if let Some(rw) = &self.right_weapon {
+            models.push(rw);
+        }
+        models
+    }
+}

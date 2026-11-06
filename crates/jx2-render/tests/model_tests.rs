@@ -1,0 +1,349 @@
+//! Comprehensive integration and unit tests for 3D Entity Model (`Model3D`),
+//! Paperdoll assembly, bone hierarchy evaluation, and socket attachments.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use jx2_render::{
+    AnimationClip, AnimationSetFile, AnimationTrackData, MeshBone, MeshFile, MeshSocket,
+    MeshSubset, MeshVertex, Model3D, PaperdollCharacter, SkeletalTrack, VertexMorphTrack,
+    MAT4_IDENTITY,
+};
+use jx2_vfs::PakArchive;
+
+const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
+
+// ---------------------------------------------------------------------------
+// Unit tests / Synthetic tests (Run in any environment without real files)
+// ---------------------------------------------------------------------------
+
+fn make_synthetic_mesh(num_bones: usize, has_sockets: bool) -> MeshFile {
+    let mut bones = Vec::with_capacity(num_bones);
+    for i in 0..num_bones {
+        let mut base = MAT4_IDENTITY;
+        base[3][0] = i as f32 * 10.0;
+        let mut offset = MAT4_IDENTITY;
+        offset[3][0] = -(i as f32 * 10.0);
+
+        bones.push(MeshBone {
+            name: format!("Bone_{}", i),
+            parent_name: if i > 0 {
+                format!("Bone_{}", i - 1)
+            } else {
+                String::new()
+            },
+            parent_index: if i > 0 { Some(i - 1) } else { None },
+            kind: jx2_render::BoneKind::Standard,
+            base_transform: base,
+            offset_matrix: offset,
+        });
+    }
+
+    let mut sockets = Vec::new();
+    if has_sockets && num_bones > 0 {
+        let mut local_socket = MAT4_IDENTITY;
+        local_socket[3][1] = 5.0; // Y offset 5.0
+        sockets.push(MeshSocket {
+            name: "S_HR".to_string(),
+            parent_bone_name: "Bone_0".to_string(),
+            parent_bone_index: Some(0),
+            local_matrix: local_socket,
+        });
+    }
+
+    MeshFile {
+        vertices: vec![MeshVertex::default()],
+        indices: vec![0, 0, 0],
+        subsets: vec![MeshSubset {
+            index_start: 0,
+            index_count: 3,
+            material_id: 0,
+        }],
+        bones,
+        sockets,
+        max_blend_weights_per_vertex: if num_bones > 0 { 1 } else { 0 },
+    }
+}
+
+fn make_synthetic_anim_set(num_bones: usize, num_frames: u32, interval: f32) -> AnimationSetFile {
+    let bone_names: Vec<String> = (0..num_bones).map(|i| format!("Bone_{}", i)).collect();
+    let total_matrices = num_bones * (num_frames as usize);
+    let mut matrices = Vec::with_capacity(total_matrices);
+
+    // Frame matrices: bone i at frame f
+    for i in 0..num_bones {
+        for f in 0..num_frames {
+            let mut m = MAT4_IDENTITY;
+            m[3][0] = (i as f32 * 10.0) + (f as f32); // translation changes with frame
+            matrices.push(m);
+        }
+    }
+
+    AnimationSetFile {
+        mask: 0,
+        clips: vec![AnimationClip {
+            name: "stand".to_string(),
+            anim_type: 10,
+            track: AnimationTrackData::Skeletal(SkeletalTrack {
+                bone_names,
+                num_frames,
+                frame_interval: interval,
+                matrices,
+            }),
+        }],
+    }
+}
+
+#[test]
+fn test_synthetic_model_pose_evaluation_and_interpolation() {
+    let mesh = Arc::new(make_synthetic_mesh(2, true));
+    let anim_set = Arc::new(make_synthetic_anim_set(2, 3, 100.0));
+
+    let mut model = Model3D::new(mesh, None, Some(anim_set));
+    assert!(model.set_clip("stand"));
+
+    // At t = 0.0ms (frame 0)
+    // Bone 0: offset.x = 0, anim.x = 0 -> final.x = 0.0
+    // Bone 1: offset.x = -10, anim.x = 10 -> final.x = 0.0
+    let pose0 = model.evaluate_pose();
+    assert_eq!(pose0.bone_palette[0][3][0], 0.0);
+    assert_eq!(pose0.bone_palette[1][3][0], 0.0);
+
+    // Socket S_HR: local.y = 5.0, parent bone 0 anim.x = 0 -> socket pos = [0.0, 5.0, 0.0]
+    assert_eq!(pose0.socket_matrices[0][3][0], 0.0);
+    assert_eq!(pose0.socket_matrices[0][3][1], 5.0);
+
+    // Advance to t = 50.0ms (halfway between frame 0 and frame 1)
+    model.update(50.0);
+    let pose_half = model.evaluate_pose();
+    // At frame 0: anim.x = 0. At frame 1: anim.x = 1. LERP at 0.5 = 0.5.
+    // Bone 0 final.x = offset.x(0) + anim.x(0.5) = 0.5
+    assert!((pose_half.bone_palette[0][3][0] - 0.5).abs() < 1e-4);
+    assert!((pose_half.socket_matrices[0][3][0] - 0.5).abs() < 1e-4);
+
+    // Advance to t = 100.0ms (exactly frame 1)
+    model.update(50.0);
+    let pose1 = model.evaluate_pose();
+    assert!((pose1.bone_palette[0][3][0] - 1.0).abs() < 1e-4);
+}
+
+#[test]
+fn test_synthetic_vertex_morph_interpolation() {
+    let mesh = Arc::new(make_synthetic_mesh(0, false));
+    let morph_track = VertexMorphTrack {
+        vertex_indices: vec![0, 1],
+        num_frames: 2,
+        frame_interval: 100.0,
+        positions: vec![
+            [0.0, 0.0, 0.0], // v0 f0
+            [10.0, 0.0, 0.0], // v0 f1
+            [0.0, 5.0, 0.0], // v1 f0
+            [0.0, 15.0, 0.0], // v1 f1
+        ],
+    };
+
+    let anim_set = Arc::new(AnimationSetFile {
+        mask: 0,
+        clips: vec![AnimationClip {
+            name: "morph_clip".to_string(),
+            anim_type: 1,
+            track: AnimationTrackData::VertexMorph(morph_track),
+        }],
+    });
+
+    let mut model = Model3D::new(mesh, None, Some(anim_set));
+    assert!(model.set_clip("morph_clip"));
+
+    // t = 0
+    let morph0 = model.evaluate_morph_positions().unwrap();
+    assert_eq!(morph0[0], [0.0, 0.0, 0.0]);
+    assert_eq!(morph0[1], [0.0, 5.0, 0.0]);
+
+    // t = 50ms (LERP 0.5)
+    model.update(50.0);
+    let morph_half = model.evaluate_morph_positions().unwrap();
+    assert!((morph_half[0][0] - 5.0).abs() < 1e-4);
+    assert!((morph_half[1][1] - 10.0).abs() < 1e-4);
+}
+
+#[test]
+fn test_synthetic_paperdoll_and_socket_attachment() {
+    let body_mesh = Arc::new(make_synthetic_mesh(2, true)); // has S_HR socket
+    let weapon_mesh = Arc::new(make_synthetic_mesh(1, false));
+
+    let body_model = Model3D::new(body_mesh, None, None);
+    let weapon_model = Model3D::new(weapon_mesh, None, None);
+
+    let mut character = PaperdollCharacter::new();
+    character.body = Some(body_model);
+    character.right_weapon = Some(weapon_model);
+
+    // Set character root world transform to offset X by 100.0
+    let mut world = MAT4_IDENTITY;
+    world[3][0] = 100.0;
+    character.set_world_transform(world);
+
+    character.update(0.0);
+
+    // S_HR socket on body has local_matrix[3][1] = 5.0
+    // Combined with character world transform (X = 100.0):
+    // Weapon world matrix should have X = 100.0, Y = 5.0
+    let weapon = character.right_weapon.as_ref().unwrap();
+    assert_eq!(weapon.world_transform[3][0], 100.0);
+    assert_eq!(weapon.world_transform[3][1], 5.0);
+
+    let render_models = character.get_render_models();
+    assert_eq!(render_models.len(), 2);
+}
+
+// ---------------------------------------------------------------------------
+// Real Archive Tests (Run against D:\Games\Volam\Client-2021-Offline-Original)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_real_client_npc_001_pose_evaluation() {
+    let client_path = Path::new(REAL_CLIENT_DIR);
+    if !client_path.exists() {
+        eprintln!("Skipping real client test: client folder not found");
+        return;
+    }
+    let image_pak_path = client_path.join("data").join("image.pak");
+    let pak = PakArchive::open(&image_pak_path).expect("Open image.pak");
+
+    // Load 001.mesh (Wood dummy)
+    let mesh_entry = pak.find_entry(0x85d16de6).expect("001.mesh entry");
+    let mesh_data = pak.read_entry(mesh_entry).expect("read 001.mesh");
+    let mesh = Arc::new(MeshFile::parse(&mesh_data).expect("parse 001.mesh"));
+
+    // Load 001a.ani
+    let ani_entry = pak.find_entry(0x2455e528).expect("001a.ani entry");
+    let ani_data = pak.read_entry(ani_entry).expect("read 001a.ani");
+    let ani = Arc::new(AnimationSetFile::parse(&ani_data).expect("parse 001a.ani"));
+
+    let mut model = Model3D::new(mesh.clone(), None, Some(ani));
+    assert!(model.set_clip("站立01"));
+
+    // Evaluate pose at t = 0
+    let pose0 = model.evaluate_pose();
+    assert_eq!(pose0.bone_palette.len(), 4);
+
+    // Frame 0 of idle animation is bind pose -> M_offset * M_anim = Identity
+    for (i, m) in pose0.bone_palette.iter().enumerate() {
+        assert!(
+            (m[0][0] - 1.0).abs() < 1e-2,
+            "Bone {} diag[0] must be ~1.0",
+            i
+        );
+        assert!(
+            (m[1][1] - 1.0).abs() < 1e-2,
+            "Bone {} diag[1] must be ~1.0",
+            i
+        );
+        assert!(
+            (m[2][2] - 1.0).abs() < 1e-2,
+            "Bone {} diag[2] must be ~1.0",
+            i
+        );
+        assert!(
+            (m[3][3] - 1.0).abs() < 1e-2,
+            "Bone {} diag[3] must be ~1.0",
+            i
+        );
+        assert!(
+            m[3][0].abs() < 1e-2 && m[3][1].abs() < 1e-2 && m[3][2].abs() < 1e-2,
+            "Bone {} translation must be ~0.0",
+            i
+        );
+    }
+
+    // Switch clip to "被击01" (Hurt, 7 frames, interval 92.85ms)
+    assert!(model.set_clip("被击01"));
+    model.update(50.0);
+    let pose_hurt = model.evaluate_pose();
+    assert_eq!(pose_hurt.bone_palette.len(), 4);
+    for m in &pose_hurt.bone_palette {
+        for row in m {
+            for val in row {
+                assert!(!val.is_nan(), "Pose matrix must not contain NaN");
+            }
+        }
+    }
+}
+
+#[test]
+fn test_real_client_player_paperdoll_and_weapon_socket_assembly() {
+    let client_path = Path::new(REAL_CLIENT_DIR);
+    if !client_path.exists() {
+        eprintln!("Skipping real client test: client folder not found");
+        return;
+    }
+    let image_pak_path = client_path.join("data").join("image.pak");
+    let pak = PakArchive::open(&image_pak_path).expect("Open image.pak");
+
+    // 1. Load Head, Body, Leg meshes
+    let hd_mesh_entry = pak.find_entry(0xab628489).expect("m2_hd_mod001.mesh");
+    let hd_mesh = Arc::new(MeshFile::parse(&pak.read_entry(hd_mesh_entry).unwrap()).unwrap());
+
+    let bd_mesh_entry = pak.find_entry(0x7b802fbd).expect("m2_bd_mod001.mesh");
+    let bd_mesh = Arc::new(MeshFile::parse(&pak.read_entry(bd_mesh_entry).unwrap()).unwrap());
+
+    let le_mesh_entry = pak.find_entry(0xe63fcd20)
+        .or_else(|| {
+            // Check m2_le_mod001.mesh by GBK hash
+            let hash = jx2_render::hash_gbk_path(r"\image\player\m2_le_mod001.mesh");
+            pak.find_entry(hash)
+        })
+        .expect("m2_le_mod001.mesh");
+    let le_mesh = Arc::new(MeshFile::parse(&pak.read_entry(le_mesh_entry).unwrap()).unwrap());
+
+    // 2. Load Weapon mesh (wea_bla_003.mesh)
+    let wea_mesh_entry = pak.find_entry(0x83e936a6).expect("wea_bla_003.mesh");
+    let wea_mesh = Arc::new(MeshFile::parse(&pak.read_entry(wea_mesh_entry).unwrap()).unwrap());
+
+    // 3. Load Animation (单手类普通站立.ani)
+    let ani_entry = pak.find_entry(0xe2a6dae8).expect("单手类普通站立.ani");
+    let ani = Arc::new(AnimationSetFile::parse(&pak.read_entry(ani_entry).unwrap()).unwrap());
+    let clip_name = ani.clips.first().map(|c| c.name.clone()).unwrap();
+
+    // 4. Assemble Paperdoll
+    let mut character = PaperdollCharacter::new();
+
+    let mut hd_model = Model3D::new(hd_mesh, None, Some(ani.clone()));
+    hd_model.set_clip(&clip_name);
+    character.head = Some(hd_model);
+
+    let mut bd_model = Model3D::new(bd_mesh, None, Some(ani.clone()));
+    bd_model.set_clip(&clip_name);
+    character.body = Some(bd_model);
+
+    let mut le_model = Model3D::new(le_mesh, None, Some(ani.clone()));
+    le_model.set_clip(&clip_name);
+    character.leg = Some(le_model);
+
+    let wea_model = Model3D::new(wea_mesh, None, None);
+    character.right_weapon = Some(wea_model);
+
+    // 5. Update animation by 100ms
+    character.update(100.0);
+
+    // 6. Verify Body has S_HR socket and Right Weapon got attached with valid world matrix
+    let body = character.body.as_ref().unwrap();
+    let socket_hr_world = body.get_socket_world_matrix("S_HR").expect("S_HR socket exists");
+
+    let right_weapon = character.right_weapon.as_ref().unwrap();
+    assert_eq!(
+        right_weapon.world_transform, socket_hr_world,
+        "Right weapon world transform must match body S_HR socket"
+    );
+
+    // Verify no NaNs in weapon world matrix
+    for row in &right_weapon.world_transform {
+        for val in row {
+            assert!(!val.is_nan(), "Weapon matrix must not be NaN");
+        }
+    }
+
+    // Check render parts list: Head, Body, Leg, Weapon = 4 models
+    let render_models = character.get_render_models();
+    assert_eq!(render_models.len(), 4);
+}
