@@ -98,5 +98,9 @@ pub enum RenderError {
     /// Corrupted 3D Animation (.ani) data or truncated block.
     #[error("Corrupted Animation data: {0}")]
     CorruptedAni(String),
+
+    /// NPC resource table configuration parse or lookup error.
+    #[error("NPC resource error: {0}")]
+    NpcResError(String),
 }
 

@@ -435,3 +435,4 @@ fn decode_null_terminated_gbk(bytes: &[u8]) -> String {
     let (decoded, _, _) = encoding_rs::GBK.decode(&bytes[..len]);
     decoded.trim().to_string()
 }
+

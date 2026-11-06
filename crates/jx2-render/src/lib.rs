@@ -11,6 +11,7 @@ pub mod error;
 pub mod map_data;
 pub mod material;
 pub mod mesh;
+pub mod npcres;
 pub mod region_grid;
 pub mod scene;
 pub mod spr;
@@ -43,6 +44,11 @@ pub use material::{
 pub use mesh::{
     BoneKind, MeshBone, MeshFile, MeshSocket, MeshSubset, MeshVertex, MESH_MAGIC,
     MIN_MESH_HEADER_SIZE,
+};
+pub use npcres::{
+    decode_gbk_text, hash_gbk_path, read_vfs_gbk, CharacterBodyType, CharacterTypeEntry,
+    LogicalAction, NormalNpcEntry, NormalNpcResolvedRes, NpcResRegistry, PartMeshRef,
+    PlayerEquipmentQuery, PlayerPaperdollResolvedRes, WeaponEntry,
 };
 pub use region_grid::{ActiveRegionGrid, RegionUpdateDiff, DEFAULT_GRID_CACHE_CAPACITY};
 pub use scene::WorldMapScene;

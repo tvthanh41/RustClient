@@ -1,0 +1,931 @@
+//! NPC & Character Resource Configuration Registry (`\settings\npcres\*.txt`).
+//!
+//! Re-engineered from Kingsoft Client 2021 settings (`settings.pak`).
+//! Maps character models, equipment parts (head, body, leg, mount, weapon),
+//! and actions to concrete `.mesh`, `.mtl`, and `.ani` virtual paths.
+
+use std::collections::HashMap;
+
+use jx2_data::TabDocument;
+use jx2_vfs::{hash_bytes, normalize_virtual_path, VirtualFileSystem};
+
+use crate::error::RenderError;
+
+/// Player character body type variants (`人物显示类型`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CharacterBodyType {
+    /// Standard Male (`标准男主角`).
+    StandardMale,
+    /// Muscular Male (`魁梧男主角`).
+    MuscularMale,
+    /// Sexy Female (`性感女主角`).
+    SexyFemale,
+    /// Petite Female (`娇小女主角`).
+    PetiteFemale,
+}
+
+impl CharacterBodyType {
+    /// Returns the Kingsoft table identifier name for this body type.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::StandardMale => "标准男主角",
+            Self::MuscularMale => "魁梧男主角",
+            Self::SexyFemale => "性感女主角",
+            Self::PetiteFemale => "娇小女主角",
+        }
+    }
+
+    /// Parses from a string name.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "标准男主角" => Some(Self::StandardMale),
+            "魁梧男主角" => Some(Self::MuscularMale),
+            "性感女主角" => Some(Self::SexyFemale),
+            "娇小女主角" => Some(Self::PetiteFemale),
+            _ => None,
+        }
+    }
+}
+
+/// High-level logical action states for entities.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LogicalAction {
+    /// Combat stance (`战斗站立`).
+    FightStand,
+    /// Alert / guard stance (`警戒站立`).
+    GuardStand,
+    /// Peaceful / idle stance (`普通站立`).
+    NormalStand,
+    /// Walking (`行走`).
+    Walk,
+    /// Running (`奔跑`).
+    Run,
+    /// Taking damage / hurt (`被击`).
+    Hurt,
+    /// Blocking / parrying (`格档`).
+    Block,
+    /// Dodging (`闪避`).
+    Dodge,
+    /// Knocked back (`击退`).
+    Knockback,
+    /// Knocked down (`击倒`).
+    Knockdown,
+    /// Death (`死亡`).
+    Death,
+    /// Getting up (`爬起`).
+    GetUp,
+    /// Normal attack 1 (`攻击1`).
+    Attack1,
+    /// Normal attack 2 (`攻击2`).
+    Attack2,
+    /// Critical / special attack (`暴击`).
+    CritAttack,
+}
+
+impl LogicalAction {
+    /// Returns the Chinese column name in `\settings\npcres\` action tables.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::FightStand => "战斗站立",
+            Self::GuardStand => "警戒站立",
+            Self::NormalStand => "普通站立",
+            Self::Walk => "行走",
+            Self::Run => "奔跑",
+            Self::Hurt => "被击",
+            Self::Block => "格档",
+            Self::Dodge => "闪避",
+            Self::Knockback => "击退",
+            Self::Knockdown => "击倒",
+            Self::Death => "死亡",
+            Self::GetUp => "爬起",
+            Self::Attack1 => "攻击1",
+            Self::Attack2 => "攻击2",
+            Self::CritAttack => "暴击",
+        }
+    }
+
+    /// Parses from a Chinese action string.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "战斗站立" => Some(Self::FightStand),
+            "警戒站立" => Some(Self::GuardStand),
+            "普通站立" => Some(Self::NormalStand),
+            "行走" => Some(Self::Walk),
+            "奔跑" => Some(Self::Run),
+            "被击" => Some(Self::Hurt),
+            "格档" => Some(Self::Block),
+            "闪避" => Some(Self::Dodge),
+            "击退" => Some(Self::Knockback),
+            "击倒" => Some(Self::Knockdown),
+            "死亡" => Some(Self::Death),
+            "爬起" => Some(Self::GetUp),
+            "攻击1" => Some(Self::Attack1),
+            "攻击2" => Some(Self::Attack2),
+            "暴击" => Some(Self::CritAttack),
+            _ => None,
+        }
+    }
+}
+
+/// Reference to a 3D Mesh and its associated Material file in VFS.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartMeshRef {
+    /// Virtual path to the `.mesh` file (e.g. `\image\player\m2_bd_mod001.mesh`).
+    pub mesh_path: String,
+    /// Virtual path to the `.mtl` file (e.g. `\image\player\m2_bd_mod001a.mtl`).
+    pub mtl_path: String,
+}
+
+/// Resolved resource bundle for a standard NPC / monster.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NormalNpcResolvedRes {
+    /// Virtual path to the primary `.mesh` file.
+    pub mesh_path: String,
+    /// Virtual path to the primary `.mtl` file.
+    pub mtl_path: String,
+    /// Virtual path to the `.ani` animation set file.
+    pub ani_path: String,
+    /// Animation clip name inside `.ani` for the requested action (e.g. `"站立01"`).
+    pub clip_name: String,
+    /// Scaling percentage / factor (e.g. 50.0).
+    pub scale: f32,
+    /// Entity height in world units (e.g. 130.0).
+    pub height: f32,
+    /// Animation playback speed percentage (typically 100).
+    pub speed_percent: u32,
+}
+
+/// Equipment loadout query for player paperdoll resolution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PlayerEquipmentQuery<'a> {
+    /// Head part equipment identifier (e.g. `"标准男头部001"`).
+    pub head: Option<&'a str>,
+    /// Body armor equipment identifier (e.g. `"标准男躯干000"`).
+    pub body: Option<&'a str>,
+    /// Leg armor equipment identifier (e.g. `"标准男下身000"`).
+    pub leg: Option<&'a str>,
+    /// Mount / horse equipment identifier (e.g. `"汗血宝马"`, `None` or `"马00"` for unmounted).
+    pub mount: Option<&'a str>,
+    /// Weapon equipment identifier (e.g. `"单刀1c"` or `"空手"`).
+    pub weapon: Option<&'a str>,
+}
+
+/// Resolved Paperdoll resource bundle for a player character.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayerPaperdollResolvedRes {
+    /// Head part mesh and material.
+    pub head: Option<PartMeshRef>,
+    /// Body armor part mesh and material.
+    pub body: Option<PartMeshRef>,
+    /// Leg armor part mesh and material.
+    pub leg: Option<PartMeshRef>,
+    /// Mount / horse part mesh and material.
+    pub mount: Option<PartMeshRef>,
+    /// Left-hand weapon mesh and material.
+    pub left_weapon: Option<PartMeshRef>,
+    /// Right-hand weapon mesh and material.
+    pub right_weapon: Option<PartMeshRef>,
+    /// Virtual path to the body `.ani` animation set file.
+    pub body_ani_path: String,
+    /// Virtual path to the mount `.ani` animation set file (if mounted).
+    pub mount_ani_path: Option<String>,
+    /// Animation playback speed percentage.
+    pub speed_percent: u32,
+}
+
+/// Entry in `\settings\npcres\人物类型.txt`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CharacterTypeEntry {
+    /// Display type identifier (e.g. `"标准男主角"`, `"木人桩"`).
+    pub display_type: String,
+    /// Whether this entry represents a player character (`主角`).
+    pub is_player: bool,
+    /// Base VFS asset directory (e.g. `\image\player` or `\image\enemy\001`).
+    pub base_dir: String,
+    /// Shadow circle size factor.
+    pub shadow_size: u32,
+    /// Model height.
+    pub height: f32,
+    /// Model scale factor.
+    pub scale: f32,
+    /// Head equipment table filename (e.g. `"标准男主角头部.txt"`).
+    pub head_table: String,
+    /// Body equipment table filename.
+    pub body_table: String,
+    /// Leg equipment table filename.
+    pub leg_table: String,
+    /// Mount equipment table filename.
+    pub mount_table: String,
+    /// Body animation subdirectory (e.g. `"\MA_STD"`).
+    pub body_action_dir: String,
+    /// Mount animation subdirectory (e.g. `"\RD_HORSE"`).
+    pub mount_action_dir: String,
+}
+
+/// Entry in `\settings\npcres\普通npc资源.txt`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NormalNpcEntry {
+    /// NPC display type (e.g. `"木人桩"`).
+    pub display_type: String,
+    /// Mesh filename (e.g. `"001.mesh"`).
+    pub mesh: String,
+    /// Material filename (e.g. `"001a.Mtl"`).
+    pub mtl: String,
+    /// Animation set filename (e.g. `"001a.Ani"`).
+    pub ani: String,
+    /// Attachment slot 1 name.
+    pub slot1: String,
+    /// Weapon 1 name.
+    pub weapon1: String,
+    /// Attachment slot 2 name.
+    pub slot2: String,
+    /// Weapon 2 name.
+    pub weapon2: String,
+}
+
+/// Entry in `\settings\npcres\武器图形类型表.txt`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct WeaponEntry {
+    /// Weapon display type name (e.g. `"单刀1c"`).
+    pub weapon_name: String,
+    /// Left-hand mesh path.
+    pub left_mesh: Option<String>,
+    /// Left-hand material path.
+    pub left_mtl: Option<String>,
+    /// Right-hand mesh path.
+    pub right_mesh: Option<String>,
+    /// Right-hand material path.
+    pub right_mtl: Option<String>,
+}
+
+/// Central registry managing all character and NPC display resources.
+#[derive(Debug, Clone, Default)]
+pub struct NpcResRegistry {
+    /// `人物类型.txt`: key = `人物显示类型`.
+    pub character_types: HashMap<String, CharacterTypeEntry>,
+    /// `普通npc资源.txt`: key = `Npc显示类型`.
+    pub normal_npcs: HashMap<String, NormalNpcEntry>,
+    /// `普通npc资源信息.txt`: key = `(Npc显示类型, action_name)`.
+    pub normal_npc_speeds: HashMap<(String, String), u32>,
+    /// `基本动作表.txt`: key = `Doing`, value = `动画名`.
+    pub basic_actions: HashMap<String, String>,
+    /// Equipment part tables: key = `(table_filename, equip_name)`, value = `(mesh, mtl)`.
+    pub equipment_parts: HashMap<(String, String), (String, String)>,
+    /// `武器图形类型表.txt`: key = `Weapon`.
+    pub weapons: HashMap<String, WeaponEntry>,
+    /// `无坐骑行为关联表.txt`: key = `(weapon_type, action_name)`, value = `action_ani_name`.
+    pub unmounted_actions: HashMap<(String, String), String>,
+    /// `有坐骑行为关联表.txt`: key = `(weapon_type, action_name)`, value = `action_ani_name`.
+    pub mounted_actions: HashMap<(String, String), String>,
+}
+
+impl NpcResRegistry {
+    /// Creates an empty registry.
+    pub fn new_empty() -> Self {
+        Self::default()
+    }
+
+    /// Loads and parses all required NPC resource tables from VFS.
+    pub fn load_from_vfs(vfs: &VirtualFileSystem) -> Result<Self, RenderError> {
+        let mut registry = Self::new_empty();
+
+        // 1. 人物类型.txt
+        let char_type_bytes = read_vfs_gbk(vfs, r"\settings\npcres\人物类型.txt")?;
+        let char_type_text = decode_gbk_text(&char_type_bytes);
+        let char_type_tab = TabDocument::parse(&char_type_text)
+            .map_err(|e| RenderError::NpcResError(format!("人物类型.txt parse error: {e}")))?;
+        registry.parse_character_types(&char_type_tab);
+
+        // 2. 普通npc资源.txt
+        let npc_res_bytes = read_vfs_gbk(vfs, r"\settings\npcres\普通npc资源.txt")?;
+        let npc_res_text = decode_gbk_text(&npc_res_bytes);
+        let npc_res_tab = TabDocument::parse(&npc_res_text)
+            .map_err(|e| RenderError::NpcResError(format!("普通npc资源.txt parse error: {e}")))?;
+        registry.parse_normal_npcs(&npc_res_tab);
+
+        // 3. 普通npc资源信息.txt
+        let npc_info_bytes = read_vfs_gbk(vfs, r"\settings\npcres\普通npc资源信息.txt")?;
+        let npc_info_text = decode_gbk_text(&npc_info_bytes);
+        let npc_info_tab = TabDocument::parse(&npc_info_text)
+            .map_err(|e| RenderError::NpcResError(format!("普通npc资源信息.txt parse error: {e}")))?;
+        registry.parse_normal_npc_speeds(&npc_info_tab);
+
+        // 4. 基本动作表.txt
+        let basic_act_bytes = read_vfs_gbk(vfs, r"\settings\npcres\基本动作表.txt")?;
+        let basic_act_text = decode_gbk_text(&basic_act_bytes);
+        let basic_act_tab = TabDocument::parse(&basic_act_text)
+            .map_err(|e| RenderError::NpcResError(format!("基本动作表.txt parse error: {e}")))?;
+        registry.parse_basic_actions(&basic_act_tab);
+
+        // 5. 武器图形类型表.txt
+        let wea_bytes = read_vfs_gbk(vfs, r"\settings\npcres\武器图形类型表.txt")?;
+        let wea_text = decode_gbk_text(&wea_bytes);
+        let wea_tab = TabDocument::parse(&wea_text)
+            .map_err(|e| RenderError::NpcResError(format!("武器图形类型表.txt parse error: {e}")))?;
+        registry.parse_weapons(&wea_tab);
+
+        // 6. 无坐骑行为关联表.txt
+        let unmounted_bytes = read_vfs_gbk(vfs, r"\settings\npcres\无坐骑行为关联表.txt")?;
+        let unmounted_text = decode_gbk_text(&unmounted_bytes);
+        let unmounted_tab = TabDocument::parse(&unmounted_text)
+            .map_err(|e| RenderError::NpcResError(format!("无坐骑行为关联表.txt parse error: {e}")))?;
+        registry.parse_action_associations(&unmounted_tab, false);
+
+        // 7. 有坐骑行为关联表.txt
+        let mounted_bytes = read_vfs_gbk(vfs, r"\settings\npcres\有坐骑行为关联表.txt")?;
+        let mounted_text = decode_gbk_text(&mounted_bytes);
+        let mounted_tab = TabDocument::parse(&mounted_text)
+            .map_err(|e| RenderError::NpcResError(format!("有坐骑行为关联表.txt parse error: {e}")))?;
+        registry.parse_action_associations(&mounted_tab, true);
+
+        // 8. Equipment part tables referenced by player character types
+        let mut part_table_names = Vec::new();
+        for entry in registry.character_types.values() {
+            if entry.is_player {
+                for table_name in [
+                    &entry.head_table,
+                    &entry.body_table,
+                    &entry.leg_table,
+                    &entry.mount_table,
+                ] {
+                    if !table_name.is_empty() && !part_table_names.contains(table_name) {
+                        part_table_names.push(table_name.clone());
+                    }
+                }
+            }
+        }
+
+        for table_name in part_table_names {
+            let path = format!(r"\settings\npcres\{}", table_name);
+            if let Ok(bytes) = read_vfs_gbk(vfs, &path) {
+                let text = decode_gbk_text(&bytes);
+                if let Ok(tab) = TabDocument::parse(&text) {
+                    registry.parse_part_table(&table_name, &tab);
+                }
+            }
+        }
+
+        Ok(registry)
+    }
+
+    /// Resolves resources for a normal NPC or monster.
+    pub fn resolve_normal_npc(
+        &self,
+        npc_display_type: &str,
+        action: LogicalAction,
+    ) -> Result<NormalNpcResolvedRes, RenderError> {
+        let char_entry = self.character_types.get(npc_display_type).ok_or_else(|| {
+            RenderError::NpcResError(format!(
+                "Character display type '{}' not found in 人物类型.txt",
+                npc_display_type
+            ))
+        })?;
+
+        let npc_entry = self.normal_npcs.get(npc_display_type).ok_or_else(|| {
+            RenderError::NpcResError(format!(
+                "NPC display type '{}' not found in 普通npc资源.txt",
+                npc_display_type
+            ))
+        })?;
+
+        let base_dir = char_entry.base_dir.trim_end_matches(['\\', '/']);
+        let mesh_path = format!(r"{}\{}", base_dir, npc_entry.mesh.trim_start_matches('\\'));
+        let mtl_path = format!(r"{}\{}", base_dir, npc_entry.mtl.trim_start_matches('\\'));
+        let ani_path = format!(r"{}\{}", base_dir, npc_entry.ani.trim_start_matches('\\'));
+
+        let action_name = action.as_str();
+        let clip_name = self
+            .basic_actions
+            .get(action_name)
+            .cloned()
+            .unwrap_or_else(|| "站立01".to_string());
+
+        let speed_percent = self
+            .normal_npc_speeds
+            .get(&(npc_display_type.to_string(), action_name.to_string()))
+            .copied()
+            .unwrap_or(100);
+
+        Ok(NormalNpcResolvedRes {
+            mesh_path,
+            mtl_path,
+            ani_path,
+            clip_name,
+            scale: char_entry.scale,
+            height: char_entry.height,
+            speed_percent,
+        })
+    }
+
+    /// Resolves Paperdoll parts and animations for a player character.
+    pub fn resolve_player_paperdoll(
+        &self,
+        body_type: CharacterBodyType,
+        equipment: &PlayerEquipmentQuery,
+        action: LogicalAction,
+    ) -> Result<PlayerPaperdollResolvedRes, RenderError> {
+        let char_entry = self
+            .character_types
+            .get(body_type.as_str())
+            .ok_or_else(|| {
+                RenderError::NpcResError(format!(
+                    "Player body type '{}' not found in 人物类型.txt",
+                    body_type.as_str()
+                ))
+            })?;
+
+        let base_dir = char_entry.base_dir.trim_end_matches(['\\', '/']);
+
+        // 1. Head
+        let head = equipment.head.and_then(|eq| {
+            if eq.is_empty() {
+                return None;
+            }
+            self.equipment_parts
+                .get(&(char_entry.head_table.clone(), eq.to_string()))
+                .map(|(mesh, mtl)| PartMeshRef {
+                    mesh_path: format!(r"{}\{}", base_dir, mesh),
+                    mtl_path: format!(r"{}\{}", base_dir, mtl),
+                })
+        });
+
+        // 2. Body
+        let body = equipment.body.and_then(|eq| {
+            if eq.is_empty() {
+                return None;
+            }
+            self.equipment_parts
+                .get(&(char_entry.body_table.clone(), eq.to_string()))
+                .map(|(mesh, mtl)| PartMeshRef {
+                    mesh_path: format!(r"{}\{}", base_dir, mesh),
+                    mtl_path: format!(r"{}\{}", base_dir, mtl),
+                })
+        });
+
+        // 3. Leg
+        let leg = equipment.leg.and_then(|eq| {
+            if eq.is_empty() {
+                return None;
+            }
+            self.equipment_parts
+                .get(&(char_entry.leg_table.clone(), eq.to_string()))
+                .map(|(mesh, mtl)| PartMeshRef {
+                    mesh_path: format!(r"{}\{}", base_dir, mesh),
+                    mtl_path: format!(r"{}\{}", base_dir, mtl),
+                })
+        });
+
+        // 4. Mount
+        let mount = equipment.mount.and_then(|eq| {
+            if eq.is_empty() || eq == "马00" {
+                return None;
+            }
+            self.equipment_parts
+                .get(&(char_entry.mount_table.clone(), eq.to_string()))
+                .map(|(mesh, mtl)| PartMeshRef {
+                    mesh_path: format!(r"{}\{}", base_dir, mesh),
+                    mtl_path: format!(r"{}\{}", base_dir, mtl),
+                })
+        });
+
+        let is_mounted = mount.is_some();
+
+        // 5. Weapon
+        let weapon_name = equipment.weapon.unwrap_or("空手");
+        let weapon_name = if weapon_name.is_empty() {
+            "空手"
+        } else {
+            weapon_name
+        };
+
+        let weapon_entry = self.weapons.get(weapon_name);
+
+        let left_weapon = weapon_entry.and_then(|w| match (&w.left_mesh, &w.left_mtl) {
+            (Some(mesh), Some(mtl)) => Some(PartMeshRef {
+                mesh_path: mesh.clone(),
+                mtl_path: mtl.clone(),
+            }),
+            _ => None,
+        });
+
+        let right_weapon = weapon_entry.and_then(|w| match (&w.right_mesh, &w.right_mtl) {
+            (Some(mesh), Some(mtl)) => Some(PartMeshRef {
+                mesh_path: mesh.clone(),
+                mtl_path: mtl.clone(),
+            }),
+            _ => None,
+        });
+
+        // 6. Action animation name
+        let action_col = action.as_str();
+        let action_name = if is_mounted {
+            self.mounted_actions
+                .get(&(weapon_name.to_string(), action_col.to_string()))
+                .or_else(|| {
+                    self.mounted_actions
+                        .get(&("空手".to_string(), action_col.to_string()))
+                })
+                .cloned()
+                .unwrap_or_else(|| "空手普通站立".to_string())
+        } else {
+            self.unmounted_actions
+                .get(&(weapon_name.to_string(), action_col.to_string()))
+                .or_else(|| {
+                    self.unmounted_actions
+                        .get(&("空手".to_string(), action_col.to_string()))
+                })
+                .cloned()
+                .unwrap_or_else(|| "空手普通站立".to_string())
+        };
+
+        let body_ani_path = format!(
+            r"{}{}\{}.ani",
+            base_dir, char_entry.body_action_dir, action_name
+        );
+
+        let mount_ani_path = if is_mounted {
+            Some(format!(
+                r"{}{}\{}.ani",
+                base_dir, char_entry.mount_action_dir, action_name
+            ))
+        } else {
+            None
+        };
+
+        Ok(PlayerPaperdollResolvedRes {
+            head,
+            body,
+            leg,
+            mount,
+            left_weapon,
+            right_weapon,
+            body_ani_path,
+            mount_ani_path,
+            speed_percent: 100,
+        })
+    }
+
+    /// Parses `人物类型.txt` into `character_types`.
+    pub fn parse_character_types(&mut self, tab: &TabDocument) {
+        let col_disp = tab.find_column("人物显示类型");
+        let col_type = tab.find_column("人物类型");
+        let col_dir = tab.find_column("资源文件路经");
+        let col_shadow = tab.find_column("阴影大小");
+        let col_height = tab.find_column("高度");
+        let col_scale = tab.find_column("缩放比例");
+        let col_head = tab.find_column("头部");
+        let col_body = tab.find_column("躯体");
+        let col_leg = tab.find_column("下身");
+        let col_mount = tab.find_column("坐骑");
+        let col_body_act = tab.find_column("躯体基本动作");
+        let col_mount_act = tab.find_column("坐骑基本动作");
+
+        for row in 0..tab.row_count() {
+            let display_type = match col_disp.and_then(|c| tab.get_str(row, c)) {
+                Some(s) if !s.trim().is_empty() => s.trim().to_string(),
+                _ => continue,
+            };
+
+            let is_player = col_type
+                .and_then(|c| tab.get_str(row, c))
+                .map(|s| s.trim() == "主角")
+                .unwrap_or(false);
+
+            let base_dir = col_dir
+                .and_then(|c| tab.get_str(row, c))
+                .unwrap_or("")
+                .trim()
+                .to_string();
+
+            let shadow_size = col_shadow
+                .and_then(|c| tab.get_int(row, c))
+                .map(|v| v.max(0) as u32)
+                .unwrap_or(2);
+
+            let height = col_height
+                .and_then(|c| tab.get_float(row, c))
+                .unwrap_or(130.0);
+
+            let scale = col_scale
+                .and_then(|c| tab.get_float(row, c))
+                .unwrap_or(60.0);
+
+            let head_table = col_head
+                .and_then(|c| tab.get_str(row, c))
+                .unwrap_or("")
+                .trim()
+                .to_string();
+
+            let body_table = col_body
+                .and_then(|c| tab.get_str(row, c))
+                .unwrap_or("")
+                .trim()
+                .to_string();
+
+            let leg_table = col_leg
+                .and_then(|c| tab.get_str(row, c))
+                .unwrap_or("")
+                .trim()
+                .to_string();
+
+            let mount_table = col_mount
+                .and_then(|c| tab.get_str(row, c))
+                .unwrap_or("")
+                .trim()
+                .to_string();
+
+            let body_action_dir = col_body_act
+                .and_then(|c| tab.get_str(row, c))
+                .unwrap_or("")
+                .trim()
+                .to_string();
+
+            let mount_action_dir = col_mount_act
+                .and_then(|c| tab.get_str(row, c))
+                .unwrap_or("")
+                .trim()
+                .to_string();
+
+            self.character_types.insert(
+                display_type.clone(),
+                CharacterTypeEntry {
+                    display_type,
+                    is_player,
+                    base_dir,
+                    shadow_size,
+                    height,
+                    scale,
+                    head_table,
+                    body_table,
+                    leg_table,
+                    mount_table,
+                    body_action_dir,
+                    mount_action_dir,
+                },
+            );
+        }
+    }
+
+    /// Parses `普通npc资源.txt` into `normal_npcs`.
+    pub fn parse_normal_npcs(&mut self, tab: &TabDocument) {
+        let col_disp = tab.find_column("Npc显示类型");
+        let col_mesh = tab.find_column("模型");
+        let col_mtl = tab.find_column("贴图");
+        let col_ani = tab.find_column("动画");
+        let col_s1 = tab.find_column("插槽1");
+        let col_w1 = tab.find_column("武器名称1");
+        let col_s2 = tab.find_column("插槽2");
+        let col_w2 = tab.find_column("武器名称2");
+
+        for row in 0..tab.row_count() {
+            let display_type = match col_disp.and_then(|c| tab.get_str(row, c)) {
+                Some(s) if !s.trim().is_empty() => s.trim().to_string(),
+                _ => continue,
+            };
+
+            let mesh = col_mesh
+                .and_then(|c| tab.get_str(row, c))
+                .unwrap_or("")
+                .trim()
+                .to_string();
+
+            let mtl = col_mtl
+                .and_then(|c| tab.get_str(row, c))
+                .unwrap_or("")
+                .trim()
+                .to_string();
+
+            let ani = col_ani
+                .and_then(|c| tab.get_str(row, c))
+                .unwrap_or("")
+                .trim()
+                .to_string();
+
+            let slot1 = col_s1
+                .and_then(|c| tab.get_str(row, c))
+                .unwrap_or("")
+                .trim()
+                .to_string();
+
+            let weapon1 = col_w1
+                .and_then(|c| tab.get_str(row, c))
+                .unwrap_or("")
+                .trim()
+                .to_string();
+
+            let slot2 = col_s2
+                .and_then(|c| tab.get_str(row, c))
+                .unwrap_or("")
+                .trim()
+                .to_string();
+
+            let weapon2 = col_w2
+                .and_then(|c| tab.get_str(row, c))
+                .unwrap_or("")
+                .trim()
+                .to_string();
+
+            self.normal_npcs.insert(
+                display_type.clone(),
+                NormalNpcEntry {
+                    display_type,
+                    mesh,
+                    mtl,
+                    ani,
+                    slot1,
+                    weapon1,
+                    slot2,
+                    weapon2,
+                },
+            );
+        }
+    }
+
+    /// Parses `普通npc资源信息.txt` into `normal_npc_speeds`.
+    pub fn parse_normal_npc_speeds(&mut self, tab: &TabDocument) {
+        let col_disp = match tab.find_column("NPC显示类型") {
+            Some(c) => c,
+            None => return,
+        };
+
+        for row in 0..tab.row_count() {
+            let display_type = match tab.get_str(row, col_disp) {
+                Some(s) if !s.trim().is_empty() => s.trim().to_string(),
+                _ => continue,
+            };
+
+            for col_idx in 0..tab.col_count() {
+                if col_idx == col_disp {
+                    continue;
+                }
+                if let Some(col_name) = tab.column_name(col_idx) {
+                    if let Some(speed) = tab.get_int(row, col_idx) {
+                        self.normal_npc_speeds.insert(
+                            (display_type.clone(), col_name.to_string()),
+                            speed.max(0) as u32,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Parses `基本动作表.txt` into `basic_actions`.
+    pub fn parse_basic_actions(&mut self, tab: &TabDocument) {
+        let col_doing = tab.find_column("Doing");
+        let col_ani = tab.find_column("动画名");
+
+        for row in 0..tab.row_count() {
+            if let (Some(doing), Some(ani)) = (
+                col_doing.and_then(|c| tab.get_str(row, c)),
+                col_ani.and_then(|c| tab.get_str(row, c)),
+            ) {
+                let doing = doing.trim().to_string();
+                let ani = ani.trim().to_string();
+                if !doing.is_empty() && !ani.is_empty() {
+                    self.basic_actions.insert(doing, ani);
+                }
+            }
+        }
+    }
+
+    /// Parses a player equipment part table (e.g. `标准男主角头部.txt`).
+    pub fn parse_part_table(&mut self, table_name: &str, tab: &TabDocument) {
+        let col_disp = tab.find_column("装备显示类型");
+        let col_mesh = tab.find_column("模型");
+        let col_mtl = tab.find_column("贴图");
+
+        for row in 0..tab.row_count() {
+            if let (Some(disp), Some(mesh), Some(mtl)) = (
+                col_disp.and_then(|c| tab.get_str(row, c)),
+                col_mesh.and_then(|c| tab.get_str(row, c)),
+                col_mtl.and_then(|c| tab.get_str(row, c)),
+            ) {
+                let disp = disp.trim().to_string();
+                let mesh = mesh.trim().to_string();
+                let mtl = mtl.trim().to_string();
+                if !disp.is_empty() {
+                    self.equipment_parts.insert(
+                        (table_name.to_string(), disp),
+                        (mesh, mtl),
+                    );
+                }
+            }
+        }
+    }
+
+    /// Parses `武器图形类型表.txt` into `weapons`.
+    pub fn parse_weapons(&mut self, tab: &TabDocument) {
+        let col_weapon = tab.find_column("Weapon");
+        let col_l_mesh = tab.find_column("左手模型文件");
+        let col_l_mtl = tab.find_column("左手贴图文件");
+        let col_r_mesh = tab.find_column("右手模型文件");
+        // Column 5 may be named "右手贴图文件" or "左手贴图文件"
+        let col_r_mtl = tab
+            .find_column("右手贴图文件")
+            .or_else(|| if tab.col_count() > 5 { Some(5) } else { None });
+
+        for row in 0..tab.row_count() {
+            let weapon_name = match col_weapon.and_then(|c| tab.get_str(row, c)) {
+                Some(s) if !s.trim().is_empty() => s.trim().to_string(),
+                _ => continue,
+            };
+
+            let left_mesh = col_l_mesh
+                .and_then(|c| tab.get_str(row, c))
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| s.trim().to_string());
+
+            let left_mtl = col_l_mtl
+                .and_then(|c| tab.get_str(row, c))
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| s.trim().to_string());
+
+            let right_mesh = col_r_mesh
+                .and_then(|c| tab.get_str(row, c))
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| s.trim().to_string());
+
+            let right_mtl = col_r_mtl
+                .and_then(|c| tab.get_str(row, c))
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| s.trim().to_string());
+
+            self.weapons.insert(
+                weapon_name.clone(),
+                WeaponEntry {
+                    weapon_name,
+                    left_mesh,
+                    left_mtl,
+                    right_mesh,
+                    right_mtl,
+                },
+            );
+        }
+    }
+
+    /// Parses `无坐骑行为关联表.txt` or `有坐骑行为关联表.txt`.
+    pub fn parse_action_associations(&mut self, tab: &TabDocument, is_mounted: bool) {
+        let col_wea = match tab.find_column("武器显示类型") {
+            Some(c) => c,
+            None => return,
+        };
+
+        for row in 0..tab.row_count() {
+            let weapon_type = match tab.get_str(row, col_wea) {
+                Some(s) if !s.trim().is_empty() => s.trim().to_string(),
+                _ => continue,
+            };
+
+            for col_idx in 0..tab.col_count() {
+                if col_idx == col_wea {
+                    continue;
+                }
+                if let (Some(col_name), Some(action_name)) = (
+                    tab.column_name(col_idx),
+                    tab.get_str(row, col_idx),
+                ) {
+                    let col_name = col_name.trim().to_string();
+                    let action_name = action_name.trim().to_string();
+                    if !col_name.is_empty() && !action_name.is_empty() {
+                        let map = if is_mounted {
+                            &mut self.mounted_actions
+                        } else {
+                            &mut self.unmounted_actions
+                        };
+                        map.insert((weapon_type.clone(), col_name), action_name);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Computes the 32-bit hash for a virtual path using GBK encoding.
+///
+/// Ensures exact matching with hashes in Kingsoft PAK archives (e.g. `settings.pak`, `image.pak`).
+pub fn hash_gbk_path(path: &str) -> u32 {
+    let normalized = normalize_virtual_path(path);
+    let (bytes, _, _) = encoding_rs::GBK.encode(&normalized);
+    hash_bytes(&bytes)
+}
+
+/// Reads a virtual file from VFS using GBK hash resolution if needed.
+pub fn read_vfs_gbk(vfs: &VirtualFileSystem, virtual_path: &str) -> Result<Vec<u8>, RenderError> {
+    let normalized = normalize_virtual_path(virtual_path);
+
+    // Try reading directly from VFS (matches disk or ASCII hash)
+    if let Ok(data) = vfs.read_file(&normalized) {
+        return Ok(data);
+    }
+
+    // Fall back to reading by GBK hash from PAK packages
+    let hash = hash_gbk_path(&normalized);
+    vfs.read_file_by_hash(hash).map_err(RenderError::Vfs)
+}
+
+/// Decodes binary bytes into a Rust String using GBK (Codepage 936).
+pub fn decode_gbk_text(bytes: &[u8]) -> String {
+    let (decoded, _, _) = encoding_rs::GBK.decode(bytes);
+    decoded.into_owned()
+}

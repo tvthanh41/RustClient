@@ -17,7 +17,7 @@
 | **FEAT-04** | Tầng Mạng TCP & Quản Lý Phiên | 5 | 5 | 0 | 0 | [`docs/tasks/FEAT-04/INDEX.md`](FEAT-04/INDEX.md) |
 | **FEAT-05** | Bộ Đóng/Gói Giao Thức Mạng | 8 | 8 | 0 | 0 | [`docs/tasks/FEAT-05/INDEX.md`](FEAT-05/INDEX.md) |
 | **FEAT-06** | Bản Đồ 2.5D Isometric & WGPU | 7 | 7 | 0 | 0 | [`docs/tasks/FEAT-06/INDEX.md`](FEAT-06/INDEX.md) |
-| **FEAT-07** | Sprite 2D & Model 3D Paperdoll | 9 | 4 | 0 | 5 | [`docs/tasks/FEAT-07/INDEX.md`](FEAT-07/INDEX.md) |
+| **FEAT-07** | Sprite 2D & Model 3D Paperdoll | 9 | 5 | 0 | 4 | [`docs/tasks/FEAT-07/INDEX.md`](FEAT-07/INDEX.md) |
 | **FEAT-08** | Font Chữ, TCVN3 & Rich-Text | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-08/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-09** | Âm Thanh SFX & Nhạc Nền BGM | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-09/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-10** | Khung Giao Diện DawnUI (57 controls) | 6 | 0 | 0 | 6 | `docs/tasks/FEAT-10/INDEX.md` (Chờ khởi tạo) |
@@ -30,10 +30,10 @@
 | **FEAT-17** | Kênh Chat, Bang, Tổ Đội & Giao Dịch | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-17/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-18** | Máy Ảo Lua & Phím Nóng SmartEsc | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-18/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-19** | Đa Nền Tảng Linux/macOS & Đóng Gói | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-19/INDEX.md` (Chờ khởi tạo) |
-| **TỔNG CỘNG** | **19 Phân Hệ Lớn** | **99** | **34** | **0** | **65** | *(Ước tính ~495 giờ làm việc)* |
+| **TỔNG CỘNG** | **19 Phân Hệ Lớn** | **99** | **35** | **0** | **64** | *(Ước tính ~495 giờ làm việc)* |
 
 ---
 
 ## 🎯 Task Tiếp Theo Đang Chờ Thực Thi
-- 👉 **FEAT-07: Sprite 2D & Model 3D Paperdoll** — Đã hoàn thành Task-07-01..04; Task tiếp theo: [`Task-07-05.md`](FEAT-07/Task-07-05.md) (Bộ Đọc Cấu Hình Tài Nguyên NPC & Trang Bị `\settings\npcres\*.txt`).
+- 👉 **FEAT-07: Sprite 2D & Model 3D Paperdoll** — Đã hoàn thành Task-07-01..05; Task tiếp theo: [`Task-07-06.md`](FEAT-07/Task-07-06.md) (Thực Thể `Model3D` — `model_t`, Ghép Mảnh Paperdoll, Socket & Nội Suy Khung Xương).
 

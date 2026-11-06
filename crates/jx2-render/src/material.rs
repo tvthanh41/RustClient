@@ -442,3 +442,4 @@ pub fn resolve_texture_virtual_path(
         .next()
         .unwrap_or_else(|| stage.texture_filename.clone())
 }
+

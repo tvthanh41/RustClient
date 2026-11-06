@@ -25,7 +25,7 @@ Dựa trên kết quả dịch ngược chuyên sâu nhị phân `represent3.dll
 ### Phase 3: Hệ Thống Paperdoll 3D (`model_t`), Socket Attachment & Bảng Tài Nguyên NPC (`npcres`)
 | Mã Task | Trạng Thái | Tên Task | Tóm Tắt 1 Câu | File Chi Tiết |
 | :--- | :---: | :--- | :--- | :--- |
-| **Task-07-05** | `[ ]` | **Bộ Đọc Cấu Hình Tài Nguyên NPC & Trang Bị (`\settings\npcres\*.txt`)** | Đọc các bảng ánh xạ kiểu hình nhân vật (`人物类型.txt`), bộ phận cơ thể (`头部/躯体/下身/坐骑`), vũ khí (`武器图形类型表.txt`), NPC thường (`普通npc资源.txt`) và bảng liên kết hành động. | [`Task-07-05.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-07/Task-07-05.md) |
+| **Task-07-05** | `[x]` | **Bộ Đọc Cấu Hình Tài Nguyên NPC & Trang Bị (`\settings\npcres\*.txt`)** | Đọc các bảng ánh xạ kiểu hình nhân vật (`人物类型.txt`), bộ phận cơ thể (`头部/躯体/下身/坐骑`), vũ khí (`武器图形类型表.txt`), NPC thường (`普通npc资源.txt`) và bảng liên kết hành động. | [`Task-07-05.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-07/Task-07-05.md) |
 | **Task-07-06** | `[ ]` | **Thực Thể `Model3D` (`model_t`), Ghép Mảnh Paperdoll, Socket & Nội Suy Khung Xương** | Tái hiện bộ tính toán ma trận xương (`final = offset * anim`, `VA 0x1001ef00`), ghép mảnh Paperdoll 4 bộ phận và gắn kết vũ khí/hiệu ứng qua `Socket` (`VA 0x1001f708`). | [`Task-07-06.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-07/Task-07-06.md) |
 
 ### Phase 4: Isometric Z-Order Scene Queue (`scene_t`), WGPU Entity Pipeline, Visual FX (`.3e` / `.blade`) & Ứng Dụng Demo Tương Tác Bản Đồ (`map_demo`)

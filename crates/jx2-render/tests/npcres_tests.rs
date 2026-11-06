@@ -1,0 +1,398 @@
+//! Integration and unit tests for NPC & Character Resource Registry (`NpcResRegistry`).
+
+use std::path::Path;
+
+use jx2_render::{
+    CharacterBodyType, CharacterTypeEntry, LogicalAction, NormalNpcEntry, NpcResRegistry,
+    PartMeshRef, PlayerEquipmentQuery, WeaponEntry,
+};
+use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+
+const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
+
+// ---------------------------------------------------------------------------
+// Unit tests / Synthetic tests (Run in any environment without real files)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_synthetic_normal_npc_resolution() {
+    let mut registry = NpcResRegistry::new_empty();
+
+    registry.character_types.insert(
+        "木人桩".to_string(),
+        CharacterTypeEntry {
+            display_type: "木人桩".to_string(),
+            is_player: false,
+            base_dir: r"\image\enemy\001".to_string(),
+            shadow_size: 2,
+            height: 130.0,
+            scale: 50.0,
+            head_table: String::new(),
+            body_table: String::new(),
+            leg_table: String::new(),
+            mount_table: String::new(),
+            body_action_dir: String::new(),
+            mount_action_dir: String::new(),
+        },
+    );
+
+    registry.normal_npcs.insert(
+        "木人桩".to_string(),
+        NormalNpcEntry {
+            display_type: "木人桩".to_string(),
+            mesh: "001.mesh".to_string(),
+            mtl: "001a.Mtl".to_string(),
+            ani: "001a.Ani".to_string(),
+            slot1: String::new(),
+            weapon1: String::new(),
+            slot2: String::new(),
+            weapon2: String::new(),
+        },
+    );
+
+    registry
+        .basic_actions
+        .insert("普通站立".to_string(), "站立01".to_string());
+    registry
+        .basic_actions
+        .insert("行走".to_string(), "行走01".to_string());
+
+    registry.normal_npc_speeds.insert(
+        ("木人桩".to_string(), "普通站立".to_string()),
+        100,
+    );
+
+    let res = registry
+        .resolve_normal_npc("木人桩", LogicalAction::NormalStand)
+        .expect("Resolve 木人桩 must succeed");
+
+    assert_eq!(res.mesh_path, r"\image\enemy\001\001.mesh");
+    assert_eq!(res.mtl_path, r"\image\enemy\001\001a.Mtl");
+    assert_eq!(res.ani_path, r"\image\enemy\001\001a.Ani");
+    assert_eq!(res.clip_name, "站立01");
+    assert_eq!(res.scale, 50.0);
+    assert_eq!(res.height, 130.0);
+    assert_eq!(res.speed_percent, 100);
+
+    // Non-existent NPC
+    assert!(registry
+        .resolve_normal_npc("UnknownNPC", LogicalAction::NormalStand)
+        .is_err());
+}
+
+#[test]
+fn test_synthetic_player_paperdoll_resolution() {
+    let mut registry = NpcResRegistry::new_empty();
+
+    registry.character_types.insert(
+        "标准男主角".to_string(),
+        CharacterTypeEntry {
+            display_type: "标准男主角".to_string(),
+            is_player: true,
+            base_dir: r"\image\player".to_string(),
+            shadow_size: 2,
+            height: 130.0,
+            scale: 60.0,
+            head_table: "标准男主角头部.txt".to_string(),
+            body_table: "标准男主角躯体.txt".to_string(),
+            leg_table: "标准男主角下身.txt".to_string(),
+            mount_table: "标准男主角坐骑.txt".to_string(),
+            body_action_dir: r"\MA_STD".to_string(),
+            mount_action_dir: r"\RD_HORSE".to_string(),
+        },
+    );
+
+    // Parts
+    registry.equipment_parts.insert(
+        ("标准男主角头部.txt".into(), "标准男头000".into()),
+        ("m2_hd_mod001.mesh".into(), "m2_hd_mod001a.mtl".into()),
+    );
+    registry.equipment_parts.insert(
+        ("标准男主角躯体.txt".into(), "标准男躯干000".into()),
+        ("m2_bd_mod001.mesh".into(), "m2_bd_mod001a.mtl".into()),
+    );
+    registry.equipment_parts.insert(
+        ("标准男主角下身.txt".into(), "标准男下身000".into()),
+        ("m2_le_mod001.mesh".into(), "m2_le_mod001a.mtl".into()),
+    );
+    registry.equipment_parts.insert(
+        ("标准男主角坐骑.txt".into(), "汗血宝马".into()),
+        ("horse01.mesh".into(), "horse01.mtl".into()),
+    );
+
+    // Weapons
+    registry.weapons.insert(
+        "单刀1c".to_string(),
+        WeaponEntry {
+            weapon_name: "单刀1c".to_string(),
+            left_mesh: None,
+            left_mtl: None,
+            right_mesh: Some(r"\image\item\weapon\wea_bla_003.mesh".to_string()),
+            right_mtl: Some(r"\image\item\weapon\wea_bla_003.mtl".to_string()),
+        },
+    );
+
+    // Unmounted actions
+    registry.unmounted_actions.insert(
+        ("单刀1c".into(), "普通站立".into()),
+        "单手类普通站立".into(),
+    );
+    registry.unmounted_actions.insert(
+        ("空手".into(), "普通站立".into()),
+        "空手普通站立".into(),
+    );
+
+    // Mounted actions
+    registry.mounted_actions.insert(
+        ("单刀1c".into(), "普通站立".into()),
+        "单手类骑马站立".into(),
+    );
+
+    // Case 1: Unmounted with single blade
+    let equip1 = PlayerEquipmentQuery {
+        head: Some("标准男头000"),
+        body: Some("标准男躯干000"),
+        leg: Some("标准男下身000"),
+        mount: None,
+        weapon: Some("单刀1c"),
+    };
+    let res = registry
+        .resolve_player_paperdoll(
+            CharacterBodyType::StandardMale,
+            &equip1,
+            LogicalAction::NormalStand,
+        )
+        .expect("Resolve unmounted player must succeed");
+
+    assert_eq!(
+        res.head,
+        Some(PartMeshRef {
+            mesh_path: r"\image\player\m2_hd_mod001.mesh".into(),
+            mtl_path: r"\image\player\m2_hd_mod001a.mtl".into(),
+        })
+    );
+    assert_eq!(
+        res.body,
+        Some(PartMeshRef {
+            mesh_path: r"\image\player\m2_bd_mod001.mesh".into(),
+            mtl_path: r"\image\player\m2_bd_mod001a.mtl".into(),
+        })
+    );
+    assert_eq!(
+        res.leg,
+        Some(PartMeshRef {
+            mesh_path: r"\image\player\m2_le_mod001.mesh".into(),
+            mtl_path: r"\image\player\m2_le_mod001a.mtl".into(),
+        })
+    );
+    assert_eq!(res.mount, None);
+    assert_eq!(res.left_weapon, None);
+    assert_eq!(
+        res.right_weapon,
+        Some(PartMeshRef {
+            mesh_path: r"\image\item\weapon\wea_bla_003.mesh".into(),
+            mtl_path: r"\image\item\weapon\wea_bla_003.mtl".into(),
+        })
+    );
+    assert_eq!(res.body_ani_path, r"\image\player\MA_STD\单手类普通站立.ani");
+    assert_eq!(res.mount_ani_path, None);
+
+    // Case 2: Unarmed (空手)
+    let equip_unarmed = PlayerEquipmentQuery {
+        head: Some("标准男头000"),
+        body: Some("标准男躯干000"),
+        leg: None,
+        mount: None,
+        weapon: Some("空手"),
+    };
+    let res_unarmed = registry
+        .resolve_player_paperdoll(
+            CharacterBodyType::StandardMale,
+            &equip_unarmed,
+            LogicalAction::NormalStand,
+        )
+        .expect("Resolve unarmed player must succeed");
+
+    assert_eq!(res_unarmed.right_weapon, None);
+    assert_eq!(res_unarmed.left_weapon, None);
+    assert_eq!(
+        res_unarmed.body_ani_path,
+        r"\image\player\MA_STD\空手普通站立.ani"
+    );
+
+    // Case 3: Mounted with single blade
+    let equip_mounted = PlayerEquipmentQuery {
+        head: Some("标准男头000"),
+        body: Some("标准男躯干000"),
+        leg: Some("标准男下身000"),
+        mount: Some("汗血宝马"),
+        weapon: Some("单刀1c"),
+    };
+    let res_mounted = registry
+        .resolve_player_paperdoll(
+            CharacterBodyType::StandardMale,
+            &equip_mounted,
+            LogicalAction::NormalStand,
+        )
+        .expect("Resolve mounted player must succeed");
+
+    assert!(res_mounted.mount.is_some());
+    assert_eq!(
+        res_mounted.body_ani_path,
+        r"\image\player\MA_STD\单手类骑马站立.ani"
+    );
+    assert_eq!(
+        res_mounted.mount_ani_path,
+        Some(r"\image\player\RD_HORSE\单手类骑马站立.ani".into())
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Real Archive Tests (Run against D:\Games\Volam\Client-2021-Offline-Original)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_real_client_npcres_registry_load_and_lookup() {
+    let client_path = Path::new(REAL_CLIENT_DIR);
+    if !client_path.exists() {
+        eprintln!("Skipping real client test: client folder not found");
+        return;
+    }
+
+    // Initialize VFS with settings.pak, settings_c.pak, image.pak
+    let data_dir = client_path.join("data");
+    let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+
+    let pak_files = ["settings_c.pak", "settings.pak", "image.pak"];
+    for pak_name in pak_files {
+        let p = data_dir.join(pak_name);
+        if p.exists() {
+            let archive = PakArchive::open(&p).expect("Open PAK archive");
+            vfs.add_package(archive);
+        }
+    }
+
+    // AC-1: Load NpcResRegistry from real VFS
+    let registry = NpcResRegistry::load_from_vfs(&vfs).expect("Load NpcResRegistry from VFS");
+
+    assert!(!registry.character_types.is_empty());
+    assert!(!registry.normal_npcs.is_empty());
+    assert!(!registry.basic_actions.is_empty());
+    assert!(!registry.weapons.is_empty());
+    assert!(!registry.unmounted_actions.is_empty());
+    assert!(!registry.mounted_actions.is_empty());
+
+    // AC-2: Resolve normal NPC "木人桩" and "大黄蜂"
+    let dummy = registry
+        .resolve_normal_npc("木人桩", LogicalAction::NormalStand)
+        .expect("Resolve 木人桩");
+    assert_eq!(dummy.mesh_path, r"\image\enemy\001\001.mesh");
+    assert_eq!(dummy.mtl_path, r"\image\enemy\001\001a.Mtl");
+    assert_eq!(dummy.ani_path, r"\image\enemy\001\001a.Ani");
+    assert_eq!(dummy.clip_name, "站立01");
+
+    // Verify all 3 files exist in image.pak via GBK hash
+    let dummy_mesh_hash = jx2_render::hash_gbk_path(&dummy.mesh_path);
+    let dummy_mtl_hash = jx2_render::hash_gbk_path(&dummy.mtl_path);
+    let dummy_ani_hash = jx2_render::hash_gbk_path(&dummy.ani_path);
+    assert!(
+        vfs.contains_hash(dummy_mesh_hash),
+        "Mesh {} must exist in VFS",
+        dummy.mesh_path
+    );
+    assert!(
+        vfs.contains_hash(dummy_mtl_hash),
+        "Mtl {} must exist in VFS",
+        dummy.mtl_path
+    );
+    assert!(
+        vfs.contains_hash(dummy_ani_hash),
+        "Ani {} must exist in VFS",
+        dummy.ani_path
+    );
+
+    let bee = registry
+        .resolve_normal_npc("大黄蜂", LogicalAction::NormalStand)
+        .expect("Resolve 大黄蜂");
+    assert_eq!(bee.mesh_path, r"\image\enemy\002\002.mesh");
+    assert_eq!(bee.mtl_path, r"\image\enemy\002\002a.Mtl");
+    assert_eq!(bee.ani_path, r"\image\enemy\002\002a.Ani");
+
+    assert!(vfs.contains_hash(jx2_render::hash_gbk_path(&bee.mesh_path)));
+    assert!(vfs.contains_hash(jx2_render::hash_gbk_path(&bee.mtl_path)));
+    assert!(vfs.contains_hash(jx2_render::hash_gbk_path(&bee.ani_path)));
+
+    // AC-3: Resolve player "标准男主角" with default equipment
+    let equip_blade = PlayerEquipmentQuery {
+        head: Some("标准男头部001"),
+        body: Some("标准男躯干000"),
+        leg: Some("标准男下身000"),
+        mount: None,
+        weapon: Some("单刀1c"),
+    };
+    let player = registry
+        .resolve_player_paperdoll(
+            CharacterBodyType::StandardMale,
+            &equip_blade,
+            LogicalAction::NormalStand,
+        )
+        .expect("Resolve 标准男主角");
+
+    let head = player.head.expect("Head mesh");
+    assert_eq!(head.mesh_path, r"\image\player\m2_hd_mod001.mesh");
+    assert_eq!(head.mtl_path, r"\image\player\m2_hd_mod001a.mtl");
+    assert!(vfs.contains_hash(jx2_render::hash_gbk_path(&head.mesh_path)));
+    assert!(vfs.contains_hash(jx2_render::hash_gbk_path(&head.mtl_path)));
+
+    let body = player.body.expect("Body mesh");
+    assert_eq!(body.mesh_path, r"\image\player\m2_bd_mod001.mesh");
+    assert_eq!(body.mtl_path, r"\image\player\m2_bd_mod001a.mtl");
+    assert!(vfs.contains_hash(jx2_render::hash_gbk_path(&body.mesh_path)));
+    assert!(vfs.contains_hash(jx2_render::hash_gbk_path(&body.mtl_path)));
+
+    let leg = player.leg.expect("Leg mesh");
+    assert_eq!(leg.mesh_path, r"\image\player\m2_le_mod001.mesh");
+    assert_eq!(leg.mtl_path, r"\image\player\m2_le_mod001a.mtl");
+    assert!(vfs.contains_hash(jx2_render::hash_gbk_path(&leg.mesh_path)));
+    assert!(vfs.contains_hash(jx2_render::hash_gbk_path(&leg.mtl_path)));
+
+    let weapon = player.right_weapon.expect("Right weapon");
+    assert_eq!(weapon.mesh_path, r"\image\item\weapon\wea_bla_003.mesh");
+    assert_eq!(weapon.mtl_path, r"\image\item\weapon\wea_bla_003.mtl");
+    assert!(vfs.contains_hash(jx2_render::hash_gbk_path(&weapon.mesh_path)));
+    assert!(vfs.contains_hash(jx2_render::hash_gbk_path(&weapon.mtl_path)));
+
+    assert_eq!(
+        player.body_ani_path,
+        r"\image\player\MA_STD\单手类普通站立.ani"
+    );
+    assert!(
+        vfs.contains_hash(jx2_render::hash_gbk_path(&player.body_ani_path)),
+        "Player ani {} must exist in VFS",
+        player.body_ani_path
+    );
+
+    // Unarmed test: 空手
+    let equip_unarmed = PlayerEquipmentQuery {
+        head: Some("标准男头部001"),
+        body: Some("标准男躯干000"),
+        leg: Some("标准男下身000"),
+        mount: None,
+        weapon: Some("空手"),
+    };
+    let unarmed = registry
+        .resolve_player_paperdoll(
+            CharacterBodyType::StandardMale,
+            &equip_unarmed,
+            LogicalAction::NormalStand,
+        )
+        .expect("Resolve unarmed player");
+
+    assert_eq!(unarmed.right_weapon, None);
+    assert_eq!(unarmed.left_weapon, None);
+    assert_eq!(
+        unarmed.body_ani_path,
+        r"\image\player\MA_STD\空手普通站立.ani"
+    );
+    assert!(vfs.contains_hash(jx2_render::hash_gbk_path(&unarmed.body_ani_path)));
+}
