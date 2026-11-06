@@ -1,0 +1,139 @@
+// WGSL Hardware-Skinned 3D Mesh Shader for Võ Lâm Truyền Kỳ 2 (2021 Client Rebuilt)
+//
+// Replaces Kingsoft's 10 fixed vs.1.1 assembly shaders from represent3.dll
+// (VA 0x10117a90..0x1011bf10) with a modern unified hardware skeletal skinning pipeline.
+//
+// Supports:
+// - Up to 4 bone influences per vertex with normalized blend weights.
+// - Uniform buffer bone palette with up to 64 4x4 transformation matrices.
+// - Directional lighting + ambient lighting + per-model tint color.
+// - Standard Opaque, AlphaTest (alpha < 0.5 discard), AlphaBlend, and Additive rendering.
+
+struct SceneUniforms {
+    view_proj: mat4x4<f32>,
+    light_dir: vec4<f32>,
+    ambient_color: vec4<f32>,
+    diffuse_color: vec4<f32>,
+};
+
+struct ModelUniforms {
+    world_transform: mat4x4<f32>,
+    tint_color: vec4<f32>,
+};
+
+struct BonePalette {
+    bones: array<mat4x4<f32>, 64>,
+};
+
+@group(0) @binding(0)
+var<uniform> scene: SceneUniforms;
+
+@group(1) @binding(0)
+var<uniform> model_uniforms: ModelUniforms;
+
+@group(1) @binding(1)
+var<uniform> bone_palette: BonePalette;
+
+@group(1) @binding(2)
+var t_diffuse: texture_2d<f32>;
+
+@group(1) @binding(3)
+var s_diffuse: sampler;
+
+struct VertexInput {
+    @location(0) pos: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) bone_indices: vec4<u32>,
+    @location(4) bone_weights: vec4<f32>,
+};
+
+struct VertexOutput {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) world_normal: vec3<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) tint: vec4<f32>,
+};
+
+@vertex
+fn vs_main(model: VertexInput) -> VertexOutput {
+    var out: VertexOutput;
+
+    let pos4 = vec4<f32>(model.pos, 1.0);
+    let norm4 = vec4<f32>(model.normal, 0.0);
+
+    var skinned_pos = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    var skinned_norm = vec3<f32>(0.0, 0.0, 0.0);
+
+    let total_weight = model.bone_weights.x + model.bone_weights.y + model.bone_weights.z + model.bone_weights.w;
+
+    if (total_weight > 0.0001) {
+        // Accumulate up to 4 bone influences
+        if (model.bone_weights.x > 0.0) {
+            let m0 = bone_palette.bones[model.bone_indices.x];
+            skinned_pos += (m0 * pos4) * model.bone_weights.x;
+            skinned_norm += (m0 * norm4).xyz * model.bone_weights.x;
+        }
+        if (model.bone_weights.y > 0.0) {
+            let m1 = bone_palette.bones[model.bone_indices.y];
+            skinned_pos += (m1 * pos4) * model.bone_weights.y;
+            skinned_norm += (m1 * norm4).xyz * model.bone_weights.y;
+        }
+        if (model.bone_weights.z > 0.0) {
+            let m2 = bone_palette.bones[model.bone_indices.z];
+            skinned_pos += (m2 * pos4) * model.bone_weights.z;
+            skinned_norm += (m2 * norm4).xyz * model.bone_weights.z;
+        }
+        if (model.bone_weights.w > 0.0) {
+            let m3 = bone_palette.bones[model.bone_indices.w];
+            skinned_pos += (m3 * pos4) * model.bone_weights.w;
+            skinned_norm += (m3 * norm4).xyz * model.bone_weights.w;
+        }
+    } else {
+        // Unskinned static mesh
+        skinned_pos = pos4;
+        skinned_norm = model.normal;
+    }
+
+    // Apply model world transform
+    let world_pos = model_uniforms.world_transform * vec4<f32>(skinned_pos.xyz, 1.0);
+    let world_norm_vec = model_uniforms.world_transform * vec4<f32>(skinned_norm, 0.0);
+    let world_normal = normalize(world_norm_vec.xyz);
+
+    out.clip_position = scene.view_proj * world_pos;
+    out.world_normal = world_normal;
+    out.uv = model.uv;
+    out.tint = model_uniforms.tint_color;
+
+    return out;
+}
+
+@fragment
+fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    let tex_color = textureSample(t_diffuse, s_diffuse, in.uv);
+
+    // Directional lighting calculation: max(N . -L, 0.0)
+    let n_dot_l = max(dot(in.world_normal, -scene.light_dir.xyz), 0.0);
+    let lighting = scene.ambient_color.rgb + scene.diffuse_color.rgb * n_dot_l;
+
+    let final_rgb = tex_color.rgb * lighting * in.tint.rgb;
+    let final_a = tex_color.a * in.tint.a;
+
+    return vec4<f32>(final_rgb, final_a);
+}
+
+@fragment
+fn fs_alpha_test(in: VertexOutput) -> @location(0) vec4<f32> {
+    let tex_color = textureSample(t_diffuse, s_diffuse, in.uv);
+    if (tex_color.a < 0.5) {
+        discard;
+    }
+
+    let n_dot_l = max(dot(in.world_normal, -scene.light_dir.xyz), 0.0);
+    let lighting = scene.ambient_color.rgb + scene.diffuse_color.rgb * n_dot_l;
+
+    let final_rgb = tex_color.rgb * lighting * in.tint.rgb;
+    let final_a = tex_color.a * in.tint.a;
+
+    return vec4<f32>(final_rgb, final_a);
+}

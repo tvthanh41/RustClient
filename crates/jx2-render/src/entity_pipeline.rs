@@ -1,0 +1,709 @@
+//! WGPU Render Pipelines & WGSL Shaders for 2D Sprites & Hardware-Skinned 3D Meshes.
+//!
+//! Modern replacement for Kingsoft's 10 fixed Direct3D 9 `vs.1.1` shaders
+//! (`VA 0x10117a90..0x1011bf10` in `represent3.dll`).
+//!
+//! Supports:
+//! - Unified hardware skeletal skinning (up to 4 weighted bone influences per vertex).
+//! - 64-bone GPU Uniform palette rendering full 50-bone player characters in a single draw call.
+//! - 4 Alpha Blending modes: `Opaque`, `AlphaTest` (alpha < 0.5 discard), `AlphaBlend`, and `Additive`.
+//! - Seamless depth testing and 2.5D Isometric projection matching `world_to_screen`.
+
+use crate::mesh::MeshVertex;
+use crate::model::{SkeletalPose, MAT4_IDENTITY};
+use crate::scene_queue::BlendMode;
+use crate::spr_anim::SpriteQuad;
+
+/// WGSL shader source for 2D batched sprite quads.
+pub const SPRITE_SHADER_WGSL: &str = include_str!("shaders/sprite.wgsl");
+
+/// WGSL shader source for hardware-skinned 3D character/NPC models.
+pub const SKINNED_MESH_SHADER_WGSL: &str = include_str!("shaders/skinned_mesh.wgsl");
+
+/// Maximum number of bones supported in a single bone palette uniform buffer.
+pub const MAX_BONES_PER_PALETTE: usize = 64;
+
+/// GPU vertex format for 2D batched sprite rendering.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GpuSpriteVertex {
+    /// Screen pixel position `[X, Y]`.
+    pub pos: [f32; 2],
+    /// Texture coordinate `[U, V]`.
+    pub uv: [f32; 2],
+    /// Vertex color tint multiplier `[R, G, B, A]`.
+    pub color: [f32; 4],
+}
+
+impl GpuSpriteVertex {
+    /// Creates a new sprite vertex.
+    #[inline]
+    pub const fn new(pos: [f32; 2], uv: [f32; 2], color: [f32; 4]) -> Self {
+        Self { pos, uv, color }
+    }
+
+    /// Converts a calculated `SpriteQuad` into 4 quad corner vertices:
+    /// `[Top-Left, Top-Right, Bottom-Right, Bottom-Left]`.
+    pub fn from_sprite_quad(quad: &SpriteQuad) -> [Self; 4] {
+        [
+            Self::new([quad.x0, quad.y0], [quad.u0, quad.v0], quad.color),
+            Self::new([quad.x1, quad.y0], [quad.u1, quad.v0], quad.color),
+            Self::new([quad.x1, quad.y1], [quad.u1, quad.v1], quad.color),
+            Self::new([quad.x0, quad.y1], [quad.u0, quad.v1], quad.color),
+        ]
+    }
+
+    /// Vertex buffer layout descriptor for `wgpu::RenderPipeline`.
+    pub fn desc() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<Self>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[
+                // location 0: position
+                wgpu::VertexAttribute {
+                    offset: 0,
+                    shader_location: 0,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+                // location 1: uv
+                wgpu::VertexAttribute {
+                    offset: 8,
+                    shader_location: 1,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+                // location 2: color
+                wgpu::VertexAttribute {
+                    offset: 16,
+                    shader_location: 2,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+            ],
+        }
+    }
+}
+
+/// GPU vertex format for 3D hardware-skinned mesh rendering (64 bytes, 64-byte aligned).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GpuSkinnedVertex {
+    /// Model-space vertex position `[X, Y, Z]`.
+    pub pos: [f32; 3],
+    /// Model-space surface normal `[NX, NY, NZ]`.
+    pub normal: [f32; 3],
+    /// Texture coordinate `[U, V]`.
+    pub uv: [f32; 2],
+    /// Up to 4 bone palette indices.
+    pub bone_indices: [u32; 4],
+    /// Normalized blend weights corresponding to `bone_indices` (sum = 1.0).
+    pub bone_weights: [f32; 4],
+}
+
+impl GpuSkinnedVertex {
+    /// Creates a new skinned vertex with explicit components.
+    #[inline]
+    pub const fn new(
+        pos: [f32; 3],
+        normal: [f32; 3],
+        uv: [f32; 2],
+        bone_indices: [u32; 4],
+        bone_weights: [f32; 4],
+    ) -> Self {
+        Self {
+            pos,
+            normal,
+            uv,
+            bone_indices,
+            bone_weights,
+        }
+    }
+
+    /// Converts a parsed `MeshVertex` from `.mesh` asset to GPU format.
+    pub fn from_mesh_vertex(v: &MeshVertex) -> Self {
+        Self {
+            pos: v.position,
+            normal: v.normal,
+            uv: v.uv,
+            bone_indices: [
+                v.bone_indices[0] as u32,
+                v.bone_indices[1] as u32,
+                v.bone_indices[2] as u32,
+                v.bone_indices[3] as u32,
+            ],
+            bone_weights: v.bone_weights,
+        }
+    }
+
+    /// Vertex buffer layout descriptor for `wgpu::RenderPipeline`.
+    pub fn desc() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<Self>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[
+                // location 0: pos (vec3<f32>)
+                wgpu::VertexAttribute {
+                    offset: 0,
+                    shader_location: 0,
+                    format: wgpu::VertexFormat::Float32x3,
+                },
+                // location 1: normal (vec3<f32>)
+                wgpu::VertexAttribute {
+                    offset: 12,
+                    shader_location: 1,
+                    format: wgpu::VertexFormat::Float32x3,
+                },
+                // location 2: uv (vec2<f32>)
+                wgpu::VertexAttribute {
+                    offset: 24,
+                    shader_location: 2,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+                // location 3: bone_indices (vec4<u32>)
+                wgpu::VertexAttribute {
+                    offset: 32,
+                    shader_location: 3,
+                    format: wgpu::VertexFormat::Uint32x4,
+                },
+                // location 4: bone_weights (vec4<f32>)
+                wgpu::VertexAttribute {
+                    offset: 48,
+                    shader_location: 4,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+            ],
+        }
+    }
+}
+
+/// Global scene uniforms passed to `skinned_mesh.wgsl` at `@group(0) @binding(0)`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct SkinnedSceneUniforms {
+    /// 4x4 View-Projection matrix (WGSL column-major format).
+    pub view_proj: [[f32; 4]; 4],
+    /// Directional sunlight vector `[X, Y, Z, 0.0]` (normalized).
+    pub light_dir: [f32; 4],
+    /// Ambient lighting color `[R, G, B, A]` in `[0.0, 1.0]`.
+    pub ambient_color: [f32; 4],
+    /// Diffuse lighting color `[R, G, B, A]` in `[0.0, 1.0]`.
+    pub diffuse_color: [f32; 4],
+}
+
+impl Default for SkinnedSceneUniforms {
+    fn default() -> Self {
+        Self {
+            view_proj: MAT4_IDENTITY,
+            light_dir: [0.577_350_26, -0.577_350_26, 0.577_350_26, 0.0],
+            ambient_color: [0.6, 0.6, 0.6, 1.0],
+            diffuse_color: [0.8, 0.8, 0.8, 1.0],
+        }
+    }
+}
+
+/// Per-model transformation and tint uniforms passed at `@group(1) @binding(0)`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct ModelUniforms {
+    /// 4x4 Model-to-World transformation matrix.
+    pub world_transform: [[f32; 4]; 4],
+    /// Vertex color tint multiplier `[R, G, B, A]`.
+    pub tint_color: [f32; 4],
+}
+
+impl Default for ModelUniforms {
+    fn default() -> Self {
+        Self {
+            world_transform: MAT4_IDENTITY,
+            tint_color: [1.0, 1.0, 1.0, 1.0],
+        }
+    }
+}
+
+/// Bone palette uniform buffer containing up to 64 4x4 bone skinning matrices
+/// passed at `@group(1) @binding(1)` (4096 bytes).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct BonePaletteUniform {
+    /// Palette of bone matrices.
+    pub bones: [[[f32; 4]; 4]; MAX_BONES_PER_PALETTE],
+}
+
+impl Default for BonePaletteUniform {
+    fn default() -> Self {
+        Self {
+            bones: [MAT4_IDENTITY; MAX_BONES_PER_PALETTE],
+        }
+    }
+}
+
+impl BonePaletteUniform {
+    /// Creates a bone palette uniform populated from an evaluated `SkeletalPose`.
+    pub fn from_pose(pose: &SkeletalPose) -> Self {
+        let mut uniform = Self::default();
+        let copy_count = pose.bone_palette.len().min(MAX_BONES_PER_PALETTE);
+        uniform.bones[..copy_count].copy_from_slice(&pose.bone_palette[..copy_count]);
+        uniform
+    }
+}
+
+/// Complete GPU pipeline state manager coordinating 2D Sprite and 3D Skinned Mesh pipelines.
+pub struct EntityRenderPipeline {
+    /// Bind group layout for 2D sprites (Camera uniform, texture, sampler).
+    pub sprite_bind_group_layout: wgpu::BindGroupLayout,
+    /// Bind group layout 0 for 3D skinned meshes (Scene uniforms).
+    pub scene_bind_group_layout: wgpu::BindGroupLayout,
+    /// Bind group layout 1 for 3D skinned meshes (Model uniforms, Bone palette, texture, sampler).
+    pub model_bind_group_layout: wgpu::BindGroupLayout,
+
+    /// 2D Sprite RenderPipelines per blend mode.
+    pub sprite_opaque: wgpu::RenderPipeline,
+    pub sprite_alpha_test: wgpu::RenderPipeline,
+    pub sprite_alpha_blend: wgpu::RenderPipeline,
+    pub sprite_additive: wgpu::RenderPipeline,
+
+    /// 3D Skinned Mesh RenderPipelines per blend mode.
+    pub skinned_opaque: wgpu::RenderPipeline,
+    pub skinned_alpha_test: wgpu::RenderPipeline,
+    pub skinned_alpha_blend: wgpu::RenderPipeline,
+    pub skinned_additive: wgpu::RenderPipeline,
+}
+
+impl EntityRenderPipeline {
+    /// Initializes all 2D sprite and 3D skinned mesh render pipelines on the given GPU device.
+    pub fn new(
+        device: &wgpu::Device,
+        surface_format: wgpu::TextureFormat,
+        depth_format: Option<wgpu::TextureFormat>,
+    ) -> Self {
+        // 1. Shaders
+        let sprite_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("jx2_sprite_shader"),
+            source: wgpu::ShaderSource::Wgsl(SPRITE_SHADER_WGSL.into()),
+        });
+
+        let skinned_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("jx2_skinned_mesh_shader"),
+            source: wgpu::ShaderSource::Wgsl(SKINNED_MESH_SHADER_WGSL.into()),
+        });
+
+        // 2. Sprite Bind Group Layout (group 0)
+        let sprite_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("jx2_sprite_bind_group_layout"),
+                entries: &[
+                    // binding 0: CameraUniform
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    // binding 1: Texture
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    // binding 2: Sampler
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            });
+
+        // 3. Skinned Mesh Bind Group Layout 0 (Scene Uniforms)
+        let scene_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("jx2_skinned_scene_bind_group_layout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
+
+        // 4. Skinned Mesh Bind Group Layout 1 (Model Uniforms, Bone Palette, Texture, Sampler)
+        let model_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("jx2_skinned_model_bind_group_layout"),
+                entries: &[
+                    // binding 0: ModelUniforms
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    // binding 1: BonePaletteUniform
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    // binding 2: Texture
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    // binding 3: Sampler
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            });
+
+        // 5. Pipeline Layouts
+        let sprite_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("jx2_sprite_pipeline_layout"),
+                bind_group_layouts: &[Some(&sprite_bind_group_layout)],
+                immediate_size: 0,
+            });
+
+        let skinned_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("jx2_skinned_pipeline_layout"),
+                bind_group_layouts: &[
+                    Some(&scene_bind_group_layout),
+                    Some(&model_bind_group_layout),
+                ],
+                immediate_size: 0,
+            });
+
+        // Helper to construct sprite pipelines
+        let build_sprite_pipeline = |label: &'static str,
+                                     entry_point: &'static str,
+                                     blend: Option<wgpu::BlendState>,
+                                     depth_write: bool|
+         -> wgpu::RenderPipeline {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&sprite_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &sprite_shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[Some(GpuSpriteVertex::desc())],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &sprite_shader,
+                    entry_point: Some(entry_point),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: surface_format,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    unclipped_depth: false,
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    conservative: false,
+                },
+                depth_stencil: depth_format.map(|fmt| wgpu::DepthStencilState {
+                    format: fmt,
+                    depth_write_enabled: Some(depth_write),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+
+        // Helper to construct skinned mesh pipelines
+        let build_skinned_pipeline = |label: &'static str,
+                                      entry_point: &'static str,
+                                      blend: Option<wgpu::BlendState>,
+                                      depth_write: bool|
+         -> wgpu::RenderPipeline {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&skinned_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &skinned_shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[Some(GpuSkinnedVertex::desc())],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &skinned_shader,
+                    entry_point: Some(entry_point),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: surface_format,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    unclipped_depth: false,
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    conservative: false,
+                },
+                depth_stencil: depth_format.map(|fmt| wgpu::DepthStencilState {
+                    format: fmt,
+                    depth_write_enabled: Some(depth_write),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+
+        let additive_blend = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::SrcAlpha,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent::OVER,
+        };
+
+        let sprite_opaque =
+            build_sprite_pipeline("jx2_sprite_opaque", "fs_main", None, true);
+        let sprite_alpha_test =
+            build_sprite_pipeline("jx2_sprite_alpha_test", "fs_alpha_test", None, true);
+        let sprite_alpha_blend = build_sprite_pipeline(
+            "jx2_sprite_alpha_blend",
+            "fs_main",
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+            false,
+        );
+        let sprite_additive = build_sprite_pipeline(
+            "jx2_sprite_additive",
+            "fs_main",
+            Some(additive_blend),
+            false,
+        );
+
+        let skinned_opaque =
+            build_skinned_pipeline("jx2_skinned_opaque", "fs_main", None, true);
+        let skinned_alpha_test =
+            build_skinned_pipeline("jx2_skinned_alpha_test", "fs_alpha_test", None, true);
+        let skinned_alpha_blend = build_skinned_pipeline(
+            "jx2_skinned_alpha_blend",
+            "fs_main",
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+            false,
+        );
+        let skinned_additive = build_skinned_pipeline(
+            "jx2_skinned_additive",
+            "fs_main",
+            Some(additive_blend),
+            false,
+        );
+
+        Self {
+            sprite_bind_group_layout,
+            scene_bind_group_layout,
+            model_bind_group_layout,
+            sprite_opaque,
+            sprite_alpha_test,
+            sprite_alpha_blend,
+            sprite_additive,
+            skinned_opaque,
+            skinned_alpha_test,
+            skinned_alpha_blend,
+            skinned_additive,
+        }
+    }
+
+    /// Returns the appropriate sprite pipeline for the given blend mode.
+    #[inline]
+    pub fn get_sprite_pipeline(&self, mode: BlendMode) -> &wgpu::RenderPipeline {
+        match mode {
+            BlendMode::Opaque => &self.sprite_opaque,
+            BlendMode::AlphaTest => &self.sprite_alpha_test,
+            BlendMode::AlphaBlend => &self.sprite_alpha_blend,
+            BlendMode::Additive => &self.sprite_additive,
+        }
+    }
+
+    /// Returns the appropriate skinned mesh pipeline for the given blend mode.
+    #[inline]
+    pub fn get_skinned_pipeline(&self, mode: BlendMode) -> &wgpu::RenderPipeline {
+        match mode {
+            BlendMode::Opaque => &self.skinned_opaque,
+            BlendMode::AlphaTest => &self.skinned_alpha_test,
+            BlendMode::AlphaBlend => &self.skinned_alpha_blend,
+            BlendMode::Additive => &self.skinned_additive,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::coords::{IsometricCamera, WorldMpsCoord};
+
+    #[test]
+    fn test_gpu_struct_alignments_and_sizes() {
+        // GpuSpriteVertex: 2x f32 + 2x f32 + 4x f32 = 8 floats = 32 bytes
+        assert_eq!(std::mem::size_of::<GpuSpriteVertex>(), 32);
+        // GpuSkinnedVertex: 3x f32 + 3x f32 + 2x f32 + 4x u32 + 4x f32 = 16 elements = 64 bytes
+        assert_eq!(std::mem::size_of::<GpuSkinnedVertex>(), 64);
+
+        // SkinnedSceneUniforms: 16 + 4 + 4 + 4 floats = 28 floats = 112 bytes
+        assert_eq!(std::mem::size_of::<SkinnedSceneUniforms>(), 112);
+        assert_eq!(std::mem::size_of::<SkinnedSceneUniforms>() % 16, 0);
+
+        // ModelUniforms: 16 + 4 floats = 20 floats = 80 bytes
+        assert_eq!(std::mem::size_of::<ModelUniforms>(), 80);
+        assert_eq!(std::mem::size_of::<ModelUniforms>() % 16, 0);
+
+        // BonePaletteUniform: 64 * 16 floats = 1024 floats = 4096 bytes
+        assert_eq!(std::mem::size_of::<BonePaletteUniform>(), 4096);
+        assert_eq!(std::mem::size_of::<BonePaletteUniform>() % 16, 0);
+
+        // Validate bytemuck cast_slice and bytes_of operations
+        let vertex = GpuSkinnedVertex::new(
+            [1.0, 2.0, 3.0],
+            [0.0, 1.0, 0.0],
+            [0.5, 0.5],
+            [0, 1, 2, 3],
+            [0.7, 0.3, 0.0, 0.0],
+        );
+        let bytes: &[u8] = bytemuck::bytes_of(&vertex);
+        assert_eq!(bytes.len(), 64);
+
+        let scene_uniform = SkinnedSceneUniforms::default();
+        let scene_bytes: &[u8] = bytemuck::bytes_of(&scene_uniform);
+        assert_eq!(scene_bytes.len(), 112);
+    }
+
+    #[test]
+    fn test_mesh_vertex_conversion_to_gpu() {
+        let mv = MeshVertex {
+            position: [10.0, 20.0, 30.0],
+            normal: [0.0, 1.0, 0.0],
+            uv: [0.25, 0.75],
+            bone_indices: [2, 5, 8, 12],
+            bone_weights: [0.5, 0.3, 0.15, 0.05],
+        };
+
+        let gv = GpuSkinnedVertex::from_mesh_vertex(&mv);
+        assert_eq!(gv.pos, [10.0, 20.0, 30.0]);
+        assert_eq!(gv.normal, [0.0, 1.0, 0.0]);
+        assert_eq!(gv.uv, [0.25, 0.75]);
+        assert_eq!(gv.bone_indices, [2, 5, 8, 12]);
+        assert_eq!(gv.bone_weights, [0.5, 0.3, 0.15, 0.05]);
+    }
+
+    #[test]
+    fn test_bone_palette_uniform_from_pose() {
+        let mut palette = vec![MAT4_IDENTITY; 10];
+        palette[1][3][0] = 50.0; // bone 1 translation X = 50.0
+        palette[3][3][1] = 120.0; // bone 3 translation Y = 120.0
+
+        let pose = SkeletalPose {
+            bone_palette: palette,
+            socket_matrices: Vec::new(),
+        };
+
+        let uniform = BonePaletteUniform::from_pose(&pose);
+        assert_eq!(uniform.bones[0], MAT4_IDENTITY);
+        assert_eq!(uniform.bones[1][3][0], 50.0);
+        assert_eq!(uniform.bones[3][3][1], 120.0);
+        // Bone 15 (beyond 10) must remain identity
+        assert_eq!(uniform.bones[15], MAT4_IDENTITY);
+    }
+
+    #[test]
+    fn test_isometric_view_proj_matches_world_to_screen() {
+        let mut camera = IsometricCamera::new(800, 600);
+        camera.look_at(5000, 6000, Some(6000));
+
+        let view_proj = camera.build_isometric_view_proj(50000.0);
+
+        let test_points = [
+            (5000, 6000, 0),
+            (5200, 6300, 50),
+            (4800, 5700, -20),
+            (5000, 6000, 100),
+            (4500, 6500, 0),
+        ];
+
+        let w = camera.viewport_width as f32;
+        let h = camera.viewport_height as f32;
+
+        for (x, y, z) in test_points {
+            let mps = WorldMpsCoord::new(x, y, z);
+            let expected_screen = camera.world_to_screen(mps);
+
+            // Compute WGSL column-major matrix multiplication:
+            // clip = view_proj * vec4(x, y, z, 1.0)
+            let fx = x as f32;
+            let fy = y as f32;
+            let fz = z as f32;
+
+            let clip_x = view_proj[0][0] * fx + view_proj[1][0] * fy + view_proj[2][0] * fz + view_proj[3][0];
+            let clip_y = view_proj[0][1] * fx + view_proj[1][1] * fy + view_proj[2][1] * fz + view_proj[3][1];
+
+            // Convert NDC [-1, 1] to screen pixel space
+            let screen_x = (clip_x + 1.0) * 0.5 * w;
+            let screen_y = (1.0 - clip_y) * 0.5 * h;
+
+            assert!(
+                (screen_x - expected_screen.x).abs() < 0.05,
+                "Screen X mismatch at ({}, {}, {}): matrix={} vs camera={}",
+                x, y, z, screen_x, expected_screen.x
+            );
+            // Elevation uses discrete integer bit shift `((z * 887) >> 9)` on CPU
+            // while GPU matrix performs continuous floating-point evaluation `z * (887.0 / 512.0)`.
+            // The maximum sub-pixel truncation difference is (511 / 512) * scale < 1.0 pixel.
+            assert!(
+                (screen_y - expected_screen.y).abs() < 1.0,
+                "Screen Y mismatch at ({}, {}, {}): matrix={} vs camera={}",
+                x, y, z, screen_y, expected_screen.y
+            );
+        }
+    }
+}

@@ -7,6 +7,7 @@ pub mod atlas;
 pub mod camera_controller;
 pub mod context;
 pub mod coords;
+pub mod entity_pipeline;
 pub mod error;
 pub mod map_data;
 pub mod material;
@@ -15,6 +16,7 @@ pub mod model;
 pub mod npcres;
 pub mod region_grid;
 pub mod scene;
+pub mod scene_queue;
 pub mod spr;
 pub mod spr_anim;
 pub mod terrain;
@@ -31,6 +33,10 @@ pub use coords::{
     BASE_ZOOM_DIVISOR, BASE_ZOOM_OFFSET, CELL_MPS_SIZE, DEFAULT_CAMERA_ZOOM, LOOKAT_Y_OFFSET,
     REGION_CELL_HEIGHT, REGION_CELL_WIDTH, REGION_MPS_HEIGHT, REGION_MPS_WIDTH,
     SUBCELL_FIXED_SCALE, SUBCELL_FIXED_SHIFT, Z_ELEVATION_FACTOR, Z_ELEVATION_SHIFT,
+};
+pub use entity_pipeline::{
+    BonePaletteUniform, EntityRenderPipeline, GpuSkinnedVertex, GpuSpriteVertex, ModelUniforms,
+    SkinnedSceneUniforms, MAX_BONES_PER_PALETTE, SKINNED_MESH_SHADER_WGSL, SPRITE_SHADER_WGSL,
 };
 pub use error::RenderError;
 pub use map_data::{
@@ -57,6 +63,10 @@ pub use npcres::{
 };
 pub use region_grid::{ActiveRegionGrid, RegionUpdateDiff, DEFAULT_GRID_CACHE_CAPACITY};
 pub use scene::WorldMapScene;
+pub use scene_queue::{
+    calculate_isometric_sort_key, calculate_isometric_sort_key_mps, BlendMode, SceneItem,
+    SceneLayer, SceneMeshItem, SceneQueue, SceneSortItem, SceneSpriteItem,
+};
 pub use spr::{
     DecodedSprFrame, SprDdsFrameMeta, SprFile, SprFrameHeader, SprFrameOffset, SprHeader,
     SprPaletteColor, SPR_MAGIC,

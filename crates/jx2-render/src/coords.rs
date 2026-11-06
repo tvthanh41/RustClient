@@ -359,6 +359,41 @@ impl IsometricCamera {
         ScreenCoord::new(screen_x, screen_y)
     }
 
+    /// Computes a 4x4 View-Projection matrix for rendering 3D hardware-skinned entities
+    /// in the 2.5D Isometric viewport matching `world_to_screen`.
+    ///
+    /// The matrix is formatted in WGSL column-major layout (`[[f32; 4]; 4]` where each inner array
+    /// is a column). When multiplying `view_proj * vec4(X, Y, Z, 1.0)` in WGSL, the resulting
+    /// NDC coordinate maps to screen space identically to `world_to_screen(WorldMpsCoord::new(X, Y, Z))`.
+    pub fn build_isometric_view_proj(&self, depth_range: f32) -> [[f32; 4]; 4] {
+        let scale = self.zoom_scale();
+        let w = self.viewport_width as f32;
+        let h = self.viewport_height as f32;
+        let cam_x = self.focus_x as f32;
+        let cam_y = (self.focus_y - LOOKAT_Y_OFFSET) as f32;
+        let focus_z = self.focus_z as f32;
+
+        let elevation_factor = Z_ELEVATION_FACTOR as f32 / (1 << Z_ELEVATION_SHIFT) as f32; // 887.0 / 512.0
+
+        let depth_half = if depth_range.abs() > 0.001 {
+            depth_range.abs() * 0.5
+        } else {
+            50000.0
+        };
+
+        let col0 = [2.0 * scale / w, 0.0, 0.0, 0.0];
+        let col1 = [0.0, -scale / h, 1.0 / (2.0 * depth_half), 0.0];
+        let col2 = [0.0, 2.0 * scale * elevation_factor / h, 0.5 / (2.0 * depth_half), 0.0];
+        let col3 = [
+            -(2.0 * scale / w) * cam_x,
+            (scale / h) * cam_y - (2.0 * scale * elevation_factor / h) * focus_z,
+            0.5 - cam_y / (2.0 * depth_half),
+            1.0,
+        ];
+
+        [col0, col1, col2, col3]
+    }
+
     /// Unprojects 2D Screen pixel coordinate back to World Map Pixel Space at given elevation `z`.
     ///
     /// Corresponds to `ViewPortCoordToSpaceCoord` (`VA 0x1002a2f0`).
