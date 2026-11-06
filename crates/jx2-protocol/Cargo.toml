@@ -1,0 +1,15 @@
+[package]
+name = "jx2-protocol"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Binary protocol codecs, opcode tables, and packet definitions for JX2 2021 Client"
+
+[dependencies]
+bytes = "1.9"
+thiserror = "2.0"
+tracing = "0.1"
+jx2-data = { path = "../jx2-data" }
+
+[dev-dependencies]
