@@ -14,7 +14,7 @@ Dựa trên kết quả dịch ngược chuyên sâu nhị phân `represent3.dll
 | Mã Task | Trạng Thái | Tên Task | Tóm Tắt 1 Câu | File Chi Tiết |
 | :--- | :---: | :--- | :--- | :--- |
 | **Task-07-01** | `[x]` | **Bộ Giải Mã Nhị Phân Sprite 2D (`.spr`) & Giải Nén RLE** | Tái hiện 100% cấu trúc `SPRHEAD` (32B), bảng màu 256 RGB, `SPROFFS`, 3 biến thể lưu trữ (Monolithic RLE, `TYPE_FRAME` phân mảnh, DDS Atlas `bNewSpr`) và giải nén RLE (`VA 0x10008c40` / `0x10009a90`). | [`Task-07-01.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-07/Task-07-01.md) |
-| **Task-07-02** | `[ ]` | **Máy Trạng Thái Hoạt Ảnh Sprite 2D (`SpriteAnimator`), Neo Tâm & Cắt UV** | Xây dựng bộ điều khiển hoạt ảnh đa hướng (`1`/`8`/`16` hướng), công thức đặt tọa độ neo tâm `RUIMAGE_RENDER_FLAG_REF_SPOT` và cắt khung UV cục bộ (`VA 0x100154a0..0x10015920`). | [`Task-07-02.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-07/Task-07-02.md) |
+| **Task-07-02** | `[x]` | **Máy Trạng Thái Hoạt Ảnh Sprite 2D (`SpriteAnimator`), Neo Tâm & Cắt UV** | Xây dựng bộ điều khiển hoạt ảnh đa hướng (`1`/`8`/`16` hướng), công thức đặt tọa độ neo tâm `RUIMAGE_RENDER_FLAG_REF_SPOT` và cắt khung UV cục bộ (`VA 0x100154a0..0x10015920`). | [`Task-07-02.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-07/Task-07-02.md) |
 
 ### Phase 2: Giải Mã 3D Mesh (`.mesh`), Vật Liệu (`.mtl`) & Hoạt Ảnh Khung Xương/Morph (`.ani`)
 | Mã Task | Trạng Thái | Tên Task | Tóm Tắt 1 Câu | File Chi Tiết |

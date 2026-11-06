@@ -11,6 +11,7 @@ pub mod map_data;
 pub mod region_grid;
 pub mod scene;
 pub mod spr;
+pub mod spr_anim;
 pub mod terrain;
 
 pub use atlas::{AtlasAllocation, ShelfAtlasPacker, TerrainTextureAtlas, TileAtlasKey, UvRect};
@@ -32,6 +33,10 @@ pub use scene::WorldMapScene;
 pub use spr::{
     DecodedSprFrame, SprDdsFrameMeta, SprFile, SprFrameHeader, SprFrameOffset, SprHeader,
     SprPaletteColor, SPR_MAGIC,
+};
+pub use spr_anim::{
+    ClipRect, PlaybackMode, SpriteAnchorMode, SpriteAnimator, SpriteQuad, SpriteQuadOptions,
+    DEFAULT_TICK_MS,
 };
 pub use terrain::{
     CameraUniform, TerrainBatchBuilder, TerrainQuadVertex, TerrainRenderer, TimeAmbientTable,
