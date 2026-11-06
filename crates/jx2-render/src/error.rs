@@ -55,5 +55,24 @@ pub enum RenderError {
     /// Invalid tile pixel buffer dimensions or length.
     #[error("Invalid tile dimensions or buffer length: {0}")]
     InvalidTileBuffer(String),
+
+    /// Invalid Sprite (.spr) header or signature.
+    #[error("Invalid SPR header: {0}")]
+    InvalidSprHeader(String),
+
+    /// Corrupted SPR frame data or truncated RLE stream.
+    #[error("Corrupted SPR frame: {0}")]
+    CorruptedSprFrame(String),
+
+    /// SPR frame index out of bounds.
+    #[error("SPR frame index {index} out of bounds (count: {count})")]
+    SprFrameIndexOutOfBounds {
+        index: usize,
+        count: usize,
+    },
+
+    /// Unsupported SPR format variant.
+    #[error("Unsupported SPR format: {0}")]
+    UnsupportedSprFormat(String),
 }
 
