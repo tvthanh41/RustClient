@@ -372,7 +372,7 @@ fn run_smoke_test(client_path: &Path) -> Result<(), Box<dyn std::error::Error>> 
     // 4. Open WorldMapScene
     let mut scene = WorldMapScene::open_map(&vfs, qz, 800, 600, Some(&ctx), None)?;
     assert_eq!(scene.grid.map_id(), 100);
-    assert_eq!(scene.grid.active_coords().len(), 25);
+    assert_eq!(scene.grid.active_coords().len(), 49);
     assert!(
         scene.atlas.packer().allocation_count() > 0,
         "Atlas must have uploaded SPR tiles"

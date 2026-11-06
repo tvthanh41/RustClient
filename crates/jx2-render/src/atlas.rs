@@ -137,6 +137,12 @@ impl ShelfAtlasPacker {
         self.allocations.len()
     }
 
+    /// Access to all allocations in the packer.
+    #[inline]
+    pub fn allocations(&self) -> &HashMap<TileAtlasKey, AtlasAllocation> {
+        &self.allocations
+    }
+
     /// Looks up an existing allocation by key in O(1).
     #[inline]
     pub fn get(&self, key: &TileAtlasKey) -> Option<&AtlasAllocation> {

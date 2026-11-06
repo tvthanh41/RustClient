@@ -78,6 +78,11 @@ fn test_real_quanzhou_region_tiles_deduplication() {
         "64 default tiles must consume exactly 1 allocation slot in the atlas"
     );
 
+    let _ = ctx.device().poll(wgpu::PollType::Wait {
+        submission_index: None,
+        timeout: None,
+    });
+
     let first = first_alloc.unwrap();
     assert_eq!(first.width, 64);
     assert_eq!(first.height, 64);

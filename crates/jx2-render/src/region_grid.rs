@@ -15,8 +15,8 @@ use crate::map_data::{MapListEntry, ObstacleKind, RegionData, WorFile};
 
 /// Default maximum number of regions stored in memory before evicting inactive ones.
 ///
-/// Keeps 25 active regions + 39 boundary buffer regions.
-pub const DEFAULT_GRID_CACHE_CAPACITY: usize = 64;
+/// Keeps 49 active regions + 79 boundary buffer regions.
+pub const DEFAULT_GRID_CACHE_CAPACITY: usize = 128;
 
 /// Detailed diff of region transitions when camera/player focus moves across regions.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -244,7 +244,7 @@ impl ActiveRegionGrid {
     /// Loads a single region file from VFS.
     ///
     /// If the region file does not exist in PAK (empty border area), creates an empty `RegionData`.
-    fn load_region_from_vfs(
+    pub fn load_region_from_vfs(
         &self,
         vfs: &VirtualFileSystem,
         coord: RegionCoord,

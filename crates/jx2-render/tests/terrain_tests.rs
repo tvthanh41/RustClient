@@ -112,4 +112,9 @@ fn test_real_quanzhou_9_regions_terrain_batch_and_culling() {
     renderer
         .render_batch(&ctx, target_view, &atlas, uniform, &vertices_800)
         .expect("Render batch of 9-region terrain must succeed on GPU");
+
+    let _ = ctx.device().poll(wgpu::PollType::Wait {
+        submission_index: None,
+        timeout: None,
+    });
 }

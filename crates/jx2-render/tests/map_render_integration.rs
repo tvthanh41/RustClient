@@ -61,7 +61,7 @@ fn test_end_to_end_quanzhou_world_map_scene_lifecycle() {
     .expect("Open WorldMapScene");
 
     assert_eq!(scene.grid.map_id(), 100);
-    assert_eq!(scene.grid.active_coords().len(), 25);
+    assert_eq!(scene.grid.active_coords().len(), 49);
 
     // 4. Test Coordinate Picking: Center camera on focus (90, 92)
     let focus = WorldMpsCoord::new(90 * 512 + 256, 92 * 1024 + 512, 0);
@@ -139,7 +139,7 @@ fn test_end_to_end_quanzhou_world_map_scene_lifecycle() {
         .expect("Step and prepare batches");
 
     assert_eq!(scene.grid.center_region(), Some(RegionCoord::new(95, 96)));
-    assert_eq!(scene.grid.active_coords().len(), 25);
+    assert_eq!(scene.grid.active_coords().len(), 49);
     assert!(
         !scene.grid.active_coords().contains(&RegionCoord::new(90, 92)),
         "Old center region (90, 92) must not be in active window around (95, 96)"

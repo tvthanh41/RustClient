@@ -47,7 +47,9 @@ impl WorldMapScene {
         let mut grid = ActiveRegionGrid::open_map(vfs, map_entry)?;
         // Radius 2 (5x5 = 25 active regions) guarantees full screen coverage at modern resolutions
         // without black border diamond artifacts.
-        grid.set_streaming_radius(2);
+        // For modern 1080p+ widescreen displays, streaming radius 3 (7x7 = 49 regions)
+        // guarantees 100% viewport coverage with zero black diamond borders.
+        grid.set_streaming_radius(3);
 
         // Center camera in the middle of the world bounds
         let center_rx = (grid.wor().rect_left + grid.wor().rect_right) / 2;
@@ -67,7 +69,10 @@ impl WorldMapScene {
         let time_ambient = time_table.unwrap_or_default();
         let hour_of_day = 12.0f32; // Default to noon (full daylight)
 
-        let atlas = TerrainTextureAtlas::new(4096, 4096, ctx.map(|c| c.device()));
+        let atlas_size = ctx
+            .map(|c| c.device().limits().max_texture_dimension_2d.min(8192))
+            .unwrap_or(4096);
+        let atlas = TerrainTextureAtlas::new(atlas_size, atlas_size, ctx.map(|c| c.device()));
         let queue = ctx.map(|c| c.queue());
 
         let renderer = ctx.map(|c| TerrainRenderer::new(c, c.config.max_batched_quad_count));
@@ -104,112 +109,109 @@ impl WorldMapScene {
         queue: Option<&wgpu::Queue>,
     ) -> Result<usize, RenderError> {
         let fallback_rgba = TerrainTextureAtlas::generate_fallback_tile_rgba(64, 64, 0);
-        let mut uploaded_count = 0;
+
+        // 1. Collect all unique unallocated tiles from active regions
+        struct PendingItem {
+            key: TileAtlasKey,
+            path_bytes: Vec<u8>,
+            frame_index: u16,
+            is_ground: bool,
+        }
+
+        let mut seen = std::collections::HashSet::new();
+        let mut pending = Vec::new();
 
         for region in self.grid.active_regions() {
             if region.is_empty {
                 continue;
             }
 
-            // 1. Process 8x8 Ground Tiles
             for tile in &region.ground_tiles {
                 let key = TileAtlasKey::from_path_bytes(&tile.spr_path_bytes, tile.frame_index);
-                if self.atlas.packer().contains(&key) {
-                    continue;
-                }
-
-                let hash = jx2_vfs::hash_bytes(&tile.spr_path_bytes);
-                let upload_res = if let Ok(data) = vfs.read_file_by_hash(hash) {
-                    if let Ok(spr) = SprFile::parse(&data) {
-                        let frame_idx =
-                            (tile.frame_index as usize).min(spr.frame_count().saturating_sub(1));
-                        if let Ok(decoded) = spr.decode_frame(frame_idx) {
-                            if decoded.width > 0 && decoded.height > 0 && !decoded.rgba.is_empty() {
-                                self.atlas.upload_tile(
-                                    queue,
-                                    key,
-                                    decoded.width as u32,
-                                    decoded.height as u32,
-                                    &decoded.rgba,
-                                )
-                            } else {
-                                self.atlas.upload_tile(queue, key, 64, 64, &fallback_rgba)
-                            }
-                        } else {
-                            self.atlas.upload_tile(queue, key, 64, 64, &fallback_rgba)
-                        }
-                    } else {
-                        self.atlas.upload_tile(queue, key, 64, 64, &fallback_rgba)
-                    }
-                } else {
-                    self.atlas.upload_tile(queue, key, 64, 64, &fallback_rgba)
-                };
-
-                match upload_res {
-                    Ok(_) => uploaded_count += 1,
-                    Err(RenderError::AtlasFull { .. }) => {
-                        tracing::warn!("Terrain atlas full! Repacking active regions...");
-                        self.atlas.clear();
-                        let _ = self.atlas.upload_tile(queue, key, 64, 64, &fallback_rgba);
-                    }
-                    Err(e) => return Err(e),
+                if !self.atlas.packer().contains(&key) && seen.insert(key) {
+                    pending.push(PendingItem {
+                        key,
+                        path_bytes: tile.spr_path_bytes.clone(),
+                        frame_index: tile.frame_index,
+                        is_ground: true,
+                    });
                 }
             }
 
-            // 2. Process Ground Overlay Objects
             for obj in &region.ground_objects {
                 let key = TileAtlasKey::from_path_bytes(&obj.spr_path_bytes, obj.frame_index);
-                if self.atlas.packer().contains(&key) {
-                    continue;
-                }
-
-                let hash = jx2_vfs::hash_bytes(&obj.spr_path_bytes);
-                if let Ok(data) = vfs.read_file_by_hash(hash) {
-                    if let Ok(spr) = SprFile::parse(&data) {
-                        let frame_idx =
-                            (obj.frame_index as usize).min(spr.frame_count().saturating_sub(1));
-                        if let Ok(decoded) = spr.decode_frame(frame_idx) {
-                            if decoded.width > 0 && decoded.height > 0 && !decoded.rgba.is_empty() {
-                                let _ = self.atlas.upload_tile(
-                                    queue,
-                                    key,
-                                    decoded.width as u32,
-                                    decoded.height as u32,
-                                    &decoded.rgba,
-                                );
-                                uploaded_count += 1;
-                            }
-                        }
-                    }
+                if !self.atlas.packer().contains(&key) && seen.insert(key) {
+                    pending.push(PendingItem {
+                        key,
+                        path_bytes: obj.spr_path_bytes.clone(),
+                        frame_index: obj.frame_index,
+                        is_ground: false,
+                    });
                 }
             }
 
-            // 3. Process Section 5 Buildin Scene Objects (trees, shops, houses, walls)
             for obj in &region.buildin_objects {
                 let key = TileAtlasKey::from_path_bytes(&obj.spr_path_bytes, obj.frame_index);
-                if self.atlas.packer().contains(&key) {
-                    continue;
+                if !self.atlas.packer().contains(&key) && seen.insert(key) {
+                    pending.push(PendingItem {
+                        key,
+                        path_bytes: obj.spr_path_bytes.clone(),
+                        frame_index: obj.frame_index,
+                        is_ground: false,
+                    });
                 }
+            }
+        }
 
-                let hash = jx2_vfs::hash_bytes(&obj.spr_path_bytes);
+        if pending.is_empty() {
+            return Ok(0);
+        }
+
+        // 2. Decode all pending sprites in parallel across all CPU cores with Rayon
+        use rayon::prelude::*;
+        let mut decoded_items: Vec<_> = pending
+            .into_par_iter()
+            .map(|item| {
+                let hash = jx2_vfs::hash_bytes(&item.path_bytes);
                 if let Ok(data) = vfs.read_file_by_hash(hash) {
                     if let Ok(spr) = SprFile::parse(&data) {
-                        let frame_idx =
-                            (obj.frame_index as usize).min(spr.frame_count().saturating_sub(1));
+                        let frame_idx = (item.frame_index as usize)
+                            .min(spr.frame_count().saturating_sub(1));
                         if let Ok(decoded) = spr.decode_frame(frame_idx) {
                             if decoded.width > 0 && decoded.height > 0 && !decoded.rgba.is_empty() {
-                                let _ = self.atlas.upload_tile(
-                                    queue,
-                                    key,
+                                return (
+                                    item.key,
                                     decoded.width as u32,
                                     decoded.height as u32,
-                                    &decoded.rgba,
+                                    Some(decoded.rgba),
                                 );
-                                uploaded_count += 1;
                             }
                         }
                     }
                 }
+                if item.is_ground {
+                    (item.key, 64, 64, None)
+                } else {
+                    (item.key, 0, 0, None)
+                }
+            })
+            .collect();
+
+        // 3. Sort by height descending (First-Fit Decreasing Height) for optimal shelf bin-packing
+        decoded_items.sort_by_key(|a| std::cmp::Reverse(a.2));
+
+        // 4. Upload to Texture Atlas
+        let mut uploaded_count = 0;
+        for (key, w, h, rgba) in decoded_items {
+            if let Some(buf) = rgba {
+                if self.atlas.upload_tile(queue, key, w, h, &buf).is_ok() {
+                    uploaded_count += 1;
+                }
+            } else if w > 0
+                && h > 0
+                && self.atlas.upload_tile(queue, key, w, h, &fallback_rgba).is_ok()
+            {
+                uploaded_count += 1;
             }
         }
 
