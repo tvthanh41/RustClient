@@ -44,5 +44,16 @@ pub enum RenderError {
     /// Surface creation failure.
     #[error("Surface creation failed: {0}")]
     SurfaceCreationFailed(String),
+
+    /// Texture atlas has run out of space.
+    #[error("Texture atlas is full, cannot allocate {requested_w}x{requested_h}")]
+    AtlasFull {
+        requested_w: u32,
+        requested_h: u32,
+    },
+
+    /// Invalid tile pixel buffer dimensions or length.
+    #[error("Invalid tile dimensions or buffer length: {0}")]
+    InvalidTileBuffer(String),
 }
 

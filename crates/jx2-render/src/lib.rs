@@ -2,12 +2,14 @@
 //!
 //! Rebuilt for modern cross-platform architectures (Vulkan / Metal / DirectX 12) via WebGPU (`wgpu`).
 
+pub mod atlas;
 pub mod context;
 pub mod coords;
 pub mod error;
 pub mod map_data;
 pub mod region_grid;
 
+pub use atlas::{AtlasAllocation, ShelfAtlasPacker, TerrainTextureAtlas, TileAtlasKey, UvRect};
 pub use context::{GraphicsContext, RenderConfig};
 pub use coords::{
     map_to_mps, mps_to_map, IsometricCamera, MapCellCoord, RegionCoord, ScreenCoord, WorldMpsCoord,

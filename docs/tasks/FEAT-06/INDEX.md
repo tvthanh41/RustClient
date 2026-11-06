@@ -13,7 +13,7 @@
 
 ### Phase 3: Hạ Tầng Đồ Họa WGPU Đa Nền Tảng & Texture Atlas
 - [x] [`Task-06-04.md`](./Task-06-04.md) — Khởi tạo `GraphicsContext` WGPU đa nền tảng (`RenderConfig` từ `config.ini`, hỗ trợ cả `winit::window::Window` và chế độ `new_headless` cho kiểm thử tự động, xử lý resize `0x0` an toàn).
-- [ ] [`Task-06-05.md`](./Task-06-05.md) — Cài đặt bộ quản lý `TerrainTextureAtlas` (`ShelfAtlasPacker` đóng gói RGBA8 không chồng lấn, chống trùng lặp `(path_hash, frame_index)` và chống lem viền UV).
+- [x] [`Task-06-05.md`](./Task-06-05.md) — Cài đặt bộ quản lý `TerrainTextureAtlas` (`ShelfAtlasPacker` đóng gói RGBA8 không chồng lấn, chống trùng lặp `(path_hash, frame_index)` và chống lem viền UV).
 
 ### Phase 4: Render Địa Hình Batch Quad, Ánh Sáng Ngày/Đêm & Tương Tác Bản Đồ
 - [ ] [`Task-06-06.md`](./Task-06-06.md) — Viết Shader WGSL (`terrain.wgsl`), bảng nội suy ánh sáng ngày/đêm `[TIMEAMBIENT]` (`MIDNIGHT`..`EVENING`) và `TerrainRenderer` gom Batch Quad (`max_batched_quad_count=4096`, Frustum Culling 2D).

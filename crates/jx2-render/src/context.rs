@@ -395,6 +395,18 @@ impl GraphicsContext {
             Ok(())
         }
     }
+
+    /// Returns a reference to the underlying WGPU device.
+    #[inline]
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    /// Returns a reference to the underlying WGPU command queue.
+    #[inline]
+    pub fn queue(&self) -> &wgpu::Queue {
+        &self.queue
+    }
 }
 
 /// Helper function to trim ASCII whitespace from byte slices.
