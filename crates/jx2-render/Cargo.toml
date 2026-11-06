@@ -1,0 +1,13 @@
+[package]
+name = "jx2-render"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "2.5D Isometric World Projection, Map Tile Streaming & WGPU Terrain Renderer for JX2 Client"
+
+[dependencies]
+thiserror = "2.0"
+tracing = "0.1"
+
+[dev-dependencies]
