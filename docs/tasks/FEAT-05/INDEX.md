@@ -10,7 +10,7 @@
 
 ### Phase 2: Player, Entity & Spatial Synchronization
 - [x] [`Task-05-03.md`](./Task-05-03.md) — Định nghĩa gói tin đồng bộ Player chuẩn 2021: `S2C_CurPlayerSync` (`0x22`, 14B), `S2C_PlayerNormalSync` (`0x23`, 273B với `i64 Exp`), `S2C_PlayerAttrSync` (`0x32` 6B / `0x33` 10B), `C2S_PlayerAddProperty` (`0x28`, 11B).
-- [ ] [`Task-05-04.md`](./Task-05-04.md) — Định nghĩa gói tin đồng bộ NPC & Di chuyển: `S2C_NpcNormalSync` (`0x24`, 300+len B), `S2C_NpcMinSync` (`0x6d`, 9B), `S2C_NpcMedSync` (`0x7e`, 21B), `S2C_NpcSecondarySync` (`0x27`, 23B), `S2C_NpcSyncWithoutPos` (`0x40`, 25B), `S2C_NpcCommandSync` (`0x26`, 23/31B), `C2S_NpcCommandSync` (`0x23`, 26B), `C2S_NpcImmedCommandSync` (`0x24`, 18B).
+- [x] [`Task-05-04.md`](./Task-05-04.md) — Định nghĩa gói tin đồng bộ NPC & Di chuyển: `S2C_NpcNormalSync` (`0x24`, 300+len B), `S2C_NpcMinSync` (`0x6d`, 9B), `S2C_NpcMedSync` (`0x7e`, 21B), `S2C_NpcSecondarySync` (`0x27`, 23B), `S2C_NpcSyncWithoutPos` (`0x40`, 25B), `S2C_NpcCommandSync` (`0x26`, 23/31B), `C2S_NpcCommandSync` (`0x23`, 26B), `C2S_NpcImmedCommandSync` (`0x24`, 18B).
 
 ### Phase 3: Combat, Inventory, Trade & Social Protocols
 - [ ] [`Task-05-05.md`](./Task-05-05.md) — Định nghĩa gói tin Kỹ năng, Chiến đấu, PK & Vật thể mặt đất: `S2C_SkillLevelSync` (`0x3b`, 7B), `S2C_SkillExpSync` (`0x44`, 9B), `S2C_ObjAddSync` (`0x2b`, 21B), `C2S_PK` (`0x2b`), `C2S_SetQuickBar` (`0x29`).
