@@ -114,3 +114,4 @@ fn test_real_active_region_grid_lifecycle() {
     assert_eq!(grid.get_raw_obstacle_at_mps(mps_out_bounds), 1);
     assert_eq!(grid.get_trap_at_mps(mps_out_bounds), None);
 }
+

@@ -28,5 +28,21 @@ pub enum RenderError {
     /// Generic data conversion error.
     #[error("Data error: {0}")]
     Data(#[from] jx2_data::DataError),
+
+    /// WGPU surface error.
+    #[error("Surface error: {0}")]
+    Surface(String),
+
+    /// No suitable graphics adapter found.
+    #[error("Failed to request WGPU graphics adapter")]
+    NoAdapterFound,
+
+    /// Graphics device request failure.
+    #[error("Failed to request WGPU graphics device: {0}")]
+    DeviceRequestFailed(String),
+
+    /// Surface creation failure.
+    #[error("Surface creation failed: {0}")]
+    SurfaceCreationFailed(String),
 }
 

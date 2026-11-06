@@ -11,6 +11,10 @@ thiserror = "2.0"
 tracing = "0.1"
 jx2-vfs = { path = "../jx2-vfs" }
 jx2-data = { path = "../jx2-data" }
+wgpu = "30.0.1"
+pollster = "1.0.1"
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
+bytemuck = { version = "1.25", features = ["derive"] }
 
 [dev-dependencies]
 

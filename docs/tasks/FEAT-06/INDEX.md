@@ -12,7 +12,7 @@
 - [x] [`Task-06-03.md`](./Task-06-03.md) — Xây dựng cơ chế quản lý `ActiveRegionGrid` (Lưới 9 vùng `3x3` quanh Camera/Player, liên kết 8 hướng `m_nConnectRegion[8]`, nạp/giải phóng Region từ VFS và truy vấn va chạm `ObstacleKind` / `Trap` xuyên biên).
 
 ### Phase 3: Hạ Tầng Đồ Họa WGPU Đa Nền Tảng & Texture Atlas
-- [ ] [`Task-06-04.md`](./Task-06-04.md) — Khởi tạo `GraphicsContext` WGPU đa nền tảng (`RenderConfig` từ `config.ini`, hỗ trợ cả `winit::window::Window` và chế độ `new_headless` cho kiểm thử tự động, xử lý resize `0x0` an toàn).
+- [x] [`Task-06-04.md`](./Task-06-04.md) — Khởi tạo `GraphicsContext` WGPU đa nền tảng (`RenderConfig` từ `config.ini`, hỗ trợ cả `winit::window::Window` và chế độ `new_headless` cho kiểm thử tự động, xử lý resize `0x0` an toàn).
 - [ ] [`Task-06-05.md`](./Task-06-05.md) — Cài đặt bộ quản lý `TerrainTextureAtlas` (`ShelfAtlasPacker` đóng gói RGBA8 không chồng lấn, chống trùng lặp `(path_hash, frame_index)` và chống lem viền UV).
 
 ### Phase 4: Render Địa Hình Batch Quad, Ánh Sáng Ngày/Đêm & Tương Tác Bản Đồ
