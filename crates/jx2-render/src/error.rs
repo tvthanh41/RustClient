@@ -74,5 +74,13 @@ pub enum RenderError {
     /// Unsupported SPR format variant.
     #[error("Unsupported SPR format: {0}")]
     UnsupportedSprFormat(String),
+
+    /// Invalid 3D Mesh (.mesh) header or signature.
+    #[error("Invalid Mesh header: {0}")]
+    InvalidMeshHeader(String),
+
+    /// Corrupted 3D Mesh data or out-of-bounds offset.
+    #[error("Corrupted Mesh data: {0}")]
+    CorruptedMesh(String),
 }
 

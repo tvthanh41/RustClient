@@ -8,6 +8,7 @@ pub mod context;
 pub mod coords;
 pub mod error;
 pub mod map_data;
+pub mod mesh;
 pub mod region_grid;
 pub mod scene;
 pub mod spr;
@@ -27,6 +28,10 @@ pub use error::RenderError;
 pub use map_data::{
     GroundObjectRef, GroundTileRef, MapList, MapListEntry, ObstacleKind, RegionData, TrapCell,
     WorFile,
+};
+pub use mesh::{
+    BoneKind, MeshBone, MeshFile, MeshSocket, MeshSubset, MeshVertex, MESH_MAGIC,
+    MIN_MESH_HEADER_SIZE,
 };
 pub use region_grid::{ActiveRegionGrid, RegionUpdateDiff, DEFAULT_GRID_CACHE_CAPACITY};
 pub use scene::WorldMapScene;
