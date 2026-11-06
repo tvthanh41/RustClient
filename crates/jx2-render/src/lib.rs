@@ -8,6 +8,7 @@ pub mod coords;
 pub mod error;
 pub mod map_data;
 pub mod region_grid;
+pub mod terrain;
 
 pub use atlas::{AtlasAllocation, ShelfAtlasPacker, TerrainTextureAtlas, TileAtlasKey, UvRect};
 pub use context::{GraphicsContext, RenderConfig};
@@ -23,3 +24,7 @@ pub use map_data::{
     WorFile,
 };
 pub use region_grid::{ActiveRegionGrid, RegionUpdateDiff, DEFAULT_GRID_CACHE_CAPACITY};
+pub use terrain::{
+    CameraUniform, TerrainBatchBuilder, TerrainQuadVertex, TerrainRenderer, TimeAmbientTable,
+    DEFAULT_MAX_BATCHED_QUAD_COUNT,
+};

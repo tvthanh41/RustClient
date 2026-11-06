@@ -1,0 +1,59 @@
+// WGSL Terrain Quad Shader for Võ Lâm Truyền Kỳ 2 (2021 Client Rebuilt)
+//
+// Renders batched 2.5D isometric terrain tiles and ground overlay objects
+// using a dynamic texture atlas and ambient time-of-day lighting.
+
+struct CameraUniform {
+    viewport_size: vec2<f32>,
+    _padding: vec2<f32>,
+    ambient_rgba: vec4<f32>,
+};
+
+@group(0) @binding(0)
+var<uniform> camera: CameraUniform;
+
+@group(0) @binding(1)
+var t_diffuse: texture_2d<f32>;
+
+@group(0) @binding(2)
+var s_diffuse: sampler;
+
+struct VertexInput {
+    @location(0) position: vec2<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) color: vec4<f32>,
+};
+
+struct VertexOutput {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) color: vec4<f32>,
+};
+
+@vertex
+fn vs_main(model: VertexInput) -> VertexOutput {
+    var out: VertexOutput;
+
+    // Transform screen pixel space [0.0..viewport_w, 0.0..viewport_h]
+    // to Normalized Device Coordinates (NDC):
+    // X: [-1.0, 1.0] (left to right)
+    // Y: [1.0, -1.0] (top to bottom, inverted for 2D screen space)
+    let ndc_x = (model.position.x / camera.viewport_size.x) * 2.0 - 1.0;
+    let ndc_y = 1.0 - (model.position.y / camera.viewport_size.y) * 2.0;
+
+    out.clip_position = vec4<f32>(ndc_x, ndc_y, 0.0, 1.0);
+    out.uv = model.uv;
+    out.color = model.color;
+    return out;
+}
+
+@fragment
+fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    let tex_color = textureSample(t_diffuse, s_diffuse, in.uv);
+
+    // Modulate texture color by per-vertex tint and time-of-day ambient light
+    let final_rgb = tex_color.rgb * in.color.rgb * camera.ambient_rgba.rgb;
+    let final_a = tex_color.a * in.color.a * camera.ambient_rgba.a;
+
+    return vec4<f32>(final_rgb, final_a);
+}

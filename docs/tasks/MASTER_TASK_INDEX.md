@@ -16,7 +16,7 @@
 | **FEAT-03** | Cấu Hình INI & Bảng TSV/TXT | 3 | 3 | 0 | 0 | [`docs/tasks/FEAT-03/INDEX.md`](FEAT-03/INDEX.md) |
 | **FEAT-04** | Tầng Mạng TCP & Quản Lý Phiên | 5 | 5 | 0 | 0 | [`docs/tasks/FEAT-04/INDEX.md`](FEAT-04/INDEX.md) |
 | **FEAT-05** | Bộ Đóng/Gói Giao Thức Mạng | 8 | 8 | 0 | 0 | [`docs/tasks/FEAT-05/INDEX.md`](FEAT-05/INDEX.md) |
-| **FEAT-06** | Bản Đồ 2.5D Isometric & WGPU | 7 | 5 | 0 | 2 | [`docs/tasks/FEAT-06/INDEX.md`](FEAT-06/INDEX.md) |
+| **FEAT-06** | Bản Đồ 2.5D Isometric & WGPU | 7 | 6 | 0 | 1 | [`docs/tasks/FEAT-06/INDEX.md`](FEAT-06/INDEX.md) |
 | **FEAT-07** | Sprite 2D & Model 3D Paperdoll | 8 | 0 | 0 | 8 | `docs/tasks/FEAT-07/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-08** | Font Chữ, TCVN3 & Rich-Text | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-08/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-09** | Âm Thanh SFX & Nhạc Nền BGM | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-09/INDEX.md` (Chờ khởi tạo) |
@@ -30,10 +30,10 @@
 | **FEAT-17** | Kênh Chat, Bang, Tổ Đội & Giao Dịch | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-17/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-18** | Máy Ảo Lua & Phím Nóng SmartEsc | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-18/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-19** | Đa Nền Tảng Linux/macOS & Đóng Gói | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-19/INDEX.md` (Chờ khởi tạo) |
-| **TỔNG CỘNG** | **19 Phân Hệ Lớn** | **98** | **28** | **0** | **70** | *(Ước tính ~490 giờ làm việc)* |
+| **TỔNG CỘNG** | **19 Phân Hệ Lớn** | **98** | **29** | **0** | **69** | *(Ước tính ~490 giờ làm việc)* |
 
 ---
 
 ## 🎯 Task Tiếp Theo Đang Chờ Thực Thi
-- 👉 **FEAT-06: Bản Đồ 2.5D Isometric & WGPU Pipeline** (Đã xong Task-06-01..05; Task kế tiếp: [`Task-06-06.md`](FEAT-06/Task-06-06.md) — Viết Shader WGSL, bảng ánh sáng ngày/đêm [TIMEAMBIENT] và TerrainRenderer gom Batch Quad).
+- 👉 **FEAT-06: Bản Đồ 2.5D Isometric & WGPU Pipeline** (Đã xong Task-06-01..06; Task kế tiếp: [`Task-06-07.md`](FEAT-06/Task-06-07.md) — Tích hợp CameraController, tương tác click chuột bản đồ, facade WorldMapScene và kiểm thử toàn trình).
 
