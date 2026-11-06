@@ -222,3 +222,4 @@ fn test_packet_trait_encode_decode() {
     assert_eq!(decoded, packet);
     assert!(reader.is_empty());
 }
+

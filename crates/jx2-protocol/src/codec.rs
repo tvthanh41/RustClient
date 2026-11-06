@@ -390,3 +390,4 @@ pub trait GamePacket: EncodePacket + DecodePacket {
     /// Opcode của gói tin
     fn opcode(&self) -> u8;
 }
+

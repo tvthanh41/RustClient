@@ -8,11 +8,16 @@
 pub mod codec;
 pub mod error;
 pub mod opcode;
+pub mod player;
 
 pub use codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 pub use error::ProtocolError;
 pub use opcode::{
     inspect_c2s_frame_len, inspect_s2c_frame_len, validate_c2s_frame, validate_s2c_frame,
     C2sOpcode, PacketLengthSpec, S2cOpcode,
+};
+pub use player::{
+    decode_sex_and_series, encode_sex_and_series, C2sPlayerAddProperty, FiveElementsSeries,
+    RoleSex, S2cCurPlayerSync, S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerNormalSync,
 };
 
