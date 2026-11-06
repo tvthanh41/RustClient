@@ -2,12 +2,14 @@
 //!
 //! Rebuilt for modern cross-platform architectures (Vulkan / Metal / DirectX 12) via WebGPU (`wgpu`).
 
+pub mod animation;
 pub mod atlas;
 pub mod camera_controller;
 pub mod context;
 pub mod coords;
 pub mod error;
 pub mod map_data;
+pub mod material;
 pub mod mesh;
 pub mod region_grid;
 pub mod scene;
@@ -15,6 +17,10 @@ pub mod spr;
 pub mod spr_anim;
 pub mod terrain;
 
+pub use animation::{
+    AnimationClip, AnimationSetFile, AnimationTrackData, AuxiliaryTrack, SkeletalTrack,
+    VertexMorphTrack, ANI_EOF_SENTINEL, ANI_MAGIC, MIN_ANI_HEADER_SIZE,
+};
 pub use atlas::{AtlasAllocation, ShelfAtlasPacker, TerrainTextureAtlas, TileAtlasKey, UvRect};
 pub use camera_controller::{CameraController, CameraMode, MapPickResult, MAX_ZOOM, MIN_ZOOM};
 pub use context::{GraphicsContext, RenderConfig};
@@ -28,6 +34,11 @@ pub use error::RenderError;
 pub use map_data::{
     GroundObjectRef, GroundTileRef, MapList, MapListEntry, ObstacleKind, RegionData, TrapCell,
     WorFile,
+};
+pub use material::{
+    candidate_texture_virtual_paths, extract_filename, resolve_texture_virtual_path, D3dMaterial,
+    MaterialFile, MaterialSubset, MaterialSubsetFlags, MaterialTextureStage, MIN_MTL_HEADER_SIZE,
+    MTL_MAGIC,
 };
 pub use mesh::{
     BoneKind, MeshBone, MeshFile, MeshSocket, MeshSubset, MeshVertex, MESH_MAGIC,

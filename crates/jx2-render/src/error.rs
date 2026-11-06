@@ -82,5 +82,21 @@ pub enum RenderError {
     /// Corrupted 3D Mesh data or out-of-bounds offset.
     #[error("Corrupted Mesh data: {0}")]
     CorruptedMesh(String),
+
+    /// Invalid 3D Material (.mtl) header or signature.
+    #[error("Invalid Material header: {0}")]
+    InvalidMtlHeader(String),
+
+    /// Corrupted 3D Material (.mtl) data or truncated block.
+    #[error("Corrupted Material data: {0}")]
+    CorruptedMtl(String),
+
+    /// Invalid 3D Animation (.ani) header or signature.
+    #[error("Invalid Animation header: {0}")]
+    InvalidAniHeader(String),
+
+    /// Corrupted 3D Animation (.ani) data or truncated block.
+    #[error("Corrupted Animation data: {0}")]
+    CorruptedAni(String),
 }
 

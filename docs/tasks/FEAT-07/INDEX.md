@@ -20,7 +20,7 @@ Dựa trên kết quả dịch ngược chuyên sâu nhị phân `represent3.dll
 | Mã Task | Trạng Thái | Tên Task | Tóm Tắt 1 Câu | File Chi Tiết |
 | :--- | :---: | :--- | :--- | :--- |
 | **Task-07-03** | `[x]` | **Bộ Giải Mã 3D Mesh (`HSEM`), Cây Xương (`Bone`), Trọng Số Skinning & Socket** | Phân tích định dạng `.mesh` (`0x4d455348` tại `+0x54`, `VA 0x1000e010`), nạp đỉnh/tam giác/subset, phân cấp xương (`FL_`/`GL_`/`AL_`), tối đa 4 trọng số blend/đỉnh và danh sách điểm gắn `Socket`. | [`Task-07-03.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-07/Task-07-03.md) |
-| **Task-07-04** | `[ ]` | **Bộ Giải Mã Vật Liệu (`.mtl` — `LTAM`) & Hoạt Ảnh 3D (`.ani` — `MINA`)** | Giải mã tệp vật liệu đa tầng `.mtl` (`VA 0x1000f8c0`, khôi phục đường dẫn texture từ path 3dsMax) và tệp hoạt ảnh `.ani` (`VA 0x100106f0`, hỗ trợ Skeletal `type=10` và Vertex Morph `type=1,2`). | [`Task-07-04.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-07/Task-07-04.md) |
+| **Task-07-04** | `[x]` | **Bộ Giải Mã Vật Liệu (`.mtl` — `LTAM`) & Hoạt Ảnh 3D (`.ani` — `MINA`)** | Giải mã tệp vật liệu đa tầng `.mtl` (`VA 0x1000f8c0`, khôi phục đường dẫn texture từ path 3dsMax) và tệp hoạt ảnh `.ani` (`VA 0x100106f0`, hỗ trợ Skeletal `type=10` và Vertex Morph `type=1,2`). | [`Task-07-04.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-07/Task-07-04.md) |
 
 ### Phase 3: Hệ Thống Paperdoll 3D (`model_t`), Socket Attachment & Bảng Tài Nguyên NPC (`npcres`)
 | Mã Task | Trạng Thái | Tên Task | Tóm Tắt 1 Câu | File Chi Tiết |
