@@ -1,0 +1,452 @@
+use bytes::Bytes;
+use jx2_protocol::{
+    C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNotifyEnvelope, C2sPkCommand,
+    C2sPlayerAddProperty, C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sPlayerSelectResult, C2sSetQuickBar,
+    C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd, ClientPacket, FiveElementsSeries, ItemGridCoord,
+    NpcCommandKind, PackedNpcPosition, ProtocolDispatcher, ProtocolError, RoleSex, S2cCurPlayerSync,
+    S2cItemSync, S2cNpcCommandSync, S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync,
+    S2cNpcSecondarySync, S2cNpcSyncWithoutPos, S2cObjAddSync, S2cOpenSaleBoxSync,
+    S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerMoveItemSync, S2cPlayerNormalSync,
+    S2cPlayerShowChat, S2cSkillExpSync, S2cSkillLevelSync, S2cTeamSync, ServerPacket,
+};
+
+#[test]
+fn test_packet_sizes_on_stack() {
+    let s2c_size = std::mem::size_of::<ServerPacket>();
+    let c2s_size = std::mem::size_of::<ClientPacket>();
+
+    println!("Size of ServerPacket: {} bytes", s2c_size);
+    println!("Size of ClientPacket: {} bytes", c2s_size);
+
+    // AC-2: std::mem::size_of::<ServerPacket>() <= 64 bytes
+    assert!(
+        s2c_size <= 64,
+        "ServerPacket stack size {} exceeds 64 bytes",
+        s2c_size
+    );
+    assert!(
+        c2s_size <= 64,
+        "ClientPacket stack size {} exceeds 64 bytes",
+        c2s_size
+    );
+}
+
+#[test]
+fn test_dispatcher_dispatch_all_s2c_types() {
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    // 1. CurPlayerSync (0x22, 14B)
+    let p1 = ServerPacket::CurPlayerSync(S2cCurPlayerSync {
+        player_id: 1001,
+        status_param: 0x8899aabb,
+        camp_flag: 2,
+        reserved: [1, 2, 3, 4],
+    });
+    let b1 = dispatcher.encode_s2c(&p1).unwrap();
+    assert_eq!(dispatcher.decode_s2c(&b1).unwrap(), p1);
+
+    // 2. PlayerNormalSync (0x23, 273B)
+    let p2 = ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+        player_id: 778899,
+        sex: RoleSex::Male,
+        series: FiveElementsSeries::Fire,
+        level: 99,
+        raw_09_0c: [0x11, 0x22, 0x33, 0x44],
+        exp: 987_654_321_012_345i64,
+        remain_point: 45,
+        base_strength: 150,
+        base_dexterity: 120,
+        base_vitality: 180,
+        base_energy: 200,
+        base_insight: 110,
+        cur_strength: 250,
+        cur_dexterity: 220,
+        cur_vitality: 280,
+        cur_energy: 300,
+        cur_insight: 210,
+        pk_value: 0,
+        cur_pk: 1,
+        fight_mode: 1,
+        camp: 3,
+        tong_rank: 5,
+        reserved_33: [0xaa, 0xbb],
+        map_x: 1580,
+        map_y: 3240,
+        sub_world_id: 101,
+        money: 5_000_000,
+        save_money: 10_000_000,
+        tong_name: "Thiếu Lâm Tự".to_string(),
+        tong_title: "Phương Trượng".to_string(),
+        tong_camp: 1,
+        repute: 99999,
+        title: "Võ Lâm Minh Chủ".to_string(),
+        name: "Tiêu Phong".to_string(),
+        nick_name: "Kiều Phong".to_string(),
+        extended_fields: [0x5a; 37],
+    }));
+    let b2 = dispatcher.encode_s2c(&p2).unwrap();
+    assert_eq!(dispatcher.decode_s2c(&b2).unwrap(), p2);
+
+    // 3. PlayerAttrSync (0x32, 6B)
+    let p3 = ServerPacket::PlayerAttrSync(S2cPlayerAttrSync {
+        attr_id: 0x20,
+        value: 12500,
+    });
+    let b3 = dispatcher.encode_s2c(&p3).unwrap();
+    assert_eq!(dispatcher.decode_s2c(&b3).unwrap(), p3);
+
+    // 4. PlayerAttr2Sync (0x33, 10B)
+    let p4 = ServerPacket::PlayerAttr2Sync(S2cPlayerAttr2Sync {
+        sub_type: 1,
+        val1: 8500,
+        val2: 12500,
+    });
+    let b4 = dispatcher.encode_s2c(&p4).unwrap();
+    assert_eq!(dispatcher.decode_s2c(&b4).unwrap(), p4);
+
+    // 5. NpcCommandSync (0x26, 23B)
+    let p5 = ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+        npc_id: 2001,
+        cmd_kind: NpcCommandKind::WalkOrRun,
+        param_x: 100,
+        param_y: 200,
+        param_z: 0,
+        extra: 0,
+        skill_params: None,
+    });
+    let b5 = dispatcher.encode_s2c(&p5).unwrap();
+    assert_eq!(dispatcher.decode_s2c(&b5).unwrap(), p5);
+
+    // 6. NpcNormalSync (0x24, 300+B)
+    let normal_npc = S2cNpcNormalSync {
+        npc_id: 3001,
+        position: PackedNpcPosition {
+            map_x: 150,
+            off_x: 0,
+            map_y: 250,
+            life_percent: 100,
+            dir: 4,
+        },
+        state_flags: 0,
+        camp_and_flag: 1,
+        appearance_data: [0u8; 241],
+        title: "Võ Lâm Cao Thủ".to_string(),
+        name: "Luyện Công Sư".to_string(),
+    };
+    let p6 = ServerPacket::NpcNormalSync(Box::new(normal_npc));
+    let b6 = dispatcher.encode_s2c(&p6).unwrap();
+    assert_eq!(dispatcher.decode_s2c(&b6).unwrap(), p6);
+
+    // 7. NpcMinSync (0x6d, 9B)
+    let p7 = ServerPacket::NpcMinSync(S2cNpcMinSync {
+        npc_id: 4001,
+        packed_life_dir_state: 0x12345678,
+    });
+    let b7 = dispatcher.encode_s2c(&p7).unwrap();
+    assert_eq!(dispatcher.decode_s2c(&b7).unwrap(), p7);
+
+    // 8. NpcMedSync (0x7e, 21B)
+    let p8 = ServerPacket::NpcMedSync(S2cNpcMedSync {
+        npc_id: 5001,
+        packed_map_x: 0x00112233,
+        packed_map_y_life: 0x44556677,
+        state_flags: [1, 2, 3, 4, 5, 6, 7, 8],
+    });
+    let b8 = dispatcher.encode_s2c(&p8).unwrap();
+    assert_eq!(dispatcher.decode_s2c(&b8).unwrap(), p8);
+
+    // 9. NpcSecondarySync (0x27, 23B)
+    let p9 = ServerPacket::NpcSecondarySync(S2cNpcSecondarySync {
+        npc_id: 6001,
+        payload: [0xbb; 18],
+    });
+    let b9 = dispatcher.encode_s2c(&p9).unwrap();
+    assert_eq!(dispatcher.decode_s2c(&b9).unwrap(), p9);
+
+    // 10. NpcSyncWithoutPos (0x40, 25B)
+    let p10 = ServerPacket::NpcSyncWithoutPos(S2cNpcSyncWithoutPos {
+        npc_id: 7001,
+        payload: [0xcc; 20],
+    });
+    let b10 = dispatcher.encode_s2c(&p10).unwrap();
+    assert_eq!(dispatcher.decode_s2c(&b10).unwrap(), p10);
+
+    // 11. SkillLevelSync (0x3b, 7B)
+    let p11 = ServerPacket::SkillLevelSync(S2cSkillLevelSync::new(1024, 20));
+    let b11 = dispatcher.encode_s2c(&p11).unwrap();
+    assert_eq!(dispatcher.decode_s2c(&b11).unwrap(), p11);
+
+    // 12. SkillExpSync (0x44, 9B)
+    let p12 = ServerPacket::SkillExpSync(S2cSkillExpSync::new(1024, 20, 5));
+    let b12 = dispatcher.encode_s2c(&p12).unwrap();
+    assert_eq!(dispatcher.decode_s2c(&b12).unwrap(), p12);
+
+    // 13. ObjAddSync (0x2b, 21B)
+    let p13 = ServerPacket::ObjAddSync(S2cObjAddSync::new(1, 0, 501, 100, 200, 9999, 1000));
+    let b13 = dispatcher.encode_s2c(&p13).unwrap();
+    assert_eq!(dispatcher.decode_s2c(&b13).unwrap(), p13);
+
+    // 14. ItemSync (0x31, 97+B)
+    let mut item = S2cItemSync::new(8888, 1, 2, 305, 80, 1, ItemGridCoord::new(1, 0, 0));
+    item.custom_str = "Huyền Thiết Kiếm".to_string();
+    let p14 = ServerPacket::ItemSync(Box::new(item));
+    let b14 = dispatcher.encode_s2c(&p14).unwrap();
+    assert_eq!(dispatcher.decode_s2c(&b14).unwrap(), p14);
+
+    // 15. PlayerMoveItemSync (0x38, 9B)
+    let p15 = ServerPacket::PlayerMoveItemSync(S2cPlayerMoveItemSync::new(0x01020304, 8888));
+    let b15 = dispatcher.encode_s2c(&p15).unwrap();
+    assert_eq!(dispatcher.decode_s2c(&b15).unwrap(), p15);
+
+    // 16. OpenSaleBoxSync (0x43, 21B)
+    let p16 = ServerPacket::OpenSaleBoxSync(S2cOpenSaleBoxSync::new(10, 100, 1, 0));
+    let b16 = dispatcher.encode_s2c(&p16).unwrap();
+    assert_eq!(dispatcher.decode_s2c(&b16).unwrap(), p16);
+
+    // 17. PlayerShowChat (0x28)
+    let p17 = ServerPacket::PlayerShowChat(S2cPlayerShowChat::new(
+        1,
+        0xffffffff,
+        "Chào mừng bạn đến với Võ Lâm Truyền Kỳ 2!",
+    ));
+    let b17 = dispatcher.encode_s2c(&p17).unwrap();
+    assert_eq!(dispatcher.decode_s2c(&b17).unwrap(), p17);
+
+    // 18. TeamSync (0x39)
+    let p18 = ServerPacket::TeamSync(S2cTeamSync::new(1, 2, 0, 1, vec![1, 2, 3, 4]));
+    let b18 = dispatcher.encode_s2c(&p18).unwrap();
+    assert_eq!(dispatcher.decode_s2c(&b18).unwrap(), p18);
+
+    assert_eq!(dispatcher.stats().total_s2c_packets, 36); // 18 encode + 18 decode
+    assert_eq!(dispatcher.stats().error_count, 0);
+}
+
+#[test]
+fn test_dispatcher_dispatch_all_c2s_types() {
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    // 1. PlayerAddProperty (0x28, 11B)
+    let c1 = ClientPacket::PlayerAddProperty(
+        C2sPlayerAddProperty::new(10, 20, 30, 40, 50).unwrap(),
+    );
+    let b1 = dispatcher.encode_c2s(&c1).unwrap();
+    assert_eq!(dispatcher.decode_c2s(&b1).unwrap(), c1);
+
+    // 2. NpcCommandSync (0x23, 26B)
+    let c2 = ClientPacket::NpcCommandSync(C2sNpcCommandSync {
+        npc_id: 1001,
+        cmd_kind: NpcCommandKind::WalkOrRun,
+        param_x: 150000,
+        param_y: 250000,
+        param_z: 0,
+        param4: 0,
+        param5: 0,
+    });
+    let b2 = dispatcher.encode_c2s(&c2).unwrap();
+    assert_eq!(dispatcher.decode_c2s(&b2).unwrap(), c2);
+
+    // 3. NpcImmedCommandSync (0x24, 18B)
+    let c3 = ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync {
+        npc_id: 1001,
+        cmd_kind: NpcCommandKind::Stand,
+        param_x: 0,
+        param_y: 0,
+        param_z: 0,
+    });
+    let b3 = dispatcher.encode_c2s(&c3).unwrap();
+    assert_eq!(dispatcher.decode_c2s(&b3).unwrap(), c3);
+
+    // 4. Pk (0x2b)
+    let c4 = ClientPacket::Pk(C2sPkCommand::switch_mode(1, 0));
+    let b4 = dispatcher.encode_c2s(&c4).unwrap();
+    assert_eq!(dispatcher.decode_c2s(&b4).unwrap(), c4);
+
+    // 5. SetQuickBar (0x29, 10B)
+    let c5 = ClientPacket::SetQuickBar(C2sSetQuickBar::new(0, 1, 1, 1024, 20));
+    let b5 = dispatcher.encode_c2s(&c5).unwrap();
+    assert_eq!(dispatcher.decode_c2s(&b5).unwrap(), c5);
+
+    // 6. PlayerMoveItem (0x25, 7B)
+    let c6 = ClientPacket::PlayerMoveItem(C2sPlayerMoveItem::new(
+        ItemGridCoord::new(1, 0, 0),
+        ItemGridCoord::new(0, 5, 0),
+    ));
+    let b6 = dispatcher.encode_c2s(&c6).unwrap();
+    assert_eq!(dispatcher.decode_c2s(&b6).unwrap(), c6);
+
+    // 7. PlayerBuyCmd (0x27, 7B)
+    let c7 = ClientPacket::PlayerBuyCmd(C2sPlayerBuyCmd::new([1, 2, 3], 0, 1, 5));
+    let b7 = dispatcher.encode_c2s(&c7).unwrap();
+    assert_eq!(dispatcher.decode_c2s(&b7).unwrap(), c7);
+
+    // 8. Trade (0x34, 6B)
+    let c8 = ClientPacket::Trade(C2sTradeCmd::ApplyStart(C2sTradeApplyStart::new(9999)));
+    let b8 = dispatcher.encode_c2s(&c8).unwrap();
+    assert_eq!(dispatcher.decode_c2s(&b8).unwrap(), c8);
+
+    // 9. Team (0x2a, 10B)
+    let c9 = ClientPacket::Team(C2sTeamCmd::create_team());
+    let b9 = dispatcher.encode_c2s(&c9).unwrap();
+    assert_eq!(dispatcher.decode_c2s(&b9).unwrap(), c9);
+
+    // 10. PlayerSelectResult (0x65, 6B)
+    let c10 = ClientPacket::PlayerSelectResult(C2sPlayerSelectResult::new(1, 100));
+    let b10 = dispatcher.encode_c2s(&c10).unwrap();
+    assert_eq!(dispatcher.decode_c2s(&b10).unwrap(), c10);
+
+    // 11. Notify (0x26)
+    let c11 = ClientPacket::Notify(C2sNotifyEnvelope::standard(7, vec![1, 2, 3]));
+    let b11 = dispatcher.encode_c2s(&c11).unwrap();
+    assert_eq!(dispatcher.decode_c2s(&b11).unwrap(), c11);
+
+    assert_eq!(dispatcher.stats().total_c2s_packets, 22); // 11 encode + 11 decode
+    assert_eq!(dispatcher.stats().error_count, 0);
+}
+
+#[test]
+fn test_dispatcher_unknown_opcodes_handling() {
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    // S2C PingResponse = 0xe6, fixed 5 bytes
+    let raw_ping = vec![0xe6u8, 0x01, 0x02, 0x03, 0x04];
+    let decoded = dispatcher.decode_s2c(&raw_ping).unwrap();
+    match decoded {
+        ServerPacket::RawUnknown { opcode, payload } => {
+            assert_eq!(opcode, 0xe6);
+            assert_eq!(payload, Bytes::from_static(&[0x01, 0x02, 0x03, 0x04]));
+        }
+        _ => panic!("Expected RawUnknown packet"),
+    }
+    assert_eq!(dispatcher.stats().unknown_s2c_opcodes, 1);
+    assert_eq!(dispatcher.stats().error_count, 0);
+
+    // Empty packet should return error and increment error_count
+    assert_eq!(dispatcher.decode_s2c(&[]), Err(ProtocolError::EmptyPacket));
+    assert_eq!(dispatcher.stats().error_count, 1);
+}
+
+#[test]
+fn test_dispatcher_e2e_integration_with_jx2_net() {
+    use jx2_net::{encode_frame, FramerMode, KingsoftCipher, PacketFramer};
+
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    // Khởi tạo KingsoftCipher với session key đối xứng
+    let session_key: u32 = 0x87654321;
+    let mut client_cipher = KingsoftCipher::new(session_key);
+    let mut server_cipher = KingsoftCipher::new(session_key);
+
+    // 1. Server gửi PlayerNormalSync (273B) qua mạng TCP
+    let player_sync = ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+        player_id: 778899,
+        sex: RoleSex::Male,
+        series: FiveElementsSeries::Fire,
+        level: 99,
+        raw_09_0c: [0x11, 0x22, 0x33, 0x44],
+        exp: 88888888,
+        remain_point: 45,
+        base_strength: 150,
+        base_dexterity: 120,
+        base_vitality: 180,
+        base_energy: 200,
+        base_insight: 110,
+        cur_strength: 250,
+        cur_dexterity: 220,
+        cur_vitality: 280,
+        cur_energy: 300,
+        cur_insight: 210,
+        pk_value: 0,
+        cur_pk: 1,
+        fight_mode: 1,
+        camp: 3,
+        tong_rank: 5,
+        reserved_33: [0xaa, 0xbb],
+        map_x: 1580,
+        map_y: 3240,
+        sub_world_id: 101,
+        money: 5_000_000,
+        save_money: 10_000_000,
+        tong_name: "Thiếu Lâm Tự".to_string(),
+        tong_title: "Phương Trượng".to_string(),
+        tong_camp: 1,
+        repute: 99999,
+        title: "Võ Lâm Minh Chủ".to_string(),
+        name: "Tiêu Phong".to_string(),
+        nick_name: "Kiều Phong".to_string(),
+        extended_fields: [0x5a; 37],
+    }));
+    let s2c_raw = dispatcher.encode_s2c(&player_sync).unwrap();
+    assert_eq!(s2c_raw.len(), 273);
+
+    // Mã hóa luồng bằng KingsoftCipher
+    let mut encrypted_payload = s2c_raw.to_vec();
+    server_cipher.process(&mut encrypted_payload);
+
+    // Đóng khung TCP 2-byte header qua jx2_net::encode_frame
+    let framed_packet = encode_frame(FramerMode::Standard, None, &encrypted_payload).unwrap();
+    assert_eq!(framed_packet.len(), 275); // 2 bytes header + 273 bytes payload
+
+    // Giả lập TCP Stream phân mảnh thành 3 gói nhỏ qua mạng
+    let chunk1 = &framed_packet[..50];
+    let chunk2 = &framed_packet[50..180];
+    let chunk3 = &framed_packet[180..];
+
+    let mut client_framer = PacketFramer::new(FramerMode::Standard);
+
+    // Client nhận chunk 1: chưa đủ khung
+    client_framer.feed(chunk1);
+    assert_eq!(client_framer.poll_next().unwrap(), None);
+
+    // Client nhận chunk 2: vẫn chưa đủ khung
+    client_framer.feed(chunk2);
+    assert_eq!(client_framer.poll_next().unwrap(), None);
+
+    // Client nhận chunk 3: nhận trọn vẹn khung 273 bytes!
+    client_framer.feed(chunk3);
+    let raw_frame = client_framer
+        .poll_next()
+        .unwrap()
+        .expect("Should extract complete frame");
+
+    assert_eq!(raw_frame.payload.len(), 273);
+
+    // Client giải mã luồng bằng KingsoftCipher
+    let mut decrypted_payload = raw_frame.payload.to_vec();
+    client_cipher.process(&mut decrypted_payload);
+
+    // Chuyển sang ProtocolDispatcher để phân tích gói tin
+    let received_packet = dispatcher.decode_s2c(&decrypted_payload).unwrap();
+    assert_eq!(received_packet, player_sync);
+
+    // 2. Client gửi lệnh di chuyển C2sNpcCommandSync (26B) ngược lại cho Server
+    let move_cmd = ClientPacket::NpcCommandSync(C2sNpcCommandSync {
+        npc_id: 1001,
+        cmd_kind: NpcCommandKind::WalkOrRun,
+        param_x: 150000,
+        param_y: 250000,
+        param_z: 0,
+        param4: 0,
+        param5: 0,
+    });
+    let c2s_raw = dispatcher.encode_c2s(&move_cmd).unwrap();
+    assert_eq!(c2s_raw.len(), 26);
+
+    // Client mã hóa
+    let mut client_enc_payload = c2s_raw.to_vec();
+    client_cipher.process(&mut client_enc_payload);
+
+    let client_framed = encode_frame(FramerMode::Standard, None, &client_enc_payload).unwrap();
+    assert_eq!(client_framed.len(), 28); // 2 + 26
+
+    // Server framer nhận
+    let mut server_framer = PacketFramer::new(FramerMode::Standard);
+    server_framer.feed(&client_framed);
+    let server_raw_frame = server_framer.poll_next().unwrap().expect("Server gets frame");
+
+    // Server giải mã
+    let mut server_dec_payload = server_raw_frame.payload.to_vec();
+    server_cipher.process(&mut server_dec_payload);
+
+    let server_parsed = dispatcher.decode_c2s(&server_dec_payload).unwrap();
+    assert_eq!(server_parsed, move_cmd);
+}

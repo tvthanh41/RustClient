@@ -7,6 +7,7 @@
 
 pub mod codec;
 pub mod combat;
+pub mod dispatcher;
 pub mod error;
 pub mod item;
 pub mod npc;
@@ -16,6 +17,7 @@ pub mod social;
 
 pub use codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 pub use combat::{C2sPkCommand, C2sSetQuickBar, S2cObjAddSync, S2cSkillExpSync, S2cSkillLevelSync};
+pub use dispatcher::{ClientPacket, DispatchStats, ProtocolDispatcher, ServerPacket};
 pub use error::ProtocolError;
 pub use item::{
     C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem,

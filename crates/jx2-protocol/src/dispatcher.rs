@@ -1,0 +1,437 @@
+use bytes::Bytes;
+
+use crate::codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
+use crate::combat::{C2sPkCommand, C2sSetQuickBar, S2cObjAddSync, S2cSkillExpSync, S2cSkillLevelSync};
+use crate::error::ProtocolError;
+use crate::item::{
+    C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem,
+    C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange, S2cItemSync,
+    S2cOpenSaleBoxSync, S2cPlayerMoveItemSync,
+};
+use crate::npc::{
+    C2sNpcCommandSync, C2sNpcImmedCommandSync, S2cNpcCommandSync, S2cNpcMedSync, S2cNpcMinSync,
+    S2cNpcNormalSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos,
+};
+use crate::opcode::{validate_c2s_frame, validate_s2c_frame, C2sOpcode, S2cOpcode};
+use crate::player::{
+    C2sPlayerAddProperty, S2cCurPlayerSync, S2cPlayerAttr2Sync, S2cPlayerAttrSync,
+    S2cPlayerNormalSync,
+};
+use crate::social::{
+    C2sNotifyEnvelope, C2sPlayerSelectResult, C2sTeamCmd, S2cPlayerShowChat, S2cTeamSync,
+};
+
+/// Thống kê lưu lượng điều phối gói tin mạng
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DispatchStats {
+    /// Tổng số gói tin S2C đã giải mã thành công
+    pub total_s2c_packets: u64,
+    /// Tổng số byte S2C đã nhận và xử lý
+    pub total_s2c_bytes: u64,
+    /// Tổng số gói tin C2S đã đóng gói hoặc giải mã
+    pub total_c2s_packets: u64,
+    /// Tổng số byte C2S đã truyền tải
+    pub total_c2s_bytes: u64,
+    /// Số lượng gói S2C có opcode đã đăng ký nhưng chưa có parser cụ thể (chuyển sang RawUnknown)
+    pub unknown_s2c_opcodes: u64,
+    /// Số lượng gói C2S có opcode chưa được ánh xạ chuyên biệt
+    pub unknown_c2s_opcodes: u64,
+    /// Tổng số gói tin gặp lỗi giải mã
+    pub error_count: u64,
+}
+
+/// Enum đại diện cho toàn bộ các gói tin Server gửi về Client (S2C)
+///
+/// Các struct có kích thước lớn (> 100 bytes) được bọc trong `Box<...>`
+/// để đảm bảo kích thước của `ServerPacket` trên stack luôn <= 64 bytes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ServerPacket {
+    CurPlayerSync(S2cCurPlayerSync),
+    PlayerNormalSync(Box<S2cPlayerNormalSync>),
+    PlayerAttrSync(S2cPlayerAttrSync),
+    PlayerAttr2Sync(S2cPlayerAttr2Sync),
+    NpcCommandSync(S2cNpcCommandSync),
+    NpcNormalSync(Box<S2cNpcNormalSync>),
+    NpcMinSync(S2cNpcMinSync),
+    NpcMedSync(S2cNpcMedSync),
+    NpcSecondarySync(S2cNpcSecondarySync),
+    NpcSyncWithoutPos(S2cNpcSyncWithoutPos),
+    SkillLevelSync(S2cSkillLevelSync),
+    SkillExpSync(S2cSkillExpSync),
+    ObjAddSync(S2cObjAddSync),
+    ItemSync(Box<S2cItemSync>),
+    PlayerMoveItemSync(S2cPlayerMoveItemSync),
+    OpenSaleBoxSync(S2cOpenSaleBoxSync),
+    PlayerShowChat(S2cPlayerShowChat),
+    TeamSync(S2cTeamSync),
+    /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
+    RawUnknown {
+        opcode: u8,
+        payload: Bytes,
+    },
+}
+
+impl ServerPacket {
+    /// Lấy mã Opcode của gói tin S2C
+    pub fn opcode(&self) -> u8 {
+        match self {
+            Self::CurPlayerSync(p) => p.opcode(),
+            Self::PlayerNormalSync(p) => p.opcode(),
+            Self::PlayerAttrSync(p) => p.opcode(),
+            Self::PlayerAttr2Sync(p) => p.opcode(),
+            Self::NpcCommandSync(p) => p.opcode(),
+            Self::NpcNormalSync(p) => p.opcode(),
+            Self::NpcMinSync(p) => p.opcode(),
+            Self::NpcMedSync(p) => p.opcode(),
+            Self::NpcSecondarySync(p) => p.opcode(),
+            Self::NpcSyncWithoutPos(p) => p.opcode(),
+            Self::SkillLevelSync(p) => p.opcode(),
+            Self::SkillExpSync(p) => p.opcode(),
+            Self::ObjAddSync(p) => p.opcode(),
+            Self::ItemSync(p) => p.opcode(),
+            Self::PlayerMoveItemSync(p) => p.opcode(),
+            Self::OpenSaleBoxSync(p) => p.opcode(),
+            Self::PlayerShowChat(p) => p.opcode(),
+            Self::TeamSync(p) => p.opcode(),
+            Self::RawUnknown { opcode, .. } => *opcode,
+        }
+    }
+}
+
+impl EncodePacket for ServerPacket {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        match self {
+            Self::CurPlayerSync(p) => p.encode(writer),
+            Self::PlayerNormalSync(p) => p.encode(writer),
+            Self::PlayerAttrSync(p) => p.encode(writer),
+            Self::PlayerAttr2Sync(p) => p.encode(writer),
+            Self::NpcCommandSync(p) => p.encode(writer),
+            Self::NpcNormalSync(p) => p.encode(writer),
+            Self::NpcMinSync(p) => p.encode(writer),
+            Self::NpcMedSync(p) => p.encode(writer),
+            Self::NpcSecondarySync(p) => p.encode(writer),
+            Self::NpcSyncWithoutPos(p) => p.encode(writer),
+            Self::SkillLevelSync(p) => p.encode(writer),
+            Self::SkillExpSync(p) => p.encode(writer),
+            Self::ObjAddSync(p) => p.encode(writer),
+            Self::ItemSync(p) => p.encode(writer),
+            Self::PlayerMoveItemSync(p) => p.encode(writer),
+            Self::OpenSaleBoxSync(p) => p.encode(writer),
+            Self::PlayerShowChat(p) => p.encode(writer),
+            Self::TeamSync(p) => p.encode(writer),
+            Self::RawUnknown { opcode, payload } => {
+                writer.write_u8(*opcode);
+                writer.write_bytes(payload);
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Enum đại diện cho toàn bộ các gói tin Client gửi lên Server (C2S)
+#[derive(Debug, Clone, PartialEq)]
+pub enum ClientPacket {
+    PlayerAddProperty(C2sPlayerAddProperty),
+    NpcCommandSync(C2sNpcCommandSync),
+    NpcImmedCommandSync(C2sNpcImmedCommandSync),
+    Pk(C2sPkCommand),
+    SetQuickBar(C2sSetQuickBar),
+    PlayerMoveItem(C2sPlayerMoveItem),
+    PlayerBuyCmd(C2sPlayerBuyCmd),
+    Trade(C2sTradeCmd),
+    Team(C2sTeamCmd),
+    PlayerSelectResult(C2sPlayerSelectResult),
+    Notify(C2sNotifyEnvelope),
+    /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
+    RawUnknown {
+        opcode: u8,
+        payload: Bytes,
+    },
+}
+
+impl ClientPacket {
+    /// Lấy mã Opcode của gói tin C2S
+    pub fn opcode(&self) -> u8 {
+        match self {
+            Self::PlayerAddProperty(p) => p.opcode(),
+            Self::NpcCommandSync(p) => p.opcode(),
+            Self::NpcImmedCommandSync(p) => p.opcode(),
+            Self::Pk(p) => p.opcode(),
+            Self::SetQuickBar(p) => p.opcode(),
+            Self::PlayerMoveItem(p) => p.opcode(),
+            Self::PlayerBuyCmd(p) => p.opcode(),
+            Self::Trade(p) => p.opcode(),
+            Self::Team(p) => p.opcode(),
+            Self::PlayerSelectResult(p) => p.opcode(),
+            Self::Notify(p) => p.opcode(),
+            Self::RawUnknown { opcode, .. } => *opcode,
+        }
+    }
+}
+
+impl EncodePacket for ClientPacket {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        match self {
+            Self::PlayerAddProperty(p) => p.encode(writer),
+            Self::NpcCommandSync(p) => p.encode(writer),
+            Self::NpcImmedCommandSync(p) => p.encode(writer),
+            Self::Pk(p) => p.encode(writer),
+            Self::SetQuickBar(p) => p.encode(writer),
+            Self::PlayerMoveItem(p) => p.encode(writer),
+            Self::PlayerBuyCmd(p) => p.encode(writer),
+            Self::Trade(p) => p.encode(writer),
+            Self::Team(p) => p.encode(writer),
+            Self::PlayerSelectResult(p) => p.encode(writer),
+            Self::Notify(p) => p.encode(writer),
+            Self::RawUnknown { opcode, payload } => {
+                writer.write_u8(*opcode);
+                writer.write_bytes(payload);
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Bộ điều phối trung tâm phân tích và đóng gói giao thức mạng (Protocol Dispatcher)
+#[derive(Debug, Default)]
+pub struct ProtocolDispatcher {
+    stats: DispatchStats,
+}
+
+impl ProtocolDispatcher {
+    /// Khởi tạo một `ProtocolDispatcher` mới
+    #[inline]
+    pub fn new() -> Self {
+        Self {
+            stats: DispatchStats::default(),
+        }
+    }
+
+    /// Lấy tham chiếu đến bộ đếm thống kê lưu lượng
+    #[inline]
+    pub const fn stats(&self) -> &DispatchStats {
+        &self.stats
+    }
+
+    /// Đặt lại bộ đếm thống kê về 0
+    #[inline]
+    pub fn reset_stats(&mut self) {
+        self.stats = DispatchStats::default();
+    }
+
+    /// Giải mã một gói tin S2C từ luồng byte thô
+    pub fn decode_s2c(&mut self, raw: &[u8]) -> Result<ServerPacket, ProtocolError> {
+        if raw.is_empty() {
+            self.stats.error_count += 1;
+            return Err(ProtocolError::EmptyPacket);
+        }
+
+        let total_frame_len = match validate_s2c_frame(raw) {
+            Ok(len) => len,
+            Err(e) => {
+                self.stats.error_count += 1;
+                return Err(e);
+            }
+        };
+
+        let mut reader = PacketReader::new(&raw[..total_frame_len]);
+        let opcode_byte = raw[0];
+
+        let result = match S2cOpcode::try_from(opcode_byte) {
+            Ok(S2cOpcode::CurPlayerSync) => {
+                S2cCurPlayerSync::decode(&mut reader).map(ServerPacket::CurPlayerSync)
+            }
+            Ok(S2cOpcode::PlayerNormalSync) => {
+                S2cPlayerNormalSync::decode(&mut reader).map(|p| ServerPacket::PlayerNormalSync(Box::new(p)))
+            }
+            Ok(S2cOpcode::PlayerAttrSyncShort) => {
+                S2cPlayerAttrSync::decode(&mut reader).map(ServerPacket::PlayerAttrSync)
+            }
+            Ok(S2cOpcode::PlayerAttrSyncLong) => {
+                S2cPlayerAttr2Sync::decode(&mut reader).map(ServerPacket::PlayerAttr2Sync)
+            }
+            Ok(S2cOpcode::NpcCommandSync) => {
+                S2cNpcCommandSync::decode(&mut reader).map(ServerPacket::NpcCommandSync)
+            }
+            Ok(S2cOpcode::NpcNormalSync) => {
+                S2cNpcNormalSync::decode(&mut reader).map(|p| ServerPacket::NpcNormalSync(Box::new(p)))
+            }
+            Ok(S2cOpcode::NpcMinSync) => {
+                S2cNpcMinSync::decode(&mut reader).map(ServerPacket::NpcMinSync)
+            }
+            Ok(S2cOpcode::NpcMedSync) => {
+                S2cNpcMedSync::decode(&mut reader).map(ServerPacket::NpcMedSync)
+            }
+            Ok(S2cOpcode::NpcSecondarySync) => {
+                S2cNpcSecondarySync::decode(&mut reader).map(ServerPacket::NpcSecondarySync)
+            }
+            Ok(S2cOpcode::NpcSyncWithoutPos) => {
+                S2cNpcSyncWithoutPos::decode(&mut reader).map(ServerPacket::NpcSyncWithoutPos)
+            }
+            Ok(S2cOpcode::SkillLevelSync) => {
+                S2cSkillLevelSync::decode(&mut reader).map(ServerPacket::SkillLevelSync)
+            }
+            Ok(S2cOpcode::SkillExpSync) => {
+                S2cSkillExpSync::decode(&mut reader).map(ServerPacket::SkillExpSync)
+            }
+            Ok(S2cOpcode::ObjAddSync) => {
+                S2cObjAddSync::decode(&mut reader).map(ServerPacket::ObjAddSync)
+            }
+            Ok(S2cOpcode::ItemSync) => {
+                S2cItemSync::decode(&mut reader).map(|p| ServerPacket::ItemSync(Box::new(p)))
+            }
+            Ok(S2cOpcode::PlayerMoveItemSync) => {
+                S2cPlayerMoveItemSync::decode(&mut reader).map(ServerPacket::PlayerMoveItemSync)
+            }
+            Ok(S2cOpcode::OpenSaleBoxSync) => {
+                S2cOpenSaleBoxSync::decode(&mut reader).map(ServerPacket::OpenSaleBoxSync)
+            }
+            Ok(S2cOpcode::PlayerShowChat) => {
+                S2cPlayerShowChat::decode(&mut reader).map(ServerPacket::PlayerShowChat)
+            }
+            Ok(S2cOpcode::TeamSync) => {
+                S2cTeamSync::decode(&mut reader).map(ServerPacket::TeamSync)
+            }
+            Ok(_) => {
+                // Opcode đã đăng ký trong bảng S2cOpcode nhưng chưa có parser cụ thể
+                self.stats.unknown_s2c_opcodes += 1;
+                Ok(ServerPacket::RawUnknown {
+                    opcode: opcode_byte,
+                    payload: Bytes::copy_from_slice(&raw[1..total_frame_len]),
+                })
+            }
+            Err(_) => {
+                // Opcode hoàn toàn chưa có trong bảng
+                self.stats.unknown_s2c_opcodes += 1;
+                Ok(ServerPacket::RawUnknown {
+                    opcode: opcode_byte,
+                    payload: Bytes::copy_from_slice(&raw[1..total_frame_len]),
+                })
+            }
+        };
+
+        match result {
+            Ok(pkt) => {
+                self.stats.total_s2c_packets += 1;
+                self.stats.total_s2c_bytes += total_frame_len as u64;
+                Ok(pkt)
+            }
+            Err(e) => {
+                self.stats.error_count += 1;
+                Err(e)
+            }
+        }
+    }
+
+    /// Giải mã một gói tin C2S từ luồng byte thô
+    pub fn decode_c2s(&mut self, raw: &[u8]) -> Result<ClientPacket, ProtocolError> {
+        if raw.is_empty() {
+            self.stats.error_count += 1;
+            return Err(ProtocolError::EmptyPacket);
+        }
+
+        let total_frame_len = match validate_c2s_frame(raw) {
+            Ok(len) => len,
+            Err(e) => {
+                self.stats.error_count += 1;
+                return Err(e);
+            }
+        };
+
+        let mut reader = PacketReader::new(&raw[..total_frame_len]);
+        let opcode_byte = raw[0];
+
+        let result = match C2sOpcode::try_from(opcode_byte) {
+            Ok(C2sOpcode::PlayerAddProperty) => {
+                C2sPlayerAddProperty::decode(&mut reader).map(ClientPacket::PlayerAddProperty)
+            }
+            Ok(C2sOpcode::NpcCommandSync) => {
+                C2sNpcCommandSync::decode(&mut reader).map(ClientPacket::NpcCommandSync)
+            }
+            Ok(C2sOpcode::NpcImmedCommandSync) => {
+                C2sNpcImmedCommandSync::decode(&mut reader).map(ClientPacket::NpcImmedCommandSync)
+            }
+            Ok(C2sOpcode::Pk) => C2sPkCommand::decode(&mut reader).map(ClientPacket::Pk),
+            Ok(C2sOpcode::SetQuickBar) => {
+                C2sSetQuickBar::decode(&mut reader).map(ClientPacket::SetQuickBar)
+            }
+            Ok(C2sOpcode::PlayerMoveItem) => {
+                C2sPlayerMoveItem::decode(&mut reader).map(ClientPacket::PlayerMoveItem)
+            }
+            Ok(C2sOpcode::PlayerBuyCmd) => {
+                C2sPlayerBuyCmd::decode(&mut reader).map(ClientPacket::PlayerBuyCmd)
+            }
+            Ok(C2sOpcode::TradeApplyStart) => {
+                C2sTradeApplyStart::decode(&mut reader).map(|cmd| ClientPacket::Trade(C2sTradeCmd::ApplyStart(cmd)))
+            }
+            Ok(C2sOpcode::TradeReplyStart) => {
+                C2sTradeReplyStart::decode(&mut reader).map(|cmd| ClientPacket::Trade(C2sTradeCmd::ReplyStart(cmd)))
+            }
+            Ok(C2sOpcode::TradePutItem) => {
+                C2sTradePutItem::decode(&mut reader).map(|cmd| ClientPacket::Trade(C2sTradeCmd::PutItem(cmd)))
+            }
+            Ok(C2sOpcode::TradeGetItem) => {
+                C2sTradeGetItem::decode(&mut reader).map(|cmd| ClientPacket::Trade(C2sTradeCmd::GetItem(cmd)))
+            }
+            Ok(C2sOpcode::TradeMonySync) => {
+                C2sTradeMoneySync::decode(&mut reader).map(|cmd| ClientPacket::Trade(C2sTradeCmd::MoneySync(cmd)))
+            }
+            Ok(C2sOpcode::TradeStateChange) => {
+                C2sTradeStateChange::decode(&mut reader).map(|cmd| ClientPacket::Trade(C2sTradeCmd::StateChange(cmd)))
+            }
+            Ok(C2sOpcode::Team) => C2sTeamCmd::decode(&mut reader).map(ClientPacket::Team),
+            Ok(C2sOpcode::PlayerSelectResult) => {
+                C2sPlayerSelectResult::decode(&mut reader).map(ClientPacket::PlayerSelectResult)
+            }
+            Ok(C2sOpcode::Notify | C2sOpcode::NotifyBig) => {
+                C2sNotifyEnvelope::decode(&mut reader).map(ClientPacket::Notify)
+            }
+            Ok(_) => {
+                self.stats.unknown_c2s_opcodes += 1;
+                Ok(ClientPacket::RawUnknown {
+                    opcode: opcode_byte,
+                    payload: Bytes::copy_from_slice(&raw[1..total_frame_len]),
+                })
+            }
+            Err(_) => {
+                self.stats.unknown_c2s_opcodes += 1;
+                Ok(ClientPacket::RawUnknown {
+                    opcode: opcode_byte,
+                    payload: Bytes::copy_from_slice(&raw[1..total_frame_len]),
+                })
+            }
+        };
+
+        match result {
+            Ok(pkt) => {
+                self.stats.total_c2s_packets += 1;
+                self.stats.total_c2s_bytes += total_frame_len as u64;
+                Ok(pkt)
+            }
+            Err(e) => {
+                self.stats.error_count += 1;
+                Err(e)
+            }
+        }
+    }
+
+    /// Đóng gói một `ServerPacket` thành mảng byte `Bytes`
+    pub fn encode_s2c(&mut self, packet: &ServerPacket) -> Result<Bytes, ProtocolError> {
+        let mut writer = PacketWriter::new();
+        packet.encode(&mut writer)?;
+        let bytes = writer.freeze();
+        self.stats.total_s2c_packets += 1;
+        self.stats.total_s2c_bytes += bytes.len() as u64;
+        Ok(bytes)
+    }
+
+    /// Đóng gói một `ClientPacket` thành mảng byte `Bytes`
+    pub fn encode_c2s(&mut self, packet: &ClientPacket) -> Result<Bytes, ProtocolError> {
+        let mut writer = PacketWriter::new();
+        packet.encode(&mut writer)?;
+        let bytes = writer.freeze();
+        self.stats.total_c2s_packets += 1;
+        self.stats.total_c2s_bytes += bytes.len() as u64;
+        Ok(bytes)
+    }
+}

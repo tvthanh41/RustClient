@@ -189,3 +189,4 @@ fn test_notify_envelope_small_and_big() {
     assert_eq!(decoded_big, notify_big);
     assert!(reader.is_empty());
 }
+

@@ -13,4 +13,5 @@ tracing = "0.1"
 jx2-data = { path = "../jx2-data" }
 
 [dev-dependencies]
+jx2-net = { path = "../jx2-net" }
 

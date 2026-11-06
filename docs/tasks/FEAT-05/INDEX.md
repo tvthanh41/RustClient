@@ -18,5 +18,5 @@
 - [x] [`Task-05-07.md`](./Task-05-07.md) — Định nghĩa gói tin Tán gẫu (Chat), Tổ đội (Team), Hội thoại NPC & Sub-opcode `Notify`: `S2C_PlayerShowChat` (`0x28`), `S2C_TeamSync` (`0x39`), `C2S_Team` (`0x2a`, 10B), `C2S_PlayerSelectResult` (`0x65`), `C2S_Notify` (`0x26`) / `C2S_NotifyBig` (`0x55`).
 
 ### Phase 4: Central Dispatcher & Network Codec Integration
-- [ ] [`Task-05-08.md`](./Task-05-08.md) — Xây dựng `ProtocolDispatcher` (`ServerPacket`, `ClientPacket`, `DispatchStats`) và kiểm thử tích hợp toàn trình với `jx2-net::PacketCodec`.
+- [x] [`Task-05-08.md`](./Task-05-08.md) — Xây dựng `ProtocolDispatcher` (`ServerPacket`, `ClientPacket`, `DispatchStats`) và kiểm thử tích hợp toàn trình với `jx2-net::PacketCodec`.
 
