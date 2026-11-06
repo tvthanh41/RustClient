@@ -29,3 +29,4 @@ pub enum RenderError {
     #[error("Data error: {0}")]
     Data(#[from] jx2_data::DataError),
 }
+

@@ -9,7 +9,7 @@
 - [x] [`Task-06-02.md`](./Task-06-02.md) — Cài đặt bộ phân tích `\maps\map_list.ini`, tệp `.wor` (`[MAIN] rect`, `IsInDoor`, `color`, `windspeed`) và tệp nhị phân Region (`v_%03d\%03d_Region_C.dat` / `Region_S.dat`: 6 Elementary Sections, Obstacle Matrix `16x32`, Trap Matrix, Ground Tiles `8x8` & Ground/Buildin Objects).
 
 ### Phase 2: Quản Lý Không Gian & Nạp Động Lưới 9 Vùng (9-Region Active Grid Streaming)
-- [ ] [`Task-06-03.md`](./Task-06-03.md) — Xây dựng cơ chế quản lý `ActiveRegionGrid` (Lưới 9 vùng `3x3` quanh Camera/Player, liên kết 8 hướng `m_nConnectRegion[8]`, nạp/giải phóng Region từ VFS và truy vấn va chạm `ObstacleKind` / `Trap` xuyên biên).
+- [x] [`Task-06-03.md`](./Task-06-03.md) — Xây dựng cơ chế quản lý `ActiveRegionGrid` (Lưới 9 vùng `3x3` quanh Camera/Player, liên kết 8 hướng `m_nConnectRegion[8]`, nạp/giải phóng Region từ VFS và truy vấn va chạm `ObstacleKind` / `Trap` xuyên biên).
 
 ### Phase 3: Hạ Tầng Đồ Họa WGPU Đa Nền Tảng & Texture Atlas
 - [ ] [`Task-06-04.md`](./Task-06-04.md) — Khởi tạo `GraphicsContext` WGPU đa nền tảng (`RenderConfig` từ `config.ini`, hỗ trợ cả `winit::window::Window` và chế độ `new_headless` cho kiểm thử tự động, xử lý resize `0x0` an toàn).

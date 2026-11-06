@@ -774,3 +774,4 @@ mod tests {
         assert_eq!(empty_short.get_obstacle(0, 0), ObstacleKind::None);
     }
 }
+

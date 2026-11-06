@@ -279,6 +279,26 @@ impl VirtualFileSystem {
         false
     }
 
+    /// Đọc tệp ảo trực tiếp theo mã băm 32-bit từ các gói PAK.
+    pub fn read_file_by_hash(&self, hash: u32) -> Result<Vec<u8>, VfsError> {
+        for archive in &self.packages {
+            if let Some(entry) = archive.find_entry(hash) {
+                return archive.read_entry(entry);
+            }
+        }
+        Err(VfsError::FileNotFound(format!("Mã băm: 0x{:08X}", hash)))
+    }
+
+    /// Kiểm tra mã băm có tồn tại trong các gói PAK hay không.
+    pub fn contains_hash(&self, hash: u32) -> bool {
+        for archive in &self.packages {
+            if archive.contains_hash(hash) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Lấy kích thước tệp thật trong các gói PAK.
     fn get_pak_file_size(&self, virtual_path: &str) -> Result<usize, VfsError> {
         let hash = hash_virtual_path(virtual_path);

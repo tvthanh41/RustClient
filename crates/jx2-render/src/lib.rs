@@ -5,6 +5,7 @@
 pub mod coords;
 pub mod error;
 pub mod map_data;
+pub mod region_grid;
 
 pub use coords::{
     map_to_mps, mps_to_map, IsometricCamera, MapCellCoord, RegionCoord, ScreenCoord, WorldMpsCoord,
@@ -17,3 +18,4 @@ pub use map_data::{
     GroundObjectRef, GroundTileRef, MapList, MapListEntry, ObstacleKind, RegionData, TrapCell,
     WorFile,
 };
+pub use region_grid::{ActiveRegionGrid, RegionUpdateDiff, DEFAULT_GRID_CACHE_CAPACITY};
