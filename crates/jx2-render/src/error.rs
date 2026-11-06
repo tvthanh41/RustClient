@@ -102,5 +102,17 @@ pub enum RenderError {
     /// NPC resource table configuration parse or lookup error.
     #[error("NPC resource error: {0}")]
     NpcResError(String),
+
+    /// Invalid 3D Effect (.3e) header or signature.
+    #[error("Invalid Effect header: {0}")]
+    InvalidEffectHeader(String),
+
+    /// Corrupted 3D Effect (.3e) data or truncated block.
+    #[error("Corrupted Effect data: {0}")]
+    CorruptedEffect(String),
+
+    /// Invalid or corrupted weapon blade trail (.blade) format.
+    #[error("Invalid Blade format: {0}")]
+    InvalidBladeFormat(String),
 }
 

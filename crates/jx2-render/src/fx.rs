@@ -1,0 +1,929 @@
+//! Visual Effects: 3D Particle/Billboard Systems (`.3e`), Catmull-Rom Weapon Trails (`.blade`) & Afterimages.
+//!
+//! Re-engineered from Kingsoft's `represent3.dll`:
+//! - `effect_media_t` (`VA 0x10011750..0x10011be9`): Parses 3D particle & sprite billboard `.3e` files
+//!   (supporting `"3de\0"` and `"a3de"` formats with up to 6 keyframe parameter tracks).
+//! - `blade_media_t` (`VA 0x10012df0..0x10013075` & `VA 0x100216a0..0x10021f80`): Parses `.blade`
+//!   weapon trails (INI and binary `0x78965434`) and performs 4-point Catmull-Rom midpoint ribbon subdivision.
+//! - `AfterimageTrail` (`VA 0x100282b4..0x10028710`): Circular history buffer with linear alpha fade
+//!   `alpha = (i + 1) * 255 / (count + 1)`.
+
+use crate::error::RenderError;
+use crate::npcres::decode_gbk_text;
+
+/// Magic header constant for standard `.3e` effect files: ASCII `"3de\0"` (`0x00656433`).
+pub const EFFECT_3E_MAGIC_3DE: &[u8; 4] = b"3de\0";
+
+/// Magic header constant for extended `.3e` effect files: ASCII `"a3de"` (`0x65643361`).
+pub const EFFECT_3E_MAGIC_A3DE: &[u8; 4] = b"a3de";
+
+/// Minimum header size for `"3de\0"` files (32 bytes = 0x20).
+pub const MIN_3E_HEADER_SIZE: usize = 32;
+
+/// Extended header size for `"a3de"` files (256 bytes = 0x100).
+pub const EXTENDED_3E_HEADER_SIZE: usize = 256;
+
+/// Magic constant for binary `.blade` weapon trails (`0x78965434`).
+pub const BLADE_BINARY_MAGIC: u32 = 0x78965434;
+
+/// 6 Keyframe tracks for an emitter in a `.3e` effect file.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct EffectKeyTracks {
+    /// Track 0: Position keys `(timestamp_ms, [x, y, z])`.
+    pub pos_times: Vec<u32>,
+    pub pos_values: Vec<[f32; 3]>,
+
+    /// Track 1: Scale keys `(timestamp_ms, scale)`.
+    pub scale_times: Vec<u32>,
+    pub scale_values: Vec<f32>,
+
+    /// Track 2: Color keys `(timestamp_ms, [b, g, r, a])`.
+    pub color_times: Vec<u32>,
+    pub color_values: Vec<[u8; 4]>,
+
+    /// Track 3: Velocity / direction keys `(timestamp_ms, [vx, vy, vz])`.
+    pub velocity_times: Vec<u32>,
+    pub velocity_values: Vec<[f32; 3]>,
+
+    /// Track 4: Alpha transparency keys `(timestamp_ms, alpha)`.
+    pub alpha_times: Vec<u32>,
+    pub alpha_values: Vec<f32>,
+
+    /// Track 5: Particle simulation parameters `(timestamp_ms, [p0, p1, p2])`.
+    pub param_times: Vec<u32>,
+    pub param_values: Vec<[f32; 3]>,
+}
+
+/// Definition of an individual emitter within a `.3e` effect file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EffectEmitterDef {
+    /// Emitter type (e.g. 6 = Billboard/Sprite emitter; 1, 4, 5 = Mesh/Primitive emitters).
+    pub emitter_type: u8,
+    /// Emitter name decoded from GBK string at `+0x04`.
+    pub name: String,
+    /// Optional virtual path to 2D Sprite `.spr` (present if `emitter_type == 6` at `+0x44`).
+    pub spr_path: Option<String>,
+    /// Animated keyframe tracks for this emitter.
+    pub tracks: EffectKeyTracks,
+}
+
+/// Parsed `.3e` Visual Effect asset (`effect_media_t`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Effect3eFile {
+    /// File format version (typically 0 for `"3de\0"`, $\le 3$ for `"a3de"`).
+    pub version: u32,
+    /// Total effect playback duration in milliseconds.
+    pub duration_ms: u32,
+    /// Simulation frame rate (FPS).
+    pub frame_rate: f32,
+    /// List of emitters contained in this effect.
+    pub emitters: Vec<EffectEmitterDef>,
+}
+
+impl Effect3eFile {
+    /// Parses a `.3e` file from raw binary slice.
+    pub fn parse(bytes: &[u8]) -> Result<Self, RenderError> {
+        if bytes.len() < MIN_3E_HEADER_SIZE {
+            return Err(RenderError::InvalidEffectHeader(format!(
+                "3e effect file too short: {} bytes (expected at least {})",
+                bytes.len(),
+                MIN_3E_HEADER_SIZE
+            )));
+        }
+
+        let magic = &bytes[0..4];
+        let header_size = if magic == EFFECT_3E_MAGIC_3DE {
+            MIN_3E_HEADER_SIZE
+        } else if magic == EFFECT_3E_MAGIC_A3DE {
+            if bytes.len() < EXTENDED_3E_HEADER_SIZE {
+                return Err(RenderError::InvalidEffectHeader(format!(
+                    "a3de file too short for extended header: {} bytes",
+                    bytes.len()
+                )));
+            }
+            EXTENDED_3E_HEADER_SIZE
+        } else {
+            return Err(RenderError::InvalidEffectHeader(format!(
+                "Invalid 3e magic signature: {:?} (expected {:?} or {:?})",
+                magic, EFFECT_3E_MAGIC_3DE, EFFECT_3E_MAGIC_A3DE
+            )));
+        };
+
+        let version = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+        let num_emitters = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+        let duration_ms = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
+        let frame_rate = f32::from_le_bytes(bytes[16..20].try_into().unwrap());
+
+        let mut offset = header_size;
+        let mut emitter_headers = Vec::with_capacity(num_emitters);
+
+        // 1. Read Emitter Definition Headers
+        for i in 0..num_emitters {
+            if offset >= bytes.len() {
+                return Err(RenderError::CorruptedEffect(format!(
+                    "Unexpected EOF while reading emitter definition {} at offset {}",
+                    i, offset
+                )));
+            }
+
+            let emitter_type = bytes[offset];
+            let name_end_limit = (offset + 64).min(bytes.len());
+            let name_raw = if offset + 4 < name_end_limit {
+                &bytes[offset + 4..name_end_limit]
+            } else {
+                &[]
+            };
+            let name_len = name_raw.iter().position(|&b| b == 0).unwrap_or(name_raw.len());
+            let name = decode_gbk_text(&name_raw[..name_len]);
+
+            let (spr_path, def_size) = if emitter_type == 6 {
+                let spr_offset = offset + 0x44;
+                let spr_end_limit = (offset + 440).min(bytes.len());
+                let spr = if spr_offset < spr_end_limit {
+                    let spr_raw = &bytes[spr_offset..spr_end_limit];
+                    let spr_len = spr_raw.iter().position(|&b| b == 0).unwrap_or(spr_raw.len());
+                    let path = decode_gbk_text(&spr_raw[..spr_len]);
+                    if !path.is_empty() {
+                        Some(path)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                (spr, 440)
+            } else {
+                (None, 144)
+            };
+
+            if offset + def_size > bytes.len() {
+                return Err(RenderError::CorruptedEffect(format!(
+                    "Emitter definition {} exceeds buffer bounds (offset {} + sz {} > {})",
+                    i, offset, def_size, bytes.len()
+                )));
+            }
+
+            emitter_headers.push((emitter_type, name, spr_path));
+            offset += def_size;
+        }
+
+        // 2. Read Keyframe Tracks for Each Emitter
+        let mut emitters = Vec::with_capacity(num_emitters);
+        for (i, (emitter_type, name, spr_path)) in emitter_headers.into_iter().enumerate() {
+            if offset + 24 > bytes.len() {
+                return Err(RenderError::CorruptedEffect(format!(
+                    "Unexpected EOF while reading track header for emitter {} at offset {}",
+                    i, offset
+                )));
+            }
+
+            let k0 = u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
+            let k1 = u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap()) as usize;
+            let k2 = u32::from_le_bytes(bytes[offset + 8..offset + 12].try_into().unwrap()) as usize;
+            let k3 = u32::from_le_bytes(bytes[offset + 12..offset + 16].try_into().unwrap()) as usize;
+            let k4 = u32::from_le_bytes(bytes[offset + 16..offset + 20].try_into().unwrap()) as usize;
+            let k5 = u32::from_le_bytes(bytes[offset + 20..offset + 24].try_into().unwrap()) as usize;
+            offset += 24;
+
+            // Track 0: Position keys (k0 * 12B values + k0 * 4B times = k0 * 16B)
+            let mut pos_values = Vec::with_capacity(k0);
+            for _ in 0..k0 {
+                if offset + 12 > bytes.len() {
+                    return Err(RenderError::CorruptedEffect("EOF in track 0 pos values".into()));
+                }
+                let x = f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+                let y = f32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap());
+                let z = f32::from_le_bytes(bytes[offset + 8..offset + 12].try_into().unwrap());
+                pos_values.push([x, y, z]);
+                offset += 12;
+            }
+            let mut pos_times = Vec::with_capacity(k0);
+            for _ in 0..k0 {
+                if offset + 4 > bytes.len() {
+                    return Err(RenderError::CorruptedEffect("EOF in track 0 pos times".into()));
+                }
+                pos_times.push(u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()));
+                offset += 4;
+            }
+
+            // Track 1: Scale keys (k1 * 4B values + k1 * 4B times = k1 * 8B)
+            let mut scale_values = Vec::with_capacity(k1);
+            for _ in 0..k1 {
+                if offset + 4 > bytes.len() {
+                    return Err(RenderError::CorruptedEffect("EOF in track 1 scale values".into()));
+                }
+                scale_values.push(f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()));
+                offset += 4;
+            }
+            let mut scale_times = Vec::with_capacity(k1);
+            for _ in 0..k1 {
+                if offset + 4 > bytes.len() {
+                    return Err(RenderError::CorruptedEffect("EOF in track 1 scale times".into()));
+                }
+                scale_times.push(u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()));
+                offset += 4;
+            }
+
+            // Track 2: Color keys (k2 * 4B values + k2 * 4B times = k2 * 8B)
+            let mut color_values = Vec::with_capacity(k2);
+            for _ in 0..k2 {
+                if offset + 4 > bytes.len() {
+                    return Err(RenderError::CorruptedEffect("EOF in track 2 color values".into()));
+                }
+                color_values.push([bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]]);
+                offset += 4;
+            }
+            let mut color_times = Vec::with_capacity(k2);
+            for _ in 0..k2 {
+                if offset + 4 > bytes.len() {
+                    return Err(RenderError::CorruptedEffect("EOF in track 2 color times".into()));
+                }
+                color_times.push(u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()));
+                offset += 4;
+            }
+
+            // Track 3: Velocity/Direction keys (k3 * 12B values + k3 * 4B times = k3 * 16B)
+            let mut velocity_values = Vec::with_capacity(k3);
+            for _ in 0..k3 {
+                if offset + 12 > bytes.len() {
+                    return Err(RenderError::CorruptedEffect("EOF in track 3 velocity values".into()));
+                }
+                let vx = f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+                let vy = f32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap());
+                let vz = f32::from_le_bytes(bytes[offset + 8..offset + 12].try_into().unwrap());
+                velocity_values.push([vx, vy, vz]);
+                offset += 12;
+            }
+            let mut velocity_times = Vec::with_capacity(k3);
+            for _ in 0..k3 {
+                if offset + 4 > bytes.len() {
+                    return Err(RenderError::CorruptedEffect("EOF in track 3 velocity times".into()));
+                }
+                velocity_times.push(u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()));
+                offset += 4;
+            }
+
+            // Track 4: Alpha keys (k4 * 4B values + k4 * 4B times = k4 * 8B)
+            let mut alpha_values = Vec::with_capacity(k4);
+            for _ in 0..k4 {
+                if offset + 4 > bytes.len() {
+                    return Err(RenderError::CorruptedEffect("EOF in track 4 alpha values".into()));
+                }
+                alpha_values.push(f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()));
+                offset += 4;
+            }
+            let mut alpha_times = Vec::with_capacity(k4);
+            for _ in 0..k4 {
+                if offset + 4 > bytes.len() {
+                    return Err(RenderError::CorruptedEffect("EOF in track 4 alpha times".into()));
+                }
+                alpha_times.push(u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()));
+                offset += 4;
+            }
+
+            // Track 5: Parameter keys (k5 * 12B values + k5 * 4B times = k5 * 16B)
+            let mut param_values = Vec::with_capacity(k5);
+            for _ in 0..k5 {
+                if offset + 12 > bytes.len() {
+                    return Err(RenderError::CorruptedEffect("EOF in track 5 param values".into()));
+                }
+                let p0 = f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+                let p1 = f32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap());
+                let p2 = f32::from_le_bytes(bytes[offset + 8..offset + 12].try_into().unwrap());
+                param_values.push([p0, p1, p2]);
+                offset += 12;
+            }
+            let mut param_times = Vec::with_capacity(k5);
+            for _ in 0..k5 {
+                if offset + 4 > bytes.len() {
+                    return Err(RenderError::CorruptedEffect("EOF in track 5 param times".into()));
+                }
+                param_times.push(u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()));
+                offset += 4;
+            }
+
+            let tracks = EffectKeyTracks {
+                pos_times,
+                pos_values,
+                scale_times,
+                scale_values,
+                color_times,
+                color_values,
+                velocity_times,
+                velocity_values,
+                alpha_times,
+                alpha_values,
+                param_times,
+                param_values,
+            };
+
+            emitters.push(EffectEmitterDef {
+                emitter_type,
+                name,
+                spr_path,
+                tracks,
+            });
+        }
+
+        Ok(Self {
+            version,
+            duration_ms,
+            frame_rate,
+            emitters,
+        })
+    }
+}
+
+/// 3D Sample along a weapon blade containing tip and base positions.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BladeSample {
+    /// World or model-space 3D tip position `[X, Y, Z]`.
+    pub tip: [f32; 3],
+    /// World or model-space 3D base/hilt position `[X, Y, Z]`.
+    pub base: [f32; 3],
+    /// Timestamp in milliseconds when this sample was recorded.
+    pub timestamp_ms: f32,
+}
+
+impl BladeSample {
+    /// Creates a new blade sample.
+    #[inline]
+    pub const fn new(tip: [f32; 3], base: [f32; 3], timestamp_ms: f32) -> Self {
+        Self { tip, base, timestamp_ms }
+    }
+}
+
+/// GPU Vertex format for blade ribbon triangle strip mesh.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct BladeRibbonVertex {
+    /// 3D Position `[X, Y, Z]`.
+    pub position: [f32; 3],
+    /// Texture coordinate `[U, V]`.
+    pub uv: [f32; 2],
+    /// Vertex color tint `[R, G, B, A]`.
+    pub color: [f32; 4],
+}
+
+impl BladeRibbonVertex {
+    /// Creates a new blade ribbon vertex.
+    #[inline]
+    pub const fn new(position: [f32; 3], uv: [f32; 2], color: [f32; 4]) -> Self {
+        Self { position, uv, color }
+    }
+
+    /// WGPU Vertex Buffer Layout descriptor for `BladeRibbonVertex`.
+    pub fn desc() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<Self>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[
+                // location 0: position
+                wgpu::VertexAttribute {
+                    offset: 0,
+                    shader_location: 0,
+                    format: wgpu::VertexFormat::Float32x3,
+                },
+                // location 1: uv
+                wgpu::VertexAttribute {
+                    offset: 12,
+                    shader_location: 1,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+                // location 2: color
+                wgpu::VertexAttribute {
+                    offset: 20,
+                    shader_location: 2,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+            ],
+        }
+    }
+}
+
+/// Computes the Catmull-Rom spline midpoint between `p1` and `p2`, given neighbor points `p0` and `p3`:
+/// `P_mid = -0.0625 * p0 + 0.5625 * p1 + 0.5625 * p2 - 0.0625 * p3`.
+///
+/// Matches the exact floating-point filter constants at `VA 0x10117c00` in `represent3.dll`.
+#[inline]
+pub fn catmull_rom_midpoint(
+    p0: [f32; 3],
+    p1: [f32; 3],
+    p2: [f32; 3],
+    p3: [f32; 3],
+) -> [f32; 3] {
+    [
+        -0.0625 * p0[0] + 0.5625 * p1[0] + 0.5625 * p2[0] - 0.0625 * p3[0],
+        -0.0625 * p0[1] + 0.5625 * p1[1] + 0.5625 * p2[1] - 0.0625 * p3[1],
+        -0.0625 * p0[2] + 0.5625 * p1[2] + 0.5625 * p2[2] - 0.0625 * p3[2],
+    ]
+}
+
+/// Configuration settings for a weapon blade trail (`.blade`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BladeTrailConfig {
+    /// Duration in milliseconds before trail segments fade out completely (default 200.0ms).
+    pub lifetime_ms: f32,
+    /// Texture virtual path.
+    pub texture_path: String,
+    /// Base tint color multiplier `[R, G, B, A]`.
+    pub color: [f32; 4],
+}
+
+impl Default for BladeTrailConfig {
+    fn default() -> Self {
+        Self {
+            lifetime_ms: 200.0,
+            texture_path: String::new(),
+            color: [1.0, 1.0, 1.0, 1.0],
+        }
+    }
+}
+
+impl BladeTrailConfig {
+    /// Parses a text INI format `.blade` file (`[Main]` section).
+    pub fn parse_ini(bytes: &[u8]) -> Result<Self, RenderError> {
+        let text = decode_gbk_text(bytes);
+        let mut config = Self::default();
+        let mut in_main = false;
+
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with(';') || trimmed.starts_with("//") {
+                continue;
+            }
+            if trimmed.starts_with('[') {
+                if let Some(close) = trimmed.find(']') {
+                    let sec = &trimmed[1..close];
+                    in_main = sec.eq_ignore_ascii_case("Main");
+                }
+                continue;
+            }
+            if !in_main {
+                continue;
+            }
+            if let Some((k, v)) = trimmed.split_once('=') {
+                let key = k.trim();
+                let val = v.trim();
+                if key.eq_ignore_ascii_case("LifeTime") {
+                    if let Ok(ms) = val.parse::<f32>() {
+                        config.lifetime_ms = ms.max(10.0);
+                    }
+                } else if key.eq_ignore_ascii_case("Texture") {
+                    config.texture_path = val.to_string();
+                }
+            }
+        }
+
+        Ok(config)
+    }
+}
+
+/// Parsed binary format `.blade` file (`0x78965434`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BladeBinaryFrame {
+    pub tip: [f32; 3],
+    pub base: [f32; 3],
+}
+
+/// Binary weapon trail animation keyframes (`0x78965434`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BladeBinaryFile {
+    pub frames: Vec<BladeBinaryFrame>,
+}
+
+impl BladeBinaryFile {
+    /// Parses binary `.blade` file bytes.
+    pub fn parse(bytes: &[u8]) -> Result<Self, RenderError> {
+        if bytes.len() < 0x20 {
+            return Err(RenderError::InvalidBladeFormat(format!(
+                "Blade binary file too short: {} bytes",
+                bytes.len()
+            )));
+        }
+
+        let magic = u32::from_le_bytes(bytes[0..4].try_into().unwrap());
+        if magic != BLADE_BINARY_MAGIC {
+            return Err(RenderError::InvalidBladeFormat(format!(
+                "Invalid blade magic: 0x{:08x} (expected 0x{:08x})",
+                magic, BLADE_BINARY_MAGIC
+            )));
+        }
+
+        let num_frames = u32::from_le_bytes(bytes[0x1c..0x20].try_into().unwrap()) as usize;
+        let mut offset = 0x20;
+        let mut frames = Vec::with_capacity(num_frames);
+
+        for i in 0..num_frames {
+            if offset + 148 > bytes.len() {
+                return Err(RenderError::InvalidBladeFormat(format!(
+                    "EOF in blade frame {} at offset {}",
+                    i, offset
+                )));
+            }
+
+            let tip_x = f32::from_le_bytes(bytes[offset + 0x28..offset + 0x2c].try_into().unwrap());
+            let tip_y = f32::from_le_bytes(bytes[offset + 0x2c..offset + 0x30].try_into().unwrap());
+            let tip_z = f32::from_le_bytes(bytes[offset + 0x30..offset + 0x34].try_into().unwrap());
+
+            let base_x = f32::from_le_bytes(bytes[offset + 0x34..offset + 0x38].try_into().unwrap());
+            let base_y = f32::from_le_bytes(bytes[offset + 0x38..offset + 0x3c].try_into().unwrap());
+            let base_z = f32::from_le_bytes(bytes[offset + 0x3c..offset + 0x40].try_into().unwrap());
+
+            frames.push(BladeBinaryFrame {
+                tip: [tip_x, tip_y, tip_z],
+                base: [base_x, base_y, base_z],
+            });
+
+            offset += 148;
+        }
+
+        Ok(Self { frames })
+    }
+}
+
+/// Weapon blade trail ribbon controller (`blade_media_t`).
+///
+/// Records successive sword tip and base samples, performs Catmull-Rom midpoint smoothing,
+/// and constructs a triangle mesh with linear alpha decay along the ribbon.
+#[derive(Debug, Clone)]
+pub struct BladeTrail {
+    /// Configuration properties (lifetime, texture path, tint).
+    pub config: BladeTrailConfig,
+    /// Recorded history samples.
+    samples: Vec<BladeSample>,
+    /// Number of Catmull-Rom midpoint subdivision iterations (default: 1).
+    pub subdivision_steps: usize,
+}
+
+impl BladeTrail {
+    /// Creates a new blade trail controller with default settings.
+    pub fn new(config: BladeTrailConfig) -> Self {
+        Self {
+            config,
+            samples: Vec::with_capacity(32),
+            subdivision_steps: 1,
+        }
+    }
+
+    /// Creates a blade trail controller with explicit subdivision depth.
+    pub fn with_subdivision(config: BladeTrailConfig, subdivision_steps: usize) -> Self {
+        Self {
+            config,
+            samples: Vec::with_capacity(32),
+            subdivision_steps,
+        }
+    }
+
+    /// Clears all recorded samples.
+    pub fn clear(&mut self) {
+        self.samples.clear();
+    }
+
+    /// Appends a new blade sample at the current animation time.
+    pub fn push_sample(&mut self, tip: [f32; 3], base: [f32; 3], timestamp_ms: f32) {
+        self.samples.push(BladeSample::new(tip, base, timestamp_ms));
+    }
+
+    /// Returns a slice of recorded raw samples.
+    pub fn samples(&self) -> &[BladeSample] {
+        &self.samples
+    }
+
+    /// Prunes expired samples older than `current_time_ms - lifetime_ms`.
+    pub fn update(&mut self, current_time_ms: f32) {
+        let min_time = current_time_ms - self.config.lifetime_ms;
+        self.samples.retain(|s| s.timestamp_ms >= min_time);
+    }
+
+    /// Applies 4-point Catmull-Rom midpoint subdivision to the sample history.
+    pub fn subdivide_samples(&self) -> Vec<BladeSample> {
+        let count = self.samples.len();
+        if count < 2 {
+            return self.samples.clone();
+        }
+
+        let mut current = self.samples.clone();
+
+        for _ in 0..self.subdivision_steps {
+            let n = current.len();
+            if n < 2 {
+                break;
+            }
+
+            let mut next = Vec::with_capacity(n * 2 - 1);
+
+            for i in 0..n - 1 {
+                next.push(current[i]);
+
+                let p0 = if i > 0 { current[i - 1] } else { current[i] };
+                let p1 = current[i];
+                let p2 = current[i + 1];
+                let p3 = if i + 2 < n { current[i + 2] } else { current[i + 1] };
+
+                let mid_tip = catmull_rom_midpoint(p0.tip, p1.tip, p2.tip, p3.tip);
+                let mid_base = catmull_rom_midpoint(p0.base, p1.base, p2.base, p3.base);
+                let mid_time = 0.5 * (p1.timestamp_ms + p2.timestamp_ms);
+
+                next.push(BladeSample::new(mid_tip, mid_base, mid_time));
+            }
+
+            if let Some(&last) = current.last() {
+                next.push(last);
+            }
+
+            current = next;
+        }
+
+        current
+    }
+
+    /// Generates a triangulated ribbon mesh (`TriangleList`) with UV coordinates and linear alpha fading.
+    pub fn generate_ribbon_mesh(&self, current_time_ms: f32) -> Vec<BladeRibbonVertex> {
+        let points = self.subdivide_samples();
+        let count = points.len();
+        if count < 2 {
+            return Vec::new();
+        }
+
+        // Each segment generates 2 triangles (6 vertices)
+        let mut vertices = Vec::with_capacity((count - 1) * 6);
+        let lifetime = self.config.lifetime_ms.max(1.0);
+
+        for i in 0..count - 1 {
+            let p0 = &points[i];
+            let p1 = &points[i + 1];
+
+            let u0 = i as f32 / (count - 1) as f32;
+            let u1 = (i + 1) as f32 / (count - 1) as f32;
+
+            let age0 = (current_time_ms - p0.timestamp_ms).max(0.0);
+            let age1 = (current_time_ms - p1.timestamp_ms).max(0.0);
+
+            let alpha0 = (1.0 - (age0 / lifetime)).clamp(0.0, 1.0) * self.config.color[3];
+            let alpha1 = (1.0 - (age1 / lifetime)).clamp(0.0, 1.0) * self.config.color[3];
+
+            let color0 = [self.config.color[0], self.config.color[1], self.config.color[2], alpha0];
+            let color1 = [self.config.color[0], self.config.color[1], self.config.color[2], alpha1];
+
+            let v_tip0 = BladeRibbonVertex::new(p0.tip, [u0, 0.0], color0);
+            let v_base0 = BladeRibbonVertex::new(p0.base, [u0, 1.0], color0);
+            let v_tip1 = BladeRibbonVertex::new(p1.tip, [u1, 0.0], color1);
+            let v_base1 = BladeRibbonVertex::new(p1.base, [u1, 1.0], color1);
+
+            // Triangle 1: (v_tip0, v_base0, v_tip1)
+            vertices.push(v_tip0);
+            vertices.push(v_base0);
+            vertices.push(v_tip1);
+
+            // Triangle 2: (v_tip1, v_base0, v_base1)
+            vertices.push(v_tip1);
+            vertices.push(v_base0);
+            vertices.push(v_base1);
+        }
+
+        vertices
+    }
+}
+
+/// A snapshot stored within an `AfterimageTrail`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AfterimageSnapshot<T> {
+    /// Captured model or entity state (e.g. `SkeletalPose`, `world_transform`, or custom mesh payload).
+    pub state: T,
+    /// Timestamp in milliseconds when snapshot was recorded.
+    pub timestamp_ms: f32,
+}
+
+/// General-purpose circular buffer managing motion blur afterimages (`model_t` & `effect_t`).
+///
+/// Implements the exact linear alpha decay formula from `represent3.dll` (`VA 0x1002863e`):
+/// `alpha_i = (i + 1) * 255 / (count + 1)`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AfterimageTrail<T> {
+    snapshots: Vec<AfterimageSnapshot<T>>,
+    /// Maximum number of active ghost snapshots retained (default: 5).
+    pub max_snapshots: usize,
+    /// Minimum time interval in milliseconds between consecutive snapshots (default: 40.0ms).
+    pub interval_ms: f32,
+    /// Timestamp when last snapshot was captured.
+    pub last_snapshot_time_ms: f32,
+}
+
+impl<T: Clone> AfterimageTrail<T> {
+    /// Creates a new afterimage trail manager.
+    pub fn new(max_snapshots: usize, interval_ms: f32) -> Self {
+        Self {
+            snapshots: Vec::with_capacity(max_snapshots),
+            max_snapshots: max_snapshots.max(1),
+            interval_ms: interval_ms.max(1.0),
+            last_snapshot_time_ms: -100_000.0,
+        }
+    }
+
+    /// Records a new snapshot if the elapsed time since last snapshot exceeds `interval_ms`.
+    ///
+    /// Returns `true` if a snapshot was captured.
+    pub fn push_snapshot(&mut self, state: T, current_time_ms: f32) -> bool {
+        if current_time_ms - self.last_snapshot_time_ms < self.interval_ms {
+            return false;
+        }
+
+        self.last_snapshot_time_ms = current_time_ms;
+        if self.snapshots.len() >= self.max_snapshots {
+            self.snapshots.remove(0);
+        }
+
+        self.snapshots.push(AfterimageSnapshot {
+            state,
+            timestamp_ms: current_time_ms,
+        });
+
+        true
+    }
+
+    /// Number of active snapshots in the buffer.
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.snapshots.len()
+    }
+
+    /// Returns true if no snapshots are currently stored.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.snapshots.is_empty()
+    }
+
+    /// Clears all snapshots and resets timer.
+    pub fn clear(&mut self) {
+        self.snapshots.clear();
+        self.last_snapshot_time_ms = -100_000.0;
+    }
+
+    /// Prunes snapshots older than `current_time_ms - lifetime_ms`.
+    pub fn update(&mut self, current_time_ms: f32, lifetime_ms: f32) {
+        let min_time = current_time_ms - lifetime_ms;
+        self.snapshots.retain(|s| s.timestamp_ms >= min_time);
+    }
+
+    /// Calculates the discrete alpha `[0..255]` of snapshot `i` (`0..count` from oldest to newest)
+    /// using Kingsoft's formula: `((i + 1) * 255) / (count + 1)`.
+    #[inline]
+    pub fn snapshot_alpha_u8(i: usize, count: usize) -> u8 {
+        if count == 0 {
+            return 0;
+        }
+        (((i + 1) * 255) / (count + 1)) as u8
+    }
+
+    /// Calculates the normalized alpha `[0.0..1.0]` of snapshot `i`.
+    #[inline]
+    pub fn snapshot_alpha_f32(i: usize, count: usize) -> f32 {
+        Self::snapshot_alpha_u8(i, count) as f32 / 255.0
+    }
+
+    /// Iterates over active snapshots paired with their computed alpha `[0.0..1.0]`.
+    pub fn iter_with_alpha(&self) -> impl Iterator<Item = (&T, f32)> {
+        let count = self.snapshots.len();
+        self.snapshots.iter().enumerate().map(move |(i, s)| {
+            let alpha = Self::snapshot_alpha_f32(i, count);
+            (&s.state, alpha)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_catmull_rom_midpoint_constants() {
+        let p0 = [0.0f32, 0.0, 0.0];
+        let p1 = [10.0f32, 10.0, 10.0];
+        let p2 = [20.0f32, 20.0, 20.0];
+        let p3 = [30.0f32, 30.0, 30.0];
+
+        // For linear collinear points, midpoint between p1 and p2 must be exactly [15, 15, 15]
+        let mid = catmull_rom_midpoint(p0, p1, p2, p3);
+        assert!((mid[0] - 15.0).abs() < 1e-5);
+        assert!((mid[1] - 15.0).abs() < 1e-5);
+        assert!((mid[2] - 15.0).abs() < 1e-5);
+
+        // Constant identical points: sum of weights = -0.0625 + 0.5625 + 0.5625 - 0.0625 = 1.0
+        let c = [42.0f32, -18.5, 99.1];
+        let mid_c = catmull_rom_midpoint(c, c, c, c);
+        assert!((mid_c[0] - c[0]).abs() < 1e-5);
+        assert!((mid_c[1] - c[1]).abs() < 1e-5);
+        assert!((mid_c[2] - c[2]).abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_blade_ini_parse() {
+        let ini_text = b"[Main]\nLifeTime=250.5\nTexture=\\image\\effect\\blade.spr\n";
+        let config = BladeTrailConfig::parse_ini(ini_text).expect("Parse blade INI");
+        assert_eq!(config.lifetime_ms, 250.5);
+        assert_eq!(config.texture_path, r"\image\effect\blade.spr");
+    }
+
+    #[test]
+    fn test_blade_binary_synthetic_parse() {
+        let mut bytes = Vec::new();
+        // 0x00..0x04: magic
+        bytes.extend_from_slice(&BLADE_BINARY_MAGIC.to_le_bytes());
+        // 0x04..0x1c: 24 bytes padding
+        bytes.extend_from_slice(&[0u8; 24]);
+        // 0x1c..0x20: num_frames = 2
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+
+        // Frame 0: 148 bytes
+        let mut frame0 = [0u8; 148];
+        frame0[0x28..0x2c].copy_from_slice(&10.0f32.to_le_bytes());
+        frame0[0x2c..0x30].copy_from_slice(&20.0f32.to_le_bytes());
+        frame0[0x30..0x34].copy_from_slice(&30.0f32.to_le_bytes());
+        frame0[0x34..0x38].copy_from_slice(&1.0f32.to_le_bytes());
+        frame0[0x38..0x3c].copy_from_slice(&2.0f32.to_le_bytes());
+        frame0[0x3c..0x40].copy_from_slice(&3.0f32.to_le_bytes());
+        bytes.extend_from_slice(&frame0);
+
+        // Frame 1: 148 bytes
+        let mut frame1 = [0u8; 148];
+        frame1[0x28..0x2c].copy_from_slice(&50.0f32.to_le_bytes());
+        frame1[0x2c..0x30].copy_from_slice(&60.0f32.to_le_bytes());
+        frame1[0x30..0x34].copy_from_slice(&70.0f32.to_le_bytes());
+        bytes.extend_from_slice(&frame1);
+
+        let binary = BladeBinaryFile::parse(&bytes).expect("Parse synthetic blade binary");
+        assert_eq!(binary.frames.len(), 2);
+        assert_eq!(binary.frames[0].tip, [10.0, 20.0, 30.0]);
+        assert_eq!(binary.frames[0].base, [1.0, 2.0, 3.0]);
+        assert_eq!(binary.frames[1].tip, [50.0, 60.0, 70.0]);
+    }
+
+    #[test]
+    fn test_blade_trail_subdivision_and_mesh() {
+        let config = BladeTrailConfig {
+            lifetime_ms: 200.0,
+            texture_path: "blade.spr".into(),
+            color: [1.0, 1.0, 0.5, 1.0],
+        };
+        let mut trail = BladeTrail::new(config);
+
+        // Push 3 samples
+        trail.push_sample([0.0, 0.0, 0.0], [0.0, 0.0, -10.0], 100.0);
+        trail.push_sample([10.0, 10.0, 0.0], [10.0, 10.0, -10.0], 150.0);
+        trail.push_sample([25.0, 25.0, 0.0], [25.0, 25.0, -10.0], 200.0);
+
+        let subdivided = trail.subdivide_samples();
+        // With 1 subdivision step: 3 original samples -> 3 + 2 midpoints = 5 samples
+        assert_eq!(subdivided.len(), 5);
+
+        // Generate ribbon mesh at current_time_ms = 220.0
+        let mesh = trail.generate_ribbon_mesh(220.0);
+        // 4 segments * 6 vertices = 24 vertices
+        assert_eq!(mesh.len(), 24);
+
+        // Verify vertex layout descriptor
+        assert_eq!(std::mem::size_of::<BladeRibbonVertex>(), 36);
+        let _desc = BladeRibbonVertex::desc();
+    }
+
+    #[test]
+    fn test_afterimage_trail_circular_buffer_and_alpha() {
+        // Capacity 3, interval 50ms
+        let mut trail = AfterimageTrail::<i32>::new(3, 50.0);
+
+        assert!(trail.push_snapshot(100, 0.0));
+        // Too soon (30ms < 50ms) -> must reject
+        assert!(!trail.push_snapshot(101, 30.0));
+        assert_eq!(trail.len(), 1);
+
+        // 60ms >= 50ms -> accept
+        assert!(trail.push_snapshot(102, 60.0));
+        assert_eq!(trail.len(), 2);
+
+        // 120ms -> accept
+        assert!(trail.push_snapshot(103, 120.0));
+        assert_eq!(trail.len(), 3);
+
+        // 180ms -> accept and discard oldest (100)
+        assert!(trail.push_snapshot(104, 180.0));
+        assert_eq!(trail.len(), 3);
+
+        // Verify alpha values: count = 3
+        // i = 0: (1 * 255) / 4 = 63
+        // i = 1: (2 * 255) / 4 = 127
+        // i = 2: (3 * 255) / 4 = 191
+        assert_eq!(AfterimageTrail::<i32>::snapshot_alpha_u8(0, 3), 63);
+        assert_eq!(AfterimageTrail::<i32>::snapshot_alpha_u8(1, 3), 127);
+        assert_eq!(AfterimageTrail::<i32>::snapshot_alpha_u8(2, 3), 191);
+
+        let active: Vec<(&i32, f32)> = trail.iter_with_alpha().collect();
+        assert_eq!(active.len(), 3);
+        assert_eq!(*active[0].0, 102);
+        assert_eq!(*active[1].0, 103);
+        assert_eq!(*active[2].0, 104);
+        assert!((active[0].1 - (63.0 / 255.0)).abs() < 1e-4);
+        assert!((active[1].1 - (127.0 / 255.0)).abs() < 1e-4);
+        assert!((active[2].1 - (191.0 / 255.0)).abs() < 1e-4);
+    }
+}

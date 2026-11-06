@@ -65,3 +65,4 @@ fn fs_alpha_test(in: VertexOutput) -> @location(0) vec4<f32> {
     let final_a = tex_color.a * in.color.a * camera.ambient_rgba.a;
     return vec4<f32>(final_rgb, final_a);
 }
+

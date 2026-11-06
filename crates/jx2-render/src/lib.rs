@@ -9,6 +9,7 @@ pub mod context;
 pub mod coords;
 pub mod entity_pipeline;
 pub mod error;
+pub mod fx;
 pub mod map_data;
 pub mod material;
 pub mod mesh;
@@ -39,6 +40,12 @@ pub use entity_pipeline::{
     SkinnedSceneUniforms, MAX_BONES_PER_PALETTE, SKINNED_MESH_SHADER_WGSL, SPRITE_SHADER_WGSL,
 };
 pub use error::RenderError;
+pub use fx::{
+    catmull_rom_midpoint, AfterimageSnapshot, AfterimageTrail, BladeBinaryFile, BladeBinaryFrame,
+    BladeRibbonVertex, BladeSample, BladeTrail, BladeTrailConfig, Effect3eFile, EffectEmitterDef,
+    EffectKeyTracks, BLADE_BINARY_MAGIC, EFFECT_3E_MAGIC_3DE, EFFECT_3E_MAGIC_A3DE,
+    EXTENDED_3E_HEADER_SIZE, MIN_3E_HEADER_SIZE,
+};
 pub use map_data::{
     GroundObjectRef, GroundTileRef, MapList, MapListEntry, ObstacleKind, RegionData, TrapCell,
     WorFile,
