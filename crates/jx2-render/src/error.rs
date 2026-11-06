@@ -1,0 +1,31 @@
+//! Error types for `jx2-render`.
+
+use thiserror::Error;
+
+/// Central error type for rendering, map parsing, and scene management.
+#[derive(Debug, Error)]
+pub enum RenderError {
+    /// Virtual File System error.
+    #[error("VFS error: {0}")]
+    Vfs(#[from] jx2_vfs::VfsError),
+
+    /// Map list configuration parse error.
+    #[error("Map list parse error: {0}")]
+    MapListParseError(String),
+
+    /// World descriptor (.wor) parse error.
+    #[error("Wor file parse error: {0}")]
+    WorParseError(String),
+
+    /// Region binary data format or offset validation error.
+    #[error("Invalid region format: {0}")]
+    InvalidRegionFormat(String),
+
+    /// Specified region coordinate was not found in the world map.
+    #[error("Region coordinate ({0}, {1}) not found in map")]
+    RegionNotFound(i32, i32),
+
+    /// Generic data conversion error.
+    #[error("Data error: {0}")]
+    Data(#[from] jx2_data::DataError),
+}

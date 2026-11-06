@@ -25,6 +25,9 @@ pub const PAK_INDEX_ENTRY_SIZE: usize = 16;
 /// Chữ ký Magic chuẩn Kingsoft: ASCII `"PACK"` (`0x4B43_4150`).
 pub const MAGIC_PACK: u32 = 0x4B43_4150;
 
+/// Chữ ký Magic bản Server Kingsoft 2021: ASCII `"KAPK"` (`0x4B50_414B`).
+pub const MAGIC_KAPK: u32 = 0x4B50_414B;
+
 /// Chữ ký Magic bản mod / Private client 2021: ASCII `"EOPI"` (`0x4950_4F45`).
 pub const MAGIC_EOPI: u32 = 0x4950_4F45;
 
@@ -122,7 +125,7 @@ impl PakArchive {
 
         // 1. Phân tích Header 32 bytes
         let magic = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
-        if magic != MAGIC_PACK && magic != MAGIC_EOPI {
+        if magic != MAGIC_PACK && magic != MAGIC_EOPI && magic != MAGIC_KAPK {
             return Err(VfsError::UnsupportedMagic(magic));
         }
 

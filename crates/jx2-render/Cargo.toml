@@ -9,5 +9,8 @@ description = "2.5D Isometric World Projection, Map Tile Streaming & WGPU Terrai
 [dependencies]
 thiserror = "2.0"
 tracing = "0.1"
+jx2-vfs = { path = "../jx2-vfs" }
+jx2-data = { path = "../jx2-data" }
 
 [dev-dependencies]
+

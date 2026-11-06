@@ -6,7 +6,7 @@
 
 ### Phase 1: Hệ Thống Toán Học Đẳng Cự 2.5D & Phân Tích Dữ Liệu Bản Đồ (.WOR / .DAT)
 - [x] [`Task-06-01.md`](./Task-06-01.md) — Cài đặt hệ thống toán học tọa độ Thế giới & Chiếu nghiêng Đẳng cự 2.5D (`Map2Mps`, `Mps2Map`, `world_to_screen`, `screen_to_world`, Camera `LookAt` & Zoom theo `VA 0x006cde00`, `0x006d99d0` và `represent3.dll` `VA 0x10029d30`, `0x1002a2f0`).
-- [ ] [`Task-06-02.md`](./Task-06-02.md) — Cài đặt bộ phân tích `\maps\map_list.ini`, tệp `.wor` (`[MAIN] rect`, `IsInDoor`, `color`, `windspeed`) và tệp nhị phân Region (`v_%03d\%03d_Region_C.dat` / `Region_S.dat`: 6 Elementary Sections, Obstacle Matrix `16x32`, Trap Matrix, Ground Tiles `8x8` & Ground/Buildin Objects).
+- [x] [`Task-06-02.md`](./Task-06-02.md) — Cài đặt bộ phân tích `\maps\map_list.ini`, tệp `.wor` (`[MAIN] rect`, `IsInDoor`, `color`, `windspeed`) và tệp nhị phân Region (`v_%03d\%03d_Region_C.dat` / `Region_S.dat`: 6 Elementary Sections, Obstacle Matrix `16x32`, Trap Matrix, Ground Tiles `8x8` & Ground/Buildin Objects).
 
 ### Phase 2: Quản Lý Không Gian & Nạp Động Lưới 9 Vùng (9-Region Active Grid Streaming)
 - [ ] [`Task-06-03.md`](./Task-06-03.md) — Xây dựng cơ chế quản lý `ActiveRegionGrid` (Lưới 9 vùng `3x3` quanh Camera/Player, liên kết 8 hướng `m_nConnectRegion[8]`, nạp/giải phóng Region từ VFS và truy vấn va chạm `ObstacleKind` / `Trap` xuyên biên).

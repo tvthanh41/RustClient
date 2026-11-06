@@ -40,7 +40,7 @@ pub fn tcvn3_byte_to_char(b: u8) -> char {
         0xAA => 'ê',
         0xD5 => 'ế',
         0xD1 => 'ề',
-        0xD2 => 'ể',
+        0xD2 => 'ề',
         0xD3 => 'ể',
         0xD4 => 'ễ',
         0xD6 => 'ệ',

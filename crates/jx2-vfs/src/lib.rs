@@ -25,8 +25,8 @@ pub use hash::{
     HASH_XOR_KEY,
 };
 pub use pak::{
-    PakArchive, PakEntry, PakHeader, PakStorage, MAGIC_EOPI, MAGIC_PACK, PAK_HEADER_SIZE,
-    PAK_INDEX_ENTRY_SIZE,
+    PakArchive, PakEntry, PakHeader, PakStorage, MAGIC_EOPI, MAGIC_KAPK, MAGIC_PACK,
+    PAK_HEADER_SIZE, PAK_INDEX_ENTRY_SIZE,
 };
 pub use vfs::{FindFileMode, VfsConfig, VirtualFileSystem};
 pub type Vfs = VirtualFileSystem;
