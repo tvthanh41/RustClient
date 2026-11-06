@@ -52,12 +52,12 @@ flowchart TD
 
 ### Bước 3: Nghiên cứu chuyên sâu với `/reverse-engineer-anything` & Phân rã Task
 Trước khi viết bất kỳ dòng mã nào:
-1. **Kích hoạt kỹ năng `/reverse-engineer-anything`:**
-   - Soi chiếu trực tiếp vào tệp nhị phân gốc `z.exe` (hoặc `z_unpacked.exe`, `SO2Game.exe`), các DLL nền tảng (`engine.dll`, `Shiina.dll`, `represent3.dll`, `rainbow.dll`, `sound.dll`, `lualibdll.dll`) trong `D:\Games\Volam\Client-2021-Offline-Original`.
-   - Đối chiếu với các kết quả nghiên cứu đã có sẵn tại:
-     - `D:\Games\Volam\Jx2_2017_Research\` (các đặc tả PAK, hash, packer, script).
-     - `D:\Games\Volam\Dev2021\JX2-2008\docs\` (các tài liệu phân tích offset C++, VTable, struct binary).
-   - Kiểm tra các mẫu dữ liệu thực tế: file `.pak`, file `.spr`, file `.wor`/`.map`, file `settings/*.txt`.
+1. **Kích hoạt kỹ năng `/reverse-engineer-anything` & Tuân thủ phạm vi thư mục nghiêm ngặt:**
+   - **Phiên bản mục tiêu duy nhất là bản 2021.**
+   - **Thư mục Client gốc bắt buộc:** `D:\Games\Volam\Client-2021-Offline-Original` — Soi chiếu trực tiếp vào tệp nhị phân gốc (`z.exe`, `SO2Game.exe`, v.v.), các DLL nền tảng (`engine.dll`, `Shiina.dll`, `represent3.dll`, `rainbow.dll`, `sound.dll`, `lualibdll.dll`) và các mẫu dữ liệu thực tế (`.pak`, `.spr`, `.wor`/`.map`, `settings/*.txt`) tại đây.
+   - **Thư mục GameServer đối chiếu (chỉ khi thực sự cần kiểm tra thông tin phía server):** `D:\Games\Volam\Dev2021\GameServer2021`.
+   - > [!CAUTION]
+     > **QUY TẮC BẮT BUỘC VỀ THƯ MỤC TRA CỨU:** Agent **CHỈ ĐƯỢC PHÉP** kiểm tra các thư mục mà người dùng đã yêu cầu (`D:\Games\Volam\Client-2021-Offline-Original` và `D:\Games\Volam\Dev2021\GameServer2021`). **Tuyệt đối KHÔNG cố gắng tự tìm kiếm ở những thư mục khác** (như các thư mục bản 2017, 2008 hay thư mục bên ngoài), vì thông tin ở các thư mục khác có thể lệch phiên bản và không đúng với bản 2021.
 2. **Chia nhỏ thành nhiều Phase nếu tính năng lớn:**
    - Nếu một tính năng quá rộng (ví dụ: FEAT-06 Render Map, FEAT-07 Animation, FEAT-13 Kỹ năng), Agent **bắt buộc phải chia nhỏ thành các Phase tiến hóa** (Phase 1: Parse dữ liệu cơ bản; Phase 2: Dựng pipeline tối thiểu; Phase 3: Hoàn thiện tính năng mở rộng; Phase 4: Tối ưu hiệu năng).
 3. **Thiết lập tài liệu Task chi tiết `Task-XX-YY.md`:**

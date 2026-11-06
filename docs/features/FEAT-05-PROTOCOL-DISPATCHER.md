@@ -6,7 +6,7 @@
 > - **Mức độ ưu tiên:** `P1 (Core Gameplay - Cốt lõi trải nghiệm)`
 > - **Độ phức tạp:** `9/10`
 > - **Tổng số session ước tính:** `8 sessions (~40 giờ)`
-> - **Module gốc Kingsoft:** `z.exe` (`KProtocolProcess`, `c2s_*`, `s2c_*`)
+> - **Module gốc Kingsoft:** `D:\Games\Volam\Client-2021-Offline-Original\SO2Game.exe` (`KProtocolProcess`, `KNetCommand`, `c2s_*`, `s2c_*`) & `D:\Games\Volam\Dev2021\GameServer2021\SO2GameSvrD_unpacked.bin`
 > - **Crate đích trong Rust:** `crates/jx2-protocol`
 
 ---
@@ -70,7 +70,7 @@ Toàn bộ thông tin trao đổi giữa Client và GameServer được định 
 - **Thời lượng ước tính:** `4.5 giờ`
 - **Mức độ ưu tiên:** `P1`
 - **Mục tiêu phiên:** Tạo crate `jx2-protocol`, xây dựng trait `GamePacket` và định nghĩa struct/enum cho toàn bộ các gói tin đăng nhập, nạp nhân vật và vào game.
-- **Tài liệu tham chiếu:** Server2017 `Protocol.h` và các packet login trong `GameServer`.
+- **Tài liệu tham chiếu:** `D:\Games\Volam\Dev2021\GameServer2021\SO2GameSvrD_unpacked.bin` (`KProtocolProcess::KProtocolProcess()` tại `VA 0x00663124`, `g_nProtocolSize` tại `VA 0x01e98620`, `KNetCommand` tại `VA 0x00648600..0x0065a5d0`) và `D:\Games\Volam\Client-2021-Offline-Original\SO2Game.exe`.
 - **Đầu vào:** Gói tin hex mẫu thu nhận từ quá trình đăng nhập.
 - **Đầu ra:** File `crates/jx2-protocol/src/packet.rs`, `crates/jx2-protocol/src/auth.rs`.
 - **Tiêu chuẩn hoàn thành (DoD):**
@@ -88,7 +88,7 @@ Toàn bộ thông tin trao đổi giữa Client và GameServer được định 
 - **Thời lượng ước tính:** `5.0 giờ`
 - **Mức độ ưu tiên:** `P1`
 - **Mục tiêu phiên:** Cài đặt các struct và bộ giải mã cho các gói tin xuất hiện người chơi/NPC và các gói tin bước đi, chạy, dừng lại.
-- **Tài liệu tham chiếu:** Cấu trúc `tagPlayerSpawn`, `tagNpcSpawn`, `tagMoveAction` trong mã nguồn Server2017.
+- **Tài liệu tham chiếu:** Cấu trúc `S2C_NpcNormalSync` (`0x24`, `VA 0x006495a0`), `S2C_NpcPlayerTypeNormalSync` (`0x25`, `VA 0x0064a1ae`), `S2C_NpcMinSync` (`0x6d`, `VA 0x0064a790`), `S2C_NpcCommandSync` (`0x26`, `VA 0x0064935a`), `C2S_NpcCommandSync` (`0x23`, `VA 0x00663bd4`) trong `D:\Games\Volam\Dev2021\GameServer2021\SO2GameSvrD_unpacked.bin`.
 - **Đầu vào:** Bản ghi log gói tin di chuyển.
 - **Đầu ra:** File `crates/jx2-protocol/src/movement.rs`, `crates/jx2-protocol/src/entity.rs`.
 - **Tiêu chuẩn hoàn thành (DoD):**

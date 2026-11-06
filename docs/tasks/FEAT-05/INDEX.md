@@ -1,0 +1,22 @@
+# Chỉ Mục Nhiệm Vụ: FEAT-05 — Bộ Đóng/Gói Giao Thức & Điều Phối Tin Nhắn (Protocol Engine)
+> **Crate đích:** `crates/jx2-protocol` | **Tài liệu gốc:** [`docs/features/FEAT-05-PROTOCOL-DISPATCHER.md`](../../features/FEAT-05-PROTOCOL-DISPATCHER.md)
+> **Binary đối soát (2021):** `D:\Games\Volam\Client-2021-Offline-Original\SO2Game.exe` & `D:\Games\Volam\Dev2021\GameServer2021\SO2GameSvrD_unpacked.bin`
+
+## Danh Sách Task Theo Phase
+
+### Phase 1: Core Protocol Foundation & Binary Serialization
+- [ ] [`Task-05-01.md`](./Task-05-01.md) — Khởi tạo crate `jx2-protocol`, bảng `C2sOpcode` (71 mã `0x23..=0x6f`), `S2cOpcode` và bộ kiểm tra kích thước gói tin theo `g_nProtocolSize` (`VA 0x01e98620` & `VA 0x0067b834`).
+- [ ] [`Task-05-02.md`](./Task-05-02.md) — Xây dựng `PacketReader`, `PacketWriter` (Unaligned Little-Endian `#pragma pack(1)`) và tiện ích chuỗi cố định/biến thiên TCVN3 $\leftrightarrow$ UTF-8 tích hợp `jx2-core::encoding`.
+
+### Phase 2: Player, Entity & Spatial Synchronization
+- [ ] [`Task-05-03.md`](./Task-05-03.md) — Định nghĩa gói tin đồng bộ Player chuẩn 2021: `S2C_CurPlayerSync` (`0x22`, 14B), `S2C_PlayerNormalSync` (`0x23`, 273B với `i64 Exp`), `S2C_PlayerAttrSync` (`0x32` 6B / `0x33` 10B), `C2S_PlayerAddProperty` (`0x28`, 11B).
+- [ ] [`Task-05-04.md`](./Task-05-04.md) — Định nghĩa gói tin đồng bộ NPC & Di chuyển: `S2C_NpcNormalSync` (`0x24`, 300+len B), `S2C_NpcMinSync` (`0x6d`, 9B), `S2C_NpcMedSync` (`0x7e`, 21B), `S2C_NpcSecondarySync` (`0x27`, 23B), `S2C_NpcSyncWithoutPos` (`0x40`, 25B), `S2C_NpcCommandSync` (`0x26`, 23/31B), `C2S_NpcCommandSync` (`0x23`, 26B), `C2S_NpcImmedCommandSync` (`0x24`, 18B).
+
+### Phase 3: Combat, Inventory, Trade & Social Protocols
+- [ ] [`Task-05-05.md`](./Task-05-05.md) — Định nghĩa gói tin Kỹ năng, Chiến đấu, PK & Vật thể mặt đất: `S2C_SkillLevelSync` (`0x3b`, 7B), `S2C_SkillExpSync` (`0x44`, 9B), `S2C_ObjAddSync` (`0x2b`, 21B), `C2S_PK` (`0x2b`), `C2S_SetQuickBar` (`0x29`).
+- [ ] [`Task-05-06.md`](./Task-05-06.md) — Định nghĩa gói tin Vật phẩm, Túi đồ, Cửa hàng & Giao dịch: `S2C_ItemSync` (`0x31`, 97+len B), `S2C_PlayerMoveItemSync` (`0x38`, 9B), `S2C_OpenSaleBoxSync` (`0x43`, 21B), `C2S_PlayerMoveItem` (`0x25`, 7B), `C2S_PlayerBuyCmd` (`0x27`, 7B), `C2S_Trade*` (`0x34..=0x39`).
+- [ ] [`Task-05-07.md`](./Task-05-07.md) — Định nghĩa gói tin Tán gẫu (Chat), Tổ đội (Team), Hội thoại NPC & Sub-opcode `Notify`: `S2C_PlayerShowChat` (`0x28`), `S2C_TeamSync` (`0x39`), `C2S_Team` (`0x2a`, 10B), `C2S_PlayerSelectResult` (`0x65`), `C2S_Notify` (`0x26`) / `C2S_NotifyBig` (`0x55`).
+
+### Phase 4: Central Dispatcher & Network Codec Integration
+- [ ] [`Task-05-08.md`](./Task-05-08.md) — Xây dựng `ProtocolDispatcher` (`ServerPacket`, `ClientPacket`, `DispatchStats`) và kiểm thử tích hợp toàn trình với `jx2-net::PacketCodec`.
+
