@@ -34,6 +34,7 @@
 
 ---
 
-## 🎯 Task Tiếp Theo Đang Chờ Thực Thi
-- 👉 **FEAT-07: Sprite 2D & Model 3D Paperdoll** — Đã hoàn thành 100% (Task-07-01..09); Sẵn sàng cho Điểm dừng 2 (Final Feature Review Gate) để review và merge về `main`.
+## 🎯 Phân Hệ Tiếp Theo Đang Chờ Thực Thi
+- ✅ **FEAT-07: Sprite 2D & Model 3D Paperdoll** — Đã hoàn thành 100% (Task-07-01..09) và đã merge thành công vào branch `main`.
+- 👉 **FEAT-08: Font Chữ, TCVN3 & Rich-Text** — Sẵn sàng cho Bước 1-3 (nghiên cứu sâu & thiết lập danh sách task chi tiết).
 
