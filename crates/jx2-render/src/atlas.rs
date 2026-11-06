@@ -316,6 +316,12 @@ impl TerrainTextureAtlas {
         &self.packer
     }
 
+    /// Clears all atlas allocations and zeroes the CPU shadow buffer.
+    pub fn clear(&mut self) {
+        self.packer.clear();
+        self.cpu_pixels.fill(0);
+    }
+
     /// Read-only slice of the CPU pixel buffer (RGBA8, `width * height * 4` bytes).
     #[inline]
     pub fn cpu_pixels(&self) -> &[u8] {

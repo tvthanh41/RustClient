@@ -2,9 +2,7 @@ use std::path::Path;
 use jx2_render::coords::{RegionCoord, WorldMpsCoord};
 use jx2_render::map_data::{MapList, ObstacleKind};
 use jx2_render::region_grid::ActiveRegionGrid;
-use jx2_vfs::{PakArchive, VfsConfig, VirtualFileSystem};
-
-const CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
+use jx2_vfs::{PakArchive, VirtualFileSystem};
 const MAPS_PAK_PATH: &str = r"D:\Games\Volam\Client-2021-Offline-Original\data\maps.pak";
 
 #[test]
@@ -20,8 +18,6 @@ fn test_real_active_region_grid_lifecycle() {
     let qz = map_list.get(100).expect("Map 100 Tuyền Châu");
 
     // Khởi tạo VFS nạp gói maps.pak
-    let mut config = VfsConfig::default();
-    config.root_dir = Path::new(CLIENT_DIR).to_path_buf();
     let mut vfs = VirtualFileSystem::default();
     vfs.add_package(pak);
 

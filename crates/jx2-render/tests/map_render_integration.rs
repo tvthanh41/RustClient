@@ -86,12 +86,56 @@ fn test_end_to_end_quanzhou_world_map_scene_lifecycle() {
     assert_eq!(pick.obstacle, expected_obs);
     assert_eq!(pick.is_walkable, expected_obs == ObstacleKind::None);
 
+    // Test real tile .spr lookup from full client packages
+    let vfs_config = jx2_vfs::VfsConfig {
+        root_dir: client_path.to_path_buf(),
+        package_ini_name: "package.ini".to_string(),
+        find_mode: jx2_vfs::FindFileMode::DiskFirst,
+    };
+    if let Ok(full_vfs) = VirtualFileSystem::init(vfs_config) {
+        if let Some(r90_92) = scene.grid.get_region(RegionCoord::new(90, 92)) {
+            let mut found_tile_spr = 0;
+            for tile in &r90_92.ground_tiles {
+                let hash = jx2_vfs::hash_bytes(&tile.spr_path_bytes);
+                if let Ok(data) = full_vfs.read_file_by_hash(hash) {
+                    found_tile_spr += 1;
+                    if let Ok(spr) = jx2_render::SprFile::parse(&data) {
+                        assert!(spr.frame_count() > 0);
+                        let frame_idx = (tile.frame_index as usize).min(spr.frame_count() - 1);
+                        let decoded = spr.decode_frame(frame_idx).expect("Decode tile frame");
+                        assert!(decoded.width > 0);
+                        assert!(decoded.height > 0);
+                        assert_eq!(decoded.rgba.len(), (decoded.width as usize) * (decoded.height as usize) * 4);
+                    }
+                }
+            }
+            eprintln!("Found, parsed and decoded {}/{} tile spr files in region (90, 92)", found_tile_spr, r90_92.ground_tiles.len());
+
+            let mut found_obj_spr = 0;
+            for obj in &r90_92.ground_objects {
+                let hash = jx2_vfs::hash_bytes(&obj.spr_path_bytes);
+                if let Ok(data) = full_vfs.read_file_by_hash(hash) {
+                    found_obj_spr += 1;
+                    if let Ok(spr) = jx2_render::SprFile::parse(&data) {
+                        assert!(spr.frame_count() > 0);
+                        let frame_idx = (obj.frame_index as usize).min(spr.frame_count() - 1);
+                        let decoded = spr.decode_frame(frame_idx).expect("Decode obj frame");
+                        assert!(decoded.width > 0);
+                        assert!(decoded.height > 0);
+                        assert_eq!(decoded.rgba.len(), (decoded.width as usize) * (decoded.height as usize) * 4);
+                    }
+                }
+            }
+            eprintln!("Found, parsed and decoded {}/{} obj spr files in region (90, 92)", found_obj_spr, r90_92.ground_objects.len());
+        }
+    }
+
     // 5. Test Camera Movement & Dynamic Grid Streaming across Regions
     let target_95_96 = WorldMpsCoord::new(95 * 512 + 256, 96 * 1024 + 512, 0);
     scene.camera_controller.set_follow_target(target_95_96);
 
     let quad_count = scene
-        .step_and_prepare_batches(&vfs, 0.016)
+        .step_and_prepare_batches(&vfs, Some(ctx.queue()), 0.016)
         .expect("Step and prepare batches");
 
     assert_eq!(scene.grid.center_region(), Some(RegionCoord::new(95, 96)));

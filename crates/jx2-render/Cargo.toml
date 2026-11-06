@@ -18,4 +18,5 @@ bytemuck = { version = "1.25", features = ["derive"] }
 encoding_rs = "0.8"
 
 [dev-dependencies]
+jx2-app = { path = "../jx2-app" }
 

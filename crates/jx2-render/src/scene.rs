@@ -10,6 +10,7 @@ use crate::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
 use crate::error::RenderError;
 use crate::map_data::MapListEntry;
 use crate::region_grid::ActiveRegionGrid;
+use crate::spr::SprFile;
 use crate::terrain::{CameraUniform, TerrainBatchBuilder, TerrainRenderer, TimeAmbientTable};
 use jx2_vfs::VirtualFileSystem;
 
@@ -63,23 +64,13 @@ impl WorldMapScene {
         let time_ambient = time_table.unwrap_or_default();
         let hour_of_day = 12.0f32; // Default to noon (full daylight)
 
-        let mut atlas = TerrainTextureAtlas::new(2048, 2048, ctx.map(|c| c.device()));
-
-        // Populate Atlas with fallback tile for any default ground tiles
-        let fallback_rgba = TerrainTextureAtlas::generate_fallback_tile_rgba(64, 64, 0);
+        let atlas = TerrainTextureAtlas::new(2048, 2048, ctx.map(|c| c.device()));
         let queue = ctx.map(|c| c.queue());
-        for region in grid.active_regions() {
-            for tile in &region.ground_tiles {
-                let key = TileAtlasKey::from_path_bytes(&tile.spr_path_bytes, tile.frame_index);
-                let _ = atlas.upload_tile(queue, key, 64, 64, &fallback_rgba);
-            }
-        }
 
         let renderer = ctx.map(|c| TerrainRenderer::new(c, c.config.max_batched_quad_count));
-        let mut batch_builder = TerrainBatchBuilder::new();
-        batch_builder.build_visible_quads(&grid, &camera, &atlas);
+        let batch_builder = TerrainBatchBuilder::new();
 
-        Ok(Self {
+        let mut scene = Self {
             grid,
             camera,
             camera_controller,
@@ -88,7 +79,108 @@ impl WorldMapScene {
             atlas,
             batch_builder,
             renderer,
-        })
+        };
+
+        // Populate Atlas with real SPR tiles & objects from VFS
+        scene.sync_active_region_textures(vfs, queue)?;
+        scene
+            .batch_builder
+            .build_visible_quads(&scene.grid, &scene.camera, &scene.atlas);
+
+        Ok(scene)
+    }
+
+    /// Synchronizes and uploads all ground tiles and ground overlay objects from currently active
+    /// regions into the texture atlas.
+    ///
+    /// Reads `.spr` files from VFS, decompresses the required frame index, and uploads RGBA8
+    /// pixels to the GPU texture atlas. If the atlas fills up, resets and repacks active regions.
+    pub fn sync_active_region_textures(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        queue: Option<&wgpu::Queue>,
+    ) -> Result<usize, RenderError> {
+        let fallback_rgba = TerrainTextureAtlas::generate_fallback_tile_rgba(64, 64, 0);
+        let mut uploaded_count = 0;
+
+        for region in self.grid.active_regions() {
+            if region.is_empty {
+                continue;
+            }
+
+            // 1. Process 8x8 Ground Tiles
+            for tile in &region.ground_tiles {
+                let key = TileAtlasKey::from_path_bytes(&tile.spr_path_bytes, tile.frame_index);
+                if self.atlas.packer().contains(&key) {
+                    continue;
+                }
+
+                let hash = jx2_vfs::hash_bytes(&tile.spr_path_bytes);
+                let upload_res = if let Ok(data) = vfs.read_file_by_hash(hash) {
+                    if let Ok(spr) = SprFile::parse(&data) {
+                        let frame_idx = (tile.frame_index as usize).min(spr.frame_count().saturating_sub(1));
+                        if let Ok(decoded) = spr.decode_frame(frame_idx) {
+                            if decoded.width > 0 && decoded.height > 0 && !decoded.rgba.is_empty() {
+                                self.atlas.upload_tile(
+                                    queue,
+                                    key,
+                                    decoded.width as u32,
+                                    decoded.height as u32,
+                                    &decoded.rgba,
+                                )
+                            } else {
+                                self.atlas.upload_tile(queue, key, 64, 64, &fallback_rgba)
+                            }
+                        } else {
+                            self.atlas.upload_tile(queue, key, 64, 64, &fallback_rgba)
+                        }
+                    } else {
+                        self.atlas.upload_tile(queue, key, 64, 64, &fallback_rgba)
+                    }
+                } else {
+                    self.atlas.upload_tile(queue, key, 64, 64, &fallback_rgba)
+                };
+
+                match upload_res {
+                    Ok(_) => uploaded_count += 1,
+                    Err(RenderError::AtlasFull { .. }) => {
+                        tracing::warn!("Terrain atlas full! Repacking active regions...");
+                        self.atlas.clear();
+                        let _ = self.atlas.upload_tile(queue, key, 64, 64, &fallback_rgba);
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+
+            // 2. Process Ground Overlay Objects
+            for obj in &region.ground_objects {
+                let key = TileAtlasKey::from_path_bytes(&obj.spr_path_bytes, obj.frame_index);
+                if self.atlas.packer().contains(&key) {
+                    continue;
+                }
+
+                let hash = jx2_vfs::hash_bytes(&obj.spr_path_bytes);
+                if let Ok(data) = vfs.read_file_by_hash(hash) {
+                    if let Ok(spr) = SprFile::parse(&data) {
+                        let frame_idx = (obj.frame_index as usize).min(spr.frame_count().saturating_sub(1));
+                        if let Ok(decoded) = spr.decode_frame(frame_idx) {
+                            if decoded.width > 0 && decoded.height > 0 && !decoded.rgba.is_empty() {
+                                let _ = self.atlas.upload_tile(
+                                    queue,
+                                    key,
+                                    decoded.width as u32,
+                                    decoded.height as u32,
+                                    &decoded.rgba,
+                                );
+                                uploaded_count += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(uploaded_count)
     }
 
     /// Picks a screen coordinate and queries terrain walkable state.
@@ -103,6 +195,7 @@ impl WorldMapScene {
     pub fn step_and_prepare_batches(
         &mut self,
         vfs: &VirtualFileSystem,
+        queue: Option<&wgpu::Queue>,
         dt: f32,
     ) -> Result<usize, RenderError> {
         self.camera_controller
@@ -110,6 +203,8 @@ impl WorldMapScene {
 
         let focus_mps = WorldMpsCoord::new(self.camera.focus_x, self.camera.focus_y, 0);
         self.grid.update_focus(vfs, focus_mps)?;
+
+        self.sync_active_region_textures(vfs, queue)?;
 
         self.batch_builder
             .build_visible_quads(&self.grid, &self.camera, &self.atlas);

@@ -114,5 +114,13 @@ pub enum RenderError {
     /// Invalid or corrupted weapon blade trail (.blade) format.
     #[error("Invalid Blade format: {0}")]
     InvalidBladeFormat(String),
+
+    /// Corrupted image or texture data.
+    #[error("Corrupted texture: {0}")]
+    CorruptedTexture(String),
+
+    /// Unsupported texture format or bit depth.
+    #[error("Unsupported texture format: {0}")]
+    UnsupportedTextureFormat(String),
 }
 

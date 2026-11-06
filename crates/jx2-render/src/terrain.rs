@@ -782,8 +782,8 @@ mod tests {
 
         // Copy offscreen texture to staging buffer and inspect pixel
         let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let unpadded_bytes_per_row = 800 * 4;
-        let padded_bytes_per_row = (unpadded_bytes_per_row + align - 1) / align * align;
+        let unpadded_bytes_per_row = 800u32 * 4;
+        let padded_bytes_per_row = unpadded_bytes_per_row.div_ceil(align) * align;
         let buffer_size = (padded_bytes_per_row * 600) as u64;
 
         let staging_buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {

@@ -102,10 +102,10 @@ fn test_ac3_transparency_and_palette_colors() {
     let mut trans_count = 0;
     let mut opaque_count = 0;
 
-    for px in frame.rgba.chunks_exact(4) {
+    for px in frame.rgba.as_chunks::<4>().0 {
         let alpha = px[3];
         if alpha == 0 {
-            assert_eq!(px, [0, 0, 0, 0], "Transparent pixels must have RGBA = [0, 0, 0, 0]");
+            assert_eq!(*px, [0, 0, 0, 0], "Transparent pixels must have RGBA = [0, 0, 0, 0]");
             trans_count += 1;
         } else {
             // Verify that this color matches at least one palette color
