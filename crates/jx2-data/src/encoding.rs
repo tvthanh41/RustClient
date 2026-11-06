@@ -164,3 +164,152 @@ pub fn decode_text(bytes: &[u8]) -> String {
     tcvn3_to_utf8(data)
 }
 
+/// Chuyển đổi một ký tự Unicode sang byte TCVN3 (ABC / VNTIME) tương ứng.
+/// Trả về `Some(byte)` nếu ký tự nằm trong bảng mã TCVN3 hoặc ASCII, `None` nếu không hỗ trợ.
+#[inline]
+pub fn char_to_tcvn3_byte(c: char) -> Option<u8> {
+    if c.is_ascii() {
+        return Some(c as u8);
+    }
+    match c {
+        // Chữ Đ hoa và đ thường
+        'Đ' => Some(0xA7),
+        'đ' => Some(0xAE),
+
+        // Nguyên âm A, Ă, Â thường
+        'á' => Some(0xB8),
+        'à' => Some(0xB5),
+        'ả' => Some(0xB6),
+        'ã' => Some(0xB7),
+        'ạ' => Some(0xB9),
+
+        'ă' => Some(0xA8),
+        'ắ' => Some(0xBE),
+        'ằ' => Some(0xBB),
+        'ẳ' => Some(0xBC),
+        'ẵ' => Some(0xBD),
+        'ặ' => Some(0xC6),
+
+        'â' => Some(0xA9),
+        'ấ' => Some(0xCA),
+        'ầ' => Some(0xC7),
+        'ẩ' => Some(0xC8),
+        'ẫ' => Some(0xC9),
+        'ậ' => Some(0xCB),
+
+        // Nguyên âm E, Ê thường
+        'é' => Some(0xD0),
+        'è' => Some(0xCC),
+        'ẻ' => Some(0xCD),
+        'ẽ' => Some(0xCE),
+        'ẹ' => Some(0xCF),
+
+        'ê' => Some(0xAA),
+        'ế' => Some(0xD5),
+        'ề' => Some(0xD1),
+        'ể' => Some(0xD2),
+        'ễ' => Some(0xD4),
+        'ệ' => Some(0xD6),
+
+        // Nguyên âm I thường
+        'í' => Some(0xDD),
+        'ì' => Some(0xD7),
+        'ỉ' => Some(0xD8),
+        'ĩ' => Some(0xDC),
+        'ị' => Some(0xDE),
+
+        // Nguyên âm O, Ô, Ơ thường
+        'ó' => Some(0xE3),
+        'ò' => Some(0xDF),
+        'ỏ' => Some(0xE0),
+        'õ' => Some(0xE1),
+        'ọ' => Some(0xE2),
+
+        'ô' => Some(0xAB),
+        'ố' => Some(0xE8),
+        'ồ' => Some(0xE5),
+        'ổ' => Some(0xE6),
+        'ỗ' => Some(0xE7),
+        'ộ' => Some(0xE9),
+
+        'ơ' => Some(0xAC),
+        'ớ' => Some(0xED),
+        'ờ' => Some(0xEA),
+        'ở' => Some(0xEB),
+        'ỡ' => Some(0xEC),
+        'ợ' => Some(0xEE),
+
+        // Nguyên âm U, Ư thường
+        'ú' => Some(0xF5),
+        'ù' => Some(0xEF),
+        'ủ' => Some(0xF1),
+        'ũ' => Some(0xF2),
+        'ụ' => Some(0xF4),
+
+        'ư' => Some(0xAD),
+        'ứ' => Some(0xF8),
+        'ừ' => Some(0xF6),
+        'ử' => Some(0xF7),
+        'ữ' => Some(0xF3),
+        'ự' => Some(0xFA),
+
+        // Nguyên âm Y thường
+        'ý' => Some(0xFD),
+        'ỳ' => Some(0xFB),
+        'ỷ' => Some(0xFC),
+        'ỹ' => Some(0xFE),
+
+        // Ký tự mở rộng hoa TCVN3
+        'À' => Some(0x80),
+        'Ả' => Some(0x81),
+        'Ã' => Some(0x82),
+        'Á' => Some(0x83),
+        'Ạ' => Some(0x84),
+        'Ằ' => Some(0x85),
+        'Ẳ' => Some(0x86),
+        'Ẵ' => Some(0x87),
+        'Ắ' => Some(0x88),
+        'Ặ' => Some(0x89),
+        'Ầ' => Some(0x8A),
+        'Ẩ' => Some(0x8B),
+        'Ẫ' => Some(0x8C),
+        'Ấ' => Some(0x8D),
+        'Ậ' => Some(0x8E),
+        'È' => Some(0x8F),
+        'Ẻ' => Some(0x90),
+        'Ẽ' => Some(0x91),
+        'É' => Some(0x92),
+        'Ẹ' => Some(0x93),
+        'Ề' => Some(0x94),
+        'Ể' => Some(0x95),
+        'Ễ' => Some(0x96),
+        'Ế' => Some(0x97),
+        'Ệ' => Some(0x98),
+        'Ì' => Some(0x99),
+        'Ỉ' => Some(0x9A),
+        'Ĩ' => Some(0x9B),
+        'Í' => Some(0x9C),
+        'Ị' => Some(0x9D),
+        'Ò' => Some(0x9E),
+        'Ỏ' => Some(0x9F),
+        'Õ' => Some(0xA0),
+
+        _ => None,
+    }
+}
+
+/// Chuyển đổi một chuỗi Unicode UTF-8 sang luồng byte TCVN3 (ABC).
+/// Các ký tự không nằm trong bảng mã TCVN3 sẽ được thay thế bằng ký tự `?` (0x3F).
+pub fn utf8_to_tcvn3(s: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(s.len());
+    for c in s.chars() {
+        if let Some(b) = char_to_tcvn3_byte(c) {
+            out.push(b);
+        } else {
+            out.push(b'?');
+        }
+    }
+    out
+}
+
+

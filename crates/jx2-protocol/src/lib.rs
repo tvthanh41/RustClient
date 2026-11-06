@@ -5,11 +5,14 @@
 //! quy tắc xác thực kích thước gói tin (`PacketLengthSpec`, `g_nProtocolSize` framing validator)
 //! và các cấu trúc dữ liệu gói tin `#pragma pack(1)`.
 
+pub mod codec;
 pub mod error;
 pub mod opcode;
 
+pub use codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 pub use error::ProtocolError;
 pub use opcode::{
     inspect_c2s_frame_len, inspect_s2c_frame_len, validate_c2s_frame, validate_s2c_frame,
     C2sOpcode, PacketLengthSpec, S2cOpcode,
 };
+

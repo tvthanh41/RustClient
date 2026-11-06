@@ -34,3 +34,4 @@ pub enum ProtocolError {
     #[error("packet serialization error: {0}")]
     SerializeError(String),
 }
+

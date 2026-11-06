@@ -6,7 +6,7 @@
 
 ### Phase 1: Core Protocol Foundation & Binary Serialization
 - [x] [`Task-05-01.md`](./Task-05-01.md) — Khởi tạo crate `jx2-protocol`, bảng `C2sOpcode` (71 mã `0x23..=0x6f`), `S2cOpcode` và bộ kiểm tra kích thước gói tin theo `g_nProtocolSize` (`VA 0x01e98620` & `VA 0x0067b834`).
-- [ ] [`Task-05-02.md`](./Task-05-02.md) — Xây dựng `PacketReader`, `PacketWriter` (Unaligned Little-Endian `#pragma pack(1)`) và tiện ích chuỗi cố định/biến thiên TCVN3 $\leftrightarrow$ UTF-8 tích hợp `jx2-core::encoding`.
+- [x] [`Task-05-02.md`](./Task-05-02.md) — Xây dựng `PacketReader`, `PacketWriter` (Unaligned Little-Endian `#pragma pack(1)`) và tiện ích chuỗi cố định/biến thiên TCVN3 $\leftrightarrow$ UTF-8 tích hợp `jx2-core::encoding`.
 
 ### Phase 2: Player, Entity & Spatial Synchronization
 - [ ] [`Task-05-03.md`](./Task-05-03.md) — Định nghĩa gói tin đồng bộ Player chuẩn 2021: `S2C_CurPlayerSync` (`0x22`, 14B), `S2C_PlayerNormalSync` (`0x23`, 273B với `i64 Exp`), `S2C_PlayerAttrSync` (`0x32` 6B / `0x33` 10B), `C2S_PlayerAddProperty` (`0x28`, 11B).

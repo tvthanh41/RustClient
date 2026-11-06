@@ -7,7 +7,7 @@ pub mod tab;
 pub mod types;
 
 pub use cache::TableCache;
-pub use encoding::{decode_text, tcvn3_byte_to_char, tcvn3_to_utf8};
+pub use encoding::{char_to_tcvn3_byte, decode_text, tcvn3_byte_to_char, tcvn3_to_utf8, utf8_to_tcvn3};
 pub use error::DataError;
 pub use ini::{IniDocument, DEFAULT_SECTION};
 pub use loader::{load_ini_from_file, load_ini_from_vfs, load_tab_from_file, load_tab_from_vfs};
