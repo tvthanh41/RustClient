@@ -17,5 +17,5 @@
 
 ### Phase 4: Render Địa Hình Batch Quad, Ánh Sáng Ngày/Đêm & Tương Tác Bản Đồ
 - [x] [`Task-06-06.md`](./Task-06-06.md) — Viết Shader WGSL (`terrain.wgsl`), bảng nội suy ánh sáng ngày/đêm `[TIMEAMBIENT]` (`MIDNIGHT`..`EVENING`) và `TerrainRenderer` gom Batch Quad (`max_batched_quad_count=4096`, Frustum Culling 2D).
-- [ ] [`Task-06-07.md`](./Task-06-07.md) — Tích hợp `CameraController`, tương tác Click chuột trên bản đồ (`Screen -> World -> Region/Cell/Obstacle`), facade `WorldMapScene` và kiểm thử tích hợp toàn trình `jx2-render`.
+- [x] [`Task-06-07.md`](./Task-06-07.md) — Tích hợp `CameraController`, tương tác Click chuột trên bản đồ (`Screen -> World -> Region/Cell/Obstacle`), facade `WorldMapScene` và kiểm thử tích hợp toàn trình `jx2-render`.
 

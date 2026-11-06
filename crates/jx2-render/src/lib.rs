@@ -3,14 +3,17 @@
 //! Rebuilt for modern cross-platform architectures (Vulkan / Metal / DirectX 12) via WebGPU (`wgpu`).
 
 pub mod atlas;
+pub mod camera_controller;
 pub mod context;
 pub mod coords;
 pub mod error;
 pub mod map_data;
 pub mod region_grid;
+pub mod scene;
 pub mod terrain;
 
 pub use atlas::{AtlasAllocation, ShelfAtlasPacker, TerrainTextureAtlas, TileAtlasKey, UvRect};
+pub use camera_controller::{CameraController, CameraMode, MapPickResult, MAX_ZOOM, MIN_ZOOM};
 pub use context::{GraphicsContext, RenderConfig};
 pub use coords::{
     map_to_mps, mps_to_map, IsometricCamera, MapCellCoord, RegionCoord, ScreenCoord, WorldMpsCoord,
@@ -24,6 +27,7 @@ pub use map_data::{
     WorFile,
 };
 pub use region_grid::{ActiveRegionGrid, RegionUpdateDiff, DEFAULT_GRID_CACHE_CAPACITY};
+pub use scene::WorldMapScene;
 pub use terrain::{
     CameraUniform, TerrainBatchBuilder, TerrainQuadVertex, TerrainRenderer, TimeAmbientTable,
     DEFAULT_MAX_BATCHED_QUAD_COUNT,

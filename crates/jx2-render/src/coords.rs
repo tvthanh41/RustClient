@@ -315,6 +315,12 @@ impl IsometricCamera {
         self.viewport_height = height;
     }
 
+    /// Sets the camera zoom factor directly.
+    #[inline]
+    pub fn set_zoom(&mut self, zoom: i32) {
+        self.zoom = zoom;
+    }
+
     /// Computes the zoom scale multiplier (`VA 0x1002a2ff`, `0x1011d508`).
     ///
     /// Formula: `(zoom - 1000) / 4500.0`.
