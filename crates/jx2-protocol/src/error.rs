@@ -12,6 +12,9 @@ pub enum ProtocolError {
     #[error("unknown S2C opcode: 0x{0:02x}")]
     UnknownS2cOpcode(u8),
 
+    #[error("invalid sub-opcode 0x{sub_opcode:02x} for opcode 0x{opcode:02x}")]
+    InvalidSubOpcode { opcode: u8, sub_opcode: u8 },
+
     #[error("unexpected end of frame: expected at least {expected} bytes, but got {actual}")]
     UnexpectedEof { expected: usize, actual: usize },
 

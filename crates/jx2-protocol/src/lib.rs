@@ -6,12 +6,14 @@
 //! và các cấu trúc dữ liệu gói tin `#pragma pack(1)`.
 
 pub mod codec;
+pub mod combat;
 pub mod error;
 pub mod npc;
 pub mod opcode;
 pub mod player;
 
 pub use codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
+pub use combat::{C2sPkCommand, C2sSetQuickBar, S2cObjAddSync, S2cSkillExpSync, S2cSkillLevelSync};
 pub use error::ProtocolError;
 pub use npc::{
     C2sNpcCommandSync, C2sNpcImmedCommandSync, NpcCommandKind, PackedNpcPosition, S2cNpcCommandSync,

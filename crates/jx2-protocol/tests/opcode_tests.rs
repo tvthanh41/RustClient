@@ -150,10 +150,14 @@ fn test_opcode_specs() {
     assert_eq!(C2sOpcode::PlayerMoveItem.length_spec(), PacketLengthSpec::Fixed(7));
     assert_eq!(C2sOpcode::PlayerAddProperty.length_spec(), PacketLengthSpec::Fixed(11));
     assert_eq!(C2sOpcode::Team.length_spec(), PacketLengthSpec::Fixed(10));
-    assert_eq!(C2sOpcode::Pk.length_spec(), PacketLengthSpec::Fixed(2));
+    assert_eq!(C2sOpcode::Pk.length_spec(), PacketLengthSpec::VariableSubOpcode { min_size: 6 });
+    assert_eq!(C2sOpcode::SetQuickBar.length_spec(), PacketLengthSpec::Fixed(10));
 
     assert_eq!(S2cOpcode::CurPlayerSync.length_spec(), PacketLengthSpec::Fixed(14));
     assert_eq!(S2cOpcode::PlayerNormalSync.length_spec(), PacketLengthSpec::Fixed(273));
+    assert_eq!(S2cOpcode::SkillLevelSync.length_spec(), PacketLengthSpec::Fixed(7));
+    assert_eq!(S2cOpcode::SkillExpSync.length_spec(), PacketLengthSpec::Fixed(9));
+    assert_eq!(S2cOpcode::ObjAddSync.length_spec(), PacketLengthSpec::Fixed(21));
     assert_eq!(S2cOpcode::NpcCommandSync.length_spec(), PacketLengthSpec::Fixed(23));
     assert_eq!(S2cOpcode::NpcMinSync.length_spec(), PacketLengthSpec::Fixed(9));
     assert_eq!(S2cOpcode::NpcMedSync.length_spec(), PacketLengthSpec::Fixed(21));

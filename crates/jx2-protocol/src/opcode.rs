@@ -105,7 +105,7 @@ impl C2sOpcode {
             Self::PlayerAddProperty => PacketLengthSpec::Fixed(11),
             Self::SetQuickBar => PacketLengthSpec::Fixed(10),
             Self::Team => PacketLengthSpec::Fixed(10),
-            Self::Pk => PacketLengthSpec::Fixed(2),
+            Self::Pk => PacketLengthSpec::VariableSubOpcode { min_size: 6 },
             Self::ItemBeset => PacketLengthSpec::Fixed(10),
             Self::IdentifyItem => PacketLengthSpec::Fixed(6),
             Self::ItemCompose => PacketLengthSpec::Fixed(10),
