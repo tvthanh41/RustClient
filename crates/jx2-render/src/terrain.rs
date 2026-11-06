@@ -290,8 +290,10 @@ impl TerrainBatchBuilder {
                 if let Some(alloc) = atlas.packer().get(&key) {
                     let x0 = screen.x;
                     let y0 = screen.y;
-                    let x1 = x0 + (alloc.width as f32) * scale;
-                    let y1 = y0 + (alloc.height as f32) * scale;
+                    // Add 0.5px subpixel overlap to ensure adjacent rasterized quads
+                    // seamlessly join without any 1px background gaps.
+                    let x1 = x0 + (alloc.width as f32) * scale + 0.5;
+                    let y1 = y0 + (alloc.height as f32) * scale + 0.5;
 
                     // 2D Viewport Frustum Culling
                     if x1 < 0.0 || x0 > vp_w || y1 < 0.0 || y0 > vp_h {

@@ -232,10 +232,14 @@ impl ShelfAtlasPacker {
             (alloc_x, alloc_y)
         };
 
-        let u0 = alloc_x as f32 / self.width as f32;
-        let v0 = alloc_y as f32 / self.height as f32;
-        let u1 = (alloc_x + tile_w) as f32 / self.width as f32;
-        let v1 = (alloc_y + tile_h) as f32 / self.height as f32;
+        // Inset UV coordinates by half a texel (0.5px) to prevent bilinear filtering
+        // from sampling outside the tile boundary into the padding, eliminating dark seam lines.
+        let half_u = 0.5 / self.width as f32;
+        let half_v = 0.5 / self.height as f32;
+        let u0 = alloc_x as f32 / self.width as f32 + half_u;
+        let v0 = alloc_y as f32 / self.height as f32 + half_v;
+        let u1 = (alloc_x + tile_w) as f32 / self.width as f32 - half_u;
+        let v1 = (alloc_y + tile_h) as f32 / self.height as f32 - half_v;
 
         let alloc = AtlasAllocation {
             key,
@@ -273,7 +277,7 @@ impl TerrainTextureAtlas {
     /// If `device` is provided, allocates an underlying `wgpu::Texture` (Rgba8Unorm),
     /// `wgpu::TextureView`, and nearest-neighbor `wgpu::Sampler`.
     pub fn new(width: u32, height: u32, device: Option<&wgpu::Device>) -> Self {
-        let packer = ShelfAtlasPacker::new(width, height, 1);
+        let packer = ShelfAtlasPacker::new(width, height, 2);
         let cpu_pixels = vec![0u8; (width * height * 4) as usize];
 
         let (texture, view, sampler) = if let Some(dev) = device {
@@ -386,48 +390,141 @@ impl TerrainTextureAtlas {
         // Allocate space
         let alloc = self.packer.allocate(key, width, height)?;
 
-        // Blit rows into CPU shadow buffer
-        let atlas_w = self.packer.width();
+        let atlas_w = self.packer.width() as usize;
+        let atlas_h = self.packer.height() as usize;
         let bytes_per_pixel = 4usize;
         let row_pitch = (width as usize) * bytes_per_pixel;
 
-        for r in 0..height as usize {
+        let alloc_x = alloc.x as usize;
+        let alloc_y = alloc.y as usize;
+        let w = width as usize;
+        let h = height as usize;
+
+        // Blit core rows into CPU shadow buffer and extrude horizontal edges into 1px padding
+        for r in 0..h {
             let src_start = r * row_pitch;
             let src_end = src_start + row_pitch;
 
-            let dst_y = (alloc.y as usize) + r;
-            let dst_x = alloc.x as usize;
-            let dst_start = (dst_y * (atlas_w as usize) + dst_x) * bytes_per_pixel;
+            let dst_y = alloc_y + r;
+            let dst_start = (dst_y * atlas_w + alloc_x) * bytes_per_pixel;
             let dst_end = dst_start + row_pitch;
 
             self.cpu_pixels[dst_start..dst_end].copy_from_slice(&rgba[src_start..src_end]);
+
+            // Extrude left edge pixel into (alloc_x - 1)
+            if alloc_x > 0 {
+                let left_dst = (dst_y * atlas_w + (alloc_x - 1)) * bytes_per_pixel;
+                self.cpu_pixels[left_dst..left_dst + 4]
+                    .copy_from_slice(&rgba[src_start..src_start + 4]);
+            }
+            // Extrude right edge pixel into (alloc_x + w)
+            if alloc_x + w < atlas_w {
+                let right_dst = (dst_y * atlas_w + (alloc_x + w)) * bytes_per_pixel;
+                self.cpu_pixels[right_dst..right_dst + 4]
+                    .copy_from_slice(&rgba[src_end - 4..src_end]);
+            }
         }
 
-        // Sync to GPU texture if queue and texture exist
+        // Extrude top edge row into (alloc_y - 1)
+        if alloc_y > 0 {
+            let top_dst = ((alloc_y - 1) * atlas_w + alloc_x) * bytes_per_pixel;
+            self.cpu_pixels[top_dst..top_dst + row_pitch].copy_from_slice(&rgba[0..row_pitch]);
+            if alloc_x > 0 {
+                let corner_dst = ((alloc_y - 1) * atlas_w + (alloc_x - 1)) * bytes_per_pixel;
+                self.cpu_pixels[corner_dst..corner_dst + 4].copy_from_slice(&rgba[0..4]);
+            }
+            if alloc_x + w < atlas_w {
+                let corner_dst = ((alloc_y - 1) * atlas_w + (alloc_x + w)) * bytes_per_pixel;
+                self.cpu_pixels[corner_dst..corner_dst + 4]
+                    .copy_from_slice(&rgba[row_pitch - 4..row_pitch]);
+            }
+        }
+
+        // Extrude bottom edge row into (alloc_y + h)
+        if alloc_y + h < atlas_h {
+            let bot_dst = ((alloc_y + h) * atlas_w + alloc_x) * bytes_per_pixel;
+            let last_row_src = (h - 1) * row_pitch;
+            self.cpu_pixels[bot_dst..bot_dst + row_pitch]
+                .copy_from_slice(&rgba[last_row_src..last_row_src + row_pitch]);
+            if alloc_x > 0 {
+                let corner_dst = ((alloc_y + h) * atlas_w + (alloc_x - 1)) * bytes_per_pixel;
+                self.cpu_pixels[corner_dst..corner_dst + 4]
+                    .copy_from_slice(&rgba[last_row_src..last_row_src + 4]);
+            }
+            if alloc_x + w < atlas_w {
+                let corner_dst = ((alloc_y + h) * atlas_w + (alloc_x + w)) * bytes_per_pixel;
+                self.cpu_pixels[corner_dst..corner_dst + 4]
+                    .copy_from_slice(&rgba[last_row_src + row_pitch - 4..last_row_src + row_pitch]);
+            }
+        }
+
+        // Sync to GPU texture with 1px extruded border if queue and texture exist
         if let (Some(q), Some(tex)) = (queue, &self.texture) {
-            q.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: tex,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d {
-                        x: alloc.x,
-                        y: alloc.y,
-                        z: 0,
+            let can_extrude =
+                alloc_x > 0 && alloc_y > 0 && alloc_x + w < atlas_w && alloc_y + h < atlas_h;
+            if can_extrude {
+                let ext_w = (width + 2) as usize;
+                let ext_h = (height + 2) as usize;
+                let mut ext_buf = vec![0u8; ext_w * ext_h * 4];
+                let ext_row_pitch = ext_w * 4;
+
+                for row in 0..ext_h {
+                    let atlas_row = (alloc_y - 1) + row;
+                    let atlas_col_start = (alloc_x - 1) * 4;
+                    let src_idx = atlas_row * atlas_w * 4 + atlas_col_start;
+                    let dst_idx = row * ext_row_pitch;
+                    ext_buf[dst_idx..dst_idx + ext_row_pitch]
+                        .copy_from_slice(&self.cpu_pixels[src_idx..src_idx + ext_row_pitch]);
+                }
+
+                q.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: tex,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d {
+                            x: (alloc.x - 1),
+                            y: (alloc.y - 1),
+                            z: 0,
+                        },
+                        aspect: wgpu::TextureAspect::All,
                     },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                rgba,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(width * 4),
-                    rows_per_image: Some(height),
-                },
-                wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-            );
+                    &ext_buf,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some((ext_w * 4) as u32),
+                        rows_per_image: Some(ext_h as u32),
+                    },
+                    wgpu::Extent3d {
+                        width: (width + 2),
+                        height: (height + 2),
+                        depth_or_array_layers: 1,
+                    },
+                );
+            } else {
+                q.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: tex,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d {
+                            x: alloc.x,
+                            y: alloc.y,
+                            z: 0,
+                        },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    rgba,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(width * 4),
+                        rows_per_image: Some(height),
+                    },
+                    wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
         }
 
         Ok(alloc)
