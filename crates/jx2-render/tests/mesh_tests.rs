@@ -96,6 +96,7 @@ fn test_ac1_and_ac2_real_mesh_parsing() {
     assert_eq!(mesh_wea.bone_count(), 0);
     assert_eq!(mesh_wea.socket_count(), 0);
     assert!(!mesh_wea.is_skinned());
+    assert!(mesh_wea.vertices.iter().any(|v| v.position[0] > 70.0));
 }
 
 #[test]

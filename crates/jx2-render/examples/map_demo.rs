@@ -1100,7 +1100,14 @@ impl ApplicationHandler for MapDemoApp {
                             self.is_attacking = true;
                             self.attack_timer = 0.0;
                             self.blade_trail.clear();
-                            self.set_action(LogicalAction::Attack1);
+                            // Alternate between Attack1 and Attack2 on successive presses
+                            let next_attack = if self.current_action == LogicalAction::Attack1 {
+                                LogicalAction::Attack2
+                            } else {
+                                LogicalAction::Attack1
+                            };
+                            self.current_action = next_attack;
+                            self.update_action_animation();
                         }
                         PhysicalKey::Code(WinitKeyCode::KeyM) => {
                             self.is_mounted = !self.is_mounted;
@@ -1255,7 +1262,7 @@ impl ApplicationHandler for MapDemoApp {
                         let base_pos =
                             transform_point_row_major([0.0, 0.0, 0.0], &rw.world_transform);
                         let tip_pos =
-                            transform_point_row_major([0.0, 0.0, -90.0], &rw.world_transform);
+                            transform_point_row_major([75.0, 0.0, 0.0], &rw.world_transform);
                         self.blade_trail
                             .push_sample(tip_pos, base_pos, self.total_time_ms);
                     } else {
@@ -1276,7 +1283,13 @@ impl ApplicationHandler for MapDemoApp {
                         );
                     }
 
-                    if self.attack_timer > 0.65 {
+                    let attack_duration = self
+                        .paperdoll
+                        .current_clip_duration_ms()
+                        .map(|ms| ms / 1000.0)
+                        .unwrap_or(0.95);
+
+                    if self.attack_timer >= attack_duration {
                         self.is_attacking = false;
                         self.blade_trail.clear();
                         let next_act = if self.is_moving {

@@ -422,4 +422,35 @@ fn test_real_client_npcres_registry_load_and_lookup() {
         r"\image\player\MA_STD\空手普通站立.ani"
     );
     assert!(vfs.contains_hash(jx2_render::hash_gbk_path(&unarmed.body_ani_path)));
+
+    // Attack1 & Attack2 resolution tests with blade (单刀1c)
+    let atk1_res = registry
+        .resolve_default_player_paperdoll(
+            &vfs,
+            CharacterBodyType::StandardMale,
+            false,
+            Some("单刀1c"),
+            LogicalAction::Attack1,
+        )
+        .expect("Resolve Attack1 player");
+    assert_eq!(
+        atk1_res.body_ani_path,
+        r"\image\player\MA_STD\单手类剑攻击00.ani"
+    );
+    assert!(vfs.contains_hash(jx2_render::hash_gbk_path(&atk1_res.body_ani_path)));
+
+    let atk2_res = registry
+        .resolve_default_player_paperdoll(
+            &vfs,
+            CharacterBodyType::StandardMale,
+            false,
+            Some("单刀1c"),
+            LogicalAction::Attack2,
+        )
+        .expect("Resolve Attack2 player");
+    assert_eq!(
+        atk2_res.body_ani_path,
+        r"\image\player\MA_STD\单手类剑攻击01.ani"
+    );
+    assert!(vfs.contains_hash(jx2_render::hash_gbk_path(&atk2_res.body_ani_path)));
 }

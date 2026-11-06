@@ -432,6 +432,14 @@ impl PaperdollCharacter {
         self.elapsed_ms = 0.0;
     }
 
+    /// Returns the duration in milliseconds of the current skeletal animation clip, if available.
+    pub fn current_clip_duration_ms(&self) -> Option<f32> {
+        self.body
+            .as_ref()
+            .and_then(|b| b.get_active_clip())
+            .map(|c| c.total_duration_ms())
+    }
+
     /// Advances animation playback time and synchronizes all part transforms and sockets.
     pub fn update(&mut self, dt_ms: f32) {
         let effective_speed = (self.speed_percent / 100.0).max(0.01);

@@ -519,7 +519,7 @@ impl NpcResRegistry {
 
         // 6. Action animation name
         let action_col = action.as_str();
-        let action_name = if is_mounted {
+        let explicit_action = if is_mounted {
             self.mounted_actions
                 .get(&(weapon_name.to_string(), action_col.to_string()))
                 .or_else(|| {
@@ -527,7 +527,6 @@ impl NpcResRegistry {
                         .get(&("空手".to_string(), action_col.to_string()))
                 })
                 .cloned()
-                .unwrap_or_else(|| "空手普通站立".to_string())
         } else {
             self.unmounted_actions
                 .get(&(weapon_name.to_string(), action_col.to_string()))
@@ -536,7 +535,151 @@ impl NpcResRegistry {
                         .get(&("空手".to_string(), action_col.to_string()))
                 })
                 .cloned()
-                .unwrap_or_else(|| "空手普通站立".to_string())
+        };
+
+        let action_name = if let Some(act) = explicit_action {
+            act
+        } else {
+            // Unmounted action table has no attack columns (Attack1, Attack2, CritAttack).
+            // Derive the standard attack animation based on weapon class and stance associations.
+            let is_attack = matches!(
+                action,
+                LogicalAction::Attack1 | LogicalAction::Attack2 | LogicalAction::CritAttack
+            );
+            if is_attack {
+                let stand_act = self
+                    .unmounted_actions
+                    .get(&(weapon_name.to_string(), "战斗站立".to_string()))
+                    .or_else(|| {
+                        self.unmounted_actions
+                            .get(&(weapon_name.to_string(), "普通站立".to_string()))
+                    });
+
+                let is_pen = weapon_name.contains("笔");
+                let is_single_handed = stand_act.is_some_and(|s| s.contains("单手类"))
+                    || weapon_name.contains("单")
+                    || weapon_name.contains("刀")
+                    || weapon_name.contains("剑")
+                    || is_pen;
+                let is_two_handed = stand_act.is_some_and(|s| s.contains("双手类"))
+                    || weapon_name.contains("棍");
+                let is_spear = stand_act.is_some_and(|s| s.contains("枪"))
+                    || weapon_name.contains("枪");
+                let is_bow = stand_act.is_some_and(|s| s.contains("弓"))
+                    || weapon_name.contains("弓");
+                let is_dual_blades = stand_act.is_some_and(|s| s.contains("双刀"))
+                    || weapon_name.contains("双刀");
+                let is_claw = stand_act.is_some_and(|s| s.contains("爪"))
+                    || weapon_name.contains("爪");
+                let is_hidden_weapon = stand_act.is_some_and(|s| s.contains("暗器"))
+                    || weapon_name.contains("暗器");
+
+                if is_mounted {
+                    match action {
+                        LogicalAction::Attack1 => {
+                            if is_spear {
+                                "骑马枪攻击00"
+                            } else if is_bow {
+                                "骑马弓攻击00"
+                            } else {
+                                "骑马单手类站立"
+                            }
+                        }
+                        LogicalAction::Attack2 => {
+                            if is_spear {
+                                "骑马枪攻击01"
+                            } else if is_bow {
+                                "骑马弓攻击01"
+                            } else {
+                                "骑马单手类站立"
+                            }
+                        }
+                        LogicalAction::CritAttack => {
+                            if is_spear {
+                                "骑马枪暴击"
+                            } else if is_bow {
+                                "骑马弓暴击"
+                            } else {
+                                "骑马单手类站立"
+                            }
+                        }
+                        _ => "骑马单手类站立",
+                    }
+                    .to_string()
+                } else {
+                    match action {
+                        LogicalAction::Attack1 => {
+                            if is_pen {
+                                "单手类笔攻击00"
+                            } else if is_single_handed {
+                                "单手类剑攻击00"
+                            } else if is_two_handed {
+                                "双手类棍攻击00"
+                            } else if is_spear {
+                                "枪攻击00"
+                            } else if is_bow {
+                                "弓攻击00"
+                            } else if is_dual_blades {
+                                "双刀攻击00"
+                            } else if is_claw {
+                                "爪攻击00"
+                            } else if is_hidden_weapon {
+                                "暗器攻击"
+                            } else {
+                                "空手攻击00"
+                            }
+                        }
+                        LogicalAction::Attack2 => {
+                            if is_pen {
+                                "单手类笔攻击01"
+                            } else if is_single_handed {
+                                "单手类剑攻击01"
+                            } else if is_two_handed {
+                                "双手类棍攻击01"
+                            } else if is_spear {
+                                "枪攻击01"
+                            } else if is_bow {
+                                "弓攻击01"
+                            } else if is_dual_blades {
+                                "双刀攻击01"
+                            } else if is_claw {
+                                "爪攻击01"
+                            } else if is_hidden_weapon {
+                                "暗器攻击"
+                            } else {
+                                "空手攻击01"
+                            }
+                        }
+                        LogicalAction::CritAttack => {
+                            if is_pen {
+                                "单手类笔暴击"
+                            } else if is_single_handed {
+                                "单手类剑暴击"
+                            } else if is_two_handed {
+                                "双手类棍暴击"
+                            } else if is_spear {
+                                "枪暴击"
+                            } else if is_bow {
+                                "弓暴击"
+                            } else if is_dual_blades {
+                                "双刀暴击"
+                            } else if is_claw {
+                                "爪暴击"
+                            } else if is_hidden_weapon {
+                                "暗器暴击"
+                            } else {
+                                "空手暴击"
+                            }
+                        }
+                        _ => "空手普通站立",
+                    }
+                    .to_string()
+                }
+            } else if is_mounted {
+                "骑马空手站立".to_string()
+            } else {
+                "空手普通站立".to_string()
+            }
         };
 
         let body_ani_path = format!(
