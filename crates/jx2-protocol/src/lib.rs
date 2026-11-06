@@ -12,6 +12,7 @@ pub mod item;
 pub mod npc;
 pub mod opcode;
 pub mod player;
+pub mod social;
 
 pub use codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 pub use combat::{C2sPkCommand, C2sSetQuickBar, S2cObjAddSync, S2cSkillExpSync, S2cSkillLevelSync};
@@ -32,5 +33,9 @@ pub use opcode::{
 pub use player::{
     decode_sex_and_series, encode_sex_and_series, C2sPlayerAddProperty, FiveElementsSeries,
     RoleSex, S2cCurPlayerSync, S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerNormalSync,
+};
+pub use social::{
+    C2sNotifyEnvelope, C2sPlayerSelectResult, C2sTeamCmd, S2cPlayerShowChat, S2cTeamSync,
+    TeamSubCmd,
 };
 

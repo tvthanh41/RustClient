@@ -267,3 +267,4 @@ fn test_trade_all_commands_roundtrip() {
     cmd.encode(&mut writer).unwrap();
     assert_eq!(writer.freeze().len(), 6);
 }
+
