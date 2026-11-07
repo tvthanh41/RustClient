@@ -196,3 +196,10 @@ Chỉ sau khi người dùng phản hồi rõ ràng là đồng ý / OK:
 - [ ] Chạy `cargo test --all` vượt qua 100% trên toàn workspace.
 - [ ] Đang đứng đúng trên branch của tính năng (`feat/FEAT-XX-...`).
 - [ ] **Đã trình bày báo cáo tổng thể và được Người Dùng xác nhận OK/phê duyệt merge về `main`.**
+---
+
+## Quy Tắc Bắt Buộc Khi Nghiên Cứu Binary (RE)
+
+Trước khi kết luận *"không đọc được / không tìm thấy / bị pack nên không thể"*, **bắt buộc** tuân theo [docs/REVERSE_ENGINEERING_WORKFLOW.md](file:///d:/Games/Volam/RustClient/docs/REVERSE_ENGINEERING_WORKFLOW.md) và mục **"Quy Tắc Bắt Buộc Khi Nghiên Cứu Binary"** trong [AGENTS.md](file:///d:/Games/Volam/RustClient/AGENTS.md).
+
+Tóm tắt: kiểm kê **mọi** binary → ưu tiên binary không pack (Shiina.dll , represent3.dll, Engine.dll) → chứng minh "packed" bằng bằng chứng PE → trích phần đọc được (imports/resources) → dynamic (Frida) nếu cần → kết luận kèm SHA-256/offset/lệnh tái lập.
