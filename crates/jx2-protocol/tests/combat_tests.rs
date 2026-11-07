@@ -193,21 +193,18 @@ fn test_obj_add_sync_roundtrip_and_size() {
 
 #[test]
 fn test_set_quick_bar_roundtrip_and_size() {
-    let packet = C2sSetQuickBar::new(0, 3, 1, 1024, 20);
+    let packet = C2sSetQuickBar::new(3, 1, 4, 0, 1024);
     assert_eq!(packet.opcode(), 0x29);
-    assert_eq!(C2sSetQuickBar::PACKET_SIZE, 10);
+    assert_eq!(C2sSetQuickBar::PACKET_SIZE, 9);
 
     let mut writer = PacketWriter::new();
     packet.encode(&mut writer).unwrap();
     let bytes = writer.freeze();
 
-    assert_eq!(bytes.len(), 10);
+    assert_eq!(bytes.len(), 9);
     assert_eq!(bytes[0], 0x29);
-    assert_eq!(bytes[1], 0); // page
-    assert_eq!(bytes[2], 3); // slot
-    assert_eq!(bytes[3], 1); // item_or_skill_type
-    assert_eq!(&bytes[4..8], &1024u32.to_le_bytes());
-    assert_eq!(&bytes[8..10], &20u16.to_le_bytes());
+    assert_eq!(&bytes[1..5], &packet.packed_slot().to_le_bytes());
+    assert_eq!(&bytes[5..9], &1024i32.to_le_bytes());
 
     let mut reader = PacketReader::new(&bytes);
     let decoded = C2sSetQuickBar::decode(&mut reader).unwrap();

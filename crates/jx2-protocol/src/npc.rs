@@ -505,7 +505,8 @@ impl GamePacket for S2cNpcNormalSync {
 impl EncodePacket for S2cNpcNormalSync {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
         writer.write_u8(self.opcode());
-        let name_bytes = jx2_data::utf8_to_tcvn3(&self.name);
+        let mut name_bytes = jx2_data::utf8_to_tcvn3(&self.name);
+        name_bytes.push(0); // SO2GameSvrD @ 0x006496e3: wLength = 299 + strlen; total_len = 300 + strlen
         let total_len = 299 + name_bytes.len();
         let w_len = (total_len - 1) as u16;
         writer.write_u16_le(w_len);
@@ -534,10 +535,10 @@ impl DecodePacket for S2cNpcNormalSync {
         }
         let w_len = reader.read_u16_le()? as usize;
         let total_len = w_len + 1;
-        if total_len < 299 {
+        if total_len < 300 {
             return Err(ProtocolError::LengthMismatch {
                 opcode: 0x24,
-                expected: 299,
+                expected: 300,
                 actual: total_len,
             });
         }
@@ -550,8 +551,14 @@ impl DecodePacket for S2cNpcNormalSync {
         let camp_and_flag = reader.read_u8()?;
         let appearance_data = reader.read_fixed_array::<241>()?;
         let title = reader.read_fixed_tcvn3_str(32)?;
-        let name_len = total_len - 299;
-        let name = reader.read_variable_tcvn3_str(name_len)?;
+        let name_bytes_len = total_len - 299;
+        let raw_name = reader.read_bytes(name_bytes_len)?;
+        let trimmed_name = if let Some((&0, rest)) = raw_name.split_last() {
+            rest
+        } else {
+            raw_name
+        };
+        let name = jx2_data::tcvn3_to_utf8(trimmed_name);
 
         Ok(Self {
             npc_id,

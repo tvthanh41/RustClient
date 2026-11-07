@@ -37,7 +37,7 @@ pub use player::{
     RoleSex, S2cCurPlayerSync, S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerNormalSync,
 };
 pub use social::{
-    C2sNotifyEnvelope, C2sPlayerSelectResult, C2sTeamCmd, S2cPlayerShowChat, S2cTeamSync,
-    TeamSubCmd,
+    C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, C2sPlayerSelectResult, C2sTeamCmd, S2cPlayerShowChat,
+    S2cTeamSync, TeamSubCmd,
 };
 

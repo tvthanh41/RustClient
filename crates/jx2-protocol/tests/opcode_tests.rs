@@ -91,10 +91,10 @@ fn test_variable_u16_validation_formula() {
     // expected_total_len = wLength + 1
     // Total buffer size must match expected_total_len!
 
-    // Test C2S_NotifyBig (0x55)
+    // Test C2S_DynChannelMsg (0x4b)
     // Suppose payload total_len = 50. Then wLength = 49 (0x0031).
     let mut packet = vec![0u8; 50];
-    packet[0] = 0x55;
+    packet[0] = 0x4b;
     let w_len: u16 = 49;
     packet[1..3].copy_from_slice(&w_len.to_le_bytes());
 
@@ -103,13 +103,13 @@ fn test_variable_u16_validation_formula() {
 
     // Header incomplete (< 3 bytes)
     assert_eq!(
-        validate_c2s_frame(&[0x55, 0x10]),
+        validate_c2s_frame(&[0x4b, 0x10]),
         Err(ProtocolError::UnexpectedEof { expected: 3, actual: 2 })
     );
 
     // Mismatched total len
     let mut bad_packet = vec![0u8; 40];
-    bad_packet[0] = 0x55;
+    bad_packet[0] = 0x4b;
     let w_len_large: u16 = 80;
     bad_packet[1..3].copy_from_slice(&w_len_large.to_le_bytes());
     // total_len = 81, actual = 40
@@ -150,15 +150,24 @@ fn test_opcode_specs() {
     assert_eq!(C2sOpcode::PlayerMoveItem.length_spec(), PacketLengthSpec::Fixed(7));
     assert_eq!(C2sOpcode::PlayerAddProperty.length_spec(), PacketLengthSpec::Fixed(11));
     assert_eq!(C2sOpcode::Team.length_spec(), PacketLengthSpec::Fixed(10));
-    assert_eq!(C2sOpcode::Pk.length_spec(), PacketLengthSpec::VariableSubOpcode { min_size: 6 });
-    assert_eq!(C2sOpcode::SetQuickBar.length_spec(), PacketLengthSpec::Fixed(10));
+    assert_eq!(C2sOpcode::Pk.length_spec(), PacketLengthSpec::Range { min: 7, max: 14 });
+    assert_eq!(C2sOpcode::SetQuickBar.length_spec(), PacketLengthSpec::Fixed(9));
+    assert_eq!(C2sOpcode::Notify.length_spec(), PacketLengthSpec::Fixed(6));
+    assert_eq!(C2sOpcode::NotifyBig.length_spec(), PacketLengthSpec::Fixed(10));
+    assert_eq!(
+        C2sOpcode::PlayerSelectResult.length_spec(),
+        PacketLengthSpec::VariableU32AtOffset1 { min_size: 18, max_size: 4096 }
+    );
 
     assert_eq!(S2cOpcode::CurPlayerSync.length_spec(), PacketLengthSpec::Fixed(14));
     assert_eq!(S2cOpcode::PlayerNormalSync.length_spec(), PacketLengthSpec::Fixed(273));
     assert_eq!(S2cOpcode::SkillLevelSync.length_spec(), PacketLengthSpec::Fixed(7));
     assert_eq!(S2cOpcode::SkillExpSync.length_spec(), PacketLengthSpec::Fixed(9));
     assert_eq!(S2cOpcode::ObjAddSync.length_spec(), PacketLengthSpec::Fixed(21));
-    assert_eq!(S2cOpcode::NpcCommandSync.length_spec(), PacketLengthSpec::Fixed(23));
+    assert_eq!(
+        S2cOpcode::NpcCommandSync.length_spec(),
+        PacketLengthSpec::VariableU32AtOffset1 { min_size: 23, max_size: 31 }
+    );
     assert_eq!(S2cOpcode::NpcMinSync.length_spec(), PacketLengthSpec::Fixed(9));
     assert_eq!(S2cOpcode::NpcMedSync.length_spec(), PacketLengthSpec::Fixed(21));
     assert_eq!(S2cOpcode::PingResponse.length_spec(), PacketLengthSpec::Fixed(5));

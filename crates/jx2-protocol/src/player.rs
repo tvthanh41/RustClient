@@ -429,8 +429,8 @@ impl DecodePacket for S2cPlayerAttr2Sync {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct C2sPlayerAddProperty {
     pub add_strength: i16,
-    pub add_dexterity: i16,
     pub add_vitality: i16,
+    pub add_dexterity: i16,
     pub add_energy: i16,
     pub add_insight: i16,
 }
@@ -438,17 +438,20 @@ pub struct C2sPlayerAddProperty {
 impl C2sPlayerAddProperty {
     /// Khởi tạo gói tin cộng điểm tiềm năng kèm kiểm tra điều kiện an toàn
     /// theo GameServer (mỗi giá trị cộng thêm phải >= 0 và < 1000 như tại VA 0x006681fa).
+    /// Thứ tự thuộc tính trong SO2GameSvrD @ 0x006681d8:
+    /// 0: Sức mạnh (Strength, +0x01), 1: Gân cốt (Vitality, +0x03),
+    /// 2: Thân pháp (Dexterity, +0x05), 3: Nội công (Energy, +0x07), 4: Linh hoạt (Insight, +0x09).
     pub fn new(
         add_strength: i16,
-        add_dexterity: i16,
         add_vitality: i16,
+        add_dexterity: i16,
         add_energy: i16,
         add_insight: i16,
     ) -> Result<Self, ProtocolError> {
         let vals = [
             add_strength,
-            add_dexterity,
             add_vitality,
+            add_dexterity,
             add_energy,
             add_insight,
         ];
@@ -461,8 +464,8 @@ impl C2sPlayerAddProperty {
         }
         Ok(Self {
             add_strength,
-            add_dexterity,
             add_vitality,
+            add_dexterity,
             add_energy,
             add_insight,
         })
@@ -480,8 +483,8 @@ impl EncodePacket for C2sPlayerAddProperty {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
         writer.write_u8(self.opcode());
         writer.write_i16_le(self.add_strength);
-        writer.write_i16_le(self.add_dexterity);
         writer.write_i16_le(self.add_vitality);
+        writer.write_i16_le(self.add_dexterity);
         writer.write_i16_le(self.add_energy);
         writer.write_i16_le(self.add_insight);
         Ok(())
@@ -499,14 +502,14 @@ impl DecodePacket for C2sPlayerAddProperty {
             });
         }
         let add_strength = reader.read_i16_le()?;
-        let add_dexterity = reader.read_i16_le()?;
         let add_vitality = reader.read_i16_le()?;
+        let add_dexterity = reader.read_i16_le()?;
         let add_energy = reader.read_i16_le()?;
         let add_insight = reader.read_i16_le()?;
         Ok(Self {
             add_strength,
-            add_dexterity,
             add_vitality,
+            add_dexterity,
             add_energy,
             add_insight,
         })

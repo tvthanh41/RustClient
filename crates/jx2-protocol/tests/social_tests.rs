@@ -18,7 +18,7 @@ fn test_player_show_chat_roundtrip() {
     let bytes = writer.freeze();
 
     let msg_bytes = jx2_data::utf8_to_tcvn3(&chat.msg);
-    let expected_len = S2cPlayerShowChat::HEADER_SIZE + msg_bytes.len();
+    let expected_len = S2cPlayerShowChat::HEADER_SIZE + msg_bytes.len() + 1; // +1 cho byte \0 kết thúc chuỗi
     assert_eq!(bytes.len(), expected_len);
     assert_eq!(bytes[0], 0x28);
 
@@ -34,12 +34,12 @@ fn test_player_show_chat_roundtrip() {
     assert_eq!(decoded.msg, chat.msg);
     assert!(reader.is_empty());
 
-    // Test empty message
+    // Test empty message (luôn có byte \0 ở cuối -> 15 bytes)
     let empty_chat = S2cPlayerShowChat::new(0, 0xffffffff, "");
     let mut writer = PacketWriter::new();
     empty_chat.encode(&mut writer).unwrap();
     let empty_bytes = writer.freeze();
-    assert_eq!(empty_bytes.len(), 14);
+    assert_eq!(empty_bytes.len(), 15);
     let mut reader = PacketReader::new(&empty_bytes);
     let decoded_empty = S2cPlayerShowChat::decode(&mut reader).unwrap();
     assert_eq!(decoded_empty.msg, "");
@@ -127,19 +127,19 @@ fn test_team_sync_roundtrip() {
 }
 
 #[test]
-fn test_player_select_result_6_bytes() {
-    let select = C2sPlayerSelectResult::new(2, 987654);
+fn test_player_select_result_variable_size() {
+    let select = C2sPlayerSelectResult::new(2, 100, 200, 300, vec![1, 2, 3, 4]);
     assert_eq!(select.opcode(), 0x65);
-    assert_eq!(C2sPlayerSelectResult::PACKET_SIZE, 6);
+    assert_eq!(C2sPlayerSelectResult::BASE_PACKET_SIZE, 18);
 
     let mut writer = PacketWriter::new();
     select.encode(&mut writer).unwrap();
     let bytes = writer.freeze();
 
-    assert_eq!(bytes.len(), 6);
+    assert_eq!(bytes.len(), 18 + 4);
     assert_eq!(bytes[0], 0x65);
-    assert_eq!(bytes[1], 2);
-    assert_eq!(&bytes[2..6], &987654u32.to_le_bytes());
+    let w_len = u32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]) as usize;
+    assert_eq!(w_len + 1, 18 + 4);
 
     let mut reader = PacketReader::new(&bytes);
     let decoded = C2sPlayerSelectResult::decode(&mut reader).unwrap();
@@ -149,40 +149,37 @@ fn test_player_select_result_6_bytes() {
 
 #[test]
 fn test_notify_envelope_small_and_big() {
-    // 1. Standard Notify (0x26)
-    let payload_small = vec![0x11, 0x22, 0x33];
-    let notify = C2sNotifyEnvelope::standard(5, payload_small.clone());
+    // 1. Standard Notify (0x26, 6 bytes)
+    let notify = C2sNotifyEnvelope::standard(5, 0x12345678);
     assert_eq!(notify.opcode(), C2sOpcode::Notify as u8);
 
     let mut writer = PacketWriter::new();
     notify.encode(&mut writer).unwrap();
     let bytes = writer.freeze();
 
-    assert_eq!(bytes.len(), 2 + payload_small.len());
+    assert_eq!(bytes.len(), 6);
     assert_eq!(bytes[0], 0x26);
     assert_eq!(bytes[1], 5);
-    assert_eq!(&bytes[2..], &payload_small[..]);
+    assert_eq!(&bytes[2..6], &0x12345678u32.to_le_bytes());
 
     let mut reader = PacketReader::new(&bytes);
     let decoded = C2sNotifyEnvelope::decode(&mut reader).unwrap();
     assert_eq!(decoded, notify);
     assert!(reader.is_empty());
 
-    // 2. NotifyBig (0x55)
-    let payload_big = vec![0xaa; 120];
-    let notify_big = C2sNotifyEnvelope::big(18, payload_big.clone());
+    // 2. NotifyBig (0x55, 10 bytes)
+    let notify_big = C2sNotifyEnvelope::big(18, 0x11112222, 0x33334444);
     assert_eq!(notify_big.opcode(), C2sOpcode::NotifyBig as u8);
 
     let mut writer = PacketWriter::new();
     notify_big.encode(&mut writer).unwrap();
     let bytes_big = writer.freeze();
 
-    assert_eq!(bytes_big.len(), 4 + payload_big.len());
+    assert_eq!(bytes_big.len(), 10);
     assert_eq!(bytes_big[0], 0x55);
-    let w_len = u16::from_le_bytes([bytes_big[1], bytes_big[2]]) as usize;
-    assert_eq!(w_len + 1, 4 + payload_big.len());
-    assert_eq!(bytes_big[3], 18);
-    assert_eq!(&bytes_big[4..], &payload_big[..]);
+    assert_eq!(bytes_big[1], 18);
+    assert_eq!(&bytes_big[2..6], &0x11112222u32.to_le_bytes());
+    assert_eq!(&bytes_big[6..10], &0x33334444u32.to_le_bytes());
 
     let mut reader = PacketReader::new(&bytes_big);
     let decoded_big = C2sNotifyEnvelope::decode(&mut reader).unwrap();

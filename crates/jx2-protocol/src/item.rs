@@ -402,14 +402,12 @@ impl DecodePacket for S2cPlayerMoveItemSync {
 /// - `+0x00`: `u8 opcode = 0x27`
 /// - `+0x01..+0x04`: `[u8; 3] shop_header`
 /// - `+0x04`: `u8 buy_idx` (Vị trí món đồ trong shop)
-/// - `+0x05`: `u8 dest_room` (Ngăn túi đồ nhận)
-/// - `+0x06`: `u8 dest_pos` (Tọa độ nhận)
+/// - `+0x05..+0x07`: `u16 count` (Số lượng mua / packed destination coords)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct C2sPlayerBuyCmd {
     pub shop_header: [u8; 3],
     pub buy_idx: u8,
-    pub dest_room: u8,
-    pub dest_pos: u8,
+    pub count: u16,
 }
 
 impl C2sPlayerBuyCmd {
@@ -417,12 +415,20 @@ impl C2sPlayerBuyCmd {
     pub const PACKET_SIZE: usize = 7;
 
     #[inline]
-    pub const fn new(shop_header: [u8; 3], buy_idx: u8, dest_room: u8, dest_pos: u8) -> Self {
+    pub const fn new(shop_header: [u8; 3], buy_idx: u8, count: u16) -> Self {
         Self {
             shop_header,
             buy_idx,
-            dest_room,
-            dest_pos,
+            count,
+        }
+    }
+
+    #[inline]
+    pub const fn with_room_pos(shop_header: [u8; 3], buy_idx: u8, dest_room: u8, dest_pos: u8) -> Self {
+        Self {
+            shop_header,
+            buy_idx,
+            count: (dest_room as u16) | ((dest_pos as u16) << 8),
         }
     }
 }
@@ -439,8 +445,7 @@ impl EncodePacket for C2sPlayerBuyCmd {
         writer.write_u8(Self::OPCODE);
         writer.write_fixed_array(self.shop_header);
         writer.write_u8(self.buy_idx);
-        writer.write_u8(self.dest_room);
-        writer.write_u8(self.dest_pos);
+        writer.write_u16_le(self.count);
         Ok(())
     }
 }
@@ -453,14 +458,12 @@ impl DecodePacket for C2sPlayerBuyCmd {
         }
         let shop_header = reader.read_fixed_array::<3>()?;
         let buy_idx = reader.read_u8()?;
-        let dest_room = reader.read_u8()?;
-        let dest_pos = reader.read_u8()?;
+        let count = reader.read_u16_le()?;
 
         Ok(Self {
             shop_header,
             buy_idx,
-            dest_room,
-            dest_pos,
+            count,
         })
     }
 }
@@ -550,11 +553,14 @@ impl DecodePacket for S2cOpenSaleBoxSync {
 // NHÓM GÓI TIN GIAO DỊCH NGƯỜI CHƠI (PLAYER TRADE: 0x34..=0x39)
 // ============================================================================
 
-/// Lệnh gửi lời mời giao dịch (`C2S_TradeApplyStart`, Opcode `0x34`, 6 bytes)
+/// Lệnh gửi lời mời giao dịch (`C2S_TradeApplyStart`, Opcode `0x34`, 6 bytes).
+///
+/// Trích xuất từ SO2GameSvrD @ 0x006696be -> 0x005426ea:
+/// `target_player_id` được đọc trực tiếp tại `+0x01..+0x05`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct C2sTradeApplyStart {
+    pub target_player_id: u32,
     pub reserved: u8,
-    pub target_player_id: i32,
 }
 
 impl C2sTradeApplyStart {
@@ -562,10 +568,10 @@ impl C2sTradeApplyStart {
     pub const PACKET_SIZE: usize = 6;
 
     #[inline]
-    pub const fn new(target_player_id: i32) -> Self {
+    pub const fn new(target_player_id: u32) -> Self {
         Self {
-            reserved: 0,
             target_player_id,
+            reserved: 0,
         }
     }
 }
@@ -580,8 +586,8 @@ impl GamePacket for C2sTradeApplyStart {
 impl EncodePacket for C2sTradeApplyStart {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
         writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.target_player_id);
         writer.write_u8(self.reserved);
-        writer.write_i32_le(self.target_player_id);
         Ok(())
     }
 }
@@ -592,20 +598,23 @@ impl DecodePacket for C2sTradeApplyStart {
         if op != Self::OPCODE {
             return Err(ProtocolError::UnknownC2sOpcode(op));
         }
+        let target_player_id = reader.read_u32_le()?;
         let reserved = reader.read_u8()?;
-        let target_player_id = reader.read_i32_le()?;
         Ok(Self {
-            reserved,
             target_player_id,
+            reserved,
         })
     }
 }
 
-/// Lệnh phản hồi lời mời giao dịch (`C2S_TradeReplyStart`, Opcode `0x35`, 6 bytes)
+/// Lệnh phản hồi lời mời giao dịch (`C2S_TradeReplyStart`, Opcode `0x35`, 6 bytes).
+///
+/// Trích xuất từ SO2GameSvrD @ 0x00669716 -> 0x0054245e:
+/// `+0x01`: `accept_flag: u8`, `+0x02..+0x06`: `target_player_id: u32`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct C2sTradeReplyStart {
     pub accept: bool,
-    pub target_player_id: i32,
+    pub target_player_id: u32,
 }
 
 impl C2sTradeReplyStart {
@@ -613,7 +622,7 @@ impl C2sTradeReplyStart {
     pub const PACKET_SIZE: usize = 6;
 
     #[inline]
-    pub const fn new(accept: bool, target_player_id: i32) -> Self {
+    pub const fn new(accept: bool, target_player_id: u32) -> Self {
         Self {
             accept,
             target_player_id,
@@ -632,7 +641,7 @@ impl EncodePacket for C2sTradeReplyStart {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
         writer.write_u8(Self::OPCODE);
         writer.write_u8(if self.accept { 1 } else { 0 });
-        writer.write_i32_le(self.target_player_id);
+        writer.write_u32_le(self.target_player_id);
         Ok(())
     }
 }
@@ -644,7 +653,7 @@ impl DecodePacket for C2sTradeReplyStart {
             return Err(ProtocolError::UnknownC2sOpcode(op));
         }
         let accept = reader.read_u8()? != 0;
-        let target_player_id = reader.read_i32_le()?;
+        let target_player_id = reader.read_u32_le()?;
         Ok(Self {
             accept,
             target_player_id,
@@ -652,26 +661,31 @@ impl DecodePacket for C2sTradeReplyStart {
     }
 }
 
-/// Lệnh đặt vật phẩm lên bàn giao dịch (`C2S_TradePutItem`, Opcode `0x36`, 10 bytes)
+/// Lệnh đặt vật phẩm lên bàn giao dịch (`C2S_TradePutItem`, Opcode `0x36`, 6 bytes).
+///
+/// Trích xuất từ SO2GameSvrD @ 0x0066976e -> 0x00541b7e:
+/// `+0x01`: room, `+0x02`: src_x, `+0x03`: src_y, `+0x04`: dst_x, `+0x05`: dst_y.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct C2sTradePutItem {
-    pub trade_slot: u8,
-    pub coord: ItemGridCoord,
-    pub reserved: u8,
-    pub item_id: u32,
+    pub room: u8,
+    pub src_x: u8,
+    pub src_y: u8,
+    pub dst_x: u8,
+    pub dst_y: u8,
 }
 
 impl C2sTradePutItem {
     pub const OPCODE: u8 = C2sOpcode::TradePutItem as u8;
-    pub const PACKET_SIZE: usize = 10;
+    pub const PACKET_SIZE: usize = 6;
 
     #[inline]
-    pub const fn new(trade_slot: u8, coord: ItemGridCoord, item_id: u32) -> Self {
+    pub const fn new(room: u8, src_x: u8, src_y: u8, dst_x: u8, dst_y: u8) -> Self {
         Self {
-            trade_slot,
-            coord,
-            reserved: 0,
-            item_id,
+            room,
+            src_x,
+            src_y,
+            dst_x,
+            dst_y,
         }
     }
 }
@@ -686,12 +700,11 @@ impl GamePacket for C2sTradePutItem {
 impl EncodePacket for C2sTradePutItem {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
         writer.write_u8(Self::OPCODE);
-        writer.write_u8(self.trade_slot);
-        writer.write_u8(self.coord.room);
-        writer.write_u8(self.coord.x);
-        writer.write_u8(self.coord.y);
-        writer.write_u8(self.reserved);
-        writer.write_u32_le(self.item_id);
+        writer.write_u8(self.room);
+        writer.write_u8(self.src_x);
+        writer.write_u8(self.src_y);
+        writer.write_u8(self.dst_x);
+        writer.write_u8(self.dst_y);
         Ok(())
     }
 }
@@ -702,42 +715,43 @@ impl DecodePacket for C2sTradePutItem {
         if op != Self::OPCODE {
             return Err(ProtocolError::UnknownC2sOpcode(op));
         }
-        let trade_slot = reader.read_u8()?;
         let room = reader.read_u8()?;
-        let x = reader.read_u8()?;
-        let y = reader.read_u8()?;
-        let reserved = reader.read_u8()?;
-        let item_id = reader.read_u32_le()?;
+        let src_x = reader.read_u8()?;
+        let src_y = reader.read_u8()?;
+        let dst_x = reader.read_u8()?;
+        let dst_y = reader.read_u8()?;
 
         Ok(Self {
-            trade_slot,
-            coord: ItemGridCoord::new(room, x, y),
-            reserved,
-            item_id,
+            room,
+            src_x,
+            src_y,
+            dst_x,
+            dst_y,
         })
     }
 }
 
-/// Lệnh lấy lại vật phẩm từ bàn giao dịch về túi (`C2S_TradeGetItem`, Opcode `0x37`, 10 bytes)
+/// Lệnh lấy lại vật phẩm từ bàn giao dịch về túi (`C2S_TradeGetItem`, Opcode `0x37`, 6 bytes).
+///
+/// Trích xuất từ SO2GameSvrD @ 0x006697c6 -> 0x00541e4c:
+/// `+0x01`: x, `+0x02`: y, `+0x03..+0x06`: padding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct C2sTradeGetItem {
-    pub trade_slot: u8,
-    pub coord: ItemGridCoord,
-    pub reserved: u8,
-    pub item_id: u32,
+    pub x: u8,
+    pub y: u8,
+    pub reserved: [u8; 3],
 }
 
 impl C2sTradeGetItem {
     pub const OPCODE: u8 = C2sOpcode::TradeGetItem as u8;
-    pub const PACKET_SIZE: usize = 10;
+    pub const PACKET_SIZE: usize = 6;
 
     #[inline]
-    pub const fn new(trade_slot: u8, coord: ItemGridCoord, item_id: u32) -> Self {
+    pub const fn new(x: u8, y: u8) -> Self {
         Self {
-            trade_slot,
-            coord,
-            reserved: 0,
-            item_id,
+            x,
+            y,
+            reserved: [0; 3],
         }
     }
 }
@@ -752,12 +766,9 @@ impl GamePacket for C2sTradeGetItem {
 impl EncodePacket for C2sTradeGetItem {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
         writer.write_u8(Self::OPCODE);
-        writer.write_u8(self.trade_slot);
-        writer.write_u8(self.coord.room);
-        writer.write_u8(self.coord.x);
-        writer.write_u8(self.coord.y);
-        writer.write_u8(self.reserved);
-        writer.write_u32_le(self.item_id);
+        writer.write_u8(self.x);
+        writer.write_u8(self.y);
+        writer.write_fixed_array(self.reserved);
         Ok(())
     }
 }
@@ -768,40 +779,33 @@ impl DecodePacket for C2sTradeGetItem {
         if op != Self::OPCODE {
             return Err(ProtocolError::UnknownC2sOpcode(op));
         }
-        let trade_slot = reader.read_u8()?;
-        let room = reader.read_u8()?;
         let x = reader.read_u8()?;
         let y = reader.read_u8()?;
-        let reserved = reader.read_u8()?;
-        let item_id = reader.read_u32_le()?;
+        let reserved = reader.read_fixed_array::<3>()?;
 
-        Ok(Self {
-            trade_slot,
-            coord: ItemGridCoord::new(room, x, y),
-            reserved,
-            item_id,
-        })
+        Ok(Self { x, y, reserved })
     }
 }
 
-/// Lệnh đồng bộ lượng tiền giao dịch (`C2S_TradeMonySync`, Opcode `0x38`, 10 bytes)
+/// Lệnh đồng bộ lượng tiền giao dịch (`C2S_TradeMonySync`, Opcode `0x38`, 6 bytes).
+///
+/// Trích xuất từ SO2GameSvrD @ 0x0066981e -> 0x00541fb8:
+/// `+0x01..+0x05`: `i32 money`, `+0x05`: padding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct C2sTradeMoneySync {
-    pub reserved: u8,
     pub trade_money: i32,
-    pub trade_coin: i32,
+    pub reserved: u8,
 }
 
 impl C2sTradeMoneySync {
     pub const OPCODE: u8 = C2sOpcode::TradeMonySync as u8;
-    pub const PACKET_SIZE: usize = 10;
+    pub const PACKET_SIZE: usize = 6;
 
     #[inline]
-    pub const fn new(trade_money: i32, trade_coin: i32) -> Self {
+    pub const fn new(trade_money: i32) -> Self {
         Self {
-            reserved: 0,
             trade_money,
-            trade_coin,
+            reserved: 0,
         }
     }
 }
@@ -816,9 +820,8 @@ impl GamePacket for C2sTradeMoneySync {
 impl EncodePacket for C2sTradeMoneySync {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
         writer.write_u8(Self::OPCODE);
-        writer.write_u8(self.reserved);
         writer.write_i32_le(self.trade_money);
-        writer.write_i32_le(self.trade_coin);
+        writer.write_u8(self.reserved);
         Ok(())
     }
 }
@@ -829,18 +832,19 @@ impl DecodePacket for C2sTradeMoneySync {
         if op != Self::OPCODE {
             return Err(ProtocolError::UnknownC2sOpcode(op));
         }
-        let reserved = reader.read_u8()?;
         let trade_money = reader.read_i32_le()?;
-        let trade_coin = reader.read_i32_le()?;
+        let reserved = reader.read_u8()?;
         Ok(Self {
-            reserved,
             trade_money,
-            trade_coin,
+            reserved,
         })
     }
 }
 
-/// Lệnh chuyển đổi trạng thái giao dịch: Khóa / Đồng ý / Hủy (`C2S_TradeStateChange`, Opcode `0x39`, 6 bytes)
+/// Lệnh chuyển đổi trạng thái giao dịch: Khóa / Đồng ý / Hủy (`C2S_TradeStateChange`, Opcode `0x39`, 6 bytes).
+///
+/// Trích xuất từ SO2GameSvrD @ 0x00669876 -> 0x0054289c:
+/// `+0x01`: `new_state: u8` (0=UnLock, 1=Lock, 2=Confirm), `+0x02..+0x06`: padding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct C2sTradeStateChange {
     pub new_state: u8,

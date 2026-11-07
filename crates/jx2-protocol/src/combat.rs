@@ -403,42 +403,50 @@ impl DecodePacket for S2cObjAddSync {
 
 /// Gói tin thiết lập thanh phím tắt nhanh (`C2S_SetQuickBar`, Opcode `0x29`).
 ///
-/// Trích xuất từ nhị phân gốc 2021 tại `VA 0x006682d0`:
-/// - Kích thước cố định: đúng **10 bytes** (`#pragma pack(1)`).
+/// Trích xuất chính xác từ nhị phân gốc 2021 tại `VA 0x006682d0` (`0x006685cc..0x00668615`):
+/// - Kích thước cố định: đúng **9 bytes** (`#pragma pack(1)`).
 /// - `+0x00`: `u8 opcode = 0x29`
-/// - `+0x01`: `u8 page` (Trang phím tắt: 0, 1, 2...)
-/// - `+0x02`: `u8 slot` (Vị trí ô phím tắt: 1..=9, 0...)
-/// - `+0x03`: `u8 item_or_skill_type` (Loại phím tắt: 0 = trống, 1 = kỹ năng, 2 = vật phẩm...)
-/// - `+0x04..+0x08`: `u32 param1` (Skill ID hoặc Item ID)
-/// - `+0x08..+0x0a`: `u16 param2` (Tham số phụ / cấp độ / số lượng)
+/// - `+0x01..+0x05`: `u32 packed_slot` (bits 0..2 col, bits 3..4 page, bits 5..7 entry_type, bits 8..13 sub_param)
+/// - `+0x05..+0x09`: `i32 entry_id` (-1: item trỏ chuột, 0: xóa ô, >0: skill/item ID)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct C2sSetQuickBar {
+    pub col: u8,
     pub page: u8,
-    pub slot: u8,
-    pub item_or_skill_type: u8,
-    pub param1: u32,
-    pub param2: u16,
+    pub entry_type: u8,
+    pub sub_param: u8,
+    pub entry_id: i32,
 }
 
 impl C2sSetQuickBar {
     pub const OPCODE: u8 = C2sOpcode::SetQuickBar as u8;
-    pub const PACKET_SIZE: usize = 10;
+    pub const PACKET_SIZE: usize = 9;
 
     #[inline]
-    pub const fn new(
-        page: u8,
-        slot: u8,
-        item_or_skill_type: u8,
-        param1: u32,
-        param2: u16,
-    ) -> Self {
+    pub const fn new(col: u8, page: u8, entry_type: u8, sub_param: u8, entry_id: i32) -> Self {
         Self {
+            col,
             page,
-            slot,
-            item_or_skill_type,
-            param1,
-            param2,
+            entry_type,
+            sub_param,
+            entry_id,
         }
+    }
+
+    #[inline]
+    pub fn packed_slot(&self) -> u32 {
+        (self.col as u32 & 0x07)
+            | ((self.page as u32 & 0x03) << 3)
+            | ((self.entry_type as u32 & 0x07) << 5)
+            | ((self.sub_param as u32 & 0x3f) << 8)
+    }
+
+    #[inline]
+    pub fn unpack_slot(packed: u32) -> (u8, u8, u8, u8) {
+        let col = (packed & 0x07) as u8;
+        let page = ((packed >> 3) & 0x03) as u8;
+        let entry_type = ((packed >> 5) & 0x07) as u8;
+        let sub_param = ((packed >> 8) & 0x3f) as u8;
+        (col, page, entry_type, sub_param)
     }
 }
 
@@ -452,11 +460,8 @@ impl GamePacket for C2sSetQuickBar {
 impl EncodePacket for C2sSetQuickBar {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
         writer.write_u8(Self::OPCODE);
-        writer.write_u8(self.page);
-        writer.write_u8(self.slot);
-        writer.write_u8(self.item_or_skill_type);
-        writer.write_u32_le(self.param1);
-        writer.write_u16_le(self.param2);
+        writer.write_u32_le(self.packed_slot());
+        writer.write_i32_le(self.entry_id);
         Ok(())
     }
 }
@@ -468,18 +473,16 @@ impl DecodePacket for C2sSetQuickBar {
             return Err(ProtocolError::UnknownC2sOpcode(op));
         }
 
-        let page = reader.read_u8()?;
-        let slot = reader.read_u8()?;
-        let item_or_skill_type = reader.read_u8()?;
-        let param1 = reader.read_u32_le()?;
-        let param2 = reader.read_u16_le()?;
+        let packed = reader.read_u32_le()?;
+        let (col, page, entry_type, sub_param) = Self::unpack_slot(packed);
+        let entry_id = reader.read_i32_le()?;
 
         Ok(Self {
+            col,
             page,
-            slot,
-            item_or_skill_type,
-            param1,
-            param2,
+            entry_type,
+            sub_param,
+            entry_id,
         })
     }
 }

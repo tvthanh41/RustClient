@@ -5,10 +5,16 @@ use crate::error::ProtocolError;
 pub enum PacketLengthSpec {
     /// Gói tin có kích thước cố định (tính cả byte opcode đầu tiên)
     Fixed(usize),
+    /// Gói tin có phạm vi kích thước hợp lệ [min, max] (ví dụ: `C2S_PK` 7..=14)
+    Range { min: usize, max: usize },
     /// Gói tin có độ dài biến thiên theo chuẩn Kingsoft 2021:
     /// Offset 1..=2 lưu trường `wLength` (u16 little-endian).
     /// Tổng kích thước gói tin = wLength + 1 (khớp với kiểm tra nhị phân tại VA 0x0067b834).
     VariableU16AtOffset1 { min_size: usize, max_size: usize },
+    /// Gói tin có độ dài biến thiên theo trường `u32` ở offset 1:
+    /// Offset 1..=4 lưu trường `wLength` (u32 little-endian) (ví dụ: `S2C_NpcCommandSync` 0x26, `C2S_PlayerSelectResult` 0x65).
+    /// Tổng kích thước gói tin = wLength + 1.
+    VariableU32AtOffset1 { min_size: usize, max_size: usize },
     /// Gói tin đa hợp dựa trên sub-opcode (ví dụ: `C2S_Notify`)
     VariableSubOpcode { min_size: usize },
     /// Gói tin chưa xác định kích thước cố định
@@ -100,24 +106,24 @@ impl C2sOpcode {
             Self::NpcCommandSync => PacketLengthSpec::Fixed(26),
             Self::NpcImmedCommandSync => PacketLengthSpec::Fixed(18),
             Self::PlayerMoveItem => PacketLengthSpec::Fixed(7),
-            Self::Notify => PacketLengthSpec::VariableSubOpcode { min_size: 2 },
+            Self::Notify => PacketLengthSpec::Fixed(6),
             Self::PlayerBuyCmd => PacketLengthSpec::Fixed(7),
             Self::PlayerAddProperty => PacketLengthSpec::Fixed(11),
-            Self::SetQuickBar => PacketLengthSpec::Fixed(10),
+            Self::SetQuickBar => PacketLengthSpec::Fixed(9),
             Self::Team => PacketLengthSpec::Fixed(10),
-            Self::Pk => PacketLengthSpec::VariableSubOpcode { min_size: 6 },
+            Self::Pk => PacketLengthSpec::Range { min: 7, max: 14 },
             Self::ItemBeset => PacketLengthSpec::Fixed(10),
             Self::IdentifyItem => PacketLengthSpec::Fixed(6),
             Self::ItemCompose => PacketLengthSpec::Fixed(10),
             Self::ItemEnhance2 => PacketLengthSpec::Fixed(14),
-            Self::CleanEnhance2Room => PacketLengthSpec::Fixed(2),
-            Self::StoneEpurate => PacketLengthSpec::Fixed(6),
-            Self::StuffEpurate => PacketLengthSpec::Fixed(6),
+            Self::CleanEnhance2Room => PacketLengthSpec::Fixed(4),
+            Self::StoneEpurate => PacketLengthSpec::Fixed(13),
+            Self::StuffEpurate => PacketLengthSpec::Fixed(4),
             Self::TradeApplyStart => PacketLengthSpec::Fixed(6),
             Self::TradeReplyStart => PacketLengthSpec::Fixed(6),
-            Self::TradePutItem => PacketLengthSpec::Fixed(10),
-            Self::TradeGetItem => PacketLengthSpec::Fixed(10),
-            Self::TradeMonySync => PacketLengthSpec::Fixed(10),
+            Self::TradePutItem => PacketLengthSpec::Fixed(6),
+            Self::TradeGetItem => PacketLengthSpec::Fixed(6),
+            Self::TradeMonySync => PacketLengthSpec::Fixed(6),
             Self::TradeStateChange => PacketLengthSpec::Fixed(6),
             Self::ViewEquip => PacketLengthSpec::Fixed(6),
             Self::ExchangeMoney => PacketLengthSpec::Fixed(10),
@@ -144,7 +150,7 @@ impl C2sOpcode {
             Self::RollAItem => PacketLengthSpec::Fixed(6),
             Self::CountDownChoice => PacketLengthSpec::Fixed(6),
             Self::ItemLockOp => PacketLengthSpec::Fixed(6),
-            Self::NotifyBig => PacketLengthSpec::VariableU16AtOffset1 { min_size: 3, max_size: 65535 },
+            Self::NotifyBig => PacketLengthSpec::Fixed(10),
             Self::MasterPrentice => PacketLengthSpec::Fixed(10),
             Self::BaGuaSuit => PacketLengthSpec::Fixed(10),
             Self::SwordCollectorUpgrade => PacketLengthSpec::Fixed(10),
@@ -157,7 +163,7 @@ impl C2sOpcode {
             Self::ComposeSilingMountCancel => PacketLengthSpec::Fixed(6),
             Self::OnNotifyString => PacketLengthSpec::VariableU16AtOffset1 { min_size: 3, max_size: 512 },
             Self::CollectionOper => PacketLengthSpec::Fixed(10),
-            Self::PlayerSelectResult => PacketLengthSpec::Fixed(6),
+            Self::PlayerSelectResult => PacketLengthSpec::VariableU32AtOffset1 { min_size: 18, max_size: 4096 },
             Self::SyncRequire => PacketLengthSpec::Fixed(6),
             Self::AgentRequire => PacketLengthSpec::Fixed(6),
             Self::FightTeamNotify => PacketLengthSpec::Fixed(10),
@@ -404,7 +410,7 @@ impl S2cOpcode {
             Self::PlayerNormalSync => PacketLengthSpec::Fixed(273),
             Self::NpcNormalSync => PacketLengthSpec::VariableU16AtOffset1 { min_size: 300, max_size: 2048 },
             Self::NpcPlayerTypeNormalSync => PacketLengthSpec::VariableU16AtOffset1 { min_size: 200, max_size: 2048 },
-            Self::NpcCommandSync => PacketLengthSpec::Fixed(23),
+            Self::NpcCommandSync => PacketLengthSpec::VariableU32AtOffset1 { min_size: 23, max_size: 31 },
             Self::NpcSecondarySync => PacketLengthSpec::Fixed(23),
             Self::PlayerShowChat => PacketLengthSpec::VariableU16AtOffset1 { min_size: 4, max_size: 2048 },
             Self::SysMsgSync => PacketLengthSpec::VariableU16AtOffset1 { min_size: 4, max_size: 2048 },
@@ -621,6 +627,15 @@ fn inspect_packet_frame_len(
 ) -> Result<usize, ProtocolError> {
     match spec {
         PacketLengthSpec::Fixed(expected) => Ok(expected),
+        PacketLengthSpec::Range { min, max } => {
+            if raw.len() < min {
+                return Err(ProtocolError::UnexpectedEof {
+                    expected: min,
+                    actual: raw.len(),
+                });
+            }
+            Ok(raw.len().min(max))
+        }
         PacketLengthSpec::VariableU16AtOffset1 { min_size, max_size } => {
             if raw.len() < 3 {
                 return Err(ProtocolError::UnexpectedEof {
@@ -630,6 +645,30 @@ fn inspect_packet_frame_len(
             }
             let w_len = u16::from_le_bytes([raw[1], raw[2]]) as usize;
             let total_len = w_len + 1; // VA 0x0067b834: expected_len = *(u16*)(pProtocol + 1) + 1
+            if total_len < min_size {
+                return Err(ProtocolError::LengthMismatch {
+                    opcode: opcode_byte,
+                    expected: min_size,
+                    actual: total_len,
+                });
+            }
+            if total_len > max_size {
+                return Err(ProtocolError::PacketTooLarge {
+                    actual: total_len,
+                    max: max_size,
+                });
+            }
+            Ok(total_len)
+        }
+        PacketLengthSpec::VariableU32AtOffset1 { min_size, max_size } => {
+            if raw.len() < 5 {
+                return Err(ProtocolError::UnexpectedEof {
+                    expected: 5,
+                    actual: raw.len(),
+                });
+            }
+            let w_len = u32::from_le_bytes([raw[1], raw[2], raw[3], raw[4]]) as usize;
+            let total_len = w_len + 1;
             if total_len < min_size {
                 return Err(ProtocolError::LengthMismatch {
                     opcode: opcode_byte,
@@ -680,6 +719,21 @@ fn validate_exact_packet_frame(
             }
             Ok(expected)
         }
+        PacketLengthSpec::Range { min, max } => {
+            if raw.len() < min {
+                return Err(ProtocolError::UnexpectedEof {
+                    expected: min,
+                    actual: raw.len(),
+                });
+            }
+            if raw.len() > max {
+                return Err(ProtocolError::PacketTooLarge {
+                    actual: raw.len(),
+                    max,
+                });
+            }
+            Ok(raw.len())
+        }
         PacketLengthSpec::VariableU16AtOffset1 { min_size, max_size } => {
             if raw.len() < 3 {
                 return Err(ProtocolError::UnexpectedEof {
@@ -688,6 +742,43 @@ fn validate_exact_packet_frame(
                 });
             }
             let w_len = u16::from_le_bytes([raw[1], raw[2]]) as usize;
+            let total_len = w_len + 1;
+            if total_len < min_size {
+                return Err(ProtocolError::LengthMismatch {
+                    opcode: opcode_byte,
+                    expected: min_size,
+                    actual: total_len,
+                });
+            }
+            if total_len > max_size {
+                return Err(ProtocolError::PacketTooLarge {
+                    actual: total_len,
+                    max: max_size,
+                });
+            }
+            if raw.len() < total_len {
+                return Err(ProtocolError::UnexpectedEof {
+                    expected: total_len,
+                    actual: raw.len(),
+                });
+            }
+            if raw.len() > total_len {
+                return Err(ProtocolError::LengthMismatch {
+                    opcode: opcode_byte,
+                    expected: total_len,
+                    actual: raw.len(),
+                });
+            }
+            Ok(total_len)
+        }
+        PacketLengthSpec::VariableU32AtOffset1 { min_size, max_size } => {
+            if raw.len() < 5 {
+                return Err(ProtocolError::UnexpectedEof {
+                    expected: 5,
+                    actual: raw.len(),
+                });
+            }
+            let w_len = u32::from_le_bytes([raw[1], raw[2], raw[3], raw[4]]) as usize;
             let total_len = w_len + 1;
             if total_len < min_size {
                 return Err(ProtocolError::LengthMismatch {

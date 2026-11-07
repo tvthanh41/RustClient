@@ -261,8 +261,8 @@ fn test_dispatcher_dispatch_all_c2s_types() {
     let b4 = dispatcher.encode_c2s(&c4).unwrap();
     assert_eq!(dispatcher.decode_c2s(&b4).unwrap(), c4);
 
-    // 5. SetQuickBar (0x29, 10B)
-    let c5 = ClientPacket::SetQuickBar(C2sSetQuickBar::new(0, 1, 1, 1024, 20));
+    // 5. SetQuickBar (0x29, 9B)
+    let c5 = ClientPacket::SetQuickBar(C2sSetQuickBar::new(0, 1, 1, 0, 1024));
     let b5 = dispatcher.encode_c2s(&c5).unwrap();
     assert_eq!(dispatcher.decode_c2s(&b5).unwrap(), c5);
 
@@ -275,7 +275,7 @@ fn test_dispatcher_dispatch_all_c2s_types() {
     assert_eq!(dispatcher.decode_c2s(&b6).unwrap(), c6);
 
     // 7. PlayerBuyCmd (0x27, 7B)
-    let c7 = ClientPacket::PlayerBuyCmd(C2sPlayerBuyCmd::new([1, 2, 3], 0, 1, 5));
+    let c7 = ClientPacket::PlayerBuyCmd(C2sPlayerBuyCmd::new([1, 2, 3], 0, 5));
     let b7 = dispatcher.encode_c2s(&c7).unwrap();
     assert_eq!(dispatcher.decode_c2s(&b7).unwrap(), c7);
 
@@ -289,13 +289,13 @@ fn test_dispatcher_dispatch_all_c2s_types() {
     let b9 = dispatcher.encode_c2s(&c9).unwrap();
     assert_eq!(dispatcher.decode_c2s(&b9).unwrap(), c9);
 
-    // 10. PlayerSelectResult (0x65, 6B)
-    let c10 = ClientPacket::PlayerSelectResult(C2sPlayerSelectResult::new(1, 100));
+    // 10. PlayerSelectResult (0x65, >=18B)
+    let c10 = ClientPacket::PlayerSelectResult(C2sPlayerSelectResult::new(1, 100, 200, 300, vec![1, 2]));
     let b10 = dispatcher.encode_c2s(&c10).unwrap();
     assert_eq!(dispatcher.decode_c2s(&b10).unwrap(), c10);
 
-    // 11. Notify (0x26)
-    let c11 = ClientPacket::Notify(C2sNotifyEnvelope::standard(7, vec![1, 2, 3]));
+    // 11. Notify (0x26, 6B)
+    let c11 = ClientPacket::Notify(C2sNotifyEnvelope::standard(7, 0x12345678));
     let b11 = dispatcher.encode_c2s(&c11).unwrap();
     assert_eq!(dispatcher.decode_c2s(&b11).unwrap(), c11);
 

@@ -57,7 +57,8 @@ impl GamePacket for S2cPlayerShowChat {
 impl EncodePacket for S2cPlayerShowChat {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
         writer.write_u8(Self::OPCODE);
-        let msg_bytes = jx2_data::utf8_to_tcvn3(&self.msg);
+        let mut msg_bytes = jx2_data::utf8_to_tcvn3(&self.msg);
+        msg_bytes.push(0); // SO2GameSvrD @ 0x00652256: wLength = 14 + strlen; total_len = 15 + strlen
         let total_len = Self::HEADER_SIZE + msg_bytes.len();
         let w_len = (total_len - 1) as u16;
 
@@ -101,7 +102,13 @@ impl DecodePacket for S2cPlayerShowChat {
 
         let msg_len = total_len - Self::HEADER_SIZE;
         let msg = if msg_len > 0 {
-            reader.read_variable_tcvn3_str(msg_len)?
+            let raw_bytes = reader.read_bytes(msg_len)?;
+            let trimmed = if let Some((&0, rest)) = raw_bytes.split_last() {
+                rest
+            } else {
+                raw_bytes
+            };
+            jx2_data::tcvn3_to_utf8(trimmed)
         } else {
             String::new()
         };
@@ -383,26 +390,42 @@ impl DecodePacket for S2cTeamSync {
 
 /// Gói tin Client chọn câu trả lời hộp thoại NPC Lua (`C2S_PlayerSelectResult`, Opcode `0x65`).
 ///
-/// Trích xuất từ nhị phân 2021 tại `VA 0x0066daec`:
-/// - Kích thước cố định: đúng **6 bytes** (`#pragma pack(1)`).
+/// Trích xuất từ nhị phân 2021 tại `VA 0x0066bd94`:
+/// - Kích thước biến thiên: `u32 wLength` tại offset 1 (tổng độ dài tối thiểu **18 bytes**).
 /// - `+0x00`: `u8 opcode = 0x65`
-/// - `+0x01`: `u8 select_index` (Chỉ số phương án được chọn: 0, 1, 2...)
-/// - `+0x02..+0x06`: `u32 dialog_id` (Định danh phiên hội thoại NPC)
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// - `+0x01..+0x05`: `u32 wLength` (`total_len - 1`)
+/// - `+0x05..+0x09`: `u32 param1`
+/// - `+0x09..+0x0d`: `u32 param2`
+/// - `+0x0d..+0x11`: `u32 param3`
+/// - `+0x11`: `u8 select_index` (Chỉ số phương án được chọn: 0, 1, 2...)
+/// - `+0x12..`: `payload: Vec<u8>` (Chuỗi callback / dữ liệu bổ sung)
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct C2sPlayerSelectResult {
     pub select_index: u8,
-    pub dialog_id: u32,
+    pub param1: u32,
+    pub param2: u32,
+    pub param3: u32,
+    pub payload: Vec<u8>,
 }
 
 impl C2sPlayerSelectResult {
     pub const OPCODE: u8 = C2sOpcode::PlayerSelectResult as u8;
-    pub const PACKET_SIZE: usize = 6;
+    pub const BASE_PACKET_SIZE: usize = 18;
 
     #[inline]
-    pub const fn new(select_index: u8, dialog_id: u32) -> Self {
+    pub const fn new(
+        select_index: u8,
+        param1: u32,
+        param2: u32,
+        param3: u32,
+        payload: Vec<u8>,
+    ) -> Self {
         Self {
             select_index,
-            dialog_id,
+            param1,
+            param2,
+            param3,
+            payload,
         }
     }
 }
@@ -417,8 +440,16 @@ impl GamePacket for C2sPlayerSelectResult {
 impl EncodePacket for C2sPlayerSelectResult {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
         writer.write_u8(Self::OPCODE);
+        let total_len = Self::BASE_PACKET_SIZE + self.payload.len();
+        let w_len = (total_len - 1) as u32;
+        writer.write_u32_le(w_len);
+        writer.write_u32_le(self.param1);
+        writer.write_u32_le(self.param2);
+        writer.write_u32_le(self.param3);
         writer.write_u8(self.select_index);
-        writer.write_u32_le(self.dialog_id);
+        if !self.payload.is_empty() {
+            writer.write_bytes(&self.payload);
+        }
         Ok(())
     }
 }
@@ -429,119 +460,205 @@ impl DecodePacket for C2sPlayerSelectResult {
         if op != Self::OPCODE {
             return Err(ProtocolError::UnknownC2sOpcode(op));
         }
+        let w_len = reader.read_u32_le()? as usize;
+        let total_len = w_len + 1;
+        if total_len < Self::BASE_PACKET_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: Self::BASE_PACKET_SIZE,
+                actual: total_len,
+            });
+        }
+        let param1 = reader.read_u32_le()?;
+        let param2 = reader.read_u32_le()?;
+        let param3 = reader.read_u32_le()?;
         let select_index = reader.read_u8()?;
-        let dialog_id = reader.read_u32_le()?;
+        let payload_len = total_len - Self::BASE_PACKET_SIZE;
+        let payload = if payload_len > 0 {
+            reader.read_bytes(payload_len)?.to_vec()
+        } else {
+            Vec::new()
+        };
         Ok(Self {
             select_index,
-            dialog_id,
+            param1,
+            param2,
+            param3,
+            payload,
         })
     }
 }
 
-/// Gói tin đa hợp thông báo Client gửi lên Server (`C2S_Notify` `0x26` hoặc `C2S_NotifyBig` `0x55`).
+/// Gói tin thông báo nhỏ (`C2S_Notify`, Opcode `0x26`).
 ///
-/// Được Kingsoft 2021 sử dụng làm phong bì (Envelope) gọi các API mở rộng (phím nóng, setting, sự kiện...).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct C2sNotifyEnvelope {
-    /// Cờ đánh dấu là NotifyBig (`0x55`) hay Notify nhỏ (`0x26`)
-    pub is_big: bool,
-    /// Mã định danh tính năng phụ (Sub-Opcode)
+/// Trích xuất từ nhị phân Server 2021 tại `VA 0x006648f8`:
+/// - Kích thước cố định: đúng **6 bytes** (`#pragma pack(1)`).
+/// - `+0x00`: `u8 opcode = 0x26`
+/// - `+0x01`: `u8 sub_opcode` (0..=0x6e, 111 nhánh xử lý)
+/// - `+0x02..+0x06`: `u32 param`
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct C2sNotify {
     pub sub_opcode: u8,
-    /// Dữ liệu thô kèm theo lệnh
-    pub payload: Vec<u8>,
+    pub param: u32,
+}
+
+impl C2sNotify {
+    pub const OPCODE: u8 = C2sOpcode::Notify as u8;
+    pub const PACKET_SIZE: usize = 6;
+
+    #[inline]
+    pub const fn new(sub_opcode: u8, param: u32) -> Self {
+        Self { sub_opcode, param }
+    }
+}
+
+impl GamePacket for C2sNotify {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sNotify {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(self.sub_opcode);
+        writer.write_u32_le(self.param);
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sNotify {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownC2sOpcode(op));
+        }
+        let sub_opcode = reader.read_u8()?;
+        let param = reader.read_u32_le()?;
+        Ok(Self { sub_opcode, param })
+    }
+}
+
+/// Gói tin thông báo lớn (`C2S_NotifyBig`, Opcode `0x55`).
+///
+/// Trích xuất từ nhị phân Server 2021 tại `VA 0x00663e8e`:
+/// - Kích thước cố định: đúng **10 bytes** (`#pragma pack(1)`).
+/// - `+0x00`: `u8 opcode = 0x55`
+/// - `+0x01`: `u8 sub_opcode` (0..=9, 10 nhánh xử lý)
+/// - `+0x02..+0x06`: `u32 param1`
+/// - `+0x06..+0x0a`: `u32 param2`
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct C2sNotifyBig {
+    pub sub_opcode: u8,
+    pub param1: u32,
+    pub param2: u32,
+}
+
+impl C2sNotifyBig {
+    pub const OPCODE: u8 = C2sOpcode::NotifyBig as u8;
+    pub const PACKET_SIZE: usize = 10;
+
+    #[inline]
+    pub const fn new(sub_opcode: u8, param1: u32, param2: u32) -> Self {
+        Self {
+            sub_opcode,
+            param1,
+            param2,
+        }
+    }
+}
+
+impl GamePacket for C2sNotifyBig {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sNotifyBig {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(self.sub_opcode);
+        writer.write_u32_le(self.param1);
+        writer.write_u32_le(self.param2);
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sNotifyBig {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownC2sOpcode(op));
+        }
+        let sub_opcode = reader.read_u8()?;
+        let param1 = reader.read_u32_le()?;
+        let param2 = reader.read_u32_le()?;
+        Ok(Self {
+            sub_opcode,
+            param1,
+            param2,
+        })
+    }
+}
+
+/// Enum đại diện cho gói thông báo Client gửi lên Server (`C2S_Notify` hoặc `C2S_NotifyBig`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum C2sNotifyEnvelope {
+    Standard(C2sNotify),
+    Big(C2sNotifyBig),
 }
 
 impl C2sNotifyEnvelope {
     #[inline]
-    pub const fn new(is_big: bool, sub_opcode: u8, payload: Vec<u8>) -> Self {
-        Self {
-            is_big,
-            sub_opcode,
-            payload,
+    pub const fn standard(sub_opcode: u8, param: u32) -> Self {
+        Self::Standard(C2sNotify::new(sub_opcode, param))
+    }
+
+    #[inline]
+    pub const fn big(sub_opcode: u8, param1: u32, param2: u32) -> Self {
+        Self::Big(C2sNotifyBig::new(sub_opcode, param1, param2))
+    }
+
+    #[inline]
+    pub fn sub_opcode(&self) -> u8 {
+        match self {
+            Self::Standard(n) => n.sub_opcode,
+            Self::Big(n) => n.sub_opcode,
         }
-    }
-
-    /// Tạo gói `C2S_Notify` (`0x26`)
-    #[inline]
-    pub const fn standard(sub_opcode: u8, payload: Vec<u8>) -> Self {
-        Self::new(false, sub_opcode, payload)
-    }
-
-    /// Tạo gói `C2S_NotifyBig` (`0x55`)
-    #[inline]
-    pub const fn big(sub_opcode: u8, payload: Vec<u8>) -> Self {
-        Self::new(true, sub_opcode, payload)
     }
 }
 
 impl GamePacket for C2sNotifyEnvelope {
     #[inline]
     fn opcode(&self) -> u8 {
-        if self.is_big {
-            C2sOpcode::NotifyBig as u8
-        } else {
-            C2sOpcode::Notify as u8
+        match self {
+            Self::Standard(n) => n.opcode(),
+            Self::Big(n) => n.opcode(),
         }
     }
 }
 
 impl EncodePacket for C2sNotifyEnvelope {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
-        if self.is_big {
-            writer.write_u8(C2sOpcode::NotifyBig as u8);
-            let total_len = 4 + self.payload.len();
-            let w_len = (total_len - 1) as u16;
-            writer.write_u16_le(w_len);
-            writer.write_u8(self.sub_opcode);
-            if !self.payload.is_empty() {
-                writer.write_bytes(&self.payload);
-            }
-        } else {
-            writer.write_u8(C2sOpcode::Notify as u8);
-            writer.write_u8(self.sub_opcode);
-            if !self.payload.is_empty() {
-                writer.write_bytes(&self.payload);
-            }
+        match self {
+            Self::Standard(n) => n.encode(writer),
+            Self::Big(n) => n.encode(writer),
         }
-        Ok(())
     }
 }
 
 impl DecodePacket for C2sNotifyEnvelope {
     fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let saved_pos = reader.position();
         let op = reader.read_u8()?;
-        if op == C2sOpcode::NotifyBig as u8 {
-            let w_len = reader.read_u16_le()? as usize;
-            let total_len = w_len + 1;
-            if total_len < 4 {
-                return Err(ProtocolError::LengthMismatch {
-                    opcode: op,
-                    expected: 4,
-                    actual: total_len,
-                });
-            }
-            let sub_opcode = reader.read_u8()?;
-            let payload_len = total_len - 4;
-            let payload = if payload_len > 0 {
-                reader.read_bytes(payload_len)?.to_vec()
-            } else {
-                Vec::new()
-            };
-            Ok(Self {
-                is_big: true,
-                sub_opcode,
-                payload,
-            })
-        } else if op == C2sOpcode::Notify as u8 {
-            let sub_opcode = reader.read_u8()?;
-            let payload = reader.remaining_slice().to_vec();
-            // Đọc hết phần còn lại
-            let _ = reader.read_bytes(payload.len())?;
-            Ok(Self {
-                is_big: false,
-                sub_opcode,
-                payload,
-            })
+        reader.set_position(saved_pos)?;
+
+        if op == C2sOpcode::Notify as u8 {
+            C2sNotify::decode(reader).map(Self::Standard)
+        } else if op == C2sOpcode::NotifyBig as u8 {
+            C2sNotifyBig::decode(reader).map(Self::Big)
         } else {
             Err(ProtocolError::UnknownC2sOpcode(op))
         }

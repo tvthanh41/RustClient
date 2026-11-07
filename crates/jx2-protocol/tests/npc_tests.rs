@@ -227,8 +227,8 @@ fn test_npc_normal_sync_variable_length() {
     let expected_name_len = jx2_data::utf8_to_tcvn3(name_str).len();
     assert_eq!(
         bytes.len(),
-        299 + expected_name_len,
-        "Total length must be 299 + name_len"
+        300 + expected_name_len,
+        "Total length must be 300 + strlen(name) including null terminator"
     );
 
     let mut reader = PacketReader::new(&bytes);

@@ -20,3 +20,6 @@
 ### Phase 4: Central Dispatcher & Network Codec Integration
 - [x] [`Task-05-08.md`](./Task-05-08.md) — Xây dựng `ProtocolDispatcher` (`ServerPacket`, `ClientPacket`, `DispatchStats`) và kiểm thử tích hợp toàn trình với `jx2-net::PacketCodec`.
 
+### Phase 5: Binary Precision Remediation
+- [x] [`Task-05-09.md`](./Task-05-09.md) — Khắc phục toàn diện các sai lệch nhị phân P0, P1 trong FEAT-05 (Opcode Lengths, Struct Layouts, Bitfields & Wire Compatibility).
+
