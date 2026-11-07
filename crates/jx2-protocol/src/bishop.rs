@@ -11,24 +11,24 @@
 //!   - Handshake ban đầu: frame 2 byte `u16 total_len` + 42 byte ACCOUNT_BEGIN.
 //! - Payload **không mã hoá** trên player port; chỉ identify code ở C2S.
 //! - `C2B_PLAYER_LOGIN_INFO` = opcode `0x20`, payload **219 byte** (`0xDB`):
-//!   - `+0x03`: `u32` (C2S để 0)
+//!   - `+0x03`: `u32` = `0x00050000` (`BISHOP_LOGIN_REQUEST_FLAG`)
 //!   - `+0x07`: `char Account[32]`
-//!   - `+0x27..+0x67`: 8 × `u64` (machine/session info, client điền)
+//!   - `+0x27`: `char Password[32]` = **uppercase MD5(password)**
+//!   - `+0x47..+0x6B`: 36 byte machine/account info (client gốc điền)
 //!   - `+0x6B`: `u32 GameServerVersion` (bản 2021: `309`)
 //!   - `+0x6F`: `u32 BishopVersion` (= **2**)
-//!   - `+0x77`: `char Password[32]`
-//!   - `+0x97`: 16 byte machine info
-//!   - `+0xA7`, `+0xAB`, `+0xBB`: `u32`
-//!   - `+0xBF`, `+0xC0`: `u8`
-//!   - `+0xCB`: 16 byte (version/machine tail)
+//!   - `+0x73..+0x97`: 36 byte machine/session info
+//!   - `+0x97`: `char MachineId[16]` (ví dụ `0050-56C0-0008`)
+//!   - `+0xA7..+0xDB`: machine/tail (client gốc điền)
 //! - `S2C_VERIFY_RESULT` cùng opcode `0x20`, cùng kích thước 219 byte:
-//!   - `+0x03`: `u32 ResultCode` (`0xC8` = login thành công)
+//!   - `+0x03`: `u32 ResultCode` (`0x50001` = login thành công)
 //!   - `+0x07`: `char Account[32]`
 //!
 //! Các opcode role/enter (0x21 create role & role list, 0x22 delete role, 0x23 enter game)
 //! sẽ được bổ sung khi hoàn tất phần role list/enter-game.
 
 use crate::error::ProtocolError;
+use md5::{Digest, Md5};
 
 /// Port Bishop dành cho client (section `[Player]` trong `bishop.ini`).
 pub const BISHOP_PLAYER_PORT: u16 = 32489;
@@ -63,8 +63,14 @@ pub const BISHOP_LOGIN_PACKET_SIZE: usize = 0xDB;
 /// Giá trị `wLength` của gói login/verify (0xDA).
 pub const BISHOP_LOGIN_BODY_LENGTH: u16 = 0xDA;
 
-/// Kết quả đăng nhập thành công (`_SendVerifyResultToPlayer(..., 0xC8, ...)`).
-pub const BISHOP_LOGIN_SUCCESS: u32 = 0xC8;
+/// Kết quả đăng nhập thành công trong `S2C_VERIFY_RESULT` (client gốc gửi/nhận `0x50001`).
+pub const BISHOP_LOGIN_SUCCESS: u32 = 0x50001;
+
+/// Mã thành công cũ từ một nhánh `_SendVerifyResultToPlayer(..., 0xC8, ...)`.
+pub const BISHOP_LOGIN_SUCCESS_LEGACY: u32 = 0xC8;
+
+/// Giá trị `u32` tại `payload+0x03` mà client gốc gửi trong login request.
+pub const BISHOP_LOGIN_REQUEST_FLAG: u32 = 0x0005_0000;
 
 /// Lỗi: không xác định được version GameServer.
 pub const BISHOP_LOGIN_ERR_GAME_VERSION_UNKNOWN: u32 = 0x50014;
@@ -133,12 +139,19 @@ fn fixed_field<const N: usize>(value: &str, name: &'static str) -> Result<[u8; N
     Ok(out)
 }
 
+/// Client gốc gửi MD5(password) dạng **hex uppercase** trong field `Password[32]`.
+fn md5_upper_hex(value: &str) -> String {
+    let mut hasher = Md5::new();
+    hasher.update(value.as_bytes());
+    format!("{:X}", hasher.finalize())
+}
+
 /// Gói `C2B_PLAYER_LOGIN_INFO` (opcode `0x20`, 219 byte).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BishopLoginRequest {
     /// Tài khoản (tối đa 32 byte, zero-padded).
     pub account: [u8; 32],
-    /// Mật khẩu (tối đa 32 byte, zero-padded).
+    /// `MD5(password)` dạng hex uppercase, 32 byte (`+0x27`).
     pub password: [u8; 32],
     /// Machine/session info 16 byte (`+0x97`).
     pub machine: [u8; 16],
@@ -155,9 +168,10 @@ impl BishopLoginRequest {
         password: &str,
         game_server_version: u32,
     ) -> Result<Self, ProtocolError> {
+        let password_hash = md5_upper_hex(password);
         Ok(Self {
             account: fixed_field::<32>(account, "account")?,
-            password: fixed_field::<32>(password, "password")?,
+            password: fixed_field::<32>(&password_hash, "password")?,
             machine: [0u8; 16],
             game_server_version,
             bishop_version: BISHOP_PROTOCOL_VERSION,
@@ -174,11 +188,12 @@ impl BishopLoginRequest {
         let mut buf = [0u8; BISHOP_LOGIN_PACKET_SIZE];
         buf[0] = BISHOP_OPCODE_LOGIN;
         buf[1..3].copy_from_slice(&BISHOP_LOGIN_BODY_LENGTH.to_le_bytes());
-        // +0x03..+0x07: result/unknown, C2S để 0
+        buf[3..7].copy_from_slice(&BISHOP_LOGIN_REQUEST_FLAG.to_le_bytes());
         buf[7..39].copy_from_slice(&self.account);
+        // Client gốc đặt MD5(password) uppercase tại +0x27 (ngay sau account).
+        buf[0x27..0x47].copy_from_slice(&self.password);
         buf[0x6B..0x6F].copy_from_slice(&self.game_server_version.to_le_bytes());
         buf[0x6F..0x73].copy_from_slice(&self.bishop_version.to_le_bytes());
-        buf[0x77..0x97].copy_from_slice(&self.password);
         buf[0x97..0xA7].copy_from_slice(&self.machine);
         buf
     }
@@ -205,7 +220,7 @@ impl BishopLoginRequest {
         let mut account = [0u8; 32];
         account.copy_from_slice(&bytes[7..39]);
         let mut password = [0u8; 32];
-        password.copy_from_slice(&bytes[0x77..0x97]);
+        password.copy_from_slice(&bytes[0x27..0x47]);
         let mut machine = [0u8; 16];
         machine.copy_from_slice(&bytes[0x97..0xA7]);
         Ok(Self {
@@ -231,7 +246,7 @@ impl BishopLoginRequest {
 /// Gói `S2C_VERIFY_RESULT` (opcode `0x20`, 219 byte).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BishopVerifyResult {
-    /// Mã kết quả tại `+0x03` (`0xC8` = thành công).
+    /// Mã kết quả tại `+0x03` (`0x50001` = thành công).
     pub result_code: u32,
     /// Tài khoản tại `+0x07`.
     pub account: [u8; 32],
@@ -273,9 +288,10 @@ impl BishopVerifyResult {
         })
     }
 
-    /// `true` nếu server trả `0xC8` (login thành công).
+    /// `true` nếu server trả `0x50001` (hoặc mã legacy `0xC8`).
     pub const fn is_success(&self) -> bool {
         self.result_code == BISHOP_LOGIN_SUCCESS
+            || self.result_code == BISHOP_LOGIN_SUCCESS_LEGACY
     }
 
     /// Tài khoản dạng `&str` (bỏ NUL cuối), nếu là UTF-8/ASCII.
@@ -293,11 +309,16 @@ mod tests {
     fn login_request_layout() {
         let req = BishopLoginRequest::new_2021("testacc", "testpass").unwrap();
         let bytes = req.encode();
+        let expected_password = md5_upper_hex("testpass");
         assert_eq!(bytes.len(), BISHOP_LOGIN_PACKET_SIZE);
         assert_eq!(bytes[0], 0x20);
         assert_eq!(u16::from_le_bytes([bytes[1], bytes[2]]), 0xDA);
+        assert_eq!(
+            u32::from_le_bytes([bytes[3], bytes[4], bytes[5], bytes[6]]),
+            BISHOP_LOGIN_REQUEST_FLAG
+        );
         assert_eq!(&bytes[7..14], b"testacc");
-        assert_eq!(&bytes[0x77..0x7F], b"testpass");
+        assert_eq!(&bytes[0x27..0x47], expected_password.as_bytes());
         assert_eq!(
             u32::from_le_bytes([bytes[0x6B], bytes[0x6C], bytes[0x6D], bytes[0x6E]]),
             309
@@ -312,7 +333,8 @@ mod tests {
     #[test]
     fn login_request_rejects_long_fields() {
         assert!(BishopLoginRequest::new_2021(&"a".repeat(33), "p").is_err());
-        assert!(BishopLoginRequest::new_2021("a", &"p".repeat(33)).is_err());
+        // password được hash thành 32 byte, nên plaintext dài vẫn hợp lệ.
+        assert!(BishopLoginRequest::new_2021("a", &"p".repeat(100)).is_ok());
     }
 
     #[test]
