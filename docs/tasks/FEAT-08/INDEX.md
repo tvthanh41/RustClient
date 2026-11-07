@@ -39,7 +39,7 @@ Nghiên cứu trực tiếp trên **Client 2021** (`D:\Games\Volam\Client-2021-O
 ### Phase 2: Phân Tích Rich-Text
 | Mã Task | Trạng Thái | Tên Task | Tóm Tắt 1 Câu | File Chi Tiết |
 | :--- | :---: | :--- | :--- | :--- |
-| **Task-08-03** | `[ ]` | **Bộ Phân Tích Thẻ Rich-Text, Bảng 44 Màu & Encoded Text** | Tokenizer/parser cho `<color>`, `<enter>`, `<sex>`, `<ActionPoint>`, `<URL>`, `<border>`, `<item>`, `<embedpic>`, `<bclr>`, `<pic>`; **bảng 44 màu RGB chính xác** trích từ `Shiina.dll` (khớp `_stricmp`); giải mã cả **encoded text** (byte điều khiển `0x02/0x03/0x04/0x05/0x06/0x0A`); không panic với chuỗi hỏng. | [`Task-08-03.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-08/Task-08-03.md) |
+| **Task-08-03** | `[x]` | **Bộ Phân Tích Thẻ Rich-Text, Bảng 44 Màu & Encoded Text** | Tokenizer/parser cho `<color>`, `<enter>`, `<sex>`, `<ActionPoint>`, `<URL>`, `<border>`, `<item>`, `<embedpic>`, `<bclr>`, `<pic>`, key hint; **bảng 44 màu RGB chính xác** (khớp `_stricmp`); giải mã **encoded text**. **Hoàn thành 2026-11-07: 14 test + 824 entry thật, 0 panic.** | [`Task-08-03.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-08/Task-08-03.md) |
 
 ### Phase 3: Font Bitmap ASF & Dàn Trang
 | Mã Task | Trạng Thái | Tên Task | Tóm Tắt 1 Câu | File Chi Tiết |

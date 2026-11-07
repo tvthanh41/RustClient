@@ -8,7 +8,9 @@
 //!   VA `0x1010B770`..`0x1010B86F`, 128 mục `u16`).
 //! - **Nhận diện bảng mã** UTF-8 / GBK / TCVN3 và giải mã tệp trộn nhiều bảng mã
 //!   (`decode_auto`, `decode_mixed`).
-//! - (Các task sau) bộ phân tích rich-text, giải mã font bitmap `ASF` và dàn trang văn bản.
+//! - **Bộ phân tích rich-text**: thẻ inline (`<color>`, `<enter>`, `<ActionPoint>`, …),
+//!   bảng 44 màu gốc Kingsoft và định dạng **encoded text**.
+//! - (Các task sau) giải mã font bitmap `ASF` và dàn trang văn bản.
 //!
 //! ## Bối cảnh
 //!
@@ -20,6 +22,7 @@
 
 pub mod encoding;
 pub mod error;
+pub mod rich_text;
 
 pub use encoding::detect::{
     decode_auto, decode_gbk_lossy, decode_with, detect_encoding, is_cjk, looks_like_gbk_text,
@@ -32,3 +35,8 @@ pub use encoding::tcvn3::{
     TCVN3_HIGH_TABLE,
 };
 pub use error::TextError;
+pub use rich_text::palette::{Rgba8, TextPalette, KINGSOFT_PALETTE};
+pub use rich_text::{
+    LinkTarget, ParseWarning, RichText, Sex, SexText, SpanKind, TagStats, TextContext, TextSpan,
+    TextStyle,
+};
