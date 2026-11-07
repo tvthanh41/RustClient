@@ -8,6 +8,7 @@ description = "Binary protocol codecs, opcode tables, and packet definitions for
 
 [dependencies]
 bytes = "1.9"
+md-5 = "0.10"
 thiserror = "2.0"
 tracing = "0.1"
 jx2-data = { path = "../jx2-data" }

@@ -232,16 +232,15 @@ fn test_dispatcher_dispatch_all_c2s_types() {
     let b1 = dispatcher.encode_c2s(&c1).unwrap();
     assert_eq!(dispatcher.decode_c2s(&b1).unwrap(), c1);
 
-    // 2. NpcCommandSync (0x23, 26B)
-    let c2 = ClientPacket::NpcCommandSync(C2sNpcCommandSync {
-        npc_id: 1001,
-        cmd_kind: NpcCommandKind::WalkOrRun,
-        param_x: 150000,
-        param_y: 250000,
-        param_z: 0,
-        param4: 0,
-        param5: 0,
-    });
+    // 2. NpcCommandSync (0x23, 26B, wLength = 25)
+    let c2 = ClientPacket::NpcCommandSync(C2sNpcCommandSync::new(
+        NpcCommandKind::WalkOrRun,
+        150000,
+        250000,
+        0,
+        0,
+        0,
+    ));
     let b2 = dispatcher.encode_c2s(&c2).unwrap();
     assert_eq!(dispatcher.decode_c2s(&b2).unwrap(), c2);
 
@@ -279,9 +278,10 @@ fn test_dispatcher_dispatch_all_c2s_types() {
     let b7 = dispatcher.encode_c2s(&c7).unwrap();
     assert_eq!(dispatcher.decode_c2s(&b7).unwrap(), c7);
 
-    // 8. Trade (0x34, 6B)
+    // 8. Trade (0x34, 5B)
     let c8 = ClientPacket::Trade(C2sTradeCmd::ApplyStart(C2sTradeApplyStart::new(9999)));
     let b8 = dispatcher.encode_c2s(&c8).unwrap();
+    assert_eq!(b8.len(), 5);
     assert_eq!(dispatcher.decode_c2s(&b8).unwrap(), c8);
 
     // 9. Team (0x2a, 10B)
@@ -323,6 +323,23 @@ fn test_dispatcher_unknown_opcodes_handling() {
     // Empty packet should return error and increment error_count
     assert_eq!(dispatcher.decode_s2c(&[]), Err(ProtocolError::EmptyPacket));
     assert_eq!(dispatcher.stats().error_count, 1);
+}
+
+#[test]
+fn test_dispatcher_accepts_missing_c2s_opcode_with_runtime_size() {
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    // 0x20 chưa có enum nhưng bảng runtime ghi 5 byte: phải qua validate và trả RawUnknown.
+    let raw = vec![0x20u8, 1, 2, 3, 4];
+    match dispatcher.decode_c2s(&raw).unwrap() {
+        ClientPacket::RawUnknown { opcode, payload } => {
+            assert_eq!(opcode, 0x20);
+            assert_eq!(payload, Bytes::from_static(&[1, 2, 3, 4]));
+        }
+        other => panic!("Expected RawUnknown packet, got {other:?}"),
+    }
+    assert_eq!(dispatcher.stats().unknown_c2s_opcodes, 1);
+    assert_eq!(dispatcher.stats().error_count, 0);
 }
 
 #[test]
@@ -418,16 +435,15 @@ fn test_dispatcher_e2e_integration_with_jx2_net() {
     let received_packet = dispatcher.decode_s2c(&decrypted_payload).unwrap();
     assert_eq!(received_packet, player_sync);
 
-    // 2. Client gửi lệnh di chuyển C2sNpcCommandSync (26B) ngược lại cho Server
-    let move_cmd = ClientPacket::NpcCommandSync(C2sNpcCommandSync {
-        npc_id: 1001,
-        cmd_kind: NpcCommandKind::WalkOrRun,
-        param_x: 150000,
-        param_y: 250000,
-        param_z: 0,
-        param4: 0,
-        param5: 0,
-    });
+    // 2. Client gửi lệnh di chuyển C2sNpcCommandSync (26B, wLength = 25) ngược lại cho Server
+    let move_cmd = ClientPacket::NpcCommandSync(C2sNpcCommandSync::new(
+        NpcCommandKind::WalkOrRun,
+        150000,
+        250000,
+        0,
+        0,
+        0,
+    ));
     let c2s_raw = dispatcher.encode_c2s(&move_cmd).unwrap();
     assert_eq!(c2s_raw.len(), 26);
 

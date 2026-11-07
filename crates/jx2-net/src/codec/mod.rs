@@ -3,7 +3,10 @@ pub mod framer;
 pub mod identify;
 pub mod sbox;
 
-pub use crypto::{CipherMode, IdentifyMode, KingsoftCipher, LCG_ADD_CONST, LCG_MULTIPLIER};
+pub use crypto::{
+    mode1_pad, CipherMode, IdentifyMode, KingsoftCipher, LCG_ADD_CONST, LCG_MULTIPLIER,
+    MODE1_KEY_SALT, MODE1_PAD_SWAPS,
+};
 pub use framer::{
     encode_frame, FramerError, FramerMode, PacketFramer, RawFrame, DEFAULT_MAX_PACKET_SIZE,
 };

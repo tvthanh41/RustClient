@@ -103,12 +103,27 @@ impl From<NpcCommandKind> for u8 {
     }
 }
 
-/// Gói tin `C2S_NpcCommandSync` (`0x23`, 26 bytes)
+/// Gói tin `C2S_NpcCommandSync` (`0x23`, 26 bytes).
 ///
 /// Lệnh di chuyển hoặc thi triển kỹ năng do Client gửi lên Server.
+///
+/// `g_nProtocolSize[0x23] = -1` (đọc từ tiến trình `SO2GameSvrD` đang chạy), nên Server
+/// xác thực độ dài bằng `u16 wLength` tại `+0x01` (`total_len - 1`), không dùng fixed size.
+/// Ghidra 12.1.4 (`FUN_00663bd4`) đọc `cmd_kind` tại `+0x05`, các tham số tại
+/// `+0x06`, `+0x0a`, `+0x0e`, `+0x12`, `+0x16`; **không đọc** 4 byte `+0x01..+0x05`.
+///
+/// - `+0x00`: `u8 opcode = 0x23`
+/// - `+0x01..+0x03`: `u16 wLength` (`total_len - 1`)
+/// - `+0x03..+0x05`: `u16 reserved`
+/// - `+0x05`: `u8 cmd_kind`
+/// - `+0x06..+0x0a`: `i32 param_x`
+/// - `+0x0a..+0x0e`: `i32 param_y`
+/// - `+0x0e..+0x12`: `i32 param_z`
+/// - `+0x12..+0x16`: `i32 param4` (dùng khi `cmd_kind == 3`)
+/// - `+0x16..+0x1a`: `i32 param5` (dùng khi `cmd_kind == 3`)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct C2sNpcCommandSync {
-    pub npc_id: u32,
+    pub reserved: u16,
     pub cmd_kind: NpcCommandKind,
     pub param_x: i32,
     pub param_y: i32,
@@ -117,17 +132,52 @@ pub struct C2sNpcCommandSync {
     pub param5: i32,
 }
 
+impl C2sNpcCommandSync {
+    pub const OPCODE: u8 = 0x23;
+
+    /// Kích thước gói đầy đủ mà crate này gửi (wLength = 25).
+    pub const PACKET_SIZE: usize = 26;
+
+    /// Tạo gói đầy đủ 26 byte; `reserved` mặc định 0.
+    #[inline]
+    pub const fn new(
+        cmd_kind: NpcCommandKind,
+        param_x: i32,
+        param_y: i32,
+        param_z: i32,
+        param4: i32,
+        param5: i32,
+    ) -> Self {
+        Self {
+            reserved: 0,
+            cmd_kind,
+            param_x,
+            param_y,
+            param_z,
+            param4,
+            param5,
+        }
+    }
+
+    /// Giá trị `wLength` tại `+0x01` (`total_len - 1`).
+    #[inline]
+    pub const fn w_length(&self) -> u16 {
+        (Self::PACKET_SIZE - 1) as u16
+    }
+}
+
 impl GamePacket for C2sNpcCommandSync {
     #[inline]
     fn opcode(&self) -> u8 {
-        0x23
+        Self::OPCODE
     }
 }
 
 impl EncodePacket for C2sNpcCommandSync {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
         writer.write_u8(self.opcode());
-        writer.write_u32_le(self.npc_id);
+        writer.write_u16_le(self.w_length());
+        writer.write_u16_le(self.reserved);
         writer.write_u8(self.cmd_kind.into());
         writer.write_i32_le(self.param_x);
         writer.write_i32_le(self.param_y);
@@ -141,22 +191,34 @@ impl EncodePacket for C2sNpcCommandSync {
 impl DecodePacket for C2sNpcCommandSync {
     fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
         let opcode = reader.read_u8()?;
-        if opcode != 0x23 {
+        if opcode != Self::OPCODE {
             return Err(ProtocolError::LengthMismatch {
                 opcode,
-                expected: 0x23,
+                expected: Self::OPCODE as usize,
                 actual: opcode as usize,
             });
         }
-        let npc_id = reader.read_u32_le()?;
+        let w_length = reader.read_u16_le()?;
+        let reserved = reader.read_u16_le()?;
         let cmd_kind = NpcCommandKind::from(reader.read_u8()?);
         let param_x = reader.read_i32_le()?;
         let param_y = reader.read_i32_le()?;
         let param_z = reader.read_i32_le()?;
-        let param4 = reader.read_i32_le()?;
-        let param5 = reader.read_i32_le()?;
+
+        // 18 byte = header 6 + 3 i32; 26 byte mới có thêm param4/param5.
+        let total_len = w_length as usize + 1;
+        let remaining = total_len.saturating_sub(18);
+        let (param4, param5) = if remaining >= 8 {
+            (reader.read_i32_le()?, reader.read_i32_le()?)
+        } else {
+            if remaining > 0 {
+                let _ = reader.read_bytes(remaining)?;
+            }
+            (0, 0)
+        };
+
         Ok(Self {
-            npc_id,
+            reserved,
             cmd_kind,
             param_x,
             param_y,

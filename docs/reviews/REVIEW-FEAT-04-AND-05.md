@@ -632,3 +632,46 @@ Khi bạn phê duyệt triển khai sửa lỗi ở bước tiếp theo, chúng 
 2. **Task-05-Fix-2 (Bổ sung Tầng Giao Thức Pre-Game Login / Role List / Enter World):**
    - Dịch ngược chi tiết cụm hàm Login/Role (`VA 0x0067b924`, `0x006487b8` và `SO2Game.exe` / `engine.dll`) và cài đặt đầy đủ các gói tin đăng nhập, danh sách nhân vật, tạo/chọn nhân vật và vào thế giới game.
 
+
+---
+
+## 6. ĐÍNH CHÍNH SAU RÀ SOÁT (2026-11-08)
+
+> Ghi theo quy tắc "không sửa lặng lẽ": các kết luận dưới đây đã được kiểm chứng lại và
+> **khác** so với nội dung audit phía trên.
+
+### 6.1. BUG-04-05 — Mode 1 **không phải RC4**
+
+Mục `2.5` nêu *"Mode 1 (RC4 `kvkaz`)"* là **sai**. Decompile lại `rainbow.dll`
+(`SHA-256 48243611…69b7`) ngày 2026-11-08:
+
+- `0x10010d20` = `MD5(keybuf)` → **bù bit** → hoán vị `(0,4)(1,3)(5,9)(6,8)(10,14)(11,13)`.
+- `0x10010c50` = XOR payload với pad 16 byte lặp lại (không có RC4/KSA/PRGA).
+- `0x10024cf0` / `0x10024cfc` = `"%x"` (hex thường), không phải `"%u"`.
+- `0x10014ca0` = MD5 (hằng `0x67452301/0xEFCDAB89/0x98BADCFE/0x10325476`).
+
+Chi tiết thuật toán + golden vector: [`docs/tasks/FEAT-04/Task-04-06.md`](../tasks/FEAT-04/Task-04-06.md) mục 6.
+
+### 6.2. BUG-04-02 — code Rust vốn đã đúng
+
+Mục `2.2` kết luận `EasyCryptAccountBegin::parse` bị đảo `send_key`/`recv_key`, nhưng code tại
+thời điểm rà soát đã map `offset 8 → recv`, `offset 12 → send` khớp `_RecvSecurityKey`
+(`0x1000afa0`). Không có thay đổi nào được thực hiện cho mục này.
+
+### 6.3. Sai lệch số liệu nhỏ trong bảng tóm tắt
+
+| Bug | Audit ghi | Thực tế tại thời điểm rà soát |
+| :--- | :--- | :--- |
+| BUG-05-01 | "10 byte thay vì 11" | `C2sPlayerAddProperty` đã là 11 byte; lỗi thật là layout |
+| BUG-05-03 | "6 byte thay vì 9" | `C2sSetQuickBar` đã 9 byte; lỗi thật là bitfield sai |
+| BUG-05-09 | "`C2sTeam` 6 byte" | `C2sTeam` đã 10 byte; chỉ `C2sPlayerBuyCmd` thiếu `u16 count` |
+| BUG-04-04 | "Ping 5 byte `0xE6`" | Ping C2S dùng `0x20`; `0xE6` là Pong S2C |
+
+### 6.4. Trạng thái sau khắc phục
+
+| Hạng mục | Trạng thái |
+| :--- | :--- |
+| BUG-04-01/02/03 | Đã đúng |
+| BUG-04-04 | Đã chuẩn hoá ping 5 byte; fallback 12 byte đã bị loại khỏi session |
+| BUG-04-05 | Đã fix Mode 1 theo binary + wire `CipherMode`/`IdentifyMode` |
+| BUG-05-01..11 | Đã fix; BUG-05-11 hoàn tất gồm cả game-server login portable |

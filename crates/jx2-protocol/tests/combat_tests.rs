@@ -1,6 +1,6 @@
 use jx2_protocol::{
-    C2sPkCommand, C2sSetQuickBar, DecodePacket, EncodePacket, GamePacket, PacketReader,
-    PacketWriter, ProtocolError, S2cObjAddSync, S2cSkillExpSync, S2cSkillLevelSync,
+    validate_c2s_frame, C2sPkCommand, C2sSetQuickBar, DecodePacket, EncodePacket, GamePacket,
+    PacketReader, PacketWriter, ProtocolError, S2cObjAddSync, S2cSkillExpSync, S2cSkillLevelSync,
 };
 
 #[test]
@@ -87,10 +87,12 @@ fn test_pk_switch_mode() {
 
     assert_eq!(bytes.len(), 7);
     assert_eq!(bytes[0], 0x2b);
-    assert_eq!(&bytes[1..5], &[0, 0, 0, 0]); // dwReserved
+    assert_eq!(u16::from_le_bytes([bytes[1], bytes[2]]), 6); // wLength
+    assert_eq!(u16::from_le_bytes([bytes[3], bytes[4]]), 0); // reserved
     assert_eq!(bytes[5], 0); // btSubCmd = 0
     let expected_packed = (2 & 0x0f) | ((5 & 0x0f) << 4);
     assert_eq!(bytes[6], expected_packed);
+    assert_eq!(validate_c2s_frame(&bytes), Ok(7));
 
     let mut reader = PacketReader::new(&bytes);
     let decoded = C2sPkCommand::decode(&mut reader).unwrap();
@@ -111,9 +113,12 @@ fn test_pk_apply_enmity() {
 
     assert_eq!(bytes.len(), 11);
     assert_eq!(bytes[0], 0x2b);
+    assert_eq!(u16::from_le_bytes([bytes[1], bytes[2]]), 10); // wLength
+    assert_eq!(u16::from_le_bytes([bytes[3], bytes[4]]), 0); // reserved
     assert_eq!(bytes[5], 2); // btSubCmd = 2
     assert_eq!(&bytes[6..10], &12345i32.to_le_bytes());
     assert_eq!(bytes[10], 1); // spar_flag = true
+    assert_eq!(validate_c2s_frame(&bytes), Ok(11));
 
     let mut reader = PacketReader::new(&bytes);
     let decoded = C2sPkCommand::decode(&mut reader).unwrap();
@@ -132,19 +137,23 @@ fn test_pk_apply_enmity() {
 
 #[test]
 fn test_pk_exercise() {
-    let cmd = C2sPkCommand::exercise(9999);
+    let cmd = C2sPkCommand::exercise(9999, 123);
     assert_eq!(cmd.opcode(), 0x2b);
     assert_eq!(cmd.sub_cmd(), 6);
-    assert_eq!(cmd.packet_size(), 10);
+    assert_eq!(cmd.packet_size(), 14);
 
     let mut writer = PacketWriter::new();
     cmd.encode(&mut writer).unwrap();
     let bytes = writer.freeze();
 
-    assert_eq!(bytes.len(), 10);
+    assert_eq!(bytes.len(), 14);
     assert_eq!(bytes[0], 0x2b);
+    assert_eq!(u16::from_le_bytes([bytes[1], bytes[2]]), 13); // wLength
+    assert_eq!(u16::from_le_bytes([bytes[3], bytes[4]]), 0); // reserved
     assert_eq!(bytes[5], 6); // btSubCmd = 6
     assert_eq!(&bytes[6..10], &9999i32.to_le_bytes());
+    assert_eq!(&bytes[10..14], &123i32.to_le_bytes()); // param2 = +0x0a
+    assert_eq!(validate_c2s_frame(&bytes), Ok(14));
 
     let mut reader = PacketReader::new(&bytes);
     let decoded = C2sPkCommand::decode(&mut reader).unwrap();
@@ -154,7 +163,8 @@ fn test_pk_exercise() {
 
 #[test]
 fn test_pk_invalid_subcmd() {
-    let bytes = vec![0x2bu8, 0, 0, 0, 0, 3, 0, 0, 0, 0]; // sub_cmd = 3 (invalid)
+    // opcode | wLength=9 | reserved=0 | sub_cmd=3 (invalid)
+    let bytes = vec![0x2bu8, 9, 0, 0, 0, 3, 0, 0, 0, 0];
     let mut reader = PacketReader::new(&bytes);
     assert_eq!(
         C2sPkCommand::decode(&mut reader),

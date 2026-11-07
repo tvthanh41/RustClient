@@ -5,16 +5,36 @@
 //! quy tắc xác thực kích thước gói tin (`PacketLengthSpec`, `g_nProtocolSize` framing validator)
 //! và các cấu trúc dữ liệu gói tin `#pragma pack(1)`.
 
+pub mod bishop;
 pub mod codec;
 pub mod combat;
 pub mod dispatcher;
 pub mod error;
+pub mod game_login;
 pub mod item;
 pub mod npc;
 pub mod opcode;
 pub mod player;
 pub mod social;
 
+pub use bishop::{
+    BishopCreateRoleRequest, BishopCreateRoleResult, BishopEnterGameInfo, BishopEnterGameRequest,
+    BishopHeader, BishopLoginRequest, BishopRoleEntry, BishopRoleList, BishopVerifyResult,
+    BISHOP_CREATE_ROLE_HEADER_SIZE, BISHOP_CREATE_ROLE_RESULT_SIZE,
+    BISHOP_DEFAULT_GAME_SERVER_VERSION, BISHOP_GAME_SERVER_PORT, BISHOP_LOGIN_BODY_LENGTH,
+    BISHOP_LOGIN_ERR_ACCOUNT, BISHOP_LOGIN_ERR_ACCOUNT_NOT_FOUND, BISHOP_LOGIN_ERR_ACCOUNT_STATE,
+    BISHOP_LOGIN_ERR_BISHOP_VERSION, BISHOP_LOGIN_ERR_BLACKLIST,
+    BISHOP_LOGIN_ERR_GAME_VERSION_UNKNOWN, BISHOP_LOGIN_PACKET_SIZE, BISHOP_LOGIN_REQUEST_FLAG,
+    BISHOP_LOGIN_SUCCESS, BISHOP_LOGIN_SUCCESS_LEGACY, BISHOP_MAX_ROLES,
+    BISHOP_OPCODE_CREATE_ROLE, BISHOP_OPCODE_CREATE_ROLE_RESULT, BISHOP_OPCODE_DELETE_ROLE,
+    BISHOP_OPCODE_ENTER_GAME, BISHOP_OPCODE_LOGIN, BISHOP_OPCODE_ROLE_LIST, BISHOP_PLAYER_PORT,
+    BISHOP_PROTOCOL_VERSION, BISHOP_ROLE_ENTRY_SIZE, BISHOP_ROLE_LIST_HEADER_SIZE,
+    BISHOP_ROLE_NAME_SIZE,
+};
+pub use game_login::{
+    GameServerLoginRequest, GAME_LOGIN_BODY_SIZE, GAME_LOGIN_MAC_SIZE, GAME_LOGIN_OFFSET_MAC,
+    GAME_LOGIN_OFFSET_PLAYER_INDEX, GAME_LOGIN_OFFSET_TOKEN, GAME_LOGIN_OPCODE,
+};
 pub use codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 pub use combat::{C2sPkCommand, C2sSetQuickBar, S2cObjAddSync, S2cSkillExpSync, S2cSkillLevelSync};
 pub use dispatcher::{ClientPacket, DispatchStats, ProtocolDispatcher, ServerPacket};

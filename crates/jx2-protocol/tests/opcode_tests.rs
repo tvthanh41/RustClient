@@ -1,3 +1,4 @@
+use jx2_protocol::opcode::G_N_PROTOCOL_SIZE;
 use jx2_protocol::{
     inspect_c2s_frame_len, inspect_s2c_frame_len, validate_c2s_frame, validate_s2c_frame,
     C2sOpcode, PacketLengthSpec, ProtocolError, S2cOpcode,
@@ -46,26 +47,62 @@ fn test_empty_packet_validation() {
 
 #[test]
 fn test_fixed_size_c2s_validation() {
-    // C2S_NpcCommandSync = 0x23, fixed 26 bytes
-    let valid_packet = vec![0x23u8; 26];
-    assert_eq!(validate_c2s_frame(&valid_packet), Ok(26));
-    assert_eq!(inspect_c2s_frame_len(&valid_packet), Ok(26));
+    // C2S_Notify = 0x26, fixed 6 bytes
+    let valid_packet = vec![0x26u8; 6];
+    assert_eq!(validate_c2s_frame(&valid_packet), Ok(6));
+    assert_eq!(inspect_c2s_frame_len(&valid_packet), Ok(6));
 
     // Too short
-    let short_packet = vec![0x23u8; 25];
+    let short_packet = vec![0x26u8; 5];
     assert_eq!(
         validate_c2s_frame(&short_packet),
-        Err(ProtocolError::UnexpectedEof { expected: 26, actual: 25 })
+        Err(ProtocolError::UnexpectedEof {
+            expected: 6,
+            actual: 5
+        })
     );
 
     // Too long
-    let long_packet = vec![0x23u8; 27];
+    let long_packet = vec![0x26u8; 7];
     assert_eq!(
         validate_c2s_frame(&long_packet),
-        Err(ProtocolError::LengthMismatch { opcode: 0x23, expected: 26, actual: 27 })
+        Err(ProtocolError::LengthMismatch {
+            opcode: 0x26,
+            expected: 6,
+            actual: 7
+        })
     );
     // inspect_c2s_frame_len returns expected size even if buffer has more bytes
-    assert_eq!(inspect_c2s_frame_len(&long_packet), Ok(26));
+    assert_eq!(inspect_c2s_frame_len(&long_packet), Ok(6));
+}
+
+#[test]
+fn test_variable_c2s_npc_command_sync_validation() {
+    // C2S_NpcCommandSync = 0x23: g_nProtocolSize = -1, wLength at +0x01.
+    let mut full = vec![0u8; 26];
+    full[0] = 0x23;
+    full[1..3].copy_from_slice(&25u16.to_le_bytes());
+    assert_eq!(validate_c2s_frame(&full), Ok(26));
+    assert_eq!(inspect_c2s_frame_len(&full), Ok(26));
+
+    // 18-byte dạng ngắn (header 6 + 3 i32), wLength = 17
+    let mut short = vec![0u8; 18];
+    short[0] = 0x23;
+    short[1..3].copy_from_slice(&17u16.to_le_bytes());
+    assert_eq!(validate_c2s_frame(&short), Ok(18));
+
+    // wLength lệch so với buffer thực tế
+    let mut bad = vec![0u8; 26];
+    bad[0] = 0x23;
+    bad[1..3].copy_from_slice(&24u16.to_le_bytes());
+    assert_eq!(
+        validate_c2s_frame(&bad),
+        Err(ProtocolError::LengthMismatch {
+            opcode: 0x23,
+            expected: 25,
+            actual: 26
+        })
+    );
 }
 
 #[test]
@@ -145,12 +182,24 @@ fn test_variable_s2c_item_sync() {
 
 #[test]
 fn test_opcode_specs() {
-    assert_eq!(C2sOpcode::NpcCommandSync.length_spec(), PacketLengthSpec::Fixed(26));
+    assert_eq!(
+        C2sOpcode::NpcCommandSync.length_spec(),
+        PacketLengthSpec::VariableU16AtOffset1 {
+            min_size: 18,
+            max_size: 26
+        }
+    );
     assert_eq!(C2sOpcode::NpcImmedCommandSync.length_spec(), PacketLengthSpec::Fixed(18));
     assert_eq!(C2sOpcode::PlayerMoveItem.length_spec(), PacketLengthSpec::Fixed(7));
     assert_eq!(C2sOpcode::PlayerAddProperty.length_spec(), PacketLengthSpec::Fixed(11));
     assert_eq!(C2sOpcode::Team.length_spec(), PacketLengthSpec::Fixed(10));
-    assert_eq!(C2sOpcode::Pk.length_spec(), PacketLengthSpec::Range { min: 7, max: 14 });
+    assert_eq!(
+        C2sOpcode::Pk.length_spec(),
+        PacketLengthSpec::VariableU16AtOffset1 {
+            min_size: 7,
+            max_size: 14
+        }
+    );
     assert_eq!(C2sOpcode::SetQuickBar.length_spec(), PacketLengthSpec::Fixed(9));
     assert_eq!(C2sOpcode::Notify.length_spec(), PacketLengthSpec::Fixed(6));
     assert_eq!(C2sOpcode::NotifyBig.length_spec(), PacketLengthSpec::Fixed(10));
@@ -171,5 +220,116 @@ fn test_opcode_specs() {
     assert_eq!(S2cOpcode::NpcMinSync.length_spec(), PacketLengthSpec::Fixed(9));
     assert_eq!(S2cOpcode::NpcMedSync.length_spec(), PacketLengthSpec::Fixed(21));
     assert_eq!(S2cOpcode::PingResponse.length_spec(), PacketLengthSpec::Fixed(5));
+}
+
+/// Các giá trị lấy trực tiếp từ `g_nProtocolSize` của SO2GameSvrD đang chạy
+/// (`data_sha256 = 8c1fa440845e02ca312c8fc49a5f71773c287546c907f4bd676b0cd67479492f`).
+#[test]
+fn test_runtime_g_nprotocolsize_fixed_values() {
+    assert_eq!(C2sOpcode::ItemBeset.length_spec(), PacketLengthSpec::Fixed(17));
+    assert_eq!(C2sOpcode::IdentifyItem.length_spec(), PacketLengthSpec::Fixed(5));
+    assert_eq!(C2sOpcode::ItemCompose.length_spec(), PacketLengthSpec::Fixed(5));
+    assert_eq!(C2sOpcode::ItemEnhance2.length_spec(), PacketLengthSpec::Fixed(2));
+    assert_eq!(C2sOpcode::ViewEquip.length_spec(), PacketLengthSpec::Fixed(5));
+    assert_eq!(C2sOpcode::ExchangeMoney.length_spec(), PacketLengthSpec::Fixed(7));
+    assert_eq!(C2sOpcode::BoxOperation.length_spec(), PacketLengthSpec::Fixed(130));
+    assert_eq!(C2sOpcode::InteractiveClean.length_spec(), PacketLengthSpec::Fixed(1));
+    assert_eq!(C2sOpcode::SeparateItem.length_spec(), PacketLengthSpec::Fixed(6));
+    assert_eq!(C2sOpcode::StallApplyStart.length_spec(), PacketLengthSpec::Fixed(33));
+    assert_eq!(C2sOpcode::StallPutItem.length_spec(), PacketLengthSpec::Fixed(5));
+    assert_eq!(C2sOpcode::StallGetItem.length_spec(), PacketLengthSpec::Fixed(5));
+    assert_eq!(C2sOpcode::StallStateChange.length_spec(), PacketLengthSpec::Fixed(13));
+    assert_eq!(C2sOpcode::RandomTaskCallBack.length_spec(), PacketLengthSpec::Fixed(9));
+    assert_eq!(C2sOpcode::CommonInputNumber.length_spec(), PacketLengthSpec::Fixed(9));
+    assert_eq!(C2sOpcode::LingShiCompose.length_spec(), PacketLengthSpec::Fixed(41));
+    assert_eq!(C2sOpcode::CatchLifeSkill.length_spec(), PacketLengthSpec::Fixed(9));
+    assert_eq!(C2sOpcode::RollAItem.length_spec(), PacketLengthSpec::Fixed(10));
+    assert_eq!(C2sOpcode::ItemLockOp.length_spec(), PacketLengthSpec::Fixed(130));
+    assert_eq!(C2sOpcode::BaGuaSuit.length_spec(), PacketLengthSpec::Fixed(66));
+    assert_eq!(C2sOpcode::SwordCollectorUpgrade.length_spec(), PacketLengthSpec::Fixed(1));
+    assert_eq!(C2sOpcode::SwordCollectorClean.length_spec(), PacketLengthSpec::Fixed(1));
+    assert_eq!(C2sOpcode::GestConventionOperation.length_spec(), PacketLengthSpec::Fixed(6));
+    assert_eq!(C2sOpcode::GestConventionRankOp.length_spec(), PacketLengthSpec::Fixed(10));
+    assert_eq!(C2sOpcode::QueryPlayerPos.length_spec(), PacketLengthSpec::Fixed(33));
+    assert_eq!(C2sOpcode::GetNewbieGift.length_spec(), PacketLengthSpec::Fixed(5));
+    assert_eq!(C2sOpcode::ComposeSilingMountBegin.length_spec(), PacketLengthSpec::Fixed(1));
+    assert_eq!(C2sOpcode::ComposeSilingMountCancel.length_spec(), PacketLengthSpec::Fixed(1));
+    assert_eq!(C2sOpcode::OnNotifyString.length_spec(), PacketLengthSpec::Fixed(38));
+    assert_eq!(C2sOpcode::CollectionOper.length_spec(), PacketLengthSpec::Fixed(40));
+    assert_eq!(C2sOpcode::IdentifyLeftPearl.length_spec(), PacketLengthSpec::Fixed(5));
+    assert_eq!(C2sOpcode::QuenchLeftPearl.length_spec(), PacketLengthSpec::Fixed(5));
+    assert_eq!(C2sOpcode::ActCdkGetAward.length_spec(), PacketLengthSpec::Fixed(5));
+    assert_eq!(C2sOpcode::ActiveCode.length_spec(), PacketLengthSpec::Fixed(33));
+
+    let any_var = PacketLengthSpec::VariableU16AtOffset1 {
+        min_size: 3,
+        max_size: 65535,
+    };
+    assert_eq!(C2sOpcode::StallReplyStart.length_spec(), any_var);
+    assert_eq!(C2sOpcode::MasterPrentice.length_spec(), any_var);
+    assert_eq!(C2sOpcode::SyncRequire.length_spec(), any_var);
+    assert_eq!(C2sOpcode::AgentRequire.length_spec(), any_var);
+    assert_eq!(C2sOpcode::FightTeamNotify.length_spec(), any_var);
+    assert_eq!(C2sOpcode::WantedBossHandler.length_spec(), any_var);
+    assert_eq!(C2sOpcode::DisassembleLeftPearl.length_spec(), any_var);
+}
+
+#[test]
+fn test_c2s_missing_opcodes_use_runtime_table() {
+    // 0x20 = 5, 0x21 = 97, 0x22 = 1
+    assert_eq!(validate_c2s_frame(&[0x20; 5]), Ok(5));
+    assert_eq!(
+        validate_c2s_frame(&[0x20; 4]),
+        Err(ProtocolError::UnexpectedEof {
+            expected: 5,
+            actual: 4
+        })
+    );
+    assert_eq!(validate_c2s_frame(&[0x21; 97]), Ok(97));
+    assert_eq!(validate_c2s_frame(&[0x22]), Ok(1));
+
+    // Các opcode fixed chưa có enum
+    assert_eq!(validate_c2s_frame(&[0x4F; 9]), Ok(9));
+    assert_eq!(validate_c2s_frame(&[0x5D]), Ok(1));
+    assert_eq!(validate_c2s_frame(&[0x5E; 33]), Ok(33));
+
+    // 0x2F = -1: wLength = 9 -> tổng 10 byte
+    let mut p = vec![0u8; 10];
+    p[0] = 0x2F;
+    p[1..3].copy_from_slice(&9u16.to_le_bytes());
+    assert_eq!(validate_c2s_frame(&p), Ok(10));
+    assert_eq!(inspect_c2s_frame_len(&p), Ok(10));
+
+    // 0x70..0x73 = -1
+    let mut q = vec![0u8; 5];
+    q[0] = 0x70;
+    q[1..3].copy_from_slice(&4u16.to_le_bytes());
+    assert_eq!(validate_c2s_frame(&q), Ok(5));
+
+    // Ngoài bảng 0x20..=0x73 vẫn bị từ chối
+    assert_eq!(
+        validate_c2s_frame(&[0x99]),
+        Err(ProtocolError::UnknownC2sOpcode(0x99))
+    );
+}
+
+#[test]
+fn test_runtime_table_matches_known_specs() {
+    for opcode in 0x23u8..=0x6F {
+        let Ok(op) = C2sOpcode::try_from(opcode) else {
+            continue;
+        };
+        let table = G_N_PROTOCOL_SIZE[(opcode - 0x1F) as usize];
+        match op.length_spec() {
+            PacketLengthSpec::Fixed(n) => {
+                assert_eq!(table, n as i32, "opcode {opcode:#04x}: table != Fixed")
+            }
+            PacketLengthSpec::VariableU16AtOffset1 { .. }
+            | PacketLengthSpec::VariableU32AtOffset1 { .. } => {
+                assert_eq!(table, -1, "opcode {opcode:#04x}: table != -1")
+            }
+            other => panic!("opcode {opcode:#04x}: unexpected spec {other:?}"),
+        }
+    }
 }
 

@@ -7,3 +7,6 @@ Cargo.lock
 .research/
 .dsh-acl-report/
 
+# Binary/archive lấy từ server (Bishop/Gateway...) - không commit
+/ServerFiles/
+

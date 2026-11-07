@@ -1,8 +1,8 @@
 use jx2_protocol::{
-    C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem,
-    C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange, DecodePacket,
-    EncodePacket, GamePacket, ItemGridCoord, PacketReader, PacketWriter, ProtocolError, S2cItemSync,
-    S2cOpenSaleBoxSync, S2cPlayerMoveItemSync,
+    validate_c2s_frame, C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sTradeApplyStart, C2sTradeCmd,
+    C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange,
+    DecodePacket, EncodePacket, GamePacket, ItemGridCoord, PacketReader, PacketWriter, ProtocolError,
+    S2cItemSync, S2cOpenSaleBoxSync, S2cPlayerMoveItemSync,
 };
 
 #[test]
@@ -199,18 +199,19 @@ fn test_open_sale_box_sync_21_bytes() {
 
 #[test]
 fn test_trade_all_commands_roundtrip() {
-    // 1. C2sTradeApplyStart (0x34, 6 bytes)
+    // 1. C2sTradeApplyStart (0x34, 5 bytes: opcode + u32 target_player_id)
     let apply = C2sTradeApplyStart::new(1234);
     assert_eq!(apply.opcode(), 0x34);
-    assert_eq!(C2sTradeApplyStart::PACKET_SIZE, 6);
+    assert_eq!(C2sTradeApplyStart::PACKET_SIZE, 5);
     let mut writer = PacketWriter::new();
     apply.encode(&mut writer).unwrap();
     let bytes = writer.freeze();
-    assert_eq!(bytes.len(), 6);
+    assert_eq!(bytes.len(), 5);
+    assert_eq!(validate_c2s_frame(&bytes), Ok(5));
     let mut reader = PacketReader::new(&bytes);
     assert_eq!(C2sTradeApplyStart::decode(&mut reader).unwrap(), apply);
 
-    // 2. C2sTradeReplyStart (0x35, 6 bytes)
+    // 2. C2sTradeReplyStart (0x35, 6 bytes: opcode + u8 accept + u32 target_player_id)
     let reply = C2sTradeReplyStart::new(true, 1234);
     assert_eq!(reply.opcode(), 0x35);
     assert_eq!(C2sTradeReplyStart::PACKET_SIZE, 6);
@@ -218,10 +219,11 @@ fn test_trade_all_commands_roundtrip() {
     reply.encode(&mut writer).unwrap();
     let bytes = writer.freeze();
     assert_eq!(bytes.len(), 6);
+    assert_eq!(validate_c2s_frame(&bytes), Ok(6));
     let mut reader = PacketReader::new(&bytes);
     assert_eq!(C2sTradeReplyStart::decode(&mut reader).unwrap(), reply);
 
-    // 3. C2sTradePutItem (0x36, 6 bytes)
+    // 3. C2sTradePutItem (0x36, 6 bytes: opcode + room/src_x/src_y/dst_x/dst_y)
     let put_item = C2sTradePutItem::new(1, 2, 3, 4, 5);
     assert_eq!(put_item.opcode(), 0x36);
     assert_eq!(C2sTradePutItem::PACKET_SIZE, 6);
@@ -229,39 +231,43 @@ fn test_trade_all_commands_roundtrip() {
     put_item.encode(&mut writer).unwrap();
     let bytes = writer.freeze();
     assert_eq!(bytes.len(), 6);
+    assert_eq!(validate_c2s_frame(&bytes), Ok(6));
     let mut reader = PacketReader::new(&bytes);
     assert_eq!(C2sTradePutItem::decode(&mut reader).unwrap(), put_item);
 
-    // 4. C2sTradeGetItem (0x37, 6 bytes)
+    // 4. C2sTradeGetItem (0x37, 3 bytes: opcode + u8 x + u8 y)
     let get_item = C2sTradeGetItem::new(1, 2);
     assert_eq!(get_item.opcode(), 0x37);
-    assert_eq!(C2sTradeGetItem::PACKET_SIZE, 6);
+    assert_eq!(C2sTradeGetItem::PACKET_SIZE, 3);
     let mut writer = PacketWriter::new();
     get_item.encode(&mut writer).unwrap();
     let bytes = writer.freeze();
-    assert_eq!(bytes.len(), 6);
+    assert_eq!(bytes.len(), 3);
+    assert_eq!(validate_c2s_frame(&bytes), Ok(3));
     let mut reader = PacketReader::new(&bytes);
     assert_eq!(C2sTradeGetItem::decode(&mut reader).unwrap(), get_item);
 
-    // 5. C2sTradeMoneySync (0x38, 6 bytes)
+    // 5. C2sTradeMoneySync (0x38, 5 bytes: opcode + i32 money)
     let money = C2sTradeMoneySync::new(1000000);
     assert_eq!(money.opcode(), 0x38);
-    assert_eq!(C2sTradeMoneySync::PACKET_SIZE, 6);
+    assert_eq!(C2sTradeMoneySync::PACKET_SIZE, 5);
     let mut writer = PacketWriter::new();
     money.encode(&mut writer).unwrap();
     let bytes = writer.freeze();
-    assert_eq!(bytes.len(), 6);
+    assert_eq!(bytes.len(), 5);
+    assert_eq!(validate_c2s_frame(&bytes), Ok(5));
     let mut reader = PacketReader::new(&bytes);
     assert_eq!(C2sTradeMoneySync::decode(&mut reader).unwrap(), money);
 
-    // 6. C2sTradeStateChange (0x39, 6 bytes)
+    // 6. C2sTradeStateChange (0x39, 2 bytes: opcode + u8 new_state)
     let state = C2sTradeStateChange::new(1); // Locked
     assert_eq!(state.opcode(), 0x39);
-    assert_eq!(C2sTradeStateChange::PACKET_SIZE, 6);
+    assert_eq!(C2sTradeStateChange::PACKET_SIZE, 2);
     let mut writer = PacketWriter::new();
     state.encode(&mut writer).unwrap();
     let bytes = writer.freeze();
-    assert_eq!(bytes.len(), 6);
+    assert_eq!(bytes.len(), 2);
+    assert_eq!(validate_c2s_frame(&bytes), Ok(2));
     let mut reader = PacketReader::new(&bytes);
     assert_eq!(C2sTradeStateChange::decode(&mut reader).unwrap(), state);
 
@@ -270,6 +276,6 @@ fn test_trade_all_commands_roundtrip() {
     assert_eq!(cmd.opcode(), 0x34);
     let mut writer = PacketWriter::new();
     cmd.encode(&mut writer).unwrap();
-    assert_eq!(writer.freeze().len(), 6);
+    assert_eq!(writer.freeze().len(), 5);
 }
 
