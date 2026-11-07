@@ -320,7 +320,7 @@ fn build_page(page: Page, fonts: &FontSet, data_dir: &Path) -> Vec<Block> {
             builder.push_simple("<color=Gray>&lt;embedpic&gt;</color> (khung chờ ảnh) <embedpic=0/><embedpic=1/>", 14);
             builder.push_simple("<color=Gray>phím</color> nhấn <F3> mở hành trang, <F5> xem kỹ năng", 14);
             builder.push_simple("<color=Gray>&lt;sex&gt;</color> Xin chào <sex>, ngươi khỏe không?", 14);
-            builder.push_simple("<color=Gray>CJK (chưa có glyph - Task-08-08)</color> 第三版通用图素", 14);
+            builder.push_simple("<color=Gray>CJK - D+: không có glyph, hiển thị trống, advance = cell</color> 第三版通用图素", 14);
         }
         Page::LayoutGallery => {
             builder.push_simple("<color=Gold>Layout gallery - cùng một câu, cấu hình khác nhau</color>", 16);

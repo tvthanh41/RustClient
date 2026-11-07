@@ -38,8 +38,8 @@ pub use encoding::tcvn3::{
 };
 pub use error::TextError;
 pub use font::{
-    AsfAlphaMode, AsfFont, AsfHeader, AsfMeasurer, FontSet, GlyphBitmap, MissingGlyphPolicy,
-    FONT_HASHES,
+    AsfAlphaMode, AsfFont, AsfHeader, AsfMeasurer, CompositeFont, FallbackFont, FontReport, FontSet,
+    GlyphBitmap, MissingGlyphPolicy, NoFallbackFont, FONT_HASHES,
 };
 pub use layout::{
     layout, measure, AdvanceMode, HAlign, LaidOutGlyph, LayoutLine, LayoutOptions, TextJustification,

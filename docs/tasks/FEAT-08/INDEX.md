@@ -56,7 +56,7 @@ Nghiên cứu trực tiếp trên **Client 2021** (`D:\Games\Volam\Client-2021-O
 ### Phase 5: Dự Phòng CJK & Tương Thích
 | Mã Task | Trạng Thái | Tên Task | Tóm Tắt 1 Câu | File Chi Tiết |
 | :--- | :---: | :--- | :--- | :--- |
-| **Task-08-08** | `[ ]` | **CJK: Phương Án D+ (0 dependency) + Cổng Cắm `FallbackFont`** | Chữ Trung thiếu glyph hiện **trống** nhưng vẫn chiếm `advance = cell`; trait `FallbackFont` + `NoFallbackFont` để nâng cấp sau; **không đổi `Cargo.toml`**; chỉ 79 ký tự CJK hiển thị trong `ui.pak`. | [`Task-08-08.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-08/Task-08-08.md) |
+| **Task-08-08** | `[x]` | **CJK: Phương Án D+ (0 dependency) + Cổng Cắm `FallbackFont`** | `CompositeFont` + `NoFallbackFont`: CJK **trống** nhưng `advance = cell`, `FontReport` đếm/mẫu + log 1 dòng; cổng cắm `FallbackFont` chứng minh bằng fake impl; **không đổi `Cargo.toml`**. **Hoàn thành 2026-11-07: 7 test.** | [`Task-08-08.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-08/Task-08-08.md) |
 
 ---
 

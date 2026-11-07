@@ -5,6 +5,7 @@
 //! tương ứng sẽ dùng font gần nhất (**không scale**) để giữ pixel sắc nét.
 
 pub mod asf;
+pub mod fallback;
 
 use std::path::Path;
 
@@ -13,6 +14,7 @@ use jx2_vfs::PakArchive;
 pub use asf::{
     AsfAlphaMode, AsfFont, AsfHeader, GlyphBitmap, ASF_GLYPH_COUNT, ASF_HEADER_SIZE, ASF_MAGIC,
 };
+pub use fallback::{CompositeFont, FallbackFont, FontReport, NoFallbackFont};
 use asf::BASE_LETTER;
 use crate::error::TextError;
 use crate::layout::{AdvanceMode, TextMeasurer};
@@ -144,6 +146,12 @@ impl FontSet {
         self.fonts
             .iter()
             .find(|font| font.header().cell_height == cell_height)
+    }
+
+    /// Tạo [`CompositeFont`] cho cỡ gần nhất (D+: fallback rỗng).
+    #[must_use]
+    pub fn composite(&self, requested_px: u16) -> Option<CompositeFont> {
+        self.select(requested_px).cloned().map(CompositeFont::new)
     }
 
     /// Chọn font gần nhất với cỡ yêu cầu (tie → cỡ nhỏ hơn).
