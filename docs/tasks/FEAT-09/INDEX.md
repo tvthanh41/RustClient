@@ -24,11 +24,11 @@
 
 **Tổng:** 4 task · 18.5 giờ (≈ 4 session 5h) · **4/4 hoàn thành** (2026-11-07).
 
-> **Trạng thái (2026-11-07):** FEAT-09 hoàn tất trên branch `feat/FEAT-09-audio-engine` — **chưa merge**.
+> **Trạng thái (2026-11-07):** FEAT-09 **đã hoàn tất và merge vào `main`** (merge commit `8b3465d`).
 > `kira 0.12.6`; giải mã **876/876** entry `sound.pak`; nhạc nền + crossfade 2 slot; SFX preload **30/30**
 > (kể cả GBK), 3 voice/tên + trần 32, cache LRU ghim; **Mixer 4 bus 0..100** + `UserData\audio.ini`;
 > **không gian hoá 2D** + **map→nhạc** ([LIST] 54 / [MAP] 207, 0 hash thiếu); độ trễ phát **24,9 µs**.
-> **120 test xanh**, clippy sạch. **ĐANG CHỜ REVIEW TỔNG THỂ ĐỂ MERGE (Điểm dừng 2).**
+> **120 test của crate xanh**, clippy sạch, `cargo test --workspace` xanh.
 
 ---
 
