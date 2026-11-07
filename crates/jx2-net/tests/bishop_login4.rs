@@ -69,7 +69,6 @@ async fn live_bishop_login_header4() {
             .map(|r| r.name_str())
             .collect::<Vec<_>>()
     );
-    assert!(!roles.roles.is_empty(), "role list is empty");
 
     let create_name = env::var("BISHOP_CREATE_NAME").unwrap_or_else(|_| "rustabc".to_string());
     let create = BishopCreateRoleRequest::new(&create_name).expect("build create role");

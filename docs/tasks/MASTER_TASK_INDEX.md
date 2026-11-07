@@ -15,7 +15,7 @@
 | **FEAT-02** | Khởi Tạo Cửa Sổ & Game Loop | 3 | 3 | 0 | 0 | [`docs/tasks/FEAT-02/INDEX.md`](FEAT-02/INDEX.md) |
 | **FEAT-03** | Cấu Hình INI & Bảng TSV/TXT | 3 | 3 | 0 | 0 | [`docs/tasks/FEAT-03/INDEX.md`](FEAT-03/INDEX.md) |
 | **FEAT-04** | Tầng Mạng TCP & Quản Lý Phiên | 6 | 6 | 0 | 0 | [`docs/tasks/FEAT-04/INDEX.md`](FEAT-04/INDEX.md) |
-| **FEAT-05** | Bộ Đóng/Gói Giao Thức Mạng | 13 | 12 | 1 | 0 | [`docs/tasks/FEAT-05/INDEX.md`](FEAT-05/INDEX.md) |
+| **FEAT-05** | Bộ Đóng/Gói Giao Thức Mạng | 13 | 13 | 0 | 0 | [`docs/tasks/FEAT-05/INDEX.md`](FEAT-05/INDEX.md) |
 | **FEAT-06** | Bản Đồ 2.5D Isometric & WGPU | 7 | 7 | 0 | 0 | [`docs/tasks/FEAT-06/INDEX.md`](FEAT-06/INDEX.md) |
 | **FEAT-07** | Sprite 2D & Model 3D Paperdoll | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-07/INDEX.md`](FEAT-07/INDEX.md) |
 | **FEAT-08** | Font Chữ, TCVN3 & Rich-Text | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |

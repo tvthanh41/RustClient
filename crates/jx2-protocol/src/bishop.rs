@@ -402,6 +402,91 @@ impl BishopCreateRoleResult {
     }
 }
 
+/// Yêu cầu vào game (`C2S 0x23`) — body 37 byte.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BishopEnterGameRequest {
+    /// Tên nhân vật (32 byte, zero-padded).
+    pub name: [u8; 32],
+}
+
+impl BishopEnterGameRequest {
+    /// Tạo request chọn role theo tên.
+    pub fn new(name: &str) -> Result<Self, ProtocolError> {
+        let mut name_buf = [0u8; 32];
+        let bytes = name.as_bytes();
+        if bytes.len() > 32 {
+            return Err(ProtocolError::InvalidField("enter game role name"));
+        }
+        name_buf[..bytes.len()].copy_from_slice(bytes);
+        Ok(Self { name: name_buf })
+    }
+
+    /// Body: `[0x23, 0,0,0,0, 0x0D, name[32]]`.
+    pub fn encode_body(&self) -> [u8; 37] {
+        let mut body = [0u8; 37];
+        body[0] = BISHOP_OPCODE_ENTER_GAME;
+        body[4] = 0x0D;
+        body[5..37].copy_from_slice(&self.name);
+        body
+    }
+}
+
+/// Thông tin vào game do Bishop trả về (`S2C 0x23`, body 59 byte).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BishopEnterGameInfo {
+    pub role_name: [u8; 32],
+    pub server_group: u32,
+    pub player_index: u32,
+    pub token: u32,
+    pub mac: [u8; 6],
+    pub game_ip: [u8; 4],
+    pub game_port: u16,
+    pub raw: [u8; 59],
+}
+
+impl BishopEnterGameInfo {
+    /// Parse body 59 byte của `S2C 0x23`.
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtocolError> {
+        if bytes.len() < 59 {
+            return Err(ProtocolError::UnexpectedEof {
+                expected: 59,
+                actual: bytes.len(),
+            });
+        }
+        if bytes[0] != BISHOP_OPCODE_ENTER_GAME {
+            return Err(ProtocolError::InvalidField("bishop enter game opcode"));
+        }
+        let mut raw = [0u8; 59];
+        raw.copy_from_slice(&bytes[..59]);
+        let mut role_name = [0u8; 32];
+        role_name.copy_from_slice(&raw[1..33]);
+        let mut mac = [0u8; 6];
+        mac.copy_from_slice(&raw[45..51]);
+        let mut game_ip = [0u8; 4];
+        game_ip.copy_from_slice(&raw[53..57]);
+        Ok(Self {
+            role_name,
+            server_group: u32::from_le_bytes([raw[33], raw[34], raw[35], raw[36]]),
+            player_index: u32::from_le_bytes([raw[37], raw[38], raw[39], raw[40]]),
+            token: u32::from_le_bytes([raw[41], raw[42], raw[43], raw[44]]),
+            mac,
+            game_ip,
+            game_port: u16::from_le_bytes([raw[57], raw[58]]),
+            raw,
+        })
+    }
+
+    /// Tên role dạng `&str`.
+    pub fn role_name_str(&self) -> Option<&str> {
+        let end = self
+            .role_name
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(32);
+        std::str::from_utf8(&self.role_name[..end]).ok()
+    }
+}
+
 /// Một nhân vật trong `S2C` role list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BishopRoleEntry {
@@ -566,5 +651,33 @@ mod tests {
         let result = BishopCreateRoleResult::decode(&body).unwrap();
         assert!(result.is_success());
         assert_eq!(result.result, 1);
+    }
+
+    #[test]
+    fn enter_game_request_matches_pcap() {
+        let body = BishopEnterGameRequest::new("testabc").unwrap().encode_body();
+        assert_eq!(body.len(), 37);
+        assert_eq!(body[0], 0x23);
+        assert_eq!(body[4], 0x0D);
+        assert_eq!(&body[5..12], b"testabc");
+    }
+
+    #[test]
+    fn enter_game_info_parses_pcap() {
+        let mut body = [0u8; 59];
+        body[0] = 0x23;
+        body[1..8].copy_from_slice(b"testabc");
+        body[33..37].copy_from_slice(&1u32.to_le_bytes());
+        body[37..41].copy_from_slice(&8u32.to_le_bytes());
+        body[41..45].copy_from_slice(&0x7D98_3643u32.to_le_bytes());
+        body[45..51].copy_from_slice(&[0x00, 0x0C, 0x29, 0x35, 0xD5, 0x37]);
+        body[53..57].copy_from_slice(&[192, 168, 45, 130]);
+        body[57..59].copy_from_slice(&6666u16.to_le_bytes());
+        let info = BishopEnterGameInfo::decode(&body).unwrap();
+        assert_eq!(info.role_name_str(), Some("testabc"));
+        assert_eq!(info.player_index, 8);
+        assert_eq!(info.token, 0x7D98_3643);
+        assert_eq!(info.game_ip, [192, 168, 45, 130]);
+        assert_eq!(info.game_port, 6666);
     }
 }
