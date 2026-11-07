@@ -49,6 +49,30 @@ pub struct SexText {
     pub female: String,
 }
 
+/// Khoảng đệm quanh nhãn phím khi vẽ "key cap" (`<F3>`, `<PageUp>`…), tính bằng pixel.
+pub const KEY_HINT_PADDING: f32 = 2.0;
+
+/// Tạo hình "key cap" cho thẻ phím (`<F3>`, `<F5>`, `<PageUp>`…).
+///
+/// Nhãn phím được parser đưa vào `TextSpan::text` (ví dụ `"F3"`) để layout cấp đúng
+/// advance; renderer vẽ thêm nền + viền quanh cả cụm nhãn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyHintStyle {
+    /// Màu nền sau nhãn phím (`None` = không vẽ nền).
+    pub background: Option<Rgba8>,
+    /// Màu viền 1 px quanh nhãn (`None` = không viền).
+    pub border: Option<Rgba8>,
+}
+
+impl Default for KeyHintStyle {
+    fn default() -> Self {
+        Self {
+            background: Some(Rgba8::rgb(45, 48, 60)),
+            border: Some(Rgba8::rgb(130, 140, 160)),
+        }
+    }
+}
+
 /// Ngữ cảnh khi phân tích văn bản.
 #[derive(Debug, Clone)]
 pub struct TextContext {
@@ -62,6 +86,8 @@ pub struct TextContext {
     pub sex_text: SexText,
     /// Bảng màu tên → RGB.
     pub palette: TextPalette,
+    /// Tạo hình "key cap" cho thẻ phím.
+    pub key_hint: KeyHintStyle,
 }
 
 impl Default for TextContext {
@@ -72,6 +98,7 @@ impl Default for TextContext {
             default_background: None,
             sex_text: SexText::default(),
             palette: TextPalette::new(),
+            key_hint: KeyHintStyle::default(),
         }
     }
 }

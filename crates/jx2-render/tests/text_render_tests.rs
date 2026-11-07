@@ -368,3 +368,40 @@ fn ac8_atlas_is_used_with_font_height_key() {
     assert_eq!(large.width, 16);
     assert!(small.advance < large.advance);
 }
+
+#[test]
+fn ac9_key_hint_draws_key_cap() {
+    let Some(fonts) = load_fonts() else { return };
+    let atlas = build_glyph_atlas(&fonts).expect("dựng atlas");
+
+    let rich = parse_rich("A<F3>B");
+    let (laid_out, _m) = layout_for(&rich, &fonts, 16);
+    let (vertices, missing) = build_text_vertices(&atlas, &rich, &laid_out, [0.0, 0.0], 16);
+
+    assert_eq!(missing, 0);
+    assert_eq!(laid_out.plain_text(), "AF3B", "nhãn phím phải nằm trong text");
+
+    // A (1 quad) + key cap [nền 1 + viền 4 + glyph 'F' + glyph '3'] + B (1 quad)
+    assert_eq!(vertices.len(), 9 * 6, "9 quad cho A + key cap + B");
+
+    // Có màu nền key cap (45,48,60) trong danh sách vertex
+    let cap_bg = [
+        45.0 / 255.0,
+        48.0 / 255.0,
+        60.0 / 255.0,
+        1.0,
+    ];
+    assert!(
+        vertices.iter().any(|v| {
+            (v.color[0] - cap_bg[0]).abs() < 0.001
+                && (v.color[1] - cap_bg[1]).abs() < 0.001
+                && (v.color[2] - cap_bg[2]).abs() < 0.001
+        }),
+        "phải có quad nền key cap"
+    );
+
+    // Layout rộng hơn khi có nhãn phím
+    let without = parse_rich("AB");
+    let (laid_without, _m) = layout_for(&without, &fonts, 16);
+    assert!(laid_out.width > laid_without.width + 8.0);
+}

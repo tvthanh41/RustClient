@@ -232,12 +232,18 @@ impl<'a> Builder<'a> {
     fn handle_tag(&mut self, tag: Tag) {
         if super::is_key_hint_tag(&tag.name) {
             self.stats.key_hint += 1;
-            self.push_special(
-                SpanKind::KeyHint {
-                    label: tag.raw_name,
-                },
-                String::new(),
-            );
+            self.flush();
+            // Nhãn phím được giữ làm text để layout cấp advance và renderer vẽ "key cap".
+            let label = tag.raw_name;
+            let mut style = self.style();
+            style.background = self.ctx.key_hint.background.or(style.background);
+            style.border = self.ctx.key_hint.border.or(style.border);
+            self.spans.push(TextSpan {
+                text: label.clone(),
+                style,
+                kind: SpanKind::KeyHint { label },
+                clickable: false,
+            });
             return;
         }
 

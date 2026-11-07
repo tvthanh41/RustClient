@@ -94,6 +94,9 @@ fn push_quad(
 ///
 /// `origin` là góc trên-trái của khối văn bản (pixel). Trả kèm số glyph bị bỏ vì
 /// không có trong atlas (chữ Hán, glyph blank). Khoảng trắng không tính là thiếu.
+///
+/// Các span `KeyHint` (`<F3>`, `<PageUp>`…) được vẽ thêm **nền + viền 1 px** quanh
+/// cả cụm nhãn (hình "key cap"), dùng [`jx2_text::rich_text::KEY_HINT_PADDING`].
 #[must_use]
 pub fn build_text_vertices(
     atlas: &GlyphAtlas,
@@ -105,6 +108,7 @@ pub fn build_text_vertices(
     let mut vertices = Vec::new();
     let mut missing = 0u32;
     let white_uv = atlas.white_uv();
+    let pad = jx2_text::rich_text::KEY_HINT_PADDING;
 
     let default_span = TextSpan {
         text: String::new(),
@@ -114,78 +118,190 @@ pub fn build_text_vertices(
     };
 
     for line in &layout.lines {
-        for glyph in &line.glyphs {
-            let Some(ch) = char::from_u32(glyph.code) else {
-                missing += 1;
-                continue;
-            };
-            // Khoảng trắng không có glyph nhưng layout đã cộng advance, không tính thiếu.
-            if ch.is_whitespace() {
-                continue;
-            }
-            // Layout làm việc trên Unicode; atlas đánh khoá bằng byte TCVN3.
-            let Some(byte) = jx2_text::char_to_tcvn3(ch) else {
-                missing += 1;
-                continue;
-            };
-            let Some(slot) = atlas.slot(font_height, u16::from(byte)) else {
-                missing += 1;
-                continue;
-            };
+        let glyphs = &line.glyphs;
+        let mut index = 0usize;
+
+        while index < glyphs.len() {
             let span = rich
                 .spans
-                .get(glyph.span_index)
+                .get(glyphs[index].span_index)
                 .unwrap_or(&default_span);
-            let style = &span.style;
 
-            let base = [origin[0] + glyph.x, origin[1] + line.y];
-            let width = slot.width as f32;
-            let height = slot.height as f32;
+            if matches!(span.kind, jx2_text::SpanKind::KeyHint { .. }) {
+                let span_index = glyphs[index].span_index;
+                let mut end = index + 1;
+                while end < glyphs.len() && glyphs[end].span_index == span_index {
+                    end += 1;
+                }
 
-            // Nền `<bclr>` (quad đặc từ pixel trắng).
-            if let Some(background) = style.background {
-                push_quad(
-                    &mut vertices,
-                    base,
-                    width,
-                    height,
-                    white_uv,
-                    rgba(background),
-                );
-            }
+                // Khung "key cap" bao trọn cụm nhãn.
+                let last = &glyphs[end - 1];
+                if let Some(last_slot) = glyph_slot(atlas, font_height, last.code) {
+                    let x0 = origin[0] + glyphs[index].x - pad;
+                    let x1 = origin[0] + last.x + last_slot.advance + pad;
+                    let y0 = origin[1] + line.y - pad;
+                    let cap_height = f32::from(font_height) + pad * 2.0;
+                    let width = (x1 - x0).max(1.0);
 
-            // Viền `<border>`: dùng bitmap ring đã tính sẵn trong atlas (chỉ pixel
-            // ngoài nét chữ, không đổ đặc cả ô).
-            if let Some(border) = style.border {
-                if let Some(ring) = atlas.ring_slot(font_height, u16::from(byte)) {
-                    push_quad(
+                    if let Some(background) = span.style.background {
+                        push_quad(
+                            &mut vertices,
+                            [x0, y0],
+                            width,
+                            cap_height,
+                            white_uv,
+                            rgba(background),
+                        );
+                    }
+                    if let Some(border) = span.style.border {
+                        let color = rgba(border);
+                        push_quad(&mut vertices, [x0, y0], width, 1.0, white_uv, color);
+                        push_quad(
+                            &mut vertices,
+                            [x0, y0 + cap_height - 1.0],
+                            width,
+                            1.0,
+                            white_uv,
+                            color,
+                        );
+                        push_quad(&mut vertices, [x0, y0], 1.0, cap_height, white_uv, color);
+                        push_quad(
+                            &mut vertices,
+                            [x1 - 1.0, y0],
+                            1.0,
+                            cap_height,
+                            white_uv,
+                            color,
+                        );
+                    }
+                }
+
+                for glyph in &glyphs[index..end] {
+                    emit_glyph(
                         &mut vertices,
-                        base,
-                        width,
-                        height,
-                        ring.uv,
-                        rgba(border),
+                        atlas,
+                        rich,
+                        &default_span,
+                        glyph,
+                        line,
+                        origin,
+                        font_height,
+                        white_uv,
+                        &mut missing,
+                        true,
                     );
                 }
+                index = end;
+                continue;
             }
 
-            push_quad(&mut vertices, base, width, height, slot.uv, rgba(style.color));
-
-            // Gạch chân URL.
-            if style.underlined {
-                push_quad(
-                    &mut vertices,
-                    [base[0], base[1] + height - 1.0],
-                    slot.advance.max(1.0),
-                    1.0,
-                    white_uv,
-                    rgba(style.color),
-                );
-            }
+            emit_glyph(
+                &mut vertices,
+                atlas,
+                rich,
+                &default_span,
+                &glyphs[index],
+                line,
+                origin,
+                font_height,
+                white_uv,
+                &mut missing,
+                false,
+            );
+            index += 1;
         }
     }
 
     (vertices, missing)
+}
+
+/// Tra slot atlas cho codepoint (đi qua bảng TCVN3); `None` nếu thiếu glyph.
+fn glyph_slot(
+    atlas: &GlyphAtlas,
+    font_height: u16,
+    code: u32,
+) -> Option<crate::text::GlyphSlot> {
+    let ch = char::from_u32(code)?;
+    if ch.is_whitespace() {
+        return None;
+    }
+    let byte = jx2_text::char_to_tcvn3(ch)?;
+    atlas.slot(font_height, u16::from(byte))
+}
+
+/// Phát quad cho một glyph (nền `<bclr>`, viền `<border>`, glyph, gạch chân URL).
+#[allow(clippy::too_many_arguments)]
+fn emit_glyph(
+    vertices: &mut Vec<GpuTextVertex>,
+    atlas: &GlyphAtlas,
+    rich: &RichText,
+    default_span: &TextSpan,
+    glyph: &jx2_text::LaidOutGlyph,
+    line: &jx2_text::LayoutLine,
+    origin: [f32; 2],
+    font_height: u16,
+    white_uv: [f32; 4],
+    missing: &mut u32,
+    ignore_decorations: bool,
+) {
+    let Some(ch) = char::from_u32(glyph.code) else {
+        *missing += 1;
+        return;
+    };
+    if ch.is_whitespace() {
+        return;
+    }
+    let Some(byte) = jx2_text::char_to_tcvn3(ch) else {
+        *missing += 1;
+        return;
+    };
+    let Some(slot) = atlas.slot(font_height, u16::from(byte)) else {
+        *missing += 1;
+        return;
+    };
+    let span = rich.spans.get(glyph.span_index).unwrap_or(default_span);
+    let style = &span.style;
+
+    let base = [origin[0] + glyph.x, origin[1] + line.y];
+    let width = slot.width as f32;
+    let height = slot.height as f32;
+
+    // Nền `<bclr>` (quad đặc từ pixel trắng). Trong "key cap", nền/viền đã được vẽ
+    // một lần cho cả cụm nên bỏ qua ở từng glyph để không vẽ chồng.
+    if !ignore_decorations {
+    if let Some(background) = style.background {
+        push_quad(
+            vertices,
+            base,
+            width,
+            height,
+            white_uv,
+            rgba(background),
+        );
+    }
+
+    // Viền `<border>`: dùng bitmap ring đã tính sẵn trong atlas (chỉ pixel
+    // ngoài nét chữ, không đổ đặc cả ô).
+    if let Some(border) = style.border {
+        if let Some(ring) = atlas.ring_slot(font_height, u16::from(byte)) {
+            push_quad(vertices, base, width, height, ring.uv, rgba(border));
+        }
+    }
+    }
+
+    push_quad(vertices, base, width, height, slot.uv, rgba(style.color));
+
+    // Gạch chân URL.
+    if style.underlined {
+        push_quad(
+            vertices,
+            [base[0], base[1] + height - 1.0],
+            slot.advance.max(1.0),
+            1.0,
+            white_uv,
+            rgba(style.color),
+        );
+    }
 }
 
 /// Renderer văn bản: giữ atlas + pipeline + buffer vertex.

@@ -216,8 +216,33 @@ fn ac_parse_embedded_pic_and_key_hints() {
         })
         .collect();
     assert_eq!(labels, vec!["F3", "F5", "PageUp", "V"]);
-    // Thẻ phím không làm mất chữ xung quanh
-    assert!(rich.plain_text().contains("nhấn"));
+
+    // Nhãn phím được giữ làm text (để layout cấp advance) và có style "key cap".
+    assert_eq!(rich.plain_text(), "nhấn F3 hoặc F5 hoặc PageUp hoặc V");
+    for span in rich
+        .spans
+        .iter()
+        .filter(|s| matches!(s.kind, SpanKind::KeyHint { .. }))
+    {
+        assert!(!span.text.is_empty(), "nhãn phím phải có text");
+        assert!(span.style.background.is_some(), "key cap có nền");
+        assert!(span.style.border.is_some(), "key cap có viền");
+    }
+}
+
+#[test]
+fn ac_key_hint_style_can_be_customised() {
+    let mut context = ctx();
+    context.key_hint = jx2_text::KeyHintStyle {
+        background: Some(jx2_text::Rgba8::rgb(1, 2, 3)),
+        border: None,
+    };
+    let rich = RichText::parse("<F3>", &context);
+    let span = &rich.spans[0];
+    assert_eq!(span.text, "F3");
+    assert_eq!(span.style.background, Some(jx2_text::Rgba8::rgb(1, 2, 3)));
+    assert_eq!(span.style.border, None);
+    assert_eq!(jx2_text::KEY_HINT_PADDING, 2.0);
 }
 
 #[test]

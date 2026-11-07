@@ -28,7 +28,7 @@ Nghiên cứu trực tiếp trên **Client 2021** (`D:\Games\Volam\Client-2021-O
 
 ---
 
-## Tổng Quan Lộ Trình 5 Phase (`FEAT-08`) — 8 Task
+## Tổng Quan Lộ Trình 5 Phase (`FEAT-08`) — 9 Task
 
 ### Phase 1: Bảng Mã & Chuyển Đổi Văn Bản (`Encoding`)
 | Mã Task | Trạng Thái | Tên Task | Tóm Tắt 1 Câu | File Chi Tiết |
@@ -57,6 +57,7 @@ Nghiên cứu trực tiếp trên **Client 2021** (`D:\Games\Volam\Client-2021-O
 | Mã Task | Trạng Thái | Tên Task | Tóm Tắt 1 Câu | File Chi Tiết |
 | :--- | :---: | :--- | :--- | :--- |
 | **Task-08-08** | `[x]` | **CJK: Phương Án D+ (0 dependency) + Cổng Cắm `FallbackFont`** | `CompositeFont` + `NoFallbackFont`: CJK **trống** nhưng `advance = cell`, `FontReport` đếm/mẫu + log 1 dòng; cổng cắm `FallbackFont` chứng minh bằng fake impl; **không đổi `Cargo.toml`**. **Hoàn thành 2026-11-07: 7 test.** | [`Task-08-08.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-08/Task-08-08.md) |
+| **Task-08-09** | `[x]` | **Hiển Thị Thẻ Phím (`<F3>`, `<F5>`, `<PageUp>`) Dạng "Key Cap"** | `KeyHint` span giữ nhãn làm text để layout cấp advance; renderer vẽ **1 nền + 4 viền** quanh cụm nhãn (padding 2 px); `KeyHintStyle` cấu hình được. **Hoàn thành 2026-11-07: 2 test mới, demo trang 3 hiển thị `[F3]`/`[F5]`.** | [`Task-08-09.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-08/Task-08-09.md) |
 
 ---
 
@@ -90,9 +91,9 @@ flowchart LR
 | 3 | 08-04 (4.0h) + 08-05 (3.5h) | 7.5 |
 | 4 | 08-06 (4.0h) + 08-07 (2.5h) | 6.5 |
 | 5 | 08-08 (3.0h) | 3.0 |
-| **Tổng** | **8 task** | **~27.5h (≈ 6 session)** |
+| **Tổng** | **9 task** | **~28.5h (≈ 6 session)** |
 
-> **Ghi chú lệch ước lượng:** Tài liệu `FEAT-08` cấp cao ước lượng 3 session/15h. Nghiên cứu sâu cho thấy khối lượng thực tế lớn hơn do: (1) font là định dạng bitmap độc quyền `ASF` phải dịch ngược từ đầu, (2) dữ liệu trộn 3 bảng mã, (3) bộ tag rich-text thực tế gồm ~30 loại thẻ (không phải 3), (4) nhánh CJK chưa dịch chưa từng được tính. Đề xuất giữ nguyên 8 task, chia 6 session.
+> **Ghi chú lệch ước lượng:** Tài liệu `FEAT-08` cấp cao ước lượng 3 session/15h. Nghiên cứu sâu cho thấy khối lượng thực tế lớn hơn do: (1) font là định dạng bitmap độc quyền `ASF` phải dịch ngược từ đầu, (2) dữ liệu trộn 3 bảng mã, (3) bộ tag rich-text thực tế gồm ~30 loại thẻ (không phải 3), (4) nhánh CJK chưa dịch chưa từng được tính. Đề xuất giữ 9 task (bổ sung `Task-08-09` key hint), chia 6 session.
 
 ---
 
@@ -107,4 +108,4 @@ flowchart LR
    - InkFit **0 chồng lấn** trên 193 glyph × 3 font; chữ Việt không còn bị giãn 16 px;
    - chỉ sửa client: **không đổi byte giao thức**, chữ hẹp hơn 5–6 % nên không tràn khung UI cố định;
    - vẫn giữ `HalfCell`/`Cell` làm chế độ so sánh A/B (đổi bằng 1 dòng cấu hình).
-6. ⏳ **Cần review lần cuối:** danh sách 8 task + các thay đổi tài liệu. Sau khi duyệt, tôi tạo branch `feat/FEAT-08-font-and-rich-text`, triển khai **Task-08-01** (bảng TCVN3 chuẩn) rồi **dừng lại báo cáo** trước khi sang task kế tiếp.
+6. ⏳ **Cần review lần cuối:** danh sách 9 task + các thay đổi tài liệu. Sau khi duyệt, tôi tạo branch `feat/FEAT-08-font-and-rich-text`, triển khai **Task-08-01** (bảng TCVN3 chuẩn) rồi **dừng lại báo cáo** trước khi sang task kế tiếp.
