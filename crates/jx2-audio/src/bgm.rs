@@ -2,9 +2,9 @@
 //!
 //! Bản gốc (`docs/tasks/FEAT-09/RE-FINDINGS.md` §5) dùng một `IDirectSoundBuffer` double-buffer
 //! cộng thêm thread giải mã riêng. Ở bản Rust, `kira` đảm nhận việc trộn/stream; lớp này chỉ giữ
-//! **trạng thái logic** (bài đang phát, gain) và chuyển lệnh xuống [`AudioBackend`].
+//! **trạng thái logic** (bài đang phát, gain, cờ lặp) và chuyển lệnh xuống [`AudioBackend`].
 
-use jx2_vfs::{normalize_virtual_path, VirtualFileSystem, VfsError};
+use jx2_vfs::{VirtualFileSystem, VfsError, normalize_virtual_path};
 
 use crate::{
     backend::{AudioBackend, MusicOptions},
@@ -12,35 +12,24 @@ use crate::{
     error::AudioError,
 };
 
-/// Trình phát nhạc nền.
+/// Trình phát nhạc nền (không sở hữu backend — backend do [`crate::AudioEngine`] giữ để chia sẻ
+/// giữa nhạc nền và hiệu ứng).
+#[derive(Debug, Default)]
 pub struct MusicPlayer {
-    backend: Box<dyn AudioBackend>,
     current_path: Option<String>,
     volume: f32,
     looping: bool,
 }
 
 impl MusicPlayer {
-    /// Tạo trình phát trên một backend bất kỳ (thiết bị thật hoặc mock).
+    /// Tạo trình phát với gain 1.0 và bật lặp.
     #[must_use]
-    pub fn new(backend: Box<dyn AudioBackend>) -> Self {
+    pub fn new() -> Self {
         Self {
-            backend,
             current_path: None,
             volume: 1.0,
             looping: true,
         }
-    }
-
-    /// Backend bên dưới (chỉ đọc).
-    #[must_use]
-    pub fn backend(&self) -> &dyn AudioBackend {
-        self.backend.as_ref()
-    }
-
-    /// Backend bên dưới (chỉnh sửa — dùng cho test/thiết lập nâng cao).
-    pub fn backend_mut(&mut self) -> &mut dyn AudioBackend {
-        self.backend.as_mut()
     }
 
     /// Gain hiện tại của kênh nhạc nền (`0.0..=1.0`).
@@ -49,16 +38,22 @@ impl MusicPlayer {
         self.volume
     }
 
-    /// Đặt gain kênh nhạc nền (`0.0..=1.0`, tự kẹp).
-    pub fn set_volume(&mut self, gain: f32) {
+    /// Đặt gain kênh nhạc nền (`0.0..=1.0`, tự kẹp) — áp ngay lên bus nhạc nền.
+    pub fn set_volume(&mut self, backend: &mut dyn AudioBackend, gain: f32) {
         self.volume = gain.clamp(0.0, 1.0);
-        self.backend.set_music_volume(self.volume);
+        backend.set_music_volume(self.volume);
     }
 
     /// Đường dẫn ảo của bài đang phát (đã chuẩn hoá).
     #[must_use]
     pub fn current_path(&self) -> Option<&str> {
         self.current_path.as_deref()
+    }
+
+    /// Cờ lặp đang áp dụng cho bài hiện tại.
+    #[must_use]
+    pub fn is_looping(&self) -> bool {
+        self.looping
     }
 
     /// Đọc + giải mã một tệp âm thanh từ VFS mà không phát.
@@ -88,11 +83,12 @@ impl MusicPlayer {
     pub fn play_from_vfs(
         &mut self,
         vfs: &VirtualFileSystem,
+        backend: &mut dyn AudioBackend,
         virtual_path: &str,
         looping: bool,
     ) -> Result<(), AudioError> {
         let audio = Self::load_from_vfs(vfs, virtual_path)?;
-        self.play_decoded(audio, looping)?;
+        self.play_decoded(backend, audio, looping)?;
         self.current_path = Some(normalize_virtual_path(virtual_path));
         Ok(())
     }
@@ -103,51 +99,46 @@ impl MusicPlayer {
     /// [`AudioError::Playback`] nếu backend từ chối (hết capacity, track đóng…).
     pub fn play_decoded(
         &mut self,
+        backend: &mut dyn AudioBackend,
         audio: DecodedAudio,
         looping: bool,
     ) -> Result<(), AudioError> {
         self.looping = looping;
-        self.backend.play_music(
+        backend.play_music(
             audio,
             MusicOptions {
                 looping,
                 volume: self.volume,
             },
         )?;
-        self.backend.set_music_volume(self.volume);
+        backend.set_music_volume(self.volume);
         Ok(())
     }
 
     /// Dừng nhạc nền (giữ lại đường dẫn để chẩn đoán).
-    pub fn stop(&mut self) {
-        self.backend.stop_music();
+    pub fn stop(&mut self, backend: &mut dyn AudioBackend) {
+        backend.stop_music();
     }
 
     /// Tạm dừng nhạc nền.
-    pub fn pause(&mut self) {
-        self.backend.pause_music();
+    pub fn pause(&mut self, backend: &mut dyn AudioBackend) {
+        backend.pause_music();
     }
 
     /// Tiếp tục phát.
-    pub fn resume(&mut self) {
-        self.backend.resume_music();
+    pub fn resume(&mut self, backend: &mut dyn AudioBackend) {
+        backend.resume_music();
     }
 
     /// Nhạc nền có đang phát không.
     #[must_use]
-    pub fn is_playing(&self) -> bool {
-        self.backend.is_music_playing()
+    pub fn is_playing(&self, backend: &dyn AudioBackend) -> bool {
+        backend.is_music_playing()
     }
 
-    /// Cờ lặp đang áp dụng cho bài hiện tại.
-    #[must_use]
-    pub fn is_looping(&self) -> bool {
-        self.looping
-    }
-
-    /// Đẩy một bước render (chỉ có tác dụng với backend mock).
-    pub fn tick(&mut self) {
-        self.backend.tick();
+    /// Xoá trạng thái đường dẫn (dùng khi test hoặc khi dừng hẳn).
+    pub fn clear_state(&mut self) {
+        self.current_path = None;
     }
 }
 
@@ -179,37 +170,39 @@ mod tests {
 
     #[test]
     fn state_machine_with_mock_backend() {
-        let backend = KiraAudio::<MockBackend>::new_mock(48_000).expect("mock backend");
-        let mut player = MusicPlayer::new(Box::new(backend));
+        let mut backend = KiraAudio::<MockBackend>::new_mock(48_000).expect("mock backend");
+        let mut player = MusicPlayer::new();
 
         let audio = decode::decode_bytes(tiny_wav(), "tiny.wav").expect("decode");
-        player.play_decoded(audio, true).expect("play");
-        player.tick();
-        player.tick();
-        assert!(player.is_playing(), "sau play phải đang phát");
+        player
+            .play_decoded(&mut backend, audio, true)
+            .expect("play");
+        backend.tick();
+        backend.tick();
+        assert!(player.is_playing(&backend), "sau play phải đang phát");
 
-        player.pause();
-        player.tick();
-        player.tick();
-        assert!(!player.is_playing(), "sau pause phải dừng tiến");
+        player.pause(&mut backend);
+        backend.tick();
+        backend.tick();
+        assert!(!player.is_playing(&backend), "sau pause phải dừng tiến");
 
-        player.resume();
-        player.tick();
-        player.tick();
-        assert!(player.is_playing(), "sau resume phải phát lại");
+        player.resume(&mut backend);
+        backend.tick();
+        backend.tick();
+        assert!(player.is_playing(&backend), "sau resume phải phát lại");
 
-        player.stop();
-        player.tick();
-        assert!(!player.is_playing(), "sau stop phải im lặng");
+        player.stop(&mut backend);
+        backend.tick();
+        assert!(!player.is_playing(&backend), "sau stop phải im lặng");
     }
 
     #[test]
     fn volume_is_clamped() {
-        let backend = KiraAudio::<MockBackend>::new_mock(48_000).expect("mock backend");
-        let mut player = MusicPlayer::new(Box::new(backend));
-        player.set_volume(2.5);
+        let mut backend = KiraAudio::<MockBackend>::new_mock(48_000).expect("mock backend");
+        let mut player = MusicPlayer::new();
+        player.set_volume(&mut backend, 2.5);
         assert_eq!(player.volume(), 1.0);
-        player.set_volume(-1.0);
+        player.set_volume(&mut backend, -1.0);
         assert_eq!(player.volume(), 0.0);
     }
 }

@@ -18,15 +18,16 @@
 | Mã Task | Giai Đoạn (Phase) | Tên Nhiệm Vụ | Thời Lượng | Ưu Tiên | Trạng Thái | File Đặc Tả & Living Log |
 | :---: | :--- | :--- | :---: | :---: | :---: | :--- |
 | **TASK-09-01** | Phase 1 | Khung crate `jx2-audio` + giải mã WAV/MP3 từ VFS + thiết bị âm thanh + phát nhạc nền | 5.0h | P2 | `[x] Completed` | [Task-09-01.md](Task-09-01.md) |
-| **TASK-09-02** | Phase 1 | Kho SFX `SoundBank` + cache LRU + giới hạn voice (3/tên) + phát tức thì | 5.0h | P2 | `[ ] Planned` | [Task-09-02.md](Task-09-02.md) |
+| **TASK-09-02** | Phase 1 | Kho SFX `SoundBank` + cache LRU + giới hạn voice (3/tên) + phát tức thì | 5.0h | P2 | `[x] Completed` | [Task-09-02.md](Task-09-02.md) |
 | **TASK-09-03** | Phase 2 | Bộ trộn Mixer (Master/Music/SFX/Ambient) + thang 0..100 + fade/crossfade + lưu cấu hình | 4.5h | P2 | `[ ] Planned` | [Task-09-03.md](Task-09-03.md) |
 | **TASK-09-04** | Phase 3 | Không gian hoá 2D (pan + suy giảm theo khoảng cách) + bảng map→nhạc + `AudioSystem` facade | 4.0h | P2 | `[ ] Planned` | [Task-09-04.md](Task-09-04.md) |
 
-**Tổng:** 4 task · 18.5 giờ (≈ 4 session 5h) · **1/4 hoàn thành** (Task-09-01 `[x]` ngày 2026-11-07).
+**Tổng:** 4 task · 18.5 giờ (≈ 4 session 5h) · **2/4 hoàn thành** (Task-09-01, Task-09-02 `[x]` ngày 2026-11-07).
 
-> **Trạng thái hiện tại (2026-11-07):** Task-09-01 đã xong trên branch `feat/FEAT-09-audio-engine`:
-> crate `jx2-audio` chạy được với `kira 0.12.6`, giải mã **876/876** entry của `sound.pak` và phát
-> nhạc nền thật từ `music.pak`; 24 test xanh, clippy sạch. **Đang chờ người dùng duyệt để sang Task-09-02.**
+> **Trạng thái hiện tại (2026-11-07):** Task-09-01 + Task-09-02 xong trên branch `feat/FEAT-09-audio-engine`:
+> crate `jx2-audio` chạy với `kira 0.12.6`, giải mã **876/876** entry `sound.pak`, phát nhạc nền từ `music.pak`,
+> kho SFX preload **30/30** tiếng `[Ui]+[Game]` (kể cả tên GBK), 3 voice/tên + trần 32, cache LRU có ghim,
+> độ trễ phát **24,9 µs**. **50 test xanh**, clippy sạch. **Đang chờ người dùng duyệt để sang Task-09-03.**
 
 ---
 

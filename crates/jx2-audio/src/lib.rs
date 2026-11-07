@@ -6,7 +6,7 @@
 //! bằng `kira`/`cpal` đa nền tảng:
 //!
 //! - **Nhạc nền (BGM)**: giải mã MP3/WAV trực tiếp từ byte trong PAK, phát lặp, đổi âm lượng.
-//! - **Hiệu ứng (SFX)**: kho âm thanh preload + giới hạn voice (Task-09-02).
+//! - **Hiệu ứng (SFX)**: kho âm thanh preload, cache LRU, giới hạn 3 voice/tên + 32 toàn cục.
 //! - **Trộn âm**: bus Master/Music/SFX/Ambient, thang 0..100 (Task-09-03).
 //! - **Không gian hoá 2D**: pan + suy giảm theo khoảng cách (Task-09-04).
 //!
@@ -21,10 +21,13 @@
 //! let data_dir = std::path::Path::new(r"D:\Games\Volam\Client-2021-Offline-Original\data");
 //! let mut vfs = VirtualFileSystem::new(data_dir, FindFileMode::PakFirst);
 //! vfs.load_package(data_dir.join("music.pak"))?;
+//! vfs.load_package(data_dir.join("sound.pak"))?;
+//! vfs.load_package(data_dir.join("settings.pak"))?;
 //!
 //! let mut audio = AudioEngine::new(Arc::new(vfs))?;
 //! audio.play_music(r"\music\Music150.mp3")?;
-//! assert!(audio.is_music_playing());
+//! audio.preload_sound_list()?;
+//! audio.play_sfx(r"\sound\sound_i008.wav")?;
 //! # Ok(())
 //! # }
 //! ```
@@ -36,27 +39,43 @@
 //! 3. **Không phụ thuộc `kira`**: mọi lời gọi nằm sau [`AudioBackend`].
 
 pub mod backend;
+pub mod bank;
 pub mod bgm;
 pub mod decode;
 pub mod error;
+pub mod sfx;
+pub mod voice;
 
-pub use backend::{AudioBackend, KiraAudio, MusicOptions, gain_to_decibels, instant_tween};
+pub use backend::{
+    AudioBackend, KiraAudio, MusicOptions, SfxParams, SfxVoiceState, gain_to_decibels,
+    instant_tween,
+};
+pub use bank::{
+    BankStats, PreloadReport, SoundBank, SoundClip, SoundListEntry, parse_sound_list,
+};
 pub use bgm::MusicPlayer;
-pub use decode::{AudioInfo, DecodedAudio, decode_bytes, inspect_header};
 pub use decode::probe::WavProbe;
+pub use decode::{AudioInfo, DecodedAudio, decode_bytes, inspect_header};
 pub use error::AudioError;
+pub use sfx::{DEFAULT_GLOBAL_VOICES, DEFAULT_PER_NAME_VOICES, PlayOutcome, SfxPlayer, SOUND_LIST_PATH};
+pub use voice::{AcquireOutcome, VoiceLimiter};
 
 use std::sync::Arc;
 
 use jx2_vfs::VirtualFileSystem;
 
+/// Hạn mức mặc định của cache SFX (clip).
+pub const DEFAULT_BANK_CAPACITY: usize = 128;
+
 /// Facade âm thanh cho game client.
 ///
-/// Sở hữu VFS + trình phát nhạc nền. Các task sau sẽ mở rộng thêm `SoundBank`, `Mixer`,
-/// `AudioSystem` (Task-09-02/03/04) nhưng giữ nguyên các hàm trong khối này.
+/// Sở hữu **một** backend duy nhất (chia sẻ cho nhạc nền và hiệu ứng), VFS, trình phát nhạc và
+/// bộ phát hiệu ứng. Các task sau mở rộng thêm `Mixer`/`AudioSystem` nhưng giữ nguyên API này.
 pub struct AudioEngine {
-    player: MusicPlayer,
+    backend: Box<dyn AudioBackend>,
     vfs: Arc<VirtualFileSystem>,
+    music: MusicPlayer,
+    sfx: SfxPlayer,
 }
 
 impl AudioEngine {
@@ -66,10 +85,7 @@ impl AudioEngine {
     /// [`AudioError::DeviceUnavailable`] khi máy không có thiết bị âm thanh.
     pub fn new(vfs: Arc<VirtualFileSystem>) -> Result<Self, AudioError> {
         let backend = KiraAudio::<kira::backend::DefaultBackend>::new_device()?;
-        Ok(Self {
-            player: MusicPlayer::new(Box::new(backend)),
-            vfs,
-        })
+        Self::with_backend(vfs, Box::new(backend))
     }
 
     /// Backend mock: không phát ra loa, dùng cho test/CI.
@@ -78,9 +94,23 @@ impl AudioEngine {
     /// Gần như không bao giờ lỗi (chỉ khi `kira` từ chối cấu hình).
     pub fn mock(vfs: Arc<VirtualFileSystem>) -> Result<Self, AudioError> {
         let backend = KiraAudio::<kira::backend::mock::MockBackend>::new_mock(48_000)?;
+        Self::with_backend(vfs, Box::new(backend))
+    }
+
+    /// Tạo engine trên một backend bất kỳ.
+    ///
+    /// # Lỗi
+    /// Hiện không trả lỗi; giữ `Result` để API ổn định khi backend cần khởi tạo lười.
+    pub fn with_backend(
+        vfs: Arc<VirtualFileSystem>,
+        backend: Box<dyn AudioBackend>,
+    ) -> Result<Self, AudioError> {
+        let bank = SoundBank::new(Arc::clone(&vfs), DEFAULT_BANK_CAPACITY);
         Ok(Self {
-            player: MusicPlayer::new(Box::new(backend)),
+            backend,
             vfs,
+            music: MusicPlayer::new(),
+            sfx: SfxPlayer::new(bank),
         })
     }
 
@@ -90,15 +120,32 @@ impl AudioEngine {
         &self.vfs
     }
 
-    /// Trình phát nhạc nền (chỉ đọc).
-    #[must_use]
-    pub fn player(&self) -> &MusicPlayer {
-        &self.player
+    /// Backend bên dưới (chỉnh sửa).
+    pub fn backend_mut(&mut self) -> &mut dyn AudioBackend {
+        self.backend.as_mut()
     }
 
-    /// Trình phát nhạc nền (chỉnh sửa).
-    pub fn player_mut(&mut self) -> &mut MusicPlayer {
-        &mut self.player
+    /// Trình phát nhạc nền (chỉ đọc).
+    #[must_use]
+    pub fn music(&self) -> &MusicPlayer {
+        &self.music
+    }
+
+    /// Bộ phát hiệu ứng (chỉ đọc).
+    #[must_use]
+    pub fn sfx(&self) -> &SfxPlayer {
+        &self.sfx
+    }
+
+    /// Bộ phát hiệu ứng (chỉnh sửa).
+    pub fn sfx_mut(&mut self) -> &mut SfxPlayer {
+        &mut self.sfx
+    }
+
+    /// Kho âm thanh (chỉ đọc).
+    #[must_use]
+    pub fn bank(&self) -> &SoundBank {
+        self.sfx.bank()
     }
 
     /// Đọc + giải mã một tệp âm thanh từ VFS (không phát).
@@ -108,6 +155,10 @@ impl AudioEngine {
     pub fn load(&self, virtual_path: &str) -> Result<DecodedAudio, AudioError> {
         MusicPlayer::load_from_vfs(&self.vfs, virtual_path)
     }
+
+    // ------------------------------------------------------------------
+    // Nhạc nền
+    // ------------------------------------------------------------------
 
     /// Phát nhạc nền, mặc định **lặp vô hạn** (giống `KMusic::Play` của bản gốc).
     ///
@@ -126,42 +177,119 @@ impl AudioEngine {
         virtual_path: &str,
         looping: bool,
     ) -> Result<(), AudioError> {
-        self.player.play_from_vfs(&self.vfs, virtual_path, looping)
+        self.music
+            .play_from_vfs(&self.vfs, self.backend.as_mut(), virtual_path, looping)
     }
 
     /// Dừng nhạc nền.
     pub fn stop_music(&mut self) {
-        self.player.stop();
+        self.music.stop(self.backend.as_mut());
     }
 
     /// Tạm dừng nhạc nền.
     pub fn pause_music(&mut self) {
-        self.player.pause();
+        self.music.pause(self.backend.as_mut());
     }
 
     /// Tiếp tục phát nhạc nền.
     pub fn resume_music(&mut self) {
-        self.player.resume();
+        self.music.resume(self.backend.as_mut());
     }
 
     /// Nhạc nền có đang phát không.
     #[must_use]
     pub fn is_music_playing(&self) -> bool {
-        self.player.is_playing()
+        self.music.is_playing(self.backend.as_ref())
     }
 
     /// Đặt âm lượng kênh nhạc nền (`0.0..=1.0`).
     pub fn set_music_volume(&mut self, gain: f32) {
-        self.player.set_volume(gain);
+        self.music.set_volume(self.backend.as_mut(), gain);
     }
 
     /// Đặt âm lượng tổng (`0.0..=1.0`).
     pub fn set_master_volume(&mut self, gain: f32) {
-        self.player.backend_mut().set_master_volume(gain.clamp(0.0, 1.0));
+        self.backend.set_master_volume(gain.clamp(0.0, 1.0));
+    }
+
+    // ------------------------------------------------------------------
+    // Hiệu ứng
+    // ------------------------------------------------------------------
+
+    /// Phát hiệu ứng với gain 1.0, pan giữa, không lặp.
+    ///
+    /// # Lỗi
+    /// Như [`SfxPlayer::play`].
+    pub fn play_sfx(&mut self, virtual_path: &str) -> Result<PlayOutcome, AudioError> {
+        self.sfx
+            .play(self.backend.as_mut(), virtual_path, SfxParams::default())
+    }
+
+    /// Phát hiệu ứng với tham số tuỳ chỉnh.
+    ///
+    /// # Lỗi
+    /// Như [`SfxPlayer::play`].
+    pub fn play_sfx_with(
+        &mut self,
+        virtual_path: &str,
+        params: SfxParams,
+    ) -> Result<PlayOutcome, AudioError> {
+        self.sfx.play(self.backend.as_mut(), virtual_path, params)
+    }
+
+    /// Phát hiệu ứng bằng **byte gốc** của đường dẫn (tên CJK/GBK trong `sound_list.txt`).
+    ///
+    /// # Lỗi
+    /// Như [`SfxPlayer::play_raw`].
+    pub fn play_sfx_raw(&mut self, raw_name: &[u8]) -> Result<PlayOutcome, AudioError> {
+        self.sfx
+            .play_raw(self.backend.as_mut(), raw_name, SfxParams::default())
+    }
+
+    /// Dừng mọi voice của một tên bằng byte gốc.
+    pub fn stop_sfx_raw(&mut self, raw_name: &[u8]) {
+        self.sfx.stop_raw(self.backend.as_mut(), raw_name);
+    }
+
+    /// Dừng mọi voice của một tên hiệu ứng.
+    pub fn stop_sfx(&mut self, virtual_path: &str) {
+        self.sfx.stop(self.backend.as_mut(), virtual_path);
+    }
+
+    /// Đổi gain của các voice **đang phát** mang tên này.
+    pub fn set_sfx_gain(&mut self, virtual_path: &str, gain: f32) {
+        self.sfx
+            .set_gain(self.backend.as_mut(), virtual_path, gain);
+    }
+
+    /// Dừng toàn bộ hiệu ứng.
+    pub fn stop_all_sfx(&mut self) {
+        self.sfx.stop_all(self.backend.as_mut());
+    }
+
+    /// Có voice nào của tên này đang phát không.
+    pub fn is_sfx_playing(&mut self, virtual_path: &str) -> bool {
+        self.sfx.is_playing(self.backend.as_mut(), virtual_path)
+    }
+
+    /// Nạp trước một danh sách tên hiệu ứng.
+    pub fn preload_sounds<'a>(
+        &mut self,
+        names: impl IntoIterator<Item = &'a str>,
+    ) -> PreloadReport {
+        self.sfx.bank_mut().preload(names)
+    }
+
+    /// Nạp trước toàn bộ bảng `\settings\sound_list.txt` (`[Ui]` + `[Game]`).
+    ///
+    /// # Lỗi
+    /// [`AudioError::NotFound`] nếu thiếu tệp cấu hình.
+    pub fn preload_sound_list(&mut self) -> Result<(usize, PreloadReport), AudioError> {
+        self.sfx.preload_sound_list(&["Ui", "Game"])
     }
 
     /// Đẩy một bước render — chỉ cần cho test với backend mock.
     pub fn tick(&mut self) {
-        self.player.tick();
+        self.backend.tick();
     }
 }

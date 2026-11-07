@@ -87,7 +87,7 @@ fn audio_engine_mock_plays_real_music() {
     engine.tick();
     assert!(engine.is_music_playing(), "nhạc phải đang phát");
     assert_eq!(
-        engine.player().current_path(),
+        engine.music().current_path(),
         Some(r"\music\music150.mp3"),
         "đường dẫn phải được chuẩn hoá lowercase (hash của g_FileNameHash không phân biệt hoa/thường)"
     );
