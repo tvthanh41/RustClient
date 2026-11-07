@@ -135,9 +135,13 @@ impl DecodePacket for S2cSkillExpSync {
 ///   - `+0x06..+0x0a`: `i32 nTargetNpcIdx`
 ///   - `+0x0a`: `u8 bSparFlag` (1 hoặc 0)
 ///   - Tổng chiều dài: 11 bytes.
-/// - `btSubCmd == 6`:
-///   - `+0x06..+0x0a`: `i32 nTargetPlayer`
-///   - Tổng chiều dài: 10 bytes.
+/// - `btSubCmd == 6` (Tỷ võ / Luyện công):
+///   - `+0x06..+0x0a`: `i32 nTargetPlayer` (param1)
+///   - `+0x0a..+0x0e`: `i32 nParam2` (param2)
+///   - Tổng chiều dài: 14 bytes.
+///   - Ghidra 12.1.4 xác nhận tại `FUN_00668a2a`: nhánh `sub_cmd == 6` gọi
+///     `FUN_006417b0(..., *(u32 *)(param_3 + 6))` rồi `FUN_00517d62(..., *(u32 *)(param_3 + 10))`,
+///     tức Server đọc tới `+0x0E` và bắt buộc gói phải có đủ 14 byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum C2sPkCommand {
     /// Đổi trạng thái PK: Luyện công (0), Chiến đấu (1), Đồ sát (2)...
@@ -157,6 +161,7 @@ pub enum C2sPkCommand {
     ExercisePk {
         reserved: u32,
         target_player: i32,
+        param2: i32,
     },
 }
 
@@ -183,12 +188,16 @@ impl C2sPkCommand {
         }
     }
 
-    /// Tạo lệnh tỷ võ / luyện công với người chơi khác
+    /// Tạo lệnh tỷ võ / luyện công với người chơi khác.
+    ///
+    /// `param2` là tham số thứ hai tại `+0x0a..+0x0e` được `SO2GameSvrD` đọc
+    /// (xem `FUN_00668a2a` nhánh `sub_cmd == 6`). Truyền `0` nếu không sử dụng.
     #[inline]
-    pub const fn exercise(target_player: i32) -> Self {
+    pub const fn exercise(target_player: i32, param2: i32) -> Self {
         Self::ExercisePk {
             reserved: 0,
             target_player,
+            param2,
         }
     }
 
@@ -208,7 +217,7 @@ impl C2sPkCommand {
         match self {
             Self::SwitchMode { .. } => 7,
             Self::ApplyEnmityPk { .. } => 11,
-            Self::ExercisePk { .. } => 10,
+            Self::ExercisePk { .. } => 14,
         }
     }
 }
@@ -248,10 +257,12 @@ impl EncodePacket for C2sPkCommand {
             Self::ExercisePk {
                 reserved,
                 target_player,
+                param2,
             } => {
                 writer.write_u32_le(reserved);
                 writer.write_u8(6); // btSubCmd = 6
                 writer.write_i32_le(target_player);
+                writer.write_i32_le(param2);
             }
         }
         Ok(())
@@ -290,9 +301,11 @@ impl DecodePacket for C2sPkCommand {
             }
             6 => {
                 let target_player = reader.read_i32_le()?;
+                let param2 = reader.read_i32_le()?;
                 Ok(Self::ExercisePk {
                     reserved,
                     target_player,
+                    param2,
                 })
             }
             invalid => Err(ProtocolError::InvalidSubOpcode {

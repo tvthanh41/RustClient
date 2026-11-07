@@ -279,9 +279,10 @@ fn test_dispatcher_dispatch_all_c2s_types() {
     let b7 = dispatcher.encode_c2s(&c7).unwrap();
     assert_eq!(dispatcher.decode_c2s(&b7).unwrap(), c7);
 
-    // 8. Trade (0x34, 6B)
+    // 8. Trade (0x34, 5B)
     let c8 = ClientPacket::Trade(C2sTradeCmd::ApplyStart(C2sTradeApplyStart::new(9999)));
     let b8 = dispatcher.encode_c2s(&c8).unwrap();
+    assert_eq!(b8.len(), 5);
     assert_eq!(dispatcher.decode_c2s(&b8).unwrap(), c8);
 
     // 9. Team (0x2a, 10B)

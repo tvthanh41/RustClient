@@ -1,6 +1,6 @@
 use jx2_protocol::{
-    C2sPkCommand, C2sSetQuickBar, DecodePacket, EncodePacket, GamePacket, PacketReader,
-    PacketWriter, ProtocolError, S2cObjAddSync, S2cSkillExpSync, S2cSkillLevelSync,
+    validate_c2s_frame, C2sPkCommand, C2sSetQuickBar, DecodePacket, EncodePacket, GamePacket,
+    PacketReader, PacketWriter, ProtocolError, S2cObjAddSync, S2cSkillExpSync, S2cSkillLevelSync,
 };
 
 #[test]
@@ -132,19 +132,21 @@ fn test_pk_apply_enmity() {
 
 #[test]
 fn test_pk_exercise() {
-    let cmd = C2sPkCommand::exercise(9999);
+    let cmd = C2sPkCommand::exercise(9999, 123);
     assert_eq!(cmd.opcode(), 0x2b);
     assert_eq!(cmd.sub_cmd(), 6);
-    assert_eq!(cmd.packet_size(), 10);
+    assert_eq!(cmd.packet_size(), 14);
 
     let mut writer = PacketWriter::new();
     cmd.encode(&mut writer).unwrap();
     let bytes = writer.freeze();
 
-    assert_eq!(bytes.len(), 10);
+    assert_eq!(bytes.len(), 14);
     assert_eq!(bytes[0], 0x2b);
     assert_eq!(bytes[5], 6); // btSubCmd = 6
     assert_eq!(&bytes[6..10], &9999i32.to_le_bytes());
+    assert_eq!(&bytes[10..14], &123i32.to_le_bytes()); // param2 = +0x0a
+    assert_eq!(validate_c2s_frame(&bytes), Ok(14));
 
     let mut reader = PacketReader::new(&bytes);
     let decoded = C2sPkCommand::decode(&mut reader).unwrap();
