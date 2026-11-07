@@ -247,10 +247,17 @@ fn ac_key_hint_style_can_be_customised() {
 
 #[test]
 fn ac_parse_unknown_and_malformed_are_safe() {
+    // Mặc định (Literal) giống Shiina.dll: thẻ lạ được in nguyên văn.
     let rich = RichText::parse("A<script>B<condition>C", &ctx());
     assert_eq!(rich.stats.unknown, 2);
-    assert_eq!(rich.plain_text(), "ABC");
+    assert_eq!(rich.plain_text(), "A<script>B<condition>C");
     assert_eq!(rich.warnings.len(), 2);
+
+    // Chính sách Drop (hành vi cũ) vẫn dùng được khi cần.
+    let mut drop_ctx = ctx();
+    drop_ctx.unknown_tag_policy = jx2_text::UnknownTagPolicy::Drop;
+    let dropped = RichText::parse("A<script>B<condition>C", &drop_ctx);
+    assert_eq!(dropped.plain_text(), "ABC");
 
     // Thẻ hỏng: giữ nguyên '<' như chữ, không panic
     for src in ["<color=", "<", "a < b", "<<>>", "<color=>>>"] {

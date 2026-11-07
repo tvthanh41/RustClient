@@ -164,7 +164,8 @@ fn ac_max_lines_and_ellipsis() {
     let result = layout(&rich("W W W W W W"), &Fake, &options);
     assert_eq!(result.lines.len(), 2);
     assert!(result.truncated);
-    assert!(result.plain_text().ends_with("..."));
+    // Bản gốc cắt bằng HAI dấu chấm (`TGetLimitLenEncodedString`).
+    assert!(result.plain_text().ends_with(".."));
     for line in &result.lines {
         assert!(line.width <= 17.0 + 0.01, "dòng {} vượt", line.width);
     }
@@ -399,4 +400,38 @@ fn count_missing_glyphs(rich: &RichText) -> u32 {
         .filter(|ch| *ch != '\n' && !ch.is_whitespace())
         .filter(|ch| jx2_text::char_to_tcvn3(*ch).is_none())
         .count() as u32
+}
+
+#[test]
+fn ac_kingsoft_unit_wrap_matches_original_model() {
+    // Fake: line_height 10 → 1 đơn vị = 5 px; max_width 50 px = 10 đơn vị.
+    let options = LayoutOptions {
+        max_width: Some(50.0),
+        wrap_mode: jx2_text::WrapMode::KingsoftUnits,
+        ..LayoutOptions::default()
+    };
+    let result = layout(&rich("WWWWWWWWWWWW"), &Fake, &options);
+    assert_eq!(result.lines.len(), 2, "12 ASCII = 12 đơn vị > 10");
+    assert_eq!(result.lines[0].glyphs.len(), 10, "10 đơn vị/dòng");
+}
+
+#[test]
+fn ac_punctuation_stays_off_line_head() {
+    let options = LayoutOptions {
+        max_width: Some(25.0),
+        ..LayoutOptions::default()
+    };
+    let result = layout(&rich("AAAA ,BB"), &Fake, &options);
+    let first: String = result.lines[0]
+        .glyphs
+        .iter()
+        .filter_map(|g| char::from_u32(g.code))
+        .collect();
+    assert!(
+        first.contains(','),
+        "dấu phẩy phải nằm ở dòng trước, không đứng đầu dòng sau: {first:?}"
+    );
+    assert_eq!(jx2_text::ELLIPSIS_TEXT, "..");
+    assert!(jx2_text::is_forbidden_at_line_head(','));
+    assert!(!jx2_text::is_forbidden_at_line_head('A'));
 }

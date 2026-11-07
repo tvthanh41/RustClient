@@ -133,5 +133,17 @@ Trong các game online thập niên 2000 tại Việt Nam, vấn đề hiển th
 | Mọi ký tự rộng một ô | **Sai.** `Shiina.dll` đếm 1–2 đơn vị cho việc **đếm dòng** (`0x100E2D8A`); nhưng vẽ theo nửa-ô sẽ **chồng lấn 57 glyph**. Chọn **`InkFit`** (advance = `ink+1`, có sàn) — 0 chồng lấn trên 193 glyph × 3 font. Font còn có **63 mã blank** (phần lớn nguyên âm HOA có dấu) mà bản gốc hiển thị rỗng → ta tái hiện đúng (`MissingGlyphPolicy::Blank`). |
 
 Cấu hình text/font thực tế do `represent3.dll` đăng ký (VA `0x101174c0`–`0x101177fc`), đọc từ `config.ini` `[Client]`: `max_char_size`, `font_texture_size`, `use_managed_texture_for_fonts`, `show_text_border`, `word_wrap=1`, `text_justification=0`, `install_fonts=0`, `clear_text_background=0`, `english_message=1`, `single_byte_char_set=1`.
+---
 
+## 8. Đối Chứng Mã Máy Bằng Ghidra (2026-11-07)
 
+Sau khi merge, FEAT-08 được đối chứng lại bằng **Ghidra 12.1.4** (qua REA) trên `Shiina.dll`.
+Kết quả dứt điểm 3 điểm trước đây còn để ngỏ:
+
+| Điểm | Kết luận từ mã máy | Thay đổi trong crate |
+| :--- | :--- | :--- |
+| Bộ thẻ rich-text | Chỉ **4 thẻ**: `enter`, `color`, `bclr`, `pic` (bảng `0x10102ED0`); thẻ khác in **nguyên văn** | `UnknownTagPolicy::Literal` (mặc định); các thẻ mở rộng vẫn hỗ trợ, ghi rõ là extension |
+| Ngắt dòng | Theo **đơn vị 1/2**: ASCII = 1, byte ≥ 0x80 = 2 (1 đơn vị = `font_size/2` px); dấu `! ) , : ; > ?` không đứng đầu dòng; cắt dòng bằng `".."` | `WrapMode::KingsoftUnits`, luật dấu câu, `ELLIPSIS_TEXT = ".."` |
+| Advance | `FUN_100e2d80` = 1/2 theo byte ⇒ **`HalfCell` là mô hình gốc**; vẽ glyph nằm ở tầng khác | `HalfCell` = chế độ "giống gốc"; `InkFit` vẫn mặc định (tránh chồng lấn font bitmap) |
+
+Chi tiết địa chỉ, pseudocode và bảng dữ liệu: `docs/tasks/FEAT-08/GHIDRA-FINDINGS.md`.

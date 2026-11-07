@@ -35,6 +35,29 @@ pub trait TextMeasurer {
     fn glyph_present(&self, code: u32) -> bool;
 }
 
+/// Cách quy đổi `max_width` khi ngắt dòng.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WrapMode {
+    /// Ngắt theo **pixel** đo từ font (mặc định của crate).
+    #[default]
+    Pixels,
+    /// Ngắt theo **đơn vị gốc Kingsoft** (`Shiina.dll`): ASCII = 1, byte ≥ 0x80 = 2,
+    /// 1 đơn vị = `font_size / 2` pixel (ASCII nửa ô, byte cao full ô).
+    KingsoftUnits,
+}
+
+/// Chuỗi thay thế khi cắt dòng — bản gốc dùng **hai dấu chấm** (`TGetLimitLenEncodedString`).
+pub const ELLIPSIS_TEXT: &str = "..";
+
+/// Ký tự không được đứng đầu dòng (bảng gốc `Shiina.dll` @ `0x101FC360`).
+pub const FORBIDDEN_AT_LINE_HEAD: [char; 7] = ['!', ')', ',', ':', ';', '>', '?'];
+
+/// `true` nếu ký tự không được đứng đầu dòng.
+#[must_use]
+pub fn is_forbidden_at_line_head(ch: char) -> bool {
+    FORBIDDEN_AT_LINE_HEAD.contains(&ch)
+}
+
 /// Căn ngang.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HAlign {
@@ -95,6 +118,8 @@ pub struct LayoutOptions {
     pub box_height: Option<f32>,
     /// Chế độ đo (do measurer quyết định; giữ ở đây để API đối xứng).
     pub advance_mode: AdvanceMode,
+    /// Cách quy đổi `max_width` khi ngắt dòng.
+    pub wrap_mode: WrapMode,
 }
 
 impl Default for LayoutOptions {
@@ -110,6 +135,7 @@ impl Default for LayoutOptions {
             ellipsis: false,
             box_height: None,
             advance_mode: AdvanceMode::InkFit,
+            wrap_mode: WrapMode::Pixels,
         }
     }
 }
@@ -177,6 +203,8 @@ struct PendingGlyph {
     code: u32,
     span_index: usize,
     advance: f32,
+    /// Đơn vị gốc Kingsoft (ASCII = 1, byte ≥ 0x80 = 2).
+    units: f32,
     break_after: bool,
 }
 
@@ -188,10 +216,14 @@ pub fn layout(
     options: &LayoutOptions,
 ) -> TextLayout {
     let line_height = measurer.line_height() + options.row_space.max(0.0);
+    // Đơn vị Kingsoft: 1 đơn vị = font_size / 2 pixel.
+    let font_size = measurer.line_height().max(1.0);
+    let units_per_px = 2.0 / font_size;
 
     let mut lines: Vec<LayoutLine> = Vec::new();
     let mut current: Vec<PendingGlyph> = Vec::new();
     let mut line_width = 0.0f32;
+    let mut line_units = 0.0f32;
     let mut missing = 0u32;
 
     for (span_index, span) in rich.spans.iter().enumerate() {
@@ -200,6 +232,7 @@ pub fn layout(
             if ch == '\n' {
                 lines.push(finalize_line(std::mem::take(&mut current), line_width, line_height));
                 line_width = 0.0;
+                line_units = 0.0;
                 continue;
             }
 
@@ -207,11 +240,29 @@ pub fn layout(
                 missing += 1;
             }
             let advance = measurer.advance(code).max(0.0);
+            let units = if code < 0x80 { 1.0 } else { 2.0 };
 
             if options.word_wrap {
                 if let Some(max_width) = options.max_width {
-                    if !current.is_empty() && line_width + advance > max_width + EPS {
-                        let split_at = last_break(&current).unwrap_or(current.len());
+                    let over = match options.wrap_mode {
+                        WrapMode::Pixels => line_width + advance > max_width + EPS,
+                        WrapMode::KingsoftUnits => {
+                            line_units + units > max_width * units_per_px + EPS
+                        }
+                    };
+                    // Bản gốc không để các dấu `! ) , : ; > ?` đứng đầu dòng:
+                    // nếu ký tự kế tiếp thuộc nhóm này thì cho phép tràn nhẹ.
+                    if over && !is_forbidden_at_line_head(ch) {
+                        let mut split_at = last_break(&current).unwrap_or(current.len());
+                        // Không để dấu cấm (`! ) , : ; > ?`) đứng đầu dòng:
+                        // kéo nó về dòng hiện tại (chấp nhận tràn nhẹ).
+                        if split_at < current.len() {
+                            if let Some(next) = char::from_u32(current[split_at].code) {
+                                if is_forbidden_at_line_head(next) {
+                                    split_at += 1;
+                                }
+                            }
+                        }
                         let rest = current.split_off(split_at);
                         let mut finished = std::mem::take(&mut current);
                         trim_trailing_spaces(&mut finished);
@@ -219,6 +270,7 @@ pub fn layout(
                         lines.push(finalize_line(finished, finished_width, line_height));
                         current = rest;
                         line_width = width_of(&current);
+                        line_units = units_of(&current);
                     }
                 }
             }
@@ -228,9 +280,11 @@ pub fn layout(
                 code,
                 span_index,
                 advance,
+                units,
                 break_after,
             });
             line_width += advance;
+            line_units += units;
         }
     }
 
@@ -336,6 +390,10 @@ fn width_of(glyphs: &[PendingGlyph]) -> f32 {
     glyphs.iter().map(|g| g.advance).sum()
 }
 
+fn units_of(glyphs: &[PendingGlyph]) -> f32 {
+    glyphs.iter().map(|g| g.units).sum()
+}
+
 fn trim_trailing_spaces(glyphs: &mut Vec<PendingGlyph>) {
     while glyphs.last().is_some_and(|g| g.code == b' ' as u32) {
         glyphs.pop();
@@ -353,11 +411,12 @@ fn is_cjk(ch: char) -> bool {
     crate::encoding::detect::is_cjk(ch)
 }
 
-/// Thêm `"..."` vào cuối dòng (cắt bớt glyph nếu cần).
+/// Thêm [`ELLIPSIS_TEXT`] (`".."`, giống `TGetLimitLenEncodedString`) vào cuối dòng.
 fn append_ellipsis(line: &mut LayoutLine, measurer: &dyn TextMeasurer, options: &LayoutOptions) {
     let dot = b'.' as u32;
     let dot_advance = measurer.advance(dot);
-    let ellipsis_width = dot_advance * 3.0;
+    let dot_count = ELLIPSIS_TEXT.chars().count() as f32;
+    let ellipsis_width = dot_advance * dot_count;
 
     if let Some(max_width) = options.max_width {
         while !line.glyphs.is_empty() && line.width + ellipsis_width > max_width + EPS {
@@ -370,7 +429,7 @@ fn append_ellipsis(line: &mut LayoutLine, measurer: &dyn TextMeasurer, options: 
 
     let span_index = line.glyphs.last().map_or(0, |g| g.span_index);
     let mut x = line.width;
-    for _ in 0..3 {
+    for _ in 0..ELLIPSIS_TEXT.chars().count() {
         line.glyphs.push(LaidOutGlyph {
             code: dot,
             x,

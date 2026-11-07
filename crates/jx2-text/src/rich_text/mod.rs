@@ -73,6 +73,20 @@ impl Default for KeyHintStyle {
     }
 }
 
+/// Cách xử lý thẻ không nằm trong bộ từ vựng đã biết.
+///
+/// Bản gốc (`Shiina.dll`, `FUN_100e4080`) chỉ hiểu đúng **4 thẻ**
+/// `enter`/`color`/`bclr`/`pic`; mọi `<...>` khác được in **nguyên văn**.
+/// Mặc định của crate theo đúng hành vi đó ([`UnknownTagPolicy::Literal`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UnknownTagPolicy {
+    /// Giữ nguyên chuỗi thẻ trong văn bản (giống `Shiina.dll`).
+    #[default]
+    Literal,
+    /// Bỏ thẻ, chỉ giữ chữ xung quanh (hành vi cũ của crate).
+    Drop,
+}
+
 /// Ngữ cảnh khi phân tích văn bản.
 #[derive(Debug, Clone)]
 pub struct TextContext {
@@ -88,6 +102,8 @@ pub struct TextContext {
     pub palette: TextPalette,
     /// Tạo hình "key cap" cho thẻ phím.
     pub key_hint: KeyHintStyle,
+    /// Xử lý thẻ lạ (mặc định in nguyên văn như bản gốc).
+    pub unknown_tag_policy: UnknownTagPolicy,
 }
 
 impl Default for TextContext {
@@ -99,6 +115,7 @@ impl Default for TextContext {
             sex_text: SexText::default(),
             palette: TextPalette::new(),
             key_hint: KeyHintStyle::default(),
+            unknown_tag_policy: UnknownTagPolicy::Literal,
         }
     }
 }

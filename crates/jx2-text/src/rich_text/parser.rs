@@ -12,6 +12,8 @@ struct Tag {
     name: String,
     raw_name: String,
     value: Option<String>,
+    /// Chuỗi nguồn nguyên văn của thẻ (kể cả `<` `>`), dùng cho chính sách Literal.
+    raw: String,
 }
 
 /// Phân tích chuỗi nguồn thành các span.
@@ -94,6 +96,7 @@ fn parse_tag(src: &str, start: usize) -> Result<(Tag, usize), ()> {
             name: name_part.to_ascii_lowercase(),
             raw_name: name_part.to_string(),
             value,
+            raw: src[start..next].to_string(),
         },
         next,
     ))
@@ -249,9 +252,17 @@ impl<'a> Builder<'a> {
 
         if !is_known_tag(&tag.name) {
             self.stats.unknown += 1;
-            self.warn(ParseWarning::UnknownTag {
-                tag: tag.raw_name,
-            });
+            let raw_name = tag.raw_name.clone();
+            self.warn(ParseWarning::UnknownTag { tag: raw_name });
+            // Bản gốc (`Shiina.dll` FUN_100e4080) chỉ hiểu enter/color/bclr/pic;
+            // mọi thẻ khác được in nguyên văn — mặc định của crate cũng vậy.
+            if matches!(
+                self.ctx.unknown_tag_policy,
+                crate::rich_text::UnknownTagPolicy::Literal
+            ) {
+                self.flush();
+                self.buffer.push_str(&tag.raw);
+            }
             return;
         }
 

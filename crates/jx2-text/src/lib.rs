@@ -42,11 +42,12 @@ pub use font::{
     GlyphBitmap, MissingGlyphPolicy, NoFallbackFont, FONT_HASHES,
 };
 pub use layout::{
-    layout, measure, AdvanceMode, HAlign, LaidOutGlyph, LayoutLine, LayoutOptions, TextJustification,
-    TextLayout, TextMeasurer, VAlign,
+    is_forbidden_at_line_head, layout, measure, AdvanceMode, HAlign, LaidOutGlyph, LayoutLine,
+    LayoutOptions, TextJustification, TextLayout, TextMeasurer, VAlign, WrapMode, ELLIPSIS_TEXT,
+    FORBIDDEN_AT_LINE_HEAD,
 };
 pub use rich_text::palette::{Rgba8, TextPalette, KINGSOFT_PALETTE};
 pub use rich_text::{
     KeyHintStyle, LinkTarget, ParseWarning, RichText, Sex, SexText, SpanKind, TagStats, TextContext,
-    TextSpan, TextStyle, KEY_HINT_PADDING,
+    TextSpan, TextStyle, UnknownTagPolicy, KEY_HINT_PADDING,
 };

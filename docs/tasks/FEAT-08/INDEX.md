@@ -79,6 +79,16 @@ flowchart LR
 - **Bắt buộc:** `Task-08-01` trước tất cả (mọi task sau dùng bảng mã).
 - `Task-08-04` có thể làm song song `Task-08-02` (độc lập hoàn toàn).
 - `Task-08-07` là **cửa nghiệm thu trực quan** của tính năng; 5 ảnh đã xuất trong `docs/assets/FEAT-08/`, đang chờ người dùng xác nhận (AC-6).
+### Đối Chứng Bằng Ghidra (2026-11-07)
+
+- Ghidra **12.1.4** đã hoạt động (`GHIDRA_INSTALL_DIR=C:\Ghidra\ghidra_12.1.4_PUBLIC`, JDK 21+).
+- Đã decompile `Shiina.dll` (10.710 hàm) và **dứt điểm 3 câu hỏi treo**:
+  bộ thẻ thật sự chỉ có 4 (`enter/color/bclr/pic`, thẻ lạ in nguyên văn);
+  ngắt dòng theo **đơn vị 1/2** (ASCII=1, byte ≥ 0x80=2) + luật dấu câu `! ) , : ; > ?`;
+  cắt dòng bằng `".."`; `HalfCell` đúng là mô hình gốc.
+- Chi tiết + địa chỉ hàm/bảng: [`GHIDRA-FINDINGS.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-08/GHIDRA-FINDINGS.md).
+- Mã đã cập nhật theo kết luận: `UnknownTagPolicy` (mặc định `Literal`), `WrapMode::KingsoftUnits`,
+  luật dấu câu, `ELLIPSIS_TEXT = ".."`.
 
 ---
 
