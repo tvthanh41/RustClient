@@ -50,7 +50,7 @@ Nghiên cứu trực tiếp trên **Client 2021** (`D:\Games\Volam\Client-2021-O
 ### Phase 4: GPU Glyph Atlas & Renderer
 | Mã Task | Trạng Thái | Tên Task | Tóm Tắt 1 Câu | File Chi Tiết |
 | :--- | :---: | :--- | :--- | :--- |
-| **Task-08-06** | `[ ]` | **Glyph Atlas R8 + WGPU Text Pipeline + Viền/Đổ Bóng** | Atlas `R8Unorm` (`font_texture_size`), batch quad, tint theo span, viền `BorderColor`/`show_text_border`, clip rect, blend; đặt trong `jx2-render/src/text/`. | [`Task-08-06.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-08/Task-08-06.md) |
+| **Task-08-06** | `[x]` | **Glyph Atlas R8 + WGPU Text Pipeline + `text_demo`** | Atlas `R8Unorm` 1024×1024 (1.158 slot, shelf packing), pipeline alpha-blend + tint theo span, nền `<bclr>`, viền `<border>`, gạch chân URL, `TextRenderer` một draw call/khối; `text_demo` headless ghi PNG + cửa sổ tương tác. **Hoàn thành 2026-11-07: 8 test, ảnh demo xác nhận.** | [`Task-08-06.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-08/Task-08-06.md) |
 | **Task-08-07** | `[ ]` | **Ví Dụ `text_demo` & Đối Soát Trực Quan Với Client Gốc** | Cửa sổ demo vẽ tiếng Việt có dấu đủ 3 cỡ font, đủ loại thẻ/màu/viền + gallery layout; chụp ảnh đối chiếu để người dùng nghiệm thu. | [`Task-08-07.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-08/Task-08-07.md) |
 
 ### Phase 5: Dự Phòng CJK & Tương Thích

@@ -122,5 +122,19 @@ pub enum RenderError {
     /// Unsupported texture format or bit depth.
     #[error("Unsupported texture format: {0}")]
     UnsupportedTextureFormat(String),
+
+    /// Không nạp/giải mã được font chữ cho text renderer.
+    #[error("Text font error: {0}")]
+    TextFont(String),
+
+    /// Lỗi khởi tạo pipeline văn bản (thiết bị/bind group/shader).
+    #[error("Text pipeline error: {0}")]
+    TextPipeline(String),
+}
+
+impl From<jx2_text::TextError> for RenderError {
+    fn from(err: jx2_text::TextError) -> Self {
+        RenderError::TextFont(err.to_string())
+    }
 }
 

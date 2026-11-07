@@ -21,6 +21,7 @@ pub mod scene_queue;
 pub mod spr;
 pub mod spr_anim;
 pub mod terrain;
+pub mod text;
 pub mod tga;
 
 pub use animation::{
@@ -88,5 +89,9 @@ pub use spr_anim::{
 pub use terrain::{
     CameraUniform, TerrainBatchBuilder, TerrainQuadVertex, TerrainRenderer, TimeAmbientTable,
     DEFAULT_MAX_BATCHED_QUAD_COUNT,
+};
+pub use text::{
+    build_glyph_atlas, build_text_vertices, GlyphAtlas, GlyphKey, GlyphSlot, GpuTextVertex,
+    TextRenderer,
 };
 pub use tga::{decode_tga, DecodedImage, TGA_HEADER_SIZE};
