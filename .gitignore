@@ -2,3 +2,7 @@
 **/*.rs.bk
 Cargo.lock
 
+# Thư mục phân tích/nghiên cứu cục bộ (không commit)
+.research/
+.dsh-acl-report/
+

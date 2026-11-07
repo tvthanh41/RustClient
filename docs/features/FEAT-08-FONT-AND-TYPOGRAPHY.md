@@ -115,3 +115,23 @@ Trong các game online thập niên 2000 tại Việt Nam, vấn đề hiển th
   cargo run -p jx2-text --example render_text
   ```
 
+---
+
+## 5. Đính Chính Sau Nghiên Cứu Sâu (2026-11-06) — BẮT BUỘC ĐỌC
+
+> Nghiên cứu trực tiếp trên Client 2021 (`D:\Games\Volam\Client-2021-Offline-Original`) đã bác bỏ một số giả định ở các mục trên. **Kế hoạch triển khai chính thức nằm tại [`docs/tasks/FEAT-08/INDEX.md`](../tasks/FEAT-08/INDEX.md)** (8 task / 5 phase).
+
+| Nội dung ở mục 1–4 | Thực tế kiểm chứng được |
+| :--- | :--- |
+| Font là `.ttf` rasterize bằng `ab_glyph` | **Sai.** `data/font.pak` (9.835 B) chứa 3 font bitmap độc quyền **`ASF\0`** (16×16 hash `0x0c4a456c`, 12×12 `0x310f02b4`, 14×14 `0x32e8e588`), nén **RLE nibble** (2 mức mực 8 và 14). Không có `.ttf` trong bất kỳ `data/*.pak`. Loader: `represent3.dll` VA `0x1000c4c0`. |
+| Thẻ màu đóng bằng `</color>` | **Sai.** Cú pháp thật: `<color=Tên>…<color>` (reset). Ngoài ra: `<enter>`, `<enter/>`, `<sex>`, `<ActionPoint=…,talk>`, `<URL>`, `<border=r,g,b>`, `<item=…>`, `<embedpic=n/>`, `<V>`. |
+| Bảng màu tên `<color=Tên>` trong `z.exe` bị pack | **Sai.** Bảng màu tĩnh 44 mục (11 byte: `char[8]`, `r`, `g`, `b`) nằm trọn vẹn trong **`Shiina.dll`** tại file offset `0x102300` (VA `0x10102F00`). Parser case-insensitive `_stricmp` tại VA `0x100E3180`. Toàn bộ giá trị RGB là ground-truth 100%. |
+| Bảng TCVN3 hiện có trong `jx2-data` là chuẩn | **Sai 69/128 byte, thiếu 26 byte.** Bảng chuẩn (libiconv `TCVN5712-1:1993`) nằm trong `Shiina.dll` @ file offset `0x10ab70`; export `TranscodeTCVNToUtf8` VA `0x100e3e90`. |
+| `data/font.pak` hoặc font hệ thống | Bản gốc có **hai nhánh**: bitmap ASF (Latin/Việt) và **GDI/ClearType** (`CreateFontIndirectA`, `TextOutA`, `gdiplus.dll`, `IMM32.dll`) cho chữ Trung/IME → nhánh GDI không thể tái tạo đa nền tảng, thay bằng fallback font hệ thống thuần Rust. |
+| Chỉ một bảng mã | Dữ liệu trộn **UTF-8 + GBK + TCVN3**, có file trộn cả GBK (đường dẫn tiếng Trung) và TCVN3 (chữ Việt) trong cùng nội dung (`ui.pak[112]`). |
+| Bảng màu phải suy luận vì nằm trong `z.exe` packed | **Sai.** **44 màu RGB chính xác** nằm tĩnh trong `Shiina.dll`: bản ghi 11 byte `{char name[8]; u8 r,g,b;}` tại VA `0x10102F00`..`0x101030E4`, so khớp `_stricmp` (không phân biệt hoa/thường). Đã chép đủ vào [`Task-08-03`](../tasks/FEAT-08/Task-08-03.md) mục 1.3. |
+| Mọi ký tự rộng một ô | **Sai.** `Shiina.dll` đếm 1–2 đơn vị cho việc **đếm dòng** (`0x100E2D8A`); nhưng vẽ theo nửa-ô sẽ **chồng lấn 57 glyph**. Chọn **`InkFit`** (advance = `ink+1`, có sàn) — 0 chồng lấn trên 193 glyph × 3 font. Font còn có **63 mã blank** (phần lớn nguyên âm HOA có dấu) mà bản gốc hiển thị rỗng → ta tái hiện đúng (`MissingGlyphPolicy::Blank`). |
+
+Cấu hình text/font thực tế do `represent3.dll` đăng ký (VA `0x101174c0`–`0x101177fc`), đọc từ `config.ini` `[Client]`: `max_char_size`, `font_texture_size`, `use_managed_texture_for_fonts`, `show_text_border`, `word_wrap=1`, `text_justification=0`, `install_fonts=0`, `clear_text_background=0`, `english_message=1`, `single_byte_char_set=1`.
+
+
