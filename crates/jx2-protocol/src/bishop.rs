@@ -5,8 +5,12 @@
 //!
 //! - Client kết nối **Bishop Player port** `[Player] OpenPort=32489` (không phải 5633;
 //!   5633 là kênh GameServer → Bishop).
-//! - Mỗi gói có header 3 byte: `u8 opcode | u16 wLength` (`wLength = total_len - 1`).
-//! - `C2B_PLAYER_LOGIN_INFO` = opcode `0x20`, tổng **219 byte** (`0xDB`, `wLength=0xDA`):
+//! - Transport của Bishop player: header **4 byte** `u32 total_len` (little-endian).
+//!   - C2S: `u32 total_len | u8 identify | plaintext payload`
+//!   - S2C: `u32 total_len | plaintext payload` (không identify)
+//!   - Handshake ban đầu: frame 2 byte `u16 total_len` + 42 byte ACCOUNT_BEGIN.
+//! - Payload **không mã hoá** trên player port; chỉ identify code ở C2S.
+//! - `C2B_PLAYER_LOGIN_INFO` = opcode `0x20`, payload **219 byte** (`0xDB`):
 //!   - `+0x03`: `u32` (C2S để 0)
 //!   - `+0x07`: `char Account[32]`
 //!   - `+0x27..+0x67`: 8 × `u64` (machine/session info, client điền)
@@ -70,6 +74,12 @@ pub const BISHOP_LOGIN_ERR_BISHOP_VERSION: u32 = 0x5000A;
 
 /// Lỗi: tài khoản nằm trong black list.
 pub const BISHOP_LOGIN_ERR_BLACKLIST: u32 = 0x50010;
+
+/// Lỗi: tài khoản không tồn tại (quan sát `nobody_xyz` → `0x50002`).
+pub const BISHOP_LOGIN_ERR_ACCOUNT_NOT_FOUND: u32 = 0x50002;
+
+/// Lỗi: tài khoản đang ở trạng thái không cho login (quan sát `thanh1` → `0x50003`).
+pub const BISHOP_LOGIN_ERR_ACCOUNT_STATE: u32 = 0x50003;
 
 /// Lỗi tài khoản/mật khẩu (theo `_SendVerifyResultToPlayer(..., 0x50004, ...)`).
 pub const BISHOP_LOGIN_ERR_ACCOUNT: u32 = 0x50004;

@@ -60,6 +60,11 @@ impl<R: AsyncRead + Unpin> FramedReader<R> {
         }
     }
 
+    /// Sets the framing mode after security negotiation (e.g. 4-byte Bishop headers).
+    pub fn set_framer_mode(&mut self, mode: FramerMode) {
+        self.framer.set_mode(mode);
+    }
+
     /// Reads and parses the initial unencrypted security handshake packet.
     pub async fn read_handshake(&mut self) -> Result<HandshakeKeys, TransportError> {
         loop {
@@ -173,6 +178,21 @@ impl<W: AsyncWrite + Unpin> FramedWriter<W> {
             self.mode = FramerMode::Standard;
             self.identify_key = None;
         }
+    }
+
+    /// Enables identify generation without payload encryption.
+    ///
+    /// Bishop player connections use a 4-byte length + identify byte and send the
+    /// login payload in plaintext; only the identify code is security-relevant.
+    pub fn enable_identify_only(&mut self, initial_identify_key: u32) {
+        self.cipher = None;
+        self.identify_key = Some(initial_identify_key);
+        self.mode = FramerMode::WithIdentify4;
+    }
+
+    /// Sets the framing mode after security negotiation (e.g. 4-byte Bishop headers).
+    pub fn set_framer_mode(&mut self, mode: FramerMode) {
+        self.mode = mode;
     }
 
     /// Encrypts, frames, and sends an unencrypted payload.
