@@ -15,6 +15,7 @@ pub use asf::{
 };
 use asf::BASE_LETTER;
 use crate::error::TextError;
+use crate::layout::{AdvanceMode, TextMeasurer};
 
 /// Hash Kingsoft của 3 font trong `font.pak` (16×16, 12×12, 14×14).
 pub const FONT_HASHES: [u32; 3] = [0x0c4a_456c, 0x310f_02b4, 0x32e8_e588];
@@ -152,5 +153,126 @@ impl FontSet {
             let height = font.header().cell_height;
             (height.abs_diff(requested_px), height)
         })
+    }
+}
+
+/// Bộ đo ký tự dựa trên font `ASF` + [`AdvanceMode`].
+///
+/// Ánh xạ **Unicode char → byte TCVN3 → glyph** rồi tính độ rộng:
+/// - [`AdvanceMode::InkFit`] (mặc định): `clamp(ink + 1, min, cell)`, khoảng trắng =
+///   `round(cell * 0.4)`, glyph blank = độ rộng chữ gốc không dấu.
+/// - [`AdvanceMode::HalfCell`]: ASCII = `cell/2`, còn lại = `cell`.
+/// - [`AdvanceMode::Cell`]: mọi ký tự = `cell`.
+///
+/// Codepoint không thuộc TCVN3 (chữ Hán, emoji) → `cell` (full-width) để layout không sụp.
+#[derive(Debug, Clone, Copy)]
+pub struct AsfMeasurer<'a> {
+    font: &'a AsfFont,
+    mode: AdvanceMode,
+}
+
+impl<'a> AsfMeasurer<'a> {
+    /// Tạo bộ đo cho font + chế độ.
+    #[must_use]
+    pub fn new(font: &'a AsfFont, mode: AdvanceMode) -> Self {
+        Self { font, mode }
+    }
+
+    /// Font đang đo.
+    #[must_use]
+    pub fn font(&self) -> &'a AsfFont {
+        self.font
+    }
+
+    /// Chế độ đo.
+    #[must_use]
+    pub fn mode(&self) -> AdvanceMode {
+        self.mode
+    }
+
+    fn cell(&self) -> f32 {
+        f32::from(self.font.header().cell_width)
+    }
+
+    fn min_advance(&self) -> f32 {
+        if self.cell() >= 14.0 {
+            5.0
+        } else {
+            4.0
+        }
+    }
+
+    fn clamp_advance(&self, ink: u16) -> f32 {
+        (f32::from(ink) + 1.0)
+            .max(self.min_advance())
+            .min(self.cell())
+    }
+
+    fn ink_fit_advance(&self, byte: u8) -> f32 {
+        if byte == b' ' {
+            return (self.cell() * 0.4).round();
+        }
+        let ink = self.font.ink_width(u16::from(byte));
+        if ink > 0 {
+            return self.clamp_advance(ink);
+        }
+        // Blank glyph: dùng độ rộng chữ gốc không dấu (Á → A, Ố → O …).
+        let index = usize::from(byte).wrapping_sub(0x80);
+        let base = if byte >= 0x80 {
+            BASE_LETTER.get(index).copied().unwrap_or(0)
+        } else {
+            0
+        };
+        if base != 0 {
+            let base_ink = self.font.ink_width(u16::from(base));
+            if base_ink > 0 {
+                return self.clamp_advance(base_ink);
+            }
+        }
+        (self.cell() * 0.5).round()
+    }
+}
+
+impl TextMeasurer for AsfMeasurer<'_> {
+    fn advance(&self, code: u32) -> f32 {
+        let Some(ch) = char::from_u32(code) else {
+            return self.cell();
+        };
+        if ch == '\n' {
+            return 0.0;
+        }
+        let cell = self.cell();
+        let Some(byte) = crate::encoding::tcvn3::char_to_tcvn3(ch) else {
+            // Không thuộc TCVN3 (CJK, emoji…): chiếm trọn một ô.
+            return cell;
+        };
+        match self.mode {
+            AdvanceMode::Cell => cell,
+            AdvanceMode::HalfCell => {
+                if byte < 0x80 {
+                    (cell * 0.5).round()
+                } else {
+                    cell
+                }
+            }
+            AdvanceMode::InkFit => self.ink_fit_advance(byte),
+        }
+    }
+
+    fn line_height(&self) -> f32 {
+        f32::from(self.font.line_height())
+    }
+
+    fn glyph_present(&self, code: u32) -> bool {
+        let Some(ch) = char::from_u32(code) else {
+            return false;
+        };
+        if ch.is_whitespace() {
+            return true;
+        }
+        match crate::encoding::tcvn3::char_to_tcvn3(ch) {
+            Some(byte) => !self.font.is_blank(u16::from(byte)),
+            None => false,
+        }
     }
 }

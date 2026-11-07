@@ -23,6 +23,7 @@
 pub mod encoding;
 pub mod error;
 pub mod font;
+pub mod layout;
 pub mod rich_text;
 
 pub use encoding::detect::{
@@ -37,7 +38,12 @@ pub use encoding::tcvn3::{
 };
 pub use error::TextError;
 pub use font::{
-    AsfAlphaMode, AsfFont, AsfHeader, FontSet, GlyphBitmap, MissingGlyphPolicy, FONT_HASHES,
+    AsfAlphaMode, AsfFont, AsfHeader, AsfMeasurer, FontSet, GlyphBitmap, MissingGlyphPolicy,
+    FONT_HASHES,
+};
+pub use layout::{
+    layout, measure, AdvanceMode, HAlign, LaidOutGlyph, LayoutLine, LayoutOptions, TextJustification,
+    TextLayout, TextMeasurer, VAlign,
 };
 pub use rich_text::palette::{Rgba8, TextPalette, KINGSOFT_PALETTE};
 pub use rich_text::{
