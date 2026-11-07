@@ -1,6 +1,6 @@
 use jx2_protocol::{
-    C2sNpcCommandSync, C2sNpcImmedCommandSync, DecodePacket, EncodePacket, GamePacket,
-    NpcCommandKind, PacketReader, PacketWriter, PackedNpcPosition, S2cNpcCommandSync,
+    validate_c2s_frame, C2sNpcCommandSync, C2sNpcImmedCommandSync, DecodePacket, EncodePacket,
+    GamePacket, NpcCommandKind, PacketReader, PacketWriter, PackedNpcPosition, S2cNpcCommandSync,
     S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos,
 };
 
@@ -85,26 +85,36 @@ fn test_s2c_npc_command_sync_23_and_31_bytes() {
 
 #[test]
 fn test_c2s_npc_commands() {
-    // C2S_NpcCommandSync = 26 bytes
-    let c2s_cmd = C2sNpcCommandSync {
-        npc_id: 3001,
-        cmd_kind: NpcCommandKind::DoSkill,
-        param_x: 1580,
-        param_y: 3240,
-        param_z: 0,
-        param4: 101,
-        param5: 202,
-    };
+    // C2S_NpcCommandSync = 26 bytes, wLength = 25
+    let c2s_cmd = C2sNpcCommandSync::new(NpcCommandKind::DoSkill, 1580, 3240, 0, 101, 202);
     assert_eq!(c2s_cmd.opcode(), 0x23);
+    assert_eq!(c2s_cmd.w_length(), 25);
 
     let mut writer1 = PacketWriter::new();
     c2s_cmd.encode(&mut writer1).unwrap();
     let bytes1 = writer1.freeze();
     assert_eq!(bytes1.len(), 26, "C2S_NpcCommandSync must be 26 bytes");
+    assert_eq!(u16::from_le_bytes([bytes1[1], bytes1[2]]), 25); // wLength
+    assert_eq!(u16::from_le_bytes([bytes1[3], bytes1[4]]), 0); // reserved
+    assert_eq!(bytes1[5], 3); // DoSkill
+    assert_eq!(validate_c2s_frame(&bytes1), Ok(26));
 
     let mut reader1 = PacketReader::new(&bytes1);
     let dec1 = C2sNpcCommandSync::decode(&mut reader1).unwrap();
     assert_eq!(dec1, c2s_cmd);
+    assert!(reader1.is_empty());
+
+    // Dạng ngắn 18 byte: header 6 + 3 i32, không có param4/param5
+    let mut short = vec![0u8; 18];
+    short[0] = 0x23;
+    short[1..3].copy_from_slice(&17u16.to_le_bytes()); // wLength
+    short[5] = 0; // cmd_kind
+    let mut reader_short = PacketReader::new(&short);
+    let dec_short = C2sNpcCommandSync::decode(&mut reader_short).unwrap();
+    assert_eq!(dec_short.reserved, 0);
+    assert_eq!(dec_short.param4, 0);
+    assert_eq!(dec_short.param5, 0);
+    assert!(reader_short.is_empty());
 
     // C2S_NpcImmedCommandSync = 18 bytes
     let c2s_immed = C2sNpcImmedCommandSync {
