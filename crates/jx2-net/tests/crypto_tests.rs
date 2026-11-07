@@ -169,3 +169,102 @@ fn test_crypto_throughput() {
         mbytes_per_sec, min_expected
     );
 }
+
+#[test]
+fn test_md5_rfc1321_standard_vectors() {
+    use jx2_net::codec::crypto::md5_digest;
+
+    let to_hex = |b: [u8; 16]| b.iter().map(|x| format!("{:02x}", x)).collect::<String>();
+
+    // Standard RFC 1321 MD5 test vectors
+    assert_eq!(to_hex(md5_digest(b"")), "d41d8cd98f00b204e9800998ecf8427e");
+    assert_eq!(
+        to_hex(md5_digest(b"a")),
+        "0cc175b9c0f1b6a831c399e269772661"
+    );
+    assert_eq!(
+        to_hex(md5_digest(b"abc")),
+        "900150983cd24fb0d6963f7d28e17f72"
+    );
+    assert_eq!(
+        to_hex(md5_digest(b"message digest")),
+        "f96b697d7cb7938d525a2f31aaf161d0"
+    );
+    assert_eq!(
+        to_hex(md5_digest(b"abcdefghijklmnopqrstuvwxyz")),
+        "c3fcd3d76192e4007dfb496cca67e13b"
+    );
+}
+
+#[test]
+fn test_cipher_mode1_roundtrip() {
+    use jx2_net::codec::crypto::{decrypt_mode1, encrypt_mode1};
+
+    let key = 0x9988_7766u32;
+
+    for len in 0..=64 {
+        let mut original = vec![0u8; len];
+        for (i, b) in original.iter_mut().enumerate() {
+            *b = (i as u8).wrapping_mul(17).wrapping_add(3);
+        }
+
+        let mut encrypted = original.clone();
+        encrypt_mode1(&mut encrypted, key);
+
+        if len >= 3 {
+            // Ciphertext must differ from plaintext
+            assert_ne!(encrypted, original, "Ciphertext equal at len={}", len);
+        }
+
+        let mut decrypted = encrypted.clone();
+        decrypt_mode1(&mut decrypted, key);
+
+        assert_eq!(decrypted, original, "Mode 1 roundtrip failed at len={}", len);
+    }
+}
+
+#[test]
+fn test_cipher_mode2_roundtrip_and_no_key_advance() {
+    use jx2_net::codec::{CipherMode, KingsoftCipher};
+
+    let key = 0x1234_5678u32;
+    let mut enc = KingsoftCipher::with_mode(CipherMode::Mode2, key);
+    let mut dec = KingsoftCipher::with_mode(CipherMode::Mode2, key);
+
+    for len in 1..=50 {
+        let original: Vec<u8> = (0..len).map(|i| (i * 3 + 7) as u8).collect();
+        let mut data = original.clone();
+
+        enc.encrypt(&mut data);
+        assert_eq!(enc.key(), key, "Mode 2 must not advance key state");
+
+        dec.decrypt(&mut data);
+        assert_eq!(dec.key(), key, "Mode 2 must not advance key state");
+
+        assert_eq!(data, original, "Mode 2 roundtrip failed at len={}", len);
+    }
+}
+
+#[test]
+fn test_cipher_mode3_roundtrip_and_key_advance() {
+    use jx2_net::codec::{CipherMode, KingsoftCipher, LCG_ADD_CONST, LCG_MULTIPLIER};
+
+    let key = 0x1234_5678u32;
+    let mut enc = KingsoftCipher::with_mode(CipherMode::Mode3, key);
+    let mut dec = KingsoftCipher::with_mode(CipherMode::Mode3, key);
+
+    for len in 1..=50 {
+        let original: Vec<u8> = (0..len).map(|i| (i * 5 + 11) as u8).collect();
+        let mut data = original.clone();
+
+        let prev_key = enc.key();
+        enc.encrypt(&mut data);
+        let expected_next_key = prev_key.wrapping_mul(LCG_MULTIPLIER).wrapping_add(LCG_ADD_CONST);
+        assert_eq!(enc.key(), expected_next_key, "Mode 3 must advance key state per packet");
+
+        dec.decrypt(&mut data);
+        assert_eq!(dec.key(), expected_next_key, "Mode 3 must advance key state per packet");
+
+        assert_eq!(data, original, "Mode 3 roundtrip failed at len={}", len);
+    }
+}

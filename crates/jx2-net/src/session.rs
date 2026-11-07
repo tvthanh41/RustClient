@@ -213,15 +213,22 @@ impl NetworkSession {
             .await;
 
         let session = Self {
-            to_server_tx,
+            to_server_tx: to_server_tx.clone(),
             state: Arc::clone(&state),
             stats: Arc::clone(&stats),
             shutdown_tx: shutdown_tx.clone(),
         };
 
+        // Shared thread-safe heartbeat and latency tracker
+        let tracker = Arc::new(std::sync::Mutex::new(HeartbeatTracker::new(
+            config.heartbeat.clone(),
+            Instant::now(),
+        )));
+
         // Spawn background reader loop
         let reader_state = Arc::clone(&state);
         let reader_stats = Arc::clone(&stats);
+        let reader_tracker = Arc::clone(&tracker);
         let reader_event_tx = event_tx.clone();
         let mut reader_shutdown = shutdown_tx.subscribe();
 
@@ -236,6 +243,28 @@ impl NetworkSession {
                             Ok(packet) => {
                                 reader_stats.packets_received.fetch_add(1, Ordering::Relaxed);
                                 reader_stats.bytes_received.fetch_add(packet.len() as u64, Ordering::Relaxed);
+
+                                let now = Instant::now();
+                                if let Ok(mut tr) = reader_tracker.lock() {
+                                    tr.record_activity(now);
+
+                                    // Intercept Pong / Ping responses
+                                    if (packet.len() == 5 || packet.len() == 9)
+                                        && (packet[0] == 0xe6 || packet[0] == 0x20)
+                                    {
+                                        let tick = u32::from_le_bytes([
+                                            packet[1], packet[2], packet[3], packet[4],
+                                        ]);
+                                        tr.handle_pong(tick, now);
+                                    } else if packet.len() >= 12 {
+                                        if let Some(ping) =
+                                            crate::heartbeat::PingPayload::decode(&packet)
+                                        {
+                                            tr.handle_pong(ping.seq, now);
+                                        }
+                                    }
+                                }
+
                                 if reader_event_tx.send(SessionEvent::Packet(packet)).await.is_err() {
                                     break;
                                 }
@@ -299,15 +328,19 @@ impl NetworkSession {
         });
 
         // Spawn background heartbeat keeper loop
+        let heartbeat_tracker = Arc::clone(&tracker);
         let heartbeat_state = Arc::clone(&state);
         let heartbeat_stats = Arc::clone(&stats);
         let heartbeat_event_tx = event_tx;
         let mut heartbeat_shutdown = shutdown_tx.subscribe();
         let ping_interval = config.heartbeat.ping_interval;
+        let heartbeat_to_server_tx = to_server_tx.clone();
 
         tokio::spawn(async move {
-            let tracker = HeartbeatTracker::new(config.heartbeat, Instant::now());
-            let mut timer = tokio::time::interval(ping_interval);
+            let mut timer = tokio::time::interval_at(
+                tokio::time::Instant::now() + ping_interval,
+                ping_interval,
+            );
             timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
             loop {
@@ -318,16 +351,50 @@ impl NetworkSession {
                             break;
                         }
                         let now = Instant::now();
-                        let status = tracker.check_status(now);
-                        if let Some(rtt) = tracker.latest_rtt() {
-                            heartbeat_stats.latest_rtt_ms.store(rtt.as_millis() as u32, Ordering::Relaxed);
+                        let (status, ping_to_send) = {
+                            if let Ok(mut tr) = heartbeat_tracker.lock() {
+                                let status = tr.check_status(now);
+                                let ping_pkt = if status != HeartbeatStatus::TimedOut && tr.is_ping_due(now) {
+                                    // Generate JX2 keepalive ping packet: [0x20, u32 client_tick]
+                                    let tick = (std::time::SystemTime::now()
+                                        .duration_since(std::time::UNIX_EPOCH)
+                                        .unwrap_or_default()
+                                        .as_millis() & 0xffff_ffff) as u32;
+                                    let _ = tr.next_jx2_ping(now, tick);
+                                    let mut pkt = BytesMut::with_capacity(5);
+                                    pkt.extend_from_slice(&[0x20]);
+                                    pkt.extend_from_slice(&tick.to_le_bytes());
+                                    Some(pkt)
+                                } else {
+                                    None
+                                };
+
+                                if let Some(rtt) = tr.latest_rtt() {
+                                    heartbeat_stats.latest_rtt_ms.store(rtt.as_millis() as u32, Ordering::Relaxed);
+                                }
+                                if let Some(srtt) = tr.smoothed_rtt() {
+                                    heartbeat_stats.smoothed_rtt_ms.store(srtt.as_millis() as u32, Ordering::Relaxed);
+                                }
+
+                                (status, ping_pkt)
+                            } else {
+                                (HeartbeatStatus::Healthy, None)
+                            }
+                        };
+
+                        if let Some(pkt) = ping_to_send {
+                            let _ = heartbeat_to_server_tx.send(pkt).await;
                         }
-                        if let Some(srtt) = tracker.smoothed_rtt() {
-                            heartbeat_stats.smoothed_rtt_ms.store(srtt.as_millis() as u32, Ordering::Relaxed);
-                        }
-                        if status == HeartbeatStatus::TimedOut {
-                            let _ = heartbeat_event_tx.send(SessionEvent::HeartbeatStatus(status)).await;
-                            break;
+
+                        match status {
+                            HeartbeatStatus::TimedOut => {
+                                let _ = heartbeat_event_tx.send(SessionEvent::HeartbeatStatus(status)).await;
+                                break;
+                            }
+                            HeartbeatStatus::HighLatency { .. } => {
+                                let _ = heartbeat_event_tx.send(SessionEvent::HeartbeatStatus(status)).await;
+                            }
+                            HeartbeatStatus::Healthy => {}
                         }
                     }
                 }

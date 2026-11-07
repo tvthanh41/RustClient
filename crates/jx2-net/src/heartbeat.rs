@@ -19,6 +19,56 @@ pub const DEFAULT_HIGH_LATENCY_THRESHOLD: Duration = Duration::from_millis(500);
 /// Binary payload length for standard Ping / Pong packets (4 bytes seq + 8 bytes timestamp = 12 bytes).
 pub const PING_PAYLOAD_SIZE: usize = 12;
 
+/// Standard JX2 wire ping packet size (1 byte opcode + 4 bytes client tick = 5 bytes).
+pub const JX2_PING_PAYLOAD_SIZE: usize = 5;
+
+/// JX2 client-to-server time synchronization / keepalive ping opcode (0x20).
+pub const JX2_PING_OPCODE_SYNCTIME: u8 = 0x20;
+
+/// JX2 server-to-client ping response opcode (0xE6).
+pub const JX2_PONG_OPCODE_RESPONSE: u8 = 0xe6;
+
+/// 5-byte JX2 wire keepalive ping packet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Jx2PingPacket {
+    pub opcode: u8,
+    pub client_tick: u32,
+}
+
+impl Jx2PingPacket {
+    /// Creates a new 5-byte JX2 ping packet.
+    #[inline]
+    pub const fn new(opcode: u8, client_tick: u32) -> Self {
+        Self {
+            opcode,
+            client_tick,
+        }
+    }
+
+    /// Encodes into 5 bytes little-endian.
+    #[inline]
+    pub fn encode(&self) -> [u8; JX2_PING_PAYLOAD_SIZE] {
+        let mut buf = [0u8; JX2_PING_PAYLOAD_SIZE];
+        buf[0] = self.opcode;
+        buf[1..5].copy_from_slice(&self.client_tick.to_le_bytes());
+        buf
+    }
+
+    /// Deserializes a 5-byte JX2 ping packet.
+    #[inline]
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() < JX2_PING_PAYLOAD_SIZE {
+            return None;
+        }
+        let opcode = bytes[0];
+        let client_tick = u32::from_le_bytes(bytes[1..5].try_into().ok()?);
+        Some(Self {
+            opcode,
+            client_tick,
+        })
+    }
+}
+
 /// EWMA alpha factor for smoothed RTT: 0.125 (1/8 new sample, 7/8 historical).
 const EWMA_ALPHA: f64 = 0.125;
 
@@ -132,6 +182,14 @@ impl HeartbeatTracker {
         self.last_ping_sent_at = Some(now);
 
         PingPayload::new(seq, timestamp_ms)
+    }
+
+    /// Generates the next 5-byte JX2 wire ping packet and registers its dispatch timestamp.
+    pub fn next_jx2_ping(&mut self, now: Instant, tick: u32) -> Jx2PingPacket {
+        self.pending_pings.insert(tick, now);
+        self.last_ping_sent_at = Some(now);
+
+        Jx2PingPacket::new(JX2_PING_OPCODE_SYNCTIME, tick)
     }
 
     /// Handles an incoming Pong response from the server matching a previously sent Ping.

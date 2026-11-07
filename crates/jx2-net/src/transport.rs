@@ -98,18 +98,24 @@ impl<R: AsyncRead + Unpin> FramedReader<R> {
     pub async fn read_packet(&mut self) -> Result<Bytes, TransportError> {
         loop {
             if let Some(frame) = self.framer.poll_next()? {
-                // 1. Verify IdentifyCode if enabled
+                // 1. Verify IdentifyCode if enabled (rainbow.dll @ 0x1000be80)
+                // Saves the unadvanced identify key to re-synchronize cipher_key if verification passes.
                 if let Some(ref mut key) = self.identify_key {
                     let code = frame.identify_code.unwrap_or(0);
-                    let mut temp_key = *key;
-                    if !ksg_verify_identify_code(code, &mut temp_key) {
+                    let pre_verify_key = *key;
+                    let expected = crate::codec::identify::ksg_peek_identify_code(pre_verify_key);
+                    if !ksg_verify_identify_code(code, key) {
                         return Err(TransportError::IdentifyVerificationFailed {
                             actual: code,
-                            expected: 0,
-                            key: *key,
+                            expected,
+                            key: pre_verify_key,
                         });
                     }
-                    *key = temp_key;
+
+                    // Synchronize cipher key from identify key before advancement
+                    if let Some(ref mut cipher) = self.cipher {
+                        cipher.set_key(pre_verify_key);
+                    }
                 }
 
                 // 2. Decrypt in-place using KingsoftCipher
@@ -171,12 +177,21 @@ impl<W: AsyncWrite + Unpin> FramedWriter<W> {
 
     /// Encrypts, frames, and sends an unencrypted payload.
     pub async fn write_packet(&mut self, mut payload: BytesMut) -> Result<(), TransportError> {
+        // In rainbow.dll @ 0x1000bd10:
+        // When IdentifyCode generation is active, uSendCipherKey is synchronized
+        // to uSendIdentifyKey BEFORE encrypting and advancing the identify key.
+        if let Some(ident_key) = self.identify_key {
+            if let Some(ref mut cipher) = self.cipher {
+                cipher.set_key(ident_key);
+            }
+        }
+
         // 1. Encrypt in place
         if let Some(ref mut cipher) = self.cipher {
             cipher.encrypt(&mut payload);
         }
 
-        // 2. Generate IdentifyCode if enabled
+        // 2. Generate IdentifyCode if enabled (advances identify_key by 1 step)
         let identify_code = self.identify_key.as_mut().map(ksg_gen_identify_code);
 
         // 3. Frame packet
@@ -198,6 +213,12 @@ impl<W: AsyncWrite + Unpin> FramedWriter<W> {
         self.write_scratch.clear();
 
         for payload in packets.iter_mut() {
+            if let Some(ident_key) = self.identify_key {
+                if let Some(ref mut cipher) = self.cipher {
+                    cipher.set_key(ident_key);
+                }
+            }
+
             if let Some(ref mut cipher) = self.cipher {
                 cipher.encrypt(payload);
             }

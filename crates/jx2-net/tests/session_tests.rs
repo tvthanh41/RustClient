@@ -54,17 +54,20 @@ async fn test_session_lifecycle_with_account_begin() {
                 framer.feed_bytes(BytesMut::from(&buf[..n]));
             };
 
-            // Verify identify code
+            // Verify identify code and sync cipher key (rainbow.dll dual-key protocol)
             let code = received_frame.identify_code.unwrap();
+            let pre_verify = server_identify_recv;
             assert!(ksg_verify_identify_code(code, &mut server_identify_recv));
 
             // Decrypt
             let mut payload = BytesMut::from(received_frame.payload);
+            server_cipher_recv.set_key(pre_verify);
             server_cipher_recv.decrypt(&mut payload);
             assert_eq!(&payload[..], format!("Hello #{}", i).as_bytes());
 
             // Echo back to client
             let mut echo_payload = payload;
+            server_cipher_send.set_key(server_identify_send);
             server_cipher_send.encrypt(&mut echo_payload);
             let echo_code = ksg_gen_identify_code(&mut server_identify_send);
             let echo_frame = encode_frame(
@@ -219,12 +222,15 @@ async fn test_session_throughput_1000_packets_echo() {
             };
 
             let code = frame.identify_code.unwrap();
+            let pre_recv = id_recv;
             assert!(ksg_verify_identify_code(code, &mut id_recv));
+            cipher_recv.set_key(pre_recv);
             let mut payload = BytesMut::from(frame.payload);
             cipher_recv.decrypt(&mut payload);
 
             // Echo
             let mut echo_payload = payload;
+            cipher_send.set_key(id_send);
             cipher_send.encrypt(&mut echo_payload);
             let echo_code = ksg_gen_identify_code(&mut id_send);
             let echo_frame = encode_frame(FramerMode::WithIdentify, Some(echo_code), &echo_payload).unwrap();
