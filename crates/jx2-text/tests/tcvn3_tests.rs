@@ -124,7 +124,9 @@ fn ac3_roundtrip_is_total_on_both_directions() {
 #[test]
 fn ac3_strict_reports_position_and_char() {
     let err = utf8_to_tcvn3("Việt€Nam", TcvnEncodeMode::Strict).unwrap_err();
-    let TextError::UnmappableChar { ch, code, index } = err;
+    let TextError::UnmappableChar { ch, code, index } = err else {
+        panic!("phải là UnmappableChar, nhận được {err:?}");
+    };
     assert_eq!(ch, '€');
     assert_eq!(code, 0x20AC);
     assert_eq!(index, 4, "vị trí tính theo char: V-i-ệ-t-€");

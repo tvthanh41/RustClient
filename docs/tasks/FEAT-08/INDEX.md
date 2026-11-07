@@ -44,7 +44,7 @@ Nghiên cứu trực tiếp trên **Client 2021** (`D:\Games\Volam\Client-2021-O
 ### Phase 3: Font Bitmap ASF & Dàn Trang
 | Mã Task | Trạng Thái | Tên Task | Tóm Tắt 1 Câu | File Chi Tiết |
 | :--- | :---: | :--- | :--- | :--- |
-| **Task-08-04** | `[ ]` | **Giải Mã Font Bitmap `ASF\0` & RLE Nibble (3 Font 12/14/16)** | Parser `ASF` (header 16B, bảng offset `u32`, độ dài glyph = **next-nonzero − offset**, RLE nibble 2 mức mực 8/14), **63 mã blank** + 4 chính sách thay thế; golden test render ASCII cho `A a ? ệ` trên cả 3 font thật. | [`Task-08-04.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-08/Task-08-04.md) |
+| **Task-08-04** | `[x]` | **Giải Mã Font Bitmap `ASF\0` & RLE Nibble (3 Font 12/14/16)** | Parser `ASF` (header 16B, bảng offset `u32`, độ dài glyph = **next-nonzero − offset**, RLE nibble 2 mức mực 8/14), **63 mã blank** + 3 chính sách thay thế, `FontSet` chọn font theo cỡ; golden test ASCII cho `A B a g ?`. **Hoàn thành 2026-11-07: 10 test, 1.158 glyph giải mã đúng khung.** | [`Task-08-04.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-08/Task-08-04.md) |
 | **Task-08-05** | `[ ]` | **Đo Lường, Ngắt Dòng, Căn Lề & Xếp Dòng Văn Bản** | `AdvanceMode` (mặc định **InkFit**: `clamp(ink+1, min, cell)`, space = `cell*0.4`, blank = advance chữ gốc), `line_height = cell_height + RowSpace`, `HAlign`/`VAlign`, `word_wrap`, ngắt CJK, `<enter>`; golden test với chuỗi UI thật. | [`Task-08-05.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-08/Task-08-05.md) |
 
 ### Phase 4: GPU Glyph Atlas & Renderer

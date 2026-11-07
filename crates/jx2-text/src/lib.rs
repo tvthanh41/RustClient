@@ -22,6 +22,7 @@
 
 pub mod encoding;
 pub mod error;
+pub mod font;
 pub mod rich_text;
 
 pub use encoding::detect::{
@@ -35,6 +36,9 @@ pub use encoding::tcvn3::{
     TCVN3_HIGH_TABLE,
 };
 pub use error::TextError;
+pub use font::{
+    AsfAlphaMode, AsfFont, AsfHeader, FontSet, GlyphBitmap, MissingGlyphPolicy, FONT_HASHES,
+};
 pub use rich_text::palette::{Rgba8, TextPalette, KINGSOFT_PALETTE};
 pub use rich_text::{
     LinkTarget, ParseWarning, RichText, Sex, SexText, SpanKind, TagStats, TextContext, TextSpan,

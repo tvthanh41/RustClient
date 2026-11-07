@@ -15,6 +15,27 @@ pub enum TextError {
         /// Vị trí của ký tự trong chuỗi nguồn (tính theo `char`, bắt đầu từ 0).
         index: usize,
     },
+
+    /// Tệp font bitmap `ASF` không hợp lệ.
+    #[error("Dữ liệu font ASF không hợp lệ: {reason}")]
+    InvalidAsf {
+        /// Lý do ngắn gọn, ổn định để test so khớp.
+        reason: &'static str,
+    },
+
+    /// Glyph `ASF` hỏng (RLE ghi quá khung ô ký tự).
+    #[error("Glyph 0x{code:02X} bị hỏng (RLE vượt quá khung ô)")]
+    CorruptedGlyph {
+        /// Mã ký tự của glyph.
+        code: u16,
+    },
+
+    /// Không đọc được tài nguyên (PAK/tệp) chứa font.
+    #[error("Không đọc được tài nguyên: {message}")]
+    AssetSource {
+        /// Thông điệp lỗi gốc.
+        message: String,
+    },
 }
 
 impl TextError {
