@@ -27,5 +27,5 @@
 - [x] [`Task-05-12.md`](./Task-05-12.md) — Đưa toàn bộ `g_nProtocolSize` (85 entry) vào validator C2S, xác thực cả 13 opcode chưa có enum; thêm test khóa bảng runtime.
 
 ### Phase 6: Pre-Game / Bishop Gateway
-- [~] [`Task-05-13.md`](./Task-05-13.md) — Khôi phục giao thức Bishop (`KG_BishopD`, client port 32489): framing 4 byte, login `0x20` (219B, MD5 uppercase) + verify result `0x50001`; role list `0x21` đã parse; create/delete/enter world đang triển khai tiếp.
+- [~] [`Task-05-13.md`](./Task-05-13.md) — Khôi phục giao thức Bishop (`KG_BishopD`, client port 32489): framing 4 byte, login `0x20` (219B, MD5 uppercase), role list `0x21`, create role `0x21`; enter world `0x23` + handoff game server đang triển khai tiếp. Delete role không cần (client không cho xoá).
 

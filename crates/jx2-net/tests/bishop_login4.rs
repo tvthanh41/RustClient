@@ -12,7 +12,10 @@ use std::time::Duration;
 use bytes::BytesMut;
 use jx2_net::transport::{FramedReader, FramedWriter};
 use jx2_net::FramerMode;
-use jx2_protocol::bishop::{BishopLoginRequest, BishopRoleList, BishopVerifyResult};
+use jx2_protocol::bishop::{
+    BishopCreateRoleRequest, BishopCreateRoleResult, BishopLoginRequest, BishopRoleList,
+    BishopVerifyResult,
+};
 use tokio::net::TcpStream;
 
 #[tokio::test]
@@ -67,4 +70,26 @@ async fn live_bishop_login_header4() {
             .collect::<Vec<_>>()
     );
     assert!(!roles.roles.is_empty(), "role list is empty");
+
+    let create_name = env::var("BISHOP_CREATE_NAME").unwrap_or_else(|_| "rustabc".to_string());
+    let create = BishopCreateRoleRequest::new(&create_name).expect("build create role");
+    writer
+        .write_packet(BytesMut::from(&create.encode_body()[..]))
+        .await
+        .expect("send create role");
+    let create_frame = tokio::time::timeout(Duration::from_secs(10), reader.read_packet())
+        .await
+        .expect("timeout waiting for create result")
+        .expect("read create result");
+    let create_result = BishopCreateRoleResult::decode(&create_frame).expect("parse create result");
+    println!(
+        "create_name={create_name} create_result={} success={}",
+        create_result.result,
+        create_result.is_success()
+    );
+    assert!(
+        create_result.is_success(),
+        "create role failed with result={}",
+        create_result.result
+    );
 }

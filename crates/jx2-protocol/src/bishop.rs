@@ -57,6 +57,15 @@ pub const BISHOP_MAX_ROLES: usize = 12;
 /// `C2S` create role (client → Bishop), theo `OnPlayerRequest` (`FUN_00422b26`).
 pub const BISHOP_OPCODE_CREATE_ROLE: u8 = 0x21;
 
+/// `S2C` create-role result (quan sát pcap `role_ops.pcap`).
+pub const BISHOP_OPCODE_CREATE_ROLE_RESULT: u8 = 0x22;
+
+/// Create-role body: `opcode + 3 byte params + name + NUL`; tên bắt đầu tại `+4`.
+pub const BISHOP_CREATE_ROLE_HEADER_SIZE: usize = 4;
+
+/// Kích thước body create-role result từ pcap (39 byte), result `u16` tại `+0x25`.
+pub const BISHOP_CREATE_ROLE_RESULT_SIZE: usize = 39;
+
 /// `C2S` delete role.
 pub const BISHOP_OPCODE_DELETE_ROLE: u8 = 0x22;
 
@@ -313,6 +322,86 @@ impl BishopVerifyResult {
     }
 }
 
+/// Yêu cầu tạo nhân vật (`C2S 0x21`) — body không gồm transport header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BishopCreateRoleRequest {
+    /// 3 byte params (pcap client gốc: `03 00 00` — sex/class/faction tuỳ UI).
+    pub params: [u8; 3],
+    /// Tên nhân vật (tối đa 31 byte + NUL).
+    pub name: [u8; 32],
+}
+
+impl BishopCreateRoleRequest {
+    /// Tạo request với params mặc định `[3, 0, 0]` như pcap `testabc`.
+    pub fn new(name: &str) -> Result<Self, ProtocolError> {
+        Self::with_params(name, [3, 0, 0])
+    }
+
+    /// Tạo request với params tuỳ chọn.
+    pub fn with_params(name: &str, params: [u8; 3]) -> Result<Self, ProtocolError> {
+        let bytes = name.as_bytes();
+        if bytes.len() > 31 {
+            return Err(ProtocolError::InvalidField("create role name"));
+        }
+        let mut name_buf = [0u8; 32];
+        name_buf[..bytes.len()].copy_from_slice(bytes);
+        Ok(Self {
+            params,
+            name: name_buf,
+        })
+    }
+
+    /// Serialize body: `[0x21, params(3), name, 0x00]`.
+    pub fn encode_body(&self) -> Vec<u8> {
+        let name_len = self
+            .name
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(self.name.len());
+        let mut body = Vec::with_capacity(BISHOP_CREATE_ROLE_HEADER_SIZE + name_len + 1);
+        body.push(BISHOP_OPCODE_CREATE_ROLE);
+        body.extend_from_slice(&self.params);
+        body.extend_from_slice(&self.name[..name_len]);
+        body.push(0);
+        body
+    }
+}
+
+/// Kết quả tạo nhân vật (`S2C 0x22`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BishopCreateRoleResult {
+    /// `1` = thành công (pcap client gốc).
+    pub result: u16,
+    /// Toàn bộ body 39 byte.
+    pub raw: [u8; BISHOP_CREATE_ROLE_RESULT_SIZE],
+}
+
+impl BishopCreateRoleResult {
+    /// Parse body create-role result.
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtocolError> {
+        if bytes.len() < BISHOP_CREATE_ROLE_RESULT_SIZE {
+            return Err(ProtocolError::UnexpectedEof {
+                expected: BISHOP_CREATE_ROLE_RESULT_SIZE,
+                actual: bytes.len(),
+            });
+        }
+        if bytes[0] != BISHOP_OPCODE_CREATE_ROLE_RESULT {
+            return Err(ProtocolError::InvalidField("bishop create role result opcode"));
+        }
+        let mut raw = [0u8; BISHOP_CREATE_ROLE_RESULT_SIZE];
+        raw.copy_from_slice(&bytes[..BISHOP_CREATE_ROLE_RESULT_SIZE]);
+        Ok(Self {
+            result: u16::from_le_bytes([raw[0x25], raw[0x26]]),
+            raw,
+        })
+    }
+
+    /// `true` nếu server trả result = 1.
+    pub const fn is_success(&self) -> bool {
+        self.result == 1
+    }
+}
+
 /// Một nhân vật trong `S2C` role list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BishopRoleEntry {
@@ -457,5 +546,25 @@ mod tests {
         body[0] = 0x21;
         body[0x0A] = (BISHOP_MAX_ROLES + 1) as u8;
         assert!(BishopRoleList::decode(&body).is_err());
+    }
+
+    #[test]
+    fn create_role_body_matches_pcap() {
+        let req = BishopCreateRoleRequest::new("testabc").unwrap();
+        let body = req.encode_body();
+        assert_eq!(
+            body,
+            vec![0x21, 0x03, 0x00, 0x00, b't', b'e', b's', b't', b'a', b'b', b'c', 0x00]
+        );
+    }
+
+    #[test]
+    fn create_role_result_parses_pcap() {
+        let mut body = [0u8; BISHOP_CREATE_ROLE_RESULT_SIZE];
+        body[0] = 0x22;
+        body[0x25] = 1;
+        let result = BishopCreateRoleResult::decode(&body).unwrap();
+        assert!(result.is_success());
+        assert_eq!(result.result, 1);
     }
 }
