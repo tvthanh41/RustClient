@@ -1,3 +1,4 @@
+use jx2_protocol::opcode::G_N_PROTOCOL_SIZE;
 use jx2_protocol::{
     inspect_c2s_frame_len, inspect_s2c_frame_len, validate_c2s_frame, validate_s2c_frame,
     C2sOpcode, PacketLengthSpec, ProtocolError, S2cOpcode,
@@ -271,5 +272,64 @@ fn test_runtime_g_nprotocolsize_fixed_values() {
     assert_eq!(C2sOpcode::FightTeamNotify.length_spec(), any_var);
     assert_eq!(C2sOpcode::WantedBossHandler.length_spec(), any_var);
     assert_eq!(C2sOpcode::DisassembleLeftPearl.length_spec(), any_var);
+}
+
+#[test]
+fn test_c2s_missing_opcodes_use_runtime_table() {
+    // 0x20 = 5, 0x21 = 97, 0x22 = 1
+    assert_eq!(validate_c2s_frame(&[0x20; 5]), Ok(5));
+    assert_eq!(
+        validate_c2s_frame(&[0x20; 4]),
+        Err(ProtocolError::UnexpectedEof {
+            expected: 5,
+            actual: 4
+        })
+    );
+    assert_eq!(validate_c2s_frame(&[0x21; 97]), Ok(97));
+    assert_eq!(validate_c2s_frame(&[0x22]), Ok(1));
+
+    // Các opcode fixed chưa có enum
+    assert_eq!(validate_c2s_frame(&[0x4F; 9]), Ok(9));
+    assert_eq!(validate_c2s_frame(&[0x5D]), Ok(1));
+    assert_eq!(validate_c2s_frame(&[0x5E; 33]), Ok(33));
+
+    // 0x2F = -1: wLength = 9 -> tổng 10 byte
+    let mut p = vec![0u8; 10];
+    p[0] = 0x2F;
+    p[1..3].copy_from_slice(&9u16.to_le_bytes());
+    assert_eq!(validate_c2s_frame(&p), Ok(10));
+    assert_eq!(inspect_c2s_frame_len(&p), Ok(10));
+
+    // 0x70..0x73 = -1
+    let mut q = vec![0u8; 5];
+    q[0] = 0x70;
+    q[1..3].copy_from_slice(&4u16.to_le_bytes());
+    assert_eq!(validate_c2s_frame(&q), Ok(5));
+
+    // Ngoài bảng 0x20..=0x73 vẫn bị từ chối
+    assert_eq!(
+        validate_c2s_frame(&[0x99]),
+        Err(ProtocolError::UnknownC2sOpcode(0x99))
+    );
+}
+
+#[test]
+fn test_runtime_table_matches_known_specs() {
+    for opcode in 0x23u8..=0x6F {
+        let Ok(op) = C2sOpcode::try_from(opcode) else {
+            continue;
+        };
+        let table = G_N_PROTOCOL_SIZE[(opcode - 0x1F) as usize];
+        match op.length_spec() {
+            PacketLengthSpec::Fixed(n) => {
+                assert_eq!(table, n as i32, "opcode {opcode:#04x}: table != Fixed")
+            }
+            PacketLengthSpec::VariableU16AtOffset1 { .. }
+            | PacketLengthSpec::VariableU32AtOffset1 { .. } => {
+                assert_eq!(table, -1, "opcode {opcode:#04x}: table != -1")
+            }
+            other => panic!("opcode {opcode:#04x}: unexpected spec {other:?}"),
+        }
+    }
 }
 

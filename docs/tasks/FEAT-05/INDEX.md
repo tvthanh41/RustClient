@@ -24,4 +24,5 @@
 - [x] [`Task-05-09.md`](./Task-05-09.md) — Khắc phục toàn diện các sai lệch nhị phân P0, P1 trong FEAT-05 (Opcode Lengths, Struct Layouts, Bitfields & Wire Compatibility).
 - [x] [`Task-05-10.md`](./Task-05-10.md) — Khắc phục 2 lỗi P0 còn lại: `C2S_PK` (`0x2B`) thiếu `param2` (14B) và nhóm `C2S_Trade*` (`0x34..=0x39`) sai kích thước wire (5/6/6/3/5/2).
 - [x] [`Task-05-11.md`](./Task-05-11.md) — Align 71 `PacketLengthSpec` theo bảng `g_nProtocolSize` runtime; sửa `C2S_NpcCommandSync` (`0x23`, `-1`) sang gói động có `wLength`, hỗ trợ 18/26 byte.
+- [x] [`Task-05-12.md`](./Task-05-12.md) — Đưa toàn bộ `g_nProtocolSize` (85 entry) vào validator C2S, xác thực cả 13 opcode chưa có enum; thêm test khóa bảng runtime.
 

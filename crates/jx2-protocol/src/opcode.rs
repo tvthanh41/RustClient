@@ -21,6 +21,129 @@ pub enum PacketLengthSpec {
     Unknown { min_size: usize },
 }
 
+/// Bảng `g_nProtocolSize` đọc trực tiếp từ tiến trình `SO2GameSvrD` 2021 đang chạy
+/// (`exe_sha256 = 882c89f3…`, `data_sha256 = 8c1fa440…492f`).
+///
+/// Index = `opcode - 0x1F`; giá trị `-1` nghĩa là gói động, độ dài lấy từ
+/// `u16 wLength` tại `+0x01` (`total_len = wLength + 1`, khớp `CheckProtocolSize`
+/// tại `VA 0x0067b834`). Bảng có 85 phần tử cho opcode `0x1F..=0x73`; `0x1F` không dùng.
+///
+/// Bảng này là nguồn xác thực cho cả các opcode chưa có biến thể trong [`C2sOpcode`]
+/// (ví dụ `0x20..=0x22`, `0x2F`, `0x4E`, `0x4F`, `0x56`, `0x5D`, `0x5E`, `0x70..=0x73`).
+pub const G_N_PROTOCOL_SIZE: [i32; 85] = [
+    -1,  // 0x1F (unused)
+    5,   // 0x20
+    97,  // 0x21
+    1,   // 0x22
+    -1,  // 0x23 NpcCommandSync
+    18,  // 0x24 NpcImmedCommandSync
+    7,   // 0x25 PlayerMoveItem
+    6,   // 0x26 Notify
+    7,   // 0x27 PlayerBuyCmd
+    11,  // 0x28 PlayerAddProperty
+    9,   // 0x29 SetQuickBar
+    10,  // 0x2A Team
+    -1,  // 0x2B Pk
+    17,  // 0x2C ItemBeset
+    5,   // 0x2D IdentifyItem
+    5,   // 0x2E ItemCompose
+    -1,  // 0x2F
+    2,   // 0x30 ItemEnhance2
+    4,   // 0x31 CleanEnhance2Room
+    13,  // 0x32 StoneEpurate
+    4,   // 0x33 StuffEpurate
+    5,   // 0x34 TradeApplyStart
+    6,   // 0x35 TradeReplyStart
+    6,   // 0x36 TradePutItem
+    3,   // 0x37 TradeGetItem
+    5,   // 0x38 TradeMonySync
+    2,   // 0x39 TradeStateChange
+    5,   // 0x3A ViewEquip
+    7,   // 0x3B ExchangeMoney
+    130, // 0x3C BoxOperation
+    6,   // 0x3D InteractiveApply
+    6,   // 0x3E InteractiveReply
+    1,   // 0x3F InteractiveClean
+    6,   // 0x40 SeparateItem
+    33,  // 0x41 StallApplyStart
+    -1,  // 0x42 StallReplyStart
+    5,   // 0x43 StallPutItem
+    5,   // 0x44 StallGetItem
+    13,  // 0x45 StallStateChange
+    -1,  // 0x46 SetMoodPhrase
+    6,   // 0x47 SyncCompList
+    -1,  // 0x48 NewTongHandler
+    -1,  // 0x49 GamePlugAnti
+    9,   // 0x4A RandomTaskCallBack
+    -1,  // 0x4B DynChannelMsg
+    -1,  // 0x4C CommonInputString
+    9,   // 0x4D CommonInputNumber
+    -1,  // 0x4E
+    9,   // 0x4F
+    41,  // 0x50 LingShiCompose
+    9,   // 0x51 CatchLifeSkill
+    10,  // 0x52 RollAItem
+    6,   // 0x53 CountDownChoice
+    130, // 0x54 ItemLockOp
+    10,  // 0x55 NotifyBig
+    -1,  // 0x56
+    -1,  // 0x57 MasterPrentice
+    66,  // 0x58 BaGuaSuit
+    1,   // 0x59 SwordCollectorUpgrade
+    1,   // 0x5A SwordCollectorClean
+    6,   // 0x5B GestConventionOperation
+    10,  // 0x5C GestConventionRankOp
+    1,   // 0x5D
+    33,  // 0x5E
+    33,  // 0x5F QueryPlayerPos
+    5,   // 0x60 GetNewbieGift
+    1,   // 0x61 ComposeSilingMountBegin
+    1,   // 0x62 ComposeSilingMountCancel
+    38,  // 0x63 OnNotifyString
+    40,  // 0x64 CollectionOper
+    -1,  // 0x65 PlayerSelectResult
+    -1,  // 0x66 SyncRequire
+    -1,  // 0x67 AgentRequire
+    -1,  // 0x68 FightTeamNotify
+    -1,  // 0x69 MailOperation
+    -1,  // 0x6A WantedBossHandler
+    5,   // 0x6B IdentifyLeftPearl
+    5,   // 0x6C QuenchLeftPearl
+    -1,  // 0x6D DisassembleLeftPearl
+    5,   // 0x6E ActCdkGetAward
+    33,  // 0x6F ActiveCode
+    -1,  // 0x70
+    -1,  // 0x71
+    -1,  // 0x72
+    -1,  // 0x73
+];
+
+/// Tra cứu kích thước C2S từ bảng runtime; trả `None` nếu opcode ngoài `0x20..=0x73`.
+#[inline]
+pub fn c2s_protocol_size(opcode: u8) -> Option<i32> {
+    if (0x20..=0x73).contains(&opcode) {
+        Some(G_N_PROTOCOL_SIZE[(opcode - 0x1F) as usize])
+    } else {
+        None
+    }
+}
+
+/// Spec tương ứng cho một opcode C2S: ưu tiên `length_spec()` của biến thể đã biết
+/// (để giữ min/max chính xác), fallback về bảng runtime cho opcode chưa có enum.
+fn c2s_spec_for_opcode(opcode: u8) -> Option<PacketLengthSpec> {
+    if let Ok(known) = C2sOpcode::try_from(opcode) {
+        return Some(known.length_spec());
+    }
+    match c2s_protocol_size(opcode)? {
+        -1 => Some(PacketLengthSpec::VariableU16AtOffset1 {
+            min_size: 3,
+            max_size: 65535,
+        }),
+        size if size > 0 => Some(PacketLengthSpec::Fixed(size as usize)),
+        _ => None,
+    }
+}
+
 /// Bảng toàn bộ 71 mã Opcode Client-To-Server (C2S) của phiên bản Võ Lâm Truyền Kỳ 2 (2021)
 /// Trích xuất từ `KProtocolProcess::KProtocolProcess()` (`VA 0x00663124`) trong `SO2GameSvrD_unpacked.bin`.
 #[repr(u8)]
@@ -611,13 +734,16 @@ impl From<S2cOpcode> for u8 {
     }
 }
 
-/// Kiểm tra tính hợp lệ và trả về kích thước kỳ vọng của gói tin C2S độc lập
+/// Kiểm tra tính hợp lệ và trả về kích thước kỳ vọng của gói tin C2S độc lập.
+///
+/// Dùng [`c2s_spec_for_opcode`] để các opcode có trong `g_nProtocolSize` nhưng chưa
+/// có biến thể trong [`C2sOpcode`] vẫn được xác thực đúng.
 pub fn validate_c2s_frame(raw: &[u8]) -> Result<usize, ProtocolError> {
     if raw.is_empty() {
         return Err(ProtocolError::EmptyPacket);
     }
-    let opcode = C2sOpcode::try_from(raw[0])?;
-    validate_exact_packet_frame(raw[0], opcode.length_spec(), raw)
+    let spec = c2s_spec_for_opcode(raw[0]).ok_or(ProtocolError::UnknownC2sOpcode(raw[0]))?;
+    validate_exact_packet_frame(raw[0], spec, raw)
 }
 
 /// Kiểm tra tính hợp lệ và trả về kích thước kỳ vọng của gói tin S2C độc lập
@@ -634,8 +760,8 @@ pub fn inspect_c2s_frame_len(raw: &[u8]) -> Result<usize, ProtocolError> {
     if raw.is_empty() {
         return Err(ProtocolError::EmptyPacket);
     }
-    let opcode = C2sOpcode::try_from(raw[0])?;
-    inspect_packet_frame_len(raw[0], opcode.length_spec(), raw)
+    let spec = c2s_spec_for_opcode(raw[0]).ok_or(ProtocolError::UnknownC2sOpcode(raw[0]))?;
+    inspect_packet_frame_len(raw[0], spec, raw)
 }
 
 /// Trích xuất kích thước gói tin S2C từ luồng buffer (có thể chứa nhiều byte hơn 1 gói)

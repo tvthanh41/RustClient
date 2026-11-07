@@ -326,6 +326,23 @@ fn test_dispatcher_unknown_opcodes_handling() {
 }
 
 #[test]
+fn test_dispatcher_accepts_missing_c2s_opcode_with_runtime_size() {
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    // 0x20 chưa có enum nhưng bảng runtime ghi 5 byte: phải qua validate và trả RawUnknown.
+    let raw = vec![0x20u8, 1, 2, 3, 4];
+    match dispatcher.decode_c2s(&raw).unwrap() {
+        ClientPacket::RawUnknown { opcode, payload } => {
+            assert_eq!(opcode, 0x20);
+            assert_eq!(payload, Bytes::from_static(&[1, 2, 3, 4]));
+        }
+        other => panic!("Expected RawUnknown packet, got {other:?}"),
+    }
+    assert_eq!(dispatcher.stats().unknown_c2s_opcodes, 1);
+    assert_eq!(dispatcher.stats().error_count, 0);
+}
+
+#[test]
 fn test_dispatcher_e2e_integration_with_jx2_net() {
     use jx2_net::{encode_frame, FramerMode, KingsoftCipher, PacketFramer};
 
