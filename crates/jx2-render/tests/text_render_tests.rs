@@ -52,6 +52,7 @@ fn ac1_atlas_contains_all_glyphs_without_overlap() {
     assert_eq!(atlas.width(), 1024);
     assert_eq!(atlas.height(), 1024);
     assert_eq!(atlas.len(), 1158, "386 glyph × 3 font");
+    assert_eq!(atlas.ring_len(), 1158, "mỗi glyph có một ô viền 1 px");
 
     // Pixel trắng ở (0,0)
     assert_eq!(atlas.pixel(0, 0), Some(255));
@@ -63,19 +64,24 @@ fn ac1_atlas_contains_all_glyphs_without_overlap() {
     for font in fonts.fonts() {
         let height = font.header().cell_height;
         for code in 0..512u16 {
-            let Some(slot) = atlas.slot(height, code) else {
-                continue;
-            };
-            assert!(slot.uv[0] < slot.uv[2] && slot.uv[1] < slot.uv[3]);
-            assert!((0.0..=1.0).contains(&slot.uv[0]) && (0.0..=1.0).contains(&slot.uv[3]));
-            for y in slot.y..slot.y + slot.height {
-                for x in slot.x..slot.x + slot.width {
-                    let index = (y * atlas.width() + x) as usize;
-                    coverage[index] += 1;
-                    assert_eq!(
-                        coverage[index], 1,
-                        "ô glyph chồng lấn tại ({x},{y}) font {height} code 0x{code:02X}"
-                    );
+            for slot in [
+                atlas.slot(height, code),
+                atlas.ring_slot(height, code),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                assert!(slot.uv[0] < slot.uv[2] && slot.uv[1] < slot.uv[3]);
+                assert!((0.0..=1.0).contains(&slot.uv[0]) && (0.0..=1.0).contains(&slot.uv[3]));
+                for y in slot.y..slot.y + slot.height {
+                    for x in slot.x..slot.x + slot.width {
+                        let index = (y * atlas.width() + x) as usize;
+                        coverage[index] += 1;
+                        assert_eq!(
+                            coverage[index], 1,
+                            "ô glyph chồng lấn tại ({x},{y}) font {height} code 0x{code:02X}"
+                        );
+                    }
                 }
             }
         }
@@ -174,8 +180,8 @@ fn ac5_background_border_underline_extra_quads() {
     let (laid_dec, _m) = layout_for(&decorated, &fonts, 16);
     let (dec_vertices, _) = build_text_vertices(&atlas, &decorated, &laid_dec, [0.0, 0.0], 16);
 
-    // 1 nền + 4 viền + 1 glyph + 1 gạch chân = 7 quad
-    assert_eq!(dec_vertices.len(), 7 * 6);
+    // 1 nền (quad đặc) + 1 viền (bitmap ring) + 1 glyph + 1 gạch chân = 4 quad
+    assert_eq!(dec_vertices.len(), 4 * 6);
     assert!(dec_vertices.len() > plain_vertices.len());
     let _ = Rgba8::WHITE;
 }

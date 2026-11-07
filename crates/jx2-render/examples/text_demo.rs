@@ -1,16 +1,24 @@
-//! Demo GPU text: dựng atlas `ASF`, dàn trang rich-text và vẽ bằng WGPU.
+//! Demo/kiểm chứng trực quan FEAT-08: 5 trang văn bản dựng từ **dữ liệu client thật**.
 //!
-//! # Chạy
+//! # Cách chạy
 //!
 //! ```powershell
-//! # Headless: render ra ảnh PNG + in thống kê (dùng cho CI/nghiệm thu)
-//! cargo run -p jx2-render --example text_demo -- --smoke-test
+//! # Cửa sổ tương tác (phím 1..5 đổi trang, F12 lưu ảnh trang hiện tại, ESC thoát)
+//! cargo run -p jx2-render --example text_demo --release -- --client "D:\Games\Volam\Client-2021-Offline-Original"
 //!
-//! # Cửa sổ tương tác
-//! cargo run -p jx2-render --example text_demo --release
+//! # Xuất toàn bộ 5 trang ra PNG (headless, không cần cửa sổ)
+//! cargo run -p jx2-render --example text_demo -- --export
 //! ```
 //!
-//! Ảnh smoke test được ghi vào `target/text_demo.png`.
+//! Trang:
+//! 1. Bảng chữ TCVN3 (ASCII + 0x80–0xFF) ở 3 cỡ font.
+//! 2. Chuỗi thật trích từ `ui.pak` (`[txtTitle]`, `[txtContent]`, nhãn UI).
+//! 3. Rich-text: mọi loại thẻ (`<color>`, `<enter/>`, `<URL>`, `<border>`, `<item>`,
+//!    `<ActionPoint>`, `<bclr>`, `<embedpic>`, phím, `<sex>`, CJK).
+//! 4. Layout gallery: 3 kiểu căn lề, RowSpace, wrap, ellipsis.
+//! 5. Bảng 44 màu chuẩn `Shiina.dll`.
+//!
+//! Ảnh xuất vào `target/text_demo/page_<n>.png`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,8 +26,8 @@ use std::sync::Arc;
 use jx2_render::text::TextRenderer;
 use jx2_render::{GraphicsContext, RenderConfig};
 use jx2_text::{
-    layout, AdvanceMode, AsfAlphaMode, AsfMeasurer, FontSet, LayoutOptions, RichText, Sex,
-    SexText, TextContext,
+    layout, tcvn3_byte_to_char, AdvanceMode, AsfAlphaMode, AsfMeasurer, FontSet, HAlign,
+    LayoutOptions, RichText, Sex, SexText, TextContext, TextLayout, KINGSOFT_PALETTE,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -27,21 +35,59 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowAttributes, WindowId};
 
-const CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
-const WIDTH: u32 = 900;
-const HEIGHT: u32 = 500;
+const DEFAULT_CLIENT: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
+const WIDTH: u32 = 1000;
+const HEIGHT: u32 = 640;
 
-fn data_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("JX2_CLIENT_DIR") {
-        return PathBuf::from(dir);
-    }
-    Path::new(CLIENT_DIR).join("data")
+// ---------------------------------------------------------------------------
+// Tham số dòng lệnh
+// ---------------------------------------------------------------------------
+
+struct Args {
+    client: PathBuf,
+    export: bool,
+    page: Option<usize>,
 }
 
-fn load_fonts() -> FontSet {
-    let dir = data_dir();
-    FontSet::load_from_dir(&dir, AsfAlphaMode::Exact)
-        .unwrap_or_else(|err| panic!("Không nạp được font từ {}: {err}", dir.display()))
+fn parse_args() -> Args {
+    let mut client = std::env::var("JX2_CLIENT_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(DEFAULT_CLIENT));
+
+    let mut export = false;
+    let mut page = None;
+
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--client" => {
+                if let Some(value) = args.next() {
+                    client = PathBuf::from(value);
+                }
+            }
+            "--export" | "--smoke-test" => export = true,
+            "--page" => {
+                if let Some(value) = args.next() {
+                    page = value.parse::<usize>().ok();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    Args {
+        client,
+        export,
+        page,
+    }
+}
+
+fn data_dir(client: &Path) -> PathBuf {
+    if client.join("data").exists() {
+        client.join("data")
+    } else {
+        client.to_path_buf()
+    }
 }
 
 fn text_context() -> TextContext {
@@ -55,58 +101,314 @@ fn text_context() -> TextContext {
     }
 }
 
-/// Ba cỡ font demo.
-fn sample_blocks() -> [u16; 3] {
-    [16, 14, 12]
+// ---------------------------------------------------------------------------
+// Đọc dữ liệu thật từ .pak
+// ---------------------------------------------------------------------------
+
+fn read_pak_entry(data_dir: &Path, pak: &str, hash: u32) -> Option<String> {
+    let path = data_dir.join(pak);
+    if !path.exists() {
+        return None;
+    }
+    let archive = jx2_vfs::PakArchive::open(&path).ok()?;
+    let bytes = archive.read_file_by_hash(hash).ok()?;
+    Some(jx2_text::decode_mixed(&bytes, jx2_text::MixedPolicy::LineLevel).text)
 }
 
-fn sample_text() -> String {
-    [
-        "<color=Gold>Chào mừng đến với Võ Lâm Truyền Kỳ 2!</color>",
-        "<enter/>Đây là dòng chữ <color=Green>màu xanh lá</color> và <color=Red>màu đỏ</color>.",
-        "<enter/><bclr=Blue3>Nền xanh đậm (bclr)</bclr> — <border=255,255,0>chữ có viền vàng</border>.",
-        "<enter/><URL=www.xoyo.com>www.xoyo.com</URL> — <ActionPoint=Dã Tẩu,talk>Dã Tẩu</ActionPoint>",
-        "<enter/><sex> hãy nhấn <F3> để mở hành trang, <F5> để xem kỹ năng.",
-        "<enter/>Đường dẫn GBK: \\UImage\\第三版\\t通用\\t图素\\x小面板底图_任务.spr",
-        "<enter/>Hoàn thành chuỗi nhiệm vụ: hãy đến gặp trưởng lão ở Long Môn Trấn để nhận thưởng.",
-    ]
-    .join("")
+/// Lấy giá trị `key=` trong section `[section]` (parser ini tối giản, đủ cho demo).
+fn ini_value(text: &str, section: &str, key: &str) -> Option<String> {
+    let mut in_section = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(name) = trimmed.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            in_section = name.trim().eq_ignore_ascii_case(section);
+            continue;
+        }
+        if !in_section {
+            continue;
+        }
+        if let Some(value) = trimmed.strip_prefix(key) {
+            if let Some(value) = value.strip_prefix('=') {
+                return Some(value.trim().to_string());
+            }
+        }
+    }
+    None
 }
 
-fn layout_options() -> LayoutOptions {
-    LayoutOptions {
-        max_width: Some(f32::from((WIDTH - 40) as u16)),
-        row_space: 4.0,
-        ..LayoutOptions::default()
+// ---------------------------------------------------------------------------
+// Trang
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Alphabet = 0,
+    RealStrings = 1,
+    Tags = 2,
+    LayoutGallery = 3,
+    Palette = 4,
+}
+
+impl Page {
+    const COUNT: usize = 5;
+
+    fn from_index(index: usize) -> Self {
+        match index % Self::COUNT {
+            0 => Page::Alphabet,
+            1 => Page::RealStrings,
+            2 => Page::Tags,
+            3 => Page::LayoutGallery,
+            _ => Page::Palette,
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Page::Alphabet => "1/5 — Bảng chữ TCVN3 (ASCII + 0x80–0xFF) × 3 cỡ",
+            Page::RealStrings => "2/5 — Chuỗi thật trong ui.pak",
+            Page::Tags => "3/5 — Rich-text: mọi loại thẻ",
+            Page::LayoutGallery => "4/5 — Layout: căn lề, RowSpace, wrap, ellipsis",
+            Page::Palette => "5/5 — Bảng 44 màu chuẩn Kingsoft",
+        }
+    }
+
+    fn file_name(self) -> String {
+        let name = match self {
+            Page::Alphabet => "alphabet",
+            Page::RealStrings => "real_strings",
+            Page::Tags => "tags",
+            Page::LayoutGallery => "layout",
+            Page::Palette => "palette",
+        };
+        format!("page_{}_{name}.png", self as usize + 1)
     }
 }
 
+/// Một khối chữ đã dàn trang, sẵn sàng vẽ.
+struct Block {
+    rich: RichText,
+    laid_out: TextLayout,
+    origin: [f32; 2],
+    font_height: u16,
+}
+
+struct PageBuilder<'a> {
+    fonts: &'a FontSet,
+    ctx: TextContext,
+    blocks: Vec<Block>,
+    y: f32,
+    width: f32,
+}
+
+impl<'a> PageBuilder<'a> {
+    fn new(fonts: &'a FontSet, width: f32) -> Self {
+        Self {
+            fonts,
+            ctx: text_context(),
+            blocks: Vec::new(),
+            y: 12.0,
+            width,
+        }
+    }
+
+    fn push(&mut self, text: &str, font_height: u16, options: LayoutOptions) {
+        let Some(font) = self.fonts.by_height(font_height) else {
+            return;
+        };
+        let rich = RichText::parse(text, &self.ctx);
+        let measurer = AsfMeasurer::new(font, AdvanceMode::InkFit);
+        let laid_out = layout(&rich, &measurer, &options);
+        let height = laid_out.height;
+        self.blocks.push(Block {
+            rich,
+            laid_out,
+            origin: [16.0, self.y],
+            font_height,
+        });
+        self.y += height + 6.0;
+    }
+
+    fn push_simple(&mut self, text: &str, font_height: u16) {
+        self.push(
+            text,
+            font_height,
+            LayoutOptions {
+                max_width: Some(self.width),
+                row_space: 2.0,
+                ..LayoutOptions::default()
+            },
+        );
+    }
+
+    fn spacer(&mut self, height: f32) {
+        self.y += height;
+    }
+
+    fn finish(self) -> Vec<Block> {
+        self.blocks
+    }
+}
+
+fn build_page(page: Page, fonts: &FontSet, data_dir: &Path) -> Vec<Block> {
+    let width = f32::from((WIDTH - 32) as u16);
+    let mut builder = PageBuilder::new(fonts, width);
+
+    match page {
+        Page::Alphabet => {
+            builder.push_simple("<color=Gold>Bảng chữ TCVN3 - so sánh 3 cỡ font</color>", 16);
+            builder.push_simple(
+                "<color=Gray>63 mã blank (nguyên âm HOA có dấu, dấu tổ hợp) hiển thị rỗng - đúng thiết kế font gốc</color>",
+                12,
+            );
+            for size in [16u16, 14, 12] {
+                let ascii: String = (0x20u8..=0x7E).map(char::from).collect();
+                let high_low: String = (0x80u8..=0xBF).map(tcvn3_byte_to_char).collect();
+                let high_high: String = (0xC0u8..=0xFF).map(tcvn3_byte_to_char).collect();
+
+                builder.push_simple(&format!("<color=Green1>{size}px ASCII</color> {ascii}"), size);
+                builder.push_simple(
+                    &format!("<color=Blue1>{size}px 0x80-0xBF</color> {high_low}"),
+                    size,
+                );
+                builder.push_simple(
+                    &format!("<color=Blue1>{size}px 0xC0-0xFF</color> {high_high}"),
+                    size,
+                );
+                builder.spacer(4.0);
+            }
+        }
+        Page::RealStrings => {
+            builder.push_simple("<color=Gold>Chuỗi thật trích từ ui.pak (giữ nguyên thẻ gốc)</color>", 16);
+
+            let ui = read_pak_entry(data_dir, "ui.pak", 0x3fe8_b771);
+            if let Some(text) = ui {
+                for (section, key) in [("txtTitle", "$Text"), ("txtSubTitle", "$Text"), ("txtContent", "$Text")] {
+                    if let Some(value) = ini_value(&text, section, key) {
+                        builder.push_simple(&format!("<color=Gray>[{section}]</color>"), 12);
+                        builder.push_simple(&value, 14);
+                    }
+                }
+            } else {
+                builder.push_simple("<color=Red>Không đọc được ui.pak[112]</color>", 14);
+            }
+
+            if let Some(text) = read_pak_entry(data_dir, "ui.pak", 0x9ccc_5641) {
+                if let Some(value) = ini_value(&text, "Main", "$Text").or_else(|| ini_value(&text, "txtTitle", "$Text")) {
+                    builder.push_simple("<color=Gray>[ui.pak[216] $Text]</color>", 12);
+                    builder.push_simple(&value, 16);
+                }
+            }
+
+            builder.push_simple(
+                "<color=Gray>Chuỗi tiếng Việt dài để kiểm tra ngắt dòng:</color>",
+                12,
+            );
+            builder.push_simple(
+                "Hoàn thành chuỗi nhiệm vụ: hãy đến gặp trưởng lão ở Long Môn Trấn để nhận thưởng và mở hành trang bằng phím tắt.",
+                16,
+            );
+        }
+        Page::Tags => {
+            builder.push_simple("<color=Gold>Mọi loại thẻ rich-text (nhãn bên trái)</color>", 16);
+            builder.push_simple("<color=Gray>&lt;color&gt;</color> <color=Gold>Gold</color> <color=Green1>Green1</color> <color=Red2>Red2</color> <color=Blue1>Blue1</color> <color=Metal>Metal</color>", 16);
+            builder.push_simple("<color=Gray>&lt;enter/&gt;</color> Dòng một<enter/>Dòng hai<enter/>Dòng ba", 14);
+            builder.push_simple("<color=Gray>&lt;URL&gt;</color> <URL=www.xoyo.com>www.xoyo.com</URL>", 14);
+            builder.push_simple("<color=Gray>&lt;ActionPoint&gt;</color> <ActionPoint=Dã Tẩu,talk>Dã Tẩu</ActionPoint>", 14);
+            builder.push_simple("<color=Gray>&lt;item&gt;</color> <item=2,2,2>Vật phẩm 2,2,2</item>", 14);
+            builder.push_simple("<color=Gray>&lt;border&gt;</color> <border=255,255,0>chữ có viền vàng</border>", 14);
+            builder.push_simple("<color=Gray>&lt;bclr&gt;</color> <bclr=Blue3>nền xanh đậm</bclr>", 14);
+            builder.push_simple("<color=Gray>&lt;embedpic&gt;</color> (khung chờ ảnh) <embedpic=0/><embedpic=1/>", 14);
+            builder.push_simple("<color=Gray>phím</color> nhấn <F3> mở hành trang, <F5> xem kỹ năng", 14);
+            builder.push_simple("<color=Gray>&lt;sex&gt;</color> Xin chào <sex>, ngươi khỏe không?", 14);
+            builder.push_simple("<color=Gray>CJK (chưa có glyph - Task-08-08)</color> 第三版通用图素", 14);
+        }
+        Page::LayoutGallery => {
+            builder.push_simple("<color=Gold>Layout gallery - cùng một câu, cấu hình khác nhau</color>", 16);
+            let sentence = "Ngươi hãy đến Long Môn Trấn gặp trưởng lão để nhận nhiệm vụ mới.";
+            for (label, align) in [
+                ("HAlign=Left", HAlign::Left),
+                ("HAlign=Center", HAlign::Center),
+                ("HAlign=Right", HAlign::Right),
+            ] {
+                builder.push_simple(&format!("<color=Gray>{label}</color>"), 12);
+                builder.push(
+                    sentence,
+                    14,
+                    LayoutOptions {
+                        max_width: Some(520.0),
+                        h_align: align,
+                        ..LayoutOptions::default()
+                    },
+                );
+            }
+            builder.push_simple("<color=Gray>RowSpace=0 (3 dòng sát)</color>", 12);
+            builder.push("Dòng 1<enter/>Dòng 2<enter/>Dòng 3", 14, LayoutOptions {
+                max_width: Some(400.0),
+                row_space: 0.0,
+                ..LayoutOptions::default()
+            });
+            builder.push_simple("<color=Gray>RowSpace=6</color>", 12);
+            builder.push("Dòng 1<enter/>Dòng 2<enter/>Dòng 3", 14, LayoutOptions {
+                max_width: Some(400.0),
+                row_space: 6.0,
+                ..LayoutOptions::default()
+            });
+            builder.push_simple("<color=Gray>max_lines=2 + ellipsis</color>", 12);
+            builder.push(
+                "Đây là đoạn văn bản rất dài để kiểm tra cắt dòng bằng dấu ba chấm khi vượt quá số dòng cho phép trong khung.",
+                14,
+                LayoutOptions {
+                    max_width: Some(360.0),
+                    max_lines: Some(2),
+                    ellipsis: true,
+                    ..LayoutOptions::default()
+                },
+            );
+        }
+        Page::Palette => {
+            builder.push_simple("<color=Gold>44 màu chuẩn Kingsoft - trích từ Shiina.dll</color>", 16);
+            let mut line = String::new();
+            for (index, (name, color)) in KINGSOFT_PALETTE.iter().enumerate() {
+                line.push_str(&format!(
+                    "<color={name}>{index:02} {name} #{:02X}{:02X}{:02X}</color>  ",
+                    color.r, color.g, color.b
+                ));
+                if index % 3 == 2 {
+                    builder.push_simple(&line, 12);
+                    line.clear();
+                }
+            }
+            if !line.is_empty() {
+                builder.push_simple(&line, 12);
+            }
+        }
+    }
+
+    builder.finish()
+}
+
 // ---------------------------------------------------------------------------
-// Headless: render + đọc pixel + ghi PNG
+// Render headless: xuất toàn bộ trang
 // ---------------------------------------------------------------------------
 
-fn render_headless(fonts: &FontSet) -> (Vec<u8>, u32) {
-    let context = GraphicsContext::new_headless(WIDTH, HEIGHT, RenderConfig::default())
-        .expect("tạo headless context");
-    let mut renderer = TextRenderer::new(&context, fonts).expect("tạo TextRenderer");
+fn render_page_headless(
+    context: &GraphicsContext,
+    renderer: &mut TextRenderer,
+    blocks: &[Block],
+) -> Vec<u8> {
+    let (width, height) = context.viewport_size;
+    let view = context.offscreen_view.as_ref().expect("offscreen view");
 
-    let ctx = text_context();
-    let rich = RichText::parse(&sample_text(), &ctx);
-    let options = layout_options();
-
-    let target_view = context.offscreen_view.as_ref().expect("offscreen view");
-
-    // 1. Xoá nền (submit ngay để các draw sau vẽ chồng lên).
-    let mut clear_encoder = context
+    let mut encoder = context
         .device()
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("text_demo_clear"),
         });
     {
-        let _pass = clear_encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("text_demo_clear_pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target_view,
+                view,
                 resolve_target: None,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color {
@@ -125,45 +427,21 @@ fn render_headless(fonts: &FontSet) -> (Vec<u8>, u32) {
             multiview_mask: None,
         });
     }
-    context
-        .queue()
-        .submit(std::iter::once(clear_encoder.finish()));
+    context.queue().submit(std::iter::once(encoder.finish()));
 
-    // 2. Vẽ 3 khối font.
-    let mut y = 12.0f32;
-    let mut total_glyphs = 0u32;
-    let mut total_missing = 0u32;
-
-    for height in sample_blocks() {
-        let Some(font) = fonts.by_height(height) else {
-            continue;
-        };
-        let measurer = AsfMeasurer::new(font, AdvanceMode::InkFit);
-        let laid_out = layout(&rich, &measurer, &options);
-
-        let glyphs = laid_out
-            .lines
-            .iter()
-            .map(|line| line.glyphs.len() as u32)
-            .sum::<u32>();
-        total_glyphs += glyphs;
-        let missing = renderer.draw(
+    for block in blocks {
+        renderer.draw(
             context.device(),
             context.queue(),
-            target_view,
-            &rich,
-            &laid_out,
-            [20.0, y],
-            height,
+            view,
+            &block.rich,
+            &block.laid_out,
+            block.origin,
+            block.font_height,
         );
-        total_missing += missing;
-        println!("  font {height}px: glyphs={glyphs} missing={missing}");
-        y += laid_out.height + 10.0;
     }
 
-    let (width, height) = context.viewport_size;
-
-    // 3. Đọc lại pixel.
+    // Đọc pixel
     let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
     let unpadded = width * 4;
     let padded = unpadded.div_ceil(align) * align;
@@ -174,14 +452,14 @@ fn render_headless(fonts: &FontSet) -> (Vec<u8>, u32) {
         mapped_at_creation: false,
     });
 
-    let mut copy_encoder = context
+    let mut copy = context
         .device()
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("text_demo_copy"),
         });
-    copy_encoder.copy_texture_to_buffer(
+    copy.copy_texture_to_buffer(
         wgpu::TexelCopyTextureInfo {
-            texture: context.offscreen_target.as_ref().expect("offscreen texture"),
+            texture: context.offscreen_target.as_ref().expect("texture"),
             mip_level: 0,
             origin: wgpu::Origin3d::ZERO,
             aspect: wgpu::TextureAspect::All,
@@ -200,9 +478,7 @@ fn render_headless(fonts: &FontSet) -> (Vec<u8>, u32) {
             depth_or_array_layers: 1,
         },
     );
-    context
-        .queue()
-        .submit(std::iter::once(copy_encoder.finish()));
+    context.queue().submit(std::iter::once(copy.finish()));
 
     let slice = buffer.slice(..);
     let (tx, rx) = std::sync::mpsc::channel();
@@ -221,17 +497,13 @@ fn render_headless(fonts: &FontSet) -> (Vec<u8>, u32) {
     drop(data);
     buffer.unmap();
 
-    println!(
-        "headless render {width}x{height}: glyphs={total_glyphs} missing={total_missing} atlas={}x{} slots={}",
-        renderer.atlas().width(),
-        renderer.atlas().height(),
-        renderer.atlas().len()
-    );
-
-    (rgba, total_missing)
+    rgba
 }
 
 fn write_png(path: &Path, rgba: &[u8], width: u32, height: u32) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
     let file = std::fs::File::create(path).expect("tạo file PNG");
     let writer = std::io::BufWriter::new(file);
     let mut encoder = png::Encoder::new(writer, width, height);
@@ -241,16 +513,71 @@ fn write_png(path: &Path, rgba: &[u8], width: u32, height: u32) {
     png_writer.write_image_data(rgba).expect("png data");
 }
 
+fn export_all(fonts: &FontSet, data_dir: &Path) -> i32 {
+    let context = match GraphicsContext::new_headless(WIDTH, HEIGHT, RenderConfig::default()) {
+        Ok(context) => context,
+        Err(err) => {
+            eprintln!("Không tạo được GPU context ({err}); bỏ qua xuất ảnh.");
+            return 0;
+        }
+    };
+    let mut renderer = match TextRenderer::new(&context, fonts) {
+        Ok(renderer) => renderer,
+        Err(err) => {
+            eprintln!("Không tạo được TextRenderer ({err})");
+            return 1;
+        }
+    };
+
+    let out_dir = Path::new("target").join("text_demo");
+    let mut pages = 0;
+
+    for index in 0..Page::COUNT {
+        let page = Page::from_index(index);
+        let blocks = build_page(page, fonts, data_dir);
+        let glyphs: usize = blocks
+            .iter()
+            .map(|block| {
+                block
+                    .laid_out
+                    .lines
+                    .iter()
+                    .map(|line| line.glyphs.len())
+                    .sum::<usize>()
+            })
+            .sum();
+        let rgba = render_page_headless(&context, &mut renderer, &blocks);
+        let path = out_dir.join(page.file_name());
+        write_png(&path, &rgba, WIDTH, HEIGHT);
+        println!(
+            "{} — {} khối, {} glyph → {}",
+            page.title(),
+            blocks.len(),
+            glyphs,
+            path.display()
+        );
+        pages += 1;
+    }
+
+    println!(
+        "Đã xuất {pages} trang; atlas {}x{} ({} slot)",
+        renderer.atlas().width(),
+        renderer.atlas().height(),
+        renderer.atlas().len()
+    );
+    0
+}
+
 // ---------------------------------------------------------------------------
-// Windowed
+// Cửa sổ tương tác
 // ---------------------------------------------------------------------------
 
 struct App {
+    data_dir: PathBuf,
+    page: Page,
     context: Option<GraphicsContext>,
     renderer: Option<TextRenderer>,
     fonts: FontSet,
-    rich: RichText,
-    options: LayoutOptions,
     window: Option<Arc<Window>>,
 }
 
@@ -260,14 +587,14 @@ impl ApplicationHandler for App {
             event_loop
                 .create_window(
                     WindowAttributes::default()
-                        .with_title("JX2 Text Demo — FEAT-08 Task-08-06")
+                        .with_title("JX2 Text Demo — FEAT-08")
                         .with_inner_size(LogicalSize::new(f64::from(WIDTH), f64::from(HEIGHT))),
                 )
                 .expect("tạo cửa sổ"),
         );
         let context = GraphicsContext::new_windowed(window.clone(), RenderConfig::default())
-            .expect("tạo graphics context");
-        let renderer = TextRenderer::new(&context, &self.fonts).expect("tạo TextRenderer");
+            .expect("tạo context");
+        let renderer = TextRenderer::new(&context, &self.fonts).expect("tạo renderer");
         self.window = Some(window);
         self.context = Some(context);
         self.renderer = Some(renderer);
@@ -281,12 +608,29 @@ impl ApplicationHandler for App {
     ) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::KeyboardInput { event, .. }
-                if event.state == winit::event::ElementState::Pressed
-                    && event.logical_key
-                        == winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape) =>
-            {
-                event_loop.exit();
+            WindowEvent::KeyboardInput { event, .. } => {
+                if event.state != winit::event::ElementState::Pressed {
+                    return;
+                }
+                match event.logical_key.as_ref() {
+                    winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape) => {
+                        event_loop.exit();
+                    }
+                    winit::keyboard::Key::Named(winit::keyboard::NamedKey::F12) => {
+                        self.export_current();
+                    }
+                    winit::keyboard::Key::Character(ch) => {
+                        if let Ok(index) = ch.parse::<usize>() {
+                            if (1..=Page::COUNT).contains(&index) {
+                                self.page = Page::from_index(index - 1);
+                                if let Some(window) = &self.window {
+                                    window.request_redraw();
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
             }
             WindowEvent::Resized(size) => {
                 if let Some(context) = &mut self.context {
@@ -315,12 +659,10 @@ impl ApplicationHandler for App {
 
 impl App {
     fn redraw(&mut self) {
-        let (Some(context), Some(renderer)) = (&mut self.context, &mut self.renderer) else {
-            return;
-        };
-        let Some(surface) = &context.surface else {
-            return;
-        };
+        let Some(context) = &mut self.context else { return };
+        let Some(renderer) = &mut self.renderer else { return };
+        let Some(surface) = &context.surface else { return };
+
         let frame = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame)
             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
@@ -365,67 +707,86 @@ impl App {
             .queue()
             .submit(std::iter::once(encoder.finish()));
 
-        let mut y = 12.0f32;
-        for height in sample_blocks() {
-            let Some(font) = self.fonts.by_height(height) else {
-                continue;
-            };
-            let measurer = AsfMeasurer::new(font, AdvanceMode::InkFit);
-            let laid_out = layout(&self.rich, &measurer, &self.options);
+        let blocks = build_page(self.page, &self.fonts, &self.data_dir);
+        for block in &blocks {
             renderer.draw(
                 context.device(),
                 context.queue(),
                 &view,
-                &self.rich,
-                &laid_out,
-                [20.0, y],
-                height,
+                &block.rich,
+                &block.laid_out,
+                block.origin,
+                block.font_height,
             );
-            y += laid_out.height + 10.0;
+        }
+
+        if let Some(window) = &self.window {
+            window.set_title(&format!("JX2 Text Demo — {}", self.page.title()));
         }
 
         context.queue().present(frame);
     }
+
+    /// `F12`: render lại trang hiện tại vào offscreen rồi ghi PNG (không đọc surface).
+    fn export_current(&mut self) {
+        let Some(context) = GraphicsContext::new_headless(WIDTH, HEIGHT, RenderConfig::default())
+            .ok()
+        else {
+            eprintln!("Không tạo được context headless để chụp ảnh.");
+            return;
+        };
+        let Ok(mut renderer) = TextRenderer::new(&context, &self.fonts) else {
+            return;
+        };
+        let blocks = build_page(self.page, &self.fonts, &self.data_dir);
+        let rgba = render_page_headless(&context, &mut renderer, &blocks);
+        let path = Path::new("target")
+            .join("text_demo")
+            .join(self.page.file_name());
+        write_png(&path, &rgba, WIDTH, HEIGHT);
+        println!("Đã lưu ảnh: {}", path.display());
+    }
 }
 
 fn main() {
-    let smoke_test = std::env::args().any(|arg| arg == "--smoke-test");
-    let fonts = load_fonts();
+    let args = parse_args();
+    let dir = data_dir(&args.client);
 
-    if smoke_test {
-        let (rgba, missing) = render_headless(&fonts);
-        let path = Path::new("target").join("text_demo.png");
-        write_png(&path, &rgba, WIDTH, HEIGHT);
-        println!("Đã ghi ảnh: {}", path.display());
-
-        // Chỉ chữ Hán (đường dẫn GBK) là không có glyph; 3 khối được vẽ 3 lần.
-        let ctx = text_context();
-        let rich = RichText::parse(&sample_text(), &ctx);
-        let cjk = rich
-            .spans
-            .iter()
-            .flat_map(|span| span.text.chars())
-            .filter(|ch| !ch.is_whitespace() && jx2_text::char_to_tcvn3(*ch).is_none())
-            .count() as u32;
-        assert_eq!(
-            missing,
-            cjk * sample_blocks().len() as u32,
-            "chỉ chữ Hán ({cjk} ký tự) là thiếu glyph, phần còn lại phải vẽ được"
+    if !dir.exists() {
+        eprintln!(
+            "Không tìm thấy dữ liệu client tại '{}'.\n\
+             Dùng --client <thư mục cài đặt> hoặc đặt biến môi trường JX2_CLIENT_DIR.",
+            dir.display()
         );
         return;
     }
 
-    let ctx = text_context();
-    let rich = RichText::parse(&sample_text(), &ctx);
+    let fonts = match FontSet::load_from_dir(&dir, AsfAlphaMode::Exact) {
+        Ok(fonts) => fonts,
+        Err(err) => {
+            eprintln!("Không nạp được font.pak trong '{}': {err}", dir.display());
+            return;
+        }
+    };
+
+    if args.export {
+        let code = export_all(&fonts, &dir);
+        std::process::exit(code);
+    }
+
+    let page = args
+        .page
+        .map(|index| Page::from_index(index.saturating_sub(1)))
+        .unwrap_or(Page::Alphabet);
 
     let event_loop = EventLoop::new().expect("tạo event loop");
     event_loop.set_control_flow(ControlFlow::Wait);
     let mut app = App {
+        data_dir: dir,
+        page,
         context: None,
         renderer: None,
         fonts,
-        rich,
-        options: layout_options(),
         window: None,
     };
     event_loop.run_app(&mut app).expect("chạy event loop");

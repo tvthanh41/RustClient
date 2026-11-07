@@ -51,7 +51,7 @@ Nghiên cứu trực tiếp trên **Client 2021** (`D:\Games\Volam\Client-2021-O
 | Mã Task | Trạng Thái | Tên Task | Tóm Tắt 1 Câu | File Chi Tiết |
 | :--- | :---: | :--- | :--- | :--- |
 | **Task-08-06** | `[x]` | **Glyph Atlas R8 + WGPU Text Pipeline + `text_demo`** | Atlas `R8Unorm` 1024×1024 (1.158 slot, shelf packing), pipeline alpha-blend + tint theo span, nền `<bclr>`, viền `<border>`, gạch chân URL, `TextRenderer` một draw call/khối; `text_demo` headless ghi PNG + cửa sổ tương tác. **Hoàn thành 2026-11-07: 8 test, ảnh demo xác nhận.** | [`Task-08-06.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-08/Task-08-06.md) |
-| **Task-08-07** | `[ ]` | **Ví Dụ `text_demo` & Đối Soát Trực Quan Với Client Gốc** | Cửa sổ demo vẽ tiếng Việt có dấu đủ 3 cỡ font, đủ loại thẻ/màu/viền + gallery layout; chụp ảnh đối chiếu để người dùng nghiệm thu. | [`Task-08-07.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-08/Task-08-07.md) |
+| **Task-08-07** | `[x]` | **Ví Dụ `text_demo` 5 Trang & Đối Soát Trực Quan** | 5 trang: bảng chữ TCVN3, chuỗi thật `ui.pak`, mọi thẻ rich-text, gallery layout, 44 màu; `--export` xuất PNG; phím `1..5`/`F12`/`ESC`; báo cáo đối soát 4 điểm. **Hoàn thành 2026-11-07: 5 ảnh PNG, chờ người dùng xác nhận (AC-6).** | [`Task-08-07.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-08/Task-08-07.md) · [`report`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-08/Task-08-07-report.md) |
 
 ### Phase 5: Dự Phòng CJK & Tương Thích
 | Mã Task | Trạng Thái | Tên Task | Tóm Tắt 1 Câu | File Chi Tiết |
@@ -77,7 +77,7 @@ flowchart LR
 
 - **Bắt buộc:** `Task-08-01` trước tất cả (mọi task sau dùng bảng mã).
 - `Task-08-04` có thể làm song song `Task-08-02` (độc lập hoàn toàn).
-- `Task-08-07` là **cửa nghiệm thu trực quan** của tính năng, cần người dùng xác nhận ảnh chụp.
+- `Task-08-07` là **cửa nghiệm thu trực quan** của tính năng; 5 ảnh đã xuất trong `docs/assets/FEAT-08/`, đang chờ người dùng xác nhận (AC-6).
 
 ---
 

@@ -154,17 +154,17 @@ pub fn build_text_vertices(
                 );
             }
 
-            // Viền `<border>`: 4 bản sao glyph lệch 1 px.
+            // Viền `<border>`: dùng bitmap ring đã tính sẵn trong atlas (chỉ pixel
+            // ngoài nét chữ, không đổ đặc cả ô).
             if let Some(border) = style.border {
-                let border_color = rgba(border);
-                for (dx, dy) in [(-1.0f32, 0.0f32), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+                if let Some(ring) = atlas.ring_slot(font_height, u16::from(byte)) {
                     push_quad(
                         &mut vertices,
-                        [base[0] + dx, base[1] + dy],
+                        base,
                         width,
                         height,
-                        slot.uv,
-                        border_color,
+                        ring.uv,
+                        rgba(border),
                     );
                 }
             }
