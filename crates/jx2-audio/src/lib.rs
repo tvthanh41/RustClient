@@ -45,8 +45,10 @@ pub mod config;
 pub mod decode;
 pub mod error;
 pub mod fade;
+pub mod map_music;
 pub mod mixer;
 pub mod sfx;
+pub mod spatial;
 pub mod voice;
 
 pub use backend::{
@@ -62,13 +64,18 @@ pub use decode::probe::WavProbe;
 pub use decode::{AudioInfo, DecodedAudio, decode_bytes, inspect_header};
 pub use error::AudioError;
 pub use fade::{Crossfade, DEFAULT_CROSSFADE, Fade};
+pub use map_music::{MUSIC_LIST_PATH, MusicEntry, MusicTable};
 pub use mixer::{
     BUS_COUNT, Bus, DEFAULT_RAMP, Mixer, MixerConfig, gain_to_ds_volume, slider_to_gain,
 };
 pub use sfx::{
     DEFAULT_GLOBAL_VOICES, DEFAULT_PER_NAME_VOICES, PlayOutcome, SOUND_LIST_PATH, SfxPlayer,
 };
+pub use spatial::{Listener, Rolloff, SpatialConfig, SpatialGain};
 pub use voice::{AcquireOutcome, VoiceLimiter};
+
+/// Tên facade theo thiết kế `Task-09-04` — cùng một kiểu với [`AudioEngine`].
+pub type AudioSystem = AudioEngine;
 
 use std::sync::Arc;
 
@@ -88,6 +95,9 @@ pub struct AudioEngine {
     sfx: SfxPlayer,
     mixer: Mixer,
     config_store: Option<ConfigStore>,
+    listener: Listener,
+    spatial: SpatialConfig,
+    music_table: Option<MusicTable>,
 }
 
 impl AudioEngine {
@@ -126,6 +136,9 @@ impl AudioEngine {
             sfx: SfxPlayer::new(bank),
             mixer,
             config_store: None,
+            listener: Listener::default(),
+            spatial: SpatialConfig::default(),
+            music_table: None,
         })
     }
 
@@ -396,6 +409,131 @@ impl AudioEngine {
     /// Có voice nào của tên này đang phát không.
     pub fn is_sfx_playing(&mut self, virtual_path: &str) -> bool {
         self.sfx.is_playing(self.backend.as_mut(), virtual_path)
+    }
+
+    // ------------------------------------------------------------------
+    // Không gian hoá 2D (Task-09-04)
+    // ------------------------------------------------------------------
+
+    /// Đặt vị trí người nghe (nhân vật chính / tâm camera).
+    pub fn set_listener(&mut self, x: f32, y: f32) {
+        self.listener = Listener::new(x, y);
+    }
+
+    /// Vị trí người nghe hiện tại.
+    #[must_use]
+    pub fn listener(&self) -> Listener {
+        self.listener
+    }
+
+    /// Cấu hình không gian hoá.
+    #[must_use]
+    pub fn spatial_config(&self) -> &SpatialConfig {
+        &self.spatial
+    }
+
+    /// Đặt cấu hình không gian hoá.
+    pub fn set_spatial_config(&mut self, config: SpatialConfig) {
+        self.spatial = config;
+    }
+
+    /// Phát hiệu ứng tại toạ độ thế giới (pan + suy giảm theo người nghe).
+    ///
+    /// Trả [`PlayOutcome::SkippedOutOfRange`] nếu ngoài tầm nghe — **không** cấp voice.
+    ///
+    /// # Lỗi
+    /// Như [`SfxPlayer::play`].
+    pub fn play_sfx_at(
+        &mut self,
+        virtual_path: &str,
+        x: f32,
+        y: f32,
+    ) -> Result<PlayOutcome, AudioError> {
+        let spatial = spatial::compute(self.listener, x, y, &self.spatial);
+        if spatial.culled {
+            return Ok(PlayOutcome::SkippedOutOfRange);
+        }
+        self.sfx.play(
+            self.backend.as_mut(),
+            virtual_path,
+            SfxParams {
+                gain: spatial.gain,
+                pan: spatial.pan,
+                looping: false,
+            },
+        )
+    }
+
+    /// Như [`AudioEngine::play_sfx_at`] nhưng dùng **byte gốc** của đường dẫn (tên GBK).
+    ///
+    /// # Lỗi
+    /// Như [`SfxPlayer::play_raw`].
+    pub fn play_sfx_at_raw(
+        &mut self,
+        raw_name: &[u8],
+        x: f32,
+        y: f32,
+    ) -> Result<PlayOutcome, AudioError> {
+        let spatial = spatial::compute(self.listener, x, y, &self.spatial);
+        if spatial.culled {
+            return Ok(PlayOutcome::SkippedOutOfRange);
+        }
+        self.sfx.play_raw(
+            self.backend.as_mut(),
+            raw_name,
+            SfxParams {
+                gain: spatial.gain,
+                pan: spatial.pan,
+                looping: false,
+            },
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // Bảng map → nhạc (Task-09-04)
+    // ------------------------------------------------------------------
+
+    /// Bảng `map → nhạc`, nạp lười từ `\settings\music_list.ini`.
+    ///
+    /// # Lỗi
+    /// [`AudioError::NotFound`] nếu thiếu tệp; lỗi VFS khác nếu PAK hỏng.
+    pub fn music_table(&mut self) -> Result<&MusicTable, AudioError> {
+        if self.music_table.is_none() {
+            self.music_table = Some(MusicTable::from_vfs(&self.vfs)?);
+        }
+        Ok(self
+            .music_table
+            .as_ref()
+            .expect("music_table vừa được nạp ở trên"))
+    }
+
+    /// Phát nhạc nền tương ứng bản đồ (crossfade nếu đang có nhạc khác).
+    ///
+    /// Trả `None` nếu bản đồ không có trong `[MAP]` — **không** đổi nhạc đang phát.
+    /// Nếu bản đồ đã phát đúng bài đó thì **không khởi động lại**.
+    ///
+    /// # Lỗi
+    /// Như [`AudioEngine::music_table`] và [`AudioEngine::play_music`].
+    pub fn play_music_for_map(&mut self, map_id: u32) -> Result<Option<String>, AudioError> {
+        let path = {
+            let table = self.music_table()?;
+            match table.music_for_map(map_id) {
+                Some(entry) => entry.path.clone(),
+                None => return Ok(None),
+            }
+        };
+        let normalized = jx2_vfs::normalize_virtual_path(&path);
+
+        if self.music.current_path() == Some(normalized.as_str()) && self.is_music_playing() {
+            return Ok(Some(normalized));
+        }
+
+        if self.is_music_playing() {
+            self.crossfade_music(&normalized, DEFAULT_CROSSFADE)?;
+        } else {
+            self.play_music(&normalized)?;
+        }
+        Ok(Some(normalized))
     }
 
     /// Nạp trước một danh sách tên hiệu ứng.

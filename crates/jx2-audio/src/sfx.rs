@@ -40,6 +40,8 @@ pub enum PlayOutcome {
     SkippedSilent,
     /// Bỏ qua vì đã đạt giới hạn voice (3/tên hoặc 32 toàn cục).
     SkippedVoiceLimit,
+    /// Bỏ qua vì nguồn âm ngoài tầm nghe (không cấp voice, không chạm backend).
+    SkippedOutOfRange,
 }
 
 /// Voice đang được theo dõi ở tầng chính sách.
