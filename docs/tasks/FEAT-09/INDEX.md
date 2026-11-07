@@ -19,15 +19,16 @@
 | :---: | :--- | :--- | :---: | :---: | :---: | :--- |
 | **TASK-09-01** | Phase 1 | Khung crate `jx2-audio` + giải mã WAV/MP3 từ VFS + thiết bị âm thanh + phát nhạc nền | 5.0h | P2 | `[x] Completed` | [Task-09-01.md](Task-09-01.md) |
 | **TASK-09-02** | Phase 1 | Kho SFX `SoundBank` + cache LRU + giới hạn voice (3/tên) + phát tức thì | 5.0h | P2 | `[x] Completed` | [Task-09-02.md](Task-09-02.md) |
-| **TASK-09-03** | Phase 2 | Bộ trộn Mixer (Master/Music/SFX/Ambient) + thang 0..100 + fade/crossfade + lưu cấu hình | 4.5h | P2 | `[ ] Planned` | [Task-09-03.md](Task-09-03.md) |
+| **TASK-09-03** | Phase 2 | Bộ trộn Mixer (Master/Music/SFX/Ambient) + thang 0..100 + fade/crossfade + lưu cấu hình | 4.5h | P2 | `[x] Completed` | [Task-09-03.md](Task-09-03.md) |
 | **TASK-09-04** | Phase 3 | Không gian hoá 2D (pan + suy giảm theo khoảng cách) + bảng map→nhạc + `AudioSystem` facade | 4.0h | P2 | `[ ] Planned` | [Task-09-04.md](Task-09-04.md) |
 
-**Tổng:** 4 task · 18.5 giờ (≈ 4 session 5h) · **2/4 hoàn thành** (Task-09-01, Task-09-02 `[x]` ngày 2026-11-07).
+**Tổng:** 4 task · 18.5 giờ (≈ 4 session 5h) · **3/4 hoàn thành** (Task-09-01..03 `[x]` ngày 2026-11-07).
 
-> **Trạng thái hiện tại (2026-11-07):** Task-09-01 + Task-09-02 xong trên branch `feat/FEAT-09-audio-engine`:
-> crate `jx2-audio` chạy với `kira 0.12.6`, giải mã **876/876** entry `sound.pak`, phát nhạc nền từ `music.pak`,
-> kho SFX preload **30/30** tiếng `[Ui]+[Game]` (kể cả tên GBK), 3 voice/tên + trần 32, cache LRU có ghim,
-> độ trễ phát **24,9 µs**. **50 test xanh**, clippy sạch. **Đang chờ người dùng duyệt để sang Task-09-03.**
+> **Trạng thái hiện tại (2026-11-07):** Task-09-01..03 xong trên branch `feat/FEAT-09-audio-engine`:
+> `kira 0.12.6`; giải mã **876/876** entry `sound.pak`; phát nhạc nền + **crossfade 2 slot**;
+> kho SFX preload **30/30** tiếng `[Ui]+[Game]` (kể cả GBK), 3 voice/tên + trần 32, cache LRU có ghim;
+> **Mixer 4 bus thang 0..100** (ramp 40 ms, mute giữ slider) + lưu `UserData\audio.ini` (atomic, debounce 1 s);
+> độ trễ phát **24,9 µs**. **82 test xanh**, clippy sạch. **Đang chờ người dùng duyệt để sang Task-09-04.**
 
 ---
 

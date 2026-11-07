@@ -1,4 +1,4 @@
-﻿//! Backend âm thanh — bọc `kira` sau một trait để gameplay **không phụ thuộc thư viện**.
+//! Backend âm thanh — bọc `kira` sau một trait để gameplay **không phụ thuộc thư viện**.
 //!
 //! Ánh xạ với interface gốc `ISoundShell` (`docs/tasks/FEAT-09/RE-FINDINGS.md` §3.1):
 //!
@@ -113,19 +113,28 @@ pub fn gain_to_decibels(gain: f32) -> Decibels {
 ///
 /// Mọi lời gọi `kira` đều nằm sau trait này: nếu thư viện đổi API, chỉ sửa file này.
 pub trait AudioBackend {
-    // ----- Nhạc nền -----
-    /// Phát một bài nhạc nền (thay thế bài đang phát, nếu có).
-    fn play_music(&mut self, audio: DecodedAudio, opts: MusicOptions) -> Result<(), AudioError>;
-    /// Dừng nhạc nền ngay lập tức.
-    fn stop_music(&mut self);
-    /// Tạm dừng nhạc nền (giữ vị trí phát).
-    fn pause_music(&mut self);
-    /// Tiếp tục phát sau khi tạm dừng.
-    fn resume_music(&mut self);
-    /// Đặt âm lượng kênh nhạc nền (gain tuyến tính `0.0..=1.0`).
-    fn set_music_volume(&mut self, gain: f32);
-    /// Nhạc nền có đang thực sự phát âm thanh không.
+    // ----- Nhạc nền (theo slot để hỗ trợ crossfade) -----
+    /// Phát nhạc vào một slot (0 hoặc 1), thay thế nội dung slot đó nếu có.
+    fn play_music_slot(
+        &mut self,
+        slot: usize,
+        audio: DecodedAudio,
+        opts: MusicOptions,
+    ) -> Result<(), AudioError>;
+    /// Dừng một slot.
+    fn stop_music_slot(&mut self, slot: usize);
+    /// Tạm dừng một slot.
+    fn pause_music_slot(&mut self, slot: usize);
+    /// Tiếp tục một slot.
+    fn resume_music_slot(&mut self, slot: usize);
+    /// Đặt gain (fade) cho một slot — `0.0..=1.0`.
+    fn set_music_slot_gain(&mut self, slot: usize, gain: f32);
+    /// Slot có đang phát không.
+    fn is_music_slot_playing(&self, slot: usize) -> bool;
+    /// Có slot nào đang phát không.
     fn is_music_playing(&self) -> bool;
+    /// Dừng toàn bộ nhạc nền.
+    fn stop_music(&mut self);
 
     // ----- Hiệu ứng -----
     /// Phát một hiệu ứng, trả về id voice do backend cấp.
@@ -146,6 +155,9 @@ pub trait AudioBackend {
     fn tick(&mut self) {}
 }
 
+/// Số slot nhạc nền (đủ cho crossfade: bài cũ + bài mới).
+pub const MUSIC_SLOTS: usize = 2;
+
 /// Một voice SFX do `kira` quản lý.
 ///
 /// Mỗi voice có **track riêng** (`TrackHandle`) để có thể đổi gain khi đang phát —
@@ -159,11 +171,17 @@ struct KiraVoice {
     handle: StaticSoundHandle,
 }
 
+/// Một slot nhạc nền (mỗi slot có track riêng để crossfade bằng gain).
+struct MusicVoice {
+    track: TrackHandle,
+    handle: StaticSoundHandle,
+}
+
 /// Phần lõi dùng chung cho mọi backend `kira`.
 pub struct KiraAudio<B: Backend> {
     manager: AudioManager<B>,
     music_track: TrackHandle,
-    current_music: Option<StaticSoundHandle>,
+    music_voices: [Option<MusicVoice>; MUSIC_SLOTS],
     sfx_track: TrackHandle,
     voices: Vec<KiraVoice>,
     next_voice_id: u32,
@@ -185,67 +203,93 @@ impl<B: Backend> KiraAudio<B> {
         Ok(Self {
             manager,
             music_track,
-            current_music: None,
+            music_voices: std::array::from_fn(|_| None),
             sfx_track,
             voices: Vec::new(),
             next_voice_id: 1,
         })
     }
 
-    // ----- Nhạc nền -----
+    // ----- Nhạc nền (theo slot, phục vụ crossfade) -----
 
-    fn play_music_impl(
+    fn play_music_slot_impl(
         &mut self,
+        slot: usize,
         audio: DecodedAudio,
         opts: MusicOptions,
     ) -> Result<(), AudioError> {
-        self.stop_music_impl();
+        if slot >= MUSIC_SLOTS {
+            return Err(AudioError::Playback(format!("slot nhạc không hợp lệ: {slot}")));
+        }
+        self.stop_music_slot_impl(slot);
+
+        // Track riêng cho slot ⇒ đổi gain được trong lúc crossfade.
+        let mut track = self
+            .music_track
+            .add_sub_track(TrackBuilder::new())
+            .map_err(|_| AudioError::Playback("hết capacity cho slot nhạc".to_string()))?;
+        track.set_volume(gain_to_decibels(opts.volume), instant_tween());
 
         let mut data = audio.sound;
         if opts.looping {
             // Bản gốc gọi `Play(0, 0, 1)` ⇒ buffer lặp vô hạn.
             data = data.loop_region(0.0..);
         }
-        data = data.volume(gain_to_decibels(opts.volume));
 
-        let handle = self
-            .music_track
+        let handle = track
             .play(data)
             .map_err(|err| AudioError::Playback(err.to_string()))?;
-        self.current_music = Some(handle);
+        self.music_voices[slot] = Some(MusicVoice { track, handle });
         Ok(())
     }
 
-    fn stop_music_impl(&mut self) {
-        if let Some(mut handle) = self.current_music.take() {
-            handle.stop(instant_tween());
+    fn stop_music_slot_impl(&mut self, slot: usize) {
+        if slot < MUSIC_SLOTS {
+            // Bỏ voice ⇒ track bị drop ⇒ âm thanh dừng.
+            self.music_voices[slot] = None;
         }
     }
 
-    fn pause_music_impl(&mut self) {
-        if let Some(handle) = self.current_music.as_mut() {
-            handle.pause(instant_tween());
+    fn pause_music_slot_impl(&mut self, slot: usize) {
+        if let Some(Some(voice)) = self.music_voices.get_mut(slot) {
+            voice.handle.pause(instant_tween());
         }
     }
 
-    fn resume_music_impl(&mut self) {
-        if let Some(handle) = self.current_music.as_mut() {
-            handle.resume(instant_tween());
+    fn resume_music_slot_impl(&mut self, slot: usize) {
+        if let Some(Some(voice)) = self.music_voices.get_mut(slot) {
+            voice.handle.resume(instant_tween());
         }
     }
 
-    fn set_music_volume_impl(&mut self, gain: f32) {
-        self.music_track
-            .set_volume(gain_to_decibels(gain), instant_tween());
+    fn set_music_slot_gain_impl(&mut self, slot: usize, gain: f32) {
+        if let Some(Some(voice)) = self.music_voices.get_mut(slot) {
+            voice
+                .track
+                .set_volume(gain_to_decibels(gain), instant_tween());
+        }
+    }
+
+    fn is_music_slot_playing_impl(&self, slot: usize) -> bool {
+        self.music_voices
+            .get(slot)
+            .and_then(|voice| voice.as_ref())
+            .is_some_and(|voice| {
+                matches!(
+                    voice.handle.state(),
+                    PlaybackState::Playing | PlaybackState::Resuming
+                )
+            })
     }
 
     fn is_music_playing_impl(&self) -> bool {
-        self.current_music.as_ref().is_some_and(|handle| {
-            matches!(
-                handle.state(),
-                PlaybackState::Playing | PlaybackState::Resuming
-            )
-        })
+        (0..MUSIC_SLOTS).any(|slot| self.is_music_slot_playing_impl(slot))
+    }
+
+    fn stop_music_impl(&mut self) {
+        for slot in 0..MUSIC_SLOTS {
+            self.music_voices[slot] = None;
+        }
     }
 
     // ----- Hiệu ứng -----
@@ -357,23 +401,34 @@ impl KiraAudio<MockBackend> {
 }
 
 impl AudioBackend for KiraAudio<DefaultBackend> {
-    fn play_music(&mut self, audio: DecodedAudio, opts: MusicOptions) -> Result<(), AudioError> {
-        self.play_music_impl(audio, opts)
+    fn play_music_slot(
+        &mut self,
+        slot: usize,
+        audio: DecodedAudio,
+        opts: MusicOptions,
+    ) -> Result<(), AudioError> {
+        self.play_music_slot_impl(slot, audio, opts)
     }
-    fn stop_music(&mut self) {
-        self.stop_music_impl();
+    fn stop_music_slot(&mut self, slot: usize) {
+        self.stop_music_slot_impl(slot);
     }
-    fn pause_music(&mut self) {
-        self.pause_music_impl();
+    fn pause_music_slot(&mut self, slot: usize) {
+        self.pause_music_slot_impl(slot);
     }
-    fn resume_music(&mut self) {
-        self.resume_music_impl();
+    fn resume_music_slot(&mut self, slot: usize) {
+        self.resume_music_slot_impl(slot);
     }
-    fn set_music_volume(&mut self, gain: f32) {
-        self.set_music_volume_impl(gain);
+    fn set_music_slot_gain(&mut self, slot: usize, gain: f32) {
+        self.set_music_slot_gain_impl(slot, gain);
+    }
+    fn is_music_slot_playing(&self, slot: usize) -> bool {
+        self.is_music_slot_playing_impl(slot)
     }
     fn is_music_playing(&self) -> bool {
         self.is_music_playing_impl()
+    }
+    fn stop_music(&mut self) {
+        self.stop_music_impl();
     }
     fn play_sfx(&mut self, clip: &SoundClip, params: SfxParams) -> Result<u32, AudioError> {
         self.play_sfx_impl(clip, params)
@@ -399,23 +454,34 @@ impl AudioBackend for KiraAudio<DefaultBackend> {
 }
 
 impl AudioBackend for KiraAudio<MockBackend> {
-    fn play_music(&mut self, audio: DecodedAudio, opts: MusicOptions) -> Result<(), AudioError> {
-        self.play_music_impl(audio, opts)
+    fn play_music_slot(
+        &mut self,
+        slot: usize,
+        audio: DecodedAudio,
+        opts: MusicOptions,
+    ) -> Result<(), AudioError> {
+        self.play_music_slot_impl(slot, audio, opts)
     }
-    fn stop_music(&mut self) {
-        self.stop_music_impl();
+    fn stop_music_slot(&mut self, slot: usize) {
+        self.stop_music_slot_impl(slot);
     }
-    fn pause_music(&mut self) {
-        self.pause_music_impl();
+    fn pause_music_slot(&mut self, slot: usize) {
+        self.pause_music_slot_impl(slot);
     }
-    fn resume_music(&mut self) {
-        self.resume_music_impl();
+    fn resume_music_slot(&mut self, slot: usize) {
+        self.resume_music_slot_impl(slot);
     }
-    fn set_music_volume(&mut self, gain: f32) {
-        self.set_music_volume_impl(gain);
+    fn set_music_slot_gain(&mut self, slot: usize, gain: f32) {
+        self.set_music_slot_gain_impl(slot, gain);
+    }
+    fn is_music_slot_playing(&self, slot: usize) -> bool {
+        self.is_music_slot_playing_impl(slot)
     }
     fn is_music_playing(&self) -> bool {
         self.is_music_playing_impl()
+    }
+    fn stop_music(&mut self) {
+        self.stop_music_impl();
     }
     fn play_sfx(&mut self, clip: &SoundClip, params: SfxParams) -> Result<u32, AudioError> {
         self.play_sfx_impl(clip, params)

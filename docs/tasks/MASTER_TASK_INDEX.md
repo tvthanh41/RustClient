@@ -19,7 +19,7 @@
 | **FEAT-06** | Bản Đồ 2.5D Isometric & WGPU | 7 | 7 | 0 | 0 | [`docs/tasks/FEAT-06/INDEX.md`](FEAT-06/INDEX.md) |
 | **FEAT-07** | Sprite 2D & Model 3D Paperdoll | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-07/INDEX.md`](FEAT-07/INDEX.md) |
 | **FEAT-08** | Font Chữ, TCVN3 & Rich-Text | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
-| **FEAT-09** | Âm Thanh SFX & Nhạc Nền BGM | 4 | 2 | 0 | 2 | [`docs/tasks/FEAT-09/INDEX.md`](FEAT-09/INDEX.md) |
+| **FEAT-09** | Âm Thanh SFX & Nhạc Nền BGM | 4 | 3 | 0 | 1 | [`docs/tasks/FEAT-09/INDEX.md`](FEAT-09/INDEX.md) |
 | **FEAT-10** | Khung Giao Diện DawnUI (57 controls) | 6 | 0 | 0 | 6 | `docs/tasks/FEAT-10/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-11** | Thực Thể Thế Giới & State Machine | 6 | 0 | 0 | 6 | `docs/tasks/FEAT-11/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-12** | Di Chuyển, Tìm Đường A* & Bù Trễ | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-12/INDEX.md` (Chờ khởi tạo) |
@@ -30,13 +30,13 @@
 | **FEAT-17** | Kênh Chat, Bang, Tổ Đội & Giao Dịch | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-17/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-18** | Máy Ảo Lua & Phím Nóng SmartEsc | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-18/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-19** | Đa Nền Tảng Linux/macOS & Đóng Gói | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-19/INDEX.md` (Chờ khởi tạo) |
-| **TỔNG CỘNG** | **19 Phân Hệ Lớn** | **106** | **50** | **0** | **56** | *(Ước tính ~495 giờ làm việc)* |
+| **TỔNG CỘNG** | **19 Phân Hệ Lớn** | **106** | **51** | **0** | **55** | *(Ước tính ~495 giờ làm việc)* |
 
 ---
 
 ## 🎯 Phân Hệ Tiếp Theo Đang Chờ Thực Thi
 - ✅ **FEAT-07: Sprite 2D & Model 3D Paperdoll** — Đã hoàn thành 100% (Task-07-01..09) và đã merge thành công vào branch `main`.
 - ✅ **FEAT-08: Font Chữ, TCVN3 & Rich-Text** — Đã hoàn thành **9/9 task** và **merge vào `main`** (merge commit `717107f`). **Task-08-01 `[x]`** (bảng TCVN3), **Task-08-02 `[x]`** (bảng mã + GBK + hỗn hợp), **Task-08-03 `[x]`** (rich-text + 44 màu + encoded text), **Task-08-04 `[x]`** (font bitmap `ASF`), **Task-08-05 `[x]`** (layout), **Task-08-06 `[x]`** (GPU atlas + pipeline), **Task-08-07 `[x]`** (demo 5 trang + 5 ảnh PNG + báo cáo đối soát), **Task-08-08 `[x]`** (CJK D+), **Task-08-09 `[x]`** (key hint dạng key cap). **Đã merge vào `main`. Đã đối chứng mã máy bằng Ghidra 12.1.4 (xem `docs/tasks/FEAT-08/GHIDRA-FINDINGS.md`): chốt bộ 4 thẻ gốc, luật ngắt dòng đơn vị 1/2 + dấu câu, ellipsis `".."`, `HalfCell` = mô hình gốc. Còn lại: đối soát ảnh chụp client gốc (AC-6 Task-08-07) khi có ảnh từ người dùng.**
-- 🟢 **FEAT-09: Âm Thanh SFX & Nhạc Nền BGM** — **2/4 task hoàn thành** trên branch `feat/FEAT-09-audio-engine`. **Task-09-01 `[x]`**: backend **`kira 0.12.6`**, giải mã **876/876** entry `sound.pak` (WAV/MP3/AIFF + MP3-in-WAV), phát nhạc nền lặp từ `music.pak`. **Task-09-02 `[x]`**: `SoundBank` cache LRU có ghim, preload **30/30** tiếng `[Ui]+[Game]` (kể cả 7 tên GBK), giới hạn **3 voice/tên** + trần 32 + voice stealing, độ trễ phát **24,9 µs**. Tổng **50 test xanh**, clippy sạch. Còn: Task-09-03 (Mixer + fade/crossfade + lưu cấu hình), Task-09-04 (spatial 2D + map→nhạc + facade). Bằng chứng RE: [`docs/tasks/FEAT-09/RE-FINDINGS.md`](FEAT-09/RE-FINDINGS.md).
+- 🟢 **FEAT-09: Âm Thanh SFX & Nhạc Nền BGM** — **3/4 task hoàn thành** trên branch `feat/FEAT-09-audio-engine`. **Task-09-01 `[x]`**: backend **`kira 0.12.6`**, giải mã **876/876** entry `sound.pak`, phát nhạc nền lặp. **Task-09-02 `[x]`**: `SoundBank` cache LRU có ghim, preload **30/30**, **3 voice/tên** + trần 32 + stealing, độ trễ **24,9 µs**. **Task-09-03 `[x]`**: **Mixer 4 bus thang 0..100** (ramp 40 ms, mute giữ slider), **crossfade 1,5 s** (2 slot nhạc), lưu `UserData\audio.ini` atomic + debounce 1 s. Tổng **82 test xanh**, clippy sạch. Còn: Task-09-04 (spatial 2D + map→nhạc + facade). Bằng chứng RE: [`docs/tasks/FEAT-09/RE-FINDINGS.md`](FEAT-09/RE-FINDINGS.md).
 
 

@@ -1,4 +1,4 @@
-[package]
+﻿[package]
 name = "jx2-audio"
 version.workspace = true
 edition.workspace = true
@@ -10,6 +10,7 @@ description = "Audio Engine (BGM Streamer, SFX Sound Bank & 2D Spatial Mixer) fo
 thiserror = "2.0"
 tracing = "0.1"
 jx2-vfs = { path = "../jx2-vfs" }
+jx2-data = { path = "../jx2-data" }
 kira = { version = "0.12.6", features = ["aiff"] }
 
 [dev-dependencies]

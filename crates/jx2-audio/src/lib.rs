@@ -41,23 +41,33 @@
 pub mod backend;
 pub mod bank;
 pub mod bgm;
+pub mod config;
 pub mod decode;
 pub mod error;
+pub mod fade;
+pub mod mixer;
 pub mod sfx;
 pub mod voice;
 
 pub use backend::{
-    AudioBackend, KiraAudio, MusicOptions, SfxParams, SfxVoiceState, gain_to_decibels,
-    instant_tween,
+    AudioBackend, KiraAudio, MUSIC_SLOTS, MusicOptions, SfxParams, SfxVoiceState,
+    gain_to_decibels, instant_tween,
 };
 pub use bank::{
     BankStats, PreloadReport, SoundBank, SoundClip, SoundListEntry, parse_sound_list,
 };
 pub use bgm::MusicPlayer;
+pub use config::ConfigStore;
 pub use decode::probe::WavProbe;
 pub use decode::{AudioInfo, DecodedAudio, decode_bytes, inspect_header};
 pub use error::AudioError;
-pub use sfx::{DEFAULT_GLOBAL_VOICES, DEFAULT_PER_NAME_VOICES, PlayOutcome, SfxPlayer, SOUND_LIST_PATH};
+pub use fade::{Crossfade, DEFAULT_CROSSFADE, Fade};
+pub use mixer::{
+    BUS_COUNT, Bus, DEFAULT_RAMP, Mixer, MixerConfig, gain_to_ds_volume, slider_to_gain,
+};
+pub use sfx::{
+    DEFAULT_GLOBAL_VOICES, DEFAULT_PER_NAME_VOICES, PlayOutcome, SOUND_LIST_PATH, SfxPlayer,
+};
 pub use voice::{AcquireOutcome, VoiceLimiter};
 
 use std::sync::Arc;
@@ -69,13 +79,15 @@ pub const DEFAULT_BANK_CAPACITY: usize = 128;
 
 /// Facade âm thanh cho game client.
 ///
-/// Sở hữu **một** backend duy nhất (chia sẻ cho nhạc nền và hiệu ứng), VFS, trình phát nhạc và
-/// bộ phát hiệu ứng. Các task sau mở rộng thêm `Mixer`/`AudioSystem` nhưng giữ nguyên API này.
+/// Sở hữu **một** backend duy nhất (chia sẻ cho nhạc nền và hiệu ứng), VFS, trình phát nhạc,
+/// bộ phát hiệu ứng, **mixer 4 bus** và (tuỳ chọn) bộ lưu cấu hình.
 pub struct AudioEngine {
     backend: Box<dyn AudioBackend>,
     vfs: Arc<VirtualFileSystem>,
     music: MusicPlayer,
     sfx: SfxPlayer,
+    mixer: Mixer,
+    config_store: Option<ConfigStore>,
 }
 
 impl AudioEngine {
@@ -106,12 +118,80 @@ impl AudioEngine {
         backend: Box<dyn AudioBackend>,
     ) -> Result<Self, AudioError> {
         let bank = SoundBank::new(Arc::clone(&vfs), DEFAULT_BANK_CAPACITY);
+        let mixer = Mixer::new(MixerConfig::default());
         Ok(Self {
             backend,
             vfs,
             music: MusicPlayer::new(),
             sfx: SfxPlayer::new(bank),
+            mixer,
+            config_store: None,
         })
+    }
+
+    /// Bật lưu/đọc cấu hình âm lượng tại `root\UserData\audio.ini` và áp dụng ngay.
+    ///
+    /// # Lỗi
+    /// Không lỗi khi tệp thiếu/hỏng (dùng mặc định); chỉ log cảnh báo.
+    pub fn with_config_root(mut self, root: impl AsRef<std::path::Path>) -> Result<Self, AudioError> {
+        let store = ConfigStore::load(root.as_ref(), config::DEFAULT_DEBOUNCE);
+        self.mixer.apply_config(store.current());
+        self.mixer.update(std::time::Duration::from_secs(1));
+        self.config_store = Some(store);
+        self.apply_mixer_gains();
+        Ok(self)
+    }
+
+    /// Mixer (chỉ đọc).
+    #[must_use]
+    pub fn mixer(&self) -> &Mixer {
+        &self.mixer
+    }
+
+    /// Cấu hình âm lượng hiện tại.
+    #[must_use]
+    pub fn mixer_config(&self) -> MixerConfig {
+        *self.mixer.config()
+    }
+
+    /// Đặt âm lượng một bus (0..=100, thang UI gốc).
+    pub fn set_volume(&mut self, bus: Bus, value: u8) {
+        self.mixer.set(bus, value);
+        self.apply_mixer_gains();
+        self.mark_config_dirty();
+    }
+
+    /// Âm lượng đang đặt của một bus (0..=100).
+    #[must_use]
+    pub fn volume(&self, bus: Bus) -> u8 {
+        self.mixer.config().volume(bus)
+    }
+
+    /// Bật/tắt tiếng một bus.
+    pub fn set_muted(&mut self, bus: Bus, muted: bool) {
+        self.mixer.set_muted(bus, muted);
+        self.apply_mixer_gains();
+        self.mark_config_dirty();
+    }
+
+    /// Bus có đang tắt tiếng không.
+    #[must_use]
+    pub fn is_muted(&self, bus: Bus) -> bool {
+        self.mixer.config().muted(bus)
+    }
+
+    /// Ghi cấu hình ngay (gọi khi thoát game). `Ok(false)` nếu không có gì để ghi.
+    ///
+    /// # Lỗi
+    /// Lỗi I/O khi ghi tệp.
+    pub fn save_config(&mut self) -> std::io::Result<bool> {
+        match &mut self.config_store {
+            Some(store) if store.is_dirty() => {
+                store.flush()?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
     }
 
     /// VFS đang dùng.
@@ -181,6 +261,24 @@ impl AudioEngine {
             .play_from_vfs(&self.vfs, self.backend.as_mut(), virtual_path, looping)
     }
 
+    /// Chuyển nhạc nền bằng **crossfade** (mặc định 1,5 s nếu dùng [`DEFAULT_CROSSFADE`]).
+    ///
+    /// # Lỗi
+    /// Như [`AudioEngine::play_music`].
+    pub fn crossfade_music(
+        &mut self,
+        virtual_path: &str,
+        duration: std::time::Duration,
+    ) -> Result<(), AudioError> {
+        self.music.crossfade_to(
+            &self.vfs,
+            self.backend.as_mut(),
+            virtual_path,
+            true,
+            duration,
+        )
+    }
+
     /// Dừng nhạc nền.
     pub fn stop_music(&mut self) {
         self.music.stop(self.backend.as_mut());
@@ -202,14 +300,42 @@ impl AudioEngine {
         self.music.is_playing(self.backend.as_ref())
     }
 
-    /// Đặt âm lượng kênh nhạc nền (`0.0..=1.0`).
+    /// Đặt âm lượng kênh nhạc nền theo gain tuyến tính `0.0..=1.0` (tương thích API cũ).
+    ///
+    /// Quy đổi sang thang 0..100 của UI gốc rồi đi qua [`Mixer`].
     pub fn set_music_volume(&mut self, gain: f32) {
-        self.music.set_volume(self.backend.as_mut(), gain);
+        self.set_volume(Bus::Music, gain_to_slider(gain));
     }
 
-    /// Đặt âm lượng tổng (`0.0..=1.0`).
+    /// Đặt âm lượng tổng theo gain tuyến tính `0.0..=1.0` (tương thích API cũ).
     pub fn set_master_volume(&mut self, gain: f32) {
-        self.backend.set_master_volume(gain.clamp(0.0, 1.0));
+        self.set_volume(Bus::Master, gain_to_slider(gain));
+    }
+
+    /// Cập nhật mỗi frame: tiến ramp mixer, crossfade, áp bus gain, ghi cấu hình (debounce).
+    pub fn update(&mut self, dt: std::time::Duration) {
+        self.mixer.update(dt);
+        self.apply_mixer_gains();
+        self.music.update(self.backend.as_mut(), dt);
+        self.backend.tick();
+        if let Some(store) = self.config_store.as_mut() {
+            let _ = store.update(dt);
+        }
+    }
+
+    /// Áp gain hiệu dụng của mixer xuống các kênh.
+    fn apply_mixer_gains(&mut self) {
+        let music_gain = self.mixer.effective(Bus::Music);
+        self.music.set_bus_gain(self.backend.as_mut(), music_gain);
+        let sfx_gain = self.mixer.effective(Bus::Sfx);
+        self.sfx.set_bus_gain(self.backend.as_mut(), sfx_gain);
+    }
+
+    fn mark_config_dirty(&mut self) {
+        if let Some(store) = self.config_store.as_mut() {
+            let config = *self.mixer.config();
+            store.mark(config);
+        }
     }
 
     // ------------------------------------------------------------------
@@ -292,4 +418,18 @@ impl AudioEngine {
     pub fn tick(&mut self) {
         self.backend.tick();
     }
+}
+
+impl Drop for AudioEngine {
+    fn drop(&mut self) {
+        // Ghi nốt cấu hình còn treo (không panic nếu lỗi).
+        if let Some(store) = self.config_store.as_mut() {
+            let _ = store.flush();
+        }
+    }
+}
+
+/// Đổi gain tuyến tính `0..1` về thang 0..100 của UI gốc (dùng cho API tương thích).
+fn gain_to_slider(gain: f32) -> u8 {
+    (gain.clamp(0.0, 1.0) * 100.0).round() as u8
 }

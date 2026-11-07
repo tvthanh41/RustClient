@@ -47,6 +47,8 @@ pub enum PlayOutcome {
 struct ActiveVoice {
     hash: u32,
     name: Arc<str>,
+    /// Gain người dùng yêu cầu (chưa nhân bus SFX).
+    base_gain: f32,
 }
 
 /// Bộ phát hiệu ứng, sở hữu kho `SoundBank` + bộ đếm voice.
@@ -54,6 +56,8 @@ pub struct SfxPlayer {
     bank: SoundBank,
     limiter: VoiceLimiter,
     active: HashMap<u32, ActiveVoice>,
+    /// Gain của bus SFX (do `Mixer` đẩy xuống mỗi frame khi ramp).
+    bus_gain: f32,
 }
 
 impl SfxPlayer {
@@ -70,6 +74,30 @@ impl SfxPlayer {
             bank,
             limiter: VoiceLimiter::new(per_name_limit, global_limit),
             active: HashMap::new(),
+            bus_gain: 1.0,
+        }
+    }
+
+    /// Gain hiện tại của bus SFX.
+    #[must_use]
+    pub fn bus_gain(&self) -> f32 {
+        self.bus_gain
+    }
+
+    /// Đặt gain bus SFX, áp lại cho mọi voice đang phát (`base_gain × bus`).
+    pub fn set_bus_gain(&mut self, backend: &mut dyn AudioBackend, gain: f32) {
+        let gain = gain.clamp(0.0, 1.0);
+        if (gain - self.bus_gain).abs() < f32::EPSILON {
+            return;
+        }
+        self.bus_gain = gain;
+        let updates: Vec<(u32, f32)> = self
+            .active
+            .iter()
+            .map(|(id, active)| (*id, active.base_gain * gain))
+            .collect();
+        for (id, voice_gain) in updates {
+            backend.set_sfx_gain(id, voice_gain);
         }
     }
 
@@ -133,7 +161,9 @@ impl SfxPlayer {
         params: SfxParams,
     ) -> Result<PlayOutcome, AudioError> {
         // 1) Cắt sớm khi im lặng — không nạp, không chạm backend (giống bản gốc).
-        if params.gain <= 0.0 || !params.gain.is_finite() {
+        let base_gain = params.gain.clamp(0.0, 1.0);
+        let effective = base_gain * self.bus_gain;
+        if !base_gain.is_finite() || effective <= 0.0 {
             return Ok(PlayOutcome::SkippedSilent);
         }
 
@@ -163,8 +193,14 @@ impl SfxPlayer {
             }
         }
 
-        // 5) Phát thật.
-        let voice = match backend.play_sfx(&clip, params) {
+        // 5) Phát thật (gain đã nhân bus).
+        let voice = match backend.play_sfx(
+            &clip,
+            SfxParams {
+                gain: effective,
+                ..params
+            },
+        ) {
             Ok(id) => id,
             Err(err) => {
                 self.limiter.release(clip.hash);
@@ -177,6 +213,7 @@ impl SfxPlayer {
             ActiveVoice {
                 hash: clip.hash,
                 name: Arc::clone(&clip.name),
+                base_gain,
             },
         );
         self.bank.pin(clip.hash);
@@ -220,8 +257,11 @@ impl SfxPlayer {
     }
 
     /// Đổi gain của các voice **đang phát** mang tên này (slot 4 `SetSfxVolume`).
+    ///
+    /// Gain được hiểu là gain người dùng; gain thực tế = `gain × bus SFX`.
     pub fn set_gain(&mut self, backend: &mut dyn AudioBackend, name: &str, gain: f32) {
         let hash = hash_virtual_path(name);
+        let base_gain = gain.clamp(0.0, 1.0);
         let ids: Vec<u32> = self
             .active
             .iter()
@@ -229,7 +269,10 @@ impl SfxPlayer {
             .map(|(id, _)| *id)
             .collect();
         for id in ids {
-            backend.set_sfx_gain(id, gain);
+            if let Some(active) = self.active.get_mut(&id) {
+                active.base_gain = base_gain;
+            }
+            backend.set_sfx_gain(id, base_gain * self.bus_gain);
         }
     }
 
@@ -325,20 +368,25 @@ mod tests {
     }
 
     impl AudioBackend for FakeBackend {
-        fn play_music(
+        fn play_music_slot(
             &mut self,
+            _slot: usize,
             _audio: decode::DecodedAudio,
             _opts: crate::backend::MusicOptions,
         ) -> Result<(), AudioError> {
             Ok(())
         }
-        fn stop_music(&mut self) {}
-        fn pause_music(&mut self) {}
-        fn resume_music(&mut self) {}
-        fn set_music_volume(&mut self, _gain: f32) {}
+        fn stop_music_slot(&mut self, _slot: usize) {}
+        fn pause_music_slot(&mut self, _slot: usize) {}
+        fn resume_music_slot(&mut self, _slot: usize) {}
+        fn set_music_slot_gain(&mut self, _slot: usize, _gain: f32) {}
+        fn is_music_slot_playing(&self, _slot: usize) -> bool {
+            false
+        }
         fn is_music_playing(&self) -> bool {
             false
         }
+        fn stop_music(&mut self) {}
         fn play_sfx(&mut self, clip: &SoundClip, params: SfxParams) -> Result<u32, AudioError> {
             self.next_id += 1;
             *self.plays.lock().unwrap() += 1;
