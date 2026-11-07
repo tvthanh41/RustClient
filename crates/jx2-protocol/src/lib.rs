@@ -5,6 +5,7 @@
 //! quy tắc xác thực kích thước gói tin (`PacketLengthSpec`, `g_nProtocolSize` framing validator)
 //! và các cấu trúc dữ liệu gói tin `#pragma pack(1)`.
 
+pub mod bishop;
 pub mod codec;
 pub mod combat;
 pub mod dispatcher;
@@ -15,6 +16,14 @@ pub mod opcode;
 pub mod player;
 pub mod social;
 
+pub use bishop::{
+    BishopHeader, BishopLoginRequest, BishopVerifyResult, BISHOP_DEFAULT_GAME_SERVER_VERSION,
+    BISHOP_GAME_SERVER_PORT, BISHOP_LOGIN_BODY_LENGTH, BISHOP_LOGIN_ERR_ACCOUNT,
+    BISHOP_LOGIN_ERR_BISHOP_VERSION, BISHOP_LOGIN_ERR_BLACKLIST,
+    BISHOP_LOGIN_ERR_GAME_VERSION_UNKNOWN, BISHOP_LOGIN_PACKET_SIZE, BISHOP_LOGIN_SUCCESS,
+    BISHOP_OPCODE_CREATE_ROLE, BISHOP_OPCODE_DELETE_ROLE, BISHOP_OPCODE_ENTER_GAME,
+    BISHOP_OPCODE_LOGIN, BISHOP_OPCODE_ROLE_LIST, BISHOP_PLAYER_PORT, BISHOP_PROTOCOL_VERSION,
+};
 pub use codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 pub use combat::{C2sPkCommand, C2sSetQuickBar, S2cObjAddSync, S2cSkillExpSync, S2cSkillLevelSync};
 pub use dispatcher::{ClientPacket, DispatchStats, ProtocolDispatcher, ServerPacket};

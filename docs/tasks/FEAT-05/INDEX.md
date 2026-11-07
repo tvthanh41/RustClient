@@ -26,3 +26,6 @@
 - [x] [`Task-05-11.md`](./Task-05-11.md) — Align 71 `PacketLengthSpec` theo bảng `g_nProtocolSize` runtime; sửa `C2S_NpcCommandSync` (`0x23`, `-1`) sang gói động có `wLength`, hỗ trợ 18/26 byte.
 - [x] [`Task-05-12.md`](./Task-05-12.md) — Đưa toàn bộ `g_nProtocolSize` (85 entry) vào validator C2S, xác thực cả 13 opcode chưa có enum; thêm test khóa bảng runtime.
 
+### Phase 6: Pre-Game / Bishop Gateway
+- [~] [`Task-05-13.md`](./Task-05-13.md) — Khôi phục giao thức Bishop (`KG_BishopD`, client port 32489): framing 3 byte, login `0x20` (219B) + verify result; role list/create/delete/enter world đang triển khai tiếp.
+

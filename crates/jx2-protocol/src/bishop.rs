@@ -1,0 +1,332 @@
+//! Giao thức Pre-Game của **Bishop** (`KG_BishopD`) — tầng đăng nhập/chọn nhân vật.
+//!
+//! Được dịch ngược từ `KG_BishopD` (ELF64, `sha256=3f4eda75…8f44`) và
+//! `libKG_Angel.so` (`sha256=29c78401…99a2`):
+//!
+//! - Client kết nối **Bishop Player port** `[Player] OpenPort=32489` (không phải 5633;
+//!   5633 là kênh GameServer → Bishop).
+//! - Mỗi gói có header 3 byte: `u8 opcode | u16 wLength` (`wLength = total_len - 1`).
+//! - `C2B_PLAYER_LOGIN_INFO` = opcode `0x20`, tổng **219 byte** (`0xDB`, `wLength=0xDA`):
+//!   - `+0x03`: `u32` (C2S để 0)
+//!   - `+0x07`: `char Account[32]`
+//!   - `+0x27..+0x67`: 8 × `u64` (machine/session info, client điền)
+//!   - `+0x6B`: `u32 GameServerVersion` (bản 2021: `309`)
+//!   - `+0x6F`: `u32 BishopVersion` (= **2**)
+//!   - `+0x77`: `char Password[32]`
+//!   - `+0x97`: 16 byte machine info
+//!   - `+0xA7`, `+0xAB`, `+0xBB`: `u32`
+//!   - `+0xBF`, `+0xC0`: `u8`
+//!   - `+0xCB`: 16 byte (version/machine tail)
+//! - `S2C_VERIFY_RESULT` cùng opcode `0x20`, cùng kích thước 219 byte:
+//!   - `+0x03`: `u32 ResultCode` (`0xC8` = login thành công)
+//!   - `+0x07`: `char Account[32]`
+//!
+//! Các opcode role/enter (0x21 create role & role list, 0x22 delete role, 0x23 enter game)
+//! sẽ được bổ sung khi hoàn tất phần role list/enter-game.
+
+use crate::error::ProtocolError;
+
+/// Port Bishop dành cho client (section `[Player]` trong `bishop.ini`).
+pub const BISHOP_PLAYER_PORT: u16 = 32489;
+
+/// Port Bishop dành cho GameServer (section `[GameServer]`).
+pub const BISHOP_GAME_SERVER_PORT: u16 = 5633;
+
+/// `C2B_PLAYER_LOGIN_INFO` / `S2C_VERIFY_RESULT`.
+pub const BISHOP_OPCODE_LOGIN: u8 = 0x20;
+
+/// `S2C` role list (Bishop → client), theo `ProcessRoleList` (`FUN_00425f0e`).
+pub const BISHOP_OPCODE_ROLE_LIST: u8 = 0x21;
+
+/// `C2S` create role (client → Bishop), theo `OnPlayerRequest` (`FUN_00422b26`).
+pub const BISHOP_OPCODE_CREATE_ROLE: u8 = 0x21;
+
+/// `C2S` delete role.
+pub const BISHOP_OPCODE_DELETE_ROLE: u8 = 0x22;
+
+/// `C2S` enter game / select role.
+pub const BISHOP_OPCODE_ENTER_GAME: u8 = 0x23;
+
+/// Phiên bản giao thức Bishop mà server 2021 chấp nhận (`ReadLoginInfoFromPlayer` check `== 2`).
+pub const BISHOP_PROTOCOL_VERSION: u32 = 2;
+
+/// `GameSvrVerion` trong `settings/gs_version.ini` của bản 2021.
+pub const BISHOP_DEFAULT_GAME_SERVER_VERSION: u32 = 309;
+
+/// Tổng kích thước gói login/verify (0xDB).
+pub const BISHOP_LOGIN_PACKET_SIZE: usize = 0xDB;
+
+/// Giá trị `wLength` của gói login/verify (0xDA).
+pub const BISHOP_LOGIN_BODY_LENGTH: u16 = 0xDA;
+
+/// Kết quả đăng nhập thành công (`_SendVerifyResultToPlayer(..., 0xC8, ...)`).
+pub const BISHOP_LOGIN_SUCCESS: u32 = 0xC8;
+
+/// Lỗi: không xác định được version GameServer.
+pub const BISHOP_LOGIN_ERR_GAME_VERSION_UNKNOWN: u32 = 0x50014;
+
+/// Lỗi: Bishop protocol version không khớp.
+pub const BISHOP_LOGIN_ERR_BISHOP_VERSION: u32 = 0x5000A;
+
+/// Lỗi: tài khoản nằm trong black list.
+pub const BISHOP_LOGIN_ERR_BLACKLIST: u32 = 0x50010;
+
+/// Lỗi tài khoản/mật khẩu (theo `_SendVerifyResultToPlayer(..., 0x50004, ...)`).
+pub const BISHOP_LOGIN_ERR_ACCOUNT: u32 = 0x50004;
+
+/// Header 3 byte dùng chung cho packet Bishop: `u8 opcode | u16 wLength`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BishopHeader {
+    pub opcode: u8,
+    pub w_length: u16,
+}
+
+impl BishopHeader {
+    /// Kích thước header.
+    pub const SIZE: usize = 3;
+
+    /// Đọc header từ đầu buffer.
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtocolError> {
+        if bytes.len() < Self::SIZE {
+            return Err(ProtocolError::UnexpectedEof {
+                expected: Self::SIZE,
+                actual: bytes.len(),
+            });
+        }
+        Ok(Self {
+            opcode: bytes[0],
+            w_length: u16::from_le_bytes([bytes[1], bytes[2]]),
+        })
+    }
+
+    /// Serialize header.
+    pub fn encode(&self) -> [u8; Self::SIZE] {
+        let mut out = [0u8; Self::SIZE];
+        out[0] = self.opcode;
+        out[1..3].copy_from_slice(&self.w_length.to_le_bytes());
+        out
+    }
+
+    /// Tổng kích thước gói = `wLength + 1`.
+    pub const fn total_len(&self) -> usize {
+        self.w_length as usize + 1
+    }
+}
+
+fn fixed_field<const N: usize>(value: &str, name: &'static str) -> Result<[u8; N], ProtocolError> {
+    let bytes = value.as_bytes();
+    if bytes.len() > N {
+        return Err(ProtocolError::InvalidField(name));
+    }
+    let mut out = [0u8; N];
+    out[..bytes.len()].copy_from_slice(bytes);
+    Ok(out)
+}
+
+/// Gói `C2B_PLAYER_LOGIN_INFO` (opcode `0x20`, 219 byte).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BishopLoginRequest {
+    /// Tài khoản (tối đa 32 byte, zero-padded).
+    pub account: [u8; 32],
+    /// Mật khẩu (tối đa 32 byte, zero-padded).
+    pub password: [u8; 32],
+    /// Machine/session info 16 byte (`+0x97`).
+    pub machine: [u8; 16],
+    /// Version GameServer gửi ở `+0x6B` (mặc định 309).
+    pub game_server_version: u32,
+    /// Bishop protocol version tại `+0x6F` (phải là 2).
+    pub bishop_version: u32,
+}
+
+impl BishopLoginRequest {
+    /// Tạo gói login; `game_server_version` lấy từ `settings/gs_version.ini`.
+    pub fn new(
+        account: &str,
+        password: &str,
+        game_server_version: u32,
+    ) -> Result<Self, ProtocolError> {
+        Ok(Self {
+            account: fixed_field::<32>(account, "account")?,
+            password: fixed_field::<32>(password, "password")?,
+            machine: [0u8; 16],
+            game_server_version,
+            bishop_version: BISHOP_PROTOCOL_VERSION,
+        })
+    }
+
+    /// Tạo gói login với version mặc định 2021 (`309`) và Bishop version 2.
+    pub fn new_2021(account: &str, password: &str) -> Result<Self, ProtocolError> {
+        Self::new(account, password, BISHOP_DEFAULT_GAME_SERVER_VERSION)
+    }
+
+    /// Serialize thành đúng 219 byte.
+    pub fn encode(&self) -> [u8; BISHOP_LOGIN_PACKET_SIZE] {
+        let mut buf = [0u8; BISHOP_LOGIN_PACKET_SIZE];
+        buf[0] = BISHOP_OPCODE_LOGIN;
+        buf[1..3].copy_from_slice(&BISHOP_LOGIN_BODY_LENGTH.to_le_bytes());
+        // +0x03..+0x07: result/unknown, C2S để 0
+        buf[7..39].copy_from_slice(&self.account);
+        buf[0x6B..0x6F].copy_from_slice(&self.game_server_version.to_le_bytes());
+        buf[0x6F..0x73].copy_from_slice(&self.bishop_version.to_le_bytes());
+        buf[0x77..0x97].copy_from_slice(&self.password);
+        buf[0x97..0xA7].copy_from_slice(&self.machine);
+        buf
+    }
+
+    /// Đọc lại từ buffer (dùng cho test/server simulation).
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtocolError> {
+        if bytes.len() < BISHOP_LOGIN_PACKET_SIZE {
+            return Err(ProtocolError::UnexpectedEof {
+                expected: BISHOP_LOGIN_PACKET_SIZE,
+                actual: bytes.len(),
+            });
+        }
+        let header = BishopHeader::decode(bytes)?;
+        if header.opcode != BISHOP_OPCODE_LOGIN
+            || header.w_length != BISHOP_LOGIN_BODY_LENGTH
+            || header.total_len() != BISHOP_LOGIN_PACKET_SIZE
+        {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: header.opcode,
+                expected: BISHOP_LOGIN_PACKET_SIZE,
+                actual: header.total_len(),
+            });
+        }
+        let mut account = [0u8; 32];
+        account.copy_from_slice(&bytes[7..39]);
+        let mut password = [0u8; 32];
+        password.copy_from_slice(&bytes[0x77..0x97]);
+        let mut machine = [0u8; 16];
+        machine.copy_from_slice(&bytes[0x97..0xA7]);
+        Ok(Self {
+            account,
+            password,
+            machine,
+            game_server_version: u32::from_le_bytes([
+                bytes[0x6B],
+                bytes[0x6C],
+                bytes[0x6D],
+                bytes[0x6E],
+            ]),
+            bishop_version: u32::from_le_bytes([
+                bytes[0x6F],
+                bytes[0x70],
+                bytes[0x71],
+                bytes[0x72],
+            ]),
+        })
+    }
+}
+
+/// Gói `S2C_VERIFY_RESULT` (opcode `0x20`, 219 byte).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BishopVerifyResult {
+    /// Mã kết quả tại `+0x03` (`0xC8` = thành công).
+    pub result_code: u32,
+    /// Tài khoản tại `+0x07`.
+    pub account: [u8; 32],
+    /// Version GameServer tại `+0x6B`.
+    pub game_server_version: u32,
+    /// Bishop version tại `+0x6F`.
+    pub bishop_version: u32,
+    /// Toàn bộ packet gốc (giữ các field chưa giải mã).
+    pub raw: [u8; BISHOP_LOGIN_PACKET_SIZE],
+}
+
+impl BishopVerifyResult {
+    /// Parse gói 219 byte.
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtocolError> {
+        if bytes.len() < BISHOP_LOGIN_PACKET_SIZE {
+            return Err(ProtocolError::UnexpectedEof {
+                expected: BISHOP_LOGIN_PACKET_SIZE,
+                actual: bytes.len(),
+            });
+        }
+        let header = BishopHeader::decode(bytes)?;
+        if header.opcode != BISHOP_OPCODE_LOGIN || header.w_length != BISHOP_LOGIN_BODY_LENGTH {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: header.opcode,
+                expected: BISHOP_LOGIN_PACKET_SIZE,
+                actual: header.total_len(),
+            });
+        }
+        let mut raw = [0u8; BISHOP_LOGIN_PACKET_SIZE];
+        raw.copy_from_slice(&bytes[..BISHOP_LOGIN_PACKET_SIZE]);
+        let mut account = [0u8; 32];
+        account.copy_from_slice(&raw[7..39]);
+        Ok(Self {
+            result_code: u32::from_le_bytes([raw[3], raw[4], raw[5], raw[6]]),
+            account,
+            game_server_version: u32::from_le_bytes([raw[0x6B], raw[0x6C], raw[0x6D], raw[0x6E]]),
+            bishop_version: u32::from_le_bytes([raw[0x6F], raw[0x70], raw[0x71], raw[0x72]]),
+            raw,
+        })
+    }
+
+    /// `true` nếu server trả `0xC8` (login thành công).
+    pub const fn is_success(&self) -> bool {
+        self.result_code == BISHOP_LOGIN_SUCCESS
+    }
+
+    /// Tài khoản dạng `&str` (bỏ NUL cuối), nếu là UTF-8/ASCII.
+    pub fn account_str(&self) -> Option<&str> {
+        let end = self.account.iter().position(|&b| b == 0).unwrap_or(32);
+        std::str::from_utf8(&self.account[..end]).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn login_request_layout() {
+        let req = BishopLoginRequest::new_2021("testacc", "testpass").unwrap();
+        let bytes = req.encode();
+        assert_eq!(bytes.len(), BISHOP_LOGIN_PACKET_SIZE);
+        assert_eq!(bytes[0], 0x20);
+        assert_eq!(u16::from_le_bytes([bytes[1], bytes[2]]), 0xDA);
+        assert_eq!(&bytes[7..14], b"testacc");
+        assert_eq!(&bytes[0x77..0x7F], b"testpass");
+        assert_eq!(
+            u32::from_le_bytes([bytes[0x6B], bytes[0x6C], bytes[0x6D], bytes[0x6E]]),
+            309
+        );
+        assert_eq!(
+            u32::from_le_bytes([bytes[0x6F], bytes[0x70], bytes[0x71], bytes[0x72]]),
+            2
+        );
+        assert_eq!(BishopLoginRequest::decode(&bytes).unwrap(), req);
+    }
+
+    #[test]
+    fn login_request_rejects_long_fields() {
+        assert!(BishopLoginRequest::new_2021(&"a".repeat(33), "p").is_err());
+        assert!(BishopLoginRequest::new_2021("a", &"p".repeat(33)).is_err());
+    }
+
+    #[test]
+    fn verify_result_success() {
+        let mut bytes = [0u8; BISHOP_LOGIN_PACKET_SIZE];
+        bytes[0] = 0x20;
+        bytes[1..3].copy_from_slice(&0xDAu16.to_le_bytes());
+        bytes[3..7].copy_from_slice(&BISHOP_LOGIN_SUCCESS.to_le_bytes());
+        bytes[7..14].copy_from_slice(b"testacc");
+        bytes[0x6B..0x6F].copy_from_slice(&309u32.to_le_bytes());
+        bytes[0x6F..0x73].copy_from_slice(&2u32.to_le_bytes());
+        let res = BishopVerifyResult::decode(&bytes).unwrap();
+        assert!(res.is_success());
+        assert_eq!(res.account_str(), Some("testacc"));
+        assert_eq!(res.game_server_version, 309);
+    }
+
+    #[test]
+    fn header_roundtrip() {
+        let h = BishopHeader {
+            opcode: 0x20,
+            w_length: 0xDA,
+        };
+        assert_eq!(BishopHeader::decode(&h.encode()).unwrap(), h);
+        assert_eq!(h.total_len(), 0xDB);
+    }
+}
