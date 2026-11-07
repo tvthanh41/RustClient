@@ -1,0 +1,13 @@
+[package]
+name = "jx2-text"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "TCVN3/GBK text encoding, rich-text parsing & ASF bitmap font support for JX2 Client"
+
+[dependencies]
+thiserror = "2.0"
+tracing = "0.1"
+encoding_rs = "0.8"
+jx2-vfs = { path = "../jx2-vfs" }

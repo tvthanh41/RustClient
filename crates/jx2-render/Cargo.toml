@@ -11,6 +11,7 @@ thiserror = "2.0"
 tracing = "0.1"
 jx2-vfs = { path = "../jx2-vfs" }
 jx2-data = { path = "../jx2-data" }
+jx2-text = { path = "../jx2-text" }
 wgpu = "30.0.1"
 pollster = "1.0.1"
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
@@ -20,4 +21,5 @@ rayon = "1.10"
 
 [dev-dependencies]
 jx2-app = { path = "../jx2-app" }
+png = "0.17"
 
