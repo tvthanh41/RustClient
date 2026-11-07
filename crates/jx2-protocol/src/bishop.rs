@@ -42,6 +42,18 @@ pub const BISHOP_OPCODE_LOGIN: u8 = 0x20;
 /// `S2C` role list (Bishop → client), theo `ProcessRoleList` (`FUN_00425f0e`).
 pub const BISHOP_OPCODE_ROLE_LIST: u8 = 0x21;
 
+/// Header của role-list body: opcode + wLength + 7 byte reserved + role_count.
+pub const BISHOP_ROLE_LIST_HEADER_SIZE: usize = 11;
+
+/// Mỗi role entry trong role list là 88 byte (tên 32 byte + stats/flags).
+pub const BISHOP_ROLE_ENTRY_SIZE: usize = 88;
+
+/// Tên nhân vật nằm ở đầu role entry.
+pub const BISHOP_ROLE_NAME_SIZE: usize = 32;
+
+/// Số nhân vật tối đa mỗi account (`ROLE_PER_ACCOUNT_SUPPORT`).
+pub const BISHOP_MAX_ROLES: usize = 12;
+
 /// `C2S` create role (client → Bishop), theo `OnPlayerRequest` (`FUN_00422b26`).
 pub const BISHOP_OPCODE_CREATE_ROLE: u8 = 0x21;
 
@@ -301,6 +313,71 @@ impl BishopVerifyResult {
     }
 }
 
+/// Một nhân vật trong `S2C` role list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BishopRoleEntry {
+    /// Tên nhân vật (32 byte, zero-padded; TCVN3/ASCII).
+    pub name: [u8; BISHOP_ROLE_NAME_SIZE],
+    /// Toàn bộ 88 byte entry (level/stats/flags) để dùng cho bước enter game.
+    pub raw: [u8; BISHOP_ROLE_ENTRY_SIZE],
+}
+
+impl BishopRoleEntry {
+    /// Tên nhân vật dạng `&str` (bỏ NUL cuối), nếu là UTF-8/ASCII.
+    pub fn name_str(&self) -> Option<&str> {
+        let end = self
+            .name
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(BISHOP_ROLE_NAME_SIZE);
+        std::str::from_utf8(&self.name[..end]).ok()
+    }
+}
+
+/// Gói `S2C` role list (`0x21`) — body sau transport frame 4 byte.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BishopRoleList {
+    /// Danh sách nhân vật theo đúng thứ tự server gửi.
+    pub roles: Vec<BishopRoleEntry>,
+}
+
+impl BishopRoleList {
+    /// Parse body role list (không gồm 4-byte transport length).
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtocolError> {
+        if bytes.len() < BISHOP_ROLE_LIST_HEADER_SIZE {
+            return Err(ProtocolError::UnexpectedEof {
+                expected: BISHOP_ROLE_LIST_HEADER_SIZE,
+                actual: bytes.len(),
+            });
+        }
+        if bytes[0] != BISHOP_OPCODE_ROLE_LIST {
+            return Err(ProtocolError::InvalidField("bishop role list opcode"));
+        }
+        let count = bytes[0x0A] as usize;
+        if count > BISHOP_MAX_ROLES {
+            return Err(ProtocolError::InvalidField("bishop role count"));
+        }
+        let required = BISHOP_ROLE_LIST_HEADER_SIZE + count * BISHOP_ROLE_ENTRY_SIZE;
+        if bytes.len() < required {
+            return Err(ProtocolError::UnexpectedEof {
+                expected: required,
+                actual: bytes.len(),
+            });
+        }
+
+        let mut roles = Vec::with_capacity(count);
+        for index in 0..count {
+            let start = BISHOP_ROLE_LIST_HEADER_SIZE + index * BISHOP_ROLE_ENTRY_SIZE;
+            let mut raw = [0u8; BISHOP_ROLE_ENTRY_SIZE];
+            raw.copy_from_slice(&bytes[start..start + BISHOP_ROLE_ENTRY_SIZE]);
+            let mut name = [0u8; BISHOP_ROLE_NAME_SIZE];
+            name.copy_from_slice(&raw[..BISHOP_ROLE_NAME_SIZE]);
+            roles.push(BishopRoleEntry { name, raw });
+        }
+        Ok(Self { roles })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -360,5 +437,25 @@ mod tests {
         };
         assert_eq!(BishopHeader::decode(&h.encode()).unwrap(), h);
         assert_eq!(h.total_len(), 0xDB);
+    }
+
+    #[test]
+    fn role_list_parses_pcap_fixture() {
+        // Body 99 byte từ pcap `login_thanh_new.pcap` (1 role "test1234").
+        let mut body = [0u8; 99];
+        body[0] = 0x21;
+        body[0x0A] = 1;
+        body[0x0B..0x13].copy_from_slice(b"test1234");
+        let list = BishopRoleList::decode(&body).unwrap();
+        assert_eq!(list.roles.len(), 1);
+        assert_eq!(list.roles[0].name_str(), Some("test1234"));
+    }
+
+    #[test]
+    fn role_list_rejects_invalid_count() {
+        let mut body = [0u8; 11];
+        body[0] = 0x21;
+        body[0x0A] = (BISHOP_MAX_ROLES + 1) as u8;
+        assert!(BishopRoleList::decode(&body).is_err());
     }
 }

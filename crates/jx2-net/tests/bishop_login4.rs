@@ -12,7 +12,7 @@ use std::time::Duration;
 use bytes::BytesMut;
 use jx2_net::transport::{FramedReader, FramedWriter};
 use jx2_net::FramerMode;
-use jx2_protocol::bishop::{BishopLoginRequest, BishopVerifyResult};
+use jx2_protocol::bishop::{BishopLoginRequest, BishopRoleList, BishopVerifyResult};
 use tokio::net::TcpStream;
 
 #[tokio::test]
@@ -51,4 +51,20 @@ async fn live_bishop_login_header4() {
         result.bishop_version
     );
     assert!(result.is_success(), "result=0x{:X}", result.result_code);
+
+    let role_frame = tokio::time::timeout(Duration::from_secs(10), reader.read_packet())
+        .await
+        .expect("timeout waiting for role list")
+        .expect("read role list");
+    let roles = BishopRoleList::decode(&role_frame).expect("parse role list");
+    println!(
+        "role_count={} roles={:?}",
+        roles.roles.len(),
+        roles
+            .roles
+            .iter()
+            .map(|r| r.name_str())
+            .collect::<Vec<_>>()
+    );
+    assert!(!roles.roles.is_empty(), "role list is empty");
 }
