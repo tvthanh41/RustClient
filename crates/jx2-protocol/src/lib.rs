@@ -32,7 +32,8 @@ pub use bishop::{
     BISHOP_ROLE_NAME_SIZE,
 };
 pub use game_login::{
-    GameServerLoginRequest, GAME_LOGIN_BODY_SIZE, GAME_LOGIN_OPCODE,
+    GameServerLoginRequest, GAME_LOGIN_BODY_SIZE, GAME_LOGIN_MAC_SIZE, GAME_LOGIN_OFFSET_MAC,
+    GAME_LOGIN_OFFSET_PLAYER_INDEX, GAME_LOGIN_OFFSET_TOKEN, GAME_LOGIN_OPCODE,
 };
 pub use codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 pub use combat::{C2sPkCommand, C2sSetQuickBar, S2cObjAddSync, S2cSkillExpSync, S2cSkillLevelSync};
