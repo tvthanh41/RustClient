@@ -150,7 +150,13 @@ fn test_opcode_specs() {
     assert_eq!(C2sOpcode::PlayerMoveItem.length_spec(), PacketLengthSpec::Fixed(7));
     assert_eq!(C2sOpcode::PlayerAddProperty.length_spec(), PacketLengthSpec::Fixed(11));
     assert_eq!(C2sOpcode::Team.length_spec(), PacketLengthSpec::Fixed(10));
-    assert_eq!(C2sOpcode::Pk.length_spec(), PacketLengthSpec::Range { min: 7, max: 14 });
+    assert_eq!(
+        C2sOpcode::Pk.length_spec(),
+        PacketLengthSpec::VariableU16AtOffset1 {
+            min_size: 7,
+            max_size: 14
+        }
+    );
     assert_eq!(C2sOpcode::SetQuickBar.length_spec(), PacketLengthSpec::Fixed(9));
     assert_eq!(C2sOpcode::Notify.length_spec(), PacketLengthSpec::Fixed(6));
     assert_eq!(C2sOpcode::NotifyBig.length_spec(), PacketLengthSpec::Fixed(10));

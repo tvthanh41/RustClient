@@ -111,7 +111,10 @@ impl C2sOpcode {
             Self::PlayerAddProperty => PacketLengthSpec::Fixed(11),
             Self::SetQuickBar => PacketLengthSpec::Fixed(9),
             Self::Team => PacketLengthSpec::Fixed(10),
-            Self::Pk => PacketLengthSpec::Range { min: 7, max: 14 },
+            Self::Pk => PacketLengthSpec::VariableU16AtOffset1 {
+                min_size: 7,
+                max_size: 14,
+            },
             Self::ItemBeset => PacketLengthSpec::Fixed(10),
             Self::IdentifyItem => PacketLengthSpec::Fixed(6),
             Self::ItemCompose => PacketLengthSpec::Fixed(10),

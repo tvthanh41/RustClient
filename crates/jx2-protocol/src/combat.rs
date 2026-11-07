@@ -126,40 +126,44 @@ impl DecodePacket for S2cSkillExpSync {
 ///
 /// Trích xuất trực tiếp từ nhị phân Server 2021: `KProtocolProcess::C2S_PK` (`VA 0x00668a2a`):
 /// - `+0x00`: `u8 opcode = 0x2b`
-/// - `+0x01..+0x05`: `u32 dwReserved` (4 bytes)
+/// - `+0x01..+0x03`: `u16 wLength` (`total_len - 1`)
+/// - `+0x03..+0x05`: `u16 wReserved`
 /// - `+0x05`: `u8 btSubCmd` (`0 = SwitchMode`, `2 = ApplyEnmityPK`, `6 = ExercisePK`)
 /// - `btSubCmd == 0`:
 ///   - `+0x06`: `u8 btModePacked` (`mode & 0x0F` và `sub_flag << 4`)
-///   - Tổng chiều dài: 7 bytes.
+///   - Tổng chiều dài: 7 bytes (`wLength = 6`).
 /// - `btSubCmd == 2`:
 ///   - `+0x06..+0x0a`: `i32 nTargetNpcIdx`
 ///   - `+0x0a`: `u8 bSparFlag` (1 hoặc 0)
-///   - Tổng chiều dài: 11 bytes.
+///   - Tổng chiều dài: 11 bytes (`wLength = 10`).
 /// - `btSubCmd == 6` (Tỷ võ / Luyện công):
 ///   - `+0x06..+0x0a`: `i32 nTargetPlayer` (param1)
 ///   - `+0x0a..+0x0e`: `i32 nParam2` (param2)
-///   - Tổng chiều dài: 14 bytes.
+///   - Tổng chiều dài: 14 bytes (`wLength = 13`).
 ///   - Ghidra 12.1.4 xác nhận tại `FUN_00668a2a`: nhánh `sub_cmd == 6` gọi
 ///     `FUN_006417b0(..., *(u32 *)(param_3 + 6))` rồi `FUN_00517d62(..., *(u32 *)(param_3 + 10))`,
 ///     tức Server đọc tới `+0x0E` và bắt buộc gói phải có đủ 14 byte.
+///
+/// `g_nProtocolSize[0x2B] = -1` (đọc từ tiến trình `SO2GameSvrD` đang chạy), nên Server
+/// xác thực độ dài bằng `wLength + 1` tại `+0x01`, không dùng kích thước cố định.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum C2sPkCommand {
     /// Đổi trạng thái PK: Luyện công (0), Chiến đấu (1), Đồ sát (2)...
     /// Kèm theo sub_flag (bảo vệ bang hội, đồng đội).
     SwitchMode {
-        reserved: u32,
+        reserved: u16,
         pk_state: u8,
         sub_flag: u8,
     },
     /// Tuyên chiến cừu sát một mục tiêu
     ApplyEnmityPk {
-        reserved: u32,
+        reserved: u16,
         target_npc_idx: i32,
         spar_flag: bool,
     },
     /// Luyện công / Tỷ võ với người chơi khác
     ExercisePk {
-        reserved: u32,
+        reserved: u16,
         target_player: i32,
         param2: i32,
     },
@@ -220,6 +224,22 @@ impl C2sPkCommand {
             Self::ExercisePk { .. } => 14,
         }
     }
+
+    /// Giá trị `wLength` tại `+0x01` (`total_len - 1`).
+    #[inline]
+    pub const fn w_length(&self) -> u16 {
+        (self.packet_size() - 1) as u16
+    }
+
+    /// Hai byte reserved tại `+0x03..+0x05`.
+    #[inline]
+    pub const fn reserved(&self) -> u16 {
+        match self {
+            Self::SwitchMode { reserved, .. }
+            | Self::ApplyEnmityPk { reserved, .. }
+            | Self::ExercisePk { reserved, .. } => *reserved,
+        }
+    }
 }
 
 impl GamePacket for C2sPkCommand {
@@ -232,35 +252,30 @@ impl GamePacket for C2sPkCommand {
 impl EncodePacket for C2sPkCommand {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
         writer.write_u8(Self::OPCODE);
+        writer.write_u16_le(self.w_length());
+        writer.write_u16_le(self.reserved());
+        writer.write_u8(self.sub_cmd());
 
         match *self {
             Self::SwitchMode {
-                reserved,
-                pk_state,
-                sub_flag,
+                pk_state, sub_flag, ..
             } => {
-                writer.write_u32_le(reserved);
-                writer.write_u8(0); // btSubCmd = 0
                 let packed_mode = (pk_state & 0x0f) | ((sub_flag & 0x0f) << 4);
                 writer.write_u8(packed_mode);
             }
             Self::ApplyEnmityPk {
-                reserved,
                 target_npc_idx,
                 spar_flag,
+                ..
             } => {
-                writer.write_u32_le(reserved);
-                writer.write_u8(2); // btSubCmd = 2
                 writer.write_i32_le(target_npc_idx);
                 writer.write_u8(if spar_flag { 1 } else { 0 });
             }
             Self::ExercisePk {
-                reserved,
                 target_player,
                 param2,
+                ..
             } => {
-                writer.write_u32_le(reserved);
-                writer.write_u8(6); // btSubCmd = 6
                 writer.write_i32_le(target_player);
                 writer.write_i32_le(param2);
             }
@@ -276,7 +291,9 @@ impl DecodePacket for C2sPkCommand {
             return Err(ProtocolError::UnknownC2sOpcode(op));
         }
 
-        let reserved = reader.read_u32_le()?;
+        // Header: opcode | u16 wLength | u16 reserved | u8 sub_cmd
+        let _w_length = reader.read_u16_le()?;
+        let reserved = reader.read_u16_le()?;
         let sub_cmd = reader.read_u8()?;
 
         match sub_cmd {
