@@ -224,6 +224,61 @@ fn test_cipher_mode1_roundtrip() {
 }
 
 #[test]
+fn test_cipher_mode1_pad_matches_rainbow_dll() {
+    use jx2_net::codec::crypto::mode1_pad;
+
+    // key_buf = [0x11, 0x22, "kvkaz", sprintf("%x", 0x12345678)]
+    // MD5 = b54be5ab23f1f086ef362a6d3a194dfd
+    // ~MD5 = 4ab41a54dc0e0f7910c9d592c5e6b202
+    // pad (after (0,4)(1,3)(5,9)(6,8)(10,14)(11,13)) =
+    //   dc 54 1a b4 4a c9 10 79 0f 0e b2 e6 c5 92 d5 02
+    assert_eq!(
+        mode1_pad(0x11, 0x22, 0x1234_5678),
+        [
+            0xdc, 0x54, 0x1a, 0xb4, 0x4a, 0xc9, 0x10, 0x79, 0x0f, 0x0e, 0xb2, 0xe6, 0xc5, 0x92,
+            0xd5, 0x02
+        ]
+    );
+}
+
+#[test]
+fn test_cipher_mode1_known_vector() {
+    use jx2_net::codec::crypto::{decrypt_mode1, encrypt_mode1};
+
+    // Plaintext starts with 0x11 and ends with 0x22 to pin the key schedule,
+    // with key 0x12345678 => sprintf("%x") = "12345678".
+    let mut data: Vec<u8> = vec![0x11, 0xAA, 0xBB, 0xCC, 0x00, 0x00, 0x00, 0x22];
+    let original = data.clone();
+    encrypt_mode1(&mut data, 0x1234_5678);
+
+    // Edges: encrypt => data[0] = ~0x22 = 0xDD, data[7] = ~0x11 = 0xEE.
+    assert_eq!(data[0], 0xdd, "encrypted first byte");
+    assert_eq!(data[7], 0xee, "encrypted last byte");
+
+    // Inner bytes are XORed with pad[0..3] = dc 54 1a b4.
+    assert_eq!(data[1], 0xAA ^ 0xDC);
+    assert_eq!(data[2], 0xBB ^ 0x54);
+    assert_eq!(data[3], 0xCC ^ 0x1A);
+
+    decrypt_mode1(&mut data, 0x1234_5678);
+    assert_eq!(data, original, "Mode 1 known-vector roundtrip");
+}
+
+#[test]
+fn test_identify_mode_gating() {
+    use jx2_net::codec::crypto::IdentifyMode;
+
+    assert!(!IdentifyMode::None.generates_identify());
+    assert!(!IdentifyMode::None.verifies_identify());
+    assert!(IdentifyMode::SendOnly.generates_identify());
+    assert!(!IdentifyMode::SendOnly.verifies_identify());
+    assert!(!IdentifyMode::RecvOnly.generates_identify());
+    assert!(IdentifyMode::RecvOnly.verifies_identify());
+    assert!(IdentifyMode::Both.generates_identify());
+    assert!(IdentifyMode::Both.verifies_identify());
+}
+
+#[test]
 fn test_cipher_mode2_roundtrip_and_no_key_advance() {
     use jx2_net::codec::{CipherMode, KingsoftCipher};
 

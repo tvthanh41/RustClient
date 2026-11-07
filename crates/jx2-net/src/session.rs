@@ -10,6 +10,7 @@ use bytes::{Bytes, BytesMut};
 use tokio::net::TcpStream;
 use tokio::sync::{broadcast, mpsc};
 
+use crate::codec::crypto::{CipherMode, IdentifyMode};
 use crate::codec::framer::FramerMode;
 use crate::handshake::HandshakeKind;
 use crate::heartbeat::{HeartbeatConfig, HeartbeatStatus, HeartbeatTracker};
@@ -54,8 +55,10 @@ pub struct SessionConfig {
     pub connect_timeout: Duration,
     /// Maximum time allowed for receiving the initial security handshake packet.
     pub handshake_timeout: Duration,
-    /// Whether to enable Kingsoft IdentifyCode packet verification mode.
-    pub identify_mode: bool,
+    /// Kingsoft payload cipher mode negotiated for this session (`rainbow.dll` `0x1000a610`).
+    pub cipher_mode: CipherMode,
+    /// Kingsoft IdentifyCode mode negotiated for this session (`rainbow.dll` `0x1000a710`).
+    pub identify_mode: IdentifyMode,
     /// Maximum allowed payload size for incoming frames.
     pub max_packet_size: usize,
     /// Bounded capacity for inbound and outbound packet channels (backpressure protection).
@@ -69,7 +72,8 @@ impl Default for SessionConfig {
         Self {
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
             handshake_timeout: DEFAULT_HANDSHAKE_TIMEOUT,
-            identify_mode: true,
+            cipher_mode: CipherMode::Mode0,
+            identify_mode: IdentifyMode::Both,
             max_packet_size: 65535,
             channel_capacity: DEFAULT_CHANNEL_CAPACITY,
             heartbeat: HeartbeatConfig::default(),
@@ -192,11 +196,13 @@ impl NetworkSession {
         // Initialize cryptography and identify engines on both halves
         reader.enable_security(
             handshake_keys.recv_key,
+            config.cipher_mode,
             config.identify_mode,
             handshake_keys.recv_key,
         );
         writer.enable_security(
             handshake_keys.send_key,
+            config.cipher_mode,
             config.identify_mode,
             handshake_keys.send_key,
         );
@@ -248,20 +254,17 @@ impl NetworkSession {
                                 if let Ok(mut tr) = reader_tracker.lock() {
                                     tr.record_activity(now);
 
-                                    // Intercept Pong / Ping responses
-                                    if (packet.len() == 5 || packet.len() == 9)
+                                    // Only the real 5-byte JX2 ping/pong frames are
+                                    // interpreted as heartbeat replies; the legacy
+                                    // 12-byte payload has no opcode and must never be
+                                    // inferred from arbitrary gameplay traffic.
+                                    if packet.len() == 5
                                         && (packet[0] == 0xe6 || packet[0] == 0x20)
                                     {
                                         let tick = u32::from_le_bytes([
                                             packet[1], packet[2], packet[3], packet[4],
                                         ]);
                                         tr.handle_pong(tick, now);
-                                    } else if packet.len() >= 12 {
-                                        if let Some(ping) =
-                                            crate::heartbeat::PingPayload::decode(&packet)
-                                        {
-                                            tr.handle_pong(ping.seq, now);
-                                        }
                                     }
                                 }
 

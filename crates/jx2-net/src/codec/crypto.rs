@@ -13,7 +13,8 @@ pub enum CipherMode {
     /// Mode 0: Kingsoft LCG + S-Box 5679 stream cipher (standard gameplay).
     #[default]
     Mode0 = 0,
-    /// Mode 1: MD5 block XOR with `"kvkaz"` key schedule (used with EasyCrypt).
+    /// Mode 1: XOR with a per-packet pad derived from `MD5([first, last, "kvkaz", %x])`
+    /// (used with `EASYCRYPT_ACCOUNT_BEGIN`).
     Mode1 = 1,
     /// Mode 2: Static 32-bit word XOR without key evolution.
     Mode2 = 2,
@@ -34,6 +35,20 @@ pub enum IdentifyMode {
     RecvOnly = 2,
     /// Mode 3: IdentifyCode enabled on both send and recv.
     Both = 3,
+}
+
+impl IdentifyMode {
+    /// Whether outbound packets must carry a generated IdentifyCode (send side).
+    #[inline]
+    pub const fn generates_identify(self) -> bool {
+        matches!(self, Self::SendOnly | Self::Both)
+    }
+
+    /// Whether inbound packets must carry a verifiable IdentifyCode (receive side).
+    #[inline]
+    pub const fn verifies_identify(self) -> bool {
+        matches!(self, Self::RecvOnly | Self::Both)
+    }
 }
 
 /// Kingsoft Stream Cipher engine supporting Modes 0, 1, 2, and 3.
@@ -174,6 +189,39 @@ impl KingsoftCipher {
     }
 }
 
+/// Salt bytes in the Mode 1 key schedule (`rainbow.dll` data `0x10024ce8` / `0x10024cf4`).
+pub const MODE1_KEY_SALT: &[u8; 5] = b"kvkaz";
+
+/// Byte permutation applied to the complemented MD5 digest (`rainbow.dll` @ `0x10010d20`).
+///
+/// The binary swaps `(i*5 + j, i*5 - j + 4)` for `i in 0..4`, `j in 0..2` while `i != 3`,
+/// which expands to the six pairs below.
+pub const MODE1_PAD_SWAPS: [(usize, usize); 6] =
+    [(0, 4), (1, 3), (5, 9), (6, 8), (10, 14), (11, 13)];
+
+/// Builds the 16-byte Mode 1 XOR pad (`rainbow.dll` @ `0x10010d20`).
+///
+/// 1. `MD5([first, last, b"kvkaz", format!("{:x}", key)])` — `sprintf("%x", key)`
+///    (lowercase hex, no padding, no NUL inside the hashed region).
+/// 2. Complement every digest byte.
+/// 3. Apply [`MODE1_PAD_SWAPS`].
+pub fn mode1_pad(first: u8, last: u8, key: u32) -> [u8; 16] {
+    let mut key_buf = Vec::with_capacity(2 + MODE1_KEY_SALT.len() + 8);
+    key_buf.push(first);
+    key_buf.push(last);
+    key_buf.extend_from_slice(MODE1_KEY_SALT);
+    key_buf.extend_from_slice(format!("{key:x}").as_bytes());
+
+    let mut pad = md5_digest(&key_buf);
+    for byte in pad.iter_mut() {
+        *byte = !*byte;
+    }
+    for (a, b) in MODE1_PAD_SWAPS {
+        pad.swap(a, b);
+    }
+    pad
+}
+
 /// Mode 1 Encryption: `rainbow.dll` @ `0x10010ac0`
 pub fn encrypt_mode1(data: &mut [u8], key: u32) {
     let len = data.len();
@@ -187,22 +235,17 @@ pub fn encrypt_mode1(data: &mut [u8], key: u32) {
         return;
     }
 
-    // 1. Build MD5 key string: [data[0], data[len-1], "kvkaz", sprintf("%u", key)]
-    let mut key_buf = Vec::with_capacity(32);
-    key_buf.push(data[0]);
-    key_buf.push(data[len - 1]);
-    key_buf.extend_from_slice(b"kvkaz");
-    key_buf.extend_from_slice(key.to_string().as_bytes());
+    // 1. Pad uses the ORIGINAL first/last bytes.
+    let pad = mode1_pad(data[0], data[len - 1], key);
 
-    // 2. Invert and swap first and last bytes
+    // 2. Complement both edges, then swap them.
     data[0] = !data[0];
     data[len - 1] = !data[len - 1];
     data.swap(0, len - 1);
 
-    // 3. MD5 digest block XOR for inner payload
-    let digest = md5_digest(&key_buf);
+    // 3. XOR the inner payload with the repeating 16-byte pad.
     for (i, b) in data[1..len - 1].iter_mut().enumerate() {
-        *b ^= digest[i % 16];
+        *b ^= pad[i % 16];
     }
 }
 
@@ -219,22 +262,17 @@ pub fn decrypt_mode1(data: &mut [u8], key: u32) {
         return;
     }
 
-    // 1. Swap back and invert first and last bytes to restore original values
+    // 1. Swap the edges back, then complement them to recover the originals.
     data.swap(0, len - 1);
     data[0] = !data[0];
     data[len - 1] = !data[len - 1];
 
-    // 2. Build same MD5 key string using restored original bytes
-    let mut key_buf = Vec::with_capacity(32);
-    key_buf.push(data[0]);
-    key_buf.push(data[len - 1]);
-    key_buf.extend_from_slice(b"kvkaz");
-    key_buf.extend_from_slice(key.to_string().as_bytes());
+    // 2. Pad is derived from the restored first/last bytes.
+    let pad = mode1_pad(data[0], data[len - 1], key);
 
-    // 3. MD5 digest block XOR for inner payload (symmetric)
-    let digest = md5_digest(&key_buf);
+    // 3. XOR is symmetric.
     for (i, b) in data[1..len - 1].iter_mut().enumerate() {
-        *b ^= digest[i % 16];
+        *b ^= pad[i % 16];
     }
 }
 

@@ -6,7 +6,7 @@
 use bytes::{Bytes, BytesMut};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-use crate::codec::crypto::KingsoftCipher;
+use crate::codec::crypto::{CipherMode, IdentifyMode, KingsoftCipher};
 use crate::codec::framer::{encode_frame, FramerError, FramerMode, PacketFramer};
 use crate::codec::identify::{ksg_gen_identify_code, ksg_verify_identify_code};
 use crate::handshake::{parse_handshake_packet, HandshakeError, HandshakeKeys};
@@ -83,14 +83,19 @@ impl<R: AsyncRead + Unpin> FramedReader<R> {
     }
 
     /// Enables session decryption and identify verification using negotiated keys.
+    ///
+    /// `cipher_mode` selects the Kingsoft payload cipher (`rainbow.dll` `0x1000a610`) and
+    /// `identify_mode` selects whether inbound frames must carry an IdentifyCode
+    /// (`rainbow.dll` `0x1000a710`).
     pub fn enable_security(
         &mut self,
         recv_key: u32,
-        identify_mode: bool,
+        cipher_mode: CipherMode,
+        identify_mode: IdentifyMode,
         initial_identify_key: u32,
     ) {
-        self.cipher = Some(KingsoftCipher::new(recv_key));
-        if identify_mode {
+        self.cipher = Some(KingsoftCipher::with_mode(cipher_mode, recv_key));
+        if identify_mode.verifies_identify() {
             self.framer.set_mode(FramerMode::WithIdentify);
             self.identify_key = Some(initial_identify_key);
         } else {
@@ -164,14 +169,19 @@ impl<W: AsyncWrite + Unpin> FramedWriter<W> {
     }
 
     /// Enables session encryption and identify generation using negotiated keys.
+    ///
+    /// `cipher_mode` selects the Kingsoft payload cipher (`rainbow.dll` `0x1000a610`) and
+    /// `identify_mode` selects whether outbound frames carry an IdentifyCode
+    /// (`rainbow.dll` `0x1000a710`).
     pub fn enable_security(
         &mut self,
         send_key: u32,
-        identify_mode: bool,
+        cipher_mode: CipherMode,
+        identify_mode: IdentifyMode,
         initial_identify_key: u32,
     ) {
-        self.cipher = Some(KingsoftCipher::new(send_key));
-        if identify_mode {
+        self.cipher = Some(KingsoftCipher::with_mode(cipher_mode, send_key));
+        if identify_mode.generates_identify() {
             self.mode = FramerMode::WithIdentify;
             self.identify_key = Some(initial_identify_key);
         } else {
