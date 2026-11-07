@@ -57,7 +57,7 @@ Version info trích từ `.rsrc` (UTF-16):
 | **REA `inspect_pe_imports` / `inspect_pe_exports` / `inspect_pe_resources`** | ✅ có | bằng chứng import/export/resource có cấu trúc |
 | **REA managed (`inspect_managed_artifact/members`)** | ✅ có | đọc metadata .NET, user strings, call edges |
 | **Frida (REA `start_frida_session` / `instrument_with_frida`)** | ✅ có (đã test spawn `cmd.exe`) | dùng cho **dynamic extraction** |
-| **Ghidra** | ❌ chưa cấu hình | cần `GHIDRA_INSTALL_DIR` trỏ tới Ghidra **12.1.x** để bật decompile/xref |
+| **Ghidra** | ✅ có (2026-11-07) | `GHIDRA_INSTALL_DIR=C:\Ghidra\ghidra_12.1.4_PUBLIC`, `JAVA_HOME=JDK 25`; REA 6.8.0 **chỉ nhận dòng 12.1.x** (verified 12.1.4) và Java ≥ 21 64-bit. **Ghidra 12.2 bị từ chối** (version gate). `rea doctor` báo healthy; import headless đã test thành công |
 | **Rizin** | ❌ thiếu binary | cần `REA_RIZIN_COMMAND` |
 | **IDA / JEB** | ❌ chưa cấu hình | `REA_IDA_MCP_CONFIG` / JEB MCP |
 | **Hopper** | ❌ macOS-only | không dùng trên Windows |
