@@ -36,6 +36,6 @@
 
 ## 🎯 Phân Hệ Tiếp Theo Đang Chờ Thực Thi
 - ✅ **FEAT-07: Sprite 2D & Model 3D Paperdoll** — Đã hoàn thành 100% (Task-07-01..09) và đã merge thành công vào branch `main`.
-- 🚧 **FEAT-08: Font Chữ, TCVN3 & Rich-Text** — Đang triển khai trên branch `feat/FEAT-08-font-and-rich-text`. **Task-08-01 `[x]`** (bảng TCVN3), **Task-08-02 `[x]`** (bảng mã + GBK + hỗn hợp), **Task-08-03 `[x]`** (rich-text + 44 màu + encoded text), **Task-08-04 `[x]`** (font bitmap `ASF`), **Task-08-05 `[x]`** (layout), **Task-08-06 `[x]`** (GPU atlas + pipeline), **Task-08-07 `[x]`** (demo 5 trang + 5 ảnh PNG + báo cáo đối soát), **Task-08-08 `[x]`** (CJK D+), **Task-08-09 `[x]`** (key hint dạng key cap). **FEAT-08 đã xong 9/9 — chờ người dùng nghiệm thu tổng thể và duyệt merge vào `main`.**
+- ✅ **FEAT-08: Font Chữ, TCVN3 & Rich-Text** — Đã hoàn thành **9/9 task** và **merge vào `main`** (merge commit `717107f`). **Task-08-01 `[x]`** (bảng TCVN3), **Task-08-02 `[x]`** (bảng mã + GBK + hỗn hợp), **Task-08-03 `[x]`** (rich-text + 44 màu + encoded text), **Task-08-04 `[x]`** (font bitmap `ASF`), **Task-08-05 `[x]`** (layout), **Task-08-06 `[x]`** (GPU atlas + pipeline), **Task-08-07 `[x]`** (demo 5 trang + 5 ảnh PNG + báo cáo đối soát), **Task-08-08 `[x]`** (CJK D+), **Task-08-09 `[x]`** (key hint dạng key cap). **Đã merge vào `main`; còn lại: đối soát ảnh chụp client gốc (AC-6 Task-08-07) khi có ảnh từ người dùng.**
 
 
