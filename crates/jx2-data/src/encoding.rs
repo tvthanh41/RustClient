@@ -1,16 +1,16 @@
-//! Bảng mã **TCVN3** (TCVN 5712:1993) — lớp ủy thác mỏng sang crate `jx2-text`.
+//! Bảng mã văn bản JX2 — lớp ủy thác mỏng sang crate `jx2-text`.
 //!
 //! # Lịch sử
 //!
-//! Trước Task-08-01, module này chứa một bảng chép tay **sai 69/128 byte và thiếu
-//! 26 byte** (mất toàn bộ Ă Â Ê Ô Ơ Ư, đảo `0xE2` thành `ọ` thay vì `õ`, …). Bảng
-//! đúng được trích từ `Shiina.dll` (module iconv `TCVN`, file offset `0x10AB70`)
-//! và nay chỉ tồn tại **một nguồn chân lý duy nhất** trong [`jx2_text`].
+//! Trước Task-08-01, module này chứa một bảng TCVN3 chép tay **sai 69/128 byte và thiếu
+//! 26 byte**. Bảng đúng được trích từ `Shiina.dll` (module iconv `TCVN`, file offset
+//! `0x10AB70`); Task-08-02 bổ sung **nhận diện bảng mã** (UTF-8/GBK/TCVN3) và **giải mã
+//! tệp trộn** — nay chỉ tồn tại một nguồn chân lý duy nhất trong [`jx2_text`].
 //!
 //! API công khai của module được giữ nguyên để các crate khác (`jx2-protocol`,
 //! `jx2-render`) không phải sửa.
 
-use jx2_text::TcvnEncodeMode;
+use jx2_text::{TextEncoding, TcvnEncodeMode};
 
 /// Chuyển một byte TCVN3 sang ký tự Unicode tương ứng (ASCII giữ nguyên).
 #[inline]
@@ -46,20 +46,16 @@ pub fn utf8_to_tcvn3(s: &str) -> Vec<u8> {
     }
 }
 
-/// Tự động nhận diện và chuyển đổi bảng mã của dữ liệu văn bản.
+/// Tự động nhận diện bảng mã và giải mã văn bản.
 ///
-/// 1. Loại bỏ UTF-8 BOM nếu có.
-/// 2. Nếu là UTF-8 hợp lệ → giữ nguyên.
-/// 3. Ngược lại → giải mã theo TCVN3.
-///
-/// > Task-08-02 sẽ mở rộng hàm này để tự nhận diện GBK và xử lý chuỗi hỗn hợp.
+/// Thứ tự: UTF-8 (kể cả ASCII và BOM) → GBK (nếu có hình dạng tiếng Trung) → TCVN3.
 #[must_use]
 pub fn decode_text(bytes: &[u8]) -> String {
-    let data = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    jx2_text::decode_auto(bytes).0
+}
 
-    if let Ok(text) = std::str::from_utf8(data) {
-        return text.to_string();
-    }
-
-    tcvn3_to_utf8(data)
+/// Giải mã theo bảng mã chỉ định (dùng khi biết chắc định dạng của tệp).
+#[must_use]
+pub fn decode_text_with(bytes: &[u8], encoding: TextEncoding) -> String {
+    jx2_text::decode_with(bytes, encoding)
 }

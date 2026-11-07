@@ -9,6 +9,7 @@ description = "TCVN3/GBK text encoding, rich-text parsing & ASF bitmap font supp
 [dependencies]
 thiserror = "2.0"
 tracing = "0.1"
+encoding_rs = "0.8"
 
 [dev-dependencies]
 jx2-vfs = { path = "../jx2-vfs" }

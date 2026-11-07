@@ -34,7 +34,7 @@ Nghiên cứu trực tiếp trên **Client 2021** (`D:\Games\Volam\Client-2021-O
 | Mã Task | Trạng Thái | Tên Task | Tóm Tắt 1 Câu | File Chi Tiết |
 | :--- | :---: | :--- | :--- | :--- |
 | **Task-08-01** | `[x]` | **Khởi Tạo Crate `jx2-text` & Bảng Mã TCVN3 Chuẩn 128 Byte** | Dựng crate, nhúng bảng TCVN→Unicode trích từ `Shiina.dll` (`0x10ab70`), API chuyển đổi 2 chiều, thay thế bảng sai trong `jx2-data::encoding` (69 lệch/26 thiếu). **Hoàn thành 2026-11-07: 13 test + workspace PASS.** | [`Task-08-01.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-08/Task-08-01.md) |
-| **Task-08-02** | `[ ]` | **Nhận Diện Bảng Mã, GBK (CP936) & Giải Mã Chuỗi Hỗn Hợp** | `encoding_rs` cho GBK, heuristic phân biệt GBK/TCVN3/UTF-8, `decode_mixed` cho file trộn, tích hợp vào `jx2-data::decode_text` và bộ đọc `.ini`/`.tab`. | [`Task-08-02.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-08/Task-08-02.md) |
+| **Task-08-02** | `[x]` | **Nhận Diện Bảng Mã, GBK (CP936) & Giải Mã Chuỗi Hỗn Hợp** | `encoding_rs` cho GBK, heuristic **hình dạng cụm Hán** phân biệt GBK/TCVN3, `decode_mixed` theo dòng, tích hợp `jx2_data::decode_text`. **Hoàn thành 2026-11-07: 12 test + chốt phân loại 115/68/168 (settings) & 7/42/424 (ui).** | [`Task-08-02.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-08/Task-08-02.md) |
 
 ### Phase 2: Phân Tích Rich-Text
 | Mã Task | Trạng Thái | Tên Task | Tóm Tắt 1 Câu | File Chi Tiết |
