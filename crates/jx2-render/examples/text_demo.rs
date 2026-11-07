@@ -309,17 +309,17 @@ fn build_page(page: Page, fonts: &FontSet, data_dir: &Path) -> Vec<Block> {
             );
         }
         Page::Tags => {
-            builder.push_simple("<color=Gold>Mọi loại thẻ rich-text (nhãn bên trái)</color>", 16);
-            builder.push_simple("<color=Gray>&lt;color&gt;</color> <color=Gold>Gold</color> <color=Green1>Green1</color> <color=Red2>Red2</color> <color=Blue1>Blue1</color> <color=Metal>Metal</color>", 16);
-            builder.push_simple("<color=Gray>&lt;enter/&gt;</color> Dòng một<enter/>Dòng hai<enter/>Dòng ba", 14);
-            builder.push_simple("<color=Gray>&lt;URL&gt;</color> <URL=www.xoyo.com>www.xoyo.com</URL>", 14);
-            builder.push_simple("<color=Gray>&lt;ActionPoint&gt;</color> <ActionPoint=Dã Tẩu,talk>Dã Tẩu</ActionPoint>", 14);
-            builder.push_simple("<color=Gray>&lt;item&gt;</color> <item=2,2,2>Vật phẩm 2,2,2</item>", 14);
-            builder.push_simple("<color=Gray>&lt;border&gt;</color> <border=255,255,0>chữ có viền vàng</border>", 14);
-            builder.push_simple("<color=Gray>&lt;bclr&gt;</color> <bclr=Blue3>nền xanh đậm</bclr>", 14);
-            builder.push_simple("<color=Gray>&lt;embedpic&gt;</color> (khung chờ ảnh) <embedpic=0/><embedpic=1/>", 14);
+            builder.push_simple("<color=Gold>Mọi loại thẻ rich-text (nhãn thẻ trong [ ] vì engine hiển thị văn bản nguyên văn)</color>", 16);
+            builder.push_simple("<color=Gray>[color]</color> <color=Gold>Gold</color> <color=Green1>Green1</color> <color=Red2>Red2</color> <color=Blue1>Blue1</color> <color=Metal>Metal</color>", 16);
+            builder.push_simple("<color=Gray>[enter/]</color> Dòng một<enter/>Dòng hai<enter/>Dòng ba", 14);
+            builder.push_simple("<color=Gray>[URL]</color> <URL=www.xoyo.com>www.xoyo.com</URL>", 14);
+            builder.push_simple("<color=Gray>[ActionPoint]</color> <ActionPoint=Dã Tẩu,talk>Dã Tẩu</ActionPoint>", 14);
+            builder.push_simple("<color=Gray>[item]</color> <item=2,2,2>Vật phẩm 2,2,2</item>", 14);
+            builder.push_simple("<color=Gray>[border]</color> <border=255,255,0>chữ có viền vàng</border>", 14);
+            builder.push_simple("<color=Gray>[bclr]</color> <bclr=Blue3>nền xanh đậm</bclr>", 14);
+            builder.push_simple("<color=Gray>[embedpic]</color> (khung chờ ảnh) <embedpic=0/><embedpic=1/>", 14);
             builder.push_simple("<color=Gray>phím</color> nhấn <F3> mở hành trang, <F5> xem kỹ năng", 14);
-            builder.push_simple("<color=Gray>&lt;sex&gt;</color> Xin chào <sex>, ngươi khỏe không?", 14);
+            builder.push_simple("<color=Gray>[sex]</color> Xin chào <sex>, ngươi khỏe không?", 14);
             builder.push_simple("<color=Gray>CJK - D+: không có glyph, hiển thị trống, advance = cell</color> 第三版通用图素", 14);
         }
         Page::LayoutGallery => {
