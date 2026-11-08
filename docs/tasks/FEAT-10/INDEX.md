@@ -6,7 +6,7 @@
 > - **Báo cáo RE đầy đủ (bắt buộc đọc trước khi code):** [`RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Crate đích:** `crates/jx2-ui` (mới) — phụ thuộc `jx2-vfs`, `jx2-data`, `jx2-text`, `jx2-render`, `jx2-app`, `jx2-audio`
 > - **Branch tính năng (chỉ tạo sau khi User duyệt):** `feat/FEAT-10-widget-framework`
-> - **Trạng thái tổng:** `7/10 task` — **Task-10-01..10-07 hoàn thành** (2026-11-08), **đang chờ User duyệt để sang Task-10-08**.
+> - **Trạng thái tổng:** `8/10 task` — **Task-10-01..10-08 hoàn thành** (2026-11-08), **đang chờ User duyệt để sang Task-10-09**.
 
 ---
 
@@ -21,10 +21,10 @@
 | **Task-10-05** | `[x]` | 2 — Control | **WndImage family + Text family** (`WndImage/Bg/Effect/MovingImage`, `WndText/RichText/PrefixText`) | 4.5 | 10-03, 10-04 | ✅ Quét **5.657 widget**: 1.066 Image + 937 Text + 964 Button + 2 ảnh động; 3.935 spec đọc được, 0 panic; 6 + 18 test xanh |
 | **Task-10-06** | `[x]` | 2 — Control | **Button family + Tooltip + SFX** (6 lớp nút, `CheckBox`, `Script=`, tooltip, `SendHoldMsg`) | 5.0 | 10-04, FEAT-09 | ✅ 964 nút: 474 `$Tip`, 131 CheckBox, 49 Script (58 `OpenScreen`); click trong/ngoài/hold đúng; `hit_test_interactive` sửa lỗi click bị ảnh che; 18 test xanh |
 | **Task-10-07** | `[x]` | 2 — Control | **WndEdit** (caret nhấp nháy, chọn khối, `MaxLen`, `Password`, `Type`, IME) | 4.5 | 10-05 | ✅ 4/4 ô nhập thật; NFC giữ byte, `MaxLen` theo char (6 char=8 byte), `Ctrl+C` chặn khi Password; caret 500 ms + `SOLID` quad; **23 test** xanh |
-| **Task-10-08** | `[ ]` | 2 — Control | **WndScrollBar + ScrollPanel + List/List2/List3** (Min/Max/PageSize/SlideBegin/SlideEnd, `WheelDelta`, highlight dòng) | 5.0 | 10-03, 10-05 | Kéo thumb cuộn đúng tỉ lệ; wheel cuộn; chọn dòng đổi màu theo `SelColor` |
+| **Task-10-08** | `[x]` | 2 — Control | **WndScrollBar + ScrollPanel + List/List2/List3** (Min/Max/PageSize/Slide, `WheelDelta`, highlight) | 5.0 | 10-03, 10-05 | ✅ U4 **đã chốt** (slide tương đối trong widget, 11/11 mẫu); thumb 6 tổ hợp khớp tay; list 10k dòng **836 ns/frame**; 9 test xanh |
 | **Task-10-09** | `[ ]` | 2 — Control | **WndPageSet/Page + WndObjectMatrix/ObjectBox/RoomMatrix + Drag-Drop** | 5.0 | 10-06, 10-08 | Tab chuyển trang; kéo icon ô này sang ô khác + ảnh ghost; thả ngoài = huỷ an toàn |
 | **Task-10-10** | `[ ]` | 3 — Shell | **DawnUiShell + Loader màn hình + Demo đối soát** (đăng ký `KUi*`, `Open("help")`, modal/SmartEsc hook, demo render màn hình thật, so ảnh gốc) | 5.0 | 10-04…10-09 | `cargo run -p jx2-ui --example ui_demo` render ≥ 3 màn hình thật; báo cáo so ảnh |
-| **TỔNG** | **7/10** | | | **49.0** | | |
+| **TỔNG** | **8/10** | | | **49.0** | | |
 
 > **Ghi chú lệch kế hoạch:** tài liệu FEAT-10 gốc ước lượng 6 task/30 h. Sau nghiên cứu thực địa (RE-FINDINGS), khối lượng tăng lên **10 task/49 h** vì phải bổ sung: layout engine (`Dock/Stack/Canvas`), render pipeline UI, ScrollBar/List, ObjectMatrix/Drag-Drop tách riêng, và Shell/loader. Đây là **điều chỉnh có bằng chứng**, không phải mở rộng tùy tiện.
 
@@ -94,6 +94,15 @@
 - **Bằng chứng ảnh:** [`caret_on`](../../assets/FEAT-10/edit_caret_on_crop.png) · [`caret_off`](../../assets/FEAT-10/edit_caret_off_crop.png).
 - **Chưa chốt:** chu kỳ caret 500 ms (U3), ngữ nghĩa `Type=2` (U14), `$Text` là nội dung hay placeholder (U24), `Tab` chưa chuyển focus.
 - Chi tiết: [`Task-10-07.md`](Task-10-07.md) §6, §7.
+
+### 1.8. Kết quả Task-10-08 (2026-11-08)
+
+- **Cuộn + danh sách:** `ScrollModel` dùng chung (thumb, tỉ lệ, nghịch đảo pixel→vị trí, wheel); `ListModel` (chọn dòng, highlight, cuộn tới dòng, **dựng dòng virtualized**).
+- **U4 đã chốt (một nửa):** `SlideBegin/SlideEnd` là toạ độ **tương đối trong widget thanh cuộn** — bằng chứng **11/11** scrollbar thật có `slide_end ≤ chiều cao widget`; sửa lỗi vẽ thumb lệch chỗ và bắt được bằng ảnh.
+- **Số đo:** `0x76CBE8C8 [scrollListData]` 15×216, `Min 0/Max 50/PageSize 1`, slide `7..210` ⇒ thumb 8 px, `pos 0 → (7,15)`, `pos 49 → (202,210)`; `WheelDelta` thật `[120, 120, 12, 12]`; list 10.000 dòng dựng **10 dòng** ở **836 ns/frame**.
+- **Bằng chứng ảnh:** [`top`](../../assets/FEAT-10/scroll_76CBE8C8_top_crop.png) · [`bottom`](../../assets/FEAT-10/scroll_76CBE8C8_bottom_crop.png).
+- **Còn thiếu:** `ScrollInteraction` (kéo thumb/wheel qua sự kiện) và việc **dịch nội dung con của ScrollPanel** — dời Task-10-10 khi có shell gắn panel↔list; `WheelDelta` (U4b) và `Type` trục (U26) chưa chốt.
+- Chi tiết: [`Task-10-08.md`](Task-10-08.md) §6, §7.
 
 ---
 

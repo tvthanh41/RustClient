@@ -186,6 +186,80 @@ impl DrawList {
     }
 }
 
+/// Thêm thumb của thanh cuộn (quad đặc) vào draw list.
+///
+/// `range` là `(begin, end)` **tương đối so với gốc `rect`** — vì `SlideBegin/SlideEnd`
+/// trong dữ liệu là toạ độ trong phạm vi widget thanh cuộn (`0..height`), không phải
+/// toạ độ màn hình.
+pub fn append_scroll_thumb(
+    list: &mut DrawList,
+    widget: WidgetId,
+    rect: RectI,
+    axis: crate::widgets::scroll::ScrollAxis,
+    range: (i32, i32),
+    color: [u8; 4],
+    scissor: RectI,
+) {
+    let (begin, end) = (range.0.min(range.1), range.0.max(range.1));
+    let length = (end - begin).max(1);
+    let dst = match axis {
+        crate::widgets::scroll::ScrollAxis::Vertical => {
+            RectI::new(rect.x, rect.y + begin, rect.width.max(1), length)
+        }
+        crate::widgets::scroll::ScrollAxis::Horizontal => {
+            RectI::new(rect.x + begin, rect.y, length, rect.height.max(1))
+        }
+    };
+    list.items.push(DrawItem::Quad(UiQuad {
+        widget,
+        key: SpriteKey::SOLID,
+        dst,
+        tint: color,
+        scissor,
+        stretch: true,
+    }));
+    list.stats.quads += 1;
+}
+
+/// Thêm các dòng danh sách (nền chọn + chữ) vào draw list.
+pub fn append_list_rows(
+    list: &mut DrawList,
+    widget: WidgetId,
+    rows: &[crate::widgets::list::ListRow],
+    font: u16,
+    h_align: u8,
+    v_align: u8,
+    scissor: RectI,
+) {
+    for row in rows {
+        if let Some(background) = row.background {
+            list.items.push(DrawItem::Quad(UiQuad {
+                widget,
+                key: SpriteKey::SOLID,
+                dst: row.rect,
+                tint: [background[0], background[1], background[2], 200],
+                scissor,
+                stretch: true,
+            }));
+            list.stats.quads += 1;
+        }
+        list.items.push(DrawItem::Text(UiTextCmd {
+            widget,
+            text: std::sync::Arc::from(row.text.as_str()),
+            font,
+            color: row.color,
+            border: row.border,
+            rect: row.rect,
+            h_align,
+            v_align,
+            multiline: false,
+            row_space: 0,
+            scissor,
+        }));
+        list.stats.texts += 1;
+    }
+}
+
 /// Thêm lớp phủ của ô nhập (nền vùng chọn + caret) vào cuối draw list.
 ///
 /// Dùng pixel trắng [`SpriteKey::SOLID`] nên đi chung atlas với sprite — không cần

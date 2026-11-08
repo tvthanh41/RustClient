@@ -490,5 +490,8 @@ fn edit_text_helper_exposes_limits() {
     assert_eq!(text.max_len(), Some(6));
     assert!(text.is_password());
     assert_eq!(text.caret(), 6);
-    assert_eq!(CARET_BLINK_MS, 500, "chu kỳ mặc định (U3: chưa đo từ client gốc)");
+    assert_eq!(
+        CARET_BLINK_MS, 500,
+        "chu kỳ mặc định (U3: chưa đo từ client gốc)"
+    );
 }

@@ -10,8 +10,10 @@ pub mod button;
 pub mod clipboard;
 pub mod edit;
 pub mod image;
+pub mod list;
 pub mod registry;
 pub mod rich_text;
+pub mod scroll;
 pub mod text;
 pub mod tooltip;
 
@@ -27,9 +29,14 @@ pub use edit::{
 pub use image::{
     frame_for_state, image_spec, moving_frame_at, moving_image_spec, ImageSpec, MovingImageSpec,
 };
+pub use list::{list_spec, ListModel, ListRow, ListSource, ListSpec};
 pub use registry::{
     behavior_for, is_button_class, is_interactive_class, is_sprite_class, Behavior,
 };
 pub use rich_text::{rich_text_spec, RichSpec};
+pub use scroll::{
+    scroll_bar_spec, scroll_panel_spec, ScrollAxis, ScrollBarSpec, ScrollModel, ScrollPanelSpec,
+    DEFAULT_WHEEL_DELTA, MIN_THUMB_LEN,
+};
 pub use text::{apply_max_len, apply_password, text_spec, TextSpec};
 pub use tooltip::{place_tooltip, TooltipManager, DEFAULT_TOOLTIP_DELAY_MS};
