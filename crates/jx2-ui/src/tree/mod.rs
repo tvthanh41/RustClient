@@ -124,19 +124,24 @@ impl UiTree {
     ///
     /// `// BẤT BIẾN: (1) <bar>_Btn là CON của <bar>; (2) <prefix>_Scroll /`
     /// `// <prefix>_ScrollBar là CON của <prefix> (nếu <prefix> tồn tại); (3) toạ độ`
-    /// `// của chúng được hiểu trong HỆ CỦA CHA MỚI (không giữ toạ độ tuyệt đối).`
+    /// `// của thanh cuộn được hiểu trong hệ của cha MỘT KHI nó nằm gọn trong khung cha.`
     ///
     /// Khớp bản gốc: `KWndScrollBar::KWndScrollBar` (`VA 0x00717100`) tạo `m_SlideBtn`
     /// rồi `this->AddChild(&this->m_SlideBtn)` (`VA 0x00717180`); `KWndScrollTreeList::Init`
     /// (`VA 0x0076d779`) tạo thanh con `"%s_Scroll"` **bên trong control danh sách** —
-    /// nên `Left`/`Top` của section `_Scroll` là toạ độ **tương đối với danh sách**.
+    /// nên `Left`/`Top` của section `_Scroll` do engine sinh ra là toạ độ **tương đối
+    /// với danh sách**.
     ///
-    /// Bằng chứng dữ liệu `0x76CBE8C8`: `[menuList_Scroll]` khai báo `Left=90, Top=18`
-    /// trong khi `[btnTreeScrollUp]` (cùng cột) khai báo `Left=98, Top=18` trong hệ
-    /// `[Main]`; chỉ khi đọc `(90, 18)` trong hệ `[menuList]` (16, 84) thì thanh mới
-    /// rơi đúng **cột mũi tên** `x = 106` và nằm **dưới** nút mũi tên (`y = 102`,
-    /// mũi tên kết thúc ở 103). Lần S1 đầu giữ toạ độ tuyệt đối ⇒ thanh ở `(98, 88)`,
-    /// con lăn lệch 8 px ngang / 14 px dọc so với rãnh — đúng lỗi User báo lần 2.
+    /// Nhưng INI của JX2 là **phẳng**: phần lớn section ghi `Left/Top` theo gốc `[Main]`
+    /// (không có `._Parent`). Vì vậy phải phân biệt hai hệ bằng dữ liệu, không áp đặt:
+    /// nếu `local` khai báo **nằm gọn trong khung cha** (dung sai 2 px, cha có kích
+    /// thước > 0) thì đó là hệ của cha, ngược lại là hệ phẳng ⇒ giữ toạ độ tuyệt đối.
+    ///
+    /// Bằng chứng `0x76CBE8C8`: `[menuList_Scroll]` khai báo `Left=90, Top=18`, khung
+    /// `[menuList]` là `105×300` ⇒ `(90, 18, 15, 263)` nằm gọn ⇒ đọc trong hệ
+    /// `[menuList]` `(16, 84)` cho ra thanh ở `(106, 102)`: đúng **cột** nút
+    /// `[btnTreeScrollUp]` (`x=106`) và **dưới** nút mũi tên (kết thúc `y=103`).
+    /// Giữ tuyệt đối sẽ cho `(98, 88)` — lệch 8 px ngang / 14 px dọc (lỗi lần 2).
     ///
     /// Trả số quan hệ đã sửa.
     fn normalize_scroll_parents(&mut self) -> usize {
@@ -161,7 +166,25 @@ impl UiTree {
             let Some(parent) = self.find(&prefix) else {
                 continue;
             };
-            if self.reparent(child, parent, ReparentFrame::ParentCoordinates) {
+            let (Some(authored), Some(parent_rect)) = (
+                self.arena.get(child).map(|widget| widget.local),
+                self.arena.get(parent).map(|widget| widget.absolute),
+            ) else {
+                continue;
+            };
+            // Chỉ coi `Left/Top` là toạ độ trong hệ cha khi nó thực sự vừa khung cha.
+            let fits_parent = parent_rect.width > 0
+                && parent_rect.height > 0
+                && authored.x >= -2
+                && authored.y >= -2
+                && authored.x + authored.width <= parent_rect.width + 2
+                && authored.y + authored.height <= parent_rect.height + 2;
+            let frame = if fits_parent {
+                ReparentFrame::ParentCoordinates
+            } else {
+                ReparentFrame::PreserveAbsolute
+            };
+            if self.reparent(child, parent, frame) {
                 moved += 1;
             }
         }
