@@ -58,12 +58,79 @@ Version info trích từ `.rsrc` (UTF-16):
 | **REA managed (`inspect_managed_artifact/members`)** | ✅ có | đọc metadata .NET, user strings, call edges |
 | **Frida (REA `start_frida_session` / `instrument_with_frida`)** | ✅ có (đã test spawn `cmd.exe`) | dùng cho **dynamic extraction** |
 | **Ghidra** | ✅ có (2026-11-07) | `GHIDRA_INSTALL_DIR=C:\Ghidra\ghidra_12.1.4_PUBLIC`, `JAVA_HOME=JDK 25`; REA 6.8.0 **chỉ nhận dòng 12.1.x** (verified 12.1.4) và Java ≥ 21 64-bit. **Ghidra 12.2 bị từ chối** (version gate). `rea doctor` báo healthy; import headless đã test thành công |
-| **Rizin** | ❌ thiếu binary | cần `REA_RIZIN_COMMAND` |
+| **Rizin** | ✅ có (2026-11-08) | execute_rizin_command / izin_debug_command khả dụng; disassembly tại VA **tức thời**, không cần auto-analysis (dùng cho câu hỏi nhanh trước khi bật Ghidra) |
 | **IDA / JEB** | ❌ chưa cấu hình | `REA_IDA_MCP_CONFIG` / JEB MCP |
 | **Hopper** | ❌ macOS-only | không dùng trên Windows |
 | **Kuna** | ❌ chưa hỗ trợ PE | chỉ ELF/Mach-O |
 
 ⇒ Không có decompiler **không** đồng nghĩa "không thể": vẫn còn objdump + đọc byte + quét mẫu lệnh + Frida.
+
+### 2.1. Vì sao lệnh Ghidra qua MCP hay `Request timed out` — và cách khắc phục triệt để (2026-11-08)
+
+**Triệu chứng:** `open_binary` chạy được nhưng `search_procedures` / `list_procedures` / `analyze_function` trả
+`Error: Request timed out`. Thử lại nhiều lần vẫn vậy, càng thử càng chậm.
+
+**Nguyên nhân (đo được, không suy đoán):**
+
+| Tầng | Hạn mặc định | Điều xảy ra |
+| :--- | :--- | :--- |
+| DSH MCP client (`@deepseek-ai/dsh-mcp-client`) | **60.000 ms** (`toolCallTimeoutMs`) | cắt `tools/call` khi Ghidra còn đang import + auto-analysis |
+| REA (`ghidra.startup_timeout_ms`) | 330.000 ms | REA vẫn đang chờ Ghidra nên chưa kịp trả lỗi |
+| Ghidra headless | — | import + auto-analysis `z_unpacked.exe` (19,6 MB) **vượt 60 s** |
+
+**Điểm chí tử:** REA ghi rõ *"Cancelling an active Ghidra request terminates its ephemeral database… the next provider
+query imports the original artifact again"*. Client cắt call ⇒ REA **vứt database tạm** ⇒ lần sau phân tích **lại từ
+đầu** ⇒ lại vượt 60 s ⇒ vòng lặp không bao giờ xong. Vì thế "thử lại" không bao giờ cứu được.
+
+**Cách khắc phục (đã áp dụng, hot-reload không cần khởi động lại app):** thêm vào
+`%USERPROFILE%\.dsh\profiles\<profile>\cordis.patch.yml` (patch layer của profile, tính theo `id` nên **phải restate
+đủ config** của row):
+
+```yaml
+- id: rea-mcp
+  config:
+    serverName: rea
+    transport: stdio
+    command: npx
+    args: [-y, rea-agents@6.8.0, mcp]   # pin version, tránh @latest đổi ngầm
+    toolCallTimeoutMs: 1800000          # 30 phút: đủ cho lần phân tích đầu
+    failOnStartupError: false
+```
+
+Và hạn nội bộ của REA (phiên, không cần restart app):
+
+```text
+update_analysis_settings  ghidra.startup_timeout_ms = 540000   (9 phút; phải THẤP hơn client)
+update_analysis_settings  ghidra.decompile_timeout_seconds = 120  (chặn 1 hàm decompile treo)
+```
+
+**Quy tắc vận hành (bắt buộc):**
+1. **Mở đúng artifact** — mọi VA trong [`docs/tasks/FEAT-10/RE-FINDINGS.md`](tasks/FEAT-10/RE-FINDINGS.md) ứng với
+   `%TEMP%\z_unpacked.exe`, **19.681.280 byte**, `SHA-256 = 83BA1862E3D9ADC0651ED794B7F22F1BAA4A55E207C362ABCE6E1CCB8EC5421E`.
+   `D:\Games\Volam\Dev2021\Client2021\z_unpacked.exe` (9.475.072 byte, `07A95F98…`) là **bản unpack khác**, không có
+   cùng VA/symbol. Kiểm tra `binary_session`/`open_binary` trả đúng SHA trước khi kết luận.
+2. **Không huỷ call Ghidra đang chạy** (trừ khi chấp nhận mất toàn bộ phần đã phân tích).
+3. **Làm ấm session một lần** rồi giữ mở: call Ghidra đầu tiên trả giá auto-analysis (có thể vài phút), các call sau
+   trả trong vài giây. Đừng `close_binary` giữa chừng.
+4. **Việc nhẹ thì dùng đường nhanh, không cần Ghidra**: `inspect_with_objdump` (headers/sections/symbols/disassembly,
+   tức thời) và `read_bytes`/`inspect_pe_imports`/`inspect_pe_resources`.
+5. **Tên hàm trong tài liệu là nhãn do analyst đặt, không phải symbol của binary** — bản `z_unpacked.exe` **không có
+   PDB**, Ghidra hiển thị `FUN_00xxxxxx`. Vì Windows Ghidra P0 **không cho sửa database** (`annotate_native_function`
+   unsupported), nhãn không lưu lại giữa các session. Vì vậy **luôn đối chiếu bằng VA + SHA-256**, đừng grep theo tên.
+   Ví dụ đã xác nhận lại 2026-11-08: `0x00717100` = constructor `KWndScrollBar` (đặt vtable `PTR_FUN_00897324`, zero
+   `[this+0x194..0x1ac]`/`[this+0x3dc]`, gọi `FUN_0063add0(this + 0x1b0)` = `m_SlideBtn`) — khớp RE-FINDINGS §1.1.
+
+**Bảng chọn công cụ cho câu hỏi thường gặp:**
+
+| Câu hỏi | Công cụ | Thời gian |
+| :--- | :--- | :--- |
+| "Hàm này nhận/trả gì, gọi ai?" | `analyze_function <VA>` (sau khi session ấm) | ~giây |
+| "Đoạn mã tại VA này là gì?" | `procedure_assembly` / `read_function_instructions` | ~giây |
+| "Có chuỗi/import này không?" | `search_strings`, `inspect_pe_imports` | tức thời |
+| "Section/layout/entropy?" | `inspect_with_objdump`, `inspect_pe_*` | tức thời |
+| "Toàn bộ pseudocode?" | `procedure_pseudo_code` (giới hạn 120 s/hàm) | ~giây–phút |
+
+
 
 ---
 
