@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use jx2_render::{GraphicsContext, RenderConfig};
 use jx2_text::{AsfAlphaMode, FontSet};
 use jx2_ui::render::{collect_sprite_keys, PakSpriteSource, UiSpriteAtlas, DEFAULT_ATLAS_SIZE};
-use jx2_ui::{build_draw_list, RectI, UiRenderer, UiTree};
+use jx2_ui::{build_draw_list_at, RectI, UiRenderer, UiTree};
 use jx2_vfs::PakArchive;
 use wgpu::util::DeviceExt as _;
 
@@ -33,6 +33,7 @@ struct Args {
     width: u32,
     height: u32,
     list: bool,
+    time_ms: u32,
 }
 
 fn parse_args() -> Args {
@@ -43,6 +44,7 @@ fn parse_args() -> Args {
         width: 1280,
         height: 720,
         list: false,
+        time_ms: 0,
     };
     let mut iter = std::env::args().skip(1);
     while let Some(arg) = iter.next() {
@@ -165,7 +167,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let logos = FontSet::load_from_dir(&dir, AsfAlphaMode::Exact)?;
-    let draw_list = build_draw_list(&tree);
+    let draw_list = build_draw_list_at(&tree, args.time_ms);
     println!(
         "draw list: {} mục ({} quad, {} chữ), bỏ {} ẩn / {} cắt / {} rỗng",
         draw_list.len(),

@@ -3,7 +3,9 @@
 mod common;
 
 use common::tree_from;
-use jx2_ui::render::{build_draw_list, collect_sprite_keys, DrawItem, SpriteKey};
+use jx2_ui::render::{
+    build_draw_list, build_draw_list_at, collect_sprite_keys, DrawItem, SpriteKey,
+};
 use jx2_ui::{RectI, UiTree, WidgetFlags, WidgetState};
 
 fn quad_keys(tree: &UiTree) -> Vec<SpriteKey> {
@@ -264,6 +266,40 @@ fn stats_count_skips() {
     assert_eq!(list.stats.texts, 1);
     assert!(list.stats.skipped_hidden >= 1);
     assert!(list.stats.skipped_clipped >= 1);
+}
+
+#[test]
+fn moving_image_changes_frame_with_time() {
+    let tree = tree_from(
+        "[Main]\nWidth=200\nHeight=200\n\
+         [Anim]\n._WndType=WndMovingImage\n._Parent=Main\nWidth=40\nHeight=40\n\
+         _Image01=a.spr\n_Image02=b.spr\n_ImageSpeed=100\n_OffsetX=5\n_OffsetY=7\n",
+    );
+    let first = build_draw_list_at(&tree, 0);
+    let second = build_draw_list_at(&tree, 150);
+
+    let first_key = first.quads().next().expect("khung 1").key;
+    let second_key = second.quads().next().expect("khung 2").key;
+    assert_eq!(first_key, SpriteKey::from_path("a.spr", 0));
+    assert_eq!(second_key, SpriteKey::from_path("b.spr", 0));
+
+    let main = tree.find("Main").unwrap();
+    let anim = tree.find("Anim").unwrap();
+    let expected = tree.widget(anim).unwrap().absolute.translate(5, 7);
+    assert_eq!(first.quads().next().unwrap().dst, expected, "áp _OffsetX/Y");
+    let _ = main;
+}
+
+#[test]
+fn collect_sprite_keys_includes_moving_frames() {
+    let tree = tree_from(
+        "[Main]\nWidth=200\nHeight=200\n\
+         [Anim]\n._WndType=WndMovingImage\n._Parent=Main\nWidth=40\nHeight=40\n\
+         _Image01=a.spr\n_Image02=b.spr\n_ImageSpeed=100\n",
+    );
+    let keys = collect_sprite_keys(&tree);
+    assert!(keys.contains(&SpriteKey::from_path("a.spr", 0)));
+    assert!(keys.contains(&SpriteKey::from_path("b.spr", 0)));
 }
 
 #[test]

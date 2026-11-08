@@ -6,7 +6,7 @@
 > - **Báo cáo RE đầy đủ (bắt buộc đọc trước khi code):** [`RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Crate đích:** `crates/jx2-ui` (mới) — phụ thuộc `jx2-vfs`, `jx2-data`, `jx2-text`, `jx2-render`, `jx2-app`, `jx2-audio`
 > - **Branch tính năng (chỉ tạo sau khi User duyệt):** `feat/FEAT-10-widget-framework`
-> - **Trạng thái tổng:** `4/10 task` — **Task-10-01..10-04 hoàn thành** (2026-11-08), **đang chờ User duyệt để sang Task-10-05**.
+> - **Trạng thái tổng:** `5/10 task` — **Task-10-01..10-05 hoàn thành** (2026-11-08), **đang chờ User duyệt để sang Task-10-06**.
 
 ---
 
@@ -18,13 +18,13 @@
 | **Task-10-02** | `[x]` | 1 — Cây | **Widget tree + Hit-test + Input routing** (`WidgetId` arena, toạ độ tuyệt đối, clip, z-order, hover/press, kéo cửa sổ `Moveable`) | 5.0 | 10-01 | ✅ **5.657 widget**/221 layout, sâu 7; hit-test zero-alloc (0/20.000); 36 + 1 test xanh |
 | **Task-10-03** | `[x]` | 1 — Bố cục | **Layout engine** (`Dock`/`Stack`/`Canvas`, Padding/Margin, H/VAlignment, LastChildFill, `Strentch`, `AutoAglin`, `FollowMove/FollowSize`, ghi đè 1024/1280/1920) | 5.0 | 10-01, 10-02 | ✅ 221×3 viewport, **0,032 ms/cây** (release); 63 container thật; 20 + 4 test xanh |
 | **Task-10-04** | `[x]` | 1 — Render | **UI render pipeline** (draw list, atlas sprite, batch WGPU, scissor clip, chữ từ atlas glyph) | 5.0 | 10-02, FEAT-07, FEAT-08 | ✅ Render **3 màn hình thật** ra PNG, **0 sprite thiếu**, 14 mục → **6 batch**, 15 + 6 test xanh |
-| **Task-10-05** | `[ ]` | 2 — Control | **WndImage family + Text family** (`WndImage/Bg/Effect/MovingImage`, `WndText/RichText/PrefixText`) | 4.5 | 10-03, 10-04 | 1.064 `WndImage` + 956 `WndText` hiển thị đúng font/màu/căn lề/rich-text |
+| **Task-10-05** | `[x]` | 2 — Control | **WndImage family + Text family** (`WndImage/Bg/Effect/MovingImage`, `WndText/RichText/PrefixText`) | 4.5 | 10-03, 10-04 | ✅ Quét **5.657 widget**: 1.066 Image + 937 Text + 964 Button + 2 ảnh động; 3.935 spec đọc được, 0 panic; 6 + 18 test xanh |
 | **Task-10-06** | `[ ]` | 2 — Control | **Button family + Tooltip + SFX** (`WndButton`, `WndLabeledBtn/Button`, `WndPureTextBtn`, `WndHelpButton`, 4 trạng thái, `CheckBox`, `Script=`, âm thanh) | 5.0 | 10-04, FEAT-09 | Hover/press/disable đổi `Frame` đúng; phát SFX; toggle `CheckBox`; tooltip hiện đúng `$Tip` |
 | **Task-10-07** | `[ ]` | 2 — Control | **WndEdit** (caret nhấp nháy, chọn khối, `MaxLen`, `Password`, `Type`, IME tiếng Việt, Tab) | 4.5 | 10-05 | Gõ tiếng Việt có dấu không mất dấu; caret 500 ms; chặn vượt `MaxLen`; mask `Password=1` |
 | **Task-10-08** | `[ ]` | 2 — Control | **WndScrollBar + ScrollPanel + List/List2/List3** (Min/Max/PageSize/SlideBegin/SlideEnd, `WheelDelta`, highlight dòng) | 5.0 | 10-03, 10-05 | Kéo thumb cuộn đúng tỉ lệ; wheel cuộn; chọn dòng đổi màu theo `SelColor` |
 | **Task-10-09** | `[ ]` | 2 — Control | **WndPageSet/Page + WndObjectMatrix/ObjectBox/RoomMatrix + Drag-Drop** | 5.0 | 10-06, 10-08 | Tab chuyển trang; kéo icon ô này sang ô khác + ảnh ghost; thả ngoài = huỷ an toàn |
 | **Task-10-10** | `[ ]` | 3 — Shell | **DawnUiShell + Loader màn hình + Demo đối soát** (đăng ký `KUi*`, `Open("help")`, modal/SmartEsc hook, demo render màn hình thật, so ảnh gốc) | 5.0 | 10-04…10-09 | `cargo run -p jx2-ui --example ui_demo` render ≥ 3 màn hình thật; báo cáo so ảnh |
-| **TỔNG** | **4/10** | | | **49.0** | | |
+| **TỔNG** | **5/10** | | | **49.0** | | |
 
 > **Ghi chú lệch kế hoạch:** tài liệu FEAT-10 gốc ước lượng 6 task/30 h. Sau nghiên cứu thực địa (RE-FINDINGS), khối lượng tăng lên **10 task/49 h** vì phải bổ sung: layout engine (`Dock/Stack/Canvas`), render pipeline UI, ScrollBar/List, ObjectMatrix/Drag-Drop tách riêng, và Shell/loader. Đây là **điều chỉnh có bằng chứng**, không phải mở rộng tùy tiện.
 
@@ -64,6 +64,15 @@
 - **Lỗi thật phát hiện & sửa:** parser cắt mất space đầu/cuối của `$Text`/`$PrefixText` (77 + 156 giá trị trong dữ liệu thật bị ảnh hưởng); texture `*Srgb` làm sai màu (đổi sang `Rgba8Unorm`).
 - **Chưa chốt (ghi rõ):** đối soát pixel với ảnh client gốc, FPS thật, `Trans` (U12), `Strentch` (U11), sprite DDS — dời sang Task-10-10.
 - Chi tiết: [`Task-10-04.md`](Task-10-04.md) §6, §7.
+
+### 1.5. Kết quả Task-10-05 (2026-11-08)
+
+- **Bộ điều khiển tập trung:** `crates/jx2-ui/src/widgets/` — `Behavior` (17 loại) + `ImageSpec`/`MovingImageSpec`/`TextSpec`/`RichSpec`; `draw_list` giờ **chỉ** hỏi `widgets::*`, không tự đọc thuộc tính nữa.
+- **Phân bố hành vi đo được trên 5.657 widget:** Window 2.502 · Image 1.066 · Button 964 · Text 937 · ObjectGrid 101 · Jigsaw 24 · RichText 16 · List 15 · ScrollBar 11 · PrefixText 8 · Edit 4 · ScrollPanel 4 · Progress 3 · ModelView 2.
+- **Điểm mới có ý nghĩa:** ảnh động `_ImageNN` **lần đầu vẽ đúng** (2 widget/12 khung; phát hiện section như `[PetViewBgs]` **không** khai báo `WndMovingImage`); `MaxLen` cắt theo ký tự Unicode; `Password`; rich-text 16 span + 5 `embedpic` ở `0x3FE8B771`.
+- **Không hồi quy:** render `0x002F184F` **byte-identical** (SHA-256 `b50ef6b0…`) sau refactor.
+- **Còn thiếu (ghi rõ):** `PrefixColor`/`PrefixBorderColor` chưa tách màu; 9-slice cho `Strentch` chưa làm; ngữ nghĩa `_ImageSpeed` (U18) và `Frame=255` (U19) chưa chốt.
+- Chi tiết: [`Task-10-05.md`](Task-10-05.md) §6, §7.
 
 ---
 

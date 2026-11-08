@@ -26,8 +26,10 @@ use std::sync::Arc;
 use jx2_vfs::hash_bytes;
 
 use crate::geometry::RectI;
-use crate::layout::WndClass;
-use crate::tree::{UiTree, WidgetFlags, WidgetId, WidgetState};
+use crate::tree::{UiTree, WidgetFlags, WidgetId};
+use crate::widgets::image::{self, image_spec, moving_frame_at, moving_image_spec};
+use crate::widgets::registry::is_sprite_class;
+use crate::widgets::text::text_spec;
 
 /// Khoá một khung sprite: mã băm đường dẫn + chỉ số khung.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -175,13 +177,18 @@ impl DrawList {
     }
 }
 
-/// Dựng draw list cho toàn bộ cây.
-pub fn build_draw_list(tree: &UiTree) -> DrawList {
+/// Dựng draw list cho toàn bộ cây tại thời điểm `elapsed_ms` (dùng cho ảnh động).
+pub fn build_draw_list_at(tree: &UiTree, elapsed_ms: u32) -> DrawList {
     let mut list = DrawList::default();
     for root in tree.roots() {
-        visit(tree, *root, &mut list, 0);
+        visit(tree, *root, &mut list, 0, elapsed_ms);
     }
     list
+}
+
+/// Dựng draw list ở thời điểm 0 (khung hình đầu của ảnh động).
+pub fn build_draw_list(tree: &UiTree) -> DrawList {
+    build_draw_list_at(tree, 0)
 }
 
 /// Thu **mọi** khung sprite mà cây có thể cần vẽ, gồm mọi trạng thái nút.
@@ -197,9 +204,15 @@ pub fn collect_sprite_keys(tree: &UiTree) -> Vec<SpriteKey> {
         {
             continue;
         }
-        if !class_draws_sprite(&widget.class) {
+        if !is_sprite_class(&widget.class) {
             continue;
         }
+
+        // Ảnh động: nạp toàn bộ khung `_ImageNN`.
+        if let Some(spec) = moving_image_spec(widget) {
+            keys.extend(spec.frames.iter().copied());
+        }
+
         let Some(path) = widget.props.get_bytes("Image") else {
             continue;
         };
@@ -210,7 +223,7 @@ pub fn collect_sprite_keys(tree: &UiTree) -> Vec<SpriteKey> {
         for key in ["Frame", "Up", "Down", "Over", "OverFrame", "DisableFrame"] {
             if let Some(frame) = widget.props.get_i32(key) {
                 if frame >= 0 {
-                    keys.push(SpriteKey::from_path_bytes(path, clamp_frame(frame)));
+                    keys.push(SpriteKey::from_path_bytes(path, image::clamp_frame(frame)));
                 }
             }
         }
@@ -220,7 +233,7 @@ pub fn collect_sprite_keys(tree: &UiTree) -> Vec<SpriteKey> {
     keys
 }
 
-fn visit(tree: &UiTree, id: WidgetId, list: &mut DrawList, depth: usize) {
+fn visit(tree: &UiTree, id: WidgetId, list: &mut DrawList, depth: usize, elapsed_ms: u32) {
     if depth > 128 {
         return;
     }
@@ -242,7 +255,7 @@ fn visit(tree: &UiTree, id: WidgetId, list: &mut DrawList, depth: usize) {
     }
 
     let before = list.items.len();
-    emit_widget(tree, id, &mut list.items, &mut list.stats);
+    emit_widget(tree, id, &mut list.items, &mut list.stats, elapsed_ms);
     let emitted = list.items.len() > before;
 
     if !emitted {
@@ -251,207 +264,72 @@ fn visit(tree: &UiTree, id: WidgetId, list: &mut DrawList, depth: usize) {
 
     let children: Vec<WidgetId> = tree.children(id).map(|child| child.id).collect();
     for child in children {
-        visit(tree, child, list, depth + 1);
+        visit(tree, child, list, depth + 1, elapsed_ms);
     }
 }
 
-fn emit_widget(tree: &UiTree, id: WidgetId, items: &mut Vec<DrawItem>, stats: &mut DrawStats) {
+fn emit_widget(
+    tree: &UiTree,
+    id: WidgetId,
+    items: &mut Vec<DrawItem>,
+    stats: &mut DrawStats,
+    elapsed_ms: u32,
+) {
     let Some(widget) = tree.widget(id) else {
         return;
     };
     let scissor = widget.clip;
 
-    // 1. Sprite (nếu lớp này có ảnh).
-    if class_draws_sprite(&widget.class) {
-        if let Some(key) = sprite_key(widget, &widget.class) {
+    // 1. Sprite: ưu tiên chuỗi động `_ImageNN`, ngược lại ảnh tĩnh `Image`.
+    //
+    // Lưu ý dữ liệu thật: section dùng `_ImageNN` **không** khai báo
+    // `._WndType=WndMovingImage` (ví dụ `[PetViewBgs]` hoàn toàn không có `._WndType`
+    // ⇒ `WndWindow`), nên phải dò `_ImageNN` trước thay vì chỉ dựa vào lớp.
+    if is_sprite_class(&widget.class) {
+        let quad = if let Some(spec) = moving_image_spec(widget) {
+            moving_frame_at(&spec, elapsed_ms)
+                .map(|key| (key, spec.offset, spec.stretch, [255u8, 255, 255, 255]))
+        } else {
+            image_spec(widget).map(|spec| (spec.key, (0, 0), spec.stretch, spec.tint))
+        };
+        if let Some((key, offset, stretch, tint)) = quad {
+            let dst = widget.absolute.translate(offset.0, offset.1);
             items.push(DrawItem::Quad(UiQuad {
                 widget: id,
                 key,
-                dst: widget.absolute,
-                tint: tint_of(widget),
+                dst,
+                tint,
                 scissor,
-                stretch: widget.props.get_bool("Strentch").unwrap_or(false),
+                stretch,
             }));
             stats.quads += 1;
         }
     }
 
     // 2. Chữ (nếu lớp này có nội dung).
-    if let Some(text) = text_of(widget) {
-        if !text.trim().is_empty() {
-            let (color, border) = colors_of(widget);
-            items.push(DrawItem::Text(UiTextCmd {
-                widget: id,
-                text: Arc::from(text.as_ref()),
-                font: font_of(widget),
-                color,
-                border,
-                rect: widget.absolute,
-                h_align: widget
-                    .props
-                    .get_i32("HAlign")
-                    .map(|value| value.clamp(0, 2) as u8)
-                    .unwrap_or(0),
-                v_align: widget
-                    .props
-                    .get_i32("VAlign")
-                    .map(|value| value.clamp(0, 2) as u8)
-                    .unwrap_or(0),
-                multiline: widget.props.get_bool("MultiLine").unwrap_or(false),
-                row_space: widget
-                    .props
-                    .get_i32("RowSpace")
-                    .or_else(|| widget.props.get_i32("RowSpacing"))
-                    .unwrap_or(0),
-                scissor,
-            }));
-            stats.texts += 1;
-        }
-    }
-}
-
-/// Lớp có vẽ sprite từ `Image=` hay không.
-fn class_draws_sprite(class: &WndClass) -> bool {
-    matches!(
-        class,
-        WndClass::WndImage
-            | WndClass::WndImageBg
-            | WndClass::WndImageEffect
-            | WndClass::WndMovingImage
-            | WndClass::WndButton
-            | WndClass::WndLabeledBtn
-            | WndClass::WndLabeledButton
-            | WndClass::WndPureTextBtn
-            | WndClass::WndHelpButton
-            | WndClass::WndFlashLabeledButton
-            | WndClass::WndWindow
-            | WndClass::WndObjectBox
-            | WndClass::WndScrollBar
-            | WndClass::WndPage
-            | WndClass::Jigsaw
-            | WndClass::Jigsaw2
-    )
-}
-
-fn sprite_key(widget: &crate::tree::Widget, class: &WndClass) -> Option<SpriteKey> {
-    // `Image` phải đọc dạng **byte gốc** — dữ liệu thật là đường dẫn GBK.
-    let path = widget.props.get_bytes("Image")?;
-    if path.is_empty() {
-        return None;
-    }
-    let frame = frame_for_state(widget, class);
-    Some(SpriteKey::from_path_bytes(path, frame))
-}
-
-/// Chọn chỉ số khung theo trạng thái (đầy đủ ở Task-10-06; ở đây chỉ `Frame`/`Up`).
-fn frame_for_state(widget: &crate::tree::Widget, class: &WndClass) -> u16 {
-    let disabled =
-        widget.flags.contains(WidgetFlags::DISABLED) || widget.state == WidgetState::Disabled;
-
-    if is_button_class(class) {
-        if disabled {
-            // `DisableFrame=-1` (rất phổ biến trong dữ liệu thật) nghĩa là "không có
-            // khung disable" ⇒ dùng khung thường, không rơi xuống Down/Over.
-            return widget
-                .props
-                .get_i32("DisableFrame")
-                .filter(|frame| *frame >= 0)
-                .map(clamp_frame)
-                .or_else(|| widget.props.get_i32("Up").map(clamp_frame))
-                .or_else(|| widget.props.get_i32("Frame").map(clamp_frame))
-                .unwrap_or(0);
-        }
-        let pressed = widget.state == WidgetState::Pressed;
-        if pressed {
-            if let Some(frame) = widget.props.get_i32("Down") {
-                return clamp_frame(frame);
-            }
-        }
-        let hovered = widget.state == WidgetState::Hover;
-        if hovered {
-            if let Some(frame) = widget
-                .props
-                .get_i32("Over")
-                .or_else(|| widget.props.get_i32("OverFrame"))
-            {
-                return clamp_frame(frame);
-            }
-        }
-        if let Some(frame) = widget.props.get_i32("Up") {
-            return clamp_frame(frame);
-        }
-    }
-
-    widget.props.get_i32("Frame").map(clamp_frame).unwrap_or(0)
-}
-
-fn is_button_class(class: &WndClass) -> bool {
-    matches!(
-        class,
-        WndClass::WndButton
-            | WndClass::WndLabeledBtn
-            | WndClass::WndLabeledButton
-            | WndClass::WndPureTextBtn
-            | WndClass::WndHelpButton
-            | WndClass::WndFlashLabeledButton
-    )
-}
-
-fn clamp_frame(value: i32) -> u16 {
-    value.clamp(0, u16::MAX as i32) as u16
-}
-
-fn tint_of(widget: &crate::tree::Widget) -> [u8; 4] {
-    // NGỮ NGHĨA `Trans` CHƯA CHỐT (U12, RE-FINDINGS §10): tạm giữ trắng đục để
-    // không làm sai màu; Task-10-10 sẽ đối soát bằng ảnh chụp.
-    let _ = widget.props.get_i32("Trans");
-    [255, 255, 255, 255]
-}
-
-fn colors_of(widget: &crate::tree::Widget) -> ([u8; 3], Option<[u8; 3]>) {
-    let color = widget.props.get_color("Color").unwrap_or([255, 255, 255]);
-    let border = widget.props.get_color("BorderColor");
-    (color, border)
-}
-
-fn font_of(widget: &crate::tree::Widget) -> u16 {
-    widget
-        .props
-        .get_i32("Font")
-        .map(|value| value.clamp(1, 200) as u16)
-        .unwrap_or(12)
-}
-
-/// Nội dung chữ của widget (ghép `$PrefixText` nếu có).
-fn text_of(widget: &crate::tree::Widget) -> Option<Arc<str>> {
-    let class = &widget.class;
-    let main_key: &str = match class {
-        WndClass::WndText | WndClass::WndRichText | WndClass::WndEdit => "$Text",
-        WndClass::WndPrefixText => "$Text",
-        WndClass::WndLabeledBtn
-        | WndClass::WndLabeledButton
-        | WndClass::WndPureTextBtn
-        | WndClass::WndFlashLabeledButton => "$Label",
-        WndClass::WndButton | WndClass::WndHelpButton => "$Label",
-        _ => return None,
-    };
-
-    let main = widget.props.get_text(main_key);
-    let prefix = widget.props.get_text("$PrefixText");
-
-    match (prefix, main) {
-        (Some(prefix), Some(main)) if !prefix.trim().is_empty() => {
-            Some(Arc::from(format!("{prefix}{main}")))
-        }
-        (_, Some(main)) => Some(Arc::from(main.as_ref())),
-        (Some(prefix), None) if !prefix.trim().is_empty() => Some(Arc::from(prefix.as_ref())),
-        _ => None,
+    if let Some(spec) = text_spec(widget) {
+        items.push(DrawItem::Text(UiTextCmd {
+            widget: id,
+            text: spec.text,
+            font: spec.font,
+            color: spec.color,
+            border: spec.border,
+            rect: widget.absolute,
+            h_align: spec.h_align,
+            v_align: spec.v_align,
+            multiline: spec.multiline,
+            row_space: spec.row_space,
+            scissor,
+        }));
+        stats.texts += 1;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::WndClass;
+    use crate::widgets::registry::is_button_class;
 
     #[test]
     fn sprite_key_hashes_raw_bytes() {
@@ -461,11 +339,11 @@ mod tests {
     }
 
     #[test]
-    fn class_sprite_matrix() {
-        assert!(class_draws_sprite(&WndClass::WndImage));
-        assert!(class_draws_sprite(&WndClass::WndButton));
-        assert!(!class_draws_sprite(&WndClass::WndText));
-        assert!(!class_draws_sprite(&WndClass::WndScrollPanel));
+    fn sprite_class_matrix_comes_from_registry() {
+        assert!(is_sprite_class(&WndClass::WndImage));
+        assert!(is_sprite_class(&WndClass::WndButton));
+        assert!(!is_sprite_class(&WndClass::WndText));
+        assert!(!is_sprite_class(&WndClass::WndScrollPanel));
     }
 
     #[test]

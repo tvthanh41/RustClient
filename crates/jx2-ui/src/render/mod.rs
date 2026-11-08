@@ -7,8 +7,8 @@ pub mod sprites;
 
 pub use atlas::{AtlasEntry, UiSpriteAtlas, DEFAULT_ATLAS_SIZE};
 pub use draw_list::{
-    build_draw_list, collect_sprite_keys, DrawItem, DrawList, DrawStats, SpriteKey, UiQuad,
-    UiTextCmd,
+    build_draw_list, build_draw_list_at, collect_sprite_keys, DrawItem, DrawList, DrawStats,
+    SpriteKey, UiQuad, UiTextCmd,
 };
 pub use renderer::{Batch, PreparedDraw, RenderStats, UiRenderer, UiVertex};
 pub use sprites::{PakSpriteSource, SpriteError, SpriteSource};

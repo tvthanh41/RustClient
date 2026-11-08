@@ -258,6 +258,21 @@ $Label=...                               ; nhãn nút
 | `WndRoomMatrix` | 1 | `HUnits`, `VUnits`, `UnitBorder`, `LockImg` |
 | `RichTextBox` | 1 | `MultiLine`, `$Text`, `ScrollOffsetX` |
 
+**Phân bố hành vi đo lại bằng code (Task-10-05, 2026-11-08) — 5.657 widget:**
+
+| Hành vi | Số | | Hành vi | Số |
+| :--- | ---: | :--- | :--- | ---: |
+| `Window` (gồm section **không** có `._WndType`) | 2.502 | | `Jigsaw` | 24 |
+| `Image` (`WndImage`+`Bg`+`Effect`) | 1.066 | | `RichText` | 16 |
+| `Button` (6 lớp nút) | 964 | | `List` | 15 |
+| `Text` | 937 | | `ScrollBar` | 11 |
+| `ObjectGrid` (Box/Matrix/RoomMatrix) | 101 | | `PrefixText` | 8 |
+| | | | `Edit` / `ScrollPanel` / `Progress` / `ModelView` | 4 / 4 / 3 / 2 |
+
+Số khác: **2.622** widget có sprite (287 `Strentch=1`, 3 `Penetrable`); **1.313** lệnh chữ (**22.007** ký tự); **2** widget dùng `_ImageNN` (**12** khung); **8** rich-text có nội dung.
+
+> **Quan trọng:** số `Window` (2.502) lớn hơn hẳn `WndWindow` khai báo (549) vì **mọi section thiếu `._WndType` đều mặc định `WndWindow`** (parser Task-10-01 + 1 `._WndType` rỗng). Đây là lý do `[PetViewBgs]` (dùng `_ImageNN`) vẫn là `Window` — xem U20.
+
 > **Quan trọng (derived):** `WndEdit` chỉ có 12 khoá riêng và **kế thừa toàn bộ `WndText`** (`Password`, `MaxLen`, `TabStop`, `SelectedTextBkColor` xuất hiện trong khối `WndText`) ⇒ trong Rust nên thiết kế `TextWidget` là **base**, `EditWidget` **mở rộng** (hoặc dùng composition `TextField`).
 > Tương tự `WndLabeledBtn`/`WndLabeledButton` là **cùng một lớp với 2 bí danh**; `WndScrollPanel`/`WndScrollBar`/`WndList` chia sẻ mô hình cuộn.
 
@@ -436,6 +451,9 @@ Ví dụ (đầy đủ trong dump): `KUiBag`, `KUiEquipPad`, `KUiChatCentre`, `K
 | **U12** | `Trans` (190 lần) nghĩa là gì (alpha đều? colorkey?) | unknown — Task-10-04 **giữ tint trắng đục** để không làm sai màu | Task-10-10: so ảnh crop vùng có `Trans=1` |
 | **U16** | Ý nghĩa `UseLayout=1` (45 section, **không bao giờ** đi cùng `LayOut_Type`) | unknown | Task-10-15 (FEAT-15) khi dựng màn hình cụ thể; engine hiện chỉ ghi nhận cờ |
 | **U17** | **Khoảng trắng trong chuỗi hiển thị là có nghĩa** (77 giá trị có space đầu, 156 có space cuối trên 3.095 khoá `$`) | observed — Task-10-04 sửa parser để **giữ nguyên** space của `$…` | Đã sửa + test; không cần kiểm chứng thêm |
+| **U18** | Ngữ nghĩa `_ImageSpeed=5` (2 section, 12 khung `_ImageNN`) | unknown — Task-10-05 tạm hiểu là **ms/khung**, nhưng 5 ms ⇒ 200 fps (vô lý) ⇒ có thể là tick 50 ms hoặc hệ số chia | Task-10-10: quay video/so 2 khung liên tiếp trên client thật |
+| **U19** | `Frame=255` (257 mẫu; 218 trên nút) là **sentinel "không có khung"** hay khung thật? | unknown — Task-10-05 **giữ nguyên** giá trị, chỉ kẹp theo `sprite.frame_count()`; các giá trị lớn khác (179/184/185/192/197/198/202/233/254) chắc chắn là khung thật | Cần kiểm tra `frame_count()` của đúng các `.spr` đó; nếu < 256 ⇒ 255 là sentinel |
+| **U20** | `_ImageNN` xuất hiện ở section **không** khai báo `WndMovingImage` (ví dụ `[PetViewBgs]` không có `._WndType`) | observed — Task-10-05 dò `_ImageNN` cho **mọi** lớp có sprite thay vì dựa vào lớp | Đã sửa; giữ làm quy tắc |
 
 ---
 

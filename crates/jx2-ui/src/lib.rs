@@ -11,7 +11,8 @@
 //! | Task-10-02 | **Widget tree, hit-test, input routing, kéo cửa sổ** | ✅ |
 //! | Task-10-03 | **Layout engine** (`Dock`/`Stack`/`Canvas`, đa độ phân giải) | ✅ |
 //! | Task-10-04 | **Render pipeline UI** (draw list, atlas sprite, batch WGPU, chữ) | ✅ |
-//! | Task-10-05…09 | Các nhóm control | chưa |
+//! | Task-10-05 | **Nhóm control ảnh + chữ** (`widgets`: `Image`, `MovingImage`, `Text`, `RichText`) | ✅ |
+//! | Task-10-06…09 | Các nhóm control còn lại (button, edit, scroll/list, matrix) | chưa |
 //! | Task-10-10 | `DawnUiShell` + demo + đối soát ảnh | chưa |
 //!
 //! ## Nguồn dữ liệu
@@ -68,6 +69,7 @@ pub mod geometry;
 pub mod layout;
 pub mod render;
 pub mod tree;
+pub mod widgets;
 
 pub use error::UiError;
 pub use event::{DispatchResult, MouseButton, UiAction, UiEvent, UiResponse, WindowDrag};
@@ -79,8 +81,11 @@ pub use layout::{
     Orientation, PropEntry, PropertyBag, RawValue, VAlign, WidgetDef, WndClass,
 };
 pub use render::{
-    build_draw_list, collect_sprite_keys, Batch, DrawItem, DrawList, DrawStats, PakSpriteSource,
-    PreparedDraw, RenderStats, SpriteError, SpriteKey, SpriteSource, UiQuad, UiRenderer,
-    UiSpriteAtlas, UiTextCmd, UiVertex,
+    build_draw_list, build_draw_list_at, collect_sprite_keys, Batch, DrawItem, DrawList, DrawStats,
+    PakSpriteSource, PreparedDraw, RenderStats, SpriteError, SpriteKey, SpriteSource, UiQuad,
+    UiRenderer, UiSpriteAtlas, UiTextCmd, UiVertex,
 };
 pub use tree::{UiTree, Widget, WidgetArena, WidgetFlags, WidgetId, WidgetState};
+pub use widgets::{
+    behavior_for, image_spec, moving_image_spec, rich_text_spec, text_spec, Behavior,
+};
