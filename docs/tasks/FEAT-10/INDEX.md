@@ -6,7 +6,7 @@
 > - **Báo cáo RE đầy đủ (bắt buộc đọc trước khi code):** [`RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Crate đích:** `crates/jx2-ui` (mới) — phụ thuộc `jx2-vfs`, `jx2-data`, `jx2-text`, `jx2-render`, `jx2-app`, `jx2-audio`
 > - **Branch tính năng (chỉ tạo sau khi User duyệt):** `feat/FEAT-10-widget-framework`
-> - **Trạng thái tổng:** `10/10 task` — **Task-10-01..10-10 hoàn thành** và **đã merge về `main`** (merge commit `7514590`, 2026-11-08).
+> - **Trạng thái tổng:** `10/11 task` — **Task-10-01..10-10 hoàn thành**; **Task-10-11 (fix bug)** đang chờ phê duyệt triển khai.
 
 ---
 
@@ -24,7 +24,8 @@
 | **Task-10-08** | `[x]` | 2 — Control | **WndScrollBar + ScrollPanel + List/List2/List3** (Min/Max/PageSize/Slide, `WheelDelta`, highlight) | 5.0 | 10-03, 10-05 | ✅ U4 **đã chốt** (slide tương đối trong widget, 11/11 mẫu); thumb 6 tổ hợp khớp tay; list 10k dòng **836 ns/frame**; 9 test xanh |
 | **Task-10-09** | `[x]` | 2 — Control | **WndPageSet/Page + WndObjectMatrix/ObjectBox/RoomMatrix + Drag-Drop** | 5.0 | 10-06, 10-08 | ✅ 18/18 matrix dựng hình học (mẫu 10×6, 41×39 px/ô, border 2); kéo–thả 9 test (ngưỡng 4 px, ghost không chặn hit-test); `Segment`→UV; **U2/U15** ghi rõ chưa đối chứng |
 | **Task-10-10** | `[x]` | 3 — Shell | **DawnUiShell** + nạp màn hình + modal/SmartEsc + demo đối soát | 6.0 | 10-02…10-09 | ✅ 221 layout; 3 màn hình PNG; modal chặn input (`ScreenId`); SmartEsc 1 modal/lần; CPU 68.7 µs/frame; **0/3 ảnh gốc** ⇒ ghi "chưa đối soát" |
-| **TỔNG** | **10/10** | | | **49.0** | | |
+| **Task-10-11** | `[ ]` | 3 — Shell | **Fix Shell & Renderer Parity** (ScreenId LIFO close, màu chữ GPU, kéo cửa sổ `Moveable`, đa tầng draw_list, caret/tooltip, `tick`) | 4.5 | 10-10 | Sửa 7 lỗi phát hiện sau review mã nguồn triển khai FEAT-10 |
+| **TỔNG** | **10/11** | | | **53.5** | | |
 
 > **Ghi chú lệch kế hoạch:** tài liệu FEAT-10 gốc ước lượng 6 task/30 h. Sau nghiên cứu thực địa (RE-FINDINGS), khối lượng tăng lên **10 task/49 h** vì phải bổ sung: layout engine (`Dock/Stack/Canvas`), render pipeline UI, ScrollBar/List, ObjectMatrix/Drag-Drop tách riêng, và Shell/loader. Đây là **điều chỉnh có bằng chứng**, không phải mở rộng tùy tiện.
 

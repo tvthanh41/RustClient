@@ -20,7 +20,7 @@
 | **FEAT-07** | Sprite 2D & Model 3D Paperdoll | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-07/INDEX.md`](FEAT-07/INDEX.md) |
 | **FEAT-08** | Font Chữ, TCVN3 & Rich-Text | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
 | **FEAT-09** | Âm Thanh SFX & Nhạc Nền BGM | 4 | 4 | 0 | 0 | [`docs/tasks/FEAT-09/INDEX.md`](FEAT-09/INDEX.md) |
-| **FEAT-10** | Khung Giao Diện DawnUI (57 controls) | 10 | 10 | 0 | 0 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-10/RE-FINDINGS.md) |
+| **FEAT-10** | Khung Giao Diện DawnUI (57 controls) | 11 | 10 | 0 | 1 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-10/RE-FINDINGS.md) |
 | **FEAT-11** | Thực Thể Thế Giới & State Machine | 6 | 0 | 0 | 6 | `docs/tasks/FEAT-11/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-12** | Di Chuyển, Tìm Đường A* & Bù Trễ | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-12/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-13** | Chiến Đấu, Võ Công & Đạn Đạo | 7 | 0 | 0 | 7 | `docs/tasks/FEAT-13/INDEX.md` (Chờ khởi tạo) |
