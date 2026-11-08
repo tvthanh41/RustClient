@@ -349,6 +349,167 @@ fn hover_sfx_respects_no_over_sound_on_real_data() {
 }
 
 #[test]
+fn real_button_label_is_vertically_centered_in_pixels() {
+    // Hồi quy cho lỗi "chữ go/exit bị lệch xuống 3 px": `LabelYOffset` là khoảng chèn
+    // từ mép TRÊN, không phải độ lệch thêm vào vị trí căn giữa.
+    let Some(pak) = open_ui_pak() else { return };
+    let data_dir = std::path::Path::new(common::CLIENT_DATA_DIR);
+    if !data_dir.join("font.pak").exists() {
+        return;
+    }
+    let layouts = load_all_layouts_from_pak(&pak);
+    let Some(doc) = layouts.iter().find(|doc| doc.hash == 0x002F_184F) else {
+        return;
+    };
+
+    let mut tree = UiTree::from_layout(doc);
+    let root = tree.root().unwrap();
+    tree.set_local_rect(root, RectI::new(10, 10, 280, 450));
+    tree.apply_layout(jx2_ui::LayoutViewport::new(300, 470));
+
+    let target = tree
+        .arena()
+        .iter()
+        .find(|widget| {
+            button_spec(widget)
+                .map(|spec| spec.label.is_some())
+                .unwrap_or(false)
+                && tree.hit_test_interactive(PointI::new(
+                    widget.absolute.x + widget.absolute.width / 2,
+                    widget.absolute.y + widget.absolute.height / 2,
+                )) == Some(widget.id)
+        })
+        .map(|widget| (widget.id, widget.absolute));
+    let Some((id, rect)) = target else {
+        eprintln!("không tìm được nút có nhãn");
+        return;
+    };
+
+    let mut source = match jx2_ui::PakSpriteSource::from_data_dir(data_dir) {
+        Ok(source) => source,
+        Err(_) => return,
+    };
+    let Ok(fonts) = jx2_text::FontSet::load_from_dir(data_dir, jx2_text::AsfAlphaMode::Exact)
+    else {
+        return;
+    };
+    let Ok(context) = jx2_render::GraphicsContext::new_headless(300, 470, Default::default())
+    else {
+        return;
+    };
+
+    let mut atlas = jx2_ui::UiSpriteAtlas::new(2048);
+    atlas.fill_from(&mut source, &jx2_ui::collect_sprite_keys(&tree));
+    if atlas.is_empty() {
+        return;
+    }
+    let draw_list = jx2_ui::build_draw_list(&tree);
+    let mut renderer = jx2_ui::UiRenderer::new(
+        context.device(),
+        context.queue(),
+        context.texture_format,
+        &atlas,
+        &fonts,
+        (300, 470),
+    )
+    .unwrap();
+    let view = context.offscreen_view.as_ref().unwrap();
+    renderer.draw(
+        context.device(),
+        context.queue(),
+        view,
+        &draw_list,
+        &atlas,
+        Some(wgpu::Color::BLACK),
+    );
+
+    let pixels = readback(&context, 300, 470);
+    let mut min_y = i32::MAX;
+    let mut max_y = i32::MIN;
+    for y in rect.y..(rect.y + rect.height) {
+        for x in rect.x..(rect.x + rect.width) {
+            let index = ((y * 300 + x) * 4) as usize;
+            let (r, g, b) = (pixels[index], pixels[index + 1], pixels[index + 2]);
+            if r > 200 && g > 200 && b > 200 {
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+    assert!(min_y != i32::MAX, "phải tìm thấy pixel chữ trong nút");
+
+    let ink_center = (min_y + max_y) as f32 / 2.0;
+    let button_center = rect.y as f32 + rect.height as f32 / 2.0;
+    println!(
+        "ink y {min_y}..{max_y} (giữa {ink_center}), nút giữa {button_center}, lệch {:.1} px",
+        ink_center - button_center
+    );
+    assert!(
+        (ink_center - button_center).abs() <= 2.5,
+        "chữ phải nằm giữa nút (lệch {:.1} px, nút [{:?}] id {id})",
+        ink_center - button_center,
+        rect
+    );
+}
+
+fn readback(context: &jx2_render::GraphicsContext, width: u32, height: u32) -> Vec<u8> {
+    let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let unpadded = width * 4;
+    let padded = unpadded.div_ceil(align) * align;
+    let buffer = context.device().create_buffer(&wgpu::BufferDescriptor {
+        label: Some("button_test_readback"),
+        size: u64::from(padded) * u64::from(height),
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut copy = context
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("button_test_copy"),
+        });
+    copy.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: context.offscreen_target.as_ref().unwrap(),
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded),
+                rows_per_image: Some(height),
+            },
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    context.queue().submit(std::iter::once(copy.finish()));
+
+    let slice = buffer.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |result| {
+        let _ = tx.send(result);
+    });
+    context.instance.poll_all(true);
+    rx.recv().unwrap().unwrap();
+
+    let data = slice.get_mapped_range().unwrap();
+    let mut rgba = Vec::with_capacity((unpadded * height) as usize);
+    for row in 0..height {
+        let start = (row * padded) as usize;
+        rgba.extend_from_slice(&data[start..start + unpadded as usize]);
+    }
+    drop(data);
+    buffer.unmap();
+    rgba
+}
+
+#[test]
 fn click_emits_custom_sound_only_if_configured() {
     // Dữ liệu layout không có tên file click (U7) ⇒ chỉ có Click/Hover mặc định.
     let mut tree = tree_from(

@@ -312,7 +312,13 @@ fn emit_widget(
     if is_button_class(&widget.class) {
         if let Some(button) = button_spec(widget) {
             if let Some(label) = button.label {
-                let rect = widget.absolute.translate(0, label.y_offset);
+                // `LabelYOffset` = khoảng chèn từ mép TRÊN của nút (đo: 76% mẫu có
+                // `offset ≈ (Height − Font)/2`, tức chính là vị trí căn giữa). Vì thế
+                // khi khoá có mặt thì neo trên + offset, khi thiếu mới căn giữa.
+                let (rect, v_align) = match label.y_offset {
+                    Some(offset) => (widget.absolute.translate(0, offset), 0),
+                    None => (widget.absolute, label.v_align),
+                };
                 items.push(DrawItem::Text(UiTextCmd {
                     widget: id,
                     text: label.text,
@@ -321,7 +327,7 @@ fn emit_widget(
                     border: label.border,
                     rect,
                     h_align: label.h_align,
-                    v_align: label.v_align,
+                    v_align,
                     multiline: false,
                     row_space: 0,
                     scissor,

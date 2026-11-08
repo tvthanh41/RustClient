@@ -14,8 +14,7 @@ use std::path::{Path, PathBuf};
 use jx2_render::{GraphicsContext, RenderConfig};
 use jx2_text::{AsfAlphaMode, FontSet};
 use jx2_ui::render::{
-    build_draw_list, collect_sprite_keys, PakSpriteSource, UiSpriteAtlas,
-    DEFAULT_ATLAS_SIZE,
+    build_draw_list, collect_sprite_keys, PakSpriteSource, UiSpriteAtlas, DEFAULT_ATLAS_SIZE,
 };
 use jx2_ui::widgets::button::button_spec;
 use jx2_ui::widgets::image::frame_for_state;
@@ -66,11 +65,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut tree = UiTree::from_layout(doc);
     let root = tree.root().ok_or("layout không có gốc")?;
-    tree.set_local_rect(root, RectI::new(10, 10, size.0 as i32 - 20, size.1 as i32 - 20));
-    tree.apply_layout(jx2_ui::LayoutViewport::new(
-        size.0 as i32,
-        size.1 as i32,
-    ));
+    tree.set_local_rect(
+        root,
+        RectI::new(10, 10, size.0 as i32 - 20, size.1 as i32 - 20),
+    );
+    tree.apply_layout(jx2_ui::LayoutViewport::new(size.0 as i32, size.1 as i32));
 
     // Liệt kê nút có nhãn.
     let buttons: Vec<(jx2_ui::WidgetId, String, String)> = tree

@@ -43,8 +43,14 @@ pub struct ButtonLabel {
     pub h_align: u8,
     /// Căn dọc (nút mặc định **giữa** = 1).
     pub v_align: u8,
-    /// Lệch dọc của nhãn so với khung (`LabelYOffset`, 529 mẫu).
-    pub y_offset: i32,
+    /// `LabelYOffset` — **khoảng chèn từ mép trên** của nút (không phải độ lệch
+    /// thêm vào vị trí căn giữa).
+    ///
+    /// Đo trên 495 nút có nhãn: `LabelYOffset ≈ (Height − Font) / 2` ở **76%** mẫu
+    /// (±1 px), ví dụ `(offset 3, H 19, font 12)`, `(3, 20, 12)`, `(4, 22, 12)`.
+    /// Vì vậy khi khoá này **có mặt**, nhãn được vẽ từ mép trên + offset; khi
+    /// **thiếu**, nhãn mới căn giữa theo `VAlign`.
+    pub y_offset: Option<i32>,
 }
 
 /// Thông số đầy đủ của một nút.
@@ -180,7 +186,7 @@ pub fn button_spec(widget: &Widget) -> Option<ButtonSpec> {
                 .get_i32("VAlign")
                 .map(|value| value.clamp(0, 2) as u8)
                 .unwrap_or(1),
-            y_offset: widget.props.get_i32("LabelYOffset").unwrap_or(0),
+            y_offset: widget.props.get_i32("LabelYOffset"),
         })
     });
 
@@ -245,7 +251,7 @@ mod tests {
         assert_eq!(label.h_align, 1, "nút mặc định căn giữa");
         assert_eq!(label.v_align, 1);
         assert_eq!(label.font, 12);
-        assert_eq!(label.y_offset, 0);
+        assert_eq!(label.y_offset, None);
     }
 
     #[test]
@@ -264,7 +270,7 @@ mod tests {
         let normal = button_spec(&w).unwrap().label.unwrap();
         assert_eq!(normal.color, [166, 255, 202]);
         assert_eq!(normal.border, Some([0, 0, 0]));
-        assert_eq!(normal.y_offset, 3);
+        assert_eq!(normal.y_offset, Some(3));
 
         w.state = WidgetState::Hover;
         let hover = button_spec(&w).unwrap().label.unwrap();
