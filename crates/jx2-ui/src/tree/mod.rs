@@ -1,0 +1,701 @@
+//! Cây widget DawnUI: dựng từ [`LayoutDoc`], tính toạ độ tuyệt đối, cắt clip,
+//! hit-test theo z-order và điều phối sự kiện.
+//!
+//! ## Quan hệ cha–con
+//! Quan hệ lấy từ `._Parent` (đã resolve ở Task-10-01). Với các file không khai
+//! báo `._Parent`, parser đã gắn con vào `[Main]` (cờ `implicit_parent`) — hành vi
+//! **suy luận**, xem `docs/tasks/FEAT-10/RE-FINDINGS.md` §10-U1.
+//!
+//! ## Z-order
+//! Thứ tự khai báo trong file: widget khai báo **sau** nằm trên. Hit-test duyệt con
+//! từ **cuối về đầu** nên widget trên cùng được chọn trước.
+//!
+//! ## Clip
+//! Mặc định con **không** bị cắt theo khung cha (dữ liệu thật có trang trí nằm
+//! ngoài khung: `Main0` có `Left=-13`). Chỉ các lớp có cờ
+//! [`WidgetFlags::CLIPS_CHILDREN`] (scroll panel, list, rich-text) mới cắt nội dung
+//! con — đúng mô tả "scissor khi cuộn" của FEAT-10.
+
+pub mod arena;
+
+use std::sync::Arc;
+
+use crate::event::{DispatchResult, UiEvent, WindowDrag};
+use crate::geometry::{PointI, RectI};
+use crate::layout::{LayoutDoc, LayoutWarning, WidgetDef, WndClass};
+
+pub use arena::{Widget, WidgetArena, WidgetFlags, WidgetId, WidgetState};
+
+/// Toàn bộ cây giao diện của một màn hình (hoặc nhiều cửa sổ độc lập).
+#[derive(Debug)]
+pub struct UiTree {
+    pub(crate) arena: WidgetArena,
+    pub(crate) roots: Vec<WidgetId>,
+    pub(crate) layout_hash: u32,
+    pub(crate) warnings: Vec<LayoutWarning>,
+    pub(crate) hovered: Option<WidgetId>,
+    pub(crate) pressed: Option<WidgetId>,
+    pub(crate) captured: Option<WidgetId>,
+    pub(crate) focus: Option<WidgetId>,
+    pub(crate) drag: Option<WindowDrag>,
+}
+
+impl UiTree {
+    /// Dựng cây từ một layout đã parse.
+    pub fn from_layout(doc: &LayoutDoc) -> Self {
+        let mut arena = WidgetArena::new();
+        let mut ids: Vec<WidgetId> = Vec::with_capacity(doc.sections.len());
+
+        for (index, def) in doc.sections.iter().enumerate() {
+            let local = local_rect(def);
+            let flags = flags_for(def);
+            let mut widget = Widget::new(
+                Arc::clone(&def.name),
+                def.class.clone(),
+                index,
+                local,
+                def.props().clone(),
+            );
+            widget.flags = flags;
+            if flags.contains(WidgetFlags::DISABLED) {
+                widget.state = WidgetState::Disabled;
+            }
+            ids.push(arena.insert(widget));
+        }
+
+        // Nối cây theo `parent_index` (đã resolve, không có chu trình).
+        for (index, def) in doc.sections.iter().enumerate() {
+            let Some(parent_index) = def.parent_index else {
+                continue;
+            };
+            if let (Some(&parent_id), Some(&child_id)) = (ids.get(parent_index), ids.get(index)) {
+                link_child(&mut arena, parent_id, child_id);
+            }
+        }
+
+        let roots = doc
+            .sections
+            .iter()
+            .enumerate()
+            .filter(|(_, def)| def.parent_index.is_none())
+            .map(|(index, _)| ids[index])
+            .collect();
+
+        let mut tree = Self {
+            arena,
+            roots,
+            layout_hash: doc.hash,
+            warnings: doc.warnings.clone(),
+            hovered: None,
+            pressed: None,
+            captured: None,
+            focus: None,
+            drag: None,
+        };
+        tree.reflow();
+        tree
+    }
+
+    /// Mã băm entry `ui.pak` nguồn.
+    pub fn layout_hash(&self) -> u32 {
+        self.layout_hash
+    }
+
+    /// Cảnh báo dữ liệu kế thừa từ parser.
+    pub fn warnings(&self) -> &[LayoutWarning] {
+        &self.warnings
+    }
+
+    /// Số widget sống.
+    pub fn len(&self) -> usize {
+        self.arena.len()
+    }
+
+    /// Cây rỗng.
+    pub fn is_empty(&self) -> bool {
+        self.arena.is_empty()
+    }
+
+    /// Truy cập arena (đọc).
+    pub fn arena(&self) -> &WidgetArena {
+        &self.arena
+    }
+
+    /// Widget theo định danh.
+    pub fn widget(&self, id: WidgetId) -> Option<&Widget> {
+        self.arena.get(id)
+    }
+
+    /// Widget theo định danh (có thể sửa — tầng control dùng để đổi trạng thái).
+    pub fn widget_mut(&mut self, id: WidgetId) -> Option<&mut Widget> {
+        self.arena.get_mut(id)
+    }
+
+    /// Danh sách cửa sổ gốc theo thứ tự khai báo (cuối = trên cùng).
+    pub fn roots(&self) -> &[WidgetId] {
+        &self.roots
+    }
+
+    /// Cửa sổ gốc đầu tiên (thường là `[Main]`).
+    pub fn root(&self) -> Option<WidgetId> {
+        self.roots.first().copied()
+    }
+
+    /// Duyệt con trực tiếp theo thứ tự khai báo.
+    pub fn children(&self, id: WidgetId) -> Children<'_> {
+        Children {
+            arena: &self.arena,
+            next: self.arena.get(id).and_then(|widget| widget.first_child),
+            reverse: false,
+        }
+    }
+
+    /// Duyệt con trực tiếp từ trên xuống (z-order giảm dần).
+    pub fn children_rev(&self, id: WidgetId) -> Children<'_> {
+        Children {
+            arena: &self.arena,
+            next: self.arena.get(id).and_then(|widget| widget.last_child),
+            reverse: true,
+        }
+    }
+
+    /// Tìm widget theo tên section (không phân biệt hoa thường).
+    pub fn find(&self, name: &str) -> Option<WidgetId> {
+        self.arena
+            .iter()
+            .find(|widget| widget.name.as_ref().eq_ignore_ascii_case(name))
+            .map(|widget| widget.id)
+    }
+
+    /// Cửa sổ gốc chứa widget.
+    pub fn root_of(&self, id: WidgetId) -> Option<WidgetId> {
+        let mut current = Some(id);
+        let mut guard = 0;
+        let mut last = None;
+        while let Some(widget_id) = current {
+            let widget = self.arena.get(widget_id)?;
+            last = Some(widget_id);
+            if widget.parent.is_none() {
+                return Some(widget_id);
+            }
+            current = widget.parent;
+            guard += 1;
+            if guard > 4096 {
+                return None;
+            }
+        }
+        last
+    }
+
+    /// Tính lại toạ độ tuyệt đối và clip cho toàn bộ cây.
+    pub fn reflow(&mut self) {
+        let roots = self.roots.clone();
+        for root in roots {
+            self.compute_geometry(root, None, RectI::default(), false, 0);
+        }
+    }
+
+    /// Tính lại toạ độ cho một nhánh (sau khi kéo/di chuyển cửa sổ).
+    pub fn reflow_subtree(&mut self, id: WidgetId) {
+        let Some(widget) = self.arena.get(id) else {
+            return;
+        };
+        let (parent_abs, parent_clip, parent_clips) = match widget.parent {
+            Some(parent) => match self.arena.get(parent) {
+                Some(parent_widget) => (
+                    Some(parent_widget.absolute),
+                    parent_widget.clip,
+                    parent_widget.flags.contains(WidgetFlags::CLIPS_CHILDREN),
+                ),
+                None => (None, RectI::default(), false),
+            },
+            None => (None, RectI::default(), false),
+        };
+        self.compute_geometry(id, parent_abs, parent_clip, parent_clips, 0);
+    }
+
+    fn compute_geometry(
+        &mut self,
+        id: WidgetId,
+        parent_abs: Option<RectI>,
+        parent_clip: RectI,
+        parent_clips: bool,
+        depth: usize,
+    ) {
+        if depth > 128 {
+            return;
+        }
+        let Some(widget) = self.arena.get(id) else {
+            return;
+        };
+
+        let absolute = match parent_abs {
+            Some(parent) => widget.local.translate(parent.x, parent.y),
+            None => widget.local,
+        };
+        let clip = match parent_abs {
+            None => absolute,
+            Some(parent) => {
+                if parent_clips {
+                    parent_clip.intersect(&parent)
+                } else {
+                    parent_clip
+                }
+            }
+        };
+        let clips_children = widget.flags.contains(WidgetFlags::CLIPS_CHILDREN);
+        let first_child = widget.first_child;
+
+        if let Some(widget) = self.arena.get_mut(id) {
+            widget.absolute = absolute;
+            widget.clip = clip;
+        }
+
+        let mut child = first_child;
+        while let Some(child_id) = child {
+            let next = self.arena.get(child_id).and_then(|w| w.next_sibling);
+            self.compute_geometry(child_id, Some(absolute), clip, clips_children, depth + 1);
+            child = next;
+        }
+    }
+
+    /// Di chuyển widget (toạ độ tương đối) và tính lại nhánh.
+    pub fn set_local_rect(&mut self, id: WidgetId, rect: RectI) {
+        if let Some(widget) = self.arena.get_mut(id) {
+            widget.local = rect;
+        }
+        self.reflow_subtree(id);
+    }
+
+    /// Chuột đang ở toạ độ `point` thì widget nào nhận (sâu nhất, trên cùng)?
+    ///
+    /// Hàm **không cấp phát bộ nhớ** (duyệt danh sách liên kết).
+    ///
+    /// Quy tắc loại trừ:
+    /// - `Hide`/`DummyWnd`: cả cây con không nhận.
+    /// - `Disable`/`Penetrable`/`Virtual`: widget không nhận nhưng **con vẫn nhận**.
+    /// - Widget kích thước 0 hoặc ngoài `clip` không nhận.
+    /// - `IgnoreClick`: vẫn được trả về (để còn hover), tầng control tự bỏ qua click.
+    pub fn hit_test(&self, point: PointI) -> Option<WidgetId> {
+        for root in self.roots.iter().rev() {
+            if let Some(hit) = self.hit_subtree(*root, point, 0) {
+                return Some(hit);
+            }
+        }
+        None
+    }
+
+    fn hit_subtree(&self, id: WidgetId, point: PointI, depth: usize) -> Option<WidgetId> {
+        if depth > 128 {
+            return None;
+        }
+        let widget = self.arena.get(id)?;
+        if !widget.absolute.contains(point) || !widget.clip.contains(point) {
+            return None;
+        }
+        if widget
+            .flags
+            .intersects(WidgetFlags::HIDDEN | WidgetFlags::DUMMY)
+        {
+            return None;
+        }
+
+        let mut child = widget.last_child;
+        while let Some(child_id) = child {
+            if let Some(hit) = self.hit_subtree(child_id, point, depth + 1) {
+                return Some(hit);
+            }
+            child = self.arena.get(child_id).and_then(|w| w.prev_sibling);
+        }
+
+        if widget
+            .flags
+            .intersects(WidgetFlags::DISABLED | WidgetFlags::PENETRABLE | WidgetFlags::VIRTUAL)
+        {
+            return None;
+        }
+        Some(id)
+    }
+
+    /// Điều phối một sự kiện: cập nhật hover/press/capture, kéo cửa sổ, trả về
+    /// đường đi capture/bubble cho tầng control xử lý tiếp.
+    pub fn dispatch(&mut self, event: &UiEvent) -> DispatchResult {
+        self.prune_state();
+        let mut result = DispatchResult::default();
+
+        match event {
+            UiEvent::MouseMove { pos } => {
+                self.update_hover(*pos);
+                if self.drag.is_some() {
+                    self.drag_move(*pos);
+                }
+                let target = self.captured.or(self.hovered);
+                self.fill_paths(&mut result, target);
+            }
+            UiEvent::MouseDown { pos, button } => {
+                self.update_hover(*pos);
+                let hit = self.hit_test(*pos);
+                self.pressed = hit;
+                self.captured = hit;
+                self.set_pressed_state(hit);
+                if *button == jx2_app::input::MouseButton::Left {
+                    if let Some(window) = self.drag_candidate(hit) {
+                        self.begin_drag(window, *pos);
+                    }
+                }
+                self.fill_paths(&mut result, hit);
+            }
+            UiEvent::MouseUp { pos, .. } => {
+                self.end_drag();
+                let hit = self.hit_test(*pos);
+                self.update_hover(*pos);
+                self.clear_pressed_state();
+                self.pressed = None;
+                self.captured = None;
+                self.fill_paths(&mut result, hit);
+            }
+            UiEvent::Wheel { pos, .. } => {
+                let hit = self.hit_test(*pos);
+                self.fill_paths(&mut result, hit);
+            }
+            UiEvent::Key { .. } | UiEvent::TextInput(_) => {
+                self.fill_paths(&mut result, self.focus);
+            }
+            UiEvent::FocusLost => {
+                self.drag = None;
+                self.captured = None;
+                self.pressed = None;
+                self.clear_pressed_state();
+            }
+        }
+
+        result
+    }
+
+    /// Widget đang được trỏ chuột.
+    pub fn hovered(&self) -> Option<WidgetId> {
+        self.hovered
+    }
+
+    /// Widget đang giữ chuột (mouse capture).
+    pub fn captured(&self) -> Option<WidgetId> {
+        self.captured
+    }
+
+    /// Widget đang được nhấn giữ.
+    pub fn pressed(&self) -> Option<WidgetId> {
+        self.pressed
+    }
+
+    /// Widget đang có focus bàn phím.
+    pub fn focus(&self) -> Option<WidgetId> {
+        self.focus
+    }
+
+    /// Đặt focus bàn phím (bỏ qua nếu widget không tồn tại).
+    pub fn set_focus(&mut self, id: Option<WidgetId>) {
+        self.focus = id.filter(|widget_id| self.arena.contains(*widget_id));
+    }
+
+    /// Xoá một nhánh khỏi cây; trả về số widget đã xoá.
+    ///
+    /// Mọi `WidgetId` trong nhánh trở thành không hợp lệ (tăng thế hệ) và trạng
+    /// thái hover/press/capture/focus/kéo liên quan được dọn an toàn.
+    pub fn remove_subtree(&mut self, id: WidgetId) -> usize {
+        if !self.arena.contains(id) {
+            return 0;
+        }
+
+        let parent = self.arena.get(id).and_then(|widget| widget.parent);
+        match parent {
+            Some(parent_id) => self.unlink_child(parent_id, id),
+            None => self.roots.retain(|root| *root != id),
+        }
+
+        let mut stack = vec![id];
+        let mut removed = 0;
+        while let Some(current) = stack.pop() {
+            let mut child = self
+                .arena
+                .get(current)
+                .and_then(|widget| widget.first_child);
+            while let Some(child_id) = child {
+                let next = self
+                    .arena
+                    .get(child_id)
+                    .and_then(|widget| widget.next_sibling);
+                stack.push(child_id);
+                child = next;
+            }
+            if self.arena.remove(current).is_some() {
+                removed += 1;
+            }
+        }
+
+        self.prune_state();
+        removed
+    }
+
+    fn unlink_child(&mut self, parent: WidgetId, child: WidgetId) {
+        let (prev, next) = match self.arena.get(child) {
+            Some(widget) => (widget.prev_sibling, widget.next_sibling),
+            None => return,
+        };
+        let (first, last) = match self.arena.get(parent) {
+            Some(widget) => (widget.first_child, widget.last_child),
+            None => return,
+        };
+
+        if let Some(prev_id) = prev {
+            if let Some(widget) = self.arena.get_mut(prev_id) {
+                widget.next_sibling = next;
+            }
+        }
+        if let Some(next_id) = next {
+            if let Some(widget) = self.arena.get_mut(next_id) {
+                widget.prev_sibling = prev;
+            }
+        }
+        if first == Some(child) {
+            if let Some(widget) = self.arena.get_mut(parent) {
+                widget.first_child = next;
+            }
+        }
+        if last == Some(child) {
+            if let Some(widget) = self.arena.get_mut(parent) {
+                widget.last_child = prev;
+            }
+        }
+        if let Some(widget) = self.arena.get_mut(child) {
+            widget.parent = None;
+            widget.prev_sibling = None;
+            widget.next_sibling = None;
+        }
+    }
+
+    fn update_hover(&mut self, point: PointI) {
+        let hit = self.hit_test(point);
+        if hit == self.hovered {
+            return;
+        }
+        if let Some(old) = self.hovered {
+            if let Some(widget) = self.arena.get_mut(old) {
+                if widget.state == WidgetState::Hover {
+                    widget.state = WidgetState::Normal;
+                }
+            }
+        }
+        if let Some(new) = hit {
+            let pressed = self.pressed == Some(new);
+            if let Some(widget) = self.arena.get_mut(new) {
+                widget.state = if pressed {
+                    WidgetState::Pressed
+                } else {
+                    WidgetState::Hover
+                };
+            }
+        }
+        self.hovered = hit;
+    }
+
+    fn set_pressed_state(&mut self, id: Option<WidgetId>) {
+        if let Some(id) = id {
+            if let Some(widget) = self.arena.get_mut(id) {
+                widget.state = WidgetState::Pressed;
+            }
+        }
+    }
+
+    fn clear_pressed_state(&mut self) {
+        if let Some(id) = self.pressed {
+            if let Some(widget) = self.arena.get_mut(id) {
+                widget.state = if self.hovered == Some(id) {
+                    WidgetState::Hover
+                } else {
+                    WidgetState::Normal
+                };
+            }
+        }
+    }
+
+    fn fill_paths(&self, result: &mut DispatchResult, target: Option<WidgetId>) {
+        let Some(target) = target else {
+            return;
+        };
+        if !self.arena.contains(target) {
+            return;
+        }
+        result.target = Some(target);
+        let mut chain = Vec::new();
+        let mut current = Some(target);
+        let mut guard = 0;
+        while let Some(id) = current {
+            chain.push(id);
+            current = self.arena.get(id).and_then(|widget| widget.parent);
+            guard += 1;
+            if guard > 4096 {
+                break;
+            }
+        }
+        result.capture_path = chain.iter().rev().copied().collect();
+        result.bubble_path = chain;
+    }
+
+    pub(crate) fn prune_state(&mut self) {
+        let valid = |arena: &WidgetArena, id: Option<WidgetId>| {
+            id.filter(|widget_id| arena.contains(*widget_id))
+        };
+        self.hovered = valid(&self.arena, self.hovered);
+        self.pressed = valid(&self.arena, self.pressed);
+        self.captured = valid(&self.arena, self.captured);
+        self.focus = valid(&self.arena, self.focus);
+        if let Some(drag) = &self.drag {
+            if !self.arena.contains(drag.window) {
+                self.drag = None;
+            }
+        }
+    }
+}
+
+/// Iterator con trực tiếp (xuôi hoặc ngược z-order).
+pub struct Children<'a> {
+    arena: &'a WidgetArena,
+    next: Option<WidgetId>,
+    reverse: bool,
+}
+
+impl<'a> Iterator for Children<'a> {
+    type Item = &'a Widget;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let id = self.next?;
+        let widget = self.arena.get(id)?;
+        self.next = if self.reverse {
+            widget.prev_sibling
+        } else {
+            widget.next_sibling
+        };
+        Some(widget)
+    }
+}
+
+fn local_rect(def: &WidgetDef) -> RectI {
+    let left = def.get_i32("Left").unwrap_or(0);
+    let top = def.get_i32("Top").unwrap_or(0);
+    let width = def.get_i32("Width").unwrap_or(0);
+    // Dữ liệu thật có khoá gõ sai `Heigh` (31 lần) — chấp nhận làm phương án dự phòng.
+    let height = def
+        .get_i32("Height")
+        .or_else(|| def.get_i32("Heigh"))
+        .unwrap_or(0);
+    RectI::new(left, top, width, height)
+}
+
+fn csv_any(def: &WidgetDef, key: &str) -> bool {
+    def.get_csv(key)
+        .map(|values| values.iter().any(|value| *value != 0))
+        .unwrap_or(false)
+}
+
+fn flags_for(def: &WidgetDef) -> WidgetFlags {
+    let mut flags = WidgetFlags::empty();
+    flags.set(WidgetFlags::HIDDEN, def.get_bool("Hide").unwrap_or(false));
+    flags.set(
+        WidgetFlags::DISABLED,
+        def.get_bool("Disable").unwrap_or(false),
+    );
+    flags.set(
+        WidgetFlags::DUMMY,
+        def.get_bool("DummyWnd").unwrap_or(false),
+    );
+    flags.set(
+        WidgetFlags::VIRTUAL,
+        def.get_bool("Virtual").unwrap_or(false),
+    );
+    flags.set(
+        WidgetFlags::PENETRABLE,
+        def.get_bool("Penetrable").unwrap_or(false),
+    );
+    flags.set(
+        WidgetFlags::MOVEABLE,
+        def.get_bool("Moveable").unwrap_or(false),
+    );
+    flags.set(WidgetFlags::FOLLOW_MOVE, csv_any(def, "FollowMove"));
+    flags.set(WidgetFlags::FOLLOW_SIZE, csv_any(def, "FollowSize"));
+    flags.set(
+        WidgetFlags::IGNORE_CLICK,
+        def.get_bool("IgnoreClick").unwrap_or(false),
+    );
+    flags.set(
+        WidgetFlags::CLICK_EMPTY,
+        def.get_bool("EnableClickEmpty").unwrap_or(false),
+    );
+    flags.set(WidgetFlags::CLIPS_CHILDREN, class_clips(&def.class));
+    flags.set(WidgetFlags::INTERACTIVE, class_is_interactive(&def.class));
+    flags
+}
+
+fn class_clips(class: &WndClass) -> bool {
+    matches!(
+        class,
+        WndClass::WndScrollPanel
+            | WndClass::WndRichText
+            | WndClass::WndList
+            | WndClass::WndList2
+            | WndClass::WndList3
+            | WndClass::WndPage
+            | WndClass::WndPageSet
+    )
+}
+
+fn class_is_interactive(class: &WndClass) -> bool {
+    matches!(
+        class,
+        WndClass::WndButton
+            | WndClass::WndLabeledBtn
+            | WndClass::WndLabeledButton
+            | WndClass::WndPureTextBtn
+            | WndClass::WndHelpButton
+            | WndClass::WndFlashLabeledButton
+            | WndClass::WndEdit
+            | WndClass::WndScrollBar
+            | WndClass::WndScrollPanel
+            | WndClass::WndList
+            | WndClass::WndList2
+            | WndClass::WndList3
+            | WndClass::WndObjectBox
+            | WndClass::WndObjectMatrix
+            | WndClass::WndRoomMatrix
+            | WndClass::WndPage
+            | WndClass::WndPageSet
+            | WndClass::WndNpcView
+            | WndClass::Jigsaw
+            | WndClass::Jigsaw2
+    )
+}
+
+fn link_child(arena: &mut WidgetArena, parent: WidgetId, child: WidgetId) {
+    let last = arena.get(parent).and_then(|widget| widget.last_child);
+    match last {
+        Some(last_id) => {
+            if let Some(widget) = arena.get_mut(last_id) {
+                widget.next_sibling = Some(child);
+            }
+            if let Some(widget) = arena.get_mut(child) {
+                widget.prev_sibling = Some(last_id);
+            }
+            if let Some(widget) = arena.get_mut(parent) {
+                widget.last_child = Some(child);
+            }
+        }
+        None => {
+            if let Some(widget) = arena.get_mut(parent) {
+                widget.first_child = Some(child);
+                widget.last_child = Some(child);
+            }
+        }
+    }
+    if let Some(widget) = arena.get_mut(child) {
+        widget.parent = Some(parent);
+    }
+}

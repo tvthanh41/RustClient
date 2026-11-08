@@ -8,7 +8,7 @@
 //! | Task | Nội dung | Trạng thái |
 //! | :--- | :--- | :--- |
 //! | Task-10-01 | Crate skeleton + **parser layout INI** + loader `ui.pak` | ✅ |
-//! | Task-10-02 | Widget tree, hit-test, input routing | chưa |
+//! | Task-10-02 | **Widget tree, hit-test, input routing, kéo cửa sổ** | ✅ |
 //! | Task-10-03 | Layout engine (`Dock`/`Stack`/`Canvas`) | chưa |
 //! | Task-10-04 | Render pipeline UI (wgpu) | chưa |
 //! | Task-10-05…09 | Các nhóm control | chưa |
@@ -63,11 +63,17 @@
 //! Tài liệu nghiên cứu đầy đủ: `docs/tasks/FEAT-10/RE-FINDINGS.md`.
 
 pub mod error;
+pub mod event;
+pub mod geometry;
 pub mod layout;
+pub mod tree;
 
 pub use error::UiError;
+pub use event::{DispatchResult, MouseButton, UiAction, UiEvent, UiResponse, WindowDrag};
+pub use geometry::{PointI, RectI};
 pub use layout::{
     ini::parse_layout, load_all_layouts_from_pak, load_layout, load_layout_from_pak, summarize,
     LayoutDoc, LayoutSetStats, LayoutStats, LayoutWarning, PropEntry, PropertyBag, RawValue,
     WidgetDef, WndClass,
 };
+pub use tree::{UiTree, Widget, WidgetArena, WidgetFlags, WidgetId, WidgetState};
