@@ -6,7 +6,7 @@
 > - **Báo cáo RE đầy đủ (bắt buộc đọc trước khi code):** [`RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Crate đích:** `crates/jx2-ui` (mới) — phụ thuộc `jx2-vfs`, `jx2-data`, `jx2-text`, `jx2-render`, `jx2-app`, `jx2-audio`
 > - **Branch tính năng (chỉ tạo sau khi User duyệt):** `feat/FEAT-10-widget-framework`
-> - **Trạng thái tổng:** `2/10 task` — **Task-10-01, Task-10-02 hoàn thành** (2026-11-08), **đang chờ User duyệt để sang Task-10-03**.
+> - **Trạng thái tổng:** `3/10 task` — **Task-10-01..10-03 hoàn thành** (2026-11-08), **đang chờ User duyệt để sang Task-10-04**.
 
 ---
 
@@ -17,7 +17,7 @@
 | **Task-10-01** | `[x]` | 1 — Dữ liệu | `jx2-ui` skeleton + **Parser DawnUI INI** (section, `._WndType`, `._Parent`, `._prototype`, tiền tố `.`/`$`/`_`/`#`, mixed-encoding) | 5.0 | FEAT-03, FEAT-08 | ✅ Parse **221/221** entry, **5.657 section**, 0 panic; 28 + 7 test xanh |
 | **Task-10-02** | `[x]` | 1 — Cây | **Widget tree + Hit-test + Input routing** (`WidgetId` arena, toạ độ tuyệt đối, clip, z-order, hover/press, kéo cửa sổ `Moveable`) | 5.0 | 10-01 | ✅ **5.657 widget**/221 layout, sâu 7; hit-test zero-alloc (0/20.000); 36 + 1 test xanh |
 | **Task-10-02** | `[ ]` | 1 — Cây | **Widget tree + Hit-test + Input routing** (`WidgetId` arena, toạ độ tuyệt đối, clip, z-order, hover/press, kéo cửa sổ `Moveable`) | 5.0 | 10-01 | Click đúng widget trên cùng; `Virtual`/`DummyWnd`/`Hide` không nhận chuột; kéo cửa sổ theo delta |
-| **Task-10-03** | `[ ]` | 1 — Bố cục | **Layout engine** (`Dock`/`Stack`/`Canvas`, Padding/Margin, H/VAlignment, LastChildFill, `Strentch`, `AutoAglin`, `FollowMove/FollowSize`, ghi đè 1024/1280/1920) | 5.0 | 10-01, 10-02 | Khớp toạ độ tính tay 100%; 63 khối `LayOut_Type` dựng không lỗi |
+| **Task-10-03** | `[x]` | 1 — Bố cục | **Layout engine** (`Dock`/`Stack`/`Canvas`, Padding/Margin, H/VAlignment, LastChildFill, `Strentch`, `AutoAglin`, `FollowMove/FollowSize`, ghi đè 1024/1280/1920) | 5.0 | 10-01, 10-02 | ✅ 221×3 viewport, **0,032 ms/cây** (release); 63 container thật; 20 + 4 test xanh |
 | **Task-10-04** | `[ ]` | 1 — Render | **UI render pipeline** (batch quad `.spr` → wgpu, scissor clip, `Trans`, thứ tự vẽ, `Frame`, text qua `jx2-render::text`) | 5.0 | 10-02, FEAT-07, FEAT-08 | Vẽ 1 màn hình thật (tiêu đề) khớp ảnh gốc ±2 px; 1 draw call/atlas; 60+ FPS |
 | **Task-10-05** | `[ ]` | 2 — Control | **WndImage family + Text family** (`WndImage/Bg/Effect/MovingImage`, `WndText/RichText/PrefixText`) | 4.5 | 10-03, 10-04 | 1.064 `WndImage` + 956 `WndText` hiển thị đúng font/màu/căn lề/rich-text |
 | **Task-10-06** | `[ ]` | 2 — Control | **Button family + Tooltip + SFX** (`WndButton`, `WndLabeledBtn/Button`, `WndPureTextBtn`, `WndHelpButton`, 4 trạng thái, `CheckBox`, `Script=`, âm thanh) | 5.0 | 10-04, FEAT-09 | Hover/press/disable đổi `Frame` đúng; phát SFX; toggle `CheckBox`; tooltip hiện đúng `$Tip` |
@@ -25,7 +25,7 @@
 | **Task-10-08** | `[ ]` | 2 — Control | **WndScrollBar + ScrollPanel + List/List2/List3** (Min/Max/PageSize/SlideBegin/SlideEnd, `WheelDelta`, highlight dòng) | 5.0 | 10-03, 10-05 | Kéo thumb cuộn đúng tỉ lệ; wheel cuộn; chọn dòng đổi màu theo `SelColor` |
 | **Task-10-09** | `[ ]` | 2 — Control | **WndPageSet/Page + WndObjectMatrix/ObjectBox/RoomMatrix + Drag-Drop** | 5.0 | 10-06, 10-08 | Tab chuyển trang; kéo icon ô này sang ô khác + ảnh ghost; thả ngoài = huỷ an toàn |
 | **Task-10-10** | `[ ]` | 3 — Shell | **DawnUiShell + Loader màn hình + Demo đối soát** (đăng ký `KUi*`, `Open("help")`, modal/SmartEsc hook, demo render màn hình thật, so ảnh gốc) | 5.0 | 10-04…10-09 | `cargo run -p jx2-ui --example ui_demo` render ≥ 3 màn hình thật; báo cáo so ảnh |
-| **TỔNG** | **2/10** | | | **49.0** | | |
+| **TỔNG** | **3/10** | | | **49.0** | | |
 
 > **Ghi chú lệch kế hoạch:** tài liệu FEAT-10 gốc ước lượng 6 task/30 h. Sau nghiên cứu thực địa (RE-FINDINGS), khối lượng tăng lên **10 task/49 h** vì phải bổ sung: layout engine (`Dock/Stack/Canvas`), render pipeline UI, ScrollBar/List, ObjectMatrix/Drag-Drop tách riêng, và Shell/loader. Đây là **điều chỉnh có bằng chứng**, không phải mở rộng tùy tiện.
 
@@ -46,6 +46,15 @@
 - **Kiểm thử:** 7 unit + 11 tree + 15 hit-test + 10 window-drag + 1 allocation + 28 INI + 7 dữ liệu thật + 1 doctest **xanh**; `cargo test --workspace` **80 binary, 0 failed**; clippy/fmt sạch.
 - **Quyết định suy luận (ghi rõ):** z-order = thứ tự khai báo; clip chỉ do lớp scroll/list/rich-text; `Interactive` suy ra từ lớp để phân biệt kéo nền vs bấm nút; `IgnoreClick` vẫn hover; bắt đầu kéo không ngưỡng (ngưỡng thuộc drag-drop Task-10-09).
 - Chi tiết: [`Task-10-02.md`](Task-10-02.md) §6, §7.
+
+### 1.3. Kết quả Task-10-03 (2026-11-08)
+
+- **Layout engine WPF-style:** `Dock` (4 cạnh + `LastChildFill`), `Stack` (dọc/ngang + margin), `Canvas` (padding + margin), canh lề `Left/Center/Right/Stretch` kế thừa từ container, `AutoAglin`, `FollowSize` theo tỉ lệ, ghi đè độ phân giải 1024/1280/1920.
+- **Số đo:** 221 layout × 3 viewport = **663 lượt**, 0 panic; **0,032 ms/cây** (release), 0,205 ms/cây (debug). Dữ liệu thật: **63 container** (Dock 37, Stack 21, Canvas 5); **25** widget bị ghi đè toạ độ ở 1280.
+- **Kiểm chứng dữ liệu thật:** cửa sổ `0x6890F23A` (`Padding=30,30,30,5`) cho con đầu `(30,30,550,20)` trong khung `610×350` — khớp mô hình Thickness `L,T,R,B`.
+- **Phát hiện:** `UseLayout=1` **không** bật engine (không bao giờ đi cùng `LayOut_Type`); container lồng nhau (Dock chứa Canvas) có thật trong dữ liệu.
+- **Chưa chốt:** thứ tự padding (U9) và nghĩa `XAglinType/YAglinType` (U10) mới là giả thuyết — dời đối soát ảnh sang Task-10-10.
+- Chi tiết: [`Task-10-03.md`](Task-10-03.md) §6, §7.
 
 ---
 

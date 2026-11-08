@@ -9,7 +9,7 @@
 //! | :--- | :--- | :--- |
 //! | Task-10-01 | Crate skeleton + **parser layout INI** + loader `ui.pak` | ✅ |
 //! | Task-10-02 | **Widget tree, hit-test, input routing, kéo cửa sổ** | ✅ |
-//! | Task-10-03 | Layout engine (`Dock`/`Stack`/`Canvas`) | chưa |
+//! | Task-10-03 | **Layout engine** (`Dock`/`Stack`/`Canvas`, đa độ phân giải) | ✅ |
 //! | Task-10-04 | Render pipeline UI (wgpu) | chưa |
 //! | Task-10-05…09 | Các nhóm control | chưa |
 //! | Task-10-10 | `DawnUiShell` + demo + đối soát ảnh | chưa |
@@ -72,8 +72,9 @@ pub use error::UiError;
 pub use event::{DispatchResult, MouseButton, UiAction, UiEvent, UiResponse, WindowDrag};
 pub use geometry::{PointI, RectI};
 pub use layout::{
-    ini::parse_layout, load_all_layouts_from_pak, load_layout, load_layout_from_pak, summarize,
-    LayoutDoc, LayoutSetStats, LayoutStats, LayoutWarning, PropEntry, PropertyBag, RawValue,
-    WidgetDef, WndClass,
+    apply_layout, apply_resolution_overrides, ini::parse_layout, load_all_layouts_from_pak,
+    load_layout, load_layout_from_pak, summarize, DockSide, Edges, HAlign, LayoutConfig, LayoutDoc,
+    LayoutMode, LayoutReport, LayoutSetStats, LayoutStats, LayoutViewport, LayoutWarning,
+    Orientation, PropEntry, PropertyBag, RawValue, VAlign, WidgetDef, WndClass,
 };
 pub use tree::{UiTree, Widget, WidgetArena, WidgetFlags, WidgetId, WidgetState};

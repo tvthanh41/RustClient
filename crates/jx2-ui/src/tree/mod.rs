@@ -18,6 +18,7 @@
 
 pub mod arena;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::event::{DispatchResult, UiEvent, WindowDrag};
@@ -38,6 +39,10 @@ pub struct UiTree {
     pub(crate) captured: Option<WidgetId>,
     pub(crate) focus: Option<WidgetId>,
     pub(crate) drag: Option<WindowDrag>,
+    /// Kích thước ở lượt layout trước (phục vụ `FollowSize`).
+    pub(crate) last_sizes: HashMap<WidgetId, (i32, i32)>,
+    /// Viewport của lượt layout gần nhất.
+    pub(crate) last_viewport: Option<crate::layout::engine::LayoutViewport>,
 }
 
 impl UiTree {
@@ -91,6 +96,8 @@ impl UiTree {
             captured: None,
             focus: None,
             drag: None,
+            last_sizes: HashMap::new(),
+            last_viewport: None,
         };
         tree.reflow();
         tree
@@ -265,6 +272,39 @@ impl UiTree {
             widget.local = rect;
         }
         self.reflow_subtree(id);
+    }
+
+    /// Chạy layout engine (`Dock`/`Stack`/`Canvas`, đa độ phân giải) rồi tính lại
+    /// toạ độ tuyệt đối/clip.
+    ///
+    /// Đây là API chính để shell gọi mỗi khi mở màn hình hoặc đổi kích thước.
+    pub fn apply_layout(
+        &mut self,
+        viewport: crate::layout::engine::LayoutViewport,
+    ) -> crate::layout::engine::LayoutReport {
+        crate::layout::engine::apply_layout(self, viewport)
+    }
+
+    /// Viewport của lượt layout gần nhất.
+    pub fn last_viewport(&self) -> Option<crate::layout::engine::LayoutViewport> {
+        self.last_viewport
+    }
+
+    /// Kích thước ghi nhận ở lượt layout trước (dùng cho `FollowSize`).
+    pub(crate) fn last_sizes(&self) -> &HashMap<WidgetId, (i32, i32)> {
+        &self.last_sizes
+    }
+
+    pub(crate) fn forget_size(&mut self, id: WidgetId) {
+        self.last_sizes.remove(&id);
+    }
+
+    pub(crate) fn record_size(&mut self, id: WidgetId, size: (i32, i32)) {
+        self.last_sizes.insert(id, size);
+    }
+
+    pub(crate) fn set_last_viewport(&mut self, viewport: crate::layout::engine::LayoutViewport) {
+        self.last_viewport = Some(viewport);
     }
 
     /// Chuột đang ở toạ độ `point` thì widget nào nhận (sâu nhất, trên cùng)?

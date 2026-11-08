@@ -277,6 +277,15 @@ $Label=...                               ; nhãn nút
 | `FollowMove` / `FollowSize` | 4 / 3 | CSV (`1,1`) |
 | `DummyWnd` / `Virtual` | 32 / 40 | widget không vẽ / ảo |
 
+**Phát hiện khi thực thi Task-10-03 (derived):** bộ khoá layout trùng khớp **WPF panel** —
+`LayOut_Type` = `DockPanel`/`StackPanel`/`Canvas`; `LayOut_LastChildFill`, `LayOut_Dock`
+(`Top/Left/Right/Bottom`), `LayOut_Orientation`, `LayOut_HAlignment/VAlignment`
+(`Left/Center/Right/Stretch`, `Top/Center/Bottom/Stretch`) đúng như `System.Windows.Controls`.
+Đặc biệt: `UseLayout=1` và `LayOut_Type` **không bao giờ xuất hiện cùng một section**
+(45 section chỉ có `UseLayout`; 62 section chỉ có `LayOut_Type`) ⇒ đây là **hai cơ chế độc lập**,
+`UseLayout` không bật layout engine (xem U16). Container lồng nhau có thật trong dữ liệu
+(file `0x6890F23A`: Dock chứa một khối Canvas).
+
 ### 6.7. Đa độ phân giải (observed)
 
 | Khoá | Số lần |
@@ -419,6 +428,10 @@ Ví dụ (đầy đủ trong dump): `KUiBag`, `KUiEquipPad`, `KUiChatCentre`, `K
 | **U6** | Decompile hàm DawnUI | blocked tạm thời | Mở `z_unpacked.exe` bằng Ghidra **local headless** (script §12.3) hoặc tăng deadline client; phân tích `0x00647C84` (parse `._WndType`), `0x00676D84`/`0x0073C8A4` (parse `._Parent`) |
 | **U7** | Tên file âm thanh click/hover (`NoOverSound` tắt gì?) | inferred | Task-10-06: quét `sound.pak` + hook; dữ liệu `[Sound] CoureSound=\Sound\sound_i013.wav` cho thấy SFX khai báo trong chính file layout |
 | **U8** | `PartType`, `FromSkill/ToSkill/LeadType/LevelRequire` (412 lần) thuộc cơ chế cây kỹ năng (WndImage) | unknown | Không thuộc phạm vi FEAT-10 (thuộc FEAT-13/15) — chỉ cần parser **không làm hỏng** dữ liệu |
+| **U9** | Thứ tự 4 số của `LayOut_Padding`/`LayOut_Margin` | inferred — **giả thuyết đã chọn**: `Left,Top,Right,Bottom` (Thickness kiểu WPF, vì toàn bộ API layout trùng tên WPF panel); Task-10-03 đã cài + test | Task-10-10: đối soát ảnh chụp màn hình có `Padding=30,30,30,5` |
+| **U10** | Nghĩa `XAglinType`/`YAglinType` (0..3) | inferred — **giả thuyết đã chọn**: 0=Trái/Trên, 1=Giữa, 2=Phải/Dưới, 3=Stretch; Task-10-03 đã cài | Task-10-10: đối soát ảnh các cửa sổ cây kỹ năng (dùng nhiều `AutoAglin`) |
+| **U11** | `Strentch=1` (372 lần) nghĩa là gì | inferred — **không phải layout**: engine bỏ qua; giả thuyết là kéo giãn UV của 1 khung `.spr` theo khung widget | Task-10-04/05: kiểm chứng khi vẽ sprite |
+| **U16** | Ý nghĩa `UseLayout=1` (45 section, **không bao giờ** đi cùng `LayOut_Type`) | unknown | Task-10-15 (FEAT-15) khi dựng màn hình cụ thể; engine hiện chỉ ghi nhận cờ |
 
 ---
 
