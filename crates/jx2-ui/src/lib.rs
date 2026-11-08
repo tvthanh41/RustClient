@@ -147,7 +147,7 @@ pub use shell::{
     cursor::CursorKind, loader::LayoutLoader, modal::ScreenId, DawnUiShell, OpenScreen,
     ShellResult, DEFAULT_CHAR_WIDTH,
 };
-pub use tree::{UiTree, Widget, WidgetArena, WidgetFlags, WidgetId, WidgetState};
+pub use tree::{ReparentFrame, UiTree, Widget, WidgetArena, WidgetFlags, WidgetId, WidgetState};
 pub use widgets::{
     behavior_for, button_spec, image_spec, moving_image_spec, rich_text_spec, text_spec, Behavior,
     ButtonSpec, ButtonVisual, TooltipManager,

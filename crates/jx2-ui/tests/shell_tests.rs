@@ -1234,6 +1234,22 @@ fn left_list_thumb_is_drawn_inside_its_groove() {
         RectI::new(bar_rect.x, bar_rect.y + spec.slide_begin, 15, 15),
         "con lăn phải nằm trong rãnh xanh, không ở góc (8, 70)"
     );
+    // Rãnh và con lăn phải **cùng cột với hai nút mũi tên** và nằm **dưới** mũi tên lên.
+    // Đây là bất biến User dùng để phát hiện lỗi: INI khai báo `[menuList_Scroll]`
+    // `Left=90, Top=18` trong hệ `[menuList]` (16, 84) ⇒ thanh ở (106, 102); nếu hiểu
+    // nhầm trong hệ `[Main]` (8, 70) thì thanh ở (98, 88) — lệch 8 px ngang, 14 px dọc.
+    let up = tree.find("btnTreeScrollUp").expect("btnTreeScrollUp");
+    let up_rect = tree.widget(up).unwrap().absolute;
+    assert_eq!(
+        bar_rect.x, up_rect.x,
+        "cột của rãnh phải trùng cột nút mũi tên (106), không phải gốc `[Main]` + 90 = 98"
+    );
+    assert_eq!(thumb.absolute.x, up_rect.x, "con lăn phải cùng cột mũi tên");
+    assert!(
+        thumb.absolute.y >= up_rect.bottom(),
+        "con lăn phải nằm DƯỚI nút mũi tên lên ({:?} vs mũi tên {up_rect:?})",
+        thumb.absolute
+    );
     let list = shell.draw_list(0);
     let quad = list
         .quads()

@@ -27,6 +27,22 @@ use crate::layout::{LayoutDoc, LayoutWarning, WidgetDef, WndClass};
 
 pub use arena::{Widget, WidgetArena, WidgetFlags, WidgetId, WidgetState};
 
+/// Hệ toạ độ dùng khi [`UiTree::reparent`] đổi cha của một widget.
+///
+/// Đây **không** phải chi tiết kỹ thuật: chọn sai hệ toạ độ sẽ làm widget lệch đúng
+/// bằng gốc của cha mới. Bản gốc luôn tạo widget con trong **hệ của cha** (`AddChild`
+/// rồi `SetPosition` theo toạ độ tương đối), nên khi dựng lại quan hệ cha–con từ dữ
+/// liệu phẳng của INI phải dùng [`Self::ParentCoordinates`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReparentFrame {
+    /// Giữ nguyên vị trí **tuyệt đối** trên màn hình (dùng khi chỉ muốn đổi z-order).
+    PreserveAbsolute,
+    /// Giữ nguyên `local` đã khai báo, hiểu nó trong **hệ của cha mới** (dùng khi INI
+    /// khai báo toạ độ của widget theo cha thật của nó — ví dụ section `_Scroll` của
+    /// danh sách: `Left/Top` tính từ gốc control danh sách, không phải từ `[Main]`).
+    ParentCoordinates,
+}
+
 /// Toàn bộ cây giao diện của một màn hình (hoặc nhiều cửa sổ độc lập).
 #[derive(Debug)]
 pub struct UiTree {
@@ -108,14 +124,19 @@ impl UiTree {
     ///
     /// `// BẤT BIẾN: (1) <bar>_Btn là CON của <bar>; (2) <prefix>_Scroll /`
     /// `// <prefix>_ScrollBar là CON của <prefix> (nếu <prefix> tồn tại); (3) toạ độ`
-    /// `// TUYỆT ĐỐI không đổi.`
+    /// `// của chúng được hiểu trong HỆ CỦA CHA MỚI (không giữ toạ độ tuyệt đối).`
     ///
     /// Khớp bản gốc: `KWndScrollBar::KWndScrollBar` (`VA 0x00717100`) tạo `m_SlideBtn`
     /// rồi `this->AddChild(&this->m_SlideBtn)` (`VA 0x00717180`); `KWndScrollTreeList::Init`
-    /// (`VA 0x0076d779`) tạo thanh con `"%s_Scroll"` bên trong control danh sách.
+    /// (`VA 0x0076d779`) tạo thanh con `"%s_Scroll"` **bên trong control danh sách** —
+    /// nên `Left`/`Top` của section `_Scroll` là toạ độ **tương đối với danh sách**.
     ///
-    /// Vì sao phải làm trên CPU: `hit_test`/`UiQuad.dst` đều đọc `widget.absolute`; nếu
-    /// chỉ dịch ở bước vẽ thì nút vẫn nằm ở góc `(0, 0)` của cha (Task-10-14 S1).
+    /// Bằng chứng dữ liệu `0x76CBE8C8`: `[menuList_Scroll]` khai báo `Left=90, Top=18`
+    /// trong khi `[btnTreeScrollUp]` (cùng cột) khai báo `Left=98, Top=18` trong hệ
+    /// `[Main]`; chỉ khi đọc `(90, 18)` trong hệ `[menuList]` (16, 84) thì thanh mới
+    /// rơi đúng **cột mũi tên** `x = 106` và nằm **dưới** nút mũi tên (`y = 102`,
+    /// mũi tên kết thúc ở 103). Lần S1 đầu giữ toạ độ tuyệt đối ⇒ thanh ở `(98, 88)`,
+    /// con lăn lệch 8 px ngang / 14 px dọc so với rãnh — đúng lỗi User báo lần 2.
     ///
     /// Trả số quan hệ đã sửa.
     fn normalize_scroll_parents(&mut self) -> usize {
@@ -140,11 +161,13 @@ impl UiTree {
             let Some(parent) = self.find(&prefix) else {
                 continue;
             };
-            if self.reparent(child, parent) {
+            if self.reparent(child, parent, ReparentFrame::ParentCoordinates) {
                 moved += 1;
             }
         }
         // (2) `<bar>_Btn` ⇒ con của `<bar>` (chỉ khi `<bar>` đúng là thanh cuộn).
+        // Nút con chạy do `ScrollInteraction::sync_tree` đặt vị trí sau đó, chỉ cần
+        // quan hệ cha–con đúng nên dùng hệ của cha cho nhất quán.
         let thumbs: Vec<(WidgetId, String)> = self
             .arena
             .iter()
@@ -163,7 +186,7 @@ impl UiTree {
             if !crate::widgets::scroll::is_scroll_bar(self, bar) {
                 continue;
             }
-            if self.reparent(button, bar) {
+            if self.reparent(button, bar, ReparentFrame::ParentCoordinates) {
                 moved += 1;
             }
         }
@@ -173,11 +196,16 @@ impl UiTree {
         moved
     }
 
-    /// Chuyển `child` sang `new_parent`, **giữ nguyên toạ độ tuyệt đối**.
+    /// Chuyển `child` sang `new_parent` — xem [`ReparentFrame`] để chọn hệ toạ độ.
     ///
     /// Nối vào cuối danh sách con (z-order trên cùng) — tương đương `AddChild` của bản
     /// gốc. Từ chối nếu tạo chu trình hoặc quan hệ không đổi. Trả `true` nếu đã chuyển.
-    pub fn reparent(&mut self, child: WidgetId, new_parent: WidgetId) -> bool {
+    pub fn reparent(
+        &mut self,
+        child: WidgetId,
+        new_parent: WidgetId,
+        frame: ReparentFrame,
+    ) -> bool {
         let Some(widget) = self.arena.get(child) else {
             return false;
         };
@@ -193,6 +221,7 @@ impl UiTree {
             cursor = self.arena.get(id).and_then(|widget| widget.parent);
         }
         let absolute = widget.absolute;
+        let authored_local = widget.local;
         let old_parent = widget.parent;
         match old_parent {
             Some(parent) => self.unlink_child(parent, child),
@@ -204,13 +233,17 @@ impl UiTree {
             .get(new_parent)
             .map(|widget| widget.absolute)
             .unwrap_or_else(|| RectI::new(0, 0, 0, 0));
-        if let Some(widget) = self.arena.get_mut(child) {
-            widget.local = RectI::new(
+        let local = match frame {
+            ReparentFrame::PreserveAbsolute => RectI::new(
                 absolute.x - parent_origin.x,
                 absolute.y - parent_origin.y,
-                absolute.width,
-                absolute.height,
-            );
+                authored_local.width,
+                authored_local.height,
+            ),
+            ReparentFrame::ParentCoordinates => authored_local,
+        };
+        if let Some(widget) = self.arena.get_mut(child) {
+            widget.local = local;
         }
         true
     }
