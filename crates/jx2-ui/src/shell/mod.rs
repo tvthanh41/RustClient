@@ -1,22 +1,34 @@
 //! `DawnUiShell` — "scene" của UI: giữ các màn hình đang mở, định tuyến sự kiện tới
-//! control, gộp draw list và xử lý `UiAction`.
+//! đúng màn hình/control, gộp draw list nhiều tầng và xử lý `UiAction`.
 //!
 //! ## Kiến trúc
 //! ```text
 //!  UiEvent ──► DawnUiShell::handle
-//!                 ├── ScreenStack (modal chặn input phía dưới)
-//!                 ├── ScrollInteraction (kéo thumb / wheel)
-//!                 ├── EditInteraction   (focus, gõ, caret)
-//!                 ├── DragManager       (kéo–thả ô vật phẩm)
-//!                 └── ButtonInteraction (hover/press/click → UiAction)
-//!  UiAction  ──► shell: OpenScreen → mở màn hình mới, PlaySound → SfxSink,
+//!                 ├── chọn đích: đang kéo > đang giữ chuột > hit-test (trên → dưới,
+//!                 │              dừng ở mốc modal gần nhất) > màn hình trên cùng
+//!                 ├── bring-to-front (MouseDown trái trên màn hình non-modal bên dưới)
+//!                 └── màn hình đích:
+//!                       ├── UiTree::dispatch     (capture/bubble + kéo cửa sổ Moveable)
+//!                       ├── ScrollInteraction    (kéo thumb / wheel)
+//!                       ├── EditInteraction      (focus, gõ, caret)
+//!                       └── ButtonInteraction    (hover/press/click → UiAction)
+//!  UiAction  ──► shell: OpenScreen → mở (non-modal), PlaySound → SfxSink,
 //!                       RunScript → hàng đợi cho FEAT-18, PageChanged → log
 //! ```
 //!
+//! ## Một nguồn sự thật
+//! `screens: Vec<OpenScreen>` là **nguồn duy nhất** về thứ tự + định danh màn hình.
+//! Không còn `ScreenStack` song song: mọi lỗi "đóng nhầm màn hình" trước đây đến từ
+//! việc hai cấu trúc lưu cùng một sự thật rồi lệch nhau, và từ việc so sánh màn hình
+//! bằng `WidgetId` (chỉ duy nhất trong một cây — gốc của mọi layout đều là
+//! `WidgetId(0,0)`). Màn hình được so sánh bằng [`ScreenId`].
+//!
+//! Trạng thái tương tác (`buttons`/`edits`/`scrolls`) nằm **trong từng `OpenScreen`**
+//! vì chúng giữ `WidgetId`, mà `WidgetId` chỉ có nghĩa trong đúng một cây.
+//!
 //! ## SmartEsc
-//! `Esc` chỉ đóng **một** màn hình trên cùng, và **không** đóng khi đang kéo/capture
-//! hay khi ô nhập đang focus (để `Esc` của ô nhập xử lý trước) — đây là cách tránh lỗi
-//! "2 modal tranh nhau" của `autoexec.lua` (FEAT-18).
+//! `Esc` theo thứ tự: nhường ô nhập đang focus → huỷ kéo/capture (không đóng) → đóng
+//! **một** màn hình trên cùng nếu `closable`.
 
 pub mod cursor;
 pub mod loader;
@@ -24,34 +36,56 @@ pub mod modal;
 
 use std::collections::VecDeque;
 
-use crate::event::{UiAction, UiEvent};
+use crate::event::{MouseButton, UiAction, UiEvent};
+use crate::geometry::{PointI, RectI};
 use crate::interaction::ButtonInteraction;
 use crate::layout::LayoutDoc;
-use crate::render::draw_list::{build_draw_list_at, DrawList};
+use crate::render::draw_list::{
+    append_edit_overlay, append_matrix_cells, append_scroll_thumb, append_tooltip,
+    build_draw_list_at, DrawList,
+};
 use crate::tree::{UiTree, WidgetId};
+use crate::widgets::button::button_spec;
 use crate::widgets::clipboard::ClipboardSink;
-use crate::widgets::edit::EditInteraction;
-use crate::widgets::scroll::{scroll_bar_spec, ScrollInteraction};
-use crate::widgets::tooltip::TooltipManager;
+use crate::widgets::edit::{EditInteraction, FixedMetrics, TextMetrics};
+use crate::widgets::scroll::{scroll_bar_spec, ScrollBinding, ScrollInteraction};
+use crate::widgets::tooltip::{estimate_tooltip_size, place_tooltip, TooltipManager};
 use cursor::CursorKind;
 use loader::LayoutLoader;
-use modal::ScreenStack;
+use modal::ScreenId;
 
-/// Một màn hình đã dựng cây.
+/// Bề rộng ký tự mặc định khi shell **không** có bộ font (chạy headless/test).
+///
+/// Production nên dùng [`DawnUiShell::draw_list_with`] / [`DawnUiShell::handle_with`]
+/// với [`crate::render::FontMetrics`] để caret/tooltip đo bằng font ASF thật.
+pub const DEFAULT_CHAR_WIDTH: i32 = 7;
+
+/// Một màn hình đã dựng cây, kèm **trạng thái tương tác riêng của nó**.
+///
+/// `WidgetId` chỉ duy nhất trong một cây, nên hover/press/capture/focus/kéo **phải**
+/// sống cùng màn hình: để chung ở shell sẽ lẫn `WidgetId` của hai màn hình khác nhau.
 #[derive(Debug)]
 pub struct OpenScreen {
-    /// Định danh màn hình.
-    pub id: modal::ScreenId,
-    /// Widget gốc.
+    /// Định danh màn hình (duy nhất trong shell).
+    pub id: ScreenId,
+    /// Widget gốc của cây.
     pub root: WidgetId,
-    /// Hash layout.
+    /// Hash layout (`0` nếu dựng tay).
     pub hash: u32,
     /// Cây widget.
     pub tree: UiTree,
-    /// Đang là modal.
+    /// Đang là modal (chặn input của mọi màn hình bên dưới).
     pub modal: bool,
     /// Cho phép `Esc` đóng.
     pub closable: bool,
+    /// Máy trạng thái nút của **màn hình này**.
+    pub(crate) buttons: ButtonInteraction,
+    /// Máy trạng thái ô nhập của **màn hình này**.
+    pub(crate) edits: EditInteraction,
+    /// Bindings cuộn của **màn hình này**.
+    pub(crate) scrolls: ScrollInteraction,
+    /// Caret có hiện ở lượt `tick` trước (để phát hiện đảo pha).
+    caret_visible: bool,
 }
 
 /// Kết quả xử lý sự kiện của shell.
@@ -61,7 +95,7 @@ pub struct ShellResult {
     pub actions: Vec<UiAction>,
     /// Cần vẽ lại.
     pub redraw: bool,
-    /// Màn hình đã mở/đóng (để tầng trên nạp/giải phóng tài nguyên).
+    /// Màn hình đã mở (để tầng trên nạp/giải phóng tài nguyên).
     pub opened: Option<u32>,
     /// Màn hình đã đóng.
     pub closed: Option<u32>,
@@ -69,19 +103,31 @@ pub struct ShellResult {
     pub scripts: Vec<String>,
 }
 
+/// Kết quả một lần `Esc`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EscOutcome {
+    /// Không làm gì (ô nhập đang focus, hoặc không còn màn hình đóng được).
+    Ignored,
+    /// Đã huỷ kéo/capture — **không** đóng màn hình.
+    CancelledInteraction,
+    /// Đã đóng màn hình có hash này.
+    Closed(u32),
+}
+
 /// "Scene" UI.
 pub struct DawnUiShell {
     loader: LayoutLoader,
+    /// Nguồn sự thật duy nhất: thứ tự dưới → trên.
     screens: Vec<OpenScreen>,
-    stack: ScreenStack,
-    buttons: ButtonInteraction,
-    edits: EditInteraction,
-    scrolls: ScrollInteraction,
-    tooltips: TooltipManager,
+    next_screen_id: u64,
+    tooltips: TooltipManager<(ScreenId, WidgetId)>,
+    tooltip_visible: bool,
     clipboard: Box<dyn ClipboardSink>,
     scripts: VecDeque<String>,
     viewport: (i32, i32),
     cursor: CursorKind,
+    last_cursor: PointI,
+    last_now_ms: u32,
     frames: u64,
 }
 
@@ -104,15 +150,15 @@ impl DawnUiShell {
         Self {
             loader,
             screens: Vec::new(),
-            stack: ScreenStack::new(),
-            buttons: ButtonInteraction::new(),
-            edits: EditInteraction::new(),
-            scrolls: ScrollInteraction::new(),
+            next_screen_id: 0,
             tooltips: TooltipManager::default(),
+            tooltip_visible: false,
             clipboard,
             scripts: VecDeque::new(),
             viewport,
             cursor: CursorKind::Arrow,
+            last_cursor: PointI::default(),
+            last_now_ms: 0,
             frames: 0,
         }
     }
@@ -127,19 +173,39 @@ impl DawnUiShell {
         &self.screens
     }
 
-    /// Ngăn xếp màn hình.
-    pub fn stack(&self) -> &ScreenStack {
-        &self.stack
-    }
-
     /// Con trỏ hiện tại.
     pub fn cursor(&self) -> CursorKind {
         self.cursor
     }
 
-    /// Số frame đã xử lý.
+    /// Số frame đã xử lý (`handle` + `tick`).
     pub fn frames(&self) -> u64 {
         self.frames
+    }
+
+    /// Thời điểm của lượt xử lý gần nhất.
+    pub fn last_now_ms(&self) -> u32 {
+        self.last_now_ms
+    }
+
+    /// Kích thước khung nhìn.
+    pub fn viewport(&self) -> (i32, i32) {
+        self.viewport
+    }
+
+    /// Có modal nào đang mở.
+    pub fn has_modal(&self) -> bool {
+        self.screens.iter().any(|screen| screen.modal)
+    }
+
+    /// Màn hình `id` có được nhận input không.
+    ///
+    /// Mốc chặn là **modal trên cùng**: mọi màn hình bên dưới nó bị chặn hoàn toàn.
+    pub fn accepts_input(&self, id: ScreenId) -> bool {
+        let Some(index) = self.screen_index(id) else {
+            return false;
+        };
+        index >= self.input_floor()
     }
 
     /// Đổi kích thước khung nhìn (layout lại mọi màn hình).
@@ -165,7 +231,7 @@ impl DawnUiShell {
         }
     }
 
-    /// Mở màn hình theo hash. Trả `false` nếu không tìm thấy layout.
+    /// Mở màn hình theo hash (non-modal). Trả `false` nếu không tìm thấy layout.
     pub fn open(&mut self, hash: u32) -> bool {
         self.open_full(hash, false, true)
     }
@@ -176,10 +242,27 @@ impl DawnUiShell {
     }
 
     /// Mở màn hình với cờ modal/closable.
+    ///
+    /// Mở trùng `(hash, modal)` ⇒ **đưa bản đang có lên trên**, không tạo bản sao
+    /// (Task-10-10 §4.2).
     pub fn open_full(&mut self, hash: u32, modal: bool, closable: bool) -> bool {
         let Some(doc) = self.loader.by_hash(hash).cloned() else {
             return false;
         };
+        if let Some(index) = self
+            .screens
+            .iter()
+            .position(|screen| screen.hash == hash && screen.modal == modal)
+        {
+            if modal {
+                // Modal: đưa lên đúng đỉnh ngăn xếp.
+                let screen = self.screens.remove(index);
+                self.screens.push(screen);
+            } else {
+                self.move_to_top(index);
+            }
+            return true;
+        }
         self.push_doc(&doc, modal, closable);
         true
     }
@@ -205,18 +288,17 @@ impl DawnUiShell {
         ));
 
         // Tự gắn các thanh cuộn tìm thấy trong màn hình.
+        let mut scrolls = ScrollInteraction::new();
         for widget in tree.arena().iter() {
             if let Some(spec) = scroll_bar_spec(widget) {
                 let bar = widget.id;
                 let model = spec.model();
-                self.scrolls.bind(
-                    crate::widgets::scroll::ScrollBinding { bar, target: bar },
-                    model,
-                );
+                scrolls.bind(ScrollBinding { bar, target: bar }, model);
             }
         }
 
-        let id = self.stack.push(root, doc.hash, modal, closable);
+        let id = ScreenId(self.next_screen_id);
+        self.next_screen_id += 1;
         self.screens.push(OpenScreen {
             id,
             root,
@@ -224,103 +306,504 @@ impl DawnUiShell {
             tree,
             modal,
             closable,
+            buttons: ButtonInteraction::new(),
+            edits: EditInteraction::new(),
+            scrolls,
+            caret_visible: false,
         });
     }
 
-    /// Đóng màn hình trên cùng.
+    /// Đóng màn hình trên cùng (bất kể `closable` — dùng cho nút Close).
     pub fn close_top(&mut self) -> Option<u32> {
-        let instance = self.stack.pop()?;
-        if let Some(index) = self
-            .screens
-            .iter()
-            .position(|screen| screen.root == instance.root)
-        {
-            self.screens.remove(index);
+        let closed = self.screens.pop().map(|screen| screen.hash);
+        if closed.is_some() {
+            // Tooltip trỏ vào widget của màn hình vừa đóng ⇒ bỏ ngay.
+            self.tooltips.hide();
+            self.tooltip_visible = false;
         }
-        Some(instance.hash)
+        closed
     }
 
-    /// `SmartEsc` của shell.
+    /// Đóng màn hình theo định danh.
+    pub fn close(&mut self, id: ScreenId) -> Option<u32> {
+        let index = self.screen_index(id)?;
+        self.tooltips.hide();
+        self.tooltip_visible = false;
+        Some(self.screens.remove(index).hash)
+    }
+
+    /// `SmartEsc` của shell: `Esc` chỉ đóng **một** màn hình, và không đóng khi ô nhập
+    /// đang focus hoặc đang kéo/capture.
     pub fn smart_esc(&mut self) -> Option<u32> {
-        // Ô nhập đang focus ⇒ để ô nhập xử lý Esc trước.
-        if self.edits.focused().is_some() {
-            return None;
+        match self.escape() {
+            EscOutcome::Closed(hash) => Some(hash),
+            _ => None,
         }
-        let dragging = self.scrolls.is_dragging();
-        let captured = self
-            .screens
-            .last()
-            .and_then(|screen| screen.tree.captured())
-            .is_some();
-        let instance = self.stack.smart_esc(dragging, captured)?;
-        if let Some(index) = self
-            .screens
-            .iter()
-            .position(|screen| screen.root == instance.root)
-        {
-            self.screens.remove(index);
-        }
-        Some(instance.hash)
     }
 
     /// Xử lý một sự kiện; trả kết quả + hành động phát ra.
+    ///
+    /// Dùng thước đo mặc định ([`FixedMetrics`]) — xem [`Self::handle_with`].
     pub fn handle(&mut self, event: &UiEvent, now_ms: u32) -> ShellResult {
+        self.handle_with(
+            event,
+            now_ms,
+            &FixedMetrics {
+                per_char: DEFAULT_CHAR_WIDTH,
+            },
+        )
+    }
+
+    /// Như [`Self::handle`] nhưng đo chữ bằng `metrics` (production: `FontMetrics`).
+    pub fn handle_with(
+        &mut self,
+        event: &UiEvent,
+        now_ms: u32,
+        metrics: &dyn TextMetrics,
+    ) -> ShellResult {
         self.frames += 1;
+        self.last_now_ms = now_ms;
+        let mut result = ShellResult::default();
+        if self.screens.is_empty() {
+            return result;
+        }
+
+        let point = event_point(event);
+        if let Some(point) = point {
+            self.last_cursor = point;
+        }
+        // `Esc` phải nhường ô nhập: nếu đang có focus thì **không** đóng màn hình ở
+        // cùng một lần bấm (trước đây vừa blur vừa đóng — bug #9).
+        let had_edit_focus = self
+            .screens
+            .iter()
+            .any(|screen| screen.edits.focused().is_some());
+
+        if matches!(event, UiEvent::FocusLost) {
+            for screen in &mut self.screens {
+                // `dispatch` dọn capture/kéo/hover, `buttons.handle` dọn máy trạng thái
+                // nút, `scrolls.cancel_drag` nhả thumb đang kéo, `edits.blur` commit chữ.
+                screen.tree.dispatch(event);
+                screen
+                    .buttons
+                    .handle(&mut screen.tree, event, now_ms, &mut crate::audio::NoopSfx);
+                screen.scrolls.cancel_drag();
+                if let Some(action) = screen.edits.blur(&mut screen.tree) {
+                    result.actions.push(action);
+                }
+                screen.caret_visible = false;
+            }
+            self.tooltips.hide();
+            self.tooltip_visible = false;
+            self.cursor = CursorKind::Arrow;
+            result.redraw = true;
+        } else if let Some(target) = self.route(event, point) {
+            let index = if matches!(
+                event,
+                UiEvent::MouseDown {
+                    button: MouseButton::Left,
+                    ..
+                }
+            ) {
+                self.move_to_top(target)
+            } else {
+                target
+            };
+
+            // Nhấn sang màn hình khác ⇒ commit ô nhập của màn hình cũ.
+            if matches!(event, UiEvent::MouseDown { .. }) {
+                for (other, screen) in self.screens.iter_mut().enumerate() {
+                    if other == index || screen.edits.focused().is_none() {
+                        continue;
+                    }
+                    if let Some(action) = screen.edits.blur(&mut screen.tree) {
+                        result.actions.push(action);
+                    }
+                    result.redraw = true;
+                }
+            }
+
+            let screen = &mut self.screens[index];
+            // 1. Cây: capture/bubble + kéo cửa sổ `Moveable=1`.
+            let dispatched = screen.tree.dispatch(event);
+            if dispatched.target.is_some() || screen.tree.is_dragging() {
+                result.redraw = true;
+            }
+
+            // 2. Cuộn trước để widget khác không nuốt sự kiện của thumb.
+            if let Some(point) = point {
+                let scroll = screen.scrolls.handle(&screen.tree, event, point);
+                result.redraw |= scroll.changed;
+            }
+
+            // 3. Ô nhập (focus/gõ/commit).
+            let edit = screen.edits.handle(
+                &mut screen.tree,
+                event,
+                now_ms,
+                metrics,
+                self.clipboard.as_mut(),
+            );
+            result.redraw |= edit.changed;
+            result.actions.extend(edit.actions);
+
+            // 4. Nút — không chạy khi ô nhập đang focus.
+            if screen.edits.focused().is_none() {
+                let buttons = screen.buttons.handle(
+                    &mut screen.tree,
+                    event,
+                    now_ms,
+                    &mut crate::audio::NoopSfx,
+                );
+                result.redraw |= buttons.redraw;
+                result.actions.extend(buttons.actions);
+            }
+
+            // 5. Tooltip: chỉ theo dõi khi không đang giữ chuột/kéo.
+            let tip = if screen.buttons.pressed().is_none() && !screen.tree.is_dragging() {
+                screen
+                    .buttons
+                    .hovered_with_tip(&screen.tree)
+                    .map(|widget| (screen.id, widget))
+            } else {
+                None
+            };
+            if self.tooltips.update(tip, now_ms) {
+                result.redraw = true;
+            }
+
+            // 6. Các màn hình khác phải nhả hover (nút bị che không được sáng).
+            if matches!(event, UiEvent::MouseMove { .. } | UiEvent::MouseDown { .. }) {
+                for (other, screen) in self.screens.iter_mut().enumerate() {
+                    if other == index {
+                        continue;
+                    }
+                    if screen.tree.clear_hover() {
+                        result.redraw = true;
+                    }
+                    if screen.buttons.clear_hover(&mut screen.tree) {
+                        result.redraw = true;
+                    }
+                }
+            }
+        } else if matches!(event, UiEvent::MouseMove { .. }) {
+            // Con trỏ ra ngoài mọi cửa sổ: dọn hover của mọi màn hình nhận input.
+            for screen in &mut self.screens {
+                if screen.tree.clear_hover() {
+                    result.redraw = true;
+                }
+                if screen.buttons.clear_hover(&mut screen.tree) {
+                    result.redraw = true;
+                }
+            }
+            let hid = self.tooltips.update(None, now_ms);
+            result.redraw |= hid;
+        }
+
+        // 7. Định tuyến hành động (có thể mở màn hình mới).
+        self.route_actions(&mut result);
+
+        // 8. `Esc`: nhường ô nhập ⇒ huỷ kéo ⇒ đóng màn hình trên cùng.
+        if is_escape_pressed(event) && !had_edit_focus {
+            match self.escape() {
+                EscOutcome::Closed(hash) => {
+                    result.closed = Some(hash);
+                    result.redraw = true;
+                }
+                EscOutcome::CancelledInteraction => result.redraw = true,
+                EscOutcome::Ignored => {}
+            }
+        }
+
+        // 9. Con trỏ chuột.
+        if let Some(point) = point {
+            self.cursor = self.cursor_at(point);
+        }
+        result
+    }
+
+    /// Cập nhật theo thời gian: lặp hành động nút giữ chuột (`SendHoldMsg`), nháy caret,
+    /// hiện tooltip — **không** cần sự kiện chuột.
+    pub fn tick(&mut self, now_ms: u32) -> ShellResult {
+        self.frames += 1;
+        self.last_now_ms = now_ms;
         let mut result = ShellResult::default();
 
-        // Tách màn hình trên cùng ra khỏi `Vec` để tránh xung đột borrow với
-        // các trường khác của shell; cuối hàm đẩy lại.
-        let Some(mut screen) = self.screens.pop() else {
-            return result;
-        };
+        for screen in &mut self.screens {
+            let ticked = screen
+                .buttons
+                .tick(&mut screen.tree, now_ms, &mut crate::audio::NoopSfx);
+            if ticked.redraw || ticked.clicked.is_some() {
+                result.redraw = true;
+            }
+            result.actions.extend(ticked.actions);
 
-        let point = match event {
-            UiEvent::MouseDown { pos, .. }
-            | UiEvent::MouseUp { pos, .. }
-            | UiEvent::MouseMove { pos }
-            | UiEvent::Wheel { pos, .. } => Some(*pos),
-            _ => None,
-        };
-
-        // 1. Cuộn (kéo thumb/wheel) chạy trước để không bị widget khác nuốt sự kiện.
-        if let Some(point) = point {
-            let scroll = self.scrolls.handle(&screen.tree, event, point);
-            if scroll.changed {
+            let caret = screen.edits.caret_visible(now_ms);
+            if caret != screen.caret_visible {
+                screen.caret_visible = caret;
                 result.redraw = true;
             }
         }
 
-        // 2. Ô nhập (focus/gõ/commit).
-        let edit = self.edits.handle(
-            &mut screen.tree,
-            event,
-            now_ms,
-            &crate::widgets::edit::FixedMetrics { per_char: 7 },
-            self.clipboard.as_mut(),
-        );
-        result.redraw |= edit.changed;
-        result.actions.extend(edit.actions);
-
-        // 3. Nút (click/hover) — không chạy khi ô nhập đang focus.
-        if self.edits.focused().is_none() {
-            let buttons =
-                self.buttons
-                    .handle(&mut screen.tree, event, now_ms, &mut crate::audio::NoopSfx);
-            result.redraw |= buttons.redraw;
-            result.actions.extend(buttons.actions);
+        let tooltip = self.tooltips.visible(now_ms).is_some();
+        if tooltip != self.tooltip_visible {
+            self.tooltip_visible = tooltip;
+            result.redraw = true;
         }
 
-        // 3b. Tooltip: cập nhật widget đang trỏ (chỉ khi có tip).
-        let tip_target = self.buttons.hovered_with_tip(&screen.tree);
-        self.tooltips.update(tip_target, now_ms);
-        self.screens.push(screen);
+        self.route_actions(&mut result);
+        result
+    }
 
-        // 4. Định tuyến hành động.
+    /// Lấy và xoá các lệnh script đang chờ.
+    pub fn drain_scripts(&mut self) -> Vec<String> {
+        self.scripts.drain(..).collect()
+    }
+
+    /// Dựng draw list của **mọi** màn hình theo z-order (đáy → đỉnh), kèm lớp phủ ô
+    /// nhập và hộp tooltip trên cùng.
+    ///
+    /// Dùng thước đo mặc định — xem [`Self::draw_list_with`].
+    pub fn draw_list(&self, now_ms: u32) -> DrawList {
+        self.draw_list_with(
+            now_ms,
+            &FixedMetrics {
+                per_char: DEFAULT_CHAR_WIDTH,
+            },
+        )
+    }
+
+    /// Như [`Self::draw_list`] nhưng đo chữ cho caret/tooltip bằng `metrics`.
+    pub fn draw_list_with(&self, now_ms: u32, metrics: &dyn TextMetrics) -> DrawList {
+        let mut list = DrawList::default();
+        for screen in &self.screens {
+            let mut part = build_draw_list_at(&screen.tree, now_ms);
+            for widget in screen.tree.arena().iter() {
+                // Lưới ô vật phẩm: nền + viền từng ô.
+                if let Some(spec) = crate::widgets::object_matrix::matrix_spec(widget) {
+                    if let Some(geometry) =
+                        crate::widgets::object_matrix::MatrixGeometry::new(widget.absolute, &spec)
+                    {
+                        let cells = crate::widgets::object_matrix::matrix_cells(&geometry);
+                        append_matrix_cells(
+                            &mut part,
+                            widget.id,
+                            &cells,
+                            spec.background,
+                            [16, 34, 48, 255],
+                            widget.clip,
+                        );
+                    }
+                }
+                // Thumb cuộn của màn hình này.
+                if let Some(model) = screen.scrolls.model(widget.id) {
+                    if model.is_active() {
+                        append_scroll_thumb(
+                            &mut part,
+                            widget.id,
+                            widget.absolute,
+                            model.axis,
+                            model.thumb_range(),
+                            [220, 220, 220, 255],
+                            widget.clip,
+                        );
+                    }
+                }
+            }
+            // Lớp phủ ô nhập (caret + vùng chọn) của màn hình này.
+            if let Some(id) = screen.edits.focused() {
+                if let Some(overlay) = screen.edits.overlay(&screen.tree, now_ms, metrics) {
+                    append_edit_overlay(&mut part, id, &overlay);
+                }
+            }
+            list.extend(part);
+        }
+
+        // Tooltip trên đỉnh mọi màn hình.
+        if let Some((screen_id, widget_id)) = self.tooltips.visible(now_ms) {
+            if let Some(screen) = self.screens.iter().find(|screen| screen.id == screen_id) {
+                if let Some(widget) = screen.tree.widget(widget_id) {
+                    if let Some(spec) = button_spec(widget) {
+                        if let Some(tip) = spec.tip {
+                            let font = spec.label.as_ref().map(|label| label.font).unwrap_or(12);
+                            let (width, height) = estimate_tooltip_size(&tip, font);
+                            let viewport =
+                                RectI::new(0, 0, self.viewport.0.max(1), self.viewport.1.max(1));
+                            let rect = place_tooltip(self.last_cursor, (width, height), viewport);
+                            append_tooltip(&mut list, widget_id, rect, tip, font, [235, 235, 235]);
+                        }
+                    }
+                }
+            }
+        }
+        list
+    }
+
+    /// Widget (và màn hình chứa nó) cần hiện tooltip tại thời điểm `now_ms`.
+    pub fn hovered_tip(&self, now_ms: u32) -> Option<(ScreenId, WidgetId)> {
+        self.tooltips.visible(now_ms)
+    }
+
+    // ---------------------------------------------------------------------
+    // Nội bộ
+    // ---------------------------------------------------------------------
+
+    fn screen_index(&self, id: ScreenId) -> Option<usize> {
+        self.screens.iter().position(|screen| screen.id == id)
+    }
+
+    /// Chỉ số đầu tiên được nhận input: màn hình modal trên cùng (nếu có), ngược lại 0.
+    fn input_floor(&self) -> usize {
+        self.screens
+            .iter()
+            .rposition(|screen| screen.modal)
+            .unwrap_or(0)
+    }
+
+    /// Vị trí chèn để một màn hình non-modal nằm **ngay dưới** nhóm modal.
+    fn modal_insert_index(&self) -> usize {
+        self.screens
+            .iter()
+            .rposition(|screen| screen.modal)
+            .unwrap_or(self.screens.len())
+    }
+
+    /// Đưa màn hình `index` lên trên nhóm non-modal (không vượt qua modal).
+    ///
+    /// Trả chỉ số **mới** của màn hình đó.
+    fn move_to_top(&mut self, index: usize) -> usize {
+        if index >= self.modal_insert_index() {
+            // Là modal (hoặc đã ở trên cùng nhóm): giữ nguyên thứ tự modal.
+            return index;
+        }
+        if index + 1 >= self.screens.len() {
+            return index;
+        }
+        let screen = self.screens.remove(index);
+        let insert_at = self.modal_insert_index();
+        self.screens.insert(insert_at, screen);
+        insert_at
+    }
+
+    /// Màn hình đang kéo (cửa sổ hoặc thumb cuộn).
+    fn drag_owner(&self) -> Option<usize> {
+        self.screens
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, screen)| screen.tree.is_dragging() || screen.scrolls.is_dragging())
+            .map(|(index, _)| index)
+    }
+
+    /// Màn hình đang giữ chuột (capture hoặc nút đang nhấn).
+    fn press_owner(&self) -> Option<usize> {
+        self.screens
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, screen)| {
+                screen.tree.captured().is_some() || screen.buttons.pressed().is_some()
+            })
+            .map(|(index, _)| index)
+    }
+
+    /// Màn hình đang có ô nhập focus.
+    fn edit_focus_owner(&self) -> Option<usize> {
+        self.screens
+            .iter()
+            .position(|screen| screen.edits.focused().is_some())
+    }
+
+    /// Màn hình dưới con trỏ (trên → dưới, dừng ở mốc modal).
+    fn screen_at(&self, point: PointI) -> Option<usize> {
+        let floor = self.input_floor();
+        (floor..self.screens.len())
+            .rev()
+            .find(|index| self.screens[*index].tree.hit_test(point).is_some())
+    }
+
+    /// Chọn màn hình đích cho một sự kiện.
+    fn route(&self, event: &UiEvent, point: Option<PointI>) -> Option<usize> {
+        match event {
+            UiEvent::MouseMove { .. } | UiEvent::Wheel { .. } => self
+                .drag_owner()
+                .or_else(|| self.press_owner())
+                .or_else(|| point.and_then(|point| self.screen_at(point))),
+            UiEvent::MouseDown { .. } => point.and_then(|point| self.screen_at(point)),
+            UiEvent::MouseUp { .. } => self
+                .drag_owner()
+                .or_else(|| self.press_owner())
+                .or_else(|| point.and_then(|point| self.screen_at(point))),
+            UiEvent::Key { .. } | UiEvent::TextInput(_) => self
+                .edit_focus_owner()
+                .or_else(|| self.screens.len().checked_sub(1)),
+            UiEvent::FocusLost => None,
+        }
+    }
+
+    fn cursor_at(&self, point: PointI) -> CursorKind {
+        let Some(index) = self.screen_at(point) else {
+            return CursorKind::Arrow;
+        };
+        let screen = &self.screens[index];
+        let dragging = screen.tree.is_dragging() || screen.scrolls.is_dragging();
+        cursor::cursor_for(&screen.tree, point, dragging)
+    }
+
+    /// Huỷ mọi tương tác đang giữ (kéo cửa sổ, kéo thumb, nhấn nút).
+    fn cancel_interactions(&mut self) -> bool {
+        let mut cancelled = false;
+        for screen in &mut self.screens {
+            if screen.tree.is_dragging()
+                || screen.tree.captured().is_some()
+                || screen.scrolls.is_dragging()
+                || screen.buttons.pressed().is_some()
+            {
+                cancelled = true;
+            }
+            screen.tree.cancel_drag_and_capture();
+            screen.scrolls.cancel_drag();
+            screen.buttons.cancel_press(&mut screen.tree);
+        }
+        cancelled
+    }
+
+    /// `Esc` thật sự (sau khi đã kiểm tra focus ô nhập).
+    fn escape(&mut self) -> EscOutcome {
+        if self
+            .screens
+            .iter()
+            .any(|screen| screen.edits.focused().is_some())
+        {
+            return EscOutcome::Ignored;
+        }
+        // Đang kéo/capture ⇒ `Esc` chỉ huỷ tương tác, chưa đóng màn hình.
+        if self.cancel_interactions() {
+            return EscOutcome::CancelledInteraction;
+        }
+        let Some(top) = self.screens.last() else {
+            return EscOutcome::Ignored;
+        };
+        if !top.closable {
+            return EscOutcome::Ignored;
+        }
+        let Some(screen) = self.screens.pop() else {
+            return EscOutcome::Ignored;
+        };
+        self.tooltips.hide();
+        self.tooltip_visible = false;
+        EscOutcome::Closed(screen.hash)
+    }
+
+    /// Định tuyến `UiAction` phát ra từ control (mở màn hình, xếp script).
+    fn route_actions(&mut self, result: &mut ShellResult) {
         for action in result.actions.clone() {
             match action {
+                // Màn hình mở bằng script là **non-modal**: modal do người gọi
+                // `open_modal` quyết định (mở Túi đồ từ HUD không được chặn HUD).
                 UiAction::OpenScreen(name) => {
                     if let Some(hash) = self.loader.find(None, &name).map(|doc| doc.hash) {
-                        if self.open_full(hash, true, true) {
+                        if self.open_full(hash, false, true) {
                             result.opened = Some(hash);
                         }
                     }
@@ -332,82 +815,28 @@ impl DawnUiShell {
                 _ => {}
             }
         }
+    }
+}
 
-        // 5. `Esc` khi không có ô nhập focus ⇒ SmartEsc.
-        if matches!(
-            event,
-            UiEvent::Key {
-                code: jx2_app::keycodes::KeyCode::Escape,
-                pressed: true,
-                ..
-            }
-        ) && self.edits.focused().is_none()
-        {
-            if let Some(hash) = self.smart_esc() {
-                result.closed = Some(hash);
-                result.redraw = true;
-            }
+/// Toạ độ con trỏ của một sự kiện chuột (nếu có).
+fn event_point(event: &UiEvent) -> Option<PointI> {
+    match event {
+        UiEvent::MouseDown { pos, .. }
+        | UiEvent::MouseUp { pos, .. }
+        | UiEvent::MouseMove { pos }
+        | UiEvent::Wheel { pos, .. } => Some(*pos),
+        _ => None,
+    }
+}
+
+/// Sự kiện có phải `Esc` vừa nhấn xuống không.
+fn is_escape_pressed(event: &UiEvent) -> bool {
+    matches!(
+        event,
+        UiEvent::Key {
+            code: jx2_app::keycodes::KeyCode::Escape,
+            pressed: true,
+            ..
         }
-
-        // 7. Cập nhật con trỏ.
-        if let Some(point) = point {
-            if let Some(screen) = self.screens.last() {
-                self.cursor = cursor::cursor_for(&screen.tree, point, self.scrolls.is_dragging());
-            }
-        } else if matches!(event, UiEvent::FocusLost) {
-            self.cursor = CursorKind::Arrow;
-        }
-
-        result
-    }
-
-    /// Lấy và xoá các lệnh script đang chờ.
-    pub fn drain_scripts(&mut self) -> Vec<String> {
-        self.scripts.drain(..).collect()
-    }
-
-    /// Dựng draw list của **màn hình trên cùng** (kèm lớp phủ cuộn/ô nhập).
-    pub fn draw_list(&self, now_ms: u32) -> DrawList {
-        let Some(screen) = self.screens.last() else {
-            return DrawList::default();
-        };
-        let mut list = build_draw_list_at(&screen.tree, now_ms);
-        for widget in screen.tree.arena().iter() {
-            // Lưới ô vật phẩm: nền + viền từng ô.
-            if let Some(spec) = crate::widgets::object_matrix::matrix_spec(widget) {
-                if let Some(geometry) =
-                    crate::widgets::object_matrix::MatrixGeometry::new(widget.absolute, &spec)
-                {
-                    let cells = crate::widgets::object_matrix::matrix_cells(&geometry);
-                    crate::render::draw_list::append_matrix_cells(
-                        &mut list,
-                        widget.id,
-                        &cells,
-                        spec.background,
-                        [16, 34, 48, 255],
-                        widget.clip,
-                    );
-                }
-            }
-            if let Some(model) = self.scrolls.model(widget.id) {
-                if model.is_active() {
-                    crate::render::draw_list::append_scroll_thumb(
-                        &mut list,
-                        widget.id,
-                        widget.absolute,
-                        model.axis,
-                        model.thumb_range(),
-                        [220, 220, 220, 255],
-                        widget.clip,
-                    );
-                }
-            }
-        }
-        list
-    }
-
-    /// Điểm vào tooltip: trả widget cần hiện tooltip tại thời điểm `now_ms`.
-    pub fn hovered_tip(&self, now_ms: u32) -> Option<WidgetId> {
-        self.tooltips.visible(now_ms)
-    }
+    )
 }

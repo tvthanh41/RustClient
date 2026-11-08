@@ -148,6 +148,16 @@ impl ButtonInteraction {
                 self.activate(tree, pressed, sfx, &mut result);
             }
             UiEvent::FocusLost => {
+                // Trả widget đang hover/nhấn về trạng thái thường trước khi xoá id,
+                // nếu không nút sẽ "sáng" mãi tới lần MouseMove kế tiếp.
+                if let Some(hovered) = self.hovered {
+                    if self.pressed != Some(hovered) {
+                        set_state(tree, hovered, WidgetState::Normal);
+                    }
+                }
+                if let Some(pressed) = self.pressed {
+                    set_state(tree, pressed, WidgetState::Normal);
+                }
                 self.pressed = None;
                 self.hold = None;
                 self.hovered = None;
@@ -198,6 +208,29 @@ impl ButtonInteraction {
         result.clicked = Some(id);
         self.hold = Some((id, now_ms.saturating_add(spec.hold_interval_ms)));
         result
+    }
+
+    /// Xoá trạng thái hover (khi con trỏ rời màn hình này sang màn hình khác).
+    ///
+    /// Trả `true` nếu trạng thái hiển thị đổi (cần vẽ lại).
+    pub fn clear_hover(&mut self, tree: &mut UiTree) -> bool {
+        let Some(previous) = self.hovered.take() else {
+            return false;
+        };
+        if self.pressed != Some(previous) {
+            set_state(tree, previous, WidgetState::Normal);
+        }
+        true
+    }
+
+    /// Huỷ nhấn đang giữ (dùng cho `Esc`/`FocusLost`); trả `true` nếu có huỷ.
+    pub fn cancel_press(&mut self, tree: &mut UiTree) -> bool {
+        let had = self.pressed.is_some() || self.hold.is_some();
+        if let Some(pressed) = self.pressed.take() {
+            set_state(tree, pressed, WidgetState::Normal);
+        }
+        self.hold = None;
+        had
     }
 
     fn update_hover(
@@ -572,5 +605,24 @@ mod tests {
         assert!(interaction.pressed().is_some());
         interaction.handle(&mut tree, &UiEvent::FocusLost, 1, &mut sfx);
         assert!(interaction.pressed().is_none());
+    }
+
+    #[test]
+    fn focus_lost_resets_visual_state() {
+        let mut tree = button_tree(&[]);
+        let mut interaction = ButtonInteraction::new();
+        let mut sfx = RecordingSfx::default();
+        let id = tree.find("Btn").unwrap();
+        let pos = center(&tree, id);
+        interaction.handle(&mut tree, &move_to(pos), 0, &mut sfx);
+        assert_eq!(tree.widget(id).unwrap().state, WidgetState::Hover);
+
+        interaction.handle(&mut tree, &UiEvent::FocusLost, 1, &mut sfx);
+        assert!(interaction.hovered().is_none());
+        assert_eq!(
+            tree.widget(id).unwrap().state,
+            WidgetState::Normal,
+            "mất focus OS phải trả nút về Normal (không kẹt Hover)"
+        );
     }
 }

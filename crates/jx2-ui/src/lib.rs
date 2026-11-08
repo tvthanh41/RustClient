@@ -34,7 +34,7 @@
 //!  │           jigsaw · page_set · image · text · rich_text ·       │
 //!  │           tooltip · clipboard · registry                       │
 //!  │ render/   draw_list → atlas → UiRenderer (wgpu)                │
-//!  │ shell/    DawnUiShell · LayoutLoader · ScreenStack · cursor    │
+//!  │ shell/    DawnUiShell · LayoutLoader · ScreenId · cursor          │
 //!  │ drag_drop/ SlotRef · DragManager · DropTarget                  │
 //!  └───────────────────────────────────────────────────────────────┘
 //! ```
@@ -144,10 +144,8 @@ pub use render::{
 };
 pub use script_action::{parse_script, ScriptAction};
 pub use shell::{
-    cursor::CursorKind,
-    loader::LayoutLoader,
-    modal::{ScreenInstance, ScreenStack},
-    DawnUiShell, OpenScreen, ShellResult,
+    cursor::CursorKind, loader::LayoutLoader, modal::ScreenId, DawnUiShell, OpenScreen,
+    ShellResult, DEFAULT_CHAR_WIDTH,
 };
 pub use tree::{UiTree, Widget, WidgetArena, WidgetFlags, WidgetId, WidgetState};
 pub use widgets::{

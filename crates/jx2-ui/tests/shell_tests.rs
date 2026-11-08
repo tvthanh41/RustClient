@@ -1,5 +1,8 @@
-//! Kiểm thử `DawnUiShell`: nạp màn hình thật, định tuyến hành động, modal, SmartEsc,
-//! con trỏ, cuộn — không cần GPU.
+//! Kiểm thử `DawnUiShell` ở **đúng tầng lắp ráp**: nạp màn hình thật/synthetic, kiểm
+//! tra hành vi quan sát được (màn hình nào còn sống, cửa sổ có dời không, cái gì được
+//! vẽ ra), không chỉ kiểm tra lại giá trị nội bộ vừa tạo.
+//!
+//! Nguyên tắc (DoD Task-10-11): mỗi test phải **đỏ** khi bug tương ứng quay lại.
 
 mod common;
 
@@ -9,7 +12,7 @@ use jx2_ui::shell::loader::LayoutLoader;
 use jx2_ui::widgets::edit::edit_spec;
 use jx2_ui::widgets::scroll::ScrollBinding;
 use jx2_ui::widgets::MemoryClipboard;
-use jx2_ui::{button_spec, DawnUiShell, PointI, UiEvent, UiTree};
+use jx2_ui::{button_spec, parse_layout, DawnUiShell, LayoutDoc, PointI, RectI, UiEvent, UiTree};
 use std::path::Path;
 
 const LUCKY: u32 = 0x002F_184F;
@@ -25,6 +28,50 @@ fn loader() -> Option<LayoutLoader> {
 fn shell(loader: LayoutLoader) -> DawnUiShell {
     DawnUiShell::new(loader, (1280, 720), Box::new(MemoryClipboard::default()))
 }
+
+fn doc(hash: u32, ini: &str) -> LayoutDoc {
+    parse_layout(ini.as_bytes(), hash)
+}
+
+fn synthetic(docs: Vec<LayoutDoc>) -> DawnUiShell {
+    shell(LayoutLoader::from_docs(docs))
+}
+
+fn left_down(pos: PointI) -> UiEvent {
+    UiEvent::MouseDown {
+        pos,
+        button: jx2_app::input::MouseButton::Left,
+    }
+}
+
+fn left_up(pos: PointI) -> UiEvent {
+    UiEvent::MouseUp {
+        pos,
+        button: jx2_app::input::MouseButton::Left,
+    }
+}
+
+fn move_to(pos: PointI) -> UiEvent {
+    UiEvent::MouseMove { pos }
+}
+
+fn esc() -> UiEvent {
+    UiEvent::Key {
+        code: jx2_app::keycodes::KeyCode::Escape,
+        pressed: true,
+        repeat: false,
+        modifiers: jx2_ui::Modifiers::default(),
+    }
+}
+
+/// Hash của các màn hình còn sống, theo thứ tự dưới → trên.
+fn hashes(shell: &DawnUiShell) -> Vec<u32> {
+    shell.screens().iter().map(|screen| screen.hash).collect()
+}
+
+// ---------------------------------------------------------------------------
+// Dữ liệu thật
+// ---------------------------------------------------------------------------
 
 #[test]
 fn loader_indexes_real_ui_pak() {
@@ -51,20 +98,38 @@ fn opens_three_real_screens_and_draws() {
         assert!(shell.open(hash), "không mở được 0x{hash:08X}");
     }
     assert_eq!(shell.screens().len(), 3);
-    assert_eq!(shell.stack().len(), 3);
+    assert_eq!(hashes(&shell), vec![LUCKY, RANKING, INVENTORY]);
 
     let now = 1000u32;
     let list = shell.draw_list(now);
     println!(
-        "draw list màn hình trên cùng: {} mục, {} widget",
+        "draw list 3 màn hình: {} mục ({} quad, {} chữ)",
         list.len(),
-        shell.screens().last().unwrap().tree.len()
+        list.stats.quads,
+        list.stats.texts
     );
     assert!(!list.is_empty());
 
-    // Đóng lần lượt.
+    // Đóng lần lượt theo LIFO.
     assert_eq!(shell.close_top(), Some(INVENTORY));
-    assert_eq!(shell.screens().len(), 2);
+    assert_eq!(hashes(&shell), vec![LUCKY, RANKING]);
+    assert_eq!(shell.close_top(), Some(RANKING));
+    assert_eq!(hashes(&shell), vec![LUCKY]);
+}
+
+#[test]
+fn multi_screen_draw_covers_every_open_screen() {
+    let Some(loader) = loader() else { return };
+    let mut shell = shell(loader);
+    assert!(shell.open(RANKING));
+    let top_only = shell.draw_list(0).len();
+    assert!(shell.open(INVENTORY));
+    let both = shell.draw_list(0).len();
+    assert!(
+        both > top_only,
+        "draw_list phải vẽ CẢ HAI màn hình (trước đây chỉ vẽ màn hình trên cùng): \
+         {top_only} → {both}"
+    );
 }
 
 #[test]
@@ -98,21 +163,8 @@ fn real_button_with_open_screen_script_opens_help() {
     assert!(shell.open(RICH));
     let center = PointI::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
 
-    let mut result = shell.handle(
-        &UiEvent::MouseDown {
-            pos: center,
-            button: jx2_app::input::MouseButton::Left,
-        },
-        0,
-    );
-    result.actions.clear();
-    let result = shell.handle(
-        &UiEvent::MouseUp {
-            pos: center,
-            button: jx2_app::input::MouseButton::Left,
-        },
-        10,
-    );
+    shell.handle(&left_down(center), 0);
+    let result = shell.handle(&left_up(center), 10);
     println!("hành động sau click: {:?}", result.actions);
     assert!(
         result.actions.iter().any(|action| matches!(
@@ -124,84 +176,415 @@ fn real_button_with_open_screen_script_opens_help() {
     );
 }
 
-#[test]
-fn modal_blocks_input_to_screen_below() {
-    let Some(loader) = loader() else { return };
-    let mut shell = shell(loader);
-    assert!(shell.open(LUCKY));
-    let base_screen = shell.screens()[0].id;
+// ---------------------------------------------------------------------------
+// #1 — Định danh màn hình & LIFO (mọi cây đều có root WidgetId(0,0))
+// ---------------------------------------------------------------------------
 
-    // Tìm một nút trên màn hình nền.
-    let button = shell.screens()[0]
-        .tree
-        .arena()
+#[test]
+fn close_top_and_smart_esc_preserve_lifo_order_in_screens_slice() {
+    let mut shell = synthetic(vec![
+        doc(0xA1, "[Main]\nLeft=10\nTop=10\nWidth=200\nHeight=100\n"),
+        doc(0xB2, "[Main]\nLeft=20\nTop=20\nWidth=200\nHeight=100\n"),
+        doc(0xC3, "[Main]\nLeft=30\nTop=30\nWidth=200\nHeight=100\n"),
+    ]);
+    assert!(shell.open(0xA1));
+    assert!(shell.open_modal(0xB2));
+    assert!(shell.open_modal(0xC3));
+    assert_eq!(hashes(&shell), vec![0xA1, 0xB2, 0xC3]);
+    // Mọi màn hình đều có root trùng WidgetId(0,0) ⇒ chỉ ScreenId phân biệt được.
+    let roots: Vec<_> = shell.screens().iter().map(|screen| screen.root).collect();
+    assert!(
+        roots.windows(2).all(|pair| pair[0] == pair[1]),
+        "tiền đề của bug #1: mọi root đều là cùng một WidgetId"
+    );
+
+    let first = shell.handle(&esc(), 0);
+    assert_eq!(first.closed, Some(0xC3));
+    assert_eq!(hashes(&shell), vec![0xA1, 0xB2], "phải đóng màn hình ĐỈNH");
+
+    let second = shell.handle(&esc(), 10);
+    assert_eq!(second.closed, Some(0xB2));
+    assert_eq!(hashes(&shell), vec![0xA1]);
+
+    let third = shell.handle(&esc(), 20);
+    assert_eq!(third.closed, Some(0xA1));
+    assert!(shell.screens().is_empty());
+}
+
+#[test]
+fn closing_middle_screen_by_id_leaves_the_rest_intact() {
+    let mut shell = synthetic(vec![
+        doc(0xA1, "[Main]\nWidth=120\nHeight=80\n"),
+        doc(0xB2, "[Main]\nWidth=120\nHeight=80\n"),
+        doc(0xC3, "[Main]\nWidth=120\nHeight=80\n"),
+    ]);
+    for hash in [0xA1, 0xB2, 0xC3] {
+        assert!(shell.open(hash));
+    }
+    let middle = shell.screens()[1].id;
+    assert_eq!(shell.close(middle), Some(0xB2));
+    assert_eq!(hashes(&shell), vec![0xA1, 0xC3]);
+    // Đóng theo id không tồn tại ⇒ no-op.
+    assert_eq!(shell.close(middle), None);
+    assert_eq!(hashes(&shell), vec![0xA1, 0xC3]);
+}
+
+#[test]
+fn opening_the_same_layout_twice_brings_it_to_front_without_duplicating() {
+    let mut shell = synthetic(vec![
+        doc(0xA1, "[Main]\nWidth=120\nHeight=80\n"),
+        doc(0xB2, "[Main]\nWidth=120\nHeight=80\n"),
+    ]);
+    assert!(shell.open(0xA1));
+    assert!(shell.open(0xB2));
+    assert_eq!(hashes(&shell), vec![0xA1, 0xB2]);
+    assert!(shell.open(0xA1), "mở lại cùng hash vẫn trả true");
+    assert_eq!(
+        hashes(&shell),
+        vec![0xB2, 0xA1],
+        "mở trùng phải đưa bản đang có lên trên, không tạo bản sao"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// #3 — Kéo cửa sổ `Moveable=1` trong shell
+// ---------------------------------------------------------------------------
+
+const DRAG_WINDOW: &str = "[Main]\n\
+    Left=0\nTop=0\nWidth=200\nHeight=120\n\
+    Moveable=1\nImage=win.spr\n\
+    [Btn]\n._WndType=WndLabeledBtn\n._Parent=Main\n\
+    Left=150\nTop=90\nWidth=40\nHeight=20\n$Label=go\nScript=Open(\"help\")\n";
+
+#[test]
+fn window_drag_in_shell_moves_window_and_smart_esc_cancels_drag_first() {
+    let mut shell = synthetic(vec![doc(0xA1, DRAG_WINDOW)]);
+    assert!(shell.open(0xA1));
+    let root = shell.screens()[0].root;
+
+    // Nhấn lên nền cửa sổ (không phải nút) rồi kéo.
+    let first = shell.handle(&left_down(PointI::new(20, 20)), 0);
+    assert!(first.redraw);
+    assert!(
+        shell.screens()[0].tree.is_dragging(),
+        "nhấn nền cửa sổ Moveable=1 phải bắt đầu kéo (bug #3: shell chưa nối dispatch)"
+    );
+    assert_eq!(shell.cursor().as_str(), "SizeAll");
+
+    shell.handle(&move_to(PointI::new(50, 35)), 16);
+    assert_eq!(
+        shell.screens()[0].tree.window_position(root),
+        Some(PointI::new(30, 15)),
+        "cửa sổ phải dời đúng delta con trỏ"
+    );
+
+    // `Esc` lần 1: huỷ kéo, KHÔNG đóng màn hình.
+    let cancelled = shell.handle(&esc(), 32);
+    assert_eq!(cancelled.closed, None, "Esc khi đang kéo không được đóng");
+    assert!(cancelled.redraw);
+    assert!(!shell.screens()[0].tree.is_dragging(), "phải nhả kéo");
+    assert_eq!(hashes(&shell), vec![0xA1], "màn hình vẫn còn");
+
+    // `Esc` lần 2: đóng màn hình.
+    let closed = shell.handle(&esc(), 48);
+    assert_eq!(closed.closed, Some(0xA1));
+}
+
+#[test]
+fn clicking_a_control_does_not_start_window_drag() {
+    let mut shell = synthetic(vec![doc(0xA1, DRAG_WINDOW)]);
+    assert!(shell.open(0xA1));
+
+    // Tâm nút `go` nằm ở (170, 100).
+    let result = shell.handle(&left_down(PointI::new(170, 100)), 0);
+    assert!(
+        !shell.screens()[0].tree.is_dragging(),
+        "nhấn nút không được kéo cửa sổ"
+    );
+    let result_up = shell.handle(&left_up(PointI::new(170, 100)), 10);
+    assert!(
+        result
+            .actions
+            .iter()
+            .chain(result_up.actions.iter())
+            .any(|action| matches!(action, jx2_ui::UiAction::OpenScreen(name) if name == "help")),
+        "nút vẫn phải phát hành động"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// #4 — Đa màn hình: vẽ + định tuyến + bring-to-front + rào chắn modal
+// ---------------------------------------------------------------------------
+
+const SCREEN_LEFT: &str = "[Main]\n\
+    Left=0\nTop=0\nWidth=240\nHeight=160\nImage=a.spr\n\
+    [BtnA]\n._WndType=WndLabeledBtn\n._Parent=Main\n\
+    Left=10\nTop=10\nWidth=80\nHeight=30\n$Label=A\nScript=Open(\"a\")\n";
+
+const SCREEN_RIGHT: &str = "[Main]\n\
+    Left=400\nTop=300\nWidth=240\nHeight=160\nImage=b.spr\n\
+    [BtnB]\n._WndType=WndLabeledBtn\n._Parent=Main\n\
+    Left=10\nTop=10\nWidth=80\nHeight=30\n$Label=B\nScript=Open(\"b\")\n";
+
+const SCREEN_MODAL: &str = "[Main]\n\
+    Left=400\nTop=300\nWidth=240\nHeight=160\nImage=m.spr\n\
+    [BtnM]\n._WndType=WndLabeledBtn\n._Parent=Main\n\
+    Left=10\nTop=10\nWidth=80\nHeight=30\n$Label=M\nScript=Open(\"m\")\n";
+
+/// Điểm nằm trong nút của màn hình trái/phải (theo toạ độ tuyệt đối).
+const POINT_A: PointI = PointI::new(30, 25);
+const POINT_B: PointI = PointI::new(430, 325);
+const POINT_M: PointI = PointI::new(430, 325);
+
+fn open_screen_action(result: &jx2_ui::ShellResult, name: &str) -> bool {
+    result
+        .actions
         .iter()
-        .find(|widget| button_spec(widget).is_some())
-        .map(|widget| (widget.id, widget.absolute));
-    let Some((_, rect)) = button else { return };
-    let center = PointI::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
-
-    assert!(shell.open_modal(RANKING));
-    let modal_root = shell.screens()[1].root;
-    assert!(
-        !shell.stack().accepts_input(base_screen),
-        "modal phải chặn nền"
-    );
-    let _ = modal_root;
-
-    // Click vào vị trí nút của màn hình nền: không được phát hành động nào.
-    shell.handle(
-        &UiEvent::MouseDown {
-            pos: center,
-            button: jx2_app::input::MouseButton::Left,
-        },
-        0,
-    );
-    let result = shell.handle(
-        &UiEvent::MouseUp {
-            pos: center,
-            button: jx2_app::input::MouseButton::Left,
-        },
-        10,
-    );
-    let _ = result;
-    // Màn hình nền không được nhận chuột (không capture, không pressed).
-    let base_tree = &shell.screens()[0].tree;
-    assert!(base_tree.pressed().is_none(), "nền không được nhận press");
-    assert!(
-        base_tree.captured().is_none(),
-        "nền không được capture chuột"
-    );
-    assert!(!shell.stack().accepts_input(base_screen));
+        .any(|action| matches!(action, jx2_ui::UiAction::OpenScreen(value) if value == name))
 }
 
 #[test]
-fn smart_esc_closes_one_modal_at_a_time() {
-    let Some(loader) = loader() else { return };
-    let mut shell = shell(loader);
-    assert!(shell.open(LUCKY));
-    assert!(shell.open_modal(RICH));
-    assert!(shell.open_modal(RANKING));
-    assert_eq!(shell.screens().len(), 3);
+fn multi_screen_input_route_across_non_modal_and_bring_to_front() {
+    let mut shell = synthetic(vec![
+        doc(0xA1, SCREEN_LEFT),
+        doc(0xB2, SCREEN_RIGHT),
+        doc(0xC3, SCREEN_MODAL),
+    ]);
+    assert!(shell.open(0xA1));
+    assert!(shell.open(0xB2));
+    assert_eq!(hashes(&shell), vec![0xA1, 0xB2]);
 
-    let esc = |pressed: bool| UiEvent::Key {
-        code: jx2_app::keycodes::KeyCode::Escape,
-        pressed,
-        repeat: false,
-        modifiers: jx2_ui::Modifiers::default(),
-    };
-    let first = shell.handle(&esc(true), 0);
-    assert_eq!(first.closed, Some(RANKING), "Esc đóng đúng modal trên cùng");
-    assert_eq!(shell.screens().len(), 2);
+    // Bấm vào nút của màn hình BÊN DƯỚI (A) ở vùng không bị B che.
+    let down = shell.handle(&left_down(POINT_A), 0);
+    let up = shell.handle(&left_up(POINT_A), 10);
+    assert!(
+        open_screen_action(&down, "a") || open_screen_action(&up, "a"),
+        "click phải xuyên qua màn hình non-modal phía trên (bug #4)"
+    );
+    assert_eq!(
+        hashes(&shell),
+        vec![0xB2, 0xA1],
+        "bấm vào màn hình dưới ⇒ bring-to-front"
+    );
 
-    let second = shell.handle(&esc(true), 10);
-    assert_eq!(second.closed, Some(RICH));
-    assert_eq!(shell.screens().len(), 1);
-
-    let third = shell.handle(&esc(true), 20);
-    assert_eq!(third.closed, Some(LUCKY), "đóng nốt màn hình nền");
-    assert_eq!(shell.screens().len(), 0);
+    // Bấm vào B ⇒ B lên trên.
+    let down = shell.handle(&left_down(POINT_B), 20);
+    let up = shell.handle(&left_up(POINT_B), 30);
+    assert!(open_screen_action(&down, "b") || open_screen_action(&up, "b"));
+    assert_eq!(hashes(&shell), vec![0xA1, 0xB2]);
 }
+
+#[test]
+fn modal_blocks_input_to_screens_below_but_still_receives_its_own() {
+    let mut shell = synthetic(vec![
+        doc(0xA1, SCREEN_LEFT),
+        doc(0xB2, SCREEN_RIGHT),
+        doc(0xC3, SCREEN_MODAL),
+    ]);
+    assert!(shell.open(0xA1));
+    assert!(shell.open(0xB2));
+    assert!(shell.open_modal(0xC3));
+    let modal_id = shell.screens()[2].id;
+    let below = shell.screens()[0].id;
+    assert!(shell.accepts_input(modal_id));
+    assert!(
+        !shell.accepts_input(below),
+        "mọi màn hình dưới modal trên cùng bị chặn"
+    );
+
+    // Click vào nút của màn hình nền (A) ⇒ KHÔNG phát hành động, không bring-to-front.
+    let down = shell.handle(&left_down(POINT_A), 0);
+    let up = shell.handle(&left_up(POINT_A), 10);
+    assert!(
+        !open_screen_action(&down, "a") && !open_screen_action(&up, "a"),
+        "modal phải chặn input của màn hình nền"
+    );
+    assert_eq!(hashes(&shell), vec![0xA1, 0xB2, 0xC3], "không đổi z-order");
+
+    // Chứng minh cùng thao tác trên ĐÚNG màn hình modal thì CÓ tác dụng
+    // (nếu không, test âm ở trên là vô nghĩa).
+    let down = shell.handle(&left_down(POINT_M), 20);
+    let up = shell.handle(&left_up(POINT_M), 30);
+    assert!(
+        open_screen_action(&down, "m") || open_screen_action(&up, "m"),
+        "modal phải nhận được click của chính nó"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// #5a/#5b — Lớp phủ ô nhập & hộp tooltip trong draw list của shell
+// ---------------------------------------------------------------------------
+
+const EDIT_AND_TIP: &str = "[Main]\n\
+    Left=0\nTop=0\nWidth=320\nHeight=200\nImage=bg.spr\n\
+    [Edit]\n._WndType=WndEdit\n._Parent=Main\n\
+    Left=20\nTop=20\nWidth=160\nHeight=22\n$Text=abc\nMaxLen=10\n\
+    [TipBtn]\n._WndType=WndLabeledBtn\n._Parent=Main\n\
+    Left=20\nTop=80\nWidth=100\nHeight=30\n$Label=tip\n$Tip=Gợi ý thật\n";
+
+fn solid_quads(shell: &DawnUiShell, now: u32) -> usize {
+    shell
+        .draw_list(now)
+        .quads()
+        .filter(|quad| quad.key == jx2_ui::SpriteKey::SOLID)
+        .count()
+}
+
+#[test]
+fn edit_overlay_and_tooltip_render_in_shell_draw_list() {
+    let mut shell = synthetic(vec![doc(0xA1, EDIT_AND_TIP)]);
+    assert!(shell.open(0xA1));
+
+    // --- Caret của ô nhập ---
+    let before = solid_quads(&shell, 0);
+    shell.handle(&left_down(PointI::new(30, 30)), 0);
+    shell.handle(&left_up(PointI::new(30, 30)), 1);
+    let after = solid_quads(&shell, 0);
+    assert!(
+        after > before,
+        "ô nhập đang focus phải vẽ caret (bug #5a): {before} → {after}"
+    );
+
+    // Blur ⇒ caret biến mất.
+    shell.handle(
+        &UiEvent::Key {
+            code: jx2_app::keycodes::KeyCode::Tab,
+            pressed: true,
+            repeat: false,
+            modifiers: jx2_ui::Modifiers::default(),
+        },
+        2,
+    );
+    assert_eq!(solid_quads(&shell, 0), before, "blur phải xoá caret");
+
+    // --- Tooltip ---
+    let over_tip = PointI::new(40, 90);
+    shell.handle(&move_to(over_tip), 1000);
+    assert_eq!(shell.hovered_tip(1499), None, "chưa đủ 500 ms");
+    // `tick` phải báo cần vẽ lại đúng lúc tooltip vượt ngưỡng.
+    let ticked = shell.tick(1500);
+    assert!(ticked.redraw, "tooltip vừa hiện ⇒ redraw");
+    let tip = shell
+        .hovered_tip(1500)
+        .expect("tooltip phải hiện sau 500 ms hover");
+    let list = shell.draw_list(1500);
+    let has_tip_text = list.texts().any(|cmd| cmd.text.as_ref() == "Gợi ý thật");
+    assert!(has_tip_text, "draw list phải có chữ tooltip (bug #5b)");
+    let background = list
+        .quads()
+        .find(|quad| quad.key == jx2_ui::SpriteKey::SOLID && quad.tint == [18, 20, 28, 235])
+        .expect("phải vẽ nền tooltip bằng quad SOLID");
+    assert!(background.dst.width > 0 && background.dst.height > 0);
+    assert!(
+        background.dst.x >= 0
+            && background.dst.y >= 0
+            && background.dst.right() <= 1280
+            && background.dst.bottom() <= 720,
+        "tooltip phải bị kẹp trong viewport: {:?}",
+        background.dst
+    );
+    assert_eq!(
+        tip.1,
+        shell.screens()[0].tree.find("TipBtn").unwrap(),
+        "tooltip phải trỏ đúng widget đang hover"
+    );
+    assert_eq!(tip.0, shell.screens()[0].id);
+
+    // Rời chuột ⇒ tooltip tắt.
+    shell.handle(&move_to(PointI::new(900, 700)), 1600);
+    let list = shell.draw_list(1600);
+    assert!(
+        !list.texts().any(|cmd| cmd.text.as_ref() == "Gợi ý thật"),
+        "rời chuột phải ẩn tooltip"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// #6 — tick: lặp `SendHoldMsg` và nháy caret khi không có sự kiện chuột
+// ---------------------------------------------------------------------------
+
+const HOLD_BUTTON: &str = "[Main]\n\
+    Left=0\nTop=0\nWidth=200\nHeight=100\nImage=bg.spr\n\
+    [Hold]\n._WndType=WndLabeledBtn\n._Parent=Main\n\
+    Left=40\nTop=30\nWidth=80\nHeight=30\n$Label=+\n\
+    SendHoldMsg=1\nSendMsgInterval=100\nScript=Open(\"hold\")\n";
+
+#[test]
+fn shell_tick_repeats_hold_message() {
+    let mut shell = synthetic(vec![doc(0xA1, HOLD_BUTTON)]);
+    assert!(shell.open(0xA1));
+    let center = PointI::new(80, 45);
+
+    shell.handle(&left_down(center), 0);
+    assert!(
+        shell.tick(99).actions.is_empty(),
+        "chưa tới chu kỳ 100 ms thì chưa lặp"
+    );
+    let repeated = shell.tick(100);
+    assert!(
+        open_screen_action(&repeated, "hold"),
+        "giữ nút SendHoldMsg=1 phải lặp hành động mỗi 100 ms (bug #6)"
+    );
+    assert!(repeated.redraw, "có hành động ⇒ phải vẽ lại");
+
+    // Nhả chuột ⇒ dừng lặp.
+    shell.handle(&left_up(center), 110);
+    assert!(
+        shell.tick(500).actions.is_empty(),
+        "nhả chuột phải dừng lặp"
+    );
+}
+
+#[test]
+fn shell_tick_advances_caret_blink() {
+    let mut shell = synthetic(vec![doc(0xA1, EDIT_AND_TIP)]);
+    assert!(shell.open(0xA1));
+    shell.handle(&left_down(PointI::new(30, 30)), 0);
+    shell.handle(&left_up(PointI::new(30, 30)), 1);
+
+    // Caret hiện ở 2 ms, tắt ở 502 ms (chu kỳ 500 ms) ⇒ `tick` phải báo redraw
+    // ngay cả khi KHÔNG có sự kiện chuột nào.
+    let lit = solid_quads(&shell, 2);
+    let dark = solid_quads(&shell, 502);
+    assert_ne!(lit, dark, "caret phải nháy theo thời gian");
+    let (mut redraws, mut previous) = (0, lit);
+    for now in (2..=1000).step_by(2) {
+        if shell.tick(now).redraw {
+            redraws += 1;
+        }
+        let now_visible = solid_quads(&shell, now);
+        if now_visible != previous {
+            previous = now_visible;
+        }
+    }
+    assert!(
+        redraws >= 2,
+        "tick phải phát redraw khi caret đảo pha (nhận {redraws})"
+    );
+    assert_eq!(shell.last_now_ms(), 1000);
+}
+
+#[test]
+fn escape_in_edit_does_not_close_the_screen() {
+    let mut shell = synthetic(vec![doc(0xA1, EDIT_AND_TIP)]);
+    assert!(shell.open(0xA1));
+    shell.handle(&left_down(PointI::new(30, 30)), 0);
+    shell.handle(&left_up(PointI::new(30, 30)), 1);
+
+    let first = shell.handle(&esc(), 10);
+    assert_eq!(
+        first.closed, None,
+        "Esc khi ô nhập focus chỉ được blur, không đóng màn hình"
+    );
+    assert_eq!(hashes(&shell), vec![0xA1]);
+
+    let second = shell.handle(&esc(), 20);
+    assert_eq!(second.closed, Some(0xA1), "Esc lần hai mới đóng");
+}
+
+// ---------------------------------------------------------------------------
+// Dữ liệu thật — hồi quy hành vi cũ
+// ---------------------------------------------------------------------------
 
 #[test]
 fn cursor_reflects_hit_test() {
@@ -223,16 +606,25 @@ fn cursor_reflects_hit_test() {
         cursor_for(tree, PointI::new(-50, -50), false),
         CursorKind::Arrow
     );
+}
+
+#[test]
+fn shell_cursor_follows_window_drag() {
+    let mut shell = synthetic(vec![doc(0xA1, DRAG_WINDOW)]);
+    assert!(shell.open(0xA1));
+    assert_eq!(shell.cursor(), CursorKind::Arrow);
+    shell.handle(&left_down(PointI::new(20, 20)), 0);
+    shell.handle(&move_to(PointI::new(30, 30)), 16);
     assert_eq!(
-        cursor_for(tree, PointI::new(1, 1), true),
+        shell.cursor(),
         CursorKind::SizeAll,
-        "đang kéo ⇒ SizeAll"
+        "đang kéo cửa sổ ⇒ con trỏ SizeAll"
     );
+    shell.handle(&left_up(PointI::new(30, 30)), 32);
 }
 
 #[test]
 fn edit_cursor_is_text() {
-    // Ô nhập thật (0xEDFA442B) — mở qua loader.
     let Some(loader) = loader() else { return };
     let mut shell = shell(loader);
     assert!(shell.open(0xEDFA_442B));
@@ -255,7 +647,7 @@ fn scroll_interaction_drags_real_bar() {
     };
     let mut tree = UiTree::from_layout(&loader);
     let root = tree.root().unwrap();
-    tree.set_local_rect(root, jx2_ui::RectI::new(10, 10, 600, 360));
+    tree.set_local_rect(root, RectI::new(10, 10, 600, 360));
     tree.apply_layout(jx2_ui::LayoutViewport::new(1280, 720));
 
     let Some((bar_id, rect)) = tree
@@ -282,14 +674,7 @@ fn scroll_interaction_drags_real_bar() {
     let grab = (begin + end) / 2;
     let start = PointI::new(rect.x + rect.width / 2, rect.y + grab);
 
-    let result = scrolls.handle(
-        &tree,
-        &UiEvent::MouseDown {
-            pos: start,
-            button: jx2_app::input::MouseButton::Left,
-        },
-        start,
-    );
+    let result = scrolls.handle(&tree, &left_down(start), start);
     println!(
         "sau MouseDown: changed={} drag={}",
         result.changed,
@@ -298,20 +683,13 @@ fn scroll_interaction_drags_real_bar() {
     assert!(scrolls.is_dragging(), "bấm đúng thumb phải bắt đầu kéo");
 
     let target = PointI::new(rect.x + rect.width / 2, rect.y + rect.height - 4);
-    let result = scrolls.handle(&tree, &UiEvent::MouseMove { pos: target }, target);
+    let result = scrolls.handle(&tree, &move_to(target), target);
     assert!(result.changed);
     let pos_after = scrolls.model(bar_id).unwrap().pos;
     println!("sau kéo: pos={pos_after}");
     assert!(pos_after > 0, "kéo xuống phải tăng pos");
 
-    scrolls.handle(
-        &tree,
-        &UiEvent::MouseUp {
-            pos: target,
-            button: jx2_app::input::MouseButton::Left,
-        },
-        target,
-    );
+    scrolls.handle(&tree, &left_up(target), target);
     assert!(!scrolls.is_dragging());
 
     // Wheel trên thanh cuộn: đưa về đầu rồi lăn xuống.
@@ -341,14 +719,15 @@ fn frame_loop_performance() {
     for frame in 0..frames {
         let now = frame * 16;
         let point = PointI::new(100 + (frame as i32 % 200), 120);
-        shell.handle(&UiEvent::MouseMove { pos: point }, now);
+        shell.handle(&move_to(point), now);
+        shell.tick(now);
         let list = shell.draw_list(now);
         assert!(!list.is_empty());
     }
     let elapsed = start.elapsed();
     let per_frame = elapsed / frames;
     println!(
-        "{frames} frame (handle + draw_list): {:?} tổng, {:?}/frame, ~{:.0} FPS",
+        "{frames} frame (handle + tick + draw_list): {:?} tổng, {:?}/frame, ~{:.0} FPS",
         elapsed,
         per_frame,
         1.0 / per_frame.as_secs_f64()

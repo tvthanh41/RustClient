@@ -30,6 +30,7 @@ use crate::tree::{UiTree, WidgetFlags, WidgetId};
 use crate::widgets::button::button_spec;
 use crate::widgets::edit::EditOverlay;
 use crate::widgets::image::{self, image_spec, moving_frame_at, moving_image_spec};
+use crate::widgets::jigsaw::jigsaw_spec;
 use crate::widgets::registry::{is_button_class, is_sprite_class};
 use crate::widgets::text::text_spec;
 
@@ -188,6 +189,20 @@ impl DrawList {
         keys.dedup();
         keys
     }
+
+    /// Nối một draw list khác vào **sau** (giữ nguyên thứ tự z-order) và cộng dồn
+    /// thống kê. Dùng cho shell đa màn hình: vẽ từ đáy lên đỉnh.
+    pub fn extend(&mut self, other: DrawList) {
+        self.items.extend(other.items);
+        let a = &mut self.stats;
+        let b = other.stats;
+        a.quads += b.quads;
+        a.texts += b.texts;
+        a.skipped_hidden += b.skipped_hidden;
+        a.skipped_clipped += b.skipped_clipped;
+        a.skipped_empty += b.skipped_empty;
+        a.visited += b.visited;
+    }
 }
 
 /// Thêm nền + viền các ô của `WndObjectMatrix`/`WndRoomMatrix`.
@@ -245,26 +260,6 @@ pub fn append_matrix_cells(
     }
 }
 
-/// Thêm ghép mảnh (`Jigsaw2`): vẽ **một vùng con** của sprite vào khung widget.
-pub fn append_jigsaw(
-    list: &mut DrawList,
-    widget: WidgetId,
-    spec: &crate::widgets::jigsaw::JigsawSpec,
-    dst: RectI,
-    scissor: RectI,
-) -> bool {
-    list.items.push(DrawItem::Quad(UiQuad {
-        widget,
-        key: spec.key,
-        dst,
-        tint: [255, 255, 255, 255],
-        scissor,
-        stretch: spec.stretch,
-        src: spec.segment,
-    }));
-    list.stats.quads += 1;
-    true
-}
 /// Thêm thumb của thanh cuộn (quad đặc) vào draw list.
 ///
 /// `range` là `(begin, end)` **tương đối so với gốc `rect`** — vì `SlideBegin/SlideEnd`
@@ -377,6 +372,87 @@ pub fn append_edit_overlay(list: &mut DrawList, widget: WidgetId, overlay: &Edit
     }
 }
 
+/// Vẽ một hộp chữ nhật đặc 1 px viền quanh `rect` (nền + viền) — dùng cho tooltip.
+///
+/// Đi chung atlas sprite qua [`SpriteKey::SOLID`] nên không cần pipeline riêng.
+pub fn append_solid_box(
+    list: &mut DrawList,
+    widget: WidgetId,
+    rect: RectI,
+    background: [u8; 4],
+    border: [u8; 4],
+    scissor: RectI,
+) {
+    if rect.is_empty() {
+        return;
+    }
+    let mut push = |dst: RectI, tint: [u8; 4]| {
+        list.items.push(DrawItem::Quad(UiQuad {
+            widget,
+            key: SpriteKey::SOLID,
+            dst,
+            tint,
+            scissor,
+            stretch: true,
+            src: None,
+        }));
+        list.stats.quads += 1;
+    };
+    // Nền.
+    push(rect, background);
+    // Viền 1 px (4 cạnh) — vẽ sau nền nên nằm trên.
+    push(RectI::new(rect.x, rect.y, rect.width, 1), border);
+    push(
+        RectI::new(rect.x, rect.y + rect.height - 1, rect.width, 1),
+        border,
+    );
+    push(RectI::new(rect.x, rect.y, 1, rect.height), border);
+    push(
+        RectI::new(rect.x + rect.width - 1, rect.y, 1, rect.height),
+        border,
+    );
+}
+
+/// Thêm hộp tooltip (nền + viền + chữ) vào **cuối** draw list.
+///
+/// Trả `true` nếu đã thêm. Chữ được cắt trong hộp nên tooltip dài không tràn ra
+/// ngoài khung.
+pub fn append_tooltip(
+    list: &mut DrawList,
+    widget: WidgetId,
+    rect: RectI,
+    text: Arc<str>,
+    font: u16,
+    color: [u8; 3],
+) -> bool {
+    if rect.is_empty() || text.is_empty() {
+        return false;
+    }
+    append_solid_box(
+        list,
+        widget,
+        rect,
+        [18, 20, 28, 235],
+        [130, 140, 160, 255],
+        rect,
+    );
+    list.items.push(DrawItem::Text(UiTextCmd {
+        widget,
+        text,
+        font,
+        color,
+        border: None,
+        rect: rect.deflate(4, 3, 4, 3),
+        h_align: 0,
+        v_align: 1,
+        multiline: false,
+        row_space: 0,
+        scissor: rect,
+    }));
+    list.stats.texts += 1;
+    true
+}
+
 /// Dựng draw list cho toàn bộ cây tại thời điểm `elapsed_ms` (dùng cho ảnh động).
 pub fn build_draw_list_at(tree: &UiTree, elapsed_ms: u32) -> DrawList {
     let mut list = DrawList::default();
@@ -449,10 +525,13 @@ fn visit(tree: &UiTree, id: WidgetId, list: &mut DrawList, depth: usize, elapsed
         list.stats.skipped_hidden += 1;
         return;
     }
-    if widget.absolute.is_empty() || widget.clip.is_empty() {
+    if widget.clip.is_empty() {
         list.stats.skipped_clipped += 1;
         return;
     }
+    // Widget `Width=0 / Height=0` **không** bị loại: `KWndImage::Init` tự lấy kích
+    // thước gốc của `.spr` khi một trục bằng 0 (64 widget thật trong `ui.pak`), và
+    // renderer dùng `entry.width/height` cho sprite không co giãn.
 
     let before = list.items.len();
     emit_widget(tree, id, &mut list.items, &mut list.stats, elapsed_ms);
@@ -480,7 +559,8 @@ fn emit_widget(
     };
     let scissor = widget.clip;
 
-    // 1. Sprite: ưu tiên chuỗi động `_ImageNN`, ngược lại ảnh tĩnh `Image`.
+    // 1. Sprite: ưu tiên chuỗi động `_ImageNN`, rồi `Jigsaw2` (có `Segment`), cuối
+    //    cùng là ảnh tĩnh `Image`.
     //
     // Lưu ý dữ liệu thật: section dùng `_ImageNN` **không** khai báo
     // `._WndType=WndMovingImage` (ví dụ `[PetViewBgs]` hoàn toàn không có `._WndType`
@@ -488,11 +568,22 @@ fn emit_widget(
     if is_sprite_class(&widget.class) {
         let quad = if let Some(spec) = moving_image_spec(widget) {
             moving_frame_at(&spec, elapsed_ms)
-                .map(|key| (key, spec.offset, spec.stretch, [255u8, 255, 255, 255]))
+                .map(|key| (key, spec.offset, spec.stretch, [255u8, 255, 255, 255], None))
+        } else if let Some(spec) = jigsaw_spec(widget) {
+            // `Jigsaw2` vẽ **một vùng con** của sprite: phải giữ `Segment` trong
+            // `src`, nếu không khung `470×400` của `0x2B542C79 [Main]` sẽ bị vẽ toàn
+            // bộ ảnh gốc.
+            Some((
+                spec.key,
+                (0, 0),
+                spec.stretch,
+                [255u8, 255, 255, 255],
+                spec.segment,
+            ))
         } else {
-            image_spec(widget).map(|spec| (spec.key, (0, 0), spec.stretch, spec.tint))
+            image_spec(widget).map(|spec| (spec.key, (0, 0), spec.stretch, spec.tint, None))
         };
-        if let Some((key, offset, stretch, tint)) = quad {
+        if let Some((key, offset, stretch, tint, src)) = quad {
             let dst = widget.absolute.translate(offset.0, offset.1);
             items.push(DrawItem::Quad(UiQuad {
                 widget: id,
@@ -501,14 +592,15 @@ fn emit_widget(
                 tint,
                 scissor,
                 stretch,
-                src: None,
+                src,
             }));
             stats.quads += 1;
         }
     }
 
     // 2. Chữ: nút dùng `button_spec` (màu theo trạng thái + `LabelYOffset`),
-    //    các lớp khác dùng `text_spec`.
+    //    các lớp khác dùng `text_spec`. Khung rỗng (`Width=0`/`Height=0`) thì bỏ:
+    //    layout chữ cần bề rộng thật, khác với sprite (dùng kích thước frame).
     if is_button_class(&widget.class) {
         if let Some(button) = button_spec(widget) {
             if let Some(label) = button.label {
@@ -519,37 +611,41 @@ fn emit_widget(
                     Some(offset) => (widget.absolute.translate(0, offset), 0),
                     None => (widget.absolute, label.v_align),
                 };
-                items.push(DrawItem::Text(UiTextCmd {
-                    widget: id,
-                    text: label.text,
-                    font: label.font,
-                    color: label.color,
-                    border: label.border,
-                    rect,
-                    h_align: label.h_align,
-                    v_align,
-                    multiline: false,
-                    row_space: 0,
-                    scissor,
-                }));
-                stats.texts += 1;
+                if !rect.is_empty() {
+                    items.push(DrawItem::Text(UiTextCmd {
+                        widget: id,
+                        text: label.text,
+                        font: label.font,
+                        color: label.color,
+                        border: label.border,
+                        rect,
+                        h_align: label.h_align,
+                        v_align,
+                        multiline: false,
+                        row_space: 0,
+                        scissor,
+                    }));
+                    stats.texts += 1;
+                }
             }
         }
     } else if let Some(spec) = text_spec(widget) {
-        items.push(DrawItem::Text(UiTextCmd {
-            widget: id,
-            text: spec.text,
-            font: spec.font,
-            color: spec.color,
-            border: spec.border,
-            rect: widget.absolute,
-            h_align: spec.h_align,
-            v_align: spec.v_align,
-            multiline: spec.multiline,
-            row_space: spec.row_space,
-            scissor,
-        }));
-        stats.texts += 1;
+        if !widget.absolute.is_empty() {
+            items.push(DrawItem::Text(UiTextCmd {
+                widget: id,
+                text: spec.text,
+                font: spec.font,
+                color: spec.color,
+                border: spec.border,
+                rect: widget.absolute,
+                h_align: spec.h_align,
+                v_align: spec.v_align,
+                multiline: spec.multiline,
+                row_space: spec.row_space,
+                scissor,
+            }));
+            stats.texts += 1;
+        }
     }
 }
 

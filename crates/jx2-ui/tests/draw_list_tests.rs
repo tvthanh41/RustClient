@@ -53,14 +53,47 @@ fn hidden_and_dummy_subtrees_are_not_drawn() {
 }
 
 #[test]
-fn zero_size_widget_is_skipped() {
+fn zero_size_image_still_emits_quad_for_natural_size() {
+    // `KWndImage::Init` lấy kích thước gốc của `.spr` khi `Width=0`/`Height=0`
+    // (64 widget thật trong `ui.pak`) ⇒ draw list **phải** phát quad, renderer sẽ
+    // dùng `entry.width/height` thay cho `dst` rỗng.
     let tree = tree_from(
         "[Main]\nWidth=100\nHeight=100\nImage=panel.spr\n\
          [Empty]\n._WndType=WndImage\n._Parent=Main\nWidth=0\nHeight=0\nImage=e.spr\n",
     );
     let list = build_draw_list(&tree);
-    assert_eq!(list.quads().count(), 1);
-    assert!(list.stats.skipped_clipped >= 1);
+    assert_eq!(list.quads().count(), 2, "widget ảnh 0×0 vẫn phải được phát");
+    let empty = list
+        .quads()
+        .find(|quad| quad.key == SpriteKey::from_path("e.spr", 0))
+        .expect("quad của widget 0×0");
+    assert_eq!(empty.dst.width, 0);
+    assert!(!empty.stretch, "không có Strentch ⇒ không co giãn");
+    assert_eq!(
+        list.stats.skipped_clipped, 0,
+        "không bị loại vì kích thước 0"
+    );
+}
+
+#[test]
+fn jigsaw2_keeps_segment_as_source_rect() {
+    let tree = tree_from(
+        "[Main]\nWidth=470\nHeight=400\nImage=main.spr\nStrentch=0\n\
+         [Panel]\n._WndType=Jigsaw2\n._Parent=Main\nLeft=0\nTop=0\nWidth=470\nHeight=400\n\
+         Image=main.spr\nStrentch=0\nSegment=30,30,480,300\n",
+    );
+    let list = build_draw_list(&tree);
+    let panel = list
+        .quads()
+        .find(|quad| quad.widget == tree.find("Panel").unwrap())
+        .expect("Jigsaw2 phải phát quad");
+    assert_eq!(panel.src, Some(RectI::new(30, 30, 480, 300)));
+    assert!(!panel.stretch);
+    assert_eq!(
+        panel.dst,
+        RectI::new(0, 0, 470, 400),
+        "Jigsaw2 giữ nguyên khung widget, không bị ép theo kích thước .spr"
+    );
 }
 
 #[test]
@@ -93,7 +126,12 @@ fn scissor_follows_clipping_parent() {
         .quads()
         .find(|quad| quad.key == SpriteKey::from_path("panel.spr", 0))
         .unwrap();
-    assert_eq!(root_quad.scissor, RectI::new(10, 20, 200, 100));
+    assert_eq!(
+        root_quad.scissor,
+        RectI::UNBOUNDED,
+        "gốc KHÔNG tự cắt theo khung cửa sổ (clip chỉ do lớp CLIPS_CHILDREN); \
+         tầng GPU kẹp theo viewport"
+    );
 }
 
 #[test]
@@ -262,10 +300,16 @@ fn stats_count_skips() {
     );
     let list = build_draw_list(&tree);
     assert_eq!(list.stats.visited, 4);
-    assert_eq!(list.stats.quads, 1);
+    assert_eq!(
+        list.stats.quads, 2,
+        "ảnh Width=0 vẫn phát quad (dùng kích thước gốc của .spr)"
+    );
     assert_eq!(list.stats.texts, 1);
     assert!(list.stats.skipped_hidden >= 1);
-    assert!(list.stats.skipped_clipped >= 1);
+    assert_eq!(
+        list.stats.skipped_clipped, 0,
+        "không widget nào bị cắt: clip gốc là UNBOUNDED"
+    );
 }
 
 #[test]

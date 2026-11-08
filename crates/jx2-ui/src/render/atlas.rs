@@ -22,10 +22,19 @@ pub const DEFAULT_ATLAS_SIZE: u32 = 2048;
 pub struct AtlasEntry {
     /// UV `[u0, v0, u1, v1]` đã chuẩn hoá.
     pub uv: [f32; 4],
-    /// Rộng nguồn (px).
+    /// Rộng nguồn (px) — kích thước **sau khi cắt rìa trong suốt**.
     pub width: u32,
-    /// Cao nguồn (px).
+    /// Cao nguồn (px) — kích thước **sau khi cắt rìa trong suốt**.
     pub height: u32,
+    /// Lệch của khung đã cắt so với canvas `.spr` gốc.
+    ///
+    /// Cần để vẽ sprite **không co giãn** đúng vị trí: `RU_T_IMAGE` của
+    /// `KWndImage::PaintWindow` vẽ khung tại `(abs_x, abs_y)` của canvas, nên khung
+    /// đã cắt rìa phải cộng bù `(offset_x, offset_y)` — nếu không, frame
+    /// hover/down có rìa trong suốt sẽ giật lệch về góc trái trên.
+    pub offset_x: i16,
+    /// Lệch dọc của khung đã cắt so với canvas `.spr` gốc.
+    pub offset_y: i16,
 }
 
 /// Atlas sprite (CPU): pixel RGBA + bảng UV.
@@ -140,6 +149,8 @@ impl UiSpriteAtlas {
             ],
             width,
             height,
+            offset_x: frame.offset_x,
+            offset_y: frame.offset_y,
         };
         self.entries.insert(key, entry);
         Some(entry)
@@ -235,6 +246,23 @@ mod tests {
         // Pixel đã được ghi (RGBA trắng đục ở góc).
         let index = (entry.uv[1] * 256.0) as usize * 256 * 4 + (entry.uv[0] * 256.0) as usize * 4;
         assert_eq!(&atlas.pixels()[index..index + 4], &[255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn trim_offsets_are_preserved_for_unstretched_drawing() {
+        let mut atlas = UiSpriteAtlas::new(128);
+        let mut trimmed = frame(4, 3);
+        trimmed.offset_x = 5;
+        trimmed.offset_y = -2;
+        let entry = atlas
+            .insert(SpriteKey::new(9, 0), &trimmed)
+            .expect("khung nhỏ phải lọt atlas");
+        assert_eq!(
+            (entry.offset_x, entry.offset_y),
+            (5, -2),
+            "offset cắt rìa phải sống sót qua atlas"
+        );
+        assert_eq!((entry.width, entry.height), (4, 3));
     }
 
     #[test]

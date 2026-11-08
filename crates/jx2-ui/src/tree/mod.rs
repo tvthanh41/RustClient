@@ -241,7 +241,17 @@ impl UiTree {
             None => widget.local,
         };
         let clip = match parent_abs {
-            None => absolute,
+            // Gốc: **không** cắt theo khung cửa sổ. Quy ước Task-10-02 là "clip chỉ do
+            // lớp scroll/list/rich-text", nên màn hình chỉ tự cắt khi chính nó khai
+            // báo `CLIPS_CHILDREN`; còn lại dùng `UNBOUNDED` để sprite không co giãn
+            // lớn hơn khung và trang trí `Left=-13` vẫn được vẽ.
+            None => {
+                if widget.flags.contains(WidgetFlags::CLIPS_CHILDREN) {
+                    absolute
+                } else {
+                    RectI::UNBOUNDED
+                }
+            }
             Some(parent) => {
                 if parent_clips {
                     parent_clip.intersect(&parent)
@@ -456,8 +466,13 @@ impl UiTree {
             UiEvent::FocusLost => {
                 self.drag = None;
                 self.captured = None;
-                self.pressed = None;
+                // Phải dùng `self.pressed` **trước** khi xoá nó, nếu không
+                // `clear_pressed_state` không biết widget nào để trả về Normal.
                 self.clear_pressed_state();
+                self.pressed = None;
+                // Mất focus OS: bỏ luôn hover, nếu không nút đang trỏ sẽ sáng mãi
+                // cho tới lần `MouseMove` kế tiếp.
+                self.clear_hover();
             }
         }
 
@@ -467,6 +482,38 @@ impl UiTree {
     /// Widget đang được trỏ chuột.
     pub fn hovered(&self) -> Option<WidgetId> {
         self.hovered
+    }
+
+    /// Bỏ trạng thái hover (khi con trỏ rời màn hình này sang màn hình khác).
+    ///
+    /// Cần cho shell đa màn hình: chỉ màn hình dưới con trỏ mới được giữ `Hover`;
+    /// nếu không, nút ở màn hình bị che sẽ sáng mãi.
+    ///
+    /// Trả `true` nếu có thay đổi trạng thái hiển thị.
+    pub fn clear_hover(&mut self) -> bool {
+        let Some(old) = self.hovered.take() else {
+            return false;
+        };
+        if let Some(widget) = self.arena.get_mut(old) {
+            // Giữ `Pressed` nếu widget vẫn đang thực sự bị nhấn; còn lại trả về Normal
+            // (kể cả trạng thái `Pressed` cũ đã mồ côi sau khi mất capture).
+            if self.pressed != Some(old) && widget.state != WidgetState::Normal {
+                widget.state = WidgetState::Normal;
+            }
+        }
+        true
+    }
+
+    /// Huỷ kéo cửa sổ + nhả capture/press (dùng cho `Esc` và `FocusLost` toàn shell).
+    ///
+    /// Trả `true` nếu trước đó có trạng thái cần huỷ.
+    pub fn cancel_drag_and_capture(&mut self) -> bool {
+        let had = self.drag.is_some() || self.captured.is_some() || self.pressed.is_some();
+        self.drag = None;
+        self.captured = None;
+        self.pressed = None;
+        self.clear_pressed_state();
+        had
     }
 
     /// Widget đang giữ chuột (mouse capture).

@@ -107,6 +107,17 @@ fn tint_of(widget: &Widget) -> [u8; 4] {
     [255, 255, 255, 255]
 }
 
+/// Đọc cờ co giãn — `KWndImage::Init` đọc `"Stretch"` trước rồi tới `"Strentch"`
+/// (`z_unpacked.exe` `VA 0x00690f70..0x00690fb0`), mặc định `false` như constructor
+/// `KWndImage` (`[esi+0x18c] = 0`).
+pub fn stretch_of(widget: &Widget) -> bool {
+    widget
+        .props
+        .get_bool("Stretch")
+        .or_else(|| widget.props.get_bool("Strentch"))
+        .unwrap_or(false)
+}
+
 /// Thông số vẽ ảnh tĩnh, `None` nếu widget không có `Image` hoặc là lớp không vẽ ảnh.
 pub fn image_spec(widget: &Widget) -> Option<ImageSpec> {
     let path = widget.props.get_bytes("Image")?;
@@ -115,7 +126,7 @@ pub fn image_spec(widget: &Widget) -> Option<ImageSpec> {
     }
     Some(ImageSpec {
         key: SpriteKey::from_path_bytes(path, frame_for_state(widget)),
-        stretch: widget.props.get_bool("Strentch").unwrap_or(false),
+        stretch: stretch_of(widget),
         tint: tint_of(widget),
         penetrable: widget.flags.contains(WidgetFlags::PENETRABLE),
     })
@@ -161,7 +172,7 @@ pub fn moving_image_spec(widget: &Widget) -> Option<MovingImageSpec> {
         frames: frames.into_iter().map(|(_, key)| key).collect(),
         speed_ms,
         offset,
-        stretch: widget.props.get_bool("Strentch").unwrap_or(false),
+        stretch: stretch_of(widget),
     })
 }
 

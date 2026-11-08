@@ -122,18 +122,23 @@ fn clip_is_inherited_and_narrowed_only_by_clipping_parents() {
     let inside = tree.find("Inside").unwrap();
     let decor = tree.find("Decor").unwrap();
 
-    assert_eq!(tree.widget(main).unwrap().clip, RectI::new(0, 0, 100, 100));
+    assert_eq!(
+        tree.widget(main).unwrap().clip,
+        RectI::UNBOUNDED,
+        "gốc không có CLIPS_CHILDREN ⇒ không cắt con (trang trí Left=-13 phải tràn được)"
+    );
     // Scroll panel cắt nội dung con theo khung của nó.
     assert_eq!(
         tree.widget(inside).unwrap().clip,
         RectI::new(10, 10, 50, 50),
         "clip của con bị thu về khung scroll panel"
     );
-    // Widget thường không cắt con ⇒ con giữ clip của cửa sổ (cho phép trang trí tràn).
+    // Widget thường không cắt con ⇒ con giữ clip (không giới hạn) của cửa sổ, cho phép
+    // trang trí tràn khung được nhìn thấy.
     assert_eq!(
         tree.widget(decor).unwrap().clip,
-        RectI::new(0, 0, 100, 100),
-        "trang trí có Left=-13 vẫn giữ clip của cửa sổ"
+        RectI::UNBOUNDED,
+        "trang trí có Left=-13 không bị cắt theo khung cửa sổ"
     );
 }
 
@@ -294,7 +299,13 @@ fn real_layouts_build_without_panic_and_geometry_is_consistent() {
         for root in tree.roots() {
             let widget = tree.widget(*root).unwrap();
             assert_eq!(widget.absolute, widget.local, "gốc: absolute = local");
-            assert_eq!(widget.clip, widget.absolute, "gốc: clip = khung cửa sổ");
+            // Gốc **không** tự cắt theo khung cửa sổ (Task-10-11 #7.4): clip chỉ do
+            // lớp có `CLIPS_CHILDREN` (scroll/list/rich-text) thu hẹp.
+            if widget.flags.contains(WidgetFlags::CLIPS_CHILDREN) {
+                assert_eq!(widget.clip, widget.absolute, "gốc tự cắt ⇒ clip = khung");
+            } else {
+                assert_eq!(widget.clip, RectI::UNBOUNDED, "gốc: clip = UNBOUNDED");
+            }
             roots_ok += 1;
         }
 

@@ -11,6 +11,7 @@
 
 | Màn hình | Hash | Ảnh render | Nguồn đối chứng | Kết luận |
 | :--- | :--- | :--- | :--- | :--- |
+| **Gộp 3 màn hình (z-order)** | 3 hash dưới | [`shell_multi.png`](../../assets/FEAT-10/shell_multi.png) | **Không có ảnh gốc** | **Chưa đối soát được** (dùng để chứng minh render đa tầng hoạt động) |
 | Két đồ (kho thương hội) | `0x2B542C79` | [`shell_2B542C79.png`](../../assets/FEAT-10/shell_2B542C79.png) | **Không có ảnh gốc** | **Chưa đối soát được** |
 | Bảng xếp hạng | `0x76CBE8C8` | [`shell_76CBE8C8.png`](../../assets/FEAT-10/shell_76CBE8C8.png) | **Không có ảnh gốc** | **Chưa đối soát được** + có lỗi đã biết (§3) |
 | Hộp thoại nhập OTP | `0xEDFA442B` | [`shell_EDFA442B.png`](../../assets/FEAT-10/shell_EDFA442B.png) | **Không có ảnh gốc** | **Chưa đối soát được** + có lỗi đã biết (§3) |
@@ -23,17 +24,23 @@ pixel. Vì vậy báo cáo này **không** đưa ra bất kỳ tuyên bố "kh�
 
 ## 2. Số đo mỗi lần render (do `shell_demo` in ra)
 
+> **Cập nhật 2026-11-08 (sau Task-10-11):** số liệu dưới đây là lần đo **đúng** gần nhất — vòng lặp
+> nay có `tick`, đo chữ bằng `FontMetrics` thật, và vẽ **cả 3 màn hình cùng lúc** trong `shell_multi.png`.
+> Số cũ (68.7 µs/frame, 248 quad inventory, 2 quad OTP) đo khi shell chỉ xử lý **một** màn hình,
+> không `tick`, và bỏ sót widget ảnh `Width=0/Height=0`; xem `Task-10-11.md` §7.3 để biết lý do lệch.
+
 ```text
 loader: 221 layout (bỏ qua 270 entry không có widget)
-CPU:    240 frame handle+draw_list: 16.5 ms  ⇒ 68.7 µs/frame (≈ 14.5k FPS, chưa tính GPU)
+CPU:    240 frame handle+tick+draw_list (3 màn hình): 102.4 ms ⇒ 426 µs/frame (≈ 2 345 FPS, chưa tính GPU)
 
-inventory 0x2B542C79: 35 widget, 252 mục vẽ, 248 quad (thiếu 0), 4 chữ, 7 batch
+multi (3 màn hình): 299 mục vẽ, 283 quad (thiếu 0), 16 chữ, 10 batch
+inventory 0x2B542C79: 35 widget, 266 mục vẽ, 262 quad (thiếu 0), 4 chữ, 7 batch
 ranking   0x76CBE8C8: 56 widget,  23 mục vẽ,  20 quad (thiếu 0), 3 chữ, 3 batch
-otp_input 0xEDFA442B: 10 widget,  11 mục vẽ,   2 quad (thiếu 0), 9 chữ, 3 batch
+otp_input 0xEDFA442B: 10 widget,  10 mục vẽ,   1 quad (thiếu 0), 9 chữ, 2 batch
 ```
 
-- `thiếu sprite = 0` ở cả 3 màn hình ⇒ atlas phủ đủ sprite mà dữ liệu tham chiếu.
-- FPS trên là **chi phí CPU** (logic + draw list), chưa gồm upload GPU; client gốc đặt
+- `thiếu sprite = 0` ở cả 3 màn hình và ở ảnh gộp ⇒ atlas phủ đủ sprite mà dữ liệu tham chiếu.
+- FPS trên là **chi phí CPU** (logic + tick + draw list 3 màn hình), chưa gồm upload GPU; client gốc đặt
   `PaintFps=100` nên ngưỡng này dư rất nhiều.
 
 ---
@@ -144,3 +151,22 @@ if s.cjk * 2 >= s.non_space && (s.max_run >= 2 || s.latin == 0) { return true; }
 
 > **Lưu ý trung thực:** đây là sửa **heuristic giải mã**, ảnh hưởng mọi chuỗi TCVN3 có cụm `T` + ký tự cao
 > (ví dụ `Tên`, `Tổng`). Đã chạy lại toàn bộ test của `jx2-text` và `jx2-ui` để kiểm tra hồi quy.
+
+---
+
+## 9. Cập nhật sau Task-10-11 (2026-11-08) — những gì báo cáo này từng **bỏ sót**
+
+Báo cáo §1–§8 được viết khi shell chỉ vẽ **một** màn hình và **chưa nối** nhiều capability đã code.
+Task-10-11 phát hiện 8 bug + 2 bug phát sinh. Các tuyên bố cũ cần đọc kèm đính chính sau:
+
+| Tuyên bố cũ | Thực tế trước Task-10-11 | Nay |
+| :--- | :--- | :--- |
+| §4 "Tooltip: 474 `$Tip` — 6 test" | `TooltipManager` có tính delay nhưng **chưa từng vẽ hộp**; `place_tooltip` chỉ được test/example gọi | Đã vẽ trong `DawnUiShell::draw_list_with` + test `edit_overlay_and_tooltip_render_in_shell_draw_list` |
+| §4 "Ô nhập: 23 test + ảnh caret" | Caret/vùng chọn chưa được vẽ trong shell (chỉ example `edit_demo`) | Đã vẽ overlay theo từng màn hình + test trên draw list |
+| §2 "68.7 µs/frame" | Chỉ xử lý **1** màn hình, không `tick` | 417 µs/frame cho **3** màn hình + `tick` (vẫn ≪ 16 ms) |
+| "Modal chặn input" | Đúng **do may mắn**: shell chỉ xử lý màn hình trên cùng nên không có gì để chặn | Rào chắn thật theo mốc modal + test 2 chiều |
+| "Sprite thiếu = 0" | Đúng, nhưng `Strentch`/offset `.spr`/`Jigsaw2 Segment`/`Width=0` **chưa được xử lý** | `quad_destination` + `src` cho `Jigsaw2` + offset trong `AtlasEntry` |
+| "SmartEsc 3 lần đóng 3 màn hình" | `stack` đúng nhưng `screens` bị xoá **màn hình đáy** (trùng `WidgetId(0,0)`) | Bỏ `ScreenStack`, một nguồn sự thật duy nhất |
+
+Chi tiết nguyên nhân gốc từng lỗi + bảng nối dây: [`Task-10-11.md`](Task-10-11.md) §6–§7.
+Quy trình chống tái phát: [`docs/ENGINEERING_QUALITY_GATE.md`](../../ENGINEERING_QUALITY_GATE.md).

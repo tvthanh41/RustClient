@@ -338,6 +338,11 @@ impl ScrollInteraction {
         self.drag.is_some()
     }
 
+    /// Huỷ kéo thumb (dùng cho `Esc`/`FocusLost`); trả `true` nếu trước đó đang kéo.
+    pub fn cancel_drag(&mut self) -> bool {
+        self.drag.take().is_some()
+    }
+
     /// Nội dung ứng với thanh cuộn.
     pub fn target_of(&self, bar: WidgetId) -> Option<WidgetId> {
         self.bindings

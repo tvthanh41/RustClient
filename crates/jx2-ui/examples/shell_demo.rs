@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use jx2_render::{GraphicsContext, RenderConfig};
 use jx2_text::{AsfAlphaMode, FontSet};
 use jx2_ui::render::{
-    collect_sprite_keys, PakSpriteSource, UiRenderer, UiSpriteAtlas, DEFAULT_ATLAS_SIZE,
+    collect_sprite_keys, FontMetrics, PakSpriteSource, UiRenderer, UiSpriteAtlas,
+    DEFAULT_ATLAS_SIZE,
 };
 use jx2_ui::widgets::MemoryClipboard;
 use jx2_ui::{DawnUiShell, LayoutLoader, PointI, UiEvent};
@@ -83,39 +84,68 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("không mở được màn hình nào".into());
     }
 
-    // Đo FPS của vòng handle + draw_list (không tính GPU).
+    // Nạp tài nguyên trước vòng lặp để đo chữ bằng font thật (không dùng metrics giả).
+    let mut source = PakSpriteSource::from_data_dir(&data_dir)?;
+    let fonts = FontSet::load_from_dir(&data_dir, AsfAlphaMode::Exact)?;
+    let context = GraphicsContext::new_headless(size.0, size.1, RenderConfig::default())?;
+    std::fs::create_dir_all(&out_dir)?;
+    let metrics = FontMetrics::new(&fonts);
+
+    // Đo FPS của vòng handle + tick + draw_list (không tính GPU).
     let frames = 240u32;
     let started = std::time::Instant::now();
     for frame in 0..frames {
         let now = frame * 16;
         let point = PointI::new(120 + (frame as i32 % 300), 140);
-        shell.handle(&UiEvent::MouseMove { pos: point }, now);
-        let list = shell.draw_list(now);
+        shell.handle_with(&UiEvent::MouseMove { pos: point }, now, &metrics);
+        shell.tick(now);
+        let list = shell.draw_list_with(now, &metrics);
         std::hint::black_box(&list);
     }
     let elapsed = started.elapsed();
     let per_frame = elapsed / frames;
     println!(
-        "CPU: {frames} frame trong {:?} ({:?}/frame ≈ {:.0} FPS), con trỏ {:?}",
+        "CPU: {frames} frame (handle+tick+draw_list, {} màn hình) trong {:?} \
+         ({:?}/frame ≈ {:.0} FPS), con trỏ {:?}",
+        shell.screens().len(),
         elapsed,
         per_frame,
         1.0 / per_frame.as_secs_f64(),
         shell.cursor().as_str()
     );
 
-    let mut source = PakSpriteSource::from_data_dir(&data_dir)?;
-    let fonts = FontSet::load_from_dir(&data_dir, AsfAlphaMode::Exact)?;
-    let context = GraphicsContext::new_headless(size.0, size.1, RenderConfig::default())?;
-    std::fs::create_dir_all(&out_dir)?;
-
-    for (hash, name) in SCREENS {
-        // Chỉ giữ màn hình này để render riêng.
-        while shell.screens().len() > 1 {
-            shell.close_top();
+    // Ảnh gộp: vẽ **tất cả** màn hình cùng lúc theo z-order (chứng minh đa màn hình).
+    {
+        let mut keys = Vec::new();
+        for screen in shell.screens() {
+            keys.extend(collect_sprite_keys(&screen.tree));
         }
-        if shell.screens().first().map(|screen| screen.hash) != Some(hash) {
-            shell.close_top();
-            shell.open(hash);
+        keys.sort_unstable();
+        keys.dedup();
+        let mut atlas = UiSpriteAtlas::new(DEFAULT_ATLAS_SIZE);
+        atlas.fill_from(&mut source, &keys);
+        let draw_list = shell.draw_list_with(1000, &metrics);
+        let stats = render_into(&context, &fonts, &atlas, &draw_list, (size.0, size.1))?;
+        println!(
+            "multi ({} màn hình): {} mục vẽ, {} quad (thiếu {}), {} chữ, {} batch",
+            shell.screens().len(),
+            draw_list.len(),
+            stats.quads_drawn,
+            stats.quads_missing,
+            stats.texts_drawn,
+            stats.batches
+        );
+        let pixels = readback(&context, size.0, size.1)?;
+        let out = out_dir.join("shell_multi.png");
+        write_png(&out, &pixels, size.0, size.1)?;
+        println!("        → {}", out.display());
+    }
+
+    // Ảnh từng màn hình (đối soát riêng).
+    for (hash, name) in SCREENS {
+        while shell.close_top().is_some() {}
+        if !shell.open(hash) {
+            continue;
         }
         let Some(screen) = shell.screens().last() else {
             continue;
@@ -123,30 +153,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         let mut atlas = UiSpriteAtlas::new(DEFAULT_ATLAS_SIZE);
         atlas.fill_from(&mut source, &collect_sprite_keys(&screen.tree));
-        let draw_list = shell.draw_list(1000);
+        let draw_list = shell.draw_list_with(1000, &metrics);
 
-        let mut renderer = UiRenderer::new(
-            context.device(),
-            context.queue(),
-            context.texture_format,
-            &atlas,
-            &fonts,
-            (size.0, size.1),
-        )?;
-        let view = context.offscreen_view.as_ref().ok_or("no offscreen view")?;
-        let stats = renderer.draw(
-            context.device(),
-            context.queue(),
-            view,
-            &draw_list,
-            &atlas,
-            Some(wgpu::Color {
-                r: 0.05,
-                g: 0.06,
-                b: 0.09,
-                a: 1.0,
-            }),
-        );
+        let stats = render_into(&context, &fonts, &atlas, &draw_list, (size.0, size.1))?;
         println!(
             "{name} 0x{hash:08X}: {} widget, {} mục vẽ, {} quad (thiếu {}), {} chữ, {} batch",
             screen.tree.len(),
@@ -165,6 +174,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("màn hình còn mở: {}", shell.screens().len());
     Ok(())
+}
+
+/// Render một draw list vào texture offscreen và trả thống kê.
+fn render_into(
+    context: &GraphicsContext,
+    fonts: &FontSet,
+    atlas: &UiSpriteAtlas,
+    draw_list: &jx2_ui::DrawList,
+    size: (u32, u32),
+) -> Result<jx2_ui::RenderStats, Box<dyn std::error::Error>> {
+    let mut renderer = UiRenderer::new(
+        context.device(),
+        context.queue(),
+        context.texture_format,
+        atlas,
+        fonts,
+        size,
+    )?;
+    let view = context.offscreen_view.as_ref().ok_or("no offscreen view")?;
+    Ok(renderer.draw(
+        context.device(),
+        context.queue(),
+        view,
+        draw_list,
+        atlas,
+        Some(wgpu::Color {
+            r: 0.05,
+            g: 0.06,
+            b: 0.09,
+            a: 1.0,
+        }),
+    ))
 }
 
 fn readback(

@@ -183,9 +183,11 @@ Chỉ sau khi người dùng phản hồi rõ ràng là đồng ý / OK:
 ## 4. Checklist Bắt Buộc Trước Khi Yêu Cầu Review & Merge Feature
 
 ### A. Checklist Từng Task (Nội bộ):
-- [ ] Đã viết Unit Test hoặc Integration Test kiểm chứng tính năng.
+- [ ] Đã viết Unit Test hoặc Integration Test kiểm chứng tính năng **ở đúng tầng lắp ráp** (không chỉ test mảnh rời).
 - [ ] Chạy `cargo clippy` và `cargo test` vượt qua 100%, không còn warning rác.
 - [ ] Kiểm tra thực tế với tài nguyên thật từ thư mục `D:\Games\Volam\Client-2021-Offline-Original`.
+- [ ] **Đã trả lời đủ 5 câu hỏi DoD** trong [`docs/ENGINEERING_QUALITY_GATE.md`](file:///d:/Games/Volam/RustClient/docs/ENGINEERING_QUALITY_GATE.md) §2 và ghi bằng chứng vào file task.
+- [ ] **Bảng nối dây (§6)** của cổng chất lượng không còn ô "Ai gọi trong production" bị trống.
 - [ ] Cập nhật kết quả nghiệm thu, ngày hoàn thành và log lỗi (nếu có) vào tệp `docs/tasks/FEAT-XX/Task-XX-YY.md`.
 - [ ] Cập nhật trạng thái `[x]` vào `docs/tasks/FEAT-XX/INDEX.md` và `docs/tasks/MASTER_TASK_INDEX.md`.
 - [ ] Đã thực hiện git commit cho task theo chuẩn Conventional Commits.
@@ -194,8 +196,44 @@ Chỉ sau khi người dùng phản hồi rõ ràng là đồng ý / OK:
 ### B. Checklist Toàn Bộ Tính Năng (Trước Khi Merge về `main`):
 - [ ] Toàn bộ task trong `docs/tasks/FEAT-XX/` đã hoàn thành 100% (`[x]`).
 - [ ] Chạy `cargo test --all` vượt qua 100% trên toàn workspace.
+- [ ] **Đã chạy audit theo §9 của cổng chất lượng** (từng `pub fn` mới có caller thật, không còn test giả, không còn field "để sau").
 - [ ] Đang đứng đúng trên branch của tính năng (`feat/FEAT-XX-...`).
 - [ ] **Đã trình bày báo cáo tổng thể và được Người Dùng xác nhận OK/phê duyệt merge về `main`.**
+---
+
+## 5. Cổng Chất Lượng Bắt Buộc — "Test Xanh ≠ Xong" (Ban hành sau sự cố FEAT-10)
+
+> [!CAUTION]
+> **BÀI HỌC THẬT (2026-11-08):** `FEAT-10` được merge với tuyên bố *"10/10 task ✅"*, `cargo test`
+> **315 test xanh / 0 failed**, `clippy -D warnings` sạch — nhưng ngay sau đó `Task-10-11` phát hiện
+> **8 lỗi thật** (4 lỗi Critical/High). Test xanh **không** chứng minh tính năng chạy.
+
+Tài liệu đầy đủ + case study + checklist review: [`docs/ENGINEERING_QUALITY_GATE.md`](file:///d:/Games/Volam/RustClient/docs/ENGINEERING_QUALITY_GATE.md). Tóm tắt **bắt buộc ghi nhớ**:
+
+### 5.1. 5 câu hỏi DoD (phải trả lời kèm bằng chứng trước khi tick `[x]`)
+
+1. **Ai gọi API này trong production?** Kể được đường đi thật (`main → A::f → B::g`). Chỉ test/example gọi ⇒ **capability mồ côi**, chưa xong.
+2. **Có test ở đúng tầng lắp ráp chưa?** Bug ở đường nối ⇒ test phải ở đường nối.
+3. **Test assert giá trị quan sát được hay assert lại code?** ("màn hình còn lại `[A,B]`", "cửa sổ dời `(30,15)`", "draw list có chữ X") — không assert `len()`/giá trị vừa tạo.
+4. **Có field/state nào được set mà không được đọc?** Rust **không** cảnh báo field `pub` bị bỏ quên. Chưa có consumer ⇒ không thêm, hoặc `todo!()` + task con.
+5. **Doc comment và thân hàm có khớp?** Comment hứa gì code phải làm nấy.
+
+### 5.2. Ba quy tắc chống tái phát
+
+- **Quét bất biến:** fix một lỗi sai khoá/định danh/nguồn sự thật ⇒ phát biểu bất biến bằng 1 câu, `rg` toàn repo, sửa **hết**, thêm comment `// BẤT BIẾN:` + test bảo vệ.
+- **Một nguồn sự thật:** cùng một dữ kiện không lưu 2 nơi rồi đồng bộ tay. Trạng thái gắn `WidgetId` phải sống cùng cây widget của nó.
+- **Nợ kỹ thuật phải có mã:** cấm ghi "đủ cho demo" trong báo cáo rồi vẫn tick AC `[x]`; phải có `// TODO(FEAT-XX-YY)` + task con trong `INDEX.md`.
+
+### 5.3. Ba dạng test giả — CẤM DÙNG
+
+| Dạng | Dấu hiệu | Thay bằng |
+| :--- | :--- | :--- |
+| **Vacuous** | Assert giá trị mà code chưa bao giờ set (tính năng chưa nối) | Test 2 chiều: có tác dụng khi đúng điều kiện, **không** tác dụng khi bị chặn |
+| **Self-referential** | Assert lên chính object/giá trị vừa tạo | Assert hệ quả quan sát được sau thao tác |
+| **Bug-locking** | Assert đúng hành vi hiện tại dù spec nói khác | Viết test từ spec/AC; đổi hành vi phải ghi lý do vào bug log |
+
+> Quy tắc vàng: **test phải đỏ khi bug quay lại.** Không mô tả được "bug gì làm test này đỏ" ⇒ test vô nghĩa.
+
 ---
 
 ## Quy Tắc Bắt Buộc Khi Nghiên Cứu Binary (RE)

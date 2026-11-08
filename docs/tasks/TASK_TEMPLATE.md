@@ -49,6 +49,15 @@
   - Danh sách các file mã nguồn Rust được tạo mới hoặc chỉnh sửa trong `crates/`.
   - Các file bài test tương ứng trong thư mục `tests/`.
 
+### 3.1. Bảng Nối Dây (Wiring Inventory — BẮT BUỘC, xem [cổng chất lượng](../ENGINEERING_QUALITY_GATE.md) §6)
+
+> Mỗi API/cờ/field **mới** phải có dòng ở đây. Ô "Ai gọi trong production" **không được để trống**
+> (trừ API thư viện công khai có chủ đích — ghi rõ "public API cho FEAT-XX").
+
+| API / Field mới | Ai gọi trong production | Test ở tầng lắp ráp | Ghi chú |
+| :--- | :--- | :--- | :--- |
+| `Ví dụ: UiTree::dispatch` | `DawnUiShell::handle_with` | `window_drag_in_shell_...` | |
+
 ---
 
 ## 4. Yêu Cầu Chi Tiết & Các Trường Hợp Góc (Edge Cases)
@@ -65,6 +74,11 @@
 
 ## 5. Tiêu Chuẩn Nghiệm Thu (Acceptance Criteria - AC / DoD)
 
+> [!IMPORTANT]
+> **Cổng chất lượng bắt buộc:** trước khi tick AC, phải trả lời đủ **5 câu hỏi DoD** trong
+> [`docs/ENGINEERING_QUALITY_GATE.md`](../ENGINEERING_QUALITY_GATE.md) §2 và ghi bằng chứng vào
+> mục **5.1** dưới đây. Mỗi AC phải nêu **tên test cụ thể** chứng minh nó.
+
 - [ ] **AC-1:** Mã nguồn biên dịch thành công 100% bằng `cargo check` và `cargo clippy` không còn cảnh báo lỗi.
 - [ ] **AC-2:** Kết quả xử lý đạt độ chính xác tương đương 100% so với binary gốc của Kingsoft khi kiểm thử với mẫu thực tế.
 - [ ] **AC-3:** Không xảy ra hiện tượng panic hoặc crash khi gặp dữ liệu biên / dữ liệu lỗi.
@@ -73,6 +87,14 @@
   ```powershell
   cargo test -p <tên_crate> --test <tên_test>
   ```
+
+### 5.1. DoD Evidence (BẮT BUỘC — trả lời bằng bằng chứng, không phải "đã làm")
+
+1. **Ai gọi API này trong production?** →
+2. **Test ở đúng tầng lắp ráp?** (tên test + tầng) →
+3. **Test assert giá trị quan sát được?** (liệt kê assertion chính) →
+4. **Field/state set mà không đọc?** (nếu có ⇒ đã xử lý thế nào) →
+5. **Doc comment khớp thân hàm?** →
 
 ---
 

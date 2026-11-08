@@ -24,12 +24,12 @@ use std::collections::HashMap;
 
 use jx2_render::text::{build_glyph_atlas, build_text_vertices, GlyphAtlas};
 use jx2_text::{
-    layout, AdvanceMode, AsfMeasurer, FontSet, HAlign, LayoutOptions, RichText, TextContext,
+    layout, AdvanceMode, AsfMeasurer, FontSet, HAlign, LayoutOptions, Rgba8, RichText, TextContext,
     TextLayout, VAlign, WrapMode,
 };
 
 use crate::geometry::RectI;
-use crate::render::atlas::UiSpriteAtlas;
+use crate::render::atlas::{AtlasEntry, UiSpriteAtlas};
 use crate::render::draw_list::{DrawItem, DrawList, UiTextCmd};
 
 /// Một vertex của UI (sprite hoặc glyph).
@@ -368,6 +368,10 @@ impl UiRenderer {
     }
 
     /// Sinh vertex cho một lệnh chữ (có cache layout).
+    ///
+    /// Áp **đúng** `cmd.color` (màu theo trạng thái nút) làm màu mặc định của
+    /// [`TextContext`], và `cmd.border` làm `span.style.border` để `jx2-render` vẽ
+    /// vòng viền 8 hướng. Màu inline `<color=...>` vẫn thắng màu mặc định.
     fn text_vertices(&mut self, cmd: &UiTextCmd, vertices: &mut Vec<UiVertex>) -> u32 {
         let font_height = self.resolve_font_height(cmd.font);
         let Some(font) = self.fonts.by_height(font_height) else {
@@ -380,7 +384,7 @@ impl UiRenderer {
             cached.clone()
         } else {
             self.layout_cache_misses += 1;
-            let rich = RichText::parse(&cmd.text, &self.text_context);
+            let rich = styled_rich_text(cmd, &self.text_context);
             let measurer = AsfMeasurer::new(font, AdvanceMode::InkFit);
             let options = LayoutOptions {
                 max_width: if cmd.multiline || cmd.rect.width > 0 {
@@ -464,8 +468,9 @@ impl UiRenderer {
                         Some(src) => sub_uv(entry.uv, src, entry.width, entry.height),
                         None => entry.uv,
                     };
+                    let dst = quad_destination(quad, &entry);
                     let start = prepared.vertices.len() as u32;
-                    push_sprite_quad(&mut prepared.vertices, quad.dst, uv, quad.tint);
+                    push_sprite_quad(&mut prepared.vertices, dst, uv, quad.tint);
                     let end = prepared.vertices.len() as u32;
                     extend_batch(&mut prepared.batches, false, scissor, start, end);
                     prepared.stats.quads_drawn += 1;
@@ -756,6 +761,67 @@ fn extend_batch(batches: &mut Vec<Batch>, glyph: bool, scissor: RectI, start: u3
     });
 }
 
+/// Phân tích chữ của một lệnh vẽ thành [`RichText`] đã áp **màu widget** và **viền**.
+///
+/// Hàm thuần (không GPU, không font) nên kiểm thử được trực tiếp đúng thứ bug #2 làm
+/// mất: màu theo trạng thái (`Color`/`OverColor`/`CheckedColor`/`DisableColor`) và
+/// `BorderColor`/`OverBorderColor`.
+///
+/// - `cmd.color` trở thành `TextContext::default_color` ⇒ mọi span **không** có thẻ
+///   `<color=...>` lấy màu này; span có thẻ giữ màu thẻ (đúng ưu tiên của bản gốc).
+/// - `cmd.border` được gán vào `span.style.border` khi span chưa có viền riêng; nhờ
+///   vậy `jx2-render` mới vẽ vòng viền 8 hướng.
+pub fn styled_rich_text(cmd: &UiTextCmd, context: &TextContext) -> RichText {
+    let mut context = context.clone();
+    context.default_color = Rgba8::rgb(cmd.color[0], cmd.color[1], cmd.color[2]);
+    let mut rich = RichText::parse(&cmd.text, &context);
+    if let Some([r, g, b]) = cmd.border {
+        let border = Rgba8::rgb(r, g, b);
+        for span in &mut rich.spans {
+            span.style.border.get_or_insert(border);
+        }
+    }
+    rich
+}
+
+/// Khung đích của một quad sprite, xét cờ co giãn và khung đã cắt rìa.
+///
+/// Quy tắc đối chiếu `KWndImage::PaintWindow` (`z_unpacked.exe`
+/// `VA 0x00691370..0x00691469`):
+/// - `Strentch != 0` ⇒ `RU_T_IMAGE_STRETCH`: kéo theo `(Width, Height)` của widget.
+///   Khi `Width == 0` hoặc `Height == 0`, `KWndImage::Init` tự điền kích thước gốc
+///   của `.spr` vào trục đó (64 widget thật trong `ui.pak`).
+/// - `Strentch == 0` ⇒ `RU_T_IMAGE`: vẽ **kích thước gốc** của khung tại `(abs_x,
+///   abs_y)`, cộng bù `(offset_x, offset_y)` của phần đã cắt rìa trong suốt.
+/// - `Jigsaw2` có `Segment` (`src.is_some()`) và quad đặc (`SOLID`) luôn dùng
+///   nguyên `dst`: ép kích thước toàn bộ `.spr` sẽ làm hỏng khung `470×400`.
+pub fn quad_destination(quad: &crate::render::draw_list::UiQuad, entry: &AtlasEntry) -> RectI {
+    use crate::render::draw_list::SpriteKey;
+
+    if quad.src.is_some() || quad.key == SpriteKey::SOLID {
+        return quad.dst;
+    }
+    if quad.stretch {
+        let width = if quad.dst.width == 0 {
+            entry.width as i32
+        } else {
+            quad.dst.width
+        };
+        let height = if quad.dst.height == 0 {
+            entry.height as i32
+        } else {
+            quad.dst.height
+        };
+        return RectI::new(quad.dst.x, quad.dst.y, width, height);
+    }
+    RectI::new(
+        quad.dst.x.saturating_add(i32::from(entry.offset_x)),
+        quad.dst.y.saturating_add(i32::from(entry.offset_y)),
+        entry.width as i32,
+        entry.height as i32,
+    )
+}
+
 fn push_sprite_quad(vertices: &mut Vec<UiVertex>, dst: RectI, uv: [f32; 4], tint: [u8; 4]) {
     let x0 = dst.x as f32;
     let y0 = dst.y as f32;
@@ -803,6 +869,198 @@ fn text_cache_key(cmd: &UiTextCmd, font: u16) -> u64 {
     cmd.v_align.hash(&mut hasher);
     cmd.multiline.hash(&mut hasher);
     cmd.row_space.hash(&mut hasher);
+    // `color` và `border` đều là **đầu vào của giá trị được cache** (màu span và
+    // `span.style.border`), nên phải nằm trong khoá: cùng một chuỗi ở hai màu khác
+    // nhau (hover vs thường) không được trả nhầm kết quả.
+    cmd.color.hash(&mut hasher);
     cmd.border.hash(&mut hasher);
     hasher.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::draw_list::SpriteKey;
+    use std::sync::Arc;
+
+    fn text_cmd(text: &str, color: [u8; 3], border: Option<[u8; 3]>) -> UiTextCmd {
+        UiTextCmd {
+            widget: crate::tree::WidgetId::new(1, 0),
+            text: Arc::from(text),
+            font: 12,
+            color,
+            border,
+            rect: RectI::new(0, 0, 200, 20),
+            h_align: 0,
+            v_align: 0,
+            multiline: false,
+            row_space: 0,
+            scissor: RectI::UNBOUNDED,
+        }
+    }
+
+    #[test]
+    fn text_color_reaches_every_span_without_inline_tag() {
+        // Bug #2: trước đây renderer luôn dùng `TextContext::default()` (trắng) và
+        // phớt lờ `cmd.color` ⇒ nhãn hover/checked/disable mất màu.
+        let cmd = text_cmd("Mở", [255, 255, 0], None);
+        let rich = styled_rich_text(&cmd, &TextContext::default());
+        assert!(!rich.spans.is_empty());
+        for span in &rich.spans {
+            assert_eq!(
+                span.style.color,
+                Rgba8::rgb(255, 255, 0),
+                "màu widget phải tới span dù span không có thẻ <color>"
+            );
+            assert_eq!(span.style.border, None, "không có BorderColor ⇒ không viền");
+        }
+    }
+
+    #[test]
+    fn border_color_becomes_span_border_so_gpu_draws_the_ring() {
+        let cmd = text_cmd("Mở", [200, 200, 200], Some([0, 0, 0]));
+        let rich = styled_rich_text(&cmd, &TextContext::default());
+        assert_eq!(rich.spans[0].style.border, Some(Rgba8::rgb(0, 0, 0)));
+        assert_eq!(rich.spans[0].style.color, Rgba8::rgb(200, 200, 200));
+    }
+
+    #[test]
+    fn inline_color_tag_wins_over_widget_color() {
+        let cmd = text_cmd("<color=red>đỏ<color>", [10, 20, 30], None);
+        let rich = styled_rich_text(&cmd, &TextContext::default());
+        let colored = rich
+            .spans
+            .iter()
+            .find(|span| span.text.contains('đ'))
+            .expect("span chứa chữ đỏ");
+        assert_ne!(
+            colored.style.color,
+            Rgba8::rgb(10, 20, 30),
+            "thẻ <color> phải thắng màu widget"
+        );
+    }
+
+    #[test]
+    fn cache_key_separates_colors_and_borders() {
+        let base = text_cmd("OK", [255, 255, 255], None);
+        let hover = text_cmd("OK", [255, 255, 0], None);
+        let bordered = text_cmd("OK", [255, 255, 255], Some([0, 0, 0]));
+        assert_ne!(
+            text_cache_key(&base, 12),
+            text_cache_key(&hover, 12),
+            "đổi màu hover không được dùng lại cache màu thường"
+        );
+        assert_ne!(
+            text_cache_key(&base, 12),
+            text_cache_key(&bordered, 12),
+            "đổi viền phải có entry cache riêng"
+        );
+        assert_eq!(
+            text_cache_key(&base, 12),
+            text_cache_key(&text_cmd("OK", [255, 255, 255], None), 12),
+            "cùng đầu vào ⇒ cùng khoá"
+        );
+    }
+
+    fn quad(
+        dst: RectI,
+        stretch: bool,
+        src: Option<RectI>,
+        key: SpriteKey,
+    ) -> crate::render::UiQuad {
+        crate::render::UiQuad {
+            widget: crate::tree::WidgetId::new(1, 0),
+            key,
+            dst,
+            tint: [255; 4],
+            scissor: RectI::UNBOUNDED,
+            stretch,
+            src,
+        }
+    }
+
+    fn entry(width: u32, height: u32, offset_x: i16, offset_y: i16) -> AtlasEntry {
+        AtlasEntry {
+            uv: [0.0, 0.0, 1.0, 1.0],
+            width,
+            height,
+            offset_x,
+            offset_y,
+        }
+    }
+
+    #[test]
+    fn unstretched_quad_uses_frame_size_and_trim_offset() {
+        // Frame 20×14, lệch (5,3), đặt tại (100,200) ⇒ (105,203,20,14).
+        let q = quad(
+            RectI::new(100, 200, 100, 60),
+            false,
+            None,
+            SpriteKey::from_path("a.spr", 0),
+        );
+        assert_eq!(
+            quad_destination(&q, &entry(20, 14, 5, 3)),
+            RectI::new(105, 203, 20, 14)
+        );
+    }
+
+    #[test]
+    fn jigsaw_segment_wins_over_frame_size() {
+        let q = quad(
+            RectI::new(0, 0, 470, 400),
+            false,
+            Some(RectI::new(30, 30, 480, 300)),
+            SpriteKey::from_path("main.spr", 0),
+        );
+        assert_eq!(
+            quad_destination(&q, &entry(525, 351, 0, 0)),
+            RectI::new(0, 0, 470, 400),
+            "Jigsaw2 phải giữ khung widget, không bị ép theo kích thước .spr"
+        );
+    }
+
+    #[test]
+    fn zero_size_widget_takes_natural_frame_size_when_stretched() {
+        // `KWndImage::Init`: Width/Height = 0 ⇒ lấy kích thước gốc của .spr.
+        let q = quad(
+            RectI::new(40, 50, 0, 0),
+            true,
+            None,
+            SpriteKey::from_path("z.spr", 0),
+        );
+        assert_eq!(
+            quad_destination(&q, &entry(64, 32, 0, 0)),
+            RectI::new(40, 50, 64, 32)
+        );
+        // Chỉ một trục bằng 0 ⇒ chỉ trục đó lấy kích thước gốc.
+        let q = quad(
+            RectI::new(40, 50, 80, 0),
+            true,
+            None,
+            SpriteKey::from_path("z.spr", 0),
+        );
+        assert_eq!(
+            quad_destination(&q, &entry(64, 32, 0, 0)),
+            RectI::new(40, 50, 80, 32)
+        );
+    }
+
+    #[test]
+    fn stretched_quad_keeps_widget_rect_and_solid_keeps_dst() {
+        let q = quad(
+            RectI::new(10, 20, 80, 30),
+            true,
+            None,
+            SpriteKey::from_path("b.spr", 0),
+        );
+        assert_eq!(
+            quad_destination(&q, &entry(200, 200, 9, 9)),
+            RectI::new(10, 20, 80, 30)
+        );
+        let solid = quad(RectI::new(5, 5, 1, 9), true, None, SpriteKey::SOLID);
+        assert_eq!(
+            quad_destination(&solid, &entry(1, 1, 0, 0)),
+            RectI::new(5, 5, 1, 9)
+        );
+    }
 }

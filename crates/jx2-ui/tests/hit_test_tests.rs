@@ -279,6 +279,30 @@ fn focus_lost_clears_capture_and_press() {
     assert_eq!(tree.captured(), None);
     assert_eq!(tree.pressed(), None);
     assert!(!tree.is_dragging());
+    // Trạng thái HÌNH ẢNH cũng phải sạch: không thì nút sáng mãi tới MouseMove sau.
+    let btn = tree.find("Btn").unwrap();
+    assert_eq!(tree.hovered(), None, "mất focus ⇒ không còn hover");
+    assert_eq!(
+        tree.widget(btn).unwrap().state,
+        jx2_ui::WidgetState::Normal,
+        "widget phải về Normal, không kẹt Hover/Pressed"
+    );
+}
+
+#[test]
+fn clear_hover_resets_visual_state() {
+    let mut tree = tree_from(
+        "[Main]\nWidth=100\nHeight=100\n\
+         [Btn]\n._WndType=WndButton\n._Parent=Main\nLeft=10\nTop=10\nWidth=30\nHeight=20\n",
+    );
+    let btn = tree.find("Btn").unwrap();
+    tree.dispatch(&UiEvent::MouseMove {
+        pos: mouse((15, 15)),
+    });
+    assert_eq!(tree.widget(btn).unwrap().state, jx2_ui::WidgetState::Hover);
+    assert!(tree.clear_hover(), "phải báo có thay đổi");
+    assert_eq!(tree.widget(btn).unwrap().state, jx2_ui::WidgetState::Normal);
+    assert!(!tree.clear_hover(), "lần hai không còn gì để xoá");
 }
 
 #[test]

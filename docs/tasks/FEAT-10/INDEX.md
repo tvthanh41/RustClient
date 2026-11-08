@@ -6,7 +6,7 @@
 > - **Báo cáo RE đầy đủ (bắt buộc đọc trước khi code):** [`RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Crate đích:** `crates/jx2-ui` (mới) — phụ thuộc `jx2-vfs`, `jx2-data`, `jx2-text`, `jx2-render`, `jx2-app`, `jx2-audio`
 > - **Branch tính năng (chỉ tạo sau khi User duyệt):** `feat/FEAT-10-widget-framework`
-> - **Trạng thái tổng:** `10/11 task` — **Task-10-01..10-10 hoàn thành**; **Task-10-11 (fix bug)** đang chờ phê duyệt triển khai.
+> - **Trạng thái tổng:** `11/11 task` — **Task-10-01..10-11 hoàn thành** (2026-11-08). Task-10-11 đã sửa **8 bug + 2 bug phát sinh khi audit**; xem `Task-10-11.md` §7.
 
 ---
 
@@ -24,8 +24,8 @@
 | **Task-10-08** | `[x]` | 2 — Control | **WndScrollBar + ScrollPanel + List/List2/List3** (Min/Max/PageSize/Slide, `WheelDelta`, highlight) | 5.0 | 10-03, 10-05 | ✅ U4 **đã chốt** (slide tương đối trong widget, 11/11 mẫu); thumb 6 tổ hợp khớp tay; list 10k dòng **836 ns/frame**; 9 test xanh |
 | **Task-10-09** | `[x]` | 2 — Control | **WndPageSet/Page + WndObjectMatrix/ObjectBox/RoomMatrix + Drag-Drop** | 5.0 | 10-06, 10-08 | ✅ 18/18 matrix dựng hình học (mẫu 10×6, 41×39 px/ô, border 2); kéo–thả 9 test (ngưỡng 4 px, ghost không chặn hit-test); `Segment`→UV; **U2/U15** ghi rõ chưa đối chứng |
 | **Task-10-10** | `[x]` | 3 — Shell | **DawnUiShell** + nạp màn hình + modal/SmartEsc + demo đối soát | 6.0 | 10-02…10-09 | ✅ 221 layout; 3 màn hình PNG; modal chặn input (`ScreenId`); SmartEsc 1 modal/lần; CPU 68.7 µs/frame; **0/3 ảnh gốc** ⇒ ghi "chưa đối soát" |
-| **Task-10-11** | `[ ]` | 3 — Shell | **Fix Shell & Renderer Parity** (ScreenId LIFO close, màu chữ GPU, kéo cửa sổ `Moveable`, đa tầng draw_list, caret/tooltip, `tick`) | 4.5 | 10-10 | Sửa 7 lỗi phát hiện sau review mã nguồn triển khai FEAT-10 |
-| **TỔNG** | **10/11** | | | **53.5** | | |
+| **Task-10-11** | `[x]` | 3 — Shell | **Fix Shell & Renderer Parity** (`ScreenId` LIFO, màu+viền chữ GPU, kéo `Moveable`, đa màn hình render+input, caret/tooltip, `tick`, `stretch`+offset) | 5.0 | 10-10 | ✅ Bỏ `ScreenStack` (một nguồn sự thật); đóng màn hình theo `ScreenId`; màu+viền chữ lên GPU; kéo `Moveable` + `Esc` huỷ kéo; đa màn hình vẽ + route + bring-to-front + chặn modal; caret/tooltip trong draw list; `tick` lặp `SendHoldMsg`; `stretch`/offset/`Jigsaw2`/`Width=0`; **0 failed** toàn workspace |
+| **TỔNG** | **10/11** | | | **54.0** | | |
 
 > **Ghi chú lệch kế hoạch:** tài liệu FEAT-10 gốc ước lượng 6 task/30 h. Sau nghiên cứu thực địa (RE-FINDINGS), khối lượng tăng lên **10 task/49 h** vì phải bổ sung: layout engine (`Dock/Stack/Canvas`), render pipeline UI, ScrollBar/List, ObjectMatrix/Drag-Drop tách riêng, và Shell/loader. Đây là **điều chỉnh có bằng chứng**, không phải mở rộng tùy tiện.
 
@@ -123,8 +123,22 @@
 - **Hiệu năng:** 240 frame `handle + draw_list` = 16.5 ms ⇒ **68.7 µs/frame (~14.5k FPS CPU)**, chưa tính GPU.
 - **Ảnh:** [`inventory`](../../assets/FEAT-10/shell_2B542C79.png) · [`ranking`](../../assets/FEAT-10/shell_76CBE8C8.png) · [`otp`](../../assets/FEAT-10/shell_EDFA442B.png).
 - **Đối soát:** [`REPORT-PARITY.md`](REPORT-PARITY.md) — **0/3 màn hình có ảnh gốc**, ghi rõ khiếm khuyết D1 (mất dấu tiếng Việt — U29) và D2 (tiêu đề cột bị cắt — U30). **Không** tuyên bố khớp pixel.
-- **Nợ kỹ thuật còn lại:** cuộn nội dung con của `ScrollPanel`, vẽ hộp tooltip, `LockImg`/`MatrixSource`, chặn `Moveable=0` ở tầng sự kiện.
+- **Nợ kỹ thuật còn lại:** cuộn nội dung con của `ScrollPanel`, `LockImg`/`MatrixSource`, chặn `Moveable=0` ở tầng sự kiện.
 - Chi tiết: [`Task-10-10.md`](Task-10-10.md) §6, §7.
+
+### 1.11. Kết quả Task-10-11 — Fix toàn bộ bug shell/render (2026-11-08)
+
+> **Đính chính quan trọng:** bảng "10/10 task ✅" ở trên **không có nghĩa tính năng đã chạy đúng**.
+> Ngay sau merge, Task-10-11 phát hiện **8 bug thật** (4 Critical/High) + **2 bug phát sinh khi audit**.
+> Nguyên nhân hệ thống (capability mồ côi, hai nguồn sự thật, test tự chứng minh) đã được chốt thành
+> quy trình bắt buộc tại [`docs/ENGINEERING_QUALITY_GATE.md`](../../ENGINEERING_QUALITY_GATE.md) và §5 của [`GEMINI.md`](../../../GEMINI.md).
+
+- **Shell:** bỏ `ScreenStack` (một nguồn sự thật là `DawnUiShell::screens`); trạng thái `buttons/edits/scrolls` nằm trong từng `OpenScreen`; đóng/mở/`accepts_input` theo `ScreenId`; mở trùng ⇒ bring-to-front không nhân bản.
+- **Đa màn hình:** `draw_list` vẽ mọi màn hình theo z-order; `handle` route `drag → press → hit-test (dừng ở mốc modal)`, bring-to-front màn hình non-modal, `clear_hover` màn hình khác.
+- **Renderer:** màu + viền chữ lên GPU (`styled_rich_text`), cache key có `color`; `quad_destination` xử lý `stretch`/offset `.spr`/`Width=0`/`Jigsaw2`.
+- **Shell surface:** `tick(now_ms)`, `handle_with`/`draw_list_with` (đo chữ bằng `FontMetrics`), overlay ô nhập + tooltip, `Esc` nhường ô nhập / huỷ kéo trước khi đóng.
+- **Kiểm thử:** `cargo test --workspace` **0 failed**; demo xuất thêm [`shell_multi.png`](../../assets/FEAT-10/shell_multi.png) (3 màn hình cùng lúc, 283 quad, thiếu 0).
+- Chi tiết + bảng nối dây + DoD evidence: [`Task-10-11.md`](Task-10-11.md) §7.
 
 
 ---

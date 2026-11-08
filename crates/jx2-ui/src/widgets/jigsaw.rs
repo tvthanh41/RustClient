@@ -63,7 +63,7 @@ pub fn jigsaw_spec(widget: &Widget) -> Option<JigsawSpec> {
             widget.props.get_i32("AnchorX").unwrap_or(0),
             widget.props.get_i32("AnchorY").unwrap_or(0),
         ),
-        stretch: widget.props.get_bool("Strentch").unwrap_or(false),
+        stretch: crate::widgets::image::stretch_of(widget),
         image: Arc::from(String::from_utf8_lossy(raw).as_ref()),
     })
 }

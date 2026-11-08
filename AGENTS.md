@@ -17,6 +17,25 @@
 7. **Bước 7 (MERGE VỀ MAIN):** Chỉ khi người dùng xác nhận "OK"/đồng ý, Agent mới tiến hành merge branch tính năng về branch `main`.
 ---
 
+## Cổng Chất Lượng Bắt Buộc — "Test Xanh ≠ Xong"
+
+> **Bài học thật (2026-11-08):** `FEAT-10` merge với tuyên bố *"10/10 task ✅"*, **315 test xanh / 0 failed**, `clippy -D warnings` sạch — nhưng `Task-10-11` phát hiện **8 lỗi thật** (4 lỗi Critical/High).
+> Nguyên nhân không phải "code ẩu từng dòng" mà là 4 cơ chế lặp lại: **capability mồ côi** (tính năng có test nhưng không ai gọi), **hai nguồn sự thật**, **vá tại điểm phát hiện không quét bất biến**, và **test tự chứng minh / test khoá bug**.
+>
+> **BẮT BUỘC ĐỌC:** [`docs/ENGINEERING_QUALITY_GATE.md`](file:///d:/Games/Volam/RustClient/docs/ENGINEERING_QUALITY_GATE.md).
+
+**5 câu hỏi DoD — phải trả lời kèm bằng chứng trước khi tick AC `[x]`:**
+
+1. **Ai gọi API này trong production?** (kể được đường đi thật; chỉ test/example gọi ⇒ **chưa xong**)
+2. **Có test ở đúng tầng lắp ráp chưa?** (bug ở đường nối ⇒ test phải ở đường nối)
+3. **Test assert giá trị quan sát được hay assert lại code?** (không assert `len()`/giá trị vừa tạo)
+4. **Có field/state nào được set mà không được đọc?** (Rust **không** cảnh báo field `pub` bị bỏ quên)
+5. **Doc comment và thân hàm có khớp?**
+
+**3 quy tắc chống tái phát:** (a) fix một lỗi sai khoá/định danh ⇒ phát biểu bất biến + `rg` toàn repo + sửa hết; (b) một nguồn sự thật, không lưu 2 nơi rồi đồng bộ tay; (c) nợ kỹ thuật phải có mã (`// TODO(FEAT-XX-YY)` + task con), không chỉ ghi trong báo cáo.
+
+---
+
 ## Quy Tắc Bắt Buộc Khi Nghiên Cứu Binary (RE) — Chống Kết Luận Sai
 
 > **Bài học thực tế (2026-11):** agent từng kết luận *"không tìm được bảng màu, phải suy luận"* (thực tế bảng 44 màu nằm trong Shiina.dll), và *"z.exe bị pack nên không thể trích xuất"* (thực tế chỉ 3/28 binary bị pack; Shiina.dll, represent3.dll, Engine.dll đọc được; z.exe vẫn đọc được imports/resources/version info).

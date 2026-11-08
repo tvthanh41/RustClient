@@ -47,6 +47,14 @@ pub struct RectI {
 }
 
 impl RectI {
+    /// Hình "không cắt gì" — dùng làm `clip` gốc của màn hình.
+    ///
+    /// Phần tử trung hoà của [`RectI::intersect`]: `UNBOUNDED ∩ r == r`, nên chỉ
+    /// container có cờ `CLIPS_CHILDREN` mới thực sự thu hẹp vùng cắt. Nhờ vậy
+    /// trang trí `Left=-13` và sprite **không co giãn** lớn hơn khung cửa sổ vẫn
+    /// được vẽ (tầng GPU tự kẹp theo viewport).
+    pub const UNBOUNDED: RectI = RectI::new(i32::MIN / 2, i32::MIN / 2, i32::MAX, i32::MAX);
+
     /// Tạo hình chữ nhật; kích thước âm bị kẹp về 0.
     pub const fn new(x: i32, y: i32, width: i32, height: i32) -> Self {
         Self {
@@ -193,5 +201,19 @@ mod tests {
     fn translate_keeps_size() {
         let rect = RectI::new(-3, 5, 10, 20);
         assert_eq!(rect.translate(3, -5), RectI::new(0, 0, 10, 20));
+    }
+
+    #[test]
+    fn unbounded_is_identity_for_intersect_and_contains_everything() {
+        let rect = RectI::new(-500, -500, 100, 100);
+        assert_eq!(
+            RectI::UNBOUNDED.intersect(&rect),
+            rect,
+            "UNBOUNDED ∩ r == r"
+        );
+        assert_eq!(rect.intersect(&RectI::UNBOUNDED), rect);
+        assert!(RectI::UNBOUNDED.contains(PointI::new(0, 0)));
+        assert!(RectI::UNBOUNDED.contains(PointI::new(-9999, 9999)));
+        assert!(!RectI::UNBOUNDED.is_empty(), "không được bị coi là rỗng");
     }
 }
