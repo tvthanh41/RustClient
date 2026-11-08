@@ -100,7 +100,119 @@ impl UiTree {
             last_viewport: None,
         };
         tree.reflow();
+        tree.normalize_scroll_parents();
         tree
+    }
+
+    /// Chuẩn hoá quan hệ cha–con của **thanh cuộn tổ hợp** ngay khi dựng cây.
+    ///
+    /// `// BẤT BIẾN: (1) <bar>_Btn là CON của <bar>; (2) <prefix>_Scroll /`
+    /// `// <prefix>_ScrollBar là CON của <prefix> (nếu <prefix> tồn tại); (3) toạ độ`
+    /// `// TUYỆT ĐỐI không đổi.`
+    ///
+    /// Khớp bản gốc: `KWndScrollBar::KWndScrollBar` (`VA 0x00717100`) tạo `m_SlideBtn`
+    /// rồi `this->AddChild(&this->m_SlideBtn)` (`VA 0x00717180`); `KWndScrollTreeList::Init`
+    /// (`VA 0x0076d779`) tạo thanh con `"%s_Scroll"` bên trong control danh sách.
+    ///
+    /// Vì sao phải làm trên CPU: `hit_test`/`UiQuad.dst` đều đọc `widget.absolute`; nếu
+    /// chỉ dịch ở bước vẽ thì nút vẫn nằm ở góc `(0, 0)` của cha (Task-10-14 S1).
+    ///
+    /// Trả số quan hệ đã sửa.
+    fn normalize_scroll_parents(&mut self) -> usize {
+        let mut moved = 0usize;
+        // (1) `<prefix>_Scroll` / `<prefix>_ScrollBar` ⇒ con của `<prefix>`.
+        let composites: Vec<(WidgetId, String)> = self
+            .arena
+            .iter()
+            .filter_map(|widget| {
+                let name = widget.name.as_ref();
+                let lower = name.to_ascii_lowercase();
+                let prefix = lower
+                    .strip_suffix("_scrollbar")
+                    .or_else(|| lower.strip_suffix("_scroll"))?;
+                if prefix.is_empty() {
+                    return None;
+                }
+                Some((widget.id, name[..prefix.len()].to_string()))
+            })
+            .collect();
+        for (child, prefix) in composites {
+            let Some(parent) = self.find(&prefix) else {
+                continue;
+            };
+            if self.reparent(child, parent) {
+                moved += 1;
+            }
+        }
+        // (2) `<bar>_Btn` ⇒ con của `<bar>` (chỉ khi `<bar>` đúng là thanh cuộn).
+        let thumbs: Vec<(WidgetId, String)> = self
+            .arena
+            .iter()
+            .filter_map(|widget| {
+                let bar_name = crate::widgets::scroll::thumb_parent_name(widget.name.as_ref())?;
+                if bar_name.is_empty() {
+                    return None;
+                }
+                Some((widget.id, bar_name.to_string()))
+            })
+            .collect();
+        for (button, bar_name) in thumbs {
+            let Some(bar) = self.find(&bar_name) else {
+                continue;
+            };
+            if !crate::widgets::scroll::is_scroll_bar(self, bar) {
+                continue;
+            }
+            if self.reparent(button, bar) {
+                moved += 1;
+            }
+        }
+        if moved > 0 {
+            self.reflow();
+        }
+        moved
+    }
+
+    /// Chuyển `child` sang `new_parent`, **giữ nguyên toạ độ tuyệt đối**.
+    ///
+    /// Nối vào cuối danh sách con (z-order trên cùng) — tương đương `AddChild` của bản
+    /// gốc. Từ chối nếu tạo chu trình hoặc quan hệ không đổi. Trả `true` nếu đã chuyển.
+    pub fn reparent(&mut self, child: WidgetId, new_parent: WidgetId) -> bool {
+        let Some(widget) = self.arena.get(child) else {
+            return false;
+        };
+        if child == new_parent || widget.parent == Some(new_parent) {
+            return false;
+        }
+        // Chống chu trình: `new_parent` không được nằm trong nhánh của `child`.
+        let mut cursor = Some(new_parent);
+        while let Some(id) = cursor {
+            if id == child {
+                return false;
+            }
+            cursor = self.arena.get(id).and_then(|widget| widget.parent);
+        }
+        let absolute = widget.absolute;
+        let old_parent = widget.parent;
+        match old_parent {
+            Some(parent) => self.unlink_child(parent, child),
+            None => self.roots.retain(|id| *id != child),
+        }
+        link_child(&mut self.arena, new_parent, child);
+        let parent_origin = self
+            .arena
+            .get(new_parent)
+            .map(|widget| widget.absolute)
+            .unwrap_or_else(|| RectI::new(0, 0, 0, 0));
+        if let Some(widget) = self.arena.get_mut(child) {
+            widget.local = RectI::new(
+                absolute.x - parent_origin.x,
+                absolute.y - parent_origin.y,
+                absolute.width,
+                absolute.height,
+            );
+        }
+        true
     }
 
     /// Mã băm entry `ui.pak` nguồn.
@@ -126,6 +238,12 @@ impl UiTree {
     /// Truy cập arena (đọc).
     pub fn arena(&self) -> &WidgetArena {
         &self.arena
+    }
+
+    /// Truy cập arena (ghi) — chỉ dùng trong test dựng widget thủ công.
+    #[cfg(test)]
+    pub(crate) fn arena_mut(&mut self) -> &mut WidgetArena {
+        &mut self.arena
     }
 
     /// Widget theo định danh.

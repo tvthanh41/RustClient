@@ -657,12 +657,12 @@ fn scroll_interaction_drags_real_bar() {
     let Some((bar_id, rect)) = tree
         .arena()
         .iter()
-        .find(|widget| jx2_ui::widgets::scroll::scroll_bar_spec(widget).is_some())
+        .find(|widget| jx2_ui::widgets::scroll::scroll_bar_spec(&tree, widget.id).is_some())
         .map(|widget| (widget.id, widget.absolute))
     else {
         return;
     };
-    let spec = jx2_ui::widgets::scroll::scroll_bar_spec(tree.widget(bar_id).unwrap()).unwrap();
+    let spec = jx2_ui::widgets::scroll::scroll_bar_spec(&tree, bar_id).unwrap();
     let model = spec.model();
     let mut scrolls = jx2_ui::widgets::scroll::ScrollInteraction::new();
     scrolls.bind(
@@ -1186,4 +1186,71 @@ fn scroll_bar_thumb_button_follows_model_and_replaces_solid_thumb() {
         "cuộn xuống ⇒ nút thumb phải dời xuống: {at_top:?} → {after:?}"
     );
     assert_eq!(after.x, at_top.x, "không được lệch ngang khi cuộn dọc");
+}
+
+// ---------------------------------------------------------------------------
+// Task-10-14 — S1 (làm lại): con lăn phải nằm TRONG rãnh, không ở góc cửa sổ
+// ---------------------------------------------------------------------------
+
+/// Dữ liệu thật `0x76CBE8C8`: `[menuList_Scroll]` là thanh cuộn **tổ hợp**
+/// (không `._WndType`) đang **không cuộn được** (`Max=20`, `PageSize=20`).
+///
+/// `shell_76CBE8C8.png` trước đây có sprite con lăn ở góc `(8, 70)` (ngoài khung) vì
+/// `draw_list_with` bỏ qua mọi thanh `!is_active()`. RE `SetValueRange`
+/// (`VA 0x00717740`) chỉ ẩn con lăn khi **phạm vi rỗng** (`max - min <= 0`) ⇒ phải
+/// hiện nó ở đầu rãnh (`SlideBegin=7`).
+#[test]
+fn left_list_thumb_is_drawn_inside_its_groove() {
+    let Some(loader) = loader() else { return };
+    let Some(mut shell) = real_shell(loader) else {
+        return;
+    };
+    assert!(shell.open(RANKING));
+    let tree = &shell.screens()[0].tree;
+    let bar = tree.find("menuList_Scroll").expect("menuList_Scroll");
+    let button = tree
+        .find("menuList_Scroll_Btn")
+        .expect("menuList_Scroll_Btn");
+    let spec = jx2_ui::widgets::scroll::scroll_bar_spec(tree, bar).expect("thanh cuộn tổ hợp");
+    assert!(
+        !spec.model().is_active(),
+        "Max=20 / PageSize=20 ⇒ không cuộn được (nhưng vẫn phải HIỆN con lăn)"
+    );
+
+    let bar_rect = tree.widget(bar).unwrap().absolute;
+    let thumb = tree.widget(button).unwrap();
+    assert_eq!(
+        thumb.parent,
+        Some(bar),
+        "con lăn phải là con của thanh cuộn trên cây CPU"
+    );
+    assert!(
+        !thumb.flags.contains(WidgetFlags::HIDDEN),
+        "con lăn phải HIỆN (RE SetValueRange chỉ ẩn khi phạm vi rỗng)"
+    );
+    // Neo đúng đầu rãnh: `bar.y + SlideBegin`, canh mép trái thanh cuộn.
+    assert_eq!(
+        thumb.absolute,
+        RectI::new(bar_rect.x, bar_rect.y + spec.slide_begin, 15, 15),
+        "con lăn phải nằm trong rãnh xanh, không ở góc (8, 70)"
+    );
+    let list = shell.draw_list(0);
+    let quad = list
+        .quads()
+        .find(|quad| quad.widget == button)
+        .expect("con lăn phải được vẽ");
+    assert_eq!(quad.dst, thumb.absolute, "CPU và GPU phải trùng khít");
+    assert_eq!(
+        shell.screens()[0]
+            .tree
+            .hit_test_interactive(thumb.absolute.center()),
+        Some(button),
+        "con lăn phải hover/click được ở đúng vị trí đã vẽ"
+    );
+    // Không còn quad nào của nút này ở góc cửa sổ.
+    assert!(
+        quad.dst.x >= bar_rect.x && quad.dst.y >= bar_rect.y,
+        "không được vẽ ra ngoài thanh cuộn: {:?} vs {bar_rect:?}",
+        quad.dst
+    );
 }

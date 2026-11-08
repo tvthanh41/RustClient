@@ -77,7 +77,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let found = tree
                 .arena()
                 .iter()
-                .find(|widget| scroll_bar_spec(widget).is_some())
+                .find(|widget| scroll_bar_spec(&tree, widget.id).is_some())
                 .map(|widget| widget.id);
             if let Some(id) = found {
                 return Some((doc.hash, id));
@@ -93,8 +93,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     tree.set_local_rect(root, RectI::new(10, 10, 610, 350));
     tree.apply_layout(jx2_ui::LayoutViewport::new(size.0 as i32, size.1 as i32));
 
+    let spec = scroll_bar_spec(&tree, bar_id).ok_or("không phải scrollbar")?;
     let bar_widget = tree.widget(bar_id).ok_or("không có bar")?;
-    let spec = scroll_bar_spec(bar_widget).ok_or("không phải scrollbar")?;
     let bar_rect = bar_widget.absolute;
     let scissor = bar_widget.clip;
     println!(

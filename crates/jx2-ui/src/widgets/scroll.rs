@@ -193,7 +193,7 @@ impl ScrollModel {
     }
 }
 
-/// Thông số `WndScrollBar` đọc từ widget.
+/// Thông số thanh cuộn đọc từ widget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScrollBarSpec {
     /// `Min`.
@@ -206,21 +206,90 @@ pub struct ScrollBarSpec {
     pub slide_begin: i32,
     /// `SlideEnd`.
     pub slide_end: i32,
-    /// Trục (`Type`).
+    /// Trục (`Type` + hình học).
     pub axis: ScrollAxis,
     /// `WheelDelta` của panel cha (nếu có).
     pub wheel_delta: i32,
+    /// `AutoHideSlideButton` (mặc định `true`).
+    ///
+    /// RE: `KWndScrollBar::Init` (`VA 0x0071722d..0x00717249`) đọc khoá này, **mặc định
+    /// `1`**, ghi vào bit `0x10` của `[this + 0x194]`; `SetValueRange` (`VA 0x00717740`)
+    /// chỉ `Hide()` khi **phạm vi rỗng** (`max - min <= 0`).
+    pub auto_hide_slide_button: bool,
 }
 
-/// Trục của thanh cuộn, suy ra từ `Type` **và** hình học thật của widget.
+/// `true` nếu `id` là thanh cuộn — **tường minh hoặc tổ hợp**.
 ///
-/// Thứ tự ưu tiên:
-/// 1. Hình học quyết định: `height == 0 && width > 0` ⇒ ngang; `width == 0 &&
-///    height > 0` ⇒ dọc. Một thanh "dọc" không thể cao 0 (Task-10-12: bất biến
-///    `every_scrollbar_thumb_button_is_placed_inside_its_bar` bắt được
-///    `0x6890F23A [RankList_scrollList]` 300×0 bị xếp nhầm là dọc).
-/// 2. `Type = 2` ⇒ ngang (dữ liệu thật dùng 2 cho thanh ngang).
-/// 3. Mặc định dọc (dữ liệu thanh dọc chiếm đa số).
+/// Bản gốc không phải thanh cuộn nào cũng khai báo `._WndType=WndScrollBar`: control
+/// danh sách tự tạo thanh con từ chuỗi `"%s_Scroll"`/`"%s_ScrollBar"` (`VA 0x0076d779`)
+/// rồi `AddChild` nút `"%s_Btn"`. Vì vậy nhận diện theo **bằng chứng dữ liệu**:
+///
+/// 1. lớp `WndScrollBar`;
+/// 2. tên kết thúc `_Scroll` / `_ScrollBar`;
+/// 3. có `SlideBegin`/`SlideEnd` (rãnh trượt) — `[menuList_Scroll]` 7..263;
+/// 4. có đủ bộ ba `Min`/`Max`/`PageSize`;
+/// 5. tên chứa `scroll` (hoặc hậu tố `_Bar`/`_Bar_V`/`_Bar_H`) **và** có nút `_Btn`.
+///
+/// Cố ý **không** nhận theo kiểu "có widget `<name>_Btn`" đơn thuần: dữ liệu thật có
+/// 16 cặp `[Card_1]` + `[Card_1_btn]` (thẻ vật phẩm, `0xD26AFFD8`) không phải thanh cuộn.
+pub fn is_scroll_bar(tree: &UiTree, id: WidgetId) -> bool {
+    let Some(widget) = tree.widget(id) else {
+        return false;
+    };
+    if matches!(widget.class, crate::layout::WndClass::WndScrollBar) {
+        return true;
+    }
+    let lower = widget.name.to_ascii_lowercase();
+    if lower.ends_with("_scroll") || lower.ends_with("_scrollbar") {
+        return true;
+    }
+    let has = |key: &str| widget.props.get_i32(key).is_some();
+    if has("SlideBegin") || has("SlideEnd") {
+        return true;
+    }
+    if has("Min") && has("Max") && has("PageSize") {
+        return true;
+    }
+    let named_scroll = lower.contains("scroll")
+        || lower.ends_with("_bar")
+        || lower.ends_with("_bar_v")
+        || lower.ends_with("_bar_h");
+    named_scroll && thumb_button(tree, id).is_some()
+}
+
+/// Nút con chạy `<bar>_Btn` của thanh cuộn (nếu có).
+///
+/// Bản gốc: `m_SlideBtn` là thành viên nhúng được `AddChild` (`VA 0x00717180`) và nạp
+/// cấu hình INI theo tên `"%s_Btn"` (`VA 0x00717347`). `UiTree::from_layout` chuẩn hoá
+/// quan hệ này, nên tra **con trực tiếp** trước rồi mới tới toàn cây.
+pub fn thumb_button(tree: &UiTree, bar: WidgetId) -> Option<WidgetId> {
+    let widget = tree.widget(bar)?;
+    let expected = format!("{}_Btn", widget.name);
+    tree.children(bar)
+        .find(|child| child.name.eq_ignore_ascii_case(&expected))
+        .map(|child| child.id)
+        .or_else(|| tree.find(&expected))
+}
+
+/// Tên thanh cuộn của một widget nút con chạy: bỏ hậu tố `_Btn` / `_btn`.
+///
+/// Dữ liệu thật dùng **cả hai** kiểu hoa/thường (`[scrollListData_Btn]` 60 nút,
+/// `[Card_1_btn]` 16 thẻ) nên so khớp không phân biệt hoa/thường.
+pub fn thumb_parent_name(name: &str) -> Option<&str> {
+    let suffix = name.len().checked_sub(4)?;
+    if name.is_char_boundary(suffix) && name[suffix..].eq_ignore_ascii_case("_btn") {
+        Some(&name[..suffix])
+    } else {
+        None
+    }
+}
+
+/// Trục của thanh cuộn: **hình học trước**, rồi `Type`, rồi tỉ lệ khung.
+///
+/// RE `KWndScrollBar::Init` (`VA 0x00717202`): `Type == 0` tắt bit `0x1` (ngang),
+/// `Type != 0` bật bit `0x1` (dọc) — chốt U26. Hình học được ưu tiên vì dữ liệu thật có
+/// thanh `300×0` (`0x6890F23A [RankList_scrollList]`, `Type=1`) không thể là thanh dọc
+/// (chiều cao 0 là hệ quả của engine `Dock` chưa `Measure` — B8, không phải ý đồ).
 fn scroll_axis_of(widget: &Widget) -> ScrollAxis {
     let (width, height) = (widget.absolute.width, widget.absolute.height);
     if height <= 0 && width > 0 {
@@ -229,35 +298,44 @@ fn scroll_axis_of(widget: &Widget) -> ScrollAxis {
     if width <= 0 && height > 0 {
         return ScrollAxis::Vertical;
     }
-    match widget.props.get_i32("Type") {
-        Some(2) => ScrollAxis::Horizontal,
-        _ => ScrollAxis::Vertical,
+    if let Some(kind) = widget.props.get_i32("Type") {
+        return if kind == 0 {
+            ScrollAxis::Horizontal
+        } else {
+            ScrollAxis::Vertical
+        };
+    }
+    if width > height.saturating_mul(2) {
+        ScrollAxis::Horizontal
+    } else {
+        ScrollAxis::Vertical
     }
 }
 
-/// Đọc `WndScrollBar`; `None` nếu không phải lớp này.
-pub fn scroll_bar_spec(widget: &Widget) -> Option<ScrollBarSpec> {
-    if !matches!(widget.class, crate::layout::WndClass::WndScrollBar) {
+/// Đọc thanh cuộn từ cây; `None` nếu `id` không phải thanh cuộn (xem [`is_scroll_bar`]).
+pub fn scroll_bar_spec(tree: &UiTree, id: WidgetId) -> Option<ScrollBarSpec> {
+    if !is_scroll_bar(tree, id) {
         return None;
     }
+    let widget = tree.widget(id)?;
+    let axis = scroll_axis_of(widget);
+    let track = match axis {
+        ScrollAxis::Vertical => widget.absolute.height,
+        ScrollAxis::Horizontal => widget.absolute.width,
+    }
+    .max(0);
     Some(ScrollBarSpec {
         min: widget.props.get_i32("Min").unwrap_or(0),
         max: widget.props.get_i32("Max").unwrap_or(0),
         page: widget.props.get_i32("PageSize").unwrap_or(1),
         slide_begin: widget.props.get_i32("SlideBegin").unwrap_or(0),
-        slide_end: widget
-            .props
-            .get_i32("SlideEnd")
-            .unwrap_or_else(|| widget.absolute.height.max(0)),
-        // U26: `Type` 1/2 chưa chốt trục ⇒ dùng thêm bằng chứng **hình học** của dữ liệu
-        // thật: thanh cao 0 mà có bề ngang thì chắc chắn là thanh ngang
-        // (`0x6890F23A [RankList_scrollList]` 300×0). Chỉ khi hình học không kết luận
-        // được mới rơi về `Type`, rồi tới mặc định dọc.
-        axis: scroll_axis_of(widget),
+        slide_end: widget.props.get_i32("SlideEnd").unwrap_or(track),
+        axis,
         wheel_delta: widget
             .props
             .get_i32("WheelDelta")
             .unwrap_or(DEFAULT_WHEEL_DELTA),
+        auto_hide_slide_button: widget.props.get_bool("AutoHideSlideButton").unwrap_or(true),
     })
 }
 
@@ -346,6 +424,106 @@ impl ScrollInteraction {
         &self.bindings
     }
 
+    /// Dựng lại toàn bộ liên kết từ cây, **giữ vị trí cuộn** của thanh đã bind trước đó.
+    pub fn rebind(&mut self, tree: &UiTree) {
+        let previous: Vec<(WidgetId, i32)> = self
+            .models
+            .iter()
+            .map(|(bar, model)| (*bar, model.pos))
+            .collect();
+        self.bindings.clear();
+        self.models.clear();
+        for widget in tree.arena().iter() {
+            let Some(spec) = scroll_bar_spec(tree, widget.id) else {
+                continue;
+            };
+            let bar = widget.id;
+            let mut model = spec.model();
+            if let Some((_, pos)) = previous.iter().find(|(id, _)| *id == bar) {
+                model.set_pos(*pos);
+            }
+            self.bindings.push(ScrollBinding { bar, target: bar });
+            self.models.insert(bar, model);
+        }
+    }
+
+    /// Đặt nút con chạy `<bar>_Btn` vào đúng vị trí trong rãnh — **trên CPU**, không ở
+    /// tầng vẽ.
+    ///
+    /// `// BẤT BIẾN CPU == GPU: vị trí/cờ của <bar>_Btn chỉ được ghi ở ĐÂY;`
+    /// `// tầng vẽ không được dịch lén DrawItem.` Nhờ vậy `hit_test`, `UiQuad.dst` và
+    /// vùng kéo luôn trùng nhau.
+    ///
+    /// Khớp bản gốc:
+    /// - `KWndScrollBar::SetSlideBtnPos` (`VA 0x00717020..0x007170db`) đặt **vị trí**
+    ///   của `m_SlideBtn` trên CPU (không đổi kích thước ⇒ ở đây **không** đổi `local`
+    ///   width/height, chỉ đổi `x`/`y`);
+    /// - `KWndScrollBar::SetValueRange` (`VA 0x00717740`) chỉ `Hide()` khi phạm vi rỗng
+    ///   (`max - min <= 0`). Vì vậy thanh **không cuộn được** (page >= max-min) vẫn
+    ///   **phải hiện** nút ở đầu rãnh — đây chính là chỗ S1 làm sai (đã revert).
+    ///
+    /// `page >= max - min` ⇒ `ScrollModel::ratio()` = 0 ⇒ nút nằm ở `slide_begin`.
+    ///
+    /// Trả `true` nếu có thay đổi trên cây.
+    pub fn sync_tree(&self, tree: &mut UiTree) -> bool {
+        let mut changed = false;
+        for binding in &self.bindings {
+            let bar = binding.bar;
+            let (Some(spec), Some(model)) = (scroll_bar_spec(tree, bar), self.models.get(&bar))
+            else {
+                continue;
+            };
+            let Some(button) = thumb_button(tree, bar) else {
+                continue;
+            };
+            let Some(bar_local) = tree.widget(bar).map(|widget| widget.local) else {
+                continue;
+            };
+            let Some(button_widget) = tree.widget(button) else {
+                continue;
+            };
+            let mut local = button_widget.local;
+            // 1. Hiện/ẩn theo RE `SetValueRange`: chỉ ẩn khi **phạm vi rỗng**.
+            let mut flags = button_widget.flags;
+            let has_range = spec.max > spec.min;
+            let visible = has_range || !spec.auto_hide_slide_button;
+            flags.set(crate::tree::WidgetFlags::HIDDEN, !visible);
+            // 2. Vị trí trong rãnh, canh mép thanh cuộn ở trục còn lại. Kích thước giữ
+            //    nguyên như INI (khớp `SetSlideBtnPos` — chỉ đổi vị trí).
+            let axis_len = match spec.axis {
+                ScrollAxis::Vertical => local.height,
+                ScrollAxis::Horizontal => local.width,
+            };
+            let free = (spec.slide_end - spec.slide_begin - axis_len).max(0);
+            let offset = (model.ratio() * free as f32).round() as i32;
+            local = match spec.axis {
+                ScrollAxis::Vertical => crate::geometry::RectI::new(
+                    0,
+                    spec.slide_begin + offset,
+                    bar_local.width,
+                    axis_len,
+                ),
+                ScrollAxis::Horizontal => crate::geometry::RectI::new(
+                    spec.slide_begin + offset,
+                    0,
+                    axis_len,
+                    bar_local.height,
+                ),
+            };
+            if local != button_widget.local || flags != button_widget.flags {
+                changed = true;
+                if let Some(widget) = tree.widget_mut(button) {
+                    widget.local = local;
+                    widget.flags = flags;
+                }
+            }
+        }
+        if changed {
+            tree.reflow();
+        }
+        changed
+    }
+
     /// Mô hình của thanh cuộn.
     pub fn model(&self, bar: WidgetId) -> Option<&ScrollModel> {
         self.models.get(&bar)
@@ -409,6 +587,24 @@ impl ScrollInteraction {
                         return result;
                     }
                     let pixel = axis_pixel(model.axis, widget.absolute, point);
+                    // (1) Trúng **vùng nút con chạy thật** ⇒ kéo ngay. Vùng bấm phải là
+                    // vùng của chính widget `m_SlideBtn` (RE `SetSlideBtnPos`), vì sprite
+                    // (17×25) cao hơn `thumb_range()` của mô hình (8–15 px).
+                    if let Some(button) = thumb_button(tree, bar) {
+                        if let Some(thumb) = tree.widget(button) {
+                            if !thumb.is_hidden() && thumb.absolute.contains(point) {
+                                let begin = match model.axis {
+                                    ScrollAxis::Vertical => thumb.absolute.y - widget.absolute.y,
+                                    ScrollAxis::Horizontal => thumb.absolute.x - widget.absolute.x,
+                                };
+                                self.drag = Some(ThumbDrag {
+                                    bar,
+                                    grab: pixel - begin,
+                                });
+                                return result;
+                            }
+                        }
+                    }
                     let (begin, end) = model.thumb_range();
                     if pixel >= begin && pixel <= end {
                         self.drag = Some(ThumbDrag {
@@ -533,6 +729,13 @@ mod tests {
         widget
     }
 
+    /// Dựng cây tối thiểu + chèn widget để dùng API cần `&UiTree`.
+    fn tree_with(widget: Widget) -> (UiTree, WidgetId) {
+        let mut tree = UiTree::from_layout(&crate::parse_layout(b"[Main]\nWidth=1\nHeight=1\n", 0));
+        let id = tree.arena_mut().insert(widget);
+        (tree, id)
+    }
+
     #[test]
     fn thumb_positions_match_hand_calculation() {
         // (min, max, page, slide) → (thumb_len, thumb_pos)
@@ -610,24 +813,83 @@ mod tests {
 
     #[test]
     fn spec_reads_real_properties() {
-        let widget = bar(&[
+        let (tree, id) = tree_with(bar(&[
             ("Min", "0"),
             ("Max", "9"),
             ("PageSize", "1"),
             ("SlideBegin", "4"),
             ("SlideEnd", "248"),
             ("Type", "1"),
-        ]);
-        let spec = scroll_bar_spec(&widget).unwrap();
+        ]));
+        let spec = scroll_bar_spec(&tree, id).unwrap();
         assert_eq!(spec.min, 0);
         assert_eq!(spec.max, 9);
         assert_eq!(spec.page, 1);
         assert_eq!((spec.slide_begin, spec.slide_end), (4, 248));
         assert_eq!(spec.axis, ScrollAxis::Vertical);
+        assert!(
+            spec.auto_hide_slide_button,
+            "AutoHideSlideButton mặc định true (RE `VA 0x0071722d`)"
+        );
         let model = spec.model();
         assert!(model.is_active());
         assert_eq!(model.thumb_len(), 27);
         assert_eq!(model.thumb_pos(), 4);
+    }
+
+    #[test]
+    fn composite_bar_without_class_is_detected_by_data() {
+        // `[menuList_Scroll]` thật (`0x76CBE8C8`): `WndWindow`, không `._WndType`,
+        // có `Slide*` + nút `_Btn`; phạm vi 20 đơn vị / trang 20 ⇒ **không cuộn được**
+        // nhưng vẫn phải HIỆN con lăn (RE `SetValueRange` chỉ ẩn khi `max-min <= 0`).
+        let layout = crate::parse_layout(
+            b"[Main]\nWidth=200\nHeight=300\n\
+              [menuList_Scroll]\n._Parent=Main\nLeft=90\nTop=18\nWidth=15\nHeight=263\n\
+              Min=0\nMax=20\nPageSize=20\nSlideBegin=7\nSlideEnd=263\nType=1\n\
+              [menuList_Scroll_Btn]\n._WndType=WndButton\n._Parent=Main\nWidth=15\nHeight=15\n",
+            0x1234,
+        );
+        let mut tree = UiTree::from_layout(&layout);
+        let bar = tree.find("menuList_Scroll").unwrap();
+        let spec = scroll_bar_spec(&tree, bar).expect("thanh cuộn tổ hợp phải được nhận");
+        assert_eq!(spec.axis, ScrollAxis::Vertical);
+        assert_eq!((spec.slide_begin, spec.slide_end), (7, 263));
+        assert!(
+            !spec.model().is_active(),
+            "Max=20, PageSize=20 ⇒ không cuộn được"
+        );
+
+        let button = thumb_button(&tree, bar).expect("phải thấy nút con chạy");
+        assert_eq!(tree.widget(button).unwrap().parent, Some(bar));
+
+        // Đồng bộ ⇒ nút **hiện** và nằm ở đầu rãnh, không bị ẩn.
+        let mut scrolls = ScrollInteraction::new();
+        scrolls.rebind(&tree);
+        assert!(scrolls.sync_tree(&mut tree));
+        let thumb = tree.widget(button).unwrap();
+        assert!(
+            !thumb.flags.contains(crate::tree::WidgetFlags::HIDDEN),
+            "phạm vi 20 > 0 ⇒ con lăn phải HIỆN (đây là chỗ bản S1 làm sai)"
+        );
+        assert_eq!(
+            thumb.absolute,
+            RectI::new(90, 18 + 7, 15, 15),
+            "nằm ở đầu rãnh (SlideBegin=7), kích thước giữ nguyên như INI"
+        );
+    }
+
+    #[test]
+    fn card_pair_is_not_a_scroll_bar() {
+        // `[Card_1]` + `[Card_1_btn]` (`0xD26AFFD8`) — thẻ vật phẩm, không phải thanh cuộn.
+        let layout = crate::parse_layout(
+            b"[Main]\nWidth=300\nHeight=300\n\
+              [Card_1]\n._Parent=Main\nWidth=120\nHeight=90\n\
+              [Card_1_Btn]\n._WndType=WndButton\n._Parent=Main\nWidth=20\nHeight=20\n",
+            0x1235,
+        );
+        let tree = UiTree::from_layout(&layout);
+        let card = tree.find("Card_1").unwrap();
+        assert!(scroll_bar_spec(&tree, card).is_none());
     }
 
     #[test]
@@ -642,6 +904,7 @@ mod tests {
             props,
         );
         assert_eq!(scroll_panel_spec(&widget).unwrap().wheel_delta, 12);
-        assert!(scroll_bar_spec(&widget).is_none());
+        let (tree, id) = tree_with(widget);
+        assert!(scroll_bar_spec(&tree, id).is_none());
     }
 }
