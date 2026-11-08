@@ -459,8 +459,13 @@ impl UiRenderer {
                         prepared.stats.quads_missing += 1;
                         continue;
                     }
+                    // Vùng nguồn con (`Jigsaw2 Segment`) ⇒ co UV theo tỉ lệ.
+                    let uv = match quad.src {
+                        Some(src) => sub_uv(entry.uv, src, entry.width, entry.height),
+                        None => entry.uv,
+                    };
                     let start = prepared.vertices.len() as u32;
-                    push_sprite_quad(&mut prepared.vertices, quad.dst, entry.uv, quad.tint);
+                    push_sprite_quad(&mut prepared.vertices, quad.dst, uv, quad.tint);
                     let end = prepared.vertices.len() as u32;
                     extend_batch(&mut prepared.batches, false, scissor, start, end);
                     prepared.stats.quads_drawn += 1;
@@ -717,6 +722,20 @@ fn upload_glyph_rgba(
         },
     );
     texture
+}
+
+/// Co UV của khung đầy đủ theo một vùng nguồn con (px trong sprite).
+fn sub_uv(full: [f32; 4], src: RectI, sprite_w: u32, sprite_h: u32) -> [f32; 4] {
+    if sprite_w == 0 || sprite_h == 0 {
+        return full;
+    }
+    let span_u = full[2] - full[0];
+    let span_v = full[3] - full[1];
+    let u0 = full[0] + span_u * (src.x as f32 / sprite_w as f32);
+    let v0 = full[1] + span_v * (src.y as f32 / sprite_h as f32);
+    let u1 = full[0] + span_u * ((src.x + src.width) as f32 / sprite_w as f32);
+    let v1 = full[1] + span_v * ((src.y + src.height) as f32 / sprite_h as f32);
+    [u0, v0, u1, v1]
 }
 
 fn extend_batch(batches: &mut Vec<Batch>, glyph: bool, scissor: RectI, start: u32, end: u32) {

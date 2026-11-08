@@ -6,7 +6,7 @@
 > - **Báo cáo RE đầy đủ (bắt buộc đọc trước khi code):** [`RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Crate đích:** `crates/jx2-ui` (mới) — phụ thuộc `jx2-vfs`, `jx2-data`, `jx2-text`, `jx2-render`, `jx2-app`, `jx2-audio`
 > - **Branch tính năng (chỉ tạo sau khi User duyệt):** `feat/FEAT-10-widget-framework`
-> - **Trạng thái tổng:** `8/10 task` — **Task-10-01..10-08 hoàn thành** (2026-11-08), **đang chờ User duyệt để sang Task-10-09**.
+> - **Trạng thái tổng:** `9/10 task` — **Task-10-01..10-09 hoàn thành** (2026-11-08), **đang chờ User duyệt để sang Task-10-10**.
 
 ---
 
@@ -22,9 +22,9 @@
 | **Task-10-06** | `[x]` | 2 — Control | **Button family + Tooltip + SFX** (6 lớp nút, `CheckBox`, `Script=`, tooltip, `SendHoldMsg`) | 5.0 | 10-04, FEAT-09 | ✅ 964 nút: 474 `$Tip`, 131 CheckBox, 49 Script (58 `OpenScreen`); click trong/ngoài/hold đúng; `hit_test_interactive` sửa lỗi click bị ảnh che; 18 test xanh |
 | **Task-10-07** | `[x]` | 2 — Control | **WndEdit** (caret nhấp nháy, chọn khối, `MaxLen`, `Password`, `Type`, IME) | 4.5 | 10-05 | ✅ 4/4 ô nhập thật; NFC giữ byte, `MaxLen` theo char (6 char=8 byte), `Ctrl+C` chặn khi Password; caret 500 ms + `SOLID` quad; **23 test** xanh |
 | **Task-10-08** | `[x]` | 2 — Control | **WndScrollBar + ScrollPanel + List/List2/List3** (Min/Max/PageSize/Slide, `WheelDelta`, highlight) | 5.0 | 10-03, 10-05 | ✅ U4 **đã chốt** (slide tương đối trong widget, 11/11 mẫu); thumb 6 tổ hợp khớp tay; list 10k dòng **836 ns/frame**; 9 test xanh |
-| **Task-10-09** | `[ ]` | 2 — Control | **WndPageSet/Page + WndObjectMatrix/ObjectBox/RoomMatrix + Drag-Drop** | 5.0 | 10-06, 10-08 | Tab chuyển trang; kéo icon ô này sang ô khác + ảnh ghost; thả ngoài = huỷ an toàn |
+| **Task-10-09** | `[x]` | 2 — Control | **WndPageSet/Page + WndObjectMatrix/ObjectBox/RoomMatrix + Drag-Drop** | 5.0 | 10-06, 10-08 | ✅ 18/18 matrix dựng hình học (mẫu 10×6, 41×39 px/ô, border 2); kéo–thả 9 test (ngưỡng 4 px, ghost không chặn hit-test); `Segment`→UV; **U2/U15** ghi rõ chưa đối chứng |
 | **Task-10-10** | `[ ]` | 3 — Shell | **DawnUiShell + Loader màn hình + Demo đối soát** (đăng ký `KUi*`, `Open("help")`, modal/SmartEsc hook, demo render màn hình thật, so ảnh gốc) | 5.0 | 10-04…10-09 | `cargo run -p jx2-ui --example ui_demo` render ≥ 3 màn hình thật; báo cáo so ảnh |
-| **TỔNG** | **8/10** | | | **49.0** | | |
+| **TỔNG** | **9/10** | | | **49.0** | | |
 
 > **Ghi chú lệch kế hoạch:** tài liệu FEAT-10 gốc ước lượng 6 task/30 h. Sau nghiên cứu thực địa (RE-FINDINGS), khối lượng tăng lên **10 task/49 h** vì phải bổ sung: layout engine (`Dock/Stack/Canvas`), render pipeline UI, ScrollBar/List, ObjectMatrix/Drag-Drop tách riêng, và Shell/loader. Đây là **điều chỉnh có bằng chứng**, không phải mở rộng tùy tiện.
 
@@ -103,6 +103,16 @@
 - **Bằng chứng ảnh:** [`top`](../../assets/FEAT-10/scroll_76CBE8C8_top_crop.png) · [`bottom`](../../assets/FEAT-10/scroll_76CBE8C8_bottom_crop.png).
 - **Còn thiếu:** `ScrollInteraction` (kéo thumb/wheel qua sự kiện) và việc **dịch nội dung con của ScrollPanel** — dời Task-10-10 khi có shell gắn panel↔list; `WheelDelta` (U4b) và `Type` trục (U26) chưa chốt.
 - Chi tiết: [`Task-10-08.md`](Task-10-08.md) §6, §7.
+
+### 1.9. Kết quả Task-10-09 (2026-11-08)
+
+- **Lưới ô:** `MatrixGeometry` (`cell_size`/`slot_rect`/`slot_at`) — **18/18** `WndObjectMatrix` dựng được hình học, mẫu lớn nhất `0x2B542C79 [mtxItemList]` **10×6 ô, 41×39 px/ô**, border 2.
+- **Kéo–thả:** `DragManager` (ngưỡng **4 px**, ghost alpha 200, huỷ ngoài đích **không** đổi dữ liệu) + `DropTarget`; **9 test** kịch bản; ghost **không** tham gia hit-test (có test).
+- **Ghép mảnh:** `Segment` → UV (`sub_uv` trong renderer, `UiQuad.src`) — **21/24** jigsaw có `Image`, **21/21** trong số đó có `Segment`.
+- **Trang/tab:** `PageSetModel` phát `PageChanged` đúng 1 lần mỗi lần đổi — nhưng **U15: 0/3.705** section `WndPageSet/WndPage` trong dữ liệu.
+- **Bằng chứng ảnh:** [`matrix_2B542C79.png`](../../assets/FEAT-10/matrix_2B542C79.png).
+- **Còn thiếu:** `MatrixSource` (vật phẩm) cho FEAT-14, vẽ `LockImg`, chặn `Moveable=0` ở tầng sự kiện, xử lý xoá widget giữa lúc kéo; **U2/U15/U27 chưa đối chứng client gốc**.
+- Chi tiết: [`Task-10-09.md`](Task-10-09.md) §6, §7.
 
 ---
 

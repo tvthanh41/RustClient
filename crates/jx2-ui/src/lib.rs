@@ -64,6 +64,7 @@
 //! Tài liệu nghiên cứu đầy đủ: `docs/tasks/FEAT-10/RE-FINDINGS.md`.
 
 pub mod audio;
+pub mod drag_drop;
 pub mod error;
 pub mod event;
 pub mod geometry;
@@ -75,6 +76,9 @@ pub mod tree;
 pub mod widgets;
 
 pub use audio::{NoopSfx, RecordingSfx, SfxName, SfxSink};
+pub use drag_drop::{
+    DragIcon, DragManager, DragPhase, DropResult, DropTarget, SlotRef, DRAG_THRESHOLD, GHOST_ALPHA,
+};
 pub use error::UiError;
 pub use event::{
     DispatchResult, Modifiers, MouseButton, UiAction, UiEvent, UiResponse, WindowDrag,

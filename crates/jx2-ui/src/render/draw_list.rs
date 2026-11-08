@@ -86,6 +86,10 @@ pub struct UiQuad {
     /// `Strentch=1` — kéo giãn sprite theo `dst` (nếu `false`, dùng kích thước gốc
     /// của khung và canh theo `dst`).
     pub stretch: bool,
+    /// Vùng nguồn con trong sprite (`Segment` của `Jigsaw2`).
+    ///
+    /// `None` = dùng toàn bộ khung. Khi có, renderer co UV theo tỉ lệ vùng này.
+    pub src: Option<RectI>,
 }
 
 /// Một lệnh vẽ chữ.
@@ -186,6 +190,81 @@ impl DrawList {
     }
 }
 
+/// Thêm nền + viền các ô của `WndObjectMatrix`/`WndRoomMatrix`.
+///
+/// Ô có nền `HaveBgColor` vẽ quad đặc; viền vẽ 1 px mỗi cạnh bằng cùng pixel `SOLID`.
+pub fn append_matrix_cells(
+    list: &mut DrawList,
+    widget: WidgetId,
+    cells: &[crate::widgets::object_matrix::MatrixCell],
+    background: Option<[u8; 3]>,
+    border: [u8; 4],
+    scissor: RectI,
+) {
+    for cell in cells {
+        if let Some(color) = background {
+            list.items.push(DrawItem::Quad(UiQuad {
+                widget,
+                key: SpriteKey::SOLID,
+                dst: cell.rect,
+                tint: [color[0], color[1], color[2], 255],
+                scissor,
+                stretch: true,
+                src: None,
+            }));
+            list.stats.quads += 1;
+        }
+        let edges = [
+            RectI::new(cell.rect.x, cell.rect.y, cell.rect.width, 1),
+            RectI::new(
+                cell.rect.x,
+                cell.rect.y + cell.rect.height - 1,
+                cell.rect.width,
+                1,
+            ),
+            RectI::new(cell.rect.x, cell.rect.y, 1, cell.rect.height),
+            RectI::new(
+                cell.rect.x + cell.rect.width - 1,
+                cell.rect.y,
+                1,
+                cell.rect.height,
+            ),
+        ];
+        for edge in edges {
+            list.items.push(DrawItem::Quad(UiQuad {
+                widget,
+                key: SpriteKey::SOLID,
+                dst: edge,
+                tint: border,
+                scissor,
+                stretch: true,
+                src: None,
+            }));
+            list.stats.quads += 1;
+        }
+    }
+}
+
+/// Thêm ghép mảnh (`Jigsaw2`): vẽ **một vùng con** của sprite vào khung widget.
+pub fn append_jigsaw(
+    list: &mut DrawList,
+    widget: WidgetId,
+    spec: &crate::widgets::jigsaw::JigsawSpec,
+    dst: RectI,
+    scissor: RectI,
+) -> bool {
+    list.items.push(DrawItem::Quad(UiQuad {
+        widget,
+        key: spec.key,
+        dst,
+        tint: [255, 255, 255, 255],
+        scissor,
+        stretch: spec.stretch,
+        src: spec.segment,
+    }));
+    list.stats.quads += 1;
+    true
+}
 /// Thêm thumb của thanh cuộn (quad đặc) vào draw list.
 ///
 /// `range` là `(begin, end)` **tương đối so với gốc `rect`** — vì `SlideBegin/SlideEnd`
@@ -217,6 +296,7 @@ pub fn append_scroll_thumb(
         tint: color,
         scissor,
         stretch: true,
+        src: None,
     }));
     list.stats.quads += 1;
 }
@@ -240,6 +320,7 @@ pub fn append_list_rows(
                 tint: [background[0], background[1], background[2], 200],
                 scissor,
                 stretch: true,
+                src: None,
             }));
             list.stats.quads += 1;
         }
@@ -277,6 +358,7 @@ pub fn append_edit_overlay(list: &mut DrawList, widget: WidgetId, overlay: &Edit
             tint: overlay.selection_color,
             scissor: overlay.scissor,
             stretch: true,
+            src: None,
         }));
         list.stats.quads += 1;
     }
@@ -289,6 +371,7 @@ pub fn append_edit_overlay(list: &mut DrawList, widget: WidgetId, overlay: &Edit
             tint: overlay.caret_color,
             scissor: overlay.scissor,
             stretch: true,
+            src: None,
         }));
         list.stats.quads += 1;
     }
@@ -418,6 +501,7 @@ fn emit_widget(
                 tint,
                 scissor,
                 stretch,
+                src: None,
             }));
             stats.quads += 1;
         }
