@@ -42,13 +42,13 @@ use crate::interaction::ButtonInteraction;
 use crate::layout::LayoutDoc;
 use crate::render::draw_list::{
     append_edit_overlay, append_matrix_cells, append_scroll_thumb, append_tooltip,
-    build_draw_list_at, resolve_thumb_button, translate_subtree_items, DrawList,
+    build_draw_list_at, DrawList,
 };
 use crate::render::SpriteDimensions;
 use crate::tree::{UiTree, WidgetId};
 use crate::widgets::clipboard::ClipboardSink;
 use crate::widgets::edit::{EditInteraction, FixedMetrics, TextMetrics};
-use crate::widgets::scroll::{scroll_bar_spec, ScrollBinding, ScrollInteraction};
+use crate::widgets::scroll::{thumb_button, ScrollInteraction};
 use crate::widgets::tooltip::{measure_tooltip_size, place_tooltip, tip_text, TooltipManager};
 use cursor::CursorKind;
 use loader::LayoutLoader;
@@ -179,17 +179,52 @@ impl DawnUiShell {
 
     /// Điền lại kích thước tự nhiên cho mọi màn hình đang mở (idempotent).
     fn refresh_natural_sizes(&mut self) {
-        let Some(dimensions) = self.sprite_dimensions.as_mut() else {
+        if self.sprite_dimensions.is_none() {
+            return;
+        }
+        let viewport = self.viewport;
+        let mut relayout = Vec::new();
+        if let Some(dimensions) = self.sprite_dimensions.as_mut() {
+            for (index, screen) in self.screens.iter_mut().enumerate() {
+                if screen.tree.resolve_natural_sizes(dimensions.as_mut()) > 0 {
+                    relayout.push(index);
+                }
+            }
+        }
+        for index in relayout {
+            self.screens[index]
+                .tree
+                .apply_layout(crate::layout::engine::LayoutViewport::new(
+                    viewport.0, viewport.1,
+                ));
+        }
+        // Kích thước/`SlideEnd` mặc định đổi ⇒ dựng lại mô hình cuộn + đặt lại nút con
+        // chạy (Task-10-14 S5: `set_sprite_dimensions` gọi sau `open` vẫn đúng).
+        for index in 0..self.screens.len() {
+            self.sync_screen_scrolls(index, true);
+        }
+    }
+
+    /// Dựng lại (tuỳ chọn) và đồng bộ mô hình cuộn + `<bar>_Btn` của màn hình `index`.
+    ///
+    /// `// BẤT BIẾN CPU == GPU: chỉ nơi này được đổi vị trí/cờ của nút con chạy.`
+    /// Gọi ở mọi đường làm bố cục đổi: `push_doc`, `resize`, `refresh_natural_sizes`,
+    /// và sau khi xử lý sự kiện cuộn trong `handle_with`.
+    fn sync_screen_scrolls(&mut self, index: usize, rebind: bool) {
+        let Some(screen) = self.screens.get_mut(index) else {
             return;
         };
-        for screen in &mut self.screens {
-            if screen.tree.resolve_natural_sizes(dimensions.as_mut()) > 0 {
+        if rebind {
+            screen.scrolls.rebind(&screen.tree);
+        }
+        match self.sprite_dimensions.as_mut() {
+            Some(dims) => {
                 screen
-                    .tree
-                    .apply_layout(crate::layout::engine::LayoutViewport::new(
-                        self.viewport.0,
-                        self.viewport.1,
-                    ));
+                    .scrolls
+                    .sync_tree(&mut screen.tree, Some(dims.as_mut()));
+            }
+            None => {
+                screen.scrolls.sync_tree(&mut screen.tree, None);
             }
         }
     }
@@ -259,6 +294,11 @@ impl DawnUiShell {
                         viewport.0, viewport.1,
                     ));
             }
+        }
+        // Bố cục đổi ⇒ `ScrollAxis`/`SlideEnd` mặc định và toạ độ `<bar>_Btn` phải khớp
+        // lại; giữ nguyên `pos` đang cuộn.
+        for index in 0..self.screens.len() {
+            self.sync_screen_scrolls(index, true);
         }
     }
 
@@ -336,15 +376,9 @@ impl DawnUiShell {
             self.viewport.1,
         ));
 
-        // Tự gắn các thanh cuộn tìm thấy trong màn hình.
+        // Tự gắn các thanh cuộn tìm thấy trong màn hình (tường minh + tổ hợp).
         let mut scrolls = ScrollInteraction::new();
-        for widget in tree.arena().iter() {
-            if let Some(spec) = scroll_bar_spec(widget) {
-                let bar = widget.id;
-                let model = spec.model();
-                scrolls.bind(ScrollBinding { bar, target: bar }, model);
-            }
-        }
+        scrolls.rebind(&tree);
 
         let id = ScreenId(self.next_screen_id);
         self.next_screen_id += 1;
@@ -360,6 +394,9 @@ impl DawnUiShell {
             scrolls,
             caret_visible: false,
         });
+        // Đặt `<bar>_Btn` lên rãnh ngay trên CPU (không chờ tới lần vẽ đầu).
+        let index = self.screens.len() - 1;
+        self.sync_screen_scrolls(index, false);
     }
 
     /// Đóng màn hình trên cùng (bất kể `closable` — dùng cho nút Close).
@@ -426,6 +463,9 @@ impl DawnUiShell {
         if let Some(point) = point {
             self.last_cursor = Some(point);
         }
+        // Màn hình vừa đổi vị trí cuộn (nếu có) ⇒ đồng bộ lại `<bar>_Btn` trên CPU sau
+        // khi nhả borrow của `screen`.
+        let mut scroll_sync: Option<usize> = None;
         // `Esc` phải nhường ô nhập: nếu đang có focus thì **không** đóng màn hình ở
         // cùng một lần bấm (trước đây vừa blur vừa đóng — bug #9).
         let had_edit_focus = self
@@ -490,6 +530,9 @@ impl DawnUiShell {
             if let Some(point) = point {
                 let scroll = screen.scrolls.handle(&screen.tree, event, point);
                 result.redraw |= scroll.changed;
+                if scroll.changed {
+                    scroll_sync = Some(index);
+                }
             }
 
             // 3. Ô nhập (focus/gõ/commit).
@@ -562,10 +605,16 @@ impl DawnUiShell {
             result.redraw |= hid;
         }
 
-        // 7. Định tuyến hành động (có thể mở màn hình mới).
+        // 7. Đồng bộ CPU cho nút con chạy (mô hình cuộn đổi ⇒ vị trí `<bar>_Btn` đổi).
+        if let Some(index) = scroll_sync {
+            self.sync_screen_scrolls(index, false);
+            result.redraw = true;
+        }
+
+        // 8. Định tuyến hành động (có thể mở màn hình mới).
         self.route_actions(&mut result);
 
-        // 8. `Esc`: nhường ô nhập ⇒ huỷ kéo ⇒ đóng màn hình trên cùng.
+        // 9. `Esc`: nhường ô nhập ⇒ huỷ kéo ⇒ đóng màn hình trên cùng.
         if is_escape_pressed(event) && !had_edit_focus {
             match self.escape() {
                 EscOutcome::Closed(hash) => {
@@ -577,8 +626,8 @@ impl DawnUiShell {
             }
         }
 
-        // 9. Con trỏ chuột — tính lại cả khi sự kiện **không** mang toạ độ (Esc),
-        //    vì `Esc` có thể vừa huỷ kéo/vừa đóng màn hình dưới con trỏ (B5a).
+        // 10. Con trỏ chuột — tính lại cả khi sự kiện **không** mang toạ độ (Esc),
+        //     vì `Esc` có thể vừa huỷ kéo/vừa đóng màn hình dưới con trỏ (B5a).
         self.refresh_cursor();
         result
     }
@@ -661,29 +710,25 @@ impl DawnUiShell {
                     }
                 }
             }
-            // Thumb cuộn: nếu thanh có nút `*_Btn` (dữ liệu thật) thì dời nút đó theo
-            // `ScrollModel`; nếu không mới vẽ khối `SOLID` (B7c).
+            // Thumb cuộn: nút `<bar>_Btn` là widget thật trên cây (đã được
+            // `ScrollInteraction::sync_tree` đặt đúng rãnh) ⇒ nó tự vẽ ở lượt duyệt cây.
+            // Chỉ vẽ khối `SOLID` dự phòng cho thanh **không** có nút thật.
             for widget in screen.tree.arena().iter() {
                 let Some(model) = screen.scrolls.model(widget.id) else {
                     continue;
                 };
-                if !model.is_active() {
+                if !model.is_active() || thumb_button(&screen.tree, widget.id).is_some() {
                     continue;
                 }
-                match resolve_thumb_button(&screen.tree, widget.id, model) {
-                    Some((button, delta)) => {
-                        translate_subtree_items(&mut part, &screen.tree, button, delta);
-                    }
-                    None => append_scroll_thumb(
-                        &mut part,
-                        widget.id,
-                        widget.absolute,
-                        model.axis,
-                        model.thumb_range(),
-                        [220, 220, 220, 255],
-                        widget.clip,
-                    ),
-                }
+                append_scroll_thumb(
+                    &mut part,
+                    widget.id,
+                    widget.absolute,
+                    model.axis,
+                    model.thumb_range(),
+                    [220, 220, 220, 255],
+                    widget.clip,
+                );
             }
             // Lớp phủ ô nhập (caret + vùng chọn) của màn hình này.
             if let Some(id) = screen.edits.focused() {

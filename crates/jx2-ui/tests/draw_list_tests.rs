@@ -4,10 +4,8 @@ mod common;
 
 use common::tree_from;
 use jx2_ui::render::{
-    build_draw_list, build_draw_list_at, collect_sprite_keys, resolve_thumb_button, DrawItem,
-    SpriteKey,
+    build_draw_list, build_draw_list_at, collect_sprite_keys, DrawItem, SpriteKey,
 };
-use jx2_ui::widgets::scroll::{scroll_bar_spec, ScrollAxis, ScrollModel};
 use jx2_ui::{RectI, UiTree, WidgetFlags, WidgetState};
 
 fn quad_keys(tree: &UiTree) -> Vec<SpriteKey> {
@@ -75,51 +73,6 @@ fn zero_size_image_still_emits_quad_for_natural_size() {
         list.stats.skipped_clipped, 0,
         "không bị loại vì kích thước 0"
     );
-}
-
-#[test]
-fn thumb_button_resolves_to_scroll_thumb_position() {
-    let tree = tree_from(
-        "[Main]\nWidth=300\nHeight=320\nImage=bg.spr\n\
-         [scrollData]\n._WndType=WndScrollBar\n._Parent=Main\nLeft=20\nTop=20\nWidth=15\nHeight=200\n\
-         Min=0\nMax=100\nPageSize=10\nSlideBegin=0\nSlideEnd=200\n\
-         [scrollData_Btn]\n._WndType=WndButton\n._Parent=Main\nLeft=0\nTop=0\nWidth=15\nHeight=15\nImage=thumb.spr\n",
-    );
-    let bar = tree.find("scrollData").unwrap();
-    let button = tree.find("scrollData_Btn").unwrap();
-    let mut model = scroll_bar_spec(tree.widget(bar).unwrap()).unwrap().model();
-
-    let (resolved, delta) =
-        resolve_thumb_button(&tree, bar, &model).expect("phải tìm thấy nút `*_Btn`");
-    assert_eq!(resolved, button);
-    assert_eq!(
-        delta,
-        (20, 20),
-        "nút dời từ góc cửa sổ (0,0) tới đầu thanh cuộn (20,20) khi pos=0"
-    );
-
-    model.set_pos(model.max_pos());
-    let (_, delta_bottom) = resolve_thumb_button(&tree, bar, &model).unwrap();
-    assert!(
-        delta_bottom.1 > delta.1,
-        "cuộn xuống ⇒ nút thumb dời xuống: {delta:?} → {delta_bottom:?}"
-    );
-
-    // Thanh cuộn không hoạt động ⇒ không có thumb/nút thumb.
-    let idle = ScrollModel::new(0, 0, 1, (0, 200), ScrollAxis::Vertical);
-    assert!(resolve_thumb_button(&tree, bar, &idle).is_none());
-
-    // Không có nút `*_Btn` ⇒ trả None để tầng vẽ dùng khối SOLID.
-    let plain = tree_from(
-        "[Main]\nWidth=300\nHeight=320\n\
-         [scrollData]\n._WndType=WndScrollBar\n._Parent=Main\nLeft=20\nTop=20\nWidth=15\nHeight=200\n\
-         Min=0\nMax=100\nPageSize=10\nSlideBegin=0\nSlideEnd=200\n",
-    );
-    let plain_bar = plain.find("scrollData").unwrap();
-    let plain_model = scroll_bar_spec(plain.widget(plain_bar).unwrap())
-        .unwrap()
-        .model();
-    assert!(resolve_thumb_button(&plain, plain_bar, &plain_model).is_none());
 }
 
 #[test]

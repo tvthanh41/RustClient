@@ -95,15 +95,22 @@ fn real_scrollbars_produce_sane_models() {
     let Some(pak) = open_ui_pak() else { return };
     let layouts = load_all_layouts_from_pak(&pak);
     let mut bars = 0usize;
+    let mut explicit = 0usize;
+    let mut composite = 0usize;
     let mut active = 0usize;
     let mut slide_fits_widget = 0usize;
     for doc in &layouts {
         let tree = UiTree::from_layout(doc);
         for widget in tree.arena().iter() {
-            let Some(spec) = scroll_bar_spec(widget) else {
+            let Some(spec) = scroll_bar_spec(&tree, widget.id) else {
                 continue;
             };
             bars += 1;
+            if matches!(widget.class, jx2_ui::WndClass::WndScrollBar) {
+                explicit += 1;
+            } else {
+                composite += 1;
+            }
             let height = widget.absolute.height.max(widget.local.height);
             if spec.slide_end <= height.max(1) {
                 slide_fits_widget += 1;
@@ -126,8 +133,18 @@ fn real_scrollbars_produce_sane_models() {
             }
         }
     }
-    println!("WndScrollBar: {bars}, hoạt động: {active}, slide_end <= chiều cao widget: {slide_fits_widget}");
-    assert_eq!(bars, 11, "dữ liệu thật có 11 scrollbar");
+    println!(
+        "thanh cuộn: {bars} (tường minh {explicit} + tổ hợp {composite}), hoạt động: {active}, \
+         slide_end <= chiều cao widget: {slide_fits_widget}"
+    );
+    // Dữ liệu thật: 11 `WndScrollBar` tường minh + 49 thanh cuộn **tổ hợp** (không khai
+    // báo `._WndType`, được `KWndScrollTreeList` tạo tên `%s_Scroll` — Task-10-14 S1).
+    // Trước Task-10-14 con số này là 11 vì 49 thanh tổ hợp bị bỏ sót (đó là bug).
+    assert_eq!(explicit, 11, "dữ liệu thật có 11 WndScrollBar tường minh");
+    assert!(
+        composite >= 40,
+        "phải nhận diện được ≥40 thanh cuộn tổ hợp, nhận {composite}"
+    );
 }
 
 #[test]
@@ -225,7 +242,7 @@ fn scroll_thumb_is_drawn_with_solid_key() {
     tree.apply_layout(jx2_ui::LayoutViewport::new(100, 300));
 
     let id = tree.find("Bar").unwrap();
-    let spec = scroll_bar_spec(tree.widget(id).unwrap()).unwrap();
+    let spec = scroll_bar_spec(&tree, id).unwrap();
     let mut scroll = spec.model();
     scroll.set_pos(40);
 

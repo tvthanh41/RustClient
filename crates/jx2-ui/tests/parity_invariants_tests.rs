@@ -9,8 +9,7 @@
 mod common;
 
 use common::{open_ui_pak, CLIENT_DATA_DIR};
-use jx2_ui::render::{resolve_thumb_button, PakSpriteSource};
-use jx2_ui::widgets::scroll::scroll_bar_spec;
+use jx2_ui::render::PakSpriteSource;
 use jx2_ui::{
     load_all_layouts_from_pak, LayoutDoc, PointI, UiTree, WidgetFlags, WidgetId, WndClass,
 };
@@ -201,62 +200,142 @@ fn find_background_point(tree: &UiTree, root: WidgetId) -> Option<PointI> {
     None
 }
 
-/// B7c: thanh cuộn có nút `[<bar>_Btn]` phải đặt nút đó **trong** khung thanh cuộn,
-/// bám theo `ScrollModel` (cả trục chạy lẫn trục ngang).
+/// S1: trên **toàn bộ** 221 layout, mọi nút `<bar>_Btn` đi cặp với một thanh cuộn phải
+/// là **con của thanh cuộn đó** trên cây CPU (khớp `this->AddChild(&m_SlideBtn)`,
+/// `VA 0x00717180`) — và **không** được dời vào trong các widget chỉ *tình cờ* có tên
+/// `<X>_Btn` như `[Card_1] + [Card_1_Btn]` (thẻ vật phẩm, không phải thanh cuộn).
 #[test]
-fn every_scrollbar_thumb_button_is_placed_inside_its_bar() {
-    let Some((layouts, mut dimensions)) = real_layouts() else {
+fn every_scroll_thumb_button_is_a_child_of_its_bar() {
+    let Some((layouts, _dimensions)) = real_layouts() else {
         return;
     };
     let mut checked = 0usize;
+    let mut card_pairs = 0usize;
     let mut failures = Vec::new();
     for doc in &layouts {
-        let Some(tree) = build_tree(doc, &mut dimensions) else {
-            continue;
-        };
+        let tree = UiTree::from_layout(doc);
         for widget in tree.arena().iter() {
-            let Some(spec) = scroll_bar_spec(widget) else {
+            let name = widget.name.to_string();
+            let Some(bar_name) = jx2_ui::widgets::scroll::thumb_parent_name(&name) else {
                 continue;
             };
-            let model = spec.model();
-            if !model.is_active() {
+            let Some(bar) = tree.find(bar_name) else {
+                continue;
+            };
+            if !jx2_ui::widgets::scroll::is_scroll_bar(&tree, bar) {
+                card_pairs += 1;
+                if widget.parent == Some(bar) {
+                    failures.push(format!(
+                        "0x{:08X} [{name}] bị gắn nhầm vào [{}] (không phải thanh cuộn)",
+                        doc.hash, bar_name
+                    ));
+                }
                 continue;
             }
-            let Some((button, delta)) = resolve_thumb_button(&tree, widget.id, &model) else {
-                continue;
-            };
             checked += 1;
-            let Some(thumb) = tree.widget(button) else {
-                continue;
-            };
-            let placed = thumb.absolute.translate(delta.0, delta.1);
-            let bar = widget.absolute;
-            // Vị trí **neo** của thumb phải đúng hợp đồng: trục chạy = bar + thumb_range,
-            // trục ngang = mép bar. (Kích thước nút do widget/engine quyết định — B8 có
-            // thể kéo giãn nó, nên không kiểm ở đây.)
-            let (begin, _) = model.thumb_range();
-            let expected = match model.axis {
-                jx2_ui::widgets::scroll::ScrollAxis::Vertical => PointI::new(bar.x, bar.y + begin),
-                jx2_ui::widgets::scroll::ScrollAxis::Horizontal => {
-                    PointI::new(bar.x + begin, bar.y)
-                }
-            };
-            if PointI::new(placed.x, placed.y) != expected {
+            if widget.parent != Some(bar) {
                 failures.push(format!(
-                    "0x{:08X} [{}] nút [{}] neo tại ({}, {}) ≠ ({}, {})",
-                    doc.hash, widget.name, thumb.name, placed.x, placed.y, expected.x, expected.y
+                    "0x{:08X} [{name}] chưa là con của [{bar_name}] (parent={:?})",
+                    doc.hash,
+                    widget
+                        .parent
+                        .and_then(|id| tree.widget(id))
+                        .map(|w| w.name.to_string())
                 ));
             }
         }
     }
-    println!("scrollbar có nút thumb: {checked}");
+    println!("nút `<bar>_Btn` của thanh cuộn: {checked}; cặp không phải thanh cuộn: {card_pairs}");
     assert!(
-        checked > 0,
-        "phải tìm được ít nhất một thanh cuộn thật có nút `_Btn`"
+        checked >= 50,
+        "phải thấy ≥50 cặp thanh cuộn thật, nhận {checked}"
+    );
+    assert!(
+        card_pairs > 0,
+        "phải thấy cặp `[Card_N] + [Card_N_Btn]` để chắc phép lọc chạy"
     );
     assert!(
         failures.is_empty(),
-        "{} nút thumb nằm ngoài thanh cuộn: {:#?}",
+        "{} cặp sai quan hệ cha–con: {:#?}",
+        failures.len(),
+        failures
+    );
+}
+
+/// S1: sau khi mở qua `DawnUiShell`, **mọi quad** của nút con chạy phải nằm trong thanh
+/// cuộn của nó — không còn "nút ma" ở gốc toạ độ cửa sổ (`(8, 70)` trên `0x76CBE8C8`).
+///
+/// Đây là bất biến CPU ↔ GPU ở mức quan sát được: `UiQuad.dst` lấy từ `widget.absolute`;
+/// nếu tầng vẽ phải dịch lén (cách làm cũ) thì quad sẽ nằm ngoài thanh.
+#[test]
+fn no_scroll_thumb_quad_is_drawn_outside_its_bar() {
+    let Some((layouts, dimensions)) = real_layouts() else {
+        return;
+    };
+    let loader = jx2_ui::shell::loader::LayoutLoader::from_docs(layouts.clone());
+    let mut shell = jx2_ui::DawnUiShell::new(
+        loader,
+        (1280, 720),
+        Box::new(jx2_ui::widgets::MemoryClipboard::default()),
+    );
+    shell.set_sprite_dimensions(Box::new(dimensions));
+    let mut checked = 0usize;
+    let mut failures = Vec::new();
+    for doc in &layouts {
+        if !shell.open(doc.hash) {
+            continue;
+        }
+        let list = shell.draw_list(0);
+        let tree = &shell.screens().last().unwrap().tree;
+        let bars: Vec<(jx2_ui::WidgetId, jx2_ui::RectI)> = tree
+            .arena()
+            .iter()
+            .filter(|widget| jx2_ui::widgets::scroll::is_scroll_bar(tree, widget.id))
+            .map(|widget| (widget.id, widget.absolute))
+            .collect();
+        for quad in list.quads() {
+            let Some(widget) = tree.widget(quad.widget) else {
+                continue;
+            };
+            let name = widget.name.to_string();
+            let Some(bar_name) = jx2_ui::widgets::scroll::thumb_parent_name(&name) else {
+                continue;
+            };
+            let Some((_bar, bar_rect)) = bars
+                .iter()
+                .find(|(id, _)| {
+                    tree.widget(*id)
+                        .map(|w| w.name.eq_ignore_ascii_case(bar_name))
+                        .unwrap_or(false)
+                })
+                .copied()
+            else {
+                continue;
+            };
+            checked += 1;
+            // Dung sai 1 px ở biên xa: thanh bị B8 thu về 0 kích thước
+            // (`0x6890F23A [RankList_scrollList]` 300×0) vẫn phải neo đúng mép.
+            let inside = quad.dst.x >= bar_rect.x - 1
+                && quad.dst.x <= bar_rect.right()
+                && quad.dst.y >= bar_rect.y - 1
+                && quad.dst.y <= bar_rect.bottom();
+            if !inside {
+                failures.push(format!(
+                    "0x{:08X} nút [{name}] vẽ tại {:?} ngoài thanh {bar_rect:?}",
+                    doc.hash, quad.dst
+                ));
+            }
+        }
+        shell.close_top();
+    }
+    println!("quad nút con chạy đã kiểm: {checked}");
+    assert!(
+        checked > 0,
+        "phải có nút con chạy được vẽ trên dữ liệu thật"
+    );
+    assert!(
+        failures.is_empty(),
+        "{} quad nút con chạy nằm ngoài thanh cuộn: {:#?}",
         failures.len(),
         failures
     );
