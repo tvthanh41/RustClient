@@ -95,6 +95,14 @@ pub fn is_button_class(class: &WndClass) -> bool {
 }
 
 /// Lớp có tương tác với chuột (dùng để phân biệt "nhấn nền để kéo cửa sổ").
+///
+/// **Đây là nguồn sự thật duy nhất** (Task-10-12 B7a): `UiTree::from_layout` đọc hàm
+/// này để gắn cờ `INTERACTIVE`, tầng shell/hit-test cũng đọc nó — không copy bảng.
+///
+/// `Jigsaw`/`Jigsaw2` **không** nằm trong tập này: chúng là khung nền ghép mảnh
+/// (nhánh `KWndWindow`/`KWndImage`), không phải điều khiển. Trước đây gắn nhầm
+/// `INTERACTIVE` làm **mọi cửa sổ `Moveable=1` dùng `Jigsaw2` không kéo được** và con
+/// trỏ hiện `Hand` trên nền trống (Task-10-12 B2a).
 pub fn is_interactive_class(class: &WndClass) -> bool {
     matches!(
         behavior_for(class),
@@ -106,7 +114,6 @@ pub fn is_interactive_class(class: &WndClass) -> bool {
             | Behavior::ObjectGrid
             | Behavior::PageSet
             | Behavior::Page
-            | Behavior::Jigsaw
             | Behavior::ModelView
     )
 }
@@ -166,5 +173,9 @@ mod tests {
         assert!(is_interactive_class(&WndClass::WndObjectMatrix));
         assert!(!is_interactive_class(&WndClass::WndImage));
         assert!(!is_interactive_class(&WndClass::WndWindow));
+        // Jigsaw là khung nền ghép mảnh, không phải control: gắn INTERACTIVE sẽ làm
+        // mọi cửa sổ `Moveable=1` dùng `Jigsaw2` không kéo được (Task-10-12 B2a).
+        assert!(!is_interactive_class(&WndClass::Jigsaw));
+        assert!(!is_interactive_class(&WndClass::Jigsaw2));
     }
 }

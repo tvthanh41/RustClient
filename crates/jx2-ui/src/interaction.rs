@@ -65,12 +65,14 @@ impl ButtonInteraction {
         self.hovered
     }
 
-    /// Widget đang hover mà có `$Tip` (dùng cho [`crate::widgets::tooltip`]).
+    /// Widget đang hover có `$Tip` (dùng cho [`crate::widgets::tooltip`]).
+    ///
+    /// Đọc `$Tip` của **chính widget đang hover** (không chỉ nút) — dữ liệu thật có
+    /// 252 section `$Tip=` không thuộc họ button (Task-10-12 B6).
     pub fn hovered_with_tip(&self, tree: &UiTree) -> Option<WidgetId> {
         let id = self.hovered?;
         let widget = tree.widget(id)?;
-        let spec = button_spec(widget)?;
-        spec.tip.map(|_| id)
+        crate::widgets::tooltip::tip_text(widget).map(|_| id)
     }
 
     /// Trạng thái "đã chọn" của một widget (đồng bộ với cờ `CHECKED` trên cây).

@@ -212,6 +212,29 @@ pub struct ScrollBarSpec {
     pub wheel_delta: i32,
 }
 
+/// Trục của thanh cuộn, suy ra từ `Type` **và** hình học thật của widget.
+///
+/// Thứ tự ưu tiên:
+/// 1. Hình học quyết định: `height == 0 && width > 0` ⇒ ngang; `width == 0 &&
+///    height > 0` ⇒ dọc. Một thanh "dọc" không thể cao 0 (Task-10-12: bất biến
+///    `every_scrollbar_thumb_button_is_placed_inside_its_bar` bắt được
+///    `0x6890F23A [RankList_scrollList]` 300×0 bị xếp nhầm là dọc).
+/// 2. `Type = 2` ⇒ ngang (dữ liệu thật dùng 2 cho thanh ngang).
+/// 3. Mặc định dọc (dữ liệu thanh dọc chiếm đa số).
+fn scroll_axis_of(widget: &Widget) -> ScrollAxis {
+    let (width, height) = (widget.absolute.width, widget.absolute.height);
+    if height <= 0 && width > 0 {
+        return ScrollAxis::Horizontal;
+    }
+    if width <= 0 && height > 0 {
+        return ScrollAxis::Vertical;
+    }
+    match widget.props.get_i32("Type") {
+        Some(2) => ScrollAxis::Horizontal,
+        _ => ScrollAxis::Vertical,
+    }
+}
+
 /// Đọc `WndScrollBar`; `None` nếu không phải lớp này.
 pub fn scroll_bar_spec(widget: &Widget) -> Option<ScrollBarSpec> {
     if !matches!(widget.class, crate::layout::WndClass::WndScrollBar) {
@@ -226,11 +249,11 @@ pub fn scroll_bar_spec(widget: &Widget) -> Option<ScrollBarSpec> {
             .props
             .get_i32("SlideEnd")
             .unwrap_or_else(|| widget.absolute.height.max(0)),
-        // U26: `Type` 1/2 chưa chốt trục; dữ liệu thanh dọc chiếm đa số ⇒ mặc định dọc.
-        axis: match widget.props.get_i32("Type") {
-            Some(2) => ScrollAxis::Horizontal,
-            _ => ScrollAxis::Vertical,
-        },
+        // U26: `Type` 1/2 chưa chốt trục ⇒ dùng thêm bằng chứng **hình học** của dữ liệu
+        // thật: thanh cao 0 mà có bề ngang thì chắc chắn là thanh ngang
+        // (`0x6890F23A [RankList_scrollList]` 300×0). Chỉ khi hình học không kết luận
+        // được mới rơi về `Type`, rồi tới mặc định dọc.
+        axis: scroll_axis_of(widget),
         wheel_delta: widget
             .props
             .get_i32("WheelDelta")

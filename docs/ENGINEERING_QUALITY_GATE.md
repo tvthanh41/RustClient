@@ -138,3 +138,39 @@ Một task chỉ được coi là xong khi **tất cả** đúng:
 5. Comment/doc có hứa điều code không làm không? (⇒ bug #5a)
 6. AC nào không có tên test đi kèm? (⇒ AC trên giấy)
 7. Có thay đổi hành vi nào **không** có test nhắc tới không? (⇒ hành vi may rủi)
+
+---
+
+## 10. Cơ chế sinh lỗi thứ 5 — "Vá đúng nhưng sai **đường nối**" (bài học Task-10-12)
+
+> **Sự cố thật (2026-11-08):** `Task-10-11` đã tick 10/10 AC, xanh 315 test. Audit hậu kiểm vẫn tìm
+> thêm **7 lỗi** (2 HIGH) — và cả 7 đều nằm ở một **đường nối (seam)** mà test cũ không bắc qua.
+
+| Seam bị bỏ qua | Lỗi | Vì sao test cũ không thấy |
+| :--- | :--- | :--- |
+| **Geometry trên GPU ↔ trên CPU** | B1: 56 nút vẽ được nhưng không bấm được | Test chỉ assert `quad.destination` (đầu ra GPU), không assert `widget.absolute`/`hit_test` |
+| **Bảng phân loại A ↔ bảng B** | B2a/B7a: `Jigsaw2` bị coi là control | Hai bảng **giống nhau** nên không có triệu chứng — đến khi cần đổi một lớp thì đổi không tới |
+| **`hit_test` ↔ `hit_test_interactive`** | B2b: bấm nút lại kéo cửa sổ | Fixture không có ảnh trang trí phủ **lên** nút |
+| **Giả định cũ ↔ tính năng mới** | B3: dedupe theo `(hash, modal)` phá bất biến "modal là hậu tố" | Không có test bất biến cho `[A,B,M1,M2]` |
+| **Bản copy 1 ↔ bản copy 2 của cùng idiom** | B4: `cancel_drag_and_capture` lặp lại lỗi thứ tự vừa sửa ở `FocusLost` | Test chỉ phủ nhánh `FocusLost`, không phủ `Esc` |
+| **Đường có sự kiện ↔ đường không sự kiện** | B5: `close`/`Esc` không làm mới con trỏ | Cursor chỉ được tính trong `handle(point: Some)` |
+| **Comment ↔ thân hàm** | B6: doc hứa đo bằng `metrics`, code dùng ước lượng | Không ai đọc lại comment sau khi code |
+| **Trạng thái cây ↔ trạng thái máy nút** | B7b: nút sáng `Hover` nhưng `ButtonInteraction` không biết | Test hover chạy khi **không** có edit focus |
+| **Widget đơn ↔ widget anh em** | B7c: nút thumb là **anh em** của scrollbar, không phải con | Fixture tự dựng thanh cuộn "sạch" theo mô hình trong đầu |
+
+**Quy tắc mới (bắt buộc):**
+
+8. **Liệt kê seam trước khi sửa.** Với mỗi hành vi, viết ra: "sự thật này còn được tính ở đâu nữa?"
+   (geometry CPU/GPU, hit-test thường/tương tác, bảng lớp, con trỏ, tooltip, scroll, focus).
+   Không có câu trả lời ⇒ chưa hiểu hệ thống.
+9. **Test bất biến trên dữ liệu thật, không chỉ fixture tay.** Một test quét **toàn bộ** `ui.pak`
+   (221 layout) bắt được các hình dạng dữ liệu mà fixture tự dựng không bao giờ có:
+   `Width=0`, `Jigsaw2`, `_Btn` là anh em, `$Tip` ngoài họ button, thanh cuộn `300×0`.
+   Mẫu: [`crates/jx2-ui/tests/parity_invariants_tests.rs`](../crates/jx2-ui/tests/parity_invariants_tests.rs).
+10. **Khi phát hiện lỗi "cùng loại nhưng khác chỗ", dừng lại và gom về một hàm** (`release_pressed`,
+    `refresh_cursor`, `resolve_thumb_button`). Sửa bản copy là mời bug quay lại.
+11. **Không được "sửa test cho xanh" bằng cách nới assertion** — nếu spec nói `Normal` mà thực tế
+    đúng là `Hover`, sửa **AC kèm lý do**, ghi vào bug log (xem `Task-10-12.md` §6, dòng B4).
+12. **Phát hiện ngoài phạm vi ⇒ ghi nợ có mã, không im lặng.** `Task-10-12` phát hiện B8 (engine
+    `Dock` chưa `Measure`) nhưng **không** sửa vội; đã ghi `// TODO(FEAT-10-13)` + dòng task trong
+    `INDEX.md` + §8 của task doc + test canh chừng in ra số liệu liên quan.

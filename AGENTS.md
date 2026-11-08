@@ -19,8 +19,8 @@
 
 ## Cổng Chất Lượng Bắt Buộc — "Test Xanh ≠ Xong"
 
-> **Bài học thật (2026-11-08):** `FEAT-10` merge với tuyên bố *"10/10 task ✅"*, **315 test xanh / 0 failed**, `clippy -D warnings` sạch — nhưng `Task-10-11` phát hiện **8 lỗi thật** (4 lỗi Critical/High).
-> Nguyên nhân không phải "code ẩu từng dòng" mà là 4 cơ chế lặp lại: **capability mồ côi** (tính năng có test nhưng không ai gọi), **hai nguồn sự thật**, **vá tại điểm phát hiện không quét bất biến**, và **test tự chứng minh / test khoá bug**.
+> **Bài học thật (2026-11-08):** `FEAT-10` merge với tuyên bố *"10/10 task ✅"*, **315 test xanh / 0 failed**, `clippy -D warnings` sạch — nhưng `Task-10-11` phát hiện **8 lỗi thật** (4 lỗi Critical/High), rồi `Task-10-12` phát hiện tiếp **7 lỗi** (2 HIGH) dù Task-10-11 cũng đã tick đủ AC.
+> Nguyên nhân không phải "code ẩu từng dòng" mà là 5 cơ chế lặp lại: **capability mồ côi** (tính năng có test nhưng không ai gọi), **hai nguồn sự thật**, **vá tại điểm phát hiện không quét bất biến**, **test tự chứng minh / test khoá bug**, và **vá đúng nhưng sai đường nối ("seam")** — mọi test đều nằm trong cùng một lớp, không có test bắc qua chỗ nối (CPU↔GPU, hit-test thường↔tương tác, comment↔code, widget↔anh em).
 >
 > **BẮT BUỘC ĐỌC:** [`docs/ENGINEERING_QUALITY_GATE.md`](file:///d:/Games/Volam/RustClient/docs/ENGINEERING_QUALITY_GATE.md).
 

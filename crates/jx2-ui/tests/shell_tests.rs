@@ -7,12 +7,16 @@
 mod common;
 
 use common::{open_ui_pak, CLIENT_DATA_DIR};
+use jx2_ui::render::PakSpriteSource;
 use jx2_ui::shell::cursor::{cursor_for, CursorKind};
 use jx2_ui::shell::loader::LayoutLoader;
-use jx2_ui::widgets::edit::edit_spec;
+use jx2_ui::widgets::edit::{edit_spec, FixedMetrics};
 use jx2_ui::widgets::scroll::ScrollBinding;
 use jx2_ui::widgets::MemoryClipboard;
-use jx2_ui::{button_spec, parse_layout, DawnUiShell, LayoutDoc, PointI, RectI, UiEvent, UiTree};
+use jx2_ui::{
+    button_spec, parse_layout, DawnUiShell, LayoutDoc, PointI, RectI, UiEvent, UiTree, WidgetFlags,
+    WidgetState,
+};
 use std::path::Path;
 
 const LUCKY: u32 = 0x002F_184F;
@@ -737,4 +741,449 @@ fn frame_loop_performance() {
         "{per_frame:?}/frame"
     );
     assert!(Path::new(CLIENT_DATA_DIR).exists());
+}
+
+// ---------------------------------------------------------------------------
+// Task-10-12 — B1: kích thước tự nhiên `.spr` phải lên `UiTree` (CPU), không chỉ GPU
+// ---------------------------------------------------------------------------
+
+/// Shell có nguồn kích thước `.spr` thật (như production: `shell_demo`/`jx2-app`).
+fn real_shell(loader: LayoutLoader) -> Option<DawnUiShell> {
+    let dimensions = PakSpriteSource::from_data_dir(Path::new(CLIENT_DATA_DIR)).ok()?;
+    let mut shell = shell(loader);
+    shell.set_sprite_dimensions(Box::new(dimensions));
+    Some(shell)
+}
+
+#[test]
+fn zero_size_close_button_in_real_inventory_is_clickable_and_emits_label() {
+    let Some(loader) = loader() else { return };
+    let Some(mut shell) = real_shell(loader) else {
+        return;
+    };
+    assert!(shell.open(INVENTORY));
+
+    let tree = &shell.screens()[0].tree;
+    let close = tree.find("btnClose").expect("btnClose trong 0x2B542C79");
+    let close_rect = tree.widget(close).unwrap();
+    assert!(
+        close_rect.local.width > 0 && close_rect.local.height > 0,
+        "nút [X] khai báo Width=0/Height=0 phải được điền kích thước từ .spr, nhận {:?}",
+        close_rect.local
+    );
+    let close_center = close_rect.absolute.center();
+    assert_eq!(
+        tree.hit_test_interactive(close_center),
+        Some(close),
+        "nút [X] phải bấm được (trước đây 0×0 nên contains() luôn false)"
+    );
+
+    // Nhãn của [btnFilterWnd] (`Width=90, Height=0`) phải được vẽ.
+    let filter = tree.find("btnFilterWnd").expect("btnFilterWnd");
+    assert!(tree.widget(filter).unwrap().local.height > 0);
+    let filter_label = tree
+        .widget(filter)
+        .unwrap()
+        .props
+        .get_text("$Label")
+        .expect("$Label")
+        .to_string();
+    let list = shell.draw_list(0);
+    assert!(
+        list.texts().any(|cmd| cmd.text.as_ref() == filter_label),
+        "nhãn {filter_label:?} phải có UiTextCmd (trước đây bị bỏ vì khung cao 0)"
+    );
+
+    // Không còn widget tương tác nào có Image mà vẫn 0 kích thước trên màn hình này.
+    for widget in shell.screens()[0].tree.arena().iter() {
+        let has_image = widget
+            .props
+            .get_bytes("Image")
+            .is_some_and(|path| !path.is_empty());
+        if widget.flags.contains(WidgetFlags::INTERACTIVE) && has_image {
+            assert!(
+                widget.local.width > 0 && widget.local.height > 0,
+                "nút [{:?}] vẫn 0 kích thước",
+                widget.name
+            );
+        }
+    }
+
+    // Bấm/nhả thật trong shell: nút phải đi qua Pressed → Hover.
+    shell.handle(&left_down(close_center), 0);
+    assert_eq!(
+        shell.screens()[0].tree.widget(close).unwrap().state,
+        WidgetState::Pressed,
+        "click vào [X] phải thật sự nhấn được"
+    );
+    shell.handle(&left_up(close_center), 10);
+    assert_eq!(
+        shell.screens()[0].tree.widget(close).unwrap().state,
+        WidgetState::Hover
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Task-10-12 — B2: Jigsaw2 không còn INTERACTIVE, ảnh trang trí không kéo cửa sổ
+// ---------------------------------------------------------------------------
+
+#[test]
+fn jigsaw2_moveable_window_drags_and_shows_arrow_cursor_on_background() {
+    let Some(loader) = loader() else { return };
+    let Some(mut shell) = real_shell(loader) else {
+        return;
+    };
+    assert!(shell.open(INVENTORY));
+    let root = shell.screens()[0].root;
+
+    // Tìm một điểm trên nền cửa sổ: có widget (hit_test) nhưng không có control.
+    let background = {
+        let tree = &shell.screens()[0].tree;
+        let rect = tree.widget(root).unwrap().absolute;
+        let mut found = None;
+        for y in (rect.y + 4..rect.bottom() - 4).step_by(5) {
+            for x in (rect.x + 4..rect.right() - 4).step_by(5) {
+                let point = PointI::new(x, y);
+                if tree.hit_test(point).is_some() && tree.hit_test_interactive(point).is_none() {
+                    found = Some(point);
+                    break;
+                }
+            }
+            if found.is_some() {
+                break;
+            }
+        }
+        found.expect("phải có vùng nền trống trên cửa sổ Jigsaw2")
+    };
+
+    // Chỉ rê chuột: nền Jigsaw2 phải là Arrow, không phải Hand.
+    shell.handle(&move_to(background), 0);
+    assert_eq!(
+        shell.cursor(),
+        CursorKind::Arrow,
+        "nền Jigsaw2 không phải control ⇒ con trỏ Arrow (trước đây Hand)"
+    );
+
+    // Nhấn + kéo: cửa sổ phải dời đúng delta.
+    shell.handle(&left_down(background), 10);
+    assert!(
+        shell.screens()[0].tree.is_dragging(),
+        "0x2B542C79 là Jigsaw2 + Moveable=1 ⇒ phải kéo được"
+    );
+    assert_eq!(shell.cursor(), CursorKind::SizeAll);
+
+    let before = shell.screens()[0]
+        .tree
+        .window_position(root)
+        .expect("vị trí cửa sổ");
+    shell.handle(
+        &move_to(PointI::new(background.x + 30, background.y + 20)),
+        20,
+    );
+    let after = shell.screens()[0].tree.window_position(root).unwrap();
+    assert_eq!(
+        after,
+        PointI::new(before.x + 30, before.y + 20),
+        "cửa sổ phải dời đúng delta con trỏ"
+    );
+    shell.handle(
+        &left_up(PointI::new(background.x + 30, background.y + 20)),
+        30,
+    );
+    assert!(!shell.screens()[0].tree.is_dragging());
+}
+
+/// Cửa sổ `Moveable=1` có 1 nút, và một **ảnh trang trí khai báo SAU** phủ lên nút.
+const WINDOW_WITH_DECOR_OVER_BUTTON: &str = "[Main]\n\
+    Left=0\nTop=0\nWidth=300\nHeight=200\nMoveable=1\nImage=bg.spr\n\
+    [Btn]\n._WndType=WndLabeledBtn\n._Parent=Main\n\
+    Left=100\nTop=80\nWidth=80\nHeight=30\n$Label=go\nScript=Open(\"help\")\n\
+    [Decor]\n._WndType=WndImage\n._Parent=Main\n\
+    Left=60\nTop=40\nWidth=180\nHeight=120\nImage=decor.spr\n";
+
+#[test]
+fn decorative_image_over_button_clicks_button_without_dragging_window() {
+    let mut shell = synthetic(vec![doc(0xA1, WINDOW_WITH_DECOR_OVER_BUTTON)]);
+    assert!(shell.open(0xA1));
+    let tree = &shell.screens()[0].tree;
+    let button = tree.find("Btn").expect("Btn");
+    let decor = tree.find("Decor").expect("Decor");
+    let center = tree.widget(button).unwrap().absolute.center();
+
+    // Tiền đề của bug: hit-test thường trả ảnh trang trí (khai báo sau), còn
+    // hit-test tương tác vẫn thấy nút bên dưới.
+    assert_eq!(
+        tree.hit_test(center),
+        Some(decor),
+        "ảnh trang trí khai báo sau phải nằm trên nút"
+    );
+    assert_eq!(
+        tree.hit_test_interactive(center),
+        Some(button),
+        "nút phải xuyên qua ảnh trang trí"
+    );
+
+    let down = shell.handle(&left_down(center), 0);
+    assert!(
+        !shell.screens()[0].tree.is_dragging(),
+        "bấm nút dưới ảnh trang trí KHÔNG được kéo cửa sổ (B2b)"
+    );
+    let up = shell.handle(&left_up(center), 10);
+    let actions: Vec<_> = down.actions.into_iter().chain(up.actions).collect();
+    assert!(
+        actions
+            .iter()
+            .any(|action| matches!(action, jx2_ui::UiAction::OpenScreen(name) if name == "help")),
+        "nút vẫn phải phát OpenScreen(\\\"help\\\"), nhận {actions:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Task-10-12 — B3: bất biến z-order modal/non-modal
+// ---------------------------------------------------------------------------
+
+#[test]
+fn non_modals_opened_above_modal_still_reorder_on_click() {
+    let mut shell = synthetic(vec![
+        doc(0xA1, SCREEN_LEFT),
+        doc(0xB2, SCREEN_RIGHT),
+        doc(0xC3, SCREEN_MODAL),
+    ]);
+    // Mở modal trước, rồi mở 2 màn hình non-modal lên trên (mô phỏng mở trợ giúp
+    // từ một hộp thoại modal).
+    assert!(shell.open_modal(0xC3));
+    assert!(shell.open(0xA1));
+    assert!(shell.open(0xB2));
+    assert_eq!(hashes(&shell), vec![0xC3, 0xA1, 0xB2]);
+
+    let down = shell.handle(&left_down(POINT_A), 0);
+    let up = shell.handle(&left_up(POINT_A), 10);
+    assert!(open_screen_action(&down, "a") || open_screen_action(&up, "a"));
+    assert_eq!(
+        hashes(&shell),
+        vec![0xC3, 0xB2, 0xA1],
+        "A phải nổi lên trước B nhưng KHÔNG vượt qua modal C"
+    );
+}
+
+#[test]
+fn opening_same_hash_as_non_modal_then_modal_promotes_without_duplicating() {
+    let mut shell = synthetic(vec![doc(0xA1, SCREEN_LEFT), doc(0xB2, SCREEN_RIGHT)]);
+    assert!(shell.open(0xA1));
+    assert!(shell.open(0xB2));
+    assert!(shell.open_modal(0xA1), "mở modal cùng hash phải thành công");
+    assert_eq!(
+        hashes(&shell),
+        vec![0xB2, 0xA1],
+        "bản non-modal được nâng thành modal và lên đỉnh, không nhân bản"
+    );
+    assert!(shell.screens()[1].modal);
+
+    // Ngược lại: đang là modal thì gọi `open` không được hạ cấp/nhân bản.
+    let mut other = synthetic(vec![doc(0xA1, SCREEN_LEFT)]);
+    assert!(other.open_modal(0xA1));
+    assert!(other.open(0xA1));
+    assert_eq!(hashes(&other), vec![0xA1]);
+    assert!(
+        other.screens()[0].modal,
+        "không được hạ cấp modal thành non-modal"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Task-10-12 — B4/B5: Esc huỷ kéo, pressed sạch, con trỏ không kẹt
+// ---------------------------------------------------------------------------
+
+#[test]
+fn esc_during_window_drag_clears_pressed_state_on_root_and_resets_cursor() {
+    let mut shell = synthetic(vec![doc(0xA1, DRAG_WINDOW)]);
+    assert!(shell.open(0xA1));
+    let root = shell.screens()[0].root;
+
+    shell.handle(&left_down(PointI::new(20, 20)), 0);
+    assert!(shell.screens()[0].tree.is_dragging());
+    assert_eq!(shell.cursor(), CursorKind::SizeAll);
+    assert_eq!(
+        shell.screens()[0].tree.widget(root).unwrap().state,
+        WidgetState::Pressed
+    );
+
+    let cancelled = shell.handle(&esc(), 10);
+    assert_eq!(cancelled.closed, None, "Esc đang kéo chỉ huỷ kéo");
+    assert!(!shell.screens()[0].tree.is_dragging());
+    assert_eq!(
+        shell.screens()[0].tree.pressed(),
+        None,
+        "không còn widget nào giữ pressed (B4)"
+    );
+    assert_ne!(
+        shell.screens()[0].tree.widget(root).unwrap().state,
+        WidgetState::Pressed,
+        "root không được kẹt Pressed (B4: cancel_drag_and_capture xoá pressed sai thứ tự)"
+    );
+    assert_eq!(
+        shell.cursor(),
+        CursorKind::Arrow,
+        "con trỏ phải cập nhật ngay sau Esc, không cần MouseMove (B5a)"
+    );
+    assert_eq!(hashes(&shell), vec![0xA1]);
+}
+
+const SCROLL_SCREEN: &str = "[Main]\n\
+    Left=0\nTop=0\nWidth=300\nHeight=320\nImage=bg.spr\n\
+    [scrollData]\n._WndType=WndScrollBar\n._Parent=Main\n\
+    Left=20\nTop=20\nWidth=15\nHeight=200\n\
+    Min=0\nMax=100\nPageSize=10\nSlideBegin=0\nSlideEnd=200\n";
+
+#[test]
+fn scroll_drag_outside_window_keeps_size_all_cursor() {
+    let mut shell = synthetic(vec![doc(0xA1, SCROLL_SCREEN)]);
+    assert!(shell.open(0xA1));
+    let bar = shell.screens()[0].tree.find("scrollData").unwrap();
+    let bar_rect = shell.screens()[0].tree.widget(bar).unwrap().absolute;
+    // Thumb ở đầu rãnh: khoảng (0..20) theo trục dọc.
+    let grab = PointI::new(bar_rect.x + bar_rect.width / 2, bar_rect.y + 10);
+
+    shell.handle(&left_down(grab), 0);
+    assert_eq!(
+        shell.cursor(),
+        CursorKind::SizeAll,
+        "đang kéo thumb ⇒ SizeAll"
+    );
+
+    // Rê chuột ra ngoài hẳn cửa sổ: vẫn phải giữ SizeAll (B5b).
+    shell.handle(&move_to(PointI::new(900, 700)), 16);
+    assert_eq!(
+        shell.cursor(),
+        CursorKind::SizeAll,
+        "kéo thumb ra ngoài biên vẫn phải SizeAll"
+    );
+
+    shell.handle(&left_up(PointI::new(900, 700)), 32);
+    assert_ne!(
+        shell.cursor(),
+        CursorKind::SizeAll,
+        "nhả chuột ⇒ hết SizeAll"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Task-10-12 — B6: tooltip đo bằng metrics + bóc thẻ rich-text, đọc $Tip mọi lớp
+// ---------------------------------------------------------------------------
+
+const TAGGED_TIP: &str = "[Main]\n\
+    Left=0\nTop=0\nWidth=320\nHeight=200\nImage=bg.spr\n\
+    [TipBtn]\n._WndType=WndLabeledBtn\n._Parent=Main\n\
+    Left=20\nTop=80\nWidth=140\nHeight=30\n$Label=tip\n\
+    Font=12\n$Tip=<color=gold>Đóng</color>\n";
+
+#[test]
+fn tooltip_box_uses_text_metrics_and_strips_inline_color_tags() {
+    let mut shell = synthetic(vec![doc(0xA1, TAGGED_TIP)]);
+    assert!(shell.open(0xA1));
+    shell.handle(&move_to(PointI::new(40, 90)), 1000);
+    assert!(shell.tick(1500).redraw, "tooltip vừa hiện ⇒ redraw");
+
+    let metrics = FixedMetrics { per_char: 10 };
+    let list = shell.draw_list_with(1500, &metrics);
+    let background = list
+        .quads()
+        .find(|quad| quad.tint == [18, 20, 28, 235])
+        .expect("phải có nền tooltip");
+    // "Đóng" = 4 ký tự ⇒ 4*10 + 2*TOOLTIP_PADDING_X(4) = 48. Nếu đo cả thẻ
+    // `<color=gold></color>` thì bề rộng sẽ lớn hơn rất nhiều.
+    assert_eq!(
+        background.dst.width, 48,
+        "hộp tooltip phải đo bằng metrics SAU khi bóc thẻ: {:?}",
+        background.dst
+    );
+    assert!(
+        list.texts().any(|cmd| cmd.text.contains("Đóng")),
+        "vẫn phải vẽ chữ tooltip"
+    );
+}
+
+#[test]
+fn hover_on_edit_focus_still_syncs_button_hover_and_tooltip() {
+    let mut shell = synthetic(vec![doc(0xA1, EDIT_AND_TIP)]);
+    assert!(shell.open(0xA1));
+
+    // Focus ô nhập.
+    shell.handle(&left_down(PointI::new(30, 30)), 0);
+    shell.handle(&left_up(PointI::new(30, 30)), 1);
+
+    // Rê lên nút có $Tip trong khi ô nhập còn focus.
+    let tip_button = shell.screens()[0].tree.find("TipBtn").unwrap();
+    shell.handle(&move_to(PointI::new(40, 90)), 1000);
+    assert_eq!(
+        shell.screens()[0].tree.widget(tip_button).unwrap().state,
+        WidgetState::Hover,
+        "nút phải sáng Hover"
+    );
+    shell.tick(1500);
+    assert!(
+        shell.hovered_tip(1500).is_some(),
+        "hover của nút phải đồng bộ với ButtonInteraction để tooltip hoạt động (B7b)"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Task-10-12 — B7c: nút thumb `[<bar>_Btn]` phải bám theo ScrollModel
+// ---------------------------------------------------------------------------
+
+const SCROLL_WITH_THUMB_BUTTON: &str = "[Main]\n\
+    Left=0\nTop=0\nWidth=320\nHeight=320\nImage=bg.spr\n\
+    [scrollData]\n._WndType=WndScrollBar\n._Parent=Main\n\
+    Left=20\nTop=20\nWidth=15\nHeight=200\n\
+    Min=0\nMax=100\nPageSize=10\nSlideBegin=0\nSlideEnd=200\n\
+    [scrollData_Btn]\n._WndType=WndButton\n._Parent=Main\n\
+    Left=0\nTop=0\nWidth=15\nHeight=15\nImage=thumb.spr\n";
+
+fn quad_rect(shell: &DawnUiShell, widget: jx2_ui::WidgetId) -> RectI {
+    shell
+        .draw_list(0)
+        .quads()
+        .find(|quad| quad.widget == widget)
+        .map(|quad| quad.dst)
+        .expect("phải có quad của widget")
+}
+
+#[test]
+fn scroll_bar_thumb_button_follows_model_and_replaces_solid_thumb() {
+    let mut shell = synthetic(vec![doc(0xA1, SCROLL_WITH_THUMB_BUTTON)]);
+    assert!(shell.open(0xA1));
+    let bar = shell.screens()[0].tree.find("scrollData").unwrap();
+    let button = shell.screens()[0].tree.find("scrollData_Btn").unwrap();
+    let bar_rect = shell.screens()[0].tree.widget(bar).unwrap().absolute;
+
+    // pos = 0 ⇒ thumb ở đầu rãnh: nút phải nằm tại đúng góc thanh cuộn, không phải
+    // góc trên-trái cửa sổ (0,0) và không lệch ngang.
+    let at_top = quad_rect(&shell, button);
+    assert_eq!(
+        at_top,
+        RectI::new(bar_rect.x, bar_rect.y, 15, 15),
+        "nút thumb phải bám đầu thanh cuộn (trước đây vẽ ở góc trên-trái cửa sổ)"
+    );
+    assert!(
+        !shell
+            .draw_list(0)
+            .quads()
+            .any(|quad| quad.widget == bar && quad.tint == [220, 220, 220, 255]),
+        "đã có nút thumb thật thì không vẽ đè khối SOLID xám"
+    );
+
+    // Cuộn xuống ⇒ nút dời theo thumb.
+    shell.handle(
+        &UiEvent::Wheel {
+            pos: PointI::new(bar_rect.x + 7, bar_rect.y + 100),
+            delta: -1,
+        },
+        10,
+    );
+    let after = quad_rect(&shell, button);
+    assert!(
+        after.y > at_top.y,
+        "cuộn xuống ⇒ nút thumb phải dời xuống: {at_top:?} → {after:?}"
+    );
+    assert_eq!(after.x, at_top.x, "không được lệch ngang khi cuộn dọc");
 }

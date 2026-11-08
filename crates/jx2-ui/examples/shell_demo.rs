@@ -7,8 +7,10 @@
 //!
 //! Xuất: `shell_<hash>.png` cho từng màn hình trong `SCREENS`.
 
+use std::cell::RefCell;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use jx2_render::{GraphicsContext, RenderConfig};
 use jx2_text::{AsfAlphaMode, FontSet};
@@ -76,6 +78,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         (size.0 as i32, size.1 as i32),
         Box::new(MemoryClipboard::default()),
     );
+
+    // Một nguồn sprite dùng chung: shell tra kích thước `.spr` (điền `Width=0`/`Height=0`
+    // trên CPU) và tầng vẽ nạp khung vào atlas — không có hai nguồn sự thật.
+    let source = Rc::new(RefCell::new(PakSpriteSource::from_data_dir(&data_dir)?));
+    shell.set_sprite_dimensions(Box::new(Rc::clone(&source)));
+
     for (hash, name) in SCREENS {
         let opened = shell.open(hash);
         println!("mở {name} 0x{hash:08X}: {opened}");
@@ -85,7 +93,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Nạp tài nguyên trước vòng lặp để đo chữ bằng font thật (không dùng metrics giả).
-    let mut source = PakSpriteSource::from_data_dir(&data_dir)?;
     let fonts = FontSet::load_from_dir(&data_dir, AsfAlphaMode::Exact)?;
     let context = GraphicsContext::new_headless(size.0, size.1, RenderConfig::default())?;
     std::fs::create_dir_all(&out_dir)?;
@@ -123,7 +130,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         keys.sort_unstable();
         keys.dedup();
         let mut atlas = UiSpriteAtlas::new(DEFAULT_ATLAS_SIZE);
-        atlas.fill_from(&mut source, &keys);
+        atlas.fill_from(&mut *source.borrow_mut(), &keys);
         let draw_list = shell.draw_list_with(1000, &metrics);
         let stats = render_into(&context, &fonts, &atlas, &draw_list, (size.0, size.1))?;
         println!(
@@ -152,7 +159,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
 
         let mut atlas = UiSpriteAtlas::new(DEFAULT_ATLAS_SIZE);
-        atlas.fill_from(&mut source, &collect_sprite_keys(&screen.tree));
+        atlas.fill_from(
+            &mut *source.borrow_mut(),
+            &collect_sprite_keys(&screen.tree),
+        );
         let draw_list = shell.draw_list_with(1000, &metrics);
 
         let stats = render_into(&context, &fonts, &atlas, &draw_list, (size.0, size.1))?;

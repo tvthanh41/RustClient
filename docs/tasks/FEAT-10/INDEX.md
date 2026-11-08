@@ -6,7 +6,7 @@
 > - **Báo cáo RE đầy đủ (bắt buộc đọc trước khi code):** [`RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Crate đích:** `crates/jx2-ui` (mới) — phụ thuộc `jx2-vfs`, `jx2-data`, `jx2-text`, `jx2-render`, `jx2-app`, `jx2-audio`
 > - **Branch tính năng (chỉ tạo sau khi User duyệt):** `feat/FEAT-10-widget-framework`
-> - **Trạng thái tổng:** `11/11 task` — **Task-10-01..10-11 hoàn thành** (2026-11-08). Task-10-11 đã sửa **8 bug + 2 bug phát sinh khi audit**; xem `Task-10-11.md` §7.
+> - **Trạng thái tổng:** `12/13 task` — **Task-10-01..10-12 hoàn thành** (2026-11-08). Task-10-12 sửa **7 bug** và phát hiện **B8** (engine `LayOut_Type=Dock` chưa `Measure`) chuyển thành **Task-10-13 `[ ] Planned`**; xem `Task-10-12.md` §7–§8.
 
 ---
 
@@ -25,7 +25,9 @@
 | **Task-10-09** | `[x]` | 2 — Control | **WndPageSet/Page + WndObjectMatrix/ObjectBox/RoomMatrix + Drag-Drop** | 5.0 | 10-06, 10-08 | ✅ 18/18 matrix dựng hình học (mẫu 10×6, 41×39 px/ô, border 2); kéo–thả 9 test (ngưỡng 4 px, ghost không chặn hit-test); `Segment`→UV; **U2/U15** ghi rõ chưa đối chứng |
 | **Task-10-10** | `[x]` | 3 — Shell | **DawnUiShell** + nạp màn hình + modal/SmartEsc + demo đối soát | 6.0 | 10-02…10-09 | ✅ 221 layout; 3 màn hình PNG; modal chặn input (`ScreenId`); SmartEsc 1 modal/lần; CPU 68.7 µs/frame; **0/3 ảnh gốc** ⇒ ghi "chưa đối soát" |
 | **Task-10-11** | `[x]` | 3 — Shell | **Fix Shell & Renderer Parity** (`ScreenId` LIFO, màu+viền chữ GPU, kéo `Moveable`, đa màn hình render+input, caret/tooltip, `tick`, `stretch`+offset) | 5.0 | 10-10 | ✅ Bỏ `ScreenStack` (một nguồn sự thật); đóng màn hình theo `ScreenId`; màu+viền chữ lên GPU; kéo `Moveable` + `Esc` huỷ kéo; đa màn hình vẽ + route + bring-to-front + chặn modal; caret/tooltip trong draw list; `tick` lặp `SendHoldMsg`; `stretch`/offset/`Jigsaw2`/`Width=0`; **0 failed** toàn workspace |
-| **TỔNG** | **10/11** | | | **54.0** | | |
+| **Task-10-12** | `[x]` | 3 — Shell | **Fix Post-Review Parity & Invariants** (kích thước `.spr` tự nhiên trên `UiTree`, kéo `Jigsaw2` & ảnh đè nút, bất biến z-order modal, `release_pressed`, con trỏ `Esc`/drag, đo chữ tooltip, nút thumb `[<bar>_Btn]`) | 4.5 | 10-11 | ✅ 56 nút 0 trục (toàn `ui.pak`) bấm được; 94 cửa sổ `Moveable` kéo được; 726 `$Tip` đọc được (252 ngoài họ button); 9 thanh cuộn có nút thumb neo đúng; **0 failed** workspace + 6 test bất biến quét dữ liệu thật |
+| **Task-10-13** | `[ ]` | 3 — Layout | **Dock Measure (B8)**: đo `DesiredSize` từ nội dung trước `Arrange` cho `LayOut_Type=Dock` — 3 layout thật (`0x6890F23A`, `0x8EFD473E`, `0x342936AC`) đang bị dồn cao/rộng 0 | 5.0 | 10-12 | ⏳ `[RankList_jigsawBkg]` cao 0; mọi nút `0x8EFD473E` cùng khung `(200,80)`; cần golden test 3 layout + không hồi quy 218 layout khác |
+| **TỔNG** | **12/13** | | | **64.0** | | |
 
 > **Ghi chú lệch kế hoạch:** tài liệu FEAT-10 gốc ước lượng 6 task/30 h. Sau nghiên cứu thực địa (RE-FINDINGS), khối lượng tăng lên **10 task/49 h** vì phải bổ sung: layout engine (`Dock/Stack/Canvas`), render pipeline UI, ScrollBar/List, ObjectMatrix/Drag-Drop tách riêng, và Shell/loader. Đây là **điều chỉnh có bằng chứng**, không phải mở rộng tùy tiện.
 

@@ -24,18 +24,19 @@ pixel. Vì vậy báo cáo này **không** đưa ra bất kỳ tuyên bố "kh�
 
 ## 2. Số đo mỗi lần render (do `shell_demo` in ra)
 
-> **Cập nhật 2026-11-08 (sau Task-10-11):** số liệu dưới đây là lần đo **đúng** gần nhất — vòng lặp
-> nay có `tick`, đo chữ bằng `FontMetrics` thật, và vẽ **cả 3 màn hình cùng lúc** trong `shell_multi.png`.
-> Số cũ (68.7 µs/frame, 248 quad inventory, 2 quad OTP) đo khi shell chỉ xử lý **một** màn hình,
-> không `tick`, và bỏ sót widget ảnh `Width=0/Height=0`; xem `Task-10-11.md` §7.3 để biết lý do lệch.
+> **Cập nhật 2026-11-08 (sau Task-10-12):** số liệu dưới đây là lần đo **đúng** gần nhất. Thay đổi so với
+> Task-10-11: nhãn `Sàng lọc-->` của `[btnFilterWnd]` xuất hiện (inventory 4→5 chữ), khối `SOLID` của
+> thanh cuộn được thay bằng sprite nút thumb thật (ranking 20→19 quad), `+8 µs/frame` cho
+> `resolve_natural_sizes`/dời thumb/đo tooltip. Số cũ hơn (68.7 µs/frame, 248 quad inventory, 2 quad OTP)
+> đo khi shell chỉ xử lý **một** màn hình và bỏ sót widget ảnh `Width=0/Height=0`; xem `Task-10-11.md` §7.3.
 
 ```text
 loader: 221 layout (bỏ qua 270 entry không có widget)
-CPU:    240 frame handle+tick+draw_list (3 màn hình): 102.4 ms ⇒ 426 µs/frame (≈ 2 345 FPS, chưa tính GPU)
+CPU:    240 frame handle+tick+draw_list (3 màn hình): 103.8 ms ⇒ 432.7 µs/frame (≈ 2 311 FPS, chưa tính GPU)
 
-multi (3 màn hình): 299 mục vẽ, 283 quad (thiếu 0), 16 chữ, 10 batch
-inventory 0x2B542C79: 35 widget, 266 mục vẽ, 262 quad (thiếu 0), 4 chữ, 7 batch
-ranking   0x76CBE8C8: 56 widget,  23 mục vẽ,  20 quad (thiếu 0), 3 chữ, 3 batch
+multi (3 màn hình): 299 mục vẽ, 282 quad (thiếu 0), 17 chữ, 12 batch
+inventory 0x2B542C79: 35 widget, 267 mục vẽ, 262 quad (thiếu 0), 5 chữ, 9 batch
+ranking   0x76CBE8C8: 56 widget,  22 mục vẽ,  19 quad (thiếu 0), 3 chữ, 3 batch
 otp_input 0xEDFA442B: 10 widget,  10 mục vẽ,   1 quad (thiếu 0), 9 chữ, 2 batch
 ```
 
@@ -64,9 +65,9 @@ otp_input 0xEDFA442B: 10 widget,  10 mục vẽ,   1 quad (thiếu 0), 9 chữ, 
 | Sprite | 2.622 widget có sprite; atlas 2048² | `thiếu sprite = 0` khi render 3 màn hình |
 | Nút bấm | 964 `WndButton`, hover/pressed/checked | 10 test + ảnh `button_002F184F_*` |
 | Ô nhập | 4/4 `WndEdit` thật | 23 test + ảnh caret |
-| Cuộn | 11 `WndScrollBar`; U4 đã chốt | 9 test + ảnh thumb |
+| Cuộn | 11 `WndScrollBar`; U4 đã chốt; **9 thanh có nút thumb thật** | 11 test + ảnh thumb (neo đúng theo `ScrollModel`) |
 | Lưới ô | 18/18 `WndObjectMatrix` dựng hình học | 6 test + ảnh `matrix_2B542C79` |
-| Tooltip | 474 `$Tip` | 6 test |
+| Tooltip | 781 section khai báo `$Tip=` (726 không rỗng; **252 ngoài họ button**) | 10 test, gồm `every_tip_property_is_readable_for_any_class` + đo hộp bằng `TextMetrics` |
 | Script | 64 lệnh → 58 `OpenScreen` | 3 test + test end-to-end `Open("help")` |
 
 ---

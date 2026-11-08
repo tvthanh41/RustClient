@@ -31,6 +31,20 @@ pub trait SpriteSource {
     fn contains(&self, hash: u32) -> bool;
 }
 
+/// Tra cứu **kích thước canvas** của `.spr` mà không giải mã pixel.
+///
+/// Tương ứng `GetImageParam` trong `KWndImage::Init` (`z_unpacked.exe`
+/// `VA 0x006910dc..0x0069113b`): client gốc điền `m_Width`/`m_Height` của widget
+/// ngay trên CPU khi một trục bằng 0, nhờ đó layout, hit-test và bước vẽ dùng
+/// **cùng một** kích thước. Bản Rust phải làm điều tương tự trên [`crate::tree::UiTree`]
+/// — xem `UiTree::resolve_natural_sizes`.
+pub trait SpriteDimensions {
+    /// Kích thước canvas `(width, height)` của sprite theo mã băm đường dẫn.
+    ///
+    /// `None` nếu không tìm thấy `.spr` hoặc header không hợp lệ.
+    fn canvas_size(&mut self, hash: u32) -> Option<(u16, u16)>;
+}
+
 /// Nạp sprite từ các gói PAK của client (`uimage.pak` là nguồn chính của UI).
 ///
 /// Thứ tự tìm kiếm theo **quy ước ưu tiên** của client (ghi đè về sau):
@@ -155,6 +169,44 @@ impl SpriteSource for PakSpriteSource {
         self.paks
             .iter()
             .any(|(_, archive)| archive.contains_hash(hash))
+    }
+}
+
+impl SpriteDimensions for PakSpriteSource {
+    fn canvas_size(&mut self, hash: u32) -> Option<(u16, u16)> {
+        let sprite = self.load(hash)?;
+        let size = if sprite.is_dds_spr() {
+            // DDS-atlas: `header.width/height` là kích thước **atlas**, còn kích thước
+            // của một khung nằm trong metadata khung (`SprDdsFrameMeta`).
+            let frame = sprite.dds_frames().first()?;
+            (frame.width, frame.height)
+        } else {
+            (sprite.header.width, sprite.header.height)
+        };
+        if size.0 == 0 || size.1 == 0 {
+            return None;
+        }
+        Some(size)
+    }
+}
+
+/// Chia sẻ **một** nguồn sprite cho cả nạp khung (atlas) và tra kích thước.
+///
+/// Nhờ vậy shell và tầng vẽ đọc cùng một cache `.spr` — không có hai nguồn sự thật
+/// về kích thước (đúng [`SpriteDimensions`]).
+impl<T: SpriteSource> SpriteSource for std::rc::Rc<std::cell::RefCell<T>> {
+    fn frame(&mut self, key: SpriteKey) -> Option<DecodedSprFrame> {
+        self.borrow_mut().frame(key)
+    }
+
+    fn contains(&self, hash: u32) -> bool {
+        self.borrow().contains(hash)
+    }
+}
+
+impl<T: SpriteDimensions> SpriteDimensions for std::rc::Rc<std::cell::RefCell<T>> {
+    fn canvas_size(&mut self, hash: u32) -> Option<(u16, u16)> {
+        self.borrow_mut().canvas_size(hash)
     }
 }
 

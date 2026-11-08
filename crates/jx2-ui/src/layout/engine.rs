@@ -428,6 +428,17 @@ fn layout_children(tree: &mut UiTree, parent: WidgetId, config: &LayoutConfig, s
     }
 }
 
+/// Xếp con trong panel `LayOut_Type=Dock`.
+///
+/// Ngữ nghĩa hiện tại bám WPF ở phần **chia chỗ** (`Dock` + `LastChildFill`) nhưng **chưa**
+/// có bước `Measure`: widget con không khai báo `Height`/`Width` (ví dụ `0x6890F23A
+/// [RankList_jigsawBkg]`, `0x8EFD473E [Main]`) nhận `child_size` bằng 0 nên bị dồn về một
+/// dòng, kéo theo cả nhánh cao/rộng 0.
+///
+/// `// TODO(FEAT-10-13): cài bước Measure (DesiredSize từ nội dung: con + Segment/9-slice`
+/// `// + sprite) trước Arrange, rồi cộng golden test cho 3 layout Dock thật`
+/// `// (0x6890F23A, 0x8EFD473E, 0x342936AC) để không hồi quy 218 layout còn lại.`
+/// `// Theo dõi: docs/tasks/FEAT-10/INDEX.md (Task-10-13, B8 của Task-10-12 §8).`
 fn dock_children(tree: &mut UiTree, children: &[WidgetId], config: &LayoutConfig, content: RectI) {
     let mut remaining = content;
     let count = children.len();

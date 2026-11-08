@@ -3,8 +3,11 @@
 //! Thời gian chờ mặc định **500 ms** (U13 — chưa đo được từ client gốc), vị trí
 //! dưới–phải con trỏ, tự lật khi sát biên phải/dưới để **không tràn màn hình**.
 
+use std::sync::Arc;
+
 use crate::geometry::{PointI, RectI};
-use crate::tree::WidgetId;
+use crate::tree::{Widget, WidgetId};
+use crate::widgets::edit::TextMetrics;
 
 /// Thời gian chờ mặc định trước khi hiện tooltip (ms).
 pub const DEFAULT_TOOLTIP_DELAY_MS: u32 = 500;
@@ -94,31 +97,46 @@ impl<K: Copy + PartialEq> TooltipManager<K> {
     }
 }
 
-/// Kích thước hộp tooltip ước lượng (rộng, cao).
-///
-/// Shell chạy headless nên không có bộ font; ước lượng theo bề rộng ký tự:
-/// ký tự CJK/toàn khối ≈ 1 em, ký tự Latin ≈ 0.6 em. Đủ để hộp **không cắt chữ**;
-/// tầng vẽ thật vẫn layout chữ bằng font ASF.
-pub fn estimate_tooltip_size(text: &str, font: u16) -> (i32, i32) {
-    let font = i32::from(font.max(1));
-    let mut em_tenths = 0i32;
-    for ch in text.chars() {
-        em_tenths += if is_wide(ch) { 10 } else { 6 };
-    }
-    let width = (em_tenths * font / 10 + TOOLTIP_PADDING_X * 2).max(8);
-    (width, font + TOOLTIP_PADDING_Y * 2)
+/// Văn bản hiển thị thật của một chuỗi `$Tip` (đã bóc thẻ rich-text).
+pub fn plain_tip_text(text: &str) -> String {
+    // Bóc thẻ rich-text (`<color=gold>`, `<enter>`…) để **không** đo cả ký tự thẻ.
+    let rich = jx2_text::RichText::parse(text, &jx2_text::TextContext::default());
+    rich.spans
+        .iter()
+        .map(|span| span.text.as_str())
+        .collect::<String>()
 }
 
-/// Ký tự thường chiếm gần một em (CJK, kana, hangul, ký tự toàn khối).
-fn is_wide(ch: char) -> bool {
-    matches!(ch as u32,
-        0x1100..=0x115F
-        | 0x2E80..=0xA4CF
-        | 0xAC00..=0xD7A3
-        | 0xF900..=0xFAFF
-        | 0xFE30..=0xFE4F
-        | 0xFF00..=0xFF60
-        | 0xFFE0..=0xFFE6
+/// Chuỗi `$Tip` của widget (nếu có và không rỗng).
+///
+/// Trước đây chỉ đọc `button_spec().tip` nên bỏ sót **252** section `$Tip=` không
+/// thuộc họ button trong `ui.pak` (Task-10-12 B6).
+pub fn tip_text(widget: &Widget) -> Option<Arc<str>> {
+    let tip = widget.props.get_text("$Tip")?;
+    let trimmed = tip.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(Arc::from(trimmed))
+}
+
+/// Đo hộp tooltip bằng `metrics` sau khi bóc thẻ rich-text.
+///
+/// Đây là hàm **thay thế** ước lượng tĩnh: `draw_list_with` cam kết đo bằng
+/// `TextMetrics` nên phải gọi hàm này (Task-10-12 B6 — DoD câu 5: comment khớp thân hàm).
+pub fn measure_tooltip_size(text: &str, font: u16, metrics: &dyn TextMetrics) -> (i32, i32) {
+    let plain = plain_tip_text(text);
+    let line_height = i32::from(font.max(1));
+    let mut width = 0;
+    let mut lines = 0;
+    for line in plain.split('\n') {
+        width = width.max(metrics.advance(line, font));
+        lines += 1;
+    }
+    let lines = lines.max(1);
+    (
+        (width + TOOLTIP_PADDING_X * 2).max(8),
+        lines * line_height + TOOLTIP_PADDING_Y * 2,
     )
 }
 
@@ -256,17 +274,68 @@ mod tests {
     }
 
     #[test]
-    fn estimate_grows_with_text_and_never_zero() {
-        let (w_short, h) = estimate_tooltip_size("abc", 12);
-        let (w_long, _) = estimate_tooltip_size("abcdefghij", 12);
-        assert!(w_long > w_short, "chuỗi dài ⇒ hộp rộng hơn");
-        assert!(w_short >= TOOLTIP_PADDING_X * 2);
-        assert!(h >= 12);
-        let (w_empty, _) = estimate_tooltip_size("", 12);
-        assert!(w_empty >= 8, "hộp rỗng vẫn phải có bề rộng tối thiểu");
-        // Chữ Hán rộng gần gấp đôi Latin ⇒ hộp phải rộng hơn để không cắt chữ.
-        let (w_cjk, _) = estimate_tooltip_size("失去连接", 12);
-        let (w_latin, _) = estimate_tooltip_size("abcd", 12);
-        assert!(w_cjk > w_latin, "{w_cjk} phải > {w_latin}");
+    fn measure_strips_inline_tags_and_uses_metrics() {
+        use crate::widgets::edit::FixedMetrics;
+
+        let metrics = FixedMetrics { per_char: 10 };
+        let plain = measure_tooltip_size("Đóng", 12, &metrics);
+        let tagged = measure_tooltip_size("<color=gold>Đóng</color>", 12, &metrics);
+        assert_eq!(
+            plain.0, tagged.0,
+            "thẻ màu không được cộng vào bề rộng hộp tooltip"
+        );
+        assert_eq!(
+            plain.0,
+            4 * 10 + TOOLTIP_PADDING_X * 2,
+            "bề rộng = metrics.advance(chuỗi thuần) + đệm"
+        );
+        // `<color=gold>Kim` là dữ liệu thật (0x0A535919) — thẻ **không đóng**.
+        let open_tag = measure_tooltip_size("<color=gold>Kim", 12, &metrics);
+        assert_eq!(open_tag.0, 3 * 10 + TOOLTIP_PADDING_X * 2);
+    }
+
+    #[test]
+    fn measure_counts_lines_and_never_zero() {
+        use crate::widgets::edit::FixedMetrics;
+        let metrics = FixedMetrics { per_char: 10 };
+        let single = measure_tooltip_size("ab", 12, &metrics);
+        let multi = measure_tooltip_size("ab\ncd", 12, &metrics);
+        assert_eq!(multi.1, single.1 + 12, "mỗi dòng thêm đúng chiều cao font");
+        let empty = measure_tooltip_size("", 12, &metrics);
+        assert!(empty.0 >= 8 && empty.1 >= 12, "hộp rỗng vẫn có kích thước");
+    }
+
+    #[test]
+    fn tip_text_reads_property_for_any_widget_class() {
+        use crate::layout::{PropertyBag, RawValue, WndClass};
+        use crate::tree::Widget;
+
+        let mut button = Widget::new(
+            "Btn",
+            WndClass::WndButton,
+            0,
+            RectI::new(0, 0, 10, 10),
+            PropertyBag::new(),
+        );
+        assert!(tip_text(&button).is_none());
+
+        button
+            .props
+            .insert("$Tip", RawValue::text("Đóng cửa sổ".to_string()));
+        assert_eq!(tip_text(&button).as_deref(), Some("Đóng cửa sổ"));
+
+        // Không thuộc họ button vẫn phải đọc được (252 section thật).
+        let mut image = Widget::new(
+            "Img",
+            WndClass::WndImage,
+            1,
+            RectI::new(0, 0, 10, 10),
+            PropertyBag::new(),
+        );
+        image.props.insert("$Tip", RawValue::text("  ".to_string()));
+        assert!(
+            tip_text(&image).is_none(),
+            "chuỗi toàn khoảng trắng ⇒ không tip"
+        );
     }
 }

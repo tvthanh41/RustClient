@@ -295,6 +295,70 @@ impl UiTree {
         crate::layout::engine::apply_layout(self, viewport)
     }
 
+    /// Điền kích thước **tự nhiên** của `.spr` cho widget đang có một trục `<= 0`.
+    ///
+    /// Tương ứng `KWndImage::Init` của client gốc (`z_unpacked.exe`
+    /// `VA 0x006910dc..0x0069113b`): nếu `Width == 0` thì lấy `ImageParam.nWidth`,
+    /// nếu `Height == 0` thì lấy `ImageParam.nHeight`. Nhờ vậy **layout, hit-test và
+    /// bước vẽ dùng cùng một kích thước** — không còn cảnh nút `[X]`/`[?]` hiện ra mà
+    /// không bấm được (Task-10-12 B1).
+    ///
+    /// Bỏ qua widget không có `Image=` và `Jigsaw2` có `Segment` (khung khai báo là
+    /// chủ ý: `0x2B542C79 [Main]` phải giữ `470×400`, không lấy theo `.spr`).
+    ///
+    /// Trả số widget đã được điền kích thước.
+    pub fn resolve_natural_sizes(
+        &mut self,
+        dims: &mut dyn crate::render::SpriteDimensions,
+    ) -> usize {
+        use crate::widgets::image::image_spec;
+        use crate::widgets::jigsaw::jigsaw_spec;
+
+        let ids: Vec<WidgetId> = self.arena.iter().map(|widget| widget.id).collect();
+        let mut resolved = 0usize;
+        for id in ids {
+            let Some(widget) = self.arena.get(id) else {
+                continue;
+            };
+            let local = widget.local;
+            if local.width > 0 && local.height > 0 {
+                continue;
+            }
+            let Some(spec) = image_spec(widget) else {
+                continue;
+            };
+            // `Jigsaw2` có `Segment` ⇒ khung khai báo quyết định, không theo `.spr`.
+            if jigsaw_spec(widget)
+                .map(|jigsaw| jigsaw.segment.is_some())
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            let Some((natural_width, natural_height)) = dims.canvas_size(spec.key.hash) else {
+                continue;
+            };
+            let width = if local.width <= 0 {
+                i32::from(natural_width)
+            } else {
+                local.width
+            };
+            let height = if local.height <= 0 {
+                i32::from(natural_height)
+            } else {
+                local.height
+            };
+            if let Some(widget) = self.arena.get_mut(id) {
+                widget.local.width = width;
+                widget.local.height = height;
+                resolved += 1;
+            }
+        }
+        if resolved > 0 {
+            self.reflow();
+        }
+        resolved
+    }
+
     /// Viewport của lượt layout gần nhất.
     pub fn last_viewport(&self) -> Option<crate::layout::engine::LayoutViewport> {
         self.last_viewport
@@ -440,7 +504,13 @@ impl UiTree {
                 self.pressed = hit;
                 self.captured = hit;
                 self.set_pressed_state(hit);
-                if *button == jx2_app::input::MouseButton::Left {
+                // Chỉ bắt đầu kéo cửa sổ khi điểm nhấn **không** trúng control tương
+                // tác nào. Dùng `hit_test_interactive` (không phải `hit`) để một
+                // `WndImage` trang trí nằm trên nút không biến cú bấm nút thành kéo
+                // cửa sổ (Task-10-12 B2b).
+                if *button == jx2_app::input::MouseButton::Left
+                    && self.hit_test_interactive(*pos).is_none()
+                {
                     if let Some(window) = self.drag_candidate(hit) {
                         self.begin_drag(window, *pos);
                     }
@@ -451,8 +521,7 @@ impl UiTree {
                 self.end_drag();
                 let hit = self.hit_test(*pos);
                 self.update_hover(*pos);
-                self.clear_pressed_state();
-                self.pressed = None;
+                self.release_pressed();
                 self.captured = None;
                 self.fill_paths(&mut result, hit);
             }
@@ -466,10 +535,7 @@ impl UiTree {
             UiEvent::FocusLost => {
                 self.drag = None;
                 self.captured = None;
-                // Phải dùng `self.pressed` **trước** khi xoá nó, nếu không
-                // `clear_pressed_state` không biết widget nào để trả về Normal.
-                self.clear_pressed_state();
-                self.pressed = None;
+                self.release_pressed();
                 // Mất focus OS: bỏ luôn hover, nếu không nút đang trỏ sẽ sáng mãi
                 // cho tới lần `MouseMove` kế tiếp.
                 self.clear_hover();
@@ -511,9 +577,20 @@ impl UiTree {
         let had = self.drag.is_some() || self.captured.is_some() || self.pressed.is_some();
         self.drag = None;
         self.captured = None;
-        self.pressed = None;
-        self.clear_pressed_state();
+        self.release_pressed();
         had
+    }
+
+    /// Nhả `Pressed` **đúng cách**: trả state widget về `Normal`/`Hover` rồi mới xoá id.
+    ///
+    /// `// BẤT BIẾN: luôn khôi phục state của widget đang giữ self.pressed TRƯỚC khi`
+    /// `// gán self.pressed = None.` Đây là **nơi duy nhất** được xoá `self.pressed`;
+    /// nếu viết `self.pressed = None; self.clear_pressed_state();` thì lệnh thứ hai
+    /// thành no-op và widget kẹt `Pressed` vĩnh viễn (Task-10-11 bug #11 tái phát ở
+    /// `cancel_drag_and_capture` — Task-10-12 B4).
+    fn release_pressed(&mut self) {
+        self.clear_pressed_state();
+        self.pressed = None;
     }
 
     /// Widget đang giữ chuột (mouse capture).
@@ -770,7 +847,12 @@ fn flags_for(def: &WidgetDef) -> WidgetFlags {
         def.get_bool("EnableClickEmpty").unwrap_or(false),
     );
     flags.set(WidgetFlags::CLIPS_CHILDREN, class_clips(&def.class));
-    flags.set(WidgetFlags::INTERACTIVE, class_is_interactive(&def.class));
+    // Một nguồn sự thật duy nhất: `widgets::registry` (không copy bảng phân loại
+    // sang module này — Task-10-12 B7a).
+    flags.set(
+        WidgetFlags::INTERACTIVE,
+        crate::widgets::registry::is_interactive_class(&def.class),
+    );
     flags
 }
 
@@ -784,32 +866,6 @@ fn class_clips(class: &WndClass) -> bool {
             | WndClass::WndList3
             | WndClass::WndPage
             | WndClass::WndPageSet
-    )
-}
-
-fn class_is_interactive(class: &WndClass) -> bool {
-    matches!(
-        class,
-        WndClass::WndButton
-            | WndClass::WndLabeledBtn
-            | WndClass::WndLabeledButton
-            | WndClass::WndPureTextBtn
-            | WndClass::WndHelpButton
-            | WndClass::WndFlashLabeledButton
-            | WndClass::WndEdit
-            | WndClass::WndScrollBar
-            | WndClass::WndScrollPanel
-            | WndClass::WndList
-            | WndClass::WndList2
-            | WndClass::WndList3
-            | WndClass::WndObjectBox
-            | WndClass::WndObjectMatrix
-            | WndClass::WndRoomMatrix
-            | WndClass::WndPage
-            | WndClass::WndPageSet
-            | WndClass::WndNpcView
-            | WndClass::Jigsaw
-            | WndClass::Jigsaw2
     )
 }
 
