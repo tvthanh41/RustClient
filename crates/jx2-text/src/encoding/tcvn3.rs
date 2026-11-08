@@ -149,10 +149,7 @@ pub fn tcvn3_to_utf8_lossy(bytes: &[u8]) -> (String, Vec<LossNote>) {
 ///
 /// Với [`TcvnEncodeMode::Strict`], trả [`TextError::UnmappableChar`] khi gặp ký tự
 /// không có trong bảng (kèm vị trí `index` tính theo `char`).
-pub fn utf8_to_tcvn3<'a>(
-    s: &'a str,
-    mode: TcvnEncodeMode,
-) -> Result<Cow<'a, [u8]>, TextError> {
+pub fn utf8_to_tcvn3<'a>(s: &'a str, mode: TcvnEncodeMode) -> Result<Cow<'a, [u8]>, TextError> {
     if s.is_ascii() {
         return Ok(Cow::Borrowed(s.as_bytes()));
     }

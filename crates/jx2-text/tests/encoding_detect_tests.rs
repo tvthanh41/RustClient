@@ -93,7 +93,10 @@ fn detect_tcvn3_not_fooled_by_valid_gbk() {
         b"Ch\xf1ng lo\xb9i v\xcbt ph\xc8m",
     ];
     for case in cases {
-        assert!(is_valid_gbk(case), "chuỗi phải là GBK hợp lệ để test có ý nghĩa");
+        assert!(
+            is_valid_gbk(case),
+            "chuỗi phải là GBK hợp lệ để test có ý nghĩa"
+        );
         let detection = detect_encoding(case);
         assert_eq!(
             detection.encoding,
@@ -104,7 +107,10 @@ fn detect_tcvn3_not_fooled_by_valid_gbk() {
     }
 
     // Chuỗi không hợp lệ GBK → chắc chắn TCVN3
-    assert_eq!(detect_encoding(b"V\xe2 L\xa9m").encoding, TextEncoding::Tcvn3);
+    assert_eq!(
+        detect_encoding(b"V\xe2 L\xa9m").encoding,
+        TextEncoding::Tcvn3
+    );
 }
 
 #[test]
@@ -151,8 +157,12 @@ fn decode_auto_uses_detected_encoding() {
 
 #[test]
 fn mixed_ui_pak_112_keeps_paths_and_vietnamese() {
-    let Some(archive) = load_pak("ui.pak") else { return };
-    let Some(bytes) = entry_bytes(&archive, 0x3fe8_b771) else { return };
+    let Some(archive) = load_pak("ui.pak") else {
+        return;
+    };
+    let Some(bytes) = entry_bytes(&archive, 0x3fe8_b771) else {
+        return;
+    };
 
     let mixed = decode_mixed(&bytes, MixedPolicy::LineLevel);
     assert!(
@@ -180,7 +190,8 @@ fn mixed_ui_pak_112_keeps_paths_and_vietnamese() {
         .trim_ascii_end()
         .to_vec();
 
-    let decoded_line = first_line_with_prefix(&mixed.text, "Image=").expect("có dòng Image= đã giải mã");
+    let decoded_line =
+        first_line_with_prefix(&mixed.text, "Image=").expect("có dòng Image= đã giải mã");
     let decoded_value = decoded_line
         .split_once('=')
         .expect("có dấu =")
@@ -196,11 +207,18 @@ fn mixed_ui_pak_112_keeps_paths_and_vietnamese() {
 
 #[test]
 fn mixed_settings_pak_19_decodes_both_languages() {
-    let Some(archive) = load_pak("settings.pak") else { return };
-    let Some(bytes) = entry_bytes(&archive, 0x0d9a_dd2b) else { return };
+    let Some(archive) = load_pak("settings.pak") else {
+        return;
+    };
+    let Some(bytes) = entry_bytes(&archive, 0x0d9a_dd2b) else {
+        return;
+    };
 
     let mixed = decode_mixed(&bytes, MixedPolicy::LineLevel);
-    assert!(mixed.text.contains("经脉系统"), "phải giải mã comment tiếng Trung");
+    assert!(
+        mixed.text.contains("经脉系统"),
+        "phải giải mã comment tiếng Trung"
+    );
     assert!(
         mixed.text.contains("Hoàn thành chuỗi nhiệm vụ"),
         "phải giải mã chuỗi tiếng Việt"
@@ -294,12 +312,14 @@ fn classification_counts_on_real_ui_pak() {
 /// Đối chiếu vài entry cụ thể đã kiểm tra thủ công.
 #[test]
 fn classification_spot_checks_on_real_entries() {
-    let Some(archive) = load_pak("settings.pak") else { return };
+    let Some(archive) = load_pak("settings.pak") else {
+        return;
+    };
     for (index, expected) in [
         (0usize, TextEncoding::Utf8),
         (5usize, TextEncoding::Tcvn3),
-        (7usize, TextEncoding::Gbk),   // bảng 191 KB: cột/tiêu đề tiếng Trung (CJK run dài 210)
-        (10usize, TextEncoding::Gbk),  // bảng cấu hình tiếng Trung
+        (7usize, TextEncoding::Gbk), // bảng 191 KB: cột/tiêu đề tiếng Trung (CJK run dài 210)
+        (10usize, TextEncoding::Gbk), // bảng cấu hình tiếng Trung
         (19usize, TextEncoding::Tcvn3), // Lua trộn: đa số tiếng Việt (GBK chỉ ở comment)
     ] {
         let entry: &PakEntry = &archive.entries()[index];

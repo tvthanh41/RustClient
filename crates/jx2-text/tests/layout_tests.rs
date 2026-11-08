@@ -56,7 +56,11 @@ fn ac_measures_single_line() {
 
 #[test]
 fn ac_enter_splits_lines() {
-    let result = layout(&rich("A<enter>B<enter/>C"), &Fake, &LayoutOptions::default());
+    let result = layout(
+        &rich("A<enter>B<enter/>C"),
+        &Fake,
+        &LayoutOptions::default(),
+    );
     assert_eq!(result.lines.len(), 3);
     assert_eq!(result.plain_text(), "ABC");
     assert_eq!(result.height, 30.0);
@@ -92,7 +96,10 @@ fn ac_long_word_breaks_at_character() {
     let result = layout(&rich("WWWWW"), &Fake, &options);
     assert!(result.lines.len() >= 3);
     for line in &result.lines {
-        assert!(line.width <= 20.0 + 0.01, "1 glyph/từ dài vẫn có thể tràn nhẹ");
+        assert!(
+            line.width <= 20.0 + 0.01,
+            "1 glyph/từ dài vẫn có thể tràn nhẹ"
+        );
     }
     assert_eq!(result.plain_text(), "WWWWW");
 }
@@ -268,7 +275,8 @@ fn ac_inkfit_never_overlaps_glyphs() {
             }
         }
         assert_eq!(
-            overlaps, 0,
+            overlaps,
+            0,
             "InkFit không được chồng lấn glyph (font {}x{})",
             font.header().cell_width,
             font.header().cell_height

@@ -266,10 +266,13 @@ impl AsfFont {
                 };
                 (len, (byte >> 4) & 0x0F)
             } else {
-                (match byte {
-                    0 => 16,
-                    n => n as usize,
-                }, 0)
+                (
+                    match byte {
+                        0 => 16,
+                        n => n as usize,
+                    },
+                    0,
+                )
             };
 
             if alpha.len() + len > total {

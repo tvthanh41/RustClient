@@ -130,7 +130,11 @@ pub fn looks_like_gbk_text(text: &str) -> bool {
         return false;
     };
 
-    if s.cjk * 2 >= s.non_space {
+    // Nhánh "nửa số ký tự là CJK" chỉ đáng tin khi CJK đứng thành cụm (≥ 2 ký tự liền)
+    // hoặc chuỗi **không có** chữ Latin. Nếu không, một chuỗi TCVN3 như `Tên` (byte
+    // `54 AA 6E`) bị GBK ăn mất `n` và tạo ra **một** CJK lẻ loi (`T猲`) — đúng nửa số
+    // ký tự, khiến heuristic cũ nhận nhầm là tiếng Trung.
+    if s.cjk * 2 >= s.non_space && (s.max_run >= 2 || s.latin == 0) {
         return true;
     }
     if s.max_run >= 3 {
@@ -208,4 +212,30 @@ pub fn decode_gbk_lossy(bytes: &[u8]) -> Cow<'_, str> {
     }
     let (text, _, _) = encoding_rs::GBK.decode(bytes);
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::looks_like_gbk_text;
+
+    #[test]
+    fn isolated_cjk_next_to_latin_is_not_chinese() {
+        // Byte TCVN3 `54 AA 6E` (Tên) bị GBK ăn mất `n` → `T` + U+7332 lẻ loi.
+        assert!(!looks_like_gbk_text("T\u{7332}        T\u{7332}"));
+        assert!(!looks_like_gbk_text("T\u{7332}"));
+    }
+
+    #[test]
+    fn real_chinese_strings_stay_chinese() {
+        assert!(looks_like_gbk_text("失去连接"));
+        assert!(looks_like_gbk_text("取消"));
+        assert!(looks_like_gbk_text("是"), "một ký tự CJK, không có Latin");
+    }
+
+    #[test]
+    fn ascii_and_vietnamese_are_not_chinese() {
+        assert!(!looks_like_gbk_text("Hello world"));
+        assert!(!looks_like_gbk_text("Nguyễn Hoàng"));
+        assert!(!looks_like_gbk_text(""));
+    }
 }

@@ -38,8 +38,8 @@ pub use encoding::tcvn3::{
 };
 pub use error::TextError;
 pub use font::{
-    AsfAlphaMode, AsfFont, AsfHeader, AsfMeasurer, CompositeFont, FallbackFont, FontReport, FontSet,
-    GlyphBitmap, MissingGlyphPolicy, NoFallbackFont, FONT_HASHES,
+    AsfAlphaMode, AsfFont, AsfHeader, AsfMeasurer, CompositeFont, FallbackFont, FontReport,
+    FontSet, GlyphBitmap, MissingGlyphPolicy, NoFallbackFont, FONT_HASHES,
 };
 pub use layout::{
     is_forbidden_at_line_head, layout, measure, AdvanceMode, HAlign, LaidOutGlyph, LayoutLine,
@@ -48,6 +48,6 @@ pub use layout::{
 };
 pub use rich_text::palette::{Rgba8, TextPalette, KINGSOFT_PALETTE};
 pub use rich_text::{
-    KeyHintStyle, LinkTarget, ParseWarning, RichText, Sex, SexText, SpanKind, TagStats, TextContext,
-    TextSpan, TextStyle, UnknownTagPolicy, KEY_HINT_PADDING,
+    KeyHintStyle, LinkTarget, ParseWarning, RichText, Sex, SexText, SpanKind, TagStats,
+    TextContext, TextSpan, TextStyle, UnknownTagPolicy, KEY_HINT_PADDING,
 };

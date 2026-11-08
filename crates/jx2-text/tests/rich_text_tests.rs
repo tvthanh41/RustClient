@@ -133,9 +133,14 @@ fn ac_parse_links_and_nesting() {
     assert!(link_spans[0].clickable);
     assert!(link_spans[1].clickable);
     assert!(link_spans[1].style.underlined, "URL phải gạch chân");
-    assert_eq!(link_spans[2].kind, SpanKind::Link {
-        target: LinkTarget::Item { id: "2,2,2".to_string() }
-    });
+    assert_eq!(
+        link_spans[2].kind,
+        SpanKind::Link {
+            target: LinkTarget::Item {
+                id: "2,2,2".to_string()
+            }
+        }
+    );
 
     // ActionPoint thiếu dấu phẩy → kind rỗng + warning
     let rich = RichText::parse("<ActionPoint=abc>x</ActionPoint>", &ctx());
@@ -160,7 +165,11 @@ fn ac_parse_border_and_style() {
     assert_eq!(rich.spans[1].style.border, None);
 
     // Giá trị hỏng → bỏ qua + warning, không panic
-    for bad in ["<border=999,0,0>x</border>", "<border=1,2>x</border>", "<border=>x</border>"] {
+    for bad in [
+        "<border=999,0,0>x</border>",
+        "<border=1,2>x</border>",
+        "<border=>x</border>",
+    ] {
         let rich = RichText::parse(bad, &ctx());
         assert_eq!(rich.plain_text(), "x", "{bad}");
         assert!(!rich.warnings.is_empty(), "{bad}");
@@ -179,7 +188,10 @@ fn ac_parse_sex_placeholder() {
     let rich = RichText::parse("NpcName: <sex> ngài không sợ sao?", &context);
     assert_eq!(rich.stats.sex, 1);
     assert_eq!(rich.plain_text(), "NpcName: công tử ngài không sợ sao?");
-    assert!(rich.spans.iter().any(|s| matches!(s.kind, SpanKind::SexAddress)));
+    assert!(rich
+        .spans
+        .iter()
+        .any(|s| matches!(s.kind, SpanKind::SexAddress)));
 
     context.sex = Sex::Female;
     let rich = RichText::parse("NpcName: <sex>!", &context);
@@ -188,7 +200,10 @@ fn ac_parse_sex_placeholder() {
     // Mặc định không cấu hình → span rỗng nhưng vẫn giữ vị trí
     let rich = RichText::parse("A<sex>B", &ctx());
     assert_eq!(rich.plain_text(), "AB");
-    assert!(rich.spans.iter().any(|s| matches!(s.kind, SpanKind::SexAddress)));
+    assert!(rich
+        .spans
+        .iter()
+        .any(|s| matches!(s.kind, SpanKind::SexAddress)));
 }
 
 #[test]
@@ -289,10 +304,19 @@ fn ac_parse_plain_text_of_ui_pak_112() {
 
     let plain = rich.plain_text();
     assert!(plain.contains("Ta là nội dung chính"));
-    assert!(!plain.contains("<color"), "không còn thẻ màu trong plain text");
+    assert!(
+        !plain.contains("<color"),
+        "không còn thẻ màu trong plain text"
+    );
     assert!(plain.contains('\n'), "các `<enter/>` phải thành xuống dòng");
     assert_eq!(rich.stats.embedpic, 5);
-    assert!(rich.spans.iter().filter(|s| matches!(s.kind, SpanKind::EmbeddedPic { .. })).count() >= 5);
+    assert!(
+        rich.spans
+            .iter()
+            .filter(|s| matches!(s.kind, SpanKind::EmbeddedPic { .. }))
+            .count()
+            >= 5
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -322,7 +346,10 @@ fn ac_parse_encoded_control_codes() {
     // Span đầu màu đỏ, span cuối về màu mặc định
     assert_eq!(rich.spans[0].style.color, Rgba8::rgb(255, 0, 0));
     assert_eq!(rich.spans.last().unwrap().style.color, Rgba8::WHITE);
-    assert!(rich.spans.iter().any(|s| s.kind == SpanKind::EmbeddedPic { index: 1 }));
+    assert!(rich
+        .spans
+        .iter()
+        .any(|s| s.kind == SpanKind::EmbeddedPic { index: 1 }));
 }
 
 #[test]
@@ -331,14 +358,17 @@ fn ac_parse_encoded_truncated_and_is_encoded() {
     let bytes = [0u8, 0, 0, 0, 0x02, 0xFF];
     let rich = RichText::parse_encoded(&bytes, &ctx());
     assert!(rich.spans.is_empty());
-    assert!(rich.warnings.iter().any(|w| matches!(
-        w,
-        ParseWarning::TruncatedControl { at: 4 }
-    )));
+    assert!(rich
+        .warnings
+        .iter()
+        .any(|w| matches!(w, ParseWarning::TruncatedControl { at: 4 })));
 
     // Ngắn hơn header
     let rich = RichText::parse_encoded(&[0u8, 0, 0], &ctx());
-    assert!(rich.warnings.iter().any(|w| matches!(w, ParseWarning::TruncatedControl { .. })));
+    assert!(rich
+        .warnings
+        .iter()
+        .any(|w| matches!(w, ParseWarning::TruncatedControl { .. })));
 
     assert!(RichText::is_encoded(&[0u8, 0, 0, 0, 0x02, 1, 2, 3, b'A']));
     assert!(!RichText::is_encoded(b"<color=Gold>A"));
@@ -502,8 +532,20 @@ fn ac2_tag_stats_match_raw_tag_counts() {
             }
             let text = decode_mixed(&bytes, MixedPolicy::LineLevel).text;
             for key in [
-                "<color=", "<color>", "<enter", "<sex>", "<ActionPoint=", "</ActionPoint>",
-                "<URL=", "</URL>", "<border=", "</border>", "<item=", "</item>", "<embedpic", "<pic=",
+                "<color=",
+                "<color>",
+                "<enter",
+                "<sex>",
+                "<ActionPoint=",
+                "</ActionPoint>",
+                "<URL=",
+                "</URL>",
+                "<border=",
+                "</border>",
+                "<item=",
+                "</item>",
+                "<embedpic",
+                "<pic=",
             ] {
                 *raw.entry(key).or_insert(0usize) += text.matches(key).count();
             }
@@ -544,8 +586,5 @@ fn ac2_tag_stats_match_raw_tag_counts() {
     assert_eq!(stats.color_reset, raw("<color>") as u32 + 3);
     assert_eq!(stats.enter, raw("<enter") as u32);
     assert_eq!(stats.sex, raw("<sex>") as u32);
-    assert_eq!(
-        stats.embedpic,
-        (raw("<embedpic") + raw("<pic=")) as u32
-    );
+    assert_eq!(stats.embedpic, (raw("<embedpic") + raw("<pic=")) as u32);
 }

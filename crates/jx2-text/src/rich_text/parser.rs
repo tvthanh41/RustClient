@@ -1,10 +1,10 @@
 //! Parser cho chuỗi rich-text dạng nguồn.
 
+use super::palette::Rgba8;
 use super::{
     is_known_tag, LinkTarget, ParseWarning, RichText, SpanKind, TagStats, TextContext, TextSpan,
     TextStyle, MAX_WARNINGS,
 };
-use super::palette::Rgba8;
 
 /// Một thẻ đã bóc tách.
 struct Tag {
@@ -219,10 +219,7 @@ impl<'a> Builder<'a> {
             });
             return;
         }
-        let rgb: Option<Vec<u8>> = parts
-            .iter()
-            .map(|part| part.parse::<u8>().ok())
-            .collect();
+        let rgb: Option<Vec<u8>> = parts.iter().map(|part| part.parse::<u8>().ok()).collect();
         match rgb.as_deref() {
             Some([r, g, b]) => self.border = Some(Rgba8::rgb(*r, *g, *b)),
             _ => self.warn(ParseWarning::InvalidValue {
@@ -269,7 +266,11 @@ impl<'a> Builder<'a> {
         match tag.name.as_str() {
             "color" => {
                 self.flush();
-                if tag.closing || tag.value.as_deref().is_none_or(|v| v.eq_ignore_ascii_case("restore"))
+                if tag.closing
+                    || tag
+                        .value
+                        .as_deref()
+                        .is_none_or(|v| v.eq_ignore_ascii_case("restore"))
                 {
                     self.stats.color_reset += 1;
                     self.reset_color();

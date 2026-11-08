@@ -6,6 +6,7 @@ Cargo.lock
 # Thư mục phân tích/nghiên cứu cục bộ (không commit)
 .research/
 .dsh-acl-report/
+.codegraph/
 
 # Binary/archive lấy từ server (Bishop/Gateway...) - không commit
 /ServerFiles/

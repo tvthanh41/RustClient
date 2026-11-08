@@ -11,13 +11,13 @@ use std::path::Path;
 
 use jx2_vfs::PakArchive;
 
+use crate::error::TextError;
+use crate::layout::{AdvanceMode, TextMeasurer};
+use asf::BASE_LETTER;
 pub use asf::{
     AsfAlphaMode, AsfFont, AsfHeader, GlyphBitmap, ASF_GLYPH_COUNT, ASF_HEADER_SIZE, ASF_MAGIC,
 };
 pub use fallback::{CompositeFont, FallbackFont, FontReport, NoFallbackFont};
-use asf::BASE_LETTER;
-use crate::error::TextError;
-use crate::layout::{AdvanceMode, TextMeasurer};
 
 /// Hash Kingsoft của 3 font trong `font.pak` (16×16, 12×12, 14×14).
 pub const FONT_HASHES: [u32; 3] = [0x0c4a_456c, 0x310f_02b4, 0x32e8_e588];
@@ -40,11 +40,7 @@ impl MissingGlyphPolicy {
     /// # Lỗi
     ///
     /// Trả [`TextError`] nếu dữ liệu glyph hỏng.
-    pub fn resolve(
-        &self,
-        font: &AsfFont,
-        code: u16,
-    ) -> Result<Option<GlyphBitmap>, TextError> {
+    pub fn resolve(&self, font: &AsfFont, code: u16) -> Result<Option<GlyphBitmap>, TextError> {
         match self {
             MissingGlyphPolicy::Blank => font.glyph(code),
             MissingGlyphPolicy::BaseLetter => {

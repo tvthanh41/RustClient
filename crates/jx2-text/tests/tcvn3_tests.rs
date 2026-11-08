@@ -53,7 +53,11 @@ const EXPECTED_HIGH: [char; 128] = [
 #[test]
 fn ac1_table_matches_authoritative_reference() {
     assert_eq!(TCVN3_HIGH_TABLE.len(), EXPECTED_HIGH.len());
-    for (i, (actual, expected)) in TCVN3_HIGH_TABLE.iter().zip(EXPECTED_HIGH.iter()).enumerate() {
+    for (i, (actual, expected)) in TCVN3_HIGH_TABLE
+        .iter()
+        .zip(EXPECTED_HIGH.iter())
+        .enumerate()
+    {
         let byte = 0x80 + i as u8;
         assert_eq!(
             actual, expected,
@@ -110,13 +114,17 @@ fn ac2_real_vietnamese_words() {
 fn ac3_roundtrip_is_total_on_both_directions() {
     for b in 0u8..=0xFF {
         let ch = tcvn3_byte_to_char(b);
-        assert_eq!(char_to_tcvn3(ch), Some(b), "byte 0x{b:02X} không round-trip");
+        assert_eq!(
+            char_to_tcvn3(ch),
+            Some(b),
+            "byte 0x{b:02X} không round-trip"
+        );
     }
 
     for (i, &ch) in TCVN3_HIGH_TABLE.iter().enumerate() {
         let s = ch.to_string();
-        let byte = utf8_to_tcvn3(&s, TcvnEncodeMode::Strict)
-            .expect("ký tự thuộc bảng phải mã hóa được");
+        let byte =
+            utf8_to_tcvn3(&s, TcvnEncodeMode::Strict).expect("ký tự thuộc bảng phải mã hóa được");
         assert_eq!(&*byte, &[0x80 + i as u8][..]);
     }
 }

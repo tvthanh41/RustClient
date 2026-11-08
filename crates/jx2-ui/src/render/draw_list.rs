@@ -1,0 +1,582 @@
+//! Dựng **draw list** thuần CPU từ cây widget.
+//!
+//! Draw list là dữ liệu thuần (không GPU, không decode ảnh) nên kiểm thử được 100%
+//! không cần adapter WGPU. Renderer ([`super::renderer::UiRenderer`]) chỉ việc:
+//! 1. đổi [`SpriteKey`] thành UV trong atlas sprite,
+//! 2. đổi [`UiTextCmd`] thành vertex glyph,
+//! 3. phát `draw` theo đúng thứ tự và cắt theo `scissor`.
+//!
+//! ## Thứ tự vẽ
+//! Duyệt **xuôi** theo thứ tự khai báo (cha trước, con sau; anh em trước sau đúng
+//! thứ tự file) — widget khai báo sau nằm trên. Đây là nghịch đảo của `hit_test`
+//! (duyệt ngược), đúng quy ước z-order của Task-10-02 (U1 — vẫn là suy luận).
+//!
+//! ## Nguồn dữ liệu cho từng lớp
+//! | Lớp | Vẽ gì |
+//! | :--- | :--- |
+//! | `WndImage`, `WndImageBg`, `WndImageEffect`, `WndMovingImage`, `Jigsaw*` | quad sprite (`Image` + `Frame`) |
+//! | `WndWindow` | quad sprite nếu có `Image` (một số cửa sổ vẽ nền trực tiếp) |
+//! | `WndButton`, `WndLabeledBtn/Button`, `WndPureTextBtn`, `WndHelpButton` | quad sprite + nhãn chữ (`$Label`/`$Text`) |
+//! | `WndText`, `WndRichText`, `WndPrefixText`, `WndEdit` | lệnh chữ (`$Text`, có `$PrefixText` ghép trước) |
+//! | `WndObjectBox` | quad nền theo `BorderColor` (nếu có) |
+//! | còn lại | không vẽ trực tiếp |
+
+use std::sync::Arc;
+
+use jx2_vfs::hash_bytes;
+
+use crate::geometry::RectI;
+use crate::tree::{UiTree, WidgetFlags, WidgetId};
+use crate::widgets::button::button_spec;
+use crate::widgets::edit::EditOverlay;
+use crate::widgets::image::{self, image_spec, moving_frame_at, moving_image_spec};
+use crate::widgets::registry::{is_button_class, is_sprite_class};
+use crate::widgets::text::text_spec;
+
+/// Khoá một khung sprite: mã băm đường dẫn + chỉ số khung.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SpriteKey {
+    /// Mã băm đường dẫn tài nguyên (`g_FileNameHash` của byte GBK gốc).
+    pub hash: u32,
+    /// Chỉ số khung trong file `.spr`.
+    pub frame: u16,
+}
+
+impl SpriteKey {
+    /// Khoá "pixel trắng" 1×1 dùng cho quad đặc (caret, nền vùng chọn, viền…).
+    ///
+    /// Atlas luôn đóng gói sẵn một pixel trắng dưới khoá này (xem
+    /// [`crate::render::atlas::UiSpriteAtlas::new`]) nên mọi quad đặc đều đi chung
+    /// một texture với sprite — không cần pipeline thứ hai.
+    pub const SOLID: Self = Self { hash: 0, frame: 0 };
+
+    /// Tạo khoá.
+    pub const fn new(hash: u32, frame: u16) -> Self {
+        Self { hash, frame }
+    }
+
+    /// Tạo khoá từ byte đường dẫn và chỉ số khung.
+    pub fn from_path_bytes(path: &[u8], frame: u16) -> Self {
+        Self {
+            hash: hash_bytes(path),
+            frame,
+        }
+    }
+
+    /// Tạo khoá từ chuỗi đường dẫn (UTF-8) — dùng cho test; dữ liệu thật phải dùng
+    /// byte GBK gốc qua [`SpriteKey::from_path_bytes`].
+    pub fn from_path(path: &str, frame: u16) -> Self {
+        Self::from_path_bytes(path.as_bytes(), frame)
+    }
+}
+
+/// Một quad sprite cần vẽ.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UiQuad {
+    /// Widget nguồn.
+    pub widget: WidgetId,
+    /// Khung sprite.
+    pub key: SpriteKey,
+    /// Đích trên màn hình (pixel).
+    pub dst: RectI,
+    /// Màu nhân (RGBA); trắng đục = giữ nguyên ảnh gốc.
+    pub tint: [u8; 4],
+    /// Vùng cắt hiệu lực.
+    pub scissor: RectI,
+    /// `Strentch=1` — kéo giãn sprite theo `dst` (nếu `false`, dùng kích thước gốc
+    /// của khung và canh theo `dst`).
+    pub stretch: bool,
+    /// Vùng nguồn con trong sprite (`Segment` của `Jigsaw2`).
+    ///
+    /// `None` = dùng toàn bộ khung. Khi có, renderer co UV theo tỉ lệ vùng này.
+    pub src: Option<RectI>,
+}
+
+/// Một lệnh vẽ chữ.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UiTextCmd {
+    /// Widget nguồn.
+    pub widget: WidgetId,
+    /// Nội dung hiển thị (đã giải mã TCVN3/GBK).
+    pub text: Arc<str>,
+    /// Cỡ font (chiều cao ô, 12/13/14/15/16).
+    pub font: u16,
+    /// Màu chữ RGB.
+    pub color: [u8; 3],
+    /// Màu viền (nếu có).
+    pub border: Option<[u8; 3]>,
+    /// Khung chứa.
+    pub rect: RectI,
+    /// Căn ngang: 0=trái, 1=giữa, 2=phải.
+    pub h_align: u8,
+    /// Căn dọc: 0=trên, 1=giữa, 2=dưới.
+    pub v_align: u8,
+    /// Cho phép nhiều dòng.
+    pub multiline: bool,
+    /// Khoảng cách dòng thêm (px).
+    pub row_space: i32,
+    /// Vùng cắt hiệu lực.
+    pub scissor: RectI,
+}
+
+/// Một mục trong draw list, giữ đúng thứ tự vẽ.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DrawItem {
+    /// Quad sprite.
+    Quad(UiQuad),
+    /// Lệnh chữ.
+    Text(UiTextCmd),
+}
+
+/// Thống kê một lượt dựng draw list.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DrawStats {
+    /// Số quad sprite.
+    pub quads: usize,
+    /// Số lệnh chữ.
+    pub texts: usize,
+    /// Số widget bị bỏ vì ẩn/giữ chỗ.
+    pub skipped_hidden: usize,
+    /// Số widget bị bỏ vì vùng cắt rỗng.
+    pub skipped_clipped: usize,
+    /// Số widget bị bỏ vì không có gì để vẽ.
+    pub skipped_empty: usize,
+    /// Số widget đã duyệt.
+    pub visited: usize,
+}
+
+/// Danh sách vẽ của một màn hình.
+#[derive(Debug, Clone, Default)]
+pub struct DrawList {
+    /// Các mục theo thứ tự vẽ.
+    pub items: Vec<DrawItem>,
+    /// Thống kê.
+    pub stats: DrawStats,
+}
+
+impl DrawList {
+    /// Số mục.
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    /// Không có mục nào.
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// Duyệt các quad sprite (bỏ qua chữ).
+    pub fn quads(&self) -> impl Iterator<Item = &UiQuad> {
+        self.items.iter().filter_map(|item| match item {
+            DrawItem::Quad(quad) => Some(quad),
+            DrawItem::Text(_) => None,
+        })
+    }
+
+    /// Duyệt các lệnh chữ.
+    pub fn texts(&self) -> impl Iterator<Item = &UiTextCmd> {
+        self.items.iter().filter_map(|item| match item {
+            DrawItem::Text(text) => Some(text),
+            DrawItem::Quad(_) => None,
+        })
+    }
+
+    /// Tập khoá sprite cần nạp (không trùng).
+    pub fn sprite_keys(&self) -> Vec<SpriteKey> {
+        let mut keys: Vec<SpriteKey> = self.quads().map(|quad| quad.key).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        keys
+    }
+}
+
+/// Thêm nền + viền các ô của `WndObjectMatrix`/`WndRoomMatrix`.
+///
+/// Ô có nền `HaveBgColor` vẽ quad đặc; viền vẽ 1 px mỗi cạnh bằng cùng pixel `SOLID`.
+pub fn append_matrix_cells(
+    list: &mut DrawList,
+    widget: WidgetId,
+    cells: &[crate::widgets::object_matrix::MatrixCell],
+    background: Option<[u8; 3]>,
+    border: [u8; 4],
+    scissor: RectI,
+) {
+    for cell in cells {
+        if let Some(color) = background {
+            list.items.push(DrawItem::Quad(UiQuad {
+                widget,
+                key: SpriteKey::SOLID,
+                dst: cell.rect,
+                tint: [color[0], color[1], color[2], 255],
+                scissor,
+                stretch: true,
+                src: None,
+            }));
+            list.stats.quads += 1;
+        }
+        let edges = [
+            RectI::new(cell.rect.x, cell.rect.y, cell.rect.width, 1),
+            RectI::new(
+                cell.rect.x,
+                cell.rect.y + cell.rect.height - 1,
+                cell.rect.width,
+                1,
+            ),
+            RectI::new(cell.rect.x, cell.rect.y, 1, cell.rect.height),
+            RectI::new(
+                cell.rect.x + cell.rect.width - 1,
+                cell.rect.y,
+                1,
+                cell.rect.height,
+            ),
+        ];
+        for edge in edges {
+            list.items.push(DrawItem::Quad(UiQuad {
+                widget,
+                key: SpriteKey::SOLID,
+                dst: edge,
+                tint: border,
+                scissor,
+                stretch: true,
+                src: None,
+            }));
+            list.stats.quads += 1;
+        }
+    }
+}
+
+/// Thêm ghép mảnh (`Jigsaw2`): vẽ **một vùng con** của sprite vào khung widget.
+pub fn append_jigsaw(
+    list: &mut DrawList,
+    widget: WidgetId,
+    spec: &crate::widgets::jigsaw::JigsawSpec,
+    dst: RectI,
+    scissor: RectI,
+) -> bool {
+    list.items.push(DrawItem::Quad(UiQuad {
+        widget,
+        key: spec.key,
+        dst,
+        tint: [255, 255, 255, 255],
+        scissor,
+        stretch: spec.stretch,
+        src: spec.segment,
+    }));
+    list.stats.quads += 1;
+    true
+}
+/// Thêm thumb của thanh cuộn (quad đặc) vào draw list.
+///
+/// `range` là `(begin, end)` **tương đối so với gốc `rect`** — vì `SlideBegin/SlideEnd`
+/// trong dữ liệu là toạ độ trong phạm vi widget thanh cuộn (`0..height`), không phải
+/// toạ độ màn hình.
+pub fn append_scroll_thumb(
+    list: &mut DrawList,
+    widget: WidgetId,
+    rect: RectI,
+    axis: crate::widgets::scroll::ScrollAxis,
+    range: (i32, i32),
+    color: [u8; 4],
+    scissor: RectI,
+) {
+    let (begin, end) = (range.0.min(range.1), range.0.max(range.1));
+    let length = (end - begin).max(1);
+    let dst = match axis {
+        crate::widgets::scroll::ScrollAxis::Vertical => {
+            RectI::new(rect.x, rect.y + begin, rect.width.max(1), length)
+        }
+        crate::widgets::scroll::ScrollAxis::Horizontal => {
+            RectI::new(rect.x + begin, rect.y, length, rect.height.max(1))
+        }
+    };
+    list.items.push(DrawItem::Quad(UiQuad {
+        widget,
+        key: SpriteKey::SOLID,
+        dst,
+        tint: color,
+        scissor,
+        stretch: true,
+        src: None,
+    }));
+    list.stats.quads += 1;
+}
+
+/// Thêm các dòng danh sách (nền chọn + chữ) vào draw list.
+pub fn append_list_rows(
+    list: &mut DrawList,
+    widget: WidgetId,
+    rows: &[crate::widgets::list::ListRow],
+    font: u16,
+    h_align: u8,
+    v_align: u8,
+    scissor: RectI,
+) {
+    for row in rows {
+        if let Some(background) = row.background {
+            list.items.push(DrawItem::Quad(UiQuad {
+                widget,
+                key: SpriteKey::SOLID,
+                dst: row.rect,
+                tint: [background[0], background[1], background[2], 200],
+                scissor,
+                stretch: true,
+                src: None,
+            }));
+            list.stats.quads += 1;
+        }
+        list.items.push(DrawItem::Text(UiTextCmd {
+            widget,
+            text: std::sync::Arc::from(row.text.as_str()),
+            font,
+            color: row.color,
+            border: row.border,
+            rect: row.rect,
+            h_align,
+            v_align,
+            multiline: false,
+            row_space: 0,
+            scissor,
+        }));
+        list.stats.texts += 1;
+    }
+}
+
+/// Thêm lớp phủ của ô nhập (nền vùng chọn + caret) vào cuối draw list.
+///
+/// Dùng pixel trắng [`SpriteKey::SOLID`] nên đi chung atlas với sprite — không cần
+/// pipeline riêng cho hình chữ nhật đặc.
+pub fn append_edit_overlay(list: &mut DrawList, widget: WidgetId, overlay: &EditOverlay) {
+    let rect = overlay.rect;
+    // Nền vùng chọn (nếu có chọn khối).
+    if let Some((x0, x1)) = overlay.selection {
+        let left = x0.min(x1);
+        let width = (x1 - x0).abs().max(1);
+        list.items.push(DrawItem::Quad(UiQuad {
+            widget,
+            key: SpriteKey::SOLID,
+            dst: RectI::new(left, rect.y + 2, width, (rect.height - 4).max(1)),
+            tint: overlay.selection_color,
+            scissor: overlay.scissor,
+            stretch: true,
+            src: None,
+        }));
+        list.stats.quads += 1;
+    }
+    // Caret 1 px.
+    if overlay.caret_visible {
+        list.items.push(DrawItem::Quad(UiQuad {
+            widget,
+            key: SpriteKey::SOLID,
+            dst: RectI::new(overlay.caret_x, rect.y + 2, 1, (rect.height - 4).max(1)),
+            tint: overlay.caret_color,
+            scissor: overlay.scissor,
+            stretch: true,
+            src: None,
+        }));
+        list.stats.quads += 1;
+    }
+}
+
+/// Dựng draw list cho toàn bộ cây tại thời điểm `elapsed_ms` (dùng cho ảnh động).
+pub fn build_draw_list_at(tree: &UiTree, elapsed_ms: u32) -> DrawList {
+    let mut list = DrawList::default();
+    for root in tree.roots() {
+        visit(tree, *root, &mut list, 0, elapsed_ms);
+    }
+    list
+}
+
+/// Dựng draw list ở thời điểm 0 (khung hình đầu của ảnh động).
+pub fn build_draw_list(tree: &UiTree) -> DrawList {
+    build_draw_list_at(tree, 0)
+}
+
+/// Thu **mọi** khung sprite mà cây có thể cần vẽ, gồm mọi trạng thái nút.
+///
+/// Dùng để nạp sẵn atlas: khi người dùng hover/bấm, `frame_for_state` đổi sang
+/// `Over`/`Down`/`DisableFrame`; nếu chỉ nạp khung hiện tại thì atlas sẽ thiếu.
+pub fn collect_sprite_keys(tree: &UiTree) -> Vec<SpriteKey> {
+    let mut keys = Vec::new();
+    for widget in tree.arena().iter() {
+        if widget
+            .flags
+            .intersects(WidgetFlags::HIDDEN | WidgetFlags::DUMMY)
+        {
+            continue;
+        }
+        if !is_sprite_class(&widget.class) {
+            continue;
+        }
+
+        // Ảnh động: nạp toàn bộ khung `_ImageNN`.
+        if let Some(spec) = moving_image_spec(widget) {
+            keys.extend(spec.frames.iter().copied());
+        }
+
+        let Some(path) = widget.props.get_bytes("Image") else {
+            continue;
+        };
+        if path.is_empty() {
+            continue;
+        }
+        keys.push(SpriteKey::from_path_bytes(path, 0));
+        for key in ["Frame", "Up", "Down", "Over", "OverFrame", "DisableFrame"] {
+            if let Some(frame) = widget.props.get_i32(key) {
+                if frame >= 0 {
+                    keys.push(SpriteKey::from_path_bytes(path, image::clamp_frame(frame)));
+                }
+            }
+        }
+    }
+    keys.sort_unstable();
+    keys.dedup();
+    keys
+}
+
+fn visit(tree: &UiTree, id: WidgetId, list: &mut DrawList, depth: usize, elapsed_ms: u32) {
+    if depth > 128 {
+        return;
+    }
+    list.stats.visited += 1;
+    let Some(widget) = tree.widget(id) else {
+        return;
+    };
+
+    if widget
+        .flags
+        .intersects(WidgetFlags::HIDDEN | WidgetFlags::DUMMY)
+    {
+        list.stats.skipped_hidden += 1;
+        return;
+    }
+    if widget.absolute.is_empty() || widget.clip.is_empty() {
+        list.stats.skipped_clipped += 1;
+        return;
+    }
+
+    let before = list.items.len();
+    emit_widget(tree, id, &mut list.items, &mut list.stats, elapsed_ms);
+    let emitted = list.items.len() > before;
+
+    if !emitted {
+        list.stats.skipped_empty += 1;
+    }
+
+    let children: Vec<WidgetId> = tree.children(id).map(|child| child.id).collect();
+    for child in children {
+        visit(tree, child, list, depth + 1, elapsed_ms);
+    }
+}
+
+fn emit_widget(
+    tree: &UiTree,
+    id: WidgetId,
+    items: &mut Vec<DrawItem>,
+    stats: &mut DrawStats,
+    elapsed_ms: u32,
+) {
+    let Some(widget) = tree.widget(id) else {
+        return;
+    };
+    let scissor = widget.clip;
+
+    // 1. Sprite: ưu tiên chuỗi động `_ImageNN`, ngược lại ảnh tĩnh `Image`.
+    //
+    // Lưu ý dữ liệu thật: section dùng `_ImageNN` **không** khai báo
+    // `._WndType=WndMovingImage` (ví dụ `[PetViewBgs]` hoàn toàn không có `._WndType`
+    // ⇒ `WndWindow`), nên phải dò `_ImageNN` trước thay vì chỉ dựa vào lớp.
+    if is_sprite_class(&widget.class) {
+        let quad = if let Some(spec) = moving_image_spec(widget) {
+            moving_frame_at(&spec, elapsed_ms)
+                .map(|key| (key, spec.offset, spec.stretch, [255u8, 255, 255, 255]))
+        } else {
+            image_spec(widget).map(|spec| (spec.key, (0, 0), spec.stretch, spec.tint))
+        };
+        if let Some((key, offset, stretch, tint)) = quad {
+            let dst = widget.absolute.translate(offset.0, offset.1);
+            items.push(DrawItem::Quad(UiQuad {
+                widget: id,
+                key,
+                dst,
+                tint,
+                scissor,
+                stretch,
+                src: None,
+            }));
+            stats.quads += 1;
+        }
+    }
+
+    // 2. Chữ: nút dùng `button_spec` (màu theo trạng thái + `LabelYOffset`),
+    //    các lớp khác dùng `text_spec`.
+    if is_button_class(&widget.class) {
+        if let Some(button) = button_spec(widget) {
+            if let Some(label) = button.label {
+                // `LabelYOffset` = khoảng chèn từ mép TRÊN của nút (đo: 76% mẫu có
+                // `offset ≈ (Height − Font)/2`, tức chính là vị trí căn giữa). Vì thế
+                // khi khoá có mặt thì neo trên + offset, khi thiếu mới căn giữa.
+                let (rect, v_align) = match label.y_offset {
+                    Some(offset) => (widget.absolute.translate(0, offset), 0),
+                    None => (widget.absolute, label.v_align),
+                };
+                items.push(DrawItem::Text(UiTextCmd {
+                    widget: id,
+                    text: label.text,
+                    font: label.font,
+                    color: label.color,
+                    border: label.border,
+                    rect,
+                    h_align: label.h_align,
+                    v_align,
+                    multiline: false,
+                    row_space: 0,
+                    scissor,
+                }));
+                stats.texts += 1;
+            }
+        }
+    } else if let Some(spec) = text_spec(widget) {
+        items.push(DrawItem::Text(UiTextCmd {
+            widget: id,
+            text: spec.text,
+            font: spec.font,
+            color: spec.color,
+            border: spec.border,
+            rect: widget.absolute,
+            h_align: spec.h_align,
+            v_align: spec.v_align,
+            multiline: spec.multiline,
+            row_space: spec.row_space,
+            scissor,
+        }));
+        stats.texts += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::WndClass;
+    use crate::widgets::registry::is_button_class;
+
+    #[test]
+    fn sprite_key_hashes_raw_bytes() {
+        let key = SpriteKey::from_path_bytes(b"\\UImage\\abc\\x.spr", 3);
+        assert_eq!(key.frame, 3);
+        assert_eq!(key.hash, hash_bytes(b"\\UImage\\abc\\x.spr"));
+    }
+
+    #[test]
+    fn sprite_class_matrix_comes_from_registry() {
+        assert!(is_sprite_class(&WndClass::WndImage));
+        assert!(is_sprite_class(&WndClass::WndButton));
+        assert!(!is_sprite_class(&WndClass::WndText));
+        assert!(!is_sprite_class(&WndClass::WndScrollPanel));
+    }
+
+    #[test]
+    fn button_classes_are_recognised() {
+        assert!(is_button_class(&WndClass::WndLabeledButton));
+        assert!(!is_button_class(&WndClass::WndImage));
+    }
+}
