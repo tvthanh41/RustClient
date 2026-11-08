@@ -62,10 +62,7 @@ fn ac1_cjk_is_missing_but_advance_is_cell() {
     let report = font.report("经脉系统");
     assert_eq!(report.total, 4);
     assert_eq!(report.missing_count, 4);
-    assert_eq!(
-        report.missing_sample,
-        vec!['经', '脉', '系', '统']
-    );
+    assert_eq!(report.missing_sample, vec!['经', '脉', '系', '统']);
     assert!(!report.is_complete());
 }
 
@@ -113,10 +110,9 @@ fn ac3_report_and_single_line_log_do_not_panic() {
 fn ac4_no_new_dependency() {
     // Kiểm tra tĩnh: fallback chỉ dùng std + crate hiện có.
     // (Lệnh `cargo tree -p jx2-text` được chạy thủ công trong báo cáo task.)
-    let manifest = std::fs::read_to_string(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
-    )
-    .expect("đọc Cargo.toml");
+    let manifest =
+        std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
+            .expect("đọc Cargo.toml");
     for forbidden in ["ab_glyph", "fontdb", "rusttype", "swash"] {
         assert!(
             !manifest.contains(forbidden),
@@ -138,7 +134,11 @@ fn ac5_fallback_plugin_works() {
     let glyph = composite.glyph('经' as u32).expect("fallback có glyph");
     assert_eq!((glyph.width, glyph.height), (1, 1));
     assert!(!composite.missing('经' as u32));
-    assert_eq!(composite.advance('经' as u32), 7.5, "ưu tiên advance của fallback");
+    assert_eq!(
+        composite.advance('经' as u32),
+        7.5,
+        "ưu tiên advance của fallback"
+    );
 
     // Ký tự Việt vẫn dùng font chính (không bị fallback thay)
     let viet = composite.glyph('ệ' as u32).expect("glyph ệ");
@@ -185,11 +185,8 @@ fn advance_mode_is_respected() {
     let primary = font.primary().clone();
     let cell = f32::from(primary.header().cell_width);
 
-    let half = CompositeFont::with_fallback(
-        primary.clone(),
-        Box::new(FakeFallback),
-    )
-    .with_advance_mode(AdvanceMode::HalfCell);
+    let half = CompositeFont::with_fallback(primary.clone(), Box::new(FakeFallback))
+        .with_advance_mode(AdvanceMode::HalfCell);
 
     // ASCII = cell/2 ở HalfCell
     assert_eq!(half.advance('A' as u32), (cell * 0.5).round());

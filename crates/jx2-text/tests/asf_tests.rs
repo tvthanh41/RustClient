@@ -187,8 +187,8 @@ fn ac4_vietnamese_glyphs_present() {
 
     for font in set.fonts() {
         for code in [
-            0xA1u16, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9, 0xAB, 0xAC, 0xAD, 0xAE,
-            0xD6, 0xE2,
+            0xA1u16, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9, 0xAB, 0xAC, 0xAD, 0xAE, 0xD6,
+            0xE2,
         ] {
             assert!(!font.is_blank(code), "glyph 0x{code:02X} phải tồn tại");
             assert!(
@@ -212,9 +212,9 @@ fn ac5_blank_codes_are_exact() {
         }
         set.insert(0x7F);
         for code in [
-            0x80u16, 0x81, 0x82, 0x83, 0x84, 0x87, 0x8C, 0x8D, 0x8E, 0x8F, 0x90, 0x98, 0x99,
-            0x9E, 0x9F, 0xA0, 0xAF, 0xB1, 0xB2, 0xB3, 0xB4, 0xBA, 0xBF, 0xC5, 0xCD, 0xD9, 0xE0,
-            0xF0, 0xFF,
+            0x80u16, 0x81, 0x82, 0x83, 0x84, 0x87, 0x8C, 0x8D, 0x8E, 0x8F, 0x90, 0x98, 0x99, 0x9E,
+            0x9F, 0xA0, 0xAF, 0xB1, 0xB2, 0xB3, 0xB4, 0xBA, 0xBF, 0xC5, 0xCD, 0xD9, 0xE0, 0xF0,
+            0xFF,
         ] {
             set.insert(code);
         }
@@ -248,7 +248,10 @@ fn binarize_alpha_mode() {
     };
 
     let exact_bitmap = font16(&exact).glyph(0x41).unwrap().unwrap();
-    assert!(exact_bitmap.alpha.iter().all(|&a| matches!(a, 0 | 136 | 238)));
+    assert!(exact_bitmap
+        .alpha
+        .iter()
+        .all(|&a| matches!(a, 0 | 136 | 238)));
 
     let binary_bitmap = font16(&binarized).glyph(0x41).unwrap().unwrap();
     assert!(binary_bitmap.alpha.iter().all(|&a| a == 0 || a == 255));
@@ -274,10 +277,7 @@ fn missing_glyph_policies() {
 
     // Á (0x83) là blank trong font
     assert!(font.is_blank(0x83));
-    assert_eq!(
-        MissingGlyphPolicy::Blank.resolve(font, 0x83).unwrap(),
-        None
-    );
+    assert_eq!(MissingGlyphPolicy::Blank.resolve(font, 0x83).unwrap(), None);
 
     // BaseLetter: Á → A
     let substituted = MissingGlyphPolicy::BaseLetter
@@ -319,7 +319,15 @@ fn missing_glyph_policies() {
 fn font_selection_by_requested_size() {
     let Some(set) = load_fonts() else { return };
 
-    for (requested, expected) in [(12u16, 12u16), (13, 12), (14, 14), (15, 14), (16, 16), (8, 12), (32, 16)] {
+    for (requested, expected) in [
+        (12u16, 12u16),
+        (13, 12),
+        (14, 14),
+        (15, 14),
+        (16, 16),
+        (8, 12),
+        (32, 16),
+    ] {
         let font = set.select(requested).expect("có font");
         assert_eq!(
             font.header().cell_height,
@@ -355,19 +363,25 @@ fn invalid_asf_data_is_rejected() {
     bad[0] = b'X';
     assert!(matches!(
         AsfFont::parse(&bad, AsfAlphaMode::Exact),
-        Err(TextError::InvalidAsf { reason: "bad-magic" })
+        Err(TextError::InvalidAsf {
+            reason: "bad-magic"
+        })
     ));
 
     // Quá ngắn
     assert!(matches!(
         AsfFont::parse(&[0u8; 8], AsfAlphaMode::Exact),
-        Err(TextError::InvalidAsf { reason: "header-too-short" })
+        Err(TextError::InvalidAsf {
+            reason: "header-too-short"
+        })
     ));
 
     // Ô ký tự 0
     assert!(matches!(
         AsfFont::parse(&build_asf(&[0, 0], 8, 0), AsfAlphaMode::Exact),
-        Err(TextError::InvalidAsf { reason: "zero-cell-size" })
+        Err(TextError::InvalidAsf {
+            reason: "zero-cell-size"
+        })
     ));
 
     // Kích thước sai (thừa 1 byte)
@@ -375,19 +389,25 @@ fn invalid_asf_data_is_rejected() {
     bad.push(0);
     assert!(matches!(
         AsfFont::parse(&bad, AsfAlphaMode::Exact),
-        Err(TextError::InvalidAsf { reason: "size-mismatch" })
+        Err(TextError::InvalidAsf {
+            reason: "size-mismatch"
+        })
     ));
 
     // Offset vượt vùng dữ liệu
     assert!(matches!(
         AsfFont::parse(&build_asf(&[0, 9], 8, 16), AsfAlphaMode::Exact),
-        Err(TextError::InvalidAsf { reason: "offset-out-of-range" })
+        Err(TextError::InvalidAsf {
+            reason: "offset-out-of-range"
+        })
     ));
 
     // Offset không tăng dần
     assert!(matches!(
         AsfFont::parse(&build_asf(&[4, 2], 8, 16), AsfAlphaMode::Exact),
-        Err(TextError::InvalidAsf { reason: "offsets-not-ascending" })
+        Err(TextError::InvalidAsf {
+            reason: "offsets-not-ascending"
+        })
     ));
 
     // glyph_count = 0
@@ -395,7 +415,9 @@ fn invalid_asf_data_is_rejected() {
     bytes[8..12].copy_from_slice(&0u32.to_le_bytes());
     assert!(matches!(
         AsfFont::parse(&bytes, AsfAlphaMode::Exact),
-        Err(TextError::InvalidAsf { reason: "zero-glyphs" })
+        Err(TextError::InvalidAsf {
+            reason: "zero-glyphs"
+        })
     ));
 }
 

@@ -210,11 +210,7 @@ struct PendingGlyph {
 
 /// Dàn trang một [`RichText`].
 #[must_use]
-pub fn layout(
-    rich: &RichText,
-    measurer: &dyn TextMeasurer,
-    options: &LayoutOptions,
-) -> TextLayout {
+pub fn layout(rich: &RichText, measurer: &dyn TextMeasurer, options: &LayoutOptions) -> TextLayout {
     let line_height = measurer.line_height() + options.row_space.max(0.0);
     // Đơn vị Kingsoft: 1 đơn vị = font_size / 2 pixel.
     let font_size = measurer.line_height().max(1.0);
@@ -230,7 +226,11 @@ pub fn layout(
         for ch in span.text.chars() {
             let code = ch as u32;
             if ch == '\n' {
-                lines.push(finalize_line(std::mem::take(&mut current), line_width, line_height));
+                lines.push(finalize_line(
+                    std::mem::take(&mut current),
+                    line_width,
+                    line_height,
+                ));
                 line_width = 0.0;
                 line_units = 0.0;
                 continue;
@@ -307,12 +307,9 @@ pub fn layout(
     }
 
     // Căn lề + tọa độ y
-    let container = options.max_width.unwrap_or_else(|| {
-        lines
-            .iter()
-            .map(|l| l.width)
-            .fold(0.0f32, f32::max)
-    });
+    let container = options
+        .max_width
+        .unwrap_or_else(|| lines.iter().map(|l| l.width).fold(0.0f32, f32::max));
     let align = effective_align(options);
     let block_height = lines.len() as f32 * line_height;
     let y_offset = match (options.v_align, options.box_height) {

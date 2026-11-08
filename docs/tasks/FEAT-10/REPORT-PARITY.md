@@ -43,7 +43,7 @@ otp_input 0xEDFA442B: 10 widget,  11 mục vẽ,   2 quad (thiếu 0), 9 chữ, 
 | # | Hiện tượng | Màn hình | Bằng chứng | Giả thuyết nguyên nhân | Trạng thái |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | D1 | ~~Chữ tiếng Việt bị mất dấu thành `?`~~ — **ĐÍNH CHÍNH 2026-11-08: KHÔNG PHẢI LỖI** | `0x76CBE8C8` | Ảnh phóng to 5× (`rank_text_zoom.png`) cho thấy rõ **`Tổng`** và **`Thuyết minh`** đúng dấu; ký tự `ổ`/`ế` ở font bitmap 6 px trông giống `?` khi xem ở tỉ lệ 1:1 | Tôi đọc sai glyph nhỏ, kết luận vội | **Đã rút** — U29 chuyển thành "không phải lỗi" |
-| D2 | Tiêu đề cột chỉ còn **1 glyph `T`** (không phải "Tên") | `0x76CBE8C8` | Ảnh phóng to 10× (`rank_header_zoom.png`): mỗi cột đúng 1 ký tự `T`, cách nhau ~63 px; chuỗi trong INI: `$Text=Tên        Tên        Tên        Tên` | **Chưa chốt**: (a) widget hẹp ⇒ `ellipsis` cắt còn 1 ký tự, hoặc (b) dữ liệu tách cột bằng khoảng trắng và tầng vẽ chưa chia cột | **Mở** — ghi U30 |
+| D2 | ~~Tiêu đề cột chỉ còn 1 glyph `T`~~ — **ĐÃ SỬA 2026-11-08** | `0x76CBE8C8` | Trước: `T` (1 glyph/cột). Sau: [`ranking_headers_after_fix.png`](../../assets/FEAT-10/ranking_headers_after_fix.png) hiện đủ **`Tên  Tên  Tên  Tên`** | **Đã tìm ra nguyên nhân** (xem §8) | **Đã sửa** — U30 chuyển "resolved" |
 | D3 | Chữ chồng ở hộp thoại OTP (nhãn động nằm trong khung `[Description]`) | `0xEDFA442B` | ảnh `shell_EDFA442B.png`, `RE-FINDINGS` U25 | Dữ liệu đặt nhãn động bên trong khung mô tả; demo vẽ mọi trạng thái cùng lúc | **Đã giải thích**, chờ ảnh gốc |
 | D4 | Nút `go`/`exit` từng lệch 3 px | `0x002F184F` | Task-10-06 §6 | `LabelYOffset` bị tính 2 lần | **Đã sửa** (commit `4923809`) |
 
@@ -93,3 +93,54 @@ otp_input 0xEDFA442B: 10 widget,  11 mục vẽ,   2 quad (thiếu 0), 9 chữ, 
   Bài học: khi nghi ngờ mất dấu phải **zoom đủ lớn** trước khi kết luận (đã ghi vào U29 → "không phải lỗi").
 - **D2 giữ nguyên, mô tả chặt hơn:** phóng to **10×** cho thấy mỗi tiêu đề cột chỉ có đúng **1 glyph `T`**
   (không phải "Tên" bị nhoè). Đây là sai lệch thật cần đối chứng ảnh gốc hoặc kiểm tra `ellipsis`/chia cột.
+
+---
+
+## 8. Điều tra D2 **không cần ảnh gốc** (theo yêu cầu User, 2026-11-08)
+
+### 8.1. Đo hình học (kết luận: khung **đủ rộng**, không phải ellipsis)
+
+| Thông số | Giá trị | Nguồn |
+| :--- | :--- | :--- |
+| Widget | `[txtRankColumn]`, `WndText` | RE dump `0439...`/`76cbe8c8` |
+| Khung | `Left=135, Top=64, Width=360, Height=22`, font 12 | INI gốc |
+| Chuỗi | `$Text=Tên` + 8 space × 4 cụm | INI gốc |
+| Bề rộng đo được (font ASF 12, InkFit) | **200 px** (36 glyph) | `layout()` trong probe |
+| Kết luận | 200 < 360 ⇒ **không hề bị cắt**, lỗi ở tầng **giải mã chữ** | |
+
+### 8.2. Byte gốc (bằng chứng quyết định)
+
+```text
+@1646: 54 AA 6E 20 20 20 20 20 20 20 20 54 AA 6E ...
+       T  ê  n  ␠␠␠␠␠␠␠␠  T  ê  n
+       (TCVN3 đơn byte: 0xAA = 'ê')
+```
+
+- `54 AA 6E` **không phải UTF-8 hợp lệ** ⇒ `decode_line` rơi xuống nhánh GBK.
+- GBK đọc cặp `AA 6E` thành **một** ký tự CJK `猲` (U+7332) và **ăn mất chữ `n`** ⇒ `T` + `猲`.
+- `looks_like_gbk_text("T猲  T猲  T猲  T猲")`: `cjk = 4`, `non_space = 8` ⇒ `cjk*2 >= non_space` (4·2 = 8 ≥ 8) ⇒ **nhận nhầm là tiếng Trung**.
+- Font ASF 12 không có glyph U+7332 ⇒ chỉ còn `T` được vẽ. **Đó chính là "1 glyph T".**
+
+### 8.3. Sửa
+
+`crates/jx2-text/src/encoding/detect.rs` — `looks_like_gbk_text`:
+
+```rust
+// trước: if s.cjk * 2 >= s.non_space { return true; }
+if s.cjk * 2 >= s.non_space && (s.max_run >= 2 || s.latin == 0) { return true; }
+```
+
+- CJK **lẻ loi** cạnh chữ Latin ⇒ **không** phải tiếng Trung ⇒ rơi xuống TCVN3 ⇒ `Tên` đúng.
+- Tiếng Trung thật vẫn giữ: `失去连接` (run 4), `取消` (run 2), `是` (không có Latin).
+
+### 8.4. Kiểm chứng
+
+| Kiểm tra | Kết quả |
+| :--- | :--- |
+| 3 unit test mới trong `detect.rs` | pass |
+| Toàn bộ test `jx2-text` | pass (0 failed) |
+| Text trong cây widget | `"Tên        Tên        Tên        Tên"` (36 ký tự), rộng 200 px |
+| Ảnh sau sửa | [`ranking_headers_after_fix.png`](../../assets/FEAT-10/ranking_headers_after_fix.png) — đọc rõ `Tên` |
+
+> **Lưu ý trung thực:** đây là sửa **heuristic giải mã**, ảnh hưởng mọi chuỗi TCVN3 có cụm `T` + ký tự cao
+> (ví dụ `Tên`, `Tổng`). Đã chạy lại toàn bộ test của `jx2-text` và `jx2-ui` để kiểm tra hồi quy.

@@ -13,9 +13,7 @@
 
 use std::ops::Range;
 
-use crate::encoding::detect::{
-    decode_with, detect_encoding, looks_like_gbk_text, TextEncoding,
-};
+use crate::encoding::detect::{decode_with, detect_encoding, looks_like_gbk_text, TextEncoding};
 use crate::encoding::gbk::gbk_to_utf8;
 
 /// Phạm vi giải mã hỗn hợp.
