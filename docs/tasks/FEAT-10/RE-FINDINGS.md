@@ -203,6 +203,8 @@ $Label=...                               ; nhãn nút
 
 **Kiểu giá trị (observed):** số nguyên; CSV số (`255,255,255`, `1,1,1,1`); bool `0/1`; enum chuỗi (`Stretch`, `Dock`, `Horizontal`); đường dẫn tài nguyên (`\UImage\...\*.spr`, `\image\effect\...\*.3e`, `\Sound\*.wav`); biểu thức script (`Script=Open("help", "...")`).
 
+> **Quan trọng — khoảng trắng trong chuỗi hiển thị (đo khi làm Task-10-04):** trong **3.095** khoá `$…` của corpus, **77** giá trị bắt đầu bằng space và **156** kết thúc bằng space (ví dụ `$PrefixText=Tên: `). Đây là một phần nội dung hiển thị ⇒ parser **phải giữ nguyên** space cho khoá `$` (chỉ bỏ CR/LF), trong khi khoá khác vẫn trim. Đã sửa + có test (U17).
+
 ### 6.3. Phân cấp & kế thừa
 
 - `._Parent=<section>` — **1.148 lần** khi đếm thô trên 248 file (gồm cả file không phải layout); trong **221 layout** parser đếm được **1.104** liên kết resolve được + **32** parent trỏ tới section không tồn tại. Giá trị là tên section trong **cùng file** (quan sát `Main` 177, `WndMain` 56, `ImgMain` 45, `MainHead` 46…).
@@ -430,8 +432,10 @@ Ví dụ (đầy đủ trong dump): `KUiBag`, `KUiEquipPad`, `KUiChatCentre`, `K
 | **U8** | `PartType`, `FromSkill/ToSkill/LeadType/LevelRequire` (412 lần) thuộc cơ chế cây kỹ năng (WndImage) | unknown | Không thuộc phạm vi FEAT-10 (thuộc FEAT-13/15) — chỉ cần parser **không làm hỏng** dữ liệu |
 | **U9** | Thứ tự 4 số của `LayOut_Padding`/`LayOut_Margin` | inferred — **giả thuyết đã chọn**: `Left,Top,Right,Bottom` (Thickness kiểu WPF, vì toàn bộ API layout trùng tên WPF panel); Task-10-03 đã cài + test | Task-10-10: đối soát ảnh chụp màn hình có `Padding=30,30,30,5` |
 | **U10** | Nghĩa `XAglinType`/`YAglinType` (0..3) | inferred — **giả thuyết đã chọn**: 0=Trái/Trên, 1=Giữa, 2=Phải/Dưới, 3=Stretch; Task-10-03 đã cài | Task-10-10: đối soát ảnh các cửa sổ cây kỹ năng (dùng nhiều `AutoAglin`) |
-| **U11** | `Strentch=1` (372 lần) nghĩa là gì | inferred — **không phải layout**: engine bỏ qua; giả thuyết là kéo giãn UV của 1 khung `.spr` theo khung widget | Task-10-04/05: kiểm chứng khi vẽ sprite |
+| **U11** | `Strentch=1` (372 lần) nghĩa là gì | inferred — **không phải layout**: engine bỏ qua; giả thuyết là kéo giãn UV của 1 khung `.spr` theo khung widget. Task-10-04 đang phủ UV toàn khung, **chưa đối chứng** | Task-10-10: đối soát ảnh chụp khi so với client gốc |
+| **U12** | `Trans` (190 lần) nghĩa là gì (alpha đều? colorkey?) | unknown — Task-10-04 **giữ tint trắng đục** để không làm sai màu | Task-10-10: so ảnh crop vùng có `Trans=1` |
 | **U16** | Ý nghĩa `UseLayout=1` (45 section, **không bao giờ** đi cùng `LayOut_Type`) | unknown | Task-10-15 (FEAT-15) khi dựng màn hình cụ thể; engine hiện chỉ ghi nhận cờ |
+| **U17** | **Khoảng trắng trong chuỗi hiển thị là có nghĩa** (77 giá trị có space đầu, 156 có space cuối trên 3.095 khoá `$`) | observed — Task-10-04 sửa parser để **giữ nguyên** space của `$…` | Đã sửa + test; không cần kiểm chứng thêm |
 
 ---
 

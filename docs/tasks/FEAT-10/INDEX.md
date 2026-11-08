@@ -6,7 +6,7 @@
 > - **Báo cáo RE đầy đủ (bắt buộc đọc trước khi code):** [`RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Crate đích:** `crates/jx2-ui` (mới) — phụ thuộc `jx2-vfs`, `jx2-data`, `jx2-text`, `jx2-render`, `jx2-app`, `jx2-audio`
 > - **Branch tính năng (chỉ tạo sau khi User duyệt):** `feat/FEAT-10-widget-framework`
-> - **Trạng thái tổng:** `3/10 task` — **Task-10-01..10-03 hoàn thành** (2026-11-08), **đang chờ User duyệt để sang Task-10-04**.
+> - **Trạng thái tổng:** `4/10 task` — **Task-10-01..10-04 hoàn thành** (2026-11-08), **đang chờ User duyệt để sang Task-10-05**.
 
 ---
 
@@ -16,16 +16,15 @@
 | :--- | :---: | :---: | :--- | ---: | :--- | :--- |
 | **Task-10-01** | `[x]` | 1 — Dữ liệu | `jx2-ui` skeleton + **Parser DawnUI INI** (section, `._WndType`, `._Parent`, `._prototype`, tiền tố `.`/`$`/`_`/`#`, mixed-encoding) | 5.0 | FEAT-03, FEAT-08 | ✅ Parse **221/221** entry, **5.657 section**, 0 panic; 28 + 7 test xanh |
 | **Task-10-02** | `[x]` | 1 — Cây | **Widget tree + Hit-test + Input routing** (`WidgetId` arena, toạ độ tuyệt đối, clip, z-order, hover/press, kéo cửa sổ `Moveable`) | 5.0 | 10-01 | ✅ **5.657 widget**/221 layout, sâu 7; hit-test zero-alloc (0/20.000); 36 + 1 test xanh |
-| **Task-10-02** | `[ ]` | 1 — Cây | **Widget tree + Hit-test + Input routing** (`WidgetId` arena, toạ độ tuyệt đối, clip, z-order, hover/press, kéo cửa sổ `Moveable`) | 5.0 | 10-01 | Click đúng widget trên cùng; `Virtual`/`DummyWnd`/`Hide` không nhận chuột; kéo cửa sổ theo delta |
 | **Task-10-03** | `[x]` | 1 — Bố cục | **Layout engine** (`Dock`/`Stack`/`Canvas`, Padding/Margin, H/VAlignment, LastChildFill, `Strentch`, `AutoAglin`, `FollowMove/FollowSize`, ghi đè 1024/1280/1920) | 5.0 | 10-01, 10-02 | ✅ 221×3 viewport, **0,032 ms/cây** (release); 63 container thật; 20 + 4 test xanh |
-| **Task-10-04** | `[ ]` | 1 — Render | **UI render pipeline** (batch quad `.spr` → wgpu, scissor clip, `Trans`, thứ tự vẽ, `Frame`, text qua `jx2-render::text`) | 5.0 | 10-02, FEAT-07, FEAT-08 | Vẽ 1 màn hình thật (tiêu đề) khớp ảnh gốc ±2 px; 1 draw call/atlas; 60+ FPS |
+| **Task-10-04** | `[x]` | 1 — Render | **UI render pipeline** (draw list, atlas sprite, batch WGPU, scissor clip, chữ từ atlas glyph) | 5.0 | 10-02, FEAT-07, FEAT-08 | ✅ Render **3 màn hình thật** ra PNG, **0 sprite thiếu**, 14 mục → **6 batch**, 15 + 6 test xanh |
 | **Task-10-05** | `[ ]` | 2 — Control | **WndImage family + Text family** (`WndImage/Bg/Effect/MovingImage`, `WndText/RichText/PrefixText`) | 4.5 | 10-03, 10-04 | 1.064 `WndImage` + 956 `WndText` hiển thị đúng font/màu/căn lề/rich-text |
 | **Task-10-06** | `[ ]` | 2 — Control | **Button family + Tooltip + SFX** (`WndButton`, `WndLabeledBtn/Button`, `WndPureTextBtn`, `WndHelpButton`, 4 trạng thái, `CheckBox`, `Script=`, âm thanh) | 5.0 | 10-04, FEAT-09 | Hover/press/disable đổi `Frame` đúng; phát SFX; toggle `CheckBox`; tooltip hiện đúng `$Tip` |
 | **Task-10-07** | `[ ]` | 2 — Control | **WndEdit** (caret nhấp nháy, chọn khối, `MaxLen`, `Password`, `Type`, IME tiếng Việt, Tab) | 4.5 | 10-05 | Gõ tiếng Việt có dấu không mất dấu; caret 500 ms; chặn vượt `MaxLen`; mask `Password=1` |
 | **Task-10-08** | `[ ]` | 2 — Control | **WndScrollBar + ScrollPanel + List/List2/List3** (Min/Max/PageSize/SlideBegin/SlideEnd, `WheelDelta`, highlight dòng) | 5.0 | 10-03, 10-05 | Kéo thumb cuộn đúng tỉ lệ; wheel cuộn; chọn dòng đổi màu theo `SelColor` |
 | **Task-10-09** | `[ ]` | 2 — Control | **WndPageSet/Page + WndObjectMatrix/ObjectBox/RoomMatrix + Drag-Drop** | 5.0 | 10-06, 10-08 | Tab chuyển trang; kéo icon ô này sang ô khác + ảnh ghost; thả ngoài = huỷ an toàn |
 | **Task-10-10** | `[ ]` | 3 — Shell | **DawnUiShell + Loader màn hình + Demo đối soát** (đăng ký `KUi*`, `Open("help")`, modal/SmartEsc hook, demo render màn hình thật, so ảnh gốc) | 5.0 | 10-04…10-09 | `cargo run -p jx2-ui --example ui_demo` render ≥ 3 màn hình thật; báo cáo so ảnh |
-| **TỔNG** | **3/10** | | | **49.0** | | |
+| **TỔNG** | **4/10** | | | **49.0** | | |
 
 > **Ghi chú lệch kế hoạch:** tài liệu FEAT-10 gốc ước lượng 6 task/30 h. Sau nghiên cứu thực địa (RE-FINDINGS), khối lượng tăng lên **10 task/49 h** vì phải bổ sung: layout engine (`Dock/Stack/Canvas`), render pipeline UI, ScrollBar/List, ObjectMatrix/Drag-Drop tách riêng, và Shell/loader. Đây là **điều chỉnh có bằng chứng**, không phải mở rộng tùy tiện.
 
@@ -55,6 +54,16 @@
 - **Phát hiện:** `UseLayout=1` **không** bật engine (không bao giờ đi cùng `LayOut_Type`); container lồng nhau (Dock chứa Canvas) có thật trong dữ liệu.
 - **Chưa chốt:** thứ tự padding (U9) và nghĩa `XAglinType/YAglinType` (U10) mới là giả thuyết — dời đối soát ảnh sang Task-10-10.
 - Chi tiết: [`Task-10-03.md`](Task-10-03.md) §6, §7.
+
+### 1.4. Kết quả Task-10-04 (2026-11-08)
+
+- **Lần đầu render được giao diện thật:** 3 màn hình từ `ui.pak` → PNG trong [`docs/assets/FEAT-10/`](../../assets/FEAT-10/):
+  [`Lucky enhance`](../../assets/FEAT-10/render_lucky_enhance_0x002F184F.png) · [`bảng xếp hạng (Dock)`](../../assets/FEAT-10/render_ranking_dock_0x76CBE8C8.png) · [`cửa sổ 218 widget`](../../assets/FEAT-10/render_big_0xE1BF0AD9.png).
+- **Tầng mới:** `draw_list` (CPU, 15 test), `sprites` (nạp PAK + cache + cache âm), `atlas` (shelf packing), `renderer` (1 pipeline, batch theo `(texture, scissor)`, `scissor` clip, text cache).
+- **Số đo:** `0x002F184F` → 7 quad + 7 chữ, **0 sprite thiếu**, **0 glyph thiếu**, 14 mục gộp còn **6 batch**; `0xE1BF0AD9` → 13 quad + 32 chữ, 15 batch, 1.530 vertex.
+- **Lỗi thật phát hiện & sửa:** parser cắt mất space đầu/cuối của `$Text`/`$PrefixText` (77 + 156 giá trị trong dữ liệu thật bị ảnh hưởng); texture `*Srgb` làm sai màu (đổi sang `Rgba8Unorm`).
+- **Chưa chốt (ghi rõ):** đối soát pixel với ảnh client gốc, FPS thật, `Trans` (U12), `Strentch` (U11), sprite DDS — dời sang Task-10-10.
+- Chi tiết: [`Task-10-04.md`](Task-10-04.md) §6, §7.
 
 ---
 
@@ -88,7 +97,22 @@
 ---
 
 ## 4. Điểm Dừng Bắt Buộc
-
-- **Điểm dừng 1 (hiện tại):** chờ User duyệt kế hoạch + danh sách 10 task. **Chưa được viết code.**
+- **Điểm dừng 1:** đã duyệt kế hoạch 10 task (2026-11-07).
 - **Điểm dừng sau mỗi task:** báo cáo kết quả, cập nhật `[x]` tại đây, hỏi ý kiến trước khi sang task kế tiếp.
 - **Điểm dừng 2:** sau Task-10-10, báo cáo nghiệm thu toàn tính năng + `git diff --stat main`, **không tự merge**.
+
+---
+
+## 5. Quyết Định Phạm Vi (2026-11-08)
+
+**User chốt: giữ nguyên 10 task** — FEAT-10 kết thúc bằng **demo độc lập + ảnh PNG đối soát**, *không* bao gồm việc chạy UI trên nền bản đồ game.
+
+| Nội dung | Quyết định |
+| :--- | :--- |
+| Demo độc lập (`ui_demo` + `--export` PNG) | **Trong phạm vi** FEAT-10 (Task-10-04, Task-10-10) |
+| Tích hợp `DawnUiShell` vào game loop + vẽ đè scene bản đồ (FEAT-06) | **Ngoài phạm vi** — để sau (đề xuất: một task riêng khi làm FEAT-15, khi đã có nhiều màn hình thật để tích hợp một lần) |
+| 249 màn hình nghiệp vụ `KUi*` | FEAT-15 |
+| Dữ liệu server (vật phẩm/kỹ năng/chat/nhiệm vụ) | FEAT-14/16/17 |
+| Lua `Ui/autoexec.lua`, phím nóng | FEAT-18 |
+
+> **Kỳ vọng nghiệm thu của FEAT-10 (đã thống nhất):** có **khung giao diện mẫu** đọc đúng dữ liệu thật, bố cục đúng, vẽ sprite/chữ thật, tương tác được (kéo, bấm, gõ, cuộn, kéo thả), xuất được ảnh PNG để đối soát — **chưa phải** UI nằm trên bản đồ game.

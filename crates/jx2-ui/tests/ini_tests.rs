@@ -333,6 +333,26 @@ fn empty_and_garbage_input_does_not_panic() {
 }
 
 #[test]
+fn display_text_keeps_surrounding_spaces() {
+    // Dữ liệu thật: 77 giá trị có space đầu, 156 có space cuối (đo trên ui.pak).
+    let doc = parse("[X]\n$PrefixText=Tên: \n$Text= Kiếm \nPlain= 7 \n");
+    let section = &doc.sections[0];
+    assert_eq!(section.get_text("$PrefixText").as_deref(), Some("Tên: "));
+    assert_eq!(section.get_text("$Text").as_deref(), Some(" Kiếm "));
+    assert_eq!(
+        section.get_text("Plain").as_deref(),
+        Some("7"),
+        "khoá không phải chuỗi hiển thị vẫn được trim"
+    );
+}
+
+#[test]
+fn display_text_with_crlf_drops_line_ending_only() {
+    let doc = parse("[X]\r\n$Text=abc \r\n");
+    assert_eq!(doc.sections[0].get_text("$Text").as_deref(), Some("abc "));
+}
+
+#[test]
 fn text_keys_are_decoded_from_tcvn3() {
     // Bảng TCVN3 của FEAT-08: mã hoá rồi parse lại phải ra đúng chuỗi Unicode.
     let original = "Ta là nội dung chính";

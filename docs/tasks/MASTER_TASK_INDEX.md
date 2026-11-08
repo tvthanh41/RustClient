@@ -20,7 +20,7 @@
 | **FEAT-07** | Sprite 2D & Model 3D Paperdoll | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-07/INDEX.md`](FEAT-07/INDEX.md) |
 | **FEAT-08** | Font Chữ, TCVN3 & Rich-Text | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
 | **FEAT-09** | Âm Thanh SFX & Nhạc Nền BGM | 4 | 4 | 0 | 0 | [`docs/tasks/FEAT-09/INDEX.md`](FEAT-09/INDEX.md) |
-| **FEAT-10** | Khung Giao Diện DawnUI (57 controls) | 10 | 3 | 0 | 7 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-10/RE-FINDINGS.md) |
+| **FEAT-10** | Khung Giao Diện DawnUI (57 controls) | 10 | 4 | 0 | 6 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-10/RE-FINDINGS.md) |
 | **FEAT-11** | Thực Thể Thế Giới & State Machine | 6 | 0 | 0 | 6 | `docs/tasks/FEAT-11/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-12** | Di Chuyển, Tìm Đường A* & Bù Trễ | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-12/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-13** | Chiến Đấu, Võ Công & Đạn Đạo | 7 | 0 | 0 | 7 | `docs/tasks/FEAT-13/INDEX.md` (Chờ khởi tạo) |
@@ -30,7 +30,7 @@
 | **FEAT-17** | Kênh Chat, Bang, Tổ Đội & Giao Dịch | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-17/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-18** | Máy Ảo Lua & Phím Nóng SmartEsc | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-18/INDEX.md` (Chờ khởi tạo) |
 | **FEAT-19** | Đa Nền Tảng Linux/macOS & Đóng Gói | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-19/INDEX.md` (Chờ khởi tạo) |
-| **TỔNG CỘNG** | **19 Phân Hệ Lớn** | **110** | **55** | **0** | **55** | *(Ước tính ~544 giờ làm việc)* |
+| **TỔNG CỘNG** | **19 Phân Hệ Lớn** | **110** | **56** | **0** | **54** | *(Ước tính ~544 giờ làm việc)* |
 
 ---
 
@@ -38,10 +38,11 @@
 - ✅ **FEAT-07: Sprite 2D & Model 3D Paperdoll** — Đã hoàn thành 100% (Task-07-01..09) và đã merge thành công vào branch `main`.
 - ✅ **FEAT-08: Font Chữ, TCVN3 & Rich-Text** — Đã hoàn thành **9/9 task** và **merge vào `main`** (merge commit `717107f`). **Task-08-01 `[x]`** (bảng TCVN3), **Task-08-02 `[x]`** (bảng mã + GBK + hỗn hợp), **Task-08-03 `[x]`** (rich-text + 44 màu + encoded text), **Task-08-04 `[x]`** (font bitmap `ASF`), **Task-08-05 `[x]`** (layout), **Task-08-06 `[x]`** (GPU atlas + pipeline), **Task-08-07 `[x]`** (demo 5 trang + 5 ảnh PNG + báo cáo đối soát), **Task-08-08 `[x]`** (CJK D+), **Task-08-09 `[x]`** (key hint dạng key cap). **Đã merge vào `main`. Đã đối chứng mã máy bằng Ghidra 12.1.4 (xem `docs/tasks/FEAT-08/GHIDRA-FINDINGS.md`): chốt bộ 4 thẻ gốc, luật ngắt dòng đơn vị 1/2 + dấu câu, ellipsis `".."`, `HalfCell` = mô hình gốc. Còn lại: đối soát ảnh chụp client gốc (AC-6 Task-08-07) khi có ảnh từ người dùng.**
 - ✅ **FEAT-09: Âm Thanh SFX & Nhạc Nền BGM** — **4/4 task hoàn thành** và **đã merge vào `main`** (merge commit `8b3465d`). Backend **`kira 0.12.6`**; giải mã **876/876** entry `sound.pak` (WAV/MP3/AIFF + MP3-in-WAV); nhạc nền + **crossfade 1,5 s**; SFX preload **30/30** (kể cả tên GBK), **3 voice/tên** + trần 32 + voice stealing, cache LRU ghim, độ trễ **24,9 µs**; **Mixer 4 bus 0..100** + `UserData\audio.ini`; **không gian hoá 2D** + **map→nhạc** (`[LIST]` 54 / `[MAP]` 207, 0 hash thiếu, 4 map dùng bài GBK). **120 test của crate xanh**, `cargo test --workspace` + clippy toàn workspace sạch. Bằng chứng RE: [`docs/tasks/FEAT-09/RE-FINDINGS.md`](FEAT-09/RE-FINDINGS.md). *Còn để ngỏ:* đối chứng công thức không gian hoá bằng Frida (Task-09-04 §7), binding Lua (FEAT-18), nối UI slider (FEAT-15).
-- 🟡 **FEAT-10: Khung Giao Diện DawnUI (KWnd)** — **3/10 task hoàn thành** trên branch `feat/FEAT-10-widget-framework`; **đang chờ User duyệt để sang Task-10-04**.
+- 🟡 **FEAT-10: Khung Giao Diện DawnUI (KWnd)** — **4/10 task hoàn thành** trên branch `feat/FEAT-10-widget-framework`; **đang chờ User duyệt để sang Task-10-05**.
   - ✅ **Task-10-01** (`[x]`, 2026-11-08): crate `crates/jx2-ui` + **parser layout DawnUI** + loader `ui.pak`. Đo thật: 491 entry → **221 layout**, **5.657 section**, **3.705** khai báo `._WndType`, **24** `._prototype`, **1.104** `._Parent` resolve + **3.665** cha suy ra `[Main]`, **0** chu trình. **28 test tổng hợp + 7 test dữ liệu thật + 1 doctest xanh**; clippy/fmt/workspace check sạch.
   - ✅ **Task-10-02** (`[x]`, 2026-11-08): **widget tree** (arena thế hệ, chống use-after-free), **hit-test z-order zero-allocation** (0 cấp phát/20.000 lần gọi), toạ độ tuyệt đối + clip, điều phối capture/bubble, **kéo cửa sổ `Moveable`**. Dựng **5.657 widget**/221 layout, sâu 7. **36 + 1 test mới xanh**; `cargo test --workspace` 80 binary 0 failed.
   - ✅ **Task-10-03** (`[x]`, 2026-11-08): **layout engine WPF-style** `Dock`/`Stack`/`Canvas` + `LastChildFill`, canh lề kế thừa, `AutoAglin`, `FollowSize`, ghi đè 1024/1280/1920. **221 layout × 3 viewport = 663 lượt**, **0,032 ms/cây** (release). Dữ liệu thật: **63 container** (Dock 37, Stack 21, Canvas 5); phát hiện `UseLayout=1` **không** bật engine. **24 test mới xanh**.
+  - ✅ **Task-10-04** (`[x]`, 2026-11-08): **render pipeline UI** (draw list CPU, atlas sprite shelf-packing, batch theo `(texture, scissor)`, chữ từ atlas glyph, cache layout chữ). **Lần đầu vẽ được màn hình thật ra PNG**: [`Lucky enhance`](docs/assets/FEAT-10/render_lucky_enhance_0x002F184F.png) · [`bảng xếp hạng Dock`](docs/assets/FEAT-10/render_ranking_dock_0x76CBE8C8.png) · [`cửa sổ 218 widget`](docs/assets/FEAT-10/render_big_0xE1BF0AD9.png). **0 sprite thiếu**; 14 mục → 6 batch. Sửa lỗi thật: parser cắt space của `$Text`/`$PrefixText`; texture `*Srgb` sai màu. **21 test mới xanh**, workspace 84 binary 0 failed.
   - Bằng chứng RE: [`docs/tasks/FEAT-10/RE-FINDINGS.md`](FEAT-10/RE-FINDINGS.md); kế hoạch: [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md).
 
 

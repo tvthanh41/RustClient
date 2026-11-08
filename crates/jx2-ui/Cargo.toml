@@ -9,6 +9,13 @@ description = "DawnUI widget framework (layout INI parser, widget tree & control
 [dependencies]
 thiserror = "2.0"
 tracing = "0.1"
+bytemuck = { version = "1.25", features = ["derive"] }
+wgpu = "30.0.1"
 jx2-vfs = { path = "../jx2-vfs" }
 jx2-text = { path = "../jx2-text" }
 jx2-app = { path = "../jx2-app" }
+jx2-render = { path = "../jx2-render" }
+
+[dev-dependencies]
+png = "0.17"
+pollster = "1.0.1"

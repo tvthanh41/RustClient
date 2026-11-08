@@ -63,6 +63,31 @@ fn trim_ascii(bytes: &[u8]) -> &[u8] {
     &bytes[start..end]
 }
 
+/// Chỉ bỏ khoảng trắng **đầu dòng** và CR/LF cuối dòng, giữ space cuối giá trị.
+fn trim_line_prefix(bytes: &[u8]) -> &[u8] {
+    let mut start = 0;
+    let mut end = bytes.len();
+    while start < end && bytes[start].is_ascii_whitespace() {
+        start += 1;
+    }
+    while end > start && matches!(bytes[end - 1], b'\r' | b'\n') {
+        end -= 1;
+    }
+    &bytes[start..end]
+}
+
+/// Chỉ bỏ CR/LF ở cuối — dùng cho giá trị chuỗi hiển thị (`$…`).
+///
+/// Dữ liệu thật có 77 giá trị bắt đầu bằng space và 156 giá trị kết thúc bằng space
+/// (ví dụ `$PrefixText=Tên: `); những space này là một phần nội dung nên phải giữ.
+fn trim_line_ending(bytes: &[u8]) -> &[u8] {
+    let mut end = bytes.len();
+    while end > 0 && matches!(bytes[end - 1], b'\r' | b'\n') {
+        end -= 1;
+    }
+    &bytes[..end]
+}
+
 fn decode_display(bytes: &[u8]) -> Arc<str> {
     let decoded = jx2_text::decode_mixed(bytes, jx2_text::MixedPolicy::LineLevel);
     Arc::from(decoded.text)
@@ -87,7 +112,7 @@ pub fn parse_layout(bytes: &[u8], hash: u32) -> LayoutDoc {
 
     for (line_index, raw_line) in body.split(|byte| *byte == b'\n').enumerate() {
         let line_no = (line_index + 1) as u32;
-        let line = trim_ascii(raw_line);
+        let line = trim_line_prefix(raw_line);
 
         if line.is_empty() || line.starts_with(b";") || line.starts_with(b"//") {
             continue;
@@ -156,7 +181,12 @@ pub fn parse_layout(bytes: &[u8], hash: u32) -> LayoutDoc {
                 value_bytes = &value_bytes[..semicolon];
             }
         }
-        let value_bytes = trim_ascii(value_bytes);
+        // Chuỗi hiển thị (`$…`) giữ nguyên khoảng trắng; khoá khác được trim.
+        let value_bytes = if key.starts_with('$') {
+            trim_line_ending(value_bytes)
+        } else {
+            trim_ascii(value_bytes)
+        };
 
         let lowered_key = key.to_ascii_lowercase();
         let value = if key.starts_with('$') {
