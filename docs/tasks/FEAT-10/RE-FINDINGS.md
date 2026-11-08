@@ -454,6 +454,9 @@ Ví dụ (đầy đủ trong dump): `KUiBag`, `KUiEquipPad`, `KUiChatCentre`, `K
 | **U18** | Ngữ nghĩa `_ImageSpeed=5` (2 section, 12 khung `_ImageNN`) | unknown — Task-10-05 tạm hiểu là **ms/khung**, nhưng 5 ms ⇒ 200 fps (vô lý) ⇒ có thể là tick 50 ms hoặc hệ số chia | Task-10-10: quay video/so 2 khung liên tiếp trên client thật |
 | **U19** | `Frame=255` (257 mẫu; 218 trên nút) là **sentinel "không có khung"** hay khung thật? | unknown — Task-10-05 **giữ nguyên** giá trị, chỉ kẹp theo `sprite.frame_count()`; các giá trị lớn khác (179/184/185/192/197/198/202/233/254) chắc chắn là khung thật | Cần kiểm tra `frame_count()` của đúng các `.spr` đó; nếu < 256 ⇒ 255 là sentinel |
 | **U20** | `_ImageNN` xuất hiện ở section **không** khai báo `WndMovingImage` (ví dụ `[PetViewBgs]` không có `._WndType`) | observed — Task-10-05 dò `_ImageNN` cho **mọi** lớp có sprite thay vì dựa vào lớp | Đã sửa; giữ làm quy tắc |
+| **U21** | Chu kỳ lặp `SendHoldMsg` (`SendMsgInterval`) | observed — giá trị thật: 1000 (3), 2000 (2), 3000 (16), 10000 (21), 15000 (1), 0 (1); **không** có 100 như giả thuyết ⇒ Task-10-06 dùng mặc định **1000 ms** khi thiếu | Đã dùng; Task-10-10 đo lại bằng client thật nếu có thể |
+| **U22** | `Over` và `OverFrame` cùng tồn tại và **khác nhau** (`[Confirm]` của `0x002F184F`: `Over=1`, `OverFrame=2`, `Down=1`) — cái nào là khung hover thật? | unknown — Task-10-06 ưu tiên `Over` ⇒ hover trùng khung `Down` | Cần ảnh chụp trạng thái hover của client gốc (Task-10-10) |
+| **U23** | Widget **không tương tác** che nút thì click có xuyên qua? | observed qua lỗi thật (layout `0x8EFD473E [btnHelp]` không bấm được) ⇒ Task-10-06 thêm `hit_test_interactive`: chỉ widget `INTERACTIVE` mới nhận chuột | Đã sửa; cần đối chứng hành vi `ClickEmpty`/`EnableClickEmpty` ở Task-10-10 |
 
 ---
 

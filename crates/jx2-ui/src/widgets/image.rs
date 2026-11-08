@@ -50,6 +50,7 @@ pub fn frame_for_state(widget: &Widget) -> u16 {
         widget.flags.contains(WidgetFlags::DISABLED) || widget.state == WidgetState::Disabled;
 
     if is_button_class(class) {
+        let checked = widget.flags.contains(crate::tree::WidgetFlags::CHECKED);
         if disabled {
             return widget
                 .props
@@ -61,16 +62,31 @@ pub fn frame_for_state(widget: &Widget) -> u16 {
                 .unwrap_or(0);
         }
         if widget.state == WidgetState::Pressed {
-            if let Some(frame) = widget.props.get_i32("Down") {
+            // Ưu tiên `Down`, rồi `OverFrame` (đặc tả Task-10-06 §2.1).
+            if let Some(frame) = widget
+                .props
+                .get_i32("Down")
+                .or_else(|| widget.props.get_i32("OverFrame"))
+            {
                 return clamp_frame(frame);
             }
         }
         if widget.state == WidgetState::Hover {
-            if let Some(frame) = widget
-                .props
-                .get_i32("Over")
-                .or_else(|| widget.props.get_i32("OverFrame"))
-            {
+            // Nút đã chọn + hover ⇒ `CheckOver` (57 mẫu) nếu có.
+            let frame = if checked {
+                widget
+                    .props
+                    .get_i32("CheckOver")
+                    .filter(|frame| *frame >= 0)
+                    .or_else(|| widget.props.get_i32("Over"))
+                    .or_else(|| widget.props.get_i32("OverFrame"))
+            } else {
+                widget
+                    .props
+                    .get_i32("Over")
+                    .or_else(|| widget.props.get_i32("OverFrame"))
+            };
+            if let Some(frame) = frame {
                 return clamp_frame(frame);
             }
         }

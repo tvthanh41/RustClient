@@ -357,6 +357,58 @@ impl UiTree {
         Some(id)
     }
 
+    /// Hit-test chỉ xét **widget tương tác** — dùng cho tầng control (nút, ô nhập…).
+    ///
+    /// Khác [`UiTree::hit_test`]: widget **không tương tác** (ảnh trang trí, nhãn…)
+    /// được coi là "xuyên qua", nên nút nằm dưới một lớp ảnh vẫn bấm được. Vẫn duyệt
+    /// con trước để widget tương tác nằm trên thắng.
+    pub fn hit_test_interactive(&self, point: PointI) -> Option<WidgetId> {
+        for root in self.roots.iter().rev() {
+            if let Some(hit) = self.hit_subtree_interactive(*root, point, 0) {
+                return Some(hit);
+            }
+        }
+        None
+    }
+
+    fn hit_subtree_interactive(
+        &self,
+        id: WidgetId,
+        point: PointI,
+        depth: usize,
+    ) -> Option<WidgetId> {
+        if depth > 128 {
+            return None;
+        }
+        let widget = self.arena.get(id)?;
+        if !widget.absolute.contains(point) || !widget.clip.contains(point) {
+            return None;
+        }
+        if widget
+            .flags
+            .intersects(WidgetFlags::HIDDEN | WidgetFlags::DUMMY)
+        {
+            return None;
+        }
+
+        let mut child = widget.last_child;
+        while let Some(child_id) = child {
+            if let Some(hit) = self.hit_subtree_interactive(child_id, point, depth + 1) {
+                return Some(hit);
+            }
+            child = self.arena.get(child_id).and_then(|w| w.prev_sibling);
+        }
+
+        if widget.flags.contains(WidgetFlags::INTERACTIVE)
+            && !widget
+                .flags
+                .intersects(WidgetFlags::DISABLED | WidgetFlags::PENETRABLE | WidgetFlags::VIRTUAL)
+        {
+            return Some(id);
+        }
+        None
+    }
+
     /// Điều phối một sự kiện: cập nhật hover/press/capture, kéo cửa sổ, trả về
     /// đường đi capture/bubble cho tầng control xử lý tiếp.
     pub fn dispatch(&mut self, event: &UiEvent) -> DispatchResult {

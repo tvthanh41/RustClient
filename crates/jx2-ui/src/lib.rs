@@ -63,17 +63,22 @@
 //!
 //! Tài liệu nghiên cứu đầy đủ: `docs/tasks/FEAT-10/RE-FINDINGS.md`.
 
+pub mod audio;
 pub mod error;
 pub mod event;
 pub mod geometry;
+pub mod interaction;
 pub mod layout;
 pub mod render;
+pub mod script_action;
 pub mod tree;
 pub mod widgets;
 
+pub use audio::{NoopSfx, RecordingSfx, SfxName, SfxSink};
 pub use error::UiError;
 pub use event::{DispatchResult, MouseButton, UiAction, UiEvent, UiResponse, WindowDrag};
 pub use geometry::{PointI, RectI};
+pub use interaction::{ButtonInteraction, InteractionResult};
 pub use layout::{
     apply_layout, apply_resolution_overrides, ini::parse_layout, load_all_layouts_from_pak,
     load_layout, load_layout_from_pak, summarize, DockSide, Edges, HAlign, LayoutConfig, LayoutDoc,
@@ -85,7 +90,9 @@ pub use render::{
     PakSpriteSource, PreparedDraw, RenderStats, SpriteError, SpriteKey, SpriteSource, UiQuad,
     UiRenderer, UiSpriteAtlas, UiTextCmd, UiVertex,
 };
+pub use script_action::{parse_script, ScriptAction};
 pub use tree::{UiTree, Widget, WidgetArena, WidgetFlags, WidgetId, WidgetState};
 pub use widgets::{
-    behavior_for, image_spec, moving_image_spec, rich_text_spec, text_spec, Behavior,
+    behavior_for, button_spec, image_spec, moving_image_spec, rich_text_spec, text_spec, Behavior,
+    ButtonSpec, ButtonVisual, TooltipManager,
 };

@@ -17,6 +17,11 @@ pub struct WidgetId {
 }
 
 impl WidgetId {
+    /// Tạo định danh (dùng cho test và cho tầng dựng cây).
+    pub const fn new(index: u32, generation: u32) -> Self {
+        Self { index, generation }
+    }
+
     /// Chỉ số slot trong arena (thay đổi sau khi slot được tái sử dụng).
     pub const fn index(self) -> u32 {
         self.index
@@ -65,6 +70,11 @@ impl WidgetFlags {
     pub const CLIPS_CHILDREN: Self = Self(1 << 10);
     /// Lớp điều khiển có tương tác (nút, ô nhập, thanh cuộn…).
     pub const INTERACTIVE: Self = Self(1 << 11);
+    /// Nút kiểu `CheckBox` đang ở trạng thái **đã chọn** (Task-10-06).
+    ///
+    /// Lưu ở cờ chứ không ở `state` vì `state` còn mã hoá Hover/Pressed; "đã chọn"
+    /// là thuộc tính bền, tồn tại song song với trạng thái chuột.
+    pub const CHECKED: Self = Self(1 << 12);
 
     /// Cờ rỗng.
     pub const fn empty() -> Self {

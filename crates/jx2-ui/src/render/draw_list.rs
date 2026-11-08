@@ -27,8 +27,9 @@ use jx2_vfs::hash_bytes;
 
 use crate::geometry::RectI;
 use crate::tree::{UiTree, WidgetFlags, WidgetId};
+use crate::widgets::button::button_spec;
 use crate::widgets::image::{self, image_spec, moving_frame_at, moving_image_spec};
-use crate::widgets::registry::is_sprite_class;
+use crate::widgets::registry::{is_button_class, is_sprite_class};
 use crate::widgets::text::text_spec;
 
 /// Khoá một khung sprite: mã băm đường dẫn + chỉ số khung.
@@ -306,8 +307,29 @@ fn emit_widget(
         }
     }
 
-    // 2. Chữ (nếu lớp này có nội dung).
-    if let Some(spec) = text_spec(widget) {
+    // 2. Chữ: nút dùng `button_spec` (màu theo trạng thái + `LabelYOffset`),
+    //    các lớp khác dùng `text_spec`.
+    if is_button_class(&widget.class) {
+        if let Some(button) = button_spec(widget) {
+            if let Some(label) = button.label {
+                let rect = widget.absolute.translate(0, label.y_offset);
+                items.push(DrawItem::Text(UiTextCmd {
+                    widget: id,
+                    text: label.text,
+                    font: label.font,
+                    color: label.color,
+                    border: label.border,
+                    rect,
+                    h_align: label.h_align,
+                    v_align: label.v_align,
+                    multiline: false,
+                    row_space: 0,
+                    scissor,
+                }));
+                stats.texts += 1;
+            }
+        }
+    } else if let Some(spec) = text_spec(widget) {
         items.push(DrawItem::Text(UiTextCmd {
             widget: id,
             text: spec.text,
