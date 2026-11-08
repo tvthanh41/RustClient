@@ -42,8 +42,8 @@ otp_input 0xEDFA442B: 10 widget,  11 mục vẽ,   2 quad (thiếu 0), 9 chữ, 
 
 | # | Hiện tượng | Màn hình | Bằng chứng | Giả thuyết nguyên nhân | Trạng thái |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| D1 | Chữ tiếng Việt bị mất dấu thành `?`: "T?ng h?ng", "Thuy?t minh" | `0x76CBE8C8` | ảnh `shell_76CBE8C8.png`; chuỗi trong INI: `$Text=Tổng hạng`, `$Text=<color=green>Thuyết minh<color>` | Nghi `jx2_text::decode_mixed` chọn nhánh TCVN3/GBK cho dòng này và không ánh xạ được `ổ`/`ế` ⇒ thay bằng `?`. **Chưa xác định**, cần đo byte gốc của đúng dòng đó | **Mở** — ghi U29 |
-| D2 | Tiêu đề cột chỉ còn 1 ký tự `T` | `0x76CBE8C8` | ảnh trên; `$Text=Tên        Tên        Tên        Tên` | Widget hẹp + `ellipsis` ⇒ cắt còn 1 ký tự; hoặc cột dùng `Max*SpaceLength` mà tầng vẽ chưa chia cột | **Mở** — U30 |
+| D1 | ~~Chữ tiếng Việt bị mất dấu thành `?`~~ — **ĐÍNH CHÍNH 2026-11-08: KHÔNG PHẢI LỖI** | `0x76CBE8C8` | Ảnh phóng to 5× (`rank_text_zoom.png`) cho thấy rõ **`Tổng`** và **`Thuyết minh`** đúng dấu; ký tự `ổ`/`ế` ở font bitmap 6 px trông giống `?` khi xem ở tỉ lệ 1:1 | Tôi đọc sai glyph nhỏ, kết luận vội | **Đã rút** — U29 chuyển thành "không phải lỗi" |
+| D2 | Tiêu đề cột chỉ còn **1 glyph `T`** (không phải "Tên") | `0x76CBE8C8` | Ảnh phóng to 10× (`rank_header_zoom.png`): mỗi cột đúng 1 ký tự `T`, cách nhau ~63 px; chuỗi trong INI: `$Text=Tên        Tên        Tên        Tên` | **Chưa chốt**: (a) widget hẹp ⇒ `ellipsis` cắt còn 1 ký tự, hoặc (b) dữ liệu tách cột bằng khoảng trắng và tầng vẽ chưa chia cột | **Mở** — ghi U30 |
 | D3 | Chữ chồng ở hộp thoại OTP (nhãn động nằm trong khung `[Description]`) | `0xEDFA442B` | ảnh `shell_EDFA442B.png`, `RE-FINDINGS` U25 | Dữ liệu đặt nhãn động bên trong khung mô tả; demo vẽ mọi trạng thái cùng lúc | **Đã giải thích**, chờ ảnh gốc |
 | D4 | Nút `go`/`exit` từng lệch 3 px | `0x002F184F` | Task-10-06 §6 | `LabelYOffset` bị tính 2 lần | **Đã sửa** (commit `4923809`) |
 
@@ -69,7 +69,7 @@ otp_input 0xEDFA442B: 10 widget,  11 mục vẽ,   2 quad (thiếu 0), 9 chữ, 
 1. Chụp client gốc ở **đúng 3 màn hình** trên (két đồ F4, bảng xếp hạng F3, hộp thoại OTP),
    cùng độ phân giải 1280×720 hoặc 1920×1080, rồi so pixel (script so sánh đã có: đọc PNG +
    đếm pixel lệch).
-2. Đo byte gốc của dòng `$Text=Tổng hạng` trong `ui.pak` (offset + hex) để chốt D1.
+2. Chụp lại ảnh gốc để chốt D2 (tiêu đề cột).
 3. Quay màn hình F4 khi kéo đồ để chốt U2 (ngưỡng kéo/ghost) và U27 (thả vào khe ô).
 4. Đo chu kỳ caret (U3) và `WheelDelta` (U4b) bằng video 60 fps.
 
@@ -80,5 +80,16 @@ otp_input 0xEDFA442B: 10 widget,  11 mục vẽ,   2 quad (thiếu 0), 9 chữ, 
 - **Đã xong:** shell chạy được, 3 màn hình thật render không lỗi, hiệu năng CPU ~69 µs/frame,
   sprite phủ đủ 100% cho 3 màn hình này.
 - **Chưa xong:** đối soát **pixel** với client gốc (không có ảnh gốc), và 2 khiếm khuyết chữ
-  (D1, D2) cần điều tra thêm.
+  (D2) cần điều tra thêm; D1 đã được rút.
 - **Không tuyên bố "khớp 100%".**
+
+---
+
+## 7. Đính chính (2026-11-08, sau phản hồi của User)
+
+- **D1 rút lại:** User chỉ ra ảnh `shell_76CBE8C8.png` hiển thị **đúng** "Tổng hạng" và "Thuyết minh".
+  Tôi đã phóng to vùng chữ **5×** và xác nhận: các glyph `ổ`, `ế`, `ạ` đều có dấu đầy đủ. Ở tỉ lệ 1:1
+  trên font bitmap ~6 px, `ổ` trông giống `?` nên tôi kết luận sai. **Không có lỗi giải mã.**
+  Bài học: khi nghi ngờ mất dấu phải **zoom đủ lớn** trước khi kết luận (đã ghi vào U29 → "không phải lỗi").
+- **D2 giữ nguyên, mô tả chặt hơn:** phóng to **10×** cho thấy mỗi tiêu đề cột chỉ có đúng **1 glyph `T`**
+  (không phải "Tên" bị nhoè). Đây là sai lệch thật cần đối chứng ảnh gốc hoặc kiểm tra `ellipsis`/chia cột.
