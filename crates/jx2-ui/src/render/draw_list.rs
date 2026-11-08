@@ -28,6 +28,7 @@ use jx2_vfs::hash_bytes;
 use crate::geometry::RectI;
 use crate::tree::{UiTree, WidgetFlags, WidgetId};
 use crate::widgets::button::button_spec;
+use crate::widgets::edit::EditOverlay;
 use crate::widgets::image::{self, image_spec, moving_frame_at, moving_image_spec};
 use crate::widgets::registry::{is_button_class, is_sprite_class};
 use crate::widgets::text::text_spec;
@@ -42,6 +43,13 @@ pub struct SpriteKey {
 }
 
 impl SpriteKey {
+    /// Khoá "pixel trắng" 1×1 dùng cho quad đặc (caret, nền vùng chọn, viền…).
+    ///
+    /// Atlas luôn đóng gói sẵn một pixel trắng dưới khoá này (xem
+    /// [`crate::render::atlas::UiSpriteAtlas::new`]) nên mọi quad đặc đều đi chung
+    /// một texture với sprite — không cần pipeline thứ hai.
+    pub const SOLID: Self = Self { hash: 0, frame: 0 };
+
     /// Tạo khoá.
     pub const fn new(hash: u32, frame: u16) -> Self {
         Self { hash, frame }
@@ -175,6 +183,40 @@ impl DrawList {
         keys.sort_unstable();
         keys.dedup();
         keys
+    }
+}
+
+/// Thêm lớp phủ của ô nhập (nền vùng chọn + caret) vào cuối draw list.
+///
+/// Dùng pixel trắng [`SpriteKey::SOLID`] nên đi chung atlas với sprite — không cần
+/// pipeline riêng cho hình chữ nhật đặc.
+pub fn append_edit_overlay(list: &mut DrawList, widget: WidgetId, overlay: &EditOverlay) {
+    let rect = overlay.rect;
+    // Nền vùng chọn (nếu có chọn khối).
+    if let Some((x0, x1)) = overlay.selection {
+        let left = x0.min(x1);
+        let width = (x1 - x0).abs().max(1);
+        list.items.push(DrawItem::Quad(UiQuad {
+            widget,
+            key: SpriteKey::SOLID,
+            dst: RectI::new(left, rect.y + 2, width, (rect.height - 4).max(1)),
+            tint: overlay.selection_color,
+            scissor: overlay.scissor,
+            stretch: true,
+        }));
+        list.stats.quads += 1;
+    }
+    // Caret 1 px.
+    if overlay.caret_visible {
+        list.items.push(DrawItem::Quad(UiQuad {
+            widget,
+            key: SpriteKey::SOLID,
+            dst: RectI::new(overlay.caret_x, rect.y + 2, 1, (rect.height - 4).max(1)),
+            tint: overlay.caret_color,
+            scissor: overlay.scissor,
+            stretch: true,
+        }));
+        list.stats.quads += 1;
     }
 }
 

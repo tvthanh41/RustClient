@@ -250,6 +250,7 @@ fn key_events_go_to_focused_widget() {
             code: jx2_app::keycodes::KeyCode::KeyA,
             pressed: true,
             repeat: false,
+            modifiers: jx2_ui::Modifiers::default(),
         })
         .target,
         None,

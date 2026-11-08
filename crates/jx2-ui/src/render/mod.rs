@@ -2,13 +2,15 @@
 
 pub mod atlas;
 pub mod draw_list;
+pub mod metrics;
 pub mod renderer;
 pub mod sprites;
 
 pub use atlas::{AtlasEntry, UiSpriteAtlas, DEFAULT_ATLAS_SIZE};
 pub use draw_list::{
-    build_draw_list, build_draw_list_at, collect_sprite_keys, DrawItem, DrawList, DrawStats,
-    SpriteKey, UiQuad, UiTextCmd,
+    append_edit_overlay, build_draw_list, build_draw_list_at, collect_sprite_keys, DrawItem,
+    DrawList, DrawStats, SpriteKey, UiQuad, UiTextCmd,
 };
+pub use metrics::FontMetrics;
 pub use renderer::{Batch, PreparedDraw, RenderStats, UiRenderer, UiVertex};
 pub use sprites::{PakSpriteSource, SpriteError, SpriteSource};

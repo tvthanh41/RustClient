@@ -49,9 +49,12 @@ struct Shelf {
 
 impl UiSpriteAtlas {
     /// Tạo atlas rỗng kích thước `size × size`.
+    ///
+    /// Luôn đóng gói sẵn **một pixel trắng** dưới khoá [`SpriteKey::SOLID`] để tầng
+    /// vẽ có thể phát quad đặc (caret, nền vùng chọn) mà không cần texture khác.
     pub fn new(size: u32) -> Self {
         let size = size.max(64);
-        Self {
+        let mut atlas = Self {
             size,
             pixels: vec![0u8; (size as usize) * (size as usize) * 4],
             entries: HashMap::new(),
@@ -59,7 +62,16 @@ impl UiSpriteAtlas {
             shelves: Vec::new(),
             cursor_y: 0,
             padding: 1,
-        }
+        };
+        let white = DecodedSprFrame {
+            width: 1,
+            height: 1,
+            offset_x: 0,
+            offset_y: 0,
+            rgba: vec![255, 255, 255, 255],
+        };
+        atlas.insert(SpriteKey::SOLID, &white);
+        atlas
     }
 
     /// Kích thước cạnh atlas.
@@ -219,7 +231,7 @@ mod tests {
         let entry = atlas.insert(SpriteKey::new(1, 0), &frame(10, 10)).unwrap();
         assert!(entry.uv[0] >= 0.0 && entry.uv[2] <= 1.0);
         assert_eq!(entry.width, 10);
-        assert_eq!(atlas.len(), 1);
+        assert_eq!(atlas.len(), 2, "khung + pixel trắng SOLID");
         // Pixel đã được ghi (RGBA trắng đục ở góc).
         let index = (entry.uv[1] * 256.0) as usize * 256 * 4 + (entry.uv[0] * 256.0) as usize * 4;
         assert_eq!(&atlas.pixels()[index..index + 4], &[255, 255, 255, 255]);
@@ -231,7 +243,7 @@ mod tests {
         let first = atlas.insert(SpriteKey::new(7, 0), &frame(8, 8)).unwrap();
         let second = atlas.insert(SpriteKey::new(7, 0), &frame(8, 8)).unwrap();
         assert_eq!(first, second);
-        assert_eq!(atlas.len(), 1);
+        assert_eq!(atlas.len(), 2, "khung + pixel trắng SOLID");
     }
 
     #[test]
@@ -241,7 +253,8 @@ mod tests {
             .insert(SpriteKey::new(1, 0), &frame(100, 100))
             .is_none());
         assert_eq!(atlas.overflow().len(), 1);
-        assert!(atlas.is_empty());
+        assert_eq!(atlas.len(), 1, "chỉ còn pixel trắng SOLID");
+        assert!(atlas.entry(SpriteKey::SOLID).is_some());
     }
 
     #[test]

@@ -5,7 +5,7 @@
 
 use jx2_app::input::InputEvent;
 
-pub use jx2_app::input::MouseButton;
+pub use jx2_app::input::{Modifiers, MouseButton};
 use jx2_app::keycodes::KeyCode;
 
 use crate::geometry::PointI;
@@ -52,6 +52,8 @@ pub enum UiEvent {
         pressed: bool,
         /// Có phải lặp do giữ phím hay không.
         repeat: bool,
+        /// Trạng thái phím bổ trợ tại thời điểm sự kiện (Shift/Ctrl/Alt).
+        modifiers: Modifiers,
     },
     /// Chuỗi ký tự đã hoàn tất (IME commit hoặc ký tự đơn).
     TextInput(String),
@@ -74,18 +76,30 @@ impl UiEvent {
     /// Chuyển từ sự kiện của tầng ứng dụng.
     ///
     /// `cursor` là vị trí con trỏ logic hiện tại — cần cho `MouseWheel` vì
-    /// [`InputEvent::MouseWheel`] không mang theo toạ độ.
+    /// [`InputEvent::MouseWheel`] không mang theo toạ độ. Phím bổ trợ dùng mặc định
+    /// (không nhấn) — dùng [`UiEvent::from_input_with_modifiers`] khi cần Shift/Ctrl.
     pub fn from_input(event: &InputEvent, cursor: PointI) -> Option<Self> {
+        Self::from_input_with_modifiers(event, cursor, Modifiers::default())
+    }
+
+    /// Như [`UiEvent::from_input`] nhưng kèm trạng thái phím bổ trợ hiện tại.
+    pub fn from_input_with_modifiers(
+        event: &InputEvent,
+        cursor: PointI,
+        modifiers: Modifiers,
+    ) -> Option<Self> {
         match event {
             InputEvent::KeyDown { code, is_repeat } => Some(Self::Key {
                 code: *code,
                 pressed: true,
                 repeat: *is_repeat,
+                modifiers,
             }),
             InputEvent::KeyUp { code } => Some(Self::Key {
                 code: *code,
                 pressed: false,
                 repeat: false,
+                modifiers,
             }),
             InputEvent::CharReceived(ch) => Some(Self::TextInput(ch.to_string())),
             InputEvent::ImeCommit(text) => Some(Self::TextInput(text.clone())),

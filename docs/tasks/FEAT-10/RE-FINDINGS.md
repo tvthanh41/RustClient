@@ -457,6 +457,8 @@ Ví dụ (đầy đủ trong dump): `KUiBag`, `KUiEquipPad`, `KUiChatCentre`, `K
 | **U21** | Chu kỳ lặp `SendHoldMsg` (`SendMsgInterval`) | observed — giá trị thật: 1000 (3), 2000 (2), 3000 (16), 10000 (21), 15000 (1), 0 (1); **không** có 100 như giả thuyết ⇒ Task-10-06 dùng mặc định **1000 ms** khi thiếu | Đã dùng; Task-10-10 đo lại bằng client thật nếu có thể |
 | **U22** | `Over` và `OverFrame` cùng tồn tại và **khác nhau** (`[Confirm]` của `0x002F184F`: `Over=1`, `OverFrame=2`, `Down=1`) — cái nào là khung hover thật? | unknown — Task-10-06 ưu tiên `Over` ⇒ hover trùng khung `Down` | Cần ảnh chụp trạng thái hover của client gốc (Task-10-10) |
 | **U23** | Widget **không tương tác** che nút thì click có xuyên qua? | observed qua lỗi thật (layout `0x8EFD473E [btnHelp]` không bấm được) ⇒ Task-10-06 thêm `hit_test_interactive`: chỉ widget `INTERACTIVE` mới nhận chuột | Đã sửa; cần đối chứng hành vi `ClickEmpty`/`EnableClickEmpty` ở Task-10-10 |
+| **U24** | `$Text` của `WndEdit` là **nội dung ban đầu** hay **placeholder** (gợi ý)? | unknown — 2/4 ô thật có `$Text="Nhập tên chiến đội"` (giống gợi ý), 1 ô có `$Text=test` (giống nội dung mẫu). Task-10-07 tạm coi là **nội dung ban đầu** | Cần 1 ảnh chụp màn hình có ô nhập **trống** để chốt (Task-10-10) |
+| **U3** | Chu kỳ nháy caret của `WndEdit` | unknown — Task-10-07 dùng **500 ms** (giả thuyết, giống Windows) | Đo bằng 2 ảnh chụp liên tiếp client gốc (Task-10-10) |
 
 ---
 

@@ -76,7 +76,9 @@ pub mod widgets;
 
 pub use audio::{NoopSfx, RecordingSfx, SfxName, SfxSink};
 pub use error::UiError;
-pub use event::{DispatchResult, MouseButton, UiAction, UiEvent, UiResponse, WindowDrag};
+pub use event::{
+    DispatchResult, Modifiers, MouseButton, UiAction, UiEvent, UiResponse, WindowDrag,
+};
 pub use geometry::{PointI, RectI};
 pub use interaction::{ButtonInteraction, InteractionResult};
 pub use layout::{
