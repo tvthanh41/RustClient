@@ -1,0 +1,13 @@
+[package]
+name = "jx2-ui"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "DawnUI widget framework (layout INI parser, widget tree & controls) for JX2 Client"
+
+[dependencies]
+thiserror = "2.0"
+tracing = "0.1"
+jx2-vfs = { path = "../jx2-vfs" }
+jx2-text = { path = "../jx2-text" }

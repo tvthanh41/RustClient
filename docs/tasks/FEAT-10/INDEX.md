@@ -1,0 +1,75 @@
+# FEAT-10 — HỆ THỐNG KHUNG GIAO DIỆN CƠ SỞ KWND (DAWNUI)
+## Chỉ Mục Task, Trạng Thái & Tóm Tắt Nghiệm Thu (Token-Efficient Index)
+
+> **Cách dùng (AI Agent):** chỉ đọc file này để biết task nào cần làm, sau đó **chỉ nạp duy nhất** file `Task-10-YY.md` tương ứng.
+> - **Tài liệu feature:** [`docs/features/FEAT-10-WIDGET-FRAMEWORK.md`](../../features/FEAT-10-WIDGET-FRAMEWORK.md)
+> - **Báo cáo RE đầy đủ (bắt buộc đọc trước khi code):** [`RE-FINDINGS.md`](RE-FINDINGS.md)
+> - **Crate đích:** `crates/jx2-ui` (mới) — phụ thuộc `jx2-vfs`, `jx2-data`, `jx2-text`, `jx2-render`, `jx2-app`, `jx2-audio`
+> - **Branch tính năng (chỉ tạo sau khi User duyệt):** `feat/FEAT-10-widget-framework`
+> - **Trạng thái tổng:** `1/10 task` — **Task-10-01 hoàn thành** (2026-11-08), **đang chờ User duyệt để sang Task-10-02**.
+
+---
+
+## 1. Bảng Task
+
+| Mã | Trạng thái | Phase | Tên task | Giờ | Phụ thuộc | AC cốt lõi |
+| :--- | :---: | :---: | :--- | ---: | :--- | :--- |
+| **Task-10-01** | `[x]` | 1 — Dữ liệu | `jx2-ui` skeleton + **Parser DawnUI INI** (section, `._WndType`, `._Parent`, `._prototype`, tiền tố `.`/`$`/`_`/`#`, mixed-encoding) | 5.0 | FEAT-03, FEAT-08 | ✅ Parse **221/221** entry, **5.657 section**, 0 panic; 28 + 7 test xanh |
+| **Task-10-02** | `[ ]` | 1 — Cây | **Widget tree + Hit-test + Input routing** (`WidgetId` arena, toạ độ tuyệt đối, clip, z-order, hover/press, kéo cửa sổ `Moveable`) | 5.0 | 10-01 | Click đúng widget trên cùng; `Virtual`/`DummyWnd`/`Hide` không nhận chuột; kéo cửa sổ theo delta |
+| **Task-10-03** | `[ ]` | 1 — Bố cục | **Layout engine** (`Dock`/`Stack`/`Canvas`, Padding/Margin, H/VAlignment, LastChildFill, `Strentch`, `AutoAglin`, `FollowMove/FollowSize`, ghi đè 1024/1280/1920) | 5.0 | 10-01, 10-02 | Khớp toạ độ tính tay 100%; 63 khối `LayOut_Type` dựng không lỗi |
+| **Task-10-04** | `[ ]` | 1 — Render | **UI render pipeline** (batch quad `.spr` → wgpu, scissor clip, `Trans`, thứ tự vẽ, `Frame`, text qua `jx2-render::text`) | 5.0 | 10-02, FEAT-07, FEAT-08 | Vẽ 1 màn hình thật (tiêu đề) khớp ảnh gốc ±2 px; 1 draw call/atlas; 60+ FPS |
+| **Task-10-05** | `[ ]` | 2 — Control | **WndImage family + Text family** (`WndImage/Bg/Effect/MovingImage`, `WndText/RichText/PrefixText`) | 4.5 | 10-03, 10-04 | 1.064 `WndImage` + 956 `WndText` hiển thị đúng font/màu/căn lề/rich-text |
+| **Task-10-06** | `[ ]` | 2 — Control | **Button family + Tooltip + SFX** (`WndButton`, `WndLabeledBtn/Button`, `WndPureTextBtn`, `WndHelpButton`, 4 trạng thái, `CheckBox`, `Script=`, âm thanh) | 5.0 | 10-04, FEAT-09 | Hover/press/disable đổi `Frame` đúng; phát SFX; toggle `CheckBox`; tooltip hiện đúng `$Tip` |
+| **Task-10-07** | `[ ]` | 2 — Control | **WndEdit** (caret nhấp nháy, chọn khối, `MaxLen`, `Password`, `Type`, IME tiếng Việt, Tab) | 4.5 | 10-05 | Gõ tiếng Việt có dấu không mất dấu; caret 500 ms; chặn vượt `MaxLen`; mask `Password=1` |
+| **Task-10-08** | `[ ]` | 2 — Control | **WndScrollBar + ScrollPanel + List/List2/List3** (Min/Max/PageSize/SlideBegin/SlideEnd, `WheelDelta`, highlight dòng) | 5.0 | 10-03, 10-05 | Kéo thumb cuộn đúng tỉ lệ; wheel cuộn; chọn dòng đổi màu theo `SelColor` |
+| **Task-10-09** | `[ ]` | 2 — Control | **WndPageSet/Page + WndObjectMatrix/ObjectBox/RoomMatrix + Drag-Drop** | 5.0 | 10-06, 10-08 | Tab chuyển trang; kéo icon ô này sang ô khác + ảnh ghost; thả ngoài = huỷ an toàn |
+| **Task-10-10** | `[ ]` | 3 — Shell | **DawnUiShell + Loader màn hình + Demo đối soát** (đăng ký `KUi*`, `Open("help")`, modal/SmartEsc hook, demo render màn hình thật, so ảnh gốc) | 5.0 | 10-04…10-09 | `cargo run -p jx2-ui --example ui_demo` render ≥ 3 màn hình thật; báo cáo so ảnh |
+| **TỔNG** | **1/10** | | | **49.0** | | |
+
+> **Ghi chú lệch kế hoạch:** tài liệu FEAT-10 gốc ước lượng 6 task/30 h. Sau nghiên cứu thực địa (RE-FINDINGS), khối lượng tăng lên **10 task/49 h** vì phải bổ sung: layout engine (`Dock/Stack/Canvas`), render pipeline UI, ScrollBar/List, ObjectMatrix/Drag-Drop tách riêng, và Shell/loader. Đây là **điều chỉnh có bằng chứng**, không phải mở rộng tùy tiện.
+
+### 1.1. Kết quả Task-10-01 (2026-11-08)
+
+- **Crate mới:** `crates/jx2-ui` (11 tệp: 6 source, 2 test suite, 1 example, Cargo.toml + mod).
+- **Số đo chốt trên `ui.pak` thật:** 491 entry → **221 layout**, **5.657 section**, **3.705** khai báo `._WndType`, **24** `._prototype`, **1.104** cha do dữ liệu chỉ định + **3.665** cha suy ra `[Main]`, **32** `ParentNotFound`, **3** section trùng tên, **1** `._WndType` rỗng, **0** chu trình, độ sâu tối đa **7**.
+- **Kiểm thử:** `cargo test -p jx2-ui` → 28 test tổng hợp + 7 test dữ liệu thật + 1 doctest **xanh**; `cargo clippy --all-targets -D warnings` + `cargo fmt --check` **sạch**; `cargo check --workspace --all-targets` **sạch**.
+- **Đính chính:** dòng `._WndType=Left=550` **không tồn tại** (lỗi script thống kê cũ); số `._Parent` 1.148 là đếm thô trên 248 file, trong 221 layout là **1.104** resolve được.
+- **Phát hiện mới:** cơ chế **suy ra cha `[Main]`** cho 27 file thiếu `._Parent` — đã cài `implicit_parent` (hành vi suy luận, ghi rõ để Task-10-02 kiểm chứng).
+- Chi tiết: [`Task-10-01.md`](Task-10-01.md) §6, §7.
+
+---
+
+## 2. Thứ Tự Đề Xuất & Lý Do
+
+```
+10-01 (dữ liệu) ─┬─> 10-02 (cây/input) ─> 10-03 (layout) ─> 10-04 (render) ─┬─> 10-05 (image/text) ─┬─> 10-07 (edit)
+                 │                                                            ├─> 10-06 (button/tooltip/sfx) ─> 10-09 (pageset/matrix/drag)
+                 │                                                            └─> 10-08 (scroll/list) ──────┘
+                 └──────────────────────────────────────────────────────────> 10-10 (shell/demo/đối soát)
+```
+
+- **Task-10-01 làm trước** vì mọi thứ khác đều cần model dữ liệu; parser có thể nghiệm thu độc lập bằng số đo dữ liệu thật.
+- **Task-10-02 → 10-03 → 10-04** là chuỗi bắt buộc (cây → bố cục → vẽ).
+- **Task-10-05/06/07/08/09** có thể làm song song sau 10-04 (mỗi control 1 nhánh), nhưng theo quy tắc dự án vẫn **tuần tự + dừng xin ý kiến sau từng task**.
+- **Task-10-10** cuối cùng: ghép shell + demo + đối soát ảnh chụp client gốc.
+
+---
+
+## 3. Rủi Ro & Biện Pháp
+
+| ID | Rủi ro | Mức | Biện pháp |
+| :-- | :--- | :---: | :--- |
+| R1 | Ngữ nghĩa **hit-test/z-order/drag-drop** chưa có mã máy (z.exe bị pack) | Cao | Mỗi task ghi rõ **giả thuyết** + test mô phỏng; Task-10-10 đối soát bằng ảnh chụp client thật; nếu cần: decompile `z_unpacked.exe` (RE-FINDINGS §12.3) |
+| R2 | Tên entry `ui.pak` chưa biết (index chỉ có hash) | Trung bình | Loader (Task-10-10) hỗ trợ **nạp theo index/hash** và theo tên; test dùng hash đã biết (`0x002f184f`, `0x3fe8b771`, `0x7a1db3e6`) |
+| R3 | Dữ liệu trộn GBK + TCVN3 **trong cùng file** | Trung bình | Dùng `jx2_text::decode_mixed(LineLevel)`; **giữ raw byte** cho `Image=` (băm đường dẫn phải theo byte gốc) |
+| R4 | `WndEdit` phụ thuộc IME/Unicode ngoài tầm kiểm soát | Trung bình | Test bằng chuỗi Unicode dựng sẵn (Telex/VNI đã ghép), không phụ thuộc IME thật |
+| R5 | Nhiều lớp control trong RTTI (56) nhưng dữ liệu chỉ dùng 21 | Thấp | Chỉ cài các lớp **có dữ liệu** + `Unknown` fallback; lớp còn lại để FEAT-15 |
+| R6 | Hiệu năng: 3.705 widget/màn hình lớn nhất | Thấp | Batch theo atlas, dirty-layout, cache text layout; đo ở Task-10-04 |
+
+---
+
+## 4. Điểm Dừng Bắt Buộc
+
+- **Điểm dừng 1 (hiện tại):** chờ User duyệt kế hoạch + danh sách 10 task. **Chưa được viết code.**
+- **Điểm dừng sau mỗi task:** báo cáo kết quả, cập nhật `[x]` tại đây, hỏi ý kiến trước khi sang task kế tiếp.
+- **Điểm dừng 2:** sau Task-10-10, báo cáo nghiệm thu toàn tính năng + `git diff --stat main`, **không tự merge**.
