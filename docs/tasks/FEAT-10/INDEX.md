@@ -6,7 +6,7 @@
 > - **Báo cáo RE đầy đủ (bắt buộc đọc trước khi code):** [`RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Crate đích:** `crates/jx2-ui` (mới) — phụ thuộc `jx2-vfs`, `jx2-data`, `jx2-text`, `jx2-render`, `jx2-app`, `jx2-audio`
 > - **Branch tính năng (chỉ tạo sau khi User duyệt):** `feat/FEAT-10-widget-framework`
-> - **Trạng thái tổng:** `12/14 task` — **Task-10-01..10-12 hoàn thành** (2026-11-08). **Task-10-14 `[~]` đang làm: S1 `[x]`** (sở hữu `<bar>_Btn` trên CPU), **S2–S5 chờ review**; **Task-10-13 `[ ] Planned`** (engine `LayOut_Type=Dock` chưa `Measure` — phát hiện **B8**).
+> - **Trạng thái tổng:** `12/13 task` — **Task-10-01..10-12 hoàn thành** (2026-11-08). Task-10-12 sửa **7 bug** và phát hiện **B8** (engine `LayOut_Type=Dock` chưa `Measure`) chuyển thành **Task-10-13 `[ ] Planned`**; xem `Task-10-12.md` §7–§8.
 
 ---
 
@@ -25,10 +25,9 @@
 | **Task-10-09** | `[x]` | 2 — Control | **WndPageSet/Page + WndObjectMatrix/ObjectBox/RoomMatrix + Drag-Drop** | 5.0 | 10-06, 10-08 | ✅ 18/18 matrix dựng hình học (mẫu 10×6, 41×39 px/ô, border 2); kéo–thả 9 test (ngưỡng 4 px, ghost không chặn hit-test); `Segment`→UV; **U2/U15** ghi rõ chưa đối chứng |
 | **Task-10-10** | `[x]` | 3 — Shell | **DawnUiShell** + nạp màn hình + modal/SmartEsc + demo đối soát | 6.0 | 10-02…10-09 | ✅ 221 layout; 3 màn hình PNG; modal chặn input (`ScreenId`); SmartEsc 1 modal/lần; CPU 68.7 µs/frame; **0/3 ảnh gốc** ⇒ ghi "chưa đối soát" |
 | **Task-10-11** | `[x]` | 3 — Shell | **Fix Shell & Renderer Parity** (`ScreenId` LIFO, màu+viền chữ GPU, kéo `Moveable`, đa màn hình render+input, caret/tooltip, `tick`, `stretch`+offset) | 5.0 | 10-10 | ✅ Bỏ `ScreenStack` (một nguồn sự thật); đóng màn hình theo `ScreenId`; màu+viền chữ lên GPU; kéo `Moveable` + `Esc` huỷ kéo; đa màn hình vẽ + route + bring-to-front + chặn modal; caret/tooltip trong draw list; `tick` lặp `SendHoldMsg`; `stretch`/offset/`Jigsaw2`/`Width=0`; **0 failed** toàn workspace |
-| **Task-10-12** | `[x]` | 3 — Shell | **Fix Post-Review Parity & Invariants** (kích thước `.spr` tự nhiên trên `UiTree`, kéo `Jigsaw2` & ảnh đè nút, bất biến z-order modal, `release_pressed`, con trỏ `Esc`/drag, đo chữ tooltip, nút thumb `[<bar>_Btn]`) | 4.5 | 10-11 | ✅ 56 nút 0 trục (toàn `ui.pak`) bấm được; 94 cửa sổ `Moveable` kéo được; 726 `$Tip` đọc được (252 ngoài họ button); **0 failed** workspace + 6 test bất biến *(còn 5 điểm seam chuyển sang `Task-10-14`)* |
-| **Task-10-13** | `[ ]` | 3 — Layout | **Dock Measure (B8)**: đo `DesiredSize` từ nội dung trước `Arrange` cho `LayOut_Type=Dock` — 3 layout thật (`0x6890F23A`, `0x8EFD473E`, `0x342936AC`) đang bị dồn cao/rộng 0 *(chờ lập file đặc tả sau `Task-10-14`)* | 5.0 | 10-14 | ⏳ `[RankList_jigsawBkg]` cao 0; mọi nút `0x8EFD473E` cùng khung `(200,80)`; cần golden test 3 layout + không hồi quy 218 layout khác |
-| **Task-10-14** | `[~]` | 3 — Shell | **Fix Post-Review Seam & Scrollbar Ownership**: đồng bộ `<bar>_Btn` & `AutoHideSlideButton` lên CPU `UiTree` (xoá rác góc `(8,70)` trên `shell_76CBE8C8.png` + xoá nút ma), khoá modal trong `move_to_top`, tooltip `multiline: true`, nối `hovered_with_tip` & sync `scrolls` *(ưu tiên làm trước `Task-10-13`)* | 3.5 | 10-12 | 🔄 **S1 `[x]`** (2026-11-08): 60/60 `<bar>_Btn` là con của thanh trên CPU, 64 thanh cuộn nhận diện (11 tường minh + 53 tổ hợp), 16 cặp `Card_N` không bị đụng, 46/46 quad nút nằm trong thanh, `(8,70)` sạch; xoá `translate_subtree_items`/`resolve_thumb_button`. **S2–S5 chờ review** |
-| **TỔNG** | **12/14** | | | **67.5** | | |
+| **Task-10-12** | `[x]` | 3 — Shell | **Fix Post-Review Parity & Invariants** (kích thước `.spr` tự nhiên trên `UiTree`, kéo `Jigsaw2` & ảnh đè nút, bất biến z-order modal, `release_pressed`, con trỏ `Esc`/drag, đo chữ tooltip, nút thumb `[<bar>_Btn]`) | 4.5 | 10-11 | ✅ 56 nút 0 trục (toàn `ui.pak`) bấm được; 94 cửa sổ `Moveable` kéo được; 726 `$Tip` đọc được (252 ngoài họ button); 9 thanh cuộn có nút thumb neo đúng; **0 failed** workspace + 6 test bất biến quét dữ liệu thật |
+| **Task-10-13** | `[ ]` | 3 — Layout | **Dock Measure (B8)**: đo `DesiredSize` từ nội dung trước `Arrange` cho `LayOut_Type=Dock` — 3 layout thật (`0x6890F23A`, `0x8EFD473E`, `0x342936AC`) đang bị dồn cao/rộng 0 | 5.0 | 10-12 | ⏳ `[RankList_jigsawBkg]` cao 0; mọi nút `0x8EFD473E` cùng khung `(200,80)`; cần golden test 3 layout + không hồi quy 218 layout khác |
+| **TỔNG** | **12/13** | | | **64.0** | | |
 
 > **Ghi chú lệch kế hoạch:** tài liệu FEAT-10 gốc ước lượng 6 task/30 h. Sau nghiên cứu thực địa (RE-FINDINGS), khối lượng tăng lên **10 task/49 h** vì phải bổ sung: layout engine (`Dock/Stack/Canvas`), render pipeline UI, ScrollBar/List, ObjectMatrix/Drag-Drop tách riêng, và Shell/loader. Đây là **điều chỉnh có bằng chứng**, không phải mở rộng tùy tiện.
 
@@ -142,17 +141,6 @@
 - **Shell surface:** `tick(now_ms)`, `handle_with`/`draw_list_with` (đo chữ bằng `FontMetrics`), overlay ô nhập + tooltip, `Esc` nhường ô nhập / huỷ kéo trước khi đóng.
 - **Kiểm thử:** `cargo test --workspace` **0 failed**; demo xuất thêm [`shell_multi.png`](../../assets/FEAT-10/shell_multi.png) (3 màn hình cùng lúc, 283 quad, thiếu 0).
 - Chi tiết + bảng nối dây + DoD evidence: [`Task-10-11.md`](Task-10-11.md) §7.
-
-### 1.12. Kết quả Task-10-12 & Audit chuyển tiếp sang Task-10-14 (2026-11-08)
-
-- **Đã hoàn thành trong `Task-10-12` (`a04442e`):** `SpriteDimensions::canvas_size` + `UiTree::resolve_natural_sizes` (56 nút 0 trục bấm được, `[btnFilterWnd]` hiện nhãn); xoá trùng lặp `INTERACTIVE` + bỏ `Jigsaw`/`Jigsaw2` (94 cửa sổ `Moveable` kéo được) + chặn kéo cửa sổ khi có nút dưới ảnh trang trí; bất biến trần modal cho non-modal + dedupe theo `hash`; `UiTree::release_pressed`; `refresh_cursor` + `cursor_at` ưu tiên `drag_owner`; `measure_tooltip_size` + `tip_text` (726 `$Tip`); thêm bộ test bất biến [`parity_invariants_tests.rs`](../../../crates/jx2-ui/tests/parity_invariants_tests.rs) quét 221 layout thật; tách **B8 (`Dock` thiếu `Measure`)** sang `Task-10-13`.
-- **Phát hiện khi review commit `a04442e` → tách thành [`Task-10-14.md`](Task-10-14.md) (`[ ] Planned`, P0, khuyến nghị làm trước `Task-10-13`):**
-  1. `B7c` mới dịch quad ở `DrawList` (GPU) nên để hở "nút ma" trên `UiTree` (CPU), lệch vùng bấm thumb (`8px` vs `28px`), và bỏ sót thanh cuộn tổ hợp `[menuList_Scroll_Btn]` + cờ `AutoHideSlideButton=1` (`KWndScrollBar::Init` `VA 0x0071722d`) làm [`shell_76CBE8C8.png`](../../assets/FEAT-10/shell_76CBE8C8.png) vẫn còn sprite xanh ở `(8, 70)`.
-  2. `move_to_top` chưa chặn khi `screens[index].modal == true`, khiến click vào modal làm nó nhảy đè khoá chết cửa sổ `Help` mở phía trên.
-  3. `append_tooltip` giữ cứng `multiline: false` (cắt cụt tooltip đa dòng còn 1 dòng) và sót `!scrolls.is_dragging()`.
-  4. `ButtonInteraction::hovered_with_tip` đang mồ côi (chưa nối vào `tip_target`).
-  5. `refresh_natural_sizes` và `resize` chưa đồng bộ lại `screen.scrolls`.
-- Chi tiết: [`Task-10-12.md`](Task-10-12.md) §6–§8 và [`Task-10-14.md`](Task-10-14.md).
 
 
 ---

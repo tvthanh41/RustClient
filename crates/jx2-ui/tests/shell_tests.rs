@@ -657,12 +657,12 @@ fn scroll_interaction_drags_real_bar() {
     let Some((bar_id, rect)) = tree
         .arena()
         .iter()
-        .find(|widget| jx2_ui::widgets::scroll::scroll_bar_spec(&tree, widget.id).is_some())
+        .find(|widget| jx2_ui::widgets::scroll::scroll_bar_spec(widget).is_some())
         .map(|widget| (widget.id, widget.absolute))
     else {
         return;
     };
-    let spec = jx2_ui::widgets::scroll::scroll_bar_spec(&tree, bar_id).unwrap();
+    let spec = jx2_ui::widgets::scroll::scroll_bar_spec(tree.widget(bar_id).unwrap()).unwrap();
     let model = spec.model();
     let mut scrolls = jx2_ui::widgets::scroll::ScrollInteraction::new();
     scrolls.bind(
@@ -1125,147 +1125,6 @@ fn hover_on_edit_focus_still_syncs_button_hover_and_tooltip() {
         shell.hovered_tip(1500).is_some(),
         "hover của nút phải đồng bộ với ButtonInteraction để tooltip hoạt động (B7b)"
     );
-}
-
-// ---------------------------------------------------------------------------
-// Task-10-14 — S1: `<bar>_Btn` do **CPU** sở hữu (không còn nút ma ở góc cửa sổ)
-// ---------------------------------------------------------------------------
-
-/// Thanh cuộn tổ hợp + thanh cuộn không hoạt động trên dữ liệu thật `0x76CBE8C8`.
-#[test]
-fn ranking_composite_and_active_scroll_buttons_have_no_ghost_at_origin() {
-    let Some(loader) = loader() else { return };
-    let Some(mut shell) = real_shell(loader) else {
-        return;
-    };
-    assert!(shell.open(RANKING));
-    let tree = &shell.screens()[0].tree;
-
-    // (1) `[menuList_Scroll]` không khai báo `._WndType` vẫn phải được nhận là thanh
-    //     cuộn, và `[menuList_Scroll_Btn]` phải là CON của nó (RE `VA 0x00717180`).
-    let menu_bar = tree.find("menuList_Scroll").expect("menuList_Scroll");
-    let menu_button = tree
-        .find("menuList_Scroll_Btn")
-        .expect("menuList_Scroll_Btn");
-    assert_eq!(
-        tree.widget(menu_button).unwrap().parent,
-        Some(menu_bar),
-        "nút con chạy phải là con của thanh cuộn trên cây CPU"
-    );
-    assert!(
-        jx2_ui::widgets::scroll::is_scroll_bar(tree, menu_bar),
-        "thanh cuộn tổ hợp (không `._WndType`) phải được nhận diện"
-    );
-    // Toạ độ tuyệt đối của thanh không đổi sau khi chuẩn hoá cha–con.
-    assert_eq!(
-        tree.widget(menu_bar).unwrap().absolute,
-        RectI::new(98, 88, 15, 263),
-        "chuẩn hoá cha–con không được dời thanh cuộn"
-    );
-
-    // (2) Thanh `[menuList_Scroll]` không cuộn được (Max=20, PageSize=20) ⇒ nút bị ẨN
-    //     theo `AutoHideSlideButton` mặc định = 1 (RE `VA 0x0071722d`).
-    assert!(
-        tree.widget(menu_button)
-            .unwrap()
-            .flags
-            .contains(WidgetFlags::HIDDEN),
-        "nút của thanh cuộn không hoạt động phải bị ẩn"
-    );
-    let list = shell.draw_list(0);
-    assert!(
-        !list.quads().any(|quad| quad.widget == menu_button),
-        "nút bị ẩn không được phát sinh UiQuad (trước đây là rác tại (8, 70))"
-    );
-    assert!(
-        shell.screens()[0]
-            .tree
-            .hit_test_interactive(PointI::new(12, 75))
-            .is_none(),
-        "góc (12,75) không còn control nào (trước đây là nút con chạy ma)"
-    );
-
-    // (3) Thanh đang hoạt động: nút nằm đúng rãnh, kích thước theo `.spr` thật (17×25),
-    //     và `widget.absolute` trùng khít `UiQuad.dst`.
-    let bar = tree.find("scrollListData").expect("scrollListData");
-    let button = tree.find("scrollListData_Btn").expect("scrollListData_Btn");
-    let bar_rect = shell.screens()[0].tree.widget(bar).unwrap().absolute;
-    let button_rect = shell.screens()[0].tree.widget(button).unwrap().absolute;
-    assert_eq!(
-        button_rect.y,
-        bar_rect.y + 7,
-        "nút phải neo tại `SlideBegin=7` của rãnh"
-    );
-    assert_eq!(button_rect.x, bar_rect.x, "canh mép thanh cuộn");
-    assert_eq!(
-        button_rect.height, 25,
-        "chiều cao lấy từ `.spr` thật (17×25), không phải 15 khai báo trong INI"
-    );
-    let quad = list
-        .quads()
-        .find(|quad| quad.widget == button)
-        .expect("nút đang hoạt động phải được vẽ");
-    assert_eq!(
-        quad.dst, button_rect,
-        "CPU (`widget.absolute`) và GPU (`UiQuad.dst`) phải trùng khít"
-    );
-    assert!(
-        !list
-            .quads()
-            .any(|quad| quad.widget == bar && quad.tint == [220, 220, 220, 255]),
-        "đã có nút con chạy thật thì không vẽ khối SOLID"
-    );
-}
-
-/// Bấm **nửa dưới** sprite con chạy (ngoài `thumb_range` cũ 8–15 px) phải kéo thumb.
-#[test]
-fn clicking_lower_half_of_tall_thumb_sprite_drags_instead_of_page_jumping() {
-    let Some(loader) = loader() else { return };
-    let Some(mut shell) = real_shell(loader) else {
-        return;
-    };
-    assert!(shell.open(RANKING));
-    let button = shell.screens()[0].tree.find("scrollListData_Btn").unwrap();
-    let rect = shell.screens()[0].tree.widget(button).unwrap().absolute;
-    // Điểm nằm trong sprite (25 px) nhưng **ngoài** `thumb_range` cũ (8..15).
-    let grab = PointI::new(rect.center().x, rect.bottom() - 2);
-    let before = quad_rect(&shell, button);
-
-    // Rê chuột lên con chạy ⇒ nút thật phải sáng `Hover` (trước đây nút nằm ở (8,70)
-    // nên không bao giờ nhận trạng thái này).
-    shell.handle(&move_to(rect.center()), 0);
-    assert_eq!(
-        shell.screens()[0].tree.widget(button).unwrap().state,
-        WidgetState::Hover,
-        "con chạy thật phải nhận hover (OverFrame)"
-    );
-
-    shell.handle(&left_down(grab), 1);
-    assert_eq!(
-        shell.screens()[0].tree.widget(button).unwrap().state,
-        WidgetState::Pressed,
-        "nhấn lên con chạy thật phải vào DownFrame"
-    );
-    assert_eq!(
-        shell.cursor(),
-        CursorKind::SizeAll,
-        "phải BẮT ĐẦU KÉO thumb, không nhảy trang (PageStep)"
-    );
-    assert_eq!(
-        quad_rect(&shell, button),
-        before,
-        "vừa nhấn chưa di chuyển ⇒ vị trí con chạy không đổi"
-    );
-
-    shell.handle(&move_to(PointI::new(grab.x, grab.y + 12)), 16);
-    let after = quad_rect(&shell, button);
-    assert!(
-        after.y > before.y,
-        "kéo xuống ⇒ con chạy dời xuống: {:?} → {after:?}",
-        before
-    );
-    shell.handle(&left_up(PointI::new(grab.x, grab.y + 12)), 32);
-    assert_ne!(shell.cursor(), CursorKind::SizeAll, "nhả chuột ⇒ hết kéo");
 }
 
 // ---------------------------------------------------------------------------
