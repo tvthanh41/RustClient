@@ -403,6 +403,9 @@ struct ThumbDrag {
 pub struct ScrollInteraction {
     bindings: Vec<ScrollBinding>,
     models: std::collections::HashMap<WidgetId, ScrollModel>,
+    /// Vùng bấm của nút con chạy theo thanh cuộn (toạ độ tuyệt đối, gồm cả canvas sprite).
+    /// Chỉ được ghi trong [`ScrollInteraction::sync_tree`].
+    thumb_hits: std::collections::HashMap<WidgetId, crate::geometry::RectI>,
     drag: Option<ThumbDrag>,
 }
 
@@ -433,6 +436,7 @@ impl ScrollInteraction {
             .collect();
         self.bindings.clear();
         self.models.clear();
+        self.thumb_hits.clear();
         for widget in tree.arena().iter() {
             let Some(spec) = scroll_bar_spec(tree, widget.id) else {
                 continue;
@@ -454,18 +458,29 @@ impl ScrollInteraction {
     /// `// tầng vẽ không được dịch lén DrawItem.` Nhờ vậy `hit_test`, `UiQuad.dst` và
     /// vùng kéo luôn trùng nhau.
     ///
-    /// Khớp bản gốc:
-    /// - `KWndScrollBar::SetSlideBtnPos` (`VA 0x00717020..0x007170db`) đặt **vị trí**
-    ///   của `m_SlideBtn` trên CPU (không đổi kích thước ⇒ ở đây **không** đổi `local`
-    ///   width/height, chỉ đổi `x`/`y`);
-    /// - `KWndScrollBar::SetValueRange` (`VA 0x00717740`) chỉ `Hide()` khi phạm vi rỗng
-    ///   (`max - min <= 0`). Vì vậy thanh **không cuộn được** (page >= max-min) vẫn
-    ///   **phải hiện** nút ở đầu rãnh — đây chính là chỗ S1 làm sai (đã revert).
+    /// Khớp bản gốc **đã decompile** (`z_unpacked.exe`, `SHA-256 83BA1862…`):
+    /// - `SetSlideBtnPos` (`VA 0x00717020`):
+    ///   `offset = slide_begin + pos * (slide_end - slide_begin) / range` (range =
+    ///   `max - min`, tối thiểu 1), **kẹp** vào `[slide_begin, slide_end]`; sau đó đọc
+    ///   **vị trí hiện tại** của nút (`FUN_00639e90` = getter `[this+8]`/`[this+0xc]`) và
+    ///   **kích thước** của nút (`FUN_00639ed0` = getter `[this+0x10]`/`[this+0x14]`),
+    ///   rồi đặt **tâm** nút tại `offset`: `y = offset - height/2` (dọc) hoặc
+    ///   `x = offset - width/2` (ngang) — trục còn lại **giữ nguyên** vị trí đã khai báo.
+    ///   ⇒ quãng chạy là **toàn bộ rãnh** và nút canh theo **tâm**, không phải mép trên.
+    /// - `SetValueRange` (`VA 0x00717740`) chỉ `Hide()` khi phạm vi rỗng
+    ///   (`max - min <= 0`), và chỉ `Show()` khi `max > min` — nên thanh **không cuộn
+    ///   được** (`page >= max - min`) vẫn **phải hiện** nút ở đầu rãnh.
     ///
-    /// `page >= max - min` ⇒ `ScrollModel::ratio()` = 0 ⇒ nút nằm ở `slide_begin`.
+    /// `dimensions` dùng để đo canvas `.spr` của nút ⇒ vùng bấm phủ đúng phần **được vẽ**
+    /// (sprite 17×25 cao hơn widget 15×15 trong INI); `None` thì dùng khung widget.
     ///
     /// Trả `true` nếu có thay đổi trên cây.
-    pub fn sync_tree(&self, tree: &mut UiTree) -> bool {
+    pub fn sync_tree(
+        &mut self,
+        tree: &mut UiTree,
+        dimensions: Option<&mut dyn crate::render::SpriteDimensions>,
+    ) -> bool {
+        let mut dims = dimensions;
         let mut changed = false;
         for binding in &self.bindings {
             let bar = binding.bar;
@@ -488,27 +503,32 @@ impl ScrollInteraction {
             let has_range = spec.max > spec.min;
             let visible = has_range || !spec.auto_hide_slide_button;
             flags.set(crate::tree::WidgetFlags::HIDDEN, !visible);
-            // 2. Vị trí trong rãnh, canh mép thanh cuộn ở trục còn lại. Kích thước giữ
-            //    nguyên như INI (khớp `SetSlideBtnPos` — chỉ đổi vị trí).
+            // 2. Vị trí: RE `SetSlideBtnPos` — quãng chạy đủ rãnh, canh TÂM nút.
             let axis_len = match spec.axis {
                 ScrollAxis::Vertical => local.height,
                 ScrollAxis::Horizontal => local.width,
             };
-            let free = (spec.slide_end - spec.slide_begin - axis_len).max(0);
-            let offset = (model.ratio() * free as f32).round() as i32;
+            let range = (spec.max - spec.min).max(1);
+            let span = spec.slide_end - spec.slide_begin;
+            // Bản gốc dùng giá trị `pos` thô; dữ liệu thật có `Min = 0` ở **60/60** thanh
+            // nên `pos - min` tương đương và an toàn hơn khi `Min != 0`.
+            let relative = model.pos - spec.min;
+            let mut offset = spec.slide_begin
+                + (i64::from(relative) * i64::from(span) / i64::from(range)) as i32;
+            if offset < spec.slide_begin {
+                offset = spec.slide_begin;
+            }
+            if offset > spec.slide_end {
+                offset = spec.slide_end;
+            }
+            let half = axis_len / 2;
             local = match spec.axis {
-                ScrollAxis::Vertical => crate::geometry::RectI::new(
-                    0,
-                    spec.slide_begin + offset,
-                    bar_local.width,
-                    axis_len,
-                ),
-                ScrollAxis::Horizontal => crate::geometry::RectI::new(
-                    spec.slide_begin + offset,
-                    0,
-                    axis_len,
-                    bar_local.height,
-                ),
+                ScrollAxis::Vertical => {
+                    crate::geometry::RectI::new(local.x, offset - half, bar_local.width, axis_len)
+                }
+                ScrollAxis::Horizontal => {
+                    crate::geometry::RectI::new(offset - half, local.y, axis_len, bar_local.height)
+                }
             };
             if local != button_widget.local || flags != button_widget.flags {
                 changed = true;
@@ -521,7 +541,35 @@ impl ScrollInteraction {
         if changed {
             tree.reflow();
         }
+        // 3. Vùng bấm = khung widget ∪ canvas sprite thật (tầng vẽ đặt sprite tại gốc
+        //    widget với kích thước canvas — `renderer::quad_destination`). Toạ độ tuyệt
+        //    đối chỉ đúng **sau** `reflow`, nên tính ở đây chứ không trong vòng lặp trên.
+        self.thumb_hits.clear();
+        for binding in &self.bindings {
+            let bar = binding.bar;
+            let Some(button) = thumb_button(tree, bar) else {
+                continue;
+            };
+            let Some(widget) = tree.widget(button) else {
+                continue;
+            };
+            let mut hit = widget.absolute;
+            if let Some(dims) = dims.as_deref_mut() {
+                if let Some(spec) = crate::widgets::image_spec(widget) {
+                    if let Some((width, height)) = dims.canvas_size(spec.key.hash) {
+                        hit.width = hit.width.max(i32::from(width));
+                        hit.height = hit.height.max(i32::from(height));
+                    }
+                }
+            }
+            self.thumb_hits.insert(bar, hit);
+        }
         changed
+    }
+
+    /// Vùng bấm của nút con chạy (đã tính trong [`Self::sync_tree`]), nếu có.
+    pub fn thumb_hit(&self, bar: WidgetId) -> Option<crate::geometry::RectI> {
+        self.thumb_hits.get(&bar).copied()
     }
 
     /// Mô hình của thanh cuộn.
@@ -582,27 +630,21 @@ impl ScrollInteraction {
                     return result;
                 };
                 let target = self.target_of(bar);
+                // Đọc trước khi mượn `model` (tránh mượn `self` cả mut+immut).
+                let hit_box = self.thumb_hit(bar);
                 if let (Some(widget), Some(model)) = (tree.widget(bar), self.models.get_mut(&bar)) {
                     if !model.is_active() {
                         return result;
                     }
                     let pixel = axis_pixel(model.axis, widget.absolute, point);
-                    // (1) Trúng **vùng nút con chạy thật** ⇒ kéo ngay. Vùng bấm phải là
-                    // vùng của chính widget `m_SlideBtn` (RE `SetSlideBtnPos`), mở rộng theo
-                    // chiều sprite canvas thật (17×25, tối thiểu 25 px) để bấm vào nửa dưới
-                    // của viên con chạy không bị rơi vào nhảy trang (Task-10-14 S1).
+                    // (1) Trúng **vùng bấm của nút con chạy thật** ⇒ kéo ngay. Vùng này do
+                    // `sync_tree` tính từ khung widget ∪ canvas `.spr` (sprite 17×25 cao
+                    // hơn widget 15×15 trong INI), nên bấm nửa dưới con chạy vẫn kéo thay
+                    // vì nhảy trang — **không dùng hằng số** (Task-10-14 S1).
                     if let Some(button) = thumb_button(tree, bar) {
                         if let Some(thumb) = tree.widget(button) {
                             if !thumb.is_hidden() {
-                                let mut hit_box = thumb.absolute;
-                                match model.axis {
-                                    ScrollAxis::Vertical => {
-                                        hit_box.height = hit_box.height.max(25);
-                                    }
-                                    ScrollAxis::Horizontal => {
-                                        hit_box.width = hit_box.width.max(25);
-                                    }
-                                }
+                                let hit_box = hit_box.unwrap_or(thumb.absolute);
                                 if hit_box.contains(point) {
                                     let begin = match model.axis {
                                         ScrollAxis::Vertical => {
@@ -878,10 +920,12 @@ mod tests {
         let button = thumb_button(&tree, bar).expect("phải thấy nút con chạy");
         assert_eq!(tree.widget(button).unwrap().parent, Some(bar));
 
-        // Đồng bộ ⇒ nút **hiện** và nằm ở đầu rãnh, không bị ẩn.
+        // Đồng bộ ⇒ nút **hiện** và canh tâm ở đầu rãnh, không bị ẩn.
+        // (Không assert giá trị trả về: với INI này vị trí sau chuẩn hoá trùng `local`
+        // ban đầu `(0, 0)` nên `sync_tree` báo "không đổi" — đúng theo nghĩa hẹp của nó.)
         let mut scrolls = ScrollInteraction::new();
         scrolls.rebind(&tree);
-        assert!(scrolls.sync_tree(&mut tree));
+        scrolls.sync_tree(&mut tree, None);
         let thumb = tree.widget(button).unwrap();
         assert!(
             !thumb.flags.contains(crate::tree::WidgetFlags::HIDDEN),
@@ -889,8 +933,8 @@ mod tests {
         );
         assert_eq!(
             thumb.absolute,
-            RectI::new(90, 18 + 7, 15, 15),
-            "nằm ở đầu rãnh (SlideBegin=7), kích thước giữ nguyên như INI"
+            RectI::new(90, 18 + 7 - 15 / 2, 15, 15),
+            "canh TÂM tại `slide_begin` (RE `SetSlideBtnPos`), kích thước giữ như INI"
         );
     }
 

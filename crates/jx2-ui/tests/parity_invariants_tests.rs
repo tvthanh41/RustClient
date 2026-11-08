@@ -311,14 +311,43 @@ fn no_scroll_thumb_quad_is_drawn_outside_its_bar() {
                 continue;
             };
             checked += 1;
-            // Dung sai 1 px ở biên xa: thanh bị B8 thu về 0 kích thước vẫn phải neo đúng mép.
-            let inside = quad.dst.x >= bar_rect.x - 1
-                && quad.dst.x <= bar_rect.right()
-                && quad.dst.y >= bar_rect.y - 1
-                && quad.dst.y <= bar_rect.bottom();
-            if !inside {
+            // Bất biến theo RE `SetSlideBtnPos` (`VA 0x00717020`): nút được đặt **canh
+            // TÂM** tại `slide_begin + pos*span/range` (pos = 0 lúc mở màn hình), nên
+            // kiểm **tâm** chứ không kiểm khung — khung có thể nhô ra nửa chiều cao khi
+            // `slide_begin < height/2`, đúng như bản gốc.
+            let vertical = bar_rect.height >= bar_rect.width;
+            let (centre_along, along_begin, along_end) = if vertical {
+                (
+                    quad.dst.y + quad.dst.height / 2,
+                    bar_rect.y,
+                    bar_rect.bottom(),
+                )
+            } else {
+                (
+                    quad.dst.x + quad.dst.width / 2,
+                    bar_rect.x,
+                    bar_rect.right(),
+                )
+            };
+            let (centre_cross, cross_begin, cross_end) = if vertical {
+                (
+                    quad.dst.x + quad.dst.width / 2,
+                    bar_rect.x,
+                    bar_rect.right(),
+                )
+            } else {
+                (
+                    quad.dst.y + quad.dst.height / 2,
+                    bar_rect.y,
+                    bar_rect.bottom(),
+                )
+            };
+            let along_ok = centre_along >= along_begin - 1 && centre_along <= along_end + 1;
+            let cross_ok = centre_cross >= cross_begin - 1 && centre_cross <= cross_end + 1;
+            if !(along_ok && cross_ok) {
                 failures.push(format!(
-                    "0x{:08X} nút [{name}] vẽ tại {:?} ngoài thanh {bar_rect:?}",
+                    "0x{:08X} nút [{name}] tâm ({centre_along}, {centre_cross}) ngoài rãnh \
+                     (thanh {bar_rect:?}, quad {:?})",
                     doc.hash, quad.dst
                 ));
             }

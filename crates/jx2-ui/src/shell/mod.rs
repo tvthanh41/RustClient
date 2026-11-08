@@ -226,13 +226,20 @@ impl DawnUiShell {
     ///
     /// `// BẤT BIẾN CPU == GPU: chỉ nơi này được đổi vị trí/cờ của nút con chạy.`
     fn sync_screen_scrolls(&mut self, index: usize, rebind: bool) {
+        // Tách borrow: `sprite_dimensions` và `screens` là hai field khác nhau, còn
+        // `scrolls`/`tree` là hai field của cùng một `OpenScreen`.
+        let dimensions = self
+            .sprite_dimensions
+            .as_mut()
+            .map(|dims| dims.as_mut() as &mut dyn SpriteDimensions);
         let Some(screen) = self.screens.get_mut(index) else {
             return;
         };
+        let OpenScreen { scrolls, tree, .. } = screen;
         if rebind {
-            screen.scrolls.rebind(&screen.tree);
+            scrolls.rebind(tree);
         }
-        screen.scrolls.sync_tree(&mut screen.tree);
+        scrolls.sync_tree(tree, dimensions);
     }
 
     /// Bộ nạp layout.

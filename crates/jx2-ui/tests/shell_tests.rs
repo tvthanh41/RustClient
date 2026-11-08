@@ -1156,13 +1156,19 @@ fn scroll_bar_thumb_button_follows_model_and_replaces_solid_thumb() {
     let button = shell.screens()[0].tree.find("scrollData_Btn").unwrap();
     let bar_rect = shell.screens()[0].tree.widget(bar).unwrap().absolute;
 
-    // pos = 0 ⇒ thumb ở đầu rãnh: nút phải nằm tại đúng góc thanh cuộn, không phải
-    // góc trên-trái cửa sổ (0,0) và không lệch ngang.
+    // pos = 0, `SlideBegin = 0` ⇒ tâm nút tại mép trên thanh cuộn, nên khung nút bắt đầu
+    // cao hơn `bar.y` đúng nửa chiều cao (RE `SetSlideBtnPos`: `y = offset - height/2`).
+    // Trước đây nút bị vẽ ở góc trên-trái cửa sổ `(0, 0)` (Task-10-12 B7c).
     let at_top = quad_rect(&shell, button);
     assert_eq!(
         at_top,
-        RectI::new(bar_rect.x, bar_rect.y, 15, 15),
-        "nút thumb phải bám đầu thanh cuộn (trước đây vẽ ở góc trên-trái cửa sổ)"
+        RectI::new(bar_rect.x, bar_rect.y - 15 / 2, 15, 15),
+        "nút thumb phải canh TÂM tại đầu thanh cuộn"
+    );
+    assert_eq!(
+        at_top.y + at_top.height / 2,
+        bar_rect.y,
+        "tâm nút đúng bằng mép trên thanh cuộn khi pos = 0 và SlideBegin = 0"
     );
     assert!(
         !shell
@@ -1228,16 +1234,28 @@ fn left_list_thumb_is_drawn_inside_its_groove() {
         !thumb.flags.contains(WidgetFlags::HIDDEN),
         "con lăn phải HIỆN (RE SetValueRange chỉ ẩn khi phạm vi rỗng)"
     );
-    // Neo đúng đầu rãnh: `bar.y + SlideBegin`, canh mép trái thanh cuộn.
+    // Vị trí theo RE `SetSlideBtnPos` (`VA 0x00717020`): `offset = slide_begin +
+    // pos*span/range` rồi đặt **TÂM** nút tại `offset` ⇒ mép trên = `offset - height/2`.
+    // `pos = 0` ⇒ offset = `SlideBegin` = 7, `height = 15` ⇒ nút ở `bar.y + 0`.
     assert_eq!(
         thumb.absolute,
-        RectI::new(bar_rect.x, bar_rect.y + spec.slide_begin, 15, 15),
-        "con lăn phải nằm trong rãnh xanh, không ở góc (8, 70)"
+        RectI::new(
+            bar_rect.x,
+            bar_rect.y + spec.slide_begin - thumb.absolute.height / 2,
+            15,
+            15
+        ),
+        "con lăn phải canh TÂM tại `slide_begin` (không đặt mép trên, không ở góc (8, 70))"
     );
-    // Rãnh và con lăn phải **cùng cột với hai nút mũi tên** và nằm **dưới** mũi tên lên.
+    assert_eq!(
+        thumb.absolute.y + thumb.absolute.height / 2,
+        bar_rect.y + spec.slide_begin,
+        "tâm con lăn đúng bằng `bar.y + SlideBegin`"
+    );
+    // Rãnh và con lăn phải **cùng cột với hai nút mũi tên**.
     // Đây là bất biến User dùng để phát hiện lỗi: INI khai báo `[menuList_Scroll]`
     // `Left=90, Top=18` trong hệ `[menuList]` (16, 84) ⇒ thanh ở (106, 102); nếu hiểu
-    // nhầm trong hệ `[Main]` (8, 70) thì thanh ở (98, 88) — lệch 8 px ngang, 14 px dọc.
+    // nhầm trong hệ `[Main]` (8, 70) thì thanh ở (98, 88) — lệch 8 px ngang.
     let up = tree.find("btnTreeScrollUp").expect("btnTreeScrollUp");
     let up_rect = tree.widget(up).unwrap().absolute;
     assert_eq!(
@@ -1246,8 +1264,9 @@ fn left_list_thumb_is_drawn_inside_its_groove() {
     );
     assert_eq!(thumb.absolute.x, up_rect.x, "con lăn phải cùng cột mũi tên");
     assert!(
-        thumb.absolute.y >= up_rect.bottom(),
-        "con lăn phải nằm DƯỚI nút mũi tên lên ({:?} vs mũi tên {up_rect:?})",
+        thumb.absolute.y < up_rect.bottom(),
+        "với canh-tâm, mép trên nút nằm ngay dưới mũi tên (đè nhẹ lên đáy mũi tên là đúng \
+         vì mũi tên vẽ SAU thanh cuộn): {:?} vs mũi tên {up_rect:?}",
         thumb.absolute
     );
     let list = shell.draw_list(0);
@@ -1268,6 +1287,77 @@ fn left_list_thumb_is_drawn_inside_its_groove() {
         quad.dst.x >= bar_rect.x && quad.dst.y >= bar_rect.y,
         "không được vẽ ra ngoài thanh cuộn: {:?} vs {bar_rect:?}",
         quad.dst
+    );
+    // Vùng bấm phủ canvas `.spr` (17×25) chứ không chỉ widget 15×15.
+    let hit = shell.screens()[0]
+        .scrolls()
+        .thumb_hit(bar)
+        .expect("sync_tree phải ghi vùng bấm");
+    assert!(
+        hit.height >= thumb.absolute.height,
+        "vùng bấm phải phủ ít nhất khung widget: {hit:?}"
+    );
+    assert!(
+        hit.contains(PointI::new(
+            thumb.absolute.x + 1,
+            thumb.absolute.y + thumb.absolute.height - 1
+        )),
+        "vùng bấm phải phủ đáy widget: {hit:?}"
+    );
+}
+
+/// Bất biến RE: kéo con lăn xuống hết rãnh thì tâm nút phải đi gần **toàn bộ** quãng rãnh
+/// (`span = slide_end - slide_begin`), không phải `span - kích thước nút`; và vị trí luôn
+/// đúng công thức `slide_begin + pos*span/range`.
+#[test]
+fn thumb_centre_travels_the_whole_track_when_dragged_to_the_end() {
+    let Some(loader) = loader() else { return };
+    let Some(mut shell) = real_shell(loader) else {
+        return;
+    };
+    assert!(shell.open(RANKING));
+    let bar = shell.screens()[0].tree.find("scrollListData").unwrap();
+    let button = shell.screens()[0].tree.find("scrollListData_Btn").unwrap();
+    let spec = jx2_ui::widgets::scroll::scroll_bar_spec(&shell.screens()[0].tree, bar)
+        .expect("thanh cuộn");
+    let bar_rect = shell.screens()[0].tree.widget(bar).unwrap().absolute;
+    let span = spec.slide_end - spec.slide_begin;
+    let range = (spec.max - spec.min).max(1);
+
+    // pos = 0 ⇒ tâm ở `slide_begin`.
+    let start = shell.screens()[0].tree.widget(button).unwrap().absolute;
+    assert_eq!(
+        start.y + start.height / 2,
+        bar_rect.y + spec.slide_begin,
+        "pos=0 ⇒ tâm ở đầu rãnh"
+    );
+
+    // Kéo con lăn xuống đáy rãnh bằng chuột thật (đi qua `handle` + `sync_tree`).
+    let grab = PointI::new(start.x + 2, start.y + 2);
+    shell.handle(&left_down(grab), 0);
+    let bottom = PointI::new(bar_rect.x + 2, bar_rect.bottom() - 1);
+    shell.handle(&move_to(bottom), 1);
+    shell.handle(&left_up(bottom), 2);
+
+    let pos = shell.screens()[0].scrolls().model(bar).unwrap().pos;
+    let end = shell.screens()[0].tree.widget(button).unwrap().absolute;
+    let expected_centre = bar_rect.y + spec.slide_begin + (pos - spec.min) * span / range;
+    assert_eq!(
+        end.y + end.height / 2,
+        expected_centre,
+        "vị trí phải đúng công thức RE: slide_begin + pos*span/range (pos={pos})"
+    );
+    let travelled = (end.y + end.height / 2) - (start.y + start.height / 2);
+    // `max_pos = max - page` nên không chạm tuyệt đối `slide_end`; sai số tối đa
+    // `span/range` (≈4 px). Điều quan trọng: **không** bị trừ kích thước nút (15 px).
+    assert!(
+        travelled >= span - span / range - 1,
+        "quãng chạy phải gần đủ {span} px (không trừ 15 px kích thước nút), nhận {travelled}"
+    );
+    assert!(
+        travelled > span - 15,
+        "nếu trừ kích thước nút thì quãng chạy chỉ còn {} px, nhận {travelled}",
+        span - 15
     );
 }
 
@@ -1372,40 +1462,56 @@ fn scroll_drag_suppresses_tooltip_updates() {
     );
 }
 
+/// Bấm vào **nửa dưới sprite** (cao 25 px) của con lăn phải bắt đầu kéo, không nhảy trang.
+///
+/// Đi qua đúng tầng lắp ráp `DawnUiShell` (có `SpriteDimensions`) để vùng bấm được tính từ
+/// canvas `.spr` trong `sync_tree` — không dùng hằng số và không tự gọi `sync_tree(None)`
+/// (khi đó vùng bấm chỉ còn 15 px và test sẽ đo sai thứ cần đo).
 #[test]
 fn clicking_lower_half_of_tall_thumb_sprite_drags_instead_of_page_jumping() {
-    let Some(pak) = open_ui_pak() else { return };
-    let Some(loader) = LayoutLoader::from_pak(&pak).by_hash(RANKING).cloned() else {
+    let Some(loader) = loader() else { return };
+    let Some(mut shell) = real_shell(loader) else {
         return;
     };
-    let mut tree = UiTree::from_layout(&loader);
-    let root = tree.root().unwrap();
-    tree.set_local_rect(root, RectI::new(10, 10, 600, 360));
-    tree.apply_layout(jx2_ui::LayoutViewport::new(1280, 720));
+    assert!(shell.open(RANKING));
+    let bar_id = shell.screens()[0]
+        .tree
+        .find("scrollListData")
+        .expect("scrollListData");
+    let button_id = shell.screens()[0]
+        .tree
+        .find("scrollListData_Btn")
+        .expect("scrollListData_Btn");
+    let thumb = shell.screens()[0].tree.widget(button_id).unwrap().absolute;
+    let hit = shell.screens()[0]
+        .scrolls()
+        .thumb_hit(bar_id)
+        .expect("sync_tree phải ghi vùng bấm từ canvas `.spr`");
+    assert!(
+        hit.height > thumb.height,
+        "vùng bấm phải cao hơn khung widget 15 px nhờ canvas sprite: hit={hit:?}, widget={thumb:?}"
+    );
 
-    // Tìm thanh [scrollListData] active có nút [scrollListData_Btn]
-    let bar_id = tree.find("scrollListData").expect("scrollListData");
-    let button_id = tree.find("scrollListData_Btn").expect("scrollListData_Btn");
-    let mut scrolls = jx2_ui::widgets::scroll::ScrollInteraction::new();
-    scrolls.rebind(&tree);
-    scrolls.sync_tree(&mut tree);
+    // Điểm nằm ngoài khung widget 15 px nhưng trong canvas sprite 25 px.
+    let click_point = PointI::new(thumb.x + 5, thumb.y + thumb.height + 4);
+    assert!(
+        hit.contains(click_point),
+        "điểm bấm phải nằm trong vùng bấm"
+    );
+    let initial_pos = shell.screens()[0].scrolls().model(bar_id).unwrap().pos;
 
-    let thumb_abs = tree.widget(button_id).unwrap().absolute;
-    // Bấm vào pixel +20 dọc theo chiều cao (vượt qua 15px của INI nhưng nằm trong 25px sprite)
-    let click_point = PointI::new(thumb_abs.x + 5, thumb_abs.y + 20);
-
-    let initial_pos = scrolls.model(bar_id).unwrap().pos;
-    let res = scrolls.handle(&tree, &left_down(click_point), click_point);
+    shell.handle(&left_down(click_point), 0);
 
     assert!(
-        scrolls.is_dragging(),
-        "bấm nửa dưới của sprite con chạy 15x25 phải bắt đầu kéo thumb (Task-10-14 S1)"
+        shell.screens()[0].scrolls().is_dragging(),
+        "bấm nửa dưới của sprite con chạy phải bắt đầu kéo thumb (Task-10-14 S1)"
     );
     assert_eq!(
-        scrolls.model(bar_id).unwrap().pos,
+        shell.screens()[0].scrolls().model(bar_id).unwrap().pos,
         initial_pos,
-        "không được rơi vào nhánh nhảy trang PageStep: res={res:?}"
+        "không được rơi vào nhánh nhảy trang PageStep"
     );
+    shell.handle(&left_up(click_point), 10);
 }
 
 #[test]
