@@ -6,7 +6,7 @@
 > - **Báo cáo RE đầy đủ (bắt buộc đọc trước khi code):** [`RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Crate đích:** `crates/jx2-ui` (mới) — phụ thuộc `jx2-vfs`, `jx2-data`, `jx2-text`, `jx2-render`, `jx2-app`, `jx2-audio`
 > - **Branch tính năng (chỉ tạo sau khi User duyệt):** `feat/FEAT-10-widget-framework`
-> - **Trạng thái tổng:** `10/10 task` — **Task-10-01..10-10 hoàn thành** (2026-11-08), **đang chờ User duyệt để merge về `main`**.
+> - **Trạng thái tổng:** `10/10 task` — **Task-10-01..10-10 hoàn thành** và **đã merge về `main`** (merge commit `7514590`, 2026-11-08).
 
 ---
 
