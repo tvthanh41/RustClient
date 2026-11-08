@@ -428,6 +428,10 @@ pub fn append_tooltip(
     if rect.is_empty() || text.is_empty() {
         return false;
     }
+    let plain = crate::widgets::tooltip::plain_tip_text(&text);
+    if plain.trim().is_empty() {
+        return false;
+    }
     append_solid_box(
         list,
         widget,
@@ -438,14 +442,19 @@ pub fn append_tooltip(
     );
     list.items.push(DrawItem::Text(UiTextCmd {
         widget,
-        text,
+        text: Arc::from(plain),
         font,
         color,
         border: None,
-        rect: rect.deflate(4, 3, 4, 3),
+        rect: rect.deflate(
+            crate::widgets::tooltip::TOOLTIP_PADDING_X,
+            crate::widgets::tooltip::TOOLTIP_PADDING_Y,
+            crate::widgets::tooltip::TOOLTIP_PADDING_X,
+            crate::widgets::tooltip::TOOLTIP_PADDING_Y,
+        ),
         h_align: 0,
-        v_align: 1,
-        multiline: false,
+        v_align: 0,
+        multiline: true,
         row_space: 0,
         scissor: rect,
     }));

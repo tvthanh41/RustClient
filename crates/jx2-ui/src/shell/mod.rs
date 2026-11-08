@@ -88,6 +88,23 @@ pub struct OpenScreen {
     caret_visible: bool,
 }
 
+impl OpenScreen {
+    /// Bindings cuộn của màn hình này.
+    pub fn scrolls(&self) -> &ScrollInteraction {
+        &self.scrolls
+    }
+
+    /// Máy trạng thái nút của màn hình này.
+    pub fn buttons(&self) -> &ButtonInteraction {
+        &self.buttons
+    }
+
+    /// Máy trạng thái ô nhập của màn hình này.
+    pub fn edits(&self) -> &EditInteraction {
+        &self.edits
+    }
+}
+
 /// Kết quả xử lý sự kiện của shell.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ShellResult {
@@ -557,7 +574,10 @@ impl DawnUiShell {
 
             // 5. Tooltip: chỉ theo dõi khi không đang giữ chuột/kéo.
             let last_cursor = self.last_cursor;
-            let tip = if screen.buttons.pressed().is_none() && !screen.tree.is_dragging() {
+            let tip = if screen.buttons.pressed().is_none()
+                && !screen.tree.is_dragging()
+                && !screen.scrolls.is_dragging()
+            {
                 tip_target(screen, point, last_cursor).map(|widget| (screen.id, widget))
             } else {
                 None
@@ -785,6 +805,11 @@ impl DawnUiShell {
     ///
     /// Trả chỉ số **mới** của màn hình đó. Modal giữ nguyên thứ tự trong nhóm modal.
     fn move_to_top(&mut self, index: usize) -> usize {
+        // BẤT BIẾN Z-ORDER 3: màn hình modal là rào chắn cố định, không tự nhảy vượt lên
+        // trên các màn hình non-modal (như cửa sổ Help) đã mở hợp lệ phía trên nó.
+        if self.screens.get(index).is_none_or(|screen| screen.modal) {
+            return index;
+        }
         let ceiling = self.screens[index + 1..]
             .iter()
             .position(|screen| screen.modal)
@@ -979,6 +1004,10 @@ fn tip_target(
     point: Option<PointI>,
     last_cursor: Option<PointI>,
 ) -> Option<WidgetId> {
+    if let Some(hovered) = screen.buttons.hovered_with_tip(&screen.tree) {
+        return Some(hovered);
+    }
+    let point = point.or(last_cursor)?;
     let has_tip = |id: &WidgetId| {
         screen
             .tree
@@ -986,10 +1015,6 @@ fn tip_target(
             .map(|widget| tip_text(widget).is_some())
             .unwrap_or(false)
     };
-    if let Some(hovered) = screen.buttons.hovered().filter(has_tip) {
-        return Some(hovered);
-    }
-    let point = point.or(last_cursor)?;
     screen.tree.hit_test(point).filter(has_tip)
 }
 

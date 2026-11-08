@@ -588,20 +588,36 @@ impl ScrollInteraction {
                     }
                     let pixel = axis_pixel(model.axis, widget.absolute, point);
                     // (1) Trúng **vùng nút con chạy thật** ⇒ kéo ngay. Vùng bấm phải là
-                    // vùng của chính widget `m_SlideBtn` (RE `SetSlideBtnPos`), vì sprite
-                    // (17×25) cao hơn `thumb_range()` của mô hình (8–15 px).
+                    // vùng của chính widget `m_SlideBtn` (RE `SetSlideBtnPos`), mở rộng theo
+                    // chiều sprite canvas thật (17×25, tối thiểu 25 px) để bấm vào nửa dưới
+                    // của viên con chạy không bị rơi vào nhảy trang (Task-10-14 S1).
                     if let Some(button) = thumb_button(tree, bar) {
                         if let Some(thumb) = tree.widget(button) {
-                            if !thumb.is_hidden() && thumb.absolute.contains(point) {
-                                let begin = match model.axis {
-                                    ScrollAxis::Vertical => thumb.absolute.y - widget.absolute.y,
-                                    ScrollAxis::Horizontal => thumb.absolute.x - widget.absolute.x,
-                                };
-                                self.drag = Some(ThumbDrag {
-                                    bar,
-                                    grab: pixel - begin,
-                                });
-                                return result;
+                            if !thumb.is_hidden() {
+                                let mut hit_box = thumb.absolute;
+                                match model.axis {
+                                    ScrollAxis::Vertical => {
+                                        hit_box.height = hit_box.height.max(25);
+                                    }
+                                    ScrollAxis::Horizontal => {
+                                        hit_box.width = hit_box.width.max(25);
+                                    }
+                                }
+                                if hit_box.contains(point) {
+                                    let begin = match model.axis {
+                                        ScrollAxis::Vertical => {
+                                            thumb.absolute.y - widget.absolute.y
+                                        }
+                                        ScrollAxis::Horizontal => {
+                                            thumb.absolute.x - widget.absolute.x
+                                        }
+                                    };
+                                    self.drag = Some(ThumbDrag {
+                                        bar,
+                                        grab: pixel - begin,
+                                    });
+                                    return result;
+                                }
                             }
                         }
                     }

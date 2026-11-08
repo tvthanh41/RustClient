@@ -1270,3 +1270,194 @@ fn left_list_thumb_is_drawn_inside_its_groove() {
         quad.dst
     );
 }
+
+// ---------------------------------------------------------------------------
+// Task-10-14 — S1/S2/S3/S4/S5: Modal Z-order, Tooltip đa dòng, Nút thumb nửa dưới, Đồng bộ rebind
+// ---------------------------------------------------------------------------
+
+#[test]
+fn clicking_modal_below_non_modal_help_keeps_help_on_top_and_interactive() {
+    let mut shell = synthetic(vec![doc(0xC3, SCREEN_MODAL), doc(0xA1, SCREEN_LEFT)]);
+    assert!(shell.open_modal(0xC3));
+    assert!(shell.open(0xA1));
+    assert_eq!(hashes(&shell), vec![0xC3, 0xA1]);
+    let help_id = shell.screens()[1].id;
+    assert!(shell.accepts_input(help_id));
+
+    // Bấm vào vùng của modal C3 không bị Help A1 che (POINT_M)
+    let _ = shell.handle(&left_down(POINT_M), 0);
+    let _ = shell.handle(&left_up(POINT_M), 10);
+
+    // BẤT BIẾN Z-ORDER 3: Modal C3 KHÔNG được nhảy vọt lên đè Help A1!
+    assert_eq!(
+        hashes(&shell),
+        vec![0xC3, 0xA1],
+        "modal C3 phải giữ nguyên vị trí, không đè lên Help A1 (Task-10-14 S2)"
+    );
+    assert!(
+        shell.accepts_input(help_id),
+        "Help A1 vẫn phải nhận được input sau khi click vào modal"
+    );
+
+    // Mở lại modal bằng open(0xC3) cũng không được đẩy C3 lên đè Help
+    assert!(shell.open(0xC3));
+    assert_eq!(hashes(&shell), vec![0xC3, 0xA1]);
+    assert!(shell.accepts_input(help_id));
+}
+
+#[test]
+fn multiline_rich_tooltip_renders_all_lines_without_raw_tags() {
+    const MULTI_TIP: &str = "[Main]\n\
+        Left=0\nTop=0\nWidth=320\nHeight=200\nImage=bg.spr\n\
+        [TipBtn]\n._WndType=WndLabeledBtn\n._Parent=Main\n\
+        Left=20\nTop=80\nWidth=140\nHeight=30\n$Label=tip\n\
+        Font=12\n$Tip=<color=yellow>Dòng 1</color><enter>Dòng 2\n";
+
+    let mut shell = synthetic(vec![doc(0xA1, MULTI_TIP)]);
+    assert!(shell.open(0xA1));
+    shell.handle(&move_to(PointI::new(40, 90)), 1000);
+    assert!(shell.tick(1500).redraw, "tooltip vừa hiện ⇒ redraw");
+
+    let metrics = FixedMetrics { per_char: 10 };
+    let list = shell.draw_list_with(1500, &metrics);
+    let cmd = list
+        .texts()
+        .find(|cmd| cmd.text.contains("Dòng 1"))
+        .expect("phải có chữ tooltip");
+
+    assert!(
+        cmd.multiline,
+        "tooltip đa dòng phải kích hoạt multiline: true"
+    );
+    assert_eq!(cmd.v_align, 0, "tooltip phải canh top v_align: 0");
+    assert!(
+        !cmd.text.contains("<color"),
+        "text tooltip không được lộ thẻ rich-text thô: {:?}",
+        cmd.text
+    );
+    assert!(
+        cmd.text.contains("Dòng 1\nDòng 2"),
+        "thẻ <enter> phải chuyển thành ký tự xuống dòng: {:?}",
+        cmd.text
+    );
+}
+
+#[test]
+fn scroll_drag_suppresses_tooltip_updates() {
+    const SCROLL_AND_TIP: &str = "[Main]\n\
+        Left=0\nTop=0\nWidth=320\nHeight=200\n\
+        [Bar]\n._WndType=WndScrollBar\n._Parent=Main\n\
+        Left=10\nTop=10\nWidth=20\nHeight=100\nMin=0\nMax=100\nPageSize=10\n\
+        [TipBtn]\n._WndType=WndLabeledBtn\n._Parent=Main\n\
+        Left=50\nTop=10\nWidth=100\nHeight=30\n$Tip=Hello\n";
+
+    let mut shell = synthetic(vec![doc(0xA1, SCROLL_AND_TIP)]);
+    assert!(shell.open(0xA1));
+
+    // Bắt đầu kéo thumb tại (20, 15)
+    shell.handle(&left_down(PointI::new(20, 15)), 1000);
+    assert!(
+        shell.screens()[0].scrolls().is_dragging(),
+        "phải đang kéo thanh cuộn"
+    );
+
+    // Di chuột sang nút có $Tip trong khi đang kéo thanh cuộn
+    shell.handle(&move_to(PointI::new(80, 25)), 1100);
+    shell.tick(1700);
+
+    // Không được kích hoạt tooltip khi đang kéo thanh cuộn!
+    assert!(
+        shell.hovered_tip(1700).is_none(),
+        "kéo thanh cuộn phải chặn cập nhật tooltip (Task-10-14 S3)"
+    );
+}
+
+#[test]
+fn clicking_lower_half_of_tall_thumb_sprite_drags_instead_of_page_jumping() {
+    let Some(pak) = open_ui_pak() else { return };
+    let Some(loader) = LayoutLoader::from_pak(&pak).by_hash(RANKING).cloned() else {
+        return;
+    };
+    let mut tree = UiTree::from_layout(&loader);
+    let root = tree.root().unwrap();
+    tree.set_local_rect(root, RectI::new(10, 10, 600, 360));
+    tree.apply_layout(jx2_ui::LayoutViewport::new(1280, 720));
+
+    // Tìm thanh [scrollListData] active có nút [scrollListData_Btn]
+    let bar_id = tree.find("scrollListData").expect("scrollListData");
+    let button_id = tree.find("scrollListData_Btn").expect("scrollListData_Btn");
+    let mut scrolls = jx2_ui::widgets::scroll::ScrollInteraction::new();
+    scrolls.rebind(&tree);
+    scrolls.sync_tree(&mut tree);
+
+    let thumb_abs = tree.widget(button_id).unwrap().absolute;
+    // Bấm vào pixel +20 dọc theo chiều cao (vượt qua 15px của INI nhưng nằm trong 25px sprite)
+    let click_point = PointI::new(thumb_abs.x + 5, thumb_abs.y + 20);
+
+    let initial_pos = scrolls.model(bar_id).unwrap().pos;
+    let res = scrolls.handle(&tree, &left_down(click_point), click_point);
+
+    assert!(
+        scrolls.is_dragging(),
+        "bấm nửa dưới của sprite con chạy 15x25 phải bắt đầu kéo thumb (Task-10-14 S1)"
+    );
+    assert_eq!(
+        scrolls.model(bar_id).unwrap().pos,
+        initial_pos,
+        "không được rơi vào nhánh nhảy trang PageStep: res={res:?}"
+    );
+}
+
+#[test]
+fn set_sprite_dimensions_after_open_updates_scrollbars_and_thumb_buttons() {
+    let Some(pak) = open_ui_pak() else { return };
+    let loader = LayoutLoader::from_pak(&pak);
+    let mut shell = shell(loader);
+
+    // Mở màn hình RANKING TRƯỚC KHI gắn sprite dimensions
+    assert!(shell.open(RANKING));
+    let bar_id = shell.screens()[0]
+        .tree
+        .find("scrollListData")
+        .expect("scrollListData");
+    let button_id = shell.screens()[0]
+        .tree
+        .find("scrollListData_Btn")
+        .expect("scrollListData_Btn");
+    let bar_rect = shell.screens()[0].tree.widget(bar_id).unwrap().absolute;
+
+    // Cuộn một đoạn qua lăn chuột
+    let wheel_point = PointI::new(bar_rect.x + 5, bar_rect.y + 5);
+    shell.handle(
+        &UiEvent::Wheel {
+            pos: wheel_point,
+            delta: -1,
+        },
+        0,
+    );
+
+    let pos_before = shell.screens()[0].scrolls().model(bar_id).unwrap().pos;
+    assert!(pos_before > 0, "lăn chuột phải tăng pos");
+
+    // Gắn sprite dimensions và resize sau khi đã mở màn hình
+    let Some(dimensions) = PakSpriteSource::from_data_dir(Path::new(CLIENT_DATA_DIR)).ok() else {
+        return;
+    };
+    shell.set_sprite_dimensions(Box::new(dimensions));
+    shell.resize((1024, 768));
+
+    // Kiểm chứng: pos vẫn bảo toàn, không bị reset về 0 (S5)
+    let screen_after = &shell.screens()[0];
+    let pos_after = screen_after.scrolls().model(bar_id).unwrap().pos;
+    assert_eq!(
+        pos_after, pos_before,
+        "set_sprite_dimensions muộn và resize phải bảo toàn vị trí pos đang cuộn (Task-10-14 S5)"
+    );
+
+    // Con chạy <bar>_Btn vẫn được đồng bộ toạ độ trên UiTree
+    let thumb_widget = screen_after.tree.widget(button_id).unwrap();
+    assert!(
+        !thumb_widget.is_hidden(),
+        "con lăn vẫn phải hiển thị sau rebind"
+    );
+}
