@@ -6,7 +6,7 @@
 > - **Báo cáo RE đầy đủ (bắt buộc đọc trước khi code):** [`RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Crate đích:** `crates/jx2-ui` (mới) — phụ thuộc `jx2-vfs`, `jx2-data`, `jx2-text`, `jx2-render`, `jx2-app`, `jx2-audio`
 > - **Branch tính năng (chỉ tạo sau khi User duyệt):** `feat/FEAT-10-widget-framework`
-> - **Trạng thái tổng:** `9/10 task` — **Task-10-01..10-09 hoàn thành** (2026-11-08), **đang chờ User duyệt để sang Task-10-10**.
+> - **Trạng thái tổng:** `10/10 task` — **Task-10-01..10-10 hoàn thành** (2026-11-08), **đang chờ User duyệt để merge về `main`**.
 
 ---
 
@@ -23,8 +23,8 @@
 | **Task-10-07** | `[x]` | 2 — Control | **WndEdit** (caret nhấp nháy, chọn khối, `MaxLen`, `Password`, `Type`, IME) | 4.5 | 10-05 | ✅ 4/4 ô nhập thật; NFC giữ byte, `MaxLen` theo char (6 char=8 byte), `Ctrl+C` chặn khi Password; caret 500 ms + `SOLID` quad; **23 test** xanh |
 | **Task-10-08** | `[x]` | 2 — Control | **WndScrollBar + ScrollPanel + List/List2/List3** (Min/Max/PageSize/Slide, `WheelDelta`, highlight) | 5.0 | 10-03, 10-05 | ✅ U4 **đã chốt** (slide tương đối trong widget, 11/11 mẫu); thumb 6 tổ hợp khớp tay; list 10k dòng **836 ns/frame**; 9 test xanh |
 | **Task-10-09** | `[x]` | 2 — Control | **WndPageSet/Page + WndObjectMatrix/ObjectBox/RoomMatrix + Drag-Drop** | 5.0 | 10-06, 10-08 | ✅ 18/18 matrix dựng hình học (mẫu 10×6, 41×39 px/ô, border 2); kéo–thả 9 test (ngưỡng 4 px, ghost không chặn hit-test); `Segment`→UV; **U2/U15** ghi rõ chưa đối chứng |
-| **Task-10-10** | `[ ]` | 3 — Shell | **DawnUiShell + Loader màn hình + Demo đối soát** (đăng ký `KUi*`, `Open("help")`, modal/SmartEsc hook, demo render màn hình thật, so ảnh gốc) | 5.0 | 10-04…10-09 | `cargo run -p jx2-ui --example ui_demo` render ≥ 3 màn hình thật; báo cáo so ảnh |
-| **TỔNG** | **9/10** | | | **49.0** | | |
+| **Task-10-10** | `[x]` | 3 — Shell | **DawnUiShell** + nạp màn hình + modal/SmartEsc + demo đối soát | 6.0 | 10-02…10-09 | ✅ 221 layout; 3 màn hình PNG; modal chặn input (`ScreenId`); SmartEsc 1 modal/lần; CPU 68.7 µs/frame; **0/3 ảnh gốc** ⇒ ghi "chưa đối soát" |
+| **TỔNG** | **10/10** | | | **49.0** | | |
 
 > **Ghi chú lệch kế hoạch:** tài liệu FEAT-10 gốc ước lượng 6 task/30 h. Sau nghiên cứu thực địa (RE-FINDINGS), khối lượng tăng lên **10 task/49 h** vì phải bổ sung: layout engine (`Dock/Stack/Canvas`), render pipeline UI, ScrollBar/List, ObjectMatrix/Drag-Drop tách riêng, và Shell/loader. Đây là **điều chỉnh có bằng chứng**, không phải mở rộng tùy tiện.
 
@@ -113,6 +113,18 @@
 - **Bằng chứng ảnh:** [`matrix_2B542C79.png`](../../assets/FEAT-10/matrix_2B542C79.png).
 - **Còn thiếu:** `MatrixSource` (vật phẩm) cho FEAT-14, vẽ `LockImg`, chặn `Moveable=0` ở tầng sự kiện, xử lý xoá widget giữa lúc kéo; **U2/U15/U27 chưa đối chứng client gốc**.
 - Chi tiết: [`Task-10-09.md`](Task-10-09.md) §6, §7.
+
+### 1.10. Kết quả Task-10-10 (2026-11-08)
+
+- **Shell:** `DawnUiShell` giữ ngăn xếp màn hình, định tuyến `MouseDown/Up/Move/Wheel/Key/TextInput` qua cuộn → ô nhập → nút, gộp draw list (kèm lưới ô + thumb), đổi con trỏ theo hit-test.
+- **Modal & SmartEsc:** định danh màn hình bằng `ScreenId` (**không** dùng `WidgetId` — chỉ duy nhất trong một cây). Test: modal chặn input nền; 3 lần `Esc` đóng đúng 3 màn hình, mỗi lần 1 cái.
+- **`Open("help")`:** nút thật trong `0x3FE8B771` → phát `UiAction::OpenScreen("help")` (test end-to-end, không GPU).
+- **Hiệu năng:** 240 frame `handle + draw_list` = 16.5 ms ⇒ **68.7 µs/frame (~14.5k FPS CPU)**, chưa tính GPU.
+- **Ảnh:** [`inventory`](../../assets/FEAT-10/shell_2B542C79.png) · [`ranking`](../../assets/FEAT-10/shell_76CBE8C8.png) · [`otp`](../../assets/FEAT-10/shell_EDFA442B.png).
+- **Đối soát:** [`REPORT-PARITY.md`](REPORT-PARITY.md) — **0/3 màn hình có ảnh gốc**, ghi rõ khiếm khuyết D1 (mất dấu tiếng Việt — U29) và D2 (tiêu đề cột bị cắt — U30). **Không** tuyên bố khớp pixel.
+- **Nợ kỹ thuật còn lại:** cuộn nội dung con của `ScrollPanel`, vẽ hộp tooltip, `LockImg`/`MatrixSource`, chặn `Moveable=0` ở tầng sự kiện.
+- Chi tiết: [`Task-10-10.md`](Task-10-10.md) §6, §7.
+
 
 ---
 

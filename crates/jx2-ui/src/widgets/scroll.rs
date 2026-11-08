@@ -17,7 +17,8 @@
 //! cuộn nhanh hơn". Task giữ `wheel_delta` **cấu hình được**, mặc định **120**, và quy
 //! ước 1 nấc wheel cuộn `wheel_step_delta()` đơn vị nội dung (mặc định = 1).
 
-use crate::tree::Widget;
+use crate::event::UiEvent;
+use crate::tree::{UiTree, Widget, WidgetId};
 
 /// Trục cuộn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -272,6 +273,216 @@ pub fn scroll_panel_spec(widget: &Widget) -> Option<ScrollPanelSpec> {
     })
 }
 
+/// Liên kết thanh cuộn ↔ nội dung (do shell thiết lập).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScrollBinding {
+    /// Thanh cuộn.
+    pub bar: WidgetId,
+    /// Nội dung được cuộn (list/panel).
+    pub target: WidgetId,
+}
+
+/// Kết quả xử lý sự kiện cuộn.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScrollResult {
+    /// Có thay đổi vị trí cuộn.
+    pub changed: bool,
+    /// Các `(nội dung, vị trí mới)`.
+    pub scrolled: Vec<(WidgetId, i32)>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ThumbDrag {
+    bar: WidgetId,
+    grab: i32,
+}
+
+/// Tương tác cuộn: kéo thumb, bấm rãnh, lăn chuột.
+#[derive(Debug, Default)]
+pub struct ScrollInteraction {
+    bindings: Vec<ScrollBinding>,
+    models: std::collections::HashMap<WidgetId, ScrollModel>,
+    drag: Option<ThumbDrag>,
+}
+
+impl ScrollInteraction {
+    /// Tạo rỗng.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Gắn thanh cuộn với nội dung + mô hình cuộn.
+    pub fn bind(&mut self, binding: ScrollBinding, model: ScrollModel) {
+        self.models.insert(binding.bar, model);
+        self.bindings.retain(|existing| existing.bar != binding.bar);
+        self.bindings.push(binding);
+    }
+
+    /// Số liên kết.
+    pub fn bindings(&self) -> &[ScrollBinding] {
+        &self.bindings
+    }
+
+    /// Mô hình của thanh cuộn.
+    pub fn model(&self, bar: WidgetId) -> Option<&ScrollModel> {
+        self.models.get(&bar)
+    }
+
+    /// Mô hình (ghi).
+    pub fn model_mut(&mut self, bar: WidgetId) -> Option<&mut ScrollModel> {
+        self.models.get_mut(&bar)
+    }
+
+    /// Đang kéo thumb.
+    pub fn is_dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    /// Nội dung ứng với thanh cuộn.
+    pub fn target_of(&self, bar: WidgetId) -> Option<WidgetId> {
+        self.bindings
+            .iter()
+            .find(|binding| binding.bar == bar)
+            .map(|binding| binding.target)
+    }
+
+    /// Thanh cuộn gắn với nội dung (dùng cho wheel).
+    pub fn bar_of(&self, target: WidgetId) -> Option<WidgetId> {
+        self.bindings
+            .iter()
+            .find(|binding| binding.target == target)
+            .map(|binding| binding.bar)
+    }
+
+    /// Xử lý sự kiện chuột/wheel. `point` là toạ độ màn hình của con trỏ.
+    pub fn handle(
+        &mut self,
+        tree: &UiTree,
+        event: &UiEvent,
+        point: crate::geometry::PointI,
+    ) -> ScrollResult {
+        let mut result = ScrollResult::default();
+
+        match event {
+            UiEvent::MouseDown {
+                button: jx2_app::input::MouseButton::Left,
+                ..
+            } => {
+                let Some(bar) = self.bindings.iter().map(|binding| binding.bar).find(|bar| {
+                    tree.widget(*bar)
+                        .map(|widget| widget.absolute.contains(point))
+                        .unwrap_or(false)
+                }) else {
+                    return result;
+                };
+                let target = self.target_of(bar);
+                if let (Some(widget), Some(model)) = (tree.widget(bar), self.models.get_mut(&bar)) {
+                    if !model.is_active() {
+                        return result;
+                    }
+                    let pixel = axis_pixel(model.axis, widget.absolute, point);
+                    let (begin, end) = model.thumb_range();
+                    if pixel >= begin && pixel <= end {
+                        self.drag = Some(ThumbDrag {
+                            bar,
+                            grab: pixel - begin,
+                        });
+                    } else {
+                        // Bấm rãnh: nhảy một trang (giả thuyết — U28).
+                        let page = model.page.max(1);
+                        let delta = if pixel < begin { -page } else { page };
+                        model.scroll_by(delta);
+                        result.changed = true;
+                        if let Some(target) = target {
+                            result.scrolled.push((target, model.pos));
+                        }
+                    }
+                }
+            }
+            UiEvent::MouseMove { .. } => {
+                if let Some(drag) = self.drag {
+                    let target = self.target_of(drag.bar);
+                    if let (Some(widget), Some(model)) =
+                        (tree.widget(drag.bar), self.models.get_mut(&drag.bar))
+                    {
+                        let pixel = axis_pixel(model.axis, widget.absolute, point) - drag.grab;
+                        model.drag_to(pixel);
+                        result.changed = true;
+                        if let Some(target) = target {
+                            result.scrolled.push((target, model.pos));
+                        }
+                    }
+                }
+            }
+            UiEvent::MouseUp { .. } => {
+                if self.drag.take().is_some() {
+                    result.changed = true;
+                }
+            }
+            UiEvent::Wheel { .. } => {
+                let notches = match event {
+                    UiEvent::Wheel { delta, .. } => {
+                        if *delta > 0 {
+                            -1
+                        } else if *delta < 0 {
+                            1
+                        } else {
+                            0
+                        }
+                    }
+                    _ => 0,
+                };
+                if notches == 0 {
+                    return result;
+                }
+                // Ưu tiên thanh cuộn dưới con trỏ; nếu không thì theo nội dung chứa con trỏ.
+                let bar = self
+                    .bindings
+                    .iter()
+                    .map(|binding| binding.bar)
+                    .find(|bar| {
+                        tree.widget(*bar)
+                            .map(|widget| widget.absolute.contains(point))
+                            .unwrap_or(false)
+                    })
+                    .or_else(|| {
+                        let mut current = tree.hit_test_interactive(point);
+                        while let Some(id) = current {
+                            if let Some(bar) = self.bar_of(id) {
+                                return Some(bar);
+                            }
+                            current = tree.widget(id).and_then(|widget| widget.parent);
+                        }
+                        None
+                    });
+                if let Some(bar) = bar {
+                    let target = self.target_of(bar);
+                    if let Some(model) = self.models.get_mut(&bar) {
+                        model.scroll_wheel(notches);
+                        result.changed = true;
+                        if let Some(target) = target {
+                            result.scrolled.push((target, model.pos));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+
+        result
+    }
+}
+
+fn axis_pixel(
+    axis: ScrollAxis,
+    rect: crate::geometry::RectI,
+    point: crate::geometry::PointI,
+) -> i32 {
+    match axis {
+        ScrollAxis::Vertical => point.y - rect.y,
+        ScrollAxis::Horizontal => point.x - rect.x,
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

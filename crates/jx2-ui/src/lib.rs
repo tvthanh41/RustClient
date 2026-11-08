@@ -11,9 +11,54 @@
 //! | Task-10-02 | **Widget tree, hit-test, input routing, kéo cửa sổ** | ✅ |
 //! | Task-10-03 | **Layout engine** (`Dock`/`Stack`/`Canvas`, đa độ phân giải) | ✅ |
 //! | Task-10-04 | **Render pipeline UI** (draw list, atlas sprite, batch WGPU, chữ) | ✅ |
-//! | Task-10-05 | **Nhóm control ảnh + chữ** (`widgets`: `Image`, `MovingImage`, `Text`, `RichText`) | ✅ |
-//! | Task-10-06…09 | Các nhóm control còn lại (button, edit, scroll/list, matrix) | chưa |
-//! | Task-10-10 | `DawnUiShell` + demo + đối soát ảnh | chưa |
+//! | Task-10-05 | **Nhóm control ảnh + chữ** (`Image`, `MovingImage`, `Text`, `RichText`) | ✅ |
+//! | Task-10-06 | **Button** (hover/press/check, script, tooltip, âm thanh) | ✅ |
+//! | Task-10-07 | **`WndEdit`** (caret, chọn khối, `MaxLen`, `Password`, `Type`, IME) | ✅ |
+//! | Task-10-08 | **Cuộn + danh sách** (`ScrollBar`/`ScrollPanel`/`List1..3`) | ✅ |
+//! | Task-10-09 | **Lưới ô, kéo–thả, tab, ghép mảnh** | ✅ |
+//! | Task-10-10 | **`DawnUiShell`** + nạp màn hình + demo đối soát | ✅ |
+//!
+//! ## Kiến trúc crate & phụ thuộc (AC-8)
+//!
+//! ```text
+//!                 jx2-vfs ──────┐ (ui.pak, ảnh, font)
+//!                 jx2-text ─────┤ (ASF font, layout chữ, decode_mixed)
+//!                 jx2-render ───┤ (wgpu device/queue, texture)
+//!                 jx2-app ──────┘ (InputEvent, KeyCode, Modifiers)
+//!                        │
+//!                        ▼
+//!  ┌──────────────── jx2-ui ────────────────────────────────────────┐
+//!  │ layout/   parser INI + engine Dock/Stack/Canvas               │
+//!  │ tree/     arena WidgetId, hit_test(_interactive), dispatch     │
+//!  │ widgets/  button · edit · scroll · list · object_matrix ·      │
+//!  │           jigsaw · page_set · image · text · rich_text ·       │
+//!  │           tooltip · clipboard · registry                       │
+//!  │ render/   draw_list → atlas → UiRenderer (wgpu)                │
+//!  │ shell/    DawnUiShell · LayoutLoader · ScreenStack · cursor    │
+//!  │ drag_drop/ SlotRef · DragManager · DropTarget                  │
+//!  └───────────────────────────────────────────────────────────────┘
+//! ```
+//!
+//! ## Dùng cho FEAT-15 (danh sách server, bảng xếp hạng, shop, kho)
+//!
+//! ```no_run
+//! use jx2_ui::{DawnUiShell, LayoutLoader, UiEvent, PointI};
+//! # fn demo(pak: &jx2_vfs::PakArchive) {
+//! let loader = LayoutLoader::from_pak(pak);
+//! let mut shell = DawnUiShell::new(
+//!     loader,
+//!     (1280, 720),
+//!     Box::new(jx2_ui::widgets::MemoryClipboard::default()),
+//! );
+//! shell.open_modal(0x76CB_E8C8);                       // mở bảng xếp hạng
+//! let _ = shell.handle(&UiEvent::MouseMove { pos: PointI::new(80, 120) }, 0);
+//! let draw_list = shell.draw_list(0);                  // đưa cho UiRenderer
+//! # let _ = draw_list;
+//! # }
+//! ```
+//!
+//! Quy ước: `WidgetId` **chỉ duy nhất trong một cây** ⇒ màn hình được định danh bằng
+//! `shell::modal::ScreenId`, không phải widget gốc.
 //!
 //! ## Nguồn dữ liệu
 //!
@@ -72,6 +117,7 @@ pub mod interaction;
 pub mod layout;
 pub mod render;
 pub mod script_action;
+pub mod shell;
 pub mod tree;
 pub mod widgets;
 
@@ -97,6 +143,12 @@ pub use render::{
     UiRenderer, UiSpriteAtlas, UiTextCmd, UiVertex,
 };
 pub use script_action::{parse_script, ScriptAction};
+pub use shell::{
+    cursor::CursorKind,
+    loader::LayoutLoader,
+    modal::{ScreenInstance, ScreenStack},
+    DawnUiShell, OpenScreen, ShellResult,
+};
 pub use tree::{UiTree, Widget, WidgetArena, WidgetFlags, WidgetId, WidgetState};
 pub use widgets::{
     behavior_for, button_spec, image_spec, moving_image_spec, rich_text_spec, text_spec, Behavior,
