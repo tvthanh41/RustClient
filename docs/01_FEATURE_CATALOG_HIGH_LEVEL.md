@@ -1,4 +1,4 @@
-# Danh Mục Toàn Diện 19 Tính Năng Lớn Của Game Client (Kingsoft JX2)
+# Danh Mục Toàn Diện 20 Tính Năng Lớn Của Game Client (Kingsoft JX2) + Feature Bảo Trì
 ## Đánh Giá Mức Độ Quan Trọng & Chiến Lược Chuyển Đổi Sang Rust
 
 > **Tài liệu tham chiếu cấp cao:** Bản danh mục này tổng hợp toàn bộ các phân hệ mà Kingsoft đã xây dựng cho game client trong hơn 10 năm phát triển, phân tích vai trò thực tế trong binary gốc `z.exe` / `z_bin.exe` / hệ sinh thái DLL, và xác lập chiến lược chuyển đổi sang Rust an toàn, có khả năng chạy trên nhiều hệ điều hành.
@@ -28,6 +28,7 @@
 | **FEAT-17** | Kênh Chat, Bang Hội, Tổ Đội & Xã Hội | **P2 (Xã hội)** | Người chơi không chat được với nhau, không lập party chia exp, không có bang hội | `KUiChat`, `KTeam`, `KTong`, `KStall` | Crate `jx2-social`: Kênh chat phân luồng, hệ thống tổ đội, giao dịch giữa 2 người |
 | **FEAT-18** | Máy Ảo Lua & Điều Phối Phím Tắt | **P2 (Kịch bản)** | Không chạy được các kịch bản UI, phím tắt Esc/F1-F12 bị lỗi xung đột modal window | `lualibdll.dll` (Lua 4.0), `KShortcutKeyCentre` | Crate `jx2-script`: Máy ảo Lua nhẹ, quản lý phím tắt thông minh (SmartEsc) |
 | **FEAT-19** | Đa Nền Tảng Linux/macOS & Đóng Gói | **P3 (Mở rộng)** | Game chỉ chạy được trên Windows x86, phụ thuộc vào DLL cũ 32-bit | Build target MSVC x86 (`z.exe`) | Crate `jx2-desktop`: Hỗ trợ biên dịch Linux x86_64, Windows x64, macOS Apple Silicon |
+| **FEAT-20** | Fix Bug Tích Hợp & Sự Cố Hạ Tầng | **P1 (Độ tin cậy)** | Test xanh giả tạo, lỗi flaky/crash thoát tiến trình bị bỏ qua, nợ kỹ thuật không có mã theo dõi | *(không áp dụng — bug trong mã Rust của dự án)* | Feature sống: mỗi bug một task Task-20-YY + mã B-xx, bắt buộc bằng chứng tái lập + đo tần suất; fix phải có test ở đúng tầng hoặc workaround có điều kiện |
 
 ---
 
@@ -128,3 +129,7 @@
 - **Tầm quan trọng:** **P3**. Mở rộng tương lai của dự án lên Linux (Steam Deck, Ubuntu) và macOS (Apple Silicon).
 - **Chiến lược Rust:** Viết mã thuần Rust tuân thủ chuẩn POSIX và đồ họa `wgpu`, cho phép biên dịch chéo (`cross-compilation`) thành các bản cài đặt native trên từng hệ điều hành mà không cần qua giả lập Wine.
 
+### FEAT-20: Fix Bug Tích Hợp & Sự Cố Hạ Tầng
+- **Phân tích:** Bug phát hiện trong lúc làm task khác (crash driver/GPU, flaky test, doc↔code lệch) thường bị bỏ qua vì `không thuộc scope`; đây là kênh ghi nhận chính thức.
+- **Tầm quan trọng:** **P1** về độ tin cậy (không phải tính năng người chơi thấy).
+- **Chiến lược Rust:** Giữ CI sạch và tái lập được — mỗi bug có task + mã, có số liệu trước/sau, workaround phải ghi điều kiện áp dụng; bug do driver/hệ điều hành thì giảm thiểu trong mã (ví dụ giới hạn `wgpu::Backends` cho context headless).
