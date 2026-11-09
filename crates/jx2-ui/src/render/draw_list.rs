@@ -476,6 +476,21 @@ pub fn build_draw_list(tree: &UiTree) -> DrawList {
     build_draw_list_at(tree, 0)
 }
 
+/// Kiểm tra một widget có bị bỏ qua không vẽ do cờ `DummyWnd` hay không.
+///
+/// BẤT BIẾN: Root `[Main]` không bao giờ bị bỏ qua (layout F3 `0x3C652479` khai báo
+/// `DummyWnd=1` trên `[Main]` để báo hiệu cửa sổ gắn cố định không trôi nổi, nhưng
+/// ảnh nền và toàn bộ con của nó vẫn phải được vẽ đầy đủ).
+fn is_dummy_skipped(tree: &UiTree, id: WidgetId) -> bool {
+    let Some(w) = tree.widget(id) else {
+        return false;
+    };
+    if !w.flags.contains(WidgetFlags::DUMMY) {
+        return false;
+    }
+    w.parent.is_some()
+}
+
 /// Thu **mọi** khung sprite mà cây có thể cần vẽ, gồm mọi trạng thái nút.
 ///
 /// Dùng để nạp sẵn atlas: khi người dùng hover/bấm, `frame_for_state` đổi sang
@@ -483,10 +498,7 @@ pub fn build_draw_list(tree: &UiTree) -> DrawList {
 pub fn collect_sprite_keys(tree: &UiTree) -> Vec<SpriteKey> {
     let mut keys = Vec::new();
     for widget in tree.arena().iter() {
-        if widget
-            .flags
-            .intersects(WidgetFlags::HIDDEN | WidgetFlags::DUMMY)
-        {
+        if widget.flags.contains(WidgetFlags::HIDDEN) || is_dummy_skipped(tree, widget.id) {
             continue;
         }
         if !is_sprite_class(&widget.class) {
@@ -527,10 +539,7 @@ fn visit(tree: &UiTree, id: WidgetId, list: &mut DrawList, depth: usize, elapsed
         return;
     };
 
-    if widget
-        .flags
-        .intersects(WidgetFlags::HIDDEN | WidgetFlags::DUMMY)
-    {
+    if widget.flags.contains(WidgetFlags::HIDDEN) {
         list.stats.skipped_hidden += 1;
         return;
     }
@@ -563,6 +572,10 @@ fn emit_widget(
     stats: &mut DrawStats,
     elapsed_ms: u32,
 ) {
+    if is_dummy_skipped(tree, id) {
+        stats.skipped_hidden += 1;
+        return;
+    }
     let Some(widget) = tree.widget(id) else {
         return;
     };

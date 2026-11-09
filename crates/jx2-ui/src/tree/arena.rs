@@ -75,6 +75,9 @@ impl WidgetFlags {
     /// Lưu ở cờ chứ không ở `state` vì `state` còn mã hoá Hover/Pressed; "đã chọn"
     /// là thuộc tính bền, tồn tại song song với trạng thái chuột.
     pub const CHECKED: Self = Self(1 << 12);
+    /// Section thuần dữ liệu (không có `._WndType`, không có đồ hoạ/kích thước/text),
+    /// chỉ dùng cho cấu hình Lua/C++ và không tham gia layout/render (Task-10-13 B8).
+    pub const DATA_SECTION: Self = Self(1 << 13);
 
     /// Cờ rỗng.
     pub const fn empty() -> Self {
@@ -191,6 +194,8 @@ pub struct Widget {
     pub state: WidgetState,
     /// Thuộc tính layout (đã áp `._prototype`).
     pub props: PropertyBag,
+    /// Kích thước mong muốn đo được từ Measure Pass (W, H).
+    pub desired_size: (i32, i32),
 }
 
 impl Widget {
@@ -220,6 +225,7 @@ impl Widget {
             clip: RectI::default(),
             flags: WidgetFlags::empty(),
             state: WidgetState::Normal,
+            desired_size: (local.width, local.height),
             props,
         }
     }

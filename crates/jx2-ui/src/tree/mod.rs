@@ -117,6 +117,7 @@ impl UiTree {
         };
         tree.reflow();
         tree.normalize_scroll_parents();
+        tree.normalize_component_hierarchy();
         tree
     }
 
@@ -213,6 +214,142 @@ impl UiTree {
                 moved += 1;
             }
         }
+        if moved > 0 {
+            self.reflow();
+        }
+        moved
+    }
+
+    /// Chuẩn hoá phân cấp cha-con cho các layout component theo tiền tố và container (Task-10-13 B8).
+    ///
+    /// Dữ liệu INI của Kingsoft là phẳng: các control bên trong container không khai báo
+    /// `._Parent` mà dùng chung tiền tố tên `<Prefix>_*` (ví dụ `Search_wndLayOut` chứa `Search_txtName`,
+    /// `RankFilter_wndRect` chứa `RankFilter_imgBkg`, `Layout_wndMain` chứa các `Layout_wnd*`).
+    /// Khi gặp các layout có layout engine (`LayOut_Type`), ta chuẩn hoá quan hệ này để các
+    /// control con được xếp vào đúng panel của nó thay vì dồn hết lên `[Main]`.
+    fn normalize_component_hierarchy(&mut self) -> usize {
+        // Chỉ chạy cho các layout có ít nhất một container bật layout engine.
+        let has_layout_engine = self
+            .arena
+            .iter()
+            .any(|w| w.props.contains("LayOut_Type"));
+        if !has_layout_engine {
+            return 0;
+        }
+
+        let mut moved = 0usize;
+
+        // 1. Nếu có Layout_wndMain: chuyển các Layout_wnd* (trừ chính nó) thành con của Layout_wndMain.
+        if let Some(wnd_main) = self.find("Layout_wndMain") {
+            let layout_containers: Vec<WidgetId> = self
+                .arena
+                .iter()
+                .filter(|w| {
+                    w.id != wnd_main
+                        && w.name.to_ascii_lowercase().starts_with("layout_wnd")
+                })
+                .map(|w| w.id)
+                .collect();
+            for child in layout_containers {
+                if self.reparent(child, wnd_main, ReparentFrame::ParentCoordinates) {
+                    moved += 1;
+                }
+            }
+        }
+
+        // 2. Chuyển các control có tiền tố <prefix>_* vào container chính của nó.
+        let containers: Vec<(String, WidgetId)> = self
+            .arena
+            .iter()
+            .filter_map(|w| {
+                let name = w.name.as_ref();
+                let lower = name.to_ascii_lowercase();
+                if lower.ends_with("_wndlayout")
+                    || lower.ends_with("_jigsawbkg")
+                    || lower.ends_with("_wndrect")
+                    || lower == "layout_wndmain"
+                {
+                    let prefix = name.split('_').next()?;
+                    Some((prefix.to_ascii_lowercase(), w.id))
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        for (prefix, container_id) in containers {
+            let prefix_pattern = format!("{prefix}_");
+            let candidates: Vec<WidgetId> = self
+                .arena
+                .iter()
+                .filter(|w| {
+                    if w.id == container_id {
+                        return false;
+                    }
+                    let lower = w.name.to_ascii_lowercase();
+                    if !lower.starts_with(&prefix_pattern) {
+                        return false;
+                    }
+                    if lower.ends_with("_wndlayout") || lower.ends_with("_wndmain") {
+                        return false;
+                    }
+                    // Chỉ chuyển nếu cha hiện tại là root [Main]
+                    w.parent.is_some_and(|p| {
+                        self.arena
+                            .get(p)
+                            .is_some_and(|pw| pw.name.as_ref().eq_ignore_ascii_case("Main"))
+                    })
+                })
+                .map(|w| w.id)
+                .collect();
+
+            for child in candidates {
+                if self.reparent(child, container_id, ReparentFrame::ParentCoordinates) {
+                    moved += 1;
+                }
+            }
+        }
+
+        // 3. Xử lý các widget đặc thù trong layout 0x8EFD473E:
+        // - btnHelp, btnClose, txtTitle -> con của Layout_wndTitle
+        if let Some(title_bar) = self.find("Layout_wndTitle") {
+            for name in ["btnHelp", "btnClose", "txtTitle"] {
+                if let Some(child) = self.find(name) {
+                    let is_under_main = self
+                        .arena
+                        .get(child)
+                        .and_then(|w| w.parent)
+                        .is_some_and(|p| {
+                            self.arena
+                                .get(p)
+                                .is_some_and(|pw| pw.name.as_ref().eq_ignore_ascii_case("Main"))
+                        });
+                    if is_under_main && self.reparent(child, title_bar, ReparentFrame::ParentCoordinates) {
+                        moved += 1;
+                    }
+                }
+            }
+        }
+        // - btnConfirm, btnCancel -> con của Layout_wndRibbon
+        if let Some(ribbon) = self.find("Layout_wndRibbon") {
+            for name in ["btnConfirm", "btnCancel"] {
+                if let Some(child) = self.find(name) {
+                    let is_under_main = self
+                        .arena
+                        .get(child)
+                        .and_then(|w| w.parent)
+                        .is_some_and(|p| {
+                            self.arena
+                                .get(p)
+                                .is_some_and(|pw| pw.name.as_ref().eq_ignore_ascii_case("Main"))
+                        });
+                    if is_under_main && self.reparent(child, ribbon, ReparentFrame::ParentCoordinates) {
+                        moved += 1;
+                    }
+                }
+            }
+        }
+
         if moved > 0 {
             self.reflow();
         }
@@ -1027,7 +1164,35 @@ fn flags_for(def: &WidgetDef) -> WidgetFlags {
         WidgetFlags::INTERACTIVE,
         crate::widgets::registry::is_interactive_class(&def.class),
     );
+    flags.set(WidgetFlags::DATA_SECTION, is_data_section(def));
     flags
+}
+
+fn is_data_section(def: &WidgetDef) -> bool {
+    if def.type_declared {
+        return false;
+    }
+    if def.name.as_ref().eq_ignore_ascii_case("Main") {
+        return false;
+    }
+    if def.props().contains("._Parent") {
+        return false;
+    }
+    if def.props().contains("Image")
+        || def.props().contains("LayOut_Type")
+        || def.props().contains("LayOut_Dock")
+        || def.props().contains("LayOut")
+        || def.props().contains("Width")
+        || def.props().contains("Height")
+        || def.props().contains("$Text")
+        || def.props().contains("$PrefixText")
+        || def.props().contains("Text")
+        || def.props().contains("Virtual")
+        || def.props().contains("Moveable")
+    {
+        return false;
+    }
+    true
 }
 
 fn class_clips(class: &WndClass) -> bool {

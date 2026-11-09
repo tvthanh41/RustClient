@@ -252,6 +252,31 @@ impl DawnUiShell {
         &self.screens
     }
 
+    /// Truy cập có thể sửa vào các màn hình đang mở.
+    pub fn screens_mut(&mut self) -> &mut [OpenScreen] {
+        &mut self.screens
+    }
+
+    /// Đổi vị trí toạ độ cửa sổ theo hash màn hình.
+    pub fn set_screen_position(&mut self, hash: u32, pos: PointI) -> bool {
+        let Some(screen) = self.screens.iter_mut().find(|s| s.hash == hash) else {
+            return false;
+        };
+        let Some(root) = screen.tree.root() else {
+            return false;
+        };
+        let mut rect = screen
+            .tree
+            .widget(root)
+            .map(|w| w.local)
+            .unwrap_or_default();
+        rect.x = pos.x;
+        rect.y = pos.y;
+        screen.tree.set_local_rect(root, rect);
+        screen.tree.reflow();
+        true
+    }
+
     /// Con trỏ hiện tại.
     pub fn cursor(&self) -> CursorKind {
         self.cursor

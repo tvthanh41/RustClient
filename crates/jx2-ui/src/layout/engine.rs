@@ -324,6 +324,14 @@ pub fn apply_layout(tree: &mut UiTree, viewport: LayoutViewport) -> LayoutReport
     }
 
     let roots: Vec<WidgetId> = tree.roots().to_vec();
+    for &root in &roots {
+        let root_size = tree
+            .widget(root)
+            .map(|w| (w.local.width, w.local.height))
+            .unwrap_or((viewport.width, viewport.height));
+        measure_node(tree, root, root_size);
+    }
+
     let mut report = LayoutReport {
         viewport,
         resolution_overrides: overrides,
@@ -345,6 +353,171 @@ pub fn apply_layout(tree: &mut UiTree, viewport: LayoutViewport) -> LayoutReport
     }
     tree.set_last_viewport(viewport);
     report
+}
+
+/// Pha 1 (Measure Pass): Tính kích thước mong muốn (`desired_size`) Bottom-Up.
+///
+/// Duyệt đệ quy từ lá lên gốc:
+/// 1. Nếu widget có cờ `DATA_SECTION` (thuần cấu hình/dữ liệu cho Lua) -> trả về `(0, 0)`.
+/// 2. Đo đệ quy các con trước: `measure_node(tree, child, inner_available)`.
+/// 3. Tính `desired_size` theo `LayoutMode` của container (`Dock`, `Stack`, `Canvas`, `Absolute`):
+///    - `Dock`: cộng dồn bề dày của các con Top/Bottom vào chiều cao, Left/Right vào chiều rộng.
+///    - `Stack`: cộng dồn theo trục chính (Vertical/Horizontal), lấy max theo trục phụ.
+///    - `Canvas`/`Absolute`: bao trùm toạ độ và kích thước các con (bounding box).
+/// 4. Nếu widget chưa có kích thước (`local.width == 0` hoặc `local.height == 0`), cập nhật
+///    từ `desired_size` (hoặc kế thừa từ `available` nếu là container ảo/layout chính dưới `[Main]`).
+pub fn measure_node(tree: &mut UiTree, id: WidgetId, available: (i32, i32)) -> (i32, i32) {
+    let Some(widget) = tree.widget(id) else {
+        return (0, 0);
+    };
+
+    if widget.flags.contains(WidgetFlags::DATA_SECTION) {
+        if let Some(w) = tree.widget_mut(id) {
+            w.desired_size = (0, 0);
+        }
+        return (0, 0);
+    }
+
+    let config = LayoutConfig::from_props(&widget.props);
+    let padding = config.padding;
+    let inner_available = (
+        available.0.saturating_sub(padding.horizontal()).max(0),
+        available.1.saturating_sub(padding.vertical()).max(0),
+    );
+
+    let children: Vec<WidgetId> = tree.children(id).map(|c| c.id).collect();
+    let mut measured_children: Vec<(WidgetId, (i32, i32))> = Vec::with_capacity(children.len());
+
+    for child in children {
+        let child_desired = measure_node(tree, child, inner_available);
+        measured_children.push((child, child_desired));
+    }
+
+    let widget = tree.widget(id).unwrap();
+    let mut desired = (widget.local.width, widget.local.height);
+
+    match config.mode {
+        LayoutMode::Stack => {
+            let vertical = config.orientation == Orientation::Vertical;
+            let mut main_sum = 0i32;
+            let mut cross_max = 0i32;
+
+            for &(child, sz) in &measured_children {
+                let Some(cw) = tree.widget(child) else {
+                    continue;
+                };
+                if cw.flags.contains(WidgetFlags::DATA_SECTION) {
+                    continue;
+                }
+                let margin = margin_of(cw);
+                if vertical {
+                    let h = sz.1.saturating_add(margin.vertical());
+                    let w = sz.0.saturating_add(margin.horizontal());
+                    main_sum = main_sum.saturating_add(h);
+                    cross_max = cross_max.max(w);
+                } else {
+                    let w = sz.0.saturating_add(margin.horizontal());
+                    let h = sz.1.saturating_add(margin.vertical());
+                    main_sum = main_sum.saturating_add(w);
+                    cross_max = cross_max.max(h);
+                }
+            }
+
+            if vertical {
+                let w = cross_max.saturating_add(padding.horizontal());
+                let h = main_sum.saturating_add(padding.vertical());
+                desired.0 = desired.0.max(w);
+                desired.1 = desired.1.max(h);
+            } else {
+                let w = main_sum.saturating_add(padding.horizontal());
+                let h = cross_max.saturating_add(padding.vertical());
+                desired.0 = desired.0.max(w);
+                desired.1 = desired.1.max(h);
+            }
+        }
+        LayoutMode::Dock => {
+            let mut dock_w = 0i32;
+            let mut dock_h = 0i32;
+
+            for &(child, sz) in &measured_children {
+                let Some(cw) = tree.widget(child) else {
+                    continue;
+                };
+                if cw.flags.contains(WidgetFlags::DATA_SECTION) {
+                    continue;
+                }
+                let margin = margin_of(cw);
+                let side = dock_of(cw);
+                match side {
+                    DockSide::Top | DockSide::Bottom => {
+                        let h = sz.1.saturating_add(margin.vertical());
+                        let w = sz.0.saturating_add(margin.horizontal());
+                        dock_h = dock_h.saturating_add(h);
+                        dock_w = dock_w.max(w);
+                    }
+                    DockSide::Left | DockSide::Right => {
+                        let w = sz.0.saturating_add(margin.horizontal());
+                        let h = sz.1.saturating_add(margin.vertical());
+                        dock_w = dock_w.saturating_add(w);
+                        dock_h = dock_h.max(h);
+                    }
+                }
+            }
+
+            let w = dock_w.saturating_add(padding.horizontal());
+            let h = dock_h.saturating_add(padding.vertical());
+            desired.0 = desired.0.max(w);
+            desired.1 = desired.1.max(h);
+        }
+        LayoutMode::Canvas | LayoutMode::Absolute => {
+            let mut max_right = 0i32;
+            let mut max_bottom = 0i32;
+
+            for &(child, sz) in &measured_children {
+                let Some(cw) = tree.widget(child) else {
+                    continue;
+                };
+                if cw.flags.contains(WidgetFlags::DATA_SECTION) {
+                    continue;
+                }
+                let margin = margin_of(cw);
+                let right = cw.local.x.saturating_add(sz.0).saturating_add(margin.right);
+                let bottom = cw.local.y.saturating_add(sz.1).saturating_add(margin.bottom);
+                max_right = max_right.max(right);
+                max_bottom = max_bottom.max(bottom);
+            }
+
+            let w = max_right.saturating_add(padding.horizontal());
+            let h = max_bottom.saturating_add(padding.vertical());
+            desired.0 = desired.0.max(w);
+            desired.1 = desired.1.max(h);
+        }
+    }
+
+    // Nếu container chưa có width/height rõ ràng trong INI nhưng có available hoặc desired
+    if let Some(w) = tree.widget_mut(id) {
+        let name_str = w.name.as_ref();
+        let is_layout_container =
+            name_str.starts_with("Layout_") || name_str.ends_with("_wndLayOut");
+
+        if w.local.width == 0 && desired.0 > 0 {
+            w.local.width = desired.0;
+        } else if w.local.width == 0 && is_layout_container {
+            w.local.width = available.0;
+            desired.0 = desired.0.max(available.0);
+        }
+
+        if w.local.height == 0 && desired.1 > 0 {
+            w.local.height = desired.1;
+        } else if w.local.height == 0 && is_layout_container {
+            w.local.height = available.1;
+            desired.1 = desired.1.max(available.1);
+        }
+
+        w.desired_size = desired;
+    }
+
+    desired
 }
 
 fn layout_node(tree: &mut UiTree, id: WidgetId, report: &mut LayoutReport) {
@@ -441,18 +614,50 @@ fn layout_children(tree: &mut UiTree, parent: WidgetId, config: &LayoutConfig, s
 /// `// Theo dõi: docs/tasks/FEAT-10/INDEX.md (Task-10-13, B8 của Task-10-12 §8).`
 fn dock_children(tree: &mut UiTree, children: &[WidgetId], config: &LayoutConfig, content: RectI) {
     let mut remaining = content;
-    let count = children.len();
-    for (index, &child) in children.iter().enumerate() {
+
+    // Lọc bỏ các Data Section khỏi danh sách con tham gia layout Dock.
+    let valid_children: Vec<WidgetId> = children
+        .iter()
+        .copied()
+        .filter(|&child| {
+            tree.widget(child)
+                .map(|w| !w.flags.contains(WidgetFlags::DATA_SECTION))
+                .unwrap_or(false)
+        })
+        .collect();
+
+    let count = valid_children.len();
+    for (index, &child) in valid_children.iter().enumerate() {
         let Some(widget) = tree.widget(child) else {
             continue;
         };
         let margin = margin_of(widget);
         let h_align = child_h_align(widget, config);
         let v_align = child_v_align(widget, config);
-        let child_size = (widget.local.width, widget.local.height);
+
+        // Kích thước mong muốn từ Measure Pass nếu local chưa xác định
+        let mut child_size = (
+            if widget.local.width > 0 {
+                widget.local.width
+            } else {
+                widget.desired_size.0
+            },
+            if widget.local.height > 0 {
+                widget.local.height
+            } else {
+                widget.desired_size.1
+            },
+        );
+
         let fill = config.last_child_fill && index + 1 == count;
 
         let slot = if fill {
+            if child_size.0 == 0 {
+                child_size.0 = remaining.width.saturating_sub(margin.horizontal()).max(0);
+            }
+            if child_size.1 == 0 {
+                child_size.1 = remaining.height.saturating_sub(margin.vertical()).max(0);
+            }
             remaining
         } else {
             let side = dock_of(widget);
@@ -533,12 +738,33 @@ fn stack_children(tree: &mut UiTree, children: &[WidgetId], config: &LayoutConfi
     let vertical = config.orientation == Orientation::Vertical;
     let mut cursor = if vertical { content.y } else { content.x };
 
-    for &child in children {
+    let valid_children: Vec<WidgetId> = children
+        .iter()
+        .copied()
+        .filter(|&child| {
+            tree.widget(child)
+                .map(|w| !w.flags.contains(WidgetFlags::DATA_SECTION))
+                .unwrap_or(false)
+        })
+        .collect();
+
+    for child in valid_children {
         let Some(widget) = tree.widget(child) else {
             continue;
         };
         let margin = margin_of(widget);
-        let child_size = (widget.local.width, widget.local.height);
+        let child_size = (
+            if widget.local.width > 0 {
+                widget.local.width
+            } else {
+                widget.desired_size.0
+            },
+            if widget.local.height > 0 {
+                widget.local.height
+            } else {
+                widget.desired_size.1
+            },
+        );
 
         let slot = if vertical {
             let main = child_size.1.saturating_add(margin.vertical()).max(0);
