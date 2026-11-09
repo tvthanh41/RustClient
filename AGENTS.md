@@ -1,53 +1,62 @@
-# QUY TẮC PHÁT TRIỂN & CHỈ THỊ BẮT BUỘC CHO AGENTS (ANTIGRAVITY)
-## Xem chi tiết đầy đủ tại file GEMINI.md
+# DEVELOPMENT RULES & MANDATORY INSTRUCTIONS FOR AGENTS (ANTIGRAVITY)
+## Full Details Available in GEMINI.md
 
 > [!IMPORTANT]
-> Toàn bộ hướng dẫn, quy tắc bắt buộc và quy trình **"Think First - Code Later"** được quy định chi tiết tại [`GEMINI.md`](file:///d:/Games/Volam/RustClient/GEMINI.md).
-> Mọi AI Agent tham gia dự án bắt buộc phải tuân thủ 100% các điều khoản trong tài liệu này trước khi thực hiện bất kỳ task nào.
+> All mandatory guidelines, rules, and the **"Think First - Code Later"** protocol are specified in detail in [`GEMINI.md`](file:///d:/Games/Volam/RustClient/GEMINI.md).
+> Every AI Agent participating in the project MUST strictly follow 100% of the terms in this document before performing any task.
 
 ---
 
-### Tóm Tắt Quy Trình Bắt Buộc & Quản Lý Nhánh Git:
-1. **Bước 1:** Đọc kiến trúc tổng quan tại [`docs/00_INDEX_AND_ARCHITECTURE.md`](file:///d:/Games/Volam/RustClient/docs/00_INDEX_AND_ARCHITECTURE.md).
-2. **Bước 2:** Đọc tài liệu tính năng tương ứng tại [`docs/features/FEAT-XX-*.md`](file:///d:/Games/Volam/RustClient/docs/features/).
-3. **Bước 3:** Nghiên cứu sâu binary/packet/settings gốc với skill `/reverse-engineer-anything`. Lập danh sách task chi tiết dạng `docs/tasks/FEAT-XX/Task-XX-YY.md` với đầy đủ yêu cầu, Acceptance Criteria (AC).
-4. **Bước 4 (ĐIỂM DỪNG 1 - DUYỆT KẾ HOẠCH):** Dừng lại hoàn toàn, trình bày toàn bộ kế hoạch và danh sách task cho người dùng review. **Tuyệt đối không được tự ý viết code khi chưa có phê duyệt.**
-5. **Bước 5 (TẠO BRANCH & TRIỂN KHAI TỪNG TASK):** Sau khi được duyệt, **bắt buộc tạo branch mới** tách từ `main` cho tính năng đó (ví dụ: `git checkout -b feat/FEAT-XX-<ten-tinh-nang>`). Tuyệt đối không code trực tiếp trên `main`. Áp dụng triết lý **"Think First - Code Later"**, triển khai từng task, pass test, commit và cập nhật task log. **ĐẶC BIỆT: Sau mỗi task hoàn thành, BẮT BUỘC DỪNG LẠI HỎI Ý KIẾN NGƯỜI DÙNG, tuyệt đối không được tự tiện bắt đầu task kế tiếp khi chưa có sự đồng ý.**
-6. **Bước 6 (ĐIỂM DỪNG 2 - DUYỆT HOÀN THÀNH TÍNH NĂNG):** Sau khi hoàn thành toàn bộ task của tính năng, **dừng lại hoàn toàn**, trình bày báo cáo nghiệm thu và yêu cầu người dùng review lại toàn bộ thay đổi. **Tuyệt đối không tự ý merge khi chưa có sự đồng ý của người dùng.**
-7. **Bước 7 (MERGE VỀ MAIN):** Chỉ khi người dùng xác nhận "OK"/đồng ý, Agent mới tiến hành merge branch tính năng về branch `main`.
+### 🌐 MANDATORY LANGUAGE DIRECTIVE: ALL NEW DOCUMENTATION IN ENGLISH
+> [!IMPORTANT]
+> **MANDATORY POLICY FOR ALL AGENTS:**
+> From this point forward, **ALL newly created documents, task specifications (`docs/tasks/**`), architecture documents, plans, review reports, git commit messages, code comments, and bug fix logs MUST be written in ENGLISH.**
+> Vietnamese or other languages are only kept when quoting original game terms, legacy resource paths, or historical references.
+
 ---
 
-## Cổng Chất Lượng Bắt Buộc — "Test Xanh ≠ Xong"
+### Summary of Mandatory Workflow & Git Branch Management:
+1. **Step 1:** Read system architecture at [`docs/00_INDEX_AND_ARCHITECTURE.md`](file:///d:/Games/Volam/RustClient/docs/00_INDEX_AND_ARCHITECTURE.md).
+2. **Step 2:** Read the corresponding high-level feature doc at [`docs/features/FEAT-XX-*.md`](file:///d:/Games/Volam/RustClient/docs/features/).
+3. **Step 3:** Deep dive into original binaries, packets, and settings using `/reverse-engineer-anything`. Establish detailed task files as `docs/tasks/FEAT-XX/Task-XX-YY.md` with full requirements and Acceptance Criteria (AC). All new task files MUST be written in English.
+4. **Step 4 (STOPPING POINT 1 - PLAN REVIEW GATE):** Stop completely, present the full plan and task breakdown for user review. **Strictly DO NOT write any code without explicit approval.**
+5. **Step 5 (CREATE BRANCH & IMPLEMENT TASKS ONE BY ONE):** Once approved, **a new branch branched from `main` is mandatory** for the feature (e.g., `git checkout -b feat/FEAT-XX-<feature-name>`). Never code directly on `main`. Apply the **"Think First - Code Later"** philosophy: implement each task, pass tests, commit with clear English messages, and update the task log. **SPECIAL REQUIREMENT: After finishing each task, STOP COMPLETELY AND ASK FOR USER APPROVAL before starting the next task.**
+6. **Step 6 (STOPPING POINT 2 - FEATURE COMPLETION REVIEW GATE):** After all tasks for a feature are completed, **stop completely**, present the completion report, and request user review of all changes. **Strictly DO NOT merge without explicit user consent.**
+7. **Step 7 (MERGE TO MAIN):** Only when the user responds with "OK"/approval, proceed to merge the feature branch into `main`.
 
-> **Bài học thật (2026-11-08):** `FEAT-10` merge với tuyên bố *"10/10 task ✅"*, **315 test xanh / 0 failed**, `clippy -D warnings` sạch — nhưng `Task-10-11` phát hiện **8 lỗi thật** (4 lỗi Critical/High), rồi `Task-10-12` phát hiện tiếp **7 lỗi** (2 HIGH) dù Task-10-11 cũng đã tick đủ AC.
-> Nguyên nhân không phải "code ẩu từng dòng" mà là 5 cơ chế lặp lại: **capability mồ côi** (tính năng có test nhưng không ai gọi), **hai nguồn sự thật**, **vá tại điểm phát hiện không quét bất biến**, **test tự chứng minh / test khoá bug**, và **vá đúng nhưng sai đường nối ("seam")** — mọi test đều nằm trong cùng một lớp, không có test bắc qua chỗ nối (CPU↔GPU, hit-test thường↔tương tác, comment↔code, widget↔anh em).
+---
+
+## Mandatory Quality Gate — "Green Tests ≠ Done"
+
+> **Real Incident (2026-11-08):** `FEAT-10` was merged with the claim *"10/10 tasks ✅"*, **315 green tests / 0 failed**, `clippy -D warnings` clean — yet `Task-10-11` uncovered **8 real bugs** (4 Critical/High), and `Task-10-12` discovered another **7 bugs** (2 HIGH) even though Task-10-11 had also checked all ACs.
+> The root cause was not "sloppy line-by-line coding" but 5 repeating mechanisms: **orphaned capabilities** (feature has tests but no caller in production), **two sources of truth**, **patching at point of detection without invariant scanning**, **self-referential / bug-locking tests**, and **correct patch at the wrong seam** (tests stayed in the same layer without bridging CPU↔GPU, hit-test normal↔interactive, comment↔code, widget↔sibling).
 >
-> **BẮT BUỘC ĐỌC:** [`docs/ENGINEERING_QUALITY_GATE.md`](file:///d:/Games/Volam/RustClient/docs/ENGINEERING_QUALITY_GATE.md).
+> **MANDATORY READING:** [`docs/ENGINEERING_QUALITY_GATE.md`](file:///d:/Games/Volam/RustClient/docs/ENGINEERING_QUALITY_GATE.md).
 
-**5 câu hỏi DoD — phải trả lời kèm bằng chứng trước khi tick AC `[x]`:**
+**5 DoD Questions — Must be answered with concrete evidence before ticking AC `[x]`:**
 
-1. **Ai gọi API này trong production?** (kể được đường đi thật; chỉ test/example gọi ⇒ **chưa xong**)
-2. **Có test ở đúng tầng lắp ráp chưa?** (bug ở đường nối ⇒ test phải ở đường nối)
-3. **Test assert giá trị quan sát được hay assert lại code?** (không assert `len()`/giá trị vừa tạo)
-4. **Có field/state nào được set mà không được đọc?** (Rust **không** cảnh báo field `pub` bị bỏ quên)
-5. **Doc comment và thân hàm có khớp?**
+1. **Who calls this API in production?** (State the actual call path; if only test/example calls it ⇒ **Not done**)
+2. **Is there a test at the correct assembly layer?** (Bug is at the seam ⇒ test must be at the seam)
+3. **Does the test assert observable outcomes or re-assert code?** (Do not assert `len()` or freshly constructed values)
+4. **Is any field/state set but never read?** (Rust does **not** warn on neglected `pub` fields)
+5. **Do doc comments match the function implementation?**
 
-**3 quy tắc chống tái phát:** (a) fix một lỗi sai khoá/định danh ⇒ phát biểu bất biến + `rg` toàn repo + sửa hết; (b) một nguồn sự thật, không lưu 2 nơi rồi đồng bộ tay; (c) nợ kỹ thuật phải có mã (`// TODO(FEAT-XX-YY)` + task con), không chỉ ghi trong báo cáo.
+**3 Anti-Recurrence Rules:** (a) Fix a key/identifier error ⇒ state the invariant + `rg` entire repo + fix all instances; (b) Single source of truth, never store in 2 places and sync manually; (c) Technical debt must have a tracked issue code (`// TODO(FEAT-XX-YY)` + subtask in index), never just prose in reports.
 
 ---
 
-## Quy Tắc Bắt Buộc Khi Nghiên Cứu Binary (RE) — Chống Kết Luận Sai
+## Mandatory Rules for Reverse Engineering (RE) — Preventing False Conclusions
 
-> **Bài học thực tế (2026-11):** agent từng kết luận *"không tìm được bảng màu, phải suy luận"* (thực tế bảng 44 màu nằm trong Shiina.dll), và *"z.exe bị pack nên không thể trích xuất"* (thực tế chỉ 3/28 binary bị pack; Shiina.dll, represent3.dll, Engine.dll đọc được; z.exe vẫn đọc được imports/resources/version info).
-> Quy trình đầy đủ + inventory 28 binary: [docs/REVERSE_ENGINEERING_WORKFLOW.md](file:///d:/Games/Volam/RustClient/docs/REVERSE_ENGINEERING_WORKFLOW.md).
+> **Real Incident (2026-11):** An agent previously concluded *"color table could not be found, had to infer"* (in reality, the 44-color table was in Shiina.dll), and *"z.exe is packed so it cannot be extracted"* (in reality, only 3/28 binaries were packed; Shiina.dll, represent3.dll, Engine.dll are uncompressed; z.exe still exposes imports/resources/version info).
+> Full workflow + 28 binary inventory: [`docs/REVERSE_ENGINEERING_WORKFLOW.md`](file:///d:/Games/Volam/RustClient/docs/REVERSE_ENGINEERING_WORKFLOW.md).
 
-1. **Không kết luận "không có / không thể"** khi chưa kiểm kê **tất cả** .exe/.dll trong thư mục client và chưa thử **ASCII + UTF-16LE + GBK** trên toàn bộ file (kể cả .rsrc, .data, overlay).
-2. **Luôn kiểm tra binary KHÔNG pack trước:** Shiina.dll (TCVN3, GBK, 44 màu, rich-text, encoded text), represent3.dll (cấu hình font/text, loader ASF, GDI), Engine.dll (mạng/Lua). Đây là nơi chứa gần như toàn bộ logic engine.
-3. **Muốn nói "bị pack" phải có bằng chứng PE** (≥3 dấu hiệu): section không tên/RWX, entropy ≥ 7.9, raw_size ≪ virtual_size, entry trong section dữ liệu, chuỗi nhận diện packer (Enigma/Themida/VMProtect…). Ghi bằng chứng vào task doc.
-4. **Binary packed vẫn trích được một phần:** import table, export, resource/version info, overlay, chuỗi UTF-16 trong .rsrc. Không được bỏ qua.
-5. **Không có decompiler không phải lý do dừng:** dùng objdump -d/-p (có sẵn), quét E8 rel32/FF 15 để tìm xref; hoặc bật Ghidra bằng GHIDRA_INSTALL_DIR (Ghidra 12.1.x) / rizin bằng REA_RIZIN_COMMAND.
-6. **Khi static bí, dùng dynamic:** Frida local đã khả dụng (start_frida_session/instrument_with_frida) — spawn/attach, hook export (ví dụ TEncodeText), dump module sau khi unpack; ghi rõ giới hạn anti-dump.
-7. **Mọi kết luận phải kèm bằng chứng tái lập:** SHA-256, file offset/VA, lệnh/script đã chạy, mức tin cậy (observed/derived/inferred).
-8. **Quy tắc phủ định kép:** một kết quả "0 hit" phải được xác nhận bằng **≥2 phương pháp độc lập** (byte scan + disassembly, hoặc 2 định dạng mã hoá) trước khi ghi "không tồn tại"; nếu vẫn không thấy, ghi **"chưa thấy + giả thuyết + kế hoạch kiểm chứng"**, tuyệt đối không ghi "không thể".
-9. **Ghi đính chính** vào task doc khi phát hiện kết luận cũ sai — không sửa lặng lẽ.
-10. **Lưu ý nguồn gốc binary:** z.exe trong client hiện tại là bản repack **"JX2-VIP-2022" (TuyetPhanIT)** bảo vệ bằng Enigma, không phải client VNG chính thức; không đồng nhất hành vi của nó với bản chính thức khi kết luận gameplay.
+1. **Never conclude "does not exist / impossible"** without checking **all** .exe/.dll files in the client directory and testing **ASCII + UTF-16LE + GBK** across entire files (including .rsrc, .data, overlay).
+2. **Always inspect UNPACKED binaries first:** Shiina.dll (TCVN3, GBK, 44 colors, rich-text, encoded text), represent3.dll (font/text config, ASF loader, GDI), Engine.dll (network/Lua). These hold almost all engine logic.
+3. **Claiming "packed" requires PE evidence** (≥3 indicators): unnamed/RWX section, entropy ≥ 7.9, raw_size ≪ virtual_size, entrypoint in data section, packer signature strings (Enigma/Themida/VMProtect…). Record evidence in task doc.
+4. **Packed binaries still yield partial data:** import table, export table, resource/version info, overlay, UTF-16 strings in .rsrc. Never ignore them.
+5. **Absence of a decompiler is no excuse to stop:** use objdump -d/-p (readily available), scan E8 rel32 / FF 15 for xrefs; or use Ghidra with GHIDRA_INSTALL_DIR (Ghidra 12.1.x) / rizin via REA_RIZIN_COMMAND.
+6. **When static analysis stalls, use dynamic:** local Frida is available (start_frida_session / instrument_with_frida) — spawn/attach, hook exports (e.g., TEncodeText), dump modules post-unpack; document anti-dump limitations.
+7. **Every conclusion must include reproducible evidence:** SHA-256, file offset/VA, commands/scripts run, confidence level (observed/derived/inferred).
+8. **Double-negation rule:** a "0 hits" result must be confirmed by **≥2 independent methods** (byte scan + disassembly, or 2 encoding formats) before stating "does not exist"; if still not found, record **"not yet observed + hypothesis + verification plan"**, strictly never "impossible".
+9. **Document corrections** in the task doc whenever past conclusions are found wrong — never silently overwrite.
+10. **Note binary origin:** `z.exe` in the current client is a repack **"JX2-VIP-2022" (TuyetPhanIT)** protected by Enigma, not the official VNG client; do not equate its modified behaviors with the official release when concluding gameplay rules.

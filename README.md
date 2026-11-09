@@ -1,43 +1,47 @@
-# Dự Án Tái Thiết Lập Game Client Võ Lâm Truyền Kỳ 2 Bằng Rust (RustClient)
+# Võ Lâm Truyền Kỳ 2 Client Rebuilding in Rust (RustClient)
 
-> **Mục tiêu:** Xây dựng lại hoàn chỉnh file thực thi `z.exe` trong `D:\Games\Volam\Client-2021-Offline-Original` bằng ngôn ngữ **Rust**, giải phóng dự án khỏi sự phụ thuộc vào tệp nhị phân đóng và mã máy x86, cho phép chỉnh sửa mọi tính năng bằng ngôn ngữ bậc cao và sẵn sàng mở rộng hỗ trợ đa nền tảng (Windows, Linux, macOS).
-
----
-
-## ⚡ Chỉ Thị Bắt Buộc Dành Cho AI Agent (ANTIGRAVITY)
-Trước khi thực hiện bất kỳ công việc nào, AI Agent **bắt buộc phải đọc và tuân thủ các quy tắc** tại:
-- 📜 **[`GEMINI.md`](./GEMINI.md)**: Chỉ thị bắt buộc, triết lý "Think First - Code Later", quy trình dùng `/reverse-engineer-anything` và quy chuẩn Task 5 tiếng.
-- 📌 **[`docs/tasks/MASTER_TASK_INDEX.md`](./docs/tasks/MASTER_TASK_INDEX.md)**: Bảng mục lục nhiệm vụ tổng thể (tiết kiệm token).
+> **Objective:** Completely rebuild the original client executable `z.exe` from `D:\Games\Volam\Client-2021-Offline-Original` using **Rust**, liberating the project from legacy closed-source binaries and x86 machine code dependencies. This enables high-level customization of all systems and ensures native cross-platform support (Windows, Linux, macOS).
 
 ---
 
-## 📚 Trung Tâm Tài Liệu Kiến Trúc & Nhiệm Vụ
+## ⚡ Mandatory Directives for AI Agents (ANTIGRAVITY)
+Before performing any work, AI Agents **must read and strictly follow the mandatory rules** located at:
+- 📜 **[`AGENTS.md`](./AGENTS.md)**: Agent instructions, English-only documentation directive, quality gate summary, and RE guidelines.
+- 📜 **[`GEMINI.md`](./GEMINI.md)**: Detailed project execution protocol, "Think First - Code Later" philosophy, `/reverse-engineer-anything` process, and session standards.
+- 📌 **[`docs/tasks/MASTER_TASK_INDEX.md`](./docs/tasks/MASTER_TASK_INDEX.md)**: Global task progress tracking index (token-efficient).
 
-Toàn bộ kế hoạch triển khai chi tiết được tổ chức thông minh trong thư mục [`docs/`](./docs/):
+---
 
-1. 🧭 **[`docs/00_INDEX_AND_ARCHITECTURE.md`](./docs/00_INDEX_AND_ARCHITECTURE.md)**: Sơ đồ kiến trúc 7 tầng, bảng danh mục 19 tính năng lớn và lộ trình triển khai 6 giai đoạn.
-2. 📋 **[`docs/01_FEATURE_CATALOG_HIGH_LEVEL.md`](./docs/01_FEATURE_CATALOG_HIGH_LEVEL.md)**: Danh mục toàn diện 19 tính năng lớn, đánh giá mức độ quan trọng (P0 - P3), đối chiếu với binary gốc của Kingsoft và chiến lược chuyển đổi sang Rust.
-3. ⏱️ **[`docs/02_TASK_EXECUTION_FRAMEWORK.md`](./docs/02_TASK_EXECUTION_FRAMEWORK.md)**: Quy chuẩn phân rã nhiệm vụ thành các phiên làm việc (Session) **tối đa 5 tiếng**, tiêu chuẩn Definition of Done (DoD) và lệnh kiểm thử tự động.
-4. 📂 **Thư mục tài liệu chi tiết 19 tính năng:** [`docs/features/`](./docs/features/)
-   - [FEAT-01: Hệ Thống Tệp Ảo (VFS) & Quản Lý Gói PAK](./docs/features/FEAT-01-VFS-AND-PAK.md) `[P0]`
-   - [FEAT-02: Khởi Tạo Cửa Sổ & Vòng Lặp Game Loop](./docs/features/FEAT-02-PLATFORM-AND-LOOP.md) `[P0]`
-   - [FEAT-03: Bộ Phân Tích Cấu Hình & Bảng Dữ Liệu TSV/INI](./docs/features/FEAT-03-CONFIG-AND-DATA.md) `[P0]`
-   - [FEAT-04: Tầng Mạng TCP, Mã Hóa & Quản Lý Session](./docs/features/FEAT-04-NETWORK-TRANSPORT.md) `[P0]`
-   - [FEAT-05: Bộ Đóng/Gói Giao Thức & Điều Phối Tin Nhắn](./docs/features/FEAT-05-PROTOCOL-DISPATCHER.md) `[P1]`
-   - [FEAT-06: Bản Đồ, Tọa Độ Đẳng Cự 2.5D & Render Địa Hình](./docs/features/FEAT-06-MAP-AND-ISOMETRIC-RENDER.md) `[P1]`
-   - [FEAT-07: Render Sprite 2D & Model Nhân Vật 3D/Animation](./docs/features/FEAT-07-SPRITE-AND-ANIMATION.md) `[P1]`
-   - [FEAT-08: Bộ Xử Lý Font Chữ, TCVN3/GBK & Định Dạng Text](./docs/features/FEAT-08-FONT-AND-TYPOGRAPHY.md) `[P1]`
-   - [FEAT-09: Hệ Thống Âm Thanh SFX & Nhạc Nền BGM](./docs/features/FEAT-09-AUDIO-ENGINE.md) `[P2]`
-   - [FEAT-10: Hệ Thống Khung Giao Diện Cơ Sở KWnd (DawnUI)](./docs/features/FEAT-10-WIDGET-FRAMEWORK.md) `[P1]`
-   - [FEAT-11: Quản Lý Thực Thể Thế Giới & Máy Trạng Thái](./docs/features/FEAT-11-ENTITY-AND-WORLD-SIM.md) `[P1]`
-   - [FEAT-12: Di Chuyển, Tìm Đường A* & Đồng Bộ Vị Trí](./docs/features/FEAT-12-MOVEMENT-AND-PATHFINDING.md) `[P1]`
-   - [FEAT-13: Hệ Thống Chiến Đấu, Kỹ Năng Võ Công & Đạn Đạo](./docs/features/FEAT-13-COMBAT-SKILL-MISSILE.md) `[P1]`
-   - [FEAT-14: Hệ Thống Vật Phẩm, Hành Trang F4 & Trang Bị F3](./docs/features/FEAT-14-ITEM-AND-INVENTORY.md) `[P1]`
-   - [FEAT-15: Bộ 249 Màn Hình Giao Diện Người Dùng KUi](./docs/features/FEAT-15-UI-SCREENS-COLLECTION.md) `[P2]`
-   - [FEAT-16: Tương Tác NPC, Hội Thoại & Hệ Thống Nhiệm Vụ](./docs/features/FEAT-16-NPC-DIALOG-QUEST.md) `[P2]`
-   - [FEAT-17: Kênh Chat, Bang Hội, Tổ Đội & Giao Dịch](./docs/features/FEAT-17-CHAT-AND-SOCIAL.md) `[P2]`
-   - [FEAT-18: Máy Ảo Kịch Bản Lua & Điều Phối Phím Tắt](./docs/features/FEAT-18-LUA-AND-AUTOMATION.md) `[P2]`
-   - [FEAT-19: Đa Nền Tảng (Windows, Linux, macOS) & Đóng Gói](./docs/features/FEAT-19-CROSS-PLATFORM-PACKAGING.md) `[P3]`
-5. 📂 **Thư mục nhiệm vụ chi tiết:** [`docs/tasks/`](./docs/tasks/)
-   - Mẫu task chuẩn: [`docs/tasks/TASK_TEMPLATE.md`](./docs/tasks/TASK_TEMPLATE.md)
-   - Nhiệm vụ phân hệ FEAT-01: [`docs/tasks/FEAT-01/`](./docs/tasks/FEAT-01/)
+## 📚 Architecture & Task Documentation Hub
+
+All detailed architecture specifications and execution plans are organized under [`docs/`](./docs/):
+
+1. 🧭 **[`docs/00_INDEX_AND_ARCHITECTURE.md`](./docs/00_INDEX_AND_ARCHITECTURE.md)**: 7-layer system architecture, 19 major feature catalog, and 6-phase roadmap.
+2. 📋 **[`docs/01_FEATURE_CATALOG_HIGH_LEVEL.md`](./docs/01_FEATURE_CATALOG_HIGH_LEVEL.md)**: Comprehensive catalog of 20 features, priority rankings (P0 - P3), Kingsoft binary mapping, and modern Rust implementation strategies.
+3. ⏱️ **[`docs/02_TASK_EXECUTION_FRAMEWORK.md`](./docs/02_TASK_EXECUTION_FRAMEWORK.md)**: Task decomposition framework for **5-hour maximum sessions**, Definition of Done (DoD), and automated test commands.
+4. 🛡️ **[`docs/ENGINEERING_QUALITY_GATE.md`](./docs/ENGINEERING_QUALITY_GATE.md)**: Engineering quality gate ("Green Tests ≠ Done"), 5 DoD questions, invariant scanning rules, and seam verification.
+5. 🔍 **[`docs/REVERSE_ENGINEERING_WORKFLOW.md`](./docs/REVERSE_ENGINEERING_WORKFLOW.md)**: Reverse engineering protocol, toolchain matrix (PE, Ghidra, Frida, objdump), and 28-binary inventory.
+6. 📂 **Detailed Feature Documentation:** [`docs/features/`](./docs/features/)
+   - [FEAT-01: Virtual File System (VFS) & PAK Archive Manager](./docs/features/FEAT-01-VFS-AND-PAK.md) `[P0]`
+   - [FEAT-02: Window Initialization & Game Loop](./docs/features/FEAT-02-PLATFORM-AND-LOOP.md) `[P0]`
+   - [FEAT-03: Configuration Parser & TSV/INI Data Tables](./docs/features/FEAT-03-CONFIG-AND-DATA.md) `[P0]`
+   - [FEAT-04: TCP Network Transport, Cipher & Session Management](./docs/features/FEAT-04-NETWORK-TRANSPORT.md) `[P0]`
+   - [FEAT-05: Protocol Codec & Packet Dispatcher](./docs/features/FEAT-05-PROTOCOL-DISPATCHER.md) `[P1]`
+   - [FEAT-06: Map, 2.5D Isometric Coordinates & Terrain Rendering](./docs/features/FEAT-06-MAP-AND-ISOMETRIC-RENDER.md) `[P1]`
+   - [FEAT-07: 2D Sprite Rendering & 3D Character Model/Animation](./docs/features/FEAT-07-SPRITE-AND-ANIMATION.md) `[P1]`
+   - [FEAT-08: Typography, TCVN3/GBK & Rich-Text Engine](./docs/features/FEAT-08-FONT-AND-TYPOGRAPHY.md) `[P1]`
+   - [FEAT-09: SFX Audio System & BGM Streamer](./docs/features/FEAT-09-AUDIO-ENGINE.md) `[P2]`
+   - [FEAT-10: DawnUI Widget Framework (KWnd)](./docs/features/FEAT-10-WIDGET-FRAMEWORK.md) `[P1]`
+   - [FEAT-11: World Entity Simulation & State Machine](./docs/features/FEAT-11-ENTITY-AND-WORLD-SIM.md) `[P1]`
+   - [FEAT-12: Movement, A* Pathfinding & Position Sync](./docs/features/FEAT-12-MOVEMENT-AND-PATHFINDING.md) `[P1]`
+   - [FEAT-13: Combat, Martial Arts Skills & Missile Trajectory](./docs/features/FEAT-13-COMBAT-SKILL-MISSILE.md) `[P1]`
+   - [FEAT-14: Item System, Inventory F4 & Equipment F3](./docs/features/FEAT-14-ITEM-AND-INVENTORY.md) `[P1]`
+   - [FEAT-15: Collection of 249 KUi UI Screens](./docs/features/FEAT-15-UI-SCREENS-COLLECTION.md) `[P2]`
+   - [FEAT-16: NPC Dialog, Quest System & Shops](./docs/features/FEAT-16-NPC-DIALOG-QUEST.md) `[P2]`
+   - [FEAT-17: Chat Channels, Guilds, Parties & Trading](./docs/features/FEAT-17-CHAT-AND-SOCIAL.md) `[P2]`
+   - [FEAT-18: Lua Scripting VM & Shortcut Dispatcher (SmartEsc)](./docs/features/FEAT-18-LUA-AND-AUTOMATION.md) `[P2]`
+   - [FEAT-19: Cross-Platform (Windows, Linux, macOS) & Packaging](./docs/features/FEAT-19-CROSS-PLATFORM-PACKAGING.md) `[P3]`
+   - [FEAT-20: Integration Bug Fixes & Infrastructure Reliability](./docs/features/FEAT-20-INTEGRATION-BUG-FIXES.md) `[P1]`
+7. 📂 **Task Directories & Templates:** [`docs/tasks/`](./docs/tasks/)
+   - Standard task template: [`docs/tasks/TASK_TEMPLATE.md`](./docs/tasks/TASK_TEMPLATE.md)
+   - Master task index: [`docs/tasks/MASTER_TASK_INDEX.md`](./docs/tasks/MASTER_TASK_INDEX.md)

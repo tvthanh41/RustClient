@@ -1,39 +1,39 @@
-# MẪU TÀI LIỆU TASK CHUẨN: Task-XX-YY.md
-## [TASK-XX-YY]: [Tên Nhiệm Vụ Cụ Thể Rõ Ràng]
+# STANDARD TASK SPECIFICATION TEMPLATE: Task-XX-YY.md
+## [TASK-XX-YY]: [Clear and Concise Task Title]
 
-> **Thông tin nhiệm vụ:**
-> - **Mã Task:** `TASK-XX-YY` (Ví dụ: `TASK-01-01`)
-> - **Thuộc Feature:** `FEAT-XX: [Tên Feature]` (Tham chiếu: [`docs/features/FEAT-XX-*.md`](../features/))
-> - **Giai đoạn (Phase):** `Phase 1 / Phase 2 ...`
-> - **Mức độ ưu tiên:** `P0 / P1 / P2 / P3`
-> - **Thời lượng ước tính:** `[X.X] giờ` (Tối đa 5.0 giờ cho 1 session)
-> - **Trạng thái:** `[ ] Planned` / `[/] In Progress` / `[x] Completed` / `[!] Blocked`
-> - **Người thực hiện:** `[Tên Agent / Model]`
-> - **Ngày cập nhật:** `YYYY-MM-DD`
-
----
-
-## 1. Bối Cảnh & Kết Quả Nghiên Cứu Reverse Engineering (/reverse-engineer-anything)
-
-- **Dấu vết kỹ thuật Kingsoft:**
-  - File nhị phân liên quan: `z.exe`, `engine.dll`, `represent3.dll`...
-  - Offset / Địa chỉ hàm / Struct: (Ví dụ: `VA 0x00401000`, `g_FileNameHash`)
-  - File dữ liệu mẫu: Đường dẫn tệp trong `D:\Games\Volam\Client-2021-Offline-Original`
-- **Đặc tả logic cần tái tạo:**
-  - Mô tả rõ ràng cơ chế hoạt động thực tế của Kingsoft sau khi phân tích mã máy/dữ liệu.
-  - Những điểm yếu/nút thắt cổ chai của phiên bản cũ cần tránh.
+> **Task Metadata:**
+> - **Task Code:** `TASK-XX-YY` (e.g., `TASK-01-01`)
+> - **Feature:** `FEAT-XX: [Feature Name]` (Reference: [`docs/features/FEAT-XX-*.md`](../features/))
+> - **Phase:** `Phase 1 / Phase 2 ...`
+> - **Priority:** `P0 / P1 / P2 / P3`
+> - **Estimated Duration:** `[X.X] hours` (Maximum 5.0 hours per session)
+> - **Status:** `[ ] Planned` / `[/] In Progress` / `[x] Completed` / `[!] Blocked`
+> - **Assignee:** `[Agent / Model Name]`
+> - **Last Updated:** `YYYY-MM-DD`
 
 ---
 
-## 2. Phương Án Thiết Kế & Giải Pháp Tối Ưu Hiện Đại (Think First - Code Later)
+## 1. Context & Reverse Engineering Findings (/reverse-engineer-anything)
 
-- **Lựa chọn kiến trúc:**
-  - Lý do chọn phương án này so với các phương án khác (Đánh giá theo 5 tiêu chí: Thời gian, Bảo trì, Mở rộng, Hiệu năng, Ít bug).
-- **Tiến bộ công nghệ áp dụng:**
-  - (Ví dụ: Thay vì cấp phát heap liên tục $\rightarrow$ Dùng zero-copy slice; Thay vì vòng lặp đơn luồng $\rightarrow$ Dùng Rayon/Tokio).
-- **Cấu trúc dữ liệu dự kiến:**
+- **Kingsoft Technical Artifacts:**
+  - Relevant binaries: `z.exe`, `engine.dll`, `represent3.dll`...
+  - Offsets / Function addresses / Struct layouts: (e.g., `VA 0x00401000`, `g_FileNameHash`)
+  - Sample asset files: Paths within `D:\Games\Volam\Client-2021-Offline-Original`
+- **Specification of Target Behavior:**
+  - Clear description of how Kingsoft implemented this mechanism based on machine code / data analysis.
+  - Bottlenecks, architectural traps, or bugs of the legacy version to avoid.
+
+---
+
+## 2. Architectural Design & Modern Optimizations (Think First - Code Later)
+
+- **Architecture Selection:**
+  - Justification for this approach over alternatives (Evaluated against: Time, Maintainability, Extensibility, Performance, Bug Resistance).
+- **Modern Technologies Applied:**
+  - (e.g., Replace frequent heap allocations $\rightarrow$ Zero-copy string slices; Replace single-threaded loop $\rightarrow$ Rayon/Tokio).
+- **Target Data Structures:**
   ```rust
-  // Phác thảo struct hoặc enum chính
+  // Outline primary structs and enums
   pub struct ExampleStruct {
       // ...
   }
@@ -41,69 +41,69 @@
 
 ---
 
-## 3. Đầu Vào & Đầu Ra (Inputs & Outputs)
+## 3. Inputs & Outputs
 
-- **Đầu vào (Inputs):**
-  - Danh sách các file cấu hình, tài nguyên mẫu hoặc API phụ thuộc.
-- **Đầu ra (Outputs):**
-  - Danh sách các file mã nguồn Rust được tạo mới hoặc chỉnh sửa trong `crates/`.
-  - Các file bài test tương ứng trong thư mục `tests/`.
+- **Inputs:**
+  - Configuration files, sample assets, or dependent public APIs.
+- **Outputs:**
+  - Rust source files created or modified within `crates/`.
+  - Corresponding automated test files in `tests/`.
 
-### 3.1. Bảng Nối Dây (Wiring Inventory — BẮT BUỘC, xem [cổng chất lượng](../ENGINEERING_QUALITY_GATE.md) §6)
+### 3.1. Wiring Inventory (MANDATORY, see [Quality Gate](../ENGINEERING_QUALITY_GATE.md) §6)
 
-> Mỗi API/cờ/field **mới** phải có dòng ở đây. Ô "Ai gọi trong production" **không được để trống**
-> (trừ API thư viện công khai có chủ đích — ghi rõ "public API cho FEAT-XX").
+> Every **new** API, flag, or field must have an entry here. The "Who calls in production" column **must not be left blank**
+> (unless it is an intentionally exposed public library API — explicitly marked "public API for FEAT-XX").
 
-| API / Field mới | Ai gọi trong production | Test ở tầng lắp ráp | Ghi chú |
+| New API / Field | Who Calls in Production | Assembly Layer Test | Notes |
 | :--- | :--- | :--- | :--- |
-| `Ví dụ: UiTree::dispatch` | `DawnUiShell::handle_with` | `window_drag_in_shell_...` | |
+| `Example: UiTree::dispatch` | `DawnUiShell::handle_with` | `window_drag_in_shell_...` | |
 
 ---
 
-## 4. Yêu Cầu Chi Tiết & Các Trường Hợp Góc (Edge Cases)
+## 4. Detailed Requirements & Edge Cases
 
-1. **Yêu cầu chức năng chính:**
-   - Chi tiết từng bước hàm cần xử lý.
-2. **Các trường hợp ngoại lệ & biên (Edge Cases):**
-   - Trường hợp file bị rỗng (0 bytes).
-   - Trường hợp chuỗi ký tự chứa ký tự lạ ngoài bảng mã.
-   - Trường hợp đứt kết nối mạng giữa chừng.
-   - Trường hợp dữ liệu bị thiếu trường hoặc sai định dạng.
+1. **Core Functional Requirements:**
+   - Step-by-step processing logic.
+2. **Boundary Conditions & Edge Cases:**
+   - Empty files (0 bytes).
+   - Character sequences outside supported code pages.
+   - Network connection dropped midway.
+   - Malformed, missing, or truncated fields in tables.
 
 ---
 
-## 5. Tiêu Chuẩn Nghiệm Thu (Acceptance Criteria - AC / DoD)
+## 5. Acceptance Criteria (AC / DoD)
 
 > [!IMPORTANT]
-> **Cổng chất lượng bắt buộc:** trước khi tick AC, phải trả lời đủ **5 câu hỏi DoD** trong
-> [`docs/ENGINEERING_QUALITY_GATE.md`](../ENGINEERING_QUALITY_GATE.md) §2 và ghi bằng chứng vào
-> mục **5.1** dưới đây. Mỗi AC phải nêu **tên test cụ thể** chứng minh nó.
+> **Mandatory Quality Gate:** Before checking any AC, you must answer all **5 DoD questions** from
+> [`docs/ENGINEERING_QUALITY_GATE.md`](../ENGINEERING_QUALITY_GATE.md) §2 with evidence in
+> subsection **5.1** below. Every AC must name the **specific automated test** verifying it.
 
-- [ ] **AC-1:** Mã nguồn biên dịch thành công 100% bằng `cargo check` và `cargo clippy` không còn cảnh báo lỗi.
-- [ ] **AC-2:** Kết quả xử lý đạt độ chính xác tương đương 100% so với binary gốc của Kingsoft khi kiểm thử với mẫu thực tế.
-- [ ] **AC-3:** Không xảy ra hiện tượng panic hoặc crash khi gặp dữ liệu biên / dữ liệu lỗi.
-- [ ] **AC-4:** Viết đầy đủ Unit Test tự động, tỷ lệ bao phủ các nhánh chính đạt > 90%.
-- [ ] **AC-5:** Lệnh kiểm thử tự động chạy vượt qua thành công:
+- [ ] **AC-1:** Compiles 100% cleanly via `cargo check` and `cargo clippy` with zero warnings.
+- [ ] **AC-2:** Processing output matches Kingsoft legacy behavior 100% when tested with real client samples.
+- [ ] **AC-3:** Zero panics or crashes when encountering corrupt, truncated, or edge-case input.
+- [ ] **AC-4:** Comprehensive automated unit tests achieve > 90% branch coverage.
+- [ ] **AC-5:** Automated verification test passes:
   ```powershell
-  cargo test -p <tên_crate> --test <tên_test>
+  cargo test -p <crate_name> --test <test_name>
   ```
 
-### 5.1. DoD Evidence (BẮT BUỘC — trả lời bằng bằng chứng, không phải "đã làm")
+### 5.1. DoD Evidence (MANDATORY — Answer with concrete proof, not "done")
 
-1. **Ai gọi API này trong production?** →
-2. **Test ở đúng tầng lắp ráp?** (tên test + tầng) →
-3. **Test assert giá trị quan sát được?** (liệt kê assertion chính) →
-4. **Field/state set mà không đọc?** (nếu có ⇒ đã xử lý thế nào) →
-5. **Doc comment khớp thân hàm?** →
+1. **Who calls this API in production?** →
+2. **Test at the correct assembly layer?** (test name + layer) →
+3. **Test asserts observable outcomes?** (list primary assertions) →
+4. **Any field/state set but not read?** (how handled) →
+5. **Doc comments match function body?** →
 
 ---
 
-## 6. Nhật Ký Thực Hiện & Hồ Sơ Lỗi (Living Bug Fix Log)
+## 6. Execution Log & Living Bug Fix Log
 
 > [!NOTE]
-> Mục này là tài liệu sống (Living Document). Bất kỳ khi nào phát sinh bug, lỗi biên dịch, sai lệch kết quả hoặc cần tối ưu lại mã nguồn, lập trình viên/Agent **bắt buộc phải ghi chép lại nguyên nhân và giải pháp khắc phục** tại đây.
+> This section is a Living Document. Whenever a bug, compiler error, discrepancy, or optimization occurs,
+> developers/agents **must record the root cause and solution** here.
 
-| Thời Gian | Người Sửa | Mô Tả Lỗi / Vấn Đề Gặp Phải | Nguyên Nhân Gốc | Giải Pháp Khắc Phục | Commit / File Đã Sửa |
+| Timestamp | Developer / Agent | Issue / Bug Description | Root Cause | Solution Applied | Commit / Modified Files |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `YYYY-MM-DD` | Agent | Lỗi X xảy ra khi parse file Y | Do thiếu byte đệm ở cuối | Thêm kiểm tra độ dài trước khi đọc | `crates/...` |
-
+| `YYYY-MM-DD` | Agent | Bug X parsing file Y | Missing trailing padding byte | Added length validation before read | `crates/...` |

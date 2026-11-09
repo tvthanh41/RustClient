@@ -1,176 +1,148 @@
-# Cổng Chất Lượng Kỹ Thuật (ENGINEERING QUALITY GATE)
+# Engineering Quality Gate (ENGINEERING QUALITY GATE)
 
-> **Trạng thái:** BẮT BUỘC — áp dụng cho **mọi** task, mọi feature, mọi agent.
-> **Ban hành:** `2026-11-08` sau sự cố FEAT-10 (xem §1).
-> **Được nhắc tới từ:** [`AGENTS.md`](../AGENTS.md), [`GEMINI.md`](../GEMINI.md), [`docs/tasks/TASK_TEMPLATE.md`](tasks/TASK_TEMPLATE.md).
+> **Status:** MANDATORY — Applies to **every** task, every feature, and every agent.
+> **Enacted:** `2026-11-08` following the FEAT-10 incident (see §1).
+> **Referenced by:** [`AGENTS.md`](../AGENTS.md), [`GEMINI.md`](../GEMINI.md), [`docs/tasks/TASK_TEMPLATE.md`](tasks/TASK_TEMPLATE.md).
 
 ---
 
-## 1. Vì sao tài liệu này tồn tại (sự cố thật, không phải lý thuyết)
+## 1. Why This Document Exists (Real Incident, Not Theory)
 
-`FEAT-10` (DawnUI) được merge với tuyên bố **"10/10 task ✅"**, `cargo test` **315 test xanh, 0 failed**,
-`clippy -D warnings` sạch. Ngay sau đó `Task-10-11` phát hiện **8 lỗi thật**, gồm 4 lỗi mức
-Critical/High khiến người dùng không dùng được tính năng.
+`FEAT-10` (DawnUI) was merged with the declaration **"10/10 tasks ✅"**, `cargo test` **315 tests passing, 0 failed**,
+and `clippy -D warnings` completely clean. Immediately afterward, `Task-10-11` uncovered **8 real bugs**, including 4 Critical/High severity bugs that prevented users from interacting with the UI.
 
-Truy nguyên ra **4 cơ chế sinh lỗi lặp lại** (không phải "code ẩu từng dòng"):
+Root-cause analysis revealed **4 recurring failure mechanisms** (not "sloppy line-by-line coding"):
 
-| # | Cơ chế | Biểu hiện trong FEAT-10 |
+| # | Mechanism | Manifestation in FEAT-10 |
 | :--- | :--- | :--- |
-| **A** | **Capability mồ côi** — tính năng hoàn chỉnh + có test, nhưng **không có caller** ở tầng lắp ráp cuối | `UiTree::dispatch` (kéo cửa sổ), `ButtonInteraction::tick` (giữ chuột), `append_edit_overlay` (caret), `TooltipManager::visible` (hộp tip), `UiQuad::stretch` (co giãn), `AtlasEntry` offset |
-| **B** | **Hai nguồn sự thật** — cùng một sự thật lưu 2 nơi, đồng bộ tay ⇒ lệch | `screens: Vec<OpenScreen>` **và** `ScreenStack`; `UiTree` **và** `ButtonInteraction` cùng giữ pressed/hover |
-| **C** | **Vá tại điểm phát hiện, không quét bất biến** | Lỗi trùng `WidgetId(0,0)` đã biết, đã tạo `ScreenId`, nhưng chỉ sửa 1/3 call site; `remove_root(WidgetId)` còn nguyên |
-| **D** | **Test tự chứng minh / test khoá bug** — test viết **từ code** chứ không từ spec | `screens().len()` giảm là "đúng"; `assert!(tree.pressed().is_none())` luôn đúng vì `dispatch` không bao giờ được gọi; `assert_eq!(clip, absolute)` khoá chính hành vi sai |
+| **A** | **Orphaned Capability** — Complete implementation + tests exist, but **no caller** at the final assembly layer | `UiTree::dispatch` (window drag), `ButtonInteraction::tick` (hold repeat), `append_edit_overlay` (caret), `TooltipManager::visible` (tip box), `UiQuad::stretch` (scaling), `AtlasEntry` offset |
+| **B** | **Two Sources of Truth** — Same state stored in 2 places, manually synchronized ⇒ drift | `screens: Vec<OpenScreen>` **and** `ScreenStack`; `UiTree` **and** `ButtonInteraction` both tracking pressed/hover state |
+| **C** | **Patching at Point of Detection Without Invariant Scanning** | Duplicate `WidgetId(0,0)` was known, `ScreenId` was created, but only 1 of 3 call sites was updated; `remove_root(WidgetId)` was left untouched |
+| **D** | **Self-Referential / Bug-Locking Tests** — Tests written **from the code** rather than from the specification | Asserting `screens().len()` decreased as "success"; `assert!(tree.pressed().is_none())` passed only because `dispatch` was never wired; `assert_eq!(clip, absolute)` locked in incorrect clipping |
 
-**Kết luận cốt lõi:** *test xanh không chứng minh tính năng chạy*. Test chỉ chứng minh
-"những gì tôi nghĩ để kiểm tra thì vẫn đúng". Vì vậy cần **cổng kiểm tra bắt buộc** dưới đây.
-
----
-
-## 2. Definition of Done — 5 câu hỏi bắt buộc trả lời trước khi đánh dấu `[x]`
-
-Mọi task, trước khi tick AC và commit, **phải trả lời bằng chứng cụ thể** (ghi vào mục
-"DoD Evidence" của file task, không chỉ nói "đã làm"):
-
-1. **Ai gọi API này trong production?**
-   - Kể tên **đường đi thật**: `main → A::f → B::g`. Nếu chỉ test/example gọi ⇒ đó là
-     **capability mồ côi**, chưa xong.
-   - Lệnh kiểm: `rg "tên_hàm\(" crates/<crate>/src` và `rg "tên_hàm\(" crates/*/examples crates/*/tests`.
-2. **Có test ở đúng tầng lắp ráp chưa?**
-   - Bug nằm ở **đường nối** thì test phải ở **đường nối**. Test tầng thấp chỉ chứng minh
-     mảnh rời đúng, không chứng minh hệ thống đúng.
-   - Quy ước tầng: `unit` (trong `src`, hàm thuần) → `integration` (`tests/`, dùng API public
-     như production) → `end-to-end` (example/demo có artifact quan sát được).
-3. **Test assert giá trị quan sát được hay assert lại code?**
-   - ✅ Tốt: "màn hình còn lại là `[A, B]`", "cửa sổ dời `(30, 15)`", "vertex chữ màu `255,255,0`",
-     "draw list có chữ *Gợi ý thật*".
-   - ❌ Xấu: `assert!(x.is_none())` khi `x` chưa bao giờ được set; `assert_eq!(len(), n)` mà
-     hành vi sai cũng cho `n`; `assert_eq!(kết_quả, chính_giá_trị_vừa_tính)`.
-4. **Có trường/field/state nào được set mà không được đọc (hoặc ngược lại)?**
-   - Mọi `pub` field mới phải có **consumer** ngay trong task này. Nếu chưa có, **đừng thêm**;
-     nếu cần "để sau" thì phải có `todo!()`/`unimplemented!()` + task con có mã, để lỗi nổ sớm.
-   - Rust **không** cảnh báo field `pub` bị bỏ quên (`dead_code` chỉ bắt item private).
-5. **Doc comment và thân hàm có khớp?**
-   - Comment hứa "(kèm lớp phủ ô nhập)" thì thân hàm **phải** gọi `append_edit_overlay`.
-   - Comment viết lúc đọc spec, code viết lúc ráp ⇒ hai thứ lệch nhau. Đọc lại comment sau khi code.
+**Core Conclusion:** *Green tests do NOT prove the feature works.* Tests only prove that "what I remembered to check didn't crash". Therefore, the following **mandatory quality gate** is strictly enforced.
 
 ---
 
-## 3. Quy tắc "quét bất biến" (Fix một lỗi ⇒ grep toàn bộ)
+## 2. Definition of Done — 5 Mandatory Questions Before Checking `[x]`
 
-Khi phát hiện một lỗi thuộc loại **sai khoá/định danh**, **sai nguồn sự thật**, **thiếu nối dây**:
+Every task, before checking an AC and creating a commit, **must provide concrete evidence** (recorded in the "DoD Evidence" section of the task doc, not just asserting "done"):
 
-1. Viết ra **bất biến** bị vi phạm, bằng một câu (ví dụ: *"màn hình chỉ được so sánh bằng
-   `ScreenId`"*).
-2. `rg` **toàn bộ** chỗ có thể vi phạm bất biến đó (không chỉ file đang sửa).
-3. Sửa **hết**, hoặc ghi rõ lý do từng chỗ được miễn.
-4. Nếu bất biến quan trọng: thêm **test bảo vệ bất biến** + comment `// BẤT BIẾN:` tại chỗ khai báo.
-
-Ví dụ đã bỏ sót ở FEAT-10: lỗi so sánh màn hình bằng `WidgetId` được sửa trong `ScreenStack`,
-nhưng còn 2 chỗ trong `shell/mod.rs` + `remove_root()` vẫn dùng `WidgetId`.
-
----
-
-## 4. Quy tắc "một nguồn sự thật" (chống cơ chế B)
-
-- Cùng một dữ kiện **không** được lưu ở 2 nơi rồi đồng bộ tay. Chọn **một** nơi sở hữu, nơi
-  khác **suy ra** (hàm/iterator) hoặc **bỏ hẳn**.
-- Trạng thái gắn với `WidgetId` **phải** sống cùng cây widget chứa nó (`WidgetId` chỉ duy nhất
-  trong một cây).
-- Khi spec đề xuất cấu trúc A mà code cài thành A + B song song ⇒ **dừng lại**, đó là mầm bug.
+1. **Who calls this API in production?**
+   - Provide the **real call chain**: `main → A::f → B::g`. If only tests or examples invoke it ⇒ it is an **orphaned capability** and is **NOT done**.
+   - Verification commands: `rg "function_name\(" crates/<crate>/src` and `rg "function_name\(" crates/*/examples crates/*/tests`.
+2. **Is there a test at the correct assembly layer?**
+   - When a bug resides at a **seam**, the test must span that **seam**. Low-level unit tests only prove isolated pieces, not system integration.
+   - Layer hierarchy: `unit` (within `src`, pure logic) → `integration` (`tests/`, consuming public APIs like production) → `end-to-end` (examples/demos with observable artifacts).
+3. **Does the test assert observable outcomes or re-assert code?**
+   - ✅ Good: "remaining screens are `[A, B]`", "window moved to `(30, 15)`", "text vertex color is `255,255,0`", "draw list contains text *Actual Hint*".
+   - ❌ Bad: `assert!(x.is_none())` when `x` was never set; `assert_eq!(len(), n)` where broken behavior also yields `n`; `assert_eq!(result, freshly_computed_val)`.
+4. **Is any field/state set but never read (or vice versa)?**
+   - Every newly added `pub` field must have an active **consumer** in this task. If no consumer exists yet, **do not add it**; if deferred, use `todo!()`/`unimplemented!()` + an issue subtask so missing links fail early.
+   - Rust does **not** warn on neglected `pub` fields (`dead_code` only inspects private items).
+5. **Do doc comments match function behavior?**
+   - If a doc comment promises "(including edit overlay)", the function **must** invoke `append_edit_overlay`.
+   - Re-read comments after completing the implementation to eliminate documentation drift.
 
 ---
 
-## 5. Ba dạng test giả (cấm dùng) và cách thay thế
+## 3. Invariant Scanning Rule ("Fix One Bug ⇒ Grep Everywhere")
 
-| Dạng giả | Dấu hiệu | Thay bằng |
+When fixing a bug involving an **identifier/key mismatch**, **split source of truth**, or **missing wiring**:
+
+1. Express the violated **invariant** in a single clear sentence (e.g., *"Screens must only be identified and compared by `ScreenId`"*).
+2. `rg` across the **entire** codebase for all locations touching that invariant (not just the file being edited).
+3. Fix **all** occurrences, or document explicit justification for any exemptions.
+4. If the invariant is critical: add an **invariant guard test** + comment `// INVARIANT:` at the declaration.
+
+---
+
+## 4. Single Source of Truth Rule (Guarding Against Mechanism B)
+
+- A given piece of state must **not** be stored in two places and synchronized by hand. Designate **one** owner; other places must **derive** it (via accessor/iterator) or be removed entirely.
+- State attached to a `WidgetId` **must** reside within the widget tree that contains it (`WidgetId` is only unique within its tree).
+- When a specification proposes structure A and the implementation introduces A + B in parallel ⇒ **stop immediately**, that is a bug breeding ground.
+
+---
+
+## 5. Three Forbidden Fake Test Patterns & Replacements
+
+| Fake Pattern | Symptom | Replacement |
 | :--- | :--- | :--- |
-| **Vacuous** | Assert một giá trị mà code chưa bao giờ set (feature chưa nối) | Test phải chứng minh **cả hai chiều**: có tác dụng khi đúng điều kiện, không tác dụng khi bị chặn |
-| **Self-referential** | Assert lên chính object vừa tạo/giá trị vừa pop | Assert lên **hệ quả quan sát được** sau thao tác (trạng thái còn lại, pixel, vị trí, danh sách) |
-| **Bug-locking** | Assert đúng hành vi hiện tại dù spec nói khác | Viết test **từ spec/AC**, không từ code; nếu phải đổi hành vi thì sửa test kèm lý do trong bug log |
+| **Vacuous** | Asserting a default value that code never sets (feature unwired) | Test must prove **both directions**: active under valid conditions, **inactive** when blocked |
+| **Self-referential** | Asserting on the newly constructed object or popped return value | Asserting on the **observable consequences** after the operation (remaining state, pixels, positions, lists) |
+| **Bug-locking** | Asserting current buggy behavior despite conflicting specification | Write tests **from the spec/AC**, not from code; if behavior changes, update test with rationale in bug log |
 
-Quy tắc vàng: **test phải đỏ khi bug quay lại.** Nếu không mô tả được "bug gì sẽ làm test này đỏ"
-⇒ test đó vô nghĩa.
+Golden rule: **A test must fail when the bug returns.** If you cannot describe "what bug makes this test fail", the test provides no value.
 
 ---
 
-## 6. Bảng nối dây bắt buộc trong mỗi task (chống cơ chế A)
+## 6. Mandatory Wiring Inventory in Every Task (Guarding Against Mechanism A)
 
-Với **mỗi** API/cờ/field mới, task phải có bảng:
+For **every** new API, flag, or field, the task document must provide a wiring table:
 
-| API / Field | Ai gọi trong production | Test ở tầng lắp ráp | Ghi chú |
+| API / Field | Who Calls in Production | Assembly Layer Test | Notes |
 | :--- | :--- | :--- | :--- |
-| `UiTree::dispatch` | `DawnUiShell::handle_with` | `window_drag_in_shell_...` | nếu ô này trống ⇒ chưa xong |
+| `UiTree::dispatch` | `DawnUiShell::handle_with` | `window_drag_in_shell_...` | If this cell is empty ⇒ NOT DONE |
 
-Không chấp nhận ô "Ai gọi" để trống, trừ khi API là **thư viện công khai có chủ đích**
-(ghi rõ "public API cho FEAT-XX").
-
----
-
-## 7. Nợ kỹ thuật phải tồn tại **bằng mã**, không bằng văn xuôi
-
-- Cấm: "chỉ vẽ màn hình trên cùng — đủ cho demo" ghi trong báo cáo rồi vẫn tick AC `[x]`.
-- Bắt buộc: `// TODO(FEAT-XX-YY): ...` tại đúng chỗ, **và** một task con trong `INDEX.md`,
-  **và** AC của task hiện tại ghi rõ "phần X hoãn sang Task-YY" (không được tick AC bao trùm).
+Leaving "Who Calls" blank is unacceptable, unless the API is an **intentionally exposed public library API** (explicitly marked "public API for FEAT-XX").
 
 ---
 
-## 8. Định nghĩa "XONG" (áp dụng thay cho "test xanh")
+## 7. Technical Debt Must Exist as Code, Not Prose
 
-Một task chỉ được coi là xong khi **tất cả** đúng:
-
-- [ ] `cargo clippy -p <crate> --all-targets -- -D warnings` sạch; `cargo fmt -p <crate> -- --check` sạch **cho crate thuộc phạm vi**. (`cargo fmt --all` còn drift ở crate khác thì xử lý bằng **một commit format riêng**, không trộn vào commit fix.)
-- [ ] `cargo test --workspace` 100% pass.
-- [ ] 5 câu hỏi DoD (§2) đã trả lời kèm bằng chứng trong file task.
-- [ ] Bảng nối dây (§6) không còn ô trống.
-- [ ] Mỗi AC có **tên test cụ thể** chứng minh (không chỉ "đã kiểm tra").
-- [ ] Artifact end-to-end (ảnh/log/số đo) được tạo lại và **so sánh với kỳ vọng** — không chỉ
-      "chạy không crash".
-- [ ] Không còn `TODO`/`todo!()`/`unimplemented!()` chưa có task đích.
+- Forbidden: Writing "only renders top screen — good enough for demo" in a report and checking the AC `[x]`.
+- Required: `// TODO(FEAT-XX-YY): ...` at the exact line of code, **plus** a tracked subtask in `INDEX.md`, **plus** task ACs explicitly noting "part X deferred to Task-YY".
 
 ---
 
-## 9. Checklist review dành cho người review (dùng khi audit một PR)
+## 8. Definition of "DONE" (Replacing "Green Tests")
 
-1. `rg "pub fn" <file mới>` — từng hàm: ai gọi? (nếu chỉ test ⇒ hỏi lại)
-2. `rg "\.([a-z_]+)" ` trên field mới — field có được đọc ở đâu không?
-3. Diff test: có assertion nào **sẽ vẫn xanh** nếu xoá phần implementation vừa thêm? (nếu có ⇒ test giả)
-4. Diff có 2 cấu trúc lưu cùng dữ kiện không? (⇒ cơ chế B)
-5. Comment/doc có hứa điều code không làm không? (⇒ bug #5a)
-6. AC nào không có tên test đi kèm? (⇒ AC trên giấy)
-7. Có thay đổi hành vi nào **không** có test nhắc tới không? (⇒ hành vi may rủi)
+A task is considered complete only when **all** of the following hold true:
+
+- [ ] `cargo clippy -p <crate> --all-targets -- -D warnings` is clean; `cargo fmt -p <crate> -- --check` is clean for the crate within scope.
+- [ ] `cargo test --workspace` passes 100%.
+- [ ] All 5 DoD questions (§2) are answered with concrete evidence in the task document.
+- [ ] Wiring Inventory (§6) has zero blank cells.
+- [ ] Every AC references a **specific test name** verifying it (not just "verified").
+- [ ] End-to-end artifacts (images, logs, measurements) are regenerated and **compared against expectations** — not merely "ran without crashing".
+- [ ] No untracked `TODO`, `todo!()`, or `unimplemented!()` items remain without a target task.
 
 ---
 
-## 10. Cơ chế sinh lỗi thứ 5 — "Vá đúng nhưng sai **đường nối**" (bài học Task-10-12)
+## 9. Review Checklist for Reviewers (Auditing a PR or Task)
 
-> **Sự cố thật (2026-11-08):** `Task-10-11` đã tick 10/10 AC, xanh 315 test. Audit hậu kiểm vẫn tìm
-> thêm **7 lỗi** (2 HIGH) — và cả 7 đều nằm ở một **đường nối (seam)** mà test cũ không bắc qua.
+1. `rg "pub fn" <new_file>` — For each function: Who calls it? (If only tests ⇒ flag for review).
+2. `rg "\.([a-z_]+)" ` on new fields — Is this field ever read anywhere?
+3. Test diff: Would any assertion **still pass** if the newly added implementation was deleted? (If yes ⇒ fake test).
+4. Does the diff contain 2 structures storing the same data? (⇒ Mechanism B).
+5. Does comment/doc promise something the code does not perform? (⇒ Documentation drift).
+6. Are any ACs lacking associated test names? (⇒ Paper ACs).
+7. Did behavior change without any test asserting the change? (⇒ Uncontrolled behavior).
 
-| Seam bị bỏ qua | Lỗi | Vì sao test cũ không thấy |
+---
+
+## 10. Fifth Failure Mechanism — "Correct Patch, Wrong **Seam**" (Lessons from Task-10-12)
+
+> **Real Incident (2026-11-08):** `Task-10-11` checked 10/10 ACs with 315 passing tests. A post-merge audit still uncovered
+> **7 additional bugs** (2 HIGH) — all 7 occurred at an architectural **seam** that legacy tests failed to cross.
+
+| Overlooked Seam | Defect | Why Old Tests Missed It |
 | :--- | :--- | :--- |
-| **Geometry trên GPU ↔ trên CPU** | B1: 56 nút vẽ được nhưng không bấm được | Test chỉ assert `quad.destination` (đầu ra GPU), không assert `widget.absolute`/`hit_test` |
-| **Bảng phân loại A ↔ bảng B** | B2a/B7a: `Jigsaw2` bị coi là control | Hai bảng **giống nhau** nên không có triệu chứng — đến khi cần đổi một lớp thì đổi không tới |
-| **`hit_test` ↔ `hit_test_interactive`** | B2b: bấm nút lại kéo cửa sổ | Fixture không có ảnh trang trí phủ **lên** nút |
-| **Giả định cũ ↔ tính năng mới** | B3: dedupe theo `(hash, modal)` phá bất biến "modal là hậu tố" | Không có test bất biến cho `[A,B,M1,M2]` |
-| **Bản copy 1 ↔ bản copy 2 của cùng idiom** | B4: `cancel_drag_and_capture` lặp lại lỗi thứ tự vừa sửa ở `FocusLost` | Test chỉ phủ nhánh `FocusLost`, không phủ `Esc` |
-| **Đường có sự kiện ↔ đường không sự kiện** | B5: `close`/`Esc` không làm mới con trỏ | Cursor chỉ được tính trong `handle(point: Some)` |
-| **Comment ↔ thân hàm** | B6: doc hứa đo bằng `metrics`, code dùng ước lượng | Không ai đọc lại comment sau khi code |
-| **Trạng thái cây ↔ trạng thái máy nút** | B7b: nút sáng `Hover` nhưng `ButtonInteraction` không biết | Test hover chạy khi **không** có edit focus |
-| **Widget đơn ↔ widget anh em** | B7c: nút thumb là **anh em** của scrollbar, không phải con | Fixture tự dựng thanh cuộn "sạch" theo mô hình trong đầu |
+| **GPU Geometry ↔ CPU Hit-Test** | B1: 56 buttons rendered but unclickable | Tests asserted `quad.destination` (GPU output), but not `widget.absolute`/`hit_test` |
+| **Classification Table A ↔ Table B** | B2a/B7a: `Jigsaw2` treated as interactive control | The two tables were **identical** during baseline tests — drift occurred when one was changed |
+| **`hit_test` ↔ `hit_test_interactive`** | B2b: Clicking button triggered window drag | Test fixtures lacked decorative images overlaying buttons |
+| **Legacy Assumption ↔ New Feature** | B3: Deduplication broke invariant "modals are postfix" | No invariant test existed for `[A, B, M1, M2]` |
+| **Copy 1 ↔ Copy 2 of Same Idiom** | B4: `cancel_drag_and_capture` repeated ordering bug fixed in `FocusLost` | Tests only covered `FocusLost` path, missing `Esc` |
+| **Event Path ↔ Non-Event Path** | B5: `close`/`Esc` failed to refresh cursor | Cursor only refreshed within `handle(point: Some)` |
+| **Doc Comment ↔ Function Body** | B6: Doc promised measurement by `metrics`, code used estimate | No one re-read comments after coding |
+| **Tree State ↔ Widget State Machine** | B7b: Button lit `Hover` while `ButtonInteraction` was unaware | Hover tests only ran without edit focus |
+| **Single Widget ↔ Sibling Widget** | B7c: Thumb button is a **sibling** of scrollbar, not child | Handcrafted fixtures constructed clean scrollbars matching mental models |
 
-**Quy tắc mới (bắt buộc):**
+**Mandatory Rules:**
 
-8. **Liệt kê seam trước khi sửa.** Với mỗi hành vi, viết ra: "sự thật này còn được tính ở đâu nữa?"
-   (geometry CPU/GPU, hit-test thường/tương tác, bảng lớp, con trỏ, tooltip, scroll, focus).
-   Không có câu trả lời ⇒ chưa hiểu hệ thống.
-9. **Test bất biến trên dữ liệu thật, không chỉ fixture tay.** Một test quét **toàn bộ** `ui.pak`
-   (221 layout) bắt được các hình dạng dữ liệu mà fixture tự dựng không bao giờ có:
-   `Width=0`, `Jigsaw2`, `_Btn` là anh em, `$Tip` ngoài họ button, thanh cuộn `300×0`.
-   Mẫu: [`crates/jx2-ui/tests/parity_invariants_tests.rs`](../crates/jx2-ui/tests/parity_invariants_tests.rs).
-10. **Khi phát hiện lỗi "cùng loại nhưng khác chỗ", dừng lại và gom về một hàm** (`release_pressed`,
-    `refresh_cursor`, `resolve_thumb_button`). Sửa bản copy là mời bug quay lại.
-11. **Không được "sửa test cho xanh" bằng cách nới assertion** — nếu spec nói `Normal` mà thực tế
-    đúng là `Hover`, sửa **AC kèm lý do**, ghi vào bug log (xem `Task-10-12.md` §6, dòng B4).
-12. **Phát hiện ngoài phạm vi ⇒ ghi nợ có mã, không im lặng.** `Task-10-12` phát hiện B8 (engine
-    `Dock` chưa `Measure`) nhưng **không** sửa vội; đã ghi `// TODO(FEAT-10-13)` + dòng task trong
-    `INDEX.md` + §8 của task doc + test canh chừng in ra số liệu liên quan.
+8. **Enumerate seams before patching.** For every behavior, write down: "Where else is this truth computed?" (CPU/GPU geometry, regular/interactive hit-test, class tables, cursor, tooltip, scroll, focus). If you cannot answer ⇒ the subsystem is not yet understood.
+9. **Invariant tests on real assets, not just manual fixtures.** A test scanning all 221 layouts in `ui.pak` catches data shapes hand-crafted fixtures never imagine: `Width=0`, `Jigsaw2`, `_Btn` as sibling, `$Tip` on non-buttons, `300×0` scrollbars. Example: [`crates/jx2-ui/tests/parity_invariants_tests.rs`](../crates/jx2-ui/tests/parity_invariants_tests.rs).
+10. **Consolidate duplicated logic immediately.** When fixing an issue present in multiple call sites, consolidate into a single shared function (`release_pressed`, `refresh_cursor`, `resolve_thumb_button`). Patching copies invites regression.
+11. **Never "fix tests" by relaxing assertions.** If a spec calls for `Normal` and actual behavior is `Hover`, update the **AC with justification** and document in the bug log.
+12. **Out-of-scope discoveries must be tracked as code issues, never ignored.** `Task-10-12` discovered B8 (Dock engine missing `Measure`), did not rush a patch, but tracked `// TODO(FEAT-10-13)` + an index entry in `INDEX.md` + logged metrics in task docs.

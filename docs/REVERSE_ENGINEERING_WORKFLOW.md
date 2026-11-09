@@ -1,39 +1,39 @@
-# Quy Trình Nghiên Cứu Binary (RE) — Chống Kết Luận Sai
+# Reverse Engineering (RE) Workflow — Preventing False Conclusions
 
-> **Vì sao có tài liệu này:** trong quá trình làm FEAT-08, agent đã **hai lần kết luận sai** kiểu "không đọc được":
+> **Why this document exists:** During FEAT-08, agents made **two false negative conclusions**:
 >
-> 1. Kết luận *"không tìm thấy bảng mã màu, phải suy luận"* → thực tế bảng **44 màu** nằm trong `Shiina.dll` (file offset `0x102300`), chỉ vì lần quét đầu bỏ sót file.
-> 2. Kết luận *"z.exe bị pack nên không thể trích xuất"* như một câu chốt → thực tế `Shiina.dll`, `represent3.dll`, `Engine.dll` **hoàn toàn không pack**, và bản thân `z.exe` vẫn đọc được **imports, resources, version info**.
+> 1. Concluded *"color table could not be found, had to infer"* → In reality, the **44-color table** was in `Shiina.dll` (file offset `0x102300`), missed only because initial scanning omitted files.
+> 2. Concluded *"z.exe is packed so it cannot be extracted"* as a blanket assertion → In reality, `Shiina.dll`, `represent3.dll`, and `Engine.dll` are **completely unpacked**, and `z.exe` itself still exposes **imports, resources, and version info**.
 >
-> Tài liệu này chốt lại **quy trình bắt buộc** để không lặp lại, kèm inventory 28 binary và bằng chứng đo được.
+> This document formalizes the **mandatory reverse engineering workflow**, 28-binary inventory, and measured evidence.
 
 ---
 
-## 1. Kiểm Kê Binary — Trạng Thái Pack (đo 2026-11-07)
+## 1. Binary Inventory & Packing Status (Measured 2026-11-07)
 
-Thư mục client: `D:\Games\Volam\Client-2021-Offline-Original` (28 file `.exe/.dll`, không tính `data/`).
+Client directory: `D:\Games\Volam\Client-2021-Offline-Original` (28 `.exe/.dll` files, excluding `data/`).
 
-| File | Kích thước | Dạng | Section | Pack? | Bằng chứng |
+| File | Size (bytes) | Format | Sections | Packed? | Evidence |
 | :--- | ---: | :--- | --- | :--- | :--- |
-| `Shiina.dll` | 2.185.728 | PE32 x86 | 5 (.text/.rdata/.data/.rsrc/.reloc) | **Không** | .text entropy 6.32; import 11 DLL; chứa TCVN3/44 màu/ASF/iconv |
-| `represent3.dll` | 1.379.840 | PE32 x86 | 5 | **Không** | entropy 6.58; 34 khóa cấu hình; loader `ASF`; `gdiplus` |
-| `Engine.dll` | 227.840 | PE32 x86 | 5 | **Không** | entropy 6.47; `WS2_32`/`LuaLibDll` |
-| `localization.dll` | 172.032 | PE32 x86 | 5 | **Không** | entropy 5.46 |
-| `LuaLibDll.dll` | 118.784 | PE32 x86 | 5 | **Không** | entropy 5.95 |
-| `So2Game.exe` | 1.771.008 | **.NET (CLR v4.7)** | 3 | **Không** | assembly `Jx2ShiinaClient`, 5 type/54 method; import `mscoree.dll` |
-| `jxq.exe` | 5.267.048 | PE32 x86 (TCC) | 12 (`.text`, `.data`, `/4`, `/18`, … `.symtab`) | **Không** | entropy .text 5.67; section kiểu TinyCC |
-| `z.exe` | 5.243.392 | PE32 x86 | 7 (6 không tên; 5 **RWX**) | **CÓ — Enigma Protector** | entropy 8.00; raw 875 KB ↔ vsize 7,95 MB; entry trong `.data`; 7 chuỗi `Enigma` |
-| `data.dll` | 1.922.232 | PE32 x86 | 7 tên rác (`vnugisrl`…) | **CÓ** | entropy 7.90; section không tên hợp lệ |
-| `cfeapplt.exe` | 1.554.640 | PE32 x86 | 7 (4 raw = 0, `.csm0/.csm1`) | **CÓ** | entropy 8.0; section rỗng |
-| `mfc71/msvcr*/msvcp*` | — | PE32 | chuẩn MS | Không | runtime Microsoft |
+| `Shiina.dll` | 2,185,728 | PE32 x86 | 5 (.text/.rdata/.data/.rsrc/.reloc) | **No** | .text entropy 6.32; imports 11 DLLs; contains TCVN3/44 colors/ASF/iconv |
+| `represent3.dll` | 1,379,840 | PE32 x86 | 5 | **No** | entropy 6.58; 34 configuration keys; `ASF` loader; `gdiplus` |
+| `Engine.dll` | 227,840 | PE32 x86 | 5 | **No** | entropy 6.47; `WS2_32`/`LuaLibDll` |
+| `localization.dll` | 172,032 | PE32 x86 | 5 | **No** | entropy 5.46 |
+| `LuaLibDll.dll` | 118,784 | PE32 x86 | 5 | **No** | entropy 5.95 |
+| `So2Game.exe` | 1,771,008 | **.NET (CLR v4.7)** | 3 | **No** | assembly `Jx2ShiinaClient`, 5 types/54 methods; imports `mscoree.dll` |
+| `jxq.exe` | 5,267,048 | PE32 x86 (TCC) | 12 (`.text`, `.data`, `/4`, `/18`, … `.symtab`) | **No** | .text entropy 5.67; TinyCC-style sections |
+| `z.exe` | 5,243,392 | PE32 x86 | 7 (6 unnamed; 5 **RWX**) | **YES — Enigma Protector** | entropy 8.00; raw 875 KB ↔ vsize 7.95 MB; entrypoint in `.data`; 7 `Enigma` strings |
+| `data.dll` | 1,922,232 | PE32 x86 | 7 random names (`vnugisrl`…) | **YES** | entropy 7.90; invalid section names |
+| `cfeapplt.exe` | 1,554,640 | PE32 x86 | 7 (4 raw = 0, `.csm0/.csm1`) | **YES** | entropy 8.0; empty raw sections |
+| `mfc71/msvcr*/msvcp*` | — | PE32 | Standard MS | No | Microsoft C/C++ runtimes |
 
-**Kết luận quan trọng:** *không phải "client bị pack"* — chỉ **3 file** bị pack (`z.exe`, `data.dll`, `cfeapplt.exe`); toàn bộ logic engine/text/font nằm ở các DLL **đọc được**.
+**Key Takeaway:** *The client as a whole is NOT "packed"* — only **3 files** are protected (`z.exe`, `data.dll`, `cfeapplt.exe`). The vast majority of engine, text, and font logic resides within **completely readable DLLs**.
 
-### 1.1. `z.exe` — thực chất là gì?
+### 1.1. What Is `z.exe` in Reality?
 
-Version info trích từ `.rsrc` (UTF-16):
+Version info extracted from `.rsrc` (UTF-16LE):
 
-| Trường | Giá trị |
+| Field | Value |
 | :--- | :--- |
 | CompanyName | `TuyetPhanIT` |
 | FileDescription | `JX2-VIP-2022` |
@@ -42,49 +42,44 @@ Version info trích từ `.rsrc` (UTF-16):
 | InternalName / OriginalFilename | `so2game.exe` |
 | Comments | `Tuyet Phan Love Eopi Noriko` |
 
-⇒ Đây là **bản repack private server ("JX2-VIP-2022")** của `so2game.exe`, được bảo vệ bằng **Enigma Protector**. Import table vẫn đọc được và cho thấy nó nạp `shiina.dll` (hàm `TGetLimitLenString`), `LuaLibDll`, `MSVCP90`, `WS2_32`… ⇒ **z.exe là client game**, không phải launcher.
+⇒ This is a **third-party private server repack ("JX2-VIP-2022")** of `so2game.exe`, protected by **Enigma Protector**. The import table is intact and proves it loads `shiina.dll` (function `TGetLimitLenString`), `LuaLibDll`, `MSVCP90`, `WS2_32`, etc. ⇒ **`z.exe` is the actual game client**, not a launcher.
 
-> Lưu ý phạm vi: vì `z.exe` là bản repack của bên thứ ba, **không được đồng nhất** nó với client VNG chính thức khi kết luận về hành vi gameplay.
+> Scope note: Because `z.exe` is a third-party repack, **never equate its behavior with the official VNG client** when drawing conclusions about gameplay formulas.
 
 ---
 
-## 2. Ma Trận Công Cụ (kiểm tra thực tế 2026-11-07)
+## 2. Tooling Matrix (Verified 2026-11-07)
 
-| Công cụ | Trạng thái | Ghi chú |
+| Tool | Status | Notes |
 | :--- | :--- | :--- |
-| **Python + parser PE tự viết** | ✅ có | dùng xuyên suốt; script mẫu ở mục 4.1 |
-| **objdump (msys64)** + `inspect_with_objdump` (REA) | ✅ có | disassembly/symbols/sections, **không có xref tự động** |
-| **REA `inspect_pe_imports` / `inspect_pe_exports` / `inspect_pe_resources`** | ✅ có | bằng chứng import/export/resource có cấu trúc |
-| **REA managed (`inspect_managed_artifact/members`)** | ✅ có | đọc metadata .NET, user strings, call edges |
-| **Frida (REA `start_frida_session` / `instrument_with_frida`)** | ✅ có (đã test spawn `cmd.exe`) | dùng cho **dynamic extraction** |
-| **Ghidra** | ✅ có (2026-11-07) | `GHIDRA_INSTALL_DIR=C:\Ghidra\ghidra_12.1.4_PUBLIC`, `JAVA_HOME=JDK 25`; REA 6.8.0 **chỉ nhận dòng 12.1.x** (verified 12.1.4) và Java ≥ 21 64-bit. **Ghidra 12.2 bị từ chối** (version gate). `rea doctor` báo healthy; import headless đã test thành công |
-| **Rizin** | ✅ có (2026-11-08) | execute_rizin_command / izin_debug_command khả dụng; disassembly tại VA **tức thời**, không cần auto-analysis (dùng cho câu hỏi nhanh trước khi bật Ghidra) |
-| **IDA / JEB** | ❌ chưa cấu hình | `REA_IDA_MCP_CONFIG` / JEB MCP |
-| **Hopper** | ❌ macOS-only | không dùng trên Windows |
-| **Kuna** | ❌ chưa hỗ trợ PE | chỉ ELF/Mach-O |
+| **Python + Custom PE Parser** | ✅ Available | Primary daily workhorse; sample script in §4.1 |
+| **objdump (msys64)** + `inspect_with_objdump` (REA) | ✅ Available | Disassembly/symbols/sections, **no automatic xrefs** |
+| **REA `inspect_pe_imports` / `inspect_pe_exports` / `inspect_pe_resources`** | ✅ Available | Structured import/export/resource inspection |
+| **REA Managed (`inspect_managed_artifact/members`)** | ✅ Available | Reads .NET metadata, user strings, call edges |
+| **Frida (REA `start_frida_session` / `instrument_with_frida`)** | ✅ Available (verified with `cmd.exe`) | Used for **dynamic extraction** |
+| **Ghidra** | ✅ Available (2026-11-07) | `GHIDRA_INSTALL_DIR=C:\Ghidra\ghidra_12.1.4_PUBLIC`, `JAVA_HOME=JDK 25`; REA 6.8.0 **only supports 12.1.x** (verified 12.1.4) and Java ≥ 21 64-bit. **Ghidra 12.2 is rejected by version gate**. `rea doctor` healthy; headless import tested successfully |
+| **Rizin** | ✅ Available (2026-11-08) | `execute_rizin_command` / `rizin_debug_command` available; instantaneous VA disassembly without auto-analysis wait |
+| **IDA / JEB** | ❌ Unconfigured | `REA_IDA_MCP_CONFIG` / JEB MCP |
+| **Hopper** | ❌ macOS-only | Not used on Windows |
+| **Kuna** | ❌ PE unsupported | ELF/Mach-O only |
 
-⇒ Không có decompiler **không** đồng nghĩa "không thể": vẫn còn objdump + đọc byte + quét mẫu lệnh + Frida.
+⇒ Lack of a decompiler **never** means "impossible": objdump + raw byte scanning + pattern matching + Frida provide full visibility.
 
-### 2.1. Vì sao lệnh Ghidra qua MCP hay `Request timed out` — và cách khắc phục triệt để (2026-11-08)
+### 2.1. Resolving Ghidra MCP `Request timed out` (Root Cause & Fix)
 
-**Triệu chứng:** `open_binary` chạy được nhưng `search_procedures` / `list_procedures` / `analyze_function` trả
-`Error: Request timed out`. Thử lại nhiều lần vẫn vậy, càng thử càng chậm.
+**Symptom:** `open_binary` succeeds, but `search_procedures` / `list_procedures` / `analyze_function` return `Error: Request timed out`. Retrying repeatedly fails and gets slower.
 
-**Nguyên nhân (đo được, không suy đoán):**
+**Root Cause (Measured, Not Speculated):**
 
-| Tầng | Hạn mặc định | Điều xảy ra |
+| Layer | Default Timeout | Behavior |
 | :--- | :--- | :--- |
-| DSH MCP client (`@deepseek-ai/dsh-mcp-client`) | **60.000 ms** (`toolCallTimeoutMs`) | cắt `tools/call` khi Ghidra còn đang import + auto-analysis |
-| REA (`ghidra.startup_timeout_ms`) | 330.000 ms | REA vẫn đang chờ Ghidra nên chưa kịp trả lỗi |
-| Ghidra headless | — | import + auto-analysis `z_unpacked.exe` (19,6 MB) **vượt 60 s** |
+| DSH MCP client (`@deepseek-ai/dsh-mcp-client`) | **60,000 ms** (`toolCallTimeoutMs`) | Terminates `tools/call` while Ghidra is still running import + auto-analysis |
+| REA (`ghidra.startup_timeout_ms`) | 330,000 ms | REA is still waiting for Ghidra when the client cuts the connection |
+| Ghidra headless | — | Initial import + auto-analysis of `z_unpacked.exe` (19.6 MB) **exceeds 60 seconds** |
 
-**Điểm chí tử:** REA ghi rõ *"Cancelling an active Ghidra request terminates its ephemeral database… the next provider
-query imports the original artifact again"*. Client cắt call ⇒ REA **vứt database tạm** ⇒ lần sau phân tích **lại từ
-đầu** ⇒ lại vượt 60 s ⇒ vòng lặp không bao giờ xong. Vì thế "thử lại" không bao giờ cứu được.
+**Fatal Catch:** REA documentation states: *"Cancelling an active Ghidra request terminates its ephemeral database… the next provider query imports the original artifact again"*. The client aborts ⇒ REA **discards the temporary database** ⇒ the next call **starts over from scratch** ⇒ exceeds 60s again ⇒ infinite retry loop.
 
-**Cách khắc phục (đã áp dụng, hot-reload không cần khởi động lại app):** thêm vào
-`%USERPROFILE%\.dsh\profiles\<profile>\cordis.patch.yml` (patch layer của profile, tính theo `id` nên **phải restate
-đủ config** của row):
+**Definitive Solution:** In `%USERPROFILE%\.dsh\profiles\<profile>\cordis.patch.yml`:
 
 ```yaml
 - id: rea-mcp
@@ -92,94 +87,84 @@ query imports the original artifact again"*. Client cắt call ⇒ REA **vứt d
     serverName: rea
     transport: stdio
     command: npx
-    args: [-y, rea-agents@6.8.0, mcp]   # pin version, tránh @latest đổi ngầm
-    toolCallTimeoutMs: 1800000          # 30 phút: đủ cho lần phân tích đầu
+    args: [-y, rea-agents@6.8.0, mcp]   # Pin version, avoid breaking @latest
+    toolCallTimeoutMs: 1800000          # 30 minutes: sufficient for initial analysis
     failOnStartupError: false
 ```
 
-Và hạn nội bộ của REA (phiên, không cần restart app):
+And internal REA settings:
 
 ```text
-update_analysis_settings  ghidra.startup_timeout_ms = 540000   (9 phút; phải THẤP hơn client)
-update_analysis_settings  ghidra.decompile_timeout_seconds = 120  (chặn 1 hàm decompile treo)
+update_analysis_settings  ghidra.startup_timeout_ms = 540000   (9 minutes; must be lower than client)
+update_analysis_settings  ghidra.decompile_timeout_seconds = 120  (stops runaway function decompilation)
 ```
 
-**Quy tắc vận hành (bắt buộc):**
-1. **Mở đúng artifact** — mọi VA trong [`docs/tasks/FEAT-10/RE-FINDINGS.md`](tasks/FEAT-10/RE-FINDINGS.md) ứng với
-   `%TEMP%\z_unpacked.exe`, **19.681.280 byte**, `SHA-256 = 83BA1862E3D9ADC0651ED794B7F22F1BAA4A55E207C362ABCE6E1CCB8EC5421E`.
-   `D:\Games\Volam\Dev2021\Client2021\z_unpacked.exe` (9.475.072 byte, `07A95F98…`) là **bản unpack khác**, không có
-   cùng VA/symbol. Kiểm tra `binary_session`/`open_binary` trả đúng SHA trước khi kết luận.
-2. **Không huỷ call Ghidra đang chạy** (trừ khi chấp nhận mất toàn bộ phần đã phân tích).
-3. **Làm ấm session một lần** rồi giữ mở: call Ghidra đầu tiên trả giá auto-analysis (có thể vài phút), các call sau
-   trả trong vài giây. Đừng `close_binary` giữa chừng.
-4. **Việc nhẹ thì dùng đường nhanh, không cần Ghidra**: `inspect_with_objdump` (headers/sections/symbols/disassembly,
-   tức thời) và `read_bytes`/`inspect_pe_imports`/`inspect_pe_resources`.
-5. **Tên hàm trong tài liệu là nhãn do analyst đặt, không phải symbol của binary** — bản `z_unpacked.exe` **không có
-   PDB**, Ghidra hiển thị `FUN_00xxxxxx`. Vì Windows Ghidra P0 **không cho sửa database** (`annotate_native_function`
-   unsupported), nhãn không lưu lại giữa các session. Vì vậy **luôn đối chiếu bằng VA + SHA-256**, đừng grep theo tên.
-   Ví dụ đã xác nhận lại 2026-11-08: `0x00717100` = constructor `KWndScrollBar` (đặt vtable `PTR_FUN_00897324`, zero
-   `[this+0x194..0x1ac]`/`[this+0x3dc]`, gọi `FUN_0063add0(this + 0x1b0)` = `m_SlideBtn`) — khớp RE-FINDINGS §1.1.
+**Operational Invariants (Mandatory):**
+1. **Open the correct artifact** — All VAs in [`docs/tasks/FEAT-10/RE-FINDINGS.md`](tasks/FEAT-10/RE-FINDINGS.md) correspond to `%TEMP%\z_unpacked.exe`, **19,681,280 bytes**, `SHA-256 = 83BA1862E3D9ADC0651ED794B7F22F1BAA4A55E207C362ABCE6E1CCB8EC5421E`. The file `D:\Games\Volam\Dev2021\Client2021\z_unpacked.exe` (9,475,072 bytes) is a **different unpack** with different VAs. Always verify SHA-256 via `binary_session` or `open_binary`.
+2. **Never abort an active Ghidra call** (unless willing to lose all progress).
+3. **Warm up the session once and keep it open**: The first Ghidra call incurs the initial auto-analysis overhead; subsequent queries return in seconds. Do not `close_binary` prematurely.
+4. **Use lightweight paths for quick queries**: `inspect_with_objdump` (headers/sections/symbols/disassembly, instant) and `read_bytes`/`inspect_pe_imports`/`inspect_pe_resources`.
+5. **Function names in documentation are analyst labels, not binary symbols** — `z_unpacked.exe` **has no PDB**; Ghidra labels them `FUN_00xxxxxx`. Because Windows Ghidra P0 **does not permit database mutation** (`annotate_native_function` unsupported), labels do not persist across sessions. **Always reference by VA + SHA-256**, never grep by name alone.
+   Example confirmed 2026-11-08: `0x00717100` = constructor `KWndScrollBar` (sets vtable `PTR_FUN_00897324`, zeroes `[this+0x194..0x1ac]`/`[this+0x3dc]`, calls `FUN_0063add0(this + 0x1b0)` = `m_SlideBtn`) — matches RE-FINDINGS §1.1.
 
-**Bảng chọn công cụ cho câu hỏi thường gặp:**
+**Tool Selection for Common Questions:**
 
-| Câu hỏi | Công cụ | Thời gian |
+| Question | Tool | Latency |
 | :--- | :--- | :--- |
-| "Hàm này nhận/trả gì, gọi ai?" | `analyze_function <VA>` (sau khi session ấm) | ~giây |
-| "Đoạn mã tại VA này là gì?" | `procedure_assembly` / `read_function_instructions` | ~giây |
-| "Có chuỗi/import này không?" | `search_strings`, `inspect_pe_imports` | tức thời |
-| "Section/layout/entropy?" | `inspect_with_objdump`, `inspect_pe_*` | tức thời |
-| "Toàn bộ pseudocode?" | `procedure_pseudo_code` (giới hạn 120 s/hàm) | ~giây–phút |
-
-
+| "What are the arguments/callees of this function?" | `analyze_function <VA>` (once warm) | ~seconds |
+| "What assembly instructions are at this VA?" | `procedure_assembly` / `read_function_instructions` | ~seconds |
+| "Does this string or import exist?" | `search_strings`, `inspect_pe_imports` | Instant |
+| "Section/layout/entropy details?" | `inspect_with_objdump`, `inspect_pe_*` | Instant |
+| "Full pseudocode?" | `procedure_pseudo_code` (120s limit/function) | ~seconds to minutes |
 
 ---
 
-## 3. Quy Trình Chuẩn (làm theo thứ tự)
+## 3. Standard Reverse Engineering Protocol (Sequential)
 
-### Bước 0 — Kiểm kê toàn bộ binary
-Liệt kê **tất cả** `.exe/.dll` (kể cả thư mục con), không chỉ file đang nghi ngờ. Ghi kích thước + SHA-256.
+### Step 0 — Comprehensive Binary Inventory
+List **every** `.exe` and `.dll` (including subdirectories), not just the suspect file. Record size and SHA-256.
 
-### Bước 1 — Phân loại pack bằng bằng chứng PE
-Một file chỉ được gọi là "packed" khi có **≥3 dấu hiệu**:
-- Tên section rỗng/rác; section **RWX**;
-- entropy ≥ 7.9 trên section code;
-- `raw_size` ≪ `virtual_size` (giải nén runtime);
-- entry point nằm trong section dữ liệu;
-- có chuỗi nhận diện packer (`Enigma`, `Themida`, `VMProtect`, `UPX`, `ASPack`…).
+### Step 1 — Classify Packing with PE Evidence
+A file is classified as "packed" ONLY with **≥3 concrete indicators**:
+- Empty or randomized section names; **RWX** permissions;
+- Entropy ≥ 7.9 on code sections;
+- `raw_size` ≪ `virtual_size` (runtime unpacking);
+- Entrypoint located in a data section;
+- Packer identification strings (`Enigma`, `Themida`, `VMProtect`, `UPX`, `ASPack`…).
 
-Nếu chỉ "scan không thấy chuỗi" thì **không** được kết luận packed.
+Absence of plain string matches does **NOT** justify calling a binary packed.
 
-### Bước 2 — Ưu tiên binary KHÔNG pack (nơi chứa logic)
-Thứ tự tra cứu chuẩn cho JX2:
+### Step 2 — Prioritize Unpacked Binaries (Where Logic Resides)
+Standard search hierarchy for JX2:
 
-| Cần tìm | Nơi đúng |
+| Target Domain | Correct Location |
 | :--- | :--- |
-| Bảng mã TCVN3, GBK, transcode | `Shiina.dll` (iconv nhúng; `TranscodeTCVNToUtf8`/`TranscodeANSIToUtf8`) |
-| Bộ 44 màu, phân tích rich-text, encoded text | `Shiina.dll` (`0x102300`; `TEncodeText`, `TFilterEncodedText`, `TGetEncodedTextLineCount`) |
-| Cấu hình font/text, loader `ASF`, GDI/ClearType | `represent3.dll` (34 khóa cấu hình; loader `0x1000C4C0`) |
-| Mạng, Lua, vòng lặp game | `Engine.dll`, `z.exe` (nếu cần), `LuaLibDll.dll` |
-| Launcher .NET | `So2Game.exe` (assembly `Jx2ShiinaClient`) |
-| Bảng dữ liệu/template/tag | `data/*.pak` (script.pak, ui.pak, settings.pak…) |
+| TCVN3, GBK tables, transcoding | `Shiina.dll` (embedded iconv; `TranscodeTCVNToUtf8`/`TranscodeANSIToUtf8`) |
+| 44-color palette, rich-text tags, encoded text | `Shiina.dll` (`0x102300`; `TEncodeText`, `TFilterEncodedText`, `TGetEncodedTextLineCount`) |
+| Font/text config, `ASF` loader, GDI/ClearType | `represent3.dll` (34 config keys; loader `0x1000C4C0`) |
+| Network, Lua VM, game loop | `Engine.dll`, `z.exe` (if needed), `LuaLibDll.dll` |
+| .NET Launcher | `So2Game.exe` (assembly `Jx2ShiinaClient`) |
+| Data tables, UI templates, tags | `data/*.pak` (script.pak, ui.pak, settings.pak…) |
 
-### Bước 3 — Tìm dữ liệu bằng nhiều cách (không bỏ sót)
-- Quét **ASCII**, **UTF-16LE**, **GBK**;
-- Quét **toàn bộ file** (kể cả `.rsrc`, `.data`, overlay), không chỉ `.rdata`;
-- Đối chiếu **file offset ↔ VA** (section table) trước khi kết luận;
-- Nếu có VA từ disassembly: `read_bytes`/objdump tại đúng địa chỉ.
+### Step 3 — Multi-Encoding Data Scanning
+- Scan **ASCII**, **UTF-16LE**, and **GBK**;
+- Scan the **entire file** (including `.rsrc`, `.data`, overlay), not just `.rdata`;
+- Map **file offset ↔ VA** (using section headers) before drawing conclusions;
+- For disassembly VAs: use `read_bytes` or objdump at the exact virtual address.
 
-### Bước 4 — Khi binary thật sự packed
-1. Trích phần **còn đọc được**: import table, export, resource/version info, overlay, chuỗi UTF-16 trong `.rsrc`.
-2. **Dynamic**: chạy dưới Frida, chờ unpack, dump memory (mục 4.4). Ghi rõ giới hạn anti-dump/anti-debug.
-3. Tìm **bản không pack tương đương**: DLL engine, bản .NET, hoặc bản build khác trong thư mục.
+### Step 4 — When a Binary Is Truly Packed
+1. Extract **readable portions**: import table, exports, resource/version info, overlay, UTF-16 in `.rsrc`.
+2. **Dynamic extraction**: Run under Frida, await unpack, dump memory (§4.4). Document anti-dump limitations.
+3. Locate **unpacked equivalents**: engine DLLs, .NET launchers, or alternative builds in the workspace.
 
-### Bước 5 — Kết luận có bằng chứng
-Mọi kết luận ghi kèm: SHA-256, offset/VA, lệnh/script tái lập, mức tin cậy (`observed`/`derived`/`inferred`).
+### Step 5 — Evidence-Backed Conclusions
+Every conclusion must state: SHA-256, offset/VA, commands/scripts run, confidence level (`observed`/`derived`/`inferred`).
 
 ---
 
-## 4. Công Thức Tái Lập
+## 4. Reproducible Scripts & Recipes
 
-### 4.1. Kiểm tra pack + inventory
+### 4.1. PE Packing & Entropy Inventory Script
 
 ```python
 import struct, math, os
@@ -201,7 +186,7 @@ for i in range(nsec):
           'RWX' if chars & 0xE0000000 == 0xE0000000 else '')
 ```
 
-### 4.2. Tìm chuỗi đa bảng mã
+### 4.2. Multi-Encoding String Search
 
 ```python
 needles=[b'<sex>', b'<F3>', b'PageUp', b'<color']
@@ -211,7 +196,7 @@ for nd in needles:
     print(nd, ascii_hits, utf16_hits)
 ```
 
-### 4.3. Disassembly không cần Ghidra
+### 4.3. Disassembly Without Ghidra
 
 ```powershell
 objdump -d -M intel Shiina.dll > shiina.asm
@@ -219,12 +204,12 @@ objdump -p Shiina.dll            # imports/exports/sections
 objdump -h z.exe                 # section headers + flags
 ```
 
-Tìm xref thủ công: quét `E8 rel32` (call) và `FF 15 [IAT]` (call gián tiếp), cộng `VA + 5 + rel32`.
+Manual xref scanning: Search for `E8 rel32` (call) and `FF 15 [IAT]` (indirect call), computing `VA + 5 + rel32`.
 
-### 4.4. Frida — dump module sau khi unpack (Enigma)
+### 4.4. Frida — Memory Dump Post-Unpack (Enigma)
 
 ```js
-// dump.js  — chạy: frida -f z.exe -l dump.js
+// dump.js — run with: frida -f z.exe -l dump.js
 const m = Process.getModuleByName('z.exe');
 const base = m.base;
 console.log(JSON.stringify({base: base.toString(), size: m.size}));
@@ -235,64 +220,64 @@ setTimeout(() => {
     catch (e) { chunks.push([]); }
   }
   send({ dump: chunks });
-}, 8000);   // chờ Enigma unpack xong
+}, 8000);   // Allow Enigma to complete runtime unpacking
 ```
 
-- Dùng `send()` (không phải `console.log`) để nhận dữ liệu qua REA.
-- Nếu Enigma bật anti-dump: thử `Memory.protect(base, m.size, 'rwx')` trước khi đọc, đọc theo `Process.enumerateRanges('rwx')`, hoặc hook tại OEP.
-- Sau khi có dump: kiểm tra lại import table/strings trong dump để xác nhận đã unpack.
+- Use `send()` (not `console.log`) to transmit data back via REA.
+- If anti-dump is active: call `Memory.protect(base, m.size, 'rwx')` before reading, iterate via `Process.enumerateRanges('rwx')`, or hook at the Original Entry Point (OEP).
+- Verify dumps by checking for reconstituted import tables and strings.
 
-### 4.5. .NET
+### 4.5. .NET Inspection
 
 ```text
 inspect_managed_artifact(path) -> assembly/module/MVID/types count
 inspect_managed_members(path)  -> types, methods, call edges, user strings
 ```
 
-`So2Game.exe` = `Jx2ShiinaClient` (5 type, 54 method, 40 user string) — launcher WinForms, **không** chứa logic game.
+`So2Game.exe` = `Jx2ShiinaClient` (5 types, 54 methods, 40 user strings) — WinForms launcher, **contains no game logic**.
 
 ---
 
-## 5. Case Study: `<F3>` / `<sex>` — Bằng Chứng và Giả Thuyết
+## 5. Case Study: `<F3>` / `<sex>` — Evidence & Hypotheses
 
-| Kiểm tra | Kết quả |
+| Investigation | Result |
 | :--- | :--- |
-| Quét 28 binary (ASCII + UTF-16LE) cho `<sex>`, `<F3>`, `<F5>`, `PageUp` | **0 hit** |
-| `ui.pak` | 3 `<F3>`, 1 `<PageUp>` (trong `$Tip`/`$Text`) |
-| `settings.pak` | 1 `<sex>` (hội thoại NPC) |
-| `script.pak` (2.122 entry) | 0 hit |
-| Bộ từ vựng parser của `Shiina.dll` | chỉ `enter`, `color`, `bclr`, `pic` |
+| Scanned 28 binaries (ASCII + UTF-16LE) for `<sex>`, `<F3>`, `<F5>`, `PageUp` | **0 hits** |
+| `ui.pak` | 3 `<F3>`, 1 `<PageUp>` (inside `$Tip`/`$Text`) |
+| `settings.pak` | 1 `<sex>` (NPC dialog) |
+| `script.pak` (2,122 entries) | 0 hits |
+| `Shiina.dll` parser vocabulary | only `enter`, `color`, `bclr`, `pic` |
 
-**Giả thuyết (chưa chốt):**
-1. Code xử lý tag trong `z.exe` (bị Enigma mã hoá) so sánh **từng ký tự**, nên không có literal string;
-2. Tag được thay ở tầng dữ liệu/kịch bản trước khi vào renderer;
-3. Renderer gốc in nguyên văn `<F3>` (vì không nằm trong bộ từ vựng).
+**Hypotheses (Working):**
+1. Tag evaluation in `z.exe` compares character-by-character, eliminating literal string references;
+2. Tags are resolved at the data/scripting layer prior to feeding into the renderer;
+3. Legacy renderer prints `<F3>` verbatim (since it is outside the parser vocabulary).
 
-**Kế hoạch kiểm chứng (khi cần):**
-- Dynamic: Frida hook `TEncodeText`/`TextOutA`, truyền chuỗi `<F3>` và xem output;
-- Hoặc chụp màn hình client gốc ở màn hướng dẫn có `<F3>` (người dùng cung cấp).
+**Verification Plan:**
+- Dynamic: Frida hook on `TEncodeText`/`TextOutA`, passing `<F3>` to observe output;
+- Or compare with original in-game client screenshots of help screens displaying `<F3>`.
 
-Trong FEAT-08, chọn giải pháp an toàn: hiển thị **key cap** `[F3]` (Task-08-09) — đúng nghĩa câu, không phụ thuộc kết luận dynamic.
-
----
-
-## 6. Quy Tắc Phủ Định (Negative-Result Protocol)
-
-Trước khi viết *"không có / không tìm thấy / không thể"*:
-
-1. Đã kiểm kê **tất cả** binary + data chưa?
-2. Đã thử **ASCII + UTF-16LE + GBK**, cả `.rsrc`/`.data`/overlay chưa?
-3. Đã thử **2 công cụ độc lập** (byte scan + disassembly/objdump) chưa?
-4. Đã kiểm tra **binary không pack tương đương** chưa?
-5. Nếu binary packed: đã trích phần đọc được (imports/resources) + lên kế hoạch dynamic chưa?
-
-Nếu vẫn không thấy, ghi: **"chưa thấy, giả thuyết …, kế hoạch kiểm chứng …"** — tuyệt đối không ghi "không thể".
+In FEAT-08, the safe resolution chosen was rendering **key caps** `[F3]` (Task-08-09) — preserving semantic meaning without relying on unproven dynamic assumptions.
 
 ---
 
-## 7. Đính Chính Lịch Sử
+## 6. Negative-Result Protocol (Rules for "Not Found")
 
-| Ngày | Kết luận cũ (sai) | Sự thật | Nguồn |
+Before writing *"does not exist / not found / impossible"*:
+
+1. Did you inspect **all** binaries and data archives?
+2. Did you test **ASCII + UTF-16LE + GBK** across `.rsrc`, `.data`, and overlays?
+3. Did you verify using **2 independent tools** (byte scan + disassembly/objdump)?
+4. Did you inspect **unpacked equivalent binaries**?
+5. For packed binaries: did you extract readable headers (imports/resources) and formulate a dynamic plan?
+
+If still unobserved, write: **"Not yet observed; hypothesis: ...; verification plan: ..."** — strictly never "impossible".
+
+---
+
+## 7. Historical Corrections Log
+
+| Date | Previous False Conclusion | Observed Fact | Source |
 | :--- | :--- | :--- | :--- |
-| 2026-11-06 | "Không đọc được bảng màu, phải suy luận" | 44 màu nằm trong `Shiina.dll` @ `0x10102F00` (file `0x102300`), bản ghi 11 byte, so khớp `_stricmp` | Task-08-03 |
-| 2026-11-07 | "z.exe bị pack nên không thể trích xuất" | Chỉ 3/28 binary bị pack; `Shiina.dll`/`represent3.dll`/`Engine.dll` đọc được; `z.exe` vẫn đọc được imports/resources/version info | tài liệu này, mục 1 |
+| 2026-11-06 | "Color table unreadable, had to infer" | 44-color table located in `Shiina.dll` @ `0x10102F00` (file `0x102300`), 11-byte records, `_stricmp` comparison | Task-08-03 |
+| 2026-11-07 | "z.exe is packed so it cannot be extracted" | Only 3/28 binaries packed; `Shiina.dll`/`represent3.dll`/`Engine.dll` uncompressed; `z.exe` exposes imports/resources/version info | §1 of this document |
