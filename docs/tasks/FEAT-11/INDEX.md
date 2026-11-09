@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] Planned (7 Tasks)`
+> - **Status:** `[ ] In Progress (1/7 Tasks Completed)`
 > - **Last Updated:** `2026-11-09`
 
 ---
@@ -48,7 +48,7 @@ flowchart LR
 
 | Task ID | Phase | Task Title | Priority | Est. Hours | Status | Specification File |
 | :---: | :---: | :--- | :---: | :---: | :---: | :--- |
-| **TASK-11-01** | Phase 1: Data & Storage | Core Entity Data Model, `SlotMap` Arena & `\settings\npcs.txt` Template Loader | `P0` | `4.0h` | `[ ] Planned` | [`Task-11-01.md`](Task-11-01.md) |
+| **TASK-11-01** | Phase 1: Data & Storage | Core Entity Data Model, `SlotMap` Arena & `\settings\npcs.txt` Template Loader | `P0` | `4.0h` | `[x] Completed` | [`Task-11-01.md`](Task-11-01.md) |
 | **TASK-11-02** | Phase 1: Spatial Grid | Spatial Partitioning (`KSubWorld`, 9-Region Window, `jx2_render::coords` Integration & Region Handover) | `P0` | `3.5h` | `[ ] Planned` | [`Task-11-02.md`](Task-11-02.md) |
 | **TASK-11-03** | Phase 2: FSM & Motion | Character Finite State Machine (`NpcDoing`, `NpcCommand`, 64-Dir Stepping & `LogicalAction` Bridge) | `P0` | `4.0h` | `[ ] Planned` | [`Task-11-03.md`](Task-11-03.md) |
 | **TASK-11-04** | Phase 2: Protocol Codecs | S2C Opcode Table, Protocol Framing & Wire Codec Corrections (`crates/jx2-protocol`) | `P0` | `4.0h` | `[ ] Planned` | [`Task-11-04.md`](Task-11-04.md) |

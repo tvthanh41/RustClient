@@ -1,0 +1,293 @@
+use std::path::{Path, PathBuf};
+
+use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+use jx2_world::{
+    FiveElementSeries, NpcKind, NpcTemplate, NpcTemplateTable, WorldError, WorldState,
+};
+
+fn get_client_dir() -> Option<PathBuf> {
+    if let Ok(dir) = std::env::var("JX2_CLIENT_DIR") {
+        let p = PathBuf::from(dir);
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    let default_path = PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original");
+    if default_path.exists() {
+        Some(default_path)
+    } else {
+        None
+    }
+}
+
+fn load_real_vfs(client_path: &Path) -> VirtualFileSystem {
+    let data_dir = client_path.join("data");
+    let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+
+    // Load settings_c.pak (priority 1), then settings.pak (priority 2)
+    for pak_name in ["settings_c.pak", "settings.pak"] {
+        let p = data_dir.join(pak_name);
+        if p.exists() {
+            if let Ok(archive) = PakArchive::open(&p) {
+                vfs.add_package(archive);
+            }
+        }
+    }
+    vfs
+}
+
+fn make_synthetic_table() -> NpcTemplateTable {
+    let mut table = NpcTemplateTable::empty();
+    table.player_walk_speed = 5;
+    table.player_run_speed = 14;
+
+    table.insert(NpcTemplate {
+        template_id: 4,
+        name: "Cọc gỗ".to_string(),
+        kind: NpcKind::MonsterLow,
+        series_def: FiveElementSeries::Wood,
+        series_atk: FiveElementSeries::Wood,
+        life_max: 120,
+        walk_speed: 8,
+        npc_res_type: "木人桩".to_string(),
+        replace_res: String::new(),
+    });
+
+    table.insert(NpcTemplate {
+        template_id: 1,
+        name: "Player Archetype".to_string(),
+        kind: NpcKind::Player,
+        series_def: FiveElementSeries::Metal,
+        series_atk: FiveElementSeries::Metal,
+        life_max: 500,
+        walk_speed: 5,
+        npc_res_type: "std_man".to_string(),
+        replace_res: String::new(),
+    });
+
+    table
+}
+
+#[test]
+fn real_settings_npcs_txt_loads_templates_and_populates_spawned_entity() {
+    let Some(client_dir) = get_client_dir() else {
+        eprintln!("Skipping real assets test: client directory not found");
+        return;
+    };
+
+    let vfs = load_real_vfs(&client_dir);
+    let mut world = WorldState::from_vfs(&vfs).expect("WorldState::from_vfs must succeed");
+
+    assert!(
+        world.templates.len() > 100,
+        "Should load hundreds of NPC templates, loaded {}",
+        world.templates.len()
+    );
+
+    // AC-2: Template 4 decodes to TCVN3 name containing "Cọc gỗ" (木人桩),
+    // kind == NpcKind::MonsterLow, non-empty GBK npc_res_type, a non-panicking life_max, positive walk_speed.
+    let t4 = world
+        .templates
+        .get(4)
+        .cloned()
+        .expect("Template 4 must exist");
+    println!("Template 4: {:?}", t4);
+    assert!(
+        t4.name.to_lowercase().contains("cọc gỗ"),
+        "Template 4 name expected to contain 'cọc gỗ', got '{}'",
+        t4.name
+    );
+    assert_eq!(
+        t4.kind,
+        NpcKind::MonsterLow,
+        "Template 4 kind must be MonsterLow (3)"
+    );
+    assert_eq!(
+        t4.npc_res_type, "木人桩",
+        "Template 4 npc_res_type must be 木人桩"
+    );
+    assert!(
+        t4.walk_speed > 0,
+        "Template 4 walk_speed must be positive (fallback 8)"
+    );
+
+    // Spawn an entity from real template 4
+    let dw_id = 10042;
+    let setting_idx = (4u32 << 16) | 10u32;
+    let key = world
+        .spawn_from_setting_idx(dw_id, setting_idx, Some((1000, 2000)))
+        .expect("Spawn from real template 4");
+
+    let entity = world.get(key).expect("Entity must be retrievable by key");
+    assert_eq!(entity.template_id, 4);
+    assert_eq!(entity.level, 10);
+    assert_eq!(entity.kind, NpcKind::MonsterLow);
+    assert_eq!(entity.npc_res_type, t4.npc_res_type);
+    assert_eq!(entity.walk_speed, t4.walk_speed);
+    assert_eq!(entity.spawn_mps, Some((1000, 2000)));
+    assert_eq!(entity.life_percent, 100);
+    assert_eq!(entity.doing, 1); // Stand
+}
+
+#[test]
+fn player_setting_ini_loads_walk_and_run_speeds() {
+    let Some(client_dir) = get_client_dir() else {
+        eprintln!("Skipping real assets test: client directory not found");
+        return;
+    };
+
+    let vfs = load_real_vfs(&client_dir);
+    let table = NpcTemplateTable::from_vfs(&vfs).expect("Load templates from VFS");
+
+    // AC-2: player speeds in shipped 2021 client are walk == 5, run == 14
+    assert_eq!(table.player_walk_speed, 5, "Player walk speed must be 5");
+    assert_eq!(table.player_run_speed, 14, "Player run speed must be 14");
+}
+
+#[test]
+fn spawn_from_setting_idx_decodes_template_id_and_level() {
+    let table = make_synthetic_table();
+    let mut world = WorldState::new(table);
+
+    // AC-3: spawn_from_setting_idx(dw_id, 0x0004_000A) creates entity with template_id == 4, level == 10, kind == MonsterLow
+    let dw_id = 999;
+    let setting_idx = 0x0004_000A; // template 4, level 10
+    let key = world
+        .spawn_from_setting_idx(dw_id, setting_idx, Some((500, 600)))
+        .expect("spawn_from_setting_idx must succeed");
+
+    let ent = world.get(key).expect("Entity must exist");
+    assert_eq!(ent.key, key);
+    assert_eq!(ent.dw_id, 999);
+    assert_eq!(ent.template_id, 4);
+    assert_eq!(ent.level, 10);
+    assert_eq!(ent.kind, NpcKind::MonsterLow);
+    assert_eq!(ent.name, "Cọc gỗ");
+    assert_eq!(ent.npc_res_type, "木人桩");
+    assert_eq!(ent.walk_speed, 8);
+    assert_eq!(ent.run_speed, 12); // fallback for non-player
+    assert_eq!(ent.jump_speed, 20); // fallback jump speed
+    assert_eq!(ent.life_percent, 100);
+    assert_eq!(ent.doing, 1); // Stand
+    assert_eq!(ent.spawn_mps, Some((500, 600)));
+}
+
+#[test]
+fn dw_id_index_and_generation_after_slot_reuse() {
+    let table = make_synthetic_table();
+    let mut world = WorldState::new(table);
+
+    // Spawn first entity
+    let key1 = world
+        .spawn_from_setting_idx(1001, 0x0004_0001, None)
+        .expect("Spawn entity 1");
+    assert_eq!(world.get_by_dw_id(1001), Some(key1));
+    assert!(world.get(key1).is_some());
+
+    // Remove first entity
+    let removed = world.remove_remote_by_dw_id(1001).expect("Remove entity 1");
+    assert_eq!(removed.dw_id, 1001);
+    assert_eq!(world.get_by_dw_id(1001), None);
+    assert!(
+        world.get(key1).is_none(),
+        "Old key1 must be None after removal"
+    );
+
+    // Spawn a second entity which may reuse the slot
+    let key2 = world
+        .spawn_from_setting_idx(1002, 0x0004_0002, None)
+        .expect("Spawn entity 2");
+
+    // AC-4: Stale EntityKey returns None after slot reuse, while dw_id index points to new generation
+    assert_ne!(
+        key1, key2,
+        "Generations must differ even if underlying slot index is reused"
+    );
+    assert!(
+        world.get(key1).is_none(),
+        "Stale key1 must still return None"
+    );
+    assert!(
+        world.get(key2).is_some(),
+        "New key2 must return active entity"
+    );
+    assert_eq!(world.get_by_dw_id(1002), Some(key2));
+}
+
+#[test]
+fn remove_remote_never_removes_local_player() {
+    let table = make_synthetic_table();
+    let mut world = WorldState::new(table);
+
+    // Spawn local player
+    let local_key = world
+        .spawn_from_setting_idx(100, 0x0001_0050, None)
+        .expect("Spawn local player");
+    world.set_local_player(local_key);
+
+    // Spawn a remote entity
+    let remote_key = world
+        .spawn_from_setting_idx(200, 0x0004_0005, None)
+        .expect("Spawn remote NPC");
+
+    // AC-5: Attempting to remove local player via remove_remote_by_dw_id returns None and leaves slot intact
+    let remove_attempt = world.remove_remote_by_dw_id(100);
+    assert!(
+        remove_attempt.is_none(),
+        "remove_remote_by_dw_id must return None for local player"
+    );
+    assert!(
+        world.get(local_key).is_some(),
+        "Local player entity must remain untouched"
+    );
+    assert_eq!(
+        world.get_by_dw_id(100),
+        Some(local_key),
+        "dw_id index for local player must remain"
+    );
+
+    // Removing remote entity succeeds
+    let remote_removed = world.remove_remote_by_dw_id(200);
+    assert!(remote_removed.is_some(), "Remote NPC removal must succeed");
+    assert!(world.get(remote_key).is_none());
+}
+
+#[test]
+fn invalid_and_duplicate_dw_id_are_rejected() {
+    let table = make_synthetic_table();
+    let mut world = WorldState::new(table);
+
+    // AC-6: dw_id == 0 is rejected with InvalidEntityId
+    let err_zero = world.spawn_from_setting_idx(0, 0x0004_0001, None);
+    assert!(
+        matches!(err_zero, Err(WorldError::InvalidEntityId)),
+        "Expected InvalidEntityId for dw_id == 0, got {:?}",
+        err_zero
+    );
+
+    // Spawn valid entity
+    world
+        .spawn_from_setting_idx(555, 0x0004_0001, None)
+        .expect("Valid spawn");
+
+    // Duplicate dw_id is rejected with DuplicateEntityId
+    let err_dup = world.spawn_from_setting_idx(555, 0x0004_0002, None);
+    assert!(
+        matches!(err_dup, Err(WorldError::DuplicateEntityId(555))),
+        "Expected DuplicateEntityId(555), got {:?}",
+        err_dup
+    );
+}
+
+#[test]
+fn template_not_found_is_reported() {
+    let table = make_synthetic_table();
+    let mut world = WorldState::new(table);
+
+    let err = world.spawn_from_setting_idx(1, 0x9999_0001, None);
+    assert!(
+        matches!(err, Err(WorldError::TemplateNotFound(0x9999))),
+        "Expected TemplateNotFound(0x9999), got {:?}",
+        err
+    );
+}
