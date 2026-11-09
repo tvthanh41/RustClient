@@ -3,7 +3,8 @@ use jx2_render::coords::RegionCoord;
 use crate::entity::EntityKey;
 use crate::region::{KRegion, DIR_EAST, DIR_NORTH, DIR_SOUTH, DIR_WEST};
 
-/// Pool capacity replicating `KSubWorld::m_Region` (`15` slots allocated via `0x00554241`).
+/// Pool capacity replicating `KSubWorld::m_Region` (15 slots allocated via
+/// `PUSH 0xe050` at `VA 0x00554241`, i.e. `4 + 15 * 0xEF4` bytes).
 pub const POOL_SIZE: usize = 15;
 
 /// Number of regions in the active 3x3 simulation window.
@@ -13,7 +14,8 @@ pub const ACTIVE_WINDOW_SIZE: usize = 9;
 ///
 /// Order:
 /// - `[0]`: Center `(rx, ry)`
-/// - `[1..=8]`: Surrounding 8 neighbors from `center.neighbors_8()`.
+/// - `[1..=8]`: Surrounding 8 neighbors from `center.neighbors_8()`
+///   (S, SW, W, NW, N, NE, E, SE).
 #[inline]
 pub fn window_9_coords(center: RegionCoord) -> [RegionCoord; ACTIVE_WINDOW_SIZE] {
     let n = center.neighbors_8();
@@ -22,16 +24,16 @@ pub fn window_9_coords(center: RegionCoord) -> [RegionCoord; ACTIVE_WINDOW_SIZE]
 
 /// Represents the client's current subworld map with a 15-slot region pool and a 3x3 active window.
 ///
-/// Replicates Kingsoft's `KSubWorld` (`VA 0x005541F0`).
+/// Replicates Kingsoft's `KSubWorld` (`LoadMap` at `VA 0x005541F0`).
 #[derive(Debug)]
 pub struct KSubWorld {
     pub subworld_id: u32,
     pub weather: u8,
     pub center_region: Option<RegionCoord>,
-    /// 15-slot region pool replicating `KSubWorld::m_Region[15]`.
-    pub pool: [Option<KRegion>; POOL_SIZE],
+    /// 15-slot region pool replicating `KSubWorld::m_Region[15]` (`pool[i].slot_index == i`).
+    pub(crate) pool: [Option<KRegion>; POOL_SIZE],
     /// Indices into `pool` for the active 3x3 window (9 regions).
-    pub active_window: [Option<usize>; ACTIVE_WINDOW_SIZE],
+    pub(crate) active_window: [Option<usize>; ACTIVE_WINDOW_SIZE],
 }
 
 impl KSubWorld {
@@ -49,54 +51,46 @@ impl KSubWorld {
     /// Resets the subworld completely, clearing the pool and active window.
     ///
     /// Replicates `LoadMap` subworld change / map teardown (`FUN_00556D30` -> `FUN_005AFF10`).
-    pub fn reset(&mut self) {
-        self.subworld_id = 0;
-        self.weather = 0;
+    /// The caller is responsible for clearing world entities that referenced the old pool.
+    pub fn reset(&mut self, subworld_id: u32, weather: u8) {
+        self.subworld_id = subworld_id;
+        self.weather = weather;
         self.center_region = None;
         self.pool = Default::default();
         self.active_window = Default::default();
     }
 
-    /// Returns a reference to the region matching `coord`, checking active window first, then pool.
+    /// Returns a reference to the **loaded** region matching `coord`.
+    ///
+    /// "Loaded" includes both the active 3x3 window and the 6 buffered pool slots,
+    /// matching the original client's region pool. Use [`Self::get_active_region`]
+    /// when only simulated regions are acceptable.
     pub fn get_region(&self, coord: RegionCoord) -> Option<&KRegion> {
-        // Prioritize active window
-        for slot in self.active_window.iter().flatten() {
-            if let Some(reg) = &self.pool[*slot] {
-                if reg.id == coord {
-                    return Some(reg);
-                }
-            }
-        }
-        // Fallback to pool cache
-        self.pool.iter().flatten().find(|reg| reg.id == coord)
+        self.pool.iter().flatten().find(|reg| reg.id() == coord)
     }
 
-    /// Returns a mutable reference to the region matching `coord`.
+    /// Returns a mutable reference to the **loaded** region matching `coord`.
     pub fn get_region_mut(&mut self, coord: RegionCoord) -> Option<&mut KRegion> {
-        // Find index first to avoid borrowing conflicts
-        let found_index = self
-            .pool
-            .iter()
-            .enumerate()
-            .find(|(_, r)| r.as_ref().is_some_and(|reg| reg.id == coord))
-            .map(|(i, _)| i);
+        self.pool.iter_mut().flatten().find(|reg| reg.id() == coord)
+    }
 
-        found_index.and_then(|i| self.pool[i].as_mut())
+    /// Returns a reference to the region only if it is inside the active 3x3 window.
+    pub fn get_active_region(&self, coord: RegionCoord) -> Option<&KRegion> {
+        self.active_window
+            .iter()
+            .flatten()
+            .filter_map(|&slot| self.pool[slot].as_ref())
+            .find(|reg| reg.id() == coord)
     }
 
     /// Checks if a region coordinate is currently within the active 3x3 window.
     pub fn is_region_active(&self, coord: RegionCoord) -> bool {
-        self.active_window
-            .iter()
-            .flatten()
-            .any(|&slot| self.pool[slot].as_ref().is_some_and(|reg| reg.id == coord))
+        self.get_active_region(coord).is_some()
     }
 
     /// Checks if a region coordinate is loaded anywhere in the 15-slot pool.
     pub fn is_region_loaded(&self, coord: RegionCoord) -> bool {
-        self.pool
-            .iter()
-            .any(|r| r.as_ref().is_some_and(|reg| reg.id == coord))
+        self.get_region(coord).is_some()
     }
 
     /// Returns the pool slot index for an adjacent region in the specified orthogonal direction (S, W, N, E).
@@ -111,7 +105,7 @@ impl KSubWorld {
         let mut loaded_coords = [(RegionCoord::new(0, 0), false); POOL_SIZE];
         for (i, reg) in self.pool.iter().enumerate() {
             if let Some(r) = reg {
-                loaded_coords[i] = (r.id, true);
+                loaded_coords[i] = (r.id(), true);
             }
         }
 
@@ -120,10 +114,10 @@ impl KSubWorld {
                 let rx = reg.id.rx;
                 let ry = reg.id.ry;
 
-                let s_coord = RegionCoord::new(rx, ry + 1);
-                let w_coord = RegionCoord::new(rx - 1, ry);
-                let n_coord = RegionCoord::new(rx, ry - 1);
-                let e_coord = RegionCoord::new(rx + 1, ry);
+                let s_coord = RegionCoord::new(rx, ry.saturating_add(1));
+                let w_coord = RegionCoord::new(rx.saturating_sub(1), ry);
+                let n_coord = RegionCoord::new(rx, ry.saturating_sub(1));
+                let e_coord = RegionCoord::new(rx.saturating_add(1), ry);
 
                 reg.neighbor_slots[DIR_SOUTH] = loaded_coords
                     .iter()
@@ -143,10 +137,14 @@ impl KSubWorld {
 
     /// Finds a free or evictable pool slot for `target_coord` per `FUN_00553530` (`VA 0x00553530`).
     ///
-    /// Rules from original binary:
-    /// 1. If an empty slot exists (`None`), return it.
-    /// 2. Otherwise, find a slot whose region is NOT in `active_coords` and has $|rx - \text{cx}| > 2$ or $|ry - \text{cy}| > 1$.
-    /// 3. If multiple exist, choose the furthest slot.
+    /// Rules from the original binary:
+    /// 1. If the region is already loaded, reuse its slot.
+    /// 2. If an empty slot exists (`None`), return it.
+    /// 3. Otherwise evict an inactive slot whose region satisfies `|dx| > 2` or `|dy| > 1`
+    ///    relative to `center`; when several qualify, choose the furthest.
+    ///
+    /// Any entities in the evicted region are returned through `evicted_entities`
+    /// (the pool slot is cleared, but the entities stay alive in `WorldState`).
     fn find_or_evict_slot(
         &mut self,
         target_coord: RegionCoord,
@@ -154,29 +152,29 @@ impl KSubWorld {
         active_coords: &[RegionCoord; ACTIVE_WINDOW_SIZE],
         evicted_entities: &mut Vec<EntityKey>,
     ) -> usize {
-        // 1. Check if already loaded
+        // 1. Check if already loaded.
         if let Some(pos) = self
             .pool
             .iter()
-            .position(|r| r.as_ref().is_some_and(|reg| reg.id == target_coord))
+            .position(|r| r.as_ref().is_some_and(|reg| reg.id() == target_coord))
         {
             return pos;
         }
 
-        // 2. Look for empty slot
+        // 2. Look for an empty slot.
         if let Some(pos) = self.pool.iter().position(|r| r.is_none()) {
             return pos;
         }
 
-        // 3. Find evictable slot per FUN_00553530
+        // 3. Find an evictable slot per FUN_00553530.
         let mut best_slot = None;
-        let mut best_dist = -1;
+        let mut best_dist = -1_i64;
 
         for (i, reg_opt) in self.pool.iter().enumerate() {
             if let Some(reg) = reg_opt {
-                if !active_coords.contains(&reg.id) {
-                    let dx = (reg.id.rx - center.rx).abs();
-                    let dy = (reg.id.ry - center.ry).abs();
+                if !active_coords.contains(&reg.id()) {
+                    let dx = (reg.id.rx as i64 - center.rx as i64).abs();
+                    let dy = (reg.id.ry as i64 - center.ry as i64).abs();
                     if dx > 2 || dy > 1 {
                         let dist = dx + dy;
                         if dist > best_dist {
@@ -189,17 +187,19 @@ impl KSubWorld {
         }
 
         let evict_slot = best_slot.unwrap_or_else(|| {
-            // Fallback: pick any slot not in the new active window
+            // Fallback: pick any slot outside the new active window. With 15 pool
+            // slots and 9 active regions this must always succeed; 0 is only a
+            // defensive last resort that cannot be reached with a valid window.
             self.pool
                 .iter()
                 .position(|r| {
                     r.as_ref()
-                        .is_some_and(|reg| !active_coords.contains(&reg.id))
+                        .is_some_and(|reg| !active_coords.contains(&reg.id()))
                 })
                 .unwrap_or(0)
         });
 
-        // Evict previous region in this slot (clears grids, detaches entities)
+        // Evict the previous region in this slot (clears grids, detaches entities).
         if let Some(mut old_reg) = self.pool[evict_slot].take() {
             let detached = old_reg.clear_entities();
             evicted_entities.extend(detached);
@@ -210,9 +210,10 @@ impl KSubWorld {
 
     /// Recenters the 3 x 3 active region window around `new_center`.
     ///
-    /// Preserves overlapping regions in the 15-slot pool.
-    /// Evicts far-away regions only when necessary according to `FUN_00553530`.
-    /// Returns any entities detached from evicted regions (these entities remain alive in WorldState).
+    /// Preserves overlapping regions in the 15-slot pool and evicts far-away regions
+    /// only when necessary according to `FUN_00553530`.
+    /// Returns any entities detached from evicted regions; these entities remain alive
+    /// in `WorldState` and can be re-linked by `WorldState::relink_entities`.
     pub fn recenter_window(&mut self, new_center: RegionCoord) -> Vec<EntityKey> {
         let active_coords = window_9_coords(new_center);
         let mut evicted_entities = Vec::new();

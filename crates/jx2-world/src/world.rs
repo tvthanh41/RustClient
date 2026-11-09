@@ -2,7 +2,10 @@ use std::collections::HashMap;
 
 use slotmap::SlotMap;
 
-use jx2_render::coords::{mps_to_map, MapCellCoord, RegionCoord, WorldMpsCoord};
+use jx2_render::coords::{
+    mps_to_map, MapCellCoord, RegionCoord, WorldMpsCoord, CELL_MPS_SIZE, REGION_CELL_HEIGHT,
+    REGION_CELL_WIDTH, SUBCELL_FIXED_SCALE,
+};
 use jx2_vfs::VirtualFileSystem;
 
 use crate::entity::{EntityEquipment, EntityKey, NpcKind, WorldEntity};
@@ -10,6 +13,27 @@ use crate::error::WorldError;
 use crate::region::KRegion;
 use crate::subworld::KSubWorld;
 use crate::template::NpcTemplateTable;
+
+/// Origin of a position change, which selects the handover semantics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PositionSource {
+    /// Client-predicted movement: reject an unloaded destination and roll back
+    /// (replicates `KNpc::MoveOneStep`, `VA 0x004A5A00`).
+    Movement,
+    /// Server-authoritative snap (`0x25` / `0x7E`): always commit the position,
+    /// detaching the entity when the destination region is not loaded yet.
+    Server,
+}
+
+/// Returns `true` when a discrete cell position is inside the 16 x 32 region grid
+/// and its sub-cell offsets are inside `0..0x8000` (Q22.10).
+fn is_valid_position(p: &MapCellCoord) -> bool {
+    let subcell_limit = CELL_MPS_SIZE * SUBCELL_FIXED_SCALE;
+    (0..REGION_CELL_WIDTH).contains(&p.cell_x)
+        && (0..REGION_CELL_HEIGHT).contains(&p.cell_y)
+        && (0..subcell_limit).contains(&p.dx_fixed)
+        && (0..subcell_limit).contains(&p.dy_fixed)
+}
 
 /// Authoritative client-side world simulation state holding all active world entities.
 pub struct WorldState {
@@ -38,18 +62,29 @@ impl WorldState {
         Ok(Self::new(templates))
     }
 
-    /// Spawns an entity into the world arena and links it into the active region window if present.
+    /// Spawns an entity into the world arena and links it into its loaded region if present.
     ///
     /// Rejects `dw_id == 0` with `WorldError::InvalidEntityId`.
     /// Rejects duplicate `dw_id` with `WorldError::DuplicateEntityId`.
+    /// Rejects an out-of-grid cell/sub-cell position with `WorldError::InvalidCellPosition`.
     ///
     /// Note: `seed.key` is ignored and overwritten with the newly allocated generational `EntityKey`.
+    /// If the destination region is not loaded yet the entity stays detached and is linked
+    /// by [`Self::relink_entities`] once the region enters the pool.
     pub fn spawn_entity(&mut self, mut seed: WorldEntity) -> Result<EntityKey, WorldError> {
         if seed.dw_id == 0 {
             return Err(WorldError::InvalidEntityId);
         }
         if self.by_dw_id.contains_key(&seed.dw_id) {
             return Err(WorldError::DuplicateEntityId(seed.dw_id));
+        }
+        if !is_valid_position(&seed.spatial) {
+            return Err(WorldError::InvalidCellPosition {
+                cell_x: seed.spatial.cell_x,
+                cell_y: seed.spatial.cell_y,
+                dx_fixed: seed.spatial.dx_fixed,
+                dy_fixed: seed.spatial.dy_fixed,
+            });
         }
 
         let dw_id = seed.dw_id;
@@ -62,10 +97,13 @@ impl WorldState {
         });
         self.by_dw_id.insert(dw_id, key);
 
-        // Link into region cell occupancy if the region is active
+        // Link into the loaded region (active window or pool buffer).
         if let Some(reg) = self.subworld.get_region_mut(spatial.region) {
             reg.add_entity(key, kind, spatial.cell_x, spatial.cell_y);
-            self.entities.get_mut(key).unwrap().region_slot = Some(reg.slot_index);
+            let slot = reg.slot_index();
+            if let Some(entity) = self.entities.get_mut(key) {
+                entity.region_slot = Some(slot);
+            }
         }
 
         Ok(key)
@@ -74,6 +112,10 @@ impl WorldState {
     /// Spawns an entity from a Kingsoft `m_NpcSettingIdx` integer (`+0x3414`).
     ///
     /// Upper 16 bits = `template_id`. Lower 16 bits = `level`.
+    ///
+    /// `at = None` intentionally falls back to region `(0, 0)`, cell `(0, 0)`
+    /// (the local player is created there and snapped by the first `0x25`, see
+    /// `TODO(FEAT-11-05E)`).
     pub fn spawn_from_setting_idx(
         &mut self,
         dw_id: u32,
@@ -144,89 +186,133 @@ impl WorldState {
         self.spawn_entity(entity)
     }
 
-    /// Sets an entity's continuous World Map Pixel Space (MPS) position.
+    /// Sets an entity's continuous World Map Pixel Space (MPS) position from a
+    /// server sync (`0x25` / `0x7E`).
     ///
-    /// Automatically converts MPS to `MapCellCoord` via `jx2_render::coords::mps_to_map`
-    /// and handles cell/region handovers and occupancy updates.
+    /// This is the **server-authoritative** path: unlike client movement it never
+    /// rejects a position. The position is committed even when the destination
+    /// region is not loaded, in which case the entity is detached
+    /// (`region_slot = None`) and re-linked by [`Self::relink_entities`] once the
+    /// region enters the pool. If the entity is the local player, the 3x3 window
+    /// is recentered around the destination first, mirroring `FUN_005568A0`
+    /// (which calls `LoadMap` for the local player before relinking).
     pub fn set_entity_mps_pos(
         &mut self,
         key: EntityKey,
         mps: WorldMpsCoord,
     ) -> Result<(), WorldError> {
         let new_spatial = mps_to_map(mps);
-        self.set_entity_subcell_pos(key, new_spatial)
+        self.apply_position(key, new_spatial, PositionSource::Server)
     }
 
-    /// Sets an entity's discrete Region/Cell and sub-cell position.
+    /// Sets an entity's discrete Region/Cell and sub-cell position from a
+    /// client-side movement step.
     ///
-    /// Atomically updates region entity membership and cell occupancy (`npc_ref` and `monster_ref`).
-    ///
-    /// If the local player crosses into a new region, automatically recenters the 3x3 region window.
-    /// Transactional guarantee: if the destination region is not active or loaded, returns
-    /// `Err(WorldError::RegionNotActive)` and rolls back (leaves entity coordinates and cell refs untouched),
-    /// replicating `KNpc::MoveOneStep` (`VA 0x004A5A00` at `0x004A5EA0..0x004A5ED0`).
+    /// Transactional: if the destination region is not loaded, returns
+    /// `WorldError::RegionNotActive` and leaves coordinates and cell references
+    /// untouched, replicating the `m_RegionIndex == -1` rollback in
+    /// `KNpc::MoveOneStep` (`VA 0x004A5A00`).
     pub fn set_entity_subcell_pos(
         &mut self,
         key: EntityKey,
         new_spatial: MapCellCoord,
     ) -> Result<(), WorldError> {
+        self.apply_position(key, new_spatial, PositionSource::Movement)
+    }
+
+    fn apply_position(
+        &mut self,
+        key: EntityKey,
+        new_spatial: MapCellCoord,
+        source: PositionSource,
+    ) -> Result<(), WorldError> {
         let (old_spatial, kind, is_local) = {
-            let entity = self
-                .entities
-                .get_mut(key)
-                .ok_or(WorldError::InvalidEntityId)?;
+            let entity = self.entities.get(key).ok_or(WorldError::InvalidEntityId)?;
             (entity.spatial, entity.kind, Some(key) == self.local_player)
         };
 
+        if !is_valid_position(&new_spatial) {
+            return Err(WorldError::InvalidCellPosition {
+                cell_x: new_spatial.cell_x,
+                cell_y: new_spatial.cell_y,
+                dx_fixed: new_spatial.dx_fixed,
+                dy_fixed: new_spatial.dy_fixed,
+            });
+        }
+
+        // ---- Same region: move the cell reference in place. ----
         if old_spatial.region == new_spatial.region {
-            // Intra-region cell move
+            if !self.subworld.is_region_loaded(old_spatial.region) {
+                if is_local {
+                    // The local player always owns the window (`FUN_005568A0` -> `LoadMap`).
+                    self.recenter_region_window(old_spatial.region);
+                } else if source == PositionSource::Movement {
+                    // An unlinked NPC cannot move: `KNpc::MoveOneStep` bails out with
+                    // `m_RegionIndex == -1` and leaves the position untouched.
+                    return Err(WorldError::RegionNotActive(old_spatial.region));
+                }
+            }
             if old_spatial.cell_x != new_spatial.cell_x || old_spatial.cell_y != new_spatial.cell_y
             {
                 if let Some(reg) = self.subworld.get_region_mut(new_spatial.region) {
-                    reg.move_cell_ref(
-                        kind,
-                        old_spatial.cell_x,
-                        old_spatial.cell_y,
-                        new_spatial.cell_x,
-                        new_spatial.cell_y,
-                    );
+                    if reg.entities.contains(&key) {
+                        reg.move_cell_ref(
+                            kind,
+                            old_spatial.cell_x,
+                            old_spatial.cell_y,
+                            new_spatial.cell_x,
+                            new_spatial.cell_y,
+                        );
+                    } else {
+                        // Detached/orphaned entity: establish membership instead of
+                        // decrementing a reference it never owned.
+                        reg.add_entity(key, kind, new_spatial.cell_x, new_spatial.cell_y);
+                    }
+                    let slot = reg.slot_index();
+                    if let Some(entity) = self.entities.get_mut(key) {
+                        entity.region_slot = Some(slot);
+                    }
                 }
             }
-            self.entities.get_mut(key).unwrap().spatial = new_spatial;
-        } else {
-            // Cross-region boundary handover
-            // If local player, recenter 3x3 window first so new region becomes active
-            if is_local && !self.subworld.is_region_active(new_spatial.region) {
-                self.recenter_region_window(new_spatial.region);
+            if let Some(entity) = self.entities.get_mut(key) {
+                entity.spatial = new_spatial;
             }
+            return Ok(());
+        }
 
-            // Transactional rollback guard: destination region MUST be active
-            if !self.subworld.is_region_active(new_spatial.region) {
-                return Err(WorldError::RegionNotActive(new_spatial.region));
-            }
+        // ---- Cross-region handover. ----
+        // Local player always drives the window (FUN_005568A0 calls LoadMap).
+        if is_local && !self.subworld.is_region_loaded(new_spatial.region) {
+            self.recenter_region_window(new_spatial.region);
+        }
 
-            // Remove from old region
-            if let Some(old_reg) = self.subworld.get_region_mut(old_spatial.region) {
-                old_reg.remove_entity(key, kind, old_spatial.cell_x, old_spatial.cell_y);
-            }
+        // Client movement must roll back if the destination is still not loaded.
+        if source == PositionSource::Movement && !self.subworld.is_region_loaded(new_spatial.region)
+        {
+            return Err(WorldError::RegionNotActive(new_spatial.region));
+        }
 
-            // Add to new region
-            let new_slot = if let Some(new_reg) = self.subworld.get_region_mut(new_spatial.region) {
-                new_reg.add_entity(key, kind, new_spatial.cell_x, new_spatial.cell_y);
-                Some(new_reg.slot_index)
-            } else {
-                None
-            };
+        // Unlink from the old region (duplicate-safe; no-op when it was evicted).
+        if let Some(old_reg) = self.subworld.get_region_mut(old_spatial.region) {
+            old_reg.remove_entity(key, kind, old_spatial.cell_x, old_spatial.cell_y);
+        }
 
-            // Commit new spatial position and region slot
-            let entity = self.entities.get_mut(key).unwrap();
+        // Commit the new position. The entity is detached until linked below.
+        if let Some(entity) = self.entities.get_mut(key) {
             entity.spatial = new_spatial;
-            entity.region_slot = new_slot;
+            entity.region_slot = None;
+        }
 
-            // Auto-recenter 3x3 window if local player crossed region boundary and not already centered
-            if is_local && self.subworld.center_region != Some(new_spatial.region) {
-                self.recenter_region_window(new_spatial.region);
+        if let Some(new_reg) = self.subworld.get_region_mut(new_spatial.region) {
+            new_reg.add_entity(key, kind, new_spatial.cell_x, new_spatial.cell_y);
+            let slot = new_reg.slot_index();
+            if let Some(entity) = self.entities.get_mut(key) {
+                entity.region_slot = Some(slot);
             }
+        }
+
+        if is_local && self.subworld.center_region != Some(new_spatial.region) {
+            self.recenter_region_window(new_spatial.region);
         }
 
         Ok(())
@@ -235,63 +321,87 @@ impl WorldState {
     /// Handles `S2cSyncWorld` (`0x22`) by clearing previous map entities, resetting the subworld,
     /// setting subworld ID and weather, and loading the new center region and active window.
     ///
-    /// Grounded in Kingsoft packet 0x22 handler (`VA 0x004E2830`): calls `FUN_00494430` first to
-    /// remove all active entities (`KNpcSet::Remove(idx, 1)`), then calls `LoadMap` (`VA 0x005541F0`).
-    /// RegionId packing verified at `VA 0x0055445B` (`rx = id & 0xFFFF`) and `0x0055446A` (`ry = id >> 16`).
+    /// Grounded in the Kingsoft `0x22` handler (`VA 0x004E2830`): it calls `FUN_00494430` first to
+    /// remove all NPCs (`KNpcSet::Remove(idx, 1)`), then `LoadMap` (`VA 0x005541F0`). The packed
+    /// `RegionId` unpack is in `LoadMap` (`rx = id & 0xFFFF`, `ry = id >> 16`).
     pub fn sync_world(&mut self, subworld_id: u32, region_id: u32, weather: u8) {
-        // Reset old world entities and region pool completely
         self.entities.clear();
         self.by_dw_id.clear();
         self.local_player = None;
-        self.subworld.reset();
+        self.subworld.reset(subworld_id, weather);
 
         let center = RegionCoord::from_region_id(region_id);
-        self.subworld.subworld_id = subworld_id;
-        self.subworld.weather = weather;
         self.recenter_region_window(center);
     }
 
     /// Recenters the 3 x 3 active region window around `new_center`.
     ///
-    /// Preserves overlapping regions in the 15-slot pool.
-    /// Remote entities are NEVER despawned from the world state on window shift (resolving finding A1).
-    /// If an entity's region is evicted from the pool, its `region_slot` is set to `None` while remaining
-    /// intact in `entities` and `by_dw_id`.
+    /// Preserves overlapping and buffered regions in the 15-slot pool.
+    /// Remote entities are **never** despawned on a window shift: entities whose
+    /// region is evicted are only detached (`region_slot = None`) and stay in
+    /// `entities` / `by_dw_id`, replicating `FUN_005AFF10`.
+    /// All detached entities whose region is loaded are then re-linked, so an
+    /// entity that was created before its region entered the pool becomes active
+    /// as soon as the region loads.
     pub fn recenter_region_window(&mut self, new_center: RegionCoord) {
-        let detached_entities = self.subworld.recenter_window(new_center);
-
-        for entity_key in detached_entities {
-            if Some(entity_key) == self.local_player {
-                // Local player is immune to detachment; re-link into current active region
-                if let Some(player) = self.entities.get(entity_key) {
-                    if let Some(active_reg) = self.subworld.get_region_mut(player.spatial.region) {
-                        active_reg.add_entity(
-                            entity_key,
-                            player.kind,
-                            player.spatial.cell_x,
-                            player.spatial.cell_y,
-                        );
-                        let slot = active_reg.slot_index;
-                        self.entities.get_mut(entity_key).unwrap().region_slot = Some(slot);
-                    }
-                }
-            } else if let Some(entity) = self.entities.get_mut(entity_key) {
-                // Detach from region pool slot, but KEEP alive in WorldState (replicates FUN_005AFF10)
+        for entity_key in self.subworld.recenter_window(new_center) {
+            if let Some(entity) = self.entities.get_mut(entity_key) {
                 entity.region_slot = None;
+            }
+        }
+        self.relink_entities();
+    }
+
+    /// Re-links every detached entity whose region is currently loaded.
+    ///
+    /// This covers both entities spawned before their region entered the pool and
+    /// entities detached by pool eviction. It is idempotent and safe to call at any
+    /// time (e.g. after movement or protocol handling).
+    pub fn relink_entities(&mut self) {
+        let pending: Vec<(EntityKey, RegionCoord, i32, i32, NpcKind)> = self
+            .entities
+            .iter()
+            .filter(|(_, entity)| entity.region_slot.is_none())
+            .filter(|(_, entity)| self.subworld.is_region_loaded(entity.spatial.region))
+            .map(|(key, entity)| {
+                (
+                    key,
+                    entity.spatial.region,
+                    entity.spatial.cell_x,
+                    entity.spatial.cell_y,
+                    entity.kind,
+                )
+            })
+            .collect();
+
+        for (key, region, cell_x, cell_y, kind) in pending {
+            if let Some(reg) = self.subworld.get_region_mut(region) {
+                reg.add_entity(key, kind, cell_x, cell_y);
+                let slot = reg.slot_index();
+                if let Some(entity) = self.entities.get_mut(key) {
+                    entity.region_slot = Some(slot);
+                }
             }
         }
     }
 
-    /// Returns a reference to the active region matching `coord`, if present in the 3x3 window.
+    /// Returns a reference to the **loaded** region matching `coord`
+    /// (active 3x3 window or pool buffer).
     #[inline]
     pub fn get_region(&self, coord: RegionCoord) -> Option<&KRegion> {
         self.subworld.get_region(coord)
     }
 
-    /// Returns a mutable reference to the active region matching `coord`, if present in the 3x3 window.
+    /// Returns a mutable reference to the **loaded** region matching `coord`.
     #[inline]
     pub fn get_region_mut(&mut self, coord: RegionCoord) -> Option<&mut KRegion> {
         self.subworld.get_region_mut(coord)
+    }
+
+    /// Returns a reference to the region only if it is inside the active 3x3 window.
+    #[inline]
+    pub fn get_active_region(&self, coord: RegionCoord) -> Option<&KRegion> {
+        self.subworld.get_active_region(coord)
     }
 
     /// Retrieves an entity by its generational `EntityKey`.
@@ -309,7 +419,7 @@ impl WorldState {
         self.by_dw_id.get(&dw_id).copied()
     }
 
-    /// Returns the total count of active entities in the world arena.
+    /// Returns the total count of entities in the world arena.
     pub fn entity_count(&self) -> usize {
         self.entities.len()
     }
@@ -334,7 +444,7 @@ impl WorldState {
         }
         if let Some(entity) = self.entities.remove(key) {
             self.by_dw_id.remove(&entity.dw_id);
-            // Unlink from region occupancy
+            // Unlink from region occupancy (no-op when the owning region was evicted).
             if let Some(reg) = self.subworld.get_region_mut(entity.spatial.region) {
                 reg.remove_entity(
                     key,
@@ -350,7 +460,15 @@ impl WorldState {
     }
 
     /// Marks the given entity key as the authoritative local player.
-    pub fn set_local_player(&mut self, key: EntityKey) {
-        self.local_player = Some(key);
+    ///
+    /// Returns `false` (and leaves the previous designation untouched) when `key`
+    /// does not belong to a live entity, preventing a dangling protection key.
+    pub fn set_local_player(&mut self, key: EntityKey) -> bool {
+        if self.entities.contains_key(key) {
+            self.local_player = Some(key);
+            true
+        } else {
+            false
+        }
     }
 }

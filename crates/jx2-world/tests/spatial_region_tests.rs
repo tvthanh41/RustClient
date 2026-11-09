@@ -1,10 +1,11 @@
 use jx2_render::coords::{
-    map_to_mps, mps_to_map, RegionCoord, WorldMpsCoord, REGION_CELL_HEIGHT, REGION_CELL_WIDTH,
+    map_to_mps, mps_to_map, MapCellCoord, RegionCoord, WorldMpsCoord, REGION_CELL_HEIGHT,
+    REGION_CELL_WIDTH,
 };
 use jx2_world::{
-    FiveElementSeries, KRegion, KSubWorld, NpcKind, NpcTemplate, NpcTemplateTable, WorldError,
-    WorldState, COLLISION_CLEAR, COLLISION_MONSTER, COLLISION_NPC, DIR_EAST, DIR_NORTH, DIR_SOUTH,
-    DIR_WEST,
+    EntityKey, FiveElementSeries, KRegion, KSubWorld, NpcKind, NpcTemplate, NpcTemplateTable,
+    WorldError, WorldState, COLLISION_CLEAR, COLLISION_MONSTER, COLLISION_NPC, DIR_EAST, DIR_NORTH,
+    DIR_SOUTH, DIR_WEST,
 };
 
 fn make_test_table() -> NpcTemplateTable {
@@ -223,7 +224,7 @@ fn recentering_3x3_window_preserves_remote_entities_and_buffers_in_pool() {
     let player_key = world
         .spawn_from_setting_idx(1, 0x0001_0050, Some((p_mps.x, p_mps.y)))
         .expect("Spawn local player");
-    world.set_local_player(player_key);
+    assert!(world.set_local_player(player_key));
 
     // 2. Remote Entity 1 in East region (11, 10)
     let r1_mps = WorldMpsCoord::new_2d(11 * 512 + 100, 10 * 1024 + 100);
@@ -271,6 +272,22 @@ fn recentering_3x3_window_preserves_remote_entities_and_buffers_in_pool() {
     assert_eq!(world.get_by_dw_id(3), Some(r2_key));
     assert!(world.get(r1_key).is_some());
     assert_eq!(world.entity_count(), 3);
+
+    // Shift back West: the region is re-created and the detached entity is
+    // re-linked at its original cell by the relink pass.
+    world.recenter_region_window(RegionCoord::new(9, 10));
+    let reg_back = world.get_region(RegionCoord::new(9, 10)).unwrap();
+    assert!(
+        reg_back.entities.contains(&r2_key),
+        "Detached entity must be re-linked when its region reloads"
+    );
+    let r2_spatial = world.get(r2_key).unwrap().spatial;
+    assert_eq!(reg_back.npc_ref(r2_spatial.cell_x, r2_spatial.cell_y), 1);
+    assert_eq!(
+        world.get(r2_key).unwrap().region_slot,
+        Some(reg_back.slot_index()),
+        "region_slot must track the owning pool slot"
+    );
 }
 
 #[test]
@@ -288,7 +305,7 @@ fn sync_world_clears_old_entities_and_resets_subworld() {
     let key2 = world
         .spawn_from_setting_idx(1002, 0x0001_0001, Some((5 * 512 + 20, 5 * 1024 + 20)))
         .unwrap();
-    world.set_local_player(key1);
+    assert!(world.set_local_player(key1));
 
     assert_eq!(world.entity_count(), 2);
     assert_eq!(world.local_player, Some(key1));
@@ -430,9 +447,11 @@ fn handover_transactional_rollback_when_target_region_not_active() {
     let reg_11 = world.get_region(RegionCoord::new(11, 10)).unwrap();
     assert_eq!(reg_11.npc_ref(15, 10), 1);
 
-    // Try moving East into region (12, 10), which is NOT active in the 3x3 window
+    // Try moving East into region (12, 10), which is NOT active in the 3x3 window.
+    // This is the client movement path (`set_entity_subcell_pos`); the server-snap
+    // path is exercised separately in `server_snap_commits_position_when_region_is_not_loaded`.
     let out_of_bounds_mps = WorldMpsCoord::new_2d(12 * 512 + 10, 10 * 1024 + 10 * 32 + 10);
-    let result = world.set_entity_mps_pos(key, out_of_bounds_mps);
+    let result = world.set_entity_subcell_pos(key, mps_to_map(out_of_bounds_mps));
 
     // Must return RegionNotActive error
     match result {
@@ -489,9 +508,10 @@ fn add_and_remove_entity_are_symmetric_and_prevent_counter_leaks() {
 fn golden_test_packed_region_id_matches_disassembly() {
     // Finding A7 Verification
     // Ground truth from z_unpacked.exe:
-    // VA 0x0055445B: and edx, 0xFFFF (rx)
-    // VA 0x0055446A: shr ecx, 0x10; and ecx, 0xFFFF (ry)
-    // VA 0x005AD3D0: (ry << 16) | (rx & 0xFFFF)
+    // - KSubWorld::LoadMap (0x005541F0) unpacks the argument in the block starting
+    //   at 0x0055445B: `rx = id & 0xFFFF`, `ry = (id >> 16) & 0xFFFF`.
+    // - FUN_005AD3B0 (KRegion::Init) repacks at 0x005AD3D0 (`SHL ECX,0x10`) and
+    //   ORs the low 16 bits: `(ry << 16) | (rx & 0xFFFF)`.
     let coord = RegionCoord::new(0x0123, 0x0456);
     let packed = coord.region_id();
     assert_eq!(packed, 0x0456_0123);
@@ -533,4 +553,164 @@ fn negative_and_boundary_coordinates_handled_correctly() {
     let reg_neg = world.get_region(RegionCoord::new(-1, -1)).unwrap();
     assert!(reg_neg.entities.contains(&key));
     assert_eq!(reg_neg.npc_ref(ent.spatial.cell_x, ent.spatial.cell_y), 1);
+}
+
+#[test]
+fn server_snap_commits_position_when_region_is_not_loaded() {
+    let table = make_test_table();
+    let mut world = WorldState::new(table);
+    world.recenter_region_window(RegionCoord::new(10, 10));
+
+    let key = world
+        .spawn_from_setting_idx(601, 0x0001_0001, Some((10 * 512 + 10, 10 * 1024 + 10)))
+        .unwrap();
+
+    // 0x25 / 0x7E style snap far outside the window: must commit, not be rejected.
+    let target = WorldMpsCoord::new_2d(30 * 512 + 10, 30 * 1024 + 10);
+    world
+        .set_entity_mps_pos(key, target)
+        .expect("server snap must commit");
+
+    let (region, slot, cell) = {
+        let ent = world.get(key).unwrap();
+        (
+            ent.spatial.region,
+            ent.region_slot,
+            (ent.spatial.cell_x, ent.spatial.cell_y),
+        )
+    };
+    assert_eq!(region, RegionCoord::new(30, 30));
+    assert_eq!(slot, None, "unloaded destination => detached, not rejected");
+    assert_eq!(world.get(key).unwrap().mps_pos(), target);
+
+    // Loading the region re-links the entity at the server position.
+    world.recenter_region_window(RegionCoord::new(30, 30));
+    let reg = world.get_region(RegionCoord::new(30, 30)).unwrap();
+    assert!(reg.entities.contains(&key));
+    assert_eq!(reg.npc_ref(cell.0, cell.1), 1);
+    assert_eq!(world.get(key).unwrap().region_slot, Some(reg.slot_index()));
+}
+
+#[test]
+fn spawn_before_region_load_is_relinked_on_recenter() {
+    let table = make_test_table();
+    let mut world = WorldState::new(table);
+
+    // No window loaded yet: region (20, 20) does not exist.
+    let key = world
+        .spawn_from_setting_idx(701, 0x0001_0001, Some((20 * 512 + 10, 20 * 1024 + 10)))
+        .unwrap();
+    assert_eq!(world.get(key).unwrap().region_slot, None);
+    assert_eq!(world.entity_count(), 1);
+
+    world.recenter_region_window(RegionCoord::new(20, 20));
+
+    let reg = world.get_region(RegionCoord::new(20, 20)).unwrap();
+    assert!(reg.entities.contains(&key));
+    let cell = {
+        let ent = world.get(key).unwrap();
+        (ent.spatial.cell_x, ent.spatial.cell_y)
+    };
+    assert_eq!(reg.npc_ref(cell.0, cell.1), 1);
+    assert_eq!(world.get(key).unwrap().region_slot, Some(reg.slot_index()));
+}
+
+#[test]
+fn detached_intra_region_move_then_recenter_links_at_new_cell_only() {
+    let table = make_test_table();
+    let mut world = WorldState::new(table);
+
+    let key = world
+        .spawn_from_setting_idx(702, 0x0001_0001, Some((20 * 512, 20 * 1024)))
+        .unwrap();
+    assert_eq!(world.get(key).unwrap().region_slot, None);
+
+    // Client movement inside an unloaded region is rejected (KNpc::MoveOneStep bail-out).
+    assert!(matches!(
+        world.set_entity_subcell_pos(key, MapCellCoord::new(RegionCoord::new(20, 20), 1, 0)),
+        Err(WorldError::RegionNotActive(_))
+    ));
+
+    // Server sync is authoritative: it commits the same-region cell change and stays detached.
+    world
+        .set_entity_mps_pos(key, WorldMpsCoord::new_2d(20 * 512 + 32, 20 * 1024))
+        .expect("server snap inside an unloaded region must commit");
+    let spatial = world.get(key).unwrap().spatial;
+    assert_eq!((spatial.cell_x, spatial.cell_y), (1, 0));
+    assert_eq!(world.get(key).unwrap().region_slot, None);
+
+    // Loading the region links the entity exactly once, at the new cell.
+    world.recenter_region_window(RegionCoord::new(20, 20));
+    let reg = world.get_region(RegionCoord::new(20, 20)).unwrap();
+    assert!(reg.entities.contains(&key));
+    assert_eq!(reg.npc_ref(1, 0), 1);
+    assert_eq!(
+        reg.npc_ref(0, 0),
+        0,
+        "the old cell must not keep a phantom reference"
+    );
+}
+
+#[test]
+fn invalid_cell_positions_are_rejected() {
+    let table = make_test_table();
+    let mut world = WorldState::new(table);
+    world.recenter_region_window(RegionCoord::new(10, 10));
+
+    let key = world
+        .spawn_from_setting_idx(801, 0x0001_0001, Some((10 * 512, 10 * 1024)))
+        .unwrap();
+
+    let bad_cell = MapCellCoord::new(RegionCoord::new(10, 10), REGION_CELL_WIDTH, 0);
+    assert!(matches!(
+        world.set_entity_subcell_pos(key, bad_cell),
+        Err(WorldError::InvalidCellPosition { .. })
+    ));
+
+    let bad_subcell = MapCellCoord::with_subcell(RegionCoord::new(10, 10), 0, 0, 0x8000, 0);
+    assert!(matches!(
+        world.set_entity_subcell_pos(key, bad_subcell),
+        Err(WorldError::InvalidCellPosition { .. })
+    ));
+
+    // Rejected moves must not have touched position or occupancy.
+    assert_eq!(
+        world.get(key).unwrap().spatial,
+        MapCellCoord::new(RegionCoord::new(10, 10), 0, 0)
+    );
+    let reg = world.get_region(RegionCoord::new(10, 10)).unwrap();
+    assert_eq!(reg.npc_ref(0, 0), 1);
+}
+
+#[test]
+fn set_local_player_rejects_unknown_key() {
+    let table = make_test_table();
+    let mut world = WorldState::new(table);
+    assert!(!world.set_local_player(EntityKey::default()));
+    assert_eq!(world.local_player, None);
+}
+
+#[test]
+fn loaded_region_is_visible_but_not_active_after_shift() {
+    let mut subworld = KSubWorld::new(1);
+    subworld.recenter_window(RegionCoord::new(10, 10));
+    subworld.recenter_window(RegionCoord::new(11, 10));
+
+    assert!(subworld.is_region_loaded(RegionCoord::new(9, 10)));
+    assert!(!subworld.is_region_active(RegionCoord::new(9, 10)));
+    assert!(subworld.get_region(RegionCoord::new(9, 10)).is_some());
+    assert!(subworld
+        .get_active_region(RegionCoord::new(9, 10))
+        .is_none());
+}
+
+#[test]
+fn extreme_region_coordinates_do_not_panic() {
+    let mut subworld = KSubWorld::new(1);
+    let extreme = RegionCoord::new(i32::MAX, i32::MIN);
+    subworld.recenter_window(extreme);
+
+    assert!(subworld.is_region_active(extreme));
+    let reg = subworld.get_active_region(extreme).unwrap();
+    assert_eq!(reg.origin_mps, (i32::MAX, i32::MIN));
 }

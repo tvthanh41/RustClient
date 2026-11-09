@@ -85,15 +85,19 @@ impl RegionCoord {
     }
 
     /// Left boundary in Map Pixel Space (MPS): `rx * 512 = rx << 9`.
+    ///
+    /// Saturating: an out-of-range coordinate cannot overflow (and panic in debug builds).
     #[inline]
     pub const fn left_mps(&self) -> i32 {
-        self.rx << 9
+        self.rx.saturating_mul(512)
     }
 
     /// Top boundary in Map Pixel Space (MPS): `ry * 1024 = ry << 10`.
+    ///
+    /// Saturating: an out-of-range coordinate cannot overflow.
     #[inline]
     pub const fn top_mps(&self) -> i32 {
-        self.ry << 10
+        self.ry.saturating_mul(1024)
     }
 
     /// Computes the 8 surrounding neighbor regions matching the exact `m_nConnectRegion[8]` order
@@ -107,15 +111,17 @@ impl RegionCoord {
     /// - `[6]`: East `(rx + 1, ry)`
     /// - `[7]`: South-East `(rx + 1, ry + 1)`
     pub fn neighbors_8(&self) -> [RegionCoord; 8] {
+        let rx = self.rx;
+        let ry = self.ry;
         [
-            RegionCoord::new(self.rx, self.ry + 1),
-            RegionCoord::new(self.rx - 1, self.ry + 1),
-            RegionCoord::new(self.rx - 1, self.ry),
-            RegionCoord::new(self.rx - 1, self.ry - 1),
-            RegionCoord::new(self.rx, self.ry - 1),
-            RegionCoord::new(self.rx + 1, self.ry - 1),
-            RegionCoord::new(self.rx + 1, self.ry),
-            RegionCoord::new(self.rx + 1, self.ry + 1),
+            RegionCoord::new(rx, ry.saturating_add(1)),
+            RegionCoord::new(rx.saturating_sub(1), ry.saturating_add(1)),
+            RegionCoord::new(rx.saturating_sub(1), ry),
+            RegionCoord::new(rx.saturating_sub(1), ry.saturating_sub(1)),
+            RegionCoord::new(rx, ry.saturating_sub(1)),
+            RegionCoord::new(rx.saturating_add(1), ry.saturating_sub(1)),
+            RegionCoord::new(rx.saturating_add(1), ry),
+            RegionCoord::new(rx.saturating_add(1), ry.saturating_add(1)),
         ]
     }
 }

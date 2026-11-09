@@ -279,9 +279,15 @@ Inside `s2c_NpcPosMinSync` (`0x25`, `VA 0x004e4c3a..0x004e4e9d`). `s2c_NpcMinSyn
 - **Sub-Cell Fixed-Point Offset (`m_OffX`, `m_OffY`):**
   - Stored in `Q16.10` fixed-point within a cell: `1 MPS unit = 1024 (0x400)` sub-cell units (`<< 10`).
   - Full cell width/height (`32` MPS units) = `32 * 1024 = 32,768 (0x8000)` sub-cell units.
-  - Verified in `KNpc::GetMpsPos` (`VA 0x0049d460`) and `KSubWorld::Mps2Map` (`VA 0x0052bc60`):
+  - Reconstructed from `KNpc::MoveOneStep` (`VA 0x004A5A00`: the cell wrap is `m_MapX ± 16`,
+    `m_MapY ± 32`, `m_OffX/m_OffY ± 0x8000`) and `KRegion::Init` (`VA 0x005AD3B0`: origin
+    `(rx << 9, ry << 10)`):
+    > **Correction (2026-11-09):** the earlier citations `KSubWorld::Mps2Map (VA 0x0052BC60)` /
+    > `Map2Mps (VA 0x0052BC00)` are **not** function entries in `z_unpacked.exe`; that address range
+    > is `KItemAttribute` code. The formulas below are the verified reconstruction, not a single
+    > client function.
     ```c
-    // Mps2Map (VA 0x0052bc60):
+    // Mps2Map (reconstructed):
     cell_x = mps_x >> 5;
     cell_y = mps_y >> 5;
     region_x = cell_x >> 4;          // mps_x >> 9
@@ -291,7 +297,7 @@ Inside `s2c_NpcPosMinSync` (`0x25`, `VA 0x004e4c3a..0x004e4e9d`). `s2c_NpcMinSyn
     off_x = (mps_x & 0x1F) << 10;    // 0..0x7C00
     off_y = (mps_y & 0x1F) << 10;    // 0..0x7C00
     ```
-    And inverse `Map2Mps` (`VA 0x0052bc00`):
+    And inverse `Map2Mps`:
     ```c
     mps_x = ((region_x * 16 + map_x) << 5) + (off_x >> 10);
     mps_y = ((region_y * 32 + map_y) << 5) + (off_y >> 10);
@@ -319,7 +325,7 @@ Inside `s2c_NpcPosMinSync` (`0x25`, `VA 0x004e4c3a..0x004e4e9d`). `s2c_NpcMinSyn
   - `AddNpcRef`: `FUN_005AEB60` (`VA 0x005AEB60`, mode 0 for normal NPC, mode 2 with 3x3 footprint for Monster; called by `KNpc::AddToRegion` at `VA 0x004AC0D0`).
   - `DecNpcRef`: `FUN_005AF2E0` (`VA 0x005AF2E0`, called by `KNpc::RemoveFromRegion` at `VA 0x004AC030`).
   - `CellCollision`: `FUN_005AEA50` (`VA 0x005AEA50`: checks `+0x4E0 > 0` $\to$ returns 5; `+0x0E0 > 0` $\to$ returns 4; else 0).
-  - Rollback in `KNpc::MoveOneStep`: `VA 0x004A5A00` (`0x004A5EA0..0x004A5ED0` rolls back all coordinates and re-increments old cell if destination region slot is -1).
+  - Rollback in `KNpc::MoveOneStep` (`VA 0x004A5A00`, the `m_RegionIndex == -1` branch): restores `m_RegionIndex`, `m_MapX`, `m_MapY`, `m_OffX`, `m_OffY` and re-increments the old cell before returning `0`. (The earlier `0x004A5EA0..0x004A5ED0` range is not instruction-aligned and is removed.)
   - Map teardown: Packet `0x22` handler (`VA 0x004E2830`) calls `FUN_00494430` to remove all active NPCs via `KNpcSet::Remove(idx, 1)` at `VA 0x004944E0` before calling `LoadMap`.
 
 ---
@@ -624,7 +630,7 @@ These are intentionally **not** guessed into the specs; FEAT-11 scopes them out 
 | `TODO(FEAT-11-05F)` | Direct `Run` command source (`0x26`/`0x60`/`0x61`) | `0x26` cmd 2 maps to `Walk`; `Run` remains synthetic-only until verified |
 | `TODO(FEAT-11-04A)` | `0x20`/`0x21`/`0x28` residual opcode naming/framing audit | Keep current variants with a TODO; not used by FEAT-11 |
 | `TODO(FEAT-11-06-ANIM)` / `TODO(FEAT-11-06A/B)` | Missing `LogicalAction` clips; pet master resolution; peace-mode source | Approximate actions, base table for pets, treat peace mode as Neutral |
-| `TODO(FEAT-11-02A)` | `0x22` `dwRegionIdx` is packed `RegionId` vs linear region index | Use `RegionCoord::from_region_id` with a golden test; revisit if `LoadMap` proves index |
+| ~~`TODO(FEAT-11-02A)`~~ | **Resolved 2026-11-09:** `0x22` `dwRegionIdx` is the packed `RegionId`. `LoadMap` (`VA 0x005541F0`) unpacks `rx = id & 0xFFFF`, `ry = id >> 16`; `FUN_005AD3B0` repacks `(ry << 16) | (rx & 0xFFFF)`. | Closed; covered by `golden_test_packed_region_id_matches_disassembly` (Task-11-02 AC-12). |
 | `TODO(FEAT-12-OBJECTS-MISSILES)` | `0x2b..0x2d` object/missile codecs | Mark `Unsupported`/`RawUnknown`; do not leave the old wrong `Fixed` parsers active |
 | `TODO(FEAT-11-01A)` | `update_c.pak` `npcs.txt` is ASCII-hex/encoded; VFS returns it verbatim | Load `settings_c.pak` → `settings.pak`; defer `update_c` decoding |
 | `TODO(FEAT-11-01B)` | `npcs.txt` columns `7..9` timing semantics, col 24 AI type, col 38 drop count, `STR_*` name resolution via `npc_replace_name_*.txt` | Parse only verified columns; leave others unparsed |

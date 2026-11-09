@@ -95,7 +95,7 @@ flowchart TD
 These are tracked as code TODOs (see [`RE-FINDINGS.md`](RE-FINDINGS.md) §9) and must not be guessed:
 
 - `TODO(FEAT-11-01A/B/C)` — `update_c.pak` hex `npcs.txt`, unparsed template columns, run/jump/stature/frame fallbacks.
-- `TODO(FEAT-11-02A)` — `0x22` `region_id` packed vs linear index.
+- ~~`TODO(FEAT-11-02A)`~~ — **Resolved 2026-11-09:** `0x22` `region_id` is the packed `RegionId` (`LoadMap` `VA 0x005541F0`); covered by Task-11-02 AC-12.
 - `TODO(FEAT-11-04A)` — `0x20`/`0x21`/`0x28` residual opcode audit.
 - `TODO(FEAT-11-05A)` — `0x24` equipment slot names, tong/stall/camp/life/doing.
 - `TODO(FEAT-11-05B)` — `0x40` `+0x11..+0x18` state flags.

@@ -189,7 +189,8 @@ pub struct WorldEntity {
     pub target_mps: Option<(i32, i32)>,
     /// Detailed spatial coordinate inside the world grid (Region, Cell, subcell Q22.10 offset).
     pub spatial: MapCellCoord,
-    /// Slot index within the active region window.
+    /// Pool slot index (`0..=14`) of the `KRegion` that currently owns this entity,
+    /// or `None` while the entity is detached from every loaded region.
     pub region_slot: Option<usize>,
     pub last_active_tick: Option<u64>,
 }
