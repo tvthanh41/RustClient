@@ -6,17 +6,28 @@ new_key_type! {
 }
 
 /// NPC category mapped from `Loại hình NPC` column and legacy `KNpc::m_Kind` (`+0x108`).
-#[repr(u8)]
+///
+/// Preserves Kingsoft 16x16 relation matrix indices (0..15) as well as arbitrary raw kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NpcKind {
-    CombatNpc = 0,
-    MonsterLow = 3,
-    Monster = 4,
-    Player = 5,
-    Dialoger = 6,
-    Pet = 7,
-    Guard = 8,
-    Unknown = 0xFF,
+    CombatNpc,  // 0
+    Kind1,      // 1
+    Kind2,      // 2 (shipped in npcs.txt)
+    MonsterLow, // 3
+    Monster,    // 4
+    Player,     // 5
+    Dialoger,   // 6
+    Pet,        // 7
+    Guard,      // 8
+    Kind9,      // 9
+    Kind10,     // 10 (shipped in npcs.txt)
+    Kind11,     // 11 (shipped in npcs.txt)
+    Kind12,     // 12
+    Kind13,     // 13
+    Kind14,     // 14 (shipped in npcs.txt)
+    Kind15,     // 15
+    Other(u8),
+    Unknown,
 }
 
 impl NpcKind {
@@ -24,12 +35,22 @@ impl NpcKind {
     pub fn from_raw(val: i32) -> Self {
         match val {
             0 => Self::CombatNpc,
+            1 => Self::Kind1,
+            2 => Self::Kind2,
             3 => Self::MonsterLow,
             4 => Self::Monster,
             5 => Self::Player,
             6 => Self::Dialoger,
             7 => Self::Pet,
             8 => Self::Guard,
+            9 => Self::Kind9,
+            10 => Self::Kind10,
+            11 => Self::Kind11,
+            12 => Self::Kind12,
+            13 => Self::Kind13,
+            14 => Self::Kind14,
+            15 => Self::Kind15,
+            x if (0..=255).contains(&x) => Self::Other(x as u8),
             _ => Self::Unknown,
         }
     }
@@ -38,13 +59,33 @@ impl NpcKind {
     pub fn to_raw(self) -> i32 {
         match self {
             Self::CombatNpc => 0,
+            Self::Kind1 => 1,
+            Self::Kind2 => 2,
             Self::MonsterLow => 3,
             Self::Monster => 4,
             Self::Player => 5,
             Self::Dialoger => 6,
             Self::Pet => 7,
             Self::Guard => 8,
-            Self::Unknown => 0xFF,
+            Self::Kind9 => 9,
+            Self::Kind10 => 10,
+            Self::Kind11 => 11,
+            Self::Kind12 => 12,
+            Self::Kind13 => 13,
+            Self::Kind14 => 14,
+            Self::Kind15 => 15,
+            Self::Other(x) => x as i32,
+            Self::Unknown => -1,
+        }
+    }
+
+    /// Returns the 0..16 index for Kingsoft's `g_RelationTable[kind * 16 + target_kind]` if valid.
+    pub fn relation_index(self) -> Option<usize> {
+        let raw = self.to_raw();
+        if (0..16).contains(&raw) {
+            Some(raw as usize)
+        } else {
+            None
         }
     }
 }
@@ -94,7 +135,9 @@ pub struct NpcTemplate {
     pub template_id: u16,
     pub name: String,
     pub kind: NpcKind,
+    /// Defensive five-element series mapped from Col 2 (`Ngũ hành phòng ngự`).
     pub series_def: FiveElementSeries,
+    /// Offensive five-element series mapped from Col 3 (`Ngũ hành tấn công`), consumed in FEAT-13 combat calculations.
     pub series_atk: FiveElementSeries,
     pub life_max: u32,
     pub walk_speed: u16,

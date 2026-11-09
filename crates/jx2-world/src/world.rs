@@ -37,6 +37,8 @@ impl WorldState {
     ///
     /// Rejects `dw_id == 0` with `WorldError::InvalidEntityId`.
     /// Rejects duplicate `dw_id` with `WorldError::DuplicateEntityId`.
+    ///
+    /// Note: `seed.key` is ignored and overwritten with the newly allocated generational `EntityKey`.
     pub fn spawn_entity(&mut self, mut seed: WorldEntity) -> Result<EntityKey, WorldError> {
         if seed.dw_id == 0 {
             return Err(WorldError::InvalidEntityId);
@@ -85,13 +87,17 @@ impl WorldState {
         };
         let jump_speed = 20;
 
+        // NOTE: entity.series is provisionally initialized from template.series_def;
+        // authoritative runtime series will be updated when S2C 0x24 arrives in Task-11-05 (+0x18).
+        let series = template.series_def;
+
         let entity = WorldEntity {
             key: EntityKey::default(),
             dw_id,
             template_id,
             level,
             kind: template.kind,
-            series: template.series_def,
+            series,
             camp: 0,
             current_camp: 0,
             name: template.name.clone(),
@@ -152,6 +158,8 @@ impl WorldState {
     }
 
     /// Removes an entity by `EntityKey`, clearing its `dw_id` mapping.
+    ///
+    /// If the removed entity is currently designated as `local_player`, `self.local_player` is reset to `None`.
     pub fn remove_entity(&mut self, key: EntityKey) -> Option<WorldEntity> {
         if Some(key) == self.local_player {
             self.local_player = None;

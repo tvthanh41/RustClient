@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use slotmap::Key;
+
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
     FiveElementSeries, NpcKind, NpcTemplate, NpcTemplateTable, WorldError, WorldState,
@@ -45,10 +47,10 @@ fn make_synthetic_table() -> NpcTemplateTable {
         template_id: 4,
         name: "Cọc gỗ".to_string(),
         kind: NpcKind::MonsterLow,
-        series_def: FiveElementSeries::Wood,
-        series_atk: FiveElementSeries::Wood,
+        series_def: FiveElementSeries::Metal,
+        series_atk: FiveElementSeries::Metal,
         life_max: 120,
-        walk_speed: 8,
+        walk_speed: 0, // Legitimate stationary dummy
         npc_res_type: "木人桩".to_string(),
         replace_res: String::new(),
     });
@@ -85,13 +87,13 @@ fn real_settings_npcs_txt_loads_templates_and_populates_spawned_entity() {
     );
 
     // AC-2: Template 4 decodes to TCVN3 name containing "Cọc gỗ" (木人桩),
-    // kind == NpcKind::MonsterLow, non-empty GBK npc_res_type, a non-panicking life_max, positive walk_speed.
+    // kind == NpcKind::MonsterLow, non-empty GBK npc_res_type, a non-panicking life_max,
+    // legitimate stationary walk_speed == 0, series_def == Metal (0=Không/Metal), series_atk == Metal.
     let t4 = world
         .templates
         .get(4)
         .cloned()
         .expect("Template 4 must exist");
-    println!("Template 4: {:?}", t4);
     assert!(
         t4.name.to_lowercase().contains("cọc gỗ"),
         "Template 4 name expected to contain 'cọc gỗ', got '{}'",
@@ -106,9 +108,19 @@ fn real_settings_npcs_txt_loads_templates_and_populates_spawned_entity() {
         t4.npc_res_type, "木人桩",
         "Template 4 npc_res_type must be 木人桩"
     );
-    assert!(
-        t4.walk_speed > 0,
-        "Template 4 walk_speed must be positive (fallback 8)"
+    assert_eq!(
+        t4.walk_speed, 0,
+        "Template 4 stationary walk_speed must be 0 (Finding 2)"
+    );
+    assert_eq!(
+        t4.series_def,
+        FiveElementSeries::Metal,
+        "Template 4 series_def must be read from Col 2"
+    );
+    assert_eq!(
+        t4.series_atk,
+        FiveElementSeries::Metal,
+        "Template 4 series_atk must be read from Col 3 (Finding 1 & 9)"
     );
 
     // Spawn an entity from real template 4
@@ -123,10 +135,60 @@ fn real_settings_npcs_txt_loads_templates_and_populates_spawned_entity() {
     assert_eq!(entity.level, 10);
     assert_eq!(entity.kind, NpcKind::MonsterLow);
     assert_eq!(entity.npc_res_type, t4.npc_res_type);
-    assert_eq!(entity.walk_speed, t4.walk_speed);
+    assert_eq!(entity.walk_speed, 0);
     assert_eq!(entity.spawn_mps, Some((1000, 2000)));
     assert_eq!(entity.life_percent, 100);
     assert_eq!(entity.doing, 1); // Stand
+}
+
+#[test]
+fn real_assets_preserve_raw_kinds_and_five_elements() {
+    let Some(client_dir) = get_client_dir() else {
+        eprintln!("Skipping real assets test: client directory not found");
+        return;
+    };
+
+    let vfs = load_real_vfs(&client_dir);
+    let world = WorldState::from_vfs(&vfs).expect("WorldState::from_vfs must succeed");
+
+    // Finding 3: Raw kinds 2, 10, 11, 14 exist in the shipped npcs.txt
+    let mut found_kind2 = 0;
+    let mut found_kind10 = 0;
+    let mut found_kind11 = 0;
+    let mut found_kind14 = 0;
+
+    for id in 1..=world.templates.len() as u16 {
+        if let Some(t) = world.templates.get(id) {
+            match t.kind {
+                NpcKind::Kind2 => {
+                    found_kind2 += 1;
+                    assert_eq!(t.kind.to_raw(), 2);
+                    assert_eq!(t.kind.relation_index(), Some(2));
+                }
+                NpcKind::Kind10 => {
+                    found_kind10 += 1;
+                    assert_eq!(t.kind.to_raw(), 10);
+                    assert_eq!(t.kind.relation_index(), Some(10));
+                }
+                NpcKind::Kind11 => {
+                    found_kind11 += 1;
+                    assert_eq!(t.kind.to_raw(), 11);
+                    assert_eq!(t.kind.relation_index(), Some(11));
+                }
+                NpcKind::Kind14 => {
+                    found_kind14 += 1;
+                    assert_eq!(t.kind.to_raw(), 14);
+                    assert_eq!(t.kind.relation_index(), Some(14));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    assert!(found_kind2 > 0, "Kind 2 must exist in npcs.txt");
+    assert!(found_kind10 > 0, "Kind 10 must exist in npcs.txt");
+    assert!(found_kind11 > 0, "Kind 11 must exist in npcs.txt");
+    assert!(found_kind14 > 0, "Kind 14 must exist in npcs.txt");
 }
 
 #[test]
@@ -137,11 +199,32 @@ fn player_setting_ini_loads_walk_and_run_speeds() {
     };
 
     let vfs = load_real_vfs(&client_dir);
-    let table = NpcTemplateTable::from_vfs(&vfs).expect("Load templates from VFS");
 
-    // AC-2: player speeds in shipped 2021 client are walk == 5, run == 14
-    assert_eq!(table.player_walk_speed, 5, "Player walk speed must be 5");
-    assert_eq!(table.player_run_speed, 14, "Player run speed must be 14");
+    // Finding 4: Standalone parser without INI returns default 8/8
+    let raw_bytes = vfs
+        .read_file("\\settings\\npcs.txt")
+        .expect("Read npcs.txt");
+    let standalone_table =
+        jx2_world::NpcTableParser::parse(&raw_bytes).expect("Parse npcs.txt standalone");
+    assert_eq!(
+        standalone_table.player_walk_speed, 8,
+        "Standalone parser must yield engine default 8"
+    );
+    assert_eq!(
+        standalone_table.player_run_speed, 8,
+        "Standalone parser must yield engine default 8"
+    );
+
+    // from_vfs loads player_setting.ini and overrides speeds to 5 and 14
+    let table = NpcTemplateTable::from_vfs(&vfs).expect("Load templates from VFS");
+    assert_eq!(
+        table.player_walk_speed, 5,
+        "Player walk speed must be 5 from player_setting.ini"
+    );
+    assert_eq!(
+        table.player_run_speed, 14,
+        "Player run speed must be 14 from player_setting.ini"
+    );
 }
 
 #[test]
@@ -164,7 +247,7 @@ fn spawn_from_setting_idx_decodes_template_id_and_level() {
     assert_eq!(ent.kind, NpcKind::MonsterLow);
     assert_eq!(ent.name, "Cọc gỗ");
     assert_eq!(ent.npc_res_type, "木人桩");
-    assert_eq!(ent.walk_speed, 8);
+    assert_eq!(ent.walk_speed, 0); // Stationary dummy
     assert_eq!(ent.run_speed, 12); // fallback for non-player
     assert_eq!(ent.jump_speed, 20); // fallback jump speed
     assert_eq!(ent.life_percent, 100);
@@ -193,15 +276,27 @@ fn dw_id_index_and_generation_after_slot_reuse() {
         "Old key1 must be None after removal"
     );
 
-    // Spawn a second entity which may reuse the slot
+    // Spawn a second entity which reuses the same SlotMap slot
     let key2 = world
         .spawn_from_setting_idx(1002, 0x0004_0002, None)
         .expect("Spawn entity 2");
 
-    // AC-4: Stale EntityKey returns None after slot reuse, while dw_id index points to new generation
+    // Finding 10: Explicitly prove slot reuse and generation bumping
+    let d1 = key1.data().as_ffi();
+    let d2 = key2.data().as_ffi();
+    let slot_idx1 = d1 as u32;
+    let slot_idx2 = d2 as u32;
+    let gen1 = d1 >> 32;
+    let gen2 = d2 >> 32;
+
+    assert_eq!(
+        slot_idx1, slot_idx2,
+        "key2 must reuse the exact same slot index as key1"
+    );
+    assert_ne!(gen1, gen2, "key2 must have a bumped generation counter");
     assert_ne!(
         key1, key2,
-        "Generations must differ even if underlying slot index is reused"
+        "Generations must differ even though underlying slot index is reused"
     );
     assert!(
         world.get(key1).is_none(),

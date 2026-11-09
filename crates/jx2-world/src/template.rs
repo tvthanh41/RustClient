@@ -16,7 +16,7 @@ impl NpcTableParser {
     /// Respects KTabFile format rules:
     /// - Physical line 0 is the column header.
     /// - Physical lines 1..7 are the value-legend block (`0=NPC chiến đấu`, `1=Kim`, ...).
-    /// - Data starts at the first line where column 11 (`NpcResType`) is non-empty and column 2 (`Kind`) parses as an integer.
+    /// - Data starts at the first line where column 10 (`NpcResType`) is non-empty and column 1 (`Kind`) parses as an integer.
     /// - That first data row is treated as KTabFile row 1 (skipped, matching `KNpcTemplate::Init` at `VA 0x005b2e70`).
     /// - Loaded data rows begin at row 2, with `template_id = row - 1`.
     /// - Name is decoded via TCVN3; `NpcResType` and `ReplaceRes` are decoded via GBK.
@@ -53,37 +53,42 @@ impl NpcTableParser {
         let mut col_replace_res = 11usize;
 
         for (idx, cell) in header_cells.iter().enumerate() {
-            let utf8_name = tcvn3_to_utf8(cell);
-            let name_lower = utf8_name.to_lowercase();
+            let tcvn3_lower = tcvn3_to_utf8(cell).trim().to_lowercase();
+            let gbk_lower = decode_gbk_lossy(cell).trim().to_lowercase();
 
-            if name_lower.contains("npcres") {
+            if tcvn3_lower.contains("npcres") || gbk_lower.contains("npcres") {
                 col_npc_res_type = idx;
-            } else if name_lower.contains("loại hình")
-                || name_lower.contains("lo¹i h×nh")
-                || name_lower == "kind"
+            } else if tcvn3_lower.contains("loại hình")
+                || tcvn3_lower.contains("lo¹i h×nh")
+                || tcvn3_lower == "kind"
             {
                 col_kind = idx;
-            } else if name_lower.contains("thay thế")
-                || name_lower.contains("thay thÕ")
-                || name_lower.contains("更换资源")
-                || name_lower.contains("replaceres")
+            } else if tcvn3_lower.contains("thay thế")
+                || tcvn3_lower.contains("thay thÕ")
+                || gbk_lower.contains("更换资源")
+                || gbk_lower.contains("武器资源")
+                || tcvn3_lower.contains("replaceres")
             {
                 col_replace_res = idx;
-            } else if name_lower.contains("phòng ngự") || name_lower.contains("phßng ngù") {
+            } else if tcvn3_lower.contains("ngũ hành phòng ngự")
+                || tcvn3_lower.contains("ngò hµnh phßng ngù")
+            {
                 col_series_def = idx;
-            } else if name_lower.contains("tấn công") || name_lower.contains("tÊn c«ng") {
+            } else if tcvn3_lower.contains("ngũ hành tấn công")
+                || tcvn3_lower.contains("ngò hµnh tÊn c«ng")
+            {
                 col_series_atk = idx;
-            } else if name_lower.contains("sinh lực")
-                || name_lower.contains("sinh lùc")
-                || name_lower == "life"
+            } else if tcvn3_lower.contains("sinh lực")
+                || tcvn3_lower.contains("sinh lùc")
+                || tcvn3_lower == "life"
             {
                 col_life_max = idx;
-            } else if name_lower.contains("di chuyển")
-                || name_lower.contains("di chuyÓn")
-                || name_lower == "walkspeed"
+            } else if tcvn3_lower.contains("tốc độ di chuyển")
+                || tcvn3_lower.contains("tèc ®é di chuyÓn")
+                || tcvn3_lower == "walkspeed"
             {
                 col_walk_speed = idx;
-            } else if name_lower == "name" {
+            } else if tcvn3_lower == "name" || tcvn3_lower == "tên npc" || idx == 0 {
                 col_name = idx;
             }
         }
@@ -91,6 +96,7 @@ impl NpcTableParser {
         let mut templates = HashMap::new();
         let mut in_data = false;
         let mut ktab_row = 0usize;
+        let mut malformed_count = 0usize;
 
         for raw_line in lines {
             let trimmed = trim_cr(raw_line);
@@ -124,6 +130,16 @@ impl NpcTableParser {
             ktab_row += 1;
             let template_id = (ktab_row - 1) as u16;
 
+            // Check for completely blank row (e.g. template 202)
+            let is_all_empty = cells
+                .iter()
+                .all(|c| c.iter().all(|b| b.is_ascii_whitespace()));
+            if is_all_empty {
+                malformed_count += 1;
+                warn!("NpcTableParser: skipped empty row at template {template_id}");
+                continue;
+            }
+
             let name = if col_name < cells.len() {
                 tcvn3_to_utf8(cells[col_name]).trim().to_string()
             } else {
@@ -134,46 +150,101 @@ impl NpcTableParser {
 
             let kind = if col_kind < cells.len() {
                 let s = tcvn3_to_utf8(cells[col_kind]);
-                s.trim()
-                    .parse::<i32>()
-                    .map(NpcKind::from_raw)
-                    .unwrap_or(NpcKind::Unknown)
+                let trimmed = s.trim();
+                if trimmed.is_empty() {
+                    NpcKind::Unknown
+                } else {
+                    match trimmed.parse::<i32>() {
+                        Ok(k) => NpcKind::from_raw(k),
+                        Err(_) => {
+                            malformed_count += 1;
+                            warn!(
+                                "NpcTableParser: invalid kind '{trimmed}' at template {template_id}"
+                            );
+                            NpcKind::Unknown
+                        }
+                    }
+                }
             } else {
                 NpcKind::Unknown
             };
 
             let series_def = if col_series_def < cells.len() {
                 let s = tcvn3_to_utf8(cells[col_series_def]);
-                s.trim()
-                    .parse::<i32>()
-                    .map(FiveElementSeries::from_raw)
-                    .unwrap_or(FiveElementSeries::Unknown)
+                let trimmed = s.trim();
+                if trimmed.is_empty() {
+                    FiveElementSeries::Unknown
+                } else {
+                    match trimmed.parse::<i32>() {
+                        Ok(sd) => FiveElementSeries::from_raw(sd),
+                        Err(_) => {
+                            malformed_count += 1;
+                            warn!("NpcTableParser: invalid series_def '{trimmed}' at template {template_id}");
+                            FiveElementSeries::Unknown
+                        }
+                    }
+                }
             } else {
                 FiveElementSeries::Unknown
             };
 
             let series_atk = if col_series_atk < cells.len() {
                 let s = tcvn3_to_utf8(cells[col_series_atk]);
-                s.trim()
-                    .parse::<i32>()
-                    .map(FiveElementSeries::from_raw)
-                    .unwrap_or(FiveElementSeries::Unknown)
+                let trimmed = s.trim();
+                if trimmed.is_empty() {
+                    FiveElementSeries::Unknown
+                } else {
+                    match trimmed.parse::<i32>() {
+                        Ok(sa) => FiveElementSeries::from_raw(sa),
+                        Err(_) => {
+                            malformed_count += 1;
+                            warn!("NpcTableParser: invalid series_atk '{trimmed}' at template {template_id}");
+                            FiveElementSeries::Unknown
+                        }
+                    }
+                }
             } else {
                 FiveElementSeries::Unknown
             };
 
             let life_max = if col_life_max < cells.len() {
                 let s = tcvn3_to_utf8(cells[col_life_max]);
-                s.trim().parse::<u32>().unwrap_or(0)
+                let trimmed = s.trim();
+                if trimmed.is_empty() {
+                    0
+                } else {
+                    match trimmed.parse::<u32>() {
+                        Ok(v) => v,
+                        Err(_) => {
+                            // Support floats e.g. "13928745.6" or log warning
+                            if let Ok(f) = trimmed.parse::<f64>() {
+                                f as u32
+                            } else {
+                                malformed_count += 1;
+                                warn!("NpcTableParser: invalid life_max '{trimmed}' at template {template_id}");
+                                0
+                            }
+                        }
+                    }
+                }
             } else {
                 0
             };
 
             let walk_speed = if col_walk_speed < cells.len() {
                 let s = tcvn3_to_utf8(cells[col_walk_speed]);
-                match s.trim().parse::<u16>() {
-                    Ok(sp) if sp > 0 => sp,
-                    _ => 8, // Documented fallback when walk speed cell is empty
+                let trimmed = s.trim();
+                if trimmed.is_empty() {
+                    8 // Documented fallback when walk speed cell is empty
+                } else {
+                    match trimmed.parse::<u16>() {
+                        Ok(sp) => sp, // Preserves legitimate walk_speed == 0!
+                        Err(_) => {
+                            malformed_count += 1;
+                            warn!("NpcTableParser: invalid walk_speed '{trimmed}' at template {template_id}");
+                            8
+                        }
+                    }
                 }
             } else {
                 8
@@ -215,12 +286,14 @@ impl NpcTableParser {
 
         if templates.is_empty() {
             warn!("NpcTableParser: parsed 0 templates from npc table");
+        } else if malformed_count > 0 {
+            warn!("NpcTableParser: recovered from {malformed_count} malformed rows/cells");
         }
 
         Ok(NpcTemplateTable {
             templates,
-            player_walk_speed: 5, // Default fallback if player_setting.ini not loaded
-            player_run_speed: 14, // Default fallback if player_setting.ini not loaded
+            player_walk_speed: 8, // Default Kingsoft engine fallback when player_setting.ini is not loaded
+            player_run_speed: 8, // Default Kingsoft engine fallback when player_setting.ini is not loaded
         })
     }
 }
@@ -258,21 +331,18 @@ impl NpcTemplateTable {
 
         let mut table = NpcTableParser::parse(&npcs_bytes)?;
 
-        // Load player speeds from \settings\player\player_setting.ini if available
-        if let Ok(ini_bytes) = vfs
+        // Load player speeds from \settings\player\player_setting.ini
+        let ini_bytes = vfs
             .read_file("\\settings\\player\\player_setting.ini")
-            .or_else(|_| vfs.read_file("settings/player/player_setting.ini"))
-        {
-            let ini_str = String::from_utf8(ini_bytes.clone())
-                .unwrap_or_else(|_| tcvn3_to_utf8(&ini_bytes).into_owned());
-            if let Ok(doc) = jx2_data::IniDocument::parse(&ini_str) {
-                if let Some(w) = doc.get_int("Main", "Walk") {
-                    table.player_walk_speed = w as u16;
-                }
-                if let Some(r) = doc.get_int("Main", "Run") {
-                    table.player_run_speed = r as u16;
-                }
-            }
+            .or_else(|_| vfs.read_file("settings/player/player_setting.ini"))?;
+        let ini_str = String::from_utf8(ini_bytes.clone())
+            .unwrap_or_else(|_| tcvn3_to_utf8(&ini_bytes).into_owned());
+        let doc = jx2_data::IniDocument::parse(&ini_str)?;
+        if let Some(w) = doc.get_int("Main", "Walk") {
+            table.player_walk_speed = w as u16;
+        }
+        if let Some(r) = doc.get_int("Main", "Run") {
+            table.player_run_speed = r as u16;
         }
 
         Ok(table)
