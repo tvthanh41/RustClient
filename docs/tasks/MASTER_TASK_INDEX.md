@@ -21,7 +21,7 @@
 | **FEAT-08** | Typography, TCVN3 & Rich-Text | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
 | **FEAT-09** | SFX Audio System & BGM Streamer | 4 | 4 | 0 | 0 | [`docs/tasks/FEAT-09/INDEX.md`](FEAT-09/INDEX.md) |
 | **FEAT-10** | DawnUI Widget Framework (57 controls) | 14 | 14 | 0 | 0 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-10/RE-FINDINGS.md) |
-| **FEAT-11** | World Entity Simulation & State Machine | 7 | 1 | 1 | 5 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
+| **FEAT-11** | World Entity Simulation & State Machine | 7 | 2 | 1 | 4 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
 | **FEAT-12** | Movement, A* Pathfinding & Latency Compensation | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-12/INDEX.md` (Pending initialization) |
 | **FEAT-13** | Combat, Martial Arts Skills & Missiles | 7 | 0 | 0 | 7 | `docs/tasks/FEAT-13/INDEX.md` (Pending initialization) |
 | **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 6 | 0 | 0 | 6 | `docs/tasks/FEAT-14/INDEX.md` (Pending initialization) |
@@ -59,6 +59,7 @@
 
 - **FEAT-11 (World Entity Simulation & State Machine — `crates/jx2-world`):**
   - Planned: 7 tasks (TASK-11-01 to TASK-11-07).
-  - ✅ **Task-11-01** (`[x]`, 2026-11-09): crate `crates/jx2-world` + `SlotMap` generational arena + `\settings\npcs.txt` KTabFile parser (7-row legend handling, mixed TCVN3/GBK per-column decoding, 53/54-column support, fallback walk speed 8, template 4 "Cọc gỗ" / 木人桩 verified) + `\settings\player\player_setting.ini` (walk: 5, run: 14) + `WorldState` (dual SlotMap/HashMap index, local-player remove protection, duplicate dw_id rejection). 7 tests green, clippy/fmt clean.
+  - ✅ **Task-11-01** (`[x]`, 2026-11-09): crate `crates/jx2-world` + `SlotMap` generational arena + `\settings\npcs.txt` KTabFile parser (7-row legend handling, mixed TCVN3/GBK per-column decoding, 53/54-column support, fallback walk speed 8, template 4 "Cọc gỗ" / 木人桩 verified) + `\settings\player\player_setting.ini` (walk: 5, run: 14) + `WorldState` (dual SlotMap/HashMap index, local-player remove protection, duplicate dw_id rejection). 8 tests green, clippy/fmt clean.
+  - ✅ **Task-11-02** (`[x]`, 2026-11-09): `KRegion` (16x32 cell occupancy grid + `Vec<EntityKey>`) + `KSubWorld` (`m_Region[9]` active window + recentering preserving overlapping regions + remote entity pruning with local player protection) + `jx2_render::coords` canonical single-source-of-truth integration + atomic cross-region handover. 6 integration tests green, workspace 0 failed, clippy/fmt clean.
   - RE Evidence: [`docs/tasks/FEAT-11/RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md); detailed plan: [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md).
 

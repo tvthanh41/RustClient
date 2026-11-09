@@ -136,7 +136,7 @@ fn real_settings_npcs_txt_loads_templates_and_populates_spawned_entity() {
     assert_eq!(entity.kind, NpcKind::MonsterLow);
     assert_eq!(entity.npc_res_type, t4.npc_res_type);
     assert_eq!(entity.walk_speed, 0);
-    assert_eq!(entity.spawn_mps, Some((1000, 2000)));
+    assert_eq!((entity.mps_pos().x, entity.mps_pos().y), (1000, 2000));
     assert_eq!(entity.life_percent, 100);
     assert_eq!(entity.doing, 1); // Stand
 }
@@ -252,7 +252,7 @@ fn spawn_from_setting_idx_decodes_template_id_and_level() {
     assert_eq!(ent.jump_speed, 20); // fallback jump speed
     assert_eq!(ent.life_percent, 100);
     assert_eq!(ent.doing, 1); // Stand
-    assert_eq!(ent.spawn_mps, Some((500, 600)));
+    assert_eq!((ent.mps_pos().x, ent.mps_pos().y), (500, 600));
 }
 
 #[test]

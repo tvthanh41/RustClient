@@ -1,3 +1,4 @@
+use jx2_render::coords::{map_to_mps, MapCellCoord, WorldMpsCoord};
 use slotmap::new_key_type;
 
 new_key_type! {
@@ -186,7 +187,17 @@ pub struct WorldEntity {
     pub cur_frame: u32,
     pub total_frames: u32,
     pub target_mps: Option<(i32, i32)>,
-    /// Initial MPS position from `0x24`/`0x25`; Task-11-02 replaces this with `spatial`.
-    pub spawn_mps: Option<(i32, i32)>,
+    /// Detailed spatial coordinate inside the world grid (Region, Cell, subcell Q22.10 offset).
+    pub spatial: MapCellCoord,
+    /// Slot index within the active region window.
+    pub region_slot: Option<usize>,
     pub last_active_tick: Option<u64>,
+}
+
+impl WorldEntity {
+    /// Returns the continuous Map Pixel Space (MPS) coordinate derived from `self.spatial`.
+    #[inline]
+    pub fn mps_pos(&self) -> WorldMpsCoord {
+        map_to_mps(&self.spatial)
+    }
 }
