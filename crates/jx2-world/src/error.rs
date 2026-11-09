@@ -12,6 +12,9 @@ pub enum WorldError {
     #[error("duplicate entity id: {0}")]
     DuplicateEntityId(u32),
 
+    #[error("target region {0:?} is not active or loaded")]
+    RegionNotActive(jx2_render::coords::RegionCoord),
+
     #[error("malformed npc table at line {line}: {reason}")]
     MalformedNpcTable { line: usize, reason: String },
 

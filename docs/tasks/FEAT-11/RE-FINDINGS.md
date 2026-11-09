@@ -297,20 +297,30 @@ Inside `s2c_NpcPosMinSync` (`0x25`, `VA 0x004e4c3a..0x004e4e9d`). `s2c_NpcMinSyn
     mps_y = ((region_y * 32 + map_y) << 5) + (off_y >> 10);
     ```
 
-### 5.2. `KRegion` Layout (`sizeof = 0xef4` = `3,828` Bytes, `VA 0x005ae6f0`)
-- **`KSubWorld` Region Window:** `m_Region` is an array of **9 active `KRegion` slots** (`3x3` grid centered on the camera/player region, `sizeof(KRegion) = 0xef4`).
-- **Key `KRegion` Fields & Methods:**
-  - `+0x04`: `m_nIndex` (`0..8` within `SubWorld.m_Region`)
-  - `+0x08`: `m_RegionID` (`(region_y << 16) | region_x`)
-  - `+0x0c`: `m_NpcList` (`KList` doubly linked list of `KNpc` nodes in this region)
-  - `+0x1c`: `m_ObjList` (`KList` of ground objects `KObj`)
-  - `+0x2c`: `m_MissleList` (`KList` of active projectiles `KMissle`)
-  - `+0x3c`: `m_PlayerList` (`KList` of player references)
-  - `+0x4c`: `m_nRegionX` (`region_x * 512` MPS origin X)
-  - `+0x50`: `m_nRegionY` (`region_y * 1024` MPS origin Y)
-  - `+0x54`: `m_nWidth` (`16`), `+0x58`: `m_nHeight` (`32`)
-  - `+0x5c..+0xe5c`: Embedded cell obstacle/trap tables and per-cell **NPC occupancy reference counter** (`16 * 32` byte matrix accessed via `GetNpcRef(map_x, map_y)` at `VA 0x005aebf0`, `AddNpcRef` at `VA 0x005aec20`, `DecNpcRef` at `VA 0x005aec60`).
-  - `KRegion::Activate` (`VA 0x005af0f0`): Iterates `m_NpcList`, calling `KNpc::Activate` (`0x0049c690`) for each NPC in the region, then ticks `m_MissleList` and `m_ObjList`.
+### 5.2. `KRegion` Layout (`sizeof = 0xef4` = `3,828` Bytes, Constructor at `VA 0x005AD1C0`)
+- **`KSubWorld` Region Window & Pool:** `KSubWorld::LoadMap` (`VA 0x005541F0`) allocates a **15-slot `KRegion` pool** (`push 0xe050` = $4 + 15 \times 0xEF4$ bytes at `0x00554241`), and maintains an active `3x3` (9-region) window pointing into pool slots. Inactive slots are evicted only when $|x - \text{cx}| > 2$ or $|y - \text{cy}| > 1$ (`FUN_00553530`).
+- **Verified `KRegion` Struct Fields:**
+  - `+0x00`: `m_nIndex` (slot index $0..14$ within `SubWorld.m_Region`)
+  - `+0x04`: `m_RegionID` (`(region_y << 16) | (region_x & 0xffff)`)
+  - `+0x08`: `m_NpcList` (`KList` doubly linked list of `KNpc` nodes in this region)
+  - `+0x18`: `m_ObjList` (`KList` of ground objects `KObj`)
+  - `+0x28`: `m_MissleList` (`KList` of active projectiles `KMissle`)
+  - `+0x38`: `m_PlayerList` (`KList` of player references)
+  - `+0x98`, `+0xA0`, `+0xA8`, `+0xB0`: `m_nConnectRegion[4]` (orthogonal neighbor slot indices: South `+0x98`, West `+0xA0`, North `+0xA8`, East `+0xB0`; `-1` if unloaded)
+  - `+0xB8`..`+0xD4`: `m_nRegionID[8]` (8 adjacent Region IDs in order S, SW, W, NW, N, NE, E, SE, populated by `FUN_005AD3B0`)
+  - `+0xD8`: `m_OriginMpsX` (`region_x << 9` MPS origin X = $512 \times rx$)
+  - `+0xDC`: `m_OriginMpsY` (`region_y << 10` MPS origin Y = $1024 \times ry$)
+  - Grids (cleared in ctor and `FUN_005AFF10`):
+    - `+0x0E0`: `npc_ref` ($16 \times 32$ byte matrix, normal NPC cell occupancy)
+    - `+0x2E0`: secondary grid ($16 \times 32$ byte matrix)
+    - `+0x4E0`: `monster_ref` ($16 \times 32$ byte matrix, monster 3x3 dilation exclusion zone)
+    - `+0x6E0`: obstacle/collision dwords ($16 \times 32 \times 4$ bytes = 2,048 bytes)
+- **Functions:**
+  - `AddNpcRef`: `FUN_005AEB60` (`VA 0x005AEB60`, mode 0 for normal NPC, mode 2 with 3x3 footprint for Monster; called by `KNpc::AddToRegion` at `VA 0x004AC0D0`).
+  - `DecNpcRef`: `FUN_005AF2E0` (`VA 0x005AF2E0`, called by `KNpc::RemoveFromRegion` at `VA 0x004AC030`).
+  - `CellCollision`: `FUN_005AEA50` (`VA 0x005AEA50`: checks `+0x4E0 > 0` $\to$ returns 5; `+0x0E0 > 0` $\to$ returns 4; else 0).
+  - Rollback in `KNpc::MoveOneStep`: `VA 0x004A5A00` (`0x004A5EA0..0x004A5ED0` rolls back all coordinates and re-increments old cell if destination region slot is -1).
+  - Map teardown: Packet `0x22` handler (`VA 0x004E2830`) calls `FUN_00494430` to remove all active NPCs via `KNpcSet::Remove(idx, 1)` at `VA 0x004944E0` before calling `LoadMap`.
 
 ---
 

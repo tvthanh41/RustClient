@@ -13,7 +13,10 @@ pub use jx2_render::coords::{
     map_to_mps, mps_to_map, MapCellCoord, RegionCoord, WorldMpsCoord, REGION_CELL_HEIGHT,
     REGION_CELL_WIDTH,
 };
-pub use region::KRegion;
-pub use subworld::{window_9_coords, KSubWorld};
+pub use region::{
+    KRegion, COLLISION_CLEAR, COLLISION_MONSTER, COLLISION_NPC, DIR_EAST, DIR_NORTH, DIR_SOUTH,
+    DIR_WEST,
+};
+pub use subworld::{window_9_coords, KSubWorld, ACTIVE_WINDOW_SIZE, POOL_SIZE};
 pub use template::{NpcTableParser, NpcTemplateTable};
 pub use world::WorldState;
