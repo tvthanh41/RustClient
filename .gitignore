@@ -11,3 +11,9 @@ Cargo.lock
 # Binary/archive lấy từ server (Bishop/Gateway...) - không commit
 /ServerFiles/
 
+# Workspace Perch (MCP config, skills, rules cục bộ) - không commit
+/.perch/
+
+# Project Ghidra/REA tạm khi phân tích binary - không commit
+/rea_work/
+
