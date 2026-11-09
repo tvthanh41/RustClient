@@ -21,7 +21,7 @@
 | **FEAT-08** | Typography, TCVN3 & Rich-Text | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
 | **FEAT-09** | SFX Audio System & BGM Streamer | 4 | 4 | 0 | 0 | [`docs/tasks/FEAT-09/INDEX.md`](FEAT-09/INDEX.md) |
 | **FEAT-10** | DawnUI Widget Framework (57 controls) | 14 | 14 | 0 | 0 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-10/RE-FINDINGS.md) |
-| **FEAT-11** | World Entity Simulation & State Machine | 6 | 0 | 0 | 6 | `docs/tasks/FEAT-11/INDEX.md` (Pending initialization) |
+| **FEAT-11** | World Entity Simulation & State Machine | 7 | 0 | 0 | 7 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
 | **FEAT-12** | Movement, A* Pathfinding & Latency Compensation | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-12/INDEX.md` (Pending initialization) |
 | **FEAT-13** | Combat, Martial Arts Skills & Missiles | 7 | 0 | 0 | 7 | `docs/tasks/FEAT-13/INDEX.md` (Pending initialization) |
 | **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 6 | 0 | 0 | 6 | `docs/tasks/FEAT-14/INDEX.md` (Pending initialization) |
@@ -31,7 +31,7 @@
 | **FEAT-18** | Lua Scripting VM & SmartEsc Hotkeys | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-18/INDEX.md` (Pending initialization) |
 | **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-19/INDEX.md` (Pending initialization) |
 | **FEAT-20** | Integration Bug Fixes & Infrastructure | 1 | 0 | 1 | 0 | [`docs/tasks/FEAT-20/INDEX.md`](FEAT-20/INDEX.md) |
-| **TOTAL** | **20 Major Subsystems** | **121** | **72** | **1** | **48** | *(Estimated ~567.0 work hours)* |
+| **TOTAL** | **20 Major Subsystems** | **122** | **72** | **1** | **49** | *(Estimated ~570.5 work hours)* |
 
 ---
 
@@ -56,3 +56,8 @@
   - ✅ **Task-10-14** (`[x]`, 2026-11-08 — **P0**): **Post-Review Seam & Scrollbar Ownership** — Closed 5 seam defects: S1 (CPU owns `<bar>_Btn`, visibility toggled by range, **centered per RE `SetSlideBtnPos`** at `(106, 102, 15, 15)`, hit box sized from `.spr` canvas); S2 (modal lock in `move_to_top` does not eclipse Help window); S3 (tooltips `multiline: true`, `v_align: 0`, tag stripping + suppressed during scroll drag); S4 (wired `ButtonInteraction::hovered_with_tip` to `tip_target`); S5 (rebind preserves `pos` on resize/late sprite loading). 36/36 shell tests green.
   - ✅ **Task-10-13** (`[x]`, 2026-11-09): **Dock `Measure` Pass (B8) & F3, F4, F5 Render Demo** — Implemented two-pass layout: `Measure Pass` (computes `desired_size` bottom-up) and `Arrange Pass` (positions children top-down), normalized component hierarchy for `LayOut_Type=Dock/Stack`, corrected `DummyWnd=1` handling so root dummy containers do not abort traversal. Exported 4 PNG demo artifacts (`render_f3_role_equip_0x3C652479.png`, `render_f4_bag_0x2B542C79.png`, `render_f5_skills_0x0A535919.png`, `render_f3_f4_combined_1024x768.png`). 3 Dock tests + 4 WGPU render demo tests 100% green.
   - RE Evidence: [`docs/tasks/FEAT-10/RE-FINDINGS.md`](FEAT-10/RE-FINDINGS.md); detailed plan: [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md).
+
+- **FEAT-11 (World Entity Simulation & State Machine — `crates/jx2-world`):**
+  - Planned: 7 tasks (TASK-11-01 to TASK-11-07).
+  - RE Evidence: [`docs/tasks/FEAT-11/RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md); detailed plan: [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md).
+

@@ -1,0 +1,108 @@
+# TASK INDEX: FEAT-11 — World Entity Simulation & State Machine (`crates/jx2-world`)
+
+> **Feature Metadata:**
+> - **Feature ID:** `FEAT-11`
+> - **Feature Specification:** [`docs/features/FEAT-11-ENTITY-AND-WORLD-SIM.md`](../../features/FEAT-11-ENTITY-AND-WORLD-SIM.md)
+> - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
+> - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
+> - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
+> - **Status:** `[ ] Planned (7 Tasks)`
+> - **Last Updated:** `2026-11-09`
+
+---
+
+## 1. Architectural Overview & Scope Boundaries
+
+`FEAT-11` implements the core client-side world entity simulation (`KSubWorld`, `KRegion`, `KNpcSet`, `KNpc`, `KPlayer`) in a dedicated `crates/jx2-world` crate, bridging network packets (`crates/jx2-protocol`) to visual scene rendering (`crates/jx2-render`) and typography/UI (`crates/jx2-text`).
+
+```mermaid
+flowchart LR
+    NET["crates/jx2-protocol<br/>0x22..0x2a, 0x40, 0x6d, 0x7e"] --> SYNC["jx2-world::sync<br/>WorldSyncHandler &<br/>C2S 0x26/sub0 Request Queue"]
+    CFG["settings.pak<br/>\\settings\\npcs.txt<br/>player_setting.ini"] --> TMPL["jx2-world::template<br/>NpcTemplateTable"]
+    TMPL --> WORLD["jx2-world::WorldState<br/>SlotMap<EntityKey, WorldEntity>"]
+    SYNC --> WORLD
+    WORLD <--> SUB["jx2-world::subworld<br/>KSubWorld & 9x KRegion<br/>16x32 Cell Ref Counts"]
+    WORLD <--> FSM["jx2-world::fsm<br/>29-State NpcDoing FSM &<br/>Q16.10 Sub-Cell Movement"]
+    WORLD --> BRIDGE["jx2-world::render_bridge<br/>SceneQueue & Paperdoll<br/>+ Overhead Nameplate/HP"]
+    BRIDGE --> RENDER["crates/jx2-render<br/>Isometric Scene & Paperdoll"]
+```
+
+### Scope Boundaries (`FEAT-11` vs Downstream Features)
+- **In Scope (`FEAT-11`):**
+  1. Generational `SlotMap<EntityKey, WorldEntity>` storage + `dw_id -> EntityKey` hash index + `\settings\npcs.txt` template table loader (`KNpcTemplate::Init` at `VA 0x005b2e70`).
+  2. `KSubWorld` and `KRegion` (`3x3 = 9` active regions, `16x32` cells per region, per-cell `npc_ref` occupancy counter, `Q16.10` sub-cell fixed-point coordinate conversion `Mps2Map` / `Map2Mps`, and cross-region boundary handovers).
+  3. Character Finite State Machine (`NpcDoing` `0..28`, `NpcCommand`, 64-direction trigonometry `MoveOneStep`, state priority guards, and `NpcDoing -> jx2_render::npcres::LogicalAction` mapping).
+  4. S2C Opcode Table, Protocol Framing & Codec Corrections in `crates/jx2-protocol` (`0x22` `S2cSyncWorld`, `0x23` `S2cPlayerNormalSync`, `0x24` `S2cNpcNormalSync`, `0x25` `S2cNpcPosMinSync` 17B, `0x26` `S2cNpcCommandSync` 23/31B, `0x27` `S2cNpcSecondarySync` 23B, `0x29` `S2cNpcRemoveSync` 5B, `0x2a` `S2cNpcDeathSync` 9B, `0x40` `S2cNpcSyncWithoutPos` 25B, `0x6d` `S2cNpcMinSync` 9B **state-only**, `0x7e` `S2cNpcMedSync` 21B, `PackedNpcPosition` 24-bit `mps_x`/`mps_y`, and `C2sNpcRequest` = **C2S `0x26` sub-opcode 0, 6B**). Explicit debt tracking (`// TODO(FEAT-12-OBJECTS-MISSILES)`) for `0x2b..0x2f`.
+  5. Authoritative world entity synchronization (`WorldSyncHandler` handling `0x22..0x2a`, `0x40`, `0x6d`, `0x7e`), voluntary action dispatch via `0x26` (`Walk`, `Attack`, `Skill`, `Sit`, `Stand`, `Jump`, `Death`; direct `Run` sync deferred `TODO(FEAT-11-05F)`), unknown-NPC recovery via `0x26` sub-opcode 0, and client rubber-banding/interpolation (`50 < delta <= 200` walk while standing, `> 200` remote snap, `> 400` local player snap; **`0x6d` is not interpolation input**).
+  6. Visual bridge from `WorldEntity` to `jx2_render::npcres::NpcResRegistry` and `jx2_render::scene_queue::SceneQueue`, plus relation classification (`KNpcSet::GetRelation` at `VA 0x00493450`; `Dialoger = Kind 6`) and overhead nameplate/health bar render descriptors.
+  7. Fixed-step 18 TPS simulation (`WorldSimulation` + `jx2_app::GameSession` as the sole timing owner), `last_active_tick` double-tick prevention guard (`m_LastActiveTime` at `+0x3918`), and end-to-end integration seam verification.
+- **Out of Scope (Deferred to Downstream Features):**
+  - A* obstacle pathfinding and click-to-move prediction (`FEAT-12`).
+  - Object/Missile wire packets (`0x2b` Missile 21B, `0x2c` ObjAdd variable, `0x2d` ObjState 6B, `0x2e` Trap 9B, `0x2f` ObjRemove 5B) tracked as `// TODO(FEAT-12-OBJECTS-MISSILES)` in `crates/jx2-protocol`; parsers stay `Unsupported`/`RawUnknown` until FEAT-12.
+  - Skill execution trees and combat damage popups (`FEAT-13`).
+  - Full inventory/equipment item attribute tables (`FEAT-14`).
+
+---
+
+## 2. Evolution Phases & Task Breakdown
+
+| Task ID | Phase | Task Title | Priority | Est. Hours | Status | Specification File |
+| :---: | :---: | :--- | :---: | :---: | :---: | :--- |
+| **TASK-11-01** | Phase 1: Data & Storage | Core Entity Data Model, `SlotMap` Arena & `\settings\npcs.txt` Template Loader | `P0` | `4.0h` | `[ ] Planned` | [`Task-11-01.md`](Task-11-01.md) |
+| **TASK-11-02** | Phase 1: Spatial Grid | Spatial Partitioning (`KSubWorld`, 9-Region Window, `jx2_render::coords` Integration & Region Handover) | `P0` | `3.5h` | `[ ] Planned` | [`Task-11-02.md`](Task-11-02.md) |
+| **TASK-11-03** | Phase 2: FSM & Motion | Character Finite State Machine (`NpcDoing`, `NpcCommand`, 64-Dir Stepping & `LogicalAction` Bridge) | `P0` | `4.0h` | `[ ] Planned` | [`Task-11-03.md`](Task-11-03.md) |
+| **TASK-11-04** | Phase 2: Protocol Codecs | S2C Opcode Table, Protocol Framing & Wire Codec Corrections (`crates/jx2-protocol`) | `P0` | `4.0h` | `[ ] Planned` | [`Task-11-04.md`](Task-11-04.md) |
+| **TASK-11-05** | Phase 2: Net Sync | World Entity Network Synchronization, Interpolation & `0x26` Rate-Limited Request | `P0` | `4.5h` | `[ ] Planned` | [`Task-11-05.md`](Task-11-05.md) |
+| **TASK-11-06** | Phase 3: Visual Bridge | Entity Visual Bridge (`NpcResRegistry` Paperdoll/Model Sync, Relation Bits, Overhead Nameplates & Health Bars) | `P0` | `4.0h` | `[ ] Planned` | [`Task-11-06.md`](Task-11-06.md) |
+| **TASK-11-07** | Phase 4: Tick & Audit | World Simulation Tick, Double-Tick Guard & `jx2-app` Composition Seam | `P0` | `3.5h` | `[ ] Planned` | [`Task-11-07.md`](Task-11-07.md) |
+
+---
+
+## 3. Dependency Graph & Execution Order
+
+```mermaid
+flowchart TD
+    T1["TASK-11-01<br/>Entity Model, SlotMap &<br/>npcs.txt Template Loader"] --> T2["TASK-11-02<br/>KSubWorld, 9x KRegion &<br/>Q16.10 Coordinate Grid"]
+    T2 --> T3["TASK-11-03<br/>29-State NpcDoing FSM &<br/>64-Dir Sub-Cell Movement"]
+    T4["TASK-11-04<br/>S2C Opcode Table, Framing &<br/>Wire Codecs (jx2-protocol)"]
+    T3 --> T5["TASK-11-05<br/>World Entity Network Sync,<br/>Interpolation & 0x26 Request"]
+    T4 --> T5
+    T3 --> T6["TASK-11-06<br/>Paperdoll/Model & SceneQueue Bridge,<br/>Relation Bits & Nameplates"]
+    T5 --> T7["TASK-11-07<br/>18 TPS Simulation &<br/>GameSession Composition"]
+    T6 --> T7
+```
+
+---
+
+## 4. Technical Risk Matrix & Mitigations
+
+| Risk ID | Risk Description | Severity | Mitigation Strategy (Grounded in `RE-FINDINGS.md`) |
+| :---: | :--- | :---: | :--- |
+| **R-11-01** | Double-ticking an entity when `MoveOneStep` crosses a region boundary during `KSubWorld::Activate` (entity moves from `m_Region[0]` into `m_Region[1]` before `m_Region[1]` is ticked). | **High** | Replicate Kingsoft's `m_LastActiveTime` guard (`KNpc::Activate` at `VA 0x0049c690`, offset `+0x3918`): stamp `entity.last_active_tick = Some(current_tick)` before stepping and skip entities already stamped for `current_tick`. |
+| **R-11-02** | Stale entity indices or dangling references when `0x29` (`S2C_NpcRemoveSync`) despawns an NPC while targeted or referenced by a region list. | **High** | Use `slotmap::SlotMap<EntityKey, WorldEntity>` generational keys + atomic unlinking from `KRegion` cell occupancy (`DecNpcRef`) and entity lists inside `WorldState::remove_entity`. |
+| **R-11-03** | Coordinate desynchronization caused by legacy `PackedNpcPosition` misinterpreting 24-bit `(mps_x, mps_y)` as `(map_x, off_x, map_y)`. | **Critical** | Fix `PackedNpcPosition` in `crates/jx2-protocol/src/npc.rs` per `SO2GameSvrD` (`VA 0x006493ac`) and `z_unpacked.exe` (`VA 0x004e3122`), and verify with cross-binary bit-exact roundtrip tests in `Task-11-04`. |
+| **R-11-04** | Protocol desynchronization from legacy opcode misnomers (`0x22` CurPlayerSync, `0x25` variable 200+, `0x29` SysMsgSync, `0x2a` PlayerDeathSync 6B). | **Critical** | Overhaul `S2cOpcode` table in `crates/jx2-protocol` in dedicated `Task-11-04` matching `z_unpacked.exe` client registration table (`VA 0x004e181a`), fixing all protocol unit tests before world simulation is wired. |
+| **R-11-05** | Unknown NPC delta sync (`0x25` or `0x6d`) arriving before full spawn (`0x24`), leaving ghost/invisible entities. | **High** | Queue rate-limited **C2S `0x26` sub-opcode 0, 6 bytes `[0x26, 0x00, dw_id]`** per `VA 0x00507c90`, with the 254-entity cap and per-ID cooldown in `Task-11-05`. **Do not** use `0x31` (reserved for `CleanEnhance2Room`). |
+| **R-11-06** | Incomplete object/missile opcode handling causing unhandled packet framing stalls. | **Medium** | Track `0x2b..=0x2f` with `// TODO(FEAT-12-OBJECTS-MISSILES)` and mark parsers `Unsupported`/`RawUnknown`; fix their framing names/lengths now. |
+| **R-11-07** | Two sources of truth failure between `jx2-world`, `jx2-render::coords`, and `jx2-app::game_loop`. | **Critical** | Ingest canonical coordinate types directly from `jx2_render::coords`; use `jx2_app::GameLoop` as the sole timing accumulator via `GameSession`. |
+| **R-11-08** | `npcs.txt` schema/source regression: 103-column assumption, legend rows parsed as data, mixed TCVN3/GBK decoded incorrectly. | **Critical** | Task-11-01 parses the shipped 53/54-column KTabFile with the 7-row legend block, per-column TCVN3/GBK decoding, and `settings_c.pak` → `settings.pak` precedence. |
+| **R-11-09** | `0x24`/`0x40`/`0x6d`/`0x7e` partial field maps silently inventing camp/life/doing/equipment semantics. | **High** | Carry raw fields (`equipment_raw`, `state_raw`, `NpcMinFlags`) and track `TODO(FEAT-11-05A..F)`; only verified fields mutate `WorldEntity`. |
+
+---
+
+## 5. Known Unknowns / Deferred Work
+
+These are tracked as code TODOs (see [`RE-FINDINGS.md`](RE-FINDINGS.md) §9) and must not be guessed:
+
+- `TODO(FEAT-11-01A/B/C)` — `update_c.pak` hex `npcs.txt`, unparsed template columns, run/jump/stature/frame fallbacks.
+- `TODO(FEAT-11-02A)` — `0x22` `region_id` packed vs linear index.
+- `TODO(FEAT-11-04A)` — `0x20`/`0x21`/`0x28` residual opcode audit.
+- `TODO(FEAT-11-05A)` — `0x24` equipment slot names, tong/stall/camp/life/doing.
+- `TODO(FEAT-11-05B)` — `0x40` `+0x11..+0x18` state flags.
+- `TODO(FEAT-11-05C)` — `0x7e` `related_id`/aux field semantics.
+- `TODO(FEAT-11-05D)` — `0x6d` bits `16..18`/`20..27`/`28..30` and the 18-tick cooldown approximation.
+- `TODO(FEAT-11-05E)` — `0x23` local-player initial position (spawn at `(0,0)` until first `0x25`).
+- `TODO(FEAT-11-05F)` — direct `0x26`/`0x60`/`0x61` `Run` sync.
+- `TODO(FEAT-11-06-ANIM)` / `TODO(FEAT-11-06A/B)` — missing `LogicalAction` clips, pet-master resolution, peace-mode source.
+- `TODO(FEAT-12-OBJECTS-MISSILES)` — `0x2b..0x2f` object/missile codecs.
+- `TODO(FEAT-14-EQUIP)` — equipment raw → paperdoll slot mapping.

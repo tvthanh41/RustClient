@@ -66,10 +66,13 @@ The core of the online world in Swordsman Online 2 (Võ Lâm Truyền Kỳ 2) is
 
 ---
 
-## 4. Initial 5-Hour Task Decomposition Plan
+## 4. Initial Task Decomposition (Historical)
+
+> [!IMPORTANT]
+> **This section is historical.** The authoritative, RE-grounded task plan is [`docs/tasks/FEAT-11/INDEX.md`](../tasks/FEAT-11/INDEX.md) with 7 tasks (`Task-11-01`..`Task-11-07`). The summaries below are kept only for feature history; task numbers, durations, file names, and acceptance criteria in this section are superseded by the task files.
 
 > [!NOTE]
-> Per `GEMINI.md` Step 2 & 3, the tasks below represent the initial framework. Detailed specifications with verified offsets and opcodes must be established in `docs/tasks/FEAT-11/Task-11-YY.md` via `/reverse-engineer-anything` prior to implementation.
+> Per `GEMINI.md` Step 2 & 3, detailed specifications with verified offsets and opcodes are established in `docs/tasks/FEAT-11/Task-11-YY.md` via `/reverse-engineer-anything` before implementation.
 
 ### TASK-11-01: Entity Data Structures & EntityManager via SlotMap
 - **Estimated Duration:** `4.5 hours`
