@@ -7,8 +7,8 @@ use jx2_protocol::{
 #[test]
 fn test_player_show_chat_roundtrip() {
     let chat = S2cPlayerShowChat::new(
-        1,          // Thế giới
-        0xffff00ff, // Tím
+        9,          // System Info (SO2GameSvrD VA 0x00652292)
+        0xffff00ff, // Magenta
         "Hệ thống: Chào mừng đại hiệp bước vào giang hồ!",
     );
     assert_eq!(chat.opcode(), 0x28);
@@ -18,23 +18,31 @@ fn test_player_show_chat_roundtrip() {
     let bytes = writer.freeze();
 
     let msg_bytes = jx2_data::utf8_to_tcvn3(&chat.msg);
-    let expected_len = S2cPlayerShowChat::HEADER_SIZE + msg_bytes.len() + 1; // +1 cho byte \0 kết thúc chuỗi
+    let expected_len = S2cPlayerShowChat::HEADER_SIZE + msg_bytes.len() + 1; // +1 for NUL terminator
     assert_eq!(bytes.len(), expected_len);
     assert_eq!(bytes[0], 0x28);
 
-    let w_len = u16::from_le_bytes([bytes[1], bytes[2]]) as usize;
+    let w_len = u32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]) as usize;
     assert_eq!(w_len + 1, expected_len);
-    assert_eq!(bytes[3], 1); // Channel
+    assert_eq!(bytes[5], 9); // msg_type
     assert_eq!(&bytes[6..10], &0xffff00ffu32.to_le_bytes()); // Color
 
     let mut reader = PacketReader::new(&bytes);
     let decoded = S2cPlayerShowChat::decode(&mut reader).unwrap();
-    assert_eq!(decoded.channel, chat.channel);
+    assert_eq!(decoded.msg_type, chat.msg_type);
     assert_eq!(decoded.color, chat.color);
     assert_eq!(decoded.msg, chat.msg);
     assert!(reader.is_empty());
 
-    // Test empty message (luôn có byte \0 ở cuối -> 15 bytes)
+    // Non-zero upper length bytes at +0x03..+0x05 must trigger PacketTooLarge, not silent truncation
+    let mut bad_upper = bytes.to_vec();
+    bad_upper[3] = 1;
+    assert!(matches!(
+        S2cPlayerShowChat::decode(&mut PacketReader::new(&bad_upper)),
+        Err(ProtocolError::PacketTooLarge { .. })
+    ));
+
+    // Test empty message (always has trailing NUL -> 15 bytes)
     let empty_chat = S2cPlayerShowChat::new(0, 0xffffffff, "");
     let mut writer = PacketWriter::new();
     empty_chat.encode(&mut writer).unwrap();
@@ -105,25 +113,32 @@ fn test_team_helpers() {
 #[test]
 fn test_team_sync_roundtrip() {
     let payload = vec![0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08];
-    let sync = S2cTeamSync::new(1, 4, 0, 2, payload.clone());
+    let sync = S2cTeamSync::new(3, payload.clone());
     assert_eq!(sync.opcode(), 0x39);
 
     let mut writer = PacketWriter::new();
     sync.encode(&mut writer).unwrap();
     let bytes = writer.freeze();
 
-    assert_eq!(bytes.len(), 7 + payload.len());
+    assert_eq!(bytes.len(), 6 + payload.len());
     assert_eq!(bytes[0], 0x39);
-    assert_eq!(bytes[3], 1); // team_state
-    assert_eq!(bytes[4], 4); // member_count
-    assert_eq!(bytes[5], 0); // leader_idx
-    assert_eq!(bytes[6], 2); // pickup_mode
-    assert_eq!(&bytes[7..], &payload[..]);
+    let w_len = u32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]) as usize;
+    assert_eq!(w_len + 1, bytes.len());
+    assert_eq!(bytes[5], 3); // sub_cmd at +0x05
+    assert_eq!(&bytes[6..], &payload[..]);
 
     let mut reader = PacketReader::new(&bytes);
     let decoded = S2cTeamSync::decode(&mut reader).unwrap();
     assert_eq!(decoded, sync);
     assert!(reader.is_empty());
+
+    // Non-zero upper bytes in u32 wLength (+0x03..+0x05) must fail PacketTooLarge
+    let mut bad_upper = bytes.to_vec();
+    bad_upper[3] = 1;
+    assert!(matches!(
+        S2cTeamSync::decode(&mut PacketReader::new(&bad_upper)),
+        Err(ProtocolError::PacketTooLarge { .. })
+    ));
 }
 
 #[test]

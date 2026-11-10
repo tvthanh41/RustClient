@@ -171,12 +171,12 @@ fn test_variable_u16_validation_formula() {
 
 #[test]
 fn test_variable_s2c_item_sync() {
-    // S2C_ItemSync = 0x31 (min 97, variable)
+    // S2C_ItemSync = 0x31 (min 97, variable u32 length at +0x01..+0x05)
     // wLength = 119 -> total_len = 120
     let mut packet = vec![0u8; 120];
     packet[0] = 0x31;
-    let w_len: u16 = 119;
-    packet[1..3].copy_from_slice(&w_len.to_le_bytes());
+    let w_len: u32 = 119;
+    packet[1..5].copy_from_slice(&w_len.to_le_bytes());
 
     assert_eq!(validate_s2c_frame(&packet), Ok(120));
     assert_eq!(inspect_s2c_frame_len(&packet), Ok(120));
@@ -184,12 +184,23 @@ fn test_variable_s2c_item_sync() {
     // Too small for min_size (97)
     let mut tiny_packet = vec![0u8; 50];
     tiny_packet[0] = 0x31;
-    let w_len_tiny: u16 = 49; // total_len = 50 < min 97
-    tiny_packet[1..3].copy_from_slice(&w_len_tiny.to_le_bytes());
+    let w_len_tiny: u32 = 49; // total_len = 50 < min 97
+    tiny_packet[1..5].copy_from_slice(&w_len_tiny.to_le_bytes());
 
     assert_eq!(
         validate_s2c_frame(&tiny_packet),
         Err(ProtocolError::LengthMismatch { opcode: 0x31, expected: 97, actual: 50 })
+    );
+
+    // Non-zero upper length byte at +0x03 must be read as u32 (0x0001_0077 + 1 > max 512)
+    let mut non_zero_upper = packet.clone();
+    non_zero_upper[3] = 0x01;
+    assert_eq!(
+        validate_s2c_frame(&non_zero_upper),
+        Err(ProtocolError::PacketTooLarge {
+            actual: 0x0001_0077 + 1,
+            max: 512,
+        })
     );
 }
 
@@ -225,10 +236,40 @@ fn test_opcode_specs() {
     assert_eq!(S2cOpcode::PlayerStateSync.length_spec(), PacketLengthSpec::Fixed(1));
     assert_eq!(S2cOpcode::SyncWorld.length_spec(), PacketLengthSpec::Fixed(14));
     assert_eq!(S2cOpcode::PlayerNormalSync.length_spec(), PacketLengthSpec::Fixed(273));
+    assert_eq!(
+        S2cOpcode::NpcNormalSync.length_spec(),
+        PacketLengthSpec::VariableU32AtOffset1 {
+            min_size: 300,
+            max_size: 2048
+        }
+    );
     assert_eq!(S2cOpcode::NpcPosMinSync.length_spec(), PacketLengthSpec::Fixed(17));
     assert_eq!(S2cOpcode::NpcSecondarySync.length_spec(), PacketLengthSpec::Fixed(23));
+    assert_eq!(
+        S2cOpcode::PlayerShowChat.length_spec(),
+        PacketLengthSpec::VariableU32AtOffset1 {
+            min_size: 14,
+            max_size: 2048
+        }
+    );
     assert_eq!(S2cOpcode::NpcRemoveSync.length_spec(), PacketLengthSpec::Fixed(9));
     assert_eq!(S2cOpcode::NpcDeathSync.length_spec(), PacketLengthSpec::Fixed(9));
+    assert_eq!(
+        S2cOpcode::ItemSync.length_spec(),
+        PacketLengthSpec::VariableU32AtOffset1 {
+            min_size: 97,
+            max_size: 512
+        }
+    );
+    assert_eq!(
+        S2cOpcode::TeamSync.length_spec(),
+        PacketLengthSpec::VariableU32AtOffset1 {
+            min_size: 6,
+            max_size: 1024
+        }
+    );
+    assert_eq!(S2cOpcode::TongSync.length_spec(), PacketLengthSpec::Fixed(5));
+    assert_eq!(S2cOpcode::NotifyBig.length_spec(), PacketLengthSpec::Fixed(25));
     assert_eq!(S2cOpcode::SkillLevelSync.length_spec(), PacketLengthSpec::Fixed(7));
     assert_eq!(S2cOpcode::SkillExpSync.length_spec(), PacketLengthSpec::Fixed(9));
     assert_eq!(

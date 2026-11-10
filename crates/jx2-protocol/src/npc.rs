@@ -1,4 +1,7 @@
-use crate::codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
+use crate::codec::{
+    read_s2c_variable_u32_header, DecodePacket, EncodePacket, GamePacket, PacketReader,
+    PacketWriter,
+};
 use crate::error::ProtocolError;
 use crate::opcode::{C2sOpcode, S2cOpcode};
 use crate::social::C2sNotify;
@@ -458,8 +461,13 @@ impl DecodePacket for S2cSyncWorld {
 /// Flag bitfields unpacked from `S2C_NpcMinSync` (`0x6d`).
 ///
 /// Verified from `z_unpacked.exe` (`VA 0x004e42bc..0x004e4346`). All bits `14..=30` are preserved.
-/// Note: in `z_unpacked.exe`, `flag2` reads `(packed >> 19) & 0x3` (bits 19..=20) while
-/// `camp_raw` reads `(packed >> 20) & 0xFF` (bits 20..=27), so bit 20 participates in both views.
+///
+/// # Bit-20 overlap invariant
+/// In `z_unpacked.exe`, `flag2` reads `(packed >> 19) & 0x3` (bits `19..=20`) while `camp_raw`
+/// reads `(packed >> 20) & 0xFF` (bits `20..=27`). Because bit 20 participates in both views,
+/// a valid round-trippable struct must satisfy:
+/// - `((self.flag2 >> 1) & 1) == (self.camp_raw & 1)`
+/// - `self.flag2 <= 3` and `self.value3 <= 7`
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct NpcMinFlags {
     pub bit14: bool,
@@ -473,9 +481,15 @@ pub struct NpcMinFlags {
 }
 
 impl NpcMinFlags {
-    /// Packs `life_percent`, `dir`, and `flags` into the 32-bit `0x6d` payload word.
+    /// Returns `true` when `value3`, `flag2`, and bit-20 agreement between `flag2` and `camp_raw`
+    /// allow bijective round-tripping through `pack_word` / `unpack_word`.
     #[inline]
-    pub const fn pack_word(self, life_percent: u8, dir: u8) -> u32 {
+    pub const fn is_consistent(self) -> bool {
+        self.value3 <= 7 && self.flag2 <= 3 && ((self.flag2 >> 1) & 1) == (self.camp_raw & 1)
+    }
+
+    #[inline]
+    const fn pack_word_unchecked(self, life_percent: u8, dir: u8) -> u32 {
         (life_percent as u32)
             | (((dir as u32) & 0x3F) << 8)
             | ((if self.bit14 { 1 } else { 0 }) << 14)
@@ -486,6 +500,29 @@ impl NpcMinFlags {
             | ((if self.bit28 { 1 } else { 0 }) << 28)
             | ((if self.bit29 { 1 } else { 0 }) << 29)
             | ((if self.bit30 { 1 } else { 0 }) << 30)
+    }
+
+    /// Validates bit-width and bit-20 overlap invariants before packing into the 32-bit `0x6d` word.
+    pub fn try_pack_word(self, life_percent: u8, dir: u8) -> Result<u32, ProtocolError> {
+        if !self.is_consistent() {
+            return Err(ProtocolError::InvalidField(
+                "NpcMinFlags bit-20 overlap or bit-width invariant violated",
+            ));
+        }
+        Ok(self.pack_word_unchecked(life_percent, dir))
+    }
+
+    /// Packs `life_percent`, `dir`, and `flags` into the 32-bit `0x6d` payload word.
+    ///
+    /// Asserts [`Self::is_consistent`] in debug builds; prefer [`Self::try_pack_word`] in
+    /// fallible paths so conflicting `flag2` / `camp_raw` inputs never silently corrupt bit 20.
+    #[inline]
+    pub const fn pack_word(self, life_percent: u8, dir: u8) -> u32 {
+        debug_assert!(
+            self.is_consistent(),
+            "NpcMinFlags::pack_word requires ((flag2 >> 1) & 1) == (camp_raw & 1), flag2 <= 3, value3 <= 7"
+        );
+        self.pack_word_unchecked(life_percent, dir)
     }
 
     /// Unpacks `(life_percent, dir, flags)` from the 32-bit `0x6d` payload word.
@@ -533,9 +570,10 @@ impl GamePacket for S2cNpcMinSync {
 
 impl EncodePacket for S2cNpcMinSync {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        let packed = self.flags.try_pack_word(self.life_percent, self.dir)?;
         writer.write_u8(Self::OPCODE);
         writer.write_u32_le(self.id);
-        writer.write_u32_le(self.flags.pack_word(self.life_percent, self.dir));
+        writer.write_u32_le(packed);
         Ok(())
     }
 }
@@ -604,14 +642,21 @@ impl DecodePacket for S2cNpcPosMinSync {
 
 /// `S2C_NpcMedSync` (`0x7e`, fixed 21 bytes).
 ///
-/// Verified from `z_unpacked.exe` (`VA 0x004e5640`): updates position or spawns a provisional
-/// entity at `(mps_x, mps_y)` alongside skill/auxiliary parameters (`word_param`, `byte_param1`).
-/// Upper 8 bits of `+0x05` / `+0x09` (`0x4e56a3..0x4e56c1`) are masked off until audited in FEAT-11-05C.
+/// Verified from `z_unpacked.exe` (`VA 0x004e5640`): updates position, life percentage, facing
+/// direction, or spawns a provisional entity alongside skill/auxiliary parameters:
+/// - `+0x05..+0x09`: `(mps_x & 0x00FF_FFFF) | ((life_percent as u32) << 24)` (`0x4e56a3..0x4e56b4 -> 0x514520(2, life)`)
+/// - `+0x09..+0x0d`: `(mps_y & 0x00FF_FFFF) | ((dir as u32) << 24)` (`0x4e56b8..0x4e56c1 -> 0x48fa90(dir)`)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct S2cNpcMedSync {
     pub id: u32,
+    /// 24-bit world pixel X coordinate (`+0x05` bits `0..=23`).
     pub mps_x: u32,
+    /// Life percentage (`+0x05` bits `24..=31`).
+    pub life_percent: u8,
+    /// 24-bit world pixel Y coordinate (`+0x09` bits `0..=23`).
     pub mps_y: u32,
+    /// Facing direction (`+0x09` bits `24..=31`).
+    pub dir: u8,
     pub related_id: u32,
     pub word_param: u16,
     pub byte_param1: u8,
@@ -634,8 +679,8 @@ impl EncodePacket for S2cNpcMedSync {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
         writer.write_u8(Self::OPCODE);
         writer.write_u32_le(self.id);
-        writer.write_u32_le(self.mps_x & 0x00FF_FFFF);
-        writer.write_u32_le(self.mps_y & 0x00FF_FFFF);
+        writer.write_u32_le((self.mps_x & 0x00FF_FFFF) | ((self.life_percent as u32) << 24));
+        writer.write_u32_le((self.mps_y & 0x00FF_FFFF) | ((self.dir as u32) << 24));
         writer.write_u32_le(self.related_id);
         writer.write_u16_le(self.word_param);
         writer.write_u8(self.byte_param1);
@@ -647,10 +692,15 @@ impl EncodePacket for S2cNpcMedSync {
 impl DecodePacket for S2cNpcMedSync {
     fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
         read_s2c_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE)?;
+        let id = reader.read_u32_le()?;
+        let dw_x = reader.read_u32_le()?;
+        let dw_y = reader.read_u32_le()?;
         Ok(Self {
-            id: reader.read_u32_le()?,
-            mps_x: reader.read_u32_le()? & 0x00FF_FFFF,
-            mps_y: reader.read_u32_le()? & 0x00FF_FFFF,
+            id,
+            mps_x: dw_x & 0x00FF_FFFF,
+            life_percent: ((dw_x >> 24) & 0xFF) as u8,
+            mps_y: dw_y & 0x00FF_FFFF,
+            dir: ((dw_y >> 24) & 0xFF) as u8,
             related_id: reader.read_u32_le()?,
             word_param: reader.read_u16_le()?,
             byte_param1: reader.read_u8()?,
@@ -862,21 +912,181 @@ impl DecodePacket for S2cNpcSyncWithoutPos {
     }
 }
 
-/// `S2C_NpcNormalSync` (`0x24`, `300 + name_len` bytes, variable `wLength` at `+0x01`).
+/// Lookup table mapping `0x24` `state_byte` (`+0x3c`) to initial `KNpc` doing/command ID.
 ///
-/// Verified from `z_unpacked.exe` (`VA 0x004e3050`) and `SO2GameSvrD_unpacked.bin` (`VA 0x006495a0`):
-/// explicitly reads verified little-endian offsets `+0x05` (`id`), `+0x09`/`+0x0d` (`PackedNpcPosition`),
-/// `+0x13` (`npc_setting_idx`), `+0x17` (`kind`), `+0x18` (`series`), `+0x19..+0x27` (`equipment_raw`),
-/// `+0x3a` (`state_flags`), `+0x10b..+0x12b` (`title`), and `+0x12b..` (TCVN3 `name`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Verified from `z_unpacked.exe` at `VA 0x00875200` (file offset `0x00475200`, 29 `u32` entries,
+/// indexed by `0x004e3665`: `MOVZX EDX, byte [ECX+0x3c]` -> `KNpc::SendCommand` at `0x49ebd0`).
+/// Entries equal to `0` leave the NPC in its default stand command (`0`).
+pub const INITIAL_DOING_TABLE: [u32; 29] = [
+    1, 2, 5, 6, 7, 8, 9, 3, 0, 10, 11, 0, 12, 14, 0, 0, 0, 15, 16, 17, 19, 20, 21, 22, 23, 0, 0,
+    30, 0,
+];
+
+/// Resolves the non-zero initial command ID from `S2cNpcNormalSync::state_byte` (`+0x3c`)
+/// via `z_unpacked.exe` table `0x00875200`. Returns `None` if out of range or table entry is `0`.
+#[inline]
+pub const fn initial_doing_from_state_byte(state_byte: u8) -> Option<u32> {
+    let idx = state_byte as usize;
+    if idx >= INITIAL_DOING_TABLE.len() {
+        return None;
+    }
+    let cmd = INITIAL_DOING_TABLE[idx];
+    if cmd == 0 {
+        None
+    } else {
+        Some(cmd)
+    }
+}
+
+/// Visual paperdoll and auxiliary appearance region (`+0x19..+0x3a`, 33 bytes) inside `0x24`.
+///
+/// Verified from `z_unpacked.exe` (`VA 0x004e32dd..0x004e352d`) and `SO2GameSvrD_unpacked.bin`
+/// (`VA 0x00649ab8..0x00649c93`):
+/// - `+0x19..+0x23`: `slots_19_21: [i16; 5]` (helm, armor, left/right weapons, horse/ext)
+/// - `+0x23..+0x25`: `packed_23: u16` bitfield (`& 0x7FF` base, `(& 0xF800) >> 11` sub via `0x49a3c0`)
+/// - `+0x25..+0x27`: `param_25: i16` appearance param (`0x4eeb60`, not ordinary equip slot 6)
+/// - `+0x27`: `equip_byte_27: u8` (`0x4e33eb -> 0x4a99f0`, server `0x649c82`)
+/// - `+0x28..+0x2a`: `equip_word_28: i16` (`0x4e3389 -> 0x4a9820(2)`, server `0x649b12`)
+/// - `+0x2a..+0x2c`: `equip_word_2a: i16` (`0x4e33b3 -> 0x4a9930`, server `0x649b00`)
+/// - `+0x2c..+0x2e`: `equip_word_2c: i16` (`0x4e343a -> 0x4a9820(4)`, server `0x649c93`)
+/// - `+0x2e..+0x3a`: `extra_slots: [u16; 6]` (`0x4e347a..0x004e34b7 -> 0x4a9a60`)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct NpcNormalEquipRaw {
+    pub slots_19_21: [i16; 5],
+    pub packed_23: u16,
+    pub param_25: i16,
+    pub equip_byte_27: u8,
+    pub equip_word_28: i16,
+    pub equip_word_2a: i16,
+    pub equip_word_2c: i16,
+    pub extra_slots: [u16; 6],
+}
+
+impl NpcNormalEquipRaw {
+    /// Lower 11 bits (`0..=10`) of `+0x23` (`z_unpacked.exe` `0x4e33fb -> & 0x7FF`).
+    #[inline]
+    pub const fn mantle_primary(&self) -> u16 {
+        self.packed_23 & 0x07FF
+    }
+
+    /// Upper 5 bits (`11..=15`) of `+0x23` (`z_unpacked.exe` `0x4e3410 -> (& 0xF800) >> 11`).
+    #[inline]
+    pub const fn mantle_sub(&self) -> u16 {
+        (self.packed_23 & 0xF800) >> 11
+    }
+
+    /// Returns the 7 legacy `i16` words from `+0x19..+0x27`.
+    #[inline]
+    pub const fn legacy_words(&self) -> [i16; 7] {
+        [
+            self.slots_19_21[0],
+            self.slots_19_21[1],
+            self.slots_19_21[2],
+            self.slots_19_21[3],
+            self.slots_19_21[4],
+            self.packed_23 as i16,
+            self.param_25,
+        ]
+    }
+
+    /// Encodes all 33 bytes (`+0x19..+0x3a`) in wire order.
+    pub fn encode_to(&self, writer: &mut PacketWriter) {
+        for slot in self.slots_19_21 {
+            writer.write_i16_le(slot);
+        }
+        writer.write_u16_le(self.packed_23);
+        writer.write_i16_le(self.param_25);
+        writer.write_u8(self.equip_byte_27);
+        writer.write_i16_le(self.equip_word_28);
+        writer.write_i16_le(self.equip_word_2a);
+        writer.write_i16_le(self.equip_word_2c);
+        for extra in self.extra_slots {
+            writer.write_u16_le(extra);
+        }
+    }
+
+    /// Decodes all 33 bytes (`+0x19..+0x3a`) from wire order.
+    pub fn decode_from(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let mut slots_19_21 = [0i16; 5];
+        for slot in &mut slots_19_21 {
+            *slot = reader.read_i16_le()?;
+        }
+        let packed_23 = reader.read_u16_le()?;
+        let param_25 = reader.read_i16_le()?;
+        let equip_byte_27 = reader.read_u8()?;
+        let equip_word_28 = reader.read_i16_le()?;
+        let equip_word_2a = reader.read_i16_le()?;
+        let equip_word_2c = reader.read_i16_le()?;
+        let mut extra_slots = [0u16; 6];
+        for extra in &mut extra_slots {
+            *extra = reader.read_u16_le()?;
+        }
+        Ok(Self {
+            slots_19_21,
+            packed_23,
+            param_25,
+            equip_byte_27,
+            equip_word_28,
+            equip_word_2a,
+            equip_word_2c,
+            extra_slots,
+        })
+    }
+}
+
+/// `S2C_NpcNormalSync` (`0x24`, `300 + name_len` bytes, `u32 wLength` at `+0x01`).
+///
+/// Verified from `z_unpacked.exe` (`VA 0x0040eb38` / `0x004e3050`) and `SO2GameSvrD_unpacked.bin`
+/// (`VA 0x006495a0..0x00649ec0`):
+/// - `+0x00`: `u8 opcode = 0x24`
+/// - `+0x01..+0x05`: `u32 wLength` (`total_len - 1`, Little-Endian)
+/// - `+0x05..+0x09`: `id` (`u32`)
+/// - `+0x09..+0x11`: `PackedNpcPosition` (`dw1`, `dw2`)
+/// - `+0x11..+0x13`: 2-byte alignment padding
+/// - `+0x13..+0x17`: `npc_setting_idx` (`u32`)
+/// - `+0x17`: `kind` (`u8`), `+0x18`: `series` (`i8`)
+/// - `+0x19..+0x3a`: `equipment: NpcNormalEquipRaw` (33 bytes)
+/// - `+0x3a..+0x3c`: `state_flags` (`u16`), `+0x3c`: `state_byte` (`u8` -> `0x875200` initial command)
+/// - `+0x3d..+0x42`: `stats_3d_41` (`[u8; 5]`), `+0x42`: `camp` (`u8` -> `KNpc::m_Camp`)
+/// - `+0x43..+0x57`: `command_params` (`[i32; 5]` -> `KNpc::SendCommand`)
+/// - `+0x57..+0x5e`: `aux_flags_57_5d` (`[u8; 7]`)
+/// - `+0x5e..+0x72`: `linked_npc_ids` (`[u32; 5]`), `+0x72..+0x76`: `master_id` (`u32`)
+/// - `+0x76..+0x7a`: `tong_banner_raw` (`u32`), `+0x7a..+0x7e`: `tong_name_id` (`u32` -> `[KNpc+0x264]`)
+/// - `+0x7e..+0x9e`: `tong_name` (32B TCVN3 -> `m_szTongName`), `+0x9e..+0xbe`: `tong_title` (32B TCVN3 -> `m_szTongTitle`)
+/// - `+0xbe..+0xc2`: `tong_figure` (`u32` -> `[KNpc+0x25c]`), `+0xc2`: `tong_flag` (`u8` -> `[KNpc+0x260]`)
+/// - `+0xc3..+0xc7`: `mount_aura_byte_c3` (`u8`), `mount_aura_flag_c4` (`u8`), `mount_aura_word_c5` (`u16`)
+/// - `+0xc7..+0xcb`: `aux_c7` (`u32` -> `[KNpc+0xb0]`)
+/// - `+0xcb..+0xeb`: `secondary_name` (32B TCVN3 -> `KNpc::0x4abc00` `[KNpc+0x2ac]`)
+/// - `+0xeb..+0x10b`: `stall_name` (32B TCVN3 -> `m_szStallName`)
+/// - `+0x10b..+0x12b`: `title` (32B TCVN3), `+0x12b..`: NUL-terminated TCVN3 `name`
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct S2cNpcNormalSync {
     pub id: u32,
     pub position: PackedNpcPosition,
     pub npc_setting_idx: u32,
     pub kind: u8,
     pub series: i8,
-    pub equipment_raw: [i16; 7],
+    pub equipment: NpcNormalEquipRaw,
     pub state_flags: u16,
+    pub state_byte: u8,
+    pub stats_3d_41: [u8; 5],
+    pub camp: u8,
+    pub command_params: [i32; 5],
+    pub aux_flags_57_5d: [u8; 7],
+    pub linked_npc_ids: [u32; 5],
+    pub master_id: u32,
+    pub tong_banner_raw: u32,
+    pub tong_name_id: u32,
+    pub tong_name: String,
+    pub tong_title: String,
+    pub tong_figure: u32,
+    pub tong_flag: u8,
+    pub mount_aura_byte_c3: u8,
+    pub mount_aura_flag_c4: u8,
+    pub mount_aura_word_c5: u16,
+    pub aux_c7: u32,
+    pub secondary_name: String,
+    pub stall_name: String,
     pub title: String,
     pub name: String,
 }
@@ -900,29 +1110,43 @@ impl EncodePacket for S2cNpcNormalSync {
         let mut name_bytes = jx2_data::utf8_to_tcvn3(&self.name);
         name_bytes.push(0); // NUL terminator ensures total_len >= 300 even when name is empty
         let total_len = Self::BASE_HEADER_SIZE + name_bytes.len();
-        if total_len > Self::MAX_PACKET_SIZE {
-            return Err(ProtocolError::PacketTooLarge {
-                actual: total_len,
-                max: Self::MAX_PACKET_SIZE,
-            });
-        }
-        let w_len = (total_len - 1) as u16;
+        writer.write_s2c_variable_u32_header(
+            Self::OPCODE,
+            total_len,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
 
-        writer.write_u8(Self::OPCODE);
-        writer.write_u16_le(w_len);
-        writer.write_fixed_array([0u8; 2]); // +0x03..+0x05 padding
-        writer.write_u32_le(self.id); // +0x05
+        writer.write_u32_le(self.id); // +0x05..+0x09
         self.position.encode_to(writer); // +0x09..+0x11
-        writer.write_fixed_array([0u8; 2]); // +0x11..+0x13 unmapped bytes
-        writer.write_u32_le(self.npc_setting_idx); // +0x13
+        writer.write_fixed_array([0u8; 2]); // +0x11..+0x13 padding
+        writer.write_u32_le(self.npc_setting_idx); // +0x13..+0x17
         writer.write_u8(self.kind); // +0x17
         writer.write_i8(self.series); // +0x18
-        for slot in self.equipment_raw {
-            writer.write_i16_le(slot); // +0x19..+0x27
+        self.equipment.encode_to(writer); // +0x19..+0x3a
+        writer.write_u16_le(self.state_flags); // +0x3a..+0x3c
+        writer.write_u8(self.state_byte); // +0x3c
+        writer.write_fixed_array(self.stats_3d_41); // +0x3d..+0x42
+        writer.write_u8(self.camp); // +0x42
+        for param in self.command_params {
+            writer.write_i32_le(param); // +0x43..+0x57
         }
-        writer.write_fixed_array([0u8; 19]); // +0x27..+0x3a unmapped bytes
-        writer.write_u16_le(self.state_flags); // +0x3a
-        writer.write_fixed_array([0u8; 207]); // +0x3c..+0x10b unmapped bytes
+        writer.write_fixed_array(self.aux_flags_57_5d); // +0x57..+0x5e
+        for linked_id in self.linked_npc_ids {
+            writer.write_u32_le(linked_id); // +0x5e..+0x72
+        }
+        writer.write_u32_le(self.master_id); // +0x72..+0x76
+        writer.write_u32_le(self.tong_banner_raw); // +0x76..+0x7a
+        writer.write_u32_le(self.tong_name_id); // +0x7a..+0x7e
+        writer.write_fixed_tcvn3_str(&self.tong_name, 32); // +0x7e..+0x9e
+        writer.write_fixed_tcvn3_str(&self.tong_title, 32); // +0x9e..+0xbe
+        writer.write_u32_le(self.tong_figure); // +0xbe..+0xc2
+        writer.write_u8(self.tong_flag); // +0xc2
+        writer.write_u8(self.mount_aura_byte_c3); // +0xc3
+        writer.write_u8(self.mount_aura_flag_c4); // +0xc4
+        writer.write_u16_le(self.mount_aura_word_c5); // +0xc5..+0xc7
+        writer.write_u32_le(self.aux_c7); // +0xc7..+0xcb
+        writer.write_fixed_tcvn3_str(&self.secondary_name, 32); // +0xcb..+0xeb
+        writer.write_fixed_tcvn3_str(&self.stall_name, 32); // +0xeb..+0x10b
         writer.write_fixed_tcvn3_str(&self.title, 32); // +0x10b..+0x12b
         writer.write_bytes(&name_bytes); // +0x12b..total_len
         Ok(())
@@ -931,55 +1155,46 @@ impl EncodePacket for S2cNpcNormalSync {
 
 impl DecodePacket for S2cNpcNormalSync {
     fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
-        let opcode = reader.read_u8()?;
-        if opcode != Self::OPCODE {
-            return Err(ProtocolError::UnknownS2cOpcode(opcode));
-        }
-        let w_len = reader.read_u16_le()? as usize;
-        let total_len = w_len + 1;
-        if total_len < Self::MIN_PACKET_SIZE {
-            return Err(ProtocolError::LengthMismatch {
-                opcode: Self::OPCODE,
-                expected: Self::MIN_PACKET_SIZE,
-                actual: total_len,
-            });
-        }
-        if total_len > Self::MAX_PACKET_SIZE {
-            return Err(ProtocolError::PacketTooLarge {
-                actual: total_len,
-                max: Self::MAX_PACKET_SIZE,
-            });
-        }
+        let total_len = read_s2c_variable_u32_header(
+            reader,
+            Self::OPCODE,
+            Self::MIN_PACKET_SIZE,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
 
-        let expected_remaining = total_len - 3;
-        if reader.remaining() < expected_remaining {
-            return Err(ProtocolError::UnexpectedEof {
-                expected: expected_remaining,
-                actual: reader.remaining(),
-            });
-        }
-        if reader.remaining() > expected_remaining {
-            return Err(ProtocolError::LengthMismatch {
-                opcode: Self::OPCODE,
-                expected: total_len,
-                actual: reader.remaining() + 3,
-            });
-        }
-
-        let _pad_03_05 = reader.read_fixed_array::<2>()?;
         let id = reader.read_u32_le()?;
         let position = PackedNpcPosition::decode_from(reader)?;
         let _pad_11_13 = reader.read_fixed_array::<2>()?;
         let npc_setting_idx = reader.read_u32_le()?;
         let kind = reader.read_u8()?;
         let series = reader.read_i8()?;
-        let mut equipment_raw = [0i16; 7];
-        for slot in &mut equipment_raw {
-            *slot = reader.read_i16_le()?;
-        }
-        let _unknown_27_3a = reader.read_fixed_array::<19>()?;
+        let equipment = NpcNormalEquipRaw::decode_from(reader)?;
         let state_flags = reader.read_u16_le()?;
-        let _unknown_3c_10b = reader.read_fixed_array::<207>()?;
+        let state_byte = reader.read_u8()?;
+        let stats_3d_41 = reader.read_fixed_array::<5>()?;
+        let camp = reader.read_u8()?;
+        let mut command_params = [0i32; 5];
+        for param in &mut command_params {
+            *param = reader.read_i32_le()?;
+        }
+        let aux_flags_57_5d = reader.read_fixed_array::<7>()?;
+        let mut linked_npc_ids = [0u32; 5];
+        for linked_id in &mut linked_npc_ids {
+            *linked_id = reader.read_u32_le()?;
+        }
+        let master_id = reader.read_u32_le()?;
+        let tong_banner_raw = reader.read_u32_le()?;
+        let tong_name_id = reader.read_u32_le()?;
+        let tong_name = reader.read_fixed_tcvn3_str(32)?;
+        let tong_title = reader.read_fixed_tcvn3_str(32)?;
+        let tong_figure = reader.read_u32_le()?;
+        let tong_flag = reader.read_u8()?;
+        let mount_aura_byte_c3 = reader.read_u8()?;
+        let mount_aura_flag_c4 = reader.read_u8()?;
+        let mount_aura_word_c5 = reader.read_u16_le()?;
+        let aux_c7 = reader.read_u32_le()?;
+        let secondary_name = reader.read_fixed_tcvn3_str(32)?;
+        let stall_name = reader.read_fixed_tcvn3_str(32)?;
         let title = reader.read_fixed_tcvn3_str(32)?;
 
         let name_field_len = total_len - Self::BASE_HEADER_SIZE;
@@ -996,8 +1211,27 @@ impl DecodePacket for S2cNpcNormalSync {
             npc_setting_idx,
             kind,
             series,
-            equipment_raw,
+            equipment,
             state_flags,
+            state_byte,
+            stats_3d_41,
+            camp,
+            command_params,
+            aux_flags_57_5d,
+            linked_npc_ids,
+            master_id,
+            tong_banner_raw,
+            tong_name_id,
+            tong_name,
+            tong_title,
+            tong_figure,
+            tong_flag,
+            mount_aura_byte_c3,
+            mount_aura_flag_c4,
+            mount_aura_word_c5,
+            aux_c7,
+            secondary_name,
+            stall_name,
             title,
             name,
         })

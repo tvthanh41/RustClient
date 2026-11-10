@@ -1,25 +1,25 @@
-use crate::codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
+use crate::codec::{
+    read_s2c_variable_u32_header, DecodePacket, EncodePacket, GamePacket, PacketReader,
+    PacketWriter,
+};
 use crate::error::ProtocolError;
 use crate::opcode::{C2sOpcode, S2cOpcode};
 
-/// Gói tin hiển thị thông điệp kênh Chat / Thông báo hệ thống từ Server (`S2C_PlayerShowChat`, Opcode `0x28`).
+/// Chat / system message packet sent from Server to Client (`S2C_PlayerShowChat`, Opcode `0x28`).
 ///
-/// Trích xuất từ nhị phân Server 2021 tại `KPlayerChat::SendSystemInfo` (`VA 0x00652256`):
-/// - Độ dài biến thiên: `14 + msg_bytes.len()` bytes (`wLength = 13 + msg_bytes.len()`).
+/// Verified in `SO2GameSvrD_unpacked.bin` (`KPlayerChat::SendSystemInfo` at `VA 0x00652256`) and
+/// `z_unpacked.exe` (`VA 0x0040eb38` / `0x004e5390` -> `0x004be830` -> `0x004bebe0`):
+/// - Variable length: `14 + msg_bytes.len()` bytes (`u32 wLength = total_len - 1`).
 /// - `+0x00`: `u8 opcode = 0x28`
-/// - `+0x01..+0x03`: `u16 wLength` (`total_len - 1`, Little-Endian)
-/// - `+0x03`: `u8 channel` (Kênh chat: 0 = Lân cận, 1 = Thế giới, 2 = Đội, 3 = Bang...)
-/// - `+0x04`: `u8 sub_channel`
-/// - `+0x05`: `u8 msg_type` (Loại tin: 9 = System Info, 0 = Player Chat...)
-/// - `+0x06..+0x0a`: `u32 color` (Mã màu ARGB hiển thị)
+/// - `+0x01..+0x05`: `u32 wLength` (`total_len - 1`, Little-Endian; read by `0x0040eb38`)
+/// - `+0x05`: `u8 msg_type` (message category / channel, e.g. `9` = System Info written at `VA 0x00652292`)
+/// - `+0x06..+0x0a`: `u32 color` (ARGB display color)
 /// - `+0x0a`: `u8 flag1`
 /// - `+0x0b`: `u8 flag2`
 /// - `+0x0c..+0x0e`: `u16 reserved`
-/// - `+0x0e..`: `msg` (chuỗi văn bản mã hóa TCVN3)
+/// - `+0x0e..`: `msg` (NUL-terminated TCVN3 string)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct S2cPlayerShowChat {
-    pub channel: u8,
-    pub sub_channel: u8,
     pub msg_type: u8,
     pub color: u32,
     pub flag1: u8,
@@ -31,13 +31,12 @@ pub struct S2cPlayerShowChat {
 impl S2cPlayerShowChat {
     pub const OPCODE: u8 = S2cOpcode::PlayerShowChat as u8;
     pub const HEADER_SIZE: usize = 14;
+    pub const MAX_PACKET_SIZE: usize = 2048;
 
     #[inline]
-    pub fn new(channel: u8, color: u32, msg: impl Into<String>) -> Self {
+    pub fn new(msg_type: u8, color: u32, msg: impl Into<String>) -> Self {
         Self {
-            channel,
-            sub_channel: 0,
-            msg_type: 0,
+            msg_type,
             color,
             flag1: 0,
             flag2: 0,
@@ -56,15 +55,15 @@ impl GamePacket for S2cPlayerShowChat {
 
 impl EncodePacket for S2cPlayerShowChat {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
-        writer.write_u8(Self::OPCODE);
         let mut msg_bytes = jx2_data::utf8_to_tcvn3(&self.msg);
         msg_bytes.push(0); // SO2GameSvrD @ 0x00652256: wLength = 14 + strlen; total_len = 15 + strlen
         let total_len = Self::HEADER_SIZE + msg_bytes.len();
-        let w_len = (total_len - 1) as u16;
+        writer.write_s2c_variable_u32_header(
+            Self::OPCODE,
+            total_len,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
 
-        writer.write_u16_le(w_len);
-        writer.write_u8(self.channel);
-        writer.write_u8(self.sub_channel);
         writer.write_u8(self.msg_type);
         writer.write_u32_le(self.color);
         writer.write_u8(self.flag1);
@@ -77,23 +76,13 @@ impl EncodePacket for S2cPlayerShowChat {
 
 impl DecodePacket for S2cPlayerShowChat {
     fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
-        let op = reader.read_u8()?;
-        if op != Self::OPCODE {
-            return Err(ProtocolError::UnknownS2cOpcode(op));
-        }
+        let total_len = read_s2c_variable_u32_header(
+            reader,
+            Self::OPCODE,
+            Self::HEADER_SIZE,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
 
-        let w_len = reader.read_u16_le()? as usize;
-        let total_len = w_len + 1;
-        if total_len < Self::HEADER_SIZE {
-            return Err(ProtocolError::LengthMismatch {
-                opcode: Self::OPCODE,
-                expected: Self::HEADER_SIZE,
-                actual: total_len,
-            });
-        }
-
-        let channel = reader.read_u8()?;
-        let sub_channel = reader.read_u8()?;
         let msg_type = reader.read_u8()?;
         let color = reader.read_u32_le()?;
         let flag1 = reader.read_u8()?;
@@ -114,8 +103,6 @@ impl DecodePacket for S2cPlayerShowChat {
         };
 
         Ok(Self {
-            channel,
-            sub_channel,
             msg_type,
             color,
             flag1,
@@ -286,45 +273,29 @@ impl DecodePacket for C2sTeamCmd {
     }
 }
 
-/// Gói tin Server đồng bộ danh sách và trạng thái Tổ đội (`S2C_TeamSync`, Opcode `0x39`).
+/// Server team synchronization packet (`S2C_TeamSync`, Opcode `0x39`).
 ///
-/// Trích xuất từ nhị phân 2021 tại `VA 0x0064d4f0`:
-/// - Kích thước biến thiên: `wLength` tại offset 1.
+/// Verified in `SO2GameSvrD_unpacked.bin` (`VA 0x0064d4f0..0x0064d557`) and `z_unpacked.exe`
+/// (`VA 0x0040eb38` / `0x004eae30`):
+/// - Variable length: `wLength` (`u32`, `total_len - 1`) at `+0x01..+0x05`.
 /// - `+0x00`: `u8 opcode = 0x39`
-/// - `+0x01..+0x03`: `u16 wLength` (`total_len - 1`)
-/// - `+0x03`: `u8 team_state`
-/// - `+0x04`: `u8 member_count`
-/// - `+0x05`: `u8 leader_idx`
-/// - `+0x06`: `u8 pickup_mode`
-/// - `+0x07..`: `payload: Vec<u8>` (thông tin các thành viên trong đội)
+/// - `+0x01..+0x05`: `u32 wLength` (`total_len - 1`, Little-Endian)
+/// - `+0x05`: `u8 sub_cmd` (`0..=13` dispatched by client `0x004eae30` jump table)
+/// - `+0x06..`: `payload: Vec<u8>` (sub-command-specific body; // TODO(FEAT-11-04A): decode 0x39 sub-commands 0..=13)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct S2cTeamSync {
-    pub team_state: u8,
-    pub member_count: u8,
-    pub leader_idx: u8,
-    pub pickup_mode: u8,
+    pub sub_cmd: u8,
     pub payload: Vec<u8>,
 }
 
 impl S2cTeamSync {
     pub const OPCODE: u8 = S2cOpcode::TeamSync as u8;
-    pub const HEADER_SIZE: usize = 7;
+    pub const HEADER_SIZE: usize = 6;
+    pub const MAX_PACKET_SIZE: usize = 1024;
 
     #[inline]
-    pub const fn new(
-        team_state: u8,
-        member_count: u8,
-        leader_idx: u8,
-        pickup_mode: u8,
-        payload: Vec<u8>,
-    ) -> Self {
-        Self {
-            team_state,
-            member_count,
-            leader_idx,
-            pickup_mode,
-            payload,
-        }
+    pub const fn new(sub_cmd: u8, payload: Vec<u8>) -> Self {
+        Self { sub_cmd, payload }
     }
 }
 
@@ -337,14 +308,13 @@ impl GamePacket for S2cTeamSync {
 
 impl EncodePacket for S2cTeamSync {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
-        writer.write_u8(Self::OPCODE);
         let total_len = Self::HEADER_SIZE + self.payload.len();
-        let w_len = (total_len - 1) as u16;
-        writer.write_u16_le(w_len);
-        writer.write_u8(self.team_state);
-        writer.write_u8(self.member_count);
-        writer.write_u8(self.leader_idx);
-        writer.write_u8(self.pickup_mode);
+        writer.write_s2c_variable_u32_header(
+            Self::OPCODE,
+            total_len,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
+        writer.write_u8(self.sub_cmd);
         if !self.payload.is_empty() {
             writer.write_bytes(&self.payload);
         }
@@ -354,23 +324,13 @@ impl EncodePacket for S2cTeamSync {
 
 impl DecodePacket for S2cTeamSync {
     fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
-        let op = reader.read_u8()?;
-        if op != Self::OPCODE {
-            return Err(ProtocolError::UnknownS2cOpcode(op));
-        }
-        let w_len = reader.read_u16_le()? as usize;
-        let total_len = w_len + 1;
-        if total_len < Self::HEADER_SIZE {
-            return Err(ProtocolError::LengthMismatch {
-                opcode: Self::OPCODE,
-                expected: Self::HEADER_SIZE,
-                actual: total_len,
-            });
-        }
-        let team_state = reader.read_u8()?;
-        let member_count = reader.read_u8()?;
-        let leader_idx = reader.read_u8()?;
-        let pickup_mode = reader.read_u8()?;
+        let total_len = read_s2c_variable_u32_header(
+            reader,
+            Self::OPCODE,
+            Self::HEADER_SIZE,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
+        let sub_cmd = reader.read_u8()?;
         let payload_len = total_len - Self::HEADER_SIZE;
         let payload = if payload_len > 0 {
             reader.read_bytes(payload_len)?.to_vec()
@@ -378,13 +338,7 @@ impl DecodePacket for S2cTeamSync {
             Vec::new()
         };
 
-        Ok(Self {
-            team_state,
-            member_count,
-            leader_idx,
-            pickup_mode,
-            payload,
-        })
+        Ok(Self { sub_cmd, payload })
     }
 }
 

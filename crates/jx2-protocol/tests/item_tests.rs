@@ -37,11 +37,11 @@ fn test_item_sync_roundtrip_fixed_97_bytes() {
     item.encode(&mut writer).unwrap();
     let bytes = writer.freeze();
 
-    // Đúng 97 bytes
+    // Exact 97 bytes
     assert_eq!(bytes.len(), 97);
     assert_eq!(bytes[0], 0x31);
-    // wLength = 96 (0x60)
-    assert_eq!(&bytes[1..3], &96u16.to_le_bytes());
+    // u32 wLength = 96 (0x60) at +0x01..+0x05
+    assert_eq!(&bytes[1..5], &96u32.to_le_bytes());
     assert_eq!(&bytes[5..9], &100501u32.to_le_bytes());
     assert_eq!(bytes[9], 1);
     assert_eq!(bytes[10], 2);
@@ -80,7 +80,7 @@ fn test_item_sync_with_custom_str() {
     let custom_bytes_len = jx2_data::utf8_to_tcvn3(&item.custom_str).len();
     assert_eq!(bytes.len(), 97 + custom_bytes_len);
 
-    let w_len = u16::from_le_bytes([bytes[1], bytes[2]]) as usize;
+    let w_len = u32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]) as usize;
     assert_eq!(w_len + 1, 97 + custom_bytes_len);
 
     let mut reader = PacketReader::new(&bytes);
@@ -89,8 +89,8 @@ fn test_item_sync_with_custom_str() {
     assert_eq!(decoded.custom_str, item.custom_str);
     assert!(reader.is_empty());
 
-    // Test buffer too short (< 97 bytes)
-    let tiny_bytes = vec![0x31u8, 50, 0, 0];
+    // Test buffer with declared total_len < 97 bytes
+    let tiny_bytes = vec![0x31u8, 50, 0, 0, 0];
     let mut reader_tiny = PacketReader::new(&tiny_bytes);
     assert_eq!(
         S2cItemSync::decode(&mut reader_tiny),
@@ -100,6 +100,14 @@ fn test_item_sync_with_custom_str() {
             actual: 51,
         })
     );
+
+    // Non-zero upper bytes in u32 wLength (+0x03..+0x05) must fail PacketTooLarge
+    let mut bad_upper = bytes.to_vec();
+    bad_upper[3] = 1;
+    assert!(matches!(
+        S2cItemSync::decode(&mut PacketReader::new(&bad_upper)),
+        Err(ProtocolError::PacketTooLarge { .. })
+    ));
 }
 
 #[test]

@@ -1,10 +1,10 @@
 use jx2_protocol::{
-    validate_c2s_frame, validate_s2c_frame, C2sNpcCommandSync, C2sNpcImmedCommandSync,
-    C2sNpcRequest, C2sOpcode, ClientPacket, DecodePacket, EncodePacket, GamePacket, NpcCommandKind,
-    NpcMinFlags, PackedNpcPosition, PacketLengthSpec, PacketReader, PacketWriter,
-    ProtocolDispatcher, ProtocolError, S2cNpcCommandSync, S2cNpcDeathSync, S2cNpcMedSync,
-    S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync,
-    S2cNpcSyncWithoutPos, ServerPacket,
+    initial_doing_from_state_byte, validate_c2s_frame, validate_s2c_frame, C2sNpcCommandSync,
+    C2sNpcImmedCommandSync, C2sNpcRequest, C2sOpcode, ClientPacket, DecodePacket, EncodePacket,
+    GamePacket, NpcCommandKind, NpcMinFlags, NpcNormalEquipRaw, PackedNpcPosition,
+    PacketLengthSpec, PacketReader, PacketWriter, ProtocolDispatcher, ProtocolError,
+    S2cNpcCommandSync, S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync,
+    S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos, ServerPacket,
 };
 
 #[test]
@@ -224,6 +224,32 @@ fn s2c_0x6d_min_sync_decodes_life_dir_flags_without_position() {
         raw_word
     );
 
+    // Inconsistent bit-20 overlap (flag2 = 0b01 -> bit1=0 vs camp_raw = 0x01 -> bit0=1) must fail try_pack_word & encode
+    let bad_flags = NpcMinFlags {
+        flag2: 0b01,
+        camp_raw: 0x01,
+        ..NpcMinFlags::default()
+    };
+    assert!(!bad_flags.is_consistent());
+    assert_eq!(
+        bad_flags.try_pack_word(77, 12),
+        Err(ProtocolError::InvalidField(
+            "NpcMinFlags bit-20 overlap or bit-width invariant violated"
+        ))
+    );
+    let bad_pkt = S2cNpcMinSync {
+        id: 4001,
+        life_percent: 77,
+        dir: 12,
+        flags: bad_flags,
+    };
+    assert_eq!(
+        bad_pkt.encode(&mut PacketWriter::new()),
+        Err(ProtocolError::InvalidField(
+            "NpcMinFlags bit-20 overlap or bit-width invariant violated"
+        ))
+    );
+
     // Wrong length must return LengthMismatch
     let mut short_reader = PacketReader::new(&bytes[..8]);
     assert_eq!(
@@ -241,7 +267,9 @@ fn s2c_0x7e_npc_med_sync_decodes_21_bytes() {
     let med_pkt = S2cNpcMedSync {
         id: 4002,
         mps_x: 0x0011_2233,
+        life_percent: 82,
         mps_y: 0x0044_5566,
+        dir: 45,
         related_id: 9001,
         word_param: 145,
         byte_param1: 20,
@@ -253,6 +281,9 @@ fn s2c_0x7e_npc_med_sync_decodes_21_bytes() {
     med_pkt.encode(&mut writer).unwrap();
     let bytes = writer.freeze();
     assert_eq!(bytes.len(), 21, "S2C_NpcMedSync must be 21 bytes");
+    // Verify +0x05/+0x09 bit packing (24-bit coords + 8-bit life_percent/dir in MSB)
+    assert_eq!(bytes[8], 82);
+    assert_eq!(bytes[12], 45);
 
     let mut reader = PacketReader::new(&bytes);
     assert_eq!(S2cNpcMedSync::decode(&mut reader).unwrap(), med_pkt);
@@ -350,6 +381,19 @@ fn s2c_0x24_npc_normal_sync_decodes_setting_kind_series_name_title() {
     let name_str = "Độc Cô Cầu Bại";
     let title_str = "Kiếm Ma";
 
+    let equip = NpcNormalEquipRaw {
+        slots_19_21: [101, 102, 103, 104, 105],
+        packed_23: (5u16 << 11) | 0x02AB,
+        param_25: 107,
+        equip_byte_27: 9,
+        equip_word_28: 208,
+        equip_word_2a: 210,
+        equip_word_2c: 212,
+        extra_slots: [11, 22, 33, 44, 55, 66],
+    };
+    assert_eq!(equip.mantle_primary(), 0x02AB);
+    assert_eq!(equip.mantle_sub(), 5);
+
     let normal_pkt = S2cNpcNormalSync {
         id: 6001,
         position: PackedNpcPosition {
@@ -362,12 +406,39 @@ fn s2c_0x24_npc_normal_sync_decodes_setting_kind_series_name_title() {
         npc_setting_idx: (125u32 << 16) | 80u32,
         kind: 1,   // kind_normal / monster
         series: 2, // Water
-        equipment_raw: [101, 102, 103, 104, 105, -1, 107],
+        equipment: equip,
         state_flags: 0x1000,
+        state_byte: 1,
+        stats_3d_41: [10, 20, 30, 40, 50],
+        camp: 3,
+        command_params: [100, 200, 300, 400, 500],
+        aux_flags_57_5d: [1, 2, 3, 4, 5, 6, 7],
+        linked_npc_ids: [7001, 7002, 0, 0, 0],
+        master_id: 5555,
+        tong_banner_raw: 0x0102_0304,
+        tong_name_id: 8888,
+        tong_name: "Cái Bang".to_string(),
+        tong_title: "Đệ Tử".to_string(),
+        tong_figure: 4,
+        tong_flag: 1,
+        mount_aura_byte_c3: 2,
+        mount_aura_flag_c4: 1,
+        mount_aura_word_c5: 320,
+        aux_c7: 0xCAFE_0001,
+        secondary_name: "Hộ Vệ".to_string(),
+        stall_name: "Quầy Thuốc".to_string(),
         title: title_str.to_string(),
         name: name_str.to_string(),
     };
     assert_eq!(normal_pkt.opcode(), 0x24);
+    assert_eq!(initial_doing_from_state_byte(0), Some(1));
+    assert_eq!(
+        initial_doing_from_state_byte(normal_pkt.state_byte),
+        Some(2)
+    );
+    assert_eq!(initial_doing_from_state_byte(8), None);
+    assert_eq!(initial_doing_from_state_byte(27), Some(30));
+    assert_eq!(initial_doing_from_state_byte(29), None);
 
     let mut writer = PacketWriter::new();
     normal_pkt.encode(&mut writer).unwrap();
@@ -379,8 +450,10 @@ fn s2c_0x24_npc_normal_sync_decodes_setting_kind_series_name_title() {
         300 + expected_name_len,
         "Total length must be 300 + strlen(name) including null terminator"
     );
+    let w_len = u32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]) as usize;
+    assert_eq!(w_len + 1, bytes.len());
 
-    // Check key offsets directly against z_unpacked.exe (VA 0x004e3050)
+    // Check key offsets directly against z_unpacked.exe (VA 0x004e3050..0x004e3b50)
     assert_eq!(&bytes[0x05..0x09], &normal_pkt.id.to_le_bytes());
     assert_eq!(
         &bytes[0x13..0x17],
@@ -390,7 +463,21 @@ fn s2c_0x24_npc_normal_sync_decodes_setting_kind_series_name_title() {
     assert_eq!(bytes[0x18] as i8, normal_pkt.series);
     assert_eq!(&bytes[0x19..0x1b], &101i16.to_le_bytes());
     assert_eq!(&bytes[0x25..0x27], &107i16.to_le_bytes());
+    assert_eq!(bytes[0x27], 9);
+    assert_eq!(&bytes[0x28..0x2a], &208i16.to_le_bytes());
+    assert_eq!(&bytes[0x2a..0x2c], &210i16.to_le_bytes());
+    assert_eq!(&bytes[0x2c..0x2e], &212i16.to_le_bytes());
+    assert_eq!(&bytes[0x2e..0x30], &11u16.to_le_bytes());
     assert_eq!(&bytes[0x3a..0x3c], &0x1000u16.to_le_bytes());
+    assert_eq!(bytes[0x3c], 1);
+    assert_eq!(bytes[0x42], 3);
+    assert_eq!(&bytes[0x43..0x47], &100i32.to_le_bytes());
+    assert_eq!(&bytes[0x76..0x7a], &0x0102_0304u32.to_le_bytes());
+    assert_eq!(&bytes[0x7a..0x7e], &8888u32.to_le_bytes());
+    assert_eq!(&bytes[0xbe..0xc2], &4u32.to_le_bytes());
+    assert_eq!(bytes[0xc2], 1);
+    assert_eq!(&bytes[0xc5..0xc7], &320u16.to_le_bytes());
+    assert_eq!(&bytes[0xc7..0xcb], &0xCAFE_0001u32.to_le_bytes());
 
     let mut reader = PacketReader::new(&bytes);
     let decoded = S2cNpcNormalSync::decode(&mut reader).unwrap();
@@ -413,14 +500,26 @@ fn s2c_0x24_npc_normal_sync_decodes_setting_kind_series_name_title() {
 
     // Overrun w_len must be rejected with UnexpectedEof
     let mut overrun = b_empty.to_vec();
-    overrun[1..3].copy_from_slice(&400u16.to_le_bytes());
+    overrun[1..5].copy_from_slice(&400u32.to_le_bytes());
     assert!(matches!(
         S2cNpcNormalSync::decode(&mut PacketReader::new(&overrun)),
         Err(ProtocolError::UnexpectedEof { .. })
     ));
 
+    // Non-zero upper bytes in u32 w_len must trigger PacketTooLarge, matching client framer 0x40eb38
+    let mut non_zero_upper = b_empty.to_vec();
+    non_zero_upper[3] = 0x01;
+    assert_eq!(
+        S2cNpcNormalSync::decode(&mut PacketReader::new(&non_zero_upper)),
+        Err(ProtocolError::PacketTooLarge {
+            actual: 0x0001_0000 + 300,
+            max: S2cNpcNormalSync::MAX_PACKET_SIZE,
+        })
+    );
+
     // Too small w_len (< 299 -> total_len < 300) must return LengthMismatch
-    let mut too_small = vec![0x24u8, (298u16 & 0xFF) as u8, (298u16 >> 8) as u8];
+    let mut too_small = vec![0x24u8, 0, 0, 0, 0];
+    too_small[1..5].copy_from_slice(&298u32.to_le_bytes());
     too_small.resize(299, 0);
     assert_eq!(
         S2cNpcNormalSync::decode(&mut PacketReader::new(&too_small)),
@@ -437,9 +536,9 @@ fn s2c_entity_packets_decode_exact_wire_layouts() {
     let mut dispatcher = ProtocolDispatcher::new();
 
     // 1. 0x24 S2cNpcNormalSync raw wire vector
-    let mut raw_24 = vec![0u8; 305]; // 0x12b (299) + "Boss\0" (5) = 304 -> wait 299+6=305
+    let mut raw_24 = vec![0u8; 305]; // 0x12b (299) + "Npc01\0" (6) = 305
     raw_24[0] = 0x24;
-    raw_24[1..3].copy_from_slice(&304u16.to_le_bytes());
+    raw_24[1..5].copy_from_slice(&304u32.to_le_bytes());
     raw_24[0x05..0x09].copy_from_slice(&0x0000_2710u32.to_le_bytes());
     let pos_24 = PackedNpcPosition {
         mps_x: 0x0003_2000,
@@ -455,7 +554,18 @@ fn s2c_entity_packets_decode_exact_wire_layouts() {
     raw_24[0x17] = 1;
     raw_24[0x18] = (-1i8) as u8;
     raw_24[0x19..0x1b].copy_from_slice(&77i16.to_le_bytes());
+    raw_24[0x27] = 5;
+    raw_24[0x28..0x2a].copy_from_slice(&88i16.to_le_bytes());
+    raw_24[0x2a..0x2c].copy_from_slice(&99i16.to_le_bytes());
+    raw_24[0x2c..0x2e].copy_from_slice(&111i16.to_le_bytes());
+    raw_24[0x2e..0x30].copy_from_slice(&222u16.to_le_bytes());
     raw_24[0x3a..0x3c].copy_from_slice(&0x1000u16.to_le_bytes());
+    raw_24[0x3c] = 13;
+    raw_24[0x42] = 5;
+    raw_24[0x43..0x47].copy_from_slice(&123i32.to_le_bytes());
+    raw_24[0x7e..0x84].copy_from_slice(b"Guild\0");
+    raw_24[0x9e..0xa5].copy_from_slice(b"Leader\0");
+    raw_24[0xeb..0xf1].copy_from_slice(b"Stall\0");
     raw_24[0x10b..0x110].copy_from_slice(b"Title");
     raw_24[0x12b..0x131].copy_from_slice(b"Npc01\0");
     assert_eq!(validate_s2c_frame(&raw_24), Ok(305));
@@ -466,8 +576,20 @@ fn s2c_entity_packets_decode_exact_wire_layouts() {
             assert_eq!(p.npc_setting_idx, 0x0064_0032);
             assert_eq!(p.kind, 1);
             assert_eq!(p.series, -1);
-            assert_eq!(p.equipment_raw[0], 77);
+            assert_eq!(p.equipment.slots_19_21[0], 77);
+            assert_eq!(p.equipment.equip_byte_27, 5);
+            assert_eq!(p.equipment.equip_word_28, 88);
+            assert_eq!(p.equipment.equip_word_2a, 99);
+            assert_eq!(p.equipment.equip_word_2c, 111);
+            assert_eq!(p.equipment.extra_slots[0], 222);
             assert_eq!(p.state_flags, 0x1000);
+            assert_eq!(p.state_byte, 13);
+            assert_eq!(initial_doing_from_state_byte(p.state_byte), Some(14));
+            assert_eq!(p.camp, 5);
+            assert_eq!(p.command_params[0], 123);
+            assert_eq!(p.tong_name, "Guild");
+            assert_eq!(p.tong_title, "Leader");
+            assert_eq!(p.stall_name, "Stall");
             assert_eq!(p.title, "Title");
             assert_eq!(p.name, "Npc01");
         }
@@ -611,8 +733,8 @@ fn s2c_entity_packets_decode_exact_wire_layouts() {
     let mut raw_7e = vec![0u8; 21];
     raw_7e[0] = 0x7e;
     raw_7e[1..5].copy_from_slice(&4445u32.to_le_bytes());
-    raw_7e[5..9].copy_from_slice(&0x0002_1000u32.to_le_bytes());
-    raw_7e[9..13].copy_from_slice(&0x0003_2000u32.to_le_bytes());
+    raw_7e[5..9].copy_from_slice(&(0x0002_1000u32 | (67u32 << 24)).to_le_bytes());
+    raw_7e[9..13].copy_from_slice(&(0x0003_2000u32 | (29u32 << 24)).to_le_bytes());
     raw_7e[13..17].copy_from_slice(&1001u32.to_le_bytes());
     raw_7e[17..19].copy_from_slice(&320u16.to_le_bytes());
     raw_7e[19] = 10;
@@ -623,7 +745,9 @@ fn s2c_entity_packets_decode_exact_wire_layouts() {
         ServerPacket::NpcMedSync(S2cNpcMedSync {
             id: 4445,
             mps_x: 0x0002_1000,
+            life_percent: 67,
             mps_y: 0x0003_2000,
+            dir: 29,
             related_id: 1001,
             word_param: 320,
             byte_param1: 10,

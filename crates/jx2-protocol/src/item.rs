@@ -1,4 +1,7 @@
-use crate::codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
+use crate::codec::{
+    read_s2c_variable_u32_header, DecodePacket, EncodePacket, GamePacket, PacketReader,
+    PacketWriter,
+};
 use crate::error::ProtocolError;
 use crate::opcode::{C2sOpcode, S2cOpcode};
 
@@ -20,13 +23,13 @@ impl ItemGridCoord {
     }
 }
 
-/// Gói tin đồng bộ chi tiết Vật phẩm (`S2C_ItemSync`, Opcode `0x31`).
+/// Detailed item synchronization packet (`S2C_ItemSync`, Opcode `0x31`).
 ///
-/// Trích xuất từ nhị phân gốc 2021 tại `VA 0x0064b422`:
-/// - Kích thước cơ sở: đúng **97 bytes** (`0x61`) kèm chuỗi tùy biến `custom_str` biến thiên ở cuối.
+/// Verified in `SO2GameSvrD_unpacked.bin` (`VA 0x0064b422` / `0x0064bdee`) and `z_unpacked.exe`
+/// (`VA 0x0040eb38`):
+/// - Base size: **97 bytes** (`0x61`), plus optional trailing TCVN3 `custom_str`.
 /// - `+0x00`: `u8 opcode = 0x31`
-/// - `+0x01..+0x03`: `u16 wLength` (`total_len - 1`, Little-Endian)
-/// - `+0x03..+0x05`: `u16 reserved`
+/// - `+0x01..+0x05`: `u32 wLength` (`total_len - 1`, Little-Endian)
 /// - `+0x05..+0x09`: `u32 item_id`
 /// - `+0x09`: `u8 genre` (Thể loại chính: 1 = Trang bị, 2 = Dược phẩm/Tiêu hao...)
 /// - `+0x0a`: `u8 detail` (Phân loại chi tiết)
@@ -52,7 +55,6 @@ impl ItemGridCoord {
 /// - `+0x61..`: `custom_str: String` (Chuỗi tên riêng / người chế tạo mã hóa TCVN3)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct S2cItemSync {
-    pub reserved: u16,
     pub item_id: u32,
     pub genre: u8,
     pub detail: u8,
@@ -81,6 +83,7 @@ pub struct S2cItemSync {
 impl S2cItemSync {
     pub const OPCODE: u8 = S2cOpcode::ItemSync as u8;
     pub const BASE_PACKET_SIZE: usize = 97;
+    pub const MAX_PACKET_SIZE: usize = 512;
 
     #[inline]
     #[allow(clippy::too_many_arguments)]
@@ -94,7 +97,6 @@ impl S2cItemSync {
         coord: ItemGridCoord,
     ) -> Self {
         Self {
-            reserved: 0,
             item_id,
             genre,
             detail,
@@ -131,8 +133,6 @@ impl GamePacket for S2cItemSync {
 
 impl EncodePacket for S2cItemSync {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
-        writer.write_u8(Self::OPCODE);
-
         let custom_bytes = if self.custom_str.is_empty() {
             Vec::new()
         } else {
@@ -140,10 +140,11 @@ impl EncodePacket for S2cItemSync {
         };
 
         let total_len = Self::BASE_PACKET_SIZE + custom_bytes.len();
-        let w_len = (total_len - 1) as u16;
-
-        writer.write_u16_le(w_len);
-        writer.write_u16_le(self.reserved);
+        writer.write_s2c_variable_u32_header(
+            Self::OPCODE,
+            total_len,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
         writer.write_u32_le(self.item_id);
         writer.write_u8(self.genre);
         writer.write_u8(self.detail);
@@ -185,22 +186,13 @@ impl EncodePacket for S2cItemSync {
 
 impl DecodePacket for S2cItemSync {
     fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
-        let op = reader.read_u8()?;
-        if op != Self::OPCODE {
-            return Err(ProtocolError::UnknownS2cOpcode(op));
-        }
+        let total_len = read_s2c_variable_u32_header(
+            reader,
+            Self::OPCODE,
+            Self::BASE_PACKET_SIZE,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
 
-        let w_len = reader.read_u16_le()? as usize;
-        let total_len = w_len + 1;
-        if total_len < Self::BASE_PACKET_SIZE {
-            return Err(ProtocolError::LengthMismatch {
-                opcode: Self::OPCODE,
-                expected: Self::BASE_PACKET_SIZE,
-                actual: total_len,
-            });
-        }
-
-        let reserved = reader.read_u16_le()?;
         let item_id = reader.read_u32_le()?;
         let genre = reader.read_u8()?;
         let detail = reader.read_u8()?;
@@ -242,7 +234,6 @@ impl DecodePacket for S2cItemSync {
         };
 
         Ok(Self {
-            reserved,
             item_id,
             genre,
             detail,

@@ -131,10 +131,14 @@ fn test_dispatcher_dispatch_all_s2c_types() {
         npc_setting_idx: 0x0050_0010,
         kind: 1,
         series: 3,
-        equipment_raw: [0; 7],
         state_flags: 0x1000,
+        state_byte: 1,
+        camp: 2,
+        tong_name: "Thiếu Lâm".to_string(),
+        stall_name: "Lò Rèn".to_string(),
         title: "Võ Lâm Cao Thủ".to_string(),
         name: "Luyện Công Sư".to_string(),
+        ..S2cNpcNormalSync::default()
     };
     let p6 = ServerPacket::NpcNormalSync(Box::new(normal_npc));
     let b6 = dispatcher.encode_s2c(&p6).unwrap();
@@ -158,7 +162,9 @@ fn test_dispatcher_dispatch_all_s2c_types() {
     let p8 = ServerPacket::NpcMedSync(S2cNpcMedSync {
         id: 5001,
         mps_x: 0x0011_2233,
+        life_percent: 90,
         mps_y: 0x0044_5566,
+        dir: 15,
         related_id: 1001,
         word_param: 200,
         byte_param1: 5,
@@ -246,7 +252,7 @@ fn test_dispatcher_dispatch_all_s2c_types() {
 
     // 17. PlayerShowChat (0x28)
     let p17 = ServerPacket::PlayerShowChat(S2cPlayerShowChat::new(
-        1,
+        9,
         0xffffffff,
         "Chào mừng bạn đến với Võ Lâm Truyền Kỳ 2!",
     ));
@@ -254,7 +260,7 @@ fn test_dispatcher_dispatch_all_s2c_types() {
     assert_eq!(dispatcher.decode_s2c(&b17).unwrap(), p17);
 
     // 18. TeamSync (0x39)
-    let p18 = ServerPacket::TeamSync(S2cTeamSync::new(1, 2, 0, 1, vec![1, 2, 3, 4]));
+    let p18 = ServerPacket::TeamSync(S2cTeamSync::new(3, vec![1, 2, 3, 4]));
     let b18 = dispatcher.encode_s2c(&p18).unwrap();
     assert_eq!(dispatcher.decode_s2c(&b18).unwrap(), p18);
 

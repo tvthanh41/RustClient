@@ -360,6 +360,34 @@ impl PacketWriter {
         Ok(self.buf)
     }
 
+    /// Writes a 5-byte S2C variable-length header (`[opcode: u8][wLength: u32 LE]`),
+    /// enforcing `total_len <= max_size` (where `wLength = total_len - 1`).
+    pub(crate) fn write_s2c_variable_u32_header(
+        &mut self,
+        opcode: u8,
+        total_len: usize,
+        max_size: Option<usize>,
+    ) -> Result<(), ProtocolError> {
+        if let Some(max) = max_size {
+            if total_len > max {
+                return Err(ProtocolError::PacketTooLarge {
+                    actual: total_len,
+                    max,
+                });
+            }
+        }
+        let w_len = total_len
+            .checked_sub(1)
+            .and_then(|v| u32::try_from(v).ok())
+            .ok_or(ProtocolError::PacketTooLarge {
+                actual: total_len,
+                max: max_size.unwrap_or(u32::MAX as usize),
+            })?;
+        self.write_u8(opcode);
+        self.write_u32_le(w_len);
+        Ok(())
+    }
+
     /// Chuyển đổi sang `BytesMut`
     #[inline]
     pub fn into_bytes_mut(self) -> BytesMut {
@@ -389,5 +417,57 @@ pub trait DecodePacket: Sized {
 pub trait GamePacket: EncodePacket + DecodePacket {
     /// Opcode của gói tin
     fn opcode(&self) -> u8;
+}
+
+/// Validates and reads a 5-byte S2C `VariableU32AtOffset1` header (`[opcode: u8][wLength: u32 LE]`).
+///
+/// Matches the JX2 2021 client S2C framer (`z_unpacked.exe` `VA 0x0040eae0` -> `0x0040eb38`),
+/// returning the declared `total_len = wLength + 1` once opcode, length bounds, and exact
+/// buffer length have been checked.
+pub(crate) fn read_s2c_variable_u32_header(
+    reader: &mut PacketReader<'_>,
+    expected_opcode: u8,
+    min_size: usize,
+    max_size: Option<usize>,
+) -> Result<usize, ProtocolError> {
+    let total_available = reader.remaining();
+    let op = reader.read_u8()?;
+    if op != expected_opcode {
+        return Err(ProtocolError::UnknownS2cOpcode(op));
+    }
+    let w_len = reader.read_u32_le()? as usize;
+    let total_len = w_len.checked_add(1).ok_or(ProtocolError::PacketTooLarge {
+        actual: usize::MAX,
+        max: max_size.unwrap_or(usize::MAX),
+    })?;
+    if total_len < min_size {
+        return Err(ProtocolError::LengthMismatch {
+            opcode: expected_opcode,
+            expected: min_size,
+            actual: total_len,
+        });
+    }
+    if let Some(max) = max_size {
+        if total_len > max {
+            return Err(ProtocolError::PacketTooLarge {
+                actual: total_len,
+                max,
+            });
+        }
+    }
+    if total_available < total_len {
+        return Err(ProtocolError::UnexpectedEof {
+            expected: total_len - 5,
+            actual: reader.remaining(),
+        });
+    }
+    if total_available > total_len {
+        return Err(ProtocolError::LengthMismatch {
+            opcode: expected_opcode,
+            expected: total_len,
+            actual: total_available,
+        });
+    }
+    Ok(total_len)
 }
 

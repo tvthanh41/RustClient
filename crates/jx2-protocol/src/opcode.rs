@@ -7,13 +7,14 @@ pub enum PacketLengthSpec {
     Fixed(usize),
     /// Gói tin có phạm vi kích thước hợp lệ [min, max] (ví dụ: `C2S_PK` 7..=14)
     Range { min: usize, max: usize },
-    /// Gói tin có độ dài biến thiên theo chuẩn Kingsoft 2021:
-    /// Offset 1..=2 lưu trường `wLength` (u16 little-endian).
-    /// Tổng kích thước gói tin = wLength + 1 (khớp với kiểm tra nhị phân tại VA 0x0067b834).
+    /// Variable-length framing used on server C2S packets:
+    /// Offset 1..=2 stores `wLength` (u16 little-endian), total size = `wLength + 1`
+    /// (verified at `SO2GameSvrD_unpacked.bin` C2S framer `VA 0x0067b834`).
     VariableU16AtOffset1 { min_size: usize, max_size: usize },
-    /// Gói tin có độ dài biến thiên theo trường `u32` ở offset 1:
-    /// Offset 1..=4 lưu trường `wLength` (u32 little-endian) (ví dụ: `S2C_NpcCommandSync` 0x26, `C2S_PlayerSelectResult` 0x65).
-    /// Tổng kích thước gói tin = wLength + 1.
+    /// Variable-length framing used by the JX2 2021 client S2C framer (`z_unpacked.exe`
+    /// `VA 0x0040eae0 -> 0x0040eb38`: `mov ecx, dword ptr [eax+1]; add ecx, 1`) and select
+    /// C2S packets (e.g. `C2S_PlayerSelectResult` 0x65):
+    /// Offset 1..=4 stores `wLength` (u32 little-endian), total size = `wLength + 1`.
     VariableU32AtOffset1 { min_size: usize, max_size: usize },
     /// Gói tin đa hợp dựa trên sub-opcode (ví dụ: `C2S_Notify`)
     VariableSubOpcode { min_size: usize },
@@ -497,7 +498,8 @@ impl From<C2sOpcode> for u8 {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum S2cOpcode {
-    // TODO(FEAT-11-04A): Audit s2c_login handler (`0x20`), table size = 9 bytes in z_unpacked.exe (VA 0x008F760C).
+    // Verified in `SO2GameSvrD_unpacked.bin` (`0x00487eb6..0x00487f84`) & `z_unpacked.exe`
+    // (`0x004e28e0 -> 0x00489aa0`): `0x20` is `S2C_SyncTime` RTT tick response (Fixed 9 bytes), not login.
     SyncTime = 0x20,
     // TODO(FEAT-11-04A): Audit s2c_syncend handler (`0x21`, VA 0x004e2980), table size = 1 byte.
     PlayerStateSync = 0x21,
@@ -507,7 +509,6 @@ pub enum S2cOpcode {
     NpcPosMinSync = 0x25,
     NpcCommandSync = 0x26,
     NpcSecondarySync = 0x27,
-    // TODO(FEAT-11-04A): Audit s2c_npcchat vs chat packet usage (`0x28`).
     PlayerShowChat = 0x28,
     NpcRemoveSync = 0x29,
     NpcDeathSync = 0x2a,
@@ -564,17 +565,16 @@ impl S2cOpcode {
     /// Lấy đặc tả độ dài gói tin S2C
     pub const fn length_spec(self) -> PacketLengthSpec {
         match self {
-            // TODO(FEAT-11-04A): SyncTime (0x20) = 9B, PlayerStateSync (0x21) = 1B per z_unpacked.exe (VA 0x008F760C..0x008F7610).
+            // Verified `0x20` (`S2C_SyncTime`) = 9B RTT tick echo; `PlayerStateSync` (`0x21`) = 1B.
             Self::SyncTime => PacketLengthSpec::Fixed(9),
             Self::PlayerStateSync => PacketLengthSpec::Fixed(1),
             Self::SyncWorld => PacketLengthSpec::Fixed(14),
             Self::PlayerNormalSync => PacketLengthSpec::Fixed(273),
-            Self::NpcNormalSync => PacketLengthSpec::VariableU16AtOffset1 { min_size: 300, max_size: 2048 },
+            Self::NpcNormalSync => PacketLengthSpec::VariableU32AtOffset1 { min_size: 300, max_size: 2048 },
             Self::NpcPosMinSync => PacketLengthSpec::Fixed(17),
             Self::NpcCommandSync => PacketLengthSpec::VariableU32AtOffset1 { min_size: 23, max_size: 31 },
             Self::NpcSecondarySync => PacketLengthSpec::Fixed(23),
-            // TODO(FEAT-11-04A): Audit s2c_npcchat (`0x28`) u32 vs u16 length prefix.
-            Self::PlayerShowChat => PacketLengthSpec::VariableU16AtOffset1 { min_size: 4, max_size: 2048 },
+            Self::PlayerShowChat => PacketLengthSpec::VariableU32AtOffset1 { min_size: 14, max_size: 2048 },
             // 0x29 framed as 9B in both z_unpacked.exe (VA 0x008F7630) and SO2GameSvrD (VA 0x006403fe).
             Self::NpcRemoveSync => PacketLengthSpec::Fixed(9),
             Self::NpcDeathSync => PacketLengthSpec::Fixed(9),
@@ -584,7 +584,7 @@ impl S2cOpcode {
             Self::ObjSyncState => PacketLengthSpec::Fixed(6),
             Self::ObjSyncTrap => PacketLengthSpec::VariableU32AtOffset1 { min_size: 33, max_size: 2048 },
             Self::ObjRemove => PacketLengthSpec::Fixed(6),
-            Self::ItemSync => PacketLengthSpec::VariableU16AtOffset1 { min_size: 97, max_size: 512 },
+            Self::ItemSync => PacketLengthSpec::VariableU32AtOffset1 { min_size: 97, max_size: 512 },
             Self::PlayerAttrSyncShort => PacketLengthSpec::Fixed(6),
             Self::PlayerAttrSyncLong => PacketLengthSpec::Fixed(10),
             Self::TradeSync => PacketLengthSpec::Fixed(6),
@@ -592,7 +592,7 @@ impl S2cOpcode {
             Self::TradeMoneySync => PacketLengthSpec::Fixed(10),
             Self::TradeDecisionSync => PacketLengthSpec::Fixed(6),
             Self::PlayerMoveItemSync => PacketLengthSpec::Fixed(9),
-            Self::TeamSync => PacketLengthSpec::VariableU16AtOffset1 { min_size: 4, max_size: 1024 },
+            Self::TeamSync => PacketLengthSpec::VariableU32AtOffset1 { min_size: 6, max_size: 1024 },
             Self::SkillLevelSync => PacketLengthSpec::Fixed(7),
             Self::NpcSyncWithoutPos => PacketLengthSpec::Fixed(25),
             Self::PlayerFactionSync => PacketLengthSpec::Fixed(6),
@@ -600,9 +600,13 @@ impl S2cOpcode {
             Self::OpenSaleBoxSync => PacketLengthSpec::Fixed(21),
             Self::SkillExpSync => PacketLengthSpec::Fixed(9),
             Self::PlayerRankSync => PacketLengthSpec::Fixed(6),
-            Self::TongSync => PacketLengthSpec::VariableU16AtOffset1 { min_size: 4, max_size: 2048 },
+            // Verified in z_unpacked.exe g_nProtocolSize[0x48] = 5 (VA 0x008F76AC); handler 0x4e2630 -> 0x5531e0.
+            // TODO(FEAT-11-04A): Audit 0x48 payload and enum naming in tong feature.
+            Self::TongSync => PacketLengthSpec::Fixed(5),
             Self::PlayerPkValueSync => PacketLengthSpec::Fixed(6),
-            Self::NotifyBig => PacketLengthSpec::VariableU16AtOffset1 { min_size: 3, max_size: 65535 },
+            // Verified in z_unpacked.exe g_nProtocolSize[0x55] = 25 (VA 0x008F76E0); handler 0x4ec6b0.
+            // TODO(FEAT-11-04A): Audit 0x55 S2C semantics and rename from NotifyBig.
+            Self::NotifyBig => PacketLengthSpec::Fixed(25),
             Self::NpcWalkSync => PacketLengthSpec::Fixed(14),
             Self::NpcRunSync => PacketLengthSpec::Fixed(14),
             Self::NpcJumpSync => PacketLengthSpec::Fixed(14),
@@ -794,6 +798,44 @@ pub fn inspect_s2c_frame_len(raw: &[u8]) -> Result<usize, ProtocolError> {
     inspect_packet_frame_len(raw[0], opcode.length_spec(), raw)
 }
 
+fn parse_variable_frame_len(
+    opcode_byte: u8,
+    raw: &[u8],
+    header_bytes: usize,
+    min_size: usize,
+    max_size: usize,
+) -> Result<usize, ProtocolError> {
+    if raw.len() < header_bytes {
+        return Err(ProtocolError::UnexpectedEof {
+            expected: header_bytes,
+            actual: raw.len(),
+        });
+    }
+    let w_len = match header_bytes {
+        3 => u16::from_le_bytes([raw[1], raw[2]]) as usize,
+        5 => u32::from_le_bytes([raw[1], raw[2], raw[3], raw[4]]) as usize,
+        _ => unreachable!(),
+    };
+    let total_len = w_len.checked_add(1).ok_or(ProtocolError::PacketTooLarge {
+        actual: usize::MAX,
+        max: max_size,
+    })?;
+    if total_len < min_size {
+        return Err(ProtocolError::LengthMismatch {
+            opcode: opcode_byte,
+            expected: min_size,
+            actual: total_len,
+        });
+    }
+    if total_len > max_size {
+        return Err(ProtocolError::PacketTooLarge {
+            actual: total_len,
+            max: max_size,
+        });
+    }
+    Ok(total_len)
+}
+
 fn inspect_packet_frame_len(
     opcode_byte: u8,
     spec: PacketLengthSpec,
@@ -811,52 +853,10 @@ fn inspect_packet_frame_len(
             Ok(raw.len().min(max))
         }
         PacketLengthSpec::VariableU16AtOffset1 { min_size, max_size } => {
-            if raw.len() < 3 {
-                return Err(ProtocolError::UnexpectedEof {
-                    expected: 3,
-                    actual: raw.len(),
-                });
-            }
-            let w_len = u16::from_le_bytes([raw[1], raw[2]]) as usize;
-            let total_len = w_len + 1; // VA 0x0067b834: expected_len = *(u16*)(pProtocol + 1) + 1
-            if total_len < min_size {
-                return Err(ProtocolError::LengthMismatch {
-                    opcode: opcode_byte,
-                    expected: min_size,
-                    actual: total_len,
-                });
-            }
-            if total_len > max_size {
-                return Err(ProtocolError::PacketTooLarge {
-                    actual: total_len,
-                    max: max_size,
-                });
-            }
-            Ok(total_len)
+            parse_variable_frame_len(opcode_byte, raw, 3, min_size, max_size)
         }
         PacketLengthSpec::VariableU32AtOffset1 { min_size, max_size } => {
-            if raw.len() < 5 {
-                return Err(ProtocolError::UnexpectedEof {
-                    expected: 5,
-                    actual: raw.len(),
-                });
-            }
-            let w_len = u32::from_le_bytes([raw[1], raw[2], raw[3], raw[4]]) as usize;
-            let total_len = w_len + 1;
-            if total_len < min_size {
-                return Err(ProtocolError::LengthMismatch {
-                    opcode: opcode_byte,
-                    expected: min_size,
-                    actual: total_len,
-                });
-            }
-            if total_len > max_size {
-                return Err(ProtocolError::PacketTooLarge {
-                    actual: total_len,
-                    max: max_size,
-                });
-            }
-            Ok(total_len)
+            parse_variable_frame_len(opcode_byte, raw, 5, min_size, max_size)
         }
         PacketLengthSpec::VariableSubOpcode { min_size }
         | PacketLengthSpec::Unknown { min_size } => {
@@ -909,27 +909,7 @@ fn validate_exact_packet_frame(
             Ok(raw.len())
         }
         PacketLengthSpec::VariableU16AtOffset1 { min_size, max_size } => {
-            if raw.len() < 3 {
-                return Err(ProtocolError::UnexpectedEof {
-                    expected: 3,
-                    actual: raw.len(),
-                });
-            }
-            let w_len = u16::from_le_bytes([raw[1], raw[2]]) as usize;
-            let total_len = w_len + 1;
-            if total_len < min_size {
-                return Err(ProtocolError::LengthMismatch {
-                    opcode: opcode_byte,
-                    expected: min_size,
-                    actual: total_len,
-                });
-            }
-            if total_len > max_size {
-                return Err(ProtocolError::PacketTooLarge {
-                    actual: total_len,
-                    max: max_size,
-                });
-            }
+            let total_len = parse_variable_frame_len(opcode_byte, raw, 3, min_size, max_size)?;
             if raw.len() < total_len {
                 return Err(ProtocolError::UnexpectedEof {
                     expected: total_len,
@@ -946,27 +926,7 @@ fn validate_exact_packet_frame(
             Ok(total_len)
         }
         PacketLengthSpec::VariableU32AtOffset1 { min_size, max_size } => {
-            if raw.len() < 5 {
-                return Err(ProtocolError::UnexpectedEof {
-                    expected: 5,
-                    actual: raw.len(),
-                });
-            }
-            let w_len = u32::from_le_bytes([raw[1], raw[2], raw[3], raw[4]]) as usize;
-            let total_len = w_len + 1;
-            if total_len < min_size {
-                return Err(ProtocolError::LengthMismatch {
-                    opcode: opcode_byte,
-                    expected: min_size,
-                    actual: total_len,
-                });
-            }
-            if total_len > max_size {
-                return Err(ProtocolError::PacketTooLarge {
-                    actual: total_len,
-                    max: max_size,
-                });
-            }
+            let total_len = parse_variable_frame_len(opcode_byte, raw, 5, min_size, max_size)?;
             if raw.len() < total_len {
                 return Err(ProtocolError::UnexpectedEof {
                     expected: total_len,

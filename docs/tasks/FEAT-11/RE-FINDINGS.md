@@ -35,15 +35,15 @@ Initialized in `KProtocolProcess::KProtocolProcess` at **`VA 0x004e1760..0x004e1
 
 | Opcode | Handler VA | Wire Size (`g_nProtocolSize`) | Symbolic Name | Purpose & Key Side Effects |
 | :---: | :---: | :---: | :--- | :--- |
-| `0x20` | `0x004e28e0` | `9` (`0x09`) | `s2c_login` | Login result handler |
+| `0x20` | `0x004e28e0` | `9` (`0x09`) | `s2c_synctime` *(previously mislabelled `s2c_login`, corrected 2026-11-10)* | Echoes C2S `0x20` RTT ping/sync tick (`SO2GameSvrD` `0x00487eb6..0x00487f84` -> client `0x00489aa0` updates `[KPlayer+0x66c8]`) |
 | `0x21` | `0x004e2980` | `1` | `s2c_syncend` | Initial world sync complete |
 | `0x22` | `0x004e2830` | `14` (`0x0e`) | `s2c_syncworld` | Reads `dwSubWorldID` (`+0x01`), `dwRegionIdx` (`+0x05`), `btWeather` (`+0x09`); invokes `SubWorld[0].LoadMap(dwSubWorldID, dwRegionIdx)` (`0x0052cf50`) |
 | `0x23` | `0x004e2a90` | `273` (`0x111`) | `s2c_playernormalsync` | Initializes local `Player` (`0x00cad0c0`) and allocates/binds the local player's `KNpc` slot (`Player.m_nIndex` at `0x00cad188`) |
-| `0x24` | `0x004e3050` | `-1` (`300 + name_len`) | `s2c_npcnormalsync` | Full spawn/update sync for an NPC or remote player (`300` header bytes + `m_szName` string) |
+| `0x24` | `0x004e3050` | `-1` (`u32` len at `+1`, `300 + name_len`) | `s2c_npcnormalsync` | Full spawn/update sync for an NPC or remote player (`u32 wLength` at `+1`, `300` header bytes + NUL-terminated `m_szName`) |
 | `0x25` | `0x004e47b0` | **`17` (`0x11`)** | `s2c_npcplayertypenormalsync` / `s2c_npcposminsync` | **Fixed 17-byte** position, HP%, direction, camp, and mode update for an existing NPC/player |
-| `0x26` | `0x004e50e0` | `-1` (`23` or `31`) | `s2c_npccommandsync` | Command/action sync (`23` bytes normally; `31` bytes when `cmd == 3` (`DO_SKILL`) or `cmd == 0x19` (`25`)) |
+| `0x26` | `0x004e50e0` | `-1` (`u32` len at `+1`, `23` or `31`) | `s2c_npccommandsync` | Command/action sync (`23` bytes normally; `31` bytes when `cmd == 3` (`DO_SKILL`) or `cmd == 0x19` (`25`)) |
 | `0x27` | `0x004e5270` | **`23` (`0x17`)** | `s2c_npcsecondarysync` | Secondary hurt/knockback state sync (dispatches to `KNpc` handler at `0x0049d170`) |
-| `0x28` | `0x004e5390` | `-1` (`u16` len) | `s2c_npcchat` | Overhead chat bubble & local chat message |
+| `0x28` | `0x004e5390` | `-1` (`u32` len at `+1`) | `s2c_npcchat` *(corrected 2026-11-10: `u32` len at `+1`, `msg_type` at `+0x05`)* | Overhead chat bubble & local/system chat message (`SO2GameSvrD` `0x00652256`, client `0x004be830`) |
 | `0x29` | `0x004e5300` | **`9` (`0x09`)** *(handler reads `+0x01..+0x05`)* | `s2c_npcremovesync` | `[0x29, dwID: u32, pad: [u8; 4]]`: removes entity from region and `NpcSet` (`NpcSet.Remove(idx, 1)` at `0x004944e0`) if `idx != Player.m_nIndex` |
 | `0x2a` | `0x004e5480` | **`9` (`0x09`)** | `s2c_npcdeathsync` | `[0x2a, dwID: u32, dwParam: u32]`: triggers `SendCommand(DO_DEATH = 8)` on target `KNpc` |
 | `0x2b` | `0x004e5b60` | `21` (`0x15`) | `s2c_misslesync` | Spawns/updates a projectile missile |
@@ -146,8 +146,8 @@ Cross-referencing the server packers in `SO2GameSvrD_unpacked.bin` with the clie
     | :---: | :---: | :--- | :--- |
     | `+0x00` | `u8` | `opcode` | `0x7e` |
     | `+0x01` | `u32` | `dw_id` | Target entity network ID |
-    | `+0x05` | `u32` | `dw_pos_x` | Lower 24 bits = `mps_x & 0x00FFFFFF` (`VA 0x004e5689`); upper 8 bits shifted (`VA 0x004e56a6`) |
-    | `+0x09` | `u32` | `dw_pos_y` | Lower 24 bits = `mps_y & 0x00FFFFFF` (`VA 0x004e5698`); upper 8 bits shifted (`VA 0x004e56b8`) |
+    | `+0x05` | `u32` | `dw_pos_x` | Lower 24 bits = `mps_x & 0x00FFFFFF` (`VA 0x004e5689`); upper 8 bits = `life_percent` (`(dw >> 24) & 0xFF` -> `0x00514520(2, life)` at `VA 0x004e56a6`) |
+    | `+0x09` | `u32` | `dw_pos_y` | Lower 24 bits = `mps_y & 0x00FFFFFF` (`VA 0x004e5698`); upper 8 bits = `dir` (`(dw >> 24) & 0xFF` -> `0x0048fa90(dir)` at `VA 0x004e56b8`) |
     | `+0x0d` | `u32` | `dw_param` | Auxiliary parameter (skill/action id query at `VA 0x004e5668`) |
     | `+0x11` | `u16` | `word_param` | Setting index / animation frame count (`VA 0x004e56c7`) |
     | `+0x13` | `u8` | `byte_param1` | Action or camp modifier (`VA 0x004e56d1`) |
@@ -184,32 +184,51 @@ Cross-referencing the client handler registration function `KProtocolProcess::KP
    - In `z_unpacked.exe` (`VA 0x008F7638..0x008F7648`): `0x2b` (`VA 0x004e5b60`) is `s2c_misslesync` (`21` bytes); `0x2c` (`VA 0x004e5e10`) is `s2c_objaddsync` (`-1`, variable `u32` len at `+1`); `0x2d` (`VA 0x004e6040`) is `s2c_objsyncstate` (`6` bytes); `0x2e` (`VA 0x004e6140`) is `s2c_objsynctrap` (`-1`, variable `u32` len at `+1`, corrected from earlier `9`-byte estimate); `0x2f` (`VA 0x004e6350`) is `s2c_objremove` (`6` bytes, corrected from earlier `5`-byte estimate).
    - Per Anti-Recurrence Rule (c), these are tracked with explicit `// TODO(FEAT-12-OBJECTS-MISSILES)` comments in `crates/jx2-protocol/src/opcode.rs` and documented in `INDEX.md`. Until FEAT-12, these variants stay `RawUnknown`/`Unsupported`.
 
-### 3.7. Verified `0x24`, `0x40`, `0x7e` & `0x23` Field Offsets (partial, FEAT-11 scope)
+### 3.7. Verified `0x24`, `0x40`, `0x7e` & `0x23` Field Offsets (`FEAT-11` scope, corrected `2026-11-10`)
 
-The following offsets were re-verified from the client handlers. Fields not listed are explicitly deferred to §9.
+The following offsets were re-verified from both `z_unpacked.exe` and `SO2GameSvrD_unpacked.bin`. Fields not listed are explicitly deferred to §9.
 
-**`0x24` `S2C_NpcNormalSync` (minimum `300 + name_len` bytes, `VA 0x004e3050`):**
+**`0x24` `S2C_NpcNormalSync` (minimum `300 + name_len` bytes, `VA 0x004e3050` / `0x006495a0`):**
 
 | Offset | Type | Field | Evidence / Consumer |
 | :---: | :---: | :--- | :--- |
+| `+0x01` | `u32` | `wLength` (`total_len - 1`) | Client S2C framer `0x0040eb38`; server `0x006496fe` |
 | `+0x05` | `u32` | `dw_id` | `NpcSet.Add` / `SearchID` key (`VA 0x004e3172`) |
 | `+0x09` | `u32` | `dw1` | Packed position word 1 (`VA 0x004e3122`) |
-| `+0x0d` | `u32` | `dw2` | Packed position word 2 (`VA 0x004e3142`) |
+| `+0x0d` | `u32` | `dw2` | Packed position word 2 (`VA 0x004e3142`; carries `life_percent` & `dir`) |
 | `+0x13` | `u32` | `npc_setting_idx` | Upper 16 = template id, lower 16 = level; passed to `NpcSet.Add` (`VA 0x004e3172`) |
 | `+0x17` | `u8` | `kind` | Stored to `KNpc +0x108` (`VA 0x004e325a`) |
 | `+0x18` | `i8` | `series` | Stored to `KNpc +0xa8` (`VA 0x004e326a`) |
-| `+0x19` | `i16` | `equipment_raw[0]` | Player paperdoll slot query (`VA 0x004e32dd`) |
-| `+0x1b` | `i16` | `equipment_raw[1]` | Player paperdoll slot query (`VA 0x004e3307`) |
-| `+0x1d` | `i16` | `equipment_raw[2]` | Player paperdoll slot query (`VA 0x004e3332`) |
-| `+0x1f` | `i16` | `equipment_raw[3]` | Player paperdoll slot query |
-| `+0x21` | `i16` | `equipment_raw[4]` | Player paperdoll slot query |
-| `+0x23` | `i16` | `equipment_raw[5]` | Player paperdoll slot query |
-| `+0x25` | `i16` | `equipment_raw[6]` | Player paperdoll slot query |
-| `+0x3a` | `u16` | `state_flags` | Bit `0x1000` observed; low bits unknown |
+| `+0x19..+0x23` | `[i16; 5]` | `equipment.slots_19_21` | Player paperdoll queries (`0x4e32dd..0x4e3365`) |
+| `+0x23` | `u16` | `equipment.packed_23` | Bitfield `& 0x7FF` / `(& 0xF800) >> 11` -> `0x0049a3c0` |
+| `+0x25` | `i16` | `equipment.param_25` | Appearance param -> `0x004eeb60` |
+| `+0x27` | `u8` | `equipment.equip_byte_27` | Paperdoll slot -> `0x004e33eb -> 0x004a99f0` (`0x00649c82`) |
+| `+0x28` | `i16` | `equipment.equip_word_28` | Paperdoll slot -> `0x004e3389 -> 0x004a9820(2)` (`0x00649b12`) |
+| `+0x2a` | `i16` | `equipment.equip_word_2a` | Paperdoll slot 2 -> `0x004e33b3 -> 0x004a9930` (`0x00649b00`) |
+| `+0x2c` | `i16` | `equipment.equip_word_2c` | Paperdoll slot 3 -> `0x004e343a -> 0x004a9820(4)` (`0x00649c93`) |
+| `+0x2e..+0x3a` | `[u16; 6]` | `equipment.extra_slots` | 6 auxiliary appearance words -> `0x004e347a -> 0x004a9a60` |
+| `+0x3a` | `u16` | `state_flags` | Client `MOVZX EDX, word [EBP+0x3a]` (`0x004e35eb`) |
+| `+0x3c` | `u8` | `state_byte` | Initial doing table index `0x00875200` -> `KNpc::SendCommand` (`0x004e3665` / `0x00649978`) |
+| `+0x3d..+0x42` | `[u8; 5]` | `stats_3d_41` | Speed/radius/action modifiers |
+| `+0x42` | `u8` | `camp` | `m_Camp` (`[KNpc+0xAA]`, `0x004e3535` / `0x00649942`) |
+| `+0x43..+0x57` | `[i32; 5]` | `command_params` | Arguments 0..4 passed to `KNpc::SendCommand` (`0x004e367d..0x004e36f7`) |
+| `+0x57..+0x5e` | `[u8; 7]` | `aux_flags_57_5d` | 7 single-byte flag fields |
+| `+0x5e..+0x72` | `[u32; 5]` | `linked_npc_ids` | Companion/pet/linked entity IDs (`0x004e3a3b`) |
+| `+0x72` | `u32` | `master_id` | Master/owner ID |
+| `+0x76` | `u32` | `tong_banner_raw` | Guild banner/emblem word (`0x004e3851..0x004e393f`) |
+| `+0x7a` | `u32` | `tong_name_id` | `[KNpc+0x264]` (`0x004e397e`) |
+| `+0x7e..+0x9e` | `[u8; 32]` | `tong_name` | `m_szTongName` (`[KNpc+0x214]`, `0x004e398a` / `0x00649e00`) |
+| `+0x9e..+0xbe` | `[u8; 32]` | `tong_title` | `m_szTongTitle` (`[KNpc+0x238]`, `0x004e39bb` / `0x00649e9b`) |
+| `+0xbe` | `u32` | `tong_figure` | `[KNpc+0x25c]` (`0x004e39f4`) |
+| `+0xc2` | `u8` | `tong_flag` | `[KNpc+0x260]` (`0x004e3a06`) |
+| `+0xc3..+0xc7` | `u8, u8, u16` | `mount_aura_*` | Mount/aura effect params (`0x004e3726` / `0x004e37fd -> 0x005500b0`) |
+| `+0xc7..+0xcb` | `u32` | `aux_c7` | `[KNpc+0xb0]` (`0x004e373a`) |
+| `+0xcb..+0xeb` | `[u8; 32]` | `secondary_name` | Copied via `0x004abc00` -> `[KNpc+0x2ac]` (`0x004e3a15`) |
+| `+0xeb..+0x10b` | `[u8; 32]` | `stall_name` | `m_szStallName` (`[KNpc+0x1ec]`, `0x004e3945` / `0x00649dc5`) |
 | `+0x10b` | `[u8; 32]` | `title` | Copied to `KNpc +0x33f4` (`VA 0x004e320b`) |
 | `+0x12b` | `[u8]` (variable) | `name` | Copied to `KNpc +0x84` (`VA 0x004e31c3`); length = `total_len - 0x12b` |
 
-Not in `0x24` (verified): camp, life, doing, tong/stall strings. Those come from `0x25`/`0x6d` or remain `0`/empty with a tracked TODO. Equipment slot semantics (which index is helm/armor/weapon/horse/mantle) are not yet mapped; keep `equipment_raw` raw.
+- **Correction `2026-11-10`:** ~~Previously wrote *"Not in 0x24 (verified): camp, life, doing, tong/stall strings."*~~ That claim was **false**: `0x24` explicitly carries `camp` (`+0x42`), `state_byte` (`+0x3c` -> table `0x00875200`), `command_params` (`+0x43..+0x57`), `tong_name`/`tong_title`/`stall_name` (`+0x7e`/`+0x9e`/`+0xeb`), `secondary_name` (`+0xcb`), the full paperdoll region `+0x19..+0x3a` (including `+0x27/+0x28/+0x2a/+0x2c` and `+0x2e..+0x3a`), and `life_percent`/`dir` in `PackedNpcPosition::dw2`. Residual TODOs in `TODO(FEAT-11-05A)` cover only high-level slot-to-item semantics and minor speed/flag bytes (`stats_3d_41`, `aux_flags_57_5d`, `aux_c7`).
 
 **`0x40` `S2C_NpcSyncWithoutPos` (25 bytes, `SO2GameSvrD` `VA 0x0064abca..0x0064acdc`, `z_unpacked.exe` `VA 0x004e54f0..0x004e5540`):**
 
@@ -228,8 +247,8 @@ Corrected 2026-11-10: `+0x09` and `+0x0d` pack **per-axis 24-bit coordinates** r
 | Offset | Type | Field |
 | :---: | :---: | :--- |
 | `+0x01` | `u32` | `dw_id` |
-| `+0x05` | `u32` | packed `mps_x` (24-bit low + 8-bit high, same packer as §3.1) |
-| `+0x09` | `u32` | packed `mps_y` |
+| `+0x05` | `u32` | `(mps_x & 0x00FF_FFFF) \| ((life_percent as u32) << 24)` (`0x004e56a6 -> 0x00514520(2, life)`) |
+| `+0x09` | `u32` | `(mps_y & 0x00FF_FFFF) \| ((dir as u32) << 24)` (`0x004e56b8 -> 0x0048fa90(dir)`) |
 | `+0x0d` | `u32` | `related_id` (looked up through `NpcSet.SearchID`, `VA 0x004e5668`) |
 | `+0x11` | `u16` | `word_param` (opaque, §9) |
 | `+0x13` | `u8` | `byte_param1` (opaque, §9) |
@@ -629,13 +648,13 @@ These are intentionally **not** guessed into the specs; FEAT-11 scopes them out 
 
 | TODO Code | Unknown | FEAT-11 Handling |
 | :--- | :--- | :--- |
-| `TODO(FEAT-11-05A)` | `0x24` equipment slot → helm/armor/weapon/horse/mantle mapping; `tong_name`/`stall_name`/camp/life/doing offsets | Keep `equipment_raw: [i16; 7]`; leave tong/stall empty, camp/life defaults; map in FEAT-14/16 |
+| `TODO(FEAT-11-05A)` | `0x24` high-level equipment slot-to-item mapping & remaining `stats_3d_41`/`aux_*` bytes *(camp, `state_byte`, `command_params`, `tong_name`/`tong_title`/`stall_name`, `secondary_name`, and full `+0x19..+0x3a` equipment bytes decoded 2026-11-10)* | Apply decoded `camp`/guild/stall/initial doing/`NpcNormalEquipRaw` in Task-11-05; map visual slot IDs in FEAT-14/16 |
 | `TODO(FEAT-11-05B)` | `0x40` bytes `+0x11..+0x18` state flags | Provisional spawn only; do not apply unknown state bits |
-| `TODO(FEAT-11-05C)` | `0x7e` `related_id`/`word_param`/`byte_param1/2` semantics | Position + provisional spawn only; aux fields opaque |
-| `TODO(FEAT-11-05D)` | `0x6d` bits `16..18`, `20..27`, `28..30` semantics (camp-like value unresolved) | Apply `life_percent`, `dir`; store raw flags; no camp write |
+| `TODO(FEAT-11-05C)` | `0x7e` `related_id`/`word_param`/`byte_param1/2` semantics *(note: `life_percent` & `dir` in `+0x05`/`+0x09` MSBs decoded 2026-11-10)* | Position + `life_percent` + `dir` + provisional spawn; aux fields opaque |
+| `TODO(FEAT-11-05D)` | `0x6d` bits `16..18`, `20..27`, `28..30` semantics (camp-like value unresolved) & 18-tick cooldown interval | Apply `life_percent`, `dir`; enforce bit-20 invariant in `try_pack_word`; no camp write |
 | `TODO(FEAT-11-05E)` | `0x23` local-player initial position (handler never calls `SetMpsPos`) | Spawn at `(0,0)`; first `0x25` snap positions the player |
 | `TODO(FEAT-11-05F)` | Direct `Run` command source (`0x26`/`0x60`/`0x61`) | `0x26` cmd 2 maps to `Walk`; `Run` remains synthetic-only until verified |
-| `TODO(FEAT-11-04A)` | `0x20`/`0x21`/`0x28` and `0x60..=0x69` (`0x67` -> `Unverified0x67`) residual opcode audit | Sizes aligned where verified (`0x20`=9B, `0x21`=1B, `0x67`=`VariableU32`); not used by FEAT-11 |
+| `TODO(FEAT-11-04A)` | `0x21`/`0x39` sub-commands `0..=13` / `0x48` (`Fixed(5)`) / `0x55` (`Fixed(25)`) / `0x60..=0x69` (`0x67` -> `Unverified0x67`) residual opcode audit *(`0x20` `SyncTime` 9B, `0x28` `u32` len + `msg_type`, `0x31` `u32` len resolved 2026-11-10)* | Framing & verified fields aligned (`0x28`/`0x31`/`0x39` `u32`, `0x48`=5B, `0x55`=25B); residual payloads deferred |
 | `TODO(FEAT-11-06-ANIM)` / `TODO(FEAT-11-06A/B)` | Missing `LogicalAction` clips; pet master resolution; peace-mode source | Approximate actions, base table for pets, treat peace mode as Neutral |
 | ~~`TODO(FEAT-11-02A)`~~ | **Resolved 2026-11-09:** `0x22` `dwRegionIdx` is the packed `RegionId`. `LoadMap` (`VA 0x005541F0`) unpacks `rx = id & 0xFFFF`, `ry = id >> 16`; `FUN_005AD3B0` repacks `(ry << 16) | (rx & 0xFFFF)`. | Closed; covered by `golden_test_packed_region_id_matches_disassembly` (Task-11-02 AC-12). |
 | `TODO(FEAT-12-OBJECTS-MISSILES)` | `0x2b..0x2f` object/missile codecs | Tracked framing (`0x2b` 21B, `0x2c` var `u32`, `0x2d` 6B, `0x2e` var `u32`, `0x2f` 6B); routed to `RawUnknown` |

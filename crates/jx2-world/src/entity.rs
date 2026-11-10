@@ -149,11 +149,26 @@ pub struct NpcTemplate {
     pub replace_res: String,
 }
 
-/// Visual equipment state for paperdoll composition.
+/// Visual equipment state for paperdoll composition (`0x24` offsets `+0x19..+0x3a`,
+/// mapped in `z_unpacked.exe` `VA 0x004e32dd..0x004e34b7`; consumed in FEAT-11-05A / FEAT-16).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EntityEquipment {
-    /// Raw `0x24` equipment words until slot semantics are mapped (// TODO(FEAT-11-05A)).
-    pub raw: [i16; 7],
+    /// Legacy equipment words at `+0x19..+0x23` (`[i16; 5]`: helm, armor, left/right weapons, ext).
+    pub slots_19_21: [i16; 5],
+    /// Packed word at `+0x23` (`bits 0..=10` base, `bits 11..=15` sub-index via `0x49a3c0`).
+    pub packed_23: u16,
+    /// Appearance parameter at `+0x25` (`0x4eeb60`).
+    pub param_25: i16,
+    /// Equipment byte at `+0x27` (`0x4a99f0`).
+    pub equip_byte_27: u8,
+    /// Equipment word at `+0x28` (`0x4a9820(2)`).
+    pub equip_word_28: i16,
+    /// Equipment word at `+0x2a` (`0x4a9930`).
+    pub equip_word_2a: i16,
+    /// Equipment word at `+0x2c` (`0x4a9820(4)`).
+    pub equip_word_2c: i16,
+    /// Six auxiliary appearance words at `+0x2e..+0x3a` (`0x4a9a60`).
+    pub extra_slots: [u16; 6],
     pub is_riding: bool,
 }
 
