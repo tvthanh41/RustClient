@@ -36,7 +36,7 @@ pub use game_login::{
     GAME_LOGIN_OFFSET_PLAYER_INDEX, GAME_LOGIN_OFFSET_TOKEN, GAME_LOGIN_OPCODE,
 };
 pub use codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
-pub use combat::{C2sPkCommand, C2sSetQuickBar, S2cObjAddSync, S2cSkillExpSync, S2cSkillLevelSync};
+pub use combat::{C2sPkCommand, C2sSetQuickBar, S2cSkillExpSync, S2cSkillLevelSync};
 pub use dispatcher::{ClientPacket, DispatchStats, ProtocolDispatcher, ServerPacket};
 pub use error::ProtocolError;
 pub use item::{
@@ -45,8 +45,10 @@ pub use item::{
     S2cItemSync, S2cOpenSaleBoxSync, S2cPlayerMoveItemSync,
 };
 pub use npc::{
-    C2sNpcCommandSync, C2sNpcImmedCommandSync, NpcCommandKind, PackedNpcPosition, S2cNpcCommandSync,
-    S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos,
+    C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNpcRequest, NpcCommandKind, NpcMinFlags,
+    PackedNpcPosition, S2cNpcCommandSync, S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync,
+    S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync,
+    S2cNpcSyncWithoutPos, S2cSyncWorld,
 };
 pub use opcode::{
     inspect_c2s_frame_len, inspect_s2c_frame_len, validate_c2s_frame, validate_s2c_frame,
@@ -54,7 +56,7 @@ pub use opcode::{
 };
 pub use player::{
     decode_sex_and_series, encode_sex_and_series, C2sPlayerAddProperty, FiveElementsSeries,
-    RoleSex, S2cCurPlayerSync, S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerNormalSync,
+    RoleSex, S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerNormalSync,
 };
 pub use social::{
     C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, C2sPlayerSelectResult, C2sTeamCmd, S2cPlayerShowChat,

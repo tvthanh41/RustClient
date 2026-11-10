@@ -1,7 +1,8 @@
 use jx2_protocol::{
-    decode_sex_and_series, encode_sex_and_series, C2sPlayerAddProperty, DecodePacket, EncodePacket,
-    FiveElementsSeries, GamePacket, PacketReader, PacketWriter, RoleSex, S2cCurPlayerSync,
-    S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerNormalSync,
+    decode_sex_and_series, encode_sex_and_series, validate_s2c_frame, C2sPlayerAddProperty,
+    DecodePacket, EncodePacket, FiveElementsSeries, GamePacket, PacketReader, PacketWriter,
+    ProtocolDispatcher, ProtocolError, RoleSex, S2cPlayerAttr2Sync, S2cPlayerAttrSync,
+    S2cPlayerNormalSync, S2cSyncWorld, ServerPacket,
 };
 
 #[test]
@@ -23,27 +24,38 @@ fn test_sex_and_series_bitfield() {
 }
 
 #[test]
-fn test_cur_player_sync_14_bytes() {
-    let packet = S2cCurPlayerSync {
-        player_id: 123456,
-        status_param: 0x8899aabb,
-        camp_flag: 2,
-        reserved: [1, 2, 3, 4],
+fn s2c_0x22_syncworld_decodes_subworld_region_weather() {
+    let mut raw = Vec::with_capacity(14);
+    raw.push(0x22);
+    raw.extend_from_slice(&0x0000_00C8u32.to_le_bytes()); // subworld_id = 200 (BianJing)
+    raw.extend_from_slice(&0x000D_000Au32.to_le_bytes()); // region_id = packed (x=13, y=10)
+    raw.push(2); // weather
+    raw.extend_from_slice(&[0x11, 0x22, 0x33, 0x44]); // reserved
+
+    assert_eq!(validate_s2c_frame(&raw), Ok(14));
+
+    let mut dispatcher = ProtocolDispatcher::new();
+    let dispatched = dispatcher.decode_s2c(&raw).unwrap();
+    let expected = S2cSyncWorld {
+        subworld_id: 200,
+        region_id: 0x000D_000A,
+        weather: 2,
+        reserved: [0x11, 0x22, 0x33, 0x44],
     };
+    assert_eq!(dispatched, ServerPacket::SyncWorld(expected));
 
-    assert_eq!(packet.opcode(), 0x22);
+    let reencoded = dispatcher.encode_s2c(&dispatched).unwrap();
+    assert_eq!(reencoded.as_ref(), raw.as_slice());
 
-    let mut writer = PacketWriter::new();
-    packet.encode(&mut writer).unwrap();
-    let bytes = writer.freeze();
-
-    assert_eq!(bytes.len(), 14, "S2C_CurPlayerSync must be exactly 14 bytes");
-    assert_eq!(bytes[0], 0x22);
-
-    let mut reader = PacketReader::new(&bytes);
-    let decoded = S2cCurPlayerSync::decode(&mut reader).unwrap();
-    assert_eq!(decoded, packet);
-    assert!(reader.is_empty());
+    let mut reader = PacketReader::new(&raw[..13]);
+    assert_eq!(
+        S2cSyncWorld::decode(&mut reader),
+        Err(ProtocolError::LengthMismatch {
+            opcode: 0x22,
+            expected: 14,
+            actual: 13,
+        })
+    );
 }
 
 #[test]

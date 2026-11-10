@@ -1,7 +1,7 @@
 use jx2_protocol::opcode::G_N_PROTOCOL_SIZE;
 use jx2_protocol::{
     inspect_c2s_frame_len, inspect_s2c_frame_len, validate_c2s_frame, validate_s2c_frame,
-    C2sOpcode, PacketLengthSpec, ProtocolError, S2cOpcode,
+    C2sOpcode, PacketLengthSpec, ProtocolDispatcher, ProtocolError, S2cOpcode, ServerPacket,
 };
 
 #[test]
@@ -107,13 +107,26 @@ fn test_variable_c2s_npc_command_sync_validation() {
 
 #[test]
 fn test_fixed_size_s2c_validation() {
-    // S2C_CurPlayerSync = 0x22, fixed 14 bytes
+    // S2C_SyncTime = 0x20 (9B), S2C_PlayerStateSync / SyncEnd = 0x21 (1B)
+    assert_eq!(validate_s2c_frame(&[0x20u8; 9]), Ok(9));
+    assert_eq!(validate_s2c_frame(&[0x21u8; 1]), Ok(1));
+
+    // S2C_SyncWorld = 0x22, fixed 14 bytes
     let valid_packet = vec![0x22u8; 14];
     assert_eq!(validate_s2c_frame(&valid_packet), Ok(14));
 
     // S2C_PlayerNormalSync = 0x23, fixed 273 bytes
     let valid_normal = vec![0x23u8; 273];
     assert_eq!(validate_s2c_frame(&valid_normal), Ok(273));
+
+    // S2C entity fixed-length opcodes verified against z_unpacked.exe (VA 0x008F758C)
+    assert_eq!(validate_s2c_frame(&[0x25u8; 17]), Ok(17));
+    assert_eq!(validate_s2c_frame(&[0x27u8; 23]), Ok(23));
+    assert_eq!(validate_s2c_frame(&[0x29u8; 9]), Ok(9));
+    assert_eq!(validate_s2c_frame(&[0x2au8; 9]), Ok(9));
+    assert_eq!(validate_s2c_frame(&[0x40u8; 25]), Ok(25));
+    assert_eq!(validate_s2c_frame(&[0x6du8; 9]), Ok(9));
+    assert_eq!(validate_s2c_frame(&[0x7eu8; 21]), Ok(21));
 
     // S2C_PingResponse = 0xe6, fixed 5 bytes
     let valid_ping = vec![0xe6u8; 5];
@@ -208,18 +221,26 @@ fn test_opcode_specs() {
         PacketLengthSpec::VariableU32AtOffset1 { min_size: 18, max_size: 4096 }
     );
 
-    assert_eq!(S2cOpcode::CurPlayerSync.length_spec(), PacketLengthSpec::Fixed(14));
+    assert_eq!(S2cOpcode::SyncTime.length_spec(), PacketLengthSpec::Fixed(9));
+    assert_eq!(S2cOpcode::PlayerStateSync.length_spec(), PacketLengthSpec::Fixed(1));
+    assert_eq!(S2cOpcode::SyncWorld.length_spec(), PacketLengthSpec::Fixed(14));
     assert_eq!(S2cOpcode::PlayerNormalSync.length_spec(), PacketLengthSpec::Fixed(273));
+    assert_eq!(S2cOpcode::NpcPosMinSync.length_spec(), PacketLengthSpec::Fixed(17));
+    assert_eq!(S2cOpcode::NpcSecondarySync.length_spec(), PacketLengthSpec::Fixed(23));
+    assert_eq!(S2cOpcode::NpcRemoveSync.length_spec(), PacketLengthSpec::Fixed(9));
+    assert_eq!(S2cOpcode::NpcDeathSync.length_spec(), PacketLengthSpec::Fixed(9));
     assert_eq!(S2cOpcode::SkillLevelSync.length_spec(), PacketLengthSpec::Fixed(7));
     assert_eq!(S2cOpcode::SkillExpSync.length_spec(), PacketLengthSpec::Fixed(9));
-    assert_eq!(S2cOpcode::ObjAddSync.length_spec(), PacketLengthSpec::Fixed(21));
     assert_eq!(
         S2cOpcode::NpcCommandSync.length_spec(),
         PacketLengthSpec::VariableU32AtOffset1 { min_size: 23, max_size: 31 }
     );
+    assert_eq!(S2cOpcode::NpcSyncWithoutPos.length_spec(), PacketLengthSpec::Fixed(25));
     assert_eq!(S2cOpcode::NpcMinSync.length_spec(), PacketLengthSpec::Fixed(9));
     assert_eq!(S2cOpcode::NpcMedSync.length_spec(), PacketLengthSpec::Fixed(21));
     assert_eq!(S2cOpcode::PingResponse.length_spec(), PacketLengthSpec::Fixed(5));
+    assert_eq!(C2sOpcode::CleanEnhance2Room as u8, 0x31);
+    assert_eq!(C2sOpcode::CleanEnhance2Room.length_spec(), PacketLengthSpec::Fixed(4));
 }
 
 /// Các giá trị lấy trực tiếp từ `g_nProtocolSize` của SO2GameSvrD đang chạy
@@ -331,5 +352,103 @@ fn test_runtime_table_matches_known_specs() {
             other => panic!("opcode {opcode:#04x}: unexpected spec {other:?}"),
         }
     }
+}
+
+#[test]
+fn object_missile_frames_are_tracked_not_misdecoded() {
+    assert_eq!(S2cOpcode::MissileSync.name(), "S2C_MissileSync");
+    assert_eq!(S2cOpcode::ObjAddSync.name(), "S2C_ObjAddSync");
+    assert_eq!(S2cOpcode::ObjSyncState.name(), "S2C_ObjSyncState");
+    assert_eq!(S2cOpcode::ObjSyncTrap.name(), "S2C_ObjSyncTrap");
+    assert_eq!(S2cOpcode::ObjRemove.name(), "S2C_ObjRemove");
+
+    assert_eq!(
+        S2cOpcode::MissileSync.length_spec(),
+        PacketLengthSpec::Fixed(21)
+    );
+    assert_eq!(
+        S2cOpcode::ObjAddSync.length_spec(),
+        PacketLengthSpec::VariableU32AtOffset1 {
+            min_size: 33,
+            max_size: 2048
+        }
+    );
+    assert_eq!(
+        S2cOpcode::ObjSyncState.length_spec(),
+        PacketLengthSpec::Fixed(6)
+    );
+    assert_eq!(
+        S2cOpcode::ObjSyncTrap.length_spec(),
+        PacketLengthSpec::VariableU32AtOffset1 {
+            min_size: 33,
+            max_size: 2048
+        }
+    );
+    assert_eq!(
+        S2cOpcode::ObjRemove.length_spec(),
+        PacketLengthSpec::Fixed(6)
+    );
+
+    // Old legacy wrong sizes must be rejected by framing validation
+    assert_eq!(
+        validate_s2c_frame(&[0x2d; 10]),
+        Err(ProtocolError::LengthMismatch {
+            opcode: 0x2d,
+            expected: 6,
+            actual: 10,
+        })
+    );
+    let mut too_short_obj_add = vec![0x2cu8; 6];
+    too_short_obj_add[1..5].copy_from_slice(&5u32.to_le_bytes()); // total_len = 6 < min_size 33
+    assert_eq!(
+        validate_s2c_frame(&too_short_obj_add),
+        Err(ProtocolError::LengthMismatch {
+            opcode: 0x2c,
+            expected: 33,
+            actual: 6,
+        })
+    );
+
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    // 0x2b MissileSync (21B) -> RawUnknown
+    let missile = vec![0x2bu8; 21];
+    assert!(matches!(
+        dispatcher.decode_s2c(&missile).unwrap(),
+        ServerPacket::RawUnknown { opcode: 0x2b, .. }
+    ));
+
+    // 0x2c ObjAddSync (40B variable, u32 w_len = 39 at +0x01) -> RawUnknown
+    let mut obj_add = vec![0x2cu8; 40];
+    obj_add[1..5].copy_from_slice(&39u32.to_le_bytes());
+    assert!(matches!(
+        dispatcher.decode_s2c(&obj_add).unwrap(),
+        ServerPacket::RawUnknown { opcode: 0x2c, .. }
+    ));
+
+    // 0x2d ObjSyncState (6B) -> RawUnknown
+    let obj_state = vec![0x2du8; 6];
+    assert!(matches!(
+        dispatcher.decode_s2c(&obj_state).unwrap(),
+        ServerPacket::RawUnknown { opcode: 0x2d, .. }
+    ));
+
+    // 0x2e ObjSyncTrap (40B variable, u32 w_len = 39 at +0x01) -> RawUnknown
+    let mut obj_trap = vec![0x2eu8; 40];
+    obj_trap[1..5].copy_from_slice(&39u32.to_le_bytes());
+    assert!(matches!(
+        dispatcher.decode_s2c(&obj_trap).unwrap(),
+        ServerPacket::RawUnknown { opcode: 0x2e, .. }
+    ));
+
+    // 0x2f ObjRemove (6B) -> RawUnknown
+    let obj_remove = vec![0x2fu8; 6];
+    assert!(matches!(
+        dispatcher.decode_s2c(&obj_remove).unwrap(),
+        ServerPacket::RawUnknown { opcode: 0x2f, .. }
+    ));
+
+    assert_eq!(dispatcher.stats().unknown_s2c_opcodes, 5);
+    assert_eq!(dispatcher.stats().error_count, 0);
 }
 

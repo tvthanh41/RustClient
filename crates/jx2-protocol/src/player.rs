@@ -60,58 +60,6 @@ pub fn decode_sex_and_series(b: u8) -> (RoleSex, FiveElementsSeries) {
     (sex, series)
 }
 
-/// Gói tin `S2C_CurPlayerSync` (`0x22`, 14 bytes)
-///
-/// Gửi thông tin định danh nhân vật hiện tại của người chơi sau khi đăng nhập / vào game.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct S2cCurPlayerSync {
-    pub player_id: u32,
-    pub status_param: u32,
-    pub camp_flag: u8,
-    pub reserved: [u8; 4],
-}
-
-impl GamePacket for S2cCurPlayerSync {
-    #[inline]
-    fn opcode(&self) -> u8 {
-        0x22
-    }
-}
-
-impl EncodePacket for S2cCurPlayerSync {
-    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
-        writer.write_u8(self.opcode());
-        writer.write_u32_le(self.player_id);
-        writer.write_u32_le(self.status_param);
-        writer.write_u8(self.camp_flag);
-        writer.write_fixed_array(self.reserved);
-        Ok(())
-    }
-}
-
-impl DecodePacket for S2cCurPlayerSync {
-    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
-        let opcode = reader.read_u8()?;
-        if opcode != 0x22 {
-            return Err(ProtocolError::LengthMismatch {
-                opcode,
-                expected: 0x22,
-                actual: opcode as usize,
-            });
-        }
-        let player_id = reader.read_u32_le()?;
-        let status_param = reader.read_u32_le()?;
-        let camp_flag = reader.read_u8()?;
-        let reserved = reader.read_fixed_array::<4>()?;
-        Ok(Self {
-            player_id,
-            status_param,
-            camp_flag,
-            reserved,
-        })
-    }
-}
-
 /// Gói tin `S2C_PlayerNormalSync` (`0x23`, 273 bytes chuẩn 2021)
 ///
 /// Đồng bộ toàn diện thông tin nhân vật của người chơi: Kinh nghiệm 64-bit (`nExp`),

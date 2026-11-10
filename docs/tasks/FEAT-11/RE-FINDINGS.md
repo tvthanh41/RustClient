@@ -1,6 +1,6 @@
 # FEAT-11 Reverse Engineering Findings (`KSubWorld`, `KRegion`, `KNpcSet`, `KNpc`, `KPlayer` & S2C Sync)
 
-> **Status:** Complete — corrected 2026-11-09 (remaining unknowns tracked in §9)
+> **Status:** Complete — corrected 2026-11-10 (remaining unknowns tracked in §9)
 > **Scope:** Authoritative binary and asset reverse engineering for [`FEAT-11: World Entity Simulation & State Machine`](../../features/FEAT-11-ENTITY-AND-WORLD-SIM.md).
 > **Compliance:** Strictly follows [`docs/REVERSE_ENGINEERING_WORKFLOW.md`](../../REVERSE_ENGINEERING_WORKFLOW.md) and [`AGENTS.md`](../../../AGENTS.md).
 
@@ -35,7 +35,7 @@ Initialized in `KProtocolProcess::KProtocolProcess` at **`VA 0x004e1760..0x004e1
 
 | Opcode | Handler VA | Wire Size (`g_nProtocolSize`) | Symbolic Name | Purpose & Key Side Effects |
 | :---: | :---: | :---: | :--- | :--- |
-| `0x20` | `0x004e28e0` | Fixed | `s2c_login` | Login result handler |
+| `0x20` | `0x004e28e0` | `9` (`0x09`) | `s2c_login` | Login result handler |
 | `0x21` | `0x004e2980` | `1` | `s2c_syncend` | Initial world sync complete |
 | `0x22` | `0x004e2830` | `14` (`0x0e`) | `s2c_syncworld` | Reads `dwSubWorldID` (`+0x01`), `dwRegionIdx` (`+0x05`), `btWeather` (`+0x09`); invokes `SubWorld[0].LoadMap(dwSubWorldID, dwRegionIdx)` (`0x0052cf50`) |
 | `0x23` | `0x004e2a90` | `273` (`0x111`) | `s2c_playernormalsync` | Initializes local `Player` (`0x00cad0c0`) and allocates/binds the local player's `KNpc` slot (`Player.m_nIndex` at `0x00cad188`) |
@@ -44,13 +44,13 @@ Initialized in `KProtocolProcess::KProtocolProcess` at **`VA 0x004e1760..0x004e1
 | `0x26` | `0x004e50e0` | `-1` (`23` or `31`) | `s2c_npccommandsync` | Command/action sync (`23` bytes normally; `31` bytes when `cmd == 3` (`DO_SKILL`) or `cmd == 0x19` (`25`)) |
 | `0x27` | `0x004e5270` | **`23` (`0x17`)** | `s2c_npcsecondarysync` | Secondary hurt/knockback state sync (dispatches to `KNpc` handler at `0x0049d170`) |
 | `0x28` | `0x004e5390` | `-1` (`u16` len) | `s2c_npcchat` | Overhead chat bubble & local chat message |
-| `0x29` | `0x004e5300` | **`5` (`0x05`)** | `s2c_npcremovesync` | `[0x29, dwID: u32]`: removes entity from region and `NpcSet` (`NpcSet.Remove(idx, 1)` at `0x004944e0`) if `idx != Player.m_nIndex` |
+| `0x29` | `0x004e5300` | **`9` (`0x09`)** *(handler reads `+0x01..+0x05`)* | `s2c_npcremovesync` | `[0x29, dwID: u32, pad: [u8; 4]]`: removes entity from region and `NpcSet` (`NpcSet.Remove(idx, 1)` at `0x004944e0`) if `idx != Player.m_nIndex` |
 | `0x2a` | `0x004e5480` | **`9` (`0x09`)** | `s2c_npcdeathsync` | `[0x2a, dwID: u32, dwParam: u32]`: triggers `SendCommand(DO_DEATH = 8)` on target `KNpc` |
 | `0x2b` | `0x004e5b60` | `21` (`0x15`) | `s2c_misslesync` | Spawns/updates a projectile missile |
 | `0x2c` | `0x004e5e10` | `-1` (`u32` len at `+1`) | `s2c_objaddsync` | Spawns a ground object (`KObj`) into a region |
 | `0x2d` | `0x004e6040` | `6` (`0x06`) | `s2c_objsyncstate` | Updates ground object state (`+0x01: u8 state, +0x02: u32 id`) |
-| `0x2e` | `0x004e6140` | `9` (`0x09`) | `s2c_objsynctrap` | Triggers ground trap animation |
-| `0x2f` | `0x004e6350` | `5` (`0x05`) | `s2c_objremove` | Removes ground object (`+0x01: u32 id, +0x05: u8 sound_flag`) |
+| `0x2e` | `0x004e6140` | `-1` (`u32` len at `+1`) | `s2c_objsynctrap` | Triggers ground trap animation (reads `[ecx+1] - 0x20` tail string at `0x004e61e1`) |
+| `0x2f` | `0x004e6350` | `6` (`0x06`) | `s2c_objremove` | Removes ground object (`+0x01: u32 id, +0x05: u8 sound_flag`) |
 | `0x40` | `0x004e54f0` | `25` (`0x19`) | `s2c_npcsyncwithoutpos` | Updates NPC doing/camp/state flags without modifying MPS coordinates |
 | `0x6d` | `0x004e4270` | **`9` (`0x09`)** | `s2c_npcminsync` | `[0x6d, dwID: u32, packed_bits: u32]`: state-only min sync (`life_pct`, `dir`, camp/flags). **No position delta** (see §3.3). |
 | `0x7e` | `0x004e5640` | **`21` (`0x15`)** | `s2c_npcmedsync` | Medium NPC state & position sync (`21` bytes, updates or spawns entity) |
@@ -117,7 +117,7 @@ Cross-referencing the server packers in `SO2GameSvrD_unpacked.bin` with the clie
   - The client refuses to send while the local `NpcSet` count is `>= 254` (`cmp eax, 0xfe` at `VA 0x004e5011`) and uses a timestamp cache at `0xa64e4c` / `[+0x36d2d0]` for per-ID throttling.
   - The server responds with a full `0x24` (`S2C_NpcNormalSync`) packet.
 - **`0x29` (`S2C_NpcRemoveSync` at `VA 0x004e5300`):**
-  - Fixed `5` bytes: `+0x00` `u8 = 0x29`, `+0x01` `u32 dwID`.
+  - Wire size is **fixed `9` bytes** in both `z_unpacked.exe` (`g_nProtocolSize[0x29] = 9` at `VA 0x008F7630`) and `SO2GameSvrD_unpacked.bin` (`mov ecx, 0x9` at `VA 0x006403fe`/`0x00640c0b`): `+0x00` `u8 = 0x29`, `+0x01` `u32 dwID`, `+0x05..+0x09` 4 trailing padding bytes (uninspected by handler; earlier `5`-byte note reflected only the 5 bytes read by `0x004e5300`, corrected 2026-11-10).
   - Calls `idx = NpcSet.SearchID(dwID)`. If `idx > 0 && idx != Player.m_nIndex`, calls `NpcSet.Remove(idx, 1)` (`VA 0x004944e0`) and clears the request entry (`VA 0x00492f70`).
 - **`0x2a` (`S2C_NpcDeathSync` at `VA 0x004e5480`):**
   - Fixed `9` bytes: `+0x00` `u8 = 0x2a`, `+0x01` `u32 dwID`, `+0x05` `u32 dwParam`.
@@ -169,20 +169,20 @@ Cross-referencing the server packers in `SO2GameSvrD_unpacked.bin` with the clie
     | `+0x16` | `u8` | `flag` | Interrupt / override flag |
   - Dispatches directly to `KNpc` secondary processor at `VA 0x0049d170`, triggering `NpcCommand::Hurt` or `NpcCommand::KnockBack`.
 
-### 3.6. Correction 6 — Authoritative S2C Opcode Table Discrepancies & Debt Tracking (`0x2b..0x2d`)
-Cross-referencing the client handler registration function `KProtocolProcess::KProtocolProcess` at `VA 0x004e181a` (`0xe0b60`) with `crates/jx2-protocol/src/opcode.rs` revealed major semantic misnomers introduced during earlier exploratory work:
+### 3.6. Correction 6 — Authoritative S2C Opcode Table Discrepancies & Debt Tracking (`0x2b..0x2f`)
+Cross-referencing the client handler registration function `KProtocolProcess::KProtocolProcess` at `VA 0x004e181a` (`0xe0b60`) and `g_nProtocolSize` (`VA 0x008F758C`) with `crates/jx2-protocol/src/opcode.rs` revealed major semantic misnomers introduced during earlier exploratory work:
 1. **`0x22` is `s2c_syncworld` (14 bytes), NOT `CurPlayerSync`:**
    - Handler at `VA 0x004e2830` reads `subworld_id: u32` (`+1`), `region_id: u32` (`+5`), and `weather: u8` (`+9`). The legacy `S2cCurPlayerSync` with `player_id/status/camp` was semantically wrong and must be replaced by `S2cSyncWorld`.
 2. **`0x25` is `s2c_npcposminsync` (17 bytes fixed), NOT variable min 200:**
    - Handler at `VA 0x004e47b0` expects exactly 17 bytes (`[0x25, dw_id: u32, PackedNpcPosition: 8B, flags1: u16, flags2: u16]`). No form with `min_size = 200` exists.
-3. **`0x29` is `s2c_npcremovesync` (5 bytes fixed), NOT `SysMsgSync`:**
-   - Handler at `VA 0x004e5300` reads `dw_id: u32` (`+1`) and removes the entity via `NpcSet.Remove(idx, 1)` at `VA 0x004944e0`.
-4. **`0x2a` is `s2c_npcdeathsync` (9 bytes fixed), NOT `PlayerDeathSync` 6 bytes:**
-   - Handler at `VA 0x004e5480` reads `dw_id: u32` (`+1`) and `dw_param: u32` (`+5`), issuing `DO_DEATH = 8` to the target NPC.
-5. **`0x2b..0x2d` Object / Missile Handlers (Tracked as `// TODO(FEAT-12-OBJECTS-MISSILES)`):**
-   - In `opcode.rs`: `ObjAddSync = 0x2b Fixed(21)`, `ObjRemoveSync = 0x2c Fixed(6)`, `ObjStateSync = 0x2d Fixed(10)` are inconsistent with `z_unpacked.exe`.
-   - In `z_unpacked.exe`: `0x2b` (`VA 0x004e5b60`) is `s2c_misslesync` (21 bytes); `0x2c` (`VA 0x004e5e10`) is `s2c_objaddsync` reading through `+0x20` (variable length, NOT a 6-byte remove); `0x2d` (`VA 0x004e6040`) is `s2c_objsyncstate`.
-   - Per Anti-Recurrence Rule (c), these are tracked with explicit `// TODO(FEAT-12-OBJECTS-MISSILES)` comments in `crates/jx2-protocol/src/opcode.rs` and documented in `INDEX.md`. Until FEAT-12, these variants must be marked `Unsupported`/`RawUnknown`, **not** left with the old wrong `Fixed` lengths.
+3. **`0x29` is `s2c_npcremovesync` (9 bytes fixed on wire), NOT `SysMsgSync`:**
+   - Framed as `9` bytes in `z_unpacked.exe` (`VA 0x008F7630`) and `SO2GameSvrD` (`VA 0x006403fe`); handler at `VA 0x004e5300` reads `dw_id: u32` (`+1`) and removes the entity via `NpcSet.Remove(idx, 1)` at `VA 0x004944e0` (bytes `+5..+9` are padding).
+4. **`0x2a` is `s2c_npcdeathsync` (9 bytes fixed), NOT `PlayerDeathSync` 6 bytes (nor `0x67`):**
+   - Handler at `VA 0x004e5480` reads `dw_id: u32` (`+1`) and `dw_param: u32` (`+5`), issuing `DO_DEATH = 8` to the target NPC. Note: legacy `opcode.rs` also held a placeholder `NpcDeathSync = 0x67`, whereas `z_unpacked.exe` routes `0x67` to variable handler `VA 0x004ecf60` (`g_nProtocolSize[0x67] = -1`); `0x67` is renamed `Unverified0x67` under `TODO(FEAT-11-04A)`.
+5. **`0x2b..0x2f` Object / Missile Handlers (Tracked as `// TODO(FEAT-12-OBJECTS-MISSILES)`):**
+   - In `opcode.rs`: legacy `ObjAddSync = 0x2b Fixed(21)`, `ObjRemoveSync = 0x2c Fixed(6)`, `ObjStateSync = 0x2d Fixed(10)` were inconsistent with `z_unpacked.exe`.
+   - In `z_unpacked.exe` (`VA 0x008F7638..0x008F7648`): `0x2b` (`VA 0x004e5b60`) is `s2c_misslesync` (`21` bytes); `0x2c` (`VA 0x004e5e10`) is `s2c_objaddsync` (`-1`, variable `u32` len at `+1`); `0x2d` (`VA 0x004e6040`) is `s2c_objsyncstate` (`6` bytes); `0x2e` (`VA 0x004e6140`) is `s2c_objsynctrap` (`-1`, variable `u32` len at `+1`, corrected from earlier `9`-byte estimate); `0x2f` (`VA 0x004e6350`) is `s2c_objremove` (`6` bytes, corrected from earlier `5`-byte estimate).
+   - Per Anti-Recurrence Rule (c), these are tracked with explicit `// TODO(FEAT-12-OBJECTS-MISSILES)` comments in `crates/jx2-protocol/src/opcode.rs` and documented in `INDEX.md`. Until FEAT-12, these variants stay `RawUnknown`/`Unsupported`.
 
 ### 3.7. Verified `0x24`, `0x40`, `0x7e` & `0x23` Field Offsets (partial, FEAT-11 scope)
 
@@ -211,14 +211,16 @@ The following offsets were re-verified from the client handlers. Fields not list
 
 Not in `0x24` (verified): camp, life, doing, tong/stall strings. Those come from `0x25`/`0x6d` or remain `0`/empty with a tracked TODO. Equipment slot semantics (which index is helm/armor/weapon/horse/mantle) are not yet mapped; keep `equipment_raw` raw.
 
-**`0x40` `S2C_NpcSyncWithoutPos` (25 bytes, `VA 0x004e54f0`):**
+**`0x40` `S2C_NpcSyncWithoutPos` (25 bytes, `SO2GameSvrD` `VA 0x0064abca..0x0064acdc`, `z_unpacked.exe` `VA 0x004e54f0..0x004e5540`):**
+
+Corrected 2026-11-10: `+0x09` and `+0x0d` pack **per-axis 24-bit coordinates** rather than `PackedNpcPosition` (`dw1`/`dw2`):
 
 | Offset | Type | Field |
 | :---: | :---: | :--- |
 | `+0x01` | `u32` | `dw_id` |
 | `+0x05` | `u32` | `npc_setting_idx` (provisional spawn) |
-| `+0x09` | `u32` | `dw1` packed position |
-| `+0x0d` | `u32` | `dw2` packed position |
+| `+0x09` | `u32` | `(mps_x & 0x00FF_FFFF) \| ((life_percent as u32) << 24)` |
+| `+0x0d` | `u32` | `(mps_y & 0x00FF_FFFF) \| ((duration_s as u32) << 24)` (`client_ticks = duration_s * 18`) |
 | `+0x11..+0x18` | `[u8; 8]` | state/flags, field map **deferred** (§9) |
 
 **`0x7e` `S2C_NpcMedSync` (21 bytes, `VA 0x004e5640`):**
@@ -633,10 +635,10 @@ These are intentionally **not** guessed into the specs; FEAT-11 scopes them out 
 | `TODO(FEAT-11-05D)` | `0x6d` bits `16..18`, `20..27`, `28..30` semantics (camp-like value unresolved) | Apply `life_percent`, `dir`; store raw flags; no camp write |
 | `TODO(FEAT-11-05E)` | `0x23` local-player initial position (handler never calls `SetMpsPos`) | Spawn at `(0,0)`; first `0x25` snap positions the player |
 | `TODO(FEAT-11-05F)` | Direct `Run` command source (`0x26`/`0x60`/`0x61`) | `0x26` cmd 2 maps to `Walk`; `Run` remains synthetic-only until verified |
-| `TODO(FEAT-11-04A)` | `0x20`/`0x21`/`0x28` residual opcode naming/framing audit | Keep current variants with a TODO; not used by FEAT-11 |
+| `TODO(FEAT-11-04A)` | `0x20`/`0x21`/`0x28` and `0x60..=0x69` (`0x67` -> `Unverified0x67`) residual opcode audit | Sizes aligned where verified (`0x20`=9B, `0x21`=1B, `0x67`=`VariableU32`); not used by FEAT-11 |
 | `TODO(FEAT-11-06-ANIM)` / `TODO(FEAT-11-06A/B)` | Missing `LogicalAction` clips; pet master resolution; peace-mode source | Approximate actions, base table for pets, treat peace mode as Neutral |
 | ~~`TODO(FEAT-11-02A)`~~ | **Resolved 2026-11-09:** `0x22` `dwRegionIdx` is the packed `RegionId`. `LoadMap` (`VA 0x005541F0`) unpacks `rx = id & 0xFFFF`, `ry = id >> 16`; `FUN_005AD3B0` repacks `(ry << 16) | (rx & 0xFFFF)`. | Closed; covered by `golden_test_packed_region_id_matches_disassembly` (Task-11-02 AC-12). |
-| `TODO(FEAT-12-OBJECTS-MISSILES)` | `0x2b..0x2d` object/missile codecs | Mark `Unsupported`/`RawUnknown`; do not leave the old wrong `Fixed` parsers active |
+| `TODO(FEAT-12-OBJECTS-MISSILES)` | `0x2b..0x2f` object/missile codecs | Tracked framing (`0x2b` 21B, `0x2c` var `u32`, `0x2d` 6B, `0x2e` var `u32`, `0x2f` 6B); routed to `RawUnknown` |
 | `TODO(FEAT-11-01A)` | `update_c.pak` `npcs.txt` is ASCII-hex/encoded; VFS returns it verbatim | Load `settings_c.pak` → `settings.pak`; defer `update_c` decoding |
 | `TODO(FEAT-11-01B)` | `npcs.txt` columns `7..9` timing semantics, col 24 AI type, col 38 drop count, `STR_*` name resolution via `npc_replace_name_*.txt` | Parse only verified columns; leave others unparsed |
 | `TODO(FEAT-11-01C)` | Run/jump speeds, stature, attack/cast/hurt frames for NPC templates | Use engine fallbacks (`12/20`, `0`, `12/10/20`) and document them |

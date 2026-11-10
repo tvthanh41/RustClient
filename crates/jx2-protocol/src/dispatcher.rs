@@ -1,7 +1,7 @@
 use bytes::Bytes;
 
 use crate::codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
-use crate::combat::{C2sPkCommand, C2sSetQuickBar, S2cObjAddSync, S2cSkillExpSync, S2cSkillLevelSync};
+use crate::combat::{C2sPkCommand, C2sSetQuickBar, S2cSkillExpSync, S2cSkillLevelSync};
 use crate::error::ProtocolError;
 use crate::item::{
     C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem,
@@ -9,13 +9,13 @@ use crate::item::{
     S2cOpenSaleBoxSync, S2cPlayerMoveItemSync,
 };
 use crate::npc::{
-    C2sNpcCommandSync, C2sNpcImmedCommandSync, S2cNpcCommandSync, S2cNpcMedSync, S2cNpcMinSync,
-    S2cNpcNormalSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos,
+    C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNpcRequest, S2cNpcCommandSync, S2cNpcDeathSync,
+    S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync,
+    S2cNpcSecondarySync, S2cNpcSyncWithoutPos, S2cSyncWorld,
 };
 use crate::opcode::{validate_c2s_frame, validate_s2c_frame, C2sOpcode, S2cOpcode};
 use crate::player::{
-    C2sPlayerAddProperty, S2cCurPlayerSync, S2cPlayerAttr2Sync, S2cPlayerAttrSync,
-    S2cPlayerNormalSync,
+    C2sPlayerAddProperty, S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerNormalSync,
 };
 use crate::social::{
     C2sNotifyEnvelope, C2sPlayerSelectResult, C2sTeamCmd, S2cPlayerShowChat, S2cTeamSync,
@@ -46,19 +46,21 @@ pub struct DispatchStats {
 /// để đảm bảo kích thước của `ServerPacket` trên stack luôn <= 64 bytes.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ServerPacket {
-    CurPlayerSync(S2cCurPlayerSync),
+    SyncWorld(S2cSyncWorld),
     PlayerNormalSync(Box<S2cPlayerNormalSync>),
     PlayerAttrSync(S2cPlayerAttrSync),
     PlayerAttr2Sync(S2cPlayerAttr2Sync),
     NpcCommandSync(S2cNpcCommandSync),
     NpcNormalSync(Box<S2cNpcNormalSync>),
+    NpcPosMinSync(S2cNpcPosMinSync),
     NpcMinSync(S2cNpcMinSync),
     NpcMedSync(S2cNpcMedSync),
     NpcSecondarySync(S2cNpcSecondarySync),
     NpcSyncWithoutPos(S2cNpcSyncWithoutPos),
+    NpcRemoveSync(S2cNpcRemoveSync),
+    NpcDeathSync(S2cNpcDeathSync),
     SkillLevelSync(S2cSkillLevelSync),
     SkillExpSync(S2cSkillExpSync),
-    ObjAddSync(S2cObjAddSync),
     ItemSync(Box<S2cItemSync>),
     PlayerMoveItemSync(S2cPlayerMoveItemSync),
     OpenSaleBoxSync(S2cOpenSaleBoxSync),
@@ -75,19 +77,21 @@ impl ServerPacket {
     /// Lấy mã Opcode của gói tin S2C
     pub fn opcode(&self) -> u8 {
         match self {
-            Self::CurPlayerSync(p) => p.opcode(),
+            Self::SyncWorld(p) => p.opcode(),
             Self::PlayerNormalSync(p) => p.opcode(),
             Self::PlayerAttrSync(p) => p.opcode(),
             Self::PlayerAttr2Sync(p) => p.opcode(),
             Self::NpcCommandSync(p) => p.opcode(),
             Self::NpcNormalSync(p) => p.opcode(),
+            Self::NpcPosMinSync(p) => p.opcode(),
             Self::NpcMinSync(p) => p.opcode(),
             Self::NpcMedSync(p) => p.opcode(),
             Self::NpcSecondarySync(p) => p.opcode(),
             Self::NpcSyncWithoutPos(p) => p.opcode(),
+            Self::NpcRemoveSync(p) => p.opcode(),
+            Self::NpcDeathSync(p) => p.opcode(),
             Self::SkillLevelSync(p) => p.opcode(),
             Self::SkillExpSync(p) => p.opcode(),
-            Self::ObjAddSync(p) => p.opcode(),
             Self::ItemSync(p) => p.opcode(),
             Self::PlayerMoveItemSync(p) => p.opcode(),
             Self::OpenSaleBoxSync(p) => p.opcode(),
@@ -101,19 +105,21 @@ impl ServerPacket {
 impl EncodePacket for ServerPacket {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
         match self {
-            Self::CurPlayerSync(p) => p.encode(writer),
+            Self::SyncWorld(p) => p.encode(writer),
             Self::PlayerNormalSync(p) => p.encode(writer),
             Self::PlayerAttrSync(p) => p.encode(writer),
             Self::PlayerAttr2Sync(p) => p.encode(writer),
             Self::NpcCommandSync(p) => p.encode(writer),
             Self::NpcNormalSync(p) => p.encode(writer),
+            Self::NpcPosMinSync(p) => p.encode(writer),
             Self::NpcMinSync(p) => p.encode(writer),
             Self::NpcMedSync(p) => p.encode(writer),
             Self::NpcSecondarySync(p) => p.encode(writer),
             Self::NpcSyncWithoutPos(p) => p.encode(writer),
+            Self::NpcRemoveSync(p) => p.encode(writer),
+            Self::NpcDeathSync(p) => p.encode(writer),
             Self::SkillLevelSync(p) => p.encode(writer),
             Self::SkillExpSync(p) => p.encode(writer),
-            Self::ObjAddSync(p) => p.encode(writer),
             Self::ItemSync(p) => p.encode(writer),
             Self::PlayerMoveItemSync(p) => p.encode(writer),
             Self::OpenSaleBoxSync(p) => p.encode(writer),
@@ -134,6 +140,7 @@ pub enum ClientPacket {
     PlayerAddProperty(C2sPlayerAddProperty),
     NpcCommandSync(C2sNpcCommandSync),
     NpcImmedCommandSync(C2sNpcImmedCommandSync),
+    NpcRequest(C2sNpcRequest),
     Pk(C2sPkCommand),
     SetQuickBar(C2sSetQuickBar),
     PlayerMoveItem(C2sPlayerMoveItem),
@@ -156,6 +163,7 @@ impl ClientPacket {
             Self::PlayerAddProperty(p) => p.opcode(),
             Self::NpcCommandSync(p) => p.opcode(),
             Self::NpcImmedCommandSync(p) => p.opcode(),
+            Self::NpcRequest(p) => p.opcode(),
             Self::Pk(p) => p.opcode(),
             Self::SetQuickBar(p) => p.opcode(),
             Self::PlayerMoveItem(p) => p.opcode(),
@@ -175,6 +183,7 @@ impl EncodePacket for ClientPacket {
             Self::PlayerAddProperty(p) => p.encode(writer),
             Self::NpcCommandSync(p) => p.encode(writer),
             Self::NpcImmedCommandSync(p) => p.encode(writer),
+            Self::NpcRequest(p) => p.encode(writer),
             Self::Pk(p) => p.encode(writer),
             Self::SetQuickBar(p) => p.encode(writer),
             Self::PlayerMoveItem(p) => p.encode(writer),
@@ -238,8 +247,8 @@ impl ProtocolDispatcher {
         let opcode_byte = raw[0];
 
         let result = match S2cOpcode::try_from(opcode_byte) {
-            Ok(S2cOpcode::CurPlayerSync) => {
-                S2cCurPlayerSync::decode(&mut reader).map(ServerPacket::CurPlayerSync)
+            Ok(S2cOpcode::SyncWorld) => {
+                S2cSyncWorld::decode(&mut reader).map(ServerPacket::SyncWorld)
             }
             Ok(S2cOpcode::PlayerNormalSync) => {
                 S2cPlayerNormalSync::decode(&mut reader).map(|p| ServerPacket::PlayerNormalSync(Box::new(p)))
@@ -256,6 +265,9 @@ impl ProtocolDispatcher {
             Ok(S2cOpcode::NpcNormalSync) => {
                 S2cNpcNormalSync::decode(&mut reader).map(|p| ServerPacket::NpcNormalSync(Box::new(p)))
             }
+            Ok(S2cOpcode::NpcPosMinSync) => {
+                S2cNpcPosMinSync::decode(&mut reader).map(ServerPacket::NpcPosMinSync)
+            }
             Ok(S2cOpcode::NpcMinSync) => {
                 S2cNpcMinSync::decode(&mut reader).map(ServerPacket::NpcMinSync)
             }
@@ -268,14 +280,31 @@ impl ProtocolDispatcher {
             Ok(S2cOpcode::NpcSyncWithoutPos) => {
                 S2cNpcSyncWithoutPos::decode(&mut reader).map(ServerPacket::NpcSyncWithoutPos)
             }
+            Ok(S2cOpcode::NpcRemoveSync) => {
+                S2cNpcRemoveSync::decode(&mut reader).map(ServerPacket::NpcRemoveSync)
+            }
+            Ok(S2cOpcode::NpcDeathSync) => {
+                S2cNpcDeathSync::decode(&mut reader).map(ServerPacket::NpcDeathSync)
+            }
             Ok(S2cOpcode::SkillLevelSync) => {
                 S2cSkillLevelSync::decode(&mut reader).map(ServerPacket::SkillLevelSync)
             }
             Ok(S2cOpcode::SkillExpSync) => {
                 S2cSkillExpSync::decode(&mut reader).map(ServerPacket::SkillExpSync)
             }
-            Ok(S2cOpcode::ObjAddSync) => {
-                S2cObjAddSync::decode(&mut reader).map(ServerPacket::ObjAddSync)
+            // TODO(FEAT-12-OBJECTS-MISSILES): Object and missile parsers deferred to FEAT-12.
+            Ok(
+                S2cOpcode::MissileSync
+                | S2cOpcode::ObjAddSync
+                | S2cOpcode::ObjSyncState
+                | S2cOpcode::ObjSyncTrap
+                | S2cOpcode::ObjRemove,
+            ) => {
+                self.stats.unknown_s2c_opcodes += 1;
+                Ok(ServerPacket::RawUnknown {
+                    opcode: opcode_byte,
+                    payload: Bytes::copy_from_slice(&raw[1..total_frame_len]),
+                })
             }
             Ok(S2cOpcode::ItemSync) => {
                 S2cItemSync::decode(&mut reader).map(|p| ServerPacket::ItemSync(Box::new(p)))
@@ -382,6 +411,9 @@ impl ProtocolDispatcher {
             Ok(C2sOpcode::Team) => C2sTeamCmd::decode(&mut reader).map(ClientPacket::Team),
             Ok(C2sOpcode::PlayerSelectResult) => {
                 C2sPlayerSelectResult::decode(&mut reader).map(ClientPacket::PlayerSelectResult)
+            }
+            Ok(C2sOpcode::Notify) if raw.get(1) == Some(&C2sNpcRequest::SUB_OPCODE) => {
+                C2sNpcRequest::decode(&mut reader).map(ClientPacket::NpcRequest)
             }
             Ok(C2sOpcode::Notify | C2sOpcode::NotifyBig) => {
                 C2sNotifyEnvelope::decode(&mut reader).map(ClientPacket::Notify)

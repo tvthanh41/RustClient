@@ -1,13 +1,14 @@
 use bytes::Bytes;
 use jx2_protocol::{
-    C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNotifyEnvelope, C2sPkCommand,
-    C2sPlayerAddProperty, C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sPlayerSelectResult, C2sSetQuickBar,
-    C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd, ClientPacket, FiveElementsSeries, ItemGridCoord,
-    NpcCommandKind, PackedNpcPosition, ProtocolDispatcher, ProtocolError, RoleSex, S2cCurPlayerSync,
-    S2cItemSync, S2cNpcCommandSync, S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync,
-    S2cNpcSecondarySync, S2cNpcSyncWithoutPos, S2cObjAddSync, S2cOpenSaleBoxSync,
-    S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerMoveItemSync, S2cPlayerNormalSync,
-    S2cPlayerShowChat, S2cSkillExpSync, S2cSkillLevelSync, S2cTeamSync, ServerPacket,
+    C2sNotifyEnvelope, C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNpcRequest, C2sPkCommand,
+    C2sPlayerAddProperty, C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sPlayerSelectResult,
+    C2sSetQuickBar, C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd, ClientPacket, FiveElementsSeries,
+    ItemGridCoord, NpcCommandKind, NpcMinFlags, PackedNpcPosition, ProtocolDispatcher,
+    ProtocolError, RoleSex, S2cItemSync, S2cNpcCommandSync, S2cNpcDeathSync, S2cNpcMedSync,
+    S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync,
+    S2cNpcSyncWithoutPos, S2cOpenSaleBoxSync, S2cPlayerAttr2Sync, S2cPlayerAttrSync,
+    S2cPlayerMoveItemSync, S2cPlayerNormalSync, S2cPlayerShowChat, S2cSkillExpSync,
+    S2cSkillLevelSync, S2cSyncWorld, S2cTeamSync, ServerPacket,
 };
 
 #[test]
@@ -35,11 +36,11 @@ fn test_packet_sizes_on_stack() {
 fn test_dispatcher_dispatch_all_s2c_types() {
     let mut dispatcher = ProtocolDispatcher::new();
 
-    // 1. CurPlayerSync (0x22, 14B)
-    let p1 = ServerPacket::CurPlayerSync(S2cCurPlayerSync {
-        player_id: 1001,
-        status_param: 0x8899aabb,
-        camp_flag: 2,
+    // 1. SyncWorld (0x22, 14B)
+    let p1 = ServerPacket::SyncWorld(S2cSyncWorld {
+        subworld_id: 200,
+        region_id: 0x000D_000A,
+        weather: 1,
         reserved: [1, 2, 3, 4],
     });
     let b1 = dispatcher.encode_s2c(&p1).unwrap();
@@ -119,17 +120,19 @@ fn test_dispatcher_dispatch_all_s2c_types() {
 
     // 6. NpcNormalSync (0x24, 300+B)
     let normal_npc = S2cNpcNormalSync {
-        npc_id: 3001,
+        id: 3001,
         position: PackedNpcPosition {
-            map_x: 150,
-            off_x: 0,
-            map_y: 250,
+            mps_x: 150_000,
+            mps_y: 250_000,
             life_percent: 100,
             dir: 4,
+            flag_bit30: false,
         },
-        state_flags: 0,
-        camp_and_flag: 1,
-        appearance_data: [0u8; 241],
+        npc_setting_idx: 0x0050_0010,
+        kind: 1,
+        series: 3,
+        equipment_raw: [0; 7],
+        state_flags: 0x1000,
         title: "Võ Lâm Cao Thủ".to_string(),
         name: "Luyện Công Sư".to_string(),
     };
@@ -139,34 +142,53 @@ fn test_dispatcher_dispatch_all_s2c_types() {
 
     // 7. NpcMinSync (0x6d, 9B)
     let p7 = ServerPacket::NpcMinSync(S2cNpcMinSync {
-        npc_id: 4001,
-        packed_life_dir_state: 0x12345678,
+        id: 4001,
+        life_percent: 80,
+        dir: 24,
+        flags: NpcMinFlags {
+            bit14: true,
+            bit29: true,
+            ..NpcMinFlags::default()
+        },
     });
     let b7 = dispatcher.encode_s2c(&p7).unwrap();
     assert_eq!(dispatcher.decode_s2c(&b7).unwrap(), p7);
 
     // 8. NpcMedSync (0x7e, 21B)
     let p8 = ServerPacket::NpcMedSync(S2cNpcMedSync {
-        npc_id: 5001,
-        packed_map_x: 0x00112233,
-        packed_map_y_life: 0x44556677,
-        state_flags: [1, 2, 3, 4, 5, 6, 7, 8],
+        id: 5001,
+        mps_x: 0x0011_2233,
+        mps_y: 0x0044_5566,
+        related_id: 1001,
+        word_param: 200,
+        byte_param1: 5,
+        byte_param2: 1,
     });
     let b8 = dispatcher.encode_s2c(&p8).unwrap();
     assert_eq!(dispatcher.decode_s2c(&b8).unwrap(), p8);
 
     // 9. NpcSecondarySync (0x27, 23B)
     let p9 = ServerPacket::NpcSecondarySync(S2cNpcSecondarySync {
-        npc_id: 6001,
-        payload: [0xbb; 18],
+        header: 0x1234_5678,
+        id: 6001,
+        cmd_state: 0x09,
+        param1: 12,
+        param2: 0,
+        param3: 0,
+        flag: 1,
     });
     let b9 = dispatcher.encode_s2c(&p9).unwrap();
     assert_eq!(dispatcher.decode_s2c(&b9).unwrap(), p9);
 
     // 10. NpcSyncWithoutPos (0x40, 25B)
     let p10 = ServerPacket::NpcSyncWithoutPos(S2cNpcSyncWithoutPos {
-        npc_id: 7001,
-        payload: [0xcc; 20],
+        id: 7001,
+        npc_setting_idx: 500,
+        mps_x: 100_000,
+        mps_y: 200_000,
+        life_percent: 90,
+        duration_s: 5,
+        state_raw: [0xcc; 8],
     });
     let b10 = dispatcher.encode_s2c(&p10).unwrap();
     assert_eq!(dispatcher.decode_s2c(&b10).unwrap(), p10);
@@ -181,10 +203,29 @@ fn test_dispatcher_dispatch_all_s2c_types() {
     let b12 = dispatcher.encode_s2c(&p12).unwrap();
     assert_eq!(dispatcher.decode_s2c(&b12).unwrap(), p12);
 
-    // 13. ObjAddSync (0x2b, 21B)
-    let p13 = ServerPacket::ObjAddSync(S2cObjAddSync::new(1, 0, 501, 100, 200, 9999, 1000));
+    // 13. NpcPosMinSync (0x25, 17B) & NpcRemoveSync (0x29, 9B) & NpcDeathSync (0x2a, 9B)
+    let p13 = ServerPacket::NpcPosMinSync(S2cNpcPosMinSync {
+        id: 9001,
+        position: PackedNpcPosition {
+            mps_x: 120_000,
+            mps_y: 240_000,
+            life_percent: 75,
+            dir: 10,
+            flag_bit30: false,
+        },
+        flags1: 0x0015,
+        flags2: 0x0002,
+    });
     let b13 = dispatcher.encode_s2c(&p13).unwrap();
     assert_eq!(dispatcher.decode_s2c(&b13).unwrap(), p13);
+
+    let p13b = ServerPacket::NpcRemoveSync(S2cNpcRemoveSync { id: 9001 });
+    let b13b = dispatcher.encode_s2c(&p13b).unwrap();
+    assert_eq!(dispatcher.decode_s2c(&b13b).unwrap(), p13b);
+
+    let p13c = ServerPacket::NpcDeathSync(S2cNpcDeathSync { id: 9002, param: 1 });
+    let b13c = dispatcher.encode_s2c(&p13c).unwrap();
+    assert_eq!(dispatcher.decode_s2c(&b13c).unwrap(), p13c);
 
     // 14. ItemSync (0x31, 97+B)
     let mut item = S2cItemSync::new(8888, 1, 2, 305, 80, 1, ItemGridCoord::new(1, 0, 0));
@@ -217,7 +258,7 @@ fn test_dispatcher_dispatch_all_s2c_types() {
     let b18 = dispatcher.encode_s2c(&p18).unwrap();
     assert_eq!(dispatcher.decode_s2c(&b18).unwrap(), p18);
 
-    assert_eq!(dispatcher.stats().total_s2c_packets, 36); // 18 encode + 18 decode
+    assert_eq!(dispatcher.stats().total_s2c_packets, 40); // 20 encode + 20 decode
     assert_eq!(dispatcher.stats().error_count, 0);
 }
 
@@ -299,7 +340,12 @@ fn test_dispatcher_dispatch_all_c2s_types() {
     let b11 = dispatcher.encode_c2s(&c11).unwrap();
     assert_eq!(dispatcher.decode_c2s(&b11).unwrap(), c11);
 
-    assert_eq!(dispatcher.stats().total_c2s_packets, 22); // 11 encode + 11 decode
+    // 12. NpcRequest (0x26 sub-opcode 0, 6B)
+    let c12 = ClientPacket::NpcRequest(C2sNpcRequest::new(9001).unwrap());
+    let b12 = dispatcher.encode_c2s(&c12).unwrap();
+    assert_eq!(dispatcher.decode_c2s(&b12).unwrap(), c12);
+
+    assert_eq!(dispatcher.stats().total_c2s_packets, 24); // 12 encode + 12 decode
     assert_eq!(dispatcher.stats().error_count, 0);
 }
 

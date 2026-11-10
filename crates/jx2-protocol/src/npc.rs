@@ -1,50 +1,89 @@
 use crate::codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 use crate::error::ProtocolError;
+use crate::opcode::{C2sOpcode, S2cOpcode};
+use crate::social::C2sNotify;
 
-/// Tọa độ nén và trạng thái hướng/sinh lực của NPC trong JX2 (Packed Bitfield Position)
+fn read_s2c_fixed_header(
+    reader: &mut PacketReader<'_>,
+    expected_opcode: u8,
+    expected_total_size: usize,
+) -> Result<(), ProtocolError> {
+    let actual_len = reader.remaining();
+    let op = reader.read_u8()?;
+    if op != expected_opcode {
+        return Err(ProtocolError::UnknownS2cOpcode(op));
+    }
+    if actual_len != expected_total_size {
+        return Err(ProtocolError::LengthMismatch {
+            opcode: expected_opcode,
+            expected: expected_total_size,
+            actual: actual_len,
+        });
+    }
+    Ok(())
+}
+
+/// Packed NPC world coordinates, life percentage, facing direction, and flag bit 30.
 ///
-/// Trích xuất từ `VA 0x006495a0` (`S2C_NpcNormalSync`):
-/// - `dwPackedMapXAndOffX`: 24-bit `map_x`, 8-bit `off_x >> 10`
-/// - `dwPackedMapYLifeDir`: 16-bit `map_y`, 8-bit `life_percent` (0..=100), 8-bit `dir` (0..=63)
+/// Verified from `SO2GameSvrD_unpacked.bin` (`VA 0x006493ac`, `0x0064971a`) and `z_unpacked.exe`
+/// (`VA 0x004e3122`, `0x004e4800`):
+/// - `dw1 = (mps_x & 0x00FF_FFFF) | ((mps_y & 0xFF) << 24)`
+/// - `dw2 = ((mps_y >> 8) & 0xFFFF) | ((life_percent & 0xFF) << 16) | ((dir & 0x3F) << 24) | ((flag_bit30 & 1) << 30)`
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PackedNpcPosition {
-    pub map_x: u32,
-    pub off_x: u32,
-    pub map_y: u32,
+    /// 24-bit world pixel X coordinate (`mps_x & 0x00FF_FFFF`).
+    pub mps_x: u32,
+    /// 24-bit world pixel Y coordinate (`mps_y & 0x00FF_FFFF`).
+    pub mps_y: u32,
+    /// Life percentage (`0..=100` in standard spawns; kept raw in codec).
     pub life_percent: u8,
+    /// Facing direction in `0..=63` (`64`-direction system, masked to `0x3F`).
     pub dir: u8,
+    /// Bit 30 of `dw2`; preserved cleanly on wire without semantic interpretation in FEAT-11.
+    pub flag_bit30: bool,
 }
 
 impl PackedNpcPosition {
-    /// Đóng gói `map_x` và `off_x` thành 32-bit `u32`
+    /// Packs the logical fields into the `(dw1, dw2)` wire pair.
     #[inline]
-    pub fn pack_map_x(&self) -> u32 {
-        (self.map_x & 0x00FF_FFFF) | (((self.off_x >> 10) & 0xFF) << 24)
+    pub const fn pack(&self) -> (u32, u32) {
+        let dw1 = (self.mps_x & 0x00FF_FFFF) | ((self.mps_y & 0xFF) << 24);
+        let dw2 = ((self.mps_y >> 8) & 0xFFFF)
+            | ((self.life_percent as u32) << 16)
+            | (((self.dir as u32) & 0x3F) << 24)
+            | ((if self.flag_bit30 { 1 } else { 0 }) << 30);
+        (dw1, dw2)
     }
 
-    /// Đóng gói `map_y`, `life_percent` và `dir` thành 32-bit `u32`
+    /// Unpacks `(mps_x, mps_y, life_percent, dir, flag_bit30)` from wire words `(dw1, dw2)`.
     #[inline]
-    pub fn pack_map_y_life_dir(&self) -> u32 {
-        (self.map_y & 0xFFFF)
-            | (((self.life_percent as u32) & 0xFF) << 16)
-            | (((self.dir as u32) & 0xFF) << 24)
-    }
-
-    /// Giải nén từ 2 trường `u32` của gói tin
-    #[inline]
-    pub fn unpack(raw_x: u32, raw_y: u32) -> Self {
-        let map_x = raw_x & 0x00FF_FFFF;
-        let off_x = ((raw_x >> 24) & 0xFF) << 10;
-        let map_y = raw_y & 0xFFFF;
-        let life_percent = ((raw_y >> 16) & 0xFF) as u8;
-        let dir = ((raw_y >> 24) & 0xFF) as u8;
+    pub const fn unpack(dw1: u32, dw2: u32) -> Self {
+        let mps_x = dw1 & 0x00FF_FFFF;
+        let mps_y = ((dw2 & 0xFFFF) << 8) | ((dw1 >> 24) & 0xFF);
+        let life_percent = ((dw2 >> 16) & 0xFF) as u8;
+        let dir = ((dw2 >> 24) & 0x3F) as u8;
+        let flag_bit30 = ((dw2 >> 30) & 1) != 0;
         Self {
-            map_x,
-            off_x,
-            map_y,
+            mps_x,
+            mps_y,
             life_percent,
             dir,
+            flag_bit30,
         }
+    }
+
+    #[inline]
+    pub fn encode_to(&self, writer: &mut PacketWriter) {
+        let (dw1, dw2) = self.pack();
+        writer.write_u32_le(dw1);
+        writer.write_u32_le(dw2);
+    }
+
+    #[inline]
+    pub fn decode_from(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let dw1 = reader.read_u32_le()?;
+        let dw2 = reader.read_u32_le()?;
+        Ok(Self::unpack(dw1, dw2))
     }
 }
 
@@ -369,218 +408,523 @@ impl DecodePacket for S2cNpcCommandSync {
     }
 }
 
-/// Gói tin `S2C_NpcMinSync` (`0x6d`, 9 bytes)
+/// `S2C_SyncWorld` (`0x22`, fixed 14 bytes).
 ///
-/// Gói đồng bộ tối giản trạng thái NPC (ID và trường nén máu/hướng/trạng thái).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Verified from `z_unpacked.exe` (`VA 0x004e2830`): switches active subworld/map, triggers
+/// `3x3` region recentering, and updates weather state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cSyncWorld {
+    pub subworld_id: u32,
+    pub region_id: u32,
+    pub weather: u8,
+    pub reserved: [u8; 4],
+}
+
+impl S2cSyncWorld {
+    pub const OPCODE: u8 = S2cOpcode::SyncWorld as u8;
+    pub const PACKET_SIZE: usize = 14;
+}
+
+impl GamePacket for S2cSyncWorld {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cSyncWorld {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.subworld_id);
+        writer.write_u32_le(self.region_id);
+        writer.write_u8(self.weather);
+        writer.write_fixed_array(self.reserved);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cSyncWorld {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_s2c_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE)?;
+        Ok(Self {
+            subworld_id: reader.read_u32_le()?,
+            region_id: reader.read_u32_le()?,
+            weather: reader.read_u8()?,
+            reserved: reader.read_fixed_array::<4>()?,
+        })
+    }
+}
+
+/// Flag bitfields unpacked from `S2C_NpcMinSync` (`0x6d`).
+///
+/// Verified from `z_unpacked.exe` (`VA 0x004e42bc..0x004e4346`). All bits `14..=30` are preserved.
+/// Note: in `z_unpacked.exe`, `flag2` reads `(packed >> 19) & 0x3` (bits 19..=20) while
+/// `camp_raw` reads `(packed >> 20) & 0xFF` (bits 20..=27), so bit 20 participates in both views.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct NpcMinFlags {
+    pub bit14: bool,
+    pub bit15: bool,
+    pub value3: u8,
+    pub flag2: u8,
+    pub camp_raw: u8,
+    pub bit28: bool,
+    pub bit29: bool,
+    pub bit30: bool,
+}
+
+impl NpcMinFlags {
+    /// Packs `life_percent`, `dir`, and `flags` into the 32-bit `0x6d` payload word.
+    #[inline]
+    pub const fn pack_word(self, life_percent: u8, dir: u8) -> u32 {
+        (life_percent as u32)
+            | (((dir as u32) & 0x3F) << 8)
+            | ((if self.bit14 { 1 } else { 0 }) << 14)
+            | ((if self.bit15 { 1 } else { 0 }) << 15)
+            | (((self.value3 as u32) & 0x7) << 16)
+            | (((self.flag2 as u32) & 0x3) << 19)
+            | ((self.camp_raw as u32) << 20)
+            | ((if self.bit28 { 1 } else { 0 }) << 28)
+            | ((if self.bit29 { 1 } else { 0 }) << 29)
+            | ((if self.bit30 { 1 } else { 0 }) << 30)
+    }
+
+    /// Unpacks `(life_percent, dir, flags)` from the 32-bit `0x6d` payload word.
+    #[inline]
+    pub const fn unpack_word(packed: u32) -> (u8, u8, Self) {
+        let life_percent = (packed & 0xFF) as u8;
+        let dir = ((packed >> 8) & 0x3F) as u8;
+        let flags = Self {
+            bit14: ((packed >> 14) & 1) != 0,
+            bit15: ((packed >> 15) & 1) != 0,
+            value3: ((packed >> 16) & 0x7) as u8,
+            flag2: ((packed >> 19) & 0x3) as u8,
+            camp_raw: ((packed >> 20) & 0xFF) as u8,
+            bit28: ((packed >> 28) & 1) != 0,
+            bit29: ((packed >> 29) & 1) != 0,
+            bit30: ((packed >> 30) & 1) != 0,
+        };
+        (life_percent, dir, flags)
+    }
+}
+
+/// `S2C_NpcMinSync` (`0x6d`, fixed 9 bytes) — state-only update, carries no position.
+///
+/// Verified from `z_unpacked.exe` (`VA 0x004e4270`). Updates life percentage, direction, and
+/// state flags for an existing entity without modifying world coordinates or triggering interpolation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct S2cNpcMinSync {
-    pub npc_id: u32,
-    pub packed_life_dir_state: u32,
+    pub id: u32,
+    pub life_percent: u8,
+    pub dir: u8,
+    pub flags: NpcMinFlags,
+}
+
+impl S2cNpcMinSync {
+    pub const OPCODE: u8 = S2cOpcode::NpcMinSync as u8;
+    pub const PACKET_SIZE: usize = 9;
 }
 
 impl GamePacket for S2cNpcMinSync {
     #[inline]
     fn opcode(&self) -> u8 {
-        0x6d
+        Self::OPCODE
     }
 }
 
 impl EncodePacket for S2cNpcMinSync {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
-        writer.write_u8(self.opcode());
-        writer.write_u32_le(self.npc_id);
-        writer.write_u32_le(self.packed_life_dir_state);
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.id);
+        writer.write_u32_le(self.flags.pack_word(self.life_percent, self.dir));
         Ok(())
     }
 }
 
 impl DecodePacket for S2cNpcMinSync {
     fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
-        let opcode = reader.read_u8()?;
-        if opcode != 0x6d {
-            return Err(ProtocolError::LengthMismatch {
-                opcode,
-                expected: 0x6d,
-                actual: opcode as usize,
-            });
-        }
-        let npc_id = reader.read_u32_le()?;
-        let packed_life_dir_state = reader.read_u32_le()?;
+        read_s2c_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE)?;
+        let id = reader.read_u32_le()?;
+        let packed = reader.read_u32_le()?;
+        let (life_percent, dir, flags) = NpcMinFlags::unpack_word(packed);
         Ok(Self {
-            npc_id,
-            packed_life_dir_state,
+            id,
+            life_percent,
+            dir,
+            flags,
         })
     }
 }
 
-/// Gói tin `S2C_NpcMedSync` (`0x7e`, 21 bytes)
+/// `S2C_NpcPosMinSync` (`0x25`, fixed 17 bytes).
 ///
-/// Gói đồng bộ vị trí và trạng thái trung bình của NPC.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Verified from `SO2GameSvrD_unpacked.bin` (`VA 0x00649704`) and `z_unpacked.exe` (`VA 0x004e47b0`).
+/// Drives position interpolation/snapping (`dw1`/`dw2`), life/dir, camp, and hint flags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cNpcPosMinSync {
+    pub id: u32,
+    pub position: PackedNpcPosition,
+    pub flags1: u16,
+    pub flags2: u16,
+}
+
+impl S2cNpcPosMinSync {
+    pub const OPCODE: u8 = S2cOpcode::NpcPosMinSync as u8;
+    pub const PACKET_SIZE: usize = 17;
+}
+
+impl GamePacket for S2cNpcPosMinSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cNpcPosMinSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.id);
+        self.position.encode_to(writer);
+        writer.write_u16_le(self.flags1);
+        writer.write_u16_le(self.flags2);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cNpcPosMinSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_s2c_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE)?;
+        Ok(Self {
+            id: reader.read_u32_le()?,
+            position: PackedNpcPosition::decode_from(reader)?,
+            flags1: reader.read_u16_le()?,
+            flags2: reader.read_u16_le()?,
+        })
+    }
+}
+
+/// `S2C_NpcMedSync` (`0x7e`, fixed 21 bytes).
+///
+/// Verified from `z_unpacked.exe` (`VA 0x004e5640`): updates position or spawns a provisional
+/// entity at `(mps_x, mps_y)` alongside skill/auxiliary parameters (`word_param`, `byte_param1`).
+/// Upper 8 bits of `+0x05` / `+0x09` (`0x4e56a3..0x4e56c1`) are masked off until audited in FEAT-11-05C.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct S2cNpcMedSync {
-    pub npc_id: u32,
-    pub packed_map_x: u32,
-    pub packed_map_y_life: u32,
-    pub state_flags: [u8; 8],
+    pub id: u32,
+    pub mps_x: u32,
+    pub mps_y: u32,
+    pub related_id: u32,
+    pub word_param: u16,
+    pub byte_param1: u8,
+    pub byte_param2: u8,
+}
+
+impl S2cNpcMedSync {
+    pub const OPCODE: u8 = S2cOpcode::NpcMedSync as u8;
+    pub const PACKET_SIZE: usize = 21;
 }
 
 impl GamePacket for S2cNpcMedSync {
     #[inline]
     fn opcode(&self) -> u8 {
-        0x7e
+        Self::OPCODE
     }
 }
 
 impl EncodePacket for S2cNpcMedSync {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
-        writer.write_u8(self.opcode());
-        writer.write_u32_le(self.npc_id);
-        writer.write_u32_le(self.packed_map_x);
-        writer.write_u32_le(self.packed_map_y_life);
-        writer.write_fixed_array(self.state_flags);
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.id);
+        writer.write_u32_le(self.mps_x & 0x00FF_FFFF);
+        writer.write_u32_le(self.mps_y & 0x00FF_FFFF);
+        writer.write_u32_le(self.related_id);
+        writer.write_u16_le(self.word_param);
+        writer.write_u8(self.byte_param1);
+        writer.write_u8(self.byte_param2);
         Ok(())
     }
 }
 
 impl DecodePacket for S2cNpcMedSync {
     fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
-        let opcode = reader.read_u8()?;
-        if opcode != 0x7e {
-            return Err(ProtocolError::LengthMismatch {
-                opcode,
-                expected: 0x7e,
-                actual: opcode as usize,
-            });
-        }
-        let npc_id = reader.read_u32_le()?;
-        let packed_map_x = reader.read_u32_le()?;
-        let packed_map_y_life = reader.read_u32_le()?;
-        let state_flags = reader.read_fixed_array::<8>()?;
+        read_s2c_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE)?;
         Ok(Self {
-            npc_id,
-            packed_map_x,
-            packed_map_y_life,
-            state_flags,
+            id: reader.read_u32_le()?,
+            mps_x: reader.read_u32_le()? & 0x00FF_FFFF,
+            mps_y: reader.read_u32_le()? & 0x00FF_FFFF,
+            related_id: reader.read_u32_le()?,
+            word_param: reader.read_u16_le()?,
+            byte_param1: reader.read_u8()?,
+            byte_param2: reader.read_u8()?,
         })
     }
 }
 
-/// Gói tin `S2C_NpcSecondarySync` (`0x27`, 23 bytes)
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// `S2C_NpcSecondarySync` (`0x27`, fixed 23 bytes).
+///
+/// Verified from `z_unpacked.exe` (`VA 0x004e5270`): `+0x01` is `header`, `+0x05` is the target
+/// entity `id` (not at `+0x01`), followed by `cmd_state` (`0x09` Hurt, `0x17` KnockBack),
+/// three signed parameters, and `flag`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct S2cNpcSecondarySync {
-    pub npc_id: u32,
-    pub payload: [u8; 18],
+    pub header: u32,
+    pub id: u32,
+    pub cmd_state: u8,
+    pub param1: i32,
+    pub param2: i32,
+    pub param3: i32,
+    pub flag: u8,
+}
+
+impl S2cNpcSecondarySync {
+    pub const OPCODE: u8 = S2cOpcode::NpcSecondarySync as u8;
+    pub const PACKET_SIZE: usize = 23;
 }
 
 impl GamePacket for S2cNpcSecondarySync {
     #[inline]
     fn opcode(&self) -> u8 {
-        0x27
+        Self::OPCODE
     }
 }
 
 impl EncodePacket for S2cNpcSecondarySync {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
-        writer.write_u8(self.opcode());
-        writer.write_u32_le(self.npc_id);
-        writer.write_fixed_array(self.payload);
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.header);
+        writer.write_u32_le(self.id);
+        writer.write_u8(self.cmd_state);
+        writer.write_i32_le(self.param1);
+        writer.write_i32_le(self.param2);
+        writer.write_i32_le(self.param3);
+        writer.write_u8(self.flag);
         Ok(())
     }
 }
 
 impl DecodePacket for S2cNpcSecondarySync {
     fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
-        let opcode = reader.read_u8()?;
-        if opcode != 0x27 {
-            return Err(ProtocolError::LengthMismatch {
-                opcode,
-                expected: 0x27,
-                actual: opcode as usize,
-            });
-        }
-        let npc_id = reader.read_u32_le()?;
-        let payload = reader.read_fixed_array::<18>()?;
-        Ok(Self { npc_id, payload })
+        read_s2c_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE)?;
+        Ok(Self {
+            header: reader.read_u32_le()?,
+            id: reader.read_u32_le()?,
+            cmd_state: reader.read_u8()?,
+            param1: reader.read_i32_le()?,
+            param2: reader.read_i32_le()?,
+            param3: reader.read_i32_le()?,
+            flag: reader.read_u8()?,
+        })
     }
 }
 
-/// Gói tin `S2C_NpcSyncWithoutPos` (`0x40`, 25 bytes)
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// `S2C_NpcRemoveSync` (`0x29`, fixed 9 bytes on wire).
+///
+/// Verified from `z_unpacked.exe` (`g_nProtocolSize[0x29] = 9` at VA `0x008F7630`, handler at
+/// `VA 0x004e5300`) and `SO2GameSvrD_unpacked.bin` (`mov ecx, 0x9` at `VA 0x006403fe`/`0x00640c0b`).
+/// Handler reads `id` at `+0x01..+0x05`; bytes `+0x05..+0x09` are 4-byte framing padding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cNpcRemoveSync {
+    pub id: u32,
+}
+
+impl S2cNpcRemoveSync {
+    pub const OPCODE: u8 = S2cOpcode::NpcRemoveSync as u8;
+    pub const PACKET_SIZE: usize = 9;
+}
+
+impl GamePacket for S2cNpcRemoveSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cNpcRemoveSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.id);
+        writer.write_fixed_array([0u8; 4]);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cNpcRemoveSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_s2c_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE)?;
+        let id = reader.read_u32_le()?;
+        let _pad = reader.read_fixed_array::<4>()?;
+        Ok(Self { id })
+    }
+}
+
+/// `S2C_NpcDeathSync` (`0x2a`, fixed 9 bytes).
+///
+/// Verified from `z_unpacked.exe` (`VA 0x004e5480`): transitions target NPC to `DO_DEATH`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cNpcDeathSync {
+    pub id: u32,
+    pub param: u32,
+}
+
+impl S2cNpcDeathSync {
+    pub const OPCODE: u8 = S2cOpcode::NpcDeathSync as u8;
+    pub const PACKET_SIZE: usize = 9;
+}
+
+impl GamePacket for S2cNpcDeathSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cNpcDeathSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.id);
+        writer.write_u32_le(self.param);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cNpcDeathSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_s2c_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE)?;
+        Ok(Self {
+            id: reader.read_u32_le()?,
+            param: reader.read_u32_le()?,
+        })
+    }
+}
+
+/// `S2C_NpcSyncWithoutPos` (`0x40`, fixed 25 bytes).
+///
+/// Cross-verified from `SO2GameSvrD_unpacked.bin` (`VA 0x0064ac06`) and `z_unpacked.exe`
+/// (`VA 0x004e54ff..0x004e5540`): uses per-axis 24-bit coordinates rather than `PackedNpcPosition`:
+/// - `+0x01`: `u32 id`
+/// - `+0x05`: `u32 npc_setting_idx` (for provisional spawn if unknown)
+/// - `+0x09`: `u32 (mps_x & 0x00FF_FFFF) | ((life_percent as u32) << 24)`
+/// - `+0x0d`: `u32 (mps_y & 0x00FF_FFFF) | ((duration_s as u32) << 24)` (`client_ticks = duration_s * 18`)
+/// - `+0x11..+0x19`: `[u8; 8] state_raw` (deferred state bytes)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct S2cNpcSyncWithoutPos {
-    pub npc_id: u32,
-    pub payload: [u8; 20],
+    pub id: u32,
+    pub npc_setting_idx: u32,
+    pub mps_x: u32,
+    pub mps_y: u32,
+    pub life_percent: u8,
+    pub duration_s: u8,
+    pub state_raw: [u8; 8],
+}
+
+impl S2cNpcSyncWithoutPos {
+    pub const OPCODE: u8 = S2cOpcode::NpcSyncWithoutPos as u8;
+    pub const PACKET_SIZE: usize = 25;
 }
 
 impl GamePacket for S2cNpcSyncWithoutPos {
     #[inline]
     fn opcode(&self) -> u8 {
-        0x40
+        Self::OPCODE
     }
 }
 
 impl EncodePacket for S2cNpcSyncWithoutPos {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
-        writer.write_u8(self.opcode());
-        writer.write_u32_le(self.npc_id);
-        writer.write_fixed_array(self.payload);
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.id);
+        writer.write_u32_le(self.npc_setting_idx);
+        let word_x = (self.mps_x & 0x00FF_FFFF) | ((self.life_percent as u32) << 24);
+        let word_y = (self.mps_y & 0x00FF_FFFF) | ((self.duration_s as u32) << 24);
+        writer.write_u32_le(word_x);
+        writer.write_u32_le(word_y);
+        writer.write_fixed_array(self.state_raw);
         Ok(())
     }
 }
 
 impl DecodePacket for S2cNpcSyncWithoutPos {
     fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
-        let opcode = reader.read_u8()?;
-        if opcode != 0x40 {
-            return Err(ProtocolError::LengthMismatch {
-                opcode,
-                expected: 0x40,
-                actual: opcode as usize,
-            });
-        }
-        let npc_id = reader.read_u32_le()?;
-        let payload = reader.read_fixed_array::<20>()?;
-        Ok(Self { npc_id, payload })
+        read_s2c_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE)?;
+        let id = reader.read_u32_le()?;
+        let npc_setting_idx = reader.read_u32_le()?;
+        let word_x = reader.read_u32_le()?;
+        let word_y = reader.read_u32_le()?;
+        let state_raw = reader.read_fixed_array::<8>()?;
+        Ok(Self {
+            id,
+            npc_setting_idx,
+            mps_x: word_x & 0x00FF_FFFF,
+            mps_y: word_y & 0x00FF_FFFF,
+            life_percent: ((word_x >> 24) & 0xFF) as u8,
+            duration_s: ((word_y >> 24) & 0xFF) as u8,
+            state_raw,
+        })
     }
 }
 
-/// Gói tin `S2C_NpcNormalSync` (`0x24`, 300 + name_len bytes)
+/// `S2C_NpcNormalSync` (`0x24`, `300 + name_len` bytes, variable `wLength` at `+0x01`).
 ///
-/// Đồng bộ đầy đủ thông tin xuất hiện của NPC hoặc người chơi khác trong tầm nhìn.
+/// Verified from `z_unpacked.exe` (`VA 0x004e3050`) and `SO2GameSvrD_unpacked.bin` (`VA 0x006495a0`):
+/// explicitly reads verified little-endian offsets `+0x05` (`id`), `+0x09`/`+0x0d` (`PackedNpcPosition`),
+/// `+0x13` (`npc_setting_idx`), `+0x17` (`kind`), `+0x18` (`series`), `+0x19..+0x27` (`equipment_raw`),
+/// `+0x3a` (`state_flags`), `+0x10b..+0x12b` (`title`), and `+0x12b..` (TCVN3 `name`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct S2cNpcNormalSync {
-    pub npc_id: u32,
+    pub id: u32,
     pub position: PackedNpcPosition,
-    pub state_flags: u64,
-    pub camp_and_flag: u8,
-    pub appearance_data: [u8; 241],
+    pub npc_setting_idx: u32,
+    pub kind: u8,
+    pub series: i8,
+    pub equipment_raw: [i16; 7],
+    pub state_flags: u16,
     pub title: String,
     pub name: String,
+}
+
+impl S2cNpcNormalSync {
+    pub const OPCODE: u8 = S2cOpcode::NpcNormalSync as u8;
+    pub const BASE_HEADER_SIZE: usize = 0x12b; // 299 bytes before variable name field
+    pub const MIN_PACKET_SIZE: usize = 300;
+    pub const MAX_PACKET_SIZE: usize = 2048;
 }
 
 impl GamePacket for S2cNpcNormalSync {
     #[inline]
     fn opcode(&self) -> u8 {
-        0x24
+        Self::OPCODE
     }
 }
 
 impl EncodePacket for S2cNpcNormalSync {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
-        writer.write_u8(self.opcode());
         let mut name_bytes = jx2_data::utf8_to_tcvn3(&self.name);
-        name_bytes.push(0); // SO2GameSvrD @ 0x006496e3: wLength = 299 + strlen; total_len = 300 + strlen
-        let total_len = 299 + name_bytes.len();
+        name_bytes.push(0); // NUL terminator ensures total_len >= 300 even when name is empty
+        let total_len = Self::BASE_HEADER_SIZE + name_bytes.len();
+        if total_len > Self::MAX_PACKET_SIZE {
+            return Err(ProtocolError::PacketTooLarge {
+                actual: total_len,
+                max: Self::MAX_PACKET_SIZE,
+            });
+        }
         let w_len = (total_len - 1) as u16;
+
+        writer.write_u8(Self::OPCODE);
         writer.write_u16_le(w_len);
-        writer.write_fixed_array([0u8; 2]); // padding
-        writer.write_u32_le(self.npc_id);
-        writer.write_u32_le(self.position.pack_map_x());
-        writer.write_u32_le(self.position.pack_map_y_life_dir());
-        writer.write_u64_le(self.state_flags);
-        writer.write_u8(self.camp_and_flag);
-        writer.write_fixed_array(self.appearance_data);
-        writer.write_fixed_tcvn3_str(&self.title, 32);
-        writer.write_bytes(&name_bytes);
+        writer.write_fixed_array([0u8; 2]); // +0x03..+0x05 padding
+        writer.write_u32_le(self.id); // +0x05
+        self.position.encode_to(writer); // +0x09..+0x11
+        writer.write_fixed_array([0u8; 2]); // +0x11..+0x13 unmapped bytes
+        writer.write_u32_le(self.npc_setting_idx); // +0x13
+        writer.write_u8(self.kind); // +0x17
+        writer.write_i8(self.series); // +0x18
+        for slot in self.equipment_raw {
+            writer.write_i16_le(slot); // +0x19..+0x27
+        }
+        writer.write_fixed_array([0u8; 19]); // +0x27..+0x3a unmapped bytes
+        writer.write_u16_le(self.state_flags); // +0x3a
+        writer.write_fixed_array([0u8; 207]); // +0x3c..+0x10b unmapped bytes
+        writer.write_fixed_tcvn3_str(&self.title, 32); // +0x10b..+0x12b
+        writer.write_bytes(&name_bytes); // +0x12b..total_len
         Ok(())
     }
 }
@@ -588,48 +932,150 @@ impl EncodePacket for S2cNpcNormalSync {
 impl DecodePacket for S2cNpcNormalSync {
     fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
         let opcode = reader.read_u8()?;
-        if opcode != 0x24 {
-            return Err(ProtocolError::LengthMismatch {
-                opcode,
-                expected: 0x24,
-                actual: opcode as usize,
-            });
+        if opcode != Self::OPCODE {
+            return Err(ProtocolError::UnknownS2cOpcode(opcode));
         }
         let w_len = reader.read_u16_le()? as usize;
         let total_len = w_len + 1;
-        if total_len < 300 {
+        if total_len < Self::MIN_PACKET_SIZE {
             return Err(ProtocolError::LengthMismatch {
-                opcode: 0x24,
-                expected: 300,
+                opcode: Self::OPCODE,
+                expected: Self::MIN_PACKET_SIZE,
                 actual: total_len,
             });
         }
-        let _padding = reader.read_fixed_array::<2>()?;
-        let npc_id = reader.read_u32_le()?;
-        let raw_x = reader.read_u32_le()?;
-        let raw_y = reader.read_u32_le()?;
-        let position = PackedNpcPosition::unpack(raw_x, raw_y);
-        let state_flags = reader.read_u64_le()?;
-        let camp_and_flag = reader.read_u8()?;
-        let appearance_data = reader.read_fixed_array::<241>()?;
+        if total_len > Self::MAX_PACKET_SIZE {
+            return Err(ProtocolError::PacketTooLarge {
+                actual: total_len,
+                max: Self::MAX_PACKET_SIZE,
+            });
+        }
+
+        let expected_remaining = total_len - 3;
+        if reader.remaining() < expected_remaining {
+            return Err(ProtocolError::UnexpectedEof {
+                expected: expected_remaining,
+                actual: reader.remaining(),
+            });
+        }
+        if reader.remaining() > expected_remaining {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: total_len,
+                actual: reader.remaining() + 3,
+            });
+        }
+
+        let _pad_03_05 = reader.read_fixed_array::<2>()?;
+        let id = reader.read_u32_le()?;
+        let position = PackedNpcPosition::decode_from(reader)?;
+        let _pad_11_13 = reader.read_fixed_array::<2>()?;
+        let npc_setting_idx = reader.read_u32_le()?;
+        let kind = reader.read_u8()?;
+        let series = reader.read_i8()?;
+        let mut equipment_raw = [0i16; 7];
+        for slot in &mut equipment_raw {
+            *slot = reader.read_i16_le()?;
+        }
+        let _unknown_27_3a = reader.read_fixed_array::<19>()?;
+        let state_flags = reader.read_u16_le()?;
+        let _unknown_3c_10b = reader.read_fixed_array::<207>()?;
         let title = reader.read_fixed_tcvn3_str(32)?;
-        let name_bytes_len = total_len - 299;
-        let raw_name = reader.read_bytes(name_bytes_len)?;
-        let trimmed_name = if let Some((&0, rest)) = raw_name.split_last() {
-            rest
-        } else {
-            raw_name
-        };
+
+        let name_field_len = total_len - Self::BASE_HEADER_SIZE;
+        let raw_name = reader.read_bytes(name_field_len)?;
+        let trimmed_name = raw_name
+            .iter()
+            .position(|&b| b == 0)
+            .map_or(raw_name, |nul_idx| &raw_name[..nul_idx]);
         let name = jx2_data::tcvn3_to_utf8(trimmed_name);
 
         Ok(Self {
-            npc_id,
+            id,
             position,
+            npc_setting_idx,
+            kind,
+            series,
+            equipment_raw,
             state_flags,
-            camp_and_flag,
-            appearance_data,
             title,
             name,
         })
+    }
+}
+
+/// `C2S` unknown NPC request (`C2S_Notify` = `0x26`, sub-opcode `0x00`, fixed 6 bytes).
+///
+/// Verified from `z_unpacked.exe` (`SendNpcRequest` at `VA 0x00507c90`): requests a full `0x24`
+/// `S2C_NpcNormalSync` for an unknown network entity `id`. Does not use opcode `0x31`
+/// (`CleanEnhance2Room`). Rejects `id == 0` when encoding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct C2sNpcRequest {
+    pub id: u32,
+}
+
+impl C2sNpcRequest {
+    pub const OPCODE: u8 = C2sOpcode::Notify as u8;
+    pub const PACKET_SIZE: usize = 6;
+    pub const SUB_OPCODE: u8 = 0x00;
+
+    /// Constructs a validated `C2sNpcRequest`, rejecting `id == 0`.
+    pub fn new(id: u32) -> Result<Self, ProtocolError> {
+        if id == 0 {
+            return Err(ProtocolError::InvalidField(
+                "C2sNpcRequest::id must be non-zero",
+            ));
+        }
+        Ok(Self { id })
+    }
+
+    /// Converts this typed request into the underlying `C2sNotify` wire header.
+    #[inline]
+    pub const fn to_notify(self) -> C2sNotify {
+        C2sNotify::new(Self::SUB_OPCODE, self.id)
+    }
+}
+
+impl GamePacket for C2sNpcRequest {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sNpcRequest {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        if self.id == 0 {
+            return Err(ProtocolError::InvalidField(
+                "C2sNpcRequest::id must be non-zero",
+            ));
+        }
+        self.to_notify().encode(writer)
+    }
+}
+
+impl DecodePacket for C2sNpcRequest {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let actual_len = reader.remaining();
+        let opcode = reader.read_u8()?;
+        if opcode != Self::OPCODE {
+            return Err(ProtocolError::UnknownC2sOpcode(opcode));
+        }
+        if actual_len != Self::PACKET_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: Self::PACKET_SIZE,
+                actual: actual_len,
+            });
+        }
+        let sub_opcode = reader.read_u8()?;
+        if sub_opcode != Self::SUB_OPCODE {
+            return Err(ProtocolError::InvalidSubOpcode {
+                opcode: Self::OPCODE,
+                sub_opcode,
+            });
+        }
+        let id = reader.read_u32_le()?;
+        Self::new(id)
     }
 }

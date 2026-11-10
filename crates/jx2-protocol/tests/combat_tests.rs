@@ -1,6 +1,6 @@
 use jx2_protocol::{
     validate_c2s_frame, C2sPkCommand, C2sSetQuickBar, DecodePacket, EncodePacket, GamePacket,
-    PacketReader, PacketWriter, ProtocolError, S2cObjAddSync, S2cSkillExpSync, S2cSkillLevelSync,
+    PacketReader, PacketWriter, ProtocolError, S2cSkillExpSync, S2cSkillLevelSync,
 };
 
 #[test]
@@ -175,31 +175,7 @@ fn test_pk_invalid_subcmd() {
     );
 }
 
-#[test]
-fn test_obj_add_sync_roundtrip_and_size() {
-    let packet = S2cObjAddSync::new(1, 2, 4001, 150000, 300000, 987654, 500);
-    assert_eq!(packet.opcode(), 0x2b);
-    assert_eq!(S2cObjAddSync::PACKET_SIZE, 21);
-
-    let mut writer = PacketWriter::new();
-    packet.encode(&mut writer).unwrap();
-    let bytes = writer.freeze();
-
-    assert_eq!(bytes.len(), 21);
-    assert_eq!(bytes[0], 0x2b);
-    assert_eq!(bytes[1], 1); // obj_kind
-    assert_eq!(bytes[2], 2); // state
-    assert_eq!(&bytes[3..5], &4001u16.to_le_bytes());
-    assert_eq!(&bytes[5..9], &150000i32.to_le_bytes());
-    assert_eq!(&bytes[9..13], &300000i32.to_le_bytes());
-    assert_eq!(&bytes[13..17], &987654u32.to_le_bytes());
-    assert_eq!(&bytes[17..21], &500u32.to_le_bytes());
-
-    let mut reader = PacketReader::new(&bytes);
-    let decoded = S2cObjAddSync::decode(&mut reader).unwrap();
-    assert_eq!(decoded, packet);
-    assert!(reader.is_empty());
-}
+// TODO(FEAT-12-OBJECTS-MISSILES): Ground object/missile S2C tests will live alongside FEAT-12 codecs.
 
 #[test]
 fn test_set_quick_bar_roundtrip_and_size() {
