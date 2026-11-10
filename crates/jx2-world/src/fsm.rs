@@ -1,9 +1,9 @@
 //! Character Finite State Machine (`NpcDoing`, `NpcCommand` & State Priority Guards).
 //!
 //! Reconstructs the 29-state character FSM (`0..28`) and dispatch guards from Kingsoft's JX2 (2021):
-//! - State Dispatch Table: `VA 0x008733f8` (file offset `0x4727f8`) in `z_unpacked.exe`.
+//! - State Dispatch Table: `VA 0x008733f8` (file offset `0x4733f8`) in `z_unpacked.exe`.
 //! - State Priority Guards: `CanChangeDoing` at `VA 0x0049ee20..0x0049ee75`.
-//! - Action Mapping: `KNpc::Paint` 29-entry dispatch table at `VA 0x004a2574`.
+//! - Paint Handler Grouping: `KNpc::Paint` 29-entry switch table at `VA 0x004a2574`.
 
 use jx2_render::LogicalAction;
 
@@ -96,9 +96,11 @@ impl NpcDoing {
         self as u8
     }
 
-    /// Maps all 29 game simulation states (`NpcDoing`) onto physical animation actions
-    /// (`LogicalAction`) in `jx2_render::npcres`, derived from the `KNpc::Paint` dispatch table
-    /// at `VA 0x004a2574` in `z_unpacked.exe`:
+    /// Semantic mapping from the 29 game simulation states (`NpcDoing`) to physical
+    /// animation actions (`LogicalAction`) in `jx2_render::npcres`.
+    ///
+    /// This is a client gameplay-to-animation approximation informed by shared paint-handler
+    /// targets in the `KNpc::Paint` switch table at `VA 0x004a2574` in `z_unpacked.exe`:
     /// - Entry 7 (`Attack`) and Entry 8 (`Sit`) share handler `0x004a1827` -> `LogicalAction::Attack1`.
     /// - Entry 20 (`Revive`) and Entry 22 (`MovePos`) share handler `0x004a1567` -> `LogicalAction::GetUp`.
     /// - Entry 23 (`KnockBack`) and Entry 24 (`Drag`) share handler `0x004a15fc` -> `LogicalAction::Knockback`.
@@ -106,6 +108,9 @@ impl NpcDoing {
     /// - Entry 18 (`ManyAttack`) and Entry 26 (`None2`) share handler `0x004a21c0` -> `LogicalAction::Attack2`.
     /// - `Jump` maps to `LogicalAction::Run` (shared movement handler `0x004a14e8`).
     /// - `Stall`, `Idle`, and `Pet` map to `LogicalAction::NormalStand`.
+    ///
+    /// Full action-id resolution and dynamic animation clip frames from `.asf`/`KNpcRes`
+    /// metadata are handled in Task-11-06 (`TODO(FEAT-11-06-ANIM)`).
     #[inline]
     pub fn to_logical_action(self) -> LogicalAction {
         match self {

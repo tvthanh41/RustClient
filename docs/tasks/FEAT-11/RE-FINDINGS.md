@@ -408,18 +408,20 @@ Inside `s2c_NpcPosMinSync` (`0x25`, `VA 0x004e4c3a..0x004e4e9d`). `s2c_NpcMinSyn
 
 ### 7.1. State Dispatch Table (`VA 0x008733f8`) & Comprehensive 29-State Behavior Matrix
 
-In `z_unpacked.exe`, `KNpc` uses a 29-entry `NpcDoing` (`0..28`) state machine. The function pointer table is located at `VA 0x008733f8` (file offset `0x4727f8`).
+In `z_unpacked.exe`, `KNpc` uses a 29-entry `NpcDoing` (`0..28`) state machine. The function pointer table is located at `VA 0x008733f8` (file offset `0x4733f8`), and state transition priority guards are enforced by `CanChangeDoing` (`VA 0x0049ee20`).
 
-#### 7.1.1. Detailed 29-State Behavior Matrix
-| Wire `m_Doing` | Identifier | Handler VA | Category | Entry Behavior | Per-Tick (18 TPS) Behavior | Exit Condition | Interruptibility / Priority |
+#### 7.1.1. Detailed 29-State Behavior Matrix (Simulation Semantics + Binary Handler Notes)
+> **RE Clarification (2026-11-10):** State handlers in `0x008733f8` such as `0x004a6b60`, `0x004a6700`, `0x004a6720`, and `0x004a6730` contain no movement stepping code themselves—they only advance animation frames (`0x4a08b0`) or call `OnStand` (`0x4a25f0`). Actual per-tick movement stepping is executed via `0x004a5830` → `0x0048f090` → `0x005b0670` (or direct `KNpc::MoveOneStep` calls at `0x004a5a00` during special dashes/walks).
+
+| Wire `m_Doing` | Identifier | Handler VA | Category | Entry Behavior | Per-Tick (18 TPS) Simulation Behavior | Exit Condition | Interruptibility / Priority |
 | :---: | :--- | :---: | :--- | :--- | :--- | :--- | :--- |
-| `0` | `do_none` | `0x004a6010` | Inactive | None | No-op | None | Replaced on any valid command |
-| `1` | `do_stand` | `0x004a60f0` | Loop | Set idle action, `cur_frame = 0` | Loops breathing animation | Persists until interrupted | Freely interrupted by any command |
-| `2` | `do_walk` | `0x004a6b60` | Movement | Set walk action, target coords | `MoveOneStep(walk_speed)` | Target reached $\implies$ `do_stand` | Interrupted by `Hurt`, `Death`, `KnockBack`, or new movement |
-| `3` | `do_run` | `0x004a6b60` | Movement | Set run action, target coords | `MoveOneStep(run_speed)` | Target reached $\implies$ `do_stand` | Interrupted by `Hurt`, `Death`, `KnockBack`, or new movement |
-| `4` | `do_jump` | `0x004a6b60` | Movement | Set jump action, target coords | `MoveOneStep(jump_speed)` + z-arc | Target reached $\implies$ `do_stand` | Uninterruptible by voluntary commands; `Death` overrides |
-| `5` | `do_skill` | `0x004a6b80` | Timed Combat | Set cast action, `total_frames` | `cur_frame += 1` | `cur_frame >= total_frames` $\implies$ `do_stand` | Protected from `Hurt` (`VA 0x0049ee48`); `Death` overrides |
-| `6` | `do_magic` | `0x004a6ca0` | Timed Combat | Set spell action, `total_frames` | `cur_frame += 1` | `cur_frame >= total_frames` $\implies$ `do_stand` | Protected from `Hurt` (`VA 0x0049ee54`); `Death` overrides |
+| `0` | `do_none` | `0x004a6010` | Inactive | None | Idle timer / no-op (note: `OnStand` `0x4a25f0` passes `0` to `SetDoing` `0x49d090`) | None | Replaced on any valid command |
+| `1` | `do_stand` | `0x004a60f0` | Loop | Set idle action, `cur_frame = 0` | Loops breathing animation (binary handler `0x4a60f0` also invokes `0x4a5830`) | Persists until interrupted | Freely interrupted by any command |
+| `2` | `do_walk` | `0x004a6b60` | Movement | Set walk action, target coords | Movement path `0x004a5830 -> 0x0048f090 -> 0x005b0670`; `0x4a6b60` advances frame / `OnStand` | Target reached $\implies$ `do_stand` | Interrupted by `Hurt`, `Death`, `KnockBack`, or new movement |
+| `3` | `do_run` | `0x004a6b60` | Movement | Set run action, target coords | Movement path `0x004a5830 -> 0x0048f090 -> 0x005b0670`; `0x4a6b60` advances frame / `OnStand` | Target reached $\implies$ `do_stand` | Interrupted by `Hurt`, `Death`, `KnockBack`, or new movement |
+| `4` | `do_jump` | `0x004a6b60` | Movement | Set jump action, target coords | Movement path `0x004a5830 -> 0x0048f090 -> 0x005b0670`; `0x4a6b60` advances frame / `OnStand` | Target reached $\implies$ `do_stand` | Uninterruptible by voluntary commands; `Death` overrides |
+| `5` | `do_skill` | `0x004a6b80` | Timed Combat | Set cast action, `total_frames` | `cur_frame += 1` | `cur_frame >= total_frames` $\implies$ `do_stand` | Permits ONLY `Hurt` (`VA 0x0049ee3f..0x0049ee4c`); rejects `Death`/`KnockBack`/voluntary |
+| `6` | `do_magic` | `0x004a6ca0` | Timed Combat | Set spell action, `total_frames` | `cur_frame += 1` | `cur_frame >= total_frames` $\implies$ `do_stand` | Uninterruptible (`VA 0x0049ee54` returns 0) |
 | `7` | `do_attack` | `0x004a6780` | Timed Combat | Set swing action, `total_frames` | `cur_frame += 1`; at half-frame triggers damage packet | `cur_frame >= total_frames` $\implies$ `do_stand` | Interrupted by `Hurt` or `Death` |
 | `8` | `do_sit` | `0x004a6780` | Loop | Set sit posture, `cur_frame = 0` | Advances sit loop; skips attack damage (`VA 0x004a67f9`) | Interrupted by move, stand, hurt, death | Voluntarily exited by `Walk`/`Run`/`Stand` |
 | `9` | `do_hurt` | `0x004a6b80` | Timed Stagger | Set stagger action, `hurt_frames` | `cur_frame += 1` | `cur_frame >= hurt_frames` $\implies$ `do_stand` | Blocks voluntary movement; `Death` overrides |
@@ -427,23 +429,23 @@ In `z_unpacked.exe`, `KNpc` uses a 29-entry `NpcDoing` (`0..28`) state machine. 
 | `11` | `do_defense` | `0x004a6b60` | Timed Action | Set block action, `total_frames` | `cur_frame += 1` | `cur_frame >= total_frames` $\implies$ `do_stand` | Interrupted by `Hurt` or `Death` |
 | `12` | `do_idle` | `0x004a6b60` | Timed Action | Set flourish action, `total_frames` | `cur_frame += 1` | `cur_frame >= total_frames` $\implies$ `do_stand` | Interrupted by any command |
 | `13` | `do_specialskill` | `0x004a61c0` | Timed Combat | Set channel action, `total_frames` | `cur_frame += 1` | `cur_frame >= total_frames` $\implies$ `do_stand` | Protected from `Hurt`; `Death` overrides |
-| `14` | `do_special1` | `0x004a61d0` | Timed Action | Set special action 1, `frames` | `cur_frame += 1` | `cur_frame >= frames` $\implies$ `do_stand` | Interrupted by `Hurt` or `Death` |
-| `15` | `do_special2` | `0x004a62c0` | Timed Action | Set special action 2, `frames` | `cur_frame += 1` | `cur_frame >= frames` $\implies$ `do_stand` | Interrupted by `Hurt` or `Death` |
-| `16` | `do_special3` | `0x004a6390` | Timed Action | Set special action 3, `frames` | `cur_frame += 1` | `cur_frame >= frames` $\implies$ `do_stand` | Interrupted by `Hurt` or `Death` |
+| `14` | `do_special1` | `0x004a61d0` | Timed Action | Set special action 1, `frames` | `cur_frame += 1`; also calls `MoveOneStep` (`0x4a5a00`) after frame 5 | `cur_frame >= frames` $\implies$ `do_stand` | Interrupted by `Hurt` or `Death` |
+| `15` | `do_special2` | `0x004a62c0` | Timed Action | Set special action 2, `frames` | `cur_frame += 1`; also calls `MoveOneStep` (`0x4a5a00`) | `cur_frame >= frames` $\implies$ `do_stand` | Interrupted by `Hurt` or `Death` |
+| `16` | `do_special3` | `0x004a6390` | Timed Action | Set special action 3, `frames` | `cur_frame += 1`; also calls `MoveOneStep` (`0x4a5a00`) | `cur_frame >= frames` $\implies$ `do_stand` | Interrupted by `Hurt` or `Death` |
 | `17` | `do_runattack` | `0x004a6530` | Mobile Combat | Set run-attack action, target | Advance position + strike | Target reached or frames end $\implies$ `do_stand` | Interrupted by `Hurt` or `Death` |
 | `18` | `do_manyattack` | `0x004a6670` | Timed Combat | Multi-strike action, `frames` | `cur_frame += 1`, periodic hit triggers | `cur_frame >= frames` $\implies$ `do_stand` | Interrupted by `Hurt` or `Death` |
 | `19` | `do_jumpattack` | `0x004a6680` | Mobile Combat | Leaping strike action, target | Move along leap arc + strike | Landing reached $\implies$ `do_stand` | Interrupted by `Death` |
 | `20` | `do_revive` | `0x004a66b0` | Timed Action | Resurrection action, `frames` | `cur_frame += 1` | `cur_frame >= frames` $\implies$ `do_stand` | Uninterruptible until stand |
 | `21` | `do_stall` | `0x004a6750` | Loop | Set vending stall posture | Loops stall pose | Stall closed $\implies$ `do_stand` | Blocked while stall open |
-| `22` | `do_movepos` | `0x004a6700` | Forced Move | Linear interpolation target | Slide step towards target coordinate | Coordinate reached $\implies$ `do_stand` | Forced movement; `Death` overrides |
-| `23` | `do_knockback` | `0x004a6720` | Forced Move | Impulse target away from attacker | Slide step backward | End of impulse $\implies$ `do_stand` | Blocks voluntary commands; `Death` overrides |
-| `24` | `do_drag` | `0x004a6730` | Forced Move | Pull target towards attacker | Slide step forward | End of pull $\implies$ `do_stand` | Blocks voluntary commands; `Death` overrides |
+| `22` | `do_movepos` | `0x004a6700` | Forced Move | Linear interpolation target | Simulation slides towards target (`0x4a6700` itself only calls `OnStand` `0x4a25f0`) | Coordinate reached $\implies$ `do_stand` | Forced movement; `Death` overrides |
+| `23` | `do_knockback` | `0x004a6720` | Forced Move | Impulse target away from attacker | Simulation slides backward (`0x4a6720` itself is an empty `ret`) | End of impulse $\implies$ `do_stand` | Blocks voluntary commands; `Death` overrides |
+| `24` | `do_drag` | `0x004a6730` | Forced Move | Pull target towards attacker | Simulation slides forward (`0x4a6730` itself only calls `OnStand` `0x4a25f0`) | End of pull $\implies$ `do_stand` | Blocks voluntary commands; `Death` overrides |
 | `25` | `do_special4` | `0x004a6620` | Timed Action | Set special action 4, `frames` | `cur_frame += 1` | `cur_frame >= frames` $\implies$ `do_stand` | Interrupted by `Hurt` or `Death` |
 | `26` | `do_none2` | `0x00000000` | Inactive | Null pointer in table | No-op fallback | Immediately `do_stand` | Replaced immediately |
 | `27` | `do_runattackmagic`| `0x004ace30`| Mobile Combat | Mobile magic strike, target | Advance position + cast | Cast finished $\implies$ `do_stand` | Interrupted by `Death` |
 | `28` | `do_pet` | `0x004a6540` | AI Loop | Set pet posture (`Kind == 7`) | AI follow step | Persists until master unsummons | Controlled by master state |
 
-#### 7.1.2. Legacy Dispatch Aliasing Disassembly Evidence
+#### 7.1.2. Legacy Dispatch Aliasing & Paint Switch Table Disassembly Evidence
 - **`do_sit` (8) & `do_attack` (7) share `VA 0x004a6780`:**
   - In `z_unpacked.exe`, both entries 7 and 8 point to `0x004a6780`.
   - At `VA 0x004a67f9`, the function explicitly checks:
@@ -454,9 +456,12 @@ In `z_unpacked.exe`, `KNpc` uses a 29-entry `NpcDoing` (`0..28`) state machine. 
     4a6818: call 0x4a08b0                   ; advance frame
     ```
   - `do_sit` simply advances sitting frame counts without triggering attack damage, confirming intentional legacy code reuse.
-- **Movement handler aliasing (`VA 0x004a6b60`):**
+- **Frame-advance handler aliasing (`VA 0x004a6b60`):**
   - States 2 (`Walk`), 3 (`Run`), 4 (`Jump`), 11 (`Defense`), and 12 (`Idle`) share `0x004a6b60`.
-  - The function advances animation frames (`call 0x4a08b0`) and calls `OnStand` (`call 0x4a25f0`) when the animation cycle completes.
+  - The function advances animation frames (`call 0x4a08b0`) and calls `OnStand` (`call 0x4a25f0`) when the animation cycle completes; it contains no movement stepping code itself.
+- **`KNpc::Paint` switch table (`VA 0x004a2574`) & `0x24` Spawn Command Table (`VA 0x00875200`):**
+  - `VA 0x004a2574` is an internal 29-entry switch jump table inside `KNpc::Paint` (jumping via `0x004a0ed6`). Many branches leave the local action-ID variable `[ebp-0x88]` at its default `0x0f` (`0x004a0e61`) or call sub-helpers; thus it reflects paint-handler grouping (e.g., 7/8 sharing `0x4a1827`, 20/22 sharing `0x4a1567`, 23/24 sharing `0x4a15fc`, 13/27 sharing `0x4a1697`, 18/26 sharing `0x4a21c0`), not a direct `LogicalAction` enum lookup table.
+  - `VA 0x00875200` is referenced exclusively in the `0x24` spawn handler (`0x004e3669..0x004e36ec`) to translate the entity state byte at `+0x3c` into a command code for `KNpc::SendCommand` (`0x49ebd0`); it is **not** a state transition guard table. The authoritative guard is `CanChangeDoing` at `VA 0x0049ee20`.
 
 ---
 
@@ -504,18 +509,18 @@ In `z_unpacked.exe`, direction vectors are indexed by a 64-step circle (`0..63`)
   ];
   ```
 
-#### 7.2.2. Sub-Cell Stepping Math (`KNpc::MoveOneStep` at `VA 0x004a5a00`)
-1. **Units (single source of truth):** `DIR64_COS_Q10` / `DIR64_SIN_Q10` are `Q10` (`1024 = 1.0`). `m_OffX` / `m_OffY` are `Q16.10` sub-cell units (`1024` units = `1 MPS`). Therefore the per-tick step **in offset units** is directly:
+#### 7.2.2. Sub-Cell Stepping Math (`KNpc::MoveOneStep` at `VA 0x004a5a00` & Movement Controller `0x004a5830`)
+1. **Units & Parameters:** `KNpc::MoveOneStep` (`VA 0x004a5a00`) takes `dir` (`[ebp+0x8]`, sign-extended `0..63`) and `speed` (`[ebp+0xc]`, clamped to `0x1F = 31` at `VA 0x004a5a4f`). It does **not** compute `dir` or clamp to remaining target distance; heading is computed by the caller via `g_GetDirIndex` (`VA 0x004afbc0`) and stored via `SetDir` (`VA 0x0048fa90`, `+0x72`). `DIR64_COS_Q10` / `DIR64_SIN_Q10` are `Q10` (`1024 = 1.0`), and `m_OffX` / `m_OffY` are `Q16.10` sub-cell units (`1024` units = `1 MPS`). Therefore the per-tick step **in offset units** is directly:
    $$\text{step\_off\_x} = \text{DIR64\_COS\_Q10}[\text{dir}] \times \text{speed}$$
    $$\text{step\_off\_y} = \text{DIR64\_SIN\_Q10}[\text{dir}] \times \text{speed}$$
    If working in MPS instead, divide by `1024` **and** shift back by `10` when writing the offset:
    $$\text{step\_mps} = \frac{\text{DIR64\_COS\_Q10}[\text{dir}] \times \text{speed}}{1024},\qquad \text{new\_off} = m\_OffX + (\text{step\_mps} \ll 10)$$
    The previous spec mixed these two forms (`/1024` then adding to `m_OffX`), which would make movement **1024× too slow**. Do not repeat that.
-2. Distance comparison is performed in MPS: `remaining_mps = (target_mps - cur_mps).abs()`; if `remaining_mps <= speed`, snap to the destination and transition to `Stand`.
+2. **Arrival & Destination Snap (Rust `move_one_step` wrapper / controller layer):** Distance comparison is performed in squared MPS (`dist_sq <= speed_sq`); if within one step, the Rust wrapper snaps directly to `(target_mps_x, target_mps_y)` (preventing residual error from 64-direction quantized trigonometry on diagonal walks) and transitions to `Stand`. (In `z_unpacked.exe`, the movement path `0x004a5830 -> 0x0048f090 -> 0x005b0670` checks arrival proximity via `0x005b0cb0` and invokes `OnStand` `0x004a25f0` when within threshold).
 3. Add `(step_off_x, step_off_y)` to `(m_OffX, m_OffY)` (`0..0x7FFF` per cell):
    - `m_MapX += new_off_x >> 15`, `m_OffX = new_off_x & 0x7FFF`.
    - `m_MapY += new_off_y >> 15`, `m_OffY = new_off_y & 0x7FFF`.
-3. **Region Boundary Handover (`VA 0x004a5ae0..0x004a5bc0`):**
+4. **Region Boundary Handover (`VA 0x004a5bfb..0x004a5ca8`):**
    - If `m_MapX < 0 || m_MapX >= 16 || m_MapY < 0 || m_MapY >= 32`:
      - Calls `DecNpcRef(old_map_x, old_map_y)` and `RemoveFromRegion` on the old `KRegion`.
      - Wraps `m_MapX` into `0..15` (`& 0x0F`) and `m_MapY` into `0..31` (`& 0x1F`), advancing `region_x` / `region_y` by `-1` or `+1`.

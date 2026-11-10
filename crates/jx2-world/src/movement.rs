@@ -3,11 +3,11 @@
 //! Reconstructs the 64-direction circle and Q16.10 sub-cell stepping from Kingsoft's JX2 (2021):
 //! - Lookup tables: `g_DirCos` (`VA 0x008F7AB0`), `g_DirSin` (`VA 0x008F79B0`).
 //! - Sub-cell stepping & 0x1F speed clamp: `KNpc::MoveOneStep` at `VA 0x004a5a00..0x004a5a5c`.
-//! - Heading calculation: `g_GetDirIndex` from 2D delta `(dx, dy)` using integer octants.
+//! - Heading calculation: `g_GetDirIndex` (`VA 0x004afbc0`) via sine-table nearest-neighbor lookup.
 
 use jx2_render::coords::{
-    map_to_mps, MapCellCoord, RegionCoord, CELL_MPS_SIZE, REGION_CELL_HEIGHT, REGION_CELL_WIDTH,
-    SUBCELL_FIXED_SCALE,
+    map_to_mps, mps_to_map, MapCellCoord, RegionCoord, WorldMpsCoord, CELL_MPS_SIZE,
+    REGION_CELL_HEIGHT, REGION_CELL_WIDTH, SUBCELL_FIXED_SCALE,
 };
 
 /// Maximum speed per step in MPS (`0x1F` = 31), from `KNpc::MoveOneStep` (`VA 0x004a5a4f`).
@@ -106,10 +106,10 @@ pub struct MoveStepResult {
 
 /// Advances position by one step towards `(target_mps_x, target_mps_y)` at `speed` (MPS/tick).
 ///
-/// Grounded in `KNpc::MoveOneStep` (`VA 0x004a5a00`):
+/// Combines heading lookup (`g_GetDirIndex` at `VA 0x004afbc0`) with sub-cell stepping (`KNpc::MoveOneStep` at `VA 0x004a5a00`):
 /// - Clamps `speed` to `MAX_STEP_SPEED_MPS = 31` (`0x1F` at `VA 0x004a5a4f`).
-/// - If destination is within single step, snaps directly to destination and reports `reached: true`.
-/// - Steps sub-cell offsets `(m_OffX, m_OffY)` by `DIR64_COS_Q10[dir] * clamped_speed` and
+/// - If destination is within a single step (`dist_sq <= speed_sq`), snaps directly to `(target_mps_x, target_mps_y)` and reports `reached: true`.
+/// - Otherwise steps sub-cell offsets `(m_OffX, m_OffY)` by `DIR64_COS_Q10[dir] * clamped_speed` and
 ///   `DIR64_SIN_Q10[dir] * clamped_speed`, wrapping per-axis into cells and regions (`VA 0x004a5bfb..0x004a5ca8`).
 pub fn move_one_step(
     cur_spatial: &MapCellCoord,
@@ -145,18 +145,21 @@ pub fn move_one_step(
     let dist_sq = (dx as i64) * (dx as i64) + (dy as i64) * (dy as i64);
     let speed_sq = (clamped_speed as i64) * (clamped_speed as i64);
 
-    // If remaining distance is within one step, clamp step speed to remaining distance to prevent overshoot
-    // without teleporting or snapping coordinates (MoveOneStep always steps and wraps per axis).
-    let (step_speed, will_reach) = if dist_sq <= speed_sq {
-        let dist = ((dist_sq as f64).sqrt().round() as u16).max(1);
-        (clamped_speed.min(dist), true)
-    } else {
-        (clamped_speed, false)
-    };
+    // If destination is within a single step (dist_sq <= speed_sq), snap directly to the target destination.
+    // This eliminates residual position error from 64-direction quantized trigonometry on diagonal paths
+    // and matches Kingsoft arrival semantics (RE-FINDINGS §7.2.2).
+    if dist_sq <= speed_sq {
+        let next_spatial = mps_to_map(WorldMpsCoord::new_2d(target_mps_x, target_mps_y));
+        return MoveStepResult {
+            next_spatial,
+            dir,
+            reached: true,
+        };
+    }
 
     // Step in Q16.10 offset units along stored direction (1024 units = 1 MPS)
-    let step_off_x = dir64_cos_q10(dir) * (step_speed as i32);
-    let step_off_y = dir64_sin_q10(dir) * (step_speed as i32);
+    let step_off_x = dir64_cos_q10(dir) * (clamped_speed as i32);
+    let step_off_y = dir64_sin_q10(dir) * (clamped_speed as i32);
 
     let cell_size_fixed = CELL_MPS_SIZE * SUBCELL_FIXED_SCALE; // 32 * 1024 = 32768
 
@@ -187,7 +190,7 @@ pub fn move_one_step(
     );
 
     let next_mps = map_to_mps(&next_spatial);
-    let reached = will_reach || (next_mps.x == target_mps_x && next_mps.y == target_mps_y);
+    let reached = next_mps.x == target_mps_x && next_mps.y == target_mps_y;
 
     MoveStepResult {
         next_spatial,

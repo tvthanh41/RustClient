@@ -661,30 +661,38 @@ fn knockback_forced_movement_and_speed_clamp() {
 }
 
 #[test]
-fn unlinked_action_frames_fallback_and_continuous_subcell_arrival() {
-    assert_eq!(DEFAULT_UNLINKED_ACTION_FRAMES, 18);
-
+fn action_frames_support_dynamic_clip_lengths_and_unlinked_fallback() {
     let mut world = create_test_world();
     let init_spatial = MapCellCoord::new(RegionCoord::new(0, 0), 2, 2);
     let entity = create_test_entity(5001, init_spatial, 10, 20);
     let key = world.spawn_entity(entity).expect("spawn succeeds");
 
-    // 1. Verify fallback frames == DEFAULT_UNLINKED_ACTION_FRAMES when frames is None
+    // 1. Explicit clip frame duration (e.g. 25 frames from KNpcRes animation clip metadata)
     world
         .send_command(
             key,
             NpcCommand::Attack {
                 target_x: 100,
                 target_y: 100,
-                frames: None,
+                frames: Some(25),
             },
         )
         .expect("attack command succeeds");
-    assert_eq!(
-        world.get(key).unwrap().total_frames,
-        DEFAULT_UNLINKED_ACTION_FRAMES as u32
-    );
+    assert_eq!(world.get(key).unwrap().total_frames, 25);
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Attack);
 
+    // Step 24 ticks: still in Attack state
+    for _ in 0..24 {
+        world.step_entity_fsm(key).expect("fsm step succeeds");
+        assert_eq!(world.get(key).unwrap().doing, NpcDoing::Attack);
+    }
+
+    // 25th tick: completes animation and recovers to Stand
+    world.step_entity_fsm(key).expect("fsm step succeeds");
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Stand);
+    assert_eq!(world.get(key).unwrap().cur_frame, 0);
+
+    // 2. Unlinked action fallback when frames is None
     world
         .send_command(
             key,
@@ -709,18 +717,66 @@ fn unlinked_action_frames_fallback_and_continuous_subcell_arrival() {
         world.get(key).unwrap().total_frames,
         DEFAULT_UNLINKED_ACTION_FRAMES as u32
     );
+}
 
-    // 2. Verify subcell arrival without teleportation / Euclidean coordinate snapping
-    // Starting at cell 0, subcell dx_fixed = 512 (0.5 MPS)
-    let start_spatial = MapCellCoord::with_subcell(RegionCoord::new(0, 0), 0, 0, 512, 0);
-    // Target is 3 MPS to the East -> (3, 0). Distance is 2.5 MPS = 3 - 0 = 3 MPS in cell coords.
-    // At speed 10 MPS, remaining distance is <= speed:
-    // MoveOneStep steps along cos_q10 without resetting dx_fixed to 0!
-    let step_result = move_one_step(&start_spatial, 3, 0, 10);
-    assert!(step_result.reached);
-    // Subcell fixed offset must reflect continuous stepping (512 + step_off_x), NOT snap to 0!
-    assert!(
-        step_result.next_spatial.dx_fixed > 0,
-        "Subcell offset must preserve continuous integration and not snap/teleport to 0"
+#[test]
+fn diagonal_movement_reaches_exact_destination_without_residual_error() {
+    let mut world = create_test_world();
+    let init_spatial = MapCellCoord::new(RegionCoord::new(0, 0), 0, 0);
+    let entity = create_test_entity(6001, init_spatial, 10, 20);
+    let key = world.spawn_entity(entity).expect("spawn succeeds");
+
+    assert_eq!(
+        world.get(key).unwrap().mps_pos(),
+        WorldMpsCoord::new(0, 0, 0)
     );
+
+    // Issue Walk to diagonal target (100, 100) at speed 10 MPS/tick.
+    // Euclidean distance is sqrt(100^2 + 100^2) = ~141.42 MPS.
+    // At speed 10, this takes ceil(141.42 / 10) = 15 ticks.
+    let accepted = world
+        .send_command(
+            key,
+            NpcCommand::Walk {
+                target_mps_x: 100,
+                target_mps_y: 100,
+            },
+        )
+        .expect("send_command succeeds");
+    assert!(accepted);
+
+    // Step intermediate ticks and verify subcell continuous progress
+    world.step_entity_fsm(key).expect("fsm step succeeds");
+    let ent_step1 = world.get(key).unwrap();
+    assert_eq!(ent_step1.doing, NpcDoing::Walk);
+    // Subcell offset reflects continuous trigonometry step:
+    // dir 56 (SE): cos_q10 = 724, sin_q10 = 724. Step at speed 10 = 7240 fixed units = 7.07 MPS
+    assert!(ent_step1.spatial.dx_fixed > 0);
+    assert!(ent_step1.spatial.dy_fixed > 0);
+
+    // Step until arrival (at most 20 ticks to guard against infinite loops)
+    let mut arrived = false;
+    for _ in 1..25 {
+        world.step_entity_fsm(key).expect("fsm step succeeds");
+        if world.get(key).unwrap().doing == NpcDoing::Stand {
+            arrived = true;
+            break;
+        }
+    }
+
+    assert!(
+        arrived,
+        "Entity must reach diagonal destination and transition to Stand"
+    );
+
+    // Exact destination assertion: ZERO residual position error
+    let final_ent = world.get(key).unwrap();
+    assert_eq!(
+        final_ent.mps_pos(),
+        WorldMpsCoord::new(100, 100, 0),
+        "Diagonal movement must land exactly on target coordinate without residual error"
+    );
+    assert_eq!(final_ent.doing, NpcDoing::Stand);
+    assert_eq!(final_ent.target_mps, None);
+    assert_eq!(final_ent.cur_frame, 0);
 }
