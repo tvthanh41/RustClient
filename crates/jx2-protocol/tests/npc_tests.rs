@@ -300,14 +300,15 @@ fn s2c_0x7e_npc_med_sync_decodes_21_bytes() {
 }
 
 #[test]
-fn s2c_0x27_secondary_sync_skips_header_and_decodes_id_and_params() {
+fn s2c_0x27_secondary_sync_skips_padding_and_decodes_id_and_params() {
     let sec_pkt = S2cNpcSecondarySync {
-        header: 0x1122_3344,
         id: 0x5566_7788,
-        cmd_state: 0x17, // KnockBack
+        // `0x0e` = forced position move. `0x17` is NOT a valid state: the client dispatcher only
+        // handles `cmd_state 1..=0x14` (`0x0049d299 cmp [ebp-0x894],0x13`).
+        cmd_state: 0x0e,
         param1: 158_400,
         param2: 324_200,
-        param3: 18,
+        param3: 18, // unused by state 0x0e
         flag: 1,
     };
     assert_eq!(sec_pkt.opcode(), 0x27);
@@ -316,10 +317,10 @@ fn s2c_0x27_secondary_sync_skips_header_and_decodes_id_and_params() {
     sec_pkt.encode(&mut writer).unwrap();
     let bytes = writer.freeze();
     assert_eq!(bytes.len(), 23, "S2C_NpcSecondarySync must be 23 bytes");
-    // Verify exact wire ordering: +0x01 header, +0x05 id (never id first!)
-    assert_eq!(&bytes[1..5], &0x1122_3344u32.to_le_bytes());
+    // Verify exact wire ordering: +0x01..+0x04 padding (server never writes them), +0x05 id.
+    assert_eq!(&bytes[1..5], &[0u8; 4], "padding must be emitted as zeros");
     assert_eq!(&bytes[5..9], &0x5566_7788u32.to_le_bytes());
-    assert_eq!(bytes[9], 0x17);
+    assert_eq!(bytes[9], 0x0e);
     assert_eq!(&bytes[10..14], &158_400i32.to_le_bytes());
     assert_eq!(&bytes[14..18], &324_200i32.to_le_bytes());
     assert_eq!(&bytes[18..22], &18i32.to_le_bytes());
@@ -328,6 +329,15 @@ fn s2c_0x27_secondary_sync_skips_header_and_decodes_id_and_params() {
     let mut reader = PacketReader::new(&bytes);
     let dec = S2cNpcSecondarySync::decode(&mut reader).unwrap();
     assert_eq!(dec, sec_pkt);
+
+    // Arbitrary padding bytes on the wire (the shipped server leaves them uninitialised) must be
+    // consumed and ignored rather than treated as a length/header.
+    let mut padded = bytes.to_vec();
+    padded[1..5].copy_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
+    assert_eq!(
+        S2cNpcSecondarySync::decode(&mut PacketReader::new(&padded)).unwrap(),
+        sec_pkt
+    );
 
     let mut short_reader = PacketReader::new(&bytes[..22]);
     assert_eq!(
@@ -437,6 +447,9 @@ fn s2c_0x24_npc_normal_sync_decodes_setting_kind_series_name_title() {
         Some(2)
     );
     assert_eq!(initial_doing_from_state_byte(8), None);
+    // Entry 27 is the raw `SendCommand` command id 30 (VA 0x0087526C = 1E 00 00 00). It is NOT an
+    // `NpcDoing` value (0..=28) and must never be fed straight into `NpcDoing::from_u8`, which
+    // would silently collapse it to `Stand`. Tracked as TODO(FEAT-11-05I).
     assert_eq!(initial_doing_from_state_byte(27), Some(30));
     assert_eq!(initial_doing_from_state_byte(29), None);
 
@@ -615,20 +628,20 @@ fn s2c_entity_packets_decode_exact_wire_layouts() {
         other => panic!("Expected NpcPosMinSync, got {other:?}"),
     }
 
-    // 3. 0x27 S2cNpcSecondarySync (23B, header at +0x01, id at +0x05)
+    // 3. 0x27 S2cNpcSecondarySync (23B: +0x01..+0x04 padding, id at +0x05)
     let mut raw_27 = vec![0u8; 23];
     raw_27[0] = 0x27;
-    raw_27[1..5].copy_from_slice(&0xCAFE_BABEu32.to_le_bytes());
+    // Padding: never written by the server packer, never read by the client handler.
+    raw_27[1..5].copy_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
     raw_27[5..9].copy_from_slice(&4444u32.to_le_bytes());
-    raw_27[9] = 0x09; // Hurt
+    raw_27[9] = 0x0e; // forced position move (0x17 is out of the 1..=0x14 dispatch range)
     raw_27[10..14].copy_from_slice(&12i32.to_le_bytes());
     raw_27[22] = 1;
     assert_eq!(validate_s2c_frame(&raw_27), Ok(23));
     match dispatcher.decode_s2c(&raw_27).unwrap() {
         ServerPacket::NpcSecondarySync(p) => {
-            assert_eq!(p.header, 0xCAFE_BABE);
             assert_eq!(p.id, 4444);
-            assert_eq!(p.cmd_state, 0x09);
+            assert_eq!(p.cmd_state, 0x0e);
             assert_eq!(p.param1, 12);
             assert_eq!(p.flag, 1);
         }

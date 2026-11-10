@@ -711,12 +711,18 @@ impl DecodePacket for S2cNpcMedSync {
 
 /// `S2C_NpcSecondarySync` (`0x27`, fixed 23 bytes).
 ///
-/// Verified from `z_unpacked.exe` (`VA 0x004e5270`): `+0x01` is `header`, `+0x05` is the target
-/// entity `id` (not at `+0x01`), followed by `cmd_state` (`0x09` Hurt, `0x17` KnockBack),
-/// three signed parameters, and `flag`.
+/// Verified from `z_unpacked.exe` (`VA 0x004e5270`): the handler reads `id` at `+0x05` (never at
+/// `+0x01`), then `cmd_state`, three signed parameters and `flag`.
+///
+/// `+0x01..+0x04` is **padding, not a header**: the server packer
+/// (`SO2GameSvrD_unpacked.bin` `VA 0x00649541..0x00649570`, length `0x17` at `VA 0x00649585`) never
+/// writes those bytes and the client handler never reads them, so they are skipped on decode and
+/// written as zeros on encode (same policy as `S2cNpcRemoveSync`).
+///
+/// `cmd_state` is only dispatched for `1..=0x14`; `9` = face-source, `0x0e` = forced move, and
+/// `0x17` is **not** a valid state (see `docs/tasks/FEAT-11/RE-FINDINGS.md` §3.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct S2cNpcSecondarySync {
-    pub header: u32,
     pub id: u32,
     pub cmd_state: u8,
     pub param1: i32,
@@ -740,7 +746,8 @@ impl GamePacket for S2cNpcSecondarySync {
 impl EncodePacket for S2cNpcSecondarySync {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
         writer.write_u8(Self::OPCODE);
-        writer.write_u32_le(self.header);
+        // +0x01..+0x04: the server never writes these bytes; emit zeros to keep the 23-byte frame.
+        writer.write_fixed_array([0u8; 4]);
         writer.write_u32_le(self.id);
         writer.write_u8(self.cmd_state);
         writer.write_i32_le(self.param1);
@@ -754,8 +761,8 @@ impl EncodePacket for S2cNpcSecondarySync {
 impl DecodePacket for S2cNpcSecondarySync {
     fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
         read_s2c_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE)?;
+        let _padding = reader.read_fixed_array::<4>()?;
         Ok(Self {
-            header: reader.read_u32_le()?,
             id: reader.read_u32_le()?,
             cmd_state: reader.read_u8()?,
             param1: reader.read_i32_le()?,
@@ -912,18 +919,28 @@ impl DecodePacket for S2cNpcSyncWithoutPos {
     }
 }
 
-/// Lookup table mapping `0x24` `state_byte` (`+0x3c`) to initial `KNpc` doing/command ID.
+// TODO(FEAT-11-05I): entry 27 = 30 is a `SendCommand` command id outside `NpcDoing` (0..=28);
+// resolve the command-id -> doing translation before mapping this table onto `WorldEntity.doing`.
+/// Lookup table mapping `0x24` `state_byte` (`+0x3c`) to the initial `KNpc` **command id**.
 ///
 /// Verified from `z_unpacked.exe` at `VA 0x00875200` (file offset `0x00475200`, 29 `u32` entries,
 /// indexed by `0x004e3665`: `MOVZX EDX, byte [ECX+0x3c]` -> `KNpc::SendCommand` at `0x49ebd0`).
 /// Entries equal to `0` leave the NPC in its default stand command (`0`).
+///
+/// **The values are `SendCommand` command ids, not `NpcDoing` states.** Entry `27` is `30`
+/// (`VA 0x0087526C` = `1E 00 00 00`), which is outside `NpcDoing` (`0..=28`); routing it through
+/// `NpcDoing::from_u8` would silently collapse it to `Stand`.
 pub const INITIAL_DOING_TABLE: [u32; 29] = [
     1, 2, 5, 6, 7, 8, 9, 3, 0, 10, 11, 0, 12, 14, 0, 0, 0, 15, 16, 17, 19, 20, 21, 22, 23, 0, 0,
     30, 0,
 ];
 
-/// Resolves the non-zero initial command ID from `S2cNpcNormalSync::state_byte` (`+0x3c`)
+/// Resolves the non-zero initial **command id** from `S2cNpcNormalSync::state_byte` (`+0x3c`)
 /// via `z_unpacked.exe` table `0x00875200`. Returns `None` if out of range or table entry is `0`.
+///
+/// The returned value is a `SendCommand` command id (see [`INITIAL_DOING_TABLE`]); it is **not** an
+/// `NpcDoing` discriminant and must not be passed through `NpcDoing::from_u8` directly
+/// (`state_byte = 27` yields `30`). `TODO(FEAT-11-05I)`.
 #[inline]
 pub const fn initial_doing_from_state_byte(state_byte: u8) -> Option<u32> {
     let idx = state_byte as usize;

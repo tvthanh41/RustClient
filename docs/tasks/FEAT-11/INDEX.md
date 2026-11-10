@@ -52,7 +52,7 @@ flowchart LR
 | **TASK-11-02** | Phase 1: Spatial Grid | Spatial Partitioning (`KSubWorld`, 9-Region Window, `jx2_render::coords` Integration & Region Handover) | `P0` | `3.5h` | `[x] Completed` | [`Task-11-02.md`](Task-11-02.md) |
 | **TASK-11-03** | Phase 2: FSM & Motion | Character Finite State Machine (`NpcDoing`, `NpcCommand`, 64-Dir Stepping & `LogicalAction` Bridge) | `P0` | `4.0h` | `[x] Completed` | [`Task-11-03.md`](Task-11-03.md) |
 | **TASK-11-04** | Phase 2: Protocol Codecs | S2C Opcode Table, Protocol Framing & Wire Codec Corrections (`crates/jx2-protocol`) | `P0` | `4.0h` | `[x] Completed` | [`Task-11-04.md`](Task-11-04.md) |
-| **TASK-11-05** | Phase 2: Net Sync | World Entity Network Synchronization, Interpolation & `0x26` Rate-Limited Request | `P0` | `4.5h` | `[ ] Planned` | [`Task-11-05.md`](Task-11-05.md) |
+| **TASK-11-05** | Phase 2: Net Sync | World Entity Network Synchronization, Interpolation & `0x26` Rate-Limited Request | `P0` | `5.5h` | `[ ] Planned` | [`Task-11-05.md`](Task-11-05.md) |
 | **TASK-11-06** | Phase 3: Visual Bridge | Entity Visual Bridge (`NpcResRegistry` Paperdoll/Model Sync, Relation Bits, Overhead Nameplates & Health Bars) | `P0` | `4.0h` | `[ ] Planned` | [`Task-11-06.md`](Task-11-06.md) |
 | **TASK-11-07** | Phase 4: Tick & Audit | World Simulation Tick, Double-Tick Guard & `jx2-app` Composition Seam | `P0` | `3.5h` | `[ ] Planned` | [`Task-11-07.md`](Task-11-07.md) |
 
@@ -86,7 +86,8 @@ flowchart TD
 | **R-11-06** | Incomplete object/missile opcode handling causing unhandled packet framing stalls. | **Medium** | Track `0x2b..=0x2f` with `// TODO(FEAT-12-OBJECTS-MISSILES)` and mark parsers `Unsupported`/`RawUnknown`; fix their framing names/lengths now. |
 | **R-11-07** | Two sources of truth failure between `jx2-world`, `jx2-render::coords`, and `jx2-app::game_loop`. | **Critical** | Ingest canonical coordinate types directly from `jx2_render::coords`; use `jx2_app::GameLoop` as the sole timing accumulator via `GameSession`. |
 | **R-11-08** | `npcs.txt` schema/source regression: 103-column assumption, legend rows parsed as data, mixed TCVN3/GBK decoded incorrectly. | **Critical** | Task-11-01 parses the shipped 53/54-column KTabFile with the 7-row legend block, per-column TCVN3/GBK decoding, and `settings_c.pak` → `settings.pak` precedence. |
-| **R-11-09** | `0x24`/`0x40`/`0x6d`/`0x7e` partial field maps silently inventing unverified semantics or dropping real spawn fields (`camp`, `state_byte`, `tong_name`/`tong_title`/`stall_name`, `+0x27..+0x3a` equipment, `0x7e` `life_percent`/`dir`). | **High** | Decode all binary-verified fields (`S2cNpcNormalSync`, `NpcNormalEquipRaw`, `S2cNpcMedSync`, `NpcMinFlags`), enforce bit-20 consistency in `0x6d`, and track only genuinely unmapped bytes in `TODO(FEAT-11-05A..F)`. |
+| **R-11-09** | `0x24`/`0x40`/`0x6d`/`0x7e` partial field maps silently inventing unverified semantics or dropping real spawn fields (`camp`, `state_byte`, `tong_name`/`tong_title`/`stall_name`, `+0x27..+0x3a` equipment, `0x7e` `life_percent`/`dir`). | **High** | Decode all binary-verified fields (`S2cNpcNormalSync`, `NpcNormalEquipRaw`, `S2cNpcMedSync`, `NpcMinFlags`), enforce bit-20 consistency in `0x6d`, and track only genuinely unmapped bytes in `TODO(FEAT-11-05A..I)`. |
+| **R-11-10** | `0x26`/`0x27` semantics invented from the wrong dispatch tables (`0x27 cmd_state 0x17` out of range, `0x25` walk gate read as `do_stand` instead of `do_none`, `0x27` `+0x01` treated as a length header, `INITIAL_DOING_TABLE[27] = 30` out of `NpcDoing` range). | **High** | Re-derive every command/secondary state from the client dispatch tables (`0x0049d170` + `0x0049eb70`, `0x0049ebd0`/`0x0049ee20`, `0x00422660`) and the server packers; keep unresolved states counted instead of synthesized (`TODO(FEAT-11-05G/H/I)`). |
 
 ---
 
@@ -100,9 +101,12 @@ These are tracked as code TODOs (see [`RE-FINDINGS.md`](RE-FINDINGS.md) §9) and
 - `TODO(FEAT-11-05A)` — `0x24` `NpcNormalEquipRaw` ID-to-paperdoll slot mapping & remaining `stats_3d_41` / `aux_*` semantics in FEAT-14/16 (`camp`, `state_byte`, `command_params`, `tong_name`, `tong_title`, `stall_name`, `+0x27..+0x3a` equip fields now decoded 2026-11-10).
 - `TODO(FEAT-11-05B)` — `0x40` `+0x11..+0x18` state flags.
 - `TODO(FEAT-11-05C)` — `0x7e` `related_id`/aux field semantics.
-- `TODO(FEAT-11-05D)` — `0x6d` bits `16..18`/`20..27`/`28..30` and the 18-tick cooldown approximation.
-- `TODO(FEAT-11-05E)` — `0x23` local-player initial position (spawn at `(0,0)` until first `0x25`).
+- `TODO(FEAT-11-05D)` — `0x6d` bits `16..18`/`20..27`/`28..30` (camp-like value; client *does* apply it via `0x4abb70`), `0x25` sit/stand command `8`/`9` polarity, and the 18-tick cooldown approximation.
+- `TODO(FEAT-11-05E)` — `0x23` local-player initial position (default `MapCellCoord` = region `(0,0)`, cell `(0,0)` until the first `0x25`).
 - `TODO(FEAT-11-05F)` — direct `0x26`/`0x60`/`0x61` `Run` sync.
+- `TODO(FEAT-11-05G)` — `0x26` `NpcCommandKind` numeric map audit (verified subset only; `0x16`/`0x17` unmodelled; `8`/`9` used by the client for sit/stand).
+- `TODO(FEAT-11-05H)` — `0x27` secondary states `1..=0x14` beyond `9` (face-source) and `0x0e` (forced move), plus `GetDirIndex` argument order / `param3` role.
+- `TODO(FEAT-11-05I)` — `INITIAL_DOING_TABLE[27] = 30` (`VA 0x0087526C`) is outside `NpcDoing` (`0..=28`) and collapses to `Stand` through `NpcDoing::from_u8`; the table stores command ids, not doing states.
 - `TODO(FEAT-11-06-ANIM)` / `TODO(FEAT-11-06A/B)` — missing `LogicalAction` clips, pet-master resolution, peace-mode source.
 - `TODO(FEAT-12-OBJECTS-MISSILES)` — `0x2b..0x2f` object/missile codecs.
 - `TODO(FEAT-14-EQUIP)` — equipment raw → paperdoll slot mapping.

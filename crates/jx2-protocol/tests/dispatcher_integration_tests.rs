@@ -173,11 +173,10 @@ fn test_dispatcher_dispatch_all_s2c_types() {
     let b8 = dispatcher.encode_s2c(&p8).unwrap();
     assert_eq!(dispatcher.decode_s2c(&b8).unwrap(), p8);
 
-    // 9. NpcSecondarySync (0x27, 23B)
+    // 9. NpcSecondarySync (0x27, 23B: +0x01..+0x04 padding, id at +0x05)
     let p9 = ServerPacket::NpcSecondarySync(S2cNpcSecondarySync {
-        header: 0x1234_5678,
         id: 6001,
-        cmd_state: 0x09,
+        cmd_state: 0x0e,
         param1: 12,
         param2: 0,
         param3: 0,
