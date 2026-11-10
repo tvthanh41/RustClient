@@ -941,15 +941,16 @@ pub const fn initial_doing_from_state_byte(state_byte: u8) -> Option<u32> {
 /// Visual paperdoll and auxiliary appearance region (`+0x19..+0x3a`, 33 bytes) inside `0x24`.
 ///
 /// Verified from `z_unpacked.exe` (`VA 0x004e32dd..0x004e352d`) and `SO2GameSvrD_unpacked.bin`
-/// (`VA 0x00649ab8..0x00649c93`):
-/// - `+0x19..+0x23`: `slots_19_21: [i16; 5]` (helm, armor, left/right weapons, horse/ext)
+/// (`VA 0x00649ab8..0x00649c93`). Exact equipment-type-to-slot semantics are deferred
+/// (`TODO(FEAT-11-05A)`); observed client reads and handlers are:
+/// - `+0x19..+0x23`: `slots_19_21: [i16; 5]` (raw appearance/slot words dispatched via `0x4a9820(0..=1)` at `0x4e32dd`/`0x4e3332`, `0x4a9930(0..=1)` at `0x4e3307`/`0x4e335c`, and `0x4a99f0` at `0x4e33de`; item-type mapping unverified)
 /// - `+0x23..+0x25`: `packed_23: u16` bitfield (`& 0x7FF` base, `(& 0xF800) >> 11` sub via `0x49a3c0`)
 /// - `+0x25..+0x27`: `param_25: i16` appearance param (`0x4eeb60`, not ordinary equip slot 6)
 /// - `+0x27`: `equip_byte_27: u8` (`0x4e33eb -> 0x4a99f0`, server `0x649c82`)
-/// - `+0x28..+0x2a`: `equip_word_28: i16` (`0x4e3389 -> 0x4a9820(2)`, server `0x649b12`)
-/// - `+0x2a..+0x2c`: `equip_word_2a: i16` (`0x4e33b3 -> 0x4a9930`, server `0x649b00`)
-/// - `+0x2c..+0x2e`: `equip_word_2c: i16` (`0x4e343a -> 0x4a9820(4)`, server `0x649c93`)
-/// - `+0x2e..+0x3a`: `extra_slots: [u16; 6]` (`0x4e347a..0x004e34b7 -> 0x4a9a60`)
+/// - `+0x28..+0x2a`: `equip_word_28: i16` (`0x4e3389 movsx word ptr [eax+0x28] -> 0x4a9820(2)`, server `0x649b12`)
+/// - `+0x2a..+0x2c`: `equip_word_2a: i16` (`0x4e33b3 -> 0x4a9930(2)`, server `0x649b00`)
+/// - `+0x2c..+0x2e`: `equip_word_2c: i16` (`0x4e343a -> 0x4a9820(3)`, server `0x649c93`)
+/// - `+0x2e..+0x3a`: `extra_slots: [u16; 6]` (2-iteration loop at `0x4e34c7..0x004e352d` reading `+0x2e` at `0x4e34e5`, `+0x32` at `0x4e34ff`, and `+0x36` at `0x4e3519` -> `0x4a9a60`)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct NpcNormalEquipRaw {
     pub slots_19_21: [i16; 5],
@@ -973,20 +974,6 @@ impl NpcNormalEquipRaw {
     #[inline]
     pub const fn mantle_sub(&self) -> u16 {
         (self.packed_23 & 0xF800) >> 11
-    }
-
-    /// Returns the 7 legacy `i16` words from `+0x19..+0x27`.
-    #[inline]
-    pub const fn legacy_words(&self) -> [i16; 7] {
-        [
-            self.slots_19_21[0],
-            self.slots_19_21[1],
-            self.slots_19_21[2],
-            self.slots_19_21[3],
-            self.slots_19_21[4],
-            self.packed_23 as i16,
-            self.param_25,
-        ]
     }
 
     /// Encodes all 33 bytes (`+0x19..+0x3a`) in wire order.
@@ -1049,7 +1036,7 @@ impl NpcNormalEquipRaw {
 /// - `+0x3a..+0x3c`: `state_flags` (`u16`), `+0x3c`: `state_byte` (`u8` -> `0x875200` initial command)
 /// - `+0x3d..+0x42`: `stats_3d_41` (`[u8; 5]`), `+0x42`: `camp` (`u8` -> `KNpc::m_Camp`)
 /// - `+0x43..+0x57`: `command_params` (`[i32; 5]` -> `KNpc::SendCommand`)
-/// - `+0x57..+0x5e`: `aux_flags_57_5d` (`[u8; 7]`)
+/// - `+0x57..+0x5e`: `aux_flags_57_5d` (`[u8; 7]`: `+0x57` `u8`, `+0x58` nibble-packed `u8`, `+0x59` `i8`, `+0x5a..+0x5e` 32-bit dword read at `0x4e35b6` -> `0x4fb870`)
 /// - `+0x5e..+0x72`: `linked_npc_ids` (`[u32; 5]`), `+0x72..+0x76`: `master_id` (`u32`)
 /// - `+0x76..+0x7a`: `tong_banner_raw` (`u32`), `+0x7a..+0x7e`: `tong_name_id` (`u32` -> `[KNpc+0x264]`)
 /// - `+0x7e..+0x9e`: `tong_name` (32B TCVN3 -> `m_szTongName`), `+0x9e..+0xbe`: `tong_title` (32B TCVN3 -> `m_szTongTitle`)

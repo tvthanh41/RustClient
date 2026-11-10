@@ -199,20 +199,20 @@ The following offsets were re-verified from both `z_unpacked.exe` and `SO2GameSv
 | `+0x13` | `u32` | `npc_setting_idx` | Upper 16 = template id, lower 16 = level; passed to `NpcSet.Add` (`VA 0x004e3172`) |
 | `+0x17` | `u8` | `kind` | Stored to `KNpc +0x108` (`VA 0x004e325a`) |
 | `+0x18` | `i8` | `series` | Stored to `KNpc +0xa8` (`VA 0x004e326a`) |
-| `+0x19..+0x23` | `[i16; 5]` | `equipment.slots_19_21` | Player paperdoll queries (`0x4e32dd..0x4e3365`) |
+| `+0x19..+0x23` | `[i16; 5]` | `equipment.slots_19_21` | Raw appearance/slot words (`0x4a9820(0..=1)`, `0x4a9930(0..=1)`, `0x4a99f0`; item-slot mapping deferred) |
 | `+0x23` | `u16` | `equipment.packed_23` | Bitfield `& 0x7FF` / `(& 0xF800) >> 11` -> `0x0049a3c0` |
 | `+0x25` | `i16` | `equipment.param_25` | Appearance param -> `0x004eeb60` |
-| `+0x27` | `u8` | `equipment.equip_byte_27` | Paperdoll slot -> `0x004e33eb -> 0x004a99f0` (`0x00649c82`) |
-| `+0x28` | `i16` | `equipment.equip_word_28` | Paperdoll slot -> `0x004e3389 -> 0x004a9820(2)` (`0x00649b12`) |
-| `+0x2a` | `i16` | `equipment.equip_word_2a` | Paperdoll slot 2 -> `0x004e33b3 -> 0x004a9930` (`0x00649b00`) |
-| `+0x2c` | `i16` | `equipment.equip_word_2c` | Paperdoll slot 3 -> `0x004e343a -> 0x004a9820(4)` (`0x00649c93`) |
-| `+0x2e..+0x3a` | `[u16; 6]` | `equipment.extra_slots` | 6 auxiliary appearance words -> `0x004e347a -> 0x004a9a60` |
+| `+0x27` | `u8` | `equipment.equip_byte_27` | Appearance/slot byte -> `0x004e33eb -> 0x004a99f0` (`0x00649c82`) |
+| `+0x28` | `i16` | `equipment.equip_word_28` | `movsx ecx, word ptr [eax+0x28]` at `0x004e3389 -> 0x004a9820(2)` (`0x00649b12`) |
+| `+0x2a` | `i16` | `equipment.equip_word_2a` | `0x004e33b3 -> 0x004a9930(2)` (`0x00649b00`) |
+| `+0x2c` | `i16` | `equipment.equip_word_2c` | `0x004e343a -> 0x004a9820(3)` (`0x00649c93`) |
+| `+0x2e..+0x3a` | `[u16; 6]` | `equipment.extra_slots` | 2-iteration loop at `0x004e34c7..0x004e352d` reading `+0x2e` (`0x4e34e5`), `+0x32` (`0x4e34ff`), `+0x36` (`0x4e3519`) -> `0x004a9a60` |
 | `+0x3a` | `u16` | `state_flags` | Client `MOVZX EDX, word [EBP+0x3a]` (`0x004e35eb`) |
 | `+0x3c` | `u8` | `state_byte` | Initial doing table index `0x00875200` -> `KNpc::SendCommand` (`0x004e3665` / `0x00649978`) |
 | `+0x3d..+0x42` | `[u8; 5]` | `stats_3d_41` | Speed/radius/action modifiers |
 | `+0x42` | `u8` | `camp` | `m_Camp` (`[KNpc+0xAA]`, `0x004e3535` / `0x00649942`) |
 | `+0x43..+0x57` | `[i32; 5]` | `command_params` | Arguments 0..4 passed to `KNpc::SendCommand` (`0x004e367d..0x004e36f7`) |
-| `+0x57..+0x5e` | `[u8; 7]` | `aux_flags_57_5d` | 7 single-byte flag fields |
+| `+0x57..+0x5e` | `[u8; 7]` | `aux_flags_57_5d` | Mixed block: `+0x57` `u8`, `+0x58` nibble-packed `u8`, `+0x59` `i8`, `+0x5a..+0x5e` 32-bit dword (`cmp eax, [ecx+0x5a]` at `0x004e35b6` -> `0x004fb870`) |
 | `+0x5e..+0x72` | `[u32; 5]` | `linked_npc_ids` | Companion/pet/linked entity IDs (`0x004e3a3b`) |
 | `+0x72` | `u32` | `master_id` | Master/owner ID |
 | `+0x76` | `u32` | `tong_banner_raw` | Guild banner/emblem word (`0x004e3851..0x004e393f`) |

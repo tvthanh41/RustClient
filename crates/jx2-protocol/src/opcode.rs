@@ -570,11 +570,17 @@ impl S2cOpcode {
             Self::PlayerStateSync => PacketLengthSpec::Fixed(1),
             Self::SyncWorld => PacketLengthSpec::Fixed(14),
             Self::PlayerNormalSync => PacketLengthSpec::Fixed(273),
-            Self::NpcNormalSync => PacketLengthSpec::VariableU32AtOffset1 { min_size: 300, max_size: 2048 },
+            Self::NpcNormalSync => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 300,
+                max_size: 2048,
+            },
             Self::NpcPosMinSync => PacketLengthSpec::Fixed(17),
             Self::NpcCommandSync => PacketLengthSpec::VariableU32AtOffset1 { min_size: 23, max_size: 31 },
             Self::NpcSecondarySync => PacketLengthSpec::Fixed(23),
-            Self::PlayerShowChat => PacketLengthSpec::VariableU32AtOffset1 { min_size: 14, max_size: 2048 },
+            Self::PlayerShowChat => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 14,
+                max_size: 2048,
+            },
             // 0x29 framed as 9B in both z_unpacked.exe (VA 0x008F7630) and SO2GameSvrD (VA 0x006403fe).
             Self::NpcRemoveSync => PacketLengthSpec::Fixed(9),
             Self::NpcDeathSync => PacketLengthSpec::Fixed(9),
@@ -584,7 +590,10 @@ impl S2cOpcode {
             Self::ObjSyncState => PacketLengthSpec::Fixed(6),
             Self::ObjSyncTrap => PacketLengthSpec::VariableU32AtOffset1 { min_size: 33, max_size: 2048 },
             Self::ObjRemove => PacketLengthSpec::Fixed(6),
-            Self::ItemSync => PacketLengthSpec::VariableU32AtOffset1 { min_size: 97, max_size: 512 },
+            Self::ItemSync => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 97,
+                max_size: 512,
+            },
             Self::PlayerAttrSyncShort => PacketLengthSpec::Fixed(6),
             Self::PlayerAttrSyncLong => PacketLengthSpec::Fixed(10),
             Self::TradeSync => PacketLengthSpec::Fixed(6),
@@ -592,7 +601,10 @@ impl S2cOpcode {
             Self::TradeMoneySync => PacketLengthSpec::Fixed(10),
             Self::TradeDecisionSync => PacketLengthSpec::Fixed(6),
             Self::PlayerMoveItemSync => PacketLengthSpec::Fixed(9),
-            Self::TeamSync => PacketLengthSpec::VariableU32AtOffset1 { min_size: 6, max_size: 1024 },
+            Self::TeamSync => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 6,
+                max_size: 1024,
+            },
             Self::SkillLevelSync => PacketLengthSpec::Fixed(7),
             Self::NpcSyncWithoutPos => PacketLengthSpec::Fixed(25),
             Self::PlayerFactionSync => PacketLengthSpec::Fixed(6),
