@@ -90,19 +90,43 @@ impl PackedNpcPosition {
     }
 }
 
-/// Loại lệnh điều khiển di chuyển / hành động NPC trong JX2
+/// `SendCommand` command ids used by both `C2S_NpcCommandSync` and `S2C_NpcCommandSync`.
+///
+/// The numeric values are the client dispatch ids verified from `z_unpacked.exe`
+/// (`FUN_0049ebd0` pre-checks and the `switch` at `VA 0x0049f6b0`); each variant maps to the
+/// `NpcDoing` state set by its handler (see `WorldSyncHandler::doing_from_command_id`).
+/// The previous `Stand/WalkOrRun/.../Death = 1..8` labels were wrong: ids `5/6/7/8` are
+/// Walk/Run/Jump/local death, and id `11` is the NPC death command.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NpcCommandKind {
-    Stand = 1,
-    WalkOrRun = 2,
-    DoSkill = 3,
-    Jump = 4,
-    Sit = 5,
-    Hurt = 6,
-    Death = 7,
-    Attack = 8,
-    CastSkill2 = 0x19,
+    /// `1` -> `SetDoing(0)` (`FUN_004a25f0`).
+    Idle = 1,
+    /// `2` -> move-to command carrying MPS targets (`FUN_004a2650`).
+    MoveTo = 2,
+    /// `3` -> attack/skill handler, `SetDoing(7)` (`FUN_004a2f00`).
+    Attack = 3,
+    /// `4` -> target selection; no doing transition (`FUN_004a2960`).
+    Target = 4,
+    /// `5` -> walk animation, `SetDoing(2)` (`FUN_004a5720`).
+    Walk = 5,
+    /// `6` -> run animation, `SetDoing(3)` (`FUN_004a5790`).
+    Run = 6,
+    /// `7` -> jump, `SetDoing(4)` (`FUN_004a57e0`).
+    Jump = 7,
+    /// `8` -> local-player death-like action: `SetDoing(5)`, `0x36` frames, life = 1
+    /// (`FUN_004a2a60`). Used by `0x2a` for the local player only.
+    LocalDeath = 8,
+    /// `9` -> magic, `SetDoing(6)` (`FUN_004a3f30`).
+    Magic = 9,
+    /// `10` -> hurt, `SetDoing(9)` (`FUN_004a3ff0`).
+    Hurt = 10,
+    /// `11` -> NPC death, `SetDoing(10)` (`FUN_004a4040`).
+    Death = 11,
+    /// `0x0e` -> special skill, `SetDoing(13)` (`FUN_004a40f0`).
+    SpecialSkill = 0x0e,
+    /// `0x19` -> second attack form, `SetDoing(7)` (`FUN_004a2f00`).
+    Attack2 = 0x19,
     Ignore = 0x1a,
     Unknown(u8),
 }
@@ -111,15 +135,19 @@ impl From<u8> for NpcCommandKind {
     #[inline]
     fn from(val: u8) -> Self {
         match val {
-            1 => Self::Stand,
-            2 => Self::WalkOrRun,
-            3 => Self::DoSkill,
-            4 => Self::Jump,
-            5 => Self::Sit,
-            6 => Self::Hurt,
-            7 => Self::Death,
-            8 => Self::Attack,
-            0x19 => Self::CastSkill2,
+            1 => Self::Idle,
+            2 => Self::MoveTo,
+            3 => Self::Attack,
+            4 => Self::Target,
+            5 => Self::Walk,
+            6 => Self::Run,
+            7 => Self::Jump,
+            8 => Self::LocalDeath,
+            9 => Self::Magic,
+            10 => Self::Hurt,
+            11 => Self::Death,
+            0x0e => Self::SpecialSkill,
+            0x19 => Self::Attack2,
             0x1a => Self::Ignore,
             other => Self::Unknown(other),
         }
@@ -130,15 +158,19 @@ impl From<NpcCommandKind> for u8 {
     #[inline]
     fn from(kind: NpcCommandKind) -> Self {
         match kind {
-            NpcCommandKind::Stand => 1,
-            NpcCommandKind::WalkOrRun => 2,
-            NpcCommandKind::DoSkill => 3,
-            NpcCommandKind::Jump => 4,
-            NpcCommandKind::Sit => 5,
-            NpcCommandKind::Hurt => 6,
-            NpcCommandKind::Death => 7,
-            NpcCommandKind::Attack => 8,
-            NpcCommandKind::CastSkill2 => 0x19,
+            NpcCommandKind::Idle => 1,
+            NpcCommandKind::MoveTo => 2,
+            NpcCommandKind::Attack => 3,
+            NpcCommandKind::Target => 4,
+            NpcCommandKind::Walk => 5,
+            NpcCommandKind::Run => 6,
+            NpcCommandKind::Jump => 7,
+            NpcCommandKind::LocalDeath => 8,
+            NpcCommandKind::Magic => 9,
+            NpcCommandKind::Hurt => 10,
+            NpcCommandKind::Death => 11,
+            NpcCommandKind::SpecialSkill => 0x0e,
+            NpcCommandKind::Attack2 => 0x19,
             NpcCommandKind::Ignore => 0x1a,
             NpcCommandKind::Unknown(other) => other,
         }

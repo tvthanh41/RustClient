@@ -101,12 +101,12 @@ These are tracked as code TODOs (see [`RE-FINDINGS.md`](RE-FINDINGS.md) §9) and
 - `TODO(FEAT-11-05A)` — `0x24` `NpcNormalEquipRaw` ID-to-paperdoll slot mapping & remaining `stats_3d_41` / `aux_*` semantics in FEAT-14/16 (`camp`, `state_byte`, `command_params`, `tong_name`, `tong_title`, `stall_name`, `+0x27..+0x3a` equip fields now decoded 2026-11-10).
 - `TODO(FEAT-11-05B)` — `0x40` `+0x11..+0x18` state flags.
 - `TODO(FEAT-11-05C)` — `0x7e` `related_id`/aux field semantics.
-- `TODO(FEAT-11-05D)` — `0x6d` bits `16..18`/`20..27`/`28..30` (camp-like value; client *does* apply it via `0x4abb70`), `0x25` sit/stand command `8`/`9` polarity, and the 18-tick cooldown approximation.
+- `TODO(FEAT-11-05D)` — `0x6d` `camp_raw`/`value3` attribute targets, `0x25` sit/stand command `8`/`0xd` polarity and `doing_hint == 1` (`0x4abb70`) application, plus the 18-tick cooldown approximation.
 - `TODO(FEAT-11-05E)` — `0x23` local-player initial position (default `MapCellCoord` = region `(0,0)`, cell `(0,0)` until the first `0x25`).
-- `TODO(FEAT-11-05F)` — direct `0x26`/`0x60`/`0x61` `Run` sync.
-- `TODO(FEAT-11-05G)` — `0x26` `NpcCommandKind` numeric map audit (verified subset only; `0x16`/`0x17` unmodelled; `8`/`9` used by the client for sit/stand).
+- `TODO(FEAT-11-05F)` — direct `0x26`/`0x60`/`0x61` `Run` sync and the `0x25` cached-last-position `SetMpsPos(...,1)` fast path (no observable position difference).
+- `TODO(FEAT-11-05G)` — `0x26` command 4 (target selection) parameter roles, `+0x17`/`+0x1b` semantics for ids other than `3`/`0x19`, and the remaining unmodelled ids (the numeric `NpcCommandKind` table was remapped to the verified dispatcher ids on 2026-11-10).
 - `TODO(FEAT-11-05H)` — `0x27` secondary states `1..=0x14` beyond `9` (face-source) and `0x0e` (forced move), plus `GetDirIndex` argument order / `param3` role.
-- `TODO(FEAT-11-05I)` — `INITIAL_DOING_TABLE[27] = 30` (`VA 0x0087526C`) is outside `NpcDoing` (`0..=28`) and collapses to `Stand` through `NpcDoing::from_u8`; the table stores command ids, not doing states.
+- `TODO(FEAT-11-05I)` — `0x24` `command_params` -> movement/skill dispatch (the `state_byte` -> command id -> `NpcDoing` mapping is now implemented; `INITIAL_DOING_TABLE[27] = 30` maps to `SetDoing(27)`).
 - `TODO(FEAT-11-06-ANIM)` / `TODO(FEAT-11-06A/B)` — missing `LogicalAction` clips, pet-master resolution, peace-mode source.
 - `TODO(FEAT-12-OBJECTS-MISSILES)` — `0x2b..0x2f` object/missile codecs.
 - `TODO(FEAT-14-EQUIP)` — equipment raw → paperdoll slot mapping.

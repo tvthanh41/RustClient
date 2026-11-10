@@ -188,6 +188,15 @@ impl WorldState {
             attr_c1: 0,
             duration_ticks: 0,
             min_flags: Default::default(),
+            subworld_index: 0,
+            flags2: 0,
+            doing_hint: 0,
+            hint_value: 0,
+            aux_33dc: 0,
+            initial_command_id: 0,
+            initial_command_params: [0; 5],
+            last_skill_id: 0,
+            last_skill_level: 0,
         };
 
         self.spawn_entity(entity)

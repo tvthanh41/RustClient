@@ -232,6 +232,29 @@ pub struct WorldEntity {
     /// Raw `0x6d` `S2C_NpcMinSync` state flags (`life_percent`/`dir` are applied
     /// separately). `camp_raw` stays unapplied, see `TODO(FEAT-11-05D)`.
     pub min_flags: NpcMinFlags,
+    /// `m_SubWorldIndex` (`+0x50`). `0x25` skips the whole handler when negative
+    /// (`VA 0x004e4903 cmp dword [entity+0x50],0`). The single-subworld
+    /// [`crate::WorldState`] model keeps this at `0` for attached entities.
+    pub subworld_index: i32,
+    /// `0x25` `flags2` word stored at `+0xf8` (`VA 0x004e4914`).
+    pub flags2: u16,
+    /// `0x25` `doing_hint` (`flags1 >> 12 & 0xf`) and its `val8`
+    /// (`flags1 >> 8 & 0xf`) payload. `hint == 2` sets [`Self::entity_flags`]
+    /// bit `0x8000` and stores `val8` in [`Self::aux_33dc`]; `hint == 1` applies
+    /// `val8` through the unresolved `0x4abb70` attribute (`TODO(FEAT-11-05D)`).
+    pub doing_hint: u8,
+    pub hint_value: u8,
+    /// `[KNpc+0x33dc]`, written by `0x25` when `doing_hint == 2`.
+    pub aux_33dc: u32,
+    /// Initial `0x24` `state_byte` command id (`0` = none) and its five raw
+    /// `command_params` (`+0x43..+0x57`). Kept raw because command-parameter
+    /// roles are command-specific (`TODO(FEAT-11-05I)`).
+    pub initial_command_id: u8,
+    pub initial_command_params: [i32; 5],
+    /// Last skill id/level decoded from a `0x26` attack/skill command
+    /// (`+0x12` low 16 bits = id, bits `16..23` = level), retained for FEAT-13.
+    pub last_skill_id: u16,
+    pub last_skill_level: u8,
 }
 
 impl WorldEntity {
@@ -258,6 +281,20 @@ impl WorldEntity {
 
         let cur_mps = self.mps_pos();
         match cmd {
+            NpcCommand::None => {
+                self.doing = NpcDoing::None;
+                self.target_mps = None;
+                self.knockback_speed = 0;
+                self.cur_frame = 0;
+                self.total_frames = 0;
+            }
+            NpcCommand::Action { doing, frames } => {
+                self.doing = doing;
+                self.target_mps = None;
+                self.knockback_speed = 0;
+                self.cur_frame = 0;
+                self.total_frames = u32::from(frames.unwrap_or(0));
+            }
             NpcCommand::Stand => {
                 self.doing = NpcDoing::Stand;
                 self.target_mps = None;

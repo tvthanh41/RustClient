@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use jx2_protocol::dispatcher::ServerPacket;
 use jx2_protocol::npc::{
-    initial_doing_from_state_byte, C2sNpcRequest, NpcCommandKind, NpcMinFlags, NpcNormalEquipRaw,
+    initial_doing_from_state_byte, C2sNpcRequest, NpcMinFlags, NpcNormalEquipRaw,
     S2cNpcCommandSync, S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync,
     S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos, S2cSyncWorld,
 };
@@ -40,6 +40,105 @@ pub const MAX_REQUESTED_ENTITY_COUNT: usize = 254;
 /// (`VA 0x004e553d imul edx,edx,0x12`).
 pub const TICKS_PER_SECOND: u32 = 18;
 
+/// `m_CurrentCamp` lookup indexed by `m_Camp` (`FUN_00495fc0` at `VA 0x00495fc0`,
+/// table at `VA 0x00873134`, 33 bytes, out-of-range camp -> `0`).
+const CURRENT_CAMP_TABLE: [u8; 33] = [
+    0x00, 0x01, 0x01, 0x01, 0x01, 0x05, 0x05, 0x03, 0x03, 0x03, 0x04, 0x04, 0x04, 0x02, 0x02, 0x02,
+    0x06, 0x06, 0x06, 0x07, 0x07, 0x07, 0x08, 0x08, 0x09, 0x09, 0x09, 0x09, 0x0a, 0x0a, 0x0a, 0x05,
+    0x08,
+];
+
+/// Maps `m_Camp` to `m_CurrentCamp`; values outside `0..=0x20` map to `0`.
+#[must_use]
+pub fn current_camp_from_camp(camp: u8) -> u8 {
+    CURRENT_CAMP_TABLE
+        .get(usize::from(camp))
+        .copied()
+        .unwrap_or(0)
+}
+
+/// Maps a `SendCommand` command id to the `NpcDoing` state its dispatch handler sets.
+///
+/// Verified against the dispatcher `switch` at `VA 0x0049f6b0` and each handler's
+/// `FUN_0049d090(n)` (SetDoing) call:
+/// - `1` -> `0` (`FUN_004a25f0`), `2`/`0x12`/`0x18` -> `1` (`FUN_004a2650`),
+/// - `3`/`0x19` -> `7` (`FUN_004a2f00`), `5` -> `2`, `6` -> `3`, `7` -> `4`
+///   (`FUN_004a5720`/`0x4a5790`/`0x4a57e0`),
+/// - `8` -> `5` (`FUN_004a2a60`), `9` -> `6` (`FUN_004a3f30`), `10` -> `9`
+///   (`FUN_004a3ff0`), `11` -> `10` (`FUN_004a4040`), `14` -> `13`
+///   (`FUN_004a40f0`),
+/// - `15` -> `17` (`FUN_004a4840`), `17` -> `19` (`FUN_004a4e30`),
+///   `19`/`0x13` -> `20` (`FUN_004a4f50`), `20` -> `21` (`FUN_004a5610`),
+///   `21` -> `22` (`FUN_004a53a0`), `22` -> `23` (`FUN_004a53d0`),
+///   `23` -> `24` (`FUN_004a54b0`), `26` -> `25` (`FUN_004a4990`),
+///   `27` -> `28` (`FUN_004a4d20`), `29` -> `26` (`FUN_004a48e0`),
+///   `30` -> `27` (`FUN_004acdd0`).
+/// - `4` sets no doing; `0x0c`/`0x0d`/`0x10`/`0x1c` reach the default `1` handler.
+///
+/// `SendCommand` ids are **not** `NpcDoing` discriminants (`TODO(FEAT-11-05I)`).
+#[must_use]
+pub fn doing_from_command_id(command_id: u32) -> Option<NpcDoing> {
+    let doing = match command_id {
+        1 => NpcDoing::None,
+        2 | 0x12 | 0x18 => NpcDoing::Stand,
+        3 | 0x19 => NpcDoing::Attack,
+        5 => NpcDoing::Walk,
+        6 => NpcDoing::Run,
+        7 => NpcDoing::Jump,
+        8 => NpcDoing::Skill,
+        9 => NpcDoing::Magic,
+        10 => NpcDoing::Hurt,
+        11 => NpcDoing::Death,
+        0x0e => NpcDoing::SpecialSkill,
+        0x0f => NpcDoing::RunAttack,
+        0x11 => NpcDoing::JumpAttack,
+        0x13 => NpcDoing::Revive,
+        0x14 => NpcDoing::Stall,
+        0x15 => NpcDoing::MovePos,
+        0x16 => NpcDoing::KnockBack,
+        0x17 => NpcDoing::Drag,
+        0x1a => NpcDoing::Special4,
+        0x1b => NpcDoing::Pet,
+        0x1d => NpcDoing::None2,
+        0x1e => NpcDoing::RunAttackMagic,
+        // Dispatch default (`FUN_004a25f0`) -> SetDoing(0).
+        0x0c | 0x0d | 0x10 | 0x1c => NpcDoing::None,
+        _ => return None,
+    };
+    Some(doing)
+}
+
+/// Sets or clears `mask` in a raw entity flag word (mirrors `FUN_0049bc70(mask, value)`).
+fn set_flag(bits: &mut u32, mask: u32, enabled: bool) {
+    if enabled {
+        *bits |= mask;
+    } else {
+        *bits &= !mask;
+    }
+}
+
+/// The `0x26` handler only forwards these command ids for the local player
+/// (`VA 0x004e5118..0x004e51db`); every other id is ignored for `IsLocalPlayer()`.
+#[must_use]
+pub fn local_player_accepts_command(command_id: u8) -> bool {
+    matches!(
+        command_id,
+        0x01 | 0x05
+            | 0x06
+            | 0x07
+            | 0x0a
+            | 0x0b
+            | 0x0e
+            | 0x11
+            | 0x12
+            | 0x15
+            | 0x16
+            | 0x17
+            | 0x18
+            | 0x19
+    )
+}
+
 /// Counters describing how many entity-sync packets were applied.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SyncStats {
@@ -48,6 +147,8 @@ pub struct SyncStats {
     pub updated: u64,
     pub unknown_requests: u64,
     pub dropped_unknown_requests: u64,
+    /// `0x26` command ids the client ignores for `IsLocalPlayer()`.
+    pub filtered_local_commands: u64,
     /// `0x26`/`0x27`/`0x40` sub-values that are decoded but intentionally not applied.
     pub unhandled_subcommands: u64,
 }
@@ -143,7 +244,7 @@ impl WorldSyncHandler {
             kind: NpcKind::Player,
             series: FiveElementSeries::from_raw(p.series as i32),
             camp: p.camp,
-            current_camp: p.camp,
+            current_camp: current_camp_from_camp(p.camp),
             name: p.name.clone(),
             title: p.title.clone(),
             tong_name: p.tong_name.clone(),
@@ -170,6 +271,15 @@ impl WorldSyncHandler {
             attr_c1: 0,
             duration_ticks: 0,
             min_flags: NpcMinFlags::default(),
+            subworld_index: 0,
+            flags2: 0,
+            doing_hint: 0,
+            hint_value: 0,
+            aux_33dc: 0,
+            initial_command_id: 0,
+            initial_command_params: [0; 5],
+            last_skill_id: 0,
+            last_skill_level: 0,
         };
 
         match world.spawn_entity(entity) {
@@ -236,7 +346,10 @@ impl WorldSyncHandler {
         entity.kind = NpcKind::from_raw(i32::from(p.kind));
         entity.series = FiveElementSeries::from_raw(i32::from(p.series));
         entity.camp = p.camp;
-        entity.life_percent = p.position.life_percent;
+        entity.current_camp = current_camp_from_camp(p.camp);
+        // NOTE: `0x24` extracts only `mps_x`/`mps_y`/`dir` from the packed position; the
+        // client never calls attribute 2 (life) from this handler, so `life_percent` stays
+        // untouched here (MEDIUM-6).
         entity.dir = p.position.dir & 0x3F;
         if !p.name.is_empty() {
             entity.name.clone_from(&p.name);
@@ -245,30 +358,43 @@ impl WorldSyncHandler {
         entity.tong_name.clone_from(&p.tong_name);
         entity.tong_title.clone_from(&p.tong_title);
         entity.stall_name.clone_from(&p.stall_name);
-        entity.equipment = equipment_from_raw(&p.equipment);
+        // The client applies the `+0x19..+0x3a` paperdoll block only for `m_Kind == 5`
+        // (Player) at `VA 0x004e32d0`; kind 13 only latches one flag (`+0x57 & 1`).
+        if p.kind == 5 {
+            entity.equipment = equipment_from_raw(&p.equipment);
+        }
+        if p.kind == 13 {
+            set_flag(
+                &mut entity.entity_flags,
+                0x4000_0000,
+                p.aux_flags_57_5d[0] & 1 != 0,
+            );
+        }
 
-        // `+0x3c` indexes the 29-entry table at `0x00875200`. TODO(FEAT-11-05I): the table is
-        // documented as `SendCommand` command ids, not `NpcDoing` values. For the verified
-        // range (`1..=28`) the numeric identity is provisionally used as the doing state;
-        // entry 27 = 30 is out of range and is counted instead of being silently collapsed to
-        // Stand through `NpcDoing::from_u8`. The `command_params` (`+0x43..+0x57`) are not
-        // dispatched yet because the command-id -> parameter role table is unresolved.
-        match initial_doing_from_state_byte(p.state_byte) {
-            None => {}
-            Some(command_id) if (1..=28).contains(&command_id) => {
-                entity.doing = NpcDoing::from_u8(command_id as u8);
-                entity.target_mps = None;
-                entity.cur_frame = 0;
-                entity.total_frames = 0;
-            }
-            Some(command_id) => {
-                // TODO(FEAT-11-05I): resolve command-id -> doing translation (entry 27 = 30).
-                self.stats.unhandled_subcommands += 1;
-                tracing::debug!(
-                    id = p.id,
-                    command_id,
-                    "0x24 initial command id is outside NpcDoing"
-                );
+        // `+0x3c` indexes the 29-entry table at `0x00875200`. Its values are `SendCommand`
+        // command ids, not `NpcDoing` discriminants: the client forwards
+        // `table[state_byte]` plus `command_params[0..4]` to `SendCommand` (flag = 1) at
+        // `VA 0x004e3662..0x004e36f7`. `TODO(FEAT-11-05I)` tracks the remaining
+        // command-parameter -> movement/skill translation.
+        entity.initial_command_id = 0;
+        entity.initial_command_params = p.command_params;
+        if let Some(command_id) = initial_doing_from_state_byte(p.state_byte) {
+            entity.initial_command_id = command_id as u8;
+            match doing_from_command_id(command_id) {
+                Some(doing) => {
+                    entity.doing = doing;
+                    entity.target_mps = None;
+                    entity.cur_frame = 0;
+                    entity.total_frames = 0;
+                }
+                None => {
+                    self.stats.unhandled_subcommands += 1;
+                    tracing::debug!(
+                        id = p.id,
+                        command_id,
+                        "0x24 initial command id has no verified doing mapping"
+                    );
+                }
             }
         }
     }
@@ -289,6 +415,11 @@ impl WorldSyncHandler {
         let Some(entity) = world.get(key) else {
             return;
         };
+        // `+0x50` m_SubWorldIndex < 0 makes the client skip the whole handler (no life,
+        // movement, snap or camp) at `VA 0x004e4903..0x004e490c`.
+        if entity.subworld_index < 0 {
+            return;
+        }
         let current_mps = entity.mps_pos();
         let doing = entity.doing;
         // `+0x58` m_RegionIndex is `-1` when the entity is not linked into a region; our
@@ -299,6 +430,11 @@ impl WorldSyncHandler {
 
         let target = WorldMpsCoord::new_2d(p.position.mps_x as i32, p.position.mps_y as i32);
 
+        // `flags2` is stored at `+0xf8` for every entity (`VA 0x004e4914`).
+        if let Some(entity) = world.get_mut(key) {
+            entity.flags2 = p.flags2;
+        }
+
         // life/dir are applied only to non-local entities; `dir` additionally requires
         // m_Doing != Skill(5) and != Magic(6) (`0x004e4be2..0x004e4c0f`).
         if !is_local {
@@ -307,8 +443,49 @@ impl WorldSyncHandler {
                 if !matches!(entity.doing, NpcDoing::Skill | NpcDoing::Magic) {
                     entity.dir = p.position.dir & 0x3F;
                 }
+                // Attribute 0xc1: bit 0x2 follows `flags2 & 1`, bit 0x4000 follows
+                // `mode_val > 0` (`VA 0x004e49a3..0x004e4a24`). The snap gate bit
+                // 0x8 is preserved.
+                let mut attr = entity.attr_c1;
+                if p.flags2 & 1 != 0 {
+                    attr |= 0x2;
+                } else {
+                    attr &= !0x2;
+                }
+                if (p.flags2 >> 1) & 0xf > 0 {
+                    attr |= 0x4000;
+                } else {
+                    attr &= !0x4000;
+                }
+                entity.attr_c1 = attr;
             }
             self.stats.updated += 1;
+        }
+
+        // `doing_hint` (`flags1 >> 12`) and its `val8` (`flags1 >> 8 & 0xf`):
+        // hint 1 applies `val8` through the unresolved 0x4abb70 attribute, hint 2 sets
+        // entity flag 0x8000 and `[+0x33dc]` (`VA 0x004e4aa4..0x004e4bda`).
+        let hint = ((p.flags1 >> 12) & 0xf) as u8;
+        let val8 = ((p.flags1 >> 8) & 0xf) as u8;
+        if let Some(entity) = world.get_mut(key) {
+            entity.doing_hint = hint;
+            entity.hint_value = val8;
+            if hint == 2 {
+                entity.entity_flags |= 0x8000;
+                entity.aux_33dc = u32::from(val8);
+            }
+        }
+        if hint == 1 {
+            // TODO(FEAT-11-05D): 0x4abb70's target attribute is unconfirmed.
+            self.stats.unhandled_subcommands += 1;
+        }
+
+        // Bit 30 of `dw2` primes the one-shot snap gate (entity flag 0x10) for the next
+        // `0x25` (`VA 0x004e4c0f..0x004e4c24`).
+        if p.position.flag_bit30 {
+            if let Some(entity) = world.get_mut(key) {
+                entity.entity_flags |= 0x10;
+            }
         }
 
         let delta = (target.x - current_mps.x)
@@ -320,6 +497,11 @@ impl WorldSyncHandler {
         if snap {
             if let Err(error) = world.set_entity_mps_pos(key, target) {
                 tracing::warn!(id = p.id, %error, "0x25 position snap rejected");
+            }
+            // The primed gate is consumed by the snap path (`VA 0x004e4cf4`/`0x004e4e03`);
+            // non-snap packets leave it set for the next `0x25`.
+            if let Some(entity) = world.get_mut(key) {
+                entity.entity_flags &= !0x10;
             }
         } else if !is_local && delta > 50 && doing == NpcDoing::None {
             // The client never issues Run from `0x25`; direct Run sync stays deferred
@@ -352,18 +534,51 @@ impl WorldSyncHandler {
     }
 
     /// `0x6d` `S2C_NpcMinSync` (`VA 0x004e4270`): state-only, never touches position.
+    ///
+    /// Assembly-verified gates: life/flags/attr 1 are non-local only (`VA 0x004e4355`);
+    /// `dir` additionally requires `m_Doing != 5/6` and `m_Kind != 6` (`VA 0x004e453d`);
+    /// bit 14 primes entity flag `0x10`; `value3` (bits `16..18`) is written to attribute
+    /// `0x9b`; `camp_raw` (bits `20..27`) still goes through the unresolved `0x4abb70`.
     fn on_npc_min_sync(&mut self, world: &mut WorldState, p: &S2cNpcMinSync, current_tick: u64) {
         let Some(key) = world.get_by_dw_id(p.id) else {
             self.queue_request(world, p.id, current_tick);
             return;
         };
+        let is_local = world.local_player == Some(key);
+
         if let Some(entity) = world.get_mut(key) {
-            entity.life_percent = p.life_percent;
-            entity.dir = p.dir & 0x3F;
+            if !is_local {
+                entity.life_percent = p.life_percent;
+                if !matches!(entity.doing, NpcDoing::Skill | NpcDoing::Magic)
+                    && entity.kind != NpcKind::Dialoger
+                {
+                    entity.dir = p.dir & 0x3F;
+                }
+                // `FUN_0049bc70(mask, value)` updates entity flags at `+0x3598`.
+                set_flag(&mut entity.entity_flags, 0x20_0000, p.flags.flag2 & 1 != 0);
+                set_flag(&mut entity.entity_flags, 0x800_0000, p.flags.bit29);
+                set_flag(&mut entity.entity_flags, 0x4_0000, p.flags.bit30);
+            }
+            // Attribute 0x9b receives `value3` (bits 16..18) for every entity.
+            entity.camp = p.flags.value3;
+            if p.flags.bit14 {
+                entity.entity_flags |= 0x10;
+            }
             // TODO(FEAT-11-05D): `camp_raw` is deliberately not written to `WorldEntity.camp`.
             // The client applies it through 0x4abb50/0x4abb70, but the target attribute is not
             // confirmed to be KNpc::m_Camp; this is a documented deviation, not a client gap.
             entity.min_flags = p.flags;
+        }
+
+        // Sit/stand correction is non-local only (`VA 0x004e4402`). The client issues
+        // SendCommand(8) or secondary state 0xd; polarity is unresolved (TODO(FEAT-11-05D)).
+        let is_sit = p.flags.bit15;
+        let not_casting = !matches!(
+            world.get(key).map(|entity| entity.doing),
+            Some(NpcDoing::Skill | NpcDoing::Magic)
+        );
+        if !is_local && is_sit != not_casting {
+            self.stats.unhandled_subcommands += 1;
         }
         self.stats.updated += 1;
     }
@@ -488,19 +703,28 @@ impl WorldSyncHandler {
 
     /// `0x26` `S2C_NpcCommandSync` (`VA 0x004e50e0`).
     ///
-    /// Only the evidenced command kinds are mapped (`2` Walk, `3`/`0x19` Skill,
-    /// `1` Stand, `5` + `param1 == -1` skill encoding); every other value is counted
-    /// (`TODO(FEAT-11-05G)`). Parameters are command-specific, not blanket MPS targets.
+    /// Uses the raw `SendCommand` id because the legacy [`NpcCommandKind`] variant names do
+    /// not match the client's numeric command table (`TODO(FEAT-11-05G)`). The local player
+    /// only accepts the ids listed by [`local_player_accepts_command`]
+    /// (`VA 0x004e5118..0x004e51db`); everything else is counted as filtered.
     fn on_npc_command_sync(&mut self, world: &mut WorldState, p: &S2cNpcCommandSync) {
         let Some(key) = world.get_by_dw_id(p.npc_id) else {
             return;
         };
+        let command_id = u8::from(p.cmd_kind);
+        let is_local = world.local_player == Some(key);
+        if is_local && !local_player_accepts_command(command_id) {
+            self.stats.filtered_local_commands += 1;
+            return;
+        }
 
-        match p.cmd_kind {
-            NpcCommandKind::Stand => {
-                self.send(world, key, NpcCommand::Stand);
+        match command_id {
+            // 1 -> SetDoing(0) (`FUN_004a25f0`).
+            0x01 => {
+                self.send(world, key, NpcCommand::None);
             }
-            NpcCommandKind::WalkOrRun => {
+            // 2 -> move-to command sent by `0x25`; parameters are the MPS target.
+            0x02 => {
                 self.send(
                     world,
                     key,
@@ -510,46 +734,49 @@ impl WorldSyncHandler {
                     },
                 );
             }
-            NpcCommandKind::DoSkill | NpcCommandKind::CastSkill2 => {
-                // TODO(FEAT-11-05G): the exact role of the two extra `+0x17`/`+0x1b`
-                // parameters is not fully evidenced; they are treated as skill id/level and
-                // `param_x`/`param_y` as the target.
-                let (skill_id, skill_level) = match p.skill_params {
-                    Some((id, level)) => {
-                        ((id as u32 & 0xFFFF) as u16, ((level as u32) & 0xFF) as u8)
-                    }
-                    None => (
-                        (p.param_z as u32 & 0xFFFF) as u16,
-                        ((p.param_z as u32 >> 24) & 0xFF) as u8,
-                    ),
-                };
+            // 3 / 0x19 -> `FUN_004a2f00`, SetDoing(7) = Attack. The skill id/level come
+            // from `param_z` (`+0x12`): id = low 16 bits, level = bits 16..23
+            // (`VA 0x004a2f00` lines reading `[entity+0x33ac]`). `+0x17`/`+0x1b` are used
+            // for other fields, not skill identity.
+            0x03 | 0x19 => {
+                let packed = p.param_z as u32;
+                let skill_id = (packed & 0xFFFF) as u16;
+                let skill_level = ((packed >> 16) & 0xFF) as u8;
+                if let Some(entity) = world.get_mut(key) {
+                    entity.last_skill_id = skill_id;
+                    entity.last_skill_level = skill_level;
+                }
                 self.send(
                     world,
                     key,
-                    NpcCommand::Skill {
-                        skill_id,
-                        skill_level,
+                    NpcCommand::Attack {
                         target_x: p.param_x,
                         target_y: p.param_y,
                         frames: None,
                     },
                 );
             }
-            NpcCommandKind::Sit if p.param_x == -1 => {
-                // Command 5 with param1 == -1 is a skill encoding: the client calls
-                // 0x51a6a0(1, param3 & 0xffff, (param3 >> 24) & 0xff) and rewrites the
-                // command to 3. There is no movement target, so keep the current facing.
+            // 5 + param1 == -1 is a local-player-only skill encoding: the client calls
+            // 0x51a6a0(1, param3 & 0xffff, (param3 >> 24) & 0xff) and rewrites the id to 3
+            // (`VA 0x0049eced..0x0049ed53`). Keep the current facing.
+            0x05 if p.param_x == -1 => {
+                if !is_local {
+                    self.stats.filtered_local_commands += 1;
+                    return;
+                }
                 let packed = p.param_z as u32;
                 let current = world
                     .get(key)
                     .map_or_else(|| WorldMpsCoord::new_2d(0, 0), WorldEntity::mps_pos);
+                if let Some(entity) = world.get_mut(key) {
+                    entity.last_skill_id = (packed & 0xFFFF) as u16;
+                    entity.last_skill_level = ((packed >> 24) & 0xFF) as u8;
+                }
                 let previous_dir = world.get(key).map_or(0, |entity| entity.dir);
                 let applied = self.send(
                     world,
                     key,
-                    NpcCommand::Skill {
-                        skill_id: (packed & 0xFFFF) as u16,
-                        skill_level: ((packed >> 24) & 0xFF) as u8,
+                    NpcCommand::Attack {
                         target_x: current.x,
                         target_y: current.y,
                         frames: None,
@@ -561,20 +788,132 @@ impl WorldSyncHandler {
                     }
                 }
             }
-            _ => {
-                self.stats.unhandled_subcommands += 1;
+            // 5/6/7 -> Walk/Run/Jump animation handlers; their parameters are frame
+            // durations, not MPS targets (`FUN_004a5720`/`0x4a5790`/`0x4a57e0`).
+            0x05 => {
+                self.send(
+                    world,
+                    key,
+                    NpcCommand::Action {
+                        doing: NpcDoing::Walk,
+                        frames: Some(18),
+                    },
+                );
+            }
+            0x06 => {
+                self.send(
+                    world,
+                    key,
+                    NpcCommand::Action {
+                        doing: NpcDoing::Run,
+                        frames: Some(18),
+                    },
+                );
+            }
+            0x07 => {
+                self.send(
+                    world,
+                    key,
+                    NpcCommand::Action {
+                        doing: NpcDoing::Jump,
+                        frames: Some(18),
+                    },
+                );
+            }
+            // 8 -> `FUN_004a2a60`: SetDoing(5), 0x36 frames, life attribute 2 = 1 and
+            // attribute 0xc1 cleared.
+            0x08 => {
+                if self.send(
+                    world,
+                    key,
+                    NpcCommand::Action {
+                        doing: NpcDoing::Skill,
+                        frames: Some(0x36),
+                    },
+                ) {
+                    if let Some(entity) = world.get_mut(key) {
+                        entity.life_percent = 1;
+                        entity.attr_c1 = 0;
+                    }
+                }
+            }
+            // 9 -> SetDoing(6) (`FUN_004a3f30`).
+            0x09 => {
+                self.send(
+                    world,
+                    key,
+                    NpcCommand::Action {
+                        doing: NpcDoing::Magic,
+                        frames: Some(18),
+                    },
+                );
+            }
+            // 10 -> SetDoing(9), total_frames = param_y (`FUN_004a3ff0`).
+            0x0a => {
+                let frames = u16::try_from(p.param_y).unwrap_or(1).max(1);
+                self.send(world, key, NpcCommand::Hurt { frames });
+            }
+            // 11 -> SetDoing(10), 0x36 frames (`FUN_004a4040`).
+            0x0b => {
+                self.send(world, key, NpcCommand::Death { frames: Some(0x36) });
+            }
+            // 14 -> SetDoing(13) (`FUN_004a40f0`).
+            0x0e => {
+                self.send(
+                    world,
+                    key,
+                    NpcCommand::Action {
+                        doing: NpcDoing::SpecialSkill,
+                        frames: Some(18),
+                    },
+                );
+            }
+            other => {
+                if let Some(doing) = doing_from_command_id(u32::from(other)) {
+                    self.send(
+                        world,
+                        key,
+                        NpcCommand::Action {
+                            doing,
+                            frames: Some(18),
+                        },
+                    );
+                } else {
+                    // TODO(FEAT-11-05G): command 4 (target selection) and unmodelled ids.
+                    self.stats.unhandled_subcommands += 1;
+                }
             }
         }
     }
 
-    /// `0x2a` `S2C_NpcDeathSync` (`VA 0x004e5480`): triggers `SendCommand(DO_DEATH)` and keeps
-    /// the entity alive until `0x29`.
+    /// `0x2a` `S2C_NpcDeathSync` (`VA 0x004e5480`): local-player only.
+    ///
+    /// The handler ignores every non-local entity and sends `SendCommand(8, 0,0,0,0,0,1,0)`,
+    /// whose handler (`FUN_004a2a60`) sets `m_Doing = 5`, `total_frames = 0x36`, life
+    /// attribute 2 = 1 and attribute `0xc1 = 0`. It does **not** send command 11 (`Death`);
+    /// remote NPC death must arrive through `0x26` command 11 instead.
     fn on_npc_death_sync(&mut self, world: &mut WorldState, p: &S2cNpcDeathSync) {
         let Some(key) = world.get_by_dw_id(p.id) else {
             return;
         };
-        if let Ok(true) = world.send_command(key, NpcCommand::Death { frames: None }) {
-            self.stats.updated += 1;
+        if world.local_player != Some(key) {
+            return;
+        }
+        let previous_dir = world.get(key).map_or(0, |entity| entity.dir);
+        let applied = self.send(
+            world,
+            key,
+            NpcCommand::Action {
+                doing: NpcDoing::Skill,
+                frames: Some(0x36),
+            },
+        );
+        if applied {
+            if let Some(entity) = world.get_mut(key) {
+                entity.life_percent = 1;
+                entity.attr_c1 = 0;
+                entity.dir = previous_dir;
+            }
         }
     }
 
@@ -666,6 +1005,15 @@ impl WorldSyncHandler {
             attr_c1: 0,
             duration_ticks: 0,
             min_flags: NpcMinFlags::default(),
+            subworld_index: 0,
+            flags2: 0,
+            doing_hint: 0,
+            hint_value: 0,
+            aux_33dc: 0,
+            initial_command_id: 0,
+            initial_command_params: [0; 5],
+            last_skill_id: 0,
+            last_skill_level: 0,
         };
 
         match world.spawn_entity(entity) {
@@ -684,6 +1032,7 @@ fn apply_player_fields(entity: &mut WorldEntity, p: &S2cPlayerNormalSync) {
     entity.level = u16::from(p.level);
     entity.series = FiveElementSeries::from_raw(p.series as i32);
     entity.camp = p.camp;
+    entity.current_camp = current_camp_from_camp(p.camp);
     if !p.name.is_empty() {
         entity.name.clone_from(&p.name);
     }

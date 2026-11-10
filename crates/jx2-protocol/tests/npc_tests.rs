@@ -67,7 +67,7 @@ fn test_s2c_npc_command_sync_23_and_31_bytes() {
     // 1. Variant 23 bytes (walk/run/stand)
     let move_cmd = S2cNpcCommandSync {
         npc_id: 1024,
-        cmd_kind: NpcCommandKind::WalkOrRun,
+        cmd_kind: NpcCommandKind::MoveTo,
         param_x: 1600,
         param_y: 3200,
         param_z: 0,
@@ -90,7 +90,7 @@ fn test_s2c_npc_command_sync_23_and_31_bytes() {
     // 2. Variant 31 bytes (skill)
     let skill_cmd = S2cNpcCommandSync {
         npc_id: 2048,
-        cmd_kind: NpcCommandKind::DoSkill,
+        cmd_kind: NpcCommandKind::Attack,
         param_x: 1650,
         param_y: 3250,
         param_z: 10,
@@ -112,7 +112,7 @@ fn test_s2c_npc_command_sync_23_and_31_bytes() {
 #[test]
 fn test_c2s_npc_commands() {
     // C2S_NpcCommandSync = 26 bytes, wLength = 25
-    let c2s_cmd = C2sNpcCommandSync::new(NpcCommandKind::DoSkill, 1580, 3240, 0, 101, 202);
+    let c2s_cmd = C2sNpcCommandSync::new(NpcCommandKind::Attack, 1580, 3240, 0, 101, 202);
     assert_eq!(c2s_cmd.opcode(), 0x23);
     assert_eq!(c2s_cmd.w_length(), 25);
 
@@ -145,7 +145,7 @@ fn test_c2s_npc_commands() {
     // C2S_NpcImmedCommandSync = 18 bytes
     let c2s_immed = C2sNpcImmedCommandSync {
         npc_id: 3002,
-        cmd_kind: NpcCommandKind::Stand,
+        cmd_kind: NpcCommandKind::Idle,
         param_x: 1580,
         param_y: 3240,
         param_z: 0,

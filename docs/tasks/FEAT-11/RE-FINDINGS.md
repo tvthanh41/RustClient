@@ -1,6 +1,6 @@
 # FEAT-11 Reverse Engineering Findings (`KSubWorld`, `KRegion`, `KNpcSet`, `KNpc`, `KPlayer` & S2C Sync)
 
-> **Status:** Complete — corrected 2026-11-10 (remaining unknowns tracked in §9)
+> **Status:** Complete â€” corrected 2026-11-10 (remaining unknowns tracked in Â§9)
 > **Scope:** Authoritative binary and asset reverse engineering for [`FEAT-11: World Entity Simulation & State Machine`](../../features/FEAT-11-ENTITY-AND-WORLD-SIM.md).
 > **Compliance:** Strictly follows [`docs/REVERSE_ENGINEERING_WORKFLOW.md`](../../REVERSE_ENGINEERING_WORKFLOW.md) and [`AGENTS.md`](../../../AGENTS.md).
 
@@ -52,7 +52,7 @@ Initialized in `KProtocolProcess::KProtocolProcess` at **`VA 0x004e1760..0x004e1
 | `0x2e` | `0x004e6140` | `-1` (`u32` len at `+1`) | `s2c_objsynctrap` | Triggers ground trap animation (reads `[ecx+1] - 0x20` tail string at `0x004e61e1`) |
 | `0x2f` | `0x004e6350` | `6` (`0x06`) | `s2c_objremove` | Removes ground object (`+0x01: u32 id, +0x05: u8 sound_flag`) |
 | `0x40` | `0x004e54f0` | `25` (`0x19`) | `s2c_npcsyncwithoutpos` | Updates NPC doing/camp/state flags without modifying MPS coordinates |
-| `0x6d` | `0x004e4270` | **`9` (`0x09`)** | `s2c_npcminsync` | `[0x6d, dwID: u32, packed_bits: u32]`: state-only min sync (`life_pct`, `dir`, camp/flags). **No position delta** (see §3.3). |
+| `0x6d` | `0x004e4270` | **`9` (`0x09`)** | `s2c_npcminsync` | `[0x6d, dwID: u32, packed_bits: u32]`: state-only min sync (`life_pct`, `dir`, camp/flags). **No position delta** (see Â§3.3). |
 | `0x7e` | `0x004e5640` | **`21` (`0x15`)** | `s2c_npcmedsync` | Medium NPC state & position sync (`21` bytes, updates or spawns entity) |
 
 ---
@@ -61,7 +61,7 @@ Initialized in `KProtocolProcess::KProtocolProcess` at **`VA 0x004e1760..0x004e1
 
 Cross-referencing the server packers in `SO2GameSvrD_unpacked.bin` with the client handlers in `z_unpacked.exe` uncovered **three critical discrepancies** in earlier FEAT-05 assumptions that **must** be corrected in `crates/jx2-protocol` and `crates/jx2-world`:
 
-### 3.1. Correction 1 — `PackedNpcPosition` Encodes 24-Bit `(mps_x, mps_y)` Pixel Coordinates, NOT `(map_x, off_x, map_y)`
+### 3.1. Correction 1 â€” `PackedNpcPosition` Encodes 24-Bit `(mps_x, mps_y)` Pixel Coordinates, NOT `(map_x, off_x, map_y)`
 
 - **Previous Assumption (`crates/jx2-protocol/src/npc.rs`):** Treated `dw1` and `dw2` as `(map_x: u16, off_x: u8, map_y: u16, life_per: u8, dir: u8)`.
 - **Observed Binary Truth (Confidence: `observed`, 100%):**
@@ -93,7 +93,7 @@ Cross-referencing the server packers in `SO2GameSvrD_unpacked.bin` with the clie
     // 004e3160: sar eax, 0x18        ; dir = (dw2 >> 24) & 0x3F
     ```
 
-### 3.2. Correction 2 — Opcode `0x25` (`S2C_NpcPosMinSync`) Is Fixed 17 Bytes (`0x11`), NOT Variable-Length
+### 3.2. Correction 2 â€” Opcode `0x25` (`S2C_NpcPosMinSync`) Is Fixed 17 Bytes (`0x11`), NOT Variable-Length
 
 - **Previous Assumption (`crates/jx2-protocol/src/opcode.rs`):** Classified `0x25` as `PacketFraming::VariableU16` (`S2cPlayerSync`).
 - **Observed Binary Truth (Confidence: `observed`, 100%):**
@@ -108,13 +108,13 @@ Cross-referencing the server packers in `SO2GameSvrD_unpacked.bin` with the clie
     | `+0x0d` | `u16` | `flags1` | Bits `0..2`: `camp`, Bit `3`: `flag3`, Bit `4`: `is_sit`, Bit `5`: `flag5`, Bit `6`: `flag6`, Bit `7`: `flag7`, Bits `8..11`: `val8`, Bits `12..15`: `doing_hint` |
     | `+0x0f` | `u16` | `flags2` | Bit `0`: `flag0`, Bits `1..4`: `mode_val` |
   - **Handler semantics re-verified `2026-11-10` (LongCat review F7/F8/F15/F16):**
-    - **Entry gate:** `VA 0x004e4906 cmp dword [entity+0x50], 0` / `jge` — a negative region value makes the handler **skip the entity entirely** (no life, no movement, no snap).
-    - **Non-local gate:** `0x004e4938 call 0x409ee0` / `cmp eax,1` / `jz 0x004e4a29` — `life_percent` (attribute `2`, plus a forced attribute `1 = 100`) is **not** applied to the local player.
+    - **Entry gate:** `VA 0x004e4906 cmp dword [entity+0x50], 0` / `jge` â€” a negative region value makes the handler **skip the entity entirely** (no life, no movement, no snap).
+    - **Non-local gate:** `0x004e4938 call 0x409ee0` / `cmp eax,1` / `jz 0x004e4a29` â€” `life_percent` (attribute `2`, plus a forced attribute `1 = 100`) is **not** applied to the local player.
     - **`dir` gate:** `0x004e4be2 call 0x409ee0` / `cmp eax,1` / `jz 0x004e4c0f`, **and** `0x004e4be7`/`0x004e4bf5` require `m_Doing != 5` and `!= 6`, so `SetDir` (`0x48fa90`) runs only for a non-local entity that is not casting/magic.
-    - **Sit/stand correction (`0x004e4a29..0x004e4aa4`):** `not_casting = !(m_Doing == 5 || m_Doing == 6)`; when `flags1` bit `4` (`is_sit`) disagrees with `not_casting`, the client issues local `SendCommand(8, …)` (`is_sit == 0`) or `SendCommand(9, …)` (`is_sit != 0`). The `8`/`9` ↔ sit/stand polarity is unresolved (`TODO(FEAT-11-05D)`).
-    - **Camp ordering (`0x004e4e9d..0x004e4eb8`):** `movzx edx, word [packet+0x0d]` / `and edx, 7` / `push 0x9b` / `call 0x514520` — attribute `0x9b` (`flags1 & 0x7`) is applied **after** the interpolation block, not together with `life`/`dir`.
+    - **Sit/stand correction (`0x004e4a29..0x004e4aa4`):** `not_casting = !(m_Doing == 5 || m_Doing == 6)`; when `flags1` bit `4` (`is_sit`) disagrees with `not_casting`, the client issues local `SendCommand(8, â€¦)` (`is_sit == 0`) or `SendCommand(9, â€¦)` (`is_sit != 0`). The `8`/`9` â†” sit/stand polarity is unresolved (`TODO(FEAT-11-05D)`).
+    - **Camp ordering (`0x004e4e9d..0x004e4eb8`):** `movzx edx, word [packet+0x0d]` / `and edx, 7` / `push 0x9b` / `call 0x514520` â€” attribute `0x9b` (`flags1 & 0x7`) is applied **after** the interpolation block, not together with `life`/`dir`.
 
-### 3.3. Correction 3 — Unknown Entity Recovery via `C2S 0x26` sub-opcode 0 and Remove/Death/Min State Syncs (`0x29`, `0x2a`, `0x6d`)
+### 3.3. Correction 3 â€” Unknown Entity Recovery via `C2S 0x26` sub-opcode 0 and Remove/Death/Min State Syncs (`0x29`, `0x2a`, `0x6d`)
 
 - **Unknown Entity Recovery (`C2S_Notify` = `0x26`, sub-opcode `0`, 6 bytes `[0x26, 0x00, dwID: u32]`):**
   - In `s2c_NpcMinSync` (`0x6d`, `VA 0x004e46e6..0x004e478d`) and `s2c_NpcPosMinSync` (`0x25`, `VA 0x004e4ffa..0x004e50c3`), when `NpcSet.SearchID(dwID)` (`VA 0x00493020`) returns `0` (entity not yet spawned on client):
@@ -128,7 +128,7 @@ Cross-referencing the server packers in `SO2GameSvrD_unpacked.bin` with the clie
 - **`0x2a` (`S2C_NpcDeathSync` at `VA 0x004e5480`):**
   - Fixed `9` bytes: `+0x00` `u8 = 0x2a`, `+0x01` `u32 dwID`, `+0x05` `u32 dwParam`.
   - Looks up `idx = NpcSet.SearchID(dwID)` and transitions the NPC into `DO_DEATH` (`8`).
-- **`0x6d` (`S2C_NpcMinSync` at `VA 0x004e4270`) — state-only sync, no position:**
+- **`0x6d` (`S2C_NpcMinSync` at `VA 0x004e4270`) â€” state-only sync, no position:**
   - Fixed `9` bytes: `+0x00` `u8 = 0x6d`, `+0x01` `u32 dwID`, `+0x05` `u32 packed`.
   - The earlier `dx/dy/doing/life/dir` layout was a mis-disassembly starting mid-instruction at `VA 0x004e42b9`. The real extraction starts at `VA 0x004e42bc`:
     | Mask (`packed`) | Observed use |
@@ -143,9 +143,9 @@ Cross-referencing the server packers in `SO2GameSvrD_unpacked.bin` with the clie
     | `(packed >> 28) & 1` | flag applied via `0x48a0d0(..., 4, ...)` (`VA 0x004e432e`) |
     | `(packed >> 29) & 1` | flag `0x8000000` (`VA 0x004e433a`) |
     | `(packed >> 30) & 1` | flag `0x40000` (`VA 0x004e4346`) |
-  - **`0x6d` contains no `(mps_x, mps_y)` and must not drive interpolation.** `dx/dy`-based interpolation is only valid for `0x25` (see §4).
+  - **`0x6d` contains no `(mps_x, mps_y)` and must not drive interpolation.** `dx/dy`-based interpolation is only valid for `0x25` (see Â§4).
 
-### 3.4. Correction 4 — Opcode `0x7e` (`S2C_NpcMedSync`) Fixed 21 Bytes (`0x15`, `VA 0x004e5640`)
+### 3.4. Correction 4 â€” Opcode `0x7e` (`S2C_NpcMedSync`) Fixed 21 Bytes (`0x15`, `VA 0x004e5640`)
 - **Observed Binary Truth (Confidence: `observed`, 100%):**
   - In `z_unpacked.exe` at `VA 0x004e5640`, reads fixed 21 bytes:
     | Offset | Type | Field | Description / Handler Logic |
@@ -160,13 +160,13 @@ Cross-referencing the server packers in `SO2GameSvrD_unpacked.bin` with the clie
     | `+0x14` | `u8` | `byte_param2` | Reserved / flags (completing 21-byte frame) |
   - If target `dw_id` is not present in local `NpcSet` (`VA 0x004e5722`), spawns a provisional entity via `KNpcSet::Add` (`VA 0x004955b0`) at `(mps_x, mps_y)`; otherwise updates position and state.
 
-### 3.5. Correction 5 — Opcode `0x27` (`S2C_NpcSecondarySync`) Fixed 23 Bytes (`0x17`, `VA 0x004e5270`)
+### 3.5. Correction 5 â€” Opcode `0x27` (`S2C_NpcSecondarySync`) Fixed 23 Bytes (`0x17`, `VA 0x004e5270`)
 - **Observed Binary Truth (Confidence: `observed`, re-verified `2026-11-10`):**
   - Fixed 23-byte secondary **command** sync. `+0x01..+0x04` is **padding, not a header**: the server packer (`SO2GameSvrD_unpacked.bin` `VA 0x00649541..0x00649570`, length argument `0x17` at `VA 0x00649585`) writes only the fields listed below, and the client handler never reads `+0x01..+0x04`. *(Corrected 2026-11-10: the previous `dw_len` / "Packet header length" row was fabricated.)*
     | Offset | Type | Field | Description |
     | :---: | :---: | :--- | :--- |
     | `+0x00` | `u8` | `opcode` | `0x27` |
-    | `+0x01` | `[u8; 4]` | `padding` | **Never written by the server**, never read by the client — not a length/header |
+    | `+0x01` | `[u8; 4]` | `padding` | **Never written by the server**, never read by the client â€” not a length/header |
     | `+0x05` | `u32` | `dw_id` | Target entity network ID |
     | `+0x09` | `u8` | `cmd_state` | Secondary command state; **only `1..=0x14` are dispatched** (see below) |
     | `+0x0a` | `i32` | `param1` | Command-specific (state `9`: source entity `dw_id`; state `0x0e`: target `mps_x`) |
@@ -175,11 +175,11 @@ Cross-referencing the server packers in `SO2GameSvrD_unpacked.bin` with the clie
     | `+0x16` | `u8` | `flag` | When non-zero, the local player is also processed |
   - **Dispatch path:** `VA 0x004e5270` looks up `dw_id`; if the entity is the local player **and** `flag == 0`, the packet is ignored. Otherwise it calls `FUN_0049d170(cmd_state, param1, param2, param3, flag, 0)` (`VA 0x0049d170`), which range-checks `cmd_state` (`cmp dword [ebp-0x894],0x13` / `ja` at `VA 0x0049d299`/`0x0049d2a0`) and jumps through the 20-entry table at `VA 0x0049eb70`, indexed by `cmd_state - 1`. **`cmd_state = 0x17` (23) is out of range and falls through to the epilogue: it does nothing.**
   - **Verified states:**
-    - `9` (`VA 0x0049d957`): **face / turn toward the entity** named by `param1` — entity lookup `0x50ff90` → `GetMpsPos` `0x48f030` ×2 → `GetDirIndex` `0x4afbc0` → `GetDir` `0x48fa70` → `SetDir` `0x48fa90`. There is **no hurt-frame write**; `param1` is an entity id, not a frame count.
+    - `9` (`VA 0x0049d957`): **face / turn toward the entity** named by `param1` â€” entity lookup `0x50ff90` â†’ `GetMpsPos` `0x48f030` Ã—2 â†’ `GetDirIndex` `0x4afbc0` â†’ `GetDir` `0x48fa70` â†’ `SetDir` `0x48fa90`. There is **no hurt-frame write**; `param1` is an entity id, not a frame count.
     - `0x0e` (14, `VA 0x0049e026`): **forced position move** via `SetMpsPos` (`VA 0x0050f2e0`), the same helper used by `0x25`.
   - `0x27` therefore does **not** drive `NpcCommand::Hurt` / `NpcCommand::KnockBack`; both were unsupported inferences. Remaining states `1..=0x14` are tracked in `TODO(FEAT-11-05H)`.
 
-### 3.6. Correction 6 — Authoritative S2C Opcode Table Discrepancies & Debt Tracking (`0x2b..0x2f`)
+### 3.6. Correction 6 â€” Authoritative S2C Opcode Table Discrepancies & Debt Tracking (`0x2b..0x2f`)
 Cross-referencing the client handler registration function `KProtocolProcess::KProtocolProcess` at `VA 0x004e181a` (`0xe0b60`) and `g_nProtocolSize` (`VA 0x008F758C`) with `crates/jx2-protocol/src/opcode.rs` revealed major semantic misnomers introduced during earlier exploratory work:
 1. **`0x22` is `s2c_syncworld` (14 bytes), NOT `CurPlayerSync`:**
    - Handler at `VA 0x004e2830` reads `subworld_id: u32` (`+1`), `region_id: u32` (`+5`), and `weather: u8` (`+9`). The legacy `S2cCurPlayerSync` with `player_id/status/camp` was semantically wrong and must be replaced by `S2cSyncWorld`.
@@ -196,7 +196,7 @@ Cross-referencing the client handler registration function `KProtocolProcess::KP
 
 ### 3.7. Verified `0x24`, `0x40`, `0x7e` & `0x23` Field Offsets (`FEAT-11` scope, corrected `2026-11-10`)
 
-The following offsets were re-verified from both `z_unpacked.exe` and `SO2GameSvrD_unpacked.bin`. Fields not listed are explicitly deferred to §9.
+The following offsets were re-verified from both `z_unpacked.exe` and `SO2GameSvrD_unpacked.bin`. Fields not listed are explicitly deferred to Â§9.
 
 **`0x24` `S2C_NpcNormalSync` (minimum `300 + name_len` bytes, `VA 0x004e3050` / `0x006495a0`):**
 
@@ -240,7 +240,7 @@ The following offsets were re-verified from both `z_unpacked.exe` and `SO2GameSv
 
 - **Correction `2026-11-10`:** ~~Previously wrote *"Not in 0x24 (verified): camp, life, doing, tong/stall strings."*~~ That claim was **false**: `0x24` explicitly carries `camp` (`+0x42`), `state_byte` (`+0x3c` -> table `0x00875200`), `command_params` (`+0x43..+0x57`), `tong_name`/`tong_title`/`stall_name` (`+0x7e`/`+0x9e`/`+0xeb`), `secondary_name` (`+0xcb`), the full paperdoll region `+0x19..+0x3a` (including `+0x27/+0x28/+0x2a/+0x2c` and `+0x2e..+0x3a`), and `life_percent`/`dir` in `PackedNpcPosition::dw2`. Residual TODOs in `TODO(FEAT-11-05A)` cover only high-level slot-to-item semantics and minor speed/flag bytes (`stats_3d_41`, `aux_flags_57_5d`, `aux_c7`).
 - **`INITIAL_DOING_TABLE` caveat (`2026-11-10`):** the 29-entry `INITIAL_DOING_TABLE` at `VA 0x00875200` holds **`KNpc` command ids**, not `NpcDoing` values. Entry `27` is `30` (dword at `VA 0x0087526C` = `1E 00 00 00`), which is **outside** the `NpcDoing` range `0..=28` and would silently collapse to `Stand` if routed through `NpcDoing::from_u8`. See `TODO(FEAT-11-05I)`.
-- **Duplicate-`dw_id` behaviour:** the handler never searches for an existing entity — it resolves the template and unconditionally calls `KNpcSet::Add` (`VA 0x004955b0`) then `SetID` (`VA 0x00470a20`). Any Rust-side "update on duplicate" is a deliberate robustness deviation, not client behaviour.
+- **Duplicate-`dw_id` behaviour:** the handler never searches for an existing entity â€” it resolves the template and unconditionally calls `KNpcSet::Add` (`VA 0x004955b0`) then `SetID` (`VA 0x00470a20`). Any Rust-side "update on duplicate" is a deliberate robustness deviation, not client behaviour.
 
 **`0x40` `S2C_NpcSyncWithoutPos` (25 bytes, `SO2GameSvrD` `VA 0x0064abca..0x0064acdc`, `z_unpacked.exe` `VA 0x004e54f0..0x004e5540`):**
 
@@ -252,7 +252,7 @@ Corrected 2026-11-10: `+0x09` and `+0x0d` pack **per-axis 24-bit coordinates** r
 | `+0x05` | `u32` | `npc_setting_idx` (provisional spawn) |
 | `+0x09` | `u32` | `(mps_x & 0x00FF_FFFF) \| ((life_percent as u32) << 24)` |
 | `+0x0d` | `u32` | `(mps_y & 0x00FF_FFFF) \| ((duration_s as u32) << 24)` (`client_ticks = duration_s * 18`) |
-| `+0x11..+0x18` | `[u8; 8]` | state/flags, field map **deferred** (§9) |
+| `+0x11..+0x18` | `[u8; 8]` | state/flags, field map **deferred** (Â§9) |
 
 **`0x7e` `S2C_NpcMedSync` (21 bytes, `VA 0x004e5640`):**
 
@@ -262,9 +262,9 @@ Corrected 2026-11-10: `+0x09` and `+0x0d` pack **per-axis 24-bit coordinates** r
 | `+0x05` | `u32` | `(mps_x & 0x00FF_FFFF) \| ((life_percent as u32) << 24)` (`0x004e56a6 -> 0x00514520(2, life)`) |
 | `+0x09` | `u32` | `(mps_y & 0x00FF_FFFF) \| ((dir as u32) << 24)` (`0x004e56b8 -> 0x0048fa90(dir)`) |
 | `+0x0d` | `u32` | `related_id` (looked up through `NpcSet.SearchID`, `VA 0x004e5668`) |
-| `+0x11` | `u16` | `word_param` (opaque, §9) |
-| `+0x13` | `u8` | `byte_param1` (opaque, §9) |
-| `+0x14` | `u8` | `byte_param2` (opaque, §9) |
+| `+0x11` | `u16` | `word_param` (opaque, Â§9) |
+| `+0x13` | `u8` | `byte_param1` (opaque, Â§9) |
+| `+0x14` | `u8` | `byte_param2` (opaque, Â§9) |
 
 **`0x23` `S2C_PlayerNormalSync` (273 bytes, `VA 0x004e2a90`):**
 
@@ -275,21 +275,21 @@ Corrected 2026-11-10: `+0x09` and `+0x0d` pack **per-axis 24-bit coordinates** r
 
 ## 4. Client Rubber-Banding & Position Interpolation Thresholds (`VA 0x004e4c3a..0x004e4e9d`)
 
-Inside `s2c_NpcPosMinSync` (`0x25`, `VA 0x004e4c3a..0x004e4e9d`). `s2c_NpcMinSync` (`0x6d`) does **not** carry position and is excluded from interpolation (see §3.3).
+Inside `s2c_NpcPosMinSync` (`0x25`, `VA 0x004e4c3a..0x004e4e9d`). `s2c_NpcMinSync` (`0x6d`) does **not** carry position and is excluded from interpolation (see Â§3.3).
 
 1. **Current Position Query:**
    - Calls `KNpc::GetMpsPos(&cur_mps_x, &cur_mps_y)` (`VA 0x0049d460`).
    - Computes `abs_dx = |cur_mps_x - target_mps_x|` and `abs_dy = |cur_mps_y - target_mps_y|`.
 2. **Common snap gates (evaluated for both local and remote, `VA 0x004e4c71..0x004e4c9e`):**
-   - `cmp dword [entity+0x58], 0` / `jl snap` (`VA 0x004e4c74`) — negative region index.
-   - `push 0x10; call 0x422620` (`VA 0x004e4c7f`) — `0x422620(mask)` returns `(*(u32 *)(entity+0x3598) & mask) != 0`, so this is `[entity+0x3598] & 0x10`.
-   - `push 0xc1; mov ecx,[entity]; add ecx,0x2f4; call 0x421fc0; and eax,8` (`VA 0x004e4c96`) — attribute `0xc1` reads `*(u32 *)(attribute_base + 0xc1*4)`, i.e. the **word at `entity+0x5f8`, bit `0x8`**.
+   - `cmp dword [entity+0x58], 0` / `jl snap` (`VA 0x004e4c74`) â€” negative region index.
+   - `push 0x10; call 0x422620` (`VA 0x004e4c7f`) â€” `0x422620(mask)` returns `(*(u32 *)(entity+0x3598) & mask) != 0`, so this is `[entity+0x3598] & 0x10`.
+   - `push 0xc1; mov ecx,[entity]; add ecx,0x2f4; call 0x421fc0; and eax,8` (`VA 0x004e4c96`) â€” attribute `0xc1` reads `*(u32 *)(attribute_base + 0xc1*4)`, i.e. the **word at `entity+0x5f8`, bit `0x8`**.
    - Any failed gate routes to the snap path (`0x004e4ca4`), never to the walk path.
 3. **Remote Entities (`KNpc::IsPlayer()` != local player, `VA 0x004e4c3a..0x004e4d96`):**
    - **Hard Snap Threshold (`> 200` MPS units = `0xc8`):**
      - If `abs_dx > 200 || abs_dy > 200`, calls `KNpc::SetMpsPos(target_mps_x, target_mps_y)` (`VA 0x004a5bf0`) to teleport immediately to the server coordinate and rebind the `KRegion`.
    - **Walk Interpolation Threshold (`50 < delta <= 200` MPS units = `0x32`..`0xc8` at `VA 0x004e4d29..0x004e4d96`):**
-     - Requires **`m_Doing == 0` (`do_none`)**: `push 0x0` / `call 0x422660` at `VA 0x004e4d55`. `0x422660` returns `*(u32 *)(entity+0xfc) == arg`, so `do_none` (`0`) — **not** `do_stand` (`1`) — is the walk gate. Any other doing state (including `do_stand`) jumps to `0x004e4d96` and **skips movement** (does not interrupt an ongoing attack, cast, or hurt).
+     - Requires **`m_Doing == 0` (`do_none`)**: `push 0x0` / `call 0x422660` at `VA 0x004e4d55`. `0x422660` returns `*(u32 *)(entity+0xfc) == arg`, so `do_none` (`0`) â€” **not** `do_stand` (`1`) â€” is the walk gate. Any other doing state (including `do_stand`) jumps to `0x004e4d96` and **skips movement** (does not interrupt an ongoing attack, cast, or hurt).
      - If `m_Doing == 0`, pushes constant `0x2` (`DO_WALK`) at `VA 0x004e4d8c`:
        ```x86asm
        4e4d84: mov  ecx, [ebp-0x28] ; target_mps_y
@@ -320,8 +320,8 @@ Inside `s2c_NpcPosMinSync` (`0x25`, `VA 0x004e4c3a..0x004e4e9d`). `s2c_NpcMinSyn
 - **Sub-Cell Fixed-Point Offset (`m_OffX`, `m_OffY`):**
   - Stored in `Q16.10` fixed-point within a cell: `1 MPS unit = 1024 (0x400)` sub-cell units (`<< 10`).
   - Full cell width/height (`32` MPS units) = `32 * 1024 = 32,768 (0x8000)` sub-cell units.
-  - Reconstructed from `KNpc::MoveOneStep` (`VA 0x004A5A00`: the cell wrap is `m_MapX ± 16`,
-    `m_MapY ± 32`, `m_OffX/m_OffY ± 0x8000`) and `KRegion::Init` (`VA 0x005AD3B0`: origin
+  - Reconstructed from `KNpc::MoveOneStep` (`VA 0x004A5A00`: the cell wrap is `m_MapX Â± 16`,
+    `m_MapY Â± 32`, `m_OffX/m_OffY Â± 0x8000`) and `KRegion::Init` (`VA 0x005AD3B0`: origin
     `(rx << 9, ry << 10)`):
     > **Correction (2026-11-09):** the earlier citations `KSubWorld::Mps2Map (VA 0x0052BC60)` /
     > `Map2Mps (VA 0x0052BC00)` are **not** function entries in `z_unpacked.exe`; that address range
@@ -380,13 +380,13 @@ Inside `s2c_NpcPosMinSync` (`0x25`, `VA 0x004e4c3a..0x004e4e9d`). `s2c_NpcMinSyn
   3. `\settings\npc\npc_settings.ini` (`VA 0x00872f20`), `\settings\npc\npc_replace_name_old.txt` (`VA 0x008730e4`), and `\settings\npc\npc_replace_name_new.txt` (`VA 0x0087310c`).
 
 **Data source (verified from the shipped PAKs):**
-- `settings_c.pak` → `\settings\npcs.txt` = **54 columns**, 635,528 bytes (newer localized table; priority 3 in `package.ini`, and the highest readable copy once the `update_c.pak` hex payload is deferred).
-- `settings.pak` → `\settings\npcs.txt` = **53 columns**, 621,395 bytes (not listed in `package.ini`; legacy/localized copy).
-- `update_c.pak` → `\settings\npcs.txt` = 1,278,944 bytes of **ASCII hex text** (`1F8B01CF…`), not a plain TSV. The current VFS returns it verbatim; decoding it is **deferred** (see §9).
+- `settings_c.pak` â†’ `\settings\npcs.txt` = **54 columns**, 635,528 bytes (newer localized table; priority 3 in `package.ini`, and the highest readable copy once the `update_c.pak` hex payload is deferred).
+- `settings.pak` â†’ `\settings\npcs.txt` = **53 columns**, 621,395 bytes (not listed in `package.ini`; legacy/localized copy).
+- `update_c.pak` â†’ `\settings\npcs.txt` = 1,278,944 bytes of **ASCII hex text** (`1F8B01CFâ€¦`), not a plain TSV. The current VFS returns it verbatim; decoding it is **deferred** (see Â§9).
 - The file is **mixed-encoding**: Vietnamese names/headers are TCVN3; `NpcResType`/`ReplaceRes` cells are GBK Chinese. Whole-file `decode_auto` will mangle one side; decode per column.
 
 **KTabFile row semantics (verified from `KNpcTemplate::Init`):**
-- Physical layout: 1 header line + **7 value-legend rows** (`0=NPC chiến đấu`, `1=Kim`, …) + data rows. Data starts at physical line 9 (1-based).
+- Physical layout: 1 header line + **7 value-legend rows** (`0=NPC chiáº¿n Ä‘áº¥u`, `1=Kim`, â€¦) + data rows. Data starts at physical line 9 (1-based).
 - `KTabFile::GetValue` uses **1-based columns**; the legends are part of the column definition block and are **not** data rows.
 - `KNpcTemplate::Init` iterates KTabFile data rows starting at **row 2** and assigns `TemplateId = row_index - 1`; row 1 is never loaded. A Rust parser must reproduce this, not treat every physical TSV line as a template.
 
@@ -395,22 +395,22 @@ Inside `s2c_NpcPosMinSync` (`0x25`, `VA 0x004e4c3a..0x004e4e9d`). `s2c_NpcMinSyn
 | 1-Based Col | Actual Header (shipped table) | Template Offset | Type | Verified Use |
 | :---: | :--- | :---: | :---: | :--- |
 | `1` | `Name` (may be `STR_*` key) | `+0x04` | `[char; 64]` | Display-name key / name; some rows are localization keys, not literal text |
-| `2` | `Loại hình NPC` (Kind) | `+0x44` | `i8` | `NpcKind` (see §6.2) |
-| `3` | `Ngũ hành phòng ngự` | `+0x4c` | `i8` | Defense five-element series |
-| `4` | `Ngũ hành tấn công` | `+0x4d` | `i8` | Attack five-element series |
-| `5` | `Sinh lực` | `+0x48` | `i32` | Max HP |
-| `6` | `Tốc độ di chuyển` | `+0x4e` | `u8` | Walk speed |
-| `7` | `Thời gian phục hồi` | `+0x4f` | `u8` | Timing value (semantic deferred) |
-| `8` | `Duy trì thời gian nộ tránh` | `+0x50` | `u8` | Timing value (semantic deferred) |
-| `9` | `Duy trì thời gian phòng ngự` | `+0x51` | `u8` | Timing value (semantic deferred) |
+| `2` | `Loáº¡i hÃ¬nh NPC` (Kind) | `+0x44` | `i8` | `NpcKind` (see Â§6.2) |
+| `3` | `NgÅ© hÃ nh phÃ²ng ngá»±` | `+0x4c` | `i8` | Defense five-element series |
+| `4` | `NgÅ© hÃ nh táº¥n cÃ´ng` | `+0x4d` | `i8` | Attack five-element series |
+| `5` | `Sinh lá»±c` | `+0x48` | `i32` | Max HP |
+| `6` | `Tá»‘c Ä‘á»™ di chuyá»ƒn` | `+0x4e` | `u8` | Walk speed |
+| `7` | `Thá»i gian phá»¥c há»“i` | `+0x4f` | `u8` | Timing value (semantic deferred) |
+| `8` | `Duy trÃ¬ thá»i gian ná»™ trÃ¡nh` | `+0x50` | `u8` | Timing value (semantic deferred) |
+| `9` | `Duy trÃ¬ thá»i gian phÃ²ng ngá»±` | `+0x51` | `u8` | Timing value (semantic deferred) |
 | `11` | `NpcResType` | `+0x60` | `[char; 80]` | **GBK** body/monster type passed to `KNpcRes` |
-| `12` | `更换资源类型` / ReplaceRes | `+0xb0` | `[char; 80]` | Optional secondary resource override (**GBK**) |
-| `13` | `Chí mạng` | `+0x102` | `i16` | Combat stat, not walk speed |
-| `14..20` | `Nộ tránh`, `Tổng tấn công vật lý`, … | `+0x104..+0x114` | `i16` | Combat stats; **not** walk/run/jump speeds |
-| `24` | `Loại AI` | — | — | Not parsed by FEAT-11 (deferred) |
-| `38` | `Số lượng vật rơi` | — | — | Not parsed by FEAT-11 (deferred) |
+| `12` | `æ›´æ¢èµ„æºç±»åž‹` / ReplaceRes | `+0xb0` | `[char; 80]` | Optional secondary resource override (**GBK**) |
+| `13` | `ChÃ­ máº¡ng` | `+0x102` | `i16` | Combat stat, not walk speed |
+| `14..20` | `Ná»™ trÃ¡nh`, `Tá»•ng táº¥n cÃ´ng váº­t lÃ½`, â€¦ | `+0x104..+0x114` | `i16` | Combat stats; **not** walk/run/jump speeds |
+| `24` | `Loáº¡i AI` | â€” | â€” | Not parsed by FEAT-11 (deferred) |
+| `38` | `Sá»‘ lÆ°á»£ng váº­t rÆ¡i` | â€” | â€” | Not parsed by FEAT-11 (deferred) |
 
-- **Correction:** the previous claim that `+0x106/+0x108/+0x10a` are Walk/Run/Jump speeds was wrong. Those offsets are combat stats (`Chí mạng`, `Nộ tránh`, physical attack, …). The template walk speed is **`+0x4e` (col 6)**. Run/jump speeds are not present in `npcs.txt`; use `player_setting.ini` for the local player and engine fallbacks (`12/20`) for NPCs, with a tracked TODO.
+- **Correction:** the previous claim that `+0x106/+0x108/+0x10a` are Walk/Run/Jump speeds was wrong. Those offsets are combat stats (`ChÃ­ máº¡ng`, `Ná»™ trÃ¡nh`, physical attack, â€¦). The template walk speed is **`+0x4e` (col 6)**. Run/jump speeds are not present in `npcs.txt`; use `player_setting.ini` for the local player and engine fallbacks (`12/20`) for NPCs, with a tracked TODO.
 - `+0x100` `Stature` and `+0x10c..+0x110` attack/cast/hurt frames from the earlier table are **not verified** against the shipped table; FEAT-11 must use safe defaults and not claim them.
 
 ### 6.2. `KNpc` Key Field Offsets (`z_unpacked.exe`)
@@ -452,7 +452,7 @@ Inside `s2c_NpcPosMinSync` (`0x25`, `VA 0x004e4c3a..0x004e4e9d`). `s2c_NpcMinSyn
 In `z_unpacked.exe`, `KNpc` uses a 29-entry `NpcDoing` (`0..28`) state machine. The function pointer table is located at `VA 0x008733f8` (file offset `0x4733f8`), and state transition priority guards are enforced by `CanChangeDoing` (`VA 0x0049ee20`).
 
 #### 7.1.1. Detailed 29-State Behavior Matrix (Simulation Semantics + Binary Handler Notes)
-> **RE Clarification (2026-11-10):** State handlers in `0x008733f8` such as `0x004a6b60`, `0x004a6700`, `0x004a6720`, and `0x004a6730` contain no movement stepping code themselves—they only advance animation frames (`0x4a08b0`) or call `OnStand` (`0x4a25f0`). Actual per-tick movement stepping is executed via `0x004a5830` → `0x0048f090` → `0x005b0670` (or direct `KNpc::MoveOneStep` calls at `0x004a5a00` during special dashes/walks).
+> **RE Clarification (2026-11-10):** State handlers in `0x008733f8` such as `0x004a6b60`, `0x004a6700`, `0x004a6720`, and `0x004a6730` contain no movement stepping code themselvesâ€”they only advance animation frames (`0x4a08b0`) or call `OnStand` (`0x4a25f0`). Actual per-tick movement stepping is executed via `0x004a5830` â†’ `0x0048f090` â†’ `0x005b0670` (or direct `KNpc::MoveOneStep` calls at `0x004a5a00` during special dashes/walks).
 
 | Wire `m_Doing` | Identifier | Handler VA | Category | Entry Behavior | Per-Tick (18 TPS) Simulation Behavior | Exit Condition | Interruptibility / Priority |
 | :---: | :--- | :---: | :--- | :--- | :--- | :--- | :--- |
@@ -556,7 +556,7 @@ In `z_unpacked.exe`, direction vectors are indexed by a 64-step circle (`0..63`)
    $$\text{step\_off\_y} = \text{DIR64\_SIN\_Q10}[\text{dir}] \times \text{speed}$$
    If working in MPS instead, divide by `1024` **and** shift back by `10` when writing the offset:
    $$\text{step\_mps} = \frac{\text{DIR64\_COS\_Q10}[\text{dir}] \times \text{speed}}{1024},\qquad \text{new\_off} = m\_OffX + (\text{step\_mps} \ll 10)$$
-   The previous spec mixed these two forms (`/1024` then adding to `m_OffX`), which would make movement **1024× too slow**. Do not repeat that.
+   The previous spec mixed these two forms (`/1024` then adding to `m_OffX`), which would make movement **1024Ã— too slow**. Do not repeat that.
 2. **Arrival & Destination Snap (Rust `move_one_step` wrapper / controller layer):** Distance comparison is performed in squared MPS (`dist_sq <= speed_sq`); if within one step, the Rust wrapper snaps directly to `(target_mps_x, target_mps_y)` (preventing residual error from 64-direction quantized trigonometry on diagonal walks) and transitions to `Stand`. (In `z_unpacked.exe`, the movement path `0x004a5830 -> 0x0048f090 -> 0x005b0670` checks arrival proximity via `0x005b0cb0` and invokes `OnStand` `0x004a25f0` when within threshold).
 3. Add `(step_off_x, step_off_y)` to `(m_OffX, m_OffY)` (`0..0x7FFF` per cell):
    - `m_MapX += new_off_x >> 15`, `m_OffX = new_off_x & 0x7FFF`.
@@ -573,13 +573,13 @@ In `z_unpacked.exe`, direction vectors are indexed by a 64-step circle (`0..63`)
 ## 8. 18 TPS Simulation Tick Loop (`VA 0x004f1900`) & Overhead Nameplates (`VA 0x00493450`, `VA 0x004ab530`)
 
 ### 8.1. Fixed-Step 18 TPS Simulation Loop (`KSubWorldSet::MainLoop` at `VA 0x004f1900`)
-- Increments `m_nLoopRate` (`+0x00`) by `1` every simulation tick (`1000 / 18 ≈ 55.555 ms`, `GAME_FPS = 18`).
+- Increments `m_nLoopRate` (`+0x00`) by `1` every simulation tick (`1000 / 18 â‰ˆ 55.555 ms`, `GAME_FPS = 18`).
 - Calls `Player.Activate()` (`VA 0x00501b90`) and `KSubWorld::Activate()` (`VA 0x0052bf70`), which iterates `m_Region[0..8]` calling `KRegion::Activate()` (`VA 0x005af0f0`).
 
 ### 8.2. Authoritative Entity Relation & Overhead Nameplate Colors (`VA 0x00493390`, `VA 0x00493450`, `VA 0x004f6dc0`)
 
-#### 8.2.1. Static 16×16 Kind Relation Table (`VA 0x008f8160`, File Offset `0x4f8160`)
-- In `z_unpacked.exe`, base relation between entities is governed by a static 16×16 matrix of `u32` flags located in `.data` at `VA 0x008f8160` (file offset **`0x4f8160`**, i.e. `VA - 0x400000`; the earlier `0x4f7560` was a typo).
+#### 8.2.1. Static 16Ã—16 Kind Relation Table (`VA 0x008f8160`, File Offset `0x4f8160`)
+- In `z_unpacked.exe`, base relation between entities is governed by a static 16Ã—16 matrix of `u32` flags located in `.data` at `VA 0x008f8160` (file offset **`0x4f8160`**, i.e. `VA - 0x400000`; the earlier `0x4f7560` was a typo).
 - Accessed at `VA 0x00493432`: `eax = kind1 << 6` (stride `64` bytes = `16` `u32`s), `edx = kind2`, resulting in `Table[kind1 * 16 + kind2]`.
 - Dumped binary table (`16 x 16` matrix):
   ```
@@ -671,18 +671,30 @@ These are intentionally **not** guessed into the specs; FEAT-11 scopes them out 
 | `TODO(FEAT-11-05A)` | `0x24` high-level equipment slot-to-item mapping & remaining `stats_3d_41`/`aux_*` bytes *(camp, `state_byte`, `command_params`, `tong_name`/`tong_title`/`stall_name`, `secondary_name`, and full `+0x19..+0x3a` equipment bytes decoded 2026-11-10)* | Apply decoded `camp`/guild/stall/initial doing/`NpcNormalEquipRaw` in Task-11-05; map visual slot IDs in FEAT-14/16 |
 | `TODO(FEAT-11-05B)` | `0x40` bytes `+0x11..+0x18` state flags | Provisional spawn only; do not apply unknown state bits |
 | `TODO(FEAT-11-05C)` | `0x7e` `related_id`/`word_param`/`byte_param1/2` semantics *(note: `life_percent` & `dir` in `+0x05`/`+0x09` MSBs decoded 2026-11-10)* | Position + `life_percent` + `dir` + provisional spawn; aux fields opaque |
-| `TODO(FEAT-11-05D)` | `0x6d` bits `16..18`, `20..27`, `28..30` semantics (camp-like value unresolved — the client **does** apply `camp_raw` through `0x4abb50`/`0x4abb70`, but the target attribute is unconfirmed), `0x25` sit/stand `8`/`9` polarity, and the 18-tick cooldown interval | Apply `life_percent`, `dir`; enforce bit-20 invariant; keep `camp_raw` raw *(documented deviation from the client, not a client absence)*; record the sit/stand discrepancy without issuing a command |
+| `TODO(FEAT-11-05D)` | `0x6d` bits `16..18`, `20..27`, `28..30` semantics (camp-like value unresolved â€” the client **does** apply `camp_raw` through `0x4abb50`/`0x4abb70`, but the target attribute is unconfirmed), `0x25` sit/stand `8`/`9` polarity, and the 18-tick cooldown interval | Apply `life_percent`, `dir`; enforce bit-20 invariant; keep `camp_raw` raw *(documented deviation from the client, not a client absence)*; record the sit/stand discrepancy without issuing a command |
 | `TODO(FEAT-11-05E)` | `0x23` local-player initial position (handler never calls `SetMpsPos`; `WorldEntity.spatial` is a non-`Option` `MapCellCoord`) | Spawn at the default region `(0,0)`/cell `(0,0)`; first `0x25` snap positions the player |
 | `TODO(FEAT-11-05F)` | Direct `Run` command source (`0x26`/`0x60`/`0x61`) | `0x26` cmd 2 maps to `Walk`; `Run` remains synthetic-only until verified |
 | `TODO(FEAT-11-05G)` | `0x26` `NpcCommandKind` numeric table (client `SendCommand` `VA 0x0049ebd0` / pre-check `VA 0x0049ee20`): only `1 Stand`, `2 Walk`, `3`/`0x19` `Skill`, and `5`+`param1 == -1` (skill encoding, rewritten to `3`) have evidence; the server also emits `0x16` (`VA 0x005bb91d`) and `0x17` (`VA 0x005bb9e2`), and the client itself uses `8`/`9` for sit/stand toggling (so `8 => Attack` is unsupported) | Map only the verified subset in `WorldSyncHandler`; count everything else in `stats.unhandled_subcommands` |
 | `TODO(FEAT-11-05H)` | `0x27` secondary states `1..=0x14` other than `9` (face-source) and `0x0e` (forced move), plus the `GetDirIndex` (`VA 0x004afbc0`) argument order and the role of `param3` | Apply only `9`/`0x0e`; ignore `0x17` (out of range) and count the rest |
-| `TODO(FEAT-11-05I)` | `INITIAL_DOING_TABLE[27] = 30` (`VA 0x0087526C`) is outside `NpcDoing` (`0..=28`) and collapses to `Stand` through `NpcDoing::from_u8`; the table stores **command ids**, not doing states | Keep the raw command id from `initial_doing_from_state_byte`; do not pass entry `27` through `from_u8`; resolve command→doing translation in FEAT-11-06 |
+| `TODO(FEAT-11-05I)` | `INITIAL_DOING_TABLE[27] = 30` (`VA 0x0087526C`) is outside `NpcDoing` (`0..=28`) and collapses to `Stand` through `NpcDoing::from_u8`; the table stores **command ids**, not doing states | Keep the raw command id from `initial_doing_from_state_byte`; do not pass entry `27` through `from_u8`; resolve commandâ†’doing translation in FEAT-11-06 |
 | `TODO(FEAT-11-04A)` | `0x21`/`0x39` sub-commands `0..=13` / `0x48` (`Fixed(5)`) / `0x55` (`Fixed(25)`) / `0x60..=0x69` (`0x67` -> `Unverified0x67`) residual opcode audit *(`0x20` `SyncTime` 9B, `0x28` `u32` len + `msg_type`, `0x31` `u32` len resolved 2026-11-10)* | Framing & verified fields aligned (`0x28`/`0x31`/`0x39` `u32`, `0x48`=5B, `0x55`=25B); residual payloads deferred |
 | `TODO(FEAT-11-06-ANIM)` / `TODO(FEAT-11-06A/B)` | Missing `LogicalAction` clips; pet master resolution; peace-mode source | Approximate actions, base table for pets, treat peace mode as Neutral |
 | ~~`TODO(FEAT-11-02A)`~~ | **Resolved 2026-11-09:** `0x22` `dwRegionIdx` is the packed `RegionId`. `LoadMap` (`VA 0x005541F0`) unpacks `rx = id & 0xFFFF`, `ry = id >> 16`; `FUN_005AD3B0` repacks `(ry << 16) | (rx & 0xFFFF)`. | Closed; covered by `golden_test_packed_region_id_matches_disassembly` (Task-11-02 AC-12). |
 | `TODO(FEAT-12-OBJECTS-MISSILES)` | `0x2b..0x2f` object/missile codecs | Tracked framing (`0x2b` 21B, `0x2c` var `u32`, `0x2d` 6B, `0x2e` var `u32`, `0x2f` 6B); routed to `RawUnknown` |
-| `TODO(FEAT-11-01A)` | `update_c.pak` `npcs.txt` is ASCII-hex/encoded; VFS returns it verbatim | Load `settings_c.pak` → `settings.pak`; defer `update_c` decoding |
+| `TODO(FEAT-11-01A)` | `update_c.pak` `npcs.txt` is ASCII-hex/encoded; VFS returns it verbatim | Load `settings_c.pak` â†’ `settings.pak`; defer `update_c` decoding |
 | `TODO(FEAT-11-01B)` | `npcs.txt` columns `7..9` timing semantics, col 24 AI type, col 38 drop count, `STR_*` name resolution via `npc_replace_name_*.txt` | Parse only verified columns; leave others unparsed |
 | `TODO(FEAT-11-01C)` | Run/jump speeds, stature, attack/cast/hurt frames for NPC templates | Use engine fallbacks (`12/20`, `0`, `12/10/20`) and document them |
 
 
+
+### 3.8. Review Re-verification (`2026-11-10`) â€” `0x24`/`0x25`/`0x26`/`0x2a`/`0x6d`
+
+All addresses below were re-derived from the canonical `z_unpacked.exe` (Ghidra 12.1.4) during the Task-11-05 review; decompiled evidence is retained under `rea_work/feat11_review_*`.
+
+- **`0x24` initial `state_byte` is a `SendCommand` id, not an `NpcDoing` value (`VA 0x004e3662..0x004e36f7`).** The 29-entry table at `0x00875200` stores ids; `SendCommand` (dispatcher `0x0049f6b0`) maps ids to doing via each handler's `FUN_0049d090(n)`: `1->0`, `2->1`, `3/0x19->7`, `5->2`, `6->3`, `7->4`, `8->5`, `9->6`, `10->9`, `11->10`, `14->13`, `15->17`, `17->19`, `19->20`, `20->21`, `21->22`, `22->23`, `23->24`, `26->25`, `27->28`, `29->26`, `30->27`; `4` changes no doing and `0x0c/0x0d/0x10/0x1c` reach the default `SetDoing(0)` handler. `command_params[0..4]` are forwarded and are command-specific.
+- **`0x24` ignores the packed `life_percent` (`VA 0x004e3050`)**: only `mps_x`/`mps_y`/`dir` are extracted; the equipment block `+0x19..+0x3a` is applied only when `m_Kind == 5` (`VA 0x004e32d0`), while kind `13` latches `+0x57 & 1` into entity flag `0x40000000`.
+- **`0x24`/`0x23` camp mapping**: `FUN_00495fc0` (`VA 0x00495fc0`, table `0x00873134`) derives `m_CurrentCamp` from `m_Camp`; `FUN_00496230` (`VA 0x00496230`, table `0x00873158`, values `0..3`) writes `+0xac`, which is **not** a walk speed.
+- **`0x25` review additions**: `+0x50` (`m_SubWorldIndex`) `< 0` skips the whole handler (`VA 0x004e4903`); `dw2` bit 30 primes entity flag `0x10` (`VA 0x004e4c0f`); `flags2` is stored at `+0xf8` (`VA 0x004e4914`) and drives attr `0xc1` bits `0x2`/`0x4000` (`VA 0x004e49a3..0x004e4a24`); `doing_hint` (`flags1 >> 12`) applies `val8` (hint 1) or sets flag `0x8000` + `[+0x33dc]` (hint 2) at `VA 0x004e4aa4..0x004e4bda`. `0x25` never writes attr bit `0x8`, so the claim that it â€œrefreshesâ€ that gate bit is not confirmed.
+- **`0x26` command semantics (`VA 0x004e50e0`, `VA 0x0049ebd0`)**: the local player only forwards ids `{1,5,6,7,0x0a,0x0b,0x0e,0x11,0x12,0x15,0x16,0x17,0x18,0x19}`; `5` + `param1 == -1` is a local-only skill encoding rewritten to id `3`; skill id/level for id `3`/`0x19` come from `param_z` (`+0x12`, low 16 bits / bits `16..23`), while `+0x17`/`+0x1b` feed other fields. Id `2` is the move-to command, `5/6/7` are Walk/Run/Jump animations, `8` is the local death-like command, `10` Hurt, `11` Death, `14` SpecialSkill.
+- **`0x2a` (`VA 0x004e5480`)**: local-player only; it calls `SendCommand(8,...)`, whose handler (`FUN_004a2a60`) sets `SetDoing(5)`, `total_frames = 0x36`, life attribute `2 = 1` and attribute `0xc1 = 0`. It does not send command `11` (`Death`); remote NPC death must arrive as `0x26` id `11`.
+- **`0x6d` (`VA 0x004e4270`)**: life/flags are non-local only (`VA 0x004e4355`); `dir` requires non-local + `doing != 5/6` + `kind != 6` (`VA 0x004e453d`); bit 14 primes entity flag `0x10`; `value3` (bits `16..18`) writes attribute `0x9b`, not `camp_raw`.

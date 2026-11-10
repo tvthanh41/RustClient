@@ -128,6 +128,40 @@ fn pos_min(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
+fn pos_min_full(
+    id: u32,
+    mps_x: u32,
+    mps_y: u32,
+    life_percent: u8,
+    dir: u8,
+    flags1: u16,
+    flags2: u16,
+    flag_bit30: bool,
+) -> ServerPacket {
+    ServerPacket::NpcPosMinSync(S2cNpcPosMinSync {
+        id,
+        position: PackedNpcPosition {
+            mps_x,
+            mps_y,
+            life_percent,
+            dir,
+            flag_bit30,
+        },
+        flags1,
+        flags2,
+    })
+}
+
+fn min_sync(id: u32, life_percent: u8, dir: u8, flags: NpcMinFlags) -> ServerPacket {
+    ServerPacket::NpcMinSync(S2cNpcMinSync {
+        id,
+        life_percent,
+        dir,
+        flags,
+    })
+}
+
 fn player_sync(id: u32, name: &str) -> ServerPacket {
     ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
         player_id: id,
@@ -243,7 +277,7 @@ fn npc_normal_sync_spawns_from_setting_idx_and_applies_name() {
     deliver(
         &mut world,
         &mut handler,
-        npc_spawn(500, (4 << 16) | 9, 1024, 2048, "Cọc gỗ", 3, 1, 77, 12, 0),
+        npc_spawn(500, (4 << 16) | 9, 1024, 2048, "Cọc gỗ", 5, 1, 77, 12, 0),
         0,
     );
 
@@ -251,10 +285,17 @@ fn npc_normal_sync_spawns_from_setting_idx_and_applies_name() {
     let entity = world.get(key).unwrap();
     assert_eq!(entity.template_id, 4);
     assert_eq!(entity.level, 9);
-    assert_eq!(entity.kind, NpcKind::MonsterLow);
+    assert_eq!(entity.kind, NpcKind::Player);
     assert_eq!(entity.series, FiveElementSeries::Wood);
     assert_eq!(entity.camp, 5);
-    assert_eq!(entity.life_percent, 77);
+    assert_eq!(
+        entity.current_camp, 5,
+        "camp 5 maps through the 0x873134 table"
+    );
+    assert_eq!(
+        entity.life_percent, 100,
+        "0x24 never applies the packed life field"
+    );
     assert_eq!(entity.dir, 12);
     assert_eq!(entity.name, "Cọc gỗ");
     assert_eq!(entity.title, "Hiệp khách");
@@ -263,9 +304,10 @@ fn npc_normal_sync_spawns_from_setting_idx_and_applies_name() {
     assert_eq!(entity.stall_name, "Sạp");
     assert_eq!(
         entity.doing,
-        NpcDoing::Stand,
-        "state_byte 0 -> command 1 Stand"
+        NpcDoing::None,
+        "state_byte 0 -> command id 1 -> SetDoing(0)"
     );
+    assert_eq!(entity.initial_command_id, 1);
     assert_eq!(entity.equipment.slots_19_21, [1, 2, 3, 4, 5]);
     assert_eq!(entity.equipment.packed_23, 0x1234);
     assert_eq!(entity.equipment.extra_slots, [21, 22, 23, 24, 25, 26]);
@@ -287,8 +329,7 @@ fn npc_normal_sync_spawns_from_setting_idx_and_applies_name() {
     assert_eq!(entity.template_id, 9999);
     assert_eq!(entity.name, "Ghost");
 
-    // Entry 27 of INITIAL_DOING_TABLE is command id 30, outside NpcDoing: the entity is kept
-    // but the unmappable initial command is counted, never collapsed silently to Stand.
+    // Entry 27 of INITIAL_DOING_TABLE is command id 30 -> SetDoing(27) = RunAttackMagic.
     let before = handler.stats.unhandled_subcommands;
     deliver(
         &mut world,
@@ -296,20 +337,22 @@ fn npc_normal_sync_spawns_from_setting_idx_and_applies_name() {
         npc_spawn(502, (4 << 16) | 1, 64, 64, "Cmd30", 3, 0, 100, 0, 27),
         0,
     );
-    assert_eq!(handler.stats.unhandled_subcommands, before + 1);
-    assert!(world.get_by_dw_id(502).is_some());
+    assert_eq!(handler.stats.unhandled_subcommands, before);
+    let entity = world.get(world.get_by_dw_id(502).unwrap()).unwrap();
+    assert_eq!(entity.initial_command_id, 30);
+    assert_eq!(entity.doing, NpcDoing::RunAttackMagic);
 
     // Duplicate dw_id updates in place (deliberate Rust-side deviation from KNpcSet::Add).
     deliver(
         &mut world,
         &mut handler,
-        npc_spawn(500, (4 << 16) | 9, 1100, 2100, "Updated", 3, 1, 40, 20, 0),
+        npc_spawn(500, (4 << 16) | 9, 1100, 2100, "Updated", 5, 1, 40, 20, 0),
         0,
     );
     assert_eq!(world.entity_count(), 3);
     let entity = world.get(world.get_by_dw_id(500).unwrap()).unwrap();
     assert_eq!(entity.name, "Updated");
-    assert_eq!(entity.life_percent, 40);
+    assert_eq!(entity.life_percent, 100, "0x24 update must not write life");
     assert_eq!(mps_of(&world, 500), (1100, 2100));
 
     // `0x23` can bind an entity that `0x24` already created as a remote player, without
@@ -558,21 +601,49 @@ fn remove_sync_spares_local_player_and_death_keeps_entity() {
         npc_spawn(9, (4 << 16) | 1, 64, 64, "Doomed", 4, 0, 100, 0, 0),
         4,
     );
+    // 0x2a is local-player-only: remote entities ignore it.
     deliver(
         &mut world,
         &mut handler,
         ServerPacket::NpcDeathSync(S2cNpcDeathSync { id: 9, param: 1 }),
         5,
     );
-    let key = world.get_by_dw_id(9).expect("0x2a must keep the entity");
+    assert_eq!(
+        world.get(world.get_by_dw_id(9).unwrap()).unwrap().doing,
+        NpcDoing::None,
+        "0x2a must ignore non-local entities"
+    );
+
+    // Remote death arrives through 0x26 command 11 (SetDoing(10)).
+    deliver(
+        &mut world,
+        &mut handler,
+        command(9, NpcCommandKind::Death, 0, 0, 0, None),
+        6,
+    );
+    let key = world
+        .get_by_dw_id(9)
+        .expect("command 11 must keep the entity");
     assert_eq!(world.get(key).unwrap().doing, NpcDoing::Death);
     assert_eq!(world.entity_count(), 2, "death never removes an entity");
+
+    // 0x2a on the local player runs command 8: doing 5, 0x36 frames, life = 1.
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcDeathSync(S2cNpcDeathSync { id: 7, param: 0 }),
+        7,
+    );
+    let local = world.get(world.local_player.unwrap()).unwrap();
+    assert_eq!(local.doing, NpcDoing::Skill);
+    assert_eq!(local.life_percent, 1);
+    assert_eq!(local.total_frames, 0x36);
 
     deliver(
         &mut world,
         &mut handler,
         ServerPacket::NpcRemoveSync(S2cNpcRemoveSync { id: 9 }),
-        6,
+        8,
     );
     assert!(
         world.get_by_dw_id(9).is_none(),
@@ -805,12 +876,13 @@ fn command_and_secondary_syncs_dispatch_fsm_commands() {
         npc_spawn(21, (4 << 16) | 1, 68, 100, "Source", 4, 0, 100, 0, 0),
         0,
     );
+    deliver(&mut world, &mut handler, player_sync(7, "Hero"), 0);
 
     // 0x26 cmd 2 -> Walk with the raw MPS target.
     deliver(
         &mut world,
         &mut handler,
-        command(20, NpcCommandKind::WalkOrRun, 200, 180, 0, None),
+        command(20, NpcCommandKind::MoveTo, 200, 180, 0, None),
         1,
     );
     let key = world.get_by_dw_id(20).unwrap();
@@ -818,44 +890,93 @@ fn command_and_secondary_syncs_dispatch_fsm_commands() {
     assert_eq!(entity.doing, NpcDoing::Walk);
     assert_eq!(entity.target_mps, Some((200, 180)));
 
-    // 0x26 cmd 3 -> Skill, using the two extra parameters as id/level.
+    // 0x26 cmd 3 -> Attack (SetDoing(7)); skill id/level come from `param_z` (+0x12),
+    // not from the extra +0x17/+0x1b parameters (which are deliberately bogus here).
     set_doing(&mut world, 20, NpcDoing::Stand);
     deliver(
         &mut world,
         &mut handler,
-        command(20, NpcCommandKind::DoSkill, 300, 200, 0, Some((101, 2))),
+        command(
+            20,
+            NpcCommandKind::Attack,
+            300,
+            200,
+            101 | (2 << 16),
+            Some((999, 9)),
+        ),
         2,
     );
     let entity = world.get(world.get_by_dw_id(20).unwrap()).unwrap();
-    assert_eq!(entity.doing, NpcDoing::Skill);
+    assert_eq!(entity.doing, NpcDoing::Attack);
+    assert_eq!(entity.last_skill_id, 101);
+    assert_eq!(entity.last_skill_level, 2);
     assert_eq!(entity.total_frames, 18);
 
-    // 0x26 cmd 5 + param1 == -1 -> Skill encoding; facing is preserved.
+    // 0x26 cmd 5 + param1 == -1 is local-player-only: remote entities ignore it.
     set_doing(&mut world, 20, NpcDoing::Stand);
-    world.get_mut(world.get_by_dw_id(20).unwrap()).unwrap().dir = 21;
+    let filtered_before = handler.stats.filtered_local_commands;
     deliver(
         &mut world,
         &mut handler,
-        command(20, NpcCommandKind::Sit, -1, 0, 7 | (3 << 24), None),
+        command(20, NpcCommandKind::Walk, -1, 0, 7 | (3 << 24), None),
         3,
     );
-    let entity = world.get(world.get_by_dw_id(20).unwrap()).unwrap();
-    assert_eq!(entity.doing, NpcDoing::Skill);
-    assert_eq!(entity.dir, 21);
-
-    // 0x26 unverified kinds (8 = Attack is really the client's sit/stand toggle) are counted.
-    set_doing(&mut world, 20, NpcDoing::Stand);
-    let before = handler.stats.unhandled_subcommands;
-    deliver(
-        &mut world,
-        &mut handler,
-        command(20, NpcCommandKind::Attack, 0, 0, 0, None),
-        4,
+    assert_eq!(
+        handler.stats.filtered_local_commands,
+        filtered_before + 1,
+        "non-local self-skill must be filtered"
     );
-    assert_eq!(handler.stats.unhandled_subcommands, before + 1);
     assert_eq!(
         world.get(world.get_by_dw_id(20).unwrap()).unwrap().doing,
         NpcDoing::Stand
+    );
+
+    // The same encoding on the local player rewrites cmd 5 -> 3 (Attack) and keeps facing.
+    world.get_mut(world.local_player.unwrap()).unwrap().dir = 21;
+    deliver(
+        &mut world,
+        &mut handler,
+        command(7, NpcCommandKind::Walk, -1, 0, 7 | (3 << 24), None),
+        3,
+    );
+    let local = world.get(world.local_player.unwrap()).unwrap();
+    assert_eq!(local.doing, NpcDoing::Attack);
+    assert_eq!(local.dir, 21);
+    assert_eq!(local.last_skill_id, 7);
+    assert_eq!(local.last_skill_level, 3);
+
+    // 0x26 cmd 8 -> SetDoing(5), 0x36 frames, life attribute 2 = 1, attr 0xc1 = 0.
+    set_doing(&mut world, 20, NpcDoing::Stand);
+    deliver(
+        &mut world,
+        &mut handler,
+        command(20, NpcCommandKind::LocalDeath, 0, 0, 0, None),
+        4,
+    );
+    let entity = world.get(world.get_by_dw_id(20).unwrap()).unwrap();
+    assert_eq!(entity.doing, NpcDoing::Skill);
+    assert_eq!(entity.total_frames, 0x36);
+    assert_eq!(entity.life_percent, 1);
+    // Restore the remote entity for the 0x27 checks below.
+    world
+        .get_mut(world.get_by_dw_id(20).unwrap())
+        .unwrap()
+        .life_percent = 100;
+    set_doing(&mut world, 20, NpcDoing::Stand);
+
+    // Local player filters command ids the client does not forward (e.g. 2 = move-to).
+    let filtered_before = handler.stats.filtered_local_commands;
+    deliver(
+        &mut world,
+        &mut handler,
+        command(7, NpcCommandKind::MoveTo, 200, 200, 0, None),
+        4,
+    );
+    assert_eq!(handler.stats.filtered_local_commands, filtered_before + 1);
+    assert_eq!(
+        world.get(world.local_player.unwrap()).unwrap().doing,
+        NpcDoing::Attack,
+        "filtered command must not change local doing"
     );
 
     // 0x27 state 9 -> face the source entity (source is west of the target).
@@ -950,4 +1071,168 @@ fn command_and_secondary_syncs_dispatch_fsm_commands() {
         9,
     );
     assert_eq!(mps_of(&world, 7), (700, 700));
+}
+
+#[test]
+fn pos_min_state_flags_and_secondary_gates() {
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::new();
+
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(30, (4 << 16) | 1, 100, 100, "Gate", 4, 0, 100, 0, 0),
+        0,
+    );
+
+    // flags2 bit0 -> attribute 0xc1 bit 0x2; mode_val > 0 -> bit 0x4000.
+    // flags1 bit4 is the client's "not sitting" state; a standing entity must set it,
+    // otherwise the sit/stand correction path fires.
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min_full(30, 100, 100, 90, 0, 0x10, 1 | (3 << 1), false),
+        1,
+    );
+    let entity = world.get(world.get_by_dw_id(30).unwrap()).unwrap();
+    assert_ne!(entity.attr_c1 & 0x2, 0);
+    assert_ne!(entity.attr_c1 & 0x4000, 0);
+    assert_eq!(entity.flags2, 1 | (3 << 1));
+
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min_full(30, 100, 100, 90, 0, 0x10, 0, false),
+        2,
+    );
+    let entity = world.get(world.get_by_dw_id(30).unwrap()).unwrap();
+    assert_eq!(entity.attr_c1 & 0x2, 0);
+    assert_eq!(entity.attr_c1 & 0x4000, 0);
+
+    // doing_hint 2 sets entity flag 0x8000 and stores val8 at +0x33dc.
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min_full(30, 100, 100, 90, 0, (2 << 12) | (7 << 8) | 0x10, 0, false),
+        3,
+    );
+    let entity = world.get(world.get_by_dw_id(30).unwrap()).unwrap();
+    assert_ne!(entity.entity_flags & 0x8000, 0);
+    assert_eq!(entity.aux_33dc, 7);
+    assert_eq!(entity.doing_hint, 2);
+    assert_eq!(entity.hint_value, 7);
+
+    // doing_hint 1 applies val8 through the unresolved 0x4abb70 attribute: counted.
+    let before = handler.stats.unhandled_subcommands;
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min_full(30, 100, 100, 90, 0, (1 << 12) | (5 << 8) | 0x10, 0, false),
+        4,
+    );
+    assert_eq!(handler.stats.unhandled_subcommands, before + 1);
+    assert_eq!(
+        world
+            .get(world.get_by_dw_id(30).unwrap())
+            .unwrap()
+            .hint_value,
+        5
+    );
+
+    // flag_bit30 primes the one-shot entity flag 0x10; the *next* packet must snap.
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min_full(30, 110, 100, 90, 0, 0, 0, true),
+        5,
+    );
+    let entity = world.get(world.get_by_dw_id(30).unwrap()).unwrap();
+    assert_ne!(entity.entity_flags & 0x10, 0);
+    assert_eq!(
+        mps_of(&world, 30),
+        (100, 100),
+        "primer packet must not snap"
+    );
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min_full(30, 120, 100, 90, 0, 0, 0, false),
+        6,
+    );
+    assert_eq!(mps_of(&world, 30), (120, 100));
+    assert_eq!(
+        world
+            .get(world.get_by_dw_id(30).unwrap())
+            .unwrap()
+            .entity_flags
+            & 0x10,
+        0
+    );
+
+    // m_SubWorldIndex < 0 skips the whole handler (no life, no position).
+    world
+        .get_mut(world.get_by_dw_id(30).unwrap())
+        .unwrap()
+        .subworld_index = -1;
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min_full(30, 500, 100, 10, 0, 0, 0, false),
+        7,
+    );
+    let entity = world.get(world.get_by_dw_id(30).unwrap()).unwrap();
+    assert_eq!(mps_of(&world, 30), (120, 100));
+    assert_eq!(entity.life_percent, 90, "subworld gate must skip life");
+    world
+        .get_mut(world.get_by_dw_id(30).unwrap())
+        .unwrap()
+        .subworld_index = 0;
+
+    // 0x6d: local player skips life/dir.
+    deliver(&mut world, &mut handler, player_sync(31, "Local"), 0);
+    assert_eq!(
+        world.get(world.local_player.unwrap()).unwrap().current_camp,
+        1
+    );
+    deliver(
+        &mut world,
+        &mut handler,
+        min_sync(31, 10, 20, NpcMinFlags::default()),
+        8,
+    );
+    let local = world.get(world.local_player.unwrap()).unwrap();
+    assert_eq!(local.life_percent, 100);
+    assert_eq!(local.dir, 0);
+
+    // 0x6d: dir is skipped for Dialogers even when not casting.
+    world.get_mut(world.get_by_dw_id(30).unwrap()).unwrap().kind = NpcKind::Dialoger;
+    world.get_mut(world.get_by_dw_id(30).unwrap()).unwrap().dir = 10;
+    deliver(
+        &mut world,
+        &mut handler,
+        min_sync(30, 50, 25, NpcMinFlags::default()),
+        9,
+    );
+    let entity = world.get(world.get_by_dw_id(30).unwrap()).unwrap();
+    assert_eq!(entity.life_percent, 50);
+    assert_eq!(entity.dir, 10, "Dialoger dir must not be overwritten");
+
+    // 0x6d flag bits map into entity flag 0x3598 and value3 into attribute 0x9b (camp).
+    let flags = NpcMinFlags {
+        bit14: true,
+        bit15: false,
+        value3: 3,
+        flag2: 3,
+        camp_raw: 1,
+        bit28: false,
+        bit29: true,
+        bit30: true,
+    };
+    deliver(&mut world, &mut handler, min_sync(30, 50, 25, flags), 10);
+    let entity = world.get(world.get_by_dw_id(30).unwrap()).unwrap();
+    assert_ne!(entity.entity_flags & 0x20_0000, 0);
+    assert_ne!(entity.entity_flags & 0x800_0000, 0);
+    assert_ne!(entity.entity_flags & 0x4_0000, 0);
+    assert_ne!(entity.entity_flags & 0x10, 0);
+    assert_eq!(entity.camp, 3);
 }

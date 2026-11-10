@@ -108,7 +108,7 @@ fn test_dispatcher_dispatch_all_s2c_types() {
     // 5. NpcCommandSync (0x26, 23B)
     let p5 = ServerPacket::NpcCommandSync(S2cNpcCommandSync {
         npc_id: 2001,
-        cmd_kind: NpcCommandKind::WalkOrRun,
+        cmd_kind: NpcCommandKind::MoveTo,
         param_x: 100,
         param_y: 200,
         param_z: 0,
@@ -272,15 +272,14 @@ fn test_dispatcher_dispatch_all_c2s_types() {
     let mut dispatcher = ProtocolDispatcher::new();
 
     // 1. PlayerAddProperty (0x28, 11B)
-    let c1 = ClientPacket::PlayerAddProperty(
-        C2sPlayerAddProperty::new(10, 20, 30, 40, 50).unwrap(),
-    );
+    let c1 =
+        ClientPacket::PlayerAddProperty(C2sPlayerAddProperty::new(10, 20, 30, 40, 50).unwrap());
     let b1 = dispatcher.encode_c2s(&c1).unwrap();
     assert_eq!(dispatcher.decode_c2s(&b1).unwrap(), c1);
 
     // 2. NpcCommandSync (0x23, 26B, wLength = 25)
     let c2 = ClientPacket::NpcCommandSync(C2sNpcCommandSync::new(
-        NpcCommandKind::WalkOrRun,
+        NpcCommandKind::MoveTo,
         150000,
         250000,
         0,
@@ -293,7 +292,7 @@ fn test_dispatcher_dispatch_all_c2s_types() {
     // 3. NpcImmedCommandSync (0x24, 18B)
     let c3 = ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync {
         npc_id: 1001,
-        cmd_kind: NpcCommandKind::Stand,
+        cmd_kind: NpcCommandKind::Idle,
         param_x: 0,
         param_y: 0,
         param_z: 0,
@@ -336,7 +335,8 @@ fn test_dispatcher_dispatch_all_c2s_types() {
     assert_eq!(dispatcher.decode_c2s(&b9).unwrap(), c9);
 
     // 10. PlayerSelectResult (0x65, >=18B)
-    let c10 = ClientPacket::PlayerSelectResult(C2sPlayerSelectResult::new(1, 100, 200, 300, vec![1, 2]));
+    let c10 =
+        ClientPacket::PlayerSelectResult(C2sPlayerSelectResult::new(1, 100, 200, 300, vec![1, 2]));
     let b10 = dispatcher.encode_c2s(&c10).unwrap();
     assert_eq!(dispatcher.decode_c2s(&b10).unwrap(), c10);
 
@@ -488,7 +488,7 @@ fn test_dispatcher_e2e_integration_with_jx2_net() {
 
     // 2. Client gửi lệnh di chuyển C2sNpcCommandSync (26B, wLength = 25) ngược lại cho Server
     let move_cmd = ClientPacket::NpcCommandSync(C2sNpcCommandSync::new(
-        NpcCommandKind::WalkOrRun,
+        NpcCommandKind::MoveTo,
         150000,
         250000,
         0,
@@ -508,7 +508,10 @@ fn test_dispatcher_e2e_integration_with_jx2_net() {
     // Server framer nhận
     let mut server_framer = PacketFramer::new(FramerMode::Standard);
     server_framer.feed(&client_framed);
-    let server_raw_frame = server_framer.poll_next().unwrap().expect("Server gets frame");
+    let server_raw_frame = server_framer
+        .poll_next()
+        .unwrap()
+        .expect("Server gets frame");
 
     // Server giải mã
     let mut server_dec_payload = server_raw_frame.payload.to_vec();

@@ -165,6 +165,15 @@ impl PartialEq<NpcDoing> for u8 {
 /// Commands dispatched to an entity to trigger actions or state transitions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NpcCommand {
+    /// `SendCommand` id `1`: the handler sets `m_Doing = 0` (no action).
+    None,
+    /// Applies an evidenced `SendCommand` handler state without inventing a movement
+    /// target (used by `0x26` command ids whose parameters are animation/duration data,
+    /// not MPS targets).
+    Action {
+        doing: NpcDoing,
+        frames: Option<u16>,
+    },
     Stand,
     Walk {
         target_mps_x: i32,
