@@ -494,7 +494,10 @@ fn skill_interrupted_by_hurt_while_magic_uninterruptible() {
         )
         .unwrap());
 
-    // Knockback is blocked during Skill cast (VA 0x0049ee48..0x0049ee5d)
+    // Death and Knockback are blocked during Skill cast (VA 0x0049ee48..0x0049ee5d: only Hurt allowed!)
+    assert!(!world
+        .send_command(key, NpcCommand::Death { frames: None })
+        .unwrap());
     assert!(!world
         .send_command(
             key,
@@ -534,7 +537,10 @@ fn skill_interrupted_by_hurt_while_magic_uninterruptible() {
         .expect("send_command succeeds");
     assert_eq!(world.get(key).unwrap().doing, NpcDoing::Magic);
 
-    // Neither Hurt, KnockBack, nor Walk can interrupt Magic!
+    // Neither Hurt, Death, KnockBack, nor Walk can interrupt Magic!
+    assert!(!world
+        .send_command(key, NpcCommand::Death { frames: None })
+        .unwrap());
     assert!(!world
         .send_command(key, NpcCommand::Hurt { frames: 5 })
         .unwrap());

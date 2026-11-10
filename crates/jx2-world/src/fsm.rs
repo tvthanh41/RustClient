@@ -233,30 +233,30 @@ pub fn can_change_doing(
         return matches!(cmd, NpcCommand::Revive { .. });
     }
 
-    // Death command always interrupts any non-death state (VA 0x0049ee64).
-    if matches!(cmd, NpcCommand::Death { .. }) {
-        return true;
-    }
-
     // Skill casting (m_Doing == 5) at VA 0x0049ee3f..0x0049ee4c:
-    // allows ONLY Hurt (nDoing == 9), and rejects everything else (including KnockBack).
+    // allows ONLY Hurt (cmd == 9), and rejects everything else (including Death and KnockBack).
     if current_doing == NpcDoing::Skill && cur_frame < total_frames.max(1) {
         return matches!(cmd, NpcCommand::Hurt { .. });
     }
 
     // Magic casting (m_Doing == 6) at VA 0x0049ee4e..0x0049ee5f:
-    // unconditionally returns 0 (uninterruptible by damage, knockback, or voluntary commands).
+    // unconditionally returns 0 (uninterruptible by damage, death, knockback, or voluntary commands).
     if current_doing == NpcDoing::Magic && cur_frame < total_frames.max(1) {
         return false;
     }
 
+    // Death (cmd 8) and Hurt (cmd 9) unconditionally interrupt all other states (VA 0x0049ee64..0x0049ee70).
+    if matches!(cmd, NpcCommand::Death { .. } | NpcCommand::Hurt { .. }) {
+        return true;
+    }
+
     // While Hurt is actively staggering the entity (cur_frame < total_frames):
     // voluntary actions (Walk, Run, Jump, Sit, Attack, Skill, Magic, Stand) are blocked.
-    // Consecutive Hurt, KnockBack, and Revive are allowed.
+    // Consecutive Hurt is handled above; KnockBack and Revive are allowed.
     if current_doing == NpcDoing::Hurt && cur_frame < total_frames.max(1) {
         return matches!(
             cmd,
-            NpcCommand::Hurt { .. } | NpcCommand::KnockBack { .. } | NpcCommand::Revive { .. }
+            NpcCommand::KnockBack { .. } | NpcCommand::Revive { .. }
         );
     }
 
