@@ -62,38 +62,39 @@ pub fn decode_sex_and_series(b: u8) -> (RoleSex, FiveElementsSeries) {
 
 /// Gói tin `S2C_PlayerNormalSync` (`0x23`, 273 bytes chuẩn 2021)
 ///
-/// Đồng bộ toàn diện thông tin nhân vật của người chơi: Kinh nghiệm 64-bit (`nExp`),
-/// 5 chỉ số tiềm năng cơ bản và hiện tại, vị trí bản đồ, tiền bạc và các chuỗi danh xưng.
+/// Layout re-derived from `FUN_004e2a90` (`z_unpacked.exe`): the client reads a 5 x `u16`
+/// stat block at `+0x15..+0x1f`, then four 32-bit fields (`+0x1f`, `+0x23` = current life
+/// via attribute 2, `+0x27`, `+0x2b` = current mana via attribute `0xf`), three `u16`
+/// fields, and the map/money/string blocks. The previous `remain_point + 10 x u16 stats +
+/// PK` split misaligned everything from `+0x15` onward.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct S2cPlayerNormalSync {
     pub player_id: u32,
     pub sex: RoleSex,
     pub series: FiveElementsSeries,
     pub level: u8,
-    pub raw_09_0c: [u8; 4],
-    /// Kinh nghiệm người chơi 64-bit chuẩn 2021 (VA 0x00648bae offset +0x0d)
-    pub exp: i64,
-    /// Điểm tiềm năng chưa cộng
-    pub remain_point: u16,
-    // 5 chỉ số cơ bản gốc
-    pub base_strength: u16,
-    pub base_dexterity: u16,
-    pub base_vitality: u16,
-    pub base_energy: u16,
-    pub base_insight: u16,
-    // 5 chỉ số hiện tại (đã cộng trang bị/buff)
-    pub cur_strength: u16,
-    pub cur_dexterity: u16,
-    pub cur_vitality: u16,
-    pub cur_energy: u16,
-    pub cur_insight: u16,
-    // Trạng thái PK & Phe phái
-    pub pk_value: i32,
-    pub cur_pk: u8,
-    pub fight_mode: u8,
+    pub raw_09: u8,
+    /// `m_Camp` (`+0x0a`).
     pub camp: u8,
-    pub tong_rank: u8,
-    pub reserved_33: [u8; 2],
+    pub raw_0b: u8,
+    pub raw_0c: u8,
+    /// 64-bit experience (`+0x0d`, read as two dwords by the client).
+    pub exp: i64,
+    /// Five `u16` stats at `+0x15..+0x1f` (semantics not individually confirmed).
+    pub stat_15: u16,
+    pub stat_17: u16,
+    pub stat_19: u16,
+    pub stat_1b: u16,
+    pub stat_1d: u16,
+    pub field_1f: u32,
+    /// Current life (`+0x23`, applied as attribute 2 by the client).
+    pub life: u32,
+    pub field_27: u32,
+    /// Current mana (`+0x2b`, applied as attribute `0xf` by the client).
+    pub mana: u32,
+    pub field_2f: u16,
+    pub field_31: u16,
+    pub field_33: u16,
     // Vị trí không gian
     pub map_x: i32,
     pub map_y: i32,
@@ -104,12 +105,14 @@ pub struct S2cPlayerNormalSync {
     // Chuỗi thông tin TCVN3 (tự động chuyển sang UTF-8)
     pub tong_name: String,
     pub tong_title: String,
-    pub tong_camp: u8,
-    pub repute: i32,
+    /// `+0x87` dword (guild figure/emblem word).
+    pub tong_field: u32,
+    /// `+0x8b` byte (guild flag).
+    pub tong_flag: u8,
     pub title: String,
     pub name: String,
     pub nick_name: String,
-    // 37 bytes trường mở rộng phiên bản 2021
+    /// 37 bytes trường mở rộng phiên bản 2021 (`+0xec..+0x111`).
     pub extended_fields: [u8; 37],
 }
 
@@ -128,31 +131,25 @@ impl EncodePacket for S2cPlayerNormalSync {
         writer.write_u32_le(self.player_id);
         writer.write_u8(encode_sex_and_series(self.sex, self.series));
         writer.write_u8(self.level);
-        writer.write_fixed_array(self.raw_09_0c);
-        writer.write_i64_le(self.exp);
-        writer.write_u16_le(self.remain_point);
-
-        // 5 chỉ số cơ bản
-        writer.write_u16_le(self.base_strength);
-        writer.write_u16_le(self.base_dexterity);
-        writer.write_u16_le(self.base_vitality);
-        writer.write_u16_le(self.base_energy);
-        writer.write_u16_le(self.base_insight);
-
-        // 5 chỉ số hiện tại
-        writer.write_u16_le(self.cur_strength);
-        writer.write_u16_le(self.cur_dexterity);
-        writer.write_u16_le(self.cur_vitality);
-        writer.write_u16_le(self.cur_energy);
-        writer.write_u16_le(self.cur_insight);
-
-        // PK & Phe
-        writer.write_i32_le(self.pk_value);
-        writer.write_u8(self.cur_pk);
-        writer.write_u8(self.fight_mode);
+        writer.write_u8(self.raw_09);
         writer.write_u8(self.camp);
-        writer.write_u8(self.tong_rank);
-        writer.write_fixed_array(self.reserved_33);
+        writer.write_u8(self.raw_0b);
+        writer.write_u8(self.raw_0c);
+        writer.write_i64_le(self.exp);
+
+        writer.write_u16_le(self.stat_15);
+        writer.write_u16_le(self.stat_17);
+        writer.write_u16_le(self.stat_19);
+        writer.write_u16_le(self.stat_1b);
+        writer.write_u16_le(self.stat_1d);
+
+        writer.write_u32_le(self.field_1f);
+        writer.write_u32_le(self.life);
+        writer.write_u32_le(self.field_27);
+        writer.write_u32_le(self.mana);
+        writer.write_u16_le(self.field_2f);
+        writer.write_u16_le(self.field_31);
+        writer.write_u16_le(self.field_33);
 
         // Bản đồ
         writer.write_i32_le(self.map_x);
@@ -166,8 +163,8 @@ impl EncodePacket for S2cPlayerNormalSync {
         // Chuỗi cố định char[32]
         writer.write_fixed_tcvn3_str(&self.tong_name, 32);
         writer.write_fixed_tcvn3_str(&self.tong_title, 32);
-        writer.write_u8(self.tong_camp);
-        writer.write_i32_le(self.repute);
+        writer.write_u32_le(self.tong_field);
+        writer.write_u8(self.tong_flag);
         writer.write_fixed_tcvn3_str(&self.title, 32);
         writer.write_fixed_tcvn3_str(&self.name, 32);
         writer.write_fixed_tcvn3_str(&self.nick_name, 32);
@@ -200,28 +197,25 @@ impl DecodePacket for S2cPlayerNormalSync {
         let sex_series_byte = reader.read_u8()?;
         let (sex, series) = decode_sex_and_series(sex_series_byte);
         let level = reader.read_u8()?;
-        let raw_09_0c = reader.read_fixed_array::<4>()?;
-        let exp = reader.read_i64_le()?;
-        let remain_point = reader.read_u16_le()?;
-
-        let base_strength = reader.read_u16_le()?;
-        let base_dexterity = reader.read_u16_le()?;
-        let base_vitality = reader.read_u16_le()?;
-        let base_energy = reader.read_u16_le()?;
-        let base_insight = reader.read_u16_le()?;
-
-        let cur_strength = reader.read_u16_le()?;
-        let cur_dexterity = reader.read_u16_le()?;
-        let cur_vitality = reader.read_u16_le()?;
-        let cur_energy = reader.read_u16_le()?;
-        let cur_insight = reader.read_u16_le()?;
-
-        let pk_value = reader.read_i32_le()?;
-        let cur_pk = reader.read_u8()?;
-        let fight_mode = reader.read_u8()?;
+        let raw_09 = reader.read_u8()?;
         let camp = reader.read_u8()?;
-        let tong_rank = reader.read_u8()?;
-        let reserved_33 = reader.read_fixed_array::<2>()?;
+        let raw_0b = reader.read_u8()?;
+        let raw_0c = reader.read_u8()?;
+        let exp = reader.read_i64_le()?;
+
+        let stat_15 = reader.read_u16_le()?;
+        let stat_17 = reader.read_u16_le()?;
+        let stat_19 = reader.read_u16_le()?;
+        let stat_1b = reader.read_u16_le()?;
+        let stat_1d = reader.read_u16_le()?;
+
+        let field_1f = reader.read_u32_le()?;
+        let life = reader.read_u32_le()?;
+        let field_27 = reader.read_u32_le()?;
+        let mana = reader.read_u32_le()?;
+        let field_2f = reader.read_u16_le()?;
+        let field_31 = reader.read_u16_le()?;
+        let field_33 = reader.read_u16_le()?;
 
         let map_x = reader.read_i32_le()?;
         let map_y = reader.read_i32_le()?;
@@ -232,8 +226,8 @@ impl DecodePacket for S2cPlayerNormalSync {
 
         let tong_name = reader.read_fixed_tcvn3_str(32)?;
         let tong_title = reader.read_fixed_tcvn3_str(32)?;
-        let tong_camp = reader.read_u8()?;
-        let repute = reader.read_i32_le()?;
+        let tong_field = reader.read_u32_le()?;
+        let tong_flag = reader.read_u8()?;
         let title = reader.read_fixed_tcvn3_str(32)?;
         let name = reader.read_fixed_tcvn3_str(32)?;
         let nick_name = reader.read_fixed_tcvn3_str(32)?;
@@ -245,25 +239,23 @@ impl DecodePacket for S2cPlayerNormalSync {
             sex,
             series,
             level,
-            raw_09_0c,
-            exp,
-            remain_point,
-            base_strength,
-            base_dexterity,
-            base_vitality,
-            base_energy,
-            base_insight,
-            cur_strength,
-            cur_dexterity,
-            cur_vitality,
-            cur_energy,
-            cur_insight,
-            pk_value,
-            cur_pk,
-            fight_mode,
+            raw_09,
             camp,
-            tong_rank,
-            reserved_33,
+            raw_0b,
+            raw_0c,
+            exp,
+            stat_15,
+            stat_17,
+            stat_19,
+            stat_1b,
+            stat_1d,
+            field_1f,
+            life,
+            field_27,
+            mana,
+            field_2f,
+            field_31,
+            field_33,
             map_x,
             map_y,
             sub_world_id,
@@ -271,8 +263,8 @@ impl DecodePacket for S2cPlayerNormalSync {
             save_money,
             tong_name,
             tong_title,
-            tong_camp,
-            repute,
+            tong_field,
+            tong_flag,
             title,
             name,
             nick_name,

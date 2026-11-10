@@ -168,25 +168,23 @@ fn player_sync(id: u32, name: &str) -> ServerPacket {
         sex: RoleSex::Male,
         series: ProtoSeries::Wood,
         level: 42,
-        raw_09_0c: [0; 4],
-        exp: 0,
-        remain_point: 0,
-        base_strength: 0,
-        base_dexterity: 0,
-        base_vitality: 0,
-        base_energy: 0,
-        base_insight: 0,
-        cur_strength: 0,
-        cur_dexterity: 0,
-        cur_vitality: 0,
-        cur_energy: 0,
-        cur_insight: 0,
-        pk_value: 0,
-        cur_pk: 0,
-        fight_mode: 0,
+        raw_09: 0,
         camp: 2,
-        tong_rank: 0,
-        reserved_33: [0; 2],
+        raw_0b: 0,
+        raw_0c: 0,
+        exp: 0,
+        stat_15: 0,
+        stat_17: 0,
+        stat_19: 0,
+        stat_1b: 0,
+        stat_1d: 0,
+        field_1f: 0,
+        life: 100,
+        field_27: 0,
+        mana: 0,
+        field_2f: 0,
+        field_31: 0,
+        field_33: 0,
         map_x: 0,
         map_y: 0,
         sub_world_id: 0,
@@ -194,8 +192,8 @@ fn player_sync(id: u32, name: &str) -> ServerPacket {
         save_money: 0,
         tong_name: "Tông".to_string(),
         tong_title: "Đệ tử".to_string(),
-        tong_camp: 0,
-        repute: 0,
+        tong_field: 0,
+        tong_flag: 0,
         title: "Danh hiệu".to_string(),
         name: name.to_string(),
         nick_name: String::new(),
@@ -229,6 +227,26 @@ fn set_doing(world: &mut WorldState, id: u32, doing: NpcDoing) {
     entity.target_mps = None;
     entity.cur_frame = 0;
     entity.total_frames = 0;
+}
+
+#[test]
+fn player_normal_sync_maps_absolute_life_to_percent() {
+    let packet = match player_sync(33, "Life") {
+        ServerPacket::PlayerNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.field_1f = 200;
+            inner.life = 50;
+            ServerPacket::PlayerNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    let mut world = WorldState::new(test_templates());
+    let mut handler = WorldSyncHandler::new();
+    deliver(&mut world, &mut handler, packet, 0);
+    assert_eq!(
+        world.get(world.local_player.unwrap()).unwrap().life_percent,
+        25
+    );
 }
 
 #[test]
@@ -328,6 +346,9 @@ fn npc_normal_sync_spawns_from_setting_idx_and_applies_name() {
     assert_eq!(entity.kind, NpcKind::Monster);
     assert_eq!(entity.template_id, 9999);
     assert_eq!(entity.name, "Ghost");
+    // The paperdoll block is Player-only, but the extra-slot loop runs for every kind.
+    assert_eq!(entity.equipment.slots_19_21, [0; 5]);
+    assert_eq!(entity.equipment.extra_slots, [21, 22, 23, 24, 25, 26]);
 
     // Entry 27 of INITIAL_DOING_TABLE is command id 30 -> SetDoing(27) = RunAttackMagic.
     let before = handler.stats.unhandled_subcommands;
@@ -638,6 +659,7 @@ fn remove_sync_spares_local_player_and_death_keeps_entity() {
     assert_eq!(local.doing, NpcDoing::Skill);
     assert_eq!(local.life_percent, 1);
     assert_eq!(local.total_frames, 0x36);
+    assert_ne!(local.entity_flags & 0x80, 0);
 
     deliver(
         &mut world,
@@ -957,6 +979,7 @@ fn command_and_secondary_syncs_dispatch_fsm_commands() {
     assert_eq!(entity.doing, NpcDoing::Skill);
     assert_eq!(entity.total_frames, 0x36);
     assert_eq!(entity.life_percent, 1);
+    assert_ne!(entity.entity_flags & 0x80, 0);
     // Restore the remote entity for the 0x27 checks below.
     world
         .get_mut(world.get_by_dw_id(20).unwrap())
@@ -1139,27 +1162,15 @@ fn pos_min_state_flags_and_secondary_gates() {
         5
     );
 
-    // flag_bit30 primes the one-shot entity flag 0x10; the *next* packet must snap.
+    // flag_bit30 sets the gate before the check, so the *same* packet snaps; the snap path
+    // consumes and clears the flag.
     deliver(
         &mut world,
         &mut handler,
         pos_min_full(30, 110, 100, 90, 0, 0, 0, true),
         5,
     );
-    let entity = world.get(world.get_by_dw_id(30).unwrap()).unwrap();
-    assert_ne!(entity.entity_flags & 0x10, 0);
-    assert_eq!(
-        mps_of(&world, 30),
-        (100, 100),
-        "primer packet must not snap"
-    );
-    deliver(
-        &mut world,
-        &mut handler,
-        pos_min_full(30, 120, 100, 90, 0, 0, 0, false),
-        6,
-    );
-    assert_eq!(mps_of(&world, 30), (120, 100));
+    assert_eq!(mps_of(&world, 30), (110, 100));
     assert_eq!(
         world
             .get(world.get_by_dw_id(30).unwrap())
@@ -1168,6 +1179,14 @@ fn pos_min_state_flags_and_secondary_gates() {
             & 0x10,
         0
     );
+    // A following ordinary packet with a small delta does not snap.
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min_full(30, 120, 100, 90, 0, 0, 0, false),
+        6,
+    );
+    assert_eq!(mps_of(&world, 30), (110, 100));
 
     // m_SubWorldIndex < 0 skips the whole handler (no life, no position).
     world
@@ -1181,7 +1200,7 @@ fn pos_min_state_flags_and_secondary_gates() {
         7,
     );
     let entity = world.get(world.get_by_dw_id(30).unwrap()).unwrap();
-    assert_eq!(mps_of(&world, 30), (120, 100));
+    assert_eq!(mps_of(&world, 30), (110, 100));
     assert_eq!(entity.life_percent, 90, "subworld gate must skip life");
     world
         .get_mut(world.get_by_dw_id(30).unwrap())
@@ -1222,7 +1241,7 @@ fn pos_min_state_flags_and_secondary_gates() {
         bit14: true,
         bit15: false,
         value3: 3,
-        flag2: 3,
+        flag2: 2,
         camp_raw: 1,
         bit28: false,
         bit29: true,

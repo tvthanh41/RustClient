@@ -206,7 +206,8 @@ pub enum NpcCommand {
         frames: Option<u16>,
     },
     Hurt {
-        frames: u16,
+        /// Full 32-bit `param_y` from the client (`[+0x38f4]`).
+        frames: u32,
     },
     Death {
         frames: Option<u16>,

@@ -254,7 +254,7 @@ impl WorldSyncHandler {
             walk_speed: world.templates.player_walk_speed,
             run_speed: world.templates.player_run_speed,
             jump_speed: 20,
-            life_percent: 100,
+            life_percent: player_life_percent(p),
             equipment: EntityEquipment::default(),
             dir: 0,
             knockback_speed: 0,
@@ -362,6 +362,10 @@ impl WorldSyncHandler {
         // (Player) at `VA 0x004e32d0`; kind 13 only latches one flag (`+0x57 & 1`).
         if p.kind == 5 {
             entity.equipment = equipment_from_raw(&p.equipment);
+        } else {
+            // The `+0x19..+0x2c` paperdoll block is Player-only, but the `+0x2e..+0x3a`
+            // extra-slot loop runs for every kind (`VA 0x004e34c7..0x004e352d`).
+            entity.equipment.extra_slots = p.equipment.extra_slots;
         }
         if p.kind == 13 {
             set_flag(
@@ -412,14 +416,29 @@ impl WorldSyncHandler {
         };
 
         let is_local = world.local_player == Some(key);
+        {
+            let Some(entity) = world.get(key) else {
+                return;
+            };
+            // `+0x50` m_SubWorldIndex < 0 makes the client skip the whole handler (no life,
+            // movement, snap or camp) at `VA 0x004e4903..0x004e490c`.
+            if entity.subworld_index < 0 {
+                return;
+            }
+        }
+
+        // Bit 30 of `dw2` sets the snap gate (entity flag 0x10) *before* the gate check, so
+        // it forces a snap on this same packet (`VA 0x004e4c0f..0x004e4c24` then
+        // `0x004e4c74..0x004e4c86`). The snap path consumes and clears it.
+        if p.position.flag_bit30 {
+            if let Some(entity) = world.get_mut(key) {
+                entity.entity_flags |= 0x10;
+            }
+        }
+
         let Some(entity) = world.get(key) else {
             return;
         };
-        // `+0x50` m_SubWorldIndex < 0 makes the client skip the whole handler (no life,
-        // movement, snap or camp) at `VA 0x004e4903..0x004e490c`.
-        if entity.subworld_index < 0 {
-            return;
-        }
         let current_mps = entity.mps_pos();
         let doing = entity.doing;
         // `+0x58` m_RegionIndex is `-1` when the entity is not linked into a region; our
@@ -478,14 +497,6 @@ impl WorldSyncHandler {
         if hint == 1 {
             // TODO(FEAT-11-05D): 0x4abb70's target attribute is unconfirmed.
             self.stats.unhandled_subcommands += 1;
-        }
-
-        // Bit 30 of `dw2` primes the one-shot snap gate (entity flag 0x10) for the next
-        // `0x25` (`VA 0x004e4c0f..0x004e4c24`).
-        if p.position.flag_bit30 {
-            if let Some(entity) = world.get_mut(key) {
-                entity.entity_flags |= 0x10;
-            }
         }
 
         let delta = (target.x - current_mps.x)
@@ -554,8 +565,9 @@ impl WorldSyncHandler {
                 {
                     entity.dir = p.dir & 0x3F;
                 }
-                // `FUN_0049bc70(mask, value)` updates entity flags at `+0x3598`.
-                set_flag(&mut entity.entity_flags, 0x20_0000, p.flags.flag2 & 1 != 0);
+                // `FUN_0049bc70(mask, value)` sets the mask when `value != 0`; `flag2` is
+                // the full 2-bit value (bits 19..20), not just bit 0.
+                set_flag(&mut entity.entity_flags, 0x20_0000, p.flags.flag2 != 0);
                 set_flag(&mut entity.entity_flags, 0x800_0000, p.flags.bit29);
                 set_flag(&mut entity.entity_flags, 0x4_0000, p.flags.bit30);
             }
@@ -724,6 +736,10 @@ impl WorldSyncHandler {
                 self.send(world, key, NpcCommand::None);
             }
             // 2 -> move-to command sent by `0x25`; parameters are the MPS target.
+            // NOTE: the client handler ends in `SetDoing(1)` (Stand) and drives movement
+            // through its separate path controller (`FUN_005b0670`). Our simplified FSM has
+            // no path controller, so we map this to `Walk` to execute the target; the `0x24`
+            // initial command path still maps id 2 to `Stand` via `doing_from_command_id`.
             0x02 => {
                 self.send(
                     world,
@@ -788,8 +804,9 @@ impl WorldSyncHandler {
                     }
                 }
             }
-            // 5/6/7 -> Walk/Run/Jump animation handlers; their parameters are frame
-            // durations, not MPS targets (`FUN_004a5720`/`0x4a5790`/`0x4a57e0`).
+            // 5/6/7 -> Walk/Run/Jump animation handlers. The client derives
+            // `total_frames` from template words; 18 is a placeholder until the animation
+            // template is ported (`TODO(FEAT-11-06-ANIM)`).
             0x05 => {
                 self.send(
                     world,
@@ -820,8 +837,9 @@ impl WorldSyncHandler {
                     },
                 );
             }
-            // 8 -> `FUN_004a2a60`: SetDoing(5), 0x36 frames, life attribute 2 = 1 and
-            // attribute 0xc1 cleared.
+            // 8 -> `FUN_004a2a60`: SetDoing(5), 0x36 frames, life attribute 2 = 1,
+            // attribute 0xc1 = 0 and entity flag 0x80. The handler saves `m_Doing` at
+            // `[ebp-4]` but the assembly never restores it, so the net doing is 5.
             0x08 => {
                 if self.send(
                     world,
@@ -834,6 +852,7 @@ impl WorldSyncHandler {
                     if let Some(entity) = world.get_mut(key) {
                         entity.life_percent = 1;
                         entity.attr_c1 = 0;
+                        entity.entity_flags |= 0x80;
                     }
                 }
             }
@@ -848,9 +867,10 @@ impl WorldSyncHandler {
                     },
                 );
             }
-            // 10 -> SetDoing(9), total_frames = param_y (`FUN_004a3ff0`).
+            // 10 -> SetDoing(9), total_frames = the full `param_y` dword
+            // (`FUN_004a3ff0` stores `[+0x38f4]` without narrowing).
             0x0a => {
-                let frames = u16::try_from(p.param_y).unwrap_or(1).max(1);
+                let frames = u32::try_from(p.param_y).unwrap_or(1);
                 self.send(world, key, NpcCommand::Hurt { frames });
             }
             // 11 -> SetDoing(10), 0x36 frames (`FUN_004a4040`).
@@ -912,6 +932,7 @@ impl WorldSyncHandler {
             if let Some(entity) = world.get_mut(key) {
                 entity.life_percent = 1;
                 entity.attr_c1 = 0;
+                entity.entity_flags |= 0x80;
                 entity.dir = previous_dir;
             }
         }
@@ -1039,6 +1060,17 @@ fn apply_player_fields(entity: &mut WorldEntity, p: &S2cPlayerNormalSync) {
     entity.title.clone_from(&p.title);
     entity.tong_name.clone_from(&p.tong_name);
     entity.tong_title.clone_from(&p.tong_title);
+    entity.life_percent = player_life_percent(p);
+}
+
+/// `0x23` applies `+0x23` through attribute 2 (`VA 0x004e2d5b..0x004e2d6f`, the same
+/// attribute that carries life in `0x25`/`0x6d`/`0x7e`). `+0x1f` is the matching 32-bit
+/// maximum; the percent conversion is inferred from the paired dwords.
+fn player_life_percent(p: &S2cPlayerNormalSync) -> u8 {
+    if p.field_1f == 0 {
+        return 100;
+    }
+    ((u64::from(p.life) * 100) / u64::from(p.field_1f)).min(100) as u8
 }
 
 /// Converts the `0x24` wire paperdoll block (`+0x19..+0x3a`) into [`EntityEquipment`].

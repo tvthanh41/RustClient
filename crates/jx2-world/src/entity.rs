@@ -234,17 +234,21 @@ pub struct WorldEntity {
     pub min_flags: NpcMinFlags,
     /// `m_SubWorldIndex` (`+0x50`). `0x25` skips the whole handler when negative
     /// (`VA 0x004e4903 cmp dword [entity+0x50],0`). The single-subworld
-    /// [`crate::WorldState`] model keeps this at `0` for attached entities.
+    /// [`crate::WorldState`] model keeps this at `0` for attached entities;
+    /// `TODO(FEAT-11-02B)` tracks a real detached (`-1`) producer.
     pub subworld_index: i32,
     /// `0x25` `flags2` word stored at `+0xf8` (`VA 0x004e4914`).
+    /// `TODO(FEAT-11-06A)`: consumed by the relation/nameplate layer.
     pub flags2: u16,
     /// `0x25` `doing_hint` (`flags1 >> 12 & 0xf`) and its `val8`
     /// (`flags1 >> 8 & 0xf`) payload. `hint == 2` sets [`Self::entity_flags`]
     /// bit `0x8000` and stores `val8` in [`Self::aux_33dc`]; `hint == 1` applies
     /// `val8` through the unresolved `0x4abb70` attribute (`TODO(FEAT-11-05D)`).
+    /// `TODO(FEAT-11-06A)`: consumed by the animation/nameplate layer.
     pub doing_hint: u8,
     pub hint_value: u8,
     /// `[KNpc+0x33dc]`, written by `0x25` when `doing_hint == 2`.
+    /// `TODO(FEAT-11-06A)`: consumed by the animation/nameplate layer.
     pub aux_33dc: u32,
     /// Initial `0x24` `state_byte` command id (`0` = none) and its five raw
     /// `command_params` (`+0x43..+0x57`). Kept raw because command-parameter
@@ -253,6 +257,7 @@ pub struct WorldEntity {
     pub initial_command_params: [i32; 5],
     /// Last skill id/level decoded from a `0x26` attack/skill command
     /// (`+0x12` low 16 bits = id, bits `16..23` = level), retained for FEAT-13.
+    /// `TODO(FEAT-11-06A)`: consumed by the combat/animation layer.
     pub last_skill_id: u16,
     pub last_skill_level: u8,
 }
@@ -403,7 +408,7 @@ impl WorldEntity {
                 self.target_mps = None;
                 self.knockback_speed = 0;
                 self.cur_frame = 0;
-                self.total_frames = (frames as u32).max(1);
+                self.total_frames = frames.max(1);
             }
             NpcCommand::Death { frames } => {
                 self.doing = NpcDoing::Death;

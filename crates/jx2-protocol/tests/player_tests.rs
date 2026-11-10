@@ -65,25 +65,23 @@ fn test_player_normal_sync_273_bytes_roundtrip() {
         sex: RoleSex::Male,
         series: FiveElementsSeries::Fire,
         level: 99,
-        raw_09_0c: [0x11, 0x22, 0x33, 0x44],
+        raw_09: 0x11,
+        camp: 0x22,
+        raw_0b: 0x33,
+        raw_0c: 0x44,
         exp: 987_654_321_012_345i64, // 64-bit exp
-        remain_point: 45,
-        base_strength: 150,
-        base_dexterity: 120,
-        base_vitality: 180,
-        base_energy: 200,
-        base_insight: 110,
-        cur_strength: 250,
-        cur_dexterity: 220,
-        cur_vitality: 280,
-        cur_energy: 300,
-        cur_insight: 210,
-        pk_value: 0,
-        cur_pk: 1,
-        fight_mode: 1,
-        camp: 3,
-        tong_rank: 5,
-        reserved_33: [0xaa, 0xbb],
+        stat_15: 45,
+        stat_17: 150,
+        stat_19: 120,
+        stat_1b: 180,
+        stat_1d: 200,
+        field_1f: 110,
+        life: 250,
+        field_27: 220,
+        mana: 280,
+        field_2f: 300,
+        field_31: 210,
+        field_33: 42,
         map_x: 1580,
         map_y: 3240,
         sub_world_id: 101,
@@ -91,8 +89,8 @@ fn test_player_normal_sync_273_bytes_roundtrip() {
         save_money: 10_000_000,
         tong_name: "Thiếu Lâm Tự".to_string(),
         tong_title: "Phương Trượng".to_string(),
-        tong_camp: 1,
-        repute: 99999,
+        tong_field: 99999,
+        tong_flag: 1,
         title: "Võ Lâm Minh Chủ".to_string(),
         name: "Tiêu Phong".to_string(),
         nick_name: "Kiều Phong".to_string(),
@@ -120,6 +118,17 @@ fn test_player_normal_sync_273_bytes_roundtrip() {
     let exp_val = i64::from_le_bytes(exp_bytes.try_into().unwrap());
     assert_eq!(exp_val, 987_654_321_012_345i64);
 
+    // Verify the client's +0x0a camp and +0x23 life offsets.
+    assert_eq!(bytes[0x0a], 0x22);
+    assert_eq!(
+        u32::from_le_bytes(bytes[0x23..0x27].try_into().unwrap()),
+        250
+    );
+    assert_eq!(
+        u32::from_le_bytes(bytes[0x2b..0x2f].try_into().unwrap()),
+        280
+    );
+
     let mut reader = PacketReader::new(&bytes);
     let decoded = S2cPlayerNormalSync::decode(&mut reader).unwrap();
 
@@ -128,9 +137,11 @@ fn test_player_normal_sync_273_bytes_roundtrip() {
     assert_eq!(decoded.series, packet.series);
     assert_eq!(decoded.level, packet.level);
     assert_eq!(decoded.exp, packet.exp);
-    assert_eq!(decoded.remain_point, packet.remain_point);
-    assert_eq!(decoded.base_strength, packet.base_strength);
-    assert_eq!(decoded.cur_strength, packet.cur_strength);
+    assert_eq!(decoded.stat_15, packet.stat_15);
+    assert_eq!(decoded.stat_17, packet.stat_17);
+    assert_eq!(decoded.life, packet.life);
+    assert_eq!(decoded.mana, packet.mana);
+    assert_eq!(decoded.camp, packet.camp);
     assert_eq!(decoded.map_x, packet.map_x);
     assert_eq!(decoded.map_y, packet.map_y);
     assert_eq!(decoded.sub_world_id, packet.sub_world_id);

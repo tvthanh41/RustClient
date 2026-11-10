@@ -98,15 +98,16 @@ These are tracked as code TODOs (see [`RE-FINDINGS.md`](RE-FINDINGS.md) §9) and
 - `TODO(FEAT-11-01A/B/C)` — `update_c.pak` hex `npcs.txt`, unparsed template columns, run/jump/stature/frame fallbacks.
 - ~~`TODO(FEAT-11-02A)`~~ — **Resolved 2026-11-09:** `0x22` `region_id` is the packed `RegionId` (`LoadMap` `VA 0x005541F0`); covered by Task-11-02 AC-12.
 - `TODO(FEAT-11-04A)` — `0x21`/`0x39` sub-commands `0..=13` / `0x48` (`Fixed(5)`) / `0x55` (`Fixed(25)`) / `0x60..=0x69` (`0x67 -> Unverified0x67`) residual opcode audit (`0x20` `SyncTime`, `0x28` `u32` len + `msg_type`, `0x31` `u32` len resolved 2026-11-10).
+- `TODO(FEAT-11-04B)` — `0x23` fields `+0x15..+0x1f` (`u16` stat names), `+0x1f`/`+0x27` 32-bit meanings (inferred max life/mana), and the `+0x3f`/`+0x43` meaning; the layout itself is now aligned with `FUN_004e2a90` (2026-11-10).
 - `TODO(FEAT-11-05A)` — `0x24` `NpcNormalEquipRaw` ID-to-paperdoll slot mapping & remaining `stats_3d_41` / `aux_*` semantics in FEAT-14/16 (`camp`, `state_byte`, `command_params`, `tong_name`, `tong_title`, `stall_name`, `+0x27..+0x3a` equip fields now decoded 2026-11-10).
 - `TODO(FEAT-11-05B)` — `0x40` `+0x11..+0x18` state flags.
 - `TODO(FEAT-11-05C)` — `0x7e` `related_id`/aux field semantics.
-- `TODO(FEAT-11-05D)` — `0x6d` `camp_raw`/`value3` attribute targets, `0x25` sit/stand command `8`/`0xd` polarity and `doing_hint == 1` (`0x4abb70`) application, plus the 18-tick cooldown approximation.
-- `TODO(FEAT-11-05E)` — `0x23` local-player initial position (default `MapCellCoord` = region `(0,0)`, cell `(0,0)` until the first `0x25`).
+- `TODO(FEAT-11-05D)` — `0x6d` `camp_raw`/`value3` attribute targets, `0x25` sit/stand command `8`/`0xd` polarity and `doing_hint == 1` (`0x4abb70`) application, `0x2a`/cmd-8 attribute `0xc2` and `+0xf0` effects, plus the 18-tick cooldown approximation.
+- `TODO(FEAT-11-05E)` — `0x23` absolute life -> percent conversion relies on the inferred `+0x1f` maximum; confirm against the server packer in FEAT-14.
 - `TODO(FEAT-11-05F)` — direct `0x26`/`0x60`/`0x61` `Run` sync and the `0x25` cached-last-position `SetMpsPos(...,1)` fast path (no observable position difference).
-- `TODO(FEAT-11-05G)` — `0x26` command 4 (target selection) parameter roles, `+0x17`/`+0x1b` semantics for ids other than `3`/`0x19`, and the remaining unmodelled ids (the numeric `NpcCommandKind` table was remapped to the verified dispatcher ids on 2026-11-10).
+- `TODO(FEAT-11-05G)` — `0x26` command 4 (target selection) parameter roles, `+0x17`/`+0x1b` semantics for ids other than `3`/`0x19`, and the remaining unmodelled ids (the numeric `NpcCommandKind` table was remapped to the verified dispatcher ids on 2026-11-10). Cmd `2` maps to `Walk` in our FSM even though the client handler ends in `Stand` + separate pathfinding; tracked with `TODO(FEAT-11-06A)`.
 - `TODO(FEAT-11-05H)` — `0x27` secondary states `1..=0x14` beyond `9` (face-source) and `0x0e` (forced move), plus `GetDirIndex` argument order / `param3` role.
 - `TODO(FEAT-11-05I)` — `0x24` `command_params` -> movement/skill dispatch (the `state_byte` -> command id -> `NpcDoing` mapping is now implemented; `INITIAL_DOING_TABLE[27] = 30` maps to `SetDoing(27)`).
-- `TODO(FEAT-11-06-ANIM)` / `TODO(FEAT-11-06A/B)` — missing `LogicalAction` clips, pet-master resolution, peace-mode source.
+- `TODO(FEAT-11-06-ANIM)` / `TODO(FEAT-11-06A/B)` — missing `LogicalAction` clips, template-derived frame counts (cmd `5/6/7/9/14` currently use 18), pet-master resolution, peace-mode source, and consumption of the mirrored `flags2`/`doing_hint`/`aux_33dc`/command/skill fields.
 - `TODO(FEAT-12-OBJECTS-MISSILES)` — `0x2b..0x2f` object/missile codecs.
 - `TODO(FEAT-14-EQUIP)` — equipment raw → paperdoll slot mapping.
