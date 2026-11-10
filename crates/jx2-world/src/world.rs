@@ -174,6 +174,7 @@ impl WorldState {
             life_percent: 100,
             equipment: EntityEquipment::default(),
             dir: 0,
+            knockback_speed: 0,
             map_z: 0,
             stature_offset: 0,
             doing: NpcDoing::Stand,
@@ -505,7 +506,14 @@ impl WorldState {
                 NpcDoing::Run => (entity.target_mps, entity.run_speed, true),
                 NpcDoing::Jump => (entity.target_mps, entity.jump_speed, true),
                 NpcDoing::MovePos => (entity.target_mps, entity.walk_speed, true),
-                NpcDoing::KnockBack => (entity.target_mps, entity.walk_speed, true),
+                NpcDoing::KnockBack => {
+                    let speed = if entity.knockback_speed > 0 {
+                        entity.knockback_speed
+                    } else {
+                        entity.walk_speed
+                    };
+                    (entity.target_mps, speed, true)
+                }
                 NpcDoing::Drag => (entity.target_mps, entity.walk_speed, true),
                 _ => (None, 0, false),
             }
@@ -515,6 +523,8 @@ impl WorldState {
             let Some((tx, ty)) = target else {
                 if let Some(entity) = self.entities.get_mut(key) {
                     entity.doing = NpcDoing::Stand;
+                    entity.target_mps = None;
+                    entity.knockback_speed = 0;
                     entity.cur_frame = 0;
                     entity.total_frames = 0;
                 }
@@ -535,6 +545,7 @@ impl WorldState {
                         if step.reached {
                             entity.doing = NpcDoing::Stand;
                             entity.target_mps = None;
+                            entity.knockback_speed = 0;
                             entity.cur_frame = 0;
                             entity.total_frames = 0;
                         } else {
@@ -548,6 +559,7 @@ impl WorldState {
                     if let Some(entity) = self.entities.get_mut(key) {
                         entity.doing = NpcDoing::Stand;
                         entity.target_mps = None;
+                        entity.knockback_speed = 0;
                         entity.cur_frame = 0;
                         entity.total_frames = 0;
                     }

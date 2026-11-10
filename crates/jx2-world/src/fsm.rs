@@ -2,8 +2,8 @@
 //!
 //! Reconstructs the 29-state character FSM (`0..28`) and dispatch guards from Kingsoft's JX2 (2021):
 //! - State Dispatch Table: `VA 0x008733f8` (file offset `0x4727f8`) in `z_unpacked.exe`.
-//! - State Priority Guards: `CanChangeDoing` at `VA 0x0049ee20`.
-//! - Action Mapping: `KNpc::Paint` Doing -> `LogicalAction` at `VA 0x004a2574`.
+//! - State Priority Guards: `CanChangeDoing` at `VA 0x0049ee20..0x0049ee75`.
+//! - Action Mapping: `KNpc::Paint` 29-entry dispatch table at `VA 0x004a2574`.
 
 use jx2_render::LogicalAction;
 
@@ -90,18 +90,16 @@ impl NpcDoing {
         self as u8
     }
 
-    /// Maps all 29 game simulation states (`NpcDoing`) exhaustively onto the 15
-    /// physical animation actions (`LogicalAction`) in `jx2_render::npcres`.
-    ///
-    /// Approximate action mappings:
-    /// - `Jump` maps to `LogicalAction::Run` (no discrete jumping animation clip; see `TODO(FEAT-11-06-ANIM)`).
-    /// - `Sit`, `Stall`, `Idle`, and `Pet` map to `LogicalAction::NormalStand` (no discrete sitting/stall clip; see `TODO(FEAT-11-06-ANIM)`).
-    /// - `Skill`, `Magic`, `SpecialSkill`, `RunAttack`, and `RunAttackMagic` map to `LogicalAction::Attack1` (see `TODO(FEAT-11-06-ANIM)`).
-    /// - `MovePos` maps to `LogicalAction::Run`.
-    /// - `Drag` maps to `LogicalAction::Knockback`.
-    ///
-    /// Note: Mount/dismount is a model swap (`KNpcRes`), not a distinct `LogicalAction`,
-    /// and is handled in Task-11-06.
+    /// Maps all 29 game simulation states (`NpcDoing`) onto physical animation actions
+    /// (`LogicalAction`) in `jx2_render::npcres`, derived from the `KNpc::Paint` dispatch table
+    /// at `VA 0x004a2574` in `z_unpacked.exe`:
+    /// - Entry 7 (`Attack`) and Entry 8 (`Sit`) share handler `0x004a1827` -> `LogicalAction::Attack1`.
+    /// - Entry 20 (`Revive`) and Entry 22 (`MovePos`) share handler `0x004a1567` -> `LogicalAction::GetUp`.
+    /// - Entry 23 (`KnockBack`) and Entry 24 (`Drag`) share handler `0x004a15fc` -> `LogicalAction::Knockback`.
+    /// - Entry 13 (`SpecialSkill`) and Entry 27 (`RunAttackMagic`) share handler `0x004a1697` -> `LogicalAction::Attack1`.
+    /// - Entry 18 (`ManyAttack`) and Entry 26 (`None2`) share handler `0x004a21c0` -> `LogicalAction::Attack2`.
+    /// - `Jump` maps to `LogicalAction::Run` (shared movement handler `0x004a14e8`).
+    /// - `Stall`, `Idle`, and `Pet` map to `LogicalAction::NormalStand`.
     #[inline]
     pub fn to_logical_action(self) -> LogicalAction {
         match self {
@@ -115,19 +113,18 @@ impl NpcDoing {
             | Self::SpecialSkill
             | Self::RunAttack
             | Self::RunAttackMagic => LogicalAction::Attack1,
-            Self::Attack => LogicalAction::Attack1,
+            Self::Attack | Self::Sit => LogicalAction::Attack1, // 0x004a1827 shared handler
             Self::ManyAttack => LogicalAction::Attack2,
             Self::Special1
             | Self::Special2
             | Self::Special3
             | Self::Special4
             | Self::JumpAttack => LogicalAction::CritAttack,
-            Self::Sit | Self::Stall | Self::Idle | Self::Pet => LogicalAction::NormalStand,
+            Self::Stall | Self::Idle | Self::Pet => LogicalAction::NormalStand,
             Self::Hurt => LogicalAction::Hurt,
             Self::Death => LogicalAction::Death,
             Self::Defense => LogicalAction::Block,
-            Self::Revive => LogicalAction::GetUp,
-            Self::MovePos => LogicalAction::Run,
+            Self::Revive | Self::MovePos => LogicalAction::GetUp, // 0x004a1567 shared handler
             Self::KnockBack | Self::Drag => LogicalAction::Knockback,
         }
     }
@@ -176,20 +173,27 @@ pub enum NpcCommand {
         skill_level: u8,
         target_x: i32,
         target_y: i32,
+        frames: Option<u16>,
     },
     Attack {
         target_x: i32,
         target_y: i32,
+        frames: Option<u16>,
     },
     Magic {
         target_x: i32,
         target_y: i32,
+        frames: Option<u16>,
     },
     Hurt {
         frames: u16,
     },
-    Death,
-    Revive,
+    Death {
+        frames: Option<u16>,
+    },
+    Revive {
+        frames: Option<u16>,
+    },
     KnockBack {
         target_mps_x: i32,
         target_mps_y: i32,
@@ -198,53 +202,68 @@ pub enum NpcCommand {
 }
 
 /// Authoritative state priority guard checking whether an incoming command
-/// can interrupt the active state (`CanChangeDoing` at `VA 0x0049ee20` / `VA 0x00875200`).
+/// can interrupt the active state (`CanChangeDoing` at `VA 0x0049ee20..0x0049ee75`).
+///
+/// Grounded in disassembly of `z_unpacked.exe`:
+/// - `Death` is absolute terminal state: blocks ALL commands except `Revive`.
+/// - `Death` command always interrupts any non-death state (`VA 0x0049ee64`).
+/// - `Skill` (`m_Doing == 5`) at `VA 0x0049ee3f`: permits ONLY `Hurt` (`cmd == Hurt`),
+///   rejecting voluntary actions, knockback, and displacement (`VA 0x0049ee48..0x0049ee5d`).
+/// - `Magic` (`m_Doing == 6`) at `VA 0x0049ee54`: completely uninterruptible during cast
+///   (`VA 0x0049ee5d` unconditionally returns 0).
+/// - `Hurt` (`m_Doing == 9`): while actively staggering (`cur_frame < total_frames`),
+///   voluntary movement/attack commands are blocked.
+/// - Forced movement (`KnockBack`, `Drag`, `Jump`): while displacement is active
+///   (`target_mps_active`), voluntary movement commands are blocked.
 pub fn can_change_doing(
     current_doing: NpcDoing,
     cur_frame: u32,
     total_frames: u32,
+    target_mps_active: bool,
     cmd: &NpcCommand,
 ) -> bool {
     // Death is absolute terminal state: blocks ALL commands except Revive.
     if current_doing == NpcDoing::Death {
-        return matches!(cmd, NpcCommand::Revive);
+        return matches!(cmd, NpcCommand::Revive { .. });
     }
 
-    // Death command always interrupts any non-death state.
-    if matches!(cmd, NpcCommand::Death) {
+    // Death command always interrupts any non-death state (VA 0x0049ee64).
+    if matches!(cmd, NpcCommand::Death { .. }) {
         return true;
+    }
+
+    // Skill casting (m_Doing == 5) at VA 0x0049ee3f..0x0049ee4c:
+    // allows ONLY Hurt (nDoing == 9), and rejects everything else (including KnockBack).
+    if current_doing == NpcDoing::Skill && cur_frame < total_frames.max(1) {
+        return matches!(cmd, NpcCommand::Hurt { .. });
+    }
+
+    // Magic casting (m_Doing == 6) at VA 0x0049ee4e..0x0049ee5f:
+    // unconditionally returns 0 (uninterruptible by damage, knockback, or voluntary commands).
+    if current_doing == NpcDoing::Magic && cur_frame < total_frames.max(1) {
+        return false;
     }
 
     // While Hurt is actively staggering the entity (cur_frame < total_frames):
     // voluntary actions (Walk, Run, Jump, Sit, Attack, Skill, Magic, Stand) are blocked.
-    // KnockBack can still displace the entity, and Revive is allowed.
+    // Consecutive Hurt, KnockBack, and Revive are allowed.
     if current_doing == NpcDoing::Hurt && cur_frame < total_frames.max(1) {
         return matches!(
             cmd,
-            NpcCommand::Hurt { .. } | NpcCommand::KnockBack { .. } | NpcCommand::Revive
+            NpcCommand::Hurt { .. } | NpcCommand::KnockBack { .. } | NpcCommand::Revive { .. }
         );
     }
 
-    // Skill, Magic, and SpecialSkill casting cannot be interrupted by Hurt (poise at VA 0x0049ee48..0x0049ee5b)
-    // or voluntary movement/actions while active.
-    if (current_doing == NpcDoing::Skill
-        || current_doing == NpcDoing::Magic
-        || current_doing == NpcDoing::SpecialSkill)
-        && cur_frame < total_frames.max(1)
-    {
-        return matches!(cmd, NpcCommand::KnockBack { .. });
-    }
-
-    // Forced movement (KnockBack, Drag) cannot be interrupted by voluntary commands while active.
+    // Forced movement (KnockBack, Drag) cannot be interrupted by voluntary commands while in flight.
     if (current_doing == NpcDoing::KnockBack || current_doing == NpcDoing::Drag)
-        && cur_frame < total_frames.max(1)
+        && target_mps_active
     {
-        return false;
+        return matches!(cmd, NpcCommand::Hurt { .. } | NpcCommand::KnockBack { .. });
     }
 
     // Jump cannot be interrupted by voluntary commands while in the air.
-    if current_doing == NpcDoing::Jump && cur_frame < total_frames.max(1) {
-        return matches!(cmd, NpcCommand::KnockBack { .. });
+    if current_doing == NpcDoing::Jump && target_mps_active {
+        return matches!(cmd, NpcCommand::Hurt { .. } | NpcCommand::KnockBack { .. });
     }
 
     true

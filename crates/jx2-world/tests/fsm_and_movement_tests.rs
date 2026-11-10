@@ -3,7 +3,7 @@ use jx2_world::{
     can_change_doing, dir64_cos_q10, dir64_from_delta, dir64_sin_q10, move_one_step,
     EntityEquipment, FiveElementSeries, MapCellCoord, NpcCommand, NpcDoing, NpcKind,
     NpcTemplateTable, RegionCoord, WorldEntity, WorldMpsCoord, WorldState, DIR64_COS_Q10,
-    DIR64_SIN_Q10,
+    DIR64_SIN_Q10, MAX_STEP_SPEED_MPS,
 };
 
 fn create_test_world() -> WorldState {
@@ -42,6 +42,7 @@ fn create_test_entity(
         life_percent: 100,
         equipment: EntityEquipment::default(),
         dir: 0,
+        knockback_speed: 0,
         map_z: 0,
         stature_offset: 0,
         doing: NpcDoing::Stand,
@@ -221,12 +222,14 @@ fn fsm_priority_guard_blocks_walk_during_hurt_and_death() {
         NpcDoing::Stand,
         0,
         0,
+        false,
         &NpcCommand::Hurt { frames: 4 }
     ));
     assert!(!can_change_doing(
         NpcDoing::Hurt,
         0,
         4,
+        false,
         &NpcCommand::Walk {
             target_mps_x: 200,
             target_mps_y: 200,
@@ -293,7 +296,7 @@ fn fsm_priority_guard_blocks_walk_during_hurt_and_death() {
 
     // 3. Send Death: Death overrides Walk
     let death_accepted = world
-        .send_command(key, NpcCommand::Death)
+        .send_command(key, NpcCommand::Death { frames: None })
         .expect("send_command succeeds");
     assert!(death_accepted);
     assert_eq!(world.get(key).unwrap().doing, NpcDoing::Death);
@@ -322,7 +325,8 @@ fn fsm_priority_guard_blocks_walk_during_hurt_and_death() {
             key,
             NpcCommand::Attack {
                 target_x: 100,
-                target_y: 100
+                target_y: 100,
+                frames: None,
             }
         )
         .unwrap());
@@ -336,7 +340,7 @@ fn fsm_priority_guard_blocks_walk_during_hurt_and_death() {
 
     // Revive is the only command accepted in Death state
     let revive_accepted = world
-        .send_command(key, NpcCommand::Revive)
+        .send_command(key, NpcCommand::Revive { frames: None })
         .expect("send_command succeeds");
     assert!(revive_accepted);
     assert_eq!(world.get(key).unwrap().doing, NpcDoing::Revive);
@@ -344,7 +348,7 @@ fn fsm_priority_guard_blocks_walk_during_hurt_and_death() {
 
 #[test]
 fn doing_to_logical_action_maps_all_states_to_npcres_logical_action() {
-    // Exhaustively maps all 29 states (0..=28)
+    // Grounded in KNpc::Paint jump table at VA 0x004a2574 in z_unpacked.exe
     assert_eq!(
         NpcDoing::None.to_logical_action(),
         LogicalAction::NormalStand
@@ -359,10 +363,8 @@ fn doing_to_logical_action_maps_all_states_to_npcres_logical_action() {
     assert_eq!(NpcDoing::Skill.to_logical_action(), LogicalAction::Attack1);
     assert_eq!(NpcDoing::Magic.to_logical_action(), LogicalAction::Attack1);
     assert_eq!(NpcDoing::Attack.to_logical_action(), LogicalAction::Attack1);
-    assert_eq!(
-        NpcDoing::Sit.to_logical_action(),
-        LogicalAction::NormalStand
-    );
+    // Sit shares 0x004a1827 with Attack at VA 0x004a2574!
+    assert_eq!(NpcDoing::Sit.to_logical_action(), LogicalAction::Attack1);
     assert_eq!(NpcDoing::Hurt.to_logical_action(), LogicalAction::Hurt);
     assert_eq!(NpcDoing::Death.to_logical_action(), LogicalAction::Death);
     assert_eq!(NpcDoing::Defense.to_logical_action(), LogicalAction::Block);
@@ -403,7 +405,8 @@ fn doing_to_logical_action_maps_all_states_to_npcres_logical_action() {
         NpcDoing::Stall.to_logical_action(),
         LogicalAction::NormalStand
     );
-    assert_eq!(NpcDoing::MovePos.to_logical_action(), LogicalAction::Run);
+    // MovePos shares 0x004a1567 with Revive at VA 0x004a2574!
+    assert_eq!(NpcDoing::MovePos.to_logical_action(), LogicalAction::GetUp);
     assert_eq!(
         NpcDoing::KnockBack.to_logical_action(),
         LogicalAction::Knockback
@@ -458,13 +461,15 @@ fn zero_delta_and_zero_speed_safely_transition_to_stand() {
 }
 
 #[test]
-fn skill_casting_poise_blocks_hurt_until_complete() {
+fn skill_interrupted_by_hurt_while_magic_uninterruptible() {
     let mut world = create_test_world();
     let init_spatial = MapCellCoord::new(RegionCoord::new(0, 0), 1, 1);
     let entity = create_test_entity(4001, init_spatial, 10, 20);
     let key = world.spawn_entity(entity).expect("spawn succeeds");
 
-    // Cast skill
+    // 1. Test Skill (m_Doing == 5):
+    // In z_unpacked.exe (VA 0x0049ee3f..0x0049ee4c):
+    // do_skill permits ONLY do_hurt (9), and rejects knockback and voluntary moves!
     world
         .send_command(
             key,
@@ -473,24 +478,173 @@ fn skill_casting_poise_blocks_hurt_until_complete() {
                 skill_level: 1,
                 target_x: 100,
                 target_y: 100,
+                frames: Some(10),
             },
         )
         .expect("send_command succeeds");
 
     assert_eq!(world.get(key).unwrap().doing, NpcDoing::Skill);
 
-    // Poise guard: incoming Hurt is blocked while skill casting is active (VA 0x0049ee48..0x0049ee5b)
-    let hurt_during_cast = world
-        .send_command(key, NpcCommand::Hurt { frames: 5 })
-        .expect("send_command succeeds");
-    assert!(!hurt_during_cast);
-    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Skill);
+    // Voluntary walk is blocked
+    assert!(!world
+        .send_command(
+            key,
+            NpcCommand::Walk {
+                target_mps_x: 200,
+                target_mps_y: 200,
+            },
+        )
+        .unwrap());
 
-    // Step 18 ticks until skill casting completes
-    for _ in 0..18 {
+    // Knockback is blocked during Skill cast (VA 0x0049ee48..0x0049ee5d)
+    assert!(!world
+        .send_command(
+            key,
+            NpcCommand::KnockBack {
+                target_mps_x: 50,
+                target_mps_y: 50,
+                speed: 15,
+            },
+        )
+        .unwrap());
+
+    // Incoming Hurt interrupts Skill! (VA 0x0049ee48: cmp [ebp+8], 9 -> accepted)
+    let hurt_accepted = world
+        .send_command(key, NpcCommand::Hurt { frames: 3 })
+        .expect("send_command succeeds");
+    assert!(hurt_accepted);
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Hurt);
+
+    // Step 3 ticks to recover from Hurt
+    for _ in 0..3 {
         world.step_entity_fsm(key).expect("fsm step succeeds");
     }
-
-    // Now returned to Stand
     assert_eq!(world.get(key).unwrap().doing, NpcDoing::Stand);
+
+    // 2. Test Magic (m_Doing == 6):
+    // In z_unpacked.exe (VA 0x0049ee4e..0x0049ee5f):
+    // do_magic returns 0 unconditionally! Completely uninterruptible by damage or knockback.
+    world
+        .send_command(
+            key,
+            NpcCommand::Magic {
+                target_x: 150,
+                target_y: 150,
+                frames: Some(8),
+            },
+        )
+        .expect("send_command succeeds");
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Magic);
+
+    // Neither Hurt, KnockBack, nor Walk can interrupt Magic!
+    assert!(!world
+        .send_command(key, NpcCommand::Hurt { frames: 5 })
+        .unwrap());
+    assert!(!world
+        .send_command(
+            key,
+            NpcCommand::KnockBack {
+                target_mps_x: 50,
+                target_mps_y: 50,
+                speed: 15,
+            },
+        )
+        .unwrap());
+    assert!(!world
+        .send_command(
+            key,
+            NpcCommand::Walk {
+                target_mps_x: 200,
+                target_mps_y: 200,
+            },
+        )
+        .unwrap());
+
+    // Still in Magic
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Magic);
+
+    // Step 8 ticks until Magic cast finishes
+    for _ in 0..8 {
+        world.step_entity_fsm(key).expect("fsm step succeeds");
+    }
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Stand);
+}
+
+#[test]
+fn knockback_forced_movement_and_speed_clamp() {
+    let mut world = create_test_world();
+    let init_spatial = MapCellCoord::new(RegionCoord::new(0, 0), 0, 0);
+    let entity = create_test_entity(5001, init_spatial, 10, 20);
+    let key = world.spawn_entity(entity).expect("spawn succeeds");
+
+    // 1. Verify MAX_STEP_SPEED_MPS clamp (VA 0x004a5a4f: speed clamped to 0x1F = 31)
+    let step_capped = move_one_step(&init_spatial, 1000, 0, 100);
+    // At speed 100 clamped to 31 MPS, next_spatial moves by MAX_STEP_SPEED_MPS = 31 * 1024 = 31744 subcell units
+    assert_eq!(
+        step_capped.next_spatial.dx_fixed,
+        (MAX_STEP_SPEED_MPS as i32) * 1024
+    );
+
+    // 2. Send KnockBack with custom displacement speed 25 MPS/tick towards (50, 0)
+    world
+        .send_command(
+            key,
+            NpcCommand::KnockBack {
+                target_mps_x: 50,
+                target_mps_y: 0,
+                speed: 25,
+            },
+        )
+        .expect("send_command succeeds");
+
+    let ent = world.get(key).unwrap();
+    assert_eq!(ent.doing, NpcDoing::KnockBack);
+    assert_eq!(ent.knockback_speed, 25);
+    assert_eq!(ent.target_mps, Some((50, 0)));
+
+    // While in flight, voluntary movement is blocked
+    assert!(!world
+        .send_command(
+            key,
+            NpcCommand::Walk {
+                target_mps_x: 200,
+                target_mps_y: 200,
+            },
+        )
+        .unwrap());
+
+    // Tick 1: moves by 25 MPS -> position x = 25
+    world.step_entity_fsm(key).expect("fsm step succeeds");
+    let ent_tick1 = world.get(key).unwrap();
+    assert_eq!(ent_tick1.mps_pos().x, 25);
+    assert_eq!(ent_tick1.doing, NpcDoing::KnockBack);
+    // Still in flight: voluntary movement still blocked! (Not releasing after 1 tick)
+    assert!(!world
+        .send_command(
+            key,
+            NpcCommand::Walk {
+                target_mps_x: 200,
+                target_mps_y: 200,
+            },
+        )
+        .unwrap());
+
+    // Tick 2: reaches destination (50 MPS) -> snaps and transitions to Stand
+    world.step_entity_fsm(key).expect("fsm step succeeds");
+    let ent_arrived = world.get(key).unwrap();
+    assert_eq!(ent_arrived.mps_pos().x, 50);
+    assert_eq!(ent_arrived.doing, NpcDoing::Stand);
+    assert_eq!(ent_arrived.target_mps, None);
+    assert_eq!(ent_arrived.knockback_speed, 0);
+
+    // Now voluntary Walk is accepted
+    assert!(world
+        .send_command(
+            key,
+            NpcCommand::Walk {
+                target_mps_x: 200,
+                target_mps_y: 200,
+            },
+        )
+        .unwrap());
 }

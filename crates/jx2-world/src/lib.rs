@@ -18,7 +18,7 @@ pub use jx2_render::coords::{
 };
 pub use movement::{
     dir64_cos_q10, dir64_from_delta, dir64_sin_q10, move_one_step, MoveStepResult, DIR64_COS_Q10,
-    DIR64_SIN_Q10,
+    DIR64_SIN_Q10, MAX_STEP_SPEED_MPS,
 };
 pub use region::{
     KRegion, COLLISION_CLEAR, COLLISION_MONSTER, COLLISION_NPC, DIR_EAST, DIR_NORTH, DIR_SOUTH,
