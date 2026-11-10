@@ -7,6 +7,12 @@
 
 use jx2_render::LogicalAction;
 
+/// Default fallback action duration (18 ticks = 1.0 s at 18 TPS) when animation clip metadata is unlinked.
+///
+/// TODO(FEAT-11-06-ANIM): Derive combat action duration dynamically from `KNpcRes` animation clip frame
+/// counts (`m_TotalFrames` at `+0x38f4`) in Task-11-06 rather than falling back to 1.0 s.
+pub const DEFAULT_UNLINKED_ACTION_FRAMES: u16 = 18;
+
 /// Authoritative 29-state character finite state machine (`0..28`).
 ///
 /// Grounded in Kingsoft Client 2021 `z_unpacked.exe` (`VA 0x008733f8`).
@@ -103,7 +109,7 @@ impl NpcDoing {
     #[inline]
     pub fn to_logical_action(self) -> LogicalAction {
         match self {
-            Self::None | Self::None2 => LogicalAction::NormalStand,
+            Self::None => LogicalAction::NormalStand,
             Self::Stand => LogicalAction::NormalStand,
             Self::Walk => LogicalAction::Walk,
             Self::Run => LogicalAction::Run,
@@ -114,7 +120,7 @@ impl NpcDoing {
             | Self::RunAttack
             | Self::RunAttackMagic => LogicalAction::Attack1,
             Self::Attack | Self::Sit => LogicalAction::Attack1, // 0x004a1827 shared handler
-            Self::ManyAttack => LogicalAction::Attack2,
+            Self::ManyAttack | Self::None2 => LogicalAction::Attack2, // 0x004a21c0 shared handler
             Self::Special1
             | Self::Special2
             | Self::Special3

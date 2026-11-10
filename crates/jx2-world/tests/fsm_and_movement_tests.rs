@@ -2,8 +2,8 @@ use jx2_render::LogicalAction;
 use jx2_world::{
     can_change_doing, dir64_cos_q10, dir64_from_delta, dir64_sin_q10, move_one_step,
     EntityEquipment, FiveElementSeries, MapCellCoord, NpcCommand, NpcDoing, NpcKind,
-    NpcTemplateTable, RegionCoord, WorldEntity, WorldMpsCoord, WorldState, DIR64_COS_Q10,
-    DIR64_SIN_Q10, MAX_STEP_SPEED_MPS,
+    NpcTemplateTable, RegionCoord, WorldEntity, WorldMpsCoord, WorldState,
+    DEFAULT_UNLINKED_ACTION_FRAMES, DIR64_COS_Q10, DIR64_SIN_Q10, MAX_STEP_SPEED_MPS,
 };
 
 fn create_test_world() -> WorldState {
@@ -416,10 +416,8 @@ fn doing_to_logical_action_maps_all_states_to_npcres_logical_action() {
         NpcDoing::Special4.to_logical_action(),
         LogicalAction::CritAttack
     );
-    assert_eq!(
-        NpcDoing::None2.to_logical_action(),
-        LogicalAction::NormalStand
-    );
+    // None2 shares 0x004a21c0 with ManyAttack at VA 0x004a2574!
+    assert_eq!(NpcDoing::None2.to_logical_action(), LogicalAction::Attack2);
     assert_eq!(
         NpcDoing::RunAttackMagic.to_logical_action(),
         LogicalAction::Attack1
@@ -647,4 +645,69 @@ fn knockback_forced_movement_and_speed_clamp() {
             },
         )
         .unwrap());
+}
+
+#[test]
+fn unlinked_action_frames_fallback_and_continuous_subcell_arrival() {
+    assert_eq!(DEFAULT_UNLINKED_ACTION_FRAMES, 18);
+
+    let mut world = create_test_world();
+    let init_spatial = MapCellCoord::new(RegionCoord::new(0, 0), 2, 2);
+    let entity = create_test_entity(5001, init_spatial, 10, 20);
+    let key = world.spawn_entity(entity).expect("spawn succeeds");
+
+    // 1. Verify fallback frames == DEFAULT_UNLINKED_ACTION_FRAMES when frames is None
+    world
+        .send_command(
+            key,
+            NpcCommand::Attack {
+                target_x: 100,
+                target_y: 100,
+                frames: None,
+            },
+        )
+        .expect("attack command succeeds");
+    assert_eq!(
+        world.get(key).unwrap().total_frames,
+        DEFAULT_UNLINKED_ACTION_FRAMES as u32
+    );
+
+    world
+        .send_command(
+            key,
+            NpcCommand::Skill {
+                skill_id: 1,
+                skill_level: 1,
+                target_x: 100,
+                target_y: 100,
+                frames: None,
+            },
+        )
+        .expect("skill command succeeds");
+    assert_eq!(
+        world.get(key).unwrap().total_frames,
+        DEFAULT_UNLINKED_ACTION_FRAMES as u32
+    );
+
+    world
+        .send_command(key, NpcCommand::Death { frames: None })
+        .expect("death command succeeds");
+    assert_eq!(
+        world.get(key).unwrap().total_frames,
+        DEFAULT_UNLINKED_ACTION_FRAMES as u32
+    );
+
+    // 2. Verify subcell arrival without teleportation / Euclidean coordinate snapping
+    // Starting at cell 0, subcell dx_fixed = 512 (0.5 MPS)
+    let start_spatial = MapCellCoord::with_subcell(RegionCoord::new(0, 0), 0, 0, 512, 0);
+    // Target is 3 MPS to the East -> (3, 0). Distance is 2.5 MPS = 3 - 0 = 3 MPS in cell coords.
+    // At speed 10 MPS, remaining distance is <= speed:
+    // MoveOneStep steps along cos_q10 without resetting dx_fixed to 0!
+    let step_result = move_one_step(&start_spatial, 3, 0, 10);
+    assert!(step_result.reached);
+    // Subcell fixed offset must reflect continuous stepping (512 + step_off_x), NOT snap to 0!
+    assert!(
+        step_result.next_spatial.dx_fixed > 0,
+        "Subcell offset must preserve continuous integration and not snap/teleport to 0"
+    );
 }

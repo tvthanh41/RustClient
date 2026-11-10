@@ -6,8 +6,8 @@
 //! - Heading calculation: `g_GetDirIndex` from 2D delta `(dx, dy)` using integer octants.
 
 use jx2_render::coords::{
-    map_to_mps, mps_to_map, MapCellCoord, RegionCoord, WorldMpsCoord, CELL_MPS_SIZE,
-    REGION_CELL_HEIGHT, REGION_CELL_WIDTH, SUBCELL_FIXED_SCALE,
+    map_to_mps, MapCellCoord, RegionCoord, CELL_MPS_SIZE, REGION_CELL_HEIGHT, REGION_CELL_WIDTH,
+    SUBCELL_FIXED_SCALE,
 };
 
 /// Maximum speed per step in MPS (`0x1F` = 31), from `KNpc::MoveOneStep` (`VA 0x004a5a4f`).
@@ -154,18 +154,18 @@ pub fn move_one_step(
     let dist_sq = (dx as i64) * (dx as i64) + (dy as i64) * (dy as i64);
     let speed_sq = (clamped_speed as i64) * (clamped_speed as i64);
 
-    if dist_sq <= speed_sq {
-        let next_spatial = mps_to_map(WorldMpsCoord::new_2d(target_mps_x, target_mps_y));
-        return MoveStepResult {
-            next_spatial,
-            dir,
-            reached: true,
-        };
-    }
+    // If remaining distance is within one step, clamp step speed to remaining distance to prevent overshoot
+    // without teleporting or snapping coordinates (MoveOneStep always steps and wraps per axis).
+    let (step_speed, will_reach) = if dist_sq <= speed_sq {
+        let dist = ((dist_sq as f64).sqrt().round() as u16).max(1);
+        (clamped_speed.min(dist), true)
+    } else {
+        (clamped_speed, false)
+    };
 
     // Step in Q16.10 offset units along stored direction (1024 units = 1 MPS)
-    let step_off_x = dir64_cos_q10(dir) * (clamped_speed as i32);
-    let step_off_y = dir64_sin_q10(dir) * (clamped_speed as i32);
+    let step_off_x = dir64_cos_q10(dir) * (step_speed as i32);
+    let step_off_y = dir64_sin_q10(dir) * (step_speed as i32);
 
     let cell_size_fixed = CELL_MPS_SIZE * SUBCELL_FIXED_SCALE; // 32 * 1024 = 32768
 
@@ -195,9 +195,12 @@ pub fn move_one_step(
         rem_dy,
     );
 
+    let next_mps = map_to_mps(&next_spatial);
+    let reached = will_reach || (next_mps.x == target_mps_x && next_mps.y == target_mps_y);
+
     MoveStepResult {
         next_spatial,
         dir,
-        reached: false,
+        reached,
     }
 }

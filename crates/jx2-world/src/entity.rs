@@ -1,7 +1,7 @@
 use jx2_render::coords::{map_to_mps, MapCellCoord, WorldMpsCoord};
 use slotmap::new_key_type;
 
-use crate::fsm::{can_change_doing, NpcCommand, NpcDoing};
+use crate::fsm::{can_change_doing, NpcCommand, NpcDoing, DEFAULT_UNLINKED_ACTION_FRAMES};
 use crate::movement::dir64_from_delta;
 
 new_key_type! {
@@ -296,7 +296,8 @@ impl WorldEntity {
                 self.knockback_speed = 0;
                 self.dir = dir64_from_delta(target_x - cur_mps.x, target_y - cur_mps.y);
                 self.cur_frame = 0;
-                self.total_frames = frames.unwrap_or(18).max(1) as u32;
+                // TODO(FEAT-11-06-ANIM): Fallback to DEFAULT_UNLINKED_ACTION_FRAMES when unlinked; resolve from KNpcRes clip frame count in Task-11-06.
+                self.total_frames = frames.unwrap_or(DEFAULT_UNLINKED_ACTION_FRAMES).max(1) as u32;
             }
             NpcCommand::Skill {
                 skill_id: _,
@@ -310,7 +311,8 @@ impl WorldEntity {
                 self.knockback_speed = 0;
                 self.dir = dir64_from_delta(target_x - cur_mps.x, target_y - cur_mps.y);
                 self.cur_frame = 0;
-                self.total_frames = frames.unwrap_or(18).max(1) as u32;
+                // TODO(FEAT-11-06-ANIM): Fallback to DEFAULT_UNLINKED_ACTION_FRAMES when unlinked; resolve from KNpcRes clip frame count in Task-11-06.
+                self.total_frames = frames.unwrap_or(DEFAULT_UNLINKED_ACTION_FRAMES).max(1) as u32;
             }
             NpcCommand::Magic {
                 target_x,
@@ -322,7 +324,8 @@ impl WorldEntity {
                 self.knockback_speed = 0;
                 self.dir = dir64_from_delta(target_x - cur_mps.x, target_y - cur_mps.y);
                 self.cur_frame = 0;
-                self.total_frames = frames.unwrap_or(18).max(1) as u32;
+                // TODO(FEAT-11-06-ANIM): Fallback to DEFAULT_UNLINKED_ACTION_FRAMES when unlinked; resolve from KNpcRes clip frame count in Task-11-06.
+                self.total_frames = frames.unwrap_or(DEFAULT_UNLINKED_ACTION_FRAMES).max(1) as u32;
             }
             NpcCommand::Hurt { frames } => {
                 self.doing = NpcDoing::Hurt;
@@ -336,14 +339,16 @@ impl WorldEntity {
                 self.target_mps = None;
                 self.knockback_speed = 0;
                 self.cur_frame = 0;
-                self.total_frames = frames.unwrap_or(18).max(1) as u32;
+                // TODO(FEAT-11-06-ANIM): Fallback to DEFAULT_UNLINKED_ACTION_FRAMES when unlinked; resolve from KNpcRes clip frame count in Task-11-06.
+                self.total_frames = frames.unwrap_or(DEFAULT_UNLINKED_ACTION_FRAMES).max(1) as u32;
             }
             NpcCommand::Revive { frames } => {
                 self.doing = NpcDoing::Revive;
                 self.target_mps = None;
                 self.knockback_speed = 0;
                 self.cur_frame = 0;
-                self.total_frames = frames.unwrap_or(18).max(1) as u32;
+                // TODO(FEAT-11-06-ANIM): Fallback to DEFAULT_UNLINKED_ACTION_FRAMES when unlinked; resolve from KNpcRes clip frame count in Task-11-06.
+                self.total_frames = frames.unwrap_or(DEFAULT_UNLINKED_ACTION_FRAMES).max(1) as u32;
             }
             NpcCommand::KnockBack {
                 target_mps_x,

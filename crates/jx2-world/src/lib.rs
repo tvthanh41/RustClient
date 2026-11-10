@@ -11,7 +11,7 @@ pub use entity::{
     EntityEquipment, EntityKey, FiveElementSeries, NpcKind, NpcTemplate, WorldEntity,
 };
 pub use error::WorldError;
-pub use fsm::{can_change_doing, NpcCommand, NpcDoing};
+pub use fsm::{can_change_doing, NpcCommand, NpcDoing, DEFAULT_UNLINKED_ACTION_FRAMES};
 pub use jx2_render::coords::{
     map_to_mps, mps_to_map, MapCellCoord, RegionCoord, WorldMpsCoord, REGION_CELL_HEIGHT,
     REGION_CELL_WIDTH,
