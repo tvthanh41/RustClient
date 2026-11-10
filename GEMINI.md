@@ -34,7 +34,7 @@ flowchart TD
 - **Step 1 (Architecture):** Consult [`docs/00_INDEX_AND_ARCHITECTURE.md`](file:///d:/Games/Volam/RustClient/docs/00_INDEX_AND_ARCHITECTURE.md). Read only the relevant layer to save tokens.
 - **Step 2 (Feature Doc):** Review [`docs/features/FEAT-XX-*.md`](file:///d:/Games/Volam/RustClient/docs/features/). Treat as high-level guidance, not final task specifications.
 - **Step 3 (Reverse Engineering & Decomposition):**
-  - **Directory Restriction:** Only inspect `D:\Games\Volam\Client-2021-Offline-Original` and `D:\Games\Volam\Dev2021\GameServer2021`. Never search external 2008/2017 client folders.
+  - **Directory Restriction:** Only inspect `D:\Games\Volam\Client-2021-Offline-Original` and `D:\Games\Volam\Dev2021\GameServer2021`. Never search external 2008/2017 client folders. When analyzing unpacked client binaries, **strictly use `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`** (`19,681,280` bytes, `SHA-256 = 83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`) per [`docs/REVERSE_ENGINEERING_WORKFLOW.md`](file:///d:/Games/Volam/RustClient/docs/REVERSE_ENGINEERING_WORKFLOW.md) §1.2.
   - **Decomposition:** If the scope exceeds 5 hours, split into Evolution Phases (e.g., Phase 1: Data parsing; Phase 2: Pipeline; Phase 3: Feature completion; Phase 4: Optimization).
   - **Task Docs:** Format according to [`docs/tasks/TASK_TEMPLATE.md`](file:///d:/Games/Volam/RustClient/docs/tasks/TASK_TEMPLATE.md).
   - **Token Optimization:** Maintain `docs/tasks/FEAT-XX/INDEX.md` and [`docs/tasks/MASTER_TASK_INDEX.md`](file:///d:/Games/Volam/RustClient/docs/tasks/MASTER_TASK_INDEX.md). Agents only load `INDEX.md` and the active task doc.

@@ -1,5 +1,7 @@
 pub mod entity;
 pub mod error;
+pub mod fsm;
+pub mod movement;
 pub mod region;
 pub mod subworld;
 pub mod template;
@@ -9,9 +11,14 @@ pub use entity::{
     EntityEquipment, EntityKey, FiveElementSeries, NpcKind, NpcTemplate, WorldEntity,
 };
 pub use error::WorldError;
+pub use fsm::{can_change_doing, NpcCommand, NpcDoing};
 pub use jx2_render::coords::{
     map_to_mps, mps_to_map, MapCellCoord, RegionCoord, WorldMpsCoord, REGION_CELL_HEIGHT,
     REGION_CELL_WIDTH,
+};
+pub use movement::{
+    dir64_cos_q10, dir64_from_delta, dir64_sin_q10, move_one_step, MoveStepResult, DIR64_COS_Q10,
+    DIR64_SIN_Q10,
 };
 pub use region::{
     KRegion, COLLISION_CLEAR, COLLISION_MONSTER, COLLISION_NPC, DIR_EAST, DIR_NORTH, DIR_SOUTH,

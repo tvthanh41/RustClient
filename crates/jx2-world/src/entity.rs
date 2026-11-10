@@ -1,6 +1,9 @@
 use jx2_render::coords::{map_to_mps, MapCellCoord, WorldMpsCoord};
 use slotmap::new_key_type;
 
+use crate::fsm::{can_change_doing, NpcCommand, NpcDoing};
+use crate::movement::dir64_from_delta;
+
 new_key_type! {
     /// Generational unique identifier for an entity in the client world simulation.
     pub struct EntityKey;
@@ -182,8 +185,8 @@ pub struct WorldEntity {
     /// Ground elevation and overhead height offset, filled by Task-11-02/06.
     pub map_z: i32,
     pub stature_offset: i32,
-    /// FSM fields are filled by Task-11-03.
-    pub doing: u8,
+    /// FSM fields filled by Task-11-03.
+    pub doing: NpcDoing,
     pub cur_frame: u32,
     pub total_frames: u32,
     pub target_mps: Option<(i32, i32)>,
@@ -200,5 +203,131 @@ impl WorldEntity {
     #[inline]
     pub fn mps_pos(&self) -> WorldMpsCoord {
         map_to_mps(&self.spatial)
+    }
+
+    /// Applies an [`NpcCommand`] to this entity, checking [`can_change_doing`] priority guards.
+    ///
+    /// Returns `true` if the command was accepted, or `false` if rejected by state priority guards.
+    pub fn apply_command(&mut self, cmd: NpcCommand) -> bool {
+        if !can_change_doing(self.doing, self.cur_frame, self.total_frames, &cmd) {
+            return false;
+        }
+
+        let cur_mps = self.mps_pos();
+        match cmd {
+            NpcCommand::Stand => {
+                self.doing = NpcDoing::Stand;
+                self.target_mps = None;
+                self.cur_frame = 0;
+                self.total_frames = 0;
+            }
+            NpcCommand::Walk {
+                target_mps_x,
+                target_mps_y,
+            } => {
+                if cur_mps.x == target_mps_x && cur_mps.y == target_mps_y {
+                    self.doing = NpcDoing::Stand;
+                    self.target_mps = None;
+                } else {
+                    self.doing = NpcDoing::Walk;
+                    self.target_mps = Some((target_mps_x, target_mps_y));
+                    self.dir = dir64_from_delta(target_mps_x - cur_mps.x, target_mps_y - cur_mps.y);
+                }
+                self.cur_frame = 0;
+                self.total_frames = 0;
+            }
+            NpcCommand::Run {
+                target_mps_x,
+                target_mps_y,
+            } => {
+                if cur_mps.x == target_mps_x && cur_mps.y == target_mps_y {
+                    self.doing = NpcDoing::Stand;
+                    self.target_mps = None;
+                } else {
+                    self.doing = NpcDoing::Run;
+                    self.target_mps = Some((target_mps_x, target_mps_y));
+                    self.dir = dir64_from_delta(target_mps_x - cur_mps.x, target_mps_y - cur_mps.y);
+                }
+                self.cur_frame = 0;
+                self.total_frames = 0;
+            }
+            NpcCommand::Jump {
+                target_mps_x,
+                target_mps_y,
+            } => {
+                if cur_mps.x == target_mps_x && cur_mps.y == target_mps_y {
+                    self.doing = NpcDoing::Stand;
+                    self.target_mps = None;
+                } else {
+                    self.doing = NpcDoing::Jump;
+                    self.target_mps = Some((target_mps_x, target_mps_y));
+                    self.dir = dir64_from_delta(target_mps_x - cur_mps.x, target_mps_y - cur_mps.y);
+                }
+                self.cur_frame = 0;
+                self.total_frames = 0;
+            }
+            NpcCommand::Sit => {
+                self.doing = NpcDoing::Sit;
+                self.target_mps = None;
+                self.cur_frame = 0;
+                self.total_frames = 0;
+            }
+            NpcCommand::Attack { target_x, target_y } => {
+                self.doing = NpcDoing::Attack;
+                self.target_mps = None;
+                self.dir = dir64_from_delta(target_x - cur_mps.x, target_y - cur_mps.y);
+                self.cur_frame = 0;
+                self.total_frames = 18;
+            }
+            NpcCommand::Skill {
+                skill_id: _,
+                skill_level: _,
+                target_x,
+                target_y,
+            } => {
+                self.doing = NpcDoing::Skill;
+                self.target_mps = None;
+                self.dir = dir64_from_delta(target_x - cur_mps.x, target_y - cur_mps.y);
+                self.cur_frame = 0;
+                self.total_frames = 18;
+            }
+            NpcCommand::Magic { target_x, target_y } => {
+                self.doing = NpcDoing::Magic;
+                self.target_mps = None;
+                self.dir = dir64_from_delta(target_x - cur_mps.x, target_y - cur_mps.y);
+                self.cur_frame = 0;
+                self.total_frames = 18;
+            }
+            NpcCommand::Hurt { frames } => {
+                self.doing = NpcDoing::Hurt;
+                self.target_mps = None;
+                self.cur_frame = 0;
+                self.total_frames = (frames as u32).max(1);
+            }
+            NpcCommand::Death => {
+                self.doing = NpcDoing::Death;
+                self.target_mps = None;
+                self.cur_frame = 0;
+                self.total_frames = 18;
+            }
+            NpcCommand::Revive => {
+                self.doing = NpcDoing::Revive;
+                self.target_mps = None;
+                self.cur_frame = 0;
+                self.total_frames = 18;
+            }
+            NpcCommand::KnockBack {
+                target_mps_x,
+                target_mps_y,
+                speed: _,
+            } => {
+                self.doing = NpcDoing::KnockBack;
+                self.target_mps = Some((target_mps_x, target_mps_y));
+                self.dir = dir64_from_delta(target_mps_x - cur_mps.x, target_mps_y - cur_mps.y);
+                self.cur_frame = 0;
+                self.total_frames = 0;
+            }
+        }
+        true
     }
 }

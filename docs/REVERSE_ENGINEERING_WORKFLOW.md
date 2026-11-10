@@ -46,6 +46,16 @@ Version info extracted from `.rsrc` (UTF-16LE):
 
 > Scope note: Because `z.exe` is a third-party repack, **never equate its behavior with the official VNG client** when drawing conclusions about gameplay formulas.
 
+### 1.2. Canonical Location of Unpacked Binary (`z_unpacked.exe`) (MANDATORY)
+
+> [!IMPORTANT]
+> When performing static analysis, disassembly, or symbol verification on the unpacked client executable, **ALWAYS AND ONLY USE**:
+> - **Path:** `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`
+> - **File Size:** `19,681,280` bytes (approx 19.6 MB)
+> - **SHA-256:** `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`
+>
+> **STRICT RULE:** Never search or use any other `z_unpacked.exe` or temporary binaries in `Dev2021` or other folders. Always verify the SHA-256 matches `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`.
+
 ---
 
 ## 2. Tooling Matrix (Verified 2026-11-07)

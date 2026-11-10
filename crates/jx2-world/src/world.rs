@@ -10,6 +10,8 @@ use jx2_vfs::VirtualFileSystem;
 
 use crate::entity::{EntityEquipment, EntityKey, NpcKind, WorldEntity};
 use crate::error::WorldError;
+use crate::fsm::{NpcCommand, NpcDoing};
+use crate::movement::move_one_step;
 use crate::region::KRegion;
 use crate::subworld::KSubWorld;
 use crate::template::NpcTemplateTable;
@@ -174,7 +176,7 @@ impl WorldState {
             dir: 0,
             map_z: 0,
             stature_offset: 0,
-            doing: 1, // Stand (do_stand)
+            doing: NpcDoing::Stand,
             cur_frame: 0,
             total_frames: 0,
             target_mps: None,
@@ -469,6 +471,145 @@ impl WorldState {
             true
         } else {
             false
+        }
+    }
+
+    /// Dispatches an [`NpcCommand`] to an entity, respecting authoritative state priority guards.
+    ///
+    /// Returns:
+    /// - `Ok(true)` if the command was accepted and applied.
+    /// - `Ok(false)` if the command was rejected by state priority guards (e.g. voluntary move while dead/hurt).
+    /// - `Err(WorldError::InvalidEntityId)` if the entity does not exist.
+    pub fn send_command(&mut self, key: EntityKey, cmd: NpcCommand) -> Result<bool, WorldError> {
+        let entity = self
+            .entities
+            .get_mut(key)
+            .ok_or(WorldError::InvalidEntityId)?;
+        Ok(entity.apply_command(cmd))
+    }
+
+    /// Advances an entity's finite state machine and movement by one 18 TPS simulation tick.
+    ///
+    /// - Advances `cur_frame`.
+    /// - For movement states (`Walk`, `Run`, `Jump`, `MovePos`, `KnockBack`, `Drag`), executes
+    ///   `move_one_step` and updates `spatial` and `region_slot` via `set_entity_subcell_pos`.
+    ///   Transitions to `NpcDoing::Stand` upon arrival.
+    /// - For timed states (`Attack`, `Skill`, `Magic`, `Hurt`, etc.), automatically transitions
+    ///   to `NpcDoing::Stand` when `cur_frame >= total_frames`.
+    /// - For terminal states (`Death`), pins `cur_frame` at `total_frames`.
+    pub fn step_entity_fsm(&mut self, key: EntityKey) -> Result<(), WorldError> {
+        let (target, speed, is_movement) = {
+            let entity = self.entities.get(key).ok_or(WorldError::InvalidEntityId)?;
+            match entity.doing {
+                NpcDoing::Walk => (entity.target_mps, entity.walk_speed, true),
+                NpcDoing::Run => (entity.target_mps, entity.run_speed, true),
+                NpcDoing::Jump => (entity.target_mps, entity.jump_speed, true),
+                NpcDoing::MovePos => (entity.target_mps, entity.walk_speed, true),
+                NpcDoing::KnockBack => (entity.target_mps, entity.walk_speed, true),
+                NpcDoing::Drag => (entity.target_mps, entity.walk_speed, true),
+                _ => (None, 0, false),
+            }
+        };
+
+        if is_movement {
+            let Some((tx, ty)) = target else {
+                if let Some(entity) = self.entities.get_mut(key) {
+                    entity.doing = NpcDoing::Stand;
+                    entity.cur_frame = 0;
+                    entity.total_frames = 0;
+                }
+                return Ok(());
+            };
+
+            let spatial = {
+                let entity = self.entities.get(key).ok_or(WorldError::InvalidEntityId)?;
+                entity.spatial
+            };
+
+            let step = move_one_step(&spatial, tx, ty, speed);
+
+            match self.set_entity_subcell_pos(key, step.next_spatial) {
+                Ok(()) => {
+                    if let Some(entity) = self.entities.get_mut(key) {
+                        entity.dir = step.dir;
+                        if step.reached {
+                            entity.doing = NpcDoing::Stand;
+                            entity.target_mps = None;
+                            entity.cur_frame = 0;
+                            entity.total_frames = 0;
+                        } else {
+                            entity.cur_frame = entity.cur_frame.wrapping_add(1);
+                        }
+                    }
+                    Ok(())
+                }
+                Err(WorldError::RegionNotActive(r)) => {
+                    // Cannot move into unloaded region: stop at boundary and transition to Stand
+                    if let Some(entity) = self.entities.get_mut(key) {
+                        entity.doing = NpcDoing::Stand;
+                        entity.target_mps = None;
+                        entity.cur_frame = 0;
+                        entity.total_frames = 0;
+                    }
+                    Err(WorldError::RegionNotActive(r))
+                }
+                Err(e) => Err(e),
+            }
+        } else {
+            let entity = self
+                .entities
+                .get_mut(key)
+                .ok_or(WorldError::InvalidEntityId)?;
+            match entity.doing {
+                NpcDoing::Attack
+                | NpcDoing::Skill
+                | NpcDoing::Magic
+                | NpcDoing::Defense
+                | NpcDoing::Idle
+                | NpcDoing::SpecialSkill
+                | NpcDoing::Special1
+                | NpcDoing::Special2
+                | NpcDoing::Special3
+                | NpcDoing::Special4
+                | NpcDoing::RunAttack
+                | NpcDoing::ManyAttack
+                | NpcDoing::JumpAttack
+                | NpcDoing::RunAttackMagic
+                | NpcDoing::Revive => {
+                    entity.cur_frame += 1;
+                    let total = entity.total_frames.max(1);
+                    if entity.cur_frame >= total {
+                        entity.doing = NpcDoing::Stand;
+                        entity.cur_frame = 0;
+                        entity.total_frames = 0;
+                    }
+                }
+                NpcDoing::Hurt => {
+                    entity.cur_frame += 1;
+                    let total = entity.total_frames.max(1);
+                    if entity.cur_frame >= total {
+                        entity.doing = NpcDoing::Stand;
+                        entity.cur_frame = 0;
+                        entity.total_frames = 0;
+                    }
+                }
+                NpcDoing::Death => {
+                    let total = entity.total_frames.max(1);
+                    entity.cur_frame = (entity.cur_frame + 1).min(total);
+                }
+                NpcDoing::Stand
+                | NpcDoing::Sit
+                | NpcDoing::Stall
+                | NpcDoing::Pet
+                | NpcDoing::None
+                | NpcDoing::None2 => {
+                    entity.cur_frame = entity.cur_frame.wrapping_add(1);
+                }
+                _ => {
+                    entity.cur_frame = entity.cur_frame.wrapping_add(1);
+                }
+            }
+            Ok(())
         }
     }
 }
