@@ -1,0 +1,953 @@
+//! End-to-end network synchronization tests: `jx2-protocol` wire codec ->
+//! `WorldSyncHandler` -> `WorldState`/`KSubWorld`.
+
+use jx2_protocol::npc::{
+    C2sNpcRequest, NpcCommandKind, NpcMinFlags, NpcNormalEquipRaw, PackedNpcPosition,
+    S2cNpcCommandSync, S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync,
+    S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos, S2cSyncWorld,
+};
+use jx2_protocol::player::{FiveElementsSeries as ProtoSeries, RoleSex, S2cPlayerNormalSync};
+use jx2_protocol::{ClientPacket, ProtocolDispatcher, ServerPacket};
+use jx2_world::{
+    FiveElementSeries, NpcDoing, NpcKind, NpcTemplate, NpcTemplateTable, RegionCoord, WorldState,
+    WorldSyncHandler,
+};
+
+fn test_templates() -> NpcTemplateTable {
+    let mut table = NpcTemplateTable::empty();
+    table.player_walk_speed = 8;
+    table.player_run_speed = 16;
+    table.insert(NpcTemplate {
+        template_id: 4,
+        name: "Cọc gỗ".to_string(),
+        kind: NpcKind::MonsterLow,
+        series_def: FiveElementSeries::Metal,
+        series_atk: FiveElementSeries::Metal,
+        life_max: 120,
+        walk_speed: 6,
+        npc_res_type: "木人桩".to_string(),
+        replace_res: String::new(),
+    });
+    table
+}
+
+fn test_world() -> WorldState {
+    let mut world = WorldState::new(test_templates());
+    world.sync_world(0, RegionCoord::new(0, 0).region_id(), 0);
+    world
+}
+
+/// Encodes a typed packet to its wire frame, decodes it again through the dispatcher and
+/// applies it. This keeps the test at the protocol <-> world assembly seam.
+fn deliver(
+    world: &mut WorldState,
+    handler: &mut WorldSyncHandler,
+    packet: ServerPacket,
+    tick: u64,
+) {
+    let mut dispatcher = ProtocolDispatcher::new();
+    let bytes = dispatcher
+        .encode_s2c(&packet)
+        .expect("packet should encode");
+    let decoded = dispatcher.decode_s2c(&bytes).expect("packet should decode");
+    handler.handle_packet(world, &decoded, tick);
+}
+
+fn mps_of(world: &WorldState, id: u32) -> (i32, i32) {
+    let key = world.get_by_dw_id(id).expect("entity should exist");
+    let mps = world.get(key).expect("entity should exist").mps_pos();
+    (mps.x, mps.y)
+}
+
+/// Builds a `0x24` spawn frame with one parameter per verified wire field.
+#[allow(clippy::too_many_arguments)]
+fn npc_spawn(
+    id: u32,
+    setting_idx: u32,
+    mps_x: u32,
+    mps_y: u32,
+    name: &str,
+    kind: u8,
+    series: i8,
+    life_percent: u8,
+    dir: u8,
+    state_byte: u8,
+) -> ServerPacket {
+    ServerPacket::NpcNormalSync(Box::new(S2cNpcNormalSync {
+        id,
+        position: PackedNpcPosition {
+            mps_x,
+            mps_y,
+            life_percent,
+            dir,
+            flag_bit30: false,
+        },
+        npc_setting_idx: setting_idx,
+        kind,
+        series,
+        equipment: NpcNormalEquipRaw {
+            slots_19_21: [1, 2, 3, 4, 5],
+            packed_23: 0x1234,
+            param_25: 7,
+            equip_byte_27: 9,
+            equip_word_28: 11,
+            equip_word_2a: 13,
+            equip_word_2c: 15,
+            extra_slots: [21, 22, 23, 24, 25, 26],
+        },
+        state_byte,
+        camp: 5,
+        name: name.to_string(),
+        title: "Hiệp khách".to_string(),
+        tong_name: "Tông môn".to_string(),
+        tong_title: "Trưởng lão".to_string(),
+        stall_name: "Sạp".to_string(),
+        ..Default::default()
+    }))
+}
+
+fn pos_min(
+    id: u32,
+    mps_x: u32,
+    mps_y: u32,
+    life_percent: u8,
+    dir: u8,
+    flags1: u16,
+) -> ServerPacket {
+    ServerPacket::NpcPosMinSync(S2cNpcPosMinSync {
+        id,
+        position: PackedNpcPosition {
+            mps_x,
+            mps_y,
+            life_percent,
+            dir,
+            flag_bit30: false,
+        },
+        flags1,
+        flags2: 0,
+    })
+}
+
+fn player_sync(id: u32, name: &str) -> ServerPacket {
+    ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+        player_id: id,
+        sex: RoleSex::Male,
+        series: ProtoSeries::Wood,
+        level: 42,
+        raw_09_0c: [0; 4],
+        exp: 0,
+        remain_point: 0,
+        base_strength: 0,
+        base_dexterity: 0,
+        base_vitality: 0,
+        base_energy: 0,
+        base_insight: 0,
+        cur_strength: 0,
+        cur_dexterity: 0,
+        cur_vitality: 0,
+        cur_energy: 0,
+        cur_insight: 0,
+        pk_value: 0,
+        cur_pk: 0,
+        fight_mode: 0,
+        camp: 2,
+        tong_rank: 0,
+        reserved_33: [0; 2],
+        map_x: 0,
+        map_y: 0,
+        sub_world_id: 0,
+        money: 0,
+        save_money: 0,
+        tong_name: "Tông".to_string(),
+        tong_title: "Đệ tử".to_string(),
+        tong_camp: 0,
+        repute: 0,
+        title: "Danh hiệu".to_string(),
+        name: name.to_string(),
+        nick_name: String::new(),
+        extended_fields: [0; 37],
+    }))
+}
+
+fn command(
+    id: u32,
+    cmd_kind: NpcCommandKind,
+    x: i32,
+    y: i32,
+    z: i32,
+    extra: Option<(i32, i32)>,
+) -> ServerPacket {
+    ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+        npc_id: id,
+        cmd_kind,
+        param_x: x,
+        param_y: y,
+        param_z: z,
+        extra: 0,
+        skill_params: extra,
+    })
+}
+
+fn set_doing(world: &mut WorldState, id: u32, doing: NpcDoing) {
+    let key = world.get_by_dw_id(id).expect("entity should exist");
+    let entity = world.get_mut(key).expect("entity should exist");
+    entity.doing = doing;
+    entity.target_mps = None;
+    entity.cur_frame = 0;
+    entity.total_frames = 0;
+}
+
+#[test]
+fn syncworld_clears_entities_and_recenters_window() {
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::new();
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(100, (4 << 16) | 1, 512, 1024, "A", 3, 0, 100, 0, 0),
+        0,
+    );
+    assert_eq!(world.entity_count(), 1);
+
+    let new_region = RegionCoord::new(3, 4);
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 2,
+            region_id: new_region.region_id(),
+            weather: 7,
+            reserved: [0; 4],
+        }),
+        1,
+    );
+
+    assert_eq!(world.entity_count(), 0, "0x22 must drop stale map entities");
+    assert!(world.local_player.is_none());
+    assert_eq!(world.subworld.subworld_id, 2);
+    assert_eq!(world.subworld.weather, 7);
+    assert_eq!(world.subworld.center_region, Some(new_region));
+    for coord in jx2_world::window_9_coords(new_region) {
+        assert!(
+            world.get_active_region(coord).is_some(),
+            "region {coord:?} must be in the new 3x3 window"
+        );
+    }
+}
+
+#[test]
+fn npc_normal_sync_spawns_from_setting_idx_and_applies_name() {
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::new();
+
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(500, (4 << 16) | 9, 1024, 2048, "Cọc gỗ", 3, 1, 77, 12, 0),
+        0,
+    );
+
+    let key = world.get_by_dw_id(500).expect("0x24 must spawn entity");
+    let entity = world.get(key).unwrap();
+    assert_eq!(entity.template_id, 4);
+    assert_eq!(entity.level, 9);
+    assert_eq!(entity.kind, NpcKind::MonsterLow);
+    assert_eq!(entity.series, FiveElementSeries::Wood);
+    assert_eq!(entity.camp, 5);
+    assert_eq!(entity.life_percent, 77);
+    assert_eq!(entity.dir, 12);
+    assert_eq!(entity.name, "Cọc gỗ");
+    assert_eq!(entity.title, "Hiệp khách");
+    assert_eq!(entity.tong_name, "Tông môn");
+    assert_eq!(entity.tong_title, "Trưởng lão");
+    assert_eq!(entity.stall_name, "Sạp");
+    assert_eq!(
+        entity.doing,
+        NpcDoing::Stand,
+        "state_byte 0 -> command 1 Stand"
+    );
+    assert_eq!(entity.equipment.slots_19_21, [1, 2, 3, 4, 5]);
+    assert_eq!(entity.equipment.packed_23, 0x1234);
+    assert_eq!(entity.equipment.extra_slots, [21, 22, 23, 24, 25, 26]);
+    assert_eq!(mps_of(&world, 500), (1024, 2048));
+    assert_eq!(handler.stats.spawned, 1);
+
+    // Unknown template: a provisional entity is spawned instead of dropping the packet.
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(501, (9999 << 16) | 5, 64, 64, "Ghost", 4, 2, 30, 0, 0),
+        0,
+    );
+    let key = world.get_by_dw_id(501).expect("fallback entity must exist");
+    let entity = world.get(key).unwrap();
+    // The provisional base starts as `Unknown`, then the decoded `+0x17` kind and name are
+    // applied, so the entity survives a stale template with the wire-authoritative kind.
+    assert_eq!(entity.kind, NpcKind::Monster);
+    assert_eq!(entity.template_id, 9999);
+    assert_eq!(entity.name, "Ghost");
+
+    // Entry 27 of INITIAL_DOING_TABLE is command id 30, outside NpcDoing: the entity is kept
+    // but the unmappable initial command is counted, never collapsed silently to Stand.
+    let before = handler.stats.unhandled_subcommands;
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(502, (4 << 16) | 1, 64, 64, "Cmd30", 3, 0, 100, 0, 27),
+        0,
+    );
+    assert_eq!(handler.stats.unhandled_subcommands, before + 1);
+    assert!(world.get_by_dw_id(502).is_some());
+
+    // Duplicate dw_id updates in place (deliberate Rust-side deviation from KNpcSet::Add).
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(500, (4 << 16) | 9, 1100, 2100, "Updated", 3, 1, 40, 20, 0),
+        0,
+    );
+    assert_eq!(world.entity_count(), 3);
+    let entity = world.get(world.get_by_dw_id(500).unwrap()).unwrap();
+    assert_eq!(entity.name, "Updated");
+    assert_eq!(entity.life_percent, 40);
+    assert_eq!(mps_of(&world, 500), (1100, 2100));
+
+    // `0x23` can bind an entity that `0x24` already created as a remote player, without
+    // spawning a duplicate or keeping the remote name.
+    deliver(&mut world, &mut handler, player_sync(501, "Bound"), 0);
+    let key = world
+        .get_by_dw_id(501)
+        .expect("existing entity must be reused");
+    assert_eq!(world.local_player, Some(key));
+    assert_eq!(world.entity_count(), 3);
+    let entity = world.get(key).unwrap();
+    assert_eq!(entity.kind, NpcKind::Player);
+    assert_eq!(entity.name, "Bound");
+}
+
+#[test]
+fn remote_0x25_walks_or_snaps_by_threshold() {
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::new();
+
+    // Remote at (100,100), region (0,0), explicitly in the do_none state required for walking.
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(10, (4 << 16) | 1, 100, 100, "Mob", 4, 0, 100, 0, 0),
+        0,
+    );
+    set_doing(&mut world, 10, NpcDoing::None);
+
+    // 50 < delta <= 200 -> Walk, never Run, and no immediate teleport.
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(10, 200, 100, 90, 10, 0),
+        1,
+    );
+    let key = world.get_by_dw_id(10).unwrap();
+    let entity = world.get(key).unwrap();
+    assert_eq!(entity.doing, NpcDoing::Walk);
+    assert_eq!(entity.target_mps, Some((200, 100)));
+    assert_ne!(entity.doing, NpcDoing::Run);
+    assert_eq!(mps_of(&world, 10), (100, 100), "walking must not snap");
+    assert_eq!(entity.life_percent, 90);
+    // `0x25` applies dir 10 first, then the Walk command re-derives facing from the target
+    // delta (100, 100) -> (200, 100), i.e. due east = 48; the client's SendCommand(2, ...)
+    // does the same.
+    assert_eq!(entity.dir, 48);
+
+    // > 200 -> snap.
+    set_doing(&mut world, 10, NpcDoing::None);
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(10, 301, 100, 80, 11, 0),
+        2,
+    );
+    assert_eq!(mps_of(&world, 10), (301, 100));
+    assert_eq!(
+        world.get(world.get_by_dw_id(10).unwrap()).unwrap().doing,
+        NpcDoing::None
+    );
+
+    // Exactly 50 does nothing.
+    set_doing(&mut world, 10, NpcDoing::None);
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(10, 351, 100, 70, 12, 0),
+        3,
+    );
+    assert_eq!(mps_of(&world, 10), (301, 100));
+    assert_eq!(
+        world.get(world.get_by_dw_id(10).unwrap()).unwrap().doing,
+        NpcDoing::None
+    );
+
+    // A non-None doing skips interpolation even for a walk-sized delta.
+    set_doing(&mut world, 10, NpcDoing::Stand);
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(10, 401, 100, 60, 13, 0),
+        4,
+    );
+    assert_eq!(mps_of(&world, 10), (301, 100));
+    assert_eq!(
+        world.get(world.get_by_dw_id(10).unwrap()).unwrap().doing,
+        NpcDoing::Stand
+    );
+
+    // dir is not applied while casting; life still is.
+    set_doing(&mut world, 10, NpcDoing::Skill);
+    world
+        .get_mut(world.get_by_dw_id(10).unwrap())
+        .unwrap()
+        .total_frames = 100;
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(10, 301, 100, 55, 40, 0),
+        5,
+    );
+    let entity = world.get(world.get_by_dw_id(10).unwrap()).unwrap();
+    assert_eq!(entity.life_percent, 55);
+    assert_eq!(entity.dir, 13, "dir must not change during Skill");
+
+    // Snap gates: entity flags bit 0x10, attribute 0xc1 bit 0x8 and an unlinked region.
+    set_doing(&mut world, 10, NpcDoing::None);
+    world
+        .get_mut(world.get_by_dw_id(10).unwrap())
+        .unwrap()
+        .entity_flags = 0x10;
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(10, 321, 100, 55, 13, 0),
+        6,
+    );
+    assert_eq!(
+        mps_of(&world, 10),
+        (321, 100),
+        "entity_flags 0x10 must snap"
+    );
+
+    world
+        .get_mut(world.get_by_dw_id(10).unwrap())
+        .unwrap()
+        .entity_flags = 0;
+    world
+        .get_mut(world.get_by_dw_id(10).unwrap())
+        .unwrap()
+        .attr_c1 = 0x8;
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(10, 341, 100, 55, 13, 0),
+        7,
+    );
+    assert_eq!(mps_of(&world, 10), (341, 100), "attr_c1 bit 0x8 must snap");
+
+    // Unlinked remote entity (region index -1) always snaps.
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(11, (4 << 16) | 1, 2610, 5210, "Far", 4, 0, 100, 0, 0),
+        0,
+    );
+    assert!(world
+        .get(world.get_by_dw_id(11).unwrap())
+        .unwrap()
+        .region_slot
+        .is_none());
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(11, 2620, 5210, 100, 0, 0),
+        8,
+    );
+    assert_eq!(mps_of(&world, 11), (2620, 5210));
+
+    // Local player: no life/dir writes, snap only above 400.
+    deliver(&mut world, &mut handler, player_sync(7, "Hero"), 0);
+    let local = world.local_player.unwrap();
+    world
+        .set_entity_mps_pos(local, jx2_world::WorldMpsCoord::new_2d(100, 100))
+        .unwrap();
+    deliver(&mut world, &mut handler, pos_min(7, 500, 100, 33, 44, 0), 9);
+    assert_eq!(
+        mps_of(&world, 7),
+        (100, 100),
+        "local delta 400 must not snap"
+    );
+    let entity = world.get(world.local_player.unwrap()).unwrap();
+    assert_eq!(entity.life_percent, 100, "0x25 must not write local life");
+    assert_eq!(entity.dir, 0, "0x25 must not write local dir");
+
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(7, 501, 100, 33, 44, 0),
+        10,
+    );
+    assert_eq!(mps_of(&world, 7), (501, 100), "local delta 401 must snap");
+
+    // camp = flags1 & 0x7 is applied after the movement block.
+    assert_eq!(
+        world.get(world.get_by_dw_id(10).unwrap()).unwrap().camp,
+        0,
+        "previous flags1 had camp 0"
+    );
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(10, 341, 100, 55, 13, 0x0005),
+        11,
+    );
+    assert_eq!(world.get(world.get_by_dw_id(10).unwrap()).unwrap().camp, 5);
+}
+
+#[test]
+fn remove_sync_spares_local_player_and_death_keeps_entity() {
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::new();
+
+    deliver(&mut world, &mut handler, player_sync(7, "Hero"), 0);
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(8, (4 << 16) | 1, 64, 64, "Mob", 4, 0, 100, 0, 0),
+        0,
+    );
+
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcRemoveSync(S2cNpcRemoveSync { id: 8 }),
+        1,
+    );
+    assert!(world.get_by_dw_id(8).is_none());
+    assert_eq!(handler.stats.removed, 1);
+
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcRemoveSync(S2cNpcRemoveSync { id: 7 }),
+        2,
+    );
+    assert!(
+        world.get_by_dw_id(7).is_some(),
+        "0x29 must spare the local player"
+    );
+    assert_eq!(world.local_player, world.get_by_dw_id(7));
+
+    // Unknown IDs are counted no-ops.
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcRemoveSync(S2cNpcRemoveSync { id: 12345 }),
+        3,
+    );
+    assert_eq!(world.entity_count(), 1);
+
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(9, (4 << 16) | 1, 64, 64, "Doomed", 4, 0, 100, 0, 0),
+        4,
+    );
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcDeathSync(S2cNpcDeathSync { id: 9, param: 1 }),
+        5,
+    );
+    let key = world.get_by_dw_id(9).expect("0x2a must keep the entity");
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Death);
+    assert_eq!(world.entity_count(), 2, "death never removes an entity");
+
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcRemoveSync(S2cNpcRemoveSync { id: 9 }),
+        6,
+    );
+    assert!(
+        world.get_by_dw_id(9).is_none(),
+        "0x29 remains the removal path"
+    );
+}
+
+#[test]
+fn unknown_entity_queues_rate_limited_0x26_sub0_request() {
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::new();
+
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(900, 10, 10, 100, 0, 0),
+        100,
+    );
+    let requests = handler.drain_outbound_requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].id, 900);
+
+    let mut dispatcher = ProtocolDispatcher::new();
+    let bytes = dispatcher
+        .encode_c2s(&ClientPacket::NpcRequest(C2sNpcRequest::new(900).unwrap()))
+        .unwrap();
+    assert_eq!(bytes.len(), 6);
+    assert_eq!(&bytes[..2], &[0x26, 0x00]);
+    assert_eq!(&bytes[2..6], &900u32.to_le_bytes());
+
+    // Same ID inside the cooldown -> no new request.
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(900, 11, 11, 100, 0, 0),
+        101,
+    );
+    assert!(handler.drain_outbound_requests().is_empty());
+
+    // Cooldown elapsed -> request again.
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(900, 12, 12, 100, 0, 0),
+        118,
+    );
+    assert_eq!(handler.drain_outbound_requests().len(), 1);
+
+    // Unknown 0x6d also drives recovery.
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcMinSync(S2cNpcMinSync {
+            id: 901,
+            life_percent: 50,
+            dir: 1,
+            flags: NpcMinFlags::default(),
+        }),
+        200,
+    );
+    assert_eq!(handler.drain_outbound_requests().len(), 1);
+
+    // 254-entity cap: requests are dropped and counted.
+    let mut capped = test_world();
+    for index in 0..254u32 {
+        capped
+            .spawn_from_setting_idx(1000 + index, (4 << 16) | 1, Some((0, 0)))
+            .unwrap();
+    }
+    assert_eq!(capped.entity_count(), 254);
+    let mut capped_handler = WorldSyncHandler::new();
+    deliver(
+        &mut capped,
+        &mut capped_handler,
+        pos_min(902, 0, 0, 100, 0, 0),
+        0,
+    );
+    assert!(capped_handler.drain_outbound_requests().is_empty());
+    assert_eq!(capped_handler.stats.dropped_unknown_requests, 1);
+}
+
+#[test]
+fn min_sync_is_state_only_and_med_sync_is_positional() {
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::new();
+
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(10, (4 << 16) | 1, 100, 100, "Mob", 4, 0, 100, 0, 0),
+        0,
+    );
+
+    let flags = NpcMinFlags {
+        bit14: true,
+        bit15: false,
+        value3: 2,
+        flag2: 2,
+        camp_raw: 1,
+        bit28: false,
+        bit29: true,
+        bit30: false,
+    };
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcMinSync(S2cNpcMinSync {
+            id: 10,
+            life_percent: 40,
+            dir: 20,
+            flags,
+        }),
+        1,
+    );
+    let key = world.get_by_dw_id(10).unwrap();
+    let entity = world.get(key).unwrap();
+    assert_eq!(entity.life_percent, 40);
+    assert_eq!(entity.dir, 20);
+    assert_eq!(entity.min_flags, flags);
+    assert_eq!(
+        mps_of(&world, 10),
+        (100, 100),
+        "0x6d must never move the entity"
+    );
+
+    // 0x7e unknown -> provisional spawn at the decoded position.
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcMedSync(S2cNpcMedSync {
+            id: 11,
+            mps_x: 2048,
+            mps_y: 1024,
+            life_percent: 55,
+            dir: 30,
+            related_id: 0,
+            word_param: 0,
+            byte_param1: 0,
+            byte_param2: 0,
+        }),
+        2,
+    );
+    assert_eq!(mps_of(&world, 11), (2048, 1024));
+    let entity = world.get(world.get_by_dw_id(11).unwrap()).unwrap();
+    assert_eq!(entity.life_percent, 55);
+    assert_eq!(entity.dir, 30);
+    assert_eq!(entity.kind, NpcKind::Unknown);
+
+    // 0x7e known -> position + life + dir update.
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcMedSync(S2cNpcMedSync {
+            id: 10,
+            mps_x: 3000,
+            mps_y: 2000,
+            life_percent: 60,
+            dir: 15,
+            related_id: 0,
+            word_param: 0,
+            byte_param1: 0,
+            byte_param2: 0,
+        }),
+        3,
+    );
+    assert_eq!(mps_of(&world, 10), (3000, 2000));
+    let entity = world.get(world.get_by_dw_id(10).unwrap()).unwrap();
+    assert_eq!(entity.life_percent, 60);
+    assert_eq!(entity.dir, 15);
+
+    // 0x40 unknown -> provisional spawn with duration_s * 18 ticks.
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcSyncWithoutPos(S2cNpcSyncWithoutPos {
+            id: 12,
+            npc_setting_idx: (4 << 16) | 3,
+            mps_x: 4096,
+            mps_y: 1024,
+            life_percent: 88,
+            duration_s: 3,
+            state_raw: [0; 8],
+        }),
+        4,
+    );
+    assert_eq!(mps_of(&world, 12), (4096, 1024));
+    let entity = world.get(world.get_by_dw_id(12).unwrap()).unwrap();
+    assert_eq!(entity.life_percent, 88);
+    assert_eq!(world.entity_duration_ticks(12), Some(54));
+
+    // 0x40 known -> no position write, duration/life updated.
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcSyncWithoutPos(S2cNpcSyncWithoutPos {
+            id: 10,
+            npc_setting_idx: 0,
+            mps_x: 10,
+            mps_y: 10,
+            life_percent: 70,
+            duration_s: 2,
+            state_raw: [0; 8],
+        }),
+        5,
+    );
+    assert_eq!(
+        mps_of(&world, 10),
+        (3000, 2000),
+        "0x40 never writes position"
+    );
+    let entity = world.get(world.get_by_dw_id(10).unwrap()).unwrap();
+    assert_eq!(entity.life_percent, 70);
+    assert_eq!(world.entity_duration_ticks(10), Some(36));
+}
+
+#[test]
+fn command_and_secondary_syncs_dispatch_fsm_commands() {
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::new();
+
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(20, (4 << 16) | 1, 100, 100, "Fighter", 4, 0, 100, 0, 0),
+        0,
+    );
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(21, (4 << 16) | 1, 68, 100, "Source", 4, 0, 100, 0, 0),
+        0,
+    );
+
+    // 0x26 cmd 2 -> Walk with the raw MPS target.
+    deliver(
+        &mut world,
+        &mut handler,
+        command(20, NpcCommandKind::WalkOrRun, 200, 180, 0, None),
+        1,
+    );
+    let key = world.get_by_dw_id(20).unwrap();
+    let entity = world.get(key).unwrap();
+    assert_eq!(entity.doing, NpcDoing::Walk);
+    assert_eq!(entity.target_mps, Some((200, 180)));
+
+    // 0x26 cmd 3 -> Skill, using the two extra parameters as id/level.
+    set_doing(&mut world, 20, NpcDoing::Stand);
+    deliver(
+        &mut world,
+        &mut handler,
+        command(20, NpcCommandKind::DoSkill, 300, 200, 0, Some((101, 2))),
+        2,
+    );
+    let entity = world.get(world.get_by_dw_id(20).unwrap()).unwrap();
+    assert_eq!(entity.doing, NpcDoing::Skill);
+    assert_eq!(entity.total_frames, 18);
+
+    // 0x26 cmd 5 + param1 == -1 -> Skill encoding; facing is preserved.
+    set_doing(&mut world, 20, NpcDoing::Stand);
+    world.get_mut(world.get_by_dw_id(20).unwrap()).unwrap().dir = 21;
+    deliver(
+        &mut world,
+        &mut handler,
+        command(20, NpcCommandKind::Sit, -1, 0, 7 | (3 << 24), None),
+        3,
+    );
+    let entity = world.get(world.get_by_dw_id(20).unwrap()).unwrap();
+    assert_eq!(entity.doing, NpcDoing::Skill);
+    assert_eq!(entity.dir, 21);
+
+    // 0x26 unverified kinds (8 = Attack is really the client's sit/stand toggle) are counted.
+    set_doing(&mut world, 20, NpcDoing::Stand);
+    let before = handler.stats.unhandled_subcommands;
+    deliver(
+        &mut world,
+        &mut handler,
+        command(20, NpcCommandKind::Attack, 0, 0, 0, None),
+        4,
+    );
+    assert_eq!(handler.stats.unhandled_subcommands, before + 1);
+    assert_eq!(
+        world.get(world.get_by_dw_id(20).unwrap()).unwrap().doing,
+        NpcDoing::Stand
+    );
+
+    // 0x27 state 9 -> face the source entity (source is west of the target).
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcSecondarySync(S2cNpcSecondarySync {
+            id: 20,
+            cmd_state: 9,
+            param1: 21,
+            param2: 0,
+            param3: 0,
+            flag: 1,
+        }),
+        5,
+    );
+    assert_eq!(
+        world.get(world.get_by_dw_id(20).unwrap()).unwrap().dir,
+        16,
+        "dir 16 is due west (source_x - target_x < 0)"
+    );
+
+    // 0x27 state 0x0e -> forced move, no doing change.
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcSecondarySync(S2cNpcSecondarySync {
+            id: 20,
+            cmd_state: 0x0e,
+            param1: 1500,
+            param2: 1300,
+            param3: 0,
+            flag: 1,
+        }),
+        6,
+    );
+    assert_eq!(mps_of(&world, 20), (1500, 1300));
+    assert_eq!(
+        world.get(world.get_by_dw_id(20).unwrap()).unwrap().doing,
+        NpcDoing::Stand
+    );
+
+    // 0x27 state 0x17 is out of the 1..=0x14 dispatch range: counted, no state change.
+    let before = handler.stats.unhandled_subcommands;
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcSecondarySync(S2cNpcSecondarySync {
+            id: 20,
+            cmd_state: 0x17,
+            param1: 0,
+            param2: 0,
+            param3: 0,
+            flag: 1,
+        }),
+        7,
+    );
+    assert_eq!(handler.stats.unhandled_subcommands, before + 1);
+    assert_eq!(mps_of(&world, 20), (1500, 1300));
+
+    // The local player ignores 0x27 while flag == 0 and applies it when flag != 0.
+    deliver(&mut world, &mut handler, player_sync(7, "Hero"), 0);
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcSecondarySync(S2cNpcSecondarySync {
+            id: 7,
+            cmd_state: 0x0e,
+            param1: 700,
+            param2: 700,
+            param3: 0,
+            flag: 0,
+        }),
+        8,
+    );
+    assert_eq!(
+        mps_of(&world, 7),
+        (0, 0),
+        "flag 0 must ignore the local player"
+    );
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcSecondarySync(S2cNpcSecondarySync {
+            id: 7,
+            cmd_state: 0x0e,
+            param1: 700,
+            param2: 700,
+            param3: 0,
+            flag: 1,
+        }),
+        9,
+    );
+    assert_eq!(mps_of(&world, 7), (700, 700));
+}

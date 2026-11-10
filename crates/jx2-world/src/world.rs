@@ -184,6 +184,10 @@ impl WorldState {
             spatial,
             region_slot: None,
             last_active_tick: None,
+            entity_flags: 0,
+            attr_c1: 0,
+            duration_ticks: 0,
+            min_flags: Default::default(),
         };
 
         self.spawn_entity(entity)
@@ -425,6 +429,16 @@ impl WorldState {
     /// Returns the total count of entities in the world arena.
     pub fn entity_count(&self) -> usize {
         self.entities.len()
+    }
+
+    /// Returns the transient lifetime in simulation ticks assigned by the `0x40`
+    /// `S2C_NpcSyncWithoutPos` handler (`duration_s * 18`, `[npc+0x38e0]`).
+    ///
+    /// `None` when `dw_id` is unknown. Task-11-07 consumes this to expire transient
+    /// entities; `0` means "no pending transient lifetime".
+    pub fn entity_duration_ticks(&self, dw_id: u32) -> Option<u32> {
+        let key = self.by_dw_id.get(&dw_id).copied()?;
+        self.entities.get(key).map(|entity| entity.duration_ticks)
     }
 
     /// Removes a remote entity by server `dw_id` (e.g. on `0x29` `S2C_NpcRemoveSync`).

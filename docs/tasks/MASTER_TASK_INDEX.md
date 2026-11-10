@@ -21,7 +21,7 @@
 | **FEAT-08** | Typography, TCVN3 & Rich-Text | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
 | **FEAT-09** | SFX Audio System & BGM Streamer | 4 | 4 | 0 | 0 | [`docs/tasks/FEAT-09/INDEX.md`](FEAT-09/INDEX.md) |
 | **FEAT-10** | DawnUI Widget Framework (57 controls) | 14 | 14 | 0 | 0 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-10/RE-FINDINGS.md) |
-| **FEAT-11** | World Entity Simulation & State Machine | 7 | 4 | 0 | 3 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
+| **FEAT-11** | World Entity Simulation & State Machine | 7 | 5 | 0 | 2 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
 | **FEAT-12** | Movement, A* Pathfinding & Latency Compensation | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-12/INDEX.md` (Pending initialization) |
 | **FEAT-13** | Combat, Martial Arts Skills & Missiles | 7 | 0 | 0 | 7 | `docs/tasks/FEAT-13/INDEX.md` (Pending initialization) |
 | **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 6 | 0 | 0 | 6 | `docs/tasks/FEAT-14/INDEX.md` (Pending initialization) |
@@ -31,7 +31,7 @@
 | **FEAT-18** | Lua Scripting VM & SmartEsc Hotkeys | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-18/INDEX.md` (Pending initialization) |
 | **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-19/INDEX.md` (Pending initialization) |
 | **FEAT-20** | Integration Bug Fixes & Infrastructure | 1 | 0 | 1 | 0 | [`docs/tasks/FEAT-20/INDEX.md`](FEAT-20/INDEX.md) |
-| **TOTAL** | **20 Major Subsystems** | **122** | **75** | **1** | **46** | *(Estimated ~570.5 work hours)* |
+| **TOTAL** | **20 Major Subsystems** | **122** | **76** | **1** | **45** | *(Estimated ~570.5 work hours)* |
 
 ---
 
@@ -61,6 +61,8 @@
   - Planned: 7 tasks (TASK-11-01 to TASK-11-07).
   - ✅ **Task-11-01** (`[x]`, 2026-11-09): crate `crates/jx2-world` + `SlotMap` generational arena + `\settings\npcs.txt` KTabFile parser (7-row legend handling, mixed TCVN3/GBK per-column decoding, 53/54-column support, fallback walk speed 8, template 4 "Cọc gỗ" / 木人桩 verified) + `\settings\player\player_setting.ini` (walk: 5, run: 14) + `WorldState` (dual SlotMap/HashMap index, local-player remove protection, duplicate dw_id rejection). 8 tests green, clippy/fmt clean.
   - ✅ **Task-11-02** (`[x]`, 2026-11-09): `KRegion` (16x32 cell occupancy grid + `Vec<EntityKey>`) + `KSubWorld` (`m_Region[9]` active window + recentering preserving overlapping regions + remote entity pruning with local player protection) + `jx2_render::coords` canonical single-source-of-truth integration + atomic cross-region handover. 6 integration tests green, workspace 0 failed, clippy/fmt clean.
+  - ✅ **Task-11-03** (`[x]`, 2026-11-10): 29-state `NpcDoing` FSM + `NpcCommand` priority guards (`CanChangeDoing`), bit-exact 64-direction sine-table `dir64_from_delta`, Q22.10 sub-cell `MoveOneStep` stepping, `NpcDoing -> LogicalAction` bridge, knockback speed clamp, and `None2 -> Attack2` paint mapping. FSM/movement integration tests green, workspace 0 failed, clippy/fmt clean.
   - ✅ **Task-11-04** (`[x]`, 2026-11-10): `crates/jx2-protocol` S2C opcode table & wire codec overhaul (`0x22` `S2cSyncWorld` 14B, `0x24` `S2cNpcNormalSync` verified spawn offsets + equipment/state/title/name, `0x25` `S2cNpcPosMinSync` 17B, `0x27` `S2cNpcSecondarySync` 23B (id at `+0x05`, `+0x01..+0x04` padding), `0x29` `S2cNpcRemoveSync` 9B, `0x2a` `S2cNpcDeathSync` 9B, `0x40` `S2cNpcSyncWithoutPos` 25B per-axis 24-bit coords, `0x6d` `S2cNpcMinSync` 9B state-only `NpcMinFlags`, `0x7e` `S2cNpcMedSync` 21B, `PackedNpcPosition` 24-bit MPS packer, `C2sNpcRequest` 6B `0x26` sub0, `0x2b..=0x2f` routed to `RawUnknown` with `TODO(FEAT-12-OBJECTS-MISSILES)`, `0x31` `CleanEnhance2Room` preserved at `Fixed(4)`). All tests and clippy green across workspace.
+  - ✅ **Task-11-05** (`[x]`, 2026-11-10): `WorldSyncHandler` (`crates/jx2-world/src/sync.rs`) for `0x22` `SyncWorld` (clears entities + recenters), `0x23` local player (default cell, no position), `0x24` full spawn/update (template fallback, equipment/guild/stall/state), `0x25` interpolation (local >400 / remote >200 snap, `50 < d ≤ 200` walk only in `NpcDoing::None`, three snap gates, non-local life/dir, camp after movement), `0x26` evidenced command subset, `0x27` face-source/forced-move (no Hurt), `0x29`/`0x2a`, `0x40` provisional spawn + `duration_s * 18`, `0x6d` state-only, `0x7e` positional sync, and 254-capped/18-tick-throttled `0x26` sub0 recovery requests. 7 seam tests (42 `jx2-world` tests) green, workspace clippy `-D warnings` and `fmt --check` clean. Production wiring remains the Task-11-07 hand-off.
   - RE Evidence: [`docs/tasks/FEAT-11/RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md); detailed plan: [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md).
 

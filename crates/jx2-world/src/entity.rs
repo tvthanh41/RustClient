@@ -1,3 +1,4 @@
+use jx2_protocol::npc::NpcMinFlags;
 use jx2_render::coords::{map_to_mps, MapCellCoord, WorldMpsCoord};
 use slotmap::new_key_type;
 
@@ -213,6 +214,24 @@ pub struct WorldEntity {
     /// or `None` while the entity is detached from every loaded region.
     pub region_slot: Option<usize>,
     pub last_active_tick: Option<u64>,
+    /// Raw `KNpc` flag word at `+0x3598`.
+    ///
+    /// Bit `0x10` forces the `0x25` handler to snap instead of walking
+    /// (`VA 0x004e4c7f push 0x10; call 0x422620`). Mirror state filled by later
+    /// entity subsystems; treated as `0` until a producer exists.
+    pub entity_flags: u32,
+    /// Attribute `0xc1` word at `+0x5f8` (read as `entity + 0x5f8`).
+    ///
+    /// Bit `0x8` forces the `0x25` handler to snap instead of walking
+    /// (`VA 0x004e4c96 push 0xc1; ...; and eax,8`).
+    pub attr_c1: u16,
+    /// Client-side lifetime in simulation ticks for transient `0x40`
+    /// `S2C_NpcSyncWithoutPos` entities: `duration_s * 18`
+    /// (`VA 0x004e553d imul edx,edx,0x12` -> `[npc+0x38e0]`).
+    pub duration_ticks: u32,
+    /// Raw `0x6d` `S2C_NpcMinSync` state flags (`life_percent`/`dir` are applied
+    /// separately). `camp_raw` stays unapplied, see `TODO(FEAT-11-05D)`.
+    pub min_flags: NpcMinFlags,
 }
 
 impl WorldEntity {

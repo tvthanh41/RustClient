@@ -52,6 +52,10 @@ fn create_test_entity(
         spatial,
         region_slot: None,
         last_active_tick: None,
+        entity_flags: 0,
+        attr_c1: 0,
+        duration_ticks: 0,
+        min_flags: Default::default(),
     }
 }
 

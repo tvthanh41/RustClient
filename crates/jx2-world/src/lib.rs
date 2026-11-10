@@ -4,6 +4,7 @@ pub mod fsm;
 pub mod movement;
 pub mod region;
 pub mod subworld;
+pub mod sync;
 pub mod template;
 pub mod world;
 
@@ -25,5 +26,9 @@ pub use region::{
     DIR_WEST,
 };
 pub use subworld::{window_9_coords, KSubWorld, ACTIVE_WINDOW_SIZE, POOL_SIZE};
+pub use sync::{
+    SyncStats, WorldSyncHandler, MAX_REQUESTED_ENTITY_COUNT, REQUEST_COOLDOWN_TICKS,
+    TICKS_PER_SECOND,
+};
 pub use template::{NpcTableParser, NpcTemplateTable};
 pub use world::WorldState;
