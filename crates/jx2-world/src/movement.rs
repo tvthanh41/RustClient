@@ -45,58 +45,49 @@ pub fn dir64_sin_q10(dir: u8) -> i32 {
 
 /// Computes the 64-direction circle index (`0..63`) from a 2D delta `(dx, dy)`.
 ///
-/// Uses integer octant decomposition matching Kingsoft's `g_GetDirIndex`:
+/// Bit-exact implementation of Kingsoft's `g_GetDirIndex` (`VA 0x004afbc0`):
 /// Clockwise from Due South (`0 = South`, `16 = West`, `32 = North`, `48 = East`).
 /// In Map Pixel Space (MPS), +X is East, -X is West, +Y is South, -Y is North.
+///
+/// 1. Computes Euclidean distance `dist = (int)sqrt(dx*dx + dy*dy)`.
+/// 2. Computes sine projection `ratio = (dy * 1024) / dist`.
+/// 3. Finds nearest table entry in `DIR64_SIN_Q10[0..=32]` (monotonic 1024 -> -1024).
+/// 4. If `dx >= 0 && idx != 0`, reflects angle across North-South axis: `64 - idx`.
 pub fn dir64_from_delta(dx: i32, dy: i32) -> u8 {
     if dx == 0 && dy == 0 {
         return 0;
     }
 
-    let ax = dx.abs() as i64;
-    let ay = dy.abs() as i64;
+    let dist = (((dx as i64) * (dx as i64) + (dy as i64) * (dy as i64)) as f64).sqrt() as i32;
+    if dist <= 0 {
+        return 0;
+    }
 
-    let dir = if dx <= 0 && dy >= 0 {
-        if ax <= ay {
-            // Octant 0: South towards South-West (0..=8)
-            let ratio = (ax * 8 + ay / 2) / ay.max(1);
-            ratio as u8
+    let ratio = (((dy as i64) * 1024) / (dist as i64)) as i32;
+
+    // Search DIR64_SIN_Q10[0..=31] for the largest index where ratio <= sin[i]
+    let mut best_i = 0usize;
+    for (i, &sin_val) in DIR64_SIN_Q10.iter().enumerate().take(32) {
+        if ratio <= sin_val {
+            best_i = i;
         } else {
-            // Octant 1: South-West towards West (8..=16)
-            let ratio = (ay * 8 + ax / 2) / ax.max(1);
-            16 - ratio as u8
+            break;
         }
-    } else if dx <= 0 && dy <= 0 {
-        if ax >= ay {
-            // Octant 2: West towards North-West (16..=24)
-            let ratio = (ay * 8 + ax / 2) / ax.max(1);
-            16 + ratio as u8
-        } else {
-            // Octant 3: North-West towards North (24..=32)
-            let ratio = (ax * 8 + ay / 2) / ay.max(1);
-            32 - ratio as u8
+    }
+
+    // Nearest-neighbor refinement between best_i and best_i + 1
+    if best_i < 32 {
+        let diff1 = DIR64_SIN_Q10[best_i] - ratio;
+        let diff2 = ratio - DIR64_SIN_Q10[best_i + 1];
+        if diff1 > diff2 {
+            best_i += 1;
         }
-    } else if dx >= 0 && dy <= 0 {
-        if ax <= ay {
-            // Octant 4: North towards North-East (32..=40)
-            let ratio = (ax * 8 + ay / 2) / ay.max(1);
-            32 + ratio as u8
-        } else {
-            // Octant 5: North-East towards East (40..=48)
-            let ratio = (ay * 8 + ax / 2) / ax.max(1);
-            48 - ratio as u8
-        }
+    }
+
+    let dir = if dx < 0 || best_i == 0 {
+        best_i as u8
     } else {
-        // dx >= 0 && dy >= 0
-        if ax >= ay {
-            // Octant 6: East towards South-East (48..=56)
-            let ratio = (ay * 8 + ax / 2) / ax.max(1);
-            48 + ratio as u8
-        } else {
-            // Octant 7: South-East towards South (56..=64 -> 0)
-            let ratio = (ax * 8 + ay / 2) / ay.max(1);
-            ((64 - ratio as u32) % 64) as u8
-        }
+        (64 - best_i as u8) & 63
     };
 
     dir & 63

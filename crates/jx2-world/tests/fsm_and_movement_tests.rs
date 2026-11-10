@@ -105,6 +105,13 @@ fn dir64_trig_and_heading_match_isometric_compass_axes() {
 
     // Zero delta
     assert_eq!(dir64_from_delta(0, 0), 0);
+
+    // Bit-exact test vectors from binary g_GetDirIndex (VA 0x004afbc0)
+    // Proves exact sine-table projection over linear octant interpolation:
+    assert_eq!(dir64_from_delta(-100, 50), 11);
+    assert_eq!(dir64_from_delta(100, 50), 53);
+    assert_eq!(dir64_from_delta(50, 100), 59);
+    assert_eq!(dir64_from_delta(-50, 100), 5);
 }
 
 #[test]
