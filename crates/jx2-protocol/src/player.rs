@@ -59,6 +59,46 @@ impl From<FiveElementsSeries> for u8 {
     }
 }
 
+/// Candidate currency/container block at the `0x23` tail `+0xf0..+0xf9` (Task-11-05-02).
+///
+/// The client applies it to `player+0x65f0` through `FUN_005a6d50`
+/// (`z_unpacked.exe` `VA 0x004e2df9..0x004e2e21`: `kind = packet+0xf0`,
+/// `value_lo = packet+0xf1`, `value_hi = packet+0xf5`), but no money-specific
+/// reader has been proven yet. Do **not** expose this as authoritative currency
+/// until unknown **U-6** closes (`REVIEW-Task-11-05.md` §4); the next probe is to
+/// disassemble `FUN_005a6d50` and the `player+0x65f0` container and cross-check the
+/// `SO2GameSvrD` packer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MoneyCandidate {
+    /// `+0xf0` candidate kind/tag byte (raw, semantics **U-6**).
+    pub kind: u8,
+    /// `+0xf1` candidate low dword (raw, semantics **U-6**).
+    pub value_lo: u32,
+    /// `+0xf5` candidate high dword (raw, semantics **U-6**).
+    pub value_hi: u32,
+}
+
+impl MoneyCandidate {
+    /// Writes the 9-byte block (`u8`, `u32`, `u32`, little-endian) at `+0xf0..+0xf9`.
+    pub fn encode(&self, writer: &mut PacketWriter) {
+        writer.write_u8(self.kind);
+        writer.write_u32_le(self.value_lo);
+        writer.write_u32_le(self.value_hi);
+    }
+
+    /// Reads the 9-byte block (`u8`, `u32`, `u32`, little-endian) at `+0xf0..+0xf9`.
+    pub fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let kind = reader.read_u8()?;
+        let value_lo = reader.read_u32_le()?;
+        let value_hi = reader.read_u32_le()?;
+        Ok(Self {
+            kind,
+            value_lo,
+            value_hi,
+        })
+    }
+}
+
 /// Gói tin `S2C_PlayerNormalSync` (`0x23`, 273 bytes chuẩn 2021)
 ///
 /// Identity header (`+0x07..+0x0c`) carries **three distinct bytes** per `FUN_004e2a90`
@@ -70,8 +110,10 @@ impl From<FiveElementsSeries> for u8 {
 /// The rest of the layout was re-derived from `FUN_004e2a90`: the client reads a
 /// 5 x `u16` stat block at `+0x15..+0x1f`, then four 32-bit fields (`+0x1f`, `+0x23` =
 /// current life via attribute 2, `+0x27`, `+0x2b` = current mana via attribute `0xf`),
-/// three `u16` fields, and the map/money/string blocks. The previous
-/// `remain_point + 10 x u16 stats + PK` split misaligned everything from `+0x15` onward.
+/// three `u16` fields, the map block, the `+0x3f/+0x43` attribute-payload dwords
+/// (**U-1**, review HIGH-2 — they are *not* money), the string blocks, and the named
+/// `+0xec..+0x110` tail. The previous `remain_point + 10 x u16 stats + PK` split
+/// misaligned everything from `+0x15` onward.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct S2cPlayerNormalSync {
     pub player_id: u32,
@@ -109,9 +151,16 @@ pub struct S2cPlayerNormalSync {
     pub map_x: i32,
     pub map_y: i32,
     pub sub_world_id: u16,
-    // Tiền tệ
-    pub money: i32,
-    pub save_money: i32,
+    /// `+0x3f` raw attribute-2 payload dword: the client pushes it as attribute `2` on
+    /// the player-template container (`FUN_00500da0(player+0x200, 2, …)` at
+    /// `VA 0x004e2e3f..0x004e2e4b`). Stored raw — the semantics are unresolved (**U-1**),
+    /// so this is **not** money and must never be applied as life/mana/currency
+    /// (review HIGH-2, `Task-11-05-02`). `TODO(FEAT-14-ATTRS)`: attribute-container consumer.
+    pub attr_2_payload: u32,
+    /// `+0x43` raw attribute-3 payload dword: the client pushes it as attribute `3` on the
+    /// same container (`VA 0x004e2e59..0x004e2e68`). Raw semantics unresolved (**U-1**).
+    /// `TODO(FEAT-14-ATTRS)`: attribute-container consumer.
+    pub attr_3_payload: u32,
     // Chuỗi thông tin TCVN3 (tự động chuyển sang UTF-8)
     pub tong_name: String,
     pub tong_title: String,
@@ -122,8 +171,37 @@ pub struct S2cPlayerNormalSync {
     pub title: String,
     pub name: String,
     pub nick_name: String,
-    /// 37 bytes trường mở rộng phiên bản 2021 (`+0xec..+0x111`).
-    pub extended_fields: [u8; 37],
+    /// `+0xec` feature-flag word: seven **global** booleans the client reads at
+    /// `ds:0x9be5f9/fa/fb/fd/60a/610/614` (bits 0,1,2,4,5,6,7). These are global
+    /// feature flags, **not** `WorldEntity.entity_flags`; the raw word is stored and
+    /// never OR-ed into the entity flag set (`Task-11-05-02` §4.6).
+    /// `TODO(FEAT-11-06A)`: planned FEAT-11-06 / FEAT-13 hand-off.
+    pub feature_flags: u16,
+    /// `+0xee` player state word (`[player+0x6660]`, `VA 0x004e2de9..0x004e2df3`).
+    /// `TODO(FEAT-11-06A)`: planned FEAT-11-06 / FEAT-13 hand-off.
+    pub player_word_ee: u16,
+    /// `+0xf0..+0xf9` candidate currency/container block applied to `player+0x65f0`
+    /// through `FUN_005a6d50` (`VA 0x004e2df9..0x004e2e21`). **Candidate only (U-6)** —
+    /// no money-specific reader has been proven, so this is not authoritative money.
+    pub money_candidate: MoneyCandidate,
+    /// `+0xf9` stat dword -> `KNpc+0x38cc` (`VA 0x004e2d04`).
+    /// `TODO(FEAT-11-06A)`: nameplate/stat hand-off; FEAT-14 stat panel.
+    pub stat_f9: u32,
+    /// `+0xfd` stat dword -> `KNpc+0x38d4` (`VA 0x004e2d16`). The client writes the same
+    /// slot again with `+0x101` (`VA 0x004e2d28`), so only the **last** write is
+    /// observable; this raw field survives for byte-exact round-tripping and the
+    /// entity mirror keeps the net value (`stat_d4`).
+    pub stat_fd: u32,
+    /// `+0x101` stat dword -> `KNpc+0x38d4` (second write to the same slot; last write wins).
+    pub stat_101: u32,
+    /// `+0x105` stat dword -> `KNpc+0x38d8` (`VA 0x004e2d3a`); the client overwrites the
+    /// slot again with `+0x109` (`VA 0x004e2d4c`).
+    pub stat_105: u32,
+    /// `+0x109` stat dword -> `KNpc+0x38d8` (second write to the same slot; last write wins).
+    pub stat_109: u32,
+    /// `+0x10d` dword -> `KNpc+0x264` (`VA 0x004e2f00`); the same slot `0x24` `+0x7a`
+    /// fills. `TODO(FEAT-11-06A)`: nameplate tong-name consumer.
+    pub tong_name_id: u32,
 }
 
 impl GamePacket for S2cPlayerNormalSync {
@@ -162,16 +240,16 @@ impl EncodePacket for S2cPlayerNormalSync {
         writer.write_u16_le(self.field_31);
         writer.write_u16_le(self.field_33);
 
-        // Bản đồ
+        // Map block
         writer.write_i32_le(self.map_x);
         writer.write_i32_le(self.map_y);
         writer.write_u16_le(self.sub_world_id);
 
-        // Tiền tệ
-        writer.write_i32_le(self.money);
-        writer.write_i32_le(self.save_money);
+        // Raw attribute payload dwords at +0x3f/+0x43 (U-1; not money).
+        writer.write_u32_le(self.attr_2_payload);
+        writer.write_u32_le(self.attr_3_payload);
 
-        // Chuỗi cố định char[32]
+        // Fixed char[32] strings
         writer.write_fixed_tcvn3_str(&self.tong_name, 32);
         writer.write_fixed_tcvn3_str(&self.tong_title, 32);
         writer.write_u32_le(self.tong_field);
@@ -180,8 +258,16 @@ impl EncodePacket for S2cPlayerNormalSync {
         writer.write_fixed_tcvn3_str(&self.name, 32);
         writer.write_fixed_tcvn3_str(&self.nick_name, 32);
 
-        // Mở rộng 2021
-        writer.write_fixed_array(self.extended_fields);
+        // Named tail +0xec..+0x110 (37 bytes; was the opaque extended_fields blob).
+        writer.write_u16_le(self.feature_flags);
+        writer.write_u16_le(self.player_word_ee);
+        self.money_candidate.encode(writer);
+        writer.write_u32_le(self.stat_f9);
+        writer.write_u32_le(self.stat_fd);
+        writer.write_u32_le(self.stat_101);
+        writer.write_u32_le(self.stat_105);
+        writer.write_u32_le(self.stat_109);
+        writer.write_u32_le(self.tong_name_id);
         Ok(())
     }
 }
@@ -232,8 +318,9 @@ impl DecodePacket for S2cPlayerNormalSync {
         let map_y = reader.read_i32_le()?;
         let sub_world_id = reader.read_u16_le()?;
 
-        let money = reader.read_i32_le()?;
-        let save_money = reader.read_i32_le()?;
+        // Raw attribute payload dwords at +0x3f/+0x43 (U-1; not money).
+        let attr_2_payload = reader.read_u32_le()?;
+        let attr_3_payload = reader.read_u32_le()?;
 
         let tong_name = reader.read_fixed_tcvn3_str(32)?;
         let tong_title = reader.read_fixed_tcvn3_str(32)?;
@@ -243,7 +330,16 @@ impl DecodePacket for S2cPlayerNormalSync {
         let name = reader.read_fixed_tcvn3_str(32)?;
         let nick_name = reader.read_fixed_tcvn3_str(32)?;
 
-        let extended_fields = reader.read_fixed_array::<37>()?;
+        // Named tail +0xec..+0x110 (37 bytes; was the opaque extended_fields blob).
+        let feature_flags = reader.read_u16_le()?;
+        let player_word_ee = reader.read_u16_le()?;
+        let money_candidate = MoneyCandidate::decode(reader)?;
+        let stat_f9 = reader.read_u32_le()?;
+        let stat_fd = reader.read_u32_le()?;
+        let stat_101 = reader.read_u32_le()?;
+        let stat_105 = reader.read_u32_le()?;
+        let stat_109 = reader.read_u32_le()?;
+        let tong_name_id = reader.read_u32_le()?;
 
         Ok(Self {
             player_id,
@@ -269,8 +365,8 @@ impl DecodePacket for S2cPlayerNormalSync {
             map_x,
             map_y,
             sub_world_id,
-            money,
-            save_money,
+            attr_2_payload,
+            attr_3_payload,
             tong_name,
             tong_title,
             tong_field,
@@ -278,7 +374,15 @@ impl DecodePacket for S2cPlayerNormalSync {
             title,
             name,
             nick_name,
-            extended_fields,
+            feature_flags,
+            player_word_ee,
+            money_candidate,
+            stat_f9,
+            stat_fd,
+            stat_101,
+            stat_105,
+            stat_109,
+            tong_name_id,
         })
     }
 }

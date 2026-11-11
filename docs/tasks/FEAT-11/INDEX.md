@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 1/7 completed; Task-11-05-01 fix review opened 1 Low batch)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 2/7 completed; Task-11-05-01 fix review opened 1 Low batch)`
 > - **Last Updated:** `2026-11-11`
 
 ---
@@ -65,7 +65,7 @@ gets its own task; all LOW findings are consolidated into one batch task
 | Sub-Task | Finding | Task Title | Priority | Est. Hours | Status | Specification File |
 | :---: | :---: | :--- | :---: | :---: | :---: | :--- |
 | **TASK-11-05-01** | HIGH-1 | `0x23` Identity Header Remap (`sex` / `figure` / `level`) | `P0` | `3.0h` | `[x] Completed` | [`Task-11-05-01.md`](Task-11-05-01.md) |
-| **TASK-11-05-02** | HIGH-2 | `0x23` Tail Remap (Attributes, Flag Word, Money Candidate & Stat Dwords) | `P0` | `3.0h` | `[ ] Planned` | [`Task-11-05-02.md`](Task-11-05-02.md) |
+| **TASK-11-05-02** | HIGH-2 | `0x23` Tail Remap (Attributes, Flag Word, Money Candidate & Stat Dwords) | `P0` | `3.0h` | `[x] Completed` | [`Task-11-05-02.md`](Task-11-05-02.md) |
 | **TASK-11-05-03** | MEDIUM-2 | `0x23` String Slots (`stall_name` / `name` / `secondary_name`) | `P1` | `1.5h` | `[ ] Planned` | [`Task-11-05-03.md`](Task-11-05-03.md) |
 | **TASK-11-05-04** | MEDIUM-3 | `0x23` Login Position (`map_x` / `map_y`) | `P1` | `1.5h` | `[ ] Planned` | [`Task-11-05-04.md`](Task-11-05-04.md) |
 | **TASK-11-05-05** | MEDIUM-1 | `0x25` Non-Local Flag Trio & Attribute-1 Baseline | `P1` | `1.5h` | `[ ] Planned` | [`Task-11-05-05.md`](Task-11-05-05.md) |
@@ -157,12 +157,14 @@ These are tracked as code TODOs (see [`RE-FINDINGS.md`](RE-FINDINGS.md) §9) and
 - `TODO(FEAT-11-05H)` — `0x27` secondary states `1..=0x14` beyond `9` (face-source) and `0x0e` (forced move), plus `GetDirIndex` argument order / `param3` role.
 - `TODO(FEAT-11-05I)` — `0x24` `command_params` -> movement/skill dispatch (the `state_byte` -> command id -> `NpcDoing` mapping is now implemented; `INITIAL_DOING_TABLE[27] = 30` maps to `SetDoing(27)`).
 - **Third-review open unknowns (U-1..U-6, `2026-11-11`)** — owned by `Task-11-05-02/04/06/07`:
-  - **U-1** — attribute 2/3 semantics on the `player+0x200` container (`Task-11-05-02`).
+  - **U-1** — attribute 2/3 semantics on the `player+0x200` container (`Task-11-05-02` remapped the
+    fields to raw `attr_2_payload`/`attr_3_payload` on 2026-11-11; the semantics probe is still open).
   - **U-2** — `[npc+0x4c] == method` gate for the `0x23` login position (`Task-11-05-04`).
   - **U-3** — absolute-vs-percent attr 2 / attr 1 life model (`Task-11-05-07`).
   - **U-4** — `0x24` `+0x18` figure id vs five-element series (`Task-11-05-07`).
   - **U-5** — `FUN_004aa8a0` / `FUN_004aa660(npc,4,-1)` cmd-8 helpers (`Task-11-05-06`).
-  - **U-6** — whether `+0xf0..+0xf9` (`player+0x65f0`) is the money block (`Task-11-05-02`).
+  - **U-6** — whether `+0xf0..+0xf9` (`player+0x65f0`) is the money block (`Task-11-05-02` mirrored
+    it as `MoneyCandidate` only on 2026-11-11; the `FUN_005a6d50` probe is still open).
 - `TODO(FEAT-13-BUFFS)` — buff/aura container and the cmd-8 purge ranges `0x96..0x9a` / `0x9b..0xa3` (`Task-11-05-06`); consume `DEATH_PURGE_BUFF_ID_RANGES` in FEAT-13.
 - `TODO(FEAT-11-06-ANIM)` / `TODO(FEAT-11-06A/B)` — missing `LogicalAction` clips, template-derived frame counts (cmd `5/6/7/9/14` currently use 18), pet-master resolution, peace-mode source, and consumption of the mirrored `flags2`/`doing_hint`/`aux_33dc`/command/skill fields.
 - `TODO(FEAT-12-OBJECTS-MISSILES)` — `0x2b..0x2f` object/missile codecs.

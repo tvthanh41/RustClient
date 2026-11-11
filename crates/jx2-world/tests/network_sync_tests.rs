@@ -6,7 +6,7 @@ use jx2_protocol::npc::{
     S2cNpcCommandSync, S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync,
     S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos, S2cSyncWorld,
 };
-use jx2_protocol::player::{RoleSex, S2cPlayerNormalSync};
+use jx2_protocol::player::{MoneyCandidate, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{ClientPacket, ProtocolDispatcher, ServerPacket};
 use jx2_world::{
     FiveElementSeries, NpcDoing, NpcKind, NpcTemplate, NpcTemplateTable, RegionCoord, WorldState,
@@ -189,8 +189,8 @@ fn player_sync(id: u32, name: &str) -> ServerPacket {
         map_x: 0,
         map_y: 0,
         sub_world_id: 0,
-        money: 0,
-        save_money: 0,
+        attr_2_payload: 0,
+        attr_3_payload: 0,
         tong_name: "Tông".to_string(),
         tong_title: "Đệ tử".to_string(),
         tong_field: 0,
@@ -198,7 +198,15 @@ fn player_sync(id: u32, name: &str) -> ServerPacket {
         title: "Danh hiệu".to_string(),
         name: name.to_string(),
         nick_name: String::new(),
-        extended_fields: [0; 37],
+        feature_flags: 0,
+        player_word_ee: 0,
+        money_candidate: MoneyCandidate::default(),
+        stat_f9: 0,
+        stat_fd: 0,
+        stat_101: 0,
+        stat_105: 0,
+        stat_109: 0,
+        tong_name_id: 0,
     }))
 }
 
@@ -358,6 +366,161 @@ fn player_normal_sync_keeps_anomalous_sex_raw() {
         .expect("anomalous sex must not reject the spawn");
     assert_eq!(entity.sex, 7);
     assert_eq!(RoleSex::from_wire(entity.sex), None);
+}
+
+/// AC-3: `on_player_normal_sync` copies the `0x23` tail into
+/// `WorldEntity.player_normal_sync_mirror`, and the double-written stat pairs expose the
+/// **last** value (the client writes `+0xfd` then `+0x101` into the same `KNpc+0x38d4`
+/// slot and `+0x105` then `+0x109` into `KNpc+0x38d8`, so only the later write of each
+/// pair is observable). The raw overwritten values stay in the protocol struct.
+#[test]
+fn player_normal_sync_copies_stat_tail() {
+    let mut world = WorldState::new(test_templates());
+    let mut handler = WorldSyncHandler::new();
+
+    let packet = match player_sync(63, "Tail") {
+        ServerPacket::PlayerNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.stat_f9 = 0x0F9;
+            inner.stat_fd = 0x0FD;
+            inner.stat_101 = 0x101;
+            inner.stat_105 = 0x105;
+            inner.stat_109 = 0x109;
+            inner.tong_name_id = 0x10D;
+            ServerPacket::PlayerNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    deliver(&mut world, &mut handler, packet, 0);
+
+    let mirror = &world
+        .get(world.local_player.unwrap())
+        .unwrap()
+        .player_normal_sync_mirror;
+    assert_eq!(mirror.stat_f9, 0x0F9);
+    // Net collapse: the later write of each double-written pair wins.
+    assert_eq!(
+        mirror.stat_d4, 0x101,
+        "stat_d4 must be the last (+0x101) write"
+    );
+    assert_eq!(
+        mirror.stat_d8, 0x109,
+        "stat_d8 must be the last (+0x109) write"
+    );
+    assert_eq!(mirror.tong_name_id, 0x10D);
+
+    // A second `0x23` **replaces** the whole tail (never accumulates, requirement 7).
+    let update = match player_sync(63, "Tail") {
+        ServerPacket::PlayerNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.stat_f9 = 1;
+            inner.stat_101 = 2;
+            inner.stat_109 = 3;
+            inner.tong_name_id = 4;
+            ServerPacket::PlayerNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    deliver(&mut world, &mut handler, update, 1);
+    let mirror = &world
+        .get(world.local_player.unwrap())
+        .unwrap()
+        .player_normal_sync_mirror;
+    assert_eq!(mirror.stat_f9, 1);
+    assert_eq!(mirror.stat_d4, 2);
+    assert_eq!(mirror.stat_d8, 3);
+    assert_eq!(mirror.tong_name_id, 4);
+}
+
+/// AC-5: the `+0x3f/+0x43` attribute payload dwords are stored raw in the mirror and are
+/// **not** applied as life/mana/currency: `life_percent` still comes from `+0x23/+0x1f`
+/// and the payloads stay byte-identical through the wire round-trip (U-1 unresolved).
+#[test]
+fn player_normal_sync_copies_attribute_payloads() {
+    let mut world = WorldState::new(test_templates());
+    let mut handler = WorldSyncHandler::new();
+
+    let packet = match player_sync(64, "Attrs") {
+        ServerPacket::PlayerNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.field_1f = 400;
+            inner.life = 100; // life_percent = 25 comes from +0x23/+0x1f, not +0x3f
+            inner.attr_2_payload = 0x1234_5678;
+            inner.attr_3_payload = 0x9ABC_DEF0;
+            ServerPacket::PlayerNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    deliver(&mut world, &mut handler, packet, 0);
+
+    let entity = world.get(world.local_player.unwrap()).unwrap();
+    let mirror = &entity.player_normal_sync_mirror;
+    assert_eq!(mirror.attr_2_payload, 0x1234_5678);
+    assert_eq!(mirror.attr_3_payload, 0x9ABC_DEF0);
+    // The raw payloads were never applied as gameplay state.
+    assert_eq!(entity.life_percent, 25, "life comes from +0x23/+0x1f only");
+}
+
+/// Requirement 6: the `+0xec` bits are **global** feature flags, not entity flags — the
+/// raw word is mirrored verbatim and `WorldEntity.entity_flags` is untouched.
+#[test]
+fn player_normal_sync_copies_tail_flags() {
+    let mut world = WorldState::new(test_templates());
+    let mut handler = WorldSyncHandler::new();
+
+    let packet = match player_sync(65, "Flags") {
+        ServerPacket::PlayerNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.feature_flags = 0xB7; // bits 0,1,2,4,5,7 — the observed global booleans
+            inner.player_word_ee = 0x5EE;
+            ServerPacket::PlayerNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    deliver(&mut world, &mut handler, packet, 0);
+
+    let entity = world.get(world.local_player.unwrap()).unwrap();
+    assert_eq!(entity.player_normal_sync_mirror.feature_flags, 0xB7);
+    assert_eq!(entity.player_normal_sync_mirror.player_word_ee, 0x5EE);
+    assert_eq!(
+        entity.entity_flags, 0,
+        "global feature flags must never be OR-ed into entity_flags"
+    );
+}
+
+/// AC-4: the `+0xf0..+0xf9` block is mirrored as a `MoneyCandidate` only — the entity
+/// exposes no authoritative money field, so the currency consumer cannot read it as one.
+#[test]
+fn player_normal_sync_copies_money_candidate() {
+    let mut world = WorldState::new(test_templates());
+    let mut handler = WorldSyncHandler::new();
+
+    let packet = match player_sync(66, "Money") {
+        ServerPacket::PlayerNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.money_candidate = MoneyCandidate {
+                kind: 2,
+                value_lo: 777_777,
+                value_hi: 888_888,
+            };
+            ServerPacket::PlayerNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    deliver(&mut world, &mut handler, packet, 0);
+
+    let mirror = &world
+        .get(world.local_player.unwrap())
+        .unwrap()
+        .player_normal_sync_mirror;
+    assert_eq!(
+        mirror.money_candidate,
+        MoneyCandidate {
+            kind: 2,
+            value_lo: 777_777,
+            value_hi: 888_888,
+        }
+    );
 }
 
 #[test]

@@ -9,7 +9,8 @@ pub mod template;
 pub mod world;
 
 pub use entity::{
-    EntityEquipment, EntityKey, FiveElementSeries, NpcKind, NpcTemplate, WorldEntity,
+    EntityEquipment, EntityKey, FiveElementSeries, NpcKind, NpcTemplate, PlayerNormalSyncMirror,
+    WorldEntity,
 };
 pub use error::WorldError;
 pub use fsm::{can_change_doing, NpcCommand, NpcDoing, DEFAULT_UNLINKED_ACTION_FRAMES};

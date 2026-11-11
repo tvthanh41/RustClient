@@ -8,7 +8,7 @@ use jx2_render::coords::{
 };
 use jx2_vfs::VirtualFileSystem;
 
-use crate::entity::{EntityEquipment, EntityKey, NpcKind, WorldEntity};
+use crate::entity::{EntityEquipment, EntityKey, NpcKind, PlayerNormalSyncMirror, WorldEntity};
 use crate::error::WorldError;
 use crate::fsm::{NpcCommand, NpcDoing};
 use crate::movement::move_one_step;
@@ -201,6 +201,9 @@ impl WorldState {
             initial_command_params: [0; 5],
             last_skill_id: 0,
             last_skill_level: 0,
+            // Template-spawned entities carry no `0x23`; the mirror stays zeroed until
+            // the local player's own `0x23` fills theirs (Task-11-05-02 requirement 10).
+            player_normal_sync_mirror: PlayerNormalSyncMirror::default(),
         };
 
         self.spawn_entity(entity)

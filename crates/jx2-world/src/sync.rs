@@ -19,7 +19,9 @@ use jx2_protocol::npc::{
 use jx2_protocol::player::{RoleSex, S2cPlayerNormalSync};
 use jx2_render::coords::{mps_to_map, WorldMpsCoord};
 
-use crate::entity::{EntityEquipment, EntityKey, FiveElementSeries, NpcKind, WorldEntity};
+use crate::entity::{
+    EntityEquipment, EntityKey, FiveElementSeries, NpcKind, PlayerNormalSyncMirror, WorldEntity,
+};
 use crate::error::WorldError;
 use crate::fsm::{NpcCommand, NpcDoing};
 use crate::movement::dir64_from_delta;
@@ -289,6 +291,10 @@ impl WorldSyncHandler {
             initial_command_params: [0; 5],
             last_skill_id: 0,
             last_skill_level: 0,
+            // Fresh-spawn path: the mirror is filled directly from the same `0x23` packet
+            // through the single shared mapping helper (`apply_player_fields` handles the
+            // update paths).
+            player_normal_sync_mirror: player_normal_sync_mirror_from(p),
         };
 
         match world.spawn_entity(entity) {
@@ -1047,6 +1053,10 @@ impl WorldSyncHandler {
             initial_command_params: [0; 5],
             last_skill_id: 0,
             last_skill_level: 0,
+            // Provisional entities never received a `0x23`; the mirror stays zeroed
+            // until the local player's own `0x23` fills theirs (default is correct for
+            // non-`0x23` entities, requirement 10).
+            player_normal_sync_mirror: PlayerNormalSyncMirror::default(),
         };
 
         match world.spawn_entity(entity) {
@@ -1065,6 +1075,15 @@ impl WorldSyncHandler {
 /// plus the shared strings/stats. The five-element series is **never** derived from any
 /// `0x23` byte — on a fresh spawn it stays `FiveElementSeries::Unknown` and on update the
 /// existing value is left untouched (it may have arrived through `0x24`).
+///
+/// The `+0x3f/+0x43` attribute payloads (**U-1**) and the named `+0xec..+0x110` tail are
+/// copied into `entity.player_normal_sync_mirror` (Task-11-05-02). The double-written
+/// stats collapse to their net value: the client writes `+0xfd` then `+0x101` into the
+/// same `KNpc+0x38d4` slot and `+0x105` then `+0x109` into `KNpc+0x38d8`, so only the
+/// **later** write of each pair is observable (raw values stay in the protocol struct for
+/// byte-exact round-tripping). The tail is **replaced** on every `0x23` update, never
+/// accumulated (requirement 7). The `+0xec` word is **global** feature state and is
+/// deliberately not OR-ed into `entity.entity_flags` (requirement 6).
 fn apply_player_fields(entity: &mut WorldEntity, p: &S2cPlayerNormalSync) {
     entity.kind = NpcKind::Player;
     entity.level = u16::from(p.level);
@@ -1079,6 +1098,9 @@ fn apply_player_fields(entity: &mut WorldEntity, p: &S2cPlayerNormalSync) {
     entity.tong_name.clone_from(&p.tong_name);
     entity.tong_title.clone_from(&p.tong_title);
     entity.life_percent = player_life_percent(p);
+    // `+0x3f/+0x43` raw attribute payloads (U-1) and the named `+0xec..+0x110` tail:
+    // stored raw in the mirror through the single shared mapping helper.
+    entity.player_normal_sync_mirror = player_normal_sync_mirror_from(p);
     // Anomalous non-wire sex values are surfaced without rejecting the spawn; the
     // consumer (`Task-11-06` nameplate/pronoun) decides the fallback.
     if p.sex != 0 && RoleSex::from_wire(p.sex).is_none() {
@@ -1087,6 +1109,28 @@ fn apply_player_fields(entity: &mut WorldEntity, p: &S2cPlayerNormalSync) {
             sex = p.sex,
             "0x23 anomalous sex byte"
         );
+    }
+}
+
+/// Builds the `0x23` tail mirror from one decoded packet — the single mapping point used
+/// by both the fresh-spawn literal and [`apply_player_fields`] (no second decode path).
+///
+/// `stat_fd`/`stat_101` collapse to their **net** value because the client writes both
+/// dwords sequentially into the same `KNpc+0x38d4` slot (`VA 0x004e2d16`, `0x004e2d28`);
+/// likewise `stat_105`/`stat_109` into `KNpc+0x38d8` (`VA 0x004e2d3a`, `0x004e2d4c`). The
+/// raw overwritten values stay in `S2cPlayerNormalSync` for byte-exact round-tripping.
+/// The `+0xec` word is global feature state, never an entity flag.
+fn player_normal_sync_mirror_from(p: &S2cPlayerNormalSync) -> PlayerNormalSyncMirror {
+    PlayerNormalSyncMirror {
+        attr_2_payload: p.attr_2_payload,
+        attr_3_payload: p.attr_3_payload,
+        feature_flags: p.feature_flags,
+        player_word_ee: p.player_word_ee,
+        money_candidate: p.money_candidate,
+        stat_f9: p.stat_f9,
+        stat_d4: p.stat_101,
+        stat_d8: p.stat_109,
+        tong_name_id: p.tong_name_id,
     }
 }
 

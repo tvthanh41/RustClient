@@ -1,7 +1,7 @@
 use jx2_protocol::{
-    validate_s2c_frame, C2sPlayerAddProperty, DecodePacket, EncodePacket, GamePacket, PacketReader,
-    PacketWriter, ProtocolDispatcher, ProtocolError, RoleSex, S2cPlayerAttr2Sync,
-    S2cPlayerAttrSync, S2cPlayerNormalSync, S2cSyncWorld, ServerPacket,
+    validate_s2c_frame, C2sPlayerAddProperty, DecodePacket, EncodePacket, GamePacket,
+    MoneyCandidate, PacketReader, PacketWriter, ProtocolDispatcher, ProtocolError, RoleSex,
+    S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerNormalSync, S2cSyncWorld, ServerPacket,
 };
 
 /// AC-4: the wire sex convention is `1 = male`, `2 = female` (name builder
@@ -84,8 +84,8 @@ fn player_normal_sync_identity_offsets() {
         map_x: 0,
         map_y: 0,
         sub_world_id: 0,
-        money: 0,
-        save_money: 0,
+        attr_2_payload: 0,
+        attr_3_payload: 0,
         tong_name: String::new(),
         tong_title: String::new(),
         tong_field: 0,
@@ -93,7 +93,15 @@ fn player_normal_sync_identity_offsets() {
         title: String::new(),
         name: String::new(),
         nick_name: String::new(),
-        extended_fields: [0; 37],
+        feature_flags: 0,
+        player_word_ee: 0,
+        money_candidate: MoneyCandidate::default(),
+        stat_f9: 0,
+        stat_fd: 0,
+        stat_101: 0,
+        stat_105: 0,
+        stat_109: 0,
+        tong_name_id: 0,
     };
 
     let mut writer = PacketWriter::new();
@@ -155,8 +163,8 @@ fn player_normal_sync_roundtrip_identity() {
         map_x: 1580,
         map_y: 3240,
         sub_world_id: 101,
-        money: 5_000_000,
-        save_money: 10_000_000,
+        attr_2_payload: 5_000_000,
+        attr_3_payload: 10_000_000,
         tong_name: "Thiếu Lâm Tự".to_string(),
         tong_title: "Phương Trượng".to_string(),
         tong_field: 99999,
@@ -164,7 +172,19 @@ fn player_normal_sync_roundtrip_identity() {
         title: "Võ Lâm Minh Chủ".to_string(),
         name: "Tiêu Phong".to_string(),
         nick_name: "Kiều Phong".to_string(),
-        extended_fields: [0x5a; 37],
+        feature_flags: 0b1010_1101,
+        player_word_ee: 0xBEEF,
+        money_candidate: MoneyCandidate {
+            kind: 1,
+            value_lo: 0x1234_5678,
+            value_hi: 0x9ABC_DEF0,
+        },
+        stat_f9: 0x0F9,
+        stat_fd: 0x0FD,
+        stat_101: 0x101,
+        stat_105: 0x105,
+        stat_109: 0x109,
+        tong_name_id: 0x10D,
     };
 
     assert_eq!(packet.opcode(), 0x23);
@@ -222,14 +242,22 @@ fn player_normal_sync_roundtrip_identity() {
     assert_eq!(decoded.map_x, packet.map_x);
     assert_eq!(decoded.map_y, packet.map_y);
     assert_eq!(decoded.sub_world_id, packet.sub_world_id);
-    assert_eq!(decoded.money, packet.money);
-    assert_eq!(decoded.save_money, packet.save_money);
+    assert_eq!(decoded.attr_2_payload, packet.attr_2_payload);
+    assert_eq!(decoded.attr_3_payload, packet.attr_3_payload);
     assert_eq!(decoded.tong_name, packet.tong_name);
     assert_eq!(decoded.tong_title, packet.tong_title);
     assert_eq!(decoded.title, packet.title);
     assert_eq!(decoded.name, packet.name);
     assert_eq!(decoded.nick_name, packet.nick_name);
-    assert_eq!(decoded.extended_fields, packet.extended_fields);
+    assert_eq!(decoded.feature_flags, packet.feature_flags);
+    assert_eq!(decoded.player_word_ee, packet.player_word_ee);
+    assert_eq!(decoded.money_candidate, packet.money_candidate);
+    assert_eq!(decoded.stat_f9, packet.stat_f9);
+    assert_eq!(decoded.stat_fd, packet.stat_fd);
+    assert_eq!(decoded.stat_101, packet.stat_101);
+    assert_eq!(decoded.stat_105, packet.stat_105);
+    assert_eq!(decoded.stat_109, packet.stat_109);
+    assert_eq!(decoded.tong_name_id, packet.tong_name_id);
     assert_eq!(decoded, packet);
     assert!(reader.is_empty());
 }
@@ -303,4 +331,184 @@ fn test_player_add_property_11_bytes() {
     assert!(C2sPlayerAddProperty::new(1000, 0, 0, 0, 0).is_err());
     assert!(C2sPlayerAddProperty::new(0, 999, 0, 0, 0).is_ok());
     assert!(C2sPlayerAddProperty::new(0, 0, 0, 0, 0).is_ok());
+}
+
+/// AC-1: the `0x23` tail lands at its exact wire offsets from `FUN_004e2a90`
+/// (`z_unpacked.exe`): `+0x3f/+0x43` are the raw attribute-2/3 payload dwords pushed
+/// onto `player+0x200` (U-1, **not** money), and `+0xec..+0x110` carries the named tail
+/// (global feature-flag word, `player+0x6660` word, the `player+0x65f0` money-candidate
+/// block (U-6), the stat dwords written into `KNpc+0x38cc/38d4/38d8`, and the
+/// `KNpc+0x264` tong-name id). The packet still encodes to exactly 273 bytes.
+#[test]
+fn player_normal_sync_tail_offsets() {
+    let packet = S2cPlayerNormalSync {
+        player_id: 1,
+        sex: 1,
+        figure: 0,
+        level: 1,
+        camp: 0,
+        raw_0b: 0,
+        raw_0c: 0,
+        exp: 0,
+        stat_15: 0,
+        stat_17: 0,
+        stat_19: 0,
+        stat_1b: 0,
+        stat_1d: 0,
+        field_1f: 0,
+        life: 0,
+        field_27: 0,
+        mana: 0,
+        field_2f: 0,
+        field_31: 0,
+        field_33: 0,
+        map_x: 0,
+        map_y: 0,
+        sub_world_id: 0,
+        attr_2_payload: 0xAABB_CCDD,
+        attr_3_payload: 0x1122_3344,
+        tong_name: String::new(),
+        tong_title: String::new(),
+        tong_field: 0,
+        tong_flag: 0,
+        title: String::new(),
+        name: String::new(),
+        nick_name: String::new(),
+        feature_flags: 0xB7, // bits 0,1,2,4,5,7 — the seven observed global booleans
+        player_word_ee: 0x5EE,
+        money_candidate: MoneyCandidate {
+            kind: 0x77,
+            value_lo: 0x0F1F1F1F,
+            value_hi: 0x0F5F5F5F,
+        },
+        stat_f9: 0x0F9F9F9F,
+        stat_fd: 0x0FDFDFDF,
+        stat_101: 0x1010_1010,
+        stat_105: 0x1050_5050,
+        stat_109: 0x1090_9090,
+        tong_name_id: 0x10D0_D0D0,
+    };
+
+    let mut writer = PacketWriter::new();
+    packet.encode(&mut writer).unwrap();
+    let bytes = writer.freeze();
+    assert_eq!(bytes.len(), 273, "field remap must not resize the packet");
+
+    let dword_at = |offset: usize| -> u32 {
+        u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+    };
+
+    // +0x3f / +0x43: attribute payload dwords (U-1), previously mislabelled money.
+    assert_eq!(
+        dword_at(0x3f),
+        0xAABB_CCDD,
+        "attr_2_payload must stay at +0x3f"
+    );
+    assert_eq!(
+        dword_at(0x43),
+        0x1122_3344,
+        "attr_3_payload must stay at +0x43"
+    );
+
+    // +0xec..+0x110: the named tail (37 bytes, exactly the old extended_fields blob).
+    assert_eq!(u16::from_le_bytes([bytes[0xec], bytes[0xed]]), 0xB7);
+    assert_eq!(u16::from_le_bytes([bytes[0xee], bytes[0xef]]), 0x5EE);
+    assert_eq!(bytes[0xf0], 0x77, "money_candidate.kind must stay at +0xf0");
+    assert_eq!(dword_at(0xf1), 0x0F1F_1F1F);
+    assert_eq!(dword_at(0xf5), 0x0F5F_5F5F);
+    assert_eq!(dword_at(0xf9), 0x0F9F_9F9F);
+    assert_eq!(dword_at(0xfd), 0x0FDF_DFDF);
+    assert_eq!(dword_at(0x101), 0x1010_1010);
+    assert_eq!(dword_at(0x105), 0x1050_5050);
+    assert_eq!(dword_at(0x109), 0x1090_9090);
+    assert_eq!(dword_at(0x10d), 0x10D0_D0D0);
+    assert_eq!(
+        bytes.len(),
+        273,
+        "0x23 frame ends exactly at +0x110 (273 bytes)"
+    );
+
+    // A fully zeroed tail must decode without rejecting the frame (requirement 9).
+    let mut zeroed = vec![0u8; 273];
+    zeroed[0] = 0x23;
+    zeroed[1..3].copy_from_slice(&272u16.to_le_bytes());
+    let mut reader = PacketReader::new(&zeroed);
+    assert!(S2cPlayerNormalSync::decode(&mut reader).is_ok());
+}
+
+/// AC-2: encode→decode preserves every raw tail field, **including both overwritten
+/// stat dwords** (`+0xfd`/`+0x101` and `+0x105`/`+0x109`), so a decode→encode cycle is
+/// byte-identical (requirement 8).
+#[test]
+fn player_normal_sync_tail_roundtrip() {
+    let packet = S2cPlayerNormalSync {
+        player_id: 0xDEAD_BEEF,
+        sex: 2,
+        figure: 2,
+        level: 77,
+        camp: 9,
+        raw_0b: 0x11,
+        raw_0c: 0x22,
+        exp: 123_456_789,
+        stat_15: 10,
+        stat_17: 20,
+        stat_19: 30,
+        stat_1b: 40,
+        stat_1d: 50,
+        field_1f: 1000,
+        life: 900,
+        field_27: 800,
+        mana: 700,
+        field_2f: 600,
+        field_31: 500,
+        field_33: 400,
+        map_x: 1234,
+        map_y: 5678,
+        sub_world_id: 7,
+        attr_2_payload: 0x0102_0304,
+        attr_3_payload: 0x0506_0708,
+        tong_name: "Tông".to_string(),
+        tong_title: "Trưởng".to_string(),
+        tong_field: 3,
+        tong_flag: 1,
+        title: "Danh hiệu".to_string(),
+        name: "Người chơi".to_string(),
+        nick_name: "Biệt danh".to_string(),
+        feature_flags: 0xFFFF,
+        player_word_ee: 0x1234,
+        money_candidate: MoneyCandidate {
+            kind: 0xAB,
+            value_lo: u32::MAX,
+            value_hi: u32::MAX - 1,
+        },
+        stat_f9: 0x0102_0304,
+        stat_fd: 0x1111_1111,
+        stat_101: 0x2222_2222,
+        stat_105: 0x3333_3333,
+        stat_109: 0x4444_4444,
+        tong_name_id: 0x5555_5555,
+    };
+
+    let mut writer = PacketWriter::new();
+    packet.encode(&mut writer).unwrap();
+    let bytes = writer.freeze();
+
+    let mut reader = PacketReader::new(&bytes);
+    let decoded = S2cPlayerNormalSync::decode(&mut reader).unwrap();
+    assert!(reader.is_empty());
+
+    // Both overwritten stat dwords must survive the decode (raw fidelity), and a
+    // re-encode of the decoded packet must reproduce the exact wire bytes.
+    assert_eq!(decoded.stat_fd, 0x1111_1111);
+    assert_eq!(decoded.stat_101, 0x2222_2222);
+    assert_eq!(decoded.stat_105, 0x3333_3333);
+    assert_eq!(decoded.stat_109, 0x4444_4444);
+    assert_eq!(decoded.money_candidate.kind, 0xAB);
+    assert_eq!(decoded.money_candidate.value_lo, u32::MAX);
+    assert_eq!(decoded.money_candidate.value_hi, u32::MAX - 1);
+    assert_eq!(decoded.feature_flags, 0xFFFF);
+
+    let mut writer2 = PacketWriter::new();
+    decoded.encode(&mut writer2).unwrap();
+    assert_eq!(writer2.freeze(), bytes);
 }

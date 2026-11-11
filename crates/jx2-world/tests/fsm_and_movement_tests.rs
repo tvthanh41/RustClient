@@ -2,7 +2,7 @@ use jx2_render::LogicalAction;
 use jx2_world::{
     can_change_doing, dir64_cos_q10, dir64_from_delta, dir64_sin_q10, move_one_step,
     EntityEquipment, FiveElementSeries, MapCellCoord, NpcCommand, NpcDoing, NpcKind,
-    NpcTemplateTable, RegionCoord, WorldEntity, WorldMpsCoord, WorldState,
+    NpcTemplateTable, PlayerNormalSyncMirror, RegionCoord, WorldEntity, WorldMpsCoord, WorldState,
     DEFAULT_UNLINKED_ACTION_FRAMES, DIR64_COS_Q10, DIR64_SIN_Q10, MAX_STEP_SPEED_MPS,
 };
 
@@ -67,6 +67,7 @@ fn create_test_entity(
         initial_command_params: [0; 5],
         last_skill_id: 0,
         last_skill_level: 0,
+        player_normal_sync_mirror: PlayerNormalSyncMirror::default(),
     }
 }
 

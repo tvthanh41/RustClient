@@ -1,4 +1,5 @@
 use jx2_protocol::npc::NpcMinFlags;
+use jx2_protocol::player::MoneyCandidate;
 use jx2_render::coords::{map_to_mps, MapCellCoord, WorldMpsCoord};
 use slotmap::new_key_type;
 
@@ -173,6 +174,54 @@ pub struct EntityEquipment {
     pub is_riding: bool,
 }
 
+/// Gameplay mirror of the `0x23` `S2C_PlayerNormalSync` tail (`Task-11-05-02`).
+///
+/// One small struct instead of nine independent public fields; the wire bytes stay owned
+/// by `jx2_protocol::player::S2cPlayerNormalSync` (single source of truth) and
+/// `WorldSyncHandler::apply_player_fields` copies the decoded values here. No second
+/// decode path and no manual byte slicing happens in `jx2-world`.
+///
+/// Nothing in this struct is applied as gameplay state yet: attribute semantics are
+/// unresolved (**U-1**), the money block is a candidate only (**U-6**), and the flags
+/// word is global (not entity) state. Every consumer below is a planned hand-off.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PlayerNormalSyncMirror {
+    /// `0x23` `+0x3f`: raw attribute-2 payload dword the client pushes onto the
+    /// `player+0x200` container. Stored raw — semantics unresolved (**U-1**); never
+    /// applied as life/mana/currency. `TODO(FEAT-14-ATTRS)`: FEAT-14 attribute container.
+    pub attr_2_payload: u32,
+    /// `0x23` `+0x43`: raw attribute-3 payload dword (same container, **U-1**).
+    /// `TODO(FEAT-14-ATTRS)`: FEAT-14 attribute container.
+    pub attr_3_payload: u32,
+    /// `0x23` `+0xec`: seven **global** feature booleans (bits 0,1,2,4,5,6,7). This is
+    /// global feature state, not `WorldEntity.entity_flags`; it is never OR-ed into the
+    /// entity flag set. `TODO(FEAT-11-06A)`: FEAT-11-06 / FEAT-13 hand-off.
+    pub feature_flags: u16,
+    /// `0x23` `+0xee`: player state word (`[player+0x6660]`).
+    /// `TODO(FEAT-11-06A)`: FEAT-11-06 / FEAT-13 hand-off.
+    pub player_word_ee: u16,
+    /// `0x23` `+0xf0..+0xf9`: candidate currency/container block (`player+0x65f0`).
+    /// **Candidate only (U-6)** — no money-specific reader has been proven, so no
+    /// production code may present it as currency. `TODO(FEAT-14-ATTRS)`: FEAT-14
+    /// currency UI only after U-6 closes.
+    pub money_candidate: MoneyCandidate,
+    /// `0x23` `+0xf9` stat dword (`KNpc+0x38cc`). `TODO(FEAT-11-06A)`: nameplate; FEAT-14 stat panel.
+    pub stat_f9: u32,
+    /// `0x23` `+0xfd`/`+0x101`: **net** value of the two sequential writes to the same
+    /// slot (`KNpc+0x38d4`) — the client applies both dwords in order, so only the
+    /// **later** one (`+0x101`) is observable. The raw `+0xfd` value stays in the
+    /// protocol struct for byte-exact round-tripping. `TODO(FEAT-11-06A)`: nameplate;
+    /// FEAT-14 stat panel.
+    pub stat_d4: u32,
+    /// `0x23` `+0x105`/`+0x109`: **net** value of the two sequential writes to the same
+    /// slot (`KNpc+0x38d8`) — the later write (`+0x109`) wins. `TODO(FEAT-11-06A)`:
+    /// nameplate; FEAT-14 stat panel.
+    pub stat_d8: u32,
+    /// `0x23` `+0x10d` dword (`KNpc+0x264`); the same slot `0x24` `+0x7a` fills.
+    /// `TODO(FEAT-11-06A)`: nameplate tong-name consumer.
+    pub tong_name_id: u32,
+}
+
 /// Client-side simulation state of a world entity (NPC, Player, Monster, Dialoger, etc.).
 #[derive(Debug, Clone)]
 pub struct WorldEntity {
@@ -269,6 +318,10 @@ pub struct WorldEntity {
     /// `TODO(FEAT-11-06A)`: consumed by the combat/animation layer.
     pub last_skill_id: u16,
     pub last_skill_level: u8,
+    /// `0x23` tail mirror filled by `WorldSyncHandler::apply_player_fields`
+    /// (`Task-11-05-02`); `Default` (all zeros) for entities that never received a
+    /// `0x23`. The tail is **replaced** on every `0x23`, never accumulated.
+    pub player_normal_sync_mirror: PlayerNormalSyncMirror,
 }
 
 impl WorldEntity {
