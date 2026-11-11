@@ -446,9 +446,9 @@ consolidated into one task. IDs follow the recommended fix order from §3.
 | HIGH-2 | [`Task-11-05-02`](Task-11-05-02.md) — `0x23` tail remap | `P0` | `[x] Completed` (fix commit `39ef10e`; fix review `2026-11-11` — Low batch [`Task-11-05-09`](Task-11-05-09.md)) |
 | MEDIUM-2 | [`Task-11-05-03`](Task-11-05-03.md) — `0x23` string slots | `P1` | `[x] Completed` (fix implemented 2026-11-11; offsets/round-trip asserted in `player_normal_sync_string_*`, entity tests in `network_sync_tests`) |
 | MEDIUM-3 | [`Task-11-05-04`](Task-11-05-04.md) — `0x23` login position | `P1` | `[x] Completed` (fix review `2026-11-11` accepted the position; new field-map defect and doc debt opened as [`Task-11-05-13`](Task-11-05-13.md) / [`Task-11-05-14`](Task-11-05-14.md)) |
-| MEDIUM-1 | [`Task-11-05-05`](Task-11-05-05.md) — `0x25` non-local flag trio | `P1` | `[ ] Planned` |
-| MEDIUM-4 | [`Task-11-05-06`](Task-11-05-06.md) — cmd 8 side effects | `P1` | `[ ] Planned` |
-| LOW-1..LOW-5 | [`Task-11-05-07`](Task-11-05-07.md) — consolidated LOW batch | `P2` | `[ ] Planned` |
+| MEDIUM-1 | [`Task-11-05-05`](Task-11-05-05.md) — `0x25` non-local flag trio | `P1` | `[x] Completed` (fix commit `2f04e33`; two fix reviews `2026-11-11` — follow-ups [`Task-11-05-15`](Task-11-05-15.md) / [`Task-11-05-16`](Task-11-05-16.md) / [`Task-11-05-17`](Task-11-05-17.md)) |
+| MEDIUM-4 | [`Task-11-05-06`](Task-11-05-06.md) — cmd 8 side effects | `P1` | `[x] Completed` (fix commit `ebdce06`, `2026-11-11`) |
+| LOW-1..LOW-5 | [`Task-11-05-07`](Task-11-05-07.md) — consolidated LOW batch | `P2` | `[x] Completed` (fix commit `aae1a46`; fix review `2026-11-11` — Low batch [`Task-11-05-18`](Task-11-05-18.md)) |
 
 **Recommended execution order:** `01 → 02 → 03 → 04 → 05 → 06 → 07`. Tasks `01`–`03` share the
 `S2cPlayerNormalSync` struct migration and should land consecutively; `04`–`07` are independent.
