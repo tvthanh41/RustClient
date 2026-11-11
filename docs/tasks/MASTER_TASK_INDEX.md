@@ -21,7 +21,7 @@
 | **FEAT-08** | Typography, TCVN3 & Rich-Text | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
 | **FEAT-09** | SFX Audio System & BGM Streamer | 4 | 4 | 0 | 0 | [`docs/tasks/FEAT-09/INDEX.md`](FEAT-09/INDEX.md) |
 | **FEAT-10** | DawnUI Widget Framework (57 controls) | 14 | 14 | 0 | 0 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-10/RE-FINDINGS.md) |
-| **FEAT-11** | World Entity Simulation & State Machine | 19 | 9 | 0 | 10 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
+| **FEAT-11** | World Entity Simulation & State Machine | 21 | 9 | 0 | 12 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
 | **FEAT-12** | Movement, A* Pathfinding & Latency Compensation | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-12/INDEX.md` (Pending initialization) |
 | **FEAT-13** | Combat, Martial Arts Skills & Missiles | 7 | 0 | 0 | 7 | `docs/tasks/FEAT-13/INDEX.md` (Pending initialization) |
 | **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 6 | 0 | 0 | 6 | `docs/tasks/FEAT-14/INDEX.md` (Pending initialization) |
@@ -31,11 +31,12 @@
 | **FEAT-18** | Lua Scripting VM & SmartEsc Hotkeys | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-18/INDEX.md` (Pending initialization) |
 | **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-19/INDEX.md` (Pending initialization) |
 | **FEAT-20** | Integration Bug Fixes & Infrastructure | 1 | 0 | 1 | 0 | [`docs/tasks/FEAT-20/INDEX.md`](FEAT-20/INDEX.md) |
-| **TOTAL** | **20 Major Subsystems** | **134** | **81** | **1** | **52** | *(Estimated ~587.0 work hours)* |
+| **TOTAL** | **20 Major Subsystems** | **136** | **81** | **1** | **54** | *(Estimated ~587.0 work hours)* |
 
 > **Totals note (`2026-11-11`):** recomputed from the per-feature rows during the `Task-11-05-03` fix
 > review — the FEAT-11 row had drifted to `16/6/0/9` (which sums to 15), so the previous `130/77/1/52`
-> no longer matched the rows either. Re-recomputed after `Task-11-05-04`: `134/81/1/52`.
+> no longer matched the rows either. Re-recomputed after the `Task-11-05-04` fix review:
+> `136/81/1/54` (FEAT-11 `21/9/0/12`).
 
 ---
 
@@ -63,8 +64,8 @@
 
 - **FEAT-11 (World Entity Simulation & State Machine — `crates/jx2-world`):**
   - Planned: 7 primary tasks (TASK-11-01 to TASK-11-07) + 7 third-review remediation sub-tasks
-    (TASK-11-05-01 to TASK-11-05-07) + fix-review batches (TASK-11-05-08/09 for Task-11-05-01/02 and
-    TASK-11-05-10..12 for Task-11-05-03).
+    (TASK-11-05-01 to TASK-11-05-07) + fix-review batches (TASK-11-05-08/09 for Task-11-05-01/02,
+    TASK-11-05-10..12 for Task-11-05-03, and TASK-11-05-13..14 for Task-11-05-04).
   - ✅ **Task-11-01** (`[x]`, 2026-11-09): crate `crates/jx2-world` + `SlotMap` generational arena + `\settings\npcs.txt` KTabFile parser (7-row legend handling, mixed TCVN3/GBK per-column decoding, 53/54-column support, fallback walk speed 8, template 4 "Cọc gỗ" / 木人桩 verified) + `\settings\player\player_setting.ini` (walk: 5, run: 14) + `WorldState` (dual SlotMap/HashMap index, local-player remove protection, duplicate dw_id rejection). 8 tests green, clippy/fmt clean.
   - ✅ **Task-11-02** (`[x]`, 2026-11-09): `KRegion` (16x32 cell occupancy grid + `Vec<EntityKey>`) + `KSubWorld` (`m_Region[9]` active window + recentering preserving overlapping regions + remote entity pruning with local player protection) + `jx2_render::coords` canonical single-source-of-truth integration + atomic cross-region handover. 6 integration tests green, workspace 0 failed, clippy/fmt clean.
   - ✅ **Task-11-03** (`[x]`, 2026-11-10): 29-state `NpcDoing` FSM + `NpcCommand` priority guards (`CanChangeDoing`), bit-exact 64-direction sine-table `dir64_from_delta`, Q22.10 sub-cell `MoveOneStep` stepping, `NpcDoing -> LogicalAction` bridge, knockback speed clamp, and `None2 -> Attack2` paint mapping. FSM/movement integration tests green, workspace 0 failed, clippy/fmt clean.
@@ -81,6 +82,9 @@
   - 🆕 **Task-11-05-10** (`[ ]`, 2026-11-11): [`0x24` title non-empty guard](FEAT-11/Task-11-05-10.md) — one guarded copy plus one seam test; the client skips an empty `+0x10b` entirely.
   - 🆕 **Task-11-05-11** (`[ ]`, 2026-11-11): [`KNpc` field-map correction](FEAT-11/Task-11-05-11.md) — equipment starts at `+0x2cc`, add the `+0x2ac..+0x2cc` string row, and record `+0x294..+0x2ac` as an explicit unknown.
   - 🆕 **Task-11-05-12** (`[ ]`, 2026-11-11): [`LOW batch`](FEAT-11/Task-11-05-12.md) — consumer anchor + `U-7` probe, copy-semantics docs, guard-deviation notes, `MASTER_TASK_INDEX` totals.
-  - ✅ **Task-11-05-04** (`[x]`, 2026-11-11): `0x23` login position (review MEDIUM-3) — `on_player_normal_sync` now applies `+0x35/+0x39` (**MPS pixels**, canonical `>> 9`/`>> 10`) to the local player on all three paths (existing-local, `0x24`-bind, fresh spawn) through a new `apply_login_position` helper → `WorldState::set_entity_mps_pos` (single position path, local-player recenter preserved); either axis negative skips the write (`jl` per axis, `VA 0x004e2e70..0x004e2eb1`); failures warn and keep the default coordinate; the "handler never calls `SetMpsPos`" doc claim removed and **U-2** (`[npc+0x4c]` method gate) recorded as a documented deviation (`TODO(FEAT-11-05-04)`). 4 new seam tests (23 `network_sync_tests`, 58 `jx2-world` total) green; workspace tests/clippy/fmt clean.
+  - ✅ **Task-11-05-04** (`[x]`, 2026-11-11): `0x23` login position (review MEDIUM-3) — `on_player_normal_sync` now applies `+0x35/+0x39` (**MPS pixels**, canonical `>> 9`/`>> 10`) to the local player on all three paths (existing-local, `0x24`-bind, fresh spawn) through a new `apply_login_position` helper → `WorldState::set_entity_mps_pos` (single position path, local-player recenter preserved); either axis negative skips the write (`jl` per axis, `VA 0x004e2e70..0x004e2eb1`); failures warn and keep the default coordinate; the "handler never calls `SetMpsPos`" doc claim removed and **U-2** (`[npc+0x4c]` method gate) recorded as a documented deviation (`TODO(FEAT-11-05-14)`). 4 new seam tests (23 `network_sync_tests`, 58 `jx2-world` total) green; workspace tests/clippy/fmt clean.
+  - 🔎 **Task-11-05-04 fix review (`2026-11-11`)**: in-session review of commit `2490173` **accepted** the login-position fix (AC-1..AC-5 met; 23/23 `network_sync_tests`, workspace/clippy/fmt clean; `>> 9`/`>> 10` re-derived from `FUN_00553840`). Two follow-ups were opened: **Task-11-05-13** (Medium — `0x23` `+0x3d` is the player **state-flags** word consumed by `FUN_0050ab70` (`VA 0x004e2daa..0x004e2dbc`) and produced by `FUN_0064e624` (`VA 0x0064907a`); Rust calls it `sub_world_id`, has no consumer and drops all 13 flag bits plus the sex/visibility bits) and **Task-11-05-14** (Low batch — the U-2 caveat omits the non-matching `0x50f805` walk branch and the `SetMpsPos` side effects `0x1000000`/`FUN_0049d170(0xd)`; default-coordinate/failure docs are inaccurate; U-2 had no tracked owner).
+  - 🆕 **Task-11-05-13** (`[ ]`, 2026-11-11): [`0x23 +0x3d state-flags remap`](FEAT-11/Task-11-05-13.md) — rename `sub_world_id` → `state_flags`, one shared set/clear mapping helper (13 entity-flag masks + sex + visibility), wire offset `+0x3d` unchanged, seam/wire tests + `RE-FINDINGS` correction.
+  - 🆕 **Task-11-05-14** (`[ ]`, 2026-11-11): [`LOW batch`](FEAT-11/Task-11-05-14.md) — correct the U-2/branch wording, name the `SetMpsPos` side-effect debt, fix the default-coordinate/failure docs, and retarget U-2 to `TODO(FEAT-11-05-14)` with a concrete `FUN_00494f90` `+0x4c` probe; docs/tracking only.
   - RE Evidence: [`docs/tasks/FEAT-11/RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md); detailed plan: [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md).
 

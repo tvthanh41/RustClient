@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 4/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02 and Task-11-05-10..12 for Task-11-05-03)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 4/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02, Task-11-05-10..12 for Task-11-05-03 and Task-11-05-13..14 for Task-11-05-04)`
 > - **Last Updated:** `2026-11-11`
 
 ---
@@ -116,6 +116,22 @@ denial on `target/`). Two Medium findings and four Low items remain.
 **Recommended order:** `10 → 11 → 12` (code guard first, then the evidence map, then the docs batch).
 `10` and `12` both touch `apply_npc_normal`; `11` and `12` both touch `RE-FINDINGS.md` §6/§9.
 
+### 2.5 Task-11-05-04 Fix-Review Remediation (`Task-11-05-13..14`, added `2026-11-11`)
+
+Fix review of the committed login-position fix (no separate review document) — the `0x23`
+`+0x35/+0x39` application is **accepted**: AC-1..AC-5 met, 23/23 `network_sync_tests`, workspace
+tests/clippy/fmt clean, and the region/cell conversion matches `FUN_00553840` (`>> 9` / `>> 10`).
+The review found one new field-map defect in the same handler plus Low documentation/tracking debt.
+
+| Sub-Task | Finding | Task Title | Priority | Est. Hours | Status | Specification File |
+| :---: | :---: | :--- | :---: | :---: | :---: | :--- |
+| **TASK-11-05-13** | M-1 | `0x23` `+0x3d` State-Flags Remap — Apply the Login Player State Word | `P1` | `2.0h` | `[ ] Planned` | [`Task-11-05-13.md`](Task-11-05-13.md) |
+| **TASK-11-05-14** | L1–L4 | LOW Batch — U-2 Wording, `SetMpsPos` Side-Effect Debt, Failure Doc & Tracking | `P2` | `1.0h` | `[ ] Planned` | [`Task-11-05-14.md`](Task-11-05-14.md) |
+
+**Recommended order:** `13 → 14` (rename/apply the `state_flags` field first; the doc-only batch then
+uses the final names). `13` is the only task touching `S2cPlayerNormalSync`; `14` touches
+`sync.rs` docs and the U-2 owner rows.
+
 ---
 
 ## 3. Dependency Graph & Execution Order
@@ -183,6 +199,7 @@ These are tracked as code TODOs (see [`RE-FINDINGS.md`](RE-FINDINGS.md) §9) and
 - `TODO(FEAT-11-05C)` — `0x7e` `related_id`/aux field semantics.
 - `TODO(FEAT-11-05D)` — `0x6d` `camp_raw`/`value3` attribute targets, `0x25` sit/stand command `8`/`0xd` polarity and `doing_hint == 1` (`0x4abb70`) application, `0x2a`/cmd-8 attribute `0xc2` and `+0xf0` effects, plus the 18-tick cooldown approximation.
 - `TODO(FEAT-11-05E)` — `0x23` absolute life -> percent conversion relies on the inferred `+0x1f` maximum (U-3); confirm against the server packer in FEAT-14.
+- `TODO(FEAT-11-05-14)` — `0x23` login position: the client's `FUN_0050f6f0` positions on **both** branches (teleport `FUN_0050f2e0` when `method == [npc+0x4c]`; walk `0x50f805` otherwise) and both set entity flag `0x1000000` + call `FUN_0049d170(npc, 0xd, …)` (the walk branch also sets `0x800000` and binds `KNpc+0x50/+0x4c/+0x58`); U-2 owns the first-login probe. The shipped Rust teleports unconditionally and does not model these side effects.
 - `TODO(FEAT-11-05F)` — direct `0x26`/`0x60`/`0x61` `Run` sync and the `0x25` cached-last-position `SetMpsPos(...,1)` fast path (no observable position difference).
 - `TODO(FEAT-11-05G)` — `0x26` command 4 (target selection) parameter roles, `+0x17`/`+0x1b` semantics for ids other than `3`/`0x19`, and the remaining unmodelled ids (the numeric `NpcCommandKind` table was remapped to the verified dispatcher ids on 2026-11-10). Cmd `2` maps to `Walk` in our FSM even though the client handler ends in `Stand` + separate pathfinding; tracked with `TODO(FEAT-11-06A)`.
 - `TODO(FEAT-11-05H)` — `0x27` secondary states `1..=0x14` beyond `9` (face-source) and `0x0e` (forced move), plus `GetDirIndex` argument order / `param3` role.
@@ -192,7 +209,9 @@ These are tracked as code TODOs (see [`RE-FINDINGS.md`](RE-FINDINGS.md) §9) and
   `Task-11-05-12`):
   - **U-1** — attribute 2/3 semantics on the `player+0x200` container (`Task-11-05-02` remapped the
     fields to raw `attr_2_payload`/`attr_3_payload` on 2026-11-11; the semantics probe is still open).
-  - **U-2** — `[npc+0x4c] == method` gate for the `0x23` login position (`Task-11-05-04`).
+  - **U-2** — `[npc+0x4c] == method` gate / first-login applier for the `0x23` login position
+    (`Task-11-05-14` L-1/L-4; probe `FUN_00494f90` `+0x4c` init and whether the fresh player
+    teleports or walks). The reviewed position fix intentionally applies unconditionally.
   - **U-3** — absolute-vs-percent attr 2 / attr 1 life model (`Task-11-05-07`).
   - **U-4** — `0x24` `+0x18` figure id vs five-element series (`Task-11-05-07`).
   - **U-5** — `FUN_004aa8a0` / `FUN_004aa660(npc,4,-1)` cmd-8 helpers (`Task-11-05-06`).
