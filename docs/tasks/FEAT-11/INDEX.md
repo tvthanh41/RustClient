@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 6/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02, Task-11-05-10..12 for Task-11-05-03, Task-11-05-13..14 for Task-11-05-04 and Task-11-05-15..16 for Task-11-05-05)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 6/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02, Task-11-05-10..12 for Task-11-05-03, Task-11-05-13..14 for Task-11-05-04 and Task-11-05-15..17 for Task-11-05-05)`
 > - **Last Updated:** `2026-11-11`
 
 ---
@@ -132,22 +132,26 @@ The review found one new field-map defect in the same handler plus Low documenta
 uses the final names). `13` is the only task touching `S2cPlayerNormalSync`; `14` touches
 `sync.rs` docs and the U-2 owner rows.
 
-### 2.6 Task-11-05-05 Fix-Review Remediation (`Task-11-05-15..16`, added `2026-11-11`)
+### 2.6 Task-11-05-05 Fix-Review Remediation (`Task-11-05-15..17`, added `2026-11-11`)
 
 Fix review of commit `2f04e33` (no separate review document) — the `0x25` non-local flag trio and the
 implicit attr-1 baseline are **accepted**: the `flags1` bit `6/5/7` → `0x0020_0000` / `0x0800_0000` /
 `0x0004_0000` mapping was re-derived from `z_unpacked.exe` (`VA 0x004e48a6..0x004e48da`,
 `0x004e4970..0x004e499e`), the `0x6d` sources were re-derived (`VA 0x004e438c..0x004e43ba`), and the
 gates are green (26/26 `network_sync_tests`, `cargo test --workspace`, clippy `-D warnings`, fmt). The
-review found one new `0x25` field gap in the same handler plus Low documentation/test debt.
+review found one new `0x25` field gap in the same handler plus Low documentation/test debt. A second
+review pass (after `Task-11-05-06` landed) re-accepted the fix and found one more `+0xf8` mirror-fidelity
+gap; both passes are logged in [`Task-11-05-05.md`](Task-11-05-05.md) §6.
 
 | Sub-Task | Finding | Task Title | Priority | Est. Hours | Status | Specification File |
 | :---: | :---: | :--- | :---: | :---: | :---: | :--- |
 | **TASK-11-05-15** | M-1 | `0x25` `flags1` Bit 3 — Player State Flag & `KNpcRes` Mode Toggle | `P1` | `2.0h` | `[ ] Planned` | [`Task-11-05-15.md`](Task-11-05-15.md) |
 | **TASK-11-05-16** | L1–L4 | LOW Batch — Test Mask Typo, AC-4 Anchor, Attr-1 Range & DoD Consumer Claim | `P2` | `1.0h` | `[ ] Planned` | [`Task-11-05-16.md`](Task-11-05-16.md) |
+| **TASK-11-05-17** | M-1 (2nd pass) | `0x25` `flags2` Mirror Fidelity — Client Stores the 4-bit Mode Nibble, Not the Raw Word | `P1` | `1.5h` | `[ ] Planned` | [`Task-11-05-17.md`](Task-11-05-17.md) |
 
-**Recommended order:** `16 → 15` (fix the test mask and docs first, then add the bit-3 behaviour; both
-edit `network_sync_tests.rs` and the same `sync.rs` doc block, so do not run them in parallel).
+**Recommended order:** `16 → 17 → 15` (fix the test mask and docs first, then the `+0xf8` mirror
+correction, then the bit-3 behaviour; all three edit `network_sync_tests.rs` and the same `sync.rs`
+handler, so never run them in parallel).
 
 ---
 
@@ -221,9 +225,10 @@ These are tracked as code TODOs (see [`RE-FINDINGS.md`](RE-FINDINGS.md) §9) and
 - `TODO(FEAT-11-05G)` — `0x26` command 4 (target selection) parameter roles, `+0x17`/`+0x1b` semantics for ids other than `3`/`0x19`, and the remaining unmodelled ids (the numeric `NpcCommandKind` table was remapped to the verified dispatcher ids on 2026-11-10). Cmd `2` maps to `Walk` in our FSM even though the client handler ends in `Stand` + separate pathfinding; tracked with `TODO(FEAT-11-06A)`.
 - `TODO(FEAT-11-05H)` — `0x27` secondary states `1..=0x14` beyond `9` (face-source) and `0x0e` (forced move), plus `GetDirIndex` argument order / `param3` role.
 - `TODO(FEAT-11-05I)` — `0x24` `command_params` -> movement/skill dispatch (the `state_byte` -> command id -> `NpcDoing` mapping is now implemented; `INITIAL_DOING_TABLE[27] = 30` maps to `SetDoing(27)`).
-- **Open unknowns (U-1..U-8, `2026-11-11`)** — U-1..U-6 from the third review
+- **Open unknowns (U-1..U-9, `2026-11-11`)** — U-1..U-6 from the third review
   (owned by `Task-11-05-02/04/06/07`), U-7 from the `Task-11-05-03` fix review (owned by
-  `Task-11-05-12`), U-8 from the `Task-11-05-05` fix review (owned by `Task-11-05-15`):
+  `Task-11-05-12`), U-8 from the `Task-11-05-05` fix review (owned by `Task-11-05-15`), and
+  U-9 from the second `Task-11-05-05` fix-review pass (owned by `Task-11-05-17`):
   - **U-1** — attribute 2/3 semantics on the `player+0x200` container (`Task-11-05-02` remapped the
     fields to raw `attr_2_payload`/`attr_3_payload` on 2026-11-11; the semantics probe is still open).
   - **U-2** — `[npc+0x4c] == method` gate / first-login applier for the `0x23` login position
@@ -244,6 +249,11 @@ These are tracked as code TODOs (see [`RE-FINDINGS.md`](RE-FINDINGS.md) §9) and
     `Task-11-05-15`: the client applies the bit only for player entities
     (`npc+0xf0 & 0x200`, `VA 0x004e4f3a..0x004e4ff0`) and Rust drops it. Probe the `FUN_00422b70(npc,4)`
     readers and `FUN_0054f780`/`FUN_00550000`; do not guess a field name.
+  - **U-9 (new, `Task-11-05-05` second fix-review pass `2026-11-11`) — what consumes `KNpc+0xf8`?**
+    Owned by `Task-11-05-17`: the `0x25` handler stores only the 4-bit `mode_val` nibble there
+    (`VA 0x004e4918`), and the only observed readers are the three WORD loads in the comparison helper
+    `VA 0x004ae23f..0x004ae26f` (candidate predicate: "same non-zero mode"). Probe its caller chain and
+    name the behaviour before any consumer is claimed; do not model the comparison in `sync.rs`.
 - `TODO(FEAT-13-BUFFS)` — buff/aura container and the cmd-8 purge ranges `0x96..0x9a` / `0x9b..0xa3` (`Task-11-05-06`); consume `DEATH_PURGE_BUFF_ID_RANGES` in FEAT-13.
 - `TODO(FEAT-11-06-ANIM)` / `TODO(FEAT-11-06A/B)` — missing `LogicalAction` clips, template-derived frame counts (cmd `5/6/7/9/14` currently use 18), pet-master resolution, peace-mode source, and consumption of the mirrored `flags2`/`doing_hint`/`aux_33dc`/command/skill fields.
 - `TODO(FEAT-12-OBJECTS-MISSILES)` — `0x2b..0x2f` object/missile codecs.
