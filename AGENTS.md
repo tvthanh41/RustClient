@@ -34,9 +34,11 @@
 2. **HIGH and MEDIUM ⇒ one task each.** Create `docs/tasks/FEAT-XX/Task-XX-YY-ZZ.md` (`TASK-XX-YY-ZZ`), where `Task-XX-YY` is the feature-level task that owns the reviewed code and `ZZ` is the next free zero-padded sequence **in that family**. **Exactly three numeric groups — never add a fourth.** A fix review of a sub-task stays in the same family: reviewing `Task-11-05-05` allocates `Task-11-05-15` / `Task-11-05-16`, **never** `Task-11-05-05-01`. The reviewed sub-task is named in the new task's `Parent Task` field. The primary `Task-XX-YY.md` is not renumbered.
 3. **LOW ⇒ exactly one batch task.** Gather all Low findings from that review into one `Task-XX-YY-ZZ.md`; do not create one task per Low item.
 4. **Invalid ⇒ no task.** Record the counter-evidence in the review triage table.
-5. **Mandatory review triage section.** Finding ID → verdict → binary/code evidence → task link (or rejection) → recommended execution order. Do not ship a review that only lists issues.
-6. **Closed means tracked.** A finding is remediated only when its task is `[x]`. Deferred work uses `TODO(FEAT-XX-YY-ZZ)` + a named downstream task.
-7. **Update the indexes.** Feature `INDEX.md`, `MASTER_TASK_INDEX.md`, and the reviewed task's dated log must reflect the new sub-tasks and counts.
+5. **Doc/comment-only ⇒ fix immediately, no task.** A finding that requires no code change (documentation, task/review text, code comments, log wording) is fixed by the reviewer right away in the review commit and recorded as `Fixed in-review` in the triage table; never allocate a sub-task for it, and do not move the task counts. A review whose findings are all in-review-fixable opens no new task.
+6. **Keep review-derived task docs concise.** A `Task-XX-YY-ZZ.md` carries the finding traceability only — it must **not** retell the fix-review verdict; the verdict is recorded once, dated, in the reviewed task's execution log.
+7. **Mandatory review triage section.** Finding ID → verdict → binary/code evidence → task link (or rejection/`Fixed in-review`) → recommended execution order. Do not ship a review that only lists issues.
+8. **Closed means tracked.** A finding is remediated only when its task is `[x]`. Deferred work uses `TODO(FEAT-XX-YY-ZZ)` + a named downstream task.
+9. **Update the indexes.** Feature `INDEX.md`, `MASTER_TASK_INDEX.md`, and the reviewed task's dated log must reflect the new sub-tasks and counts.
 
 **Normative details:** [`docs/02_TASK_EXECUTION_FRAMEWORK.md`](file:///d:/Games/Volam/RustClient/docs/02_TASK_EXECUTION_FRAMEWORK.md) §6, [`docs/ENGINEERING_QUALITY_GATE.md`](file:///d:/Games/Volam/RustClient/docs/ENGINEERING_QUALITY_GATE.md) §11, [`docs/tasks/TASK_TEMPLATE.md`](file:///d:/Games/Volam/RustClient/docs/tasks/TASK_TEMPLATE.md) §7.
 

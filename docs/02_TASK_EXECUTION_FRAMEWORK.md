@@ -103,6 +103,17 @@ The triage result is a **task allocation**, not a prose list.
 No finding may be silently folded into a "misc fixes" commit. The review's triage table must map
 every finding to exactly one task (or to a documented rejection).
 
+**Immediate in-review fixes (no task).** A finding that requires **no code change** — documentation,
+task/review text, code comments, or log wording — is fixed **immediately by the reviewer** in the
+review commit. It is never allocated a sub-task; the triage table records it as `Fixed in-review`
+with the fixed file/line. Only findings that change code behaviour, structure, or tests are allocated
+tasks. A review that finds only in-review-fixable items therefore opens **no** new task, and the task
+counts in `MASTER_TASK_INDEX.md` do not move.
+
+**Concise review-derived task docs.** A review-derived task doc records the finding traceability only
+(§6.3 item 1); it does **not** retell the fix-review verdict. The fix-review outcome is recorded once,
+dated, in the reviewed task's execution log (or the review record itself).
+
 ### 6.2 Naming Convention
 
 - Sub-task file: `docs/tasks/FEAT-XX/Task-XX-YY-ZZ.md`

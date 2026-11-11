@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 7/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02, Task-11-05-10..12 for Task-11-05-03, Task-11-05-13..14 for Task-11-05-04, Task-11-05-15..17 for Task-11-05-05 and Task-11-05-18 for Task-11-05-07)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 7/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02, Task-11-05-10..12 for Task-11-05-03, Task-11-05-13..14 for Task-11-05-04, Task-11-05-15..17 for Task-11-05-05; the Task-11-05-07 fix review found only documentation/comment issues, fixed in-review)`
 > - **Last Updated:** `2026-11-11`
 
 ---
@@ -153,19 +153,17 @@ gap; both passes are logged in [`Task-11-05-05.md`](Task-11-05-05.md) §6.
 correction, then the bit-3 behaviour; all three edit `network_sync_tests.rs` and the same `sync.rs`
 handler, so never run them in parallel).
 
-### 2.7 Task-11-05-07 Fix-Review Remediation (`Task-11-05-18`, added `2026-11-11`)
+### 2.7 Task-11-05-07 Fix Review (`2026-11-11`)
 
 Fix review of commit `aae1a46` (no separate review document) — the LOW-1..LOW-5 batch is **accepted**:
 every cited VA was re-disassembled from the canonical `z_unpacked.exe` (digest re-verified), the attr-1
 = 100 asymmetry was additionally proven at the `0x25` (`VA 0x004e4946..0x004e496b`) and `0x6d`
 (`VA 0x004e4362..0x004e4387`) write sites, `+0x0b` is confirmed unread by two independent scan methods,
-and the gates are green (13/10/6/30 targeted, workspace/clippy/fmt clean). Two Low evidence-hygiene
-findings remain and are consolidated into one batch task per framework §6.1; the stale §6.3 rows of
-[`REVIEW-Task-11-05.md`](REVIEW-Task-11-05.md) were corrected to `[x] Completed` during the review.
-
-| Sub-Task | Findings | Task Title | Priority | Est. Hours | Status | Specification File |
-| :---: | :---: | :--- | :---: | :---: | :---: | :--- |
-| **TASK-11-05-18** | L1–L2 | LOW Batch — Asm Snippet Label Correction & Stale Rename Comment | `P2` | `0.5h` | `[ ] Planned` | [`Task-11-05-18.md`](Task-11-05-18.md) |
+and the gates are green (13/10/6/30 targeted, workspace/clippy/fmt clean). The review found only
+documentation/comment issues, which were **fixed in-review** per framework §6.1 (no sub-task): the
+`Task-11-05-07.md` §1.1 snippet labels (`movsx` at `4e2d92`) and the stale `raw_0c` comment in
+`player_tests.rs:140` → `aux_0c`. The stale §6.3 rows of [`REVIEW-Task-11-05.md`](REVIEW-Task-11-05.md)
+were corrected to `[x] Completed` in the same pass.
 
 ---
 

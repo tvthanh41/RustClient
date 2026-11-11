@@ -176,6 +176,13 @@ A task is considered complete only when **all** of the following hold true:
    owns it; it must not silently upgrade a candidate semantic (e.g. money) to a fact.
 8. **Deferred sub-items need a downstream task.** A task may complete with a documented deferral only
    when the deferral has a named target task and a `TODO(FEAT-XX-YY-ZZ)` anchor.
+9. **Doc/comment-only findings are fixed in-review.** A finding that requires no code change
+   (documentation, task/review text, code comments, log wording) is fixed immediately by the reviewer
+   in the review commit and recorded in the triage table as `Fixed in-review`; no sub-task is created
+   and the task counts do not move.
+10. **Keep review-derived task docs concise.** A `Task-XX-YY-ZZ.md` carries the finding traceability
+    only; the fix-review verdict is recorded once, dated, in the reviewed task's execution log — not
+    retold as a verdict section inside the new task.
 
 ### 11.2 Minimum Review Deliverables
 

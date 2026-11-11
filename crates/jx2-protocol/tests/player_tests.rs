@@ -137,7 +137,7 @@ fn player_normal_sync_identity_offsets() {
 
 #[test]
 fn player_normal_sync_roundtrip_identity() {
-    // AC-2: round-trip preserves sex/figure/level/camp/raw_0b/raw_0c and no `series`
+    // AC-2: round-trip preserves sex/figure/level/camp/raw_0b/aux_0c and no `series`
     // field remains on the packet struct (the compiler enforces its removal; this test
     // asserts the wire keeps all identity bytes intact).
     let packet = S2cPlayerNormalSync {

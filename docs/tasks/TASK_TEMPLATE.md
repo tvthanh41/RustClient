@@ -147,3 +147,10 @@ Mandatory additions:
 
 **Low findings** use the same variant but with title `LOW Findings Batch — <summary>` and a
 per-finding table in §0; one batch task per review, never one task per Low item.
+
+**Documentation/comment-only findings** are **not** turned into tasks: the reviewer fixes them
+immediately in the review commit and records them in the triage table as `Fixed in-review`
+([`docs/02_TASK_EXECUTION_FRAMEWORK.md`](../02_TASK_EXECUTION_FRAMEWORK.md) §6.1). A review whose
+findings are all in-review-fixable opens no new task. Keep every review-derived task doc concise:
+include the traceability table only — the fix-review verdict is recorded once, dated, in the reviewed
+task's execution log, never retold as a separate verdict section inside the new task.
