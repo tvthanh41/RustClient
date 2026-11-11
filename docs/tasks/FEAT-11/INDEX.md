@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 1/7 completed)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 1/7 completed; Task-11-05-01 fix review opened 1 Low batch)`
 > - **Last Updated:** `2026-11-11`
 
 ---
@@ -74,6 +74,16 @@ gets its own task; all LOW findings are consolidated into one batch task
 
 **Recommended execution order:** `01 → 02 → 03` (shared `S2cPlayerNormalSync` migration), then
 `04 → 05 → 06 → 07`. Sub-tasks `01`–`03` must not be interleaved with other `0x23` struct edits.
+
+### 2.2 Task-11-05-01 Fix-Review Remediation (`Task-11-05-08`, added `2026-11-11`)
+
+Fix review: [`REVIEW-Task-11-05-01.md`](REVIEW-Task-11-05-01.md) — fix commit `a0237b1` is
+**accepted** (AC-1..AC-7 met, both canonical binaries re-derived); four Low findings F1–F4 remain.
+Per framework §6.1 they are consolidated into one batch task.
+
+| Sub-Task | Findings | Task Title | Priority | Est. Hours | Status | Specification File |
+| :---: | :---: | :--- | :---: | :---: | :---: | :--- |
+| **TASK-11-05-08** | F1–F4 | LOW Batch — Telemetry Path, Orphan Series Enum, FEAT-05 Spec Correction, Level Wording | `P2` | `1.5h` | `[ ] Planned` | [`Task-11-05-08.md`](Task-11-05-08.md) |
 
 ---
 
