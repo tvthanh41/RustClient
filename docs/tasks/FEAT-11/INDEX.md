@@ -6,8 +6,8 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 Tasks Completed)`
-> - **Last Updated:** `2026-11-10`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; 7 third-review remediation sub-tasks planned)`
+> - **Last Updated:** `2026-11-11`
 
 ---
 
@@ -56,6 +56,25 @@ flowchart LR
 | **TASK-11-06** | Phase 3: Visual Bridge | Entity Visual Bridge (`NpcResRegistry` Paperdoll/Model Sync, Relation Bits, Overhead Nameplates & Health Bars) | `P0` | `4.0h` | `[ ] Planned` | [`Task-11-06.md`](Task-11-06.md) |
 | **TASK-11-07** | Phase 4: Tick & Audit | World Simulation Tick, Double-Tick Guard & `jx2-app` Composition Seam | `P0` | `3.5h` | `[ ] Planned` | [`Task-11-07.md`](Task-11-07.md) |
 
+### 2.1 Third-Review Remediation Sub-Tasks (`Task-11-05-01..07`, added `2026-11-11`)
+
+Source review: [`REVIEW-Task-11-05.md`](REVIEW-Task-11-05.md) §2 / §6. Every HIGH and MEDIUM finding
+gets its own task; all LOW findings are consolidated into one batch task
+(rule: [`docs/02_TASK_EXECUTION_FRAMEWORK.md`](../../02_TASK_EXECUTION_FRAMEWORK.md) §6).
+
+| Sub-Task | Finding | Task Title | Priority | Est. Hours | Status | Specification File |
+| :---: | :---: | :--- | :---: | :---: | :---: | :--- |
+| **TASK-11-05-01** | HIGH-1 | `0x23` Identity Header Remap (`sex` / `figure` / `level`) | `P0` | `3.0h` | `[ ] Planned` | [`Task-11-05-01.md`](Task-11-05-01.md) |
+| **TASK-11-05-02** | HIGH-2 | `0x23` Tail Remap (Attributes, Flag Word, Money Candidate & Stat Dwords) | `P0` | `3.0h` | `[ ] Planned` | [`Task-11-05-02.md`](Task-11-05-02.md) |
+| **TASK-11-05-03** | MEDIUM-2 | `0x23` String Slots (`stall_name` / `name` / `secondary_name`) | `P1` | `1.5h` | `[ ] Planned` | [`Task-11-05-03.md`](Task-11-05-03.md) |
+| **TASK-11-05-04** | MEDIUM-3 | `0x23` Login Position (`map_x` / `map_y`) | `P1` | `1.5h` | `[ ] Planned` | [`Task-11-05-04.md`](Task-11-05-04.md) |
+| **TASK-11-05-05** | MEDIUM-1 | `0x25` Non-Local Flag Trio & Attribute-1 Baseline | `P1` | `1.5h` | `[ ] Planned` | [`Task-11-05-05.md`](Task-11-05-05.md) |
+| **TASK-11-05-06** | MEDIUM-4 | Command 8 Death-Cast Side Effects & Buff-Purge Tracking | `P1` | `2.5h` | `[ ] Planned` | [`Task-11-05-06.md`](Task-11-05-06.md) |
+| **TASK-11-05-07** | LOW-1..5 | Consolidated LOW Batch (Naming, Orphan Anchors & U-3/U-4 Docs) | `P2` | `2.0h` | `[ ] Planned` | [`Task-11-05-07.md`](Task-11-05-07.md) |
+
+**Recommended execution order:** `01 → 02 → 03` (shared `S2cPlayerNormalSync` migration), then
+`04 → 05 → 06 → 07`. Sub-tasks `01`–`03` must not be interleaved with other `0x23` struct edits.
+
 ---
 
 ## 3. Dependency Graph & Execution Order
@@ -71,6 +90,24 @@ flowchart TD
     T5 --> T7["TASK-11-07<br/>18 TPS Simulation &<br/>GameSession Composition"]
     T6 --> T7
 ```
+
+### 3.1 Third-Review Remediation Flow
+
+```mermaid
+flowchart TD
+    R["REVIEW-Task-11-05.md<br/>HIGH-1, HIGH-2,<br/>MEDIUM-1..4, LOW-1..5"]
+    R --> S1["TASK-11-05-01<br/>0x23 identity header<br/>(sex / figure / level)"]
+    S1 --> S2["TASK-11-05-02<br/>0x23 tail<br/>(attrs / flags / money candidate)"]
+    S2 --> S3["TASK-11-05-03<br/>0x23 strings<br/>(stall / name / secondary)"]
+    S3 --> S4["TASK-11-05-04<br/>0x23 login position"]
+    S4 --> S5["TASK-11-05-05<br/>0x25 flag trio"]
+    S5 --> S6["TASK-11-05-06<br/>cmd 8 side effects"]
+    S6 --> S7["TASK-11-05-07<br/>LOW batch"]
+```
+
+> Tasks `01`–`03` share the same `S2cPlayerNormalSync` struct migration; `04`–`07` are independent and
+> may be reordered after that pass. All seven must land before Task-11-06 consumes the corrected
+> `sex`/`figure`/`title`/`stall_name`/`secondary_name` fields.
 
 ---
 
@@ -88,6 +125,7 @@ flowchart TD
 | **R-11-08** | `npcs.txt` schema/source regression: 103-column assumption, legend rows parsed as data, mixed TCVN3/GBK decoded incorrectly. | **Critical** | Task-11-01 parses the shipped 53/54-column KTabFile with the 7-row legend block, per-column TCVN3/GBK decoding, and `settings_c.pak` → `settings.pak` precedence. |
 | **R-11-09** | `0x24`/`0x40`/`0x6d`/`0x7e` partial field maps silently inventing unverified semantics or dropping real spawn fields (`camp`, `state_byte`, `tong_name`/`tong_title`/`stall_name`, `+0x27..+0x3a` equipment, `0x7e` `life_percent`/`dir`). | **High** | Decode all binary-verified fields (`S2cNpcNormalSync`, `NpcNormalEquipRaw`, `S2cNpcMedSync`, `NpcMinFlags`), enforce bit-20 consistency in `0x6d`, and track only genuinely unmapped bytes in `TODO(FEAT-11-05A..I)`. |
 | **R-11-10** | `0x26`/`0x27` semantics invented from the wrong dispatch tables (`0x27 cmd_state 0x17` out of range, `0x25` walk gate read as `do_stand` instead of `do_none`, `0x27` `+0x01` treated as a length header, `INITIAL_DOING_TABLE[27] = 30` out of `NpcDoing` range). | **High** | Re-derive every command/secondary state from the client dispatch tables (`0x0049d170` + `0x0049eb70`, `0x0049ebd0`/`0x0049ee20`, `0x00422660`) and the server packers; keep unresolved states counted instead of synthesized (`TODO(FEAT-11-05G/H/I)`). |
+| **R-11-11** | Third-review `0x23` field-map drift (packed sex/series instead of `sex`/`figure`/`level`; attributes mislabelled as money; stall/secondary strings mislabelled as title/nick; login position never applied) propagates to every downstream UI/stat consumer. | **High** | Land `Task-11-05-01..04` as one `S2cPlayerNormalSync` migration; keep the `+0xf0..+0xf9` block labelled a **money candidate** (U-6) and the `0x24` `+0x18` slot unresolved (U-4). |
 
 ---
 
@@ -98,16 +136,24 @@ These are tracked as code TODOs (see [`RE-FINDINGS.md`](RE-FINDINGS.md) §9) and
 - `TODO(FEAT-11-01A/B/C)` — `update_c.pak` hex `npcs.txt`, unparsed template columns, run/jump/stature/frame fallbacks.
 - ~~`TODO(FEAT-11-02A)`~~ — **Resolved 2026-11-09:** `0x22` `region_id` is the packed `RegionId` (`LoadMap` `VA 0x005541F0`); covered by Task-11-02 AC-12.
 - `TODO(FEAT-11-04A)` — `0x21`/`0x39` sub-commands `0..=13` / `0x48` (`Fixed(5)`) / `0x55` (`Fixed(25)`) / `0x60..=0x69` (`0x67 -> Unverified0x67`) residual opcode audit (`0x20` `SyncTime`, `0x28` `u32` len + `msg_type`, `0x31` `u32` len resolved 2026-11-10).
-- `TODO(FEAT-11-04B)` — `0x23` fields `+0x15..+0x1f` (`u16` stat names), `+0x1f`/`+0x27` 32-bit meanings (inferred max life/mana), and the `+0x3f`/`+0x43` meaning; the layout itself is now aligned with `FUN_004e2a90` (2026-11-10).
+- `TODO(FEAT-11-04B)` — `0x23` fields `+0x15..+0x1f` (`u16` stat names) and `+0x1f`/`+0x27` 32-bit meanings (inferred max life/mana); `+0x3f`/`+0x43` are now known to be attribute payloads whose semantics are **U-1** (`Task-11-05-02`). The layout itself is aligned with `FUN_004e2a90` (corrected 2026-11-11).
 - `TODO(FEAT-11-05A)` — `0x24` `NpcNormalEquipRaw` ID-to-paperdoll slot mapping & remaining `stats_3d_41` / `aux_*` semantics in FEAT-14/16 (`camp`, `state_byte`, `command_params`, `tong_name`, `tong_title`, `stall_name`, `+0x27..+0x3a` equip fields now decoded 2026-11-10).
 - `TODO(FEAT-11-05B)` — `0x40` `+0x11..+0x18` state flags.
 - `TODO(FEAT-11-05C)` — `0x7e` `related_id`/aux field semantics.
 - `TODO(FEAT-11-05D)` — `0x6d` `camp_raw`/`value3` attribute targets, `0x25` sit/stand command `8`/`0xd` polarity and `doing_hint == 1` (`0x4abb70`) application, `0x2a`/cmd-8 attribute `0xc2` and `+0xf0` effects, plus the 18-tick cooldown approximation.
-- `TODO(FEAT-11-05E)` — `0x23` absolute life -> percent conversion relies on the inferred `+0x1f` maximum; confirm against the server packer in FEAT-14.
+- `TODO(FEAT-11-05E)` — `0x23` absolute life -> percent conversion relies on the inferred `+0x1f` maximum (U-3); confirm against the server packer in FEAT-14.
 - `TODO(FEAT-11-05F)` — direct `0x26`/`0x60`/`0x61` `Run` sync and the `0x25` cached-last-position `SetMpsPos(...,1)` fast path (no observable position difference).
 - `TODO(FEAT-11-05G)` — `0x26` command 4 (target selection) parameter roles, `+0x17`/`+0x1b` semantics for ids other than `3`/`0x19`, and the remaining unmodelled ids (the numeric `NpcCommandKind` table was remapped to the verified dispatcher ids on 2026-11-10). Cmd `2` maps to `Walk` in our FSM even though the client handler ends in `Stand` + separate pathfinding; tracked with `TODO(FEAT-11-06A)`.
 - `TODO(FEAT-11-05H)` — `0x27` secondary states `1..=0x14` beyond `9` (face-source) and `0x0e` (forced move), plus `GetDirIndex` argument order / `param3` role.
 - `TODO(FEAT-11-05I)` — `0x24` `command_params` -> movement/skill dispatch (the `state_byte` -> command id -> `NpcDoing` mapping is now implemented; `INITIAL_DOING_TABLE[27] = 30` maps to `SetDoing(27)`).
+- **Third-review open unknowns (U-1..U-6, `2026-11-11`)** — owned by `Task-11-05-02/04/06/07`:
+  - **U-1** — attribute 2/3 semantics on the `player+0x200` container (`Task-11-05-02`).
+  - **U-2** — `[npc+0x4c] == method` gate for the `0x23` login position (`Task-11-05-04`).
+  - **U-3** — absolute-vs-percent attr 2 / attr 1 life model (`Task-11-05-07`).
+  - **U-4** — `0x24` `+0x18` figure id vs five-element series (`Task-11-05-07`).
+  - **U-5** — `FUN_004aa8a0` / `FUN_004aa660(npc,4,-1)` cmd-8 helpers (`Task-11-05-06`).
+  - **U-6** — whether `+0xf0..+0xf9` (`player+0x65f0`) is the money block (`Task-11-05-02`).
+- `TODO(FEAT-13-BUFFS)` — buff/aura container and the cmd-8 purge ranges `0x96..0x9a` / `0x9b..0xa3` (`Task-11-05-06`); consume `DEATH_PURGE_BUFF_ID_RANGES` in FEAT-13.
 - `TODO(FEAT-11-06-ANIM)` / `TODO(FEAT-11-06A/B)` — missing `LogicalAction` clips, template-derived frame counts (cmd `5/6/7/9/14` currently use 18), pet-master resolution, peace-mode source, and consumption of the mirrored `flags2`/`doing_hint`/`aux_33dc`/command/skill fields.
 - `TODO(FEAT-12-OBJECTS-MISSILES)` — `0x2b..0x2f` object/missile codecs.
 - `TODO(FEAT-14-EQUIP)` — equipment raw → paperdoll slot mapping.

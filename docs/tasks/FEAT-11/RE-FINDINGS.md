@@ -208,7 +208,7 @@ The following offsets were re-verified from both `z_unpacked.exe` and `SO2GameSv
 | `+0x0d` | `u32` | `dw2` | Packed position word 2 (`VA 0x004e3142`; carries `life_percent` & `dir`) |
 | `+0x13` | `u32` | `npc_setting_idx` | Upper 16 = template id, lower 16 = level; passed to `NpcSet.Add` (`VA 0x004e3172`) |
 | `+0x17` | `u8` | `kind` | Stored to `KNpc +0x108` (`VA 0x004e325a`) |
-| `+0x18` | `i8` | `series` | Stored to `KNpc +0xa8` (`VA 0x004e326a`) |
+| `+0x18` | `i8` | `figure_or_series` | Stored to `KNpc +0xa8` (`VA 0x004e326a`). Same slot that `0x23` `+0x08` fills with the `0..3` body-figure id; whether NPC `+0x18` is a figure or a five-element series is **U-4** — do not label it `series` until settled. |
 | `+0x19..+0x23` | `[i16; 5]` | `equipment.slots_19_21` | Raw appearance/slot words (`0x4a9820(0..=1)`, `0x4a9930(0..=1)`, `0x4a99f0`; item-slot mapping deferred) |
 | `+0x23` | `u16` | `equipment.packed_23` | Bitfield `& 0x7FF` / `(& 0xF800) >> 11` -> `0x0049a3c0` |
 | `+0x25` | `i16` | `equipment.param_25` | Appearance param -> `0x004eeb60` |
@@ -268,8 +268,51 @@ Corrected 2026-11-10: `+0x09` and `+0x0d` pack **per-axis 24-bit coordinates** r
 
 **`0x23` `S2C_PlayerNormalSync` (273 bytes, `VA 0x004e2a90`):**
 
-- `+0x03` `u32` `player_id`, `+0x07`/`+0x08`/`+0x0a` identity/camp bytes, stats from `+0x0d`.
-- The handler does **not** call `SetMpsPos`; `0x23` must not be used as the local player's initial position. Spawn at `(0, 0)`, then let the first `0x25` snap set it.
+> **Correction `2026-11-11` (third review):** the earlier bullet below claimed `0x23` never calls
+> `SetMpsPos` and that `+0x07`/`+0x08` were a packed sex/series byte and a level. Both claims were
+> wrong. The handler reads distinct identity bytes and applies `+0x35/+0x39` through
+> `FUN_0050f6f0` → `FUN_0050f2e0`; see the table and the `§3.10` evidence.
+
+| Offset | Type | Field | Client consumer / evidence |
+| :---: | :---: | :--- | :--- |
+| `+0x03` | `u32` | `player_id` | `KNpcSet::SearchID` / local-player bind |
+| `+0x07` | `u8` | `sex` | `KNpc+0xa9` (`0x004e2bde..0x004e2be1`); wire `1 = male`, `2 = female` |
+| `+0x08` | `u8` | `figure` | `KNpc+0xa8` (`0x004e2bcf..0x004e2bd2`); `0..3` body-template selector |
+| `+0x09` | `u8` | `level` | `KNpc+0xae` word (`0x004e2bea..0x004e2bf2`) |
+| `+0x0a` | `u8` | `camp` | `KNpc+0xaa` (`0x004e2bff..0x004e2c02`) |
+| `+0x0b` | `u8` | unread | never dereferenced by `FUN_004e2a90` |
+| `+0x0c` | `u8` | `aux_0c` | `FUN_0053cdc0(player+0x5da0)` + `KNpc+0x210` (`0x004e2dc4..0x004e2de0`) |
+| `+0x0d` | `u32` | `exp_low` | `KNpc+0x38a0` (`0x004e2c5e`) |
+| `+0x11` | `u32` | `exp_high` | `KNpc+0x38a4` (`0x004e2c67`) |
+| `+0x15..+0x1f` | `5 × u16` | stat words | five `u16` reads (`VA 0x004e2c90..0x004e2cb0` region) |
+| `+0x1f` | `u32` | `field_1f` | `KNpc+0x38a8` (`0x004e2c76..0x004e2c79`); later recomputed by `FUN_004aa1d0` |
+| `+0x23` | `u32` | `life` | attribute 2 (`0x004e2d5b..0x004e2d6f`) |
+| `+0x27` | `u32` | `field_27` | player-stat block |
+| `+0x2b` | `u32` | `mana` | attribute `0xf` |
+| `+0x2f` / `+0x31` / `+0x33` | `u16` | `field_2f` / `attr_11_raw` / `field_33` | `+0x31` → attribute `0x11` (`0x004e2d8f..0x004e2d99`) |
+| `+0x35` / `+0x39` | `i32` | `map_x` / `map_y` | position applied when both `>= 0` (`0x004e2e70..0x004e2eb1`) |
+| `+0x3d` | `u16` | `sub_world_id` | subworld selector |
+| `+0x3f` / `+0x43` | `u32` | attribute payloads 2 / 3 | `FUN_00500da0(player+0x200, 2/3, …)` (`0x004e2e3f..0x004e2e68`); semantics **U-1** |
+| `+0x47..+0x67` / `+0x67..+0x87` | `[u8;32]` | `tong_name` / `tong_title` | `KNpc+0x214` / `+0x238` |
+| `+0x87` / `+0x8b` | `u32` / `u8` | `tong_field` / `tong_flag` | `KNpc+0x25c` / `+0x260` |
+| `+0x8c..+0xac` | `[u8;32]` | `stall_name` | `KNpc+0x1ec` (`0x004e2eb9..0x004e2ee6`); same slot as `0x24` `+0xeb` |
+| `+0xac..+0xcc` | `[u8;32]` | `name` | `KNpc+0x84` (`0x004e2b8f..0x004e2bc3`) |
+| `+0xcc..+0xec` | `[u8;32]` | `secondary_name` | `KNpc+0x2ac` via `FUN_004abc00` (`0x004e2eec..0x004e2ef8`) |
+| `+0xec` | `u16` | `feature_flags` | seven global booleans (bits 0,1,2,4,5,6,7) |
+| `+0xee` | `u16` | `player_word_ee` | `[player+0x6660]` (`0x004e2de9..0x004e2df3`) |
+| `+0xf0` | `u8` | money-candidate tag | `FUN_005a6d50(player+0x65f0, …)` (`0x004e2df9..0x004e2e21`); **U-6** |
+| `+0xf1` / `+0xf5` | `u32` | money-candidate values | same call; **U-6** |
+| `+0xf9` | `u32` | `stat_f9` | `KNpc+0x38cc` (`0x004e2d04`) |
+| `+0xfd` / `+0x101` | `u32` | stat dwords (same target) | `KNpc+0x38d4` (`0x004e2d16`, `0x004e2d28`) |
+| `+0x105` / `+0x109` | `u32` | stat dwords (same target) | `KNpc+0x38d8` (`0x004e2d3a`, `0x004e2d4c`) |
+| `+0x10d` | `u32` | `tong_name_id` | `KNpc+0x264` (`0x004e2f00`); same slot as `0x24` `+0x7a` |
+
+- The handler **does** apply `map_x`/`map_y` to the local player when both are non-negative
+  (`FUN_0050f6f0` → `FUN_0050f2e0`). The `map_x`/`map_y` names are MPS pixel coordinates, not cell
+  indices: `FUN_00553840` converts with `x >> 9` / `y >> 10`.
+- The `[npc+0x4c] == method` gate inside `FUN_0050f6f0` remains **U-2**.
+- `0x23` carries **no** five-element series and **no** custom title; title arrives only through
+  `0x24` `+0x10b`.
 
 ---
 
@@ -420,7 +463,8 @@ Inside `s2c_NpcPosMinSync` (`0x25`, `VA 0x004e4c3a..0x004e4e9d`). `s2c_NpcMinSyn
 | `+0x4c..+0x6f` | `m_Node` (`KSceneObjectNode`) | `struct` | `+0x50`: `m_SubWorldIndex`, `+0x54`: `m_RegionID`, `+0x58`: `m_RegionIndex` (`0..8` or `-1`), `+0x5c`: `m_MapX` (`0..15`), `+0x60`: `m_MapY` (`0..31`), `+0x64`: `m_MapZ`, `+0x68`: `m_OffX` (`0..0x8000`), `+0x6c`: `m_OffY` (`0..0x8000`) |
 | `+0x70` | `m_Dir` | `i32` | Facing direction (`0..63` in 64-direction circle) |
 | `+0x84` | `m_szName` | `[char; 32]` | Entity display name (TCVN3/GBK bytes decoded to UTF-8 in Rust) |
-| `+0xa8` | `m_Series` | `i8` | Five-Elements attribute (`0..4`) |
+| `+0xa8` | `m_FigureOrSeries` | `i8` | **Unresolved (U-4, corrected `2026-11-11`):** `0x23` `+0x08` writes a `0..3` body-figure id here, while `0x24` `+0x18` also writes this slot. A five-element series is **not** confirmed; do not label it `m_Series` until the NPC path is settled. |
+| `+0xa9` | `m_Sex` | `i8` | Sex byte written by `0x23` `+0x07` (`0x004e2bde`): `1 = male`, `2 = female` (not a bitfield). |
 | `+0xaa` | `m_Camp` | `i8` | Base camp (`0..7`), `+0xab`: `m_CurrentCamp` |
 | `+0xac` | `m_WalkSpeed` | `u8` | Current walk speed |
 | `+0xad` | `m_RunSpeed` | `u8` | Current run speed |
@@ -672,18 +716,32 @@ These are intentionally **not** guessed into the specs; FEAT-11 scopes them out 
 | `TODO(FEAT-11-05B)` | `0x40` bytes `+0x11..+0x18` state flags | Provisional spawn only; do not apply unknown state bits |
 | `TODO(FEAT-11-05C)` | `0x7e` `related_id`/`word_param`/`byte_param1/2` semantics *(note: `life_percent` & `dir` in `+0x05`/`+0x09` MSBs decoded 2026-11-10)* | Position + `life_percent` + `dir` + provisional spawn; aux fields opaque |
 | `TODO(FEAT-11-05D)` | `0x6d` bits `16..18`, `20..27`, `28..30` semantics (camp-like value unresolved â€” the client **does** apply `camp_raw` through `0x4abb50`/`0x4abb70`, but the target attribute is unconfirmed), `0x25` sit/stand `8`/`9` polarity, and the 18-tick cooldown interval | Apply `life_percent`, `dir`; enforce bit-20 invariant; keep `camp_raw` raw *(documented deviation from the client, not a client absence)*; record the sit/stand discrepancy without issuing a command |
-| `TODO(FEAT-11-05E)` | `0x23` local-player initial position (handler never calls `SetMpsPos`; `WorldEntity.spatial` is a non-`Option` `MapCellCoord`) | Spawn at the default region `(0,0)`/cell `(0,0)`; first `0x25` snap positions the player |
+| `TODO(FEAT-11-05E)` | **Superseded `2026-11-11` (third review):** `0x23` *does* apply `+0x35/+0x39` through `FUN_0050f6f0` → `FUN_0050f2e0`. The remaining unknown is the `[npc+0x4c] == method` gate (U-2) | See Task-11-05-04; the local player is positioned at login when both axes are `>= 0` |
 | `TODO(FEAT-11-05F)` | Direct `Run` command source (`0x26`/`0x60`/`0x61`) | `0x26` cmd 2 maps to `Walk`; `Run` remains synthetic-only until verified |
 | `TODO(FEAT-11-05G)` | `0x26` `NpcCommandKind` numeric table (client `SendCommand` `VA 0x0049ebd0` / pre-check `VA 0x0049ee20`): only `1 Stand`, `2 Walk`, `3`/`0x19` `Skill`, and `5`+`param1 == -1` (skill encoding, rewritten to `3`) have evidence; the server also emits `0x16` (`VA 0x005bb91d`) and `0x17` (`VA 0x005bb9e2`), and the client itself uses `8`/`9` for sit/stand toggling (so `8 => Attack` is unsupported) | Map only the verified subset in `WorldSyncHandler`; count everything else in `stats.unhandled_subcommands` |
 | `TODO(FEAT-11-05H)` | `0x27` secondary states `1..=0x14` other than `9` (face-source) and `0x0e` (forced move), plus the `GetDirIndex` (`VA 0x004afbc0`) argument order and the role of `param3` | Apply only `9`/`0x0e`; ignore `0x17` (out of range) and count the rest |
 | `TODO(FEAT-11-05I)` | `INITIAL_DOING_TABLE[27] = 30` (`VA 0x0087526C`) is outside `NpcDoing` (`0..=28`) and collapses to `Stand` through `NpcDoing::from_u8`; the table stores **command ids**, not doing states | Keep the raw command id from `initial_doing_from_state_byte`; do not pass entry `27` through `from_u8`; resolve commandâ†’doing translation in FEAT-11-06 |
 | `TODO(FEAT-11-04A)` | `0x21`/`0x39` sub-commands `0..=13` / `0x48` (`Fixed(5)`) / `0x55` (`Fixed(25)`) / `0x60..=0x69` (`0x67` -> `Unverified0x67`) residual opcode audit *(`0x20` `SyncTime` 9B, `0x28` `u32` len + `msg_type`, `0x31` `u32` len resolved 2026-11-10)* | Framing & verified fields aligned (`0x28`/`0x31`/`0x39` `u32`, `0x48`=5B, `0x55`=25B); residual payloads deferred |
 | `TODO(FEAT-11-06-ANIM)` / `TODO(FEAT-11-06A/B)` | Missing `LogicalAction` clips; pet master resolution; peace-mode source | Approximate actions, base table for pets, treat peace mode as Neutral |
-| ~~`TODO(FEAT-11-02A)`~~ | **Resolved 2026-11-09:** `0x22` `dwRegionIdx` is the packed `RegionId`. `LoadMap` (`VA 0x005541F0`) unpacks `rx = id & 0xFFFF`, `ry = id >> 16`; `FUN_005AD3B0` repacks `(ry << 16) | (rx & 0xFFFF)`. | Closed; covered by `golden_test_packed_region_id_matches_disassembly` (Task-11-02 AC-12). |
+| ~~`TODO(FEAT-11-02A)`~~ | **Resolved 2026-11-09:** `0x22` `dwRegionIdx` is the packed `RegionId`. `LoadMap` (`VA 0x005541F0`) unpacks `rx = id & 0xFFFF`, `ry = id >> 16`; `FUN_005AD3B0` repacks `(ry << 16) \| (rx & 0xFFFF)`. | Closed; covered by `golden_test_packed_region_id_matches_disassembly` (Task-11-02 AC-12). |
 | `TODO(FEAT-12-OBJECTS-MISSILES)` | `0x2b..0x2f` object/missile codecs | Tracked framing (`0x2b` 21B, `0x2c` var `u32`, `0x2d` 6B, `0x2e` var `u32`, `0x2f` 6B); routed to `RawUnknown` |
 | `TODO(FEAT-11-01A)` | `update_c.pak` `npcs.txt` is ASCII-hex/encoded; VFS returns it verbatim | Load `settings_c.pak` â†’ `settings.pak`; defer `update_c` decoding |
 | `TODO(FEAT-11-01B)` | `npcs.txt` columns `7..9` timing semantics, col 24 AI type, col 38 drop count, `STR_*` name resolution via `npc_replace_name_*.txt` | Parse only verified columns; leave others unparsed |
 | `TODO(FEAT-11-01C)` | Run/jump speeds, stature, attack/cast/hurt frames for NPC templates | Use engine fallbacks (`12/20`, `0`, `12/10/20`) and document them |
+
+### 9.1 Third-Review Open Unknowns (U-1..U-6, `2026-11-11`)
+
+These are evidence-backed but not yet concluded. Each is owned by the indicated remediation task;
+none may be guessed into code.
+
+| # | Question | Evidence so far | Next probe | Owner |
+| :---: | :--- | :--- | :--- | :--- |
+| **U-1** | What are attributes 2/3 on the player-template `+0x200` container (`0x23` `+0x3f`/`+0x43`)? | `0x004e2e3f..0x004e2e68` writes; `0x48e320`/`0x500da0` container API | Dump `FUN_00500da0`/`FUN_0048e320` readers; compare with the `SO2GameSvrD` packer | `Task-11-05-02` |
+| **U-2** | Does the `[npc+0x4c] == method` gate in `FUN_0050f6f0` hold for a freshly created local player? | `0x0050f7c8` compare; `0x00495660`→`FUN_00494f90` constructor sets `+0x4c` | Dump `FUN_00494f90` `+0x4c` initialization | `Task-11-05-04` |
+| **U-3** | Is attr 2 "current life" in absolute units (`0x23`) or percent (`0x25`/`0x6d` byte)? | `0x25`: attr 1 = 100 + attr 2 = byte; `0x23`: attr 2 = dword, no attr 1 | HP-bar getter that reads attr 2 / attr 1 | `Task-11-05-07` |
+| **U-4** | `0x24` `+0x18`: figure id or five-element series for NPCs? | Same `npc+0xa8` slot; `FUN_00495660` figure writer; `0x004f0904` appearance-table reader; `0x51e0c2` stores `figure+1` into a resource lookup | Server-side `0x24` packer or the full `npc+0xa8` reader set | `Task-11-05-07` |
+| **U-5** | Semantics of `FUN_004aa8a0` / `FUN_004aa660(npc,4,-1)` (cmd 8) | Call sites only (`0x004a2d2c`, `0x004a2d3b`) | Disassemble both helpers | `Task-11-05-06` |
+| **U-6** | Is the `+0xf0` byte / `+0xf1` dword / `+0xf5` dword triple the money block? | Applied to `player+0x65f0` via `FUN_005a6d50` (`0x004e2df9..0x004e2e21`); no money-specific reader observed yet | Disassemble `FUN_005a6d50` and the `player+0x65f0` container; cross-check the `SO2GameSvrD` packer | `Task-11-05-02` |
 
 
 
@@ -708,3 +766,55 @@ All addresses below were re-derived from the canonical `z_unpacked.exe` (Ghidra 
 - **`0x24` extra-slot loop is unbounded by kind.** The paperdoll block `+0x19..+0x2c` is guarded by `m_Kind == 5` (`VA 0x004e32d0`), but the `+0x2e..+0x3a` loop (`VA 0x004e34c7..0x004e352d`) runs for every kind.
 - **`0x23` layout is now confirmed from `FUN_004e2a90`:** `+0x0a` byte is `m_Camp`; five `u16` stats occupy `+0x15..+0x1f`; `+0x1f`, `+0x23`, `+0x27`, `+0x2b` are 32-bit fields; `+0x23` is applied as attribute 2 (life) at `VA 0x004e2d5b`, `+0x2b` as attribute `0xf` (mana); `+0x2f`/`+0x31`/`+0x33` are `u16`; `+0x35`/`+0x39` are `map_x`/`map_y`; `+0x87` is a dword and `+0x8b` a byte before the `+0x8c` string. The previous Rust struct split (`remain_point` + ten `u16` stats + PK fields) was misaligned; `+0x23` is a dedicated life dword, not `cur_dexterity`.
 - **Command 10 frames:** `FUN_004a3ff0` copies the full `param_y` dword to `[entity+0x38f4]` (`VA 0x004a400b..0x004a4011`), without narrowing.
+
+### 3.10. Third Review Re-verification (`2026-11-11`) — `0x23` Identity/Tail, `0x25` Flags, `0x23` Strings/Position, cmd 8 & LOWs
+
+All addresses below were independently re-disassembled from the canonical `z_unpacked.exe` with
+`objdump -d -M intel --start-address=… --stop-address=…` during the third-review validation.
+
+- **`0x23` identity bytes are `sex` / `figure` / `level` (`VA 0x004e2bcf..0x004e2c02`).**
+  `mov dl,[ecx+0x8]` → `mov [eax+0xa8],dl` (figure id); `mov dl,[ecx+0x7]` → `mov [eax+0xa9],dl`
+  (sex, `1 = male` / `2 = female`); `movsx cx,[eax+0x9]` → `mov [edx+0xae],cx` (level);
+  `mov dl,[ecx+0xa]` → `mov [eax+0xaa],dl` (camp). `FUN_00495660` is the 4-way body-template
+  factory, and `0x0049aab3` (`cmp ecx,1; sete dl`) proves the sex convention. No five-element series
+  is read by `FUN_004e2a90`.
+- **`0x23` `+0x3f/+0x43` are attribute payloads, not currency (`VA 0x004e2e3f..0x004e2e68`).**
+  `push 0x2` / `call 0x500da0` on `player+0x200` for `+0x3f`; `push 0x3` for `+0x43`. The
+  container-like block is `+0xf0` byte / `+0xf1` dword / `+0xf5` dword, applied to `player+0x65f0`
+  through `FUN_005a6d50` (`0x004e2df9..0x004e2e21`). `+0xee` goes to `[player+0x6660]`
+  (`0x004e2de9..0x004e2df3`); `+0xf9/+0xfd/+0x101/+0x105/+0x109` are stat dwords and `+0x10d` is
+  `tong_name_id` → `npc+0x264` (`0x004e2f00`).
+- **`0x23` string slots are stall / name / secondary (`VA 0x004e2eb9..0x004e2ef8`).** `+0x8c` →
+  `npc+0x1ec` (`strcpy`, length at `+0x20c`); `+0xac` → `npc+0x84` (`strcpy`, length at `+0xa4`);
+  `+0xcc` → `FUN_004abc00` (`npc+0x2ac`). There is no title slot in `0x23`; `0x24` `+0x10b` owns the
+  title.
+- **`0x23` applies the login position (`VA 0x004e2e70..0x004e2eb1`).** Both axes are checked
+  `>= 0`, then `FUN_0050f6f0(npc, method, map_x, map_y, 0)` is called. Inside
+  `FUN_0050f6f0` the method is compared with `[npc+0x4c]` (`0x0050f7c8`) and
+  `FUN_0050f2e0(npc, x, y, 1)` is called (`0x0050f7de`). `FUN_00553840` converts the arguments with
+  `x >> 9` / `y >> 10`, so `map_x`/`map_y` are **MPS pixel coordinates**, not cell indices. The
+  `[npc+0x4c]` gate remains U-2.
+- **`0x25` non-local flag trio (`VA 0x004e48a6..0x004e4996`).** The non-local branch forces
+  attr 1 = 100 (`push 0x1 / push 0x64 / push 0x0 / call 0x514520`) and applies `0x200000`,
+  `0x8000000`, `0x40000` through three `FUN_0049bc70` calls. The sources are confirmed:
+  `[ebp-0x4] = (flags1 >> 6) & 1` (`0x004e48a6..0x004e48ba`),
+  `[ebp-0x10] = (flags1 >> 5) & 1` (`0x004e48bd..0x004e48ca`), and
+  `[ebp-0x20] = (flags1 >> 7) & 1` (`0x004e48cd..0x004e48da`).
+- **cmd 8 side effects (`VA 0x004a2a60..0x004a2ef2`).** Entry gate `[npc+0x58] < 0` → `OnStand` +
+  return 0; `[npc+0xf0] |= 2`; flag `0x80`; `SetDoing(5)`; misc clears `+0xbb4..+0xc20` and
+  `memset(+0xc24, 0, 0x1c)`; `[npc+0x64] = 0` (map_z); attr 2 = 1; attr `0xc1 = 0`; attr `0xc2 = 0`;
+  buff purge `0x96..0x9a` and `0x9b..0xa3` (level > 0); `[npc+0x38f4] = 0x36`; `[npc+0x38f8] = 0`.
+  `FUN_004aa8a0` / `FUN_004aa660(npc,4,-1)` remain U-5.
+- **LOW-1 (`VA 0x004e2d8d..0x004e2de0`).** `+0x31` is applied as attribute `0x11`; `+0x0c` is passed
+  to `FUN_0053cdc0(player+0x5da0)` and stored at `npc+0x210`; `+0x0b` is unread.
+- **LOW-2 (`VA 0x004e2c5e..0x004e2c6a`).** `+0x0d` → `npc+0x38a0` and `+0x11` → `npc+0x38a4`: two
+  independent 32-bit experience dwords, not a single `i64`.
+- **LOW-3 (`VA 0x004aa1d0..0x004aa20d`).** `FUN_004aa1d0` recomputes `npc+0x38a8` from a
+  `(camp, level)` `u16` table (`imul edx,edx,0xc8` then `movsx eax, WORD PTR [eax+edx*2]`), so the
+  `+0x1f` value is overwritten; `0x511c59` / `0x511cb3` consume it as a base value. The
+  `life / +0x1f` percent conversion stays **inferred** (U-3).
+- **LOW-4.** Repo-wide non-test scan: `current_camp`, `min_flags`, `initial_command_id` and
+  `initial_command_params` have no production reader. TODO anchors must stay visible.
+- **LOW-5 (`VA 0x004e3270..0x004e3273`, `VA 0x004f0904..0x004f0911`).** `0x24` `+0x18` is written to
+  `npc+0xa8`, the same slot `0x23` fills with the figure id; the reader multiplies by `0x50` to index
+  the appearance table. Figure-vs-series remains **U-4**.

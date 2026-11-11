@@ -82,3 +82,55 @@ Whenever an AI Agent completes a task session, record the result in the correspo
 | `TASK-01-01` | Session 1 | AI Agent | 2h 30m | `COMPLETED` | Hashed 10,000 file names without collision |
 | `TASK-01-02` | Session 2 | AI Agent | 4h 15m | `COMPLETED` | Successfully decompressed `settings_c.pak` |
 | `...` | ... | ... | ... | `PLANNED` | Pending allocation |
+
+---
+
+## 6. Review-Derived Sub-Tasks (MANDATORY)
+
+Every review report (`REVIEW-Task-XX-YY.md`) must be triaged before any remediation coding starts.
+The triage result is a **task allocation**, not a prose list.
+
+### 6.1 Severity Allocation
+
+| Severity | Allocation |
+| :--- | :--- |
+| **Critical / High** | One independent task per finding. |
+| **Medium** | One independent task per finding. |
+| **Low** | One consolidated batch task for **all** Low findings in that review. |
+| **Invalid / rejected** | No task; record the counter-evidence in the review's triage table. |
+| **Open unknown (U-n)** | Owned by the task that needs the answer; it is not a standalone task. |
+
+No finding may be silently folded into a "misc fixes" commit. The review's triage table must map
+every finding to exactly one task (or to a documented rejection).
+
+### 6.2 Naming Convention
+
+- Sub-task file: `docs/tasks/FEAT-XX/Task-XX-YY-ZZ.md`
+  - `XX` = feature number, `YY` = reviewed task number, `ZZ` = zero-padded sequence (`01`, `02`, ...).
+  - Example: `docs/tasks/FEAT-11/Task-11-05-01.md` = first remediation task for Task-11-05.
+- Sub-task code: `TASK-XX-YY-ZZ`.
+- Deferred-work anchor in code: `TODO(FEAT-XX-YY-ZZ)`.
+- The main `Task-XX-YY.md` is **not** renumbered and its historical text is not deleted; corrections go
+  in a dated note plus a link to the sub-task.
+- New sub-tasks are appended to the feature `INDEX.md` and `MASTER_TASK_INDEX.md`; they do not replace
+  the primary task row.
+
+### 6.3 Required Sections in a Review-Derived Task
+
+In addition to the normal template, every review-derived task must contain:
+
+1. **Review Traceability** — source review path, finding ID, and a validity verdict
+   (`Valid` / `Valid with caveat` / `Invalid`).
+2. **Binary evidence** — the re-disassembled `VA` range(s) and the reproducible command, or an
+   explicit "code hygiene, no binary claim" note.
+3. **Scope boundary** — what this task fixes and what stays in another task/unknown.
+4. **Dependency/sequence** — especially when multiple sub-tasks touch the same struct.
+5. **DoD Evidence** — the standard 5 questions; a deferred sub-item needs a named downstream task.
+
+### 6.4 Status and Closure
+
+- A finding is **remediated** only when its task is `[x]` **and** the review triage table points to a
+  completed task.
+- The main task remains `[x] Completed` while remediation is pending, but its status line must name the
+  open sub-tasks (e.g. `Completed (third-review remediation opened as Task-11-05-01..07)`).
+- Do not mark the feature complete while any `P0`/`P1` remediation task is open.

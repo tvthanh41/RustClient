@@ -26,6 +26,22 @@
 
 ---
 
+## Review Finding Triage & Sub-Task Naming (MANDATORY)
+
+> **Policy enacted `2026-11-11`.** A review report is not complete until every finding is validated and allocated.
+
+1. **Validate before allocating.** Re-read the cited code and re-disassemble each binary claim from the canonical binary. Record `Valid` / `Valid with caveat` / `Invalid` per finding.
+2. **HIGH and MEDIUM ⇒ one task each.** Create `docs/tasks/FEAT-XX/Task-XX-YY-ZZ.md` (`TASK-XX-YY-ZZ`), where `XX-YY` is the reviewed task and `ZZ` is a zero-padded sequence. The primary `Task-XX-YY.md` is not renumbered.
+3. **LOW ⇒ exactly one batch task.** Gather all Low findings from that review into one `Task-XX-YY-ZZ.md`; do not create one task per Low item.
+4. **Invalid ⇒ no task.** Record the counter-evidence in the review triage table.
+5. **Mandatory review triage section.** Finding ID → verdict → binary/code evidence → task link (or rejection) → recommended execution order. Do not ship a review that only lists issues.
+6. **Closed means tracked.** A finding is remediated only when its task is `[x]`. Deferred work uses `TODO(FEAT-XX-YY-ZZ)` + a named downstream task.
+7. **Update the indexes.** Feature `INDEX.md`, `MASTER_TASK_INDEX.md`, and the reviewed task's dated log must reflect the new sub-tasks and counts.
+
+**Normative details:** [`docs/02_TASK_EXECUTION_FRAMEWORK.md`](file:///d:/Games/Volam/RustClient/docs/02_TASK_EXECUTION_FRAMEWORK.md) §6, [`docs/ENGINEERING_QUALITY_GATE.md`](file:///d:/Games/Volam/RustClient/docs/ENGINEERING_QUALITY_GATE.md) §11, [`docs/tasks/TASK_TEMPLATE.md`](file:///d:/Games/Volam/RustClient/docs/tasks/TASK_TEMPLATE.md) §7.
+
+---
+
 ## Mandatory Quality Gate — "Green Tests ≠ Done"
 
 > **Real Incident (2026-11-08):** `FEAT-10` was merged with the claim *"10/10 tasks ✅"*, **315 green tests / 0 failed**, `clippy -D warnings` clean — yet `Task-10-11` uncovered **8 real bugs** (4 Critical/High), and `Task-10-12` discovered another **7 bugs** (2 HIGH) even though Task-10-11 had also checked all ACs.

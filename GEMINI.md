@@ -37,6 +37,7 @@ flowchart TD
   - **Directory Restriction:** Only inspect `D:\Games\Volam\Client-2021-Offline-Original` and `D:\Games\Volam\Dev2021\GameServer2021`. Never search external 2008/2017 client folders. When analyzing unpacked client binaries, **strictly use `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`** (`19,681,280` bytes, `SHA-256 = 83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`) per [`docs/REVERSE_ENGINEERING_WORKFLOW.md`](file:///d:/Games/Volam/RustClient/docs/REVERSE_ENGINEERING_WORKFLOW.md) §1.2.
   - **Decomposition:** If the scope exceeds 5 hours, split into Evolution Phases (e.g., Phase 1: Data parsing; Phase 2: Pipeline; Phase 3: Feature completion; Phase 4: Optimization).
   - **Task Docs:** Format according to [`docs/tasks/TASK_TEMPLATE.md`](file:///d:/Games/Volam/RustClient/docs/tasks/TASK_TEMPLATE.md).
+  - **Review-derived sub-tasks:** Every review finding must be validated and triaged. High/Critical and Medium findings each get `Task-XX-YY-ZZ.md` (`TASK-XX-YY-ZZ`); all Low findings from the same review go into one consolidated batch task. The review document must carry the finding→task triage table. See [`docs/02_TASK_EXECUTION_FRAMEWORK.md`](file:///d:/Games/Volam/RustClient/docs/02_TASK_EXECUTION_FRAMEWORK.md) §6 and [`docs/ENGINEERING_QUALITY_GATE.md`](file:///d:/Games/Volam/RustClient/docs/ENGINEERING_QUALITY_GATE.md) §11.
   - **Token Optimization:** Maintain `docs/tasks/FEAT-XX/INDEX.md` and [`docs/tasks/MASTER_TASK_INDEX.md`](file:///d:/Games/Volam/RustClient/docs/tasks/MASTER_TASK_INDEX.md). Agents only load `INDEX.md` and the active task doc.
 - **Step 4 (Plan Review Gate):** Stop completely and present the plan to the User.
 - **Step 5 (Implementation):** Create a new branch `feat/FEAT-XX-...` from `main`. Stop after each task for user approval.
@@ -81,6 +82,7 @@ When rebuilding legacy subsystems, apply modern Rust patterns to eliminate 32-bi
 - [ ] Verified with real assets from `D:\Games\Volam\Client-2021-Offline-Original`.
 - [ ] **All 5 DoD Questions** (defined in [`AGENTS.md`](./AGENTS.md) and [`docs/ENGINEERING_QUALITY_GATE.md`](./docs/ENGINEERING_QUALITY_GATE.md)) are answered with concrete evidence in the task doc.
 - [ ] **Wiring Inventory** has zero blank "Who calls in production" entries.
+- [ ] Review-derived tasks exist for every High/Medium finding (one task each) and one consolidated task for all Low findings; the source review has a triage table.
 - [ ] Living bug fix log and acceptance criteria updated in `docs/tasks/FEAT-XX/Task-XX-YY.md`.
 - [ ] Status marked `[x]` in `docs/tasks/FEAT-XX/INDEX.md` and `docs/tasks/MASTER_TASK_INDEX.md`.
 - [ ] Clean git commit with English message.

@@ -107,3 +107,38 @@
 | Timestamp | Developer / Agent | Issue / Bug Description | Root Cause | Solution Applied | Commit / Modified Files |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `YYYY-MM-DD` | Agent | Bug X parsing file Y | Missing trailing padding byte | Added length validation before read | `crates/...` |
+
+---
+
+## 7. Review-Derived Sub-Task Variant (`Task-XX-YY-ZZ.md`)
+
+When a review (`REVIEW-Task-XX-YY.md`) produces a High/Critical or Medium finding, create a sub-task
+with the standard sections above **plus** this header block:
+
+```markdown
+> **Task Metadata:**
+> - **Task Code:** `TASK-XX-YY-ZZ`
+> - **Parent Task:** [`TASK-XX-YY`](Task-XX-YY.md)
+> - **Priority:** `P0` (High) / `P1` (Medium) / `P2` (Low batch)
+> - **Source Review:** [`REVIEW-Task-XX-YY.md`](REVIEW-Task-XX-YY.md) §<section> **<FINDING-ID>**
+
+## 0. Review Traceability & Validity
+
+| Item | Value |
+| :--- | :--- |
+| Finding | <one-line statement> |
+| Verdict | `Valid` / `Valid with caveat` / `Invalid` |
+| Code confirmed at | `path:line` |
+| Binary confirmed at | `z_unpacked.exe` `VA 0x...` (or "no binary claim") |
+| Reproducible command | `objdump ...` |
+| Caveat / open unknown | `U-n` and its owner task (or "none") |
+```
+
+Mandatory additions:
+- **Scope boundary** — list what this task does *not* fix and which task/unknown owns it.
+- **Dependency/sequence** — name any sibling sub-task that edits the same struct/file.
+- **DoD Evidence** — the normal 5 questions; a deferred sub-item must name a downstream task and a
+  `TODO(FEAT-XX-YY-ZZ)` anchor.
+
+**Low findings** use the same variant but with title `LOW Findings Batch — <summary>` and a
+per-finding table in §0; one batch task per review, never one task per Low item.

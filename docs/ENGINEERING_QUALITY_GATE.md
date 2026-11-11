@@ -146,3 +146,43 @@ A task is considered complete only when **all** of the following hold true:
 10. **Consolidate duplicated logic immediately.** When fixing an issue present in multiple call sites, consolidate into a single shared function (`release_pressed`, `refresh_cursor`, `resolve_thumb_button`). Patching copies invites regression.
 11. **Never "fix tests" by relaxing assertions.** If a spec calls for `Normal` and actual behavior is `Hover`, update the **AC with justification** and document in the bug log.
 12. **Out-of-scope discoveries must be tracked as code issues, never ignored.** `Task-10-12` discovered B8 (Dock engine missing `Measure`), did not rush a patch, but tracked `// TODO(FEAT-10-13)` + an index entry in `INDEX.md` + logged metrics in task docs.
+
+---
+
+## 11. Review Finding Triage (MANDATORY)
+
+> **Enacted `2026-11-11`.** A review that only lists findings is **not a deliverable**. Every review
+> report must end with a triage section that allocates the findings to tasks (or rejects them with
+> evidence).
+
+### 11.1 Rules
+
+1. **Validate first.** Re-read the cited code and re-disassemble every binary claim from the canonical
+   binary. A finding that does not reproduce is **Invalid** and receives no task.
+2. **HIGH and MEDIUM become tasks.** Each High/Critical and each Medium finding gets its own
+   `docs/tasks/FEAT-XX/Task-XX-YY-ZZ.md`.
+3. **LOW is one batch task.** All Low findings from the same review are consolidated into exactly one
+   `Task-XX-YY-ZZ.md`; do not create one task per Low item.
+4. **Naming.** `Task-XX-YY-ZZ.md` / `TASK-XX-YY-ZZ` / `TODO(FEAT-XX-YY-ZZ)`; `XX-YY` is the reviewed
+   task, `ZZ` is a zero-padded sequence. The primary task keeps its number.
+5. **Triage table.** The review must contain: finding ID → verdict → evidence → task link (or
+   rejection evidence), plus the recommended execution order and any shared-struct sequencing.
+6. **Index updates.** Update the feature `INDEX.md`, `MASTER_TASK_INDEX.md`, and the reviewed task's
+   dated log. A finding is closed only when its task is `[x]`.
+7. **Caveats are explicit.** "Valid with caveat" must name the open unknown (U-n) and the task that
+   owns it; it must not silently upgrade a candidate semantic (e.g. money) to a fact.
+8. **Deferred sub-items need a downstream task.** A task may complete with a documented deferral only
+   when the deferral has a named target task and a `TODO(FEAT-XX-YY-ZZ)` anchor.
+
+### 11.2 Minimum Review Deliverables
+
+| Artifact | Required content |
+| :--- | :--- |
+| `REVIEW-Task-XX-YY.md` | Findings + §Triage (verdicts, task links, execution order) |
+| `Task-XX-YY-ZZ.md` | Review traceability, binary evidence, scope, AC, DoD evidence |
+| `FEAT-XX/INDEX.md` | Sub-task table, dependency flow, open-unknown owners |
+| `MASTER_TASK_INDEX.md` | Correct totals (primary + sub-tasks) |
+
+See [`docs/02_TASK_EXECUTION_FRAMEWORK.md`](02_TASK_EXECUTION_FRAMEWORK.md) §6 for the allocation and
+naming details, and [`docs/tasks/TASK_TEMPLATE.md`](tasks/TASK_TEMPLATE.md) §7 for the sub-task
+template variant.

@@ -144,6 +144,6 @@ flowchart LR
 Every AI Agent receiving a development request must strictly execute these steps:
 1. **Step 1 — Read System Architecture:** Locate subsystem layer, dependency direction, and target crate in this document.
 2. **Step 2 — Read High-Level Feature Doc:** [`docs/features/FEAT-XX-*.md`](file:///d:/Games/Volam/RustClient/docs/features/).
-3. **Step 3 — Deep Reverse Engineering & Task Creation:** Use `/reverse-engineer-anything` on the original binaries/settings, split into Phases, and create `docs/tasks/FEAT-XX/Task-XX-YY.md` in English.
+3. **Step 3 — Deep Reverse Engineering & Task Creation:** Use `/reverse-engineer-anything` on the original binaries/settings, split into Phases, and create `docs/tasks/FEAT-XX/Task-XX-YY.md` in English. Review-derived findings use the sub-task form `Task-XX-YY-ZZ.md` (High/Medium one task each; all Low findings in one batch task) per [`docs/02_TASK_EXECUTION_FRAMEWORK.md`](file:///d:/Games/Volam/RustClient/docs/02_TASK_EXECUTION_FRAMEWORK.md) §6.
 4. **Step 4 — MANDATORY STOPPING POINT (PLAN REVIEW GATE):** Stop completely, present task list, ACs, and technical plan to the User. **STRICTLY DO NOT CODE WITHOUT EXPLICIT APPROVAL.**
 5. **Step 5 — Create Feature Branch & Implement:** Once approved, checkout `feat/FEAT-XX-...` and execute task-by-task under "Think First - Code Later", stopping after each task for user approval before proceeding to the next.
