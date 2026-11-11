@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 7/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02, Task-11-05-10..12 for Task-11-05-03, Task-11-05-13..14 for Task-11-05-04, Task-11-05-15..17 for Task-11-05-05; the Task-11-05-07 fix review found only documentation/comment issues, fixed in-review)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 7/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02, Task-11-05-10..12 for Task-11-05-03, Task-11-05-13..14 for Task-11-05-04, Task-11-05-15..17 for Task-11-05-05; Task-11-05-10 is completed, the remaining remediation tasks are open; the Task-11-05-07 fix review found only documentation/comment issues, fixed in-review)`
 > - **Last Updated:** `2026-11-11`
 
 ---
@@ -107,14 +107,20 @@ six ACs are met, and the gates are green (11/6 + 19/9 targeted tests, affected-c
 workspace/clippy/fmt clean — the two PNG-evidence demo tests are blocked only by the sandbox write
 denial on `target/`). Two Medium findings and four Low items remain.
 
+**Update `2026-11-11`:** `TASK-11-05-10` (M-1) is **completed** — `apply_npc_normal` now guards the
+`0x24` `+0x10b` title copy on a non-empty wire field (client `VA 0x004e320e..0x004e3217`), with the
+seam test `npc_normal_sync_empty_title_preserves_existing_title`; 31/31 `network_sync_tests`,
+workspace/clippy/fmt green (see [`Task-11-05-10.md`](Task-11-05-10.md) §5.2). `M-2` and `L1–L4`
+remain open.
+
 | Sub-Task | Finding | Task Title | Priority | Est. Hours | Status | Specification File |
 | :---: | :---: | :--- | :---: | :---: | :---: | :--- |
-| **TASK-11-05-10** | M-1 | `0x24` `+0x10b` Title Copy — Restore the Client's Non-Empty Guard | `P1` | `1.0h` | `[ ] Planned` | [`Task-11-05-10.md`](Task-11-05-10.md) |
+| **TASK-11-05-10** | M-1 | `0x24` `+0x10b` Title Copy — Restore the Client's Non-Empty Guard | `P1` | `1.0h` | `[x] Completed` | [`Task-11-05-10.md`](Task-11-05-10.md) |
 | **TASK-11-05-11** | M-2 | `KNpc` Field Map Correction — Paperdoll Equipment Starts at `+0x2cc`, Not `+0x294` | `P1` | `1.5h` | `[ ] Planned` | [`Task-11-05-11.md`](Task-11-05-11.md) |
 | **TASK-11-05-12** | L1–L4 | LOW Batch — Consumer Anchor/`U-7`, Copy Semantics, Guard Deviation, Index Totals | `P2` | `1.5h` | `[ ] Planned` | [`Task-11-05-12.md`](Task-11-05-12.md) |
 
-**Recommended order:** `10 → 11 → 12` (code guard first, then the evidence map, then the docs batch).
-`10` and `12` both touch `apply_npc_normal`; `11` and `12` both touch `RE-FINDINGS.md` §6/§9.
+**Recommended order:** `11 → 12` (the evidence map, then the docs batch). `11` and `12` both touch
+`RE-FINDINGS.md` §6/§9; `12` still touches `apply_npc_normal` comments/tests.
 
 ### 2.5 Task-11-05-04 Fix-Review Remediation (`Task-11-05-13..14`, added `2026-11-11`)
 

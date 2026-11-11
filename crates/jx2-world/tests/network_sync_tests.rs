@@ -692,6 +692,68 @@ fn npc_normal_sync_applies_secondary_name() {
     assert_eq!(entity.secondary_name, "Phụ Mới");
 }
 
+/// AC-2 (Task-11-05-10): the `0x24` `+0x10b` title is copied only when the wire field is
+/// non-empty (`VA 0x004e320e..0x004e3217` guard, `strncpy` at `VA 0x004e322f`), so a
+/// duplicate `0x24` carrying a zeroed title must leave `entity.title` untouched, while a
+/// non-empty title still replaces it. `0x23` never writes `title` (`Task-11-05-03`).
+#[test]
+fn npc_normal_sync_empty_title_preserves_existing_title() {
+    let mut world = WorldState::new(test_templates());
+    let mut handler = WorldSyncHandler::new();
+
+    let with_title = |packet: ServerPacket, title: &str| match packet {
+        ServerPacket::NpcNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.title = title.to_string();
+            ServerPacket::NpcNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+
+    // Spawn with a real title (`npc_spawn` defaults to "Hiệp khách").
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(73, (4 << 16) | 1, 128, 128, "Lãng Khách", 1, 0, 100, 0, 0),
+        0,
+    );
+    let key = world.get_by_dw_id(73).expect("0x24 must spawn the entity");
+    assert_eq!(world.get(key).unwrap().title, "Hiệp khách");
+
+    // Duplicate `0x24` with a zeroed `+0x10b`: the client skips the copy entirely, so the
+    // existing title must survive (this is the regression the unconditional copy caused).
+    deliver(
+        &mut world,
+        &mut handler,
+        with_title(
+            npc_spawn(73, (4 << 16) | 1, 160, 160, "Lãng Khách", 1, 0, 100, 0, 0),
+            "",
+        ),
+        1,
+    );
+    assert_eq!(
+        world.get(key).unwrap().title,
+        "Hiệp khách",
+        "an empty 0x24 +0x10b must not clear the title"
+    );
+
+    // A non-empty title still replaces the previous value (`strncpy`).
+    deliver(
+        &mut world,
+        &mut handler,
+        with_title(
+            npc_spawn(73, (4 << 16) | 1, 192, 192, "Lãng Khách", 1, 0, 100, 0, 0),
+            "Tân Hiệp Khách",
+        ),
+        2,
+    );
+    assert_eq!(
+        world.get(key).unwrap().title,
+        "Tân Hiệp Khách",
+        "a non-empty 0x24 +0x10b still replaces the title"
+    );
+}
+
 /// AC-3: `on_player_normal_sync` copies the `0x23` tail into
 /// `WorldEntity.player_normal_sync_mirror`, and the double-written stat pairs expose the
 /// **last** value (the client writes `+0xfd` then `+0x101` into the same `KNpc+0x38d4`

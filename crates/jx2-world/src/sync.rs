@@ -480,7 +480,15 @@ impl WorldSyncHandler {
         if !p.name.is_empty() {
             entity.name.clone_from(&p.name);
         }
-        entity.title.clone_from(&p.title);
+        // `0x24` `+0x10b` -> `KNpc+0x33f4` (`m_szTitle`): the client copies the title only
+        // when the wire field is non-empty (`movsx byte [packet+0x10b]; test; je skip`,
+        // `VA 0x004e320e..0x004e3217`; `strncpy(dst, src, 32)` at `VA 0x004e322f`), so an
+        // empty field never clears an existing title and never re-applies the renderer
+        // (`VA 0x004e3255`). A non-empty title still replaces the previous one.
+        // `0x23` carries no title slot (`Task-11-05-03`), so this is the sole producer.
+        if !p.title.is_empty() {
+            entity.title.clone_from(&p.title);
+        }
         entity.tong_name.clone_from(&p.tong_name);
         entity.tong_title.clone_from(&p.tong_title);
         entity.stall_name.clone_from(&p.stall_name);
