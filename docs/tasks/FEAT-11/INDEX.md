@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 3/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02 and Task-11-05-10..12 for Task-11-05-03)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 4/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02 and Task-11-05-10..12 for Task-11-05-03)`
 > - **Last Updated:** `2026-11-11`
 
 ---
@@ -67,7 +67,7 @@ gets its own task; all LOW findings are consolidated into one batch task
 | **TASK-11-05-01** | HIGH-1 | `0x23` Identity Header Remap (`sex` / `figure` / `level`) | `P0` | `3.0h` | `[x] Completed` | [`Task-11-05-01.md`](Task-11-05-01.md) |
 | **TASK-11-05-02** | HIGH-2 | `0x23` Tail Remap (Attributes, Flag Word, Money Candidate & Stat Dwords) | `P0` | `3.0h` | `[x] Completed` | [`Task-11-05-02.md`](Task-11-05-02.md) |
 | **TASK-11-05-03** | MEDIUM-2 | `0x23` String Slots (`stall_name` / `name` / `secondary_name`) | `P1` | `1.5h` | `[x] Completed` | [`Task-11-05-03.md`](Task-11-05-03.md) |
-| **TASK-11-05-04** | MEDIUM-3 | `0x23` Login Position (`map_x` / `map_y`) | `P1` | `1.5h` | `[ ] Planned` | [`Task-11-05-04.md`](Task-11-05-04.md) |
+| **TASK-11-05-04** | MEDIUM-3 | `0x23` Login Position (`map_x` / `map_y`) | `P1` | `1.5h` | `[x] Completed` | [`Task-11-05-04.md`](Task-11-05-04.md) |
 | **TASK-11-05-05** | MEDIUM-1 | `0x25` Non-Local Flag Trio & Attribute-1 Baseline | `P1` | `1.5h` | `[ ] Planned` | [`Task-11-05-05.md`](Task-11-05-05.md) |
 | **TASK-11-05-06** | MEDIUM-4 | Command 8 Death-Cast Side Effects & Buff-Purge Tracking | `P1` | `2.5h` | `[ ] Planned` | [`Task-11-05-06.md`](Task-11-05-06.md) |
 | **TASK-11-05-07** | LOW-1..5 | Consolidated LOW Batch (Naming, Orphan Anchors & U-3/U-4 Docs) | `P2` | `2.0h` | `[ ] Planned` | [`Task-11-05-07.md`](Task-11-05-07.md) |

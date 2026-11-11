@@ -307,8 +307,198 @@ fn player_normal_sync_maps_sex_figure_level() {
     assert_eq!(handler.stats.updated, 1);
 }
 
-/// AC-3: a `0x23`-only spawn leaves `series` at `Unknown` and a later `0x23` update
-/// never overwrites a series value that arrived through `0x24`.
+/// AC-1 (`Task-11-05-04`): a fresh `0x23` with both `map_x >= 0 && map_y >= 0` places
+/// the local player at exactly `(map_x, map_y)` in MPS space. The binary applies the
+/// `+0x35/+0x39` pair through `FUN_0050f6f0` -> `FUN_0050f2e0` when both are
+/// non-negative (`VA 0x004e2e70..0x004e2eb1`); the previous Rust handler ignored them
+/// and the entity stayed at region `(0,0)` / cell `(0,0)` until the first `0x25`.
+#[test]
+fn player_normal_sync_applies_positive_map_position() {
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::new();
+
+    let packet = match player_sync(80, "Login") {
+        ServerPacket::PlayerNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.map_x = 0x10000; // region rx 128 (`>> 9`), cell 0
+            inner.map_y = 0x20000; // region ry 128 (`>> 10`), cell 0
+            ServerPacket::PlayerNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    deliver(&mut world, &mut handler, packet, 0);
+
+    let key = world.local_player.expect("0x23 must bind the local player");
+    let entity = world.get(key).expect("entity should exist");
+    assert_eq!(
+        mps_of(&world, 80),
+        (0x10000, 0x20000),
+        "0x23 must position the local player at the login MPS coordinate"
+    );
+    assert_eq!(
+        (entity.spatial.region.rx, entity.spatial.region.ry),
+        (128, 128),
+        "MPS -> region must follow the canonical >> 9 / >> 10 conversion"
+    );
+    assert!(
+        entity.region_slot.is_some(),
+        "the local-player recenter must have linked the entity into its region"
+    );
+    // A duplicate `0x23` repositions the same entity (AC-3) without a second spawn.
+    let update = match player_sync(80, "Login") {
+        ServerPacket::PlayerNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.map_x = 0x10040; // +64 px: same region, cell x +2
+            inner.map_y = 0x20040; // +64 px: same region, cell y +2
+            ServerPacket::PlayerNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    deliver(&mut world, &mut handler, update, 1);
+    assert_eq!(world.entity_count(), 1, "0x23 must never spawn a duplicate");
+    assert_eq!(mps_of(&world, 80), (0x10040, 0x20040));
+    let entity = world.get(key).unwrap();
+    assert_eq!(
+        (entity.spatial.cell_x, entity.spatial.cell_y),
+        (2, 2),
+        "the sub-cell offset must survive the canonical conversion"
+    );
+    assert_eq!(handler.stats.spawned, 1);
+    assert_eq!(handler.stats.updated, 1);
+}
+
+/// AC-2 (`Task-11-05-04`): a negative `map_x` or `map_y` leaves the entity at the
+/// default coordinate without panicking — the client `jl`-skips the write when either
+/// axis is negative (`VA 0x004e2e74`, `VA 0x004e2e7d`) and writes nothing.
+#[test]
+fn player_normal_sync_skips_negative_map_position() {
+    for (x, y) in [(-1, 0x10000), (0x10000, -1), (-1, -1)] {
+        let mut world = test_world();
+        let mut handler = WorldSyncHandler::new();
+        let packet = match player_sync(81, "Negative") {
+            ServerPacket::PlayerNormalSync(inner) => {
+                let mut inner = *inner;
+                inner.map_x = x;
+                inner.map_y = y;
+                ServerPacket::PlayerNormalSync(Box::new(inner))
+            }
+            other => other,
+        };
+        deliver(&mut world, &mut handler, packet, 0);
+        let key = world.local_player.expect("0x23 must bind the local player");
+        let entity = world.get(key).expect("entity should exist");
+        assert_eq!(
+            (entity.spatial.region.rx, entity.spatial.region.ry),
+            (0, 0),
+            "negative axis must skip the position write"
+        );
+        assert_eq!((entity.spatial.cell_x, entity.spatial.cell_y), (0, 0));
+        assert_eq!(
+            mps_of(&world, 81),
+            (0, 0),
+            "entity stays at the default MPS coordinate"
+        );
+        assert_eq!(handler.stats.spawned, 1, "the entity itself still spawns");
+    }
+}
+
+/// AC-3 (`Task-11-05-04`): a duplicate `0x23` updates the existing local player's
+/// position without spawning a second entity — including through the
+/// `0x24`-spawned-remote bind path.
+#[test]
+fn player_normal_sync_duplicate_updates_position() {
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::new();
+
+    // The remote entity was spawned earlier by `0x24`; `0x23` must bind it (no
+    // duplicate) and still apply the login position.
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(
+            82,
+            (4 << 16) | 1,
+            0x30000,
+            0x40000,
+            "Bound",
+            1,
+            0,
+            100,
+            0,
+            0,
+        ),
+        0,
+    );
+    let bound_key = world.get_by_dw_id(82).expect("0x24 entity should exist");
+    assert_eq!(
+        mps_of(&world, 82),
+        (0x30000, 0x40000),
+        "the 0x24 spawn position is authoritative before binding"
+    );
+
+    let packet = match player_sync(82, "Bound") {
+        ServerPacket::PlayerNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.map_x = 0x30100;
+            inner.map_y = 0x40100;
+            ServerPacket::PlayerNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    deliver(&mut world, &mut handler, packet, 1);
+
+    assert_eq!(world.entity_count(), 1, "0x23 must bind, not duplicate");
+    assert_eq!(
+        world.local_player,
+        Some(bound_key),
+        "the pre-existing entity becomes the local player"
+    );
+    assert_eq!(
+        mps_of(&world, 82),
+        (0x30100, 0x40100),
+        "the bound entity takes the 0x23 login position"
+    );
+    assert_eq!(handler.stats.spawned, 1);
+    assert_eq!(handler.stats.updated, 1);
+}
+
+/// AC-3 (continuation): after a non-negative `0x23` positions the local player, a
+/// duplicate `0x23` with a negative axis must keep the previous position (the client
+/// skips the write; it never resets to the default).
+#[test]
+fn player_normal_sync_negative_update_keeps_previous_position() {
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::new();
+
+    let first = match player_sync(83, "Keep") {
+        ServerPacket::PlayerNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.map_x = 0x18000;
+            inner.map_y = 0x28000;
+            ServerPacket::PlayerNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    deliver(&mut world, &mut handler, first, 0);
+    assert_eq!(mps_of(&world, 83), (0x18000, 0x28000));
+
+    let second = match player_sync(83, "Keep") {
+        ServerPacket::PlayerNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.map_x = -1;
+            inner.map_y = -1;
+            ServerPacket::PlayerNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    deliver(&mut world, &mut handler, second, 1);
+    assert_eq!(world.entity_count(), 1);
+    assert_eq!(
+        mps_of(&world, 83),
+        (0x18000, 0x28000),
+        "a negative-axis update must not move the entity back to (0,0)"
+    );
+}
 #[test]
 fn player_normal_sync_does_not_fabricate_series() {
     let mut world = WorldState::new(test_templates());

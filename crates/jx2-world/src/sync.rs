@@ -214,8 +214,13 @@ impl WorldSyncHandler {
     }
 
     /// `0x23` `S2C_PlayerNormalSync` (`VA 0x004e2a90`): creates/binds the singleton local
-    /// `Player`. The handler never calls `SetMpsPos`, so the entity stays at the default
-    /// `MapCellCoord` (region `(0,0)`, cell `(0,0)`) until the first `0x25`.
+    /// `Player` and applies the login position. When **both** `+0x35`/`+0x39` dwords are
+    /// non-negative the client calls `FUN_0050f6f0` → `FUN_0050f2e0` (`SetMpsPos`,
+    /// `VA 0x004e2e70..0x004e2eb1`, `VA 0x0050f7c8..0x0050f7de`), so the handler applies
+    /// them through `WorldState::set_entity_mps_pos` (`Task-11-05-04`); `FUN_00553840`
+    /// converts them with `x >> 9` / `y >> 10`, so they are **MPS pixel coordinates**,
+    /// not cell indices. A negative axis skips the position write entirely (client `jl`
+    /// per axis) and the entity stays at the default `MapCellCoord` until the first `0x25`.
     ///
     /// The identity header carries three distinct bytes (`sex`/`figure`/`level`); **no
     /// five-element series is transmitted by `0x23`**, so `series` is never derived here
@@ -231,6 +236,7 @@ impl WorldSyncHandler {
             if let Some(entity) = world.get_mut(key) {
                 apply_player_fields(entity, p);
                 self.stats.updated += 1;
+                self.apply_login_position(world, key, p);
                 return;
             }
             world.local_player = None;
@@ -244,6 +250,7 @@ impl WorldSyncHandler {
                     apply_player_fields(entity, p);
                 }
                 self.stats.updated += 1;
+                self.apply_login_position(world, key, p);
             }
             return;
         }
@@ -313,10 +320,42 @@ impl WorldSyncHandler {
             Ok(key) => {
                 world.set_local_player(key);
                 self.stats.spawned += 1;
+                self.apply_login_position(world, key, p);
             }
             Err(error) => {
                 tracing::warn!(player_id = p.player_id, %error, "0x23 local player spawn failed");
             }
+        }
+    }
+
+    /// Applies the `0x23` login position (`+0x35`/`+0x39`, **MPS pixel coordinates**)
+    /// to the local player (`Task-11-05-04`).
+    ///
+    /// The client skips the write when **either** axis is negative (`cmp …,0x0` + `jl`
+    /// per axis, `VA 0x004e2e70..0x004e2eb1`) and otherwise forwards the pair through
+    /// `FUN_0050f6f0` → `FUN_0050f2e0` (`SetMpsPos`, `VA 0x0050f7c8..0x0050f7de`).
+    /// `FUN_00553840` converts with `x >> 9` / `y >> 10`, which is exactly the canonical
+    /// `jx2_render::coords::mps_to_map` used inside [`WorldState::set_entity_mps_pos`]
+    /// (single source of truth — no second conversion here).
+    ///
+    /// Failures (e.g. `0x23` arrives before `0x22` and the window is not ready, or an
+    /// out-of-range coordinate) are logged and leave the default coordinate in place;
+    /// the entity is never dropped and no fallback region is invented.
+    fn apply_login_position(
+        &mut self,
+        world: &mut WorldState,
+        key: EntityKey,
+        p: &S2cPlayerNormalSync,
+    ) {
+        // TODO(FEAT-11-05-04): the client gates the 0x23 position on
+        // `method == [npc+0x4c]` (VA 0x0050f7c8, U-2). The method tag is not modelled;
+        // applying unconditionally is a documented deviation.
+        if p.map_x < 0 || p.map_y < 0 {
+            return;
+        }
+        let mps = WorldMpsCoord::new_2d(p.map_x, p.map_y);
+        if let Err(error) = world.set_entity_mps_pos(key, mps) {
+            tracing::warn!(player_id = p.player_id, %error, "0x23 login position update failed");
         }
     }
 

@@ -272,6 +272,9 @@ Corrected 2026-11-10: `+0x09` and `+0x0d` pack **per-axis 24-bit coordinates** r
 > `SetMpsPos` and that `+0x07`/`+0x08` were a packed sex/series byte and a level. Both claims were
 > wrong. The handler reads distinct identity bytes and applies `+0x35/+0x39` through
 > `FUN_0050f6f0` → `FUN_0050f2e0`; see the table and the `§3.10` evidence.
+> **Remediated `2026-11-11` (`Task-11-05-04`):** the Rust `WorldSyncHandler` now applies the login
+> position through `WorldState::set_entity_mps_pos` when both axes are non-negative; the
+> `[npc+0x4c] == method` gate stays an open deviation (U-2).
 
 | Offset | Type | Field | Client consumer / evidence |
 | :---: | :---: | :--- | :--- |
@@ -721,7 +724,7 @@ These are intentionally **not** guessed into the specs; FEAT-11 scopes them out 
 | `TODO(FEAT-11-05B)` | `0x40` bytes `+0x11..+0x18` state flags | Provisional spawn only; do not apply unknown state bits |
 | `TODO(FEAT-11-05C)` | `0x7e` `related_id`/`word_param`/`byte_param1/2` semantics *(note: `life_percent` & `dir` in `+0x05`/`+0x09` MSBs decoded 2026-11-10)* | Position + `life_percent` + `dir` + provisional spawn; aux fields opaque |
 | `TODO(FEAT-11-05D)` | `0x6d` bits `16..18`, `20..27`, `28..30` semantics (camp-like value unresolved â€” the client **does** apply `camp_raw` through `0x4abb50`/`0x4abb70`, but the target attribute is unconfirmed), `0x25` sit/stand `8`/`9` polarity, and the 18-tick cooldown interval | Apply `life_percent`, `dir`; enforce bit-20 invariant; keep `camp_raw` raw *(documented deviation from the client, not a client absence)*; record the sit/stand discrepancy without issuing a command |
-| `TODO(FEAT-11-05E)` | **Superseded `2026-11-11` (third review):** `0x23` *does* apply `+0x35/+0x39` through `FUN_0050f6f0` → `FUN_0050f2e0`. The remaining unknown is the `[npc+0x4c] == method` gate (U-2) | See Task-11-05-04; the local player is positioned at login when both axes are `>= 0` |
+| `TODO(FEAT-11-05E)` | **Superseded `2026-11-11` (third review):** `0x23` *does* apply `+0x35/+0x39` through `FUN_0050f6f0` → `FUN_0050f2e0`. The remaining unknown is the `[npc+0x4c] == method` gate (U-2) | **Remediated `2026-11-11` (`Task-11-05-04`):** the local player is positioned at login through `set_entity_mps_pos` when both axes are `>= 0`; U-2 stays an open documented deviation |
 | `TODO(FEAT-11-05F)` | Direct `Run` command source (`0x26`/`0x60`/`0x61`) | `0x26` cmd 2 maps to `Walk`; `Run` remains synthetic-only until verified |
 | `TODO(FEAT-11-05G)` | `0x26` `NpcCommandKind` numeric table (client `SendCommand` `VA 0x0049ebd0` / pre-check `VA 0x0049ee20`): only `1 Stand`, `2 Walk`, `3`/`0x19` `Skill`, and `5`+`param1 == -1` (skill encoding, rewritten to `3`) have evidence; the server also emits `0x16` (`VA 0x005bb91d`) and `0x17` (`VA 0x005bb9e2`), and the client itself uses `8`/`9` for sit/stand toggling (so `8 => Attack` is unsupported) | Map only the verified subset in `WorldSyncHandler`; count everything else in `stats.unhandled_subcommands` |
 | `TODO(FEAT-11-05H)` | `0x27` secondary states `1..=0x14` other than `9` (face-source) and `0x0e` (forced move), plus the `GetDirIndex` (`VA 0x004afbc0`) argument order and the role of `param3` | Apply only `9`/`0x0e`; ignore `0x17` (out of range) and count the rest |

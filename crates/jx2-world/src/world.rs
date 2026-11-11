@@ -116,8 +116,8 @@ impl WorldState {
     /// Upper 16 bits = `template_id`. Lower 16 bits = `level`.
     ///
     /// `at = None` intentionally falls back to region `(0, 0)`, cell `(0, 0)`
-    /// (the local player is created there and snapped by the first `0x25`, see
-    /// `TODO(FEAT-11-05E)`).
+    /// (the local player is created there; the `0x23` login position and the first
+    /// `0x25` snap then place it, see `Task-11-05-04` / `TODO(FEAT-11-05E)`).
     pub fn spawn_from_setting_idx(
         &mut self,
         dw_id: u32,
@@ -213,7 +213,7 @@ impl WorldState {
     }
 
     /// Sets an entity's continuous World Map Pixel Space (MPS) position from a
-    /// server sync (`0x25` / `0x7E`).
+    /// server sync (`0x23` login position, `0x25` / `0x7E`).
     ///
     /// This is the **server-authoritative** path: unlike client movement it never
     /// rejects a position. The position is committed even when the destination
