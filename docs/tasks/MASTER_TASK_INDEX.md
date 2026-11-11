@@ -21,7 +21,7 @@
 | **FEAT-08** | Typography, TCVN3 & Rich-Text | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
 | **FEAT-09** | SFX Audio System & BGM Streamer | 4 | 4 | 0 | 0 | [`docs/tasks/FEAT-09/INDEX.md`](FEAT-09/INDEX.md) |
 | **FEAT-10** | DawnUI Widget Framework (57 controls) | 14 | 14 | 0 | 0 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-10/RE-FINDINGS.md) |
-| **FEAT-11** | World Entity Simulation & State Machine | 16 | 6 | 0 | 9 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
+| **FEAT-11** | World Entity Simulation & State Machine | 19 | 8 | 0 | 11 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
 | **FEAT-12** | Movement, A* Pathfinding & Latency Compensation | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-12/INDEX.md` (Pending initialization) |
 | **FEAT-13** | Combat, Martial Arts Skills & Missiles | 7 | 0 | 0 | 7 | `docs/tasks/FEAT-13/INDEX.md` (Pending initialization) |
 | **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 6 | 0 | 0 | 6 | `docs/tasks/FEAT-14/INDEX.md` (Pending initialization) |
@@ -31,7 +31,11 @@
 | **FEAT-18** | Lua Scripting VM & SmartEsc Hotkeys | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-18/INDEX.md` (Pending initialization) |
 | **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-19/INDEX.md` (Pending initialization) |
 | **FEAT-20** | Integration Bug Fixes & Infrastructure | 1 | 0 | 1 | 0 | [`docs/tasks/FEAT-20/INDEX.md`](FEAT-20/INDEX.md) |
-| **TOTAL** | **20 Major Subsystems** | **130** | **77** | **1** | **52** | *(Estimated ~587.0 work hours)* |
+| **TOTAL** | **20 Major Subsystems** | **134** | **80** | **1** | **53** | *(Estimated ~587.0 work hours)* |
+
+> **Totals note (`2026-11-11`):** recomputed from the per-feature rows during the `Task-11-05-03` fix
+> review — the FEAT-11 row had drifted to `16/6/0/9` (which sums to 15), so the previous `130/77/1/52`
+> no longer matched the rows either.
 
 ---
 
@@ -59,7 +63,8 @@
 
 - **FEAT-11 (World Entity Simulation & State Machine — `crates/jx2-world`):**
   - Planned: 7 primary tasks (TASK-11-01 to TASK-11-07) + 7 third-review remediation sub-tasks
-    (TASK-11-05-01 to TASK-11-05-07) + 2 fix-review Low batches (TASK-11-05-08/09).
+    (TASK-11-05-01 to TASK-11-05-07) + fix-review batches (TASK-11-05-08/09 for Task-11-05-01/02 and
+    TASK-11-05-10..12 for Task-11-05-03).
   - ✅ **Task-11-01** (`[x]`, 2026-11-09): crate `crates/jx2-world` + `SlotMap` generational arena + `\settings\npcs.txt` KTabFile parser (7-row legend handling, mixed TCVN3/GBK per-column decoding, 53/54-column support, fallback walk speed 8, template 4 "Cọc gỗ" / 木人桩 verified) + `\settings\player\player_setting.ini` (walk: 5, run: 14) + `WorldState` (dual SlotMap/HashMap index, local-player remove protection, duplicate dw_id rejection). 8 tests green, clippy/fmt clean.
   - ✅ **Task-11-02** (`[x]`, 2026-11-09): `KRegion` (16x32 cell occupancy grid + `Vec<EntityKey>`) + `KSubWorld` (`m_Region[9]` active window + recentering preserving overlapping regions + remote entity pruning with local player protection) + `jx2_render::coords` canonical single-source-of-truth integration + atomic cross-region handover. 6 integration tests green, workspace 0 failed, clippy/fmt clean.
   - ✅ **Task-11-03** (`[x]`, 2026-11-10): 29-state `NpcDoing` FSM + `NpcCommand` priority guards (`CanChangeDoing`), bit-exact 64-direction sine-table `dir64_from_delta`, Q22.10 sub-cell `MoveOneStep` stepping, `NpcDoing -> LogicalAction` bridge, knockback speed clamp, and `None2 -> Attack2` paint mapping. FSM/movement integration tests green, workspace 0 failed, clippy/fmt clean.
@@ -71,5 +76,10 @@
   - ✅ **Task-11-05-02** (`[x]`, 2026-11-11): `0x23` tail remap (review HIGH-2) — removed the mislabelled `money`/`save_money` (`+0x3f/+0x43` are raw attribute-2/3 payload dwords on `player+0x200`, `VA 0x004e2e3f..0x004e2e68`, semantics U-1) and the opaque `extended_fields[37]` blob; the `+0xec..+0x110` tail is now named (`feature_flags` = seven **global** booleans, never OR-ed into `entity_flags`; `player_word_ee` → `player+0x6660`; `money_candidate: MoneyCandidate` = the `player+0x65f0` block applied via `FUN_005a6d50`, kept a **candidate only** pending U-6; `stat_f9` → `KNpc+0x38cc`; raw `stat_fd`/`stat_101` → `KNpc+0x38d4` and raw `stat_105`/`stat_109` → `KNpc+0x38d8` with net last-write-wins collapse in the mirror; `tong_name_id` → `KNpc+0x264`), packet stays 273 bytes; `WorldEntity` gained `player_normal_sync_mirror: PlayerNormalSyncMirror` (re-uses `jx2_protocol::player::MoneyCandidate`, single mapping helper on both spawn/update paths, tail replaced — never accumulated — on every `0x23`). 6 new tests (2 offset/roundtrip in `player_tests`, 4 seam tests in `network_sync_tests`), 9/6/16 suites green, workspace tests/clippy/fmt clean.
   - 🔎 **Task-11-05-02 fix review (`2026-11-11`)**: in-session review of commit `39ef10e` re-derived the whole `+0xec..+0x110` tail on **both** canonical binaries (client `0x004e2d04..0x004e2f09` + `0x004e2f97..0x004e302a`; server `0x00648d4c..0x006491cd`, which writes the same eleven tail fields and duplicates `+0xfd/+0x101` from one source and `+0x105/+0x109` from another) and **accepted** the fix (AC-1..AC-7 met; 9/6/16 targeted tests, workspace/clippy/fmt clean; no functional defect). Three Low leftovers (feature-flag test mask `0xB7` labelled "seven booleans"; undocumented `movsx` widening of `+0xee`; a false `rg "save_money|extended_fields"` → 0-matches evidence line) are consolidated into **Task-11-05-09**; `REVIEW-Task-11-05.md` §6.3 HIGH-2 status corrected to `[x]`.
   - 🆕 **Task-11-05-09** (`[ ]`, 2026-11-11): [`LOW batch`](FEAT-11/Task-11-05-09.md) for the Task-11-05-02 fix review — truthful feature-flag test mask (cover the seven client-consumed bits), `+0xee` sign-extension documentation (`i16 as i32` consumer rule, raw `u16` type unchanged), and a dated correction of the `rg` evidence line. No wire/behaviour change; U-1/U-6 and the `0x24` orphan fields stay out of scope.
+  - ✅ **Task-11-05-03** (`[x]`, 2026-11-11): `0x23` string slots (review MEDIUM-2) — `+0x8c` → `stall_name` (`KNpc+0x1ec`, copied length at `+0x20c`), `+0xac` → `name` (`KNpc+0x84`, length at `+0xa4`), `+0xcc` → `secondary_name` (`KNpc+0x2ac` via `FUN_004abc00`); `title`/`nick_name` removed from `S2cPlayerNormalSync`, no `0x23` code path writes `WorldEntity.title` (title is `0x24` `+0x10b` only), and `WorldEntity.secondary_name` is filled by both producers (`0x23` `+0xcc`, `0x24` `+0xcb`). New wire/round-trip tests in `player_tests` plus 3 seam tests; 11/6/19/9 targeted suites green.
+  - 🔎 **Task-11-05-03 fix review (`2026-11-11`)**: in-session review of the committed fix (no review document) re-derived the whole `0x23` string block from `z_unpacked.exe` (`0x004e2a90..0x004e3046`: `+0x8c`→`0x004e2eb9`, `+0xac`→`0x004e2b8f`, `+0xcc`→`0x004e2eec`, and **no** write to `npc+0x33f4`) and **accepted** it (AC-1..AC-6 met; gates green). Opened **Task-11-05-10** (Medium — the `0x24` `+0x10b` title copy must keep the client's non-empty guard, `VA 0x004e3217`), **Task-11-05-11** (Medium — the `RE-FINDINGS` `KNpc` paperdoll span `+0x294..+0x2f0` overlaps the verified `+0x2ac..+0x2cc` string slot; every equipment writer starts at `+0x2cc`), and **Task-11-05-12** (Low batch — `secondary_name` consumer/`U-7` probe, `FUN_004abc00` copy semantics, `0x24` name-guard deviation, index totals).
+  - 🆕 **Task-11-05-10** (`[ ]`, 2026-11-11): [`0x24` title non-empty guard](FEAT-11/Task-11-05-10.md) — one guarded copy plus one seam test; the client skips an empty `+0x10b` entirely.
+  - 🆕 **Task-11-05-11** (`[ ]`, 2026-11-11): [`KNpc` field-map correction](FEAT-11/Task-11-05-11.md) — equipment starts at `+0x2cc`, add the `+0x2ac..+0x2cc` string row, and record `+0x294..+0x2ac` as an explicit unknown.
+  - 🆕 **Task-11-05-12** (`[ ]`, 2026-11-11): [`LOW batch`](FEAT-11/Task-11-05-12.md) — consumer anchor + `U-7` probe, copy-semantics docs, guard-deviation notes, `MASTER_TASK_INDEX` totals.
   - RE Evidence: [`docs/tasks/FEAT-11/RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md); detailed plan: [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md).
 

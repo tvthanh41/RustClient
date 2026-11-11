@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 3/7 completed; fix reviews for Task-11-05-01/02 opened 2 Low batches — Task-11-05-08/09)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 3/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02 and Task-11-05-10..12 for Task-11-05-03)`
 > - **Last Updated:** `2026-11-11`
 
 ---
@@ -97,6 +97,25 @@ status for HIGH-2 was corrected to `[x] Completed` during the review.
 | :---: | :---: | :--- | :---: | :---: | :---: | :--- |
 | **TASK-11-05-09** | F1–F3 | LOW Batch — Feature-Flag Test Mask, `+0xee` Sign-Extension Note & `rg` Evidence Correction | `P2` | `1.0h` | `[ ] Planned` | [`Task-11-05-09.md`](Task-11-05-09.md) |
 
+### 2.4 Task-11-05-03 Fix-Review Remediation (`Task-11-05-10..12`, added `2026-11-11`)
+
+Fix review: in-session review of the `Task-11-05-03` fix (no separate review document) — the `0x23`
+string-slot rename is **accepted**. The three slots were re-derived from `z_unpacked.exe`
+(`+0x8c` → `0x004e2eb9..0x004e2ee6`; `+0xac` → `0x004e2b8f..0x004e2bc3`; `+0xcc` →
+`0x004e2eec..0x004e2ef8`, with no write to `npc+0x33f4` anywhere in `0x004e2a90..0x004e3046`), all
+six ACs are met, and the gates are green (11/6 + 19/9 targeted tests, affected-crate
+workspace/clippy/fmt clean — the two PNG-evidence demo tests are blocked only by the sandbox write
+denial on `target/`). Two Medium findings and four Low items remain.
+
+| Sub-Task | Finding | Task Title | Priority | Est. Hours | Status | Specification File |
+| :---: | :---: | :--- | :---: | :---: | :---: | :--- |
+| **TASK-11-05-10** | M-1 | `0x24` `+0x10b` Title Copy — Restore the Client's Non-Empty Guard | `P1` | `1.0h` | `[ ] Planned` | [`Task-11-05-10.md`](Task-11-05-10.md) |
+| **TASK-11-05-11** | M-2 | `KNpc` Field Map Correction — Paperdoll Equipment Starts at `+0x2cc`, Not `+0x294` | `P1` | `1.5h` | `[ ] Planned` | [`Task-11-05-11.md`](Task-11-05-11.md) |
+| **TASK-11-05-12** | L1–L4 | LOW Batch — Consumer Anchor/`U-7`, Copy Semantics, Guard Deviation, Index Totals | `P2` | `1.5h` | `[ ] Planned` | [`Task-11-05-12.md`](Task-11-05-12.md) |
+
+**Recommended order:** `10 → 11 → 12` (code guard first, then the evidence map, then the docs batch).
+`10` and `12` both touch `apply_npc_normal`; `11` and `12` both touch `RE-FINDINGS.md` §6/§9.
+
 ---
 
 ## 3. Dependency Graph & Execution Order
@@ -168,7 +187,9 @@ These are tracked as code TODOs (see [`RE-FINDINGS.md`](RE-FINDINGS.md) §9) and
 - `TODO(FEAT-11-05G)` — `0x26` command 4 (target selection) parameter roles, `+0x17`/`+0x1b` semantics for ids other than `3`/`0x19`, and the remaining unmodelled ids (the numeric `NpcCommandKind` table was remapped to the verified dispatcher ids on 2026-11-10). Cmd `2` maps to `Walk` in our FSM even though the client handler ends in `Stand` + separate pathfinding; tracked with `TODO(FEAT-11-06A)`.
 - `TODO(FEAT-11-05H)` — `0x27` secondary states `1..=0x14` beyond `9` (face-source) and `0x0e` (forced move), plus `GetDirIndex` argument order / `param3` role.
 - `TODO(FEAT-11-05I)` — `0x24` `command_params` -> movement/skill dispatch (the `state_byte` -> command id -> `NpcDoing` mapping is now implemented; `INITIAL_DOING_TABLE[27] = 30` maps to `SetDoing(27)`).
-- **Third-review open unknowns (U-1..U-6, `2026-11-11`)** — owned by `Task-11-05-02/04/06/07`:
+- **Open unknowns (U-1..U-7, `2026-11-11`)** — U-1..U-6 from the third review
+  (owned by `Task-11-05-02/04/06/07`), U-7 from the `Task-11-05-03` fix review (owned by
+  `Task-11-05-12`):
   - **U-1** — attribute 2/3 semantics on the `player+0x200` container (`Task-11-05-02` remapped the
     fields to raw `attr_2_payload`/`attr_3_payload` on 2026-11-11; the semantics probe is still open).
   - **U-2** — `[npc+0x4c] == method` gate for the `0x23` login position (`Task-11-05-04`).
@@ -177,6 +198,11 @@ These are tracked as code TODOs (see [`RE-FINDINGS.md`](RE-FINDINGS.md) §9) and
   - **U-5** — `FUN_004aa8a0` / `FUN_004aa660(npc,4,-1)` cmd-8 helpers (`Task-11-05-06`).
   - **U-6** — whether `+0xf0..+0xf9` (`player+0x65f0`) is the money block (`Task-11-05-02` mirrored
     it as `MoneyCandidate` only on 2026-11-11; the `FUN_005a6d50` probe is still open).
+  - **U-7 (new, `Task-11-05-03` fix review `2026-11-11`) — does the client render `KNpc+0x2ac`
+    (the secondary-name slot filled by `0x23` `+0xcc` and `0x24` `+0xcb`), and where?** Owned by
+    `Task-11-05-12` L1: run the documented Ghidra probe and either name a real `Task-11-06` consumer
+    or record "no consumer observed". Do not treat the current `TODO(FEAT-11-06A)` nameplate-fallback
+    claim as proof.
 - `TODO(FEAT-13-BUFFS)` — buff/aura container and the cmd-8 purge ranges `0x96..0x9a` / `0x9b..0xa3` (`Task-11-05-06`); consume `DEATH_PURGE_BUFF_ID_RANGES` in FEAT-13.
 - `TODO(FEAT-11-06-ANIM)` / `TODO(FEAT-11-06A/B)` — missing `LogicalAction` clips, template-derived frame counts (cmd `5/6/7/9/14` currently use 18), pet-master resolution, peace-mode source, and consumption of the mirrored `flags2`/`doing_hint`/`aux_33dc`/command/skill fields.
 - `TODO(FEAT-12-OBJECTS-MISSILES)` — `0x2b..0x2f` object/missile codecs.
