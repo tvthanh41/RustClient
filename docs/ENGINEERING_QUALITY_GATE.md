@@ -163,8 +163,11 @@ A task is considered complete only when **all** of the following hold true:
    `docs/tasks/FEAT-XX/Task-XX-YY-ZZ.md`.
 3. **LOW is one batch task.** All Low findings from the same review are consolidated into exactly one
    `Task-XX-YY-ZZ.md`; do not create one task per Low item.
-4. **Naming.** `Task-XX-YY-ZZ.md` / `TASK-XX-YY-ZZ` / `TODO(FEAT-XX-YY-ZZ)`; `XX-YY` is the reviewed
-   task, `ZZ` is a zero-padded sequence. The primary task keeps its number.
+4. **Naming.** `Task-XX-YY-ZZ.md` / `TASK-XX-YY-ZZ` / `TODO(FEAT-XX-YY-ZZ)` — **exactly three numeric
+   groups**. `XX-YY` is the feature-level task (`Task-11-05`) and `ZZ` is the next free zero-padded
+   sequence in that family. Reviewing a sub-task does **not** add a fourth group: a review of
+   `Task-11-05-05` allocates `Task-11-05-15`, never `Task-11-05-05-01`; the reviewed sub-task goes in
+   `Parent Task`. The primary task keeps its number.
 5. **Triage table.** The review must contain: finding ID → verdict → evidence → task link (or
    rejection evidence), plus the recommended execution order and any shared-struct sequencing.
 6. **Index updates.** Update the feature `INDEX.md`, `MASTER_TASK_INDEX.md`, and the reviewed task's

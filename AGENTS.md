@@ -31,7 +31,7 @@
 > **Policy enacted `2026-11-11`.** A review report is not complete until every finding is validated and allocated.
 
 1. **Validate before allocating.** Re-read the cited code and re-disassemble each binary claim from the canonical binary. Record `Valid` / `Valid with caveat` / `Invalid` per finding.
-2. **HIGH and MEDIUM ⇒ one task each.** Create `docs/tasks/FEAT-XX/Task-XX-YY-ZZ.md` (`TASK-XX-YY-ZZ`), where `XX-YY` is the reviewed task and `ZZ` is a zero-padded sequence. The primary `Task-XX-YY.md` is not renumbered.
+2. **HIGH and MEDIUM ⇒ one task each.** Create `docs/tasks/FEAT-XX/Task-XX-YY-ZZ.md` (`TASK-XX-YY-ZZ`), where `Task-XX-YY` is the feature-level task that owns the reviewed code and `ZZ` is the next free zero-padded sequence **in that family**. **Exactly three numeric groups — never add a fourth.** A fix review of a sub-task stays in the same family: reviewing `Task-11-05-05` allocates `Task-11-05-15` / `Task-11-05-16`, **never** `Task-11-05-05-01`. The reviewed sub-task is named in the new task's `Parent Task` field. The primary `Task-XX-YY.md` is not renumbered.
 3. **LOW ⇒ exactly one batch task.** Gather all Low findings from that review into one `Task-XX-YY-ZZ.md`; do not create one task per Low item.
 4. **Invalid ⇒ no task.** Record the counter-evidence in the review triage table.
 5. **Mandatory review triage section.** Finding ID → verdict → binary/code evidence → task link (or rejection) → recommended execution order. Do not ship a review that only lists issues.

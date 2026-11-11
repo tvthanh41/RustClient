@@ -106,8 +106,13 @@ every finding to exactly one task (or to a documented rejection).
 ### 6.2 Naming Convention
 
 - Sub-task file: `docs/tasks/FEAT-XX/Task-XX-YY-ZZ.md`
-  - `XX` = feature number, `YY` = reviewed task number, `ZZ` = zero-padded sequence (`01`, `02`, ...).
-  - Example: `docs/tasks/FEAT-11/Task-11-05-01.md` = first remediation task for Task-11-05.
+  - `XX` = feature number, `YY` = the feature-level task number (`Task-XX-YY`, e.g. `Task-11-05`),
+    `ZZ` = next free zero-padded sequence **in that family** (`01`, `02`, ...; never reused).
+  - Example: `docs/tasks/FEAT-11/Task-11-05-01.md` = first remediation task for `Task-11-05`.
+  - **Exactly three numeric groups — never a fourth.** A review of a sub-task stays in the same family:
+    reviewing `Task-11-05-05` allocates `Task-11-05-15` / `Task-11-05-16`, **not**
+    `Task-11-05-05-01`. The reviewed sub-task number is recorded in the new task's `Parent Task`
+    field, not appended to the file name.
 - Sub-task code: `TASK-XX-YY-ZZ`.
 - Deferred-work anchor in code: `TODO(FEAT-XX-YY-ZZ)`.
 - The main `Task-XX-YY.md` is **not** renumbered and its historical text is not deleted; corrections go

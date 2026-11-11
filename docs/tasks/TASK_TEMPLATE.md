@@ -115,10 +115,15 @@
 When a review (`REVIEW-Task-XX-YY.md`) produces a High/Critical or Medium finding, create a sub-task
 with the standard sections above **plus** this header block:
 
+> **Naming (MANDATORY):** the file is `Task-XX-YY-ZZ.md` with **exactly three numeric groups**. `ZZ`
+> continues the single sequence of the `Task-XX-YY` family. When the reviewed task is itself a sub-task
+> (e.g. `Task-11-05-05`), the new task still belongs to `Task-11-05-ZZ` — `Task-11-05-15`, **never**
+> `Task-11-05-05-01`.
+
 ```markdown
 > **Task Metadata:**
 > - **Task Code:** `TASK-XX-YY-ZZ`
-> - **Parent Task:** [`TASK-XX-YY`](Task-XX-YY.md)
+> - **Parent Task:** [`TASK-XX-YY`](Task-XX-YY.md) (or the reviewed sub-task `TASK-XX-YY-ZZ` when applicable)
 > - **Priority:** `P0` (High) / `P1` (Medium) / `P2` (Low batch)
 > - **Source Review:** [`REVIEW-Task-XX-YY.md`](REVIEW-Task-XX-YY.md) §<section> **<FINDING-ID>**
 

@@ -737,7 +737,7 @@ These are intentionally **not** guessed into the specs; FEAT-11 scopes them out 
 | `TODO(FEAT-11-01B)` | `npcs.txt` columns `7..9` timing semantics, col 24 AI type, col 38 drop count, `STR_*` name resolution via `npc_replace_name_*.txt` | Parse only verified columns; leave others unparsed |
 | `TODO(FEAT-11-01C)` | Run/jump speeds, stature, attack/cast/hurt frames for NPC templates | Use engine fallbacks (`12/20`, `0`, `12/10/20`) and document them |
 
-### 9.1 Third-Review Open Unknowns (U-1..U-6, `2026-11-11`)
+### 9.1 Open Unknowns from the Third Review & Fix Reviews (`2026-11-11`)
 
 These are evidence-backed but not yet concluded. Each is owned by the indicated remediation task;
 none may be guessed into code.
@@ -750,6 +750,7 @@ none may be guessed into code.
 | **U-4** | `0x24` `+0x18`: figure id or five-element series for NPCs? | Same `npc+0xa8` slot; `FUN_00495660` figure writer; `0x004f0904` appearance-table reader; `0x51e0c2` stores `figure+1` into a resource lookup | Server-side `0x24` packer or the full `npc+0xa8` reader set | `Task-11-05-07` |
 | **U-5** | Semantics of `FUN_004aa8a0` / `FUN_004aa660(npc,4,-1)` (cmd 8) | Call sites only (`0x004a2d2c`, `0x004a2d3b`) | Disassemble both helpers | `Task-11-05-06` |
 | **U-6** | Is the `+0xf0` byte / `+0xf1` dword / `+0xf5` dword triple the money block? | Applied to `player+0x65f0` via `FUN_005a6d50` (`0x004e2df9..0x004e2e21`); no money-specific reader observed yet | Disassemble `FUN_005a6d50` and the `player+0x65f0` container; cross-check the `SO2GameSvrD` packer | `Task-11-05-02` |
+| **U-8** | What do `0x25` `flags1` bit 3, `KPlayer+0x668c` bit `0x4`, and the `KNpcRes(+0xe64)` constant `0x3a60102` mean? | `0x25` applies the bit only for players (`npc+0xf0 & 0x200`, `VA 0x004e4f3a..0x004e4ff0`): `FUN_0048a0d0(player, 4, bit3)` on `+0x668c`, plus `FUN_0054f780`/`FUN_00550000(npc+0xe64, 0x3a60102)`; Rust drops the bit | Find the `FUN_00422b70(npc,4)` readers and the two `KNpcRes` mode functions; name the behaviour before modelling it | `Task-11-05-15` |
 
 
 
@@ -808,6 +809,12 @@ All addresses below were independently re-disassembled from the canonical `z_unp
   `[ebp-0x4] = (flags1 >> 6) & 1` (`0x004e48a6..0x004e48ba`),
   `[ebp-0x10] = (flags1 >> 5) & 1` (`0x004e48bd..0x004e48ca`), and
   `[ebp-0x20] = (flags1 >> 7) & 1` (`0x004e48cd..0x004e48da`).
+- **`0x25` `flags1` bit 3 is a player-only state bit (`VA 0x004e4858..0x004e486c` → `VA 0x004e4f3a..0x004e4ff0`).**
+  Gate `FUN_00409ec0(npc)` = `(*(u32*)(npc+0xf0) & 0x200) != 0`; the 4-way player factory sets both
+  `+0xf0` bit `0x200` (`VA 0x004957e2..0x004957ec`) and `+0x108 = 5` (`VA 0x004957f4`), so the block runs
+  for local **and** remote players, unlike the index-1-only trio/life/`dir` block. It sets/clears
+  `KPlayer+0x668c` bit `0x4` via `FUN_0048a0d0(player, 4, bit3)` and toggles
+  `FUN_0054f780`/`FUN_00550000(npc+0xe64, 0x3a60102)` on `KNpcRes`. Rust does not model the bit (U-8).
 - **cmd 8 side effects (`VA 0x004a2a60..0x004a2ef2`).** Entry gate `[npc+0x58] < 0` → `OnStand` +
   return 0; `[npc+0xf0] |= 2`; flag `0x80`; `SetDoing(5)`; misc clears `+0xbb4..+0xc20` and
   `memset(+0xc24, 0, 0x1c)`; `[npc+0x64] = 0` (map_z); attr 2 = 1; attr `0xc1 = 0`; attr `0xc2 = 0`;
