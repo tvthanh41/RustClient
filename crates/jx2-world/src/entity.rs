@@ -295,6 +295,14 @@ pub struct WorldEntity {
     /// Bit `0x8` forces the `0x25` handler to snap instead of walking
     /// (`VA 0x004e4c96 push 0xc1; ...; and eax,8`).
     pub attr_c1: u16,
+    /// Attribute `0xc2` word cleared by the cmd-8 death cast
+    /// (`VA 0x004a2d16`; `Task-11-05-06`).
+    /// `TODO(FEAT-13-BUFFS)`: consumed by the FEAT-13 status/buff layer.
+    pub attr_c2: u16,
+    /// Raw `KNpc+0xf0` misc flag word (`FUN_0048ef80`; `VA 0x004a2be0` sets bit 1
+    /// via `FUN_0048ef80(npc, 2, 1)`; `Task-11-05-06`).
+    /// `TODO(FEAT-13-BUFFS)`: consumed by the FEAT-13 status/buff layer.
+    pub misc_flags_f0: u32,
     /// Client-side lifetime in simulation ticks for transient `0x40`
     /// `S2C_NpcSyncWithoutPos` entities: `duration_s * 18`
     /// (`VA 0x004e553d imul edx,edx,0x12` -> `[npc+0x38e0]`).

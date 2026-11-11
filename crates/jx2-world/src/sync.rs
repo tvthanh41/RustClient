@@ -42,6 +42,11 @@ pub const MAX_REQUESTED_ENTITY_COUNT: usize = 254;
 /// (`VA 0x004e553d imul edx,edx,0x12`).
 pub const TICKS_PER_SECOND: u32 = 18;
 
+/// Buff ids removed by the cmd-8 death cast when `level > 0`
+/// (`VA 0x004a2d51..0x004a2e72`). FEAT-13 owns the buff container.
+/// `TODO(FEAT-13-BUFFS)`: consume in the FEAT-13 status/buff layer.
+pub const DEATH_PURGE_BUFF_ID_RANGES: [(u16, u16); 2] = [(0x96, 0x9a), (0x9b, 0xa3)];
+
 /// `m_CurrentCamp` lookup indexed by `m_Camp` (`FUN_00495fc0` at `VA 0x00495fc0`,
 /// table at `VA 0x00873134`, 33 bytes, out-of-range camp -> `0`).
 const CURRENT_CAMP_TABLE: [u8; 33] = [
@@ -136,6 +141,40 @@ fn apply_pos_min_flag_trio(
     set_flag(&mut entity.entity_flags, 0x0020_0000, flag_200000);
     set_flag(&mut entity.entity_flags, 0x0800_0000, flag_8000000);
     set_flag(&mut entity.entity_flags, 0x0004_0000, flag_40000);
+}
+
+/// Resets an entity to the client's `OnStand` (`FUN_004a25f0`) direct state.
+///
+/// The client calls `OnStand` directly (not through `SendCommand`), so this
+/// bypasses the [`NpcCommand`] priority guards on purpose. Used by the cmd-8
+/// detached entry gate (`VA 0x004a2a75..0x004a2a88`).
+fn reset_to_on_stand(entity: &mut WorldEntity) {
+    entity.doing = NpcDoing::None;
+    entity.target_mps = None;
+    entity.knockback_speed = 0;
+    entity.cur_frame = 0;
+    entity.total_frames = 0;
+}
+
+/// Shared cmd-8 death-cast body for `0x26` id `8` and `0x2a` (`Task-11-05-06`).
+///
+/// Models `FUN_004a2a60` (`VA 0x004a2a60..0x004a2ef2`):
+/// `life = 1`, `attr_c1 = 0`, `attr_c2 = 0` (`VA 0x004a2d16`),
+/// `map_z = 0` (`VA 0x004a2cda`, `[KNpc+0x64]`),
+/// `[KNpc+0xf0] |= 2` (`VA 0x004a2be0`), `entity_flags |= 0x80`
+/// (`VA 0x004a2beb`), doing `Skill`, frames `0x36` (`VA 0x004a2e77..0x004a2e87`).
+/// `dir` is preserved. Deferred (tracked, not invented): the buff purge
+/// (`DEATH_PURGE_BUFF_ID_RANGES`, `TODO(FEAT-13-BUFFS)`), the misc clears
+/// (`+0xbb4..+0xc20`, `memset(+0xc24)`, `TODO(FEAT-13-BUFFS)`), the helpers
+/// `0x53a9a0`/`0x4aa8a0`/`0x4aa660` (`TODO(FEAT-11-05-06)` for U-5) and the
+/// kind-4 hook `0x4ac030` (`TODO(FEAT-13-BUFFS)`).
+fn apply_cmd8_death_cast(entity: &mut WorldEntity) {
+    entity.life_percent = 1;
+    entity.attr_c1 = 0;
+    entity.attr_c2 = 0;
+    entity.map_z = 0;
+    entity.misc_flags_f0 |= 2;
+    entity.entity_flags |= 0x80;
 }
 
 /// The `0x26` handler only forwards these command ids for the local player
@@ -318,6 +357,8 @@ impl WorldSyncHandler {
             last_active_tick: None,
             entity_flags: 0,
             attr_c1: 0,
+            attr_c2: 0,
+            misc_flags_f0: 0,
             duration_ticks: 0,
             min_flags: NpcMinFlags::default(),
             subworld_index: 0,
@@ -943,9 +984,21 @@ impl WorldSyncHandler {
                 );
             }
             // 8 -> `FUN_004a2a60`: SetDoing(5), 0x36 frames, life attribute 2 = 1,
-            // attribute 0xc1 = 0 and entity flag 0x80. The handler saves `m_Doing` at
-            // `[ebp-4]` but the assembly never restores it, so the net doing is 5.
+            // attribute 0xc1 = 0, attribute 0xc2 = 0, map_z = 0, `[+0xf0] |= 2`
+            // and entity flag 0x80. The handler saves `m_Doing` at `[ebp-4]` but
+            // the assembly never restores it, so the net doing is 5. A detached
+            // entity (`[npc+0x58] < 0`, `VA 0x004a2a75`) routes to `OnStand`
+            // instead and receives none of the death-cast effects.
             0x08 => {
+                if world
+                    .get(key)
+                    .is_some_and(|entity| entity.region_slot.is_none())
+                {
+                    if let Some(entity) = world.get_mut(key) {
+                        reset_to_on_stand(entity);
+                    }
+                    return;
+                }
                 if self.send(
                     world,
                     key,
@@ -955,9 +1008,7 @@ impl WorldSyncHandler {
                     },
                 ) {
                     if let Some(entity) = world.get_mut(key) {
-                        entity.life_percent = 1;
-                        entity.attr_c1 = 0;
-                        entity.entity_flags |= 0x80;
+                        apply_cmd8_death_cast(entity);
                     }
                 }
             }
@@ -1015,13 +1066,25 @@ impl WorldSyncHandler {
     ///
     /// The handler ignores every non-local entity and sends `SendCommand(8, 0,0,0,0,0,1,0)`,
     /// whose handler (`FUN_004a2a60`) sets `m_Doing = 5`, `total_frames = 0x36`, life
-    /// attribute 2 = 1 and attribute `0xc1 = 0`. It does **not** send command 11 (`Death`);
+    /// attribute 2 = 1, attribute `0xc1 = 0`, attribute `0xc2 = 0`, `map_z = 0`,
+    /// `[+0xf0] |= 2` and entity flag `0x80`. It does **not** send command 11 (`Death`);
     /// remote NPC death must arrive through `0x26` command 11 instead.
+    /// A detached local player routes to `OnStand` (`VA 0x004a2a75`) with no
+    /// death-cast effects.
     fn on_npc_death_sync(&mut self, world: &mut WorldState, p: &S2cNpcDeathSync) {
         let Some(key) = world.get_by_dw_id(p.id) else {
             return;
         };
         if world.local_player != Some(key) {
+            return;
+        }
+        if world
+            .get(key)
+            .is_some_and(|entity| entity.region_slot.is_none())
+        {
+            if let Some(entity) = world.get_mut(key) {
+                reset_to_on_stand(entity);
+            }
             return;
         }
         let previous_dir = world.get(key).map_or(0, |entity| entity.dir);
@@ -1035,9 +1098,7 @@ impl WorldSyncHandler {
         );
         if applied {
             if let Some(entity) = world.get_mut(key) {
-                entity.life_percent = 1;
-                entity.attr_c1 = 0;
-                entity.entity_flags |= 0x80;
+                apply_cmd8_death_cast(entity);
                 entity.dir = previous_dir;
             }
         }
@@ -1133,6 +1194,8 @@ impl WorldSyncHandler {
             last_active_tick: None,
             entity_flags: 0,
             attr_c1: 0,
+            attr_c2: 0,
+            misc_flags_f0: 0,
             duration_ticks: 0,
             min_flags: NpcMinFlags::default(),
             subworld_index: 0,

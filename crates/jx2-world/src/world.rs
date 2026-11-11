@@ -193,6 +193,8 @@ impl WorldState {
             last_active_tick: None,
             entity_flags: 0,
             attr_c1: 0,
+            attr_c2: 0,
+            misc_flags_f0: 0,
             duration_ticks: 0,
             min_flags: Default::default(),
             subworld_index: 0,

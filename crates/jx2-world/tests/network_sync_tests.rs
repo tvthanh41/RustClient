@@ -10,7 +10,7 @@ use jx2_protocol::player::{MoneyCandidate, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{ClientPacket, ProtocolDispatcher, ServerPacket};
 use jx2_world::{
     FiveElementSeries, NpcDoing, NpcKind, NpcTemplate, NpcTemplateTable, RegionCoord, WorldState,
-    WorldSyncHandler,
+    WorldSyncHandler, DEATH_PURGE_BUFF_ID_RANGES,
 };
 
 fn test_templates() -> NpcTemplateTable {
@@ -2032,4 +2032,223 @@ fn pos_min_percent_life_has_implicit_attr1_baseline() {
         entity.life_percent, 73,
         "percent life is the denominator-free representation of attr 1 = 100"
     );
+}
+
+#[test]
+fn cmd8_death_cast_clears_attr_c2_and_map_z() {
+    // TASK-11-05-06 AC-1: `0x26` cmd 8 and `0x2a` share `apply_cmd8_death_cast`
+    // (`FUN_004a2a60`, `VA 0x004a2a60..0x004a2ef2`): life 1, `attr_c1 = 0`,
+    // `attr_c2 = 0` (`VA 0x004a2d16`), `map_z = 0` (`VA 0x004a2cda`),
+    // `[+0xf0] |= 2` (`VA 0x004a2be0`), flag `0x80` (`VA 0x004a2beb`),
+    // doing `Skill`, frames `0x36` (`VA 0x004a2e77..0x004a2e87`).
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::new();
+    deliver(&mut world, &mut handler, player_sync(7, "Hero"), 0);
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(8, (4 << 16) | 1, 64, 64, "Mob", 4, 0, 100, 3, 0),
+        0,
+    );
+
+    // Remote `0x26` cmd 8 path (non-local so the local-player filter keeps it).
+    let remote = world.get_by_dw_id(8).unwrap();
+    assert!(
+        world.get(remote).unwrap().region_slot.is_some(),
+        "remote spawn must be attached for the cmd-8 effects"
+    );
+    {
+        let entity = world.get_mut(remote).unwrap();
+        entity.attr_c1 = 9;
+        entity.attr_c2 = 7;
+        entity.map_z = 5;
+        entity.misc_flags_f0 = 0;
+        entity.entity_flags = 0;
+        entity.life_percent = 100;
+        entity.dir = 11;
+    }
+    deliver(
+        &mut world,
+        &mut handler,
+        command(8, NpcCommandKind::LocalDeath, 0, 0, 0, None),
+        1,
+    );
+    let entity = world.get(remote).unwrap();
+    assert_eq!(entity.doing, NpcDoing::Skill);
+    assert_eq!(entity.total_frames, 0x36);
+    assert_eq!(entity.life_percent, 1);
+    assert_eq!(entity.attr_c1, 0);
+    assert_eq!(entity.attr_c2, 0, "cmd 8 must clear KNpc attr 0xc2");
+    assert_eq!(entity.map_z, 0, "cmd 8 must clear KNpc+0x64");
+    assert_eq!(
+        entity.misc_flags_f0 & 2,
+        2,
+        "cmd 8 must set KNpc+0xf0 bit 1"
+    );
+    assert_ne!(entity.entity_flags & 0x80, 0);
+    assert_eq!(entity.dir, 11, "cmd 8 must not reset dir");
+
+    // Local `0x2a` path shares the same helper and preserves dir.
+    let local = world.local_player.unwrap();
+    {
+        let entity = world.get_mut(local).unwrap();
+        entity.attr_c1 = 9;
+        entity.attr_c2 = 7;
+        entity.map_z = 5;
+        entity.misc_flags_f0 = 0;
+        entity.entity_flags = 0;
+        entity.life_percent = 100;
+        entity.dir = 21;
+    }
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcDeathSync(S2cNpcDeathSync { id: 7, param: 0 }),
+        2,
+    );
+    let entity = world.get(local).unwrap();
+    assert_eq!(entity.doing, NpcDoing::Skill);
+    assert_eq!(entity.total_frames, 0x36);
+    assert_eq!(entity.life_percent, 1);
+    assert_eq!(entity.attr_c1, 0);
+    assert_eq!(entity.attr_c2, 0);
+    assert_eq!(entity.map_z, 0);
+    assert_eq!(entity.misc_flags_f0 & 2, 2);
+    assert_ne!(entity.entity_flags & 0x80, 0);
+    assert_eq!(entity.dir, 21, "0x2a must preserve dir");
+}
+
+#[test]
+fn cmd8_detached_entity_resets_to_stand_without_effects() {
+    // TASK-11-05-06 AC-2: detached entry gate (`VA 0x004a2a75..0x004a2a88`,
+    // `[npc+0x58] < 0` -> `OnStand`): no death-cast effects.
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::new();
+    deliver(&mut world, &mut handler, player_sync(7, "Hero"), 0);
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(8, (4 << 16) | 1, 64, 64, "Mob", 4, 0, 100, 0, 0),
+        0,
+    );
+
+    // Remote detached entity through `0x26` cmd 8.
+    let remote = world.get_by_dw_id(8).unwrap();
+    {
+        let entity = world.get_mut(remote).unwrap();
+        entity.region_slot = None;
+        entity.doing = NpcDoing::Walk;
+        entity.target_mps = Some((1, 2));
+        entity.knockback_speed = 4;
+        entity.cur_frame = 3;
+        entity.total_frames = 9;
+        entity.attr_c1 = 9;
+        entity.attr_c2 = 7;
+        entity.map_z = 5;
+        entity.misc_flags_f0 = 0;
+        entity.entity_flags = 0;
+        entity.life_percent = 100;
+    }
+    deliver(
+        &mut world,
+        &mut handler,
+        command(8, NpcCommandKind::LocalDeath, 0, 0, 0, None),
+        1,
+    );
+    let entity = world.get(remote).unwrap();
+    assert_eq!(entity.doing, NpcDoing::None, "detached cmd 8 must OnStand");
+    assert_eq!(entity.target_mps, None);
+    assert_eq!(entity.knockback_speed, 0);
+    assert_eq!(entity.cur_frame, 0);
+    assert_eq!(entity.total_frames, 0);
+    assert_eq!(
+        entity.life_percent, 100,
+        "detached gate skips all cmd-8 effects"
+    );
+    assert_eq!(entity.attr_c1, 9);
+    assert_eq!(entity.attr_c2, 7);
+    assert_eq!(entity.map_z, 5);
+    assert_eq!(entity.misc_flags_f0, 0);
+    assert_eq!(entity.entity_flags, 0);
+
+    // Local detached player through `0x2a`.
+    let local = world.local_player.unwrap();
+    {
+        let entity = world.get_mut(local).unwrap();
+        entity.region_slot = None;
+        entity.doing = NpcDoing::Walk;
+        entity.attr_c2 = 7;
+        entity.map_z = 5;
+        entity.life_percent = 100;
+    }
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcDeathSync(S2cNpcDeathSync { id: 7, param: 0 }),
+        2,
+    );
+    let entity = world.get(local).unwrap();
+    assert_eq!(entity.doing, NpcDoing::None);
+    assert_eq!(entity.life_percent, 100);
+    assert_eq!(entity.attr_c2, 7);
+    assert_eq!(entity.map_z, 5);
+}
+
+#[test]
+fn cmd8_is_idempotent_and_preserves_dir() {
+    // TASK-11-05-06 AC-3: repeating cmd 8 keeps the cleared state and dir.
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::new();
+    deliver(&mut world, &mut handler, player_sync(7, "Hero"), 0);
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(8, (4 << 16) | 1, 64, 64, "Mob", 4, 0, 100, 0, 0),
+        0,
+    );
+    let remote = world.get_by_dw_id(8).unwrap();
+    world.get_mut(remote).unwrap().dir = 13;
+    deliver(
+        &mut world,
+        &mut handler,
+        command(8, NpcCommandKind::LocalDeath, 0, 0, 0, None),
+        1,
+    );
+    deliver(
+        &mut world,
+        &mut handler,
+        command(8, NpcCommandKind::LocalDeath, 0, 0, 0, None),
+        2,
+    );
+    let entity = world.get(remote).unwrap();
+    assert_eq!(entity.doing, NpcDoing::Skill);
+    assert_eq!(entity.total_frames, 0x36);
+    assert_eq!(entity.cur_frame, 0);
+    assert_eq!(entity.attr_c2, 0);
+    assert_eq!(entity.map_z, 0);
+    assert_eq!(entity.misc_flags_f0 & 2, 2);
+    assert_eq!(entity.dir, 13);
+
+    let local = world.local_player.unwrap();
+    world.get_mut(local).unwrap().dir = 29;
+    for tick in 3..5 {
+        deliver(
+            &mut world,
+            &mut handler,
+            ServerPacket::NpcDeathSync(S2cNpcDeathSync { id: 7, param: 0 }),
+            tick,
+        );
+    }
+    let entity = world.get(local).unwrap();
+    assert_eq!(entity.attr_c2, 0);
+    assert_eq!(entity.map_z, 0);
+    assert_eq!(entity.dir, 29, "repeated 0x2a must preserve dir");
+}
+
+#[test]
+fn death_purge_ranges_match_client_evidence() {
+    // TASK-11-05-06 AC-4: the purge id list is a FEAT-13 hand-off, not a model.
+    // Client: `VA 0x004a2d51..0x004a2e72` removes ids `0x96..=0x9a` and
+    // `0x9b..=0xa3` with `level > 0` via `FUN_004ae5a0`.
+    assert_eq!(DEATH_PURGE_BUFF_ID_RANGES, [(0x96, 0x9a), (0x9b, 0xa3)]);
 }

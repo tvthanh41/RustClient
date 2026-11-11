@@ -28,8 +28,8 @@ pub use region::{
 };
 pub use subworld::{window_9_coords, KSubWorld, ACTIVE_WINDOW_SIZE, POOL_SIZE};
 pub use sync::{
-    SyncStats, WorldSyncHandler, MAX_REQUESTED_ENTITY_COUNT, REQUEST_COOLDOWN_TICKS,
-    TICKS_PER_SECOND,
+    SyncStats, WorldSyncHandler, DEATH_PURGE_BUFF_ID_RANGES, MAX_REQUESTED_ENTITY_COUNT,
+    REQUEST_COOLDOWN_TICKS, TICKS_PER_SECOND,
 };
 pub use template::{NpcTableParser, NpcTemplateTable};
 pub use world::WorldState;
