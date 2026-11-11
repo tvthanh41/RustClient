@@ -443,7 +443,7 @@ consolidated into one task. IDs follow the recommended fix order from §3.
 | Finding | Task | Priority | Status |
 | :--- | :--- | :---: | :---: |
 | HIGH-1 | [`Task-11-05-01`](Task-11-05-01.md) — `0x23` identity header remap | `P0` | `[x] Completed` (fix review: [`REVIEW-Task-11-05-01.md`](REVIEW-Task-11-05-01.md); Low batch [`Task-11-05-08`](Task-11-05-08.md)) |
-| HIGH-2 | [`Task-11-05-02`](Task-11-05-02.md) — `0x23` tail remap | `P0` | `[ ] Planned` |
+| HIGH-2 | [`Task-11-05-02`](Task-11-05-02.md) — `0x23` tail remap | `P0` | `[x] Completed` (fix commit `39ef10e`; fix review `2026-11-11` — Low batch [`Task-11-05-09`](Task-11-05-09.md)) |
 | MEDIUM-2 | [`Task-11-05-03`](Task-11-05-03.md) — `0x23` string slots | `P1` | `[ ] Planned` |
 | MEDIUM-3 | [`Task-11-05-04`](Task-11-05-04.md) — `0x23` login position | `P1` | `[ ] Planned` |
 | MEDIUM-1 | [`Task-11-05-05`](Task-11-05-05.md) — `0x25` non-local flag trio | `P1` | `[ ] Planned` |

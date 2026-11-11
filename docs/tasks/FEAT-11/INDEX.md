@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 2/7 completed; Task-11-05-01 fix review opened 1 Low batch)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 2/7 completed; fix reviews for Task-11-05-01/02 opened 2 Low batches — Task-11-05-08/09)`
 > - **Last Updated:** `2026-11-11`
 
 ---
@@ -84,6 +84,18 @@ Per framework §6.1 they are consolidated into one batch task.
 | Sub-Task | Findings | Task Title | Priority | Est. Hours | Status | Specification File |
 | :---: | :---: | :--- | :---: | :---: | :---: | :--- |
 | **TASK-11-05-08** | F1–F4 | LOW Batch — Telemetry Path, Orphan Series Enum, FEAT-05 Spec Correction, Level Wording | `P2` | `1.5h` | `[ ] Planned` | [`Task-11-05-08.md`](Task-11-05-08.md) |
+
+### 2.3 Task-11-05-02 Fix-Review Remediation (`Task-11-05-09`, added `2026-11-11`)
+
+Fix review: in-session review of fix commit `39ef10e` (no separate review document) — the `0x23` tail
+remap is **accepted** (AC-1..AC-7 met; the `+0xec..+0x110` map re-derived from `z_unpacked.exe` and
+`SO2GameSvrD_unpacked.bin`; 9/6/16 targeted tests, workspace/clippy/fmt clean). Three Low findings
+F1–F3 remain and are consolidated into one batch task per framework §6.1. The source review's §6.3
+status for HIGH-2 was corrected to `[x] Completed` during the review.
+
+| Sub-Task | Findings | Task Title | Priority | Est. Hours | Status | Specification File |
+| :---: | :---: | :--- | :---: | :---: | :---: | :--- |
+| **TASK-11-05-09** | F1–F3 | LOW Batch — Feature-Flag Test Mask, `+0xee` Sign-Extension Note & `rg` Evidence Correction | `P2` | `1.0h` | `[ ] Planned` | [`Task-11-05-09.md`](Task-11-05-09.md) |
 
 ---
 
