@@ -1,5 +1,5 @@
-use bytes::{BufMut, Bytes, BytesMut};
 use crate::error::ProtocolError;
+use bytes::{BufMut, Bytes, BytesMut};
 
 /// Con trỏ đọc nhị phân an toàn không cấp phát (Zero-Copy Safe Binary Reader)
 ///
@@ -470,4 +470,3 @@ pub(crate) fn read_s2c_variable_u32_header(
     }
     Ok(total_len)
 }
-

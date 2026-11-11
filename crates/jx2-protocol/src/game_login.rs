@@ -111,6 +111,8 @@ mod tests {
             body[0x0F..].iter().all(|&b| b == 0),
             "padding phải bằng 0 vì server bỏ qua"
         );
-        assert!(GameServerLoginRequest::from_enter_info(&enter_info()).validate().is_ok());
+        assert!(GameServerLoginRequest::from_enter_info(&enter_info())
+            .validate()
+            .is_ok());
     }
 }

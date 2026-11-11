@@ -1,8 +1,8 @@
 use jx2_protocol::{
     validate_c2s_frame, C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sTradeApplyStart, C2sTradeCmd,
     C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange,
-    DecodePacket, EncodePacket, GamePacket, ItemGridCoord, PacketReader, PacketWriter, ProtocolError,
-    S2cItemSync, S2cOpenSaleBoxSync, S2cPlayerMoveItemSync,
+    DecodePacket, EncodePacket, GamePacket, ItemGridCoord, PacketReader, PacketWriter,
+    ProtocolError, S2cItemSync, S2cOpenSaleBoxSync, S2cPlayerMoveItemSync,
 };
 
 #[test]
@@ -20,7 +20,7 @@ fn test_item_sync_roundtrip_fixed_97_bytes() {
     item.magic_level = [10, 20, 30];
     item.magic_value = [150, 300, 450];
     item.bit_flags = 0x01 | 0x04; // Khóa + Giám định
-    item.enhance = 7;             // +7
+    item.enhance = 7; // +7
     item.cur_durability = 85;
     item.max_durability = 100;
     item.stack_count = 1;
@@ -286,4 +286,3 @@ fn test_trade_all_commands_roundtrip() {
     cmd.encode(&mut writer).unwrap();
     assert_eq!(writer.freeze().len(), 5);
 }
-

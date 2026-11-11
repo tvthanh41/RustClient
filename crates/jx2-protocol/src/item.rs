@@ -415,7 +415,12 @@ impl C2sPlayerBuyCmd {
     }
 
     #[inline]
-    pub const fn with_room_pos(shop_header: [u8; 3], buy_idx: u8, dest_room: u8, dest_pos: u8) -> Self {
+    pub const fn with_room_pos(
+        shop_header: [u8; 3],
+        buy_idx: u8,
+        dest_room: u8,
+        dest_pos: u8,
+    ) -> Self {
         Self {
             shop_header,
             buy_idx,
@@ -483,12 +488,7 @@ impl S2cOpenSaleBoxSync {
     pub const PACKET_SIZE: usize = 21;
 
     #[inline]
-    pub const fn new(
-        shop_id: u32,
-        discount_rate: u32,
-        shop_kind: u32,
-        extra_param: u32,
-    ) -> Self {
+    pub const fn new(shop_id: u32, discount_rate: u32, shop_kind: u32, extra_param: u32) -> Self {
         Self {
             shop_id,
             discount_rate,

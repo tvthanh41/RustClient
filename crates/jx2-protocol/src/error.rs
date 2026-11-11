@@ -18,7 +18,9 @@ pub enum ProtocolError {
     #[error("unexpected end of frame: expected at least {expected} bytes, but got {actual}")]
     UnexpectedEof { expected: usize, actual: usize },
 
-    #[error("packet length mismatch for opcode 0x{opcode:02x}: expected {expected} bytes, got {actual}")]
+    #[error(
+        "packet length mismatch for opcode 0x{opcode:02x}: expected {expected} bytes, got {actual}"
+    )]
     LengthMismatch {
         opcode: u8,
         expected: usize,
@@ -37,4 +39,3 @@ pub enum ProtocolError {
     #[error("packet serialization error: {0}")]
     SerializeError(String),
 }
-

@@ -250,9 +250,8 @@ impl ProtocolDispatcher {
             Ok(S2cOpcode::SyncWorld) => {
                 S2cSyncWorld::decode(&mut reader).map(ServerPacket::SyncWorld)
             }
-            Ok(S2cOpcode::PlayerNormalSync) => {
-                S2cPlayerNormalSync::decode(&mut reader).map(|p| ServerPacket::PlayerNormalSync(Box::new(p)))
-            }
+            Ok(S2cOpcode::PlayerNormalSync) => S2cPlayerNormalSync::decode(&mut reader)
+                .map(|p| ServerPacket::PlayerNormalSync(Box::new(p))),
             Ok(S2cOpcode::PlayerAttrSyncShort) => {
                 S2cPlayerAttrSync::decode(&mut reader).map(ServerPacket::PlayerAttrSync)
             }
@@ -262,9 +261,8 @@ impl ProtocolDispatcher {
             Ok(S2cOpcode::NpcCommandSync) => {
                 S2cNpcCommandSync::decode(&mut reader).map(ServerPacket::NpcCommandSync)
             }
-            Ok(S2cOpcode::NpcNormalSync) => {
-                S2cNpcNormalSync::decode(&mut reader).map(|p| ServerPacket::NpcNormalSync(Box::new(p)))
-            }
+            Ok(S2cOpcode::NpcNormalSync) => S2cNpcNormalSync::decode(&mut reader)
+                .map(|p| ServerPacket::NpcNormalSync(Box::new(p))),
             Ok(S2cOpcode::NpcPosMinSync) => {
                 S2cNpcPosMinSync::decode(&mut reader).map(ServerPacket::NpcPosMinSync)
             }
@@ -318,9 +316,7 @@ impl ProtocolDispatcher {
             Ok(S2cOpcode::PlayerShowChat) => {
                 S2cPlayerShowChat::decode(&mut reader).map(ServerPacket::PlayerShowChat)
             }
-            Ok(S2cOpcode::TeamSync) => {
-                S2cTeamSync::decode(&mut reader).map(ServerPacket::TeamSync)
-            }
+            Ok(S2cOpcode::TeamSync) => S2cTeamSync::decode(&mut reader).map(ServerPacket::TeamSync),
             Ok(_) => {
                 // Opcode đã đăng ký trong bảng S2cOpcode nhưng chưa có parser cụ thể
                 self.stats.unknown_s2c_opcodes += 1;
@@ -390,24 +386,18 @@ impl ProtocolDispatcher {
             Ok(C2sOpcode::PlayerBuyCmd) => {
                 C2sPlayerBuyCmd::decode(&mut reader).map(ClientPacket::PlayerBuyCmd)
             }
-            Ok(C2sOpcode::TradeApplyStart) => {
-                C2sTradeApplyStart::decode(&mut reader).map(|cmd| ClientPacket::Trade(C2sTradeCmd::ApplyStart(cmd)))
-            }
-            Ok(C2sOpcode::TradeReplyStart) => {
-                C2sTradeReplyStart::decode(&mut reader).map(|cmd| ClientPacket::Trade(C2sTradeCmd::ReplyStart(cmd)))
-            }
-            Ok(C2sOpcode::TradePutItem) => {
-                C2sTradePutItem::decode(&mut reader).map(|cmd| ClientPacket::Trade(C2sTradeCmd::PutItem(cmd)))
-            }
-            Ok(C2sOpcode::TradeGetItem) => {
-                C2sTradeGetItem::decode(&mut reader).map(|cmd| ClientPacket::Trade(C2sTradeCmd::GetItem(cmd)))
-            }
-            Ok(C2sOpcode::TradeMonySync) => {
-                C2sTradeMoneySync::decode(&mut reader).map(|cmd| ClientPacket::Trade(C2sTradeCmd::MoneySync(cmd)))
-            }
-            Ok(C2sOpcode::TradeStateChange) => {
-                C2sTradeStateChange::decode(&mut reader).map(|cmd| ClientPacket::Trade(C2sTradeCmd::StateChange(cmd)))
-            }
+            Ok(C2sOpcode::TradeApplyStart) => C2sTradeApplyStart::decode(&mut reader)
+                .map(|cmd| ClientPacket::Trade(C2sTradeCmd::ApplyStart(cmd))),
+            Ok(C2sOpcode::TradeReplyStart) => C2sTradeReplyStart::decode(&mut reader)
+                .map(|cmd| ClientPacket::Trade(C2sTradeCmd::ReplyStart(cmd))),
+            Ok(C2sOpcode::TradePutItem) => C2sTradePutItem::decode(&mut reader)
+                .map(|cmd| ClientPacket::Trade(C2sTradeCmd::PutItem(cmd))),
+            Ok(C2sOpcode::TradeGetItem) => C2sTradeGetItem::decode(&mut reader)
+                .map(|cmd| ClientPacket::Trade(C2sTradeCmd::GetItem(cmd))),
+            Ok(C2sOpcode::TradeMonySync) => C2sTradeMoneySync::decode(&mut reader)
+                .map(|cmd| ClientPacket::Trade(C2sTradeCmd::MoneySync(cmd))),
+            Ok(C2sOpcode::TradeStateChange) => C2sTradeStateChange::decode(&mut reader)
+                .map(|cmd| ClientPacket::Trade(C2sTradeCmd::StateChange(cmd))),
             Ok(C2sOpcode::Team) => C2sTeamCmd::decode(&mut reader).map(ClientPacket::Team),
             Ok(C2sOpcode::PlayerSelectResult) => {
                 C2sPlayerSelectResult::decode(&mut reader).map(ClientPacket::PlayerSelectResult)

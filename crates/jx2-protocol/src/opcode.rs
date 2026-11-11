@@ -270,13 +270,28 @@ impl C2sOpcode {
             Self::StallPutItem => PacketLengthSpec::Fixed(5),
             Self::StallGetItem => PacketLengthSpec::Fixed(5),
             Self::StallStateChange => PacketLengthSpec::Fixed(13),
-            Self::SetMoodPhrase => PacketLengthSpec::VariableU16AtOffset1 { min_size: 3, max_size: 128 },
+            Self::SetMoodPhrase => PacketLengthSpec::VariableU16AtOffset1 {
+                min_size: 3,
+                max_size: 128,
+            },
             Self::SyncCompList => PacketLengthSpec::Fixed(6),
-            Self::NewTongHandler => PacketLengthSpec::VariableU16AtOffset1 { min_size: 3, max_size: 512 },
-            Self::GamePlugAnti => PacketLengthSpec::VariableU16AtOffset1 { min_size: 3, max_size: 256 },
+            Self::NewTongHandler => PacketLengthSpec::VariableU16AtOffset1 {
+                min_size: 3,
+                max_size: 512,
+            },
+            Self::GamePlugAnti => PacketLengthSpec::VariableU16AtOffset1 {
+                min_size: 3,
+                max_size: 256,
+            },
             Self::RandomTaskCallBack => PacketLengthSpec::Fixed(9),
-            Self::DynChannelMsg => PacketLengthSpec::VariableU16AtOffset1 { min_size: 3, max_size: 512 },
-            Self::CommonInputString => PacketLengthSpec::VariableU16AtOffset1 { min_size: 3, max_size: 256 },
+            Self::DynChannelMsg => PacketLengthSpec::VariableU16AtOffset1 {
+                min_size: 3,
+                max_size: 512,
+            },
+            Self::CommonInputString => PacketLengthSpec::VariableU16AtOffset1 {
+                min_size: 3,
+                max_size: 256,
+            },
             Self::CommonInputNumber => PacketLengthSpec::Fixed(9),
             Self::LingShiCompose => PacketLengthSpec::Fixed(41),
             Self::CatchLifeSkill => PacketLengthSpec::Fixed(9),
@@ -299,7 +314,10 @@ impl C2sOpcode {
             Self::ComposeSilingMountCancel => PacketLengthSpec::Fixed(1),
             Self::OnNotifyString => PacketLengthSpec::Fixed(38),
             Self::CollectionOper => PacketLengthSpec::Fixed(40),
-            Self::PlayerSelectResult => PacketLengthSpec::VariableU32AtOffset1 { min_size: 18, max_size: 4096 },
+            Self::PlayerSelectResult => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 18,
+                max_size: 4096,
+            },
             Self::SyncRequire => PacketLengthSpec::VariableU16AtOffset1 {
                 min_size: 3,
                 max_size: 65535,
@@ -312,7 +330,10 @@ impl C2sOpcode {
                 min_size: 3,
                 max_size: 65535,
             },
-            Self::MailOperation => PacketLengthSpec::VariableU16AtOffset1 { min_size: 3, max_size: 4096 },
+            Self::MailOperation => PacketLengthSpec::VariableU16AtOffset1 {
+                min_size: 3,
+                max_size: 4096,
+            },
             Self::WantedBossHandler => PacketLengthSpec::VariableU16AtOffset1 {
                 min_size: 3,
                 max_size: 65535,
@@ -575,7 +596,10 @@ impl S2cOpcode {
                 max_size: 2048,
             },
             Self::NpcPosMinSync => PacketLengthSpec::Fixed(17),
-            Self::NpcCommandSync => PacketLengthSpec::VariableU32AtOffset1 { min_size: 23, max_size: 31 },
+            Self::NpcCommandSync => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 23,
+                max_size: 31,
+            },
             Self::NpcSecondarySync => PacketLengthSpec::Fixed(23),
             Self::PlayerShowChat => PacketLengthSpec::VariableU32AtOffset1 {
                 min_size: 14,
@@ -586,9 +610,15 @@ impl S2cOpcode {
             Self::NpcDeathSync => PacketLengthSpec::Fixed(9),
             // TODO(FEAT-12-OBJECTS-MISSILES): Framing verified from z_unpacked.exe (VA 0x008F7638..0x008F7648).
             Self::MissileSync => PacketLengthSpec::Fixed(21),
-            Self::ObjAddSync => PacketLengthSpec::VariableU32AtOffset1 { min_size: 33, max_size: 2048 },
+            Self::ObjAddSync => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 33,
+                max_size: 2048,
+            },
             Self::ObjSyncState => PacketLengthSpec::Fixed(6),
-            Self::ObjSyncTrap => PacketLengthSpec::VariableU32AtOffset1 { min_size: 33, max_size: 2048 },
+            Self::ObjSyncTrap => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 33,
+                max_size: 2048,
+            },
             Self::ObjRemove => PacketLengthSpec::Fixed(6),
             Self::ItemSync => PacketLengthSpec::VariableU32AtOffset1 {
                 min_size: 97,
@@ -627,7 +657,10 @@ impl S2cOpcode {
             Self::NpcMagicSync => PacketLengthSpec::Fixed(18),
             Self::NpcHurtSync => PacketLengthSpec::Fixed(10),
             // TODO(FEAT-11-04A): g_nProtocolSize[0x67] = -1 (VA 0x008F7728), handler VA 0x004ecf60.
-            Self::Unverified0x67 => PacketLengthSpec::VariableU32AtOffset1 { min_size: 5, max_size: 4096 },
+            Self::Unverified0x67 => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 5,
+                max_size: 4096,
+            },
             Self::NpcSitSync => PacketLengthSpec::Fixed(10),
             Self::NpcRideSync => PacketLengthSpec::Fixed(10),
             Self::NpcMinSync => PacketLengthSpec::Fixed(9),
@@ -966,4 +999,3 @@ fn validate_exact_packet_frame(
         }
     }
 }
-

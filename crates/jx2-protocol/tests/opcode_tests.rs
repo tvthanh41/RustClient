@@ -7,13 +7,11 @@ use jx2_protocol::{
 #[test]
 fn test_c2s_all_71_opcodes_mapped() {
     let expected_c2s_raw: &[u8] = &[
-        0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e,
-        0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c,
-        0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45,
-        0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d,
-        0x50, 0x51, 0x52, 0x53, 0x54, 0x55,
-        0x57, 0x58, 0x59, 0x5a, 0x5b, 0x5c,
-        0x5f, 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x6b, 0x6c, 0x6d, 0x6e, 0x6f,
+        0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x30, 0x31, 0x32,
+        0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41,
+        0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x50, 0x51, 0x52,
+        0x53, 0x54, 0x55, 0x57, 0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5f, 0x60, 0x61, 0x62, 0x63, 0x64,
+        0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x6b, 0x6c, 0x6d, 0x6e, 0x6f,
     ];
 
     assert_eq!(expected_c2s_raw.len(), 71);
@@ -27,14 +25,35 @@ fn test_c2s_all_71_opcodes_mapped() {
 
 #[test]
 fn test_unknown_c2s_and_s2c_opcodes() {
-    assert_eq!(C2sOpcode::try_from(0x00), Err(ProtocolError::UnknownC2sOpcode(0x00)));
-    assert_eq!(C2sOpcode::try_from(0x22), Err(ProtocolError::UnknownC2sOpcode(0x22)));
-    assert_eq!(C2sOpcode::try_from(0x2f), Err(ProtocolError::UnknownC2sOpcode(0x2f)));
-    assert_eq!(C2sOpcode::try_from(0x70), Err(ProtocolError::UnknownC2sOpcode(0x70)));
-    assert_eq!(C2sOpcode::try_from(0xff), Err(ProtocolError::UnknownC2sOpcode(0xff)));
+    assert_eq!(
+        C2sOpcode::try_from(0x00),
+        Err(ProtocolError::UnknownC2sOpcode(0x00))
+    );
+    assert_eq!(
+        C2sOpcode::try_from(0x22),
+        Err(ProtocolError::UnknownC2sOpcode(0x22))
+    );
+    assert_eq!(
+        C2sOpcode::try_from(0x2f),
+        Err(ProtocolError::UnknownC2sOpcode(0x2f))
+    );
+    assert_eq!(
+        C2sOpcode::try_from(0x70),
+        Err(ProtocolError::UnknownC2sOpcode(0x70))
+    );
+    assert_eq!(
+        C2sOpcode::try_from(0xff),
+        Err(ProtocolError::UnknownC2sOpcode(0xff))
+    );
 
-    assert_eq!(S2cOpcode::try_from(0x00), Err(ProtocolError::UnknownS2cOpcode(0x00)));
-    assert_eq!(S2cOpcode::try_from(0xff), Err(ProtocolError::UnknownS2cOpcode(0xff)));
+    assert_eq!(
+        S2cOpcode::try_from(0x00),
+        Err(ProtocolError::UnknownS2cOpcode(0x00))
+    );
+    assert_eq!(
+        S2cOpcode::try_from(0xff),
+        Err(ProtocolError::UnknownS2cOpcode(0xff))
+    );
 }
 
 #[test]
@@ -154,7 +173,10 @@ fn test_variable_u16_validation_formula() {
     // Header incomplete (< 3 bytes)
     assert_eq!(
         validate_c2s_frame(&[0x4b, 0x10]),
-        Err(ProtocolError::UnexpectedEof { expected: 3, actual: 2 })
+        Err(ProtocolError::UnexpectedEof {
+            expected: 3,
+            actual: 2
+        })
     );
 
     // Mismatched total len
@@ -165,7 +187,10 @@ fn test_variable_u16_validation_formula() {
     // total_len = 81, actual = 40
     assert_eq!(
         validate_c2s_frame(&bad_packet),
-        Err(ProtocolError::UnexpectedEof { expected: 81, actual: 40 })
+        Err(ProtocolError::UnexpectedEof {
+            expected: 81,
+            actual: 40
+        })
     );
 }
 
@@ -189,7 +214,11 @@ fn test_variable_s2c_item_sync() {
 
     assert_eq!(
         validate_s2c_frame(&tiny_packet),
-        Err(ProtocolError::LengthMismatch { opcode: 0x31, expected: 97, actual: 50 })
+        Err(ProtocolError::LengthMismatch {
+            opcode: 0x31,
+            expected: 97,
+            actual: 50
+        })
     );
 
     // Non-zero upper length byte at +0x03 must be read as u32 (0x0001_0077 + 1 > max 512)
@@ -213,9 +242,18 @@ fn test_opcode_specs() {
             max_size: 26
         }
     );
-    assert_eq!(C2sOpcode::NpcImmedCommandSync.length_spec(), PacketLengthSpec::Fixed(18));
-    assert_eq!(C2sOpcode::PlayerMoveItem.length_spec(), PacketLengthSpec::Fixed(7));
-    assert_eq!(C2sOpcode::PlayerAddProperty.length_spec(), PacketLengthSpec::Fixed(11));
+    assert_eq!(
+        C2sOpcode::NpcImmedCommandSync.length_spec(),
+        PacketLengthSpec::Fixed(18)
+    );
+    assert_eq!(
+        C2sOpcode::PlayerMoveItem.length_spec(),
+        PacketLengthSpec::Fixed(7)
+    );
+    assert_eq!(
+        C2sOpcode::PlayerAddProperty.length_spec(),
+        PacketLengthSpec::Fixed(11)
+    );
     assert_eq!(C2sOpcode::Team.length_spec(), PacketLengthSpec::Fixed(10));
     assert_eq!(
         C2sOpcode::Pk.length_spec(),
@@ -224,18 +262,39 @@ fn test_opcode_specs() {
             max_size: 14
         }
     );
-    assert_eq!(C2sOpcode::SetQuickBar.length_spec(), PacketLengthSpec::Fixed(9));
+    assert_eq!(
+        C2sOpcode::SetQuickBar.length_spec(),
+        PacketLengthSpec::Fixed(9)
+    );
     assert_eq!(C2sOpcode::Notify.length_spec(), PacketLengthSpec::Fixed(6));
-    assert_eq!(C2sOpcode::NotifyBig.length_spec(), PacketLengthSpec::Fixed(10));
+    assert_eq!(
+        C2sOpcode::NotifyBig.length_spec(),
+        PacketLengthSpec::Fixed(10)
+    );
     assert_eq!(
         C2sOpcode::PlayerSelectResult.length_spec(),
-        PacketLengthSpec::VariableU32AtOffset1 { min_size: 18, max_size: 4096 }
+        PacketLengthSpec::VariableU32AtOffset1 {
+            min_size: 18,
+            max_size: 4096
+        }
     );
 
-    assert_eq!(S2cOpcode::SyncTime.length_spec(), PacketLengthSpec::Fixed(9));
-    assert_eq!(S2cOpcode::PlayerStateSync.length_spec(), PacketLengthSpec::Fixed(1));
-    assert_eq!(S2cOpcode::SyncWorld.length_spec(), PacketLengthSpec::Fixed(14));
-    assert_eq!(S2cOpcode::PlayerNormalSync.length_spec(), PacketLengthSpec::Fixed(273));
+    assert_eq!(
+        S2cOpcode::SyncTime.length_spec(),
+        PacketLengthSpec::Fixed(9)
+    );
+    assert_eq!(
+        S2cOpcode::PlayerStateSync.length_spec(),
+        PacketLengthSpec::Fixed(1)
+    );
+    assert_eq!(
+        S2cOpcode::SyncWorld.length_spec(),
+        PacketLengthSpec::Fixed(14)
+    );
+    assert_eq!(
+        S2cOpcode::PlayerNormalSync.length_spec(),
+        PacketLengthSpec::Fixed(273)
+    );
     assert_eq!(
         S2cOpcode::NpcNormalSync.length_spec(),
         PacketLengthSpec::VariableU32AtOffset1 {
@@ -243,8 +302,14 @@ fn test_opcode_specs() {
             max_size: 2048
         }
     );
-    assert_eq!(S2cOpcode::NpcPosMinSync.length_spec(), PacketLengthSpec::Fixed(17));
-    assert_eq!(S2cOpcode::NpcSecondarySync.length_spec(), PacketLengthSpec::Fixed(23));
+    assert_eq!(
+        S2cOpcode::NpcPosMinSync.length_spec(),
+        PacketLengthSpec::Fixed(17)
+    );
+    assert_eq!(
+        S2cOpcode::NpcSecondarySync.length_spec(),
+        PacketLengthSpec::Fixed(23)
+    );
     assert_eq!(
         S2cOpcode::PlayerShowChat.length_spec(),
         PacketLengthSpec::VariableU32AtOffset1 {
@@ -252,8 +317,14 @@ fn test_opcode_specs() {
             max_size: 2048
         }
     );
-    assert_eq!(S2cOpcode::NpcRemoveSync.length_spec(), PacketLengthSpec::Fixed(9));
-    assert_eq!(S2cOpcode::NpcDeathSync.length_spec(), PacketLengthSpec::Fixed(9));
+    assert_eq!(
+        S2cOpcode::NpcRemoveSync.length_spec(),
+        PacketLengthSpec::Fixed(9)
+    );
+    assert_eq!(
+        S2cOpcode::NpcDeathSync.length_spec(),
+        PacketLengthSpec::Fixed(9)
+    );
     assert_eq!(
         S2cOpcode::ItemSync.length_spec(),
         PacketLengthSpec::VariableU32AtOffset1 {
@@ -268,60 +339,192 @@ fn test_opcode_specs() {
             max_size: 1024
         }
     );
-    assert_eq!(S2cOpcode::TongSync.length_spec(), PacketLengthSpec::Fixed(5));
-    assert_eq!(S2cOpcode::NotifyBig.length_spec(), PacketLengthSpec::Fixed(25));
-    assert_eq!(S2cOpcode::SkillLevelSync.length_spec(), PacketLengthSpec::Fixed(7));
-    assert_eq!(S2cOpcode::SkillExpSync.length_spec(), PacketLengthSpec::Fixed(9));
+    assert_eq!(
+        S2cOpcode::TongSync.length_spec(),
+        PacketLengthSpec::Fixed(5)
+    );
+    assert_eq!(
+        S2cOpcode::NotifyBig.length_spec(),
+        PacketLengthSpec::Fixed(25)
+    );
+    assert_eq!(
+        S2cOpcode::SkillLevelSync.length_spec(),
+        PacketLengthSpec::Fixed(7)
+    );
+    assert_eq!(
+        S2cOpcode::SkillExpSync.length_spec(),
+        PacketLengthSpec::Fixed(9)
+    );
     assert_eq!(
         S2cOpcode::NpcCommandSync.length_spec(),
-        PacketLengthSpec::VariableU32AtOffset1 { min_size: 23, max_size: 31 }
+        PacketLengthSpec::VariableU32AtOffset1 {
+            min_size: 23,
+            max_size: 31
+        }
     );
-    assert_eq!(S2cOpcode::NpcSyncWithoutPos.length_spec(), PacketLengthSpec::Fixed(25));
-    assert_eq!(S2cOpcode::NpcMinSync.length_spec(), PacketLengthSpec::Fixed(9));
-    assert_eq!(S2cOpcode::NpcMedSync.length_spec(), PacketLengthSpec::Fixed(21));
-    assert_eq!(S2cOpcode::PingResponse.length_spec(), PacketLengthSpec::Fixed(5));
+    assert_eq!(
+        S2cOpcode::NpcSyncWithoutPos.length_spec(),
+        PacketLengthSpec::Fixed(25)
+    );
+    assert_eq!(
+        S2cOpcode::NpcMinSync.length_spec(),
+        PacketLengthSpec::Fixed(9)
+    );
+    assert_eq!(
+        S2cOpcode::NpcMedSync.length_spec(),
+        PacketLengthSpec::Fixed(21)
+    );
+    assert_eq!(
+        S2cOpcode::PingResponse.length_spec(),
+        PacketLengthSpec::Fixed(5)
+    );
     assert_eq!(C2sOpcode::CleanEnhance2Room as u8, 0x31);
-    assert_eq!(C2sOpcode::CleanEnhance2Room.length_spec(), PacketLengthSpec::Fixed(4));
+    assert_eq!(
+        C2sOpcode::CleanEnhance2Room.length_spec(),
+        PacketLengthSpec::Fixed(4)
+    );
 }
 
 /// Các giá trị lấy trực tiếp từ `g_nProtocolSize` của SO2GameSvrD đang chạy
 /// (`data_sha256 = 8c1fa440845e02ca312c8fc49a5f71773c287546c907f4bd676b0cd67479492f`).
 #[test]
 fn test_runtime_g_nprotocolsize_fixed_values() {
-    assert_eq!(C2sOpcode::ItemBeset.length_spec(), PacketLengthSpec::Fixed(17));
-    assert_eq!(C2sOpcode::IdentifyItem.length_spec(), PacketLengthSpec::Fixed(5));
-    assert_eq!(C2sOpcode::ItemCompose.length_spec(), PacketLengthSpec::Fixed(5));
-    assert_eq!(C2sOpcode::ItemEnhance2.length_spec(), PacketLengthSpec::Fixed(2));
-    assert_eq!(C2sOpcode::ViewEquip.length_spec(), PacketLengthSpec::Fixed(5));
-    assert_eq!(C2sOpcode::ExchangeMoney.length_spec(), PacketLengthSpec::Fixed(7));
-    assert_eq!(C2sOpcode::BoxOperation.length_spec(), PacketLengthSpec::Fixed(130));
-    assert_eq!(C2sOpcode::InteractiveClean.length_spec(), PacketLengthSpec::Fixed(1));
-    assert_eq!(C2sOpcode::SeparateItem.length_spec(), PacketLengthSpec::Fixed(6));
-    assert_eq!(C2sOpcode::StallApplyStart.length_spec(), PacketLengthSpec::Fixed(33));
-    assert_eq!(C2sOpcode::StallPutItem.length_spec(), PacketLengthSpec::Fixed(5));
-    assert_eq!(C2sOpcode::StallGetItem.length_spec(), PacketLengthSpec::Fixed(5));
-    assert_eq!(C2sOpcode::StallStateChange.length_spec(), PacketLengthSpec::Fixed(13));
-    assert_eq!(C2sOpcode::RandomTaskCallBack.length_spec(), PacketLengthSpec::Fixed(9));
-    assert_eq!(C2sOpcode::CommonInputNumber.length_spec(), PacketLengthSpec::Fixed(9));
-    assert_eq!(C2sOpcode::LingShiCompose.length_spec(), PacketLengthSpec::Fixed(41));
-    assert_eq!(C2sOpcode::CatchLifeSkill.length_spec(), PacketLengthSpec::Fixed(9));
-    assert_eq!(C2sOpcode::RollAItem.length_spec(), PacketLengthSpec::Fixed(10));
-    assert_eq!(C2sOpcode::ItemLockOp.length_spec(), PacketLengthSpec::Fixed(130));
-    assert_eq!(C2sOpcode::BaGuaSuit.length_spec(), PacketLengthSpec::Fixed(66));
-    assert_eq!(C2sOpcode::SwordCollectorUpgrade.length_spec(), PacketLengthSpec::Fixed(1));
-    assert_eq!(C2sOpcode::SwordCollectorClean.length_spec(), PacketLengthSpec::Fixed(1));
-    assert_eq!(C2sOpcode::GestConventionOperation.length_spec(), PacketLengthSpec::Fixed(6));
-    assert_eq!(C2sOpcode::GestConventionRankOp.length_spec(), PacketLengthSpec::Fixed(10));
-    assert_eq!(C2sOpcode::QueryPlayerPos.length_spec(), PacketLengthSpec::Fixed(33));
-    assert_eq!(C2sOpcode::GetNewbieGift.length_spec(), PacketLengthSpec::Fixed(5));
-    assert_eq!(C2sOpcode::ComposeSilingMountBegin.length_spec(), PacketLengthSpec::Fixed(1));
-    assert_eq!(C2sOpcode::ComposeSilingMountCancel.length_spec(), PacketLengthSpec::Fixed(1));
-    assert_eq!(C2sOpcode::OnNotifyString.length_spec(), PacketLengthSpec::Fixed(38));
-    assert_eq!(C2sOpcode::CollectionOper.length_spec(), PacketLengthSpec::Fixed(40));
-    assert_eq!(C2sOpcode::IdentifyLeftPearl.length_spec(), PacketLengthSpec::Fixed(5));
-    assert_eq!(C2sOpcode::QuenchLeftPearl.length_spec(), PacketLengthSpec::Fixed(5));
-    assert_eq!(C2sOpcode::ActCdkGetAward.length_spec(), PacketLengthSpec::Fixed(5));
-    assert_eq!(C2sOpcode::ActiveCode.length_spec(), PacketLengthSpec::Fixed(33));
+    assert_eq!(
+        C2sOpcode::ItemBeset.length_spec(),
+        PacketLengthSpec::Fixed(17)
+    );
+    assert_eq!(
+        C2sOpcode::IdentifyItem.length_spec(),
+        PacketLengthSpec::Fixed(5)
+    );
+    assert_eq!(
+        C2sOpcode::ItemCompose.length_spec(),
+        PacketLengthSpec::Fixed(5)
+    );
+    assert_eq!(
+        C2sOpcode::ItemEnhance2.length_spec(),
+        PacketLengthSpec::Fixed(2)
+    );
+    assert_eq!(
+        C2sOpcode::ViewEquip.length_spec(),
+        PacketLengthSpec::Fixed(5)
+    );
+    assert_eq!(
+        C2sOpcode::ExchangeMoney.length_spec(),
+        PacketLengthSpec::Fixed(7)
+    );
+    assert_eq!(
+        C2sOpcode::BoxOperation.length_spec(),
+        PacketLengthSpec::Fixed(130)
+    );
+    assert_eq!(
+        C2sOpcode::InteractiveClean.length_spec(),
+        PacketLengthSpec::Fixed(1)
+    );
+    assert_eq!(
+        C2sOpcode::SeparateItem.length_spec(),
+        PacketLengthSpec::Fixed(6)
+    );
+    assert_eq!(
+        C2sOpcode::StallApplyStart.length_spec(),
+        PacketLengthSpec::Fixed(33)
+    );
+    assert_eq!(
+        C2sOpcode::StallPutItem.length_spec(),
+        PacketLengthSpec::Fixed(5)
+    );
+    assert_eq!(
+        C2sOpcode::StallGetItem.length_spec(),
+        PacketLengthSpec::Fixed(5)
+    );
+    assert_eq!(
+        C2sOpcode::StallStateChange.length_spec(),
+        PacketLengthSpec::Fixed(13)
+    );
+    assert_eq!(
+        C2sOpcode::RandomTaskCallBack.length_spec(),
+        PacketLengthSpec::Fixed(9)
+    );
+    assert_eq!(
+        C2sOpcode::CommonInputNumber.length_spec(),
+        PacketLengthSpec::Fixed(9)
+    );
+    assert_eq!(
+        C2sOpcode::LingShiCompose.length_spec(),
+        PacketLengthSpec::Fixed(41)
+    );
+    assert_eq!(
+        C2sOpcode::CatchLifeSkill.length_spec(),
+        PacketLengthSpec::Fixed(9)
+    );
+    assert_eq!(
+        C2sOpcode::RollAItem.length_spec(),
+        PacketLengthSpec::Fixed(10)
+    );
+    assert_eq!(
+        C2sOpcode::ItemLockOp.length_spec(),
+        PacketLengthSpec::Fixed(130)
+    );
+    assert_eq!(
+        C2sOpcode::BaGuaSuit.length_spec(),
+        PacketLengthSpec::Fixed(66)
+    );
+    assert_eq!(
+        C2sOpcode::SwordCollectorUpgrade.length_spec(),
+        PacketLengthSpec::Fixed(1)
+    );
+    assert_eq!(
+        C2sOpcode::SwordCollectorClean.length_spec(),
+        PacketLengthSpec::Fixed(1)
+    );
+    assert_eq!(
+        C2sOpcode::GestConventionOperation.length_spec(),
+        PacketLengthSpec::Fixed(6)
+    );
+    assert_eq!(
+        C2sOpcode::GestConventionRankOp.length_spec(),
+        PacketLengthSpec::Fixed(10)
+    );
+    assert_eq!(
+        C2sOpcode::QueryPlayerPos.length_spec(),
+        PacketLengthSpec::Fixed(33)
+    );
+    assert_eq!(
+        C2sOpcode::GetNewbieGift.length_spec(),
+        PacketLengthSpec::Fixed(5)
+    );
+    assert_eq!(
+        C2sOpcode::ComposeSilingMountBegin.length_spec(),
+        PacketLengthSpec::Fixed(1)
+    );
+    assert_eq!(
+        C2sOpcode::ComposeSilingMountCancel.length_spec(),
+        PacketLengthSpec::Fixed(1)
+    );
+    assert_eq!(
+        C2sOpcode::OnNotifyString.length_spec(),
+        PacketLengthSpec::Fixed(38)
+    );
+    assert_eq!(
+        C2sOpcode::CollectionOper.length_spec(),
+        PacketLengthSpec::Fixed(40)
+    );
+    assert_eq!(
+        C2sOpcode::IdentifyLeftPearl.length_spec(),
+        PacketLengthSpec::Fixed(5)
+    );
+    assert_eq!(
+        C2sOpcode::QuenchLeftPearl.length_spec(),
+        PacketLengthSpec::Fixed(5)
+    );
+    assert_eq!(
+        C2sOpcode::ActCdkGetAward.length_spec(),
+        PacketLengthSpec::Fixed(5)
+    );
+    assert_eq!(
+        C2sOpcode::ActiveCode.length_spec(),
+        PacketLengthSpec::Fixed(33)
+    );
 
     let any_var = PacketLengthSpec::VariableU16AtOffset1 {
         min_size: 3,
@@ -492,4 +695,3 @@ fn object_missile_frames_are_tracked_not_misdecoded() {
     assert_eq!(dispatcher.stats().unknown_s2c_opcodes, 5);
     assert_eq!(dispatcher.stats().error_count, 0);
 }
-

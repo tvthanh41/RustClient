@@ -160,7 +160,10 @@ fn test_reader_unexpected_eof() {
     assert_eq!(reader.read_u8().unwrap(), 1);
     assert_eq!(
         reader.read_u32_le(),
-        Err(ProtocolError::UnexpectedEof { expected: 4, actual: 2 })
+        Err(ProtocolError::UnexpectedEof {
+            expected: 4,
+            actual: 2
+        })
     );
 }
 
@@ -200,7 +203,11 @@ impl DecodePacket for TestSyncPacket {
         let player_id = reader.read_u32_le()?;
         let pos = reader.read_pos_i32()?;
         let name = reader.read_fixed_tcvn3_str(32)?;
-        Ok(Self { player_id, pos, name })
+        Ok(Self {
+            player_id,
+            pos,
+            name,
+        })
     }
 }
 
@@ -222,4 +229,3 @@ fn test_packet_trait_encode_decode() {
     assert_eq!(decoded, packet);
     assert!(reader.is_empty());
 }
-

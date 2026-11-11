@@ -618,4 +618,3 @@ impl DecodePacket for C2sNotifyEnvelope {
         }
     }
 }
-

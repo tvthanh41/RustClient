@@ -311,8 +311,7 @@ impl BishopVerifyResult {
 
     /// `true` nếu server trả `0x50001` (hoặc mã legacy `0xC8`).
     pub const fn is_success(&self) -> bool {
-        self.result_code == BISHOP_LOGIN_SUCCESS
-            || self.result_code == BISHOP_LOGIN_SUCCESS_LEGACY
+        self.result_code == BISHOP_LOGIN_SUCCESS || self.result_code == BISHOP_LOGIN_SUCCESS_LEGACY
     }
 
     /// Tài khoản dạng `&str` (bỏ NUL cuối), nếu là UTF-8/ASCII.
@@ -386,7 +385,9 @@ impl BishopCreateRoleResult {
             });
         }
         if bytes[0] != BISHOP_OPCODE_CREATE_ROLE_RESULT {
-            return Err(ProtocolError::InvalidField("bishop create role result opcode"));
+            return Err(ProtocolError::InvalidField(
+                "bishop create role result opcode",
+            ));
         }
         let mut raw = [0u8; BISHOP_CREATE_ROLE_RESULT_SIZE];
         raw.copy_from_slice(&bytes[..BISHOP_CREATE_ROLE_RESULT_SIZE]);
@@ -478,11 +479,7 @@ impl BishopEnterGameInfo {
 
     /// Tên role dạng `&str`.
     pub fn role_name_str(&self) -> Option<&str> {
-        let end = self
-            .role_name
-            .iter()
-            .position(|&b| b == 0)
-            .unwrap_or(32);
+        let end = self.role_name.iter().position(|&b| b == 0).unwrap_or(32);
         std::str::from_utf8(&self.role_name[..end]).ok()
     }
 }
@@ -655,7 +652,9 @@ mod tests {
 
     #[test]
     fn enter_game_request_matches_pcap() {
-        let body = BishopEnterGameRequest::new("testabc").unwrap().encode_body();
+        let body = BishopEnterGameRequest::new("testabc")
+            .unwrap()
+            .encode_body();
         assert_eq!(body.len(), 37);
         assert_eq!(body[0], 0x23);
         assert_eq!(body[4], 0x0D);
