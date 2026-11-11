@@ -119,6 +119,25 @@ fn set_flag(bits: &mut u32, mask: u32, enabled: bool) {
     }
 }
 
+/// Applies the three entity flags shared by `0x25` and `0x6d`:
+/// `0x0020_0000`, `0x0800_0000`, `0x0004_0000`.
+///
+/// `0x25` sources them from `flags1` bits 6/5/7
+/// (`VA 0x004e48a6..0x004e48da`, applied at `VA 0x004e4970..0x004e4996`);
+/// `0x6d` sources them from `NpcMinFlags.flag2` (non-zero), `bit29`, `bit30`
+/// (`VA 0x004e438c..0x004e43b2`). `FUN_0049bc70` is boolean: a zero value
+/// clears the mask, a non-zero value sets it.
+fn apply_pos_min_flag_trio(
+    entity: &mut WorldEntity,
+    flag_200000: bool,
+    flag_8000000: bool,
+    flag_40000: bool,
+) {
+    set_flag(&mut entity.entity_flags, 0x0020_0000, flag_200000);
+    set_flag(&mut entity.entity_flags, 0x0800_0000, flag_8000000);
+    set_flag(&mut entity.entity_flags, 0x0004_0000, flag_40000);
+}
+
 /// The `0x26` handler only forwards these command ids for the local player
 /// (`VA 0x004e5118..0x004e51db`); every other id is ignored for `IsLocalPlayer()`.
 #[must_use]
@@ -473,7 +492,9 @@ impl WorldSyncHandler {
         }
     }
 
-    /// `0x25` `S2C_NpcPosMinSync` (`VA 0x004e47b0`): position/interpolation + life/dir/camp.
+    /// `0x25` `S2C_NpcPosMinSync` (`VA 0x004e47b0`): position/interpolation +
+    /// life/dir/flag-trio/camp for non-local entities (attr-1 = 100 baseline is
+    /// implicit in the percent life model; see `TODO(FEAT-11-05-05)`).
     fn on_npc_pos_min_sync(
         &mut self,
         world: &mut WorldState,
@@ -524,14 +545,27 @@ impl WorldSyncHandler {
             entity.flags2 = p.flags2;
         }
 
-        // life/dir are applied only to non-local entities; `dir` additionally requires
-        // m_Doing != Skill(5) and != Magic(6) (`0x004e4be2..0x004e4c0f`).
+        // life/dir/flag-trio are applied only to non-local entities; `dir` additionally
+        // requires m_Doing != Skill(5) and != Magic(6) (`0x004e4be2..0x004e4c0f`).
+        // The flag trio is `flags1` bits 6/5/7 -> `0x200000`/`0x8000000`/`0x40000`
+        // (`VA 0x004e48a6..0x004e48da`, applied at `VA 0x004e4970..0x004e4996` via
+        // `FUN_0049bc70`); a zero bit clears the flag, a non-zero bit sets it.
         if !is_local {
             if let Some(entity) = world.get_mut(key) {
                 entity.life_percent = p.position.life_percent;
+                // TODO(FEAT-11-05-05): the client forces attr 1 = 100 for non-local
+                // entities (`VA 0x004e4946..0x004e4955`). `WorldEntity` stores life as
+                // a percent, so the baseline is implicit; add an explicit attribute
+                // field only when the generic attribute container lands (FEAT-14).
                 if !matches!(entity.doing, NpcDoing::Skill | NpcDoing::Magic) {
                     entity.dir = p.position.dir & 0x3F;
                 }
+                apply_pos_min_flag_trio(
+                    entity,
+                    (p.flags1 >> 6) & 1 != 0,
+                    (p.flags1 >> 5) & 1 != 0,
+                    (p.flags1 >> 7) & 1 != 0,
+                );
                 // Attribute 0xc1: bit 0x2 follows `flags2 & 1`, bit 0x4000 follows
                 // `mode_val > 0` (`VA 0x004e49a3..0x004e4a24`). The snap gate bit
                 // 0x8 is preserved.
@@ -615,6 +649,8 @@ impl WorldSyncHandler {
     }
 
     /// `0x6d` `S2C_NpcMinSync` (`VA 0x004e4270`): state-only, never touches position.
+    /// Shares `apply_pos_min_flag_trio` with `0x25` for the `0x200000`/`0x8000000`/`0x40000`
+    /// flags (`VA 0x004e438c..0x004e43b2`).
     ///
     /// Assembly-verified gates: life/flags/attr 1 are non-local only (`VA 0x004e4355`);
     /// `dir` additionally requires `m_Doing != 5/6` and `m_Kind != 6` (`VA 0x004e453d`);
@@ -636,10 +672,9 @@ impl WorldSyncHandler {
                     entity.dir = p.dir & 0x3F;
                 }
                 // `FUN_0049bc70(mask, value)` sets the mask when `value != 0`; `flag2` is
-                // the full 2-bit value (bits 19..20), not just bit 0.
-                set_flag(&mut entity.entity_flags, 0x20_0000, p.flags.flag2 != 0);
-                set_flag(&mut entity.entity_flags, 0x800_0000, p.flags.bit29);
-                set_flag(&mut entity.entity_flags, 0x4_0000, p.flags.bit30);
+                // the full 2-bit value (bits 19..20), not just bit 0. Shares
+                // `apply_pos_min_flag_trio` with `0x25` (single source of truth).
+                apply_pos_min_flag_trio(entity, p.flags.flag2 != 0, p.flags.bit29, p.flags.bit30);
             }
             // Attribute 0x9b receives `value3` (bits 16..18) for every entity.
             entity.camp = p.flags.value3;

@@ -1852,3 +1852,184 @@ fn pos_min_state_flags_and_secondary_gates() {
     assert_ne!(entity.entity_flags & 0x10, 0);
     assert_eq!(entity.camp, 3);
 }
+
+#[test]
+fn pos_min_non_local_applies_flag_trio() {
+    // TASK-11-05-05 AC-1/AC-3: `0x25` non-local applies `flags1` bits 6/5/7 to
+    // `0x200000`/`0x8000000`/`0x40000` (`VA 0x004e48a6..0x004e48da` ->
+    // `VA 0x004e4970..0x004e4996`); `0x6d` shares the helper so a mixed stream
+    // converges. Bit 4 (`0x10`) is set so the standing entity does not trip the
+    // sit/stand correction counter.
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::new();
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(10, (4 << 16) | 1, 100, 100, "Mob", 4, 0, 100, 0, 0),
+        0,
+    );
+    let flags_of = |world: &WorldState, id: u32| {
+        world
+            .get(world.get_by_dw_id(id).unwrap())
+            .unwrap()
+            .entity_flags
+    };
+    assert_eq!(flags_of(&world, 10) & 0x8204_0000, 0);
+
+    // All three set.
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(10, 100, 100, 90, 0, 0xF0),
+        1,
+    );
+    let flags = flags_of(&world, 10);
+    assert_ne!(flags & 0x0020_0000, 0, "flags1 bit 6 must set 0x200000");
+    assert_ne!(flags & 0x0800_0000, 0, "flags1 bit 5 must set 0x8000000");
+    assert_ne!(flags & 0x0004_0000, 0, "flags1 bit 7 must set 0x40000");
+
+    // All three cleared (set and clear are both asserted).
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(10, 100, 100, 90, 0, 0x10),
+        2,
+    );
+    assert_eq!(flags_of(&world, 10) & 0x0824_0000, 0);
+
+    // Each bit independently.
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(10, 100, 100, 90, 0, 0x50),
+        3,
+    );
+    assert_ne!(flags_of(&world, 10) & 0x0020_0000, 0);
+    assert_eq!(flags_of(&world, 10) & 0x0804_0000, 0);
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(10, 100, 100, 90, 0, 0x30),
+        4,
+    );
+    assert_eq!(flags_of(&world, 10) & 0x0020_0000, 0);
+    assert_ne!(flags_of(&world, 10) & 0x0800_0000, 0);
+    assert_eq!(flags_of(&world, 10) & 0x0004_0000, 0);
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(10, 100, 100, 90, 0, 0x90),
+        5,
+    );
+    assert_eq!(flags_of(&world, 10) & 0x0820_0000, 0);
+    assert_ne!(flags_of(&world, 10) & 0x0004_0000, 0);
+
+    // Mixed stream: `0x6d` sets the trio, `0x25` with clear bits clears it.
+    deliver(
+        &mut world,
+        &mut handler,
+        min_sync(
+            10,
+            90,
+            0,
+            NpcMinFlags {
+                bit14: false,
+                bit15: true,
+                value3: 0,
+                flag2: 1,
+                camp_raw: 0,
+                bit28: false,
+                bit29: true,
+                bit30: true,
+            },
+        ),
+        6,
+    );
+    assert_eq!(flags_of(&world, 10) & 0x0824_0000, 0x0824_0000);
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(10, 100, 100, 90, 0, 0x10),
+        7,
+    );
+    assert_eq!(flags_of(&world, 10) & 0x0824_0000, 0);
+
+    // And back: `0x25` sets, `0x6d` with zero flags clears.
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(10, 100, 100, 90, 0, 0xF0),
+        8,
+    );
+    assert_eq!(flags_of(&world, 10) & 0x0824_0000, 0x0824_0000);
+    deliver(
+        &mut world,
+        &mut handler,
+        min_sync(10, 90, 0, NpcMinFlags::default()),
+        9,
+    );
+    assert_eq!(flags_of(&world, 10) & 0x0824_0000, 0);
+}
+
+#[test]
+fn pos_min_local_ignores_non_local_flag_trio() {
+    // TASK-11-05-05 AC-2: the trio lives inside the non-local branch
+    // (`cmp eax,1; je 0x4e4a29`); the local player never receives it from `0x25`.
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::new();
+    deliver(&mut world, &mut handler, player_sync(7, "Hero"), 0);
+    let local = world.local_player.unwrap();
+    world
+        .set_entity_mps_pos(local, jx2_world::WorldMpsCoord::new_2d(100, 100))
+        .unwrap();
+    world.get_mut(local).unwrap().entity_flags |= 0x0824_0000;
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(7, 100, 100, 33, 44, 0x10),
+        1,
+    );
+    assert_eq!(
+        world.get(local).unwrap().entity_flags & 0x0824_0000,
+        0x0824_0000,
+        "0x25 with clear bits must not clear local trio flags"
+    );
+    world.get_mut(local).unwrap().entity_flags &= !0x0824_0000;
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(7, 100, 100, 33, 44, 0xF0),
+        2,
+    );
+    assert_eq!(
+        world.get(local).unwrap().entity_flags & 0x0824_0000,
+        0,
+        "0x25 with set bits must not set local trio flags"
+    );
+}
+
+#[test]
+fn pos_min_percent_life_has_implicit_attr1_baseline() {
+    // TASK-11-05-05 AC-4: the client forces attr 1 = 100 for non-local entities
+    // (`VA 0x004e4946..0x004e4955`); `WorldEntity` stores life as a percent, so
+    // the baseline is implicit and no `attr_1` field exists.
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::new();
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(10, (4 << 16) | 1, 100, 100, "Mob", 4, 0, 100, 0, 0),
+        0,
+    );
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(10, 100, 100, 73, 0, 0x10),
+        1,
+    );
+    let entity = world.get(world.get_by_dw_id(10).unwrap()).unwrap();
+    assert_eq!(
+        entity.life_percent, 73,
+        "percent life is the denominator-free representation of attr 1 = 100"
+    );
+}
