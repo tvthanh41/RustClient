@@ -31,7 +31,7 @@
 | **FEAT-18** | Lua Scripting VM & SmartEsc Hotkeys | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-18/INDEX.md` (Pending initialization) |
 | **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-19/INDEX.md` (Pending initialization) |
 | **FEAT-20** | Integration Bug Fixes & Infrastructure | 1 | 0 | 1 | 0 | [`docs/tasks/FEAT-20/INDEX.md`](FEAT-20/INDEX.md) |
-| **TOTAL** | **20 Major Subsystems** | **139** | **86** | **1** | **53** | *(Estimated ~588.5 work hours)* |
+| **TOTAL** | **20 Major Subsystems** | **139** | **85** | **1** | **53** | *(Estimated ~588.5 work hours)* |
 
 > **Totals note (`2026-11-11`):** recomputed from the per-feature rows during the `Task-11-05-03` fix
 > review — the FEAT-11 row had drifted to `16/6/0/9` (which sums to 15), so the previous `130/77/1/52`
@@ -39,11 +39,15 @@
 > `136/82/1/53` (FEAT-11 `21/10/0/11`). Re-recomputed again after the `Task-11-05-05` fix review:
 > `138/82/1/55` (FEAT-11 `23/10/0/13`; new `Task-11-05-15..16`). Re-recomputed after `Task-11-05-06`:
 > `138/83/1/54` (FEAT-11 `23/11/0/12`). Re-recomputed after the second `Task-11-05-05` fix-review pass:
-> `139/84/1/55` (FEAT-11 `24/11/0/13`; new `Task-11-05-17`). Re-recomputed after `Task-11-05-07`:
-> `139/85/1/54` (FEAT-11 `24/12/0/12`). The `Task-11-05-07` fix review found only
+> `139/83/1/55` (FEAT-11 `24/11/0/13`; new `Task-11-05-17`). Re-recomputed after `Task-11-05-07`:
+> `139/84/1/54` (FEAT-11 `24/12/0/12`). The `Task-11-05-07` fix review found only
 > documentation/comment issues — fixed in-review (framework §6.1), so no task-count change.
-> Re-recomputed after `Task-11-05-10` (the `0x24` `+0x10b` title guard): `139/86/1/53`
-> (FEAT-11 `24/13/0/11`).
+> Re-recomputed after `Task-11-05-10` (the `0x24` `+0x10b` title guard): `139/85/1/53`
+> (FEAT-11 `24/13/0/11`). **Correction (`2026-11-11`, `Task-11-05-10` fix review):** the TOTAL
+> row's Completed cell had drifted `+1` since the `Task-11-05-17` recomputation — that entry and
+> the two after it had read `139/84/1/55`, `139/85/1/54` and `139/86/1/53` where the per-feature
+> rows sum to `85+1+53 = 139`. The live row and the two stale figures above were corrected
+> in-review (doc-only, framework §6.1).
 
 ---
 

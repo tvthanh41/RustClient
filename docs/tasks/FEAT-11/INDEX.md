@@ -171,6 +171,19 @@ documentation/comment issues, which were **fixed in-review** per framework §6.1
 `player_tests.rs:140` → `aux_0c`. The stale §6.3 rows of [`REVIEW-Task-11-05.md`](REVIEW-Task-11-05.md)
 were corrected to `[x] Completed` in the same pass.
 
+### 2.8 Task-11-05-10 Fix Review (`2026-11-11`)
+
+Fix review of commit `c9f9642` (no separate review document) — the `0x24` `+0x10b` non-empty title
+guard is **accepted**: the canonical `z_unpacked.exe` digest was re-verified, the guard block
+`0x004e320b..0x004e325a` re-disassembled exactly as cited, whole-handler scans
+(`0x4e3050..0x4e47b0`, `0x4e2a90..0x4e3046`) confirmed `npc+0x33f4` has no writer outside the
+guarded block and `0x23` carries none, and the Rust guard is exactly equivalent to the client's
+first-byte test (`read_fixed_tcvn3_str` trims at the first NUL; the writer zero-fills the rest).
+Gates re-run green (31/13 targeted, workspace/clippy/fmt). One Low doc-only finding — the
+`MASTER_TASK_INDEX` TOTAL Completed cell read `86` where the per-feature rows sum to `85` (a `+1`
+drift carried since the `Task-11-05-17` recomputation) — was **fixed in-review** per framework
+§6.1 (no sub-task).
+
 ---
 
 ## 3. Dependency Graph & Execution Order
