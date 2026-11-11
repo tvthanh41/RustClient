@@ -1300,7 +1300,16 @@ fn player_normal_sync_mirror_from(p: &S2cPlayerNormalSync) -> PlayerNormalSyncMi
 
 /// `0x23` applies `+0x23` through attribute 2 (`VA 0x004e2d5b..0x004e2d6f`, the same
 /// attribute that carries life in `0x25`/`0x6d`/`0x7e`). `+0x1f` is the matching 32-bit
-/// maximum; the percent conversion is inferred from the paired dwords.
+/// maximum; the percent conversion is **inferred**, not binary-verified (U-3,
+/// `Task-11-05-07` LOW-3):
+///
+/// - `[npc+0x38a8]` (written from `+0x1f` at `0x004e2c79`) is **recomputed** by
+///   `FUN_004aa1d0` from a per-`(camp, level)` `u16` table and consumed as a base
+///   value in percentage scaling (`0x511c59: cmp [eax+0x38a8],0x2710`,
+///   `0x511cb3: imul ecx,[eax+0x38a8]`);
+/// - the `0x25`/`0x6d` handlers write attr 1 = 100 + attr 2 = life byte, while
+///   `0x23` writes attr 2 = a full dword with no attr-1 write, so the percent
+///   model is an inference pending the U-3 probe.
 fn player_life_percent(p: &S2cPlayerNormalSync) -> u8 {
     if p.field_1f == 0 {
         return 100;

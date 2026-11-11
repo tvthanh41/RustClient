@@ -241,6 +241,9 @@ pub struct WorldEntity {
     pub kind: NpcKind,
     pub series: FiveElementSeries,
     pub camp: u8,
+    /// `m_CurrentCamp` (`KNpc+0xab`). Written from `0x23`/`0x24` `camp` but not yet
+    /// read by any production consumer (only tests).
+    /// `TODO(FEAT-11-06A)`: consumed by the relation/nameplate consumer in the visual bridge.
     pub current_camp: u8,
     pub name: String,
     /// Player title (`KNpc+0x33f4`). **`0x23` carries no title** (review MEDIUM-2,
@@ -309,6 +312,8 @@ pub struct WorldEntity {
     pub duration_ticks: u32,
     /// Raw `0x6d` `S2C_NpcMinSync` state flags (`life_percent`/`dir` are applied
     /// separately). `camp_raw` stays unapplied, see `TODO(FEAT-11-05D)`.
+    /// Written by the `0x6d` handler; read only by tests so far.
+    /// `TODO(FEAT-11-06A)`: consume the `0x6d` flag word in the relation layer.
     pub min_flags: NpcMinFlags,
     /// `m_SubWorldIndex` (`+0x50`). `0x25` skips the whole handler when negative
     /// (`VA 0x004e4903 cmp dword [entity+0x50],0`). The single-subworld

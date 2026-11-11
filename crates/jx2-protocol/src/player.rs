@@ -129,10 +129,20 @@ pub struct S2cPlayerNormalSync {
     pub level: u8,
     /// `m_Camp` (`+0x0a`).
     pub camp: u8,
+    /// `+0x0b` raw byte. Never read by `FUN_004e2a90`
+    /// (`z_unpacked.exe` `VA 0x004e2a90..0x004e3046`); kept for byte-exact framing.
     pub raw_0b: u8,
-    pub raw_0c: u8,
-    /// 64-bit experience (`+0x0d`, read as two dwords by the client).
-    pub exp: i64,
+    /// `+0x0c` — forwarded to `FUN_0053cdc0(player+0x5da0, +0x0c)` and stored at
+    /// `KNpc+0x210` (`z_unpacked.exe` `VA 0x004e2dc4..0x004e2de0`). Semantics
+    /// unresolved; kept raw and never interpreted as gameplay state
+    /// (review LOW-1, `Task-11-05-07`).
+    pub aux_0c: u8,
+    /// `+0x0d` low 32-bit experience dword (`-> KNpc+0x38a0`,
+    /// `VA 0x004e2c5e`; review LOW-2, `Task-11-05-07`).
+    pub exp_low: u32,
+    /// `+0x11` high 32-bit experience dword (`-> KNpc+0x38a4`,
+    /// `VA 0x004e2c67`). Two independent 32-bit fields, never one `i64`.
+    pub exp_high: u32,
     /// Five `u16` stats at `+0x15..+0x1f` (semantics not individually confirmed).
     pub stat_15: u16,
     pub stat_17: u16,
@@ -146,7 +156,11 @@ pub struct S2cPlayerNormalSync {
     /// Current mana (`+0x2b`, applied as attribute `0xf` by the client).
     pub mana: u32,
     pub field_2f: u16,
-    pub field_31: u16,
+    /// `+0x31` — applied as attribute `0x11` on the player-template container
+    /// (`movsx ecx, WORD PTR [eax+0x31]` then `push 0x11`, `VA 0x004e2d8f..0x004e2d99`).
+    /// Stored raw; never interpreted as gameplay state
+    /// (review LOW-1, `Task-11-05-07`).
+    pub attr_11_raw: u16,
     pub field_33: u16,
     // Vị trí không gian
     pub map_x: i32,
@@ -236,8 +250,9 @@ impl EncodePacket for S2cPlayerNormalSync {
         writer.write_u8(self.level);
         writer.write_u8(self.camp);
         writer.write_u8(self.raw_0b);
-        writer.write_u8(self.raw_0c);
-        writer.write_i64_le(self.exp);
+        writer.write_u8(self.aux_0c);
+        writer.write_u32_le(self.exp_low);
+        writer.write_u32_le(self.exp_high);
 
         writer.write_u16_le(self.stat_15);
         writer.write_u16_le(self.stat_17);
@@ -250,7 +265,7 @@ impl EncodePacket for S2cPlayerNormalSync {
         writer.write_u32_le(self.field_27);
         writer.write_u32_le(self.mana);
         writer.write_u16_le(self.field_2f);
-        writer.write_u16_le(self.field_31);
+        writer.write_u16_le(self.attr_11_raw);
         writer.write_u16_le(self.field_33);
 
         // Map block
@@ -310,8 +325,9 @@ impl DecodePacket for S2cPlayerNormalSync {
         let level = reader.read_u8()?;
         let camp = reader.read_u8()?;
         let raw_0b = reader.read_u8()?;
-        let raw_0c = reader.read_u8()?;
-        let exp = reader.read_i64_le()?;
+        let aux_0c = reader.read_u8()?;
+        let exp_low = reader.read_u32_le()?;
+        let exp_high = reader.read_u32_le()?;
 
         let stat_15 = reader.read_u16_le()?;
         let stat_17 = reader.read_u16_le()?;
@@ -324,7 +340,7 @@ impl DecodePacket for S2cPlayerNormalSync {
         let field_27 = reader.read_u32_le()?;
         let mana = reader.read_u32_le()?;
         let field_2f = reader.read_u16_le()?;
-        let field_31 = reader.read_u16_le()?;
+        let attr_11_raw = reader.read_u16_le()?;
         let field_33 = reader.read_u16_le()?;
 
         let map_x = reader.read_i32_le()?;
@@ -361,8 +377,9 @@ impl DecodePacket for S2cPlayerNormalSync {
             level,
             camp,
             raw_0b,
-            raw_0c,
-            exp,
+            aux_0c,
+            exp_low,
+            exp_high,
             stat_15,
             stat_17,
             stat_19,
@@ -373,7 +390,7 @@ impl DecodePacket for S2cPlayerNormalSync {
             field_27,
             mana,
             field_2f,
-            field_31,
+            attr_11_raw,
             field_33,
             map_x,
             map_y,

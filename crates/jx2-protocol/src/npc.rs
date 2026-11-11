@@ -1080,7 +1080,7 @@ impl NpcNormalEquipRaw {
 /// - `+0x09..+0x11`: `PackedNpcPosition` (`dw1`, `dw2`)
 /// - `+0x11..+0x13`: 2-byte alignment padding
 /// - `+0x13..+0x17`: `npc_setting_idx` (`u32`)
-/// - `+0x17`: `kind` (`u8`), `+0x18`: `series` (`i8`)
+/// - `+0x17`: `kind` (`u8`), `+0x18`: `series` (`i8`, unresolved U-4 — see field doc)
 /// - `+0x19..+0x3a`: `equipment: NpcNormalEquipRaw` (33 bytes)
 /// - `+0x3a..+0x3c`: `state_flags` (`u16`), `+0x3c`: `state_byte` (`u8` -> `0x875200` initial command)
 /// - `+0x3d..+0x42`: `stats_3d_41` (`[u8; 5]`), `+0x42`: `camp` (`u8` -> `KNpc::m_Camp`)
@@ -1101,6 +1101,9 @@ pub struct S2cNpcNormalSync {
     pub position: PackedNpcPosition,
     pub npc_setting_idx: u32,
     pub kind: u8,
+    /// `+0x18` -> `KNpc+0xa8`; the same slot `0x23` `+0x08` fills with the body
+    /// figure id. Figure-vs-five-element-series is unresolved (U-4); do not rename
+    /// until verified (`Task-11-05-07` LOW-5).
     pub series: i8,
     pub equipment: NpcNormalEquipRaw,
     pub state_flags: u16,

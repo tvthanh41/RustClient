@@ -21,7 +21,7 @@
 | **FEAT-08** | Typography, TCVN3 & Rich-Text | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
 | **FEAT-09** | SFX Audio System & BGM Streamer | 4 | 4 | 0 | 0 | [`docs/tasks/FEAT-09/INDEX.md`](FEAT-09/INDEX.md) |
 | **FEAT-10** | DawnUI Widget Framework (57 controls) | 14 | 14 | 0 | 0 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-10/RE-FINDINGS.md) |
-| **FEAT-11** | World Entity Simulation & State Machine | 24 | 11 | 0 | 13 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
+| **FEAT-11** | World Entity Simulation & State Machine | 24 | 12 | 0 | 12 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
 | **FEAT-12** | Movement, A* Pathfinding & Latency Compensation | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-12/INDEX.md` (Pending initialization) |
 | **FEAT-13** | Combat, Martial Arts Skills & Missiles | 7 | 0 | 0 | 7 | `docs/tasks/FEAT-13/INDEX.md` (Pending initialization) |
 | **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 6 | 0 | 0 | 6 | `docs/tasks/FEAT-14/INDEX.md` (Pending initialization) |
@@ -31,7 +31,7 @@
 | **FEAT-18** | Lua Scripting VM & SmartEsc Hotkeys | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-18/INDEX.md` (Pending initialization) |
 | **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-19/INDEX.md` (Pending initialization) |
 | **FEAT-20** | Integration Bug Fixes & Infrastructure | 1 | 0 | 1 | 0 | [`docs/tasks/FEAT-20/INDEX.md`](FEAT-20/INDEX.md) |
-| **TOTAL** | **20 Major Subsystems** | **139** | **84** | **1** | **55** | *(Estimated ~588.5 work hours)* |
+| **TOTAL** | **20 Major Subsystems** | **139** | **85** | **1** | **54** | *(Estimated ~588.5 work hours)* |
 
 > **Totals note (`2026-11-11`):** recomputed from the per-feature rows during the `Task-11-05-03` fix
 > review — the FEAT-11 row had drifted to `16/6/0/9` (which sums to 15), so the previous `130/77/1/52`
@@ -39,7 +39,8 @@
 > `136/82/1/53` (FEAT-11 `21/10/0/11`). Re-recomputed again after the `Task-11-05-05` fix review:
 > `138/82/1/55` (FEAT-11 `23/10/0/13`; new `Task-11-05-15..16`). Re-recomputed after `Task-11-05-06`:
 > `138/83/1/54` (FEAT-11 `23/11/0/12`). Re-recomputed after the second `Task-11-05-05` fix-review pass:
-> `139/84/1/55` (FEAT-11 `24/11/0/13`; new `Task-11-05-17`).
+> `139/84/1/55` (FEAT-11 `24/11/0/13`; new `Task-11-05-17`). Re-recomputed after `Task-11-05-07`:
+> `139/85/1/54` (FEAT-11 `24/12/0/12`).
 
 ---
 
@@ -95,5 +96,6 @@
   - ✅ **Task-11-05-06** (`[x]`, 2026-11-11): cmd-8 death-cast side effects (review MEDIUM-4) — `apply_cmd8_death_cast` shared by `0x26` cmd 8 and `0x2a`: life attr 2 = 1, `attr_c1 = 0`, `attr_c2 = 0`, `map_z = 0`, `[+0xf0] |= 2`, entity flag `0x80`, doing `Skill`, frames `0x36` (`FUN_004a2a60`, `VA 0x004a2a60..0x004a2ef2`); detached-entity gate records `stats.skipped_detached` instead of silently skipping; `DEATH_PURGE_BUFF_ID_RANGES` exported for `TODO(FEAT-13-BUFFS)`. 4 seam tests (30 `network_sync_tests`), workspace/clippy/fmt clean.
   - 🔎 **Task-11-05-05 second fix review (`2026-11-11`)**: re-accepted commit `2f04e33` (all trio/attr-1 addresses re-disassembled; 30/30 targeted, workspace/clippy/fmt clean) and opened **Task-11-05-17** (Medium — the `+0xf8` mirror stores the raw `flags2` word, but the client stores only the 4-bit `mode_val` nibble `(flags2 >> 1) & 0xf` at `VA 0x004e4918`; `flag0` is transient; U-9 owns the `KNpc+0xf8` reader probe at `VA 0x004ae23f..0x004ae26f`).
   - 🆕 **Task-11-05-17** (`[ ]`, 2026-11-11): [`0x25 flags2 mirror fidelity`](FEAT-11/Task-11-05-17.md) — rename `WorldEntity.flags2` → `mode_val: u8`, store the nibble for every entity, correct the `+0xf8` docs in `RE-FINDINGS`/`Task-11-05` (dated, no silent overwrite), and record U-9; wire `u16` unchanged.
+  - ✅ **Task-11-05-07** (`[x]`, 2026-11-11): LOW-1..LOW-5 batch (review LOW findings) — `+0x31` → `attr_11_raw` (attribute `0x11`), `+0x0c` → `aux_0c` (`FUN_0053cdc0`/`npc+0x210`), `exp: i64` split into `exp_low`/`exp_high` (wire-identical), `player_life_percent` counter-evidence + U-3, TODO anchors (`current_camp`/`min_flags` → `TODO(FEAT-11-06A)`, `initial_command_*` keeps `TODO(FEAT-11-05I)`), `series` U-4 doc. 2 new seam tests (13 `player_tests`, 30 `network_sync_tests`), workspace/clippy/fmt clean. No wire/behaviour change.
   - RE Evidence: [`docs/tasks/FEAT-11/RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md); detailed plan: [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md).
 

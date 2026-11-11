@@ -67,8 +67,9 @@ fn player_normal_sync_identity_offsets() {
         level: 87,
         camp: 5,
         raw_0b: 0x0B,
-        raw_0c: 0x0C,
-        exp: 0,
+        aux_0c: 0x0C,
+        exp_low: 0,
+        exp_high: 0,
         stat_15: 0,
         stat_17: 0,
         stat_19: 0,
@@ -79,7 +80,7 @@ fn player_normal_sync_identity_offsets() {
         field_27: 0,
         mana: 0,
         field_2f: 0,
-        field_31: 0,
+        attr_11_raw: 0,
         field_33: 0,
         map_x: 0,
         map_y: 0,
@@ -146,8 +147,9 @@ fn player_normal_sync_roundtrip_identity() {
         level: 99,
         camp: 0x22,
         raw_0b: 0x33,
-        raw_0c: 0x44,
-        exp: 987_654_321_012_345i64, // 64-bit exp
+        aux_0c: 0x44,
+        exp_low: 0x30F6_FE79,  // low dword of legacy 987_654_321_012_345
+        exp_high: 0x0003_8244, // high dword of legacy 987_654_321_012_345
         stat_15: 45,
         stat_17: 150,
         stat_19: 120,
@@ -158,7 +160,7 @@ fn player_normal_sync_roundtrip_identity() {
         field_27: 220,
         mana: 280,
         field_2f: 300,
-        field_31: 210,
+        attr_11_raw: 210,
         field_33: 42,
         map_x: 1580,
         map_y: 3240,
@@ -208,10 +210,11 @@ fn player_normal_sync_roundtrip_identity() {
     assert_eq!(bytes[0x08], 1, "raw figure byte must be preserved");
     assert_eq!(bytes[0x09], 99, "raw level byte must be preserved");
 
-    // Verify 64-bit exp at +0x0d
-    let exp_bytes = &bytes[0x0d..0x15];
-    let exp_val = i64::from_le_bytes(exp_bytes.try_into().unwrap());
-    assert_eq!(exp_val, 987_654_321_012_345i64);
+    // Verify the split exp dwords at +0x0d (low) and +0x11 (high).
+    let exp_lo = u32::from_le_bytes(bytes[0x0d..0x11].try_into().unwrap());
+    let exp_hi = u32::from_le_bytes(bytes[0x11..0x15].try_into().unwrap());
+    assert_eq!(exp_lo, 0x30F6_FE79);
+    assert_eq!(exp_hi, 0x0003_8244);
 
     // Verify the client's +0x0a camp and +0x23 life offsets.
     assert_eq!(bytes[0x0a], 0x22);
@@ -233,8 +236,9 @@ fn player_normal_sync_roundtrip_identity() {
     assert_eq!(decoded.level, packet.level);
     assert_eq!(decoded.camp, packet.camp);
     assert_eq!(decoded.raw_0b, packet.raw_0b);
-    assert_eq!(decoded.raw_0c, packet.raw_0c);
-    assert_eq!(decoded.exp, packet.exp);
+    assert_eq!(decoded.aux_0c, packet.aux_0c);
+    assert_eq!(decoded.exp_low, packet.exp_low);
+    assert_eq!(decoded.exp_high, packet.exp_high);
     assert_eq!(decoded.stat_15, packet.stat_15);
     assert_eq!(decoded.stat_17, packet.stat_17);
     assert_eq!(decoded.life, packet.life);
@@ -348,8 +352,9 @@ fn player_normal_sync_tail_offsets() {
         level: 1,
         camp: 0,
         raw_0b: 0,
-        raw_0c: 0,
-        exp: 0,
+        aux_0c: 0,
+        exp_low: 0,
+        exp_high: 0,
         stat_15: 0,
         stat_17: 0,
         stat_19: 0,
@@ -360,7 +365,7 @@ fn player_normal_sync_tail_offsets() {
         field_27: 0,
         mana: 0,
         field_2f: 0,
-        field_31: 0,
+        attr_11_raw: 0,
         field_33: 0,
         map_x: 0,
         map_y: 0,
@@ -448,8 +453,9 @@ fn player_normal_sync_tail_roundtrip() {
         level: 77,
         camp: 9,
         raw_0b: 0x11,
-        raw_0c: 0x22,
-        exp: 123_456_789,
+        aux_0c: 0x22,
+        exp_low: 123_456_789,
+        exp_high: 0,
         stat_15: 10,
         stat_17: 20,
         stat_19: 30,
@@ -460,7 +466,7 @@ fn player_normal_sync_tail_roundtrip() {
         field_27: 800,
         mana: 700,
         field_2f: 600,
-        field_31: 500,
+        attr_11_raw: 500,
         field_33: 400,
         map_x: 1234,
         map_y: 5678,
@@ -530,8 +536,9 @@ fn player_normal_sync_string_slots() {
         level: 60,
         camp: 3,
         raw_0b: 0,
-        raw_0c: 0,
-        exp: 0,
+        aux_0c: 0,
+        exp_low: 0,
+        exp_high: 0,
         stat_15: 0,
         stat_17: 0,
         stat_19: 0,
@@ -542,7 +549,7 @@ fn player_normal_sync_string_slots() {
         field_27: 0,
         mana: 50,
         field_2f: 0,
-        field_31: 0,
+        attr_11_raw: 0,
         field_33: 0,
         map_x: 0,
         map_y: 0,
@@ -639,8 +646,9 @@ fn player_normal_sync_string_roundtrip() {
         level: 88,
         camp: 1,
         raw_0b: 0,
-        raw_0c: 0,
-        exp: 77_000,
+        aux_0c: 0,
+        exp_low: 77_000,
+        exp_high: 0,
         stat_15: 0,
         stat_17: 0,
         stat_19: 0,
@@ -651,7 +659,7 @@ fn player_normal_sync_string_roundtrip() {
         field_27: 0,
         mana: 120,
         field_2f: 0,
-        field_31: 0,
+        attr_11_raw: 0,
         field_33: 0,
         map_x: 0,
         map_y: 0,
@@ -716,4 +724,161 @@ fn player_normal_sync_string_roundtrip() {
     let mut writer4 = PacketWriter::new();
     long_decoded.encode(&mut writer4).unwrap();
     assert_eq!(writer4.freeze(), long_bytes);
+}
+
+/// AC-1 (Task-11-05-07 LOW-1): `+0x31` is `attr_11_raw` (applied as attribute
+/// `0x11`, `VA 0x004e2d8f..0x004e2d99`) and `+0x0c` is `aux_0c` (forwarded to
+/// `FUN_0053cdc0` and stored at `KNpc+0x210`, `VA 0x004e2dc4..0x004e2de0`);
+/// `raw_0b` remains documented as never read by `FUN_004e2a90`. The rename
+/// changes no wire byte: the frame stays exactly 273 bytes.
+#[test]
+fn player_normal_sync_low_field_names() {
+    let packet = S2cPlayerNormalSync {
+        player_id: 0x0707_0707,
+        sex: 1,
+        figure: 0,
+        level: 10,
+        camp: 1,
+        raw_0b: 0x0B,
+        aux_0c: 0x0C,
+        exp_low: 0,
+        exp_high: 0,
+        stat_15: 0,
+        stat_17: 0,
+        stat_19: 0,
+        stat_1b: 0,
+        stat_1d: 0,
+        field_1f: 0,
+        life: 0,
+        field_27: 0,
+        mana: 0,
+        field_2f: 0,
+        attr_11_raw: 0xABCD,
+        field_33: 0,
+        map_x: 0,
+        map_y: 0,
+        sub_world_id: 0,
+        attr_2_payload: 0,
+        attr_3_payload: 0,
+        tong_name: String::new(),
+        tong_title: String::new(),
+        tong_field: 0,
+        tong_flag: 0,
+        stall_name: String::new(),
+        name: String::new(),
+        secondary_name: String::new(),
+        feature_flags: 0,
+        player_word_ee: 0,
+        money_candidate: MoneyCandidate::default(),
+        stat_f9: 0,
+        stat_fd: 0,
+        stat_101: 0,
+        stat_105: 0,
+        stat_109: 0,
+        tong_name_id: 0,
+    };
+
+    let mut writer = PacketWriter::new();
+    packet.encode(&mut writer).unwrap();
+    let bytes = writer.freeze();
+    assert_eq!(bytes.len(), 273, "LOW-1 rename must not resize the frame");
+
+    // `+0x0c` carries the aux byte; `+0x0b` stays raw and unread.
+    assert_eq!(bytes[0x0b], 0x0B, "raw_0b must stay at +0x0b");
+    assert_eq!(bytes[0x0c], 0x0C, "aux_0c must stay at +0x0c");
+    // `+0x31` carries attribute 0x11 as one little-endian word.
+    assert_eq!(
+        u16::from_le_bytes([bytes[0x31], bytes[0x32]]),
+        0xABCD,
+        "attr_11_raw must stay at +0x31"
+    );
+
+    // Decode round-trip preserves both raw fields and the frame is byte-identical.
+    let mut reader = PacketReader::new(&bytes);
+    let decoded = S2cPlayerNormalSync::decode(&mut reader).unwrap();
+    assert_eq!(decoded.aux_0c, 0x0C);
+    assert_eq!(decoded.attr_11_raw, 0xABCD);
+    assert_eq!(decoded.raw_0b, 0x0B);
+    let mut writer2 = PacketWriter::new();
+    decoded.encode(&mut writer2).unwrap();
+    assert_eq!(writer2.freeze(), bytes);
+}
+
+/// AC-2 (Task-11-05-07 LOW-2): `exp` is two independent `u32` dwords —
+/// `exp_low` at `+0x0d` (`-> KNpc+0x38a0`, `VA 0x004e2c5e`) then `exp_high` at
+/// `+0x11` (`-> KNpc+0x38a4`, `VA 0x004e2c67`). Order is low dword first; the
+/// 8 wire bytes are unchanged by the split.
+#[test]
+fn player_normal_sync_exp_split_offsets() {
+    let packet = S2cPlayerNormalSync {
+        player_id: 0x0E07_0E07,
+        sex: 2,
+        figure: 1,
+        level: 20,
+        camp: 2,
+        raw_0b: 0,
+        aux_0c: 0,
+        exp_low: 0xAABB_CCDD,
+        exp_high: 0x1122_3344,
+        stat_15: 0,
+        stat_17: 0,
+        stat_19: 0,
+        stat_1b: 0,
+        stat_1d: 0,
+        field_1f: 0,
+        life: 0,
+        field_27: 0,
+        mana: 0,
+        field_2f: 0,
+        attr_11_raw: 0,
+        field_33: 0,
+        map_x: 0,
+        map_y: 0,
+        sub_world_id: 0,
+        attr_2_payload: 0,
+        attr_3_payload: 0,
+        tong_name: String::new(),
+        tong_title: String::new(),
+        tong_field: 0,
+        tong_flag: 0,
+        stall_name: String::new(),
+        name: String::new(),
+        secondary_name: String::new(),
+        feature_flags: 0,
+        player_word_ee: 0,
+        money_candidate: MoneyCandidate::default(),
+        stat_f9: 0,
+        stat_fd: 0,
+        stat_101: 0,
+        stat_105: 0,
+        stat_109: 0,
+        tong_name_id: 0,
+    };
+
+    let mut writer = PacketWriter::new();
+    packet.encode(&mut writer).unwrap();
+    let bytes = writer.freeze();
+    assert_eq!(bytes.len(), 273, "exp split must not resize the frame");
+
+    // Low dword first at +0x0d, high dword second at +0x11.
+    assert_eq!(
+        u32::from_le_bytes(bytes[0x0d..0x11].try_into().unwrap()),
+        0xAABB_CCDD,
+        "exp_low must stay at +0x0d"
+    );
+    assert_eq!(
+        u32::from_le_bytes(bytes[0x11..0x15].try_into().unwrap()),
+        0x1122_3344,
+        "exp_high must stay at +0x11"
+    );
+
+    // A decode -> encode cycle is byte-identical (wire compatibility).
+    let mut reader = PacketReader::new(&bytes);
+    let decoded = S2cPlayerNormalSync::decode(&mut reader).unwrap();
+    assert!(reader.is_empty());
+    assert_eq!(decoded.exp_low, 0xAABB_CCDD);
+    assert_eq!(decoded.exp_high, 0x1122_3344);
+    let mut writer2 = PacketWriter::new();
+    decoded.encode(&mut writer2).unwrap();
+    assert_eq!(writer2.freeze(), bytes);
 }
