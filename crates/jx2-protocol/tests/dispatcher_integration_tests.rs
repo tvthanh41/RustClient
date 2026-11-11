@@ -78,9 +78,9 @@ fn test_dispatcher_dispatch_all_s2c_types() {
         tong_title: "Phương Trượng".to_string(),
         tong_field: 99999,
         tong_flag: 1,
-        title: "Võ Lâm Minh Chủ".to_string(),
+        stall_name: "Sạp hàng".to_string(),
         name: "Tiêu Phong".to_string(),
-        nick_name: "Kiều Phong".to_string(),
+        secondary_name: "Kiều Phong".to_string(),
         feature_flags: 0x55,
         player_word_ee: 0x2021,
         money_candidate: MoneyCandidate {
@@ -445,9 +445,9 @@ fn test_dispatcher_e2e_integration_with_jx2_net() {
         tong_title: "Phương Trượng".to_string(),
         tong_field: 99999,
         tong_flag: 1,
-        title: "Võ Lâm Minh Chủ".to_string(),
+        stall_name: "Sạp hàng".to_string(),
         name: "Tiêu Phong".to_string(),
-        nick_name: "Kiều Phong".to_string(),
+        secondary_name: "Kiều Phong".to_string(),
         feature_flags: 0x55,
         player_word_ee: 0x2021,
         money_candidate: MoneyCandidate {

@@ -313,6 +313,11 @@ Corrected 2026-11-10: `+0x09` and `+0x0d` pack **per-axis 24-bit coordinates** r
 - The `[npc+0x4c] == method` gate inside `FUN_0050f6f0` remains **U-2**.
 - `0x23` carries **no** five-element series and **no** custom title; title arrives only through
   `0x24` `+0x10b`.
+- **Remediated `2026-11-11` (`Task-11-05-03`):** the Rust `S2cPlayerNormalSync` now names `+0x8c`
+  `stall_name`, `+0xac` `name` and `+0xcc` `secondary_name` (no `title`/`nick_name` field remains);
+  `WorldEntity.secondary_name` is filled by both producers (`0x23` `+0xcc` and `0x24` `+0xcb`, the
+  same `KNpc+0x2ac` slot), and no `0x23` code path writes `entity.title` — a `0x24` title survives
+  later `0x23` updates.
 
 ---
 

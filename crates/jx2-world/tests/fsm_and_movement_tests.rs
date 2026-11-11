@@ -37,6 +37,7 @@ fn create_test_entity(
         tong_name: String::new(),
         tong_title: String::new(),
         stall_name: String::new(),
+        secondary_name: String::new(),
         npc_res_type: "TestRes".into(),
         walk_speed,
         run_speed,

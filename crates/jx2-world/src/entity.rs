@@ -243,10 +243,22 @@ pub struct WorldEntity {
     pub camp: u8,
     pub current_camp: u8,
     pub name: String,
+    /// Player title (`KNpc+0x33f4`). **`0x23` carries no title** (review MEDIUM-2,
+    /// `Task-11-05-03`): this field is filled only by `0x24` `+0x10b`
+    /// (`apply_npc_normal`) and stays empty on a `0x23`-only spawn. `0x23` `+0x8c`
+    /// is the *stall* name and must never be copied here.
+    /// `TODO(FEAT-11-06A)`: consumed by the nameplate layer.
     pub title: String,
     pub tong_name: String,
     pub tong_title: String,
+    /// Stall name (`KNpc+0x1ec`, copied length at `KNpc+0x20c`). Filled by `0x23`
+    /// `+0x8c` and by `0x24` `+0xeb` (same buffer).
+    /// `TODO(FEAT-11-06A)`: consumed by the Task-11-06 stall/nameplate render.
     pub stall_name: String,
+    /// Secondary name (`KNpc+0x2ac` via `FUN_004abc00`). The same `KNpc+0x2ac` slot
+    /// is filled by both producers: `0x23` `+0xcc` and `0x24` `+0xcb`.
+    /// `TODO(FEAT-11-06A)`: consumed by the Task-11-06 nameplate fallback.
+    pub secondary_name: String,
     pub npc_res_type: String,
     pub walk_speed: u16,
     pub run_speed: u16,

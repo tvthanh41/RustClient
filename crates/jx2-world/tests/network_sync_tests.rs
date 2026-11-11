@@ -195,9 +195,9 @@ fn player_sync(id: u32, name: &str) -> ServerPacket {
         tong_title: "Đệ tử".to_string(),
         tong_field: 0,
         tong_flag: 0,
-        title: "Danh hiệu".to_string(),
+        stall_name: "Sạp".to_string(),
         name: name.to_string(),
-        nick_name: String::new(),
+        secondary_name: String::new(),
         feature_flags: 0,
         player_word_ee: 0,
         money_candidate: MoneyCandidate::default(),
@@ -366,6 +366,139 @@ fn player_normal_sync_keeps_anomalous_sex_raw() {
         .expect("anomalous sex must not reject the spawn");
     assert_eq!(entity.sex, 7);
     assert_eq!(RoleSex::from_wire(entity.sex), None);
+}
+
+/// AC-1/AC-2 (Task-11-05-03): a `0x23`-only spawn stores the stall name (`+0x8c`,
+/// `KNpc+0x1ec`) and the secondary name (`+0xcc`, `KNpc+0x2ac`) on the entity, leaves
+/// `title` empty (`0x23` carries no title — the client never writes one from this
+/// handler) and never writes the stall text into `title`. A duplicate `0x23` replaces
+/// the strings.
+#[test]
+fn player_normal_sync_string_slots() {
+    let mut world = WorldState::new(test_templates());
+    let mut handler = WorldSyncHandler::new();
+
+    // Fresh spawn: stall_name and secondary_name come from `+0x8c`/`+0xcc`.
+    let packet = match player_sync(70, "Pháp Sư") {
+        ServerPacket::PlayerNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.stall_name = "Sạp Bán Đạn".to_string();
+            inner.secondary_name = "Biệt Danh".to_string();
+            ServerPacket::PlayerNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    deliver(&mut world, &mut handler, packet, 0);
+    let key = world.local_player.expect("0x23 must bind the local player");
+    let entity = world.get(key).unwrap();
+    assert_eq!(entity.stall_name, "Sạp Bán Đạn");
+    assert_eq!(entity.secondary_name, "Biệt Danh");
+    assert_eq!(entity.name, "Pháp Sư");
+    assert_eq!(
+        entity.title, "",
+        "0x23 carries no title: a 0x23-only spawn must leave it empty"
+    );
+
+    // Duplicate `0x23` replaces the strings (requirement 6).
+    let update = match player_sync(70, "Pháp Sư") {
+        ServerPacket::PlayerNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.stall_name = "Sạp Mới".to_string();
+            inner.secondary_name = "Danh Phụ".to_string();
+            ServerPacket::PlayerNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    deliver(&mut world, &mut handler, update, 1);
+    let entity = world.get(key).unwrap();
+    assert_eq!(entity.stall_name, "Sạp Mới");
+    assert_eq!(entity.secondary_name, "Danh Phụ");
+    assert_eq!(entity.title, "", "a 0x23 update must never fill title");
+}
+
+/// AC-2 (Task-11-05-03): a title set by `0x24` `+0x10b` survives later `0x23` updates —
+/// `apply_player_fields` must not touch `entity.title` — while the stall/secondary names
+/// are refreshed from the `0x23` slots.
+#[test]
+fn player_normal_sync_keeps_title_from_0x24() {
+    let mut world = WorldState::new(test_templates());
+    let mut handler = WorldSyncHandler::new();
+
+    // The remote entity first arrives through `0x24`, which owns the title slot.
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(71, (4 << 16) | 10, 512, 512, "Hiệp Sĩ", 5, 1, 100, 0, 0),
+        0,
+    );
+    let key = world.get_by_dw_id(71).expect("0x24 must spawn the entity");
+    assert_eq!(world.get(key).unwrap().title, "Hiệp khách");
+
+    // A following `0x23` binds it as the local player and refreshes the stall /
+    // secondary strings but must NOT overwrite the `0x24` title.
+    let packet = match player_sync(71, "Hiệp Sĩ") {
+        ServerPacket::PlayerNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.stall_name = "Sạp 0x23".to_string();
+            inner.secondary_name = "Phụ 0x23".to_string();
+            ServerPacket::PlayerNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    deliver(&mut world, &mut handler, packet, 1);
+    let entity = world.get(key).unwrap();
+    assert_eq!(
+        entity.title, "Hiệp khách",
+        "0x23 must preserve the 0x24 title"
+    );
+    assert_eq!(
+        entity.stall_name, "Sạp 0x23",
+        "0x23 +0x8c fills the stall name"
+    );
+    assert_eq!(
+        entity.secondary_name, "Phụ 0x23",
+        "0x23 +0xcc fills the secondary name"
+    );
+    assert_eq!(entity.name, "Hiệp Sĩ");
+    assert_eq!(world.local_player, Some(key));
+}
+
+/// AC-3 (Task-11-05-03): `apply_npc_normal` copies the decoded `0x24` `+0xcb`
+/// secondary name into the same `WorldEntity.secondary_name` field that `0x23` `+0xcc`
+/// fills — two producers, one field.
+#[test]
+fn npc_normal_sync_applies_secondary_name() {
+    let mut world = WorldState::new(test_templates());
+    let mut handler = WorldSyncHandler::new();
+
+    let packet = match npc_spawn(72, (4 << 16) | 1, 256, 256, "Thợ Rèn", 1, 0, 100, 0, 0) {
+        ServerPacket::NpcNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.secondary_name = "Trọng Số Phụ".to_string();
+            ServerPacket::NpcNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    deliver(&mut world, &mut handler, packet, 0);
+    let key = world.get_by_dw_id(72).expect("0x24 must spawn the entity");
+    let entity = world.get(key).unwrap();
+    assert_eq!(
+        entity.secondary_name, "Trọng Số Phụ",
+        "0x24 +0xcb fills the same KNpc+0x2ac slot as 0x23 +0xcc"
+    );
+
+    // The `0x24` duplicate-update path replaces the secondary name as well.
+    let update = match npc_spawn(72, (4 << 16) | 1, 300, 300, "Thợ Rèn", 1, 0, 100, 0, 0) {
+        ServerPacket::NpcNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.secondary_name = "Phụ Mới".to_string();
+            ServerPacket::NpcNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    deliver(&mut world, &mut handler, update, 1);
+    let entity = world.get(key).unwrap();
+    assert_eq!(entity.secondary_name, "Phụ Mới");
 }
 
 /// AC-3: `on_player_normal_sync` copies the `0x23` tail into

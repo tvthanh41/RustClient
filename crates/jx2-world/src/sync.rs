@@ -221,6 +221,11 @@ impl WorldSyncHandler {
     /// five-element series is transmitted by `0x23`**, so `series` is never derived here
     /// (review HIGH-1): it stays `Unknown` on a `0x23`-only spawn and keeps whatever value
     /// an earlier `0x24` packet set.
+    ///
+    /// The string blocks are `+0x8c` **stall name** (`KNpc+0x1ec`), `+0xac` display
+    /// name (`KNpc+0x84`) and `+0xcc` **secondary name** (`KNpc+0x2ac`); `0x23`
+    /// carries **no title**, so the fresh-spawn literal leaves `title` empty and only
+    /// `0x24` `+0x10b` may fill it (review MEDIUM-2, `Task-11-05-03`).
     fn on_player_normal_sync(&mut self, world: &mut WorldState, p: &S2cPlayerNormalSync) {
         if let Some(key) = world.local_player {
             if let Some(entity) = world.get_mut(key) {
@@ -257,10 +262,17 @@ impl WorldSyncHandler {
             camp: p.camp,
             current_camp: current_camp_from_camp(p.camp),
             name: p.name.clone(),
-            title: p.title.clone(),
+            // `0x23` carries no title (review MEDIUM-2, `Task-11-05-03`): the title
+            // slot belongs to `0x24` `+0x10b` only. A `0x23`-only spawn stays empty
+            // and a title set earlier by `0x24` is never overwritten from `0x23`.
+            title: String::new(),
             tong_name: p.tong_name.clone(),
             tong_title: p.tong_title.clone(),
-            stall_name: String::new(),
+            // `+0x8c` is the stall name (`KNpc+0x1ec`) and `+0xcc` the secondary name
+            // (`KNpc+0x2ac`); the client copies both unconditionally (`strcpy` /
+            // `FUN_004abc00`), so the Rust side copies them unconditionally too.
+            stall_name: p.stall_name.clone(),
+            secondary_name: p.secondary_name.clone(),
             npc_res_type: String::new(),
             walk_speed: world.templates.player_walk_speed,
             run_speed: world.templates.player_run_speed,
@@ -373,6 +385,10 @@ impl WorldSyncHandler {
         entity.tong_name.clone_from(&p.tong_name);
         entity.tong_title.clone_from(&p.tong_title);
         entity.stall_name.clone_from(&p.stall_name);
+        // `0x24` `+0xcb` fills the same `KNpc+0x2ac` slot as `0x23` `+0xcc`
+        // (review MEDIUM-2, `Task-11-05-03`): both producers write the one
+        // `secondary_name` entity field.
+        entity.secondary_name.clone_from(&p.secondary_name);
         // The client applies the `+0x19..+0x3a` paperdoll block only for `m_Kind == 5`
         // (Player) at `VA 0x004e32d0`; kind 13 only latches one flag (`+0x57 & 1`).
         if p.kind == 5 {
@@ -1023,6 +1039,7 @@ impl WorldSyncHandler {
             tong_name: String::new(),
             tong_title: String::new(),
             stall_name: String::new(),
+            secondary_name: String::new(),
             npc_res_type: String::new(),
             walk_speed: 8,
             run_speed: 12,
@@ -1072,7 +1089,10 @@ impl WorldSyncHandler {
 /// Copies the `0x23` `Player` fields onto an existing local entity.
 ///
 /// Copies only the bytes `FUN_004e2a90` actually reads: `sex`/`figure`/`level`/`camp`
-/// plus the shared strings/stats. The five-element series is **never** derived from any
+/// plus the shared strings/stats. **`0x23` carries no title** (review MEDIUM-2,
+/// `Task-11-05-03`): `+0x8c` is the *stall* name and `+0xcc` the *secondary* name, so
+/// `entity.title` is deliberately left untouched here and stays owned by `0x24`
+/// `+0x10b`. The five-element series is **never** derived from any
 /// `0x23` byte — on a fresh spawn it stays `FiveElementSeries::Unknown` and on update the
 /// existing value is left untouched (it may have arrived through `0x24`).
 ///
@@ -1094,7 +1114,14 @@ fn apply_player_fields(entity: &mut WorldEntity, p: &S2cPlayerNormalSync) {
     if !p.name.is_empty() {
         entity.name.clone_from(&p.name);
     }
-    entity.title.clone_from(&p.title);
+    // `0x23` carries no title (review MEDIUM-2, `Task-11-05-03`): `+0x8c` is the
+    // stall name (`KNpc+0x1ec`, `VA 0x004e2eb9..0x004e2ee6`) and `+0xcc` the
+    // secondary name (`KNpc+0x2ac` via `FUN_004abc00`, `VA 0x004e2eec..0x004e2ef8`).
+    // The client copies both unconditionally, so Rust does too; the display-name
+    // empty guard is a deliberate Rust robustness deviation. A title set earlier by
+    // `0x24` `+0x10b` is preserved untouched across `0x23` updates.
+    entity.stall_name.clone_from(&p.stall_name);
+    entity.secondary_name.clone_from(&p.secondary_name);
     entity.tong_name.clone_from(&p.tong_name);
     entity.tong_title.clone_from(&p.tong_title);
     entity.life_percent = player_life_percent(p);

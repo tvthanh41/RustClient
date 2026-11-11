@@ -111,8 +111,9 @@ impl MoneyCandidate {
 /// 5 x `u16` stat block at `+0x15..+0x1f`, then four 32-bit fields (`+0x1f`, `+0x23` =
 /// current life via attribute 2, `+0x27`, `+0x2b` = current mana via attribute `0xf`),
 /// three `u16` fields, the map block, the `+0x3f/+0x43` attribute-payload dwords
-/// (**U-1**, review HIGH-2 — they are *not* money), the string blocks, and the named
-/// `+0xec..+0x110` tail. The previous `remain_point + 10 x u16 stats + PK` split
+/// (**U-1**, review HIGH-2 — they are *not* money), the string blocks (stall name /
+/// name / secondary name — **no title slot exists in `0x23`**, review MEDIUM-2), and
+/// the named `+0xec..+0x110` tail. The previous `remain_point + 10 x u16 stats + PK` split
 /// misaligned everything from `+0x15` onward.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct S2cPlayerNormalSync {
@@ -168,9 +169,21 @@ pub struct S2cPlayerNormalSync {
     pub tong_field: u32,
     /// `+0x8b` byte (guild flag).
     pub tong_flag: u8,
-    pub title: String,
+    /// `+0x8c..+0xac` **stall name**: the client `strcpy`s this into `KNpc+0x1ec`
+    /// (`m_szStallName`, copied length at `npc+0x20c`) — the same buffer `0x24`
+    /// `+0xeb` fills (`VA 0x004e2eb9..0x004e2ee6`). **`0x23` carries no title**: a
+    /// player title arrives only through `0x24` `+0x10b` (`KNpc+0x33f4`), so this
+    /// field must never be presented as one (review MEDIUM-2, `Task-11-05-03`).
+    pub stall_name: String,
+    /// `+0xac..+0xcc` display name: the client `strcpy`s it into `KNpc+0x84`
+    /// (`m_szName`, copied length at `npc+0xa4`) — the same buffer `0x24` `+0x12b`
+    /// fills (`VA 0x004e2b8f..0x004e2bc3`).
     pub name: String,
-    pub nick_name: String,
+    /// `+0xcc..+0xec` **secondary name**: the client copies it into `KNpc+0x2ac`
+    /// through `FUN_004abc00` (strncpy, 32 bytes; `VA 0x004e2eec..0x004e2ef8`) —
+    /// the same slot as `0x24` `+0xcb`. Not a "nickname": it shares the dedicated
+    /// secondary-name buffer and carries no title semantics.
+    pub secondary_name: String,
     /// `+0xec` feature-flag word: seven **global** booleans the client reads at
     /// `ds:0x9be5f9/fa/fb/fd/60a/610/614` (bits 0,1,2,4,5,6,7). These are global
     /// feature flags, **not** `WorldEntity.entity_flags`; the raw word is stored and
@@ -254,9 +267,9 @@ impl EncodePacket for S2cPlayerNormalSync {
         writer.write_fixed_tcvn3_str(&self.tong_title, 32);
         writer.write_u32_le(self.tong_field);
         writer.write_u8(self.tong_flag);
-        writer.write_fixed_tcvn3_str(&self.title, 32);
-        writer.write_fixed_tcvn3_str(&self.name, 32);
-        writer.write_fixed_tcvn3_str(&self.nick_name, 32);
+        writer.write_fixed_tcvn3_str(&self.stall_name, 32); // +0x8c..+0xac
+        writer.write_fixed_tcvn3_str(&self.name, 32); // +0xac..+0xcc
+        writer.write_fixed_tcvn3_str(&self.secondary_name, 32); // +0xcc..+0xec
 
         // Named tail +0xec..+0x110 (37 bytes; was the opaque extended_fields blob).
         writer.write_u16_le(self.feature_flags);
@@ -326,9 +339,9 @@ impl DecodePacket for S2cPlayerNormalSync {
         let tong_title = reader.read_fixed_tcvn3_str(32)?;
         let tong_field = reader.read_u32_le()?;
         let tong_flag = reader.read_u8()?;
-        let title = reader.read_fixed_tcvn3_str(32)?;
+        let stall_name = reader.read_fixed_tcvn3_str(32)?;
         let name = reader.read_fixed_tcvn3_str(32)?;
-        let nick_name = reader.read_fixed_tcvn3_str(32)?;
+        let secondary_name = reader.read_fixed_tcvn3_str(32)?;
 
         // Named tail +0xec..+0x110 (37 bytes; was the opaque extended_fields blob).
         let feature_flags = reader.read_u16_le()?;
@@ -371,9 +384,9 @@ impl DecodePacket for S2cPlayerNormalSync {
             tong_title,
             tong_field,
             tong_flag,
-            title,
+            stall_name,
             name,
-            nick_name,
+            secondary_name,
             feature_flags,
             player_word_ee,
             money_candidate,

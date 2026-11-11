@@ -90,9 +90,9 @@ fn player_normal_sync_identity_offsets() {
         tong_title: String::new(),
         tong_field: 0,
         tong_flag: 0,
-        title: String::new(),
+        stall_name: String::new(),
         name: String::new(),
-        nick_name: String::new(),
+        secondary_name: String::new(),
         feature_flags: 0,
         player_word_ee: 0,
         money_candidate: MoneyCandidate::default(),
@@ -169,9 +169,9 @@ fn player_normal_sync_roundtrip_identity() {
         tong_title: "Phương Trượng".to_string(),
         tong_field: 99999,
         tong_flag: 1,
-        title: "Võ Lâm Minh Chủ".to_string(),
+        stall_name: "Sạp hàng".to_string(),
         name: "Tiêu Phong".to_string(),
-        nick_name: "Kiều Phong".to_string(),
+        secondary_name: "Kiều Phong".to_string(),
         feature_flags: 0b1010_1101,
         player_word_ee: 0xBEEF,
         money_candidate: MoneyCandidate {
@@ -246,9 +246,9 @@ fn player_normal_sync_roundtrip_identity() {
     assert_eq!(decoded.attr_3_payload, packet.attr_3_payload);
     assert_eq!(decoded.tong_name, packet.tong_name);
     assert_eq!(decoded.tong_title, packet.tong_title);
-    assert_eq!(decoded.title, packet.title);
+    assert_eq!(decoded.stall_name, packet.stall_name);
     assert_eq!(decoded.name, packet.name);
-    assert_eq!(decoded.nick_name, packet.nick_name);
+    assert_eq!(decoded.secondary_name, packet.secondary_name);
     assert_eq!(decoded.feature_flags, packet.feature_flags);
     assert_eq!(decoded.player_word_ee, packet.player_word_ee);
     assert_eq!(decoded.money_candidate, packet.money_candidate);
@@ -371,9 +371,9 @@ fn player_normal_sync_tail_offsets() {
         tong_title: String::new(),
         tong_field: 0,
         tong_flag: 0,
-        title: String::new(),
+        stall_name: String::new(),
         name: String::new(),
-        nick_name: String::new(),
+        secondary_name: String::new(),
         feature_flags: 0xB7, // bits 0,1,2,4,5,7 — the seven observed global booleans
         player_word_ee: 0x5EE,
         money_candidate: MoneyCandidate {
@@ -471,9 +471,9 @@ fn player_normal_sync_tail_roundtrip() {
         tong_title: "Trưởng".to_string(),
         tong_field: 3,
         tong_flag: 1,
-        title: "Danh hiệu".to_string(),
+        stall_name: "Sạp bán đồ".to_string(),
         name: "Người chơi".to_string(),
-        nick_name: "Biệt danh".to_string(),
+        secondary_name: "Biệt danh".to_string(),
         feature_flags: 0xFFFF,
         player_word_ee: 0x1234,
         money_candidate: MoneyCandidate {
@@ -511,4 +511,209 @@ fn player_normal_sync_tail_roundtrip() {
     let mut writer2 = PacketWriter::new();
     decoded.encode(&mut writer2).unwrap();
     assert_eq!(writer2.freeze(), bytes);
+}
+
+/// AC-1 (Task-11-05-03): the `0x23` string blocks land at their exact wire offsets from
+/// `FUN_004e2a90` (`z_unpacked.exe`): `+0x8c..+0xac` is the **stall name** (`strcpy` ->
+/// `KNpc+0x1ec`, copied length at `npc+0x20c`, `VA 0x004e2eb9..0x004e2ee6`),
+/// `+0xac..+0xcc` the display name (`strcpy` -> `KNpc+0x84`, copied length at
+/// `npc+0xa4`, `VA 0x004e2b8f..0x004e2bc3`) and `+0xcc..+0xec` the **secondary name**
+/// (`FUN_004abc00` -> `KNpc+0x2ac`, `VA 0x004e2eec..0x004e2ef8`). `0x23` carries no
+/// title: the struct has no `title`/`nick_name` field (compiler-enforced) and `+0x8c`
+/// must never be presented as one (review MEDIUM-2, `Task-11-05-03`).
+#[test]
+fn player_normal_sync_string_slots() {
+    let packet = S2cPlayerNormalSync {
+        player_id: 0x5150_5150,
+        sex: 1,
+        figure: 1,
+        level: 60,
+        camp: 3,
+        raw_0b: 0,
+        raw_0c: 0,
+        exp: 0,
+        stat_15: 0,
+        stat_17: 0,
+        stat_19: 0,
+        stat_1b: 0,
+        stat_1d: 0,
+        field_1f: 0,
+        life: 100,
+        field_27: 0,
+        mana: 50,
+        field_2f: 0,
+        field_31: 0,
+        field_33: 0,
+        map_x: 0,
+        map_y: 0,
+        sub_world_id: 0,
+        attr_2_payload: 0,
+        attr_3_payload: 0,
+        tong_name: String::new(),
+        tong_title: String::new(),
+        tong_field: 0,
+        tong_flag: 0,
+        stall_name: "StallName".to_string(), // 9 ASCII bytes at +0x8c
+        name: "DisplayName".to_string(),     // 11 ASCII bytes at +0xac
+        secondary_name: "SecondaryName".to_string(), // 13 ASCII bytes at +0xcc
+        feature_flags: 0,
+        player_word_ee: 0,
+        money_candidate: MoneyCandidate::default(),
+        stat_f9: 0,
+        stat_fd: 0,
+        stat_101: 0,
+        stat_105: 0,
+        stat_109: 0,
+        tong_name_id: 0,
+    };
+
+    let mut writer = PacketWriter::new();
+    packet.encode(&mut writer).unwrap();
+    let bytes = writer.freeze();
+    assert_eq!(
+        bytes.len(),
+        273,
+        "string-slot rename must not resize the frame"
+    );
+
+    // +0x8c..+0xac: stall name (NUL-terminated, zero-padded to 32 bytes).
+    assert_eq!(
+        &bytes[0x8c..0x8c + 9],
+        b"StallName",
+        "+0x8c must carry the stall name"
+    );
+    assert_eq!(bytes[0x8c + 9], 0, "stall name must be NUL-terminated");
+    assert!(bytes[0x8c + 10..0xac].iter().all(|&b| b == 0));
+
+    // +0xac..+0xcc: display name.
+    assert_eq!(
+        &bytes[0xac..0xac + 11],
+        b"DisplayName",
+        "+0xac must carry the display name"
+    );
+    assert_eq!(bytes[0xac + 11], 0, "name must be NUL-terminated");
+    assert!(bytes[0xac + 12..0xcc].iter().all(|&b| b == 0));
+
+    // +0xcc..+0xec: secondary name.
+    assert_eq!(
+        &bytes[0xcc..0xcc + 13],
+        b"SecondaryName",
+        "+0xcc must carry the secondary name"
+    );
+    assert_eq!(bytes[0xcc + 13], 0, "secondary name must be NUL-terminated");
+    assert!(bytes[0xcc + 14..0xec].iter().all(|&b| b == 0));
+
+    // No string data leaks into the tail that follows (+0xec feature flags).
+    assert_eq!(bytes[0xec], 0);
+    assert_eq!(bytes[0xed], 0);
+
+    let mut dispatcher = ProtocolDispatcher::new();
+    let decoded = dispatcher.decode_s2c(&bytes).unwrap();
+    let ServerPacket::PlayerNormalSync(decoded) = decoded else {
+        panic!("expected PlayerNormalSync");
+    };
+    assert_eq!(decoded.stall_name, "StallName");
+    assert_eq!(decoded.name, "DisplayName");
+    assert_eq!(decoded.secondary_name, "SecondaryName");
+
+    // Requirement 4: a zeroed 32-byte field decodes to an empty string.
+    let mut zeroed = vec![0u8; 273];
+    zeroed[0] = 0x23;
+    zeroed[1..3].copy_from_slice(&272u16.to_le_bytes());
+    let mut reader = PacketReader::new(&zeroed);
+    let empty = S2cPlayerNormalSync::decode(&mut reader).unwrap();
+    assert_eq!(empty.stall_name, "");
+    assert_eq!(empty.name, "");
+    assert_eq!(empty.secondary_name, "");
+}
+
+/// AC-4 (Task-11-05-03): encode -> decode preserves all three string slots, including
+/// TCVN3-mapped Vietnamese text and a full 31-byte (max encodable) name, and a
+/// decode -> re-encode cycle is byte-identical.
+#[test]
+fn player_normal_sync_string_roundtrip() {
+    let packet = S2cPlayerNormalSync {
+        player_id: 0xCAFE_BABE,
+        sex: 2,
+        figure: 2,
+        level: 88,
+        camp: 1,
+        raw_0b: 0,
+        raw_0c: 0,
+        exp: 77_000,
+        stat_15: 0,
+        stat_17: 0,
+        stat_19: 0,
+        stat_1b: 0,
+        stat_1d: 0,
+        field_1f: 300,
+        life: 150,
+        field_27: 0,
+        mana: 120,
+        field_2f: 0,
+        field_31: 0,
+        field_33: 0,
+        map_x: 0,
+        map_y: 0,
+        sub_world_id: 0,
+        attr_2_payload: 0,
+        attr_3_payload: 0,
+        tong_name: "Thiếu Lâm".to_string(),
+        tong_title: "Đệ tử".to_string(),
+        tong_field: 0,
+        tong_flag: 0,
+        stall_name: "Sạp thuốc Bắc".to_string(),
+        name: "Võ Đang Đệ Tử".to_string(),
+        secondary_name: "Kiều Phong".to_string(),
+        feature_flags: 0x0102,
+        player_word_ee: 0,
+        money_candidate: MoneyCandidate::default(),
+        stat_f9: 0,
+        stat_fd: 0,
+        stat_101: 0,
+        stat_105: 0,
+        stat_109: 0,
+        tong_name_id: 0,
+    };
+
+    let mut writer = PacketWriter::new();
+    packet.encode(&mut writer).unwrap();
+    let bytes = writer.freeze();
+    assert_eq!(bytes.len(), 273);
+
+    let mut reader = PacketReader::new(&bytes);
+    let decoded = S2cPlayerNormalSync::decode(&mut reader).unwrap();
+    assert!(reader.is_empty());
+    assert_eq!(decoded.stall_name, packet.stall_name);
+    assert_eq!(decoded.name, packet.name);
+    assert_eq!(decoded.secondary_name, packet.secondary_name);
+
+    let mut writer2 = PacketWriter::new();
+    decoded.encode(&mut writer2).unwrap();
+    assert_eq!(
+        writer2.freeze(),
+        bytes,
+        "string round-trip must be lossless"
+    );
+
+    // A 31-byte name is the longest encodable fixed string (field_len - 1); it must
+    // decode in full and re-encode identically.
+    let long_name = "ABCDEFGHIJKLMNOPQRSTUVWXYZ01234"; // 31 ASCII bytes
+    let mut long_packet = packet.clone();
+    long_packet.name = long_name.to_string();
+    let mut writer3 = PacketWriter::new();
+    long_packet.encode(&mut writer3).unwrap();
+    let long_bytes = writer3.freeze();
+    assert_eq!(&long_bytes[0xac..0xac + 31], long_name.as_bytes());
+    assert_eq!(
+        long_bytes[0xac + 31],
+        0,
+        "31-byte name keeps its NUL terminator"
+    );
+    let mut reader2 = PacketReader::new(&long_bytes);
+    let long_decoded = S2cPlayerNormalSync::decode(&mut reader2).unwrap();
+    assert_eq!(long_decoded.name, long_name);
+    let mut writer4 = PacketWriter::new();
+    long_decoded.encode(&mut writer4).unwrap();
+    assert_eq!(writer4.freeze(), long_bytes);
 }
