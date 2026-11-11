@@ -6,7 +6,7 @@ use jx2_protocol::npc::{
     S2cNpcCommandSync, S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync,
     S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos, S2cSyncWorld,
 };
-use jx2_protocol::player::{FiveElementsSeries as ProtoSeries, RoleSex, S2cPlayerNormalSync};
+use jx2_protocol::player::{RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{ClientPacket, ProtocolDispatcher, ServerPacket};
 use jx2_world::{
     FiveElementSeries, NpcDoing, NpcKind, NpcTemplate, NpcTemplateTable, RegionCoord, WorldState,
@@ -162,13 +162,14 @@ fn min_sync(id: u32, life_percent: u8, dir: u8, flags: NpcMinFlags) -> ServerPac
     })
 }
 
+/// Builds a `0x23` frame. `sex`/`figure` are the raw wire bytes (`1`/`2` = male/female
+/// sex, `0..3` = body figure); no series exists on `0x23`.
 fn player_sync(id: u32, name: &str) -> ServerPacket {
     ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
         player_id: id,
-        sex: RoleSex::Male,
-        series: ProtoSeries::Wood,
+        sex: u8::from(RoleSex::Male),
+        figure: 1,
         level: 42,
-        raw_09: 0,
         camp: 2,
         raw_0b: 0,
         raw_0c: 0,
@@ -247,6 +248,116 @@ fn player_normal_sync_maps_absolute_life_to_percent() {
         world.get(world.local_player.unwrap()).unwrap().life_percent,
         25
     );
+}
+
+/// AC-3: `on_player_normal_sync` stores the raw `sex`/`figure` bytes and the `level`
+/// byte (as `u16`) on the local entity, including through the duplicate-packet update
+/// path and the `0x24`-spawned remote-entity bind path.
+#[test]
+fn player_normal_sync_maps_sex_figure_level() {
+    let mut world = WorldState::new(test_templates());
+    let mut handler = WorldSyncHandler::new();
+
+    // Fresh spawn: wire sex 2 (female), figure 3, level 240.
+    let packet = match player_sync(60, "Heroine") {
+        ServerPacket::PlayerNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.sex = 2;
+            inner.figure = 3;
+            inner.level = 240;
+            ServerPacket::PlayerNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    deliver(&mut world, &mut handler, packet, 0);
+    let key = world.local_player.expect("0x23 must bind the local player");
+    let entity = world.get(key).unwrap();
+    assert_eq!(entity.sex, 2);
+    assert_eq!(entity.figure, 3);
+    assert_eq!(entity.level, 240, "wire byte stored without sign-extension");
+    assert_eq!(entity.camp, 2);
+    assert_eq!(entity.kind, NpcKind::Player);
+
+    // Duplicate packet updates the same entity (no duplicate spawn) with new values.
+    let update = match player_sync(60, "Heroine") {
+        ServerPacket::PlayerNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.sex = 1;
+            inner.figure = 0;
+            inner.level = 241;
+            ServerPacket::PlayerNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    deliver(&mut world, &mut handler, update, 1);
+    assert_eq!(world.entity_count(), 1, "0x23 must never spawn a duplicate");
+    let entity = world.get(key).unwrap();
+    assert_eq!(entity.sex, 1);
+    assert_eq!(entity.figure, 0);
+    assert_eq!(entity.level, 241);
+    assert_eq!(handler.stats.spawned, 1);
+    assert_eq!(handler.stats.updated, 1);
+}
+
+/// AC-3: a `0x23`-only spawn leaves `series` at `Unknown` and a later `0x23` update
+/// never overwrites a series value that arrived through `0x24`.
+#[test]
+fn player_normal_sync_does_not_fabricate_series() {
+    let mut world = WorldState::new(test_templates());
+    let mut handler = WorldSyncHandler::new();
+
+    // `0x23`-only spawn: series must stay Unknown, never derived from any byte.
+    deliver(&mut world, &mut handler, player_sync(61, "NoSeries"), 0);
+    let entity = world
+        .get(world.local_player.unwrap())
+        .expect("local player must exist");
+    assert_eq!(
+        entity.series,
+        FiveElementSeries::Unknown,
+        "0x23 must not fabricate a five-element series"
+    );
+
+    // A `0x24` packet can still set the series (U-4 ownership).
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(61, (4 << 16) | 1, 512, 512, "NoSeries", 5, 3, 100, 0, 0),
+        1,
+    );
+    let entity = world.get(world.get_by_dw_id(61).unwrap()).unwrap();
+    assert_eq!(entity.series, FiveElementSeries::Fire);
+
+    // A following `0x23` update leaves the `0x24`-provided series untouched.
+    deliver(&mut world, &mut handler, player_sync(61, "NoSeries"), 2);
+    let entity = world.get(world.get_by_dw_id(61).unwrap()).unwrap();
+    assert_eq!(
+        entity.series,
+        FiveElementSeries::Fire,
+        "0x23 update must not touch series"
+    );
+}
+
+/// Anomalous sex bytes are preserved raw (`from_wire` = `None`) and the spawn is not
+/// rejected; the consumer decides the fallback (requirement 4 + telemetry requirement 7).
+#[test]
+fn player_normal_sync_keeps_anomalous_sex_raw() {
+    let mut world = WorldState::new(test_templates());
+    let mut handler = WorldSyncHandler::new();
+
+    let packet = match player_sync(62, "Odd") {
+        ServerPacket::PlayerNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.sex = 7; // not a wire value
+            ServerPacket::PlayerNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    deliver(&mut world, &mut handler, packet, 0);
+    let entity = world
+        .get(world.local_player.unwrap())
+        .expect("anomalous sex must not reject the spawn");
+    assert_eq!(entity.sex, 7);
+    assert_eq!(RoleSex::from_wire(entity.sex), None);
 }
 
 #[test]

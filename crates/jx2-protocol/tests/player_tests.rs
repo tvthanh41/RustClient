@@ -1,25 +1,22 @@
 use jx2_protocol::{
-    decode_sex_and_series, encode_sex_and_series, validate_s2c_frame, C2sPlayerAddProperty,
-    DecodePacket, EncodePacket, FiveElementsSeries, GamePacket, PacketReader, PacketWriter,
-    ProtocolDispatcher, ProtocolError, RoleSex, S2cPlayerAttr2Sync, S2cPlayerAttrSync,
-    S2cPlayerNormalSync, S2cSyncWorld, ServerPacket,
+    validate_s2c_frame, C2sPlayerAddProperty, DecodePacket, EncodePacket, GamePacket, PacketReader,
+    PacketWriter, ProtocolDispatcher, ProtocolError, RoleSex, S2cPlayerAttr2Sync,
+    S2cPlayerAttrSync, S2cPlayerNormalSync, S2cSyncWorld, ServerPacket,
 };
 
+/// AC-4: the wire sex convention is `1 = male`, `2 = female` (name builder
+/// `cmp ecx,1; sete dl` at `0x0049aab3..0x0049aabd`; the `FUN_00495660` body-template
+/// factory stamps `npc+0xa9 = 1` for male templates and `2` for female ones).
+/// `from_wire` returns `None` for `0` and every other value.
 #[test]
-fn test_sex_and_series_bitfield() {
-    for (sex, sex_name) in [(RoleSex::Male, "Male"), (RoleSex::Female, "Female")] {
-        for series in [
-            FiveElementsSeries::Metal,
-            FiveElementsSeries::Wood,
-            FiveElementsSeries::Water,
-            FiveElementsSeries::Fire,
-            FiveElementsSeries::Earth,
-        ] {
-            let encoded = encode_sex_and_series(sex, series);
-            let (dec_sex, dec_series) = decode_sex_and_series(encoded);
-            assert_eq!(dec_sex, sex, "Failed for {}", sex_name);
-            assert_eq!(dec_series, series, "Failed for {}", sex_name);
-        }
+fn role_sex_wire_values_are_1_and_2() {
+    assert_eq!(u8::from(RoleSex::Male), 1);
+    assert_eq!(u8::from(RoleSex::Female), 2);
+    assert_eq!(RoleSex::from_wire(1), Some(RoleSex::Male));
+    assert_eq!(RoleSex::from_wire(2), Some(RoleSex::Female));
+    assert_eq!(RoleSex::from_wire(0), None);
+    for value in 3..=255u8 {
+        assert_eq!(RoleSex::from_wire(value), None, "value {value}");
     }
 }
 
@@ -59,13 +56,86 @@ fn s2c_0x22_syncworld_decodes_subworld_region_weather() {
 }
 
 #[test]
-fn test_player_normal_sync_273_bytes_roundtrip() {
+fn player_normal_sync_identity_offsets() {
+    // AC-1: the identity header bytes land at their exact wire offsets from
+    // `FUN_004e2a90` (`z_unpacked.exe`): `+0x07` sex, `+0x08` figure, `+0x09` level,
+    // `+0x0a` camp — three distinct bytes, not a packed sex/series byte.
+    let packet = S2cPlayerNormalSync {
+        player_id: 0xA1B2_C3D4,
+        sex: 1,    // male wire value
+        figure: 3, // STR_G_WOMAN_AMORETTO template index
+        level: 87,
+        camp: 5,
+        raw_0b: 0x0B,
+        raw_0c: 0x0C,
+        exp: 0,
+        stat_15: 0,
+        stat_17: 0,
+        stat_19: 0,
+        stat_1b: 0,
+        stat_1d: 0,
+        field_1f: 0,
+        life: 0,
+        field_27: 0,
+        mana: 0,
+        field_2f: 0,
+        field_31: 0,
+        field_33: 0,
+        map_x: 0,
+        map_y: 0,
+        sub_world_id: 0,
+        money: 0,
+        save_money: 0,
+        tong_name: String::new(),
+        tong_title: String::new(),
+        tong_field: 0,
+        tong_flag: 0,
+        title: String::new(),
+        name: String::new(),
+        nick_name: String::new(),
+        extended_fields: [0; 37],
+    };
+
+    let mut writer = PacketWriter::new();
+    packet.encode(&mut writer).unwrap();
+    let bytes = writer.freeze();
+    assert_eq!(bytes.len(), 273);
+    assert_eq!(bytes[0], 0x23);
+
+    assert_eq!(bytes[0x07], 1, "sex must stay at +0x07");
+    assert_eq!(bytes[0x08], 3, "figure must stay at +0x08");
+    assert_eq!(bytes[0x09], 87, "level must stay at +0x09");
+    assert_eq!(bytes[0x0a], 5, "camp must stay at +0x0a");
+
+    // Round-trip through the dispatcher keeps every identity byte raw.
+    let mut dispatcher = ProtocolDispatcher::new();
+    let decoded = dispatcher.decode_s2c(&bytes).unwrap();
+    let ServerPacket::PlayerNormalSync(decoded) = decoded else {
+        panic!("expected PlayerNormalSync");
+    };
+    assert_eq!(decoded.player_id, packet.player_id);
+    assert_eq!(decoded.sex, 1);
+    assert_eq!(decoded.figure, 3);
+    assert_eq!(decoded.level, 87);
+    assert_eq!(decoded.camp, 5);
+
+    // Re-encode the decoded packet: the bytes must be identical (lossless raw fields).
+    let reencoded = dispatcher
+        .encode_s2c(&ServerPacket::PlayerNormalSync(decoded))
+        .unwrap();
+    assert_eq!(reencoded.as_ref(), &bytes[..]);
+}
+
+#[test]
+fn player_normal_sync_roundtrip_identity() {
+    // AC-2: round-trip preserves sex/figure/level/camp/raw_0b/raw_0c and no `series`
+    // field remains on the packet struct (the compiler enforces its removal; this test
+    // asserts the wire keeps all identity bytes intact).
     let packet = S2cPlayerNormalSync {
         player_id: 778899,
-        sex: RoleSex::Male,
-        series: FiveElementsSeries::Fire,
+        sex: 2, // female wire value
+        figure: 1,
         level: 99,
-        raw_09: 0x11,
         camp: 0x22,
         raw_0b: 0x33,
         raw_0c: 0x44,
@@ -113,6 +183,11 @@ fn test_player_normal_sync_273_bytes_roundtrip() {
     let w_len = u16::from_le_bytes([bytes[1], bytes[2]]);
     assert_eq!(w_len, 272);
 
+    // Verify the identity header bytes on the wire.
+    assert_eq!(bytes[0x07], 2, "raw sex byte must be preserved");
+    assert_eq!(bytes[0x08], 1, "raw figure byte must be preserved");
+    assert_eq!(bytes[0x09], 99, "raw level byte must be preserved");
+
     // Verify 64-bit exp at +0x0d
     let exp_bytes = &bytes[0x0d..0x15];
     let exp_val = i64::from_le_bytes(exp_bytes.try_into().unwrap());
@@ -134,14 +209,16 @@ fn test_player_normal_sync_273_bytes_roundtrip() {
 
     assert_eq!(decoded.player_id, packet.player_id);
     assert_eq!(decoded.sex, packet.sex);
-    assert_eq!(decoded.series, packet.series);
+    assert_eq!(decoded.figure, packet.figure);
     assert_eq!(decoded.level, packet.level);
+    assert_eq!(decoded.camp, packet.camp);
+    assert_eq!(decoded.raw_0b, packet.raw_0b);
+    assert_eq!(decoded.raw_0c, packet.raw_0c);
     assert_eq!(decoded.exp, packet.exp);
     assert_eq!(decoded.stat_15, packet.stat_15);
     assert_eq!(decoded.stat_17, packet.stat_17);
     assert_eq!(decoded.life, packet.life);
     assert_eq!(decoded.mana, packet.mana);
-    assert_eq!(decoded.camp, packet.camp);
     assert_eq!(decoded.map_x, packet.map_x);
     assert_eq!(decoded.map_y, packet.map_y);
     assert_eq!(decoded.sub_world_id, packet.sub_world_id);

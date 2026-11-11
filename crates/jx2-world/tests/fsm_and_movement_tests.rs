@@ -26,6 +26,8 @@ fn create_test_entity(
         dw_id,
         template_id: 1,
         level: 1,
+        sex: 0,
+        figure: 0,
         kind: NpcKind::Player,
         series: FiveElementSeries::Metal,
         camp: 0,

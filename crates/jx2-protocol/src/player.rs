@@ -1,12 +1,36 @@
 use crate::codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 use crate::error::ProtocolError;
 
-/// Giới tính nhân vật trong Võ Lâm Truyền Kỳ 2
+/// Sex of a `0x23` `S2C_PlayerNormalSync` identity byte (`KNpc+0xa9`).
+///
+/// Wire values are `1 = male`, `2 = female`: `FUN_004e2a90` copies `packet+0x07` to
+/// `npc+0xa9` (`0x004e2bde..0x004e2be1`), the name builder treats `npc+0xa9 == 1` as male
+/// (`0x0049aab3..0x0049aabd`), and the `FUN_00495660` four-way body-template factory stamps
+/// `npc+0xa9 = 1` for the `STR_G_MAN_*` templates and `2` for the `STR_G_WOMAN_*` ones.
+/// The packet field itself stays a raw `u8` so an anomalous legacy value never rejects
+/// the whole spawn packet; interpret it through [`RoleSex::from_wire`].
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RoleSex {
-    Male = 0,
-    Female = 1,
+    Male = 1,
+    Female = 2,
+}
+
+impl RoleSex {
+    /// Interprets the raw `0x23` `+0x07` sex byte.
+    ///
+    /// Returns `None` for `0` and every other non-wire value; the consumer decides the
+    /// fallback. This is a pure interpretation helper — the packet field keeps the raw
+    /// byte and no value is ever fabricated from it.
+    #[inline]
+    #[must_use]
+    pub const fn from_wire(value: u8) -> Option<Self> {
+        match value {
+            1 => Some(Self::Male),
+            2 => Some(Self::Female),
+            _ => None,
+        }
+    }
 }
 
 impl From<RoleSex> for u8 {
@@ -35,45 +59,31 @@ impl From<FiveElementsSeries> for u8 {
     }
 }
 
-/// Mã hóa giới tính và hệ ngũ hành thành 1 byte (`(Sex & 0x0F) | (Series << 4)`)
-#[inline]
-pub fn encode_sex_and_series(sex: RoleSex, series: FiveElementsSeries) -> u8 {
-    (sex as u8 & 0x0F) | ((series as u8) << 4)
-}
-
-/// Giải mã byte gộp thành giới tính và hệ ngũ hành
-#[inline]
-pub fn decode_sex_and_series(b: u8) -> (RoleSex, FiveElementsSeries) {
-    let sex = if (b & 0x0F) == 1 {
-        RoleSex::Female
-    } else {
-        RoleSex::Male
-    };
-    let series = match (b >> 4) & 0x0F {
-        0 => FiveElementsSeries::Metal,
-        1 => FiveElementsSeries::Wood,
-        2 => FiveElementsSeries::Water,
-        3 => FiveElementsSeries::Fire,
-        4 => FiveElementsSeries::Earth,
-        _ => FiveElementsSeries::None,
-    };
-    (sex, series)
-}
-
 /// Gói tin `S2C_PlayerNormalSync` (`0x23`, 273 bytes chuẩn 2021)
 ///
-/// Layout re-derived from `FUN_004e2a90` (`z_unpacked.exe`): the client reads a 5 x `u16`
-/// stat block at `+0x15..+0x1f`, then four 32-bit fields (`+0x1f`, `+0x23` = current life
-/// via attribute 2, `+0x27`, `+0x2b` = current mana via attribute `0xf`), three `u16`
-/// fields, and the map/money/string blocks. The previous `remain_point + 10 x u16 stats +
-/// PK` split misaligned everything from `+0x15` onward.
+/// Identity header (`+0x07..+0x0c`) carries **three distinct bytes** per `FUN_004e2a90`
+/// (`z_unpacked.exe`): `+0x07` sex (`KNpc+0xa9`), `+0x08` body-figure selector
+/// (`KNpc+0xa8`), `+0x09` level (`KNpc+0xae`). **No five-element series is transmitted
+/// by `0x23`** — the handler never reads one, so the old packed
+/// `(sex & 0x0F) | (series << 4)` layout was wrong (review HIGH-1, `Task-11-05-01`).
+///
+/// The rest of the layout was re-derived from `FUN_004e2a90`: the client reads a
+/// 5 x `u16` stat block at `+0x15..+0x1f`, then four 32-bit fields (`+0x1f`, `+0x23` =
+/// current life via attribute 2, `+0x27`, `+0x2b` = current mana via attribute `0xf`),
+/// three `u16` fields, and the map/money/string blocks. The previous
+/// `remain_point + 10 x u16 stats + PK` split misaligned everything from `+0x15` onward.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct S2cPlayerNormalSync {
     pub player_id: u32,
-    pub sex: RoleSex,
-    pub series: FiveElementsSeries,
+    /// `+0x07` raw sex byte (`KNpc+0xa9`): wire `1 = male`, `2 = female`; other values
+    /// are preserved verbatim (see [`RoleSex::from_wire`]).
+    pub sex: u8,
+    /// `+0x08` body-figure selector (`KNpc+0xa8`, `0..3`). The client's `FUN_00495660`
+    /// template factory defaults out-of-range values to figure `0`; the decoder keeps
+    /// the raw byte and the consumer clamps (`Task-11-06`).
+    pub figure: u8,
+    /// `+0x09` level byte (`KNpc+0xae`; the client sign-extends the byte into a word).
     pub level: u8,
-    pub raw_09: u8,
     /// `m_Camp` (`+0x0a`).
     pub camp: u8,
     pub raw_0b: u8,
@@ -129,9 +139,10 @@ impl EncodePacket for S2cPlayerNormalSync {
         // wLength tại +0x01: 272 (0x0110)
         writer.write_u16_le(272);
         writer.write_u32_le(self.player_id);
-        writer.write_u8(encode_sex_and_series(self.sex, self.series));
+        // Identity header: sex +0x07, figure +0x08, level +0x09 (distinct bytes).
+        writer.write_u8(self.sex);
+        writer.write_u8(self.figure);
         writer.write_u8(self.level);
-        writer.write_u8(self.raw_09);
         writer.write_u8(self.camp);
         writer.write_u8(self.raw_0b);
         writer.write_u8(self.raw_0c);
@@ -194,10 +205,10 @@ impl DecodePacket for S2cPlayerNormalSync {
             });
         }
         let player_id = reader.read_u32_le()?;
-        let sex_series_byte = reader.read_u8()?;
-        let (sex, series) = decode_sex_and_series(sex_series_byte);
+        // Identity header: three distinct bytes; no series byte exists on the wire.
+        let sex = reader.read_u8()?;
+        let figure = reader.read_u8()?;
         let level = reader.read_u8()?;
-        let raw_09 = reader.read_u8()?;
         let camp = reader.read_u8()?;
         let raw_0b = reader.read_u8()?;
         let raw_0c = reader.read_u8()?;
@@ -237,9 +248,8 @@ impl DecodePacket for S2cPlayerNormalSync {
         Ok(Self {
             player_id,
             sex,
-            series,
+            figure,
             level,
-            raw_09,
             camp,
             raw_0b,
             raw_0c,

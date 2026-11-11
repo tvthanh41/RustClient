@@ -158,6 +158,10 @@ impl WorldState {
             dw_id,
             template_id,
             level,
+            // Template-spawned entities carry no `0x23` identity header; the wire bytes
+            // are filled by `on_player_normal_sync` for the local player.
+            sex: 0,
+            figure: 0,
             kind: template.kind,
             series,
             camp: 0,

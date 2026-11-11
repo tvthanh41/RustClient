@@ -16,7 +16,7 @@ use jx2_protocol::npc::{
     S2cNpcCommandSync, S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync,
     S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos, S2cSyncWorld,
 };
-use jx2_protocol::player::S2cPlayerNormalSync;
+use jx2_protocol::player::{RoleSex, S2cPlayerNormalSync};
 use jx2_render::coords::{mps_to_map, WorldMpsCoord};
 
 use crate::entity::{EntityEquipment, EntityKey, FiveElementSeries, NpcKind, WorldEntity};
@@ -214,6 +214,11 @@ impl WorldSyncHandler {
     /// `0x23` `S2C_PlayerNormalSync` (`VA 0x004e2a90`): creates/binds the singleton local
     /// `Player`. The handler never calls `SetMpsPos`, so the entity stays at the default
     /// `MapCellCoord` (region `(0,0)`, cell `(0,0)`) until the first `0x25`.
+    ///
+    /// The identity header carries three distinct bytes (`sex`/`figure`/`level`); **no
+    /// five-element series is transmitted by `0x23`**, so `series` is never derived here
+    /// (review HIGH-1): it stays `Unknown` on a `0x23`-only spawn and keeps whatever value
+    /// an earlier `0x24` packet set.
     fn on_player_normal_sync(&mut self, world: &mut WorldState, p: &S2cPlayerNormalSync) {
         if let Some(key) = world.local_player {
             if let Some(entity) = world.get_mut(key) {
@@ -241,8 +246,12 @@ impl WorldSyncHandler {
             dw_id: p.player_id,
             template_id: 0,
             level: u16::from(p.level),
+            sex: p.sex,
+            figure: p.figure,
             kind: NpcKind::Player,
-            series: FiveElementSeries::from_raw(p.series as i32),
+            // `0x23` never transmits the five-element series (review HIGH-1): keep it
+            // `Unknown` on spawn; only `0x24` may set it (U-4 still open on `+0x18`).
+            series: FiveElementSeries::Unknown,
             camp: p.camp,
             current_camp: current_camp_from_camp(p.camp),
             name: p.name.clone(),
@@ -996,6 +1005,9 @@ impl WorldSyncHandler {
             dw_id,
             template_id: (setting_idx >> 16) as u16,
             level: (setting_idx & 0xFFFF) as u16,
+            // Provisional entities have no `0x23` identity header yet.
+            sex: 0,
+            figure: 0,
             kind: NpcKind::Unknown,
             series: FiveElementSeries::Unknown,
             camp: 0,
@@ -1048,10 +1060,16 @@ impl WorldSyncHandler {
 }
 
 /// Copies the `0x23` `Player` fields onto an existing local entity.
+///
+/// Copies only the bytes `FUN_004e2a90` actually reads: `sex`/`figure`/`level`/`camp`
+/// plus the shared strings/stats. The five-element series is **never** derived from any
+/// `0x23` byte — on a fresh spawn it stays `FiveElementSeries::Unknown` and on update the
+/// existing value is left untouched (it may have arrived through `0x24`).
 fn apply_player_fields(entity: &mut WorldEntity, p: &S2cPlayerNormalSync) {
     entity.kind = NpcKind::Player;
     entity.level = u16::from(p.level);
-    entity.series = FiveElementSeries::from_raw(p.series as i32);
+    entity.sex = p.sex;
+    entity.figure = p.figure;
     entity.camp = p.camp;
     entity.current_camp = current_camp_from_camp(p.camp);
     if !p.name.is_empty() {
@@ -1061,6 +1079,15 @@ fn apply_player_fields(entity: &mut WorldEntity, p: &S2cPlayerNormalSync) {
     entity.tong_name.clone_from(&p.tong_name);
     entity.tong_title.clone_from(&p.tong_title);
     entity.life_percent = player_life_percent(p);
+    // Anomalous non-wire sex values are surfaced without rejecting the spawn; the
+    // consumer (`Task-11-06` nameplate/pronoun) decides the fallback.
+    if p.sex != 0 && RoleSex::from_wire(p.sex).is_none() {
+        tracing::debug!(
+            player_id = p.player_id,
+            sex = p.sex,
+            "0x23 anomalous sex byte"
+        );
+    }
 }
 
 /// `0x23` applies `+0x23` through attribute 2 (`VA 0x004e2d5b..0x004e2d6f`, the same

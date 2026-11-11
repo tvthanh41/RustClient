@@ -2,10 +2,10 @@ use bytes::Bytes;
 use jx2_protocol::{
     C2sNotifyEnvelope, C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNpcRequest, C2sPkCommand,
     C2sPlayerAddProperty, C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sPlayerSelectResult,
-    C2sSetQuickBar, C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd, ClientPacket, FiveElementsSeries,
-    ItemGridCoord, NpcCommandKind, NpcMinFlags, PackedNpcPosition, ProtocolDispatcher,
-    ProtocolError, RoleSex, S2cItemSync, S2cNpcCommandSync, S2cNpcDeathSync, S2cNpcMedSync,
-    S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync,
+    C2sSetQuickBar, C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd, ClientPacket, ItemGridCoord,
+    NpcCommandKind, NpcMinFlags, PackedNpcPosition, ProtocolDispatcher, ProtocolError, RoleSex,
+    S2cItemSync, S2cNpcCommandSync, S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync,
+    S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync,
     S2cNpcSyncWithoutPos, S2cOpenSaleBoxSync, S2cPlayerAttr2Sync, S2cPlayerAttrSync,
     S2cPlayerMoveItemSync, S2cPlayerNormalSync, S2cPlayerShowChat, S2cSkillExpSync,
     S2cSkillLevelSync, S2cSyncWorld, S2cTeamSync, ServerPacket,
@@ -46,13 +46,13 @@ fn test_dispatcher_dispatch_all_s2c_types() {
     let b1 = dispatcher.encode_s2c(&p1).unwrap();
     assert_eq!(dispatcher.decode_s2c(&b1).unwrap(), p1);
 
-    // 2. PlayerNormalSync (0x23, 273B)
+    // 2. PlayerNormalSync (0x23, 273B) — identity header: sex/figure/level are
+    // three distinct bytes; no series field exists on the packet.
     let p2 = ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
         player_id: 778899,
-        sex: RoleSex::Male,
-        series: FiveElementsSeries::Fire,
+        sex: u8::from(RoleSex::Male),
+        figure: 0,
         level: 99,
-        raw_09: 0x11,
         camp: 0x22,
         raw_0b: 0x33,
         raw_0c: 0x44,
@@ -405,10 +405,9 @@ fn test_dispatcher_e2e_integration_with_jx2_net() {
     // 1. Server gửi PlayerNormalSync (273B) qua mạng TCP
     let player_sync = ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
         player_id: 778899,
-        sex: RoleSex::Male,
-        series: FiveElementsSeries::Fire,
+        sex: u8::from(RoleSex::Male),
+        figure: 0,
         level: 99,
-        raw_09: 0x11,
         camp: 0x22,
         raw_0b: 0x33,
         raw_0c: 0x44,

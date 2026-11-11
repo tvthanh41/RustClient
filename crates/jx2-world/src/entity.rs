@@ -180,6 +180,15 @@ pub struct WorldEntity {
     pub dw_id: u32,
     pub template_id: u16,
     pub level: u16,
+    /// Raw `0x23` `+0x07` sex byte (`KNpc+0xa9`): wire `1 = male`, `2 = female`.
+    /// Interpret through `jx2_protocol::player::RoleSex::from_wire`.
+    /// `TODO(FEAT-11-06A)`: consumed by the nameplate/pronoun layer.
+    pub sex: u8,
+    /// Raw `0x23` `+0x08` body-figure selector (`KNpc+0xa8`, `0..3`). Out-of-range
+    /// values must be clamped to `0` by the consumer, mirroring the `FUN_00495660`
+    /// template-factory default at `VA 0x004956eb`.
+    /// `TODO(FEAT-11-06A)`: consumed by the paperdoll/model-selection layer.
+    pub figure: u8,
     pub kind: NpcKind,
     pub series: FiveElementSeries,
     pub camp: u8,

@@ -25,20 +25,19 @@ pub use bishop::{
     BISHOP_LOGIN_ERR_ACCOUNT, BISHOP_LOGIN_ERR_ACCOUNT_NOT_FOUND, BISHOP_LOGIN_ERR_ACCOUNT_STATE,
     BISHOP_LOGIN_ERR_BISHOP_VERSION, BISHOP_LOGIN_ERR_BLACKLIST,
     BISHOP_LOGIN_ERR_GAME_VERSION_UNKNOWN, BISHOP_LOGIN_PACKET_SIZE, BISHOP_LOGIN_REQUEST_FLAG,
-    BISHOP_LOGIN_SUCCESS, BISHOP_LOGIN_SUCCESS_LEGACY, BISHOP_MAX_ROLES,
-    BISHOP_OPCODE_CREATE_ROLE, BISHOP_OPCODE_CREATE_ROLE_RESULT, BISHOP_OPCODE_DELETE_ROLE,
-    BISHOP_OPCODE_ENTER_GAME, BISHOP_OPCODE_LOGIN, BISHOP_OPCODE_ROLE_LIST, BISHOP_PLAYER_PORT,
-    BISHOP_PROTOCOL_VERSION, BISHOP_ROLE_ENTRY_SIZE, BISHOP_ROLE_LIST_HEADER_SIZE,
-    BISHOP_ROLE_NAME_SIZE,
-};
-pub use game_login::{
-    GameServerLoginRequest, GAME_LOGIN_BODY_SIZE, GAME_LOGIN_MAC_SIZE, GAME_LOGIN_OFFSET_MAC,
-    GAME_LOGIN_OFFSET_PLAYER_INDEX, GAME_LOGIN_OFFSET_TOKEN, GAME_LOGIN_OPCODE,
+    BISHOP_LOGIN_SUCCESS, BISHOP_LOGIN_SUCCESS_LEGACY, BISHOP_MAX_ROLES, BISHOP_OPCODE_CREATE_ROLE,
+    BISHOP_OPCODE_CREATE_ROLE_RESULT, BISHOP_OPCODE_DELETE_ROLE, BISHOP_OPCODE_ENTER_GAME,
+    BISHOP_OPCODE_LOGIN, BISHOP_OPCODE_ROLE_LIST, BISHOP_PLAYER_PORT, BISHOP_PROTOCOL_VERSION,
+    BISHOP_ROLE_ENTRY_SIZE, BISHOP_ROLE_LIST_HEADER_SIZE, BISHOP_ROLE_NAME_SIZE,
 };
 pub use codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 pub use combat::{C2sPkCommand, C2sSetQuickBar, S2cSkillExpSync, S2cSkillLevelSync};
 pub use dispatcher::{ClientPacket, DispatchStats, ProtocolDispatcher, ServerPacket};
 pub use error::ProtocolError;
+pub use game_login::{
+    GameServerLoginRequest, GAME_LOGIN_BODY_SIZE, GAME_LOGIN_MAC_SIZE, GAME_LOGIN_OFFSET_MAC,
+    GAME_LOGIN_OFFSET_PLAYER_INDEX, GAME_LOGIN_OFFSET_TOKEN, GAME_LOGIN_OPCODE,
+};
 pub use item::{
     C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem,
     C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange, ItemGridCoord,
@@ -55,11 +54,10 @@ pub use opcode::{
     C2sOpcode, PacketLengthSpec, S2cOpcode,
 };
 pub use player::{
-    decode_sex_and_series, encode_sex_and_series, C2sPlayerAddProperty, FiveElementsSeries,
-    RoleSex, S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerNormalSync,
+    C2sPlayerAddProperty, FiveElementsSeries, RoleSex, S2cPlayerAttr2Sync, S2cPlayerAttrSync,
+    S2cPlayerNormalSync,
 };
 pub use social::{
-    C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, C2sPlayerSelectResult, C2sTeamCmd, S2cPlayerShowChat,
-    S2cTeamSync, TeamSubCmd,
+    C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, C2sPlayerSelectResult, C2sTeamCmd,
+    S2cPlayerShowChat, S2cTeamSync, TeamSubCmd,
 };
-
