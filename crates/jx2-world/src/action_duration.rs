@@ -41,7 +41,7 @@
 //! (command-8 `0x36`, command-11 `0x36`, command-10 full-width `param_y`),
 //! which is the verified precedence.
 //!
-//! `TODO(FEAT-11-06-04)`: confirm the `0x391c..0x391e` scaling against a
+//! `TODO(FEAT-11-06-09)`: confirm the `0x391c..0x391e` scaling against a
 //! concrete `KNpcRes` action entry before any tick-for-tick parity claim.
 
 use crate::fsm::{NpcDoing, DEFAULT_UNLINKED_ACTION_FRAMES};

@@ -3092,14 +3092,13 @@ fn npc_spawn_with_params(
     ServerPacket::NpcNormalSync(packet)
 }
 
-/// `TASK-11-06-24`: table `0x00875200` maps state bytes 5/9/10 to commands 8/10/11, and
-/// `VA 0x004e3662..0x004e36f7` forwards them (with `command_params`) to `SendCommand`, so the
-/// `0x24` initial command must keep those command-specific budgets instead of resolving the
-/// generic metadata/fallback duration.
+/// `TASK-11-06-24` + `TASK-11-06-25`: table `0x00875200` maps state bytes 5/9/10
+/// to commands 8/10/11, and `VA 0x004e3662..0x004e36f7` forwards them (with
+/// `command_params`) to `SendCommand`, so the `0x24` initial command must keep
+/// those command-specific budgets instead of resolving the generic
+/// metadata/fallback duration, even with conflicting prepared Hurt/Death metadata.
 #[test]
 fn npc_normal_initial_command_keeps_explicit_durations() {
-    // TODO(FEAT-11-06-25): cover conflicting prepared Hurt/Death metadata too;
-    // the existing conflict case below exercises command 8 only.
     let mut world = test_world();
     let mut handler = WorldSyncHandler::default();
 
@@ -3157,6 +3156,45 @@ fn npc_normal_initial_command_keeps_explicit_durations() {
     assert_eq!(entity.doing, NpcDoing::Death);
     assert_eq!(entity.total_frames, 0x36, "cmd 11 keeps its literal 0x36");
     assert_eq!(entity.duration_fallbacks, 0);
+
+    // `TASK-11-06-25`: conflicting prepared Death metadata (1400ms -> 26 ticks)
+    // must not override the explicit command-11 budget on the duplicate path.
+    let death_key = world.get_by_dw_id(601).expect("entity 601");
+    world.prepare_action_durations(
+        death_key,
+        &[jx2_world::VisualClipMetadata {
+            action: jx2_render::LogicalAction::Death,
+            clip_name: "死亡01".to_string(),
+            num_frames: 9,
+            frame_interval_ms: 155.55556,
+            total_duration_ms: 1400.0,
+            speed_percent: 100,
+        }],
+    );
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(601, (4 << 16) | 1, 64, 64, "Cmd11b", 3, 0, 100, 0, 10),
+        1,
+    );
+    let entity = world.get(world.get_by_dw_id(601).unwrap()).unwrap();
+    assert_eq!(
+        entity.total_frames, 0x36,
+        "prepared Death metadata cannot override the explicit cmd-11 budget"
+    );
+    assert_eq!(entity.doing, NpcDoing::Death);
+    assert_eq!(entity.initial_command_id, 11);
+    assert_eq!(entity.duration_fallbacks, 0);
+    for _ in 0..30 {
+        world.step_entity_fsm(death_key).unwrap();
+    }
+    let entity = world.get(death_key).unwrap();
+    assert_eq!(entity.doing, NpcDoing::Death);
+    assert_eq!(entity.cur_frame, 30, "one consumed tick per FSM step");
+    assert_eq!(
+        entity.total_frames, 0x36,
+        "the conflicting-metadata Death budget stays at the literal 0x36 past 26 ticks"
+    );
 
     // state_byte 9 -> command 10 (`Hurt`): `FUN_004a3ff0` copies the full `param_y` dword
     // (`VA 0x004a400b..0x004a4011`), so 65536 must survive without `u16` narrowing.
@@ -3264,4 +3302,148 @@ fn npc_normal_initial_command_keeps_explicit_durations() {
     );
     world.step_entity_fsm(zero).unwrap();
     assert_eq!(world.get(zero).unwrap().doing, NpcDoing::Stand);
+
+    // `TASK-11-06-25`: conflicting prepared Hurt metadata (1400ms -> 26 ticks)
+    // must not override the full-width Hurt budget or its zero-to-one floor.
+    // Fresh 605 proves the explicit 65536-tick ceiling without metadata, then the
+    // duplicate replays the same packet after preparation.
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn_with_params(
+            605,
+            (4 << 16) | 1,
+            64,
+            64,
+            "Cmd10c",
+            3,
+            0,
+            100,
+            0,
+            9,
+            [0, 0x1_0000, 0, 0, 0],
+        ),
+        2,
+    );
+    let conflict_hurt = world.get_by_dw_id(605).expect("entity 605");
+    assert_eq!(
+        world.get(conflict_hurt).unwrap().total_frames,
+        0x1_0000,
+        "Hurt keeps the full-width dword without metadata"
+    );
+    world.prepare_action_durations(
+        conflict_hurt,
+        &[jx2_world::VisualClipMetadata {
+            action: jx2_render::LogicalAction::Hurt,
+            clip_name: "被击01".to_string(),
+            num_frames: 9,
+            frame_interval_ms: 155.55556,
+            total_duration_ms: 1400.0,
+            speed_percent: 100,
+        }],
+    );
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn_with_params(
+            605,
+            (4 << 16) | 1,
+            64,
+            64,
+            "Cmd10d",
+            3,
+            0,
+            100,
+            0,
+            9,
+            [0, 0x1_0000, 0, 0, 0],
+        ),
+        3,
+    );
+    let entity = world.get(conflict_hurt).unwrap();
+    assert_eq!(entity.initial_command_id, 10);
+    assert_eq!(entity.doing, NpcDoing::Hurt);
+    assert_eq!(
+        entity.total_frames, 0x1_0000,
+        "prepared Hurt metadata cannot override the explicit 65536-tick budget"
+    );
+    assert_eq!(entity.duration_fallbacks, 0);
+    for _ in 0..30 {
+        world.step_entity_fsm(conflict_hurt).unwrap();
+    }
+    let entity = world.get(conflict_hurt).unwrap();
+    assert_eq!(
+        entity.doing,
+        NpcDoing::Hurt,
+        "a conflicting-metadata 65536-tick stagger is still active after 30 ticks"
+    );
+    assert_eq!(entity.cur_frame, 30, "one consumed tick per FSM step");
+    assert_eq!(
+        entity.total_frames, 0x1_0000,
+        "the conflicting-metadata budget is the untouched 65536-tick ceiling"
+    );
+
+    // Zero `param_y` still floors to one tick with conflicting Hurt metadata, and
+    // the floored stagger completes on its single tick without a fallback count.
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn_with_params(
+            606,
+            (4 << 16) | 1,
+            64,
+            64,
+            "Cmd10z2",
+            3,
+            0,
+            100,
+            0,
+            9,
+            [0, 0, 0, 0, 0],
+        ),
+        4,
+    );
+    let conflict_zero = world.get_by_dw_id(606).expect("entity 606");
+    world.prepare_action_durations(
+        conflict_zero,
+        &[jx2_world::VisualClipMetadata {
+            action: jx2_render::LogicalAction::Hurt,
+            clip_name: "被击01".to_string(),
+            num_frames: 9,
+            frame_interval_ms: 155.55556,
+            total_duration_ms: 1400.0,
+            speed_percent: 100,
+        }],
+    );
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn_with_params(
+            606,
+            (4 << 16) | 1,
+            64,
+            64,
+            "Cmd10z3",
+            3,
+            0,
+            100,
+            0,
+            9,
+            [0, 0, 0, 0, 0],
+        ),
+        5,
+    );
+    let entity = world.get(conflict_zero).unwrap();
+    assert_eq!(entity.doing, NpcDoing::Hurt);
+    assert_eq!(
+        entity.total_frames, 1,
+        "prepared Hurt metadata cannot override the zero-to-one Hurt floor"
+    );
+    assert_eq!(entity.duration_fallbacks, 0);
+    world.step_entity_fsm(conflict_zero).unwrap();
+    assert_eq!(
+        world.get(conflict_zero).unwrap().doing,
+        NpcDoing::Stand,
+        "the conflicting-metadata floored stagger completes after one tick"
+    );
 }

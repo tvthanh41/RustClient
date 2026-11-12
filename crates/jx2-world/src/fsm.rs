@@ -14,7 +14,7 @@ use jx2_render::LogicalAction;
 /// converts the selected clip's duration into 18 TPS ticks and every use of this constant is
 /// counted in `WorldEntity::duration_fallbacks`, so an unprepared entity is observable.
 ///
-/// TODO(FEAT-11-06-04): confirm the `KNpc+0x391c..+0x391e` legacy frame scaling against a
+/// TODO(FEAT-11-06-09): confirm the `KNpc+0x391c..+0x391e` legacy frame scaling against a
 /// concrete `KNpcRes` action entry before claiming tick-for-tick legacy parity.
 pub const DEFAULT_UNLINKED_ACTION_FRAMES: u16 = 18;
 

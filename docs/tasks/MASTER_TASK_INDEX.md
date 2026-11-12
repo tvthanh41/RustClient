@@ -21,7 +21,7 @@
 | **FEAT-08** | Typography, TCVN3 & Rich-Text | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
 | **FEAT-09** | SFX Audio System & BGM Streamer | 4 | 4 | 0 | 0 | [`docs/tasks/FEAT-09/INDEX.md`](FEAT-09/INDEX.md) |
 | **FEAT-10** | DawnUI Widget Framework (57 controls) | 14 | 14 | 0 | 0 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-10/RE-FINDINGS.md) |
-| **FEAT-11** | World Entity Simulation & State Machine | 50 | 41 | 1 | 8 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
+| **FEAT-11** | World Entity Simulation & State Machine | 50 | 43 | 0 | 7 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
 | **FEAT-12** | Movement, A* Pathfinding & Latency Compensation | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-12/INDEX.md` (Pending initialization) |
 | **FEAT-13** | Combat, Martial Arts Skills & Missiles | 7 | 0 | 0 | 7 | `docs/tasks/FEAT-13/INDEX.md` (Pending initialization) |
 | **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 6 | 0 | 0 | 6 | `docs/tasks/FEAT-14/INDEX.md` (Pending initialization) |
@@ -31,7 +31,7 @@
 | **FEAT-18** | Lua Scripting VM & SmartEsc Hotkeys | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-18/INDEX.md` (Pending initialization) |
 | **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-19/INDEX.md` (Pending initialization) |
 | **FEAT-20** | Integration Bug Fixes & Infrastructure | 1 | 0 | 1 | 0 | [`docs/tasks/FEAT-20/INDEX.md`](FEAT-20/INDEX.md) |
-| **TOTAL** | **20 Major Subsystems** | **165** | **113** | **2** | **50** | *(Historical ~590h estimate not recomputed; 11-06 revised from 4h to 34h)* |
+| **TOTAL** | **20 Major Subsystems** | **165** | **115** | **1** | **49** | *(Historical ~590h estimate not recomputed; 11-06 revised from 4h to 34h)* |
 
 > **Totals note (`2026-11-11`):** recomputed from the per-feature rows during the `Task-11-05-03` fix
 > review — the FEAT-11 row had drifted to `16/6/0/9` (which sums to 15), so the previous `130/77/1/52`
@@ -286,3 +286,18 @@
 > Network 40/40, duration 3/3, workspace exit 0, world clippy/fmt clean.
 > Probes removed; no new runtime defect or review document. Order 25 -> final
 > 24/04 review -> 05. FEAT-11 **50/41/1/8**; project **165/113/2/50**.
+
+> **Task-11-06-25 implemented test-only (2026-11-12):** conflicting 1400ms
+> `Death`/`Hurt` metadata coverage added to
+> `npc_normal_initial_command_keeps_explicit_durations`; no production change.
+> Verification blocked by Windows PTY capture unavailability; AC-4 and final
+> 24/04 re-review remain open.
+
+> **Task-11-06-25 final fix review (2026-11-12):** accepted the working-tree
+> test extension; [independent regression checks and triage](FEAT-11/Task-11-06-25.md#fix-review---2026-11-12)
+> close L1. Hurt-only and Death-only regression simulations each fail the
+> intended new assertion; healthy network 40/40, duration 3/3, workspace exit 0,
+> world clippy/fmt pass on Windows. Earlier PTY limitation superseded.
+> 25/24 and parent 04 closed; legacy slot-parity probe explicitly transfers
+> to existing open 09 AC-7 with code TODOs; composition remains 08/11-07.
+> No new task or review document. FEAT-11 **50/43/0/7**; project **165/115/1/49**.
