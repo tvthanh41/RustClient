@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 7/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02, Task-11-05-10..12 for Task-11-05-03, Task-11-05-13..14 for Task-11-05-04, Task-11-05-15..17 for Task-11-05-05, and Task-11-05-18 for Task-11-05-15; Task-11-05-10..13, Task-11-05-15..18 and Task-11-05-12 are completed, the remaining remediation tasks are the LOW batches 08/09/14; the Task-11-05-07, Task-11-05-13 and Task-11-05-17 fix reviews found only documentation/comment issues, fixed in-review)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 7/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02, Task-11-05-10..12 for Task-11-05-03, Task-11-05-13..14 for Task-11-05-04, Task-11-05-15..17 for Task-11-05-05, and Task-11-05-18 for Task-11-05-15; Task-11-05-10..13 and Task-11-05-15..18 are completed, the remaining remediation tasks are the LOW batches 08/09/14; the Task-11-05-07, Task-11-05-13 and Task-11-05-17 fix reviews found only documentation/comment issues, fixed in-review)`
 > - **Last Updated:** `2026-11-12`
 
 ---
@@ -217,8 +217,11 @@ findings/tasks; the missing wiring inventory was fixed in-review. See the existi
 re-disassembled binary evidence and passing workspace/clippy/scoped-fmt checks.
 Task counts are unchanged.
 
-Recommended order: 18 → 12 → 06 (U-8 probe/shared consumer) → 07 (app ingress/diagnostics).
+Recommended order: remaining LOW batches 08/09/14 → 06 (U-8 probe/shared consumer) → 07 (app ingress/diagnostics).
 FEAT-11 totals: 25 tasks, 20 completed, 0 in progress, 5 planned.
+
+**Task-11-05-12 fix review (`2026-11-12`):** accepted after documentation/comment corrections recorded in its existing §6 log. The `0x24` name copy is guarded in the client; U-7 is explicitly deferred to planned Task-11-06 (§4 / AC-9). No new tasks; totals remain `25/20/0/5`.
+
 
 ### 2.7 Task-11-05-07 Fix Review (`2026-11-11`)
 
@@ -350,9 +353,9 @@ These are tracked as code TODOs (see [`RE-FINDINGS.md`](RE-FINDINGS.md) §9) and
     it as `MoneyCandidate` only on 2026-11-11; the `FUN_005a6d50` probe is still open).
   - **U-7 (new, `Task-11-05-03` fix review `2026-11-11`) — does the client render `KNpc+0x2ac`
     (the secondary-name slot filled by `0x23` `+0xcc` and `0x24` `+0xcb`), and where?** Owned by
-    `Task-11-05-12` L1: run the documented Ghidra probe and either name a real `Task-11-06` consumer
-    or record "no consumer observed". Do not treat the current `TODO(FEAT-11-06A)` nameplate-fallback
-    claim as proof.
+    planned `Task-11-06` (`TODO(FEAT-11-06A)`): the completed `Task-11-05-12` probe found no sampled
+    reader. Trace the remaining renderer-side readers and identify a consumer or explicitly reassign
+    U-7 to a named open downstream task. No draw claim is established.
   - **U-8 (new, `Task-11-05-05` fix review `2026-11-11`) — what do `0x25` `flags1` bit 3,
     `KPlayer+0x668c` bit `0x4`, and the `KNpcRes(+0xe64)` constant `0x3a60102` mean?** Deferred to planned
     `Task-11-06` (`TODO(FEAT-11-06A)`); Task-11-05-15 provides packet diagnostics only. The equivalent `0x6d` bit28 reporting gap is Task-11-05-18. Evidence: the client applies the bit only for player entities

@@ -204,10 +204,13 @@ pub struct S2cPlayerNormalSync {
     /// `+0xcc..+0xec` **secondary name**: the client copies it into `KNpc+0x2ac`
     /// through `FUN_004abc00` (`VA 0x004e2eec..0x004e2ef8`, body
     /// `VA 0x004abc07..0x004abc2b`: NULL-source early return, `strncpy(32)` +
-    /// forced `+0x2cb` NUL ⇒ ≤31 characters) — the same slot as `0x24` `+0xcb`
+    /// forced `+0x2cb` NUL ⇒ ≤31 encoded bytes) — the same slot as `0x24` `+0xcb`
     /// (`VA 0x004e3a15`). Not a "nickname": it shares the dedicated
     /// secondary-name buffer and carries no title semantics (the `0x24` title
     /// uses the same idiom with `npc[0x3413] = 0` at `VA 0x004e323b`).
+    /// Rust decodes all 32 wire bytes up to the first NUL; its encoder reserves
+    /// the last byte for NUL. A received non-terminated field is preserved in
+    /// the decoded String, whereas the client truncates it to 31 bytes.
     /// Explicit unknown **U-7** (`Task-11-05-12`): no renderer consumer
     /// observed; `TODO(FEAT-11-06A)` names the future owner.
     pub secondary_name: String,

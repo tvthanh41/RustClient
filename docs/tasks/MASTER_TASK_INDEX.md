@@ -71,6 +71,8 @@
 >
 > Re-computed after `Task-11-05-12` (LOW batch: `secondary_name` U-7 probe, copy semantics, guard deviations): `140/92/1/47` (FEAT-11 `25/20/0/5`).
 
+> **Task-11-05-12 fix review (`2026-11-12`):** accepted after in-review documentation/comment fixes; triage and reproducible evidence are in the existing [task log](FEAT-11/Task-11-05-12.md#fix-review--2026-11-12). U-7 is assigned to planned Task-11-06. No new tasks or count changes.
+
 ## 🎯 Feature Execution Status & Milestone Summary
 - ✅ **FEAT-07: 2D Sprites & 3D Character Paperdoll** — 100% completed (Task-07-01..09) and merged into `main`.
 - ✅ **FEAT-08: Typography, TCVN3 & Rich-Text** — **9/9 tasks completed** and **merged into `main`** (merge commit `717107f`). **Task-08-01 `[x]`** (TCVN3 table), **Task-08-02 `[x]`** (code pages + GBK + mixed), **Task-08-03 `[x]`** (rich-text + 44 colors + encoded text), **Task-08-04 `[x]`** (`ASF` bitmap font), **Task-08-05 `[x]`** (layout), **Task-08-06 `[x]`** (GPU atlas + pipeline), **Task-08-07 `[x]`** (5-page demo + 5 PNGs + verification report), **Task-08-08 `[x]`** (CJK D+), **Task-08-09 `[x]`** (key hint caps). **Decompiled and cross-checked via Ghidra 12.1.4 (see `docs/tasks/FEAT-08/GHIDRA-FINDINGS.md`).**

@@ -1126,8 +1126,12 @@ pub struct S2cNpcNormalSync {
     pub aux_c7: u32,
     /// `+0xcb..+0xeb` **secondary name**: the client copies it into `KNpc+0x2ac`
     /// through `FUN_004abc00` (NULL-source early return, `strncpy(32)` +
-    /// forced `+0x2cb` NUL ⇒ ≤31 characters; `VA 0x004abc07..0x004abc2b`,
-    /// call site `VA 0x004e3a15`) — the same slot as `0x23` `+0xcc`.
+    /// forced `+0x2cb` NUL ⇒ ≤31 encoded bytes; `VA 0x004abc07..0x004abc2b`,
+    /// call site `VA 0x004e3a1e`) — the same slot as `0x23` `+0xcc`.
+    /// The title uses the same forced-NUL idiom at `VA 0x004e323b` (`npc+0x3413`).
+    /// Rust decodes all 32 wire bytes up to the first NUL; its encoder reserves
+    /// the last byte for NUL. A received non-terminated field is preserved in
+    /// the decoded String, whereas the client truncates it to 31 bytes.
     /// Explicit unknown **U-7** (`Task-11-05-12`): no renderer consumer
     /// observed; `TODO(FEAT-11-06A)` names the future owner.
     pub secondary_name: String,
