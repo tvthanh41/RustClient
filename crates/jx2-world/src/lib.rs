@@ -5,6 +5,7 @@ pub mod fsm;
 pub mod movement;
 pub mod player_visual;
 pub mod region;
+pub mod relation;
 pub mod subworld;
 pub mod sync;
 pub mod template;
@@ -39,6 +40,12 @@ pub use player_visual::{
 pub use region::{
     KRegion, COLLISION_CLEAR, COLLISION_MONSTER, COLLISION_NPC, DIR_EAST, DIR_NORTH, DIR_SOUTH,
     DIR_WEST,
+};
+pub use relation::{
+    base_relation_value, display_category_for_raw, evaluate_verified_prefix,
+    mode_val_has_no_relation_consumer, RelationContext, RelationDisplay, RelationOutcome,
+    RelationRaw, BASE_RELATION_TABLE, RELATION_RAW_KIND6_ALIVE, RELATION_RAW_KIND6_DOING_5_6,
+    RELATION_RAW_OTHER_4, RELATION_RAW_OTHER_8, RELATION_RAW_PEACE_NEUTRAL, RELATION_RAW_SELF,
 };
 pub use subworld::{window_9_coords, KSubWorld, ACTIVE_WINDOW_SIZE, POOL_SIZE};
 pub use sync::{

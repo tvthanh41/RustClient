@@ -282,7 +282,7 @@ The [planning review](REVIEW-Task-11-06.md) rejected the four-hour monolith. Doc
 | [TASK-11-06-02](Task-11-06-02.md) | Player paperdoll and mount composition | 4.0h | [x] Completed - fix reviewed |
 | [TASK-11-06-03](Task-11-06-03.md) | Action mapping and visual playback | 4.0h | [x] Completed - fix reviewed |
 | [TASK-11-06-04](Task-11-06-04.md) | Deterministic FSM duration integration | 4.0h | [x] Completed - reviewed after 24/25 |
-| [TASK-11-06-05](Task-11-06-05.md) | Relations and U-9 mode consumer | 4.0h | [ ] Planned |
+| [TASK-11-06-05](Task-11-06-05.md) | Relations and U-9 mode consumer | 4.0h | [x] Implemented - awaiting review |
 | [TASK-11-06-06](Task-11-06-06.md) | Visibility/resource state and U-8 | 4.0h | [ ] Planned |
 | [TASK-11-06-07](Task-11-06-07.md) | Overhead descriptors and U-7 | 4.0h | [ ] Planned |
 | [TASK-11-06-08](Task-11-06-08.md) | Cache, world transforms and scene collection | 4.0h | [ ] Planned |
@@ -680,3 +680,14 @@ research transfers explicitly from 04 to existing open 09 AC-7, with code
 TODOs and parent/index ownership updated. Composition remains 08/11-07.
 Current FEAT-11 **50/43/0/7**; project **165/115/1/49**. Next planned child
 05 requires the normal per-child approval; no implementation started.
+
+### 2.26 Task-11-06-05 Implementation (2026-11-13)
+
+Implemented the verified relation prefix on base `f620714`: `relation.rs`
+(`BASE_RELATION_TABLE`, `base_relation_value`, `evaluate_verified_prefix`,
+`RelationContext/Outcome`, `display_category_for_raw`) plus
+`world_relation_tests` 3/3. U-9/mode and camp/master/peace/party/battlefield
+stay `ConservativeUnknown` with `TODO(FEAT-11-06-05)`; no new tasks. Target
+3/3, `jx2-world` 110/110, `cargo test --workspace` exit 0, world clippy/fmt
+clean. Current FEAT-11 **50/44/0/6**; project **165/116/1/48**. Awaiting
+review before 06; no implementation started beyond this child.

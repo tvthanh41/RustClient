@@ -1,0 +1,330 @@
+//! `TASK-11-06-05`: evidence-based relations and mode-mirror consumer.
+//!
+//! Canonical binary: `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`,
+//! `19,681,280` bytes,
+//! `SHA-256 = 83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`
+//! (private-server repack, not proof of official VNG rules).
+//!
+//! Extraction commands (read-only, no tool installation):
+//! `objdump -s --start-address=0x008f8160 --stop-address=0x008f8560 <exe>`
+//! `objdump -d -M intel --start-address=0x00493450 --stop-address=0x00494100 <exe>`
+//! `objdump -d -M intel --start-address=0x004ae130 --stop-address=0x004ae280 <exe>`
+//!
+//! No GPU device is required. No production caller exists yet: the verified
+//! prefix is explicitly public library API for `TASK-11-06-07` (`build_overhead`
+//! display adapter), per the parent wiring exception.
+
+use jx2_world::{
+    base_relation_value, display_category_for_raw, evaluate_verified_prefix,
+    mode_val_has_no_relation_consumer, EntityEquipment, EntityKey, FiveElementSeries, MapCellCoord,
+    NpcDoing, NpcKind, PlayerNormalSyncMirror, RelationContext, RelationDisplay, RelationOutcome,
+    RelationRaw, WorldEntity, BASE_RELATION_TABLE, RELATION_RAW_KIND6_ALIVE,
+    RELATION_RAW_KIND6_DOING_5_6, RELATION_RAW_PEACE_NEUTRAL, RELATION_RAW_SELF,
+};
+use slotmap::KeyData;
+
+fn test_entity(kind: NpcKind, doing: NpcDoing, key_seed: u64) -> WorldEntity {
+    WorldEntity {
+        key: KeyData::from_ffi(key_seed).into(),
+        dw_id: (key_seed & 0xffff_ffff) as u32,
+        template_id: 1,
+        level: 10,
+        sex: 0,
+        figure: 0,
+        kind,
+        series: FiveElementSeries::Metal,
+        camp: 1,
+        current_camp: 1,
+        name: "RelationProbe".into(),
+        title: String::new(),
+        tong_name: String::new(),
+        tong_title: String::new(),
+        stall_name: String::new(),
+        secondary_name: String::new(),
+        npc_res_type: "Probe".into(),
+        walk_speed: 8,
+        run_speed: 12,
+        jump_speed: 20,
+        life_percent: 100,
+        equipment: EntityEquipment::default(),
+        dir: 0,
+        knockback_speed: 0,
+        map_z: 0,
+        stature_offset: 0,
+        doing,
+        cur_frame: 0,
+        total_frames: 0,
+        action_durations: Default::default(),
+        duration_fallbacks: 0,
+        target_mps: None,
+        spatial: MapCellCoord::default(),
+        region_slot: None,
+        last_active_tick: None,
+        entity_flags: 0,
+        hidden_by_state_flag: false,
+        attr_c1: 0,
+        attr_c2: 0,
+        misc_flags_f0: 0,
+        duration_ticks: 0,
+        min_flags: Default::default(),
+        subworld_index: 0,
+        mode_val: 0,
+        doing_hint: 0,
+        hint_value: 0,
+        aux_33dc: 0,
+        initial_command_id: 0,
+        initial_command_params: [0; 5],
+        last_skill_id: 0,
+        last_skill_level: 0,
+        player_normal_sync_mirror: PlayerNormalSyncMirror::default(),
+    }
+}
+
+/// AC-1: the lookup matches the independently extracted `256`-entry fixture,
+/// covers asymmetric pairs and valid/invalid kinds, and never clamps.
+#[test]
+fn base_relation_fixture_matches_all_kind_pairs() {
+    // Independently extracted expectation from the `0x008f8160` dump: rows
+    // `0..4` share `[1,1,1,1,1,8,1,8,8,1,1,1,8,1,1,1]`, rows `5/7/12` share
+    // `[8,8,8,8,8,1,1,1,1,1,1,1,1,1,1,1]`, all other rows are all `1`.
+    let monster_row = [1, 1, 1, 1, 1, 8, 1, 8, 8, 1, 1, 1, 8, 1, 1, 1];
+    let player_like_row = [8, 8, 8, 8, 8, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
+    let peaceful_row = [1; 16];
+    let expected_rows: [&[u32; 16]; 16] = [
+        &monster_row,
+        &monster_row,
+        &monster_row,
+        &monster_row,
+        &monster_row,
+        &player_like_row,
+        &peaceful_row,
+        &player_like_row,
+        &peaceful_row,
+        &peaceful_row,
+        &peaceful_row,
+        &peaceful_row,
+        &player_like_row,
+        &peaceful_row,
+        &peaceful_row,
+        &peaceful_row,
+    ];
+    let mut expected = [0u32; 256];
+    for (row, values) in expected_rows.iter().enumerate() {
+        for (col, value) in values.iter().enumerate() {
+            expected[row * 16 + col] = *value;
+        }
+    }
+    assert_eq!(
+        BASE_RELATION_TABLE, expected,
+        "TASK-11-06-05: base table must match the independent 0x008f8160 extraction"
+    );
+
+    // Every valid kind pair resolves through the orientation
+    // `viewer * 16 + target` (stride `64` bytes at `VA 0x00493432`).
+    for viewer_raw in 0..16 {
+        for target_raw in 0..16 {
+            let viewer = NpcKind::from_raw(viewer_raw);
+            let target = NpcKind::from_raw(target_raw);
+            assert_eq!(
+                viewer.relation_index(),
+                Some(viewer_raw as usize),
+                "valid viewer kind {viewer_raw} keeps its matrix index"
+            );
+            let got = base_relation_value(viewer, target);
+            assert_eq!(
+                got,
+                Some(expected[viewer_raw as usize * 16 + target_raw as usize]),
+                "orientation viewer={viewer_raw} target={target_raw}"
+            );
+        }
+    }
+
+    // Spot checks from the dumped matrix, including cross-row pairs.
+    assert_eq!(
+        base_relation_value(NpcKind::CombatNpc, NpcKind::Player),
+        Some(8)
+    );
+    assert_eq!(
+        base_relation_value(NpcKind::Player, NpcKind::CombatNpc),
+        Some(8)
+    );
+    assert_eq!(
+        base_relation_value(NpcKind::Player, NpcKind::Player),
+        Some(1)
+    );
+    assert_eq!(
+        base_relation_value(NpcKind::Dialoger, NpcKind::Player),
+        Some(1)
+    );
+    assert_eq!(base_relation_value(NpcKind::Pet, NpcKind::Guard), Some(1));
+
+    // Invalid kinds never clamp into row `15`.
+    assert_eq!(base_relation_value(NpcKind::Unknown, NpcKind::Player), None);
+    assert_eq!(base_relation_value(NpcKind::Player, NpcKind::Unknown), None);
+    assert_eq!(
+        base_relation_value(NpcKind::Other(16), NpcKind::Player),
+        None
+    );
+    assert_eq!(
+        base_relation_value(NpcKind::Player, NpcKind::Other(255)),
+        None
+    );
+    // A stale key idea: an unknown kind is not silently treated as peaceful.
+    assert_ne!(
+        base_relation_value(NpcKind::Unknown, NpcKind::Unknown),
+        Some(1)
+    );
+}
+
+/// AC-2: self, peace, and the kind-`6` gate preserve the verified raw returns.
+/// The obsolete kind-`6 = 0x8` claim must fail.
+#[test]
+fn relation_branches_preserve_verified_values() {
+    let ctx = RelationContext::without_peace(0, 0);
+
+    // Self (`nIdx1 == nIdx2`) returns raw `0x2` at `VA 0x00493ed3`.
+    let mut hero = test_entity(NpcKind::Player, NpcDoing::Stand, 0x11);
+    hero.key = EntityKey::from(KeyData::from_ffi(0x77));
+    let same_key = hero.key;
+    let mut mirror = hero.clone();
+    mirror.key = same_key;
+    assert_eq!(
+        evaluate_verified_prefix(Some(&hero), Some(&mirror), &ctx),
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_SELF))
+    );
+
+    // Either peace byte returns raw `0x1` at `VA 0x00493ef9`.
+    let viewer = test_entity(NpcKind::Player, NpcDoing::Stand, 0x21);
+    let target = test_entity(NpcKind::Monster, NpcDoing::Stand, 0x22);
+    let peace_ctx = RelationContext {
+        viewer_peace: Some(true),
+        target_peace: Some(false),
+        viewer_mode: 0,
+        target_mode: 0,
+    };
+    assert_eq!(
+        evaluate_verified_prefix(Some(&viewer), Some(&target), &peace_ctx),
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_PEACE_NEUTRAL))
+    );
+
+    // Either kind raw `6` with target doing `5`/`6` returns raw `0x10`.
+    let dialoger_skill = test_entity(NpcKind::Player, NpcDoing::Skill, 0x31);
+    let dialoger_target = test_entity(NpcKind::Dialoger, NpcDoing::Stand, 0x32);
+    // Viewer is kind 6: target doing Skill triggers the gate.
+    let kind6_viewer = test_entity(NpcKind::Dialoger, NpcDoing::Stand, 0x33);
+    assert_eq!(
+        evaluate_verified_prefix(Some(&kind6_viewer), Some(&dialoger_skill), &ctx),
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_DOING_5_6))
+    );
+    // Target is kind 6: its own doing selects the branch.
+    let magic_dialoger = test_entity(NpcKind::Dialoger, NpcDoing::Magic, 0x34);
+    assert_eq!(
+        evaluate_verified_prefix(Some(&viewer), Some(&magic_dialoger), &ctx),
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_DOING_5_6))
+    );
+    // The second gate arm (doing `6`) is distinct from doing `5`.
+    let _ = (dialoger_target, RELATION_RAW_KIND6_DOING_5_6);
+
+    // Alive kind-`6` returns raw `0x40` at `VA 0x00493ff3`, not `0x8`.
+    let standing_dialoger = test_entity(NpcKind::Dialoger, NpcDoing::Stand, 0x35);
+    let outcome = evaluate_verified_prefix(Some(&viewer), Some(&standing_dialoger), &ctx);
+    assert_eq!(
+        outcome,
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_ALIVE))
+    );
+    assert_ne!(
+        outcome.raw_value(),
+        Some(0x8),
+        "obsolete kind-6 = 0x8 claim must fail; binary returns 0x40"
+    );
+
+    // Display adapter keeps raw and presentation separate.
+    assert_eq!(
+        display_category_for_raw(RELATION_RAW_SELF),
+        RelationDisplay::SelfEntity
+    );
+    assert_eq!(
+        display_category_for_raw(RELATION_RAW_KIND6_ALIVE),
+        RelationDisplay::Kind6Alive
+    );
+    assert_eq!(
+        display_category_for_raw(RELATION_RAW_KIND6_DOING_5_6),
+        RelationDisplay::DoingNeutralized
+    );
+    assert_eq!(display_category_for_raw(8), RelationDisplay::HostileBase);
+}
+
+/// AC-3: missing/stale inputs, unresolved mode, and unowned camp never invent
+/// hostility or alliance.
+#[test]
+fn unknown_relation_inputs_are_not_invented() {
+    let viewer = test_entity(NpcKind::Player, NpcDoing::Stand, 0x41);
+    let target = test_entity(NpcKind::Monster, NpcDoing::Stand, 0x42);
+
+    // Missing viewer/target stays explicitly unknown.
+    assert_eq!(
+        evaluate_verified_prefix(None, Some(&target), &RelationContext::without_peace(0, 0)),
+        RelationOutcome::ConservativeUnknown {
+            reason: "missing or stale viewer/target; no hostility fabricated",
+        }
+    );
+    assert_eq!(
+        evaluate_verified_prefix(Some(&viewer), None, &RelationContext::without_peace(0, 0)),
+        RelationOutcome::ConservativeUnknown {
+            reason: "missing or stale viewer/target; no hostility fabricated",
+        }
+    );
+
+    // Unobserved peace bytes do not trigger the `0x1` branch.
+    let no_peace = RelationContext::without_peace(0, 0);
+    let outcome = evaluate_verified_prefix(Some(&viewer), Some(&target), &no_peace);
+    assert_eq!(
+        outcome,
+        RelationOutcome::ConservativeUnknown {
+            reason: "beyond verified prefix; camp/master/party/battlefield need downstream scope",
+        }
+    );
+    assert_ne!(outcome.raw_value(), Some(0x1));
+
+    // `mode_val` (U-9) never influences the outcome: same entities with
+    // different mode nibbles resolve identically, and the guard documents it.
+    assert!(!mode_val_has_no_relation_consumer());
+    let mut mode_a_target = target.clone();
+    mode_a_target.mode_val = 3;
+    let mut mode_b_target = target.clone();
+    mode_b_target.mode_val = 7;
+    let ctx_a = RelationContext::without_peace(3, 3);
+    let ctx_b = RelationContext::without_peace(7, 7);
+    assert_eq!(
+        evaluate_verified_prefix(Some(&viewer), Some(&mode_a_target), &ctx_a),
+        evaluate_verified_prefix(Some(&viewer), Some(&mode_b_target), &ctx_b)
+    );
+
+    // `current_camp` has no consumer here: differing camps do not fabricate
+    // Ally (`0x20`) or Enemy (`0x4`) outcomes.
+    let mut same_camp_target = target.clone();
+    same_camp_target.current_camp = viewer.current_camp;
+    let mut diff_camp_target = target;
+    diff_camp_target.current_camp = viewer.current_camp.wrapping_add(1);
+    for candidate in [same_camp_target, diff_camp_target] {
+        let outcome = evaluate_verified_prefix(Some(&viewer), Some(&candidate), &no_peace);
+        assert!(
+            matches!(outcome, RelationOutcome::ConservativeUnknown { .. }),
+            "camp must stay unresolved without a verified consumer"
+        );
+        assert_ne!(outcome.raw_value(), Some(0x20));
+        assert_ne!(outcome.raw_value(), Some(0x4));
+    }
+
+    // Pet kind without master resolution falls back to the base table only;
+    // the prefix itself stays unknown rather than inventing a master lookup.
+    let pet = test_entity(NpcKind::Pet, NpcDoing::Stand, 0x43);
+    let player = test_entity(NpcKind::Player, NpcDoing::Stand, 0x44);
+    assert_eq!(
+        evaluate_verified_prefix(Some(&pet), Some(&player), &no_peace),
+        RelationOutcome::ConservativeUnknown {
+            reason: "beyond verified prefix; camp/master/party/battlefield need downstream scope",
+        }
+    );
+    assert_eq!(base_relation_value(NpcKind::Pet, NpcKind::Player), Some(1));
+}

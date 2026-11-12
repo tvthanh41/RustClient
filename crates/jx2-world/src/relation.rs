@@ -1,0 +1,322 @@
+//! Evidence-based entity relations (`TASK-11-06-05`).
+//!
+//! Grounded in the canonical `z_unpacked.exe`
+//! (`19,681,280` bytes,
+//! `SHA-256 = 83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`,
+//! private-server repack: not proof of official VNG gameplay rules).
+//!
+//! Verified control flow in `KNpcSet::GetRelation` (`VA 0x00493450..0x00494100`):
+//! - self (`nIdx1 == nIdx2`) returns raw `0x2` at `VA 0x00493ed3`.
+//! - either peace byte (`[npc+0x39a5]`) returns raw `0x1` at `VA 0x00493ef9`.
+//! - either kind raw `6` reaches `VA 0x00493fcb`; target doing `5`/`6`
+//!   (`IsDoing` at `VA 0x00422660`, `[npc+0xfc] == arg`) returns raw `0x10`
+//!   at `VA 0x00493fe7`, otherwise raw `0x40` at `VA 0x00493ff3`.
+//! - base kind lookup (`KNpc::GetRelation`, `VA 0x00493390`) reads
+//!   `Table[kind1 * 16 + kind2]` at `VA 0x00493432`
+//!   (`shl eax,6; mov eax,[eax+edx*4+0x008f8160]`, file offset `0x4f8160`).
+//! - the full function also returns raw `0x4` (`VA 0x00494025`), `0x8`
+//!   (`VA 0x00494079`), `0x100` (`VA 0x00494057`), `0x200` (`VA 0x00493f8f`),
+//!   `0x400` (`VA 0x00493fc1`), `0x2000` (`VA 0x00494082`),
+//!   `0x20000` (`VA 0x004940af`), `0x40000` (`VA 0x004940e0`),
+//!   `0x80000` (`VA 0x004940e7`), `0x20` (`VA 0x00493f1f`) and fallback `0x1`
+//!   (`VA 0x004940ee`). Their gameplay naming (Ally/Enemy/Dialoger/peace-mode
+//!   and battlefield/PK semantics) is **not** re-derived here and stays an
+//!   explicit unknown owned downstream.
+//!
+//! The historical six-label summary (`SelfEntity = 0x2`, `Dead = 0x10`,
+//! `Dialoger = 0x8`, `Ally = 0x20`, `Enemy = 0x4`, `Neutral = 0x1` with a fixed
+//! precedence) is superseded: the alive kind-`6` path returns `0x40`, not `0x8`,
+//! and other branches also return `0x8`, so numeric overlap cannot establish
+//! labels or precedence. This module preserves validated raw returns separately
+//! from a conservative display adapter and never invents Ally/Enemy hostility.
+//!
+//! U-9 (`KNpc+0xf8` mode nibble): `0x25` stores `(flags2 >> 1) & 0xf` there as a
+//! WORD (`VA 0x004e4918`); the only observed readers are three WORD loads in the
+//! guarded fallback at `VA 0x004ae240..0x004ae26c` inside `FUN_004ae130`
+//! (early true returns at `0x4ae153/0x4ae165/0x4ae182/0x4ae19f/0x4ae222`,
+//! guard `FUN_004ae2b0` at `0x4ae234`). Its gameplay meaning is unverified, so
+//! `mode_val` is carried for provenance but never influences the outcome here.
+//! `TODO(FEAT-11-06-05)`: trace `FUN_004ae130` callers and the `0x4ae2b0` guard
+//! before any mode consumer is claimed.
+//!
+//! `current_camp`, pet-master (`+0xb4`/`+0xb8`/`+0x33e0`/`+0x33e4`), peace-mode
+//! (`+0x39a5`), party and battlefield inputs have no verified consumer in this
+//! prefix. They are carried as explicit unknowns and mapped to a conservative
+//! non-hostile outcome, never fabricated into Ally/Enemy state.
+//! `TODO(FEAT-11-06-05)`: verify camp/master/peace branches with caller evidence
+//! or reassign to a named open downstream task before any gameplay naming.
+
+use crate::entity::{NpcKind, WorldEntity};
+use crate::fsm::NpcDoing;
+
+/// Raw `0x2`: self (`nIdx1 == nIdx2`), `VA 0x00493ed3`.
+pub const RELATION_RAW_SELF: u32 = 0x2;
+/// Raw `0x1`: either peace byte set, `VA 0x00493ef9`. Also the fallback return
+/// at `VA 0x004940ee` and related neutral paths.
+pub const RELATION_RAW_PEACE_NEUTRAL: u32 = 0x1;
+/// Raw `0x10`: target doing `5`/`6` inside the kind-`6` gate, `VA 0x00493fe7`.
+/// Observed numeric outcome only; not claimed as Death semantics.
+pub const RELATION_RAW_KIND6_DOING_5_6: u32 = 0x10;
+/// Raw `0x40`: alive kind-`6` case, `VA 0x00493ff3`. Supersedes the obsolete
+/// kind-`6 = 0x8` claim.
+pub const RELATION_RAW_KIND6_ALIVE: u32 = 0x40;
+/// Raw `0x8`: other observed branches (for example `VA 0x00494079`).
+/// Gameplay meaning unverified; never emitted by the verified prefix below.
+pub const RELATION_RAW_OTHER_8: u32 = 0x8;
+/// Raw `0x4`: observed at `VA 0x00494025`. Meaning unverified here.
+pub const RELATION_RAW_OTHER_4: u32 = 0x4;
+
+/// Static 16x16 kind relation matrix at `VA 0x008f8160` (file offset `0x4f8160`).
+///
+/// Independently extracted with:
+/// `objdump -s --start-address=0x008f8160 --stop-address=0x008f8560 <canonical exe>`
+/// (`256` little-endian `u32`s, `1024` bytes). Values are only `1` (peaceful
+/// base interaction) or `8` (hostile base interaction); row `6` (Dialoger) and
+/// rows `8..11, 13..15` are all `1`. Rows `0..4` (monsters), `5` (player),
+/// `7` (pet) and `12` (summon) share the hostile `8` columns against kinds
+/// `0..4`, `5`, `7`, `8` and `12` per the dumped matrix.
+pub const BASE_RELATION_TABLE: [u32; 256] = [
+    // Row 0 (kind 0).
+    1, 1, 1, 1, 1, 8, 1, 8, 8, 1, 1, 1, 8, 1, 1, 1, // Row 1 (kind 1).
+    1, 1, 1, 1, 1, 8, 1, 8, 8, 1, 1, 1, 8, 1, 1, 1, // Row 2 (kind 2).
+    1, 1, 1, 1, 1, 8, 1, 8, 8, 1, 1, 1, 8, 1, 1, 1, // Row 3 (kind 3).
+    1, 1, 1, 1, 1, 8, 1, 8, 8, 1, 1, 1, 8, 1, 1, 1, // Row 4 (kind 4).
+    1, 1, 1, 1, 1, 8, 1, 8, 8, 1, 1, 1, 8, 1, 1, 1, // Row 5 (player).
+    8, 8, 8, 8, 8, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // Row 6 (dialoger): strictly peaceful.
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // Row 7 (pet).
+    8, 8, 8, 8, 8, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // Row 8 (guard).
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // Row 9.
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // Row 10.
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // Row 11.
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // Row 12 (summon).
+    8, 8, 8, 8, 8, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // Row 13.
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // Row 14.
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // Row 15.
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+];
+
+/// Base kind lookup: `Table[viewer * 16 + target]`.
+///
+/// Returns `None` when either kind has no `0..16` matrix index
+/// (`NpcKind::Unknown`, `Other(16..=255)` or any stale/raw out-of-range kind).
+/// Callers must never clamp, cast or default such kinds into a valid row.
+#[must_use]
+pub fn base_relation_value(viewer: NpcKind, target: NpcKind) -> Option<u32> {
+    let row = viewer.relation_index()?;
+    let col = target.relation_index()?;
+    Some(BASE_RELATION_TABLE[row * 16 + col])
+}
+
+/// Preserved raw gameplay-relation word.
+///
+/// The inner value is an observed binary return (for example `0x2`, `0x1`,
+/// `0x10`, `0x40`). It carries no Ally/Enemy/Dialoger/Dead gameplay name; use
+/// [`display_category_for_raw`] for the conservative presentation adapter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct RelationRaw(pub u32);
+
+/// Conservative presentation adapter.
+///
+/// Deliberately neutral names: `HostileBase` describes only the `8` base-table
+/// observation, `PeaceNeutral` covers both the `0x1` peace return and the `1`
+/// base-table observation (they share the numeric value), `Kind6Alive`/
+/// `DoingNeutralized` describe only the observed kind-`6` gate returns, and
+/// `ConservativeUnknown` covers every downstream branch (camp/master/party/
+/// battlefield) that this task does not re-derive. No variant claims verified
+/// combat alliance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RelationDisplay {
+    /// Raw `0x2` self case.
+    SelfEntity,
+    /// Raw `0x1`: peace branch and base-table `1` observation (same value).
+    PeaceNeutral,
+    /// Base-table `8` observation.
+    HostileBase,
+    /// Raw `0x40` alive kind-`6` observation.
+    Kind6Alive,
+    /// Raw `0x10` target-doing-`5`/`6` observation inside the kind-`6` gate.
+    DoingNeutralized,
+    /// Any other raw word or an unresolved downstream branch.
+    ConservativeUnknown,
+}
+
+/// Maps an observed raw word to the conservative display adapter.
+///
+/// Only the verified prefix returns (`0x1`, `0x2`, `0x10` in the kind-`6` gate,
+/// `0x40`) and the two base-table values (`1`, `8`) have named categories.
+/// Note `RELATION_RAW_PEACE_NEUTRAL` and the base-table peaceful value share
+/// the numeric value `1` and therefore share [`RelationDisplay::PeaceNeutral`].
+/// Every other raw word (for example `0x4`, `0x20`, `0x100`, `0x20000`) maps to
+/// [`RelationDisplay::ConservativeUnknown`] until its caller is re-derived in a
+/// reviewed downstream scope.
+#[must_use]
+pub fn display_category_for_raw(raw: u32) -> RelationDisplay {
+    match raw {
+        RELATION_RAW_SELF => RelationDisplay::SelfEntity,
+        RELATION_RAW_PEACE_NEUTRAL => RelationDisplay::PeaceNeutral,
+        RELATION_RAW_KIND6_ALIVE => RelationDisplay::Kind6Alive,
+        RELATION_RAW_KIND6_DOING_5_6 => RelationDisplay::DoingNeutralized,
+        8 => RelationDisplay::HostileBase,
+        _ => RelationDisplay::ConservativeUnknown,
+    }
+}
+
+/// Explicit relation inputs beyond the stored entity.
+///
+/// Peace bytes (`[npc+0x39a5]`) have no `WorldEntity` field, so they arrive as
+/// `Option<bool>`: `Some(true)` proves the binary peace branch, `Some(false)`
+/// proves its absence, and `None` means the caller did not observe the byte and
+/// the peace branch must be skipped without inventing a value. Mode nibbles
+/// (`mode_val`, `KNpc+0xf8`) and camps are carried for provenance and
+/// `TODO(FEAT-11-06-05)` tracking but never influence the verified prefix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RelationContext {
+    /// Observed viewer peace byte, if any.
+    pub viewer_peace: Option<bool>,
+    /// Observed target peace byte, if any.
+    pub target_peace: Option<bool>,
+    /// Provenance only (U-9); never consumed here.
+    pub viewer_mode: u8,
+    /// Provenance only (U-9); never consumed here.
+    pub target_mode: u8,
+}
+
+impl RelationContext {
+    /// Context with no observed peace bytes; mode carried for provenance only.
+    #[must_use]
+    pub fn without_peace(viewer_mode: u8, target_mode: u8) -> Self {
+        Self {
+            viewer_peace: None,
+            target_peace: None,
+            viewer_mode,
+            target_mode,
+        }
+    }
+}
+
+/// Verified-prefix outcome.
+///
+/// `Raw` carries a binary-observed return from the re-derived prefix.
+/// `ConservativeUnknown` covers missing/stale inputs and every downstream
+/// branch (camp/master/party/battlefield) without fabricating hostility or
+/// alliance. The `reason` is a static diagnostic anchor, not a gameplay name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelationOutcome {
+    /// Binary-observed raw return from the verified prefix.
+    Raw(RelationRaw),
+    /// Unresolved input or downstream branch; must not be treated as hostile.
+    ConservativeUnknown {
+        /// Static diagnostic anchor for the unresolved path.
+        reason: &'static str,
+    },
+}
+
+impl RelationOutcome {
+    /// Returns the raw word for `Raw`, or `None` for unresolved inputs.
+    #[must_use]
+    pub fn raw_value(self) -> Option<u32> {
+        match self {
+            Self::Raw(raw) => Some(raw.0),
+            Self::ConservativeUnknown { .. } => None,
+        }
+    }
+}
+
+/// Evaluates only the re-derived verified prefix, in binary order.
+///
+/// Order (see module docs for VAs):
+/// 1. missing/stale viewer or target entity resolves to
+///    `ConservativeUnknown` (never hostile, never allied);
+/// 2. same [`EntityKey`] resolves to raw `0x2` (self);
+/// 3. observed peace (`Some(true)` on either side) resolves to raw `0x1`;
+///    `None` peace skips the branch without inventing a value;
+/// 4. either raw kind `6` resolves through the target doing gate: doing `5`
+///    (`Skill`) or `6` (`Magic`) resolves to raw `0x10`, otherwise raw `0x40`;
+/// 5. every other input (camp/master/party/battlefield/mode, pet resolution,
+///    base-table-as-final-relation) resolves to `ConservativeUnknown`.
+///
+/// `mode_val` and `current_camp` are intentionally unread here: U-9 has only a
+/// guarded fallback reader (`VA 0x004ae240..0x004ae26c` inside `FUN_004ae130`
+/// behind `FUN_004ae2b0`), and no camp/master/peace consumer is re-derived in
+/// this task. `TODO(FEAT-11-06-05)` owns those probes.
+#[must_use]
+pub fn evaluate_verified_prefix(
+    viewer: Option<&WorldEntity>,
+    target: Option<&WorldEntity>,
+    ctx: &RelationContext,
+) -> RelationOutcome {
+    let (viewer, target) = match (viewer, target) {
+        (Some(viewer), Some(target)) => (viewer, target),
+        _ => {
+            return RelationOutcome::ConservativeUnknown {
+                reason: "missing or stale viewer/target; no hostility fabricated",
+            };
+        }
+    };
+
+    if viewer.key == target.key {
+        return RelationOutcome::Raw(RelationRaw(RELATION_RAW_SELF));
+    }
+
+    if ctx.viewer_peace == Some(true) || ctx.target_peace == Some(true) {
+        return RelationOutcome::Raw(RelationRaw(RELATION_RAW_PEACE_NEUTRAL));
+    }
+
+    let viewer_is_six = viewer.kind.to_raw() == 6;
+    let target_is_six = target.kind.to_raw() == 6;
+    if viewer_is_six || target_is_six {
+        let doing_raw = target.doing.to_u8();
+        if doing_raw == NpcDoing::Skill.to_u8() || doing_raw == NpcDoing::Magic.to_u8() {
+            return RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_DOING_5_6));
+        }
+        return RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_ALIVE));
+    }
+
+    RelationOutcome::ConservativeUnknown {
+        reason: "beyond verified prefix; camp/master/party/battlefield need downstream scope",
+    }
+}
+
+/// Explicit U-9 provenance marker: `mode_val` has no relation consumer.
+///
+/// Always returns `false` so a future mode reader cannot silently flip relation
+/// behavior without updating this task, its tests and `TODO(FEAT-11-06-05)`.
+#[must_use]
+pub const fn mode_val_has_no_relation_consumer() -> bool {
+    false
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    #[test]
+    fn base_table_has_only_observed_values() {
+        assert_eq!(BASE_RELATION_TABLE.len(), 256);
+        for value in BASE_RELATION_TABLE {
+            assert!(
+                value == 1 || value == 8,
+                "base table carries only observed 1/8, got {value}"
+            );
+        }
+        let hostile = BASE_RELATION_TABLE.iter().filter(|v| **v == 8).count();
+        assert_eq!(hostile, 35, "independently extracted hostile count");
+    }
+
+    #[test]
+    fn invalid_kinds_have_no_matrix_index() {
+        assert_eq!(NpcKind::Unknown.relation_index(), None);
+        assert_eq!(NpcKind::Other(16).relation_index(), None);
+        assert_eq!(NpcKind::Other(255).relation_index(), None);
+        assert_eq!(base_relation_value(NpcKind::Unknown, NpcKind::Player), None);
+        assert_eq!(
+            base_relation_value(NpcKind::Player, NpcKind::Other(200)),
+            None
+        );
+    }
+
+    #[test]
+    fn mode_guard_is_explicit() {
+        assert!(!mode_val_has_no_relation_consumer());
+    }
+}
