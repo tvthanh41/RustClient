@@ -618,9 +618,9 @@ impl WorldSyncHandler {
                     //   (`VA 0x004a2e7d`, `VA 0x004a4058`);
                     // - 10 (`FUN_004a3ff0`) copies the full `param_y` dword
                     //   (`VA 0x004a400b..0x004a4011`), so no `u16` narrowing, floored at one
-                    //   tick like every other applied command;
-                    // - every other command derives its budget from the action resource, so
-                    //   prepared metadata wins and a missing preparation counts a fallback.
+                    //   tick like the `NpcCommand::Hurt` path;
+                    // - other commands use the Rust metadata/fallback policy (legacy
+                    //   duration sources vary; see Task-11-06-04 section 1.2).
                     entity.total_frames = match command_id {
                         0x08 | 0x0b => 0x36,
                         0x0a => u32::try_from(p.command_params[1]).unwrap_or(1).max(1),

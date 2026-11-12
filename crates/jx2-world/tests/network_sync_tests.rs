@@ -3098,6 +3098,8 @@ fn npc_spawn_with_params(
 /// generic metadata/fallback duration.
 #[test]
 fn npc_normal_initial_command_keeps_explicit_durations() {
+    // TODO(FEAT-11-06-25): cover conflicting prepared Hurt/Death metadata too;
+    // the existing conflict case below exercises command 8 only.
     let mut world = test_world();
     let mut handler = WorldSyncHandler::default();
 

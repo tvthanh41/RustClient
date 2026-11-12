@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus fifteen review remediation tasks; 11-06-01..03 accepted; 24 fixed M1 and 04 awaits re-review before 05; Task-11-07 planned. Plan approval and per-child review required.)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus sixteen review remediation tasks; 11-06-01..03 accepted; 24 runtime fix reviewed, 25 test coverage pending before final 24/04 review and 05; Task-11-07 planned. Plan approval and per-child review required.)`
 > - **Last Updated:** `2026-11-12`
 
 ---
@@ -281,7 +281,7 @@ The [planning review](REVIEW-Task-11-06.md) rejected the four-hour monolith. Doc
 | [TASK-11-06-01](Task-11-06-01.md) | Normal NPC resource loading | 3.0h | [x] Completed - reviewed |
 | [TASK-11-06-02](Task-11-06-02.md) | Player paperdoll and mount composition | 4.0h | [x] Completed - fix reviewed |
 | [TASK-11-06-03](Task-11-06-03.md) | Action mapping and visual playback | 4.0h | [x] Completed - fix reviewed |
-| [TASK-11-06-04](Task-11-06-04.md) | Deterministic FSM duration integration | 4.0h | [~] Changes required - 24 pending |
+| [TASK-11-06-04](Task-11-06-04.md) | Deterministic FSM duration integration | 4.0h | [~] Runtime fix reviewed - 25 test coverage pending |
 | [TASK-11-06-05](Task-11-06-05.md) | Relations and U-9 mode consumer | 4.0h | [ ] Planned |
 | [TASK-11-06-06](Task-11-06-06.md) | Visibility/resource state and U-8 | 4.0h | [ ] Planned |
 | [TASK-11-06-07](Task-11-06-07.md) | Overhead descriptors and U-7 | 4.0h | [ ] Planned |
@@ -298,7 +298,7 @@ composition implemented in `crates/jx2-world/src/player_visual.rs`
 Real mount assets expose no rider socket, so mounted characters anchor at the
 root transform; the gap is reported and owned by `TASK-11-06-08` (AC-7).
 
-**Current FEAT-11 totals:** 49 tasks = 7 primary + 18 Task-11-05 children + 24 Task-11-06 children; **41 completed, 1 in progress, 7 planned** (01..03 and their remediation accepted; 24 completed; 04 awaiting re-review before 05). The parent 34.0h is the original implementation-child subtotal, not additional effort. Earlier dated totals are historical.
+**Current FEAT-11 totals:** 50 tasks = 7 primary + 18 Task-11-05 children + 25 Task-11-06 children; **41 completed, 1 in progress, 8 planned** (01..03 and their remediation accepted; 24 runtime fix reviewed; 25 test coverage pending before final 24/04 review and 05). The parent 34.0h is the original implementation-child subtotal, not additional effort. Earlier dated totals are historical.
 
 **Authoritative unknown owners:** U-7 -> 11-06-07, U-8/visibility -> 11-06-06, U-9/pet/peace -> 11-06-05, playback -> 11-06-03, FSM durations -> 11-06-04, identity/default equipment -> 11-06-02. The [parent ownership table](Task-11-06.md#4-inherited-unknown-and-todo-ownership) supersedes broad historical 11-06A/B assignments. Code anchors migrate during implementation; this review changes documentation only.
 
@@ -637,3 +637,21 @@ steps the 65536-tick stagger for 30 ticks and checks the one-tick zero floor.
 Full initial-command side effects and legacy slot parity remain open (05/08, 04 §6.1).
 Duration target 3/3, network 40/40, world 104/104, workspace exit 0, world clippy/fmt pass.
 Current FEAT-11 **49/41/1/7**; project **164/113/2/49**.
+
+### 2.24 Task-11-06-24 Fix Review (2026-11-12)
+
+Reviewed `c318c3d`: original M1 runtime fix accepted; one Low test gap remains.
+[Existing 24 log and triage](Task-11-06-24.md#fix-review---2026-11-12).
+
+| Sub-Task | Finding | Deliverable | Estimate | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| [TASK-11-06-25](Task-11-06-25.md) | L1 / Low batch | Conflicting prepared Hurt/Death assertions | 1.0h | [ ] Planned |
+
+Independent six-case replay passes; a test-local simulation overriding explicit
+Hurt/Death with prepared metadata leaves the committed regression test green,
+while independent prepared probes fail at 26 vs 65536/54. Probes removed.
+Order: **25 -> re-review 24/04 -> 05**. No new runtime defect; no new review
+report. Network 40/40, duration 3/3, workspace exit 0, world clippy/fmt pass.
+04 AC-2 and 24 AC-1/2 retain the missing permanent coverage in 25; documentation
+and comments corrected in-review. Slot-parity remains open in 04; composition
+remains 08/11-07. FEAT-11 **50/41/1/8**; project **165/113/2/50**.
