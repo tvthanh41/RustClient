@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus fourteen review remediation tasks; 11-06-01/02 and 20 accepted, 22/21/03 require 23; Task-11-07 planned. Plan approval and per-child review required.)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus fourteen review remediation tasks; 11-06-01..03 and their remediation accepted; 04 is next planned child; Task-11-07 planned. Plan approval and per-child review required.)`
 > - **Last Updated:** `2026-11-12`
 
 ---
@@ -280,7 +280,7 @@ The [planning review](REVIEW-Task-11-06.md) rejected the four-hour monolith. Doc
 | :--- | :--- | :---: | :--- |
 | [TASK-11-06-01](Task-11-06-01.md) | Normal NPC resource loading | 3.0h | [x] Completed - reviewed |
 | [TASK-11-06-02](Task-11-06-02.md) | Player paperdoll and mount composition | 4.0h | [x] Completed - fix reviewed |
-| [TASK-11-06-03](Task-11-06-03.md) | Action mapping and visual playback | 4.0h | [x] Implemented - same-mount proof pending 23 |
+| [TASK-11-06-03](Task-11-06-03.md) | Action mapping and visual playback | 4.0h | [x] Completed - fix reviewed |
 | [TASK-11-06-04](Task-11-06-04.md) | Deterministic FSM duration integration | 4.0h | [ ] Planned |
 | [TASK-11-06-05](Task-11-06-05.md) | Relations and U-9 mode consumer | 4.0h | [ ] Planned |
 | [TASK-11-06-06](Task-11-06-06.md) | Visibility/resource state and U-8 | 4.0h | [ ] Planned |
@@ -298,7 +298,7 @@ composition implemented in `crates/jx2-world/src/player_visual.rs`
 Real mount assets expose no rider socket, so mounted characters anchor at the
 root transform; the gap is reported and owned by `TASK-11-06-08` (AC-7).
 
-**Current FEAT-11 totals:** 48 tasks = 7 primary + 18 Task-11-05 children + 23 Task-11-06 children; **39 completed/implemented, 0 in progress, 9 planned** (20 accepted; 22/21/03 require 23 before acceptance; 01/02 and their prior remediation accepted). The parent 34.0h is the original implementation-child subtotal, not additional effort. Earlier dated totals are historical.
+**Current FEAT-11 totals:** 48 tasks = 7 primary + 18 Task-11-05 children + 23 Task-11-06 children; **40 completed, 0 in progress, 8 planned** (01..03 and all their remediation accepted; 04 next planned). The parent 34.0h is the original implementation-child subtotal, not additional effort. Earlier dated totals are historical.
 
 **Authoritative unknown owners:** U-7 -> 11-06-07, U-8/visibility -> 11-06-06, U-9/pet/peace -> 11-06-05, playback -> 11-06-03, FSM durations -> 11-06-04, identity/default equipment -> 11-06-02. The [parent ownership table](Task-11-06.md#4-inherited-unknown-and-todo-ownership) supersedes broad historical 11-06A/B assignments. Code anchors migrate during implementation; this review changes documentation only.
 
@@ -513,7 +513,7 @@ No new review-result document was created.
 | Sub-Task | Finding | Deliverable | Estimate | Status |
 | :--- | :--- | :--- | :--- | :--- |
 | [TASK-11-06-20](Task-11-06-20.md) | M1 / Medium | Independent animation metadata expectations | 2.0h | [x] Completed - fix reviewed |
-| [TASK-11-06-21](Task-11-06-21.md) | L1-L3 / Low batch | Playback and mount assertion coverage | 2.0h | [x] Implemented - same-mount proof pending 23 |
+| [TASK-11-06-21](Task-11-06-21.md) | L1-L3 / Low batch | Playback and mount assertion coverage | 2.0h | [x] Completed - fix reviewed |
 
 Order: 20 -> 21 -> re-review 03 -> 04. No new runtime behavior defect confirmed;
 resource-transition loading remains owned by 08. Evidence comments and wiring
@@ -541,7 +541,7 @@ defect; no production files change.
 
 | Sub-Task | Finding | Deliverable | Estimate | Status |
 | :--- | :--- | :--- | :---: | :--- |
-| [TASK-11-06-22](Task-11-06-22.md) | R1-R3 / Low batch | Residual playback test assertions | 3.0h | [x] Implemented - same-mount proof pending 23 |
+| [TASK-11-06-22](Task-11-06-22.md) | R1-R3 / Low batch | Residual playback test assertions | 3.0h | [x] Completed - fix reviewed |
 
 **Update `2026-11-12` (22 implemented):** test-only fixes — merged Stand+Walk
 body/mount sets with resolved switches and restored same-mount no-op (R1);
@@ -562,7 +562,7 @@ switches and the new missing/non-finite-palette comparison gap form one Low batc
 
 | Sub-Task | Findings | Deliverable | Estimate | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| [TASK-11-06-22](Task-11-06-22.md) | R1-R3 / Low batch | Residual playback test assertions | 3.0h | [x] Implemented - same-mount proof pending 23 |
+| [TASK-11-06-22](Task-11-06-22.md) | R1-R3 / Low batch | Residual playback test assertions | 3.0h | [x] Completed - fix reviewed |
 
 Order: 22 -> re-review 21/03 -> 04. No new runtime behavior defect or binary
 claim. Evidence/AC/status overclaims and stale current totals were Fixed
@@ -578,7 +578,7 @@ in the [existing 22 log](Task-11-06-22.md#fix-review---2026-11-12).
 
 | Sub-Task | Finding | Deliverable | Estimate | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| [TASK-11-06-23](Task-11-06-23.md) | R4 / Low batch | Observe mount no-restart at nonzero elapsed time | 0.5h | [x] Completed |
+| [TASK-11-06-23](Task-11-06-23.md) | R4 / Low batch | Observe mount no-restart at nonzero elapsed time | 0.5h | [x] Completed - fix reviewed |
 
 Order: 23 -> re-review 22/21/03 -> 04. Target 5/5, world 95/95, workspace
 exit 0, world clippy/fmt pass. Source-swap negative control fails as intended;
@@ -594,3 +594,17 @@ Workspace green on a clean run; the intermittent tracked Task-20-01 teardown
 crash appeared on other runs (no jx2-render sources touched). Re-review of
 22/21/03 pending before 04. Current FEAT-11 totals: **48/40/0/8**; project
 **163/112/1/50**. Earlier dated totals are historical.
+
+### 2.21 Task-11-06-23 Final Fix Review (2026-11-12)
+
+Accepted 47d48dc. Independently replayed the restart-on-false wrapper that
+previously left every test green; it now fails at elapsed preservation
+(`Some(0.0)` vs `Some(200.0)`). Healthy hold/pose/300ms continuation checks pass.
+[Full final triage](Task-11-06-23.md#fix-review---2026-11-12).
+
+23, 22, 21 and parent 03 accepted for their bounded library/test scopes; no new
+findings or tasks. Stale statuses, ACs and current evidence were Fixed in-review.
+Target 5/5, world 95/95, workspace exit 0, world clippy/fmt pass. Production
+composition remains 08 and FSM duration integration remains 04. No new review
+document or count movement: FEAT-11 **48/40/0/8**; project **163/112/1/50**.
+Next planned child 04 requires the existing per-child approval before execution.

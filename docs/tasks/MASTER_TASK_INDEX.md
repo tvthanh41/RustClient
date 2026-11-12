@@ -234,3 +234,11 @@
 > Order: 23 -> re-review 22/21/03 -> 04. Target 5/5, world 95/95, workspace
 > exit 0, world clippy/fmt pass. No new review-result document.
 > FEAT-11 **48/39/0/9**; project **163/111/1/51**.
+
+> **Task-11-06-23 final fix review (2026-11-12):** 47d48dc accepted;
+> [independent regression replay and triage](FEAT-11/Task-11-06-23.md#fix-review---2026-11-12)
+> prove same-mount hold at 200ms and continuation to 300ms, with hidden reset now
+> failing the integration assertion. 23/22/21 and parent 03 closed; no new
+> findings/tasks or review-result document. Target 5/5, world 95/95, workspace
+> exit 0, world clippy/fmt pass. FEAT-11 **48/40/0/8**; project **163/112/1/50**.
+> Existing 04/08 production consumer scopes remain planned; 04 is next.

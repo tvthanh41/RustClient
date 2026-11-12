@@ -761,7 +761,7 @@ fn same_action_advances_pose_without_restart() {
     // (`TASK-11-06-23` R4): the mount first advances to 200ms so that an
     // incorrect restart is observable — at elapsed zero a restart is
     // invisible. A restart-on-false regression resets to 0 here and fails
-    // every assertion below.
+    // the nonzero elapsed-time assertion below.
     advance_paperdoll(&mut mswitched, 200.0);
     assert_eq!(
         mswitched.mount.as_ref().map(|m| m.elapsed_ms),
