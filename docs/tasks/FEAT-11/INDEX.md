@@ -197,6 +197,8 @@ by `assert_eq!(entity.mode_val, 3)`, new seam test `pos_min_stores_mode_nibble` 
 clippy clean, fmt clean (see [`Task-11-05-17.md` §5–§6](Task-11-05-17.md#6-execution-log--living-bug-fix-log)).
 Only `15` remains from this fix-review family.
 
+**Fix review `2026-11-12`:** verdict and triage are in [Task-11-05-17 §6](Task-11-05-17.md#6-execution-log--living-bug-fix-log). Documentation/comment corrections only; no new tasks or count changes. U-9 is deferred to planned `Task-11-06`, with app ingress owned by planned `Task-11-07`.
+
 ### 2.7 Task-11-05-07 Fix Review (`2026-11-11`)
 
 Fix review of commit `aae1a46` (no separate review document) — the LOW-1..LOW-5 batch is **accepted**:
@@ -314,7 +316,7 @@ These are tracked as code TODOs (see [`RE-FINDINGS.md`](RE-FINDINGS.md) §9) and
 - **Open unknowns (U-1..U-9, `2026-11-11`)** — U-1..U-6 from the third review
   (owned by `Task-11-05-02/04/06/07`), U-7 from the `Task-11-05-03` fix review (owned by
   `Task-11-05-12`), U-8 from the `Task-11-05-05` fix review (owned by `Task-11-05-15`), and
-  U-9 from the second `Task-11-05-05` fix-review pass (owned by `Task-11-05-17`):
+  U-9 from the second `Task-11-05-05` fix-review pass (deferred by `Task-11-05-17` to `Task-11-06`):
   - **U-1** — attribute 2/3 semantics on the `player+0x200` container (`Task-11-05-02` remapped the
     fields to raw `attr_2_payload`/`attr_3_payload` on 2026-11-11; the semantics probe is still open).
   - **U-2** — `[npc+0x4c] == method` gate / first-login applier for the `0x23` login position
@@ -336,12 +338,12 @@ These are tracked as code TODOs (see [`RE-FINDINGS.md`](RE-FINDINGS.md) §9) and
     (`npc+0xf0 & 0x200`, `VA 0x004e4f3a..0x004e4ff0`) and Rust drops it. Probe the `FUN_00422b70(npc,4)`
     readers and `FUN_0054f780`/`FUN_00550000`; do not guess a field name.
   - **U-9 (new, `Task-11-05-05` second fix-review pass `2026-11-11`) — what consumes `KNpc+0xf8`?**
-    Owned by `Task-11-05-17`: the `0x25` handler stores only the 4-bit `mode_val` nibble there
+    Deferred to planned `Task-11-06` (`TODO(FEAT-11-06A)`): the `0x25` handler stores only the 4-bit `mode_val` nibble there
     (`VA 0x004e4918`), and the only observed readers are the three WORD loads in the comparison helper
-    `VA 0x004ae23f..0x004ae26f` (candidate predicate: "same non-zero mode"). Probe its caller chain and
+    `VA 0x004ae240..0x004ae26f` (guarded fallback: "same non-zero mode"). **Correction `2026-11-12`:** the enclosing function starts at `0x004ae130`, has other true-return paths, and gates this fallback through `FUN_004ae2b0`. Probe its caller chain and
     name the behaviour before any consumer is claimed; do not model the comparison in `sync.rs`.
 - `TODO(FEAT-13-BUFFS)` — buff/aura container and the cmd-8 purge ranges `0x96..0x9a` / `0x9b..0xa3` (`Task-11-05-06`); consume `DEATH_PURGE_BUFF_ID_RANGES` in FEAT-13.
 - `KNpc +0x294..+0x2ac` gap (`Task-11-05-11`, `2026-11-11`) — 24 bytes with no verified writer between the tong-title block and the `+0x2ac` secondary-name slot; the paperdoll block starts at `+0x2cc`. Keep as an explicit unknown; FEAT-14/16 must not read it as `m_HelmType`.
-- `TODO(FEAT-11-06-ANIM)` / `TODO(FEAT-11-06A/B)` — missing `LogicalAction` clips, template-derived frame counts (cmd `5/6/7/9/14` currently use 18), pet-master resolution, peace-mode source, and consumption of the mirrored `flags2`/`doing_hint`/`aux_33dc`/command/skill fields.
+- `TODO(FEAT-11-06-ANIM)` / `TODO(FEAT-11-06A/B)` — missing `LogicalAction` clips, template-derived frame counts (cmd `5/6/7/9/14` currently use 18), pet-master resolution, peace-mode source, and consumption of the mirrored `mode_val`/`doing_hint`/`aux_33dc`/command/skill fields.
 - `TODO(FEAT-12-OBJECTS-MISSILES)` — `0x2b..0x2f` object/missile codecs.
 - `TODO(FEAT-14-EQUIP)` — equipment raw → paperdoll slot mapping.

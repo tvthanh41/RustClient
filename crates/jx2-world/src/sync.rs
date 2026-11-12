@@ -603,7 +603,7 @@ impl WorldSyncHandler {
         // `mode_val` nibble `(flags2 >> 1) & 0xf` is stored at `+0xf8` for every
         // entity (`VA 0x004e4911..0x004e4918`, stored as a WORD); wire bit 0
         // (`flag0`) is transient and drives only the attr `0xc1` bit `0x2` gate.
-        // `TODO(FEAT-11-05-17)`: U-9 owns the `+0xf8` reader probe.
+        // TODO(FEAT-11-06A): resolve the U-9 reader probe before consuming this mirror.
         if let Some(entity) = world.get_mut(key) {
             entity.mode_val = ((p.flags2 >> 1) & 0xf) as u8;
         }

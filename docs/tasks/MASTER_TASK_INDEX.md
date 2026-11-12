@@ -57,6 +57,7 @@
 > [its existing execution log](FEAT-11/Task-11-05-16.md#6-execution-log--living-bug-fix-log);
 > documentation corrections only, no new tasks or count changes. Re-computed after `Task-11-05-17`
 > (the `+0xf8` mode-nibble rename): `139/89/1/49` (FEAT-11 `24/17/0/7`).
+> The `2026-11-12` Task-11-05-17 fix review is recorded in [its existing execution log](FEAT-11/Task-11-05-17.md#6-execution-log--living-bug-fix-log); documentation/comment corrections only, no new tasks or count changes. U-9 is deferred to existing planned `Task-11-06`.
 
 ---
 

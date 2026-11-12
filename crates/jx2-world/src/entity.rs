@@ -336,8 +336,9 @@ pub struct WorldEntity {
     /// (`VA 0x004e4918`, stored as a WORD); wire bit 0 (`flag0`) is transient and
     /// only drives the attr `0xc1` bit `0x2` gate (`VA 0x004e49b9..0x004e49d9`); a
     /// reset path zeroes the word (`VA 0x0049bf56`).
-    /// `TODO(FEAT-11-05-17)`: U-9 owns the `KNpc+0xf8` reader probe (comparison
-    /// helper at `VA 0x004ae23f..0x004ae26f`); consumed by the relation/nameplate layer.
+    /// `TODO(FEAT-11-06A)`: resolve U-9 before adding a gameplay consumer. The
+    /// `+0xf8` comparison at `VA 0x004ae240..0x004ae261` is a guarded fallback
+    /// inside `FUN_004ae130`; its gameplay meaning is not yet verified.
     pub mode_val: u8,
     /// `0x25` `doing_hint` (`flags1 >> 12 & 0xf`) and its `val8`
     /// (`flags1 >> 8 & 0xf`) payload. `hint == 2` sets [`Self::entity_flags`]
