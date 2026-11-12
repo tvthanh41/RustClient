@@ -757,23 +757,54 @@ fn same_action_advances_pose_without_restart() {
             .is_some(),
         "switching the mount back to Stand must resolve"
     );
-    // TODO(FEAT-11-06-23): Re-request at nonzero mount time and assert preservation.
-    // This currently checks the false return at time zero, so a restart is
-    // unobservable until the tracked regression assertion is strengthened.
+    // Same-mount no-restart observed at nonzero elapsed time
+    // (`TASK-11-06-23` R4): the mount first advances to 200ms so that an
+    // incorrect restart is observable — at elapsed zero a restart is
+    // invisible. A restart-on-false regression resets to 0 here and fails
+    // every assertion below.
+    advance_paperdoll(&mut mswitched, 200.0);
+    assert_eq!(
+        mswitched.mount.as_ref().map(|m| m.elapsed_ms),
+        Some(200.0),
+        "mount must reach the nonzero observation time"
+    );
+    let mount_pose_200 = mswitched
+        .mount
+        .as_ref()
+        .expect("observed mount")
+        .evaluate_pose();
     assert!(!set_mount_clip_if_changed(
         &mut mswitched,
         MOUNTED_STAND_CLIP
     ));
-    let mount_time_after = mswitched
-        .mount
-        .as_ref()
-        .map(|m| m.elapsed_ms)
-        .unwrap_or(0.0);
-    advance_paperdoll(&mut mswitched, 50.0);
     assert_eq!(
         mswitched.mount.as_ref().map(|m| m.elapsed_ms),
-        Some(mount_time_after + 50.0),
-        "re-requesting the active mount clip must not restart mount playback"
+        Some(200.0),
+        "re-requesting the active mount clip must preserve nonzero elapsed time"
+    );
+    let mount_pose_held = mswitched
+        .mount
+        .as_ref()
+        .expect("held mount")
+        .evaluate_pose();
+    assert!(
+        poses_equal(&mount_pose_200, &mount_pose_held, 0.0),
+        "re-requesting the active mount clip must preserve the pose bit-for-bit"
+    );
+    advance_paperdoll(&mut mswitched, 100.0);
+    assert_eq!(
+        mswitched.mount.as_ref().map(|m| m.elapsed_ms),
+        Some(300.0),
+        "post-rerequest advancement must continue from 200ms, not restart"
+    );
+    let mount_pose_300 = mswitched
+        .mount
+        .as_ref()
+        .expect("continued mount")
+        .evaluate_pose();
+    assert!(
+        pose_differs(&mount_pose_200, &mount_pose_300, 1e-6),
+        "continued mount advancement must move the pose"
     );
 }
 

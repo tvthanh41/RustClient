@@ -578,10 +578,19 @@ in the [existing 22 log](Task-11-06-22.md#fix-review---2026-11-12).
 
 | Sub-Task | Finding | Deliverable | Estimate | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| [TASK-11-06-23](Task-11-06-23.md) | R4 / Low batch | Observe mount no-restart at nonzero elapsed time | 0.5h | [ ] Planned |
+| [TASK-11-06-23](Task-11-06-23.md) | R4 / Low batch | Observe mount no-restart at nonzero elapsed time | 0.5h | [x] Completed |
 
 Order: 23 -> re-review 22/21/03 -> 04. Target 5/5, world 95/95, workspace
 exit 0, world clippy/fmt pass. Source-swap negative control fails as intended;
 restart-on-false regression still passes. Probes removed. No production code
 change or new review-result document. Current FEAT-11 **48/39/0/9**; project
 **163/111/1/51**. Earlier dated totals are historical.
+
+**Update `2026-11-12` (23 implemented):** same-mount no-restart now observed
+at 200ms elapsed with bit-for-bit pose hold and 300ms continuation with moved
+pose; a throwaway restart-on-false simulation fails at the 200ms assertion
+(got 0.0) and was removed. Target 5/5, world 95/95, world clippy/fmt clean.
+Workspace green on a clean run; the intermittent tracked Task-20-01 teardown
+crash appeared on other runs (no jx2-render sources touched). Re-review of
+22/21/03 pending before 04. Current FEAT-11 totals: **48/40/0/8**; project
+**163/112/1/50**. Earlier dated totals are historical.
