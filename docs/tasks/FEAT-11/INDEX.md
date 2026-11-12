@@ -210,6 +210,13 @@ in Task-11-05-18, with actual U-8 behavior still deferred to Task-11-06.
 | :---: | :---: | :--- | :---: | :---: | :---: | :--- |
 | **TASK-11-05-18** | M-1 | Track the `0x6d` Bit-28 Player-State Deviation | `P1` | `1.5h` | `[x] Completed` | [Task-11-05-18.md](Task-11-05-18.md) |
 
+**Fix review `2026-11-12` (`7b9e2fd`):** accepted the packet-diagnostic fallback
+with U-8 deferred to Task-11-06 and app diagnostics to Task-11-07. No new code
+findings/tasks; the missing wiring inventory was fixed in-review. See the existing
+[Task-11-05-18 execution log](Task-11-05-18.md#6-execution-log) for triage,
+re-disassembled binary evidence and passing workspace/clippy/scoped-fmt checks.
+Task counts are unchanged.
+
 Recommended order: 18 → 06 (U-8 probe/shared consumer) → 07 (app ingress/diagnostics).
 FEAT-11 totals: 25 tasks, 19 completed, 0 in progress, 6 planned.
 

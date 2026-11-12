@@ -67,6 +67,8 @@
 >
 > Re-computed after `Task-11-05-18` (the `0x6d` bit28 deviation counter): `140/91/1/48` (FEAT-11 `25/19/0/6`).
 
+> **Task-11-05-18 fix review (2026-11-12):** accepted `7b9e2fd` with the existing U-8/app-integration caveats; no new code findings or tasks. Added the missing wiring inventory in-review. Verdict, triage, binary evidence, and passing workspace/clippy/scoped-fmt checks are in the existing [task execution log](FEAT-11/Task-11-05-18.md#6-execution-log). Totals unchanged.
+
 ## 🎯 Feature Execution Status & Milestone Summary
 - ✅ **FEAT-07: 2D Sprites & 3D Character Paperdoll** — 100% completed (Task-07-01..09) and merged into `main`.
 - ✅ **FEAT-08: Typography, TCVN3 & Rich-Text** — **9/9 tasks completed** and **merged into `main`** (merge commit `717107f`). **Task-08-01 `[x]`** (TCVN3 table), **Task-08-02 `[x]`** (code pages + GBK + mixed), **Task-08-03 `[x]`** (rich-text + 44 colors + encoded text), **Task-08-04 `[x]`** (`ASF` bitmap font), **Task-08-05 `[x]`** (layout), **Task-08-06 `[x]`** (GPU atlas + pipeline), **Task-08-07 `[x]`** (5-page demo + 5 PNGs + verification report), **Task-08-08 `[x]`** (CJK D+), **Task-08-09 `[x]`** (key hint caps). **Decompiled and cross-checked via Ghidra 12.1.4 (see `docs/tasks/FEAT-08/GHIDRA-FINDINGS.md`).**
