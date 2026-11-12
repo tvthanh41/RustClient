@@ -280,7 +280,7 @@ The [planning review](REVIEW-Task-11-06.md) rejected the four-hour monolith. Doc
 | :--- | :--- | :---: | :--- |
 | [TASK-11-06-01](Task-11-06-01.md) | Normal NPC resource loading | 3.0h | [x] Completed - reviewed |
 | [TASK-11-06-02](Task-11-06-02.md) | Player paperdoll and mount composition | 4.0h | [x] Completed - fix reviewed |
-| [TASK-11-06-03](Task-11-06-03.md) | Action mapping and visual playback | 4.0h | [ ] Planned |
+| [TASK-11-06-03](Task-11-06-03.md) | Action mapping and visual playback | 4.0h | [x] Completed - awaiting review |
 | [TASK-11-06-04](Task-11-06-04.md) | Deterministic FSM duration integration | 4.0h | [ ] Planned |
 | [TASK-11-06-05](Task-11-06-05.md) | Relations and U-9 mode consumer | 4.0h | [ ] Planned |
 | [TASK-11-06-06](Task-11-06-06.md) | Visibility/resource state and U-8 | 4.0h | [ ] Planned |
@@ -298,7 +298,7 @@ composition implemented in `crates/jx2-world/src/player_visual.rs`
 Real mount assets expose no rider socket, so mounted characters anchor at the
 root transform; the gap is reported and owned by `TASK-11-06-08` (AC-7).
 
-**Current FEAT-11 totals:** 44 tasks = 7 primary + 18 Task-11-05 children + 19 Task-11-06 children; **35 completed, 0 in progress, 9 planned** (02 and 17/18/19 accepted after review; 01 and all its remediation children accepted after the 23bcd1d review). The parent 34.0h is the child subtotal, not additional effort. Earlier dated totals are historical.
+**Current FEAT-11 totals:** 44 tasks = 7 primary + 18 Task-11-05 children + 19 Task-11-06 children; **36 completed, 0 in progress, 8 planned** (03 implemented 2026-11-12, awaiting review; 02 and 17/18/19 accepted after review; 01 and all its remediation children accepted after the 23bcd1d review). The parent 34.0h is the child subtotal, not additional effort. Earlier dated totals are historical.
 
 **Authoritative unknown owners:** U-7 -> 11-06-07, U-8/visibility -> 11-06-06, U-9/pet/peace -> 11-06-05, playback -> 11-06-03, FSM durations -> 11-06-04, identity/default equipment -> 11-06-02. The [parent ownership table](Task-11-06.md#4-inherited-unknown-and-todo-ownership) supersedes broad historical 11-06A/B assignments. Code anchors migrate during implementation; this review changes documentation only.
 

@@ -7,6 +7,7 @@ pub mod region;
 pub mod subworld;
 pub mod sync;
 pub mod template;
+pub mod visual_action;
 pub mod visual_resources;
 mod visual_validation;
 pub mod world;
@@ -40,6 +41,12 @@ pub use sync::{
     REQUEST_COOLDOWN_TICKS, TICKS_PER_SECOND,
 };
 pub use template::{NpcTableParser, NpcTemplateTable};
+pub use visual_action::{
+    action_mapping, advance_model, advance_paperdoll, clip_metadata_from_clip,
+    full_action_inventory, sanitize_frame_delta_ms, set_model_clip_if_changed,
+    set_mount_clip_if_changed, set_paperdoll_body_clip_if_changed, should_switch_clip,
+    unmapped_logical_actions, ActionMapping, MappingAssurance, VisualClipMetadata,
+};
 pub use visual_resources::{
     build_fixture_manifest, describe_vfs_provenance, load_normal_npc_model, load_npc_registry,
     wooden_dummy_expectation, NpcFixtureExpectation, NpcFixtureManifest, NpcVisualCache,
