@@ -49,6 +49,9 @@ use jx2_vfs::VirtualFileSystem;
 
 use crate::entity::{EntityEquipment, WorldEntity};
 use crate::error::{PlayerPartKind, PlayerVisualError, WorldError};
+use crate::visual_validation::{
+    matrix_nonfinite_reason, mesh_nonfinite_reason, pose_nonfinite_reason, socket_nonfinite_reason,
+};
 
 /// Highest body-figure id accepted by the canonical factory
 /// (`0x004956eb cmp ...,0x3` / `0x004956ef ja`).
@@ -299,6 +302,18 @@ pub fn build_player_visual(
         request.action,
     )?;
 
+    // The declared default loadout must provide the character parts, and the
+    // mount must exist when the entity is mounted. The registry resolves an
+    // absent table to `None` instead of erroring, so an incomplete loadout is
+    // rejected here rather than returned as a usable-but-incomplete paperdoll
+    // (`TASK-11-06-17`). Weapon sides stay legitimately optional.
+    require_part(resolved.head.as_ref(), body_name, PlayerPartKind::Head)?;
+    require_part(resolved.body.as_ref(), body_name, PlayerPartKind::Body)?;
+    require_part(resolved.leg.as_ref(), body_name, PlayerPartKind::Leg)?;
+    if request.mounted {
+        require_part(resolved.mount.as_ref(), body_name, PlayerPartKind::Mount)?;
+    }
+
     let body_clip = clip_name_from_ani_path(&resolved.body_ani_path).to_string();
     let body_ani = Some(load_animation(
         vfs,
@@ -403,6 +418,7 @@ pub fn build_player_visual(
 
     // Establishes rider/hand socket transforms without advancing playback.
     paperdoll.update(0.0);
+    validate_composed_pose(&paperdoll, body_name)?;
 
     Ok(PlayerVisualModel {
         paperdoll,
@@ -411,6 +427,78 @@ pub fn build_player_visual(
         equipment_note,
         mount: mount_composition,
     })
+}
+
+/// Rejects a paperdoll whose required parts did not resolve.
+fn require_part(
+    part: Option<&PartMeshRef>,
+    body_type: &str,
+    kind: PlayerPartKind,
+) -> Result<(), WorldError> {
+    if part.is_some() {
+        return Ok(());
+    }
+    Err(PlayerVisualError::UnresolvedPart {
+        body_type: body_type.to_string(),
+        part: kind,
+    }
+    .into())
+}
+
+/// Rejects non-finite part transforms, bone palettes and socket matrices after
+/// composition.
+///
+/// `PaperdollCharacter::update` derives every character part and weapon
+/// transform from mount/body socket matrices, so a non-finite pose value here
+/// would otherwise reach scene and GPU consumers.
+fn validate_composed_pose(
+    paperdoll: &PaperdollCharacter,
+    body_type: &str,
+) -> Result<(), WorldError> {
+    for (kind, model) in [
+        (PlayerPartKind::Head, paperdoll.head.as_ref()),
+        (PlayerPartKind::Body, paperdoll.body.as_ref()),
+        (PlayerPartKind::Leg, paperdoll.leg.as_ref()),
+        (PlayerPartKind::Mount, paperdoll.mount.as_ref()),
+        (PlayerPartKind::LeftWeapon, paperdoll.left_weapon.as_ref()),
+        (PlayerPartKind::RightWeapon, paperdoll.right_weapon.as_ref()),
+    ] {
+        let Some(model) = model else { continue };
+        if let Some(reason) = matrix_nonfinite_reason(&model.world_transform) {
+            return Err(PlayerVisualError::InvalidPose {
+                body_type: body_type.to_string(),
+                part: kind,
+                reason: format!("non-finite world transform: {reason}"),
+            }
+            .into());
+        }
+        let pose = model.evaluate_pose();
+        if let Some(reason) = pose_nonfinite_reason(&pose) {
+            return Err(PlayerVisualError::InvalidPose {
+                body_type: body_type.to_string(),
+                part: kind,
+                reason,
+            }
+            .into());
+        }
+        if let Some(reason) = socket_nonfinite_reason(&pose) {
+            return Err(PlayerVisualError::InvalidPose {
+                body_type: body_type.to_string(),
+                part: kind,
+                reason,
+            }
+            .into());
+        }
+    }
+    if let Some(reason) = matrix_nonfinite_reason(&paperdoll.world_transform) {
+        return Err(PlayerVisualError::InvalidPose {
+            body_type: body_type.to_string(),
+            part: PlayerPartKind::Body,
+            reason: format!("non-finite paperdoll world transform: {reason}"),
+        }
+        .into());
+    }
+    Ok(())
 }
 
 /// Returns the socket `PaperdollCharacter::update` will use as the rider anchor.
@@ -466,6 +554,16 @@ fn load_player_part(
         MeshFile::parse(&mesh_bytes)
             .map_err(|e| corrupt(body_type, part, &mesh_ref.mesh_path, e))?,
     );
+    // Renderer-consumed floats are rejected before any model is built; the
+    // same shared scan guards the normal-NPC boundary (`TASK-11-06-18`).
+    if let Some(reason) = mesh_nonfinite_reason(&mesh) {
+        return Err(PlayerVisualError::InvalidGeometry {
+            body_type: body_type.to_string(),
+            part,
+            reason,
+        }
+        .into());
+    }
     if mesh.vertex_count() == 0 || mesh.face_count() == 0 {
         return Err(PlayerVisualError::EmptyGeometry {
             body_type: body_type.to_string(),

@@ -116,6 +116,32 @@ pub enum PlayerVisualError {
         body_type: String,
         part: PlayerPartKind,
     },
+
+    /// The declared default loadout must provide every character part, and the
+    /// mount when the entity is mounted. A missing table resolves to `None`
+    /// rather than an error, so the builder rejects the incomplete build instead
+    /// of returning a paperdoll that looks unmounted (`TASK-11-06-17`).
+    #[error(
+        "player body '{body_type}': required {part} part did not resolve from the registry tables"
+    )]
+    UnresolvedPart {
+        body_type: String,
+        part: PlayerPartKind,
+    },
+
+    #[error("player body '{body_type}': non-finite geometry for {part}: {reason}")]
+    InvalidGeometry {
+        body_type: String,
+        part: PlayerPartKind,
+        reason: String,
+    },
+
+    #[error("player body '{body_type}': non-finite pose/socket data for {part}: {reason}")]
+    InvalidPose {
+        body_type: String,
+        part: PlayerPartKind,
+        reason: String,
+    },
 }
 
 /// Which resource slot of a normal-NPC visual failed.

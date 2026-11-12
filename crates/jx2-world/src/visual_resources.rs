@@ -556,73 +556,22 @@ fn resolve_for_action(
         })
 }
 
-/// Rejects empty geometry and any non-finite renderer-consumed value.
+/// Rejects non-finite renderer-consumed mesh data.
 ///
 /// Checks vertex positions, normals, texture coordinates and bone weights,
-/// plus bone offset/base matrices. Counts and bone-palette checks happen in
-/// [`assemble_validated_model`]; this gate owns the per-float finiteness
-/// scan so a NaN/Infinity mesh can never pass the validated boundary toward
-/// `SceneQueue`.
+/// plus bone offset/base matrices. The per-float scan lives in the shared
+/// [`crate::visual_validation`] module so the player boundary (`TASK-11-06-18`)
+/// cannot drift from this one (`TASK-11-06-10`); only the error mapping is
+/// NPC-specific. Counts and bone-palette checks happen in
+/// [`assemble_validated_model`].
 fn validate_geometry_finite(display_type: &str, mesh: &MeshFile) -> Result<(), WorldError> {
-    for (i, v) in mesh.vertices.iter().enumerate() {
-        for (lane, value) in v.position.iter().enumerate() {
-            if !value.is_finite() {
-                return Err(WorldError::NpcVisual(NpcVisualError::InvalidGeometry {
-                    display_type: display_type.to_string(),
-                    reason: format!("non-finite position at vertex {i} lane {lane}: {value}"),
-                }));
-            }
-        }
-        for (lane, value) in v.normal.iter().enumerate() {
-            if !value.is_finite() {
-                return Err(WorldError::NpcVisual(NpcVisualError::InvalidGeometry {
-                    display_type: display_type.to_string(),
-                    reason: format!("non-finite normal at vertex {i} lane {lane}: {value}"),
-                }));
-            }
-        }
-        for (lane, value) in v.uv.iter().enumerate() {
-            if !value.is_finite() {
-                return Err(WorldError::NpcVisual(NpcVisualError::InvalidGeometry {
-                    display_type: display_type.to_string(),
-                    reason: format!("non-finite uv at vertex {i} lane {lane}: {value}"),
-                }));
-            }
-        }
-        for (lane, value) in v.bone_weights.iter().enumerate() {
-            if !value.is_finite() {
-                return Err(WorldError::NpcVisual(NpcVisualError::InvalidGeometry {
-                    display_type: display_type.to_string(),
-                    reason: format!("non-finite bone weight at vertex {i} slot {lane}: {value}"),
-                }));
-            }
-        }
+    match crate::visual_validation::mesh_nonfinite_reason(mesh) {
+        Some(reason) => Err(WorldError::NpcVisual(NpcVisualError::InvalidGeometry {
+            display_type: display_type.to_string(),
+            reason,
+        })),
+        None => Ok(()),
     }
-    for (i, bone) in mesh.bones.iter().enumerate() {
-        for (r, row) in bone.offset_matrix.iter().enumerate() {
-            for (c, value) in row.iter().enumerate() {
-                if !value.is_finite() {
-                    return Err(WorldError::NpcVisual(NpcVisualError::InvalidGeometry {
-                        display_type: display_type.to_string(),
-                        reason: format!("non-finite offset matrix at bone {i} [{r}][{c}]: {value}"),
-                    }));
-                }
-            }
-        }
-        for (r, row) in bone.base_transform.iter().enumerate() {
-            for (c, value) in row.iter().enumerate() {
-                if !value.is_finite() {
-                    return Err(WorldError::NpcVisual(NpcVisualError::InvalidGeometry {
-                        display_type: display_type.to_string(),
-                        reason: format!(
-                            "non-finite base transform at bone {i} [{r}][{c}]: {value}"
-                        ),
-                    }));
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -679,17 +628,11 @@ fn assemble_validated_model(
             ),
         }));
     }
-    for (i, m) in pose.bone_palette.iter().enumerate() {
-        for (r, row) in m.iter().enumerate() {
-            for (c, v) in row.iter().enumerate() {
-                if !v.is_finite() {
-                    return Err(WorldError::NpcVisual(NpcVisualError::InvalidPose {
-                        display_type: display_type.to_string(),
-                        reason: format!("non-finite pose value at bone {i} [{r}][{c}]: {v}"),
-                    }));
-                }
-            }
-        }
+    if let Some(reason) = crate::visual_validation::pose_nonfinite_reason(&pose) {
+        return Err(WorldError::NpcVisual(NpcVisualError::InvalidPose {
+            display_type: display_type.to_string(),
+            reason,
+        }));
     }
 
     let provenance = describe_vfs_provenance(vfs);

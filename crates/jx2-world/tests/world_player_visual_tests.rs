@@ -8,15 +8,21 @@
 //! `PaperdollCharacter`'s documented socket names (`s_rider`/`Bone01` on the
 //! mount, `S_HL`/`S_HR` on the body).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use jx2_render::{CharacterBodyType, LogicalAction, NpcResRegistry, PaperdollCharacter};
+use jx2_render::{
+    read_vfs_gbk, CharacterBodyType, LogicalAction, NpcResRegistry, PaperdollCharacter,
+};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
     body_type_for_figure, build_player_visual, load_npc_registry, select_player_body,
     sex_for_figure, EntityEquipment, FiveElementSeries, MapCellCoord, NpcDoing, NpcKind,
-    PlayerNormalSyncMirror, PlayerVisualRequest, WorldEntity, MAX_VERIFIED_FIGURE,
+    PlayerNormalSyncMirror, PlayerPartKind, PlayerVisualError, PlayerVisualRequest, WorldEntity,
+    WorldError, MAX_VERIFIED_FIGURE,
 };
+
+static OVERLAY_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 
@@ -44,6 +50,99 @@ fn real_vfs() -> VirtualFileSystem {
 
 fn real_registry(vfs: &VirtualFileSystem) -> NpcResRegistry {
     load_npc_registry(vfs).expect("TASK-11-06-02: 人物类型/npcres tables must load")
+}
+
+/// Unique scratch directory per overlay, removed on drop so concurrent tests
+/// never share a fixed overlay path.
+struct OverlayGuard {
+    root: PathBuf,
+}
+
+impl OverlayGuard {
+    fn new(tag: &str) -> Self {
+        let id = OVERLAY_COUNTER.fetch_add(1, Ordering::SeqCst);
+        let root =
+            std::env::temp_dir().join(format!("jx2_11_06_02_{tag}_{}_{id}", std::process::id()));
+        if root.exists() {
+            let _ = std::fs::remove_dir_all(&root);
+        }
+        std::fs::create_dir_all(&root).expect("overlay scratch dir");
+        Self { root }
+    }
+
+    fn path(&self) -> &Path {
+        &self.root
+    }
+}
+
+impl Drop for OverlayGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn overlay_disk_path(guard: &OverlayGuard, virtual_path: &str) -> PathBuf {
+    virtual_path
+        .split(['/', '\\'])
+        .filter(|s| !s.is_empty())
+        .fold(guard.path().to_path_buf(), |p, s| p.join(s))
+}
+
+/// Serves `bytes` at `virtual_path` through a `DiskFirst` overlay plus the three
+/// real packages, keeping every other asset real.
+fn overlay_vfs_with(guard: &OverlayGuard, virtual_path: &str, bytes: &[u8]) -> VirtualFileSystem {
+    let disk_path = overlay_disk_path(guard, virtual_path);
+    std::fs::create_dir_all(disk_path.parent().expect("overlay parent")).expect("overlay dirs");
+    std::fs::write(&disk_path, bytes).expect("overlay file");
+    let mut vfs = VirtualFileSystem::new(guard.path(), FindFileMode::DiskFirst);
+    for pak_name in ["settings_c.pak", "settings.pak", "image.pak"] {
+        let pak = PakArchive::open(Path::new(REAL_CLIENT_DIR).join("data").join(pak_name))
+            .unwrap_or_else(|e| panic!("overlay open {pak_name}: {e}"));
+        vfs.add_package(pak);
+    }
+    vfs
+}
+
+fn read_u32_le(bytes: &[u8], offset: usize) -> usize {
+    u32::from_le_bytes([
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3],
+    ]) as usize
+}
+
+fn patch_f32(bytes: &mut [u8], offset: usize, value: f32) {
+    bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+/// Byte offset of the first float of bone 0's offset matrix in a real mesh.
+fn first_bone_matrix_offset(mesh_bytes: &[u8]) -> usize {
+    let bone_off = read_u32_le(mesh_bytes, 0xbc);
+    let num_children = read_u32_le(mesh_bytes, bone_off + 4 + 60);
+    bone_off + 4 + 64 + num_children * 30
+}
+
+/// Registry whose `标准男主角` row references an absent table for one slot.
+///
+/// This is the state `NpcResRegistry::load_from_vfs` produces when a referenced
+/// part table is absent: the table read fails and is skipped, so the slot
+/// resolves to `None` instead of failing the registry load.
+fn registry_with_missing_part(registry: &NpcResRegistry, slot: PlayerPartKind) -> NpcResRegistry {
+    let mut mutated = registry.clone();
+    let entry = mutated
+        .character_types
+        .get_mut(CharacterBodyType::StandardMale.as_str())
+        .expect("标准男主角 row");
+    let missing = format!("__missing_{slot}.txt");
+    match slot {
+        PlayerPartKind::Head => entry.head_table = missing,
+        PlayerPartKind::Body => entry.body_table = missing,
+        PlayerPartKind::Leg => entry.leg_table = missing,
+        PlayerPartKind::Mount => entry.mount_table = missing,
+        other => panic!("not a loadout slot: {other}"),
+    }
+    mutated
 }
 
 /// Authoritative player entity (kind `Player`, `figure`/`sex` from `0x23`).
@@ -492,4 +591,213 @@ fn paperdoll_set_clip_ignores_mount_by_design() {
         .and_then(|mount| mount.get_active_clip())
         .map(|clip| clip.name.clone());
     assert_eq!(mount_clip, after);
+}
+
+/// `TASK-11-06-17`: an unresolved required part is a failed build, not an
+/// incomplete-but-successful paperdoll; weapon sides stay legitimately optional.
+#[test]
+fn player_missing_required_parts_are_errors() {
+    let vfs = real_vfs();
+    let registry = real_registry(&vfs);
+    let equipment = EntityEquipment::default();
+    let request = |mounted: bool| PlayerVisualRequest {
+        figure: 0,
+        sex: 1,
+        mounted,
+        equipment: &equipment,
+        action: LogicalAction::NormalStand,
+    };
+
+    // Healthy control: unmodified real assets build for all four verified
+    // identities, mounted and unmounted. This is the independent expectation
+    // the failure cases are compared against.
+    for (figure, sex) in [(0u8, 1u8), (1, 1), (2, 2), (3, 2)] {
+        for mounted in [false, true] {
+            build_player_visual(
+                &vfs,
+                &registry,
+                &PlayerVisualRequest {
+                    figure,
+                    sex,
+                    mounted,
+                    equipment: &equipment,
+                    action: LogicalAction::NormalStand,
+                },
+            )
+            .unwrap_or_else(|e| panic!("healthy build figure {figure} mounted {mounted}: {e}"));
+        }
+    }
+
+    // Every required character slot must resolve before admission.
+    for slot in [
+        PlayerPartKind::Head,
+        PlayerPartKind::Body,
+        PlayerPartKind::Leg,
+    ] {
+        let broken = registry_with_missing_part(&registry, slot);
+        match build_player_visual(&vfs, &broken, &request(false)) {
+            Err(WorldError::PlayerVisual(PlayerVisualError::UnresolvedPart {
+                body_type,
+                part,
+            })) => {
+                assert_eq!(part, slot, "the failing slot must be named");
+                assert_eq!(body_type, CharacterBodyType::StandardMale.as_str());
+            }
+            other => panic!("slot {slot}: expected UnresolvedPart, got {other:?}"),
+        }
+        // A valid sibling still builds from the untouched real registry.
+        build_player_visual(&vfs, &registry, &request(false)).expect("sibling survives");
+    }
+
+    // The mount table is optional while unmounted and required while mounted.
+    let broken_mount = registry_with_missing_part(&registry, PlayerPartKind::Mount);
+    build_player_visual(&vfs, &broken_mount, &request(false))
+        .expect("an unmounted build does not require the mount table");
+    match build_player_visual(&vfs, &broken_mount, &request(true)) {
+        Err(WorldError::PlayerVisual(PlayerVisualError::UnresolvedPart { part, .. })) => {
+            assert_eq!(part, PlayerPartKind::Mount);
+        }
+        other => panic!("mounted build without a mount table must fail, got {other:?}"),
+    }
+
+    // Weapon sides are legitimately optional: removing the default weapon entry
+    // yields a successful build instead of an unresolved-part error.
+    let mut no_default_weapon = registry.clone();
+    no_default_weapon.weapons.remove("单刀1c");
+    build_player_visual(&vfs, &no_default_weapon, &request(false))
+        .expect("absent weapon sides must not fail the build");
+}
+
+/// `TASK-11-06-18`: non-finite renderer-consumed data is rejected for every
+/// player part, including weapons and the mount.
+#[test]
+fn player_nonfinite_geometry_is_rejected() {
+    let vfs = real_vfs();
+    let registry = real_registry(&vfs);
+    let equipment = EntityEquipment::default();
+    let request = |mounted: bool| PlayerVisualRequest {
+        figure: 0,
+        sex: 1,
+        mounted,
+        equipment: &equipment,
+        action: LogicalAction::NormalStand,
+    };
+
+    // Real-resource identity comes from a healthy build, not from constructed paths.
+    let healthy = build_player_visual(&vfs, &registry, &request(false)).expect("healthy build");
+    let body_path = healthy
+        .resolved
+        .body
+        .as_ref()
+        .expect("healthy body part")
+        .mesh_path
+        .clone();
+    let weapon_path = healthy
+        .resolved
+        .right_weapon
+        .as_ref()
+        .expect("healthy right weapon")
+        .mesh_path
+        .clone();
+    let mounted_healthy =
+        build_player_visual(&vfs, &registry, &request(true)).expect("healthy mounted build");
+    let mount_path = mounted_healthy
+        .resolved
+        .mount
+        .as_ref()
+        .expect("healthy mount part")
+        .mesh_path
+        .clone();
+
+    let body_bytes = read_vfs_gbk(&vfs, &body_path).expect("body mesh bytes");
+    let pos_off = read_u32_le(&body_bytes, 0x9c);
+    let normal_off = read_u32_le(&body_bytes, 0xa0);
+    let uv_off = read_u32_le(&body_bytes, 0xa8);
+    let bone_matrix_off = first_bone_matrix_offset(&body_bytes);
+
+    for (tag, offset, value, reason_fragment) in [
+        (
+            "nan_body_position",
+            pos_off,
+            f32::NAN,
+            "non-finite position",
+        ),
+        (
+            "inf_body_position",
+            pos_off,
+            f32::INFINITY,
+            "non-finite position",
+        ),
+        ("nan_body_normal", normal_off, f32::NAN, "non-finite normal"),
+        ("inf_body_uv", uv_off, f32::INFINITY, "non-finite uv"),
+        (
+            "nan_body_matrix",
+            bone_matrix_off,
+            f32::NAN,
+            "non-finite offset matrix",
+        ),
+    ] {
+        let mut bytes = body_bytes.clone();
+        patch_f32(&mut bytes, offset, value);
+        let guard = OverlayGuard::new(tag);
+        let overlay = overlay_vfs_with(&guard, &body_path, &bytes);
+        let overlay_registry = real_registry(&overlay);
+        match build_player_visual(&overlay, &overlay_registry, &request(false)) {
+            Err(WorldError::PlayerVisual(PlayerVisualError::InvalidGeometry {
+                part,
+                reason,
+                ..
+            })) => {
+                assert_eq!(part, PlayerPartKind::Body, "case {tag}");
+                assert!(
+                    reason.contains(reason_fragment),
+                    "case {tag}: reason '{reason}' must mention '{reason_fragment}'"
+                );
+            }
+            other => panic!("case {tag}: expected InvalidGeometry, got {other:?}"),
+        }
+        // No broken model crosses the boundary and a valid sibling still builds.
+        build_player_visual(&vfs, &registry, &request(false)).expect("sibling survives");
+    }
+
+    // Weapon geometry is admitted through the same boundary.
+    let weapon_bytes = read_vfs_gbk(&vfs, &weapon_path).expect("weapon mesh bytes");
+    let weapon_pos_off = read_u32_le(&weapon_bytes, 0x9c);
+    let mut nan_weapon = weapon_bytes.clone();
+    patch_f32(&mut nan_weapon, weapon_pos_off, f32::NAN);
+    let guard = OverlayGuard::new("nan_weapon_position");
+    let overlay = overlay_vfs_with(&guard, &weapon_path, &nan_weapon);
+    let overlay_registry = real_registry(&overlay);
+    match build_player_visual(&overlay, &overlay_registry, &request(false)) {
+        Err(WorldError::PlayerVisual(PlayerVisualError::InvalidGeometry { part, .. })) => {
+            // The default single blade resolves one mesh for both hands and the
+            // left side is admitted first, so either weapon slot may be named.
+            assert!(
+                matches!(
+                    part,
+                    PlayerPartKind::LeftWeapon | PlayerPartKind::RightWeapon
+                ),
+                "weapon geometry must be rejected on a weapon slot, got {part}"
+            );
+        }
+        other => panic!("expected weapon InvalidGeometry, got {other:?}"),
+    }
+
+    // Mount geometry is admitted through the same boundary.
+    let mount_bytes = read_vfs_gbk(&vfs, &mount_path).expect("mount mesh bytes");
+    let mount_pos_off = read_u32_le(&mount_bytes, 0x9c);
+    let mut nan_mount = mount_bytes.clone();
+    patch_f32(&mut nan_mount, mount_pos_off, f32::NAN);
+    let guard = OverlayGuard::new("nan_mount_position");
+    let overlay = overlay_vfs_with(&guard, &mount_path, &nan_mount);
+    let overlay_registry = real_registry(&overlay);
+    match build_player_visual(&overlay, &overlay_registry, &request(true)) {
+        Err(WorldError::PlayerVisual(PlayerVisualError::InvalidGeometry { part, .. })) => {
+            assert_eq!(part, PlayerPartKind::Mount);
+        }
+        other => panic!("expected mount InvalidGeometry, got {other:?}"),
+    }
+
+    build_player_visual(&vfs, &registry, &request(true))
+        .expect("healthy mounted sibling survives every rejection");
 }

@@ -8,6 +8,7 @@ pub mod subworld;
 pub mod sync;
 pub mod template;
 pub mod visual_resources;
+mod visual_validation;
 pub mod world;
 
 pub use entity::{
