@@ -289,6 +289,11 @@ impl WorldSyncHandler {
     /// name (`KNpc+0x84`) and `+0xcc` **secondary name** (`KNpc+0x2ac`); `0x23`
     /// carries **no title**, so the fresh-spawn literal leaves `title` empty and only
     /// `0x24` `+0x10b` may fill it (review MEDIUM-2, `Task-11-05-03`).
+    ///
+    /// The `+0x3d` word is the one-hot player **state-flags** word (not a subworld
+    /// selector): it is expanded into `entity_flags`, the sex byte and
+    /// `hidden_by_state_flag` through [`apply_player_state_flags`]
+    /// (`Task-11-05-13`), on all three handler paths.
     fn on_player_normal_sync(&mut self, world: &mut WorldState, p: &S2cPlayerNormalSync) {
         if let Some(key) = world.local_player {
             if let Some(entity) = world.get_mut(key) {
@@ -313,7 +318,7 @@ impl WorldSyncHandler {
             return;
         }
 
-        let entity = WorldEntity {
+        let mut entity = WorldEntity {
             key: EntityKey::default(),
             dw_id: p.player_id,
             template_id: 0,
@@ -356,6 +361,9 @@ impl WorldSyncHandler {
             region_slot: None,
             last_active_tick: None,
             entity_flags: 0,
+            // `+0x3d` bit `0x1000` render state is applied below through the same
+            // shared helper as the update paths (starts clear, like `entity_flags`).
+            hidden_by_state_flag: false,
             attr_c1: 0,
             attr_c2: 0,
             misc_flags_f0: 0,
@@ -370,11 +378,14 @@ impl WorldSyncHandler {
             initial_command_params: [0; 5],
             last_skill_id: 0,
             last_skill_level: 0,
-            // Fresh-spawn path: the mirror is filled directly from the same `0x23` packet
-            // through the single shared mapping helper (`apply_player_fields` handles the
-            // update paths).
+            // Fresh-spawn path: the `+0x3d` state word and the tail mirror are filled
+            // from the same `0x23` packet through the single shared mapping helpers
+            // (`apply_player_fields` handles the update paths).
             player_normal_sync_mirror: player_normal_sync_mirror_from(p),
         };
+        // `+0x3d` state-flags word (Task-11-05-13): same helper as the update paths,
+        // applied after the literal's `sex: p.sex` so bit `0x1` wins the sex byte.
+        apply_player_state_flags(&mut entity, p.state_flags);
 
         match world.spawn_entity(entity) {
             Ok(key) => {
@@ -1201,6 +1212,9 @@ impl WorldSyncHandler {
             region_slot: None,
             last_active_tick: None,
             entity_flags: 0,
+            // Provisional entities never received a `0x23`; the state-flags render
+            // bit stays clear until the local player's own `0x23` fills it.
+            hidden_by_state_flag: false,
             attr_c1: 0,
             attr_c2: 0,
             misc_flags_f0: 0,
@@ -1231,6 +1245,84 @@ impl WorldSyncHandler {
     }
 }
 
+/// Applies the `0x23` `+0x3d` state-flags word (`Task-11-05-13`).
+///
+/// The client reads the word at `VA 0x004e2daa..0x004e2dbc` and expands it through
+/// `FUN_0050ab70` (`VA 0x0050ab70..0x0050adb3`); the server builds the identical word
+/// in `FUN_0064e624` (`SO2GameSvrD_unpacked.bin` `VA 0x0064907a`). Each wire bit
+/// **sets and clears** its entity flag (`FUN_0049bc70` is boolean:
+/// zero clears, non-zero sets), so a later `0x23` with a cleared bit clears the
+/// entity flag. Called from both the fresh-spawn path and [`apply_player_fields`]
+/// (single shared mapping, no second decode path).
+///
+/// | Wire bit | Entity effect | Client evidence |
+/// | :---: | :--- | :--- |
+/// | `0x0001` | `sex` = `1` (male) when set, `2` (female) when clear — **last write wins** over `+0x07` | `VA 0x0050ad9c..0x0050adb3` |
+/// | `0x0002` | flag `0x4` | `VA 0x0050ab83..0x0050ab8f` |
+/// | `0x0004` | flag `0x100` | `VA 0x0050ab94..0x0050aba3` |
+/// | `0x0008` | flag `0x2` | `VA 0x0050aba8..0x0050ac44` (player-kind-gated, `KNpc+0x108 == 5`) |
+/// | `0x0010` | flag `0x2000` | `VA 0x0050ac90..0x0050aca3` |
+/// | `0x0020` | flag `0x800` | `VA 0x0050aca4..0x0050acb3` |
+/// | `0x0040` | flag `0x4000` | `VA 0x0050acb8..0x0050acc7` |
+/// | `0x0080` | flag `0x20` | `VA 0x0050ad75..0x0050ad84` |
+/// | `0x0100` | flag `0x8` | `VA 0x0050ad27..0x0050ad70` |
+/// | `0x0200` | flag `0x40` | `VA 0x0050ad89..0x0050ad97` |
+/// | `0x0400` | flag `0x200000` | `VA 0x0050accc..0x0050acde` |
+/// | `0x0800` | flag `0x800000` | `VA 0x0050acfa..0x0050ad0b` |
+/// | `0x1000` | `hidden_by_state_flag` (`KNpc+0x3a18` render bit, no flag counterpart) | `VA 0x0050ac49..0x0050ac8b` |
+/// | `0x2000` | flag `0x8000` | `VA 0x0050ad10..0x0050ad22` |
+/// | `0x4000` | flag `0x20000000` | `VA 0x0050ace3..0x0050acf5` |
+///
+/// The `0x8` block additionally refreshes `KNpc+0x2dc` via `FUN_004fb1b0` and calls
+/// `FUN_004a0e00` on change; bit `0x10` additionally calls
+/// `FUN_0055bd40(arg2+0x5d78)` when the handler's second argument is non-null
+/// (`VA 0x0050adba..0x0050adea`); bit `0x100` additionally calls `FUN_004a0e00`
+/// when changed. Those are render/runtime refreshes with no Rust analog yet:
+/// `TODO(FEAT-11-06A)` owns them in the visual bridge (this task applies the flags).
+fn apply_player_state_flags(entity: &mut WorldEntity, flags: u16) {
+    set_flag(&mut entity.entity_flags, 0x4, flags & 0x0002 != 0);
+    set_flag(&mut entity.entity_flags, 0x100, flags & 0x0004 != 0);
+    // Bit 0x0008 also refreshes `KNpc+0x2dc` (`FUN_004fb1b0`) and calls
+    // `FUN_004a0e00` on change; gated on player kind (`KNpc+0x108 == 5`), which
+    // holds by construction on every `0x23` path (the local player).
+    // `TODO(FEAT-11-06A)`: visual-bridge refresh callback.
+    set_flag(&mut entity.entity_flags, 0x2, flags & 0x0008 != 0);
+    // Bit 0x0010 also calls `FUN_0055bd40(arg2+0x5d78)` when the handler's second
+    // argument is non-null. `TODO(FEAT-11-06A)`: visual-bridge refresh callback.
+    set_flag(&mut entity.entity_flags, 0x2000, flags & 0x0010 != 0);
+    set_flag(&mut entity.entity_flags, 0x800, flags & 0x0020 != 0);
+    set_flag(&mut entity.entity_flags, 0x4000, flags & 0x0040 != 0);
+    set_flag(&mut entity.entity_flags, 0x20, flags & 0x0080 != 0);
+    // Bit 0x0100 also calls `FUN_004a0e00` when the flag changes.
+    // `TODO(FEAT-11-06A)`: visual-bridge refresh callback.
+    set_flag(&mut entity.entity_flags, 0x8, flags & 0x0100 != 0);
+    set_flag(&mut entity.entity_flags, 0x40, flags & 0x0200 != 0);
+    set_flag(&mut entity.entity_flags, 0x200000, flags & 0x0400 != 0);
+    set_flag(&mut entity.entity_flags, 0x800000, flags & 0x0800 != 0);
+    set_flag(&mut entity.entity_flags, 0x8000, flags & 0x2000 != 0);
+    set_flag(&mut entity.entity_flags, 0x20000000, flags & 0x4000 != 0);
+    // Bit 0x0001 rewrites the `+0x07` sex byte (`VA 0x0050ada7/0x0050adb3`):
+    // last write wins. A disagreement is logged, never rejected.
+    let flag_sex = if flags & 0x0001 != 0 {
+        u8::from(RoleSex::Male)
+    } else {
+        u8::from(RoleSex::Female)
+    };
+    if entity.sex != flag_sex {
+        tracing::debug!(
+            player_id = entity.dw_id,
+            raw_sex = entity.sex,
+            flag_sex,
+            "0x23 +0x3d bit 0x1 overrides the +0x07 sex byte"
+        );
+        entity.sex = flag_sex;
+    }
+    // Bit 0x1000 has no entity-flag counterpart: the client stores it at
+    // `KNpc+0x3a18` and forwards it to `FUN_004fc9d0(KNpc+0xe64, 1/0)`.
+    // `TODO(FEAT-11-06A)`: the visual bridge consumes `hidden_by_state_flag`.
+    entity.hidden_by_state_flag = flags & 0x1000 != 0;
+}
+
 /// Copies the `0x23` `Player` fields onto an existing local entity.
 ///
 /// Copies only the bytes `FUN_004e2a90` actually reads: `sex`/`figure`/`level`/`camp`
@@ -1241,8 +1333,11 @@ impl WorldSyncHandler {
 /// `0x23` byte — on a fresh spawn it stays `FiveElementSeries::Unknown` and on update the
 /// existing value is left untouched (it may have arrived through `0x24`).
 ///
-/// The `+0x3f/+0x43` attribute payloads (**U-1**) and the named `+0xec..+0x110` tail are
-/// copied into `entity.player_normal_sync_mirror` (Task-11-05-02). The double-written
+/// The `+0x3d` state-flags word is applied through [`apply_player_state_flags`]
+/// (Task-11-05-13): 13 entity-flag masks plus the sex bit (last write wins over
+/// `+0x07`) and the `hidden_by_state_flag` render bit. The `+0x3f/+0x43`
+/// attribute payloads (**U-1**) and the named `+0xec..+0x110` tail are copied into
+/// `entity.player_normal_sync_mirror` (Task-11-05-02). The double-written
 /// stats collapse to their net value: the client writes `+0xfd` then `+0x101` into the
 /// same `KNpc+0x38d4` slot and `+0x105` then `+0x109` into `KNpc+0x38d8`, so only the
 /// **later** write of each pair is observable (raw values stay in the protocol struct for
@@ -1270,6 +1365,9 @@ fn apply_player_fields(entity: &mut WorldEntity, p: &S2cPlayerNormalSync) {
     entity.tong_name.clone_from(&p.tong_name);
     entity.tong_title.clone_from(&p.tong_title);
     entity.life_percent = player_life_percent(p);
+    // `+0x3d` state-flags word (Task-11-05-13): applied after `+0x07` so bit `0x1`
+    // wins the sex byte, exactly like the client's `FUN_0050ab70` call order.
+    apply_player_state_flags(entity, p.state_flags);
     // `+0x3f/+0x43` raw attribute payloads (U-1) and the named `+0xec..+0x110` tail:
     // stored raw in the mirror through the single shared mapping helper.
     entity.player_normal_sync_mirror = player_normal_sync_mirror_from(p);

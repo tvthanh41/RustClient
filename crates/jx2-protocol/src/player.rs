@@ -165,7 +165,15 @@ pub struct S2cPlayerNormalSync {
     // Vị trí không gian
     pub map_x: i32,
     pub map_y: i32,
-    pub sub_world_id: u16,
+    /// `+0x3d` one-hot player **state-flags word** (`z_unpacked.exe`
+    /// `VA 0x004e2daa..0x004e2dbc` → `FUN_0050ab70`, `VA 0x0050ab70..0x0050adb3`;
+    /// produced by `FUN_0064e624`, `SO2GameSvrD_unpacked.bin` `VA 0x0064907a`).
+    /// **Not** a subworld selector — `0x22` `S2cSyncWorld::subworld_id` keeps that
+    /// role (review M-1, `Task-11-05-13`). The client expands every wire bit into
+    /// `KNpc+0x3598` entity flags (13 masks), the `KNpc+0xa9` sex byte (bit `0x1`,
+    /// last write wins over `+0x07`) and the `KNpc+0x3a18` render bit (bit `0x1000`).
+    /// See `jx2_world::sync::apply_player_state_flags` for the single shared mapping.
+    pub state_flags: u16,
     /// `+0x3f` raw attribute-2 payload dword: the client pushes it as attribute `2` on
     /// the player-template container (`FUN_00500da0(player+0x200, 2, …)` at
     /// `VA 0x004e2e3f..0x004e2e4b`). Stored raw — the semantics are unresolved (**U-1**),
@@ -271,7 +279,8 @@ impl EncodePacket for S2cPlayerNormalSync {
         // Map block
         writer.write_i32_le(self.map_x);
         writer.write_i32_le(self.map_y);
-        writer.write_u16_le(self.sub_world_id);
+        // `+0x3d` state-flags word (one-hot player state, not a subworld id).
+        writer.write_u16_le(self.state_flags);
 
         // Raw attribute payload dwords at +0x3f/+0x43 (U-1; not money).
         writer.write_u32_le(self.attr_2_payload);
@@ -345,7 +354,7 @@ impl DecodePacket for S2cPlayerNormalSync {
 
         let map_x = reader.read_i32_le()?;
         let map_y = reader.read_i32_le()?;
-        let sub_world_id = reader.read_u16_le()?;
+        let state_flags = reader.read_u16_le()?;
 
         // Raw attribute payload dwords at +0x3f/+0x43 (U-1; not money).
         let attr_2_payload = reader.read_u32_le()?;
@@ -394,7 +403,7 @@ impl DecodePacket for S2cPlayerNormalSync {
             field_33,
             map_x,
             map_y,
-            sub_world_id,
+            state_flags,
             attr_2_payload,
             attr_3_payload,
             tong_name,

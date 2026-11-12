@@ -192,6 +192,9 @@ impl WorldState {
             region_slot: None,
             last_active_tick: None,
             entity_flags: 0,
+            // Template-spawned entities carry no `0x23` state word; the render bit
+            // stays clear until the local player's own `0x23` fills it.
+            hidden_by_state_flag: false,
             attr_c1: 0,
             attr_c2: 0,
             misc_flags_f0: 0,

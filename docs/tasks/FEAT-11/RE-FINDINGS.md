@@ -294,7 +294,7 @@ Corrected 2026-11-10: `+0x09` and `+0x0d` pack **per-axis 24-bit coordinates** r
 | `+0x2b` | `u32` | `mana` | attribute `0xf` |
 | `+0x2f` / `+0x31` / `+0x33` | `u16` | `field_2f` / `attr_11_raw` / `field_33` | `+0x31` → attribute `0x11` (`0x004e2d8f..0x004e2d99`) |
 | `+0x35` / `+0x39` | `i32` | `map_x` / `map_y` | position applied when both `>= 0` (`0x004e2e70..0x004e2eb1`) |
-| `+0x3d` | `u16` | `sub_world_id` | subworld selector |
+| `+0x3d` | `u16` | `state_flags` | One-hot player state word (corrected `2026-11-12`, `Task-11-05-13`): expanded by `FUN_0050ab70` (`VA 0x004e2daa..0x004e2dbc` → `VA 0x0050ab70..0x0050adb3`) into 13 `KNpc+0x3598` masks, the `KNpc+0xa9` sex byte (bit `0x1`, last write wins over `+0x07`) and the `KNpc+0x3a18` render bit (bit `0x1000`); built by the server in `FUN_0064e624` (`VA 0x0064907a`). **Not** a subworld selector (`0x22` owns that role) |
 | `+0x3f` / `+0x43` | `u32` | attribute payloads 2 / 3 | `FUN_00500da0(player+0x200, 2/3, …)` (`0x004e2e3f..0x004e2e68`); semantics **U-1** |
 | `+0x47..+0x67` / `+0x67..+0x87` | `[u8;32]` | `tong_name` / `tong_title` | `KNpc+0x214` / `+0x238` |
 | `+0x87` / `+0x8b` | `u32` / `u8` | `tong_field` / `tong_flag` | `KNpc+0x25c` / `+0x260` |
@@ -492,6 +492,7 @@ Inside `s2c_NpcPosMinSync` (`0x25`, `VA 0x004e4c3a..0x004e4e9d`). `s2c_NpcMinSyn
 
 - **Correction `2026-11-11` (`Task-11-05-11`, M-2):** ~~the previous row claimed the paperdoll block was `+0x294..+0x2f0` (`m_HelmType..m_HorseType`).~~ That lower bound was **wrong**: it swallowed the verified 32-byte secondary-name buffer at `+0x2ac..+0x2cb` (written by `FUN_004abc00`, `VA 0x004abc0f..0x004abc33`, forced NUL at `+0x2cb`), while every paperdoll setter starts at `+0x2cc` (see the five setter `VA`s above). The equipment block is therefore `+0x2cc..+0x2f2`; `+0x294..+0x2ac` has no verified writer and stays an explicit unknown. `§3.7` (the `0x23`/`0x24` string slots) is unchanged and remains the authority for `+0x2ac`.
 | `+0xe64` | `m_DataRes` | `KNpcRes` | Visual paperdoll/sprite renderer instance |
+| `+0x3598` | entity flag word | `u32` | Target of the `0x23` `+0x3d` state-flags expansion (13 masks via `FUN_0050ab70`, `VA 0x0050ab70..0x0050adb3`; corrected `2026-11-11/12`, `Task-11-05-13`): `0x0002→0x4`, `0x0004→0x100`, `0x0008→0x2`, `0x0010→0x2000`, `0x0020→0x800`, `0x0040→0x4000`, `0x0080→0x20`, `0x0100→0x8`, `0x0200→0x40`, `0x0400→0x200000`, `0x0800→0x800000`, `0x2000→0x8000`, `0x4000→0x20000000` (boolean set/clear, `FUN_0049bc70`); bit `0x1` rewrites `KNpc+0xa9` (sex, last write wins) and bit `0x1000` writes `KNpc+0x3a18` (+ `FUN_004fc9d0(KNpc+0xe64, 1/0)`) |
 | `+0x33a0..+0x33af` | `m_Command` | `KCommand` | `CmdKind: u32`, `Param_X: i32`, `Param_Y: i32`, `Param_Z: i32` |
 | `+0x33f4` | `m_szTitle` | `[char; 32]` | Custom overhead title |
 | `+0x3414` | `m_NpcSettingIdx` | `u32` | Upper 16 bits = `TemplateId` in `\settings\npcs.txt`; lower 16 bits = level (`VA 0x0049f470`) |

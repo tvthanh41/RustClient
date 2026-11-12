@@ -293,6 +293,14 @@ pub struct WorldEntity {
     /// (`VA 0x004e4c7f push 0x10; call 0x422620`). Mirror state filled by later
     /// entity subsystems; treated as `0` until a producer exists.
     pub entity_flags: u32,
+    /// `0x23` `+0x3d` bit `0x1000` mirrored from the state-flags word: the client
+    /// writes `KNpc+0x3a18 = 1/0` and calls `FUN_004fc9d0(KNpc+0xe64, 1/0)`
+    /// (`z_unpacked.exe` `VA 0x0050ac49..0x0050ac8b`, `Task-11-05-13`). No
+    /// renderer object exists yet, so the bit is stored raw here.
+    /// `TODO(FEAT-11-06A)`: consumed by the FEAT-11-06 visual bridge (render
+    /// visibility), which must also cover the `0x8`/`0x10`/`0x100` refresh
+    /// callbacks (`FUN_004fb1b0`, `FUN_0055bd40`, `FUN_004a0e00`).
+    pub hidden_by_state_flag: bool,
     /// Attribute `0xc1` word at `+0x5f8` (read as `entity + 0x5f8`).
     ///
     /// Bit `0x8` forces the `0x25` handler to snap instead of walking

@@ -163,7 +163,9 @@ fn min_sync(id: u32, life_percent: u8, dir: u8, flags: NpcMinFlags) -> ServerPac
 }
 
 /// Builds a `0x23` frame. `sex`/`figure` are the raw wire bytes (`1`/`2` = male/female
-/// sex, `0..3` = body figure); no series exists on `0x23`.
+/// sex, `0..3` = body figure); no series exists on `0x23`. `state_flags` bit `0x1`
+/// matches the fixture sex (male fixtures set it) so the `+0x3d` sex overwrite
+/// (`Task-11-05-13`) agrees with the `+0x07` byte unless a test overrides it.
 fn player_sync(id: u32, name: &str) -> ServerPacket {
     ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
         player_id: id,
@@ -189,7 +191,7 @@ fn player_sync(id: u32, name: &str) -> ServerPacket {
         field_33: 0,
         map_x: 0,
         map_y: 0,
-        sub_world_id: 0,
+        state_flags: 0x0001, // male bit matches the `RoleSex::Male` fixture sex
         attr_2_payload: 0,
         attr_3_payload: 0,
         tong_name: "Tông".to_string(),
@@ -267,11 +269,13 @@ fn player_normal_sync_maps_sex_figure_level() {
     let mut world = WorldState::new(test_templates());
     let mut handler = WorldSyncHandler::new();
 
-    // Fresh spawn: wire sex 2 (female), figure 3, level 240.
+    // Fresh spawn: wire sex 2 (female), figure 3, level 240. The `+0x3d` sex bit
+    // is cleared to match, so the state-flags overwrite agrees with `+0x07`.
     let packet = match player_sync(60, "Heroine") {
         ServerPacket::PlayerNormalSync(inner) => {
             let mut inner = *inner;
             inner.sex = 2;
+            inner.state_flags = 0x0000;
             inner.figure = 3;
             inner.level = 240;
             ServerPacket::PlayerNormalSync(Box::new(inner))
@@ -288,6 +292,7 @@ fn player_normal_sync_maps_sex_figure_level() {
     assert_eq!(entity.kind, NpcKind::Player);
 
     // Duplicate packet updates the same entity (no duplicate spawn) with new values.
+    // The helper default already sets the male `+0x3d` bit, matching `sex = 1`.
     let update = match player_sync(60, "Heroine") {
         ServerPacket::PlayerNormalSync(inner) => {
             let mut inner = *inner;
@@ -536,8 +541,11 @@ fn player_normal_sync_does_not_fabricate_series() {
     );
 }
 
-/// Anomalous sex bytes are preserved raw (`from_wire` = `None`) and the spawn is not
-/// rejected; the consumer decides the fallback (requirement 4 + telemetry requirement 7).
+/// Anomalous `+0x07` sex bytes do not reject the spawn: the raw byte is assigned
+/// first (`entity.sex = p.sex`, still surfaced through the `from_wire` debug log),
+/// then the `+0x3d` bit `0x1` overwrites it last-write-wins (`Task-11-05-13`).
+/// Here the helper's male bit wins over the anomalous raw `7`, so the entity ends
+/// male while `from_wire(7)` stays `None` (the raw byte was never a wire value).
 #[test]
 fn player_normal_sync_keeps_anomalous_sex_raw() {
     let mut world = WorldState::new(test_templates());
@@ -546,7 +554,7 @@ fn player_normal_sync_keeps_anomalous_sex_raw() {
     let packet = match player_sync(62, "Odd") {
         ServerPacket::PlayerNormalSync(inner) => {
             let mut inner = *inner;
-            inner.sex = 7; // not a wire value
+            inner.sex = 7; // not a wire value; helper keeps the male state-flags bit
             ServerPacket::PlayerNormalSync(Box::new(inner))
         }
         other => other,
@@ -555,8 +563,148 @@ fn player_normal_sync_keeps_anomalous_sex_raw() {
     let entity = world
         .get(world.local_player.unwrap())
         .expect("anomalous sex must not reject the spawn");
-    assert_eq!(entity.sex, 7);
-    assert_eq!(RoleSex::from_wire(entity.sex), None);
+    assert_eq!(
+        entity.sex, 1,
+        "+0x3d bit 0x1 (male) overwrites the anomalous +0x07 byte"
+    );
+    assert_eq!(
+        RoleSex::from_wire(7),
+        None,
+        "the raw +0x07 byte was anomalous"
+    );
+}
+
+/// AC-2 (Task-11-05-13): a `0x23` with every `+0x3d` bit set applies all 13 entity
+/// flags through the single shared helper (`FUN_0050ab70`), overwrites the sex
+/// byte from bit `0x1`, and captures the `0x1000` render bit — on a fresh spawn.
+#[test]
+fn player_normal_sync_applies_state_flags() {
+    let mut world = WorldState::new(test_templates());
+    let mut handler = WorldSyncHandler::new();
+
+    let packet = match player_sync(67, "Stateful") {
+        ServerPacket::PlayerNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.state_flags = 0x7FFF; // all 15 one-hot bits set
+            ServerPacket::PlayerNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    deliver(&mut world, &mut handler, packet, 0);
+
+    let entity = world.get(world.local_player.unwrap()).unwrap();
+    assert_eq!(
+        entity.entity_flags,
+        0x4 | 0x100
+            | 0x2
+            | 0x2000
+            | 0x800
+            | 0x4000
+            | 0x20
+            | 0x8
+            | 0x40
+            | 0x200000
+            | 0x800000
+            | 0x8000
+            | 0x20000000,
+        "every +0x3d bit must set its KNpc+0x3598 entity flag"
+    );
+    assert_eq!(
+        entity.sex, 1,
+        "bit 0x1 set must leave the male fixture sex in place"
+    );
+    assert!(
+        entity.hidden_by_state_flag,
+        "bit 0x1000 must capture the KNpc+0x3a18 render bit"
+    );
+}
+
+/// AC-2 (Task-11-05-13): cleared `+0x3d` bits clear the entity flags on a duplicate
+/// `0x23` — `FUN_0049bc70(mask, value)` is boolean, so the helper must set *and*
+/// clear on the update path too.
+#[test]
+fn player_normal_sync_clears_state_flags() {
+    let mut world = WorldState::new(test_templates());
+    let mut handler = WorldSyncHandler::new();
+
+    let packet = match player_sync(68, "Flicker") {
+        ServerPacket::PlayerNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.state_flags = 0x7FFF;
+            ServerPacket::PlayerNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    deliver(&mut world, &mut handler, packet, 0);
+    let key = world.local_player.expect("0x23 must bind the local player");
+    assert_ne!(
+        world.get(key).unwrap().entity_flags,
+        0,
+        "all-bits spawn must set flags first"
+    );
+
+    let update = match player_sync(68, "Flicker") {
+        ServerPacket::PlayerNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.state_flags = 0x0000; // every bit cleared
+            ServerPacket::PlayerNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    deliver(&mut world, &mut handler, update, 1);
+    let entity = world.get(key).unwrap();
+    assert_eq!(
+        entity.entity_flags, 0,
+        "cleared +0x3d bits must clear every entity flag"
+    );
+    assert_eq!(entity.sex, 2, "cleared bit 0x1 must flip the entity female");
+    assert!(
+        !entity.hidden_by_state_flag,
+        "cleared bit 0x1000 must release the render bit"
+    );
+}
+
+/// AC-3 (Task-11-05-13): when `+0x07` and `+0x3d` bit `0x1` disagree, the bit wins —
+/// the client's `FUN_0050ab70` store runs after the `+0x07` copy (last write wins).
+#[test]
+fn player_normal_sync_state_flags_sex_overrides() {
+    let mut world = WorldState::new(test_templates());
+    let mut handler = WorldSyncHandler::new();
+
+    // Female `+0x07` with the male bit set → male wins.
+    let packet = match player_sync(69, "Dispute") {
+        ServerPacket::PlayerNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.sex = 2;
+            inner.state_flags = 0x0001;
+            ServerPacket::PlayerNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    deliver(&mut world, &mut handler, packet, 0);
+    let key = world.local_player.expect("0x23 must bind the local player");
+    assert_eq!(
+        world.get(key).unwrap().sex,
+        1,
+        "male +0x3d bit must override a female +0x07 byte"
+    );
+
+    // Male `+0x07` with the bit cleared → female wins on the update path.
+    let update = match player_sync(69, "Dispute") {
+        ServerPacket::PlayerNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.sex = 1;
+            inner.state_flags = 0x0000;
+            ServerPacket::PlayerNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    deliver(&mut world, &mut handler, update, 1);
+    assert_eq!(
+        world.get(key).unwrap().sex,
+        2,
+        "cleared +0x3d bit must override a male +0x07 byte"
+    );
 }
 
 /// AC-1/AC-2 (Task-11-05-03): a `0x23`-only spawn stores the stall name (`+0x8c`,
@@ -859,6 +1007,9 @@ fn player_normal_sync_copies_tail_flags() {
             let mut inner = *inner;
             inner.feature_flags = 0xB7; // bits 0,1,2,4,5,7 — the observed global booleans
             inner.player_word_ee = 0x5EE;
+            // Zero the state-flags word so this test isolates `feature_flags`:
+            // any entity flag would come from `+0xec`, never from `+0x3d`.
+            inner.state_flags = 0x0000;
             ServerPacket::PlayerNormalSync(Box::new(inner))
         }
         other => other,

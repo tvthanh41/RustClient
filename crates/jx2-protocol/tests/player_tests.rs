@@ -84,7 +84,9 @@ fn player_normal_sync_identity_offsets() {
         field_33: 0,
         map_x: 0,
         map_y: 0,
-        sub_world_id: 0,
+        // `+0x3d` state-flags word (Task-11-05-13): one-hot player state, not a
+        // subworld selector. Distinctive bit pattern proves the exact offset.
+        state_flags: 0x2A55,
         attr_2_payload: 0,
         attr_3_payload: 0,
         tong_name: String::new(),
@@ -115,6 +117,11 @@ fn player_normal_sync_identity_offsets() {
     assert_eq!(bytes[0x08], 3, "figure must stay at +0x08");
     assert_eq!(bytes[0x09], 87, "level must stay at +0x09");
     assert_eq!(bytes[0x0a], 5, "camp must stay at +0x0a");
+    assert_eq!(
+        u16::from_le_bytes([bytes[0x3d], bytes[0x3e]]),
+        0x2A55,
+        "state_flags must stay at +0x3d"
+    );
 
     // Round-trip through the dispatcher keeps every identity byte raw.
     let mut dispatcher = ProtocolDispatcher::new();
@@ -127,12 +134,84 @@ fn player_normal_sync_identity_offsets() {
     assert_eq!(decoded.figure, 3);
     assert_eq!(decoded.level, 87);
     assert_eq!(decoded.camp, 5);
+    assert_eq!(decoded.state_flags, 0x2A55);
 
     // Re-encode the decoded packet: the bytes must be identical (lossless raw fields).
     let reencoded = dispatcher
         .encode_s2c(&ServerPacket::PlayerNormalSync(decoded))
         .unwrap();
     assert_eq!(reencoded.as_ref(), &bytes[..]);
+}
+
+/// AC-1 (Task-11-05-13): the `+0x3d` state-flags word encodes/decodes at its exact
+/// wire offset and the 273-byte frame is byte-identical (`FUN_004e2a90`
+/// `VA 0x004e2daa..0x004e2dbc`, `FUN_0064e624` `VA 0x0064907a`).
+#[test]
+fn player_normal_sync_state_flags_offsets() {
+    let mut packet = S2cPlayerNormalSync {
+        player_id: 4242,
+        sex: 1,
+        figure: 0,
+        level: 1,
+        camp: 0,
+        raw_0b: 0,
+        aux_0c: 0,
+        exp_low: 0,
+        exp_high: 0,
+        stat_15: 0,
+        stat_17: 0,
+        stat_19: 0,
+        stat_1b: 0,
+        stat_1d: 0,
+        field_1f: 0,
+        life: 0,
+        field_27: 0,
+        mana: 0,
+        field_2f: 0,
+        attr_11_raw: 0,
+        field_33: 0,
+        map_x: 0,
+        map_y: 0,
+        state_flags: 0x5A5A,
+        attr_2_payload: 0,
+        attr_3_payload: 0,
+        tong_name: String::new(),
+        tong_title: String::new(),
+        tong_field: 0,
+        tong_flag: 0,
+        stall_name: String::new(),
+        name: String::new(),
+        secondary_name: String::new(),
+        feature_flags: 0,
+        player_word_ee: 0,
+        money_candidate: MoneyCandidate::default(),
+        stat_f9: 0,
+        stat_fd: 0,
+        stat_101: 0,
+        stat_105: 0,
+        stat_109: 0,
+        tong_name_id: 0,
+    };
+
+    for flags in [0x0000u16, 0x0001, 0x1000, 0x5A5A, 0xFFFF] {
+        packet.state_flags = flags;
+        let mut writer = PacketWriter::new();
+        packet.encode(&mut writer).unwrap();
+        let bytes = writer.freeze();
+        assert_eq!(bytes.len(), 273, "0x23 frame stays 273 bytes");
+        assert_eq!(
+            u16::from_le_bytes([bytes[0x3d], bytes[0x3e]]),
+            flags,
+            "+0x3d must carry the state-flags word"
+        );
+        let mut reader = PacketReader::new(&bytes);
+        let decoded = S2cPlayerNormalSync::decode(&mut reader).unwrap();
+        assert_eq!(decoded.state_flags, flags);
+        // Full-packet round-trip stays byte-identical.
+        let mut rewrite = PacketWriter::new();
+        decoded.encode(&mut rewrite).unwrap();
+        assert_eq!(rewrite.freeze().as_ref(), &bytes[..]);
+    }
 }
 
 #[test]
@@ -164,7 +243,7 @@ fn player_normal_sync_roundtrip_identity() {
         field_33: 42,
         map_x: 1580,
         map_y: 3240,
-        sub_world_id: 101,
+        state_flags: 101,
         attr_2_payload: 5_000_000,
         attr_3_payload: 10_000_000,
         tong_name: "Thiếu Lâm Tự".to_string(),
@@ -245,7 +324,7 @@ fn player_normal_sync_roundtrip_identity() {
     assert_eq!(decoded.mana, packet.mana);
     assert_eq!(decoded.map_x, packet.map_x);
     assert_eq!(decoded.map_y, packet.map_y);
-    assert_eq!(decoded.sub_world_id, packet.sub_world_id);
+    assert_eq!(decoded.state_flags, packet.state_flags);
     assert_eq!(decoded.attr_2_payload, packet.attr_2_payload);
     assert_eq!(decoded.attr_3_payload, packet.attr_3_payload);
     assert_eq!(decoded.tong_name, packet.tong_name);
@@ -369,7 +448,7 @@ fn player_normal_sync_tail_offsets() {
         field_33: 0,
         map_x: 0,
         map_y: 0,
-        sub_world_id: 0,
+        state_flags: 0,
         attr_2_payload: 0xAABB_CCDD,
         attr_3_payload: 0x1122_3344,
         tong_name: String::new(),
@@ -470,7 +549,7 @@ fn player_normal_sync_tail_roundtrip() {
         field_33: 400,
         map_x: 1234,
         map_y: 5678,
-        sub_world_id: 7,
+        state_flags: 7,
         attr_2_payload: 0x0102_0304,
         attr_3_payload: 0x0506_0708,
         tong_name: "Tông".to_string(),
@@ -553,7 +632,7 @@ fn player_normal_sync_string_slots() {
         field_33: 0,
         map_x: 0,
         map_y: 0,
-        sub_world_id: 0,
+        state_flags: 0,
         attr_2_payload: 0,
         attr_3_payload: 0,
         tong_name: String::new(),
@@ -663,7 +742,7 @@ fn player_normal_sync_string_roundtrip() {
         field_33: 0,
         map_x: 0,
         map_y: 0,
-        sub_world_id: 0,
+        state_flags: 0,
         attr_2_payload: 0,
         attr_3_payload: 0,
         tong_name: "Thiếu Lâm".to_string(),
@@ -757,7 +836,7 @@ fn player_normal_sync_low_field_names() {
         field_33: 0,
         map_x: 0,
         map_y: 0,
-        sub_world_id: 0,
+        state_flags: 0,
         attr_2_payload: 0,
         attr_3_payload: 0,
         tong_name: String::new(),
@@ -834,7 +913,7 @@ fn player_normal_sync_exp_split_offsets() {
         field_33: 0,
         map_x: 0,
         map_y: 0,
-        sub_world_id: 0,
+        state_flags: 0,
         attr_2_payload: 0,
         attr_3_payload: 0,
         tong_name: String::new(),

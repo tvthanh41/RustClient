@@ -21,7 +21,7 @@
 | **FEAT-08** | Typography, TCVN3 & Rich-Text | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
 | **FEAT-09** | SFX Audio System & BGM Streamer | 4 | 4 | 0 | 0 | [`docs/tasks/FEAT-09/INDEX.md`](FEAT-09/INDEX.md) |
 | **FEAT-10** | DawnUI Widget Framework (57 controls) | 14 | 14 | 0 | 0 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-10/RE-FINDINGS.md) |
-| **FEAT-11** | World Entity Simulation & State Machine | 24 | 14 | 0 | 10 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
+| **FEAT-11** | World Entity Simulation & State Machine | 24 | 15 | 0 | 9 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
 | **FEAT-12** | Movement, A* Pathfinding & Latency Compensation | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-12/INDEX.md` (Pending initialization) |
 | **FEAT-13** | Combat, Martial Arts Skills & Missiles | 7 | 0 | 0 | 7 | `docs/tasks/FEAT-13/INDEX.md` (Pending initialization) |
 | **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 6 | 0 | 0 | 6 | `docs/tasks/FEAT-14/INDEX.md` (Pending initialization) |
@@ -31,7 +31,7 @@
 | **FEAT-18** | Lua Scripting VM & SmartEsc Hotkeys | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-18/INDEX.md` (Pending initialization) |
 | **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-19/INDEX.md` (Pending initialization) |
 | **FEAT-20** | Integration Bug Fixes & Infrastructure | 1 | 0 | 1 | 0 | [`docs/tasks/FEAT-20/INDEX.md`](FEAT-20/INDEX.md) |
-| **TOTAL** | **20 Major Subsystems** | **139** | **86** | **1** | **52** | *(Estimated ~588.5 work hours)* |
+| **TOTAL** | **20 Major Subsystems** | **139** | **87** | **1** | **51** | *(Estimated ~588.5 work hours)* |
 
 > **Totals note (`2026-11-11`):** recomputed from the per-feature rows during the `Task-11-05-03` fix
 > review — the FEAT-11 row had drifted to `16/6/0/9` (which sums to 15), so the previous `130/77/1/52`
@@ -49,7 +49,8 @@
 > rows sum to `85+1+53 = 139`. The live row and the two stale figures above were corrected
 > in-review (doc-only, framework §6.1). Re-recomputed after `Task-11-05-11` (the `KNpc`
 > `+0x2cc` paperdoll field-map correction, doc-only): `139/86/1/52`
-> (FEAT-11 `24/14/0/10`).
+> (FEAT-11 `24/14/0/10`). Re-recomputed after `Task-11-05-13` (the `0x23` `+0x3d`
+> state-flags remap): `139/87/1/51` (FEAT-11 `24/15/0/9`).
 
 ---
 
@@ -98,7 +99,7 @@
   - 🆕 **Task-11-05-12** (`[ ]`, 2026-11-11): [`LOW batch`](FEAT-11/Task-11-05-12.md) — consumer anchor + `U-7` probe, copy-semantics docs, guard-deviation notes, `MASTER_TASK_INDEX` totals.
   - ✅ **Task-11-05-04** (`[x]`, 2026-11-11): `0x23` login position (review MEDIUM-3) — `on_player_normal_sync` now applies `+0x35/+0x39` (**MPS pixels**, canonical `>> 9`/`>> 10`) to the local player on all three paths (existing-local, `0x24`-bind, fresh spawn) through a new `apply_login_position` helper → `WorldState::set_entity_mps_pos` (single position path, local-player recenter preserved); either axis negative skips the write (`jl` per axis, `VA 0x004e2e70..0x004e2eb1`); failures warn and keep the default coordinate; the "handler never calls `SetMpsPos`" doc claim removed and **U-2** (`[npc+0x4c]` method gate) recorded as a documented deviation (`TODO(FEAT-11-05-14)`). 4 new seam tests (23 `network_sync_tests`, 58 `jx2-world` total) green; workspace tests/clippy/fmt clean.
   - 🔎 **Task-11-05-04 fix review (`2026-11-11`)**: in-session review of commit `2490173` **accepted** the login-position fix (AC-1..AC-5 met; 23/23 `network_sync_tests`, workspace/clippy/fmt clean; `>> 9`/`>> 10` re-derived from `FUN_00553840`). Two follow-ups were opened: **Task-11-05-13** (Medium — `0x23` `+0x3d` is the player **state-flags** word consumed by `FUN_0050ab70` (`VA 0x004e2daa..0x004e2dbc`) and produced by `FUN_0064e624` (`VA 0x0064907a`); Rust calls it `sub_world_id`, has no consumer and drops all 13 flag bits plus the sex/visibility bits) and **Task-11-05-14** (Low batch — the U-2 caveat omits the non-matching `0x50f805` walk branch and the `SetMpsPos` side effects `0x1000000`/`FUN_0049d170(0xd)`; default-coordinate/failure docs are inaccurate; U-2 had no tracked owner).
-  - 🆕 **Task-11-05-13** (`[ ]`, 2026-11-11): [`0x23 +0x3d state-flags remap`](FEAT-11/Task-11-05-13.md) — rename `sub_world_id` → `state_flags`, one shared set/clear mapping helper (13 entity-flag masks + sex + visibility), wire offset `+0x3d` unchanged, seam/wire tests + `RE-FINDINGS` correction.
+  - ✅ **Task-11-05-13** (`[x]`, 2026-11-12): [`0x23 +0x3d state-flags remap`](FEAT-11/Task-11-05-13.md) — `state_flags` replaces `sub_world_id` (wire-identical); shared `apply_player_state_flags` helper on spawn + both update paths (13 masks set/clear, sex last-write-wins, `hidden_by_state_flag` + `TODO(FEAT-11-06A)`); 4 new tests; `RE-FINDINGS` §3.7/§6.2 corrected. Gates green (14/34 targeted, packages, workspace excl. render/ui, clippy, fmt).
   - 🆕 **Task-11-05-14** (`[ ]`, 2026-11-11): [`LOW batch`](FEAT-11/Task-11-05-14.md) — correct the U-2/branch wording, name the `SetMpsPos` side-effect debt, fix the default-coordinate/failure docs, and retarget U-2 to `TODO(FEAT-11-05-14)` with a concrete `FUN_00494f90` `+0x4c` probe; docs/tracking only.
   - ✅ **Task-11-05-05** (`[x]`, 2026-11-11): `0x25` non-local flag trio (review MEDIUM-1) — new `apply_pos_min_flag_trio` helper applies `0x0020_0000`/`0x0800_0000`/`0x0004_0000` from `flags1` bits `6/5/7` in the non-local block (`VA 0x004e48a6..0x004e48da` → `0x004e4970..0x004e499e`) and is shared with `0x6d` (`flag2`/`bit29`/`bit30`), removing the duplicated bit assignments; attr-1 = 100 is documented as implicit in the percent life model (`TODO(FEAT-11-05-05)`). 3 seam tests added (26 `network_sync_tests`), workspace/clippy/fmt clean.
   - 🔎 **Task-11-05-05 fix review (`2026-11-11`)**: in-session review of commit `2f04e33` **accepted** the fix (trio mapping, `0x6d` parity and the implicit attr-1 baseline re-derived from `z_unpacked.exe`; 26/26 targeted, workspace/clippy/fmt clean). Opened **Task-11-05-15** (Medium — `0x25` `flags1` bit 3 is a player-only state bit consumed via `KPlayer+0x668c` bit `0x4` + a `KNpcRes(+0xe64)` mode toggle at `VA 0x004e4f3a..0x004e4ff0`; Rust drops it; U-8) and **Task-11-05-16** (Low batch — test mask typo `0x8204_0000`→`0x0824_0000`, AC-4 anchor labelling, attr-1 range `0x004e4946..0x004e4955`, DoD consumer claim).

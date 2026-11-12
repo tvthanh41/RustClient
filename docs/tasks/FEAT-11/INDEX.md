@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 7/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02, Task-11-05-10..12 for Task-11-05-03, Task-11-05-13..14 for Task-11-05-04, Task-11-05-15..17 for Task-11-05-05; Task-11-05-10..11 are completed, the remaining remediation tasks are open; the Task-11-05-07 fix review found only documentation/comment issues, fixed in-review)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 7/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02, Task-11-05-10..12 for Task-11-05-03, Task-11-05-13..14 for Task-11-05-04, Task-11-05-15..17 for Task-11-05-05; Task-11-05-10..11 and Task-11-05-13 are completed, the remaining remediation tasks are open; the Task-11-05-07 fix review found only documentation/comment issues, fixed in-review)`
 > - **Last Updated:** `2026-11-12`
 
 ---
@@ -138,12 +138,20 @@ The review found one new field-map defect in the same handler plus Low documenta
 
 | Sub-Task | Finding | Task Title | Priority | Est. Hours | Status | Specification File |
 | :---: | :---: | :--- | :---: | :---: | :---: | :--- |
-| **TASK-11-05-13** | M-1 | `0x23` `+0x3d` State-Flags Remap — Apply the Login Player State Word | `P1` | `2.0h` | `[ ] Planned` | [`Task-11-05-13.md`](Task-11-05-13.md) |
+| **TASK-11-05-13** | M-1 | `0x23` `+0x3d` State-Flags Remap — Apply the Login Player State Word | `P1` | `2.0h` | `[x] Completed` | [`Task-11-05-13.md`](Task-11-05-13.md) |
 | **TASK-11-05-14** | L1–L4 | LOW Batch — U-2 Wording, `SetMpsPos` Side-Effect Debt, Failure Doc & Tracking | `P2` | `1.0h` | `[ ] Planned` | [`Task-11-05-14.md`](Task-11-05-14.md) |
 
 **Recommended order:** `13 → 14` (rename/apply the `state_flags` field first; the doc-only batch then
 uses the final names). `13` is the only task touching `S2cPlayerNormalSync`; `14` touches
 `sync.rs` docs and the U-2 owner rows.
+
+**Update `2026-11-12`:** `TASK-11-05-13` (M-1) is **completed** — `S2cPlayerNormalSync.state_flags`
+replaces `sub_world_id` (wire-identical, 273 bytes), one shared `apply_player_state_flags`
+helper (13 masks set/clear, sex last-write-wins + log, `hidden_by_state_flag` +
+`TODO(FEAT-11-06A)`) wired on spawn + both update paths; 14 `player_tests` / 34
+`network_sync_tests` / full packages / workspace (excl. render/ui per review precedent) /
+clippy `-D warnings` / fmt green (see [`Task-11-05-13.md`](Task-11-05-13.md) §5–§6). Only
+`L1–L4` (`Task-11-05-14`) remain open from this fix review.
 
 ### 2.6 Task-11-05-05 Fix-Review Remediation (`Task-11-05-15..17`, added `2026-11-11`)
 
