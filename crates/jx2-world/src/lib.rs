@@ -2,6 +2,7 @@ pub mod entity;
 pub mod error;
 pub mod fsm;
 pub mod movement;
+pub mod player_visual;
 pub mod region;
 pub mod subworld;
 pub mod sync;
@@ -13,7 +14,7 @@ pub use entity::{
     EntityEquipment, EntityKey, FiveElementSeries, NpcKind, NpcTemplate, PlayerNormalSyncMirror,
     WorldEntity,
 };
-pub use error::{NpcResourceKind, NpcVisualError, WorldError};
+pub use error::{NpcResourceKind, NpcVisualError, PlayerPartKind, PlayerVisualError, WorldError};
 pub use fsm::{can_change_doing, NpcCommand, NpcDoing, DEFAULT_UNLINKED_ACTION_FRAMES};
 pub use jx2_render::coords::{
     map_to_mps, mps_to_map, MapCellCoord, RegionCoord, WorldMpsCoord, REGION_CELL_HEIGHT,
@@ -22,6 +23,11 @@ pub use jx2_render::coords::{
 pub use movement::{
     dir64_cos_q10, dir64_from_delta, dir64_sin_q10, move_one_step, MoveStepResult, DIR64_COS_Q10,
     DIR64_SIN_Q10, MAX_STEP_SPEED_MPS,
+};
+pub use player_visual::{
+    body_type_for_figure, build_player_visual, select_player_body, sex_for_figure,
+    PlayerBodySelection, PlayerEquipmentNote, PlayerMountComposition, PlayerVisualModel,
+    PlayerVisualRequest, MAX_VERIFIED_FIGURE,
 };
 pub use region::{
     KRegion, COLLISION_CLEAR, COLLISION_MONSTER, COLLISION_NPC, DIR_EAST, DIR_NORTH, DIR_SOUTH,

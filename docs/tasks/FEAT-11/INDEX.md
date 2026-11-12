@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus seven review remediation tasks; 11-06-01 accepted after fix review; Task-11-07 planned. Plan approval and per-child review required.)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus seven review remediation tasks; 11-06-01 accepted after fix review, 11-06-02 completed awaiting review; Task-11-07 planned. Plan approval and per-child review required.)`
 > - **Last Updated:** `2026-11-12`
 
 ---
@@ -279,7 +279,7 @@ The [planning review](REVIEW-Task-11-06.md) rejected the four-hour monolith. Doc
 | Sub-Task | Bounded Deliverable | Estimate | Status |
 | :--- | :--- | :---: | :--- |
 | [TASK-11-06-01](Task-11-06-01.md) | Normal NPC resource loading | 3.0h | [x] Completed - reviewed |
-| [TASK-11-06-02](Task-11-06-02.md) | Player paperdoll and mount composition | 4.0h | [ ] Planned |
+| [TASK-11-06-02](Task-11-06-02.md) | Player paperdoll and mount composition | 4.0h | [x] Completed - awaiting review |
 | [TASK-11-06-03](Task-11-06-03.md) | Action mapping and visual playback | 4.0h | [ ] Planned |
 | [TASK-11-06-04](Task-11-06-04.md) | Deterministic FSM duration integration | 4.0h | [ ] Planned |
 | [TASK-11-06-05](Task-11-06-05.md) | Relations and U-9 mode consumer | 4.0h | [ ] Planned |
@@ -290,7 +290,15 @@ The [planning review](REVIEW-Task-11-06.md) rejected the four-hour monolith. Doc
 
 Default order: **01 -> 02 -> 03 -> 04 -> 05 -> 06 -> 07 -> 08 -> 09 -> Task-11-07**, with user review after each child. Resources from 01/02 feed 03; 03 metadata feeds 04; 05 feeds 07; 06 controls shared visibility in 07/08; 08 composes them and 09 audits all seams. Re-plan before a child exceeds five hours.
 
-**Current FEAT-11 totals:** 41 tasks = 7 primary + 18 Task-11-05 children + 16 Task-11-06 children; **31 completed, 0 in progress, 10 planned** (01 and all its remediation children accepted after the 23bcd1d review). The parent 34.0h is the child subtotal, not additional effort. Earlier dated totals are historical.
+**Update `2026-11-12` (TASK-11-06-02):** player body selection and paperdoll/mount
+composition implemented in `crates/jx2-world/src/player_visual.rs`
+(`select_player_body`, `build_player_visual`, `PlayerVisualRequest::from_entity`,
+`PlayerMountComposition`, `PlayerEquipmentNote`) with 5/5 target tests, full
+`jx2-world` 87/87, workspace exit 0, clippy `-D warnings` and scoped fmt clean.
+Real mount assets expose no rider socket, so mounted characters anchor at the
+root transform; the gap is reported and owned by `TASK-11-06-08` (AC-7).
+
+**Current FEAT-11 totals:** 41 tasks = 7 primary + 18 Task-11-05 children + 16 Task-11-06 children; **32 completed, 0 in progress, 9 planned** (02 completed; 01 and all its remediation children accepted after the 23bcd1d review). The parent 34.0h is the child subtotal, not additional effort. Earlier dated totals are historical.
 
 **Authoritative unknown owners:** U-7 -> 11-06-07, U-8/visibility -> 11-06-06, U-9/pet/peace -> 11-06-05, playback -> 11-06-03, FSM durations -> 11-06-04, identity/default equipment -> 11-06-02. The [parent ownership table](Task-11-06.md#4-inherited-unknown-and-todo-ownership) supersedes broad historical 11-06A/B assignments. Code anchors migrate during implementation; this review changes documentation only.
 
@@ -436,6 +444,12 @@ These are tracked as code TODOs (see [`RE-FINDINGS.md`](RE-FINDINGS.md) §9) and
     (`VA 0x004e4918`), and the only observed readers are the three WORD loads in the comparison helper
     `VA 0x004ae240..0x004ae26f` (guarded fallback: "same non-zero mode"). **Correction `2026-11-12`:** the enclosing function starts at `0x004ae130`, has other true-return paths, and gates this fallback through `FUN_004ae2b0`. Probe its caller chain and
     name the behaviour before any consumer is claimed; do not model the comparison in `sync.rs`.
+- **Mount rider/seat anchor (observed `2026-11-12`, `TASK-11-06-02`)** — no real mount
+  mesh exposes `s_rider`/`Bone01`; every horse mesh (`RD_HORSE_*`, `zuoji-*`, `ma_0*`)
+  reports an empty socket list, so `PaperdollCharacter::update` anchors character parts at
+  the paperdoll root. `PlayerMountComposition::rider_anchor_is_root` reports the fallback.
+  Owner: planned `TASK-11-06-08` (AC-7, `TODO(FEAT-11-06-08)`); do not claim correct rider
+  placement until a seat/bone anchor is derived.
 - `TODO(FEAT-13-BUFFS)` — buff/aura container and the cmd-8 purge ranges `0x96..0x9a` / `0x9b..0xa3` (`Task-11-05-06`); consume `DEATH_PURGE_BUFF_ID_RANGES` in FEAT-13.
 - `KNpc +0x294..+0x2ac` gap (`Task-11-05-11`, `2026-11-11`) — 24 bytes with no verified writer between the tong-title block and the `+0x2ac` secondary-name slot; the paperdoll block starts at `+0x2cc`. Keep as an explicit unknown; FEAT-14/16 must not read it as `m_HelmType`.
 - `TODO(FEAT-11-06-ANIM)` / `TODO(FEAT-11-06A/B)` — missing `LogicalAction` clips, template-derived frame counts (cmd `5/6/7/9/14` currently use 18), pet-master resolution, peace-mode source, and consumption of the mirrored `mode_val`/`doing_hint`/`aux_33dc`/command/skill fields.

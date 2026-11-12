@@ -21,7 +21,7 @@
 | **FEAT-08** | Typography, TCVN3 & Rich-Text | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
 | **FEAT-09** | SFX Audio System & BGM Streamer | 4 | 4 | 0 | 0 | [`docs/tasks/FEAT-09/INDEX.md`](FEAT-09/INDEX.md) |
 | **FEAT-10** | DawnUI Widget Framework (57 controls) | 14 | 14 | 0 | 0 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-10/RE-FINDINGS.md) |
-| **FEAT-11** | World Entity Simulation & State Machine | 41 | 31 | 0 | 10 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
+| **FEAT-11** | World Entity Simulation & State Machine | 41 | 32 | 0 | 9 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
 | **FEAT-12** | Movement, A* Pathfinding & Latency Compensation | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-12/INDEX.md` (Pending initialization) |
 | **FEAT-13** | Combat, Martial Arts Skills & Missiles | 7 | 0 | 0 | 7 | `docs/tasks/FEAT-13/INDEX.md` (Pending initialization) |
 | **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 6 | 0 | 0 | 6 | `docs/tasks/FEAT-14/INDEX.md` (Pending initialization) |
@@ -31,7 +31,7 @@
 | **FEAT-18** | Lua Scripting VM & SmartEsc Hotkeys | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-18/INDEX.md` (Pending initialization) |
 | **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-19/INDEX.md` (Pending initialization) |
 | **FEAT-20** | Integration Bug Fixes & Infrastructure | 1 | 0 | 1 | 0 | [`docs/tasks/FEAT-20/INDEX.md`](FEAT-20/INDEX.md) |
-| **TOTAL** | **20 Major Subsystems** | **156** | **103** | **1** | **52** | *(Historical ~590h estimate not recomputed; 11-06 revised from 4h to 34h)* |
+| **TOTAL** | **20 Major Subsystems** | **156** | **104** | **1** | **51** | *(Historical ~590h estimate not recomputed; 11-06 revised from 4h to 34h)* |
 
 > **Totals note (`2026-11-11`):** recomputed from the per-feature rows during the `Task-11-05-03` fix
 > review — the FEAT-11 row had drifted to `16/6/0/9` (which sums to 15), so the previous `130/77/1/52`
@@ -153,5 +153,7 @@
 > **6598c53 fix review (2026-11-12):** changes required; Task-11-06-10/13 accepted, 11/12 reopened. [Existing task log](FEAT-11/Task-11-06-01.md#62-fix-review---2026-11-12) contains triage and evidence. New Medium tasks: [11-06-14](FEAT-11/Task-11-06-14.md) invalid resource cache/retry, [11-06-15](FEAT-11/Task-11-06-15.md) runtime archive order. Execute 14 -> 15 -> re-review 01 before 02. Five target tests, full workspace, jx2-world clippy/fmt pass. Current FEAT-11 40/27/3/10; project 155/99/4/52. Prior dated totals are historical.
 
 > **e6f1b80 residual fix review (2026-11-12):** archive order accepted (11-06-12/15 closed); cache recovery remains open (14 reopened, 11/01 still open). New Medium [Task-11-06-16](FEAT-11/Task-11-06-16.md): previously retained invalid resources survive fresh-only eviction and same-path repair. [Existing parent log](FEAT-11/Task-11-06-01.md#64-residual-fix-review---2026-11-12) contains reproduction/triage. Order: 16 -> re-review 14/11/01 before 02. Current FEAT-11 41/28/3/10; project 156/100/4/52. Prior dated totals are historical. Eight target tests, workspace, world/VFS clippy pass; world fmt passes, VFS fmt has baseline drift.
+
+> **Task-11-06-02 implemented (2026-11-12):** player body selection from the verified `FUN_00495660` figure table (four template strings, out-of-range → figure 0) plus CPU paperdoll/mount composition (`player_visual.rs`, `PlayerMountComposition`, `PlayerEquipmentNote`). 5/5 target tests, `jx2-world` 87/87, workspace exit 0, clippy `-D warnings` and scoped fmt clean. Real mount meshes expose no `s_rider`/`Bone01`, so mounted characters anchor at the root transform; reported and owned by `TASK-11-06-08` (AC-7, `TODO(FEAT-11-06-08)`). FEAT-11 41/32/0/9; project 156/104/1/51. Earlier dated totals are historical.
 
 > **23bcd1d final fix review (2026-11-12):** accepted CPU normal-NPC resource loading; Tasks 16/14/11 and parent 01 closed, no new findings/tasks. [Existing task log](FEAT-11/Task-11-06-01.md#66-final-fix-review---2026-11-12) records triage, eight passing integration tests, passing workspace/clippy, formatting boundary and independent prior-regression replay. Current FEAT-11 41/31/0/10; project 156/103/1/52. Production bridge/GPU wiring remains downstream. Earlier dated totals are historical.

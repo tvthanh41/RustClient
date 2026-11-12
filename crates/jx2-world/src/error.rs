@@ -39,6 +39,83 @@ pub enum WorldError {
 
     #[error(transparent)]
     NpcVisual(#[from] NpcVisualError),
+
+    #[error(transparent)]
+    PlayerVisual(#[from] PlayerVisualError),
+}
+
+/// Which paperdoll slot of a player visual failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayerPartKind {
+    Head,
+    Body,
+    Leg,
+    Mount,
+    LeftWeapon,
+    RightWeapon,
+}
+
+impl core::fmt::Display for PlayerPartKind {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Head => write!(f, "head"),
+            Self::Body => write!(f, "body"),
+            Self::Leg => write!(f, "leg"),
+            Self::Mount => write!(f, "mount"),
+            Self::LeftWeapon => write!(f, "left weapon"),
+            Self::RightWeapon => write!(f, "right weapon"),
+        }
+    }
+}
+
+/// Per-entity player paperdoll failures (`TASK-11-06-02`).
+///
+/// Kept separate from [`NpcVisualError`] so a player failure names the body
+/// template and paperdoll slot instead of being reported as an NPC. Registry
+/// and table resolution failures stay [`WorldError::Render`].
+#[derive(Debug, Error)]
+pub enum PlayerVisualError {
+    #[error("player body '{body_type}': missing {part} at '{path}': {source}")]
+    Missing {
+        body_type: String,
+        part: PlayerPartKind,
+        path: String,
+        source: jx2_render::RenderError,
+    },
+
+    #[error("player body '{body_type}': corrupt {part} at '{path}': {source}")]
+    Corrupt {
+        body_type: String,
+        part: PlayerPartKind,
+        path: String,
+        source: jx2_render::RenderError,
+    },
+
+    #[error(
+        "player body '{body_type}': unknown clip '{clip}' for {part} (animation has {available} clips)"
+    )]
+    UnknownClip {
+        body_type: String,
+        part: PlayerPartKind,
+        clip: String,
+        available: usize,
+    },
+
+    #[error(
+        "player body '{body_type}': empty geometry for {part} (vertices={vertices}, faces={faces})"
+    )]
+    EmptyGeometry {
+        body_type: String,
+        part: PlayerPartKind,
+        vertices: usize,
+        faces: usize,
+    },
+
+    #[error("player body '{body_type}': {part} has no resolved animation path although the part is present")]
+    MissingAnimationPath {
+        body_type: String,
+        part: PlayerPartKind,
+    },
 }
 
 /// Which resource slot of a normal-NPC visual failed.
