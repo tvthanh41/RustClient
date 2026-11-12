@@ -383,6 +383,8 @@ impl NpcVisualCache {
         if let Err(e) = &result {
             let request_problem =
                 matches!(e, WorldError::NpcVisual(NpcVisualError::UnknownClip { .. }));
+            // TODO(FEAT-11-06-16): Evict a resource proven invalid even when
+            // an earlier request retained it; insertion age cannot prove validity.
             if !request_problem {
                 if mesh_fresh {
                     self.meshes.remove(&resolved.mesh_path);
