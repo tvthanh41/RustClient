@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus fourteen review remediation tasks; 11-06-01..04 and their remediation accepted/implemented; 05 is next planned child; Task-11-07 planned. Plan approval and per-child review required.)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus fifteen review remediation tasks; 11-06-01..03 accepted; 04 requires Task-11-06-24 before re-review and 05; Task-11-07 planned. Plan approval and per-child review required.)`
 > - **Last Updated:** `2026-11-12`
 
 ---
@@ -281,7 +281,7 @@ The [planning review](REVIEW-Task-11-06.md) rejected the four-hour monolith. Doc
 | [TASK-11-06-01](Task-11-06-01.md) | Normal NPC resource loading | 3.0h | [x] Completed - reviewed |
 | [TASK-11-06-02](Task-11-06-02.md) | Player paperdoll and mount composition | 4.0h | [x] Completed - fix reviewed |
 | [TASK-11-06-03](Task-11-06-03.md) | Action mapping and visual playback | 4.0h | [x] Completed - fix reviewed |
-| [TASK-11-06-04](Task-11-06-04.md) | Deterministic FSM duration integration | 4.0h | [x] Completed - awaiting review |
+| [TASK-11-06-04](Task-11-06-04.md) | Deterministic FSM duration integration | 4.0h | [~] Changes required - 24 pending |
 | [TASK-11-06-05](Task-11-06-05.md) | Relations and U-9 mode consumer | 4.0h | [ ] Planned |
 | [TASK-11-06-06](Task-11-06-06.md) | Visibility/resource state and U-8 | 4.0h | [ ] Planned |
 | [TASK-11-06-07](Task-11-06-07.md) | Overhead descriptors and U-7 | 4.0h | [ ] Planned |
@@ -298,7 +298,7 @@ composition implemented in `crates/jx2-world/src/player_visual.rs`
 Real mount assets expose no rider socket, so mounted characters anchor at the
 root transform; the gap is reported and owned by `TASK-11-06-08` (AC-7).
 
-**Current FEAT-11 totals:** 48 tasks = 7 primary + 18 Task-11-05 children + 23 Task-11-06 children; **41 completed, 0 in progress, 7 planned** (01..03 and all their remediation accepted; 04 implemented and awaiting review; 05 next planned). The parent 34.0h is the original implementation-child subtotal, not additional effort. Earlier dated totals are historical.
+**Current FEAT-11 totals:** 49 tasks = 7 primary + 18 Task-11-05 children + 24 Task-11-06 children; **40 completed, 1 in progress, 8 planned** (01..03 and their remediation accepted; 04 requires 24 then re-review before 05). The parent 34.0h is the original implementation-child subtotal, not additional effort. Earlier dated totals are historical.
 
 **Authoritative unknown owners:** U-7 -> 11-06-07, U-8/visibility -> 11-06-06, U-9/pet/peace -> 11-06-05, playback -> 11-06-03, FSM durations -> 11-06-04, identity/default equipment -> 11-06-02. The [parent ownership table](Task-11-06.md#4-inherited-unknown-and-todo-ownership) supersedes broad historical 11-06A/B assignments. Code anchors migrate during implementation; this review changes documentation only.
 
@@ -608,3 +608,20 @@ Target 5/5, world 95/95, workspace exit 0, world clippy/fmt pass. Production
 composition remains 08 and FSM duration integration remains 04. No new review
 document or count movement: FEAT-11 **48/40/0/8**; project **163/112/1/50**.
 Next planned child 04 requires the existing per-child approval before execution.
+
+### 2.22 Task-11-06-04 Implementation Review (2026-11-12)
+
+Reviewed `8e7d1ec`: changes required. [Existing task log and triage](Task-11-06-04.md#implementation-review---2026-11-12).
+No new review-result document.
+
+| Sub-Task | Finding | Deliverable | Estimate | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| [TASK-11-06-24](Task-11-06-24.md) | M1 / Medium | Preserve explicit initial-spawn command durations | 2.0h | [ ] Planned |
+
+Order: **24 -> re-review 04 -> 05**. Initial commands 8/10/11 receive 18 ticks
+without metadata or 26 with the conflicting prepared fixture, instead of
+54/65536/54. Six packet-seam probes fail; probes removed. Original duration
+3/3 and network 39/39 pass; workspace exit 0, world clippy/fmt clean. AC-2/3/4
+reopened; resolver comments and overclaimed documentation Fixed in-review.
+Composition remains 08/11-07; legacy slot-scaling proof remains open in 04.
+Current FEAT-11 **49/40/1/8**; project **164/112/2/50**.

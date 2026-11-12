@@ -451,8 +451,8 @@ impl WorldEntity {
 
     /// Applies the verified duration precedence for one command.
     ///
-    /// 1. Explicit wire/command value (`Some`) wins verbatim — command 8/11
-    ///    `0x36`, command 10 full-width `param_y`.
+    /// 1. Explicit u16 wire/command value (`Some`) wins verbatim, including
+    ///    command 8/11 `0x36`. Full-width Hurt bypasses this helper in `apply_command`.
     /// 2. Prepared clip metadata for the command's state.
     /// 3. Tracked [`crate::fsm::DEFAULT_UNLINKED_ACTION_FRAMES`] fallback, counted in
     ///    [`Self::duration_fallbacks`] so an unprepared entity is observable

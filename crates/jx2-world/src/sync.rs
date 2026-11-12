@@ -612,8 +612,9 @@ impl WorldSyncHandler {
                     // The client dispatches this initial command through the same
                     // `SendCommand` handler that owns `[+0x38f4]`, so the budget must come
                     // from the shared precedence, not a `0` placeholder that ends the state
-                    // after one tick (`TASK-11-06-04` AC-3). An entity without prepared
-                    // metadata resolves to the tracked 18-tick fallback and counts it.
+                    // after one tick (`TASK-11-06-04` AC-3).
+                    // TODO(FEAT-11-06-24): preserve command-8/11 explicit 54 ticks and
+                    // command-10 full-width Hurt before metadata/fallback resolution.
                     entity.total_frames = entity.resolve_command_duration(doing, None).frames;
                 }
                 None => {

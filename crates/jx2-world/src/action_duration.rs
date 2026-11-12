@@ -177,7 +177,7 @@ pub fn ticks_from_clip_metadata(meta: &VisualClipMetadata) -> Option<u16> {
 /// Resolved frame budget for one command plus its provenance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResolvedActionDuration {
-    /// Frame budget in 18 TPS ticks (>= 1 for timed states).
+    /// Frame budget in 18 TPS ticks; an explicit zero is preserved.
     pub frames: u32,
     /// Which precedence step produced [`Self::frames`].
     pub source: ActionDurationSource,
@@ -193,8 +193,9 @@ impl ResolvedActionDuration {
 
 /// Applies the verified duration precedence for one command.
 ///
-/// 1. An explicit value (`Some`) always wins and is widened verbatim — this is
-///    the command-8/11 `0x36` and full-width command-10 `param_y` behaviour.
+/// 1. An explicit u16 value (`Some`) wins and is widened verbatim, including
+///    command-8/11 `0x36`. Full-width command-10 Hurt bypasses this resolver
+///    in [`crate::WorldEntity::apply_command`].
 /// 2. Otherwise the prepared [`ActionDurationTable`] entry for the command's
 ///    state wins (clip-derived ticks).
 /// 3. Otherwise the tracked [`DEFAULT_UNLINKED_ACTION_FRAMES`] fallback is
