@@ -2616,7 +2616,8 @@ fn pos_min_flags1_bit3_player_state() {
         90
     );
 
-    // Repeated set (idempotence): entity state identical, deviation counted again.
+    // Repeated set: unrelated state stays identical, deviation counted again.
+    // This does not verify idempotence of the deferred visual toggle.
     deliver(
         &mut world,
         &mut handler,
@@ -2626,7 +2627,8 @@ fn pos_min_flags1_bit3_player_state() {
     assert_eq!(handler.stats.unapplied_player_state_bit3, 2);
     assert_eq!(snapshot(&world, 10), after_set);
 
-    // Clear: counted, entity state restored to (i.e. kept at) the set snapshot.
+    // Clear: counted, unrelated entity state remains at the set snapshot.
+    // No player-state transition or restoration is implemented by the fallback.
     deliver(
         &mut world,
         &mut handler,

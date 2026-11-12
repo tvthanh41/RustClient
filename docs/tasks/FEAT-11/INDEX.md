@@ -199,10 +199,19 @@ clippy clean, fmt clean (see [`Task-11-05-17.md` §5–§6](Task-11-05-17.md#6-e
 proven for `0x3a60102` / `+0x668c` bit `0x4`), kind-gated
 `SyncStats::unapplied_player_state_bit3` deviation counter + `TODO(FEAT-11-05-15)` /
 `TODO(FEAT-11-06A)`, new seam test `pos_min_flags1_bit3_player_state` (36/36
-`network_sync_tests`, workspace `ok`, clippy `-D warnings`, fmt clean). Nothing remains
-from this fix-review family.
+`network_sync_tests`, workspace `ok`, clippy `-D warnings`, fmt clean). The original three tasks are complete; additional reporting parity is tracked
+in Task-11-05-18, with actual U-8 behavior still deferred to Task-11-06.
 
 **Fix review `2026-11-12`:** verdict and triage are in [Task-11-05-17 §6](Task-11-05-17.md#6-execution-log--living-bug-fix-log). Documentation/comment corrections only; no new tasks or count changes. U-9 is deferred to planned `Task-11-06`, with app ingress owned by planned `Task-11-07`.
+
+**Fix review 2026-11-12:** [Task-11-05-15 §6](Task-11-05-15.md#6-execution-log--living-bug-fix-log) records the verdict and triage. The permitted counter fallback is accepted with caveat; it does not implement player-state transitions. One Medium finding opens the task below; documentation/comments were corrected in-review.
+
+| Sub-Task | Finding | Task Title | Priority | Est. Hours | Status | Specification File |
+| :---: | :---: | :--- | :---: | :---: | :---: | :--- |
+| **TASK-11-05-18** | M-1 | Track the `0x6d` Bit-28 Player-State Deviation | `P1` | `1.5h` | `[ ] Planned` | [Task-11-05-18.md](Task-11-05-18.md) |
+
+Recommended order: 18 → 06 (U-8 probe/shared consumer) → 07 (app ingress/diagnostics).
+FEAT-11 totals: 25 tasks, 18 completed, 0 in progress, 7 planned.
 
 ### 2.7 Task-11-05-07 Fix Review (`2026-11-11`)
 
@@ -320,7 +329,7 @@ These are tracked as code TODOs (see [`RE-FINDINGS.md`](RE-FINDINGS.md) §9) and
 - `TODO(FEAT-11-05I)` — `0x24` `command_params` -> movement/skill dispatch (the `state_byte` -> command id -> `NpcDoing` mapping is now implemented; `INITIAL_DOING_TABLE[27] = 30` maps to `SetDoing(27)`).
 - **Open unknowns (U-1..U-9, `2026-11-11`)** — U-1..U-6 from the third review
   (owned by `Task-11-05-02/04/06/07`), U-7 from the `Task-11-05-03` fix review (owned by
-  `Task-11-05-12`), U-8 from the `Task-11-05-05` fix review (owned by `Task-11-05-15`), and
+  `Task-11-05-12`), U-8 from the `Task-11-05-05` fix review (bounded by `Task-11-05-15`, deferred to planned `Task-11-06`), and
   U-9 from the second `Task-11-05-05` fix-review pass (deferred by `Task-11-05-17` to `Task-11-06`):
   - **U-1** — attribute 2/3 semantics on the `player+0x200` container (`Task-11-05-02` remapped the
     fields to raw `attr_2_payload`/`attr_3_payload` on 2026-11-11; the semantics probe is still open).
@@ -338,8 +347,8 @@ These are tracked as code TODOs (see [`RE-FINDINGS.md`](RE-FINDINGS.md) §9) and
     or record "no consumer observed". Do not treat the current `TODO(FEAT-11-06A)` nameplate-fallback
     claim as proof.
   - **U-8 (new, `Task-11-05-05` fix review `2026-11-11`) — what do `0x25` `flags1` bit 3,
-    `KPlayer+0x668c` bit `0x4`, and the `KNpcRes(+0xe64)` constant `0x3a60102` mean?** Owned by
-    `Task-11-05-15`: the client applies the bit only for player entities
+    `KPlayer+0x668c` bit `0x4`, and the `KNpcRes(+0xe64)` constant `0x3a60102` mean?** Deferred to planned
+    `Task-11-06` (`TODO(FEAT-11-06A)`); Task-11-05-15 provides packet diagnostics only. The equivalent `0x6d` bit28 reporting gap is Task-11-05-18. Evidence: the client applies the bit only for player entities
     (`npc+0xf0 & 0x200`, `VA 0x004e4f3a..0x004e4ff0`) and Rust drops it. Probe the `FUN_00422b70(npc,4)`
     readers and `FUN_0054f780`/`FUN_00550000`; do not guess a field name.
   - **U-9 (new, `Task-11-05-05` second fix-review pass `2026-11-11`) — what consumes `KNpc+0xf8`?**

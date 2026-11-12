@@ -214,8 +214,9 @@ pub struct SyncStats {
     /// `0x25` packets for player-kind entities whose `flags1` bit 3 was left
     /// unapplied (`VA 0x004e4858..0x004e486c`, consumed at
     /// `VA 0x004e4f3a..0x004e4ff0`). Counts every player-kind `0x25` (set and
-    /// clear alike) so both directions stay observable while U-8 is open.
-    /// `TODO(FEAT-11-05-15)`: resolve U-8 before adding a reader.
+    /// clear alike) as packet-level diagnostics while U-8 is open; no
+    /// transition is tracked.
+    /// `TODO(FEAT-11-06A)`: Task-11-06 owns the U-8 probe and state consumer.
     pub unapplied_player_state_bit3: u64,
 }
 
@@ -560,9 +561,10 @@ impl WorldSyncHandler {
 
     /// `0x25` `S2C_NpcPosMinSync` (`VA 0x004e47b0`): position/interpolation +
     /// life/dir/flag-trio/camp for non-local entities (attr-1 = 100 baseline is
-    /// implicit in the percent life model; see `TODO(FEAT-11-05-05)`), plus the
-    /// player-only `flags1` bit 3 state (`VA 0x004e4858..0x004e486c`,
-    /// consumed at `VA 0x004e4f3a..0x004e4ff0`; U-8, `TODO(FEAT-11-05-15)`).
+    /// implicit in the percent life model; see `TODO(FEAT-11-05-05)`), plus
+    /// deviation reporting for the
+    /// unapplied player-only `flags1` bit 3 state (`VA 0x004e4858..0x004e486c`,
+    /// consumed at `VA 0x004e4f3a..0x004e4ff0`; U-8, `TODO(FEAT-11-06A)`).
     fn on_npc_pos_min_sync(
         &mut self,
         world: &mut WorldState,
@@ -734,15 +736,15 @@ impl WorldSyncHandler {
         // `FUN_0048a0d0(player, 4, bit3)` on the same `+0x668c` word.
         //
         // U-8 (`Task-11-05-15`): the gameplay meaning of `0x3a60102` and of
-        // `KPlayer+0x668c` bit `0x4` is not yet resolved — `FUN_00422b70` has
-        // 15 callers and `FUN_0054f780` is a 49-block renderer-side mode
-        // function, so naming a behaviour now would be a guess. Per the task
+        // `KPlayer+0x668c` bit `0x4` is not yet resolved. A mask-4 reader is
+        // observed at `VA 0x004117e8..0x00411807`; Task-11-06 must trace its
+        // enclosing dispatch case before naming a behaviour. Per the task
         // §2.1 step 2, no `WorldEntity` field is added: the `KNpcRes` toggle is
         // renderer state (`TODO(FEAT-11-06A)`), and the bit is never OR-ed
         // into `entity_flags` (`KNpc+0x3598` is a different container from
         // `KPlayer+0x668c`). The deviation is counted in
         // `SyncStats::unapplied_player_state_bit3` so the gap stays observable.
-        // `TODO(FEAT-11-05-15)`: probe the `FUN_00422b70(npc, 4)` readers and
+        // `TODO(FEAT-11-06A)`: probe the `FUN_00422b70(player, 4)` readers and
         // `FUN_0054f780`/`FUN_00550000` on `KNpcRes+0xe64`, then model with a
         // named reader. This block runs after movement/`doing` and never moves
         // the entity, changes `doing`, or consumes the snap gate.
@@ -762,6 +764,9 @@ impl WorldSyncHandler {
     /// `dir` additionally requires `m_Doing != 5/6` and `m_Kind != 6` (`VA 0x004e453d`);
     /// bit 14 primes entity flag `0x10`; `value3` (bits `16..18`) is written to attribute
     /// `0x9b`; `camp_raw` (bits `20..27`) still goes through the unresolved `0x4abb70`.
+    // TODO(FEAT-11-05-18): bit28 reaches the same player-state/mode block as
+    // 0x25 bit 3 (`VA 0x004e4328..0x004e4334`, `0x004e4626..0x004e46dc`).
+    // The raw min_flags mirror below neither applies nor counts that deviation.
     fn on_npc_min_sync(&mut self, world: &mut WorldState, p: &S2cNpcMinSync, current_tick: u64) {
         let Some(key) = world.get_by_dw_id(p.id) else {
             self.queue_request(world, p.id, current_tick);
