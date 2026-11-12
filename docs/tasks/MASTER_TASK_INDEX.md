@@ -21,7 +21,7 @@
 | **FEAT-08** | Typography, TCVN3 & Rich-Text | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
 | **FEAT-09** | SFX Audio System & BGM Streamer | 4 | 4 | 0 | 0 | [`docs/tasks/FEAT-09/INDEX.md`](FEAT-09/INDEX.md) |
 | **FEAT-10** | DawnUI Widget Framework (57 controls) | 14 | 14 | 0 | 0 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-10/RE-FINDINGS.md) |
-| **FEAT-11** | World Entity Simulation & State Machine | 25 | 18 | 0 | 7 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
+| **FEAT-11** | World Entity Simulation & State Machine | 25 | 19 | 0 | 6 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
 | **FEAT-12** | Movement, A* Pathfinding & Latency Compensation | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-12/INDEX.md` (Pending initialization) |
 | **FEAT-13** | Combat, Martial Arts Skills & Missiles | 7 | 0 | 0 | 7 | `docs/tasks/FEAT-13/INDEX.md` (Pending initialization) |
 | **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 6 | 0 | 0 | 6 | `docs/tasks/FEAT-14/INDEX.md` (Pending initialization) |
@@ -31,7 +31,7 @@
 | **FEAT-18** | Lua Scripting VM & SmartEsc Hotkeys | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-18/INDEX.md` (Pending initialization) |
 | **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-19/INDEX.md` (Pending initialization) |
 | **FEAT-20** | Integration Bug Fixes & Infrastructure | 1 | 0 | 1 | 0 | [`docs/tasks/FEAT-20/INDEX.md`](FEAT-20/INDEX.md) |
-| **TOTAL** | **20 Major Subsystems** | **140** | **90** | **1** | **49** | *(Estimated ~590.0 work hours)* |
+| **TOTAL** | **20 Major Subsystems** | **140** | **91** | **1** | **48** | *(Estimated ~590.0 work hours)* |
 
 > **Totals note (`2026-11-11`):** recomputed from the per-feature rows during the `Task-11-05-03` fix
 > review — the FEAT-11 row had drifted to `16/6/0/9` (which sums to 15), so the previous `130/77/1/52`
@@ -64,6 +64,8 @@
 ---
 
 > **Task-11-05-15 fix review (2026-11-12):** accepted diagnostic fallback with caveat; one Medium `0x6d` bit28 reporting gap opens [Task-11-05-18](FEAT-11/Task-11-05-18.md). Verdict/triage are in the existing [Task-11-05-15 log](FEAT-11/Task-11-05-15.md#6-execution-log--living-bug-fix-log). U-8 is deferred to planned Task-11-06; app diagnostics to Task-11-07. Totals: `140/90/1/49`, FEAT-11 `25/18/0/7`.
+>
+> Re-computed after `Task-11-05-18` (the `0x6d` bit28 deviation counter): `140/91/1/48` (FEAT-11 `25/19/0/6`).
 
 ## 🎯 Feature Execution Status & Milestone Summary
 - ✅ **FEAT-07: 2D Sprites & 3D Character Paperdoll** — 100% completed (Task-07-01..09) and merged into `main`.

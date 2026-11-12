@@ -2681,3 +2681,265 @@ fn death_purge_ranges_match_client_evidence() {
     // `0x9b..=0xa3` with `level > 0` via `FUN_004ae5a0`.
     assert_eq!(DEATH_PURGE_BUFF_ID_RANGES, [(0x96, 0x9a), (0x9b, 0xa3)]);
 }
+
+fn min_flags_bit28(set: bool) -> NpcMinFlags {
+    NpcMinFlags {
+        bit14: false,
+        // `bit15` matches `not_casting` for `doing == None` so the
+        // sit/stand correction never trips in these tests.
+        bit15: true,
+        value3: 2,
+        flag2: 0,
+        camp_raw: 0,
+        bit28: set,
+        bit29: false,
+        bit30: false,
+    }
+}
+
+#[test]
+fn min_sync_bit28_player_state() {
+    // TASK-11-05-18 AC-1: `0x6d` `bit28` is the `0x25` bit-3 analogue
+    // (`VA 0x004e4328..0x004e4334`, consumed at `VA 0x004e4626..0x004e46dc`
+    // via `FUN_00422b70(player, 4)` on `KPlayer+0x668c` plus the
+    // `KNpcRes(+0xe64)` mode toggle `0x3a60102`). U-8 is still open, so Rust
+    // records the deviation in `SyncStats::unapplied_player_state_bit28`
+    // (`TODO(FEAT-11-05-18)`) and applies nothing: no `WorldEntity` field, no
+    // `entity_flags` (`KNpc+0x3598`) touch, no position/`doing` effect.
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::new();
+    // Remote player (kind 5), monster (kind 4), Dialoger (kind 6), local player.
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(20, (4 << 16) | 1, 100, 100, "PlayerTwo", 5, 0, 100, 0, 0),
+        0,
+    );
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(21, (4 << 16) | 1, 100, 100, "Mob", 4, 0, 100, 0, 0),
+        0,
+    );
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(22, (4 << 16) | 1, 100, 100, "Elder", 6, 0, 100, 0, 0),
+        0,
+    );
+    deliver(&mut world, &mut handler, player_sync(7, "Hero"), 0);
+    assert_eq!(
+        world.get(world.get_by_dw_id(20).unwrap()).unwrap().kind,
+        NpcKind::Player
+    );
+    assert_eq!(handler.stats.unapplied_player_state_bit28, 0);
+    // The `0x25` sibling counter stays untouched by `0x6d` traffic.
+    assert_eq!(handler.stats.unapplied_player_state_bit3, 0);
+    let unhandled_before = handler.stats.unhandled_subcommands;
+
+    let snapshot = |world: &WorldState, id: u32| {
+        let key = world.get_by_dw_id(id).unwrap();
+        let entity = world.get(key).unwrap();
+        (
+            entity.mps_pos(),
+            entity.doing,
+            entity.entity_flags,
+            entity.attr_c1,
+        )
+    };
+
+    // Remote player set: counted, packet processed (life 100 -> 40), but no
+    // position/doing/flag effect. The raw `min_flags` mirror still stores bit28.
+    deliver(
+        &mut world,
+        &mut handler,
+        min_sync(20, 40, 20, min_flags_bit28(true)),
+        1,
+    );
+    assert_eq!(handler.stats.unapplied_player_state_bit28, 1);
+    assert_eq!(handler.stats.unapplied_player_state_bit3, 0);
+    let after_set = snapshot(&world, 20);
+    assert_eq!(mps_of(&world, 20), (100, 100));
+    assert_eq!(after_set.1, NpcDoing::None);
+    assert_eq!(after_set.2 & 0x0824_0000, 0);
+    assert_eq!(after_set.2 & 0x8000, 0);
+    assert_eq!(
+        world
+            .get(world.get_by_dw_id(20).unwrap())
+            .unwrap()
+            .life_percent,
+        40
+    );
+    assert!(
+        world
+            .get(world.get_by_dw_id(20).unwrap())
+            .unwrap()
+            .min_flags
+            .bit28
+    );
+
+    // Repeated set: unrelated state stays identical, deviation counted again.
+    // This does not verify idempotence of the deferred visual toggle.
+    deliver(
+        &mut world,
+        &mut handler,
+        min_sync(20, 40, 20, min_flags_bit28(true)),
+        2,
+    );
+    assert_eq!(handler.stats.unapplied_player_state_bit28, 2);
+    assert_eq!(snapshot(&world, 20), after_set);
+
+    // Clear: counted, unrelated entity state remains at the set snapshot
+    // (the raw `min_flags` mirror flips, as before). No player-state
+    // transition or restoration is implemented by the fallback.
+    deliver(
+        &mut world,
+        &mut handler,
+        min_sync(20, 40, 20, min_flags_bit28(false)),
+        3,
+    );
+    assert_eq!(handler.stats.unapplied_player_state_bit28, 3);
+    assert_eq!(snapshot(&world, 20), after_set);
+    assert!(
+        !world
+            .get(world.get_by_dw_id(20).unwrap())
+            .unwrap()
+            .min_flags
+            .bit28
+    );
+
+    // Repeated clear: counted again.
+    deliver(
+        &mut world,
+        &mut handler,
+        min_sync(20, 40, 20, min_flags_bit28(false)),
+        4,
+    );
+    assert_eq!(handler.stats.unapplied_player_state_bit28, 4);
+    assert_eq!(snapshot(&world, 20), after_set);
+
+    // Non-player (monster) set: ignored — no counter, no flag touch.
+    let monster_before = snapshot(&world, 21);
+    deliver(
+        &mut world,
+        &mut handler,
+        min_sync(21, 40, 20, min_flags_bit28(true)),
+        5,
+    );
+    assert_eq!(handler.stats.unapplied_player_state_bit28, 4);
+    let monster_after = snapshot(&world, 21);
+    assert_eq!(monster_after.0, monster_before.0);
+    assert_eq!(monster_after.1, monster_before.1);
+    assert_eq!(
+        monster_after.2 & 0x0824_0000,
+        monster_before.2 & 0x0824_0000
+    );
+
+    // Dialoger set: ignored — no counter, no flag touch.
+    let dialoger_before = snapshot(&world, 22);
+    deliver(
+        &mut world,
+        &mut handler,
+        min_sync(22, 40, 20, min_flags_bit28(true)),
+        6,
+    );
+    assert_eq!(handler.stats.unapplied_player_state_bit28, 4);
+    let dialoger_after = snapshot(&world, 22);
+    assert_eq!(dialoger_after.0, dialoger_before.0);
+    assert_eq!(dialoger_after.1, dialoger_before.1);
+
+    // Local player set: the gate is kind-based, not `is_local` — the local
+    // player is also counted, with no position/doing effect and no life/dir
+    // application (non-local-only block).
+    let local_before = snapshot(&world, 7);
+    let local_life_before = world
+        .get(world.get_by_dw_id(7).unwrap())
+        .unwrap()
+        .life_percent;
+    deliver(
+        &mut world,
+        &mut handler,
+        min_sync(7, 40, 20, min_flags_bit28(true)),
+        7,
+    );
+    assert_eq!(handler.stats.unapplied_player_state_bit28, 5);
+    let local_after = snapshot(&world, 7);
+    assert_eq!(local_after.0, local_before.0);
+    assert_eq!(local_after.1, local_before.1);
+    assert_eq!(
+        world
+            .get(world.get_by_dw_id(7).unwrap())
+            .unwrap()
+            .life_percent,
+        local_life_before
+    );
+
+    // No sit/stand side effects tripped along the way.
+    assert_eq!(handler.stats.unhandled_subcommands, unhandled_before);
+}
+
+#[test]
+fn interleaved_pos_min_and_min_sync_player_state() {
+    // TASK-11-05-18 AC-2: the `0x25` bit-3 and `0x6d` bit28 paths share one
+    // reporting policy (one counter per opcode) and never touch
+    // `entity_flags`, movement, or `doing` because of this signal.
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::new();
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(30, (4 << 16) | 1, 100, 100, "PlayerThree", 5, 0, 100, 0, 0),
+        0,
+    );
+    assert_eq!(handler.stats.unapplied_player_state_bit3, 0);
+    assert_eq!(handler.stats.unapplied_player_state_bit28, 0);
+    let unhandled_before = handler.stats.unhandled_subcommands;
+
+    // `0x25` set (bit 3 + bit 4 + camp 5): only the bit-3 counter moves.
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(30, 100, 100, 90, 0, 0x1D),
+        1,
+    );
+    assert_eq!(handler.stats.unapplied_player_state_bit3, 1);
+    assert_eq!(handler.stats.unapplied_player_state_bit28, 0);
+    let after_pos_min = {
+        let key = world.get_by_dw_id(30).unwrap();
+        let entity = world.get(key).unwrap();
+        (
+            entity.mps_pos(),
+            entity.doing,
+            entity.entity_flags,
+            entity.attr_c1,
+        )
+    };
+    assert_eq!(mps_of(&world, 30), (100, 100));
+
+    // `0x6d` set (bit28): only the bit28 counter moves; unrelated state stays
+    // at the `0x25` snapshot (the raw `min_flags` mirror stores bit28).
+    deliver(
+        &mut world,
+        &mut handler,
+        min_sync(30, 90, 0, min_flags_bit28(true)),
+        2,
+    );
+    assert_eq!(handler.stats.unapplied_player_state_bit3, 1);
+    assert_eq!(handler.stats.unapplied_player_state_bit28, 1);
+    let key = world.get_by_dw_id(30).unwrap();
+    let entity = world.get(key).unwrap();
+    assert_eq!(
+        (
+            entity.mps_pos(),
+            entity.doing,
+            entity.entity_flags,
+            entity.attr_c1
+        ),
+        after_pos_min
+    );
+    assert!(entity.min_flags.bit28);
+    assert_eq!(entity.entity_flags & 0x0824_0000, 0);
+
+    // No sit/stand or hint side effects tripped along the way.
+    assert_eq!(handler.stats.unhandled_subcommands, unhandled_before);
+}

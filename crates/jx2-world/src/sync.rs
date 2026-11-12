@@ -218,6 +218,16 @@ pub struct SyncStats {
     /// transition is tracked.
     /// `TODO(FEAT-11-06A)`: Task-11-06 owns the U-8 probe and state consumer.
     pub unapplied_player_state_bit3: u64,
+    /// `0x6d` packets for player-kind entities whose `bit28` was left
+    /// unapplied (`VA 0x004e4328..0x004e4334`, consumed at
+    /// `VA 0x004e4626..0x004e46dc`). Counts every player-kind `0x6d` (set and
+    /// clear alike, local players included) as packet-level diagnostics while
+    /// U-8 is open; no transition is tracked. Shares the reporting policy with
+    /// `unapplied_player_state_bit3` (`0x25` bit 3): one counter per opcode so
+    /// the interleaved seam test can attribute each path separately.
+    /// `TODO(FEAT-11-05-18)`: implemented here; `TODO(FEAT-11-06A)`: Task-11-06
+    /// owns the U-8 probe and state consumer.
+    pub unapplied_player_state_bit28: u64,
 }
 
 /// Applies decoded S2C entity-sync packets to a [`WorldState`].
@@ -764,9 +774,21 @@ impl WorldSyncHandler {
     /// `dir` additionally requires `m_Doing != 5/6` and `m_Kind != 6` (`VA 0x004e453d`);
     /// bit 14 primes entity flag `0x10`; `value3` (bits `16..18`) is written to attribute
     /// `0x9b`; `camp_raw` (bits `20..27`) still goes through the unresolved `0x4abb70`.
-    // TODO(FEAT-11-05-18): bit28 reaches the same player-state/mode block as
-    // 0x25 bit 3 (`VA 0x004e4328..0x004e4334`, `0x004e4626..0x004e46dc`).
-    // The raw min_flags mirror below neither applies nor counts that deviation.
+    /// `bit28` is the `0x6d` analogue of the `0x25` `flags1` bit-3 player-state
+    /// bit: extracted at `VA 0x004e4328..0x004e4334`
+    /// (`[ebp-0x4] = (word >> 28) & 1`) and consumed at
+    /// `VA 0x004e4626..0x004e46dc` only when `IsPlayer()`
+    /// (`FUN_00409ec0`: `KNpc+0xf0 & 0x200 != 0`) through the same
+    /// `FUN_00422b70(player, 4)` bit test on `KPlayer+0x668c` and the same
+    /// `KNpcRes(+0xe64)` mode `0x3a60102` toggle (`FUN_0054f780` enter /
+    /// `FUN_00550000` leave) plus `FUN_0048a0d0(player, 4, bit28)` store.
+    /// U-8 (`Task-11-05-15`/`Task-11-05-18`) is still open, so Rust records the
+    /// deviation in `SyncStats::unapplied_player_state_bit28`
+    /// (`TODO(FEAT-11-05-18)`) and applies nothing: no `WorldEntity` field, no
+    /// `entity_flags` (`KNpc+0x3598`) touch, no position/`doing` effect. The
+    /// `KNpcRes` toggle is renderer state (`TODO(FEAT-11-06A)`). The gate is
+    /// kind-based (`NpcKind::Player`, local and remote players alike);
+    /// monsters and `Dialoger`s never touch the counter.
     fn on_npc_min_sync(&mut self, world: &mut WorldState, p: &S2cNpcMinSync, current_tick: u64) {
         let Some(key) = world.get_by_dw_id(p.id) else {
             self.queue_request(world, p.id, current_tick);
@@ -807,6 +829,17 @@ impl WorldSyncHandler {
         );
         if !is_local && is_sit != not_casting {
             self.stats.unhandled_subcommands += 1;
+        }
+        // `bit28` player-state deviation (`TODO(FEAT-11-05-18)`): kind-gated
+        // packet count only; the `min_flags` mirror above stays raw and no
+        // player-state transition is modelled. Runs after movement/`doing`
+        // code and never moves the entity, changes `doing`, or touches
+        // `entity_flags`.
+        let is_player_kind = world
+            .get(key)
+            .is_some_and(|entity| entity.kind == NpcKind::Player);
+        if is_player_kind {
+            self.stats.unapplied_player_state_bit28 += 1;
         }
         self.stats.updated += 1;
     }
