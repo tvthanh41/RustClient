@@ -317,11 +317,13 @@ pub struct ValidatedNpcModel {
 /// resolved virtual path within one VFS context.
 ///
 /// Insert on success only: a failed parse never poisons the cache, geometry
-/// is validated before a mesh is inserted, and any other resource-attributed
-/// validation failure evicts only the entries that call introduced — a retry
-/// after repairing the underlying bytes re-reads and re-parses. Cloned
-/// `Model3D` values share the same `Arc` allocations while keeping their own
-/// `active_clip`/`elapsed_ms` playback state.
+/// is validated before a mesh is inserted, and any resource proven invalid
+/// by a later validation is evicted no matter which load introduced it —
+/// a retry after repairing the underlying bytes re-reads and re-parses.
+/// Eviction is attributed precisely (mesh for geometry, animation for pose)
+/// so unrelated healthy resources stay shared. Cloned `Model3D` values share
+/// the same `Arc` allocations while keeping their own `active_clip`/`elapsed_ms`
+/// playback state.
 ///
 /// Scope rule: one cache per `VirtualFileSystem` (plus the registry built
 /// from it). Never share an instance across VFS contexts with different
@@ -358,10 +360,15 @@ impl NpcVisualCache {
 
     /// Loads and validates one normal-NPC CPU model, reusing cached parses.
     ///
-    /// Resources rejected by model validation never become persistent cache
-    /// hits: geometry is validated before insertion, and any other
-    /// resource-attributed assembly failure evicts only the entries this call
-    /// introduced, leaving pre-existing shared resources untouched.
+    /// A resource proven invalid by model validation is evicted no matter
+    /// when it was inserted: validation is deterministic over the cached
+    /// contents, so insertion age cannot prove validity and a retained
+    /// invalid entry must not survive the failure that exposes it.
+    /// Attribution is precise — empty/non-finite geometry evicts the mesh,
+    /// an invalid pose evicts the animation (cached meshes are finite by the
+    /// insertion gate, so a non-finite pose or a non-positive duration
+    /// implicates animation data), and unrelated healthy resources
+    /// (materials, and meshes on pose failures) stay shared.
     /// `UnknownClip` names a registry/request problem while the parsed files
     /// are healthy, so it retains (and reuses) cached parses.
     pub fn load_model(
@@ -372,29 +379,25 @@ impl NpcVisualCache {
         action: LogicalAction,
     ) -> Result<ValidatedNpcModel, WorldError> {
         let resolved = resolve_for_action(registry, display_type, action)?;
-        let mesh_fresh = !self.meshes.contains_key(&resolved.mesh_path);
         let mesh = self.mesh(vfs, display_type, &resolved.mesh_path)?;
-        let material_fresh = !self.materials.contains_key(&resolved.mtl_path);
         let material = self.material(vfs, display_type, &resolved.mtl_path)?;
-        let animation_fresh = !self.animations.contains_key(&resolved.ani_path);
         let anim_set = self.animation(vfs, display_type, &resolved.ani_path)?;
         let result =
             assemble_validated_model(vfs, display_type, &resolved, mesh, material, anim_set);
         if let Err(e) = &result {
-            let request_problem =
-                matches!(e, WorldError::NpcVisual(NpcVisualError::UnknownClip { .. }));
-            // TODO(FEAT-11-06-16): Evict a resource proven invalid even when
-            // an earlier request retained it; insertion age cannot prove validity.
-            if !request_problem {
-                if mesh_fresh {
-                    self.meshes.remove(&resolved.mesh_path);
-                }
-                if material_fresh {
-                    self.materials.remove(&resolved.mtl_path);
-                }
-                if animation_fresh {
-                    self.animations.remove(&resolved.ani_path);
-                }
+            let evict_mesh = matches!(
+                e,
+                WorldError::NpcVisual(
+                    NpcVisualError::EmptyGeometry { .. } | NpcVisualError::InvalidGeometry { .. }
+                )
+            );
+            let evict_animation =
+                matches!(e, WorldError::NpcVisual(NpcVisualError::InvalidPose { .. }));
+            if evict_mesh {
+                self.meshes.remove(&resolved.mesh_path);
+            }
+            if evict_animation {
+                self.animations.remove(&resolved.ani_path);
             }
         }
         result

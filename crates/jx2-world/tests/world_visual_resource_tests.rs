@@ -560,6 +560,219 @@ fn rejected_resources_evict_retry_succeeds() {
         .expect("sibling survives retry sequence");
 }
 
+/// Task-11-06-16 AC-2 (F3 repro): an empty mesh retained through an unknown
+/// clip is evicted once EmptyGeometry proves it invalid, and the same
+/// cache/VFS recovers after the file is repaired.
+#[test]
+fn warm_empty_mesh_evicts_on_proof_and_repairs() {
+    let vfs = real_vfs();
+    let registry = load_npc_registry(&vfs).expect("registry must load");
+    let mesh_path = r"\image\enemy\001\001.mesh";
+    let mesh_bytes = jx2_render::read_vfs_gbk(&vfs, mesh_path).expect("mesh bytes");
+
+    // Serve an empty (zero-count) mesh that still parses.
+    let guard = OverlayGuard::new("warm_empty");
+    let mut empty_mesh = mesh_bytes.clone();
+    empty_mesh[0x90..0x94].copy_from_slice(&0u32.to_le_bytes());
+    empty_mesh[0x94..0x98].copy_from_slice(&0u32.to_le_bytes());
+    let overlay = overlay_vfs_with(&guard, mesh_path, &empty_mesh);
+    let overlay_registry = load_npc_registry(&overlay).expect("overlay registry must load");
+
+    // Cold unknown-clip request retains the (empty) parses.
+    let mut unknown_clip = overlay_registry.clone();
+    unknown_clip
+        .basic_actions
+        .insert("普通站立".to_string(), "不存在的clip_11_06_16".to_string());
+    let mut cache = NpcVisualCache::new();
+    match cache.load_model(
+        &overlay,
+        &unknown_clip,
+        "木人桩",
+        LogicalAction::NormalStand,
+    ) {
+        Err(WorldError::NpcVisual(NpcVisualError::UnknownClip { clip, .. })) => {
+            assert_eq!(clip, "不存在的clip_11_06_16");
+        }
+        other => panic!("expected UnknownClip, got {other:?}"),
+    }
+    assert_eq!(cache.mesh_count(), 1, "unknown clip retains parses");
+
+    // The corrected registry proves the retained mesh invalid; attribution
+    // evicts it even though this load did not introduce it.
+    match cache.load_model(
+        &overlay,
+        &overlay_registry,
+        "木人桩",
+        LogicalAction::NormalStand,
+    ) {
+        Err(WorldError::NpcVisual(NpcVisualError::EmptyGeometry { .. })) => {}
+        other => panic!("expected EmptyGeometry, got {other:?}"),
+    }
+    assert_eq!(cache.mesh_count(), 0, "proven-invalid mesh must be evicted");
+
+    // Repair the file at the identical path; the same cache/VFS recovers
+    // with finite, nonempty actual geometry.
+    std::fs::write(overlay_disk_path(&guard, mesh_path), &mesh_bytes).expect("repair mesh");
+    let repaired = cache
+        .load_model(
+            &overlay,
+            &overlay_registry,
+            "木人桩",
+            LogicalAction::NormalStand,
+        )
+        .expect("repaired mesh must validate");
+    assert_eq!(repaired.manifest.vertices, 176);
+    assert_eq!(repaired.manifest.faces, 156);
+    assert_eq!(repaired.manifest.bones, 4);
+    for v in &repaired.model.mesh.vertices {
+        for x in &v.position {
+            assert!(x.is_finite(), "repaired vertex data must be finite");
+        }
+    }
+    assert_eq!(cache.mesh_count(), 1);
+
+    load_normal_npc_model(&vfs, &registry, "木人桩", LogicalAction::NormalStand)
+        .expect("sibling survives warm-cache recovery");
+}
+
+/// Task-11-06-16 AC-3: a damaged animation retained through an unknown clip
+/// is evicted once InvalidPose proves it invalid, while the healthy mesh and
+/// material stay shared; repair recovers and genuine unknown clips keep
+/// sharing.
+#[test]
+fn warm_invalid_animation_evicts_on_proof_and_repairs() {
+    let vfs = real_vfs();
+    let registry = load_npc_registry(&vfs).expect("registry must load");
+    let ani_path = r"\image\enemy\001\001a.Ani";
+    let ani_bytes = jx2_render::read_vfs_gbk(&vfs, ani_path).expect("ani bytes");
+
+    // Audit every interval-bearing clip: the walker must patch exactly the
+    // skeletal/morph clips, and the resolved idle clip must read zero.
+    let real_set = jx2_render::AnimationSetFile::parse(&ani_bytes).expect("real ani parses");
+    let interval_clips = real_set
+        .clips
+        .iter()
+        .filter(|c| c.is_skeletal() || c.is_morph())
+        .count();
+    assert!(interval_clips >= 1, "fixture must carry interval clips");
+    let guard = OverlayGuard::new("warm_pose");
+    let mut flat_ani = ani_bytes.clone();
+    assert_eq!(
+        zero_all_clip_intervals(&mut flat_ani),
+        interval_clips,
+        "walker must audit every interval-bearing clip"
+    );
+    let parsed = jx2_render::AnimationSetFile::parse(&flat_ani).expect("mutated ani parses");
+    assert_eq!(
+        parsed
+            .find_clip("站立01")
+            .expect("idle clip")
+            .total_duration_ms(),
+        0.0
+    );
+
+    let overlay = overlay_vfs_with(&guard, ani_path, &flat_ani);
+    let overlay_registry = load_npc_registry(&overlay).expect("overlay registry must load");
+
+    // Cold unknown-clip request retains all three parses, including the
+    // damaged animation.
+    let mut unknown_clip = overlay_registry.clone();
+    unknown_clip
+        .basic_actions
+        .insert("普通站立".to_string(), "不存在的clip_11_06_16".to_string());
+    let mut cache = NpcVisualCache::new();
+    match cache.load_model(
+        &overlay,
+        &unknown_clip,
+        "木人桩",
+        LogicalAction::NormalStand,
+    ) {
+        Err(WorldError::NpcVisual(NpcVisualError::UnknownClip { .. })) => {}
+        other => panic!("expected UnknownClip, got {other:?}"),
+    }
+    assert_eq!(cache.animation_count(), 1);
+
+    // The corrected registry proves the retained animation invalid: only
+    // the animation is evicted, the healthy mesh and material stay shared.
+    match cache.load_model(
+        &overlay,
+        &overlay_registry,
+        "木人桩",
+        LogicalAction::NormalStand,
+    ) {
+        Err(WorldError::NpcVisual(NpcVisualError::InvalidPose { .. })) => {}
+        other => panic!("expected InvalidPose, got {other:?}"),
+    }
+    assert_eq!(
+        cache.animation_count(),
+        0,
+        "proven-invalid animation evicted"
+    );
+    assert_eq!(cache.mesh_count(), 1, "healthy mesh preserved");
+    assert_eq!(cache.material_count(), 1, "healthy material preserved");
+
+    // Repair the file at the identical path; the same cache/VFS recovers.
+    std::fs::write(overlay_disk_path(&guard, ani_path), &ani_bytes).expect("repair ani");
+    let repaired = cache
+        .load_model(
+            &overlay,
+            &overlay_registry,
+            "木人桩",
+            LogicalAction::NormalStand,
+        )
+        .expect("repaired animation must validate");
+    assert!(
+        repaired
+            .model
+            .get_active_clip()
+            .unwrap()
+            .total_duration_ms()
+            > 0.0
+    );
+    let mut advanced = repaired.model.clone();
+    advanced.update(50.0);
+    for mat in &advanced.evaluate_pose().bone_palette {
+        for row in mat {
+            for v in row {
+                assert!(v.is_finite(), "repaired pose must be finite");
+            }
+        }
+    }
+
+    // A genuine unknown-clip request still shares the healthy parses.
+    match cache.load_model(
+        &overlay,
+        &unknown_clip,
+        "木人桩",
+        LogicalAction::NormalStand,
+    ) {
+        Err(WorldError::NpcVisual(NpcVisualError::UnknownClip { .. })) => {}
+        other => panic!("expected UnknownClip, got {other:?}"),
+    }
+    let sibling = cache
+        .load_model(
+            &overlay,
+            &overlay_registry,
+            "木人桩",
+            LogicalAction::NormalStand,
+        )
+        .expect("sibling reuses healthy parses");
+    assert!(
+        std::sync::Arc::ptr_eq(&repaired.model.mesh, &sibling.model.mesh),
+        "genuine unknown clip must not discard healthy sharing"
+    );
+    assert!(
+        std::sync::Arc::ptr_eq(
+            repaired.model.anim_set.as_ref().expect("anim"),
+            sibling.model.anim_set.as_ref().expect("anim")
+        ),
+        "repaired animation stays shared"
+    );
+
+    load_normal_npc_model(&vfs, &registry, "木人桩", LogicalAction::NormalStand)
+        .expect("sibling survives warm-cache recovery");
+}
+
 /// Task-11-06-11: one cache shares immutable parses within a VFS context while
 /// playback state stays per-model; failures never poison the cache and a
 /// second VFS context never aliases the first.

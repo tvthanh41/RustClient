@@ -290,7 +290,7 @@ The [planning review](REVIEW-Task-11-06.md) rejected the four-hour monolith. Doc
 
 Default order: **01 -> 02 -> 03 -> 04 -> 05 -> 06 -> 07 -> 08 -> 09 -> Task-11-07**, with user review after each child. Resources from 01/02 feed 03; 03 metadata feeds 04; 05 feeds 07; 06 controls shared visibility in 07/08; 08 composes them and 09 audits all seams. Re-plan before a child exceeds five hours.
 
-**Current FEAT-11 totals:** 41 tasks = 7 primary + 18 Task-11-05 children + 16 Task-11-06 children; **27 completed, 3 in progress, 11 planned** (01/11/14 acceptance open; 12/15 accepted; 16 planned after the e6f1b80 review). The parent 34.0h is the child subtotal, not additional effort. Earlier dated totals are historical.
+**Current FEAT-11 totals:** 41 tasks = 7 primary + 18 Task-11-05 children + 16 Task-11-06 children; **28 completed, 3 in progress, 10 planned** (01/11/14 acceptance open pending re-review; 10/12/13/15/16 accepted-completed). The parent 34.0h is the child subtotal, not additional effort. Earlier dated totals are historical.
 
 **Authoritative unknown owners:** U-7 -> 11-06-07, U-8/visibility -> 11-06-06, U-9/pet/peace -> 11-06-05, playback -> 11-06-03, FSM durations -> 11-06-04, identity/default equipment -> 11-06-02. The [parent ownership table](Task-11-06.md#4-inherited-unknown-and-todo-ownership) supersedes broad historical 11-06A/B assignments. Code anchors migrate during implementation; this review changes documentation only.
 
@@ -324,7 +324,7 @@ Reviewed e6f1b80; provenance fix accepted (12/15 closed), cache recovery still r
 
 | Sub-Task | Finding | Deliverable | Estimate | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| [TASK-11-06-16](Task-11-06-16.md) | F3 / Medium | Evict invalid resources already retained by cache | 2.0h | [ ] Planned |
+| [TASK-11-06-16](Task-11-06-16.md) | F3 / Medium | Evict invalid resources already retained by cache | 2.0h | [x] Completed |
 
 Order: 16 -> re-review 14/11/01 -> 02. Six target tests, full workspace and world/VFS clippy pass; world fmt passes, VFS baseline fmt drift recorded. No new binary unknown.
 
