@@ -290,7 +290,7 @@ The [planning review](REVIEW-Task-11-06.md) rejected the four-hour monolith. Doc
 
 Default order: **01 -> 02 -> 03 -> 04 -> 05 -> 06 -> 07 -> 08 -> 09 -> Task-11-07**, with user review after each child. Resources from 01/02 feed 03; 03 metadata feeds 04; 05 feeds 07; 06 controls shared visibility in 07/08; 08 composes them and 09 audits all seams. Re-plan before a child exceeds five hours.
 
-**Current FEAT-11 totals:** 38 tasks = 7 primary + 18 Task-11-05 children + 13 Task-11-06 children; **23 completed, 1 in progress, 14 planned** (01 acceptance reopened; 10..13 allocated by its 2026-11-12 review). The parent 34.0h is the child subtotal, not additional effort. Earlier dated totals are historical.
+**Current FEAT-11 totals:** 38 tasks = 7 primary + 18 Task-11-05 children + 13 Task-11-06 children; **27 completed, 1 in progress, 10 planned** (01 acceptance reopened pending re-review; 10..13 completed 2026-11-12). The parent 34.0h is the child subtotal, not additional effort. Earlier dated totals are historical.
 
 **Authoritative unknown owners:** U-7 -> 11-06-07, U-8/visibility -> 11-06-06, U-9/pet/peace -> 11-06-05, playback -> 11-06-03, FSM durations -> 11-06-04, identity/default equipment -> 11-06-02. The [parent ownership table](Task-11-06.md#4-inherited-unknown-and-todo-ownership) supersedes broad historical 11-06A/B assignments. Code anchors migrate during implementation; this review changes documentation only.
 
@@ -300,10 +300,10 @@ Changes required; verdict/triage in the [existing task log](Task-11-06-01.md#61-
 
 | Sub-Task | Finding | Deliverable | Estimate | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| [TASK-11-06-10](Task-11-06-10.md) | M1 / Medium | Reject Non-Finite NPC Geometry | 2.0h | [ ] Planned |
-| [TASK-11-06-11](Task-11-06-11.md) | M2 / Medium | Share Parsed Normal NPC Resources | 3.0h | [ ] Planned |
-| [TASK-11-06-12](Task-11-06-12.md) | M3 / Medium | Persist Independent NPC Fixture Expectations | 2.0h | [ ] Planned |
-| [TASK-11-06-13](Task-11-06-13.md) | L1 / Low batch | LOW Findings Batch - Builder Failure Coverage | 1.5h | [ ] Planned |
+| [TASK-11-06-10](Task-11-06-10.md) | M1 / Medium | Reject Non-Finite NPC Geometry | 2.0h | [x] Completed |
+| [TASK-11-06-11](Task-11-06-11.md) | M2 / Medium | Share Parsed Normal NPC Resources | 3.0h | [x] Completed |
+| [TASK-11-06-12](Task-11-06-12.md) | M3 / Medium | Persist Independent NPC Fixture Expectations | 2.0h | [x] Completed |
+| [TASK-11-06-13](Task-11-06-13.md) | L1 / Low batch | LOW Findings Batch - Builder Failure Coverage | 1.5h | [x] Completed |
 
 Order: 10 -> 11 -> 12 -> 13 -> re-review 01 -> 02. No new binary semantic unknown; U-7/U-8/U-9 owners unchanged. Implementation requires approval.
 

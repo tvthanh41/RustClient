@@ -3,31 +3,78 @@
 //! Loads one standalone monster/dummy model (`Model3D`) through
 //! `NpcResRegistry::resolve_normal_npc` plus VFS `mesh`/`mtl`/`ani` parsing.
 //! Registry-initialization failure surfaces as `WorldError::Render`; every
-//! per-entity missing/corrupt/unknown-clip/empty-geometry failure surfaces as
-//! the typed `NpcVisualError` so a valid sibling still loads.
+//! per-entity missing/corrupt/unknown-clip/empty-geometry/non-finite failure
+//! surfaces as the typed `NpcVisualError` so a valid sibling still loads.
 //!
 //! No GPU device is required. Playback ownership stays in `Model3D`
 //! (`elapsed_ms`); this module never stores a mirror clip time.
+//!
+//! Ownership notes (Tasks 11-06-10..13):
+//! - The validated-model boundary rejects empty **and** non-finite geometry
+//!   (`InvalidGeometry`); only finite models reach `SceneQueue` consumers.
+//! - [`NpcVisualCache`] shares immutable parsed mesh/material/animation sets
+//!   by exact resolved path **within one VFS context**. It is not a global
+//!   cache: a different `VirtualFileSystem` (disk overlay, another pack set)
+//!   must use a different cache instance, otherwise stale bytes alias.
+//!   Per-entity playback (`active_clip`, `elapsed_ms`) stays on each
+//!   `Model3D`; the cache never shares playback state. The per-entity
+//!   lifecycle cache owned by `TASK-11-06-08` is separate.
+//! - Fixture provenance is an explicit caller input plus observed VFS facts
+//!   ([`VfsProvenance`]); the manifest never presents the fixed package list
+//!   as the observed configuration of an arbitrary runtime load.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use jx2_render::{
     hash_gbk_path, read_vfs_gbk, AnimationSetFile, LogicalAction, MaterialFile, MeshFile, Model3D,
     NormalNpcResolvedRes, NpcResRegistry,
 };
-use jx2_vfs::VirtualFileSystem;
+use jx2_vfs::{FindFileMode, VirtualFileSystem};
 
 use crate::error::{NpcResourceKind, NpcVisualError, WorldError};
 
-/// VFS package load order for NPC fixtures (`settings_c.pak` wins).
+/// VFS package load order for the checked-in NPC fixture (`settings_c.pak` wins).
+///
+/// This is the **declared** fixture configuration used by the independent
+/// `wooden_dummy_expectation`, not an observed property of an arbitrary
+/// runtime `VirtualFileSystem`. Callers pass the actual declared order into
+/// [`build_fixture_manifest`] explicitly.
 pub const NPC_FIXTURE_ARCHIVE_PRECEDENCE: &[&str] =
     &["settings_c.pak", "settings.pak", "image.pak"];
+
+/// Observed VFS configuration backing one load.
+///
+/// `find_mode` is `"DiskFirst"` or `"PakFirst"` as reported by
+/// `VirtualFileSystem::find_mode`; `package_count` is the number of loaded
+/// packages. Recorded into the manifest so a disk-overlay load can never be
+/// mistaken for a package-only load.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VfsProvenance {
+    pub find_mode: String,
+    pub package_count: usize,
+}
+
+/// Reads the observed configuration of one VFS context.
+pub fn describe_vfs_provenance(vfs: &VirtualFileSystem) -> VfsProvenance {
+    let find_mode = match vfs.find_mode() {
+        FindFileMode::DiskFirst => "DiskFirst",
+        FindFileMode::PakFirst => "PakFirst",
+    }
+    .to_string();
+    VfsProvenance {
+        find_mode,
+        package_count: vfs.package_count(),
+    }
+}
 
 /// Recorded real-resource identity plus independently checked geometry facts.
 ///
 /// Built by [`build_fixture_manifest`] from one validated load. Integration
-/// tests compare observed loads against checked-in expectations derived from
-/// this manifest shape instead of re-asserting freshly built values.
+/// tests compare fresh loads against [`wooden_dummy_expectation`] instead of
+/// re-asserting freshly built values. `archive_precedence` is the
+/// caller-declared package order for that load; `vfs_find_mode` and
+/// `package_count` are observed VFS facts from [`describe_vfs_provenance`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct NpcFixtureManifest {
     pub display_type: String,
@@ -46,6 +93,213 @@ pub struct NpcFixtureManifest {
     pub bones: usize,
     pub clip_duration_ms: f32,
     pub archive_precedence: Vec<String>,
+    pub vfs_find_mode: String,
+    pub package_count: usize,
+}
+
+/// Independent checked-in expectations for the `木人桩` fixture.
+///
+/// Values were recorded from the real `settings_c.pak`/`settings.pak`/
+/// `image.pak` assets and are compared against fresh loads by
+/// [`NpcFixtureExpectation::check_validated`]. Changing the real geometry
+/// counts or clip duration fails the comparison; the test suite asserts that
+/// property explicitly. Hash fields are GBK-encoded normalized-path hashes
+/// matching the PAK index (see [`hash_gbk_path`]), not file-content digests.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NpcFixtureExpectation {
+    pub display_type: &'static str,
+    pub mesh_path: &'static str,
+    pub mtl_path: &'static str,
+    pub ani_path: &'static str,
+    pub clip_name: &'static str,
+    pub scale: f32,
+    pub height: f32,
+    pub speed_percent: u32,
+    pub vertices: usize,
+    pub faces: usize,
+    pub bones: usize,
+    pub clip_duration_ms: f32,
+    pub clip_duration_eps_ms: f32,
+    pub archive_precedence: &'static [&'static str],
+    pub vfs_find_mode: &'static str,
+    pub package_count: usize,
+    /// Tolerance for the frame-0 bind-pose identity check (diagonal ~1,
+    /// translation ~0).
+    pub bind_pose_eps: f32,
+}
+
+/// Returns the independent `木人桩` fixture expectations.
+pub fn wooden_dummy_expectation() -> NpcFixtureExpectation {
+    NpcFixtureExpectation {
+        display_type: "木人桩",
+        mesh_path: r"\image\enemy\001\001.mesh",
+        mtl_path: r"\image\enemy\001\001a.Mtl",
+        ani_path: r"\image\enemy\001\001a.Ani",
+        clip_name: "站立01",
+        scale: 50.0,
+        height: 130.0,
+        speed_percent: 100,
+        vertices: 176,
+        faces: 156,
+        bones: 4,
+        clip_duration_ms: 320.0,
+        clip_duration_eps_ms: 0.5,
+        archive_precedence: NPC_FIXTURE_ARCHIVE_PRECEDENCE,
+        vfs_find_mode: "PakFirst",
+        package_count: 3,
+        bind_pose_eps: 1e-2,
+    }
+}
+
+impl NpcFixtureExpectation {
+    /// Compares one validated load (manifest plus frame-0 pose) against these
+    /// independent expectations. Returns `Err(reason)` on any mismatch.
+    pub fn check_validated(&self, validated: &ValidatedNpcModel) -> Result<(), String> {
+        let m = &validated.manifest;
+        let r = &validated.resolved;
+        let mut mismatches = Vec::new();
+
+        if m.display_type != self.display_type {
+            mismatches.push(format!(
+                "display_type '{}' != expected '{}'",
+                m.display_type, self.display_type
+            ));
+        }
+        if m.mesh_path != self.mesh_path || r.mesh_path != self.mesh_path {
+            mismatches.push(format!(
+                "mesh_path '{}'/'{}' != expected '{}'",
+                m.mesh_path, r.mesh_path, self.mesh_path
+            ));
+        }
+        if m.mtl_path != self.mtl_path || r.mtl_path != self.mtl_path {
+            mismatches.push(format!(
+                "mtl_path '{}'/'{}' != expected '{}'",
+                m.mtl_path, r.mtl_path, self.mtl_path
+            ));
+        }
+        if m.ani_path != self.ani_path || r.ani_path != self.ani_path {
+            mismatches.push(format!(
+                "ani_path '{}'/'{}' != expected '{}'",
+                m.ani_path, r.ani_path, self.ani_path
+            ));
+        }
+        if m.clip_name != self.clip_name || r.clip_name != self.clip_name {
+            mismatches.push(format!(
+                "clip_name '{}'/'{}' != expected '{}'",
+                m.clip_name, r.clip_name, self.clip_name
+            ));
+        }
+        // Hash semantics: GBK-encoded normalized-path hash matching the PAK
+        // index. Both the manifest hash and a fresh recomputation must agree
+        // with the expected path.
+        for (label, got, path) in [
+            ("mesh_hash", m.mesh_hash, self.mesh_path),
+            ("mtl_hash", m.mtl_hash, self.mtl_path),
+            ("ani_hash", m.ani_hash, self.ani_path),
+        ] {
+            let recomputed = hash_gbk_path(path);
+            if got != recomputed {
+                mismatches.push(format!(
+                    "{label} 0x{got:08x} != recomputed GBK path hash 0x{recomputed:08x} for '{path}'"
+                ));
+            }
+        }
+        if (r.scale - self.scale).abs() > f32::EPSILON {
+            mismatches.push(format!("scale {} != expected {}", r.scale, self.scale));
+        }
+        if (r.height - self.height).abs() > f32::EPSILON {
+            mismatches.push(format!("height {} != expected {}", r.height, self.height));
+        }
+        if r.speed_percent != self.speed_percent {
+            mismatches.push(format!(
+                "speed_percent {} != expected {}",
+                r.speed_percent, self.speed_percent
+            ));
+        }
+        if m.vertices != self.vertices {
+            mismatches.push(format!(
+                "vertices {} != expected {}",
+                m.vertices, self.vertices
+            ));
+        }
+        if m.faces != self.faces {
+            mismatches.push(format!("faces {} != expected {}", m.faces, self.faces));
+        }
+        if m.bones != self.bones {
+            mismatches.push(format!("bones {} != expected {}", m.bones, self.bones));
+        }
+        if (m.clip_duration_ms - self.clip_duration_ms).abs() > self.clip_duration_eps_ms {
+            mismatches.push(format!(
+                "clip_duration_ms {} != expected {} (eps {})",
+                m.clip_duration_ms, self.clip_duration_ms, self.clip_duration_eps_ms
+            ));
+        }
+        let expected_precedence: Vec<String> = self
+            .archive_precedence
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        if m.archive_precedence != expected_precedence {
+            mismatches.push(format!(
+                "archive_precedence {:?} != expected {:?}",
+                m.archive_precedence, expected_precedence
+            ));
+        }
+        if m.vfs_find_mode != self.vfs_find_mode {
+            mismatches.push(format!(
+                "vfs_find_mode '{}' != expected '{}'",
+                m.vfs_find_mode, self.vfs_find_mode
+            ));
+        }
+        if m.package_count != self.package_count {
+            mismatches.push(format!(
+                "package_count {} != expected {}",
+                m.package_count, self.package_count
+            ));
+        }
+
+        // Checked pose facts: frame 0 of the idle clip is the bind pose
+        // (near-identity), and every evaluated value is finite.
+        let pose = validated.model.evaluate_pose();
+        if pose.bone_palette.len() != self.bones {
+            mismatches.push(format!(
+                "pose bone_palette {} != expected bones {}",
+                pose.bone_palette.len(),
+                self.bones
+            ));
+        }
+        for (i, mat) in pose.bone_palette.iter().enumerate() {
+            for (d, row) in [(0, 0), (1, 1), (2, 2), (3, 3)] {
+                if (mat[row][d] - 1.0).abs() >= self.bind_pose_eps {
+                    mismatches.push(format!(
+                        "bone {i} diag[{row}][{d}] = {} (eps {})",
+                        mat[row][d], self.bind_pose_eps
+                    ));
+                }
+            }
+            for (axis, v) in [mat[3][0], mat[3][1], mat[3][2]].iter().enumerate() {
+                if v.abs() >= self.bind_pose_eps {
+                    mismatches.push(format!(
+                        "bone {i} translation[{axis}] = {v} (eps {})",
+                        self.bind_pose_eps
+                    ));
+                }
+            }
+            for (rr, row) in mat.iter().enumerate() {
+                for (cc, v) in row.iter().enumerate() {
+                    if !v.is_finite() {
+                        mismatches.push(format!("bone {i} pose [{rr}][{cc}] is non-finite: {v}"));
+                    }
+                }
+            }
+        }
+
+        if mismatches.is_empty() {
+            Ok(())
+        } else {
+            Err(mismatches.join("; "))
+        }
+    }
 }
 
 /// One validated CPU model with its resolved metadata and fixture manifest.
@@ -54,6 +308,121 @@ pub struct ValidatedNpcModel {
     pub model: Model3D,
     pub resolved: NormalNpcResolvedRes,
     pub manifest: NpcFixtureManifest,
+}
+
+/// Shares immutable parsed mesh/material/animation resources by exact
+/// resolved virtual path within one VFS context.
+///
+/// Insert on success only: a failed parse never poisons the cache, so a
+/// retry after fixing the underlying bytes re-reads and re-parses. Cloned
+/// `Model3D` values share the same `Arc` allocations while keeping their own
+/// `active_clip`/`elapsed_ms` playback state.
+///
+/// Scope rule: one cache per `VirtualFileSystem` (plus the registry built
+/// from it). Never share an instance across VFS contexts with different
+/// bytes for the same path (disk overlays, different pack sets); create a
+/// fresh cache instead. The first consumer of this owner is the
+/// `WorldRenderBridge` preparation in `TASK-11-06-08`.
+#[derive(Debug, Default)]
+pub struct NpcVisualCache {
+    meshes: HashMap<String, Arc<MeshFile>>,
+    materials: HashMap<String, Arc<MaterialFile>>,
+    animations: HashMap<String, Arc<AnimationSetFile>>,
+}
+
+impl NpcVisualCache {
+    /// Creates an empty cache for one VFS context.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Number of cached mesh resources.
+    pub fn mesh_count(&self) -> usize {
+        self.meshes.len()
+    }
+
+    /// Number of cached material resources.
+    pub fn material_count(&self) -> usize {
+        self.materials.len()
+    }
+
+    /// Number of cached animation resources.
+    pub fn animation_count(&self) -> usize {
+        self.animations.len()
+    }
+
+    /// Loads and validates one normal-NPC CPU model, reusing cached parses.
+    pub fn load_model(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        registry: &NpcResRegistry,
+        display_type: &str,
+        action: LogicalAction,
+    ) -> Result<ValidatedNpcModel, WorldError> {
+        let resolved = resolve_for_action(registry, display_type, action)?;
+        let mesh = self.mesh(vfs, display_type, &resolved.mesh_path)?;
+        let material = self.material(vfs, display_type, &resolved.mtl_path)?;
+        let anim_set = self.animation(vfs, display_type, &resolved.ani_path)?;
+        assemble_validated_model(vfs, display_type, &resolved, mesh, material, anim_set)
+    }
+
+    fn mesh(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        display_type: &str,
+        path: &str,
+    ) -> Result<Arc<MeshFile>, WorldError> {
+        if let Some(hit) = self.meshes.get(path) {
+            return Ok(Arc::clone(hit));
+        }
+        let bytes = read_vfs_gbk(vfs, path)
+            .map_err(|e| missing(display_type, NpcResourceKind::Mesh, path, e))?;
+        let parsed = Arc::new(
+            MeshFile::parse(&bytes)
+                .map_err(|e| corrupt(display_type, NpcResourceKind::Mesh, path, e))?,
+        );
+        self.meshes.insert(path.to_string(), Arc::clone(&parsed));
+        Ok(parsed)
+    }
+
+    fn material(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        display_type: &str,
+        path: &str,
+    ) -> Result<Arc<MaterialFile>, WorldError> {
+        if let Some(hit) = self.materials.get(path) {
+            return Ok(Arc::clone(hit));
+        }
+        let bytes = read_vfs_gbk(vfs, path)
+            .map_err(|e| missing(display_type, NpcResourceKind::Material, path, e))?;
+        let parsed = Arc::new(
+            MaterialFile::parse(&bytes)
+                .map_err(|e| corrupt(display_type, NpcResourceKind::Material, path, e))?,
+        );
+        self.materials.insert(path.to_string(), Arc::clone(&parsed));
+        Ok(parsed)
+    }
+
+    fn animation(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        display_type: &str,
+        path: &str,
+    ) -> Result<Arc<AnimationSetFile>, WorldError> {
+        if let Some(hit) = self.animations.get(path) {
+            return Ok(Arc::clone(hit));
+        }
+        let bytes = read_vfs_gbk(vfs, path)
+            .map_err(|e| missing(display_type, NpcResourceKind::Animation, path, e))?;
+        let parsed = Arc::new(
+            AnimationSetFile::parse(&bytes)
+                .map_err(|e| corrupt(display_type, NpcResourceKind::Animation, path, e))?,
+        );
+        self.animations
+            .insert(path.to_string(), Arc::clone(&parsed));
+        Ok(parsed)
+    }
 }
 
 /// Loads `NpcResRegistry` tables from VFS.
@@ -65,10 +434,17 @@ pub fn load_npc_registry(vfs: &VirtualFileSystem) -> Result<NpcResRegistry, Worl
 }
 
 /// Builds the fixture manifest for one validated load.
+///
+/// `declared_precedence` is the caller-declared package order for this load
+/// (e.g. [`NPC_FIXTURE_ARCHIVE_PRECEDENCE`] for the checked-in fixture, or a
+/// disk-overlay-first order for overlay loads). `provenance` carries the
+/// observed VFS facts from [`describe_vfs_provenance`].
 pub fn build_fixture_manifest(
     display_type: &str,
     resolved: &NormalNpcResolvedRes,
     model: &Model3D,
+    declared_precedence: &[String],
+    provenance: &VfsProvenance,
 ) -> NpcFixtureManifest {
     let clip_duration_ms = model
         .get_active_clip()
@@ -90,10 +466,9 @@ pub fn build_fixture_manifest(
         faces: model.mesh.face_count(),
         bones: model.mesh.bone_count(),
         clip_duration_ms,
-        archive_precedence: NPC_FIXTURE_ARCHIVE_PRECEDENCE
-            .iter()
-            .map(|s| s.to_string())
-            .collect(),
+        archive_precedence: declared_precedence.to_vec(),
+        vfs_find_mode: provenance.find_mode.clone(),
+        package_count: provenance.package_count,
     }
 }
 
@@ -125,20 +500,12 @@ fn corrupt(
     })
 }
 
-/// Resolves and validates one normal-NPC CPU model.
-///
-/// Steps: registry resolve, VFS `mesh`/`mtl`/`ani` reads, binary parses,
-/// `Model3D` build, `set_clip`, then validated-clip plus geometry/pose
-/// checks. `set_clip` returning `true` is insufficient on its own because the
-/// current `Model3D::set_clip` always stores the name; the clip must actually
-/// resolve through `get_active_clip`.
-pub fn load_normal_npc_model(
-    vfs: &VirtualFileSystem,
+fn resolve_for_action(
     registry: &NpcResRegistry,
     display_type: &str,
     action: LogicalAction,
-) -> Result<ValidatedNpcModel, WorldError> {
-    let resolved = registry
+) -> Result<NormalNpcResolvedRes, WorldError> {
+    registry
         .resolve_normal_npc(display_type, action)
         .map_err(|e| {
             WorldError::NpcVisual(NpcVisualError::Missing {
@@ -147,48 +514,88 @@ pub fn load_normal_npc_model(
                 path: display_type.to_string(),
                 source: e,
             })
-        })?;
+        })
+}
 
-    let mesh_bytes = read_vfs_gbk(vfs, &resolved.mesh_path)
-        .map_err(|e| missing(display_type, NpcResourceKind::Mesh, &resolved.mesh_path, e))?;
-    let mesh = Arc::new(
-        MeshFile::parse(&mesh_bytes)
-            .map_err(|e| corrupt(display_type, NpcResourceKind::Mesh, &resolved.mesh_path, e))?,
-    );
+/// Rejects empty geometry and any non-finite renderer-consumed value.
+///
+/// Checks vertex positions, normals, texture coordinates and bone weights,
+/// plus bone offset/base matrices. Counts and bone-palette checks happen in
+/// [`assemble_validated_model`]; this gate owns the per-float finiteness
+/// scan so a NaN/Infinity mesh can never pass the validated boundary toward
+/// `SceneQueue`.
+fn validate_geometry_finite(display_type: &str, mesh: &MeshFile) -> Result<(), WorldError> {
+    for (i, v) in mesh.vertices.iter().enumerate() {
+        for (lane, value) in v.position.iter().enumerate() {
+            if !value.is_finite() {
+                return Err(WorldError::NpcVisual(NpcVisualError::InvalidGeometry {
+                    display_type: display_type.to_string(),
+                    reason: format!("non-finite position at vertex {i} lane {lane}: {value}"),
+                }));
+            }
+        }
+        for (lane, value) in v.normal.iter().enumerate() {
+            if !value.is_finite() {
+                return Err(WorldError::NpcVisual(NpcVisualError::InvalidGeometry {
+                    display_type: display_type.to_string(),
+                    reason: format!("non-finite normal at vertex {i} lane {lane}: {value}"),
+                }));
+            }
+        }
+        for (lane, value) in v.uv.iter().enumerate() {
+            if !value.is_finite() {
+                return Err(WorldError::NpcVisual(NpcVisualError::InvalidGeometry {
+                    display_type: display_type.to_string(),
+                    reason: format!("non-finite uv at vertex {i} lane {lane}: {value}"),
+                }));
+            }
+        }
+        for (lane, value) in v.bone_weights.iter().enumerate() {
+            if !value.is_finite() {
+                return Err(WorldError::NpcVisual(NpcVisualError::InvalidGeometry {
+                    display_type: display_type.to_string(),
+                    reason: format!("non-finite bone weight at vertex {i} slot {lane}: {value}"),
+                }));
+            }
+        }
+    }
+    for (i, bone) in mesh.bones.iter().enumerate() {
+        for (r, row) in bone.offset_matrix.iter().enumerate() {
+            for (c, value) in row.iter().enumerate() {
+                if !value.is_finite() {
+                    return Err(WorldError::NpcVisual(NpcVisualError::InvalidGeometry {
+                        display_type: display_type.to_string(),
+                        reason: format!("non-finite offset matrix at bone {i} [{r}][{c}]: {value}"),
+                    }));
+                }
+            }
+        }
+        for (r, row) in bone.base_transform.iter().enumerate() {
+            for (c, value) in row.iter().enumerate() {
+                if !value.is_finite() {
+                    return Err(WorldError::NpcVisual(NpcVisualError::InvalidGeometry {
+                        display_type: display_type.to_string(),
+                        reason: format!(
+                            "non-finite base transform at bone {i} [{r}][{c}]: {value}"
+                        ),
+                    }));
+                }
+            }
+        }
+    }
+    Ok(())
+}
 
-    let mtl_bytes = read_vfs_gbk(vfs, &resolved.mtl_path).map_err(|e| {
-        missing(
-            display_type,
-            NpcResourceKind::Material,
-            &resolved.mtl_path,
-            e,
-        )
-    })?;
-    let material = Arc::new(MaterialFile::parse(&mtl_bytes).map_err(|e| {
-        corrupt(
-            display_type,
-            NpcResourceKind::Material,
-            &resolved.mtl_path,
-            e,
-        )
-    })?);
-
-    let ani_bytes = read_vfs_gbk(vfs, &resolved.ani_path).map_err(|e| {
-        missing(
-            display_type,
-            NpcResourceKind::Animation,
-            &resolved.ani_path,
-            e,
-        )
-    })?;
-    let anim_set = Arc::new(AnimationSetFile::parse(&ani_bytes).map_err(|e| {
-        corrupt(
-            display_type,
-            NpcResourceKind::Animation,
-            &resolved.ani_path,
-            e,
-        )
-    })?);
+#[allow(clippy::too_many_arguments)]
+fn assemble_validated_model(
+    vfs: &VirtualFileSystem,
+    display_type: &str,
+    resolved: &NormalNpcResolvedRes,
+    mesh: Arc<MeshFile>,
+    material: Arc<MaterialFile>,
+    anim_set: Arc<AnimationSetFile>,
+) -> Result<ValidatedNpcModel, WorldError> {
+    validate_geometry_finite(display_type, &mesh)?;
 
     let mut model = Model3D::new(mesh, Some(material), Some(anim_set));
     model.set_clip(&resolved.clip_name);
@@ -246,10 +653,76 @@ pub fn load_normal_npc_model(
         }
     }
 
-    let manifest = build_fixture_manifest(display_type, &resolved, &model);
+    let provenance = describe_vfs_provenance(vfs);
+    let declared: Vec<String> = NPC_FIXTURE_ARCHIVE_PRECEDENCE
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let manifest = build_fixture_manifest(display_type, resolved, &model, &declared, &provenance);
     Ok(ValidatedNpcModel {
         model,
-        resolved,
+        resolved: resolved.clone(),
         manifest,
     })
+}
+
+/// Resolves and validates one normal-NPC CPU model.
+///
+/// Steps: registry resolve, VFS `mesh`/`mtl`/`ani` reads, binary parses,
+/// non-finite geometry gate, `Model3D` build, `set_clip`, then validated-clip
+/// plus geometry/pose checks. `set_clip` returning `true` is insufficient on
+/// its own because the current `Model3D::set_clip` always stores the name;
+/// the clip must actually resolve through `get_active_clip`. A single-shot
+/// load parses every file; use [`NpcVisualCache::load_model`] to share
+/// immutable parses across loads in the same VFS context.
+pub fn load_normal_npc_model(
+    vfs: &VirtualFileSystem,
+    registry: &NpcResRegistry,
+    display_type: &str,
+    action: LogicalAction,
+) -> Result<ValidatedNpcModel, WorldError> {
+    let resolved = resolve_for_action(registry, display_type, action)?;
+
+    let mesh_bytes = read_vfs_gbk(vfs, &resolved.mesh_path)
+        .map_err(|e| missing(display_type, NpcResourceKind::Mesh, &resolved.mesh_path, e))?;
+    let mesh = Arc::new(
+        MeshFile::parse(&mesh_bytes)
+            .map_err(|e| corrupt(display_type, NpcResourceKind::Mesh, &resolved.mesh_path, e))?,
+    );
+
+    let mtl_bytes = read_vfs_gbk(vfs, &resolved.mtl_path).map_err(|e| {
+        missing(
+            display_type,
+            NpcResourceKind::Material,
+            &resolved.mtl_path,
+            e,
+        )
+    })?;
+    let material = Arc::new(MaterialFile::parse(&mtl_bytes).map_err(|e| {
+        corrupt(
+            display_type,
+            NpcResourceKind::Material,
+            &resolved.mtl_path,
+            e,
+        )
+    })?);
+
+    let ani_bytes = read_vfs_gbk(vfs, &resolved.ani_path).map_err(|e| {
+        missing(
+            display_type,
+            NpcResourceKind::Animation,
+            &resolved.ani_path,
+            e,
+        )
+    })?;
+    let anim_set = Arc::new(AnimationSetFile::parse(&ani_bytes).map_err(|e| {
+        corrupt(
+            display_type,
+            NpcResourceKind::Animation,
+            &resolved.ani_path,
+            e,
+        )
+    })?);
+
+    assemble_validated_model(vfs, display_type, &resolved, mesh, material, anim_set)
 }

@@ -102,6 +102,12 @@ pub enum NpcVisualError {
         faces: usize,
     },
 
+    #[error("NPC '{display_type}': invalid geometry: {reason}")]
+    InvalidGeometry {
+        display_type: String,
+        reason: String,
+    },
+
     #[error("NPC '{display_type}': invalid pose: {reason}")]
     InvalidPose {
         display_type: String,

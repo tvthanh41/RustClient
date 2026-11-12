@@ -34,7 +34,8 @@ pub use sync::{
 };
 pub use template::{NpcTableParser, NpcTemplateTable};
 pub use visual_resources::{
-    build_fixture_manifest, load_normal_npc_model, load_npc_registry, NpcFixtureManifest,
-    ValidatedNpcModel, NPC_FIXTURE_ARCHIVE_PRECEDENCE,
+    build_fixture_manifest, describe_vfs_provenance, load_normal_npc_model, load_npc_registry,
+    wooden_dummy_expectation, NpcFixtureExpectation, NpcFixtureManifest, NpcVisualCache,
+    ValidatedNpcModel, VfsProvenance, NPC_FIXTURE_ARCHIVE_PRECEDENCE,
 };
 pub use world::WorldState;
