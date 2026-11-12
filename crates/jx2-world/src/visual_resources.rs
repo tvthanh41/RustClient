@@ -381,6 +381,8 @@ impl NpcVisualCache {
             MeshFile::parse(&bytes)
                 .map_err(|e| corrupt(display_type, NpcResourceKind::Mesh, path, e))?,
         );
+        // TODO(FEAT-11-06-14): Do not retain meshes rejected by model validation;
+        // otherwise repaired bytes at this path are never read on retry.
         self.meshes.insert(path.to_string(), Arc::clone(&parsed));
         Ok(parsed)
     }
@@ -654,6 +656,8 @@ fn assemble_validated_model(
     }
 
     let provenance = describe_vfs_provenance(vfs);
+    // TODO(FEAT-11-06-15): Propagate actual/explicit archive order instead of
+    // assigning fixture order to every runtime VFS context.
     let declared: Vec<String> = NPC_FIXTURE_ARCHIVE_PRECEDENCE
         .iter()
         .map(|s| s.to_string())

@@ -21,7 +21,7 @@
 | **FEAT-08** | Typography, TCVN3 & Rich-Text | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
 | **FEAT-09** | SFX Audio System & BGM Streamer | 4 | 4 | 0 | 0 | [`docs/tasks/FEAT-09/INDEX.md`](FEAT-09/INDEX.md) |
 | **FEAT-10** | DawnUI Widget Framework (57 controls) | 14 | 14 | 0 | 0 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-10/RE-FINDINGS.md) |
-| **FEAT-11** | World Entity Simulation & State Machine | 38 | 23 | 1 | 14 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
+| **FEAT-11** | World Entity Simulation & State Machine | 40 | 25 | 3 | 12 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
 | **FEAT-12** | Movement, A* Pathfinding & Latency Compensation | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-12/INDEX.md` (Pending initialization) |
 | **FEAT-13** | Combat, Martial Arts Skills & Missiles | 7 | 0 | 0 | 7 | `docs/tasks/FEAT-13/INDEX.md` (Pending initialization) |
 | **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 6 | 0 | 0 | 6 | `docs/tasks/FEAT-14/INDEX.md` (Pending initialization) |
@@ -31,7 +31,7 @@
 | **FEAT-18** | Lua Scripting VM & SmartEsc Hotkeys | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-18/INDEX.md` (Pending initialization) |
 | **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-19/INDEX.md` (Pending initialization) |
 | **FEAT-20** | Integration Bug Fixes & Infrastructure | 1 | 0 | 1 | 0 | [`docs/tasks/FEAT-20/INDEX.md`](FEAT-20/INDEX.md) |
-| **TOTAL** | **20 Major Subsystems** | **153** | **95** | **2** | **56** | *(Historical ~590h estimate not recomputed; 11-06 revised from 4h to 34h)* |
+| **TOTAL** | **20 Major Subsystems** | **155** | **97** | **4** | **54** | *(Historical ~590h estimate not recomputed; 11-06 revised from 4h to 34h)* |
 
 > **Totals note (`2026-11-11`):** recomputed from the per-feature rows during the `Task-11-05-03` fix
 > review — the FEAT-11 row had drifted to `16/6/0/9` (which sums to 15), so the previous `130/77/1/52`
@@ -149,3 +149,5 @@
 
 
 > **Task-11-06-01 implementation review (2026-11-12):** changes required; acceptance reopened. Findings/triage in the [existing task log](FEAT-11/Task-11-06-01.md#61-implementation-review---2026-11-12). New tasks: [11-06-10](FEAT-11/Task-11-06-10.md) non-finite geometry (Medium), [11-06-11](FEAT-11/Task-11-06-11.md) resource sharing (Medium), [11-06-12](FEAT-11/Task-11-06-12.md) independent fixtures/provenance (Medium), [11-06-13](FEAT-11/Task-11-06-13.md) builder error coverage (Low batch). Execute in that order, then re-review 01. **Update 2026-11-12:** 10..13 implemented (`InvalidGeometry` gate, `NpcVisualCache`, independent expectations + explicit provenance, builder material/animation coverage + unique overlay dirs); 5/5 target tests, full `jx2-world`, `cargo test --workspace` all `ok`, `clippy -p jx2-world --all-targets -- -D warnings` and `cargo fmt -p jx2-world -- --check` green; 01 re-review pending before 02. FEAT-11 38/27/1/10; project 153/99/2/52. Earlier dated totals are historical.
+
+> **6598c53 fix review (2026-11-12):** changes required; Task-11-06-10/13 accepted, 11/12 reopened. [Existing task log](FEAT-11/Task-11-06-01.md#62-fix-review---2026-11-12) contains triage and evidence. New Medium tasks: [11-06-14](FEAT-11/Task-11-06-14.md) invalid resource cache/retry, [11-06-15](FEAT-11/Task-11-06-15.md) runtime archive order. Execute 14 -> 15 -> re-review 01 before 02. Five target tests, full workspace, jx2-world clippy/fmt pass. Current FEAT-11 40/25/3/12; project 155/97/4/54. Prior dated totals are historical.
