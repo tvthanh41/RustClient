@@ -311,9 +311,17 @@ Corrected 2026-11-10: `+0x09` and `+0x0d` pack **per-axis 24-bit coordinates** r
 | `+0x10d` | `u32` | `tong_name_id` | `KNpc+0x264` (`0x004e2f00`); same slot as `0x24` `+0x7a` |
 
 - The handler **does** apply `map_x`/`map_y` to the local player when both are non-negative
-  (`FUN_0050f6f0` → `FUN_0050f2e0`). The `map_x`/`map_y` names are MPS pixel coordinates, not cell
-  indices: `FUN_00553840` converts with `x >> 9` / `y >> 10`.
-- The `[npc+0x4c] == method` gate inside `FUN_0050f6f0` remains **U-2**.
+  via `FUN_0050f6f0`. The gate selects the applier — matching `method == [npc+0x4c]`
+  teleports via `FUN_0050f2e0`, non-matching walks via `0x50f805..0x50fafc` — and
+  **both branches position the entity** (corrected `2026-11-12` by `Task-11-05-14`
+  L-1; the earlier "only when the gate matches" wording was wrong). The `map_x`/`map_y`
+  names are MPS pixel coordinates, not cell indices: `FUN_00553840` converts with
+  `x >> 9` / `y >> 10`.
+- The `[npc+0x4c] == method` applier selection inside `FUN_0050f6f0` remains **U-2**
+  (owned by `Task-11-05-14`): both branches also set entity flag `0x1000000` and call
+  `FUN_0049d170(npc, 0xd, …)`; the walk branch additionally sets `0x800000` and binds
+  `KNpc+0x50/+0x4c/+0x58`. Rust teleports unconditionally and models none of these
+  side effects.
 - `0x23` carries **no** five-element series and **no** custom title; title arrives only through
   `0x24` `+0x10b`.
 - **Remediated `2026-11-11` (`Task-11-05-03`):** the Rust `S2cPlayerNormalSync` now names `+0x8c`
@@ -751,7 +759,7 @@ none may be guessed into code.
 | # | Question | Evidence so far | Next probe | Owner |
 | :---: | :--- | :--- | :--- | :--- |
 | **U-1** | What are attributes 2/3 on the player-template `+0x200` container (`0x23` `+0x3f`/`+0x43`)? | `0x004e2e3f..0x004e2e68` writes; `0x48e320`/`0x500da0` container API | Dump `FUN_00500da0`/`FUN_0048e320` readers; compare with the `SO2GameSvrD` packer | `Task-11-05-02` |
-| **U-2** | Does the `[npc+0x4c] == method` gate in `FUN_0050f6f0` hold for a freshly created local player? | `0x0050f7c8` compare; `0x00495660`→`FUN_00494f90` constructor sets `+0x4c` | Dump `FUN_00494f90` `+0x4c` initialization | `Task-11-05-04` |
+| **U-2** | Does the `[npc+0x4c] == method` gate in `FUN_0050f6f0` hold for a freshly created local player? | `0x0050f7c8` compare; `0x00495660`→`FUN_00494f90` constructor sets `+0x4c` | Dump `FUN_00494f90` `+0x4c` initialization and determine whether a fresh local player takes the teleport (`FUN_0050f2e0`) or the walk (`0x50f805..0x50fafc`) branch; do not guess | `Task-11-05-14` |
 | **U-3** | Is attr 2 "current life" in absolute units (`0x23`) or percent (`0x25`/`0x6d` byte)? | `0x25`: attr 1 = 100 + attr 2 = byte; `0x23`: attr 2 = dword, no attr 1 | HP-bar getter that reads attr 2 / attr 1 | `Task-11-05-07` |
 | **U-4** | `0x24` `+0x18`: figure id or five-element series for NPCs? | Same `npc+0xa8` slot; `FUN_00495660` figure writer; `0x004f0904` appearance-table reader; `0x51e0c2` stores `figure+1` into a resource lookup | Server-side `0x24` packer or the full `npc+0xa8` reader set | `Task-11-05-07` |
 | **U-5** | Semantics of `FUN_004aa8a0` / `FUN_004aa660(npc,4,-1)` (cmd 8) | Call sites only (`0x004a2d2c`, `0x004a2d3b`) | Disassemble both helpers | `Task-11-05-06` |

@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 7/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02, Task-11-05-10..12 for Task-11-05-03, Task-11-05-13..14 for Task-11-05-04, Task-11-05-15..17 for Task-11-05-05, and Task-11-05-18 for Task-11-05-15; Task-11-05-08, Task-11-05-09, Task-11-05-10..13 and Task-11-05-15..18 are completed, the remaining remediation task is the LOW batch 14; the Task-11-05-07, Task-11-05-13 and Task-11-05-17 fix reviews found only documentation/comment issues, fixed in-review)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 7/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02, Task-11-05-10..12 for Task-11-05-03, Task-11-05-13..14 for Task-11-05-04, Task-11-05-15..17 for Task-11-05-05, and Task-11-05-18 for Task-11-05-15; Task-11-05-08, Task-11-05-09, Task-11-05-10..14 and Task-11-05-15..18 are completed, the remaining work is the planned Task-11-06/07 visual-bridge and tick tasks; the Task-11-05-07, Task-11-05-13 and Task-11-05-17 fix reviews found only documentation/comment issues, fixed in-review)`
 > - **Last Updated:** `2026-11-12`
 
 ---
@@ -139,7 +139,7 @@ The review found one new field-map defect in the same handler plus Low documenta
 | Sub-Task | Finding | Task Title | Priority | Est. Hours | Status | Specification File |
 | :---: | :---: | :--- | :---: | :---: | :---: | :--- |
 | **TASK-11-05-13** | M-1 | `0x23` `+0x3d` State-Flags Remap — Apply the Login Player State Word | `P1` | `2.0h` | `[x] Completed` | [`Task-11-05-13.md`](Task-11-05-13.md) |
-| **TASK-11-05-14** | L1–L4 | LOW Batch — U-2 Wording, `SetMpsPos` Side-Effect Debt, Failure Doc & Tracking | `P2` | `1.0h` | `[ ] Planned` | [`Task-11-05-14.md`](Task-11-05-14.md) |
+| **TASK-11-05-14** | L1–L4 | LOW Batch — U-2 Wording, `SetMpsPos` Side-Effect Debt, Failure Doc & Tracking | `P2` | `1.0h` | `[x] Completed` | [`Task-11-05-14.md`](Task-11-05-14.md) |
 
 **Recommended order:** `13 → 14` (rename/apply the `state_flags` field first; the doc-only batch then
 uses the final names). `13` is the only task touching `S2cPlayerNormalSync`; `14` touches
@@ -217,8 +217,8 @@ findings/tasks; the missing wiring inventory was fixed in-review. See the existi
 re-disassembled binary evidence and passing workspace/clippy/scoped-fmt checks.
 Task counts are unchanged.
 
-Recommended order: remaining LOW batch 14 → 06 (U-8 probe/shared consumer) → 07 (app ingress/diagnostics).
-FEAT-11 totals: 25 tasks, 22 completed, 0 in progress, 3 planned.
+Recommended order: remaining `06` (U-7/U-8/U-9 probe + shared consumer) → `07` (app ingress/diagnostics).
+FEAT-11 totals: 25 tasks, 23 completed, 0 in progress, 2 planned.
 
 **Task-11-05-09 fix review (`2026-11-12`):** accepted within its tests/documentation scope;
 one wording correction fixed in-review. Triage and validation are in its existing §6 log.

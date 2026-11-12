@@ -295,12 +295,18 @@ impl WorldSyncHandler {
 
     /// `0x23` `S2C_PlayerNormalSync` (`VA 0x004e2a90`): creates/binds the singleton local
     /// `Player` and applies the login position. When **both** `+0x35`/`+0x39` dwords are
-    /// non-negative the client calls `FUN_0050f6f0` → `FUN_0050f2e0` (`SetMpsPos`,
-    /// `VA 0x004e2e70..0x004e2eb1`, `VA 0x0050f7c8..0x0050f7de`), so the handler applies
-    /// them through `WorldState::set_entity_mps_pos` (`Task-11-05-04`); `FUN_00553840`
-    /// converts them with `x >> 9` / `y >> 10`, so they are **MPS pixel coordinates**,
-    /// not cell indices. A negative axis skips the position write entirely (client `jl`
-    /// per axis) and the entity stays at the default `MapCellCoord` until the first `0x25`.
+    /// non-negative the client calls `FUN_0050f6f0` with the `method` from the manager
+    /// vtable (`VA 0x004e2e70..0x004e2eb1`): the gate selects the applier — a matching
+    /// `method == [npc+0x4c]` teleports via `FUN_0050f2e0` (`SetMpsPos`,
+    /// `VA 0x0050f7c8..0x0050f7de`), otherwise the `0x50f805..0x50fafc` walk branch
+    /// positions through the same `FUN_00553840` conversion — so **both branches
+    /// position the entity** (`Task-11-05-14` L-1). The Rust handler teleports
+    /// unconditionally through `WorldState::set_entity_mps_pos` (`Task-11-05-04`);
+    /// `FUN_00553840` converts with `x >> 9` / `y >> 10`, so they are **MPS pixel
+    /// coordinates**, not cell indices. A negative axis skips the position write
+    /// entirely (client `jl` per axis): a fresh spawn stays at the default
+    /// `MapCellCoord`, while a duplicate keeps its previous position
+    /// (`player_normal_sync_negative_update_keeps_previous_position`).
     ///
     /// The identity header carries three distinct bytes (`sex`/`figure`/`level`); **no
     /// five-element series is transmitted by `0x23`**, so `series` is never derived here
@@ -441,26 +447,43 @@ impl WorldSyncHandler {
     }
 
     /// Applies the `0x23` login position (`+0x35`/`+0x39`, **MPS pixel coordinates**)
-    /// to the local player (`Task-11-05-04`).
+    /// to the local player (`Task-11-05-04`; wording corrected by `Task-11-05-14`).
     ///
     /// The client skips the write when **either** axis is negative (`cmp …,0x0` + `jl`
     /// per axis, `VA 0x004e2e70..0x004e2eb1`) and otherwise forwards the pair through
-    /// `FUN_0050f6f0` → `FUN_0050f2e0` (`SetMpsPos`, `VA 0x0050f7c8..0x0050f7de`).
+    /// `FUN_0050f6f0`. The gate selects the applier: a matching `method == [npc+0x4c]`
+    /// teleports via `FUN_0050f2e0` (`VA 0x0050f7c8..0x0050f7de`); the non-matching
+    /// branch walks via `0x50f805..0x50fafc`. **Both branches position the entity**;
+    /// the earlier "only when the gate matches" wording was wrong.
     /// `FUN_00553840` converts with `x >> 9` / `y >> 10`, which is exactly the canonical
     /// `jx2_render::coords::mps_to_map` used inside [`WorldState::set_entity_mps_pos`]
     /// (single source of truth — no second conversion here).
     ///
-    /// Failures (e.g. `0x23` arrives before `0x22` and the window is not ready, or an
-    /// out-of-range coordinate) are logged and leave the default coordinate in place;
-    /// the entity is never dropped and no fallback region is invented.
+    /// Client side effects not modelled here (shared `SetMpsPos` debt, also present
+    /// on the `0x25` snap path): both branches set entity flag `0x1000000` and call
+    /// `FUN_0049d170(npc, 0xd, …)` (`VA 0x0050f606..0x0050f62f`); the walk branch
+    /// additionally sets `0x800000` and binds `KNpc+0x50/+0x4c/+0x58`
+    /// (`VA 0x50f931..0x50fa90`).
+    /// TODO(FEAT-11-05-14): decide teleport-vs-walk fidelity and model these side
+    /// effects (U-2 owns the first-login `FUN_00494f90` `+0x4c` probe).
+    ///
+    /// The local-player window is recentered around the destination inside
+    /// `set_entity_mps_pos` (the client assumes the `0x22` window; `FUN_0050f6f0`
+    /// does not `LoadMap`), and `mps_to_map` keeps every i32 pair in-grid, so there
+    /// is no window-not-ready/out-of-range failure path to document here; the only
+    /// error is a stale `EntityKey`, which cannot occur for the just-spawned/bound
+    /// local player and is logged without dropping the entity.
     fn apply_login_position(
         &mut self,
         world: &mut WorldState,
         key: EntityKey,
         p: &S2cPlayerNormalSync,
     ) {
-        // TODO(FEAT-11-05-04): the client gates the 0x23 position on
-        // `method == [npc+0x4c]` (VA 0x0050f7c8, U-2). The method tag is not modelled;
+        // TODO(FEAT-11-05-14): the client selects the 0x23 applier on
+        // `method == [npc+0x4c]` (VA 0x0050f7c8, U-2): matching teleports via
+        // FUN_0050f2e0, non-matching walks via 0x50f805..0x50fafc; both branches
+        // position the entity and share the 0x1000000/0xd side effects (walk adds
+        // 0x800000 + KNpc+0x50/+0x4c/+0x58). The method tag is not modelled;
         // applying unconditionally is a documented deviation.
         if p.map_x < 0 || p.map_y < 0 {
             return;
