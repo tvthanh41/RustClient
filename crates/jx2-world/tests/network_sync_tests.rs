@@ -263,7 +263,9 @@ fn player_normal_sync_maps_absolute_life_to_percent() {
 
 /// AC-3: `on_player_normal_sync` stores the raw `sex`/`figure` bytes and the `level`
 /// byte (as `u16`) on the local entity, including through the duplicate-packet update
-/// path and the `0x24`-spawned remote-entity bind path.
+/// path. The `0x24`-spawned remote-entity bind path is exercised separately by
+/// `player_normal_sync_duplicate_updates_position`; this test covers the spawn and
+/// in-place update paths.
 #[test]
 fn player_normal_sync_maps_sex_figure_level() {
     let mut world = WorldState::new(test_templates());
@@ -546,6 +548,9 @@ fn player_normal_sync_does_not_fabricate_series() {
 /// then the `+0x3d` bit `0x1` overwrites it last-write-wins (`Task-11-05-13`).
 /// Here the helper's male bit wins over the anomalous raw `7`, so the entity ends
 /// male while `from_wire(7)` stays `None` (the raw byte was never a wire value).
+/// The raw assignment is **not observable at this seam** after the overwrite; this
+/// test proves the overwrite and the anomalous byte, not the intermediate value
+/// (`player_normal_sync_state_flags_sex_overrides` proves the ordering).
 #[test]
 fn player_normal_sync_keeps_anomalous_sex_raw() {
     let mut world = WorldState::new(test_templates());

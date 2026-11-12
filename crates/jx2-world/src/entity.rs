@@ -296,10 +296,14 @@ pub struct WorldEntity {
     /// `0x23` `+0x3d` bit `0x1000` mirrored from the state-flags word: the client
     /// writes `KNpc+0x3a18 = 1/0` and calls `FUN_004fc9d0(KNpc+0xe64, 1/0)`
     /// (`z_unpacked.exe` `VA 0x0050ac49..0x0050ac8b`, `Task-11-05-13`). No
-    /// renderer object exists yet, so the bit is stored raw here.
-    /// `TODO(FEAT-11-06A)`: consumed by the FEAT-11-06 visual bridge (render
-    /// visibility), which must also cover the `0x8`/`0x10`/`0x100` refresh
-    /// callbacks (`FUN_004fb1b0`, `FUN_0055bd40`, `FUN_004a0e00`).
+    /// renderer object exists yet, so the bit is stored as a boolean here.
+    ///
+    /// **Caveat (`2026-11-12` fix review):** the writer proves only that the field
+    /// stores the boolean the renderer receives; it does **not** prove that set
+    /// (`1`) means hidden rather than visible. The field name is a hypothesis, not
+    /// a measured semantic. `TODO(FEAT-11-06A)`: FEAT-11-06 must verify the polarity
+    /// before consuming this field; the same hand-off owns the `0x8`/`0x10`/`0x100`
+    /// refresh callbacks (`FUN_004fb1b0`, `FUN_0055bd40`, `FUN_004a0e00`).
     pub hidden_by_state_flag: bool,
     /// Attribute `0xc1` word at `+0x5f8` (read as `entity + 0x5f8`).
     ///

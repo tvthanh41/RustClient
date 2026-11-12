@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 7/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02, Task-11-05-10..12 for Task-11-05-03, Task-11-05-13..14 for Task-11-05-04, Task-11-05-15..17 for Task-11-05-05; Task-11-05-10..11 and Task-11-05-13 are completed, the remaining remediation tasks are open; the Task-11-05-07 fix review found only documentation/comment issues, fixed in-review)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 7/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02, Task-11-05-10..12 for Task-11-05-03, Task-11-05-13..14 for Task-11-05-04, Task-11-05-15..17 for Task-11-05-05; Task-11-05-10..11 and Task-11-05-13 are completed, the remaining remediation tasks are open; the Task-11-05-07 and Task-11-05-13 fix reviews found only documentation/comment issues, fixed in-review)`
 > - **Last Updated:** `2026-11-12`
 
 ---
@@ -153,6 +153,16 @@ helper (13 masks set/clear, sex last-write-wins + log, `hidden_by_state_flag` +
 clippy `-D warnings` / fmt green (see [`Task-11-05-13.md`](Task-11-05-13.md) §5–§6). Only
 `L1–L4` (`Task-11-05-14`) remain open from this fix review.
 
+**Update `2026-11-12` (fix review):** [`TASK-11-05-13`](Task-11-05-13.md) is **accepted** after an
+independent re-derivation from both canonical binaries (client `0x23` read/call order + the
+`FUN_0050ab70` 15-bit map; server `FUN_0064e624` inverse map + `+0x3d` store). AC-1..AC-6 met;
+gates re-run green (14/6/34 targeted, full workspace, workspace clippy `-D warnings`, fmt). Five
+documentation/comment-only findings were **fixed in-review** (test-doc bind-path claim, anomalous-raw
+overclaim, `entity.rs` raw/bool + polarity caveat, bit `0x8000` and player-kind-gate precision); no
+code behavior changed and **no new task** was opened, so the task counts do not move. Caveat: the
+`hidden_by_state_flag` polarity is a hypothesis owned by `TODO(FEAT-11-06A)`; the in-session
+verdict is recorded in `Task-11-05-13.md` §6.
+
 ### 2.6 Task-11-05-05 Fix-Review Remediation (`Task-11-05-15..17`, added `2026-11-11`)
 
 Fix review of commit `2f04e33` (no separate review document) — the `0x25` non-local flag trio and the
@@ -198,6 +208,23 @@ Gates re-run green (31/13 targeted, workspace/clippy/fmt). One Low doc-only find
 `MASTER_TASK_INDEX` TOTAL Completed cell read `86` where the per-feature rows sum to `85` (a `+1`
 drift carried since the `Task-11-05-17` recomputation) — was **fixed in-review** per framework
 §6.1 (no sub-task).
+
+### 2.9 Task-11-05-13 Fix Review (`2026-11-12`)
+
+Fix review of commit `af9d10e` — the `0x23` `+0x3d` state-flags remap is **accepted**. The canonical
+`z_unpacked.exe` and `SO2GameSvrD_unpacked.bin` digests were re-verified; the client read/call order
+(`VA 0x004e2bde` sex, `0x004e2daa` word read, `0x004e2dbc` `FUN_0050ab70` call, `0x004e2e70` position)
+and the full 15-bit map, the server inverse map (`FUN_0064e624`, `VA 0x0064e646..0x0064e7ff`) and the
+`+0x3d` store (`VA 0x0064907a`) were re-disassembled exactly as cited. AC-1..AC-6 met; gates are green
+(14/6/34 targeted, full `cargo test --workspace`, workspace clippy `-D warnings`, fmt). The review
+found only documentation/comment issues, **fixed in-review** per framework §6.1 (no sub-task): the
+stale bind-path claim in `player_normal_sync_maps_sex_figure_level`; the AC-3/DoD overclaim that the
+anomalous-sex test proves the raw `+0x07` path (the raw value is overwritten and intentionally
+unobservable at the seam); the `entity.rs` "stored raw" wording plus the unproven
+`hidden_by_state_flag` polarity; and the missing notes for reserved bit `0x8000` and the
+`KNpc+0x108 == 5` gate on bits `0x8`/`0x1000`. The `0x1000` polarity caveat remains owned by
+`TODO(FEAT-11-06A)`. No new task, no count movement; the in-session verdict and evidence are
+recorded in `Task-11-05-13.md` §6.
 
 ---
 

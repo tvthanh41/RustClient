@@ -1273,6 +1273,17 @@ impl WorldSyncHandler {
 /// | `0x2000` | flag `0x8000` | `VA 0x0050ad10..0x0050ad22` |
 /// | `0x4000` | flag `0x20000000` | `VA 0x0050ace3..0x0050acf5` |
 ///
+/// Bit `0x8000` has **no observed mapping** in either binary: `FUN_0050ab70` tests
+/// only bits `0x0001..0x4000`, and the server packer `FUN_0064e624` never adds
+/// `0x8000`. It stays reserved/ignored and must not be assigned a meaning.
+///
+/// Bits `0x0008` and `0x1000` are inside the client's `KNpc+0x108 == 5` player-kind
+/// gate (`VA 0x0050abb2` jumps over both). The helper is reached only from the `0x23`
+/// paths, where `entity.kind` is set to `NpcKind::Player` before the call, so the gate
+/// holds by construction; any future caller must preserve that invariant. Bit `0x1000`
+/// is stored in [`WorldEntity::hidden_by_state_flag`], whose polarity is a hypothesis
+/// owned by `TODO(FEAT-11-06A)` (see the field doc).
+///
 /// The `0x8` block additionally refreshes `KNpc+0x2dc` via `FUN_004fb1b0` and calls
 /// `FUN_004a0e00` on change; bit `0x10` additionally calls
 /// `FUN_0055bd40(arg2+0x5d78)` when the handler's second argument is non-null
