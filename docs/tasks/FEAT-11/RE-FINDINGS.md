@@ -486,7 +486,11 @@ Inside `s2c_NpcPosMinSync` (`0x25`, `VA 0x004e4c3a..0x004e4e9d`). `s2c_NpcMinSyn
 | `+0x1ec` | `m_szStallName` | `[char; 40]` | Player stall advertisement text |
 | `+0x214` | `m_szTongName` | `[char; 36]` | Guild/Tong name |
 | `+0x238` | `m_szTongTitle` | `[char; 36]` | Guild/Tong rank title |
-| `+0x294..+0x2f0` | `m_HelmType..m_HorseType` | `u16` / `i32` | Paperdoll equipment IDs & `m_bRideHorse` (`+0x2f0`), forwarded to `m_DataRes` via `KNpc::SetEquipItem` (`VA 0x004abc40`) |
+| `+0x294..+0x2ac` | **unmapped** | — | No verified writer; keep as an explicit unknown (see correction note below; tracked by `Task-11-05-11`, consumer probe owned by `Task-11-05-12` U-7 for the adjacent slot) |
+| `+0x2ac..+0x2cc` | secondary-name slot (`KNpc+0x2ac`) | `[char; 32]` | Written by `FUN_004abc00` from both `0x23` `+0xcc` (`VA 0x004e2eec..0x004e2ef8`) and `0x24` `+0xcb` (`VA 0x004e3a15`); `strncpy(32)` + forced NUL at `+0x2cb` ⇒ ≤31 characters |
+| `+0x2cc..+0x2f2` | `m_HelmType..m_HorseType` (paperdoll IDs) & `m_bRideHorse` | `u16` / `u8` / `u16` | Paperdoll equipment IDs starting at `+0x2cc`, forwarded to `m_DataRes` via `KNpc::SetEquipItem` (`VA 0x004abc40`): `FUN_004a9820` writes `+0x2cc`/`+0x2ce`/`+0x2d0`/`+0x2dc` (`VA 0x004a986f..0x004a98a1`), `FUN_004a9930` writes `+0x2d2`/`+0x2d4`/`+0x2d6` (`VA 0x004a9976..0x004a9998`), `FUN_004a99f0` writes `+0x2d8` (word) / `+0x2da` (byte) (`VA 0x004a9a0c..0x004a9a1c`), `FUN_004a9a60` writes `+0x2e0+2i`/`+0x2e4+2i`/`+0x2e8+2i` (`VA 0x004a9aab..0x004a9adc`), `KNpc::SetEquipItem` writes `+0x2ee` (byte) / `+0x2ef` (byte) / `+0x2f0` (word) (`VA 0x004abc65..0x004abc7e`) |
+
+- **Correction `2026-11-11` (`Task-11-05-11`, M-2):** ~~the previous row claimed the paperdoll block was `+0x294..+0x2f0` (`m_HelmType..m_HorseType`).~~ That lower bound was **wrong**: it swallowed the verified 32-byte secondary-name buffer at `+0x2ac..+0x2cb` (written by `FUN_004abc00`, `VA 0x004abc0f..0x004abc33`, forced NUL at `+0x2cb`), while every paperdoll setter starts at `+0x2cc` (see the five setter `VA`s above). The equipment block is therefore `+0x2cc..+0x2f2`; `+0x294..+0x2ac` has no verified writer and stays an explicit unknown. `§3.7` (the `0x23`/`0x24` string slots) is unchanged and remains the authority for `+0x2ac`.
 | `+0xe64` | `m_DataRes` | `KNpcRes` | Visual paperdoll/sprite renderer instance |
 | `+0x33a0..+0x33af` | `m_Command` | `KCommand` | `CmdKind: u32`, `Param_X: i32`, `Param_Y: i32`, `Param_Z: i32` |
 | `+0x33f4` | `m_szTitle` | `[char; 32]` | Custom overhead title |
@@ -736,6 +740,7 @@ These are intentionally **not** guessed into the specs; FEAT-11 scopes them out 
 | `TODO(FEAT-11-01A)` | `update_c.pak` `npcs.txt` is ASCII-hex/encoded; VFS returns it verbatim | Load `settings_c.pak` â†’ `settings.pak`; defer `update_c` decoding |
 | `TODO(FEAT-11-01B)` | `npcs.txt` columns `7..9` timing semantics, col 24 AI type, col 38 drop count, `STR_*` name resolution via `npc_replace_name_*.txt` | Parse only verified columns; leave others unparsed |
 | `TODO(FEAT-11-01C)` | Run/jump speeds, stature, attack/cast/hurt frames for NPC templates | Use engine fallbacks (`12/20`, `0`, `12/10/20`) and document them |
+| `Task-11-05-11 gap` | `KNpc +0x294..+0x2ac` (24 bytes) has no verified writer; the adjacent `+0x2ac..+0x2cc` secondary-name slot and `+0x2cc..+0x2f2` paperdoll block are verified (§6.2 correction `2026-11-11`) | Keep `+0x294..+0x2ac` as an explicit unknown; FEAT-14/16 must not read it as paperdoll data |
 
 ### 9.1 Open Unknowns from the Third Review & Fix Reviews (`2026-11-11`)
 

@@ -6,8 +6,8 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 7/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02, Task-11-05-10..12 for Task-11-05-03, Task-11-05-13..14 for Task-11-05-04, Task-11-05-15..17 for Task-11-05-05; Task-11-05-10 is completed, the remaining remediation tasks are open; the Task-11-05-07 fix review found only documentation/comment issues, fixed in-review)`
-> - **Last Updated:** `2026-11-11`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 7/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02, Task-11-05-10..12 for Task-11-05-03, Task-11-05-13..14 for Task-11-05-04, Task-11-05-15..17 for Task-11-05-05; Task-11-05-10..11 are completed, the remaining remediation tasks are open; the Task-11-05-07 fix review found only documentation/comment issues, fixed in-review)`
+> - **Last Updated:** `2026-11-12`
 
 ---
 
@@ -113,10 +113,17 @@ seam test `npc_normal_sync_empty_title_preserves_existing_title`; 31/31 `network
 workspace/clippy/fmt green (see [`Task-11-05-10.md`](Task-11-05-10.md) §5.2). `M-2` and `L1–L4`
 remain open.
 
+**Update `2026-11-12`:** `TASK-11-05-11` (M-2) is **completed** — `RE-FINDINGS.md` §6 now lists the
+`+0x2cc..+0x2f2` paperdoll block (all five setter `VA`s), the `+0x2ac..+0x2cc` secondary-name row
+(`FUN_004abc00`, both producers), and `+0x294..+0x2ac` as an explicit unknown, with a dated
+correction preserving the old `+0x294..+0x2f0` wording; the gap is also recorded in §9 and in
+`INDEX.md` §5, and `Task-11-05-03` §0 links here. Only `L1–L4` (`Task-11-05-12`) remain open
+from this fix review.
+
 | Sub-Task | Finding | Task Title | Priority | Est. Hours | Status | Specification File |
 | :---: | :---: | :--- | :---: | :---: | :---: | :--- |
 | **TASK-11-05-10** | M-1 | `0x24` `+0x10b` Title Copy — Restore the Client's Non-Empty Guard | `P1` | `1.0h` | `[x] Completed` | [`Task-11-05-10.md`](Task-11-05-10.md) |
-| **TASK-11-05-11** | M-2 | `KNpc` Field Map Correction — Paperdoll Equipment Starts at `+0x2cc`, Not `+0x294` | `P1` | `1.5h` | `[ ] Planned` | [`Task-11-05-11.md`](Task-11-05-11.md) |
+| **TASK-11-05-11** | M-2 | `KNpc` Field Map Correction — Paperdoll Equipment Starts at `+0x2cc`, Not `+0x294` | `P1` | `1.5h` | `[x] Completed` | [`Task-11-05-11.md`](Task-11-05-11.md) |
 | **TASK-11-05-12** | L1–L4 | LOW Batch — Consumer Anchor/`U-7`, Copy Semantics, Guard Deviation, Index Totals | `P2` | `1.5h` | `[ ] Planned` | [`Task-11-05-12.md`](Task-11-05-12.md) |
 
 **Recommended order:** `11 → 12` (the evidence map, then the docs batch). `11` and `12` both touch
@@ -286,6 +293,7 @@ These are tracked as code TODOs (see [`RE-FINDINGS.md`](RE-FINDINGS.md) §9) and
     `VA 0x004ae23f..0x004ae26f` (candidate predicate: "same non-zero mode"). Probe its caller chain and
     name the behaviour before any consumer is claimed; do not model the comparison in `sync.rs`.
 - `TODO(FEAT-13-BUFFS)` — buff/aura container and the cmd-8 purge ranges `0x96..0x9a` / `0x9b..0xa3` (`Task-11-05-06`); consume `DEATH_PURGE_BUFF_ID_RANGES` in FEAT-13.
+- `KNpc +0x294..+0x2ac` gap (`Task-11-05-11`, `2026-11-11`) — 24 bytes with no verified writer between the tong-title block and the `+0x2ac` secondary-name slot; the paperdoll block starts at `+0x2cc`. Keep as an explicit unknown; FEAT-14/16 must not read it as `m_HelmType`.
 - `TODO(FEAT-11-06-ANIM)` / `TODO(FEAT-11-06A/B)` — missing `LogicalAction` clips, template-derived frame counts (cmd `5/6/7/9/14` currently use 18), pet-master resolution, peace-mode source, and consumption of the mirrored `flags2`/`doing_hint`/`aux_33dc`/command/skill fields.
 - `TODO(FEAT-12-OBJECTS-MISSILES)` — `0x2b..0x2f` object/missile codecs.
 - `TODO(FEAT-14-EQUIP)` — equipment raw → paperdoll slot mapping.
