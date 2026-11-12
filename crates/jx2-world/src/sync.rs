@@ -370,7 +370,7 @@ impl WorldSyncHandler {
             duration_ticks: 0,
             min_flags: NpcMinFlags::default(),
             subworld_index: 0,
-            flags2: 0,
+            mode_val: 0,
             doing_hint: 0,
             hint_value: 0,
             aux_33dc: 0,
@@ -600,9 +600,12 @@ impl WorldSyncHandler {
 
         let target = WorldMpsCoord::new_2d(p.position.mps_x as i32, p.position.mps_y as i32);
 
-        // `flags2` is stored at `+0xf8` for every entity (`VA 0x004e4914`).
+        // `mode_val` nibble `(flags2 >> 1) & 0xf` is stored at `+0xf8` for every
+        // entity (`VA 0x004e4911..0x004e4918`, stored as a WORD); wire bit 0
+        // (`flag0`) is transient and drives only the attr `0xc1` bit `0x2` gate.
+        // `TODO(FEAT-11-05-17)`: U-9 owns the `+0xf8` reader probe.
         if let Some(entity) = world.get_mut(key) {
-            entity.flags2 = p.flags2;
+            entity.mode_val = ((p.flags2 >> 1) & 0xf) as u8;
         }
 
         // life/dir/flag-trio are applied only to non-local entities; `dir` additionally
@@ -1224,7 +1227,7 @@ impl WorldSyncHandler {
             duration_ticks: 0,
             min_flags: NpcMinFlags::default(),
             subworld_index: 0,
-            flags2: 0,
+            mode_val: 0,
             doing_hint: 0,
             hint_value: 0,
             aux_33dc: 0,

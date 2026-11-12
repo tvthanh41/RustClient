@@ -386,7 +386,7 @@ packer or a render-path reader before renaming.
   `+0x35`/`+0x39` dwords, `+0x3d` word → `FUN_0050ab70`, `+0x10d` dword → `npc+0x264`.
 - `0x25` snap model: 200/400 thresholds (`0x4e4c40..0x4e4c6f`, `0x4e4da1`), region/flag-`0x10`/
   attr-`0xc1&8` gates, move-to window `|Δ| > 50 && doing == 0` (`0x4e4d29..0x4e4d91`),
-  `flags2` word → `[npc+0xf8]` (`0x4e4914`), attr `0xc1` bit `0x2` from `flags2` bit 0 and bit
+  `mode_val` nibble `(flags2 >> 1) & 0xf` → `[npc+0xf8]` (`0x4e4918`) **[superseded `2026-11-12` by `Task-11-05-17`: raw-word wording corrected]**, attr `0xc1` bit `0x2` from `flags2` bit 0 and bit
   `0x4000` from `(flags2 >> 1) & 0xf` (`0x4e49a3..0x4e4a24`), camp `flags1 & 7` → attr `0x9b`
   (`0x4e4e9d..0x4e4eb8`), hint/val8 decode (`0x4e4886..0x4e48a3`), hint 2 → flag `0x8000` +
   `[npc+0x33dc]` (`0x4e4bc1..0x4e4bd4`).

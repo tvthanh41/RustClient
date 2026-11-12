@@ -201,7 +201,7 @@ impl WorldState {
             duration_ticks: 0,
             min_flags: Default::default(),
             subworld_index: 0,
-            flags2: 0,
+            mode_val: 0,
             doing_hint: 0,
             hint_value: 0,
             aux_33dc: 0,

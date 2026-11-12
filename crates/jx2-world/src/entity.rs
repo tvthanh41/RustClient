@@ -332,9 +332,13 @@ pub struct WorldEntity {
     /// [`crate::WorldState`] model keeps this at `0` for attached entities;
     /// `TODO(FEAT-11-02B)` tracks a real detached (`-1`) producer.
     pub subworld_index: i32,
-    /// `0x25` `flags2` word stored at `+0xf8` (`VA 0x004e4914`).
-    /// `TODO(FEAT-11-06A)`: consumed by the relation/nameplate layer.
-    pub flags2: u16,
+    /// `0x25` stores `(flags2 >> 1) & 0xf` — the `mode_val` nibble — at `KNpc+0xf8`
+    /// (`VA 0x004e4918`, stored as a WORD); wire bit 0 (`flag0`) is transient and
+    /// only drives the attr `0xc1` bit `0x2` gate (`VA 0x004e49b9..0x004e49d9`); a
+    /// reset path zeroes the word (`VA 0x0049bf56`).
+    /// `TODO(FEAT-11-05-17)`: U-9 owns the `KNpc+0xf8` reader probe (comparison
+    /// helper at `VA 0x004ae23f..0x004ae26f`); consumed by the relation/nameplate layer.
+    pub mode_val: u8,
     /// `0x25` `doing_hint` (`flags1 >> 12 & 0xf`) and its `val8`
     /// (`flags1 >> 8 & 0xf`) payload. `hint == 2` sets [`Self::entity_flags`]
     /// bit `0x8000` and stores `val8` in [`Self::aux_33dc`]; `hint == 1` applies

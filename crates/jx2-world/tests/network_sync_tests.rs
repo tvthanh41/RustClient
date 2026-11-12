@@ -1936,7 +1936,7 @@ fn pos_min_state_flags_and_secondary_gates() {
     let entity = world.get(world.get_by_dw_id(30).unwrap()).unwrap();
     assert_ne!(entity.attr_c1 & 0x2, 0);
     assert_ne!(entity.attr_c1 & 0x4000, 0);
-    assert_eq!(entity.flags2, 1 | (3 << 1));
+    assert_eq!(entity.mode_val, 3);
 
     deliver(
         &mut world,
@@ -2070,6 +2070,74 @@ fn pos_min_state_flags_and_secondary_gates() {
     assert_ne!(entity.entity_flags & 0x4_0000, 0);
     assert_ne!(entity.entity_flags & 0x10, 0);
     assert_eq!(entity.camp, 3);
+}
+
+#[test]
+fn pos_min_stores_mode_nibble() {
+    // TASK-11-05-17 AC-2: `0x25` stores only the 4-bit `mode_val` nibble
+    // `(flags2 >> 1) & 0xf` at `KNpc+0xf8` (`VA 0x004e4911..0x004e4918`,
+    // stored as a WORD); wire bit 0 (`flag0`) is transient and never reaches
+    // `+0xf8`. The nibble is stored for local and non-local entities alike
+    // (the store precedes the non-local gate).
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::new();
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(40, (4 << 16) | 1, 100, 100, "Mob", 4, 0, 100, 0, 0),
+        0,
+    );
+    deliver(&mut world, &mut handler, player_sync(41, "Local"), 0);
+
+    // Nibble values round-trip for a non-local entity.
+    for (flags2, expected) in [
+        (1u16, 0u8),
+        (3u16 << 1, 3u8),
+        (5u16 << 1, 5u8),
+        (15u16 << 1, 15u8),
+    ] {
+        deliver(
+            &mut world,
+            &mut handler,
+            pos_min_full(40, 100, 100, 90, 0, 0x10, flags2, false),
+            1,
+        );
+        let entity = world.get(world.get_by_dw_id(40).unwrap()).unwrap();
+        assert_eq!(entity.mode_val, expected, "flags2 0x{flags2:04x}");
+    }
+
+    // `flag0`-only packet stores nibble 0 but still sets attr `0xc1` bit `0x2`.
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min_full(40, 100, 100, 90, 0, 0x10, 1, false),
+        2,
+    );
+    let entity = world.get(world.get_by_dw_id(40).unwrap()).unwrap();
+    assert_eq!(entity.mode_val, 0);
+    assert_ne!(entity.attr_c1 & 0x2, 0);
+    assert_eq!(entity.attr_c1 & 0x4000, 0);
+
+    // Nibble > 0 sets attr `0xc1` bit `0x4000`; zero clears it.
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min_full(40, 100, 100, 90, 0, 0x10, 5 << 1, false),
+        3,
+    );
+    let entity = world.get(world.get_by_dw_id(40).unwrap()).unwrap();
+    assert_eq!(entity.mode_val, 5);
+    assert_ne!(entity.attr_c1 & 0x4000, 0);
+
+    // Local player stores the nibble too.
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min_full(41, 100, 100, 90, 0, 0x10, 7 << 1, false),
+        4,
+    );
+    let local = world.get(world.get_by_dw_id(41).unwrap()).unwrap();
+    assert_eq!(local.mode_val, 7);
 }
 
 #[test]

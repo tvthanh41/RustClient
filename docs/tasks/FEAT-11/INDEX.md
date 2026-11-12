@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 7/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02, Task-11-05-10..12 for Task-11-05-03, Task-11-05-13..14 for Task-11-05-04, Task-11-05-15..17 for Task-11-05-05; Task-11-05-10..11, Task-11-05-13 and Task-11-05-16 are completed, the remaining remediation tasks are open; the Task-11-05-07 and Task-11-05-13 fix reviews found only documentation/comment issues, fixed in-review)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 7/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02, Task-11-05-10..12 for Task-11-05-03, Task-11-05-13..14 for Task-11-05-04, Task-11-05-15..17 for Task-11-05-05; Task-11-05-10..11, Task-11-05-13 and Task-11-05-16..17 are completed, the remaining remediation tasks are open; the Task-11-05-07 and Task-11-05-13 fix reviews found only documentation/comment issues, fixed in-review)`
 > - **Last Updated:** `2026-11-12`
 
 ---
@@ -178,16 +178,24 @@ gap; both passes are logged in [`Task-11-05-05.md`](Task-11-05-05.md) §6.
 | :---: | :---: | :--- | :---: | :---: | :---: | :--- |
 | **TASK-11-05-15** | M-1 | `0x25` `flags1` Bit 3 — Player State Flag & `KNpcRes` Mode Toggle | `P1` | `2.0h` | `[ ] Planned` | [`Task-11-05-15.md`](Task-11-05-15.md) |
 | **TASK-11-05-16** | L1–L4 | LOW Batch — Test Mask Typo, AC-4 Anchor, Attr-1 Range & DoD Consumer Claim | `P2` | `1.0h` | `[x] Completed` | [`Task-11-05-16.md`](Task-11-05-16.md) |
-| **TASK-11-05-17** | M-1 (2nd pass) | `0x25` `flags2` Mirror Fidelity — Client Stores the 4-bit Mode Nibble, Not the Raw Word | `P1` | `1.5h` | `[ ] Planned` | [`Task-11-05-17.md`](Task-11-05-17.md) |
+| **TASK-11-05-17** | M-1 (2nd pass) | `0x25` `flags2` Mirror Fidelity — Client Stores the 4-bit Mode Nibble, Not the Raw Word | `P1` | `1.5h` | `[x] Completed` | [`Task-11-05-17.md`](Task-11-05-17.md) |
 
-**Recommended order:** `16 → 17 → 15` (fix the test mask and docs first, then the `+0xf8` mirror
-correction, then the bit-3 behaviour; all three edit `network_sync_tests.rs` and the same `sync.rs`
-handler, so never run them in parallel).
+**Recommended order (update `2026-11-12`):** `16 → 17 → 15` — `16` (test mask/docs) and `17`
+(`+0xf8` mirror correction) are completed; only `15` (bit-3 behaviour) remains from this
+family. All three edit `network_sync_tests.rs` and the same `sync.rs` handler, so they were
+never run in parallel.
 
 **Fix review `2026-11-12`:** `Task-11-05-16` remains completed. The verdict, L1–L4 closure,
 documentation corrections, and validation evidence are recorded in
 [`Task-11-05-16.md` §6](Task-11-05-16.md#6-execution-log--living-bug-fix-log).
 No new task was opened; counts and the remaining `17 → 15` execution order are unchanged.
+**Update `2026-11-12`:** `TASK-11-05-17` is **completed** — `WorldEntity.mode_val: u8` replaces
+`flags2` (nibble stored for every entity, `VA 0x004e4918`), the raw-word assertion is replaced
+by `assert_eq!(entity.mode_val, 3)`, new seam test `pos_min_stores_mode_nibble` added, and the
+`+0xf8` claims in `Task-11-05.md`/`REVIEW-Task-11-05.md` are corrected with dated notes
+(`RE-FINDINGS.md` §3.8/§9 already carried them). Gates: 70/70 `jx2-world`, workspace `ok`,
+clippy clean, fmt clean (see [`Task-11-05-17.md` §5–§6](Task-11-05-17.md#6-execution-log--living-bug-fix-log)).
+Only `15` remains from this fix-review family.
 
 ### 2.7 Task-11-05-07 Fix Review (`2026-11-11`)
 
