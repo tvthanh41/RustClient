@@ -7,9 +7,10 @@
 //!    are honest about the current evidence: the shared `KNpc::Paint` switch
 //!    targets at `VA 0x004a2574` in `z_unpacked.exe` prove that two states
 //!    share one paint handler, but a shared destination alone does not prove
-//!    that the two states look identical (for example `Sit = Attack` or
-//!    `Jump = Run`). Handler-body analysis and real action-table inspection
-//!    remain open, so every gameplay mapping below is an approved
+//!    that the two states look identical (for example `Sit = Attack`).
+//!    Walk, Run and Jump have distinct switch destinations. Full handler-body
+//!    analysis and real action-table inspection remain open, so each mapping
+//!    below remains a working
 //!    approximation, never a verified parity claim.
 //!    (`TODO(FEAT-11-06-ANIM)`).
 //! 2. The single playback contract: time lives in `Model3D` /
@@ -38,11 +39,11 @@
 //! `19,681,280` bytes,
 //! `SHA-256 = 83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`
 //! (private-server repack, not proof of official VNG behaviour). The `VA`
-//! values below repeat the historical `fsm.rs` paint-handler grouping; no new
-//! handler-body claim is made by this task. A fresh disassembly of
-//! `0x004a2510..0x004a2600` during this session did not re-establish the
-//! `0x004a2574` jump table (opaque bytes under `objdump -d`), so stronger
-//! parity is explicitly out of scope.
+//! values below describe switch destinations, not verified clip identities.
+//! Review on 2026-11-12 confirmed the indirect jump at `0x004a0ed6` and decoded
+//! the 29 little-endian pointers at `0x004a2574..0x004a25e8`. Disassembling
+//! those data pointers as instructions does not obscure the switch table.
+//! Stronger visual parity remains unverified; see the task's dated correction.
 
 use jx2_render::{AnimationClip, LogicalAction, Model3D, PaperdollCharacter};
 
@@ -53,13 +54,13 @@ use crate::fsm::NpcDoing;
 /// `Verified` is reserved for a mapping proven by both a paint-handler body
 /// and a real action-table row. No entry in this task reaches it yet; the
 /// variant exists so a future task can promote entries without changing the
-/// type. `Approximation` is the approved working state: the shared handler
-/// destination is recorded, but visual identity is not claimed.
+/// type. `Approximation` is the working state: incomplete evidence is
+/// recorded, but visual identity is not claimed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MappingAssurance {
     /// Proven by handler body plus real action-table evidence.
     Verified,
-    /// Shared paint-handler destination recorded; visual identity unproven.
+    /// Mapping evidence is incomplete; visual identity is unproven.
     Approximation,
     /// No gameplay mapping; the state or target has no visual producer.
     Unsupported,
@@ -94,10 +95,10 @@ pub struct ActionMapping {
 /// Returns the inventoried mapping for one simulation state.
 ///
 /// The `action` comes from [`NpcDoing::to_logical_action`] (single source of
-/// truth). Every entry is currently an approved approximation: the handler
-/// evidence records a shared switch destination, not a proven visual identity.
+/// truth). Every entry is currently an approximation: switch destinations and
+/// incomplete mapping evidence do not establish visual identity.
 /// In particular `Sit -> Attack1` (`0x004a1827`) and `Jump -> Run`
-/// (`0x004a14e8`) must not be read as verified parity.
+/// (Jump destination `0x004a14e8`, Run `0x004a14b5`) are unverified parity.
 pub fn action_mapping(doing: NpcDoing) -> ActionMapping {
     let action = doing.to_logical_action();
     let (assurance, handler_evidence, note) = match doing {
@@ -113,18 +114,18 @@ pub fn action_mapping(doing: NpcDoing) -> ActionMapping {
         ),
         NpcDoing::Walk => (
             MappingAssurance::Approximation,
-            "paint movement handler 0x004a14e8 (shared with Jump)",
-            "name-matched; shared destination alone does not prove stride identity",
+            "paint switch entry 2 -> 0x004a1473",
+            "name-matched; dedicated destination does not prove clip identity",
         ),
         NpcDoing::Run => (
             MappingAssurance::Approximation,
-            "paint movement handler 0x004a14e8",
+            "paint switch entry 3 -> 0x004a14b5",
             "name-matched; handler body uninspected",
         ),
         NpcDoing::Jump => (
             MappingAssurance::Approximation,
-            "shared movement handler 0x004a14e8 with Run",
-            "Jump = Run is a shared-destination approximation, not proven parity",
+            "paint switch entry 4 -> 0x004a14e8, distinct from Run",
+            "Jump = Run is an unverified fallback, not shared-destination evidence",
         ),
         NpcDoing::Skill
         | NpcDoing::Magic
@@ -132,8 +133,8 @@ pub fn action_mapping(doing: NpcDoing) -> ActionMapping {
         | NpcDoing::RunAttack
         | NpcDoing::RunAttackMagic => (
             MappingAssurance::Approximation,
-            "shared handler 0x004a1697 (entries 13/27)",
-            "groups five cast/attack states; handler body uninspected",
+            "entries 5/6/13/17/27 -> 0x004a151b/0x004a153d/0x004a1697/0x004a16f5/0x004a1697",
+            "only entries 13/27 share a destination; five-state mapping remains approximate",
         ),
         NpcDoing::Attack | NpcDoing::Sit => (
             MappingAssurance::Approximation,
@@ -377,6 +378,10 @@ pub fn should_switch_clip(active_clip: Option<&str>, next_clip: &str) -> bool {
 ///
 /// Returns `true` when the clip switched (and playback restarted by design),
 /// `false` when the requested clip was already active (playback untouched).
+/// The caller must first load and validate the matching animation set; this
+/// name gate does not load resources or validate clip existence. Task-11-06-08
+/// owns resource identity changes, including same-name replacement sets that
+/// require rebinding the bone map or rebuilding the model.
 pub fn set_model_clip_if_changed(model: &mut Model3D, clip_name: &str) -> bool {
     if should_switch_clip(model.active_clip.as_deref(), clip_name) {
         model.set_clip(clip_name);
@@ -390,6 +395,9 @@ pub fn set_model_clip_if_changed(model: &mut Model3D, clip_name: &str) -> bool {
 ///
 /// Mount clips are separate: this never touches `character.mount`. Use
 /// [`set_mount_clip_if_changed`] for the mount's own animation set.
+/// Head/body/leg must already contain the requested clip in their validated
+/// animation sets. This helper only gates the name change; loading replacement
+/// action resources belongs to Task-11-06-08.
 pub fn set_paperdoll_body_clip_if_changed(
     character: &mut PaperdollCharacter,
     clip_name: &str,

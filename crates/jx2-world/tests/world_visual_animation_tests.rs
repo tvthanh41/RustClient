@@ -252,7 +252,7 @@ fn equal_elapsed_time_produces_equal_pose() {
         "zero/negative/non-finite deltas must not advance playback"
     );
 
-    // Paperdoll partition parity.
+    // TODO(FEAT-11-06-21): Assert independent animated poses, beyond elapsed parity.
     let equipment = EntityEquipment::default();
     let request = PlayerVisualRequest {
         figure: 0,
@@ -284,6 +284,7 @@ fn clip_metadata_matches_real_asset_manifest() {
     let validated =
         load_normal_npc_model(&vfs, &registry, WOODEN_DUMMY, LogicalAction::NormalStand)
             .expect("wooden dummy stand model must load");
+    // TODO(FEAT-11-06-20): Compare against independent frame/timing/speed facts.
     let manifest = validated.manifest;
 
     let ani_bytes =
@@ -376,6 +377,7 @@ fn clip_metadata_matches_real_asset_manifest() {
         .as_ref()
         .and_then(|b| b.active_clip.clone())
         .expect("body clip must resolve");
+    // TODO(FEAT-11-06-21): Replace this tautology with independent mount/body facts.
     assert!(
         mount_meta.clip_name != body_clip_name || mount_clip.name == body_clip_name,
         "mount metadata is recorded separately from the body clip"
@@ -427,7 +429,7 @@ fn unverified_actions_remain_explicit() {
         );
     }
 
-    // The two most-misread shared destinations stay explicitly approximate.
+    // Sit's shared destination and Jump's separate destination remain approximate.
     let sit = action_mapping(NpcDoing::Sit);
     assert_eq!(sit.action, LogicalAction::Attack1);
     assert!(sit.handler_evidence.contains("0x004a1827"));

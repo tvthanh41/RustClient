@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus ten review remediation tasks; 11-06-01 accepted after fix review, 11-06-02 accepted after final fix review; Task-11-07 planned. Plan approval and per-child review required.)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus twelve review remediation tasks; 11-06-01/02 accepted, 03 review requires 20/21; Task-11-07 planned. Plan approval and per-child review required.)`
 > - **Last Updated:** `2026-11-12`
 
 ---
@@ -280,7 +280,7 @@ The [planning review](REVIEW-Task-11-06.md) rejected the four-hour monolith. Doc
 | :--- | :--- | :---: | :--- |
 | [TASK-11-06-01](Task-11-06-01.md) | Normal NPC resource loading | 3.0h | [x] Completed - reviewed |
 | [TASK-11-06-02](Task-11-06-02.md) | Player paperdoll and mount composition | 4.0h | [x] Completed - fix reviewed |
-| [TASK-11-06-03](Task-11-06-03.md) | Action mapping and visual playback | 4.0h | [x] Completed - awaiting review |
+| [TASK-11-06-03](Task-11-06-03.md) | Action mapping and visual playback | 4.0h | [x] Implemented - review changes required (20/21 open) |
 | [TASK-11-06-04](Task-11-06-04.md) | Deterministic FSM duration integration | 4.0h | [ ] Planned |
 | [TASK-11-06-05](Task-11-06-05.md) | Relations and U-9 mode consumer | 4.0h | [ ] Planned |
 | [TASK-11-06-06](Task-11-06-06.md) | Visibility/resource state and U-8 | 4.0h | [ ] Planned |
@@ -298,7 +298,7 @@ composition implemented in `crates/jx2-world/src/player_visual.rs`
 Real mount assets expose no rider socket, so mounted characters anchor at the
 root transform; the gap is reported and owned by `TASK-11-06-08` (AC-7).
 
-**Current FEAT-11 totals:** 44 tasks = 7 primary + 18 Task-11-05 children + 19 Task-11-06 children; **36 completed, 0 in progress, 8 planned** (03 implemented 2026-11-12, awaiting review; 02 and 17/18/19 accepted after review; 01 and all its remediation children accepted after the 23bcd1d review). The parent 34.0h is the child subtotal, not additional effort. Earlier dated totals are historical.
+**Current FEAT-11 totals:** 46 tasks = 7 primary + 18 Task-11-05 children + 21 Task-11-06 children; **36 completed, 0 in progress, 10 planned** (03 implemented but requires 20/21 before acceptance; 01/02 and their prior remediation accepted). The parent 34.0h is the original implementation-child subtotal, not additional effort. Earlier dated totals are historical.
 
 **Authoritative unknown owners:** U-7 -> 11-06-07, U-8/visibility -> 11-06-06, U-9/pet/peace -> 11-06-05, playback -> 11-06-03, FSM durations -> 11-06-04, identity/default equipment -> 11-06-02. The [parent ownership table](Task-11-06.md#4-inherited-unknown-and-todo-ownership) supersedes broad historical 11-06A/B assignments. Code anchors migrate during implementation; this review changes documentation only.
 
@@ -503,3 +503,20 @@ tests, workspace, world clippy/fmt pass. No new behavior findings or tasks; D4
 wording Fixed in-review. Current FEAT-11 totals: 44/35/0/9. Next planned child 03
 requires approval; existing downstream unknown owners unchanged. Earlier dated
 counts/verdicts remain historical.
+
+### 2.18 Task-11-06-03 Implementation Review (2026-11-12)
+
+Reviewed 9739ffd: changes required for acceptance evidence. Full finding triage
+and binary corrections are in the [existing task log](Task-11-06-03.md#implementation-review---2026-11-12).
+No new review-result document was created.
+
+| Sub-Task | Finding | Deliverable | Estimate | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| [TASK-11-06-20](Task-11-06-20.md) | M1 / Medium | Independent animation metadata expectations | 2.0h | [ ] Planned |
+| [TASK-11-06-21](Task-11-06-21.md) | L1-L3 / Low batch | Playback and mount assertion coverage | 2.0h | [ ] Planned |
+
+Order: 20 -> 21 -> re-review 03 -> 04. No new runtime behavior defect confirmed;
+resource-transition loading remains owned by 08. Evidence comments and wiring
+inventory were Fixed in-review. Target 4/4 and world+render clippy pass; workspace
+renderer text target exits abnormally (isolated rerun 9/9), renderer fmt retains
+baseline drift. Current FEAT-11 totals: **46/36/0/10**; project **161/108/1/52**.

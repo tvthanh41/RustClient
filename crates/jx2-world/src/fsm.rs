@@ -106,7 +106,8 @@ impl NpcDoing {
     /// - Entry 23 (`KnockBack`) and Entry 24 (`Drag`) share handler `0x004a15fc` -> `LogicalAction::Knockback`.
     /// - Entry 13 (`SpecialSkill`) and Entry 27 (`RunAttackMagic`) share handler `0x004a1697` -> `LogicalAction::Attack1`.
     /// - Entry 18 (`ManyAttack`) and Entry 26 (`None2`) share handler `0x004a21c0` -> `LogicalAction::Attack2`.
-    /// - `Jump` maps to `LogicalAction::Run` (shared movement handler `0x004a14e8`).
+    /// - `Jump` maps to `LogicalAction::Run` as an approximation; its switch
+    ///   destination `0x004a14e8` differs from Run's `0x004a14b5`.
     /// - `Stall`, `Idle`, and `Pet` map to `LogicalAction::NormalStand`.
     ///
     /// Full action-id resolution and dynamic animation clip frames from `.asf`/`KNpcRes`
