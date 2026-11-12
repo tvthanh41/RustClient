@@ -76,6 +76,9 @@
 > Re-computed after `Task-11-05-08` (LOW batch F1–F4: shared anomalous-sex helper + counter, orphan series-enum removal, FEAT-05 dated correction, level wording): `140/93/1/46` (FEAT-11 `25/21/0/4`).
 >
 > Re-computed after `Task-11-05-09` (LOW batch F1–F3: `0xF7` feature-flag mask, `+0xee` sign-extension docs, `rg` evidence correction): `140/94/1/45` (FEAT-11 `25/22/0/3`).
+>
+> **Task-11-05-09 fix review (`2026-11-12`):** accepted within scope with one wording fix in-review;
+> existing task §6 records triage and the Task-20-01 workspace-test caveat. No new tasks or count changes.
 
 ## 🎯 Feature Execution Status & Milestone Summary
 - ✅ **FEAT-07: 2D Sprites & 3D Character Paperdoll** — 100% completed (Task-07-01..09) and merged into `main`.

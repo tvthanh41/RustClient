@@ -220,6 +220,11 @@ Task counts are unchanged.
 Recommended order: remaining LOW batch 14 → 06 (U-8 probe/shared consumer) → 07 (app ingress/diagnostics).
 FEAT-11 totals: 25 tasks, 22 completed, 0 in progress, 3 planned.
 
+**Task-11-05-09 fix review (`2026-11-12`):** accepted within its tests/documentation scope;
+one wording correction fixed in-review. Triage and validation are in its existing §6 log.
+Full workspace validation encountered the already tracked Task-20-01 atlas-process crash;
+non-render workspace tests, clippy and scoped fmt pass. No new tasks or count changes.
+
 **Task-11-05-12 fix review (`2026-11-12`):** accepted after documentation/comment corrections recorded in its existing §6 log. The `0x24` name copy is guarded in the client; U-7 is explicitly deferred to planned Task-11-06 (§4 / AC-9). No new tasks; totals remain `25/20/0/5`.
 
 
