@@ -19,9 +19,9 @@
 //!   Per-entity playback (`active_clip`, `elapsed_ms`) stays on each
 //!   `Model3D`; the cache never shares playback state. The per-entity
 //!   lifecycle cache owned by `TASK-11-06-08` is separate.
-//! - Fixture provenance is an explicit caller input plus observed VFS facts
-//!   ([`VfsProvenance`]); the manifest never presents the fixed package list
-//!   as the observed configuration of an arbitrary runtime load.
+//! - Fixture provenance is fully observed VFS facts ([`VfsProvenance`]:
+//!   find mode, package count and package load order); the manifest never
+//!   presents an assumed package list for an arbitrary runtime load.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -34,12 +34,13 @@ use jx2_vfs::{FindFileMode, VirtualFileSystem};
 
 use crate::error::{NpcResourceKind, NpcVisualError, WorldError};
 
-/// VFS package load order for the checked-in NPC fixture (`settings_c.pak` wins).
+/// VFS package load order expected by the checked-in NPC fixture
+/// (`settings_c.pak` wins).
 ///
-/// This is the **declared** fixture configuration used by the independent
-/// `wooden_dummy_expectation`, not an observed property of an arbitrary
-/// runtime `VirtualFileSystem`. Callers pass the actual declared order into
-/// [`build_fixture_manifest`] explicitly.
+/// This is the **expected** fixture configuration asserted by
+/// [`wooden_dummy_expectation`], not a property of an arbitrary runtime
+/// `VirtualFileSystem`: loader manifests always record the observed package
+/// order from [`describe_vfs_provenance`].
 pub const NPC_FIXTURE_ARCHIVE_PRECEDENCE: &[&str] =
     &["settings_c.pak", "settings.pak", "image.pak"];
 
@@ -47,12 +48,13 @@ pub const NPC_FIXTURE_ARCHIVE_PRECEDENCE: &[&str] =
 ///
 /// `find_mode` is `"DiskFirst"` or `"PakFirst"` as reported by
 /// `VirtualFileSystem::find_mode`; `package_count` is the number of loaded
-/// packages. Recorded into the manifest so a disk-overlay load can never be
-/// mistaken for a package-only load.
+/// packages; `packages` is their observed load order (priority order), so a
+/// reordered package set is recorded as-is instead of the fixture order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VfsProvenance {
     pub find_mode: String,
     pub package_count: usize,
+    pub packages: Vec<String>,
 }
 
 /// Reads the observed configuration of one VFS context.
@@ -63,8 +65,9 @@ pub fn describe_vfs_provenance(vfs: &VirtualFileSystem) -> VfsProvenance {
     }
     .to_string();
     VfsProvenance {
-        find_mode,
         package_count: vfs.package_count(),
+        packages: vfs.package_names(),
+        find_mode,
     }
 }
 
@@ -72,9 +75,9 @@ pub fn describe_vfs_provenance(vfs: &VirtualFileSystem) -> VfsProvenance {
 ///
 /// Built by [`build_fixture_manifest`] from one validated load. Integration
 /// tests compare fresh loads against [`wooden_dummy_expectation`] instead of
-/// re-asserting freshly built values. `archive_precedence` is the
-/// caller-declared package order for that load; `vfs_find_mode` and
-/// `package_count` are observed VFS facts from [`describe_vfs_provenance`].
+/// re-asserting freshly built values. `archive_precedence` is the observed
+/// package load order from [`describe_vfs_provenance`]; `vfs_find_mode` and
+/// `package_count` are the remaining observed VFS facts.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NpcFixtureManifest {
     pub display_type: String,
@@ -313,8 +316,10 @@ pub struct ValidatedNpcModel {
 /// Shares immutable parsed mesh/material/animation resources by exact
 /// resolved virtual path within one VFS context.
 ///
-/// Insert on success only: a failed parse never poisons the cache, so a
-/// retry after fixing the underlying bytes re-reads and re-parses. Cloned
+/// Insert on success only: a failed parse never poisons the cache, geometry
+/// is validated before a mesh is inserted, and any other resource-attributed
+/// validation failure evicts only the entries that call introduced — a retry
+/// after repairing the underlying bytes re-reads and re-parses. Cloned
 /// `Model3D` values share the same `Arc` allocations while keeping their own
 /// `active_clip`/`elapsed_ms` playback state.
 ///
@@ -352,6 +357,13 @@ impl NpcVisualCache {
     }
 
     /// Loads and validates one normal-NPC CPU model, reusing cached parses.
+    ///
+    /// Resources rejected by model validation never become persistent cache
+    /// hits: geometry is validated before insertion, and any other
+    /// resource-attributed assembly failure evicts only the entries this call
+    /// introduced, leaving pre-existing shared resources untouched.
+    /// `UnknownClip` names a registry/request problem while the parsed files
+    /// are healthy, so it retains (and reuses) cached parses.
     pub fn load_model(
         &mut self,
         vfs: &VirtualFileSystem,
@@ -360,10 +372,30 @@ impl NpcVisualCache {
         action: LogicalAction,
     ) -> Result<ValidatedNpcModel, WorldError> {
         let resolved = resolve_for_action(registry, display_type, action)?;
+        let mesh_fresh = !self.meshes.contains_key(&resolved.mesh_path);
         let mesh = self.mesh(vfs, display_type, &resolved.mesh_path)?;
+        let material_fresh = !self.materials.contains_key(&resolved.mtl_path);
         let material = self.material(vfs, display_type, &resolved.mtl_path)?;
+        let animation_fresh = !self.animations.contains_key(&resolved.ani_path);
         let anim_set = self.animation(vfs, display_type, &resolved.ani_path)?;
-        assemble_validated_model(vfs, display_type, &resolved, mesh, material, anim_set)
+        let result =
+            assemble_validated_model(vfs, display_type, &resolved, mesh, material, anim_set);
+        if let Err(e) = &result {
+            let request_problem =
+                matches!(e, WorldError::NpcVisual(NpcVisualError::UnknownClip { .. }));
+            if !request_problem {
+                if mesh_fresh {
+                    self.meshes.remove(&resolved.mesh_path);
+                }
+                if material_fresh {
+                    self.materials.remove(&resolved.mtl_path);
+                }
+                if animation_fresh {
+                    self.animations.remove(&resolved.ani_path);
+                }
+            }
+        }
+        result
     }
 
     fn mesh(
@@ -381,8 +413,10 @@ impl NpcVisualCache {
             MeshFile::parse(&bytes)
                 .map_err(|e| corrupt(display_type, NpcResourceKind::Mesh, path, e))?,
         );
-        // TODO(FEAT-11-06-14): Do not retain meshes rejected by model validation;
-        // otherwise repaired bytes at this path are never read on retry.
+        // Reject before insertion: a mesh that fails model validation must
+        // never become a cache hit, otherwise repaired bytes at this path are
+        // never re-read on retry (Task-11-06-14).
+        validate_geometry_finite(display_type, &parsed)?;
         self.meshes.insert(path.to_string(), Arc::clone(&parsed));
         Ok(parsed)
     }
@@ -437,15 +471,13 @@ pub fn load_npc_registry(vfs: &VirtualFileSystem) -> Result<NpcResRegistry, Worl
 
 /// Builds the fixture manifest for one validated load.
 ///
-/// `declared_precedence` is the caller-declared package order for this load
-/// (e.g. [`NPC_FIXTURE_ARCHIVE_PRECEDENCE`] for the checked-in fixture, or a
-/// disk-overlay-first order for overlay loads). `provenance` carries the
-/// observed VFS facts from [`describe_vfs_provenance`].
+/// `provenance` carries the observed VFS facts from
+/// [`describe_vfs_provenance`]; the manifest's `archive_precedence` is always
+/// that observed package order, never an assumed fixture constant.
 pub fn build_fixture_manifest(
     display_type: &str,
     resolved: &NormalNpcResolvedRes,
     model: &Model3D,
-    declared_precedence: &[String],
     provenance: &VfsProvenance,
 ) -> NpcFixtureManifest {
     let clip_duration_ms = model
@@ -468,7 +500,7 @@ pub fn build_fixture_manifest(
         faces: model.mesh.face_count(),
         bones: model.mesh.bone_count(),
         clip_duration_ms,
-        archive_precedence: declared_precedence.to_vec(),
+        archive_precedence: provenance.packages.clone(),
         vfs_find_mode: provenance.find_mode.clone(),
         package_count: provenance.package_count,
     }
@@ -656,13 +688,7 @@ fn assemble_validated_model(
     }
 
     let provenance = describe_vfs_provenance(vfs);
-    // TODO(FEAT-11-06-15): Propagate actual/explicit archive order instead of
-    // assigning fixture order to every runtime VFS context.
-    let declared: Vec<String> = NPC_FIXTURE_ARCHIVE_PRECEDENCE
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    let manifest = build_fixture_manifest(display_type, resolved, &model, &declared, &provenance);
+    let manifest = build_fixture_manifest(display_type, resolved, &model, &provenance);
     Ok(ValidatedNpcModel {
         model,
         resolved: resolved.clone(),

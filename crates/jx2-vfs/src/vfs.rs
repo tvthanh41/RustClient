@@ -148,6 +148,16 @@ impl VirtualFileSystem {
         self.packages.len()
     }
 
+    /// File names of the loaded packages in priority order.
+    ///
+    /// Memory-backed archives without a source file report `"<memory>"`.
+    pub fn package_names(&self) -> Vec<String> {
+        self.packages
+            .iter()
+            .map(|a| a.source_name().unwrap_or("<memory>").to_string())
+            .collect()
+    }
+
     /// Lấy chế độ tìm kiếm hiện tại.
     #[inline]
     pub fn find_mode(&self) -> FindFileMode {

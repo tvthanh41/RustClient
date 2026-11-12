@@ -290,7 +290,7 @@ The [planning review](REVIEW-Task-11-06.md) rejected the four-hour monolith. Doc
 
 Default order: **01 -> 02 -> 03 -> 04 -> 05 -> 06 -> 07 -> 08 -> 09 -> Task-11-07**, with user review after each child. Resources from 01/02 feed 03; 03 metadata feeds 04; 05 feeds 07; 06 controls shared visibility in 07/08; 08 composes them and 09 audits all seams. Re-plan before a child exceeds five hours.
 
-**Current FEAT-11 totals:** 40 tasks = 7 primary + 18 Task-11-05 children + 15 Task-11-06 children; **25 completed, 3 in progress, 12 planned** (01/11/12 acceptance open; 10/13 accepted; 14/15 planned after the 6598c53 fix review). The parent 34.0h is the child subtotal, not additional effort. Earlier dated totals are historical.
+**Current FEAT-11 totals:** 40 tasks = 7 primary + 18 Task-11-05 children + 15 Task-11-06 children; **27 completed, 3 in progress, 10 planned** (01/11/12 acceptance open pending re-review; 10/13/14/15 accepted-completed). The parent 34.0h is the child subtotal, not additional effort. Earlier dated totals are historical.
 
 **Authoritative unknown owners:** U-7 -> 11-06-07, U-8/visibility -> 11-06-06, U-9/pet/peace -> 11-06-05, playback -> 11-06-03, FSM durations -> 11-06-04, identity/default equipment -> 11-06-02. The [parent ownership table](Task-11-06.md#4-inherited-unknown-and-todo-ownership) supersedes broad historical 11-06A/B assignments. Code anchors migrate during implementation; this review changes documentation only.
 
@@ -313,8 +313,8 @@ Reviewed 6598c53; changes required. Full triage is in the [existing parent log](
 
 | Sub-Task | Finding | Deliverable | Estimate | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| [TASK-11-06-14](Task-11-06-14.md) | F1 / Medium | Reject invalid cache entries and recover after repair | 2.0h | [ ] Planned |
-| [TASK-11-06-15](Task-11-06-15.md) | F2 / Medium | Propagate true archive precedence into loader manifests | 2.0h | [ ] Planned |
+| [TASK-11-06-14](Task-11-06-14.md) | F1 / Medium | Reject invalid cache entries and recover after repair | 2.0h | [x] Completed |
+| [TASK-11-06-15](Task-11-06-15.md) | F2 / Medium | Propagate true archive precedence into loader manifests | 2.0h | [x] Completed |
 
 Order: 14 -> 15 -> re-review 01 -> 02. Both tasks edit loader/test contracts. Existing U-7/U-8/U-9 owners stay unchanged. Five target tests, full workspace, jx2-world clippy and fmt pass.
 

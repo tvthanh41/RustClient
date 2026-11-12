@@ -15,7 +15,7 @@ use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
     build_fixture_manifest, describe_vfs_provenance, load_normal_npc_model, load_npc_registry,
     wooden_dummy_expectation, NpcResourceKind, NpcVisualCache, NpcVisualError, ValidatedNpcModel,
-    WorldError, NPC_FIXTURE_ARCHIVE_PRECEDENCE,
+    WorldError,
 };
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
@@ -52,6 +52,10 @@ impl Drop for OverlayGuard {
 }
 
 fn real_vfs() -> VirtualFileSystem {
+    real_vfs_with_order(&["settings_c.pak", "settings.pak", "image.pak"])
+}
+
+fn real_vfs_with_order(order: &[&str]) -> VirtualFileSystem {
     let client_path = Path::new(REAL_CLIENT_DIR);
     assert!(
         client_path.exists(),
@@ -59,7 +63,7 @@ fn real_vfs() -> VirtualFileSystem {
     );
     let data_dir = client_path.join("data");
     let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
-    for pak_name in ["settings_c.pak", "settings.pak", "image.pak"] {
+    for pak_name in order {
         let pak_path = data_dir.join(pak_name);
         assert!(
             pak_path.exists(),
@@ -73,14 +77,18 @@ fn real_vfs() -> VirtualFileSystem {
     vfs
 }
 
+/// Disk path mirroring `virtual_path` under an overlay root.
+fn overlay_disk_path(guard: &OverlayGuard, virtual_path: &str) -> PathBuf {
+    virtual_path
+        .split(['/', '\\'])
+        .filter(|s| !s.is_empty())
+        .fold(guard.path().to_path_buf(), |p, s| p.join(s))
+}
+
 /// Writes `bytes` under `root` mirroring `virtual_path`, then returns a
 /// `DiskFirst` VFS over `root` plus the three real packages.
 fn overlay_vfs_with(guard: &OverlayGuard, virtual_path: &str, bytes: &[u8]) -> VirtualFileSystem {
-    let relative: PathBuf = virtual_path
-        .split(['/', '\\'])
-        .filter(|s| !s.is_empty())
-        .collect();
-    let disk_path = guard.path().join(relative);
+    let disk_path = overlay_disk_path(guard, virtual_path);
     std::fs::create_dir_all(disk_path.parent().expect("overlay parent")).expect("overlay dirs");
     std::fs::write(&disk_path, bytes).expect("overlay file");
     let mut vfs = VirtualFileSystem::new(guard.path(), FindFileMode::DiskFirst);
@@ -110,6 +118,41 @@ fn first_bone_matrix_offset(mesh_bytes: &[u8]) -> usize {
     let bone_off = read_u32_le(mesh_bytes, 0xbc);
     let num_children = read_u32_le(mesh_bytes, bone_off + 4 + 60);
     bone_off + 4 + 64 + num_children * 30
+}
+
+/// Zeroes every skeletal/morph clip frame interval in `.ani` bytes so every
+/// resolved clip has zero duration while the file still parses. Returns the
+/// number of patched clips.
+fn zero_all_clip_intervals(ani_bytes: &mut [u8]) -> usize {
+    let num_anims = read_u32_le(ani_bytes, 8);
+    let mut cursor = 12usize;
+    let mut patched = 0;
+    for _ in 0..num_anims {
+        let anim_type = read_u32_le(ani_bytes, cursor);
+        match anim_type {
+            10 => {
+                let num_bones = read_u32_le(ani_bytes, cursor + 34);
+                let num_frames = read_u32_le(ani_bytes, cursor + 34 + 4);
+                patch_f32(ani_bytes, cursor + 34 + 8, 0.0);
+                patched += 1;
+                cursor += 34 + 12 + num_bones * 30 + num_bones * num_frames * 64;
+            }
+            1 | 2 => {
+                let num_verts = read_u32_le(ani_bytes, cursor + 34 + 4);
+                let num_frames = read_u32_le(ani_bytes, cursor + 34 + 8);
+                patch_f32(ani_bytes, cursor + 34 + 12, 0.0);
+                patched += 1;
+                cursor += 34 + 4 + 12 + num_verts * 4 + num_verts * num_frames * 12;
+            }
+            100 => {
+                let count1 = read_u32_le(ani_bytes, cursor + 34);
+                let count2 = read_u32_le(ani_bytes, cursor + 34 + 4);
+                cursor += 34 + 8 + 16 + count1 * count2 * 8;
+            }
+            other => panic!("unexpected anim_type {other} in test fixture walk"),
+        }
+    }
+    patched
 }
 
 /// Only `ValidatedNpcModel` crosses the validated-load boundary toward
@@ -173,11 +216,7 @@ fn real_npc_resources_build_validated_model() {
 
     // Manifest builder agrees with the observed model for the same inputs.
     let provenance = describe_vfs_provenance(&vfs);
-    let declared: Vec<String> = NPC_FIXTURE_ARCHIVE_PRECEDENCE
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    let rebuilt = build_fixture_manifest("木人桩", r, &validated.model, &declared, &provenance);
+    let rebuilt = build_fixture_manifest("木人桩", r, &validated.model, &provenance);
     assert_eq!(rebuilt, validated.manifest);
 
     // Advancement keeps the pose finite (ownership stays in Model3D).
@@ -197,28 +236,75 @@ fn real_npc_resources_build_validated_model() {
     admit_to_scene_queue(&validated);
 }
 
-/// Task-11-06-12 AC-2/AC-3: provenance is explicit and observed, not assumed.
+/// Task-11-06-12 AC-2/AC-3 and Task-11-06-15: provenance is observed, not assumed.
+///
+/// Both public loaders report the actual package load order. Two VFS
+/// configurations with the same find mode and package count but different
+/// order produce manifests that distinguish their true order; a DiskFirst
+/// overlay reports `DiskFirst` and never masquerades as package-only.
 #[test]
 fn fixture_provenance_distinguishes_disk_overlay_from_packages() {
+    // Package-only load reports the observed order, which matches the
+    // checked-in fixture expectations for the standard order.
     let vfs = real_vfs();
     let registry = load_npc_registry(&vfs).expect("registry must load");
-
-    // Package-only load reports PakFirst with the declared package order.
     let validated = load_normal_npc_model(&vfs, &registry, "木人桩", LogicalAction::NormalStand)
         .expect("real load");
-    assert_eq!(validated.manifest.vfs_find_mode, "PakFirst");
-    assert_eq!(validated.manifest.package_count, 3);
     assert_eq!(
         validated.manifest.archive_precedence,
-        NPC_FIXTURE_ARCHIVE_PRECEDENCE
-            .iter()
-            .map(|s| s.to_string())
-            .collect::<Vec<_>>()
+        vec![
+            "settings_c.pak".to_string(),
+            "settings.pak".to_string(),
+            "image.pak".to_string()
+        ]
     );
+    assert_eq!(validated.manifest.vfs_find_mode, "PakFirst");
+    assert_eq!(validated.manifest.package_count, 3);
 
-    // Same bytes through a DiskFirst overlay report DiskFirst with the
-    // caller-declared overlay-first order: the fixed package list is never
-    // presented as the observed configuration.
+    // Same packages in a different order, same mode and count: the loader
+    // reports the true order (Task-11-06-15 F2 reproduction).
+    let reordered_vfs = real_vfs_with_order(&["image.pak", "settings_c.pak", "settings.pak"]);
+    let reordered_registry =
+        load_npc_registry(&reordered_vfs).expect("reordered registry must load");
+    let reordered = load_normal_npc_model(
+        &reordered_vfs,
+        &reordered_registry,
+        "木人桩",
+        LogicalAction::NormalStand,
+    )
+    .expect("reordered load");
+    assert_eq!(
+        reordered.manifest.archive_precedence,
+        vec![
+            "image.pak".to_string(),
+            "settings_c.pak".to_string(),
+            "settings.pak".to_string()
+        ]
+    );
+    assert_eq!(reordered.manifest.vfs_find_mode, "PakFirst");
+    assert_eq!(reordered.manifest.package_count, 3);
+
+    // The independent expectations match the standard order and fail the
+    // reordered manifest on precedence; a reordered expectation passes it.
+    wooden_dummy_expectation()
+        .check_validated(&validated)
+        .expect("standard order matches fixture");
+    assert!(
+        wooden_dummy_expectation()
+            .check_validated(&reordered)
+            .is_err(),
+        "default expectations must not match a reordered package set"
+    );
+    const REORDERED: &[&str] = &["image.pak", "settings_c.pak", "settings.pak"];
+    let mut reordered_expectation = wooden_dummy_expectation();
+    reordered_expectation.archive_precedence = REORDERED;
+    reordered_expectation
+        .check_validated(&reordered)
+        .expect("reordered expectations match the reordered load");
+
+    // Same bytes through a DiskFirst overlay report DiskFirst with the same
+    // observed package order: the fixed package list is never presented as
+    // an observed package-only configuration.
     let mesh_bytes =
         jx2_render::read_vfs_gbk(&vfs, r"\image\enemy\001\001.mesh").expect("mesh bytes");
     let guard = OverlayGuard::new("provenance");
@@ -235,8 +321,8 @@ fn fixture_provenance_distinguishes_disk_overlay_from_packages() {
     assert_eq!(overlay_validated.manifest.vfs_find_mode, "DiskFirst");
     assert_eq!(overlay_validated.manifest.package_count, 3);
     assert_eq!(
-        overlay_validated.manifest.archive_precedence, validated.manifest.archive_precedence,
-        "same declared fixture order, different observed find mode"
+        overlay_validated.manifest.archive_precedence,
+        validated.manifest.archive_precedence
     );
     // Geometry still matches the independent expectations through the overlay.
     assert_eq!(
@@ -247,10 +333,10 @@ fn fixture_provenance_distinguishes_disk_overlay_from_packages() {
 
     // The overlay manifest does NOT satisfy the package-only expectations:
     // provenance mismatch fails instead of silently passing.
-    let mut package_only = wooden_dummy_expectation();
-    package_only.vfs_find_mode = "PakFirst";
     assert!(
-        package_only.check_validated(&overlay_validated).is_err(),
+        wooden_dummy_expectation()
+            .check_validated(&overlay_validated)
+            .is_err(),
         "DiskFirst load must not satisfy PakFirst expectations"
     );
 }
@@ -324,6 +410,154 @@ fn non_finite_geometry_rejected_at_validated_boundary() {
         load_normal_npc_model(&vfs, &registry, "木人桩", LogicalAction::NormalStand)
             .expect("sibling survives non-finite failure");
     }
+}
+
+/// Task-11-06-14: resources rejected by model validation never become cache
+/// hits. Repairing the file at the same path and retrying with the same VFS
+/// and cache succeeds; an unknown clip keeps healthy shared parses.
+#[test]
+fn rejected_resources_evict_retry_succeeds() {
+    let vfs = real_vfs();
+    let registry = load_npc_registry(&vfs).expect("registry must load");
+    let mesh_path = r"\image\enemy\001\001.mesh";
+    let ani_path = r"\image\enemy\001\001a.Ani";
+    let mesh_bytes = jx2_render::read_vfs_gbk(&vfs, mesh_path).expect("mesh bytes");
+    let ani_bytes = jx2_render::read_vfs_gbk(&vfs, ani_path).expect("ani bytes");
+    let pos_off = read_u32_le(&mesh_bytes, 0x9c);
+
+    // 1. NaN geometry rejected through the cache leaves nothing behind.
+    let guard = OverlayGuard::new("retry_nan");
+    let mut nan_mesh = mesh_bytes.clone();
+    patch_f32(&mut nan_mesh, pos_off, f32::NAN);
+    let overlay = overlay_vfs_with(&guard, mesh_path, &nan_mesh);
+    let overlay_registry = load_npc_registry(&overlay).expect("overlay registry must load");
+    let mut cache = NpcVisualCache::new();
+    match cache.load_model(
+        &overlay,
+        &overlay_registry,
+        "木人桩",
+        LogicalAction::NormalStand,
+    ) {
+        Err(WorldError::NpcVisual(NpcVisualError::InvalidGeometry { .. })) => {}
+        other => panic!("expected InvalidGeometry, got {other:?}"),
+    }
+    assert_eq!(cache.mesh_count(), 0, "rejected mesh must not be cached");
+
+    // Repair the file at the identical path; the same cache/VFS retries clean.
+    std::fs::write(overlay_disk_path(&guard, mesh_path), &mesh_bytes).expect("repair mesh");
+    let repaired = cache
+        .load_model(
+            &overlay,
+            &overlay_registry,
+            "木人桩",
+            LogicalAction::NormalStand,
+        )
+        .expect("repaired mesh must validate");
+    assert_eq!(repaired.manifest.vertices, 176);
+    for v in &repaired.model.mesh.vertices {
+        for x in &v.position {
+            assert!(x.is_finite(), "repaired vertex data must be finite");
+        }
+    }
+    assert_eq!(cache.mesh_count(), 1);
+
+    // 2. Empty geometry is the analogous assemble-stage retry path.
+    let empty_guard = OverlayGuard::new("retry_empty");
+    let mut empty_mesh = mesh_bytes.clone();
+    empty_mesh[0x90..0x94].copy_from_slice(&0u32.to_le_bytes());
+    empty_mesh[0x94..0x98].copy_from_slice(&0u32.to_le_bytes());
+    let empty_overlay = overlay_vfs_with(&empty_guard, mesh_path, &empty_mesh);
+    let empty_registry =
+        load_npc_registry(&empty_overlay).expect("empty overlay registry must load");
+    let mut empty_cache = NpcVisualCache::new();
+    match empty_cache.load_model(
+        &empty_overlay,
+        &empty_registry,
+        "木人桩",
+        LogicalAction::NormalStand,
+    ) {
+        Err(WorldError::NpcVisual(NpcVisualError::EmptyGeometry { .. })) => {}
+        other => panic!("expected EmptyGeometry, got {other:?}"),
+    }
+    assert_eq!(empty_cache.mesh_count(), 0);
+    std::fs::write(overlay_disk_path(&empty_guard, mesh_path), &mesh_bytes)
+        .expect("repair empty mesh");
+    empty_cache
+        .load_model(
+            &empty_overlay,
+            &empty_registry,
+            "木人桩",
+            LogicalAction::NormalStand,
+        )
+        .expect("repaired empty mesh must validate");
+
+    // 3. Zero-duration animation is the animation/pose retry path: the file
+    // parses, the clip resolves, and InvalidPose rejects it.
+    let ani_guard = OverlayGuard::new("retry_pose");
+    let mut flat_ani = ani_bytes.clone();
+    assert!(
+        zero_all_clip_intervals(&mut flat_ani) > 0,
+        "fixture must contain skeletal/morph clips"
+    );
+    let parsed = jx2_render::AnimationSetFile::parse(&flat_ani).expect("mutated ani parses");
+    assert_eq!(
+        parsed
+            .find_clip("站立01")
+            .expect("idle clip")
+            .total_duration_ms(),
+        0.0,
+        "mutation must zero the resolved clip duration"
+    );
+    let ani_overlay = overlay_vfs_with(&ani_guard, ani_path, &flat_ani);
+    let ani_registry = load_npc_registry(&ani_overlay).expect("ani registry must load");
+    let mut ani_cache = NpcVisualCache::new();
+    match ani_cache.load_model(
+        &ani_overlay,
+        &ani_registry,
+        "木人桩",
+        LogicalAction::NormalStand,
+    ) {
+        Err(WorldError::NpcVisual(NpcVisualError::InvalidPose { .. })) => {}
+        other => panic!("expected InvalidPose, got {other:?}"),
+    }
+    assert_eq!(ani_cache.animation_count(), 0);
+    std::fs::write(overlay_disk_path(&ani_guard, ani_path), &ani_bytes).expect("repair ani");
+    ani_cache
+        .load_model(
+            &ani_overlay,
+            &ani_registry,
+            "木人桩",
+            LogicalAction::NormalStand,
+        )
+        .expect("repaired animation must validate");
+
+    // 4. UnknownClip is a registry problem, not a resource problem: healthy
+    // parses stay shared and are reused after the failure.
+    let mut clip_cache = NpcVisualCache::new();
+    let first = clip_cache
+        .load_model(&vfs, &registry, "木人桩", LogicalAction::NormalStand)
+        .expect("first cached load");
+    let mut unknown_clip = registry.clone();
+    unknown_clip
+        .basic_actions
+        .insert("普通站立".to_string(), "不存在的clip_11_06_14".to_string());
+    match clip_cache.load_model(&vfs, &unknown_clip, "木人桩", LogicalAction::NormalStand) {
+        Err(WorldError::NpcVisual(NpcVisualError::UnknownClip { clip, .. })) => {
+            assert_eq!(clip, "不存在的clip_11_06_14");
+        }
+        other => panic!("expected UnknownClip, got {other:?}"),
+    }
+    let sibling = clip_cache
+        .load_model(&vfs, &registry, "木人桩", LogicalAction::NormalStand)
+        .expect("sibling reuses healthy parses");
+    assert!(
+        std::sync::Arc::ptr_eq(&first.model.mesh, &sibling.model.mesh),
+        "unknown clip must not discard healthy shared resources"
+    );
+
+    // A valid sibling from the real VFS stays usable throughout.
+    load_normal_npc_model(&vfs, &registry, "木人桩", LogicalAction::NormalStand)
+        .expect("sibling survives retry sequence");
 }
 
 /// Task-11-06-11: one cache shares immutable parses within a VFS context while

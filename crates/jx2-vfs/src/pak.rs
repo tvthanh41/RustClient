@@ -96,6 +96,8 @@ pub struct PakArchive {
     storage: PakStorage,
     header: PakHeader,
     entries: Vec<PakEntry>,
+    /// File name this archive was opened from, if known.
+    source_name: Option<String>,
 }
 
 impl PakArchive {
@@ -105,19 +107,23 @@ impl PakArchive {
     /// Trả về `VfsError` nếu file không tồn tại, kích thước < 32 bytes, magic không hợp lệ
     /// hoặc bảng chỉ mục nằm ngoài phạm vi tệp.
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self, VfsError> {
+        let source_name = path
+            .as_ref()
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned());
         let file = File::open(path)?;
         // AN TOÀN: Mở file chỉ đọc (read-only mapping)
         let mmap = unsafe { memmap2::Mmap::map(&file)? };
-        Self::from_storage(PakStorage::Mmap(mmap))
+        Self::from_storage(PakStorage::Mmap(mmap), source_name)
     }
 
     /// Khởi tạo gói PAK từ bộ đệm byte trong bộ nhớ RAM.
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, VfsError> {
-        Self::from_storage(PakStorage::Memory(bytes))
+        Self::from_storage(PakStorage::Memory(bytes), None)
     }
 
     /// Phân tích cấu trúc dữ liệu từ storage và nạp Bảng chỉ mục.
-    fn from_storage(storage: PakStorage) -> Result<Self, VfsError> {
+    fn from_storage(storage: PakStorage, source_name: Option<String>) -> Result<Self, VfsError> {
         let data = storage.deref();
         if data.len() < PAK_HEADER_SIZE {
             return Err(VfsError::HeaderTooSmall(data.len()));
@@ -219,7 +225,15 @@ impl PakArchive {
             storage,
             header,
             entries,
+            source_name,
         })
+    }
+
+    /// File name this archive was opened from, if known.
+    ///
+    /// Memory-backed archives report `None`.
+    pub fn source_name(&self) -> Option<&str> {
+        self.source_name.as_deref()
     }
 
     /// Lấy thông tin Header của tệp PAK.
