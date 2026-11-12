@@ -4,28 +4,84 @@
 //! Synthetic malformed fixtures supplement (never replace) real assets.
 //!
 //! Covers AC-1..AC-4: pose advancement without per-frame restart, equal
-//! elapsed time at different rates, immutable clip metadata against the real
-//! manifest, and an explicit unverified-mapping inventory. No GPU device is
-//! required. Playback state stays on `Model3D` / `PaperdollCharacter`; this
-//! target never introduces a bridge `clip_time_ms` mirror.
+//! elapsed time at different rates, immutable clip metadata against
+//! independently recorded expectations, and an explicit unverified-mapping
+//! inventory. No GPU device is required. Playback state stays on `Model3D` /
+//! `PaperdollCharacter`; this target never introduces a bridge `clip_time_ms`
+//! mirror.
+//!
+//! Independent expectations below were recorded from the real PakFirst VFS
+//! (`settings_c.pak`, `settings.pak`, `image.pak`) on `2026-11-12`
+//! (`TASK-11-06-20`): they are checked-in constants, never derived from the
+//! metadata output under test. A runtime-generated manifest is observed
+//! output, not an independent expectation.
 
 use std::path::Path;
 
 use jx2_render::{
     read_vfs_gbk, AnimationClip, AnimationSetFile, AnimationTrackData, AuxiliaryTrack,
-    LogicalAction, SkeletalPose,
+    LogicalAction, SkeletalPose, SkeletalTrack, VertexMorphTrack,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
     action_mapping, advance_model, advance_paperdoll, build_player_visual, clip_metadata_from_clip,
     full_action_inventory, load_normal_npc_model, load_npc_registry, sanitize_frame_delta_ms,
     set_model_clip_if_changed, set_mount_clip_if_changed, set_paperdoll_body_clip_if_changed,
-    should_switch_clip, unmapped_logical_actions, EntityEquipment, MappingAssurance, NpcDoing,
-    PlayerVisualRequest,
+    should_switch_clip, unmapped_logical_actions, wooden_dummy_expectation, EntityEquipment,
+    MappingAssurance, NpcDoing, PlayerVisualRequest, VisualClipMetadata,
 };
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 const WOODEN_DUMMY: &str = "木人桩";
+
+/// Float tolerance for independently recorded millisecond facts.
+const EPS_MS: f32 = 0.5;
+/// Float tolerance for independently recorded frame-interval facts.
+const EPS_INTERVAL: f32 = 1e-3;
+/// Float tolerance for independently recorded pose components.
+const EPS_POSE: f32 = 1e-3;
+
+/// Independently recorded wooden stand clip facts (`TASK-11-06-20`):
+/// `\image\enemy\001\001a.Ani`, clip `站立01`: 2 frames, 160ms interval,
+/// 320ms duration, speed 100.
+const WOODEN_STAND_CLIP: &str = "站立01";
+const WOODEN_STAND_FRAMES: u32 = 2;
+const WOODEN_STAND_INTERVAL_MS: f32 = 160.0;
+const WOODEN_STAND_DURATION_MS: f32 = 320.0;
+const WOODEN_STAND_SPEED: u32 = 100;
+
+/// Independently recorded unmounted player stand body facts (`TASK-11-06-21`
+/// L1): `\image\player\MA_STD\单手类普通站立.ani`, clip `单手类普通站立`:
+/// 8 frames, 160ms interval, 1280ms duration, speed 100.
+const PLAYER_STAND_BODY_CLIP: &str = "单手类普通站立";
+const PLAYER_STAND_BODY_FRAMES: u32 = 8;
+const PLAYER_STAND_BODY_INTERVAL_MS: f32 = 160.0;
+const PLAYER_STAND_BODY_DURATION_MS: f32 = 1280.0;
+
+/// Independently recorded mounted stand facts: body
+/// (`\image\player\MA_STD\骑马单手类站立.ani`) and mount
+/// (`\image\player\RD_HORSE\骑马单手类站立.ani`) both carry clip
+/// `骑马单手类站立`: 16 frames, 160ms interval, 2560ms duration, speed 100.
+/// The two source files differ even though the clip values coincide.
+const MOUNTED_STAND_CLIP: &str = "骑马单手类站立";
+const MOUNTED_STAND_FRAMES: u32 = 16;
+const MOUNTED_STAND_INTERVAL_MS: f32 = 160.0;
+const MOUNTED_STAND_DURATION_MS: f32 = 2560.0;
+
+/// Independently recorded mounted walk clip name for the changed-clip
+/// isolation test: `骑马单手类行走` (16 frames, 60ms interval, 960ms
+/// duration). Requesting it on a Stand-loaded paperdoll does not load the
+/// Walk ANI; resource transitions belong to `TASK-11-06-08`.
+const MOUNTED_WALK_CLIP: &str = "骑马单手类行走";
+
+/// Independently recorded unmounted stand body pose components at elapsed 0
+/// (bind-adjacent frame 0): bone 0 rotation row 0 and translation.
+const BODY_T0_R0: [f32; 4] = [0.999403, 0.020583, 0.027752, 0.000000];
+const BODY_T0_TRANS: [f32; 4] = [2.610018, 1.857224, 23.505325, 1.000000];
+/// Independently recorded unmounted stand body pose at half duration
+/// (640ms = frame 4 exactly): bone 0 rotation row 0 and translation.
+const BODY_THALF_R0: [f32; 4] = [0.999291, 0.014696, 0.034654, 0.000000];
+const BODY_THALF_TRANS: [f32; 4] = [1.078065, 1.714371, 21.615974, 1.000000];
 
 fn real_vfs() -> VirtualFileSystem {
     let client_path = Path::new(REAL_CLIENT_DIR);
@@ -64,6 +120,60 @@ fn pose_differs(a: &SkeletalPose, b: &SkeletalPose, eps: f32) -> bool {
     !poses_equal(a, b, eps)
 }
 
+fn max_palette_diff(a: &SkeletalPose, b: &SkeletalPose) -> f32 {
+    a.bone_palette
+        .iter()
+        .zip(&b.bone_palette)
+        .flat_map(|(m, n)| {
+            m.iter()
+                .zip(n.iter())
+                .flat_map(|(r, s)| r.iter().zip(s.iter()).map(|(x, y)| (x - y).abs()))
+        })
+        .fold(0.0f32, f32::max)
+}
+
+fn assert_row4_near(actual: &[[f32; 4]; 4], row: usize, expected: [f32; 4], what: &str) {
+    for (lane, (got, want)) in actual[row].iter().zip(expected.iter()).enumerate() {
+        assert!(
+            (got - want).abs() <= EPS_POSE,
+            "{what} row {row} lane {lane}: got {got}, want {want}"
+        );
+    }
+}
+
+/// Strict field-by-field comparison against independent expectations.
+/// Duration-only checks pass `4 x 80ms` for a real `2 x 160ms` clip; this
+/// comparison does not.
+fn metadata_matches_expected(
+    actual: &VisualClipMetadata,
+    action: LogicalAction,
+    clip: &str,
+    frames: u32,
+    interval_ms: f32,
+    duration_ms: f32,
+    speed: u32,
+) -> bool {
+    actual.action == action
+        && actual.clip_name == clip
+        && actual.num_frames == frames
+        && (actual.frame_interval_ms - interval_ms).abs() <= EPS_INTERVAL
+        && (actual.total_duration_ms - duration_ms).abs() <= EPS_MS
+        && actual.speed_percent == speed
+}
+
+fn skeletal_clip(name: &str, num_frames: u32, frame_interval: f32) -> AnimationClip {
+    AnimationClip {
+        name: name.to_string(),
+        anim_type: 10,
+        track: AnimationTrackData::Skeletal(SkeletalTrack {
+            bone_names: Vec::new(),
+            num_frames,
+            frame_interval,
+            matrices: Vec::new(),
+        }),
+    }
+}
+
 /// AC-1: repeated identical snapshots advance an independently expected pose;
 /// deleting advancement or resetting the clip every frame makes this fail.
 #[test]
@@ -71,11 +181,10 @@ fn same_action_advances_pose_without_restart() {
     let vfs = real_vfs();
     let registry = load_npc_registry(&vfs).expect("npcres tables must load");
 
-    // Standalone NPC path: the verified stand clip (站立01, 320ms) proves
-    // elapsed advancement and the no-restart gate. Pose motion itself is
-    // proven on the player body below, whose real clip is known to move
-    // bones (the wooden stand pose is near-static and must not be used as
-    // a motion oracle).
+    // Standalone NPC path: the verified stand clip proves elapsed advancement
+    // and the no-restart gate. Pose motion itself is proven on the player
+    // body below, whose real clip is known to move bones (the wooden stand
+    // pose is near-static and must not be used as a motion oracle).
     let mut validated =
         load_normal_npc_model(&vfs, &registry, WOODEN_DUMMY, LogicalAction::NormalStand)
             .expect("wooden dummy stand model must load");
@@ -97,10 +206,43 @@ fn same_action_advances_pose_without_restart() {
     ));
     advance_model(model, 50.0);
     assert_eq!(model.elapsed_ms, 250.0);
-    let _ = model.evaluate_pose();
 
-    // Player body path: advancing a usable real clip must change the pose.
-    // This is the independent motion oracle for AC-1.
+    // Real changed-clip selection succeeds with validated resources: the
+    // wooden stand ANI carries both clips, so Stand <-> Hurt switches stay
+    // inside the loaded set (`TASK-11-06-21` L3).
+    assert!(set_model_clip_if_changed(model, "被击01"));
+    assert_eq!(model.active_clip.as_deref(), Some("被击01"));
+    assert_eq!(
+        model.elapsed_ms, 0.0,
+        "a real clip switch restarts playback by design"
+    );
+    let hurt_clip = model
+        .get_active_clip()
+        .expect("hurt clip must resolve in the loaded set");
+    assert_eq!(hurt_clip.name, "被击01");
+    advance_model(model, 100.0);
+    assert_eq!(model.elapsed_ms, 100.0);
+    assert!(set_model_clip_if_changed(model, WOODEN_STAND_CLIP));
+    assert_eq!(model.active_clip.as_deref(), Some(WOODEN_STAND_CLIP));
+    assert_eq!(model.elapsed_ms, 0.0);
+
+    // Negative control: unconditionally resetting the clip every frame
+    // restarts playback, which is exactly the bug the gate above prevents.
+    let mut resetting =
+        load_normal_npc_model(&vfs, &registry, WOODEN_DUMMY, LogicalAction::NormalStand)
+            .expect("wooden dummy model must load")
+            .model;
+    resetting.update(100.0);
+    assert_eq!(resetting.elapsed_ms, 100.0);
+    let clip = resetting.active_clip.clone().expect("clip must be active");
+    resetting.set_clip(&clip);
+    assert_eq!(
+        resetting.elapsed_ms, 0.0,
+        "unconditional set_clip restarts playback and would fail the assertions above"
+    );
+
+    // Player body path: advancing half the real stand clip must reach the
+    // independently recorded pose (`TASK-11-06-21` L2).
     let equipment = EntityEquipment::default();
     let unmounted_request = PlayerVisualRequest {
         figure: 0,
@@ -116,8 +258,8 @@ fn same_action_advances_pose_without_restart() {
         .current_clip_duration_ms()
         .expect("body clip duration");
     assert!(
-        body_duration.is_finite() && body_duration > 0.0,
-        "real body clip must have usable duration"
+        (body_duration - PLAYER_STAND_BODY_DURATION_MS).abs() <= EPS_MS,
+        "real body duration {body_duration} must match the independent expectation"
     );
     let body_before = unmounted
         .paperdoll
@@ -125,6 +267,18 @@ fn same_action_advances_pose_without_restart() {
         .as_ref()
         .expect("body part")
         .evaluate_pose();
+    assert_row4_near(
+        &body_before.bone_palette[0],
+        0,
+        BODY_T0_R0,
+        "stand body t0 bone0 rotation",
+    );
+    assert_row4_near(
+        &body_before.bone_palette[0],
+        3,
+        BODY_T0_TRANS,
+        "stand body t0 bone0 translation",
+    );
     let mut body_advanced = unmounted.paperdoll.clone();
     advance_paperdoll(&mut body_advanced, body_duration / 2.0);
     let body_after = body_advanced
@@ -136,20 +290,32 @@ fn same_action_advances_pose_without_restart() {
         pose_differs(&body_before, &body_after, 1e-6),
         "advancing half the real body clip must change the body pose"
     );
+    assert_row4_near(
+        &body_after.bone_palette[0],
+        0,
+        BODY_THALF_R0,
+        "stand body half-duration bone0 rotation",
+    );
+    assert_row4_near(
+        &body_after.bone_palette[0],
+        3,
+        BODY_THALF_TRANS,
+        "stand body half-duration bone0 translation",
+    );
 
-    // Negative control: unconditionally resetting the clip every frame
-    // restarts playback, which is exactly the bug the gate above prevents.
-    let mut resetting =
-        load_normal_npc_model(&vfs, &registry, WOODEN_DUMMY, LogicalAction::NormalStand)
-            .expect("wooden dummy model must load")
-            .model;
-    resetting.update(100.0);
-    assert_eq!(resetting.elapsed_ms, 100.0);
-    let clip = resetting.active_clip.clone().expect("clip must be active");
-    resetting.set_clip(&clip);
-    assert_eq!(
-        resetting.elapsed_ms, 0.0,
-        "unconditional set_clip restarts playback and would fail the assertions above"
+    // Breaking part synchronization diverges from the golden pose, proving
+    // the oracle is sensitive to the sync the helper owns.
+    let mut desynced = unmounted.paperdoll.clone();
+    advance_paperdoll(&mut desynced, body_duration / 2.0);
+    desynced.body.as_mut().expect("desync body").elapsed_ms = 0.0;
+    let desynced_pose = desynced
+        .body
+        .as_ref()
+        .expect("desynced body")
+        .evaluate_pose();
+    assert!(
+        pose_differs(&body_after, &desynced_pose, 1e-6),
+        "a desynchronized body part must not match the golden advanced pose"
     );
 
     // Player paperdoll path: body clip gate preserves elapsed, mount untouched.
@@ -167,6 +333,12 @@ fn same_action_advances_pose_without_restart() {
         .mount
         .as_ref()
         .and_then(|m| m.active_clip.clone());
+    let mount_elapsed_before = built
+        .paperdoll
+        .mount
+        .as_ref()
+        .map(|m| m.elapsed_ms)
+        .unwrap_or(0.0);
     advance_paperdoll(&mut built.paperdoll, 100.0);
     assert_eq!(built.paperdoll.elapsed_ms, 100.0);
     let body_clip = built
@@ -192,10 +364,86 @@ fn same_action_advances_pose_without_restart() {
         mount_before, mount_after,
         "body clip selection must never touch the mount clip"
     );
+    assert_eq!(
+        built.paperdoll.mount.as_ref().map(|m| m.elapsed_ms),
+        Some(mount_elapsed_before + 100.0),
+        "body gate must preserve mount playback time"
+    );
+
+    // Changed body clip on a mounted paperdoll preserves the mount clip and
+    // time. The Walk name is real (validated in the Walk ANI) but the
+    // Stand-loaded set cannot resolve it; resource transitions belong to
+    // `TASK-11-06-08` (review C1). Isolation, not loading, is asserted here.
+    let mut switched = built.paperdoll.clone();
+    let mount_clip_before = switched.mount.as_ref().and_then(|m| m.active_clip.clone());
+    let mount_time_before = switched.mount.as_ref().map(|m| m.elapsed_ms).unwrap_or(0.0);
+    assert!(set_paperdoll_body_clip_if_changed(
+        &mut switched,
+        MOUNTED_WALK_CLIP
+    ));
+    assert_eq!(
+        switched
+            .body
+            .as_ref()
+            .and_then(|b| b.active_clip.clone())
+            .as_deref(),
+        Some(MOUNTED_WALK_CLIP)
+    );
+    assert_eq!(
+        switched.mount.as_ref().and_then(|m| m.active_clip.clone()),
+        mount_clip_before,
+        "body switching must preserve the mount clip"
+    );
+    assert_eq!(
+        switched.mount.as_ref().map(|m| m.elapsed_ms),
+        Some(mount_time_before),
+        "body switching must preserve mount playback time"
+    );
+    assert!(
+        switched
+            .body
+            .as_ref()
+            .and_then(|b| b.get_active_clip())
+            .is_none(),
+        "the Walk name is unresolved in the Stand-loaded set; 08 owns loading it"
+    );
+
+    // Changed mount clip preserves the body clip and time under the same
+    // preloaded-set contract.
+    let mut mswitched = built.paperdoll.clone();
+    let body_clip_before = mswitched.body.as_ref().and_then(|b| b.active_clip.clone());
+    let body_time_before = mswitched.body.as_ref().map(|m| m.elapsed_ms).unwrap_or(0.0);
+    assert!(set_mount_clip_if_changed(&mut mswitched, MOUNTED_WALK_CLIP));
+    assert_eq!(
+        mswitched
+            .mount
+            .as_ref()
+            .and_then(|m| m.active_clip.clone())
+            .as_deref(),
+        Some(MOUNTED_WALK_CLIP)
+    );
+    assert_eq!(
+        mswitched.body.as_ref().and_then(|b| b.active_clip.clone()),
+        body_clip_before,
+        "mount switching must preserve the body clip"
+    );
+    assert_eq!(
+        mswitched.body.as_ref().map(|m| m.elapsed_ms),
+        Some(body_time_before),
+        "mount switching must preserve body playback time"
+    );
+    assert!(
+        mswitched
+            .mount
+            .as_ref()
+            .and_then(|m| m.get_active_clip())
+            .is_none(),
+        "the Walk name is unresolved in the Stand-loaded mount set; 08 owns loading it"
+    );
 }
 
-/// AC-2: different delta partitions with equal elapsed time yield expected
-/// poses; collection alone does not advance time.
+/// AC-2: different delta partitions with equal elapsed time produce the
+/// independently expected poses; collection alone never advances time.
 #[test]
 fn equal_elapsed_time_produces_equal_pose() {
     let vfs = real_vfs();
@@ -208,6 +456,7 @@ fn equal_elapsed_time_produces_equal_pose() {
     assert_eq!(sanitize_frame_delta_ms(f32::INFINITY), 0.0);
     assert_eq!(sanitize_frame_delta_ms(16.6), 16.6);
 
+    // Standalone NPC partitions reach the same palette.
     let mut a = load_normal_npc_model(&vfs, &registry, WOODEN_DUMMY, LogicalAction::Walk)
         .or_else(|_| {
             load_normal_npc_model(&vfs, &registry, WOODEN_DUMMY, LogicalAction::NormalStand)
@@ -236,11 +485,15 @@ fn equal_elapsed_time_produces_equal_pose() {
 
     // Collection alone never advances time.
     let before = b.elapsed_ms;
-    let _ = b.evaluate_pose();
-    let _ = b.evaluate_pose();
+    let collected_once = b.evaluate_pose();
+    let collected_twice = b.evaluate_pose();
     assert_eq!(
         b.elapsed_ms, before,
         "evaluate_pose (scene collection) must not advance playback"
+    );
+    assert!(
+        poses_equal(&collected_once, &collected_twice, 0.0),
+        "repeated collection must preserve the pose bit-for-bit"
     );
 
     // Degenerate deltas are no-ops.
@@ -252,7 +505,8 @@ fn equal_elapsed_time_produces_equal_pose() {
         "zero/negative/non-finite deltas must not advance playback"
     );
 
-    // TODO(FEAT-11-06-21): Assert independent animated poses, beyond elapsed parity.
+    // Player partitions reach the independently expected moving pose on
+    // head, body and leg (`TASK-11-06-21` L2).
     let equipment = EntityEquipment::default();
     let request = PlayerVisualRequest {
         figure: 0,
@@ -261,18 +515,86 @@ fn equal_elapsed_time_produces_equal_pose() {
         equipment: &equipment,
         action: LogicalAction::NormalStand,
     };
-    let mut pa = build_player_visual(&vfs, &registry, &request)
-        .expect("paperdoll A")
+    let base = build_player_visual(&vfs, &registry, &request)
+        .expect("paperdoll must build")
         .paperdoll;
-    let mut pb = build_player_visual(&vfs, &registry, &request)
-        .expect("paperdoll B")
-        .paperdoll;
-    for _ in 0..4 {
-        advance_paperdoll(&mut pa, 25.0);
+    let mut pa = base.clone();
+    let mut pb = base.clone();
+    for _ in 0..8 {
+        advance_paperdoll(&mut pa, 80.0);
     }
-    advance_paperdoll(&mut pb, 100.0);
-    assert_eq!(pa.elapsed_ms, 100.0);
-    assert_eq!(pb.elapsed_ms, 100.0);
+    advance_paperdoll(&mut pb, 640.0);
+    assert_eq!(pa.elapsed_ms, 640.0);
+    assert_eq!(pb.elapsed_ms, 640.0);
+    for part_name in ["head", "body", "leg"] {
+        let pose_of = |c: &jx2_render::PaperdollCharacter| match part_name {
+            "head" => c.head.as_ref().expect("head").evaluate_pose(),
+            "body" => c.body.as_ref().expect("body").evaluate_pose(),
+            _ => c.leg.as_ref().expect("leg").evaluate_pose(),
+        };
+        let qa = pose_of(&pa);
+        let qb = pose_of(&pb);
+        assert_eq!(
+            max_palette_diff(&qa, &qb),
+            0.0,
+            "{part_name}: 8x80ms and 1x640ms must reach identical palettes"
+        );
+    }
+    // The partition pose is the golden half-duration pose, not just an
+    // equal counter.
+    let golden_body = pb.body.as_ref().expect("partition body").evaluate_pose();
+    assert_row4_near(
+        &golden_body.bone_palette[0],
+        0,
+        BODY_THALF_R0,
+        "partition body bone0 rotation must match the golden pose",
+    );
+    assert_row4_near(
+        &golden_body.bone_palette[0],
+        3,
+        BODY_THALF_TRANS,
+        "partition body bone0 translation must match the golden pose",
+    );
+
+    // Restarting clips every frame diverges from the golden pose, proving
+    // the partition test is sensitive to the no-restart gate.
+    let mut restarted = base.clone();
+    for _ in 0..8 {
+        let clip = restarted
+            .body
+            .as_ref()
+            .and_then(|b| b.active_clip.clone())
+            .expect("restart body clip");
+        restarted.set_clip(&clip);
+        restarted.update(80.0);
+    }
+    let restarted_pose = restarted
+        .body
+        .as_ref()
+        .expect("restarted body")
+        .evaluate_pose();
+    assert!(
+        pose_differs(&golden_body, &restarted_pose, 1e-6),
+        "per-frame clip restarts must not reach the golden partition pose"
+    );
+
+    // Degenerate deltas are no-ops on the paperdoll path as well.
+    let mut pc = base.clone();
+    advance_paperdoll(&mut pc, 0.0);
+    advance_paperdoll(&mut pc, -5.0);
+    advance_paperdoll(&mut pc, f32::INFINITY);
+    assert_eq!(
+        pc.elapsed_ms, 0.0,
+        "degenerate paperdoll deltas must not advance playback"
+    );
+    assert!(
+        poses_equal(
+            &pc.body.as_ref().expect("pc body").evaluate_pose(),
+            &base.body.as_ref().expect("base body").evaluate_pose(),
+            0.0
+        ),
+        "degenerate paperdoll deltas must preserve the pose bit-for-bit"
+    );
 }
 
 /// AC-3: immutable clip metadata matches independently recorded real
@@ -281,12 +603,17 @@ fn equal_elapsed_time_produces_equal_pose() {
 fn clip_metadata_matches_real_asset_manifest() {
     let vfs = real_vfs();
     let registry = load_npc_registry(&vfs).expect("npcres tables must load");
+
+    // Wooden stand: exact independent expectations, never derived from the
+    // metadata output under test (`TASK-11-06-20` M1).
     let validated =
         load_normal_npc_model(&vfs, &registry, WOODEN_DUMMY, LogicalAction::NormalStand)
             .expect("wooden dummy stand model must load");
-    // TODO(FEAT-11-06-20): Compare against independent frame/timing/speed facts.
-    let manifest = validated.manifest;
-
+    let fixture = wooden_dummy_expectation();
+    assert_eq!(
+        validated.resolved.clip_name, WOODEN_STAND_CLIP,
+        "resolved clip must be the independently expected one"
+    );
     let ani_bytes =
         read_vfs_gbk(&vfs, &validated.resolved.ani_path).expect("real .ani bytes must read");
     let ani = AnimationSetFile::parse(&ani_bytes).expect("real .ani must parse");
@@ -299,25 +626,254 @@ fn clip_metadata_matches_real_asset_manifest() {
         validated.resolved.speed_percent,
     )
     .expect("real stand clip has usable timing");
-
-    // Independent expectations from the checked-in wooden-dummy fixture.
-    assert_eq!(metadata.clip_name, manifest.clip_name);
-    assert_eq!(metadata.clip_name, "站立01");
-    assert_eq!(metadata.speed_percent, manifest.speed_percent);
     assert!(
-        (metadata.total_duration_ms - manifest.clip_duration_ms).abs() <= 0.5,
-        "metadata duration {} must match manifest {} (eps 0.5)",
-        metadata.total_duration_ms,
-        manifest.clip_duration_ms
+        metadata_matches_expected(
+            &metadata,
+            LogicalAction::NormalStand,
+            WOODEN_STAND_CLIP,
+            WOODEN_STAND_FRAMES,
+            WOODEN_STAND_INTERVAL_MS,
+            WOODEN_STAND_DURATION_MS,
+            WOODEN_STAND_SPEED,
+        ),
+        "metadata {metadata:?} must match the independent stand expectations"
     );
-    assert!(metadata.num_frames > 0);
-    assert!(metadata.frame_interval_ms.is_finite() && metadata.frame_interval_ms > 0.0);
-    assert_eq!(
-        metadata.total_duration_ms,
-        metadata.num_frames as f32 * metadata.frame_interval_ms
+    // The checked-in fixture agrees on the independently recorded duration
+    // and speed; it is reused where appropriate, never generated from output.
+    assert_eq!(fixture.speed_percent, WOODEN_STAND_SPEED);
+    assert!((fixture.clip_duration_ms - WOODEN_STAND_DURATION_MS).abs() <= EPS_MS);
+    assert_eq!(fixture.clip_name, WOODEN_STAND_CLIP);
+
+    // A duration-only check would accept a wrong 4 x 80ms report for the
+    // real 2 x 160ms clip; the exact comparison below rejects it, along
+    // with a wrong duration and a wrong speed.
+    assert!(
+        !metadata_matches_expected(
+            &metadata,
+            LogicalAction::NormalStand,
+            WOODEN_STAND_CLIP,
+            4,
+            80.0,
+            WOODEN_STAND_DURATION_MS,
+            WOODEN_STAND_SPEED,
+        ),
+        "4 x 80ms must not match the real 2 x 160ms clip"
+    );
+    assert!(
+        !metadata_matches_expected(
+            &metadata,
+            LogicalAction::NormalStand,
+            WOODEN_STAND_CLIP,
+            WOODEN_STAND_FRAMES,
+            WOODEN_STAND_INTERVAL_MS,
+            999.0,
+            WOODEN_STAND_SPEED,
+        ),
+        "a wrong duration must not match"
+    );
+    assert!(
+        !metadata_matches_expected(
+            &metadata,
+            LogicalAction::NormalStand,
+            WOODEN_STAND_CLIP,
+            WOODEN_STAND_FRAMES,
+            WOODEN_STAND_INTERVAL_MS,
+            WOODEN_STAND_DURATION_MS,
+            50,
+        ),
+        "a wrong speed must not match"
+    );
+    assert!(
+        !metadata_matches_expected(
+            &metadata,
+            LogicalAction::Walk,
+            WOODEN_STAND_CLIP,
+            WOODEN_STAND_FRAMES,
+            WOODEN_STAND_INTERVAL_MS,
+            WOODEN_STAND_DURATION_MS,
+            WOODEN_STAND_SPEED,
+        ),
+        "a wrong action must not match"
     );
 
-    // Unsupported tracks carry no usable timing and must stay explicit.
+    // Body and mount metadata use the player/mount's own clip, timing and
+    // declared playback speed (`TASK-11-06-21` L1). The old tautology
+    // (`a != b || a == b`) and the standalone NPC speed input are gone.
+    let equipment = EntityEquipment::default();
+    let mounted = build_player_visual(
+        &vfs,
+        &registry,
+        &PlayerVisualRequest {
+            figure: 0,
+            sex: 1,
+            mounted: true,
+            equipment: &equipment,
+            action: LogicalAction::NormalStand,
+        },
+    )
+    .expect("mounted paperdoll must build");
+    let player_speed = mounted.resolved.speed_percent;
+    let body_ani_bytes =
+        read_vfs_gbk(&vfs, &mounted.resolved.body_ani_path).expect("real body .ani must read");
+    let body_ani = AnimationSetFile::parse(&body_ani_bytes).expect("real body .ani must parse");
+    let mount_ani_path = mounted
+        .resolved
+        .mount_ani_path
+        .as_deref()
+        .expect("mounted build has a mount ANI");
+    let mount_ani_bytes = read_vfs_gbk(&vfs, mount_ani_path).expect("real mount .ani must read");
+    let mount_ani = AnimationSetFile::parse(&mount_ani_bytes).expect("real mount .ani must parse");
+    assert_ne!(
+        mounted.resolved.body_ani_path, mount_ani_path,
+        "body and mount metadata must come from different source files"
+    );
+    let body_clip = body_ani
+        .find_clip(MOUNTED_STAND_CLIP)
+        .expect("mounted body clip must resolve in the body ANI");
+    let mount_clip = mount_ani
+        .find_clip(MOUNTED_STAND_CLIP)
+        .expect("mount clip must resolve in the mount ANI");
+    let body_meta = clip_metadata_from_clip(LogicalAction::NormalStand, body_clip, player_speed)
+        .expect("real mounted body clip has usable timing");
+    let mount_meta = clip_metadata_from_clip(LogicalAction::NormalStand, mount_clip, player_speed)
+        .expect("real mount clip has usable timing");
+    assert!(
+        metadata_matches_expected(
+            &body_meta,
+            LogicalAction::NormalStand,
+            MOUNTED_STAND_CLIP,
+            MOUNTED_STAND_FRAMES,
+            MOUNTED_STAND_INTERVAL_MS,
+            MOUNTED_STAND_DURATION_MS,
+            player_speed,
+        ),
+        "body metadata {body_meta:?} must match the body ANI facts"
+    );
+    assert!(
+        metadata_matches_expected(
+            &mount_meta,
+            LogicalAction::NormalStand,
+            MOUNTED_STAND_CLIP,
+            MOUNTED_STAND_FRAMES,
+            MOUNTED_STAND_INTERVAL_MS,
+            MOUNTED_STAND_DURATION_MS,
+            player_speed,
+        ),
+        "mount metadata {mount_meta:?} must match the mount ANI facts"
+    );
+    // Interchange check with teeth: the unmounted body timing (1280ms)
+    // differs from the mount timing (2560ms), so swapping their sources
+    // fails instead of passing vacuously.
+    let unmounted = build_player_visual(
+        &vfs,
+        &registry,
+        &PlayerVisualRequest {
+            figure: 0,
+            sex: 1,
+            mounted: false,
+            equipment: &equipment,
+            action: LogicalAction::NormalStand,
+        },
+    )
+    .expect("unmounted paperdoll must build");
+    let unmounted_body_bytes = read_vfs_gbk(&vfs, &unmounted.resolved.body_ani_path)
+        .expect("unmounted body .ani must read");
+    let unmounted_body_ani =
+        AnimationSetFile::parse(&unmounted_body_bytes).expect("unmounted body .ani parses");
+    let unmounted_body_clip = unmounted_body_ani
+        .find_clip(PLAYER_STAND_BODY_CLIP)
+        .expect("unmounted body clip resolves");
+    let unmounted_body_meta = clip_metadata_from_clip(
+        LogicalAction::NormalStand,
+        unmounted_body_clip,
+        unmounted.resolved.speed_percent,
+    )
+    .expect("unmounted body clip has usable timing");
+    assert!(
+        metadata_matches_expected(
+            &unmounted_body_meta,
+            LogicalAction::NormalStand,
+            PLAYER_STAND_BODY_CLIP,
+            PLAYER_STAND_BODY_FRAMES,
+            PLAYER_STAND_BODY_INTERVAL_MS,
+            PLAYER_STAND_BODY_DURATION_MS,
+            unmounted.resolved.speed_percent,
+        ),
+        "unmounted body metadata must match its own ANI facts"
+    );
+    assert!(
+        (unmounted_body_meta.total_duration_ms - mount_meta.total_duration_ms).abs() > EPS_MS,
+        "unmounted body (1280ms) and mount (2560ms) timings differ, so interchanging them fails"
+    );
+    assert!(
+        !metadata_matches_expected(
+            &mount_meta,
+            LogicalAction::NormalStand,
+            PLAYER_STAND_BODY_CLIP,
+            PLAYER_STAND_BODY_FRAMES,
+            PLAYER_STAND_BODY_INTERVAL_MS,
+            PLAYER_STAND_BODY_DURATION_MS,
+            unmounted.resolved.speed_percent,
+        ),
+        "mount metadata must not match the unmounted body expectations"
+    );
+
+    // Malformed timing coverage for the helper (`TASK-11-06-20` AC-3).
+    // Every rejection branch is exercised; a healthy real-clip control
+    // succeeds alongside them.
+    assert!(
+        clip_metadata_from_clip(LogicalAction::NormalStand, &metadata_healthy_control(), 100)
+            .is_some(),
+        "healthy synthetic skeletal clip must succeed"
+    );
+    assert!(
+        clip_metadata_from_clip(
+            LogicalAction::NormalStand,
+            &skeletal_clip("empty", 0, 160.0),
+            100
+        )
+        .is_none(),
+        "zero frames must be rejected"
+    );
+    for (tag, interval) in [
+        ("zero", 0.0f32),
+        ("negative", -16.0),
+        ("nan", f32::NAN),
+        ("infinite", f32::INFINITY),
+    ] {
+        assert!(
+            clip_metadata_from_clip(
+                LogicalAction::NormalStand,
+                &skeletal_clip("bad-interval", 8, interval),
+                100
+            )
+            .is_none(),
+            "{tag} frame interval must be rejected"
+        );
+    }
+    assert!(
+        clip_metadata_from_clip(
+            LogicalAction::NormalStand,
+            &skeletal_clip("overflow", u32::MAX, 1e30),
+            100
+        )
+        .is_none(),
+        "duration overflow to infinity must be rejected"
+    );
+    let morph_empty = AnimationClip {
+        name: "morph-empty".to_string(),
+        anim_type: 1,
+        track: AnimationTrackData::VertexMorph(VertexMorphTrack {
+            vertex_indices: Vec::new(),
+            num_frames: 0,
+            frame_interval: 160.0,
+            positions: Vec::new(),
+        }),
+    };
+    assert!(
+        clip_metadata_from_clip(LogicalAction::NormalStand, &morph_empty, 100).is_none(),
+        "zero-frame morph clips must be rejected"
+    );
     let aux_clip = AnimationClip {
         name: "aux".to_string(),
         anim_type: 100,
@@ -343,54 +899,10 @@ fn clip_metadata_matches_real_asset_manifest() {
         clip_metadata_from_clip(LogicalAction::NormalStand, &unknown_clip, 100).is_none(),
         "unknown tracks must report no usable timing"
     );
+}
 
-    // Mount clips stay a separate animation set, never the body metadata.
-    let equipment = EntityEquipment::default();
-    let mounted = build_player_visual(
-        &vfs,
-        &registry,
-        &PlayerVisualRequest {
-            figure: 0,
-            sex: 1,
-            mounted: true,
-            equipment: &equipment,
-            action: LogicalAction::NormalStand,
-        },
-    )
-    .expect("mounted paperdoll must build");
-    let mount = mounted
-        .paperdoll
-        .mount
-        .as_ref()
-        .expect("mounted paperdoll has a mount model");
-    let mount_clip = mount.get_active_clip().expect("mount clip must resolve");
-    let mount_meta = clip_metadata_from_clip(
-        LogicalAction::NormalStand,
-        mount_clip,
-        validated.resolved.speed_percent,
-    )
-    .expect("real mount clip has usable timing");
-    assert_eq!(mount_meta.clip_name, mount_clip.name);
-    let body_clip_name = mounted
-        .paperdoll
-        .body
-        .as_ref()
-        .and_then(|b| b.active_clip.clone())
-        .expect("body clip must resolve");
-    // TODO(FEAT-11-06-21): Replace this tautology with independent mount/body facts.
-    assert!(
-        mount_meta.clip_name != body_clip_name || mount_clip.name == body_clip_name,
-        "mount metadata is recorded separately from the body clip"
-    );
-    // Mount clip gate is independent of the body gate.
-    let mut paperdoll = mounted.paperdoll.clone();
-    let before_body = paperdoll.body.as_ref().and_then(|b| b.active_clip.clone());
-    assert!(!set_mount_clip_if_changed(&mut paperdoll, &mount_clip.name));
-    assert_eq!(
-        paperdoll.body.as_ref().and_then(|b| b.active_clip.clone()),
-        before_body,
-        "re-requesting the mount clip must not touch the body clip"
-    );
+fn metadata_healthy_control() -> AnimationClip {
+    skeletal_clip("healthy", 8, 160.0)
 }
 
 /// AC-4: the mapping inventory is complete and honest — no silent parity.
@@ -429,7 +941,7 @@ fn unverified_actions_remain_explicit() {
         );
     }
 
-    // Sit's shared destination and Jump's separate destination remain approximate.
+    // The two most-misread shared destinations stay explicitly approximate.
     let sit = action_mapping(NpcDoing::Sit);
     assert_eq!(sit.action, LogicalAction::Attack1);
     assert!(sit.handler_evidence.contains("0x004a1827"));
@@ -463,8 +975,9 @@ fn unverified_actions_remain_explicit() {
     }
 
     // cmd-2 Walk deviation and skill visual relevance stay owned elsewhere:
-    // Walk is the FSM target even though the client handler ends in Stand plus
-    // pathfinding (TODO(FEAT-11-06A)); the mapping does not invent combat.
+    // Walk is the FSM target even though the client handler ends in Stand
+    // plus separate pathfinding (TODO(FEAT-11-06A)); the mapping does not
+    // invent combat.
     let walk = action_mapping(NpcDoing::Walk);
     assert_eq!(walk.action, LogicalAction::Walk);
 }

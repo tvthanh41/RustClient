@@ -512,11 +512,21 @@ No new review-result document was created.
 
 | Sub-Task | Finding | Deliverable | Estimate | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| [TASK-11-06-20](Task-11-06-20.md) | M1 / Medium | Independent animation metadata expectations | 2.0h | [ ] Planned |
-| [TASK-11-06-21](Task-11-06-21.md) | L1-L3 / Low batch | Playback and mount assertion coverage | 2.0h | [ ] Planned |
+| [TASK-11-06-20](Task-11-06-20.md) | M1 / Medium | Independent animation metadata expectations | 2.0h | [x] Completed |
+| [TASK-11-06-21](Task-11-06-21.md) | L1-L3 / Low batch | Playback and mount assertion coverage | 2.0h | [x] Completed |
 
 Order: 20 -> 21 -> re-review 03 -> 04. No new runtime behavior defect confirmed;
 resource-transition loading remains owned by 08. Evidence comments and wiring
 inventory were Fixed in-review. Target 4/4 and world+render clippy pass; workspace
 renderer text target exits abnormally (isolated rerun 9/9), renderer fmt retains
 baseline drift. Current FEAT-11 totals: **46/36/0/10**; project **161/108/1/52**.
+
+**Update `2026-11-12` (20/21 implemented):** test-only fixes in
+`world_visual_animation_tests` — independent wooden/player metadata constants
+with a strict comparator (4x80/duration/speed/action wrong-variant controls),
+full malformed-timing rejection, golden bone0 pose with head/body/leg
+partition equality, wooden Stand<->Hurt switches and Walk-name sibling
+isolation. Target 4/4, world 94/94, full workspace ok (no abnormal exit this
+run), world clippy/fmt clean. Re-review of 03 pending before 04. Current
+FEAT-11 totals: **46/38/0/8**; project **161/110/1/50**. Earlier dated totals
+are historical.
