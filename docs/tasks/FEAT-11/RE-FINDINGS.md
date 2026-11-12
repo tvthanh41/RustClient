@@ -686,6 +686,9 @@ int KNpc::GetRelation(KNpc* pNpc1, KNpc* pNpc2) {
 ```
 
 #### 8.2.3. Full Gameplay Relation Evaluation (`KNpcSet::GetRelation` at `VA 0x00493450`)
+
+> **Correction 2026-11-12, Task-11-06 planning review:** The six-label summary below is historical and is **not an executable relation specification**. Fresh canonical disassembly shows either-kind-6 gate `0x004934ff..0x0049351f` reaches `0x00493fcb`; target doing 5/6 returns `0x10`, otherwise `0x00493ff3` returns **0x40**, not the listed Dialoger `0x8`. Self returns `0x2` at `0x00493ed3`; other branches return `0x8`, so labels/precedence cannot be inferred from numeric overlap. Preserve raw returns and re-derive relevant callers/branches in [Task-11-06-05](Task-11-06-05.md). [Reproduction/evidence limits](REVIEW-Task-11-06.md#2-binary-evidence-and-reproduction). This corrects a prior conclusion without claiming full relation semantics are resolved.
+
 - Computes comprehensive 32-bit relation flags between viewer (`nIdx1`) and target (`nIdx2`):
   - `self == target` $\implies$ `0x2` (`Relation::SelfEntity`).
   - Target dead / dying (`IsDoing(DO_DEATH)`) $\implies$ `0x10` (`Relation::Dead`).
@@ -849,3 +852,7 @@ All addresses below were independently re-disassembled from the canonical `z_unp
 - **LOW-5 (`VA 0x004e3270..0x004e3273`, `VA 0x004f0904..0x004f0911`).** `0x24` `+0x18` is written to
   `npc+0xa8`, the same slot `0x23` fills with the figure id; the reader multiplies by `0x50` to index
   the appearance table. Figure-vs-series remains **U-4**.
+
+### 9.2 Task-11-06 Ownership Correction (2026-11-12)
+
+The [parent ownership table](Task-11-06.md#4-inherited-unknown-and-todo-ownership) assigns U-7 to Task-11-06-07, U-8/visibility to Task-11-06-06, U-9 and pet/peace relation inputs to Task-11-06-05, playback to Task-11-06-03, FSM durations to Task-11-06-04 and identity/default appearance to Task-11-06-02. Broad 11-06A/B/ANIM anchors remain traceable and migrate in those implementation tasks. These remain open unknowns, not new verified behavior.

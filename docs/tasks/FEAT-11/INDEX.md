@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 7/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02, Task-11-05-10..12 for Task-11-05-03, Task-11-05-13..14 for Task-11-05-04, Task-11-05-15..17 for Task-11-05-05, and Task-11-05-18 for Task-11-05-15; Task-11-05-08, Task-11-05-09, Task-11-05-10..14 and Task-11-05-15..18 are completed, the remaining work is the planned Task-11-06/07 visual-bridge and tick tasks; the Task-11-05-07, Task-11-05-13 and Task-11-05-17 fix reviews found only documentation/comment issues, fixed in-review)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 decomposed into nine planned implementation children; Task-11-07 planned. Plan approval and per-child review required.)`
 > - **Last Updated:** `2026-11-12`
 
 ---
@@ -53,7 +53,7 @@ flowchart LR
 | **TASK-11-03** | Phase 2: FSM & Motion | Character Finite State Machine (`NpcDoing`, `NpcCommand`, 64-Dir Stepping & `LogicalAction` Bridge) | `P0` | `4.0h` | `[x] Completed` | [`Task-11-03.md`](Task-11-03.md) |
 | **TASK-11-04** | Phase 2: Protocol Codecs | S2C Opcode Table, Protocol Framing & Wire Codec Corrections (`crates/jx2-protocol`) | `P0` | `4.0h` | `[x] Completed` | [`Task-11-04.md`](Task-11-04.md) |
 | **TASK-11-05** | Phase 2: Net Sync | World Entity Network Synchronization, Interpolation & `0x26` Rate-Limited Request | `P0` | `5.5h` | `[x] Completed` | [`Task-11-05.md`](Task-11-05.md) |
-| **TASK-11-06** | Phase 3: Visual Bridge | Entity Visual Bridge (`NpcResRegistry` Paperdoll/Model Sync, Relation Bits, Overhead Nameplates & Health Bars) | `P0` | `4.0h` | `[ ] Planned` | [`Task-11-06.md`](Task-11-06.md) |
+| **TASK-11-06** | Phase 3: Visual Bridge | Entity Visual Bridge (`NpcResRegistry` Paperdoll/Model Sync, Relation Bits, Overhead Nameplates & Health Bars) | `P0` | `34.0h total` | `[ ] Planned parent` | [`Task-11-06.md`](Task-11-06.md) |
 | **TASK-11-07** | Phase 4: Tick & Audit | World Simulation Tick, Double-Tick Guard & `jx2-app` Composition Seam | `P0` | `3.5h` | `[ ] Planned` | [`Task-11-07.md`](Task-11-07.md) |
 
 ### 2.1 Third-Review Remediation Sub-Tasks (`Task-11-05-01..07`, added `2026-11-11`)
@@ -272,6 +272,28 @@ recorded in `Task-11-05-13.md` §6.
 
 ---
 
+### 2.10 Task-11-06 Implementation Decomposition (2026-11-12)
+
+The [planning review](REVIEW-Task-11-06.md) rejected the four-hour monolith. Documentation defects were Fixed in-review; these are nine planned slices of existing scope, not nine code-bug findings. The primary remains planned and counted; children are counted separately. No Rust implementation has started.
+
+| Sub-Task | Bounded Deliverable | Estimate | Status |
+| :--- | :--- | :---: | :--- |
+| [TASK-11-06-01](Task-11-06-01.md) | Normal NPC resource loading | 3.0h | [ ] Planned |
+| [TASK-11-06-02](Task-11-06-02.md) | Player paperdoll and mount composition | 4.0h | [ ] Planned |
+| [TASK-11-06-03](Task-11-06-03.md) | Action mapping and visual playback | 4.0h | [ ] Planned |
+| [TASK-11-06-04](Task-11-06-04.md) | Deterministic FSM duration integration | 4.0h | [ ] Planned |
+| [TASK-11-06-05](Task-11-06-05.md) | Relations and U-9 mode consumer | 4.0h | [ ] Planned |
+| [TASK-11-06-06](Task-11-06-06.md) | Visibility/resource state and U-8 | 4.0h | [ ] Planned |
+| [TASK-11-06-07](Task-11-06-07.md) | Overhead descriptors and U-7 | 4.0h | [ ] Planned |
+| [TASK-11-06-08](Task-11-06-08.md) | Cache, world transforms and scene collection | 4.0h | [ ] Planned |
+| [TASK-11-06-09](Task-11-06-09.md) | Packet-to-render assembly audit/handoff | 3.0h | [ ] Planned |
+
+Default order: **01 -> 02 -> 03 -> 04 -> 05 -> 06 -> 07 -> 08 -> 09 -> Task-11-07**, with user review after each child. Resources from 01/02 feed 03; 03 metadata feeds 04; 05 feeds 07; 06 controls shared visibility in 07/08; 08 composes them and 09 audits all seams. Re-plan before a child exceeds five hours.
+
+**Current FEAT-11 totals:** 34 tasks = 7 primary + 18 Task-11-05 children + 9 Task-11-06 children; **23 completed, 0 in progress, 11 planned**. The parent 34.0h is the child subtotal, not additional effort. Earlier dated totals are historical.
+
+**Authoritative unknown owners:** U-7 -> 11-06-07, U-8/visibility -> 11-06-06, U-9/pet/peace -> 11-06-05, playback -> 11-06-03, FSM durations -> 11-06-04, identity/default equipment -> 11-06-02. The [parent ownership table](Task-11-06.md#4-inherited-unknown-and-todo-ownership) supersedes broad historical 11-06A/B assignments. Code anchors migrate during implementation; this review changes documentation only.
+
 ## 3. Dependency Graph & Execution Order
 
 ```mermaid
@@ -281,9 +303,14 @@ flowchart TD
     T4["TASK-11-04<br/>S2C Opcode Table, Framing &<br/>Wire Codecs (jx2-protocol)"]
     T3 --> T5["TASK-11-05<br/>World Entity Network Sync,<br/>Interpolation & 0x26 Request"]
     T4 --> T5
-    T3 --> T6["TASK-11-06<br/>Paperdoll/Model & SceneQueue Bridge,<br/>Relation Bits & Nameplates"]
+    T3 --> T6["TASK-11-06 parent<br/>Nine implementation sessions"]
+    T5 --> T6
+    T6 --> V1["01 Resources"] --> V2["02 Players"] --> V3["03 Playback"]
+    V3 --> V4["04 FSM Durations"] --> V5["05 Relations / U-9"]
+    V5 --> V6["06 Visibility / U-8"] --> V7["07 Overheads / U-7"]
+    V7 --> V8["08 Cache / Transforms / Scene"] --> V9["09 Assembly Audit"]
     T5 --> T7["TASK-11-07<br/>18 TPS Simulation &<br/>GameSession Composition"]
-    T6 --> T7
+    V9 --> T7
 ```
 
 ### 3.1 Third-Review Remediation Flow

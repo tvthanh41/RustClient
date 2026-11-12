@@ -69,7 +69,7 @@ The core of the online world in Swordsman Online 2 (Võ Lâm Truyền Kỳ 2) is
 ## 4. Initial Task Decomposition (Historical)
 
 > [!IMPORTANT]
-> **This section is historical.** The authoritative, RE-grounded task plan is [`docs/tasks/FEAT-11/INDEX.md`](../tasks/FEAT-11/INDEX.md) with 7 primary tasks (`Task-11-01`..`Task-11-07`) plus the third-review remediation sub-tasks `Task-11-05-01`..`Task-11-05-07` (added `2026-11-11`; see [`REVIEW-Task-11-05.md`](../tasks/FEAT-11/REVIEW-Task-11-05.md)). The summaries below are kept only for feature history; task numbers, durations, file names, and acceptance criteria in this section are superseded by the task files.
+> **This section is historical.** The authoritative, RE-grounded task plan is [`docs/tasks/FEAT-11/INDEX.md`](../tasks/FEAT-11/INDEX.md) with 7 primary tasks (`Task-11-01`..`Task-11-07`), 18 Task-11-05 remediation children and nine planned Task-11-06 implementation children (34 tracked tasks as of `2026-11-12`; see the [11-06 planning review](../tasks/FEAT-11/REVIEW-Task-11-06.md)). The summaries below are kept only for feature history; task numbers, durations, file names, and acceptance criteria in this section are superseded by the task files.
 
 > [!NOTE]
 > Per `GEMINI.md` Step 2 & 3, detailed specifications with verified offsets and opcodes are established in `docs/tasks/FEAT-11/Task-11-YY.md` via `/reverse-engineer-anything` before implementation.
