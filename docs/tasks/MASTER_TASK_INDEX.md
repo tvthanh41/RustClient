@@ -21,7 +21,7 @@
 | **FEAT-08** | Typography, TCVN3 & Rich-Text | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
 | **FEAT-09** | SFX Audio System & BGM Streamer | 4 | 4 | 0 | 0 | [`docs/tasks/FEAT-09/INDEX.md`](FEAT-09/INDEX.md) |
 | **FEAT-10** | DawnUI Widget Framework (57 controls) | 14 | 14 | 0 | 0 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-10/RE-FINDINGS.md) |
-| **FEAT-11** | World Entity Simulation & State Machine | 24 | 17 | 0 | 7 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
+| **FEAT-11** | World Entity Simulation & State Machine | 24 | 18 | 0 | 6 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
 | **FEAT-12** | Movement, A* Pathfinding & Latency Compensation | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-12/INDEX.md` (Pending initialization) |
 | **FEAT-13** | Combat, Martial Arts Skills & Missiles | 7 | 0 | 0 | 7 | `docs/tasks/FEAT-13/INDEX.md` (Pending initialization) |
 | **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 6 | 0 | 0 | 6 | `docs/tasks/FEAT-14/INDEX.md` (Pending initialization) |
@@ -31,7 +31,7 @@
 | **FEAT-18** | Lua Scripting VM & SmartEsc Hotkeys | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-18/INDEX.md` (Pending initialization) |
 | **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-19/INDEX.md` (Pending initialization) |
 | **FEAT-20** | Integration Bug Fixes & Infrastructure | 1 | 0 | 1 | 0 | [`docs/tasks/FEAT-20/INDEX.md`](FEAT-20/INDEX.md) |
-| **TOTAL** | **20 Major Subsystems** | **139** | **89** | **1** | **49** | *(Estimated ~588.5 work hours)* |
+| **TOTAL** | **20 Major Subsystems** | **139** | **90** | **1** | **48** | *(Estimated ~588.5 work hours)* |
 
 > **Totals note (`2026-11-11`):** recomputed from the per-feature rows during the `Task-11-05-03` fix
 > review — the FEAT-11 row had drifted to `16/6/0/9` (which sums to 15), so the previous `130/77/1/52`
@@ -57,6 +57,8 @@
 > [its existing execution log](FEAT-11/Task-11-05-16.md#6-execution-log--living-bug-fix-log);
 > documentation corrections only, no new tasks or count changes. Re-computed after `Task-11-05-17`
 > (the `+0xf8` mode-nibble rename): `139/89/1/49` (FEAT-11 `24/17/0/7`).
+> Re-computed after `Task-11-05-15` (the `0x25` `flags1` bit-3 deviation counter):
+> `139/90/1/48` (FEAT-11 `24/18/0/6`).
 > The `2026-11-12` Task-11-05-17 fix review is recorded in [its existing execution log](FEAT-11/Task-11-05-17.md#6-execution-log--living-bug-fix-log); documentation/comment corrections only, no new tasks or count changes. U-9 is deferred to existing planned `Task-11-06`.
 
 ---
@@ -114,6 +116,7 @@
   - ✅ **Task-11-05-06** (`[x]`, 2026-11-11): cmd-8 death-cast side effects (review MEDIUM-4) — `apply_cmd8_death_cast` shared by `0x26` cmd 8 and `0x2a`: life attr 2 = 1, `attr_c1 = 0`, `attr_c2 = 0`, `map_z = 0`, `[+0xf0] |= 2`, entity flag `0x80`, doing `Skill`, frames `0x36` (`FUN_004a2a60`, `VA 0x004a2a60..0x004a2ef2`); detached-entity gate records `stats.skipped_detached` instead of silently skipping; `DEATH_PURGE_BUFF_ID_RANGES` exported for `TODO(FEAT-13-BUFFS)`. 4 seam tests (30 `network_sync_tests`), workspace/clippy/fmt clean.
   - 🔎 **Task-11-05-05 second fix review (`2026-11-11`)**: re-accepted commit `2f04e33` (all trio/attr-1 addresses re-disassembled; 30/30 targeted, workspace/clippy/fmt clean) and opened **Task-11-05-17** (Medium — the `+0xf8` mirror stores the raw `flags2` word, but the client stores only the 4-bit `mode_val` nibble `(flags2 >> 1) & 0xf` at `VA 0x004e4918`; `flag0` is transient; U-9 owns the `KNpc+0xf8` reader probe at `VA 0x004ae23f..0x004ae26f`).
   - ✅ **Task-11-05-17** (`[x]`, 2026-11-12): [`0x25 flags2 mirror fidelity`](FEAT-11/Task-11-05-17.md) — `WorldEntity.flags2: u16` → `mode_val: u8`, storing `(flags2 >> 1) & 0xf` for every entity (`VA 0x004e4918`); raw-word assertion replaced by `assert_eq!(entity.mode_val, 3)`; new seam test `pos_min_stores_mode_nibble` (nibble `0/3/5/7/15`, local + non-local, `flag0`-only → `0`, attr `0xc1` bits unchanged); dated `+0xf8` corrections in `Task-11-05.md`/`REVIEW-Task-11-05.md` (`RE-FINDINGS.md` §3.8/§9 already carried them). 70/70 `jx2-world`, workspace `ok`, clippy/fmt clean.
+   - ✅ **Task-11-05-15** (`[x]`, 2026-11-12): [`0x25 flags1 bit 3`](FEAT-11/Task-11-05-15.md) — U-8 bounded (no gameplay name proven); kind-gated `SyncStats::unapplied_player_state_bit3` deviation counter + `TODO(FEAT-11-05-15)` / `TODO(FEAT-11-06A)`; new seam test `pos_min_flags1_bit3_player_state`. 36/36 `network_sync_tests`, workspace `ok`, clippy `-D warnings`, fmt clean.
   - ✅ **Task-11-05-07** (`[x]`, 2026-11-11): LOW-1..LOW-5 batch (review LOW findings) — `+0x31` → `attr_11_raw` (attribute `0x11`), `+0x0c` → `aux_0c` (`FUN_0053cdc0`/`npc+0x210`), `exp: i64` split into `exp_low`/`exp_high` (wire-identical), `player_life_percent` counter-evidence + U-3, TODO anchors (`current_camp`/`min_flags` → `TODO(FEAT-11-06A)`, `initial_command_*` keeps `TODO(FEAT-11-05I)`), `series` U-4 doc. 2 new seam tests (13 `player_tests`, 30 `network_sync_tests`), workspace/clippy/fmt clean. No wire/behaviour change.
   - 🔎 **Task-11-05-07 fix review (`2026-11-11`)**: accepted commit `aae1a46` (LOW-1..5 VAs re-disassembled from the canonical binary; the `0x25`/`0x6d` attr-1 = 100 asymmetry re-proven at `VA 0x004e4946..0x004e496b` / `0x004e4362..0x004e4387`; `+0x0b` confirmed unread by two scan methods; 13/10/6/30 targeted, workspace/clippy/fmt clean). Only documentation/comment issues were found and were **fixed in-review** (framework §6.1, no sub-task): the `Task-11-05-07.md` §1.1 snippet labels and the `player_tests.rs:140` `raw_0c` comment; the stale `REVIEW-Task-11-05.md` §6.3 rows for `Task-11-05-05/06/07` were corrected in the same pass.
   - RE Evidence: [`docs/tasks/FEAT-11/RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md); detailed plan: [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md).

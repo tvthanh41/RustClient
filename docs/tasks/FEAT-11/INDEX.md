@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 7/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02, Task-11-05-10..12 for Task-11-05-03, Task-11-05-13..14 for Task-11-05-04, Task-11-05-15..17 for Task-11-05-05; Task-11-05-10..11, Task-11-05-13 and Task-11-05-16..17 are completed, the remaining remediation tasks are open; the Task-11-05-07 and Task-11-05-13 fix reviews found only documentation/comment issues, fixed in-review)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 7/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02, Task-11-05-10..12 for Task-11-05-03, Task-11-05-13..14 for Task-11-05-04, Task-11-05-15..17 for Task-11-05-05; Task-11-05-10..11, Task-11-05-13 and Task-11-05-15..17 are completed, the remaining remediation tasks are the LOW batches 08/09/12/14; the Task-11-05-07, Task-11-05-13 and Task-11-05-17 fix reviews found only documentation/comment issues, fixed in-review)`
 > - **Last Updated:** `2026-11-12`
 
 ---
@@ -176,13 +176,13 @@ gap; both passes are logged in [`Task-11-05-05.md`](Task-11-05-05.md) §6.
 
 | Sub-Task | Finding | Task Title | Priority | Est. Hours | Status | Specification File |
 | :---: | :---: | :--- | :---: | :---: | :---: | :--- |
-| **TASK-11-05-15** | M-1 | `0x25` `flags1` Bit 3 — Player State Flag & `KNpcRes` Mode Toggle | `P1` | `2.0h` | `[ ] Planned` | [`Task-11-05-15.md`](Task-11-05-15.md) |
+| **TASK-11-05-15** | M-1 | `0x25` `flags1` Bit 3 — Player State Flag & `KNpcRes` Mode Toggle | `P1` | `2.0h` | `[x] Completed` | [`Task-11-05-15.md`](Task-11-05-15.md) |
 | **TASK-11-05-16** | L1–L4 | LOW Batch — Test Mask Typo, AC-4 Anchor, Attr-1 Range & DoD Consumer Claim | `P2` | `1.0h` | `[x] Completed` | [`Task-11-05-16.md`](Task-11-05-16.md) |
 | **TASK-11-05-17** | M-1 (2nd pass) | `0x25` `flags2` Mirror Fidelity — Client Stores the 4-bit Mode Nibble, Not the Raw Word | `P1` | `1.5h` | `[x] Completed` | [`Task-11-05-17.md`](Task-11-05-17.md) |
 
-**Recommended order (update `2026-11-12`):** `16 → 17 → 15` — `16` (test mask/docs) and `17`
-(`+0xf8` mirror correction) are completed; only `15` (bit-3 behaviour) remains from this
-family. All three edit `network_sync_tests.rs` and the same `sync.rs` handler, so they were
+**Recommended order (update `2026-11-12`):** `16 → 17 → 15` — all three completed
+(`16` test mask/docs, `17` `+0xf8` mirror correction, `15` bit-3 deviation counter).
+All three edited `network_sync_tests.rs` and the same `sync.rs` handler, so they were
 never run in parallel.
 
 **Fix review `2026-11-12`:** `Task-11-05-16` remains completed. The verdict, L1–L4 closure,
@@ -195,7 +195,12 @@ by `assert_eq!(entity.mode_val, 3)`, new seam test `pos_min_stores_mode_nibble` 
 `+0xf8` claims in `Task-11-05.md`/`REVIEW-Task-11-05.md` are corrected with dated notes
 (`RE-FINDINGS.md` §3.8/§9 already carried them). Gates: 70/70 `jx2-world`, workspace `ok`,
 clippy clean, fmt clean (see [`Task-11-05-17.md` §5–§6](Task-11-05-17.md#6-execution-log--living-bug-fix-log)).
-Only `15` remains from this fix-review family.
+**Update `2026-11-12`:** `TASK-11-05-15` is **completed** — U-8 bounded (no gameplay name
+proven for `0x3a60102` / `+0x668c` bit `0x4`), kind-gated
+`SyncStats::unapplied_player_state_bit3` deviation counter + `TODO(FEAT-11-05-15)` /
+`TODO(FEAT-11-06A)`, new seam test `pos_min_flags1_bit3_player_state` (36/36
+`network_sync_tests`, workspace `ok`, clippy `-D warnings`, fmt clean). Nothing remains
+from this fix-review family.
 
 **Fix review `2026-11-12`:** verdict and triage are in [Task-11-05-17 §6](Task-11-05-17.md#6-execution-log--living-bug-fix-log). Documentation/comment corrections only; no new tasks or count changes. U-9 is deferred to planned `Task-11-06`, with app ingress owned by planned `Task-11-07`.
 

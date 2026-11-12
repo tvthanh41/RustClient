@@ -2549,6 +2549,130 @@ fn cmd8_is_idempotent_and_preserves_dir() {
 }
 
 #[test]
+fn pos_min_flags1_bit3_player_state() {
+    // TASK-11-05-15 AC-4: `0x25` `flags1` bit 3 is a player-kind state bit
+    // (`VA 0x004e4858..0x004e486c`, consumed at `VA 0x004e4f3a..0x004e4ff0`
+    // via `FUN_00422b70(player, 4)` on `KPlayer+0x668c` plus the
+    // `KNpcRes(+0xe64)` mode toggle `0x3a60102`). U-8 is still open, so Rust
+    // records the deviation in `SyncStats::unapplied_player_state_bit3`
+    // (`TODO(FEAT-11-05-15)`) and applies nothing: no `WorldEntity` field, no
+    // `entity_flags` (`KNpc+0x3598`) touch, no position/`doing` effect.
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::new();
+    // Remote player (kind 5, non-local), monster (kind 4), and local player.
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(10, (4 << 16) | 1, 100, 100, "PlayerOne", 5, 0, 100, 0, 0),
+        0,
+    );
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(11, (4 << 16) | 1, 100, 100, "Mob", 4, 0, 100, 0, 0),
+        0,
+    );
+    deliver(&mut world, &mut handler, player_sync(7, "Hero"), 0);
+    assert_eq!(
+        world.get(world.get_by_dw_id(10).unwrap()).unwrap().kind,
+        NpcKind::Player
+    );
+    assert_eq!(handler.stats.unapplied_player_state_bit3, 0);
+    let unhandled_before = handler.stats.unhandled_subcommands;
+
+    // flags1 low bits carry camp: 0x1D = set + bit4 + camp 5, 0x15 = clear +
+    // bit4 + camp 5. Bit4 matches `not_casting` (doing None), bits 5..7 are 0
+    // (trio stays clear), hint/val8 are 0, so the only new signal is bit 3.
+    let snapshot = |world: &WorldState, id: u32| {
+        let key = world.get_by_dw_id(id).unwrap();
+        let entity = world.get(key).unwrap();
+        (
+            entity.mps_pos(),
+            entity.doing,
+            entity.entity_flags,
+            entity.attr_c1,
+        )
+    };
+
+    // Remote player set: counted, packet processed (life 100 -> 90), but no
+    // position/doing/flag effect.
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(10, 100, 100, 90, 0, 0x1D),
+        1,
+    );
+    assert_eq!(handler.stats.unapplied_player_state_bit3, 1);
+    let after_set = snapshot(&world, 10);
+    assert_eq!(mps_of(&world, 10), (100, 100));
+    assert_eq!(after_set.1, NpcDoing::None);
+    assert_eq!(after_set.2 & 0x0824_0000, 0);
+    assert_eq!(after_set.2 & 0x8000, 0);
+    assert_eq!(
+        world
+            .get(world.get_by_dw_id(10).unwrap())
+            .unwrap()
+            .life_percent,
+        90
+    );
+
+    // Repeated set (idempotence): entity state identical, deviation counted again.
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(10, 100, 100, 90, 0, 0x1D),
+        2,
+    );
+    assert_eq!(handler.stats.unapplied_player_state_bit3, 2);
+    assert_eq!(snapshot(&world, 10), after_set);
+
+    // Clear: counted, entity state restored to (i.e. kept at) the set snapshot.
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(10, 100, 100, 90, 0, 0x15),
+        3,
+    );
+    assert_eq!(handler.stats.unapplied_player_state_bit3, 3);
+    assert_eq!(snapshot(&world, 10), after_set);
+
+    // Non-player (monster) set: ignored — no counter, no flag touch.
+    let monster_before = snapshot(&world, 11);
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(11, 100, 100, 90, 0, 0x1D),
+        4,
+    );
+    assert_eq!(handler.stats.unapplied_player_state_bit3, 3);
+    let monster_after = snapshot(&world, 11);
+    assert_eq!(monster_after.0, monster_before.0);
+    assert_eq!(monster_after.1, monster_before.1);
+    assert_eq!(
+        monster_after.2 & 0x0824_0000,
+        monster_before.2 & 0x0824_0000
+    );
+
+    // Local player set: the gate is kind-based, not `is_local` — the local
+    // player is also counted, with no position/doing effect.
+    let (local_x, local_y) = mps_of(&world, 7);
+    let local_before = snapshot(&world, 7);
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min_full(7, local_x as u32, local_y as u32, 90, 0, 0x1D, 0, false),
+        5,
+    );
+    assert_eq!(handler.stats.unapplied_player_state_bit3, 4);
+    let local_after = snapshot(&world, 7);
+    assert_eq!(local_after.0, local_before.0);
+    assert_eq!(local_after.1, local_before.1);
+
+    // No sit/stand or hint side effects tripped along the way.
+    assert_eq!(handler.stats.unhandled_subcommands, unhandled_before);
+}
+
+#[test]
 fn death_purge_ranges_match_client_evidence() {
     // TASK-11-05-06 AC-4: the purge id list is a FEAT-13 hand-off, not a model.
     // Client: `VA 0x004a2d51..0x004a2e72` removes ids `0x96..=0x9a` and

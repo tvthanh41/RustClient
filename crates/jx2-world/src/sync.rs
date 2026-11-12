@@ -211,6 +211,12 @@ pub struct SyncStats {
     pub filtered_local_commands: u64,
     /// `0x26`/`0x27`/`0x40` sub-values that are decoded but intentionally not applied.
     pub unhandled_subcommands: u64,
+    /// `0x25` packets for player-kind entities whose `flags1` bit 3 was left
+    /// unapplied (`VA 0x004e4858..0x004e486c`, consumed at
+    /// `VA 0x004e4f3a..0x004e4ff0`). Counts every player-kind `0x25` (set and
+    /// clear alike) so both directions stay observable while U-8 is open.
+    /// `TODO(FEAT-11-05-15)`: resolve U-8 before adding a reader.
+    pub unapplied_player_state_bit3: u64,
 }
 
 /// Applies decoded S2C entity-sync packets to a [`WorldState`].
@@ -554,7 +560,9 @@ impl WorldSyncHandler {
 
     /// `0x25` `S2C_NpcPosMinSync` (`VA 0x004e47b0`): position/interpolation +
     /// life/dir/flag-trio/camp for non-local entities (attr-1 = 100 baseline is
-    /// implicit in the percent life model; see `TODO(FEAT-11-05-05)`).
+    /// implicit in the percent life model; see `TODO(FEAT-11-05-05)`), plus the
+    /// player-only `flags1` bit 3 state (`VA 0x004e4858..0x004e486c`,
+    /// consumed at `VA 0x004e4f3a..0x004e4ff0`; U-8, `TODO(FEAT-11-05-15)`).
     fn on_npc_pos_min_sync(
         &mut self,
         world: &mut WorldState,
@@ -711,6 +719,38 @@ impl WorldSyncHandler {
         // (`0x004e4e9d..0x004e4eb8`).
         if let Some(entity) = world.get_mut(key) {
             entity.camp = (p.flags1 & 0x7) as u8;
+        }
+
+        // `flags1` bit 3 is a player-only state bit, extracted at
+        // `VA 0x004e4858..0x004e486c` (`[ebp-0x8] = (flags1 >> 3) & 1`) and
+        // consumed at `VA 0x004e4f3a..0x004e4ff0` only when `IsPlayer()`
+        // (`FUN_00409ec0`: `KNpc+0xf0 & 0x200 != 0`, set by the player factory
+        // at `VA 0x004957e2..0x004957f4` with `+0xf0 |= 0x200`, `+0x108 = 5`).
+        // The consumer reads `FUN_00422b70(player, 4)` (generic bit test on
+        // `KPlayer+0x668c`: `(*(u32*)(ecx + 0x668c) & mask) != 0`), toggles the
+        // `KNpcRes(+0xe64)` mode `0x3a60102` through `FUN_0054f780` (enter) /
+        // `FUN_00550000` (leave) with the idempotence guard, refreshes the
+        // scene via `FUN_004eed00`, and stores the bit through
+        // `FUN_0048a0d0(player, 4, bit3)` on the same `+0x668c` word.
+        //
+        // U-8 (`Task-11-05-15`): the gameplay meaning of `0x3a60102` and of
+        // `KPlayer+0x668c` bit `0x4` is not yet resolved — `FUN_00422b70` has
+        // 15 callers and `FUN_0054f780` is a 49-block renderer-side mode
+        // function, so naming a behaviour now would be a guess. Per the task
+        // §2.1 step 2, no `WorldEntity` field is added: the `KNpcRes` toggle is
+        // renderer state (`TODO(FEAT-11-06A)`), and the bit is never OR-ed
+        // into `entity_flags` (`KNpc+0x3598` is a different container from
+        // `KPlayer+0x668c`). The deviation is counted in
+        // `SyncStats::unapplied_player_state_bit3` so the gap stays observable.
+        // `TODO(FEAT-11-05-15)`: probe the `FUN_00422b70(npc, 4)` readers and
+        // `FUN_0054f780`/`FUN_00550000` on `KNpcRes+0xe64`, then model with a
+        // named reader. This block runs after movement/`doing` and never moves
+        // the entity, changes `doing`, or consumes the snap gate.
+        let is_player_kind = world
+            .get(key)
+            .is_some_and(|entity| entity.kind == NpcKind::Player);
+        if is_player_kind {
+            self.stats.unapplied_player_state_bit3 += 1;
         }
     }
 
