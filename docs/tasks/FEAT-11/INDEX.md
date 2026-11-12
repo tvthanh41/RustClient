@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus ten review remediation tasks; 11-06-01 accepted after fix review, 11-06-02 reopened after implementation review; Task-11-07 planned. Plan approval and per-child review required.)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus ten review remediation tasks; 11-06-01 accepted after fix review, 11-06-02 accepted after final fix review; Task-11-07 planned. Plan approval and per-child review required.)`
 > - **Last Updated:** `2026-11-12`
 
 ---
@@ -279,7 +279,7 @@ The [planning review](REVIEW-Task-11-06.md) rejected the four-hour monolith. Doc
 | Sub-Task | Bounded Deliverable | Estimate | Status |
 | :--- | :--- | :---: | :--- |
 | [TASK-11-06-01](Task-11-06-01.md) | Normal NPC resource loading | 3.0h | [x] Completed - reviewed |
-| [TASK-11-06-02](Task-11-06-02.md) | Player paperdoll and mount composition | 4.0h | [ ] Reopened - residual animation admission |
+| [TASK-11-06-02](Task-11-06-02.md) | Player paperdoll and mount composition | 4.0h | [x] Completed - fix reviewed |
 | [TASK-11-06-03](Task-11-06-03.md) | Action mapping and visual playback | 4.0h | [ ] Planned |
 | [TASK-11-06-04](Task-11-06-04.md) | Deterministic FSM duration integration | 4.0h | [ ] Planned |
 | [TASK-11-06-05](Task-11-06-05.md) | Relations and U-9 mode consumer | 4.0h | [ ] Planned |
@@ -298,7 +298,7 @@ composition implemented in `crates/jx2-world/src/player_visual.rs`
 Real mount assets expose no rider socket, so mounted characters anchor at the
 root transform; the gap is reported and owned by `TASK-11-06-08` (AC-7).
 
-**Current FEAT-11 totals:** 44 tasks = 7 primary + 18 Task-11-05 children + 19 Task-11-06 children; **34 completed, 1 in progress, 9 planned** (17/18/19 accepted-or-completed pending review; 02 reopened; 01 and all its remediation children accepted after the 23bcd1d review). The parent 34.0h is the child subtotal, not additional effort. Earlier dated totals are historical.
+**Current FEAT-11 totals:** 44 tasks = 7 primary + 18 Task-11-05 children + 19 Task-11-06 children; **35 completed, 0 in progress, 9 planned** (02 and 17/18/19 accepted after review; 01 and all its remediation children accepted after the 23bcd1d review). The parent 34.0h is the child subtotal, not additional effort. Earlier dated totals are historical.
 
 **Authoritative unknown owners:** U-7 -> 11-06-07, U-8/visibility -> 11-06-06, U-9/pet/peace -> 11-06-05, playback -> 11-06-03, FSM durations -> 11-06-04, identity/default equipment -> 11-06-02. The [parent ownership table](Task-11-06.md#4-inherited-unknown-and-todo-ownership) supersedes broad historical 11-06A/B assignments. Code anchors migrate during implementation; this review changes documentation only.
 
@@ -494,3 +494,12 @@ non-positive/non-finite interval or duration; static weapons stay legitimate and
 normal-NPC boundary is untouched. Target 8/8, `jx2-world` 90/90, workspace exit 0,
 clippy `-D warnings` and scoped fmt clean. Current totals: 44/34/1/9. Prior dated
 totals are historical. No original unknown ownership changes.
+
+### 2.17 Task-11-06-19 Final Fix Review (2026-11-12)
+
+Accepted b84aada; 19 and parent 02 closed. [Evidence and triage](Task-11-06-19.md#fix-review---2026-11-12).
+Original reproduction now rejects invalid timing; 8/8 player and 8/8 NPC resource
+tests, workspace, world clippy/fmt pass. No new behavior findings or tasks; D4
+wording Fixed in-review. Current FEAT-11 totals: 44/35/0/9. Next planned child 03
+requires approval; existing downstream unknown owners unchanged. Earlier dated
+counts/verdicts remain historical.

@@ -105,8 +105,8 @@ pub enum PlayerVisualError {
     /// (`TASK-11-06-19`).
     ///
     /// `Model3D` falls back to the bind pose when the selected clip has no
-    /// frames or a non-positive/non-finite frame interval, so a finite pose is
-    /// not evidence that the animation is usable.
+    /// frames or a non-positive frame interval. Non-finite timing also requires
+    /// direct rejection; a finite pose does not establish usable animation.
     #[error(
         "player body '{body_type}': unusable animation timing for {part} clip '{clip}': {reason}"
     )]

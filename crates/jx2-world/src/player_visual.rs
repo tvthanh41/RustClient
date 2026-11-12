@@ -323,8 +323,8 @@ pub fn build_player_visual(
         &resolved.body_ani_path,
     )?;
     // A finite bind pose does not prove a usable clip: `Model3D` falls back to
-    // the bind pose when the selected clip has no frames or a non-positive /
-    // non-finite interval, so the composed-pose gate cannot catch it
+    // the bind pose when the selected clip has no frames or a non-positive
+    // interval; non-finite timing is also unusable and must be checked directly
     // (`TASK-11-06-19`). Head and leg share this body animation.
     require_usable_clip(body_name, PlayerPartKind::Body, &body_ani, &body_clip)?;
     let body_ani = Some(body_ani);
@@ -536,9 +536,9 @@ fn clip_name_from_ani_path(path: &str) -> &str {
 /// Rejects a selected clip whose frame timing the renderer cannot consume.
 ///
 /// `Model3D::evaluate_pose` and `Model3D::evaluate_morph_positions` return the
-/// bind pose / `None` when the clip has no frames or a non-positive or
-/// non-finite frame interval, so a finite pose is not evidence that the
-/// animation is usable (`TASK-11-06-19`).
+/// bind pose / `None` when the clip has no frames or a non-positive interval.
+/// Non-finite timing must also be rejected directly: a finite evaluated pose
+/// alone does not establish usable timing (`TASK-11-06-19`).
 ///
 /// Called once per animation set where the owning slot is known: the body
 /// animation is shared by head/body/leg, so reporting it from inside
@@ -654,8 +654,8 @@ fn load_player_part(
     if let Some(clip) = clip {
         model.set_clip(clip);
         // Timing is enforced by `require_usable_clip` before any part is built:
-        // a zero, negative or non-finite interval yields a finite bind pose, so
-        // the composed-pose gate alone cannot prove a playable animation.
+        // a zero or negative interval yields a finite bind pose, so the
+        // composed-pose gate alone cannot prove a playable animation.
         let available = model.anim_set.as_ref().map(|a| a.clip_count()).unwrap_or(0);
         if model.get_active_clip().is_none() {
             return Err(PlayerVisualError::UnknownClip {

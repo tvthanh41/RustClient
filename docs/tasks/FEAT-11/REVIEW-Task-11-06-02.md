@@ -129,3 +129,15 @@ the checked-in negative regressions exercise mesh admission.
 Order: **19 -> re-review 02 -> 03**. M1/M2 remain closed; 02 stays open for R1.
 Existing seat, equipment and production-wiring deferrals retain their owners.
 No fix behavior was implemented by this review.
+
+## Animation Timing Fix Review - 2026-11-12
+
+Accepted b84aada; R1 is remediated and 19 is closed. Parent 02 is accepted for its
+bounded CPU-builder scope with the existing explicit library/wiring, item mapping
+and rider-seat limitations. [Task 19 review, evidence and triage](Task-11-06-19.md#fix-review---2026-11-12)
+records the independent original reproduction replay, 8/8 player tests, 8/8 NPC
+resource tests, full workspace exit 0 and clean world clippy/formatting. No new
+behavior findings or remediation tasks. D4 renderer fallback wording corrected
+in-review. Initial and intermediate verdicts above describe their reviewed commits;
+they do not describe the current accepted implementation. No gameplay binary
+claim was added, and no behavior changed during this review.
