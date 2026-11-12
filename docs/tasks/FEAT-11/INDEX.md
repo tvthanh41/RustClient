@@ -531,6 +531,28 @@ run), world clippy/fmt clean. Re-review of 03 pending before 04. Current
 FEAT-11 totals: **46/38/0/8**; project **161/110/1/50**. Earlier dated totals
 are historical.
 
+### 2.19 Task-11-06-21 Fix Review (2026-11-12)
+
+Reviewed 6616198: three Low residuals grouped in one batch — R1 unresolved
+player/mount switches, R2 coincidentally equal mounted metadata, R3
+zero-difference comparator. Full triage is in the [existing 21 log](Task-11-06-21.md#fix-review---2026-11-12);
+the [22 task](Task-11-06-22.md) owns the implementation. No new runtime
+defect; no production files change.
+
+| Sub-Task | Finding | Deliverable | Estimate | Status |
+| :--- | :--- | :--- | :---: | :--- |
+| [TASK-11-06-22](Task-11-06-22.md) | R1-R3 / Low batch | Residual playback test assertions | 3.0h | [x] Completed |
+
+**Update `2026-11-12` (22 implemented):** test-only fixes — merged Stand+Walk
+body/mount sets with resolved switches and restored same-mount no-op (R1);
+controlled mount-interval overlay (160->80ms) proving seam swap failure (R2);
+hardened `poses_equal`/`max_palette_diff` (empty/mismatch/non-finite reject,
+`INFINITY` diff) plus dedicated negative-control test (R3). Target 5/5,
+world 95/95, world clippy/fmt clean. Workspace hits the known tracked
+Task-20-01 `terrain_tests` 0xc0000409 teardown crash (no jx2-render sources
+touched). Re-review of 21/03 pending before 04. Current FEAT-11 totals:
+**47/39/0/8**; project **162/111/1/50**. Earlier dated totals are historical.
+
 ### 2.19 Task-11-06-20/21 Fix Review (2026-11-12)
 
 Reviewed 6616198: [20 accepted](Task-11-06-20.md#fix-review---2026-11-12);

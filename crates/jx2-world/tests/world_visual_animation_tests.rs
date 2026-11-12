@@ -16,11 +16,13 @@
 //! metadata output under test. A runtime-generated manifest is observed
 //! output, not an independent expectation.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use jx2_render::{
     read_vfs_gbk, AnimationClip, AnimationSetFile, AnimationTrackData, AuxiliaryTrack,
-    LogicalAction, SkeletalPose, SkeletalTrack, VertexMorphTrack,
+    LogicalAction, PaperdollCharacter, SkeletalPose, SkeletalTrack, VertexMorphTrack,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
@@ -105,14 +107,28 @@ fn real_vfs() -> VirtualFileSystem {
     vfs
 }
 
+/// Strict palette equality for test oracles (`TASK-11-06-22` R3).
+///
+/// Missing data never compares equal: empty palettes and length mismatches
+/// are `false`, even against another empty palette. Any non-finite component
+/// in either operand is `false`, including NaN-vs-NaN: a frozen or corrupt
+/// part must not pass as an equal valid pose.
 fn poses_equal(a: &SkeletalPose, b: &SkeletalPose, eps: f32) -> bool {
+    if a.bone_palette.is_empty() || b.bone_palette.is_empty() {
+        return false;
+    }
     if a.bone_palette.len() != b.bone_palette.len() {
         return false;
     }
     a.bone_palette.iter().zip(&b.bone_palette).all(|(m, n)| {
-        m.iter()
-            .zip(n.iter())
-            .all(|(r, s)| r.iter().zip(s.iter()).all(|(x, y)| (x - y).abs() <= eps))
+        m.iter().zip(n.iter()).all(|(r, s)| {
+            r.iter().zip(s.iter()).all(|(x, y)| {
+                if !x.is_finite() || !y.is_finite() {
+                    return false;
+                }
+                (x - y).abs() <= eps
+            })
+        })
     })
 }
 
@@ -120,17 +136,32 @@ fn pose_differs(a: &SkeletalPose, b: &SkeletalPose, eps: f32) -> bool {
     !poses_equal(a, b, eps)
 }
 
-// TODO(FEAT-11-06-22): Reject missing/unequal palettes and non-finite components.
+/// Maximum absolute palette difference, or `INFINITY` for incomparable or
+/// invalid inputs (`TASK-11-06-22` R3).
+///
+/// Length mismatches, empty palettes and any non-finite component yield
+/// `INFINITY`, so a `== 0.0` assertion fails loudly instead of treating
+/// missing or all-NaN data as bit-identical (`f32::max` would otherwise
+/// ignore NaN operands and `zip` would silently truncate).
 fn max_palette_diff(a: &SkeletalPose, b: &SkeletalPose) -> f32 {
-    a.bone_palette
-        .iter()
-        .zip(&b.bone_palette)
-        .flat_map(|(m, n)| {
-            m.iter()
-                .zip(n.iter())
-                .flat_map(|(r, s)| r.iter().zip(s.iter()).map(|(x, y)| (x - y).abs()))
-        })
-        .fold(0.0f32, f32::max)
+    if a.bone_palette.is_empty() || b.bone_palette.is_empty() {
+        return f32::INFINITY;
+    }
+    if a.bone_palette.len() != b.bone_palette.len() {
+        return f32::INFINITY;
+    }
+    let mut max = 0.0f32;
+    for (m, n) in a.bone_palette.iter().zip(&b.bone_palette) {
+        for (r, s) in m.iter().zip(n.iter()) {
+            for (x, y) in r.iter().zip(s.iter()) {
+                if !x.is_finite() || !y.is_finite() {
+                    return f32::INFINITY;
+                }
+                max = max.max((x - y).abs());
+            }
+        }
+    }
+    max
 }
 
 fn assert_row4_near(actual: &[[f32; 4]; 4], row: usize, expected: [f32; 4], what: &str) {
@@ -172,6 +203,149 @@ fn skeletal_clip(name: &str, num_frames: u32, frame_interval: f32) -> AnimationC
             frame_interval,
             matrices: Vec::new(),
         }),
+    }
+}
+
+static OVERLAY_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Unique scratch directory per overlay, removed on drop.
+struct OverlayGuard {
+    root: PathBuf,
+}
+
+impl OverlayGuard {
+    fn new(tag: &str) -> Self {
+        let id = OVERLAY_COUNTER.fetch_add(1, Ordering::SeqCst);
+        let root =
+            std::env::temp_dir().join(format!("jx2_11_06_22_{tag}_{}_{id}", std::process::id()));
+        if root.exists() {
+            let _ = std::fs::remove_dir_all(&root);
+        }
+        std::fs::create_dir_all(&root).expect("overlay scratch dir");
+        Self { root }
+    }
+
+    fn path(&self) -> &Path {
+        &self.root
+    }
+}
+
+impl Drop for OverlayGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// Disk path mirroring `virtual_path` under an overlay root.
+fn overlay_disk_path(guard: &OverlayGuard, virtual_path: &str) -> PathBuf {
+    virtual_path
+        .split(['/', '\\'])
+        .filter(|s| !s.is_empty())
+        .fold(guard.path().to_path_buf(), |p, s| p.join(s))
+}
+
+/// Serves `bytes` at `virtual_path` through a `DiskFirst` overlay plus the
+/// three real packages, keeping every other asset real.
+fn overlay_vfs_with(guard: &OverlayGuard, virtual_path: &str, bytes: &[u8]) -> VirtualFileSystem {
+    let disk_path = overlay_disk_path(guard, virtual_path);
+    std::fs::create_dir_all(disk_path.parent().expect("overlay parent")).expect("overlay dirs");
+    std::fs::write(&disk_path, bytes).expect("overlay file");
+    let mut vfs = VirtualFileSystem::new(guard.path(), FindFileMode::DiskFirst);
+    for pak_name in ["settings_c.pak", "settings.pak", "image.pak"] {
+        let pak = PakArchive::open(Path::new(REAL_CLIENT_DIR).join("data").join(pak_name))
+            .unwrap_or_else(|e| panic!("overlay open {pak_name}: {e}"));
+        vfs.add_package(pak);
+    }
+    vfs
+}
+
+fn read_u32_le(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes([
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3],
+    ])
+}
+
+fn patch_f32(bytes: &mut [u8], offset: usize, value: f32) {
+    bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+/// Byte offset just past the clip whose header starts at `cursor`.
+///
+/// Mirrors `AnimationSetFile::parse`'s walk so a clip's own fields can be
+/// located in real bytes without decoding its GBK name.
+fn clip_end_offset(bytes: &[u8], cursor: usize) -> usize {
+    match read_u32_le(bytes, cursor) {
+        10 => {
+            let bones = read_u32_le(bytes, cursor + 34) as usize;
+            let frames = read_u32_le(bytes, cursor + 38) as usize;
+            cursor + 34 + 12 + bones * 30 + bones * frames * 64
+        }
+        1 | 2 => {
+            let verts = read_u32_le(bytes, cursor + 38) as usize;
+            let frames = read_u32_le(bytes, cursor + 42) as usize;
+            cursor + 34 + 4 + 12 + verts * 4 + verts * frames * 12
+        }
+        100 => {
+            let count1 = read_u32_le(bytes, cursor + 34) as usize;
+            let count2 = read_u32_le(bytes, cursor + 38) as usize;
+            cursor + 34 + 8 + 16 + count1 * count2 * 8
+        }
+        other => panic!("unexpected anim_type {other} in test fixture walk"),
+    }
+}
+
+/// `(frame_count_offset, frame_interval_offset)` of the clip at `index`.
+fn clip_timing_offsets(bytes: &[u8], index: usize) -> (usize, usize) {
+    let mut cursor = 12usize;
+    for _ in 0..index {
+        cursor = clip_end_offset(bytes, cursor);
+    }
+    match read_u32_le(bytes, cursor) {
+        10 => (cursor + 38, cursor + 42),
+        1 | 2 => (cursor + 42, cursor + 46),
+        other => panic!("clip {index} carries no frame timing (anim_type {other})"),
+    }
+}
+
+/// Test-local union of two single-clip real animation sets.
+///
+/// Real player ANIs carry exactly one clip, so no single loaded set can
+/// resolve both Stand and Walk names. Merging the real Stand + Walk clips
+/// into one test-local set proves the selection mechanics with fully
+/// resolved, playable clips without implementing 08's resource transitions.
+fn merged_set(first: &AnimationSetFile, second: &AnimationSetFile) -> AnimationSetFile {
+    let mut clips = first.clips.clone();
+    for c in &second.clips {
+        if !clips.iter().any(|e| e.name == c.name) {
+            clips.push(c.clone());
+        }
+    }
+    AnimationSetFile {
+        mask: first.mask,
+        clips,
+    }
+}
+
+/// Installs test-local merged animation sets on every part of a paperdoll
+/// and rebinds bone maps against the still-active clips.
+fn install_merged_sets(
+    paperdoll: &mut PaperdollCharacter,
+    body_set: &Arc<AnimationSetFile>,
+    mount_set: &Arc<AnimationSetFile>,
+) {
+    for part in [&mut paperdoll.head, &mut paperdoll.body, &mut paperdoll.leg]
+        .into_iter()
+        .flatten()
+    {
+        part.anim_set = Some(Arc::clone(body_set));
+        part.rebind_bone_map();
+    }
+    if let Some(mount) = paperdoll.mount.as_mut() {
+        mount.anim_set = Some(Arc::clone(mount_set));
+        mount.rebind_bone_map();
     }
 }
 
@@ -371,29 +545,125 @@ fn same_action_advances_pose_without_restart() {
         "body gate must preserve mount playback time"
     );
 
-    // TODO(FEAT-11-06-22): Exercise successful preloaded player/mount switches.
-    // Changed body clip on a mounted paperdoll preserves the mount clip and
-    // time. The Walk name is real (validated in the Walk ANI) but the
-    // Stand-loaded set cannot resolve it; resource transitions belong to
-    // `TASK-11-06-08` (review C1). Isolation, not loading, is asserted here.
+    // Successful changed-clip selection on the paperdoll with test-local
+    // merged animation sets (`TASK-11-06-22` R1). Each real ANI carries one
+    // clip, so a Stand-loaded set alone cannot resolve Walk names; merging
+    // the real Stand + Walk clips into test-local body/mount sets proves the
+    // selection mechanics with fully resolved, playable clips. Production
+    // resource transitions remain 08's responsibility.
+    let walk_built = build_player_visual(
+        &vfs,
+        &registry,
+        &PlayerVisualRequest {
+            figure: 0,
+            sex: 1,
+            mounted: true,
+            equipment: &equipment_mounted,
+            action: LogicalAction::Walk,
+        },
+    )
+    .expect("mounted Walk paperdoll must build");
+    let stand_body_ani_bytes =
+        read_vfs_gbk(&vfs, &built.resolved.body_ani_path).expect("Stand body ANI must read");
+    let walk_body_ani_bytes =
+        read_vfs_gbk(&vfs, &walk_built.resolved.body_ani_path).expect("Walk body ANI must read");
+    let stand_body_ani =
+        AnimationSetFile::parse(&stand_body_ani_bytes).expect("Stand body ANI parses");
+    let walk_body_ani =
+        AnimationSetFile::parse(&walk_body_ani_bytes).expect("Walk body ANI parses");
+    let stand_body_clip = stand_body_ani
+        .find_clip(MOUNTED_STAND_CLIP)
+        .expect("Stand body clip resolves");
+    let walk_body_clip = walk_body_ani
+        .find_clip(MOUNTED_WALK_CLIP)
+        .expect("Walk body clip resolves");
+    assert_eq!(
+        stand_body_clip
+            .as_skeletal()
+            .expect("Stand body skeletal")
+            .bone_names,
+        walk_body_clip
+            .as_skeletal()
+            .expect("Walk body skeletal")
+            .bone_names,
+        "merged body set requires one shared skeleton"
+    );
+    let merged_body = Arc::new(merged_set(&stand_body_ani, &walk_body_ani));
+    assert!(merged_body.find_clip(MOUNTED_STAND_CLIP).is_some());
+    assert!(merged_body.find_clip(MOUNTED_WALK_CLIP).is_some());
+
+    let stand_mount_ani_path = built
+        .resolved
+        .mount_ani_path
+        .as_deref()
+        .expect("Stand mount ANI path");
+    let walk_mount_ani_path = walk_built
+        .resolved
+        .mount_ani_path
+        .as_deref()
+        .expect("Walk mount ANI path");
+    let stand_mount_ani = AnimationSetFile::parse(
+        &read_vfs_gbk(&vfs, stand_mount_ani_path).expect("Stand mount ANI must read"),
+    )
+    .expect("Stand mount ANI parses");
+    let walk_mount_ani = AnimationSetFile::parse(
+        &read_vfs_gbk(&vfs, walk_mount_ani_path).expect("Walk mount ANI must read"),
+    )
+    .expect("Walk mount ANI parses");
+    assert_eq!(
+        stand_mount_ani
+            .find_clip(MOUNTED_STAND_CLIP)
+            .expect("Stand mount clip resolves")
+            .as_skeletal()
+            .expect("Stand mount skeletal")
+            .bone_names,
+        walk_mount_ani
+            .find_clip(MOUNTED_WALK_CLIP)
+            .expect("Walk mount clip resolves")
+            .as_skeletal()
+            .expect("Walk mount skeletal")
+            .bone_names,
+        "merged mount set requires one shared skeleton"
+    );
+    let merged_mount = Arc::new(merged_set(&stand_mount_ani, &walk_mount_ani));
+
+    // Changed body clip resolves, plays, resets only body playback and
+    // preserves the mount clip and time.
     let mut switched = built.paperdoll.clone();
-    let mount_clip_before = switched.mount.as_ref().and_then(|m| m.active_clip.clone());
+    install_merged_sets(&mut switched, &merged_body, &merged_mount);
     let mount_time_before = switched.mount.as_ref().map(|m| m.elapsed_ms).unwrap_or(0.0);
+    let stand_body_pose = switched.body.as_ref().expect("Stand body").evaluate_pose();
     assert!(set_paperdoll_body_clip_if_changed(
         &mut switched,
         MOUNTED_WALK_CLIP
     ));
+    for part in ["head", "body", "leg"] {
+        let model = match part {
+            "head" => switched.head.as_ref().expect("switched head"),
+            "body" => switched.body.as_ref().expect("switched body"),
+            _ => switched.leg.as_ref().expect("switched leg"),
+        };
+        assert_eq!(
+            model.active_clip.as_deref(),
+            Some(MOUNTED_WALK_CLIP),
+            "{part} must carry the switched body clip"
+        );
+        assert!(
+            model.get_active_clip().is_some(),
+            "{part} Walk clip must resolve in the merged body set"
+        );
+        assert_eq!(
+            model.elapsed_ms, 0.0,
+            "{part} playback restarts on a real body switch"
+        );
+    }
     assert_eq!(
-        switched
-            .body
-            .as_ref()
-            .and_then(|b| b.active_clip.clone())
-            .as_deref(),
-        Some(MOUNTED_WALK_CLIP)
+        switched.elapsed_ms, 0.0,
+        "paperdoll clock restarts with the body switch"
     );
     assert_eq!(
         switched.mount.as_ref().and_then(|m| m.active_clip.clone()),
-        mount_clip_before,
+        mount_before,
         "body switching must preserve the mount clip"
     );
     assert_eq!(
@@ -401,19 +671,37 @@ fn same_action_advances_pose_without_restart() {
         Some(mount_time_before),
         "body switching must preserve mount playback time"
     );
+    // The switched Walk body clip plays successfully: advancing moves the
+    // pose away from the pre-switch Stand pose.
+    advance_paperdoll(&mut switched, 300.0);
+    let walk_body_pose = switched.body.as_ref().expect("Walk body").evaluate_pose();
+    assert!(
+        pose_differs(&stand_body_pose, &walk_body_pose, 1e-6),
+        "the switched Walk body clip must play to a new pose"
+    );
+    // Switching back resolves Stand again and still preserves the mount.
+    assert!(set_paperdoll_body_clip_if_changed(
+        &mut switched,
+        MOUNTED_STAND_CLIP
+    ));
     assert!(
         switched
             .body
             .as_ref()
             .and_then(|b| b.get_active_clip())
-            .is_none(),
-        "the Walk name is unresolved in the Stand-loaded set; 08 owns loading it"
+            .is_some(),
+        "switching back to Stand must resolve"
+    );
+    assert_eq!(
+        switched.mount.as_ref().and_then(|m| m.active_clip.clone()),
+        mount_before,
+        "switching the body back must still preserve the mount clip"
     );
 
-    // Changed mount clip preserves the body clip and time under the same
-    // preloaded-set contract.
+    // Changed mount clip resolves, plays, resets only mount playback and
+    // preserves the body clip and time.
     let mut mswitched = built.paperdoll.clone();
-    let body_clip_before = mswitched.body.as_ref().and_then(|b| b.active_clip.clone());
+    install_merged_sets(&mut mswitched, &merged_body, &merged_mount);
     let body_time_before = mswitched.body.as_ref().map(|m| m.elapsed_ms).unwrap_or(0.0);
     assert!(set_mount_clip_if_changed(&mut mswitched, MOUNTED_WALK_CLIP));
     assert_eq!(
@@ -424,9 +712,26 @@ fn same_action_advances_pose_without_restart() {
             .as_deref(),
         Some(MOUNTED_WALK_CLIP)
     );
+    assert!(
+        mswitched
+            .mount
+            .as_ref()
+            .and_then(|m| m.get_active_clip())
+            .is_some(),
+        "the switched Walk mount clip must resolve in the merged mount set"
+    );
     assert_eq!(
-        mswitched.body.as_ref().and_then(|b| b.active_clip.clone()),
-        body_clip_before,
+        mswitched.mount.as_ref().map(|m| m.elapsed_ms),
+        Some(0.0),
+        "mount playback restarts on a real mount switch"
+    );
+    assert_eq!(
+        mswitched
+            .body
+            .as_ref()
+            .and_then(|b| b.active_clip.clone())
+            .as_deref(),
+        Some(body_clip.as_str()),
         "mount switching must preserve the body clip"
     );
     assert_eq!(
@@ -434,13 +739,40 @@ fn same_action_advances_pose_without_restart() {
         Some(body_time_before),
         "mount switching must preserve body playback time"
     );
+    advance_paperdoll(&mut mswitched, 200.0);
+    assert_eq!(
+        mswitched.mount.as_ref().map(|m| m.elapsed_ms),
+        Some(200.0),
+        "the switched Walk mount clip must advance"
+    );
+    assert!(set_mount_clip_if_changed(
+        &mut mswitched,
+        MOUNTED_STAND_CLIP
+    ));
     assert!(
         mswitched
             .mount
             .as_ref()
             .and_then(|m| m.get_active_clip())
-            .is_none(),
-        "the Walk name is unresolved in the Stand-loaded mount set; 08 owns loading it"
+            .is_some(),
+        "switching the mount back to Stand must resolve"
+    );
+    // Restored same-mount-clip no-restart coverage: re-requesting the active
+    // mount clip changes nothing.
+    assert!(!set_mount_clip_if_changed(
+        &mut mswitched,
+        MOUNTED_STAND_CLIP
+    ));
+    let mount_time_after = mswitched
+        .mount
+        .as_ref()
+        .map(|m| m.elapsed_ms)
+        .unwrap_or(0.0);
+    advance_paperdoll(&mut mswitched, 50.0);
+    assert_eq!(
+        mswitched.mount.as_ref().map(|m| m.elapsed_ms),
+        Some(mount_time_after + 50.0),
+        "re-requesting the active mount clip must not restart mount playback"
     );
 }
 
@@ -763,9 +1095,8 @@ fn clip_metadata_matches_real_asset_manifest() {
         ),
         "mount metadata {mount_meta:?} must match the mount ANI facts"
     );
-    // TODO(FEAT-11-06-22): Distinguish the actual mounted body/mount inputs;
-    // their equal metadata still pass when swapped. This unmounted-body
-    // comparison only proves that a different build has different timing.
+    // Unmounted body metadata stays a healthy real-asset control for its own
+    // action table; it is not claimed as the mounted seam swap proof.
     let unmounted = build_player_visual(
         &vfs,
         &registry,
@@ -803,21 +1134,118 @@ fn clip_metadata_matches_real_asset_manifest() {
         ),
         "unmounted body metadata must match its own ANI facts"
     );
+
+    // Controlled mount-timing overlay at the actual mounted selection seam
+    // (`TASK-11-06-22` R2). Only the mount frame interval changes
+    // (160ms -> 80ms); every other byte stays real. Body and mount inputs
+    // are now distinguishable, so swapping them at the seam fails.
+    const OVERLAY_MOUNT_INTERVAL_MS: f32 = 80.0;
+    const OVERLAY_MOUNT_DURATION_MS: f32 = 1280.0;
+    let guard = OverlayGuard::new("mount-timing");
+    let real_mount_bytes = read_vfs_gbk(&vfs, mount_ani_path).expect("real mount ANI must read");
+    let (_, mount_interval_off) = clip_timing_offsets(&real_mount_bytes, 0);
+    let mut patched_mount_bytes = real_mount_bytes.clone();
+    patch_f32(
+        &mut patched_mount_bytes,
+        mount_interval_off,
+        OVERLAY_MOUNT_INTERVAL_MS,
+    );
+    let overlay = overlay_vfs_with(&guard, mount_ani_path, &patched_mount_bytes);
+    let overlay_registry = load_npc_registry(&overlay).expect("overlay registry must load");
+    let overlay_mounted = build_player_visual(
+        &overlay,
+        &overlay_registry,
+        &PlayerVisualRequest {
+            figure: 0,
+            sex: 1,
+            mounted: true,
+            equipment: &equipment,
+            action: LogicalAction::NormalStand,
+        },
+    )
+    .expect("overlay mounted paperdoll must build");
+    assert_eq!(
+        overlay_mounted.resolved.body_ani_path, mounted.resolved.body_ani_path,
+        "the overlay changes only the mount ANI"
+    );
+    let overlay_body_ani = AnimationSetFile::parse(
+        &read_vfs_gbk(&overlay, &overlay_mounted.resolved.body_ani_path)
+            .expect("overlay body ANI must read"),
+    )
+    .expect("overlay body ANI parses");
+    let overlay_body_clip = overlay_body_ani
+        .find_clip(MOUNTED_STAND_CLIP)
+        .expect("overlay body clip resolves");
+    let overlay_body_meta = clip_metadata_from_clip(
+        LogicalAction::NormalStand,
+        overlay_body_clip,
+        overlay_mounted.resolved.speed_percent,
+    )
+    .expect("overlay body clip has usable timing");
+    let overlay_mount_ani = AnimationSetFile::parse(
+        &read_vfs_gbk(&overlay, mount_ani_path).expect("overlay mount ANI must read"),
+    )
+    .expect("overlay mount ANI parses");
+    let overlay_mount_clip = overlay_mount_ani
+        .find_clip(MOUNTED_STAND_CLIP)
+        .expect("overlay mount clip resolves");
+    let overlay_mount_meta = clip_metadata_from_clip(
+        LogicalAction::NormalStand,
+        overlay_mount_clip,
+        overlay_mounted.resolved.speed_percent,
+    )
+    .expect("overlay mount clip has usable timing");
     assert!(
-        (unmounted_body_meta.total_duration_ms - mount_meta.total_duration_ms).abs() > EPS_MS,
-        "unmounted body (1280ms) and mount (2560ms) timings differ, so interchanging them fails"
+        metadata_matches_expected(
+            &overlay_body_meta,
+            LogicalAction::NormalStand,
+            MOUNTED_STAND_CLIP,
+            MOUNTED_STAND_FRAMES,
+            MOUNTED_STAND_INTERVAL_MS,
+            MOUNTED_STAND_DURATION_MS,
+            overlay_mounted.resolved.speed_percent,
+        ),
+        "overlay body metadata {overlay_body_meta:?} must still match the real body facts"
+    );
+    assert!(
+        metadata_matches_expected(
+            &overlay_mount_meta,
+            LogicalAction::NormalStand,
+            MOUNTED_STAND_CLIP,
+            MOUNTED_STAND_FRAMES,
+            OVERLAY_MOUNT_INTERVAL_MS,
+            OVERLAY_MOUNT_DURATION_MS,
+            overlay_mounted.resolved.speed_percent,
+        ),
+        "overlay mount metadata {overlay_mount_meta:?} must match the controlled mount facts"
+    );
+    assert!(
+        (overlay_body_meta.total_duration_ms - overlay_mount_meta.total_duration_ms).abs() > EPS_MS,
+        "overlay body (2560ms) and mount (1280ms) timings differ at the seam"
     );
     assert!(
         !metadata_matches_expected(
-            &mount_meta,
+            &overlay_mount_meta,
             LogicalAction::NormalStand,
-            PLAYER_STAND_BODY_CLIP,
-            PLAYER_STAND_BODY_FRAMES,
-            PLAYER_STAND_BODY_INTERVAL_MS,
-            PLAYER_STAND_BODY_DURATION_MS,
-            unmounted.resolved.speed_percent,
+            MOUNTED_STAND_CLIP,
+            MOUNTED_STAND_FRAMES,
+            MOUNTED_STAND_INTERVAL_MS,
+            MOUNTED_STAND_DURATION_MS,
+            overlay_mounted.resolved.speed_percent,
         ),
-        "mount metadata must not match the unmounted body expectations"
+        "overlay mount metadata (80ms interval) must not match the real body expectations"
+    );
+    assert!(
+        !metadata_matches_expected(
+            &overlay_body_meta,
+            LogicalAction::NormalStand,
+            MOUNTED_STAND_CLIP,
+            MOUNTED_STAND_FRAMES,
+            OVERLAY_MOUNT_INTERVAL_MS,
+            OVERLAY_MOUNT_DURATION_MS,
+            overlay_mounted.resolved.speed_percent,
+        ),
+        "real body metadata must not match the overlay mount expectations"
     );
 
     // Malformed timing coverage for the helper (`TASK-11-06-20` AC-3).
@@ -905,6 +1333,106 @@ fn clip_metadata_matches_real_asset_manifest() {
 
 fn metadata_healthy_control() -> AnimationClip {
     skeletal_clip("healthy", 8, 160.0)
+}
+
+fn finite_pose(bones: usize, fill: f32) -> SkeletalPose {
+    SkeletalPose {
+        bone_palette: vec![[[fill; 4]; 4]; bones],
+        socket_matrices: Vec::new(),
+    }
+}
+
+fn nan_pose(bones: usize) -> SkeletalPose {
+    SkeletalPose {
+        bone_palette: vec![[[f32::NAN; 4]; 4]; bones],
+        socket_matrices: Vec::new(),
+    }
+}
+
+/// AC-2 comparator hardening (`TASK-11-06-22` R3): missing or non-finite
+/// palette data never compares equal and never reports a zero difference.
+/// Controls cover both operand sides; the real-asset partition comparisons
+/// above prove the strict comparators still accept valid equal poses.
+#[test]
+fn palette_comparator_rejects_missing_and_non_finite() {
+    let finite = finite_pose(4, 1.0);
+    let finite_same = finite_pose(4, 1.0);
+    assert!(poses_equal(&finite, &finite_same, 1e-6));
+    assert_eq!(max_palette_diff(&finite, &finite_same), 0.0);
+
+    let empty = SkeletalPose {
+        bone_palette: Vec::new(),
+        socket_matrices: Vec::new(),
+    };
+    assert!(
+        !poses_equal(&finite, &empty, 1e-6),
+        "finite vs missing palette must not compare equal"
+    );
+    assert!(
+        !poses_equal(&empty, &finite, 1e-6),
+        "missing vs finite palette must not compare equal"
+    );
+    assert!(
+        !poses_equal(&empty, &empty, 1e-6),
+        "missing vs missing palette must not compare equal"
+    );
+    assert!(
+        max_palette_diff(&finite, &empty).is_infinite(),
+        "finite vs missing palette must not report a zero difference"
+    );
+    assert!(
+        max_palette_diff(&empty, &finite).is_infinite(),
+        "missing vs finite palette must not report a zero difference"
+    );
+
+    let short = finite_pose(2, 1.0);
+    assert!(
+        !poses_equal(&finite, &short, 1e-6),
+        "unequal palette lengths must not compare equal"
+    );
+    assert!(
+        max_palette_diff(&finite, &short).is_infinite(),
+        "unequal palette lengths must not report a zero difference"
+    );
+
+    let nan = nan_pose(4);
+    assert!(
+        !poses_equal(&finite, &nan, 1e-6),
+        "finite vs all-NaN palette must not compare equal"
+    );
+    assert!(
+        !poses_equal(&nan, &finite, 1e-6),
+        "all-NaN vs finite palette must not compare equal"
+    );
+    assert!(
+        !poses_equal(&nan, &nan, 1e-6),
+        "all-NaN vs all-NaN palette must not compare equal"
+    );
+    assert!(
+        max_palette_diff(&finite, &nan).is_infinite(),
+        "finite vs all-NaN palette must not report a zero difference"
+    );
+    assert!(
+        max_palette_diff(&nan, &finite).is_infinite(),
+        "all-NaN vs finite palette must not report a zero difference"
+    );
+    assert!(
+        max_palette_diff(&nan, &nan).is_infinite(),
+        "all-NaN vs all-NaN palette must not report a zero difference"
+    );
+
+    // One corrupt bone poisons the whole comparison in either operand.
+    let mut half_nan = finite_pose(4, 1.0);
+    half_nan.bone_palette[2][1][3] = f32::NAN;
+    assert!(!poses_equal(&finite, &half_nan, 1e-6));
+    assert!(!poses_equal(&half_nan, &finite, 1e-6));
+    assert!(max_palette_diff(&finite, &half_nan).is_infinite());
+    assert!(max_palette_diff(&half_nan, &finite).is_infinite());
+
+    let mut inf_pose = finite_pose(4, 1.0);
+    inf_pose.bone_palette[0][0][0] = f32::INFINITY;
+    assert!(!poses_equal(&finite, &inf_pose, 1e-6));
+    assert!(max_palette_diff(&finite, &inf_pose).is_infinite());
 }
 
 /// AC-4: the mapping inventory is complete and honest — no silent parity.
