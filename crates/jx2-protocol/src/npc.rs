@@ -1124,6 +1124,12 @@ pub struct S2cNpcNormalSync {
     pub mount_aura_flag_c4: u8,
     pub mount_aura_word_c5: u16,
     pub aux_c7: u32,
+    /// `+0xcb..+0xeb` **secondary name**: the client copies it into `KNpc+0x2ac`
+    /// through `FUN_004abc00` (NULL-source early return, `strncpy(32)` +
+    /// forced `+0x2cb` NUL ⇒ ≤31 characters; `VA 0x004abc07..0x004abc2b`,
+    /// call site `VA 0x004e3a15`) — the same slot as `0x23` `+0xcc`.
+    /// Explicit unknown **U-7** (`Task-11-05-12`): no renderer consumer
+    /// observed; `TODO(FEAT-11-06A)` names the future owner.
     pub secondary_name: String,
     pub stall_name: String,
     pub title: String,

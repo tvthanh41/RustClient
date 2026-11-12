@@ -202,9 +202,14 @@ pub struct S2cPlayerNormalSync {
     /// fills (`VA 0x004e2b8f..0x004e2bc3`).
     pub name: String,
     /// `+0xcc..+0xec` **secondary name**: the client copies it into `KNpc+0x2ac`
-    /// through `FUN_004abc00` (strncpy, 32 bytes; `VA 0x004e2eec..0x004e2ef8`) —
-    /// the same slot as `0x24` `+0xcb`. Not a "nickname": it shares the dedicated
-    /// secondary-name buffer and carries no title semantics.
+    /// through `FUN_004abc00` (`VA 0x004e2eec..0x004e2ef8`, body
+    /// `VA 0x004abc07..0x004abc2b`: NULL-source early return, `strncpy(32)` +
+    /// forced `+0x2cb` NUL ⇒ ≤31 characters) — the same slot as `0x24` `+0xcb`
+    /// (`VA 0x004e3a15`). Not a "nickname": it shares the dedicated
+    /// secondary-name buffer and carries no title semantics (the `0x24` title
+    /// uses the same idiom with `npc[0x3413] = 0` at `VA 0x004e323b`).
+    /// Explicit unknown **U-7** (`Task-11-05-12`): no renderer consumer
+    /// observed; `TODO(FEAT-11-06A)` names the future owner.
     pub secondary_name: String,
     /// `+0xec` feature-flag word: seven **global** booleans the client reads at
     /// `ds:0x9be5f9/fa/fb/fd/60a/610/614` (bits 0,1,2,4,5,6,7). These are global

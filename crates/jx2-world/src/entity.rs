@@ -260,7 +260,20 @@ pub struct WorldEntity {
     pub stall_name: String,
     /// Secondary name (`KNpc+0x2ac` via `FUN_004abc00`). The same `KNpc+0x2ac` slot
     /// is filled by both producers: `0x23` `+0xcc` and `0x24` `+0xcb`.
-    /// `TODO(FEAT-11-06A)`: consumed by the Task-11-06 nameplate fallback.
+    /// Client copy semantics (`z_unpacked.exe` `VA 0x004abc07..0x004abc2b`):
+    /// `FUN_004abc00` early-returns on a NULL source (no clear), otherwise
+    /// `strncpy(dst, src, 32)` then forces `dst[0x2cb] = 0`, so at most 31
+    /// characters survive; the `0x24` title uses the same idiom
+    /// (`strncpy(...,0x20)` then `npc[0x3413] = 0` at `VA 0x004e323b`). Rust
+    /// stores the full decoded `String` (the encoder always NUL-terminates at
+    /// `field_len - 1`), which is the deliberate wire-faithful choice.
+    /// No renderer consumer observed (`Task-11-05-12` L1 probe `2026-11-12`:
+    /// five `FUN_004abc00` writers `0x4e2ef8` (`0x23`), `0x4e3a1e` (`0x24`),
+    /// `0x4ece09`, `0x4ece71`, `0x50eb8c`; title path `FUN_004f6900` has
+    /// renderer callers `0x4e3050`/`0x4edcd0` while `+0x2ac` has no sampled
+    /// overhead reader). Explicit unknown **U-7** (owned by `Task-11-05-12`):
+    /// `TODO(FEAT-11-06A)` — a future `Task-11-06` nameplate extension or a
+    /// FEAT-16/17 consumer must be named before any draw claim.
     pub secondary_name: String,
     pub npc_res_type: String,
     pub walk_speed: u16,

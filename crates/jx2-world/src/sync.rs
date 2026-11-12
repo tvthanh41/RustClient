@@ -348,6 +348,13 @@ impl WorldSyncHandler {
             series: FiveElementSeries::Unknown,
             camp: p.camp,
             current_camp: current_camp_from_camp(p.camp),
+            // Deviation (`Task-11-05-12` L3): the client `strcpy`s the `0x23`
+            // display name unconditionally on both the fresh-spawn and update
+            // paths (`VA 0x004e2ba2`: `push npc+0x84` / `call strcpy`, no empty
+            // test), while Rust copies unconditionally here on fresh spawn but
+            // guards the update path in `apply_player_fields`. The asymmetry is
+            // a deliberate Rust robustness deviation; behaviour is otherwise
+            // unchanged.
             name: p.name.clone(),
             // `0x23` carries no title (review MEDIUM-2, `Task-11-05-03`): the title
             // slot belongs to `0x24` `+0x10b` only. A `0x23`-only spawn stays empty
@@ -505,6 +512,10 @@ impl WorldSyncHandler {
         // client never calls attribute 2 (life) from this handler, so `life_percent` stays
         // untouched here (MEDIUM-6).
         entity.dir = p.position.dir & 0x3F;
+        // Deviation: the client `strcpy`s the `0x24` display name unconditionally
+        // (`VA 0x004e31e4`: `push npc+0x84` / `call strcpy`, no empty test), while
+        // Rust keeps the old name when the wire field is empty. This is a deliberate
+        // robustness deviation; behaviour is otherwise unchanged.
         if !p.name.is_empty() {
             entity.name.clone_from(&p.name);
         }
@@ -1446,6 +1457,12 @@ fn apply_player_fields(entity: &mut WorldEntity, p: &S2cPlayerNormalSync) {
     entity.figure = p.figure;
     entity.camp = p.camp;
     entity.current_camp = current_camp_from_camp(p.camp);
+    // Deviation (`Task-11-05-12` L3): the client `strcpy`s the `0x23` display
+    // name unconditionally (`VA 0x004e2ba2`, same as the `0x24` path at
+    // `VA 0x004e31e4`), while Rust keeps the old name when the wire field is
+    // empty. The fresh-spawn literal above copies unconditionally, so the two
+    // Rust paths are asymmetric by design; both are deliberate robustness
+    // deviations and behaviour is otherwise unchanged.
     if !p.name.is_empty() {
         entity.name.clone_from(&p.name);
     }
