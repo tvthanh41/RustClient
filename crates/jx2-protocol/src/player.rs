@@ -205,9 +205,16 @@ pub struct S2cPlayerNormalSync {
     /// `ds:0x9be5f9/fa/fb/fd/60a/610/614` (bits 0,1,2,4,5,6,7). These are global
     /// feature flags, **not** `WorldEntity.entity_flags`; the raw word is stored and
     /// never OR-ed into the entity flag set (`Task-11-05-02` §4.6).
+    /// `SO2GameSvrD` packs **eight** bits (`0x1..0x80`,
+    /// `VA 0x006490e4..0x006491cd`) while the `0x23` handler latches the seven
+    /// above; the raw word keeps the packed bit 3 (`0x08`) intact.
     /// `TODO(FEAT-11-06A)`: planned FEAT-11-06 / FEAT-13 hand-off.
     pub feature_flags: u16,
     /// `+0xee` player state word (`[player+0x6660]`, `VA 0x004e2de9..0x004e2df3`).
+    /// The client widens the wire word with `movsx` into a signed dword, so a
+    /// future consumer must reinterpret the stored raw `u16` as `i16 as i32`
+    /// (values `>= 0x8000` are negative in `[player+0x6660]`). The raw `u16`
+    /// store is deliberate for byte-exact round-tripping.
     /// `TODO(FEAT-11-06A)`: planned FEAT-11-06 / FEAT-13 hand-off.
     pub player_word_ee: u16,
     /// `+0xf0..+0xf9` candidate currency/container block applied to `player+0x65f0`

@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 7/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02, Task-11-05-10..12 for Task-11-05-03, Task-11-05-13..14 for Task-11-05-04, Task-11-05-15..17 for Task-11-05-05, and Task-11-05-18 for Task-11-05-15; Task-11-05-08, Task-11-05-10..13 and Task-11-05-15..18 are completed, the remaining remediation tasks are the LOW batches 09/14; the Task-11-05-07, Task-11-05-13 and Task-11-05-17 fix reviews found only documentation/comment issues, fixed in-review)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; third-review remediation 7/7 completed; fix reviews opened Task-11-05-08/09 for Task-11-05-01/02, Task-11-05-10..12 for Task-11-05-03, Task-11-05-13..14 for Task-11-05-04, Task-11-05-15..17 for Task-11-05-05, and Task-11-05-18 for Task-11-05-15; Task-11-05-08, Task-11-05-09, Task-11-05-10..13 and Task-11-05-15..18 are completed, the remaining remediation task is the LOW batch 14; the Task-11-05-07, Task-11-05-13 and Task-11-05-17 fix reviews found only documentation/comment issues, fixed in-review)`
 > - **Last Updated:** `2026-11-12`
 
 ---
@@ -95,7 +95,7 @@ status for HIGH-2 was corrected to `[x] Completed` during the review.
 
 | Sub-Task | Findings | Task Title | Priority | Est. Hours | Status | Specification File |
 | :---: | :---: | :--- | :---: | :---: | :---: | :--- |
-| **TASK-11-05-09** | F1–F3 | LOW Batch — Feature-Flag Test Mask, `+0xee` Sign-Extension Note & `rg` Evidence Correction | `P2` | `1.0h` | `[ ] Planned` | [`Task-11-05-09.md`](Task-11-05-09.md) |
+| **TASK-11-05-09** | F1–F3 | LOW Batch — Feature-Flag Test Mask, `+0xee` Sign-Extension Note & `rg` Evidence Correction | `P2` | `1.0h` | `[x] Completed` | [`Task-11-05-09.md`](Task-11-05-09.md) |
 
 ### 2.4 Task-11-05-03 Fix-Review Remediation (`Task-11-05-10..12`, added `2026-11-11`)
 
@@ -217,8 +217,8 @@ findings/tasks; the missing wiring inventory was fixed in-review. See the existi
 re-disassembled binary evidence and passing workspace/clippy/scoped-fmt checks.
 Task counts are unchanged.
 
-Recommended order: remaining LOW batches 09/14 → 06 (U-8 probe/shared consumer) → 07 (app ingress/diagnostics).
-FEAT-11 totals: 25 tasks, 21 completed, 0 in progress, 4 planned.
+Recommended order: remaining LOW batch 14 → 06 (U-8 probe/shared consumer) → 07 (app ingress/diagnostics).
+FEAT-11 totals: 25 tasks, 22 completed, 0 in progress, 3 planned.
 
 **Task-11-05-12 fix review (`2026-11-12`):** accepted after documentation/comment corrections recorded in its existing §6 log. The `0x24` name copy is guarded in the client; U-7 is explicitly deferred to planned Task-11-06 (§4 / AC-9). No new tasks; totals remain `25/20/0/5`.
 

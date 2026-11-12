@@ -197,7 +197,10 @@ pub struct PlayerNormalSyncMirror {
     /// global feature state, not `WorldEntity.entity_flags`; it is never OR-ed into the
     /// entity flag set. `TODO(FEAT-11-06A)`: FEAT-11-06 / FEAT-13 hand-off.
     pub feature_flags: u16,
-    /// `0x23` `+0xee`: player state word (`[player+0x6660]`).
+    /// `0x23` `+0xee`: player state word (`[player+0x6660]`,
+    /// `VA 0x004e2de9..0x004e2df3`). The client widens it with `movsx` into a
+    /// signed dword, so a future consumer must reinterpret this raw `u16` as
+    /// `i16 as i32` (values `>= 0x8000` are negative in `[player+0x6660]`).
     /// `TODO(FEAT-11-06A)`: FEAT-11-06 / FEAT-13 hand-off.
     pub player_word_ee: u16,
     /// `0x23` `+0xf0..+0xf9`: candidate currency/container block (`player+0x65f0`).

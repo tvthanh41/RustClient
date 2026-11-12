@@ -1085,7 +1085,7 @@ fn player_normal_sync_copies_tail_flags() {
     let packet = match player_sync(65, "Flags") {
         ServerPacket::PlayerNormalSync(inner) => {
             let mut inner = *inner;
-            inner.feature_flags = 0xB7; // bits 0,1,2,4,5,7 — the observed global booleans
+            inner.feature_flags = 0xF7; // bits 0,1,2,4,5,6,7 — the seven client-consumed global booleans
             inner.player_word_ee = 0x5EE;
             // Zero the state-flags word so this test isolates `feature_flags`:
             // any entity flag would come from `+0xec`, never from `+0x3d`.
@@ -1097,7 +1097,7 @@ fn player_normal_sync_copies_tail_flags() {
     deliver(&mut world, &mut handler, packet, 0);
 
     let entity = world.get(world.local_player.unwrap()).unwrap();
-    assert_eq!(entity.player_normal_sync_mirror.feature_flags, 0xB7);
+    assert_eq!(entity.player_normal_sync_mirror.feature_flags, 0xF7);
     assert_eq!(entity.player_normal_sync_mirror.player_word_ee, 0x5EE);
     assert_eq!(
         entity.entity_flags, 0,

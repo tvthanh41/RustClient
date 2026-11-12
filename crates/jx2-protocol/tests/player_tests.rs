@@ -458,7 +458,7 @@ fn player_normal_sync_tail_offsets() {
         stall_name: String::new(),
         name: String::new(),
         secondary_name: String::new(),
-        feature_flags: 0xB7, // bits 0,1,2,4,5,7 — the seven observed global booleans
+        feature_flags: 0xF7, // bits 0,1,2,4,5,6,7 — the seven client-consumed global booleans
         player_word_ee: 0x5EE,
         money_candidate: MoneyCandidate {
             kind: 0x77,
@@ -495,7 +495,7 @@ fn player_normal_sync_tail_offsets() {
     );
 
     // +0xec..+0x110: the named tail (37 bytes, exactly the old extended_fields blob).
-    assert_eq!(u16::from_le_bytes([bytes[0xec], bytes[0xed]]), 0xB7);
+    assert_eq!(u16::from_le_bytes([bytes[0xec], bytes[0xed]]), 0xF7);
     assert_eq!(u16::from_le_bytes([bytes[0xee], bytes[0xef]]), 0x5EE);
     assert_eq!(bytes[0xf0], 0x77, "money_candidate.kind must stay at +0xf0");
     assert_eq!(dword_at(0xf1), 0x0F1F_1F1F);
