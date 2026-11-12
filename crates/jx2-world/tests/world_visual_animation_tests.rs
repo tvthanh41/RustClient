@@ -120,6 +120,7 @@ fn pose_differs(a: &SkeletalPose, b: &SkeletalPose, eps: f32) -> bool {
     !poses_equal(a, b, eps)
 }
 
+// TODO(FEAT-11-06-22): Reject missing/unequal palettes and non-finite components.
 fn max_palette_diff(a: &SkeletalPose, b: &SkeletalPose) -> f32 {
     a.bone_palette
         .iter()
@@ -370,6 +371,7 @@ fn same_action_advances_pose_without_restart() {
         "body gate must preserve mount playback time"
     );
 
+    // TODO(FEAT-11-06-22): Exercise successful preloaded player/mount switches.
     // Changed body clip on a mounted paperdoll preserves the mount clip and
     // time. The Walk name is real (validated in the Walk ANI) but the
     // Stand-loaded set cannot resolve it; resource transitions belong to
@@ -761,9 +763,9 @@ fn clip_metadata_matches_real_asset_manifest() {
         ),
         "mount metadata {mount_meta:?} must match the mount ANI facts"
     );
-    // Interchange check with teeth: the unmounted body timing (1280ms)
-    // differs from the mount timing (2560ms), so swapping their sources
-    // fails instead of passing vacuously.
+    // TODO(FEAT-11-06-22): Distinguish the actual mounted body/mount inputs;
+    // their equal metadata still pass when swapped. This unmounted-body
+    // comparison only proves that a different build has different timing.
     let unmounted = build_player_visual(
         &vfs,
         &registry,
@@ -941,7 +943,7 @@ fn unverified_actions_remain_explicit() {
         );
     }
 
-    // The two most-misread shared destinations stay explicitly approximate.
+    // Sit and Jump mappings remain explicitly approximate.
     let sit = action_mapping(NpcDoing::Sit);
     assert_eq!(sit.action, LogicalAction::Attack1);
     assert!(sit.handler_evidence.contains("0x004a1827"));
