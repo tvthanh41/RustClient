@@ -187,6 +187,11 @@ impl WorldState {
             doing: NpcDoing::Stand,
             cur_frame: 0,
             total_frames: 0,
+            // No animation resource is loaded at spawn; the composition layer prepares
+            // clip-derived budgets via `WorldEntity::prepare_action_durations`
+            // (`TASK-11-06-04`, `TODO(FEAT-11-06-08)`).
+            action_durations: Default::default(),
+            duration_fallbacks: 0,
             target_mps: None,
             spatial,
             region_slot: None,
@@ -463,6 +468,38 @@ impl WorldState {
     pub fn entity_duration_ticks(&self, dw_id: u32) -> Option<u32> {
         let key = self.by_dw_id.get(&dw_id).copied()?;
         self.entities.get(key).map(|entity| entity.duration_ticks)
+    }
+
+    /// Returns the diagnostic count of commands that used the tracked
+    /// [`crate::fsm::DEFAULT_UNLINKED_ACTION_FRAMES`] fallback because no clip
+    /// metadata was prepared for the entity (`TASK-11-06-04`).
+    ///
+    /// `None` when `dw_id` is unknown. A non-zero value is the observable
+    /// signal that a spawn/action path ran before resource preparation; it is
+    /// diagnostics only and never changes timing.
+    pub fn duration_fallback_count(&self, dw_id: u32) -> Option<u32> {
+        let key = self.by_dw_id.get(&dw_id).copied()?;
+        self.entities
+            .get(key)
+            .map(|entity| entity.duration_fallbacks)
+    }
+
+    /// Prepares one entity's deterministic action durations from immutable
+    /// clip metadata (`TASK-11-06-04` composition hook).
+    ///
+    /// Returns `None` when the entity is unknown. This is the single entry
+    /// point for duration preparation: it delegates to
+    /// [`WorldEntity::prepare_action_durations`], so no caller can build a
+    /// second clip table. Planned callers: the `TASK-11-07` spawn/frame
+    /// ingestion and `TASK-11-06-08` resource identity changes.
+    pub fn prepare_action_durations(
+        &mut self,
+        key: EntityKey,
+        clips: &[crate::visual_action::VisualClipMetadata],
+    ) -> Option<crate::action_duration::DurationPreparation> {
+        self.entities
+            .get_mut(key)
+            .map(|entity| entity.prepare_action_durations(clips))
     }
 
     /// Removes a remote entity by server `dw_id` (e.g. on `0x29` `S2C_NpcRemoveSync`).

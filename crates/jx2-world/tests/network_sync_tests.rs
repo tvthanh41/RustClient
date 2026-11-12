@@ -1253,6 +1253,46 @@ fn npc_normal_sync_spawns_from_setting_idx_and_applies_name() {
     let entity = world.get(world.get_by_dw_id(502).unwrap()).unwrap();
     assert_eq!(entity.initial_command_id, 30);
     assert_eq!(entity.doing, NpcDoing::RunAttackMagic);
+    // `TASK-11-06-04` AC-3: the `0x24` initial command resolves its budget through the
+    // shared duration precedence instead of the former `0` placeholder. This entity has
+    // no prepared clip metadata, so it must use the tracked fallback and count it.
+    assert_eq!(
+        entity.total_frames,
+        u32::from(jx2_world::DEFAULT_UNLINKED_ACTION_FRAMES)
+    );
+    assert_eq!(entity.duration_fallbacks, 1);
+
+    // Prepared metadata must reach the very same spawn command: a duplicate `0x24`
+    // re-applies the initial command, whose `RunAttackMagic` maps to `Attack1`; the
+    // prepared 1400 ms clip must resolve to 26 ticks.
+    let key = world.get_by_dw_id(502).expect("entity 502");
+    world.prepare_action_durations(
+        key,
+        &[jx2_world::VisualClipMetadata {
+            action: jx2_render::LogicalAction::Attack1,
+            clip_name: "攻击01".to_string(),
+            num_frames: 9,
+            frame_interval_ms: 155.55556,
+            total_duration_ms: 1400.0,
+            speed_percent: 100,
+        }],
+    );
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(502, (4 << 16) | 1, 64, 64, "Cmd30b", 3, 0, 100, 0, 27),
+        1,
+    );
+    let entity = world.get(world.get_by_dw_id(502).unwrap()).unwrap();
+    assert_eq!(entity.doing, NpcDoing::RunAttackMagic);
+    assert_eq!(
+        entity.total_frames, 26,
+        "prepared metadata must reach the 0x24 initial command"
+    );
+    assert_eq!(
+        entity.duration_fallbacks, 1,
+        "the metadata path must not count a fallback"
+    );
 
     // Duplicate dw_id updates in place (deliberate Rust-side deviation from KNpcSet::Add).
     deliver(

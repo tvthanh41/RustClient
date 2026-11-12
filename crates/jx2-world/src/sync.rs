@@ -403,6 +403,10 @@ impl WorldSyncHandler {
             doing: NpcDoing::Stand,
             cur_frame: 0,
             total_frames: 0,
+            // Clip-derived durations are prepared by the composition layer once real
+            // animation resources exist (`TASK-11-06-04`, `TODO(FEAT-11-06-08)`).
+            action_durations: Default::default(),
+            duration_fallbacks: 0,
             target_mps: None,
             spatial: Default::default(),
             region_slot: None,
@@ -605,7 +609,12 @@ impl WorldSyncHandler {
                     entity.doing = doing;
                     entity.target_mps = None;
                     entity.cur_frame = 0;
-                    entity.total_frames = 0;
+                    // The client dispatches this initial command through the same
+                    // `SendCommand` handler that owns `[+0x38f4]`, so the budget must come
+                    // from the shared precedence, not a `0` placeholder that ends the state
+                    // after one tick (`TASK-11-06-04` AC-3). An entity without prepared
+                    // metadata resolves to the tracked 18-tick fallback and counts it.
+                    entity.total_frames = entity.resolve_command_duration(doing, None).frames;
                 }
                 None => {
                     self.stats.unhandled_subcommands += 1;
@@ -1104,15 +1113,17 @@ impl WorldSyncHandler {
                 }
             }
             // 5/6/7 -> Walk/Run/Jump animation handlers. The client derives
-            // `total_frames` from template words; 18 is a placeholder until the animation
-            // template is ported (`TODO(FEAT-11-06-ANIM)`).
+            // `total_frames` from the action resource; Rust leaves the duration
+            // unset so `WorldEntity::resolve_command_duration` uses the prepared
+            // clip metadata and falls back to the tracked 18-tick budget when no
+            // resource facts were prepared (`TASK-11-06-04`).
             0x05 => {
                 self.send(
                     world,
                     key,
                     NpcCommand::Action {
                         doing: NpcDoing::Walk,
-                        frames: Some(18),
+                        frames: None,
                     },
                 );
             }
@@ -1122,7 +1133,7 @@ impl WorldSyncHandler {
                     key,
                     NpcCommand::Action {
                         doing: NpcDoing::Run,
-                        frames: Some(18),
+                        frames: None,
                     },
                 );
             }
@@ -1132,7 +1143,7 @@ impl WorldSyncHandler {
                     key,
                     NpcCommand::Action {
                         doing: NpcDoing::Jump,
-                        frames: Some(18),
+                        frames: None,
                     },
                 );
             }
@@ -1172,7 +1183,7 @@ impl WorldSyncHandler {
                     key,
                     NpcCommand::Action {
                         doing: NpcDoing::Magic,
-                        frames: Some(18),
+                        frames: None,
                     },
                 );
             }
@@ -1193,7 +1204,7 @@ impl WorldSyncHandler {
                     key,
                     NpcCommand::Action {
                         doing: NpcDoing::SpecialSkill,
-                        frames: Some(18),
+                        frames: None,
                     },
                 );
             }
@@ -1204,7 +1215,7 @@ impl WorldSyncHandler {
                         key,
                         NpcCommand::Action {
                             doing,
-                            frames: Some(18),
+                            frames: None,
                         },
                     );
                 } else {
@@ -1341,6 +1352,10 @@ impl WorldSyncHandler {
             doing: NpcDoing::Stand,
             cur_frame: 0,
             total_frames: 0,
+            // Clip-derived durations are prepared by the composition layer once real
+            // animation resources exist (`TASK-11-06-04`, `TODO(FEAT-11-06-08)`).
+            action_durations: Default::default(),
+            duration_fallbacks: 0,
             target_mps: None,
             spatial: mps_to_map(mps),
             region_slot: None,

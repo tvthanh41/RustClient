@@ -7,10 +7,15 @@
 
 use jx2_render::LogicalAction;
 
-/// Default fallback action duration (18 ticks = 1.0 s at 18 TPS) when animation clip metadata is unlinked.
+/// Default fallback action duration (18 ticks = 1.0 s at 18 TPS) used only when a command
+/// carries no explicit duration and no verified clip metadata was prepared.
 ///
-/// TODO(FEAT-11-06-ANIM): Derive combat action duration dynamically from `KNpcRes` animation clip frame
-/// counts (`m_TotalFrames` at `+0x38f4`) in Task-11-06 rather than falling back to 1.0 s.
+/// Resource-derived budgets live in [`crate::action_duration`] (`TASK-11-06-04`): preparation
+/// converts the selected clip's duration into 18 TPS ticks and every use of this constant is
+/// counted in `WorldEntity::duration_fallbacks`, so an unprepared entity is observable.
+///
+/// TODO(FEAT-11-06-04): confirm the `KNpc+0x391c..+0x391e` legacy frame scaling against a
+/// concrete `KNpcRes` action entry before claiming tick-for-tick legacy parity.
 pub const DEFAULT_UNLINKED_ACTION_FRAMES: u16 = 18;
 
 /// Authoritative 29-state character finite state machine (`0..28`).
@@ -110,8 +115,10 @@ impl NpcDoing {
     ///   destination `0x004a14e8` differs from Run's `0x004a14b5`.
     /// - `Stall`, `Idle`, and `Pet` map to `LogicalAction::NormalStand`.
     ///
-    /// Full action-id resolution and dynamic animation clip frames from `.asf`/`KNpcRes`
-    /// metadata are handled in Task-11-06 (`TODO(FEAT-11-06-ANIM)`).
+    /// This enum value is the metadata key: `TASK-11-06-04` converts each action's real clip
+    /// duration into FSM ticks in [`crate::action_duration`], and clip selection itself stays
+    /// in [`crate::visual_action`]. Verified visual parity of these mappings is still open
+    /// (`TODO(FEAT-11-06-ANIM)`).
     #[inline]
     pub fn to_logical_action(self) -> LogicalAction {
         match self {
@@ -171,6 +178,11 @@ pub enum NpcCommand {
     /// Applies an evidenced `SendCommand` handler state without inventing a movement
     /// target (used by `0x26` command ids whose parameters are animation/duration data,
     /// not MPS targets).
+    ///
+    /// `frames: None` means "no explicit wire duration": the entity resolves the
+    /// budget from prepared clip metadata, falling back to
+    /// [`DEFAULT_UNLINKED_ACTION_FRAMES`] (`TASK-11-06-04`). `Some(n)` is always
+    /// authoritative.
     Action {
         doing: NpcDoing,
         frames: Option<u16>,

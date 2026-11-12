@@ -1,3 +1,4 @@
+pub mod action_duration;
 pub mod entity;
 pub mod error;
 pub mod fsm;
@@ -12,6 +13,10 @@ pub mod visual_resources;
 mod visual_validation;
 pub mod world;
 
+pub use action_duration::{
+    resolve_action_duration, ticks_from_clip_metadata, ActionDurationSource, ActionDurationTable,
+    DurationPreparation, ResolvedActionDuration, NPC_DOING_STATE_COUNT, SIMULATION_TICK_MS,
+};
 pub use entity::{
     EntityEquipment, EntityKey, FiveElementSeries, NpcKind, NpcTemplate, PlayerNormalSyncMirror,
     WorldEntity,

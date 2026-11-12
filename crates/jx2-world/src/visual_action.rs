@@ -20,8 +20,10 @@
 //!
 //! What this module does **not** own:
 //!
-//! - Deterministic FSM durations (`Task-11-06-04` consumes the immutable
-//!   [`VisualClipMetadata`] but never calls a render function to derive them).
+//! - Deterministic FSM durations: `TASK-11-06-04` owns them in
+//!   [`crate::action_duration`], which consumes these immutable
+//!   [`VisualClipMetadata`] snapshots and never calls a render function. The
+//!   `total_duration_ms` field below is the input to that conversion.
 //! - Relations, visibility, overheads, cache lifecycle or scene assembly
 //!   (`Task-11-06-05..08`). Until that bridge exists, the helpers here are an
 //!   explicitly public library API for those named sibling tasks
@@ -293,7 +295,7 @@ pub struct VisualClipMetadata {
 /// `player_visual` (`TASK-11-06-19`) and `visual_resources`
 /// (`TASK-11-06-10`) without duplicating their error types. A `None` here
 /// means "no verified timing for this clip": the caller must use its explicit
-/// tracked fallback (`TODO(FEAT-11-06-ANIM)`), never invent a duration.
+/// tracked fallback (see [`crate::action_duration`]), never invent a duration.
 pub fn clip_metadata_from_clip(
     action: LogicalAction,
     clip: &AnimationClip,

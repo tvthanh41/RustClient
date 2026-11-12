@@ -3,8 +3,13 @@ use jx2_protocol::player::MoneyCandidate;
 use jx2_render::coords::{map_to_mps, MapCellCoord, WorldMpsCoord};
 use slotmap::new_key_type;
 
-use crate::fsm::{can_change_doing, NpcCommand, NpcDoing, DEFAULT_UNLINKED_ACTION_FRAMES};
+use crate::action_duration::{
+    resolve_action_duration, ActionDurationTable, DurationPreparation, ResolvedActionDuration,
+    NPC_DOING_STATE_COUNT,
+};
+use crate::fsm::{can_change_doing, NpcCommand, NpcDoing};
 use crate::movement::dir64_from_delta;
+use crate::visual_action::VisualClipMetadata;
 
 new_key_type! {
     /// Generational unique identifier for an entity in the client world simulation.
@@ -295,7 +300,34 @@ pub struct WorldEntity {
     /// FSM fields filled by Task-11-03.
     pub doing: NpcDoing,
     pub cur_frame: u32,
+    /// Frame budget of the current state in 18 TPS simulation ticks.
+    ///
+    /// Written by [`Self::apply_command`] from
+    /// [`Self::resolve_command_duration`] (explicit wire value → prepared
+    /// clip metadata → tracked 18-tick fallback). It is the **only** timing
+    /// source the FSM steps against; render elapsed time never writes it
+    /// (`TASK-11-06-04`).
     pub total_frames: u32,
+    /// Immutable clip-derived frame budgets per `NpcDoing`, prepared from
+    /// [`VisualClipMetadata`] by [`Self::prepare_action_durations`].
+    ///
+    /// This is the single source of resource-derived durations; it is never
+    /// synchronised with a second clip table. Empty until a composition-layer
+    /// preparation call runs (planned `TASK-11-07` constructor/frame
+    /// ingestion, `TODO(FEAT-11-06-08)`); an unprepared entity uses the
+    /// tracked fallback and counts it in [`Self::duration_fallbacks`].
+    pub action_durations: ActionDurationTable,
+    /// Diagnostic counter: commands resolved through the tracked
+    /// [`crate::fsm::DEFAULT_UNLINKED_ACTION_FRAMES`] fallback because no explicit value
+    /// and no verified clip metadata existed. Read through
+    /// [`crate::WorldState::duration_fallback_count`]; it never participates
+    /// in timing.
+    ///
+    /// It counts **duration resolution** only, so animation-only states whose
+    /// budget the FSM zeroes immediately (for example `Action { doing: Walk }`
+    /// from command 5) are counted too: the signal is "this action had no
+    /// verified resource timing", not "the FSM stepped against 18 ticks".
+    pub duration_fallbacks: u32,
     pub target_mps: Option<(i32, i32)>,
     /// Detailed spatial coordinate inside the world grid (Region, Cell, subcell Q22.10 offset).
     pub spatial: MapCellCoord,
@@ -389,6 +421,54 @@ impl WorldEntity {
         map_to_mps(&self.spatial)
     }
 
+    /// Prepares deterministic action durations from immutable clip metadata.
+    ///
+    /// This is the resource-preparation hook the composition layer calls after
+    /// loading/validating an entity's real animation resources and **before**
+    /// dispatching commands or stepping the FSM. It consumes only
+    /// [`VisualClipMetadata`] snapshots (no renderer, no GPU, no clock) and
+    /// **replaces** the previous table, so a changed resource identity can
+    /// never accumulate stale budgets.
+    ///
+    /// The argument must be the entity's **complete** clip set: the table is a
+    /// full snapshot, so a partial set deliberately leaves every other state
+    /// on the tracked fallback (merging would keep budgets from a previous
+    /// resource identity, which is the staleness this replacement avoids).
+    ///
+    /// Semantics: already-running states keep the `total_frames` they started
+    /// with; only commands applied after this call use the new budget.
+    pub fn prepare_action_durations(
+        &mut self,
+        clips: &[VisualClipMetadata],
+    ) -> DurationPreparation {
+        self.action_durations = ActionDurationTable::from_clips(clips);
+        let prepared_states = self.action_durations.prepared_states();
+        DurationPreparation {
+            prepared_states,
+            unresolved_states: NPC_DOING_STATE_COUNT.saturating_sub(prepared_states),
+        }
+    }
+
+    /// Applies the verified duration precedence for one command.
+    ///
+    /// 1. Explicit wire/command value (`Some`) wins verbatim — command 8/11
+    ///    `0x36`, command 10 full-width `param_y`.
+    /// 2. Prepared clip metadata for the command's state.
+    /// 3. Tracked [`crate::fsm::DEFAULT_UNLINKED_ACTION_FRAMES`] fallback, counted in
+    ///    [`Self::duration_fallbacks`] so an unprepared entity is observable
+    ///    and never looks resource-derived.
+    pub fn resolve_command_duration(
+        &mut self,
+        doing: NpcDoing,
+        explicit: Option<u16>,
+    ) -> ResolvedActionDuration {
+        let resolved = resolve_action_duration(&self.action_durations, doing, explicit);
+        if resolved.is_fallback() {
+            self.duration_fallbacks = self.duration_fallbacks.saturating_add(1);
+        }
+        resolved
+    }
+
     /// Applies an [`NpcCommand`] to this entity, checking [`can_change_doing`] priority guards.
     ///
     /// Returns `true` if the command was accepted, or `false` if rejected by state priority guards.
@@ -418,7 +498,10 @@ impl WorldEntity {
                 self.target_mps = None;
                 self.knockback_speed = 0;
                 self.cur_frame = 0;
-                self.total_frames = u32::from(frames.unwrap_or(0));
+                // No `.max(1)` here: an explicit `Some(0)` keeps its previous
+                // meaning. Only `None` consults the duration precedence.
+                let resolved = self.resolve_command_duration(doing, frames);
+                self.total_frames = resolved.frames;
             }
             NpcCommand::Stand => {
                 self.doing = NpcDoing::Stand;
@@ -492,8 +575,8 @@ impl WorldEntity {
                 self.knockback_speed = 0;
                 self.dir = dir64_from_delta(target_x - cur_mps.x, target_y - cur_mps.y);
                 self.cur_frame = 0;
-                // TODO(FEAT-11-06-ANIM): Fallback to DEFAULT_UNLINKED_ACTION_FRAMES when unlinked; resolve from KNpcRes clip frame count in Task-11-06.
-                self.total_frames = frames.unwrap_or(DEFAULT_UNLINKED_ACTION_FRAMES).max(1) as u32;
+                let resolved = self.resolve_command_duration(self.doing, frames);
+                self.total_frames = resolved.frames.max(1);
             }
             NpcCommand::Skill {
                 skill_id: _,
@@ -507,8 +590,8 @@ impl WorldEntity {
                 self.knockback_speed = 0;
                 self.dir = dir64_from_delta(target_x - cur_mps.x, target_y - cur_mps.y);
                 self.cur_frame = 0;
-                // TODO(FEAT-11-06-ANIM): Fallback to DEFAULT_UNLINKED_ACTION_FRAMES when unlinked; resolve from KNpcRes clip frame count in Task-11-06.
-                self.total_frames = frames.unwrap_or(DEFAULT_UNLINKED_ACTION_FRAMES).max(1) as u32;
+                let resolved = self.resolve_command_duration(self.doing, frames);
+                self.total_frames = resolved.frames.max(1);
             }
             NpcCommand::Magic {
                 target_x,
@@ -520,8 +603,8 @@ impl WorldEntity {
                 self.knockback_speed = 0;
                 self.dir = dir64_from_delta(target_x - cur_mps.x, target_y - cur_mps.y);
                 self.cur_frame = 0;
-                // TODO(FEAT-11-06-ANIM): Fallback to DEFAULT_UNLINKED_ACTION_FRAMES when unlinked; resolve from KNpcRes clip frame count in Task-11-06.
-                self.total_frames = frames.unwrap_or(DEFAULT_UNLINKED_ACTION_FRAMES).max(1) as u32;
+                let resolved = self.resolve_command_duration(self.doing, frames);
+                self.total_frames = resolved.frames.max(1);
             }
             NpcCommand::Hurt { frames } => {
                 self.doing = NpcDoing::Hurt;
@@ -535,16 +618,16 @@ impl WorldEntity {
                 self.target_mps = None;
                 self.knockback_speed = 0;
                 self.cur_frame = 0;
-                // TODO(FEAT-11-06-ANIM): Fallback to DEFAULT_UNLINKED_ACTION_FRAMES when unlinked; resolve from KNpcRes clip frame count in Task-11-06.
-                self.total_frames = frames.unwrap_or(DEFAULT_UNLINKED_ACTION_FRAMES).max(1) as u32;
+                let resolved = self.resolve_command_duration(self.doing, frames);
+                self.total_frames = resolved.frames.max(1);
             }
             NpcCommand::Revive { frames } => {
                 self.doing = NpcDoing::Revive;
                 self.target_mps = None;
                 self.knockback_speed = 0;
                 self.cur_frame = 0;
-                // TODO(FEAT-11-06-ANIM): Fallback to DEFAULT_UNLINKED_ACTION_FRAMES when unlinked; resolve from KNpcRes clip frame count in Task-11-06.
-                self.total_frames = frames.unwrap_or(DEFAULT_UNLINKED_ACTION_FRAMES).max(1) as u32;
+                let resolved = self.resolve_command_duration(self.doing, frames);
+                self.total_frames = resolved.frames.max(1);
             }
             NpcCommand::KnockBack {
                 target_mps_x,

@@ -21,7 +21,7 @@
 | **FEAT-08** | Typography, TCVN3 & Rich-Text | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
 | **FEAT-09** | SFX Audio System & BGM Streamer | 4 | 4 | 0 | 0 | [`docs/tasks/FEAT-09/INDEX.md`](FEAT-09/INDEX.md) |
 | **FEAT-10** | DawnUI Widget Framework (57 controls) | 14 | 14 | 0 | 0 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-10/RE-FINDINGS.md) |
-| **FEAT-11** | World Entity Simulation & State Machine | 48 | 40 | 0 | 8 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
+| **FEAT-11** | World Entity Simulation & State Machine | 48 | 41 | 0 | 7 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
 | **FEAT-12** | Movement, A* Pathfinding & Latency Compensation | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-12/INDEX.md` (Pending initialization) |
 | **FEAT-13** | Combat, Martial Arts Skills & Missiles | 7 | 0 | 0 | 7 | `docs/tasks/FEAT-13/INDEX.md` (Pending initialization) |
 | **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 6 | 0 | 0 | 6 | `docs/tasks/FEAT-14/INDEX.md` (Pending initialization) |
@@ -31,7 +31,7 @@
 | **FEAT-18** | Lua Scripting VM & SmartEsc Hotkeys | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-18/INDEX.md` (Pending initialization) |
 | **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-19/INDEX.md` (Pending initialization) |
 | **FEAT-20** | Integration Bug Fixes & Infrastructure | 1 | 0 | 1 | 0 | [`docs/tasks/FEAT-20/INDEX.md`](FEAT-20/INDEX.md) |
-| **TOTAL** | **20 Major Subsystems** | **163** | **112** | **1** | **50** | *(Historical ~590h estimate not recomputed; 11-06 revised from 4h to 34h)* |
+| **TOTAL** | **20 Major Subsystems** | **163** | **113** | **1** | **49** | *(Historical ~590h estimate not recomputed; 11-06 revised from 4h to 34h)* |
 
 > **Totals note (`2026-11-11`):** recomputed from the per-feature rows during the `Task-11-05-03` fix
 > review — the FEAT-11 row had drifted to `16/6/0/9` (which sums to 15), so the previous `130/77/1/52`
@@ -242,3 +242,17 @@
 > findings/tasks or review-result document. Target 5/5, world 95/95, workspace
 > exit 0, world clippy/fmt pass. FEAT-11 **48/40/0/8**; project **163/112/1/50**.
 > Existing 04/08 production consumer scopes remain planned; 04 is next.
+
+> **Task-11-06-04 implemented (2026-11-12, `[x]` awaiting review):** deterministic FSM
+> durations in `crates/jx2-world/src/action_duration.rs` — one clip-duration→18-TPS-tick
+> conversion (`ceil`, floor 1, `u16` saturation, `f64` arithmetic), a 29-state immutable
+> `ActionDurationTable` keyed through `NpcDoing::to_logical_action`, the verified precedence
+> (explicit wire → prepared metadata → counted 18-tick fallback), `WorldEntity` table +
+> `duration_fallbacks`, `prepare_action_durations`, `WorldState` hooks, the `0x24` initial-spawn
+> command resolving its budget through the same precedence (was a `0` placeholder), and `sync.rs`
+> command ids 5/6/7/9/14 + fallback placeholders changed to `frames: None`.
+> `+0x38f4`/`+0x391c..+0x391e` re-derived from the canonical binary; frame→tick parity is an
+> explicit tracked deviation (`TODO(FEAT-11-06-04)`). Verification: target 3/3, `jx2-world`
+> 103/103, `cargo test --workspace` exit 0, `clippy -p jx2-world --all-targets -- -D warnings`
+> and `cargo fmt -p jx2-world -- --check` clean. FEAT-11 **49/41/0/7**;
+> project **164/113/1/49**. Earlier dated totals are historical; no review verdict yet.

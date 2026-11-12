@@ -220,6 +220,8 @@ fn player_entity() -> WorldEntity {
         doing: NpcDoing::Stand,
         cur_frame: 0,
         total_frames: 0,
+        action_durations: Default::default(),
+        duration_fallbacks: 0,
         target_mps: None,
         spatial: MapCellCoord::default(),
         region_slot: None,
