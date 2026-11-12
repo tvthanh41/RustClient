@@ -21,7 +21,7 @@
 | **FEAT-08** | Typography, TCVN3 & Rich-Text | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
 | **FEAT-09** | SFX Audio System & BGM Streamer | 4 | 4 | 0 | 0 | [`docs/tasks/FEAT-09/INDEX.md`](FEAT-09/INDEX.md) |
 | **FEAT-10** | DawnUI Widget Framework (57 controls) | 14 | 14 | 0 | 0 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-10/RE-FINDINGS.md) |
-| **FEAT-11** | World Entity Simulation & State Machine | 34 | 24 | 0 | 10 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
+| **FEAT-11** | World Entity Simulation & State Machine | 38 | 23 | 1 | 14 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
 | **FEAT-12** | Movement, A* Pathfinding & Latency Compensation | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-12/INDEX.md` (Pending initialization) |
 | **FEAT-13** | Combat, Martial Arts Skills & Missiles | 7 | 0 | 0 | 7 | `docs/tasks/FEAT-13/INDEX.md` (Pending initialization) |
 | **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 6 | 0 | 0 | 6 | `docs/tasks/FEAT-14/INDEX.md` (Pending initialization) |
@@ -31,7 +31,7 @@
 | **FEAT-18** | Lua Scripting VM & SmartEsc Hotkeys | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-18/INDEX.md` (Pending initialization) |
 | **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-19/INDEX.md` (Pending initialization) |
 | **FEAT-20** | Integration Bug Fixes & Infrastructure | 1 | 0 | 1 | 0 | [`docs/tasks/FEAT-20/INDEX.md`](FEAT-20/INDEX.md) |
-| **TOTAL** | **20 Major Subsystems** | **149** | **96** | **1** | **52** | *(Historical ~590h estimate not recomputed; 11-06 revised from 4h to 34h)* |
+| **TOTAL** | **20 Major Subsystems** | **153** | **95** | **2** | **56** | *(Historical ~590h estimate not recomputed; 11-06 revised from 4h to 34h)* |
 
 > **Totals note (`2026-11-11`):** recomputed from the per-feature rows during the `Task-11-05-03` fix
 > review — the FEAT-11 row had drifted to `16/6/0/9` (which sums to 15), so the previous `130/77/1/52`
@@ -87,7 +87,7 @@
 
 > **Planning review 2026-11-12:** [Task-11-06](FEAT-11/Task-11-06.md) split into [01..09](FEAT-11/INDEX.md#210-task-11-06-implementation-decomposition-2026-11-12), 34.0h total. These are planned implementation slices, not remediation bugs. Primary retained; totals now **149/95/1/53**, FEAT-11 **34/23/0/11**. No implementation completed. [Review and triage](FEAT-11/REVIEW-Task-11-06.md). U-7 -> 11-06-07; U-8 -> 11-06-06; U-9 -> 11-06-05.
 >
-> Re-computed after `Task-11-06-01` (normal-NPC CPU resource loading: `visual_resources` module, `NpcVisualError` separation, `world_visual_resource_tests` 2/2): `149/96/1/52` (FEAT-11 `34/24/0/10`). Workspace green except the known tracked Task-20-01 `terrain_tests` teardown crash (`0xC0000409`, after `ok`).
+> Re-computed after `Task-11-06-01` (normal-NPC CPU resource loading: `visual_resources` module, `NpcVisualError` separation, `world_visual_resource_tests` 2/2): `149/96/1/52` (FEAT-11 `34/24/0/10`). Workspace failed on the known tracked Task-20-01 `terrain_tests` teardown crash (`0xC0000409`, after `ok`).
 
 ## 🎯 Feature Execution Status & Milestone Summary
 - ✅ **FEAT-07: 2D Sprites & 3D Character Paperdoll** — 100% completed (Task-07-01..09) and merged into `main`.
@@ -147,3 +147,5 @@
   - 🔎 **Task-11-05-07 fix review (`2026-11-11`)**: accepted commit `aae1a46` (LOW-1..5 VAs re-disassembled from the canonical binary; the `0x25`/`0x6d` attr-1 = 100 asymmetry re-proven at `VA 0x004e4946..0x004e496b` / `0x004e4362..0x004e4387`; `+0x0b` confirmed unread by two scan methods; 13/10/6/30 targeted, workspace/clippy/fmt clean). Only documentation/comment issues were found and were **fixed in-review** (framework §6.1, no sub-task): the `Task-11-05-07.md` §1.1 snippet labels and the `player_tests.rs:140` `raw_0c` comment; the stale `REVIEW-Task-11-05.md` §6.3 rows for `Task-11-05-05/06/07` were corrected in the same pass.
   - RE Evidence: [`docs/tasks/FEAT-11/RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md); detailed plan: [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md).
 
+
+> **Task-11-06-01 implementation review (2026-11-12):** changes required; acceptance reopened. Findings/triage in the [existing task log](FEAT-11/Task-11-06-01.md#61-implementation-review---2026-11-12). New tasks: [11-06-10](FEAT-11/Task-11-06-10.md) non-finite geometry (Medium), [11-06-11](FEAT-11/Task-11-06-11.md) resource sharing (Medium), [11-06-12](FEAT-11/Task-11-06-12.md) independent fixtures/provenance (Medium), [11-06-13](FEAT-11/Task-11-06-13.md) builder error coverage (Low batch). Execute in that order, then re-review 01. FEAT-11 38/23/1/14; project 153/95/2/56. Earlier dated totals are historical.

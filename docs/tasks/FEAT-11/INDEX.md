@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 decomposed into nine planned implementation children; Task-11-07 planned. Plan approval and per-child review required.)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus four review remediation tasks; 11-06-01 acceptance reopened; Task-11-07 planned. Plan approval and per-child review required.)`
 > - **Last Updated:** `2026-11-12`
 
 ---
@@ -274,11 +274,11 @@ recorded in `Task-11-05-13.md` §6.
 
 ### 2.10 Task-11-06 Implementation Decomposition (2026-11-12)
 
-The [planning review](REVIEW-Task-11-06.md) rejected the four-hour monolith. Documentation defects were Fixed in-review; these are nine planned slices of existing scope, not nine code-bug findings. The primary remains planned and counted; children are counted separately. No Rust implementation has started.
+The [planning review](REVIEW-Task-11-06.md) rejected the four-hour monolith. Documentation defects were Fixed in-review; these are nine planned slices of existing scope, not nine code-bug findings. The primary remains planned and counted; children are counted separately. Task-11-06-01 was implemented in c11fc54; its review requires changes before acceptance.
 
 | Sub-Task | Bounded Deliverable | Estimate | Status |
 | :--- | :--- | :---: | :--- |
-| [TASK-11-06-01](Task-11-06-01.md) | Normal NPC resource loading | 3.0h | [x] Completed - awaiting fix review |
+| [TASK-11-06-01](Task-11-06-01.md) | Normal NPC resource loading | 3.0h | [ ] In progress - review changes required |
 | [TASK-11-06-02](Task-11-06-02.md) | Player paperdoll and mount composition | 4.0h | [ ] Planned |
 | [TASK-11-06-03](Task-11-06-03.md) | Action mapping and visual playback | 4.0h | [ ] Planned |
 | [TASK-11-06-04](Task-11-06-04.md) | Deterministic FSM duration integration | 4.0h | [ ] Planned |
@@ -290,9 +290,22 @@ The [planning review](REVIEW-Task-11-06.md) rejected the four-hour monolith. Doc
 
 Default order: **01 -> 02 -> 03 -> 04 -> 05 -> 06 -> 07 -> 08 -> 09 -> Task-11-07**, with user review after each child. Resources from 01/02 feed 03; 03 metadata feeds 04; 05 feeds 07; 06 controls shared visibility in 07/08; 08 composes them and 09 audits all seams. Re-plan before a child exceeds five hours.
 
-**Current FEAT-11 totals:** 34 tasks = 7 primary + 18 Task-11-05 children + 9 Task-11-06 children; **24 completed, 0 in progress, 10 planned** (Task-11-06-01 completed 2026-11-12, awaiting fix review). The parent 34.0h is the child subtotal, not additional effort. Earlier dated totals are historical.
+**Current FEAT-11 totals:** 38 tasks = 7 primary + 18 Task-11-05 children + 13 Task-11-06 children; **23 completed, 1 in progress, 14 planned** (01 acceptance reopened; 10..13 allocated by its 2026-11-12 review). The parent 34.0h is the child subtotal, not additional effort. Earlier dated totals are historical.
 
 **Authoritative unknown owners:** U-7 -> 11-06-07, U-8/visibility -> 11-06-06, U-9/pet/peace -> 11-06-05, playback -> 11-06-03, FSM durations -> 11-06-04, identity/default equipment -> 11-06-02. The [parent ownership table](Task-11-06.md#4-inherited-unknown-and-todo-ownership) supersedes broad historical 11-06A/B assignments. Code anchors migrate during implementation; this review changes documentation only.
+
+### 2.11 Task-11-06-01 Implementation Review (2026-11-12)
+
+Changes required; verdict/triage in the [existing task log](Task-11-06-01.md#61-implementation-review---2026-11-12). No review-result document created.
+
+| Sub-Task | Finding | Deliverable | Estimate | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| [TASK-11-06-10](Task-11-06-10.md) | M1 / Medium | Reject Non-Finite NPC Geometry | 2.0h | [ ] Planned |
+| [TASK-11-06-11](Task-11-06-11.md) | M2 / Medium | Share Parsed Normal NPC Resources | 3.0h | [ ] Planned |
+| [TASK-11-06-12](Task-11-06-12.md) | M3 / Medium | Persist Independent NPC Fixture Expectations | 2.0h | [ ] Planned |
+| [TASK-11-06-13](Task-11-06-13.md) | L1 / Low batch | LOW Findings Batch - Builder Failure Coverage | 1.5h | [ ] Planned |
+
+Order: 10 -> 11 -> 12 -> 13 -> re-review 01 -> 02. No new binary semantic unknown; U-7/U-8/U-9 owners unchanged. Implementation requires approval.
 
 ## 3. Dependency Graph & Execution Order
 
