@@ -40,25 +40,6 @@ impl From<RoleSex> for u8 {
     }
 }
 
-/// Hệ Ngũ Hành (Kim, Mộc, Thủy, Hỏa, Thổ)
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum FiveElementsSeries {
-    Metal = 0, // Hệ Kim
-    Wood = 1,  // Hệ Mộc
-    Water = 2, // Hệ Thủy
-    Fire = 3,  // Hệ Hỏa
-    Earth = 4, // Hệ Thổ
-    None = 5,
-}
-
-impl From<FiveElementsSeries> for u8 {
-    #[inline]
-    fn from(s: FiveElementsSeries) -> Self {
-        s as u8
-    }
-}
-
 /// Candidate currency/container block at the `0x23` tail `+0xf0..+0xf9` (Task-11-05-02).
 ///
 /// The client applies it to `player+0x65f0` through `FUN_005a6d50`
@@ -125,7 +106,13 @@ pub struct S2cPlayerNormalSync {
     /// template factory defaults out-of-range values to figure `0`; the decoder keeps
     /// the raw byte and the consumer clamps (`Task-11-06`).
     pub figure: u8,
-    /// `+0x09` level byte (`KNpc+0xae`; the client sign-extends the byte into a word).
+    /// `+0x09` level byte (`KNpc+0xae`). The client sign-extends the byte into a
+    /// word (`movsx cx, BYTE PTR [eax+0x9]`, `VA 0x004e2bea`) and indexes a
+    /// 200-byte (100 x `u16`) per-camp row (`VA 0x004aa1ef/0x004aa1ff`), so the
+    /// effective client type is signed and the supported range is `0..=99`.
+    /// Rust keeps the raw `u8` unsigned (`u16::from`): identical for `0..=127`,
+    /// deliberately different for `128..=255` (a range the client cannot index).
+    /// The `Task-11-06` consumer decides the fallback for out-of-range bytes.
     pub level: u8,
     /// `m_Camp` (`+0x0a`).
     pub camp: u8,

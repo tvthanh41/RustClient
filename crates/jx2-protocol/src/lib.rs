@@ -54,8 +54,8 @@ pub use opcode::{
     C2sOpcode, PacketLengthSpec, S2cOpcode,
 };
 pub use player::{
-    C2sPlayerAddProperty, FiveElementsSeries, MoneyCandidate, RoleSex, S2cPlayerAttr2Sync,
-    S2cPlayerAttrSync, S2cPlayerNormalSync,
+    C2sPlayerAddProperty, MoneyCandidate, RoleSex, S2cPlayerAttr2Sync, S2cPlayerAttrSync,
+    S2cPlayerNormalSync,
 };
 pub use social::{
     C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, C2sPlayerSelectResult, C2sTeamCmd,

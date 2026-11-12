@@ -289,7 +289,10 @@ fn player_normal_sync_maps_sex_figure_level() {
     let entity = world.get(key).unwrap();
     assert_eq!(entity.sex, 2);
     assert_eq!(entity.figure, 3);
-    assert_eq!(entity.level, 240, "wire byte stored without sign-extension");
+    assert_eq!(
+        entity.level, 240,
+        "raw u8 stored unsigned (deliberate deviation: client sign-extends +0x09 into a word, supported range 0..=99)"
+    );
     assert_eq!(entity.camp, 2);
     assert_eq!(entity.kind, NpcKind::Player);
 
@@ -576,6 +579,78 @@ fn player_normal_sync_keeps_anomalous_sex_raw() {
         RoleSex::from_wire(7),
         None,
         "the raw +0x07 byte was anomalous"
+    );
+}
+
+/// AC-1/AC-2 (Task-11-05-08 F1): the anomaly counter fires once per `0x23` packet —
+/// on the fresh spawn and on a later update — without spawning a duplicate.
+///
+/// NOTE (Task-11-05-13 interaction): `+0x3d` bit `0x1` always rewrites `entity.sex`
+/// last-write-wins, so `entity.sex == 7` is *not* observable after the full handler.
+/// The spawn is "kept" in the sense that the local player binds, `entity_count() == 1`,
+/// and the counter increments. `state_flags = 0` clears bit `0x1`, so the cleared-bit
+/// female (`2`) overwrite is expected here.
+#[test]
+fn player_normal_sync_counts_anomalous_sex_on_spawn_and_update() {
+    let mut world = WorldState::new(test_templates());
+    let mut handler = WorldSyncHandler::new();
+
+    // Fresh spawn with an anomalous +0x07 byte.
+    let spawn = match player_sync(63, "Anomaly") {
+        ServerPacket::PlayerNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.sex = 7;
+            inner.state_flags = 0x0000; // cleared male bit -> female overwrite
+            ServerPacket::PlayerNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    deliver(&mut world, &mut handler, spawn, 0);
+    assert_eq!(
+        handler.stats.anomalous_sex, 1,
+        "spawn packet must count once"
+    );
+    assert_eq!(world.entity_count(), 1, "anomalous spawn must be kept");
+    let key = world.local_player.expect("0x23 must bind the local player");
+    assert_eq!(
+        world.get(key).unwrap().sex,
+        2,
+        "cleared +0x3d bit 0x1 overwrites the anomalous +0x07 byte with female"
+    );
+
+    // Duplicate update with the same anomalous byte counts again, no duplicate.
+    let update = match player_sync(63, "Anomaly") {
+        ServerPacket::PlayerNormalSync(inner) => {
+            let mut inner = *inner;
+            inner.sex = 7;
+            inner.state_flags = 0x0000;
+            ServerPacket::PlayerNormalSync(Box::new(inner))
+        }
+        other => other,
+    };
+    deliver(&mut world, &mut handler, update, 1);
+    assert_eq!(
+        handler.stats.anomalous_sex, 2,
+        "update packet must count again"
+    );
+    assert_eq!(world.entity_count(), 1, "0x23 must never spawn a duplicate");
+
+    // Valid and zero bytes never increment.
+    for (sex, flags) in [(1, 0x0001), (2, 0x0000), (0, 0x0000)] {
+        let packet = match player_sync(63, "Anomaly") {
+            ServerPacket::PlayerNormalSync(inner) => {
+                let mut inner = *inner;
+                inner.sex = sex;
+                inner.state_flags = flags;
+                ServerPacket::PlayerNormalSync(Box::new(inner))
+            }
+            other => other,
+        };
+        deliver(&mut world, &mut handler, packet, 2);
+    }
+    assert_eq!(
+        handler.stats.anomalous_sex, 2,
+        "valid 1/2 and zero 0 must never increment the counter"
     );
 }
 

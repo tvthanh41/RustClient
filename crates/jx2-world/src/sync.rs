@@ -228,6 +228,11 @@ pub struct SyncStats {
     /// `TODO(FEAT-11-05-18)`: implemented here; `TODO(FEAT-11-06A)`: Task-11-06
     /// owns the U-8 probe and state consumer.
     pub unapplied_player_state_bit28: u64,
+    /// `0x23` packets whose `+0x07` sex byte is neither `0` nor a wire value
+    /// (`1`/`2`; `RoleSex::from_wire` returns `None`). Counted once per packet
+    /// at the top of `on_player_normal_sync`, so the first (spawn) and later
+    /// (update) packets behave identically (Task-11-05-08 F1).
+    pub anomalous_sex: u64,
 }
 
 /// Applies decoded S2C entity-sync packets to a [`WorldState`].
@@ -311,7 +316,19 @@ impl WorldSyncHandler {
     /// selector): it is expanded into `entity_flags`, the sex byte and
     /// `hidden_by_state_flag` through [`apply_player_state_flags`]
     /// (`Task-11-05-13`), on all three handler paths.
+    /// Counts one anomalous `0x23` `+0x07` sex byte without rejecting the packet.
+    /// `sex = 0` is non-anomalous (no count, no log); valid `1`/`2` are not
+    /// anomalous either. Called once at the top of `on_player_normal_sync` so the
+    /// fresh-spawn and update paths share a single anomaly path (Task-11-05-08 F1).
+    fn note_anomalous_sex(&mut self, player_id: u32, sex: u8) {
+        if sex != 0 && RoleSex::from_wire(sex).is_none() {
+            self.stats.anomalous_sex += 1;
+            tracing::debug!(player_id, sex, "0x23 anomalous sex byte");
+        }
+    }
+
     fn on_player_normal_sync(&mut self, world: &mut WorldState, p: &S2cPlayerNormalSync) {
+        self.note_anomalous_sex(p.player_id, p.sex);
         if let Some(key) = world.local_player {
             if let Some(entity) = world.get_mut(key) {
                 apply_player_fields(entity, p);
@@ -1481,15 +1498,9 @@ fn apply_player_fields(entity: &mut WorldEntity, p: &S2cPlayerNormalSync) {
     // `+0x3f/+0x43` raw attribute payloads (U-1) and the named `+0xec..+0x110` tail:
     // stored raw in the mirror through the single shared mapping helper.
     entity.player_normal_sync_mirror = player_normal_sync_mirror_from(p);
-    // Anomalous non-wire sex values are surfaced without rejecting the spawn; the
-    // consumer (`Task-11-06` nameplate/pronoun) decides the fallback.
-    if p.sex != 0 && RoleSex::from_wire(p.sex).is_none() {
-        tracing::debug!(
-            player_id = p.player_id,
-            sex = p.sex,
-            "0x23 anomalous sex byte"
-        );
-    }
+    // Anomalous `+0x07` telemetry is owned by `note_anomalous_sex` at the top of
+    // `on_player_normal_sync` (single path for spawn and update, Task-11-05-08 F1);
+    // the consumer (`Task-11-06` nameplate/pronoun) decides the fallback.
 }
 
 /// Builds the `0x23` tail mirror from one decoded packet — the single mapping point used
