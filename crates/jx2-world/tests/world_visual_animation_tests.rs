@@ -757,8 +757,9 @@ fn same_action_advances_pose_without_restart() {
             .is_some(),
         "switching the mount back to Stand must resolve"
     );
-    // Restored same-mount-clip no-restart coverage: re-requesting the active
-    // mount clip changes nothing.
+    // TODO(FEAT-11-06-23): Re-request at nonzero mount time and assert preservation.
+    // This currently checks the false return at time zero, so a restart is
+    // unobservable until the tracked regression assertion is strengthened.
     assert!(!set_mount_clip_if_changed(
         &mut mswitched,
         MOUNTED_STAND_CLIP
