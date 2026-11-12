@@ -610,6 +610,9 @@ impl WorldSyncHandler {
         // The flag trio is `flags1` bits 6/5/7 -> `0x200000`/`0x8000000`/`0x40000`
         // (`VA 0x004e48a6..0x004e48da`, applied at `VA 0x004e4970..0x004e4996` via
         // `FUN_0049bc70`); a zero bit clears the flag, a non-zero bit sets it.
+        // TODO(FEAT-11-06A): the trio bits have no production reader yet; the
+        // planned relation/nameplate bridge (Task-11-06) owns their consumption
+        // (Task-11-05-16 L4).
         if !is_local {
             if let Some(entity) = world.get_mut(key) {
                 entity.life_percent = p.position.life_percent;

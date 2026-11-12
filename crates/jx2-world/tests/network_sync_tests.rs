@@ -2093,7 +2093,7 @@ fn pos_min_non_local_applies_flag_trio() {
             .unwrap()
             .entity_flags
     };
-    assert_eq!(flags_of(&world, 10) & 0x8204_0000, 0);
+    assert_eq!(flags_of(&world, 10) & 0x0824_0000, 0);
 
     // All three set.
     deliver(
@@ -2229,9 +2229,13 @@ fn pos_min_local_ignores_non_local_flag_trio() {
 
 #[test]
 fn pos_min_percent_life_has_implicit_attr1_baseline() {
-    // TASK-11-05-05 AC-4: the client forces attr 1 = 100 for non-local entities
-    // (`VA 0x004e4946..0x004e4955`); `WorldEntity` stores life as a percent, so
-    // the baseline is implicit and no `attr_1` field exists.
+    // TASK-11-05-16 (L2, documentation anchor for TASK-11-05-05 AC-4): the
+    // client forces attr 1 = 100 for non-local entities (gate `VA 0x004e493d`;
+    // write `VA 0x004e4946..0x004e4955`); `WorldEntity` stores life as a
+    // percent, so the baseline is implicit and no `attr_1` field exists
+    // (generic attributes belong to FEAT-14). This test pins the
+    // percent-domain invariant: the value survives a `0x25` + `0x6d` pair
+    // with no absolute-life path.
     let mut world = test_world();
     let mut handler = WorldSyncHandler::new();
     deliver(
@@ -2250,6 +2254,18 @@ fn pos_min_percent_life_has_implicit_attr1_baseline() {
     assert_eq!(
         entity.life_percent, 73,
         "percent life is the denominator-free representation of attr 1 = 100"
+    );
+    // The same percent value round-trips through the state-only `0x6d` path.
+    deliver(
+        &mut world,
+        &mut handler,
+        min_sync(10, 73, 0, NpcMinFlags::default()),
+        2,
+    );
+    let entity = world.get(world.get_by_dw_id(10).unwrap()).unwrap();
+    assert_eq!(
+        entity.life_percent, 73,
+        "percent life is preserved across a 0x25 + 0x6d pair (no absolute-life field)"
     );
 }
 
