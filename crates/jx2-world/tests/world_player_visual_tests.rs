@@ -124,7 +124,7 @@ fn player_body_selection_covers_identity_and_unknown_figure() {
         assert!(!selection.sex_conflict);
     }
 
-    // Out-of-range figures keep the factory default (figure 0 / sex 1).
+    // The explicit visual fallback uses the factory's default identity bytes.
     for figure in [MAX_VERIFIED_FIGURE + 1, 9, 0x7f, 0xff] {
         let selection = select_player_body(figure, 1);
         assert_eq!(
@@ -191,8 +191,8 @@ fn player_body_selection_covers_identity_and_unknown_figure() {
     }
 }
 
-/// AC-2: mounting adds the mount and the character rides its rider socket;
-/// weapons sit on the body hand sockets; the action is unchanged.
+/// AC-2: mounting reports the root-anchor fallback for the real default mount;
+/// weapons sit on the body hand sockets; the logical action is unchanged.
 #[test]
 fn mounted_player_uses_rider_and_weapon_sockets() {
     let vfs = real_vfs();

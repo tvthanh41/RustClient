@@ -20,9 +20,10 @@
 //!
 //! The four template strings map one-to-one onto
 //! [`CharacterBodyType`]'s order (`标准男主角`, `魁梧男主角`, `性感女主角`,
-//! `娇小女主角`). An out-of-range figure therefore falls back to figure `0`
-//! (`StandardMale`) exactly like the factory, and is reported instead of being
-//! silently accepted.
+//! `娇小女主角`). This builder uses `StandardMale` as its explicit visual
+//! fallback for an out-of-range figure. The factory keeps figure `0`/sex `1`
+//! but also leaves its template index at `-1`; that does not prove it creates
+//! the standard-male resource for invalid input.
 //!
 //! Numeric equipment (`0x24` `+0x19..+0x3a`) has **no verified ID-to-display-name
 //! mapping** (`TODO(FEAT-14-EQUIP)`, `TODO(FEAT-11-05A)`), so this module never
@@ -258,9 +259,9 @@ pub struct PlayerVisualModel {
 /// `update(0.0)` to establish part and socket transforms.
 ///
 /// A missing/corrupt part yields [`PlayerVisualError`] naming the body and part;
-/// registry/table resolution failure stays [`WorldError::Render`]. Mounting only
-/// adds the mount model: the action, body animation path and body clip are
-/// identical to the unmounted build.
+/// registry/table resolution failure stays [`WorldError::Render`]. Mounting
+/// preserves the logical action but selects the mounted action table, which
+/// can change the body animation path and clip as well as adding the mount.
 pub fn build_player_visual(
     vfs: &VirtualFileSystem,
     registry: &NpcResRegistry,

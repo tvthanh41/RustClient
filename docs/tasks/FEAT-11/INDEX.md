@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus seven review remediation tasks; 11-06-01 accepted after fix review, 11-06-02 completed awaiting review; Task-11-07 planned. Plan approval and per-child review required.)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus nine review remediation tasks; 11-06-01 accepted after fix review, 11-06-02 reopened after implementation review; Task-11-07 planned. Plan approval and per-child review required.)`
 > - **Last Updated:** `2026-11-12`
 
 ---
@@ -279,7 +279,7 @@ The [planning review](REVIEW-Task-11-06.md) rejected the four-hour monolith. Doc
 | Sub-Task | Bounded Deliverable | Estimate | Status |
 | :--- | :--- | :---: | :--- |
 | [TASK-11-06-01](Task-11-06-01.md) | Normal NPC resource loading | 3.0h | [x] Completed - reviewed |
-| [TASK-11-06-02](Task-11-06-02.md) | Player paperdoll and mount composition | 4.0h | [x] Completed - awaiting review |
+| [TASK-11-06-02](Task-11-06-02.md) | Player paperdoll and mount composition | 4.0h | [ ] Reopened - review changes required |
 | [TASK-11-06-03](Task-11-06-03.md) | Action mapping and visual playback | 4.0h | [ ] Planned |
 | [TASK-11-06-04](Task-11-06-04.md) | Deterministic FSM duration integration | 4.0h | [ ] Planned |
 | [TASK-11-06-05](Task-11-06-05.md) | Relations and U-9 mode consumer | 4.0h | [ ] Planned |
@@ -298,7 +298,7 @@ composition implemented in `crates/jx2-world/src/player_visual.rs`
 Real mount assets expose no rider socket, so mounted characters anchor at the
 root transform; the gap is reported and owned by `TASK-11-06-08` (AC-7).
 
-**Current FEAT-11 totals:** 41 tasks = 7 primary + 18 Task-11-05 children + 16 Task-11-06 children; **32 completed, 0 in progress, 9 planned** (02 completed; 01 and all its remediation children accepted after the 23bcd1d review). The parent 34.0h is the child subtotal, not additional effort. Earlier dated totals are historical.
+**Current FEAT-11 totals:** 43 tasks = 7 primary + 18 Task-11-05 children + 18 Task-11-06 children; **31 completed, 1 in progress, 11 planned** (02 reopened; 17/18 planned; 01 and all its remediation children accepted after the 23bcd1d review). The parent 34.0h is the child subtotal, not additional effort. Earlier dated totals are historical.
 
 **Authoritative unknown owners:** U-7 -> 11-06-07, U-8/visibility -> 11-06-06, U-9/pet/peace -> 11-06-05, playback -> 11-06-03, FSM durations -> 11-06-04, identity/default equipment -> 11-06-02. The [parent ownership table](Task-11-06.md#4-inherited-unknown-and-todo-ownership) supersedes broad historical 11-06A/B assignments. Code anchors migrate during implementation; this review changes documentation only.
 
@@ -455,3 +455,17 @@ These are tracked as code TODOs (see [`RE-FINDINGS.md`](RE-FINDINGS.md) §9) and
 - `TODO(FEAT-11-06-ANIM)` / `TODO(FEAT-11-06A/B)` — missing `LogicalAction` clips, template-derived frame counts (cmd `5/6/7/9/14` currently use 18), pet-master resolution, peace-mode source, and consumption of the mirrored `mode_val`/`doing_hint`/`aux_33dc`/command/skill fields.
 - `TODO(FEAT-12-OBJECTS-MISSILES)` — `0x2b..0x2f` object/missile codecs.
 - `TODO(FEAT-14-EQUIP)` — equipment raw → paperdoll slot mapping.
+
+### 2.15 Task-11-06-02 Implementation Review (2026-11-12)
+
+Changes required; [review evidence and triage](REVIEW-Task-11-06-02.md).
+
+| Sub-Task | Finding | Deliverable | Estimate | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| [TASK-11-06-17](Task-11-06-17.md) | M1 / Medium | Reject unresolved required player parts | 2.0h | [ ] Planned |
+| [TASK-11-06-18](Task-11-06-18.md) | M2 / Medium | Reject non-finite player geometry | 2.0h | [ ] Planned |
+
+Order: 17 -> 18 -> re-review 02 -> 03. Both edit the player builder/error/tests.
+D1/D2 comments/documentation Fixed in-review. Current totals: 43/31/1/11;
+02 is in progress; all original unknown owners remain unchanged. Earlier dated
+implementation counts and verification results are historical.
