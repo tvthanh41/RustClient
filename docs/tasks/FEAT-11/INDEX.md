@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus seven review remediation tasks; 11-06-01 acceptance reopened; Task-11-07 planned. Plan approval and per-child review required.)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus seven review remediation tasks; 11-06-01 accepted after fix review; Task-11-07 planned. Plan approval and per-child review required.)`
 > - **Last Updated:** `2026-11-12`
 
 ---
@@ -278,7 +278,7 @@ The [planning review](REVIEW-Task-11-06.md) rejected the four-hour monolith. Doc
 
 | Sub-Task | Bounded Deliverable | Estimate | Status |
 | :--- | :--- | :---: | :--- |
-| [TASK-11-06-01](Task-11-06-01.md) | Normal NPC resource loading | 3.0h | [ ] In progress - review changes required |
+| [TASK-11-06-01](Task-11-06-01.md) | Normal NPC resource loading | 3.0h | [x] Completed - reviewed |
 | [TASK-11-06-02](Task-11-06-02.md) | Player paperdoll and mount composition | 4.0h | [ ] Planned |
 | [TASK-11-06-03](Task-11-06-03.md) | Action mapping and visual playback | 4.0h | [ ] Planned |
 | [TASK-11-06-04](Task-11-06-04.md) | Deterministic FSM duration integration | 4.0h | [ ] Planned |
@@ -290,7 +290,7 @@ The [planning review](REVIEW-Task-11-06.md) rejected the four-hour monolith. Doc
 
 Default order: **01 -> 02 -> 03 -> 04 -> 05 -> 06 -> 07 -> 08 -> 09 -> Task-11-07**, with user review after each child. Resources from 01/02 feed 03; 03 metadata feeds 04; 05 feeds 07; 06 controls shared visibility in 07/08; 08 composes them and 09 audits all seams. Re-plan before a child exceeds five hours.
 
-**Current FEAT-11 totals:** 41 tasks = 7 primary + 18 Task-11-05 children + 16 Task-11-06 children; **28 completed, 3 in progress, 10 planned** (01/11/14 acceptance open pending re-review; 10/12/13/15/16 accepted-completed). The parent 34.0h is the child subtotal, not additional effort. Earlier dated totals are historical.
+**Current FEAT-11 totals:** 41 tasks = 7 primary + 18 Task-11-05 children + 16 Task-11-06 children; **31 completed, 0 in progress, 10 planned** (01 and all its remediation children accepted after the 23bcd1d review). The parent 34.0h is the child subtotal, not additional effort. Earlier dated totals are historical.
 
 **Authoritative unknown owners:** U-7 -> 11-06-07, U-8/visibility -> 11-06-06, U-9/pet/peace -> 11-06-05, playback -> 11-06-03, FSM durations -> 11-06-04, identity/default equipment -> 11-06-02. The [parent ownership table](Task-11-06.md#4-inherited-unknown-and-todo-ownership) supersedes broad historical 11-06A/B assignments. Code anchors migrate during implementation; this review changes documentation only.
 
@@ -301,7 +301,7 @@ Changes required; verdict/triage in the [existing task log](Task-11-06-01.md#61-
 | Sub-Task | Finding | Deliverable | Estimate | Status |
 | :--- | :--- | :--- | :--- | :--- |
 | [TASK-11-06-10](Task-11-06-10.md) | M1 / Medium | Reject Non-Finite NPC Geometry | 2.0h | [x] Completed |
-| [TASK-11-06-11](Task-11-06-11.md) | M2 / Medium | Share Parsed Normal NPC Resources | 3.0h | [ ] In progress - retry defect |
+| [TASK-11-06-11](Task-11-06-11.md) | M2 / Medium | Share Parsed Normal NPC Resources | 3.0h | [x] Completed - reviewed |
 | [TASK-11-06-12](Task-11-06-12.md) | M3 / Medium | Persist Independent NPC Fixture Expectations | 2.0h | [x] Completed - reviewed |
 | [TASK-11-06-13](Task-11-06-13.md) | L1 / Low batch | LOW Findings Batch - Builder Failure Coverage | 1.5h | [x] Completed |
 
@@ -313,7 +313,7 @@ Reviewed 6598c53; changes required. Full triage is in the [existing parent log](
 
 | Sub-Task | Finding | Deliverable | Estimate | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| [TASK-11-06-14](Task-11-06-14.md) | F1 / Medium | Reject invalid cache entries and recover after repair | 2.0h | [ ] In progress - warm-cache retry |
+| [TASK-11-06-14](Task-11-06-14.md) | F1 / Medium | Reject invalid cache entries and recover after repair | 2.0h | [x] Completed - reviewed |
 | [TASK-11-06-15](Task-11-06-15.md) | F2 / Medium | Propagate true archive precedence into loader manifests | 2.0h | [x] Completed |
 
 Order: 14 -> 15 -> re-review 01 -> 02. Both tasks edit loader/test contracts. Existing U-7/U-8/U-9 owners stay unchanged. Five target tests, full workspace, jx2-world clippy and fmt pass.
@@ -327,6 +327,10 @@ Reviewed e6f1b80; provenance fix accepted (12/15 closed), cache recovery still r
 | [TASK-11-06-16](Task-11-06-16.md) | F3 / Medium | Evict invalid resources already retained by cache | 2.0h | [x] Completed |
 
 Order: 16 -> re-review 14/11/01 -> 02. Six target tests, full workspace and world/VFS clippy pass; world fmt passes, VFS baseline fmt drift recorded. No new binary unknown.
+
+### 2.14 Task-11-06-01 Final Fix Review (2026-11-12)
+
+Accepted 23bcd1d within the CPU resource-loading scope. Tasks 16/14/11 and parent 01 closed; no new findings/tasks. Full verdict/triage in the [existing task log](Task-11-06-01.md#66-final-fix-review---2026-11-12). Eight target tests, full workspace and world/VFS clippy pass; world fmt passes, VFS baseline fmt drift remains recorded. Production bridge wiring remains 08. Next planned slice is 02, subject to user approval; no implementation started during review.
 
 ## 3. Dependency Graph & Execution Order
 

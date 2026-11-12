@@ -369,8 +369,8 @@ impl NpcVisualCache {
     /// insertion gate, so a non-finite pose or a non-positive duration
     /// implicates animation data), and unrelated healthy resources
     /// (materials, and meshes on pose failures) stay shared.
-    /// `UnknownClip` names a registry/request problem while the parsed files
-    /// are healthy, so it retains (and reuses) cached parses.
+    /// `UnknownClip` does not establish resource validity, so it retains
+    /// cached parses; a later validation failure can still evict them.
     pub fn load_model(
         &mut self,
         vfs: &VirtualFileSystem,
