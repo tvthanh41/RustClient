@@ -184,6 +184,11 @@ gap; both passes are logged in [`Task-11-05-05.md`](Task-11-05-05.md) §6.
 correction, then the bit-3 behaviour; all three edit `network_sync_tests.rs` and the same `sync.rs`
 handler, so never run them in parallel).
 
+**Fix review `2026-11-12`:** `Task-11-05-16` remains completed. The verdict, L1–L4 closure,
+documentation corrections, and validation evidence are recorded in
+[`Task-11-05-16.md` §6](Task-11-05-16.md#6-execution-log--living-bug-fix-log).
+No new task was opened; counts and the remaining `17 → 15` execution order are unchanged.
+
 ### 2.7 Task-11-05-07 Fix Review (`2026-11-11`)
 
 Fix review of commit `aae1a46` (no separate review document) — the LOW-1..LOW-5 batch is **accepted**:

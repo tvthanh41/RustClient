@@ -53,6 +53,9 @@
 > state-flags remap): `139/87/1/51` (FEAT-11 `24/15/0/9`). Re-recomputed after `Task-11-05-16`
 > (LOW batch: test mask typo, AC-4 anchor, attr-1 range, DoD consumer claim): `139/88/1/50`
 > (FEAT-11 `24/16/0/8`).
+> The `2026-11-12` Task-11-05-16 fix review is recorded in
+> [its existing execution log](FEAT-11/Task-11-05-16.md#6-execution-log--living-bug-fix-log);
+> documentation corrections only, no new tasks or count changes.
 
 ---
 
