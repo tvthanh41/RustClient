@@ -42,8 +42,9 @@
 use std::sync::Arc;
 
 use jx2_render::{
-    read_vfs_gbk, AnimationSetFile, CharacterBodyType, LogicalAction, MaterialFile, MeshFile,
-    Model3D, NpcResRegistry, PaperdollCharacter, PartMeshRef, PlayerPaperdollResolvedRes,
+    read_vfs_gbk, AnimationSetFile, AnimationTrackData, CharacterBodyType, LogicalAction,
+    MaterialFile, MeshFile, Model3D, NpcResRegistry, PaperdollCharacter, PartMeshRef,
+    PlayerPaperdollResolvedRes,
 };
 use jx2_vfs::VirtualFileSystem;
 
@@ -315,12 +316,18 @@ pub fn build_player_visual(
     }
 
     let body_clip = clip_name_from_ani_path(&resolved.body_ani_path).to_string();
-    let body_ani = Some(load_animation(
+    let body_ani = load_animation(
         vfs,
         body_name,
         PlayerPartKind::Body,
         &resolved.body_ani_path,
-    )?);
+    )?;
+    // A finite bind pose does not prove a usable clip: `Model3D` falls back to
+    // the bind pose when the selected clip has no frames or a non-positive /
+    // non-finite interval, so the composed-pose gate cannot catch it
+    // (`TASK-11-06-19`). Head and leg share this body animation.
+    require_usable_clip(body_name, PlayerPartKind::Body, &body_ani, &body_clip)?;
+    let body_ani = Some(body_ani);
 
     let mut paperdoll = PaperdollCharacter::new();
     let mut mount_composition = PlayerMountComposition::unmounted();
@@ -364,12 +371,9 @@ pub fn build_player_visual(
             }
         })?;
         let mount_clip = clip_name_from_ani_path(mount_path).to_string();
-        let mount_ani = Some(load_animation(
-            vfs,
-            body_name,
-            PlayerPartKind::Mount,
-            mount_path,
-        )?);
+        let mount_ani = load_animation(vfs, body_name, PlayerPartKind::Mount, mount_path)?;
+        require_usable_clip(body_name, PlayerPartKind::Mount, &mount_ani, &mount_clip)?;
+        let mount_ani = Some(mount_ani);
         let mount_model = load_player_part(
             vfs,
             body_name,
@@ -529,6 +533,71 @@ fn clip_name_from_ani_path(path: &str) -> &str {
         .unwrap_or(file)
 }
 
+/// Rejects a selected clip whose frame timing the renderer cannot consume.
+///
+/// `Model3D::evaluate_pose` and `Model3D::evaluate_morph_positions` return the
+/// bind pose / `None` when the clip has no frames or a non-positive or
+/// non-finite frame interval, so a finite pose is not evidence that the
+/// animation is usable (`TASK-11-06-19`).
+///
+/// Called once per animation set where the owning slot is known: the body
+/// animation is shared by head/body/leg, so reporting it from inside
+/// [`load_player_part`] would blame the first consumer instead of the data.
+/// Static parts (weapons) have no animation set and are never checked.
+///
+/// A clip that does not resolve is left to
+/// [`PlayerVisualError::UnknownClip`]; this function only judges timing.
+fn require_usable_clip(
+    body_type: &str,
+    part: PlayerPartKind,
+    anim_set: &AnimationSetFile,
+    clip_name: &str,
+) -> Result<(), WorldError> {
+    let Some(clip) = anim_set.find_clip(clip_name) else {
+        return Ok(());
+    };
+    let timing = match &clip.track {
+        AnimationTrackData::Skeletal(track) => {
+            Some((track.num_frames, track.frame_interval, "skeletal"))
+        }
+        AnimationTrackData::VertexMorph(track) => {
+            Some((track.num_frames, track.frame_interval, "morph"))
+        }
+        // Auxiliary/unknown tracks carry no frame range; the duration check
+        // below rejects them instead of inventing a timing rule for them.
+        AnimationTrackData::Auxiliary(_) | AnimationTrackData::Unknown { .. } => None,
+    };
+
+    let reason = match timing {
+        Some((0, _, kind)) => Some(format!("{kind} clip has no frames")),
+        Some((_, interval, _)) if !interval.is_finite() => {
+            Some(format!("frame interval is non-finite: {interval}"))
+        }
+        Some((_, interval, kind)) if interval <= 0.0 => {
+            Some(format!("{kind} frame interval is non-positive: {interval}"))
+        }
+        _ => {
+            let duration = clip.total_duration_ms();
+            if duration.is_finite() && duration > 0.0 {
+                None
+            } else {
+                Some(format!("clip duration is unusable: {duration}"))
+            }
+        }
+    };
+
+    match reason {
+        Some(reason) => Err(PlayerVisualError::InvalidAnimationTiming {
+            body_type: body_type.to_string(),
+            part,
+            clip: clip_name.to_string(),
+            reason,
+        }
+        .into()),
+        None => Ok(()),
+    }
+}
+
 fn load_animation(
     vfs: &VirtualFileSystem,
     body_type: &str,
@@ -584,8 +653,9 @@ fn load_player_part(
     let mut model = Model3D::new(mesh, Some(material), anim_set);
     if let Some(clip) = clip {
         model.set_clip(clip);
-        // TODO(FEAT-11-06-19): reject unusable clip timing before admission;
-        // a zero interval yields a finite bind pose and escapes pose scanning.
+        // Timing is enforced by `require_usable_clip` before any part is built:
+        // a zero, negative or non-finite interval yields a finite bind pose, so
+        // the composed-pose gate alone cannot prove a playable animation.
         let available = model.anim_set.as_ref().map(|a| a.clip_count()).unwrap_or(0);
         if model.get_active_clip().is_none() {
             return Err(PlayerVisualError::UnknownClip {

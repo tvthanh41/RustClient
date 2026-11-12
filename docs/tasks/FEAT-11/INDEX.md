@@ -298,7 +298,7 @@ composition implemented in `crates/jx2-world/src/player_visual.rs`
 Real mount assets expose no rider socket, so mounted characters anchor at the
 root transform; the gap is reported and owned by `TASK-11-06-08` (AC-7).
 
-**Current FEAT-11 totals:** 44 tasks = 7 primary + 18 Task-11-05 children + 19 Task-11-06 children; **33 completed, 1 in progress, 10 planned** (17/18 accepted; 19 planned; 02 reopened; 01 and all its remediation children accepted after the 23bcd1d review). The parent 34.0h is the child subtotal, not additional effort. Earlier dated totals are historical.
+**Current FEAT-11 totals:** 44 tasks = 7 primary + 18 Task-11-05 children + 19 Task-11-06 children; **34 completed, 1 in progress, 9 planned** (17/18/19 accepted-or-completed pending review; 02 reopened; 01 and all its remediation children accepted after the 23bcd1d review). The parent 34.0h is the child subtotal, not additional effort. Earlier dated totals are historical.
 
 **Authoritative unknown owners:** U-7 -> 11-06-07, U-8/visibility -> 11-06-06, U-9/pet/peace -> 11-06-05, playback -> 11-06-03, FSM durations -> 11-06-04, identity/default equipment -> 11-06-02. The [parent ownership table](Task-11-06.md#4-inherited-unknown-and-todo-ownership) supersedes broad historical 11-06A/B assignments. Code anchors migrate during implementation; this review changes documentation only.
 
@@ -483,7 +483,14 @@ c744d43 accepted for M1/M2; 17/18 closed after review. [Joint review/triage](REV
 
 | Sub-Task | Finding | Deliverable | Estimate | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| [TASK-11-06-19](Task-11-06-19.md) | R1 / Medium | Reject unusable player animation timing | 2.0h | [ ] Planned |
+| [TASK-11-06-19](Task-11-06-19.md) | R1 / Medium | Reject unusable player animation timing | 2.0h | [x] Completed |
 
-Order: 19 -> re-review 02 -> 03. Parent 02 remains in progress. Current totals:
-44/33/1/10. Prior dated totals are historical. No original unknown ownership changes.
+Order: 19 -> re-review 02 -> 03. Parent 02 remains in progress.
+
+**Update `2026-11-12`:** 19 is implemented. `PlayerVisualError::InvalidAnimationTiming`
+and `require_usable_clip` gate the body animation (shared by head/body/leg) and the
+mount animation at their load sites, rejecting a selected clip with no frames or a
+non-positive/non-finite interval or duration; static weapons stay legitimate and the
+normal-NPC boundary is untouched. Target 8/8, `jx2-world` 90/90, workspace exit 0,
+clippy `-D warnings` and scoped fmt clean. Current totals: 44/34/1/9. Prior dated
+totals are historical. No original unknown ownership changes.

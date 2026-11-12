@@ -101,6 +101,22 @@ pub enum PlayerVisualError {
         available: usize,
     },
 
+    /// A resolved clip whose timing the renderer cannot consume
+    /// (`TASK-11-06-19`).
+    ///
+    /// `Model3D` falls back to the bind pose when the selected clip has no
+    /// frames or a non-positive/non-finite frame interval, so a finite pose is
+    /// not evidence that the animation is usable.
+    #[error(
+        "player body '{body_type}': unusable animation timing for {part} clip '{clip}': {reason}"
+    )]
+    InvalidAnimationTiming {
+        body_type: String,
+        part: PlayerPartKind,
+        clip: String,
+        reason: String,
+    },
+
     #[error(
         "player body '{body_type}': empty geometry for {part} (vertices={vertices}, faces={faces})"
     )]

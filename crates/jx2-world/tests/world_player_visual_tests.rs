@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use jx2_render::{
-    read_vfs_gbk, CharacterBodyType, LogicalAction, NpcResRegistry, PaperdollCharacter,
+    read_vfs_gbk, AnimationSetFile, CharacterBodyType, LogicalAction, NpcResRegistry,
+    PaperdollCharacter,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
@@ -114,6 +115,48 @@ fn read_u32_le(bytes: &[u8], offset: usize) -> usize {
 
 fn patch_f32(bytes: &mut [u8], offset: usize, value: f32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+fn patch_u32_le(bytes: &mut [u8], offset: usize, value: u32) {
+    bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+/// Byte offset just past the clip whose header starts at `cursor`.
+///
+/// Mirrors `AnimationSetFile::parse`'s walk so a clip's own fields can be
+/// located in real bytes without decoding its GBK name.
+fn clip_end_offset(bytes: &[u8], cursor: usize) -> usize {
+    match read_u32_le(bytes, cursor) as u32 {
+        10 => {
+            let bones = read_u32_le(bytes, cursor + 34);
+            let frames = read_u32_le(bytes, cursor + 38);
+            cursor + 34 + 12 + bones * 30 + bones * frames * 64
+        }
+        1 | 2 => {
+            let verts = read_u32_le(bytes, cursor + 38);
+            let frames = read_u32_le(bytes, cursor + 42);
+            cursor + 34 + 4 + 12 + verts * 4 + verts * frames * 12
+        }
+        100 => {
+            let count1 = read_u32_le(bytes, cursor + 34);
+            let count2 = read_u32_le(bytes, cursor + 38);
+            cursor + 34 + 8 + 16 + count1 * count2 * 8
+        }
+        other => panic!("unexpected anim_type {other} in test fixture walk"),
+    }
+}
+
+/// `(frame_count_offset, frame_interval_offset)` of the clip at `index`.
+fn clip_timing_offsets(bytes: &[u8], index: usize) -> (usize, usize) {
+    let mut cursor = 12usize;
+    for _ in 0..index {
+        cursor = clip_end_offset(bytes, cursor);
+    }
+    match read_u32_le(bytes, cursor) as u32 {
+        10 => (cursor + 38, cursor + 42),
+        1 | 2 => (cursor + 42, cursor + 46),
+        other => panic!("clip {index} carries no frame timing (anim_type {other})"),
+    }
 }
 
 /// Byte offset of the first float of bone 0's offset matrix in a real mesh.
@@ -800,4 +843,223 @@ fn player_nonfinite_geometry_is_rejected() {
 
     build_player_visual(&vfs, &registry, &request(true))
         .expect("healthy mounted sibling survives every rejection");
+}
+
+/// `TASK-11-06-19`: an animated part whose selected clip carries no usable
+/// frame timing is a failed build, even though the renderer falls back to a
+/// finite bind pose for such a clip.
+#[test]
+fn player_invalid_animation_timing_is_rejected() {
+    let vfs = real_vfs();
+    let registry = real_registry(&vfs);
+    let equipment = EntityEquipment::default();
+    let request = |mounted: bool| PlayerVisualRequest {
+        figure: 0,
+        sex: 1,
+        mounted,
+        equipment: &equipment,
+        action: LogicalAction::NormalStand,
+    };
+
+    // Healthy control: the untouched real clip has positive, finite timing and
+    // advancing the paperdoll actually changes the body pose. Both facts are
+    // read from the parsed file and the built model, not assumed.
+    let healthy = build_player_visual(&vfs, &registry, &request(false)).expect("healthy build");
+    let body = healthy
+        .paperdoll
+        .body
+        .as_ref()
+        .expect("healthy build must carry a body part");
+    let body_clip = body
+        .get_active_clip()
+        .expect("healthy body must resolve its clip")
+        .name
+        .clone();
+    let body_duration = healthy
+        .paperdoll
+        .current_clip_duration_ms()
+        .expect("healthy body clip duration");
+    assert!(
+        body_duration.is_finite() && body_duration > 0.0,
+        "healthy clip '{body_clip}' must have positive finite duration, got {body_duration}"
+    );
+    let body_bytes = read_vfs_gbk(&vfs, &healthy.resolved.body_ani_path).expect("body ani bytes");
+    let body_parsed = AnimationSetFile::parse(&body_bytes).expect("real body ani parses");
+    let body_index = body_parsed
+        .clips
+        .iter()
+        .position(|clip| clip.name == body_clip)
+        .expect("selected body clip exists in its own file");
+    assert_eq!(
+        body_duration,
+        body_parsed.clips[body_index].total_duration_ms(),
+        "the built duration must come from the parsed clip"
+    );
+
+    let before = body.evaluate_pose().bone_palette.clone();
+    let mut advanced = healthy.paperdoll.clone();
+    advanced.update(body_duration / 2.0);
+    let after = advanced
+        .body
+        .as_ref()
+        .expect("advanced body")
+        .evaluate_pose()
+        .bone_palette;
+    assert!(
+        before.iter().zip(after.iter()).any(|(a, b)| a != b),
+        "advancing a usable clip '{body_clip}' must change the body pose"
+    );
+
+    // Every unusable timing shape is rejected with body/part context. Each
+    // fixture is the real `.ani` with the selected clip's timing bytes changed;
+    // the empty-frame case also stops the set at that clip because the parser
+    // derives the next clip's offset from the frame count.
+    let (body_frames_off, body_interval_off) = clip_timing_offsets(&body_bytes, body_index);
+    let body_cases: [(&str, f32, &str); 4] = [
+        ("zero_interval", 0.0, "frame interval is non-positive"),
+        ("negative_interval", -16.0, "frame interval is non-positive"),
+        ("nan_interval", f32::NAN, "frame interval is non-finite"),
+        (
+            "inf_interval",
+            f32::INFINITY,
+            "frame interval is non-finite",
+        ),
+    ];
+    for (tag, value, fragment) in body_cases {
+        let mut bytes = body_bytes.clone();
+        patch_f32(&mut bytes, body_interval_off, value);
+        let guard = OverlayGuard::new(tag);
+        let overlay = overlay_vfs_with(&guard, &healthy.resolved.body_ani_path, &bytes);
+        let overlay_registry = real_registry(&overlay);
+        match build_player_visual(&overlay, &overlay_registry, &request(false)) {
+            Err(WorldError::PlayerVisual(PlayerVisualError::InvalidAnimationTiming {
+                body_type,
+                part,
+                clip,
+                reason,
+            })) => {
+                assert_eq!(
+                    part,
+                    PlayerPartKind::Body,
+                    "case {tag} must blame the body animation"
+                );
+                assert_eq!(clip, body_clip, "case {tag}");
+                assert_eq!(body_type, CharacterBodyType::StandardMale.as_str());
+                assert!(
+                    reason.contains(fragment),
+                    "case {tag}: reason '{reason}' must mention '{fragment}'"
+                );
+            }
+            other => panic!("case {tag}: expected InvalidAnimationTiming, got {other:?}"),
+        }
+        // No broken model crosses the boundary and a valid sibling still builds.
+        build_player_visual(&vfs, &registry, &request(false)).expect("sibling survives");
+    }
+
+    // Empty frame range: the parser accepts a zero frame count, and
+    // `evaluate_pose` then returns the bind pose for a clip with no frames.
+    let mut no_frames = body_bytes.clone();
+    patch_u32_le(&mut no_frames, 8, (body_index + 1) as u32);
+    patch_u32_le(&mut no_frames, body_frames_off, 0);
+    let guard = OverlayGuard::new("empty_frame_range");
+    let overlay = overlay_vfs_with(&guard, &healthy.resolved.body_ani_path, &no_frames);
+    let overlay_registry = real_registry(&overlay);
+    match build_player_visual(&overlay, &overlay_registry, &request(false)) {
+        Err(WorldError::PlayerVisual(PlayerVisualError::InvalidAnimationTiming {
+            part,
+            reason,
+            ..
+        })) => {
+            assert_eq!(part, PlayerPartKind::Body);
+            assert!(
+                reason.contains("has no frames"),
+                "empty frame range reason: '{reason}'"
+            );
+        }
+        other => panic!("expected InvalidAnimationTiming for an empty frame range, got {other:?}"),
+    }
+
+    // The mount animation is gated on its own path, not through the rider's.
+    let mounted_healthy =
+        build_player_visual(&vfs, &registry, &request(true)).expect("healthy mounted build");
+    let mount = mounted_healthy
+        .paperdoll
+        .mount
+        .as_ref()
+        .expect("healthy mounted build must carry a mount part");
+    let mount_clip = mount
+        .get_active_clip()
+        .expect("healthy mount must resolve its clip")
+        .name
+        .clone();
+    let mount_duration = mount
+        .get_active_clip()
+        .map(|clip| clip.total_duration_ms())
+        .expect("mount clip duration");
+    assert!(
+        mount_duration.is_finite() && mount_duration > 0.0,
+        "healthy mount clip '{mount_clip}' must have positive finite duration, got {mount_duration}"
+    );
+    let mount_ani_path = mounted_healthy
+        .resolved
+        .mount_ani_path
+        .clone()
+        .expect("mounted build must resolve a mount animation path");
+    let mount_bytes = read_vfs_gbk(&vfs, &mount_ani_path).expect("mount ani bytes");
+    let mount_parsed = AnimationSetFile::parse(&mount_bytes).expect("real mount ani parses");
+    let mount_index = mount_parsed
+        .clips
+        .iter()
+        .position(|clip| clip.name == mount_clip)
+        .expect("selected mount clip exists in its own file");
+    let (_, mount_interval_off) = clip_timing_offsets(&mount_bytes, mount_index);
+    for (tag, value, fragment) in [
+        (
+            "mount_zero_interval",
+            0.0f32,
+            "frame interval is non-positive",
+        ),
+        (
+            "mount_negative_interval",
+            -8.0,
+            "frame interval is non-positive",
+        ),
+        (
+            "mount_nan_interval",
+            f32::NAN,
+            "frame interval is non-finite",
+        ),
+    ] {
+        let mut bytes = mount_bytes.clone();
+        patch_f32(&mut bytes, mount_interval_off, value);
+        let guard = OverlayGuard::new(tag);
+        let overlay = overlay_vfs_with(&guard, &mount_ani_path, &bytes);
+        let overlay_registry = real_registry(&overlay);
+        match build_player_visual(&overlay, &overlay_registry, &request(true)) {
+            Err(WorldError::PlayerVisual(PlayerVisualError::InvalidAnimationTiming {
+                part,
+                clip,
+                reason,
+                ..
+            })) => {
+                assert_eq!(
+                    part,
+                    PlayerPartKind::Mount,
+                    "case {tag} must blame the mount animation"
+                );
+                assert_eq!(clip, mount_clip, "case {tag}");
+                assert!(
+                    reason.contains(fragment),
+                    "case {tag}: reason '{reason}' must mention '{fragment}'"
+                );
+            }
+            other => panic!("case {tag}: expected InvalidAnimationTiming, got {other:?}"),
+        }
+        build_player_visual(&vfs, &registry, &request(true))
+            .expect("mounted sibling survives every rejection");
+    }
+
+    // Static weapon parts stay legitimate: they have no animation set.
+    build_player_visual(&vfs, &registry, &request(false))
+        .expect("static weapons must not require animation timing");
 }
