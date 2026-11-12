@@ -612,10 +612,20 @@ impl WorldSyncHandler {
                     // The client dispatches this initial command through the same
                     // `SendCommand` handler that owns `[+0x38f4]`, so the budget must come
                     // from the shared precedence, not a `0` placeholder that ends the state
-                    // after one tick (`TASK-11-06-04` AC-3).
-                    // TODO(FEAT-11-06-24): preserve command-8/11 explicit 54 ticks and
-                    // command-10 full-width Hurt before metadata/fallback resolution.
-                    entity.total_frames = entity.resolve_command_duration(doing, None).frames;
+                    // after one tick (`TASK-11-06-04` AC-3). Command-specific budgets are
+                    // preserved exactly (`TASK-11-06-24`):
+                    // - 8 (`FUN_004a2a60`) and 11 (`FUN_004a4040`) store the literal `0x36`
+                    //   (`VA 0x004a2e7d`, `VA 0x004a4058`);
+                    // - 10 (`FUN_004a3ff0`) copies the full `param_y` dword
+                    //   (`VA 0x004a400b..0x004a4011`), so no `u16` narrowing, floored at one
+                    //   tick like every other applied command;
+                    // - every other command derives its budget from the action resource, so
+                    //   prepared metadata wins and a missing preparation counts a fallback.
+                    entity.total_frames = match command_id {
+                        0x08 | 0x0b => 0x36,
+                        0x0a => u32::try_from(p.command_params[1]).unwrap_or(1).max(1),
+                        _ => entity.resolve_command_duration(doing, None).frames,
+                    };
                 }
                 None => {
                     self.stats.unhandled_subcommands += 1;

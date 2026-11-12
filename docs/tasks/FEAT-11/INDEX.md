@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus fifteen review remediation tasks; 11-06-01..03 accepted; 04 requires Task-11-06-24 before re-review and 05; Task-11-07 planned. Plan approval and per-child review required.)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus fifteen review remediation tasks; 11-06-01..03 accepted; 24 fixed M1 and 04 awaits re-review before 05; Task-11-07 planned. Plan approval and per-child review required.)`
 > - **Last Updated:** `2026-11-12`
 
 ---
@@ -298,7 +298,7 @@ composition implemented in `crates/jx2-world/src/player_visual.rs`
 Real mount assets expose no rider socket, so mounted characters anchor at the
 root transform; the gap is reported and owned by `TASK-11-06-08` (AC-7).
 
-**Current FEAT-11 totals:** 49 tasks = 7 primary + 18 Task-11-05 children + 24 Task-11-06 children; **40 completed, 1 in progress, 8 planned** (01..03 and their remediation accepted; 04 requires 24 then re-review before 05). The parent 34.0h is the original implementation-child subtotal, not additional effort. Earlier dated totals are historical.
+**Current FEAT-11 totals:** 49 tasks = 7 primary + 18 Task-11-05 children + 24 Task-11-06 children; **41 completed, 1 in progress, 7 planned** (01..03 and their remediation accepted; 24 completed; 04 awaiting re-review before 05). The parent 34.0h is the original implementation-child subtotal, not additional effort. Earlier dated totals are historical.
 
 **Authoritative unknown owners:** U-7 -> 11-06-07, U-8/visibility -> 11-06-06, U-9/pet/peace -> 11-06-05, playback -> 11-06-03, FSM durations -> 11-06-04, identity/default equipment -> 11-06-02. The [parent ownership table](Task-11-06.md#4-inherited-unknown-and-todo-ownership) supersedes broad historical 11-06A/B assignments. Code anchors migrate during implementation; this review changes documentation only.
 
@@ -616,7 +616,7 @@ No new review-result document.
 
 | Sub-Task | Finding | Deliverable | Estimate | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| [TASK-11-06-24](Task-11-06-24.md) | M1 / Medium | Preserve explicit initial-spawn command durations | 2.0h | [ ] Planned |
+| [TASK-11-06-24](Task-11-06-24.md) | M1 / Medium | Preserve explicit initial-spawn command durations | 2.0h | [x] Completed |
 
 Order: **24 -> re-review 04 -> 05**. Initial commands 8/10/11 receive 18 ticks
 without metadata or 26 with the conflicting prepared fixture, instead of
@@ -624,4 +624,16 @@ without metadata or 26 with the conflicting prepared fixture, instead of
 3/3 and network 39/39 pass; workspace exit 0, world clippy/fmt clean. AC-2/3/4
 reopened; resolver comments and overclaimed documentation Fixed in-review.
 Composition remains 08/11-07; legacy slot-scaling proof remains open in 04.
-Current FEAT-11 **49/40/1/8**; project **164/112/2/50**.
+Current FEAT-11 **49/41/1/7**; project **164/113/2/49**.
+
+### 2.23 Task-11-06-24 Fix (2026-11-12)
+
+Implemented M1. `apply_npc_normal` now selects the initial-command budget by command id:
+8/11 keep the literal `0x36` (54), 10 keeps the full-width `param_y` dword floored at one
+tick, and every other command keeps the metadata-then-fallback precedence.
+`npc_normal_initial_command_keeps_explicit_durations` covers fresh and duplicate spawns with
+absent and conflicting prepared metadata, asserts `duration_fallbacks == 0` on explicit paths,
+steps the 65536-tick stagger for 30 ticks and checks the one-tick zero floor.
+Full initial-command side effects and legacy slot parity remain open (05/08, 04 §6.1).
+Duration target 3/3, network 40/40, world 104/104, workspace exit 0, world clippy/fmt pass.
+Current FEAT-11 **49/41/1/7**; project **164/113/2/49**.

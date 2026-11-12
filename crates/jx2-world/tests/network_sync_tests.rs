@@ -3058,3 +3058,208 @@ fn interleaved_pos_min_and_min_sync_player_state() {
     // No sit/stand or hint side effects tripped along the way.
     assert_eq!(handler.stats.unhandled_subcommands, unhandled_before);
 }
+
+/// Same as [`npc_spawn`], with explicit `command_params` for the initial-command budget.
+#[allow(clippy::too_many_arguments)]
+fn npc_spawn_with_params(
+    id: u32,
+    setting_idx: u32,
+    mps_x: u32,
+    mps_y: u32,
+    name: &str,
+    kind: u8,
+    series: i8,
+    life_percent: u8,
+    dir: u8,
+    state_byte: u8,
+    command_params: [i32; 5],
+) -> ServerPacket {
+    let ServerPacket::NpcNormalSync(mut packet) = npc_spawn(
+        id,
+        setting_idx,
+        mps_x,
+        mps_y,
+        name,
+        kind,
+        series,
+        life_percent,
+        dir,
+        state_byte,
+    ) else {
+        unreachable!("npc_spawn always builds a 0x24 frame")
+    };
+    packet.command_params = command_params;
+    ServerPacket::NpcNormalSync(packet)
+}
+
+/// `TASK-11-06-24`: table `0x00875200` maps state bytes 5/9/10 to commands 8/10/11, and
+/// `VA 0x004e3662..0x004e36f7` forwards them (with `command_params`) to `SendCommand`, so the
+/// `0x24` initial command must keep those command-specific budgets instead of resolving the
+/// generic metadata/fallback duration.
+#[test]
+fn npc_normal_initial_command_keeps_explicit_durations() {
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::default();
+
+    // state_byte 5 -> command 8 (`Skill`): `FUN_004a2a60` stores the literal 0x36.
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(600, (4 << 16) | 1, 64, 64, "Cmd8", 3, 0, 100, 0, 5),
+        0,
+    );
+    let key = world.get_by_dw_id(600).expect("entity 600");
+    let entity = world.get(key).unwrap();
+    assert_eq!(entity.initial_command_id, 8);
+    assert_eq!(entity.doing, NpcDoing::Skill);
+    assert_eq!(entity.total_frames, 0x36, "cmd 8 keeps its literal 0x36");
+    assert_eq!(
+        entity.duration_fallbacks, 0,
+        "explicit budgets are not fallbacks"
+    );
+
+    // Conflicting prepared metadata must not override the explicit command-8 budget.
+    world.prepare_action_durations(
+        key,
+        &[jx2_world::VisualClipMetadata {
+            action: jx2_render::LogicalAction::Attack1,
+            clip_name: "攻击01".to_string(),
+            num_frames: 9,
+            frame_interval_ms: 155.55556,
+            total_duration_ms: 1400.0,
+            speed_percent: 100,
+        }],
+    );
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(600, (4 << 16) | 1, 64, 64, "Cmd8b", 3, 0, 100, 0, 5),
+        1,
+    );
+    let entity = world.get(key).unwrap();
+    assert_eq!(
+        entity.total_frames, 0x36,
+        "metadata cannot override the explicit cmd-8 budget"
+    );
+    assert_eq!(entity.duration_fallbacks, 0);
+
+    // state_byte 10 -> command 11 (`Death`): `FUN_004a4040` stores the same literal 0x36.
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn(601, (4 << 16) | 1, 64, 64, "Cmd11", 3, 0, 100, 0, 10),
+        0,
+    );
+    let entity = world.get(world.get_by_dw_id(601).unwrap()).unwrap();
+    assert_eq!(entity.initial_command_id, 11);
+    assert_eq!(entity.doing, NpcDoing::Death);
+    assert_eq!(entity.total_frames, 0x36, "cmd 11 keeps its literal 0x36");
+    assert_eq!(entity.duration_fallbacks, 0);
+
+    // state_byte 9 -> command 10 (`Hurt`): `FUN_004a3ff0` copies the full `param_y` dword
+    // (`VA 0x004a400b..0x004a4011`), so 65536 must survive without `u16` narrowing.
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn_with_params(
+            602,
+            (4 << 16) | 1,
+            64,
+            64,
+            "Cmd10",
+            3,
+            0,
+            100,
+            0,
+            9,
+            [0, 0x1_0000, 0, 0, 0],
+        ),
+        0,
+    );
+    let hurt = world.get_by_dw_id(602).expect("entity 602");
+    let entity = world.get(hurt).unwrap();
+    assert_eq!(entity.initial_command_id, 10);
+    assert_eq!(entity.doing, NpcDoing::Hurt);
+    assert_eq!(
+        entity.total_frames, 0x1_0000,
+        "Hurt keeps the full-width param_y dword"
+    );
+    assert_eq!(entity.duration_fallbacks, 0);
+
+    // The stagger stays active well past the 18- and 26-tick generic budgets.
+    for _ in 0..30 {
+        world.step_entity_fsm(hurt).unwrap();
+    }
+    let entity = world.get(hurt).unwrap();
+    assert_eq!(
+        entity.doing,
+        NpcDoing::Hurt,
+        "a 65536-tick stagger is still active after 30 ticks"
+    );
+    assert_eq!(entity.cur_frame, 30, "one consumed tick per FSM step");
+    assert_eq!(
+        entity.total_frames, 0x1_0000,
+        "the budget is the untouched 65536-tick ceiling"
+    );
+
+    // A zero `param_y` floors to one tick instead of ending the stagger immediately.
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn_with_params(
+            603,
+            (4 << 16) | 1,
+            64,
+            64,
+            "Cmd10z",
+            3,
+            0,
+            100,
+            0,
+            9,
+            [0, 0, 0, 0, 0],
+        ),
+        0,
+    );
+    // A small explicit Hurt budget exits on exactly that tick (independently expected).
+    deliver(
+        &mut world,
+        &mut handler,
+        npc_spawn_with_params(
+            604,
+            (4 << 16) | 1,
+            64,
+            64,
+            "Cmd10e",
+            3,
+            0,
+            100,
+            0,
+            9,
+            [0, 20, 0, 0, 0],
+        ),
+        0,
+    );
+    let budgeted = world.get_by_dw_id(604).expect("entity 604");
+    assert_eq!(world.get(budgeted).unwrap().total_frames, 20);
+    for _ in 0..19 {
+        world.step_entity_fsm(budgeted).unwrap();
+    }
+    let entity = world.get(budgeted).unwrap();
+    assert_eq!((entity.doing, entity.cur_frame), (NpcDoing::Hurt, 19));
+    world.step_entity_fsm(budgeted).unwrap();
+    assert_eq!(
+        world.get(budgeted).unwrap().doing,
+        NpcDoing::Stand,
+        "the stagger exits on its 20th tick, not at 18 or 26"
+    );
+
+    let zero = world.get_by_dw_id(603).expect("entity 603");
+    assert_eq!(
+        world.get(zero).unwrap().total_frames,
+        1,
+        "zero Hurt floors to one tick"
+    );
+    world.step_entity_fsm(zero).unwrap();
+    assert_eq!(world.get(zero).unwrap().doing, NpcDoing::Stand);
+}
