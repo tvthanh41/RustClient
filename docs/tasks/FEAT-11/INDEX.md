@@ -6,8 +6,8 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus sixteen review remediation tasks; 11-06-01..04 and remediation accepted; 05 next planned; legacy timing-parity probe assigned to 09 AC-7; Task-11-07 planned. Plan approval and per-child review required.)`
-> - **Last Updated:** `2026-11-12`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus nineteen review remediation tasks; 11-06-01..04 and their remediation accepted; 11-06-05 implemented, review requires 26..28; legacy timing-parity probe assigned to 09 AC-7; Task-11-07 planned. Plan approval and per-child review required.)`
+> - **Last Updated:** `2026-11-13`
 
 ---
 
@@ -282,7 +282,7 @@ The [planning review](REVIEW-Task-11-06.md) rejected the four-hour monolith. Doc
 | [TASK-11-06-02](Task-11-06-02.md) | Player paperdoll and mount composition | 4.0h | [x] Completed - fix reviewed |
 | [TASK-11-06-03](Task-11-06-03.md) | Action mapping and visual playback | 4.0h | [x] Completed - fix reviewed |
 | [TASK-11-06-04](Task-11-06-04.md) | Deterministic FSM duration integration | 4.0h | [x] Completed - reviewed after 24/25 |
-| [TASK-11-06-05](Task-11-06-05.md) | Relations and U-9 mode consumer | 4.0h | [x] Implemented - awaiting review |
+| [TASK-11-06-05](Task-11-06-05.md) | Relations and U-9 mode consumer | 4.0h | [ ] Changes required - remediation 26..28 |
 | [TASK-11-06-06](Task-11-06-06.md) | Visibility/resource state and U-8 | 4.0h | [ ] Planned |
 | [TASK-11-06-07](Task-11-06-07.md) | Overhead descriptors and U-7 | 4.0h | [ ] Planned |
 | [TASK-11-06-08](Task-11-06-08.md) | Cache, world transforms and scene collection | 4.0h | [ ] Planned |
@@ -298,7 +298,7 @@ composition implemented in `crates/jx2-world/src/player_visual.rs`
 Real mount assets expose no rider socket, so mounted characters anchor at the
 root transform; the gap is reported and owned by `TASK-11-06-08` (AC-7).
 
-**Current FEAT-11 totals:** 50 tasks = 7 primary + 18 Task-11-05 children + 25 Task-11-06 children; **43 completed, 0 in progress, 7 planned** (01..04 and their remediation accepted; 05 next planned). The parent 34.0h is the original implementation-child subtotal, not additional effort. Earlier dated totals are historical.
+**Current FEAT-11 totals:** 53 tasks = 7 primary + 18 Task-11-05 children + 28 Task-11-06 children; **43 completed, 1 in progress, 9 planned** (01..04 accepted; 05 reopened by its implementation review; 06..09 plus remediation 26..28 planned). The parent 34.0h is the original implementation-child subtotal, not additional effort. Earlier dated totals are historical.
 
 **Authoritative unknown owners:** U-7 -> 11-06-07, U-8/visibility -> 11-06-06, U-9/pet/peace -> 11-06-05, playback -> 11-06-03, FSM duration policy -> 11-06-04, legacy duration slot-scaling parity -> 11-06-09 AC-7, identity/default equipment -> 11-06-02. The [parent ownership table](Task-11-06.md#4-inherited-unknown-and-todo-ownership) supersedes broad historical 11-06A/B assignments. Code anchors migrate during implementation.
 
@@ -691,3 +691,26 @@ stay `ConservativeUnknown` with `TODO(FEAT-11-06-05)`; no new tasks. Target
 3/3, `jx2-world` 110/110, `cargo test --workspace` exit 0, world clippy/fmt
 clean. Current FEAT-11 **50/44/0/6**; project **165/116/1/48**. Awaiting
 review before 06; no implementation started beyond this child.
+
+### 2.27 Task-11-06-05 Implementation Review (2026-11-13)
+
+Reviewed `c21a3e7` on base `f620714`: **changes required.** The 256-entry base
+table, orientation, invalid-kind `None`, self `0x2` and kind-6 `0x10`/`0x40`
+returns are accepted. Two Medium findings remain in the claimed verified prefix:
+the missing viewer `IsDoing(5/6)` early `0x1` return and the peace byte applied
+before the kind gate / on pairs that bypass `0x00493edd`. One Low batch covers
+raw-`8` provenance, over-specific names, the constant-false guard and dead test
+code. L1e (module return inventory) and other documentation defects were fixed
+in-review. [Full evidence and triage](REVIEW-Task-11-06-05.md).
+
+| Sub-Task | Finding | Deliverable | Estimate | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| [TASK-11-06-26](Task-11-06-26.md) | M1 / Medium | Viewer Skill/Magic early return | 1.5h | [ ] Planned |
+| [TASK-11-06-27](Task-11-06-27.md) | M2 / Medium | Peace placement and kind-6/Guard/kind-12 precedence | 2.0h | [ ] Planned |
+| [TASK-11-06-28](Task-11-06-28.md) | L1 / Low batch | Raw-value provenance, names and dead guard | 1.5h | [ ] Planned |
+
+Order: **26 -> 27 -> 28 -> re-review 05 -> 06** (26/27 edit the same function;
+28 renames the constants they touch). AC-2/AC-4/AC-5 of 05 are reopened; AC-1/AC-3
+remain accepted. U-9/camp/master/peace must receive a named open owner in 28 or
+05 stays open. No production caller is claimed. Current FEAT-11 **53/43/1/9**;
+project **168/115/2/51**. No implementation started during review.

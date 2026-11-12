@@ -15,11 +15,12 @@
 //!   `Table[kind1 * 16 + kind2]` at `VA 0x00493432`
 //!   (`shl eax,6; mov eax,[eax+edx*4+0x008f8160]`, file offset `0x4f8160`).
 //! - the full function also returns raw `0x4` (`VA 0x00494025`), `0x8`
-//!   (`VA 0x00494079`), `0x100` (`VA 0x00494057`), `0x200` (`VA 0x00493f8f`),
-//!   `0x400` (`VA 0x00493fc1`), `0x2000` (`VA 0x00494082`),
-//!   `0x20000` (`VA 0x004940af`), `0x40000` (`VA 0x004940e0`),
-//!   `0x80000` (`VA 0x004940e7`), `0x20` (`VA 0x00493f1f`) and fallback `0x1`
-//!   (`VA 0x004940ee`). Their gameplay naming (Ally/Enemy/Dialoger/peace-mode
+//!   (`VA 0x00493f2b`/`0x00494079`), `0x100` (`VA 0x00494057`), `0x200`
+//!   (`VA 0x00493f8f`), `0x400` (`VA 0x00493fc1`), `0x2000`
+//!   (`VA 0x00494082`), `0x20000` (`VA 0x004940af`), `0x40000`
+//!   (`VA 0x004940e0`), `0x80000` (`VA 0x004940e7`), `0x20`
+//!   (`VA 0x00493f1f`), `0x1` (`VA 0x004940b8`/`0x004940d7`) and fallback
+//!   `0x1` (`VA 0x004940ee`). Their gameplay naming (Ally/Enemy/Dialoger/peace-mode
 //!   and battlefield/PK semantics) is **not** re-derived here and stays an
 //!   explicit unknown owned downstream.
 //!
