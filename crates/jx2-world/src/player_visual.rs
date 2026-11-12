@@ -584,6 +584,8 @@ fn load_player_part(
     let mut model = Model3D::new(mesh, Some(material), anim_set);
     if let Some(clip) = clip {
         model.set_clip(clip);
+        // TODO(FEAT-11-06-19): reject unusable clip timing before admission;
+        // a zero interval yields a finite bind pose and escapes pose scanning.
         let available = model.anim_set.as_ref().map(|a| a.clip_count()).unwrap_or(0);
         if model.get_active_clip().is_none() {
             return Err(PlayerVisualError::UnknownClip {

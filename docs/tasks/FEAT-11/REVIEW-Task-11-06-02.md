@@ -86,3 +86,46 @@ builds (all four figures, mounted and unmounted).
 Execute **17 -> 18 -> re-review 02 -> 03**. Both tasks edit the player builder,
 error variants and integration target; implement sequentially after approval.
 02 is reopened; no AC or task is closed by allocating remediation.
+
+## Fix Review - 2026-11-12
+
+Reviewed c744d43. **Tasks 11-06-17 and 11-06-18 accepted for M1/M2.** Required
+parts are checked immediately after resolution; optional weapons remain valid.
+The shared finite-mesh scan preserves the prior normal-NPC order/messages and
+runs on all loaded player parts. Composed world transforms, bone palettes and
+socket matrices are checked before return. No behavioral regression was found
+in the extracted normal-NPC scans.
+
+**R1 / Medium — Reject unusable player animation timing.** The player loader
+only checks clip existence (player_visual.rs:584-601), and the new pose gate
+checks finite matrices. Model3D::evaluate_pose returns a finite bind pose for
+zero frame intervals, so successful pose validation does not prove a usable clip.
+The NPC admission path already rejects non-positive/non-finite duration; the
+player path lacks that check. This is corrupt-resource admission, separate from
+03's gameplay action mapping and playback semantics.
+
+Independent reproduction against c744d43: resolve figure 0, sex 1, unmounted,
+NormalStand using real packages. Read resolved.body_ani_path; use the existing
+zero_all_clip_intervals byte walker from world_visual_resource_tests.rs to patch
+all skeletal/morph intervals to zero. Serve the animation through DiskFirst over
+the real packages. build_player_visual returns Ok with duration 0; advancing
+100ms still uses bind pose. Temporary probe and overlay removed. No binary claim.
+
+Checks: player target 7/7; NPC resource target 8/8; cargo test --workspace exit 0
+(log: target/review-11-06-17-18-workspace.log); world clippy with warnings denied
+and world formatting pass. Existing regression tests replay the original absent
+parts and NaN-body cases and now require contextual errors. The all-eight
+identity/mount control builds remain green. No GPU or official-client parity
+claim is added. New pose/socket rejection branches have code inspection evidence;
+the checked-in negative regressions exercise mesh admission.
+
+| ID | Verdict | Evidence | Disposition |
+| :--- | :--- | :--- | :--- |
+| M1 | Valid, remediated | require_part before file loading; per-slot failures plus optional-mount/weapon controls pass | 17 accepted [x] |
+| M2 | Valid, remediated | Shared mesh scan rejects body lanes, weapon and mount corruption; NPC suite unchanged and green | 18 accepted [x] |
+| R1 | Medium / Valid | Independent real-ANI zero-interval overlay returns Ok with duration 0; finite bind-pose fallback bypasses matrix checks | [Task-11-06-19](Task-11-06-19.md) |
+| D3 | Documentation / Valid | Parent 02 marked completed while totals still count it in progress and residual admission remains open | Fixed in-review: parent status/counts synchronized |
+
+Order: **19 -> re-review 02 -> 03**. M1/M2 remain closed; 02 stays open for R1.
+Existing seat, equipment and production-wiring deferrals retain their owners.
+No fix behavior was implemented by this review.

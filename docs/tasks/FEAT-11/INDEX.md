@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus nine review remediation tasks; 11-06-01 accepted after fix review, 11-06-02 reopened after implementation review; Task-11-07 planned. Plan approval and per-child review required.)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus ten review remediation tasks; 11-06-01 accepted after fix review, 11-06-02 reopened after implementation review; Task-11-07 planned. Plan approval and per-child review required.)`
 > - **Last Updated:** `2026-11-12`
 
 ---
@@ -279,7 +279,7 @@ The [planning review](REVIEW-Task-11-06.md) rejected the four-hour monolith. Doc
 | Sub-Task | Bounded Deliverable | Estimate | Status |
 | :--- | :--- | :---: | :--- |
 | [TASK-11-06-01](Task-11-06-01.md) | Normal NPC resource loading | 3.0h | [x] Completed - reviewed |
-| [TASK-11-06-02](Task-11-06-02.md) | Player paperdoll and mount composition | 4.0h | [x] Completed - review fixes applied, awaiting re-review |
+| [TASK-11-06-02](Task-11-06-02.md) | Player paperdoll and mount composition | 4.0h | [ ] Reopened - residual animation admission |
 | [TASK-11-06-03](Task-11-06-03.md) | Action mapping and visual playback | 4.0h | [ ] Planned |
 | [TASK-11-06-04](Task-11-06-04.md) | Deterministic FSM duration integration | 4.0h | [ ] Planned |
 | [TASK-11-06-05](Task-11-06-05.md) | Relations and U-9 mode consumer | 4.0h | [ ] Planned |
@@ -298,7 +298,7 @@ composition implemented in `crates/jx2-world/src/player_visual.rs`
 Real mount assets expose no rider socket, so mounted characters anchor at the
 root transform; the gap is reported and owned by `TASK-11-06-08` (AC-7).
 
-**Current FEAT-11 totals:** 43 tasks = 7 primary + 18 Task-11-05 children + 18 Task-11-06 children; **33 completed, 1 in progress, 9 planned** (17/18 completed; 02 awaiting re-review; 01 and all its remediation children accepted after the 23bcd1d review). The parent 34.0h is the child subtotal, not additional effort. Earlier dated totals are historical.
+**Current FEAT-11 totals:** 44 tasks = 7 primary + 18 Task-11-05 children + 19 Task-11-06 children; **33 completed, 1 in progress, 10 planned** (17/18 accepted; 19 planned; 02 reopened; 01 and all its remediation children accepted after the 23bcd1d review). The parent 34.0h is the child subtotal, not additional effort. Earlier dated totals are historical.
 
 **Authoritative unknown owners:** U-7 -> 11-06-07, U-8/visibility -> 11-06-06, U-9/pet/peace -> 11-06-05, playback -> 11-06-03, FSM durations -> 11-06-04, identity/default equipment -> 11-06-02. The [parent ownership table](Task-11-06.md#4-inherited-unknown-and-todo-ownership) supersedes broad historical 11-06A/B assignments. Code anchors migrate during implementation; this review changes documentation only.
 
@@ -476,3 +476,14 @@ unchanged in message/order, by the normal-NPC boundary. Target 7/7,
 `jx2-world` 89/89, workspace exit 0, clippy `-D warnings` and scoped fmt clean.
 Current totals: 43/33/1/9; 02 awaits re-review; all original unknown owners
 remain unchanged. Earlier dated implementation counts and verification results are historical.
+
+### 2.16 Task-11-06-17/18 Fix Review (2026-11-12)
+
+c744d43 accepted for M1/M2; 17/18 closed after review. [Joint review/triage](REVIEW-Task-11-06-02.md#fix-review---2026-11-12).
+
+| Sub-Task | Finding | Deliverable | Estimate | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| [TASK-11-06-19](Task-11-06-19.md) | R1 / Medium | Reject unusable player animation timing | 2.0h | [ ] Planned |
+
+Order: 19 -> re-review 02 -> 03. Parent 02 remains in progress. Current totals:
+44/33/1/10. Prior dated totals are historical. No original unknown ownership changes.
