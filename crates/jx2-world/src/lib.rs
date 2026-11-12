@@ -6,13 +6,14 @@ pub mod region;
 pub mod subworld;
 pub mod sync;
 pub mod template;
+pub mod visual_resources;
 pub mod world;
 
 pub use entity::{
     EntityEquipment, EntityKey, FiveElementSeries, NpcKind, NpcTemplate, PlayerNormalSyncMirror,
     WorldEntity,
 };
-pub use error::WorldError;
+pub use error::{NpcResourceKind, NpcVisualError, WorldError};
 pub use fsm::{can_change_doing, NpcCommand, NpcDoing, DEFAULT_UNLINKED_ACTION_FRAMES};
 pub use jx2_render::coords::{
     map_to_mps, mps_to_map, MapCellCoord, RegionCoord, WorldMpsCoord, REGION_CELL_HEIGHT,
@@ -32,4 +33,8 @@ pub use sync::{
     REQUEST_COOLDOWN_TICKS, TICKS_PER_SECOND,
 };
 pub use template::{NpcTableParser, NpcTemplateTable};
+pub use visual_resources::{
+    build_fixture_manifest, load_normal_npc_model, load_npc_registry, NpcFixtureManifest,
+    ValidatedNpcModel, NPC_FIXTURE_ARCHIVE_PRECEDENCE,
+};
 pub use world::WorldState;
