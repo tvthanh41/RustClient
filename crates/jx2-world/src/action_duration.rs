@@ -302,21 +302,22 @@ mod tests {
 
     #[test]
     fn table_shares_one_budget_per_logical_action() {
-        // TODO(FEAT-11-06-30): migrate stale variants and verify the five Attack1 states.
         let table = ActionDurationTable::from_clips(&[meta(LogicalAction::Attack1, 8, 160.0, 100)]);
         for doing in [
-            NpcDoing::Skill,
-            NpcDoing::Magic,
             NpcDoing::Attack,
-            NpcDoing::Sit,
+            NpcDoing::Cast,
+            NpcDoing::SpecialSkill,
             NpcDoing::RunAttack,
+            NpcDoing::RunAttackMagic,
         ] {
             assert_eq!(table.frames_for(doing), Some(24), "{doing:?}");
         }
         assert_eq!(table.frames_for(NpcDoing::Hurt), None);
+        assert_eq!(table.frames_for(NpcDoing::Hurt2), None);
         // `Attack1` is shared by Attack/Cast/SpecialSkill/RunAttack/RunAttackMagic.
-        assert_eq!(table.prepared_states(), 7);
+        assert_eq!(table.prepared_states(), 5);
         assert_eq!(table.frames_for(NpcDoing::Death), None);
+        assert_eq!(table.frames_for(NpcDoing::Corpse), None);
     }
 
     #[test]

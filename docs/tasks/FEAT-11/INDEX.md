@@ -709,7 +709,7 @@ in-review. [Full evidence and triage](REVIEW-Task-11-06-05.md).
 | [TASK-11-06-27](Task-11-06-27.md) | M2 / Medium | Peace byte removed from prefix; kind-6 precedence kept | 2.0h | [x] Completed - fix reviewed |
 | [TASK-11-06-28](Task-11-06-28.md) | L1 / Low batch | Raw-value provenance, names, dead guard, raw `m_Doing` 5/6 verdict | 3.0h | [ ] In Progress - Task 31 / build blocker 30 |
 | [TASK-11-06-29](Task-11-06-29.md) | High audit finding | Realign `NpcDoing` `5..=12`, `NpcCommand` `8..=11`, and FSM transitions | 4.0h | [ ] In Progress - build repair in Task 30 |
-| [TASK-11-06-30](Task-11-06-30.md) | M1 / Medium | Restore duration unit test after FSM rename | 1.0h | [ ] Planned |
+| [TASK-11-06-30](Task-11-06-30.md) | M1 / Medium | Restore duration unit test after FSM rename | 1.0h | [x] Completed |
 | [TASK-11-06-31](Task-11-06-31.md) | L1 / Low batch | Finish condition-focused display category rename | 1.0h | [ ] Planned |
 
 Order: **26 -> 27 -> 28 -> re-review 05 -> 06** (26/27 edit the same function;
@@ -717,6 +717,13 @@ Order: **26 -> 27 -> 28 -> re-review 05 -> 06** (26/27 edit the same function;
 remain accepted. U-9/camp/master/peace must receive a named open owner in 28 or
 05 stays open. No production caller is claimed. Current FEAT-11 **53/43/1/9**;
 project **168/115/2/51**. No implementation started during review.
+
+**Update `2026-11-13` (TASK-11-06-30):** test-only repair of
+`table_shares_one_budget_per_logical_action` (five current Attack1 states,
+`prepared_states() == 5`, `Hurt`/`Hurt2`/`Death`/`Corpse` negative asserts).
+Target 1/1, `jx2-world` 111/111, workspace exit 0, world clippy/fmt clean;
+stale-variant search 0 matches; no production change. Next: `TASK-11-06-31`
+after user approval, then re-review 28/05.
 
 **Update `2026-11-13` (TASK-11-06-26):** implemented `RAW_DOING_5`/`RAW_DOING_6`,
 the viewer raw `m_Doing` `5`/`6` early `0x1` return before the peace/kind-6 gates
