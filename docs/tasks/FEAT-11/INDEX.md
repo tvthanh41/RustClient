@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 56 | 50 | 0 | 6 |
+| 57 | 49 | 1 | 7 |
 
 Counts include primary tasks and sub-tasks. Update existing rows/counts; do not append task results, review summaries, test output, or status histories.
 
@@ -53,7 +53,7 @@ Counts include primary tasks and sub-tasks. Update existing rows/counts; do not 
 | [TASK-11-06-02](Task-11-06-02.md) | Player paperdoll and mount composition | [x] Completed |
 | [TASK-11-06-03](Task-11-06-03.md) | Action mapping and visual playback | [x] Completed |
 | [TASK-11-06-04](Task-11-06-04.md) | FSM duration integration | [x] Completed |
-| [TASK-11-06-05](Task-11-06-05.md) | Relations and mode consumer | [x] Completed |
+| [TASK-11-06-05](Task-11-06-05.md) | Relations and mode consumer | [~] In progress |
 | [TASK-11-06-06](Task-11-06-06.md) | Visibility and resource-state transitions | [ ] Planned |
 | [TASK-11-06-07](Task-11-06-07.md) | Overhead text and health descriptors | [ ] Planned |
 | [TASK-11-06-08](Task-11-06-08.md) | Visual cache, transforms, and scene collection | [ ] Planned |
@@ -80,6 +80,7 @@ Counts include primary tasks and sub-tasks. Update existing rows/counts; do not 
 | [TASK-11-06-29](Task-11-06-29.md) | NPC state and command alignment | [x] Completed; re-review pending |
 | [TASK-11-06-30](Task-11-06-30.md) | Duration unit-test repair | [x] Completed |
 | [TASK-11-06-31](Task-11-06-31.md) | Relation display-category rename | [x] Completed |
+| [TASK-11-06-32](Task-11-06-32.md) | General target-doing display names | [ ] Planned |
 
 ## Dependency and ownership navigation
 

@@ -385,9 +385,10 @@ pub struct WorldEntity {
     /// (`VA 0x004e4918`, stored as a WORD); wire bit 0 (`flag0`) is transient and
     /// only drives the attr `0xc1` bit `0x2` gate (`VA 0x004e49b9..0x004e49d9`); a
     /// reset path zeroes the word (`VA 0x0049bf56`).
-    /// `TODO(FEAT-11-06-06)`: stealth/concealment visibility consumer (`FUN_004ae130`
-    /// `CanSeeHidden`, guarded by `0x004ae060` `IsConcealed` and `0x004ae2b0`;
-    /// never read by `KNpcSet::GetRelation`).
+    /// `TODO(FEAT-11-06-06)`: inferred concealment/visibility consumer. Observed
+    /// callers test `0x004ae060` before `FUN_004ae130`; `0x004ae2b0` guards only
+    /// its final mode-equality fallback, after earlier success returns.
+    /// No direct mode read was observed in `KNpcSet::GetRelation`.
     pub mode_val: u8,
     /// `0x25` `doing_hint` (`flags1 >> 12 & 0xf`) and its `val8`
     /// (`flags1 >> 8 & 0xf`) payload. `hint == 2` sets [`Self::entity_flags`]
