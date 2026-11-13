@@ -705,7 +705,7 @@ in-review. [Full evidence and triage](REVIEW-Task-11-06-05.md).
 
 | Sub-Task | Finding | Deliverable | Estimate | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| [TASK-11-06-26](Task-11-06-26.md) | M1 / Medium | Viewer raw `m_Doing` 5/6 early return | 1.5h | [x] Completed |
+| [TASK-11-06-26](Task-11-06-26.md) | M1 / Medium | Viewer raw `m_Doing` 5/6 early return | 1.5h | [x] Completed - fix reviewed |
 | [TASK-11-06-27](Task-11-06-27.md) | M2 / Medium | Peace byte removed from prefix; kind-6 precedence kept | 2.0h | [ ] Planned |
 | [TASK-11-06-28](Task-11-06-28.md) | L1 / Low batch | Raw-value provenance, names, dead guard, raw `m_Doing` 5/6 verdict | 3.0h | [ ] Planned |
 
@@ -723,3 +723,15 @@ in `evaluate_verified_prefix`, doc updates with `TODO(FEAT-11-06-28)`, and
 103 integration (`111` total), `cargo test --workspace` exit 0, world
 clippy/fmt clean. Current FEAT-11 **53/44/1/8**; project **168/116/2/50**.
 Next: `TASK-11-06-27` after user approval.
+
+### 2.28 Task-11-06-26 Fix Review (2026-11-13)
+
+Accepted `786b1fa` for M1; [evidence and triage](Task-11-06-26.md#fix-review--2026-11-13)
+are in the existing task log. Canonical binary confirms the viewer raw 5/6
+gate and precedence. Removing the gate or either arm independently fails the
+committed test; restored target 4/4, world 111/111, workspace exit 0 (107
+successful result groups), world clippy/fmt clean. D1 stale peace-remediation
+wording Fixed in-review. No new findings/tasks or count change.
+Existing M2 and L1 remain in 27/28; parent 05 stays in progress. Order:
+27 -> 28 -> re-review 05 -> 06. Library wiring still belongs to 07; raw-state
+naming research remains 28. FEAT-11 **53/44/1/8**; project **168/116/2/50**.

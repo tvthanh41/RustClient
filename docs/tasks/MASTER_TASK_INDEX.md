@@ -330,3 +330,12 @@
 > `0x40` vs `0x1` without the gate). Target 4/4, `jx2-world` 111/111, workspace
 > exit 0, world clippy/fmt clean. FEAT-11 **53/44/1/8**; project **168/116/2/50**.
 > Awaiting approval before `TASK-11-06-27`.
+
+> **Task-11-06-26 fix review (2026-11-13):** accepted `786b1fa` for M1.
+> [Existing task log and triage](FEAT-11/Task-11-06-26.md#fix-review--2026-11-13)
+> record canonical binary verification, three independently failing regression
+> mutations, relation 4/4, world 111/111, workspace exit 0 (107 successful
+> result groups), and world clippy/fmt clean. D1 wording Fixed in-review;
+> no new findings/tasks or count change. Existing M2/L1 remain in 27/28 and
+> parent 05 stays in progress. Order: 27 -> 28 -> re-review 05 -> 06.
+> FEAT-11 **53/44/1/8**; project **168/116/2/50**.

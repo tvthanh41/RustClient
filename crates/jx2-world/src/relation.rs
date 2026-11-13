@@ -249,7 +249,7 @@ const RAW_DOING_6: u8 = 6;
 ///    `VA 0x004938dd..0x004938f9` is not modelled);
 /// 4. observed peace (`Some(true)` on either side) resolves to raw `0x1`;
 ///    `None` peace skips the branch without inventing a value (temporary
-///    placement, `TASK-11-06-27` relocates it);
+///    placement, `TASK-11-06-27` removes its consumption);
 /// 5. either raw kind `6` resolves through the target doing gate: target raw
 ///    `m_Doing` `5` or `6` resolves to raw `0x10`, otherwise raw `0x40`;
 /// 6. every other input (camp/master/party/battlefield/mode, pet resolution,
