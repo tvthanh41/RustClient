@@ -30,9 +30,12 @@
 //! - pet/summon/partner substitution (`VA 0x0049354f..0x004938c6`) runs when
 //!   viewer or target has kind in `{4, 7, 13, 14}` and reads
 //!   `[npc+0xb4]`/`[npc+0xb8]` (`master`: `0x24 +0x72` `master_id`) and
-//!   `[npc+0x33e0]`/`[npc+0x33e4]` (`linked`: `0x24 +0x5e` `linked_npc_ids[0]`),
+//!   `[npc+0x33e0]`/`[npc+0x33e4]` (`linked`: kind-4 `0x40 +0x11`, kind-14
+//!   `0x7e +0x0d`; the `0x24` kind-7 producer also writes these slots),
 //!   followed by repeated `self`, `viewer.doing in {5, 6}`, and `kind == 6`
 //!   checks (`VA 0x004938cb..0x00493924`) before `Player`-vs-`Player` `camp == 0`.
+//!   Kind-4/14 packet wiring remains open in `TODO(FEAT-11-06-38)` and
+//!   `TODO(FEAT-11-06-39)`; evaluator support alone does not complete it.
 //! - when both entities are `NpcKind::Player` (`5`), master substitution cannot
 //!   alter either kind, so control reaches `VA 0x00493925` directly and reads
 //!   `[npc+0xaa]` (`camp`, signed `i8` via `movsx`; `[npc+0xab]` `current_camp`
@@ -291,28 +294,35 @@ const RAW_DOING_5: u8 = 5;
 /// FSM names were aligned by Task 11-06-29; see `NpcDoing::Death`/`Corpse`.
 const RAW_DOING_6: u8 = 6;
 
-/// Evaluates only the re-derived verified prefix, in binary order.
+/// Evaluates the verified prefix with only the supplied viewer and target.
 ///
-/// Order (see module docs for VAs):
+/// Use [`crate::world::WorldState::evaluate_relation`] for world-backed master
+/// substitution. This wrapper supplies no third-entity lookup: direct identity
+/// comparisons and kind-13/14 target exits can still resolve, but a branch that
+/// requires looking up a master returns `ConservativeUnknown`.
+///
+/// Shared evaluator order (see module docs for VAs):
 /// 1. missing/stale viewer or target entity resolves to
 ///    `ConservativeUnknown` (never hostile, never allied; the binary returns
 ///    `0x1` for null pointers at `VA 0x004934b1..0x004934bd`, the Rust guard is
 ///    intentionally stricter);
 /// 2. same [`EntityKey`] resolves to raw `0x2` (self);
 /// 3. viewer raw `m_Doing` `5` or `6` resolves to raw `0x1`
-///    (`VA 0x004934d9..0x004934f5`; duplicate after pet/master resolution at
-///    `VA 0x004938dd..0x004938f9` is not modelled);
+///    (`VA 0x004934d9..0x004934f5`; repeated after successful substitution at
+///    `VA 0x004938dd..0x004938f9`);
 /// 4. either raw kind `6` resolves through the target doing gate: target raw
 ///    `m_Doing` `5` or `6` resolves to raw `0x10`, otherwise raw `0x40`;
 /// 5. `target.kind == 7` (`NpcKind::Pet`) with non-player viewer (`viewer.kind
 ///    != 5`) resolves to raw `0x10` (target doing `5`/`6`) or raw `0x1`
 ///    (`VA 0x00493521..0x0049353e` -> `0x00493ea1`);
-/// 6. both entities `NpcKind::Player` (`5`) with `viewer.camp == 0` (`[+0xaa]`)
+/// 6. viewer/target identity resolution, kind-7/13/14 exits, and repeated self,
+///    viewer-doing and kind-6 gates run before the player camp checks;
+/// 7. both resolved entities `NpcKind::Player` (`5`) with `viewer.camp == 0` (`[+0xaa]`)
 ///    resolves to raw `0x10` (target doing `5`/`6`) or raw `0x1`
 ///    (`VA 0x0049393d..0x00493950` -> `0x00493ea1`); with `viewer.camp != 0` and
 ///    `target.camp == 0` resolves to raw `0x10` (target doing `5`/`6`) or raw
 ///    `0x4` (`VA 0x00493955..0x00493968` -> `0x00493f35`);
-/// 7. every other input (pet/master `+0xb4/+0xb8/+0x33e0/+0x33e4`, nonzero
+/// 8. unresolved identities and the remaining tail inputs (nonzero
 ///    player camps, custom camp `+0xb0`/`0x00a64e8c`, team `+0x5d78`, PK/tong,
 ///    monster/guard, conditional peace `+0x39a5`, base table) resolves to
 ///    `ConservativeUnknown`.

@@ -667,6 +667,10 @@ impl WorldSyncHandler {
             }
         }
 
+        // TODO(FEAT-11-06-37): late binding must not replace a previously bound,
+        // stale generation solely because a new entity reuses the master's dw_id.
+        // TODO(FEAT-11-06-40): the canonical back-patch loop is Player-only
+        // (`VA 0x004e3841..0x004e3848`); this loop currently runs for every kind.
         // `VA 0x004e3a35..0x004e3aa9`: when a master spawns/updates with
         // `linked_npc_ids`, back-patch `master.key` on any already-present
         // `kind == 13` entity whose `master.dw_id == p.id`.
@@ -963,6 +967,8 @@ impl WorldSyncHandler {
     /// `0x7e` `S2C_NpcMedSync` (`VA 0x004e5640`): position + life + dir, provisional spawn when
     /// the entity is unknown. Aux fields stay opaque (`TODO(FEAT-11-05C)`).
     fn on_npc_med_sync(&mut self, world: &mut WorldState, p: &S2cNpcMedSync) {
+        // TODO(FEAT-11-06-39): wire the verified kind-14 linked identity from
+        // related_id (+0x0d), preserving the canonical skill-data prerequisites.
         let mps = WorldMpsCoord::new_2d(p.mps_x as i32, p.mps_y as i32);
         let key = if let Some(key) = world.get_by_dw_id(p.id) {
             if let Err(error) = world.set_entity_mps_pos(key, mps) {
@@ -986,6 +992,8 @@ impl WorldSyncHandler {
 
     /// `0x40` `S2C_NpcSyncWithoutPos` (`VA 0x004e54f0`): provisional spawn / transient lifetime.
     fn on_npc_sync_without_pos(&mut self, world: &mut WorldState, p: &S2cNpcSyncWithoutPos) {
+        // TODO(FEAT-11-06-38): wire kind-4 creation and linked identity from
+        // state_raw[0..4] (+0x11); a template/provisional spawn alone omits them.
         let duration_ticks = u32::from(p.duration_s) * TICKS_PER_SECOND;
 
         let key = if let Some(key) = world.get_by_dw_id(p.id) {

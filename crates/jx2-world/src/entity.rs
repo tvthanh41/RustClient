@@ -234,8 +234,9 @@ pub struct PlayerNormalSyncMirror {
 /// or `[KNpc+0x33e0/+0x33e4]`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LinkedEntityRef {
-    /// Server `dw_id` (`u32`) from `0x24` (`master_id` at `+0x72` or
-    /// `linked_npc_ids[0]` at `+0x5e`). `0` means unset.
+    /// Server `dw_id` (`u32`); the source depends on the relation/packet kind.
+    /// Current `0x24` producers use `master_id` or `linked_npc_ids[0]`.
+    /// Kind-4/14 producers are tracked by Tasks 11-06-38/39. `0` means unset.
     pub dw_id: u32,
     /// Resolved generational `EntityKey` (`None` when unresolved or missing).
     pub key: Option<EntityKey>,
@@ -431,7 +432,8 @@ pub struct WorldEntity {
     pub master: LinkedEntityRef,
     /// Linked-entity identity (`[KNpc+0x33e0]` `dw_id` + `[KNpc+0x33e4]` resolved
     /// slot key), written by `0x24` (`linked_npc_ids[0]`) for `kind == 7` and
-    /// read by `GetRelation` for `kind == 4` and `kind == 14`.
+    /// read by `GetRelation` for `kind == 4` and `kind == 14`. Their packet
+    /// producers (`0x40 +0x11` / `0x7e +0x0d`) remain unwired (Tasks 11-06-38/39).
     pub linked: LinkedEntityRef,
 }
 
