@@ -1529,36 +1529,84 @@ fn kind14_skill_gate_matches_canonical_skills_txt() {
     assert!(!table.is_valid_skill_level(0, 1));
     assert!(!table.is_valid_skill_level(101, 1));
 
-    let client_dir = std::env::var("JX2_CLIENT_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original"));
-    // TODO(FEAT-11-06-42): require this real fixture instead of silently skipping a missing path.
-    if client_dir.exists() {
-        let mut vfs = VirtualFileSystem::new(&client_dir, FindFileMode::PakFirst);
-        for pak_name in ["settings_c.pak", "settings.pak"] {
-            let p = client_dir.join("data").join(pak_name);
-            if p.exists() {
-                if let Ok(archive) = PakArchive::open(&p) {
-                    vfs.add_package(archive);
-                }
+    // TASK-11-06-42: the real `skills.txt` fixture is required, never skipped.
+    // An invalid `JX2_CLIENT_DIR` override must not silently fall back to the
+    // default allowed 2021 client directory.
+    let client_dir = match std::env::var("JX2_CLIENT_DIR") {
+        Ok(dir) => PathBuf::from(dir),
+        Err(_) => PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original"),
+    };
+    assert!(
+        client_dir.is_dir(),
+        "TASK-11-06-42 requires real 2021 client assets; missing client directory: {} \
+         (set JX2_CLIENT_DIR to the 2021 offline client root)",
+        client_dir.display()
+    );
+    let mut vfs = VirtualFileSystem::new(&client_dir, FindFileMode::PakFirst);
+    for pak_name in ["settings_c.pak", "settings.pak"] {
+        let p = client_dir.join("data").join(pak_name);
+        if p.exists() {
+            if let Ok(archive) = PakArchive::open(&p) {
+                vfs.add_package(archive);
             }
         }
-        let mut world = WorldState::from_vfs(&vfs).expect("WorldState::from_vfs with skills.txt");
-        assert!(world.skills.len() > 1000, "loaded real skills.txt");
-        assert!(world.skills.is_valid_skill_level(1, 1));
-        assert!(!world.skills.is_valid_skill_level(1, 2));
-
-        let mut sync = WorldSyncHandler::new();
-        sync.handle_packet(
-            &mut world,
-            &decode_0x7e_packet(7001, (64, 64), 80, 1, 0, 1, 1, 0),
-            0,
-        );
-        let spawned = world
-            .get_by_dw_id(7001)
-            .expect("real skill 1 lvl 1 accepted");
-        assert_eq!(world.get(spawned).expect("spawned").kind, NpcKind::Kind14);
     }
+    let mut world = WorldState::from_vfs(&vfs).expect("WorldState::from_vfs with skills.txt");
+    assert!(world.skills.len() > 1000, "loaded real skills.txt");
+    assert!(world.skills.is_valid_skill_level(1, 1));
+    assert!(!world.skills.is_valid_skill_level(1, 2));
+
+    // Accepted skill 1/level 1 creates kind 14 through the production
+    // `ProtocolDispatcher` -> `WorldSyncHandler::handle_packet` path.
+    let mut sync = WorldSyncHandler::new();
+    sync.handle_packet(
+        &mut world,
+        &decode_0x7e_packet(7001, (64, 64), 80, 1, 0, 1, 1, 0),
+        0,
+    );
+    let spawned = world
+        .get_by_dw_id(7001)
+        .expect("real skill 1 lvl 1 accepted");
+    let (accepted_pos, accepted_life, accepted_dir) = {
+        let accepted = world.get(spawned).expect("spawned");
+        assert_eq!(accepted.kind, NpcKind::Kind14);
+        (accepted.mps_pos(), accepted.life_percent, accepted.dir)
+    };
+
+    // Rejected skill 1/level 2 creates nothing for a fresh target ID.
+    sync.handle_packet(
+        &mut world,
+        &decode_0x7e_packet(7002, (64, 64), 80, 1, 0, 1, 2, 0),
+        1,
+    );
+    assert!(
+        world.get_by_dw_id(7002).is_none(),
+        "real skill 1 lvl 2 must be rejected without spawning"
+    );
+
+    // A rejected update against the accepted target preserves its state.
+    sync.handle_packet(
+        &mut world,
+        &decode_0x7e_packet(7001, (320, 416), 10, 5, 0, 1, 2, 0),
+        2,
+    );
+    let preserved = world
+        .get(spawned)
+        .expect("accepted target after rejected update");
+    assert_eq!(preserved.kind, NpcKind::Kind14);
+    assert_eq!(
+        preserved.mps_pos(),
+        accepted_pos,
+        "rejected 0x7e must preserve position"
+    );
+    assert_eq!(
+        preserved.life_percent, accepted_life,
+        "rejected 0x7e must preserve life"
+    );
+    assert_eq!(
+        preserved.dir, accepted_dir,
+        "rejected 0x7e must preserve direction"
+    );
 }
 
 #[test]

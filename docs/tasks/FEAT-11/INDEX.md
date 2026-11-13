@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 67 | 57 | 0 | 10 |
+| 67 | 58 | 0 | 9 |
 
 Counts include primary tasks and sub-tasks. Update existing rows/counts; do not append task results, review summaries, test output, or status histories.
 
@@ -90,7 +90,7 @@ Counts include primary tasks and sub-tasks. Update existing rows/counts; do not 
 | [TASK-11-06-39](Task-11-06-39.md) | Kind-14 packet identity prerequisites | [x] Completed; remediation 42 |
 | [TASK-11-06-40](Task-11-06-40.md) | Player-only owner-list back-patching | [x] Completed |
 | [TASK-11-06-41](Task-11-06-41.md) | Known kind-7/13 medium-sync master refresh | [x] Completed |
-| [TASK-11-06-42](Task-11-06-42.md) | Required real-skill fixture enforcement | [ ] Planned |
+| [TASK-11-06-42](Task-11-06-42.md) | Required real-skill fixture enforcement | [x] Completed |
 
 ## Dependency and ownership navigation
 
