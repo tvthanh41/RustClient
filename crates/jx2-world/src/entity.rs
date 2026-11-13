@@ -238,7 +238,9 @@ pub struct LinkedEntityRef {
     /// Current `0x24` producers use `master_id` or `linked_npc_ids[0]`.
     /// Kind-4/14 producers are tracked by Tasks 11-06-38/39. `0` means unset.
     pub dw_id: u32,
-    /// Resolved generational `EntityKey` (`None` when unresolved or missing).
+    /// Resolved generational `EntityKey`; `None` means unresolved at the last
+    /// authoritative refresh. Owner removal retains stale `Some(old_key)` so
+    /// owner-list late binding cannot silently attach a replacement generation.
     pub key: Option<EntityKey>,
 }
 
@@ -428,7 +430,8 @@ pub struct WorldEntity {
     pub player_normal_sync_mirror: PlayerNormalSyncMirror,
     /// Master identity (`[KNpc+0xb8]` `dw_id` + `[KNpc+0xb4]` resolved slot key),
     /// written by `0x24` (`S2cNpcNormalSync`) for `kind == 7` (`Pet`) and
-    /// `kind == 13`, and back-patched when a `kind == 13` master spawns later.
+    /// `kind == 13`. Owner-list packets may fill an unresolved kind-13 dependent's
+    /// key; stale keys are retained. The missing Player-only gate is Task 11-06-40.
     pub master: LinkedEntityRef,
     /// Linked-entity identity (`[KNpc+0x33e0]` `dw_id` + `[KNpc+0x33e4]` resolved
     /// slot key), written by `0x24` (`linked_npc_ids[0]`) for `kind == 7` and

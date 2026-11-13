@@ -81,7 +81,7 @@ The existing tests meaningfully cover direct kind-7/13 owner relations and sever
 
 | ID / severity | Verdict | Binary/code evidence | Disposition | Order |
 | :--- | :--- | :--- | :--- | :---: |
-| H1 / High | Valid | Unconditional master-key overwrite; packet probe returns replacement owner `0x80000`; Rust Task 33 stale-generation invariant | [Task 37](Task-11-06-37.md) | 1 |
+| H1 / High | Valid | Unconditional master-key overwrite; packet probe returns replacement owner `0x80000`; Rust Task 33 stale-generation invariant | [Task 37](Task-11-06-37.md) — [x] Completed | 1 |
 | M3 / Medium | Valid | Player kind gate `0x004e3841..0x004e3848` missing from final loop; independent initial-None probe returns `0x8` | [Task 40](Task-11-06-40.md) | 2 |
 | M1 / Medium | Valid | `0x40` create/link writes `0x004e5573/0x004e55c0/0x004e55e4`; Rust handler omits both; old test sets link manually | [Task 38](Task-11-06-38.md) | 3 |
 | M2 / Medium | Valid with caveat | `0x7e` accepted path creates kind 14 and consumes `+0x0d`; Rust has no consumer; prerequisite fixture acceptance U-R33-1 remains unverified | [Task 39](Task-11-06-39.md), owns U-R33-1 | 4 |

@@ -669,8 +669,9 @@ impl WorldSyncHandler {
 
         // TODO(FEAT-11-06-40): the canonical back-patch loop is Player-only
         // (`VA 0x004e3841..0x004e3848`); this loop currently runs for every kind.
-        // `VA 0x004e3a35..0x004e3aa9`: only late-bind `master.key` when still `None`
-        // so a stale removed-owner generation cannot be rebound via dw_id reuse.
+        // Legacy `VA 0x004e3a35..0x004e3aa9` back-patches a matching dependent's slot.
+        // Rust safety policy: only fill `None`; retain stale `Some(old_key)` until
+        // an authoritative dependent-side `0x24` refreshes the reference.
         for &linked_dw_id in &p.linked_npc_ids {
             if linked_dw_id == 0 {
                 break;
