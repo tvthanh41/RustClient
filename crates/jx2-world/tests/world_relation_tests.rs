@@ -1543,6 +1543,7 @@ fn kind14_skill_gate_matches_canonical_skills_txt() {
         client_dir.display()
     );
     let mut vfs = VirtualFileSystem::new(&client_dir, FindFileMode::PakFirst);
+    // TODO(FEAT-11-06-43): fail with path/error context for required settings archives.
     for pak_name in ["settings_c.pak", "settings.pak"] {
         let p = client_dir.join("data").join(pak_name);
         if p.exists() {
