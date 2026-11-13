@@ -109,12 +109,14 @@ pub const RELATION_RAW_OBSERVED_NEUTRAL: u32 = 0x1;
 /// `target.camp == 0`, and target raw `m_Doing` is not `5`/`6`). Also returned
 /// at `VA 0x00494025`; observed numeric outcome only.
 pub const RELATION_RAW_PLAYER_CAMP_ZERO: u32 = 0x4;
-/// Raw `0x10` at `VA 0x00493fe7` (kind-`6` gate), `VA 0x00493ebd` (via
-/// `0x00493ea1`), and `VA 0x00493f51` (via `0x00493f35`) when the target raw
-/// `m_Doing` is `5` or `6`. The binary returns `0x10` at `VA 0x00494019` and
-/// `0x0049404b` too. Observed numeric outcome only; no gameplay name is claimed.
-// TODO(FEAT-11-06-32): remove the kind-6 qualifier now that other gates emit this word.
-pub const RELATION_RAW_KIND6_TARGET_DOING_5_6: u32 = 0x10;
+/// Raw `0x10`: target raw `m_Doing` `5`/`6` gate. Returned when the target raw
+/// `doing` is `5` or `6` at three verified sites: `VA 0x00493fe7`
+/// (either-kind-`6` gate at `VA 0x00493fcb`), `VA 0x00493ebd` (non-player
+/// viewer vs `kind == 7` `Pet` via `VA 0x00493ea1`), and `VA 0x00493f51`
+/// (`Player`-vs-`Player` camp-zero via `VA 0x00493f35`). The binary also
+/// returns `0x10` at `VA 0x00494019` and `VA 0x0049404b` (downstream branches,
+/// not modelled). Observed numeric outcome only; no gameplay name is claimed.
+pub const RELATION_RAW_TARGET_DOING_5_6: u32 = 0x10;
 /// Raw `0x40` at `VA 0x00493ff3`: the kind-`6` gate result when the target raw
 /// `m_Doing` is not `5`/`6`. Also reached for target kind `12` (`VA 0x00493a7d`
 /// -> `0x00493fcb`, not modelled) and returned for any other raw `m_Doing`,
@@ -187,9 +189,10 @@ pub enum RelationDisplay {
     PlayerTargetCampZero,
     /// Raw `0x40`: kind-6 gate default.
     Kind6GateDefault,
-    /// Raw `0x10`: target raw `m_Doing` `5`/`6` gate (`0x00493ebd`/`0x00493f51`/`0x00493fe7`; see constant docs).
-    // TODO(FEAT-11-06-32): generalize the public category to TargetDoing5Or6.
-    Kind6TargetDoing5Or6,
+    /// Raw `0x10`: target raw `m_Doing` `5`/`6` gate (`VA 0x00493ebd` via
+    /// `0x00493ea1`, `VA 0x00493f51` via `0x00493f35`, `VA 0x00493fe7` via
+    /// `0x00493fcb`; see constant docs).
+    TargetDoing5Or6,
     /// Any other raw word or an unresolved downstream branch.
     ConservativeUnknown,
 }
@@ -208,7 +211,7 @@ pub fn display_category_for_raw(raw: u32) -> RelationDisplay {
         RELATION_RAW_OBSERVED_NEUTRAL => RelationDisplay::ObservedNeutral,
         RELATION_RAW_PLAYER_CAMP_ZERO => RelationDisplay::PlayerTargetCampZero,
         RELATION_RAW_KIND6_GATE_DEFAULT => RelationDisplay::Kind6GateDefault,
-        RELATION_RAW_KIND6_TARGET_DOING_5_6 => RelationDisplay::Kind6TargetDoing5Or6,
+        RELATION_RAW_TARGET_DOING_5_6 => RelationDisplay::TargetDoing5Or6,
         _ => RelationDisplay::ConservativeUnknown,
     }
 }
@@ -351,7 +354,7 @@ pub fn evaluate_verified_prefix(
 
     if viewer_kind_raw == 6 || target_kind_raw == 6 {
         if target_doing_5_or_6 {
-            return RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_TARGET_DOING_5_6));
+            return RelationOutcome::Raw(RelationRaw(RELATION_RAW_TARGET_DOING_5_6));
         }
         return RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_GATE_DEFAULT));
     }
@@ -360,7 +363,7 @@ pub fn evaluate_verified_prefix(
     // with `viewer.kind != 5` (`Player`) returns `0x10` (target doing 5/6) or `0x1`.
     if target_kind_raw == 7 && viewer_kind_raw != 5 {
         return RelationOutcome::Raw(RelationRaw(if target_doing_5_or_6 {
-            RELATION_RAW_KIND6_TARGET_DOING_5_6
+            RELATION_RAW_TARGET_DOING_5_6
         } else {
             RELATION_RAW_OBSERVED_NEUTRAL
         }));
@@ -371,14 +374,14 @@ pub fn evaluate_verified_prefix(
     if viewer_kind_raw == 5 && target_kind_raw == 5 {
         if viewer.camp == 0 {
             return RelationOutcome::Raw(RelationRaw(if target_doing_5_or_6 {
-                RELATION_RAW_KIND6_TARGET_DOING_5_6
+                RELATION_RAW_TARGET_DOING_5_6
             } else {
                 RELATION_RAW_OBSERVED_NEUTRAL
             }));
         }
         if target.camp == 0 {
             return RelationOutcome::Raw(RelationRaw(if target_doing_5_or_6 {
-                RELATION_RAW_KIND6_TARGET_DOING_5_6
+                RELATION_RAW_TARGET_DOING_5_6
             } else {
                 RELATION_RAW_PLAYER_CAMP_ZERO
             }));

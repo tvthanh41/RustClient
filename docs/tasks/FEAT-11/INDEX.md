@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 57 | 49 | 1 | 7 |
+| 57 | 50 | 1 | 6 |
 
 Counts include primary tasks and sub-tasks. Update existing rows/counts; do not append task results, review summaries, test output, or status histories.
 
@@ -80,7 +80,7 @@ Counts include primary tasks and sub-tasks. Update existing rows/counts; do not 
 | [TASK-11-06-29](Task-11-06-29.md) | NPC state and command alignment | [x] Completed; re-review pending |
 | [TASK-11-06-30](Task-11-06-30.md) | Duration unit-test repair | [x] Completed |
 | [TASK-11-06-31](Task-11-06-31.md) | Relation display-category rename | [x] Completed |
-| [TASK-11-06-32](Task-11-06-32.md) | General target-doing display names | [ ] Planned |
+| [TASK-11-06-32](Task-11-06-32.md) | General target-doing display names | [x] Completed |
 
 ## Dependency and ownership navigation
 

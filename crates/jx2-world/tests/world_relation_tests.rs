@@ -18,8 +18,8 @@ use jx2_world::{
     base_relation_value, display_category_for_raw, evaluate_verified_prefix, EntityEquipment,
     EntityKey, FiveElementSeries, MapCellCoord, NpcDoing, NpcKind, PlayerNormalSyncMirror,
     RelationContext, RelationDisplay, RelationOutcome, RelationRaw, WorldEntity,
-    BASE_RELATION_TABLE, RELATION_RAW_KIND6_GATE_DEFAULT, RELATION_RAW_KIND6_TARGET_DOING_5_6,
-    RELATION_RAW_OBSERVED_NEUTRAL, RELATION_RAW_PLAYER_CAMP_ZERO, RELATION_RAW_SELF,
+    BASE_RELATION_TABLE, RELATION_RAW_KIND6_GATE_DEFAULT, RELATION_RAW_OBSERVED_NEUTRAL,
+    RELATION_RAW_PLAYER_CAMP_ZERO, RELATION_RAW_SELF, RELATION_RAW_TARGET_DOING_5_6,
 };
 use slotmap::KeyData;
 
@@ -214,13 +214,13 @@ fn relation_branches_preserve_verified_values() {
     let kind6_viewer = test_entity(NpcKind::Dialoger, NpcDoing::Stand, 0x33);
     assert_eq!(
         evaluate_verified_prefix(Some(&kind6_viewer), Some(&player_doing_5), &ctx),
-        RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_TARGET_DOING_5_6))
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_TARGET_DOING_5_6))
     );
     // Arm raw 6: the target is kind 6 and has raw doing 6.
     let dialoger_doing_6 = test_entity(NpcKind::Dialoger, NpcDoing::Corpse, 0x34);
     assert_eq!(
         evaluate_verified_prefix(Some(&viewer), Some(&dialoger_doing_6), &ctx),
-        RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_TARGET_DOING_5_6))
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_TARGET_DOING_5_6))
     );
 
     // Alive kind-`6` returns raw `0x40` at `VA 0x00493ff3`, not `0x8`.
@@ -250,8 +250,8 @@ fn relation_branches_preserve_verified_values() {
         RelationDisplay::Kind6GateDefault
     );
     assert_eq!(
-        display_category_for_raw(RELATION_RAW_KIND6_TARGET_DOING_5_6),
-        RelationDisplay::Kind6TargetDoing5Or6
+        display_category_for_raw(RELATION_RAW_TARGET_DOING_5_6),
+        RelationDisplay::TargetDoing5Or6
     );
     // Raw `0x8` is also returned by the peace block (`VA 0x00493f2b`) and
     // `VA 0x00494079`; it must not be read as the base-table hostile value.
@@ -390,7 +390,7 @@ fn pet_nonplayer_and_player_camp_zero_branches_match_binary() {
             for defeated_pet in [&dead_pet, &corpse_pet] {
                 assert_eq!(
                     evaluate_verified_prefix(Some(&viewer), Some(defeated_pet), ctx),
-                    RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_TARGET_DOING_5_6)),
+                    RelationOutcome::Raw(RelationRaw(RELATION_RAW_TARGET_DOING_5_6)),
                     "{viewer_kind:?} vs defeated Pet must return raw 0x10"
                 );
             }
@@ -424,7 +424,7 @@ fn pet_nonplayer_and_player_camp_zero_branches_match_binary() {
     );
     assert_eq!(
         evaluate_verified_prefix(Some(&viewer_camp0), Some(&target_camp0_death), &no_peace),
-        RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_TARGET_DOING_5_6))
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_TARGET_DOING_5_6))
     );
 
     // `viewer.camp != 0 && target.camp == 0` -> `0x4` alive (`0x00493f5d`), `0x10` doing 5/6 (`0x00493f51`).
@@ -434,7 +434,7 @@ fn pet_nonplayer_and_player_camp_zero_branches_match_binary() {
     );
     assert_eq!(
         evaluate_verified_prefix(Some(&viewer_camp1), Some(&target_camp0_death), &peace_set),
-        RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_TARGET_DOING_5_6))
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_TARGET_DOING_5_6))
     );
 
     // Both `camp != 0` stay unknown even when `current_camp` is `0`.
@@ -520,7 +520,7 @@ fn viewer_doing_raw_5_or_6_returns_raw_1_before_kind6_gate() {
     for target in [&dialoger_doing_5, &dialoger_doing_6] {
         assert_eq!(
             evaluate_verified_prefix(Some(&stand_viewer), Some(target), &ctx),
-            RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_TARGET_DOING_5_6))
+            RelationOutcome::Raw(RelationRaw(RELATION_RAW_TARGET_DOING_5_6))
         );
     }
     // A `Stand` viewer vs a plain `Player` target with nonzero camps is still beyond the verified prefix.
@@ -572,7 +572,7 @@ fn peace_bytes_do_not_override_kind6_gate_or_fabricate_neutral() {
         for target in [&dialoger_doing_5, &dialoger_doing_6] {
             assert_eq!(
                 evaluate_verified_prefix(Some(&viewer), Some(target), &ctx),
-                RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_TARGET_DOING_5_6)),
+                RelationOutcome::Raw(RelationRaw(RELATION_RAW_TARGET_DOING_5_6)),
                 "{label}: Dialoger target doing raw 5/6"
             );
         }
@@ -601,4 +601,121 @@ fn peace_bytes_do_not_override_kind6_gate_or_fabricate_neutral() {
             "{label}: self"
         );
     }
+}
+
+/// TASK-11-06-32: non-kind-6 defeated targets cross the evaluator -> raw word
+/// -> display-adapter seam under the generalized `TargetDoing5Or6` name.
+///
+/// Covers the two non-kind-6 gates that return raw `0x10` when the target raw
+/// `m_Doing` is `5` (`NpcDoing::Death`) or `6` (`NpcDoing::Corpse`):
+/// non-player viewer vs `Pet` at `VA 0x00493ebd` (via `VA 0x00493ea1`), and
+/// `Player`-vs-`Player` camp-zero at `VA 0x00493f51` (via `VA 0x00493f35`) plus
+/// the viewer-camp-zero path via `VA 0x00493ea1`. The either-kind-`6` site at
+/// `VA 0x00493fe7` shares the same word but neither participant here is kind 6.
+#[test]
+fn non_kind6_defeated_targets_use_target_doing_display() {
+    let ctx = RelationContext::without_peace();
+    assert_eq!(
+        RELATION_RAW_TARGET_DOING_5_6, 0x10,
+        "generalized raw word must stay 0x10"
+    );
+
+    let monster_viewer = test_entity(NpcKind::Monster, NpcDoing::Stand, 0xA1);
+    let mut viewer_camp0 = test_entity(NpcKind::Player, NpcDoing::Stand, 0xA2);
+    viewer_camp0.camp = 0;
+    let mut viewer_camp1 = test_entity(NpcKind::Player, NpcDoing::Stand, 0xA3);
+    viewer_camp1.camp = 1;
+
+    // (target doing, label) for raw 5/6: Death/Corpse per Task 11-06-29.
+    for (target_doing, label) in [(NpcDoing::Death, "raw 5"), (NpcDoing::Corpse, "raw 6")] {
+        let defeated_pet = test_entity(NpcKind::Pet, target_doing, 0xA4);
+        let mut defeated_camp2 = test_entity(NpcKind::Player, target_doing, 0xA5);
+        defeated_camp2.camp = 2;
+        let mut defeated_camp0 = test_entity(NpcKind::Player, target_doing, 0xA6);
+        defeated_camp0.camp = 0;
+
+        // Monster -> Pet (`VA 0x00493ebd` via `0x00493ea1`).
+        // Player camp 0 -> Player camp 2 (viewer-camp-zero via `0x00493ea1`).
+        // Player camp 1 -> Player camp 0 (`VA 0x00493f51` via `0x00493f35`).
+        let cases: [(&WorldEntity, &WorldEntity, &str); 3] = [
+            (&monster_viewer, &defeated_pet, "Monster -> Pet"),
+            (
+                &viewer_camp0,
+                &defeated_camp2,
+                "Player camp 0 -> Player camp 2",
+            ),
+            (
+                &viewer_camp1,
+                &defeated_camp0,
+                "Player camp 1 -> Player camp 0",
+            ),
+        ];
+        for (viewer, target, case) in cases {
+            assert_ne!(
+                viewer.kind.to_raw(),
+                6,
+                "{case} {label}: viewer must not be kind 6"
+            );
+            assert_ne!(
+                target.kind.to_raw(),
+                6,
+                "{case} {label}: target must not be kind 6"
+            );
+            assert_ne!(viewer.key, target.key, "{case} {label}: distinct keys");
+            let outcome = evaluate_verified_prefix(Some(viewer), Some(target), &ctx);
+            assert_eq!(
+                outcome,
+                RelationOutcome::Raw(RelationRaw(RELATION_RAW_TARGET_DOING_5_6)),
+                "{case} target {label} must return the generalized raw word"
+            );
+            assert_eq!(
+                outcome.raw_value(),
+                Some(0x10),
+                "{case} target {label} must return literal raw 0x10"
+            );
+            let raw = outcome
+                .raw_value()
+                .unwrap_or_else(|| panic!("{case} defeated target {label} must carry a raw word"));
+            assert_eq!(
+                display_category_for_raw(raw),
+                RelationDisplay::TargetDoing5Or6,
+                "{case} target {label} raw 0x10 must map to TargetDoing5Or6"
+            );
+        }
+    }
+
+    // Standing-target controls: these shapes must NOT route into the renamed
+    // category, proving the test is not a tautology over every result.
+    let standing_pet = test_entity(NpcKind::Pet, NpcDoing::Stand, 0xA7);
+    let neutral = evaluate_verified_prefix(Some(&monster_viewer), Some(&standing_pet), &ctx);
+    assert_eq!(
+        neutral.raw_value(),
+        Some(0x1),
+        "Monster -> standing Pet must return literal raw 0x1"
+    );
+    let neutral_raw = neutral
+        .raw_value()
+        .expect("standing Pet control must carry a raw word");
+    assert_eq!(
+        display_category_for_raw(neutral_raw),
+        RelationDisplay::ObservedNeutral,
+        "Monster -> standing Pet raw 0x1 must map to ObservedNeutral"
+    );
+
+    let mut standing_camp0 = test_entity(NpcKind::Player, NpcDoing::Stand, 0xA8);
+    standing_camp0.camp = 0;
+    let camp_zero = evaluate_verified_prefix(Some(&viewer_camp1), Some(&standing_camp0), &ctx);
+    assert_eq!(
+        camp_zero.raw_value(),
+        Some(0x4),
+        "Player camp 1 -> standing Player camp 0 must return literal raw 0x4"
+    );
+    let camp_zero_raw = camp_zero
+        .raw_value()
+        .expect("standing camp-zero control must carry a raw word");
+    assert_eq!(
+        display_category_for_raw(camp_zero_raw),
+        RelationDisplay::PlayerTargetCampZero,
+        "Player camp 1 -> standing Player camp 0 raw 0x4 must map to PlayerTargetCampZero"
+    );
 }
