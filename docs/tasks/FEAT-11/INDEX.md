@@ -707,9 +707,9 @@ in-review. [Full evidence and triage](REVIEW-Task-11-06-05.md).
 | :--- | :--- | :--- | :--- | :--- |
 | [TASK-11-06-26](Task-11-06-26.md) | M1 / Medium | Viewer raw `m_Doing` 5/6 early return | 1.5h | [x] Completed - fix reviewed |
 | [TASK-11-06-27](Task-11-06-27.md) | M2 / Medium | Peace byte removed from prefix; kind-6 precedence kept | 2.0h | [x] Completed - fix reviewed |
-| [TASK-11-06-28](Task-11-06-28.md) | L1 / Low batch | Raw-value provenance, names, dead guard, raw `m_Doing` 5/6 verdict | 3.0h | [ ] In Progress - Task 31 / build blocker 30 |
-| [TASK-11-06-29](Task-11-06-29.md) | High audit finding | Realign `NpcDoing` `5..=12`, `NpcCommand` `8..=11`, and FSM transitions | 4.0h | [ ] In Progress - build repair in Task 30 |
-| [TASK-11-06-30](Task-11-06-30.md) | M1 / Medium | Restore duration unit test after FSM rename | 1.0h | [x] Completed |
+| [TASK-11-06-28](Task-11-06-28.md) | L1 / Low batch | Raw-value provenance, names, dead guard, raw `m_Doing` 5/6 verdict | 3.0h | [ ] In Progress - Task 31; build blocker 30 resolved |
+| [TASK-11-06-29](Task-11-06-29.md) | High audit finding | Realign `NpcDoing` `5..=12`, `NpcCommand` `8..=11`, and FSM transitions | 4.0h | [ ] In Progress - build repaired; broader re-review pending |
+| [TASK-11-06-30](Task-11-06-30.md) | M1 / Medium | Restore duration unit test after FSM rename | 1.0h | [x] Completed - fix reviewed |
 | [TASK-11-06-31](Task-11-06-31.md) | L1 / Low batch | Finish condition-focused display category rename | 1.0h | [ ] Planned |
 
 Order: **26 -> 27 -> 28 -> re-review 05 -> 06** (26/27 edit the same function;
@@ -803,3 +803,5 @@ clean on `jx2-protocol` + `jx2-world`. Current FEAT-11 **54/47/1/6**; project
 ### 2.30 Task-11-06-28 Fix Review (2026-11-13)
 
 See [Task 28's dated verdict](Task-11-06-28.md#fix-review--2026-11-13) and [finding triage](REVIEW-Task-11-06-28.md#mandatory-triage). New Medium Task 30 fixes a Task 29 follow-on regression: stale enum variants prevent world/workspace tests and all-target clippy from compiling. New Low batch Task 31 completes the omitted display category rename. Tasks 28/29 are reopened; documentation/comment-only errors were fixed in-review. Relation tests pass 5/5; world fmt passes. Production relation wiring stays in Task 07 and parent relation unknowns stay in Task 05. Execute **30 -> 31 -> re-review 28/05**, with approval between implementations. Current totals: FEAT-11 **56/45/3/8**; project **171/117/4/50**. Earlier dated totals are historical.
+
+**Task-11-06-30 fix review (2026-11-13):** accepted `da3192b` for the test-only scope; [dated evidence and triage](Task-11-06-30.md#fix-review---2026-11-13). Target 1/1, world 111/111, stale-variant search no matches, world all-target clippy and scoped fmt pass. First workspace run crashed after `map_render_integration` reported success (`0xc0000409`); isolated target and full workspace rerun pass. Existing Task-20-01 owns the intermittent graphics-exit symptom; common root cause was not re-established. DoD/library-caller wording fixed in-review. No new tasks; Task 31 still owns the remaining three-occurrence display rename, then re-review 28/05. Task 29's build blocker is cleared; broader re-review remains pending. Counts unchanged: FEAT-11 **56/46/3/7**, project **171/118/4/49**.
