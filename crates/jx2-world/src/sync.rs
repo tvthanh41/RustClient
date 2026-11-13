@@ -1004,6 +1004,7 @@ impl WorldSyncHandler {
         if let Some(entity) = world.get_mut(key) {
             entity.life_percent = p.life_percent;
             entity.dir = p.dir & 0x3F;
+            // TODO(FEAT-11-06-41): accepted known kind-7/13 updates must refresh master too.
             entity.linked = linked;
         }
         self.stats.updated += 1;

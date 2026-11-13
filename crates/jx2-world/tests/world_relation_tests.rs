@@ -1532,6 +1532,7 @@ fn kind14_skill_gate_matches_canonical_skills_txt() {
     let client_dir = std::env::var("JX2_CLIENT_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original"));
+    // TODO(FEAT-11-06-42): require this real fixture instead of silently skipping a missing path.
     if client_dir.exists() {
         let mut vfs = VirtualFileSystem::new(&client_dir, FindFileMode::PakFirst);
         for pak_name in ["settings_c.pak", "settings.pak"] {
