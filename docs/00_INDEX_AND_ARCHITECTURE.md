@@ -138,12 +138,14 @@ flowchart LR
 ## 4. AI Agent Protocol for Reading & Executing Tasks
 
 > [!IMPORTANT]
-> **MANDATORY EXECUTION PROTOCOL:** See full details in [`GEMINI.md`](file:///d:/Games/Volam/RustClient/GEMINI.md).
+> **MANDATORY EXECUTION PROTOCOL:** See [`AGENTS.md`](file:///d:/Games/Volam/RustClient/AGENTS.md) for full rules.
 > All new documentation and task specifications must be written in **ENGLISH**.
 
 Every AI Agent receiving a development request must strictly execute these steps:
-1. **Step 1 — Read System Architecture:** Locate subsystem layer, dependency direction, and target crate in this document.
+1. **Step 1 — Read System Architecture:** Locate subsystem layer, dependency direction, and target crate in this document. Then read **one** process document based on the task type:
+   - **Implementation task** → [`docs/02_TASK_EXECUTION_FRAMEWORK.md`](file:///d:/Games/Volam/RustClient/docs/02_TASK_EXECUTION_FRAMEWORK.md)
+   - **Review task** → [`docs/03_REVIEW_PROCESS.md`](file:///d:/Games/Volam/RustClient/docs/03_REVIEW_PROCESS.md)
 2. **Step 2 — Read High-Level Feature Doc:** [`docs/features/FEAT-XX-*.md`](file:///d:/Games/Volam/RustClient/docs/features/).
-3. **Step 3 — Deep Reverse Engineering & Task Creation:** Use `/reverse-engineer-anything` on the original binaries/settings, split into Phases, and create `docs/tasks/FEAT-XX/Task-XX-YY.md` in English. Review-derived findings use the sub-task form `Task-XX-YY-ZZ.md` — exactly three numeric groups, `ZZ` continuing the `Task-XX-YY` family sequence (a review of `Task-11-05-05` yields `Task-11-05-15`, never `Task-11-05-05-01`) — High/Medium one task each; all Low findings in one batch task, per [`docs/02_TASK_EXECUTION_FRAMEWORK.md`](file:///d:/Games/Volam/RustClient/docs/02_TASK_EXECUTION_FRAMEWORK.md) §6.
+3. **Step 3 — Deep Reverse Engineering & Task Creation:** Use `/reverse-engineer-anything` on the original binaries/settings, split into Phases, and create `docs/tasks/FEAT-XX/Task-XX-YY.md` in English.
 4. **Step 4 — MANDATORY STOPPING POINT (PLAN REVIEW GATE):** Stop completely, present task list, ACs, and technical plan to the User. **STRICTLY DO NOT CODE WITHOUT EXPLICIT APPROVAL.**
 5. **Step 5 — Create Feature Branch & Implement:** Once approved, checkout `feat/FEAT-XX-...` and execute task-by-task under "Think First - Code Later", stopping after each task for user approval before proceeding to the next.

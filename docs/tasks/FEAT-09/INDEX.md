@@ -59,5 +59,5 @@
 
 - **Tiết kiệm token:** khi thực thi task nào, chỉ đọc duy nhất `Task-XX-YY.md` tương ứng + mục cần thiết trong `RE-FINDINGS.md`.
 - **Không chạy lại RE:** mọi địa chỉ/hash/định dạng đã có trong `RE-FINDINGS.md`; nếu cần thêm thì ghi bổ sung vào đó (kèm evidence ID mới).
-- **Quy trình bắt buộc:** tuân thủ `GEMINI.md` — hoàn thành AC → `cargo test` + `cargo clippy` → cập nhật mục 6 (bug log) → `[x]` trong file này và `MASTER_TASK_INDEX.md` → **DỪNG LẠI hỏi ý kiến người dùng trước khi sang task kế tiếp**.
+- **Quy trình bắt buộc:** tuân thủ `AGENTS.md` — hoàn thành AC → `cargo test` + `cargo clippy` → cập nhật mục 6 (bug log) → `[x]` trong file này và `MASTER_TASK_INDEX.md` → **DỪNG LẠI hỏi ý kiến người dùng trước khi sang task kế tiếp**.
 - **Nguyên tắc kiểm thử offline:** mọi logic trộn/pan/volume phải test được **không cần card âm thanh** (backend `Null`) — CI không có thiết bị âm thanh.

@@ -134,7 +134,7 @@
 > **Đính chính quan trọng:** bảng "10/10 task ✅" ở trên **không có nghĩa tính năng đã chạy đúng**.
 > Ngay sau merge, Task-10-11 phát hiện **8 bug thật** (4 Critical/High) + **2 bug phát sinh khi audit**.
 > Nguyên nhân hệ thống (capability mồ côi, hai nguồn sự thật, test tự chứng minh) đã được chốt thành
-> quy trình bắt buộc tại [`docs/ENGINEERING_QUALITY_GATE.md`](../../ENGINEERING_QUALITY_GATE.md) và §5 của [`GEMINI.md`](../../../GEMINI.md).
+> quy trình bắt buộc tại [`docs/ENGINEERING_QUALITY_GATE.md`](../../ENGINEERING_QUALITY_GATE.md) và [`AGENTS.md`](../../../AGENTS.md).
 
 - **Shell:** bỏ `ScreenStack` (một nguồn sự thật là `DawnUiShell::screens`); trạng thái `buttons/edits/scrolls` nằm trong từng `OpenScreen`; đóng/mở/`accepts_input` theo `ScreenId`; mở trùng ⇒ bring-to-front không nhân bản.
 - **Đa màn hình:** `draw_list` vẽ mọi màn hình theo z-order; `handle` route `drag → press → hit-test (dừng ở mốc modal)`, bring-to-front màn hình non-modal, `clear_hover` màn hình khác.

@@ -6,8 +6,7 @@
 
 ## ⚡ Mandatory Directives for AI Agents (ANTIGRAVITY)
 Before performing any work, AI Agents **must read and strictly follow the mandatory rules** located at:
-- 📜 **[`AGENTS.md`](./AGENTS.md)**: Agent instructions, English-only documentation directive, quality gate summary, and RE guidelines.
-- 📜 **[`GEMINI.md`](./GEMINI.md)**: Detailed project execution protocol, "Think First - Code Later" philosophy, `/reverse-engineer-anything` process, and session standards.
+- 📜 **[`AGENTS.md`](./AGENTS.md)**: Agent instructions, English-only documentation directive, mandatory workflow, quality gate summary, RE guidelines, Git command reference, and Rust modernization strategy.
 - 📌 **[`docs/tasks/MASTER_TASK_INDEX.md`](./docs/tasks/MASTER_TASK_INDEX.md)**: Global task progress tracking index (token-efficient).
 
 ---
@@ -16,9 +15,9 @@ Before performing any work, AI Agents **must read and strictly follow the mandat
 
 All detailed architecture specifications and execution plans are organized under [`docs/`](./docs/):
 
-1. 🧭 **[`docs/00_INDEX_AND_ARCHITECTURE.md`](./docs/00_INDEX_AND_ARCHITECTURE.md)**: 7-layer system architecture, 19 major feature catalog, and 6-phase roadmap.
-2. 📋 **[`docs/01_FEATURE_CATALOG_HIGH_LEVEL.md`](./docs/01_FEATURE_CATALOG_HIGH_LEVEL.md)**: Comprehensive catalog of 20 features, priority rankings (P0 - P3), Kingsoft binary mapping, and modern Rust implementation strategies.
-3. ⏱️ **[`docs/02_TASK_EXECUTION_FRAMEWORK.md`](./docs/02_TASK_EXECUTION_FRAMEWORK.md)**: Task decomposition framework for **5-hour maximum sessions**, Definition of Done (DoD), and automated test commands.
+1. 🧭 **[`docs/00_INDEX_AND_ARCHITECTURE.md`](./docs/00_INDEX_AND_ARCHITECTURE.md)**: 7-layer system architecture, 20 major feature catalog, and 6-phase roadmap. For detailed per-feature analysis (Kingsoft binary mapping, Rust strategy), see individual [`docs/features/FEAT-XX-*.md`](./docs/features/) files.
+2. ⏱️ **[`docs/02_TASK_EXECUTION_FRAMEWORK.md`](./docs/02_TASK_EXECUTION_FRAMEWORK.md)**: Task decomposition framework for **implementation tasks** — 5-hour sessions, Definition of Done (DoD), and automated test commands.
+3. 🔁 **[`docs/03_REVIEW_PROCESS.md`](./docs/03_REVIEW_PROCESS.md)**: Review process for **review tasks** — sub-task generation, triage, and remediation format.
 4. 🛡️ **[`docs/ENGINEERING_QUALITY_GATE.md`](./docs/ENGINEERING_QUALITY_GATE.md)**: Engineering quality gate ("Green Tests ≠ Done"), 5 DoD questions, invariant scanning rules, and seam verification.
 5. 🔍 **[`docs/REVERSE_ENGINEERING_WORKFLOW.md`](./docs/REVERSE_ENGINEERING_WORKFLOW.md)**: Reverse engineering protocol, toolchain matrix (PE, Ghidra, Frida, objdump), and 28-binary inventory.
 6. 📂 **Detailed Feature Documentation:** [`docs/features/`](./docs/features/)

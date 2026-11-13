@@ -2,7 +2,7 @@
 
 > **Status:** MANDATORY — Applies to **every** task, every feature, and every agent.
 > **Enacted:** `2026-11-08` following the FEAT-10 incident (see §1).
-> **Referenced by:** [`AGENTS.md`](../AGENTS.md), [`GEMINI.md`](../GEMINI.md), [`docs/tasks/TASK_TEMPLATE.md`](tasks/TASK_TEMPLATE.md).
+> **Referenced by:** [`AGENTS.md`](../AGENTS.md), [`docs/tasks/TASK_TEMPLATE.md`](tasks/TASK_TEMPLATE.md).
 
 ---
 
@@ -122,30 +122,19 @@ A task is considered complete only when **all** of the following hold true:
 
 ---
 
-## 10. Fifth Failure Mechanism — "Correct Patch, Wrong **Seam**" (Lessons from Task-10-12)
+## 10. Fifth Failure Mechanism — "Correct Patch, Wrong **Seam**"
 
-> **Real Incident (2026-11-08):** `Task-10-11` checked 10/10 ACs with 315 passing tests. A post-merge audit still uncovered
-> **7 additional bugs** (2 HIGH) — all 7 occurred at an architectural **seam** that legacy tests failed to cross.
+> **Real Incident (2026-11-08):** Even after `Task-10-11` confirmed 10/10 ACs with 315 green tests, a post-merge audit found **7 more bugs** (2 HIGH). Every defect was at an architectural **seam** that tests never crossed — e.g., GPU geometry vs. CPU hit-test, interactive vs. decorative classification, event path vs. non-event path.
 
-| Overlooked Seam | Defect | Why Old Tests Missed It |
-| :--- | :--- | :--- |
-| **GPU Geometry ↔ CPU Hit-Test** | B1: 56 buttons rendered but unclickable | Tests asserted `quad.destination` (GPU output), but not `widget.absolute`/`hit_test` |
-| **Classification Table A ↔ Table B** | B2a/B7a: `Jigsaw2` treated as interactive control | The two tables were **identical** during baseline tests — drift occurred when one was changed |
-| **`hit_test` ↔ `hit_test_interactive`** | B2b: Clicking button triggered window drag | Test fixtures lacked decorative images overlaying buttons |
-| **Legacy Assumption ↔ New Feature** | B3: Deduplication broke invariant "modals are postfix" | No invariant test existed for `[A, B, M1, M2]` |
-| **Copy 1 ↔ Copy 2 of Same Idiom** | B4: `cancel_drag_and_capture` repeated ordering bug fixed in `FocusLost` | Tests only covered `FocusLost` path, missing `Esc` |
-| **Event Path ↔ Non-Event Path** | B5: `close`/`Esc` failed to refresh cursor | Cursor only refreshed within `handle(point: Some)` |
-| **Doc Comment ↔ Function Body** | B6: Doc promised measurement by `metrics`, code used estimate | No one re-read comments after coding |
-| **Tree State ↔ Widget State Machine** | B7b: Button lit `Hover` while `ButtonInteraction` was unaware | Hover tests only ran without edit focus |
-| **Single Widget ↔ Sibling Widget** | B7c: Thumb button is a **sibling** of scrollbar, not child | Handcrafted fixtures constructed clean scrollbars matching mental models |
+**Root cause:** Tests verified the patched layer in isolation but never validated the boundary where two layers meet. Handcrafted fixtures matched the developer's mental model, missing real edge cases (`Width=0`, sibling-not-child, `Jigsaw2`, `300×0` scrollbars) that exist in the actual 221 `ui.pak` layouts.
 
-**Mandatory Rules:**
+**Mandatory Rules (apply to every task):**
 
-8. **Enumerate seams before patching.** For every behavior, write down: "Where else is this truth computed?" (CPU/GPU geometry, regular/interactive hit-test, class tables, cursor, tooltip, scroll, focus). If you cannot answer ⇒ the subsystem is not yet understood.
-9. **Invariant tests on real assets, not just manual fixtures.** A test scanning all 221 layouts in `ui.pak` catches data shapes hand-crafted fixtures never imagine: `Width=0`, `Jigsaw2`, `_Btn` as sibling, `$Tip` on non-buttons, `300×0` scrollbars. Example: [`crates/jx2-ui/tests/parity_invariants_tests.rs`](../crates/jx2-ui/tests/parity_invariants_tests.rs).
-10. **Consolidate duplicated logic immediately.** When fixing an issue present in multiple call sites, consolidate into a single shared function (`release_pressed`, `refresh_cursor`, `resolve_thumb_button`). Patching copies invites regression.
-11. **Never "fix tests" by relaxing assertions.** If a spec calls for `Normal` and actual behavior is `Hover`, update the **AC with justification** and document in the bug log.
-12. **Out-of-scope discoveries must be tracked as code issues, never ignored.** `Task-10-12` discovered B8 (Dock engine missing `Measure`), did not rush a patch, but tracked `// TODO(FEAT-10-13)` + an index entry in `INDEX.md` + logged metrics in task docs.
+8. **Enumerate seams before patching.** For each behavior, ask: *"Where else is this truth computed?"* (e.g., CPU geometry vs. GPU hit-test, two classification tables, event vs. non-event path, widget vs. sibling). If you cannot answer, the subsystem is not yet understood.
+9. **Test on real assets, not only hand-crafted fixtures.** Scan real data files (e.g., all 221 layouts in `ui.pak`) to catch shapes manual fixtures never imagine.
+10. **Consolidate duplicated logic immediately.** If the same fix applies to multiple call sites, extract a shared function. Patching copies invites regression.
+11. **Never "fix tests" by relaxing assertions.** If the spec says `Normal` but behavior is `Hover`, update the **AC with justification** and document in the bug log.
+12. **Out-of-scope discoveries must be tracked, never ignored.** Add `// TODO(FEAT-XX-YY-ZZ)` + an index entry when you discover something outside the current task scope.
 
 ---
 

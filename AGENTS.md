@@ -1,9 +1,7 @@
-# DEVELOPMENT RULES & MANDATORY INSTRUCTIONS FOR AGENTS (ANTIGRAVITY)
-## Full Details Available in GEMINI.md
+# DEVELOPMENT RULES & MANDATORY INSTRUCTIONS FOR AGENTS
 
 > [!IMPORTANT]
-> All mandatory guidelines, rules, and the **"Think First - Code Later"** protocol are specified in detail in [`GEMINI.md`](file:///d:/Games/Volam/RustClient/GEMINI.md).
-> Every AI Agent participating in the project MUST strictly follow 100% of the terms in this document before performing any task.
+> Every AI Agent participating in the project MUST strictly follow 100% of the rules in this document before performing any task.
 
 ---
 
@@ -16,7 +14,9 @@
 ---
 
 ### Summary of Mandatory Workflow & Git Branch Management:
-1. **Step 1:** Read system architecture at [`docs/00_INDEX_AND_ARCHITECTURE.md`](file:///d:/Games/Volam/RustClient/docs/00_INDEX_AND_ARCHITECTURE.md).
+1. **Step 1:** Read system architecture at [`docs/00_INDEX_AND_ARCHITECTURE.md`](file:///d:/Games/Volam/RustClient/docs/00_INDEX_AND_ARCHITECTURE.md). Then read **one** of the following based on task type:
+   - **Implementation task** → [`docs/02_TASK_EXECUTION_FRAMEWORK.md`](file:///d:/Games/Volam/RustClient/docs/02_TASK_EXECUTION_FRAMEWORK.md)
+   - **Review task** → [`docs/03_REVIEW_PROCESS.md`](file:///d:/Games/Volam/RustClient/docs/03_REVIEW_PROCESS.md)
 2. **Step 2:** Read the corresponding high-level feature doc at [`docs/features/FEAT-XX-*.md`](file:///d:/Games/Volam/RustClient/docs/features/).
 3. **Step 3:** Deep dive into original binaries, packets, and settings using `/reverse-engineer-anything`. Establish detailed task files as `docs/tasks/FEAT-XX/Task-XX-YY.md` with full requirements and Acceptance Criteria (AC). All new task files MUST be written in English.
 4. **Step 4 (STOPPING POINT 1 - PLAN REVIEW GATE):** Stop completely, present the full plan and task breakdown for user review. **Strictly DO NOT write any code without explicit approval.**
@@ -29,24 +29,14 @@
 ## Review Finding Triage & Sub-Task Naming (MANDATORY)
 
 > **Policy enacted `2026-11-11`.** A review report is not complete until every finding is validated and allocated.
-
-1. **Validate before allocating.** Re-read the cited code and re-disassemble each binary claim from the canonical binary. Record `Valid` / `Valid with caveat` / `Invalid` per finding.
-2. **HIGH and MEDIUM ⇒ one task each.** Create `docs/tasks/FEAT-XX/Task-XX-YY-ZZ.md` (`TASK-XX-YY-ZZ`), where `Task-XX-YY` is the feature-level task that owns the reviewed code and `ZZ` is the next free zero-padded sequence **in that family**. **Exactly three numeric groups — never add a fourth.** A fix review of a sub-task stays in the same family: reviewing `Task-11-05-05` allocates `Task-11-05-15` / `Task-11-05-16`, **never** `Task-11-05-05-01`. The reviewed sub-task is named in the new task's `Parent Task` field. The primary `Task-XX-YY.md` is not renumbered.
-3. **LOW ⇒ exactly one batch task.** Gather all Low findings from that review into one `Task-XX-YY-ZZ.md`; do not create one task per Low item.
-4. **Invalid ⇒ no task.** Record the counter-evidence in the review triage table.
-5. **Doc/comment-only ⇒ fix immediately, no task.** A finding that requires no code change (documentation, task/review text, code comments, log wording) is fixed by the reviewer right away in the review commit and recorded as `Fixed in-review` in the triage table; never allocate a sub-task for it, and do not move the task counts. A review whose findings are all in-review-fixable opens no new task.
-6. **Keep review-derived task docs concise.** A `Task-XX-YY-ZZ.md` carries the finding traceability only — it must **not** retell the fix-review verdict; the verdict is recorded once, dated, in the reviewed task's execution log.
-7. **Mandatory review triage section.** Finding ID → verdict → binary/code evidence → task link (or rejection/`Fixed in-review`) → recommended execution order. Do not ship a review that only lists issues.
-8. **Closed means tracked.** A finding is remediated only when its task is `[x]`. Deferred work uses `TODO(FEAT-XX-YY-ZZ)` + a named downstream task.
-9. **Update task navigation and counts.** Add new sub-task links/statuses to the feature `INDEX.md` and record triage in the reviewed task's dated log or source review. In `MASTER_TASK_INDEX.md`, update only the affected feature's counts and project totals; never append review results or task histories. If counts/statuses do not change, leave the master index untouched.
-
-**Normative details:** [`docs/02_TASK_EXECUTION_FRAMEWORK.md`](file:///d:/Games/Volam/RustClient/docs/02_TASK_EXECUTION_FRAMEWORK.md) §6, [`docs/ENGINEERING_QUALITY_GATE.md`](file:///d:/Games/Volam/RustClient/docs/ENGINEERING_QUALITY_GATE.md) §11, [`docs/tasks/TASK_TEMPLATE.md`](file:///d:/Games/Volam/RustClient/docs/tasks/TASK_TEMPLATE.md) §7.
+> Review findings must directly generate atomic remediation sub-task files (`Task-XX-YY-ZZ.md`) without creating standalone review documents.
+> Refer to the exact triage rules and template at [`docs/03_REVIEW_PROCESS.md#L46`](file:///d:/Games/Volam/RustClient/docs/03_REVIEW_PROCESS.md#L46).
 
 ---
 
 ## Documentation Ownership & Token-Efficient Navigation (MANDATORY)
 
-1. **Master index = aggregate counts and navigation only.** Keep `docs/tasks/MASTER_TASK_INDEX.md` to one row per feature, project totals, feature-index links, and brief navigation instructions. Do not add individual task results, review verdicts, finding descriptions, test output, commit histories, milestone narratives, or count-change logs. When a validated bug requires a task, create it under the triage rules above, add its feature-index entry, and update the master counts only.
+1. **Master index = aggregate counts and navigation only.** Keep `docs/tasks/MASTER_TASK_INDEX.md` to one row per feature, project totals, feature-index links, and brief navigation instructions. Do not add individual task results, review verdicts, finding descriptions, test output, commit histories, milestone narratives, or count-change logs. When a validated bug requires a task, create it under review triage rules ([`docs/03_REVIEW_PROCESS.md#L46`](file:///d:/Games/Volam/RustClient/docs/03_REVIEW_PROCESS.md#L46)), add its feature-index entry, and update the master counts only.
 2. **Feature indexes follow the same compact-index rule.** Keep `FEAT-XX/INDEX.md` to task IDs, short titles, task-document links, current statuses, aggregate counts, and brief dependency/ownership navigation. Use one row per task; update the existing row and counts rather than appending a history. Do not include architecture/specification prose, research evidence, risk matrices, bug descriptions, review verdicts, test results, commit histories, session logs, or count-change narratives. Requirements and detailed results belong in the owning `Task-XX-YY[-ZZ].md` or source review. Read the active task directly; consult its linked review only when needed. If navigation/statuses/counts do not change, leave both indexes untouched.
 3. **`RE-FINDINGS.md` is a planning-stage research document.** Keep only research not already covered elsewhere; replace covered packet layouts, field/state tables, formulas, evidence, and questions with direct links to their owning task/source. Do not preserve duplicate dumps or narratives. Update it only during feature planning. Once planning is complete, freeze it; implementation, bug fixes, reviews, and completion must not update it. An unfinished implementation does not reopen the research document.
 4. **Post-planning discoveries and corrections stay with the task.** Record new binary evidence, corrected conclusions, unknown ownership, and bug triage in the active task's dated log or source review, citing the relevant frozen research section. Preserve correction provenance there; do not silently rewrite earlier research. Existing research corrections remain as historical evidence. Edit `RE-FINDINGS.md` again only within a newly authorized feature-planning phase.
@@ -88,3 +78,31 @@
 8. **Double-negation rule:** a "0 hits" result must be confirmed by **≥2 independent methods** (byte scan + disassembly, or 2 encoding formats) before stating "does not exist"; if still not found, record **"not yet observed + hypothesis + verification plan"**, strictly never "impossible".
 9. **Document corrections** in the task doc whenever past conclusions are found wrong — never silently overwrite.
 10. **Note binary origin & canonical unpacked binary:** `z.exe` in the current client is a repack **"JX2-VIP-2022" (TuyetPhanIT)** protected by Enigma, not the official VNG client; do not equate its modified behaviors with the official release when concluding gameplay rules. For static analysis of the unpacked executable, **ALWAYS use `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`** (`19,681,280` bytes, `SHA-256 = 83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`), never any other copy.
+
+---
+
+## Git Command Reference
+
+| Workflow Phase | Git Commands | Mandatory Invariant |
+| :--- | :--- | :--- |
+| **1. Start Feature** | `git checkout main`<br/>`git checkout -b feat/FEAT-XX-<feature-name>` | Branch off `main`. Follow `feat/FEAT-XX-...` convention. **Never code directly on `main`.** |
+| **2. Commit Each Task** | `git add <files>`<br/>`git commit -m "feat(FEAT-XX): <task description>"` | Commit after green tests and updated bug log. Use Conventional Commits in English.<br/>**STOP AND ASK USER before starting next task.** |
+| **3. Report Completion** | `git status`<br/>`git diff --stat main` | **STOP COMPLETELY.** Present summary for user review. Never merge unilaterally! |
+| **4. Merge Post-Approval** | `git checkout main`<br/>`git merge feat/FEAT-XX-<feature-name>` | Run only when user explicitly confirms approval. |
+
+---
+
+## Modern Rust Upgrades vs. Legacy Kingsoft (Reference)
+
+When rebuilding legacy subsystems, apply modern Rust patterns to eliminate 32-bit architectural bottlenecks:
+
+| Subsystem | Legacy Kingsoft (2005-2008) | Modern Rust (2024+) |
+| :--- | :--- | :--- |
+| **VFS Data Access** | Win32 `ReadFile` in small blocks, continuous heap allocations | `memmap2` zero-copy mmap, parallel loading via `rayon` |
+| **Graphics Rendering** | DirectX 9 fixed-function pipeline, single quad draw calls | `wgpu` (DX12/Vulkan/Metal), instanced batch rendering |
+| **Networking** | Synchronous Winsock2 / `WSAAsyncSelect` bound to Win32 message pump | `tokio` async runtime, lock-free ring buffers |
+| **Memory Management** | Raw C++ pointers, fixed static arrays (`Npc[1024]`) | Generational indexing (`SlotMap`), dynamic bounds |
+| **Text Localization** | GDI bitmap fonts, 1-byte TCVN3 encoding | `ab_glyph`/`cosmic-text`, internal UTF-8 normalization |
+| **Audio** | DirectSound 8, blocking WAV loads | `kira`/`rodio` lock-free streaming on a dedicated thread |
+| **UI** | Polymorphic C++ pointer tree, modal crashes on Esc | Data-driven widget tree, `SmartEsc` modal management |
+| **Platform** | 32-bit Windows PE x86 only | HAL abstraction: Windows x64, Linux (Steam Deck), macOS |
