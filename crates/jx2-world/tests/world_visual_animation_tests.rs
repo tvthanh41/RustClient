@@ -1487,13 +1487,28 @@ fn unverified_actions_remain_explicit() {
         );
     }
 
-    // No verified parity is claimed by this task: every entry is an approved
-    // approximation pending handler-body and action-table proof.
+    // States 5..=12 are promoted to Verified from KNpc::Paint (`0x004a2574`) +
+    // 基本动作表.txt; remaining states stay explicit approximations pending
+    // full handler-body and action-table proof.
     for entry in &inventory {
+        let expected_assurance = if matches!(
+            entry.doing,
+            NpcDoing::Death
+                | NpcDoing::Corpse
+                | NpcDoing::Attack
+                | NpcDoing::Cast
+                | NpcDoing::Hurt
+                | NpcDoing::Knockdown
+                | NpcDoing::GetUp
+                | NpcDoing::Hurt2
+        ) {
+            MappingAssurance::Verified
+        } else {
+            MappingAssurance::Approximation
+        };
         assert_eq!(
-            entry.assurance,
-            MappingAssurance::Approximation,
-            "{:?} must stay an explicit approximation, not verified parity",
+            entry.assurance, expected_assurance,
+            "{:?} must carry the expected assurance level",
             entry.doing
         );
         assert!(
@@ -1503,10 +1518,14 @@ fn unverified_actions_remain_explicit() {
         );
     }
 
-    // Sit and Jump mappings remain explicitly approximate.
-    let sit = action_mapping(NpcDoing::Sit);
-    assert_eq!(sit.action, LogicalAction::Attack1);
-    assert!(sit.handler_evidence.contains("0x004a1827"));
+    // States 5..=12 verify exact KNpc::Paint mappings; Jump remains an approximation.
+    let cast = action_mapping(NpcDoing::Cast);
+    assert_eq!(cast.action, LogicalAction::Attack1);
+    assert!(cast.handler_evidence.contains("0x004a1827"));
+    let knockdown = action_mapping(NpcDoing::Knockdown);
+    assert_eq!(knockdown.action, LogicalAction::Knockdown);
+    let get_up = action_mapping(NpcDoing::GetUp);
+    assert_eq!(get_up.action, LogicalAction::GetUp);
     let jump = action_mapping(NpcDoing::Jump);
     assert_eq!(jump.action, LogicalAction::Run);
     assert!(jump.handler_evidence.contains("0x004a14e8"));
@@ -1516,8 +1535,8 @@ fn unverified_actions_remain_explicit() {
     for expected in [
         LogicalAction::FightStand,
         LogicalAction::GuardStand,
+        LogicalAction::Block,
         LogicalAction::Dodge,
-        LogicalAction::Knockdown,
     ] {
         assert!(
             unmapped.contains(&expected),
@@ -1528,6 +1547,10 @@ fn unverified_actions_remain_explicit() {
         LogicalAction::NormalStand,
         LogicalAction::Walk,
         LogicalAction::Run,
+        LogicalAction::Hurt,
+        LogicalAction::Knockdown,
+        LogicalAction::Death,
+        LogicalAction::GetUp,
         LogicalAction::Attack1,
     ] {
         assert!(

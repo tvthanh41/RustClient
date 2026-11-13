@@ -169,9 +169,9 @@ fn action_durations_do_not_depend_on_render_frequency() {
         let prep = world
             .prepare_action_durations(key, &clips)
             .expect("TASK-11-06-04: entity exists");
-        // `NormalStand` covers 5 states (None/Stand/Stall/Idle/Pet); `CritAttack`
+        // `NormalStand` covers 4 states (None/Stand/Stall/Pet); `CritAttack`
         // covers the 5 special-attack states.
-        assert_eq!(prep.prepared_states, 5 + 5);
+        assert_eq!(prep.prepared_states, 4 + 5);
         assert_eq!(prep.unresolved_states, 29 - prep.prepared_states);
     }
 

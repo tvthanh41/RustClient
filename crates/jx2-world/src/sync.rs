@@ -92,10 +92,10 @@ pub fn doing_from_command_id(command_id: u32) -> Option<NpcDoing> {
         5 => NpcDoing::Walk,
         6 => NpcDoing::Run,
         7 => NpcDoing::Jump,
-        8 => NpcDoing::Skill,
-        9 => NpcDoing::Magic,
+        8 => NpcDoing::Death,
+        9 => NpcDoing::Corpse,
         10 => NpcDoing::Hurt,
-        11 => NpcDoing::Death,
+        11 => NpcDoing::Knockdown,
         0x0e => NpcDoing::SpecialSkill,
         0x0f => NpcDoing::RunAttack,
         0x11 => NpcDoing::JumpAttack,
@@ -713,7 +713,7 @@ impl WorldSyncHandler {
                 // entities (`VA 0x004e4946..0x004e4955`). `WorldEntity` stores life as
                 // a percent, so the baseline is implicit; add an explicit attribute
                 // field only when the generic attribute container lands (FEAT-14).
-                if !matches!(entity.doing, NpcDoing::Skill | NpcDoing::Magic) {
+                if !matches!(entity.doing, NpcDoing::Death | NpcDoing::Corpse) {
                     entity.dir = p.position.dir & 0x3F;
                 }
                 apply_pos_min_flag_trio(
@@ -787,13 +787,14 @@ impl WorldSyncHandler {
             );
         }
 
-        // Sit/stand correction: `not_casting = !(m_Doing == 5 || 6)`. The client issues
-        // SendCommand(8) or (9) when `is_sit != not_casting`; the 8/9 <-> sit/stand polarity
-        // is unresolved, so the discrepancy is counted instead of guessed
-        // (TODO(FEAT-11-05D)).
-        let is_sit = p.flags1 & (1 << 4) != 0;
-        let not_casting = !matches!(doing, NpcDoing::Skill | NpcDoing::Magic);
-        if is_sit != not_casting {
+        // Alive-state correction: `local_alive = !(m_Doing == 5 || 6)` (`Death | Corpse`).
+        // Verified from `SO2GameSvrD_unpacked.bin` (`VA 0x0064a47e..0x0064a4c3`) and
+        // `z_unpacked.exe` (`VA 0x004e4ecc`). The client issues `SendCommand(8)` (`Death`) or
+        // `SendCommand(9)` (`Corpse`) when `is_alive_wire != local_alive`; discrepancy is counted
+        // without mutating state until subcommand resync lands (`TODO(FEAT-11-05D)`).
+        let is_alive_wire = p.flags1 & (1 << 4) != 0;
+        let local_alive = !matches!(doing, NpcDoing::Death | NpcDoing::Corpse);
+        if is_alive_wire != local_alive {
             self.stats.unhandled_subcommands += 1;
         }
 
@@ -869,7 +870,7 @@ impl WorldSyncHandler {
         if let Some(entity) = world.get_mut(key) {
             if !is_local {
                 entity.life_percent = p.life_percent;
-                if !matches!(entity.doing, NpcDoing::Skill | NpcDoing::Magic)
+                if !matches!(entity.doing, NpcDoing::Death | NpcDoing::Corpse)
                     && entity.kind != NpcKind::Dialoger
                 {
                     entity.dir = p.dir & 0x3F;
@@ -890,14 +891,14 @@ impl WorldSyncHandler {
             entity.min_flags = p.flags;
         }
 
-        // Sit/stand correction is non-local only (`VA 0x004e4402`). The client issues
-        // SendCommand(8) or secondary state 0xd; polarity is unresolved (TODO(FEAT-11-05D)).
-        let is_sit = p.flags.bit15;
-        let not_casting = !matches!(
+        // Alive-state correction is non-local only (`VA 0x004e4402`); `flags.bit15` carries
+        // `!(m_Doing == 5 || 6)` (`SO2GameSvrD` `VA 0x0064a9cf..0x0064aa11`).
+        let is_alive_wire = p.flags.bit15;
+        let local_alive = !matches!(
             world.get(key).map(|entity| entity.doing),
-            Some(NpcDoing::Skill | NpcDoing::Magic)
+            Some(NpcDoing::Death | NpcDoing::Corpse)
         );
-        if !is_local && is_sit != not_casting {
+        if !is_local && is_alive_wire != local_alive {
             self.stats.unhandled_subcommands += 1;
         }
         // `bit28` player-state deviation (`TODO(FEAT-11-05-18)`): kind-gated
@@ -1161,7 +1162,7 @@ impl WorldSyncHandler {
             // 8 -> `FUN_004a2a60`: SetDoing(5), 0x36 frames, life attribute 2 = 1,
             // attribute 0xc1 = 0, attribute 0xc2 = 0, map_z = 0, `[+0xf0] |= 2`
             // and entity flag 0x80. The handler saves `m_Doing` at `[ebp-4]` but
-            // the assembly never restores it, so the net doing is 5. A detached
+            // the assembly never restores it, so the net doing is 5 (`Death`). A detached
             // entity (`[npc+0x58] < 0`, `VA 0x004a2a75`) routes to `OnStand`
             // instead and receives none of the death-cast effects.
             0x08 => {
@@ -1174,39 +1175,25 @@ impl WorldSyncHandler {
                     }
                     return;
                 }
-                if self.send(
-                    world,
-                    key,
-                    NpcCommand::Action {
-                        doing: NpcDoing::Skill,
-                        frames: Some(0x36),
-                    },
-                ) {
+                if self.send(world, key, NpcCommand::Death { frames: Some(0x36) }) {
                     if let Some(entity) = world.get_mut(key) {
                         apply_cmd8_death_cast(entity);
                     }
                 }
             }
-            // 9 -> SetDoing(6) (`FUN_004a3f30`).
+            // 9 -> SetDoing(6) (`Corpse`, `FUN_004a3f30`); `[+0x38f4] = 0` for non-players.
             0x09 => {
-                self.send(
-                    world,
-                    key,
-                    NpcCommand::Action {
-                        doing: NpcDoing::Magic,
-                        frames: None,
-                    },
-                );
+                self.send(world, key, NpcCommand::Corpse { frames: Some(0) });
             }
-            // 10 -> SetDoing(9), total_frames = the full `param_y` dword
+            // 10 -> SetDoing(9) (`Hurt`), total_frames = the full `param_y` dword
             // (`FUN_004a3ff0` stores `[+0x38f4]` without narrowing).
             0x0a => {
                 let frames = u32::try_from(p.param_y).unwrap_or(1);
                 self.send(world, key, NpcCommand::Hurt { frames });
             }
-            // 11 -> SetDoing(10), 0x36 frames (`FUN_004a4040`).
+            // 11 -> SetDoing(10) (`Knockdown`), 0x36 frames (`FUN_004a4040`).
             0x0b => {
-                self.send(world, key, NpcCommand::Death { frames: Some(0x36) });
+                self.send(world, key, NpcCommand::Knockdown { frames: Some(0x36) });
             }
             // 14 -> SetDoing(13) (`FUN_004a40f0`).
             0x0e => {
@@ -1263,14 +1250,7 @@ impl WorldSyncHandler {
             return;
         }
         let previous_dir = world.get(key).map_or(0, |entity| entity.dir);
-        let applied = self.send(
-            world,
-            key,
-            NpcCommand::Action {
-                doing: NpcDoing::Skill,
-                frames: Some(0x36),
-            },
-        );
+        let applied = self.send(world, key, NpcCommand::Death { frames: Some(0x36) });
         if applied {
             if let Some(entity) = world.get_mut(key) {
                 apply_cmd8_death_cast(entity);

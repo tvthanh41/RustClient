@@ -323,14 +323,15 @@ fn fsm_priority_guard_blocks_walk_during_hurt_and_death() {
     assert!(walk_after_hurt);
     assert_eq!(world.get(key).unwrap().doing, NpcDoing::Walk);
 
-    // 3. Send Death: Death overrides Walk
+    // 3. Send Death (`cmd 8` -> m_Doing == 5): Death overrides Walk
     let death_accepted = world
         .send_command(key, NpcCommand::Death { frames: None })
         .expect("send_command succeeds");
     assert!(death_accepted);
     assert_eq!(world.get(key).unwrap().doing, NpcDoing::Death);
 
-    // Death blocks Walk, Run, Attack, Hurt
+    // Death blocks Walk, Run, Attack, Hurt, Knockdown, and repeated Death
+    // (`CanChangeDoing` VA 0x0049ee3f..0x0049ee4c accepts ONLY `cmd 9` Corpse).
     assert!(!world
         .send_command(
             key,
@@ -362,22 +363,40 @@ fn fsm_priority_guard_blocks_walk_during_hurt_and_death() {
     assert!(!world
         .send_command(key, NpcCommand::Hurt { frames: 5 })
         .unwrap());
+    assert!(!world
+        .send_command(key, NpcCommand::Knockdown { frames: None })
+        .unwrap());
+    assert!(!world
+        .send_command(key, NpcCommand::Death { frames: None })
+        .unwrap());
 
-    // FSM ticks keep entity dead
-    world.step_entity_fsm(key).expect("fsm step succeeds");
+    // FSM ticks keep entity in Death (0x004a6c62 skips OnStand for m_Doing == 5), even past total_frames.
+    for _ in 0..25 {
+        world.step_entity_fsm(key).expect("fsm step succeeds");
+    }
     assert_eq!(world.get(key).unwrap().doing, NpcDoing::Death);
 
-    // Revive is the only command accepted in Death state
-    let revive_accepted = world
-        .send_command(key, NpcCommand::Revive { frames: None })
+    // Corpse (`cmd 9`) is the only external command accepted in Death state.
+    let corpse_accepted = world
+        .send_command(key, NpcCommand::Corpse { frames: Some(0) })
         .expect("send_command succeeds");
-    assert!(revive_accepted);
-    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Revive);
+    assert!(corpse_accepted);
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Corpse);
+
+    // Corpse (`m_Doing == 6`) rejects ALL commands and holds across FSM ticks (`VA 0x0049ee4e..0x0049ee5d`).
+    assert!(!world
+        .send_command(key, NpcCommand::Revive { frames: None })
+        .unwrap());
+    assert!(!world
+        .send_command(key, NpcCommand::Hurt { frames: 5 })
+        .unwrap());
+    world.step_entity_fsm(key).expect("fsm step succeeds");
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Corpse);
 }
 
 #[test]
 fn doing_to_logical_action_maps_all_states_to_npcres_logical_action() {
-    // Grounded in KNpc::Paint jump table at VA 0x004a2574 in z_unpacked.exe
+    // Grounded in KNpc::Paint jump table at VA 0x004a2574 and 基本动作表.txt
     assert_eq!(
         NpcDoing::None.to_logical_action(),
         LogicalAction::NormalStand
@@ -389,18 +408,18 @@ fn doing_to_logical_action_maps_all_states_to_npcres_logical_action() {
     assert_eq!(NpcDoing::Walk.to_logical_action(), LogicalAction::Walk);
     assert_eq!(NpcDoing::Run.to_logical_action(), LogicalAction::Run);
     assert_eq!(NpcDoing::Jump.to_logical_action(), LogicalAction::Run);
-    assert_eq!(NpcDoing::Skill.to_logical_action(), LogicalAction::Attack1);
-    assert_eq!(NpcDoing::Magic.to_logical_action(), LogicalAction::Attack1);
-    assert_eq!(NpcDoing::Attack.to_logical_action(), LogicalAction::Attack1);
-    // Sit shares 0x004a1827 with Attack at VA 0x004a2574!
-    assert_eq!(NpcDoing::Sit.to_logical_action(), LogicalAction::Attack1);
-    assert_eq!(NpcDoing::Hurt.to_logical_action(), LogicalAction::Hurt);
     assert_eq!(NpcDoing::Death.to_logical_action(), LogicalAction::Death);
-    assert_eq!(NpcDoing::Defense.to_logical_action(), LogicalAction::Block);
+    assert_eq!(NpcDoing::Corpse.to_logical_action(), LogicalAction::Death);
+    assert_eq!(NpcDoing::Attack.to_logical_action(), LogicalAction::Attack1);
+    // Cast (8) shares 0x004a1827 with Attack (7) at VA 0x004a2574
+    assert_eq!(NpcDoing::Cast.to_logical_action(), LogicalAction::Attack1);
+    assert_eq!(NpcDoing::Hurt.to_logical_action(), LogicalAction::Hurt);
     assert_eq!(
-        NpcDoing::Idle.to_logical_action(),
-        LogicalAction::NormalStand
+        NpcDoing::Knockdown.to_logical_action(),
+        LogicalAction::Knockdown
     );
+    assert_eq!(NpcDoing::GetUp.to_logical_action(), LogicalAction::GetUp);
+    assert_eq!(NpcDoing::Hurt2.to_logical_action(), LogicalAction::Hurt);
     assert_eq!(
         NpcDoing::SpecialSkill.to_logical_action(),
         LogicalAction::Attack1
@@ -494,13 +513,12 @@ fn skill_interrupted_by_hurt_while_magic_uninterruptible() {
     let entity = create_test_entity(4001, init_spatial, 10, 20);
     let key = world.spawn_entity(entity).expect("spawn succeeds");
 
-    // 1. Test Skill (m_Doing == 5):
-    // In z_unpacked.exe (VA 0x0049ee3f..0x0049ee4c):
-    // do_skill permits ONLY do_hurt (9), and rejects knockback and voluntary moves!
+    // 1. Test Cast (m_Doing == 8, entered via KSkill::Cast 0x004a3e50):
+    // Interruptible by Hurt (cmd 10), Knockdown (cmd 11), Death (cmd 8), Corpse (cmd 9).
     world
         .send_command(
             key,
-            NpcCommand::Skill {
+            NpcCommand::Cast {
                 skill_id: 10,
                 skill_level: 1,
                 target_x: 100,
@@ -510,35 +528,9 @@ fn skill_interrupted_by_hurt_while_magic_uninterruptible() {
         )
         .expect("send_command succeeds");
 
-    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Skill);
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Cast);
 
-    // Voluntary walk is blocked
-    assert!(!world
-        .send_command(
-            key,
-            NpcCommand::Walk {
-                target_mps_x: 200,
-                target_mps_y: 200,
-            },
-        )
-        .unwrap());
-
-    // Death and Knockback are blocked during Skill cast (VA 0x0049ee48..0x0049ee5d: only Hurt allowed!)
-    assert!(!world
-        .send_command(key, NpcCommand::Death { frames: None })
-        .unwrap());
-    assert!(!world
-        .send_command(
-            key,
-            NpcCommand::KnockBack {
-                target_mps_x: 50,
-                target_mps_y: 50,
-                speed: 15,
-            },
-        )
-        .unwrap());
-
-    // Incoming Hurt interrupts Skill! (VA 0x0049ee48: cmp [ebp+8], 9 -> accepted)
+    // Incoming Hurt interrupts Cast!
     let hurt_accepted = world
         .send_command(key, NpcCommand::Hurt { frames: 3 })
         .expect("send_command succeeds");
@@ -551,38 +543,13 @@ fn skill_interrupted_by_hurt_while_magic_uninterruptible() {
     }
     assert_eq!(world.get(key).unwrap().doing, NpcDoing::Stand);
 
-    // 2. Test Magic (m_Doing == 6):
-    // In z_unpacked.exe (VA 0x0049ee4e..0x0049ee5f):
-    // do_magic returns 0 unconditionally! Completely uninterruptible by damage or knockback.
+    // 2. Test Knockdown (m_Doing == 10, cmd 11) -> GetUp (m_Doing == 11, 27 frames) -> Stand:
     world
-        .send_command(
-            key,
-            NpcCommand::Magic {
-                target_x: 150,
-                target_y: 150,
-                frames: Some(8),
-            },
-        )
+        .send_command(key, NpcCommand::Knockdown { frames: Some(6) })
         .expect("send_command succeeds");
-    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Magic);
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Knockdown);
 
-    // Neither Hurt, Death, KnockBack, nor Walk can interrupt Magic!
-    assert!(!world
-        .send_command(key, NpcCommand::Death { frames: None })
-        .unwrap());
-    assert!(!world
-        .send_command(key, NpcCommand::Hurt { frames: 5 })
-        .unwrap());
-    assert!(!world
-        .send_command(
-            key,
-            NpcCommand::KnockBack {
-                target_mps_x: 50,
-                target_mps_y: 50,
-                speed: 15,
-            },
-        )
-        .unwrap());
+    // While Knockdown is active, voluntary Walk is blocked.
     assert!(!world
         .send_command(
             key,
@@ -593,11 +560,15 @@ fn skill_interrupted_by_hurt_while_magic_uninterruptible() {
         )
         .unwrap());
 
-    // Still in Magic
-    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Magic);
+    // Step 6 ticks: Knockdown transitions into GetUp (0x1b = 27 frames), NOT Death/Stand.
+    for _ in 0..6 {
+        world.step_entity_fsm(key).expect("fsm step succeeds");
+    }
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::GetUp);
+    assert_eq!(world.get(key).unwrap().total_frames, 0x1b);
 
-    // Step 8 ticks until Magic cast finishes
-    for _ in 0..8 {
+    // Step 27 ticks until GetUp finishes back to Stand.
+    for _ in 0..0x1b {
         world.step_entity_fsm(key).expect("fsm step succeeds");
     }
     assert_eq!(world.get(key).unwrap().doing, NpcDoing::Stand);
@@ -718,7 +689,7 @@ fn action_frames_support_dynamic_clip_lengths_and_unlinked_fallback() {
     world
         .send_command(
             key,
-            NpcCommand::Skill {
+            NpcCommand::Cast {
                 skill_id: 1,
                 skill_level: 1,
                 target_x: 100,
@@ -726,7 +697,7 @@ fn action_frames_support_dynamic_clip_lengths_and_unlinked_fallback() {
                 frames: None,
             },
         )
-        .expect("skill command succeeds");
+        .expect("cast command succeeds");
     assert_eq!(
         world.get(key).unwrap().total_frames,
         DEFAULT_UNLINKED_ACTION_FRAMES as u32

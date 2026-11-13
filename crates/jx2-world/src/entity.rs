@@ -558,13 +558,6 @@ impl WorldEntity {
                 self.cur_frame = 0;
                 self.total_frames = 0;
             }
-            NpcCommand::Sit => {
-                self.doing = NpcDoing::Sit;
-                self.target_mps = None;
-                self.knockback_speed = 0;
-                self.cur_frame = 0;
-                self.total_frames = 0;
-            }
             NpcCommand::Attack {
                 target_x,
                 target_y,
@@ -578,27 +571,14 @@ impl WorldEntity {
                 let resolved = self.resolve_command_duration(self.doing, frames);
                 self.total_frames = resolved.frames.max(1);
             }
-            NpcCommand::Skill {
+            NpcCommand::Cast {
                 skill_id: _,
                 skill_level: _,
                 target_x,
                 target_y,
                 frames,
             } => {
-                self.doing = NpcDoing::Skill;
-                self.target_mps = None;
-                self.knockback_speed = 0;
-                self.dir = dir64_from_delta(target_x - cur_mps.x, target_y - cur_mps.y);
-                self.cur_frame = 0;
-                let resolved = self.resolve_command_duration(self.doing, frames);
-                self.total_frames = resolved.frames.max(1);
-            }
-            NpcCommand::Magic {
-                target_x,
-                target_y,
-                frames,
-            } => {
-                self.doing = NpcDoing::Magic;
+                self.doing = NpcDoing::Cast;
                 self.target_mps = None;
                 self.knockback_speed = 0;
                 self.dir = dir64_from_delta(target_x - cur_mps.x, target_y - cur_mps.y);
@@ -615,6 +595,22 @@ impl WorldEntity {
             }
             NpcCommand::Death { frames } => {
                 self.doing = NpcDoing::Death;
+                self.target_mps = None;
+                self.knockback_speed = 0;
+                self.cur_frame = 0;
+                let resolved = self.resolve_command_duration(self.doing, frames);
+                self.total_frames = resolved.frames.max(1);
+            }
+            NpcCommand::Corpse { frames } => {
+                self.doing = NpcDoing::Corpse;
+                self.target_mps = None;
+                self.knockback_speed = 0;
+                self.cur_frame = 0;
+                let resolved = self.resolve_command_duration(self.doing, frames);
+                self.total_frames = resolved.frames;
+            }
+            NpcCommand::Knockdown { frames } => {
+                self.doing = NpcDoing::Knockdown;
                 self.target_mps = None;
                 self.knockback_speed = 0;
                 self.cur_frame = 0;

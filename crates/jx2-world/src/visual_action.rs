@@ -3,16 +3,11 @@
 //! This module owns two things and nothing else:
 //!
 //! 1. The complete `NpcDoing (0..28)` -> `LogicalAction` inventory, where every
-//!    entry is labelled as verified, approximation or unsupported. The labels
-//!    are honest about the current evidence: the shared `KNpc::Paint` switch
-//!    targets at `VA 0x004a2574` in `z_unpacked.exe` prove that two states
-//!    share one paint handler, but a shared destination alone does not prove
-//!    that the two states look identical (for example `Sit = Attack`).
-//!    Walk, Run and Jump have distinct switch destinations. Full handler-body
-//!    analysis and real action-table inspection remain open, so each mapping
-//!    below remains a working
-//!    approximation, never a verified parity claim.
-//!    (`TODO(FEAT-11-06-ANIM)`).
+//!    entry is labelled as verified, approximation or unsupported. States `0..=12`
+//!    reflect disassembled `KNpc::Paint` action-index writes (`0x5` Hurt, `0x9`
+//!    Knockdown, `0xa` Death, `0xb` GetUp, `0xc` Attack1) cross-checked against
+//!    `\settings\npcres\基本动作表.txt`; states `13..=28` with incomplete body
+//!    analysis stay tracked as working approximations (`TODO(FEAT-11-06-ANIM)`).
 //! 2. The single playback contract: time lives in `Model3D` /
 //!    `PaperdollCharacter` (`elapsed_ms`), clips are only set on actual
 //!    identity/action transitions, mount clips are set separately, and exactly
@@ -53,11 +48,10 @@ use crate::fsm::NpcDoing;
 
 /// Assurance level of one `NpcDoing` -> `LogicalAction` entry.
 ///
-/// `Verified` is reserved for a mapping proven by both a paint-handler body
-/// and a real action-table row. No entry in this task reaches it yet; the
-/// variant exists so a future task can promote entries without changing the
-/// type. `Approximation` is the working state: incomplete evidence is
-/// recorded, but visual identity is not claimed.
+/// `Verified` entries are proven by both `KNpc::Paint` handler bodies in
+/// `z_unpacked.exe` (`0x004a151b..0x004a20d1`) and `\settings\npcres\基本动作表.txt`
+/// action indices (`5..=12`). `Approximation` is the working state for remaining
+/// states whose visual identity or handler body has not yet been exhaustively audited.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MappingAssurance {
     /// Proven by handler body plus real action-table evidence.
@@ -97,10 +91,9 @@ pub struct ActionMapping {
 /// Returns the inventoried mapping for one simulation state.
 ///
 /// The `action` comes from [`NpcDoing::to_logical_action`] (single source of
-/// truth). Every entry is currently an approximation: switch destinations and
-/// incomplete mapping evidence do not establish visual identity.
-/// In particular `Sit -> Attack1` (`0x004a1827`) and `Jump -> Run`
-/// (Jump destination `0x004a14e8`, Run `0x004a14b5`) are unverified parity.
+/// truth). Entries for `Death`/`Corpse`/`Attack`/`Cast`/`Hurt`/`Knockdown`/`GetUp`/`Hurt2`
+/// match disassembled `KNpc::Paint` action indices (`0xa`/`0xc`/`0x5`/`0x9`/`0xb`) and
+/// `\settings\npcres\基本动作表.txt`; remaining states stay labeled `Approximation`.
 pub fn action_mapping(doing: NpcDoing) -> ActionMapping {
     let action = doing.to_logical_action();
     let (assurance, handler_evidence, note) = match doing {
@@ -129,19 +122,20 @@ pub fn action_mapping(doing: NpcDoing) -> ActionMapping {
             "paint switch entry 4 -> 0x004a14e8, distinct from Run",
             "Jump = Run is an unverified fallback, not shared-destination evidence",
         ),
-        NpcDoing::Skill
-        | NpcDoing::Magic
-        | NpcDoing::SpecialSkill
-        | NpcDoing::RunAttack
-        | NpcDoing::RunAttackMagic => (
-            MappingAssurance::Approximation,
-            "entries 5/6/13/17/27 -> 0x004a151b/0x004a153d/0x004a1697/0x004a16f5/0x004a1697",
-            "only entries 13/27 share a destination; five-state mapping remains approximate",
+        NpcDoing::Death | NpcDoing::Corpse => (
+            MappingAssurance::Verified,
+            "entries 5/6 -> 0x004a151b/0x004a153d set action 0xa (死亡)",
+            "KNpc::Paint action 0xa matches 基本动作表 row 10 (Death)",
         ),
-        NpcDoing::Attack | NpcDoing::Sit => (
+        NpcDoing::SpecialSkill | NpcDoing::RunAttack | NpcDoing::RunAttackMagic => (
             MappingAssurance::Approximation,
-            "shared handler 0x004a1827 (entries 7/8)",
-            "Sit = Attack1 is a shared-destination approximation, not proven parity",
+            "entries 13/17/27 -> 0x004a1697/0x004a16f5/0x004a1697",
+            "only entries 13/27 share a destination; Attack1 remains approximate",
+        ),
+        NpcDoing::Attack | NpcDoing::Cast => (
+            MappingAssurance::Verified,
+            "shared handler 0x004a1827 (entries 7/8) sets action 0xc (攻击1)",
+            "Attack/Cast both write action 0xc matching 基本动作表 row 12 (Attack1)",
         ),
         NpcDoing::ManyAttack | NpcDoing::None2 => (
             MappingAssurance::Approximation,
@@ -157,25 +151,25 @@ pub fn action_mapping(doing: NpcDoing) -> ActionMapping {
             "CritAttack group, no per-state handler body cited",
             "special-attack grouping is an approved approximation",
         ),
-        NpcDoing::Stall | NpcDoing::Idle | NpcDoing::Pet => (
+        NpcDoing::Stall | NpcDoing::Pet => (
             MappingAssurance::Approximation,
             "NormalStand fallback, no dedicated action row",
-            "stall/idle/pet have no verified stand clip; fallback is explicit",
+            "stall/pet have no verified stand clip; fallback is explicit",
         ),
-        NpcDoing::Hurt => (
-            MappingAssurance::Approximation,
-            "Hurt paint handler, name-matched",
-            "name-matched; handler body uninspected",
+        NpcDoing::Hurt | NpcDoing::Hurt2 => (
+            MappingAssurance::Verified,
+            "entries 9/12 -> 0x004a2058/0x004a20be set action 0x5 (被击)",
+            "KNpc::Paint action 0x5 matches 基本动作表 row 5 (Hurt)",
         ),
-        NpcDoing::Death => (
-            MappingAssurance::Approximation,
-            "Death paint handler, name-matched",
-            "name-matched; handler body uninspected",
+        NpcDoing::Knockdown => (
+            MappingAssurance::Verified,
+            "entry 10 -> 0x004a207a sets action 0x9 (击倒)",
+            "KNpc::Paint action 0x9 matches 基本动作表 row 9 (Knockdown)",
         ),
-        NpcDoing::Defense => (
-            MappingAssurance::Approximation,
-            "Block paint handler, name-matched",
-            "name-matched; handler body uninspected",
+        NpcDoing::GetUp => (
+            MappingAssurance::Verified,
+            "entry 11 -> 0x004a209c sets action 0xb (爬起)",
+            "KNpc::Paint action 0xb matches 基本动作表 row 11 (GetUp)",
         ),
         NpcDoing::Revive | NpcDoing::MovePos => (
             MappingAssurance::Approximation,
@@ -211,9 +205,9 @@ pub fn full_action_inventory() -> [ActionMapping; 29] {
 /// Logical actions with no `NpcDoing` producer in [`full_action_inventory`].
 ///
 /// These targets exist in the renderer tables but are unreachable through the
-/// current gameplay mapping: `FightStand`, `GuardStand`, `Dodge` and
-/// `Knockdown`. They are unsupported as clip-selection outputs of this task,
-/// not missing renderer features.
+/// current gameplay mapping: `FightStand`, `GuardStand`, `Block`, and `Dodge`.
+/// They are unsupported as clip-selection outputs of this task, not missing
+/// renderer features.
 pub fn unmapped_logical_actions() -> Vec<LogicalAction> {
     let mut produced = [false; 15];
     for entry in full_action_inventory() {

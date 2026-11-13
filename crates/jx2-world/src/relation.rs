@@ -85,7 +85,7 @@ pub const RELATION_RAW_KIND6_TARGET_DOING_5_6: u32 = 0x10;
 /// Raw `0x40` at `VA 0x00493ff3`: the kind-`6` gate result when the target raw
 /// `m_Doing` is not `5`/`6`. Also reached for target kind `12` (`VA 0x00493a7d`
 /// -> `0x00493fcb`, not modelled) and returned for any other raw `m_Doing`,
-/// including `10` (`NpcDoing::Death`). Supersedes the obsolete kind-`6 = 0x8`
+/// including `10` (`NpcDoing::Knockdown`). Supersedes the obsolete kind-`6 = 0x8`
 /// claim.
 pub const RELATION_RAW_KIND6_GATE_DEFAULT: u32 = 0x40;
 

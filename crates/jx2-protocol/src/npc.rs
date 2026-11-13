@@ -95,8 +95,8 @@ impl PackedNpcPosition {
 /// The numeric values are the client dispatch ids verified from `z_unpacked.exe`
 /// (`FUN_0049ebd0` pre-checks and the `switch` at `VA 0x0049f6b0`); each variant maps to the
 /// `NpcDoing` state set by its handler (see `WorldSyncHandler::doing_from_command_id`).
-/// The previous `Stand/WalkOrRun/.../Death = 1..8` labels were wrong: ids `5/6/7/8` are
-/// Walk/Run/Jump/local death, and id `11` is the NPC death command.
+/// Verified state mapping (`TASK-11-06-29`): ids `5/6/7/8/9/10/11` dispatch
+/// Walk(`2`)/Run(`3`)/Jump(`4`)/Death(`5`)/Corpse(`6`)/Hurt(`9`)/Knockdown(`10`).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NpcCommandKind {
@@ -104,7 +104,7 @@ pub enum NpcCommandKind {
     Idle = 1,
     /// `2` -> move-to command carrying MPS targets (`FUN_004a2650`).
     MoveTo = 2,
-    /// `3` -> attack/skill handler, `SetDoing(7)` (`FUN_004a2f00`).
+    /// `3` -> attack/skill initiation handler, `SetDoing(7)` (`FUN_004a2f00` -> `0x004a3d00`).
     Attack = 3,
     /// `4` -> target selection; no doing transition (`FUN_004a2960`).
     Target = 4,
@@ -114,15 +114,17 @@ pub enum NpcCommandKind {
     Run = 6,
     /// `7` -> jump, `SetDoing(4)` (`FUN_004a57e0`).
     Jump = 7,
-    /// `8` -> local-player death-like action: `SetDoing(5)`, `0x36` frames, life = 1
-    /// (`FUN_004a2a60`). Used by `0x2a` for the local player only.
-    LocalDeath = 8,
-    /// `9` -> magic, `SetDoing(6)` (`FUN_004a3f30`).
-    Magic = 9,
-    /// `10` -> hurt, `SetDoing(9)` (`FUN_004a3ff0`).
+    /// `8` -> death animation: `SetDoing(5)`, `0x36` frames, life = 1 (`FUN_004a2a60`).
+    /// Used by both `0x26` cmd 8 and `0x2a` (local player).
+    Death = 8,
+    /// `9` -> corpse / post-death wait state, `SetDoing(6)` (`FUN_004a3f30`).
+    /// Only command accepted while `m_Doing == 5` (`CanChangeDoing` `0x0049ee3f..0x0049ee4c`).
+    Corpse = 9,
+    /// `10` -> hurt stagger, `SetDoing(9)` (`FUN_004a3ff0`).
     Hurt = 10,
-    /// `11` -> NPC death, `SetDoing(10)` (`FUN_004a4040`).
-    Death = 11,
+    /// `11` -> knockdown, `SetDoing(10)` with `0x36` frames (`FUN_004a4040`); transitions
+    /// through `SetDoing(11)` (`GetUp`, `0x1b` frames) upon completion.
+    Knockdown = 11,
     /// `0x0e` -> special skill, `SetDoing(13)` (`FUN_004a40f0`).
     SpecialSkill = 0x0e,
     /// `0x19` -> second attack form, `SetDoing(7)` (`FUN_004a2f00`).
@@ -142,10 +144,10 @@ impl From<u8> for NpcCommandKind {
             5 => Self::Walk,
             6 => Self::Run,
             7 => Self::Jump,
-            8 => Self::LocalDeath,
-            9 => Self::Magic,
+            8 => Self::Death,
+            9 => Self::Corpse,
             10 => Self::Hurt,
-            11 => Self::Death,
+            11 => Self::Knockdown,
             0x0e => Self::SpecialSkill,
             0x19 => Self::Attack2,
             0x1a => Self::Ignore,
@@ -165,10 +167,10 @@ impl From<NpcCommandKind> for u8 {
             NpcCommandKind::Walk => 5,
             NpcCommandKind::Run => 6,
             NpcCommandKind::Jump => 7,
-            NpcCommandKind::LocalDeath => 8,
-            NpcCommandKind::Magic => 9,
+            NpcCommandKind::Death => 8,
+            NpcCommandKind::Corpse => 9,
             NpcCommandKind::Hurt => 10,
-            NpcCommandKind::Death => 11,
+            NpcCommandKind::Knockdown => 11,
             NpcCommandKind::SpecialSkill => 0x0e,
             NpcCommandKind::Attack2 => 0x19,
             NpcCommandKind::Ignore => 0x1a,

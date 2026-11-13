@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus nineteen review remediation tasks; 11-06-01..04 and their remediation accepted; 11-06-05 implemented, remediation 26..28 implemented awaiting 05 re-review; legacy timing-parity probe assigned to 09 AC-7; Task-11-07 planned. Plan approval and per-child review required.)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus twenty review remediation tasks; 11-06-01..04 and their remediation accepted; 11-06-05 implemented, remediation 26..29 implemented awaiting 05 re-review; legacy timing-parity probe assigned to 09 AC-7; Task-11-07 planned. Plan approval and per-child review required.)`
 > - **Last Updated:** `2026-11-13`
 
 ---
@@ -708,6 +708,7 @@ in-review. [Full evidence and triage](REVIEW-Task-11-06-05.md).
 | [TASK-11-06-26](Task-11-06-26.md) | M1 / Medium | Viewer raw `m_Doing` 5/6 early return | 1.5h | [x] Completed - fix reviewed |
 | [TASK-11-06-27](Task-11-06-27.md) | M2 / Medium | Peace byte removed from prefix; kind-6 precedence kept | 2.0h | [x] Completed - fix reviewed |
 | [TASK-11-06-28](Task-11-06-28.md) | L1 / Low batch | Raw-value provenance, names, dead guard, raw `m_Doing` 5/6 verdict | 3.0h | [x] Completed - fix review pending |
+| [TASK-11-06-29](Task-11-06-29.md) | High audit finding | Realign `NpcDoing` `5..=12`, `NpcCommand` `8..=11`, and FSM transitions | 4.0h | [x] Completed |
 
 Order: **26 -> 27 -> 28 -> re-review 05 -> 06** (26/27 edit the same function;
 28 renames the constants they touch). AC-2/AC-4/AC-5 of 05 are reopened; AC-1/AC-3
@@ -773,3 +774,19 @@ re-review. Relation `5/5`, `jx2-world` `7` unit + `104` integration (`111` total
 `cargo test --workspace` exit `0` (`107` test result groups), world clippy/fmt
 clean, zero `crates` grep leftovers. Current FEAT-11 **53/46/1/6**; project
 **168/118/2/48**. Next: `TASK-11-06-05` re-review after user approval.
+
+**Update `2026-11-13` (TASK-11-06-29):** remediated the `HIGH` `fsm.rs`
+`NpcDoing`/`NpcCommand` audit finding opened during `TASK-11-06-28` Step G
+(under `TASK-11-06-05` parent triage): re-verified `SendCommand` (`0x0049ebd0`),
+`CanChangeDoing` (`0x0049ee20..0x0049ee75`), `OnDoing` (`0x008733f8`), and
+`KNpc::Paint` (`0x004a2574`) in `z_unpacked.exe`; realigned `NpcDoing` `5..=12`
+(`Death`, `Corpse`, `Attack`, `Cast`, `Hurt`, `Knockdown`, `GetUp`, `Hurt2`),
+`NpcCommand` (`Death/Corpse/Cast/Knockdown`), and `jx2_protocol::NpcCommandKind`
+(`8..=11`); aligned `can_change_doing` and `step_entity_fsm` (`Death`/`Corpse`
+terminal, `Knockdown -> GetUp (0x1b = 27 ticks) -> Stand`), `sync.rs` alive/cmd
+handlers, `visual_action.rs` (`5..=12` promoted to `MappingAssurance::Verified`),
+`action_duration.rs`, `RE-FINDINGS.md` §7.1.1/§9.3, and all protocol/world tests.
+`jx2-world` `111/111` (`7` unit + `104` integration), `cargo test --workspace`
+`107` groups / `995` passed / `0` failed, scoped fmt & clippy `-D warnings`
+clean on `jx2-protocol` + `jx2-world`. Current FEAT-11 **54/47/1/6**; project
+**169/119/2/48**. Next: `TASK-11-06-05` re-review after user approval.

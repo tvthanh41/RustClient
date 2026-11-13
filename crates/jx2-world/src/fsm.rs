@@ -30,14 +30,32 @@ pub enum NpcDoing {
     Walk = 2,
     Run = 3,
     Jump = 4,
-    Skill = 5,
-    Magic = 6,
+    /// Dying state (`SendCommand(8)` at `VA 0x004a2a60`, `[+0x38f4] = 0x36`;
+    /// `KNpc::Paint` `0x004a151b` -> `0xa` `死亡`). Only `cmd 9` (`Corpse`) exits.
+    Death = 5,
+    /// Corpse / post-death wait state (`SendCommand(9)` at `VA 0x004a3f30`;
+    /// `KNpc::Paint` `0x004a153d` -> `0xa` `死亡`; `CanChangeDoing` rejects all
+    /// external commands until internal `OnDoing(6)` revive completes).
+    Corpse = 6,
+    /// Attack/skill windup (`SendCommand(3/0x19)` -> `0x004a3d00`, transitions
+    /// into `Cast` (`8`) via `0x004a6b32`; `KNpc::Paint` `0x004a1827` -> `0xc` `攻击1`).
     Attack = 7,
-    Sit = 8,
+    /// Skill cast release (`0x004a3e50`, `KSkill::Cast`; `KNpc::Paint` shares
+    /// `0x004a1827` -> `0xc` `攻击1`). Previously mislabeled `Sit`.
+    Cast = 8,
+    /// Hurt stagger (`SendCommand(10)` at `VA 0x004a3ff0`; `KNpc::Paint`
+    /// `0x004a2058` -> `0x5` `被击`).
     Hurt = 9,
-    Death = 10,
-    Defense = 11,
-    Idle = 12,
+    /// Knockdown (`SendCommand(11)` at `VA 0x004a4040`, `[+0x38f4] = 0x36`;
+    /// `KNpc::Paint` `0x004a207a` -> `0x9` `击倒`). Transitions through `GetUp` (`11`)
+    /// when `[+0x33a0] == 0xb`. Previously mislabeled `Death`.
+    Knockdown = 10,
+    /// Getting up from knockdown (`0x004a40b0`, `[+0x38f4] = 0x1b`; `KNpc::Paint`
+    /// `0x004a209c` -> `0xb` `爬起`). Previously mislabeled `Defense`.
+    GetUp = 11,
+    /// Secondary hurt/flinch (`0x004a56e0`, `[+0x38f4] = (i16)[+0x3902]`; `KNpc::Paint`
+    /// `0x004a20be` -> `0x5` `被击`). Previously mislabeled `Idle`.
+    Hurt2 = 12,
     SpecialSkill = 13,
     Special1 = 14,
     Special2 = 15,
@@ -67,14 +85,14 @@ impl NpcDoing {
             2 => Self::Walk,
             3 => Self::Run,
             4 => Self::Jump,
-            5 => Self::Skill,
-            6 => Self::Magic,
+            5 => Self::Death,
+            6 => Self::Corpse,
             7 => Self::Attack,
-            8 => Self::Sit,
+            8 => Self::Cast,
             9 => Self::Hurt,
-            10 => Self::Death,
-            11 => Self::Defense,
-            12 => Self::Idle,
+            10 => Self::Knockdown,
+            11 => Self::GetUp,
+            12 => Self::Hurt2,
             13 => Self::SpecialSkill,
             14 => Self::Special1,
             15 => Self::Special2,
@@ -104,20 +122,23 @@ impl NpcDoing {
     /// Semantic mapping from the 29 game simulation states (`NpcDoing`) to physical
     /// animation actions (`LogicalAction`) in `jx2_render::npcres`.
     ///
-    /// This is a client gameplay-to-animation approximation informed by shared paint-handler
-    /// targets in the `KNpc::Paint` switch table at `VA 0x004a2574` in `z_unpacked.exe`:
-    /// - Entry 7 (`Attack`) and Entry 8 (`Sit`) share handler `0x004a1827` -> `LogicalAction::Attack1`.
+    /// Grounded in `KNpc::Paint` (`VA 0x004a2574`) and `\settings\npcres\基本动作表.txt`:
+    /// - Entry 5 (`Death`) and Entry 6 (`Corpse`) set `0xa` (`死亡`) -> `LogicalAction::Death`.
+    /// - Entry 7 (`Attack`) and Entry 8 (`Cast`) share handler `0x004a1827` (`0xc` `攻击1`) -> `LogicalAction::Attack1`.
+    /// - Entry 9 (`Hurt`, `0x004a2058`) and Entry 12 (`Hurt2`, `0x004a20be`) set `0x5` (`被击`) -> `LogicalAction::Hurt`.
+    /// - Entry 10 (`Knockdown`, `0x004a207a`) sets `0x9` (`击倒`) -> `LogicalAction::Knockdown`.
+    /// - Entry 11 (`GetUp`, `0x004a209c`) sets `0xb` (`爬起`) -> `LogicalAction::GetUp`.
     /// - Entry 20 (`Revive`) and Entry 22 (`MovePos`) share handler `0x004a1567` -> `LogicalAction::GetUp`.
     /// - Entry 23 (`KnockBack`) and Entry 24 (`Drag`) share handler `0x004a15fc` -> `LogicalAction::Knockback`.
     /// - Entry 13 (`SpecialSkill`) and Entry 27 (`RunAttackMagic`) share handler `0x004a1697` -> `LogicalAction::Attack1`.
     /// - Entry 18 (`ManyAttack`) and Entry 26 (`None2`) share handler `0x004a21c0` -> `LogicalAction::Attack2`.
     /// - `Jump` maps to `LogicalAction::Run` as an approximation; its switch
     ///   destination `0x004a14e8` differs from Run's `0x004a14b5`.
-    /// - `Stall`, `Idle`, and `Pet` map to `LogicalAction::NormalStand`.
+    /// - `Stall` and `Pet` map to `LogicalAction::NormalStand`.
     ///
     /// This enum value is the metadata key: `TASK-11-06-04` converts each action's real clip
     /// duration into FSM ticks in [`crate::action_duration`], and clip selection itself stays
-    /// in [`crate::visual_action`]. Verified visual parity of these mappings is still open
+    /// in [`crate::visual_action`]. Full visual parity for states `13..=28` stays open
     /// (`TODO(FEAT-11-06-ANIM)`).
     #[inline]
     pub fn to_logical_action(self) -> LogicalAction {
@@ -127,23 +148,22 @@ impl NpcDoing {
             Self::Walk => LogicalAction::Walk,
             Self::Run => LogicalAction::Run,
             Self::Jump => LogicalAction::Run,
-            Self::Skill
-            | Self::Magic
+            Self::Death | Self::Corpse => LogicalAction::Death,
+            Self::Attack
+            | Self::Cast
             | Self::SpecialSkill
             | Self::RunAttack
             | Self::RunAttackMagic => LogicalAction::Attack1,
-            Self::Attack | Self::Sit => LogicalAction::Attack1, // 0x004a1827 shared handler
-            Self::ManyAttack | Self::None2 => LogicalAction::Attack2, // 0x004a21c0 shared handler
+            Self::ManyAttack | Self::None2 => LogicalAction::Attack2,
             Self::Special1
             | Self::Special2
             | Self::Special3
             | Self::Special4
             | Self::JumpAttack => LogicalAction::CritAttack,
-            Self::Stall | Self::Idle | Self::Pet => LogicalAction::NormalStand,
-            Self::Hurt => LogicalAction::Hurt,
-            Self::Death => LogicalAction::Death,
-            Self::Defense => LogicalAction::Block,
-            Self::Revive | Self::MovePos => LogicalAction::GetUp, // 0x004a1567 shared handler
+            Self::Stall | Self::Pet => LogicalAction::NormalStand,
+            Self::Hurt | Self::Hurt2 => LogicalAction::Hurt,
+            Self::Knockdown => LogicalAction::Knockdown,
+            Self::GetUp | Self::Revive | Self::MovePos => LogicalAction::GetUp,
             Self::KnockBack | Self::Drag => LogicalAction::Knockback,
         }
     }
@@ -200,12 +220,12 @@ pub enum NpcCommand {
         target_mps_x: i32,
         target_mps_y: i32,
     },
-    Sit,
-    Skill {
-        skill_id: u16,
-        skill_level: u8,
-        target_x: i32,
-        target_y: i32,
+    /// `SendCommand(8)` (`FUN_004a2a60`): enters `NpcDoing::Death (5)`.
+    Death {
+        frames: Option<u16>,
+    },
+    /// `SendCommand(9)` (`FUN_004a3f30`): enters `NpcDoing::Corpse (6)`.
+    Corpse {
         frames: Option<u16>,
     },
     Attack {
@@ -213,7 +233,10 @@ pub enum NpcCommand {
         target_y: i32,
         frames: Option<u16>,
     },
-    Magic {
+    /// `KSkill::Cast` execution (`0x004a3e50`): enters `NpcDoing::Cast (8)`.
+    Cast {
+        skill_id: u16,
+        skill_level: u8,
         target_x: i32,
         target_y: i32,
         frames: Option<u16>,
@@ -222,7 +245,8 @@ pub enum NpcCommand {
         /// Full 32-bit `param_y` from the client (`[+0x38f4]`).
         frames: u32,
     },
-    Death {
+    /// `SendCommand(11)` (`FUN_004a4040`): enters `NpcDoing::Knockdown (10)`.
+    Knockdown {
         frames: Option<u16>,
     },
     Revive {
@@ -239,14 +263,15 @@ pub enum NpcCommand {
 /// can interrupt the active state (`CanChangeDoing` at `VA 0x0049ee20..0x0049ee75`).
 ///
 /// Grounded in disassembly of `z_unpacked.exe`:
-/// - `Death` is absolute terminal state: blocks ALL commands except `Revive`.
-/// - `Death` command always interrupts any non-death state (`VA 0x0049ee64`).
-/// - `Skill` (`m_Doing == 5`) at `VA 0x0049ee3f`: permits ONLY `Hurt` (`cmd == Hurt`),
-///   rejecting voluntary actions, knockback, and displacement (`VA 0x0049ee48..0x0049ee5d`).
-/// - `Magic` (`m_Doing == 6`) at `VA 0x0049ee54`: completely uninterruptible during cast
-///   (`VA 0x0049ee5d` unconditionally returns 0).
-/// - `Hurt` (`m_Doing == 9`): while actively staggering (`cur_frame < total_frames`),
-///   voluntary movement/attack commands are blocked.
+/// - `Death` (`m_Doing == 5`, `VA 0x0049ee3f..0x0049ee4c`): permits ONLY `Corpse` (`cmd == 9`),
+///   rejecting all other commands (including repeated `Death`, `Hurt`, `Knockdown`, moves).
+/// - `Corpse` (`m_Doing == 6`, `VA 0x0049ee4e..0x0049ee5d`): unconditionally returns `false`;
+///   exits only via internal `OnDoing(6)` completion (`VA 0x004a6ca0`).
+/// - `Death` (`cmd 8`) and `Corpse` (`cmd 9`) unconditionally return `true` from any other state
+///   (`VA 0x0049ee64..0x0049ee75`).
+/// - `Hurt` (`cmd 10`) and `Knockdown` (`cmd 11`) interrupt active non-terminal states.
+/// - Stagger/recovery states (`Hurt`, `Knockdown`, `GetUp`, `Hurt2`): while active
+///   (`cur_frame < total_frames.max(1)`), voluntary movement/attack commands are blocked.
 /// - Forced movement (`KnockBack`, `Drag`, `Jump`): while displacement is active
 ///   (`target_mps_active`), voluntary movement commands are blocked.
 pub fn can_change_doing(
@@ -256,32 +281,59 @@ pub fn can_change_doing(
     target_mps_active: bool,
     cmd: &NpcCommand,
 ) -> bool {
-    // Death is absolute terminal state: blocks ALL commands except Revive.
+    let is_death_cmd = matches!(
+        cmd,
+        NpcCommand::Death { .. }
+            | NpcCommand::Action {
+                doing: NpcDoing::Death,
+                ..
+            }
+    );
+    let is_corpse_cmd = matches!(
+        cmd,
+        NpcCommand::Corpse { .. }
+            | NpcCommand::Action {
+                doing: NpcDoing::Corpse,
+                ..
+            }
+    );
+
+    // VA 0x0049ee3f..0x0049ee4c: when m_Doing == 5 (Death), ONLY cmd 9 (Corpse) returns 1.
     if current_doing == NpcDoing::Death {
-        return matches!(cmd, NpcCommand::Revive { .. });
+        return is_corpse_cmd;
     }
 
-    // Skill casting (m_Doing == 5) at VA 0x0049ee3f..0x0049ee4c:
-    // allows ONLY Hurt (cmd == 9), and rejects everything else (including Death and KnockBack).
-    if current_doing == NpcDoing::Skill && cur_frame < total_frames.max(1) {
-        return matches!(cmd, NpcCommand::Hurt { .. });
-    }
-
-    // Magic casting (m_Doing == 6) at VA 0x0049ee4e..0x0049ee5f:
-    // unconditionally returns 0 (uninterruptible by damage, death, knockback, or voluntary commands).
-    if current_doing == NpcDoing::Magic && cur_frame < total_frames.max(1) {
+    // VA 0x0049ee4e..0x0049ee5d: when m_Doing == 6 (Corpse), CanChangeDoing always returns 0.
+    if current_doing == NpcDoing::Corpse {
         return false;
     }
 
-    // Death (cmd 8) and Hurt (cmd 9) unconditionally interrupt all other states (VA 0x0049ee64..0x0049ee70).
-    if matches!(cmd, NpcCommand::Death { .. } | NpcCommand::Hurt { .. }) {
+    // VA 0x0049ee64..0x0049ee75: cmd 8 (Death) and cmd 9 (Corpse) always return 1
+    // from any state outside {5, 6}.
+    if is_death_cmd || is_corpse_cmd {
         return true;
     }
 
-    // While Hurt is actively staggering the entity (cur_frame < total_frames):
-    // voluntary actions (Walk, Run, Jump, Sit, Attack, Skill, Magic, Stand) are blocked.
-    // Consecutive Hurt is handled above; KnockBack and Revive are allowed.
-    if current_doing == NpcDoing::Hurt && cur_frame < total_frames.max(1) {
+    // Incoming Hurt (cmd 10) / Knockdown (cmd 11) interrupt other active states.
+    if matches!(
+        cmd,
+        NpcCommand::Hurt { .. }
+            | NpcCommand::Knockdown { .. }
+            | NpcCommand::Action {
+                doing: NpcDoing::Hurt | NpcDoing::Knockdown,
+                ..
+            }
+    ) {
+        return true;
+    }
+
+    // While actively staggered, knocked down, or getting up, voluntary movement/attack
+    // commands are blocked until recovery finishes.
+    if matches!(
+        current_doing,
+        NpcDoing::Hurt | NpcDoing::Knockdown | NpcDoing::GetUp | NpcDoing::Hurt2
+    ) && cur_frame < total_frames.max(1)
+    {
         return matches!(
             cmd,
             NpcCommand::KnockBack { .. } | NpcCommand::Revive { .. }

@@ -212,14 +212,14 @@ fn relation_branches_preserve_verified_values() {
 
     // Either kind raw `6` with target raw `m_Doing` `5`/`6` returns raw `0x10`.
     // Arm raw 5: the viewer is kind 6, the target (a Player) has raw doing 5.
-    let player_doing_5 = test_entity(NpcKind::Player, NpcDoing::Skill, 0x31);
+    let player_doing_5 = test_entity(NpcKind::Player, NpcDoing::Death, 0x31);
     let kind6_viewer = test_entity(NpcKind::Dialoger, NpcDoing::Stand, 0x33);
     assert_eq!(
         evaluate_verified_prefix(Some(&kind6_viewer), Some(&player_doing_5), &ctx),
         RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_TARGET_DOING_5_6))
     );
     // Arm raw 6: the target is kind 6 and has raw doing 6.
-    let dialoger_doing_6 = test_entity(NpcKind::Dialoger, NpcDoing::Magic, 0x34);
+    let dialoger_doing_6 = test_entity(NpcKind::Dialoger, NpcDoing::Corpse, 0x34);
     assert_eq!(
         evaluate_verified_prefix(Some(&viewer), Some(&dialoger_doing_6), &ctx),
         RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_TARGET_DOING_5_6))
@@ -346,13 +346,13 @@ fn viewer_doing_raw_5_or_6_returns_raw_1_before_kind6_gate() {
     let ctx = RelationContext::without_peace(0, 0);
     let neutral = RelationOutcome::Raw(RelationRaw(RELATION_RAW_OBSERVED_NEUTRAL));
 
-    // (viewer doing, label); raw 5 = NpcDoing::Skill, raw 6 = NpcDoing::Magic.
-    for (viewer_doing, label) in [(NpcDoing::Skill, "raw 5"), (NpcDoing::Magic, "raw 6")] {
+    // (viewer doing, label); raw 5 = NpcDoing::Death, raw 6 = NpcDoing::Corpse.
+    for (viewer_doing, label) in [(NpcDoing::Death, "raw 5"), (NpcDoing::Corpse, "raw 6")] {
         let viewer = test_entity(NpcKind::Player, viewer_doing, 0x51);
         let standing_dialoger = test_entity(NpcKind::Dialoger, NpcDoing::Stand, 0x52);
         let standing_player = test_entity(NpcKind::Player, NpcDoing::Stand, 0x53);
-        let dialoger_doing_5 = test_entity(NpcKind::Dialoger, NpcDoing::Skill, 0x54);
-        let dialoger_doing_6 = test_entity(NpcKind::Dialoger, NpcDoing::Magic, 0x55);
+        let dialoger_doing_5 = test_entity(NpcKind::Dialoger, NpcDoing::Death, 0x54);
+        let dialoger_doing_6 = test_entity(NpcKind::Dialoger, NpcDoing::Corpse, 0x55);
 
         // Gate wins over the kind-6 gate (`0x40` / `0x10` before the fix).
         for target in [
@@ -387,7 +387,7 @@ fn viewer_doing_raw_5_or_6_returns_raw_1_before_kind6_gate() {
             "viewer {label} with no target must stay ConservativeUnknown"
         );
         let target_same_doing = match viewer_doing {
-            NpcDoing::Skill => &dialoger_doing_5,
+            NpcDoing::Death => &dialoger_doing_5,
             _ => &dialoger_doing_6,
         };
         assert_eq!(
@@ -405,8 +405,8 @@ fn viewer_doing_raw_5_or_6_returns_raw_1_before_kind6_gate() {
     // Controls: a `Stand` viewer must NOT trigger the new gate (kind-6 gate unchanged).
     let stand_viewer = test_entity(NpcKind::Player, NpcDoing::Stand, 0x61);
     let standing_dialoger = test_entity(NpcKind::Dialoger, NpcDoing::Stand, 0x62);
-    let dialoger_doing_5 = test_entity(NpcKind::Dialoger, NpcDoing::Skill, 0x63);
-    let dialoger_doing_6 = test_entity(NpcKind::Dialoger, NpcDoing::Magic, 0x64);
+    let dialoger_doing_5 = test_entity(NpcKind::Dialoger, NpcDoing::Death, 0x63);
+    let dialoger_doing_6 = test_entity(NpcKind::Dialoger, NpcDoing::Corpse, 0x64);
     assert_eq!(
         evaluate_verified_prefix(Some(&stand_viewer), Some(&standing_dialoger), &ctx),
         RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_GATE_DEFAULT))
@@ -442,8 +442,8 @@ fn peace_bytes_do_not_override_kind6_gate_or_fabricate_neutral() {
 
     let viewer = test_entity(NpcKind::Player, NpcDoing::Stand, 0x71);
     let standing_dialoger = test_entity(NpcKind::Dialoger, NpcDoing::Stand, 0x72);
-    let dialoger_doing_5 = test_entity(NpcKind::Dialoger, NpcDoing::Skill, 0x73);
-    let dialoger_doing_6 = test_entity(NpcKind::Dialoger, NpcDoing::Magic, 0x74);
+    let dialoger_doing_5 = test_entity(NpcKind::Dialoger, NpcDoing::Death, 0x73);
+    let dialoger_doing_6 = test_entity(NpcKind::Dialoger, NpcDoing::Corpse, 0x74);
     let dialoger_viewer = test_entity(NpcKind::Dialoger, NpcDoing::Stand, 0x75);
     let other_player = test_entity(NpcKind::Player, NpcDoing::Stand, 0x76);
     let monster = test_entity(NpcKind::Monster, NpcDoing::Stand, 0x77);

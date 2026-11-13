@@ -570,9 +570,12 @@ impl WorldState {
     /// - For movement states (`Walk`, `Run`, `Jump`, `MovePos`, `KnockBack`, `Drag`), executes
     ///   `move_one_step` and updates `spatial` and `region_slot` via `set_entity_subcell_pos`.
     ///   Transitions to `NpcDoing::Stand` upon arrival.
-    /// - For timed states (`Attack`, `Skill`, `Magic`, `Hurt`, etc.), automatically transitions
-    ///   to `NpcDoing::Stand` when `cur_frame >= total_frames`.
-    /// - For terminal states (`Death`), pins `cur_frame` at `total_frames`.
+    /// - For timed states (`Attack`, `Cast`, `Hurt`, `GetUp`, `Hurt2`, `Special*`, `Revive`),
+    ///   transitions to `NpcDoing::Stand` when `cur_frame >= total_frames`.
+    /// - For `Knockdown` (`10`), transitions into `NpcDoing::GetUp` (`11`, `0x1b = 27` frames)
+    ///   when `cur_frame >= total_frames` (`VA 0x004a6c75..0x004a6c86 -> 0x004a40b0`).
+    /// - For terminal states (`Death` `5`, `Corpse` `6`), holds state and clamps `cur_frame`
+    ///   instead of returning to `Stand` (`0x004a6c62` skips `OnStand` for `5`).
     pub fn step_entity_fsm(&mut self, key: EntityKey) -> Result<(), WorldError> {
         let (target, speed, is_movement) = {
             let entity = self.entities.get(key).ok_or(WorldError::InvalidEntityId)?;
@@ -649,10 +652,10 @@ impl WorldState {
                 .ok_or(WorldError::InvalidEntityId)?;
             match entity.doing {
                 NpcDoing::Attack
-                | NpcDoing::Skill
-                | NpcDoing::Magic
-                | NpcDoing::Defense
-                | NpcDoing::Idle
+                | NpcDoing::Cast
+                | NpcDoing::Hurt
+                | NpcDoing::GetUp
+                | NpcDoing::Hurt2
                 | NpcDoing::SpecialSkill
                 | NpcDoing::Special1
                 | NpcDoing::Special2
@@ -671,21 +674,25 @@ impl WorldState {
                         entity.total_frames = 0;
                     }
                 }
-                NpcDoing::Hurt => {
+                NpcDoing::Knockdown => {
                     entity.cur_frame += 1;
                     let total = entity.total_frames.max(1);
                     if entity.cur_frame >= total {
-                        entity.doing = NpcDoing::Stand;
+                        // VA 0x004a6c75..0x004a6c86 -> 0x004a40b0: transitions Knockdown (10)
+                        // into GetUp (11) with literal 0x1b (27) frames.
+                        entity.doing = NpcDoing::GetUp;
                         entity.cur_frame = 0;
-                        entity.total_frames = 0;
+                        entity.total_frames = 0x1b;
                     }
                 }
                 NpcDoing::Death => {
                     let total = entity.total_frames.max(1);
                     entity.cur_frame = (entity.cur_frame + 1).min(total);
                 }
+                NpcDoing::Corpse => {
+                    entity.cur_frame = (entity.cur_frame + 1).min(entity.total_frames);
+                }
                 NpcDoing::Stand
-                | NpcDoing::Sit
                 | NpcDoing::Stall
                 | NpcDoing::Pet
                 | NpcDoing::None

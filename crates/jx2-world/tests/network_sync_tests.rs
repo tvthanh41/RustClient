@@ -1395,8 +1395,8 @@ fn remote_0x25_walks_or_snaps_by_threshold() {
         NpcDoing::Stand
     );
 
-    // dir is not applied while casting; life still is.
-    set_doing(&mut world, 10, NpcDoing::Skill);
+    // dir is not applied while Death / Corpse (`m_Doing == 5 || 6`); life still is.
+    set_doing(&mut world, 10, NpcDoing::Death);
     world
         .get_mut(world.get_by_dw_id(10).unwrap())
         .unwrap()
@@ -1409,7 +1409,7 @@ fn remote_0x25_walks_or_snaps_by_threshold() {
     );
     let entity = world.get(world.get_by_dw_id(10).unwrap()).unwrap();
     assert_eq!(entity.life_percent, 55);
-    assert_eq!(entity.dir, 13, "dir must not change during Skill");
+    assert_eq!(entity.dir, 13, "dir must not change during Death");
 
     // Snap gates: entity flags bit 0x10, attribute 0xc1 bit 0x8 and an unlinked region.
     set_doing(&mut world, 10, NpcDoing::None);
@@ -1566,20 +1566,20 @@ fn remove_sync_spares_local_player_and_death_keeps_entity() {
         "0x2a must ignore non-local entities"
     );
 
-    // Remote death arrives through 0x26 command 11 (SetDoing(10)).
+    // Remote knockdown arrives through 0x26 command 11 (SetDoing(10)).
     deliver(
         &mut world,
         &mut handler,
-        command(9, NpcCommandKind::Death, 0, 0, 0, None),
+        command(9, NpcCommandKind::Knockdown, 0, 0, 0, None),
         6,
     );
     let key = world
         .get_by_dw_id(9)
         .expect("command 11 must keep the entity");
-    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Death);
-    assert_eq!(world.entity_count(), 2, "death never removes an entity");
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Knockdown);
+    assert_eq!(world.entity_count(), 2, "knockdown never removes an entity");
 
-    // 0x2a on the local player runs command 8: doing 5, 0x36 frames, life = 1.
+    // 0x2a on the local player runs command 8: doing 5 (Death), 0x36 frames, life = 1.
     deliver(
         &mut world,
         &mut handler,
@@ -1587,7 +1587,7 @@ fn remove_sync_spares_local_player_and_death_keeps_entity() {
         7,
     );
     let local = world.get(world.local_player.unwrap()).unwrap();
-    assert_eq!(local.doing, NpcDoing::Skill);
+    assert_eq!(local.doing, NpcDoing::Death);
     assert_eq!(local.life_percent, 1);
     assert_eq!(local.total_frames, 0x36);
     assert_ne!(local.entity_flags & 0x80, 0);
@@ -1898,16 +1898,16 @@ fn command_and_secondary_syncs_dispatch_fsm_commands() {
     assert_eq!(local.last_skill_id, 7);
     assert_eq!(local.last_skill_level, 3);
 
-    // 0x26 cmd 8 -> SetDoing(5), 0x36 frames, life attribute 2 = 1, attr 0xc1 = 0.
+    // 0x26 cmd 8 -> SetDoing(5) (`Death`), 0x36 frames, life attribute 2 = 1, attr 0xc1 = 0.
     set_doing(&mut world, 20, NpcDoing::Stand);
     deliver(
         &mut world,
         &mut handler,
-        command(20, NpcCommandKind::LocalDeath, 0, 0, 0, None),
+        command(20, NpcCommandKind::Death, 0, 0, 0, None),
         4,
     );
     let entity = world.get(world.get_by_dw_id(20).unwrap()).unwrap();
-    assert_eq!(entity.doing, NpcDoing::Skill);
+    assert_eq!(entity.doing, NpcDoing::Death);
     assert_eq!(entity.total_frames, 0x36);
     assert_eq!(entity.life_percent, 1);
     assert_ne!(entity.entity_flags & 0x80, 0);
@@ -2488,11 +2488,11 @@ fn cmd8_death_cast_clears_attr_c2_and_map_z() {
     deliver(
         &mut world,
         &mut handler,
-        command(8, NpcCommandKind::LocalDeath, 0, 0, 0, None),
+        command(8, NpcCommandKind::Death, 0, 0, 0, None),
         1,
     );
     let entity = world.get(remote).unwrap();
-    assert_eq!(entity.doing, NpcDoing::Skill);
+    assert_eq!(entity.doing, NpcDoing::Death);
     assert_eq!(entity.total_frames, 0x36);
     assert_eq!(entity.life_percent, 1);
     assert_eq!(entity.attr_c1, 0);
@@ -2525,7 +2525,7 @@ fn cmd8_death_cast_clears_attr_c2_and_map_z() {
         2,
     );
     let entity = world.get(local).unwrap();
-    assert_eq!(entity.doing, NpcDoing::Skill);
+    assert_eq!(entity.doing, NpcDoing::Death);
     assert_eq!(entity.total_frames, 0x36);
     assert_eq!(entity.life_percent, 1);
     assert_eq!(entity.attr_c1, 0);
@@ -2570,7 +2570,7 @@ fn cmd8_detached_entity_resets_to_stand_without_effects() {
     deliver(
         &mut world,
         &mut handler,
-        command(8, NpcCommandKind::LocalDeath, 0, 0, 0, None),
+        command(8, NpcCommandKind::Death, 0, 0, 0, None),
         1,
     );
     let entity = world.get(remote).unwrap();
@@ -2629,17 +2629,17 @@ fn cmd8_is_idempotent_and_preserves_dir() {
     deliver(
         &mut world,
         &mut handler,
-        command(8, NpcCommandKind::LocalDeath, 0, 0, 0, None),
+        command(8, NpcCommandKind::Death, 0, 0, 0, None),
         1,
     );
     deliver(
         &mut world,
         &mut handler,
-        command(8, NpcCommandKind::LocalDeath, 0, 0, 0, None),
+        command(8, NpcCommandKind::Death, 0, 0, 0, None),
         2,
     );
     let entity = world.get(remote).unwrap();
-    assert_eq!(entity.doing, NpcDoing::Skill);
+    assert_eq!(entity.doing, NpcDoing::Death);
     assert_eq!(entity.total_frames, 0x36);
     assert_eq!(entity.cur_frame, 0);
     assert_eq!(entity.attr_c2, 0);
@@ -3102,7 +3102,7 @@ fn npc_normal_initial_command_keeps_explicit_durations() {
     let mut world = test_world();
     let mut handler = WorldSyncHandler::default();
 
-    // state_byte 5 -> command 8 (`Skill`): `FUN_004a2a60` stores the literal 0x36.
+    // state_byte 5 -> command 8 (`Death`): `FUN_004a2a60` stores the literal 0x36.
     deliver(
         &mut world,
         &mut handler,
@@ -3112,7 +3112,7 @@ fn npc_normal_initial_command_keeps_explicit_durations() {
     let key = world.get_by_dw_id(600).expect("entity 600");
     let entity = world.get(key).unwrap();
     assert_eq!(entity.initial_command_id, 8);
-    assert_eq!(entity.doing, NpcDoing::Skill);
+    assert_eq!(entity.doing, NpcDoing::Death);
     assert_eq!(entity.total_frames, 0x36, "cmd 8 keeps its literal 0x36");
     assert_eq!(
         entity.duration_fallbacks, 0,
@@ -3120,11 +3120,13 @@ fn npc_normal_initial_command_keeps_explicit_durations() {
     );
 
     // Conflicting prepared metadata must not override the explicit command-8 budget.
+    // Force Reset/Stand first because CanChangeDoing keeps m_Doing == 5 rejecting cmd 8.
+    set_doing(&mut world, 600, NpcDoing::Stand);
     world.prepare_action_durations(
         key,
         &[jx2_world::VisualClipMetadata {
-            action: jx2_render::LogicalAction::Attack1,
-            clip_name: "攻击01".to_string(),
+            action: jx2_render::LogicalAction::Death,
+            clip_name: "死亡01".to_string(),
             num_frames: 9,
             frame_interval_ms: 155.55556,
             total_duration_ms: 1400.0,
@@ -3144,7 +3146,7 @@ fn npc_normal_initial_command_keeps_explicit_durations() {
     );
     assert_eq!(entity.duration_fallbacks, 0);
 
-    // state_byte 10 -> command 11 (`Death`): `FUN_004a4040` stores the same literal 0x36.
+    // state_byte 10 -> command 11 (`Knockdown`): `FUN_004a4040` stores the literal 0x36.
     deliver(
         &mut world,
         &mut handler,
@@ -3153,18 +3155,18 @@ fn npc_normal_initial_command_keeps_explicit_durations() {
     );
     let entity = world.get(world.get_by_dw_id(601).unwrap()).unwrap();
     assert_eq!(entity.initial_command_id, 11);
-    assert_eq!(entity.doing, NpcDoing::Death);
+    assert_eq!(entity.doing, NpcDoing::Knockdown);
     assert_eq!(entity.total_frames, 0x36, "cmd 11 keeps its literal 0x36");
     assert_eq!(entity.duration_fallbacks, 0);
 
-    // `TASK-11-06-25`: conflicting prepared Death metadata (1400ms -> 26 ticks)
+    // `TASK-11-06-25`: conflicting prepared Knockdown metadata (1400ms -> 26 ticks)
     // must not override the explicit command-11 budget on the duplicate path.
-    let death_key = world.get_by_dw_id(601).expect("entity 601");
+    let knockdown_key = world.get_by_dw_id(601).expect("entity 601");
     world.prepare_action_durations(
-        death_key,
+        knockdown_key,
         &[jx2_world::VisualClipMetadata {
-            action: jx2_render::LogicalAction::Death,
-            clip_name: "死亡01".to_string(),
+            action: jx2_render::LogicalAction::Knockdown,
+            clip_name: "击倒01".to_string(),
             num_frames: 9,
             frame_interval_ms: 155.55556,
             total_duration_ms: 1400.0,
@@ -3180,20 +3182,20 @@ fn npc_normal_initial_command_keeps_explicit_durations() {
     let entity = world.get(world.get_by_dw_id(601).unwrap()).unwrap();
     assert_eq!(
         entity.total_frames, 0x36,
-        "prepared Death metadata cannot override the explicit cmd-11 budget"
+        "prepared Knockdown metadata cannot override the explicit cmd-11 budget"
     );
-    assert_eq!(entity.doing, NpcDoing::Death);
+    assert_eq!(entity.doing, NpcDoing::Knockdown);
     assert_eq!(entity.initial_command_id, 11);
     assert_eq!(entity.duration_fallbacks, 0);
     for _ in 0..30 {
-        world.step_entity_fsm(death_key).unwrap();
+        world.step_entity_fsm(knockdown_key).unwrap();
     }
-    let entity = world.get(death_key).unwrap();
-    assert_eq!(entity.doing, NpcDoing::Death);
+    let entity = world.get(knockdown_key).unwrap();
+    assert_eq!(entity.doing, NpcDoing::Knockdown);
     assert_eq!(entity.cur_frame, 30, "one consumed tick per FSM step");
     assert_eq!(
         entity.total_frames, 0x36,
-        "the conflicting-metadata Death budget stays at the literal 0x36 past 26 ticks"
+        "the conflicting-metadata Knockdown budget stays at the literal 0x36 past 26 ticks"
     );
 
     // state_byte 9 -> command 10 (`Hurt`): `FUN_004a3ff0` copies the full `param_y` dword
