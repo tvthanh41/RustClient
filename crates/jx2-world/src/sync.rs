@@ -20,7 +20,8 @@ use jx2_protocol::player::{RoleSex, S2cPlayerNormalSync};
 use jx2_render::coords::{mps_to_map, WorldMpsCoord};
 
 use crate::entity::{
-    EntityEquipment, EntityKey, FiveElementSeries, NpcKind, PlayerNormalSyncMirror, WorldEntity,
+    EntityEquipment, EntityKey, FiveElementSeries, LinkedEntityRef, NpcKind,
+    PlayerNormalSyncMirror, WorldEntity,
 };
 use crate::error::WorldError;
 use crate::fsm::{NpcCommand, NpcDoing};
@@ -433,6 +434,8 @@ impl WorldSyncHandler {
             // from the same `0x23` packet through the single shared mapping helpers
             // (`apply_player_fields` handles the update paths).
             player_normal_sync_mirror: player_normal_sync_mirror_from(p),
+            master: LinkedEntityRef::default(),
+            linked: LinkedEntityRef::default(),
         };
         // `+0x3d` state-flags word (Task-11-05-13): same helper as the update paths,
         // applied after the literal's `sex: p.sex` so bit `0x1` wins the sex byte.
@@ -544,6 +547,15 @@ impl WorldSyncHandler {
 
     /// Applies the fields shared by the `0x24` spawn and duplicate-update paths.
     fn apply_npc_normal(&mut self, world: &mut WorldState, key: EntityKey, p: &S2cNpcNormalSync) {
+        // Resolve `master_id` (`+0x72`) and `linked_npc_ids[0]` (`+0x5e`) before
+        // borrowing `world.get_mut(key)` (`VA 0x004e3ab0..0x004e3c47`).
+        let resolved_master_key = (p.master_id != 0)
+            .then(|| world.get_by_dw_id(p.master_id))
+            .flatten();
+        let resolved_linked_key = (p.linked_npc_ids[0] != 0)
+            .then(|| world.get_by_dw_id(p.linked_npc_ids[0]))
+            .flatten();
+
         let Some(entity) = world.get_mut(key) else {
             return;
         };
@@ -593,6 +605,23 @@ impl WorldSyncHandler {
                 0x4000_0000,
                 p.aux_flags_57_5d[0] & 1 != 0,
             );
+            // `VA 0x004e3ab0..0x004e3b21`: `kind == 13` stores `master_id` (`+0x72`)
+            // and resolves `master.key` via `SearchID`.
+            entity.master = LinkedEntityRef {
+                dw_id: p.master_id,
+                key: resolved_master_key,
+            };
+        } else if p.kind == 7 {
+            // `VA 0x004e3bc7..0x004e3c47`: `kind == 7` stores `master_id` (`+0x72`)
+            // in `[+0xb8]`/`[+0xb4]` and `linked_npc_ids[0]` (`+0x5e`) in `[+0x33e0]`.
+            entity.master = LinkedEntityRef {
+                dw_id: p.master_id,
+                key: resolved_master_key,
+            };
+            entity.linked = LinkedEntityRef {
+                dw_id: p.linked_npc_ids[0],
+                key: resolved_linked_key,
+            };
         }
 
         // `+0x3c` indexes the 29-entry table at `0x00875200`. Its values are `SendCommand`
@@ -634,6 +663,22 @@ impl WorldSyncHandler {
                         command_id,
                         "0x24 initial command id has no verified doing mapping"
                     );
+                }
+            }
+        }
+
+        // `VA 0x004e3a35..0x004e3aa9`: when a master spawns/updates with
+        // `linked_npc_ids`, back-patch `master.key` on any already-present
+        // `kind == 13` entity whose `master.dw_id == p.id`.
+        for &linked_dw_id in &p.linked_npc_ids {
+            if linked_dw_id == 0 {
+                break;
+            }
+            if let Some(pet_key) = world.get_by_dw_id(linked_dw_id) {
+                if let Some(pet) = world.get_mut(pet_key) {
+                    if pet.kind.to_raw() == 13 && pet.master.dw_id == p.id {
+                        pet.master.key = Some(key);
+                    }
                 }
             }
         }
@@ -1373,6 +1418,8 @@ impl WorldSyncHandler {
             // until the local player's own `0x23` fills theirs (default is correct for
             // non-`0x23` entities, requirement 10).
             player_normal_sync_mirror: PlayerNormalSyncMirror::default(),
+            master: LinkedEntityRef::default(),
+            linked: LinkedEntityRef::default(),
         };
 
         match world.spawn_entity(entity) {

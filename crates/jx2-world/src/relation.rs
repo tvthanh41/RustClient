@@ -26,12 +26,13 @@
 //!   `0x1` otherwise (`VA 0x00493ec9`), before any pet/master, camp, custom-camp
 //!   or peace check. (`viewer.kind == 5` jumps at `VA 0x00493545` ->
 //!   `VA 0x00494089` to check `+0xb4/+0xb8` master ownership, returning `0x20000`
-//!   vs `0x1`, which stays conservative unknown here.)
-//! - pet/summon/partner substitution (`VA 0x0049354f..0x004938c6`) runs only
-//!   when viewer or target has kind in `{4, 7, 13, 14}` and reads
-//!   `[npc+0xb4]`/`[npc+0xb8]` (`0x24 +0x72` `master_id`) and
-//!   `[npc+0x33e0]`/`[npc+0x33e4]` (`0x24 +0x5e` `linked_npc_ids[0]`), neither
-//!   of which is stored on `WorldEntity` yet (`TODO(FEAT-11-06-33)`).
+//!   vs `0x1`, handled by pet/master resolution).
+//! - pet/summon/partner substitution (`VA 0x0049354f..0x004938c6`) runs when
+//!   viewer or target has kind in `{4, 7, 13, 14}` and reads
+//!   `[npc+0xb4]`/`[npc+0xb8]` (`master`: `0x24 +0x72` `master_id`) and
+//!   `[npc+0x33e0]`/`[npc+0x33e4]` (`linked`: `0x24 +0x5e` `linked_npc_ids[0]`),
+//!   followed by repeated `self`, `viewer.doing in {5, 6}`, and `kind == 6`
+//!   checks (`VA 0x004938cb..0x00493924`) before `Player`-vs-`Player` `camp == 0`.
 //! - when both entities are `NpcKind::Player` (`5`), master substitution cannot
 //!   alter either kind, so control reaches `VA 0x00493925` directly and reads
 //!   `[npc+0xaa]` (`camp`, signed `i8` via `movsx`; `[npc+0xab]` `current_camp`
@@ -85,14 +86,14 @@
 //! fallback, after several earlier success returns. U-9 transfers to visibility
 //! in `TASK-11-06-06` and omitted from [`RelationContext`].
 //!
-//! Unmodeled post-prefix inputs (pet-master `+0xb4/+0xb8/+0x33e0/+0x33e4`, custom
+//! Unmodeled post-prefix inputs (custom
 //! camp `+0xb0`/`0x00a64e8c`, team `+0x5d78`, PK/duel `+0x5da0`/`+0x210..+0x212`,
 //! tong `+0x264`, and peace `[+0x39a5]`) map to [`RelationOutcome::ConservativeUnknown`],
-//! never fabricated into Ally/Enemy state (`TODO(FEAT-11-06-33)`, `TODO(FEAT-11-06-34)`, `TODO(FEAT-11-06-35)`, `TODO(FEAT-11-06-36)`).
+//! never fabricated into Ally/Enemy state (`TODO(FEAT-11-06-34)`, `TODO(FEAT-11-06-35)`, `TODO(FEAT-11-06-36)`).
 //! `WorldEntity.current_camp` (`[npc+0xab]`) is never read by `GetRelation`
 //! (`TODO(FEAT-11-06-09)` audits any remaining UI consumer).
 
-use crate::entity::{NpcKind, WorldEntity};
+use crate::entity::{EntityKey, LinkedEntityRef, NpcKind, WorldEntity};
 
 /// Raw `0x2`: self (`nIdx1 == nIdx2`), `VA 0x00493ed3`.
 pub const RELATION_RAW_SELF: u32 = 0x2;
@@ -123,6 +124,16 @@ pub const RELATION_RAW_TARGET_DOING_5_6: u32 = 0x10;
 /// including `10` (`NpcDoing::Knockdown`). Supersedes the obsolete kind-`6 = 0x8`
 /// claim.
 pub const RELATION_RAW_KIND6_GATE_DEFAULT: u32 = 0x40;
+/// Raw `0x8` at `VA 0x00494079` (target kind `13` when resolved viewer kind is in `0..=4`).
+pub const RELATION_RAW_KIND13_MONSTER_VIEWER: u32 = 0x8;
+/// Raw `0x2000` at `VA 0x00494082` (target kind `13` when resolved viewer kind is outside `0..=4`).
+pub const RELATION_RAW_KIND13_OTHER_VIEWER: u32 = 0x2000;
+/// Raw `0x20000` at `VA 0x004940af` (player/substituted-master viewer vs owned `kind == 7` pet).
+pub const RELATION_RAW_PET_OWNER_VIEWER: u32 = 0x20000;
+/// Raw `0x40000` at `VA 0x004940e0` (target kind `14` when resolved viewer kind is outside `0..=4`).
+pub const RELATION_RAW_KIND14_OTHER_VIEWER: u32 = 0x40000;
+/// Raw `0x80000` at `VA 0x004940e7` (kind `4`/`7`/`13`/`14` viewer vs its owning `Player` target).
+pub const RELATION_RAW_PET_VIEWING_OWNER: u32 = 0x80000;
 
 /// Static 16x16 kind relation matrix at `VA 0x008f8160` (file offset `0x4f8160`).
 ///
@@ -317,14 +328,47 @@ const RAW_DOING_6: u8 = 6;
 ///
 /// `current_camp` (`[npc+0xab]`) is never read by `KNpcSet::GetRelation` (it
 /// reads `camp` `[npc+0xaa]`, applied above for `Player`-vs-`Player` camp-zero
-/// gates). Remaining camp/master/team/PK/peace branches stay conservative
-/// unknown (`TODO(FEAT-11-06-33)`, `TODO(FEAT-11-06-34)`, `TODO(FEAT-11-06-35)`, `TODO(FEAT-11-06-36)`).
+/// gates). Remaining camp/team/PK/peace branches stay conservative
+/// unknown (`TODO(FEAT-11-06-34)`, `TODO(FEAT-11-06-35)`, `TODO(FEAT-11-06-36)`).
 #[must_use]
 pub fn evaluate_verified_prefix(
     viewer: Option<&WorldEntity>,
     target: Option<&WorldEntity>,
-    _ctx: &RelationContext,
+    ctx: &RelationContext,
 ) -> RelationOutcome {
+    evaluate_verified_prefix_with_lookup(viewer, target, ctx, |_| None)
+}
+
+#[inline]
+fn matches_linked_ref(link: LinkedEntityRef, candidate: &WorldEntity) -> bool {
+    link.dw_id != 0 && link.dw_id == candidate.dw_id && link.key == Some(candidate.key)
+}
+
+#[inline]
+fn resolve_linked_ref<'a, F>(link: LinkedEntityRef, lookup: &F) -> Option<&'a WorldEntity>
+where
+    F: Fn(EntityKey) -> Option<&'a WorldEntity>,
+{
+    let key = link.key?;
+    if link.dw_id == 0 {
+        return None;
+    }
+    let resolved = lookup(key)?;
+    (resolved.dw_id == link.dw_id).then_some(resolved)
+}
+
+/// Evaluates the verified `KNpcSet::GetRelation` prefix including generation-safe
+/// pet/master and linked-entity identity resolution via `lookup`.
+#[must_use]
+pub fn evaluate_verified_prefix_with_lookup<'a, F>(
+    viewer: Option<&'a WorldEntity>,
+    target: Option<&'a WorldEntity>,
+    _ctx: &RelationContext,
+    lookup: F,
+) -> RelationOutcome
+where
+    F: Fn(EntityKey) -> Option<&'a WorldEntity>,
+{
     let (viewer, target) = match (viewer, target) {
         (Some(viewer), Some(target)) => (viewer, target),
         _ => {
@@ -340,8 +384,7 @@ pub fn evaluate_verified_prefix(
 
     // Viewer `IsDoing(5) || IsDoing(6)` early return: `VA 0x004934d9..0x004934f5`
     // -> `VA 0x004940ee` (`mov eax, 1`). Runs after the self check and before the
-    // kind-`6` gate (`VA 0x004934ff`). Repeated after pet/master resolution at
-    // `VA 0x004938dd..0x004938f9` (not modelled here).
+    // kind-`6` gate (`VA 0x004934ff`).
     let viewer_doing_raw = viewer.doing.to_u8();
     if viewer_doing_raw == RAW_DOING_5 || viewer_doing_raw == RAW_DOING_6 {
         return RelationOutcome::Raw(RelationRaw(RELATION_RAW_OBSERVED_NEUTRAL));
@@ -369,18 +412,167 @@ pub fn evaluate_verified_prefix(
         }));
     }
 
+    // Viewer-side pet/master/linked-entity substitution (`VA 0x0049354f..0x0049381e`).
+    let mut resolved_viewer = viewer;
+    match viewer_kind_raw {
+        4 | 14 => {
+            if target_kind_raw == 5 && matches_linked_ref(viewer.linked, target) {
+                return RelationOutcome::Raw(RelationRaw(RELATION_RAW_PET_VIEWING_OWNER));
+            }
+            let Some(master) = resolve_linked_ref(viewer.linked, &lookup) else {
+                return RelationOutcome::ConservativeUnknown {
+                    reason: if viewer.linked.dw_id == 0 {
+                        "beyond verified prefix; camp/master/party/battlefield need downstream scope"
+                    } else {
+                        "missing or stale linked master; no hostility fabricated"
+                    },
+                };
+            };
+            resolved_viewer = master;
+        }
+        13 => {
+            let has_flag_40000000 = (viewer.entity_flags & 0x4000_0000) != 0;
+            if target_kind_raw == 5
+                && !has_flag_40000000
+                && matches_linked_ref(viewer.master, target)
+            {
+                return RelationOutcome::Raw(RelationRaw(RELATION_RAW_PET_VIEWING_OWNER));
+            }
+            let Some(master) = resolve_linked_ref(viewer.master, &lookup) else {
+                return RelationOutcome::ConservativeUnknown {
+                    reason: if viewer.master.dw_id == 0 {
+                        "beyond verified prefix; camp/master/party/battlefield need downstream scope"
+                    } else {
+                        "missing or stale pet master; no hostility fabricated"
+                    },
+                };
+            };
+            if has_flag_40000000 {
+                // `VA 0x004936bd..0x00493760` routes `target == master`, `0..=4`,
+                // and `Player` with `camp != 0` to `0x00493edd` / player PK gates.
+                if target.key == master.key
+                    || (0..=4).contains(&target_kind_raw)
+                    || (target_kind_raw == 5 && target.camp != 0)
+                {
+                    return RelationOutcome::ConservativeUnknown {
+                        reason: "beyond verified prefix; camp/master/party/battlefield need downstream scope",
+                    };
+                }
+            }
+            resolved_viewer = master;
+        }
+        7 => {
+            if target_kind_raw == 5 && matches_linked_ref(viewer.master, target) {
+                return RelationOutcome::Raw(RelationRaw(RELATION_RAW_PET_VIEWING_OWNER));
+            }
+            let Some(master) = resolve_linked_ref(viewer.master, &lookup) else {
+                return RelationOutcome::ConservativeUnknown {
+                    reason: if viewer.master.dw_id == 0 {
+                        "beyond verified prefix; camp/master/party/battlefield need downstream scope"
+                    } else {
+                        "missing or stale pet master; no hostility fabricated"
+                    },
+                };
+            };
+            resolved_viewer = master;
+        }
+        _ => {}
+    }
+
+    // Target-side substitution and kind 7/13/14 exits (`VA 0x0049381f..0x004938ca`).
+    let mut resolved_target = target;
+    let resolved_viewer_kind_raw = resolved_viewer.kind.to_raw();
+    match target_kind_raw {
+        4 => {
+            let Some(master) = resolve_linked_ref(target.linked, &lookup) else {
+                return RelationOutcome::ConservativeUnknown {
+                    reason: if target.linked.dw_id == 0 {
+                        "beyond verified prefix; camp/master/party/battlefield need downstream scope"
+                    } else {
+                        "missing or stale target linked master; no hostility fabricated"
+                    },
+                };
+            };
+            resolved_target = master;
+        }
+        14 => {
+            // `VA 0x00493885..0x0049389c` -> `VA 0x004940bf`.
+            return RelationOutcome::Raw(RelationRaw(
+                if (0..=4).contains(&resolved_viewer_kind_raw) {
+                    RELATION_RAW_OBSERVED_NEUTRAL
+                } else {
+                    RELATION_RAW_KIND14_OTHER_VIEWER
+                },
+            ));
+        }
+        13 => {
+            // `VA 0x0049389d..0x004938b4` -> `VA 0x00494061`.
+            return RelationOutcome::Raw(RelationRaw(
+                if (0..=4).contains(&resolved_viewer_kind_raw) {
+                    RELATION_RAW_KIND13_MONSTER_VIEWER
+                } else {
+                    RELATION_RAW_KIND13_OTHER_VIEWER
+                },
+            ));
+        }
+        7 => {
+            // `VA 0x004938b5..0x004938ca` -> `VA 0x00494089`: requires a valid
+            // resolved master identity (`+0xb4/+0xb8`). Unresolvable or stale
+            // master identities stay `ConservativeUnknown`.
+            let Some(_master) = resolve_linked_ref(target.master, &lookup) else {
+                return RelationOutcome::ConservativeUnknown {
+                    reason: if target.master.dw_id == 0 {
+                        "beyond verified prefix; camp/master/party/battlefield need downstream scope"
+                    } else {
+                        "missing or stale pet master; no hostility fabricated"
+                    },
+                };
+            };
+            return RelationOutcome::Raw(RelationRaw(
+                if matches_linked_ref(target.master, resolved_viewer) {
+                    RELATION_RAW_PET_OWNER_VIEWER
+                } else {
+                    RELATION_RAW_OBSERVED_NEUTRAL
+                },
+            ));
+        }
+        _ => {}
+    }
+
+    // Post-substitution repeated gates (`VA 0x004938cb..0x00493924`).
+    if resolved_viewer.key == resolved_target.key {
+        return RelationOutcome::Raw(RelationRaw(RELATION_RAW_SELF));
+    }
+
+    let resolved_viewer_doing_raw = resolved_viewer.doing.to_u8();
+    if resolved_viewer_doing_raw == RAW_DOING_5 || resolved_viewer_doing_raw == RAW_DOING_6 {
+        return RelationOutcome::Raw(RelationRaw(RELATION_RAW_OBSERVED_NEUTRAL));
+    }
+
+    let resolved_target_kind_raw = resolved_target.kind.to_raw();
+    let resolved_target_doing_raw = resolved_target.doing.to_u8();
+    let resolved_target_doing_5_or_6 =
+        resolved_target_doing_raw == RAW_DOING_5 || resolved_target_doing_raw == RAW_DOING_6;
+
+    if resolved_viewer_kind_raw == 6 || resolved_target_kind_raw == 6 {
+        if resolved_target_doing_5_or_6 {
+            return RelationOutcome::Raw(RelationRaw(RELATION_RAW_TARGET_DOING_5_6));
+        }
+        return RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_GATE_DEFAULT));
+    }
+
     // `VA 0x00493925..0x00493968`: `Player` (`5`) vs `Player` (`5`) camp-zero
     // checks using `[npc+0xaa]` (`camp`, signed `i8`), never `[npc+0xab]`.
-    if viewer_kind_raw == 5 && target_kind_raw == 5 {
-        if viewer.camp == 0 {
-            return RelationOutcome::Raw(RelationRaw(if target_doing_5_or_6 {
+    if resolved_viewer_kind_raw == 5 && resolved_target_kind_raw == 5 {
+        if resolved_viewer.camp == 0 {
+            return RelationOutcome::Raw(RelationRaw(if resolved_target_doing_5_or_6 {
                 RELATION_RAW_TARGET_DOING_5_6
             } else {
                 RELATION_RAW_OBSERVED_NEUTRAL
             }));
         }
-        if target.camp == 0 {
-            return RelationOutcome::Raw(RelationRaw(if target_doing_5_or_6 {
+        if resolved_target.camp == 0 {
+            return RelationOutcome::Raw(RelationRaw(if resolved_target_doing_5_or_6 {
                 RELATION_RAW_TARGET_DOING_5_6
             } else {
                 RELATION_RAW_PLAYER_CAMP_ZERO

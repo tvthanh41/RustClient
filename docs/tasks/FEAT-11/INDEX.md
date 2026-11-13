@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 61 | 51 | 0 | 10 |
+| 61 | 52 | 0 | 9 |
 
 Counts include primary tasks and sub-tasks. Update existing rows/counts; do not append task results, review summaries, test output, or status histories.
 
@@ -81,7 +81,7 @@ Counts include primary tasks and sub-tasks. Update existing rows/counts; do not 
 | [TASK-11-06-30](Task-11-06-30.md) | Duration unit-test repair | [x] Completed |
 | [TASK-11-06-31](Task-11-06-31.md) | Relation display-category rename | [x] Completed |
 | [TASK-11-06-32](Task-11-06-32.md) | General target-doing display names | [x] Completed |
-| [TASK-11-06-33](Task-11-06-33.md) | Pet/master and linked-entity relations | [ ] Planned |
+| [TASK-11-06-33](Task-11-06-33.md) | Pet/master and linked-entity relations | [x] Completed |
 | [TASK-11-06-34](Task-11-06-34.md) | Custom-camp and remaining kind routing | [ ] Planned |
 | [TASK-11-06-35](Task-11-06-35.md) | Team/PK/duel/tong relation predicates | [ ] Planned |
 | [TASK-11-06-36](Task-11-06-36.md) | Conditional peace and relation-tail coverage | [ ] Planned |

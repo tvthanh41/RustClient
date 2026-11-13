@@ -230,6 +230,17 @@ pub struct PlayerNormalSyncMirror {
     pub tong_name_id: u32,
 }
 
+/// Generation-safe link to an owning or linked world entity (`[KNpc+0xb4/+0xb8]`
+/// or `[KNpc+0x33e0/+0x33e4]`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LinkedEntityRef {
+    /// Server `dw_id` (`u32`) from `0x24` (`master_id` at `+0x72` or
+    /// `linked_npc_ids[0]` at `+0x5e`). `0` means unset.
+    pub dw_id: u32,
+    /// Resolved generational `EntityKey` (`None` when unresolved or missing).
+    pub key: Option<EntityKey>,
+}
+
 /// Client-side simulation state of a world entity (NPC, Player, Monster, Dialoger, etc.).
 #[derive(Debug, Clone)]
 pub struct WorldEntity {
@@ -414,6 +425,14 @@ pub struct WorldEntity {
     /// (`Task-11-05-02`); `Default` (all zeros) for entities that never received a
     /// `0x23`. The tail is **replaced** on every `0x23`, never accumulated.
     pub player_normal_sync_mirror: PlayerNormalSyncMirror,
+    /// Master identity (`[KNpc+0xb8]` `dw_id` + `[KNpc+0xb4]` resolved slot key),
+    /// written by `0x24` (`S2cNpcNormalSync`) for `kind == 7` (`Pet`) and
+    /// `kind == 13`, and back-patched when a `kind == 13` master spawns later.
+    pub master: LinkedEntityRef,
+    /// Linked-entity identity (`[KNpc+0x33e0]` `dw_id` + `[KNpc+0x33e4]` resolved
+    /// slot key), written by `0x24` (`linked_npc_ids[0]`) for `kind == 7` and
+    /// read by `GetRelation` for `kind == 4` and `kind == 14`.
+    pub linked: LinkedEntityRef,
 }
 
 impl WorldEntity {

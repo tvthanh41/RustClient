@@ -19,8 +19,8 @@ pub use action_duration::{
     DurationPreparation, ResolvedActionDuration, NPC_DOING_STATE_COUNT, SIMULATION_TICK_MS,
 };
 pub use entity::{
-    EntityEquipment, EntityKey, FiveElementSeries, NpcKind, NpcTemplate, PlayerNormalSyncMirror,
-    WorldEntity,
+    EntityEquipment, EntityKey, FiveElementSeries, LinkedEntityRef, NpcKind, NpcTemplate,
+    PlayerNormalSyncMirror, WorldEntity,
 };
 pub use error::{NpcResourceKind, NpcVisualError, PlayerPartKind, PlayerVisualError, WorldError};
 pub use fsm::{can_change_doing, NpcCommand, NpcDoing, DEFAULT_UNLINKED_ACTION_FRAMES};
@@ -42,10 +42,13 @@ pub use region::{
     DIR_WEST,
 };
 pub use relation::{
-    base_relation_value, display_category_for_raw, evaluate_verified_prefix, RelationContext,
-    RelationDisplay, RelationOutcome, RelationRaw, BASE_RELATION_TABLE,
-    RELATION_RAW_KIND6_GATE_DEFAULT, RELATION_RAW_OBSERVED_NEUTRAL, RELATION_RAW_PLAYER_CAMP_ZERO,
-    RELATION_RAW_SELF, RELATION_RAW_TARGET_DOING_5_6,
+    base_relation_value, display_category_for_raw, evaluate_verified_prefix,
+    evaluate_verified_prefix_with_lookup, RelationContext, RelationDisplay, RelationOutcome,
+    RelationRaw, BASE_RELATION_TABLE, RELATION_RAW_KIND13_MONSTER_VIEWER,
+    RELATION_RAW_KIND13_OTHER_VIEWER, RELATION_RAW_KIND14_OTHER_VIEWER,
+    RELATION_RAW_KIND6_GATE_DEFAULT, RELATION_RAW_OBSERVED_NEUTRAL, RELATION_RAW_PET_OWNER_VIEWER,
+    RELATION_RAW_PET_VIEWING_OWNER, RELATION_RAW_PLAYER_CAMP_ZERO, RELATION_RAW_SELF,
+    RELATION_RAW_TARGET_DOING_5_6,
 };
 pub use subworld::{window_9_coords, KSubWorld, ACTIVE_WINDOW_SIZE, POOL_SIZE};
 pub use sync::{

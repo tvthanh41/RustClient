@@ -217,6 +217,8 @@ impl WorldState {
             // Template-spawned entities carry no `0x23`; the mirror stays zeroed until
             // the local player's own `0x23` fills theirs (Task-11-05-02 requirement 10).
             player_normal_sync_mirror: PlayerNormalSyncMirror::default(),
+            master: Default::default(),
+            linked: Default::default(),
         };
 
         self.spawn_entity(entity)
@@ -453,6 +455,24 @@ impl WorldState {
     /// Looks up the generational `EntityKey` corresponding to a server `dw_id`.
     pub fn get_by_dw_id(&self, dw_id: u32) -> Option<EntityKey> {
         self.by_dw_id.get(&dw_id).copied()
+    }
+
+    /// Evaluates the verified `KNpcSet::GetRelation` prefix for `viewer` and
+    /// `target` using generation-safe world entity lookups for pet/master and
+    /// linked-entity substitution.
+    #[must_use]
+    pub fn evaluate_relation(
+        &self,
+        viewer: Option<EntityKey>,
+        target: Option<EntityKey>,
+        ctx: &crate::relation::RelationContext,
+    ) -> crate::relation::RelationOutcome {
+        crate::relation::evaluate_verified_prefix_with_lookup(
+            viewer.and_then(|key| self.get(key)),
+            target.and_then(|key| self.get(key)),
+            ctx,
+            |key| self.get(key),
+        )
     }
 
     /// Returns the total count of entities in the world arena.
