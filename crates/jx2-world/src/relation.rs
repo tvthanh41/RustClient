@@ -12,10 +12,22 @@
 //!   the same gate repeats after pet/master resolution at
 //!   `VA 0x004938dd..0x004938f9` (not modelled). The gameplay meaning of raw
 //!   `5`/`6` is unresolved: `TODO(FEAT-11-06-28)`.
-//! - either peace byte (`[npc+0x39a5]`) returns raw `0x1` at `VA 0x00493ef9`.
-//! - either kind raw `6` reaches `VA 0x00493fcb`; target doing `5`/`6`
+//! - either kind raw `6` reaches `VA 0x00493fcb` before any camp/party logic
+//!   (`VA 0x004934ff..0x00493517` -> `0x00493fcb`); target doing `5`/`6`
 //!   (`IsDoing` at `VA 0x00422660`, `[npc+0xfc] == arg`) returns raw `0x10`
 //!   at `VA 0x00493fe7`, otherwise raw `0x40` at `VA 0x00493ff3`.
+//! - peace bytes (`[npc+0x39a5]`; the only two loads are the viewer at
+//!   `VA 0x00493ee0` and the target at `VA 0x00493eee`) are read only inside the
+//!   block at `VA 0x00493edd`: either byte set returns raw `0x1`
+//!   (`VA 0x00493ef9`); otherwise target raw `m_Doing` `5`/`6` returns `0x20`
+//!   (`VA 0x00493f1f`) and anything else `0x8` (`VA 0x00493f2b`). That block is
+//!   entered from 16 conditional jump sites (for example `VA 0x004936c5`,
+//!   `0x004939fb`, `0x00493a3e`, `0x00493a70`, `0x00493e01`, `0x00493e45`,
+//!   `0x00493e77`) that depend on `0x0048eee0`, the camp lookup
+//!   `0x005b5220(table 0x00a64e8c, [npc+0xb0], [npc+0xb0])`, target flags
+//!   `0x40000`/`0x8000000` and the `[npc+0xaa]` byte. None of these is modelled,
+//!   so the prefix never turns a peace byte into a raw value.
+//!   `TODO(FEAT-11-06-05)`.
 //! - base kind lookup (`KNpc::GetRelation`, `VA 0x00493390`) reads
 //!   `Table[kind1 * 16 + kind2]` at `VA 0x00493432`
 //!   (`shl eax,6; mov eax,[eax+edx*4+0x008f8160]`, file offset `0x4f8160`).
@@ -56,10 +68,11 @@ use crate::entity::{NpcKind, WorldEntity};
 
 /// Raw `0x2`: self (`nIdx1 == nIdx2`), `VA 0x00493ed3`.
 pub const RELATION_RAW_SELF: u32 = 0x2;
-/// Raw `0x1`: either peace byte set, `VA 0x00493ef9`. Also the fallback return
-/// at `VA 0x004940ee` and related neutral paths.
-/// Also returned for viewer raw `m_Doing` `5`/`6` (`VA 0x004934d9..0x004934f5`
-/// -> `VA 0x004940ee`).
+/// Raw `0x1`. Emitted by the verified prefix only for the viewer raw `m_Doing`
+/// `5`/`6` gate (`VA 0x004934d9..0x004934f5` -> `VA 0x004940ee`). The binary also
+/// returns `0x1` for null pointers (`VA 0x004934b1..0x004934bd`), from the peace
+/// block (`VA 0x00493ef9`) and from other neutral paths; the prefix models none
+/// of those. Renaming this constant is `TASK-11-06-28` work.
 pub const RELATION_RAW_PEACE_NEUTRAL: u32 = 0x1;
 /// Raw `0x10`: target doing `5`/`6` inside the kind-`6` gate, `VA 0x00493fe7`.
 /// Observed numeric outcome only; not claimed as Death semantics.
@@ -171,16 +184,16 @@ pub fn display_category_for_raw(raw: u32) -> RelationDisplay {
 /// Explicit relation inputs beyond the stored entity.
 ///
 /// Peace bytes (`[npc+0x39a5]`) have no `WorldEntity` field, so they arrive as
-/// `Option<bool>`: `Some(true)` proves the binary peace branch, `Some(false)`
-/// proves its absence, and `None` means the caller did not observe the byte and
-/// the peace branch must be skipped without inventing a value. Mode nibbles
-/// (`mode_val`, `KNpc+0xf8`) and camps are carried for provenance and
-/// `TODO(FEAT-11-06-05)` tracking but never influence the verified prefix.
+/// `Option<bool>`: `Some(true)` proves the byte is set, `Some(false)` proves it
+/// is clear and `None` means the caller did not observe it. They are carried for
+/// provenance only: the binary consumes them solely inside the conditional block
+/// at `VA 0x00493edd`, which this prefix does not model, so they never influence
+/// the outcome (same status as the mode nibbles). `TODO(FEAT-11-06-05)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RelationContext {
-    /// Observed viewer peace byte, if any.
+    /// Provenance only (peace block `VA 0x00493edd`); never consumed here.
     pub viewer_peace: Option<bool>,
-    /// Observed target peace byte, if any.
+    /// Provenance only (peace block `VA 0x00493edd`); never consumed here.
     pub target_peace: Option<bool>,
     /// Provenance only (U-9); never consumed here.
     pub viewer_mode: u8,
@@ -247,16 +260,19 @@ const RAW_DOING_6: u8 = 6;
 /// 3. viewer raw `m_Doing` `5` or `6` resolves to raw `0x1`
 ///    (`VA 0x004934d9..0x004934f5`; duplicate after pet/master resolution at
 ///    `VA 0x004938dd..0x004938f9` is not modelled);
-/// 4. observed peace (`Some(true)` on either side) resolves to raw `0x1`;
-///    `None` peace skips the branch without inventing a value (temporary
-///    placement, `TASK-11-06-27` removes its consumption);
-/// 5. either raw kind `6` resolves through the target doing gate: target raw
+/// 4. either raw kind `6` resolves through the target doing gate: target raw
 ///    `m_Doing` `5` or `6` resolves to raw `0x10`, otherwise raw `0x40`;
-/// 6. every other input (camp/master/party/battlefield/mode, pet resolution,
-///    base-table-as-final-relation) resolves to `ConservativeUnknown`.
+/// 5. every other input (camp/master/party/battlefield/mode/peace, pet
+///    resolution, base-table-as-final-relation) resolves to
+///    `ConservativeUnknown`.
 ///
 /// The gameplay meaning of raw `m_Doing` `5`/`6` is unresolved
 /// (`TODO(FEAT-11-06-28)`).
+///
+/// `ctx.viewer_peace`/`ctx.target_peace` are intentionally unread: the binary
+/// reads the peace byte only inside the conditional block at `VA 0x00493edd`
+/// (see module docs), so a peace byte can never decide the result here.
+/// `TODO(FEAT-11-06-05)` owns modelling that block.
 ///
 /// `mode_val` and `current_camp` are intentionally unread here: U-9 has only a
 /// guarded fallback reader (`VA 0x004ae240..0x004ae26c` inside `FUN_004ae130`
@@ -266,7 +282,7 @@ const RAW_DOING_6: u8 = 6;
 pub fn evaluate_verified_prefix(
     viewer: Option<&WorldEntity>,
     target: Option<&WorldEntity>,
-    ctx: &RelationContext,
+    _ctx: &RelationContext,
 ) -> RelationOutcome {
     let (viewer, target) = match (viewer, target) {
         (Some(viewer), Some(target)) => (viewer, target),
@@ -287,10 +303,6 @@ pub fn evaluate_verified_prefix(
     // `VA 0x004938dd..0x004938f9` (not modelled here).
     let viewer_doing_raw = viewer.doing.to_u8();
     if viewer_doing_raw == RAW_DOING_5 || viewer_doing_raw == RAW_DOING_6 {
-        return RelationOutcome::Raw(RelationRaw(RELATION_RAW_PEACE_NEUTRAL));
-    }
-
-    if ctx.viewer_peace == Some(true) || ctx.target_peace == Some(true) {
         return RelationOutcome::Raw(RelationRaw(RELATION_RAW_PEACE_NEUTRAL));
     }
 

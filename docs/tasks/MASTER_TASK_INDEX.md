@@ -21,7 +21,7 @@
 | **FEAT-08** | Typography, TCVN3 & Rich-Text | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
 | **FEAT-09** | SFX Audio System & BGM Streamer | 4 | 4 | 0 | 0 | [`docs/tasks/FEAT-09/INDEX.md`](FEAT-09/INDEX.md) |
 | **FEAT-10** | DawnUI Widget Framework (57 controls) | 14 | 14 | 0 | 0 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-10/RE-FINDINGS.md) |
-| **FEAT-11** | World Entity Simulation & State Machine | 53 | 44 | 1 | 8 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
+| **FEAT-11** | World Entity Simulation & State Machine | 53 | 45 | 1 | 7 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
 | **FEAT-12** | Movement, A* Pathfinding & Latency Compensation | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-12/INDEX.md` (Pending initialization) |
 | **FEAT-13** | Combat, Martial Arts Skills & Missiles | 7 | 0 | 0 | 7 | `docs/tasks/FEAT-13/INDEX.md` (Pending initialization) |
 | **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 6 | 0 | 0 | 6 | `docs/tasks/FEAT-14/INDEX.md` (Pending initialization) |
@@ -31,7 +31,7 @@
 | **FEAT-18** | Lua Scripting VM & SmartEsc Hotkeys | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-18/INDEX.md` (Pending initialization) |
 | **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-19/INDEX.md` (Pending initialization) |
 | **FEAT-20** | Integration Bug Fixes & Infrastructure | 1 | 0 | 1 | 0 | [`docs/tasks/FEAT-20/INDEX.md`](FEAT-20/INDEX.md) |
-| **TOTAL** | **20 Major Subsystems** | **168** | **116** | **2** | **50** | *(Historical ~590h estimate not recomputed; 11-06 revised from 4h to 34h)* |
+| **TOTAL** | **20 Major Subsystems** | **168** | **117** | **2** | **49** | *(Historical ~590h estimate not recomputed; 11-06 revised from 4h to 34h)* |
 
 > **Totals note (`2026-11-11`):** recomputed from the per-feature rows during the `Task-11-05-03` fix
 > review — the FEAT-11 row had drifted to `16/6/0/9` (which sums to 15), so the previous `130/77/1/52`
@@ -339,3 +339,13 @@
 > no new findings/tasks or count change. Existing M2/L1 remain in 27/28 and
 > parent 05 stays in progress. Order: 27 -> 28 -> re-review 05 -> 06.
 > FEAT-11 **53/44/1/8**; project **168/116/2/50**.
+
+> **Task-11-06-27 implemented (2026-11-13):** removed peace consumption from
+> `evaluate_verified_prefix` (`ctx` -> `_ctx`) in `relation.rs`, updated the four
+> doc blocks for `0x00493edd`, fixed the bug-locking peace assertion in
+> `relation_branches_preserve_verified_values`, and added
+> `peace_bytes_do_not_override_kind6_gate_or_fabricate_neutral` (negative
+> self-check fails at `Raw(1)` vs `Raw(64)` / `ConservativeUnknown` if the
+> peace block is re-inserted). Target 5/5, `jx2-world` 112/112, workspace exit 0
+> (107 test result groups), world clippy/fmt clean. FEAT-11 **53/45/1/7**;
+> project **168/117/2/49**. Awaiting approval before `TASK-11-06-28`.

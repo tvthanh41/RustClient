@@ -193,7 +193,8 @@ fn relation_branches_preserve_verified_values() {
         RelationOutcome::Raw(RelationRaw(RELATION_RAW_SELF))
     );
 
-    // Either peace byte returns raw `0x1` at `VA 0x00493ef9`.
+    // Peace bytes are read only inside the conditional block at `VA 0x00493edd`
+    // (TASK-11-06-27): the prefix must not turn one into a raw value.
     let viewer = test_entity(NpcKind::Player, NpcDoing::Stand, 0x21);
     let target = test_entity(NpcKind::Monster, NpcDoing::Stand, 0x22);
     let peace_ctx = RelationContext {
@@ -204,7 +205,9 @@ fn relation_branches_preserve_verified_values() {
     };
     assert_eq!(
         evaluate_verified_prefix(Some(&viewer), Some(&target), &peace_ctx),
-        RelationOutcome::Raw(RelationRaw(RELATION_RAW_PEACE_NEUTRAL))
+        RelationOutcome::ConservativeUnknown {
+            reason: "beyond verified prefix; camp/master/party/battlefield need downstream scope",
+        }
     );
 
     // Either kind raw `6` with target doing `5`/`6` returns raw `0x10`.
@@ -414,4 +417,78 @@ fn viewer_doing_raw_5_or_6_returns_raw_1_before_kind6_gate() {
         evaluate_verified_prefix(Some(&stand_viewer), Some(&standing_player), &ctx),
         RelationOutcome::ConservativeUnknown { .. }
     ));
+}
+
+/// TASK-11-06-27: peace bytes never override the kind-6 gate and never fabricate
+/// raw `0x1` for shapes whose peace-block entry is unproven (`VA 0x00493edd`).
+#[test]
+fn peace_bytes_do_not_override_kind6_gate_or_fabricate_neutral() {
+    let unknown = RelationOutcome::ConservativeUnknown {
+        reason: "beyond verified prefix; camp/master/party/battlefield need downstream scope",
+    };
+    let peace_variants = [
+        (Some(true), Some(true)),
+        (Some(true), Some(false)),
+        (Some(false), Some(true)),
+        (Some(true), None),
+        (None, Some(true)),
+    ];
+
+    let viewer = test_entity(NpcKind::Player, NpcDoing::Stand, 0x71);
+    let standing_dialoger = test_entity(NpcKind::Dialoger, NpcDoing::Stand, 0x72);
+    let dialoger_doing_5 = test_entity(NpcKind::Dialoger, NpcDoing::Skill, 0x73);
+    let dialoger_doing_6 = test_entity(NpcKind::Dialoger, NpcDoing::Magic, 0x74);
+    let dialoger_viewer = test_entity(NpcKind::Dialoger, NpcDoing::Stand, 0x75);
+    let other_player = test_entity(NpcKind::Player, NpcDoing::Stand, 0x76);
+    let monster = test_entity(NpcKind::Monster, NpcDoing::Stand, 0x77);
+    let guard = test_entity(NpcKind::Guard, NpcDoing::Stand, 0x78);
+    let kind12 = test_entity(NpcKind::Kind12, NpcDoing::Stand, 0x79);
+
+    for (viewer_peace, target_peace) in peace_variants {
+        let ctx = RelationContext {
+            viewer_peace,
+            target_peace,
+            viewer_mode: 0,
+            target_mode: 0,
+        };
+        let label = format!("peace = ({viewer_peace:?}, {target_peace:?})");
+
+        // Kind-6 gate wins over peace (`0x40` alive, `0x10` target doing raw 5/6).
+        assert_eq!(
+            evaluate_verified_prefix(Some(&viewer), Some(&standing_dialoger), &ctx),
+            RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_ALIVE)),
+            "{label}: standing Dialoger target"
+        );
+        for target in [&dialoger_doing_5, &dialoger_doing_6] {
+            assert_eq!(
+                evaluate_verified_prefix(Some(&viewer), Some(target), &ctx),
+                RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_DOING_5_6)),
+                "{label}: Dialoger target doing raw 5/6"
+            );
+        }
+        // Dialoger as the viewer: still the kind-6 gate.
+        assert_eq!(
+            evaluate_verified_prefix(Some(&dialoger_viewer), Some(&other_player), &ctx),
+            RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_ALIVE)),
+            "{label}: Dialoger viewer"
+        );
+
+        // Unproven shapes stay unknown even when peace is observed.
+        for target in [&other_player, &monster, &guard, &kind12] {
+            assert_eq!(
+                evaluate_verified_prefix(Some(&viewer), Some(target), &ctx),
+                unknown,
+                "{label}: peace must not fabricate a raw for kind {:?}",
+                target.kind
+            );
+        }
+
+        // Self check still precedes everything.
+        let same_viewer = viewer.clone();
+        assert_eq!(
+            evaluate_verified_prefix(Some(&viewer), Some(&same_viewer), &ctx),
+            RelationOutcome::Raw(RelationRaw(RELATION_RAW_SELF)),
+            "{label}: self"
+        );
+    }
 }

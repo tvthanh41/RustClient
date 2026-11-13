@@ -706,7 +706,7 @@ in-review. [Full evidence and triage](REVIEW-Task-11-06-05.md).
 | Sub-Task | Finding | Deliverable | Estimate | Status |
 | :--- | :--- | :--- | :--- | :--- |
 | [TASK-11-06-26](Task-11-06-26.md) | M1 / Medium | Viewer raw `m_Doing` 5/6 early return | 1.5h | [x] Completed - fix reviewed |
-| [TASK-11-06-27](Task-11-06-27.md) | M2 / Medium | Peace byte removed from prefix; kind-6 precedence kept | 2.0h | [ ] Planned |
+| [TASK-11-06-27](Task-11-06-27.md) | M2 / Medium | Peace byte removed from prefix; kind-6 precedence kept | 2.0h | [x] Completed |
 | [TASK-11-06-28](Task-11-06-28.md) | L1 / Low batch | Raw-value provenance, names, dead guard, raw `m_Doing` 5/6 verdict | 3.0h | [ ] Planned |
 
 Order: **26 -> 27 -> 28 -> re-review 05 -> 06** (26/27 edit the same function;
@@ -735,3 +735,14 @@ wording Fixed in-review. No new findings/tasks or count change.
 Existing M2 and L1 remain in 27/28; parent 05 stays in progress. Order:
 27 -> 28 -> re-review 05 -> 06. Library wiring still belongs to 07; raw-state
 naming research remains 28. FEAT-11 **53/44/1/8**; project **168/116/2/50**.
+
+**Update `2026-11-13` (TASK-11-06-27):** removed peace consumption from
+`evaluate_verified_prefix` (`ctx` -> `_ctx`) in `relation.rs`, updated the four
+doc blocks for the conditional `0x00493edd` peace block, fixed the bug-locking
+peace assertion in `relation_branches_preserve_verified_values`, and added
+`peace_bytes_do_not_override_kind6_gate_or_fabricate_neutral` (negative
+self-check fails at `Raw(1)` vs `Raw(64)` / `ConservativeUnknown` if the
+peace block is re-inserted). Target `5/5`, `jx2-world` 8 unit + 104 integration
+(`112` total), `cargo test --workspace` exit 0 (107 test result groups), world
+clippy/fmt clean. Current FEAT-11 **53/45/1/7**; project **168/117/2/49**.
+Next: `TASK-11-06-28` after user approval.
