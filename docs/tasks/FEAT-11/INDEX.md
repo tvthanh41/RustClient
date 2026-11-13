@@ -705,9 +705,9 @@ in-review. [Full evidence and triage](REVIEW-Task-11-06-05.md).
 
 | Sub-Task | Finding | Deliverable | Estimate | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| [TASK-11-06-26](Task-11-06-26.md) | M1 / Medium | Viewer Skill/Magic early return | 1.5h | [ ] Planned |
-| [TASK-11-06-27](Task-11-06-27.md) | M2 / Medium | Peace placement and kind-6/Guard/kind-12 precedence | 2.0h | [ ] Planned |
-| [TASK-11-06-28](Task-11-06-28.md) | L1 / Low batch | Raw-value provenance, names and dead guard | 1.5h | [ ] Planned |
+| [TASK-11-06-26](Task-11-06-26.md) | M1 / Medium | Viewer raw `m_Doing` 5/6 early return | 1.5h | [ ] Planned |
+| [TASK-11-06-27](Task-11-06-27.md) | M2 / Medium | Peace byte removed from prefix; kind-6 precedence kept | 2.0h | [ ] Planned |
+| [TASK-11-06-28](Task-11-06-28.md) | L1 / Low batch | Raw-value provenance, names, dead guard, raw `m_Doing` 5/6 verdict | 3.0h | [ ] Planned |
 
 Order: **26 -> 27 -> 28 -> re-review 05 -> 06** (26/27 edit the same function;
 28 renames the constants they touch). AC-2/AC-4/AC-5 of 05 are reopened; AC-1/AC-3
