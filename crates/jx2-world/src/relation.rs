@@ -95,9 +95,9 @@ pub const RELATION_RAW_KIND6_GATE_DEFAULT: u32 = 0x40;
 /// `objdump -s --start-address=0x008f8160 --stop-address=0x008f8560 <canonical exe>`
 /// (`256` little-endian `u32`s, `1024` bytes). Values are only `1` (peaceful
 /// base interaction) or `8` (hostile base interaction); row `6` (Dialoger) and
-/// rows `8..11, 13..15` are all `1`. Rows `0..4` (monsters), `5` (player),
-/// `7` (pet) and `12` (summon) share the hostile `8` columns against kinds
-/// `0..4`, `5`, `7`, `8` and `12` per the dumped matrix.
+/// rows `8..11, 13..15` are all `1`. Rows `0..4` contain `8` only at columns
+/// `5`, `7`, `8` and `12`; rows `5`, `7` and `12` contain `8` only at columns
+/// `0..4`. All remaining entries are `1`.
 pub const BASE_RELATION_TABLE: [u32; 256] = [
     // Row 0 (kind 0).
     1, 1, 1, 1, 1, 8, 1, 8, 8, 1, 1, 1, 8, 1, 1, 1, // Row 1 (kind 1).

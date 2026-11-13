@@ -176,7 +176,7 @@ fn base_relation_fixture_matches_all_kind_pairs() {
     );
 }
 
-/// AC-2: self, peace, and the kind-`6` gate preserve the verified raw returns.
+/// AC-2: self and the kind-`6` gate preserve verified raw returns; peace stays opaque.
 /// The obsolete kind-`6 = 0x8` claim must fail.
 #[test]
 fn relation_branches_preserve_verified_values() {
