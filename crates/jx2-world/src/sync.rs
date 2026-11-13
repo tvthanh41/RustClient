@@ -673,22 +673,25 @@ impl WorldSyncHandler {
             }
         }
 
-        // TODO(FEAT-11-06-40): the canonical back-patch loop is Player-only
-        // (`VA 0x004e3841..0x004e3848`); this loop currently runs for every kind.
-        // Legacy `VA 0x004e3a35..0x004e3aa9` back-patches a matching dependent's slot.
+        // Canonical owner-list back-patch is Player-only (`VA 0x004e3841..0x004e3848`:
+        // kind != 5 jumps to `0x004e3ab0`, skipping `VA 0x004e3a35..0x004e3aa9`).
         // Rust safety policy: only fill `None`; retain stale `Some(old_key)` until
         // an authoritative dependent-side `0x24` refreshes the reference.
-        for &linked_dw_id in &p.linked_npc_ids {
-            if linked_dw_id == 0 {
-                break;
-            }
-            if let Some(pet_key) = world.get_by_dw_id(linked_dw_id) {
-                if let Some(pet) = world.get_mut(pet_key) {
-                    if pet.kind.to_raw() == 13
-                        && pet.master.dw_id == p.id
-                        && pet.master.key.is_none()
-                    {
-                        pet.master.key = Some(key);
+        // Kind-7 `linked_npc_ids[0]` keeps its separate linked/roster meaning and
+        // never repairs a kind-13 dependent here.
+        if p.kind == 5 {
+            for &linked_dw_id in &p.linked_npc_ids {
+                if linked_dw_id == 0 {
+                    break;
+                }
+                if let Some(pet_key) = world.get_by_dw_id(linked_dw_id) {
+                    if let Some(pet) = world.get_mut(pet_key) {
+                        if pet.kind.to_raw() == 13
+                            && pet.master.dw_id == p.id
+                            && pet.master.key.is_none()
+                        {
+                            pet.master.key = Some(key);
+                        }
                     }
                 }
             }

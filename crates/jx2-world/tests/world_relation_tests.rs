@@ -2138,3 +2138,234 @@ fn known_kind7_kind13_med_sync_refreshes_master() {
         }
     }
 }
+
+/// TASK-11-06-40: the `0x24` owner-list back-patch is Player-only.
+///
+/// Canonical gate `VA 0x004e3841..0x004e3848` (kind != 5 skips
+/// `VA 0x004e3a35..0x004e3aa9`). Every identity below is created through
+/// `0x24` packet handlers; no reference field is assigned manually.
+#[test]
+fn relation_owner_backpatch_requires_player_kind() {
+    use jx2_protocol::dispatcher::ServerPacket;
+    use jx2_protocol::npc::{S2cNpcRemoveSync, S2cSyncWorld};
+    use jx2_world::{LinkedEntityRef, NpcTemplateTable, WorldState, WorldSyncHandler};
+
+    fn setup_missing_master(
+        dependent_master: u32,
+    ) -> (
+        WorldState,
+        WorldSyncHandler,
+        RelationContext,
+        EntityKey,
+        EntityKey,
+    ) {
+        let mut world = WorldState::new(NpcTemplateTable::empty());
+        let mut sync = WorldSyncHandler::new();
+        let ctx = RelationContext::without_peace();
+        sync.handle_packet(
+            &mut world,
+            &ServerPacket::SyncWorld(S2cSyncWorld {
+                subworld_id: 1,
+                region_id: 0,
+                weather: 0,
+                reserved: [0; 4],
+            }),
+            0,
+        );
+        // Kind-13 dependent with a missing master, plus an unrelated kind-13 target.
+        sync.handle_packet(
+            &mut world,
+            &npc_normal_packet(2002, 13, 1, 0, 0, [0; 5], dependent_master),
+            1,
+        );
+        sync.handle_packet(
+            &mut world,
+            &npc_normal_packet(1002, 13, 1, 0, 0, [0; 5], 0),
+            2,
+        );
+        let dep_key = world.get_by_dw_id(2002).expect("dependent 2002");
+        let target_key = world.get_by_dw_id(1002).expect("target 1002");
+        assert_eq!(
+            world.get(dep_key).expect("dependent").master,
+            LinkedEntityRef {
+                dw_id: dependent_master,
+                key: None,
+            }
+        );
+        assert!(
+            matches!(
+                world.evaluate_relation(Some(dep_key), Some(target_key), &ctx),
+                RelationOutcome::ConservativeUnknown { .. }
+            ),
+            "missing-master dependent -> kind-13 target must start conservative"
+        );
+        (world, sync, ctx, dep_key, target_key)
+    }
+
+    // Row 1: kind-0 owner listing the dependent must not repair it.
+    {
+        let (mut world, mut sync, ctx, dep_key, target_key) = setup_missing_master(1001);
+        sync.handle_packet(
+            &mut world,
+            &npc_normal_packet(1001, 0, 1, 0, 0, [2002, 0, 0, 0, 0], 0),
+            3,
+        );
+        let owner_key = world.get_by_dw_id(1001).expect("kind-0 owner 1001");
+        assert_eq!(
+            world.get(owner_key).expect("owner").kind,
+            NpcKind::from_raw(0)
+        );
+        assert_eq!(
+            world.get(dep_key).expect("dependent").master,
+            LinkedEntityRef {
+                dw_id: 1001,
+                key: None,
+            },
+            "kind-0 owner list must not back-patch the dependent master key"
+        );
+        assert!(
+            matches!(
+                world.evaluate_relation(Some(dep_key), Some(target_key), &ctx),
+                RelationOutcome::ConservativeUnknown { .. }
+            ),
+            "kind-0 back-patch must stay conservative instead of raw 0x8"
+        );
+    }
+
+    // Row 2: kinds 7, 13, and 14 listing the dependent must not repair it,
+    // while each packet's own entity still spawns with its own kind.
+    for kind_raw in [7u8, 13u8, 14u8] {
+        let (mut world, mut sync, ctx, dep_key, target_key) = setup_missing_master(1001);
+        sync.handle_packet(
+            &mut world,
+            &npc_normal_packet(1001, kind_raw, 1, 0, 0, [2002, 0, 0, 0, 0], 0),
+            3,
+        );
+        let owner_key = world.get_by_dw_id(1001).expect("owner 1001");
+        assert_eq!(
+            world.get(owner_key).expect("owner").kind,
+            NpcKind::from_raw(i32::from(kind_raw)),
+            "kind {kind_raw} owner packet must still apply its own kind"
+        );
+        assert_eq!(
+            world.get(dep_key).expect("dependent").master,
+            LinkedEntityRef {
+                dw_id: 1001,
+                key: None,
+            },
+            "kind {kind_raw} owner list must not back-patch the dependent master key"
+        );
+        assert!(
+            matches!(
+                world.evaluate_relation(Some(dep_key), Some(target_key), &ctx),
+                RelationOutcome::ConservativeUnknown { .. }
+            ),
+            "kind {kind_raw} back-patch must stay conservative"
+        );
+    }
+
+    // Row 3: Player owner listing the dependent repairs it to raw 0x80000.
+    {
+        let (mut world, mut sync, ctx, dep_key, _target_key) = setup_missing_master(1001);
+        sync.handle_packet(
+            &mut world,
+            &npc_normal_packet(1001, 5, 1, 0, 0, [2002, 0, 0, 0, 0], 0),
+            3,
+        );
+        let owner_key = world.get_by_dw_id(1001).expect("player owner 1001");
+        assert_eq!(
+            world.get(dep_key).expect("dependent").master,
+            LinkedEntityRef {
+                dw_id: 1001,
+                key: Some(owner_key),
+            }
+        );
+        assert_eq!(
+            world.evaluate_relation(Some(dep_key), Some(owner_key), &ctx),
+            RelationOutcome::Raw(RelationRaw(0x80000)),
+            "Player owner list must repair dependent -> owner to raw 0x80000"
+        );
+    }
+
+    // Row 4a: a leading zero terminates the owner list, so no repair occurs.
+    {
+        let (mut world, mut sync, ctx, dep_key, target_key) = setup_missing_master(1001);
+        sync.handle_packet(
+            &mut world,
+            &npc_normal_packet(1001, 5, 1, 0, 0, [0, 2002, 0, 0, 0], 0),
+            3,
+        );
+        world.get_by_dw_id(1001).expect("player owner 1001");
+        assert_eq!(
+            world.get(dep_key).expect("dependent").master,
+            LinkedEntityRef {
+                dw_id: 1001,
+                key: None,
+            },
+            "zero-terminated owner list must not repair a later entry"
+        );
+        assert!(matches!(
+            world.evaluate_relation(Some(dep_key), Some(target_key), &ctx),
+            RelationOutcome::ConservativeUnknown { .. }
+        ));
+    }
+
+    // Row 4b: a dependent naming another master is not repaired by this owner.
+    {
+        let (mut world, mut sync, ctx, dep_key, target_key) = setup_missing_master(9999);
+        sync.handle_packet(
+            &mut world,
+            &npc_normal_packet(1001, 5, 1, 0, 0, [2002, 0, 0, 0, 0], 0),
+            3,
+        );
+        world.get_by_dw_id(1001).expect("player owner 1001");
+        assert_eq!(
+            world.get(dep_key).expect("dependent").master,
+            LinkedEntityRef {
+                dw_id: 9999,
+                key: None,
+            },
+            "owner 1001 must not repair a dependent owned by 9999"
+        );
+        assert!(matches!(
+            world.evaluate_relation(Some(dep_key), Some(target_key), &ctx),
+            RelationOutcome::ConservativeUnknown { .. }
+        ));
+    }
+
+    // Row 5: removed/reused Player owner re-listing the dependent stays stale.
+    {
+        let (mut world, mut sync, ctx, dep_key, _target_key) = setup_missing_master(1001);
+        sync.handle_packet(
+            &mut world,
+            &npc_normal_packet(1001, 5, 1, 0, 0, [2002, 0, 0, 0, 0], 0),
+            3,
+        );
+        let owner_key = world.get_by_dw_id(1001).expect("player owner 1001");
+        assert_eq!(
+            world.evaluate_relation(Some(dep_key), Some(owner_key), &ctx),
+            RelationOutcome::Raw(RelationRaw(0x80000))
+        );
+        sync.handle_packet(
+            &mut world,
+            &ServerPacket::NpcRemoveSync(S2cNpcRemoveSync { id: 1001 }),
+            4,
+        );
+        sync.handle_packet(
+            &mut world,
+            &npc_normal_packet(1001, 5, 1, 0, 0, [2002, 0, 0, 0, 0], 0),
+            5,
+        );
+        let replacement_key = world.get_by_dw_id(1001).expect("replacement 1001");
+        assert_ne!(replacement_key, owner_key);
+        assert_eq!(
+            world.get(dep_key).expect("dependent").master.key,
+            Some(owner_key),
+            "reused owner list must preserve the stale generation"
+        );
+        assert!(matches!(
+            world.evaluate_relation(Some(dep_key), Some(replacement_key), &ctx),
+            RelationOutcome::ConservativeUnknown { .. }
+        ));
+    }
+}
