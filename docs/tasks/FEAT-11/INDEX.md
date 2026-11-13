@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 56 | 48 | 2 | 6 |
+| 56 | 49 | 1 | 6 |
 
 Counts include primary tasks and sub-tasks. Update existing rows/counts; do not append task results, review summaries, test output, or status histories.
 
@@ -76,7 +76,7 @@ Counts include primary tasks and sub-tasks. Update existing rows/counts; do not 
 | [TASK-11-06-25](Task-11-06-25.md) | Conflicting initial-command metadata assertions | [x] Completed |
 | [TASK-11-06-26](Task-11-06-26.md) | Viewer raw-state relation precedence | [x] Completed |
 | [TASK-11-06-27](Task-11-06-27.md) | Peace byte and kind-6 precedence | [x] Completed |
-| [TASK-11-06-28](Task-11-06-28.md) | Relation names and raw-value provenance | [~] In progress |
+| [TASK-11-06-28](Task-11-06-28.md) | Relation names and raw-value provenance | [x] Completed; re-review pending |
 | [TASK-11-06-29](Task-11-06-29.md) | NPC state and command alignment | [x] Completed; re-review pending |
 | [TASK-11-06-30](Task-11-06-30.md) | Duration unit-test repair | [x] Completed |
 | [TASK-11-06-31](Task-11-06-31.md) | Relation display-category rename | [x] Completed |
