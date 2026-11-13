@@ -429,12 +429,15 @@ pub struct WorldEntity {
     pub player_normal_sync_mirror: PlayerNormalSyncMirror,
     /// Master identity (`[KNpc+0xb8]` `dw_id` + `[KNpc+0xb4]` resolved slot key),
     /// written by `0x24` (`S2cNpcNormalSync`) for `kind == 7` (`Pet`) and
-    /// `kind == 13`. Owner-list packets may fill an unresolved kind-13 dependent's
+    /// `kind == 13`, and refreshed by accepted `0x7e` (`S2cNpcMedSync`) for a
+    /// known kind-7/13 entity (`VA 0x004e58fb..0x004e5955`). Owner-list packets may fill an unresolved kind-13 dependent's
     /// key; stale keys are retained. The missing Player-only gate is Task 11-06-40.
     pub master: LinkedEntityRef,
     /// Linked-entity identity (`[KNpc+0x33e0]` `dw_id` + `[KNpc+0x33e4]` resolved
     /// slot key), written by `0x24` (`linked_npc_ids[0]`) for `kind == 7`, `0x40`
-    /// (`+0x11`) for `kind == 4`, and `0x7e` (`related_id`, `+0x0d`) for `kind == 14`.
+    /// (`+0x11`) for `kind == 4`, and `0x7e` (`related_id`, `+0x0d`) for new
+    /// kind-14 spawns and accepted known-entity updates (including kind 7/13,
+    /// where the same reference also refreshes `master`).
     pub linked: LinkedEntityRef,
 }
 

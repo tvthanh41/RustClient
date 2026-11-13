@@ -1836,3 +1836,305 @@ fn kind14_packet_identity_reaches_relation() {
         RelationOutcome::ConservativeUnknown { .. }
     ));
 }
+
+/// TASK-11-06-41: accepted `0x7e` refreshes known kind-7/13 `master`.
+///
+/// Canonical branch `VA 0x004e5722..0x004e5726` preserves known kind and enters
+/// the shared identity writes (`VA 0x004e58fb..0x004e5955`); kind-7/13 viewers
+/// and kind-7 targets consume `master` (`VA 0x00493604..0x0049381c`). Every
+/// entity below is created through packet handlers; no reference field is
+/// assigned manually. The minimal skill table is freshly parsed per setup;
+/// real-asset enforcement stays with Task 42.
+#[test]
+fn known_kind7_kind13_med_sync_refreshes_master() {
+    use jx2_protocol::dispatcher::ServerPacket;
+    use jx2_protocol::npc::{S2cNpcRemoveSync, S2cSyncWorld};
+    use jx2_world::{
+        LinkedEntityRef, NpcTemplateTable, SkillTable, WorldMpsCoord, WorldState, WorldSyncHandler,
+    };
+
+    fn setup_base(
+        kind_raw: u8,
+    ) -> (
+        WorldState,
+        WorldSyncHandler,
+        RelationContext,
+        EntityKey,
+        EntityKey,
+        EntityKey,
+    ) {
+        let mut world = WorldState::new(NpcTemplateTable::empty());
+        let table = SkillTable::parse(b"ID\tType\tMaxLevel\n1\t-1\t1\n");
+        assert!(table.is_valid_skill_level(1, 1));
+        assert!(!table.is_valid_skill_level(1, 0));
+        assert!(!table.is_valid_skill_level(1, 2));
+        world.skills = table;
+        let mut sync = WorldSyncHandler::new();
+        let ctx = RelationContext::without_peace();
+
+        sync.handle_packet(
+            &mut world,
+            &ServerPacket::SyncWorld(S2cSyncWorld {
+                subworld_id: 1,
+                region_id: 0,
+                weather: 0,
+                reserved: [0; 4],
+            }),
+            0,
+        );
+        // Old owner 1001 (camp 0), new owner 1002 (camp 1); both live before update.
+        sync.handle_packet(
+            &mut world,
+            &npc_normal_packet(1001, 5, 0, 0, 0, [0; 5], 0),
+            1,
+        );
+        sync.handle_packet(
+            &mut world,
+            &npc_normal_packet(1002, 5, 1, 0, 0, [0; 5], 0),
+            2,
+        );
+        // Kind-7 carries distinct master/linked identities on `0x24`; kind-13 only
+        // carries master. Both start owned by 1001 with an empty linked slot.
+        sync.handle_packet(
+            &mut world,
+            &npc_normal_packet(2001, kind_raw, 1, 0, 0, [0; 5], 1001),
+            3,
+        );
+
+        let old_key = world.get_by_dw_id(1001).expect("old owner 1001");
+        let new_key = world.get_by_dw_id(1002).expect("new owner 1002");
+        let ent_key = world.get_by_dw_id(2001).expect("entity 2001");
+        let expected_kind = if kind_raw == 7 {
+            NpcKind::Pet
+        } else {
+            NpcKind::Kind13
+        };
+        assert_eq!(world.get(ent_key).expect("entity").kind, expected_kind);
+        assert_eq!(
+            world.evaluate_relation(Some(ent_key), Some(old_key), &ctx),
+            RelationOutcome::Raw(RelationRaw(0x80000)),
+            "kind {kind_raw} initial viewer -> old owner must be raw 0x80000"
+        );
+        (world, sync, ctx, old_key, new_key, ent_key)
+    }
+
+    for kind_raw in [7u8, 13u8] {
+        // Row 1: accepted re-owner refreshes kind, identity, position, life, dir.
+        {
+            let (mut world, mut sync, ctx, old_key, new_key, ent_key) = setup_base(kind_raw);
+            sync.handle_packet(
+                &mut world,
+                &decode_0x7e_packet(2001, (160, 224), 75, 11, 1002, 1, 1, 0),
+                4,
+            );
+            let expected_kind = if kind_raw == 7 {
+                NpcKind::Pet
+            } else {
+                NpcKind::Kind13
+            };
+            let ent = world.get(ent_key).expect("entity after accepted 0x7e");
+            assert_eq!(ent.kind, expected_kind);
+            assert_eq!(ent.life_percent, 75);
+            assert_eq!(ent.dir, 11);
+            assert_eq!(ent.mps_pos(), WorldMpsCoord::new_2d(160, 224));
+            assert_eq!(
+                ent.linked,
+                LinkedEntityRef {
+                    dw_id: 1002,
+                    key: Some(new_key),
+                }
+            );
+            assert_eq!(
+                ent.master,
+                LinkedEntityRef {
+                    dw_id: 1002,
+                    key: Some(new_key),
+                },
+                "kind {kind_raw} accepted 0x7e must refresh master alongside linked"
+            );
+            assert_eq!(
+                world.evaluate_relation(Some(ent_key), Some(new_key), &ctx),
+                RelationOutcome::Raw(RelationRaw(0x80000))
+            );
+            assert_eq!(
+                world.evaluate_relation(Some(ent_key), Some(old_key), &ctx),
+                RelationOutcome::Raw(RelationRaw(0x4)),
+                "kind {kind_raw} viewer substitutes to camp-1 owner vs camp-0 target"
+            );
+            if kind_raw == 7 {
+                assert_eq!(
+                    world.evaluate_relation(Some(new_key), Some(ent_key), &ctx),
+                    RelationOutcome::Raw(RelationRaw(0x20000)),
+                    "new Player -> re-owned Pet target must be raw 0x20000"
+                );
+                assert_eq!(
+                    world.evaluate_relation(Some(old_key), Some(ent_key), &ctx),
+                    RelationOutcome::Raw(RelationRaw(0x1)),
+                    "old Player -> re-owned Pet target must be raw 0x1"
+                );
+            }
+        }
+
+        // Row 2: rejected skill levels change nothing.
+        for rejected_level in [0u8, 2u8] {
+            let (mut world, mut sync, ctx, old_key, _new_key, ent_key) = setup_base(kind_raw);
+            let before = world.get(ent_key).expect("entity").clone();
+            sync.handle_packet(
+                &mut world,
+                &decode_0x7e_packet(2001, (320, 320), 10, 1, 1002, 1, rejected_level, 0),
+                4,
+            );
+            let after = world.get(ent_key).expect("entity after rejected 0x7e");
+            assert_eq!(after.kind, before.kind);
+            assert_eq!(after.mps_pos(), before.mps_pos());
+            assert_eq!(after.life_percent, before.life_percent);
+            assert_eq!(after.dir, before.dir);
+            assert_eq!(after.master, before.master);
+            assert_eq!(after.linked, before.linked);
+            assert_eq!(
+                world.evaluate_relation(Some(ent_key), Some(old_key), &ctx),
+                RelationOutcome::Raw(RelationRaw(0x80000)),
+                "kind {kind_raw} rejected level {rejected_level} must keep old owner"
+            );
+        }
+
+        // Row 3: accepted zero related ID clears ownership.
+        {
+            let (mut world, mut sync, ctx, old_key, _new_key, ent_key) = setup_base(kind_raw);
+            sync.handle_packet(
+                &mut world,
+                &decode_0x7e_packet(2001, (160, 224), 75, 11, 0, 1, 1, 0),
+                4,
+            );
+            let ent = world.get(ent_key).expect("entity after zero 0x7e");
+            assert_eq!(
+                ent.master,
+                LinkedEntityRef {
+                    dw_id: 0,
+                    key: None
+                }
+            );
+            assert_eq!(
+                ent.linked,
+                LinkedEntityRef {
+                    dw_id: 0,
+                    key: None
+                }
+            );
+            assert!(
+                matches!(
+                    world.evaluate_relation(Some(ent_key), Some(old_key), &ctx),
+                    RelationOutcome::ConservativeUnknown { .. }
+                ),
+                "kind {kind_raw} zero owner must clear the old direct relation"
+            );
+        }
+
+        // Row 4: missing owner stays conservative; late arrival does not bind.
+        {
+            let (mut world, mut sync, ctx, old_key, _new_key, ent_key) = setup_base(kind_raw);
+            sync.handle_packet(
+                &mut world,
+                &decode_0x7e_packet(2001, (160, 224), 75, 11, 9999, 1, 1, 0),
+                4,
+            );
+            assert_eq!(
+                world.get(ent_key).expect("entity").master,
+                LinkedEntityRef {
+                    dw_id: 9999,
+                    key: None
+                }
+            );
+            assert_eq!(
+                world.get(ent_key).expect("entity").linked,
+                LinkedEntityRef {
+                    dw_id: 9999,
+                    key: None
+                }
+            );
+            // 9999 arrives as a Player that does NOT list 2001: no back-patch.
+            sync.handle_packet(
+                &mut world,
+                &npc_normal_packet(9999, 5, 1, 0, 0, [0; 5], 0),
+                5,
+            );
+            let late_key = world.get_by_dw_id(9999).expect("late owner 9999");
+            assert_eq!(
+                world.get(ent_key).expect("entity").master,
+                LinkedEntityRef {
+                    dw_id: 9999,
+                    key: None
+                },
+                "kind {kind_raw} owner arrival alone must not bind master"
+            );
+            assert!(matches!(
+                world.evaluate_relation(Some(ent_key), Some(old_key), &ctx),
+                RelationOutcome::ConservativeUnknown { .. }
+            ));
+            assert!(matches!(
+                world.evaluate_relation(Some(ent_key), Some(late_key), &ctx),
+                RelationOutcome::ConservativeUnknown { .. }
+            ));
+        }
+
+        // Rows 5-6: removed/reused owner stays stale until an accepted refresh.
+        {
+            let (mut world, mut sync, ctx, old_key, _new_key, ent_key) = setup_base(kind_raw);
+            sync.handle_packet(
+                &mut world,
+                &ServerPacket::NpcRemoveSync(S2cNpcRemoveSync { id: 1001 }),
+                4,
+            );
+            sync.handle_packet(
+                &mut world,
+                &npc_normal_packet(1001, 5, 1, 0, 0, [0; 5], 0),
+                5,
+            );
+            let replacement_key = world.get_by_dw_id(1001).expect("replacement 1001");
+            assert_ne!(replacement_key, old_key);
+            assert!(matches!(
+                world.evaluate_relation(Some(ent_key), Some(replacement_key), &ctx),
+                RelationOutcome::ConservativeUnknown { .. }
+            ));
+            // Rejected dependent packet must not capture the replacement.
+            sync.handle_packet(
+                &mut world,
+                &decode_0x7e_packet(2001, (320, 320), 10, 1, 1001, 1, 0, 0),
+                6,
+            );
+            assert!(matches!(
+                world.evaluate_relation(Some(ent_key), Some(replacement_key), &ctx),
+                RelationOutcome::ConservativeUnknown { .. }
+            ));
+            assert_eq!(
+                world.get(ent_key).expect("entity").master.key,
+                Some(old_key),
+                "kind {kind_raw} rejected refresh must preserve the stale generation"
+            );
+            // Accepted dependent refresh captures the replacement generation.
+            sync.handle_packet(
+                &mut world,
+                &decode_0x7e_packet(2001, (160, 224), 75, 11, 1001, 1, 1, 0),
+                7,
+            );
+            assert_eq!(
+                world.get(ent_key).expect("entity").master,
+                LinkedEntityRef {
+                    dw_id: 1001,
+                    key: Some(replacement_key),
+                }
+            );
+            assert_eq!(
+                world.get(ent_key).expect("entity").linked,
+                LinkedEntityRef {
+                    dw_id: 1001,
+                    key: Some(replacement_key),
+                }
+            );
+            assert_eq!(
+                world.evaluate_relation(Some(ent_key), Some(replacement_key), &ctx),
+                RelationOutcome::Raw(RelationRaw(0x80000))
+            );
+        }
+    }
+}

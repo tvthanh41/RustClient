@@ -972,7 +972,9 @@ impl WorldSyncHandler {
     }
 
     /// `0x7e` `S2C_NpcMedSync` (`VA 0x004e5640`): skill-gated kind-14 spawn/update with
-    /// linked owner (`related_id`, `+0x0d`), position, life, and dir.
+    /// linked owner (`related_id`, `+0x0d`), position, life, and dir. Accepted
+    /// packets also refresh `master` when the existing entity kind is 7 (`Pet`)
+    /// or 13 (`VA 0x004e58fb..0x004e5955` writes both legacy owner pairs).
     /// `TODO(FEAT-11-05C)`: `byte_param2` (`0x400` bit) and cast/timer tail (`+0x33e8..+0x33f0`).
     fn on_npc_med_sync(&mut self, world: &mut WorldState, p: &S2cNpcMedSync) {
         if !world
@@ -1004,8 +1006,15 @@ impl WorldSyncHandler {
         if let Some(entity) = world.get_mut(key) {
             entity.life_percent = p.life_percent;
             entity.dir = p.dir & 0x3F;
-            // TODO(FEAT-11-06-41): accepted known kind-7/13 updates must refresh master too.
             entity.linked = linked;
+            // Canonical known-ID branch writes both legacy owner pairs
+            // (`VA 0x004e58fb..0x004e5955`); kind-7/13 relation consumers read
+            // `master` (`VA 0x00493604..0x0049381c`), so the same authoritative
+            // reference refreshes `master` here. Kind-7 `0x24` packets keep
+            // distinct `master`/`linked` identities; no global alias is created.
+            if matches!(entity.kind, NpcKind::Pet | NpcKind::Kind13) {
+                entity.master = linked;
+            }
         }
         self.stats.updated += 1;
     }
