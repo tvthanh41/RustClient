@@ -96,13 +96,15 @@ Crate/workspace/clippy logs: `%TEMP%/task39-review-world.log`, `task39-review-wo
 
 | ID / severity | Verdict | Binary/code evidence | Task / disposition | Execution order |
 | :--- | :--- | :--- | :--- | :--- |
-| M1 / Medium | Valid | Known-ID common binary writes both pairs; actual Rust master reader and three failing packet/relation assertions | [Task 41](Task-11-06-41.md) `[ ]` | After 40 |
+| M1 / Medium | Valid original finding; remediated | Original common binary writes and failing packet/relation assertions; [fix verification](REVIEW-Task-11-06-40.md) | [Task 41](Task-11-06-41.md) `[x]` | Complete |
 | L1 / Low | Valid | Missing-path override still passes required real-fixture test | Single Low batch [Task 42](Task-11-06-42.md) `[ ]` | After 41 |
-| Review 33 M3 / existing Medium | Valid; still open | Fresh Player-kind guard and repeated raw `0x8` probe | Existing [Task 40](Task-11-06-40.md); no duplicate | First |
-| Review 33 M2 / original packet producer | Valid original finding; main kind-14 path implemented, residual M1 tracked separately | Real/verified minimal skill input, new kind-14 raw `0x80000`, accepted/rejected gate and generation tests | [Task 39](Task-11-06-39.md) `[x]`; follow-ups 41/42 remain open | Core work complete |
+| Review 33 M3 / existing Medium | Valid original finding; remediated | Original Player-kind guard and failing raw `0x8` probe; [fix verification](REVIEW-Task-11-06-40.md) | Existing [Task 40](Task-11-06-40.md) `[x]`; no duplicate | Complete |
+| Review 33 M2 / original packet producer | Valid original finding; main kind-14 path and residual M1 implemented | Real/verified minimal skill input, new kind-14 raw `0x80000`, accepted/rejected gate and generation tests; [Task 41 verification](REVIEW-Task-11-06-40.md) | [Task 39](Task-11-06-39.md) `[x]`; [41](Task-11-06-41.md) `[x]`; only fixture follow-up [42](Task-11-06-42.md) remains open | Task 42 next |
 | Candidate: same-ID owner replacement must never bind after accepted `0x7e` | Invalid | Authoritative dependent refresh is explicitly allowed; supplemental two-sided test passes | Rejected; no task | None |
 | Candidate: all kind-14 packets must duplicate `master` storage | Invalid under approved scope | Kind-14 relation reader uses `linked`; original task requires a mirror only for another proven consumer (M1 supplies that consumer for kinds 7/13) | Rejected; no generic mirror task | None |
 | D1 / metadata and wiring documentation | Valid; Fixed in-review | Stored metadata fields are inspection-only; missing formal wiring table/AC mapping filled from actual callers/tests | Corrected Task 39 DoD and added wiring/evidence mapping; no task | Done |
 | D2 / stale navigation | Valid; Fixed in-review | Task 39 done in task doc but still planned in feature index | Corrected current statuses/counts, parent navigation, Review 33 disposition; no task | Done |
 
 Recommended order: **40 -> 41 -> 42 -> 34 -> 35 -> 36**, with approval/review after each task. Source TODO anchors name 41/42. No remediation code was implemented. Frozen `RE-FINDINGS.md` was not edited.
+
+Current navigation correction, 2026-11-13: the findings, reproductions and order above describe this review's original baseline. Tasks 40/41 are now completed and verified in the [combined fix review](REVIEW-Task-11-06-40.md); only Task 42 remains open from this review. The source now retains the Task 42 TODO; remaining order **42 -> 34 -> 35 -> 36**.

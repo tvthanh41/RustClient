@@ -82,10 +82,12 @@ The existing tests meaningfully cover direct kind-7/13 owner relations and sever
 | ID / severity | Verdict | Binary/code evidence | Disposition | Order |
 | :--- | :--- | :--- | :--- | :---: |
 | H1 / High | Valid | Unconditional master-key overwrite; packet probe returns replacement owner `0x80000`; Rust Task 33 stale-generation invariant | [Task 37](Task-11-06-37.md) — [x] Completed | 1 |
-| M3 / Medium | Valid | Player kind gate `0x004e3841..0x004e3848` missing from final loop; independent initial-None probe returns `0x8` | [Task 40](Task-11-06-40.md) | 2 |
+| M3 / Medium | Valid original finding; remediated | Original missing Player gate and failing probe; [fix verification](REVIEW-Task-11-06-40.md) | [Task 40](Task-11-06-40.md) — [x] Completed | Complete |
 | M1 / Medium | Valid | `0x40` create/link writes `0x004e5573/0x004e55c0/0x004e55e4`; Rust handler omitted both; old test set link manually | [Task 38](Task-11-06-38.md) — [x] Completed; [verification](REVIEW-Task-11-06-38.md) | 3 |
-| M2 / Medium | Valid original finding; core producer implemented | At this review: no `0x7e` consumer and prerequisite U-R33-1 unverified. Current accepted/rejected skill-gated kind-14 path and residual known-kind issue: [Review 39](REVIEW-Task-11-06-39.md). | [Task 39](Task-11-06-39.md) `[x]`, U-R33-1 verified; open follow-ups [41](Task-11-06-41.md)/[42](Task-11-06-42.md) | Core work complete; follow-ups after 40 |
+| M2 / Medium | Valid original finding; core producer and known-kind follow-up implemented | At this review: no `0x7e` consumer and prerequisite U-R33-1 unverified. [Review 39](REVIEW-Task-11-06-39.md) and [Task 41 verification](REVIEW-Task-11-06-40.md). | [Task 39](Task-11-06-39.md) `[x]`, U-R33-1 verified; [41](Task-11-06-41.md) `[x]`; remaining fixture follow-up [42](Task-11-06-42.md) `[ ]` | Task 42 next |
 | D1 / docs/comments | Valid; Fixed in-review | Stale evaluator/field prose and overbroad closure statements | Live comments corrected, source TODOs assigned, dated correction in Task 33; no task | Done |
 | Flagged-kind-13 social/peace continuation | Valid existing deferral | `0x004936fd..0x00493760` depends on player/PK state; conservative unknown is the approved current boundary | Existing [35](Task-11-06-35.md)/[36](Task-11-06-36.md); no duplicate task | After remediation/34 |
 
 Execute **37 -> 40 -> 38 -> 39 -> 34 -> 35 -> 36**, with the repository's approval/review stop after each task. Tasks 37/40 share a loop; Tasks 38/39 share packet/relation tests. Do not run these edits concurrently. Findings stay open until their allocated tasks are `[x]`. No Low implementation finding was identified, so no Low batch task is created.
+
+Current navigation correction, 2026-11-13: the sequence above is the original allocation order. Tasks 37–41 are now completed; the remaining order is **42 -> 34 -> 35 -> 36**. See the [Task 40/41 review](REVIEW-Task-11-06-40.md) for current validation and triage.

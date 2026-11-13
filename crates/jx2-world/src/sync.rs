@@ -676,7 +676,7 @@ impl WorldSyncHandler {
         // Canonical owner-list back-patch is Player-only (`VA 0x004e3841..0x004e3848`:
         // kind != 5 jumps to `0x004e3ab0`, skipping `VA 0x004e3a35..0x004e3aa9`).
         // Rust safety policy: only fill `None`; retain stale `Some(old_key)` until
-        // an authoritative dependent-side `0x24` refreshes the reference.
+        // an authoritative dependent-side `0x24` or accepted `0x7e` refreshes it.
         // Kind-7 `linked_npc_ids[0]` keeps its separate linked/roster meaning and
         // never repairs a kind-13 dependent here.
         if p.kind == 5 {
