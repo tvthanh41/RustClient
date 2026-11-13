@@ -10,7 +10,7 @@
 //! - viewer raw `m_Doing` `5` or `6` (`IsDoing` at `VA 0x00422660`) returns raw
 //!   `0x1` at `VA 0x004940ee` through the gate at `VA 0x004934d9..0x004934f5`;
 //!   the same gate repeats after pet/master resolution at
-//!   `VA 0x004938dd..0x004938f9` (not modelled). Raw `m_Doing` `5`/`6`: `cmd 8`
+//!   `VA 0x004938dd..0x004938f9` (modeled by the lookup evaluator). Raw `m_Doing` `5`/`6`: `cmd 8`
 //!   -> `SetDoing(5)`, `cmd 9` -> `SetDoing(6)` (`VA 0x004a2a60`/`0x004a3f30`);
 //!   naming: confirmed Death (`5`) / post-death corpse-or-revive (`6`) (paint
 //!   action `0xa` = `死亡` at `0.0f`/`1.0f`; server sync alive bits clear iff

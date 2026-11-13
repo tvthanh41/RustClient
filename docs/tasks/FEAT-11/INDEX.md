@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 65 | 53 | 0 | 12 |
+| 65 | 54 | 0 | 11 |
 
 Counts include primary tasks and sub-tasks. Update existing rows/counts; do not append task results, review summaries, test output, or status histories.
 
@@ -81,17 +81,17 @@ Counts include primary tasks and sub-tasks. Update existing rows/counts; do not 
 | [TASK-11-06-30](Task-11-06-30.md) | Duration unit-test repair | [x] Completed |
 | [TASK-11-06-31](Task-11-06-31.md) | Relation display-category rename | [x] Completed |
 | [TASK-11-06-32](Task-11-06-32.md) | General target-doing display names | [x] Completed |
-| [TASK-11-06-33](Task-11-06-33.md) | Pet/master and linked-entity relations | [x] Completed; remediation 38–40 |
+| [TASK-11-06-33](Task-11-06-33.md) | Pet/master and linked-entity relations | [x] Completed; remediation 39/40 |
 | [TASK-11-06-34](Task-11-06-34.md) | Custom-camp and remaining kind routing | [ ] Planned |
 | [TASK-11-06-35](Task-11-06-35.md) | Team/PK/duel/tong relation predicates | [ ] Planned |
 | [TASK-11-06-36](Task-11-06-36.md) | Conditional peace and relation-tail coverage | [ ] Planned |
 | [TASK-11-06-37](Task-11-06-37.md) | Stale master generation preservation | [x] Completed |
-| [TASK-11-06-38](Task-11-06-38.md) | Kind-4 packet identity wiring | [ ] Planned |
+| [TASK-11-06-38](Task-11-06-38.md) | Kind-4 packet identity wiring | [x] Completed |
 | [TASK-11-06-39](Task-11-06-39.md) | Kind-14 packet identity prerequisites | [ ] Planned |
 | [TASK-11-06-40](Task-11-06-40.md) | Player-only owner-list back-patching | [ ] Planned |
 
 ## Dependency and ownership navigation
 
-Relation implementation sequence: 40 -> 38 -> 39 -> 34 -> 35 -> 36, with review after each. Task 33 open remediation: 38–40; Task 37 is complete. These open tasks own deferred relation behavior; Task 05 is complete.
+Relation implementation sequence: 40 -> 39 -> 34 -> 35 -> 36, with review after each. Task 33 open remediation: 39/40; Tasks 37/38 are complete. These open tasks own deferred relation behavior; Task 05 is complete.
 
 Visual-bridge dependencies and unknown ownership: [Task-11-06 parent plan](Task-11-06.md#4-inherited-unknown-and-todo-ownership). Application integration: [Task-11-07](Task-11-07.md). Follow each task's dependencies and the repository's approval gates before execution.
