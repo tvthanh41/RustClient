@@ -249,7 +249,7 @@ fn relation_branches_preserve_verified_values() {
     );
     assert_eq!(
         display_category_for_raw(RELATION_RAW_KIND6_TARGET_DOING_5_6),
-        RelationDisplay::Doing5Or6Neutralized
+        RelationDisplay::Kind6TargetDoing5Or6
     );
     // Raw `0x8` is also returned by the peace block (`VA 0x00493f2b`) and
     // `VA 0x00494079`; it must not be read as the base-table hostile value.

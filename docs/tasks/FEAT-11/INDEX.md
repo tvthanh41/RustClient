@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus twenty-two review remediation tasks; 11-06-01..04 and their remediation accepted; 11-06-05 implemented, 26/27 accepted; 28/29 reopened, remediation 30/31 planned before 05 re-review; legacy timing-parity probe assigned to 09 AC-7; Task-11-07 planned. Plan approval and per-child review required.)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus twenty-two review remediation tasks; 11-06-01..04 and their remediation accepted; 11-06-05 implemented, 26/27 accepted; 28/29 reopened, remediation 30/31 completed; 28/29/05 re-review pending; legacy timing-parity probe assigned to 09 AC-7; Task-11-07 planned. Plan approval and per-child review required.)`
 > - **Last Updated:** `2026-11-13`
 
 ---
@@ -710,7 +710,7 @@ in-review. [Full evidence and triage](REVIEW-Task-11-06-05.md).
 | [TASK-11-06-28](Task-11-06-28.md) | L1 / Low batch | Raw-value provenance, names, dead guard, raw `m_Doing` 5/6 verdict | 3.0h | [ ] In Progress - Task 31; build blocker 30 resolved |
 | [TASK-11-06-29](Task-11-06-29.md) | High audit finding | Realign `NpcDoing` `5..=12`, `NpcCommand` `8..=11`, and FSM transitions | 4.0h | [ ] In Progress - build repaired; broader re-review pending |
 | [TASK-11-06-30](Task-11-06-30.md) | M1 / Medium | Restore duration unit test after FSM rename | 1.0h | [x] Completed - fix reviewed |
-| [TASK-11-06-31](Task-11-06-31.md) | L1 / Low batch | Finish condition-focused display category rename | 1.0h | [ ] Planned |
+| [TASK-11-06-31](Task-11-06-31.md) | L1 / Low batch | Finish condition-focused display category rename | 1.0h | [x] Completed |
 
 Order: **26 -> 27 -> 28 -> re-review 05 -> 06** (26/27 edit the same function;
 28 renames the constants they touch). AC-2/AC-4/AC-5 of 05 are reopened; AC-1/AC-3
@@ -805,3 +805,5 @@ clean on `jx2-protocol` + `jx2-world`. Current FEAT-11 **54/47/1/6**; project
 See [Task 28's dated verdict](Task-11-06-28.md#fix-review--2026-11-13) and [finding triage](REVIEW-Task-11-06-28.md#mandatory-triage). New Medium Task 30 fixes a Task 29 follow-on regression: stale enum variants prevent world/workspace tests and all-target clippy from compiling. New Low batch Task 31 completes the omitted display category rename. Tasks 28/29 are reopened; documentation/comment-only errors were fixed in-review. Relation tests pass 5/5; world fmt passes. Production relation wiring stays in Task 07 and parent relation unknowns stay in Task 05. Execute **30 -> 31 -> re-review 28/05**, with approval between implementations. Current totals: FEAT-11 **56/45/3/8**; project **171/117/4/50**. Earlier dated totals are historical.
 
 **Task-11-06-30 fix review (2026-11-13):** accepted `da3192b` for the test-only scope; [dated evidence and triage](Task-11-06-30.md#fix-review---2026-11-13). Target 1/1, world 111/111, stale-variant search no matches, world all-target clippy and scoped fmt pass. First workspace run crashed after `map_render_integration` reported success (`0xc0000409`); isolated target and full workspace rerun pass. Existing Task-20-01 owns the intermittent graphics-exit symptom; common root cause was not re-established. DoD/library-caller wording fixed in-review. No new tasks; Task 31 still owns the remaining three-occurrence display rename, then re-review 28/05. Task 29's build blocker is cleared; broader re-review remains pending. Counts unchanged: FEAT-11 **56/46/3/7**, project **171/118/4/49**.
+
+**Update `2026-11-13` (TASK-11-06-31):** renamed the three remaining occurrences of `Doing5Or6Neutralized` -> `Kind6TargetDoing5Or6` in `relation.rs` (variant + `display_category_for_raw` arm, removing `TODO(FEAT-11-06-31)`) and `world_relation_tests.rs` (`relation_branches_preserve_verified_values`). No raw constants, branches, `RelationContext`, or `fsm.rs` changed. `git grep` 0 matches; `world_relation_tests` 5/5; `jx2-world` 111/111; `clippy` 0 warnings; `fmt` clean; `cargo test --workspace` exit 0 (`107` groups / `995 passed` / `0 failed`). Next: re-review 28/05 (and broader 29 review) after user approval. Counts: FEAT-11 **56/47/3/6**, project **171/119/4/48**.

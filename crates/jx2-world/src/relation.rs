@@ -152,9 +152,8 @@ pub enum RelationDisplay {
     ObservedNeutral,
     /// Raw `0x40`: kind-6 gate default.
     Kind6GateDefault,
-    /// Raw `0x10`: kind-6 gate with target raw `m_Doing` `5`/`6`.
-    // TODO(FEAT-11-06-31): finish the specified Kind6TargetDoing5Or6 rename.
-    Doing5Or6Neutralized,
+    /// Raw `0x10`: kind-6 gate with target raw `m_Doing` `5`/`6` (see constant docs for other `0x10` sites).
+    Kind6TargetDoing5Or6,
     /// Any other raw word or an unresolved downstream branch.
     ConservativeUnknown,
 }
@@ -172,7 +171,7 @@ pub fn display_category_for_raw(raw: u32) -> RelationDisplay {
         RELATION_RAW_SELF => RelationDisplay::SelfEntity,
         RELATION_RAW_OBSERVED_NEUTRAL => RelationDisplay::ObservedNeutral,
         RELATION_RAW_KIND6_GATE_DEFAULT => RelationDisplay::Kind6GateDefault,
-        RELATION_RAW_KIND6_TARGET_DOING_5_6 => RelationDisplay::Doing5Or6Neutralized,
+        RELATION_RAW_KIND6_TARGET_DOING_5_6 => RelationDisplay::Kind6TargetDoing5Or6,
         _ => RelationDisplay::ConservativeUnknown,
     }
 }
