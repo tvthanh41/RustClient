@@ -9,8 +9,8 @@ use jx2_protocol::npc::{
 use jx2_protocol::player::{MoneyCandidate, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{ClientPacket, ProtocolDispatcher, ServerPacket};
 use jx2_world::{
-    FiveElementSeries, NpcDoing, NpcKind, NpcTemplate, NpcTemplateTable, RegionCoord, WorldState,
-    WorldSyncHandler, DEATH_PURGE_BUFF_ID_RANGES,
+    FiveElementSeries, NpcDoing, NpcKind, NpcTemplate, NpcTemplateTable, RegionCoord, SkillDef,
+    WorldState, WorldSyncHandler, DEATH_PURGE_BUFF_ID_RANGES,
 };
 
 fn test_templates() -> NpcTemplateTable {
@@ -1722,7 +1722,7 @@ fn min_sync_is_state_only_and_med_sync_is_positional() {
         "0x6d must never move the entity"
     );
 
-    // 0x7e unknown -> provisional spawn at the decoded position.
+    // 0x7e with rejected skill prerequisite returns early without spawning or updating.
     deliver(
         &mut world,
         &mut handler,
@@ -1739,13 +1739,39 @@ fn min_sync_is_state_only_and_med_sync_is_positional() {
         }),
         2,
     );
+    assert!(world.get_by_dw_id(11).is_none());
+
+    world.skills.insert(SkillDef {
+        id: 1,
+        skill_type: -1,
+        max_level: 1,
+        max_expand_level: 1,
+    });
+
+    // Accepted 0x7e unknown -> provisional kind-14 spawn at the decoded position.
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcMedSync(S2cNpcMedSync {
+            id: 11,
+            mps_x: 2048,
+            mps_y: 1024,
+            life_percent: 55,
+            dir: 30,
+            related_id: 0,
+            word_param: 1,
+            byte_param1: 1,
+            byte_param2: 0,
+        }),
+        3,
+    );
     assert_eq!(mps_of(&world, 11), (2048, 1024));
     let entity = world.get(world.get_by_dw_id(11).unwrap()).unwrap();
     assert_eq!(entity.life_percent, 55);
     assert_eq!(entity.dir, 30);
-    assert_eq!(entity.kind, NpcKind::Unknown);
+    assert_eq!(entity.kind, NpcKind::Kind14);
 
-    // 0x7e known -> position + life + dir update.
+    // Accepted 0x7e known -> position + life + dir update.
     deliver(
         &mut world,
         &mut handler,
@@ -1756,11 +1782,11 @@ fn min_sync_is_state_only_and_med_sync_is_positional() {
             life_percent: 60,
             dir: 15,
             related_id: 0,
-            word_param: 0,
-            byte_param1: 0,
+            word_param: 1,
+            byte_param1: 1,
             byte_param2: 0,
         }),
-        3,
+        4,
     );
     assert_eq!(mps_of(&world, 10), (3000, 2000));
     let entity = world.get(world.get_by_dw_id(10).unwrap()).unwrap();

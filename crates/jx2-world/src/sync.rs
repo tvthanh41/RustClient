@@ -971,11 +971,22 @@ impl WorldSyncHandler {
         self.stats.updated += 1;
     }
 
-    /// `0x7e` `S2C_NpcMedSync` (`VA 0x004e5640`): position + life + dir, provisional spawn when
-    /// the entity is unknown. Aux fields stay opaque (`TODO(FEAT-11-05C)`).
+    /// `0x7e` `S2C_NpcMedSync` (`VA 0x004e5640`): skill-gated kind-14 spawn/update with
+    /// linked owner (`related_id`, `+0x0d`), position, life, and dir.
+    /// `TODO(FEAT-11-05C)`: `byte_param2` (`0x400` bit) and cast/timer tail (`+0x33e8..+0x33f0`).
     fn on_npc_med_sync(&mut self, world: &mut WorldState, p: &S2cNpcMedSync) {
-        // TODO(FEAT-11-06-39): wire the verified kind-14 linked identity from
-        // related_id (+0x0d), preserving the canonical skill-data prerequisites.
+        if !world
+            .skills
+            .is_valid_skill_level(p.word_param, p.byte_param1)
+        {
+            return;
+        }
+        let linked = LinkedEntityRef {
+            dw_id: p.related_id,
+            key: (p.related_id != 0)
+                .then(|| world.get_by_dw_id(p.related_id))
+                .flatten(),
+        };
         let mps = WorldMpsCoord::new_2d(p.mps_x as i32, p.mps_y as i32);
         let key = if let Some(key) = world.get_by_dw_id(p.id) {
             if let Err(error) = world.set_entity_mps_pos(key, mps) {
@@ -983,7 +994,7 @@ impl WorldSyncHandler {
             }
             key
         } else {
-            let Some(key) = self.spawn_provisional(world, p.id, 0, mps, NpcKind::Unknown) else {
+            let Some(key) = self.spawn_provisional(world, p.id, 0, mps, NpcKind::Kind14) else {
                 return;
             };
             self.stats.spawned += 1;
@@ -993,6 +1004,7 @@ impl WorldSyncHandler {
         if let Some(entity) = world.get_mut(key) {
             entity.life_percent = p.life_percent;
             entity.dir = p.dir & 0x3F;
+            entity.linked = linked;
         }
         self.stats.updated += 1;
     }

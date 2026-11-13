@@ -13,6 +13,7 @@ use crate::error::WorldError;
 use crate::fsm::{NpcCommand, NpcDoing};
 use crate::movement::move_one_step;
 use crate::region::KRegion;
+use crate::skill::SkillTable;
 use crate::subworld::KSubWorld;
 use crate::template::NpcTemplateTable;
 
@@ -42,6 +43,7 @@ pub struct WorldState {
     entities: SlotMap<EntityKey, WorldEntity>,
     by_dw_id: HashMap<u32, EntityKey>,
     pub templates: NpcTemplateTable,
+    pub skills: SkillTable,
     pub subworld: KSubWorld,
     pub local_player: Option<EntityKey>,
 }
@@ -53,15 +55,23 @@ impl WorldState {
             entities: SlotMap::with_key(),
             by_dw_id: HashMap::new(),
             templates,
+            skills: SkillTable::empty(),
             subworld: KSubWorld::new(0),
             local_player: None,
         }
     }
 
-    /// Loads the template table from the VFS and initializes `WorldState`.
+    #[must_use]
+    pub fn with_skills(mut self, skills: SkillTable) -> Self {
+        self.skills = skills;
+        self
+    }
+
+    /// Loads template and skill tables from the VFS and initializes `WorldState`.
     pub fn from_vfs(vfs: &VirtualFileSystem) -> Result<Self, WorldError> {
         let templates = NpcTemplateTable::from_vfs(vfs)?;
-        Ok(Self::new(templates))
+        let skills = SkillTable::from_vfs(vfs)?;
+        Ok(Self::new(templates).with_skills(skills))
     }
 
     /// Spawns an entity into the world arena and links it into its loaded region if present.

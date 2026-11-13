@@ -1439,3 +1439,399 @@ fn kind4_packet_identity_reaches_relation() {
         RelationOutcome::Raw(RelationRaw(0x2))
     );
 }
+
+#[allow(clippy::too_many_arguments)]
+fn decode_0x7e_packet(
+    id: u32,
+    mps: (u32, u32),
+    life_percent: u8,
+    dir: u8,
+    related_id: u32,
+    word_param: u16,
+    byte_param1: u8,
+    byte_param2: u8,
+) -> jx2_protocol::dispatcher::ServerPacket {
+    use jx2_protocol::dispatcher::ServerPacket;
+    use jx2_protocol::npc::S2cNpcMedSync;
+    use jx2_protocol::ProtocolDispatcher;
+
+    let mut dispatcher = ProtocolDispatcher::new();
+    let bytes = dispatcher
+        .encode_s2c(&ServerPacket::NpcMedSync(S2cNpcMedSync {
+            id,
+            mps_x: mps.0,
+            mps_y: mps.1,
+            life_percent,
+            dir,
+            related_id,
+            word_param,
+            byte_param1,
+            byte_param2,
+        }))
+        .expect("0x7e encode");
+    dispatcher.decode_s2c(&bytes).expect("0x7e decode")
+}
+
+#[test]
+fn kind14_skill_gate_matches_canonical_skills_txt() {
+    use std::path::PathBuf;
+
+    use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+    use jx2_world::{SkillDef, SkillTable, WorldState, WorldSyncHandler};
+
+    let raw = concat!(
+        "ID\tName\tMaxLevel\tMaxExpandLevel\tType\n",
+        "1\tSkillOne\t1\t\t-1\n",
+        "24\tSkillTwentyFour\t5\t7\t1\n",
+        "100\tDefaultMax\t\t\t100\n",
+        "0\tInvalidZeroId\t5\t5\t0\n",
+        "65536\tInvalidTooLarge\t5\t5\t0\n",
+        "101\tInvalidEmptyType\t5\t5\t\n",
+        "102\tInvalidType51\t5\t5\t51\n",
+        "103\tInvalidType151\t5\t5\t151\n",
+    );
+    let table = SkillTable::parse(raw.as_bytes());
+    assert_eq!(table.len(), 3);
+    assert_eq!(
+        table.get(1).copied(),
+        Some(SkillDef {
+            id: 1,
+            skill_type: -1,
+            max_level: 1,
+            max_expand_level: 1,
+        })
+    );
+    assert_eq!(
+        table.get(24).copied(),
+        Some(SkillDef {
+            id: 24,
+            skill_type: 1,
+            max_level: 5,
+            max_expand_level: 7,
+        })
+    );
+    assert_eq!(
+        table.get(100).copied(),
+        Some(SkillDef {
+            id: 100,
+            skill_type: 100,
+            max_level: 20,
+            max_expand_level: 20,
+        })
+    );
+    assert!(table.is_valid_skill_level(1, 1));
+    assert!(!table.is_valid_skill_level(1, 0));
+    assert!(!table.is_valid_skill_level(1, 2));
+    assert!(table.is_valid_skill_level(24, 7));
+    assert!(!table.is_valid_skill_level(24, 8));
+    assert!(table.is_valid_skill_level(100, 20));
+    assert!(!table.is_valid_skill_level(100, 21));
+    assert!(!table.is_valid_skill_level(0, 1));
+    assert!(!table.is_valid_skill_level(101, 1));
+
+    let client_dir = std::env::var("JX2_CLIENT_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original"));
+    if client_dir.exists() {
+        let mut vfs = VirtualFileSystem::new(&client_dir, FindFileMode::PakFirst);
+        for pak_name in ["settings_c.pak", "settings.pak"] {
+            let p = client_dir.join("data").join(pak_name);
+            if p.exists() {
+                if let Ok(archive) = PakArchive::open(&p) {
+                    vfs.add_package(archive);
+                }
+            }
+        }
+        let mut world = WorldState::from_vfs(&vfs).expect("WorldState::from_vfs with skills.txt");
+        assert!(world.skills.len() > 1000, "loaded real skills.txt");
+        assert!(world.skills.is_valid_skill_level(1, 1));
+        assert!(!world.skills.is_valid_skill_level(1, 2));
+
+        let mut sync = WorldSyncHandler::new();
+        sync.handle_packet(
+            &mut world,
+            &decode_0x7e_packet(7001, (64, 64), 80, 1, 0, 1, 1, 0),
+            0,
+        );
+        let spawned = world
+            .get_by_dw_id(7001)
+            .expect("real skill 1 lvl 1 accepted");
+        assert_eq!(world.get(spawned).expect("spawned").kind, NpcKind::Kind14);
+    }
+}
+
+#[test]
+fn kind14_packet_identity_reaches_relation() {
+    use jx2_protocol::dispatcher::ServerPacket;
+    use jx2_protocol::npc::{S2cNpcRemoveSync, S2cSyncWorld};
+    use jx2_world::{
+        LinkedEntityRef, NpcTemplateTable, SkillDef, WorldMpsCoord, WorldState, WorldSyncHandler,
+    };
+
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+    world.skills.insert(SkillDef {
+        id: 1,
+        skill_type: -1,
+        max_level: 1,
+        max_expand_level: 1,
+    });
+    world.skills.insert(SkillDef {
+        id: 24,
+        skill_type: 1,
+        max_level: 5,
+        max_expand_level: 5,
+    });
+    let mut sync = WorldSyncHandler::new();
+    let ctx = RelationContext::without_peace();
+
+    sync.handle_packet(
+        &mut world,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 1,
+            region_id: 0,
+            weather: 0,
+            reserved: [0; 4],
+        }),
+        0,
+    );
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet(1001, 5, 1, 0, 0, [0; 5], 0),
+        1,
+    );
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet(1002, 5, 0, 0, 0, [0; 5], 0),
+        2,
+    );
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet(3001, 0, 1, 0, 0, [0; 5], 0),
+        3,
+    );
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet(3003, 3, 1, 0, 0, [0; 5], 0),
+        4,
+    );
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet(4001, 6, 1, 0, 0, [0; 5], 0),
+        5,
+    );
+    sync.handle_packet(
+        &mut world,
+        &decode_0x40_packet(
+            3002,
+            (99 << 16) | 1,
+            (96, 128),
+            100,
+            2,
+            state_raw_with_owner(1001, [0; 4]),
+        ),
+        6,
+    );
+
+    let owner_key = world.get_by_dw_id(1001).expect("owner 1001");
+    let camp0_player_key = world.get_by_dw_id(1002).expect("camp 0 player 1002");
+    let monster0_key = world.get_by_dw_id(3001).expect("monster0 3001");
+    let monster3_key = world.get_by_dw_id(3003).expect("monster3 3003");
+    let dialoger_key = world.get_by_dw_id(4001).expect("dialoger 4001");
+    let linked4_key = world.get_by_dw_id(3002).expect("kind4 3002");
+
+    // 1. Rejected skill prerequisites cannot spawn or fabricate owner relation.
+    let stats_before = sync.stats;
+    for bad in [
+        decode_0x7e_packet(5000, (128, 192), 80, 3, 1001, 0, 1, 0),
+        decode_0x7e_packet(5000, (128, 192), 80, 3, 1001, 1, 0, 0),
+        decode_0x7e_packet(5000, (128, 192), 80, 3, 1001, 1, 2, 0),
+        decode_0x7e_packet(5000, (128, 192), 80, 3, 1001, 9999, 1, 0),
+    ] {
+        sync.handle_packet(&mut world, &bad, 7);
+        assert!(world.get_by_dw_id(5000).is_none());
+    }
+    assert_eq!(sync.stats.spawned, stats_before.spawned);
+    assert_eq!(sync.stats.updated, stats_before.updated);
+
+    // 2. Accepted 0x7e creates kind 14 with authoritative owner link.
+    sync.handle_packet(
+        &mut world,
+        &decode_0x7e_packet(5001, (160, 224), 75, 11, 1001, 1, 1, 0),
+        8,
+    );
+    let k14_key = world.get_by_dw_id(5001).expect("kind14 5001 spawned");
+    let k14 = world.get(k14_key).expect("kind14 entity");
+    assert_eq!(k14.kind, NpcKind::Kind14);
+    assert_eq!(k14.life_percent, 75);
+    assert_eq!(k14.dir, 11);
+    assert_eq!(k14.mps_pos(), WorldMpsCoord::new_2d(160, 224));
+    assert_eq!(
+        k14.linked,
+        LinkedEntityRef {
+            dw_id: 1001,
+            key: Some(owner_key),
+        }
+    );
+    assert_eq!(
+        world.evaluate_relation(Some(k14_key), Some(owner_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x80000))
+    );
+    assert_eq!(
+        world.evaluate_relation(Some(k14_key), Some(camp0_player_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x4))
+    );
+
+    // 3. Zero/missing owner & rejected update on existing kind-14 stay conservative;
+    //    accepted known-entity update reaches the authoritative link.
+    sync.handle_packet(
+        &mut world,
+        &decode_0x7e_packet(5002, (192, 224), 90, 5, 0, 24, 1, 0),
+        9,
+    );
+    let k14_update_key = world.get_by_dw_id(5002).expect("kind14 5002 spawned");
+    assert!(matches!(
+        world.evaluate_relation(Some(k14_update_key), Some(owner_key), &ctx),
+        RelationOutcome::ConservativeUnknown { .. }
+    ));
+
+    // Rejected gate on known 5002 must leave position and linked untouched.
+    sync.handle_packet(
+        &mut world,
+        &decode_0x7e_packet(5002, (320, 320), 10, 1, 1001, 1, 0, 0),
+        10,
+    );
+    let k14_update = world.get(k14_update_key).expect("k14_update");
+    assert_eq!(k14_update.mps_pos(), WorldMpsCoord::new_2d(192, 224));
+    assert_eq!(
+        k14_update.linked,
+        LinkedEntityRef {
+            dw_id: 0,
+            key: None
+        }
+    );
+
+    // Accepted known-entity update reaches the same authoritative owner link.
+    sync.handle_packet(
+        &mut world,
+        &decode_0x7e_packet(5002, (224, 256), 65, 9, 1001, 24, 5, 0),
+        11,
+    );
+    let k14_update = world.get(k14_update_key).expect("k14_update post");
+    assert_eq!(k14_update.kind, NpcKind::Kind14);
+    assert_eq!(k14_update.life_percent, 65);
+    assert_eq!(k14_update.dir, 9);
+    assert_eq!(k14_update.mps_pos(), WorldMpsCoord::new_2d(224, 256));
+    assert_eq!(
+        k14_update.linked,
+        LinkedEntityRef {
+            dw_id: 1001,
+            key: Some(owner_key),
+        }
+    );
+    assert_eq!(
+        world.evaluate_relation(Some(k14_update_key), Some(owner_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x80000))
+    );
+
+    // Missing owner stays conservative and does NOT late-bind when 9999 spawns later.
+    sync.handle_packet(
+        &mut world,
+        &decode_0x7e_packet(5003, (256, 256), 100, 0, 9999, 1, 1, 0),
+        12,
+    );
+    let missing_owner_k14 = world.get_by_dw_id(5003).expect("5003 spawned");
+    assert!(matches!(
+        world.evaluate_relation(Some(missing_owner_k14), Some(owner_key), &ctx),
+        RelationOutcome::ConservativeUnknown { .. }
+    ));
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet(9999, 5, 1, 0, 0, [0; 5], 0),
+        13,
+    );
+    let late_owner_key = world.get_by_dw_id(9999).expect("9999 spawned");
+    assert_eq!(
+        world.get(missing_owner_k14).expect("5003").linked,
+        LinkedEntityRef {
+            dw_id: 9999,
+            key: None
+        }
+    );
+    assert!(matches!(
+        world.evaluate_relation(Some(missing_owner_k14), Some(late_owner_key), &ctx),
+        RelationOutcome::ConservativeUnknown { .. }
+    ));
+
+    // 4. Target kind-14 exits independently of viewer substitution; earlier gates keep priority.
+    assert_eq!(
+        world.evaluate_relation(Some(monster0_key), Some(k14_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x1))
+    );
+    assert_eq!(
+        world.evaluate_relation(Some(monster3_key), Some(k14_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x1))
+    );
+    assert_eq!(
+        world.evaluate_relation(Some(owner_key), Some(k14_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x40000))
+    );
+    assert_eq!(
+        world.evaluate_relation(Some(camp0_player_key), Some(k14_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x40000))
+    );
+    // Viewer substitution (kind 4 -> Player 1001) still reaches target kind 14 exit 0x40000.
+    assert_eq!(
+        world.evaluate_relation(Some(linked4_key), Some(k14_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x40000))
+    );
+    // Earlier doing 5/6 and kind-6 gates retain priority.
+    assert_eq!(
+        world.evaluate_relation(Some(dialoger_key), Some(k14_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x40))
+    );
+    assert_eq!(
+        world.evaluate_relation(Some(k14_key), Some(dialoger_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x40))
+    );
+    world.get_mut(k14_key).expect("k14 mut").doing = NpcDoing::Death;
+    assert_eq!(
+        world.evaluate_relation(Some(k14_key), Some(owner_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x1))
+    );
+    assert_eq!(
+        world.evaluate_relation(Some(owner_key), Some(k14_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x40000))
+    );
+    world.get_mut(k14_key).expect("k14 mut").doing = NpcDoing::Stand;
+
+    // 5. Post-substitution owner doing 5/6 reaches post-substitution gate (0x1).
+    world.get_mut(owner_key).expect("owner mut").doing = NpcDoing::Death;
+    assert_eq!(
+        world.evaluate_relation(Some(k14_key), Some(camp0_player_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x1))
+    );
+    world.get_mut(owner_key).expect("owner mut").doing = NpcDoing::Corpse;
+    assert_eq!(
+        world.evaluate_relation(Some(k14_key), Some(camp0_player_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x1))
+    );
+    world.get_mut(owner_key).expect("owner mut").doing = NpcDoing::Stand;
+
+    // 6. Removed & reused owner dw_id stays conservative across generation change.
+    sync.handle_packet(
+        &mut world,
+        &ServerPacket::NpcRemoveSync(S2cNpcRemoveSync { id: 1001 }),
+        14,
+    );
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet(1001, 5, 1, 0, 0, [0; 5], 0),
+        15,
+    );
+    let replacement_key = world.get_by_dw_id(1001).expect("replacement 1001");
+    assert_ne!(replacement_key, owner_key);
+    assert!(matches!(
+        world.evaluate_relation(Some(k14_key), Some(replacement_key), &ctx),
+        RelationOutcome::ConservativeUnknown { .. }
+    ));
+}

@@ -6,6 +6,7 @@ pub mod movement;
 pub mod player_visual;
 pub mod region;
 pub mod relation;
+pub mod skill;
 pub mod subworld;
 pub mod sync;
 pub mod template;
@@ -50,6 +51,7 @@ pub use relation::{
     RELATION_RAW_PET_VIEWING_OWNER, RELATION_RAW_PLAYER_CAMP_ZERO, RELATION_RAW_SELF,
     RELATION_RAW_TARGET_DOING_5_6,
 };
+pub use skill::{SkillDef, SkillTable};
 pub use subworld::{window_9_coords, KSubWorld, ACTIVE_WINDOW_SIZE, POOL_SIZE};
 pub use sync::{
     SyncStats, WorldSyncHandler, DEATH_PURGE_BUFF_ID_RANGES, MAX_REQUESTED_ENTITY_COUNT,

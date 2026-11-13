@@ -234,8 +234,8 @@ pub struct PlayerNormalSyncMirror {
 /// or `[KNpc+0x33e0/+0x33e4]`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LinkedEntityRef {
-    /// Server `dw_id` (`u32`); written by `0x24` (`master_id` / `linked_npc_ids[0]`)
-    /// and `0x40` (`+0x11` for kind 4). Kind-14 producer is tracked by Task 11-06-39. `0` means unset.
+    /// Server `dw_id` (`u32`); written by `0x24` (`master_id` / `linked_npc_ids[0]`),
+    /// `0x40` (`+0x11` for kind 4), and `0x7e` (`+0x0d` for kind 14). `0` means unset.
     pub dw_id: u32,
     /// Resolved generational `EntityKey`; `None` means unresolved at the last
     /// authoritative refresh. Owner removal retains stale `Some(old_key)` so
@@ -433,8 +433,8 @@ pub struct WorldEntity {
     /// key; stale keys are retained. The missing Player-only gate is Task 11-06-40.
     pub master: LinkedEntityRef,
     /// Linked-entity identity (`[KNpc+0x33e0]` `dw_id` + `[KNpc+0x33e4]` resolved
-    /// slot key), written by `0x24` (`linked_npc_ids[0]`) for `kind == 7` and `0x40`
-    /// (`+0x11`) for `kind == 4`. Kind-14 (`0x7e +0x0d`) remains unwired (Task 11-06-39).
+    /// slot key), written by `0x24` (`linked_npc_ids[0]`) for `kind == 7`, `0x40`
+    /// (`+0x11`) for `kind == 4`, and `0x7e` (`related_id`, `+0x0d`) for `kind == 14`.
     pub linked: LinkedEntityRef,
 }
 
