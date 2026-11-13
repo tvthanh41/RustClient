@@ -81,20 +81,20 @@ Counts include primary tasks and sub-tasks. Update existing rows/counts; do not 
 | [TASK-11-06-30](Task-11-06-30.md) | Duration unit-test repair | [x] Completed |
 | [TASK-11-06-31](Task-11-06-31.md) | Relation display-category rename | [x] Completed |
 | [TASK-11-06-32](Task-11-06-32.md) | General target-doing display names | [x] Completed |
-| [TASK-11-06-33](Task-11-06-33.md) | Pet/master and linked-entity relations | [x] Completed; remediation 43 |
+| [TASK-11-06-33](Task-11-06-33.md) | Pet/master and linked-entity relations | [x] Completed |
 | [TASK-11-06-34](Task-11-06-34.md) | Custom-camp and remaining kind routing | [ ] Planned |
 | [TASK-11-06-35](Task-11-06-35.md) | Team/PK/duel/tong relation predicates | [ ] Planned |
 | [TASK-11-06-36](Task-11-06-36.md) | Conditional peace and relation-tail coverage | [ ] Planned |
 | [TASK-11-06-37](Task-11-06-37.md) | Stale master generation preservation | [x] Completed |
 | [TASK-11-06-38](Task-11-06-38.md) | Kind-4 packet identity wiring | [x] Completed |
-| [TASK-11-06-39](Task-11-06-39.md) | Kind-14 packet identity prerequisites | [x] Completed; remediation 43 |
+| [TASK-11-06-39](Task-11-06-39.md) | Kind-14 packet identity prerequisites | [x] Completed |
 | [TASK-11-06-40](Task-11-06-40.md) | Player-only owner-list back-patching | [x] Completed |
 | [TASK-11-06-41](Task-11-06-41.md) | Known kind-7/13 medium-sync master refresh | [x] Completed |
-| [TASK-11-06-42](Task-11-06-42.md) | Required real-skill fixture enforcement | [x] Completed; remediation 43 |
+| [TASK-11-06-42](Task-11-06-42.md) | Required real-skill fixture enforcement | [x] Completed |
 | [TASK-11-06-43](Task-11-06-43.md) | Required settings archive validation | [x] Completed |
 
 ## Dependency and ownership navigation
 
-Remaining relation sequence: 43 -> 34 -> 35 -> 36, with approval/review after each. Task 33, Task 39, and Task 42 open remediation: Task 43. Tasks 37–42 are complete. Tasks 34–36 own deferred relation behavior; Task 05 is complete.
+Remaining relation sequence: 34 -> 35 -> 36, with approval/review after each. Tasks 37–43 are complete. Tasks 34–36 own deferred relation behavior; Task 05 is complete.
 
 Visual-bridge dependencies and unknown ownership: [Task-11-06 parent plan](Task-11-06.md#4-inherited-unknown-and-todo-ownership). Application integration: [Task-11-07](Task-11-07.md). Follow each task's dependencies and the repository's approval gates before execution.
