@@ -124,6 +124,16 @@ impl WorldState {
         setting_idx: u32,
         at: Option<(i32, i32)>,
     ) -> Result<EntityKey, WorldError> {
+        self.spawn_from_setting_idx_with_kind(dw_id, setting_idx, at, None)
+    }
+
+    pub(crate) fn spawn_from_setting_idx_with_kind(
+        &mut self,
+        dw_id: u32,
+        setting_idx: u32,
+        at: Option<(i32, i32)>,
+        kind_override: Option<NpcKind>,
+    ) -> Result<EntityKey, WorldError> {
         let template_id = (setting_idx >> 16) as u16;
         let level = (setting_idx & 0xFFFF) as u16;
 
@@ -132,14 +142,15 @@ impl WorldState {
             .get(template_id)
             .ok_or(WorldError::TemplateNotFound(template_id))?;
 
+        let kind = kind_override.unwrap_or(template.kind);
         // TODO(FEAT-11-01C): Run/jump speeds, stature, and combat frame counts are not present in the shipped npcs.txt.
         // Use verified player speeds from player_setting.ini for players, and engine fallbacks (run: 12, jump: 20, stature: 0) for NPCs.
-        let walk_speed = if template.kind == NpcKind::Player {
+        let walk_speed = if kind == NpcKind::Player {
             self.templates.player_walk_speed
         } else {
             template.walk_speed
         };
-        let run_speed = if template.kind == NpcKind::Player {
+        let run_speed = if kind == NpcKind::Player {
             self.templates.player_run_speed
         } else {
             12
@@ -162,7 +173,7 @@ impl WorldState {
             // are filled by `on_player_normal_sync` for the local player.
             sex: 0,
             figure: 0,
-            kind: template.kind,
+            kind,
             series,
             camp: 0,
             current_camp: 0,

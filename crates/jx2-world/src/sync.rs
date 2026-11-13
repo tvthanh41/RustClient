@@ -527,7 +527,13 @@ impl WorldSyncHandler {
                         template_id,
                         "0x24 unknown npc template; spawning provisional entity"
                     );
-                    match self.spawn_provisional(world, p.id, p.npc_setting_idx, mps) {
+                    match self.spawn_provisional(
+                        world,
+                        p.id,
+                        p.npc_setting_idx,
+                        mps,
+                        NpcKind::Unknown,
+                    ) {
                         Some(key) => {
                             self.stats.spawned += 1;
                             key
@@ -977,7 +983,7 @@ impl WorldSyncHandler {
             }
             key
         } else {
-            let Some(key) = self.spawn_provisional(world, p.id, 0, mps) else {
+            let Some(key) = self.spawn_provisional(world, p.id, 0, mps, NpcKind::Unknown) else {
                 return;
             };
             self.stats.spawned += 1;
@@ -991,18 +997,20 @@ impl WorldSyncHandler {
         self.stats.updated += 1;
     }
 
-    /// `0x40` `S2C_NpcSyncWithoutPos` (`VA 0x004e54f0`): provisional spawn / transient lifetime.
+    /// `0x40` `S2C_NpcSyncWithoutPos` (`VA 0x004e54f0`): creates kind-4 linked entity or updates life/duration.
     fn on_npc_sync_without_pos(&mut self, world: &mut WorldState, p: &S2cNpcSyncWithoutPos) {
-        // TODO(FEAT-11-06-38): wire kind-4 creation and linked identity from
-        // state_raw[0..4] (+0x11); a template/provisional spawn alone omits them.
         let duration_ticks = u32::from(p.duration_s) * TICKS_PER_SECOND;
 
         let key = if let Some(key) = world.get_by_dw_id(p.id) {
-            // Known entities never receive a position write from `0x40`.
             key
         } else {
             let mps = WorldMpsCoord::new_2d(p.mps_x as i32, p.mps_y as i32);
-            match world.spawn_from_setting_idx(p.id, p.npc_setting_idx, Some((mps.x, mps.y))) {
+            let key = match world.spawn_from_setting_idx_with_kind(
+                p.id,
+                p.npc_setting_idx,
+                Some((mps.x, mps.y)),
+                Some(NpcKind::Monster),
+            ) {
                 Ok(key) => {
                     self.stats.spawned += 1;
                     key
@@ -1013,7 +1021,13 @@ impl WorldSyncHandler {
                         template_id,
                         "0x40 unknown npc template; spawning provisional entity"
                     );
-                    match self.spawn_provisional(world, p.id, p.npc_setting_idx, mps) {
+                    match self.spawn_provisional(
+                        world,
+                        p.id,
+                        p.npc_setting_idx,
+                        mps,
+                        NpcKind::Monster,
+                    ) {
                         Some(key) => {
                             self.stats.spawned += 1;
                             key
@@ -1025,13 +1039,30 @@ impl WorldSyncHandler {
                     tracing::warn!(id = p.id, %error, "0x40 npc spawn failed");
                     return;
                 }
+            };
+
+            let linked_dw_id = u32::from_le_bytes([
+                p.state_raw[0],
+                p.state_raw[1],
+                p.state_raw[2],
+                p.state_raw[3],
+            ]);
+            let linked_key = (linked_dw_id != 0)
+                .then(|| world.get_by_dw_id(linked_dw_id))
+                .flatten();
+            if let Some(entity) = world.get_mut(key) {
+                entity.linked = LinkedEntityRef {
+                    dw_id: linked_dw_id,
+                    key: linked_key,
+                };
             }
+            key
         };
 
         if let Some(entity) = world.get_mut(key) {
             entity.life_percent = p.life_percent;
             entity.duration_ticks = duration_ticks;
-            // TODO(FEAT-11-05B): `state_raw` (`+0x11..+0x18`) state words remain unmapped.
+            // TODO(FEAT-11-05B): `state_raw[4..8]` (`+0x15..+0x18`) remains unmapped.
         }
         self.stats.updated += 1;
     }
@@ -1365,6 +1396,7 @@ impl WorldSyncHandler {
         dw_id: u32,
         setting_idx: u32,
         mps: WorldMpsCoord,
+        kind: NpcKind,
     ) -> Option<EntityKey> {
         let entity = WorldEntity {
             key: EntityKey::default(),
@@ -1374,7 +1406,7 @@ impl WorldSyncHandler {
             // Provisional entities have no `0x23` identity header yet.
             sex: 0,
             figure: 0,
-            kind: NpcKind::Unknown,
+            kind,
             series: FiveElementSeries::Unknown,
             camp: 0,
             current_camp: 0,

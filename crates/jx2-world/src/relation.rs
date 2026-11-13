@@ -34,8 +34,8 @@
 //!   `0x7e +0x0d`; the `0x24` kind-7 producer also writes these slots),
 //!   followed by repeated `self`, `viewer.doing in {5, 6}`, and `kind == 6`
 //!   checks (`VA 0x004938cb..0x00493924`) before `Player`-vs-`Player` `camp == 0`.
-//!   Kind-4/14 packet wiring remains open in `TODO(FEAT-11-06-38)` and
-//!   `TODO(FEAT-11-06-39)`; evaluator support alone does not complete it.
+//!   Kind-4 (`0x40 +0x11`) is wired; kind-14 (`0x7e +0x0d`) packet wiring remains
+//!   open in `TODO(FEAT-11-06-39)`.
 //! - when both entities are `NpcKind::Player` (`5`), master substitution cannot
 //!   alter either kind, so control reaches `VA 0x00493925` directly and reads
 //!   `[npc+0xaa]` (`camp`, signed `i8` via `movsx`; `[npc+0xab]` `current_camp`

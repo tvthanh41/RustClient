@@ -772,6 +772,38 @@ fn npc_normal_packet(
     }))
 }
 
+fn state_raw_with_owner(owner_id: u32, tail: [u8; 4]) -> [u8; 8] {
+    let mut state_raw = [0u8; 8];
+    state_raw[..4].copy_from_slice(&owner_id.to_le_bytes());
+    state_raw[4..].copy_from_slice(&tail);
+    state_raw
+}
+
+fn decode_0x40_packet(
+    id: u32,
+    npc_setting_idx: u32,
+    mps: (u32, u32),
+    life_percent: u8,
+    duration_s: u8,
+    state_raw: [u8; 8],
+) -> jx2_protocol::dispatcher::ServerPacket {
+    use jx2_protocol::ProtocolDispatcher;
+
+    let mut bytes = [0u8; 25];
+    bytes[0] = 0x40;
+    bytes[1..5].copy_from_slice(&id.to_le_bytes());
+    bytes[5..9].copy_from_slice(&npc_setting_idx.to_le_bytes());
+    let word_x = (mps.0 & 0x00FF_FFFF) | (u32::from(life_percent) << 24);
+    let word_y = (mps.1 & 0x00FF_FFFF) | (u32::from(duration_s) << 24);
+    bytes[9..13].copy_from_slice(&word_x.to_le_bytes());
+    bytes[13..17].copy_from_slice(&word_y.to_le_bytes());
+    bytes[17..25].copy_from_slice(&state_raw);
+
+    ProtocolDispatcher::new()
+        .decode_s2c(&bytes)
+        .expect("0x40 wire frame must decode")
+}
+
 /// TASK-11-06-33: world/protocol-to-relation seam test covering valid master,
 /// missing master, removed/reused identity, both resolution sides, repeated
 /// post-substitution gates, and the preserved non-player-to-Pet early gate.
@@ -779,7 +811,7 @@ fn npc_normal_packet(
 fn relation_master_resolution_preserves_identity_and_precedence() {
     use jx2_protocol::dispatcher::ServerPacket;
     use jx2_protocol::npc::{S2cNpcRemoveSync, S2cSyncWorld};
-    use jx2_world::{LinkedEntityRef, NpcTemplateTable, WorldState, WorldSyncHandler};
+    use jx2_world::{NpcTemplateTable, WorldState, WorldSyncHandler};
 
     let mut world = WorldState::new(NpcTemplateTable::empty());
     let mut sync = WorldSyncHandler::new();
@@ -915,17 +947,25 @@ fn relation_master_resolution_preserves_identity_and_precedence() {
         "Pet -> Dialoger reaches post-substitution kind-6 gate and returns 0x40"
     );
 
-    // Target-side kind 4 substitution hitting post-substitution self (`0x2`).
+    // Kind-4 viewer and target substitution driven by 0x40 (`+0x11` linked ID).
     sync.handle_packet(
         &mut world,
-        &npc_normal_packet(3002, 4, 1, 0, 0, [0; 5], 0),
+        &decode_0x40_packet(
+            3002,
+            (4 << 16) | 1,
+            (100 * 32, 100 * 32),
+            100,
+            5,
+            state_raw_with_owner(1001, [0; 4]),
+        ),
         9,
     );
     let linked4_key = world.get_by_dw_id(3002).expect("linked kind 4 spawned");
-    world.get_mut(linked4_key).expect("linked4 mut").linked = LinkedEntityRef {
-        dw_id: 1001,
-        key: Some(owner_key),
-    };
+    assert_eq!(
+        world.evaluate_relation(Some(linked4_key), Some(owner_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x80000)),
+        "kind-4 viewer viewing its Player owner must return 0x80000"
+    );
     assert_eq!(
         world.evaluate_relation(Some(pet7_key), Some(linked4_key), &ctx),
         RelationOutcome::Raw(RelationRaw(0x2)),
@@ -1096,5 +1136,306 @@ fn relation_late_binding_rejects_reused_owner_generation() {
     assert_eq!(
         world.evaluate_relation(Some(pet13_listed_key), Some(replacement1_key), &ctx),
         RelationOutcome::Raw(RelationRaw(0x80000))
+    );
+}
+
+#[test]
+fn kind4_packet_identity_reaches_relation() {
+    use jx2_protocol::dispatcher::ServerPacket;
+    use jx2_protocol::npc::{S2cNpcRemoveSync, S2cSyncWorld};
+    use jx2_world::{
+        LinkedEntityRef, NpcTemplate, NpcTemplateTable, WorldMpsCoord, WorldState, WorldSyncHandler,
+    };
+
+    // 1. Empty-template (provisional) 0x40 path.
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+    let mut sync = WorldSyncHandler::new();
+    let ctx = RelationContext::without_peace();
+
+    sync.handle_packet(
+        &mut world,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 1,
+            region_id: 0,
+            weather: 0,
+            reserved: [0; 4],
+        }),
+        0,
+    );
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet(1001, 5, 1, 0, 0, [0; 5], 0),
+        1,
+    );
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet(1002, 5, 1, 0, 0, [0; 5], 0),
+        2,
+    );
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet(2001, 7, 1, 0, 0, [0; 5], 1001),
+        3,
+    );
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet(4001, 6, 1, 0, 0, [0; 5], 0),
+        4,
+    );
+
+    let owner_key = world.get_by_dw_id(1001).expect("owner 1001 spawned");
+    let other_player_key = world.get_by_dw_id(1002).expect("player 1002 spawned");
+    let pet7_key = world.get_by_dw_id(2001).expect("pet 2001 spawned");
+    let dialoger_key = world.get_by_dw_id(4001).expect("dialoger 4001 spawned");
+
+    sync.handle_packet(
+        &mut world,
+        &decode_0x40_packet(
+            3002,
+            (99 << 16) | 5,
+            (128, 192),
+            77,
+            4,
+            state_raw_with_owner(1001, [0xAA, 0xBB, 0xCC, 0xDD]),
+        ),
+        5,
+    );
+    let linked4_key = world.get_by_dw_id(3002).expect("provisional 0x40 spawned");
+    let linked4 = world.get(linked4_key).expect("linked4 entity");
+    assert_eq!(linked4.kind, NpcKind::Monster);
+    assert_eq!(
+        linked4.linked,
+        LinkedEntityRef {
+            dw_id: 1001,
+            key: Some(owner_key),
+        }
+    );
+    assert_eq!(linked4.life_percent, 77);
+    assert_eq!(linked4.duration_ticks, 72);
+    assert_eq!(linked4.mps_pos(), WorldMpsCoord::new_2d(128, 192));
+
+    assert_eq!(
+        world.evaluate_relation(Some(linked4_key), Some(owner_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x80000))
+    );
+    assert_eq!(
+        world.evaluate_relation(Some(pet7_key), Some(linked4_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x2))
+    );
+
+    // 2. Repeated post-substitution gates (not masked by original entities' early gates).
+    world.get_mut(owner_key).expect("owner mut").doing = NpcDoing::Death;
+    assert_eq!(
+        world.evaluate_relation(Some(linked4_key), Some(other_player_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x1))
+    );
+    world.get_mut(owner_key).expect("owner mut").doing = NpcDoing::Stand;
+
+    sync.handle_packet(
+        &mut world,
+        &decode_0x40_packet(
+            3003,
+            (99 << 16) | 1,
+            (160, 192),
+            100,
+            3,
+            state_raw_with_owner(4001, [0; 4]),
+        ),
+        6,
+    );
+    let linked_dialoger_key = world
+        .get_by_dw_id(3003)
+        .expect("dialoger-linked 0x40 spawned");
+    assert_eq!(
+        world.evaluate_relation(Some(linked_dialoger_key), Some(other_player_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x40))
+    );
+    assert_eq!(
+        world.evaluate_relation(Some(other_player_key), Some(linked_dialoger_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x40))
+    );
+    world.get_mut(dialoger_key).expect("dialoger mut").doing = NpcDoing::Death;
+    assert_eq!(
+        world.evaluate_relation(Some(other_player_key), Some(linked_dialoger_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x10))
+    );
+
+    // 3. Zero and missing owners stay ConservativeUnknown (without late binding).
+    sync.handle_packet(
+        &mut world,
+        &decode_0x40_packet(3004, (99 << 16) | 1, (192, 192), 100, 2, [0; 8]),
+        7,
+    );
+    sync.handle_packet(
+        &mut world,
+        &decode_0x40_packet(
+            3005,
+            (99 << 16) | 1,
+            (224, 192),
+            100,
+            2,
+            state_raw_with_owner(9999, [0; 4]),
+        ),
+        8,
+    );
+    let zero_owner_key = world.get_by_dw_id(3004).expect("zero-owner 0x40 spawned");
+    let missing_owner_key = world
+        .get_by_dw_id(3005)
+        .expect("missing-owner 0x40 spawned");
+    assert_eq!(
+        world.get(zero_owner_key).expect("zero owner").linked,
+        LinkedEntityRef {
+            dw_id: 0,
+            key: None
+        }
+    );
+    assert_eq!(
+        world.get(missing_owner_key).expect("missing owner").linked,
+        LinkedEntityRef {
+            dw_id: 9999,
+            key: None,
+        }
+    );
+    assert!(matches!(
+        world.evaluate_relation(Some(zero_owner_key), Some(other_player_key), &ctx),
+        RelationOutcome::ConservativeUnknown { .. }
+    ));
+    assert!(matches!(
+        world.evaluate_relation(Some(missing_owner_key), Some(other_player_key), &ctx),
+        RelationOutcome::ConservativeUnknown { .. }
+    ));
+
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet(9999, 5, 1, 0, 0, [0; 5], 0),
+        9,
+    );
+    let late_owner_key = world.get_by_dw_id(9999).expect("late owner spawned");
+    assert!(matches!(
+        world.evaluate_relation(Some(missing_owner_key), Some(late_owner_key), &ctx),
+        RelationOutcome::ConservativeUnknown { .. }
+    ));
+
+    // 4. Duplicate known-ID 0x40 updates life/duration only and preserves link/position.
+    sync.handle_packet(
+        &mut world,
+        &decode_0x40_packet(
+            3002,
+            (99 << 16) | 5,
+            (999, 999),
+            50,
+            1,
+            state_raw_with_owner(1002, [0; 4]),
+        ),
+        10,
+    );
+    let linked4_after_dup = world.get(linked4_key).expect("linked4 after duplicate");
+    assert_eq!(
+        linked4_after_dup.linked,
+        LinkedEntityRef {
+            dw_id: 1001,
+            key: Some(owner_key),
+        }
+    );
+    assert_eq!(linked4_after_dup.mps_pos(), WorldMpsCoord::new_2d(128, 192));
+    assert_eq!(linked4_after_dup.life_percent, 50);
+    assert_eq!(linked4_after_dup.duration_ticks, 18);
+    assert_eq!(
+        world.evaluate_relation(Some(linked4_key), Some(owner_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x80000))
+    );
+
+    // 5. Removed and reused owner dw_id stays ConservativeUnknown.
+    sync.handle_packet(
+        &mut world,
+        &ServerPacket::NpcRemoveSync(S2cNpcRemoveSync { id: 1001 }),
+        11,
+    );
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet(1001, 5, 1, 0, 0, [0; 5], 0),
+        12,
+    );
+    let replacement_key = world.get_by_dw_id(1001).expect("replacement 1001 spawned");
+    assert_ne!(replacement_key, owner_key);
+    assert!(matches!(
+        world.evaluate_relation(Some(linked4_key), Some(replacement_key), &ctx),
+        RelationOutcome::ConservativeUnknown { .. }
+    ));
+
+    // 6. Real-template 0x40 path forces kind 4 while keeping template resources.
+    let mut templates = NpcTemplateTable::empty();
+    templates.insert(NpcTemplate {
+        template_id: 7,
+        name: "SummonTrap".to_string(),
+        kind: NpcKind::Dialoger,
+        series_def: FiveElementSeries::Fire,
+        series_atk: FiveElementSeries::Fire,
+        life_max: 200,
+        walk_speed: 5,
+        npc_res_type: "trap_res".to_string(),
+        replace_res: String::new(),
+    });
+    let mut tmpl_world = WorldState::new(templates);
+    let mut tmpl_sync = WorldSyncHandler::new();
+    tmpl_sync.handle_packet(
+        &mut tmpl_world,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 1,
+            region_id: 0,
+            weather: 0,
+            reserved: [0; 4],
+        }),
+        0,
+    );
+    tmpl_sync.handle_packet(
+        &mut tmpl_world,
+        &npc_normal_packet(1001, 5, 1, 0, 0, [0; 5], 0),
+        1,
+    );
+    tmpl_sync.handle_packet(
+        &mut tmpl_world,
+        &npc_normal_packet(2001, 7, 1, 0, 0, [0; 5], 1001),
+        2,
+    );
+    let tmpl_owner_key = tmpl_world.get_by_dw_id(1001).expect("tmpl owner spawned");
+    let tmpl_pet7_key = tmpl_world.get_by_dw_id(2001).expect("tmpl pet7 spawned");
+
+    tmpl_sync.handle_packet(
+        &mut tmpl_world,
+        &decode_0x40_packet(
+            3002,
+            (7 << 16) | 3,
+            (160, 224),
+            90,
+            2,
+            state_raw_with_owner(1001, [0; 4]),
+        ),
+        3,
+    );
+    let tmpl_linked4_key = tmpl_world
+        .get_by_dw_id(3002)
+        .expect("template 0x40 spawned");
+    let tmpl_linked4 = tmpl_world.get(tmpl_linked4_key).expect("tmpl linked4");
+    assert_eq!(tmpl_linked4.kind, NpcKind::Monster);
+    assert_eq!(tmpl_linked4.name, "SummonTrap");
+    assert_eq!(tmpl_linked4.npc_res_type, "trap_res");
+    assert_eq!(tmpl_linked4.level, 3);
+    assert_eq!(tmpl_linked4.walk_speed, 5);
+    assert_eq!(tmpl_linked4.series, FiveElementSeries::Fire);
+    assert_eq!(
+        tmpl_linked4.linked,
+        LinkedEntityRef {
+            dw_id: 1001,
+            key: Some(tmpl_owner_key),
+        }
+    );
+    assert_eq!(
+        tmpl_world.evaluate_relation(Some(tmpl_linked4_key), Some(tmpl_owner_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x80000))
+    );
+    assert_eq!(
+        tmpl_world.evaluate_relation(Some(tmpl_pet7_key), Some(tmpl_linked4_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x2))
     );
 }
