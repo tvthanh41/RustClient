@@ -49,7 +49,7 @@ Inspected the complete Task 28 code diff and current exports, evaluator, adapter
 | ID | Severity / Validity | Evidence | Allocation / Recommended Order |
 | :--- | :--- | :--- | :--- |
 | M1 | Medium / Valid | Removed variants and stale seven-state expectation; three independently invoked build checks fail at the reviewed revision | [Task 30](Task-11-06-30.md), first; remediated by `da3192b`, accepted in its dated fix review on 2026-11-13 |
-| L1 | Low / Valid | Three residual code occurrences contradict §3.1/§3.6; canonical raw-0x10 sites re-disassembled | [Task 31](Task-11-06-31.md), single Low batch, second |
+| L1 | Low / Valid | Three residual code occurrences contradict §3.1/§3.6; canonical raw-0x10 sites re-disassembled | [Task 31](Task-11-06-31.md), single Low batch, second; remediated by `e7fef53`, accepted in its dated fix review on 2026-11-13 |
 | D1 | Documentation / Valid | Naming-exception claim contradicts task; stale FSM prose contradicts current enum | Fixed in-review; no task |
 | Step G's previously reported HIGH FSM issue | Existing tracked issue; no duplicate allocation | Task 29 owns the implementation; current build regression is M1 | Existing [Task 29](Task-11-06-29.md), reopened for build validation; broader gameplay audit remains separate |
 

@@ -15,7 +15,7 @@
 //!   naming: confirmed Death (`5`) / post-death corpse-or-revive (`6`) (paint
 //!   action `0xa` = `死亡` at `0.0f`/`1.0f`; server sync alive bits clear iff
 //!   doing `5`/`6`). Task 11-06-29 renamed these states to `Death`/`Corpse`;
-//!   its remaining duration-test migration is tracked by Task 11-06-30.
+//!   its duration-test migration was completed and reviewed in Task 11-06-30.
 //! - either kind raw `6` reaches `VA 0x00493fcb` before any camp/party logic
 //!   (`VA 0x004934ff..0x00493517` -> `0x00493fcb`); target doing `5`/`6`
 //!   (`IsDoing` at `VA 0x00422660`, `[npc+0xfc] == arg`) returns raw `0x10`
