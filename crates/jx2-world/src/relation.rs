@@ -112,7 +112,7 @@ pub const RELATION_RAW_PLAYER_CAMP_ZERO: u32 = 0x4;
 /// Raw `0x10`: target raw `m_Doing` `5`/`6` gate. Returned when the target raw
 /// `doing` is `5` or `6` at three verified sites: `VA 0x00493fe7`
 /// (either-kind-`6` gate at `VA 0x00493fcb`), `VA 0x00493ebd` (non-player
-/// viewer vs `kind == 7` `Pet` via `VA 0x00493ea1`), and `VA 0x00493f51`
+/// viewer vs `Pet`, or viewer-camp-zero Player pair, via `VA 0x00493ea1`), and `VA 0x00493f51`
 /// (`Player`-vs-`Player` camp-zero via `VA 0x00493f35`). The binary also
 /// returns `0x10` at `VA 0x00494019` and `VA 0x0049404b` (downstream branches,
 /// not modelled). Observed numeric outcome only; no gameplay name is claimed.
