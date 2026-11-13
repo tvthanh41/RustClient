@@ -45,7 +45,7 @@ pub use relation::{
     base_relation_value, display_category_for_raw, evaluate_verified_prefix, RelationContext,
     RelationDisplay, RelationOutcome, RelationRaw, BASE_RELATION_TABLE,
     RELATION_RAW_KIND6_GATE_DEFAULT, RELATION_RAW_KIND6_TARGET_DOING_5_6,
-    RELATION_RAW_OBSERVED_NEUTRAL, RELATION_RAW_SELF,
+    RELATION_RAW_OBSERVED_NEUTRAL, RELATION_RAW_PLAYER_CAMP_ZERO, RELATION_RAW_SELF,
 };
 pub use subworld::{window_9_coords, KSubWorld, ACTIVE_WINDOW_SIZE, POOL_SIZE};
 pub use sync::{

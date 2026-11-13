@@ -249,9 +249,10 @@ pub struct WorldEntity {
     pub kind: NpcKind,
     pub series: FiveElementSeries,
     pub camp: u8,
-    /// `m_CurrentCamp` (`KNpc+0xab`). Written from `0x23`/`0x24` `camp` but not yet
-    /// read by any production consumer (only tests).
-    /// `TODO(FEAT-11-06A)`: consumed by the relation/nameplate consumer in the visual bridge.
+    /// `m_CurrentCamp` (`KNpc+0xab`). Written from `0x23`/`0x24` `camp` (`+0xaa`
+    /// is what `KNpcSet::GetRelation` actually reads at `VA 0x00493940`/`0x00493958`;
+    /// `[npc+0xab]` is never read by `GetRelation`).
+    /// `TODO(FEAT-11-06-09)`: verify whether any nameplate/UI site reads `+0xab`.
     pub current_camp: u8,
     pub name: String,
     /// Player title (`KNpc+0x33f4`). **`0x23` carries no title** (review MEDIUM-2,
@@ -384,9 +385,9 @@ pub struct WorldEntity {
     /// (`VA 0x004e4918`, stored as a WORD); wire bit 0 (`flag0`) is transient and
     /// only drives the attr `0xc1` bit `0x2` gate (`VA 0x004e49b9..0x004e49d9`); a
     /// reset path zeroes the word (`VA 0x0049bf56`).
-    /// `TODO(FEAT-11-06A)`: resolve U-9 before adding a gameplay consumer. The
-    /// `+0xf8` comparison at `VA 0x004ae240..0x004ae261` is a guarded fallback
-    /// inside `FUN_004ae130`; its gameplay meaning is not yet verified.
+    /// `TODO(FEAT-11-06-06)`: stealth/concealment visibility consumer (`FUN_004ae130`
+    /// `CanSeeHidden`, guarded by `0x004ae060` `IsConcealed` and `0x004ae2b0`;
+    /// never read by `KNpcSet::GetRelation`).
     pub mode_val: u8,
     /// `0x25` `doing_hint` (`flags1 >> 12 & 0xf`) and its `val8`
     /// (`flags1 >> 8 & 0xf`) payload. `hint == 2` sets [`Self::entity_flags`]

@@ -20,30 +20,53 @@
 //!   (`VA 0x004934ff..0x00493517` -> `0x00493fcb`); target doing `5`/`6`
 //!   (`IsDoing` at `VA 0x00422660`, `[npc+0xfc] == arg`) returns raw `0x10`
 //!   at `VA 0x00493fe7`, otherwise raw `0x40` at `VA 0x00493ff3`.
-//! - peace bytes (`[npc+0x39a5]`; the only two loads are the viewer at
-//!   `VA 0x00493ee0` and the target at `VA 0x00493eee`) are read only inside the
-//!   block at `VA 0x00493edd`: either byte set returns raw `0x1`
-//!   (`VA 0x00493ef9`); otherwise target raw `m_Doing` `5`/`6` returns `0x20`
-//!   (`VA 0x00493f1f`) and anything else `0x8` (`VA 0x00493f2b`). That block is
-//!   entered from 16 conditional jump sites (for example `VA 0x004936c5`,
-//!   `0x004939fb`, `0x00493a3e`, `0x00493a70`, `0x00493e01`, `0x00493e45`,
-//!   `0x00493e77`) that depend on `0x0048eee0`, the camp lookup
-//!   `0x005b5220(table 0x00a64e8c, [npc+0xb0], [npc+0xb0])`, target flags
-//!   `0x40000`/`0x8000000` and the `[npc+0xaa]` byte. None of these is modelled,
-//!   so the prefix never turns a peace byte into a raw value.
-//!   `TODO(FEAT-11-06-05)`.
+//! - target kind raw `7` (`Pet`) with non-player viewer (`viewer.kind != 5`)
+//!   jumps at `VA 0x00493521..0x0049353e` -> `VA 0x00493ea1`, returning raw
+//!   `0x10` when target raw `m_Doing` is `5`/`6` (`VA 0x00493ebd`) and raw
+//!   `0x1` otherwise (`VA 0x00493ec9`), before any pet/master, camp, custom-camp
+//!   or peace check. (`viewer.kind == 5` jumps at `VA 0x00493545` ->
+//!   `VA 0x00494089` to check `+0xb4/+0xb8` master ownership, returning `0x20000`
+//!   vs `0x1`, which stays conservative unknown here.)
+//! - pet/summon/partner substitution (`VA 0x0049354f..0x004938c6`) runs only
+//!   when viewer or target has kind in `{4, 7, 13, 14}` and reads
+//!   `[npc+0xb4]`/`[npc+0xb8]` (`0x24 +0x72` `master_id`) and
+//!   `[npc+0x33e0]`/`[npc+0x33e4]` (`0x24 +0x5e` `linked_npc_ids[0]`), neither
+//!   of which is stored on `WorldEntity` yet (`TODO(FEAT-13)`).
+//! - when both entities are `NpcKind::Player` (`5`), master substitution cannot
+//!   alter either kind, so control reaches `VA 0x00493925` directly and reads
+//!   `[npc+0xaa]` (`camp`, signed `i8` via `movsx`; `[npc+0xab]` `current_camp`
+//!   is never read by `GetRelation`): `viewer.camp == 0` jumps to `0x00493ea1`
+//!   (`0x10` if target doing `5`/`6`, else `0x1`), and `viewer.camp != 0 &&
+//!   target.camp == 0` jumps to `0x00493f35` (`0x10` if target doing `5`/`6` at
+//!   `0x00493f51`, else `0x4` at `0x00493f5d`).
+//! - peace bytes (`[npc+0x39a5]`; the only two reads in `z_unpacked.exe` are
+//!   at `VA 0x00493ee0` and `VA 0x00493eee`, and the only two writes in
+//!   `z_unpacked.exe` are zero-initializations at `VA 0x0049bb35`/`0x0049bed9`,
+//!   with zero writes in `0x23`/`0x24`/`0x25`/`0x6d`) are consumed solely inside
+//!   the conditional block at `VA 0x00493edd`: either byte non-zero returns
+//!   raw `0x1` (`VA 0x00493ef9`); otherwise target raw `m_Doing` `5`/`6`
+//!   returns `0x20` (`VA 0x00493f1f`) and anything else `0x8` (`VA 0x00493f2b`).
+//!   All `32` `jmp 0x493edd` instructions in `GetRelation` sit downstream of
+//!   unmodeled pet/master (`+0xb4/+0xb8/+0x33e0/+0x33e4`), local player
+//!   (`0x0048eee0` -> `0x00409ec0`), team (`[pPlayer1+0x5d78]`), custom camp
+//!   lookup `0x005b5220(table 0x00a64e8c, [npc+0xb0], [npc+0xb0])` (fed by
+//!   unimplemented `0x004ed4a0`/`0x004ed4e0` and `0x24 +0xc7` `aux_c7`), target
+//!   flags `0x40000`/`0x8000000`, PK/duel (`+0x5da0`, `+0x210..+0x212`), or tong
+//!   (`+0x264`). Every branch after `VA 0x0049396d` (including monster/guard/PK)
+//!   remains conservative unknown until `FEAT-13` / `FEAT-17` (`TODO(FEAT-13)`,
+//!   `TODO(FEAT-17)`).
 //! - base kind lookup (`KNpc::GetRelation`, `VA 0x00493390`) reads
 //!   `Table[kind1 * 16 + kind2]` at `VA 0x00493432`
 //!   (`shl eax,6; mov eax,[eax+edx*4+0x008f8160]`, file offset `0x4f8160`).
-//! - the full function also returns raw `0x4` (`VA 0x00494025`), `0x8`
+//! - the full function also returns raw `0x4` (`VA 0x00493f5d`/`0x00494025`), `0x8`
 //!   (`VA 0x00493f2b`/`0x00494079`), `0x100` (`VA 0x00494057`), `0x200`
 //!   (`VA 0x00493f8f`), `0x400` (`VA 0x00493fc1`), `0x2000`
 //!   (`VA 0x00494082`), `0x20000` (`VA 0x004940af`), `0x40000`
 //!   (`VA 0x004940e0`), `0x80000` (`VA 0x004940e7`), `0x20`
-//!   (`VA 0x00493f1f`), `0x1` (`VA 0x004940b8`/`0x004940d7`) and fallback
-//!   `0x1` (`VA 0x004940ee`). Their gameplay naming (Ally/Enemy/Dialoger/peace-mode
+//!   (`VA 0x00493f1f`), `0x1` (`VA 0x00493ec9`/`0x004940b8`/`0x004940d7`) and
+//!   fallback `0x1` (`VA 0x004940ee`). Their gameplay naming (Ally/Enemy/Dialoger/peace-mode
 //!   and battlefield/PK semantics) is **not** re-derived here and stays an
-//!   explicit unknown owned downstream.
+//!   explicit unknown owned downstream (`TODO(FEAT-13)` / `TODO(FEAT-17)`).
 //!
 //! The historical six-label summary (`SelfEntity = 0x2`, `Dead = 0x10`,
 //! `Dialoger = 0x8`, `Ally = 0x20`, `Enemy = 0x4`, `Neutral = 0x1` with a fixed
@@ -53,20 +76,20 @@
 //! from a conservative display adapter and never invents Ally/Enemy hostility.
 //!
 //! U-9 (`KNpc+0xf8` mode nibble): `0x25` stores `(flags2 >> 1) & 0xf` there as a
-//! WORD (`VA 0x004e4918`); the only observed readers are three WORD loads in the
-//! guarded fallback at `VA 0x004ae240..0x004ae26c` inside `FUN_004ae130`
-//! (early true returns at `0x4ae153/0x4ae165/0x4ae182/0x4ae19f/0x4ae222`,
-//! guard `FUN_004ae2b0` at `0x4ae234`). Its gameplay meaning is unverified, so
-//! `mode_val` is carried for provenance but never influences the outcome here.
-//! `TODO(FEAT-11-06-05)`: trace `FUN_004ae130` callers and the `0x4ae2b0` guard
-//! before any mode consumer is claimed.
+//! WORD (`VA 0x004e4918`). Static disassembly proves `KNpcSet::GetRelation`
+//! never reads `[npc+0xf8]` and never calls `0x004ae130`/`0x004ae280`/`0x004ae2b0`.
+//! Instead, `0x004ae130` (`CanSeeHidden`, always gated by `0x004ae060`
+//! `IsConcealed` and `0x004ae2b0`) is called exclusively by visibility/render/pick/
+//! minimap paths (`0x4efcec`, `0x50fc92`, `0x510a78`, `0x510cf7`, `0x596cbf` via
+//! `0x4ae280`, `0x5dd0c0`). U-9 is therefore transferred to visibility ownership
+//! in `TASK-11-06-06` and omitted from [`RelationContext`].
 //!
-//! `current_camp`, pet-master (`+0xb4`/`+0xb8`/`+0x33e0`/`+0x33e4`), peace-mode
-//! (`+0x39a5`), party and battlefield inputs have no verified consumer in this
-//! prefix. They are carried as explicit unknowns and mapped to a conservative
-//! non-hostile outcome, never fabricated into Ally/Enemy state.
-//! `TODO(FEAT-11-06-05)`: verify camp/master/peace branches with caller evidence
-//! or reassign to a named open downstream task before any gameplay naming.
+//! Unmodeled post-prefix inputs (pet-master `+0xb4/+0xb8/+0x33e0/+0x33e4`, custom
+//! camp `+0xb0`/`0x00a64e8c`, team `+0x5d78`, PK/duel `+0x5da0`/`+0x210..+0x212`,
+//! tong `+0x264`, and peace `[+0x39a5]`) map to [`RelationOutcome::ConservativeUnknown`],
+//! never fabricated into Ally/Enemy state (`TODO(FEAT-13)`, `TODO(FEAT-17)`).
+//! `WorldEntity.current_camp` (`[npc+0xab]`) is never read by `GetRelation`
+//! (`TODO(FEAT-11-06-09)` audits any remaining UI consumer).
 
 use crate::entity::{NpcKind, WorldEntity};
 
@@ -74,13 +97,21 @@ use crate::entity::{NpcKind, WorldEntity};
 pub const RELATION_RAW_SELF: u32 = 0x2;
 /// Raw `0x1`. The word is returned at many binary sites (null pointer
 /// `VA 0x004934b1..0x004934bd`, viewer raw `m_Doing` `5`/`6` `VA 0x004940ee`,
-/// peace block `VA 0x00493ef9`, `VA 0x004940b8`/`0x004940d7`). The verified
-/// prefix emits it only for the viewer raw `m_Doing` `5`/`6` gate.
+/// non-player viewer vs `kind == 7` target `VA 0x00493ec9`, `Player` vs `Player`
+/// with `viewer.camp == 0` `VA 0x00493ec9`, peace block `VA 0x00493ef9`,
+/// `VA 0x004940b8`/`0x004940d7`). The verified prefix emits it for viewer
+/// raw `m_Doing` `5`/`6`, non-player vs alive `kind == 7`, and `Player` vs
+/// alive `Player` when `viewer.camp == 0`.
 pub const RELATION_RAW_OBSERVED_NEUTRAL: u32 = 0x1;
-/// Raw `0x10` at `VA 0x00493fe7`: the kind-`6` gate result when the target raw
-/// `m_Doing` is `5` or `6`. The binary returns `0x10` at other sites too
-/// (`VA 0x00493f51`, `0x00494019`, `0x0049404b`). Observed numeric outcome only;
-/// no gameplay name is claimed.
+/// Raw `0x4` at `VA 0x00493f5d` (reached via `VA 0x00493955..0x00493968 ->
+/// 0x00493f35` when both are `NpcKind::Player`, `viewer.camp != 0`,
+/// `target.camp == 0`, and target raw `m_Doing` is not `5`/`6`). Also returned
+/// at `VA 0x00494025`; observed numeric outcome only.
+pub const RELATION_RAW_PLAYER_CAMP_ZERO: u32 = 0x4;
+/// Raw `0x10` at `VA 0x00493fe7` (kind-`6` gate), `VA 0x00493ebd` (via
+/// `0x00493ea1`), and `VA 0x00493f51` (via `0x00493f35`) when the target raw
+/// `m_Doing` is `5` or `6`. The binary returns `0x10` at `VA 0x00494019` and
+/// `0x0049404b` too. Observed numeric outcome only; no gameplay name is claimed.
 pub const RELATION_RAW_KIND6_TARGET_DOING_5_6: u32 = 0x10;
 /// Raw `0x40` at `VA 0x00493ff3`: the kind-`6` gate result when the target raw
 /// `m_Doing` is not `5`/`6`. Also reached for target kind `12` (`VA 0x00493a7d`
@@ -150,9 +181,11 @@ pub enum RelationDisplay {
     SelfEntity,
     /// Raw `0x1`: observed neutral word (see `RELATION_RAW_OBSERVED_NEUTRAL`).
     ObservedNeutral,
+    /// Raw `0x4`: `Player` viewer (`camp != 0`) vs `Player` target (`camp == 0`), target not doing `5`/`6` (see constant docs for `0x00494025`).
+    PlayerTargetCampZero,
     /// Raw `0x40`: kind-6 gate default.
     Kind6GateDefault,
-    /// Raw `0x10`: kind-6 gate with target raw `m_Doing` `5`/`6` (see constant docs for other `0x10` sites).
+    /// Raw `0x10`: target raw `m_Doing` `5`/`6` gate (`0x00493ebd`/`0x00493f51`/`0x00493fe7`; see constant docs).
     Kind6TargetDoing5Or6,
     /// Any other raw word or an unresolved downstream branch.
     ConservativeUnknown,
@@ -160,8 +193,8 @@ pub enum RelationDisplay {
 
 /// Maps an observed raw word to the conservative display adapter.
 ///
-/// Only the verified prefix words (`0x1`, `0x2`, `0x10`, `0x40`) have named
-/// categories. Every other raw word (for example `0x4`, `0x8`, `0x20`, `0x100`,
+/// Only the verified prefix words (`0x1`, `0x2`, `0x4`, `0x10`, `0x40`) have named
+/// categories. Every other raw word (for example `0x8`, `0x20`, `0x100`,
 /// `0x20000`) maps to [`RelationDisplay::ConservativeUnknown`] until its caller
 /// is re-derived in a reviewed downstream scope. The base-table values `1` and
 /// `8` are not raw words; read them with [`base_relation_value`].
@@ -170,6 +203,7 @@ pub fn display_category_for_raw(raw: u32) -> RelationDisplay {
     match raw {
         RELATION_RAW_SELF => RelationDisplay::SelfEntity,
         RELATION_RAW_OBSERVED_NEUTRAL => RelationDisplay::ObservedNeutral,
+        RELATION_RAW_PLAYER_CAMP_ZERO => RelationDisplay::PlayerTargetCampZero,
         RELATION_RAW_KIND6_GATE_DEFAULT => RelationDisplay::Kind6GateDefault,
         RELATION_RAW_KIND6_TARGET_DOING_5_6 => RelationDisplay::Kind6TargetDoing5Or6,
         _ => RelationDisplay::ConservativeUnknown,
@@ -178,34 +212,26 @@ pub fn display_category_for_raw(raw: u32) -> RelationDisplay {
 
 /// Explicit relation inputs beyond the stored entity.
 ///
-/// Peace bytes (`[npc+0x39a5]`) have no `WorldEntity` field, so they arrive as
-/// `Option<bool>`: `Some(true)` proves the byte is set, `Some(false)` proves it
-/// is clear and `None` means the caller did not observe it. They are carried for
-/// provenance only: the binary consumes them solely inside the conditional block
-/// at `VA 0x00493edd`, which this prefix does not model, so they never influence
-/// the outcome (same status as the mode nibbles). `TODO(FEAT-11-06-05)`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Peace bytes (`[npc+0x39a5]`) have no `WorldEntity` field (and `z_unpacked.exe`
+/// only zero-initializes `+0x39a5` at `VA 0x0049bb35`/`0x0049bed9`, with zero sync
+/// writes in `0x23`/`0x24`/`0x25`/`0x6d`), so they arrive as `Option<bool>`:
+/// `Some(true)` proves the byte is set, `Some(false)` proves it is clear, and
+/// `None` means unobserved. They are carried for provenance only: `GetRelation`
+/// consumes them solely inside `VA 0x00493edd`, whose callers all sit downstream
+/// of unmodeled pet-master/custom-camp/team/PK gates (`TODO(FEAT-13)`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RelationContext {
     /// Provenance only (peace block `VA 0x00493edd`); never consumed here.
     pub viewer_peace: Option<bool>,
     /// Provenance only (peace block `VA 0x00493edd`); never consumed here.
     pub target_peace: Option<bool>,
-    /// Provenance only (U-9); never consumed here.
-    pub viewer_mode: u8,
-    /// Provenance only (U-9); never consumed here.
-    pub target_mode: u8,
 }
 
 impl RelationContext {
-    /// Context with no observed peace bytes; mode carried for provenance only.
+    /// Context with no observed peace bytes.
     #[must_use]
-    pub fn without_peace(viewer_mode: u8, target_mode: u8) -> Self {
-        Self {
-            viewer_peace: None,
-            target_peace: None,
-            viewer_mode,
-            target_mode,
-        }
+    pub fn without_peace() -> Self {
+        Self::default()
     }
 }
 
@@ -261,8 +287,17 @@ const RAW_DOING_6: u8 = 6;
 ///    `VA 0x004938dd..0x004938f9` is not modelled);
 /// 4. either raw kind `6` resolves through the target doing gate: target raw
 ///    `m_Doing` `5` or `6` resolves to raw `0x10`, otherwise raw `0x40`;
-/// 5. every other input (camp/master/party/battlefield/mode/peace, pet
-///    resolution, base-table-as-final-relation) resolves to
+/// 5. `target.kind == 7` (`NpcKind::Pet`) with non-player viewer (`viewer.kind
+///    != 5`) resolves to raw `0x10` (target doing `5`/`6`) or raw `0x1`
+///    (`VA 0x00493521..0x0049353e` -> `0x00493ea1`);
+/// 6. both entities `NpcKind::Player` (`5`) with `viewer.camp == 0` (`[+0xaa]`)
+///    resolves to raw `0x10` (target doing `5`/`6`) or raw `0x1`
+///    (`VA 0x0049393d..0x00493950` -> `0x00493ea1`); with `viewer.camp != 0` and
+///    `target.camp == 0` resolves to raw `0x10` (target doing `5`/`6`) or raw
+///    `0x4` (`VA 0x00493955..0x00493968` -> `0x00493f35`);
+/// 7. every other input (pet/master `+0xb4/+0xb8/+0x33e0/+0x33e4`, nonzero
+///    player camps, custom camp `+0xb0`/`0x00a64e8c`, team `+0x5d78`, PK/tong,
+///    monster/guard, conditional peace `+0x39a5`, base table) resolves to
 ///    `ConservativeUnknown`.
 ///
 /// raw m_Doing 5/6: cmd 8 -> SetDoing(5), cmd 9 -> SetDoing(6) (VA 0x004a2a60/0x004a3f30);
@@ -270,14 +305,14 @@ const RAW_DOING_6: u8 = 6;
 /// FSM names were aligned by Task 11-06-29; see `NpcDoing::Death`/`Corpse`.
 ///
 /// `ctx.viewer_peace`/`ctx.target_peace` are intentionally unread: the binary
-/// reads the peace byte only inside the conditional block at `VA 0x00493edd`
-/// (see module docs), so a peace byte can never decide the result here.
-/// `TODO(FEAT-11-06-05)` owns modelling that block.
+/// reads `[npc+0x39a5]` only inside `VA 0x00493edd` after unmodeled gates
+/// (see module docs), so a peace byte can never decide the result here
+/// (`TODO(FEAT-13)`).
 ///
-/// `mode_val` and `current_camp` are intentionally unread here: U-9 has only a
-/// guarded fallback reader (`VA 0x004ae240..0x004ae26c` inside `FUN_004ae130`
-/// behind `FUN_004ae2b0`), and no camp/master/peace consumer is re-derived in
-/// this task. `TODO(FEAT-11-06-05)` owns those probes.
+/// `current_camp` (`[npc+0xab]`) is never read by `KNpcSet::GetRelation` (it
+/// reads `camp` `[npc+0xaa]`, applied above for `Player`-vs-`Player` camp-zero
+/// gates). Remaining camp/master/team/PK/peace branches stay conservative
+/// unknown (`TODO(FEAT-13)`, `TODO(FEAT-17)`).
 #[must_use]
 pub fn evaluate_verified_prefix(
     viewer: Option<&WorldEntity>,
@@ -306,14 +341,45 @@ pub fn evaluate_verified_prefix(
         return RelationOutcome::Raw(RelationRaw(RELATION_RAW_OBSERVED_NEUTRAL));
     }
 
-    let viewer_is_six = viewer.kind.to_raw() == 6;
-    let target_is_six = target.kind.to_raw() == 6;
-    if viewer_is_six || target_is_six {
-        let doing_raw = target.doing.to_u8();
-        if doing_raw == RAW_DOING_5 || doing_raw == RAW_DOING_6 {
+    let viewer_kind_raw = viewer.kind.to_raw();
+    let target_kind_raw = target.kind.to_raw();
+    let target_doing_raw = target.doing.to_u8();
+    let target_doing_5_or_6 = target_doing_raw == RAW_DOING_5 || target_doing_raw == RAW_DOING_6;
+
+    if viewer_kind_raw == 6 || target_kind_raw == 6 {
+        if target_doing_5_or_6 {
             return RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_TARGET_DOING_5_6));
         }
         return RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_GATE_DEFAULT));
+    }
+
+    // `VA 0x00493521..0x0049353e` -> `VA 0x00493ea1`: `target.kind == 7` (`Pet`)
+    // with `viewer.kind != 5` (`Player`) returns `0x10` (target doing 5/6) or `0x1`.
+    if target_kind_raw == 7 && viewer_kind_raw != 5 {
+        return RelationOutcome::Raw(RelationRaw(if target_doing_5_or_6 {
+            RELATION_RAW_KIND6_TARGET_DOING_5_6
+        } else {
+            RELATION_RAW_OBSERVED_NEUTRAL
+        }));
+    }
+
+    // `VA 0x00493925..0x00493968`: `Player` (`5`) vs `Player` (`5`) camp-zero
+    // checks using `[npc+0xaa]` (`camp`, signed `i8`), never `[npc+0xab]`.
+    if viewer_kind_raw == 5 && target_kind_raw == 5 {
+        if viewer.camp == 0 {
+            return RelationOutcome::Raw(RelationRaw(if target_doing_5_or_6 {
+                RELATION_RAW_KIND6_TARGET_DOING_5_6
+            } else {
+                RELATION_RAW_OBSERVED_NEUTRAL
+            }));
+        }
+        if target.camp == 0 {
+            return RelationOutcome::Raw(RelationRaw(if target_doing_5_or_6 {
+                RELATION_RAW_KIND6_TARGET_DOING_5_6
+            } else {
+                RELATION_RAW_PLAYER_CAMP_ZERO
+            }));
+        }
     }
 
     RelationOutcome::ConservativeUnknown {
