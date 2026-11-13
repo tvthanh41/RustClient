@@ -21,7 +21,7 @@
 | **FEAT-08** | Typography, TCVN3 & Rich-Text | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
 | **FEAT-09** | SFX Audio System & BGM Streamer | 4 | 4 | 0 | 0 | [`docs/tasks/FEAT-09/INDEX.md`](FEAT-09/INDEX.md) |
 | **FEAT-10** | DawnUI Widget Framework (57 controls) | 14 | 14 | 0 | 0 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-10/RE-FINDINGS.md) |
-| **FEAT-11** | World Entity Simulation & State Machine | 53 | 45 | 1 | 7 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
+| **FEAT-11** | World Entity Simulation & State Machine | 53 | 46 | 1 | 6 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) · RE: [`RE-FINDINGS.md`](FEAT-11/RE-FINDINGS.md) |
 | **FEAT-12** | Movement, A* Pathfinding & Latency Compensation | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-12/INDEX.md` (Pending initialization) |
 | **FEAT-13** | Combat, Martial Arts Skills & Missiles | 7 | 0 | 0 | 7 | `docs/tasks/FEAT-13/INDEX.md` (Pending initialization) |
 | **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 6 | 0 | 0 | 6 | `docs/tasks/FEAT-14/INDEX.md` (Pending initialization) |
@@ -31,7 +31,7 @@
 | **FEAT-18** | Lua Scripting VM & SmartEsc Hotkeys | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-18/INDEX.md` (Pending initialization) |
 | **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-19/INDEX.md` (Pending initialization) |
 | **FEAT-20** | Integration Bug Fixes & Infrastructure | 1 | 0 | 1 | 0 | [`docs/tasks/FEAT-20/INDEX.md`](FEAT-20/INDEX.md) |
-| **TOTAL** | **20 Major Subsystems** | **168** | **117** | **2** | **49** | *(Historical ~590h estimate not recomputed; 11-06 revised from 4h to 34h)* |
+| **TOTAL** | **20 Major Subsystems** | **168** | **118** | **2** | **48** | *(Historical ~590h estimate not recomputed; 11-06 revised from 4h to 34h)* |
 
 > **Totals note (`2026-11-11`):** recomputed from the per-feature rows during the `Task-11-05-03` fix
 > review — the FEAT-11 row had drifted to `16/6/0/9` (which sums to 15), so the previous `130/77/1/52`
@@ -359,3 +359,16 @@
 > No new findings/tasks or count change. Existing Low issues remain in 28;
 > parent 05 remains open. Order: 28 -> re-review 05 -> 06, after user approval.
 > FEAT-11 **53/45/1/7**; project **168/117/2/49**.
+
+> **Task-11-06-28 implemented (2026-11-13):** completed Low batch (Steps A–G) across
+> `relation.rs`, `lib.rs`, `world_relation_tests.rs`, and `RE-FINDINGS.md` §9.3:
+> renamed constants/variants, removed `RELATION_RAW_OTHER_4`/`8`,
+> `RelationDisplay::HostileBase` (raw `0x8` -> `ConservativeUnknown`),
+> `mode_val_has_no_relation_consumer` (and `mode_guard_is_explicit`), and
+> `dialoger_target` / `let _ = (...)`. Confirmed raw `m_Doing` `5`/`6` = Death /
+> post-death corpse-revive (`0xa` = `死亡`); replaced `TODO(FEAT-11-06-28)` anchors,
+> kept `fsm.rs` untouched, and reported new `HIGH` `fsm.rs` `NpcDoing`/`NpcCommand`
+> finding for `TASK-11-06-05` re-review. Relation 5/5, `jx2-world` 111/111,
+> workspace exit 0 (107 test result groups), world clippy/fmt clean. FEAT-11
+> **53/46/1/6**; project **168/118/2/48**. Awaiting approval before
+> `TASK-11-06-05` re-review.

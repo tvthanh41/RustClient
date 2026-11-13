@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus nineteen review remediation tasks; 11-06-01..04 and their remediation accepted; 11-06-05 implemented, review requires 26..28; legacy timing-parity probe assigned to 09 AC-7; Task-11-07 planned. Plan approval and per-child review required.)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus nineteen review remediation tasks; 11-06-01..04 and their remediation accepted; 11-06-05 implemented, remediation 26..28 implemented awaiting 05 re-review; legacy timing-parity probe assigned to 09 AC-7; Task-11-07 planned. Plan approval and per-child review required.)`
 > - **Last Updated:** `2026-11-13`
 
 ---
@@ -707,7 +707,7 @@ in-review. [Full evidence and triage](REVIEW-Task-11-06-05.md).
 | :--- | :--- | :--- | :--- | :--- |
 | [TASK-11-06-26](Task-11-06-26.md) | M1 / Medium | Viewer raw `m_Doing` 5/6 early return | 1.5h | [x] Completed - fix reviewed |
 | [TASK-11-06-27](Task-11-06-27.md) | M2 / Medium | Peace byte removed from prefix; kind-6 precedence kept | 2.0h | [x] Completed - fix reviewed |
-| [TASK-11-06-28](Task-11-06-28.md) | L1 / Low batch | Raw-value provenance, names, dead guard, raw `m_Doing` 5/6 verdict | 3.0h | [ ] Planned |
+| [TASK-11-06-28](Task-11-06-28.md) | L1 / Low batch | Raw-value provenance, names, dead guard, raw `m_Doing` 5/6 verdict | 3.0h | [x] Completed - fix review pending |
 
 Order: **26 -> 27 -> 28 -> re-review 05 -> 06** (26/27 edit the same function;
 28 renames the constants they touch). AC-2/AC-4/AC-5 of 05 are reopened; AC-1/AC-3
@@ -758,3 +758,18 @@ crash (`0xC0000409`, after its passing result); no all-workspace success claim.
 No new findings/tasks or count change. Existing Low issues stay in 28;
 parent 05 and its unknowns stay open. Order: 28 -> re-review 05 -> 06,
 after user approval. FEAT-11 **53/45/1/7**; project **168/117/2/49**.
+
+**Update `2026-11-13` (TASK-11-06-28):** completed Steps A–G across `relation.rs`,
+`lib.rs`, `world_relation_tests.rs`, and `RE-FINDINGS.md` §9.3: applied the six
+§3.1 renames + condition-based docs; removed `RELATION_RAW_OTHER_4`/`8`,
+`RelationDisplay::HostileBase` (+ `8 =>`), `mode_val_has_no_relation_consumer`
+(+ `mode_guard_is_explicit`), and `dialoger_target` / `let _ = (...)`; added
+the Step G RE verdict confirming raw `m_Doing` `5`/`6` are Death / corpse-or-revive
+(`cmd 8`/`9`, paint action `0xa` = `死亡` at `0.0f`/`1.0f`, server `0x25` `flags1`
+bit 4 and `0x6d` bit 15 clear iff `5`/`6`); replaced all 4 `TODO(FEAT-11-06-28)`
+anchors referencing `TODO(FEAT-11-06-05)`; left `fsm.rs` untouched and logged the
+new `HIGH` `fsm.rs` `NpcDoing`/`NpcCommand` audit finding for `TASK-11-06-05`
+re-review. Relation `5/5`, `jx2-world` `7` unit + `104` integration (`111` total),
+`cargo test --workspace` exit `0` (`107` test result groups), world clippy/fmt
+clean, zero `crates` grep leftovers. Current FEAT-11 **53/46/1/6**; project
+**168/118/2/48**. Next: `TASK-11-06-05` re-review after user approval.

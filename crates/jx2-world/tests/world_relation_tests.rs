@@ -15,11 +15,11 @@
 //! display adapter), per the parent wiring exception.
 
 use jx2_world::{
-    base_relation_value, display_category_for_raw, evaluate_verified_prefix,
-    mode_val_has_no_relation_consumer, EntityEquipment, EntityKey, FiveElementSeries, MapCellCoord,
-    NpcDoing, NpcKind, PlayerNormalSyncMirror, RelationContext, RelationDisplay, RelationOutcome,
-    RelationRaw, WorldEntity, BASE_RELATION_TABLE, RELATION_RAW_KIND6_ALIVE,
-    RELATION_RAW_KIND6_DOING_5_6, RELATION_RAW_PEACE_NEUTRAL, RELATION_RAW_SELF,
+    base_relation_value, display_category_for_raw, evaluate_verified_prefix, EntityEquipment,
+    EntityKey, FiveElementSeries, MapCellCoord, NpcDoing, NpcKind, PlayerNormalSyncMirror,
+    RelationContext, RelationDisplay, RelationOutcome, RelationRaw, WorldEntity,
+    BASE_RELATION_TABLE, RELATION_RAW_KIND6_GATE_DEFAULT, RELATION_RAW_KIND6_TARGET_DOING_5_6,
+    RELATION_RAW_OBSERVED_NEUTRAL, RELATION_RAW_SELF,
 };
 use slotmap::KeyData;
 
@@ -210,30 +210,27 @@ fn relation_branches_preserve_verified_values() {
         }
     );
 
-    // Either kind raw `6` with target doing `5`/`6` returns raw `0x10`.
-    let dialoger_skill = test_entity(NpcKind::Player, NpcDoing::Skill, 0x31);
-    let dialoger_target = test_entity(NpcKind::Dialoger, NpcDoing::Stand, 0x32);
-    // Viewer is kind 6: target doing Skill triggers the gate.
+    // Either kind raw `6` with target raw `m_Doing` `5`/`6` returns raw `0x10`.
+    // Arm raw 5: the viewer is kind 6, the target (a Player) has raw doing 5.
+    let player_doing_5 = test_entity(NpcKind::Player, NpcDoing::Skill, 0x31);
     let kind6_viewer = test_entity(NpcKind::Dialoger, NpcDoing::Stand, 0x33);
     assert_eq!(
-        evaluate_verified_prefix(Some(&kind6_viewer), Some(&dialoger_skill), &ctx),
-        RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_DOING_5_6))
+        evaluate_verified_prefix(Some(&kind6_viewer), Some(&player_doing_5), &ctx),
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_TARGET_DOING_5_6))
     );
-    // Target is kind 6: its own doing selects the branch.
-    let magic_dialoger = test_entity(NpcKind::Dialoger, NpcDoing::Magic, 0x34);
+    // Arm raw 6: the target is kind 6 and has raw doing 6.
+    let dialoger_doing_6 = test_entity(NpcKind::Dialoger, NpcDoing::Magic, 0x34);
     assert_eq!(
-        evaluate_verified_prefix(Some(&viewer), Some(&magic_dialoger), &ctx),
-        RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_DOING_5_6))
+        evaluate_verified_prefix(Some(&viewer), Some(&dialoger_doing_6), &ctx),
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_TARGET_DOING_5_6))
     );
-    // The second gate arm (doing `6`) is distinct from doing `5`.
-    let _ = (dialoger_target, RELATION_RAW_KIND6_DOING_5_6);
 
     // Alive kind-`6` returns raw `0x40` at `VA 0x00493ff3`, not `0x8`.
     let standing_dialoger = test_entity(NpcKind::Dialoger, NpcDoing::Stand, 0x35);
     let outcome = evaluate_verified_prefix(Some(&viewer), Some(&standing_dialoger), &ctx);
     assert_eq!(
         outcome,
-        RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_ALIVE))
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_GATE_DEFAULT))
     );
     assert_ne!(
         outcome.raw_value(),
@@ -247,14 +244,24 @@ fn relation_branches_preserve_verified_values() {
         RelationDisplay::SelfEntity
     );
     assert_eq!(
-        display_category_for_raw(RELATION_RAW_KIND6_ALIVE),
-        RelationDisplay::Kind6Alive
+        display_category_for_raw(RELATION_RAW_KIND6_GATE_DEFAULT),
+        RelationDisplay::Kind6GateDefault
     );
     assert_eq!(
-        display_category_for_raw(RELATION_RAW_KIND6_DOING_5_6),
-        RelationDisplay::DoingNeutralized
+        display_category_for_raw(RELATION_RAW_KIND6_TARGET_DOING_5_6),
+        RelationDisplay::Doing5Or6Neutralized
     );
-    assert_eq!(display_category_for_raw(8), RelationDisplay::HostileBase);
+    // Raw `0x8` is also returned by the peace block (`VA 0x00493f2b`) and
+    // `VA 0x00494079`; it must not be read as the base-table hostile value.
+    assert_eq!(
+        display_category_for_raw(0x8),
+        RelationDisplay::ConservativeUnknown
+    );
+    // The base-table value `8` stays reachable only through `base_relation_value`.
+    assert_eq!(
+        base_relation_value(NpcKind::Player, NpcKind::Monster),
+        Some(8)
+    );
 }
 
 /// AC-3: missing/stale inputs, unresolved mode, and unowned camp never invent
@@ -290,8 +297,7 @@ fn unknown_relation_inputs_are_not_invented() {
     assert_ne!(outcome.raw_value(), Some(0x1));
 
     // `mode_val` (U-9) never influences the outcome: same entities with
-    // different mode nibbles resolve identically, and the guard documents it.
-    assert!(!mode_val_has_no_relation_consumer());
+    // different mode nibbles resolve identically.
     let mut mode_a_target = target.clone();
     mode_a_target.mode_val = 3;
     let mut mode_b_target = target.clone();
@@ -338,7 +344,7 @@ fn unknown_relation_inputs_are_not_invented() {
 #[test]
 fn viewer_doing_raw_5_or_6_returns_raw_1_before_kind6_gate() {
     let ctx = RelationContext::without_peace(0, 0);
-    let neutral = RelationOutcome::Raw(RelationRaw(RELATION_RAW_PEACE_NEUTRAL));
+    let neutral = RelationOutcome::Raw(RelationRaw(RELATION_RAW_OBSERVED_NEUTRAL));
 
     // (viewer doing, label); raw 5 = NpcDoing::Skill, raw 6 = NpcDoing::Magic.
     for (viewer_doing, label) in [(NpcDoing::Skill, "raw 5"), (NpcDoing::Magic, "raw 6")] {
@@ -403,12 +409,12 @@ fn viewer_doing_raw_5_or_6_returns_raw_1_before_kind6_gate() {
     let dialoger_doing_6 = test_entity(NpcKind::Dialoger, NpcDoing::Magic, 0x64);
     assert_eq!(
         evaluate_verified_prefix(Some(&stand_viewer), Some(&standing_dialoger), &ctx),
-        RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_ALIVE))
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_GATE_DEFAULT))
     );
     for target in [&dialoger_doing_5, &dialoger_doing_6] {
         assert_eq!(
             evaluate_verified_prefix(Some(&stand_viewer), Some(target), &ctx),
-            RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_DOING_5_6))
+            RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_TARGET_DOING_5_6))
         );
     }
     // A `Stand` viewer vs a plain `Player` target is still beyond the verified prefix.
@@ -456,20 +462,20 @@ fn peace_bytes_do_not_override_kind6_gate_or_fabricate_neutral() {
         // Kind-6 gate wins over peace (`0x40` alive, `0x10` target doing raw 5/6).
         assert_eq!(
             evaluate_verified_prefix(Some(&viewer), Some(&standing_dialoger), &ctx),
-            RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_ALIVE)),
+            RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_GATE_DEFAULT)),
             "{label}: standing Dialoger target"
         );
         for target in [&dialoger_doing_5, &dialoger_doing_6] {
             assert_eq!(
                 evaluate_verified_prefix(Some(&viewer), Some(target), &ctx),
-                RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_DOING_5_6)),
+                RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_TARGET_DOING_5_6)),
                 "{label}: Dialoger target doing raw 5/6"
             );
         }
         // Dialoger as the viewer: still the kind-6 gate.
         assert_eq!(
             evaluate_verified_prefix(Some(&dialoger_viewer), Some(&other_player), &ctx),
-            RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_ALIVE)),
+            RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_GATE_DEFAULT)),
             "{label}: Dialoger viewer"
         );
 

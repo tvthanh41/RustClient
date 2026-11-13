@@ -10,8 +10,12 @@
 //! - viewer raw `m_Doing` `5` or `6` (`IsDoing` at `VA 0x00422660`) returns raw
 //!   `0x1` at `VA 0x004940ee` through the gate at `VA 0x004934d9..0x004934f5`;
 //!   the same gate repeats after pet/master resolution at
-//!   `VA 0x004938dd..0x004938f9` (not modelled). The gameplay meaning of raw
-//!   `5`/`6` is unresolved: `TODO(FEAT-11-06-28)`.
+//!   `VA 0x004938dd..0x004938f9` (not modelled). Raw `m_Doing` `5`/`6`: `cmd 8`
+//!   -> `SetDoing(5)`, `cmd 9` -> `SetDoing(6)` (`VA 0x004a2a60`/`0x004a3f30`);
+//!   naming: confirmed Death (`5`) / post-death corpse-or-revive (`6`) (paint
+//!   action `0xa` = `死亡` at `0.0f`/`1.0f`; server sync alive bits clear iff
+//!   doing `5`/`6`); `fsm.rs` mislabels them `Skill`/`Magic`. `TODO(FEAT-11-06-05)`
+//!   for any `fsm.rs` rename allocation.
 //! - either kind raw `6` reaches `VA 0x00493fcb` before any camp/party logic
 //!   (`VA 0x004934ff..0x00493517` -> `0x00493fcb`); target doing `5`/`6`
 //!   (`IsDoing` at `VA 0x00422660`, `[npc+0xfc] == arg`) returns raw `0x10`
@@ -68,23 +72,22 @@ use crate::entity::{NpcKind, WorldEntity};
 
 /// Raw `0x2`: self (`nIdx1 == nIdx2`), `VA 0x00493ed3`.
 pub const RELATION_RAW_SELF: u32 = 0x2;
-/// Raw `0x1`. Emitted by the verified prefix only for the viewer raw `m_Doing`
-/// `5`/`6` gate (`VA 0x004934d9..0x004934f5` -> `VA 0x004940ee`). The binary also
-/// returns `0x1` for null pointers (`VA 0x004934b1..0x004934bd`), from the peace
-/// block (`VA 0x00493ef9`) and from other neutral paths; the prefix models none
-/// of those. Renaming this constant is `TASK-11-06-28` work.
-pub const RELATION_RAW_PEACE_NEUTRAL: u32 = 0x1;
-/// Raw `0x10`: target doing `5`/`6` inside the kind-`6` gate, `VA 0x00493fe7`.
-/// Observed numeric outcome only; not claimed as Death semantics.
-pub const RELATION_RAW_KIND6_DOING_5_6: u32 = 0x10;
-/// Raw `0x40`: alive kind-`6` case, `VA 0x00493ff3`. Supersedes the obsolete
-/// kind-`6 = 0x8` claim.
-pub const RELATION_RAW_KIND6_ALIVE: u32 = 0x40;
-/// Raw `0x8`: other observed branches (for example `VA 0x00494079`).
-/// Gameplay meaning unverified; never emitted by the verified prefix below.
-pub const RELATION_RAW_OTHER_8: u32 = 0x8;
-/// Raw `0x4`: observed at `VA 0x00494025`. Meaning unverified here.
-pub const RELATION_RAW_OTHER_4: u32 = 0x4;
+/// Raw `0x1`. The word is returned at many binary sites (null pointer
+/// `VA 0x004934b1..0x004934bd`, viewer raw `m_Doing` `5`/`6` `VA 0x004940ee`,
+/// peace block `VA 0x00493ef9`, `VA 0x004940b8`/`0x004940d7`). The verified
+/// prefix emits it only for the viewer raw `m_Doing` `5`/`6` gate.
+pub const RELATION_RAW_OBSERVED_NEUTRAL: u32 = 0x1;
+/// Raw `0x10` at `VA 0x00493fe7`: the kind-`6` gate result when the target raw
+/// `m_Doing` is `5` or `6`. The binary returns `0x10` at other sites too
+/// (`VA 0x00493f51`, `0x00494019`, `0x0049404b`). Observed numeric outcome only;
+/// no gameplay name is claimed.
+pub const RELATION_RAW_KIND6_TARGET_DOING_5_6: u32 = 0x10;
+/// Raw `0x40` at `VA 0x00493ff3`: the kind-`6` gate result when the target raw
+/// `m_Doing` is not `5`/`6`. Also reached for target kind `12` (`VA 0x00493a7d`
+/// -> `0x00493fcb`, not modelled) and returned for any other raw `m_Doing`,
+/// including `10` (`NpcDoing::Death`). Supersedes the obsolete kind-`6 = 0x8`
+/// claim.
+pub const RELATION_RAW_KIND6_GATE_DEFAULT: u32 = 0x40;
 
 /// Static 16x16 kind relation matrix at `VA 0x008f8160` (file offset `0x4f8160`).
 ///
@@ -135,48 +138,40 @@ pub fn base_relation_value(viewer: NpcKind, target: NpcKind) -> Option<u32> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RelationRaw(pub u32);
 
-/// Conservative presentation adapter.
+/// Conservative presentation adapter over raw words returned by the verified prefix.
 ///
-/// Deliberately neutral names: `HostileBase` describes only the `8` base-table
-/// observation, `PeaceNeutral` covers both the `0x1` peace return and the `1`
-/// base-table observation (they share the numeric value), `Kind6Alive`/
-/// `DoingNeutralized` describe only the observed kind-`6` gate returns, and
-/// `ConservativeUnknown` covers every downstream branch (camp/master/party/
-/// battlefield) that this task does not re-derive. No variant claims verified
-/// combat alliance.
+/// Variant names describe the observed *condition*, never a gameplay label: the
+/// same raw word can come from several binary sites (see the constant docs).
+/// `ConservativeUnknown` covers every other raw word, including raw `0x8`, and
+/// every unresolved downstream branch. No variant claims combat alliance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RelationDisplay {
-    /// Raw `0x2` self case.
+    /// Raw `0x2`: self.
     SelfEntity,
-    /// Raw `0x1`: peace branch and base-table `1` observation (same value).
-    PeaceNeutral,
-    /// Base-table `8` observation.
-    HostileBase,
-    /// Raw `0x40` alive kind-`6` observation.
-    Kind6Alive,
-    /// Raw `0x10` target-doing-`5`/`6` observation inside the kind-`6` gate.
-    DoingNeutralized,
+    /// Raw `0x1`: observed neutral word (see `RELATION_RAW_OBSERVED_NEUTRAL`).
+    ObservedNeutral,
+    /// Raw `0x40`: kind-6 gate default.
+    Kind6GateDefault,
+    /// Raw `0x10`: kind-6 gate with target raw `m_Doing` `5`/`6`.
+    Doing5Or6Neutralized,
     /// Any other raw word or an unresolved downstream branch.
     ConservativeUnknown,
 }
 
 /// Maps an observed raw word to the conservative display adapter.
 ///
-/// Only the verified prefix returns (`0x1`, `0x2`, `0x10` in the kind-`6` gate,
-/// `0x40`) and the two base-table values (`1`, `8`) have named categories.
-/// Note `RELATION_RAW_PEACE_NEUTRAL` and the base-table peaceful value share
-/// the numeric value `1` and therefore share [`RelationDisplay::PeaceNeutral`].
-/// Every other raw word (for example `0x4`, `0x20`, `0x100`, `0x20000`) maps to
-/// [`RelationDisplay::ConservativeUnknown`] until its caller is re-derived in a
-/// reviewed downstream scope.
+/// Only the verified prefix words (`0x1`, `0x2`, `0x10`, `0x40`) have named
+/// categories. Every other raw word (for example `0x4`, `0x8`, `0x20`, `0x100`,
+/// `0x20000`) maps to [`RelationDisplay::ConservativeUnknown`] until its caller
+/// is re-derived in a reviewed downstream scope. The base-table values `1` and
+/// `8` are not raw words; read them with [`base_relation_value`].
 #[must_use]
 pub fn display_category_for_raw(raw: u32) -> RelationDisplay {
     match raw {
         RELATION_RAW_SELF => RelationDisplay::SelfEntity,
-        RELATION_RAW_PEACE_NEUTRAL => RelationDisplay::PeaceNeutral,
-        RELATION_RAW_KIND6_ALIVE => RelationDisplay::Kind6Alive,
-        RELATION_RAW_KIND6_DOING_5_6 => RelationDisplay::DoingNeutralized,
-        8 => RelationDisplay::HostileBase,
+        RELATION_RAW_OBSERVED_NEUTRAL => RelationDisplay::ObservedNeutral,
+        RELATION_RAW_KIND6_GATE_DEFAULT => RelationDisplay::Kind6GateDefault,
+        RELATION_RAW_KIND6_TARGET_DOING_5_6 => RelationDisplay::Doing5Or6Neutralized,
         _ => RelationDisplay::ConservativeUnknown,
     }
 }
@@ -243,10 +238,14 @@ impl RelationOutcome {
 }
 
 /// Raw `m_Doing` value `5` as tested by `KNpc::IsDoing` (`VA 0x00422660`).
-/// Gameplay meaning unresolved: `TODO(FEAT-11-06-28)`.
+/// raw m_Doing 5/6: cmd 8 -> SetDoing(5), cmd 9 -> SetDoing(6) (VA 0x004a2a60/0x004a3f30);
+/// naming: confirmed Death (`5`) / post-death corpse-or-revive (`6`) (`0xa` = `死亡`);
+/// `TODO(FEAT-11-06-05)` for any `fsm.rs` rename allocation.
 const RAW_DOING_5: u8 = 5;
 /// Raw `m_Doing` value `6` as tested by `KNpc::IsDoing` (`VA 0x00422660`).
-/// Gameplay meaning unresolved: `TODO(FEAT-11-06-28)`.
+/// raw m_Doing 5/6: cmd 8 -> SetDoing(5), cmd 9 -> SetDoing(6) (VA 0x004a2a60/0x004a3f30);
+/// naming: confirmed Death (`5`) / post-death corpse-or-revive (`6`) (`0xa` = `死亡`);
+/// `TODO(FEAT-11-06-05)` for any `fsm.rs` rename allocation.
 const RAW_DOING_6: u8 = 6;
 
 /// Evaluates only the re-derived verified prefix, in binary order.
@@ -266,8 +265,9 @@ const RAW_DOING_6: u8 = 6;
 ///    resolution, base-table-as-final-relation) resolves to
 ///    `ConservativeUnknown`.
 ///
-/// The gameplay meaning of raw `m_Doing` `5`/`6` is unresolved
-/// (`TODO(FEAT-11-06-28)`).
+/// raw m_Doing 5/6: cmd 8 -> SetDoing(5), cmd 9 -> SetDoing(6) (VA 0x004a2a60/0x004a3f30);
+/// naming: confirmed Death (`5`) / post-death corpse-or-revive (`6`) (`0xa` = `死亡`);
+/// `TODO(FEAT-11-06-05)` for any `fsm.rs` rename allocation.
 ///
 /// `ctx.viewer_peace`/`ctx.target_peace` are intentionally unread: the binary
 /// reads the peace byte only inside the conditional block at `VA 0x00493edd`
@@ -303,7 +303,7 @@ pub fn evaluate_verified_prefix(
     // `VA 0x004938dd..0x004938f9` (not modelled here).
     let viewer_doing_raw = viewer.doing.to_u8();
     if viewer_doing_raw == RAW_DOING_5 || viewer_doing_raw == RAW_DOING_6 {
-        return RelationOutcome::Raw(RelationRaw(RELATION_RAW_PEACE_NEUTRAL));
+        return RelationOutcome::Raw(RelationRaw(RELATION_RAW_OBSERVED_NEUTRAL));
     }
 
     let viewer_is_six = viewer.kind.to_raw() == 6;
@@ -311,23 +311,14 @@ pub fn evaluate_verified_prefix(
     if viewer_is_six || target_is_six {
         let doing_raw = target.doing.to_u8();
         if doing_raw == RAW_DOING_5 || doing_raw == RAW_DOING_6 {
-            return RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_DOING_5_6));
+            return RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_TARGET_DOING_5_6));
         }
-        return RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_ALIVE));
+        return RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_GATE_DEFAULT));
     }
 
     RelationOutcome::ConservativeUnknown {
         reason: "beyond verified prefix; camp/master/party/battlefield need downstream scope",
     }
-}
-
-/// Explicit U-9 provenance marker: `mode_val` has no relation consumer.
-///
-/// Always returns `false` so a future mode reader cannot silently flip relation
-/// behavior without updating this task, its tests and `TODO(FEAT-11-06-05)`.
-#[must_use]
-pub const fn mode_val_has_no_relation_consumer() -> bool {
-    false
 }
 
 #[cfg(test)]
@@ -357,10 +348,5 @@ mod unit_tests {
             base_relation_value(NpcKind::Player, NpcKind::Other(200)),
             None
         );
-    }
-
-    #[test]
-    fn mode_guard_is_explicit() {
-        assert!(!mode_val_has_no_relation_consumer());
     }
 }
