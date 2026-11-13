@@ -667,20 +667,20 @@ impl WorldSyncHandler {
             }
         }
 
-        // TODO(FEAT-11-06-37): late binding must not replace a previously bound,
-        // stale generation solely because a new entity reuses the master's dw_id.
         // TODO(FEAT-11-06-40): the canonical back-patch loop is Player-only
         // (`VA 0x004e3841..0x004e3848`); this loop currently runs for every kind.
-        // `VA 0x004e3a35..0x004e3aa9`: when a master spawns/updates with
-        // `linked_npc_ids`, back-patch `master.key` on any already-present
-        // `kind == 13` entity whose `master.dw_id == p.id`.
+        // `VA 0x004e3a35..0x004e3aa9`: only late-bind `master.key` when still `None`
+        // so a stale removed-owner generation cannot be rebound via dw_id reuse.
         for &linked_dw_id in &p.linked_npc_ids {
             if linked_dw_id == 0 {
                 break;
             }
             if let Some(pet_key) = world.get_by_dw_id(linked_dw_id) {
                 if let Some(pet) = world.get_mut(pet_key) {
-                    if pet.kind.to_raw() == 13 && pet.master.dw_id == p.id {
+                    if pet.kind.to_raw() == 13
+                        && pet.master.dw_id == p.id
+                        && pet.master.key.is_none()
+                    {
                         pet.master.key = Some(key);
                     }
                 }

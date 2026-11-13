@@ -972,3 +972,129 @@ fn relation_master_resolution_preserves_identity_and_precedence() {
         "Replacement Player viewing stale Pet must stay ConservativeUnknown"
     );
 }
+
+#[test]
+fn relation_late_binding_rejects_reused_owner_generation() {
+    use jx2_protocol::dispatcher::ServerPacket;
+    use jx2_protocol::npc::{S2cNpcRemoveSync, S2cSyncWorld};
+    use jx2_world::{NpcTemplateTable, WorldState, WorldSyncHandler};
+
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+    let mut sync = WorldSyncHandler::new();
+    let ctx = RelationContext::without_peace();
+
+    sync.handle_packet(
+        &mut world,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 1,
+            region_id: 0,
+            weather: 0,
+            reserved: [0; 4],
+        }),
+        0,
+    );
+
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet(2002, 13, 1, 0, 0, [0; 5], 1001),
+        1,
+    );
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet(2003, 13, 1, 0, 0, [0; 5], 1002),
+        2,
+    );
+    let pet13_listed_key = world.get_by_dw_id(2002).expect("kind 13 (2002) spawned");
+    let pet13_unlisted_key = world.get_by_dw_id(2003).expect("kind 13 (2003) spawned");
+
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet(1001, 5, 1, 0, 0, [2002, 0, 0, 0, 0], 0),
+        3,
+    );
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet(1002, 5, 1, 0, 0, [2003, 0, 0, 0, 0], 0),
+        4,
+    );
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet(2001, 7, 1, 0, 0, [0; 5], 1001),
+        5,
+    );
+    let owner1_key = world.get_by_dw_id(1001).expect("owner 1001 spawned");
+    let owner2_key = world.get_by_dw_id(1002).expect("owner 1002 spawned");
+    let pet7_key = world.get_by_dw_id(2001).expect("kind 7 spawned");
+
+    assert_eq!(
+        world.evaluate_relation(Some(pet13_listed_key), Some(owner1_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x80000))
+    );
+    assert_eq!(
+        world.evaluate_relation(Some(pet13_unlisted_key), Some(owner2_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x80000))
+    );
+
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet(1001, 5, 1, 0, 0, [2002, 0, 0, 0, 0], 0),
+        6,
+    );
+    assert_eq!(
+        world.evaluate_relation(Some(pet13_listed_key), Some(owner1_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x80000))
+    );
+
+    sync.handle_packet(
+        &mut world,
+        &ServerPacket::NpcRemoveSync(S2cNpcRemoveSync { id: 1001 }),
+        7,
+    );
+    sync.handle_packet(
+        &mut world,
+        &ServerPacket::NpcRemoveSync(S2cNpcRemoveSync { id: 1002 }),
+        8,
+    );
+
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet(1001, 5, 1, 0, 0, [2002, 2001, 0, 0, 0], 0),
+        9,
+    );
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet(1002, 5, 1, 0, 0, [0; 5], 0),
+        10,
+    );
+    let replacement1_key = world.get_by_dw_id(1001).expect("replacement 1001 spawned");
+    let replacement2_key = world.get_by_dw_id(1002).expect("replacement 1002 spawned");
+    assert_ne!(replacement1_key, owner1_key);
+    assert_ne!(replacement2_key, owner2_key);
+
+    assert!(matches!(
+        world.evaluate_relation(Some(pet13_listed_key), Some(replacement1_key), &ctx),
+        RelationOutcome::ConservativeUnknown { .. }
+    ));
+    assert!(matches!(
+        world.evaluate_relation(Some(pet13_unlisted_key), Some(replacement2_key), &ctx),
+        RelationOutcome::ConservativeUnknown { .. }
+    ));
+    assert!(matches!(
+        world.evaluate_relation(Some(pet7_key), Some(replacement1_key), &ctx),
+        RelationOutcome::ConservativeUnknown { .. }
+    ));
+    assert!(matches!(
+        world.evaluate_relation(Some(replacement1_key), Some(pet7_key), &ctx),
+        RelationOutcome::ConservativeUnknown { .. }
+    ));
+
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet(2002, 13, 1, 0, 0, [0; 5], 1001),
+        11,
+    );
+    assert_eq!(
+        world.evaluate_relation(Some(pet13_listed_key), Some(replacement1_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x80000))
+    );
+}
