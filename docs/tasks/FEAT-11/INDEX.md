@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 57 | 50 | 1 | 6 |
+| 61 | 51 | 0 | 10 |
 
 Counts include primary tasks and sub-tasks. Update existing rows/counts; do not append task results, review summaries, test output, or status histories.
 
@@ -53,7 +53,7 @@ Counts include primary tasks and sub-tasks. Update existing rows/counts; do not 
 | [TASK-11-06-02](Task-11-06-02.md) | Player paperdoll and mount composition | [x] Completed |
 | [TASK-11-06-03](Task-11-06-03.md) | Action mapping and visual playback | [x] Completed |
 | [TASK-11-06-04](Task-11-06-04.md) | FSM duration integration | [x] Completed |
-| [TASK-11-06-05](Task-11-06-05.md) | Relations and mode consumer | [~] In progress |
+| [TASK-11-06-05](Task-11-06-05.md) | Relations and mode consumer | [x] Completed |
 | [TASK-11-06-06](Task-11-06-06.md) | Visibility and resource-state transitions | [ ] Planned |
 | [TASK-11-06-07](Task-11-06-07.md) | Overhead text and health descriptors | [ ] Planned |
 | [TASK-11-06-08](Task-11-06-08.md) | Visual cache, transforms, and scene collection | [ ] Planned |
@@ -81,7 +81,13 @@ Counts include primary tasks and sub-tasks. Update existing rows/counts; do not 
 | [TASK-11-06-30](Task-11-06-30.md) | Duration unit-test repair | [x] Completed |
 | [TASK-11-06-31](Task-11-06-31.md) | Relation display-category rename | [x] Completed |
 | [TASK-11-06-32](Task-11-06-32.md) | General target-doing display names | [x] Completed |
+| [TASK-11-06-33](Task-11-06-33.md) | Pet/master and linked-entity relations | [ ] Planned |
+| [TASK-11-06-34](Task-11-06-34.md) | Custom-camp and remaining kind routing | [ ] Planned |
+| [TASK-11-06-35](Task-11-06-35.md) | Team/PK/duel/tong relation predicates | [ ] Planned |
+| [TASK-11-06-36](Task-11-06-36.md) | Conditional peace and relation-tail coverage | [ ] Planned |
 
 ## Dependency and ownership navigation
+
+Relation-tail implementation sequence: 33 -> 34 -> 35 -> 36, with review after each. These open tasks own deferred relation behavior; Task 05 is complete.
 
 Visual-bridge dependencies and unknown ownership: [Task-11-06 parent plan](Task-11-06.md#4-inherited-unknown-and-todo-ownership). Application integration: [Task-11-07](Task-11-07.md). Follow each task's dependencies and the repository's approval gates before execution.

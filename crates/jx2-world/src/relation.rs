@@ -31,7 +31,7 @@
 //!   when viewer or target has kind in `{4, 7, 13, 14}` and reads
 //!   `[npc+0xb4]`/`[npc+0xb8]` (`0x24 +0x72` `master_id`) and
 //!   `[npc+0x33e0]`/`[npc+0x33e4]` (`0x24 +0x5e` `linked_npc_ids[0]`), neither
-//!   of which is stored on `WorldEntity` yet (`TODO(FEAT-11-06-05)`).
+//!   of which is stored on `WorldEntity` yet (`TODO(FEAT-11-06-33)`).
 //! - when both entities are `NpcKind::Player` (`5`), master substitution cannot
 //!   alter either kind, so control reaches `VA 0x00493925` directly and reads
 //!   `[npc+0xaa]` (`camp`, signed `i8` via `movsx`; `[npc+0xab]` `current_camp`
@@ -53,8 +53,8 @@
 //!   unimplemented `0x004ed4a0`/`0x004ed4e0` and `0x24 +0xc7` `aux_c7`), target
 //!   flags `0x40000`/`0x8000000`, PK/duel (`+0x5da0`, `+0x210..+0x212`), or tong
 //!   (`+0x264`). Every branch after `VA 0x0049396d` (including monster/guard/PK)
-//!   remains conservative unknown; Task 05 retains the pending task-level handoff
-//!   (`TODO(FEAT-11-06-05)`). FEAT-13/17 are candidate feature destinations.
+//!   remains conservative unknown; open Tasks 34/35/36 own these remaining routes
+//!   (`TODO(FEAT-11-06-34)`, `TODO(FEAT-11-06-35)`, `TODO(FEAT-11-06-36)`). Task 05 owns only the completed verified prefix.
 //! - base kind lookup (`KNpc::GetRelation`, `VA 0x00493390`) reads
 //!   `Table[kind1 * 16 + kind2]` at `VA 0x00493432`
 //!   (`shl eax,6; mov eax,[eax+edx*4+0x008f8160]`, file offset `0x4f8160`).
@@ -66,7 +66,7 @@
 //!   (`VA 0x00493f1f`), `0x1` (`VA 0x00493ec9`/`0x004940b8`/`0x004940d7`) and
 //!   fallback `0x1` (`VA 0x004940ee`). Their gameplay naming (Ally/Enemy/Dialoger/peace-mode
 //!   and battlefield/PK semantics) is **not** re-derived here and stays an
-//!   explicit unknown owned downstream (`TODO(FEAT-11-06-05)`).
+//!   explicit unknown owned downstream (`TODO(FEAT-11-06-34)`, `TODO(FEAT-11-06-35)`, `TODO(FEAT-11-06-36)`).
 //!
 //! The historical six-label summary (`SelfEntity = 0x2`, `Dead = 0x10`,
 //! `Dialoger = 0x8`, `Ally = 0x20`, `Enemy = 0x4`, `Neutral = 0x1` with a fixed
@@ -88,7 +88,7 @@
 //! Unmodeled post-prefix inputs (pet-master `+0xb4/+0xb8/+0x33e0/+0x33e4`, custom
 //! camp `+0xb0`/`0x00a64e8c`, team `+0x5d78`, PK/duel `+0x5da0`/`+0x210..+0x212`,
 //! tong `+0x264`, and peace `[+0x39a5]`) map to [`RelationOutcome::ConservativeUnknown`],
-//! never fabricated into Ally/Enemy state (`TODO(FEAT-11-06-05)`).
+//! never fabricated into Ally/Enemy state (`TODO(FEAT-11-06-33)`, `TODO(FEAT-11-06-34)`, `TODO(FEAT-11-06-35)`, `TODO(FEAT-11-06-36)`).
 //! `WorldEntity.current_camp` (`[npc+0xab]`) is never read by `GetRelation`
 //! (`TODO(FEAT-11-06-09)` audits any remaining UI consumer).
 
@@ -224,7 +224,7 @@ pub fn display_category_for_raw(raw: u32) -> RelationDisplay {
 /// `Some(true)` proves the byte is set, `Some(false)` proves it is clear, and
 /// `None` means unobserved. They are carried for provenance only: `GetRelation`
 /// consumes them solely inside `VA 0x00493edd`, whose callers all sit downstream
-/// of unmodeled pet-master/custom-camp/team/PK gates (`TODO(FEAT-11-06-05)`).
+/// of unmodeled pet-master/custom-camp/team/PK gates (`TODO(FEAT-11-06-36)`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RelationContext {
     /// Provenance only (peace block `VA 0x00493edd`); never consumed here.
@@ -313,12 +313,12 @@ const RAW_DOING_6: u8 = 6;
 /// `ctx.viewer_peace`/`ctx.target_peace` are intentionally unread: the binary
 /// reads `[npc+0x39a5]` only inside `VA 0x00493edd` after unmodeled gates
 /// (see module docs), so a peace byte can never decide the result here
-/// (`TODO(FEAT-11-06-05)`).
+/// (`TODO(FEAT-11-06-36)`).
 ///
 /// `current_camp` (`[npc+0xab]`) is never read by `KNpcSet::GetRelation` (it
 /// reads `camp` `[npc+0xaa]`, applied above for `Player`-vs-`Player` camp-zero
 /// gates). Remaining camp/master/team/PK/peace branches stay conservative
-/// unknown (`TODO(FEAT-11-06-05)`).
+/// unknown (`TODO(FEAT-11-06-33)`, `TODO(FEAT-11-06-34)`, `TODO(FEAT-11-06-35)`, `TODO(FEAT-11-06-36)`).
 #[must_use]
 pub fn evaluate_verified_prefix(
     viewer: Option<&WorldEntity>,
