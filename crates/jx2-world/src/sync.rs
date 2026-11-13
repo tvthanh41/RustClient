@@ -699,7 +699,7 @@ impl WorldSyncHandler {
         }
 
         // life/dir/flag-trio are applied only to non-local entities; `dir` additionally
-        // requires m_Doing != Skill(5) and != Magic(6) (`0x004e4be2..0x004e4c0f`).
+        // requires m_Doing != Death(5) and != Corpse(6) (`0x004e4be2..0x004e4c0f`).
         // The flag trio is `flags1` bits 6/5/7 -> `0x200000`/`0x8000000`/`0x40000`
         // (`VA 0x004e48a6..0x004e48da`, applied at `VA 0x004e4970..0x004e4996` via
         // `FUN_0049bc70`); a zero bit clears the flag, a non-zero bit sets it.

@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus twenty-two review remediation tasks; 11-06-01..04 and their remediation accepted; 11-06-05 implemented, 26/27 accepted; 28/29 reopened, remediation 30/31 completed; 28/29/05 re-review pending; legacy timing-parity probe assigned to 09 AC-7; Task-11-07 planned. Plan approval and per-child review required.)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus twenty-two review remediation tasks; 11-06-01..04 and their remediation accepted; 11-06-05 implemented, 26/27/30/31 accepted; 29 completed awaiting re-review; 28/05 re-review pending; legacy timing-parity probe assigned to 09 AC-7; Task-11-07 planned. Plan approval and per-child review required.)`
 > - **Last Updated:** `2026-11-13`
 
 ---
@@ -708,7 +708,7 @@ in-review. [Full evidence and triage](REVIEW-Task-11-06-05.md).
 | [TASK-11-06-26](Task-11-06-26.md) | M1 / Medium | Viewer raw `m_Doing` 5/6 early return | 1.5h | [x] Completed - fix reviewed |
 | [TASK-11-06-27](Task-11-06-27.md) | M2 / Medium | Peace byte removed from prefix; kind-6 precedence kept | 2.0h | [x] Completed - fix reviewed |
 | [TASK-11-06-28](Task-11-06-28.md) | L1 / Low batch | Raw-value provenance, names, dead guard, raw `m_Doing` 5/6 verdict | 3.0h | [ ] In Progress - Task 31; build blocker 30 resolved |
-| [TASK-11-06-29](Task-11-06-29.md) | High audit finding | Realign `NpcDoing` `5..=12`, `NpcCommand` `8..=11`, and FSM transitions | 4.0h | [ ] In Progress - build repaired; broader re-review pending |
+| [TASK-11-06-29](Task-11-06-29.md) | High audit finding | Realign `NpcDoing` `5..=12`, `NpcCommand` `8..=11`, and FSM transitions | 4.0h | [x] Completed (awaiting re-review) |
 | [TASK-11-06-30](Task-11-06-30.md) | M1 / Medium | Restore duration unit test after FSM rename | 1.0h | [x] Completed - fix reviewed |
 | [TASK-11-06-31](Task-11-06-31.md) | L1 / Low batch | Finish condition-focused display category rename | 1.0h | [x] Completed - fix reviewed |
 
@@ -809,3 +809,5 @@ See [Task 28's dated verdict](Task-11-06-28.md#fix-review--2026-11-13) and [find
 **Update `2026-11-13` (TASK-11-06-31):** renamed the three remaining occurrences of `Doing5Or6Neutralized` -> `Kind6TargetDoing5Or6` in `relation.rs` (variant + `display_category_for_raw` arm, removing `TODO(FEAT-11-06-31)`) and `world_relation_tests.rs` (`relation_branches_preserve_verified_values`). No raw constants, branches, `RelationContext`, or `fsm.rs` changed. `git grep` 0 matches; `world_relation_tests` 5/5; `jx2-world` 111/111; `clippy` 0 warnings; `fmt` clean; `cargo test --workspace` exit 0 (`107` groups / `995 passed` / `0 failed`). Next: re-review 28/05 (and broader 29 review) after user approval. Counts: FEAT-11 **56/47/3/6**, project **171/119/4/48**.
 
 **Task-11-06-31 fix review (2026-11-13):** accepted `e7fef53` for the rename-only scope; [evidence and triage](Task-11-06-31.md#fix-review---2026-11-13). Old name/Task 31 TODO absent in crates; canonical binary gate and other raw-0x10 sites re-disassembled. World 111/111 (relation 5/5), workspace 995/995 across 107 groups, world clippy and scoped fmt pass. Stale source comment and section heading fixed in-review. No new tasks. Original L1 remediated; parent 28/05 and broader 29 reviews remain separate. Counts unchanged: FEAT-11 **56/47/3/6**, project **171/119/4/48**.
+
+**Update `2026-11-13` (TASK-11-06-29 AC-6 closure):** re-verified `z_unpacked.exe` (`CanChangeDoing`, `OnDoing` table/handlers, `KNpc::Paint`, `SendCommand(8)`, `SetDoing`); updated `RE-FINDINGS.md` §3.3/§7.1.1/§7.1.2/§9.3 with dated `TASK-11-06-29` corrections and resolution; cleaned residual stale comments in `sync.rs:702` and `network_sync_tests.rs`. `jx2-protocol` (`82`) + `jx2-world` (`111`) tests, clippy `-D warnings`, fmt `--check`, `git grep` stale check (0 hits), and `cargo test --workspace` (`107` groups, `995` passed, `0` failed, `3` ignored) all pass. Next: broader re-review of `29` / `28` / `05` after user approval. Counts: FEAT-11 **56/48/2/6**, project **171/120/3/48**.

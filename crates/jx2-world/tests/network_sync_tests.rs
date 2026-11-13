@@ -2696,7 +2696,7 @@ fn pos_min_flags1_bit3_player_state() {
     let unhandled_before = handler.stats.unhandled_subcommands;
 
     // flags1 low bits carry camp: 0x1D = set + bit4 + camp 5, 0x15 = clear +
-    // bit4 + camp 5. Bit4 matches `not_casting` (doing None), bits 5..7 are 0
+    // bit4 + camp 5. Bit4 matches `local_alive` (doing None), bits 5..7 are 0
     // (trio stays clear), hint/val8 are 0, so the only new signal is bit 3.
     let snapshot = |world: &WorldState, id: u32| {
         let key = world.get_by_dw_id(id).unwrap();
@@ -2800,8 +2800,8 @@ fn death_purge_ranges_match_client_evidence() {
 fn min_flags_bit28(set: bool) -> NpcMinFlags {
     NpcMinFlags {
         bit14: false,
-        // `bit15` matches `not_casting` for `doing == None` so the
-        // sit/stand correction never trips in these tests.
+        // `bit15` matches `local_alive` for `doing == None` so the
+        // alive-state correction never trips in these tests.
         bit15: true,
         value3: 2,
         flag2: 0,
@@ -3120,7 +3120,7 @@ fn npc_normal_initial_command_keeps_explicit_durations() {
     );
 
     // Conflicting prepared metadata must not override the explicit command-8 budget.
-    // Force Reset/Stand first because CanChangeDoing keeps m_Doing == 5 rejecting cmd 8.
+    // Reset to Stand first so the duplicate 0x24 transition back into Death is observable.
     set_doing(&mut world, 600, NpcDoing::Stand);
     world.prepare_action_durations(
         key,
