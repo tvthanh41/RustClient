@@ -44,8 +44,8 @@ pub use region::{
 };
 pub use relation::{
     base_relation_value, display_category_for_raw, evaluate_verified_prefix,
-    evaluate_verified_prefix_with_lookup, RelationContext, RelationDisplay, RelationOutcome,
-    RelationRaw, BASE_RELATION_TABLE, RELATION_RAW_KIND13_MONSTER_VIEWER,
+    evaluate_verified_prefix_with_lookup, CustomCampTable, RelationContext, RelationDisplay,
+    RelationOutcome, RelationRaw, BASE_RELATION_TABLE, RELATION_RAW_KIND13_MONSTER_VIEWER,
     RELATION_RAW_KIND13_OTHER_VIEWER, RELATION_RAW_KIND14_OTHER_VIEWER,
     RELATION_RAW_KIND6_GATE_DEFAULT, RELATION_RAW_OBSERVED_NEUTRAL, RELATION_RAW_PET_OWNER_VIEWER,
     RELATION_RAW_PET_VIEWING_OWNER, RELATION_RAW_PLAYER_CAMP_ZERO, RELATION_RAW_SELF,

@@ -79,6 +79,7 @@ fn test_entity(kind: NpcKind, doing: NpcDoing, key_seed: u64) -> WorldEntity {
         player_normal_sync_mirror: PlayerNormalSyncMirror::default(),
         master: Default::default(),
         linked: Default::default(),
+        custom_camp: None,
     }
 }
 
@@ -197,18 +198,17 @@ fn relation_branches_preserve_verified_values() {
 
     // Peace bytes are read only inside the conditional block at `VA 0x00493edd`
     // (TASK-11-06-27): the prefix must not turn one into a raw value.
+    // The Unknown reason is diagnostic; `TASK-11-06-34` refines it.
     let viewer = test_entity(NpcKind::Player, NpcDoing::Stand, 0x21);
     let target = test_entity(NpcKind::Monster, NpcDoing::Stand, 0x22);
     let peace_ctx = RelationContext {
         viewer_peace: Some(true),
         target_peace: Some(false),
     };
-    assert_eq!(
+    assert!(matches!(
         evaluate_verified_prefix(Some(&viewer), Some(&target), &peace_ctx),
-        RelationOutcome::ConservativeUnknown {
-            reason: "beyond verified prefix; camp/master/party/battlefield need downstream scope",
-        }
-    );
+        RelationOutcome::ConservativeUnknown { .. }
+    ));
 
     // Either kind raw `6` with target raw `m_Doing` `5`/`6` returns raw `0x10`.
     // Arm raw 5: the viewer is kind 6, the target (a Player) has raw doing 5.
@@ -297,13 +297,13 @@ fn unknown_relation_inputs_are_not_invented() {
     );
 
     // Unobserved peace bytes do not trigger the `0x1` branch.
+    // `TASK-11-06-34` refines the diagnostic reason (missing custom-camp vs
+    // substitution); the guard is the Unknown outcome, not the exact string.
     let no_peace = RelationContext::without_peace();
     let outcome = evaluate_verified_prefix(Some(&viewer), Some(&target), &no_peace);
-    assert_eq!(
-        outcome,
-        RelationOutcome::ConservativeUnknown {
-            reason: "beyond verified prefix; camp/master/party/battlefield need downstream scope",
-        }
+    assert!(
+        matches!(outcome, RelationOutcome::ConservativeUnknown { .. }),
+        "unproven Player-vs-Monster shape must stay unknown"
     );
     assert_ne!(outcome.raw_value(), Some(0x1));
 
@@ -341,21 +341,18 @@ fn unknown_relation_inputs_are_not_invented() {
 
     // Pet viewer without master resolution stays conservative unknown (and
     // Player viewer vs Pet target requires `+0xb4/+0xb8` master ownership check
-    // at `VA 0x00494089`, so it also stays unknown here).
+    // at `VA 0x00494089`, so it also stays unknown here). Reasons are
+    // diagnostic only; `TASK-11-06-34` refines them.
     let pet = test_entity(NpcKind::Pet, NpcDoing::Stand, 0x43);
     let player = test_entity(NpcKind::Player, NpcDoing::Stand, 0x44);
-    assert_eq!(
+    assert!(matches!(
         evaluate_verified_prefix(Some(&pet), Some(&player), &no_peace),
-        RelationOutcome::ConservativeUnknown {
-            reason: "beyond verified prefix; camp/master/party/battlefield need downstream scope",
-        }
-    );
-    assert_eq!(
+        RelationOutcome::ConservativeUnknown { .. }
+    ));
+    assert!(matches!(
         evaluate_verified_prefix(Some(&player), Some(&pet), &no_peace),
-        RelationOutcome::ConservativeUnknown {
-            reason: "beyond verified prefix; camp/master/party/battlefield need downstream scope",
-        }
-    );
+        RelationOutcome::ConservativeUnknown { .. }
+    ));
     assert_eq!(base_relation_value(NpcKind::Pet, NpcKind::Player), Some(1));
 }
 
@@ -537,9 +534,6 @@ fn viewer_doing_raw_5_or_6_returns_raw_1_before_kind6_gate() {
 /// raw `0x1` for shapes whose peace-block entry is unproven (`VA 0x00493edd`).
 #[test]
 fn peace_bytes_do_not_override_kind6_gate_or_fabricate_neutral() {
-    let unknown = RelationOutcome::ConservativeUnknown {
-        reason: "beyond verified prefix; camp/master/party/battlefield need downstream scope",
-    };
     let peace_variants = [
         (Some(true), Some(true)),
         (Some(true), Some(false)),
@@ -586,10 +580,15 @@ fn peace_bytes_do_not_override_kind6_gate_or_fabricate_neutral() {
         );
 
         // Unproven shapes stay unknown even when peace is observed.
+        // `TASK-11-06-34` refines the unknown reason (missing custom-camp,
+        // Task-35 continuation, Task-36 peace entry); the regression guard is
+        // the Unknown outcome itself, not the exact diagnostic string.
         for target in [&other_player, &monster, &guard, &kind12] {
-            assert_eq!(
-                evaluate_verified_prefix(Some(&viewer), Some(target), &ctx),
-                unknown,
+            assert!(
+                matches!(
+                    evaluate_verified_prefix(Some(&viewer), Some(target), &ctx),
+                    RelationOutcome::ConservativeUnknown { .. }
+                ),
                 "{label}: peace must not fabricate a raw for kind {:?}",
                 target.kind
             );
@@ -765,6 +764,58 @@ fn npc_normal_packet(
         mount_aura_flag_c4: 0,
         mount_aura_word_c5: 0,
         aux_c7: 0,
+        secondary_name: String::new(),
+        stall_name: String::new(),
+        title: String::new(),
+        name: format!("Npc{id}"),
+    }))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn npc_normal_packet_with_custom(
+    id: u32,
+    kind: u8,
+    camp: u8,
+    state_byte: u8,
+    aux_flag_0: u8,
+    linked_npc_ids: [u32; 5],
+    master_id: u32,
+    aux_c7: u32,
+) -> jx2_protocol::dispatcher::ServerPacket {
+    use jx2_protocol::dispatcher::ServerPacket;
+    use jx2_protocol::npc::{NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync};
+
+    ServerPacket::NpcNormalSync(Box::new(S2cNpcNormalSync {
+        id,
+        position: PackedNpcPosition {
+            mps_x: 100 * 32,
+            mps_y: 100 * 32,
+            life_percent: 100,
+            dir: 0,
+            flag_bit30: false,
+        },
+        npc_setting_idx: 1,
+        kind,
+        series: 0,
+        equipment: NpcNormalEquipRaw::default(),
+        state_flags: 0,
+        state_byte,
+        stats_3d_41: [0; 5],
+        camp,
+        command_params: [0; 5],
+        aux_flags_57_5d: [aux_flag_0, 0, 0, 0, 0, 0, 0],
+        linked_npc_ids,
+        master_id,
+        tong_banner_raw: 0,
+        tong_name_id: 0,
+        tong_name: String::new(),
+        tong_title: String::new(),
+        tong_figure: 0,
+        tong_flag: 0,
+        mount_aura_byte_c3: 0,
+        mount_aura_flag_c4: 0,
+        mount_aura_word_c5: 0,
+        aux_c7,
         secondary_name: String::new(),
         stall_name: String::new(),
         title: String::new(),
@@ -2425,4 +2476,363 @@ fn relation_owner_backpatch_requires_player_kind() {
             RelationOutcome::ConservativeUnknown { .. }
         ));
     }
+}
+
+/// TASK-11-06-34: custom-camp and remaining kind routing through the
+/// packet-to-relation seam.
+///
+/// Canonical binary: `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`,
+/// `19,681,280` bytes, SHA-256
+/// `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`
+/// (private-server repack, not official VNG rules).
+///
+/// Verified branches (observed instructions, derived Rust equivalence):
+/// - `0x24` `+0xc7` -> `[npc+0xb0]` (`VA 0x004e373a..0x004e3740`, 32-bit DWORD,
+///   no nonzero guard);
+/// - second `+0xb0` writer (`VA 0x004ed4e0..0x004ed54d`, packet `+0x5`, DWORD);
+/// - ordered-pair lookup `0x005b5220` (`table 0x00a64e8c`): either key zero ->
+///   literal `1`, found entry returns `[eax+0x8]`, absent ordered pair -> `1`;
+/// - mutation `0x005b5290` via `0x004ed4a0` (packet `+0x1/+0x5/+0x9`):
+///   existing + negative deletes, zero/nonnegative overwrites; absent +
+///   positive inserts, zero/negative does nothing;
+/// - custom result `4` -> target-doing gate (`VA 0x00493f35`: `0x10` if target
+///   doing `5`/`6`, else `0x4`); result `8` -> conditional peace
+///   (`VA 0x00493edd`, Task 36); other results continue to kind/social routing;
+/// - target kind `12` -> kind-`6` gate (`VA 0x00493a7d` -> `0x00493fcb`);
+/// - `Player`-viewer vs kind `0..=4` -> conditional peace entry (Task 36);
+/// - both-nonzero `Player` camps continue (no equality-based Ally/Enemy rule);
+/// - local-controller/team/flag predicates (`VA 0x0049396d..0x00493a05`,
+///   Task 35) own precedence when a local controller exists.
+///
+/// Fixture IDs/values below (`111/222/333/444`, `(111,222)=4`) are test inputs
+/// exercising verified update/query semantics, not a recovered static dataset.
+#[test]
+fn custom_camp_relation_uses_authoritative_inputs() {
+    use jx2_protocol::dispatcher::ServerPacket;
+    use jx2_protocol::npc::{S2cNpcRemoveSync, S2cSyncWorld};
+    use jx2_world::{NpcTemplateTable, RelationRaw, WorldState, WorldSyncHandler};
+
+    let ctx = RelationContext::without_peace();
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+    let mut sync = WorldSyncHandler::new();
+    sync.handle_packet(
+        &mut world,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 1,
+            region_id: 0,
+            weather: 0,
+            reserved: [0; 4],
+        }),
+        0,
+    );
+
+    // 1. Packet set: deliberately different camp / current_camp / custom-camp.
+    // Viewer camp 1 -> current 1; target camp 5 -> current 5; customs 111/222
+    // differ from both camps and from each current_camp.
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet_with_custom(5001, 0, 1, 0, 0, [0; 5], 0, 111),
+        1,
+    );
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet_with_custom(5002, 0, 5, 0, 0, [0; 5], 0, 222),
+        2,
+    );
+    let viewer_key = world.get_by_dw_id(5001).expect("viewer spawned");
+    let target_key = world.get_by_dw_id(5002).expect("target spawned");
+    let viewer = world.get(viewer_key).expect("viewer entity");
+    assert_eq!(viewer.camp, 1);
+    assert_eq!(viewer.current_camp, 1);
+    assert_eq!(viewer.custom_camp, Some(111));
+    let target = world.get(target_key).expect("target entity");
+    assert_eq!(target.camp, 5);
+    assert_eq!(target.current_camp, 5);
+    assert_eq!(target.custom_camp, Some(222));
+
+    // Absent ordered pair (111,222) queries as 1, then continues past the
+    // custom gates into Task-35 social routing: Monster vs Monster stays
+    // ConservativeUnknown (no fabricated hostility from matching camps or
+    // base-table value 8).
+    assert!(
+        matches!(
+            world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+            RelationOutcome::ConservativeUnknown { .. }
+        ),
+        "absent custom pair must continue to Task-35 routing, not fabricate a word"
+    );
+
+    // 2. Asymmetric insert: (111,222)=4, reverse (222,111) stays absent.
+    world.update_custom_camp_entry(111, 222, 4);
+    assert_eq!(
+        world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x4)),
+        "custom result 4 with standing target must return literal raw 0x4"
+    );
+    assert!(
+        matches!(
+            world.evaluate_relation(Some(target_key), Some(viewer_key), &ctx),
+            RelationOutcome::ConservativeUnknown { .. }
+        ),
+        "reverse ordered pair (222,111) is a distinct absent entry, not 0x4"
+    );
+
+    // Custom result 4 observes the target doing gate: defeated target -> 0x10.
+    // `state_byte 5` maps to `SendCommand` 8 -> `NpcDoing::Death` (raw doing 5)
+    // via `INITIAL_DOING_TABLE[5]`; `state_byte 8` would map to no command.
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet_with_custom(5002, 0, 5, 5, 0, [0; 5], 0, 222),
+        3,
+    );
+    let target_key = world.get_by_dw_id(5002).expect("target re-spawned");
+    assert_eq!(
+        world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x10)),
+        "custom result 4 with target doing Death must return 0x10"
+    );
+    // Restore standing target for the remaining rows.
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet_with_custom(5002, 0, 5, 0, 0, [0; 5], 0, 222),
+        4,
+    );
+    let target_key = world.get_by_dw_id(5002).expect("target restored");
+    assert_eq!(
+        world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x4)),
+    );
+
+    // 3. Change the packet-owned input: viewer custom 111 -> 333.
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet_with_custom(5001, 0, 1, 0, 0, [0; 5], 0, 333),
+        5,
+    );
+    let viewer_key = world.get_by_dw_id(5001).expect("viewer changed");
+    assert_eq!(
+        world.get(viewer_key).expect("viewer entity").custom_camp,
+        Some(333)
+    );
+    assert!(
+        matches!(
+            world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+            RelationOutcome::ConservativeUnknown { .. }
+        ),
+        "changed pair (333,222) is absent and must not reuse the old 0x4"
+    );
+
+    // Second producer (`VA 0x004ed4e0` semantics): resolve by dw_id and store
+    // packet DWORD +0x5 (here 444) to +0xb0, including observed zero.
+    assert!(world.set_custom_camp_by_dw_id(5002, 444));
+    assert_eq!(
+        world.get(target_key).expect("target entity").custom_camp,
+        Some(444)
+    );
+    assert!(
+        matches!(
+            world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+            RelationOutcome::ConservativeUnknown { .. }
+        ),
+        "pair (333,444) is absent and must stay unknown"
+    );
+    assert!(!world.set_custom_camp_by_dw_id(9999, 444));
+
+    // Restore (111,222)=4 context for mutation coverage, then exercise the
+    // signed mutation semantics through the authoritative owner.
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet_with_custom(5001, 0, 1, 0, 0, [0; 5], 0, 111),
+        6,
+    );
+    let viewer_key = world.get_by_dw_id(5001).expect("viewer restored");
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet_with_custom(5002, 0, 5, 0, 0, [0; 5], 0, 222),
+        7,
+    );
+    let target_key = world.get_by_dw_id(5002).expect("target restored");
+    assert_eq!(
+        world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x4)),
+    );
+    // Overwrite existing with zero (nonnegative overwrites).
+    world.update_custom_camp_entry(111, 222, 0);
+    assert_eq!(world.custom_camp_table().query(111, 222), 0);
+    assert!(
+        matches!(
+            world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+            RelationOutcome::ConservativeUnknown { .. }
+        ),
+        "custom result 0 continues to Task-35 routing"
+    );
+    // Restore 4, then route 8 into conditional peace (Task 36 owns it).
+    world.update_custom_camp_entry(111, 222, 4);
+    world.update_custom_camp_entry(111, 222, 8);
+    assert!(
+        matches!(
+            world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+            RelationOutcome::ConservativeUnknown { .. }
+        ),
+        "custom result 8 must enter Task-36 peace, not a numeric word"
+    );
+    // Signed negative deletes the existing entry; absent pair queries as 1.
+    world.update_custom_camp_entry(111, 222, -1);
+    assert_eq!(world.custom_camp_table().query(111, 222), 1);
+    assert!(matches!(
+        world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+        RelationOutcome::ConservativeUnknown { .. }
+    ),);
+    // Absent entry + zero/negative does nothing; + positive inserts.
+    world.update_custom_camp_entry(111, 222, 0);
+    world.update_custom_camp_entry(111, 222, -5);
+    assert_eq!(world.custom_camp_table().query(111, 222), 1);
+    world.update_custom_camp_entry(111, 222, 4);
+    assert_eq!(
+        world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x4)),
+    );
+
+    // 4. Reset: remote 0x29 removal drops the per-entity field with the entity.
+    sync.handle_packet(
+        &mut world,
+        &ServerPacket::NpcRemoveSync(S2cNpcRemoveSync { id: 5001 }),
+        8,
+    );
+    assert!(world.get_by_dw_id(5001).is_none());
+    assert!(
+        matches!(
+            world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+            RelationOutcome::ConservativeUnknown { .. }
+        ),
+        "removed viewer key is stale and must stay unknown"
+    );
+    // Fresh generation starts unobserved (None), not zero or an absent pair.
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet_with_custom(5001, 0, 1, 0, 0, [0; 5], 0, 111),
+        9,
+    );
+    let viewer_key = world.get_by_dw_id(5001).expect("viewer re-spawned");
+    assert_eq!(
+        world.get(viewer_key).expect("viewer entity").custom_camp,
+        Some(111),
+        "a new 0x24 supplies Some(aux_c7) again"
+    );
+
+    // 5. current_camp never replaces camp: Player viewer camp 1 (current 1)
+    // vs Player target camp 0 (current 0), with current_camp values swapped to
+    // prove the evaluator reads camp. Direct entities keep custom None so the
+    // camp-zero gates decide before the custom lookup.
+    let mut camp_viewer = test_entity(NpcKind::Player, NpcDoing::Stand, 0xC001);
+    camp_viewer.camp = 1;
+    camp_viewer.current_camp = 0;
+    camp_viewer.custom_camp = None;
+    let mut camp_target = test_entity(NpcKind::Player, NpcDoing::Stand, 0xC002);
+    camp_target.camp = 0;
+    camp_target.current_camp = 1;
+    camp_target.custom_camp = None;
+    assert_eq!(
+        evaluate_verified_prefix(Some(&camp_viewer), Some(&camp_target), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x4)),
+        "Player camp 1 vs camp 0 must return 0x4 even when current_camp is swapped"
+    );
+
+    // Missing custom input is not an absent pair: direct entities with None
+    // stay unknown even though the shared table has no entry either.
+    // Kind 0 (CombatNpc) avoids pet/master substitution so the custom gate
+    // itself decides.
+    let mut missing_viewer = test_entity(NpcKind::CombatNpc, NpcDoing::Stand, 0xC003);
+    missing_viewer.camp = 1;
+    missing_viewer.custom_camp = None;
+    let mut missing_target = test_entity(NpcKind::CombatNpc, NpcDoing::Stand, 0xC004);
+    missing_target.camp = 5;
+    missing_target.custom_camp = Some(222);
+    assert!(
+        matches!(
+            evaluate_verified_prefix(Some(&missing_viewer), Some(&missing_target), &ctx),
+            RelationOutcome::ConservativeUnknown { .. }
+        ),
+        "None custom input must not be treated as zero or an absent pair"
+    );
+
+    // Zero sentinel: Some(0) in either side queries as literal 1, then
+    // continues routing (here Task-35 continuation for kind-0 vs kind-0).
+    let mut zero_viewer = test_entity(NpcKind::CombatNpc, NpcDoing::Stand, 0xC005);
+    zero_viewer.camp = 1;
+    zero_viewer.custom_camp = Some(0);
+    let mut zero_target = test_entity(NpcKind::CombatNpc, NpcDoing::Stand, 0xC006);
+    zero_target.camp = 5;
+    zero_target.custom_camp = Some(222);
+    assert!(
+        matches!(
+            evaluate_verified_prefix(Some(&zero_viewer), Some(&zero_target), &ctx),
+            RelationOutcome::ConservativeUnknown { .. }
+        ),
+        "zero custom key queries as 1 and continues routing"
+    );
+
+    // Remaining kind routes: target kind 12 reaches the kind-6 gate.
+    // Viewer kind 0 avoids substitution so the kind-12 gate itself decides.
+    let mut kind12_target = test_entity(NpcKind::Other(12), NpcDoing::Stand, 0xC007);
+    kind12_target.camp = 5;
+    kind12_target.custom_camp = Some(222);
+    let mut kind12_viewer = test_entity(NpcKind::CombatNpc, NpcDoing::Stand, 0xC008);
+    kind12_viewer.camp = 1;
+    kind12_viewer.custom_camp = Some(111);
+    assert_eq!(
+        evaluate_verified_prefix(Some(&kind12_viewer), Some(&kind12_target), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x40)),
+        "standing kind-12 target must return 0x40 via the kind-6 gate"
+    );
+    kind12_target.doing = NpcDoing::Death;
+    assert_eq!(
+        evaluate_verified_prefix(Some(&kind12_viewer), Some(&kind12_target), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x10)),
+        "defeated kind-12 target must return 0x10"
+    );
+
+    // Player viewer vs kind 0..=4 enters conditional peace (Task 36 owns it).
+    // Target kind 0 avoids kind-4 linked substitution so the peace entry
+    // itself decides.
+    let mut peace_viewer = test_entity(NpcKind::Player, NpcDoing::Stand, 0xC009);
+    peace_viewer.camp = 1;
+    peace_viewer.custom_camp = Some(111);
+    let mut peace_target = test_entity(NpcKind::CombatNpc, NpcDoing::Stand, 0xC00A);
+    peace_target.camp = 5;
+    peace_target.custom_camp = Some(222);
+    assert!(
+        matches!(
+            evaluate_verified_prefix(Some(&peace_viewer), Some(&peace_target), &ctx),
+            RelationOutcome::ConservativeUnknown { .. }
+        ),
+        "Player vs kind-0 route enters Task-36 peace"
+    );
+
+    // Invalid/out-of-range kinds never clamp into a valid custom route.
+    let mut invalid_viewer = test_entity(NpcKind::Unknown, NpcDoing::Stand, 0xC00B);
+    invalid_viewer.custom_camp = Some(111);
+    let mut invalid_target = test_entity(NpcKind::Other(255), NpcDoing::Stand, 0xC00C);
+    invalid_target.custom_camp = Some(222);
+    assert!(
+        matches!(
+            evaluate_verified_prefix(Some(&invalid_viewer), Some(&invalid_target), &ctx),
+            RelationOutcome::ConservativeUnknown { .. }
+        ),
+        "invalid kinds must stay unknown"
+    );
+
+    // Task-35 precedence: with a local controller present, unmodeled team/flag
+    // predicates could override, so even a proven (111,222)=4 pair stays
+    // unknown instead of skipping those predicates.
+    world.update_custom_camp_entry(111, 222, 4);
+    let local_key = world.get_by_dw_id(5002).expect("local candidate");
+    assert!(world.set_local_player(local_key));
+    assert!(
+        matches!(
+            world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+            RelationOutcome::ConservativeUnknown { .. }
+        ),
+        "local controller present must block numeric custom conclusions"
+    );
 }

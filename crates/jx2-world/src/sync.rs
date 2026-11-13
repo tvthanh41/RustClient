@@ -436,6 +436,7 @@ impl WorldSyncHandler {
             player_normal_sync_mirror: player_normal_sync_mirror_from(p),
             master: LinkedEntityRef::default(),
             linked: LinkedEntityRef::default(),
+            custom_camp: None,
         };
         // `+0x3d` state-flags word (Task-11-05-13): same helper as the update paths,
         // applied after the literal's `sex: p.sex` so bit `0x1` wins the sex byte.
@@ -570,6 +571,11 @@ impl WorldSyncHandler {
         entity.series = FiveElementSeries::from_raw(i32::from(p.series));
         entity.camp = p.camp;
         entity.current_camp = current_camp_from_camp(p.camp);
+        // `TASK-11-06-34`: `0x24` packet DWORD `+0xc7` (`aux_c7`) writes NPC
+        // DWORD `+0xb0` (`VA 0x004e373a..0x004e3740`: `mov edx,[ecx+0xc7]` /
+        // `mov [eax+0xb0],edx`, no nonzero guard). Every received value,
+        // including zero, is stored as `Some`; `None` means never received.
+        entity.custom_camp = Some(p.aux_c7);
         // NOTE: `0x24` extracts only `mps_x`/`mps_y`/`dir` from the packed position; the
         // client never calls attribute 2 (life) from this handler, so `life_percent` stays
         // untouched here (MEDIUM-6).
@@ -1486,6 +1492,7 @@ impl WorldSyncHandler {
             player_normal_sync_mirror: PlayerNormalSyncMirror::default(),
             master: LinkedEntityRef::default(),
             linked: LinkedEntityRef::default(),
+            custom_camp: None,
         };
 
         match world.spawn_entity(entity) {

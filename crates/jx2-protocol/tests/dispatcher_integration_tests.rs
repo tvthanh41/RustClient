@@ -4,11 +4,12 @@ use jx2_protocol::{
     C2sPlayerAddProperty, C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sPlayerSelectResult,
     C2sSetQuickBar, C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd, ClientPacket, ItemGridCoord,
     MoneyCandidate, NpcCommandKind, NpcMinFlags, PackedNpcPosition, ProtocolDispatcher,
-    ProtocolError, RoleSex, S2cItemSync, S2cNpcCommandSync, S2cNpcDeathSync, S2cNpcMedSync,
-    S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync,
-    S2cNpcSyncWithoutPos, S2cOpenSaleBoxSync, S2cPlayerAttr2Sync, S2cPlayerAttrSync,
-    S2cPlayerMoveItemSync, S2cPlayerNormalSync, S2cPlayerShowChat, S2cSkillExpSync,
-    S2cSkillLevelSync, S2cSyncWorld, S2cTeamSync, ServerPacket,
+    ProtocolError, RoleSex, S2cCustomCampPairSync, S2cItemSync, S2cNpcCommandSync,
+    S2cNpcCustomCampSync, S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync,
+    S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos,
+    S2cOpenSaleBoxSync, S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerMoveItemSync,
+    S2cPlayerNormalSync, S2cPlayerShowChat, S2cSkillExpSync, S2cSkillLevelSync, S2cSyncWorld,
+    S2cTeamSync, ServerPacket,
 };
 
 #[test]
@@ -243,6 +244,25 @@ fn test_dispatcher_dispatch_all_s2c_types() {
     let b13c = dispatcher.encode_s2c(&p13c).unwrap();
     assert_eq!(dispatcher.decode_s2c(&b13c).unwrap(), p13c);
 
+    // 13d. CustomCampPairSync (0x88, 13B: TASK-11-04-01)
+    let p13d = ServerPacket::CustomCampPairSync(S2cCustomCampPairSync {
+        key1: 111,
+        key2: 222,
+        value: -1,
+    });
+    let b13d = dispatcher.encode_s2c(&p13d).unwrap();
+    assert_eq!(b13d.len(), 13);
+    assert_eq!(dispatcher.decode_s2c(&b13d).unwrap(), p13d);
+
+    // 13e. NpcCustomCampSync (0x89, 9B: TASK-11-04-01)
+    let p13e = ServerPacket::NpcCustomCampSync(S2cNpcCustomCampSync {
+        id: 5002,
+        custom_camp: 444,
+    });
+    let b13e = dispatcher.encode_s2c(&p13e).unwrap();
+    assert_eq!(b13e.len(), 9);
+    assert_eq!(dispatcher.decode_s2c(&b13e).unwrap(), p13e);
+
     // 14. ItemSync (0x31, 97+B)
     let mut item = S2cItemSync::new(8888, 1, 2, 305, 80, 1, ItemGridCoord::new(1, 0, 0));
     item.custom_str = "Huyền Thiết Kiếm".to_string();
@@ -274,7 +294,7 @@ fn test_dispatcher_dispatch_all_s2c_types() {
     let b18 = dispatcher.encode_s2c(&p18).unwrap();
     assert_eq!(dispatcher.decode_s2c(&b18).unwrap(), p18);
 
-    assert_eq!(dispatcher.stats().total_s2c_packets, 40); // 20 encode + 20 decode
+    assert_eq!(dispatcher.stats().total_s2c_packets, 44); // 22 encode + 22 decode
     assert_eq!(dispatcher.stats().error_count, 0);
 }
 
@@ -540,4 +560,48 @@ fn test_dispatcher_e2e_integration_with_jx2_net() {
 
     let server_parsed = dispatcher.decode_c2s(&server_dec_payload).unwrap();
     assert_eq!(server_parsed, move_cmd);
+}
+
+#[test]
+fn test_dispatcher_custom_camp_roundtrip_and_wrong_length() {
+    // TASK-11-04-01: encode -> decode_s2c round-trip with asymmetric values.
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    let p88 = ServerPacket::CustomCampPairSync(S2cCustomCampPairSync {
+        key1: 111,
+        key2: 222,
+        value: -1,
+    });
+    let b88 = dispatcher.encode_s2c(&p88).unwrap();
+    assert_eq!(b88.len(), 13);
+    assert_eq!(b88[0], 0x88);
+    match dispatcher.decode_s2c(&b88).unwrap() {
+        ServerPacket::CustomCampPairSync(decoded) => {
+            assert_eq!(decoded.key1, 111);
+            assert_eq!(decoded.key2, 222);
+            assert_eq!(decoded.value, -1);
+        }
+        other => panic!("Expected CustomCampPairSync, got {other:?}"),
+    }
+
+    let p89 = ServerPacket::NpcCustomCampSync(S2cNpcCustomCampSync {
+        id: 5002,
+        custom_camp: 444,
+    });
+    let b89 = dispatcher.encode_s2c(&p89).unwrap();
+    assert_eq!(b89.len(), 9);
+    assert_eq!(b89[0], 0x89);
+    match dispatcher.decode_s2c(&b89).unwrap() {
+        ServerPacket::NpcCustomCampSync(decoded) => {
+            assert_eq!(decoded.id, 5002);
+            assert_eq!(decoded.custom_camp, 444);
+        }
+        other => panic!("Expected NpcCustomCampSync, got {other:?}"),
+    }
+
+    // Wrong lengths are rejected and bump error_count.
+    let err_before = dispatcher.stats().error_count;
+    assert!(dispatcher.decode_s2c(&[0x88u8; 12]).is_err());
+    assert!(dispatcher.decode_s2c(&[0x89u8; 10]).is_err());
+    assert_eq!(dispatcher.stats().error_count, err_before + 2);
 }

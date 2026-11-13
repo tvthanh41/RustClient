@@ -13,6 +13,7 @@ use crate::error::WorldError;
 use crate::fsm::{NpcCommand, NpcDoing};
 use crate::movement::move_one_step;
 use crate::region::KRegion;
+use crate::relation::CustomCampTable;
 use crate::skill::SkillTable;
 use crate::subworld::KSubWorld;
 use crate::template::NpcTemplateTable;
@@ -46,6 +47,7 @@ pub struct WorldState {
     pub skills: SkillTable,
     pub subworld: KSubWorld,
     pub local_player: Option<EntityKey>,
+    custom_camps: CustomCampTable,
 }
 
 impl WorldState {
@@ -58,6 +60,7 @@ impl WorldState {
             skills: SkillTable::empty(),
             subworld: KSubWorld::new(0),
             local_player: None,
+            custom_camps: CustomCampTable::new(),
         }
     }
 
@@ -240,6 +243,7 @@ impl WorldState {
             player_normal_sync_mirror: PlayerNormalSyncMirror::default(),
             master: Default::default(),
             linked: Default::default(),
+            custom_camp: None,
         };
 
         self.spawn_entity(entity)
@@ -480,7 +484,12 @@ impl WorldState {
 
     /// Evaluates the verified `KNpcSet::GetRelation` prefix for `viewer` and
     /// `target` using generation-safe world entity lookups for pet/master and
-    /// linked-entity substitution.
+    /// linked-entity substitution, plus the `TASK-11-06-34` custom-camp routes.
+    ///
+    /// The shared [`CustomCampTable`] is the single lookup owner; per-entity
+    /// `custom_camp` inputs are read from the resolved entities. When a local
+    /// controller exists, unmodeled `Task-11-06-35` team/flag predicates own
+    /// precedence and numeric custom conclusions stay unknown.
     #[must_use]
     pub fn evaluate_relation(
         &self,
@@ -493,7 +502,43 @@ impl WorldState {
             target.and_then(|key| self.get(key)),
             ctx,
             |key| self.get(key),
+            &self.custom_camps,
+            self.local_player.is_some(),
         )
+    }
+
+    /// Returns a borrow of the shared ordered-pair custom-camp lookup.
+    #[must_use]
+    pub fn custom_camp_table(&self) -> &CustomCampTable {
+        &self.custom_camps
+    }
+
+    /// Applies the `0x004ed4a0` / `0x005b5290` mutation semantics to the shared
+    /// ordered-pair lookup: existing entry with signed negative `value` deletes,
+    /// zero/nonnegative overwrites; absent entry with positive `value` inserts,
+    /// zero/negative does nothing. Packet DWORDs `+0x1/+0x5/+0x9` map to
+    /// `(key1, key2, value)`. Opcode dispatch remains a next probe
+    /// (`TODO(FEAT-11-06-34)`); this is the authoritative world-side owner.
+    pub fn update_custom_camp_entry(&mut self, key1: u32, key2: u32, value: i32) {
+        self.custom_camps.update(key1, key2, value);
+    }
+
+    /// Applies the `0x004ed4e0` producer semantics: resolves the entity by
+    /// `dw_id` (via `0x496b30`-equivalent generation-safe lookup) and writes
+    /// packet DWORD `+0x5` to `[npc+0xb0]` as `Some(value)`, including observed
+    /// zero. Returns `false` when the entity is missing/stale. Opcode dispatch
+    /// and framing for this handler remain a next probe
+    /// (`TODO(FEAT-11-06-34)`); this method is the authoritative world-side
+    /// owner wired before closure.
+    pub fn set_custom_camp_by_dw_id(&mut self, dw_id: u32, value: u32) -> bool {
+        let Some(key) = self.by_dw_id.get(&dw_id).copied() else {
+            return false;
+        };
+        let Some(entity) = self.entities.get_mut(key) else {
+            return false;
+        };
+        entity.custom_camp = Some(value);
+        true
     }
 
     /// Returns the total count of entities in the world arena.

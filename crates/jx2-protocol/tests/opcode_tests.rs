@@ -146,6 +146,13 @@ fn test_fixed_size_s2c_validation() {
     assert_eq!(validate_s2c_frame(&[0x40u8; 25]), Ok(25));
     assert_eq!(validate_s2c_frame(&[0x6du8; 9]), Ok(9));
     assert_eq!(validate_s2c_frame(&[0x7eu8; 21]), Ok(21));
+    // TASK-11-04-01: custom-camp packets (size table 0x008F77AC/0x008F77B0)
+    assert_eq!(validate_s2c_frame(&[0x88u8; 13]), Ok(13));
+    assert_eq!(validate_s2c_frame(&[0x89u8; 9]), Ok(9));
+    // TASK-11-04-02: corrected fixed sizes (z_unpacked.exe 0x008F774C/54/58).
+    assert_eq!(validate_s2c_frame(&[0x70u8; 13]), Ok(13));
+    assert_eq!(validate_s2c_frame(&[0x72u8; 9]), Ok(9));
+    assert_eq!(validate_s2c_frame(&[0x73u8; 9]), Ok(9));
 
     // S2C_PingResponse = 0xe6, fixed 5 bytes
     let valid_ping = vec![0xe6u8; 5];
@@ -375,6 +382,41 @@ fn test_opcode_specs() {
         PacketLengthSpec::Fixed(21)
     );
     assert_eq!(
+        S2cOpcode::CustomCampPairSync.length_spec(),
+        PacketLengthSpec::Fixed(13)
+    );
+    assert_eq!(
+        S2cOpcode::NpcCustomCampSync.length_spec(),
+        PacketLengthSpec::Fixed(9)
+    );
+    // TASK-11-04-02: corrected 0x70..=0x74 specs (z_unpacked.exe 0x008F774C..0x008F775C).
+    assert_eq!(
+        S2cOpcode::Unverified0x70.length_spec(),
+        PacketLengthSpec::Fixed(13)
+    );
+    assert_eq!(
+        S2cOpcode::Unverified0x71.length_spec(),
+        PacketLengthSpec::VariableU32AtOffset1 {
+            min_size: 9,
+            max_size: 4096
+        }
+    );
+    assert_eq!(
+        S2cOpcode::Unverified0x72.length_spec(),
+        PacketLengthSpec::Fixed(9)
+    );
+    assert_eq!(
+        S2cOpcode::Unverified0x73.length_spec(),
+        PacketLengthSpec::Fixed(9)
+    );
+    assert_eq!(
+        S2cOpcode::Unverified0x74.length_spec(),
+        PacketLengthSpec::VariableU32AtOffset1 {
+            min_size: 6,
+            max_size: 4096
+        }
+    );
+    assert_eq!(
         S2cOpcode::PingResponse.length_spec(),
         PacketLengthSpec::Fixed(5)
     );
@@ -524,6 +566,15 @@ fn test_runtime_g_nprotocolsize_fixed_values() {
     assert_eq!(
         C2sOpcode::ActiveCode.length_spec(),
         PacketLengthSpec::Fixed(33)
+    );
+    // TASK-11-04-01: S2C custom-camp fixed sizes (z_unpacked.exe 0x008F77AC/0x008F77B0).
+    assert_eq!(
+        S2cOpcode::CustomCampPairSync.length_spec(),
+        PacketLengthSpec::Fixed(13)
+    );
+    assert_eq!(
+        S2cOpcode::NpcCustomCampSync.length_spec(),
+        PacketLengthSpec::Fixed(9)
     );
 
     let any_var = PacketLengthSpec::VariableU16AtOffset1 {
@@ -694,4 +745,90 @@ fn object_missile_frames_are_tracked_not_misdecoded() {
 
     assert_eq!(dispatcher.stats().unknown_s2c_opcodes, 5);
     assert_eq!(dispatcher.stats().error_count, 0);
+}
+
+#[test]
+fn test_s2c_unverified_0x70_0x74_corrections() {
+    // TASK-11-04-02: 0x70..=0x74 map to neutral variants (z_unpacked.exe 0x008F774C..0x008F775C).
+    assert_eq!(S2cOpcode::try_from(0x70), Ok(S2cOpcode::Unverified0x70));
+    assert_eq!(S2cOpcode::try_from(0x71), Ok(S2cOpcode::Unverified0x71));
+    assert_eq!(S2cOpcode::try_from(0x72), Ok(S2cOpcode::Unverified0x72));
+    assert_eq!(S2cOpcode::try_from(0x73), Ok(S2cOpcode::Unverified0x73));
+    assert_eq!(S2cOpcode::try_from(0x74), Ok(S2cOpcode::Unverified0x74));
+    assert_eq!(S2cOpcode::Unverified0x70.name(), "S2C_Unverified0x70");
+    assert_eq!(S2cOpcode::Unverified0x71.name(), "S2C_Unverified0x71");
+    assert_eq!(S2cOpcode::Unverified0x72.name(), "S2C_Unverified0x72");
+    assert_eq!(S2cOpcode::Unverified0x73.name(), "S2C_Unverified0x73");
+    assert_eq!(S2cOpcode::Unverified0x74.name(), "S2C_Unverified0x74");
+
+    // Fixed sizes from the size table.
+    assert_eq!(validate_s2c_frame(&[0x70u8; 13]), Ok(13));
+    assert_eq!(validate_s2c_frame(&[0x72u8; 9]), Ok(9));
+    assert_eq!(validate_s2c_frame(&[0x73u8; 9]), Ok(9));
+    // A 9-byte 0x70 frame is rejected (expected 13).
+    assert_eq!(
+        validate_s2c_frame(&[0x70u8; 9]),
+        Err(ProtocolError::UnexpectedEof {
+            expected: 13,
+            actual: 9
+        })
+    );
+
+    // Variable 0x71: total_len = u32 at +0x01 + 1; min 9 covers +0x07/+0x08 reads.
+    let mut p71 = vec![0u8; 9];
+    p71[0] = 0x71;
+    p71[1..5].copy_from_slice(&8u32.to_le_bytes());
+    assert_eq!(validate_s2c_frame(&p71), Ok(9));
+    assert_eq!(inspect_s2c_frame_len(&p71), Ok(9));
+    // wLength 7 -> total 8 < min 9 is rejected.
+    let mut short71 = vec![0u8; 8];
+    short71[0] = 0x71;
+    short71[1..5].copy_from_slice(&7u32.to_le_bytes());
+    assert_eq!(
+        validate_s2c_frame(&short71),
+        Err(ProtocolError::LengthMismatch {
+            opcode: 0x71,
+            expected: 9,
+            actual: 8,
+        })
+    );
+
+    // Variable 0x74: min 6 covers the +0x05 read.
+    let mut p74 = vec![0u8; 6];
+    p74[0] = 0x74;
+    p74[1..5].copy_from_slice(&5u32.to_le_bytes());
+    assert_eq!(validate_s2c_frame(&p74), Ok(6));
+    let mut short74 = vec![0u8; 5];
+    short74[0] = 0x74;
+    short74[1..5].copy_from_slice(&4u32.to_le_bytes());
+    assert_eq!(
+        validate_s2c_frame(&short74),
+        Err(ProtocolError::LengthMismatch {
+            opcode: 0x74,
+            expected: 6,
+            actual: 5,
+        })
+    );
+}
+
+#[test]
+fn test_s2c_custom_camp_opcodes_0x88_0x89() {
+    // TASK-11-04-01: 0x88/0x89 map to the new variants (z_unpacked.exe slots +0x220/+0x224).
+    assert_eq!(S2cOpcode::try_from(0x88), Ok(S2cOpcode::CustomCampPairSync));
+    assert_eq!(S2cOpcode::try_from(0x89), Ok(S2cOpcode::NpcCustomCampSync));
+    assert_eq!(u8::from(S2cOpcode::CustomCampPairSync), 0x88);
+    assert_eq!(u8::from(S2cOpcode::NpcCustomCampSync), 0x89);
+    assert_eq!(
+        S2cOpcode::CustomCampPairSync.name(),
+        "S2C_CustomCampPairSync"
+    );
+    assert_eq!(S2cOpcode::NpcCustomCampSync.name(), "S2C_NpcCustomCampSync");
+    assert_eq!(
+        S2cOpcode::CustomCampPairSync.length_spec(),
+        PacketLengthSpec::Fixed(13)
+    );
+    assert_eq!(
+        S2cOpcode::NpcCustomCampSync.length_spec(),
+        PacketLengthSpec::Fixed(9)
+    );
 }

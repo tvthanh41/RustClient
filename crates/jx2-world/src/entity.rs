@@ -440,6 +440,26 @@ pub struct WorldEntity {
     /// kind-14 spawns and accepted known-entity updates (including kind 7/13,
     /// where the same reference also refreshes `master`).
     pub linked: LinkedEntityRef,
+    /// Authoritative per-entity custom-camp input (`[KNpc+0xb0]`, 32-bit DWORD).
+    ///
+    /// Written by `0x24` `S2cNpcNormalSync::aux_c7` (`+0xc7`) for every received
+    /// value including zero (`VA 0x004e373a..0x004e3740`: `mov edx,[ecx+0xc7]` /
+    /// `mov [eax+0xb0],edx`, no nonzero guard), and by the second producer at
+    /// `VA 0x004ed4e0..0x004ed54d` (`mov eax,[edx+0x5]` / `mov [ecx+0xb0],eax`,
+    /// packet DWORD `+0x5` after entity resolution; opcode dispatch remains a
+    /// next probe, see `TODO(FEAT-11-06-34)`).
+    /// `None` means unobserved (fresh generation, never received `0x24`);
+    /// `Some(0)` is an observed zero sentinel, which the binary lookup treats
+    /// as "either key zero -> literal 1" (`VA 0x005b5220..0x005b5228`).
+    /// Read by `evaluate_verified_prefix_with_lookup` for the ordered-pair
+    /// custom lookup; never confused with `camp` (`+0xaa`) or `current_camp`
+    /// (`+0xab`). Remote `0x29` removal drops the field with the entity; a
+    /// fresh generation starts `None`. Local-player `0x29` is ignored by
+    /// `remove_remote_by_dw_id` and must not clear it. Death/revive alone is
+    /// not proof of a reset.
+    /// `TODO(FEAT-11-06-34)`: second-producer opcode dispatch + lookup
+    /// construction/clear/session lifetime + any additional `+0xb0` writers.
+    pub custom_camp: Option<u32>,
 }
 
 impl WorldEntity {

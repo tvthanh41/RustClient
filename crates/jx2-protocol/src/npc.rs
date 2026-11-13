@@ -887,6 +887,93 @@ impl DecodePacket for S2cNpcDeathSync {
     }
 }
 
+/// `S2C_CustomCampPairSync` (`0x88`, fixed 13 bytes).
+///
+/// Verified from `z_unpacked.exe` (S2C dispatch slot `+0x220`, handler `VA 0x004ed4a0`,
+/// size table `VA 0x008F77AC` = 13): handler reads `+0x01` u32, `+0x05` u32,
+/// `+0x09` u32 (signed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cCustomCampPairSync {
+    pub key1: u32,
+    pub key2: u32,
+    pub value: i32,
+}
+
+impl S2cCustomCampPairSync {
+    pub const OPCODE: u8 = S2cOpcode::CustomCampPairSync as u8;
+    pub const PACKET_SIZE: usize = 13;
+}
+
+impl GamePacket for S2cCustomCampPairSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cCustomCampPairSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.key1);
+        writer.write_u32_le(self.key2);
+        writer.write_u32_le(self.value as u32);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cCustomCampPairSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_s2c_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE)?;
+        Ok(Self {
+            key1: reader.read_u32_le()?,
+            key2: reader.read_u32_le()?,
+            value: reader.read_u32_le()? as i32,
+        })
+    }
+}
+
+/// `S2C_NpcCustomCampSync` (`0x89`, fixed 9 bytes).
+///
+/// Verified from `z_unpacked.exe` (S2C dispatch slot `+0x224`, handler `VA 0x004ed4e0`,
+/// size table `VA 0x008F77B0` = 9): handler reads `+0x01` u32 entity id,
+/// `+0x05` u32 value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cNpcCustomCampSync {
+    pub id: u32,
+    pub custom_camp: u32,
+}
+
+impl S2cNpcCustomCampSync {
+    pub const OPCODE: u8 = S2cOpcode::NpcCustomCampSync as u8;
+    pub const PACKET_SIZE: usize = 9;
+}
+
+impl GamePacket for S2cNpcCustomCampSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cNpcCustomCampSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.id);
+        writer.write_u32_le(self.custom_camp);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cNpcCustomCampSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_s2c_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE)?;
+        Ok(Self {
+            id: reader.read_u32_le()?,
+            custom_camp: reader.read_u32_le()?,
+        })
+    }
+}
+
 /// `S2C_NpcSyncWithoutPos` (`0x40`, fixed 25 bytes).
 ///
 /// Cross-verified from `SO2GameSvrD_unpacked.bin` (`VA 0x0064ac06`) and `z_unpacked.exe`

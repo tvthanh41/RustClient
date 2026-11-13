@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 68 | 59 | 0 | 9 |
+| 73 | 61 | 0 | 12 |
 
 Counts include primary tasks and sub-tasks. Update existing rows/counts; do not append task results, review summaries, test output, or status histories.
 
@@ -21,6 +21,13 @@ Counts include primary tasks and sub-tasks. Update existing rows/counts; do not 
 | [TASK-11-05](Task-11-05.md) | Network entity synchronization | [x] Completed |
 | [TASK-11-06](Task-11-06.md) | Entity visual bridge (parent plan) | [ ] Planned |
 | [TASK-11-07](Task-11-07.md) | Simulation tick and application integration | [ ] Planned |
+
+## Task-11-04 sub-tasks
+
+| Task | Title | Status |
+| :--- | :--- | :--- |
+| [TASK-11-04-01](Task-11-04-01.md) | S2C opcodes 0x88/0x89 codecs | [x] Completed |
+| [TASK-11-04-02](Task-11-04-02.md) | Correct unverified S2C 0x70..0x74 | [x] Completed |
 
 ## Task-11-05 sub-tasks
 
@@ -92,9 +99,12 @@ Counts include primary tasks and sub-tasks. Update existing rows/counts; do not 
 | [TASK-11-06-41](Task-11-06-41.md) | Known kind-7/13 medium-sync master refresh | [x] Completed |
 | [TASK-11-06-42](Task-11-06-42.md) | Required real-skill fixture enforcement | [x] Completed |
 | [TASK-11-06-43](Task-11-06-43.md) | Required settings archive validation | [x] Completed |
+| [TASK-11-06-44](Task-11-06-44.md) | Custom-camp lifecycle probe (RE only) | [ ] Planned |
+| [TASK-11-06-45](Task-11-06-45.md) | Wire S2C 0x88/0x89 into the world | [ ] Planned |
+| [TASK-11-06-46](Task-11-06-46.md) | Custom-camp spawn default and table reset | [ ] Planned |
 
 ## Dependency and ownership navigation
 
-Remaining relation sequence: 34 -> 35 -> 36, with approval/review after each. Tasks 37–43 are complete. Tasks 34–36 own deferred relation behavior; Task 05 is complete.
+Remaining relation sequence: 34 -> 35 -> 36, with approval/review after each. Task 34 closes only after 11-04-01 -> 11-06-44 -> 11-06-45 -> 11-06-46 (11-04-02 is independent). Tasks 37–43 are complete. Tasks 34–36 own deferred relation behavior; Task 05 is complete.
 
 Visual-bridge dependencies and unknown ownership: [Task-11-06 parent plan](Task-11-06.md#4-inherited-unknown-and-todo-ownership). Application integration: [Task-11-07](Task-11-07.md). Follow each task's dependencies and the repository's approval gates before execution.

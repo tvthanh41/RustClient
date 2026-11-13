@@ -29,8 +29,9 @@ pub enum PacketLengthSpec {
 /// `u16 wLength` tại `+0x01` (`total_len = wLength + 1`, khớp `CheckProtocolSize`
 /// tại `VA 0x0067b834`). Bảng có 85 phần tử cho opcode `0x1F..=0x73`; `0x1F` không dùng.
 ///
-/// Bảng này là nguồn xác thực cho cả các opcode chưa có biến thể trong [`C2sOpcode`]
-/// (ví dụ `0x20..=0x22`, `0x2F`, `0x4E`, `0x4F`, `0x56`, `0x5D`, `0x5E`, `0x70..=0x73`).
+/// This table covers C2S opcodes only (`SO2GameSvrD`). The `0x70..=0x73` entries below are
+/// C2S runtime-table entries, not S2C. S2C `0x70..=0x74` live in a different table in
+/// `z_unpacked.exe` (`0x008F758C + opcode*4`) and were corrected by TASK-11-04-02.
 pub const G_N_PROTOCOL_SIZE: [i32; 85] = [
     -1,  // 0x1F (unused)
     5,   // 0x20
@@ -573,12 +574,16 @@ pub enum S2cOpcode {
     NpcSitSync = 0x68,
     NpcRideSync = 0x69,
     NpcMinSync = 0x6d,
-    PlayerExpSync = 0x70,
-    PlayerLevelUpSync = 0x71,
-    PlayerLifeSync = 0x72,
-    PlayerManaSync = 0x73,
-    PlayerStaminaSync = 0x74,
+    // TASK-11-04-02: corrected from unverified PlayerExp/Life/Mana names; sizes from
+    // z_unpacked.exe S2C table (0x008F774C/50/54/58/5C) and handlers below. No gameplay names.
+    Unverified0x70 = 0x70,
+    Unverified0x71 = 0x71,
+    Unverified0x72 = 0x72,
+    Unverified0x73 = 0x73,
+    Unverified0x74 = 0x74,
     NpcMedSync = 0x7e,
+    CustomCampPairSync = 0x88,
+    NpcCustomCampSync = 0x89,
     PingResponse = 0xe6,
 }
 
@@ -664,12 +669,27 @@ impl S2cOpcode {
             Self::NpcSitSync => PacketLengthSpec::Fixed(10),
             Self::NpcRideSync => PacketLengthSpec::Fixed(10),
             Self::NpcMinSync => PacketLengthSpec::Fixed(9),
-            Self::PlayerExpSync => PacketLengthSpec::Fixed(9),
-            Self::PlayerLevelUpSync => PacketLengthSpec::Fixed(6),
-            Self::PlayerLifeSync => PacketLengthSpec::Fixed(10),
-            Self::PlayerManaSync => PacketLengthSpec::Fixed(10),
-            Self::PlayerStaminaSync => PacketLengthSpec::Fixed(10),
+            // TASK-11-04-02: 0x70 fixed 13 (size VA 0x008F774C; handler 0x004eab70 reads +0x01/+0x05/+0x09).
+            Self::Unverified0x70 => PacketLengthSpec::Fixed(13),
+            // TASK-11-04-02: 0x71 variable (size VA 0x008F7750 = -1; S2C framer u32 at +0x01 +1 at
+            // 0x0040eb35..0x0040eb3b; handler 0x004e3e40 reads +0x07/+0x08, payload from +0x09).
+            Self::Unverified0x71 => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 9,
+                max_size: 4096,
+            },
+            // TASK-11-04-02: 0x72 fixed 9 (size VA 0x008F7754; handler 0x004e3ec0 reads +0x01/+0x02/+0x06/+0x08).
+            Self::Unverified0x72 => PacketLengthSpec::Fixed(9),
+            // TASK-11-04-02: 0x73 fixed 9 (size VA 0x008F7758; handler 0x004e41f0 reads +0x00/+0x04/+0x08).
+            Self::Unverified0x73 => PacketLengthSpec::Fixed(9),
+            // TASK-11-04-02: 0x74 variable (size VA 0x008F775C = -1; same framer rule; handler
+            // 0x004e3e80 reads +0x05, payload from +0x06).
+            Self::Unverified0x74 => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 6,
+                max_size: 4096,
+            },
             Self::NpcMedSync => PacketLengthSpec::Fixed(21),
+            Self::CustomCampPairSync => PacketLengthSpec::Fixed(13),
+            Self::NpcCustomCampSync => PacketLengthSpec::Fixed(9),
             Self::PingResponse => PacketLengthSpec::Fixed(5),
         }
     }
@@ -723,12 +743,14 @@ impl S2cOpcode {
             Self::NpcSitSync => "S2C_NpcSitSync",
             Self::NpcRideSync => "S2C_NpcRideSync",
             Self::NpcMinSync => "S2C_NpcMinSync",
-            Self::PlayerExpSync => "S2C_PlayerExpSync",
-            Self::PlayerLevelUpSync => "S2C_PlayerLevelUpSync",
-            Self::PlayerLifeSync => "S2C_PlayerLifeSync",
-            Self::PlayerManaSync => "S2C_PlayerManaSync",
-            Self::PlayerStaminaSync => "S2C_PlayerStaminaSync",
+            Self::Unverified0x70 => "S2C_Unverified0x70",
+            Self::Unverified0x71 => "S2C_Unverified0x71",
+            Self::Unverified0x72 => "S2C_Unverified0x72",
+            Self::Unverified0x73 => "S2C_Unverified0x73",
+            Self::Unverified0x74 => "S2C_Unverified0x74",
             Self::NpcMedSync => "S2C_NpcMedSync",
+            Self::CustomCampPairSync => "S2C_CustomCampPairSync",
+            Self::NpcCustomCampSync => "S2C_NpcCustomCampSync",
             Self::PingResponse => "S2C_PingResponse",
         }
     }
@@ -785,12 +807,14 @@ impl TryFrom<u8> for S2cOpcode {
             0x68 => Ok(Self::NpcSitSync),
             0x69 => Ok(Self::NpcRideSync),
             0x6d => Ok(Self::NpcMinSync),
-            0x70 => Ok(Self::PlayerExpSync),
-            0x71 => Ok(Self::PlayerLevelUpSync),
-            0x72 => Ok(Self::PlayerLifeSync),
-            0x73 => Ok(Self::PlayerManaSync),
-            0x74 => Ok(Self::PlayerStaminaSync),
+            0x70 => Ok(Self::Unverified0x70),
+            0x71 => Ok(Self::Unverified0x71),
+            0x72 => Ok(Self::Unverified0x72),
+            0x73 => Ok(Self::Unverified0x73),
+            0x74 => Ok(Self::Unverified0x74),
             0x7e => Ok(Self::NpcMedSync),
+            0x88 => Ok(Self::CustomCampPairSync),
+            0x89 => Ok(Self::NpcCustomCampSync),
             0xe6 => Ok(Self::PingResponse),
             other => Err(ProtocolError::UnknownS2cOpcode(other)),
         }

@@ -50,14 +50,17 @@
 //!   raw `0x1` (`VA 0x00493ef9`); otherwise target raw `m_Doing` `5`/`6`
 //!   returns `0x20` (`VA 0x00493f1f`) and anything else `0x8` (`VA 0x00493f2b`).
 //!   All `32` `jmp 0x493edd` instructions in `GetRelation` sit downstream of
-//!   unmodeled pet/master (`+0xb4/+0xb8/+0x33e0/+0x33e4`), local player
+//!   pet/master (`+0xb4/+0xb8/+0x33e0/+0x33e4`), local player
 //!   (`0x0048eee0` -> `0x00409ec0`), team (`[pPlayer1+0x5d78]`), custom camp
 //!   lookup `0x005b5220(table 0x00a64e8c, [npc+0xb0], [npc+0xb0])` (fed by
-//!   unimplemented `0x004ed4a0`/`0x004ed4e0` and `0x24 +0xc7` `aux_c7`), target
+//!   `0x004ed4a0`/`0x004ed4e0` and `0x24 +0xc7` `aux_c7`), target
 //!   flags `0x40000`/`0x8000000`, PK/duel (`+0x5da0`, `+0x210..+0x212`), or tong
-//!   (`+0x264`). Every branch after `VA 0x0049396d` (including monster/guard/PK)
-//!   remains conservative unknown; open Tasks 34/35/36 own these remaining routes
-//!   (`TODO(FEAT-11-06-34)`, `TODO(FEAT-11-06-35)`, `TODO(FEAT-11-06-36)`). Task 05 owns only the completed verified prefix.
+//!   (`+0x264`). `TASK-11-06-34` implements the custom-camp input, the ordered
+//!   lookup, result-`4` target-doing gate, target kind-`12` gate, and the
+//!   `Player`-viewer vs kind-`0..=4` peace entry as `ConservativeUnknown`;
+//!   team/flag/PK/duel/tong continuations stay owned by Task 35
+//!   (`TODO(FEAT-11-06-35)`) and conditional peace by Task 36
+//!   (`TODO(FEAT-11-06-36)`). Task 05 owns only the completed verified prefix.
 //! - base kind lookup (`KNpc::GetRelation`, `VA 0x00493390`) reads
 //!   `Table[kind1 * 16 + kind2]` at `VA 0x00493432`
 //!   (`shl eax,6; mov eax,[eax+edx*4+0x008f8160]`, file offset `0x4f8160`).
@@ -88,12 +91,17 @@
 //! fallback, after several earlier success returns. U-9 transfers to visibility
 //! in `TASK-11-06-06` and omitted from [`RelationContext`].
 //!
-//! Unmodeled post-prefix inputs (custom
-//! camp `+0xb0`/`0x00a64e8c`, team `+0x5d78`, PK/duel `+0x5da0`/`+0x210..+0x212`,
-//! tong `+0x264`, and peace `[+0x39a5]`) map to [`RelationOutcome::ConservativeUnknown`],
-//! never fabricated into Ally/Enemy state (`TODO(FEAT-11-06-34)`, `TODO(FEAT-11-06-35)`, `TODO(FEAT-11-06-36)`).
+//! Unmodeled post-prefix inputs (team `+0x5d78`, PK/duel `+0x5da0`/`+0x210..+0x212`,
+//! tong `+0x264`, target flags `0x40000`/`0x8000000`, and peace `[+0x39a5]`) map to
+//! [`RelationOutcome::ConservativeUnknown`], never fabricated into Ally/Enemy
+//! state (`TODO(FEAT-11-06-35)`, `TODO(FEAT-11-06-36)`). Custom-camp per-entity
+//! input (`+0xb0`) and the shared ordered-pair lookup are implemented by
+//! `TASK-11-06-34`; missing per-entity input stays `ConservativeUnknown` and is
+//! never treated as an absent pair.
 //! `WorldEntity.current_camp` (`[npc+0xab]`) is never read by `GetRelation`
 //! (`TODO(FEAT-11-06-09)` audits any remaining UI consumer).
+
+use std::collections::HashMap;
 
 use crate::entity::{EntityKey, LinkedEntityRef, NpcKind, WorldEntity};
 
@@ -136,6 +144,89 @@ pub const RELATION_RAW_PET_OWNER_VIEWER: u32 = 0x20000;
 pub const RELATION_RAW_KIND14_OTHER_VIEWER: u32 = 0x40000;
 /// Raw `0x80000` at `VA 0x004940e7` (kind `4`/`7`/`13`/`14` viewer vs its owning `Player` target).
 pub const RELATION_RAW_PET_VIEWING_OWNER: u32 = 0x80000;
+
+/// Authoritative mutable ordered-pair custom-camp lookup (`TASK-11-06-34`).
+///
+/// Models the binary container behind `table 0x00a64e8c` as observed through
+/// `0x005b5220` (query), `0x005b5290` (mutation), `0x004ed4a0` (packet update),
+/// `0x00472280` (ordered two-DWORD key construction), and `0x005709d0` /
+/// `0x00570a60` (find/end checks):
+/// - query builds an ordered key from two 32-bit `[npc+0xb0]` values;
+///   either key zero returns literal `1` (`VA 0x005b5229..0x005b523a`);
+///   a found entry returns its DWORD at payload `+0x8`
+///   (`VA 0x005b527d`: `mov eax,[eax+0x8]`), an absent entry returns literal `1`
+///   (`VA 0x005b5284`);
+/// - mutation takes `(key1, key2, value: i32)`; an existing entry with signed
+///   negative `value` deletes (`VA 0x005b52d2..0x005b52f8` via `0x487c80`),
+///   zero/nonnegative overwrites (`VA 0x005b52fa..0x005b5305`); an absent entry
+///   with positive `value` inserts (`VA 0x005b530a..0x005b532c` via `0x4871c0`),
+///   zero/negative does nothing (`VA 0x005b530a` / `0x005b530e` guards).
+///
+/// Ordered pairs are asymmetric: `(A,B)` and `(B,A)` are distinct entries.
+/// A Rust-absent table entry is distinct from a binary-verified absent pair
+/// (which queries as `1`); an unobserved per-entity input (`None`) must never
+/// be treated as an absent pair.
+///
+/// This is the single shared owner: `WorldState` owns one instance, the
+/// evaluator borrows it, and packet/world writers mutate it. Never cache pair
+/// results on each entity.
+#[derive(Debug, Clone, Default)]
+pub struct CustomCampTable {
+    entries: HashMap<(u32, u32), u32>,
+}
+
+impl CustomCampTable {
+    /// Empty lookup with no verified entries.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Number of verified entries (diagnostics only, never a relation outcome).
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether no verified entries exist.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Binary-faithful query: either key zero returns `1`; found entry returns
+    /// its stored DWORD; absent ordered pair returns `1`.
+    #[must_use]
+    pub fn query(&self, viewer_custom: u32, target_custom: u32) -> u32 {
+        if viewer_custom == 0 || target_custom == 0 {
+            return 1;
+        }
+        self.entries
+            .get(&(viewer_custom, target_custom))
+            .copied()
+            .unwrap_or(1)
+    }
+
+    /// Binary-faithful mutation with signed `value` semantics.
+    pub fn update(&mut self, key1: u32, key2: u32, value: i32) {
+        use std::collections::hash_map::Entry;
+        match self.entries.entry((key1, key2)) {
+            Entry::Occupied(mut e) => {
+                if value < 0 {
+                    e.remove();
+                } else {
+                    // `value >= 0`: `value as u32` preserves `0..=i32::MAX`.
+                    e.insert(value as u32);
+                }
+            }
+            Entry::Vacant(e) => {
+                if value > 0 {
+                    e.insert(value as u32);
+                }
+            }
+        }
+    }
+}
 
 /// Static 16x16 kind relation matrix at `VA 0x008f8160` (file offset `0x4f8160`).
 ///
@@ -321,10 +412,28 @@ const RAW_DOING_6: u8 = 6;
 ///    (`VA 0x0049393d..0x00493950` -> `0x00493ea1`); with `viewer.camp != 0` and
 ///    `target.camp == 0` resolves to raw `0x10` (target doing `5`/`6`) or raw
 ///    `0x4` (`VA 0x00493955..0x00493968` -> `0x00493f35`);
-/// 8. unresolved identities and the remaining tail inputs (nonzero
-///    player camps, custom camp `+0xb0`/`0x00a64e8c`, team `+0x5d78`, PK/tong,
-///    monster/guard, conditional peace `+0x39a5`, base table) resolves to
-///    `ConservativeUnknown`.
+/// 8. `TASK-11-06-34` custom-camp and remaining kind routing (see module docs
+///    for VAs):
+///    - when a local controller exists, `Task-11-06-35` team/flag predicates at
+///      `VA 0x0049396d..0x00493a05` could override; without their inputs the
+///      evaluator stays `ConservativeUnknown` instead of skipping them;
+///    - target kind `12` resolves through the kind-`6` target-doing gate
+///      (`VA 0x00493a7d` -> `0x00493fcb`): target doing `5`/`6` resolves to raw
+///      `0x10`, otherwise raw `0x40`;
+///    - ordered custom lookup over resolved `custom_camp` inputs
+///      (`VA 0x00493a05..0x00493a23`, `0x005b5220`): either `None` resolves to
+///      `ConservativeUnknown` (missing is not zero and not an absent pair);
+///      `Some(0)` in either side queries as literal `1`; an absent verified
+///      pair queries as `1`; result `4` enters the target-doing gate
+///      (`VA 0x00493f35`: `0x10` if target doing `5`/`6`, else `0x4`);
+///      result `8` enters conditional peace (`VA 0x00493edd`, owned by Task 36);
+///      result `1` and other values continue to Task-35 social routing;
+///    - `Player`-viewer vs kind `0..=4` target enters conditional peace
+///      (`VA 0x00493a58..0x00493a75` -> `0x00493edd`, owned by Task 36);
+///    - both-nonzero `Player` camps and all other continuations stay
+///      `ConservativeUnknown` for Task 35 (`TODO(FEAT-11-06-35)`) and Task 36
+///      (`TODO(FEAT-11-06-36)`). No same-camp/different-camp equality rule was
+///      observed (`+0xaa` reads test zero/nonzero only).
 ///
 /// raw m_Doing 5/6: cmd 8 -> SetDoing(5), cmd 9 -> SetDoing(6) (VA 0x004a2a60/0x004a3f30);
 /// naming: confirmed Death (`5`) / post-death corpse-or-revive (`6`) (`0xa` = `死亡`);
@@ -337,15 +446,17 @@ const RAW_DOING_6: u8 = 6;
 ///
 /// `current_camp` (`[npc+0xab]`) is never read by `KNpcSet::GetRelation` (it
 /// reads `camp` `[npc+0xaa]`, applied above for `Player`-vs-`Player` camp-zero
-/// gates). Remaining camp/team/PK/peace branches stay conservative
-/// unknown (`TODO(FEAT-11-06-34)`, `TODO(FEAT-11-06-35)`, `TODO(FEAT-11-06-36)`).
+/// gates). Custom-camp branches are implemented by `TASK-11-06-34`; remaining
+/// team/PK/peace branches stay conservative unknown (`TODO(FEAT-11-06-35)`,
+/// `TODO(FEAT-11-06-36)`).
 #[must_use]
 pub fn evaluate_verified_prefix(
     viewer: Option<&WorldEntity>,
     target: Option<&WorldEntity>,
     ctx: &RelationContext,
 ) -> RelationOutcome {
-    evaluate_verified_prefix_with_lookup(viewer, target, ctx, |_| None)
+    let empty_table = CustomCampTable::new();
+    evaluate_verified_prefix_with_lookup(viewer, target, ctx, |_| None, &empty_table, false)
 }
 
 #[inline]
@@ -367,13 +478,21 @@ where
 }
 
 /// Evaluates the verified `KNpcSet::GetRelation` prefix including generation-safe
-/// pet/master and linked-entity identity resolution via `lookup`.
+/// pet/master and linked-entity identity resolution via `lookup`, plus the
+/// `TASK-11-06-34` custom-camp and remaining kind routes.
+///
+/// `custom_table` is the single shared ordered-pair owner; `has_local_controller`
+/// preserves `Task-11-06-35` precedence: when `true`, the unmodeled team/flag
+/// predicates at `VA 0x0049396d..0x00493a05` could override, so numeric custom
+/// conclusions stay `ConservativeUnknown` instead of skipping those predicates.
 #[must_use]
 pub fn evaluate_verified_prefix_with_lookup<'a, F>(
     viewer: Option<&'a WorldEntity>,
     target: Option<&'a WorldEntity>,
     _ctx: &RelationContext,
     lookup: F,
+    custom_table: &CustomCampTable,
+    has_local_controller: bool,
 ) -> RelationOutcome
 where
     F: Fn(EntityKey) -> Option<&'a WorldEntity>,
@@ -589,8 +708,64 @@ where
         }
     }
 
+    // `TASK-11-06-34`: preserve `Task-11-06-35` precedence. The team/flag
+    // predicates at `VA 0x0049396d..0x00493a05` run before the custom lookup
+    // and can route to `0x00493f35` or `0x00493edd`. Without their inputs, a
+    // present local controller blocks numeric custom conclusions.
+    if has_local_controller {
+        return RelationOutcome::ConservativeUnknown {
+            reason: "task35 team/flag predicates own precedence when local controller exists",
+        };
+    }
+
+    // Ordered custom-camp lookup (`VA 0x00493a05..0x00493a23`, `0x005b5220`
+    // with `table 0x00a64e8c`). Missing per-entity input is not zero and not
+    // an absent pair: `None` stays unknown. `Some(0)` and verified-absent pairs
+    // query as literal `1` inside `CustomCampTable::query`.
+    let (Some(viewer_custom), Some(target_custom)) =
+        (resolved_viewer.custom_camp, resolved_target.custom_camp)
+    else {
+        return RelationOutcome::ConservativeUnknown {
+            reason: "unobserved custom-camp; missing is not zero or an absent pair",
+        };
+    };
+    let lookup_result = custom_table.query(viewer_custom, target_custom);
+    // Custom result `4` enters the target-doing gate (`VA 0x00493a26..0x00493a31`
+    // -> `0x00493f35`): `0x10` when target doing `5`/`6` (`VA 0x00493f51`),
+    // otherwise `0x4` (`VA 0x00493f5d`).
+    if lookup_result == 4 {
+        return RelationOutcome::Raw(RelationRaw(if resolved_target_doing_5_or_6 {
+            RELATION_RAW_TARGET_DOING_5_6
+        } else {
+            RELATION_RAW_PLAYER_CAMP_ZERO
+        }));
+    }
+    // Custom result `8` enters conditional peace (`VA 0x00493a38..0x00493a43` ->
+    // `0x00493edd`), owned by Task 36.
+    if lookup_result == 8 {
+        return RelationOutcome::ConservativeUnknown {
+            reason: "conditional peace block owned by Task-11-06-36",
+        };
+    }
+
+    // Remaining kind routing after the custom lookup (`VA 0x00493a48..`).
+    // Target kind `12` reaches the kind-`6` gate (`VA 0x00493a7d` -> `0x00493fcb`).
+    if resolved_target_kind_raw == 12 {
+        if resolved_target_doing_5_or_6 {
+            return RelationOutcome::Raw(RelationRaw(RELATION_RAW_TARGET_DOING_5_6));
+        }
+        return RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_GATE_DEFAULT));
+    }
+    // `Player`-viewer vs kind `0..=4` target enters conditional peace
+    // (`VA 0x00493a58..0x00493a75` -> `0x00493edd`), owned by Task 36.
+    if resolved_viewer_kind_raw == 5 && (0..=4).contains(&resolved_target_kind_raw) {
+        return RelationOutcome::ConservativeUnknown {
+            reason: "conditional peace entry owned by Task-11-06-36",
+        };
+    }
+
     RelationOutcome::ConservativeUnknown {
-        reason: "beyond verified prefix; camp/master/party/battlefield need downstream scope",
+        reason: "beyond Task-34 scope; Task-11-06-35 owns continuation",
     }
 }
 

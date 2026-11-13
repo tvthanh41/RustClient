@@ -245,6 +245,7 @@ fn player_entity() -> WorldEntity {
         player_normal_sync_mirror: PlayerNormalSyncMirror::default(),
         master: Default::default(),
         linked: Default::default(),
+        custom_camp: None,
     }
 }
 

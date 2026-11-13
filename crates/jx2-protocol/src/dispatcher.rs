@@ -9,9 +9,10 @@ use crate::item::{
     S2cOpenSaleBoxSync, S2cPlayerMoveItemSync,
 };
 use crate::npc::{
-    C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNpcRequest, S2cNpcCommandSync, S2cNpcDeathSync,
-    S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync,
-    S2cNpcSecondarySync, S2cNpcSyncWithoutPos, S2cSyncWorld,
+    C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNpcRequest, S2cCustomCampPairSync,
+    S2cNpcCommandSync, S2cNpcCustomCampSync, S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync,
+    S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync,
+    S2cNpcSyncWithoutPos, S2cSyncWorld,
 };
 use crate::opcode::{validate_c2s_frame, validate_s2c_frame, C2sOpcode, S2cOpcode};
 use crate::player::{
@@ -59,6 +60,8 @@ pub enum ServerPacket {
     NpcSyncWithoutPos(S2cNpcSyncWithoutPos),
     NpcRemoveSync(S2cNpcRemoveSync),
     NpcDeathSync(S2cNpcDeathSync),
+    CustomCampPairSync(S2cCustomCampPairSync),
+    NpcCustomCampSync(S2cNpcCustomCampSync),
     SkillLevelSync(S2cSkillLevelSync),
     SkillExpSync(S2cSkillExpSync),
     ItemSync(Box<S2cItemSync>),
@@ -90,6 +93,8 @@ impl ServerPacket {
             Self::NpcSyncWithoutPos(p) => p.opcode(),
             Self::NpcRemoveSync(p) => p.opcode(),
             Self::NpcDeathSync(p) => p.opcode(),
+            Self::CustomCampPairSync(p) => p.opcode(),
+            Self::NpcCustomCampSync(p) => p.opcode(),
             Self::SkillLevelSync(p) => p.opcode(),
             Self::SkillExpSync(p) => p.opcode(),
             Self::ItemSync(p) => p.opcode(),
@@ -118,6 +123,8 @@ impl EncodePacket for ServerPacket {
             Self::NpcSyncWithoutPos(p) => p.encode(writer),
             Self::NpcRemoveSync(p) => p.encode(writer),
             Self::NpcDeathSync(p) => p.encode(writer),
+            Self::CustomCampPairSync(p) => p.encode(writer),
+            Self::NpcCustomCampSync(p) => p.encode(writer),
             Self::SkillLevelSync(p) => p.encode(writer),
             Self::SkillExpSync(p) => p.encode(writer),
             Self::ItemSync(p) => p.encode(writer),
@@ -283,6 +290,12 @@ impl ProtocolDispatcher {
             }
             Ok(S2cOpcode::NpcDeathSync) => {
                 S2cNpcDeathSync::decode(&mut reader).map(ServerPacket::NpcDeathSync)
+            }
+            Ok(S2cOpcode::CustomCampPairSync) => {
+                S2cCustomCampPairSync::decode(&mut reader).map(ServerPacket::CustomCampPairSync)
+            }
+            Ok(S2cOpcode::NpcCustomCampSync) => {
+                S2cNpcCustomCampSync::decode(&mut reader).map(ServerPacket::NpcCustomCampSync)
             }
             Ok(S2cOpcode::SkillLevelSync) => {
                 S2cSkillLevelSync::decode(&mut reader).map(ServerPacket::SkillLevelSync)
