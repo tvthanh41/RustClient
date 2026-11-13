@@ -108,7 +108,7 @@ impl ActionDurationTable {
     /// value comes from the entry whose [`VisualClipMetadata::action`] equals
     /// [`NpcDoing::to_logical_action`] for that state, so the mapping is not
     /// duplicated here. States that share one logical action
-    /// (`Skill`/`Magic`/`SpecialSkill`/...) therefore share one budget, which
+    /// (`Attack`/`Cast`/`SpecialSkill`/...) therefore share one budget, which
     /// is exactly what the action inventory says. The first matching metadata
     /// wins per action; clip selection itself belongs to `TASK-11-06-08`.
     pub fn from_clips(clips: &[VisualClipMetadata]) -> Self {
@@ -302,6 +302,7 @@ mod tests {
 
     #[test]
     fn table_shares_one_budget_per_logical_action() {
+        // TODO(FEAT-11-06-30): migrate stale variants and verify the five Attack1 states.
         let table = ActionDurationTable::from_clips(&[meta(LogicalAction::Attack1, 8, 160.0, 100)]);
         for doing in [
             NpcDoing::Skill,
@@ -313,7 +314,7 @@ mod tests {
             assert_eq!(table.frames_for(doing), Some(24), "{doing:?}");
         }
         assert_eq!(table.frames_for(NpcDoing::Hurt), None);
-        // `Attack1` is shared by Skill/Magic/Attack/Sit/SpecialSkill/RunAttack/RunAttackMagic.
+        // `Attack1` is shared by Attack/Cast/SpecialSkill/RunAttack/RunAttackMagic.
         assert_eq!(table.prepared_states(), 7);
         assert_eq!(table.frames_for(NpcDoing::Death), None);
     }

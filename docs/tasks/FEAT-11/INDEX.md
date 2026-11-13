@@ -6,7 +6,7 @@
 > - **Reverse Engineering Evidence:** [`docs/tasks/FEAT-11/RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Target Crate:** `crates/jx2-world` (plus protocol wire corrections in `crates/jx2-protocol`)
 > - **Architecture Layer:** Layer 5 (Core Gameplay Logic & World Simulation)
-> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus twenty review remediation tasks; 11-06-01..04 and their remediation accepted; 11-06-05 implemented, remediation 26..29 implemented awaiting 05 re-review; legacy timing-parity probe assigned to 09 AC-7; Task-11-07 planned. Plan approval and per-child review required.)`
+> - **Status:** `[ ] In Progress (5/7 primary tasks completed; all 18 Task-11-05 remediation children completed; Task-11-06 has nine implementation children plus twenty-two review remediation tasks; 11-06-01..04 and their remediation accepted; 11-06-05 implemented, 26/27 accepted; 28/29 reopened, remediation 30/31 planned before 05 re-review; legacy timing-parity probe assigned to 09 AC-7; Task-11-07 planned. Plan approval and per-child review required.)`
 > - **Last Updated:** `2026-11-13`
 
 ---
@@ -707,8 +707,10 @@ in-review. [Full evidence and triage](REVIEW-Task-11-06-05.md).
 | :--- | :--- | :--- | :--- | :--- |
 | [TASK-11-06-26](Task-11-06-26.md) | M1 / Medium | Viewer raw `m_Doing` 5/6 early return | 1.5h | [x] Completed - fix reviewed |
 | [TASK-11-06-27](Task-11-06-27.md) | M2 / Medium | Peace byte removed from prefix; kind-6 precedence kept | 2.0h | [x] Completed - fix reviewed |
-| [TASK-11-06-28](Task-11-06-28.md) | L1 / Low batch | Raw-value provenance, names, dead guard, raw `m_Doing` 5/6 verdict | 3.0h | [x] Completed - fix review pending |
-| [TASK-11-06-29](Task-11-06-29.md) | High audit finding | Realign `NpcDoing` `5..=12`, `NpcCommand` `8..=11`, and FSM transitions | 4.0h | [x] Completed |
+| [TASK-11-06-28](Task-11-06-28.md) | L1 / Low batch | Raw-value provenance, names, dead guard, raw `m_Doing` 5/6 verdict | 3.0h | [ ] In Progress - Task 31 / build blocker 30 |
+| [TASK-11-06-29](Task-11-06-29.md) | High audit finding | Realign `NpcDoing` `5..=12`, `NpcCommand` `8..=11`, and FSM transitions | 4.0h | [ ] In Progress - build repair in Task 30 |
+| [TASK-11-06-30](Task-11-06-30.md) | M1 / Medium | Restore duration unit test after FSM rename | 1.0h | [ ] Planned |
+| [TASK-11-06-31](Task-11-06-31.md) | L1 / Low batch | Finish condition-focused display category rename | 1.0h | [ ] Planned |
 
 Order: **26 -> 27 -> 28 -> re-review 05 -> 06** (26/27 edit the same function;
 28 renames the constants they touch). AC-2/AC-4/AC-5 of 05 are reopened; AC-1/AC-3
@@ -790,3 +792,7 @@ handlers, `visual_action.rs` (`5..=12` promoted to `MappingAssurance::Verified`)
 `107` groups / `995` passed / `0` failed, scoped fmt & clippy `-D warnings`
 clean on `jx2-protocol` + `jx2-world`. Current FEAT-11 **54/47/1/6**; project
 **169/119/2/48**. Next: `TASK-11-06-05` re-review after user approval.
+
+### 2.30 Task-11-06-28 Fix Review (2026-11-13)
+
+See [Task 28's dated verdict](Task-11-06-28.md#fix-review--2026-11-13) and [finding triage](REVIEW-Task-11-06-28.md#mandatory-triage). New Medium Task 30 fixes a Task 29 follow-on regression: stale enum variants prevent world/workspace tests and all-target clippy from compiling. New Low batch Task 31 completes the omitted display category rename. Tasks 28/29 are reopened; documentation/comment-only errors were fixed in-review. Relation tests pass 5/5; world fmt passes. Production relation wiring stays in Task 07 and parent relation unknowns stay in Task 05. Execute **30 -> 31 -> re-review 28/05**, with approval between implementations. Current totals: FEAT-11 **56/45/3/8**; project **171/117/4/50**. Earlier dated totals are historical.

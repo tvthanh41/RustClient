@@ -14,8 +14,8 @@
 //!   -> `SetDoing(5)`, `cmd 9` -> `SetDoing(6)` (`VA 0x004a2a60`/`0x004a3f30`);
 //!   naming: confirmed Death (`5`) / post-death corpse-or-revive (`6`) (paint
 //!   action `0xa` = `死亡` at `0.0f`/`1.0f`; server sync alive bits clear iff
-//!   doing `5`/`6`); `fsm.rs` mislabels them `Skill`/`Magic`. `TODO(FEAT-11-06-05)`
-//!   for any `fsm.rs` rename allocation.
+//!   doing `5`/`6`). Task 11-06-29 renamed these states to `Death`/`Corpse`;
+//!   its remaining duration-test migration is tracked by Task 11-06-30.
 //! - either kind raw `6` reaches `VA 0x00493fcb` before any camp/party logic
 //!   (`VA 0x004934ff..0x00493517` -> `0x00493fcb`); target doing `5`/`6`
 //!   (`IsDoing` at `VA 0x00422660`, `[npc+0xfc] == arg`) returns raw `0x10`
@@ -153,6 +153,7 @@ pub enum RelationDisplay {
     /// Raw `0x40`: kind-6 gate default.
     Kind6GateDefault,
     /// Raw `0x10`: kind-6 gate with target raw `m_Doing` `5`/`6`.
+    // TODO(FEAT-11-06-31): finish the specified Kind6TargetDoing5Or6 rename.
     Doing5Or6Neutralized,
     /// Any other raw word or an unresolved downstream branch.
     ConservativeUnknown,
@@ -240,12 +241,12 @@ impl RelationOutcome {
 /// Raw `m_Doing` value `5` as tested by `KNpc::IsDoing` (`VA 0x00422660`).
 /// raw m_Doing 5/6: cmd 8 -> SetDoing(5), cmd 9 -> SetDoing(6) (VA 0x004a2a60/0x004a3f30);
 /// naming: confirmed Death (`5`) / post-death corpse-or-revive (`6`) (`0xa` = `死亡`);
-/// `TODO(FEAT-11-06-05)` for any `fsm.rs` rename allocation.
+/// FSM names were aligned by Task 11-06-29; see `NpcDoing::Death`/`Corpse`.
 const RAW_DOING_5: u8 = 5;
 /// Raw `m_Doing` value `6` as tested by `KNpc::IsDoing` (`VA 0x00422660`).
 /// raw m_Doing 5/6: cmd 8 -> SetDoing(5), cmd 9 -> SetDoing(6) (VA 0x004a2a60/0x004a3f30);
 /// naming: confirmed Death (`5`) / post-death corpse-or-revive (`6`) (`0xa` = `死亡`);
-/// `TODO(FEAT-11-06-05)` for any `fsm.rs` rename allocation.
+/// FSM names were aligned by Task 11-06-29; see `NpcDoing::Death`/`Corpse`.
 const RAW_DOING_6: u8 = 6;
 
 /// Evaluates only the re-derived verified prefix, in binary order.
@@ -267,7 +268,7 @@ const RAW_DOING_6: u8 = 6;
 ///
 /// raw m_Doing 5/6: cmd 8 -> SetDoing(5), cmd 9 -> SetDoing(6) (VA 0x004a2a60/0x004a3f30);
 /// naming: confirmed Death (`5`) / post-death corpse-or-revive (`6`) (`0xa` = `死亡`);
-/// `TODO(FEAT-11-06-05)` for any `fsm.rs` rename allocation.
+/// FSM names were aligned by Task 11-06-29; see `NpcDoing::Death`/`Corpse`.
 ///
 /// `ctx.viewer_peace`/`ctx.target_peace` are intentionally unread: the binary
 /// reads the peace byte only inside the conditional block at `VA 0x00493edd`
