@@ -349,3 +349,13 @@
 > peace block is re-inserted). Target 5/5, `jx2-world` 112/112, workspace exit 0
 > (107 test result groups), world clippy/fmt clean. FEAT-11 **53/45/1/7**;
 > project **168/117/2/49**. Awaiting approval before `TASK-11-06-28`.
+
+> **Task-11-06-27 fix review (2026-11-13):** accepted `a707b71` for M2.
+> [Existing task log and triage](FEAT-11/Task-11-06-27.md#fix-review--2026-11-13)
+> record canonical binary verification and three independently failing peace
+> regression mutations. Relation 5/5, world 112/112, world clippy/fmt clean.
+> Workspace hit the existing Task-20-01 `terrain_tests` teardown crash
+> (`0xC0000409` after its passing result); workspace is not green.
+> No new findings/tasks or count change. Existing Low issues remain in 28;
+> parent 05 remains open. Order: 28 -> re-review 05 -> 06, after user approval.
+> FEAT-11 **53/45/1/7**; project **168/117/2/49**.

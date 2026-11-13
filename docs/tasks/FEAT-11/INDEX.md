@@ -706,7 +706,7 @@ in-review. [Full evidence and triage](REVIEW-Task-11-06-05.md).
 | Sub-Task | Finding | Deliverable | Estimate | Status |
 | :--- | :--- | :--- | :--- | :--- |
 | [TASK-11-06-26](Task-11-06-26.md) | M1 / Medium | Viewer raw `m_Doing` 5/6 early return | 1.5h | [x] Completed - fix reviewed |
-| [TASK-11-06-27](Task-11-06-27.md) | M2 / Medium | Peace byte removed from prefix; kind-6 precedence kept | 2.0h | [x] Completed |
+| [TASK-11-06-27](Task-11-06-27.md) | M2 / Medium | Peace byte removed from prefix; kind-6 precedence kept | 2.0h | [x] Completed - fix reviewed |
 | [TASK-11-06-28](Task-11-06-28.md) | L1 / Low batch | Raw-value provenance, names, dead guard, raw `m_Doing` 5/6 verdict | 3.0h | [ ] Planned |
 
 Order: **26 -> 27 -> 28 -> re-review 05 -> 06** (26/27 edit the same function;
@@ -746,3 +746,15 @@ peace block is re-inserted). Target `5/5`, `jx2-world` 8 unit + 104 integration
 (`112` total), `cargo test --workspace` exit 0 (107 test result groups), world
 clippy/fmt clean. Current FEAT-11 **53/45/1/7**; project **168/117/2/49**.
 Next: `TASK-11-06-28` after user approval.
+
+### 2.29 Task-11-06-27 Fix Review (2026-11-13)
+
+Accepted `a707b71` for M2; [evidence and triage](Task-11-06-27.md#fix-review--2026-11-13)
+are in the existing task log. Canonical binary confirms kind-6 precedence and
+conditional peace-block entry. Three restored-peace mutations fail the
+committed regression; restored relation 5/5, world 112/112, world clippy/fmt
+clean. Workspace stopped at the existing Task-20-01 `terrain_tests` teardown
+crash (`0xC0000409`, after its passing result); no all-workspace success claim.
+No new findings/tasks or count change. Existing Low issues stay in 28;
+parent 05 and its unknowns stay open. Order: 28 -> re-review 05 -> 06,
+after user approval. FEAT-11 **53/45/1/7**; project **168/117/2/49**.

@@ -144,7 +144,7 @@ paths.
 | ID | Severity / Verdict | Evidence | Disposition |
 | :--- | :--- | :--- | :--- |
 | M1 | Medium / Valid | Missing viewer `IsDoing(5/6)` gate at `0x004934d9..0x004934f5`; probe `0x40`/`ConservativeUnknown` vs `0x1` | [Task-11-06-26](Task-11-06-26.md) `[x]`; fix accepted 2026-11-13 ([evidence](Task-11-06-26.md#fix-review--2026-11-13)) |
-| M2 | Medium / Valid | Peace applied before the kind gate; only `+0x39a5` reads at `0x00493ee0`/`0x00493eee` in `0x00493edd`; probe `0x1` vs `0x40`; Guard/kind-12 bypasses | [Task-11-06-27](Task-11-06-27.md) |
+| M2 | Medium / Valid | Peace applied before the kind gate; only `+0x39a5` reads at `0x00493ee0`/`0x00493eee` in `0x00493edd`; probe `0x1` vs `0x40`; Guard/kind-12 bypasses | [Task-11-06-27](Task-11-06-27.md) `[x]`; fix accepted 2026-11-13 ([evidence](Task-11-06-27.md#fix-review--2026-11-13)) |
 | L1a | Low / Valid | Raw `8` mapped to `HostileBase`; literal `8` duplicates `RELATION_RAW_OTHER_8`; `RELATION_RAW_OTHER_4` unread | [Task-11-06-28](Task-11-06-28.md) |
 | L1b | Low / Valid | `Kind6Alive`/`DoingNeutralized`/`PeaceNeutral` over-name multi-source raw values | [Task-11-06-28](Task-11-06-28.md) |
 | L1c | Low / Valid | Constant-false guard and tautological test | [Task-11-06-28](Task-11-06-28.md) |
