@@ -75,7 +75,7 @@ Each task file is formatted in Markdown according to [`docs/tasks/TASK_TEMPLATE.
 
 ## 5. Session Tracking Log
 
-Whenever an AI Agent completes a task session, record the result in the corresponding task document and the feature index:
+Whenever an AI Agent completes a task session, record the result in the corresponding task document only. In the feature index, update the existing task row/status and aggregate counts as needed; do not copy the session log, review verdict, or validation results into either index.
 
 | Task Code | Session | Executed By / Model | Duration | Status | Notes & Commit Hash |
 | :---: | :---: | :---: | :---: | :---: | :--- |
@@ -128,8 +128,12 @@ dated, in the reviewed task's execution log (or the review record itself).
 - Deferred-work anchor in code: `TODO(FEAT-XX-YY-ZZ)`.
 - The main `Task-XX-YY.md` is **not** renumbered and its historical text is not deleted; corrections go
   in a dated note plus a link to the sub-task.
-- New sub-tasks are appended to the feature `INDEX.md` and `MASTER_TASK_INDEX.md`; they do not replace
-  the primary task row.
+- Add new sub-task links/statuses to the feature `INDEX.md` without replacing the primary task row.
+  Keep one compact row per task and current aggregate counts; dependencies/unknown ownership may
+  link to task documents, but findings, evidence, and task/review histories must stay out of the index.
+  In `MASTER_TASK_INDEX.md`, update only the affected feature's counts and project totals; do not
+  append task entries, review results, or count-change histories. If counts/statuses are unchanged,
+  leave the master index untouched. Detailed evidence and verdicts stay in the task log/source review.
 
 ### 6.3 Required Sections in a Review-Derived Task
 

@@ -38,9 +38,19 @@
 6. **Keep review-derived task docs concise.** A `Task-XX-YY-ZZ.md` carries the finding traceability only — it must **not** retell the fix-review verdict; the verdict is recorded once, dated, in the reviewed task's execution log.
 7. **Mandatory review triage section.** Finding ID → verdict → binary/code evidence → task link (or rejection/`Fixed in-review`) → recommended execution order. Do not ship a review that only lists issues.
 8. **Closed means tracked.** A finding is remediated only when its task is `[x]`. Deferred work uses `TODO(FEAT-XX-YY-ZZ)` + a named downstream task.
-9. **Update the indexes.** Feature `INDEX.md`, `MASTER_TASK_INDEX.md`, and the reviewed task's dated log must reflect the new sub-tasks and counts.
+9. **Update task navigation and counts.** Add new sub-task links/statuses to the feature `INDEX.md` and record triage in the reviewed task's dated log or source review. In `MASTER_TASK_INDEX.md`, update only the affected feature's counts and project totals; never append review results or task histories. If counts/statuses do not change, leave the master index untouched.
 
 **Normative details:** [`docs/02_TASK_EXECUTION_FRAMEWORK.md`](file:///d:/Games/Volam/RustClient/docs/02_TASK_EXECUTION_FRAMEWORK.md) §6, [`docs/ENGINEERING_QUALITY_GATE.md`](file:///d:/Games/Volam/RustClient/docs/ENGINEERING_QUALITY_GATE.md) §11, [`docs/tasks/TASK_TEMPLATE.md`](file:///d:/Games/Volam/RustClient/docs/tasks/TASK_TEMPLATE.md) §7.
+
+---
+
+## Documentation Ownership & Token-Efficient Navigation (MANDATORY)
+
+1. **Master index = aggregate counts and navigation only.** Keep `docs/tasks/MASTER_TASK_INDEX.md` to one row per feature, project totals, feature-index links, and brief navigation instructions. Do not add individual task results, review verdicts, finding descriptions, test output, commit histories, milestone narratives, or count-change logs. When a validated bug requires a task, create it under the triage rules above, add its feature-index entry, and update the master counts only.
+2. **Feature indexes follow the same compact-index rule.** Keep `FEAT-XX/INDEX.md` to task IDs, short titles, task-document links, current statuses, aggregate counts, and brief dependency/ownership navigation. Use one row per task; update the existing row and counts rather than appending a history. Do not include architecture/specification prose, research evidence, risk matrices, bug descriptions, review verdicts, test results, commit histories, session logs, or count-change narratives. Requirements and detailed results belong in the owning `Task-XX-YY[-ZZ].md` or source review. Read the active task directly; consult its linked review only when needed. If navigation/statuses/counts do not change, leave both indexes untouched.
+3. **`RE-FINDINGS.md` is a planning-stage research document.** Keep only research not already covered elsewhere; replace covered packet layouts, field/state tables, formulas, evidence, and questions with direct links to their owning task/source. Do not preserve duplicate dumps or narratives. Update it only during feature planning. Once planning is complete, freeze it; implementation, bug fixes, reviews, and completion must not update it. An unfinished implementation does not reopen the research document.
+4. **Post-planning discoveries and corrections stay with the task.** Record new binary evidence, corrected conclusions, unknown ownership, and bug triage in the active task's dated log or source review, citing the relevant frozen research section. Preserve correction provenance there; do not silently rewrite earlier research. Existing research corrections remain as historical evidence. Edit `RE-FINDINGS.md` again only within a newly authorized feature-planning phase.
+5. **These ownership rules supersede older update checklists.** A historical task/AC requesting a post-planning `RE-FINDINGS.md` update or a feature/master-index result summary must use the task document instead. Do not create duplicate logs or extra tasks solely to maintain those obsolete documentation requirements.
 
 ---
 

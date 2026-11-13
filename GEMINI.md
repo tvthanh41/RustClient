@@ -38,7 +38,7 @@ flowchart TD
   - **Decomposition:** If the scope exceeds 5 hours, split into Evolution Phases (e.g., Phase 1: Data parsing; Phase 2: Pipeline; Phase 3: Feature completion; Phase 4: Optimization).
   - **Task Docs:** Format according to [`docs/tasks/TASK_TEMPLATE.md`](file:///d:/Games/Volam/RustClient/docs/tasks/TASK_TEMPLATE.md).
   - **Review-derived sub-tasks:** Every review finding must be validated and triaged. High/Critical and Medium findings each get `Task-XX-YY-ZZ.md` (`TASK-XX-YY-ZZ`); all Low findings from the same review go into one consolidated batch task. The review document must carry the finding→task triage table. See [`docs/02_TASK_EXECUTION_FRAMEWORK.md`](file:///d:/Games/Volam/RustClient/docs/02_TASK_EXECUTION_FRAMEWORK.md) §6 and [`docs/ENGINEERING_QUALITY_GATE.md`](file:///d:/Games/Volam/RustClient/docs/ENGINEERING_QUALITY_GATE.md) §11.
-  - **Token Optimization:** Maintain `docs/tasks/FEAT-XX/INDEX.md` and [`docs/tasks/MASTER_TASK_INDEX.md`](file:///d:/Games/Volam/RustClient/docs/tasks/MASTER_TASK_INDEX.md). Agents only load `INDEX.md` and the active task doc.
+  - **Token Optimization:** Keep feature `INDEX.md` to one row per task (ID, short title, link, current status), aggregate counts, and brief dependency/ownership navigation; keep [`docs/tasks/MASTER_TASK_INDEX.md`](file:///d:/Games/Volam/RustClient/docs/tasks/MASTER_TASK_INDEX.md) for aggregate counts and feature links only. Record task/review results in the owning task document or source review, never in either index. Update existing rows/counts instead of appending logs. `RE-FINDINGS.md` is updated only during feature planning and frozen afterward; subsequent evidence/corrections belong in task logs, per `AGENTS.md` documentation ownership rules. Agents load the feature index and active task doc; consult linked reviews only as needed.
 - **Step 4 (Plan Review Gate):** Stop completely and present the plan to the User.
 - **Step 5 (Implementation):** Create a new branch `feat/FEAT-XX-...` from `main`. Stop after each task for user approval.
 - **Step 6 (Feature Completion Review Gate):** Ensure 100% tests green, clippy clean, and report full git diff summary to the User.
@@ -84,7 +84,7 @@ When rebuilding legacy subsystems, apply modern Rust patterns to eliminate 32-bi
 - [ ] **Wiring Inventory** has zero blank "Who calls in production" entries.
 - [ ] Review-derived tasks exist for every High/Medium finding (one task each) and one consolidated task for all Low findings; the source review has a triage table.
 - [ ] Living bug fix log and acceptance criteria updated in `docs/tasks/FEAT-XX/Task-XX-YY.md`.
-- [ ] Status marked `[x]` in `docs/tasks/FEAT-XX/INDEX.md` and `docs/tasks/MASTER_TASK_INDEX.md`.
+- [ ] Status marked `[x]` in `docs/tasks/FEAT-XX/INDEX.md`; affected feature counts and project totals updated in `docs/tasks/MASTER_TASK_INDEX.md` without adding a task/review summary.
 - [ ] Clean git commit with English message.
 - [ ] **STOPPED AND REPORTED TO USER; RECEIVED APPROVAL BEFORE STARTING NEXT TASK.**
 

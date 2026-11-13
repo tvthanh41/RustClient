@@ -190,7 +190,7 @@ A task is considered complete only when **all** of the following hold true:
 | :--- | :--- |
 | `REVIEW-Task-XX-YY.md` | Findings + §Triage (verdicts, task links, execution order) |
 | `Task-XX-YY-ZZ.md` | Review traceability, binary evidence, scope, AC, DoD evidence |
-| `FEAT-XX/INDEX.md` | Sub-task table, dependency flow, open-unknown owners |
+| `FEAT-XX/INDEX.md` | One compact row per task (ID, short title, link, current status), aggregate counts, dependency/ownership links to task docs; no task/review results |
 | `MASTER_TASK_INDEX.md` | Correct totals (primary + sub-tasks) |
 
 See [`docs/02_TASK_EXECUTION_FRAMEWORK.md`](02_TASK_EXECUTION_FRAMEWORK.md) §6 for the allocation and
