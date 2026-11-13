@@ -705,7 +705,7 @@ in-review. [Full evidence and triage](REVIEW-Task-11-06-05.md).
 
 | Sub-Task | Finding | Deliverable | Estimate | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| [TASK-11-06-26](Task-11-06-26.md) | M1 / Medium | Viewer raw `m_Doing` 5/6 early return | 1.5h | [ ] Planned |
+| [TASK-11-06-26](Task-11-06-26.md) | M1 / Medium | Viewer raw `m_Doing` 5/6 early return | 1.5h | [x] Completed |
 | [TASK-11-06-27](Task-11-06-27.md) | M2 / Medium | Peace byte removed from prefix; kind-6 precedence kept | 2.0h | [ ] Planned |
 | [TASK-11-06-28](Task-11-06-28.md) | L1 / Low batch | Raw-value provenance, names, dead guard, raw `m_Doing` 5/6 verdict | 3.0h | [ ] Planned |
 
@@ -714,3 +714,12 @@ Order: **26 -> 27 -> 28 -> re-review 05 -> 06** (26/27 edit the same function;
 remain accepted. U-9/camp/master/peace must receive a named open owner in 28 or
 05 stays open. No production caller is claimed. Current FEAT-11 **53/43/1/9**;
 project **168/115/2/51**. No implementation started during review.
+
+**Update `2026-11-13` (TASK-11-06-26):** implemented `RAW_DOING_5`/`RAW_DOING_6`,
+the viewer raw `m_Doing` `5`/`6` early `0x1` return before the peace/kind-6 gates
+in `evaluate_verified_prefix`, doc updates with `TODO(FEAT-11-06-28)`, and
+`viewer_doing_raw_5_or_6_returns_raw_1_before_kind6_gate` (verified to fail at
+`0x40` vs `0x1` when the gate is removed). Target `4/4`, `jx2-world` 8 unit +
+103 integration (`111` total), `cargo test --workspace` exit 0, world
+clippy/fmt clean. Current FEAT-11 **53/44/1/8**; project **168/116/2/50**.
+Next: `TASK-11-06-27` after user approval.

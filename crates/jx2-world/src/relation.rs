@@ -7,6 +7,11 @@
 //!
 //! Verified control flow in `KNpcSet::GetRelation` (`VA 0x00493450..0x00494100`):
 //! - self (`nIdx1 == nIdx2`) returns raw `0x2` at `VA 0x00493ed3`.
+//! - viewer raw `m_Doing` `5` or `6` (`IsDoing` at `VA 0x00422660`) returns raw
+//!   `0x1` at `VA 0x004940ee` through the gate at `VA 0x004934d9..0x004934f5`;
+//!   the same gate repeats after pet/master resolution at
+//!   `VA 0x004938dd..0x004938f9` (not modelled). The gameplay meaning of raw
+//!   `5`/`6` is unresolved: `TODO(FEAT-11-06-28)`.
 //! - either peace byte (`[npc+0x39a5]`) returns raw `0x1` at `VA 0x00493ef9`.
 //! - either kind raw `6` reaches `VA 0x00493fcb`; target doing `5`/`6`
 //!   (`IsDoing` at `VA 0x00422660`, `[npc+0xfc] == arg`) returns raw `0x10`
@@ -48,12 +53,13 @@
 //! or reassign to a named open downstream task before any gameplay naming.
 
 use crate::entity::{NpcKind, WorldEntity};
-use crate::fsm::NpcDoing;
 
 /// Raw `0x2`: self (`nIdx1 == nIdx2`), `VA 0x00493ed3`.
 pub const RELATION_RAW_SELF: u32 = 0x2;
 /// Raw `0x1`: either peace byte set, `VA 0x00493ef9`. Also the fallback return
 /// at `VA 0x004940ee` and related neutral paths.
+/// Also returned for viewer raw `m_Doing` `5`/`6` (`VA 0x004934d9..0x004934f5`
+/// -> `VA 0x004940ee`).
 pub const RELATION_RAW_PEACE_NEUTRAL: u32 = 0x1;
 /// Raw `0x10`: target doing `5`/`6` inside the kind-`6` gate, `VA 0x00493fe7`.
 /// Observed numeric outcome only; not claimed as Death semantics.
@@ -223,18 +229,34 @@ impl RelationOutcome {
     }
 }
 
+/// Raw `m_Doing` value `5` as tested by `KNpc::IsDoing` (`VA 0x00422660`).
+/// Gameplay meaning unresolved: `TODO(FEAT-11-06-28)`.
+const RAW_DOING_5: u8 = 5;
+/// Raw `m_Doing` value `6` as tested by `KNpc::IsDoing` (`VA 0x00422660`).
+/// Gameplay meaning unresolved: `TODO(FEAT-11-06-28)`.
+const RAW_DOING_6: u8 = 6;
+
 /// Evaluates only the re-derived verified prefix, in binary order.
 ///
 /// Order (see module docs for VAs):
 /// 1. missing/stale viewer or target entity resolves to
-///    `ConservativeUnknown` (never hostile, never allied);
+///    `ConservativeUnknown` (never hostile, never allied; the binary returns
+///    `0x1` for null pointers at `VA 0x004934b1..0x004934bd`, the Rust guard is
+///    intentionally stricter);
 /// 2. same [`EntityKey`] resolves to raw `0x2` (self);
-/// 3. observed peace (`Some(true)` on either side) resolves to raw `0x1`;
-///    `None` peace skips the branch without inventing a value;
-/// 4. either raw kind `6` resolves through the target doing gate: doing `5`
-///    (`Skill`) or `6` (`Magic`) resolves to raw `0x10`, otherwise raw `0x40`;
-/// 5. every other input (camp/master/party/battlefield/mode, pet resolution,
+/// 3. viewer raw `m_Doing` `5` or `6` resolves to raw `0x1`
+///    (`VA 0x004934d9..0x004934f5`; duplicate after pet/master resolution at
+///    `VA 0x004938dd..0x004938f9` is not modelled);
+/// 4. observed peace (`Some(true)` on either side) resolves to raw `0x1`;
+///    `None` peace skips the branch without inventing a value (temporary
+///    placement, `TASK-11-06-27` relocates it);
+/// 5. either raw kind `6` resolves through the target doing gate: target raw
+///    `m_Doing` `5` or `6` resolves to raw `0x10`, otherwise raw `0x40`;
+/// 6. every other input (camp/master/party/battlefield/mode, pet resolution,
 ///    base-table-as-final-relation) resolves to `ConservativeUnknown`.
+///
+/// The gameplay meaning of raw `m_Doing` `5`/`6` is unresolved
+/// (`TODO(FEAT-11-06-28)`).
 ///
 /// `mode_val` and `current_camp` are intentionally unread here: U-9 has only a
 /// guarded fallback reader (`VA 0x004ae240..0x004ae26c` inside `FUN_004ae130`
@@ -259,6 +281,15 @@ pub fn evaluate_verified_prefix(
         return RelationOutcome::Raw(RelationRaw(RELATION_RAW_SELF));
     }
 
+    // Viewer `IsDoing(5) || IsDoing(6)` early return: `VA 0x004934d9..0x004934f5`
+    // -> `VA 0x004940ee` (`mov eax, 1`). Runs after the self check and before the
+    // kind-`6` gate (`VA 0x004934ff`). Repeated after pet/master resolution at
+    // `VA 0x004938dd..0x004938f9` (not modelled here).
+    let viewer_doing_raw = viewer.doing.to_u8();
+    if viewer_doing_raw == RAW_DOING_5 || viewer_doing_raw == RAW_DOING_6 {
+        return RelationOutcome::Raw(RelationRaw(RELATION_RAW_PEACE_NEUTRAL));
+    }
+
     if ctx.viewer_peace == Some(true) || ctx.target_peace == Some(true) {
         return RelationOutcome::Raw(RelationRaw(RELATION_RAW_PEACE_NEUTRAL));
     }
@@ -267,7 +298,7 @@ pub fn evaluate_verified_prefix(
     let target_is_six = target.kind.to_raw() == 6;
     if viewer_is_six || target_is_six {
         let doing_raw = target.doing.to_u8();
-        if doing_raw == NpcDoing::Skill.to_u8() || doing_raw == NpcDoing::Magic.to_u8() {
+        if doing_raw == RAW_DOING_5 || doing_raw == RAW_DOING_6 {
             return RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_DOING_5_6));
         }
         return RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_ALIVE));

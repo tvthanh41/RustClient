@@ -328,3 +328,90 @@ fn unknown_relation_inputs_are_not_invented() {
     );
     assert_eq!(base_relation_value(NpcKind::Pet, NpcKind::Player), Some(1));
 }
+
+/// TASK-11-06-26: viewer raw `m_Doing` `5`/`6` returns raw `0x1` right after the
+/// self check and before the kind-`6` gate (`VA 0x004934d9..0x004934f5`).
+/// Peace context is `None` on both sides, so the peace branch cannot hide a regression.
+#[test]
+fn viewer_doing_raw_5_or_6_returns_raw_1_before_kind6_gate() {
+    let ctx = RelationContext::without_peace(0, 0);
+    let neutral = RelationOutcome::Raw(RelationRaw(RELATION_RAW_PEACE_NEUTRAL));
+
+    // (viewer doing, label); raw 5 = NpcDoing::Skill, raw 6 = NpcDoing::Magic.
+    for (viewer_doing, label) in [(NpcDoing::Skill, "raw 5"), (NpcDoing::Magic, "raw 6")] {
+        let viewer = test_entity(NpcKind::Player, viewer_doing, 0x51);
+        let standing_dialoger = test_entity(NpcKind::Dialoger, NpcDoing::Stand, 0x52);
+        let standing_player = test_entity(NpcKind::Player, NpcDoing::Stand, 0x53);
+        let dialoger_doing_5 = test_entity(NpcKind::Dialoger, NpcDoing::Skill, 0x54);
+        let dialoger_doing_6 = test_entity(NpcKind::Dialoger, NpcDoing::Magic, 0x55);
+
+        // Gate wins over the kind-6 gate (`0x40` / `0x10` before the fix).
+        for target in [
+            &standing_dialoger,
+            &standing_player,
+            &dialoger_doing_5,
+            &dialoger_doing_6,
+        ] {
+            assert_eq!(
+                evaluate_verified_prefix(Some(&viewer), Some(target), &ctx),
+                neutral,
+                "viewer {label} must return 0x1 against kind {:?}",
+                target.kind
+            );
+        }
+
+        // Self check stays first: same key -> `0x2`, not `0x1`.
+        let same_viewer = viewer.clone();
+        assert_eq!(
+            evaluate_verified_prefix(Some(&viewer), Some(&same_viewer), &ctx),
+            RelationOutcome::Raw(RelationRaw(RELATION_RAW_SELF)),
+            "self with viewer {label} must stay 0x2"
+        );
+
+        // Missing viewer or target stays the Rust-only safe guard.
+        let unknown = RelationOutcome::ConservativeUnknown {
+            reason: "missing or stale viewer/target; no hostility fabricated",
+        };
+        assert_eq!(
+            evaluate_verified_prefix(Some(&viewer), None, &ctx),
+            unknown,
+            "viewer {label} with no target must stay ConservativeUnknown"
+        );
+        let target_same_doing = match viewer_doing {
+            NpcDoing::Skill => &dialoger_doing_5,
+            _ => &dialoger_doing_6,
+        };
+        assert_eq!(
+            evaluate_verified_prefix(None, Some(&standing_dialoger), &ctx),
+            unknown,
+            "no viewer with a standing Dialoger target must stay ConservativeUnknown"
+        );
+        assert_eq!(
+            evaluate_verified_prefix(None, Some(target_same_doing), &ctx),
+            unknown,
+            "no viewer with a {label} Dialoger target must stay ConservativeUnknown"
+        );
+    }
+
+    // Controls: a `Stand` viewer must NOT trigger the new gate (kind-6 gate unchanged).
+    let stand_viewer = test_entity(NpcKind::Player, NpcDoing::Stand, 0x61);
+    let standing_dialoger = test_entity(NpcKind::Dialoger, NpcDoing::Stand, 0x62);
+    let dialoger_doing_5 = test_entity(NpcKind::Dialoger, NpcDoing::Skill, 0x63);
+    let dialoger_doing_6 = test_entity(NpcKind::Dialoger, NpcDoing::Magic, 0x64);
+    assert_eq!(
+        evaluate_verified_prefix(Some(&stand_viewer), Some(&standing_dialoger), &ctx),
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_ALIVE))
+    );
+    for target in [&dialoger_doing_5, &dialoger_doing_6] {
+        assert_eq!(
+            evaluate_verified_prefix(Some(&stand_viewer), Some(target), &ctx),
+            RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_DOING_5_6))
+        );
+    }
+    // A `Stand` viewer vs a plain `Player` target is still beyond the verified prefix.
+    let standing_player = test_entity(NpcKind::Player, NpcDoing::Stand, 0x65);
+    assert!(matches!(
+        evaluate_verified_prefix(Some(&stand_viewer), Some(&standing_player), &ctx),
+        RelationOutcome::ConservativeUnknown { .. }
+    ));
+}
