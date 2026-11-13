@@ -1543,16 +1543,24 @@ fn kind14_skill_gate_matches_canonical_skills_txt() {
         client_dir.display()
     );
     let mut vfs = VirtualFileSystem::new(&client_dir, FindFileMode::PakFirst);
-    // TODO(FEAT-11-06-43): fail with path/error context for required settings archives.
+    // TASK-11-06-43: both settings archives are required; fail clearly with path/error.
     for pak_name in ["settings_c.pak", "settings.pak"] {
         let p = client_dir.join("data").join(pak_name);
-        if p.exists() {
-            if let Ok(archive) = PakArchive::open(&p) {
-                vfs.add_package(archive);
-            }
-        }
+        let archive = PakArchive::open(&p).unwrap_or_else(|err| {
+            panic!(
+                "TASK-11-06-43 requires real 2021 client archive {}: {err} \
+                 (set JX2_CLIENT_DIR to the 2021 offline client root)",
+                p.display()
+            )
+        });
+        vfs.add_package(archive);
     }
-    let mut world = WorldState::from_vfs(&vfs).expect("WorldState::from_vfs with skills.txt");
+    let mut world = WorldState::from_vfs(&vfs).unwrap_or_else(|err| {
+        panic!(
+            "TASK-11-06-43 WorldState::from_vfs with skills.txt from client root {}: {err}",
+            client_dir.display()
+        )
+    });
     assert!(world.skills.len() > 1000, "loaded real skills.txt");
     assert!(world.skills.is_valid_skill_level(1, 1));
     assert!(!world.skills.is_valid_skill_level(1, 2));
