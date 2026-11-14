@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 75 | 63 | 1 | 11 |
+| 75 | 64 | 1 | 10 |
 
 Counts include primary tasks and sub-tasks. Update existing rows/counts; do not append task results, review summaries, test output, or status histories.
 
@@ -102,7 +102,7 @@ Counts include primary tasks and sub-tasks. Update existing rows/counts; do not 
 | [TASK-11-06-44](Task-11-06-44.md) | Custom-camp lifecycle probe (RE only) | [x] Completed |
 | [TASK-11-06-45](Task-11-06-45.md) | Wire S2C 0x88/0x89 into the world | [x] Completed |
 | [TASK-11-06-46](Task-11-06-46.md) | Custom-camp spawn default and table reset | [ ] In progress |
-| [TASK-11-06-47](Task-11-06-47.md) | Fresh-spawn relation gate controls | [ ] Planned |
+| [TASK-11-06-47](Task-11-06-47.md) | Fresh-spawn relation gate controls | [x] Completed |
 | [TASK-11-06-48](Task-11-06-48.md) | Existing-update delivery controls | [ ] Planned |
 
 ## Dependency and ownership navigation

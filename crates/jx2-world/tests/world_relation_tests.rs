@@ -3278,12 +3278,21 @@ fn custom_camp_lifecycle_follows_binary() {
     let viewer_key = world.get_by_dw_id(6001).expect("viewer spawned");
     let target_key = world.get_by_dw_id(6002).expect("target spawned");
 
+    // Kind-4 target owner resolution precedes custom input (VA 0x00493822..0x00493883).
+    // This assertion verifies the owner gate; custom-input coverage needs a separate controlled route.
     assert!(
         matches!(
             world.evaluate_relation(Some(viewer_key), Some(key_0x40), &ctx),
-            RelationOutcome::ConservativeUnknown { .. }
+            RelationOutcome::ConservativeUnknown { reason }
+                if reason
+                    == "beyond verified prefix; camp/master/party/battlefield need downstream scope"
         ),
-        "fresh 0x40 None input must stay ConservativeUnknown"
+        "fresh 0x40 without owner must stay unknown at the owner gate, not the custom-input gate"
+    );
+    assert_eq!(
+        world.evaluate_relation(Some(viewer_key), Some(key_0x7e), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x1)),
+        "fresh kind-14 target takes its established kind exit for a kind-0 viewer"
     );
 
     let set_target_222 = decode_wire(
@@ -3297,6 +3306,85 @@ fn custom_camp_lifecycle_follows_binary() {
     assert_eq!(
         world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
         RelationOutcome::Raw(RelationRaw(0x4)),
+    );
+
+    // Packet-backed owner gate control: a Player owner with known custom 222
+    // lets a fresh kind-4 (own field still None) resolve to raw 0x4 through the
+    // existing (111, 222) = 4 pair. The 0x40 linked identity is create-only
+    // from state_raw (Task 38), and the Player 0x24 owner list only back-patches
+    // kind-13 master slots (Task 40), so the kind-4 must be spawned after its
+    // owner exists with state_raw naming that owner.
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet_with_custom(6201, 5, 1, 0, 0, [0; 5], 0, 222),
+        61,
+    );
+    let owner_key = world.get_by_dw_id(6201).expect("player owner spawned");
+    assert_eq!(
+        world.get(owner_key).expect("owner entity").custom_camp,
+        Some(222)
+    );
+    let mut linked_state_raw = [0u8; 8];
+    linked_state_raw[..4].copy_from_slice(&6201u32.to_le_bytes());
+    let linked_0x40 = decode_wire(
+        &mut dispatcher,
+        &S2cNpcSyncWithoutPos {
+            id: 6103,
+            npc_setting_idx: (4 << 16) | 3,
+            mps_x: 4096,
+            mps_y: 1024,
+            life_percent: 90,
+            duration_s: 3,
+            state_raw: linked_state_raw,
+        },
+    );
+    sync.handle_packet(&mut world, &linked_0x40, 62);
+    let key_linked_0x40 = world.get_by_dw_id(6103).expect("linked 0x40 spawned");
+    assert_eq!(
+        world
+            .get(key_linked_0x40)
+            .expect("linked 0x40 entity")
+            .custom_camp,
+        None
+    );
+    assert_eq!(
+        world.evaluate_relation(Some(viewer_key), Some(key_linked_0x40), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x4)),
+        "owner resolution must precede custom input: None-owned kind-4 reaches raw 0x4 via its owner"
+    );
+    // Missing-owner counter-control: the same fresh shape without a live owner
+    // cannot reach raw 0x4.
+    let mut missing_state_raw = [0u8; 8];
+    missing_state_raw[..4].copy_from_slice(&9999u32.to_le_bytes());
+    let missing_0x40 = decode_wire(
+        &mut dispatcher,
+        &S2cNpcSyncWithoutPos {
+            id: 6104,
+            npc_setting_idx: (4 << 16) | 3,
+            mps_x: 4096,
+            mps_y: 1024,
+            life_percent: 90,
+            duration_s: 3,
+            state_raw: missing_state_raw,
+        },
+    );
+    sync.handle_packet(&mut world, &missing_0x40, 63);
+    let key_missing_0x40 = world
+        .get_by_dw_id(6104)
+        .expect("missing-owner 0x40 spawned");
+    assert_eq!(
+        world
+            .get(key_missing_0x40)
+            .expect("missing-owner 0x40 entity")
+            .custom_camp,
+        None
+    );
+    assert!(
+        matches!(
+            world.evaluate_relation(Some(viewer_key), Some(key_missing_0x40), &ctx),
+            RelationOutcome::ConservativeUnknown { .. }
+        ),
+        "kind-4 without a live owner must stay unknown and cannot prove custom-input behavior"
     );
 
     // Existing-entity 0x40 and 0x7e updates preserve observed custom_camp and raw 0x4.
