@@ -1,0 +1,57 @@
+# Evidence Library
+
+Project-wide, shared across all features. This folder is the **single home for findings**:
+binary evidence, reverse-engineering results, and measured facts that tasks rely on.
+
+## Rules
+
+1. **One file per subject** — a function, a packet family, a table, a subsystem.
+   Name it after the subject, in kebab-case: `getrelation-branch-matrix.md`,
+   `custom-camp-lookup-005b5220.md`, `s2c-dispatch-table.md`.
+2. **Write once.** An evidence file is created by a feature review or a planning/RE
+   session, then frozen. Never rewrite its findings.
+3. **Corrections are dated addenda.** If later work disproves or refines a finding,
+   append a `## Addendum (YYYY-MM-DD)` at the bottom stating what changed and why.
+   The original text stays, so provenance is preserved (RE Rule 9).
+4. **Tasks link, never copy.** A task document references an evidence file (and the
+   specific rows/sections it uses) instead of pasting VA tables, asm dumps, or
+   matrices into the task. Quote only the minimal slice a step cannot be executed
+   without.
+5. **Status never lives here.** Task status lives in the feature `INDEX.md`;
+   execution steps live in the task document; history lives in git commits.
+
+## Required Header
+
+Every evidence file starts with this header, filled in:
+
+```markdown
+# Evidence: <Subject>
+
+- **Binary:** `z_unpacked.exe` — 19,681,280 bytes — SHA-256 `83ba1862…`
+- **Date:** YYYY-MM-DD
+- **Confidence:** observed / derived / inferred (state which parts are which)
+- **Reproduce:** `objdump -d -M intel --start-address=0x… --stop-address=0x… <path>`
+- **Used by:** TASK-XX-YY, TASK-XX-ZZ (add links as tasks start citing it)
+```
+
+For a non-binary subject (protocol capture, resource file, server behavior),
+replace the Binary line with the artifact path, size, and hash.
+
+## Body Guidance
+
+- State the finding as a table or short numbered claims, each with its VA range,
+  file offset, or source location.
+- Mark unknowns explicitly as `U-n` with the task that owns resolving them.
+  An unknown is a recorded gap, never a guess.
+- Keep one file about one subject. If a review produces findings on three
+  subjects, that is three files (or addenda to existing ones), not one report.
+
+## Index
+
+| Evidence file | Subject | Used by |
+| :--- | :--- | :--- |
+| *(none yet — files are added by feature reviews and planning sessions)* | | |
+
+Legacy note: `docs/tasks/FEAT-*/RE-FINDINGS.md` and `GHIDRA-FINDINGS.md` files are
+frozen planning-stage research from before this convention. They are not updated
+and not migrated; new findings go here.

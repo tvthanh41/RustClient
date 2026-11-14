@@ -16,11 +16,14 @@ Before performing any work, AI Agents **must read and strictly follow the mandat
 All detailed architecture specifications and execution plans are organized under [`docs/`](./docs/):
 
 1. 🧭 **[`docs/00_INDEX_AND_ARCHITECTURE.md`](./docs/00_INDEX_AND_ARCHITECTURE.md)**: 7-layer system architecture, 20 major feature catalog, and 6-phase roadmap. For detailed per-feature analysis (Kingsoft binary mapping, Rust strategy), see individual [`docs/features/FEAT-XX-*.md`](./docs/features/) files.
-2. ⏱️ **[`docs/02_TASK_EXECUTION_FRAMEWORK.md`](./docs/02_TASK_EXECUTION_FRAMEWORK.md)**: Task decomposition framework for **implementation tasks** — 5-hour sessions, Definition of Done (DoD), and automated test commands.
-3. 🔁 **[`docs/03_REVIEW_PROCESS.md`](./docs/03_REVIEW_PROCESS.md)**: Review process for **review tasks** — sub-task generation, triage, and remediation format.
-4. 🛡️ **[`docs/ENGINEERING_QUALITY_GATE.md`](./docs/ENGINEERING_QUALITY_GATE.md)**: Engineering quality gate ("Green Tests ≠ Done"), 5 DoD questions, invariant scanning rules, and seam verification.
-5. 🔍 **[`docs/REVERSE_ENGINEERING_WORKFLOW.md`](./docs/REVERSE_ENGINEERING_WORKFLOW.md)**: Reverse engineering protocol, toolchain matrix (PE, Ghidra, Frida, objdump), and 28-binary inventory.
-6. 📂 **Detailed Feature Documentation:** [`docs/features/`](./docs/features/)
+2. ⏱️ **[`docs/02_TASK_EXECUTION_FRAMEWORK.md`](./docs/02_TASK_EXECUTION_FRAMEWORK.md)**: How to **implement a task** — worker rules, closure, and the single home for task naming & finding allocation (§6). Read this only for implementation work.
+3. 🔁 **[`docs/03_REVIEW_PROCESS.md`](./docs/03_REVIEW_PROCESS.md)**: How to **review one task's output** — what to check, triage of findings, closure. Read this only for task reviews.
+4. 🧩 **[`docs/04_FEATURE_REVIEW_PROCESS.md`](./docs/04_FEATURE_REVIEW_PROCESS.md)**: How to **review a whole feature** — audit passes, evidence output, and the compact review record in `docs/reviews/`. Read this only for feature reviews.
+5. ✏️ **[`docs/05_TASK_CREATION.md`](./docs/05_TASK_CREATION.md)**: How to **create task documents** — decomposition rules and the single task format. Read this only when planning/splitting work.
+6. 🛡️ **[`docs/ENGINEERING_QUALITY_GATE.md`](./docs/ENGINEERING_QUALITY_GATE.md)**: Engineering quality gate ("Green Tests ≠ Done"), 5 DoD questions, invariant scanning rules, and seam verification.
+7. 🔍 **[`docs/REVERSE_ENGINEERING_WORKFLOW.md`](./docs/REVERSE_ENGINEERING_WORKFLOW.md)**: Reverse engineering protocol, toolchain matrix (PE, Ghidra, Frida, objdump), and 28-binary inventory.
+8. 🗂️ **[`docs/evidence/`](./docs/evidence/)**: Project-wide evidence library — one write-once file per subject (binary findings, VA tables, measured facts). Tasks link evidence; they never copy it.
+9. 📂 **Detailed Feature Documentation:** [`docs/features/`](./docs/features/)
    - [FEAT-01: Virtual File System (VFS) & PAK Archive Manager](./docs/features/FEAT-01-VFS-AND-PAK.md) `[P0]`
    - [FEAT-02: Window Initialization & Game Loop](./docs/features/FEAT-02-PLATFORM-AND-LOOP.md) `[P0]`
    - [FEAT-03: Configuration Parser & TSV/INI Data Tables](./docs/features/FEAT-03-CONFIG-AND-DATA.md) `[P0]`
@@ -41,6 +44,6 @@ All detailed architecture specifications and execution plans are organized under
    - [FEAT-18: Lua Scripting VM & Shortcut Dispatcher (SmartEsc)](./docs/features/FEAT-18-LUA-AND-AUTOMATION.md) `[P2]`
    - [FEAT-19: Cross-Platform (Windows, Linux, macOS) & Packaging](./docs/features/FEAT-19-CROSS-PLATFORM-PACKAGING.md) `[P3]`
    - [FEAT-20: Integration Bug Fixes & Infrastructure Reliability](./docs/features/FEAT-20-INTEGRATION-BUG-FIXES.md) `[P1]`
-7. 📂 **Task Directories & Templates:** [`docs/tasks/`](./docs/tasks/)
-   - Standard task template: [`docs/tasks/TASK_TEMPLATE.md`](./docs/tasks/TASK_TEMPLATE.md)
+10. 📂 **Task Directories & Templates:** [`docs/tasks/`](./docs/tasks/)
+   - Task format: [`docs/05_TASK_CREATION.md`](./docs/05_TASK_CREATION.md) (the former `docs/tasks/TASK_TEMPLATE.md` now redirects there)
    - Master task index: [`docs/tasks/MASTER_TASK_INDEX.md`](./docs/tasks/MASTER_TASK_INDEX.md)

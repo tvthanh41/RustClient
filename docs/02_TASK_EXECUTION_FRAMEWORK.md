@@ -1,135 +1,112 @@
-# Atomic Task Execution Framework for AI Agents
-## Decomposition Standards, Architect/Worker Split, Checkpoints & Acceptance
+# Task Execution Framework
 
-> **Objective:** Ensure every feature (Epic) in the Rust Client rebuild project is decomposed by a high-reasoning **Architect Agent** into self-contained, zero-ambiguity atomic tasks that can be executed bug-free by fast **Worker Agents** in a single stateless pass.
+How a task is **implemented**. **Read this document only when your job is
+to implement a task** — together with the task document itself. It is the
+only process document a Worker needs.
+
+| Your job | Read instead |
+| :--- | :--- |
+| Review one task's output | [`03_REVIEW_PROCESS.md`](03_REVIEW_PROCESS.md) |
+| Review a whole feature | [`04_FEATURE_REVIEW_PROCESS.md`](04_FEATURE_REVIEW_PROCESS.md) |
+| Create task documents | [`05_TASK_CREATION.md`](05_TASK_CREATION.md) |
 
 ---
 
-## 1. Hierarchy & Two-Tier Agent Workflow
+## 1. Roles
+
+| Role | Tier | Responsibility |
+| :--- | :--- | :--- |
+| Architect / Reviewer | High-reasoning | RE work, evidence files, task documents, reviews. |
+| Worker / Executor | Fast execution | Implements **one** approved task document, literally, in one pass. |
 
 ```text
-[Level 1: Major Feature / Epic] (FEAT-XX)
-   └── [Level 2: Sub-Feature] (SUB-XX.Y)
-          └── [Level 3: Atomic Task] (TASK-XX-YY / Remediation Sub-Task: TASK-XX-YY-ZZ)
+FEAT-XX (feature)  ->  TASK-XX-YY (task)  ->  TASK-XX-YY-ZZ (remediation sub-task)
 ```
 
-| Role | Target Model Tier | Core Responsibilities |
-| :--- | :--- | :--- |
-| **Architect / Reviewer** | High-Reasoning (e.g., Gemini Argon) | Performs binary RE (`objdump`), verifies `VA` offsets, reviews completed work (per `03_REVIEW_PROCESS.md`), and writes **Contract-First Task Specs** with pre-written doc comments, exact file targets, and blast-radius guardrails. |
-| **Worker / Executor** | Fast Execution (e.g., Gemini Flash / DeepSeek Flash) | Executes a single approved `Task-XX-YY[-ZZ].md` literally. Must NOT invent semantics, refactor untouched code, or alter wire/struct layouts outside the spec. |
+## 2. Worker Rules
+
+1. **Execute the ticket, only the ticket.** Follow its Steps in order.
+   Do not invent semantics, refactor untouched code, or change wire/struct
+   layouts outside the spec.
+2. **Honor STOP conditions.** If one triggers — a hash mismatch, a snippet
+   that does not match its anchor symbol, a needed behavior that is an
+   open unknown — stop and report. Guessing is the one unforgivable error.
+3. **Honor `Do NOT touch`.** Those files and behaviors belong to other
+   tasks, even if they look wrong. Note them in your report instead.
+4. **Gates before done.** A task is done only when every box in its
+   `Done when` is true, with the verification commands run fresh
+   (`cargo test`, `cargo clippy -- -D warnings`, `cargo fmt --check`)
+   and their results recorded in the task's `Log` (one line).
+5. **One task, then stop.** After finishing a task, stop and ask for user
+   approval before starting the next one (AGENTS.md Step 5). Never merge
+   anything yourself.
+6. **Branch discipline.** Work on the branch named in the ticket, created
+   from `main`. Never commit directly on `main`.
+
+The quality bar behind these rules — the five DoD questions, invariant
+scanning, forbidden test patterns — lives in
+[`ENGINEERING_QUALITY_GATE.md`](ENGINEERING_QUALITY_GATE.md). The ticket's
+`Done when` checklist is written so that satisfying it satisfies the gate;
+consult the gate itself only when a ticket is ambiguous.
+
+## 3. Plan Gate (Architect)
+
+After task documents for a feature are created
+([`05_TASK_CREATION.md`](05_TASK_CREATION.md)), the Architect stops and
+presents the plan — task sequence, target files, serialization
+constraints, open unknowns — and waits for explicit user approval before
+any implementation begins.
 
 ---
 
-## 2. Standards for an Atomic Task
+## 4. Index Synchronization
 
-A task specification is valid only when it satisfies all five requirements:
+- New tasks are appended to the feature `INDEX.md`; the primary task row
+  is never replaced by its sub-tasks.
+- Statuses change only in `INDEX.md` (and counts in
+  `MASTER_TASK_INDEX.md`) — aggregate counts and navigation only, per
+  AGENTS.md ownership rules. Results and history never go into an index.
 
-1. **Bounded Blast Radius (Single-Concern Scope):** Each task must target **one** cohesive behavioral unit or seam (typically 1–4 production files + 1 test file). If a feature spans multiple layers, split it sequentially: `1. Wire/Types` -> `2. Core State/Logic` -> `3. Handler Integration` -> `4. Seam Tests`.
-2. **Anti-Context-Poisoning (Zero Narrative History):** Task specs must contain **ONLY** the binary evidence (`VA 0x...`) and code context required for *this specific task*. Never include review verdicts, memory addresses, or bitmasks from already-accepted parent tasks or sibling tasks.
-3. **File-Centric Consolidation:** Group all required code and documentation edits by **target file path** with pre-written `///` doc comments and `// TODO(FEAT-XX-YY-ZZ)` anchors so the Worker never guesses `VA` offsets.
-4. **Non-Breaking Compilation Gate:** Every completed task must compile cleanly (`cargo clippy --workspace --all-targets -- -D warnings`), pass formatting (`cargo fmt --check`), and pass automated tests (`cargo test`).
-5. **Explicit Guardrails:** Every spec must state what the Worker **MUST NOT** modify (untouched structs, wire sizes, gate ordering, out-of-scope unknowns `U-n`).
+## 5. Closure
 
----
+- A task closes when the feature `INDEX.md` marks it `[x] Completed`
+  after a task review ([`03_REVIEW_PROCESS.md`](03_REVIEW_PROCESS.md))
+  verified its `Done when` boxes and gates.
+- While remediation sub-tasks are open, the parent task's status reads
+  `[x] Completed (remediation open: Task-XX-YY-ZZ…)`.
+- A feature closes only via the feature review
+  ([`04_FEATURE_REVIEW_PROCESS.md`](04_FEATURE_REVIEW_PROCESS.md)).
 
-## 3. Mandatory Checkpoint: User Plan Approval (Plan Review Gate)
+## 6. Naming & Allocation (single home)
 
-> [!CAUTION]
-> **MANDATORY CHECKPOINT:** After completing reverse engineering (via `/reverse-engineer-anything`) and generating the `Task-XX-YY[-ZZ].md` specifications, **THE AI AGENT MUST STOP IMMEDIATELY.**
-> 
-> Strictly do not begin writing implementation code without explicit user approval.
+All task-ID and finding-allocation rules live here. Every other document
+links to this section instead of restating it.
 
-At the checkpoint, the Architect Agent must present:
-1. Binary analysis (`VA` ranges, reproducible `objdump` commands) and real asset inspection results.
-2. The planned task sequence (Task Code, Priority, Target Files, Serialization Constraints, Acceptance Criteria).
-3. Recommended design contracts and open unknowns (`U-n`), then await user confirmation.
+### 6.1 Severity Allocation
 
----
+| Severity | Allocation |
+| :--- | :--- |
+| Critical / High | One remediation task per finding |
+| Medium | One remediation task per finding |
+| Low | One batch task for **all** Low findings of that review |
+| Doc/comment-only | No task — fixed in-review by the reviewer |
+| Invalid | No task — 1-line counter-evidence in the reviewed task's `Log` |
+| Open unknown (`U-n`) | No task — owned by the task that needs the answer |
 
-## 4. Standard Task Specification Format (`docs/tasks/TASK_TEMPLATE.md`)
+No code/test finding may be folded into a "misc fixes" commit. Every
+valid code/test finding maps to an explicit task file.
 
-All primary tasks (`Task-XX-YY.md`) and remediation sub-tasks (`Task-XX-YY-ZZ.md`) use this unified structure:
+### 6.2 Naming
 
-```markdown
-# TASK SPECIFICATION: [Task-ID]
-## [Task-ID]: [Concise Action Title]
-
-- **Parent / Feature:** `[Parent-Task-ID or Sub-Feature]` | `FEAT-XX` | **Priority:** `[P0/P1/P2]`
-- **Status:** `[ ] Planned`
-- **Dependencies / Serialization:** `[None | Must run after Task-XX-YY-ZZ; shared files: ...]`
-- **Unknowns Owned:** `[None | U-n: 1-line description of unresolved binary behavior]`
-
----
-
-## 1. Binary Truth & Traceability
-- **Source / Finding:** `[Primary RE | Review of Task-XX-YY (commit hash) — Finding ID]`
-- **Reproducible Command:** `objdump -d -M intel --start-address=0x... --stop-address=0x... z_unpacked.exe`
-- **Binary Truth (`VA 0x...`):** [1–2 telegraphic sentences stating exact client behavior].
-- **Current Rust Gap/Bug (`file.rs:line`):** [1–2 telegraphic sentences stating what is missing or unfaithful].
-
-```asm
-; Minimal 4-12 instruction slice proving the invariant (omit full handler dumps)
-```
-
----
-
-## 2. Exact File Modifications (Execute in Order)
-
-### 2.1 `crates/[crate]/src/[file].rs`
-- **Action:** `[Create | Modify | Rename]` at `[Struct/Fn Name, ~line N]`
-- **Implementation Contract:**
-  ```rust
-  // Exact signatures, struct fields, deterministic logic, and literal /// VA 0x... doc comments
-  ```
-
-### 2.2 `[Additional Rust or Doc Files]`
-- **Action:** `[Update struct initializers / call sites / dated notes in RE-FINDINGS.md]`
-- **Exact Change:** `[Literal replacement or dated correction note per RE rule 9]`
-
----
-
-## 3. Hard Guardrails (DO NOT VIOLATE)
-- **DO NOT** modify: `[Untouched structs, wire packet sizes, or unrelated functions]`.
-- **DO NOT** implement: `[Out-of-scope unknowns U-n or sibling tasks]`.
-- **Execution Invariant:** `[e.g., Gate ordering, local vs. non-local branch placement]`.
-
----
-
-## 4. Test Specification & Verification Gates
-- [ ] **AC-1 (Code & Sweep):** `[Exact state of structs/functions and rg sweep expectations]`.
-- [ ] **AC-2 (Tests in `path/to/test.rs`):**
-  - Update existing assertions: `[line N: old -> new]`.
-  - Add/update test `[test_name]`: Assert `[concrete input -> expected output]`, `[boundary/edge cases]`, and `[unchanged side-effects]`.
-- [ ] **AC-3 (Docs):** `[Dated corrections recorded in RE-FINDINGS.md / parent task]`.
-- [ ] **AC-4 (Gates):** All verification commands below pass with zero warnings:
-
-```powershell
-cargo test -p [crate] --test [test_target]
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo fmt -p [crate] -- --check
-rg "[renamed_or_removed_symbol]" crates/
-```
-
-### 4.1 Mandatory DoD & Wiring Evidence (Worker Must Fill Before Checking `[x]`)
-1. **Production Caller:** `[Exact caller fn -> target fn/field]`
-2. **Assembly Layer Test:** `[Exact test target & test function name]`
-3. **Observable Outcomes Asserted:** `[Exact fields/bitmasks checked before & after]`
-4. **Unread State / Open Unknowns:** `[None, or anchored with TODO(FEAT-XX-YY-ZZ) + U-n probe]`
-5. **Doc-to-Code Fidelity:** `[Confirmed VA citations and comments match implementation]`
-
----
-
-## 5. Execution Log
-| Date | Agent / Model | Status | Modified Files & Commit / Notes |
-| :--- | :--- | :--- | :--- |
-| `YYYY-MM-DD` | `[Agent]` | `[Planned/Completed]` | `[Summary]` |
-```
-
----
-
-## 5. Index Synchronization & Closure Rules
-
-1. **Index Updates:** Append new tasks and remediation sub-tasks to the feature `INDEX.md` and `MASTER_TASK_INDEX.md` (do not overwrite primary task rows).
-2. **Task Closure:** A task is closed only when marked `[x] Completed` with all 5 DoD Evidence questions in Section 4.1 answered and all verification gates passing.
-3. **Parent & Feature Status:** While remediation sub-tasks (created per `03_REVIEW_PROCESS.md`) are open, the parent task status reads `[x] Completed (remediation open: Task-XX-YY-01..NN)`. A Feature (`FEAT-XX`) cannot be marked complete while any `P0` or `P1` task remains open.
+- Task file: `docs/tasks/FEAT-XX/Task-XX-YY.md`; remediation sub-task:
+  `docs/tasks/FEAT-XX/Task-XX-YY-ZZ.md`.
+- **Exactly three numeric groups — never a fourth.** `ZZ` is the next
+  free zero-padded sequence number in the `XX-YY` family, never reused.
+  Reviewing a sub-task allocates the next number in the same family:
+  reviewing `Task-11-05-05` creates `Task-11-05-15`, never
+  `Task-11-05-05-01`. The reviewed task is named in the new task's
+  `Origin` line.
+- Deferred work in code is anchored `TODO(FEAT-XX-YY-ZZ)`.
+- Finding IDs are unique within their review (`F-01`, `BUG-04-01`, …)
+  and are cited by the remediation task's `Origin` line — quoted nowhere
+  else.

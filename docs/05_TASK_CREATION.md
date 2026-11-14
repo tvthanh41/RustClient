@@ -1,0 +1,131 @@
+# Task Creation Process
+
+How task documents are written. **Read this document only when your job is to
+create tasks** — typically the Architect (strong model) after a feature review
+has produced evidence, or after a task review has produced findings.
+
+Other agent roles do not read this document:
+
+| Your job | Read instead |
+| :--- | :--- |
+| Implement a task | [`02_TASK_EXECUTION_FRAMEWORK.md`](02_TASK_EXECUTION_FRAMEWORK.md) + your task document |
+| Review one task's output | [`03_REVIEW_PROCESS.md`](03_REVIEW_PROCESS.md) |
+| Review a whole feature | [`04_FEATURE_REVIEW_PROCESS.md`](04_FEATURE_REVIEW_PROCESS.md) |
+
+---
+
+## 1. Inputs and Outputs
+
+- **Inputs:** evidence files in [`docs/evidence/`](evidence/) (the findings),
+  the feature document (`docs/features/FEAT-XX-*.md`), and — for remediation
+  tasks — the findings recorded by a review.
+- **Outputs:** task documents in `docs/tasks/FEAT-XX/Task-XX-YY[-ZZ].md`
+  written **only** in the format of section 3 below, plus the feature
+  `INDEX.md` rows for the new tasks (status rules live in
+  [`02_TASK_EXECUTION_FRAMEWORK.md`](02_TASK_EXECUTION_FRAMEWORK.md) section 6).
+- If the evidence needed for a task does not exist yet, create the evidence
+  file first (rules: [`evidence/README.md`](evidence/README.md)). Never bury
+  new findings inside a task document.
+
+## 2. Decomposition Rules
+
+1. **One task = one cohesive behavior or seam**, typically 1–4 production files
+   plus 1 test file. Split by layer when a change spans layers:
+   wire/types → core state/logic → handler integration → seam tests.
+2. **Sequence shared files.** If two tasks edit the same file, order them in
+   `Depends on` and say so; never issue them as parallel work.
+3. **Every task must be executable by an entry-level model in one pass:**
+   all decisions are already made in the ticket, all code contracts are
+   literal, and every unknown is either resolved by linked evidence or
+   recorded as a `U-n` STOP condition. If you cannot write it that way,
+   the task is too big — split it.
+4. **Size cap: ~150 lines per task document.** If it grows past that, the
+   overflow is almost always evidence or history — move evidence to
+   `docs/evidence/`, and let git carry history.
+5. **No verdict retelling.** A remediation task names its finding ID and
+   links the review record; it does not paste the parent review's verdicts
+   or sibling findings.
+6. **Plan gate:** after creating the task set for a feature, stop and present
+   it for user approval before any implementation starts (AGENTS.md Step 4).
+
+## 3. Task Document Format (THE single template)
+
+Every task document — planned or remediation — uses exactly this structure.
+Do not copy the format from older task documents; they predate it.
+
+````markdown
+# TASK-XX-YY[-ZZ]: <Imperative title — what will be true when done>
+
+- **Status:** [ ] Planned
+- **Origin:** Planned (FEAT-XX) | Remediation of TASK-XX-YY, Finding <ID>
+- **Branch:** feat/FEAT-XX-<name>
+- **Estimate:** <X>h — stop and re-plan before exceeding <Y>h
+- **Depends on:** TASK-XX-YY (must be Completed) | None
+- **Evidence:** [docs/evidence/<file>.md](../../evidence/<file>.md) — rows/sections used: <…>
+
+## Goal
+<2 sentences maximum: what changes, and why. No history, no verdicts.>
+
+## STOP — report back, do not improvise, if:
+- <e.g. Binary SHA-256 does not match the evidence header>
+- <e.g. A literal snippet below does not match the code at its anchor symbol>
+- <e.g. Behavior <…> is needed but is U-n, owned by TASK-XX-YY>
+
+## Pre-flight
+1. `git status` clean; on the branch above.
+2. <Hash / version / fixture check, with the expected value.>
+
+## Steps
+### Step 1 — `crates/<crate>/src/<file>.rs`, symbol `<fn_or_struct>`
+<One action: replace / add / rename. Literal code, including the exact
+`///` doc comment with its VA citation:>
+
+```rust
+<exact code the worker should end up with>
+```
+
+Run: `cargo test -p <crate> --test <target> <filter>`
+Expect: <n passed, 0 failed — or the exact observable result>
+
+### Step 2 — <next file/symbol, same pattern>
+
+## Do NOT touch
+- <file / struct / opcode / sibling task's scope, with its owning task ID>
+
+## Done when
+- [ ] <Observable outcome 1, with concrete values>
+- [ ] Test `<test_name>` passes (production caller: `<caller -> callee>`)
+- [ ] `cargo test --workspace` exit 0
+- [ ] `cargo clippy --workspace --all-targets -- -D warnings` exit 0
+- [ ] `cargo fmt --check` exit 0
+- [ ] Sweep: `<symbol>` in `crates/` returns only <allowed hits>
+- [ ] No field/state is written but never read (or it is anchored `TODO(FEAT-XX-YY-ZZ)` + owned `U-n`)
+
+## Log (one line per work session, maximum 5)
+- YYYY-MM-DD: <agent> — <did X; tests Y green; commit <hash>>
+````
+
+### Format notes for the author
+
+- **Steps are numbered and ordered**; one file/symbol per step; each step
+  ends in a check (`Run` / `Expect`) whenever it can fail silently.
+- **Anchor by symbol name**, not line number. Line numbers rot; symbols
+  are what the worker can search for. A `~line N` hint is allowed but
+  never as the only anchor.
+- **"Done when" replaces free-text DoD answers.** The five DoD questions
+  (owner: [`ENGINEERING_QUALITY_GATE.md`](ENGINEERING_QUALITY_GATE.md)
+  section 2) must be answerable from the checked boxes: production caller
+  named, seam test named, observable values stated, unread state excluded,
+  doc comments included literally in the step code.
+- **STOP conditions are part of the spec**, not a failure of it. Writing
+  them is how the architect's judgment protects the worker's pass.
+- Review-derived tasks add one thing only: the `Origin` line and, in
+  `Do NOT touch`, the sibling findings explicitly excluded.
+
+## 4. After Creating Tasks
+
+1. Add one row per task to `docs/tasks/FEAT-XX/INDEX.md` (status
+   `[ ] Planned`) and update the counts in `docs/tasks/MASTER_TASK_INDEX.md`
+   — counts and navigation only, per AGENTS.md ownership rules.
+2. Present the task list (IDs, titles, order, dependencies) at the plan
+   gate and stop. Implementation begins only after user approval.

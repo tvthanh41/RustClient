@@ -142,10 +142,12 @@ flowchart LR
 > All new documentation and task specifications must be written in **ENGLISH**.
 
 Every AI Agent receiving a development request must strictly execute these steps:
-1. **Step 1 — Read System Architecture:** Locate subsystem layer, dependency direction, and target crate in this document. Then read **one** process document based on the task type:
-   - **Implementation task** → [`docs/02_TASK_EXECUTION_FRAMEWORK.md`](file:///d:/Games/Volam/RustClient/docs/02_TASK_EXECUTION_FRAMEWORK.md)
-   - **Review task** → [`docs/03_REVIEW_PROCESS.md`](file:///d:/Games/Volam/RustClient/docs/03_REVIEW_PROCESS.md)
-2. **Step 2 — Read High-Level Feature Doc:** [`docs/features/FEAT-XX-*.md`](file:///d:/Games/Volam/RustClient/docs/features/).
-3. **Step 3 — Deep Reverse Engineering & Task Creation:** Use `/reverse-engineer-anything` on the original binaries/settings, split into Phases, and create `docs/tasks/FEAT-XX/Task-XX-YY.md` in English.
+1. **Step 1 — Read System Architecture:** Locate subsystem layer, dependency direction, and target crate in this document. Then read **only one** process document, based on your task type:
+   - **Implement a task** → [`docs/02_TASK_EXECUTION_FRAMEWORK.md`](file:///d:/Games/Volam/RustClient/docs/02_TASK_EXECUTION_FRAMEWORK.md) + the task document itself
+   - **Review a task's output** → [`docs/03_REVIEW_PROCESS.md`](file:///d:/Games/Volam/RustClient/docs/03_REVIEW_PROCESS.md)
+   - **Review a feature** → [`docs/04_FEATURE_REVIEW_PROCESS.md`](file:///d:/Games/Volam/RustClient/docs/04_FEATURE_REVIEW_PROCESS.md)
+   - **Create tasks (planning)** → [`docs/05_TASK_CREATION.md`](file:///d:/Games/Volam/RustClient/docs/05_TASK_CREATION.md)
+2. **Step 2 — Read High-Level Feature Doc:** [`docs/features/FEAT-XX-*.md`](file:///d:/Games/Volam/RustClient/docs/features/), as your process document directs.
+3. **Step 3 — Deep Reverse Engineering & Task Creation:** Use `/reverse-engineer-anything` on the original binaries/settings, write the findings as evidence files in `docs/evidence/`, then create `docs/tasks/FEAT-XX/Task-XX-YY.md` per `docs/05_TASK_CREATION.md`, in English.
 4. **Step 4 — MANDATORY STOPPING POINT (PLAN REVIEW GATE):** Stop completely, present task list, ACs, and technical plan to the User. **STRICTLY DO NOT CODE WITHOUT EXPLICIT APPROVAL.**
 5. **Step 5 — Create Feature Branch & Implement:** Once approved, checkout `feat/FEAT-XX-...` and execute task-by-task under "Think First - Code Later", stopping after each task for user approval before proceeding to the next.

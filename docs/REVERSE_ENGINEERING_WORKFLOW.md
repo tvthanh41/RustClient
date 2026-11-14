@@ -170,6 +170,8 @@ Standard search hierarchy for JX2:
 ### Step 5 — Evidence-Backed Conclusions
 Every conclusion must state: SHA-256, offset/VA, commands/scripts run, confidence level (`observed`/`derived`/`inferred`).
 
+**Where conclusions are written (mandatory):** every RE session writes its conclusions to the subject's evidence file in [`docs/evidence/`](evidence/) — one file per subject, with the header defined in [`docs/evidence/README.md`](evidence/README.md) — *before* any task relying on them is created. Task documents link the evidence file; they never contain the dumps themselves. Corrections to earlier conclusions are dated addenda in the same evidence file, never silent rewrites.
+
 ---
 
 ## 4. Reproducible Scripts & Recipes

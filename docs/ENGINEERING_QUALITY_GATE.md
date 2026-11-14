@@ -2,7 +2,7 @@
 
 > **Status:** MANDATORY — Applies to **every** task, every feature, and every agent.
 > **Enacted:** `2026-11-08` following the FEAT-10 incident (see §1).
-> **Referenced by:** [`AGENTS.md`](../AGENTS.md), [`docs/tasks/TASK_TEMPLATE.md`](tasks/TASK_TEMPLATE.md).
+> **Referenced by:** [`AGENTS.md`](../AGENTS.md), [`docs/02_TASK_EXECUTION_FRAMEWORK.md`](02_TASK_EXECUTION_FRAMEWORK.md), [`docs/05_TASK_CREATION.md`](05_TASK_CREATION.md).
 
 ---
 
@@ -26,7 +26,7 @@ Root-cause analysis revealed **4 recurring failure mechanisms** (not "sloppy lin
 
 ## 2. Definition of Done — 5 Mandatory Questions Before Checking `[x]`
 
-Every task, before checking an AC and creating a commit, **must provide concrete evidence** (recorded in the "DoD Evidence" section of the task doc, not just asserting "done"):
+Every task, before it can be marked complete, **must answer these five questions with concrete evidence**. The answers are not free-text prose: they are embodied in the task document's `Done when` checklist (format: [`docs/05_TASK_CREATION.md`](05_TASK_CREATION.md)), whose boxes name the production caller, the seam test, and the observable values. A checked box without that evidence behind it is a false claim, not a completion:
 
 1. **Who calls this API in production?**
    - Provide the **real call chain**: `main → A::f → B::g`. If only tests or examples invoke it ⇒ it is an **orphaned capability** and is **NOT done**.
@@ -77,15 +77,17 @@ Golden rule: **A test must fail when the bug returns.** If you cannot describe "
 
 ---
 
-## 6. Mandatory Wiring Inventory in Every Task (Guarding Against Mechanism A)
+## 6. Mandatory Wiring Proof in Every Task (Guarding Against Mechanism A)
 
-For **every** new API, flag, or field, the task document must provide a wiring table:
+For **every** new API, flag, or field, the task document must name — inside the
+relevant Step and in its `Done when` checklist — the **production caller** and
+the **assembly-layer (seam) test** that exercises it
+(e.g. "`UiTree::dispatch` ← called by `DawnUiShell::handle_with`, proven by
+`window_drag_in_shell_...`").
 
-| API / Field | Who Calls in Production | Assembly Layer Test | Notes |
-| :--- | :--- | :--- | :--- |
-| `UiTree::dispatch` | `DawnUiShell::handle_with` | `window_drag_in_shell_...` | If this cell is empty ⇒ NOT DONE |
-
-Leaving "Who Calls" blank is unacceptable, unless the API is an **intentionally exposed public library API** (explicitly marked "public API for FEAT-XX").
+A new API/field with no named production caller is **NOT DONE**, unless it is
+an **intentionally exposed public library API** (explicitly marked
+"public API for FEAT-XX" in the task document).
 
 ---
 
@@ -102,8 +104,8 @@ A task is considered complete only when **all** of the following hold true:
 
 - [ ] `cargo clippy -p <crate> --all-targets -- -D warnings` is clean; `cargo fmt -p <crate> -- --check` is clean for the crate within scope.
 - [ ] `cargo test --workspace` passes 100%.
-- [ ] All 5 DoD questions (§2) are answered with concrete evidence in the task document.
-- [ ] Wiring Inventory (§6) has zero blank cells.
+- [ ] All 5 DoD questions (§2) are answered with concrete evidence through the task document's `Done when` checklist.
+- [ ] Wiring proof (§6): every new API/field names its production caller and seam test.
 - [ ] Every AC references a **specific test name** verifying it (not just "verified").
 - [ ] End-to-end artifacts (images, logs, measurements) are regenerated and **compared against expectations** — not merely "ran without crashing".
 - [ ] No untracked `TODO`, `todo!()`, or `unimplemented!()` items remain without a target task.
@@ -138,50 +140,21 @@ A task is considered complete only when **all** of the following hold true:
 
 ---
 
-## 11. Review Finding Triage (MANDATORY)
+## 11. Review Finding Triage — Moved
 
-> **Enacted `2026-11-11`.** A review that only lists findings is **not a deliverable**. Every review
-> report must end with a triage section that allocates the findings to tasks (or rejects them with
-> evidence).
+This gate defines quality rules, not review workflow. Review triage is
+specified exactly once, in the review documents:
 
-### 11.1 Rules
+- **Allocation & naming** (severity → task, three-group IDs):
+  [`docs/02_TASK_EXECUTION_FRAMEWORK.md`](02_TASK_EXECUTION_FRAMEWORK.md) section 6.
+- **Task review triage** (one completed task):
+  [`docs/03_REVIEW_PROCESS.md`](03_REVIEW_PROCESS.md).
+- **Feature review triage** (a whole feature, incl. the review record):
+  [`docs/04_FEATURE_REVIEW_PROCESS.md`](04_FEATURE_REVIEW_PROCESS.md).
 
-1. **Validate first.** Re-read the cited code and re-disassemble every binary claim from the canonical
-   binary. A finding that does not reproduce is **Invalid** and receives no task.
-2. **HIGH and MEDIUM become tasks.** Each High/Critical and each Medium finding gets its own
-   `docs/tasks/FEAT-XX/Task-XX-YY-ZZ.md`.
-3. **LOW is one batch task.** All Low findings from the same review are consolidated into exactly one
-   `Task-XX-YY-ZZ.md`; do not create one task per Low item.
-4. **Naming.** `Task-XX-YY-ZZ.md` / `TASK-XX-YY-ZZ` / `TODO(FEAT-XX-YY-ZZ)` — **exactly three numeric
-   groups**. `XX-YY` is the feature-level task (`Task-11-05`) and `ZZ` is the next free zero-padded
-   sequence in that family. Reviewing a sub-task does **not** add a fourth group: a review of
-   `Task-11-05-05` allocates `Task-11-05-15`, never `Task-11-05-05-01`; the reviewed sub-task goes in
-   `Parent Task`. The primary task keeps its number.
-5. **Triage table.** The review must contain: finding ID → verdict → evidence → task link (or
-   rejection evidence), plus the recommended execution order and any shared-struct sequencing.
-6. **Index updates.** Update the feature `INDEX.md`, `MASTER_TASK_INDEX.md`, and the reviewed task's
-   dated log. A finding is closed only when its task is `[x]`.
-7. **Caveats are explicit.** "Valid with caveat" must name the open unknown (U-n) and the task that
-   owns it; it must not silently upgrade a candidate semantic (e.g. money) to a fact.
-8. **Deferred sub-items need a downstream task.** A task may complete with a documented deferral only
-   when the deferral has a named target task and a `TODO(FEAT-XX-YY-ZZ)` anchor.
-9. **Doc/comment-only findings are fixed in-review.** A finding that requires no code change
-   (documentation, task/review text, code comments, log wording) is fixed immediately by the reviewer
-   in the review commit and recorded in the triage table as `Fixed in-review`; no sub-task is created
-   and the task counts do not move.
-10. **Keep review-derived task docs concise.** A `Task-XX-YY-ZZ.md` carries the finding traceability
-    only; the fix-review verdict is recorded once, dated, in the reviewed task's execution log — not
-    retold as a verdict section inside the new task.
-
-### 11.2 Minimum Review Deliverables
-
-| Artifact | Required content |
-| :--- | :--- |
-| `REVIEW-Task-XX-YY.md` | Findings + §Triage (verdicts, task links, execution order) |
-| `Task-XX-YY-ZZ.md` | Review traceability, binary evidence, scope, AC, DoD evidence |
-| `FEAT-XX/INDEX.md` | One compact row per task (ID, short title, link, current status), aggregate counts, dependency/ownership links to task docs; no task/review results |
-| `MASTER_TASK_INDEX.md` | Correct totals (primary + sub-tasks) |
-
-See [`docs/02_TASK_EXECUTION_FRAMEWORK.md`](02_TASK_EXECUTION_FRAMEWORK.md) §6 for the allocation and
-naming details, and [`docs/tasks/TASK_TEMPLATE.md`](tasks/TASK_TEMPLATE.md) §7 for the sub-task
-template variant.
+Two rules from the former text remain normative here because they are
+quality rules, not workflow: a finding that does not reproduce against the
+code or the canonical binary is **Invalid** and receives no task; and a
+"Valid with caveat" verdict must name the open unknown (`U-n`) and its
+owning task — it must never silently upgrade a candidate semantic
+(e.g. money) to a fact.
