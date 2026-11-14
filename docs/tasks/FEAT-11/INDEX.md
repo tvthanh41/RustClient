@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 76 | 67 | 0 | 9 |
+| 76 | 68 | 0 | 8 |
 
 Counts include primary tasks and sub-tasks. Update existing rows/counts; do not append task results, review summaries, test output, or status histories.
 
@@ -104,7 +104,7 @@ Counts include primary tasks and sub-tasks. Update existing rows/counts; do not 
 | [TASK-11-06-46](Task-11-06-46.md) | Custom-camp spawn default and table reset | [x] Completed |
 | [TASK-11-06-47](Task-11-06-47.md) | Fresh-spawn relation gate controls | [x] Completed |
 | [TASK-11-06-48](Task-11-06-48.md) | Existing-update delivery controls | [x] Completed |
-| [TASK-11-06-49](Task-11-06-49.md) | Player prerequisite for the kind-12 target gate | [ ] Planned |
+| [TASK-11-06-49](Task-11-06-49.md) | Player prerequisite for the kind-12 target gate | [x] Completed |
 
 ## Dependency and ownership navigation
 
