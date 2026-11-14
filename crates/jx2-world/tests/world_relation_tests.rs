@@ -2836,3 +2836,342 @@ fn custom_camp_relation_uses_authoritative_inputs() {
         "local controller present must block numeric custom conclusions"
     );
 }
+
+#[test]
+fn custom_camp_packets_reach_relation() {
+    use jx2_protocol::dispatcher::{ProtocolDispatcher, ServerPacket};
+    use jx2_protocol::npc::{
+        S2cCustomCampPairSync, S2cNpcCustomCampSync, S2cNpcRemoveSync, S2cSyncWorld,
+    };
+    use jx2_protocol::{EncodePacket, PacketWriter};
+    use jx2_world::{NpcTemplateTable, RelationRaw, WorldState, WorldSyncHandler};
+
+    fn decode_wire<P: EncodePacket>(
+        dispatcher: &mut ProtocolDispatcher,
+        packet: &P,
+    ) -> ServerPacket {
+        let mut writer = PacketWriter::new();
+        packet.encode(&mut writer).expect("encode S2C packet");
+        dispatcher
+            .decode_s2c(writer.as_slice())
+            .expect("decode S2C packet")
+    }
+
+    let ctx = RelationContext::without_peace();
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+    let mut sync = WorldSyncHandler::new();
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    let sync_world = decode_wire(
+        &mut dispatcher,
+        &S2cSyncWorld {
+            subworld_id: 1,
+            region_id: 0,
+            weather: 0,
+            reserved: [0; 4],
+        },
+    );
+    sync.handle_packet(&mut world, &sync_world, 0);
+
+    // 1. Send 0x88 before either entity exists to rule out an entity-existence guard.
+    let pre_insert = decode_wire(
+        &mut dispatcher,
+        &S2cCustomCampPairSync {
+            key1: 711,
+            key2: 722,
+            value: 4,
+        },
+    );
+    sync.handle_packet(&mut world, &pre_insert, 1);
+
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet_with_custom(5003, 0, 1, 0, 0, [0; 5], 0, 711),
+        2,
+    );
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet_with_custom(5004, 0, 5, 0, 0, [0; 5], 0, 722),
+        3,
+    );
+    let pre_viewer = world.get_by_dw_id(5003).expect("pre_viewer spawned");
+    let pre_target = world.get_by_dw_id(5004).expect("pre_target spawned");
+    assert_eq!(
+        world.evaluate_relation(Some(pre_viewer), Some(pre_target), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x4)),
+        "0x88 sent before entity spawn must still take effect"
+    );
+
+    // Primary fixture pair: absent before 0x88, then asymmetric insert (111,222)=4.
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet_with_custom(5001, 0, 1, 0, 0, [0; 5], 0, 111),
+        4,
+    );
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet_with_custom(5002, 0, 5, 0, 0, [0; 5], 0, 222),
+        5,
+    );
+    let viewer_key = world.get_by_dw_id(5001).expect("viewer spawned");
+    let target_key = world.get_by_dw_id(5002).expect("target spawned");
+    assert!(
+        matches!(
+            world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+            RelationOutcome::ConservativeUnknown { .. }
+        ),
+        "without 0x88 insert, forward relation must stay unknown"
+    );
+
+    let insert_111_222 = decode_wire(
+        &mut dispatcher,
+        &S2cCustomCampPairSync {
+            key1: 111,
+            key2: 222,
+            value: 4,
+        },
+    );
+    sync.handle_packet(&mut world, &insert_111_222, 6);
+    assert_eq!(
+        world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x4)),
+    );
+    assert!(
+        matches!(
+            world.evaluate_relation(Some(target_key), Some(viewer_key), &ctx),
+            RelationOutcome::ConservativeUnknown { .. }
+        ),
+        "reverse pair (222,111) must remain absent/unknown"
+    );
+
+    // 2. Signed 0x88 mutations: 0 -> 4 -> 8 -> -1 -> absent 0/-5 -> restore 4.
+    let overwrite_zero = decode_wire(
+        &mut dispatcher,
+        &S2cCustomCampPairSync {
+            key1: 111,
+            key2: 222,
+            value: 0,
+        },
+    );
+    sync.handle_packet(&mut world, &overwrite_zero, 7);
+    assert_eq!(world.custom_camp_table().query(111, 222), 0);
+    assert!(matches!(
+        world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+        RelationOutcome::ConservativeUnknown { .. }
+    ));
+
+    sync.handle_packet(&mut world, &insert_111_222, 8);
+    assert_eq!(world.custom_camp_table().query(111, 222), 4);
+    assert_eq!(
+        world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x4)),
+    );
+
+    let overwrite_eight = decode_wire(
+        &mut dispatcher,
+        &S2cCustomCampPairSync {
+            key1: 111,
+            key2: 222,
+            value: 8,
+        },
+    );
+    sync.handle_packet(&mut world, &overwrite_eight, 9);
+    assert_eq!(world.custom_camp_table().query(111, 222), 8);
+    assert!(matches!(
+        world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+        RelationOutcome::ConservativeUnknown { .. }
+    ));
+
+    let delete_neg = decode_wire(
+        &mut dispatcher,
+        &S2cCustomCampPairSync {
+            key1: 111,
+            key2: 222,
+            value: -1,
+        },
+    );
+    sync.handle_packet(&mut world, &delete_neg, 10);
+    assert_eq!(world.custom_camp_table().query(111, 222), 1);
+    assert!(matches!(
+        world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+        RelationOutcome::ConservativeUnknown { .. }
+    ));
+
+    let absent_neg = decode_wire(
+        &mut dispatcher,
+        &S2cCustomCampPairSync {
+            key1: 111,
+            key2: 222,
+            value: -5,
+        },
+    );
+    sync.handle_packet(&mut world, &overwrite_zero, 11);
+    sync.handle_packet(&mut world, &absent_neg, 12);
+    assert_eq!(world.custom_camp_table().query(111, 222), 1);
+
+    sync.handle_packet(&mut world, &insert_111_222, 13);
+    assert_eq!(
+        world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x4)),
+    );
+
+    // 3. 0x89 changes target custom key 222 -> 333 -> 222 without altering camp/current_camp.
+    let target_to_333 = decode_wire(
+        &mut dispatcher,
+        &S2cNpcCustomCampSync {
+            id: 5002,
+            custom_camp: 333,
+        },
+    );
+    sync.handle_packet(&mut world, &target_to_333, 14);
+    assert!(matches!(
+        world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+        RelationOutcome::ConservativeUnknown { .. }
+    ));
+    let target_entity = world.get(target_key).expect("target entity");
+    assert_eq!(target_entity.camp, 5);
+    assert_eq!(target_entity.current_camp, 5);
+    assert!(matches!(
+        world.evaluate_relation(Some(target_key), Some(viewer_key), &ctx),
+        RelationOutcome::ConservativeUnknown { .. }
+    ));
+
+    let target_to_222 = decode_wire(
+        &mut dispatcher,
+        &S2cNpcCustomCampSync {
+            id: 5002,
+            custom_camp: 222,
+        },
+    );
+    sync.handle_packet(&mut world, &target_to_222, 15);
+    assert_eq!(
+        world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x4)),
+    );
+
+    // 4. 0x89 stores observed zero (kind-0 target and standing kind-12 target).
+    let target_to_zero = decode_wire(
+        &mut dispatcher,
+        &S2cNpcCustomCampSync {
+            id: 5002,
+            custom_camp: 0,
+        },
+    );
+    sync.handle_packet(&mut world, &target_to_zero, 16);
+    assert_eq!(
+        world.get(target_key).expect("target entity").custom_camp,
+        Some(0)
+    );
+    sync.handle_packet(&mut world, &target_to_222, 17);
+
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet_with_custom(5005, 12, 5, 0, 0, [0; 5], 0, 222),
+        18,
+    );
+    let kind12_key = world.get_by_dw_id(5005).expect("kind-12 target spawned");
+    assert_eq!(
+        world.evaluate_relation(Some(viewer_key), Some(kind12_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x4)),
+    );
+    let kind12_to_zero = decode_wire(
+        &mut dispatcher,
+        &S2cNpcCustomCampSync {
+            id: 5005,
+            custom_camp: 0,
+        },
+    );
+    sync.handle_packet(&mut world, &kind12_to_zero, 19);
+    assert_eq!(
+        world.get(kind12_key).expect("kind-12 entity").custom_camp,
+        Some(0)
+    );
+    assert_eq!(
+        world.evaluate_relation(Some(viewer_key), Some(kind12_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x40)),
+        "standing kind-12 target with custom 0 must route 0x4 -> 0x40"
+    );
+
+    // 5. Unknown ID and removed/stale ID leave entities and table untouched.
+    let count_before = world.entity_count();
+    let unknown_id_sync = decode_wire(
+        &mut dispatcher,
+        &S2cNpcCustomCampSync {
+            id: 9999,
+            custom_camp: 444,
+        },
+    );
+    sync.handle_packet(&mut world, &unknown_id_sync, 20);
+    assert_eq!(world.entity_count(), count_before);
+    assert!(world.get_by_dw_id(9999).is_none());
+    assert_eq!(world.custom_camp_table().query(111, 222), 4);
+    assert_eq!(
+        world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x4)),
+    );
+
+    let remove_kind12 = decode_wire(&mut dispatcher, &S2cNpcRemoveSync { id: 5005 });
+    sync.handle_packet(&mut world, &remove_kind12, 21);
+    assert!(world.get_by_dw_id(5005).is_none());
+    let stale_id_sync = decode_wire(
+        &mut dispatcher,
+        &S2cNpcCustomCampSync {
+            id: 5005,
+            custom_camp: 777,
+        },
+    );
+    sync.handle_packet(&mut world, &stale_id_sync, 22);
+    assert!(world.get_by_dw_id(5005).is_none());
+    assert!(world.get(kind12_key).is_none());
+    assert_eq!(
+        world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x4)),
+    );
+
+    // 6. Local player ID: 0x89 writes value including zero without local-player exclusion;
+    // Task-35 local-controller precedence still gates evaluate_relation.
+    assert!(world.set_local_player(viewer_key));
+    let local_to_555 = decode_wire(
+        &mut dispatcher,
+        &S2cNpcCustomCampSync {
+            id: 5001,
+            custom_camp: 555,
+        },
+    );
+    sync.handle_packet(&mut world, &local_to_555, 23);
+    assert_eq!(
+        world.get(viewer_key).expect("local viewer").custom_camp,
+        Some(555)
+    );
+    let local_to_zero = decode_wire(
+        &mut dispatcher,
+        &S2cNpcCustomCampSync {
+            id: 5001,
+            custom_camp: 0,
+        },
+    );
+    sync.handle_packet(&mut world, &local_to_zero, 24);
+    assert_eq!(
+        world.get(viewer_key).expect("local viewer").custom_camp,
+        Some(0)
+    );
+    let local_to_111 = decode_wire(
+        &mut dispatcher,
+        &S2cNpcCustomCampSync {
+            id: 5001,
+            custom_camp: 111,
+        },
+    );
+    sync.handle_packet(&mut world, &local_to_111, 25);
+    assert_eq!(
+        world.get(viewer_key).expect("local viewer").custom_camp,
+        Some(111)
+    );
+    assert!(
+        matches!(
+            world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+            RelationOutcome::ConservativeUnknown { .. }
+        ),
+        "local controller present must keep Task-35 ConservativeUnknown precedence"
+    );
+}

@@ -1,4 +1,4 @@
-//! World entity network synchronization (`0x22..0x2a`, `0x40`, `0x6d`, `0x7e`).
+//! World entity network synchronization (`0x22..0x2a`, `0x40`, `0x6d`, `0x7e`, `0x88`, `0x89`).
 //!
 //! Consumes the typed [`ServerPacket`]s decoded by `jx2-protocol` and
 //! mutates [`WorldState`]/`KSubWorld`.
@@ -10,8 +10,9 @@ use std::collections::HashMap;
 use jx2_protocol::dispatcher::ServerPacket;
 use jx2_protocol::npc::{
     initial_doing_from_state_byte, C2sNpcRequest, NpcMinFlags, NpcNormalEquipRaw,
-    S2cNpcCommandSync, S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync,
-    S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos, S2cSyncWorld,
+    S2cCustomCampPairSync, S2cNpcCommandSync, S2cNpcCustomCampSync, S2cNpcDeathSync, S2cNpcMedSync,
+    S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync,
+    S2cNpcSyncWithoutPos, S2cSyncWorld,
 };
 use jx2_protocol::player::{RoleSex, S2cPlayerNormalSync};
 use jx2_render::coords::{mps_to_map, WorldMpsCoord};
@@ -225,6 +226,8 @@ impl WorldSyncHandler {
             ServerPacket::NpcCommandSync(p) => self.on_npc_command_sync(world, p),
             ServerPacket::NpcRemoveSync(p) => self.on_npc_remove_sync(world, p),
             ServerPacket::NpcDeathSync(p) => self.on_npc_death_sync(world, p),
+            ServerPacket::CustomCampPairSync(p) => self.on_custom_camp_pair_sync(world, p),
+            ServerPacket::NpcCustomCampSync(p) => self.on_npc_custom_camp_sync(world, p),
             _ => {}
         }
     }
@@ -237,6 +240,16 @@ impl WorldSyncHandler {
     /// `0x22` `S2C_SyncWorld`: resets entities, switches map, and stores weather.
     fn on_sync_world(&mut self, world: &mut WorldState, p: &S2cSyncWorld) {
         world.sync_world(p.subworld_id, p.region_id, p.weather);
+    }
+
+    /// S2C 0x88: VA 0x004ed4a0 forwards ordered keys and signed value to VA 0x005b5290.
+    fn on_custom_camp_pair_sync(&mut self, world: &mut WorldState, p: &S2cCustomCampPairSync) {
+        world.update_custom_camp_entry(p.key1, p.key2, p.value);
+    }
+
+    /// S2C 0x89: VA 0x004ed547 stores packet +0x5 in resolved NPC +0xb0.
+    fn on_npc_custom_camp_sync(&mut self, world: &mut WorldState, p: &S2cNpcCustomCampSync) {
+        let _ = world.set_custom_camp_by_dw_id(p.id, p.custom_camp);
     }
 
     /// `0x23` `S2C_PlayerNormalSync`: creates or binds local player and applies login position,
@@ -441,7 +454,7 @@ impl WorldSyncHandler {
         entity.camp = p.camp;
         entity.current_camp = current_camp_from_camp(p.camp);
         // Custom camp ID: aux_c7 writes custom camp ID (Some indicates received).
-        // `TODO(FEAT-11-06-34)`: second producer and lifecycle tracking.
+        // `TODO(FEAT-11-06-46)`: spawn-default and pair-table lifecycle tracking.
         entity.custom_camp = Some(p.aux_c7);
         // 0x24 extracts position and dir; life_percent stays untouched.
         entity.dir = p.position.dir & 0x3F;

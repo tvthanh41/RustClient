@@ -505,16 +505,15 @@ impl WorldState {
         &self.custom_camps
     }
 
-    /// Mutates the shared ordered-pair custom-camp lookup: negative `value` deletes,
-    /// non-negative updates existing, positive inserts new.
-    /// Wire opcode dispatch is tracked under `TODO(FEAT-11-06-34)`.
+    /// S2C 0x88 (VA 0x004ed4a0 -> 0x005b5290) mutates the shared ordered-pair table.
+    /// Negative values delete existing entries; zero/nonnegative overwrite existing;
+    /// only positive values insert absent pairs. No entity lookup is required.
     pub fn update_custom_camp_entry(&mut self, key1: u32, key2: u32, value: i32) {
         self.custom_camps.update(key1, key2, value);
     }
 
-    /// Writes custom camp `value` for the entity identified by `dw_id`.
-    /// Returns `false` when the entity is missing/stale.
-    /// Wire opcode dispatch is tracked under `TODO(FEAT-11-06-34)`.
+    /// S2C 0x89 (VA 0x004ed547) writes NPC +0xb0 for a resolved dw_id, including zero.
+    /// Returns false for a missing/stale entity; does not create an entity or exclude local players.
     pub fn set_custom_camp_by_dw_id(&mut self, dw_id: u32, value: u32) -> bool {
         let Some(key) = self.by_dw_id.get(&dw_id).copied() else {
             return false;
