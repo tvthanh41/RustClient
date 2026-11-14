@@ -180,9 +180,7 @@ pub enum RelationOutcome {
     /// Binary-observed raw return.
     Raw(RelationRaw),
     /// Unresolved input or downstream branch.
-    ConservativeUnknown {
-        reason: &'static str,
-    },
+    ConservativeUnknown { reason: &'static str },
 }
 
 impl RelationOutcome {
