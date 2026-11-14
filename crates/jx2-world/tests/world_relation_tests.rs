@@ -2478,37 +2478,6 @@ fn relation_owner_backpatch_requires_player_kind() {
     }
 }
 
-/// TASK-11-06-34: custom-camp and remaining kind routing through the
-/// packet-to-relation seam.
-///
-/// Canonical binary: `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`,
-/// `19,681,280` bytes, SHA-256
-/// `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`
-/// (private-server repack, not official VNG rules).
-///
-/// Verified branches (observed instructions, derived Rust equivalence):
-/// - `0x24` `+0xc7` -> `[npc+0xb0]` (`VA 0x004e373a..0x004e3740`, 32-bit DWORD,
-///   no nonzero guard);
-/// - second `+0xb0` writer (`VA 0x004ed4e0..0x004ed54d`, packet `+0x5`, DWORD);
-/// - ordered-pair lookup `0x005b5220` (`table 0x00a64e8c`): either key zero ->
-///   literal `1`, found entry returns `[eax+0x8]`, absent ordered pair -> `1`;
-/// - mutation `0x005b5290` via `0x004ed4a0` (packet `+0x1/+0x5/+0x9`):
-///   existing + negative deletes, zero/nonnegative overwrites; absent +
-///   positive inserts, zero/negative does nothing;
-/// - custom result `4` -> target-doing gate (`VA 0x00493f35`: `0x10` if target
-///   doing `5`/`6`, else `0x4`); result `8` -> conditional peace
-///   (`VA 0x00493edd`, Task 36); other results continue to kind/social routing;
-/// - target kind `12` -> kind-`6` gate only for a resolved `Player` viewer
-///   (`VA 0x00493a48..0x00493a86` -> `0x00493fcb`; non-player viewers continue
-///   to `Task-11-06-35`; see the `2026-11-14` addendum in
-///   `docs/evidence/custom-camp-relation-routing.md`);
-/// - `Player`-viewer vs kind `0..=4` -> conditional peace entry (Task 36);
-/// - both-nonzero `Player` camps continue (no equality-based Ally/Enemy rule);
-/// - local-controller/team/flag predicates (`VA 0x0049396d..0x00493a05`,
-///   Task 35) own precedence when a local controller exists.
-///
-/// Fixture IDs/values below (`111/222/333/444`, `(111,222)=4`) are test inputs
-/// exercising verified update/query semantics, not a recovered static dataset.
 #[test]
 fn custom_camp_relation_uses_authoritative_inputs() {
     use jx2_protocol::dispatcher::ServerPacket;
@@ -3653,20 +3622,6 @@ fn custom_camp_lifecycle_follows_binary() {
     }
 }
 
-/// TASK-11-06-49: the target-kind-12 gate requires a resolved player viewer.
-///
-/// Canonical binary: `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`,
-/// `19,681,280` bytes, SHA-256
-/// `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`.
-///
-/// Proves through the production caller `WorldState::evaluate_relation ->
-/// evaluate_verified_prefix_with_lookup` that only resolved viewer kind 5
-/// reaches the target-kind-12 gate at `VA 0x00493fcb`
-/// (`VA 0x00493a48..0x00493a86`; see the `2026-11-14` addendum in
-/// `docs/evidence/custom-camp-relation-routing.md`). Custom result 4 keeps its
-/// earlier precedence for every viewer kind; result 8 stays in conditional
-/// peace (Task-36); any other non-player fallthrough continues to the Task-35
-/// tail.
 #[test]
 fn custom_camp_kind12_requires_player_viewer() {
     use jx2_protocol::dispatcher::{ProtocolDispatcher, ServerPacket};
