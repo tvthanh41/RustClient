@@ -2498,7 +2498,10 @@ fn relation_owner_backpatch_requires_player_kind() {
 /// - custom result `4` -> target-doing gate (`VA 0x00493f35`: `0x10` if target
 ///   doing `5`/`6`, else `0x4`); result `8` -> conditional peace
 ///   (`VA 0x00493edd`, Task 36); other results continue to kind/social routing;
-/// - target kind `12` -> kind-`6` gate (`VA 0x00493a7d` -> `0x00493fcb`);
+/// - target kind `12` -> kind-`6` gate only for a resolved `Player` viewer
+///   (`VA 0x00493a48..0x00493a86` -> `0x00493fcb`; non-player viewers continue
+///   to `Task-11-06-35`; see the `2026-11-14` addendum in
+///   `docs/evidence/custom-camp-relation-routing.md`);
 /// - `Player`-viewer vs kind `0..=4` -> conditional peace entry (Task 36);
 /// - both-nonzero `Player` camps continue (no equality-based Ally/Enemy rule);
 /// - local-controller/team/flag predicates (`VA 0x0049396d..0x00493a05`,
@@ -2772,24 +2775,32 @@ fn custom_camp_relation_uses_authoritative_inputs() {
         "zero custom key queries as 1 and continues routing"
     );
 
-    // Remaining kind routes: target kind 12 reaches the kind-6 gate.
-    // Viewer kind 0 avoids substitution so the kind-12 gate itself decides.
+    // Remaining kind routes: target kind 12 reaches the kind-6 gate only for
+    // a resolved player viewer (VA 0x00493a48..0x00493a86 -> 0x00493fcb; see
+    // the 2026-11-14 addendum in docs/evidence/custom-camp-relation-routing.md).
+    // Viewer kind 0 avoids substitution but continues to the Task-35 tail.
     let mut kind12_target = test_entity(NpcKind::Other(12), NpcDoing::Stand, 0xC007);
     kind12_target.camp = 5;
     kind12_target.custom_camp = Some(222);
     let mut kind12_viewer = test_entity(NpcKind::CombatNpc, NpcDoing::Stand, 0xC008);
     kind12_viewer.camp = 1;
     kind12_viewer.custom_camp = Some(111);
-    assert_eq!(
-        evaluate_verified_prefix(Some(&kind12_viewer), Some(&kind12_target), &ctx),
-        RelationOutcome::Raw(RelationRaw(0x40)),
-        "standing kind-12 target must return 0x40 via the kind-6 gate"
+    assert!(
+        matches!(
+            evaluate_verified_prefix(Some(&kind12_viewer), Some(&kind12_target), &ctx),
+            RelationOutcome::ConservativeUnknown { reason }
+                if reason == "beyond Task-34 scope; Task-11-06-35 owns continuation"
+        ),
+        "non-player viewer with kind-12 target must continue to Task-35 tail, not 0x40"
     );
     kind12_target.doing = NpcDoing::Death;
-    assert_eq!(
-        evaluate_verified_prefix(Some(&kind12_viewer), Some(&kind12_target), &ctx),
-        RelationOutcome::Raw(RelationRaw(0x10)),
-        "defeated kind-12 target must return 0x10"
+    assert!(
+        matches!(
+            evaluate_verified_prefix(Some(&kind12_viewer), Some(&kind12_target), &ctx),
+            RelationOutcome::ConservativeUnknown { reason }
+                if reason == "beyond Task-34 scope; Task-11-06-35 owns continuation"
+        ),
+        "defeated kind-12 target with non-player viewer must continue to Task-35 tail, not 0x10"
     );
 
     // Player viewer vs kind 0..=4 enters conditional peace (Task 36 owns it).
@@ -3086,10 +3097,16 @@ fn custom_camp_packets_reach_relation() {
         world.get(kind12_key).expect("kind-12 entity").custom_camp,
         Some(0)
     );
-    assert_eq!(
-        world.evaluate_relation(Some(viewer_key), Some(kind12_key), &ctx),
-        RelationOutcome::Raw(RelationRaw(0x40)),
-        "standing kind-12 target with custom 0 must route 0x4 -> 0x40"
+    // The kind-0 viewer never reaches the player-only kind-12 gate
+    // (VA 0x00493a48..0x00493a86; evidence addendum 2026-11-14): the
+    // zero-key lookup continues to the Task-35 tail.
+    assert!(
+        matches!(
+            world.evaluate_relation(Some(viewer_key), Some(kind12_key), &ctx),
+            RelationOutcome::ConservativeUnknown { reason }
+                if reason == "beyond Task-34 scope; Task-11-06-35 owns continuation"
+        ),
+        "standing kind-12 target with custom 0 and non-player viewer must continue to Task-35 tail, not 0x40"
     );
 
     // 5. Unknown ID and removed/stale ID leave entities and table untouched.
@@ -3481,7 +3498,10 @@ fn custom_camp_lifecycle_follows_binary() {
         RelationOutcome::Raw(RelationRaw(0x4)),
     );
 
-    // 3. Observed zero control on standing kind-12 target -> Some(0), lookup 1, raw 0x40.
+    // 3. Observed zero control on standing kind-12 target -> Some(0), lookup 1.
+    // The kind-0 viewer never reaches the player-only kind-12 gate
+    // (VA 0x00493a48..0x00493a86; evidence addendum 2026-11-14), so the
+    // zero-key lookup continues to the Task-35 tail.
     let set_target_zero = decode_wire(
         &mut dispatcher,
         &S2cNpcCustomCampSync {
@@ -3495,9 +3515,13 @@ fn custom_camp_lifecycle_follows_binary() {
         Some(0)
     );
     assert_eq!(world.custom_camp_table().query(111, 0), 1);
-    assert_eq!(
-        world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
-        RelationOutcome::Raw(RelationRaw(0x40)),
+    assert!(
+        matches!(
+            world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+            RelationOutcome::ConservativeUnknown { reason }
+                if reason == "beyond Task-34 scope; Task-11-06-35 owns continuation"
+        ),
+        "zero-key kind-12 target with non-player viewer must continue to Task-35 tail, not 0x40"
     );
 
     // 4. Remote 0x29 removal and fresh generation retain shared pair entry.
@@ -3519,9 +3543,16 @@ fn custom_camp_lifecycle_follows_binary() {
     let respawned_key = world.get_by_dw_id(6002).expect("respawned target");
     assert_ne!(respawned_key, target_key);
     assert!(world.get(target_key).is_none());
-    assert_eq!(
-        world.evaluate_relation(Some(viewer_key), Some(respawned_key), &ctx),
-        RelationOutcome::Raw(RelationRaw(0x40)),
+    // Absent (111,333) pair with the kind-0 viewer continues to the Task-35
+    // tail: the kind-12 gate requires a resolved player viewer
+    // (evidence addendum 2026-11-14).
+    assert!(
+        matches!(
+            world.evaluate_relation(Some(viewer_key), Some(respawned_key), &ctx),
+            RelationOutcome::ConservativeUnknown { reason }
+                if reason == "beyond Task-34 scope; Task-11-06-35 owns continuation"
+        ),
+        "absent-pair kind-12 target with non-player viewer must continue to Task-35 tail, not 0x40"
     );
 
     sync.handle_packet(&mut world, &set_target_222, 13);
@@ -3619,5 +3650,188 @@ fn custom_camp_lifecycle_follows_binary() {
         let new_key = world.get_by_dw_id(id).expect("recreated recycling probe");
         assert_ne!(new_key, old_key);
         assert_eq!(world.get(new_key).unwrap().custom_camp, Some(0));
+    }
+}
+
+/// TASK-11-06-49: the target-kind-12 gate requires a resolved player viewer.
+///
+/// Canonical binary: `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`,
+/// `19,681,280` bytes, SHA-256
+/// `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`.
+///
+/// Proves through the production caller `WorldState::evaluate_relation ->
+/// evaluate_verified_prefix_with_lookup` that only resolved viewer kind 5
+/// reaches the target-kind-12 gate at `VA 0x00493fcb`
+/// (`VA 0x00493a48..0x00493a86`; see the `2026-11-14` addendum in
+/// `docs/evidence/custom-camp-relation-routing.md`). Custom result 4 keeps its
+/// earlier precedence for every viewer kind; result 8 stays in conditional
+/// peace (Task-36); any other non-player fallthrough continues to the Task-35
+/// tail.
+#[test]
+fn custom_camp_kind12_requires_player_viewer() {
+    use jx2_protocol::dispatcher::{ProtocolDispatcher, ServerPacket};
+    use jx2_protocol::npc::S2cSyncWorld;
+    use jx2_world::{NpcTemplateTable, RelationRaw, WorldState, WorldSyncHandler};
+
+    const TASK35_TAIL: &str = "beyond Task-34 scope; Task-11-06-35 owns continuation";
+    const TASK36_PEACE: &str = "conditional peace block owned by Task-11-06-36";
+
+    fn apply_0x88(
+        sync: &mut WorldSyncHandler,
+        world: &mut WorldState,
+        dispatcher: &mut ProtocolDispatcher,
+        key1: u32,
+        key2: u32,
+        value: i32,
+        tick: u64,
+    ) {
+        let mut bytes = Vec::with_capacity(13);
+        bytes.push(0x88);
+        bytes.extend_from_slice(&key1.to_le_bytes());
+        bytes.extend_from_slice(&key2.to_le_bytes());
+        bytes.extend_from_slice(&value.to_le_bytes());
+        let packet: ServerPacket = dispatcher
+            .decode_s2c(&bytes)
+            .expect("literal 0x88 frame must decode");
+        sync.handle_packet(world, &packet, tick);
+    }
+
+    let ctx = RelationContext::without_peace();
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+    let mut sync = WorldSyncHandler::new();
+    let mut dispatcher = ProtocolDispatcher::new();
+    let mut tick = 0u64;
+
+    sync.handle_packet(
+        &mut world,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 1,
+            region_id: 0,
+            weather: 0,
+            reserved: [0; 4],
+        }),
+        tick,
+    );
+    tick += 1;
+
+    // Distinct standing viewers with raw kinds 0/5/12 and one kind-12 target.
+    // All customs are known nonzero; no ordered pair is inserted yet. The
+    // player viewer keeps a nonzero camp.
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet_with_custom(7001, 0, 1, 0, 0, [0; 5], 0, 111),
+        tick,
+    );
+    tick += 1;
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet_with_custom(7002, 5, 1, 0, 0, [0; 5], 0, 111),
+        tick,
+    );
+    tick += 1;
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet_with_custom(7003, 12, 1, 0, 0, [0; 5], 0, 111),
+        tick,
+    );
+    tick += 1;
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet_with_custom(7004, 12, 5, 0, 0, [0; 5], 0, 222),
+        tick,
+    );
+    tick += 1;
+
+    let viewer0_key = world.get_by_dw_id(7001).expect("kind-0 viewer spawned");
+    let viewer5_key = world.get_by_dw_id(7002).expect("player viewer spawned");
+    let viewer12_key = world.get_by_dw_id(7003).expect("kind-12 viewer spawned");
+    let target_key = world.get_by_dw_id(7004).expect("kind-12 target spawned");
+    assert_eq!(
+        world.get(viewer0_key).expect("kind-0 viewer").custom_camp,
+        Some(111)
+    );
+    assert_eq!(
+        world.get(viewer5_key).expect("player viewer").custom_camp,
+        Some(111)
+    );
+    assert_eq!(
+        world.get(viewer5_key).expect("player viewer").camp,
+        1,
+        "player viewer keeps a nonzero camp"
+    );
+    assert_eq!(
+        world.get(viewer12_key).expect("kind-12 viewer").custom_camp,
+        Some(111)
+    );
+    assert_eq!(
+        world.get(target_key).expect("kind-12 target").custom_camp,
+        Some(222)
+    );
+    assert_eq!(world.custom_camp_table().query(111, 222), 1);
+    // Set standing explicitly: the spawn state_byte encoding is not used to
+    // infer doing states in this focused evaluator control.
+    for key in [viewer0_key, viewer5_key, viewer12_key, target_key] {
+        world.get_mut(key).expect("spawned entity").doing = NpcDoing::Stand;
+    }
+
+    // Absent pair (lookup 1): only the player viewer reaches the kind-12 gate.
+    for doing in [NpcDoing::Stand, NpcDoing::Death, NpcDoing::Corpse] {
+        world.get_mut(target_key).expect("target").doing = doing;
+        let expected_player = match doing {
+            NpcDoing::Stand => RelationOutcome::Raw(RelationRaw(0x40)),
+            _ => RelationOutcome::Raw(RelationRaw(0x10)),
+        };
+        assert_eq!(
+            world.evaluate_relation(Some(viewer5_key), Some(target_key), &ctx),
+            expected_player,
+            "absent pair: player viewer with target doing {doing:?} must reach the kind-12 gate"
+        );
+        for (viewer_key, raw_kind) in [(viewer0_key, 0), (viewer12_key, 12)] {
+            assert!(
+                matches!(
+                    world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+                    RelationOutcome::ConservativeUnknown { reason }
+                        if reason == TASK35_TAIL
+                ),
+                "absent pair: viewer kind {raw_kind} with target doing {doing:?} must continue to Task-35 tail"
+            );
+        }
+    }
+
+    // Pair result 4 keeps its earlier precedence for every viewer kind, so it
+    // must not move behind the kind gate.
+    apply_0x88(&mut sync, &mut world, &mut dispatcher, 111, 222, 4, tick);
+    tick += 1;
+    assert_eq!(world.custom_camp_table().query(111, 222), 4);
+    for doing in [NpcDoing::Stand, NpcDoing::Death, NpcDoing::Corpse] {
+        world.get_mut(target_key).expect("target").doing = doing;
+        let expected = match doing {
+            NpcDoing::Stand => RelationOutcome::Raw(RelationRaw(0x4)),
+            _ => RelationOutcome::Raw(RelationRaw(0x10)),
+        };
+        for (viewer_key, raw_kind) in [(viewer0_key, 0), (viewer5_key, 5), (viewer12_key, 12)] {
+            assert_eq!(
+                world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+                expected,
+                "pair result 4: viewer kind {raw_kind} with target doing {doing:?} must stay before the kind gate"
+            );
+        }
+    }
+
+    // Pair result 8 enters conditional peace (Task-36) for every viewer kind.
+    apply_0x88(&mut sync, &mut world, &mut dispatcher, 111, 222, 8, tick);
+    assert_eq!(world.custom_camp_table().query(111, 222), 8);
+    for doing in [NpcDoing::Stand, NpcDoing::Death, NpcDoing::Corpse] {
+        world.get_mut(target_key).expect("target").doing = doing;
+        for (viewer_key, raw_kind) in [(viewer0_key, 0), (viewer5_key, 5), (viewer12_key, 12)] {
+            assert!(
+                matches!(
+                    world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+                    RelationOutcome::ConservativeUnknown { reason }
+                        if reason == TASK36_PEACE
+                ),
+                "pair result 8: viewer kind {raw_kind} with target doing {doing:?} must enter Task-36 peace"
+            );
+        }
     }
 }

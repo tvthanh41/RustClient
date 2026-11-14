@@ -479,8 +479,9 @@ where
         };
     }
 
-    // Target kind 12 reaches the kind-6 gate.
-    if resolved_target_kind_raw == 12 {
+    // VA 0x00493a48..0x00493a86: only resolved viewer kind 5 reaches
+    // the target-kind-12 gate at 0x00493fcb; other viewers continue the tail.
+    if resolved_viewer_kind_raw == 5 && resolved_target_kind_raw == 12 {
         if resolved_target_doing_5_or_6 {
             return RelationOutcome::Raw(RelationRaw(RELATION_RAW_TARGET_DOING_5_6));
         }
