@@ -242,6 +242,31 @@ fn set_doing(world: &mut WorldState, id: u32, doing: NpcDoing) {
 }
 
 #[test]
+fn player_normal_sync_initializes_custom_camp_and_preserves_received_value() {
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::new();
+    deliver(&mut world, &mut handler, player_sync(33, "CustomCamp"), 0);
+    let key = world.local_player.expect("local player spawned");
+    assert_eq!(world.get(key).unwrap().custom_camp, Some(0));
+
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcCustomCampSync(jx2_protocol::npc::S2cNpcCustomCampSync {
+            id: 33,
+            custom_camp: 777,
+        }),
+        1,
+    );
+    assert_eq!(world.get(key).unwrap().custom_camp, Some(777));
+
+    // A repeated 0x23 updates the existing entity; it does not run base construction.
+    deliver(&mut world, &mut handler, player_sync(33, "CustomCamp"), 2);
+    assert_eq!(world.local_player, Some(key));
+    assert_eq!(world.get(key).unwrap().custom_camp, Some(777));
+}
+
+#[test]
 fn player_normal_sync_maps_absolute_life_to_percent() {
     let packet = match player_sync(33, "Life") {
         ServerPacket::PlayerNormalSync(inner) => {

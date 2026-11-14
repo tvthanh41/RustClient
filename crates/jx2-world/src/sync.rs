@@ -350,7 +350,7 @@ impl WorldSyncHandler {
             player_normal_sync_mirror: player_normal_sync_mirror_from(p),
             master: LinkedEntityRef::default(),
             linked: LinkedEntityRef::default(),
-            custom_camp: None,
+            custom_camp: Some(0),
         };
         // Apply state flags word (bit 0x1 overrides sex byte).
         apply_player_state_flags(&mut entity, p.state_flags);
@@ -1214,7 +1214,7 @@ impl WorldSyncHandler {
             player_normal_sync_mirror: PlayerNormalSyncMirror::default(),
             master: LinkedEntityRef::default(),
             linked: LinkedEntityRef::default(),
-            custom_camp: None,
+            custom_camp: Some(0),
         };
 
         match world.spawn_entity(entity) {

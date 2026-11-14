@@ -3221,7 +3221,7 @@ fn custom_camp_lifecycle_follows_binary() {
     );
     sync.handle_packet(&mut world, &sync_world_1, 0);
 
-    // 1. Fresh 0x40 and valid skill-gated 0x7e spawns keep custom_camp: None.
+    // 1. NPC construction/reset proves zero at VA 0x0048eec5 for both fresh paths.
     let fresh_0x40 = decode_wire(
         &mut dispatcher,
         &S2cNpcSyncWithoutPos {
@@ -3236,7 +3236,10 @@ fn custom_camp_lifecycle_follows_binary() {
     );
     sync.handle_packet(&mut world, &fresh_0x40, 1);
     let key_0x40 = world.get_by_dw_id(6101).expect("0x40 entity spawned");
-    assert_eq!(world.get(key_0x40).expect("0x40 entity").custom_camp, None);
+    assert_eq!(
+        world.get(key_0x40).expect("0x40 entity").custom_camp,
+        Some(0)
+    );
 
     let fresh_0x7e = decode_wire(
         &mut dispatcher,
@@ -3254,7 +3257,10 @@ fn custom_camp_lifecycle_follows_binary() {
     );
     sync.handle_packet(&mut world, &fresh_0x7e, 2);
     let key_0x7e = world.get_by_dw_id(6102).expect("0x7e entity spawned");
-    assert_eq!(world.get(key_0x7e).expect("0x7e entity").custom_camp, None);
+    assert_eq!(
+        world.get(key_0x7e).expect("0x7e entity").custom_camp,
+        Some(0)
+    );
 
     // 2. Pair (111,222)=4 via 0x88; hydrate viewer (kind 0) and target (standing kind 12).
     let pair_111_222 = decode_wire(
@@ -3311,7 +3317,7 @@ fn custom_camp_lifecycle_follows_binary() {
     );
 
     // Packet-backed owner gate control: a Player owner with known custom 222
-    // lets a fresh kind-4 (own field still None) resolve to raw 0x4 through the
+    // lets a fresh kind-4 (own field zero) resolve to raw 0x4 through the
     // existing (111, 222) = 4 pair. The 0x40 linked identity is create-only
     // from state_raw (Task 38), and the Player 0x24 owner list only back-patches
     // kind-13 master slots (Task 40), so the kind-4 must be spawned after its
@@ -3347,12 +3353,12 @@ fn custom_camp_lifecycle_follows_binary() {
             .get(key_linked_0x40)
             .expect("linked 0x40 entity")
             .custom_camp,
-        None
+        Some(0)
     );
     assert_eq!(
         world.evaluate_relation(Some(viewer_key), Some(key_linked_0x40), &ctx),
         RelationOutcome::Raw(RelationRaw(0x4)),
-        "owner resolution must precede custom input: None-owned kind-4 reaches raw 0x4 via its owner"
+        "owner resolution must precede custom input: zero-input kind-4 reaches raw 0x4 via its owner"
     );
     // Missing-owner counter-control: the same fresh shape without a live owner
     // cannot reach raw 0x4.
@@ -3379,7 +3385,7 @@ fn custom_camp_lifecycle_follows_binary() {
             .get(key_missing_0x40)
             .expect("missing-owner 0x40 entity")
             .custom_camp,
-        None
+        Some(0)
     );
     assert!(
         matches!(
@@ -3581,4 +3587,37 @@ fn custom_camp_lifecycle_follows_binary() {
             .custom_camp,
         Some(111)
     );
+
+    // Released NPC slots are reset before reuse (0x00494682 -> 0x0048eec5).
+    // Exercise both writer-free spawn paths through the real packet seam.
+    let mut tick = 19;
+    for (id, spawn_packet) in [(6101, &fresh_0x40), (6102, &fresh_0x7e)] {
+        sync.handle_packet(&mut world, spawn_packet, tick);
+        tick += 1;
+        let old_key = world.get_by_dw_id(id).expect("fresh recycling probe");
+        assert_eq!(world.get(old_key).unwrap().custom_camp, Some(0));
+
+        let hydrate = decode_wire(
+            &mut dispatcher,
+            &S2cNpcCustomCampSync {
+                id,
+                custom_camp: 777,
+            },
+        );
+        sync.handle_packet(&mut world, &hydrate, tick);
+        tick += 1;
+        assert_eq!(world.get(old_key).unwrap().custom_camp, Some(777));
+
+        let remove = decode_wire(&mut dispatcher, &S2cNpcRemoveSync { id });
+        sync.handle_packet(&mut world, &remove, tick);
+        tick += 1;
+        assert!(world.get(old_key).is_none());
+        assert!(world.get_by_dw_id(id).is_none());
+
+        sync.handle_packet(&mut world, spawn_packet, tick);
+        tick += 1;
+        let new_key = world.get_by_dw_id(id).expect("recreated recycling probe");
+        assert_ne!(new_key, old_key);
+        assert_eq!(world.get(new_key).unwrap().custom_camp, Some(0));
+    }
 }

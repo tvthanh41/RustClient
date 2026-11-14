@@ -47,8 +47,9 @@ pub struct WorldState {
     pub skills: SkillTable,
     pub subworld: KSubWorld,
     pub local_player: Option<EntityKey>,
-    // Table VA 0x00a64e8c: Task 44 Q4 observed query/update xrefs at 0x00493a19/0x004ed4c4.
-    // TODO(FEAT-11-06-46): resolve lifetime beyond that bounded search (U34-2); do not invent a reset.
+    // Image-global table VA 0x00a64e8c: full-image query/update refs 0x00493a19/0x004ed4c4.
+    // NPC removal resets entity input (0x00494682 -> 0x0048eec5), not this shared table.
+    // Keep pairs across removal/0x22; Task 46 records the static lifecycle evidence and limits.
     custom_camps: CustomCampTable,
 }
 
@@ -245,7 +246,7 @@ impl WorldState {
             player_normal_sync_mirror: PlayerNormalSyncMirror::default(),
             master: Default::default(),
             linked: Default::default(),
-            custom_camp: None,
+            custom_camp: Some(0),
         };
 
         self.spawn_entity(entity)

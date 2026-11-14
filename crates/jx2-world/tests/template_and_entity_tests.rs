@@ -139,6 +139,7 @@ fn real_settings_npcs_txt_loads_templates_and_populates_spawned_entity() {
     assert_eq!((entity.mps_pos().x, entity.mps_pos().y), (1000, 2000));
     assert_eq!(entity.life_percent, 100);
     assert_eq!(entity.doing, 1); // Stand
+    assert_eq!(entity.custom_camp, Some(0)); // NPC base reset at VA 0x0048eec5.
 }
 
 #[test]
