@@ -47,6 +47,13 @@ Other agent roles do not read this document:
    or sibling findings.
 6. **Plan gate:** after creating the task set for a feature, stop and present
    it for user approval before any implementation starts (AGENTS.md Step 4).
+7. **One test file per subject; split at ~1,500 lines.** A task's tests go in
+   the test file for their subject (`crates/<crate>/tests/<subject>_tests.rs`).
+   If that file already exceeds roughly 1,500 lines — or the task's tests
+   would push it past that — the ticket must instead name a **new** test file
+   for the subject, with shared fixtures in a `<subject>_common/mod.rs`
+   module beside it. Never append a new subject's tests to an unrelated
+   large test file just because it exists.
 
 ## 3. Task Document Format (THE single template)
 
@@ -109,6 +116,9 @@ Expect: <n passed, 0 failed — or the exact observable result>
 
 - **Steps are numbered and ordered**; one file/symbol per step; each step
   ends in a check (`Run` / `Expect`) whenever it can fail silently.
+- **A Step that adds or edits tests names its exact target test file**
+  (rule 2.7): the existing subject file, or a new one when the size rule
+  applies — never just "the tests".
 - **Anchor by symbol name**, not line number. Line numbers rot; symbols
   are what the worker can search for. A `~line N` hint is allowed but
   never as the only anchor.
