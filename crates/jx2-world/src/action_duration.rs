@@ -1,48 +1,11 @@
-//! Deterministic FSM action durations (`TASK-11-06-04`).
+//! Deterministic FSM action durations.
 //!
-//! This module owns **one** thing: the immutable per-entity frame budget that
-//! the pure simulation consumes when a command has no explicit wire duration.
-//! It converts already-verified clip metadata from
-//! [`crate::visual_action::VisualClipMetadata`] (`TASK-11-06-03`) into 18 TPS
-//! simulation ticks. It never owns a renderer, a GPU model, or elapsed time:
-//! the same command must finish on the same tick whether the entity is
-//! visible, off-window, never rendered, or rendered at a different cadence.
+//! Owns the immutable per-entity frame budget that pure simulation consumes
+//! when a command has no explicit wire duration. Converts clip metadata from
+//! [`crate::visual_action::VisualClipMetadata`] into 18 TPS simulation ticks.
 //!
-//! # Legacy evidence (`KNpc+0x38f4` = `m_TotalFrames`)
-//!
-//! Re-disassembled on `2026-11-12` from the canonical
-//! `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (`19,681,280` bytes,
-//! `SHA-256 83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`,
-//! private-server repack — not proof of official VNG rules):
-//!
-//! - `objdump -D -M intel --start-address=0x0049b000 --stop-address=0x004a6000`
-//!   finds every `+0x38f4` write in that range. The constant writers are
-//!   `0x004a2e7d` (`0x36` = 54, cmd 8), `0x004a4058` (`0x36`, cmd 11),
-//!   `0x004a40ba` (`0x1b` = 27), plus zero-resets; the rest copy a value.
-//! - `0x004a08c3` / `0x004a0933` compare `cur_frame` against `[npc+0x38f4]`,
-//!   so the field is a **frame budget compared once per simulation tick**, not
-//!   a millisecond timer.
-//! - The command-14/15/16 handlers (`0x004a46ce`, `0x004a472a`, `0x004a4800`)
-//!   read one **byte** from `npc+0x391c` / `+0x391d` / `+0x391e` into
-//!   `[npc+0x38f4]`; those three bytes have exactly one writer, at
-//!   `0x004aa5a9` / `0x004aa5b5` / `0x004aa5c1`, inside a routine that scales
-//!   `KNpcRes` action slots (`0x422de0` index resolution, `0x4afbc0` direction
-//!   index) by `(frame_index - 5)` and `idiv 2 * interval`. So the legacy
-//!   budget is a **resource-derived frame count per action**, never a clock
-//!   read and never a render call.
-//!
-//! # Known deviation (tracked, not hidden)
-//!
-//! The legacy budget is a frame count; this module converts the selected
-//! clip's **duration** (ms, scaled by `speed_percent`) into ticks. The two
-//! agree in shape (resource-derived, deterministic, tick-quantised) but the
-//! exact frame→tick equivalence for the `0x391c..0x391e` scaling has not been
-//! proven, so no parity claim is made. Explicit wire durations always win
-//! (command-8 `0x36`, command-11 `0x36`, command-10 full-width `param_y`),
-//! which is the verified precedence.
-//!
-//! `TODO(FEAT-11-06-09)`: confirm the `0x391c..0x391e` scaling against a
-//! concrete `KNpcRes` action entry before any tick-for-tick parity claim.
+//! Note: Explicit wire durations always take precedence. Exact frame-to-tick
+//! scaling against resource-derived action slots is tracked under `TODO(FEAT-11-06-09)`.
 
 use crate::fsm::{NpcDoing, DEFAULT_UNLINKED_ACTION_FRAMES};
 use crate::sync::TICKS_PER_SECOND;
@@ -82,7 +45,7 @@ pub enum ActionDurationSource {
 ///
 /// `Hurt` keeps an entry like every other state, but `NpcCommand::Hurt`
 /// always carries the full-width wire dword, so its entry is informational
-/// and never consulted (verified legacy precedence, `VA 0x004a4011`).
+/// and never consulted (explicit wire duration takes precedence).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ActionDurationTable {
     frames: [Option<u16>; NPC_DOING_STATE_COUNT],
@@ -110,7 +73,7 @@ impl ActionDurationTable {
     /// duplicated here. States that share one logical action
     /// (`Attack`/`Cast`/`SpecialSkill`/...) therefore share one budget, which
     /// is exactly what the action inventory says. The first matching metadata
-    /// wins per action; clip selection itself belongs to `TASK-11-06-08`.
+    /// wins per action.
     pub fn from_clips(clips: &[VisualClipMetadata]) -> Self {
         let mut table = Self::new();
         for state in 0..NPC_DOING_STATE_COUNT {

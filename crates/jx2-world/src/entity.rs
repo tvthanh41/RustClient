@@ -16,9 +16,9 @@ new_key_type! {
     pub struct EntityKey;
 }
 
-/// NPC category mapped from `Loại hình NPC` column and legacy `KNpc::m_Kind` (`+0x108`).
+/// NPC category mapped from `Loại hình NPC` column and legacy NPC kind values.
 ///
-/// Preserves Kingsoft 16x16 relation matrix indices (0..15) as well as arbitrary raw kinds.
+/// Preserves 16x16 relation matrix indices (0..15) as well as arbitrary raw kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NpcKind {
     CombatNpc,  // 0
@@ -156,90 +156,65 @@ pub struct NpcTemplate {
     pub replace_res: String,
 }
 
-/// Visual equipment state for paperdoll composition (`0x24` offsets `+0x19..+0x3a`,
-/// mapped in `z_unpacked.exe` `VA 0x004e32dd..0x004e352d`; item-type semantics deferred in FEAT-11-05A / FEAT-16).
+/// Visual equipment state for paperdoll composition.
+///
+/// Holds appearance slot words and auxiliary indices decoded from entity sync packets.
+/// Detailed item-type semantics are handled in FEAT-11-05A / FEAT-16.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EntityEquipment {
-    /// Raw appearance/slot words at `+0x19..+0x23` (`0x4a9820`/`0x4a9930`/`0x4a99f0`; slot-to-item mapping deferred).
+    /// Raw appearance/slot words (slots 0..=4; slot-to-item mapping deferred).
     pub slots_19_21: [i16; 5],
-    /// Packed word at `+0x23` (`bits 0..=10` base, `bits 11..=15` sub-index via `0x49a3c0`).
+    /// Packed appearance word (base index in bits 0..=10, sub-index in bits 11..=15).
     pub packed_23: u16,
-    /// Appearance parameter at `+0x25` (`0x4eeb60`).
+    /// Appearance parameter word.
     pub param_25: i16,
-    /// Equipment byte at `+0x27` (`0x4a99f0`).
+    /// Equipment byte.
     pub equip_byte_27: u8,
-    /// Equipment word at `+0x28` (`0x4e3389 movsx word ptr [eax+0x28] -> 0x4a9820(2)`).
+    /// Equipment slot words.
     pub equip_word_28: i16,
-    /// Equipment word at `+0x2a` (`0x4a9930(2)`).
     pub equip_word_2a: i16,
-    /// Equipment word at `+0x2c` (`0x4a9820(3)`).
     pub equip_word_2c: i16,
-    /// Six auxiliary appearance words at `+0x2e..+0x3a` (`0x4e34c7..0x004e352d -> 0x4a9a60`).
+    /// Six auxiliary appearance slot words.
     pub extra_slots: [u16; 6],
     pub is_riding: bool,
 }
 
-/// Gameplay mirror of the `0x23` `S2C_PlayerNormalSync` tail (`Task-11-05-02`).
+/// Gameplay mirror of player normal sync fields.
 ///
-/// One small struct instead of nine independent public fields; the wire bytes stay owned
-/// by `jx2_protocol::player::S2cPlayerNormalSync` (single source of truth) and
-/// `WorldSyncHandler::apply_player_fields` copies the decoded values here. No second
-/// decode path and no manual byte slicing happens in `jx2-world`.
-///
-/// Nothing in this struct is applied as gameplay state yet: attribute semantics are
-/// unresolved (**U-1**), the money block is a candidate only (**U-6**), and the flags
-/// word is global (not entity) state. Every consumer below is a planned hand-off.
+/// Holds decoded values from player sync packets without maintaining secondary decode paths.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PlayerNormalSyncMirror {
-    /// `0x23` `+0x3f`: raw attribute-2 payload dword the client pushes onto the
-    /// `player+0x200` container. Stored raw — semantics unresolved (**U-1**); never
-    /// applied as life/mana/currency. `TODO(FEAT-14-ATTRS)`: FEAT-14 attribute container.
+    /// Raw attribute-2 payload dword.
+    /// `TODO(FEAT-14-ATTRS)`: FEAT-14 attribute container.
     pub attr_2_payload: u32,
-    /// `0x23` `+0x43`: raw attribute-3 payload dword (same container, **U-1**).
+    /// Raw attribute-3 payload dword.
     /// `TODO(FEAT-14-ATTRS)`: FEAT-14 attribute container.
     pub attr_3_payload: u32,
-    /// `0x23` `+0xec`: seven **global** feature booleans (bits 0,1,2,4,5,6,7). This is
-    /// global feature state, not `WorldEntity.entity_flags`; it is never OR-ed into the
-    /// entity flag set. `TODO(FEAT-11-06A)`: FEAT-11-06 / FEAT-13 hand-off.
+    /// Global feature flags word.
+    /// `TODO(FEAT-11-06A)`: FEAT-11-06 / FEAT-13 hand-off.
     pub feature_flags: u16,
-    /// `0x23` `+0xee`: player state word (`[player+0x6660]`,
-    /// `VA 0x004e2de9..0x004e2df3`). The client widens it with `movsx` into a
-    /// signed dword, so a future consumer must reinterpret this raw `u16` as
-    /// `i16 as i32` (values `>= 0x8000` are negative in `[player+0x6660]`).
+    /// Player state word.
     /// `TODO(FEAT-11-06A)`: FEAT-11-06 / FEAT-13 hand-off.
     pub player_word_ee: u16,
-    /// `0x23` `+0xf0..+0xf9`: candidate currency/container block (`player+0x65f0`).
-    /// **Candidate only (U-6)** — no money-specific reader has been proven, so no
-    /// production code may present it as currency. `TODO(FEAT-14-ATTRS)`: FEAT-14
-    /// currency UI only after U-6 closes.
+    /// Candidate currency/container block.
+    /// `TODO(FEAT-14-ATTRS)`: FEAT-14 currency UI hand-off.
     pub money_candidate: MoneyCandidate,
-    /// `0x23` `+0xf9` stat dword (`KNpc+0x38cc`). `TODO(FEAT-11-06A)`: nameplate; FEAT-14 stat panel.
+    /// Stat dword. `TODO(FEAT-11-06A)`: nameplate; FEAT-14 stat panel.
     pub stat_f9: u32,
-    /// `0x23` `+0xfd`/`+0x101`: **net** value of the two sequential writes to the same
-    /// slot (`KNpc+0x38d4`) — the client applies both dwords in order, so only the
-    /// **later** one (`+0x101`) is observable. The raw `+0xfd` value stays in the
-    /// protocol struct for byte-exact round-tripping. `TODO(FEAT-11-06A)`: nameplate;
-    /// FEAT-14 stat panel.
+    /// Stat dword (net value of sequential writes). `TODO(FEAT-11-06A)`: nameplate; FEAT-14 stat panel.
     pub stat_d4: u32,
-    /// `0x23` `+0x105`/`+0x109`: **net** value of the two sequential writes to the same
-    /// slot (`KNpc+0x38d8`) — the later write (`+0x109`) wins. `TODO(FEAT-11-06A)`:
-    /// nameplate; FEAT-14 stat panel.
+    /// Stat dword (net value of sequential writes). `TODO(FEAT-11-06A)`: nameplate; FEAT-14 stat panel.
     pub stat_d8: u32,
-    /// `0x23` `+0x10d` dword (`KNpc+0x264`); the same slot `0x24` `+0x7a` fills.
-    /// `TODO(FEAT-11-06A)`: nameplate tong-name consumer.
+    /// Tong name ID. `TODO(FEAT-11-06A)`: nameplate tong-name consumer.
     pub tong_name_id: u32,
 }
 
-/// Generation-safe link to an owning or linked world entity (`[KNpc+0xb4/+0xb8]`
-/// or `[KNpc+0x33e0/+0x33e4]`).
+/// Generation-safe link to an owning or linked world entity.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LinkedEntityRef {
-    /// Server `dw_id` (`u32`); written by `0x24` (`master_id` / `linked_npc_ids[0]`),
-    /// `0x40` (`+0x11` for kind 4), and `0x7e` (`+0x0d` for kind 14). `0` means unset.
+    /// Server entity ID (`u32`). `0` means unset.
     pub dw_id: u32,
-    /// Resolved generational `EntityKey`; `None` means unresolved at the last
-    /// authoritative refresh. Owner removal retains stale `Some(old_key)` so
-    /// owner-list late binding cannot silently attach a replacement generation.
+    /// Resolved generational `EntityKey`; `None` means unresolved at the last authoritative refresh.
     pub key: Option<EntityKey>,
 }
 
@@ -250,52 +225,29 @@ pub struct WorldEntity {
     pub dw_id: u32,
     pub template_id: u16,
     pub level: u16,
-    /// Raw `0x23` `+0x07` sex byte (`KNpc+0xa9`): wire `1 = male`, `2 = female`.
-    /// Interpret through `jx2_protocol::player::RoleSex::from_wire`.
+    /// Raw sex byte: wire `1 = male`, `2 = female`.
     /// `TODO(FEAT-11-06A)`: consumed by the nameplate/pronoun layer.
     pub sex: u8,
-    /// Raw `0x23` `+0x08` body-figure selector (`KNpc+0xa8`, `0..3`). Out-of-range
-    /// values must be clamped to `0` by the consumer, mirroring the `FUN_00495660`
-    /// template-factory default at `VA 0x004956eb`.
+    /// Raw body-figure selector (0..=3).
     /// `TODO(FEAT-11-06A)`: consumed by the paperdoll/model-selection layer.
     pub figure: u8,
     pub kind: NpcKind,
     pub series: FiveElementSeries,
     pub camp: u8,
-    /// `m_CurrentCamp` (`KNpc+0xab`). Written from `0x23`/`0x24` `camp` (`+0xaa`
-    /// is what `KNpcSet::GetRelation` actually reads at `VA 0x00493940`/`0x00493958`;
-    /// `[npc+0xab]` is never read by `GetRelation`).
-    /// `TODO(FEAT-11-06-09)`: verify whether any nameplate/UI site reads `+0xab`.
+    /// Current camp identifier.
+    /// `TODO(FEAT-11-06-09)`: verify nameplate/UI camp usage.
     pub current_camp: u8,
     pub name: String,
-    /// Player title (`KNpc+0x33f4`). **`0x23` carries no title** (review MEDIUM-2,
-    /// `Task-11-05-03`): this field is filled only by `0x24` `+0x10b`
-    /// (`apply_npc_normal`) and stays empty on a `0x23`-only spawn. `0x23` `+0x8c`
-    /// is the *stall* name and must never be copied here.
+    /// Player title, populated from NPC normal sync.
     /// `TODO(FEAT-11-06A)`: consumed by the nameplate layer.
     pub title: String,
     pub tong_name: String,
     pub tong_title: String,
-    /// Stall name (`KNpc+0x1ec`, copied length at `KNpc+0x20c`). Filled by `0x23`
-    /// `+0x8c` and by `0x24` `+0xeb` (same buffer).
-    /// `TODO(FEAT-11-06A)`: consumed by the Task-11-06 stall/nameplate render.
+    /// Stall name for vending player/NPC.
+    /// `TODO(FEAT-11-06A)`: consumed by stall/nameplate render.
     pub stall_name: String,
-    /// Secondary name (`KNpc+0x2ac` via `FUN_004abc00`). The same `KNpc+0x2ac` slot
-    /// is filled by both producers: `0x23` `+0xcc` and `0x24` `+0xcb`.
-    /// Client copy semantics (`z_unpacked.exe` `VA 0x004abc07..0x004abc2b`):
-    /// `FUN_004abc00` early-returns on a NULL source (no clear), otherwise
-    /// `strncpy(dst, src, 32)` then forces `dst[31] = 0` (`npc+0x2cb`), so at most 31
-    /// encoded bytes survive; the `0x24` title uses the same idiom
-    /// (`strncpy(...,0x20)` then `npc[0x3413] = 0` at `VA 0x004e323b`). Rust
-    /// stores the full decoded `String` (the encoder always NUL-terminates at
-    /// `field_len - 1`), which is the deliberate wire-faithful choice.
-    /// No renderer consumer observed (`Task-11-05-12` L1 probe `2026-11-12`:
-    /// five `FUN_004abc00` writers `0x4e2ef8` (`0x23`), `0x4e3a1e` (`0x24`),
-    /// `0x4ece09`, `0x4ece71`, `0x50eb8c`; title path `FUN_004f6900` has
-    /// direct call sites `0x4e3255`/`0x4edd61`/`0x4edf2f` while `+0x2ac` has no sampled
-    /// overhead reader). Explicit unknown **U-7**: `TODO(FEAT-11-06A)` — planned
-    /// `Task-11-06` owns the remaining reader probe and must identify a consumer
-    /// or explicitly reassign the unknown before any draw claim.
+    /// Secondary name string decoded from sync packets.
+    /// `TODO(FEAT-11-06A)`: verify renderer consumer in FEAT-11-06.
     pub secondary_name: String,
     pub npc_res_type: String,
     pub walk_speed: u16,
@@ -304,161 +256,79 @@ pub struct WorldEntity {
     /// Authoritative health value in FEAT-11: percent (0..=100).
     pub life_percent: u8,
     pub equipment: EntityEquipment,
-    /// Facing direction (0..=63), filled by Task-11-03.
+    /// Facing direction (0..=63).
     pub dir: u8,
     /// Impulse displacement speed for KnockBack/forced movement.
     pub knockback_speed: u16,
-    /// Ground elevation and overhead height offset, filled by Task-11-02/06.
+    /// Ground elevation and overhead height offset.
     pub map_z: i32,
     pub stature_offset: i32,
-    /// FSM fields filled by Task-11-03.
+    /// Current state and animation frame.
     pub doing: NpcDoing,
     pub cur_frame: u32,
     /// Frame budget of the current state in 18 TPS simulation ticks.
-    ///
-    /// Written by [`Self::apply_command`] from
-    /// [`Self::resolve_command_duration`] (explicit wire value → prepared
-    /// clip metadata → tracked 18-tick fallback). It is the **only** timing
-    /// source the FSM steps against; render elapsed time never writes it
-    /// (`TASK-11-06-04`).
     pub total_frames: u32,
-    /// Immutable clip-derived frame budgets per `NpcDoing`, prepared from
-    /// [`VisualClipMetadata`] by [`Self::prepare_action_durations`].
-    ///
-    /// This is the single source of resource-derived durations; it is never
-    /// synchronised with a second clip table. Empty until a composition-layer
-    /// preparation call runs (planned `TASK-11-07` constructor/frame
-    /// ingestion, `TODO(FEAT-11-06-08)`); an unprepared entity uses the
-    /// tracked fallback and counts it in [`Self::duration_fallbacks`].
+    /// Immutable clip-derived frame budgets per `NpcDoing`.
+    /// `TODO(FEAT-11-06-08)`: composition-layer preparation bridge.
     pub action_durations: ActionDurationTable,
-    /// Diagnostic counter: commands resolved through the tracked
-    /// [`crate::fsm::DEFAULT_UNLINKED_ACTION_FRAMES`] fallback because no explicit value
-    /// and no verified clip metadata existed. Read through
-    /// [`crate::WorldState::duration_fallback_count`]; it never participates
-    /// in timing.
-    ///
-    /// It counts **duration resolution** only, so animation-only states whose
-    /// budget the FSM zeroes immediately (for example `Action { doing: Walk }`
-    /// from command 5) are counted too: the signal is "this action had no
-    /// verified resource timing", not "the FSM stepped against 18 ticks".
+    /// Diagnostic counter for commands resolved using fallback frame timing.
     pub duration_fallbacks: u32,
     pub target_mps: Option<(i32, i32)>,
     /// Detailed spatial coordinate inside the world grid (Region, Cell, subcell Q22.10 offset).
     pub spatial: MapCellCoord,
-    /// Pool slot index (`0..=14`) of the `KRegion` that currently owns this entity,
-    /// or `None` while the entity is detached from every loaded region.
+    /// Pool slot index (`0..=14`) of the `KRegion` that currently owns this entity.
     pub region_slot: Option<usize>,
     pub last_active_tick: Option<u64>,
-    /// Raw `KNpc` flag word at `+0x3598`.
-    ///
-    /// Bit `0x10` forces the `0x25` handler to snap instead of walking
-    /// (`VA 0x004e4c7f push 0x10; call 0x422620`). Mirror state filled by later
-    /// entity subsystems; treated as `0` until a producer exists.
+    /// Raw entity flags word mirrored from entity sync.
     pub entity_flags: u32,
-    /// `0x23` `+0x3d` bit `0x1000` mirrored from the state-flags word: the client
-    /// writes `KNpc+0x3a18 = 1/0` and calls `FUN_004fc9d0(KNpc+0xe64, 1/0)`
-    /// (`z_unpacked.exe` `VA 0x0050ac49..0x0050ac8b`, `Task-11-05-13`). No
-    /// renderer object exists yet, so the bit is stored as a boolean here.
-    ///
-    /// **Caveat (`2026-11-12` fix review):** the writer proves only that the field
-    /// stores the boolean the renderer receives; it does **not** prove that set
-    /// (`1`) means hidden rather than visible. The field name is a hypothesis, not
-    /// a measured semantic. `TODO(FEAT-11-06A)`: FEAT-11-06 must verify the polarity
-    /// before consuming this field; the same hand-off owns the `0x8`/`0x10`/`0x100`
-    /// refresh callbacks (`FUN_004fb1b0`, `FUN_0055bd40`, `FUN_004a0e00`).
+    /// Visibility state flag mirrored from entity sync.
+    /// `TODO(FEAT-11-06A)`: verify polarity and refresh callbacks in FEAT-11-06.
     pub hidden_by_state_flag: bool,
-    /// Attribute `0xc1` word at `+0x5f8` (read as `entity + 0x5f8`).
-    ///
-    /// Bit `0x8` forces the `0x25` handler to snap instead of walking
-    /// (`VA 0x004e4c96 push 0xc1; ...; and eax,8`).
+    /// Attribute c1 word from sync packets (e.g. forced snap movement).
     pub attr_c1: u16,
-    /// Attribute `0xc2` word cleared by the cmd-8 death cast
-    /// (`VA 0x004a2d16`; `Task-11-05-06`).
+    /// Attribute c2 word cleared on death.
     /// `TODO(FEAT-13-BUFFS)`: consumed by the FEAT-13 status/buff layer.
     pub attr_c2: u16,
-    /// Raw `KNpc+0xf0` misc flag word (`FUN_0048ef80`; `VA 0x004a2be0` sets bit 1
-    /// via `FUN_0048ef80(npc, 2, 1)`; `Task-11-05-06`).
+    /// Miscellaneous status flag word.
     /// `TODO(FEAT-13-BUFFS)`: consumed by the FEAT-13 status/buff layer.
     pub misc_flags_f0: u32,
-    /// Client-side lifetime in simulation ticks for transient `0x40`
-    /// `S2C_NpcSyncWithoutPos` entities: `duration_s * 18`
-    /// (`VA 0x004e553d imul edx,edx,0x12` -> `[npc+0x38e0]`).
+    /// Client-side lifetime in simulation ticks for transient entities (duration_s * 18).
     pub duration_ticks: u32,
-    /// Raw `0x6d` `S2C_NpcMinSync` state flags (`life_percent`/`dir` are applied
-    /// separately). `camp_raw` stays unapplied, see `TODO(FEAT-11-05D)`.
-    /// Written by the `0x6d` handler; read only by tests so far.
-    /// `TODO(FEAT-11-06A)`: consume the `0x6d` flag word in the relation layer.
+    /// Raw state flags from minimal sync packets.
+    /// `TODO(FEAT-11-05D)`: unapplied camp flags handling.
+    /// `TODO(FEAT-11-06A)`: consume minimal sync flags in the relation layer.
     pub min_flags: NpcMinFlags,
-    /// `m_SubWorldIndex` (`+0x50`). `0x25` skips the whole handler when negative
-    /// (`VA 0x004e4903 cmp dword [entity+0x50],0`). The single-subworld
-    /// [`crate::WorldState`] model keeps this at `0` for attached entities;
-    /// `TODO(FEAT-11-02B)` tracks a real detached (`-1`) producer.
+    /// Subworld index (negative indicates detached).
+    /// `TODO(FEAT-11-02B)`: detached subworld producer support.
     pub subworld_index: i32,
-    /// `0x25` stores `(flags2 >> 1) & 0xf` — the `mode_val` nibble — at `KNpc+0xf8`
-    /// (`VA 0x004e4918`, stored as a WORD); wire bit 0 (`flag0`) is transient and
-    /// only drives the attr `0xc1` bit `0x2` gate (`VA 0x004e49b9..0x004e49d9`); a
-    /// reset path zeroes the word (`VA 0x0049bf56`).
-    /// `TODO(FEAT-11-06-06)`: inferred concealment/visibility consumer. Observed
-    /// callers test `0x004ae060` before `FUN_004ae130`; `0x004ae2b0` guards only
-    /// its final mode-equality fallback, after earlier success returns.
-    /// No direct mode read was observed in `KNpcSet::GetRelation`.
+    /// Inferred concealment/visibility mode nibble.
+    /// `TODO(FEAT-11-06-06)`: concealment/visibility consumer.
     pub mode_val: u8,
-    /// `0x25` `doing_hint` (`flags1 >> 12 & 0xf`) and its `val8`
-    /// (`flags1 >> 8 & 0xf`) payload. `hint == 2` sets [`Self::entity_flags`]
-    /// bit `0x8000` and stores `val8` in [`Self::aux_33dc`]; `hint == 1` applies
-    /// `val8` through the unresolved `0x4abb70` attribute (`TODO(FEAT-11-05D)`).
-    /// `TODO(FEAT-11-06A)`: consumed by the animation/nameplate layer.
+    /// Doing state hint and auxiliary payload.
+    /// `TODO(FEAT-11-05D)`: unapplied attribute handling.
+    /// `TODO(FEAT-11-06A)`: consumed by animation/nameplate layer.
     pub doing_hint: u8,
     pub hint_value: u8,
-    /// `[KNpc+0x33dc]`, written by `0x25` when `doing_hint == 2`.
-    /// `TODO(FEAT-11-06A)`: consumed by the animation/nameplate layer.
+    /// Auxiliary sync state word.
+    /// `TODO(FEAT-11-06A)`: consumed by animation/nameplate layer.
     pub aux_33dc: u32,
-    /// Initial `0x24` `state_byte` command id (`0` = none) and its five raw
-    /// `command_params` (`+0x43..+0x57`). Kept raw because command-parameter
-    /// roles are command-specific (`TODO(FEAT-11-05I)`).
+    /// Initial command id and raw parameters from spawn sync.
+    /// `TODO(FEAT-11-05I)`: command-specific parameter roles.
     pub initial_command_id: u8,
     pub initial_command_params: [i32; 5],
-    /// Last skill id/level decoded from a `0x26` attack/skill command
-    /// (`+0x12` low 16 bits = id, bits `16..23` = level), retained for FEAT-13.
-    /// `TODO(FEAT-11-06A)`: consumed by the combat/animation layer.
+    /// Last skill id and level decoded from attack/skill command.
+    /// `TODO(FEAT-11-06A)`: consumed by combat/animation layer.
     pub last_skill_id: u16,
     pub last_skill_level: u8,
-    /// `0x23` tail mirror filled by `WorldSyncHandler::apply_player_fields`
-    /// (`Task-11-05-02`); `Default` (all zeros) for entities that never received a
-    /// `0x23`. The tail is **replaced** on every `0x23`, never accumulated.
+    /// Player normal sync tail mirror; replaced on each player sync packet.
     pub player_normal_sync_mirror: PlayerNormalSyncMirror,
-    /// Master identity (`[KNpc+0xb8]` `dw_id` + `[KNpc+0xb4]` resolved slot key),
-    /// written by `0x24` (`S2cNpcNormalSync`) for `kind == 7` (`Pet`) and
-    /// `kind == 13`, and refreshed by accepted `0x7e` (`S2cNpcMedSync`) for a
-    /// known kind-7/13 entity (`VA 0x004e58fb..0x004e5955`). Player-only (`kind == 5`)
-    /// owner-list packets may fill an unresolved kind-13 dependent's key
-    /// (`VA 0x004e3841..0x004e3848`); stale keys are retained.
+    /// Master entity identity and resolved slot key.
     pub master: LinkedEntityRef,
-    /// Linked-entity identity (`[KNpc+0x33e0]` `dw_id` + `[KNpc+0x33e4]` resolved
-    /// slot key), written by `0x24` (`linked_npc_ids[0]`) for `kind == 7`, `0x40`
-    /// (`+0x11`) for `kind == 4`, and `0x7e` (`related_id`, `+0x0d`) for new
-    /// kind-14 spawns and accepted known-entity updates (including kind 7/13,
-    /// where the same reference also refreshes `master`).
+    /// Linked entity identity and resolved slot key.
     pub linked: LinkedEntityRef,
-    /// Authoritative per-entity custom-camp input (`[KNpc+0xb0]`, 32-bit DWORD).
-    ///
-    /// Written by `0x24` `S2cNpcNormalSync::aux_c7` (`+0xc7`) for every received
-    /// value including zero (`VA 0x004e373a..0x004e3740`: `mov edx,[ecx+0xc7]` /
-    /// `mov [eax+0xb0],edx`, no nonzero guard), and by the second producer at
-    /// `VA 0x004ed4e0..0x004ed54d` (`mov eax,[edx+0x5]` / `mov [ecx+0xb0],eax`,
-    /// packet DWORD `+0x5` after entity resolution; opcode dispatch remains a
-    /// next probe, see `TODO(FEAT-11-06-34)`).
-    /// `None` means unobserved (fresh generation, never received `0x24`);
-    /// `Some(0)` is an observed zero sentinel, which the binary lookup treats
-    /// as "either key zero -> literal 1" (`VA 0x005b5220..0x005b5228`).
-    /// Read by `evaluate_verified_prefix_with_lookup` for the ordered-pair
-    /// custom lookup; never confused with `camp` (`+0xaa`) or `current_camp`
-    /// (`+0xab`). Remote `0x29` removal drops the field with the entity; a
-    /// fresh generation starts `None`. Local-player `0x29` is ignored by
-    /// `remove_remote_by_dw_id` and must not clear it. Death/revive alone is
-    /// not proof of a reset.
-    /// `TODO(FEAT-11-06-34)`: second-producer opcode dispatch + lookup
-    /// construction/clear/session lifetime + any additional `+0xb0` writers.
+    /// Authoritative per-entity custom camp ID.
+    /// `None` means unobserved; `Some(0)` is observed zero sentinel.
+    /// `TODO(FEAT-11-06-34)`: second-producer opcode dispatch and lifecycle tracking.
     pub custom_camp: Option<u32>,
 }
 
@@ -471,20 +341,9 @@ impl WorldEntity {
 
     /// Prepares deterministic action durations from immutable clip metadata.
     ///
-    /// This is the resource-preparation hook the composition layer calls after
-    /// loading/validating an entity's real animation resources and **before**
-    /// dispatching commands or stepping the FSM. It consumes only
-    /// [`VisualClipMetadata`] snapshots (no renderer, no GPU, no clock) and
-    /// **replaces** the previous table, so a changed resource identity can
-    /// never accumulate stale budgets.
-    ///
-    /// The argument must be the entity's **complete** clip set: the table is a
-    /// full snapshot, so a partial set deliberately leaves every other state
-    /// on the tracked fallback (merging would keep budgets from a previous
-    /// resource identity, which is the staleness this replacement avoids).
-    ///
-    /// Semantics: already-running states keep the `total_frames` they started
-    /// with; only commands applied after this call use the new budget.
+    /// Consumes a complete slice of [`VisualClipMetadata`] snapshots and replaces
+    /// the active action duration table. Running states retain their current frame
+    /// budget; subsequent commands use the updated durations.
     pub fn prepare_action_durations(
         &mut self,
         clips: &[VisualClipMetadata],
@@ -497,14 +356,8 @@ impl WorldEntity {
         }
     }
 
-    /// Applies the verified duration precedence for one command.
-    ///
-    /// 1. Explicit u16 wire/command value (`Some`) wins verbatim, including
-    ///    command 8/11 `0x36`. Full-width Hurt bypasses this helper in `apply_command`.
-    /// 2. Prepared clip metadata for the command's state.
-    /// 3. Tracked [`crate::fsm::DEFAULT_UNLINKED_ACTION_FRAMES`] fallback, counted in
-    ///    [`Self::duration_fallbacks`] so an unprepared entity is observable
-    ///    and never looks resource-derived.
+    /// Applies duration precedence for a command: explicit wire value, prepared clip metadata,
+    /// or tracked fallback.
     pub fn resolve_command_duration(
         &mut self,
         doing: NpcDoing,

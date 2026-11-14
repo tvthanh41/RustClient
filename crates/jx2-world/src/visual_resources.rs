@@ -1,4 +1,4 @@
-//! Normal-NPC CPU resource loading for `TASK-11-06-01`.
+//! Normal-NPC CPU resource loading.
 //!
 //! Loads one standalone monster/dummy model (`Model3D`) through
 //! `NpcResRegistry::resolve_normal_npc` plus VFS `mesh`/`mtl`/`ani` parsing.
@@ -9,7 +9,7 @@
 //! No GPU device is required. Playback ownership stays in `Model3D`
 //! (`elapsed_ms`); this module never stores a mirror clip time.
 //!
-//! Ownership notes (Tasks 11-06-10..13):
+//! Ownership notes:
 //! - The validated-model boundary rejects empty **and** non-finite geometry
 //!   (`InvalidGeometry`); only finite models reach `SceneQueue` consumers.
 //! - [`NpcVisualCache`] shares immutable parsed mesh/material/animation sets
@@ -17,8 +17,7 @@
 //!   cache: a different `VirtualFileSystem` (disk overlay, another pack set)
 //!   must use a different cache instance, otherwise stale bytes alias.
 //!   Per-entity playback (`active_clip`, `elapsed_ms`) stays on each
-//!   `Model3D`; the cache never shares playback state. The per-entity
-//!   lifecycle cache owned by `TASK-11-06-08` is separate.
+//!   `Model3D`; the cache never shares playback state.
 //! - Fixture provenance is fully observed VFS facts ([`VfsProvenance`]:
 //!   find mode, package count and package load order); the manifest never
 //!   presents an assumed package list for an arbitrary runtime load.
@@ -328,8 +327,7 @@ pub struct ValidatedNpcModel {
 /// Scope rule: one cache per `VirtualFileSystem` (plus the registry built
 /// from it). Never share an instance across VFS contexts with different
 /// bytes for the same path (disk overlays, different pack sets); create a
-/// fresh cache instead. The first consumer of this owner is the
-/// `WorldRenderBridge` preparation in `TASK-11-06-08`.
+/// fresh cache instead.
 #[derive(Debug, Default)]
 pub struct NpcVisualCache {
     meshes: HashMap<String, Arc<MeshFile>>,
@@ -420,7 +418,7 @@ impl NpcVisualCache {
         );
         // Reject before insertion: a mesh that fails model validation must
         // never become a cache hit, otherwise repaired bytes at this path are
-        // never re-read on retry (Task-11-06-14).
+        // never re-read on retry.
         validate_geometry_finite(display_type, &parsed)?;
         self.meshes.insert(path.to_string(), Arc::clone(&parsed));
         Ok(parsed)
@@ -560,8 +558,8 @@ fn resolve_for_action(
 ///
 /// Checks vertex positions, normals, texture coordinates and bone weights,
 /// plus bone offset/base matrices. The per-float scan lives in the shared
-/// [`crate::visual_validation`] module so the player boundary (`TASK-11-06-18`)
-/// cannot drift from this one (`TASK-11-06-10`); only the error mapping is
+/// [`crate::visual_validation`] module so the player boundary
+/// cannot drift from this one; only the error mapping is
 /// NPC-specific. Counts and bone-palette checks happen in
 /// [`assemble_validated_model`].
 fn validate_geometry_finite(display_type: &str, mesh: &MeshFile) -> Result<(), WorldError> {

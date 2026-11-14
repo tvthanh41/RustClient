@@ -1,19 +1,10 @@
 //! Shared finite-data admission for CPU visual models.
 //!
-//! `jx2_render::MeshFile::parse` and `Model3D` accept `NaN`/`Infinity`; every
-//! renderer-consumed float must be rejected before a model is admitted to a
-//! scene or GPU consumer.
+//! Rejects `NaN`/`Infinity` floats on vertex data, bone matrices, evaluated
+//! bone palettes, and socket transforms before passing models to rendering.
 //!
-//! One implementation serves both entity families so the checks cannot drift:
-//! `TASK-11-06-10` owns the normal-NPC boundary
-//! (`visual_resources::validate_geometry_finite`) and `TASK-11-06-18` owns the
-//! player boundary. Each caller adds its own context (NPC display type or
-//! player body/slot) and keeps its existing error type, so the normal-NPC
-//! contract is unchanged.
-//!
-//! Coverage: vertex positions, normals, UVs and bone weights; bone offset and
-//! base matrices; the evaluated bone palette; socket matrices; and any part or
-//! root world transform.
+//! One implementation serves both normal-NPC and player paperdoll visual models
+//! so finite-data checks remain consistent across both entity families.
 
 use jx2_render::{MeshFile, SkeletalPose};
 

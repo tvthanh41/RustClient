@@ -3,8 +3,7 @@ use jx2_render::coords::RegionCoord;
 use crate::entity::EntityKey;
 use crate::region::{KRegion, DIR_EAST, DIR_NORTH, DIR_SOUTH, DIR_WEST};
 
-/// Pool capacity replicating `KSubWorld::m_Region` (15 slots allocated via
-/// `PUSH 0xe050` at `VA 0x00554241`, i.e. `4 + 15 * 0xEF4` bytes).
+/// Pool capacity replicating `KSubWorld::m_Region` (15 slots).
 pub const POOL_SIZE: usize = 15;
 
 /// Number of regions in the active 3x3 simulation window.
@@ -23,8 +22,6 @@ pub fn window_9_coords(center: RegionCoord) -> [RegionCoord; ACTIVE_WINDOW_SIZE]
 }
 
 /// Represents the client's current subworld map with a 15-slot region pool and a 3x3 active window.
-///
-/// Replicates Kingsoft's `KSubWorld` (`LoadMap` at `VA 0x005541F0`).
 #[derive(Debug)]
 pub struct KSubWorld {
     pub subworld_id: u32,
@@ -49,8 +46,6 @@ impl KSubWorld {
     }
 
     /// Resets the subworld completely, clearing the pool and active window.
-    ///
-    /// Replicates `LoadMap` subworld change / map teardown (`FUN_00556D30` -> `FUN_005AFF10`).
     /// The caller is responsible for clearing world entities that referenced the old pool.
     pub fn reset(&mut self, subworld_id: u32, weather: u8) {
         self.subworld_id = subworld_id;
@@ -135,7 +130,7 @@ impl KSubWorld {
         }
     }
 
-    /// Finds a free or evictable pool slot for `target_coord` per `FUN_00553530` (`VA 0x00553530`).
+    /// Finds a free or evictable pool slot for `target_coord`.
     ///
     /// Rules from the original binary:
     /// 1. If the region is already loaded, reuse its slot.
@@ -166,7 +161,7 @@ impl KSubWorld {
             return pos;
         }
 
-        // 3. Find an evictable slot per FUN_00553530.
+        // 3. Find an evictable slot.
         let mut best_slot = None;
         let mut best_dist = -1_i64;
 
@@ -211,7 +206,7 @@ impl KSubWorld {
     /// Recenters the 3 x 3 active region window around `new_center`.
     ///
     /// Preserves overlapping regions in the 15-slot pool and evicts far-away regions
-    /// only when necessary according to `FUN_00553530`.
+    /// only when necessary.
     /// Returns any entities detached from evicted regions; these entities remain alive
     /// in `WorldState` and can be re-linked by `WorldState::relink_entities`.
     pub fn recenter_window(&mut self, new_center: RegionCoord) -> Vec<EntityKey> {

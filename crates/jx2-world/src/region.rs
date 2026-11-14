@@ -21,32 +21,20 @@ pub const NEIGHBOR_8_DIRS: [(i32, i32); 8] = [
     (1, 1),   // SE
 ];
 
-/// Collision return codes from `FUN_005AEA50` (`VA 0x005AEA50`).
+/// Collision return codes.
 pub const COLLISION_CLEAR: u8 = 0;
 pub const COLLISION_NPC: u8 = 4;
 pub const COLLISION_MONSTER: u8 = 5;
 
 /// Saturation ceiling of the byte reference grids.
 ///
-/// `FUN_005AEB60` skips a cell whose value is already `0xFF`, and `FUN_005AF2E0`
-/// skips a cell whose value is `0`, so both grids saturate instead of wrapping.
+/// Grid cells saturate instead of wrapping (`0xFF` max, `0` min).
 const REF_MAX: u8 = u8::MAX;
 
 /// Represents a 512 x 1024 MPS (16 x 32 cells) spatial partition.
 ///
-/// Replicates Kingsoft's `KRegion` (`sizeof = 0xef4 = 3,828` bytes, ctor at `VA 0x005AD1C0`).
-/// Structure layout:
-/// - `m_nIndex` (`+0x00`): slot index in the 15-slot pool.
-/// - `m_RegionID` (`+0x04`): packed `(ry << 16) | (rx & 0xffff)`.
-/// - `m_NpcList` (`+0x08`): entity membership list.
-/// - `m_nConnectRegion[4]` (`+0x98`, `+0xA0`, `+0xA8`, `+0xB0`): adjacent pool slot indices for S, W, N, E (-1 if unloaded).
-/// - `m_nRegionID[8]` (`+0xB8`): adjacent RegionIDs in order S, SW, W, NW, N, NE, E, SE.
-/// - `m_OriginMps` (`+0xD8`, `+0xDC`): origin MPS coordinates `(rx << 9, ry << 10)`.
-/// - Grids:
-///   - `+0x0E0`: `npc_ref` (16 x 32 bytes, normal NPC cell occupancy).
-///   - `+0x2E0`: secondary grid (16 x 32 bytes).
-///   - `+0x4E0`: `monster_ref` (16 x 32 bytes, 3x3 monster dilation exclusion).
-///   - `+0x6E0`: obstacle/collision dwords (16 x 32 dwords = 2,048 bytes).
+/// Tracks entity membership, adjacent neighbor regions/slots, and spatial
+/// occupancy grids (`npc_ref` and 3x3 `monster_ref`).
 #[derive(Debug, Clone)]
 pub struct KRegion {
     pub id: RegionCoord,
@@ -65,8 +53,6 @@ fn in_bounds(cell_x: i32, cell_y: i32) -> bool {
 
 impl KRegion {
     /// Creates a new region with empty entities, zeroed cell grids, and precomputed neighbor tables.
-    ///
-    /// Replicates `KRegion::KRegion` (`VA 0x005AD1C0`) and `FUN_005AD3B0`.
     /// Neighbor and origin coordinates use saturating arithmetic so malformed
     /// coordinates cannot overflow a debug build.
     pub fn new(id: RegionCoord, slot_index: usize) -> Self {
@@ -120,7 +106,7 @@ impl KRegion {
         }
     }
 
-    /// Performs the collision query replicating `FUN_005AEA50` (`VA 0x005AEA50`).
+    /// Performs collision query for a cell.
     /// - Returns `COLLISION_MONSTER` (5) if a monster's 3x3 footprint occupies the cell (blocks motion).
     /// - Returns `COLLISION_NPC` (4) if a normal NPC occupies the cell (walk-through allowed).
     /// - Returns `COLLISION_CLEAR` (0) if free.
@@ -139,28 +125,25 @@ impl KRegion {
     }
 
     /// Checks if a cell is passable by an NPC or Player with respect to entity occupancy.
-    ///
-    /// Per `KNpc::MoveOneStep` (`VA 0x004A5A00`), collision codes 0 and 4 are passable, but 5 is blocked.
+    /// Collision codes 0 (clear) and 4 (NPC) are passable, but 5 (monster) is blocked.
     #[inline]
     pub fn can_walk_npc(&self, cell_x: i32, cell_y: i32) -> bool {
         self.cell_collision(cell_x, cell_y) != COLLISION_MONSTER
     }
 
-    /// Checks if at least one NPC occupies the specified cell (`+0x0E0 > 0`).
+    /// Checks if at least one NPC occupies the specified cell (`npc_ref > 0`).
     #[inline]
     pub fn has_npc_at(&self, cell_x: i32, cell_y: i32) -> bool {
         self.npc_ref(cell_x, cell_y) > 0
     }
 
-    /// Checks if at least one Monster dilation occupies the specified cell (`+0x4E0 > 0`).
+    /// Checks if at least one Monster dilation occupies the specified cell (`monster_ref > 0`).
     #[inline]
     pub fn has_monster_at(&self, cell_x: i32, cell_y: i32) -> bool {
         self.monster_ref(cell_x, cell_y) > 0
     }
 
-    /// Increments the normal NPC reference count at the cell (`+0x0E0`).
-    ///
-    /// Replicates `FUN_005AEB60` (`VA 0x005AEB60`, AddNpcRef mode 0).
+    /// Increments the normal NPC reference count at the cell.
     /// Returns `false` when the cell is already saturated at `0xFF`.
     #[inline]
     pub fn add_npc_ref(&mut self, cell_x: i32, cell_y: i32) -> bool {
@@ -175,9 +158,7 @@ impl KRegion {
         true
     }
 
-    /// Decrements the normal NPC reference count at the cell (`+0x0E0`).
-    ///
-    /// Replicates `FUN_005AF2E0` (`VA 0x005AF2E0`, DecNpcRef mode 0).
+    /// Decrements the normal NPC reference count at the cell.
     /// Returns `false` when the cell is already `0` (no underflow).
     #[inline]
     pub fn dec_npc_ref(&mut self, cell_x: i32, cell_y: i32) -> bool {
@@ -192,8 +173,7 @@ impl KRegion {
         true
     }
 
-    /// Increments the monster dilation reference count in `+0x4E0`.
-    ///
+    /// Increments the monster dilation reference count.
     /// Returns `false` when the cell is already saturated at `0xFF`.
     #[inline]
     pub fn add_monster_ref(&mut self, cell_x: i32, cell_y: i32) -> bool {
@@ -208,8 +188,7 @@ impl KRegion {
         true
     }
 
-    /// Decrements the monster dilation reference count in `+0x4E0`.
-    ///
+    /// Decrements the monster dilation reference count.
     /// Returns `false` when the cell is already `0` (no underflow).
     #[inline]
     pub fn dec_monster_ref(&mut self, cell_x: i32, cell_y: i32) -> bool {
@@ -224,7 +203,7 @@ impl KRegion {
         true
     }
 
-    /// Applies the 3x3 monster dilation increments around `(cx, cy)` into `+0x4E0`.
+    /// Applies the 3x3 monster dilation increments around `(cx, cy)`.
     fn add_monster_footprint(&mut self, cx: i32, cy: i32) {
         for dy in -1..=1 {
             for dx in -1..=1 {
@@ -233,7 +212,7 @@ impl KRegion {
         }
     }
 
-    /// Applies the 3x3 monster dilation decrements around `(cx, cy)` from `+0x4E0`.
+    /// Applies the 3x3 monster dilation decrements around `(cx, cy)`.
     fn dec_monster_footprint(&mut self, cx: i32, cy: i32) {
         for dy in -1..=1 {
             for dx in -1..=1 {
@@ -243,9 +222,6 @@ impl KRegion {
     }
 
     /// Moves an entity reference from one cell to another within this region.
-    ///
-    /// The monster footprint is updated only when the cell counter actually moved,
-    /// matching the cell gate in `FUN_005AEB60` / `FUN_005AF2E0` mode 2.
     pub fn move_cell_ref(&mut self, kind: NpcKind, from_x: i32, from_y: i32, to_x: i32, to_y: i32) {
         let removed = self.dec_npc_ref(from_x, from_y);
         let added = self.add_npc_ref(to_x, to_y);
@@ -260,8 +236,6 @@ impl KRegion {
     }
 
     /// Adds an entity to this region and symmetrically increments cell occupancy.
-    ///
-    /// Replicates `KNpc::AddToRegion` (`VA 0x004AC0D0`).
     /// Returns `true` if newly added, or `false` if already present (protecting against counter leaks).
     pub fn add_entity(&mut self, key: EntityKey, kind: NpcKind, cell_x: i32, cell_y: i32) -> bool {
         if self.entities.contains(&key) {
@@ -276,8 +250,6 @@ impl KRegion {
     }
 
     /// Removes an entity from this region and symmetrically decrements cell occupancy.
-    ///
-    /// Replicates `KNpc::RemoveFromRegion` (`VA 0x004AC030`).
     pub fn remove_entity(
         &mut self,
         key: EntityKey,
@@ -297,7 +269,7 @@ impl KRegion {
         }
     }
 
-    /// Clears all entities and resets both occupancy grids (`FUN_005AFF10`).
+    /// Clears all entities and resets both occupancy grids.
     /// Returns all detached entity keys (entities stay alive in WorldState).
     pub fn clear_entities(&mut self) -> Vec<EntityKey> {
         self.npc_ref = [[0; REGION_CELL_WIDTH as usize]; REGION_CELL_HEIGHT as usize];

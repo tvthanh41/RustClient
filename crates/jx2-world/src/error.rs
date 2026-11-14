@@ -68,7 +68,7 @@ impl core::fmt::Display for PlayerPartKind {
     }
 }
 
-/// Per-entity player paperdoll failures (`TASK-11-06-02`).
+/// Per-entity player paperdoll failures.
 ///
 /// Kept separate from [`NpcVisualError`] so a player failure names the body
 /// template and paperdoll slot instead of being reported as an NPC. Registry
@@ -101,8 +101,7 @@ pub enum PlayerVisualError {
         available: usize,
     },
 
-    /// A resolved clip whose timing the renderer cannot consume
-    /// (`TASK-11-06-19`).
+    /// A resolved clip whose timing the renderer cannot consume.
     ///
     /// `Model3D` falls back to the bind pose when the selected clip has no
     /// frames or a non-positive frame interval. Non-finite timing also requires
@@ -136,7 +135,7 @@ pub enum PlayerVisualError {
     /// The declared default loadout must provide every character part, and the
     /// mount when the entity is mounted. A missing table resolves to `None`
     /// rather than an error, so the builder rejects the incomplete build instead
-    /// of returning a paperdoll that looks unmounted (`TASK-11-06-17`).
+    /// of returning a paperdoll that looks unmounted.
     #[error(
         "player body '{body_type}': required {part} part did not resolve from the registry tables"
     )]

@@ -22,7 +22,7 @@ use crate::template::NpcTemplateTable;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PositionSource {
     /// Client-predicted movement: reject an unloaded destination and roll back
-    /// (replicates `KNpc::MoveOneStep`, `VA 0x004A5A00`).
+    /// (replicates `KNpc::MoveOneStep`).
     Movement,
     /// Server-authoritative snap (`0x25` / `0x7E`): always commit the position,
     /// detaching the entity when the destination region is not loaded yet.
@@ -213,7 +213,7 @@ impl WorldState {
             total_frames: 0,
             // No animation resource is loaded at spawn; the composition layer prepares
             // clip-derived budgets via `WorldEntity::prepare_action_durations`
-            // (`TASK-11-06-04`, `TODO(FEAT-11-06-08)`).
+            // (`TODO(FEAT-11-06-08)`).
             action_durations: Default::default(),
             duration_fallbacks: 0,
             target_mps: None,
@@ -257,8 +257,8 @@ impl WorldState {
     /// region is not loaded, in which case the entity is detached
     /// (`region_slot = None`) and re-linked by [`Self::relink_entities`] once the
     /// region enters the pool. If the entity is the local player, the 3x3 window
-    /// is recentered around the destination first, mirroring `FUN_005568A0`
-    /// (which calls `LoadMap` for the local player before relinking).
+    /// is recentered around the destination first (loading the map for the local
+    /// player before relinking).
     pub fn set_entity_mps_pos(
         &mut self,
         key: EntityKey,
@@ -274,7 +274,7 @@ impl WorldState {
     /// Transactional: if the destination region is not loaded, returns
     /// `WorldError::RegionNotActive` and leaves coordinates and cell references
     /// untouched, replicating the `m_RegionIndex == -1` rollback in
-    /// `KNpc::MoveOneStep` (`VA 0x004A5A00`).
+    /// `KNpc::MoveOneStep`.
     pub fn set_entity_subcell_pos(
         &mut self,
         key: EntityKey,
@@ -307,11 +307,10 @@ impl WorldState {
         if old_spatial.region == new_spatial.region {
             if !self.subworld.is_region_loaded(old_spatial.region) {
                 if is_local {
-                    // The local player always owns the window (`FUN_005568A0` -> `LoadMap`).
+                    // The local player always owns the window (triggers map load).
                     self.recenter_region_window(old_spatial.region);
                 } else if source == PositionSource::Movement {
-                    // An unlinked NPC cannot move: `KNpc::MoveOneStep` bails out with
-                    // `m_RegionIndex == -1` and leaves the position untouched.
+                    // An unlinked NPC cannot move; bail out and leave position untouched.
                     return Err(WorldError::RegionNotActive(old_spatial.region));
                 }
             }
@@ -344,7 +343,7 @@ impl WorldState {
         }
 
         // ---- Cross-region handover. ----
-        // Local player always drives the window (FUN_005568A0 calls LoadMap).
+        // Local player always drives the window.
         if is_local && !self.subworld.is_region_loaded(new_spatial.region) {
             self.recenter_region_window(new_spatial.region);
         }
@@ -383,10 +382,6 @@ impl WorldState {
 
     /// Handles `S2cSyncWorld` (`0x22`) by clearing previous map entities, resetting the subworld,
     /// setting subworld ID and weather, and loading the new center region and active window.
-    ///
-    /// Grounded in the Kingsoft `0x22` handler (`VA 0x004E2830`): it calls `FUN_00494430` first to
-    /// remove all NPCs (`KNpcSet::Remove(idx, 1)`), then `LoadMap` (`VA 0x005541F0`). The packed
-    /// `RegionId` unpack is in `LoadMap` (`rx = id & 0xFFFF`, `ry = id >> 16`).
     pub fn sync_world(&mut self, subworld_id: u32, region_id: u32, weather: u8) {
         self.entities.clear();
         self.by_dw_id.clear();
@@ -402,7 +397,7 @@ impl WorldState {
     /// Preserves overlapping and buffered regions in the 15-slot pool.
     /// Remote entities are **never** despawned on a window shift: entities whose
     /// region is evicted are only detached (`region_slot = None`) and stay in
-    /// `entities` / `by_dw_id`, replicating `FUN_005AFF10`.
+    /// `entities` / `by_dw_id`.
     /// All detached entities whose region is loaded are then re-linked, so an
     /// entity that was created before its region entered the pool becomes active
     /// as soon as the region loads.
@@ -482,13 +477,10 @@ impl WorldState {
         self.by_dw_id.get(&dw_id).copied()
     }
 
-    /// Evaluates the verified `KNpcSet::GetRelation` prefix for `viewer` and
-    /// `target` using generation-safe world entity lookups for pet/master and
-    /// linked-entity substitution, plus the `TASK-11-06-34` custom-camp routes.
+    /// Evaluates relation for `viewer` and `target` using generation-safe world
+    /// entity lookups for pet/master and linked-entity substitution, plus custom-camp routes.
     ///
-    /// The shared [`CustomCampTable`] is the single lookup owner; per-entity
-    /// `custom_camp` inputs are read from the resolved entities. When a local
-    /// controller exists, unmodeled `Task-11-06-35` team/flag predicates own
+    /// When a local controller exists, unmodeled `Task-11-06-35` team/flag predicates own
     /// precedence and numeric custom conclusions stay unknown.
     #[must_use]
     pub fn evaluate_relation(
@@ -513,23 +505,16 @@ impl WorldState {
         &self.custom_camps
     }
 
-    /// Applies the `0x004ed4a0` / `0x005b5290` mutation semantics to the shared
-    /// ordered-pair lookup: existing entry with signed negative `value` deletes,
-    /// zero/nonnegative overwrites; absent entry with positive `value` inserts,
-    /// zero/negative does nothing. Packet DWORDs `+0x1/+0x5/+0x9` map to
-    /// `(key1, key2, value)`. Opcode dispatch remains a next probe
-    /// (`TODO(FEAT-11-06-34)`); this is the authoritative world-side owner.
+    /// Mutates the shared ordered-pair custom-camp lookup: negative `value` deletes,
+    /// non-negative updates existing, positive inserts new.
+    /// Wire opcode dispatch is tracked under `TODO(FEAT-11-06-34)`.
     pub fn update_custom_camp_entry(&mut self, key1: u32, key2: u32, value: i32) {
         self.custom_camps.update(key1, key2, value);
     }
 
-    /// Applies the `0x004ed4e0` producer semantics: resolves the entity by
-    /// `dw_id` (via `0x496b30`-equivalent generation-safe lookup) and writes
-    /// packet DWORD `+0x5` to `[npc+0xb0]` as `Some(value)`, including observed
-    /// zero. Returns `false` when the entity is missing/stale. Opcode dispatch
-    /// and framing for this handler remain a next probe
-    /// (`TODO(FEAT-11-06-34)`); this method is the authoritative world-side
-    /// owner wired before closure.
+    /// Writes custom camp `value` for the entity identified by `dw_id`.
+    /// Returns `false` when the entity is missing/stale.
+    /// Wire opcode dispatch is tracked under `TODO(FEAT-11-06-34)`.
     pub fn set_custom_camp_by_dw_id(&mut self, dw_id: u32, value: u32) -> bool {
         let Some(key) = self.by_dw_id.get(&dw_id).copied() else {
             return false;
@@ -556,13 +541,10 @@ impl WorldState {
         self.entities.get(key).map(|entity| entity.duration_ticks)
     }
 
-    /// Returns the diagnostic count of commands that used the tracked
-    /// [`crate::fsm::DEFAULT_UNLINKED_ACTION_FRAMES`] fallback because no clip
-    /// metadata was prepared for the entity (`TASK-11-06-04`).
+    /// Returns the diagnostic count of commands that used the fallback duration
+    /// because no clip metadata was prepared for the entity.
     ///
-    /// `None` when `dw_id` is unknown. A non-zero value is the observable
-    /// signal that a spawn/action path ran before resource preparation; it is
-    /// diagnostics only and never changes timing.
+    /// `None` when `dw_id` is unknown.
     pub fn duration_fallback_count(&self, dw_id: u32) -> Option<u32> {
         let key = self.by_dw_id.get(&dw_id).copied()?;
         self.entities
@@ -571,13 +553,11 @@ impl WorldState {
     }
 
     /// Prepares one entity's deterministic action durations from immutable
-    /// clip metadata (`TASK-11-06-04` composition hook).
+    /// clip metadata.
     ///
-    /// Returns `None` when the entity is unknown. This is the single entry
-    /// point for duration preparation: it delegates to
-    /// [`WorldEntity::prepare_action_durations`], so no caller can build a
-    /// second clip table. Planned callers: the `TASK-11-07` spawn/frame
-    /// ingestion and `TASK-11-06-08` resource identity changes.
+    /// Returns `None` when the entity is unknown. This delegates to
+    /// [`WorldEntity::prepare_action_durations`].
+    /// Planned callers: `TASK-11-07` spawn/frame ingestion and `TODO(FEAT-11-06-08)` resource changes.
     pub fn prepare_action_durations(
         &mut self,
         key: EntityKey,
@@ -658,10 +638,10 @@ impl WorldState {
     ///   Transitions to `NpcDoing::Stand` upon arrival.
     /// - For timed states (`Attack`, `Cast`, `Hurt`, `GetUp`, `Hurt2`, `Special*`, `Revive`),
     ///   transitions to `NpcDoing::Stand` when `cur_frame >= total_frames`.
-    /// - For `Knockdown` (`10`), transitions into `NpcDoing::GetUp` (`11`, `0x1b = 27` frames)
-    ///   when `cur_frame >= total_frames` (`VA 0x004a6c75..0x004a6c86 -> 0x004a40b0`).
+    /// - For `Knockdown` (`10`), transitions into `NpcDoing::GetUp` (`11`, 27 frames)
+    ///   when `cur_frame >= total_frames`.
     /// - For terminal states (`Death` `5`, `Corpse` `6`), holds state and clamps `cur_frame`
-    ///   instead of returning to `Stand` (`0x004a6c62` skips `OnStand` for `5`).
+    ///   instead of returning to `Stand`.
     pub fn step_entity_fsm(&mut self, key: EntityKey) -> Result<(), WorldError> {
         let (target, speed, is_movement) = {
             let entity = self.entities.get(key).ok_or(WorldError::InvalidEntityId)?;
@@ -764,8 +744,7 @@ impl WorldState {
                     entity.cur_frame += 1;
                     let total = entity.total_frames.max(1);
                     if entity.cur_frame >= total {
-                        // VA 0x004a6c75..0x004a6c86 -> 0x004a40b0: transitions Knockdown (10)
-                        // into GetUp (11) with literal 0x1b (27) frames.
+                        // Transitions Knockdown (10) into GetUp (11) with 27 frames (0x1b).
                         entity.doing = NpcDoing::GetUp;
                         entity.cur_frame = 0;
                         entity.total_frames = 0x1b;

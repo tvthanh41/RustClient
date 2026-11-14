@@ -17,7 +17,7 @@ impl NpcTableParser {
     /// - Physical line 0 is the column header.
     /// - Physical lines 1..7 are the value-legend block (`0=NPC chiến đấu`, `1=Kim`, ...).
     /// - Data starts at the first line where column 10 (`NpcResType`) is non-empty and column 1 (`Kind`) parses as an integer.
-    /// - That first data row is treated as KTabFile row 1 (skipped, matching `KNpcTemplate::Init` at `VA 0x005b2e70`).
+    /// - That first data row is treated as KTabFile row 1 (skipped, matching engine NPC template init).
     /// - Loaded data rows begin at row 2, with `template_id = row - 1`.
     /// - Name is decoded via TCVN3; `NpcResType` and `ReplaceRes` are decoded via GBK.
     pub fn parse(bytes: &[u8]) -> Result<NpcTemplateTable, WorldError> {

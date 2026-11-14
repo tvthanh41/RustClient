@@ -4,8 +4,7 @@ use jx2_vfs::VirtualFileSystem;
 
 use crate::error::WorldError;
 
-/// Canonical `skills.txt` gate row validated by `KSkillManager::Init` (`VA 0x0046c010`)
-/// and queried by `KSkillManager::GetSkill` (`VA 0x0046ce80`, `bIsLifeSkill == 0`).
+/// Canonical `skills.txt` definition row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SkillDef {
     pub id: u16,
@@ -35,7 +34,7 @@ impl SkillTable {
         Ok(Self::parse(&bytes))
     }
 
-    /// Parses `\settings\skill\skills.txt` using `KSkillManager::Init` acceptance bounds:
+    /// Parses `\settings\skill\skills.txt` with acceptance bounds:
     /// `0 < ID < 0x10000` and `-2 < (Type % 100) < 51`.
     #[must_use]
     pub fn parse(bytes: &[u8]) -> Self {
@@ -118,8 +117,7 @@ impl SkillTable {
         self.skills.is_empty()
     }
 
-    /// Replicates `KSkillManager::GetSkill(skill_id, skill_level, bIsLifeSkill=0, -1) != NULL`
-    /// (`VA 0x0046d118..0x0046d158`): requires a loaded skill with `1 <= skill_level <= MaxExpandLevel`.
+    /// Checks whether `skill_id` and `skill_level` are valid (`1 <= skill_level <= MaxExpandLevel`).
     #[must_use]
     pub fn is_valid_skill_level(&self, skill_id: u16, skill_level: u8) -> bool {
         if skill_id == 0 || skill_level == 0 {

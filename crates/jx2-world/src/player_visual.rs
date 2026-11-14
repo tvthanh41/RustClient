@@ -1,43 +1,16 @@
-//! Player paperdoll CPU construction for `TASK-11-06-02`.
+//! Player paperdoll CPU construction.
 //!
-//! Body-figure selection follows the canonical template factory
-//! `FUN_00495660` (`z_unpacked.exe`, `VA 0x00495660..0x004958a0`):
+//! Body-figure selection maps the 4 figure IDs to character body types:
+//! - 0: Standard male (`STR_G_MAN_STD`, sex 1)
+//! - 1: Strong male (`STR_G_MAN_STRONG`, sex 1)
+//! - 2: Sexy female (`STR_G_WOMAN_SEXY`, sex 2)
+//! - 3: Amoretto female (`STR_G_WOMAN_AMORETTO`, sex 2)
 //!
-//! ```text
-//! 4956eb: cmp  DWORD PTR [ebp-0x28],0x3   ; input figure id
-//! 4956ef: ja   0x49578d                   ; > 3 keeps figure 0 / sex 1
-//! 4956f8: jmp  DWORD PTR [eax*4+0x495a90] ; four-case jump table
-//! ```
+//! Out-of-range figure IDs fall back to `StandardMale`.
 //!
-//! Case `0` pushes `STR_G_MAN_STD` (`0x009072a8`) and stamps figure `0`/sex `1`
-//! (`0x00495713`/`0x0049571a`); case `1` pushes `STR_G_MAN_STRONG`
-//! (`0x009073a8`) with figure `1`/sex `1`; case `2` pushes `STR_G_WOMAN_SEXY`
-//! (`0x009074a8`) with figure `2`/sex `2`; case `3` pushes
-//! `STR_G_WOMAN_AMORETTO` (`0x009075a8`) with figure `3`/sex `2`. The creator
-//! then stamps `KNpc+0xa9 = sex` (`0x0049588e`) and `KNpc+0xa8 = figure`
-//! (`0x0049589a`), so the **figure id alone decides the body** and the sex byte
-//! is derived from it.
-//!
-//! The four template strings map one-to-one onto
-//! [`CharacterBodyType`]'s order (`标准男主角`, `魁梧男主角`, `性感女主角`,
-//! `娇小女主角`). This builder uses `StandardMale` as its explicit visual
-//! fallback for an out-of-range figure. The factory keeps figure `0`/sex `1`
-//! but also leaves its template index at `-1`; that does not prove it creates
-//! the standard-male resource for invalid input.
-//!
-//! Numeric equipment (`0x24` `+0x19..+0x3a`) has **no verified ID-to-display-name
-//! mapping** (`TODO(FEAT-14-EQUIP)`, `TODO(FEAT-11-05A)`), so this module never
-//! fabricates slot mappings: it selects the registry's declared default loadout
-//! and reports the unmapped raw words. Raw equipment stays owned by
-//! [`crate::WorldEntity::equipment`] — nothing is copied or rewritten here.
-//!
-//! CPU-only: no `wgpu::Device`/`Queue` is required. Playback time stays owned by
-//! `Model3D`/`PaperdollCharacter`; this module writes a single `update(0.0)` to
-//! establish the part and socket transforms that the caller reads.
-//!
-//! Wiring: until [`crate::WorldState`]'s render bridge exists, the builder is an
-//! explicitly public library API for `TASK-11-06-08`
-//! (`TODO(FEAT-11-06-08)`), which owns the production preparation call.
+//! Equipment mapping from numeric wire IDs to display names is tracked under
+//! `TODO(FEAT-14-EQUIP)` and `TODO(FEAT-11-05A)`; defaults are used in the interim.
+//! Full production integration with the world render bridge is tracked under `TODO(FEAT-11-06-08)`.
 
 use std::sync::Arc;
 
@@ -54,8 +27,7 @@ use crate::visual_validation::{
     matrix_nonfinite_reason, mesh_nonfinite_reason, pose_nonfinite_reason, socket_nonfinite_reason,
 };
 
-/// Highest body-figure id accepted by the canonical factory
-/// (`0x004956eb cmp ...,0x3` / `0x004956ef ja`).
+/// Highest body-figure id accepted (0..=3).
 pub const MAX_VERIFIED_FIGURE: u8 = 3;
 
 /// Maps a verified wire body-figure id to its `CharacterBodyType`.
@@ -79,7 +51,7 @@ pub fn body_type_for_figure(figure: u8) -> Option<CharacterBodyType> {
 /// Sex byte the factory stamps for a figure id.
 ///
 /// Figures `0`/`1` are male (`1`), figures `2`/`3` are female (`2`); an
-/// out-of-range figure keeps the prologue default `1` (`0x004956d7`).
+/// out-of-range figure falls back to default `1`.
 pub fn sex_for_figure(figure: u8) -> u8 {
     match figure {
         2 | 3 => 2,
@@ -306,8 +278,8 @@ pub fn build_player_visual(
     // The declared default loadout must provide the character parts, and the
     // mount must exist when the entity is mounted. The registry resolves an
     // absent table to `None` instead of erroring, so an incomplete loadout is
-    // rejected here rather than returned as a usable-but-incomplete paperdoll
-    // (`TASK-11-06-17`). Weapon sides stay legitimately optional.
+    // rejected here rather than returned as a usable-but-incomplete paperdoll.
+    // Weapon sides stay legitimately optional.
     require_part(resolved.head.as_ref(), body_name, PlayerPartKind::Head)?;
     require_part(resolved.body.as_ref(), body_name, PlayerPartKind::Body)?;
     require_part(resolved.leg.as_ref(), body_name, PlayerPartKind::Leg)?;
@@ -324,8 +296,8 @@ pub fn build_player_visual(
     )?;
     // A finite bind pose does not prove a usable clip: `Model3D` falls back to
     // the bind pose when the selected clip has no frames or a non-positive
-    // interval; non-finite timing is also unusable and must be checked directly
-    // (`TASK-11-06-19`). Head and leg share this body animation.
+    // interval; non-finite timing is also unusable and must be checked directly.
+    // Head and leg share this body animation.
     require_usable_clip(body_name, PlayerPartKind::Body, &body_ani, &body_clip)?;
     let body_ani = Some(body_ani);
 
@@ -538,7 +510,7 @@ fn clip_name_from_ani_path(path: &str) -> &str {
 /// `Model3D::evaluate_pose` and `Model3D::evaluate_morph_positions` return the
 /// bind pose / `None` when the clip has no frames or a non-positive interval.
 /// Non-finite timing must also be rejected directly: a finite evaluated pose
-/// alone does not establish usable timing (`TASK-11-06-19`).
+/// alone does not establish usable timing.
 ///
 /// Called once per animation set where the owning slot is known: the body
 /// animation is shared by head/body/leg, so reporting it from inside
@@ -623,8 +595,7 @@ fn load_player_part(
         MeshFile::parse(&mesh_bytes)
             .map_err(|e| corrupt(body_type, part, &mesh_ref.mesh_path, e))?,
     );
-    // Renderer-consumed floats are rejected before any model is built; the
-    // same shared scan guards the normal-NPC boundary (`TASK-11-06-18`).
+    // Renderer-consumed floats are rejected before any model is built.
     if let Some(reason) = mesh_nonfinite_reason(&mesh) {
         return Err(PlayerVisualError::InvalidGeometry {
             body_type: body_type.to_string(),

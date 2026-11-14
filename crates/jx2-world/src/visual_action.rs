@@ -1,46 +1,15 @@
-//! Action mapping and visual playback ownership for `TASK-11-06-03`.
+//! Action mapping and visual playback ownership.
 //!
-//! This module owns two things and nothing else:
+//! Maps `NpcDoing (0..=28)` to `LogicalAction` and manages visual playback contracts:
+//! - States 0..=12 reflect verified action mappings; states 13..=28 are working
+//!   approximations pending full animation audit (`TODO(FEAT-11-06-ANIM)`).
+//! - Visual playback elapsed time lives in `Model3D` / `PaperdollCharacter`.
 //!
-//! 1. The complete `NpcDoing (0..28)` -> `LogicalAction` inventory, where every
-//!    entry is labelled as verified, approximation or unsupported. States `0..=12`
-//!    reflect disassembled `KNpc::Paint` action-index writes (`0x5` Hurt, `0x9`
-//!    Knockdown, `0xa` Death, `0xb` GetUp, `0xc` Attack1) cross-checked against
-//!    `\settings\npcres\基本动作表.txt`; states `13..=28` with incomplete body
-//!    analysis stay tracked as working approximations (`TODO(FEAT-11-06-ANIM)`).
-//! 2. The single playback contract: time lives in `Model3D` /
-//!    `PaperdollCharacter` (`elapsed_ms`), clips are only set on actual
-//!    identity/action transitions, mount clips are set separately, and exactly
-//!    one delta policy (`sanitize_frame_delta_ms`) decides what advances time.
-//!
-//! What this module does **not** own:
-//!
-//! - Deterministic FSM durations: `TASK-11-06-04` owns them in
-//!   [`crate::action_duration`], which consumes these immutable
-//!   [`VisualClipMetadata`] snapshots and never calls a render function. The
-//!   `total_duration_ms` field below is the input to that conversion.
-//! - Relations, visibility, overheads, cache lifecycle or scene assembly
-//!   (`Task-11-06-05..08`). Until that bridge exists, the helpers here are an
-//!   explicitly public library API for those named sibling tasks
-//!   (`TODO(FEAT-11-06-08)`); planned callers are not completed production
-//!   evidence.
-//! - Combat, pathfinding or inventory semantics (`TODO(FEAT-13-BUFFS)`,
-//!   `TODO(FEAT-12-OBJECTS-MISSILES)`, `TODO(FEAT-14-EQUIP)`). The cmd-2 Walk
-//!   deviation stays preserved: `NpcCommand::Walk` maps to `NpcDoing::Walk`
-//!   even though the client handler ends in `Stand` plus separate pathfinding
-//!   (`TODO(FEAT-11-06A)`). `initial_command_id` / `initial_command_params`
-//!   and `last_skill_id` / `last_skill_level` stay owned by FEAT-11-05/FEAT-13;
-//!   this module only reads `doing` for clip selection.
-//!
-//! Binary provenance: `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`,
-//! `19,681,280` bytes,
-//! `SHA-256 = 83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`
-//! (private-server repack, not proof of official VNG behaviour). The `VA`
-//! values below describe switch destinations, not verified clip identities.
-//! Review on 2026-11-12 confirmed the indirect jump at `0x004a0ed6` and decoded
-//! the 29 little-endian pointers at `0x004a2574..0x004a25e8`. Disassembling
-//! those data pointers as instructions does not obscure the switch table.
-//! Stronger visual parity remains unverified; see the task's dated correction.
+//! External task integration notes:
+//! - Full scene and lifecycle bridge is tracked under `TODO(FEAT-11-06-08)`.
+//! - Combat buffs, missiles, and equipment mapping are deferred to downstream tasks
+//!   (`TODO(FEAT-13-BUFFS)`, `TODO(FEAT-12-OBJECTS-MISSILES)`, `TODO(FEAT-14-EQUIP)`).
+//! - Walk command pathfinding deviation is tracked under `TODO(FEAT-11-06A)`.
 
 use jx2_render::{AnimationClip, LogicalAction, Model3D, PaperdollCharacter};
 
@@ -48,10 +17,10 @@ use crate::fsm::NpcDoing;
 
 /// Assurance level of one `NpcDoing` -> `LogicalAction` entry.
 ///
-/// `Verified` entries are proven by both `KNpc::Paint` handler bodies in
-/// `z_unpacked.exe` (`0x004a151b..0x004a20d1`) and `\settings\npcres\基本动作表.txt`
-/// action indices (`5..=12`). `Approximation` is the working state for remaining
-/// states whose visual identity or handler body has not yet been exhaustively audited.
+/// `Verified` entries are proven by `KNpc::Paint` handler bodies and
+/// `\settings\npcres\基本动作表.txt` action indices (`5..=12`).
+/// `Approximation` is the working state for remaining states whose visual
+/// identity has not yet been exhaustively audited.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MappingAssurance {
     /// Proven by handler body plus real action-table evidence.
@@ -76,13 +45,10 @@ pub struct ActionMapping {
     /// Source simulation state.
     pub doing: NpcDoing,
     /// Clip-selection action derived from [`NpcDoing::to_logical_action`].
-    ///
-    /// This is the single source of truth for the enum value; this module
-    /// never duplicates the match. The assurance label is the new fact.
     pub action: LogicalAction,
     /// Evidence tier of this entry.
     pub assurance: MappingAssurance,
-    /// Historical shared paint-handler evidence (`z_unpacked.exe`).
+    /// Shared paint-handler evidence.
     pub handler_evidence: &'static str,
     /// Why this label is correct and what would promote it.
     pub note: &'static str,
@@ -90,10 +56,10 @@ pub struct ActionMapping {
 
 /// Returns the inventoried mapping for one simulation state.
 ///
-/// The `action` comes from [`NpcDoing::to_logical_action`] (single source of
-/// truth). Entries for `Death`/`Corpse`/`Attack`/`Cast`/`Hurt`/`Knockdown`/`GetUp`/`Hurt2`
-/// match disassembled `KNpc::Paint` action indices (`0xa`/`0xc`/`0x5`/`0x9`/`0xb`) and
-/// `\settings\npcres\基本动作表.txt`; remaining states stay labeled `Approximation`.
+/// The `action` comes from [`NpcDoing::to_logical_action`].
+/// Entries for `Death`/`Corpse`/`Attack`/`Cast`/`Hurt`/`Knockdown`/`GetUp`/`Hurt2`
+/// match verified paint action indices and `\settings\npcres\基本动作表.txt`;
+/// remaining states stay labeled `Approximation`.
 pub fn action_mapping(doing: NpcDoing) -> ActionMapping {
     let action = doing.to_logical_action();
     let (assurance, handler_evidence, note) = match doing {
@@ -206,8 +172,7 @@ pub fn full_action_inventory() -> [ActionMapping; 29] {
 ///
 /// These targets exist in the renderer tables but are unreachable through the
 /// current gameplay mapping: `FightStand`, `GuardStand`, `Block`, and `Dodge`.
-/// They are unsupported as clip-selection outputs of this task, not missing
-/// renderer features.
+/// They are unsupported as clip-selection outputs, not missing renderer features.
 pub fn unmapped_logical_actions() -> Vec<LogicalAction> {
     let mut produced = [false; 15];
     for entry in full_action_inventory() {
@@ -263,8 +228,8 @@ fn all_logical_actions() -> Vec<LogicalAction> {
 ///
 /// Built from a real [`AnimationClip`] plus the registry's `speed_percent`.
 /// It is a plain snapshot: it never advances time and never mutates FSM
-/// state. `Task-11-06-04` consumes these facts to prepare deterministic FSM
-/// durations; no render callback may change FSM timing through this type.
+/// state. Deterministic FSM action durations consume these facts;
+/// no render callback may change FSM timing through this type.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VisualClipMetadata {
     /// Action whose table selected the clip.
@@ -286,10 +251,9 @@ pub struct VisualClipMetadata {
 ///
 /// Rejects auxiliary/unknown tracks, zero-frame clips and non-positive or
 /// non-finite intervals/durations, mirroring the admission gates in
-/// `player_visual` (`TASK-11-06-19`) and `visual_resources`
-/// (`TASK-11-06-10`) without duplicating their error types. A `None` here
-/// means "no verified timing for this clip": the caller must use its explicit
-/// tracked fallback (see [`crate::action_duration`]), never invent a duration.
+/// `player_visual` and `visual_resources` without duplicating their error types.
+/// A `None` here means "no verified timing for this clip": the caller must use
+/// its explicit tracked fallback (see [`crate::action_duration`]), never invent a duration.
 pub fn clip_metadata_from_clip(
     action: LogicalAction,
     clip: &AnimationClip,
@@ -375,9 +339,8 @@ pub fn should_switch_clip(active_clip: Option<&str>, next_clip: &str) -> bool {
 /// Returns `true` when the clip switched (and playback restarted by design),
 /// `false` when the requested clip was already active (playback untouched).
 /// The caller must first load and validate the matching animation set; this
-/// name gate does not load resources or validate clip existence. Task-11-06-08
-/// owns resource identity changes, including same-name replacement sets that
-/// require rebinding the bone map or rebuilding the model.
+/// name gate does not load resources or validate clip existence.
+/// Resource identity changes, including same-name replacement sets, are handled separately.
 pub fn set_model_clip_if_changed(model: &mut Model3D, clip_name: &str) -> bool {
     if should_switch_clip(model.active_clip.as_deref(), clip_name) {
         model.set_clip(clip_name);
@@ -393,7 +356,7 @@ pub fn set_model_clip_if_changed(model: &mut Model3D, clip_name: &str) -> bool {
 /// [`set_mount_clip_if_changed`] for the mount's own animation set.
 /// Head/body/leg must already contain the requested clip in their validated
 /// animation sets. This helper only gates the name change; loading replacement
-/// action resources belongs to Task-11-06-08.
+/// action resources is handled separately.
 pub fn set_paperdoll_body_clip_if_changed(
     character: &mut PaperdollCharacter,
     clip_name: &str,
@@ -414,8 +377,7 @@ pub fn set_paperdoll_body_clip_if_changed(
 ///
 /// Body/head/leg clips are untouched. A missing mount is `false` (nothing to
 /// switch); an unknown clip name is still stored by `Model3D::set_clip`, so
-/// callers must verify resolution with `get_active_clip` like the builder
-/// does (`TASK-11-06-02`).
+/// callers must verify resolution with `get_active_clip` like the builder does.
 pub fn set_mount_clip_if_changed(character: &mut PaperdollCharacter, clip_name: &str) -> bool {
     let Some(mount) = character.mount.as_mut() else {
         return false;

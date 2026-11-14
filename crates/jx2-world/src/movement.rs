@@ -1,21 +1,21 @@
 //! 64-Direction Trigonometry & Sub-Cell Movement Engine (`KNpc::MoveOneStep`).
 //!
-//! Reconstructs the 64-direction circle and Q16.10 sub-cell stepping from Kingsoft's JX2 (2021):
-//! - Lookup tables: `g_DirCos` (`VA 0x008F7AB0`), `g_DirSin` (`VA 0x008F79B0`).
-//! - Sub-cell stepping & 0x1F speed clamp: `KNpc::MoveOneStep` at `VA 0x004a5a00..0x004a5a5c`.
-//! - Heading calculation: `g_GetDirIndex` (`VA 0x004afbc0`) via sine-table nearest-neighbor lookup.
+//! Provides the 64-direction circle and Q16.10 sub-cell stepping:
+//! - 64-direction lookup tables (`DIR64_COS_Q10`, `DIR64_SIN_Q10`).
+//! - Sub-cell stepping and 31 MPS speed clamp.
+//! - Heading calculation (`dir64_from_delta`) via nearest-neighbor trigonometric lookup.
 
 use jx2_render::coords::{
     map_to_mps, mps_to_map, MapCellCoord, RegionCoord, WorldMpsCoord, CELL_MPS_SIZE,
     REGION_CELL_HEIGHT, REGION_CELL_WIDTH, SUBCELL_FIXED_SCALE,
 };
 
-/// Maximum speed per step in MPS (`0x1F` = 31), from `KNpc::MoveOneStep` (`VA 0x004a5a4f`).
+/// Maximum speed per step in MPS (31).
 ///
 /// Prevents an entity from traversing more than a full 32-MPS cell in a single simulation tick.
 pub const MAX_STEP_SPEED_MPS: u16 = 31;
 
-/// 64-direction cosine table in Q10 fixed-point (base 1024), dumped from `g_DirCos` at `VA 0x008F7AB0`.
+/// 64-direction cosine table in Q10 fixed-point (base 1024).
 pub const DIR64_COS_Q10: [i32; 64] = [
     0, -100, -199, -297, -391, -482, -568, -649, -724, -791, -851, -903, -946, -979, -1004, -1019,
     -1024, -1019, -1004, -979, -946, -903, -851, -791, -724, -649, -568, -482, -391, -297, -199,
@@ -23,7 +23,7 @@ pub const DIR64_COS_Q10: [i32; 64] = [
     1019, 1004, 979, 946, 903, 851, 791, 724, 649, 568, 482, 391, 297, 199, 100,
 ];
 
-/// 64-direction sine table in Q10 fixed-point (base 1024), dumped from `g_DirSin` at `VA 0x008F79B0`.
+/// 64-direction sine table in Q10 fixed-point (base 1024).
 pub const DIR64_SIN_Q10: [i32; 64] = [
     1024, 1019, 1004, 979, 946, 903, 851, 791, 724, 649, 568, 482, 391, 297, 199, 100, 0, -100,
     -199, -297, -391, -482, -568, -649, -724, -791, -851, -903, -946, -979, -1004, -1019, -1024,
@@ -45,7 +45,6 @@ pub fn dir64_sin_q10(dir: u8) -> i32 {
 
 /// Computes the 64-direction circle index (`0..63`) from a 2D delta `(dx, dy)`.
 ///
-/// Bit-exact implementation of Kingsoft's `g_GetDirIndex` (`VA 0x004afbc0`):
 /// Clockwise from Due South (`0 = South`, `16 = West`, `32 = North`, `48 = East`).
 /// In Map Pixel Space (MPS), +X is East, -X is West, +Y is South, -Y is North.
 ///
@@ -106,11 +105,10 @@ pub struct MoveStepResult {
 
 /// Advances position by one step towards `(target_mps_x, target_mps_y)` at `speed` (MPS/tick).
 ///
-/// Combines heading lookup (`g_GetDirIndex` at `VA 0x004afbc0`) with sub-cell stepping (`KNpc::MoveOneStep` at `VA 0x004a5a00`):
-/// - Clamps `speed` to `MAX_STEP_SPEED_MPS = 31` (`0x1F` at `VA 0x004a5a4f`).
+/// - Clamps `speed` to `MAX_STEP_SPEED_MPS = 31`.
 /// - If destination is within a single step (`dist_sq <= speed_sq`), snaps directly to `(target_mps_x, target_mps_y)` and reports `reached: true`.
-/// - Otherwise steps sub-cell offsets `(m_OffX, m_OffY)` by `DIR64_COS_Q10[dir] * clamped_speed` and
-///   `DIR64_SIN_Q10[dir] * clamped_speed`, wrapping per-axis into cells and regions (`VA 0x004a5bfb..0x004a5ca8`).
+/// - Otherwise steps sub-cell offsets by `DIR64_COS_Q10[dir] * clamped_speed` and
+///   `DIR64_SIN_Q10[dir] * clamped_speed`, wrapping per-axis into cells and regions.
 pub fn move_one_step(
     cur_spatial: &MapCellCoord,
     target_mps_x: i32,
@@ -139,7 +137,7 @@ pub fn move_one_step(
         };
     }
 
-    // Enforce 0x1F (31 MPS) speed clamp from VA 0x004a5a4f
+    // Enforce 31 MPS speed clamp
     let clamped_speed = speed.min(MAX_STEP_SPEED_MPS);
 
     let dist_sq = (dx as i64) * (dx as i64) + (dy as i64) * (dy as i64);
@@ -147,7 +145,7 @@ pub fn move_one_step(
 
     // If destination is within a single step (dist_sq <= speed_sq), snap directly to the target destination.
     // This eliminates residual position error from 64-direction quantized trigonometry on diagonal paths
-    // and matches Kingsoft arrival semantics (RE-FINDINGS §7.2.2).
+    // and matches arrival semantics.
     if dist_sq <= speed_sq {
         let next_spatial = mps_to_map(WorldMpsCoord::new_2d(target_mps_x, target_mps_y));
         return MoveStepResult {
@@ -163,7 +161,7 @@ pub fn move_one_step(
 
     let cell_size_fixed = CELL_MPS_SIZE * SUBCELL_FIXED_SCALE; // 32 * 1024 = 32768
 
-    // Per-axis cell and region wrapping matching VA 0x004a5bfb..0x004a5ca8
+    // Per-axis cell and region wrapping
     let new_dx = cur_spatial.dx_fixed + step_off_x;
     let new_dy = cur_spatial.dy_fixed + step_off_y;
 

@@ -1,26 +1,16 @@
 //! Character Finite State Machine (`NpcDoing`, `NpcCommand` & State Priority Guards).
 //!
-//! Reconstructs the 29-state character FSM (`0..28`) and dispatch guards from Kingsoft's JX2 (2021):
-//! - State Dispatch Table: `VA 0x008733f8` (file offset `0x4733f8`) in `z_unpacked.exe`.
-//! - State Priority Guards: `CanChangeDoing` at `VA 0x0049ee20..0x0049ee75`.
-//! - Paint Handler Grouping: `KNpc::Paint` 29-entry switch table at `VA 0x004a2574`.
+//! Provides the 29-state character FSM (`0..=28`), command definitions, and state priority guards.
 
 use jx2_render::LogicalAction;
 
 /// Default fallback action duration (18 ticks = 1.0 s at 18 TPS) used only when a command
 /// carries no explicit duration and no verified clip metadata was prepared.
 ///
-/// Resource-derived budgets live in [`crate::action_duration`] (`TASK-11-06-04`): preparation
-/// converts the selected clip's duration into 18 TPS ticks and every use of this constant is
-/// counted in `WorldEntity::duration_fallbacks`, so an unprepared entity is observable.
-///
-/// TODO(FEAT-11-06-09): confirm the `KNpc+0x391c..+0x391e` legacy frame scaling against a
-/// concrete `KNpcRes` action entry before claiming tick-for-tick legacy parity.
+/// TODO(FEAT-11-06-09): confirm legacy frame scaling against concrete action entries.
 pub const DEFAULT_UNLINKED_ACTION_FRAMES: u16 = 18;
 
-/// Authoritative 29-state character finite state machine (`0..28`).
-///
-/// Grounded in Kingsoft Client 2021 `z_unpacked.exe` (`VA 0x008733f8`).
+/// 29-state character finite state machine (`0..=28`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[repr(u8)]
 pub enum NpcDoing {
@@ -30,31 +20,21 @@ pub enum NpcDoing {
     Walk = 2,
     Run = 3,
     Jump = 4,
-    /// Dying state (`SendCommand(8)` at `VA 0x004a2a60`, `[+0x38f4] = 0x36`;
-    /// `KNpc::Paint` `0x004a151b` -> `0xa` `死亡`). Only `cmd 9` (`Corpse`) exits.
+    /// Dying state. Only `Corpse` command exits.
     Death = 5,
-    /// Corpse / post-death wait state (`SendCommand(9)` at `VA 0x004a3f30`;
-    /// `KNpc::Paint` `0x004a153d` -> `0xa` `死亡`; `CanChangeDoing` rejects all
-    /// external commands until internal `OnDoing(6)` revive completes).
+    /// Corpse / post-death wait state. Rejects external commands until revive completes.
     Corpse = 6,
-    /// Attack/skill windup (`SendCommand(3/0x19)` -> `0x004a3d00`, transitions
-    /// into `Cast` (`8`) via `0x004a6b32`; `KNpc::Paint` `0x004a1827` -> `0xc` `攻击1`).
+    /// Attack/skill windup. Transitions into `Cast`.
     Attack = 7,
-    /// Skill cast release (`0x004a3e50`, `KSkill::Cast`; `KNpc::Paint` shares
-    /// `0x004a1827` -> `0xc` `攻击1`). Previously mislabeled `Sit`.
+    /// Skill cast release.
     Cast = 8,
-    /// Hurt stagger (`SendCommand(10)` at `VA 0x004a3ff0`; `KNpc::Paint`
-    /// `0x004a2058` -> `0x5` `被击`).
+    /// Hurt stagger.
     Hurt = 9,
-    /// Knockdown (`SendCommand(11)` at `VA 0x004a4040`, `[+0x38f4] = 0x36`;
-    /// `KNpc::Paint` `0x004a207a` -> `0x9` `击倒`). Transitions through `GetUp` (`11`)
-    /// when `[+0x33a0] == 0xb`. Previously mislabeled `Death`.
+    /// Knockdown state.
     Knockdown = 10,
-    /// Getting up from knockdown (`0x004a40b0`, `[+0x38f4] = 0x1b`; `KNpc::Paint`
-    /// `0x004a209c` -> `0xb` `爬起`). Previously mislabeled `Defense`.
+    /// Getting up from knockdown.
     GetUp = 11,
-    /// Secondary hurt/flinch (`0x004a56e0`, `[+0x38f4] = (i16)[+0x3902]`; `KNpc::Paint`
-    /// `0x004a20be` -> `0x5` `被击`). Previously mislabeled `Idle`.
+    /// Secondary hurt/flinch.
     Hurt2 = 12,
     SpecialSkill = 13,
     Special1 = 14,
@@ -122,23 +102,20 @@ impl NpcDoing {
     /// Semantic mapping from the 29 game simulation states (`NpcDoing`) to physical
     /// animation actions (`LogicalAction`) in `jx2_render::npcres`.
     ///
-    /// Grounded in `KNpc::Paint` (`VA 0x004a2574`) and `\settings\npcres\基本动作表.txt`:
-    /// - Entry 5 (`Death`) and Entry 6 (`Corpse`) set `0xa` (`死亡`) -> `LogicalAction::Death`.
-    /// - Entry 7 (`Attack`) and Entry 8 (`Cast`) share handler `0x004a1827` (`0xc` `攻击1`) -> `LogicalAction::Attack1`.
-    /// - Entry 9 (`Hurt`, `0x004a2058`) and Entry 12 (`Hurt2`, `0x004a20be`) set `0x5` (`被击`) -> `LogicalAction::Hurt`.
-    /// - Entry 10 (`Knockdown`, `0x004a207a`) sets `0x9` (`击倒`) -> `LogicalAction::Knockdown`.
-    /// - Entry 11 (`GetUp`, `0x004a209c`) sets `0xb` (`爬起`) -> `LogicalAction::GetUp`.
-    /// - Entry 20 (`Revive`) and Entry 22 (`MovePos`) share handler `0x004a1567` -> `LogicalAction::GetUp`.
-    /// - Entry 23 (`KnockBack`) and Entry 24 (`Drag`) share handler `0x004a15fc` -> `LogicalAction::Knockback`.
-    /// - Entry 13 (`SpecialSkill`) and Entry 27 (`RunAttackMagic`) share handler `0x004a1697` -> `LogicalAction::Attack1`.
-    /// - Entry 18 (`ManyAttack`) and Entry 26 (`None2`) share handler `0x004a21c0` -> `LogicalAction::Attack2`.
-    /// - `Jump` maps to `LogicalAction::Run` as an approximation; its switch
-    ///   destination `0x004a14e8` differs from Run's `0x004a14b5`.
+    /// - Entry 5 (`Death`) and Entry 6 (`Corpse`) map to `LogicalAction::Death`.
+    /// - Entry 7 (`Attack`) and Entry 8 (`Cast`) map to `LogicalAction::Attack1`.
+    /// - Entry 9 (`Hurt`) and Entry 12 (`Hurt2`) map to `LogicalAction::Hurt`.
+    /// - Entry 10 (`Knockdown`) maps to `LogicalAction::Knockdown`.
+    /// - Entry 11 (`GetUp`) maps to `LogicalAction::GetUp`.
+    /// - Entry 20 (`Revive`) and Entry 22 (`MovePos`) map to `LogicalAction::GetUp`.
+    /// - Entry 23 (`KnockBack`) and Entry 24 (`Drag`) map to `LogicalAction::Knockback`.
+    /// - Entry 13 (`SpecialSkill`) and Entry 27 (`RunAttackMagic`) map to `LogicalAction::Attack1`.
+    /// - Entry 18 (`ManyAttack`) and Entry 26 (`None2`) map to `LogicalAction::Attack2`.
+    /// - `Jump` maps to `LogicalAction::Run` as an approximation.
     /// - `Stall` and `Pet` map to `LogicalAction::NormalStand`.
     ///
-    /// This enum value is the metadata key: `TASK-11-06-04` converts each action's real clip
-    /// duration into FSM ticks in [`crate::action_duration`], and clip selection itself stays
-    /// in [`crate::visual_action`]. Full visual parity for states `13..=28` stays open
+    /// This enum value is the metadata key: clip durations convert into FSM ticks
+    /// in [`crate::action_duration`]. Full visual parity for states `13..=28` stays open
     /// (`TODO(FEAT-11-06-ANIM)`).
     #[inline]
     pub fn to_logical_action(self) -> LogicalAction {
@@ -201,7 +178,7 @@ pub enum NpcCommand {
     ///
     /// `frames: None` means "no explicit wire duration": the entity resolves the
     /// budget from prepared clip metadata, falling back to
-    /// [`DEFAULT_UNLINKED_ACTION_FRAMES`] (`TASK-11-06-04`). `Some(n)` is always
+    /// [`DEFAULT_UNLINKED_ACTION_FRAMES`]. `Some(n)` is always
     /// authoritative.
     Action {
         doing: NpcDoing,
@@ -220,11 +197,11 @@ pub enum NpcCommand {
         target_mps_x: i32,
         target_mps_y: i32,
     },
-    /// `SendCommand(8)` (`FUN_004a2a60`): enters `NpcDoing::Death (5)`.
+    /// `SendCommand(8)`: enters `NpcDoing::Death (5)`.
     Death {
         frames: Option<u16>,
     },
-    /// `SendCommand(9)` (`FUN_004a3f30`): enters `NpcDoing::Corpse (6)`.
+    /// `SendCommand(9)`: enters `NpcDoing::Corpse (6)`.
     Corpse {
         frames: Option<u16>,
     },
@@ -233,7 +210,7 @@ pub enum NpcCommand {
         target_y: i32,
         frames: Option<u16>,
     },
-    /// `KSkill::Cast` execution (`0x004a3e50`): enters `NpcDoing::Cast (8)`.
+    /// `KSkill::Cast` execution: enters `NpcDoing::Cast (8)`.
     Cast {
         skill_id: u16,
         skill_level: u8,
@@ -242,10 +219,10 @@ pub enum NpcCommand {
         frames: Option<u16>,
     },
     Hurt {
-        /// Full 32-bit `param_y` from the client (`[+0x38f4]`).
+        /// Full 32-bit `param_y` frame duration parameter.
         frames: u32,
     },
-    /// `SendCommand(11)` (`FUN_004a4040`): enters `NpcDoing::Knockdown (10)`.
+    /// `SendCommand(11)`: enters `NpcDoing::Knockdown (10)`.
     Knockdown {
         frames: Option<u16>,
     },
@@ -259,16 +236,10 @@ pub enum NpcCommand {
     },
 }
 
-/// Authoritative state priority guard checking whether an incoming command
-/// can interrupt the active state (`CanChangeDoing` at `VA 0x0049ee20..0x0049ee75`).
-///
-/// Grounded in disassembly of `z_unpacked.exe`:
-/// - `Death` (`m_Doing == 5`, `VA 0x0049ee3f..0x0049ee4c`): permits ONLY `Corpse` (`cmd == 9`),
-///   rejecting all other commands (including repeated `Death`, `Hurt`, `Knockdown`, moves).
-/// - `Corpse` (`m_Doing == 6`, `VA 0x0049ee4e..0x0049ee5d`): unconditionally returns `false`;
-///   exits only via internal `OnDoing(6)` completion (`VA 0x004a6ca0`).
-/// - `Death` (`cmd 8`) and `Corpse` (`cmd 9`) unconditionally return `true` from any other state
-///   (`VA 0x0049ee64..0x0049ee75`).
+/// State priority guard checking whether an incoming command can interrupt the active state:
+/// - `Death` permits ONLY `Corpse` (`cmd 9`), rejecting all other commands.
+/// - `Corpse` unconditionally returns `false` (exits only via internal revive).
+/// - `Death` (`cmd 8`) and `Corpse` (`cmd 9`) unconditionally return `true` from any other state.
 /// - `Hurt` (`cmd 10`) and `Knockdown` (`cmd 11`) interrupt active non-terminal states.
 /// - Stagger/recovery states (`Hurt`, `Knockdown`, `GetUp`, `Hurt2`): while active
 ///   (`cur_frame < total_frames.max(1)`), voluntary movement/attack commands are blocked.
@@ -298,18 +269,17 @@ pub fn can_change_doing(
             }
     );
 
-    // VA 0x0049ee3f..0x0049ee4c: when m_Doing == 5 (Death), ONLY cmd 9 (Corpse) returns 1.
+    // When Death, ONLY Corpse command is permitted.
     if current_doing == NpcDoing::Death {
         return is_corpse_cmd;
     }
 
-    // VA 0x0049ee4e..0x0049ee5d: when m_Doing == 6 (Corpse), CanChangeDoing always returns 0.
+    // When Corpse, external commands cannot interrupt.
     if current_doing == NpcDoing::Corpse {
         return false;
     }
 
-    // VA 0x0049ee64..0x0049ee75: cmd 8 (Death) and cmd 9 (Corpse) always return 1
-    // from any state outside {5, 6}.
+    // Death and Corpse commands always interrupt from any other state.
     if is_death_cmd || is_corpse_cmd {
         return true;
     }
