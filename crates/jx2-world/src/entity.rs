@@ -326,9 +326,9 @@ pub struct WorldEntity {
     pub master: LinkedEntityRef,
     /// Linked entity identity and resolved slot key.
     pub linked: LinkedEntityRef,
-    /// Raw NPC +0xb0 custom-camp input: 0x24 stores packet +0xc7 at VA 0x004e3740;
-    /// 0x89 stores packet +0x5 at VA 0x004ed547. None is unobserved, Some(0) observed zero.
-    /// `TODO(FEAT-11-06-46)`: close spawn-default and pair-table lifecycle verification.
+    /// Raw NPC +0xb0: 0x24 writes at VA 0x004e3740; 0x89 writes at VA 0x004ed547.
+    /// None means unobserved; Some(0) is an observed zero, not a fabricated spawn default.
+    /// TODO(FEAT-11-06-46): resolve NPC-base init value (U34-1); Task 44 Q2 did not prove zero.
     pub custom_camp: Option<u32>,
 }
 

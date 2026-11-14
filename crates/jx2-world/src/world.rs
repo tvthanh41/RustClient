@@ -47,6 +47,8 @@ pub struct WorldState {
     pub skills: SkillTable,
     pub subworld: KSubWorld,
     pub local_player: Option<EntityKey>,
+    // Table VA 0x00a64e8c: Task 44 Q4 observed query/update xrefs at 0x00493a19/0x004ed4c4.
+    // TODO(FEAT-11-06-46): resolve lifetime beyond that bounded search (U34-2); do not invent a reset.
     custom_camps: CustomCampTable,
 }
 

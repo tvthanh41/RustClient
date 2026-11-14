@@ -3175,3 +3175,272 @@ fn custom_camp_packets_reach_relation() {
         "local controller present must keep Task-35 ConservativeUnknown precedence"
     );
 }
+
+#[test]
+fn custom_camp_lifecycle_follows_binary() {
+    use jx2_protocol::dispatcher::{ProtocolDispatcher, ServerPacket};
+    use jx2_protocol::npc::{
+        S2cCustomCampPairSync, S2cNpcCustomCampSync, S2cNpcMedSync, S2cNpcRemoveSync,
+        S2cNpcSyncWithoutPos, S2cSyncWorld,
+    };
+    use jx2_protocol::{EncodePacket, PacketWriter};
+    use jx2_world::{NpcTemplateTable, RelationRaw, SkillDef, WorldState, WorldSyncHandler};
+
+    fn decode_wire<P: EncodePacket>(
+        dispatcher: &mut ProtocolDispatcher,
+        packet: &P,
+    ) -> ServerPacket {
+        let mut writer = PacketWriter::new();
+        packet.encode(&mut writer).expect("encode S2C packet");
+        dispatcher
+            .decode_s2c(writer.as_slice())
+            .expect("decode S2C packet")
+    }
+
+    let ctx = RelationContext::without_peace();
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+    world.skills.insert(SkillDef {
+        id: 1,
+        skill_type: -1,
+        max_level: 1,
+        max_expand_level: 1,
+    });
+    let mut sync = WorldSyncHandler::new();
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    let sync_world_1 = decode_wire(
+        &mut dispatcher,
+        &S2cSyncWorld {
+            subworld_id: 1,
+            region_id: 0,
+            weather: 0,
+            reserved: [0; 4],
+        },
+    );
+    sync.handle_packet(&mut world, &sync_world_1, 0);
+
+    // 1. Fresh 0x40 and valid skill-gated 0x7e spawns keep custom_camp: None.
+    let fresh_0x40 = decode_wire(
+        &mut dispatcher,
+        &S2cNpcSyncWithoutPos {
+            id: 6101,
+            npc_setting_idx: (4 << 16) | 3,
+            mps_x: 4096,
+            mps_y: 1024,
+            life_percent: 90,
+            duration_s: 3,
+            state_raw: [0; 8],
+        },
+    );
+    sync.handle_packet(&mut world, &fresh_0x40, 1);
+    let key_0x40 = world.get_by_dw_id(6101).expect("0x40 entity spawned");
+    assert_eq!(world.get(key_0x40).expect("0x40 entity").custom_camp, None);
+
+    let fresh_0x7e = decode_wire(
+        &mut dispatcher,
+        &S2cNpcMedSync {
+            id: 6102,
+            mps_x: 2048,
+            mps_y: 1024,
+            life_percent: 55,
+            dir: 12,
+            related_id: 0,
+            word_param: 1,
+            byte_param1: 1,
+            byte_param2: 0,
+        },
+    );
+    sync.handle_packet(&mut world, &fresh_0x7e, 2);
+    let key_0x7e = world.get_by_dw_id(6102).expect("0x7e entity spawned");
+    assert_eq!(world.get(key_0x7e).expect("0x7e entity").custom_camp, None);
+
+    // 2. Pair (111,222)=4 via 0x88; hydrate viewer (kind 0) and target (standing kind 12).
+    let pair_111_222 = decode_wire(
+        &mut dispatcher,
+        &S2cCustomCampPairSync {
+            key1: 111,
+            key2: 222,
+            value: 4,
+        },
+    );
+    sync.handle_packet(&mut world, &pair_111_222, 3);
+
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet_with_custom(6001, 0, 1, 0, 0, [0; 5], 0, 111),
+        4,
+    );
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet_with_custom(6002, 12, 5, 0, 0, [0; 5], 0, 0),
+        5,
+    );
+    let viewer_key = world.get_by_dw_id(6001).expect("viewer spawned");
+    let target_key = world.get_by_dw_id(6002).expect("target spawned");
+
+    assert!(
+        matches!(
+            world.evaluate_relation(Some(viewer_key), Some(key_0x40), &ctx),
+            RelationOutcome::ConservativeUnknown { .. }
+        ),
+        "fresh 0x40 None input must stay ConservativeUnknown"
+    );
+
+    let set_target_222 = decode_wire(
+        &mut dispatcher,
+        &S2cNpcCustomCampSync {
+            id: 6002,
+            custom_camp: 222,
+        },
+    );
+    sync.handle_packet(&mut world, &set_target_222, 6);
+    assert_eq!(
+        world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x4)),
+    );
+
+    // Existing-entity 0x40 and 0x7e updates preserve observed custom_camp and raw 0x4.
+    let update_0x40 = decode_wire(
+        &mut dispatcher,
+        &S2cNpcSyncWithoutPos {
+            id: 6002,
+            npc_setting_idx: 0,
+            mps_x: 100,
+            mps_y: 100,
+            life_percent: 75,
+            duration_s: 2,
+            state_raw: [0; 8],
+        },
+    );
+    sync.handle_packet(&mut world, &update_0x40, 7);
+    let update_0x7e = decode_wire(
+        &mut dispatcher,
+        &S2cNpcMedSync {
+            id: 6002,
+            mps_x: 3000,
+            mps_y: 2000,
+            life_percent: 65,
+            dir: 15,
+            related_id: 0,
+            word_param: 1,
+            byte_param1: 1,
+            byte_param2: 0,
+        },
+    );
+    sync.handle_packet(&mut world, &update_0x7e, 8);
+    assert_eq!(
+        world.get(target_key).expect("target entity").custom_camp,
+        Some(222)
+    );
+    assert_eq!(
+        world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x4)),
+    );
+
+    // 3. Observed zero control on standing kind-12 target -> Some(0), lookup 1, raw 0x40.
+    let set_target_zero = decode_wire(
+        &mut dispatcher,
+        &S2cNpcCustomCampSync {
+            id: 6002,
+            custom_camp: 0,
+        },
+    );
+    sync.handle_packet(&mut world, &set_target_zero, 9);
+    assert_eq!(
+        world.get(target_key).expect("target entity").custom_camp,
+        Some(0)
+    );
+    assert_eq!(world.custom_camp_table().query(111, 0), 1);
+    assert_eq!(
+        world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x40)),
+    );
+
+    // 4. Remote 0x29 removal and fresh generation retain shared pair entry.
+    sync.handle_packet(&mut world, &set_target_222, 10);
+    assert_eq!(
+        world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x4)),
+    );
+    let remove_target = decode_wire(&mut dispatcher, &S2cNpcRemoveSync { id: 6002 });
+    sync.handle_packet(&mut world, &remove_target, 11);
+    assert!(world.get(target_key).is_none());
+    assert!(world.get_by_dw_id(6002).is_none());
+
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet_with_custom(6002, 12, 5, 0, 0, [0; 5], 0, 333),
+        12,
+    );
+    let respawned_key = world.get_by_dw_id(6002).expect("respawned target");
+    assert_ne!(respawned_key, target_key);
+    assert!(world.get(target_key).is_none());
+    assert_eq!(
+        world.evaluate_relation(Some(viewer_key), Some(respawned_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x40)),
+    );
+
+    sync.handle_packet(&mut world, &set_target_222, 13);
+    assert_eq!(
+        world.evaluate_relation(Some(viewer_key), Some(respawned_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x4)),
+    );
+
+    // 5. 0x22 world transition drops entities while conservative policy retains shared table.
+    let sync_world_2 = decode_wire(
+        &mut dispatcher,
+        &S2cSyncWorld {
+            subworld_id: 2,
+            region_id: 0,
+            weather: 0,
+            reserved: [0; 4],
+        },
+    );
+    sync.handle_packet(&mut world, &sync_world_2, 14);
+    assert_eq!(world.entity_count(), 0);
+    assert!(world.get(viewer_key).is_none());
+    assert!(world.get(respawned_key).is_none());
+
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet_with_custom(6001, 0, 1, 0, 0, [0; 5], 0, 111),
+        15,
+    );
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet_with_custom(6002, 12, 5, 0, 0, [0; 5], 0, 222),
+        16,
+    );
+    let viewer_2 = world.get_by_dw_id(6001).expect("viewer recreated");
+    let target_2 = world.get_by_dw_id(6002).expect("target recreated");
+    assert_eq!(
+        world.evaluate_relation(Some(viewer_2), Some(target_2), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x4)),
+    );
+
+    // 6. Death/doing and local 0x29 do not reset custom_camp.
+    sync.handle_packet(
+        &mut world,
+        &npc_normal_packet_with_custom(6002, 12, 5, 5, 0, [0; 5], 0, 222),
+        17,
+    );
+    assert_eq!(
+        world.get(target_2).expect("doing=5 target").custom_camp,
+        Some(222)
+    );
+    assert_eq!(
+        world.evaluate_relation(Some(viewer_2), Some(target_2), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x10)),
+    );
+
+    assert!(world.set_local_player(viewer_2));
+    let remove_local = decode_wire(&mut dispatcher, &S2cNpcRemoveSync { id: 6001 });
+    sync.handle_packet(&mut world, &remove_local, 18);
+    assert_eq!(
+        world
+            .get(viewer_2)
+            .expect("local viewer preserved")
+            .custom_camp,
+        Some(111)
+    );
+}

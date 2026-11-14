@@ -453,8 +453,7 @@ impl WorldSyncHandler {
         entity.series = FiveElementSeries::from_raw(i32::from(p.series));
         entity.camp = p.camp;
         entity.current_camp = current_camp_from_camp(p.camp);
-        // Custom camp ID: aux_c7 writes custom camp ID (Some indicates received).
-        // `TODO(FEAT-11-06-46)`: spawn-default and pair-table lifecycle tracking.
+        // 0x24 writes raw NPC +0xb0 (VA 0x004e3740).
         entity.custom_camp = Some(p.aux_c7);
         // 0x24 extracts position and dir; life_percent stays untouched.
         entity.dir = p.position.dir & 0x3F;
