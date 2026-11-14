@@ -3184,7 +3184,9 @@ fn custom_camp_lifecycle_follows_binary() {
         S2cNpcSyncWithoutPos, S2cSyncWorld,
     };
     use jx2_protocol::{EncodePacket, PacketWriter};
-    use jx2_world::{NpcTemplateTable, RelationRaw, SkillDef, WorldState, WorldSyncHandler};
+    use jx2_world::{
+        NpcTemplateTable, RelationRaw, SkillDef, WorldMpsCoord, WorldState, WorldSyncHandler,
+    };
 
     fn decode_wire<P: EncodePacket>(
         dispatcher: &mut ProtocolDispatcher,
@@ -3401,6 +3403,33 @@ fn custom_camp_lifecycle_follows_binary() {
         },
     );
     sync.handle_packet(&mut world, &update_0x40, 7);
+    // Assert applied packet effects and preserved custom input after each update.
+    // The 0x40 duration store is observed at VA 0x004e5629.
+    assert_eq!(
+        world
+            .get(target_key)
+            .expect("target entity after 0x40")
+            .life_percent,
+        75
+    );
+    assert_eq!(
+        world
+            .get(target_key)
+            .expect("target entity after 0x40")
+            .duration_ticks,
+        36
+    );
+    assert_eq!(
+        world
+            .get(target_key)
+            .expect("target entity after 0x40")
+            .custom_camp,
+        Some(222)
+    );
+    assert_eq!(
+        world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x4)),
+    );
     let update_0x7e = decode_wire(
         &mut dispatcher,
         &S2cNpcMedSync {
@@ -3417,7 +3446,28 @@ fn custom_camp_lifecycle_follows_binary() {
     );
     sync.handle_packet(&mut world, &update_0x7e, 8);
     assert_eq!(
-        world.get(target_key).expect("target entity").custom_camp,
+        world
+            .get(target_key)
+            .expect("target entity after 0x7e")
+            .life_percent,
+        65
+    );
+    assert_eq!(
+        world
+            .get(target_key)
+            .expect("target entity after 0x7e")
+            .mps_pos(),
+        WorldMpsCoord::new_2d(3000, 2000)
+    );
+    assert_eq!(
+        world.get(target_key).expect("target entity after 0x7e").dir,
+        15
+    );
+    assert_eq!(
+        world
+            .get(target_key)
+            .expect("target entity after 0x7e")
+            .custom_camp,
         Some(222)
     );
     assert_eq!(
