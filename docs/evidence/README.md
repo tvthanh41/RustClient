@@ -50,7 +50,7 @@ replace the Binary line with the artifact path, size, and hash.
 
 | Evidence file | Subject | Used by |
 | :--- | :--- | :--- |
-| *(none yet — files are added by feature reviews and planning sessions)* | | |
+| [custom-camp-relation-routing.md](custom-camp-relation-routing.md) | GetRelation custom-camp lookup, mutation, writers, dispatch and lifecycle | TASK-11-06-34, TASK-11-06-35, TASK-11-06-36, TASK-11-06-49 |
 
 Legacy note: `docs/tasks/FEAT-*/RE-FINDINGS.md` and `GHIDRA-FINDINGS.md` files are
 frozen planning-stage research from before this convention. They are not updated

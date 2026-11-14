@@ -2707,7 +2707,7 @@ fn custom_camp_relation_uses_authoritative_inputs() {
         ),
         "removed viewer key is stale and must stay unknown"
     );
-    // Fresh generation starts unobserved (None), not zero or an absent pair.
+    // The recycled slot starts from the construction default Some(0); the new 0x24 then supplies Some(aux_c7).
     sync.handle_packet(
         &mut world,
         &npc_normal_packet_with_custom(5001, 0, 1, 0, 0, [0; 5], 0, 111),

@@ -464,6 +464,7 @@ where
         };
     };
     let lookup_result = custom_table.query(viewer_custom, target_custom);
+    // VA 0x00493a26 -> 0x00493f35: custom result 4 uses target doing 5/6.
     if lookup_result == 4 {
         return RelationOutcome::Raw(RelationRaw(if resolved_target_doing_5_or_6 {
             RELATION_RAW_TARGET_DOING_5_6
