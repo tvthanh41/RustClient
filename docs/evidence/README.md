@@ -51,7 +51,7 @@ replace the Binary line with the artifact path, size, and hash.
 | Evidence file | Subject | Used by |
 | :--- | :--- | :--- |
 | [custom-camp-relation-routing.md](custom-camp-relation-routing.md) | GetRelation custom-camp lookup, mutation, writers, dispatch and lifecycle | TASK-11-06-34, TASK-11-06-35, TASK-11-06-36, TASK-11-06-49 |
-| [social-relation-predicates.md](social-relation-predicates.md) | GetRelation local/team/PK/mode/DWORD predicates, arg3 caller census, non-player tail gates | TASK-11-06-34, TASK-11-06-35, TASK-11-06-36, TASK-11-06-50 |
+| [social-relation-predicates.md](social-relation-predicates.md) | GetRelation local/team/PK/mode/DWORD predicates, arg3 caller census, non-player tail gates, Rust producer wiring plan | TASK-11-06-34, TASK-11-06-35, TASK-11-06-36, TASK-11-06-50, TASK-11-06-51, TASK-11-06-52, TASK-11-06-53 |
 
 Legacy note: `docs/tasks/FEAT-*/RE-FINDINGS.md` and `GHIDRA-FINDINGS.md` files are
 frozen planning-stage research from before this convention. They are not updated
