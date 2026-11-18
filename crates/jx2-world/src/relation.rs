@@ -205,7 +205,7 @@ const RAW_DOING_6: u8 = 6;
 ///
 /// Note: `current_camp` is not read by `KNpcSet::GetRelation` (it evaluates `camp`).
 /// Unmodeled team, PK/flag, and peace branches remain conservative unknown
-/// pending planned tasks (`TODO(FEAT-11-06-35)` and `TODO(FEAT-11-06-36)`).
+/// pending planned tasks (`TODO(FEAT-11-06-50)` and `TODO(FEAT-11-06-36)`).
 #[must_use]
 pub fn evaluate_verified_prefix(
     viewer: Option<&WorldEntity>,
@@ -238,7 +238,7 @@ where
 /// pet/master links and applying custom camp rules.
 ///
 /// Unmodeled team, PK/flag, and peace branches remain conservative unknown
-/// pending planned tasks (`TODO(FEAT-11-06-35)` and `TODO(FEAT-11-06-36)`).
+/// pending planned tasks (`TODO(FEAT-11-06-50)` and `TODO(FEAT-11-06-36)`).
 #[must_use]
 pub fn evaluate_verified_prefix_with_lookup<'a, F>(
     viewer: Option<&'a WorldEntity>,
@@ -450,7 +450,7 @@ where
         }
     }
 
-    // When local controller exists, team/flag predicates take precedence (`TODO(FEAT-11-06-35)`).
+    // When local controller exists, team/flag predicates take precedence (`TODO(FEAT-11-06-50)`).
     if has_local_controller {
         return RelationOutcome::ConservativeUnknown {
             reason: "task35 team/flag predicates own precedence when local controller exists",
@@ -504,7 +504,7 @@ where
     }
 
     // VA 0x00493ddd..0x00493ea1 / 0x0049402f: non-player tail block on resolved kinds.
-    // TODO(FEAT-11-06-35): team/PK/mode/arg3 Rust inputs not yet wired
+    // TODO(FEAT-11-06-50): team/PK/mode/arg3 Rust inputs not yet wired
     // (U35-1..U35-5 in docs/evidence/social-relation-predicates.md#remaining-unknowns).
     if resolved_viewer_kind_raw == 5 && resolved_target_kind_raw == 5 {
         return RelationOutcome::ConservativeUnknown {
