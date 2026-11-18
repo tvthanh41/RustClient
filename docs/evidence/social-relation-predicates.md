@@ -79,3 +79,24 @@ Only the items below are still open. Everything else the original U35-1..U35-5 l
 - **`[npc+0x108] == 5` gate semantics** (residual of U35-5). Claim 19 shows `0x004e3050` applies the mode bytes only to kind-5 (counterpart) NPCs; whether `[npc+0x210]` — whose source byte is shared with the PK value in the `0x004e2a90` record — denotes the same quantity for counterparts is unproven.
 
 Rows 3–5 and 8–12 stay `ConservativeUnknown` in Rust until a producer task implements the inputs specified in claims 15–19. Fixture values in tests must come from those record layouts, not invention.
+
+## Addendum (2026-11-18): Peace entry and byte provenance
+
+- **Used by:** [TASK-11-06-36](../tasks/FEAT-11/Task-11-06-36.md)
+- **Binary:** Canonical artifact in the header. REA `open_binary` and PowerShell `Get-FileHash -Algorithm SHA256` matched the header digest.
+- **Reproduce:** Run the header's `objdump` command for `0x00493450..0x00494100` and filter for `493edd`. Inspect `0x00493620..0x00493777` for the early predicates, `0x00493edd..0x00493f35` for the peace block, and short disassembly windows starting at `0x0049bb30` and `0x0049bec0` for the zero writes. For the displacement census, search the complete file for literal bytes `a5 39 00 00` and map the offsets with `objdump -h`.
+
+1. **Observed:** The resolved viewer slot `[ebp-0xc]` supplies the byte read at `0x00493ee0`. If it is clear, the resolved target slot `[ebp-0x18]` supplies the byte read at `0x00493eee`. The raw returns in claim 14 are at `0x00493ef9`, `0x00493f1f` and `0x00493f2b`. On the early kind-13 routes below, the viewer slot still holds the original viewer.
+2. **Observed:** The byte-zero stores start at `0x0049bb33` and `0x0049bed7`. The old Task 05 values `0x0049bb35` and `0x0049bed9` point two bytes into those instructions, at their displacement operands. The full-file displacement scan also finds the two read operands and two unclassified byte matches at file offsets `0x00b6d849` and `0x00f185dc`. This search covers a literal displacement and leaves alias writes, bulk writes and runtime updates open.
+3. **Observed:** The 16 primary direct jumps to `0x00493edd` are listed below. Each is immediately followed by a second unconditional jump to the same block. The function disassembly shows no direct transfers to those 16 trailing jumps. This makes them duplicate edges for the direct control-flow inventory. Multiple predicates can converge on one primary jump.
+
+| Primary jump VA(s) | Ordered predicate source |
+| :--- | :--- |
+| `0x004936c5`, `0x004936e7`, `0x0049375b` | Before viewer substitution, a kind-13 viewer with a validated master and flag `0x40000000` checks, in order, target identity equal to master, target kind `0..=4`, then target kind 5 with nonzero camp and two non-null player objects whose PK sub-object first DWORDs both test nonzero (`0x0053c4b0`). |
+| `0x004939fb`, `0x00493a3e`, `0x00493a70` | Matrix rows 5–7, pre-lookup target flag, custom result 8 and player-viewer peace arm, respectively. |
+| `0x00493b84`, `0x00493c2d` | Matrix row 9, one converging jump per indexed side. |
+| `0x00493c68`, `0x00493c8d`, `0x00493cd9`, `0x00493d33`, `0x00493d62` | Matrix rows 10–11, with distinct predicates in claim 11. |
+| `0x00493e01`, `0x00493e45`, `0x00493e77` | Matrix rows 14–16. |
+
+- **U-36-1 (TASK-11-06-36):** Authoritative source and lifetime of the Rust peace inputs remain open, including attribution after either entity is substituted. Trace both zero-store callers, object initialization and alias/bulk writes. If the static trace leaves a gap, observe the field across construction, reuse and a qualifying route before defining any default or producer.
+- **U-36-2 (TASK-11-06-36):** Rust provenance for the early flagged kind-13 peace routes and the prerequisite PK/counterpart state remains open. Reconcile with the verified master-resolution and Task 35 input contracts before replacing the early conservative exit.
