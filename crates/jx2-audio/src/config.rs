@@ -260,13 +260,19 @@ mod tests {
         let config = parse_ini(text);
         assert_eq!(config.master, 100);
         assert_eq!(config.music, 100);
-        assert_eq!(config.sfx, MixerConfig::default().sfx, "giá trị lỗi ⇒ mặc định");
+        assert_eq!(
+            config.sfx,
+            MixerConfig::default().sfx,
+            "giá trị lỗi ⇒ mặc định"
+        );
     }
 
     #[test]
     fn debounce_writes_once_after_quiet_period() {
         let mut store = ConfigStore::with_path(
-            std::env::temp_dir().join("jx2_audio_debounce_test").join("audio.ini"),
+            std::env::temp_dir()
+                .join("jx2_audio_debounce_test")
+                .join("audio.ini"),
             MixerConfig::default(),
             DEFAULT_DEBOUNCE,
         );

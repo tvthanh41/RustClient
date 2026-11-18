@@ -1,12 +1,12 @@
 //! Integration tests for terrain batching, 2D frustum culling, and time-of-day ambient lighting.
 
-use std::path::Path;
 use jx2_render::{
     ActiveRegionGrid, CameraUniform, GraphicsContext, IsometricCamera, MapList, RenderConfig,
     TerrainBatchBuilder, TerrainRenderer, TerrainTextureAtlas, TileAtlasKey, TimeAmbientTable,
     WorldMpsCoord,
 };
 use jx2_vfs::{PakArchive, VirtualFileSystem};
+use std::path::Path;
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 
@@ -22,7 +22,9 @@ fn test_real_quanzhou_9_regions_terrain_batch_and_culling() {
     assert!(maps_pak.exists());
     let pak = PakArchive::open(&maps_pak).expect("Must open maps.pak");
 
-    let raw_map_list = pak.read_file(r"\maps\map_list.ini").expect("Read map_list.ini");
+    let raw_map_list = pak
+        .read_file(r"\maps\map_list.ini")
+        .expect("Read map_list.ini");
     let map_list = MapList::parse(&raw_map_list).expect("Parse map_list.ini");
     let qz = map_list.get(100).expect("Map 100 Quanzhou");
 
@@ -55,7 +57,9 @@ fn test_real_quanzhou_9_regions_terrain_batch_and_culling() {
     camera_800.look_at(center_mps.x, center_mps.y, None);
 
     let mut builder = TerrainBatchBuilder::new();
-    let vertices_800 = builder.build_visible_quads(&grid, &camera_800, &atlas).to_vec();
+    let vertices_800 = builder
+        .build_visible_quads(&grid, &camera_800, &atlas)
+        .to_vec();
     let quads_800 = vertices_800.len() / 4;
 
     // Total possible tiles across 9 regions is 9 * 64 = 576.

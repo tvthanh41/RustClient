@@ -10,9 +10,7 @@ use std::fs::File;
 use std::ops::Deref;
 use std::path::Path;
 
-use crate::decompress::{
-    decompress_entry, CompressionMethod, COMPRESSED_SIZE_MASK,
-};
+use crate::decompress::{decompress_entry, CompressionMethod, COMPRESSED_SIZE_MASK};
 use crate::error::VfsError;
 use crate::hash::hash_virtual_path;
 
@@ -175,18 +173,10 @@ impl PakArchive {
         for i in 0..(file_count as usize) {
             let off = idx_start + i * PAK_INDEX_ENTRY_SIZE;
             let hash = u32::from_le_bytes([data[off], data[off + 1], data[off + 2], data[off + 3]]);
-            let entry_offset = u32::from_le_bytes([
-                data[off + 4],
-                data[off + 5],
-                data[off + 6],
-                data[off + 7],
-            ]);
-            let uncompressed_size = u32::from_le_bytes([
-                data[off + 8],
-                data[off + 9],
-                data[off + 10],
-                data[off + 11],
-            ]);
+            let entry_offset =
+                u32::from_le_bytes([data[off + 4], data[off + 5], data[off + 6], data[off + 7]]);
+            let uncompressed_size =
+                u32::from_le_bytes([data[off + 8], data[off + 9], data[off + 10], data[off + 11]]);
             let compress_size_flag = u32::from_le_bytes([
                 data[off + 12],
                 data[off + 13],

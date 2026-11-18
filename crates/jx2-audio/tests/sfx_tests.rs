@@ -73,7 +73,10 @@ fn global_limit_holds_under_pressure_with_stealing() {
         for name in UI_SOUNDS {
             let outcome = audio.play_sfx(name).expect("phát");
             assert!(
-                matches!(outcome, PlayOutcome::Played { .. } | PlayOutcome::SkippedVoiceLimit),
+                matches!(
+                    outcome,
+                    PlayOutcome::Played { .. } | PlayOutcome::SkippedVoiceLimit
+                ),
                 "kết quả lạ: {outcome:?}"
             );
             assert!(
@@ -101,7 +104,13 @@ fn silent_gain_does_not_load_or_play() {
     let before = audio.bank().stats();
 
     let outcome = audio
-        .play_sfx_with(UI_SOUNDS[0], SfxParams { gain: 0.0, ..Default::default() })
+        .play_sfx_with(
+            UI_SOUNDS[0],
+            SfxParams {
+                gain: 0.0,
+                ..Default::default()
+            },
+        )
         .expect("không được lỗi");
     assert_eq!(outcome, PlayOutcome::SkippedSilent);
 
@@ -117,7 +126,11 @@ fn playing_clip_is_pinned_and_not_evicted() {
     let names = [r"\sound\sound_i001.wav", r"\sound\sound_i002.wav"];
 
     audio.play_sfx(names[0]).expect("phát 1");
-    assert_eq!(audio.bank().pinned_count(), 1, "clip đang phát phải được ghim");
+    assert_eq!(
+        audio.bank().pinned_count(),
+        1,
+        "clip đang phát phải được ghim"
+    );
 
     // Nạp thêm nhiều clip khác với cache rất nhỏ (giả lập bằng engine mới).
     let mut small = engine().expect("engine");

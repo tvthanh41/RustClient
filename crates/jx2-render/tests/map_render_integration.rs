@@ -7,12 +7,12 @@
 //! 4. Quad batch generation with 2D Frustum Culling.
 //! 5. Offscreen GPU render pass via `GraphicsContext::new_headless`.
 
-use std::path::Path;
 use jx2_render::{
-    GraphicsContext, MapList, RenderConfig, TimeAmbientTable,
-    WorldMapScene, WorldMpsCoord, RegionCoord, ObstacleKind,
+    GraphicsContext, MapList, ObstacleKind, RegionCoord, RenderConfig, TimeAmbientTable,
+    WorldMapScene, WorldMpsCoord,
 };
 use jx2_vfs::{PakArchive, VirtualFileSystem};
+use std::path::Path;
 
 const CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 
@@ -20,7 +20,10 @@ const CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 fn test_end_to_end_quanzhou_world_map_scene_lifecycle() {
     let client_path = Path::new(CLIENT_DIR);
     if !client_path.exists() {
-        eprintln!("Skipping end-to-end test: Client folder not found at {}", CLIENT_DIR);
+        eprintln!(
+            "Skipping end-to-end test: Client folder not found at {}",
+            CLIENT_DIR
+        );
         return;
     }
 
@@ -29,7 +32,9 @@ fn test_end_to_end_quanzhou_world_map_scene_lifecycle() {
     assert!(maps_pak_path.exists(), "maps.pak must exist");
     let pak = PakArchive::open(&maps_pak_path).expect("Open maps.pak");
 
-    let raw_map_list = pak.read_file(r"\maps\map_list.ini").expect("Read map_list.ini");
+    let raw_map_list = pak
+        .read_file(r"\maps\map_list.ini")
+        .expect("Read map_list.ini");
     let map_list = MapList::parse(&raw_map_list).expect("Parse map_list.ini");
     let qz_entry = map_list.get(100).expect("Map 100 Quanzhou");
 
@@ -50,15 +55,8 @@ fn test_end_to_end_quanzhou_world_map_scene_lifecycle() {
         .expect("Headless GraphicsContext initialization");
 
     // 3. Open WorldMapScene facade
-    let mut scene = WorldMapScene::open_map(
-        &vfs,
-        qz_entry,
-        800,
-        600,
-        Some(&ctx),
-        time_table,
-    )
-    .expect("Open WorldMapScene");
+    let mut scene = WorldMapScene::open_map(&vfs, qz_entry, 800, 600, Some(&ctx), time_table)
+        .expect("Open WorldMapScene");
 
     assert_eq!(scene.grid.map_id(), 100);
     assert_eq!(scene.grid.active_coords().len(), 49);
@@ -78,7 +76,7 @@ fn test_end_to_end_quanzhou_world_map_scene_lifecycle() {
     assert_eq!(pick.world_mps.x, focus.x);
     assert_eq!(pick.world_mps.y, focus.y);
     assert_eq!(pick.map_cell.region, RegionCoord::new(90, 92));
-    assert_eq!(pick.map_cell.cell_x, 8);  // 256 / 32 = 8
+    assert_eq!(pick.map_cell.cell_x, 8); // 256 / 32 = 8
     assert_eq!(pick.map_cell.cell_y, 16); // 512 / 32 = 16
 
     // Verify obstacle query from real Region (90, 92) data
@@ -105,11 +103,18 @@ fn test_end_to_end_quanzhou_world_map_scene_lifecycle() {
                         let decoded = spr.decode_frame(frame_idx).expect("Decode tile frame");
                         assert!(decoded.width > 0);
                         assert!(decoded.height > 0);
-                        assert_eq!(decoded.rgba.len(), (decoded.width as usize) * (decoded.height as usize) * 4);
+                        assert_eq!(
+                            decoded.rgba.len(),
+                            (decoded.width as usize) * (decoded.height as usize) * 4
+                        );
                     }
                 }
             }
-            eprintln!("Found, parsed and decoded {}/{} tile spr files in region (90, 92)", found_tile_spr, r90_92.ground_tiles.len());
+            eprintln!(
+                "Found, parsed and decoded {}/{} tile spr files in region (90, 92)",
+                found_tile_spr,
+                r90_92.ground_tiles.len()
+            );
 
             let mut found_obj_spr = 0;
             for obj in &r90_92.ground_objects {
@@ -122,11 +127,18 @@ fn test_end_to_end_quanzhou_world_map_scene_lifecycle() {
                         let decoded = spr.decode_frame(frame_idx).expect("Decode obj frame");
                         assert!(decoded.width > 0);
                         assert!(decoded.height > 0);
-                        assert_eq!(decoded.rgba.len(), (decoded.width as usize) * (decoded.height as usize) * 4);
+                        assert_eq!(
+                            decoded.rgba.len(),
+                            (decoded.width as usize) * (decoded.height as usize) * 4
+                        );
                     }
                 }
             }
-            eprintln!("Found, parsed and decoded {}/{} obj spr files in region (90, 92)", found_obj_spr, r90_92.ground_objects.len());
+            eprintln!(
+                "Found, parsed and decoded {}/{} obj spr files in region (90, 92)",
+                found_obj_spr,
+                r90_92.ground_objects.len()
+            );
         }
     }
 
@@ -141,7 +153,10 @@ fn test_end_to_end_quanzhou_world_map_scene_lifecycle() {
     assert_eq!(scene.grid.center_region(), Some(RegionCoord::new(95, 96)));
     assert_eq!(scene.grid.active_coords().len(), 49);
     assert!(
-        !scene.grid.active_coords().contains(&RegionCoord::new(90, 92)),
+        !scene
+            .grid
+            .active_coords()
+            .contains(&RegionCoord::new(90, 92)),
         "Old center region (90, 92) must not be in active window around (95, 96)"
     );
     assert!(

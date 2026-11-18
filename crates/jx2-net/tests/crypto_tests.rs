@@ -166,7 +166,8 @@ fn test_crypto_throughput() {
     assert!(
         mbytes_per_sec > min_expected,
         "Crypto speed was {:.2} MB/s, expected > {:.2} MB/s",
-        mbytes_per_sec, min_expected
+        mbytes_per_sec,
+        min_expected
     );
 }
 
@@ -178,10 +179,7 @@ fn test_md5_rfc1321_standard_vectors() {
 
     // Standard RFC 1321 MD5 test vectors
     assert_eq!(to_hex(md5_digest(b"")), "d41d8cd98f00b204e9800998ecf8427e");
-    assert_eq!(
-        to_hex(md5_digest(b"a")),
-        "0cc175b9c0f1b6a831c399e269772661"
-    );
+    assert_eq!(to_hex(md5_digest(b"a")), "0cc175b9c0f1b6a831c399e269772661");
     assert_eq!(
         to_hex(md5_digest(b"abc")),
         "900150983cd24fb0d6963f7d28e17f72"
@@ -219,7 +217,11 @@ fn test_cipher_mode1_roundtrip() {
         let mut decrypted = encrypted.clone();
         decrypt_mode1(&mut decrypted, key);
 
-        assert_eq!(decrypted, original, "Mode 1 roundtrip failed at len={}", len);
+        assert_eq!(
+            decrypted, original,
+            "Mode 1 roundtrip failed at len={}",
+            len
+        );
     }
 }
 
@@ -314,11 +316,21 @@ fn test_cipher_mode3_roundtrip_and_key_advance() {
 
         let prev_key = enc.key();
         enc.encrypt(&mut data);
-        let expected_next_key = prev_key.wrapping_mul(LCG_MULTIPLIER).wrapping_add(LCG_ADD_CONST);
-        assert_eq!(enc.key(), expected_next_key, "Mode 3 must advance key state per packet");
+        let expected_next_key = prev_key
+            .wrapping_mul(LCG_MULTIPLIER)
+            .wrapping_add(LCG_ADD_CONST);
+        assert_eq!(
+            enc.key(),
+            expected_next_key,
+            "Mode 3 must advance key state per packet"
+        );
 
         dec.decrypt(&mut data);
-        assert_eq!(dec.key(), expected_next_key, "Mode 3 must advance key state per packet");
+        assert_eq!(
+            dec.key(),
+            expected_next_key,
+            "Mode 3 must advance key state per packet"
+        );
 
         assert_eq!(data, original, "Mode 3 roundtrip failed at len={}", len);
     }

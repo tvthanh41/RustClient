@@ -6,8 +6,8 @@
 //! - Caches visited regions in an in-memory buffer to prevent thrashing along region borders.
 //! - Seamless cross-border obstacle (`ObstacleKind`) and trap queries via Map Pixel Space (`WorldMpsCoord`).
 
-use std::collections::HashMap;
 use jx2_vfs::{hash_bytes, VfsError, VirtualFileSystem};
+use std::collections::HashMap;
 
 use crate::coords::{mps_to_map, RegionCoord, WorldMpsCoord};
 use crate::error::RenderError;
@@ -54,7 +54,10 @@ pub struct ActiveRegionGrid {
 
 impl ActiveRegionGrid {
     /// Opens and initializes the active region grid for a map using VFS.
-    pub fn open_map(vfs: &VirtualFileSystem, map_entry: &MapListEntry) -> Result<Self, RenderError> {
+    pub fn open_map(
+        vfs: &VirtualFileSystem,
+        map_entry: &MapListEntry,
+    ) -> Result<Self, RenderError> {
         let wor_path_bytes = map_entry.wor_file_path_bytes();
         let wor_hash = hash_bytes(&wor_path_bytes);
 

@@ -110,7 +110,8 @@ impl AppWindow {
                 self.inner.set_fullscreen(None);
             }
             WindowMode::Borderless | WindowMode::ExclusiveFullscreen => {
-                self.inner.set_fullscreen(Some(Fullscreen::Borderless(None)));
+                self.inner
+                    .set_fullscreen(Some(Fullscreen::Borderless(None)));
             }
         }
         self.config.mode = mode;

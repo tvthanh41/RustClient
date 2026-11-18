@@ -33,7 +33,9 @@ fn build_wav(
 
 /// WAV 8-bit mono: mẫu không dấu (unsigned), 128 = im lặng.
 fn wav_8bit_mono(rate: u32, frames: usize) -> Vec<u8> {
-    let data: Vec<u8> = (0..frames).map(|i| 128u8.wrapping_add((i % 32) as u8)).collect();
+    let data: Vec<u8> = (0..frames)
+        .map(|i| 128u8.wrapping_add((i % 32) as u8))
+        .collect();
     build_wav(1, 1, rate, 8, &data)
 }
 

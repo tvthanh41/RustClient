@@ -27,7 +27,10 @@ fn test_real_client_vfs_init_and_read() {
         vfs.package_count() > 0,
         "VFS phải nạp được ít nhất 1 gói PAK từ package.ini"
     );
-    println!("Đã nạp thành công {} gói PAK từ package.ini", vfs.package_count());
+    println!(
+        "Đã nạp thành công {} gói PAK từ package.ini",
+        vfs.package_count()
+    );
 
     // 1. Kiểm tra tồn tại tệp trong PAK
     assert!(vfs.exists(r"\settings\skill\skills.txt"));
@@ -41,7 +44,9 @@ fn test_real_client_vfs_init_and_read() {
 
     // 3. Đọc tệp rời ngoài ổ đĩa (ví dụ: package.ini)
     assert!(vfs.exists("package.ini"));
-    let ini_str = vfs.read_to_string("package.ini").expect("Đọc package.ini thất bại");
+    let ini_str = vfs
+        .read_to_string("package.ini")
+        .expect("Đọc package.ini thất bại");
     assert!(ini_str.contains("[Package]"));
 
     // 4. Kiểm tra lấy kích thước tệp

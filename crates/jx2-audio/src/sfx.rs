@@ -5,10 +5,7 @@
 //! - **Trần 32 voice toàn cục** + **voice stealing** (thêm mới; bản gốc chỉ bỏ im lặng).
 //! - `gain <= 0` ⇒ **cắt sớm, không chạm backend** (bản gốc: `volume <= -10000`).
 
-use std::{
-    collections::HashMap,
-    sync::Arc,
-};
+use std::{collections::HashMap, sync::Arc};
 
 use jx2_vfs::hash_virtual_path;
 
@@ -421,9 +418,21 @@ mod tests {
     #[test]
     fn pick_victim_prefers_quietest_then_oldest() {
         let voices = vec![
-            SfxVoiceState { id: 3, name: "a".into(), gain: 0.5 },
-            SfxVoiceState { id: 2, name: "b".into(), gain: 0.2 },
-            SfxVoiceState { id: 1, name: "c".into(), gain: 0.2 },
+            SfxVoiceState {
+                id: 3,
+                name: "a".into(),
+                gain: 0.5,
+            },
+            SfxVoiceState {
+                id: 2,
+                name: "b".into(),
+                gain: 0.2,
+            },
+            SfxVoiceState {
+                id: 1,
+                name: "c".into(),
+                gain: 0.2,
+            },
         ];
         let victim = pick_victim(&voices).expect("phải chọn được");
         assert_eq!(victim.id, 1, "cùng gain thì chọn id nhỏ (cũ) hơn");
@@ -439,7 +448,14 @@ mod tests {
         let mut backend = FakeBackend::default();
 
         let outcome = player
-            .play(&mut backend, r"\sound\x.wav", SfxParams { gain: 0.0, ..Default::default() })
+            .play(
+                &mut backend,
+                r"\sound\x.wav",
+                SfxParams {
+                    gain: 0.0,
+                    ..Default::default()
+                },
+            )
             .expect("không được lỗi");
         assert_eq!(outcome, PlayOutcome::SkippedSilent);
         assert_eq!(*backend.plays.lock().unwrap(), 0);

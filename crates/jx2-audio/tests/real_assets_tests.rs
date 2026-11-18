@@ -4,7 +4,7 @@
 
 use std::{path::Path, sync::Arc};
 
-use jx2_audio::{AudioEngine, decode};
+use jx2_audio::{decode, AudioEngine};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 
 const DATA_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original\data";
@@ -73,7 +73,8 @@ fn audio_engine_mock_plays_real_music() {
     };
     let mut vfs = VirtualFileSystem::new(&dir, FindFileMode::PakFirst);
     if let Ok(pak) = PakArchive::open(dir.join("music.pak")) {
-        vfs.load_package(dir.join("music.pak")).expect("nạp music.pak");
+        vfs.load_package(dir.join("music.pak"))
+            .expect("nạp music.pak");
         drop(pak);
     }
 
@@ -114,7 +115,8 @@ fn missing_track_returns_not_found() {
         return;
     };
     let mut vfs = VirtualFileSystem::new(&dir, FindFileMode::PakFirst);
-    vfs.load_package(dir.join("music.pak")).expect("nạp music.pak");
+    vfs.load_package(dir.join("music.pak"))
+        .expect("nạp music.pak");
     let mut engine = AudioEngine::mock(Arc::new(vfs)).expect("engine mock");
 
     let err = engine

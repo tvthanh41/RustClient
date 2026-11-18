@@ -187,18 +187,16 @@ impl VirtualFileSystem {
                 }
                 self.read_from_packages(virtual_path)
             }
-            FindFileMode::PakFirst => {
-                match self.read_from_packages(virtual_path) {
-                    Ok(data) => Ok(data),
-                    Err(_) => {
-                        if let Some(data) = self.try_read_from_disk(virtual_path) {
-                            Ok(data)
-                        } else {
-                            Err(VfsError::FileNotFound(virtual_path.to_string()))
-                        }
+            FindFileMode::PakFirst => match self.read_from_packages(virtual_path) {
+                Ok(data) => Ok(data),
+                Err(_) => {
+                    if let Some(data) = self.try_read_from_disk(virtual_path) {
+                        Ok(data)
+                    } else {
+                        Err(VfsError::FileNotFound(virtual_path.to_string()))
                     }
                 }
-            }
+            },
         }
     }
 
@@ -227,10 +225,12 @@ impl VirtualFileSystem {
     pub fn exists(&self, virtual_path: &str) -> bool {
         match self.find_mode {
             FindFileMode::DiskFirst => {
-                self.resolve_disk_path(virtual_path).is_some() || self.exists_in_packages(virtual_path)
+                self.resolve_disk_path(virtual_path).is_some()
+                    || self.exists_in_packages(virtual_path)
             }
             FindFileMode::PakFirst => {
-                self.exists_in_packages(virtual_path) || self.resolve_disk_path(virtual_path).is_some()
+                self.exists_in_packages(virtual_path)
+                    || self.resolve_disk_path(virtual_path).is_some()
             }
         }
     }
@@ -245,19 +245,17 @@ impl VirtualFileSystem {
                 }
                 self.get_pak_file_size(virtual_path)
             }
-            FindFileMode::PakFirst => {
-                match self.get_pak_file_size(virtual_path) {
-                    Ok(size) => Ok(size),
-                    Err(_) => {
-                        if let Some(disk_path) = self.resolve_disk_path(virtual_path) {
-                            let meta = fs::metadata(disk_path)?;
-                            Ok(meta.len() as usize)
-                        } else {
-                            Err(VfsError::FileNotFound(virtual_path.to_string()))
-                        }
+            FindFileMode::PakFirst => match self.get_pak_file_size(virtual_path) {
+                Ok(size) => Ok(size),
+                Err(_) => {
+                    if let Some(disk_path) = self.resolve_disk_path(virtual_path) {
+                        let meta = fs::metadata(disk_path)?;
+                        Ok(meta.len() as usize)
+                    } else {
+                        Err(VfsError::FileNotFound(virtual_path.to_string()))
                     }
                 }
-            }
+            },
         }
     }
 
@@ -436,13 +434,7 @@ Path=\data
         // Kiểm tra thứ tự sắp xếp theo slot: 0, 1, 2, 13
         assert_eq!(
             files,
-            vec![
-                "serverlist.pak",
-                "eopi.pak",
-                "update_c.pak",
-                "font.pak"
-            ]
+            vec!["serverlist.pak", "eopi.pak", "update_c.pak", "font.pak"]
         );
     }
 }
-

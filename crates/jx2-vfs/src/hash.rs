@@ -133,13 +133,7 @@ mod tests {
 
     #[test]
     fn test_virtual_path_normalization() {
-        assert_eq!(
-            hash_virtual_path("settings/serverlist.ini"),
-            0x7696_29AC
-        );
-        assert_eq!(
-            hash_virtual_path(r"\settings\serverlist.ini"),
-            0x7696_29AC
-        );
+        assert_eq!(hash_virtual_path("settings/serverlist.ini"), 0x7696_29AC);
+        assert_eq!(hash_virtual_path(r"\settings\serverlist.ini"), 0x7696_29AC);
     }
 }

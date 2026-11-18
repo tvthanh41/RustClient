@@ -17,7 +17,7 @@
 
 use std::collections::HashMap;
 
-use jx2_vfs::{VirtualFileSystem, VfsError, hash_bytes};
+use jx2_vfs::{hash_bytes, VfsError, VirtualFileSystem};
 
 use crate::error::AudioError;
 
@@ -225,7 +225,10 @@ Map_152=35\r\n";
     #[test]
     fn map_to_missing_index_is_none() {
         let table = MusicTable::parse(SAMPLE.as_bytes());
-        assert!(table.music_for_map(152).is_none(), "index 35 không có trong LIST");
+        assert!(
+            table.music_for_map(152).is_none(),
+            "index 35 không có trong LIST"
+        );
         assert!(table.music_for_map(999).is_none(), "map không tồn tại");
     }
 
@@ -247,7 +250,10 @@ Map_152=35\r\n";
         let table = MusicTable::parse(&payload);
         let entry = table.entries.get(&12).expect("entry");
         assert!(entry.raw_path.starts_with(br"\music\"));
-        assert!(entry.raw_path.windows(4).any(|w| w == [0xD2, 0xB0, 0xBB, 0xA8]));
+        assert!(entry
+            .raw_path
+            .windows(4)
+            .any(|w| w == [0xD2, 0xB0, 0xBB, 0xA8]));
         assert_eq!(entry.hash, hash_bytes(&entry.raw_path));
     }
 

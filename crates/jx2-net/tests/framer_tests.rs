@@ -155,10 +155,7 @@ fn test_invalid_packet_length_error() {
     framer.feed(&bad_header);
 
     let err = framer.poll_next().unwrap_err();
-    assert_eq!(
-        err,
-        FramerError::InvalidPacketLength { size: 2, min: 3 }
-    );
+    assert_eq!(err, FramerError::InvalidPacketLength { size: 2, min: 3 });
 
     let mut id_framer = PacketFramer::new(FramerMode::WithIdentify);
     // WithIdentify requires uPackSize > 3 (min 4)
@@ -166,10 +163,7 @@ fn test_invalid_packet_length_error() {
     id_framer.feed(&bad_header_id);
 
     let err_id = id_framer.poll_next().unwrap_err();
-    assert_eq!(
-        err_id,
-        FramerError::InvalidPacketLength { size: 3, min: 4 }
-    );
+    assert_eq!(err_id, FramerError::InvalidPacketLength { size: 3, min: 4 });
 }
 
 #[test]

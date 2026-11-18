@@ -42,7 +42,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     audio.play_music(r"\music\Music150.mp3")?;
     run_frames(&mut audio, 60);
-    println!("Đang phát Music150.mp3 — Music gain = {:.3}", audio.mixer().gain(Bus::Music));
+    println!(
+        "Đang phát Music150.mp3 — Music gain = {:.3}",
+        audio.mixer().gain(Bus::Music)
+    );
 
     // 1) Hạ âm lượng nhạc 100 → 30 (có ramp 40 ms).
     println!("\n== Ramp Music 100 → 30 ==");

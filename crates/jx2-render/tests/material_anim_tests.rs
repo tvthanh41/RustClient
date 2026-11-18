@@ -1,12 +1,12 @@
 //! Comprehensive integration tests for 3D Material (`.mtl`) & Animation (`.ani`) parsers.
 
-use std::path::Path;
 use jx2_render::{
     candidate_texture_virtual_paths, extract_filename, resolve_texture_virtual_path,
     AnimationSetFile, MaterialFile, MaterialSubsetFlags, MaterialTextureStage, RenderError,
     ANI_EOF_SENTINEL, ANI_MAGIC, MTL_MAGIC,
 };
 use jx2_vfs::PakArchive;
+use std::path::Path;
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 
@@ -172,7 +172,9 @@ fn test_synthetic_animation_skeletal_and_morph() {
     let ani_file = AnimationSetFile::parse(&data).expect("Synthetic animation parse must succeed");
     assert_eq!(ani_file.clip_count(), 2);
 
-    let clip0 = ani_file.find_clip("stand").expect("Clip 'stand' must exist");
+    let clip0 = ani_file
+        .find_clip("stand")
+        .expect("Clip 'stand' must exist");
     assert!(clip0.is_skeletal());
     assert_eq!(clip0.total_duration_ms(), 300.0);
 
@@ -187,7 +189,9 @@ fn test_synthetic_animation_skeletal_and_morph() {
     assert_eq!(m_b1_f2[3][1], 2.0);
     assert_eq!(skel.get_bone_matrix(2, 0), None);
 
-    let clip1 = ani_file.find_clip("morph").expect("Clip 'morph' must exist");
+    let clip1 = ani_file
+        .find_clip("morph")
+        .expect("Clip 'morph' must exist");
     assert!(clip1.is_morph());
     assert_eq!(clip1.total_duration_ms(), 100.0);
 
@@ -251,10 +255,7 @@ fn test_texture_path_helpers() {
         extract_filename(r"D:\Work\enemy\001\Texture\mon_tex001a.tga"),
         "mon_tex001a.tga"
     );
-    assert_eq!(
-        extract_filename("刀/Texture//贴图.tga"),
-        "贴图.tga"
-    );
+    assert_eq!(extract_filename("刀/Texture//贴图.tga"), "贴图.tga");
 
     let mtl_virtual_path = r"\image\enemy\001\001a.mtl";
     let candidates = candidate_texture_virtual_paths(mtl_virtual_path, &stage);
@@ -268,7 +269,10 @@ fn test_texture_path_helpers() {
     );
 
     let default_resolved = resolve_texture_virtual_path(mtl_virtual_path, &stage);
-    assert_eq!(default_resolved, r"\image\enemy\001\texture\mon_tex001a.tga");
+    assert_eq!(
+        default_resolved,
+        r"\image\enemy\001\texture\mon_tex001a.tga"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -306,7 +310,9 @@ fn test_real_pak_mtl_parsing_and_texture_resolution() {
 
     // Test 2: m2_bd_mod001a.mtl (Male body armor)
     let mtl_m2_entry = pak.find_entry(0xfe65af12).expect("m2_bd_mod001a.mtl entry");
-    let mtl_m2_data = pak.read_entry(mtl_m2_entry).expect("read m2_bd_mod001a.mtl");
+    let mtl_m2_data = pak
+        .read_entry(mtl_m2_entry)
+        .expect("read m2_bd_mod001a.mtl");
     let mtl_m2 = MaterialFile::parse(&mtl_m2_data).expect("Parse m2_bd_mod001a.mtl");
 
     assert!(mtl_m2.subset_count() >= 1);
@@ -357,7 +363,9 @@ fn test_real_pak_ani_parsing_and_bone_hierarchy() {
     let ani001 = AnimationSetFile::parse(&ani001_data).expect("Parse 001a.ani");
 
     assert_eq!(ani001.clip_count(), 2);
-    let clip0 = ani001.find_clip("站立01").expect("Clip '站立01' must exist");
+    let clip0 = ani001
+        .find_clip("站立01")
+        .expect("Clip '站立01' must exist");
     assert!(clip0.is_skeletal());
     let skel0 = clip0.as_skeletal().expect("Skeletal track");
     assert_eq!(skel0.bone_names.len(), 4);
@@ -371,7 +379,9 @@ fn test_real_pak_ani_parsing_and_bone_hierarchy() {
     assert_eq!(m0_0[3][3], 1.0);
     assert_eq!(m0_1[3][3], 1.0);
 
-    let clip1 = ani001.find_clip("被击01").expect("Clip '被击01' must exist");
+    let clip1 = ani001
+        .find_clip("被击01")
+        .expect("Clip '被击01' must exist");
     assert!(clip1.is_skeletal());
     let skel1 = clip1.as_skeletal().expect("Skeletal track");
     assert_eq!(skel1.num_frames, 7);
@@ -389,11 +399,15 @@ fn test_real_pak_ani_parsing_and_bone_hierarchy() {
 
     // Test 3: 空手普通站立.ani (Player unarmed idle stance, 53 bones, 19 frames)
     let ani_std_entry = pak.find_entry(0x266de36d).expect("空手普通站立.ani entry");
-    let ani_std_data = pak.read_entry(ani_std_entry).expect("read 空手普通站立.ani");
+    let ani_std_data = pak
+        .read_entry(ani_std_entry)
+        .expect("read 空手普通站立.ani");
     let ani_std = AnimationSetFile::parse(&ani_std_data).expect("Parse 空手普通站立.ani");
 
     assert_eq!(ani_std.clip_count(), 1);
-    let clip_std = ani_std.find_clip("空手普通站立").expect("Clip '空手普通站立'");
+    let clip_std = ani_std
+        .find_clip("空手普通站立")
+        .expect("Clip '空手普通站立'");
     let skel_std = clip_std.as_skeletal().expect("Skeletal track");
     assert_eq!(skel_std.bone_names.len(), 53);
     assert_eq!(skel_std.num_frames, 19);

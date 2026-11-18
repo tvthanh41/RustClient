@@ -1,7 +1,7 @@
-use std::str::FromStr;
-use indexmap::IndexMap;
 use crate::error::DataError;
 use crate::types::{Color, Point, Rect};
+use indexmap::IndexMap;
+use std::str::FromStr;
 
 /// Section mặc định của Kingsoft khi key xuất hiện trước section header đầu tiên
 pub const DEFAULT_SECTION: &str = "MAIN";
@@ -214,7 +214,9 @@ impl IniDocument {
 
     /// Kiểm tra xem một key có tồn tại trong section hay không
     pub fn has_key(&self, section: &str, key: &str) -> bool {
-        self.sections.get(section).is_some_and(|s| s.contains_key(key))
+        self.sections
+            .get(section)
+            .is_some_and(|s| s.contains_key(key))
     }
 
     /// Lấy toàn bộ cặp key-value của một section

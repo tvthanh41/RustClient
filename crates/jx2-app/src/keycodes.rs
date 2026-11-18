@@ -241,4 +241,3 @@ pub fn from_winit_key(key: PhysicalKey) -> KeyCode {
         },
     }
 }
-

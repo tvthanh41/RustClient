@@ -153,12 +153,11 @@ impl NetworkSession {
         addr: SocketAddr,
         config: SessionConfig,
     ) -> Result<(Self, mpsc::Receiver<SessionEvent>), SessionError> {
-        let stream = match tokio::time::timeout(config.connect_timeout, TcpStream::connect(addr))
-            .await
-        {
-            Ok(res) => res?,
-            Err(_) => return Err(SessionError::ConnectTimeout(config.connect_timeout)),
-        };
+        let stream =
+            match tokio::time::timeout(config.connect_timeout, TcpStream::connect(addr)).await {
+                Ok(res) => res?,
+                Err(_) => return Err(SessionError::ConnectTimeout(config.connect_timeout)),
+            };
 
         Self::from_tcp_stream(stream, config).await
     }
@@ -183,15 +182,11 @@ impl NetworkSession {
         let mut writer = FramedWriter::new(write_half, FramerMode::Standard);
 
         // Perform initial security handshake
-        let handshake_keys = match tokio::time::timeout(
-            config.handshake_timeout,
-            reader.read_handshake(),
-        )
-        .await
-        {
-            Ok(res) => res?,
-            Err(_) => return Err(SessionError::HandshakeTimeout(config.handshake_timeout)),
-        };
+        let handshake_keys =
+            match tokio::time::timeout(config.handshake_timeout, reader.read_handshake()).await {
+                Ok(res) => res?,
+                Err(_) => return Err(SessionError::HandshakeTimeout(config.handshake_timeout)),
+            };
 
         // Initialize cryptography and identify engines on both halves
         reader.enable_security(

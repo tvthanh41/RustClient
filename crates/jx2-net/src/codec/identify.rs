@@ -24,18 +24,29 @@ pub const IDENTIFY_KEY_ADD: u32 = 0x0808_8405;
 pub fn ksg_gen_identify_code(key: &mut u32) -> u8 {
     let k = *key;
     let c1 = (k.wrapping_mul(IDENTIFY_MUL_1).wrapping_add(IDENTIFY_ADD_1) & 0xff) as u8;
-    let c2 = (((c1 as u32).wrapping_mul(IDENTIFY_MUL_2).wrapping_add(IDENTIFY_ADD_2)) & 0xff) as u8;
+    let c2 = (((c1 as u32)
+        .wrapping_mul(IDENTIFY_MUL_2)
+        .wrapping_add(IDENTIFY_ADD_2))
+        & 0xff) as u8;
     let code = c1 ^ c2;
 
-    *key = k.wrapping_mul(IDENTIFY_KEY_MUL).wrapping_add(IDENTIFY_KEY_ADD);
+    *key = k
+        .wrapping_mul(IDENTIFY_KEY_MUL)
+        .wrapping_add(IDENTIFY_KEY_ADD);
     code
 }
 
 /// Peeks what the next IdentifyCode will be without advancing the key state.
 #[inline]
 pub fn ksg_peek_identify_code(key: u32) -> u8 {
-    let c1 = (key.wrapping_mul(IDENTIFY_MUL_1).wrapping_add(IDENTIFY_ADD_1) & 0xff) as u8;
-    let c2 = (((c1 as u32).wrapping_mul(IDENTIFY_MUL_2).wrapping_add(IDENTIFY_ADD_2)) & 0xff) as u8;
+    let c1 = (key
+        .wrapping_mul(IDENTIFY_MUL_1)
+        .wrapping_add(IDENTIFY_ADD_1)
+        & 0xff) as u8;
+    let c2 = (((c1 as u32)
+        .wrapping_mul(IDENTIFY_MUL_2)
+        .wrapping_add(IDENTIFY_ADD_2))
+        & 0xff) as u8;
     c1 ^ c2
 }
 
@@ -109,4 +120,3 @@ impl IdentifyContext {
         ksg_peek_identify_code(self.key)
     }
 }
-

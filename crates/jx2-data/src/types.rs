@@ -97,19 +97,13 @@ impl Color {
     /// Chuyển thành số nguyên 32-bit dạng 0xAARRGGBB
     #[inline]
     pub const fn to_argb_u32(&self) -> u32 {
-        ((self.a as u32) << 24)
-            | ((self.r as u32) << 16)
-            | ((self.g as u32) << 8)
-            | (self.b as u32)
+        ((self.a as u32) << 24) | ((self.r as u32) << 16) | ((self.g as u32) << 8) | (self.b as u32)
     }
 
     /// Chuyển thành số nguyên 32-bit dạng 0xRRGGBBAA
     #[inline]
     pub const fn to_rgba_u32(&self) -> u32 {
-        ((self.r as u32) << 24)
-            | ((self.g as u32) << 16)
-            | ((self.b as u32) << 8)
-            | (self.a as u32)
+        ((self.r as u32) << 24) | ((self.g as u32) << 16) | ((self.b as u32) << 8) | (self.a as u32)
     }
 
     /// Phân tích màu từ chuỗi:
@@ -143,7 +137,10 @@ impl Color {
             }
         } else if let Some(hex_str) = trimmed.strip_prefix('#') {
             Self::parse_hex(hex_str)
-        } else if let Some(hex_str) = trimmed.strip_prefix("0x").or_else(|| trimmed.strip_prefix("0X")) {
+        } else if let Some(hex_str) = trimmed
+            .strip_prefix("0x")
+            .or_else(|| trimmed.strip_prefix("0X"))
+        {
             Self::parse_hex(hex_str)
         } else if let Ok(val) = trimmed.parse::<u32>() {
             Some(Self::from_argb_u32(val))
@@ -196,4 +193,3 @@ impl Point {
         }
     }
 }
-

@@ -157,14 +157,22 @@ impl MeshFile {
         }
 
         // 2. Read counts and offsets
-        let num_vertices = u32::from_le_bytes([bytes[0x90], bytes[0x91], bytes[0x92], bytes[0x93]]) as usize;
-        let num_faces = u32::from_le_bytes([bytes[0x94], bytes[0x95], bytes[0x96], bytes[0x97]]) as usize;
-        let pos_offset = u32::from_le_bytes([bytes[0x9c], bytes[0x9d], bytes[0x9e], bytes[0x9f]]) as usize;
-        let normal_offset = u32::from_le_bytes([bytes[0xa0], bytes[0xa1], bytes[0xa2], bytes[0xa3]]) as usize;
-        let texcoord_offset = u32::from_le_bytes([bytes[0xa8], bytes[0xa9], bytes[0xaa], bytes[0xab]]) as usize;
-        let index_offset = u32::from_le_bytes([bytes[0xb4], bytes[0xb5], bytes[0xb6], bytes[0xb7]]) as usize;
-        let attribute_offset = u32::from_le_bytes([bytes[0xb8], bytes[0xb9], bytes[0xba], bytes[0xbb]]) as usize;
-        let bone_offset = u32::from_le_bytes([bytes[0xbc], bytes[0xbd], bytes[0xbe], bytes[0xbf]]) as usize;
+        let num_vertices =
+            u32::from_le_bytes([bytes[0x90], bytes[0x91], bytes[0x92], bytes[0x93]]) as usize;
+        let num_faces =
+            u32::from_le_bytes([bytes[0x94], bytes[0x95], bytes[0x96], bytes[0x97]]) as usize;
+        let pos_offset =
+            u32::from_le_bytes([bytes[0x9c], bytes[0x9d], bytes[0x9e], bytes[0x9f]]) as usize;
+        let normal_offset =
+            u32::from_le_bytes([bytes[0xa0], bytes[0xa1], bytes[0xa2], bytes[0xa3]]) as usize;
+        let texcoord_offset =
+            u32::from_le_bytes([bytes[0xa8], bytes[0xa9], bytes[0xaa], bytes[0xab]]) as usize;
+        let index_offset =
+            u32::from_le_bytes([bytes[0xb4], bytes[0xb5], bytes[0xb6], bytes[0xb7]]) as usize;
+        let attribute_offset =
+            u32::from_le_bytes([bytes[0xb8], bytes[0xb9], bytes[0xba], bytes[0xbb]]) as usize;
+        let bone_offset =
+            u32::from_le_bytes([bytes[0xbc], bytes[0xbd], bytes[0xbe], bytes[0xbf]]) as usize;
 
         // 3. Extract vertex positions (required)
         let pos_bytes = num_vertices
@@ -176,16 +184,29 @@ impl MeshFile {
         if pos_end > bytes.len() {
             return Err(RenderError::CorruptedMesh(format!(
                 "Position buffer [{}..{}] exceeds file size {}",
-                pos_offset, pos_end, bytes.len()
+                pos_offset,
+                pos_end,
+                bytes.len()
             )));
         }
 
         let mut positions = Vec::with_capacity(num_vertices);
         for i in 0..num_vertices {
             let off = pos_offset + i * 12;
-            let x = f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
-            let y = f32::from_le_bytes([bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]]);
-            let z = f32::from_le_bytes([bytes[off + 8], bytes[off + 9], bytes[off + 10], bytes[off + 11]]);
+            let x =
+                f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
+            let y = f32::from_le_bytes([
+                bytes[off + 4],
+                bytes[off + 5],
+                bytes[off + 6],
+                bytes[off + 7],
+            ]);
+            let z = f32::from_le_bytes([
+                bytes[off + 8],
+                bytes[off + 9],
+                bytes[off + 10],
+                bytes[off + 11],
+            ]);
             positions.push([x, y, z]);
         }
 
@@ -198,9 +219,24 @@ impl MeshFile {
             if norm_end <= bytes.len() {
                 for i in 0..num_vertices {
                     let off = normal_offset + i * 12;
-                    let nx = f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
-                    let ny = f32::from_le_bytes([bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]]);
-                    let nz = f32::from_le_bytes([bytes[off + 8], bytes[off + 9], bytes[off + 10], bytes[off + 11]]);
+                    let nx = f32::from_le_bytes([
+                        bytes[off],
+                        bytes[off + 1],
+                        bytes[off + 2],
+                        bytes[off + 3],
+                    ]);
+                    let ny = f32::from_le_bytes([
+                        bytes[off + 4],
+                        bytes[off + 5],
+                        bytes[off + 6],
+                        bytes[off + 7],
+                    ]);
+                    let nz = f32::from_le_bytes([
+                        bytes[off + 8],
+                        bytes[off + 9],
+                        bytes[off + 10],
+                        bytes[off + 11],
+                    ]);
                     normals.push([nx, ny, nz]);
                 }
             }
@@ -218,8 +254,18 @@ impl MeshFile {
             if uv_end <= bytes.len() {
                 for i in 0..num_vertices {
                     let off = texcoord_offset + i * 12;
-                    let u = f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
-                    let v = f32::from_le_bytes([bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]]);
+                    let u = f32::from_le_bytes([
+                        bytes[off],
+                        bytes[off + 1],
+                        bytes[off + 2],
+                        bytes[off + 3],
+                    ]);
+                    let v = f32::from_le_bytes([
+                        bytes[off + 4],
+                        bytes[off + 5],
+                        bytes[off + 6],
+                        bytes[off + 7],
+                    ]);
                     texcoords.push([u, v]);
                 }
             }
@@ -238,18 +284,34 @@ impl MeshFile {
         if idx_end > bytes.len() {
             return Err(RenderError::CorruptedMesh(format!(
                 "Index buffer [{}..{}] exceeds file size {}",
-                index_offset, idx_end, bytes.len()
+                index_offset,
+                idx_end,
+                bytes.len()
             )));
         }
 
         let mut raw_faces = Vec::with_capacity(num_faces);
         for f in 0..num_faces {
             let off = index_offset + f * 12;
-            let i0 = u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
-            let i1 = u32::from_le_bytes([bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]]);
-            let i2 = u32::from_le_bytes([bytes[off + 8], bytes[off + 9], bytes[off + 10], bytes[off + 11]]);
+            let i0 =
+                u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
+            let i1 = u32::from_le_bytes([
+                bytes[off + 4],
+                bytes[off + 5],
+                bytes[off + 6],
+                bytes[off + 7],
+            ]);
+            let i2 = u32::from_le_bytes([
+                bytes[off + 8],
+                bytes[off + 9],
+                bytes[off + 10],
+                bytes[off + 11],
+            ]);
 
-            if i0 as usize >= num_vertices || i1 as usize >= num_vertices || i2 as usize >= num_vertices {
+            if i0 as usize >= num_vertices
+                || i1 as usize >= num_vertices
+                || i2 as usize >= num_vertices
+            {
                 return Err(RenderError::CorruptedMesh(format!(
                     "Face {} index out of bounds: ({}, {}, {}), max {}",
                     f, i0, i1, i2, num_vertices
@@ -332,7 +394,9 @@ impl MeshFile {
 
         if bone_offset > 0 && bone_offset + 4 <= bytes.len() {
             let mut pos = bone_offset;
-            let num_bones = u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
+            let num_bones =
+                u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
+                    as usize;
             pos += 4;
 
             for b in 0..num_bones {
@@ -345,7 +409,12 @@ impl MeshFile {
 
                 let bone_name = read_string_30(bytes, pos);
                 let parent_name = read_string_30(bytes, pos + 30);
-                let num_children = u32::from_le_bytes([bytes[pos + 60], bytes[pos + 61], bytes[pos + 62], bytes[pos + 63]]) as usize;
+                let num_children = u32::from_le_bytes([
+                    bytes[pos + 60],
+                    bytes[pos + 61],
+                    bytes[pos + 62],
+                    bytes[pos + 63],
+                ]) as usize;
                 pos += 64;
 
                 // Skip child names: num_children * 30
@@ -374,7 +443,12 @@ impl MeshFile {
                         b, pos
                     )));
                 }
-                let num_weights = u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
+                let num_weights = u32::from_le_bytes([
+                    bytes[pos],
+                    bytes[pos + 1],
+                    bytes[pos + 2],
+                    bytes[pos + 3],
+                ]) as usize;
                 pos += 4;
 
                 let weights_total_bytes = num_weights
@@ -433,7 +507,12 @@ impl MeshFile {
 
             // 8. Extract Sockets (immediately after bones)
             if pos + 4 <= bytes.len() {
-                let num_sockets = u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
+                let num_sockets = u32::from_le_bytes([
+                    bytes[pos],
+                    bytes[pos + 1],
+                    bytes[pos + 2],
+                    bytes[pos + 3],
+                ]) as usize;
                 pos += 4;
 
                 for _s in 0..num_sockets {
@@ -477,7 +556,8 @@ impl MeshFile {
                 bone_weights = [1.0, 0.0, 0.0, 0.0];
             } else {
                 // Sort descending by weight
-                influences.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+                influences
+                    .sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
 
                 let count = influences.len().min(4);
                 max_blend_weights = max_blend_weights.max(count as u32);
@@ -550,7 +630,9 @@ impl MeshFile {
 
     /// Finds a socket by name.
     pub fn find_socket(&self, name: &str) -> Option<&MeshSocket> {
-        self.sockets.iter().find(|s| s.name.eq_ignore_ascii_case(name))
+        self.sockets
+            .iter()
+            .find(|s| s.name.eq_ignore_ascii_case(name))
     }
 
     /// Finds a bone by name.
@@ -580,7 +662,8 @@ fn read_matrix4x4(data: &[u8], offset: usize) -> [[f32; 4]; 4] {
         for (col, item) in m_row.iter_mut().enumerate() {
             let idx = offset + (row * 4 + col) * 4;
             if idx + 4 <= data.len() {
-                *item = f32::from_le_bytes([data[idx], data[idx + 1], data[idx + 2], data[idx + 3]]);
+                *item =
+                    f32::from_le_bytes([data[idx], data[idx + 1], data[idx + 2], data[idx + 3]]);
             }
         }
     }

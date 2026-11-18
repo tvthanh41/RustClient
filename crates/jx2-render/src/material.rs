@@ -207,7 +207,8 @@ impl MaterialFile {
                     subset_idx, cursor
                 )));
             }
-            let num_ops = u32::from_le_bytes(bytes[cursor..cursor + 4].try_into().unwrap()) as usize;
+            let num_ops =
+                u32::from_le_bytes(bytes[cursor..cursor + 4].try_into().unwrap()) as usize;
             cursor += 4;
 
             for op_idx in 0..num_ops {
@@ -242,7 +243,8 @@ impl MaterialFile {
                     subset_idx, cursor
                 )));
             }
-            let num_stages = u32::from_le_bytes(bytes[cursor..cursor + 4].try_into().unwrap()) as usize;
+            let num_stages =
+                u32::from_le_bytes(bytes[cursor..cursor + 4].try_into().unwrap()) as usize;
             cursor += 4;
 
             let mut stages = Vec::with_capacity(num_stages);
@@ -284,8 +286,7 @@ impl MaterialFile {
                             subset_idx, stage_idx, stage_op_idx, cursor
                         )));
                     }
-                    let op_type =
-                        u32::from_le_bytes(bytes[cursor..cursor + 4].try_into().unwrap());
+                    let op_type = u32::from_le_bytes(bytes[cursor..cursor + 4].try_into().unwrap());
                     cursor += 4;
                     let op_payload_size = get_op_payload_size(op_type).ok_or_else(|| {
                         RenderError::CorruptedMtl(format!(
@@ -442,4 +443,3 @@ pub fn resolve_texture_virtual_path(
         .next()
         .unwrap_or_else(|| stage.texture_filename.clone())
 }
-

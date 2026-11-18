@@ -75,7 +75,10 @@ fn test_tamper_detection_and_key_preservation() {
 
     // Send valid code now
     let valid_result = ksg_verify_identify_code(expected_code, &mut key);
-    assert!(valid_result, "Verification should succeed with correct code");
+    assert!(
+        valid_result,
+        "Verification should succeed with correct code"
+    );
     assert_ne!(key, original_key, "Key must advance on success");
 }
 
@@ -105,4 +108,3 @@ fn test_context_setters_and_getters() {
     let gen = ctx.generate();
     assert_eq!(peek, gen);
 }
-

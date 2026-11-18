@@ -482,7 +482,11 @@ pub fn measure_node(tree: &mut UiTree, id: WidgetId, available: (i32, i32)) -> (
                 }
                 let margin = margin_of(cw);
                 let right = cw.local.x.saturating_add(sz.0).saturating_add(margin.right);
-                let bottom = cw.local.y.saturating_add(sz.1).saturating_add(margin.bottom);
+                let bottom = cw
+                    .local
+                    .y
+                    .saturating_add(sz.1)
+                    .saturating_add(margin.bottom);
                 max_right = max_right.max(right);
                 max_bottom = max_bottom.max(bottom);
             }

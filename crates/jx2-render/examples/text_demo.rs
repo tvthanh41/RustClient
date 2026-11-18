@@ -265,7 +265,10 @@ fn build_page(page: Page, fonts: &FontSet, data_dir: &Path) -> Vec<Block> {
                 let high_low: String = (0x80u8..=0xBF).map(tcvn3_byte_to_char).collect();
                 let high_high: String = (0xC0u8..=0xFF).map(tcvn3_byte_to_char).collect();
 
-                builder.push_simple(&format!("<color=Green1>{size}px ASCII</color> {ascii}"), size);
+                builder.push_simple(
+                    &format!("<color=Green1>{size}px ASCII</color> {ascii}"),
+                    size,
+                );
                 builder.push_simple(
                     &format!("<color=Blue1>{size}px 0x80-0xBF</color> {high_low}"),
                     size,
@@ -278,11 +281,18 @@ fn build_page(page: Page, fonts: &FontSet, data_dir: &Path) -> Vec<Block> {
             }
         }
         Page::RealStrings => {
-            builder.push_simple("<color=Gold>Chuỗi thật trích từ ui.pak (giữ nguyên thẻ gốc)</color>", 16);
+            builder.push_simple(
+                "<color=Gold>Chuỗi thật trích từ ui.pak (giữ nguyên thẻ gốc)</color>",
+                16,
+            );
 
             let ui = read_pak_entry(data_dir, "ui.pak", 0x3fe8_b771);
             if let Some(text) = ui {
-                for (section, key) in [("txtTitle", "$Text"), ("txtSubTitle", "$Text"), ("txtContent", "$Text")] {
+                for (section, key) in [
+                    ("txtTitle", "$Text"),
+                    ("txtSubTitle", "$Text"),
+                    ("txtContent", "$Text"),
+                ] {
                     if let Some(value) = ini_value(&text, section, key) {
                         builder.push_simple(&format!("<color=Gray>[{section}]</color>"), 12);
                         builder.push_simple(&value, 14);
@@ -293,7 +303,9 @@ fn build_page(page: Page, fonts: &FontSet, data_dir: &Path) -> Vec<Block> {
             }
 
             if let Some(text) = read_pak_entry(data_dir, "ui.pak", 0x9ccc_5641) {
-                if let Some(value) = ini_value(&text, "Main", "$Text").or_else(|| ini_value(&text, "txtTitle", "$Text")) {
+                if let Some(value) = ini_value(&text, "Main", "$Text")
+                    .or_else(|| ini_value(&text, "txtTitle", "$Text"))
+                {
                     builder.push_simple("<color=Gray>[ui.pak[216] $Text]</color>", 12);
                     builder.push_simple(&value, 16);
                 }
@@ -311,19 +323,49 @@ fn build_page(page: Page, fonts: &FontSet, data_dir: &Path) -> Vec<Block> {
         Page::Tags => {
             builder.push_simple("<color=Gold>Mọi loại thẻ rich-text (nhãn thẻ trong [ ] vì engine hiển thị văn bản nguyên văn)</color>", 16);
             builder.push_simple("<color=Gray>[color]</color> <color=Gold>Gold</color> <color=Green1>Green1</color> <color=Red2>Red2</color> <color=Blue1>Blue1</color> <color=Metal>Metal</color>", 16);
-            builder.push_simple("<color=Gray>[enter/]</color> Dòng một<enter/>Dòng hai<enter/>Dòng ba", 14);
-            builder.push_simple("<color=Gray>[URL]</color> <URL=www.xoyo.com>www.xoyo.com</URL>", 14);
-            builder.push_simple("<color=Gray>[ActionPoint]</color> <ActionPoint=Dã Tẩu,talk>Dã Tẩu</ActionPoint>", 14);
-            builder.push_simple("<color=Gray>[item]</color> <item=2,2,2>Vật phẩm 2,2,2</item>", 14);
-            builder.push_simple("<color=Gray>[border]</color> <border=255,255,0>chữ có viền vàng</border>", 14);
-            builder.push_simple("<color=Gray>[bclr]</color> <bclr=Blue3>nền xanh đậm</bclr>", 14);
-            builder.push_simple("<color=Gray>[embedpic]</color> (khung chờ ảnh) <embedpic=0/><embedpic=1/>", 14);
-            builder.push_simple("<color=Gray>phím</color> nhấn <F3> mở hành trang, <F5> xem kỹ năng", 14);
-            builder.push_simple("<color=Gray>[sex]</color> Xin chào <sex>, ngươi khỏe không?", 14);
+            builder.push_simple(
+                "<color=Gray>[enter/]</color> Dòng một<enter/>Dòng hai<enter/>Dòng ba",
+                14,
+            );
+            builder.push_simple(
+                "<color=Gray>[URL]</color> <URL=www.xoyo.com>www.xoyo.com</URL>",
+                14,
+            );
+            builder.push_simple(
+                "<color=Gray>[ActionPoint]</color> <ActionPoint=Dã Tẩu,talk>Dã Tẩu</ActionPoint>",
+                14,
+            );
+            builder.push_simple(
+                "<color=Gray>[item]</color> <item=2,2,2>Vật phẩm 2,2,2</item>",
+                14,
+            );
+            builder.push_simple(
+                "<color=Gray>[border]</color> <border=255,255,0>chữ có viền vàng</border>",
+                14,
+            );
+            builder.push_simple(
+                "<color=Gray>[bclr]</color> <bclr=Blue3>nền xanh đậm</bclr>",
+                14,
+            );
+            builder.push_simple(
+                "<color=Gray>[embedpic]</color> (khung chờ ảnh) <embedpic=0/><embedpic=1/>",
+                14,
+            );
+            builder.push_simple(
+                "<color=Gray>phím</color> nhấn <F3> mở hành trang, <F5> xem kỹ năng",
+                14,
+            );
+            builder.push_simple(
+                "<color=Gray>[sex]</color> Xin chào <sex>, ngươi khỏe không?",
+                14,
+            );
             builder.push_simple("<color=Gray>CJK - D+: không có glyph, hiển thị trống, advance = cell</color> 第三版通用图素", 14);
         }
         Page::LayoutGallery => {
-            builder.push_simple("<color=Gold>Layout gallery - cùng một câu, cấu hình khác nhau</color>", 16);
+            builder.push_simple(
+                "<color=Gold>Layout gallery - cùng một câu, cấu hình khác nhau</color>",
+                16,
+            );
             let sentence = "Ngươi hãy đến Long Môn Trấn gặp trưởng lão để nhận nhiệm vụ mới.";
             for (label, align) in [
                 ("HAlign=Left", HAlign::Left),
@@ -342,17 +384,25 @@ fn build_page(page: Page, fonts: &FontSet, data_dir: &Path) -> Vec<Block> {
                 );
             }
             builder.push_simple("<color=Gray>RowSpace=0 (3 dòng sát)</color>", 12);
-            builder.push("Dòng 1<enter/>Dòng 2<enter/>Dòng 3", 14, LayoutOptions {
-                max_width: Some(400.0),
-                row_space: 0.0,
-                ..LayoutOptions::default()
-            });
+            builder.push(
+                "Dòng 1<enter/>Dòng 2<enter/>Dòng 3",
+                14,
+                LayoutOptions {
+                    max_width: Some(400.0),
+                    row_space: 0.0,
+                    ..LayoutOptions::default()
+                },
+            );
             builder.push_simple("<color=Gray>RowSpace=6</color>", 12);
-            builder.push("Dòng 1<enter/>Dòng 2<enter/>Dòng 3", 14, LayoutOptions {
-                max_width: Some(400.0),
-                row_space: 6.0,
-                ..LayoutOptions::default()
-            });
+            builder.push(
+                "Dòng 1<enter/>Dòng 2<enter/>Dòng 3",
+                14,
+                LayoutOptions {
+                    max_width: Some(400.0),
+                    row_space: 6.0,
+                    ..LayoutOptions::default()
+                },
+            );
             builder.push_simple("<color=Gray>max_lines=2 + ellipsis</color>", 12);
             builder.push(
                 "Đây là đoạn văn bản rất dài để kiểm tra cắt dòng bằng dấu ba chấm khi vượt quá số dòng cho phép trong khung.",
@@ -366,7 +416,10 @@ fn build_page(page: Page, fonts: &FontSet, data_dir: &Path) -> Vec<Block> {
             );
         }
         Page::Palette => {
-            builder.push_simple("<color=Gold>44 màu chuẩn Kingsoft - trích từ Shiina.dll</color>", 16);
+            builder.push_simple(
+                "<color=Gold>44 màu chuẩn Kingsoft - trích từ Shiina.dll</color>",
+                16,
+            );
             let mut line = String::new();
             for (index, (name, color)) in KINGSOFT_PALETTE.iter().enumerate() {
                 line.push_str(&format!(
@@ -659,9 +712,15 @@ impl ApplicationHandler for App {
 
 impl App {
     fn redraw(&mut self) {
-        let Some(context) = &mut self.context else { return };
-        let Some(renderer) = &mut self.renderer else { return };
-        let Some(surface) = &context.surface else { return };
+        let Some(context) = &mut self.context else {
+            return;
+        };
+        let Some(renderer) = &mut self.renderer else {
+            return;
+        };
+        let Some(surface) = &context.surface else {
+            return;
+        };
 
         let frame = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame)
@@ -675,11 +734,12 @@ impl App {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
 
-        let mut encoder = context
-            .device()
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("text_demo_frame"),
-            });
+        let mut encoder =
+            context
+                .device()
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("text_demo_frame"),
+                });
         {
             let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("text_demo_clear"),
@@ -703,9 +763,7 @@ impl App {
                 multiview_mask: None,
             });
         }
-        context
-            .queue()
-            .submit(std::iter::once(encoder.finish()));
+        context.queue().submit(std::iter::once(encoder.finish()));
 
         let blocks = build_page(self.page, &self.fonts, &self.data_dir);
         for block in &blocks {
@@ -729,8 +787,8 @@ impl App {
 
     /// `F12`: render lại trang hiện tại vào offscreen rồi ghi PNG (không đọc surface).
     fn export_current(&mut self) {
-        let Some(context) = GraphicsContext::new_headless(WIDTH, HEIGHT, RenderConfig::default())
-            .ok()
+        let Some(context) =
+            GraphicsContext::new_headless(WIDTH, HEIGHT, RenderConfig::default()).ok()
         else {
             eprintln!("Không tạo được context headless để chụp ảnh.");
             return;

@@ -296,7 +296,10 @@ mod tests {
         assert!((slider_to_gain(0) - 0.0).abs() < 1e-9);
         assert!((slider_to_gain(50) - 0.25).abs() < 1e-6);
         assert!((slider_to_gain(100) - 1.0).abs() < 1e-9);
-        assert!((slider_to_gain(255) - 1.0).abs() < 1e-9, "phải kẹp 255 → 100");
+        assert!(
+            (slider_to_gain(255) - 1.0).abs() < 1e-9,
+            "phải kẹp 255 → 100"
+        );
     }
 
     #[test]

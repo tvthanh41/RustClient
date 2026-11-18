@@ -8,8 +8,7 @@
 //! and provides raycasting queries (`MapPickResult`) to determine whether a clicked tile is walkable.
 
 use crate::coords::{
-    mps_to_map, IsometricCamera, MapCellCoord, ScreenCoord, WorldMpsCoord,
-    DEFAULT_CAMERA_ZOOM,
+    mps_to_map, IsometricCamera, MapCellCoord, ScreenCoord, WorldMpsCoord, DEFAULT_CAMERA_ZOOM,
 };
 use crate::map_data::{ObstacleKind, WorFile};
 use crate::region_grid::ActiveRegionGrid;
@@ -142,7 +141,10 @@ impl CameraController {
         let new_focus_x = camera.focus_x - delta_mps_x;
         let new_focus_y = camera.focus_y - delta_mps_y;
 
-        let clamped = Self::clamp_to_wor_bounds(WorldMpsCoord::new(new_focus_x, new_focus_y, camera.focus_z), wor);
+        let clamped = Self::clamp_to_wor_bounds(
+            WorldMpsCoord::new(new_focus_x, new_focus_y, camera.focus_z),
+            wor,
+        );
         camera.look_at(clamped.x, clamped.y, None);
     }
 
@@ -175,11 +177,7 @@ impl CameraController {
         let min_y = wor.rect_top * 1024;
         let max_y = (wor.rect_bottom + 1) * 1024 - 1;
 
-        WorldMpsCoord::new(
-            mps.x.clamp(min_x, max_x),
-            mps.y.clamp(min_y, max_y),
-            mps.z,
-        )
+        WorldMpsCoord::new(mps.x.clamp(min_x, max_x), mps.y.clamp(min_y, max_y), mps.z)
     }
 
     /// Picks a screen coordinate, converting it to world space and querying terrain walkable state.
@@ -193,7 +191,8 @@ impl CameraController {
         let obstacle = grid.get_obstacle_at_mps(world_mps);
         let trap_script_id = grid.get_trap_at_mps(world_mps).unwrap_or(0);
 
-        let is_walkable = grid.wor().contains_region(map_cell.region) && obstacle == ObstacleKind::None;
+        let is_walkable =
+            grid.wor().contains_region(map_cell.region) && obstacle == ObstacleKind::None;
 
         MapPickResult {
             screen,

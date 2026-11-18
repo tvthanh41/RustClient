@@ -2,7 +2,7 @@
 
 use std::{path::Path, sync::Arc};
 
-use jx2_audio::{AudioEngine, Listener, PlayOutcome, SpatialConfig, spatial};
+use jx2_audio::{spatial, AudioEngine, Listener, PlayOutcome, SpatialConfig};
 use jx2_vfs::{FindFileMode, VirtualFileSystem};
 
 const DATA_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original\data";
@@ -29,7 +29,10 @@ fn panning_matches_emitter_side() {
 
     let left = spatial::compute(listener, -PAN_RADIUS, 0.0, &cfg);
     assert!((left.pan + 1.0).abs() < 1e-6);
-    assert!((left.left - left.gain).abs() < 1e-5, "tai trái phải bằng gain tổng");
+    assert!(
+        (left.left - left.gain).abs() < 1e-5,
+        "tai trái phải bằng gain tổng"
+    );
     assert!(left.right < 1e-6);
 
     let right = spatial::compute(listener, PAN_RADIUS, 0.0, &cfg);
@@ -111,7 +114,11 @@ fn spatial_config_can_be_overridden() {
     let outcome = audio
         .play_sfx_at(r"\sound\sound_i001.wav", 100.0, 0.0)
         .expect("không lỗi");
-    assert_eq!(outcome, PlayOutcome::SkippedOutOfRange, "cấu hình chặt hơn ⇒ cull");
+    assert_eq!(
+        outcome,
+        PlayOutcome::SkippedOutOfRange,
+        "cấu hình chặt hơn ⇒ cull"
+    );
 }
 
 #[test]

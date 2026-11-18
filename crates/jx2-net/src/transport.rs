@@ -32,11 +32,7 @@ pub enum TransportError {
     #[error(
         "identify code verification failed: received 0x{actual:02X}, expected 0x{expected:02X} (key=0x{key:08X})"
     )]
-    IdentifyVerificationFailed {
-        actual: u8,
-        expected: u8,
-        key: u32,
-    },
+    IdentifyVerificationFailed { actual: u8, expected: u8, key: u32 },
 }
 
 /// Asynchronous reader half handling framing, decryption, and identify verification.
@@ -77,8 +73,7 @@ impl<R: AsyncRead + Unpin> FramedReader<R> {
             if n == 0 {
                 return Err(TransportError::ConnectionReset);
             }
-            self.framer
-                .feed_bytes(BytesMut::from(&self.read_buf[..n]));
+            self.framer.feed_bytes(BytesMut::from(&self.read_buf[..n]));
         }
     }
 
@@ -141,8 +136,7 @@ impl<R: AsyncRead + Unpin> FramedReader<R> {
             if n == 0 {
                 return Err(TransportError::ConnectionReset);
             }
-            self.framer
-                .feed_bytes(BytesMut::from(&self.read_buf[..n]));
+            self.framer.feed_bytes(BytesMut::from(&self.read_buf[..n]));
         }
     }
 }

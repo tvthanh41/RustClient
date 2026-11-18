@@ -2,9 +2,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use jx2_vfs::{
-    decompress_entry, decompress_frame, decompress_nrv2b, CompressionMethod, VfsError,
-};
+use jx2_vfs::{decompress_entry, decompress_frame, decompress_nrv2b, CompressionMethod, VfsError};
 
 const FONT_PAK_PATH: &str = r"D:\Games\Volam\Client-2021-Offline-Original\data\font.pak";
 const RESOURCE_PAK_PATH: &str = r"D:\Games\Volam\Client-2021-Offline-Original\data\resource.pak";
@@ -112,16 +110,30 @@ fn test_truncated_data_returns_error() {
 
 #[test]
 fn test_compression_method_flags() {
-    assert_eq!(CompressionMethod::from_flag(0x0000_0000), CompressionMethod::None);
-    assert_eq!(CompressionMethod::from_flag(0x2000_0000), CompressionMethod::Nrv2b);
-    assert_eq!(CompressionMethod::from_flag(0x1000_0000), CompressionMethod::MultiFrame);
+    assert_eq!(
+        CompressionMethod::from_flag(0x0000_0000),
+        CompressionMethod::None
+    );
+    assert_eq!(
+        CompressionMethod::from_flag(0x2000_0000),
+        CompressionMethod::Nrv2b
+    );
+    assert_eq!(
+        CompressionMethod::from_flag(0x1000_0000),
+        CompressionMethod::MultiFrame
+    );
     assert_eq!(
         CompressionMethod::from_flag(0x3000_0000),
         CompressionMethod::Unknown(0x3000_0000)
     );
 
     // Kèm theo kích thước nén
-    assert_eq!(CompressionMethod::from_flag(0x2000_0EA1), CompressionMethod::Nrv2b);
-    assert_eq!(CompressionMethod::from_flag(0x1003_AC5B), CompressionMethod::MultiFrame);
+    assert_eq!(
+        CompressionMethod::from_flag(0x2000_0EA1),
+        CompressionMethod::Nrv2b
+    );
+    assert_eq!(
+        CompressionMethod::from_flag(0x1003_AC5B),
+        CompressionMethod::MultiFrame
+    );
 }
-

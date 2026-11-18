@@ -167,7 +167,10 @@ fn test_heartbeat_tracker_lifecycle_and_rtt() {
     let config = HeartbeatConfig::default();
     assert_eq!(config.ping_interval, DEFAULT_PING_INTERVAL);
     assert_eq!(config.timeout_threshold, DEFAULT_TIMEOUT_THRESHOLD);
-    assert_eq!(config.high_latency_threshold, DEFAULT_HIGH_LATENCY_THRESHOLD);
+    assert_eq!(
+        config.high_latency_threshold,
+        DEFAULT_HIGH_LATENCY_THRESHOLD
+    );
 
     let mut tracker = HeartbeatTracker::new(config, t0);
 
@@ -188,7 +191,9 @@ fn test_heartbeat_tracker_lifecycle_and_rtt() {
 
     // Pong received after 45ms:
     let t_pong1 = t0 + Duration::from_millis(45);
-    let rtt1 = tracker.handle_pong(1, t_pong1).expect("Pong not recognized");
+    let rtt1 = tracker
+        .handle_pong(1, t_pong1)
+        .expect("Pong not recognized");
     assert_eq!(rtt1, Duration::from_millis(45));
     assert_eq!(tracker.latest_rtt(), Some(Duration::from_millis(45)));
     assert_eq!(tracker.smoothed_rtt(), Some(Duration::from_millis(45)));
@@ -245,4 +250,3 @@ fn test_heartbeat_high_latency_and_timeout() {
     assert!(!tracker.is_timed_out(t_silent));
     assert_eq!(tracker.check_status(t_silent), HeartbeatStatus::Healthy);
 }
-

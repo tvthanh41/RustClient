@@ -26,12 +26,18 @@ fn test_ac1_real_client_3e_effects_parsing() {
 
     // 1. Check 主角升级.3e (hash 0xfd8cfd9a)
     let hash_upgrade = 0xfd8cfd9a;
-    let data_upgrade = pak.read_file_by_hash(hash_upgrade).expect("Read 主角升级.3e");
+    let data_upgrade = pak
+        .read_file_by_hash(hash_upgrade)
+        .expect("Read 主角升级.3e");
     let fx_upgrade = Effect3eFile::parse(&data_upgrade).expect("Parse 主角升级.3e");
 
     assert_eq!(fx_upgrade.version, 0);
     assert_eq!(fx_upgrade.duration_ms, 1000);
-    assert_eq!(fx_upgrade.emitters.len(), 16, "主角升级.3e must have exactly 16 emitters");
+    assert_eq!(
+        fx_upgrade.emitters.len(),
+        16,
+        "主角升级.3e must have exactly 16 emitters"
+    );
 
     // Check Emitter 0: type 6 (Billboard/Sprite), verify SPR path
     let emitter0 = &fx_upgrade.emitters[0];
@@ -46,7 +52,9 @@ fn test_ac1_real_client_3e_effects_parsing() {
 
     // 2. Check 技能招式发.3e (hash 0x2c1fbc11)
     let hash_cast = 0x2c1fbc11;
-    let data_cast = pak.read_file_by_hash(hash_cast).expect("Read 技能招式发.3e");
+    let data_cast = pak
+        .read_file_by_hash(hash_cast)
+        .expect("Read 技能招式发.3e");
     let fx_cast = Effect3eFile::parse(&data_cast).expect("Parse 技能招式发.3e");
     assert_eq!(fx_cast.emitters.len(), 1);
     assert_eq!(fx_cast.duration_ms, 195);
@@ -64,7 +72,11 @@ fn test_ac1_real_client_3e_effects_parsing() {
     let hash_login = 0xd4a5cbfc;
     let data_login = pak.read_file_by_hash(hash_login).expect("Read 主角上线.3e");
     let fx_login = Effect3eFile::parse(&data_login).expect("Parse 主角上线.3e");
-    assert_eq!(fx_login.emitters.len(), 7, "主角上线.3e must have 7 emitters");
+    assert_eq!(
+        fx_login.emitters.len(),
+        7,
+        "主角上线.3e must have 7 emitters"
+    );
     assert_eq!(fx_login.duration_ms, 2000);
 }
 

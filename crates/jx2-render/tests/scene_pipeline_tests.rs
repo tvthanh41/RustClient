@@ -33,12 +33,40 @@ fn test_ac1_scene_queue_depth_layering_and_stability() {
 
     // 1. Enqueue items across the 3 layers in mixed order
     // Ground items
-    queue.push_sprite(SceneLayer::Ground, 1000.0, 10, make_dummy_sprite_quad(0.0, 0.0), BlendMode::AlphaBlend, 1);
-    queue.push_sprite(SceneLayer::Ground, 500.0, 11, make_dummy_sprite_quad(0.0, 0.0), BlendMode::AlphaBlend, 2);
+    queue.push_sprite(
+        SceneLayer::Ground,
+        1000.0,
+        10,
+        make_dummy_sprite_quad(0.0, 0.0),
+        BlendMode::AlphaBlend,
+        1,
+    );
+    queue.push_sprite(
+        SceneLayer::Ground,
+        500.0,
+        11,
+        make_dummy_sprite_quad(0.0, 0.0),
+        BlendMode::AlphaBlend,
+        2,
+    );
 
     // SkyOverlay items
-    queue.push_sprite(SceneLayer::SkyOverlay, 200.0, 20, make_dummy_sprite_quad(0.0, 0.0), BlendMode::AlphaBlend, 3);
-    queue.push_sprite(SceneLayer::SkyOverlay, 800.0, 21, make_dummy_sprite_quad(0.0, 0.0), BlendMode::AlphaBlend, 4);
+    queue.push_sprite(
+        SceneLayer::SkyOverlay,
+        200.0,
+        20,
+        make_dummy_sprite_quad(0.0, 0.0),
+        BlendMode::AlphaBlend,
+        3,
+    );
+    queue.push_sprite(
+        SceneLayer::SkyOverlay,
+        800.0,
+        21,
+        make_dummy_sprite_quad(0.0, 0.0),
+        BlendMode::AlphaBlend,
+        4,
+    );
 
     // WorldEntity items with varied Y and Z coordinates
     // Item A: Y=400, Z=0 -> sort_key = 400.0
@@ -50,10 +78,38 @@ fn test_ac1_scene_queue_depth_layering_and_stability() {
     let key_c = calculate_isometric_sort_key(250.0, 100.0);
     let key_d = calculate_isometric_sort_key(600.0, 0.0);
 
-    queue.push_sprite(SceneLayer::WorldEntity, key_a, 31, make_dummy_sprite_quad(10.0, 10.0), BlendMode::Opaque, 5);
-    queue.push_sprite(SceneLayer::WorldEntity, key_b, 30, make_dummy_sprite_quad(20.0, 20.0), BlendMode::Opaque, 6);
-    queue.push_sprite(SceneLayer::WorldEntity, key_c, 32, make_dummy_sprite_quad(30.0, 30.0), BlendMode::Opaque, 7);
-    queue.push_sprite(SceneLayer::WorldEntity, key_d, 33, make_dummy_sprite_quad(40.0, 40.0), BlendMode::Opaque, 8);
+    queue.push_sprite(
+        SceneLayer::WorldEntity,
+        key_a,
+        31,
+        make_dummy_sprite_quad(10.0, 10.0),
+        BlendMode::Opaque,
+        5,
+    );
+    queue.push_sprite(
+        SceneLayer::WorldEntity,
+        key_b,
+        30,
+        make_dummy_sprite_quad(20.0, 20.0),
+        BlendMode::Opaque,
+        6,
+    );
+    queue.push_sprite(
+        SceneLayer::WorldEntity,
+        key_c,
+        32,
+        make_dummy_sprite_quad(30.0, 30.0),
+        BlendMode::Opaque,
+        7,
+    );
+    queue.push_sprite(
+        SceneLayer::WorldEntity,
+        key_d,
+        33,
+        make_dummy_sprite_quad(40.0, 40.0),
+        BlendMode::Opaque,
+        8,
+    );
 
     assert_eq!(queue.len(), 8);
 
@@ -116,9 +172,18 @@ fn test_ac2_gpu_struct_memory_alignment_and_cpu_skinning() {
         let b = &palette.bones[indices[i]];
         let w = weights[i];
         // Multiply: pos * b
-        let px = original_pos[0] * b[0][0] + original_pos[1] * b[1][0] + original_pos[2] * b[2][0] + b[3][0];
-        let py = original_pos[0] * b[0][1] + original_pos[1] * b[1][1] + original_pos[2] * b[2][1] + b[3][1];
-        let pz = original_pos[0] * b[0][2] + original_pos[1] * b[1][2] + original_pos[2] * b[2][2] + b[3][2];
+        let px = original_pos[0] * b[0][0]
+            + original_pos[1] * b[1][0]
+            + original_pos[2] * b[2][0]
+            + b[3][0];
+        let py = original_pos[0] * b[0][1]
+            + original_pos[1] * b[1][1]
+            + original_pos[2] * b[2][1]
+            + b[3][1];
+        let pz = original_pos[0] * b[0][2]
+            + original_pos[1] * b[1][2]
+            + original_pos[2] * b[2][2]
+            + b[3][2];
         skinned_pos[0] += px * w;
         skinned_pos[1] += py * w;
         skinned_pos[2] += pz * w;
@@ -134,9 +199,18 @@ fn test_ac2_gpu_struct_memory_alignment_and_cpu_skinning() {
     for i in 0..4 {
         let b = &palette.bones[indices[i]];
         let w = weights[i];
-        let px = original_pos[0] * b[0][0] + original_pos[1] * b[1][0] + original_pos[2] * b[2][0] + b[3][0];
-        let py = original_pos[0] * b[0][1] + original_pos[1] * b[1][1] + original_pos[2] * b[2][1] + b[3][1];
-        let pz = original_pos[0] * b[0][2] + original_pos[1] * b[1][2] + original_pos[2] * b[2][2] + b[3][2];
+        let px = original_pos[0] * b[0][0]
+            + original_pos[1] * b[1][0]
+            + original_pos[2] * b[2][0]
+            + b[3][0];
+        let py = original_pos[0] * b[0][1]
+            + original_pos[1] * b[1][1]
+            + original_pos[2] * b[2][1]
+            + b[3][1];
+        let pz = original_pos[0] * b[0][2]
+            + original_pos[1] * b[1][2]
+            + original_pos[2] * b[2][2]
+            + b[3][2];
         displaced_pos[0] += px * w;
         displaced_pos[1] += py * w;
         displaced_pos[2] += pz * w;
@@ -150,7 +224,10 @@ fn test_ac3_headless_wgpu_entity_pipeline_creation() {
     let ctx = match GraphicsContext::new_headless(800, 600, RenderConfig::default()) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("Skipping headless WGPU test (no GPU adapter available): {}", e);
+            eprintln!(
+                "Skipping headless WGPU test (no GPU adapter available): {}",
+                e
+            );
             return;
         }
     };

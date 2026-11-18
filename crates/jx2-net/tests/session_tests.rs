@@ -25,12 +25,7 @@ async fn test_session_lifecycle_with_account_begin() {
 
         // 1. Send Handshake packet (ACCOUNT_BEGIN 42 bytes)
         let handshake_payload = build_account_begin(server_recv_key, server_send_key);
-        let frame = encode_frame(
-            FramerMode::Standard,
-            None,
-            &handshake_payload,
-        )
-        .unwrap();
+        let frame = encode_frame(FramerMode::Standard, None, &handshake_payload).unwrap();
         socket.write_all(&frame).await.unwrap();
         socket.flush().await.unwrap();
 
@@ -70,12 +65,8 @@ async fn test_session_lifecycle_with_account_begin() {
             server_cipher_send.set_key(server_identify_send);
             server_cipher_send.encrypt(&mut echo_payload);
             let echo_code = ksg_gen_identify_code(&mut server_identify_send);
-            let echo_frame = encode_frame(
-                FramerMode::WithIdentify,
-                Some(echo_code),
-                &echo_payload,
-            )
-            .unwrap();
+            let echo_frame =
+                encode_frame(FramerMode::WithIdentify, Some(echo_code), &echo_payload).unwrap();
             socket.write_all(&echo_frame).await.unwrap();
             socket.flush().await.unwrap();
         }
@@ -152,12 +143,7 @@ async fn test_session_lifecycle_with_easycrypt() {
 
         // Send EASYCRYPT handshake (32 bytes)
         let handshake_payload = build_easycrypt_account_begin(server_recv_key, server_send_key);
-        let frame = encode_frame(
-            FramerMode::Standard,
-            None,
-            &handshake_payload,
-        )
-        .unwrap();
+        let frame = encode_frame(FramerMode::Standard, None, &handshake_payload).unwrap();
         socket.write_all(&frame).await.unwrap();
         socket.flush().await.unwrap();
     });
@@ -233,7 +219,8 @@ async fn test_session_throughput_1000_packets_echo() {
             cipher_send.set_key(id_send);
             cipher_send.encrypt(&mut echo_payload);
             let echo_code = ksg_gen_identify_code(&mut id_send);
-            let echo_frame = encode_frame(FramerMode::WithIdentify, Some(echo_code), &echo_payload).unwrap();
+            let echo_frame =
+                encode_frame(FramerMode::WithIdentify, Some(echo_code), &echo_payload).unwrap();
             socket.write_all(&echo_frame).await.unwrap();
         }
         socket.flush().await.unwrap();

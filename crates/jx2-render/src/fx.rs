@@ -133,7 +133,10 @@ impl Effect3eFile {
             } else {
                 &[]
             };
-            let name_len = name_raw.iter().position(|&b| b == 0).unwrap_or(name_raw.len());
+            let name_len = name_raw
+                .iter()
+                .position(|&b| b == 0)
+                .unwrap_or(name_raw.len());
             let name = decode_gbk_text(&name_raw[..name_len]);
 
             let (spr_path, def_size) = if emitter_type == 6 {
@@ -141,7 +144,10 @@ impl Effect3eFile {
                 let spr_end_limit = (offset + 440).min(bytes.len());
                 let spr = if spr_offset < spr_end_limit {
                     let spr_raw = &bytes[spr_offset..spr_end_limit];
-                    let spr_len = spr_raw.iter().position(|&b| b == 0).unwrap_or(spr_raw.len());
+                    let spr_len = spr_raw
+                        .iter()
+                        .position(|&b| b == 0)
+                        .unwrap_or(spr_raw.len());
                     let path = decode_gbk_text(&spr_raw[..spr_len]);
                     if !path.is_empty() {
                         Some(path)
@@ -159,7 +165,10 @@ impl Effect3eFile {
             if offset + def_size > bytes.len() {
                 return Err(RenderError::CorruptedEffect(format!(
                     "Emitter definition {} exceeds buffer bounds (offset {} + sz {} > {})",
-                    i, offset, def_size, bytes.len()
+                    i,
+                    offset,
+                    def_size,
+                    bytes.len()
                 )));
             }
 
@@ -179,17 +188,23 @@ impl Effect3eFile {
 
             let k0 = u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
             let k1 = u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap()) as usize;
-            let k2 = u32::from_le_bytes(bytes[offset + 8..offset + 12].try_into().unwrap()) as usize;
-            let k3 = u32::from_le_bytes(bytes[offset + 12..offset + 16].try_into().unwrap()) as usize;
-            let k4 = u32::from_le_bytes(bytes[offset + 16..offset + 20].try_into().unwrap()) as usize;
-            let k5 = u32::from_le_bytes(bytes[offset + 20..offset + 24].try_into().unwrap()) as usize;
+            let k2 =
+                u32::from_le_bytes(bytes[offset + 8..offset + 12].try_into().unwrap()) as usize;
+            let k3 =
+                u32::from_le_bytes(bytes[offset + 12..offset + 16].try_into().unwrap()) as usize;
+            let k4 =
+                u32::from_le_bytes(bytes[offset + 16..offset + 20].try_into().unwrap()) as usize;
+            let k5 =
+                u32::from_le_bytes(bytes[offset + 20..offset + 24].try_into().unwrap()) as usize;
             offset += 24;
 
             // Track 0: Position keys (k0 * 12B values + k0 * 4B times = k0 * 16B)
             let mut pos_values = Vec::with_capacity(k0);
             for _ in 0..k0 {
                 if offset + 12 > bytes.len() {
-                    return Err(RenderError::CorruptedEffect("EOF in track 0 pos values".into()));
+                    return Err(RenderError::CorruptedEffect(
+                        "EOF in track 0 pos values".into(),
+                    ));
                 }
                 let x = f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
                 let y = f32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap());
@@ -200,9 +215,13 @@ impl Effect3eFile {
             let mut pos_times = Vec::with_capacity(k0);
             for _ in 0..k0 {
                 if offset + 4 > bytes.len() {
-                    return Err(RenderError::CorruptedEffect("EOF in track 0 pos times".into()));
+                    return Err(RenderError::CorruptedEffect(
+                        "EOF in track 0 pos times".into(),
+                    ));
                 }
-                pos_times.push(u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()));
+                pos_times.push(u32::from_le_bytes(
+                    bytes[offset..offset + 4].try_into().unwrap(),
+                ));
                 offset += 4;
             }
 
@@ -210,17 +229,25 @@ impl Effect3eFile {
             let mut scale_values = Vec::with_capacity(k1);
             for _ in 0..k1 {
                 if offset + 4 > bytes.len() {
-                    return Err(RenderError::CorruptedEffect("EOF in track 1 scale values".into()));
+                    return Err(RenderError::CorruptedEffect(
+                        "EOF in track 1 scale values".into(),
+                    ));
                 }
-                scale_values.push(f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()));
+                scale_values.push(f32::from_le_bytes(
+                    bytes[offset..offset + 4].try_into().unwrap(),
+                ));
                 offset += 4;
             }
             let mut scale_times = Vec::with_capacity(k1);
             for _ in 0..k1 {
                 if offset + 4 > bytes.len() {
-                    return Err(RenderError::CorruptedEffect("EOF in track 1 scale times".into()));
+                    return Err(RenderError::CorruptedEffect(
+                        "EOF in track 1 scale times".into(),
+                    ));
                 }
-                scale_times.push(u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()));
+                scale_times.push(u32::from_le_bytes(
+                    bytes[offset..offset + 4].try_into().unwrap(),
+                ));
                 offset += 4;
             }
 
@@ -228,17 +255,28 @@ impl Effect3eFile {
             let mut color_values = Vec::with_capacity(k2);
             for _ in 0..k2 {
                 if offset + 4 > bytes.len() {
-                    return Err(RenderError::CorruptedEffect("EOF in track 2 color values".into()));
+                    return Err(RenderError::CorruptedEffect(
+                        "EOF in track 2 color values".into(),
+                    ));
                 }
-                color_values.push([bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]]);
+                color_values.push([
+                    bytes[offset],
+                    bytes[offset + 1],
+                    bytes[offset + 2],
+                    bytes[offset + 3],
+                ]);
                 offset += 4;
             }
             let mut color_times = Vec::with_capacity(k2);
             for _ in 0..k2 {
                 if offset + 4 > bytes.len() {
-                    return Err(RenderError::CorruptedEffect("EOF in track 2 color times".into()));
+                    return Err(RenderError::CorruptedEffect(
+                        "EOF in track 2 color times".into(),
+                    ));
                 }
-                color_times.push(u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()));
+                color_times.push(u32::from_le_bytes(
+                    bytes[offset..offset + 4].try_into().unwrap(),
+                ));
                 offset += 4;
             }
 
@@ -246,7 +284,9 @@ impl Effect3eFile {
             let mut velocity_values = Vec::with_capacity(k3);
             for _ in 0..k3 {
                 if offset + 12 > bytes.len() {
-                    return Err(RenderError::CorruptedEffect("EOF in track 3 velocity values".into()));
+                    return Err(RenderError::CorruptedEffect(
+                        "EOF in track 3 velocity values".into(),
+                    ));
                 }
                 let vx = f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
                 let vy = f32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap());
@@ -257,9 +297,13 @@ impl Effect3eFile {
             let mut velocity_times = Vec::with_capacity(k3);
             for _ in 0..k3 {
                 if offset + 4 > bytes.len() {
-                    return Err(RenderError::CorruptedEffect("EOF in track 3 velocity times".into()));
+                    return Err(RenderError::CorruptedEffect(
+                        "EOF in track 3 velocity times".into(),
+                    ));
                 }
-                velocity_times.push(u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()));
+                velocity_times.push(u32::from_le_bytes(
+                    bytes[offset..offset + 4].try_into().unwrap(),
+                ));
                 offset += 4;
             }
 
@@ -267,17 +311,25 @@ impl Effect3eFile {
             let mut alpha_values = Vec::with_capacity(k4);
             for _ in 0..k4 {
                 if offset + 4 > bytes.len() {
-                    return Err(RenderError::CorruptedEffect("EOF in track 4 alpha values".into()));
+                    return Err(RenderError::CorruptedEffect(
+                        "EOF in track 4 alpha values".into(),
+                    ));
                 }
-                alpha_values.push(f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()));
+                alpha_values.push(f32::from_le_bytes(
+                    bytes[offset..offset + 4].try_into().unwrap(),
+                ));
                 offset += 4;
             }
             let mut alpha_times = Vec::with_capacity(k4);
             for _ in 0..k4 {
                 if offset + 4 > bytes.len() {
-                    return Err(RenderError::CorruptedEffect("EOF in track 4 alpha times".into()));
+                    return Err(RenderError::CorruptedEffect(
+                        "EOF in track 4 alpha times".into(),
+                    ));
                 }
-                alpha_times.push(u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()));
+                alpha_times.push(u32::from_le_bytes(
+                    bytes[offset..offset + 4].try_into().unwrap(),
+                ));
                 offset += 4;
             }
 
@@ -285,7 +337,9 @@ impl Effect3eFile {
             let mut param_values = Vec::with_capacity(k5);
             for _ in 0..k5 {
                 if offset + 12 > bytes.len() {
-                    return Err(RenderError::CorruptedEffect("EOF in track 5 param values".into()));
+                    return Err(RenderError::CorruptedEffect(
+                        "EOF in track 5 param values".into(),
+                    ));
                 }
                 let p0 = f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
                 let p1 = f32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap());
@@ -296,9 +350,13 @@ impl Effect3eFile {
             let mut param_times = Vec::with_capacity(k5);
             for _ in 0..k5 {
                 if offset + 4 > bytes.len() {
-                    return Err(RenderError::CorruptedEffect("EOF in track 5 param times".into()));
+                    return Err(RenderError::CorruptedEffect(
+                        "EOF in track 5 param times".into(),
+                    ));
                 }
-                param_times.push(u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()));
+                param_times.push(u32::from_le_bytes(
+                    bytes[offset..offset + 4].try_into().unwrap(),
+                ));
                 offset += 4;
             }
 
@@ -349,7 +407,11 @@ impl BladeSample {
     /// Creates a new blade sample.
     #[inline]
     pub const fn new(tip: [f32; 3], base: [f32; 3], timestamp_ms: f32) -> Self {
-        Self { tip, base, timestamp_ms }
+        Self {
+            tip,
+            base,
+            timestamp_ms,
+        }
     }
 }
 
@@ -369,7 +431,11 @@ impl BladeRibbonVertex {
     /// Creates a new blade ribbon vertex.
     #[inline]
     pub const fn new(position: [f32; 3], uv: [f32; 2], color: [f32; 4]) -> Self {
-        Self { position, uv, color }
+        Self {
+            position,
+            uv,
+            color,
+        }
     }
 
     /// WGPU Vertex Buffer Layout descriptor for `BladeRibbonVertex`.
@@ -406,12 +472,7 @@ impl BladeRibbonVertex {
 ///
 /// Matches the exact floating-point filter constants at `VA 0x10117c00` in `represent3.dll`.
 #[inline]
-pub fn catmull_rom_midpoint(
-    p0: [f32; 3],
-    p1: [f32; 3],
-    p2: [f32; 3],
-    p3: [f32; 3],
-) -> [f32; 3] {
+pub fn catmull_rom_midpoint(p0: [f32; 3], p1: [f32; 3], p2: [f32; 3], p3: [f32; 3]) -> [f32; 3] {
     [
         -0.0625 * p0[0] + 0.5625 * p1[0] + 0.5625 * p2[0] - 0.0625 * p3[0],
         -0.0625 * p0[1] + 0.5625 * p1[1] + 0.5625 * p2[1] - 0.0625 * p3[1],
@@ -526,9 +587,12 @@ impl BladeBinaryFile {
             let tip_y = f32::from_le_bytes(bytes[offset + 0x2c..offset + 0x30].try_into().unwrap());
             let tip_z = f32::from_le_bytes(bytes[offset + 0x30..offset + 0x34].try_into().unwrap());
 
-            let base_x = f32::from_le_bytes(bytes[offset + 0x34..offset + 0x38].try_into().unwrap());
-            let base_y = f32::from_le_bytes(bytes[offset + 0x38..offset + 0x3c].try_into().unwrap());
-            let base_z = f32::from_le_bytes(bytes[offset + 0x3c..offset + 0x40].try_into().unwrap());
+            let base_x =
+                f32::from_le_bytes(bytes[offset + 0x34..offset + 0x38].try_into().unwrap());
+            let base_y =
+                f32::from_le_bytes(bytes[offset + 0x38..offset + 0x3c].try_into().unwrap());
+            let base_z =
+                f32::from_le_bytes(bytes[offset + 0x3c..offset + 0x40].try_into().unwrap());
 
             frames.push(BladeBinaryFrame {
                 tip: [tip_x, tip_y, tip_z],
@@ -619,7 +683,11 @@ impl BladeTrail {
                 let p0 = if i > 0 { current[i - 1] } else { current[i] };
                 let p1 = current[i];
                 let p2 = current[i + 1];
-                let p3 = if i + 2 < n { current[i + 2] } else { current[i + 1] };
+                let p3 = if i + 2 < n {
+                    current[i + 2]
+                } else {
+                    current[i + 1]
+                };
 
                 let mid_tip = catmull_rom_midpoint(p0.tip, p1.tip, p2.tip, p3.tip);
                 let mid_base = catmull_rom_midpoint(p0.base, p1.base, p2.base, p3.base);
@@ -663,8 +731,18 @@ impl BladeTrail {
             let alpha0 = (1.0 - (age0 / lifetime)).clamp(0.0, 1.0) * self.config.color[3];
             let alpha1 = (1.0 - (age1 / lifetime)).clamp(0.0, 1.0) * self.config.color[3];
 
-            let color0 = [self.config.color[0], self.config.color[1], self.config.color[2], alpha0];
-            let color1 = [self.config.color[0], self.config.color[1], self.config.color[2], alpha1];
+            let color0 = [
+                self.config.color[0],
+                self.config.color[1],
+                self.config.color[2],
+                alpha0,
+            ];
+            let color1 = [
+                self.config.color[0],
+                self.config.color[1],
+                self.config.color[2],
+                alpha1,
+            ];
 
             let v_tip0 = BladeRibbonVertex::new(p0.tip, [u0, 0.0], color0);
             let v_base0 = BladeRibbonVertex::new(p0.base, [u0, 1.0], color0);

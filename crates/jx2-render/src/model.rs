@@ -25,10 +25,8 @@ pub fn mat4_mul(a: &[[f32; 4]; 4], b: &[[f32; 4]; 4]) -> [[f32; 4]; 4] {
     let mut out = [[0.0f32; 4]; 4];
     for r in 0..4 {
         for c in 0..4 {
-            out[r][c] = a[r][0] * b[0][c]
-                + a[r][1] * b[1][c]
-                + a[r][2] * b[2][c]
-                + a[r][3] * b[3][c];
+            out[r][c] =
+                a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c] + a[r][3] * b[3][c];
         }
     }
     out
@@ -363,8 +361,7 @@ impl SocketAttachment {
     ///
     /// `M_child_world = M_child_local * M_socket_parent_world`.
     pub fn update_world_transform(&mut self, parent_socket_world: &[[f32; 4]; 4]) {
-        self.child_model.world_transform =
-            mat4_mul(&self.local_transform, parent_socket_world);
+        self.child_model.world_transform = mat4_mul(&self.local_transform, parent_socket_world);
     }
 }
 

@@ -49,6 +49,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     audio.stop_music();
     thread::sleep(Duration::from_millis(120));
-    println!("Sau khi dừng: is_music_playing = {}", audio.is_music_playing());
+    println!(
+        "Sau khi dừng: is_music_playing = {}",
+        audio.is_music_playing()
+    );
     Ok(())
 }

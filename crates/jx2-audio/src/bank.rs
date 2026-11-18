@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-use jx2_vfs::{VfsError, VirtualFileSystem, hash_bytes, hash_virtual_path};
+use jx2_vfs::{hash_bytes, hash_virtual_path, VfsError, VirtualFileSystem};
 
 use crate::{decode::DecodedAudio, error::AudioError};
 
@@ -329,7 +329,11 @@ impl SoundBank {
         let entries = parse_sound_list(bytes);
         let selected: Vec<&SoundListEntry> = entries
             .iter()
-            .filter(|entry| sections.iter().any(|s| entry.section.eq_ignore_ascii_case(s)))
+            .filter(|entry| {
+                sections
+                    .iter()
+                    .any(|s| entry.section.eq_ignore_ascii_case(s))
+            })
             .collect();
         let names: Vec<&[u8]> = selected.iter().map(|e| e.raw_name.as_slice()).collect();
         let report = self.preload_raw(names);
@@ -424,7 +428,10 @@ mod tests {
         assert_eq!(entries[1].index, 9);
         assert_eq!(
             entries[1].raw_name,
-            vec![b'\\', b'S', b'o', b'u', b'n', b'd', b'\\', b'I', b'B', b'\\', 0xD2, 0xF4, 0xD1, 0xD4, b'.', b'w', b'a', b'v']
+            vec![
+                b'\\', b'S', b'o', b'u', b'n', b'd', b'\\', b'I', b'B', b'\\', 0xD2, 0xF4, 0xD1,
+                0xD4, b'.', b'w', b'a', b'v'
+            ]
         );
         assert_eq!(entries[2].section, "Game");
     }

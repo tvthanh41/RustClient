@@ -119,7 +119,9 @@ fn test_real_item_type_txt() {
     assert_eq!(doc.find_column("DESCRIPTION"), Some(2));
 
     // Kiểm tra hàng PK (hàng 1 sau hàng comment)
-    let pk_row = doc.find_row_by_name("ITEM_TYPE", "PK").expect("Tìm thấy row PK");
+    let pk_row = doc
+        .find_row_by_name("ITEM_TYPE", "PK")
+        .expect("Tìm thấy row PK");
     assert_eq!(doc.get_str_by_name(pk_row, "ONLY_IN_MAP_TYPE"), Some(""));
 }
 
@@ -175,4 +177,3 @@ fn test_real_npcs_txt_performance_and_accuracy() {
     assert_eq!(doc.get_int_by_name(1, "Series"), Some(1));
     assert_eq!(doc.get_int_by_name(1, "CorpseIdx"), Some(44));
 }
-

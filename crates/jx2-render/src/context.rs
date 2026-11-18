@@ -6,8 +6,8 @@
 //! - Windowed mode via `winit` and Headless mode for automated tests (`cargo test`).
 //! - Robust `0x0` resize guards (window minimize protection) and Surface lost recovery.
 
-use std::sync::Arc;
 use crate::error::RenderError;
+use std::sync::Arc;
 
 /// Rendering settings parsed from `config.ini` (`[Client]` section).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,14 +138,12 @@ impl GraphicsContext {
         }))
         .map_err(|e| RenderError::DeviceRequestFailed(e.to_string()))?;
 
-        let (device, queue) = pollster::block_on(adapter.request_device(
-            &wgpu::DeviceDescriptor {
-                label: Some("jx2_windowed_render_device"),
-                required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits::default(),
-                ..Default::default()
-            },
-        ))
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("jx2_windowed_render_device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            ..Default::default()
+        }))
         .map_err(|e| RenderError::DeviceRequestFailed(e.to_string()))?;
 
         let surface_caps = surface.get_capabilities(&adapter);
@@ -155,7 +153,9 @@ impl GraphicsContext {
             .formats
             .iter()
             .copied()
-            .find(|f| *f == wgpu::TextureFormat::Bgra8Unorm || *f == wgpu::TextureFormat::Rgba8Unorm)
+            .find(|f| {
+                *f == wgpu::TextureFormat::Bgra8Unorm || *f == wgpu::TextureFormat::Rgba8Unorm
+            })
             .unwrap_or_else(|| {
                 surface_caps
                     .formats
@@ -219,14 +219,12 @@ impl GraphicsContext {
         })
         .map_err(|e| RenderError::DeviceRequestFailed(e.to_string()))?;
 
-        let (device, queue) = pollster::block_on(adapter.request_device(
-            &wgpu::DeviceDescriptor {
-                label: Some("jx2_headless_render_device"),
-                required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits::default(),
-                ..Default::default()
-            },
-        ))
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("jx2_headless_render_device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            ..Default::default()
+        }))
         .map_err(|e| RenderError::DeviceRequestFailed(e.to_string()))?;
 
         let texture_format = wgpu::TextureFormat::Rgba8Unorm;
@@ -295,7 +293,8 @@ impl GraphicsContext {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
             });
-            self.offscreen_view = Some(texture.create_view(&wgpu::TextureViewDescriptor::default()));
+            self.offscreen_view =
+                Some(texture.create_view(&wgpu::TextureViewDescriptor::default()));
             self.offscreen_target = Some(texture);
         }
     }
@@ -321,8 +320,9 @@ impl GraphicsContext {
                         }
                     }
                 }
-                wgpu::CurrentSurfaceTexture::Timeout
-                | wgpu::CurrentSurfaceTexture::Occluded => return Ok(()),
+                wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                    return Ok(())
+                }
                 other => {
                     return Err(RenderError::Surface(format!(
                         "Failed to acquire surface texture: {:?}",
@@ -441,7 +441,8 @@ mod tests {
         assert_eq!(cfg.max_batched_quad_count, 4096);
         assert!(cfg.dynamic_light);
 
-        let raw_false = b"[Client]\nPrerenderGround=0\nmax_batched_quad_count=2048\nDynamicLight=0\n";
+        let raw_false =
+            b"[Client]\nPrerenderGround=0\nmax_batched_quad_count=2048\nDynamicLight=0\n";
         let cfg_false = RenderConfig::from_ini_bytes(raw_false);
         assert!(!cfg_false.prerender_ground);
         assert_eq!(cfg_false.max_batched_quad_count, 2048);

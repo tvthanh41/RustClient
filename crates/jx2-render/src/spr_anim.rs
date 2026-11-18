@@ -266,7 +266,8 @@ impl SpriteAnimator {
         let two_pi = 2.0 * PI;
         let norm_angle = angle_radians.rem_euclid(two_pi);
         let sector_size = two_pi / (self.directions as f32);
-        let dir = (((norm_angle + sector_size * 0.5) / sector_size).floor() as usize) % self.directions;
+        let dir =
+            (((norm_angle + sector_size * 0.5) / sector_size).floor() as usize) % self.directions;
         self.current_dir = dir;
     }
 
@@ -293,7 +294,9 @@ impl SpriteAnimator {
 
     /// Steps the animation forward by `dt_ms` milliseconds.
     pub fn tick(&mut self, dt_ms: f32) {
-        if self.frames_per_dir <= 1 || (self.playback_mode == PlaybackMode::Once && self.is_finished) {
+        if self.frames_per_dir <= 1
+            || (self.playback_mode == PlaybackMode::Once && self.is_finished)
+        {
             return;
         }
 
@@ -655,7 +658,13 @@ mod tests {
         // x = 200, y = 300
         // x1 = 200 + 100 = 300, y1 = 300 + 120 = 420
         let quad_topleft = anim
-            .compute_quad(&frame_header, pos, scale, SpriteAnchorMode::DirectTopLeft, None)
+            .compute_quad(
+                &frame_header,
+                pos,
+                scale,
+                SpriteAnchorMode::DirectTopLeft,
+                None,
+            )
             .expect("DirectTopLeft quad");
         assert_eq!(quad_topleft.x0, 200.0);
         assert_eq!(quad_topleft.y0, 300.0);
@@ -667,7 +676,13 @@ mod tests {
         // y = 300 + (-10) = 290
         // x1 = 195 + 100 = 295, y1 = 290 + 120 = 410
         let quad_offset = anim
-            .compute_quad(&frame_header, pos, scale, SpriteAnchorMode::FrameOffsetOnly, None)
+            .compute_quad(
+                &frame_header,
+                pos,
+                scale,
+                SpriteAnchorMode::FrameOffsetOnly,
+                None,
+            )
             .expect("FrameOffsetOnly quad");
         assert_eq!(quad_offset.x0, 195.0);
         assert_eq!(quad_offset.y0, 290.0);
@@ -692,13 +707,25 @@ mod tests {
         // 1. Completely culled to the left
         let clip_left = ClipRect::new(0.0, 0.0, 50.0, 300.0);
         assert!(anim
-            .compute_quad(&frame_header, pos, scale, SpriteAnchorMode::DirectTopLeft, Some(&clip_left))
+            .compute_quad(
+                &frame_header,
+                pos,
+                scale,
+                SpriteAnchorMode::DirectTopLeft,
+                Some(&clip_left)
+            )
             .is_none());
 
         // 2. Completely culled to the bottom
         let clip_bottom = ClipRect::new(0.0, 250.0, 300.0, 400.0);
         assert!(anim
-            .compute_quad(&frame_header, pos, scale, SpriteAnchorMode::DirectTopLeft, Some(&clip_bottom))
+            .compute_quad(
+                &frame_header,
+                pos,
+                scale,
+                SpriteAnchorMode::DirectTopLeft,
+                Some(&clip_bottom)
+            )
             .is_none());
 
         // 3. Partial clip: cut 25% from left and 50% from bottom
@@ -707,7 +734,13 @@ mod tests {
         // Overlap on Y: 100..150 (height = 50, fraction = 0.0..0.5)
         let clip_partial = ClipRect::new(125.0, 50.0, 250.0, 150.0);
         let quad = anim
-            .compute_quad(&frame_header, pos, scale, SpriteAnchorMode::DirectTopLeft, Some(&clip_partial))
+            .compute_quad(
+                &frame_header,
+                pos,
+                scale,
+                SpriteAnchorMode::DirectTopLeft,
+                Some(&clip_partial),
+            )
             .expect("Partial quad must not be culled");
 
         assert_eq!(quad.x0, 125.0);

@@ -242,10 +242,7 @@ pub fn build_glyph_atlas(fonts: &FontSet) -> Result<GlyphAtlas, RenderError> {
 
             let char_code = tcvn3_byte_to_char(code as u8);
             let advance = measurer.advance(char_code as u32);
-            let key = GlyphKey {
-                font_height,
-                code,
-            };
+            let key = GlyphKey { font_height, code };
 
             // 1. Glyph gốc
             let Some((x, y)) = allocator.allocate(cell_w, cell_h) else {

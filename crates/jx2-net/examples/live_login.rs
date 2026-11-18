@@ -93,8 +93,7 @@ async fn main() {
     println!();
 
     // --- 1. Bishop handshake + login ---
-    let (mut reader, mut writer, login) =
-        bishop_login(bishop_addr, &account, &password).await;
+    let (mut reader, mut writer, login) = bishop_login(bishop_addr, &account, &password).await;
     println!(
         "[1/6] login OK — result=0x{:X}, game_version={}, bishop_version={}",
         login.result_code, login.game_server_version, login.bishop_version
@@ -108,7 +107,10 @@ async fn main() {
         .iter()
         .map(|r| r.name_str().unwrap_or("<binary>").to_string())
         .collect();
-    println!("[2/6] role list — count={} names={names:?}", roles.roles.len());
+    println!(
+        "[2/6] role list — count={} names={names:?}",
+        roles.roles.len()
+    );
 
     // --- 3. Create role when requested and the account is empty ---
     let mut role_name = requested_role.clone().or_else(|| names.first().cloned());
@@ -120,7 +122,8 @@ async fn main() {
                 .await
                 .expect("gửi create role");
             let result_frame = read_packet(&mut reader, "create role result").await;
-            let result = BishopCreateRoleResult::decode(&result_frame).expect("parse create result");
+            let result =
+                BishopCreateRoleResult::decode(&result_frame).expect("parse create result");
             println!(
                 "[3/6] create role '{new_role}' — result={} success={}",
                 result.result,
@@ -130,15 +133,17 @@ async fn main() {
                 role_name = Some(new_role.clone());
             }
         } else {
-            println!("[3/6] create role bỏ qua — account đã có {} nhân vật", names.len());
+            println!(
+                "[3/6] create role bỏ qua — account đã có {} nhân vật",
+                names.len()
+            );
         }
     } else {
         println!("[3/6] create role bỏ qua — BISHOP_CREATE_ROLE không đặt");
     }
 
-    let role_name = role_name.expect(
-        "account không có nhân vật nào; đặt BISHOP_CREATE_ROLE=<tên> để tạo mới",
-    );
+    let role_name =
+        role_name.expect("account không có nhân vật nào; đặt BISHOP_CREATE_ROLE=<tên> để tạo mới");
 
     // --- 4. Enter world ---
     let enter = BishopEnterGameRequest::new(&role_name).expect("tên role không hợp lệ");
@@ -171,7 +176,10 @@ async fn main() {
     game_reader.set_framer_mode(FramerMode::Standard4);
     let mut game_writer = FramedWriter::new(game_write, FramerMode::WithIdentify4);
     game_writer.enable_identify_only(game_keys.send_key);
-    println!("[5/6] game server handshake OK — send_key=0x{:08X}", game_keys.send_key);
+    println!(
+        "[5/6] game server handshake OK — send_key=0x{:08X}",
+        game_keys.send_key
+    );
 
     // --- 6. Game login + first world sync ---
     let game_login = GameServerLoginRequest::from_enter_info(&info);
@@ -187,7 +195,11 @@ async fn main() {
         first.len(),
         first.first().copied().unwrap_or(0)
     );
-    assert_eq!(first.first().copied(), Some(0x22), "opcode sync không như mong đợi");
+    assert_eq!(
+        first.first().copied(),
+        Some(0x22),
+        "opcode sync không như mong đợi"
+    );
 
     println!();
     println!("=== HOÀN TẤT: login → role list → enter world → game server OK ===");

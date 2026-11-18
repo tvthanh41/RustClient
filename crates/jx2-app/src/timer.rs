@@ -137,4 +137,3 @@ impl FramePacer {
         self.target_fps
     }
 }
-

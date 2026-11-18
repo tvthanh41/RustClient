@@ -49,7 +49,10 @@ impl ApplicationHandler for SimpleWindowApp {
                 self.frames += 1;
                 if let Some(max_frames) = self.timeout_frames {
                     if self.frames >= max_frames {
-                        info!("Reached automated frame limit ({}), exiting cleanly", max_frames);
+                        info!(
+                            "Reached automated frame limit ({}), exiting cleanly",
+                            max_frames
+                        );
                         event_loop.exit();
                         return;
                     }
@@ -108,4 +111,3 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("Window test completed successfully");
     Ok(())
 }
-

@@ -64,12 +64,9 @@ fn ac1_atlas_contains_all_glyphs_without_overlap() {
     for font in fonts.fonts() {
         let height = font.header().cell_height;
         for code in 0..512u16 {
-            for slot in [
-                atlas.slot(height, code),
-                atlas.ring_slot(height, code),
-            ]
-            .into_iter()
-            .flatten()
+            for slot in [atlas.slot(height, code), atlas.ring_slot(height, code)]
+                .into_iter()
+                .flatten()
             {
                 assert!(slot.uv[0] < slot.uv[2] && slot.uv[1] < slot.uv[3]);
                 assert!((0.0..=1.0).contains(&slot.uv[0]) && (0.0..=1.0).contains(&slot.uv[3]));
@@ -176,7 +173,8 @@ fn ac5_background_border_underline_extra_quads() {
     let (laid_plain, _m) = layout_for(&plain, &fonts, 16);
     let (plain_vertices, _) = build_text_vertices(&atlas, &plain, &laid_plain, [0.0, 0.0], 16);
 
-    let decorated = parse_rich("<bclr=Blue3><border=255,0,0><URL=www.xoyo.com>A</URL></border></bclr>");
+    let decorated =
+        parse_rich("<bclr=Blue3><border=255,0,0><URL=www.xoyo.com>A</URL></border></bclr>");
     let (laid_dec, _m) = layout_for(&decorated, &fonts, 16);
     let (dec_vertices, _) = build_text_vertices(&atlas, &decorated, &laid_dec, [0.0, 0.0], 16);
 
@@ -318,10 +316,7 @@ fn ac6_render_headless_produces_expected_pixels() {
         }
     }
     assert!(lit_pixels > 20, "phải có pixel chữ được vẽ ({lit_pixels})");
-    assert!(
-        red_pixels > 10,
-        "chữ đỏ phải cho pixel đỏ ({red_pixels})"
-    );
+    assert!(red_pixels > 10, "chữ đỏ phải cho pixel đỏ ({red_pixels})");
 
     // Ghi ảnh bằng chứng vào `target/` ở gốc workspace (không commit).
     let target_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
@@ -379,18 +374,17 @@ fn ac9_key_hint_draws_key_cap() {
     let (vertices, missing) = build_text_vertices(&atlas, &rich, &laid_out, [0.0, 0.0], 16);
 
     assert_eq!(missing, 0);
-    assert_eq!(laid_out.plain_text(), "AF3B", "nhãn phím phải nằm trong text");
+    assert_eq!(
+        laid_out.plain_text(),
+        "AF3B",
+        "nhãn phím phải nằm trong text"
+    );
 
     // A (1 quad) + key cap [nền 1 + viền 4 + glyph 'F' + glyph '3'] + B (1 quad)
     assert_eq!(vertices.len(), 9 * 6, "9 quad cho A + key cap + B");
 
     // Có màu nền key cap (45,48,60) trong danh sách vertex
-    let cap_bg = [
-        45.0 / 255.0,
-        48.0 / 255.0,
-        60.0 / 255.0,
-        1.0,
-    ];
+    let cap_bg = [45.0 / 255.0, 48.0 / 255.0, 60.0 / 255.0, 1.0];
     assert!(
         vertices.iter().any(|v| {
             (v.color[0] - cap_bg[0]).abs() < 0.001

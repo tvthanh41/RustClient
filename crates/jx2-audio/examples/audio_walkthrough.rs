@@ -7,7 +7,7 @@
 use std::{path::PathBuf, sync::Arc, thread, time::Duration};
 
 use jx2_audio::{
-    AudioEngine, DEFAULT_CROSSFADE, MUSIC_LIST_PATH, PlayOutcome, spatial::DEFAULT_MAX_DISTANCE,
+    spatial::DEFAULT_MAX_DISTANCE, AudioEngine, PlayOutcome, DEFAULT_CROSSFADE, MUSIC_LIST_PATH,
 };
 use jx2_vfs::{FindFileMode, VirtualFileSystem};
 

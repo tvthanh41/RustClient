@@ -52,24 +52,22 @@ pub mod spatial;
 pub mod voice;
 
 pub use backend::{
-    AudioBackend, KiraAudio, MUSIC_SLOTS, MusicOptions, SfxParams, SfxVoiceState,
-    gain_to_decibels, instant_tween,
+    gain_to_decibels, instant_tween, AudioBackend, KiraAudio, MusicOptions, SfxParams,
+    SfxVoiceState, MUSIC_SLOTS,
 };
-pub use bank::{
-    BankStats, PreloadReport, SoundBank, SoundClip, SoundListEntry, parse_sound_list,
-};
+pub use bank::{parse_sound_list, BankStats, PreloadReport, SoundBank, SoundClip, SoundListEntry};
 pub use bgm::MusicPlayer;
 pub use config::ConfigStore;
 pub use decode::probe::WavProbe;
-pub use decode::{AudioInfo, DecodedAudio, decode_bytes, inspect_header};
+pub use decode::{decode_bytes, inspect_header, AudioInfo, DecodedAudio};
 pub use error::AudioError;
-pub use fade::{Crossfade, DEFAULT_CROSSFADE, Fade};
-pub use map_music::{MUSIC_LIST_PATH, MusicEntry, MusicTable};
+pub use fade::{Crossfade, Fade, DEFAULT_CROSSFADE};
+pub use map_music::{MusicEntry, MusicTable, MUSIC_LIST_PATH};
 pub use mixer::{
-    BUS_COUNT, Bus, DEFAULT_RAMP, Mixer, MixerConfig, gain_to_ds_volume, slider_to_gain,
+    gain_to_ds_volume, slider_to_gain, Bus, Mixer, MixerConfig, BUS_COUNT, DEFAULT_RAMP,
 };
 pub use sfx::{
-    DEFAULT_GLOBAL_VOICES, DEFAULT_PER_NAME_VOICES, PlayOutcome, SOUND_LIST_PATH, SfxPlayer,
+    PlayOutcome, SfxPlayer, DEFAULT_GLOBAL_VOICES, DEFAULT_PER_NAME_VOICES, SOUND_LIST_PATH,
 };
 pub use spatial::{Listener, Rolloff, SpatialConfig, SpatialGain};
 pub use voice::{AcquireOutcome, VoiceLimiter};
@@ -146,7 +144,10 @@ impl AudioEngine {
     ///
     /// # Lỗi
     /// Không lỗi khi tệp thiếu/hỏng (dùng mặc định); chỉ log cảnh báo.
-    pub fn with_config_root(mut self, root: impl AsRef<std::path::Path>) -> Result<Self, AudioError> {
+    pub fn with_config_root(
+        mut self,
+        root: impl AsRef<std::path::Path>,
+    ) -> Result<Self, AudioError> {
         let store = ConfigStore::load(root.as_ref(), config::DEFAULT_DEBOUNCE);
         self.mixer.apply_config(store.current());
         self.mixer.update(std::time::Duration::from_secs(1));
@@ -397,8 +398,7 @@ impl AudioEngine {
 
     /// Đổi gain của các voice **đang phát** mang tên này.
     pub fn set_sfx_gain(&mut self, virtual_path: &str, gain: f32) {
-        self.sfx
-            .set_gain(self.backend.as_mut(), virtual_path, gain);
+        self.sfx.set_gain(self.backend.as_mut(), virtual_path, gain);
     }
 
     /// Dừng toàn bộ hiệu ứng.

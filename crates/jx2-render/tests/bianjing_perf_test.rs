@@ -1,9 +1,8 @@
-use std::path::Path;
 use jx2_render::{
-    GraphicsContext, MapList, RenderConfig, WorldMapScene, WorldMpsCoord,
-    RegionCoord,
+    GraphicsContext, MapList, RegionCoord, RenderConfig, WorldMapScene, WorldMpsCoord,
 };
-use jx2_vfs::{PakArchive, VirtualFileSystem, VfsConfig, FindFileMode};
+use jx2_vfs::{FindFileMode, PakArchive, VfsConfig, VirtualFileSystem};
+use std::path::Path;
 
 const CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 
@@ -29,23 +28,36 @@ fn test_bianjing_performance_and_atlas_capacity() {
         }
     }
 
-    let raw_map_list = vfs.read_file(r"\maps\map_list.ini").expect("Read map_list.ini");
+    let raw_map_list = vfs
+        .read_file(r"\maps\map_list.ini")
+        .expect("Read map_list.ini");
     let map_list = MapList::parse(&raw_map_list).expect("Parse map_list.ini");
     let cd_entry = map_list.get(300).expect("Map 300 Chengdu");
 
     let render_config = RenderConfig::default();
     let ctx = GraphicsContext::new_headless(1024, 768, render_config).expect("Headless ctx");
-    println!("Device limits: max_texture_dimension_2d = {}", ctx.device().limits().max_texture_dimension_2d);
+    println!(
+        "Device limits: max_texture_dimension_2d = {}",
+        ctx.device().limits().max_texture_dimension_2d
+    );
 
-    let mut cd_scene = WorldMapScene::open_map(&vfs, cd_entry, 1024, 768, Some(&ctx), None)
-        .expect("Open map 300");
+    let mut cd_scene =
+        WorldMapScene::open_map(&vfs, cd_entry, 1024, 768, Some(&ctx), None).expect("Open map 300");
     // Move to Region (122, 108) as in user screenshot
     let cd_target_mps = WorldMpsCoord::new(61201, 110149, 0);
     cd_scene.camera_controller.set_follow_target(cd_target_mps);
-    cd_scene.step_and_prepare_batches(&vfs, Some(ctx.queue()), 0.016).expect("step");
+    cd_scene
+        .step_and_prepare_batches(&vfs, Some(ctx.queue()), 0.016)
+        .expect("step");
 
-    let reg_122_108 = cd_scene.grid.get_region(RegionCoord::new(122, 108)).expect("Reg 122, 108");
-    println!("Reg (122, 108) ground tiles: {}", reg_122_108.ground_tiles.len());
+    let reg_122_108 = cd_scene
+        .grid
+        .get_region(RegionCoord::new(122, 108))
+        .expect("Reg 122, 108");
+    println!(
+        "Reg (122, 108) ground tiles: {}",
+        reg_122_108.ground_tiles.len()
+    );
     let mut heights = std::collections::HashSet::new();
     let mut widths = std::collections::HashSet::new();
     for t in &reg_122_108.ground_tiles {
@@ -56,5 +68,8 @@ fn test_bianjing_performance_and_atlas_capacity() {
         }
     }
     println!("Tile widths: {:?}, heights: {:?}", widths, heights);
-    let _ = ctx.device().poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+    let _ = ctx.device().poll(wgpu::PollType::Wait {
+        submission_index: None,
+        timeout: None,
+    });
 }

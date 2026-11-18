@@ -8,7 +8,7 @@
 
 use std::{path::PathBuf, sync::Arc, thread, time::Duration};
 
-use jx2_audio::{AudioEngine, PlayOutcome, SfxParams, bank::parse_sound_list};
+use jx2_audio::{bank::parse_sound_list, AudioEngine, PlayOutcome, SfxParams};
 use jx2_vfs::{FindFileMode, VirtualFileSystem};
 
 const DEFAULT_DATA_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original\data";

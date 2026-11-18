@@ -276,4 +276,3 @@ impl HeartbeatTracker {
             .retain(|_, sent_at| now.saturating_duration_since(*sent_at) < max_age);
     }
 }
-

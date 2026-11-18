@@ -37,10 +37,8 @@ impl WavProbe {
     /// `true` nếu là một trong các định dạng "lạ" đã ghi nhận trong dữ liệu gốc.
     #[must_use]
     pub fn is_unusual(&self) -> bool {
-        matches!(
-            self.format_tag,
-            FMT_IEEE_FLOAT | FMT_IMA_ADPCM | FMT_MPEG
-        ) || !matches!(self.bits_per_sample, 8 | 16)
+        matches!(self.format_tag, FMT_IEEE_FLOAT | FMT_IMA_ADPCM | FMT_MPEG)
+            || !matches!(self.bits_per_sample, 8 | 16)
     }
 }
 
@@ -146,7 +144,9 @@ pub fn wav_data_chunk(bytes: &[u8]) -> Option<&[u8]> {
 /// Nhận dạng AIFF (`FORM....AIFF`) — 1 entry trong `sound.pak` là AIFF dù tên gọi là âm thanh.
 #[must_use]
 pub fn looks_like_aiff(bytes: &[u8]) -> bool {
-    bytes.len() >= 12 && &bytes[0..4] == b"FORM" && (&bytes[8..12] == b"AIFF" || &bytes[8..12] == b"AIFC")
+    bytes.len() >= 12
+        && &bytes[0..4] == b"FORM"
+        && (&bytes[8..12] == b"AIFF" || &bytes[8..12] == b"AIFC")
 }
 
 #[cfg(test)]

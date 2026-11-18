@@ -537,10 +537,10 @@ impl TerrainTextureAtlas {
     pub fn generate_fallback_tile_rgba(width: u32, height: u32, variant: u8) -> Vec<u8> {
         let mut pixels = vec![0u8; (width * height * 4) as usize];
         let (base_r, base_g, base_b) = match variant % 4 {
-            0 => (55u8, 120u8, 55u8),   // Grass green
-            1 => (110u8, 105u8, 95u8),  // Cobblestone grey
-            2 => (140u8, 95u8, 60u8),   // Dirt / earth
-            _ => (70u8, 90u8, 110u8),   // Pavement blue-grey
+            0 => (55u8, 120u8, 55u8),  // Grass green
+            1 => (110u8, 105u8, 95u8), // Cobblestone grey
+            2 => (140u8, 95u8, 60u8),  // Dirt / earth
+            _ => (70u8, 90u8, 110u8),  // Pavement blue-grey
         };
 
         let half_w = width as f32 / 2.0;
@@ -554,14 +554,26 @@ impl TerrainTextureAtlas {
 
                 let (r, g, b) = if (diamond_dist - 1.0).abs() < 0.08 {
                     // Border line of the isometric cell
-                    (base_r.saturating_add(60), base_g.saturating_add(60), base_b.saturating_add(60))
+                    (
+                        base_r.saturating_add(60),
+                        base_g.saturating_add(60),
+                        base_b.saturating_add(60),
+                    )
                 } else if diamond_dist < 1.0 {
                     // Inside isometric cell
                     let shade = ((1.0 - diamond_dist) * 20.0) as u8;
-                    (base_r.saturating_add(shade), base_g.saturating_add(shade), base_b.saturating_add(shade))
+                    (
+                        base_r.saturating_add(shade),
+                        base_g.saturating_add(shade),
+                        base_b.saturating_add(shade),
+                    )
                 } else {
                     // Exterior margin
-                    (base_r.saturating_sub(25), base_g.saturating_sub(25), base_b.saturating_sub(25))
+                    (
+                        base_r.saturating_sub(25),
+                        base_g.saturating_sub(25),
+                        base_b.saturating_sub(25),
+                    )
                 };
 
                 let idx = ((y * width + x) * 4) as usize;
@@ -634,7 +646,10 @@ mod tests {
         // Allocate 63 more times with the exact same key (simulating 64 tiles in a default region)
         for _ in 0..63 {
             let alloc = packer.allocate(key, 64, 64).unwrap();
-            assert_eq!(alloc, alloc1, "Must return identical allocation for identical key");
+            assert_eq!(
+                alloc, alloc1,
+                "Must return identical allocation for identical key"
+            );
         }
 
         // Total allocations stored in the packer must be exactly 1
@@ -651,9 +666,14 @@ mod tests {
         let _ = packer.allocate(k2, 64, 64);
 
         // Attempting to allocate an oversized tile (200x200) on 128x128 atlas must fail with AtlasFull
-        let err = packer.allocate(TileAtlasKey::new(99, 0), 200, 200).unwrap_err();
+        let err = packer
+            .allocate(TileAtlasKey::new(99, 0), 200, 200)
+            .unwrap_err();
         match err {
-            RenderError::AtlasFull { requested_w, requested_h } => {
+            RenderError::AtlasFull {
+                requested_w,
+                requested_h,
+            } => {
                 assert_eq!(requested_w, 200);
                 assert_eq!(requested_h, 200);
             }

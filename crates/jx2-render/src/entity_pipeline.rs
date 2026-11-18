@@ -511,8 +511,7 @@ impl EntityRenderPipeline {
             alpha: wgpu::BlendComponent::OVER,
         };
 
-        let sprite_opaque =
-            build_sprite_pipeline("jx2_sprite_opaque", "fs_main", None, true);
+        let sprite_opaque = build_sprite_pipeline("jx2_sprite_opaque", "fs_main", None, true);
         let sprite_alpha_test =
             build_sprite_pipeline("jx2_sprite_alpha_test", "fs_alpha_test", None, true);
         let sprite_alpha_blend = build_sprite_pipeline(
@@ -528,8 +527,7 @@ impl EntityRenderPipeline {
             false,
         );
 
-        let skinned_opaque =
-            build_skinned_pipeline("jx2_skinned_opaque", "fs_main", None, true);
+        let skinned_opaque = build_skinned_pipeline("jx2_skinned_opaque", "fs_main", None, true);
         let skinned_alpha_test =
             build_skinned_pipeline("jx2_skinned_alpha_test", "fs_alpha_test", None, true);
         let skinned_alpha_blend = build_skinned_pipeline(
@@ -1099,8 +1097,14 @@ mod tests {
             let fy = y as f32;
             let fz = z as f32;
 
-            let clip_x = view_proj[0][0] * fx + view_proj[1][0] * fy + view_proj[2][0] * fz + view_proj[3][0];
-            let clip_y = view_proj[0][1] * fx + view_proj[1][1] * fy + view_proj[2][1] * fz + view_proj[3][1];
+            let clip_x = view_proj[0][0] * fx
+                + view_proj[1][0] * fy
+                + view_proj[2][0] * fz
+                + view_proj[3][0];
+            let clip_y = view_proj[0][1] * fx
+                + view_proj[1][1] * fy
+                + view_proj[2][1] * fz
+                + view_proj[3][1];
 
             // Convert NDC [-1, 1] to screen pixel space
             let screen_x = (clip_x + 1.0) * 0.5 * w;
@@ -1109,7 +1113,11 @@ mod tests {
             assert!(
                 (screen_x - expected_screen.x).abs() < 0.05,
                 "Screen X mismatch at ({}, {}, {}): matrix={} vs camera={}",
-                x, y, z, screen_x, expected_screen.x
+                x,
+                y,
+                z,
+                screen_x,
+                expected_screen.x
             );
             // Elevation uses discrete integer bit shift `((z * 887) >> 9)` on CPU
             // while GPU matrix performs continuous floating-point evaluation `z * (887.0 / 512.0)`.
@@ -1117,7 +1125,11 @@ mod tests {
             assert!(
                 (screen_y - expected_screen.y).abs() < 1.0,
                 "Screen Y mismatch at ({}, {}, {}): matrix={} vs camera={}",
-                x, y, z, screen_y, expected_screen.y
+                x,
+                y,
+                z,
+                screen_y,
+                expected_screen.y
             );
         }
     }

@@ -137,10 +137,7 @@ fn api_surface_is_callable() {
 
     // SFX
     let _ = audio.play_sfx(r"\sound\sound_i003.wav");
-    let _ = audio.play_sfx_with(
-        r"\sound\sound_i003.wav",
-        jx2_audio::SfxParams::default(),
-    );
+    let _ = audio.play_sfx_with(r"\sound\sound_i003.wav", jx2_audio::SfxParams::default());
     let _ = audio.play_sfx_at(r"\sound\sound_i003.wav", 0.0, 0.0);
     let _ = audio.is_sfx_playing(r"\sound\sound_i003.wav");
     audio.set_sfx_gain(r"\sound\sound_i003.wav", 0.5);

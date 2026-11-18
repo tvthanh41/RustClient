@@ -10,7 +10,7 @@
 //! API công khai của module được giữ nguyên để các crate khác (`jx2-protocol`,
 //! `jx2-render`) không phải sửa.
 
-use jx2_text::{TextEncoding, TcvnEncodeMode};
+use jx2_text::{TcvnEncodeMode, TextEncoding};
 
 /// Chuyển một byte TCVN3 sang ký tự Unicode tương ứng (ASCII giữ nguyên).
 #[inline]

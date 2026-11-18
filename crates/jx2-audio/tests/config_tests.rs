@@ -4,7 +4,7 @@
 
 use std::{fs, path::PathBuf, sync::Arc, time::Duration};
 
-use jx2_audio::{AudioEngine, Bus, MixerConfig, config};
+use jx2_audio::{config, AudioEngine, Bus, MixerConfig};
 use jx2_vfs::{FindFileMode, VirtualFileSystem};
 
 /// Tạo thư mục tạm duy nhất cho một test.
@@ -23,7 +23,10 @@ fn temp_root(tag: &str) -> PathBuf {
 }
 
 fn empty_vfs() -> Arc<VirtualFileSystem> {
-    Arc::new(VirtualFileSystem::new(PathBuf::from("."), FindFileMode::PakFirst))
+    Arc::new(VirtualFileSystem::new(
+        PathBuf::from("."),
+        FindFileMode::PakFirst,
+    ))
 }
 
 fn engine(root: &PathBuf) -> AudioEngine {
@@ -53,7 +56,11 @@ fn persists_and_reloads_volume() {
     assert_eq!(audio.volume(Bus::Music), 33);
     assert_eq!(audio.volume(Bus::Sfx), 12);
     assert!(audio.is_muted(Bus::Ambient));
-    assert_eq!(audio.volume(Bus::Ambient), MixerConfig::default().ambient, "mute giữ slider");
+    assert_eq!(
+        audio.volume(Bus::Ambient),
+        MixerConfig::default().ambient,
+        "mute giữ slider"
+    );
 
     let _ = fs::remove_dir_all(&root);
 }

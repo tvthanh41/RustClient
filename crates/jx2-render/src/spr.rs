@@ -225,17 +225,15 @@ impl SprFile {
             })
         } else {
             // Traditional RLE sprite with 256 RGB palette
-            let palette_size = (color_count as usize)
-                .checked_mul(3)
-                .ok_or_else(|| {
-                    RenderError::InvalidSprHeader("Palette color count overflow".to_string())
-                })?;
+            let palette_size = (color_count as usize).checked_mul(3).ok_or_else(|| {
+                RenderError::InvalidSprHeader("Palette color count overflow".to_string())
+            })?;
             let sproffs_offset = SprHeader::SIZE
                 .checked_add(palette_size)
                 .ok_or_else(|| RenderError::InvalidSprHeader("Offset overflow".to_string()))?;
-            let sproffs_len = (frame_count as usize)
-                .checked_mul(8)
-                .ok_or_else(|| RenderError::InvalidSprHeader("SPROFFS size overflow".to_string()))?;
+            let sproffs_len = (frame_count as usize).checked_mul(8).ok_or_else(|| {
+                RenderError::InvalidSprHeader("SPROFFS size overflow".to_string())
+            })?;
             let frames_base = sproffs_offset
                 .checked_add(sproffs_len)
                 .ok_or_else(|| RenderError::InvalidSprHeader("Offset overflow".to_string()))?;
@@ -263,8 +261,18 @@ impl SprFile {
             let mut frame_offsets = Vec::with_capacity(frame_count as usize);
             for i in 0..frame_count as usize {
                 let off = sproffs_offset + i * 8;
-                let offset = u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
-                let length = u32::from_le_bytes([bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]]);
+                let offset = u32::from_le_bytes([
+                    bytes[off],
+                    bytes[off + 1],
+                    bytes[off + 2],
+                    bytes[off + 3],
+                ]);
+                let length = u32::from_le_bytes([
+                    bytes[off + 4],
+                    bytes[off + 5],
+                    bytes[off + 6],
+                    bytes[off + 7],
+                ]);
 
                 // Bounds check each frame offset against file size
                 let frame_start = frames_base.checked_add(offset as usize).ok_or_else(|| {
@@ -276,7 +284,10 @@ impl SprFile {
                 if frame_end > bytes.len() {
                     return Err(RenderError::InvalidSprHeader(format!(
                         "Frame {} bounds [{}..{}] exceed file size {}",
-                        i, frame_start, frame_end, bytes.len()
+                        i,
+                        frame_start,
+                        frame_end,
+                        bytes.len()
                     )));
                 }
 
@@ -340,13 +351,13 @@ impl SprFile {
     /// Returns the frame header (dimensions & offsets) for a specific frame.
     pub fn frame_header(&self, frame_idx: usize) -> Result<SprFrameHeader, RenderError> {
         if self.is_dds_spr() {
-            let meta = self
-                .dds_frames
-                .get(frame_idx)
-                .ok_or(RenderError::SprFrameIndexOutOfBounds {
-                    index: frame_idx,
-                    count: self.dds_frames.len(),
-                })?;
+            let meta =
+                self.dds_frames
+                    .get(frame_idx)
+                    .ok_or(RenderError::SprFrameIndexOutOfBounds {
+                        index: frame_idx,
+                        count: self.dds_frames.len(),
+                    })?;
             return Ok(SprFrameHeader {
                 width: meta.width,
                 height: meta.height,
@@ -355,13 +366,13 @@ impl SprFile {
             });
         }
 
-        let entry = self
-            .frame_offsets
-            .get(frame_idx)
-            .ok_or(RenderError::SprFrameIndexOutOfBounds {
-                index: frame_idx,
-                count: self.frame_offsets.len(),
-            })?;
+        let entry =
+            self.frame_offsets
+                .get(frame_idx)
+                .ok_or(RenderError::SprFrameIndexOutOfBounds {
+                    index: frame_idx,
+                    count: self.frame_offsets.len(),
+                })?;
 
         if (entry.length as usize) < SprFrameHeader::SIZE {
             return Err(RenderError::CorruptedSprFrame(format!(
@@ -395,13 +406,13 @@ impl SprFile {
             ));
         }
 
-        let entry = self
-            .frame_offsets
-            .get(frame_idx)
-            .ok_or(RenderError::SprFrameIndexOutOfBounds {
-                index: frame_idx,
-                count: self.frame_offsets.len(),
-            })?;
+        let entry =
+            self.frame_offsets
+                .get(frame_idx)
+                .ok_or(RenderError::SprFrameIndexOutOfBounds {
+                    index: frame_idx,
+                    count: self.frame_offsets.len(),
+                })?;
 
         let start = entry.offset as usize;
         let end = start
@@ -447,9 +458,9 @@ impl SprFile {
         let total_pixels = fw
             .checked_mul(fh)
             .ok_or_else(|| RenderError::CorruptedSprFrame("Pixel count overflow".to_string()))?;
-        let buffer_len = total_pixels
-            .checked_mul(4)
-            .ok_or_else(|| RenderError::CorruptedSprFrame("RGBA buffer length overflow".to_string()))?;
+        let buffer_len = total_pixels.checked_mul(4).ok_or_else(|| {
+            RenderError::CorruptedSprFrame("RGBA buffer length overflow".to_string())
+        })?;
 
         // Preallocate RGBA8 buffer initialized to zero (alpha = 0, transparent)
         let mut rgba = vec![0u8; buffer_len];
@@ -673,7 +684,9 @@ mod tests {
         let palette = vec![SprPaletteColor::default(); 256];
         let spr_data = build_synthetic_spr(0, 0, &[(0, 0, 0, 0, Vec::new())], &palette);
         let spr = SprFile::parse(&spr_data).expect("Must parse");
-        let frame = spr.decode_frame(0).expect("Must decode zero dimension frame");
+        let frame = spr
+            .decode_frame(0)
+            .expect("Must decode zero dimension frame");
         assert_eq!(frame.width, 0);
         assert_eq!(frame.height, 0);
         assert!(frame.rgba.is_empty());

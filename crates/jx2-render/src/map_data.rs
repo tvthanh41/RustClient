@@ -5,9 +5,9 @@
 //! - `\maps\<map_folder>.wor` (`VA 0x006da6b6..0x006da920`)
 //! - `\maps\<map_folder>\v_%03d\%03d_Region_C.dat` & `Region_S.dat` (`KRegion::Load` at `VA 0x006cdf44..0x006ce670`)
 
-use std::collections::BTreeMap;
 use crate::coords::RegionCoord;
 use crate::error::RenderError;
+use std::collections::BTreeMap;
 
 /// Individual map entry in `\maps\map_list.ini`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,13 +141,14 @@ impl MapList {
                     if let Ok(id) = prefix.parse::<u32>() {
                         if let Ok(val_str) = std::str::from_utf8(val) {
                             if let Ok(area_val) = val_str.trim().parse::<i32>() {
-                                let entry = map_list.entries.entry(id).or_insert_with(|| MapListEntry {
-                                    id,
-                                    folder_raw_bytes: Vec::new(),
-                                    name_utf8: String::new(),
-                                    area: None,
-                                    map_pos: None,
-                                });
+                                let entry =
+                                    map_list.entries.entry(id).or_insert_with(|| MapListEntry {
+                                        id,
+                                        folder_raw_bytes: Vec::new(),
+                                        name_utf8: String::new(),
+                                        area: None,
+                                        map_pos: None,
+                                    });
                                 entry.area = Some(area_val);
                             }
                         }
@@ -157,13 +158,18 @@ impl MapList {
                         if let Ok(val_str) = std::str::from_utf8(val) {
                             let parts: Vec<&str> = val_str.split(',').collect();
                             if parts.len() >= 2 {
-                                if let (Ok(x), Ok(y)) = (parts[0].trim().parse::<i32>(), parts[1].trim().parse::<i32>()) {
-                                    let entry = map_list.entries.entry(id).or_insert_with(|| MapListEntry {
-                                        id,
-                                        folder_raw_bytes: Vec::new(),
-                                        name_utf8: String::new(),
-                                        area: None,
-                                        map_pos: None,
+                                if let (Ok(x), Ok(y)) = (
+                                    parts[0].trim().parse::<i32>(),
+                                    parts[1].trim().parse::<i32>(),
+                                ) {
+                                    let entry = map_list.entries.entry(id).or_insert_with(|| {
+                                        MapListEntry {
+                                            id,
+                                            folder_raw_bytes: Vec::new(),
+                                            name_utf8: String::new(),
+                                            area: None,
+                                            map_pos: None,
+                                        }
                                     });
                                     entry.map_pos = Some((x, y));
                                 }
@@ -539,11 +545,10 @@ impl RegionData {
             return Ok(Self::empty(coord));
         }
 
-        let dw_max_count = u32::from_le_bytes(
-            bytes[0..4]
-                .try_into()
-                .map_err(|_| RenderError::InvalidRegionFormat("Failed reading dwMaxCount".into()))?,
-        ) as usize;
+        let dw_max_count =
+            u32::from_le_bytes(bytes[0..4].try_into().map_err(|_| {
+                RenderError::InvalidRegionFormat("Failed reading dwMaxCount".into())
+            })?) as usize;
 
         if dw_max_count == 0 {
             return Ok(Self::empty(coord));
@@ -567,8 +572,10 @@ impl RegionData {
         let mut sections = Vec::with_capacity(dw_max_count);
         for i in 0..dw_max_count {
             let base = 4 + i * 8;
-            let data_offset = u32::from_le_bytes(bytes[base..base + 4].try_into().unwrap()) as usize;
-            let data_length = u32::from_le_bytes(bytes[base + 4..base + 8].try_into().unwrap()) as usize;
+            let data_offset =
+                u32::from_le_bytes(bytes[base..base + 4].try_into().unwrap()) as usize;
+            let data_length =
+                u32::from_le_bytes(bytes[base + 4..base + 8].try_into().unwrap()) as usize;
             sections.push(SectionHeader {
                 offset: header_size + data_offset,
                 length: data_length,
@@ -593,7 +600,8 @@ impl RegionData {
                     for x in 0..16 {
                         for y in 0..32 {
                             let idx = (x * 32 + y) * 4;
-                            let val = i32::from_le_bytes(sec_bytes[idx..idx + 4].try_into().unwrap());
+                            let val =
+                                i32::from_le_bytes(sec_bytes[idx..idx + 4].try_into().unwrap());
                             obstacles[x][y] = val;
                         }
                     }
@@ -610,7 +618,8 @@ impl RegionData {
                 })?;
                 if sec_end <= bytes.len() && sec1.length >= 12 {
                     let sec_bytes = &bytes[sec1.offset..sec_end];
-                    let trap_count = u32::from_le_bytes(sec_bytes[0..4].try_into().unwrap()) as usize;
+                    let trap_count =
+                        u32::from_le_bytes(sec_bytes[0..4].try_into().unwrap()) as usize;
                     for i in 0..trap_count {
                         let rec_offset = 12 + i * 8;
                         if rec_offset + 8 <= sec_bytes.len() {
@@ -618,7 +627,9 @@ impl RegionData {
                             let cell_y = sec_bytes[rec_offset + 1];
                             let width = sec_bytes[rec_offset + 2];
                             let script_id = u32::from_le_bytes(
-                                sec_bytes[rec_offset + 4..rec_offset + 8].try_into().unwrap(),
+                                sec_bytes[rec_offset + 4..rec_offset + 8]
+                                    .try_into()
+                                    .unwrap(),
                             );
                             traps.push(TrapCell {
                                 cell_x,
@@ -641,9 +652,12 @@ impl RegionData {
                 })?;
                 if sec_end <= bytes.len() && sec4.length >= 12 {
                     let sec_bytes = &bytes[sec4.offset..sec_end];
-                    let num_ground_tiles = u32::from_le_bytes(sec_bytes[0..4].try_into().unwrap()) as usize;
-                    let num_ground_objs = u32::from_le_bytes(sec_bytes[4..8].try_into().unwrap()) as usize;
-                    let ground_objs_offset = u32::from_le_bytes(sec_bytes[8..12].try_into().unwrap()) as usize;
+                    let num_ground_tiles =
+                        u32::from_le_bytes(sec_bytes[0..4].try_into().unwrap()) as usize;
+                    let num_ground_objs =
+                        u32::from_le_bytes(sec_bytes[4..8].try_into().unwrap()) as usize;
+                    let ground_objs_offset =
+                        u32::from_le_bytes(sec_bytes[8..12].try_into().unwrap()) as usize;
 
                     // Parse Ground Tiles
                     let mut cursor = 12;
@@ -652,10 +666,17 @@ impl RegionData {
                         if cursor + 8 > tiles_end {
                             break;
                         }
-                        let tile_x = u16::from_le_bytes(sec_bytes[cursor..cursor + 2].try_into().unwrap());
-                        let tile_y = u16::from_le_bytes(sec_bytes[cursor + 2..cursor + 4].try_into().unwrap());
-                        let frame_index = u16::from_le_bytes(sec_bytes[cursor + 4..cursor + 6].try_into().unwrap());
-                        let path_len = u16::from_le_bytes(sec_bytes[cursor + 6..cursor + 8].try_into().unwrap()) as usize;
+                        let tile_x =
+                            u16::from_le_bytes(sec_bytes[cursor..cursor + 2].try_into().unwrap());
+                        let tile_y = u16::from_le_bytes(
+                            sec_bytes[cursor + 2..cursor + 4].try_into().unwrap(),
+                        );
+                        let frame_index = u16::from_le_bytes(
+                            sec_bytes[cursor + 4..cursor + 6].try_into().unwrap(),
+                        );
+                        let path_len = u16::from_le_bytes(
+                            sec_bytes[cursor + 6..cursor + 8].try_into().unwrap(),
+                        ) as usize;
                         cursor += 8;
 
                         if cursor + path_len > tiles_end {
@@ -688,23 +709,36 @@ impl RegionData {
                                 sec_bytes[obj_start + 4..obj_start + 8].try_into().unwrap(),
                             );
                             let raw_buf = &sec_bytes[obj_start + 8..obj_start + 136];
-                            let path_len = raw_buf.iter().position(|&b| b == 0).unwrap_or(raw_buf.len());
+                            let path_len = raw_buf
+                                .iter()
+                                .position(|&b| b == 0)
+                                .unwrap_or(raw_buf.len());
                             let spr_path_bytes = raw_buf[..path_len].to_vec();
 
                             let width = u16::from_le_bytes(
-                                sec_bytes[obj_start + 136..obj_start + 138].try_into().unwrap(),
+                                sec_bytes[obj_start + 136..obj_start + 138]
+                                    .try_into()
+                                    .unwrap(),
                             );
                             let height = u16::from_le_bytes(
-                                sec_bytes[obj_start + 138..obj_start + 140].try_into().unwrap(),
+                                sec_bytes[obj_start + 138..obj_start + 140]
+                                    .try_into()
+                                    .unwrap(),
                             );
                             let frame_index = u16::from_le_bytes(
-                                sec_bytes[obj_start + 140..obj_start + 142].try_into().unwrap(),
+                                sec_bytes[obj_start + 140..obj_start + 142]
+                                    .try_into()
+                                    .unwrap(),
                             );
                             let style = u16::from_le_bytes(
-                                sec_bytes[obj_start + 142..obj_start + 144].try_into().unwrap(),
+                                sec_bytes[obj_start + 142..obj_start + 144]
+                                    .try_into()
+                                    .unwrap(),
                             );
                             let sort_order = i16::from_le_bytes(
-                                sec_bytes[obj_start + 144..obj_start + 146].try_into().unwrap(),
+                                sec_bytes[obj_start + 144..obj_start + 146]
+                                    .try_into()
+                                    .unwrap(),
                             );
 
                             ground_objects.push(GroundObjectRef {
@@ -727,12 +761,14 @@ impl RegionData {
         if sections.len() > 5 {
             let sec5 = &sections[5];
             if sec5.length >= 4 {
-                let sec_end = sec5.offset.checked_add(sec5.length).unwrap_or(bytes.len()).min(bytes.len());
+                let sec_end = sec5
+                    .offset
+                    .checked_add(sec5.length)
+                    .unwrap_or(bytes.len())
+                    .min(bytes.len());
                 if sec5.offset + 4 <= sec_end {
                     let sec_bytes = &bytes[sec5.offset..sec_end];
-                    buildin_object_count = u32::from_le_bytes(
-                        sec_bytes[0..4].try_into().unwrap(),
-                    );
+                    buildin_object_count = u32::from_le_bytes(sec_bytes[0..4].try_into().unwrap());
                     if sec_bytes.len() >= 16 {
                         for obj_idx in 0..(buildin_object_count as usize) {
                             let rec_start = 16 + obj_idx * 228;
@@ -748,7 +784,10 @@ impl RegionData {
                             let height = u16::from_le_bytes(rec[54..56].try_into().unwrap());
 
                             let raw_path = &rec[56..184];
-                            let path_len = raw_path.iter().position(|&b| b == 0).unwrap_or(raw_path.len());
+                            let path_len = raw_path
+                                .iter()
+                                .position(|&b| b == 0)
+                                .unwrap_or(raw_path.len());
                             let spr_path_bytes = raw_path[..path_len].to_vec();
 
                             let frame_index = u16::from_le_bytes(rec[188..190].try_into().unwrap());
@@ -821,7 +860,10 @@ impl RegionData {
     /// Finds any trap script ID triggered at cell `(cell_x, cell_y)`.
     pub fn get_trap(&self, cell_x: u8, cell_y: u8) -> Option<u32> {
         for trap in &self.traps {
-            if trap.cell_y == cell_y && cell_x >= trap.cell_x && cell_x < trap.cell_x.saturating_add(trap.width) {
+            if trap.cell_y == cell_y
+                && cell_x >= trap.cell_x
+                && cell_x < trap.cell_x.saturating_add(trap.width)
+            {
                 return Some(trap.script_id);
             }
         }
@@ -861,7 +903,10 @@ mod tests {
 
         let entry = map_list.get(100).expect("entry 100");
         assert_eq!(entry.id, 100);
-        assert_eq!(entry.folder_raw_bytes, b"\xbd\xad\xc4\xcf\xc7\xf8\\\xc8\xaa\xd6\xdd");
+        assert_eq!(
+            entry.folder_raw_bytes,
+            b"\xbd\xad\xc4\xcf\xc7\xf8\\\xc8\xaa\xd6\xdd"
+        );
         assert_eq!(entry.name_utf8, "Tuyền Châu");
         assert_eq!(entry.area, Some(10));
         assert_eq!(entry.map_pos, Some((500, 600)));
@@ -900,4 +945,3 @@ mod tests {
         assert_eq!(empty_short.get_obstacle(0, 0), ObstacleKind::None);
     }
 }
-

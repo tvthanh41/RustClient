@@ -5,7 +5,7 @@
 //! draw call duy nhất.
 
 use bytemuck::{Pod, Zeroable};
-use jx2_text::{FontSet, RichText, Rgba8, TextLayout, TextSpan};
+use jx2_text::{FontSet, Rgba8, RichText, TextLayout, TextSpan};
 
 use crate::context::GraphicsContext;
 use crate::error::RenderError;
@@ -216,11 +216,7 @@ pub fn build_text_vertices(
 }
 
 /// Tra slot atlas cho codepoint (đi qua bảng TCVN3); `None` nếu thiếu glyph.
-fn glyph_slot(
-    atlas: &GlyphAtlas,
-    font_height: u16,
-    code: u32,
-) -> Option<crate::text::GlyphSlot> {
+fn glyph_slot(atlas: &GlyphAtlas, font_height: u16, code: u32) -> Option<crate::text::GlyphSlot> {
     let ch = char::from_u32(code)?;
     if ch.is_whitespace() {
         return None;
@@ -269,24 +265,17 @@ fn emit_glyph(
     // Nền `<bclr>` (quad đặc từ pixel trắng). Trong "key cap", nền/viền đã được vẽ
     // một lần cho cả cụm nên bỏ qua ở từng glyph để không vẽ chồng.
     if !ignore_decorations {
-    if let Some(background) = style.background {
-        push_quad(
-            vertices,
-            base,
-            width,
-            height,
-            white_uv,
-            rgba(background),
-        );
-    }
-
-    // Viền `<border>`: dùng bitmap ring đã tính sẵn trong atlas (chỉ pixel
-    // ngoài nét chữ, không đổ đặc cả ô).
-    if let Some(border) = style.border {
-        if let Some(ring) = atlas.ring_slot(font_height, u16::from(byte)) {
-            push_quad(vertices, base, width, height, ring.uv, rgba(border));
+        if let Some(background) = style.background {
+            push_quad(vertices, base, width, height, white_uv, rgba(background));
         }
-    }
+
+        // Viền `<border>`: dùng bitmap ring đã tính sẵn trong atlas (chỉ pixel
+        // ngoài nét chữ, không đổ đặc cả ô).
+        if let Some(border) = style.border {
+            if let Some(ring) = atlas.ring_slot(font_height, u16::from(byte)) {
+                push_quad(vertices, base, width, height, ring.uv, rgba(border));
+            }
+        }
     }
 
     push_quad(vertices, base, width, height, slot.uv, rgba(style.color));
@@ -516,10 +505,7 @@ impl TextRenderer {
             texture_bind_group,
             vertex_buffer,
             vertex_capacity,
-            resolution: [
-                viewport_size.0.max(1) as f32,
-                viewport_size.1.max(1) as f32,
-            ],
+            resolution: [viewport_size.0.max(1) as f32, viewport_size.1.max(1) as f32],
         };
         renderer.update_resolution(queue);
         Ok(renderer)

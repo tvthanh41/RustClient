@@ -321,4 +321,3 @@ pub fn decompress_entry(
         CompressionMethod::Unknown(flag) => Err(VfsError::UnsupportedCompression(flag)),
     }
 }
-

@@ -7,11 +7,7 @@
 //! Kết quả dùng để đối chiếu với bảng định dạng trong
 //! `docs/tasks/FEAT-09/RE-FINDINGS.md` §4.5 (876 entry: 644 nén aPLib, 232 raw).
 
-use std::{
-    collections::BTreeMap,
-    path::PathBuf,
-    time::Instant,
-};
+use std::{collections::BTreeMap, path::PathBuf, time::Instant};
 
 use jx2_audio::{decode, decode::probe};
 
@@ -53,7 +49,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         if let Some(info) = probe::inspect_wav(&bytes) {
             *formats
-                .entry((info.format_tag, info.channels, info.sample_rate, info.bits_per_sample))
+                .entry((
+                    info.format_tag,
+                    info.channels,
+                    info.sample_rate,
+                    info.bits_per_sample,
+                ))
                 .or_default() += 1;
             if info.is_unusual() {
                 unusual += 1;
@@ -99,7 +100,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let threshold = total.saturating_sub(6);
     if ok < threshold {
-        eprintln!("\nCẢNH BÁO: số entry giải mã được ({ok}) thấp hơn ngưỡng kỳ vọng ({threshold}).");
+        eprintln!(
+            "\nCẢNH BÁO: số entry giải mã được ({ok}) thấp hơn ngưỡng kỳ vọng ({threshold})."
+        );
     }
     Ok(())
 }

@@ -165,11 +165,7 @@ impl AppConfig {
             if let Some(fps_val) = client_sec.get("paintfps") {
                 if let Ok(fps) = fps_val.trim().parse::<u32>() {
                     // 0 means uncapped; otherwise clamp to [15, 360]
-                    config.paint_fps = if fps == 0 {
-                        0
-                    } else {
-                        fps.clamp(15, 360)
-                    };
+                    config.paint_fps = if fps == 0 { 0 } else { fps.clamp(15, 360) };
                 }
             }
 

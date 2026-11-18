@@ -4,9 +4,7 @@
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use jx2_audio::{
-    AudioEngine, Bus, PlayOutcome, DEFAULT_CROSSFADE, MixerConfig, slider_to_gain,
-};
+use jx2_audio::{slider_to_gain, AudioEngine, Bus, MixerConfig, PlayOutcome, DEFAULT_CROSSFADE};
 use jx2_vfs::{FindFileMode, VirtualFileSystem};
 
 const DATA_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original\data";
@@ -29,7 +27,9 @@ fn engine_with_data() -> Option<AudioEngine> {
 
 #[test]
 fn master_scales_all_buses() {
-    let Some(mut audio) = engine_with_data() else { return };
+    let Some(mut audio) = engine_with_data() else {
+        return;
+    };
 
     audio.set_volume(Bus::Master, 100);
     audio.set_volume(Bus::Music, 100);
@@ -47,7 +47,9 @@ fn master_scales_all_buses() {
 
 #[test]
 fn volume_ramps_over_frames() {
-    let Some(mut audio) = engine_with_data() else { return };
+    let Some(mut audio) = engine_with_data() else {
+        return;
+    };
     audio.set_volume(Bus::Music, 100);
     audio.update(Duration::from_millis(200));
     let start = audio.mixer().gain(Bus::Music);
@@ -67,7 +69,9 @@ fn volume_ramps_over_frames() {
 
 #[test]
 fn muted_sfx_bus_skips_playback() {
-    let Some(mut audio) = engine_with_data() else { return };
+    let Some(mut audio) = engine_with_data() else {
+        return;
+    };
     audio.set_volume(Bus::Sfx, 85);
     audio.set_muted(Bus::Sfx, true);
     audio.update(Duration::from_millis(300));
@@ -84,7 +88,9 @@ fn muted_sfx_bus_skips_playback() {
 
 #[test]
 fn sfx_bus_gain_scales_running_voice() {
-    let Some(mut audio) = engine_with_data() else { return };
+    let Some(mut audio) = engine_with_data() else {
+        return;
+    };
     audio.set_volume(Bus::Master, 100);
     audio.set_volume(Bus::Sfx, 100);
     audio.update(Duration::from_millis(200));
@@ -104,7 +110,9 @@ fn sfx_bus_gain_scales_running_voice() {
 
 #[test]
 fn crossfade_between_two_real_tracks() {
-    let Some(mut audio) = engine_with_data() else { return };
+    let Some(mut audio) = engine_with_data() else {
+        return;
+    };
 
     audio
         .play_music(r"\music\Music150.mp3")
@@ -134,7 +142,9 @@ fn crossfade_between_two_real_tracks() {
 
 #[test]
 fn zero_duration_crossfade_switches_instantly() {
-    let Some(mut audio) = engine_with_data() else { return };
+    let Some(mut audio) = engine_with_data() else {
+        return;
+    };
     audio.play_music(r"\music\Music150.mp3").expect("bài 1");
     audio.update(Duration::from_millis(50));
     audio
@@ -145,7 +155,9 @@ fn zero_duration_crossfade_switches_instantly() {
 
 #[test]
 fn defaults_match_documented_values() {
-    let Some(audio) = engine_with_data() else { return };
+    let Some(audio) = engine_with_data() else {
+        return;
+    };
     assert_eq!(audio.mixer_config(), MixerConfig::default());
     assert_eq!(audio.volume(Bus::Master), 100);
     assert_eq!(audio.volume(Bus::Music), 70);
@@ -156,7 +168,9 @@ fn defaults_match_documented_values() {
 
 #[test]
 fn volume_values_are_clamped() {
-    let Some(mut audio) = engine_with_data() else { return };
+    let Some(mut audio) = engine_with_data() else {
+        return;
+    };
     audio.set_volume(Bus::Music, 255);
     assert_eq!(audio.volume(Bus::Music), 100);
     audio.set_volume(Bus::Sfx, 0);

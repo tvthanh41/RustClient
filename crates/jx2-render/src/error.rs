@@ -47,10 +47,7 @@ pub enum RenderError {
 
     /// Texture atlas has run out of space.
     #[error("Texture atlas is full, cannot allocate {requested_w}x{requested_h}")]
-    AtlasFull {
-        requested_w: u32,
-        requested_h: u32,
-    },
+    AtlasFull { requested_w: u32, requested_h: u32 },
 
     /// Invalid tile pixel buffer dimensions or length.
     #[error("Invalid tile dimensions or buffer length: {0}")]
@@ -66,10 +63,7 @@ pub enum RenderError {
 
     /// SPR frame index out of bounds.
     #[error("SPR frame index {index} out of bounds (count: {count})")]
-    SprFrameIndexOutOfBounds {
-        index: usize,
-        count: usize,
-    },
+    SprFrameIndexOutOfBounds { index: usize, count: usize },
 
     /// Unsupported SPR format variant.
     #[error("Unsupported SPR format: {0}")]
@@ -137,4 +131,3 @@ impl From<jx2_text::TextError> for RenderError {
         RenderError::TextFont(err.to_string())
     }
 }
-

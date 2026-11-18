@@ -307,8 +307,9 @@ impl NpcResRegistry {
         // 3. 普通npc资源信息.txt
         let npc_info_bytes = read_vfs_gbk(vfs, r"\settings\npcres\普通npc资源信息.txt")?;
         let npc_info_text = decode_gbk_text(&npc_info_bytes);
-        let npc_info_tab = TabDocument::parse(&npc_info_text)
-            .map_err(|e| RenderError::NpcResError(format!("普通npc资源信息.txt parse error: {e}")))?;
+        let npc_info_tab = TabDocument::parse(&npc_info_text).map_err(|e| {
+            RenderError::NpcResError(format!("普通npc资源信息.txt parse error: {e}"))
+        })?;
         registry.parse_normal_npc_speeds(&npc_info_tab);
 
         // 4. 基本动作表.txt
@@ -321,22 +322,25 @@ impl NpcResRegistry {
         // 5. 武器图形类型表.txt
         let wea_bytes = read_vfs_gbk(vfs, r"\settings\npcres\武器图形类型表.txt")?;
         let wea_text = decode_gbk_text(&wea_bytes);
-        let wea_tab = TabDocument::parse(&wea_text)
-            .map_err(|e| RenderError::NpcResError(format!("武器图形类型表.txt parse error: {e}")))?;
+        let wea_tab = TabDocument::parse(&wea_text).map_err(|e| {
+            RenderError::NpcResError(format!("武器图形类型表.txt parse error: {e}"))
+        })?;
         registry.parse_weapons(&wea_tab);
 
         // 6. 无坐骑行为关联表.txt
         let unmounted_bytes = read_vfs_gbk(vfs, r"\settings\npcres\无坐骑行为关联表.txt")?;
         let unmounted_text = decode_gbk_text(&unmounted_bytes);
-        let unmounted_tab = TabDocument::parse(&unmounted_text)
-            .map_err(|e| RenderError::NpcResError(format!("无坐骑行为关联表.txt parse error: {e}")))?;
+        let unmounted_tab = TabDocument::parse(&unmounted_text).map_err(|e| {
+            RenderError::NpcResError(format!("无坐骑行为关联表.txt parse error: {e}"))
+        })?;
         registry.parse_action_associations(&unmounted_tab, false);
 
         // 7. 有坐骑行为关联表.txt
         let mounted_bytes = read_vfs_gbk(vfs, r"\settings\npcres\有坐骑行为关联表.txt")?;
         let mounted_text = decode_gbk_text(&mounted_bytes);
-        let mounted_tab = TabDocument::parse(&mounted_text)
-            .map_err(|e| RenderError::NpcResError(format!("有坐骑行为关联表.txt parse error: {e}")))?;
+        let mounted_tab = TabDocument::parse(&mounted_text).map_err(|e| {
+            RenderError::NpcResError(format!("有坐骑行为关联表.txt parse error: {e}"))
+        })?;
         registry.parse_action_associations(&mounted_tab, true);
 
         // 8. Equipment part tables referenced by player character types
@@ -561,18 +565,18 @@ impl NpcResRegistry {
                     || weapon_name.contains("刀")
                     || weapon_name.contains("剑")
                     || is_pen;
-                let is_two_handed = stand_act.is_some_and(|s| s.contains("双手类"))
-                    || weapon_name.contains("棍");
-                let is_spear = stand_act.is_some_and(|s| s.contains("枪"))
-                    || weapon_name.contains("枪");
-                let is_bow = stand_act.is_some_and(|s| s.contains("弓"))
-                    || weapon_name.contains("弓");
-                let is_dual_blades = stand_act.is_some_and(|s| s.contains("双刀"))
-                    || weapon_name.contains("双刀");
-                let is_claw = stand_act.is_some_and(|s| s.contains("爪"))
-                    || weapon_name.contains("爪");
-                let is_hidden_weapon = stand_act.is_some_and(|s| s.contains("暗器"))
-                    || weapon_name.contains("暗器");
+                let is_two_handed =
+                    stand_act.is_some_and(|s| s.contains("双手类")) || weapon_name.contains("棍");
+                let is_spear =
+                    stand_act.is_some_and(|s| s.contains("枪")) || weapon_name.contains("枪");
+                let is_bow =
+                    stand_act.is_some_and(|s| s.contains("弓")) || weapon_name.contains("弓");
+                let is_dual_blades =
+                    stand_act.is_some_and(|s| s.contains("双刀")) || weapon_name.contains("双刀");
+                let is_claw =
+                    stand_act.is_some_and(|s| s.contains("爪")) || weapon_name.contains("爪");
+                let is_hidden_weapon =
+                    stand_act.is_some_and(|s| s.contains("暗器")) || weapon_name.contains("暗器");
 
                 if is_mounted {
                     match action {
@@ -1033,10 +1037,8 @@ impl NpcResRegistry {
                 let mesh = mesh.trim().to_string();
                 let mtl = mtl.trim().to_string();
                 if !disp.is_empty() {
-                    self.equipment_parts.insert(
-                        (table_name.to_string(), disp),
-                        (mesh, mtl),
-                    );
+                    self.equipment_parts
+                        .insert((table_name.to_string(), disp), (mesh, mtl));
                 }
             }
         }
@@ -1049,9 +1051,13 @@ impl NpcResRegistry {
         let col_l_mtl = tab.find_column("左手贴图文件");
         let col_r_mesh = tab.find_column("右手模型文件");
         // Column 5 may be named "右手贴图文件" or "左手贴图文件"
-        let col_r_mtl = tab
-            .find_column("右手贴图文件")
-            .or_else(|| if tab.col_count() > 5 { Some(5) } else { None });
+        let col_r_mtl = tab.find_column("右手贴图文件").or_else(|| {
+            if tab.col_count() > 5 {
+                Some(5)
+            } else {
+                None
+            }
+        });
 
         for row in 0..tab.row_count() {
             let weapon_name = match col_weapon.and_then(|c| tab.get_str(row, c)) {
@@ -1109,10 +1115,9 @@ impl NpcResRegistry {
                 if col_idx == col_wea {
                     continue;
                 }
-                if let (Some(col_name), Some(action_name)) = (
-                    tab.column_name(col_idx),
-                    tab.get_str(row, col_idx),
-                ) {
+                if let (Some(col_name), Some(action_name)) =
+                    (tab.column_name(col_idx), tab.get_str(row, col_idx))
+                {
                     let col_name = col_name.trim().to_string();
                     let action_name = action_name.trim().to_string();
                     if !col_name.is_empty() && !action_name.is_empty() {

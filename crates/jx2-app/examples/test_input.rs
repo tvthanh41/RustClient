@@ -58,7 +58,10 @@ impl ApplicationHandler for InputTestApp {
                     }
                 }
                 jx2_app::input::InputEvent::MouseDown { button, logical } => {
-                    info!("Mouse Pressed: {:?} at Logical ({:.1}, {:.1})", button, logical.0, logical.1);
+                    info!(
+                        "Mouse Pressed: {:?} at Logical ({:.1}, {:.1})",
+                        button, logical.0, logical.1
+                    );
                 }
                 jx2_app::input::InputEvent::MouseMove { physical, logical } => {
                     // Only log intermittently to avoid spam
@@ -94,7 +97,10 @@ impl ApplicationHandler for InputTestApp {
 
                 if let Some(max_frames) = self.timeout_frames {
                     if self.game_loop.total_frames() >= max_frames {
-                        info!("Reached automated test limit ({} frames), exiting cleanly", max_frames);
+                        info!(
+                            "Reached automated test limit ({} frames), exiting cleanly",
+                            max_frames
+                        );
                         event_loop.exit();
                         return;
                     }
@@ -146,4 +152,3 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("Input test finished cleanly");
     Ok(())
 }
-

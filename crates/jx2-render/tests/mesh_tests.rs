@@ -1,8 +1,8 @@
 //! Integration tests for 3D Mesh (`.mesh`) binary decoding, Skeleton, Skinning & Sockets.
 
-use std::path::Path;
 use jx2_render::{MeshFile, RenderError, MIN_MESH_HEADER_SIZE};
 use jx2_vfs::PakArchive;
+use std::path::Path;
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 
@@ -44,7 +44,9 @@ fn test_ac1_and_ac2_real_mesh_parsing() {
     assert_eq!(mesh_001.bones[2].parent_index, Some(0));
 
     // 2. m2_bd_mod001.mesh (player male body, 415 vertices, 376 faces, 50 bones, 2 sockets)
-    let entry_bd = pak.find_entry(0x7b802fbd).expect("m2_bd_mod001.mesh must exist");
+    let entry_bd = pak
+        .find_entry(0x7b802fbd)
+        .expect("m2_bd_mod001.mesh must exist");
     let raw_bd = pak.read_entry(entry_bd).unwrap();
     let mesh_bd = MeshFile::parse(&raw_bd).expect("Must parse m2_bd_mod001.mesh");
 
@@ -64,7 +66,9 @@ fn test_ac1_and_ac2_real_mesh_parsing() {
     assert!(s_hr.parent_bone_index.is_some());
 
     // 3. m2_hd_mod001.mesh (player head, 186 vertices, 168 faces, 50 bones)
-    let entry_hd = pak.find_entry(0xab628489).expect("m2_hd_mod001.mesh must exist");
+    let entry_hd = pak
+        .find_entry(0xab628489)
+        .expect("m2_hd_mod001.mesh must exist");
     let raw_hd = pak.read_entry(entry_hd).unwrap();
     let mesh_hd = MeshFile::parse(&raw_hd).expect("Must parse m2_hd_mod001.mesh");
     assert_eq!(mesh_hd.vertex_count(), 186);
@@ -72,7 +76,9 @@ fn test_ac1_and_ac2_real_mesh_parsing() {
     assert_eq!(mesh_hd.bone_count(), 50);
 
     // 4. m2_le_mod001.mesh (player legs, 273 vertices, 236 faces, 50 bones)
-    let entry_le = pak.find_entry(0x46f8e448).expect("m2_le_mod001.mesh must exist");
+    let entry_le = pak
+        .find_entry(0x46f8e448)
+        .expect("m2_le_mod001.mesh must exist");
     let raw_le = pak.read_entry(entry_le).unwrap();
     let mesh_le = MeshFile::parse(&raw_le).expect("Must parse m2_le_mod001.mesh");
     assert_eq!(mesh_le.vertex_count(), 273);
@@ -80,7 +86,9 @@ fn test_ac1_and_ac2_real_mesh_parsing() {
     assert_eq!(mesh_le.bone_count(), 50);
 
     // 5. rd_horse_001.mesh (horse mount, 707 vertices, 800 faces, 43 bones)
-    let entry_horse = pak.find_entry(0x9e290767).expect("rd_horse_001.mesh must exist");
+    let entry_horse = pak
+        .find_entry(0x9e290767)
+        .expect("rd_horse_001.mesh must exist");
     let raw_horse = pak.read_entry(entry_horse).unwrap();
     let mesh_horse = MeshFile::parse(&raw_horse).expect("Must parse rd_horse_001.mesh");
     assert_eq!(mesh_horse.vertex_count(), 707);
@@ -88,7 +96,9 @@ fn test_ac1_and_ac2_real_mesh_parsing() {
     assert_eq!(mesh_horse.bone_count(), 43);
 
     // 6. wea_bla_003.mesh (static weapon sword, 31 vertices, 47 faces, 0 bones)
-    let entry_wea = pak.find_entry(0x83e936a6).expect("wea_bla_003.mesh must exist");
+    let entry_wea = pak
+        .find_entry(0x83e936a6)
+        .expect("wea_bla_003.mesh must exist");
     let raw_wea = pak.read_entry(entry_wea).unwrap();
     let mesh_wea = MeshFile::parse(&raw_wea).expect("Must parse wea_bla_003.mesh");
     assert_eq!(mesh_wea.vertex_count(), 31);

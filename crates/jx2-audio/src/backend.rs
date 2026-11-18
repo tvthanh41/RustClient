@@ -19,16 +19,13 @@
 use std::{sync::Arc, time::Duration};
 
 use kira::{
-    AudioManager, AudioManagerSettings, Decibels, Easing, StartTime, Tween,
     backend::{
-        Backend, DefaultBackend,
         mock::{MockBackend, MockBackendSettings},
+        Backend, DefaultBackend,
     },
-    sound::{
-        PlaybackState,
-        static_sound::StaticSoundHandle,
-    },
+    sound::{static_sound::StaticSoundHandle, PlaybackState},
     track::{TrackBuilder, TrackHandle},
+    AudioManager, AudioManagerSettings, Decibels, Easing, StartTime, Tween,
 };
 
 use crate::{bank::SoundClip, decode::DecodedAudio, error::AudioError};
@@ -219,7 +216,9 @@ impl<B: Backend> KiraAudio<B> {
         opts: MusicOptions,
     ) -> Result<(), AudioError> {
         if slot >= MUSIC_SLOTS {
-            return Err(AudioError::Playback(format!("slot nhạc không hợp lệ: {slot}")));
+            return Err(AudioError::Playback(format!(
+                "slot nhạc không hợp lệ: {slot}"
+            )));
         }
         self.stop_music_slot_impl(slot);
 

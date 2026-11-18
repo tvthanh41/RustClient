@@ -94,7 +94,11 @@ impl PacketFramer {
     }
 
     /// Creates a new `PacketFramer` with specified mode, initial capacity, and maximum packet size.
-    pub fn with_capacity_and_max(mode: FramerMode, initial_capacity: usize, max_packet_size: usize) -> Self {
+    pub fn with_capacity_and_max(
+        mode: FramerMode,
+        initial_capacity: usize,
+        max_packet_size: usize,
+    ) -> Self {
         Self {
             mode,
             max_packet_size,

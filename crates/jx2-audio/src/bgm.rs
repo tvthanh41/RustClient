@@ -8,10 +8,10 @@
 
 use std::time::Duration;
 
-use jx2_vfs::{VirtualFileSystem, VfsError, normalize_virtual_path};
+use jx2_vfs::{normalize_virtual_path, VfsError, VirtualFileSystem};
 
 use crate::{
-    backend::{AudioBackend, MUSIC_SLOTS, MusicOptions},
+    backend::{AudioBackend, MusicOptions, MUSIC_SLOTS},
     decode::{self, DecodedAudio},
     error::AudioError,
     fade::Crossfade,
@@ -345,7 +345,9 @@ mod tests {
         let mut player = MusicPlayer::new();
 
         let audio = decode::decode_bytes(tiny_wav(), "a.wav").expect("decode");
-        player.play_decoded(&mut backend, audio, true).expect("play a");
+        player
+            .play_decoded(&mut backend, audio, true)
+            .expect("play a");
         assert_eq!(player.active_slot(), 0);
 
         let audio2 = decode::decode_bytes(tiny_wav(), "b.wav").expect("decode");

@@ -29,12 +29,12 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use jx2_render::{
-    build_entity_world_transform, calculate_isometric_sort_key_mps, candidate_texture_virtual_paths,
-    decode_tga, hash_gbk_path, read_vfs_gbk, AnimationSetFile, BladeTrail, BladeTrailConfig,
-    BlendMode, CharacterBodyType, EntityRenderPipeline, EntityTextureCache, GraphicsContext,
-    LogicalAction, MapList, MaterialFile, MeshFile, Model3D, NpcResRegistry, PaperdollCharacter,
-    PartMeshRef, RenderConfig, SceneLayer, SceneQueue, ScreenCoord, SkinnedSceneUniforms,
-    TimeAmbientTable, WorldMapScene, WorldMpsCoord,
+    build_entity_world_transform, calculate_isometric_sort_key_mps,
+    candidate_texture_virtual_paths, decode_tga, hash_gbk_path, read_vfs_gbk, AnimationSetFile,
+    BladeTrail, BladeTrailConfig, BlendMode, CharacterBodyType, EntityRenderPipeline,
+    EntityTextureCache, GraphicsContext, LogicalAction, MapList, MaterialFile, MeshFile, Model3D,
+    NpcResRegistry, PaperdollCharacter, PartMeshRef, RenderConfig, SceneLayer, SceneQueue,
+    ScreenCoord, SkinnedSceneUniforms, TimeAmbientTable, WorldMapScene, WorldMpsCoord,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VfsConfig, VirtualFileSystem};
 use winit::application::ApplicationHandler;
@@ -224,8 +224,7 @@ fn build_player_paperdoll(
         paperdoll.mount = load_part_model(vfs, device, queue, tex_cache, tex_map, part, mount_ani);
     }
     if let Some(ref part) = resolved.left_weapon {
-        paperdoll.left_weapon =
-            load_part_model(vfs, device, queue, tex_cache, tex_map, part, None);
+        paperdoll.left_weapon = load_part_model(vfs, device, queue, tex_cache, tex_map, part, None);
     }
     if let Some(ref part) = resolved.right_weapon {
         paperdoll.right_weapon =
@@ -478,16 +477,8 @@ fn run_smoke_test(client_path: &Path) -> Result<(), Box<dyn std::error::Error>> 
 
         // Add blade trail samples
         blade_trail.push_sample(
-            [
-                current_mps.x as f32 + 30.0,
-                current_mps.y as f32,
-                55.0,
-            ],
-            [
-                current_mps.x as f32 + 10.0,
-                current_mps.y as f32,
-                35.0,
-            ],
+            [current_mps.x as f32 + 30.0, current_mps.y as f32, 55.0],
+            [current_mps.x as f32 + 10.0, current_mps.y as f32, 35.0],
             tick as f32 * 16.6,
         );
 
@@ -588,7 +579,8 @@ fn run_smoke_test(client_path: &Path) -> Result<(), Box<dyn std::error::Error>> 
         let data = slice.get_mapped_range()?;
         let mut non_black_pixels = 0usize;
         for y in 0..600usize {
-            let row = &data[y * padded_bytes_per_row as usize..y * padded_bytes_per_row as usize + 800 * 4];
+            let row = &data
+                [y * padded_bytes_per_row as usize..y * padded_bytes_per_row as usize + 800 * 4];
             for chunk in row.as_chunks::<4>().0 {
                 if chunk[0] > 5 || chunk[1] > 5 || chunk[2] > 5 {
                     non_black_pixels += 1;
@@ -778,15 +770,11 @@ impl MapDemoApp {
     }
 
     fn rebuild_paperdoll(&mut self) {
-        let (vfs, registry, ctx, tex_cache) = match (
-            &self.vfs,
-            &self.npc_res,
-            &self.ctx,
-            &mut self.tex_cache,
-        ) {
-            (Some(v), Some(r), Some(c), Some(tc)) => (v, r, c, tc),
-            _ => return,
-        };
+        let (vfs, registry, ctx, tex_cache) =
+            match (&self.vfs, &self.npc_res, &self.ctx, &mut self.tex_cache) {
+                (Some(v), Some(r), Some(c), Some(tc)) => (v, r, c, tc),
+                _ => return,
+            };
 
         let body_type = BODY_TYPES[self.current_body_idx.min(BODY_TYPES.len() - 1)];
         self.player_scale = registry
@@ -846,7 +834,8 @@ impl MapDemoApp {
                 if let Ok(bytes) = read_vfs_gbk(vfs, &resolved.body_ani_path) {
                     if let Ok(ani) = AnimationSetFile::parse(&bytes) {
                         let arc = Arc::new(ani);
-                        self.ani_cache.insert(resolved.body_ani_path.clone(), arc.clone());
+                        self.ani_cache
+                            .insert(resolved.body_ani_path.clone(), arc.clone());
                         Some(arc)
                     } else {
                         None
@@ -858,9 +847,13 @@ impl MapDemoApp {
         };
 
         if let Some(ani) = body_ani_arc {
-            for part in [&mut self.paperdoll.head, &mut self.paperdoll.body, &mut self.paperdoll.leg]
-                .into_iter()
-                .flatten()
+            for part in [
+                &mut self.paperdoll.head,
+                &mut self.paperdoll.body,
+                &mut self.paperdoll.leg,
+            ]
+            .into_iter()
+            .flatten()
             {
                 part.anim_set = Some(ani.clone());
                 if let Some(first_clip) = ani.clips.first() {
@@ -956,10 +949,9 @@ impl ApplicationHandler for MapDemoApp {
 
         // Spawn 2 sample 3D NPCs near spawn plaza
         let mut npcs = Vec::new();
-        for (npc_name, ox, oy, yaw) in [
-            ("木人桩", -150, -60, 0.4f32),
-            ("大黄蜂", 150, -60, -0.4f32),
-        ] {
+        for (npc_name, ox, oy, yaw) in
+            [("木人桩", -150, -60, 0.4f32), ("大黄蜂", 150, -60, -0.4f32)]
+        {
             if let Some((model, scale)) = build_npc_model(
                 &vfs,
                 &npc_res,
@@ -1006,11 +998,8 @@ impl ApplicationHandler for MapDemoApp {
             WindowEvent::Resized(size) => {
                 if let Some(ctx) = &mut self.ctx {
                     ctx.resize(size.width, size.height);
-                    self.depth_view = Some(create_depth_view(
-                        ctx.device(),
-                        size.width,
-                        size.height,
-                    ));
+                    self.depth_view =
+                        Some(create_depth_view(ctx.device(), size.width, size.height));
                 }
                 if let Some(scene) = &mut self.scene {
                     scene.camera.set_viewport(size.width, size.height);
@@ -1024,9 +1013,12 @@ impl ApplicationHandler for MapDemoApp {
                         let dx = current_screen.x - self.last_cursor_pos.x;
                         let dy = current_screen.y - self.last_cursor_pos.y;
                         let wor = scene.grid.wor().clone();
-                        scene
-                            .camera_controller
-                            .pan_by_screen_delta(&mut scene.camera, &wor, dx, dy);
+                        scene.camera_controller.pan_by_screen_delta(
+                            &mut scene.camera,
+                            &wor,
+                            dx,
+                            dy,
+                        );
                     }
                 } else if self.is_left_down {
                     if let Some(scene) = &self.scene {
@@ -1227,8 +1219,7 @@ impl ApplicationHandler for MapDemoApp {
 
                 // Step scene & stream tiles
                 let mut quads_drawn = 0;
-                if let (Some(scene), Some(vfs), Some(ctx)) =
-                    (&mut self.scene, &self.vfs, &self.ctx)
+                if let (Some(scene), Some(vfs), Some(ctx)) = (&mut self.scene, &self.vfs, &self.ctx)
                 {
                     if let Ok(q) = scene.step_and_prepare_batches(vfs, Some(ctx.queue()), dt) {
                         quads_drawn = q;
@@ -1326,8 +1317,7 @@ impl ApplicationHandler for MapDemoApp {
                         let _ = scene.render(ctx, &view);
 
                         // Pass 2: Render 3D Hardware-Skinned Paperdoll, Mount, Weapons, NPCs & BladeTrail
-                        if let (Some(pipeline), Some(tex_cache)) =
-                            (&self.pipeline, &self.tex_cache)
+                        if let (Some(pipeline), Some(tex_cache)) = (&self.pipeline, &self.tex_cache)
                         {
                             let ambient = scene
                                 .time_ambient

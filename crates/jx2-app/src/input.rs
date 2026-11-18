@@ -5,7 +5,9 @@
 
 use std::collections::{HashSet, VecDeque};
 use tracing::debug;
-use winit::event::{ElementState, Ime, MouseButton as WinitMouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{
+    ElementState, Ime, MouseButton as WinitMouseButton, MouseScrollDelta, WindowEvent,
+};
 
 use crate::keycodes::{from_winit_key, KeyCode};
 
@@ -212,9 +214,7 @@ impl InputPipeline {
                 self.state.modifiers.control = is_pressed
             }
             KeyCode::AltLeft | KeyCode::AltRight => self.state.modifiers.alt = is_pressed,
-            KeyCode::SuperLeft | KeyCode::SuperRight => {
-                self.state.modifiers.super_key = is_pressed
-            }
+            KeyCode::SuperLeft | KeyCode::SuperRight => self.state.modifiers.super_key = is_pressed,
             _ => {}
         }
 

@@ -1,8 +1,8 @@
-use std::path::Path;
 use jx2_render::coords::{RegionCoord, WorldMpsCoord};
 use jx2_render::map_data::{MapList, ObstacleKind};
 use jx2_render::region_grid::ActiveRegionGrid;
 use jx2_vfs::{PakArchive, VirtualFileSystem};
+use std::path::Path;
 const MAPS_PAK_PATH: &str = r"D:\Games\Volam\Client-2021-Offline-Original\data\maps.pak";
 
 #[test]
@@ -13,7 +13,9 @@ fn test_real_active_region_grid_lifecycle() {
     }
 
     let pak = PakArchive::open(MAPS_PAK_PATH).expect("Mở maps.pak thất bại");
-    let raw_map_list = pak.read_file(r"\maps\map_list.ini").expect("Đọc map_list.ini");
+    let raw_map_list = pak
+        .read_file(r"\maps\map_list.ini")
+        .expect("Đọc map_list.ini");
     let map_list = MapList::parse(&raw_map_list).expect("Phân tích map_list.ini");
     let qz = map_list.get(100).expect("Map 100 Tuyền Châu");
 
@@ -31,10 +33,16 @@ fn test_real_active_region_grid_lifecycle() {
 
     // 2. Cập nhật tâm nhìn tại vùng (90, 92)
     let focus_90_92 = WorldMpsCoord::new(90 * 512 + 100, 92 * 1024 + 200, 0);
-    let diff1 = grid.update_focus(&vfs, focus_90_92).expect("Cập nhật focus 90, 92 thất bại");
+    let diff1 = grid
+        .update_focus(&vfs, focus_90_92)
+        .expect("Cập nhật focus 90, 92 thất bại");
 
     assert_eq!(grid.center_region(), Some(RegionCoord::new(90, 92)));
-    assert_eq!(grid.active_coords().len(), 9, "Phải có đúng 9 vùng active quanh (90, 92)");
+    assert_eq!(
+        grid.active_coords().len(),
+        9,
+        "Phải có đúng 9 vùng active quanh (90, 92)"
+    );
     assert_eq!(diff1.entered.len(), 9);
     assert!(diff1.exited.is_empty());
 
@@ -61,7 +69,9 @@ fn test_real_active_region_grid_lifecycle() {
 
     // 3. Di chuyển tâm sang vùng lân cận (91, 92)
     let focus_91_92 = WorldMpsCoord::new(91 * 512 + 50, 92 * 1024 + 50, 0);
-    let diff2 = grid.update_focus(&vfs, focus_91_92).expect("Cập nhật focus 91, 92 thất bại");
+    let diff2 = grid
+        .update_focus(&vfs, focus_91_92)
+        .expect("Cập nhật focus 91, 92 thất bại");
 
     assert_eq!(grid.center_region(), Some(RegionCoord::new(91, 92)));
     assert_eq!(grid.active_coords().len(), 9);
@@ -73,7 +83,11 @@ fn test_real_active_region_grid_lifecycle() {
         RegionCoord::new(89, 93),
     ];
     for c in &expected_exited {
-        assert!(diff2.exited.contains(c), "Vùng {:?} phải nằm trong exited", c);
+        assert!(
+            diff2.exited.contains(c),
+            "Vùng {:?} phải nằm trong exited",
+            c
+        );
     }
     assert_eq!(diff2.exited.len(), 3);
 
@@ -84,7 +98,11 @@ fn test_real_active_region_grid_lifecycle() {
         RegionCoord::new(92, 93),
     ];
     for c in &expected_entered {
-        assert!(diff2.entered.contains(c), "Vùng {:?} phải nằm trong entered", c);
+        assert!(
+            diff2.entered.contains(c),
+            "Vùng {:?} phải nằm trong entered",
+            c
+        );
     }
     assert_eq!(diff2.entered.len(), 3);
 
@@ -92,7 +110,9 @@ fn test_real_active_region_grid_lifecycle() {
     assert_eq!(grid.loaded_count(), 12);
 
     // 4. Quay lại vùng (90, 92) -> tận dụng cache, không nạp lại
-    let diff3 = grid.update_focus(&vfs, focus_90_92).expect("Quay lại 90, 92");
+    let diff3 = grid
+        .update_focus(&vfs, focus_90_92)
+        .expect("Quay lại 90, 92");
     assert_eq!(grid.center_region(), Some(RegionCoord::new(90, 92)));
     assert_eq!(grid.loaded_count(), 12, "Cache phải giữ nguyên 12 vùng");
     assert_eq!(diff3.entered.len(), 3);
@@ -110,4 +130,3 @@ fn test_real_active_region_grid_lifecycle() {
     assert_eq!(grid.get_raw_obstacle_at_mps(mps_out_bounds), 1);
     assert_eq!(grid.get_trap_at_mps(mps_out_bounds), None);
 }
-

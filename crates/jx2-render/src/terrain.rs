@@ -341,10 +341,8 @@ impl TerrainBatchBuilder {
                 0,
             ));
 
-            let key = crate::atlas::TileAtlasKey::from_path_bytes(
-                &obj.spr_path_bytes,
-                obj.frame_index,
-            );
+            let key =
+                crate::atlas::TileAtlasKey::from_path_bytes(&obj.spr_path_bytes, obj.frame_index);
 
             if let Some(alloc) = atlas.packer().get(&key) {
                 let w = if obj.width > 0 {
@@ -401,10 +399,8 @@ impl TerrainBatchBuilder {
         for obj in all_buildin_objs {
             let screen = camera.world_to_screen(obj.top_left_mps());
 
-            let key = crate::atlas::TileAtlasKey::from_path_bytes(
-                &obj.spr_path_bytes,
-                obj.frame_index,
-            );
+            let key =
+                crate::atlas::TileAtlasKey::from_path_bytes(&obj.spr_path_bytes, obj.frame_index);
 
             if let Some(alloc) = atlas.packer().get(&key) {
                 let w = if obj.width > 0 {
@@ -472,7 +468,8 @@ impl TerrainRenderer {
         let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/terrain.wgsl"));
 
         // 2. Preallocate Vertex Buffer (max_batched_quad_count * 4 vertices * 32 bytes)
-        let vertex_buffer_size = (max_batched_quad_count * 4 * std::mem::size_of::<TerrainQuadVertex>()) as u64;
+        let vertex_buffer_size =
+            (max_batched_quad_count * 4 * std::mem::size_of::<TerrainQuadVertex>()) as u64;
         let vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("jx2_terrain_vertex_buffer"),
             size: vertex_buffer_size,
@@ -500,7 +497,8 @@ impl TerrainRenderer {
             usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        ctx.queue().write_buffer(&index_buffer, 0, index_buffer_bytes);
+        ctx.queue()
+            .write_buffer(&index_buffer, 0, index_buffer_bytes);
 
         // 4. Uniform Buffer for Camera Uniform
         let camera_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -655,11 +653,11 @@ impl TerrainRenderer {
             ctx.queue()
                 .write_buffer(&self.vertex_buffer, 0, bytemuck::cast_slice(chunk));
 
-            let mut encoder = ctx
-                .device()
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("jx2_terrain_render_encoder"),
-                });
+            let mut encoder =
+                ctx.device()
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("jx2_terrain_render_encoder"),
+                    });
 
             {
                 let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -912,7 +910,9 @@ mod tests {
         ctx.instance.poll_all(true);
         rx.recv().unwrap().expect("Buffer map must succeed");
 
-        let data = slice.get_mapped_range().expect("get_mapped_range must succeed");
+        let data = slice
+            .get_mapped_range()
+            .expect("get_mapped_range must succeed");
         // Check pixel at (120, 120): should be inside the [100..164, 100..164] drawn quad
         let px_idx = (120 * padded_bytes_per_row + 120 * 4) as usize;
         let r = data[px_idx];

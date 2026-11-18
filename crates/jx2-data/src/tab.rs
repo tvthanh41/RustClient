@@ -1,6 +1,6 @@
+use crate::error::DataError;
 use std::collections::HashMap;
 use std::str::FromStr;
-use crate::error::DataError;
 
 /// Bộ phân tích bảng dữ liệu ngăn cách bằng Tab (TSV) hiệu năng cao,
 /// tái tạo cơ chế lưu trữ phẳng mảng 2D (Flat Zero-Copy) của KTabFile trong Kingsoft engine.dll

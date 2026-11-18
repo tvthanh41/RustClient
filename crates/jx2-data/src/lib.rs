@@ -17,5 +17,3 @@ pub use jx2_text::TextEncoding;
 pub use loader::{load_ini_from_file, load_ini_from_vfs, load_tab_from_file, load_tab_from_vfs};
 pub use tab::TabDocument;
 pub use types::{Color, Point, Rect};
-
-

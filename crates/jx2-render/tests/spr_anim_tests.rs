@@ -1,8 +1,10 @@
 //! Integration tests for `SpriteAnimator`, anchor positioning modes, and UV clipping.
 
-use std::path::Path;
-use jx2_render::{ClipRect, SprFile, SpriteAnchorMode, SpriteAnimator, SpriteQuadOptions, DEFAULT_TICK_MS};
+use jx2_render::{
+    ClipRect, SprFile, SpriteAnchorMode, SpriteAnimator, SpriteQuadOptions, DEFAULT_TICK_MS,
+};
 use jx2_vfs::PakArchive;
+use std::path::Path;
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 
@@ -86,8 +88,10 @@ fn test_ac2_anchor_modes_with_real_frame_headers() {
     let q_ref = anim
         .compute_quad(&frame_header, pos, scale, SpriteAnchorMode::RefSpot, None)
         .expect("Must compute RefSpot quad");
-    let exp_x_ref = pos.0 - (spr.header.center_x as f32) * scale.0 + (frame_header.offset_x as f32) * scale.0;
-    let exp_y_ref = pos.1 - (spr.header.center_y as f32) * scale.1 + (frame_header.offset_y as f32) * scale.1;
+    let exp_x_ref =
+        pos.0 - (spr.header.center_x as f32) * scale.0 + (frame_header.offset_x as f32) * scale.0;
+    let exp_y_ref =
+        pos.1 - (spr.header.center_y as f32) * scale.1 + (frame_header.offset_y as f32) * scale.1;
     assert_eq!(q_ref.x0, exp_x_ref);
     assert_eq!(q_ref.y0, exp_y_ref);
     assert_eq!(q_ref.x1, exp_x_ref + (frame_header.width as f32) * scale.0);
@@ -95,7 +99,13 @@ fn test_ac2_anchor_modes_with_real_frame_headers() {
 
     // 2. DirectTopLeft
     let q_top = anim
-        .compute_quad(&frame_header, pos, scale, SpriteAnchorMode::DirectTopLeft, None)
+        .compute_quad(
+            &frame_header,
+            pos,
+            scale,
+            SpriteAnchorMode::DirectTopLeft,
+            None,
+        )
         .expect("Must compute DirectTopLeft quad");
     assert_eq!(q_top.x0, pos.0);
     assert_eq!(q_top.y0, pos.1);
@@ -104,7 +114,13 @@ fn test_ac2_anchor_modes_with_real_frame_headers() {
 
     // 3. FrameOffsetOnly
     let q_off = anim
-        .compute_quad(&frame_header, pos, scale, SpriteAnchorMode::FrameOffsetOnly, None)
+        .compute_quad(
+            &frame_header,
+            pos,
+            scale,
+            SpriteAnchorMode::FrameOffsetOnly,
+            None,
+        )
         .expect("Must compute FrameOffsetOnly quad");
     let exp_x_off = pos.0 + frame_header.offset_x as f32;
     let exp_y_off = pos.1 + frame_header.offset_y as f32;

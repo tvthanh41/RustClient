@@ -40,7 +40,11 @@ async fn live_enter_world() {
         .expect("timeout verify")
         .expect("read verify");
     let verify = BishopVerifyResult::decode(&verify).expect("parse verify");
-    assert!(verify.is_success(), "login result=0x{:X}", verify.result_code);
+    assert!(
+        verify.is_success(),
+        "login result=0x{:X}",
+        verify.result_code
+    );
 
     let roles_frame = tokio::time::timeout(Duration::from_secs(10), reader.read_packet())
         .await
@@ -53,7 +57,10 @@ async fn live_enter_world() {
         roles.roles.iter().map(|r| r.name_str()).collect::<Vec<_>>()
     );
     assert!(
-        roles.roles.iter().any(|r| r.name_str() == Some(role_name.as_str())),
+        roles
+            .roles
+            .iter()
+            .any(|r| r.name_str() == Some(role_name.as_str())),
         "role {role_name} not found"
     );
 
@@ -77,7 +84,9 @@ async fn live_enter_world() {
     );
     assert_eq!(info.role_name_str(), Some(role_name.as_str()));
 
-    let game_stream = TcpStream::connect(game_addr).await.expect("connect game server");
+    let game_stream = TcpStream::connect(game_addr)
+        .await
+        .expect("connect game server");
     let (game_read, game_write) = game_stream.into_split();
     let mut game_reader = FramedReader::new(game_read, FramerMode::Standard, 65535);
     let game_keys = game_reader.read_handshake().await.expect("game handshake");

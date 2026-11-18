@@ -4,7 +4,7 @@
 
 use std::{path::Path, sync::Arc};
 
-use jx2_audio::bank::{SoundBank, parse_sound_list};
+use jx2_audio::bank::{parse_sound_list, SoundBank};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 
 const DATA_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original\data";
@@ -71,7 +71,9 @@ fn loads_real_sound_list_and_preloads_all() {
 
 #[test]
 fn cache_hit_does_not_reload() {
-    let Some((vfs, _dir)) = make_vfs() else { return };
+    let Some((vfs, _dir)) = make_vfs() else {
+        return;
+    };
     let mut bank = SoundBank::new(vfs, 16);
     let name = r"\sound\sound_i008.wav";
 
@@ -86,7 +88,9 @@ fn cache_hit_does_not_reload() {
 
 #[test]
 fn lru_evicts_oldest_and_keeps_pinned() {
-    let Some((vfs, _dir)) = make_vfs() else { return };
+    let Some((vfs, _dir)) = make_vfs() else {
+        return;
+    };
     let mut bank = SoundBank::new(Arc::clone(&vfs), 2);
 
     // Nạp 3 clip khác nhau (mỗi clip là 1 tiếng UI nhỏ).
@@ -116,7 +120,9 @@ fn lru_evicts_oldest_and_keeps_pinned() {
 
 #[test]
 fn zero_capacity_still_plays() {
-    let Some((vfs, _dir)) = make_vfs() else { return };
+    let Some((vfs, _dir)) = make_vfs() else {
+        return;
+    };
     let mut bank = SoundBank::new(vfs, 0);
     let clip = bank.clip(r"\sound\sound_i008.wav").expect("phải nạp được");
     assert!(clip.bytes > 0);
@@ -128,7 +134,9 @@ fn zero_capacity_still_plays() {
 
 #[test]
 fn missing_file_returns_not_found() {
-    let Some((vfs, _dir)) = make_vfs() else { return };
+    let Some((vfs, _dir)) = make_vfs() else {
+        return;
+    };
     let mut bank = SoundBank::new(vfs, 8);
     let err = bank
         .clip(r"\sound\khong_ton_tai_xyz.wav")
@@ -139,7 +147,9 @@ fn missing_file_returns_not_found() {
 
 #[test]
 fn path_case_and_separators_are_normalised() {
-    let Some((vfs, _dir)) = make_vfs() else { return };
+    let Some((vfs, _dir)) = make_vfs() else {
+        return;
+    };
     let mut bank = SoundBank::new(vfs, 8);
     let a = bank.clip(r"\sound\sound_i008.wav").expect("nạp 1");
     let b = bank
@@ -162,7 +172,9 @@ fn empty_directory_vfs_is_skippable() {
 
 #[test]
 fn pak_entries_are_openable_via_bank_hash_lookup() {
-    let Some((_vfs, dir)) = make_vfs() else { return };
+    let Some((_vfs, dir)) = make_vfs() else {
+        return;
+    };
     let pak = PakArchive::open(dir.join("sound.pak")).expect("mở sound.pak");
     // Hash của \sound\sound_i008.wav phải tồn tại trong gói.
     assert!(pak.contains_hash(jx2_vfs::hash_virtual_path(r"\sound\sound_i008.wav")));

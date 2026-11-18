@@ -16,8 +16,8 @@ pub mod pak;
 pub mod vfs;
 
 pub use decompress::{
-    decompress_entry, decompress_frame, decompress_nrv2b, CompressionMethod,
-    COMPRESSED_SIZE_MASK, COMPRESSION_FLAG_MASK, FLAG_TYPE_FRAME, FLAG_TYPE_NONE, FLAG_TYPE_UCL,
+    decompress_entry, decompress_frame, decompress_nrv2b, CompressionMethod, COMPRESSED_SIZE_MASK,
+    COMPRESSION_FLAG_MASK, FLAG_TYPE_FRAME, FLAG_TYPE_NONE, FLAG_TYPE_UCL,
 };
 pub use error::VfsError;
 pub use hash::{

@@ -132,4 +132,3 @@ fn test_extended_bytes_signed_cast() {
     let h = hash_bytes(&raw);
     assert_ne!(h, 0);
 }
-

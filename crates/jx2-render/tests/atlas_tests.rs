@@ -1,10 +1,8 @@
 //! Integration tests for `TerrainTextureAtlas` with real client map regions.
 
-use std::path::Path;
-use jx2_render::{
-    GraphicsContext, RenderConfig, TerrainTextureAtlas, TileAtlasKey, RegionCoord,
-};
+use jx2_render::{GraphicsContext, RegionCoord, RenderConfig, TerrainTextureAtlas, TileAtlasKey};
 use jx2_vfs::VirtualFileSystem;
+use std::path::Path;
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 
@@ -18,20 +16,26 @@ fn test_real_quanzhou_region_tiles_deduplication() {
 
     let maps_pak = client_path.join("data").join("maps.pak");
     let pak = jx2_vfs::PakArchive::open(&maps_pak).expect("Must open maps.pak");
-    let raw_map_list = pak.read_file(r"\maps\map_list.ini").expect("Must read map_list.ini");
+    let raw_map_list = pak
+        .read_file(r"\maps\map_list.ini")
+        .expect("Must read map_list.ini");
     let map_list = jx2_render::MapList::parse(&raw_map_list).expect("Must parse map_list.ini");
     let qz = map_list.get(100).expect("Map 100 Quanzhou");
 
     let mut vfs = VirtualFileSystem::default();
     vfs.add_package(pak);
 
-    let mut grid = jx2_render::ActiveRegionGrid::open_map(&vfs, qz).expect("Must open Quanzhou grid");
+    let mut grid =
+        jx2_render::ActiveRegionGrid::open_map(&vfs, qz).expect("Must open Quanzhou grid");
 
     // Center on region (80, 85)
     let focus = jx2_render::WorldMpsCoord::new(80 * 512 + 100, 85 * 1024 + 200, 0);
-    grid.update_focus(&vfs, focus).expect("Must update focus to 80, 85");
+    grid.update_focus(&vfs, focus)
+        .expect("Must update focus to 80, 85");
 
-    let region = grid.get_region(RegionCoord::new(80, 85)).expect("Region (80, 85) must be loaded");
+    let region = grid
+        .get_region(RegionCoord::new(80, 85))
+        .expect("Region (80, 85) must be loaded");
     eprintln!(
         "Region (80, 85) loaded, is_empty={}, tile_count={}",
         region.is_empty,

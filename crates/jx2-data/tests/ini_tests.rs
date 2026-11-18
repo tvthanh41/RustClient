@@ -146,7 +146,8 @@ D=4
 
     let saved = doc.save_to_string();
 
-    let expected = "[First]\r\nA=1\r\nB=20\r\n\r\n[Second]\r\nC=3\r\nD=4\r\nE=5\r\n\r\n[Third]\r\nF=6\r\n\r\n";
+    let expected =
+        "[First]\r\nA=1\r\nB=20\r\n\r\n[Second]\r\nC=3\r\nD=4\r\nE=5\r\n\r\n[Third]\r\nF=6\r\n\r\n";
     assert_eq!(saved, expected);
 }
 
@@ -168,7 +169,9 @@ fn test_real_config_ini() {
     assert_eq!(doc.get_int("Client", "RealVersion"), Some(312));
 
     // Kiểm tra màu môi trường TIMEAMBIENT
-    let midnight = doc.get_color("TIMEAMBIENT", "MIDNIGHT").expect("MIDNIGHT color");
+    let midnight = doc
+        .get_color("TIMEAMBIENT", "MIDNIGHT")
+        .expect("MIDNIGHT color");
     assert_eq!(midnight, Color::from_rgba(120, 150, 180, 0));
 
     let noon = doc.get_color("TIMEAMBIENT", "NOON").expect("NOON color");
@@ -213,4 +216,3 @@ fn test_real_option_ini() {
     assert_eq!(txt_music_rect, Rect::new(20, 40, 24, 12));
     assert_eq!(doc.get("TxtMusic", "Color"), Some("0,0,0"));
 }
-

@@ -57,10 +57,9 @@ fn test_synthetic_normal_npc_resolution() {
         .basic_actions
         .insert("行走".to_string(), "行走01".to_string());
 
-    registry.normal_npc_speeds.insert(
-        ("木人桩".to_string(), "普通站立".to_string()),
-        100,
-    );
+    registry
+        .normal_npc_speeds
+        .insert(("木人桩".to_string(), "普通站立".to_string()), 100);
 
     let res = registry
         .resolve_normal_npc("木人桩", LogicalAction::NormalStand)
@@ -137,10 +136,9 @@ fn test_synthetic_player_paperdoll_resolution() {
         ("单刀1c".into(), "普通站立".into()),
         "单手类普通站立".into(),
     );
-    registry.unmounted_actions.insert(
-        ("空手".into(), "普通站立".into()),
-        "空手普通站立".into(),
-    );
+    registry
+        .unmounted_actions
+        .insert(("空手".into(), "普通站立".into()), "空手普通站立".into());
 
     // Mounted actions
     registry.mounted_actions.insert(
@@ -194,7 +192,10 @@ fn test_synthetic_player_paperdoll_resolution() {
             mtl_path: r"\image\item\weapon\wea_bla_003.mtl".into(),
         })
     );
-    assert_eq!(res.body_ani_path, r"\image\player\MA_STD\单手类普通站立.ani");
+    assert_eq!(
+        res.body_ani_path,
+        r"\image\player\MA_STD\单手类普通站立.ani"
+    );
     assert_eq!(res.mount_ani_path, None);
 
     // Case 2: Unarmed (空手)
@@ -364,11 +365,16 @@ fn test_real_client_npcres_registry_load_and_lookup() {
     assert!(vfs.contains_hash(jx2_render::hash_gbk_path(&body.mesh_path)));
     assert!(vfs.contains_hash(jx2_render::hash_gbk_path(&body.mtl_path)));
 
-    let mtl_raw = vfs.read_file_by_hash(jx2_render::hash_gbk_path(&body.mtl_path)).unwrap();
+    let mtl_raw = vfs
+        .read_file_by_hash(jx2_render::hash_gbk_path(&body.mtl_path))
+        .unwrap();
     let mtl_file = jx2_render::MaterialFile::parse(&mtl_raw).unwrap();
     for (si, subset) in mtl_file.subsets.iter().enumerate() {
         for (ti, stage) in subset.stages.iter().enumerate() {
-            println!("Subset {} stage {}: filename='{}', raw_path='{}'", si, ti, stage.texture_filename, stage.raw_texture_path);
+            println!(
+                "Subset {} stage {}: filename='{}', raw_path='{}'",
+                si, ti, stage.texture_filename, stage.raw_texture_path
+            );
             let candidates = jx2_render::candidate_texture_virtual_paths(&body.mtl_path, stage);
             for c in &candidates {
                 let h = jx2_render::hash_gbk_path(c);

@@ -135,9 +135,9 @@ fn test_synthetic_vertex_morph_interpolation() {
         num_frames: 2,
         frame_interval: 100.0,
         positions: vec![
-            [0.0, 0.0, 0.0], // v0 f0
+            [0.0, 0.0, 0.0],  // v0 f0
             [10.0, 0.0, 0.0], // v0 f1
-            [0.0, 5.0, 0.0], // v1 f0
+            [0.0, 5.0, 0.0],  // v1 f0
             [0.0, 15.0, 0.0], // v1 f1
         ],
     };
@@ -287,7 +287,8 @@ fn test_real_client_player_paperdoll_and_weapon_socket_assembly() {
     let bd_mesh_entry = pak.find_entry(0x7b802fbd).expect("m2_bd_mod001.mesh");
     let bd_mesh = Arc::new(MeshFile::parse(&pak.read_entry(bd_mesh_entry).unwrap()).unwrap());
 
-    let le_mesh_entry = pak.find_entry(0xe63fcd20)
+    let le_mesh_entry = pak
+        .find_entry(0xe63fcd20)
         .or_else(|| {
             // Check m2_le_mod001.mesh by GBK hash
             let hash = jx2_render::hash_gbk_path(r"\image\player\m2_le_mod001.mesh");
@@ -328,7 +329,9 @@ fn test_real_client_player_paperdoll_and_weapon_socket_assembly() {
 
     // 6. Verify Body has S_HR socket and Right Weapon got attached with valid world matrix
     let body = character.body.as_ref().unwrap();
-    let socket_hr_world = body.get_socket_world_matrix("S_HR").expect("S_HR socket exists");
+    let socket_hr_world = body
+        .get_socket_world_matrix("S_HR")
+        .expect("S_HR socket exists");
 
     let right_weapon = character.right_weapon.as_ref().unwrap();
     assert_eq!(

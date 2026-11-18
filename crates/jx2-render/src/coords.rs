@@ -295,7 +295,12 @@ impl IsometricCamera {
     }
 
     /// Creates a camera focused at `(focus_x, focus_y, 0)` with default zoom `6000`.
-    pub fn with_focus(focus_x: i32, focus_y: i32, viewport_width: u32, viewport_height: u32) -> Self {
+    pub fn with_focus(
+        focus_x: i32,
+        focus_y: i32,
+        viewport_width: u32,
+        viewport_height: u32,
+    ) -> Self {
         Self {
             focus_x,
             focus_y,
@@ -556,8 +561,12 @@ mod tests {
 
     #[test]
     fn test_negative_mps_roundtrip() {
-        for x in [-1500, -1025, -1024, -513, -512, -1, 0, 1, 511, 512, 1023, 1024] {
-            for y in [-2500, -1025, -1024, -513, -512, -1, 0, 1, 511, 512, 1023, 1024] {
+        for x in [
+            -1500, -1025, -1024, -513, -512, -1, 0, 1, 511, 512, 1023, 1024,
+        ] {
+            for y in [
+                -2500, -1025, -1024, -513, -512, -1, 0, 1, 511, 512, 1023, 1024,
+            ] {
                 let mps = WorldMpsCoord::new(x, y, 0);
                 let cell = mps_to_map(mps);
                 assert!(cell.cell_x >= 0 && cell.cell_x < REGION_CELL_WIDTH);
@@ -674,4 +683,3 @@ mod tests {
         }
     }
 }
-

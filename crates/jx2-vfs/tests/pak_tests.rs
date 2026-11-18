@@ -125,7 +125,9 @@ fn test_synthetic_pak_with_pack_magic() {
     assert_eq!(archive.header().magic, MAGIC_PACK);
     assert_eq!(archive.len(), 1);
 
-    let read_back = archive.read_file_by_hash(hash).expect("Đọc dữ liệu thất bại");
+    let read_back = archive
+        .read_file_by_hash(hash)
+        .expect("Đọc dữ liệu thất bại");
     assert_eq!(read_back, file_data);
 }
 

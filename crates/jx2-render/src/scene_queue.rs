@@ -406,9 +406,30 @@ mod tests {
         let key_b = calculate_isometric_sort_key(100.0, 100.0);
         let key_c = calculate_isometric_sort_key(50.0, 0.0);
 
-        queue.push_sprite(SceneLayer::WorldEntity, key_a, 101, dummy_sprite_quad(), BlendMode::Opaque, 1);
-        queue.push_sprite(SceneLayer::WorldEntity, key_b, 102, dummy_sprite_quad(), BlendMode::Opaque, 2);
-        queue.push_sprite(SceneLayer::WorldEntity, key_c, 103, dummy_sprite_quad(), BlendMode::Opaque, 3);
+        queue.push_sprite(
+            SceneLayer::WorldEntity,
+            key_a,
+            101,
+            dummy_sprite_quad(),
+            BlendMode::Opaque,
+            1,
+        );
+        queue.push_sprite(
+            SceneLayer::WorldEntity,
+            key_b,
+            102,
+            dummy_sprite_quad(),
+            BlendMode::Opaque,
+            2,
+        );
+        queue.push_sprite(
+            SceneLayer::WorldEntity,
+            key_c,
+            103,
+            dummy_sprite_quad(),
+            BlendMode::Opaque,
+            3,
+        );
 
         let sorted = queue.iter_sorted();
         assert_eq!(sorted.len(), 3);
@@ -421,11 +442,32 @@ mod tests {
     fn test_stable_tie_breaking_order() {
         let mut queue = SceneQueue::new();
         // Two different entities with EXACT same depth sort key
-        queue.push_sprite(SceneLayer::WorldEntity, 100.0, 50, dummy_sprite_quad(), BlendMode::Opaque, 1);
-        queue.push_sprite(SceneLayer::WorldEntity, 100.0, 20, dummy_sprite_quad(), BlendMode::Opaque, 2);
+        queue.push_sprite(
+            SceneLayer::WorldEntity,
+            100.0,
+            50,
+            dummy_sprite_quad(),
+            BlendMode::Opaque,
+            1,
+        );
+        queue.push_sprite(
+            SceneLayer::WorldEntity,
+            100.0,
+            20,
+            dummy_sprite_quad(),
+            BlendMode::Opaque,
+            2,
+        );
 
         // Same entity with multiple sub-parts (same entity_id and same sort_key)
-        queue.push_sprite(SceneLayer::WorldEntity, 100.0, 20, dummy_sprite_quad(), BlendMode::Opaque, 3);
+        queue.push_sprite(
+            SceneLayer::WorldEntity,
+            100.0,
+            20,
+            dummy_sprite_quad(),
+            BlendMode::Opaque,
+            3,
+        );
 
         let sorted = queue.iter_sorted();
         assert_eq!(sorted.len(), 3);

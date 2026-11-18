@@ -198,7 +198,8 @@ pub fn decode_tga(bytes: &[u8]) -> Result<DecodedImage, RenderError> {
         for y in 0..height as usize {
             let src_row = (height as usize - 1 - y) * stride;
             let dst_row = y * stride;
-            flipped[dst_row..dst_row + stride].copy_from_slice(&raw_pixels[src_row..src_row + stride]);
+            flipped[dst_row..dst_row + stride]
+                .copy_from_slice(&raw_pixels[src_row..src_row + stride]);
         }
         flipped
     } else {
@@ -220,9 +221,8 @@ mod tests {
     fn test_uncompressed_24bpp_tga() {
         // 2x2 image, 24bpp (BGR)
         let mut tga = vec![
-            0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            2, 0, // width = 2
-            2, 0, // height = 2
+            0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, // width = 2
+            2, 0,    // height = 2
             24,   // 24 bpp
             0x20, // top-down
         ];
@@ -250,9 +250,8 @@ mod tests {
     fn test_bottom_up_flip() {
         // 1x2 image, bottom-up
         let mut tga = vec![
-            0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            1, 0, // width = 1
-            2, 0, // height = 2
+            0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, // width = 1
+            2, 0,    // height = 2
             24,   // 24 bpp
             0x00, // bottom-up
         ];
@@ -272,9 +271,8 @@ mod tests {
     fn test_rle_32bpp_tga() {
         // 4x1 image, 32bpp, RLE compressed: 3 red pixels followed by 1 green pixel
         let mut tga = vec![
-            0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            4, 0, // width = 4
-            1, 0, // height = 1
+            0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, // width = 4
+            1, 0,    // height = 1
             32,   // 32 bpp
             0x20, // top-down
         ];
@@ -296,4 +294,3 @@ mod tests {
         assert_eq!(&img.rgba[12..16], &[0, 255, 0, 100]);
     }
 }
-

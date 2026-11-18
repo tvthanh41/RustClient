@@ -1,5 +1,7 @@
 use winit::dpi::PhysicalPosition;
-use winit::event::{ElementState, Ime, MouseButton as WinitMouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{
+    ElementState, Ime, MouseButton as WinitMouseButton, MouseScrollDelta, WindowEvent,
+};
 use winit::keyboard::{KeyCode as WinitCode, PhysicalKey};
 
 use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};

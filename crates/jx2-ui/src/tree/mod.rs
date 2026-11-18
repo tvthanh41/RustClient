@@ -229,10 +229,7 @@ impl UiTree {
     /// control con được xếp vào đúng panel của nó thay vì dồn hết lên `[Main]`.
     fn normalize_component_hierarchy(&mut self) -> usize {
         // Chỉ chạy cho các layout có ít nhất một container bật layout engine.
-        let has_layout_engine = self
-            .arena
-            .iter()
-            .any(|w| w.props.contains("LayOut_Type"));
+        let has_layout_engine = self.arena.iter().any(|w| w.props.contains("LayOut_Type"));
         if !has_layout_engine {
             return 0;
         }
@@ -245,8 +242,7 @@ impl UiTree {
                 .arena
                 .iter()
                 .filter(|w| {
-                    w.id != wnd_main
-                        && w.name.to_ascii_lowercase().starts_with("layout_wnd")
+                    w.id != wnd_main && w.name.to_ascii_lowercase().starts_with("layout_wnd")
                 })
                 .map(|w| w.id)
                 .collect();
@@ -315,16 +311,18 @@ impl UiTree {
         if let Some(title_bar) = self.find("Layout_wndTitle") {
             for name in ["btnHelp", "btnClose", "txtTitle"] {
                 if let Some(child) = self.find(name) {
-                    let is_under_main = self
-                        .arena
-                        .get(child)
-                        .and_then(|w| w.parent)
-                        .is_some_and(|p| {
-                            self.arena
-                                .get(p)
-                                .is_some_and(|pw| pw.name.as_ref().eq_ignore_ascii_case("Main"))
-                        });
-                    if is_under_main && self.reparent(child, title_bar, ReparentFrame::ParentCoordinates) {
+                    let is_under_main =
+                        self.arena
+                            .get(child)
+                            .and_then(|w| w.parent)
+                            .is_some_and(|p| {
+                                self.arena
+                                    .get(p)
+                                    .is_some_and(|pw| pw.name.as_ref().eq_ignore_ascii_case("Main"))
+                            });
+                    if is_under_main
+                        && self.reparent(child, title_bar, ReparentFrame::ParentCoordinates)
+                    {
                         moved += 1;
                     }
                 }
@@ -334,16 +332,18 @@ impl UiTree {
         if let Some(ribbon) = self.find("Layout_wndRibbon") {
             for name in ["btnConfirm", "btnCancel"] {
                 if let Some(child) = self.find(name) {
-                    let is_under_main = self
-                        .arena
-                        .get(child)
-                        .and_then(|w| w.parent)
-                        .is_some_and(|p| {
-                            self.arena
-                                .get(p)
-                                .is_some_and(|pw| pw.name.as_ref().eq_ignore_ascii_case("Main"))
-                        });
-                    if is_under_main && self.reparent(child, ribbon, ReparentFrame::ParentCoordinates) {
+                    let is_under_main =
+                        self.arena
+                            .get(child)
+                            .and_then(|w| w.parent)
+                            .is_some_and(|p| {
+                                self.arena
+                                    .get(p)
+                                    .is_some_and(|pw| pw.name.as_ref().eq_ignore_ascii_case("Main"))
+                            });
+                    if is_under_main
+                        && self.reparent(child, ribbon, ReparentFrame::ParentCoordinates)
+                    {
                         moved += 1;
                     }
                 }

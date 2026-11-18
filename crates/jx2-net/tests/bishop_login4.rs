@@ -63,11 +63,7 @@ async fn live_bishop_login_header4() {
     println!(
         "role_count={} roles={:?}",
         roles.roles.len(),
-        roles
-            .roles
-            .iter()
-            .map(|r| r.name_str())
-            .collect::<Vec<_>>()
+        roles.roles.iter().map(|r| r.name_str()).collect::<Vec<_>>()
     );
 
     let create_name = env::var("BISHOP_CREATE_NAME").unwrap_or_else(|_| "rustabc".to_string());

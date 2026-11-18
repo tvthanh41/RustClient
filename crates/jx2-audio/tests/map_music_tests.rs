@@ -2,7 +2,7 @@
 
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
-use jx2_audio::map_music::{MUSIC_LIST_PATH, MusicTable};
+use jx2_audio::map_music::{MusicTable, MUSIC_LIST_PATH};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 
 const DATA_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original\data";
@@ -57,7 +57,10 @@ fn known_map_to_music_pairs() {
     }
 
     assert!(table.music_for_map(9_999).is_none(), "map lạ ⇒ None");
-    assert!(table.music_for_map(103).is_some(), "map 103 (Đông Hải) có nhạc");
+    assert!(
+        table.music_for_map(103).is_some(),
+        "map 103 (Đông Hải) có nhạc"
+    );
 }
 
 #[test]
@@ -86,9 +89,19 @@ fn every_distinct_music_hash_exists_in_music_pak_and_every_map_resolves() {
         hashes.len(),
         table.map_len()
     );
-    assert!(missing.is_empty(), "hash không có trong music.pak: {missing:?}");
-    assert!(unresolved.is_empty(), "map trỏ tới index không tồn tại: {unresolved:?}");
-    assert!(hashes.len() >= 15, "quá ít bài được tham chiếu: {}", hashes.len());
+    assert!(
+        missing.is_empty(),
+        "hash không có trong music.pak: {missing:?}"
+    );
+    assert!(
+        unresolved.is_empty(),
+        "map trỏ tới index không tồn tại: {unresolved:?}"
+    );
+    assert!(
+        hashes.len() >= 15,
+        "quá ít bài được tham chiếu: {}",
+        hashes.len()
+    );
 }
 
 #[test]

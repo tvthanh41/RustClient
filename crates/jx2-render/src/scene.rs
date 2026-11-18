@@ -175,8 +175,8 @@ impl WorldMapScene {
                 let hash = jx2_vfs::hash_bytes(&item.path_bytes);
                 if let Ok(data) = vfs.read_file_by_hash(hash) {
                     if let Ok(spr) = SprFile::parse(&data) {
-                        let frame_idx = (item.frame_index as usize)
-                            .min(spr.frame_count().saturating_sub(1));
+                        let frame_idx =
+                            (item.frame_index as usize).min(spr.frame_count().saturating_sub(1));
                         if let Ok(decoded) = spr.decode_frame(frame_idx) {
                             if decoded.width > 0 && decoded.height > 0 && !decoded.rgba.is_empty() {
                                 return (
@@ -209,7 +209,10 @@ impl WorldMapScene {
                 }
             } else if w > 0
                 && h > 0
-                && self.atlas.upload_tile(queue, key, w, h, &fallback_rgba).is_ok()
+                && self
+                    .atlas
+                    .upload_tile(queue, key, w, h, &fallback_rgba)
+                    .is_ok()
             {
                 uploaded_count += 1;
             }

@@ -19,5 +19,5 @@ pub mod atlas;
 pub mod renderer;
 
 pub use atlas::{build_glyph_atlas, GlyphAtlas, GlyphKey, GlyphSlot};
-pub use renderer::{build_text_vertices, GpuTextVertex, TextRenderer};
 pub use jx2_text::rich_text::{KeyHintStyle, KEY_HINT_PADDING};
+pub use renderer::{build_text_vertices, GpuTextVertex, TextRenderer};
