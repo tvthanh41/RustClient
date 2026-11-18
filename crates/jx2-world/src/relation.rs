@@ -18,6 +18,8 @@ pub const RELATION_RAW_PLAYER_CAMP_ZERO: u32 = 0x4;
 pub const RELATION_RAW_TARGET_DOING_5_6: u32 = 0x10;
 /// Raw `0x40`: kind-6 (dialoger/neutral) default gate result.
 pub const RELATION_RAW_KIND6_GATE_DEFAULT: u32 = 0x40;
+/// Raw `0x100`: kind-8 gate default (VA 0x0049402f).
+pub const RELATION_RAW_KIND8_GATE_DEFAULT: u32 = 0x100;
 /// Raw `0x8`: target kind 13 with monster/NPC viewer.
 pub const RELATION_RAW_KIND13_MONSTER_VIEWER: u32 = 0x8;
 /// Raw `0x2000`: target kind 13 with other viewer kind.
@@ -494,10 +496,48 @@ where
         };
     }
 
-    // Remaining team/PK/duel/tong branches stay conservative unknown (`TODO(FEAT-11-06-35)`).
-    RelationOutcome::ConservativeUnknown {
-        reason: "beyond Task-34 scope; Task-11-06-35 owns continuation",
+    // Preserve the Rust unknown-kind sentinel before applying the binary's tail gates.
+    if resolved_viewer.kind == NpcKind::Unknown || resolved_target.kind == NpcKind::Unknown {
+        return RelationOutcome::ConservativeUnknown {
+            reason: "unobserved resolved kind; non-player tail requires known kinds",
+        };
     }
+
+    // VA 0x00493ddd..0x00493ea1 / 0x0049402f: non-player tail block on resolved kinds.
+    // TODO(FEAT-11-06-35): team/PK/mode/arg3 Rust inputs not yet wired
+    // (U35-1..U35-5 in docs/evidence/social-relation-predicates.md#remaining-unknowns).
+    if resolved_viewer_kind_raw == 5 && resolved_target_kind_raw == 5 {
+        return RelationOutcome::ConservativeUnknown {
+            reason: "beyond Task-34 scope; Task-11-06-35 owns continuation",
+        };
+    }
+    match resolved_viewer_kind_raw {
+        7 | 12 if (0..=4).contains(&resolved_target_kind_raw) => {
+            return RelationOutcome::ConservativeUnknown {
+                reason: "conditional peace entry owned by Task-11-06-36",
+            };
+        }
+        0..=4 if !(0..=4).contains(&resolved_target_kind_raw) => {
+            return RelationOutcome::ConservativeUnknown {
+                reason: "conditional peace entry owned by Task-11-06-36",
+            };
+        }
+        7 | 12 | 0..=4 => {}
+        _ if resolved_viewer_kind_raw == 8 || resolved_target_kind_raw == 8 => {
+            return RelationOutcome::Raw(RelationRaw(if resolved_target_doing_5_or_6 {
+                RELATION_RAW_TARGET_DOING_5_6
+            } else {
+                RELATION_RAW_KIND8_GATE_DEFAULT
+            }));
+        }
+        _ => {}
+    }
+    // VA 0x00493ea1: ordinary tail gate (target doing 5/6 -> 0x10, else 0x1).
+    RelationOutcome::Raw(RelationRaw(if resolved_target_doing_5_or_6 {
+        RELATION_RAW_TARGET_DOING_5_6
+    } else {
+        RELATION_RAW_OBSERVED_NEUTRAL
+    }))
 }
 
 #[cfg(test)]
