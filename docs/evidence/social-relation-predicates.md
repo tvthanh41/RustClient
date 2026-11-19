@@ -250,6 +250,20 @@ The direct-literal lead and the opcode direction are resolved. U-36-1 still need
 
 **Next discriminating observations:** For U-36-1, correlate the NPC identity from server `0x004e27d1` with `0x24` and later updates, and read client `+0x39a5` after initialization, after each matching update, and following removal and reuse. For U-36-2, use one observer and a remote player with a bound counterpart. Change the remote primary PK mode while it stays in view, and correlate any `0x24` or `0x34` update with the client NPC `+0x211` and the actual player DWORD read by `0x0053c4b0`. The two values must be tested independently before a packet-only Rust contract can be approved.
 
+## Addendum (2026-11-19): U-36-1 statically resolved — client peace-byte writer trace
+
+**Used by:** TASK-11-06-36 — blocker check. New evidence file: [task-36-peace-byte-writer-trace.md](task-36-peace-byte-writer-trace.md).
+
+1. **Observed (writer census):** Full-image objdump scan (`objdump -d -M intel C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`, `Select-String -Pattern "0x39a5"`) and the literal byte scan of the file image (`A5 39 00 00`) agree: the complete write set of client NPC `+0x39a5` — the byte the peace block at `0x00493edd` reads at `0x00493ee0` (viewer slot) and `0x00493eee` (target slot) — is two zero stores: `0x0049bb33` (construction path `0x0049b9c0`) and `0x0049bed7` (template apply `0x0049bec0`). The other `+0x39a5` operands in the image are the two peace-block reads and the two `mov edx,0x39a5` stack-offset immediates at `0x00f6d848`/`0x013185db` (readers of the pushed constant, per the stack-offset derivation above). Extended displacement scans cover `0x39a5`/`0x39a4`/`0x39a3`/`0x39a2`; the only wider-store hits near the byte are `+0x39a0`/`+0x39a4` stores on other paths and none write byte 0x39a5.
+2. **Observed (lifecycle):** Spawn zeroes the byte (`0x0049b9c0` → `0x0049bb33`); template apply zeroes again (`0x0049bec0` → `0x0049bed7`); the removal path (`0x0049bff0`, nearby `0x0049c5d7`/`0x0049c5e4`) and the `+0x39a4` setter at `0x004ac555` do not touch byte `0x39a5`. No writer sets it nonzero on any traced path, so the byte is 0 through spawn and reuse.
+3. **Observed (dump corroboration):** The minidump records all 127 live NPC objects with `+0x39a5 == 0` (observation 2 of addendum 2026-11-18).
+4. **Correlation premise resolved:** The remote player's PK mode lives on the player object's `+0x5da0` sub-object and reaches the client through the 0x3A/0x24/0x34 sync paths; no path writes client NPC `+0x39a5`. The peace block reads no PK mode — only the `+0x39a5` bytes — so the remote-player-PK-mode correlation the live observation asked for cannot exist on this client build.
+5. **Disposition:** U-36-1 closed with a `byte ≡ 0` disposition: the peace routes read 0 on both sides and cannot fire from the client. The Rust `RelationContext::{viewer_peace, target_peace}` inputs keep the conservative `ConservativeUnknown` contract (absent input → unknown), which stays the correct behavior. U-36-2 remains unchanged (other route entries, not resolved by this trace). No runtime was executed; the disposition is static.
+
 ## Addendum (2026-11-19): Conditional-peace evidence ownership
 
 [TASK-20-02](../tasks/FEAT-20/Task-20-02.md) owns U-36-1, U-36-2, and the conditional-peace result wherever this file assigns that result to Task 36. The producer boundaries for the other social predicates remain as listed in the entry inventory. This ownership update adds no observation about the unresolved inputs.
+
+## Addendum (2026-11-19): Restore conditional-peace ownership to FEAT-11
+
+[TASK-11-06-36](../tasks/FEAT-11/Task-11-06-36.md) owns U-36-1, U-36-2, and the shared conditional-peace result. This supersedes the previous ownership addendum. [TASK-11-06-52](../tasks/FEAT-11/Task-11-06-52.md) and [TASK-11-06-53](../tasks/FEAT-11/Task-11-06-53.md) require that result for their flag and mode routes. The early kind-13 player route requires the counterpart binding owned by [TASK-11-06-51](../tasks/FEAT-11/Task-11-06-51.md). The prior artifact observations and unresolved questions still stand.

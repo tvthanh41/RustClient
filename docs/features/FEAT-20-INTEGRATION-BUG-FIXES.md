@@ -1,6 +1,8 @@
 # FEAT-20: Fix Bug Tích Hợp & Sự Cố Hạ Tầng
 ## Integration Bug Registry — crash/flaky/edge-case phát hiện ngoài scope task hiện tại
 
+Schedule FEAT-20 work after all other features are complete. A fix needed to meet another feature's acceptance criteria or complete one of its prerequisite tasks stays with that feature. Track an issue in FEAT-20 only if the owning feature can be completed before the fix is made.
+
 > **Metadata:**
 > - **Mã tính năng:** `FEAT-20`
 > - **Mức độ ưu tiên:** `P1 (chặn CI & độ tin cậy)` — bug ở đây thường không chặn tính năng mới nhưng phá "test xanh"

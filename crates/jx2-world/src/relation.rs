@@ -161,7 +161,7 @@ pub fn display_category_for_raw(raw: u32) -> RelationDisplay {
 /// Optional relation context inputs.
 ///
 /// Peace bytes (`viewer_peace`, `target_peace`) are carried for provenance;
-/// downstream conditional peace is tracked by `TODO(FEAT-20-02)`.
+/// downstream conditional peace is tracked by `TODO(FEAT-11-06-36)`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RelationContext {
     pub viewer_peace: Option<bool>,
@@ -205,7 +205,7 @@ const RAW_DOING_6: u8 = 6;
 ///
 /// Note: `current_camp` is not read by `KNpcSet::GetRelation` (it evaluates `camp`).
 /// Unmodeled team, PK/flag, and peace branches remain conservative unknown
-/// pending planned tasks (`TODO(FEAT-11-06-50)` and `TODO(FEAT-20-02)`).
+/// pending planned tasks (`TODO(FEAT-11-06-50)` and `TODO(FEAT-11-06-36)`).
 #[must_use]
 pub fn evaluate_verified_prefix(
     viewer: Option<&WorldEntity>,
@@ -238,7 +238,7 @@ where
 /// pet/master links and applying custom camp rules.
 ///
 /// Unmodeled team, PK/flag, and peace branches remain conservative unknown
-/// pending planned tasks (`TODO(FEAT-11-06-50)` and `TODO(FEAT-20-02)`).
+/// pending planned tasks (`TODO(FEAT-11-06-50)` and `TODO(FEAT-11-06-36)`).
 #[must_use]
 pub fn evaluate_verified_prefix_with_lookup<'a, F>(
     viewer: Option<&'a WorldEntity>,
@@ -474,7 +474,7 @@ where
             RELATION_RAW_PLAYER_CAMP_ZERO
         }));
     }
-    // Custom result 8 enters conditional peace (`TODO(FEAT-20-02)`).
+    // Custom result 8 enters conditional peace (`TODO(FEAT-11-06-36)`).
     if lookup_result == 8 {
         return RelationOutcome::ConservativeUnknown {
             reason: "conditional peace block owned by Task-11-06-36",
@@ -489,7 +489,7 @@ where
         }
         return RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_GATE_DEFAULT));
     }
-    // Player viewer vs monster/NPC target enters conditional peace (`TODO(FEAT-20-02)`).
+    // Player viewer vs monster/NPC target enters conditional peace (`TODO(FEAT-11-06-36)`).
     if resolved_viewer_kind_raw == 5 && (0..=4).contains(&resolved_target_kind_raw) {
         return RelationOutcome::ConservativeUnknown {
             reason: "conditional peace entry owned by Task-11-06-36",

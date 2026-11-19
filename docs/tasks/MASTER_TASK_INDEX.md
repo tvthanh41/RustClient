@@ -18,7 +18,7 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-08** | Typography, TCVN3 & Rich-Text | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
 | **FEAT-09** | SFX Audio System & BGM Streamer | 4 | 4 | 0 | 0 | [`docs/tasks/FEAT-09/INDEX.md`](FEAT-09/INDEX.md) |
 | **FEAT-10** | DawnUI Widget Framework (57 controls) | 14 | 14 | 0 | 0 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) |
-| **FEAT-11** | World Entity Simulation & State Machine | 79 | 69 | 0 | 10 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) |
+| **FEAT-11** | World Entity Simulation & State Machine | 80 | 69 | 0 | 11 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) |
 | **FEAT-12** | Movement, A* Pathfinding & Latency Compensation | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-12/INDEX.md` (Pending initialization) |
 | **FEAT-13** | Combat, Martial Arts Skills & Missiles | 7 | 0 | 0 | 7 | `docs/tasks/FEAT-13/INDEX.md` (Pending initialization) |
 | **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 6 | 0 | 0 | 6 | `docs/tasks/FEAT-14/INDEX.md` (Pending initialization) |
@@ -27,5 +27,5 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-17** | Chat Channels, Guilds, Parties & Trading | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-17/INDEX.md` (Pending initialization) |
 | **FEAT-18** | Lua Scripting VM & SmartEsc Hotkeys | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-18/INDEX.md` (Pending initialization) |
 | **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-19/INDEX.md` (Pending initialization) |
-| **FEAT-20** | Integration Bug Fixes & Infrastructure | 2 | 0 | 1 | 1 | [`docs/tasks/FEAT-20/INDEX.md`](FEAT-20/INDEX.md) |
+| **FEAT-20** | Integration Bug Fixes & Infrastructure | 1 | 0 | 1 | 0 | [`docs/tasks/FEAT-20/INDEX.md`](FEAT-20/INDEX.md) |
 | **TOTAL** | **20 Major Subsystems** | **195** | **141** | **1** | **53** | |
