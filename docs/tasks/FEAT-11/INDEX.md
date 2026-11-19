@@ -112,6 +112,6 @@ Counts include primary tasks and sub-tasks owned by this feature.
 
 ## Dependency and ownership navigation
 
-[TASK-11-06-36](Task-11-06-36.md) owns conditional peace. Task 50 owns the social relation input plan. The shared `relation.rs` implementation sequence is 11-06-51 -> 11-06-36 -> 11-06-52 -> 11-06-53. Task 34's prerequisites 11-04-01 -> 11-06-44 -> 11-06-45 -> 11-06-46 are complete (11-04-02 is independent). Application integration remains in Task 07.
+[TASK-11-06-36](Task-11-06-36.md) owns conditional peace. Task 50 owns the social relation input plan. The shared `relation.rs` implementation sequence is 11-06-51 -> 11-06-36 -> 11-06-52 -> 11-06-53; [TASK-11-06-06](Task-11-06-06.md) also depends on 11-06-51 for the verified local counterpart and team-roster producer. Task 34's prerequisites 11-04-01 -> 11-06-44 -> 11-06-45 -> 11-06-46 are complete (11-04-02 is independent). Application integration remains in Task 07.
 
 Visual-bridge dependencies and unknown ownership: [Task-11-06 parent plan](Task-11-06.md#4-inherited-unknown-and-todo-ownership). Application integration: [Task-11-07](Task-11-07.md). Follow each task's dependencies and the repository's approval gates before execution.
