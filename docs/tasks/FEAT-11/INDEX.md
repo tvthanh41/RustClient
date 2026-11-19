@@ -6,9 +6,9 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 80 | 69 | 0 | 11 |
+| 79 | 69 | 0 | 10 |
 
-Counts include primary tasks and sub-tasks. Update existing rows/counts; do not append task results, review summaries, test output, or status histories.
+Counts include primary tasks and sub-tasks owned by this feature. Transferred rows provide navigation to the feature that counts the work.
 
 ## Primary tasks
 
@@ -91,7 +91,7 @@ Counts include primary tasks and sub-tasks. Update existing rows/counts; do not 
 | [TASK-11-06-33](Task-11-06-33.md) | Pet/master and linked-entity relations | [x] Completed |
 | [TASK-11-06-34](Task-11-06-34.md) | Custom-camp and remaining kind routing | [x] Completed |
 | [TASK-11-06-35](Task-11-06-35.md) | Verified non-player relation tail | [x] Completed |
-| [TASK-11-06-36](Task-11-06-36.md) | Conditional peace and relation-tail coverage | [ ] Planned |
+| [TASK-11-06-36](Task-11-06-36.md) | Conditional peace and relation-tail coverage | Closed by transfer to [TASK-20-02](../FEAT-20/Task-20-02.md) |
 | [TASK-11-06-37](Task-11-06-37.md) | Stale master generation preservation | [x] Completed |
 | [TASK-11-06-38](Task-11-06-38.md) | Kind-4 packet identity wiring | [x] Completed |
 | [TASK-11-06-39](Task-11-06-39.md) | Kind-14 packet identity prerequisites | [x] Completed |
@@ -112,6 +112,6 @@ Counts include primary tasks and sub-tasks. Update existing rows/counts; do not 
 
 ## Dependency and ownership navigation
 
-Task 36 owns conditional peace. Task 50 owns the social relation input plan. Tasks 36 -> 51 -> 52 -> 53 are sequenced for shared `relation.rs` edits. Task 34's prerequisites 11-04-01 -> 11-06-44 -> 11-06-45 -> 11-06-46 are complete (11-04-02 is independent). Application integration remains in Task 07.
+[TASK-20-02](../FEAT-20/Task-20-02.md) owns conditional peace. Task 50 owns the social relation input plan. The shared `relation.rs` sequence is TASK-20-02 -> 11-06-51 -> 11-06-52 -> 11-06-53. Task 34's prerequisites 11-04-01 -> 11-06-44 -> 11-06-45 -> 11-06-46 are complete (11-04-02 is independent). Application integration remains in Task 07.
 
 Visual-bridge dependencies and unknown ownership: [Task-11-06 parent plan](Task-11-06.md#4-inherited-unknown-and-todo-ownership). Application integration: [Task-11-07](Task-11-07.md). Follow each task's dependencies and the repository's approval gates before execution.
