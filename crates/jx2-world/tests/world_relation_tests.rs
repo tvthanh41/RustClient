@@ -154,6 +154,7 @@ fn relation_branches_preserve_verified_values() {
     let peace_ctx = RelationContext {
         viewer_peace: Some(true),
         target_peace: Some(false),
+        team_shortcut: None,
     };
     assert!(matches!(
         evaluate_verified_prefix(Some(&viewer), Some(&target), &peace_ctx),
@@ -316,6 +317,7 @@ fn pet_nonplayer_and_player_camp_zero_branches_match_binary() {
     let peace_set = RelationContext {
         viewer_peace: Some(true),
         target_peace: Some(true),
+        team_shortcut: None,
     };
 
     // Non-player viewer vs `Pet` target (`VA 0x00493521 -> 0x00493ea1`):
@@ -506,6 +508,7 @@ fn peace_bytes_do_not_override_kind6_gate_or_fabricate_neutral() {
         let ctx = RelationContext {
             viewer_peace,
             target_peace,
+            team_shortcut: None,
         };
         let label = format!("peace = ({viewer_peace:?}, {target_peace:?})");
 

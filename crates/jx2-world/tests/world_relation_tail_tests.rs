@@ -201,12 +201,16 @@ fn social_relation_predicates_preserve_precedence() {
     sync.handle_packet(&mut world, &pair_packet(-1), 5);
     world.get_mut(target9).expect("kind-9 target").doing = NpcDoing::Stand;
     assert!(world.set_local_player(viewer5));
-    for (viewer, target) in [(viewer9, target9), (viewer5, target5)] {
-        assert_eq!(
-            world.evaluate_relation(Some(viewer), Some(target), &ctx),
-            RelationOutcome::ConservativeUnknown {
-                reason: "task35 team/flag predicates own precedence when local controller exists",
-            }
-        );
-    }
+    assert_eq!(
+        world.evaluate_relation(Some(viewer9), Some(target9), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x1)),
+        "ordinary 0x24 VerifiedAbsent viewer reaches non-player tail"
+    );
+    assert_eq!(
+        world.evaluate_relation(Some(viewer5), Some(target5), &ctx),
+        RelationOutcome::ConservativeUnknown {
+            reason: "viewer counterpart provenance unavailable before rows 3-5",
+        },
+        "unverified set_local_player viewer stays ConservativeUnknown"
+    );
 }

@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 
 use crate::entity::{EntityKey, LinkedEntityRef, NpcKind, WorldEntity};
+use crate::team::TeamMembership;
 
 /// Raw `0x2`: self relation.
 pub const RELATION_RAW_SELF: u32 = 0x2;
@@ -162,18 +163,38 @@ pub fn display_category_for_raw(raw: u32) -> RelationDisplay {
 ///
 /// Peace bytes (`viewer_peace`, `target_peace`) are carried for provenance;
 /// downstream conditional peace is tracked by `TODO(FEAT-11-06-36)`.
+/// `team_shortcut` carries caller `arg3` for the row-3 pre-lookup team shortcut.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RelationContext {
     pub viewer_peace: Option<bool>,
     pub target_peace: Option<bool>,
+    pub team_shortcut: Option<bool>,
 }
 
 impl RelationContext {
-    /// Context with no observed peace bytes.
+    /// Context with no observed peace bytes or `team_shortcut`.
     #[must_use]
     pub fn without_peace() -> Self {
         Self::default()
     }
+
+    /// Sets explicit caller `team_shortcut` (`arg3`) on this context.
+    #[must_use]
+    pub fn with_team_shortcut(mut self, enabled: bool) -> Self {
+        self.team_shortcut = Some(enabled);
+        self
+    }
+}
+
+/// Resolved viewer counterpart and roster membership view (`0x0048eee0` + `0x0055ad90`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewerCounterpartView {
+    Bound {
+        slot_index: u32,
+        target_membership: TeamMembership,
+    },
+    VerifiedAbsent,
+    Unavailable,
 }
 
 /// Result of relation evaluation.
@@ -203,9 +224,10 @@ const RAW_DOING_6: u8 = 6;
 
 /// Evaluates relation between viewer and target entities without world lookup.
 ///
+/// Assumes no viewer player counterpart (`ViewerCounterpartView::VerifiedAbsent`).
 /// Note: `current_camp` is not read by `KNpcSet::GetRelation` (it evaluates `camp`).
-/// Unmodeled team, PK/flag, and peace branches remain conservative unknown
-/// pending planned tasks (`TODO(FEAT-11-06-50)` and `TODO(FEAT-11-06-36)`).
+/// Unmodeled PK/flag, mode, and peace branches remain conservative unknown
+/// pending planned tasks (`TODO(FEAT-11-06-36)`, `TODO(FEAT-11-06-52)`, `TODO(FEAT-11-06-53)`).
 #[must_use]
 pub fn evaluate_verified_prefix(
     viewer: Option<&WorldEntity>,
@@ -213,7 +235,14 @@ pub fn evaluate_verified_prefix(
     ctx: &RelationContext,
 ) -> RelationOutcome {
     let empty_table = CustomCampTable::new();
-    evaluate_verified_prefix_with_lookup(viewer, target, ctx, |_| None, &empty_table, false)
+    evaluate_verified_prefix_with_lookup(
+        viewer,
+        target,
+        ctx,
+        |_| None,
+        &empty_table,
+        |_, _| ViewerCounterpartView::VerifiedAbsent,
+    )
 }
 
 #[inline]
@@ -235,21 +264,28 @@ where
 }
 
 /// Evaluates relation between viewer and target entities, resolving
-/// pet/master links and applying custom camp rules.
+/// pet/master links, viewer counterpart/team provenance (rows 3 and 8),
+/// and custom camp rules.
 ///
-/// Unmodeled team, PK/flag, and peace branches remain conservative unknown
-/// pending planned tasks (`TODO(FEAT-11-06-50)` and `TODO(FEAT-11-06-36)`).
+/// Row 3 requires `ctx.team_shortcut == Some(true)`, resolved kinds 5 vs 5, and a
+/// bound viewer counterpart (`ViewerCounterpartView::Bound`, any `slot_index`)
+/// whose roster hits `resolved_target.dw_id`. Row 8 (post-custom-camp PvP) requires
+/// `slot_index == 1` and a verified hit on that counterpart's roster.
+/// Unmodeled pre-lookup target flags, PK/mode, and conditional peace remain
+/// conservative unknown pending planned tasks
+/// (`TODO(FEAT-11-06-36)`, `TODO(FEAT-11-06-52)`, `TODO(FEAT-11-06-53)`).
 #[must_use]
-pub fn evaluate_verified_prefix_with_lookup<'a, F>(
+pub fn evaluate_verified_prefix_with_lookup<'a, F, C>(
     viewer: Option<&'a WorldEntity>,
     target: Option<&'a WorldEntity>,
-    _ctx: &RelationContext,
+    ctx: &RelationContext,
     lookup: F,
     custom_table: &CustomCampTable,
-    has_local_controller: bool,
+    counterpart_view: C,
 ) -> RelationOutcome
 where
     F: Fn(EntityKey) -> Option<&'a WorldEntity>,
+    C: Fn(&WorldEntity, &WorldEntity) -> ViewerCounterpartView,
 {
     let (viewer, target) = match (viewer, target) {
         (Some(viewer), Some(target)) => (viewer, target),
@@ -450,10 +486,64 @@ where
         }
     }
 
-    // When local controller exists, team/flag predicates take precedence (`TODO(FEAT-11-06-50)`).
-    if has_local_controller {
+    let viewer_counterpart = counterpart_view(resolved_viewer, resolved_target);
+
+    // Row 3 (VA 0x0049396d..0x004939c7 -> 0x00493f35): pre-lookup team shortcut.
+    // Requires caller arg3 (`team_shortcut == Some(true)`), resolved kinds 5 vs 5, and a verified
+    // viewer counterpart (any slot). Known miss falls through; unavailable arg3/roster stays conservative.
+    if resolved_viewer_kind_raw == 5 && resolved_target_kind_raw == 5 {
+        match viewer_counterpart {
+            ViewerCounterpartView::Bound {
+                target_membership, ..
+            } => match ctx.team_shortcut {
+                Some(true) => match target_membership {
+                    TeamMembership::Member => {
+                        return RelationOutcome::Raw(RelationRaw(
+                            if resolved_target_doing_5_or_6 {
+                                RELATION_RAW_TARGET_DOING_5_6
+                            } else {
+                                RELATION_RAW_PLAYER_CAMP_ZERO
+                            },
+                        ));
+                    }
+                    TeamMembership::NotMember => {}
+                    TeamMembership::Unavailable => {
+                        return RelationOutcome::ConservativeUnknown {
+                            reason: "viewer team roster unavailable for row-3 team shortcut",
+                        };
+                    }
+                },
+                Some(false) => {}
+                None => match target_membership {
+                    TeamMembership::NotMember => {}
+                    TeamMembership::Member | TeamMembership::Unavailable => {
+                        return RelationOutcome::ConservativeUnknown {
+                            reason:
+                                "caller team_shortcut (arg3) unavailable for row-3 team shortcut",
+                        };
+                    }
+                },
+            },
+            ViewerCounterpartView::VerifiedAbsent => {}
+            ViewerCounterpartView::Unavailable => {
+                return RelationOutcome::ConservativeUnknown {
+                    reason: "viewer counterpart provenance unavailable before rows 3-5",
+                };
+            }
+        }
+    } else if matches!(viewer_counterpart, ViewerCounterpartView::Unavailable) {
         return RelationOutcome::ConservativeUnknown {
-            reason: "task35 team/flag predicates own precedence when local controller exists",
+            reason: "viewer counterpart provenance unavailable before rows 4-5",
+        };
+    }
+
+    // Rows 4-5 (VA 0x004939c7..0x00493a05): pre-lookup target flags 0x40000 / 0x8000000.
+    // Owned by TASK-11-06-52 (`TODO(FEAT-11-06-52)`). Keep precedence conservative when set.
+    if matches!(viewer_counterpart, ViewerCounterpartView::Bound { .. })
+        && (resolved_target.entity_flags & (0x0004_0000 | 0x0800_0000)) != 0
+    {
+        return RelationOutcome::ConservativeUnknown {
+            reason: "pre-lookup target flags 0x40000/0x8000000 owned by Task-11-06-52",
         };
     }
 
@@ -504,9 +594,35 @@ where
     }
 
     // VA 0x00493ddd..0x00493ea1 / 0x0049402f: non-player tail block on resolved kinds.
-    // TODO(FEAT-11-06-50): team/PK/mode/arg3 Rust inputs not yet wired
-    // (U35-1..U35-5 in docs/evidence/social-relation-predicates.md#remaining-unknowns).
+    // Row 8 (VA 0x00493a90..0x00493aea -> 0x00493ffd): PvP team shortcut (nonzero camps).
+    // No arg3 test; requires viewer counterpart in local slot 1 (`[viewer+0xf4] == 1`) and a
+    // verified hit on that same counterpart's roster.
     if resolved_viewer_kind_raw == 5 && resolved_target_kind_raw == 5 {
+        if let ViewerCounterpartView::Bound {
+            slot_index: 1,
+            target_membership,
+        } = viewer_counterpart
+        {
+            match target_membership {
+                TeamMembership::Member => {
+                    return RelationOutcome::Raw(RelationRaw(if resolved_target_doing_5_or_6 {
+                        RELATION_RAW_TARGET_DOING_5_6
+                    } else {
+                        RELATION_RAW_PLAYER_CAMP_ZERO
+                    }));
+                }
+                TeamMembership::NotMember => {
+                    return RelationOutcome::ConservativeUnknown {
+                        reason: "row-9 PK and rows 10-12 mode predicates owned by downstream tasks",
+                    };
+                }
+                TeamMembership::Unavailable => {
+                    return RelationOutcome::ConservativeUnknown {
+                        reason: "local viewer team roster unavailable for row-8 PvP team check",
+                    };
+                }
+            }
+        }
         return RelationOutcome::ConservativeUnknown {
             reason: "beyond Task-34 scope; Task-11-06-35 owns continuation",
         };

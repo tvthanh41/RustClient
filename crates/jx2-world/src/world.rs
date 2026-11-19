@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use slotmap::SlotMap;
 
@@ -16,6 +16,10 @@ use crate::region::KRegion;
 use crate::relation::CustomCampTable;
 use crate::skill::SkillTable;
 use crate::subworld::KSubWorld;
+use crate::team::{
+    CounterpartLookup, LocalTeamState, PlayerCounterpart, TeamMembership,
+    NPC_FLAG_TEAM_SNAPSHOT_BIT,
+};
 use crate::template::NpcTemplateTable;
 
 /// Origin of a position change, which selects the handover semantics.
@@ -47,6 +51,9 @@ pub struct WorldState {
     pub skills: SkillTable,
     pub subworld: KSubWorld,
     pub local_player: Option<EntityKey>,
+    local_counterpart: Option<PlayerCounterpart>,
+    verified_absent_counterparts: HashSet<EntityKey>,
+    local_team: LocalTeamState,
     // Image-global table VA 0x00a64e8c: full-image query/update refs 0x00493a19/0x004ed4c4.
     // NPC removal resets entity input (0x00494682 -> 0x0048eec5), not this shared table.
     // Keep pairs across removal/0x22; Task 46 records the static lifecycle evidence and limits.
@@ -63,6 +70,9 @@ impl WorldState {
             skills: SkillTable::empty(),
             subworld: KSubWorld::new(0),
             local_player: None,
+            local_counterpart: None,
+            verified_absent_counterparts: HashSet::new(),
+            local_team: LocalTeamState::Unowned,
             custom_camps: CustomCampTable::new(),
         }
     }
@@ -388,7 +398,9 @@ impl WorldState {
     pub fn sync_world(&mut self, subworld_id: u32, region_id: u32, weather: u8) {
         self.entities.clear();
         self.by_dw_id.clear();
+        self.verified_absent_counterparts.clear();
         self.local_player = None;
+        self.local_counterpart = None;
         self.subworld.reset(subworld_id, weather);
 
         let center = RegionCoord::from_region_id(region_id);
@@ -481,10 +493,8 @@ impl WorldState {
     }
 
     /// Evaluates relation for `viewer` and `target` using generation-safe world
-    /// entity lookups for pet/master and linked-entity substitution, plus custom-camp routes.
-    ///
-    /// When a local controller exists, unmodeled `Task-11-06-35` team/flag predicates own
-    /// precedence and numeric custom conclusions stay unknown.
+    /// entity lookups for pet/master and linked-entity substitution, custom-camp routes,
+    /// the resolved viewer's counterpart/team provenance, and `RelationContext::team_shortcut`.
     #[must_use]
     pub fn evaluate_relation(
         &self,
@@ -498,8 +508,139 @@ impl WorldState {
             ctx,
             |key| self.get(key),
             &self.custom_camps,
-            self.local_player.is_some(),
+            |resolved_viewer, resolved_target| {
+                self.viewer_counterpart_view(resolved_viewer, resolved_target)
+            },
         )
+    }
+
+    /// Records that `key` was created by a traced path with no player counterpart (ordinary `0x24`,
+    /// VA `0x004e318b`), unless `key` is already bound as the local player.
+    pub fn mark_counterpart_verified_absent(&mut self, key: EntityKey) {
+        if self.entities.contains_key(key)
+            && self.local_player != Some(key)
+            && self.local_counterpart.is_none_or(|cp| cp.entity_key != key)
+        {
+            self.verified_absent_counterparts.insert(key);
+        }
+    }
+
+    /// Binds the ordinary `0x23` local player counterpart (slot `1`, VA `0x004e2a90 -> 0x00495660`)
+    /// after verifying live `key` matches `expected_dw_id`. Retains an existing `local_team` only
+    /// when owned by the same `expected_dw_id`; otherwise initializes a confirmed-inactive roster.
+    pub fn bind_local_player_counterpart(&mut self, key: EntityKey, expected_dw_id: u32) -> bool {
+        let Some(entity) = self.entities.get(key) else {
+            return false;
+        };
+        if entity.dw_id != expected_dw_id {
+            return false;
+        }
+        self.local_player = Some(key);
+        self.verified_absent_counterparts.remove(&key);
+        self.local_counterpart = Some(PlayerCounterpart {
+            slot_index: 1,
+            entity_key: key,
+            dw_id: expected_dw_id,
+        });
+        if self.local_team.owner_dw_id() != Some(expected_dw_id) {
+            self.local_team = LocalTeamState::new_inactive(expected_dw_id);
+        }
+        true
+    }
+
+    /// Clears the live local counterpart binding (and optionally drops team ownership on identity
+    /// replacement or teardown).
+    pub fn unbind_local_player_counterpart(&mut self, clear_team: bool) {
+        self.local_player = None;
+        self.local_counterpart = None;
+        if clear_team {
+            self.local_team = LocalTeamState::Unowned;
+        }
+    }
+
+    /// Applies one decoded `0x39` (`S2cTeamSync`) event to the verified live local counterpart.
+    pub fn apply_team_sync(&mut self, sub_cmd: u8, payload: &[u8]) {
+        let Some(cp) = self.local_counterpart else {
+            return;
+        };
+        let Some(owner_flags) = self
+            .entities
+            .get(cp.entity_key)
+            .filter(|entity| entity.dw_id == cp.dw_id)
+            .map(|entity| entity.entity_flags)
+        else {
+            self.local_counterpart = None;
+            return;
+        };
+        let result = self
+            .local_team
+            .apply_sync(cp.dw_id, owner_flags, sub_cmd, payload);
+        if result.set_owner_flag_2000 {
+            if let Some(entity) = self.entities.get_mut(cp.entity_key) {
+                entity.entity_flags |= NPC_FLAG_TEAM_SNAPSHOT_BIT;
+            }
+        }
+    }
+
+    /// Returns verified counterpart provenance for `key` (consumed by relation rows 3-5, 8, and
+    /// downstream TASK-11-06-36 / TASK-11-06-52 / TASK-11-06-06).
+    #[must_use]
+    pub fn counterpart_for(&self, key: EntityKey) -> CounterpartLookup {
+        let Some(entity) = self.entities.get(key) else {
+            return CounterpartLookup::Unavailable;
+        };
+        if let Some(cp) = self.local_counterpart {
+            if cp.entity_key == key && cp.dw_id == entity.dw_id {
+                return CounterpartLookup::Bound(cp);
+            }
+        }
+        if self.verified_absent_counterparts.contains(&key) {
+            CounterpartLookup::VerifiedAbsent
+        } else {
+            CounterpartLookup::Unavailable
+        }
+    }
+
+    /// Queries the live local counterpart's team roster for `target_dw_id`.
+    #[must_use]
+    pub fn local_team_membership(&self, target_dw_id: u32) -> TeamMembership {
+        let Some(cp) = self.local_counterpart else {
+            return TeamMembership::Unavailable;
+        };
+        if self
+            .entities
+            .get(cp.entity_key)
+            .is_none_or(|entity| entity.dw_id != cp.dw_id)
+        {
+            return TeamMembership::Unavailable;
+        }
+        self.local_team.query_member(cp.dw_id, target_dw_id)
+    }
+
+    /// Read-only view of local team roster state (for diagnostics and downstream consumers).
+    #[must_use]
+    pub fn local_team_state(&self) -> &LocalTeamState {
+        &self.local_team
+    }
+
+    #[must_use]
+    pub(crate) fn viewer_counterpart_view(
+        &self,
+        resolved_viewer: &WorldEntity,
+        resolved_target: &WorldEntity,
+    ) -> crate::relation::ViewerCounterpartView {
+        match self.counterpart_for(resolved_viewer.key) {
+            CounterpartLookup::Bound(cp) => crate::relation::ViewerCounterpartView::Bound {
+                slot_index: cp.slot_index,
+                target_membership: self
+                    .local_team
+                    .query_member(cp.dw_id, resolved_target.dw_id),
+            },
+            CounterpartLookup::VerifiedAbsent => {
+                crate::relation::ViewerCounterpartView::VerifiedAbsent
+            }
+            CounterpartLookup::Unavailable => crate::relation::ViewerCounterpartView::Unavailable,
+        }
     }
 
     /// Returns a borrow of the shared ordered-pair custom-camp lookup.
@@ -585,8 +726,16 @@ impl WorldState {
     ///
     /// If the removed entity is currently designated as `local_player`, `self.local_player` is reset to `None`.
     pub fn remove_entity(&mut self, key: EntityKey) -> Option<WorldEntity> {
+        self.verified_absent_counterparts.remove(&key);
         if Some(key) == self.local_player {
             self.local_player = None;
+        }
+        if self
+            .local_counterpart
+            .is_some_and(|cp| cp.entity_key == key)
+        {
+            self.local_counterpart = None;
+            self.local_team = LocalTeamState::Unowned;
         }
         if let Some(entity) = self.entities.remove(key) {
             self.by_dw_id.remove(&entity.dw_id);
@@ -612,6 +761,14 @@ impl WorldState {
     pub fn set_local_player(&mut self, key: EntityKey) -> bool {
         if self.entities.contains_key(key) {
             self.local_player = Some(key);
+            self.verified_absent_counterparts.remove(&key);
+            if self
+                .local_counterpart
+                .is_some_and(|cp| cp.entity_key != key)
+            {
+                self.local_counterpart = None;
+                self.local_team = LocalTeamState::Unowned;
+            }
             true
         } else {
             false

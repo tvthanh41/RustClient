@@ -1,0 +1,652 @@
+//! Social relation predicate tests for row-3 / row-8 team shortcuts and `0x39` roster lifecycle
+//! (TASK-11-06-51).
+//! Evidence: `docs/evidence/social-relation-predicates.md`.
+//! Shared fixtures: `relation_common`.
+
+#[allow(dead_code)]
+mod relation_common;
+
+use jx2_protocol::dispatcher::{ProtocolDispatcher, ServerPacket};
+use jx2_protocol::npc::{
+    NpcMinFlags, PackedNpcPosition, S2cCustomCampPairSync, S2cNpcCustomCampSync, S2cNpcMinSync,
+    S2cNpcPosMinSync, S2cNpcRemoveSync, S2cSyncWorld,
+};
+use jx2_protocol::player::{MoneyCandidate, RoleSex, S2cPlayerNormalSync};
+use jx2_protocol::social::S2cTeamSync;
+use jx2_protocol::{EncodePacket, PacketWriter};
+use jx2_world::{
+    evaluate_verified_prefix_with_lookup, CustomCampTable, LocalTeamState, NpcDoing, NpcKind,
+    NpcTemplateTable, RelationContext, RelationOutcome, RelationRaw, TeamMembership,
+    TeamRosterAuthority, ViewerCounterpartView, WorldState, WorldSyncHandler,
+    NPC_FLAG_TEAM_SNAPSHOT_BIT, RELATION_RAW_PLAYER_CAMP_ZERO, RELATION_RAW_TARGET_DOING_5_6,
+    TEAM_MEMBER_EVENT_PAYLOAD_LEN, TEAM_SNAPSHOT_FIXED_PAYLOAD_LEN, TEAM_SNAPSHOT_NAME_STRIDE,
+};
+
+use relation_common::{npc_normal_packet_with_custom, test_entity};
+
+fn decode_wire<P: EncodePacket>(dispatcher: &mut ProtocolDispatcher, packet: &P) -> ServerPacket {
+    let mut writer = PacketWriter::new();
+    packet.encode(&mut writer).expect("encode S2C packet");
+    dispatcher
+        .decode_s2c(writer.as_slice())
+        .expect("decode S2C packet")
+}
+
+fn sync_world_packet(
+    dispatcher: &mut ProtocolDispatcher,
+    subworld_id: u32,
+    region_id: u32,
+) -> ServerPacket {
+    decode_wire(
+        dispatcher,
+        &S2cSyncWorld {
+            subworld_id,
+            region_id,
+            weather: 0,
+            reserved: [0; 4],
+        },
+    )
+}
+
+fn player_normal_packet(
+    dispatcher: &mut ProtocolDispatcher,
+    player_id: u32,
+    camp: u8,
+) -> ServerPacket {
+    decode_wire(
+        dispatcher,
+        &S2cPlayerNormalSync {
+            player_id,
+            sex: u8::from(RoleSex::Male),
+            figure: 1,
+            level: 40,
+            camp,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 0,
+            stat_17: 0,
+            stat_19: 0,
+            stat_1b: 0,
+            stat_1d: 0,
+            field_1f: 100,
+            life: 100,
+            field_27: 0,
+            mana: 0,
+            field_2f: 0,
+            attr_11_raw: 0,
+            field_33: 0,
+            map_x: 100 * 32,
+            map_y: 100 * 32,
+            state_flags: 0x0001,
+            attr_2_payload: 0,
+            attr_3_payload: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: format!("Player{player_id}"),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            money_candidate: MoneyCandidate::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        },
+    )
+}
+
+fn team_snapshot_payload(leader_id: u32, count_override: Option<u32>, members: &[u32]) -> Vec<u8> {
+    let count = count_override.unwrap_or(members.len() as u32);
+    let mut payload =
+        vec![0u8; TEAM_SNAPSHOT_FIXED_PAYLOAD_LEN + members.len() * TEAM_SNAPSHOT_NAME_STRIDE];
+    payload[0..4].copy_from_slice(&leader_id.to_le_bytes());
+    payload[4..8].copy_from_slice(&count.to_le_bytes());
+    for (i, &member_id) in members.iter().enumerate() {
+        let id_off = 9 + i * 4;
+        payload[id_off..id_off + 4].copy_from_slice(&member_id.to_le_bytes());
+        let name_off = TEAM_SNAPSHOT_FIXED_PAYLOAD_LEN + i * TEAM_SNAPSHOT_NAME_STRIDE;
+        let label = format!("M{member_id}");
+        let bytes = label.as_bytes();
+        let copy_len = bytes.len().min(TEAM_SNAPSHOT_NAME_STRIDE - 1);
+        payload[name_off..name_off + copy_len].copy_from_slice(&bytes[..copy_len]);
+    }
+    payload
+}
+
+fn team_member_event_payload(member_id: u32, occupied: bool) -> Vec<u8> {
+    let mut payload = vec![0u8; TEAM_MEMBER_EVENT_PAYLOAD_LEN];
+    payload[0..4].copy_from_slice(&member_id.to_le_bytes());
+    if occupied {
+        payload[8] = b'P';
+    }
+    payload
+}
+
+fn team_sync_packet(
+    dispatcher: &mut ProtocolDispatcher,
+    sub_cmd: u8,
+    payload: Vec<u8>,
+) -> ServerPacket {
+    decode_wire(dispatcher, &S2cTeamSync::new(sub_cmd, payload))
+}
+
+fn pos_min_flag_packet(
+    dispatcher: &mut ProtocolDispatcher,
+    id: u32,
+    camp: u8,
+    flag_40000: bool,
+    flag_8000000: bool,
+) -> ServerPacket {
+    let mut flags1 = u16::from(camp & 0x7);
+    if flag_8000000 {
+        flags1 |= 1 << 5;
+    }
+    if flag_40000 {
+        flags1 |= 1 << 7;
+    }
+    decode_wire(
+        dispatcher,
+        &S2cNpcPosMinSync {
+            id,
+            position: PackedNpcPosition {
+                mps_x: 100 * 32,
+                mps_y: 100 * 32,
+                life_percent: 100,
+                dir: 0,
+                flag_bit30: false,
+            },
+            flags1,
+            flags2: 0,
+        },
+    )
+}
+
+fn min_sync_flag_packet(
+    dispatcher: &mut ProtocolDispatcher,
+    id: u32,
+    camp: u8,
+    flag_40000: bool,
+    flag_8000000: bool,
+) -> ServerPacket {
+    decode_wire(
+        dispatcher,
+        &S2cNpcMinSync {
+            id,
+            life_percent: 100,
+            dir: 0,
+            flags: NpcMinFlags {
+                camp_raw: 0,
+                value3: camp & 0x7,
+                flag2: 0,
+                bit14: false,
+                bit15: true,
+                bit28: false,
+                bit29: flag_8000000,
+                bit30: flag_40000,
+            },
+        },
+    )
+}
+
+fn custom_pair_packet(
+    dispatcher: &mut ProtocolDispatcher,
+    key1: u32,
+    key2: u32,
+    value: i32,
+) -> ServerPacket {
+    decode_wire(dispatcher, &S2cCustomCampPairSync { key1, key2, value })
+}
+
+#[test]
+fn team_shortcuts_use_the_resolved_viewer_roster() {
+    let mut dispatcher = ProtocolDispatcher::new();
+    let mut sync = WorldSyncHandler::new();
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+
+    let pkt_world = sync_world_packet(&mut dispatcher, 1, 0);
+    sync.handle_packet(&mut world, &pkt_world, 0);
+
+    const ID_A: u32 = 1001;
+    const ID_B: u32 = 1002;
+    const ID_C: u32 = 1003;
+
+    // Spawn local player A via 0x23 (nonzero camp, custom camp 111) and remote players
+    // B (member, nonzero camp, custom 222) and C (non-member, nonzero camp, custom 333) via 0x24.
+    let pkt_a = player_normal_packet(&mut dispatcher, ID_A, 1);
+    sync.handle_packet(&mut world, &pkt_a, 1);
+    let pkt_a_custom = decode_wire(
+        &mut dispatcher,
+        &S2cNpcCustomCampSync {
+            id: ID_A,
+            custom_camp: 111,
+        },
+    );
+    sync.handle_packet(&mut world, &pkt_a_custom, 2);
+
+    let pkt_b = npc_normal_packet_with_custom(ID_B, 5, 2, 0, 0, [0; 5], 0, 222);
+    sync.handle_packet(&mut world, &pkt_b, 3);
+    let pkt_c = npc_normal_packet_with_custom(ID_C, 5, 3, 0, 0, [0; 5], 0, 333);
+    sync.handle_packet(&mut world, &pkt_c, 4);
+
+    let key_a = world.get_by_dw_id(ID_A).expect("player A spawned");
+    let key_b = world.get_by_dw_id(ID_B).expect("player B spawned");
+    let key_c = world.get_by_dw_id(ID_C).expect("player C spawned");
+
+    // Deliver valid 0x39 subtype 5 snapshot [A, B].
+    let pkt_snap = team_sync_packet(
+        &mut dispatcher,
+        5,
+        team_snapshot_payload(ID_A, None, &[ID_A, ID_B]),
+    );
+    sync.handle_packet(&mut world, &pkt_snap, 5);
+    assert_eq!(world.local_team_membership(ID_B), TeamMembership::Member);
+    assert_eq!(world.local_team_membership(ID_C), TeamMembership::NotMember);
+
+    // Row 3 (team_shortcut = Some(true)): beats custom-camp (111, 222) = 8 and target flags 0x40000/0x8000000.
+    let pkt_pair_8 = custom_pair_packet(&mut dispatcher, 111, 222, 8);
+    sync.handle_packet(&mut world, &pkt_pair_8, 6);
+    let pkt_b_flags = pos_min_flag_packet(&mut dispatcher, ID_B, 2, true, true);
+    sync.handle_packet(&mut world, &pkt_b_flags, 7);
+
+    let ctx_row3 = RelationContext::without_peace().with_team_shortcut(true);
+    for (doing, expected_raw) in [
+        (NpcDoing::Stand, RELATION_RAW_PLAYER_CAMP_ZERO),
+        (NpcDoing::Death, RELATION_RAW_TARGET_DOING_5_6),
+        (NpcDoing::Corpse, RELATION_RAW_TARGET_DOING_5_6),
+    ] {
+        world.get_mut(key_b).expect("player B").doing = doing;
+        assert_eq!(
+            world.evaluate_relation(Some(key_a), Some(key_b), &ctx_row3),
+            RelationOutcome::Raw(RelationRaw(expected_raw)),
+            "row 3 must beat rows 4-6 when team_shortcut = Some(true), doing {doing:?}"
+        );
+    }
+    world.get_mut(key_b).expect("player B").doing = NpcDoing::Stand;
+
+    // Unavailable arg3 (team_shortcut = None): (A, B) stays ConservativeUnknown, while
+    // (A, C) (known miss) still falls through to custom-camp (111, 333) = 4 -> Raw(0x4).
+    let pkt_pair_ac = custom_pair_packet(&mut dispatcher, 111, 333, 4);
+    sync.handle_packet(&mut world, &pkt_pair_ac, 8);
+    let ctx_none = RelationContext::without_peace();
+    assert!(
+        matches!(
+            world.evaluate_relation(Some(key_a), Some(key_b), &ctx_none),
+            RelationOutcome::ConservativeUnknown { .. }
+        ),
+        "unavailable arg3 must keep row-3 member unknown"
+    );
+    assert_eq!(
+        world.evaluate_relation(Some(key_a), Some(key_c), &ctx_none),
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_PLAYER_CAMP_ZERO)),
+        "known non-member C with arg3 = None must fall through to custom-camp 4"
+    );
+
+    // Clear flags and conflicting custom-camp pair for Row 8 checks (team_shortcut = Some(false)).
+    let pkt_clear_flags = pos_min_flag_packet(&mut dispatcher, ID_B, 2, false, false);
+    sync.handle_packet(&mut world, &pkt_clear_flags, 9);
+    let pkt_clear_pair = custom_pair_packet(&mut dispatcher, 111, 222, -1);
+    sync.handle_packet(&mut world, &pkt_clear_pair, 10);
+
+    let ctx_row8 = RelationContext::without_peace().with_team_shortcut(false);
+    for (doing, expected_raw) in [
+        (NpcDoing::Stand, RELATION_RAW_PLAYER_CAMP_ZERO),
+        (NpcDoing::Death, RELATION_RAW_TARGET_DOING_5_6),
+        (NpcDoing::Corpse, RELATION_RAW_TARGET_DOING_5_6),
+    ] {
+        world.get_mut(key_b).expect("player B").doing = doing;
+        assert_eq!(
+            world.evaluate_relation(Some(key_a), Some(key_b), &ctx_row8),
+            RelationOutcome::Raw(RelationRaw(expected_raw)),
+            "row 8 must return {expected_raw:#x} when flags/custom-camp are clear, doing {doing:?}"
+        );
+    }
+    world.get_mut(key_b).expect("player B").doing = NpcDoing::Stand;
+
+    // Precedence over Row 8 (team_shortcut = Some(false)):
+    // target flag 0x40000 via 0x25 -> ConservativeUnknown
+    let pkt_flag_40000 = pos_min_flag_packet(&mut dispatcher, ID_B, 2, true, false);
+    sync.handle_packet(&mut world, &pkt_flag_40000, 11);
+    assert!(
+        matches!(
+            world.evaluate_relation(Some(key_a), Some(key_b), &ctx_row8),
+            RelationOutcome::ConservativeUnknown { .. }
+        ),
+        "0x25 target flag 0x40000 must take precedence over row 8"
+    );
+    // target flag 0x8000000 via 0x6d -> ConservativeUnknown
+    let pkt_flag_8000000 = min_sync_flag_packet(&mut dispatcher, ID_B, 2, false, true);
+    sync.handle_packet(&mut world, &pkt_flag_8000000, 12);
+    assert!(
+        matches!(
+            world.evaluate_relation(Some(key_a), Some(key_b), &ctx_row8),
+            RelationOutcome::ConservativeUnknown { .. }
+        ),
+        "0x6d target flag 0x8000000 must take precedence over row 8"
+    );
+    // Clear flags, set custom-camp pair (111, 222) = 8 -> ConservativeUnknown (Task 36 wins over Row 8).
+    let pkt_clear_min = min_sync_flag_packet(&mut dispatcher, ID_B, 2, false, false);
+    sync.handle_packet(&mut world, &pkt_clear_min, 13);
+    let pkt_pair_8_again = custom_pair_packet(&mut dispatcher, 111, 222, 8);
+    sync.handle_packet(&mut world, &pkt_pair_8_again, 14);
+    assert!(
+        matches!(
+            world.evaluate_relation(Some(key_a), Some(key_b), &ctx_row8),
+            RelationOutcome::ConservativeUnknown { .. }
+        ),
+        "custom-camp (111,222)=8 must take precedence over row 8"
+    );
+
+    // Viewer vs target roster: (B, A) with Some(true) and Some(false) must NOT return 0x4.
+    for ctx in [&ctx_row3, &ctx_row8] {
+        let outcome = world.evaluate_relation(Some(key_b), Some(key_a), ctx);
+        assert_ne!(
+            outcome.raw_value(),
+            Some(RELATION_RAW_PLAYER_CAMP_ZERO),
+            "target A's roster must not satisfy VerifiedAbsent viewer B"
+        );
+        assert!(matches!(
+            outcome,
+            RelationOutcome::ConservativeUnknown { .. }
+        ));
+    }
+
+    // Remote counterpart (slot_index == 2) vs local slot 1:
+    // Row 3 (Some(true)) accepts any bound slot; Row 8 (Some(false)) requires slot_index == 1.
+    let mut viewer_p = test_entity(NpcKind::Player, NpcDoing::Stand, 0x901);
+    viewer_p.camp = 1;
+    viewer_p.custom_camp = Some(0);
+    let mut target_p = test_entity(NpcKind::Player, NpcDoing::Stand, 0x902);
+    target_p.camp = 2;
+    target_p.custom_camp = Some(0);
+    let empty_table = CustomCampTable::new();
+
+    for (doing, expected_raw) in [
+        (NpcDoing::Stand, RELATION_RAW_PLAYER_CAMP_ZERO),
+        (NpcDoing::Death, RELATION_RAW_TARGET_DOING_5_6),
+        (NpcDoing::Corpse, RELATION_RAW_TARGET_DOING_5_6),
+    ] {
+        target_p.doing = doing;
+        assert_eq!(
+            evaluate_verified_prefix_with_lookup(
+                Some(&viewer_p),
+                Some(&target_p),
+                &ctx_row3,
+                |_| None,
+                &empty_table,
+                |_, _| ViewerCounterpartView::Bound {
+                    slot_index: 2,
+                    target_membership: TeamMembership::Member,
+                },
+            ),
+            RelationOutcome::Raw(RelationRaw(expected_raw)),
+            "row 3 accepts remote slot_index == 2"
+        );
+    }
+    target_p.doing = NpcDoing::Stand;
+    assert!(
+        matches!(
+            evaluate_verified_prefix_with_lookup(
+                Some(&viewer_p),
+                Some(&target_p),
+                &ctx_row8,
+                |_| None,
+                &empty_table,
+                |_, _| ViewerCounterpartView::Bound {
+                    slot_index: 2,
+                    target_membership: TeamMembership::Member,
+                },
+            ),
+            RelationOutcome::ConservativeUnknown { .. }
+        ),
+        "row 8 must reject slot_index != 1"
+    );
+    assert_eq!(
+        evaluate_verified_prefix_with_lookup(
+            Some(&viewer_p),
+            Some(&target_p),
+            &ctx_row8,
+            |_| None,
+            &empty_table,
+            |_, _| ViewerCounterpartView::Bound {
+                slot_index: 1,
+                target_membership: TeamMembership::Member,
+            },
+        ),
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_PLAYER_CAMP_ZERO)),
+        "row 8 must accept slot_index == 1"
+    );
+}
+
+#[test]
+fn team_roster_lifecycle_preserves_relation_precedence() {
+    let mut dispatcher = ProtocolDispatcher::new();
+    let mut sync = WorldSyncHandler::new();
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+
+    let pkt_world = sync_world_packet(&mut dispatcher, 1, 0);
+    sync.handle_packet(&mut world, &pkt_world, 0);
+
+    const ID_A: u32 = 2001;
+    const ID_B: u32 = 2002;
+    const ID_C: u32 = 2003;
+    const ID_D: u32 = 2004;
+    const ID_E: u32 = 2005;
+
+    let pkt_a = player_normal_packet(&mut dispatcher, ID_A, 1);
+    sync.handle_packet(&mut world, &pkt_a, 1);
+    let pkt_a_custom = decode_wire(
+        &mut dispatcher,
+        &S2cNpcCustomCampSync {
+            id: ID_A,
+            custom_camp: 111,
+        },
+    );
+    sync.handle_packet(&mut world, &pkt_a_custom, 2);
+
+    let pkt_b = npc_normal_packet_with_custom(ID_B, 5, 2, 0, 0, [0; 5], 0, 222);
+    sync.handle_packet(&mut world, &pkt_b, 3);
+    let pkt_c = npc_normal_packet_with_custom(ID_C, 5, 3, 0, 0, [0; 5], 0, 333);
+    sync.handle_packet(&mut world, &pkt_c, 4);
+    let pkt_d = npc_normal_packet_with_custom(ID_D, 5, 4, 0, 0, [0; 5], 0, 444);
+    sync.handle_packet(&mut world, &pkt_d, 5);
+
+    let key_a = world.get_by_dw_id(ID_A).expect("A spawned");
+    let key_b = world.get_by_dw_id(ID_B).expect("B spawned");
+    let key_d = world.get_by_dw_id(ID_D).expect("D spawned");
+
+    let pkt_pair_ab = custom_pair_packet(&mut dispatcher, 111, 222, 4);
+    sync.handle_packet(&mut world, &pkt_pair_ab, 6);
+
+    let ctx_row3 = RelationContext::without_peace().with_team_shortcut(true);
+    let ctx_none = RelationContext::without_peace();
+
+    // 1. Atomic bounds: reject sub_cmd == 5 with count == 0, count == 9, and truncated payload.
+    let initial_state = world.local_team_state().clone();
+    let initial_flags = world.get(key_a).expect("A").entity_flags;
+
+    let pkt_count_0 = team_sync_packet(
+        &mut dispatcher,
+        5,
+        team_snapshot_payload(ID_A, Some(0), &[]),
+    );
+    sync.handle_packet(&mut world, &pkt_count_0, 7);
+    assert_eq!(world.local_team_state(), &initial_state);
+    assert_eq!(world.get(key_a).expect("A").entity_flags, initial_flags);
+
+    let mut count_9_payload =
+        team_snapshot_payload(ID_A, Some(9), &[ID_A, ID_B, ID_C, ID_D, 1, 2, 3, 4]);
+    count_9_payload.extend_from_slice(&[0u8; TEAM_SNAPSHOT_NAME_STRIDE]);
+    let pkt_count_9 = team_sync_packet(&mut dispatcher, 5, count_9_payload);
+    sync.handle_packet(&mut world, &pkt_count_9, 8);
+    assert_eq!(world.local_team_state(), &initial_state);
+
+    let mut truncated_payload = team_snapshot_payload(ID_A, Some(2), &[ID_A, ID_B]);
+    truncated_payload.pop();
+    let pkt_truncated = team_sync_packet(&mut dispatcher, 5, truncated_payload);
+    sync.handle_packet(&mut world, &pkt_truncated, 9);
+    assert_eq!(world.local_team_state(), &initial_state);
+
+    // 2. Initial snapshot (count = 3: [A, B, C], sets entity_flags & 0x2000 != 0) +
+    //    active short refresh (count = 1: [A]) preserving trailing slots B and C!
+    let pkt_snap_3 = team_sync_packet(
+        &mut dispatcher,
+        5,
+        team_snapshot_payload(ID_A, None, &[ID_A, ID_B, ID_C]),
+    );
+    sync.handle_packet(&mut world, &pkt_snap_3, 10);
+    assert_ne!(
+        world.get(key_a).expect("A").entity_flags & NPC_FLAG_TEAM_SNAPSHOT_BIT,
+        0,
+        "snapshot must set 0x2000 on local NPC"
+    );
+    assert!(world.local_team_state().is_active());
+    assert_eq!(world.local_team_state().leader_id(), Some(ID_A));
+
+    let pkt_snap_1 = team_sync_packet(
+        &mut dispatcher,
+        5,
+        team_snapshot_payload(ID_A, None, &[ID_A]),
+    );
+    sync.handle_packet(&mut world, &pkt_snap_1, 11);
+    assert_eq!(world.local_team_membership(ID_B), TeamMembership::Member);
+    assert_eq!(world.local_team_membership(ID_C), TeamMembership::Member);
+
+    // 3. Subtype 6 notice leaves roster unchanged.
+    let pre_notice = world.local_team_state().clone();
+    let pkt_notice = team_sync_packet(&mut dispatcher, 6, vec![1, 2, 3, 4]);
+    sync.handle_packet(&mut world, &pkt_notice, 12);
+    assert_eq!(world.local_team_state(), &pre_notice);
+
+    // 4. Subtype 0 add + duplicate rejection + subtype 1 remove + subtype 10 leader transfer.
+    let pkt_add_d = team_sync_packet(&mut dispatcher, 0, team_member_event_payload(ID_D, true));
+    sync.handle_packet(&mut world, &pkt_add_d, 13);
+    assert_eq!(world.local_team_membership(ID_D), TeamMembership::Member);
+    assert_eq!(
+        world.evaluate_relation(Some(key_a), Some(key_d), &ctx_row3),
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_PLAYER_CAMP_ZERO))
+    );
+
+    let state_after_d = world.local_team_state().clone();
+    let pkt_dup_d = team_sync_packet(&mut dispatcher, 0, team_member_event_payload(ID_D, true));
+    sync.handle_packet(&mut world, &pkt_dup_d, 14);
+    assert_eq!(world.local_team_state(), &state_after_d);
+
+    // Remove B: B misses team and reaches custom-camp (111, 222) = 4 even with arg3 = None.
+    assert!(matches!(
+        world.evaluate_relation(Some(key_a), Some(key_b), &ctx_none),
+        RelationOutcome::ConservativeUnknown { .. }
+    ));
+    let pkt_rem_b = team_sync_packet(&mut dispatcher, 1, team_member_event_payload(ID_B, true));
+    sync.handle_packet(&mut world, &pkt_rem_b, 15);
+    assert_eq!(world.local_team_membership(ID_B), TeamMembership::NotMember);
+    assert_eq!(
+        world.evaluate_relation(Some(key_a), Some(key_b), &ctx_none),
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_PLAYER_CAMP_ZERO)),
+        "after removal, B misses row 3 and falls through to custom-camp (111,222)=4"
+    );
+
+    // Transfer leader to C (sub_cmd == 10), then remove C (sub_cmd == 1) -> all 8 slots clear!
+    let mut xfer_payload = vec![0u8; 8];
+    xfer_payload[0..4].copy_from_slice(&ID_C.to_le_bytes());
+    let pkt_xfer = team_sync_packet(&mut dispatcher, 10, xfer_payload);
+    sync.handle_packet(&mut world, &pkt_xfer, 16);
+    assert_eq!(world.local_team_state().leader_id(), Some(ID_C));
+
+    let pkt_rem_c = team_sync_packet(&mut dispatcher, 1, team_member_event_payload(ID_C, true));
+    sync.handle_packet(&mut world, &pkt_rem_c, 17);
+    assert_eq!(world.local_team_state().leader_id(), Some(0));
+    assert_eq!(world.local_team_membership(ID_A), TeamMembership::NotMember);
+    assert_eq!(world.local_team_membership(ID_D), TeamMembership::NotMember);
+    if let LocalTeamState::Owned { slots, .. } = world.local_team_state() {
+        assert!(slots.iter().all(|s| !s.occupied && s.dw_id == 0));
+    } else {
+        panic!("expected Owned local_team_state");
+    }
+
+    // Re-snapshot [A, B], remove A (sub_cmd == 1) -> roster deactivates (NotMember).
+    let pkt_resnap = team_sync_packet(
+        &mut dispatcher,
+        5,
+        team_snapshot_payload(ID_A, None, &[ID_A, ID_B]),
+    );
+    sync.handle_packet(&mut world, &pkt_resnap, 18);
+    assert_eq!(world.local_team_membership(ID_B), TeamMembership::Member);
+
+    let pkt_rem_a = team_sync_packet(&mut dispatcher, 1, team_member_event_payload(ID_A, true));
+    sync.handle_packet(&mut world, &pkt_rem_a, 19);
+    assert!(!world.local_team_state().is_active());
+    assert_eq!(world.local_team_membership(ID_B), TeamMembership::NotMember);
+
+    // 5. Subtype 2 unresolved creation guard -> Unavailable -> subtype 3 clear recovery.
+    let pkt_create = team_sync_packet(&mut dispatcher, 2, Vec::new());
+    sync.handle_packet(&mut world, &pkt_create, 20);
+    assert_eq!(
+        world.local_team_state().authority(),
+        TeamRosterAuthority::Unavailable
+    );
+    assert_eq!(
+        world.local_team_membership(ID_B),
+        TeamMembership::Unavailable
+    );
+    assert!(
+        matches!(
+            world.evaluate_relation(Some(key_a), Some(key_b), &ctx_row3),
+            RelationOutcome::ConservativeUnknown { .. }
+        ),
+        "Unavailable roster after subtype 2 must keep (A, B) ConservativeUnknown"
+    );
+
+    let pkt_clear = team_sync_packet(&mut dispatcher, 3, Vec::new());
+    sync.handle_packet(&mut world, &pkt_clear, 21);
+    assert_eq!(
+        world.local_team_state().authority(),
+        TeamRosterAuthority::Authoritative
+    );
+    assert!(!world.local_team_state().is_active());
+    assert_eq!(world.local_team_membership(ID_B), TeamMembership::NotMember);
+    assert_eq!(
+        world.evaluate_relation(Some(key_a), Some(key_b), &ctx_row3),
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_PLAYER_CAMP_ZERO)),
+        "subtype 3 recovery makes inactive roster Authoritative so (A, B) reaches custom-camp"
+    );
+
+    // 6. Lifecycle:
+    // Re-snapshot [A, B], then 0x29 removing remote B removes scene entity B while preserving ID_B in local_team.
+    let pkt_resnap_ab = team_sync_packet(
+        &mut dispatcher,
+        5,
+        team_snapshot_payload(ID_A, None, &[ID_A, ID_B]),
+    );
+    sync.handle_packet(&mut world, &pkt_resnap_ab, 22);
+    let pkt_rem_npc_b = decode_wire(&mut dispatcher, &S2cNpcRemoveSync { id: ID_B });
+    sync.handle_packet(&mut world, &pkt_rem_npc_b, 23);
+    assert!(world.get_by_dw_id(ID_B).is_none());
+    assert_eq!(world.local_team_membership(ID_B), TeamMembership::Member);
+
+    // 0x22 (SyncWorld) detaches stale EntityKey -> local_team_membership returns Unavailable.
+    let pkt_world_2 = sync_world_packet(&mut dispatcher, 2, 0);
+    sync.handle_packet(&mut world, &pkt_world_2, 24);
+    assert_eq!(
+        world.local_team_membership(ID_B),
+        TeamMembership::Unavailable
+    );
+
+    // Same-ID 0x23 reattaches retained roster.
+    let pkt_a_again = player_normal_packet(&mut dispatcher, ID_A, 1);
+    sync.handle_packet(&mut world, &pkt_a_again, 25);
+    assert_eq!(world.local_team_membership(ID_B), TeamMembership::Member);
+
+    // Different-ID 0x23 invalidates the previous owner's roster.
+    let pkt_e = player_normal_packet(&mut dispatcher, ID_E, 1);
+    sync.handle_packet(&mut world, &pkt_e, 26);
+    assert_eq!(world.local_team_state().owner_dw_id(), Some(ID_E));
+    assert!(!world.local_team_state().is_active());
+    assert_eq!(world.local_team_membership(ID_B), TeamMembership::NotMember);
+}

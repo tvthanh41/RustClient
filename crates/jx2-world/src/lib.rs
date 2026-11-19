@@ -9,6 +9,7 @@ pub mod relation;
 pub mod skill;
 pub mod subworld;
 pub mod sync;
+pub mod team;
 pub mod template;
 pub mod visual_action;
 pub mod visual_resources;
@@ -45,17 +46,24 @@ pub use region::{
 pub use relation::{
     base_relation_value, display_category_for_raw, evaluate_verified_prefix,
     evaluate_verified_prefix_with_lookup, CustomCampTable, RelationContext, RelationDisplay,
-    RelationOutcome, RelationRaw, BASE_RELATION_TABLE, RELATION_RAW_KIND13_MONSTER_VIEWER,
-    RELATION_RAW_KIND13_OTHER_VIEWER, RELATION_RAW_KIND14_OTHER_VIEWER,
-    RELATION_RAW_KIND6_GATE_DEFAULT, RELATION_RAW_KIND8_GATE_DEFAULT,
-    RELATION_RAW_OBSERVED_NEUTRAL, RELATION_RAW_PET_OWNER_VIEWER, RELATION_RAW_PET_VIEWING_OWNER,
-    RELATION_RAW_PLAYER_CAMP_ZERO, RELATION_RAW_SELF, RELATION_RAW_TARGET_DOING_5_6,
+    RelationOutcome, RelationRaw, ViewerCounterpartView, BASE_RELATION_TABLE,
+    RELATION_RAW_KIND13_MONSTER_VIEWER, RELATION_RAW_KIND13_OTHER_VIEWER,
+    RELATION_RAW_KIND14_OTHER_VIEWER, RELATION_RAW_KIND6_GATE_DEFAULT,
+    RELATION_RAW_KIND8_GATE_DEFAULT, RELATION_RAW_OBSERVED_NEUTRAL, RELATION_RAW_PET_OWNER_VIEWER,
+    RELATION_RAW_PET_VIEWING_OWNER, RELATION_RAW_PLAYER_CAMP_ZERO, RELATION_RAW_SELF,
+    RELATION_RAW_TARGET_DOING_5_6,
 };
 pub use skill::{SkillDef, SkillTable};
 pub use subworld::{window_9_coords, KSubWorld, ACTIVE_WINDOW_SIZE, POOL_SIZE};
 pub use sync::{
     SyncStats, WorldSyncHandler, DEATH_PURGE_BUFF_ID_RANGES, MAX_REQUESTED_ENTITY_COUNT,
     REQUEST_COOLDOWN_TICKS, TICKS_PER_SECOND,
+};
+pub use team::{
+    CounterpartLookup, LocalTeamState, PlayerCounterpart, TeamMembership, TeamRosterAuthority,
+    TeamSlot, TeamSyncApplyResult, MAX_TEAM_MEMBERS, NPC_FLAG_TEAM_CREATE_BLOCKED,
+    NPC_FLAG_TEAM_SNAPSHOT_BIT, TEAM_MEMBER_EVENT_PAYLOAD_LEN, TEAM_SNAPSHOT_FIXED_PAYLOAD_LEN,
+    TEAM_SNAPSHOT_NAME_STRIDE,
 };
 pub use template::{NpcTableParser, NpcTemplateTable};
 pub use visual_action::{

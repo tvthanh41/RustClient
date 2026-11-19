@@ -15,6 +15,7 @@ use jx2_protocol::npc::{
     S2cNpcSyncWithoutPos, S2cSyncWorld,
 };
 use jx2_protocol::player::{RoleSex, S2cPlayerNormalSync};
+use jx2_protocol::social::S2cTeamSync;
 use jx2_render::coords::{mps_to_map, WorldMpsCoord};
 
 use crate::entity::{
@@ -228,6 +229,7 @@ impl WorldSyncHandler {
             ServerPacket::NpcDeathSync(p) => self.on_npc_death_sync(world, p),
             ServerPacket::CustomCampPairSync(p) => self.on_custom_camp_pair_sync(world, p),
             ServerPacket::NpcCustomCampSync(p) => self.on_npc_custom_camp_sync(world, p),
+            ServerPacket::TeamSync(p) => self.on_team_sync(world, p),
             _ => {}
         }
     }
@@ -252,6 +254,12 @@ impl WorldSyncHandler {
         let _ = world.set_custom_camp_by_dw_id(p.id, p.custom_camp);
     }
 
+    /// `0x39` `S2C_TeamSync` (VA `0x004eae30`, jump table `0x004eb098`): applies verified
+    /// local slot-1 team roster transitions.
+    fn on_team_sync(&mut self, world: &mut WorldState, p: &S2cTeamSync) {
+        world.apply_team_sync(p.sub_cmd, &p.payload);
+    }
+
     /// `0x23` `S2C_PlayerNormalSync`: creates or binds local player and applies login position,
     /// appearance, and attributes.
     ///
@@ -266,19 +274,27 @@ impl WorldSyncHandler {
     fn on_player_normal_sync(&mut self, world: &mut WorldState, p: &S2cPlayerNormalSync) {
         self.note_anomalous_sex(p.player_id, p.sex);
         if let Some(key) = world.local_player {
-            if let Some(entity) = world.get_mut(key) {
-                apply_player_fields(entity, p);
-                self.stats.updated += 1;
-                self.apply_login_position(world, key, p);
-                return;
+            match world.get_mut(key) {
+                Some(entity) if entity.dw_id == p.player_id => {
+                    apply_player_fields(entity, p);
+                    world.bind_local_player_counterpart(key, p.player_id);
+                    self.stats.updated += 1;
+                    self.apply_login_position(world, key, p);
+                    return;
+                }
+                Some(_) => {
+                    world.unbind_local_player_counterpart(true);
+                }
+                None => {
+                    world.unbind_local_player_counterpart(false);
+                }
             }
-            world.local_player = None;
         }
 
         if let Some(key) = world.get_by_dw_id(p.player_id) {
             // A remote player entity may already exist from `0x24`; bind it and refresh the
             // singleton `Player` fields instead of spawning a duplicate.
-            if world.set_local_player(key) {
+            if world.bind_local_player_counterpart(key, p.player_id) {
                 if let Some(entity) = world.get_mut(key) {
                     apply_player_fields(entity, p);
                 }
@@ -357,7 +373,7 @@ impl WorldSyncHandler {
 
         match world.spawn_entity(entity) {
             Ok(key) => {
-                world.set_local_player(key);
+                world.bind_local_player_counterpart(key, p.player_id);
                 self.stats.spawned += 1;
                 self.apply_login_position(world, key, p);
             }
@@ -402,6 +418,7 @@ impl WorldSyncHandler {
         } else {
             match world.spawn_from_setting_idx(p.id, p.npc_setting_idx, Some((mps.x, mps.y))) {
                 Ok(key) => {
+                    world.mark_counterpart_verified_absent(key);
                     self.stats.spawned += 1;
                     key
                 }
@@ -419,6 +436,7 @@ impl WorldSyncHandler {
                         NpcKind::Unknown,
                     ) {
                         Some(key) => {
+                            world.mark_counterpart_verified_absent(key);
                             self.stats.spawned += 1;
                             key
                         }

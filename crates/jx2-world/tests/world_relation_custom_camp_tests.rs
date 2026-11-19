@@ -317,18 +317,25 @@ fn custom_camp_relation_uses_authoritative_inputs() {
         "invalid kinds must stay unknown"
     );
 
-    // Task-35 precedence: with a local controller present, unmodeled team/flag
-    // predicates could override, so even a proven (111,222)=4 pair stays
-    // unknown instead of skipping those predicates.
+    // Viewer-scoped counterpart provenance (rows 3-5 check `resolved_viewer`'s
+    // counterpart, not global `local_player.is_some()`): `5001` was spawned by `0x24`
+    // (`VerifiedAbsent`), while `set_local_player(5002)` without `0x23` leaves `5002`
+    // `Unavailable`. `(5001, 5002)` reaches custom-camp (111,222)=4 -> Raw(0x4);
+    // `(5002, 5001)` stays ConservativeUnknown.
     world.update_custom_camp_entry(111, 222, 4);
     let local_key = world.get_by_dw_id(5002).expect("local candidate");
     assert!(world.set_local_player(local_key));
+    assert_eq!(
+        world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+        RelationOutcome::Raw(RelationRaw(0x4)),
+        "0x24 VerifiedAbsent viewer must reach custom-camp (111,222)=4"
+    );
     assert!(
         matches!(
-            world.evaluate_relation(Some(viewer_key), Some(target_key), &ctx),
+            world.evaluate_relation(Some(target_key), Some(viewer_key), &ctx),
             RelationOutcome::ConservativeUnknown { .. }
         ),
-        "local controller present must block numeric custom conclusions"
+        "unverified set_local_player viewer must stay ConservativeUnknown"
     );
 }
 
