@@ -980,3 +980,116 @@ fn team_add_uses_highest_empty_slot_and_survives_short_refresh() {
         "surviving member D must satisfy row 8"
     );
 }
+
+#[test]
+fn team_flag_2000_and_non_leader_self_removal_match_binary() {
+    let mut dispatcher = ProtocolDispatcher::new();
+    let mut sync = WorldSyncHandler::new();
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+
+    const ID_A: u32 = 5001;
+    const ID_B: u32 = 5002;
+    const ID_C: u32 = 5003;
+
+    let mut tick = 0u64;
+    let mut next_tick = || {
+        let t = tick;
+        tick += 1;
+        t
+    };
+
+    let pkt_world = sync_world_packet(&mut dispatcher, 1, 0);
+    sync.handle_packet(&mut world, &pkt_world, next_tick());
+
+    let pkt_a = player_normal_packet(&mut dispatcher, ID_A, 1);
+    sync.handle_packet(&mut world, &pkt_a, next_tick());
+    let pkt_b = npc_normal_packet_with_custom(ID_B, 5, 2, 0, 0, [0; 5], 0, 222);
+    sync.handle_packet(&mut world, &pkt_b, next_tick());
+    let pkt_c = npc_normal_packet_with_custom(ID_C, 5, 3, 0, 0, [0; 5], 0, 333);
+    sync.handle_packet(&mut world, &pkt_c, next_tick());
+
+    let key_a = world.get_by_dw_id(ID_A).expect("A spawned");
+
+    // 1. Inactive -> 0x39 sub 5 [B, A, C] (leader = B, owner = A): sets 0x2000.
+    let pkt_snap_init = team_sync_packet(
+        &mut dispatcher,
+        5,
+        team_snapshot_payload(ID_B, None, &[ID_B, ID_A, ID_C]),
+    );
+    sync.handle_packet(&mut world, &pkt_snap_init, next_tick());
+    assert_ne!(
+        world.get(key_a).expect("A").entity_flags & NPC_FLAG_TEAM_SNAPSHOT_BIT,
+        0,
+        "inactive -> active subtype 5 must set 0x2000"
+    );
+
+    // 2. Clear 0x2000 on A while active, then deliver active refresh 0x39 sub 5 [B, A]:
+    //    active refresh must not re-set 0x2000.
+    world.get_mut(key_a).expect("A").entity_flags &= !NPC_FLAG_TEAM_SNAPSHOT_BIT;
+    let pkt_snap_refresh = team_sync_packet(
+        &mut dispatcher,
+        5,
+        team_snapshot_payload(ID_B, None, &[ID_B, ID_A]),
+    );
+    sync.handle_packet(&mut world, &pkt_snap_refresh, next_tick());
+    assert_eq!(
+        world.get(key_a).expect("A").entity_flags & NPC_FLAG_TEAM_SNAPSHOT_BIT,
+        0,
+        "active subtype 5 refresh must not re-set 0x2000"
+    );
+
+    // 3. Re-set 0x2000 on A, then deliver 0x39 sub 1 removing A (non-leader self-removal):
+    //    clears 0x2000, deactivates roster, and clears leader_id and all 8 slots.
+    world.get_mut(key_a).expect("A").entity_flags |= NPC_FLAG_TEAM_SNAPSHOT_BIT;
+    let pkt_self_remove =
+        team_sync_packet(&mut dispatcher, 1, team_member_event_payload(ID_A, true));
+    sync.handle_packet(&mut world, &pkt_self_remove, next_tick());
+    assert_eq!(
+        world.get(key_a).expect("A").entity_flags & NPC_FLAG_TEAM_SNAPSHOT_BIT,
+        0,
+        "non-leader self-removal must clear 0x2000"
+    );
+    assert!(!world.local_team_state().is_active());
+    assert_eq!(world.local_team_state().leader_id(), None);
+    if let LocalTeamState::Owned {
+        leader_id, slots, ..
+    } = world.local_team_state()
+    {
+        assert_eq!(*leader_id, 0);
+        assert!(slots.iter().all(|s| s.dw_id == 0 && !s.occupied));
+    } else {
+        panic!("expected Owned local_team_state");
+    }
+
+    // 4. Re-snapshot 0x39 sub 5 [A, B] (sets 0x2000), then deliver 0x39 sub 3:
+    //    clears 0x2000 and deactivates roster.
+    let pkt_resnap = team_sync_packet(
+        &mut dispatcher,
+        5,
+        team_snapshot_payload(ID_A, None, &[ID_A, ID_B]),
+    );
+    sync.handle_packet(&mut world, &pkt_resnap, next_tick());
+    assert_ne!(
+        world.get(key_a).expect("A").entity_flags & NPC_FLAG_TEAM_SNAPSHOT_BIT,
+        0
+    );
+    let pkt_disband = team_sync_packet(&mut dispatcher, 3, Vec::new());
+    sync.handle_packet(&mut world, &pkt_disband, next_tick());
+    assert_eq!(
+        world.get(key_a).expect("A").entity_flags & NPC_FLAG_TEAM_SNAPSHOT_BIT,
+        0,
+        "active subtype 3 disband must clear 0x2000"
+    );
+    assert!(!world.local_team_state().is_active());
+
+    // 5. While already inactive (Authoritative), set 0x2000 on A and deliver 0x39 sub 3:
+    //    0x2000 must remain set (0x0055b023 skips 0x0055aac0).
+    world.get_mut(key_a).expect("A").entity_flags |= NPC_FLAG_TEAM_SNAPSHOT_BIT;
+    let pkt_disband_inactive = team_sync_packet(&mut dispatcher, 3, Vec::new());
+    sync.handle_packet(&mut world, &pkt_disband_inactive, next_tick());
+    assert_ne!(
+        world.get(key_a).expect("A").entity_flags & NPC_FLAG_TEAM_SNAPSHOT_BIT,
+        0,
+        "already-inactive Authoritative subtype 3 must leave 0x2000 untouched"
+    );
+}

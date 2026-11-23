@@ -66,7 +66,9 @@ pub enum TeamRosterAuthority {
 /// Side-effect flags returned when applying a `0x39` packet to [`LocalTeamState`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TeamSyncApplyResult {
-    pub set_owner_flag_2000: bool,
+    /// `Some(true)` sets `NPC_FLAG_TEAM_SNAPSHOT_BIT` (`0x2000`, VA `0x0055b237`);
+    /// `Some(false)` clears it (VA `0x0055aac0 -> 0x0055ab0e`); `None` leaves it unchanged.
+    pub owner_flag_2000: Option<bool>,
 }
 
 /// Single authoritative owner for local slot-1 (`player_registry[1]+0x5d78`) team roster state.
@@ -232,7 +234,7 @@ impl LocalTeamState {
                 if member_id == 0 {
                     return TeamSyncApplyResult::default();
                 }
-                if member_id == *leader_id {
+                if member_id == *leader_id || member_id == *owner_dw_id {
                     *slots = [TeamSlot::default(); MAX_TEAM_MEMBERS];
                     *leader_id = 0;
                 } else {
@@ -244,8 +246,12 @@ impl LocalTeamState {
                 }
                 if member_id == *owner_dw_id {
                     *active = false;
+                    TeamSyncApplyResult {
+                        owner_flag_2000: Some(false),
+                    }
+                } else {
+                    TeamSyncApplyResult::default()
                 }
-                TeamSyncApplyResult::default()
             }
             // Subtype 2 (VA 0x004eaec6 -> 0x0055ac20 -> 0x004b1320): create team.
             // PK guard `[player+0x5da0+0x08] == 0` is open (`TODO(FEAT-11-06-50)` / U-50-1):
@@ -267,11 +273,14 @@ impl LocalTeamState {
                 if !payload.is_empty() {
                     return TeamSyncApplyResult::default();
                 }
+                let clear_flag_2000 = *active || *authority == TeamRosterAuthority::Unavailable;
                 *slots = [TeamSlot::default(); MAX_TEAM_MEMBERS];
                 *leader_id = 0;
                 *active = false;
                 *authority = TeamRosterAuthority::Authoritative;
-                TeamSyncApplyResult::default()
+                TeamSyncApplyResult {
+                    owner_flag_2000: clear_flag_2000.then_some(false),
+                }
             }
             // Subtype 5 (VA 0x004eaf33 -> 0x0055b0f0): packed snapshot (`79 + 21*n` frame -> `73 + 21*n` payload).
             // Inactive path resets all 8 slots; active reuse overwrites only `0..count` and preserves tail.
@@ -305,16 +314,18 @@ impl LocalTeamState {
                     slot.occupied = payload[name_off] != 0;
                 }
 
-                match *authority {
+                let owner_flag_2000 = match *authority {
                     TeamRosterAuthority::Authoritative if !*active => {
                         *slots = [TeamSlot::default(); MAX_TEAM_MEMBERS];
                         slots[..count].copy_from_slice(&parsed[..count]);
                         *leader_id = new_leader;
                         *active = true;
+                        Some(true)
                     }
                     TeamRosterAuthority::Authoritative => {
                         slots[..count].copy_from_slice(&parsed[..count]);
                         *leader_id = new_leader;
+                        None
                     }
                     TeamRosterAuthority::Unavailable => {
                         slots[..count].copy_from_slice(&parsed[..count]);
@@ -323,11 +334,10 @@ impl LocalTeamState {
                         if count == MAX_TEAM_MEMBERS {
                             *authority = TeamRosterAuthority::Authoritative;
                         }
+                        Some(true)
                     }
-                }
-                TeamSyncApplyResult {
-                    set_owner_flag_2000: true,
-                }
+                };
+                TeamSyncApplyResult { owner_flag_2000 }
             }
             // Subtype 10 (VA 0x004eb02b -> 0x0055bd60 -> 0x004b15f0): transfer leader to existing member.
             10 => {

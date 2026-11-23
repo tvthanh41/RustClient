@@ -581,9 +581,13 @@ impl WorldState {
         let result = self
             .local_team
             .apply_sync(cp.dw_id, owner_flags, sub_cmd, payload);
-        if result.set_owner_flag_2000 {
+        if let Some(set_flag) = result.owner_flag_2000 {
             if let Some(entity) = self.entities.get_mut(cp.entity_key) {
-                entity.entity_flags |= NPC_FLAG_TEAM_SNAPSHOT_BIT;
+                if set_flag {
+                    entity.entity_flags |= NPC_FLAG_TEAM_SNAPSHOT_BIT;
+                } else {
+                    entity.entity_flags &= !NPC_FLAG_TEAM_SNAPSHOT_BIT;
+                }
             }
         }
     }
