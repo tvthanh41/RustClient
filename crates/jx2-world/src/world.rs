@@ -559,8 +559,13 @@ impl WorldState {
     }
 
     /// Applies one decoded `0x39` (`S2cTeamSync`) event to the verified live local counterpart.
+    ///
+    /// When detached (e.g. between `0x22` `SyncWorld` and a same-ID `0x23` rebind) or when the
+    /// cached entity key is stale, membership-mutating subtypes (`0, 1, 2, 3, 5, 10`) downgrade any
+    /// retained `Owned` roster to `TeamRosterAuthority::Unavailable` (VA `0x00494430`, `0x004eae30`).
     pub fn apply_team_sync(&mut self, sub_cmd: u8, payload: &[u8]) {
         let Some(cp) = self.local_counterpart else {
+            self.local_team.note_detached_sync(sub_cmd);
             return;
         };
         let Some(owner_flags) = self
@@ -570,6 +575,7 @@ impl WorldState {
             .map(|entity| entity.entity_flags)
         else {
             self.local_counterpart = None;
+            self.local_team.note_detached_sync(sub_cmd);
             return;
         };
         let result = self

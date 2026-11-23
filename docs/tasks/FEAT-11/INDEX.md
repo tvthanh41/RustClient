@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 83 | 70 | 0 | 13 |
+| 83 | 70 | 1 | 12 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -109,7 +109,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-06-51](Task-11-06-51.md) | Team-shortcut inputs (arg3, counterpart, roster) | [x] Completed (remediation open: Task-11-06-54, Task-11-06-55, Task-11-06-56) |
 | [TASK-11-06-52](Task-11-06-52.md) | Pre-lookup flags in relation rows 4 and 5 | [ ] Planned |
 | [TASK-11-06-53](Task-11-06-53.md) | Mode bytes and DWORD inputs in rows 10-12 | [ ] Planned |
-| [TASK-11-06-54](Task-11-06-54.md) | Detached `0x39` team authority invalidation | [ ] Planned |
+| [TASK-11-06-54](Task-11-06-54.md) | Detached `0x39` team authority invalidation | [~] In progress |
 | [TASK-11-06-55](Task-11-06-55.md) | Subtype-0 highest-empty-slot insertion | [ ] Planned |
 | [TASK-11-06-56](Task-11-06-56.md) | `0x2000` flag lifecycle and self-removal reset | [ ] Planned |
 

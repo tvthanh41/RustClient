@@ -650,3 +650,228 @@ fn team_roster_lifecycle_preserves_relation_precedence() {
     assert!(!world.local_team_state().is_active());
     assert_eq!(world.local_team_membership(ID_B), TeamMembership::NotMember);
 }
+
+#[test]
+fn detached_team_sync_invalidates_retained_roster_authority() {
+    let mut dispatcher = ProtocolDispatcher::new();
+    let mut sync = WorldSyncHandler::new();
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+
+    const ID_A: u32 = 3001;
+    const ID_B: u32 = 3002;
+    const ID_C: u32 = 3003;
+    const ID_E: u32 = 3005;
+
+    let mut tick = 0u64;
+    let mut next_tick = || {
+        let t = tick;
+        tick += 1;
+        t
+    };
+
+    let ctx_row3 = RelationContext::without_peace().with_team_shortcut(true);
+
+    // 1. Spawn local A (0x23, camp 1, custom 111), remote B (0x24, kind 5, camp 2, custom 222),
+    //    register custom pair (111, 222) = 4, and deliver 0x39 subtype 5 [A, B].
+    let pkt_world = sync_world_packet(&mut dispatcher, 1, 0);
+    sync.handle_packet(&mut world, &pkt_world, next_tick());
+
+    let pkt_a = player_normal_packet(&mut dispatcher, ID_A, 1);
+    sync.handle_packet(&mut world, &pkt_a, next_tick());
+    let pkt_a_custom = decode_wire(
+        &mut dispatcher,
+        &S2cNpcCustomCampSync {
+            id: ID_A,
+            custom_camp: 111,
+        },
+    );
+    sync.handle_packet(&mut world, &pkt_a_custom, next_tick());
+
+    let pkt_b = npc_normal_packet_with_custom(ID_B, 5, 2, 0, 0, [0; 5], 0, 222);
+    sync.handle_packet(&mut world, &pkt_b, next_tick());
+    let pkt_pair = custom_pair_packet(&mut dispatcher, 111, 222, 4);
+    sync.handle_packet(&mut world, &pkt_pair, next_tick());
+
+    let pkt_snap = team_sync_packet(
+        &mut dispatcher,
+        5,
+        team_snapshot_payload(ID_A, None, &[ID_A, ID_B]),
+    );
+    sync.handle_packet(&mut world, &pkt_snap, next_tick());
+    assert_eq!(
+        world.local_team_state().authority(),
+        TeamRosterAuthority::Authoritative
+    );
+    assert_eq!(world.local_team_membership(ID_B), TeamMembership::Member);
+
+    // 2. Send 0x22 followed by read-only 0x39 subtype 6 (plus metadata 12 and out-of-range 14)
+    //    while detached, then same-ID 0x23(A) + 0x24(B) without 0x89(A) so A.custom_camp stays 0.
+    let pkt_world_2 = sync_world_packet(&mut dispatcher, 2, 0);
+    sync.handle_packet(&mut world, &pkt_world_2, next_tick());
+
+    let pkt_notice = team_sync_packet(&mut dispatcher, 6, vec![1, 2, 3, 4]);
+    sync.handle_packet(&mut world, &pkt_notice, next_tick());
+    let pkt_meta = team_sync_packet(&mut dispatcher, 12, vec![1]);
+    sync.handle_packet(&mut world, &pkt_meta, next_tick());
+    let pkt_oob = team_sync_packet(&mut dispatcher, 14, Vec::new());
+    sync.handle_packet(&mut world, &pkt_oob, next_tick());
+    assert_eq!(
+        world.local_team_state().authority(),
+        TeamRosterAuthority::Authoritative
+    );
+
+    let pkt_a_rebind = player_normal_packet(&mut dispatcher, ID_A, 1);
+    sync.handle_packet(&mut world, &pkt_a_rebind, next_tick());
+    let pkt_b_respawn = npc_normal_packet_with_custom(ID_B, 5, 2, 0, 0, [0; 5], 0, 222);
+    sync.handle_packet(&mut world, &pkt_b_respawn, next_tick());
+
+    let key_a = world.get_by_dw_id(ID_A).expect("A rebound");
+    let key_b = world.get_by_dw_id(ID_B).expect("B respawned");
+    assert_eq!(
+        world.local_team_state().authority(),
+        TeamRosterAuthority::Authoritative
+    );
+    assert_eq!(world.local_team_membership(ID_B), TeamMembership::Member);
+    assert_eq!(
+        world.evaluate_relation(Some(key_a), Some(key_b), &ctx_row3),
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_PLAYER_CAMP_ZERO)),
+        "read-only notice while detached must keep row 3 authoritative after same-ID rebind"
+    );
+
+    // 3. Send 0x22 followed by mutating 0x39 subtype 1 (remove B) while detached, then same-ID
+    //    0x23(A) + 0x89(A, 111) + 0x24(B).
+    let pkt_world_3 = sync_world_packet(&mut dispatcher, 3, 0);
+    sync.handle_packet(&mut world, &pkt_world_3, next_tick());
+    let pkt_rem_b = team_sync_packet(&mut dispatcher, 1, team_member_event_payload(ID_B, true));
+    sync.handle_packet(&mut world, &pkt_rem_b, next_tick());
+    assert_eq!(
+        world.local_team_state().authority(),
+        TeamRosterAuthority::Unavailable
+    );
+
+    let pkt_a_rebind_2 = player_normal_packet(&mut dispatcher, ID_A, 1);
+    sync.handle_packet(&mut world, &pkt_a_rebind_2, next_tick());
+    let pkt_a_custom_2 = decode_wire(
+        &mut dispatcher,
+        &S2cNpcCustomCampSync {
+            id: ID_A,
+            custom_camp: 111,
+        },
+    );
+    sync.handle_packet(&mut world, &pkt_a_custom_2, next_tick());
+    let pkt_b_respawn_2 = npc_normal_packet_with_custom(ID_B, 5, 2, 0, 0, [0; 5], 0, 222);
+    sync.handle_packet(&mut world, &pkt_b_respawn_2, next_tick());
+
+    let key_a_2 = world.get_by_dw_id(ID_A).expect("A rebound after sub 1");
+    let key_b_2 = world.get_by_dw_id(ID_B).expect("B respawned after sub 1");
+    assert_eq!(
+        world.local_team_state().authority(),
+        TeamRosterAuthority::Unavailable
+    );
+    assert_eq!(
+        world.local_team_membership(ID_B),
+        TeamMembership::Unavailable
+    );
+    assert!(
+        matches!(
+            world.evaluate_relation(Some(key_a_2), Some(key_b_2), &ctx_row3),
+            RelationOutcome::ConservativeUnknown { .. }
+        ),
+        "detached mutating 0x39 must block stale row-3 membership and fallthrough to custom-camp"
+    );
+
+    // 4. Recover via 0x39 subtype 3 (disband) while reattached -> custom-camp (111, 222) = 4 wins.
+    let pkt_disband = team_sync_packet(&mut dispatcher, 3, Vec::new());
+    sync.handle_packet(&mut world, &pkt_disband, next_tick());
+    assert_eq!(
+        world.local_team_state().authority(),
+        TeamRosterAuthority::Authoritative
+    );
+    assert!(!world.local_team_state().is_active());
+    assert_eq!(world.local_team_membership(ID_B), TeamMembership::NotMember);
+    assert_eq!(
+        world.evaluate_relation(Some(key_a_2), Some(key_b_2), &ctx_row3),
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_PLAYER_CAMP_ZERO)),
+        "subtype 3 recovery while attached restores NotMember and reaches custom-camp (111, 222) = 4"
+    );
+
+    // 5. Remaining membership-mutating subtypes (0, 2, 5, 10) also invalidate authority while detached.
+    let mut xfer_payload = vec![0u8; 8];
+    xfer_payload[0..4].copy_from_slice(&ID_B.to_le_bytes());
+    let mutating_cases = [
+        (0u8, team_member_event_payload(ID_C, true)),
+        (2u8, Vec::new()),
+        (5u8, team_snapshot_payload(ID_A, None, &[ID_A])),
+        (10u8, xfer_payload),
+    ];
+    for (i, (sub_cmd, payload)) in mutating_cases.into_iter().enumerate() {
+        let pkt_resnap = team_sync_packet(
+            &mut dispatcher,
+            5,
+            team_snapshot_payload(ID_A, None, &[ID_A, ID_B]),
+        );
+        sync.handle_packet(&mut world, &pkt_resnap, next_tick());
+        assert_eq!(
+            world.local_team_state().authority(),
+            TeamRosterAuthority::Authoritative
+        );
+        assert!(world.local_team_state().is_active());
+
+        let pkt_detach = sync_world_packet(&mut dispatcher, 10 + i as u32, 0);
+        sync.handle_packet(&mut world, &pkt_detach, next_tick());
+        let pkt_mut = team_sync_packet(&mut dispatcher, sub_cmd, payload);
+        sync.handle_packet(&mut world, &pkt_mut, next_tick());
+        assert_eq!(
+            world.local_team_state().authority(),
+            TeamRosterAuthority::Unavailable,
+            "detached mutating subtype {sub_cmd} must downgrade retained authority"
+        );
+
+        let pkt_rebind = player_normal_packet(&mut dispatcher, ID_A, 1);
+        sync.handle_packet(&mut world, &pkt_rebind, next_tick());
+        assert_eq!(
+            world.local_team_state().authority(),
+            TeamRosterAuthority::Unavailable
+        );
+        assert_eq!(
+            world.local_team_membership(ID_B),
+            TeamMembership::Unavailable
+        );
+
+        let pkt_recover = team_sync_packet(&mut dispatcher, 3, Vec::new());
+        sync.handle_packet(&mut world, &pkt_recover, next_tick());
+        assert_eq!(
+            world.local_team_state().authority(),
+            TeamRosterAuthority::Authoritative
+        );
+        assert!(!world.local_team_state().is_active());
+    }
+
+    // 6. Re-snapshot [A, B], send 0x22, send detached 0x39 subtype 3, then different-ID 0x23(E).
+    let pkt_resnap_final = team_sync_packet(
+        &mut dispatcher,
+        5,
+        team_snapshot_payload(ID_A, None, &[ID_A, ID_B]),
+    );
+    sync.handle_packet(&mut world, &pkt_resnap_final, next_tick());
+    assert_eq!(world.local_team_membership(ID_B), TeamMembership::Member);
+
+    let pkt_world_final = sync_world_packet(&mut dispatcher, 20, 0);
+    sync.handle_packet(&mut world, &pkt_world_final, next_tick());
+    let pkt_disband_detached = team_sync_packet(&mut dispatcher, 3, Vec::new());
+    sync.handle_packet(&mut world, &pkt_disband_detached, next_tick());
+    assert_eq!(
+        world.local_team_state().authority(),
+        TeamRosterAuthority::Unavailable
+    );
+
+    let pkt_e = player_normal_packet(&mut dispatcher, ID_E, 1);
+    sync.handle_packet(&mut world, &pkt_e, next_tick());
+    assert_eq!(world.local_team_state().owner_dw_id(), Some(ID_E));
+    assert_eq!(
+        world.local_team_state().authority(),
+        TeamRosterAuthority::Authoritative
+    );
+    assert!(!world.local_team_state().is_active());
+    assert_eq!(world.local_team_membership(ID_B), TeamMembership::NotMember);
+}
