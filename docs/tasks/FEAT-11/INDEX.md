@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 83 | 71 | 1 | 11 |
+| 83 | 72 | 0 | 11 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -106,11 +106,11 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-06-48](Task-11-06-48.md) | Existing-update delivery controls | [x] Completed |
 | [TASK-11-06-49](Task-11-06-49.md) | Player prerequisite for the kind-12 target gate | [x] Completed |
 | [TASK-11-06-50](Task-11-06-50.md) | Social relation input wiring plan | [ ] Planned |
-| [TASK-11-06-51](Task-11-06-51.md) | Team-shortcut inputs (arg3, counterpart, roster) | [x] Completed (remediation open: Task-11-06-55, Task-11-06-56) |
+| [TASK-11-06-51](Task-11-06-51.md) | Team-shortcut inputs (arg3, counterpart, roster) | [x] Completed (remediation open: Task-11-06-56) |
 | [TASK-11-06-52](Task-11-06-52.md) | Pre-lookup flags in relation rows 4 and 5 | [ ] Planned |
 | [TASK-11-06-53](Task-11-06-53.md) | Mode bytes and DWORD inputs in rows 10-12 | [ ] Planned |
 | [TASK-11-06-54](Task-11-06-54.md) | Detached `0x39` team authority invalidation | [x] Completed |
-| [TASK-11-06-55](Task-11-06-55.md) | Subtype-0 highest-empty-slot insertion | [~] In progress |
+| [TASK-11-06-55](Task-11-06-55.md) | Subtype-0 highest-empty-slot insertion | [x] Completed |
 | [TASK-11-06-56](Task-11-06-56.md) | `0x2000` flag lifecycle and self-removal reset | [ ] Planned |
 
 ## Dependency and ownership navigation
