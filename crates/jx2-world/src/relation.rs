@@ -593,7 +593,6 @@ where
         };
     }
 
-    // VA 0x00493ddd..0x00493ea1 / 0x0049402f: non-player tail block on resolved kinds.
     // Row 8 (VA 0x00493a90..0x00493aea -> 0x00493ffd): PvP team shortcut (nonzero camps).
     // No arg3 test; requires viewer counterpart in local slot 1 (`[viewer+0xf4] == 1`) and a
     // verified hit on that same counterpart's roster.
@@ -627,6 +626,7 @@ where
             reason: "beyond Task-34 scope; Task-11-06-35 owns continuation",
         };
     }
+    // VA 0x00493ddd..0x00493ea1 / 0x0049402f: non-player tail block on resolved kinds.
     match resolved_viewer_kind_raw {
         7 | 12 if (0..=4).contains(&resolved_target_kind_raw) => {
             return RelationOutcome::ConservativeUnknown {

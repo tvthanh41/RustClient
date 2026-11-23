@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 80 | 69 | 1 | 10 |
+| 83 | 70 | 0 | 13 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -106,12 +106,15 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-06-48](Task-11-06-48.md) | Existing-update delivery controls | [x] Completed |
 | [TASK-11-06-49](Task-11-06-49.md) | Player prerequisite for the kind-12 target gate | [x] Completed |
 | [TASK-11-06-50](Task-11-06-50.md) | Social relation input wiring plan | [ ] Planned |
-| [TASK-11-06-51](Task-11-06-51.md) | Team-shortcut inputs (arg3, counterpart, roster) | [~] In progress |
+| [TASK-11-06-51](Task-11-06-51.md) | Team-shortcut inputs (arg3, counterpart, roster) | [x] Completed (remediation open: Task-11-06-54, Task-11-06-55, Task-11-06-56) |
 | [TASK-11-06-52](Task-11-06-52.md) | Pre-lookup flags in relation rows 4 and 5 | [ ] Planned |
 | [TASK-11-06-53](Task-11-06-53.md) | Mode bytes and DWORD inputs in rows 10-12 | [ ] Planned |
+| [TASK-11-06-54](Task-11-06-54.md) | Detached `0x39` team authority invalidation | [ ] Planned |
+| [TASK-11-06-55](Task-11-06-55.md) | Subtype-0 highest-empty-slot insertion | [ ] Planned |
+| [TASK-11-06-56](Task-11-06-56.md) | `0x2000` flag lifecycle and self-removal reset | [ ] Planned |
 
 ## Dependency and ownership navigation
 
-[TASK-11-06-36](Task-11-06-36.md) owns conditional peace. Task 50 owns the social relation input plan. The shared `relation.rs` implementation sequence is 11-06-51 -> 11-06-36 -> 11-06-52 -> 11-06-53; [TASK-11-06-06](Task-11-06-06.md) also depends on 11-06-51 for the verified local counterpart and team-roster producer. Task 34's prerequisites 11-04-01 -> 11-06-44 -> 11-06-45 -> 11-06-46 are complete (11-04-02 is independent). Application integration remains in Task 07.
+[TASK-11-06-36](Task-11-06-36.md) owns conditional peace. Task 50 owns the social relation input plan. Task 51 remediation sequence is 11-06-54 -> 11-06-55 -> 11-06-56; the shared `relation.rs` implementation sequence is 11-06-51 -> 11-06-36 -> 11-06-52 -> 11-06-53; [TASK-11-06-06](Task-11-06-06.md) also depends on 11-06-51 (including remediation 11-06-54 -> 11-06-55 -> 11-06-56) for the verified local counterpart and team-roster producer. Task 34's prerequisites 11-04-01 -> 11-06-44 -> 11-06-45 -> 11-06-46 are complete (11-04-02 is independent). Application integration remains in Task 07.
 
 Visual-bridge dependencies and unknown ownership: [Task-11-06 parent plan](Task-11-06.md#4-inherited-unknown-and-todo-ownership). Application integration: [Task-11-07](Task-11-07.md). Follow each task's dependencies and the repository's approval gates before execution.

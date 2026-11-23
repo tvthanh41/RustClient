@@ -52,7 +52,7 @@ replace the Binary line with the artifact path, size, and hash.
 | :--- | :--- | :--- |
 | [custom-camp-relation-routing.md](custom-camp-relation-routing.md) | GetRelation custom-camp lookup, mutation, writers, dispatch and lifecycle | TASK-11-06-34, TASK-11-06-35, TASK-11-06-36, TASK-11-06-49 |
 | [entity-visibility-resource-state.md](entity-visibility-resource-state.md) | Entity visibility, player resource-state transitions, and concealment | TASK-11-06-06 |
-| [social-relation-predicates.md](social-relation-predicates.md) | GetRelation local/team/PK/mode/DWORD predicates, arg3 caller census, non-player tail gates, Rust producer wiring plan | TASK-11-06-34, TASK-11-06-35, TASK-11-06-36, TASK-11-06-50, TASK-11-06-51, TASK-11-06-52, TASK-11-06-53 |
+| [social-relation-predicates.md](social-relation-predicates.md) | GetRelation local/team/PK/mode/DWORD predicates, arg3 caller census, non-player tail gates, Rust producer wiring plan | TASK-11-06-34, TASK-11-06-35, TASK-11-06-36, TASK-11-06-50, TASK-11-06-51, TASK-11-06-52, TASK-11-06-53, TASK-11-06-54, TASK-11-06-55, TASK-11-06-56 |
 | [task-36-peace-byte-writer-trace.md](task-36-peace-byte-writer-trace.md) | Client NPC peace-byte (`+0x39a5`) writer trace — resolves the Task-36 blocker check (no live observation needed) | TASK-11-06-36 |
 
 Legacy note: `docs/tasks/FEAT-*/RE-FINDINGS.md` and `GHIDRA-FINDINGS.md` files are
