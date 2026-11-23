@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 83 | 73 | 0 | 10 |
+| 83 | 74 | 0 | 9 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -91,7 +91,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-06-33](Task-11-06-33.md) | Pet/master and linked-entity relations | [x] Completed |
 | [TASK-11-06-34](Task-11-06-34.md) | Custom-camp and remaining kind routing | [x] Completed |
 | [TASK-11-06-35](Task-11-06-35.md) | Verified non-player relation tail | [x] Completed |
-| [TASK-11-06-36](Task-11-06-36.md) | Conditional peace and relation-tail coverage | [ ] Planned |
+| [TASK-11-06-36](Task-11-06-36.md) | Conditional peace and relation-tail coverage | [x] Completed |
 | [TASK-11-06-37](Task-11-06-37.md) | Stale master generation preservation | [x] Completed |
 | [TASK-11-06-38](Task-11-06-38.md) | Kind-4 packet identity wiring | [x] Completed |
 | [TASK-11-06-39](Task-11-06-39.md) | Kind-14 packet identity prerequisites | [x] Completed |
