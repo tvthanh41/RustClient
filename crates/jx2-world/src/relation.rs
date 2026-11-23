@@ -163,8 +163,8 @@ pub fn display_category_for_raw(raw: u32) -> RelationDisplay {
 ///
 /// Peace bytes (`viewer_peace`, `target_peace`) are consumed by
 /// `evaluate_conditional_peace` (`VA 0x00493edd..0x00493f35`) on verified
-/// conditional-peace entries (`TASK-11-06-36`), and by `TASK-11-06-52` /
-/// `TASK-11-06-53` once their own route predicates land. Absent inputs (`None`)
+/// conditional-peace entries (`TASK-11-06-36`, row 5 `TASK-11-06-52`), and
+/// downstream by `TASK-11-06-53` once its route predicates land. Absent inputs (`None`)
 /// stay conservatively `ConservativeUnknown` (client `KNpc+0x39a5` has no nonzero
 /// writer in `z_unpacked.exe`; see `docs/evidence/task-36-peace-byte-writer-trace.md`).
 /// `team_shortcut` carries caller `arg3` for the row-3 pre-lookup team shortcut.
@@ -229,8 +229,8 @@ const RAW_DOING_6: u8 = 6;
 /// Evaluates the observed conditional peace inputs for `VA 0x00493edd..0x00493f35`.
 ///
 /// Early kind-13 routes (`0x004936c5`, `0x004936e7`) pass original `target_doing_5_or_6`;
-/// post-substitution routes (`0x00493a3e`, `0x00493a70`, `0x00493e01`, `0x00493e45`,
-/// `0x00493e77`, plus downstream `TASK-11-06-52` / `TASK-11-06-53`) pass
+/// post-substitution routes (`0x004939fb`, `0x00493a3e`, `0x00493a70`, `0x00493e01`,
+/// `0x00493e45`, `0x00493e77`, plus downstream `TASK-11-06-53`) pass
 /// `resolved_target_doing_5_or_6`. Absent inputs stay conservatively unknown.
 fn evaluate_conditional_peace(
     viewer_peace: Option<bool>,
@@ -256,8 +256,8 @@ fn evaluate_conditional_peace(
 /// Assumes no viewer player counterpart (`ViewerCounterpartView::VerifiedAbsent`).
 /// Note: `current_camp` is not read by `KNpcSet::GetRelation` (it evaluates `camp`).
 /// Verified conditional-peace entries use `evaluate_conditional_peace`; unmodeled
-/// PK/flag, mode, and early kind-13 player PK branches remain conservative unknown
-/// pending planned tasks (`TODO(FEAT-11-06-52)`, `TODO(FEAT-11-06-53)`, `U-50-1`).
+/// PK, mode, and early kind-13 player PK branches remain conservative unknown
+/// pending planned tasks (`TODO(FEAT-11-06-53)`, `U-50-1`).
 #[must_use]
 pub fn evaluate_verified_prefix(
     viewer: Option<&WorldEntity>,
@@ -294,19 +294,24 @@ where
 }
 
 /// Evaluates relation between viewer and target entities, resolving
-/// pet/master links, viewer counterpart/team provenance (rows 3 and 8),
+/// pet/master links, viewer counterpart/team provenance (rows 3–5 and 8),
 /// custom camp rules, and verified conditional-peace entries (`0x00493edd..0x00493f35`).
 ///
 /// Row 3 requires `ctx.team_shortcut == Some(true)`, resolved kinds 5 vs 5, and a
 /// bound viewer counterpart (`ViewerCounterpartView::Bound`, any `slot_index`)
-/// whose roster hits `resolved_target.dw_id`. Row 8 (post-custom-camp PvP) requires
-/// `slot_index == 1` and a verified hit on that counterpart's roster.
-/// Verified conditional-peace entries call `evaluate_conditional_peace` with
-/// original `target_doing_5_or_6` (`0x004936c5`, `0x004936e7`) or
-/// `resolved_target_doing_5_or_6` (`0x00493a3e`, `0x00493a70`, `0x00493e01`,
-/// `0x00493e45`, `0x00493e77`). Unmodeled pre-lookup target flags, PK/mode, and
-/// early kind-13 player PK routes remain conservative unknown pending planned tasks
-/// (`TODO(FEAT-11-06-52)`, `TODO(FEAT-11-06-53)`, `U-50-1`).
+/// whose roster hits `resolved_target.dw_id`. Rows 4–5 gate on any
+/// `ViewerCounterpartView::Bound` across all resolved kinds and bound slot indices:
+/// row 4 (`resolved_target.entity_flags & 0x0004_0000 != 0`) returns `0x4` or `0x10`
+/// (`resolved_target_doing_5_or_6`), then row 5 (`0x0800_0000 != 0`) calls
+/// `evaluate_conditional_peace` with `resolved_target_doing_5_or_6`;
+/// `VerifiedAbsent` or both bits clear falls through to custom-camp. Row 8
+/// (post-custom-camp PvP) requires `slot_index == 1` and a verified hit on that
+/// counterpart's roster. Verified conditional-peace entries call
+/// `evaluate_conditional_peace` with original `target_doing_5_or_6` (`0x004936c5`,
+/// `0x004936e7`) or `resolved_target_doing_5_or_6` (`0x004939fb`, `0x00493a3e`,
+/// `0x00493a70`, `0x00493e01`, `0x00493e45`, `0x00493e77`). Unmodeled PK/mode
+/// and early kind-13 player PK routes remain conservative unknown pending planned
+/// tasks (`TODO(FEAT-11-06-53)`, `U-50-1`).
 #[must_use]
 pub fn evaluate_verified_prefix_with_lookup<'a, F, C>(
     viewer: Option<&'a WorldEntity>,
@@ -580,13 +585,26 @@ where
     }
 
     // Rows 4-5 (VA 0x004939c7..0x00493a05): pre-lookup target flags 0x40000 / 0x8000000.
-    // Owned by TASK-11-06-52 (`TODO(FEAT-11-06-52)`). Keep precedence conservative when set.
-    if matches!(viewer_counterpart, ViewerCounterpartView::Bound { .. })
-        && (resolved_target.entity_flags & (0x0004_0000 | 0x0800_0000)) != 0
-    {
-        return RelationOutcome::ConservativeUnknown {
-            reason: "pre-lookup target flags 0x40000/0x8000000 owned by Task-11-06-52",
-        };
+    // Gated on any verified viewer counterpart (`0x0048eee0 != 0`), across all resolved kinds
+    // and bound slot indices. Row 4 (`0x004939de -> 0x00493f35`) takes precedence over
+    // row 5 (`0x004939fb -> 0x00493edd`); both bits start verified clear at init (`0x0049c054`)
+    // and are written only for non-local targets by `0x25`/`0x6d` (`0x004e498d..0x004e499e`,
+    // `0x004e43a9..0x004e43ba`).
+    if matches!(viewer_counterpart, ViewerCounterpartView::Bound { .. }) {
+        if (resolved_target.entity_flags & 0x0004_0000) != 0 {
+            return RelationOutcome::Raw(RelationRaw(if resolved_target_doing_5_or_6 {
+                RELATION_RAW_TARGET_DOING_5_6
+            } else {
+                RELATION_RAW_PLAYER_CAMP_ZERO
+            }));
+        }
+        if (resolved_target.entity_flags & 0x0800_0000) != 0 {
+            return evaluate_conditional_peace(
+                ctx.viewer_peace,
+                ctx.target_peace,
+                resolved_target_doing_5_or_6,
+            );
+        }
     }
 
     // Ordered custom-camp lookup.

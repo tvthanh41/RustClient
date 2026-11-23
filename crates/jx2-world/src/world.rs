@@ -493,9 +493,12 @@ impl WorldState {
     }
 
     /// Evaluates relation for `viewer` and `target` using generation-safe world
-    /// entity lookups for pet/master and linked-entity substitution, custom-camp routes,
-    /// verified conditional-peace entries (`RelationContext::{viewer_peace, target_peace}`),
-    /// the resolved viewer's counterpart/team provenance, and `RelationContext::team_shortcut`.
+    /// entity lookups for pet/master and linked-entity substitution, rows 4–5
+    /// (`resolved_target.entity_flags` bits `0x0004_0000` and `0x0800_0000`) whenever
+    /// the resolved viewer has a verified bound player counterpart (`0x0048eee0`),
+    /// custom-camp routes, verified conditional-peace entries
+    /// (`RelationContext::{viewer_peace, target_peace}`), the resolved viewer's
+    /// counterpart/team provenance, and `RelationContext::team_shortcut`.
     #[must_use]
     pub fn evaluate_relation(
         &self,

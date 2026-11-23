@@ -15,11 +15,12 @@ use jx2_protocol::player::{MoneyCandidate, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::social::S2cTeamSync;
 use jx2_protocol::{EncodePacket, PacketWriter};
 use jx2_world::{
-    evaluate_verified_prefix_with_lookup, CustomCampTable, LocalTeamState, NpcDoing, NpcKind,
-    NpcTemplateTable, RelationContext, RelationOutcome, RelationRaw, TeamMembership,
-    TeamRosterAuthority, ViewerCounterpartView, WorldState, WorldSyncHandler,
-    NPC_FLAG_TEAM_SNAPSHOT_BIT, RELATION_RAW_PLAYER_CAMP_ZERO, RELATION_RAW_TARGET_DOING_5_6,
-    TEAM_MEMBER_EVENT_PAYLOAD_LEN, TEAM_SNAPSHOT_FIXED_PAYLOAD_LEN, TEAM_SNAPSHOT_NAME_STRIDE,
+    evaluate_verified_prefix_with_lookup, CustomCampTable, LinkedEntityRef, LocalTeamState,
+    NpcDoing, NpcKind, NpcTemplateTable, RelationContext, RelationOutcome, RelationRaw,
+    TeamMembership, TeamRosterAuthority, ViewerCounterpartView, WorldState, WorldSyncHandler,
+    NPC_FLAG_TEAM_SNAPSHOT_BIT, RELATION_RAW_OBSERVED_NEUTRAL, RELATION_RAW_PLAYER_CAMP_ZERO,
+    RELATION_RAW_TARGET_DOING_5_6, TEAM_MEMBER_EVENT_PAYLOAD_LEN, TEAM_SNAPSHOT_FIXED_PAYLOAD_LEN,
+    TEAM_SNAPSHOT_NAME_STRIDE,
 };
 
 use relation_common::{npc_normal_packet_with_custom, test_entity};
@@ -309,32 +310,42 @@ fn team_shortcuts_use_the_resolved_viewer_roster() {
     }
     world.get_mut(key_b).expect("player B").doing = NpcDoing::Stand;
 
-    // Precedence over Row 8 (team_shortcut = Some(false)):
-    // target flag 0x40000 via 0x25 -> ConservativeUnknown
+    // Precedence over custom-camp (111, 222) = 8 and Row 8 (team_shortcut = Some(false)):
+    // target flag 0x40000 via 0x25 -> Raw(0x4) (beating custom-camp 8 and Row 8).
+    let pkt_pair_8_before_flags = custom_pair_packet(&mut dispatcher, 111, 222, 8);
+    sync.handle_packet(&mut world, &pkt_pair_8_before_flags, 11);
     let pkt_flag_40000 = pos_min_flag_packet(&mut dispatcher, ID_B, 2, true, false);
-    sync.handle_packet(&mut world, &pkt_flag_40000, 11);
-    assert!(
-        matches!(
-            world.evaluate_relation(Some(key_a), Some(key_b), &ctx_row8),
-            RelationOutcome::ConservativeUnknown { .. }
-        ),
-        "0x25 target flag 0x40000 must take precedence over row 8"
+    sync.handle_packet(&mut world, &pkt_flag_40000, 12);
+    assert_eq!(
+        world.evaluate_relation(Some(key_a), Some(key_b), &ctx_row8),
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_PLAYER_CAMP_ZERO)),
+        "0x25 target flag 0x40000 (row 4) must beat custom-camp 8 and row 8"
     );
-    // target flag 0x8000000 via 0x6d -> ConservativeUnknown
+    // target flag 0x8000000 via 0x6d -> ConservativeUnknown without peace, Raw(0x8) with (false, false)
     let pkt_flag_8000000 = min_sync_flag_packet(&mut dispatcher, ID_B, 2, false, true);
-    sync.handle_packet(&mut world, &pkt_flag_8000000, 12);
-    assert!(
-        matches!(
-            world.evaluate_relation(Some(key_a), Some(key_b), &ctx_row8),
-            RelationOutcome::ConservativeUnknown { .. }
-        ),
-        "0x6d target flag 0x8000000 must take precedence over row 8"
+    sync.handle_packet(&mut world, &pkt_flag_8000000, 13);
+    assert_eq!(
+        world.evaluate_relation(Some(key_a), Some(key_b), &ctx_row8),
+        RelationOutcome::ConservativeUnknown {
+            reason: "unobserved conditional peace input",
+        },
+        "0x6d target flag 0x8000000 (row 5) must hold at conditional peace when peace inputs are absent"
+    );
+    let ctx_row8_hostile = RelationContext {
+        viewer_peace: Some(false),
+        target_peace: Some(false),
+        team_shortcut: Some(false),
+    };
+    assert_eq!(
+        world.evaluate_relation(Some(key_a), Some(key_b), &ctx_row8_hostile),
+        RelationOutcome::Raw(RelationRaw(0x8)),
+        "0x6d target flag 0x8000000 (row 5) must beat row 8's 0x4 when peace is (false, false)"
     );
     // Clear flags, set custom-camp pair (111, 222) = 8 -> ConservativeUnknown (Task 36 wins over Row 8).
     let pkt_clear_min = min_sync_flag_packet(&mut dispatcher, ID_B, 2, false, false);
-    sync.handle_packet(&mut world, &pkt_clear_min, 13);
+    sync.handle_packet(&mut world, &pkt_clear_min, 14);
     let pkt_pair_8_again = custom_pair_packet(&mut dispatcher, 111, 222, 8);
-    sync.handle_packet(&mut world, &pkt_pair_8_again, 14);
+    sync.handle_packet(&mut world, &pkt_pair_8_again, 15);
     assert!(
         matches!(
             world.evaluate_relation(Some(key_a), Some(key_b), &ctx_row8),
@@ -1091,5 +1102,343 @@ fn team_flag_2000_and_non_leader_self_removal_match_binary() {
         world.get(key_a).expect("A").entity_flags & NPC_FLAG_TEAM_SNAPSHOT_BIT,
         0,
         "already-inactive Authoritative subtype 3 must leave 0x2000 untouched"
+    );
+}
+
+#[test]
+fn pre_lookup_flags_require_viewer_counterpart() {
+    let mut dispatcher = ProtocolDispatcher::new();
+    let mut sync = WorldSyncHandler::new();
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+
+    let mut tick = 0u64;
+    let mut next_tick = || {
+        let t = tick;
+        tick += 1;
+        t
+    };
+
+    let pkt_world = sync_world_packet(&mut dispatcher, 1, 0);
+    sync.handle_packet(&mut world, &pkt_world, next_tick());
+
+    const ID_A: u32 = 6001;
+    const ID_B: u32 = 6002;
+    const ID_M: u32 = 6003;
+
+    // Spawn local player A (0x23, camp 1, custom 111), non-local player B (0x24, kind 5,
+    // camp 2, custom 222), and non-local monster M (0x24, kind 0, camp 2, custom 333).
+    let pkt_a = player_normal_packet(&mut dispatcher, ID_A, 1);
+    sync.handle_packet(&mut world, &pkt_a, next_tick());
+    let pkt_a_custom = decode_wire(
+        &mut dispatcher,
+        &S2cNpcCustomCampSync {
+            id: ID_A,
+            custom_camp: 111,
+        },
+    );
+    sync.handle_packet(&mut world, &pkt_a_custom, next_tick());
+
+    let pkt_b = npc_normal_packet_with_custom(ID_B, 5, 2, 0, 0, [0; 5], 0, 222);
+    sync.handle_packet(&mut world, &pkt_b, next_tick());
+    let pkt_m = npc_normal_packet_with_custom(ID_M, 0, 2, 0, 0, [0; 5], 0, 333);
+    sync.handle_packet(&mut world, &pkt_m, next_tick());
+
+    for (k1, k2, val) in [(111, 222, 8), (111, 333, 4), (222, 333, 8)] {
+        let pkt_pair = custom_pair_packet(&mut dispatcher, k1, k2, val);
+        sync.handle_packet(&mut world, &pkt_pair, next_tick());
+    }
+
+    let key_a = world.get_by_dw_id(ID_A).expect("A spawned");
+    let key_b = world.get_by_dw_id(ID_B).expect("B spawned");
+    let key_m = world.get_by_dw_id(ID_M).expect("M spawned");
+
+    let ctx_hostile = RelationContext {
+        viewer_peace: Some(false),
+        target_peace: Some(false),
+        team_shortcut: Some(false),
+    };
+
+    // 1. Fresh zero-init fallthrough (U-52-1 / 0x0049c054): before 0x25/0x6d, (A, B) reaches
+    //    custom-camp 8 -> Raw(0x8) and (A, M) reaches custom-camp 4 -> Raw(0x4).
+    assert_eq!(
+        world.evaluate_relation(Some(key_a), Some(key_b), &ctx_hostile),
+        RelationOutcome::Raw(RelationRaw(0x8))
+    );
+    assert_eq!(
+        world.evaluate_relation(Some(key_a), Some(key_m), &ctx_hostile),
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_PLAYER_CAMP_ZERO))
+    );
+
+    // 2. Row 4 (0x0004_0000): set via 0x25 flags1 bit 7 on B and 0x6d flags.bit30 on M.
+    let pkt_b_40000 = pos_min_flag_packet(&mut dispatcher, ID_B, 2, true, false);
+    sync.handle_packet(&mut world, &pkt_b_40000, next_tick());
+    let pkt_m_40000 = min_sync_flag_packet(&mut dispatcher, ID_M, 2, true, false);
+    sync.handle_packet(&mut world, &pkt_m_40000, next_tick());
+
+    for (target_key, label) in [(key_b, "player B via 0x25"), (key_m, "monster M via 0x6d")] {
+        for (doing, expected) in [
+            (NpcDoing::Stand, RELATION_RAW_PLAYER_CAMP_ZERO),
+            (NpcDoing::Death, RELATION_RAW_TARGET_DOING_5_6),
+            (NpcDoing::Corpse, RELATION_RAW_TARGET_DOING_5_6),
+        ] {
+            world.get_mut(target_key).expect("target").doing = doing;
+            assert_eq!(
+                world.evaluate_relation(Some(key_a), Some(target_key), &ctx_hostile),
+                RelationOutcome::Raw(RelationRaw(expected)),
+                "row 4 must return {expected:#x} for {label} ({doing:?})"
+            );
+        }
+        world.get_mut(target_key).expect("target").doing = NpcDoing::Stand;
+    }
+
+    // 3. Row 5 (0x0800_0000): clear 0x40000 and set 0x8000000 via 0x25 on M and 0x6d on B.
+    let pkt_m_8000000 = pos_min_flag_packet(&mut dispatcher, ID_M, 2, false, true);
+    sync.handle_packet(&mut world, &pkt_m_8000000, next_tick());
+    let pkt_b_8000000 = min_sync_flag_packet(&mut dispatcher, ID_B, 2, false, true);
+    sync.handle_packet(&mut world, &pkt_b_8000000, next_tick());
+
+    for (target_key, label) in [(key_m, "monster M via 0x25"), (key_b, "player B via 0x6d")] {
+        for (vp, tp) in [
+            (Some(true), Some(false)),
+            (Some(false), Some(true)),
+            (Some(true), Some(true)),
+        ] {
+            let ctx_peace = RelationContext {
+                viewer_peace: vp,
+                target_peace: tp,
+                team_shortcut: Some(false),
+            };
+            for doing in [NpcDoing::Stand, NpcDoing::Death, NpcDoing::Corpse] {
+                world.get_mut(target_key).expect("target").doing = doing;
+                assert_eq!(
+                    world.evaluate_relation(Some(key_a), Some(target_key), &ctx_peace),
+                    RelationOutcome::Raw(RelationRaw(RELATION_RAW_OBSERVED_NEUTRAL)),
+                    "row 5 peaceful for {label} ({doing:?})"
+                );
+            }
+        }
+        for (doing, expected) in [
+            (NpcDoing::Stand, 0x8),
+            (NpcDoing::Death, 0x20),
+            (NpcDoing::Corpse, 0x20),
+        ] {
+            world.get_mut(target_key).expect("target").doing = doing;
+            assert_eq!(
+                world.evaluate_relation(Some(key_a), Some(target_key), &ctx_hostile),
+                RelationOutcome::Raw(RelationRaw(expected)),
+                "row 5 hostile for {label} ({doing:?})"
+            );
+        }
+        world.get_mut(target_key).expect("target").doing = NpcDoing::Stand;
+        for (vp, tp) in [(None, Some(false)), (Some(false), None), (None, None)] {
+            let ctx_unobserved = RelationContext {
+                viewer_peace: vp,
+                target_peace: tp,
+                team_shortcut: Some(false),
+            };
+            assert_eq!(
+                world.evaluate_relation(Some(key_a), Some(target_key), &ctx_unobserved),
+                RelationOutcome::ConservativeUnknown {
+                    reason: "unobserved conditional peace input",
+                },
+                "row 5 absent peace for {label}"
+            );
+        }
+    }
+
+    // 4. Precedence:
+    //    (a) With both 0x0004_0000 and 0x0800_0000 set on B, Row 4 wins over Row 5.
+    let pkt_b_both = pos_min_flag_packet(&mut dispatcher, ID_B, 2, true, true);
+    sync.handle_packet(&mut world, &pkt_b_both, next_tick());
+    for (doing, expected) in [
+        (NpcDoing::Stand, RELATION_RAW_PLAYER_CAMP_ZERO),
+        (NpcDoing::Death, RELATION_RAW_TARGET_DOING_5_6),
+        (NpcDoing::Corpse, RELATION_RAW_TARGET_DOING_5_6),
+    ] {
+        world.get_mut(key_b).expect("B").doing = doing;
+        assert_eq!(
+            world.evaluate_relation(Some(key_a), Some(key_b), &ctx_hostile),
+            RelationOutcome::Raw(RelationRaw(expected)),
+            "row 4 must take precedence over row 5 ({doing:?})"
+        );
+    }
+    world.get_mut(key_b).expect("B").doing = NpcDoing::Stand;
+
+    //    (b) With 0x39 snapshot [A, B] + team_shortcut = Some(true) and 0x0800_0000 set, Row 3 wins.
+    let pkt_b_only_8000000 = min_sync_flag_packet(&mut dispatcher, ID_B, 2, false, true);
+    sync.handle_packet(&mut world, &pkt_b_only_8000000, next_tick());
+    let pkt_snap = team_sync_packet(
+        &mut dispatcher,
+        5,
+        team_snapshot_payload(ID_A, None, &[ID_A, ID_B]),
+    );
+    sync.handle_packet(&mut world, &pkt_snap, next_tick());
+    let ctx_row3_hostile = RelationContext {
+        viewer_peace: Some(false),
+        target_peace: Some(false),
+        team_shortcut: Some(true),
+    };
+    assert_eq!(
+        world.evaluate_relation(Some(key_a), Some(key_b), &ctx_row3_hostile),
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_PLAYER_CAMP_ZERO)),
+        "row 3 must take precedence over row 5"
+    );
+
+    // 5. Clear fallthrough & local-target skip (U-52-1):
+    //    Clearing both bits on B via 0x25 and 0x6d returns (A, B) to custom-camp 8 -> Raw(0x8).
+    let pkt_b_clear_25 = pos_min_flag_packet(&mut dispatcher, ID_B, 2, false, false);
+    sync.handle_packet(&mut world, &pkt_b_clear_25, next_tick());
+    assert_eq!(
+        world.evaluate_relation(Some(key_a), Some(key_b), &ctx_hostile),
+        RelationOutcome::Raw(RelationRaw(0x8))
+    );
+    let pkt_b_reset_6d = min_sync_flag_packet(&mut dispatcher, ID_B, 2, true, true);
+    sync.handle_packet(&mut world, &pkt_b_reset_6d, next_tick());
+    let pkt_b_clear_6d = min_sync_flag_packet(&mut dispatcher, ID_B, 2, false, false);
+    sync.handle_packet(&mut world, &pkt_b_clear_6d, next_tick());
+    assert_eq!(
+        world.evaluate_relation(Some(key_a), Some(key_b), &ctx_hostile),
+        RelationOutcome::Raw(RelationRaw(0x8))
+    );
+
+    //    Sending 0x25 and 0x6d with both flag bits targeting local A leaves bits clear.
+    let pkt_a_25 = pos_min_flag_packet(&mut dispatcher, ID_A, 1, true, true);
+    sync.handle_packet(&mut world, &pkt_a_25, next_tick());
+    let pkt_a_6d = min_sync_flag_packet(&mut dispatcher, ID_A, 1, true, true);
+    sync.handle_packet(&mut world, &pkt_a_6d, next_tick());
+    assert_eq!(
+        world.get(key_a).expect("A").entity_flags & (0x0004_0000 | 0x0800_0000),
+        0,
+        "local target A must skip 0x40000/0x8000000 writes from 0x25 and 0x6d"
+    );
+
+    // 6. Viewer-only counterpart gate & conservative unavailable provenance:
+    //    With 0x0004_0000 set on M, VerifiedAbsent viewer B skips row 4 -> custom-camp (222, 333) = 8.
+    let pkt_m_set_40000 = pos_min_flag_packet(&mut dispatcher, ID_M, 2, true, false);
+    sync.handle_packet(&mut world, &pkt_m_set_40000, next_tick());
+    assert_eq!(
+        world.evaluate_relation(Some(key_b), Some(key_m), &ctx_hostile),
+        RelationOutcome::Raw(RelationRaw(0x8)),
+        "VerifiedAbsent viewer B must skip row 4 and reach custom-camp (222, 333) = 8"
+    );
+    //    (B, A) confirms target A's bound counterpart cannot satisfy viewer B.
+    world.get_mut(key_a).expect("A").entity_flags |= 0x0004_0000;
+    let ba_outcome = world.evaluate_relation(Some(key_b), Some(key_a), &ctx_hostile);
+    world.get_mut(key_a).expect("A").entity_flags &= !0x0004_0000;
+    assert_ne!(
+        ba_outcome.raw_value(),
+        Some(RELATION_RAW_PLAYER_CAMP_ZERO),
+        "target A's bound counterpart must not satisfy VerifiedAbsent viewer B"
+    );
+    assert!(matches!(
+        ba_outcome,
+        RelationOutcome::ConservativeUnknown { .. }
+    ));
+
+    //    Marking B via set_local_player (non-0x23, Unavailable counterpart) keeps (B, M) unknown.
+    assert!(world.set_local_player(key_b));
+    assert_eq!(
+        world.evaluate_relation(Some(key_b), Some(key_m), &ctx_hostile),
+        RelationOutcome::ConservativeUnknown {
+            reason: "viewer counterpart provenance unavailable before rows 4-5",
+        }
+    );
+
+    // 7. Non-slot-1 / non-kind-5 viewer and target substitution via evaluate_verified_prefix_with_lookup:
+    let empty_table = CustomCampTable::new();
+    let slot2_view = |_: &_, _: &_| ViewerCounterpartView::Bound {
+        slot_index: 2,
+        target_membership: TeamMembership::NotMember,
+    };
+    for viewer_kind in [NpcKind::Player, NpcKind::Guard] {
+        let mut viewer = test_entity(viewer_kind, NpcDoing::Stand, 0x701);
+        viewer.camp = 1;
+        viewer.custom_camp = Some(0);
+        let mut target = test_entity(NpcKind::Player, NpcDoing::Stand, 0x702);
+        target.camp = 2;
+        target.custom_camp = Some(0);
+
+        target.entity_flags = 0x0004_0000;
+        for (doing, expected) in [
+            (NpcDoing::Stand, RELATION_RAW_PLAYER_CAMP_ZERO),
+            (NpcDoing::Death, RELATION_RAW_TARGET_DOING_5_6),
+        ] {
+            target.doing = doing;
+            assert_eq!(
+                evaluate_verified_prefix_with_lookup(
+                    Some(&viewer),
+                    Some(&target),
+                    &ctx_hostile,
+                    |_| None,
+                    &empty_table,
+                    slot2_view,
+                ),
+                RelationOutcome::Raw(RelationRaw(expected)),
+                "row 4 accepts slot_index == 2 for {viewer_kind:?}"
+            );
+        }
+
+        target.entity_flags = 0x0800_0000;
+        target.doing = NpcDoing::Stand;
+        let ctx_peace = RelationContext {
+            viewer_peace: Some(true),
+            target_peace: Some(false),
+            team_shortcut: Some(false),
+        };
+        assert_eq!(
+            evaluate_verified_prefix_with_lookup(
+                Some(&viewer),
+                Some(&target),
+                &ctx_peace,
+                |_| None,
+                &empty_table,
+                slot2_view,
+            ),
+            RelationOutcome::Raw(RelationRaw(RELATION_RAW_OBSERVED_NEUTRAL)),
+            "row 5 peaceful accepts slot_index == 2 for {viewer_kind:?}"
+        );
+        for (doing, expected) in [(NpcDoing::Stand, 0x8), (NpcDoing::Death, 0x20)] {
+            target.doing = doing;
+            assert_eq!(
+                evaluate_verified_prefix_with_lookup(
+                    Some(&viewer),
+                    Some(&target),
+                    &ctx_hostile,
+                    |_| None,
+                    &empty_table,
+                    slot2_view,
+                ),
+                RelationOutcome::Raw(RelationRaw(expected)),
+                "row 5 hostile accepts slot_index == 2 for {viewer_kind:?}"
+            );
+        }
+    }
+
+    //    Substituted kind-4 target linked to a master with 0x0800_0000 + Death (while kind-4 has
+    //    entity_flags = 0, Stand) -> Raw(0x20) with peace (false, false).
+    let mut viewer = test_entity(NpcKind::Player, NpcDoing::Stand, 0x801);
+    viewer.camp = 1;
+    viewer.custom_camp = Some(0);
+    let mut master = test_entity(NpcKind::Player, NpcDoing::Death, 0x802);
+    master.camp = 2;
+    master.custom_camp = Some(0);
+    master.entity_flags = 0x0800_0000;
+    let mut linked_target = test_entity(NpcKind::Other(4), NpcDoing::Stand, 0x803);
+    linked_target.entity_flags = 0;
+    linked_target.linked = LinkedEntityRef {
+        key: Some(master.key),
+        dw_id: master.dw_id,
+    };
+    assert_eq!(
+        evaluate_verified_prefix_with_lookup(
+            Some(&viewer),
+            Some(&linked_target),
+            &ctx_hostile,
+            |k| (k == master.key).then_some(&master),
+            &empty_table,
+            slot2_view,
+        ),
+        RelationOutcome::Raw(RelationRaw(0x20)),
+        "row 5 must read resolved_target.entity_flags and resolved_target_doing_5_or_6 after kind-4 substitution"
     );
 }
