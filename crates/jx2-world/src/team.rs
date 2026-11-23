@@ -199,7 +199,8 @@ impl LocalTeamState {
         }
 
         match sub_cmd {
-            // Subtype 0 (VA 0x004eaeec -> 0x0055b3b0 -> 0x004b0f50): add member to first empty slot.
+            // Subtype 0 (VA 0x004eaeec -> 0x0055b3b0 -> 0x004b0f50): add member to last unoccupied
+            // slot (`0x004b0f8a..0x004b0fbd` scans `0..8` without `break`, retaining highest empty index).
             0 => {
                 if payload.len() != TEAM_MEMBER_EVENT_PAYLOAD_LEN
                     || *authority != TeamRosterAuthority::Authoritative
@@ -212,7 +213,7 @@ impl LocalTeamState {
                 if member_id == 0 || slots.iter().any(|slot| slot.dw_id == member_id) {
                     return TeamSyncApplyResult::default();
                 }
-                if let Some(slot) = slots.iter_mut().find(|slot| !slot.occupied) {
+                if let Some(slot) = slots.iter_mut().rfind(|slot| !slot.occupied) {
                     slot.dw_id = member_id;
                     slot.occupied = payload[8] != 0;
                 }

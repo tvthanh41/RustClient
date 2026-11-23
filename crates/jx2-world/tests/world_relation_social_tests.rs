@@ -875,3 +875,108 @@ fn detached_team_sync_invalidates_retained_roster_authority() {
     assert!(!world.local_team_state().is_active());
     assert_eq!(world.local_team_membership(ID_B), TeamMembership::NotMember);
 }
+
+#[test]
+fn team_add_uses_highest_empty_slot_and_survives_short_refresh() {
+    let mut dispatcher = ProtocolDispatcher::new();
+    let mut sync = WorldSyncHandler::new();
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+
+    const ID_A: u32 = 4001;
+    const ID_B: u32 = 4002;
+    const ID_C: u32 = 4003;
+    const ID_D: u32 = 4004;
+    const ID_E: u32 = 4005;
+
+    let mut tick = 0u64;
+    let mut next_tick = || {
+        let t = tick;
+        tick += 1;
+        t
+    };
+
+    let pkt_world = sync_world_packet(&mut dispatcher, 1, 0);
+    sync.handle_packet(&mut world, &pkt_world, next_tick());
+
+    // Spawn local player A (0x23, camp 1, custom 111) and remote players B, C, D, E (0x24, nonzero
+    // camps, distinct custom camps).
+    let pkt_a = player_normal_packet(&mut dispatcher, ID_A, 1);
+    sync.handle_packet(&mut world, &pkt_a, next_tick());
+    let pkt_a_custom = decode_wire(
+        &mut dispatcher,
+        &S2cNpcCustomCampSync {
+            id: ID_A,
+            custom_camp: 111,
+        },
+    );
+    sync.handle_packet(&mut world, &pkt_a_custom, next_tick());
+
+    for (id, camp, custom_camp) in [
+        (ID_B, 2u8, 222u32),
+        (ID_C, 3u8, 333u32),
+        (ID_D, 4u8, 444u32),
+        (ID_E, 5u8, 555u32),
+    ] {
+        let pkt = npc_normal_packet_with_custom(id, 5, camp, 0, 0, [0; 5], 0, custom_camp);
+        sync.handle_packet(&mut world, &pkt, next_tick());
+    }
+
+    let key_a = world.get_by_dw_id(ID_A).expect("A spawned");
+    let key_d = world.get_by_dw_id(ID_D).expect("D spawned");
+
+    // 1. Initial 0x39 subtype 5 snapshot [A, B] (count = 2).
+    let pkt_snap_2 = team_sync_packet(
+        &mut dispatcher,
+        5,
+        team_snapshot_payload(ID_A, None, &[ID_A, ID_B]),
+    );
+    sync.handle_packet(&mut world, &pkt_snap_2, next_tick());
+
+    // 2. Deliver 0x39 subtype 0 adding D, then E -> highest unoccupied slots (7, then 6).
+    let pkt_add_d = team_sync_packet(&mut dispatcher, 0, team_member_event_payload(ID_D, true));
+    sync.handle_packet(&mut world, &pkt_add_d, next_tick());
+    let pkt_add_e = team_sync_packet(&mut dispatcher, 0, team_member_event_payload(ID_E, true));
+    sync.handle_packet(&mut world, &pkt_add_e, next_tick());
+
+    if let LocalTeamState::Owned { slots, .. } = world.local_team_state() {
+        assert_eq!(slots[7].dw_id, ID_D);
+        assert!(slots[7].occupied);
+        assert_eq!(slots[6].dw_id, ID_E);
+        assert!(slots[6].occupied);
+    } else {
+        panic!("expected Owned local_team_state");
+    }
+
+    // 3. Active short refresh 0x39 subtype 5 [A, B, C] (count = 3) overwrites 0..3 and
+    //    preserves D and E in slots 7 and 6, keeping Row 3 and Row 8 verdicts at Raw(0x4).
+    let pkt_snap_3 = team_sync_packet(
+        &mut dispatcher,
+        5,
+        team_snapshot_payload(ID_A, None, &[ID_A, ID_B, ID_C]),
+    );
+    sync.handle_packet(&mut world, &pkt_snap_3, next_tick());
+
+    if let LocalTeamState::Owned { slots, .. } = world.local_team_state() {
+        assert_eq!(slots[7].dw_id, ID_D);
+        assert!(slots[7].occupied);
+        assert_eq!(slots[6].dw_id, ID_E);
+        assert!(slots[6].occupied);
+    } else {
+        panic!("expected Owned local_team_state");
+    }
+    assert_eq!(world.local_team_membership(ID_D), TeamMembership::Member);
+    assert_eq!(world.local_team_membership(ID_E), TeamMembership::Member);
+
+    let ctx_row3 = RelationContext::without_peace().with_team_shortcut(true);
+    let ctx_row8 = RelationContext::without_peace().with_team_shortcut(false);
+    assert_eq!(
+        world.evaluate_relation(Some(key_a), Some(key_d), &ctx_row3),
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_PLAYER_CAMP_ZERO)),
+        "surviving member D must satisfy row 3"
+    );
+    assert_eq!(
+        world.evaluate_relation(Some(key_a), Some(key_d), &ctx_row8),
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_PLAYER_CAMP_ZERO)),
+        "surviving member D must satisfy row 8"
+    );
+}
