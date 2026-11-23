@@ -321,9 +321,12 @@ fn team_shortcuts_use_the_resolved_viewer_roster() {
         RelationOutcome::Raw(RelationRaw(RELATION_RAW_PLAYER_CAMP_ZERO)),
         "0x25 target flag 0x40000 (row 4) must beat custom-camp 8 and row 8"
     );
-    // target flag 0x8000000 via 0x6d -> ConservativeUnknown without peace, Raw(0x8) with (false, false)
+    // Clear (111, 222) so row 8 (Raw(0x4)) is the sole fallback, then set 0x8000000 via 0x6d:
+    // Row 5 must return ConservativeUnknown without peace and Raw(0x8) with (false, false).
+    let pkt_clear_pair_before_row5 = custom_pair_packet(&mut dispatcher, 111, 222, -1);
+    sync.handle_packet(&mut world, &pkt_clear_pair_before_row5, 13);
     let pkt_flag_8000000 = min_sync_flag_packet(&mut dispatcher, ID_B, 2, false, true);
-    sync.handle_packet(&mut world, &pkt_flag_8000000, 13);
+    sync.handle_packet(&mut world, &pkt_flag_8000000, 14);
     assert_eq!(
         world.evaluate_relation(Some(key_a), Some(key_b), &ctx_row8),
         RelationOutcome::ConservativeUnknown {
@@ -341,11 +344,16 @@ fn team_shortcuts_use_the_resolved_viewer_roster() {
         RelationOutcome::Raw(RelationRaw(0x8)),
         "0x6d target flag 0x8000000 (row 5) must beat row 8's 0x4 when peace is (false, false)"
     );
-    // Clear flags, set custom-camp pair (111, 222) = 8 -> ConservativeUnknown (Task 36 wins over Row 8).
+    // Clear flags -> Row 8 (Raw(0x4)) restored; then set (111, 222) = 8 -> ConservativeUnknown.
     let pkt_clear_min = min_sync_flag_packet(&mut dispatcher, ID_B, 2, false, false);
-    sync.handle_packet(&mut world, &pkt_clear_min, 14);
+    sync.handle_packet(&mut world, &pkt_clear_min, 15);
+    assert_eq!(
+        world.evaluate_relation(Some(key_a), Some(key_b), &ctx_row8_hostile),
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_PLAYER_CAMP_ZERO)),
+        "clearing 0x8000000 must restore row 8's 0x4"
+    );
     let pkt_pair_8_again = custom_pair_packet(&mut dispatcher, 111, 222, 8);
-    sync.handle_packet(&mut world, &pkt_pair_8_again, 15);
+    sync.handle_packet(&mut world, &pkt_pair_8_again, 16);
     assert!(
         matches!(
             world.evaluate_relation(Some(key_a), Some(key_b), &ctx_row8),
@@ -1170,8 +1178,15 @@ fn pre_lookup_flags_require_viewer_counterpart() {
     );
 
     // 2. Row 4 (0x0004_0000): set via 0x25 flags1 bit 7 on B and 0x6d flags.bit30 on M.
+    //    Set (111, 333) = 8 first so M's Row 4 outcome (0x4/0x10) contrasts with its fallback (0x8).
     let pkt_b_40000 = pos_min_flag_packet(&mut dispatcher, ID_B, 2, true, false);
     sync.handle_packet(&mut world, &pkt_b_40000, next_tick());
+    let pkt_pair_m_8 = custom_pair_packet(&mut dispatcher, 111, 333, 8);
+    sync.handle_packet(&mut world, &pkt_pair_m_8, next_tick());
+    assert_eq!(
+        world.evaluate_relation(Some(key_a), Some(key_m), &ctx_hostile),
+        RelationOutcome::Raw(RelationRaw(0x8))
+    );
     let pkt_m_40000 = min_sync_flag_packet(&mut dispatcher, ID_M, 2, true, false);
     sync.handle_packet(&mut world, &pkt_m_40000, next_tick());
 
@@ -1191,7 +1206,12 @@ fn pre_lookup_flags_require_viewer_counterpart() {
         world.get_mut(target_key).expect("target").doing = NpcDoing::Stand;
     }
 
-    // 3. Row 5 (0x0800_0000): clear 0x40000 and set 0x8000000 via 0x25 on M and 0x6d on B.
+    // 3. Row 5 (0x0800_0000): set (111, 333) = 4 and (111, 222) = 4 so Row 5 beats custom-camp 4,
+    //    then clear 0x40000 and set 0x8000000 via 0x25 on M and 0x6d on B.
+    for (k1, k2) in [(111, 333), (111, 222)] {
+        let pkt_pair_4 = custom_pair_packet(&mut dispatcher, k1, k2, 4);
+        sync.handle_packet(&mut world, &pkt_pair_4, next_tick());
+    }
     let pkt_m_8000000 = pos_min_flag_packet(&mut dispatcher, ID_M, 2, false, true);
     sync.handle_packet(&mut world, &pkt_m_8000000, next_tick());
     let pkt_b_8000000 = min_sync_flag_packet(&mut dispatcher, ID_B, 2, false, true);
@@ -1246,6 +1266,10 @@ fn pre_lookup_flags_require_viewer_counterpart() {
         }
     }
 
+    // Restore (111, 222) = 8 immediately before Section 4.
+    let pkt_restore_b_8 = custom_pair_packet(&mut dispatcher, 111, 222, 8);
+    sync.handle_packet(&mut world, &pkt_restore_b_8, next_tick());
+
     // 4. Precedence:
     //    (a) With both 0x0004_0000 and 0x0800_0000 set on B, Row 4 wins over Row 5.
     let pkt_b_both = pos_min_flag_packet(&mut dispatcher, ID_B, 2, true, true);
@@ -1285,21 +1309,33 @@ fn pre_lookup_flags_require_viewer_counterpart() {
     );
 
     // 5. Clear fallthrough & local-target skip (U-52-1):
-    //    Clearing both bits on B via 0x25 and 0x6d returns (A, B) to custom-camp 8 -> Raw(0x8).
-    let pkt_b_clear_25 = pos_min_flag_packet(&mut dispatcher, ID_B, 2, false, false);
-    sync.handle_packet(&mut world, &pkt_b_clear_25, next_tick());
-    assert_eq!(
-        world.evaluate_relation(Some(key_a), Some(key_b), &ctx_hostile),
-        RelationOutcome::Raw(RelationRaw(0x8))
-    );
-    let pkt_b_reset_6d = min_sync_flag_packet(&mut dispatcher, ID_B, 2, true, true);
-    sync.handle_packet(&mut world, &pkt_b_reset_6d, next_tick());
-    let pkt_b_clear_6d = min_sync_flag_packet(&mut dispatcher, ID_B, 2, false, false);
-    sync.handle_packet(&mut world, &pkt_b_clear_6d, next_tick());
-    assert_eq!(
-        world.evaluate_relation(Some(key_a), Some(key_b), &ctx_hostile),
-        RelationOutcome::Raw(RelationRaw(0x8))
-    );
+    //    Verify before/after transitions on B ((111, 222) = 8) and M ((111, 333) = 4) via 0x25 & 0x6d.
+    let mut check_clear = |k, id, is_6d: bool, f4, f8, set_raw, clr_raw| {
+        let mk = |d: &mut ProtocolDispatcher, b4, b8| {
+            if is_6d {
+                min_sync_flag_packet(d, id, 2, b4, b8)
+            } else {
+                pos_min_flag_packet(d, id, 2, b4, b8)
+            }
+        };
+        let p_set = mk(&mut dispatcher, f4, f8);
+        let p_clr = mk(&mut dispatcher, false, false);
+        sync.handle_packet(&mut world, &p_set, next_tick());
+        assert_eq!(
+            world.evaluate_relation(Some(key_a), Some(k), &ctx_hostile),
+            RelationOutcome::Raw(RelationRaw(set_raw))
+        );
+        sync.handle_packet(&mut world, &p_clr, next_tick());
+        assert_eq!(
+            world.evaluate_relation(Some(key_a), Some(k), &ctx_hostile),
+            RelationOutcome::Raw(RelationRaw(clr_raw))
+        );
+    };
+    let r4 = RELATION_RAW_PLAYER_CAMP_ZERO;
+    check_clear(key_b, ID_B, false, true, false, r4, 0x8);
+    check_clear(key_b, ID_B, true, true, true, r4, 0x8);
+    check_clear(key_m, ID_M, false, false, true, 0x8, r4);
+    check_clear(key_m, ID_M, true, false, true, 0x8, r4);
 
     //    Sending 0x25 and 0x6d with both flag bits targeting local A leaves bits clear.
     let pkt_a_25 = pos_min_flag_packet(&mut dispatcher, ID_A, 1, true, true);
