@@ -161,8 +161,12 @@ pub fn display_category_for_raw(raw: u32) -> RelationDisplay {
 
 /// Optional relation context inputs.
 ///
-/// Peace bytes (`viewer_peace`, `target_peace`) are carried for provenance;
-/// downstream conditional peace is tracked by `TODO(FEAT-11-06-36)`.
+/// Peace bytes (`viewer_peace`, `target_peace`) are consumed by
+/// `evaluate_conditional_peace` (`VA 0x00493edd..0x00493f35`) on verified
+/// conditional-peace entries (`TASK-11-06-36`), and by `TASK-11-06-52` /
+/// `TASK-11-06-53` once their own route predicates land. Absent inputs (`None`)
+/// stay conservatively `ConservativeUnknown` (client `KNpc+0x39a5` has no nonzero
+/// writer in `z_unpacked.exe`; see `docs/evidence/task-36-peace-byte-writer-trace.md`).
 /// `team_shortcut` carries caller `arg3` for the row-3 pre-lookup team shortcut.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RelationContext {
@@ -222,12 +226,38 @@ const RAW_DOING_5: u8 = 5;
 /// Raw doing value 6 (Corpse).
 const RAW_DOING_6: u8 = 6;
 
+/// Evaluates the observed conditional peace inputs for `VA 0x00493edd..0x00493f35`.
+///
+/// Early kind-13 routes (`0x004936c5`, `0x004936e7`) pass original `target_doing_5_or_6`;
+/// post-substitution routes (`0x00493a3e`, `0x00493a70`, `0x00493e01`, `0x00493e45`,
+/// `0x00493e77`, plus downstream `TASK-11-06-52` / `TASK-11-06-53`) pass
+/// `resolved_target_doing_5_or_6`. Absent inputs stay conservatively unknown.
+fn evaluate_conditional_peace(
+    viewer_peace: Option<bool>,
+    target_peace: Option<bool>,
+    target_doing_5_or_6: bool,
+) -> RelationOutcome {
+    let (Some(viewer_peace), Some(target_peace)) = (viewer_peace, target_peace) else {
+        return RelationOutcome::ConservativeUnknown {
+            reason: "unobserved conditional peace input",
+        };
+    };
+    RelationOutcome::Raw(RelationRaw(if viewer_peace || target_peace {
+        RELATION_RAW_OBSERVED_NEUTRAL
+    } else if target_doing_5_or_6 {
+        0x20
+    } else {
+        0x8
+    }))
+}
+
 /// Evaluates relation between viewer and target entities without world lookup.
 ///
 /// Assumes no viewer player counterpart (`ViewerCounterpartView::VerifiedAbsent`).
 /// Note: `current_camp` is not read by `KNpcSet::GetRelation` (it evaluates `camp`).
-/// Unmodeled PK/flag, mode, and peace branches remain conservative unknown
-/// pending planned tasks (`TODO(FEAT-11-06-36)`, `TODO(FEAT-11-06-52)`, `TODO(FEAT-11-06-53)`).
+/// Verified conditional-peace entries use `evaluate_conditional_peace`; unmodeled
+/// PK/flag, mode, and early kind-13 player PK branches remain conservative unknown
+/// pending planned tasks (`TODO(FEAT-11-06-52)`, `TODO(FEAT-11-06-53)`, `U-50-1`).
 #[must_use]
 pub fn evaluate_verified_prefix(
     viewer: Option<&WorldEntity>,
@@ -265,15 +295,18 @@ where
 
 /// Evaluates relation between viewer and target entities, resolving
 /// pet/master links, viewer counterpart/team provenance (rows 3 and 8),
-/// and custom camp rules.
+/// custom camp rules, and verified conditional-peace entries (`0x00493edd..0x00493f35`).
 ///
 /// Row 3 requires `ctx.team_shortcut == Some(true)`, resolved kinds 5 vs 5, and a
 /// bound viewer counterpart (`ViewerCounterpartView::Bound`, any `slot_index`)
 /// whose roster hits `resolved_target.dw_id`. Row 8 (post-custom-camp PvP) requires
 /// `slot_index == 1` and a verified hit on that counterpart's roster.
-/// Unmodeled pre-lookup target flags, PK/mode, and conditional peace remain
-/// conservative unknown pending planned tasks
-/// (`TODO(FEAT-11-06-36)`, `TODO(FEAT-11-06-52)`, `TODO(FEAT-11-06-53)`).
+/// Verified conditional-peace entries call `evaluate_conditional_peace` with
+/// original `target_doing_5_or_6` (`0x004936c5`, `0x004936e7`) or
+/// `resolved_target_doing_5_or_6` (`0x00493a3e`, `0x00493a70`, `0x00493e01`,
+/// `0x00493e45`, `0x00493e77`). Unmodeled pre-lookup target flags, PK/mode, and
+/// early kind-13 player PK routes remain conservative unknown pending planned tasks
+/// (`TODO(FEAT-11-06-52)`, `TODO(FEAT-11-06-53)`, `U-50-1`).
 #[must_use]
 pub fn evaluate_verified_prefix_with_lookup<'a, F, C>(
     viewer: Option<&'a WorldEntity>,
@@ -362,14 +395,23 @@ where
                     },
                 };
             };
-            if has_flag_40000000
-                && (target.key == master.key
-                    || (0..=4).contains(&target_kind_raw)
-                    || (target_kind_raw == 5 && target.camp != 0))
-            {
-                return RelationOutcome::ConservativeUnknown {
-                    reason: "beyond verified prefix; camp/master/party/battlefield need downstream scope",
-                };
+            if has_flag_40000000 {
+                // Early kind-13 peace routes (VA 0x004936c5, 0x004936e7) run before
+                // viewer/target substitution and use original `target_doing_5_or_6`.
+                if target.key == master.key || (0..=4).contains(&target_kind_raw) {
+                    return evaluate_conditional_peace(
+                        ctx.viewer_peace,
+                        ctx.target_peace,
+                        target_doing_5_or_6,
+                    );
+                }
+                // VA 0x0049375b requires `0x0048eee0` counterparts on both `master` and `target`
+                // (`TODO(FEAT-11-06-51)`) plus `0x0053c4b0` primary PK mode (`U-50-1`).
+                if target.kind == NpcKind::Unknown || (target_kind_raw == 5 && target.camp != 0) {
+                    return RelationOutcome::ConservativeUnknown {
+                        reason: "early kind-13 player PK peace route requires PK/counterpart provenance (U-50-1 / U-36-2)",
+                    };
+                }
             }
             resolved_viewer = master;
         }
@@ -564,11 +606,13 @@ where
             RELATION_RAW_PLAYER_CAMP_ZERO
         }));
     }
-    // Custom result 8 enters conditional peace (`TODO(FEAT-11-06-36)`).
+    // Custom result 8 enters conditional peace (VA 0x00493a3e -> 0x00493edd).
     if lookup_result == 8 {
-        return RelationOutcome::ConservativeUnknown {
-            reason: "conditional peace block owned by Task-11-06-36",
-        };
+        return evaluate_conditional_peace(
+            ctx.viewer_peace,
+            ctx.target_peace,
+            resolved_target_doing_5_or_6,
+        );
     }
 
     // VA 0x00493a48..0x00493a86: only resolved viewer kind 5 reaches
@@ -579,11 +623,13 @@ where
         }
         return RelationOutcome::Raw(RelationRaw(RELATION_RAW_KIND6_GATE_DEFAULT));
     }
-    // Player viewer vs monster/NPC target enters conditional peace (`TODO(FEAT-11-06-36)`).
+    // Player viewer vs monster/NPC target enters conditional peace (VA 0x00493a70 -> 0x00493edd).
     if resolved_viewer_kind_raw == 5 && (0..=4).contains(&resolved_target_kind_raw) {
-        return RelationOutcome::ConservativeUnknown {
-            reason: "conditional peace entry owned by Task-11-06-36",
-        };
+        return evaluate_conditional_peace(
+            ctx.viewer_peace,
+            ctx.target_peace,
+            resolved_target_doing_5_or_6,
+        );
     }
 
     // Preserve the Rust unknown-kind sentinel before applying the binary's tail gates.
@@ -629,14 +675,18 @@ where
     // VA 0x00493ddd..0x00493ea1 / 0x0049402f: non-player tail block on resolved kinds.
     match resolved_viewer_kind_raw {
         7 | 12 if (0..=4).contains(&resolved_target_kind_raw) => {
-            return RelationOutcome::ConservativeUnknown {
-                reason: "conditional peace entry owned by Task-11-06-36",
-            };
+            return evaluate_conditional_peace(
+                ctx.viewer_peace,
+                ctx.target_peace,
+                resolved_target_doing_5_or_6,
+            );
         }
         0..=4 if !(0..=4).contains(&resolved_target_kind_raw) => {
-            return RelationOutcome::ConservativeUnknown {
-                reason: "conditional peace entry owned by Task-11-06-36",
-            };
+            return evaluate_conditional_peace(
+                ctx.viewer_peace,
+                ctx.target_peace,
+                resolved_target_doing_5_or_6,
+            );
         }
         7 | 12 | 0..=4 => {}
         _ if resolved_viewer_kind_raw == 8 || resolved_target_kind_raw == 8 => {

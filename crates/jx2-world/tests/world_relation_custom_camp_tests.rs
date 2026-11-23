@@ -10,7 +10,7 @@ use jx2_world::{evaluate_verified_prefix, NpcDoing, NpcKind, RelationContext, Re
 use relation_common::{npc_normal_packet_with_custom, test_entity};
 
 const TASK36_PEACE_ENTRY: RelationOutcome = RelationOutcome::ConservativeUnknown {
-    reason: "conditional peace entry owned by Task-11-06-36",
+    reason: "unobserved conditional peace input",
 };
 
 #[test]
@@ -1135,7 +1135,7 @@ fn custom_camp_kind12_requires_player_viewer() {
     use jx2_protocol::npc::S2cSyncWorld;
     use jx2_world::{NpcTemplateTable, RelationRaw, WorldState, WorldSyncHandler};
 
-    const TASK36_PEACE: &str = "conditional peace block owned by Task-11-06-36";
+    const TASK36_PEACE: &str = "unobserved conditional peace input";
 
     fn apply_0x88(
         sync: &mut WorldSyncHandler,
