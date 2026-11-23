@@ -596,8 +596,8 @@ impl WorldState {
         }
     }
 
-    /// Returns verified counterpart provenance for `key` (consumed by relation rows 3-5, 8, and
-    /// downstream TASK-11-06-36 / TASK-11-06-52 / TASK-11-06-06).
+    /// Returns verified counterpart provenance for `key` (consumed by relation rows 3-5 and 8,
+    /// plus downstream TASK-11-06-06).
     #[must_use]
     pub fn counterpart_for(&self, key: EntityKey) -> CounterpartLookup {
         let Some(entity) = self.entities.get(key) else {
