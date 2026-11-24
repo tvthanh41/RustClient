@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 91 | 83 | 0 | 8 |
+| 91 | 84 | 0 | 7 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -63,7 +63,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-06-03](Task-11-06-03.md) | Action mapping and visual playback | [x] Completed |
 | [TASK-11-06-04](Task-11-06-04.md) | FSM duration integration | [x] Completed |
 | [TASK-11-06-05](Task-11-06-05.md) | Relations and mode consumer | [x] Completed |
-| [TASK-11-06-06](Task-11-06-06.md) | Entity visibility eligibility policy | [x] Completed (remediation open: TASK-11-06-62) |
+| [TASK-11-06-06](Task-11-06-06.md) | Entity visibility eligibility policy | [x] Completed |
 | [TASK-11-06-07](Task-11-06-07.md) | Overhead text and health descriptors | [ ] Planned |
 | [TASK-11-06-08](Task-11-06-08.md) | Visual cache, transforms, and scene collection | [ ] Planned |
 | [TASK-11-06-09](Task-11-06-09.md) | Packet-to-render assembly audit | [ ] Planned |
@@ -119,7 +119,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-06-59](Task-11-06-59.md) | Add LocalPkState and wire S2C 0x3A into world | [x] Completed |
 | [TASK-11-06-60](Task-11-06-60.md) | Wire Row-9 PK predicates into relation.rs | [x] Completed |
 | [TASK-11-06-61](Task-11-06-61.md) | U-8 player sleep-effect transitions and asset lookup | [ ] Planned |
-| [TASK-11-06-62](Task-11-06-62.md) | Unmask slot-1 and attr_c2 visibility test branches | [ ] Planned |
+| [TASK-11-06-62](Task-11-06-62.md) | Unmask slot-1 and attr_c2 visibility test branches | [x] Completed |
 
 ## Dependency and ownership navigation
 
