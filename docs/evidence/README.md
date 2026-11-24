@@ -51,7 +51,8 @@ replace the Binary line with the artifact path, size, and hash.
 | Evidence file | Subject | Used by |
 | :--- | :--- | :--- |
 | [custom-camp-relation-routing.md](custom-camp-relation-routing.md) | GetRelation custom-camp lookup, mutation, writers, dispatch and lifecycle | TASK-11-06-34, TASK-11-06-35, TASK-11-06-36, TASK-11-06-49 |
-| [entity-visibility-resource-state.md](entity-visibility-resource-state.md) | Entity visibility, player resource-state transitions, and concealment | TASK-11-06-06 |
+| [entity-visibility-resource-state.md](entity-visibility-resource-state.md) | Entity visibility, player resource-state transitions, and concealment | TASK-11-06-06, TASK-11-06-61, TASK-11-06-07 |
+| [overhead-nameplate-and-stall-draw.md](overhead-nameplate-and-stall-draw.md) | Overhead orchestrator, HP bar, `character_name_color.ini`, text stack, and U-7 (`+0x2ac`/`+0x1ec`/`+0x33f4`) resolution | TASK-11-06-63, TASK-11-06-64, TASK-11-06-07 |
 | [social-relation-predicates.md](social-relation-predicates.md) | GetRelation local/team/PK/mode/DWORD predicates, arg3 caller census, non-player tail gates, Rust producer wiring plan | TASK-11-06-34, TASK-11-06-35, TASK-11-06-36, TASK-11-06-50, TASK-11-06-51, TASK-11-06-52, TASK-11-06-53, TASK-11-06-54, TASK-11-06-55, TASK-11-06-56 |
 | [task-36-peace-byte-writer-trace.md](task-36-peace-byte-writer-trace.md) | Client NPC peace-byte (`+0x39a5`) writer trace — resolves the Task-36 blocker check (no live observation needed) | TASK-11-06-36 |
 
