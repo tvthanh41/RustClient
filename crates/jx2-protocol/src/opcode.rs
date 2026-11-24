@@ -544,7 +544,7 @@ pub enum S2cOpcode {
     ItemSync = 0x31,
     PlayerAttrSyncShort = 0x32,
     PlayerAttrSyncLong = 0x33,
-    TradeSync = 0x34,
+    NpcTagValueSync = 0x34,
     TradeItemSync = 0x35,
     TradeMoneySync = 0x36,
     TradeDecisionSync = 0x37,
@@ -565,7 +565,7 @@ pub enum S2cOpcode {
     NpcJumpSync = 0x62,
     NpcStandSync = 0x63,
     NpcAttackSync = 0x64,
-    NpcMagicSync = 0x65,
+    NpcTongSync = 0x65,
     NpcHurtSync = 0x66,
     // TODO(FEAT-11-04A): Audit `0x60..=0x69` S2C table (`z_unpacked.exe` VA 0x008F770C..0x008F7730);
     // `0x67` was renamed from legacy `NpcDeathSync` (actual S2C_NpcDeathSync is `0x2a` at VA 0x004e5480)
@@ -631,7 +631,11 @@ impl S2cOpcode {
             },
             Self::PlayerAttrSyncShort => PacketLengthSpec::Fixed(6),
             Self::PlayerAttrSyncLong => PacketLengthSpec::Fixed(10),
-            Self::TradeSync => PacketLengthSpec::Fixed(6),
+            // Verified z_unpacked.exe g_nProtocolSize[0x34] = -1 (VA 0x008f765c), handler 0x004eab50 -> 0x005087b0.
+            Self::NpcTagValueSync => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 9,
+                max_size: 4096,
+            },
             Self::TradeItemSync => PacketLengthSpec::Fixed(14),
             Self::TradeMoneySync => PacketLengthSpec::Fixed(10),
             Self::TradeDecisionSync => PacketLengthSpec::Fixed(6),
@@ -659,7 +663,8 @@ impl S2cOpcode {
             Self::NpcJumpSync => PacketLengthSpec::Fixed(14),
             Self::NpcStandSync => PacketLengthSpec::Fixed(10),
             Self::NpcAttackSync => PacketLengthSpec::Fixed(18),
-            Self::NpcMagicSync => PacketLengthSpec::Fixed(18),
+            // Verified z_unpacked.exe g_nProtocolSize[0x65] = 0x4e (78B, VA 0x008f7720), handler 0x004eb930.
+            Self::NpcTongSync => PacketLengthSpec::Fixed(78),
             Self::NpcHurtSync => PacketLengthSpec::Fixed(10),
             // TODO(FEAT-11-04A): g_nProtocolSize[0x67] = -1 (VA 0x008F7728), handler VA 0x004ecf60.
             Self::Unverified0x67 => PacketLengthSpec::VariableU32AtOffset1 {
@@ -716,7 +721,7 @@ impl S2cOpcode {
             Self::ItemSync => "S2C_ItemSync",
             Self::PlayerAttrSyncShort => "S2C_PlayerAttrSyncShort",
             Self::PlayerAttrSyncLong => "S2C_PlayerAttrSyncLong",
-            Self::TradeSync => "S2C_TradeSync",
+            Self::NpcTagValueSync => "S2C_NpcTagValueSync",
             Self::TradeItemSync => "S2C_TradeItemSync",
             Self::TradeMoneySync => "S2C_TradeMoneySync",
             Self::TradeDecisionSync => "S2C_TradeDecisionSync",
@@ -737,7 +742,7 @@ impl S2cOpcode {
             Self::NpcJumpSync => "S2C_NpcJumpSync",
             Self::NpcStandSync => "S2C_NpcStandSync",
             Self::NpcAttackSync => "S2C_NpcAttackSync",
-            Self::NpcMagicSync => "S2C_NpcMagicSync",
+            Self::NpcTongSync => "S2C_NpcTongSync",
             Self::NpcHurtSync => "S2C_NpcHurtSync",
             Self::Unverified0x67 => "S2C_Unverified0x67",
             Self::NpcSitSync => "S2C_NpcSitSync",
@@ -780,7 +785,7 @@ impl TryFrom<u8> for S2cOpcode {
             0x31 => Ok(Self::ItemSync),
             0x32 => Ok(Self::PlayerAttrSyncShort),
             0x33 => Ok(Self::PlayerAttrSyncLong),
-            0x34 => Ok(Self::TradeSync),
+            0x34 => Ok(Self::NpcTagValueSync),
             0x35 => Ok(Self::TradeItemSync),
             0x36 => Ok(Self::TradeMoneySync),
             0x37 => Ok(Self::TradeDecisionSync),
@@ -801,7 +806,7 @@ impl TryFrom<u8> for S2cOpcode {
             0x62 => Ok(Self::NpcJumpSync),
             0x63 => Ok(Self::NpcStandSync),
             0x64 => Ok(Self::NpcAttackSync),
-            0x65 => Ok(Self::NpcMagicSync),
+            0x65 => Ok(Self::NpcTongSync),
             0x66 => Ok(Self::NpcHurtSync),
             0x67 => Ok(Self::Unverified0x67),
             0x68 => Ok(Self::NpcSitSync),

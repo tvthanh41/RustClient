@@ -7,9 +7,9 @@ use jx2_protocol::{
     ProtocolError, RoleSex, S2cCustomCampPairSync, S2cItemSync, S2cNpcCommandSync,
     S2cNpcCustomCampSync, S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync,
     S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos,
-    S2cOpenSaleBoxSync, S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerMoveItemSync,
-    S2cPlayerNormalSync, S2cPlayerShowChat, S2cSkillExpSync, S2cSkillLevelSync, S2cSyncWorld,
-    S2cTeamSync, ServerPacket,
+    S2cNpcTagValueSync, S2cNpcTongSync, S2cOpenSaleBoxSync, S2cPlayerAttr2Sync, S2cPlayerAttrSync,
+    S2cPlayerMoveItemSync, S2cPlayerNormalSync, S2cPlayerShowChat, S2cSkillExpSync,
+    S2cSkillLevelSync, S2cSyncWorld, S2cTeamSync, ServerPacket,
 };
 
 #[test]
@@ -294,7 +294,27 @@ fn test_dispatcher_dispatch_all_s2c_types() {
     let b18 = dispatcher.encode_s2c(&p18).unwrap();
     assert_eq!(dispatcher.decode_s2c(&b18).unwrap(), p18);
 
-    assert_eq!(dispatcher.stats().total_s2c_packets, 44); // 22 encode + 22 decode
+    // 19. NpcTagValueSync (0x34, 9+4*N B)
+    let p19 = ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+        npc_id: 4201,
+        pairs: vec![(0x50, 0x0500), (0x52, 0x31)],
+    });
+    let b19 = dispatcher.encode_s2c(&p19).unwrap();
+    assert_eq!(dispatcher.decode_s2c(&b19).unwrap(), p19);
+
+    // 20. NpcTongSync (0x65, 78B)
+    let p20 = ServerPacket::NpcTongSync(S2cNpcTongSync {
+        npc_id: 4202,
+        tong_figure: 3,
+        tong_name_id: 0x1234_5678,
+        tong_flag: 1,
+        tong_name: "Thiếu Lâm".to_string(),
+        tong_title: "Phương Trượng".to_string(),
+    });
+    let b20 = dispatcher.encode_s2c(&p20).unwrap();
+    assert_eq!(dispatcher.decode_s2c(&b20).unwrap(), p20);
+
+    assert_eq!(dispatcher.stats().total_s2c_packets, 48); // 24 encode + 24 decode
     assert_eq!(dispatcher.stats().error_count, 0);
 }
 
@@ -604,4 +624,79 @@ fn test_dispatcher_custom_camp_roundtrip_and_wrong_length() {
     assert!(dispatcher.decode_s2c(&[0x88u8; 12]).is_err());
     assert!(dispatcher.decode_s2c(&[0x89u8; 10]).is_err());
     assert_eq!(dispatcher.stats().error_count, err_before + 2);
+}
+
+#[test]
+fn test_dispatcher_npc_tag_value_and_tong_roundtrip_and_malformed() {
+    // TASK-11-04-03: round-trip 0x34 and 0x65 and malformed frame rejection.
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    // 0x34 with 3 pairs: total length = 9 + 12 = 21.
+    let p34 = ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+        npc_id: 9988,
+        pairs: vec![(0x50, 0x0500), (0x51, 5), (0x52, 0x31)],
+    });
+    let b34 = dispatcher.encode_s2c(&p34).unwrap();
+    assert_eq!(b34.len(), 21);
+    assert_eq!(b34[0], 0x34);
+    assert_eq!(
+        dispatcher.decode_s2c(&b34).unwrap(),
+        ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: 9988,
+            pairs: vec![(0x50, 0x0500), (0x51, 5), (0x52, 0x31)],
+        })
+    );
+
+    // 0-pair 9B frame.
+    let p34_empty = ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+        npc_id: 77,
+        pairs: vec![],
+    });
+    let b34_empty = dispatcher.encode_s2c(&p34_empty).unwrap();
+    assert_eq!(b34_empty.len(), 9);
+    assert_eq!(dispatcher.decode_s2c(&b34_empty).unwrap(), p34_empty);
+
+    // Reject misaligned 11B 0x34 frame (wLength = 10, tail_len = 2 -> LengthMismatch).
+    let err_before = dispatcher.stats().error_count;
+    let mut misaligned_34 = vec![0u8; 11];
+    misaligned_34[0] = 0x34;
+    misaligned_34[1..5].copy_from_slice(&10u32.to_le_bytes());
+    assert!(matches!(
+        dispatcher.decode_s2c(&misaligned_34),
+        Err(ProtocolError::LengthMismatch {
+            opcode: 0x34,
+            expected: 9,
+            actual: 11,
+        })
+    ));
+    assert_eq!(dispatcher.stats().error_count, err_before + 1);
+
+    // 0x65 fixed 78B round-trip with non-zero fields and TCVN3 strings.
+    let p65 = ServerPacket::NpcTongSync(S2cNpcTongSync {
+        npc_id: 12345,
+        tong_figure: 7,
+        tong_name_id: 0xDEAD_BEEF,
+        tong_flag: 2,
+        tong_name: "Thiếu Lâm Tự".to_string(),
+        tong_title: "Đệ Tử".to_string(),
+    });
+    let b65 = dispatcher.encode_s2c(&p65).unwrap();
+    assert_eq!(b65.len(), 78);
+    assert_eq!(b65[0], 0x65);
+    match dispatcher.decode_s2c(&b65).unwrap() {
+        ServerPacket::NpcTongSync(decoded) => {
+            assert_eq!(decoded.npc_id, 12345);
+            assert_eq!(decoded.tong_figure, 7);
+            assert_eq!(decoded.tong_name_id, 0xDEAD_BEEF);
+            assert_eq!(decoded.tong_flag, 2);
+            assert_eq!(decoded.tong_name, "Thiếu Lâm Tự");
+            assert_eq!(decoded.tong_title, "Đệ Tử");
+        }
+        other => panic!("Expected NpcTongSync, got {other:?}"),
+    }
+
+    // Reject 77B 0x65 frame.
+    let err_before = dispatcher.stats().error_count;
+    assert!(dispatcher.decode_s2c(&[0x65u8; 77]).is_err());
+    assert_eq!(dispatcher.stats().error_count, err_before + 1);
 }

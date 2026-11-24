@@ -832,3 +832,62 @@ fn test_s2c_custom_camp_opcodes_0x88_0x89() {
         PacketLengthSpec::Fixed(9)
     );
 }
+
+#[test]
+fn test_s2c_npc_tag_value_0x34_and_tong_0x65_specs() {
+    // TASK-11-04-03: 0x34 (variable min 9) and 0x65 (fixed 78) replace the old 0x34/0x65 stubs.
+    assert_eq!(S2cOpcode::try_from(0x34), Ok(S2cOpcode::NpcTagValueSync));
+    assert_eq!(S2cOpcode::try_from(0x65), Ok(S2cOpcode::NpcTongSync));
+    assert_eq!(u8::from(S2cOpcode::NpcTagValueSync), 0x34);
+    assert_eq!(u8::from(S2cOpcode::NpcTongSync), 0x65);
+    assert_eq!(S2cOpcode::NpcTagValueSync.name(), "S2C_NpcTagValueSync");
+    assert_eq!(S2cOpcode::NpcTongSync.name(), "S2C_NpcTongSync");
+    assert_eq!(
+        S2cOpcode::NpcTagValueSync.length_spec(),
+        PacketLengthSpec::VariableU32AtOffset1 {
+            min_size: 9,
+            max_size: 4096,
+        }
+    );
+    assert_eq!(
+        S2cOpcode::NpcTongSync.length_spec(),
+        PacketLengthSpec::Fixed(78)
+    );
+
+    // Valid 9B (0 pairs, wLength = 8) and 17B (2 pairs, wLength = 16) 0x34 frames.
+    let mut f34_9 = vec![0u8; 9];
+    f34_9[0] = 0x34;
+    f34_9[1..5].copy_from_slice(&8u32.to_le_bytes());
+    assert_eq!(validate_s2c_frame(&f34_9), Ok(9));
+    assert_eq!(inspect_s2c_frame_len(&f34_9), Ok(9));
+
+    let mut f34_17 = vec![0u8; 17];
+    f34_17[0] = 0x34;
+    f34_17[1..5].copy_from_slice(&16u32.to_le_bytes());
+    assert_eq!(validate_s2c_frame(&f34_17), Ok(17));
+    assert_eq!(inspect_s2c_frame_len(&f34_17), Ok(17));
+
+    // Old 6B 0x34 frame (wLength = 5) is rejected (min_size is 9).
+    let mut old_f34 = vec![0u8; 6];
+    old_f34[0] = 0x34;
+    old_f34[1..5].copy_from_slice(&5u32.to_le_bytes());
+    assert_eq!(
+        validate_s2c_frame(&old_f34),
+        Err(ProtocolError::LengthMismatch {
+            opcode: 0x34,
+            expected: 9,
+            actual: 6,
+        })
+    );
+
+    // Valid 78B 0x65 frame; old 18B 0x65 frame is rejected.
+    assert_eq!(validate_s2c_frame(&[0x65u8; 78]), Ok(78));
+    assert_eq!(inspect_s2c_frame_len(&[0x65u8; 78]), Ok(78));
+    assert_eq!(
+        validate_s2c_frame(&[0x65u8; 18]),
+        Err(ProtocolError::UnexpectedEof {
+            expected: 78,
+            actual: 18,
+        })
+    );
+}

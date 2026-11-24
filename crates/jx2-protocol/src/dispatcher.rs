@@ -12,7 +12,7 @@ use crate::npc::{
     C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNpcRequest, S2cCustomCampPairSync,
     S2cNpcCommandSync, S2cNpcCustomCampSync, S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync,
     S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync,
-    S2cNpcSyncWithoutPos, S2cSyncWorld,
+    S2cNpcSyncWithoutPos, S2cNpcTagValueSync, S2cNpcTongSync, S2cSyncWorld,
 };
 use crate::opcode::{validate_c2s_frame, validate_s2c_frame, C2sOpcode, S2cOpcode};
 use crate::player::{
@@ -69,6 +69,8 @@ pub enum ServerPacket {
     OpenSaleBoxSync(S2cOpenSaleBoxSync),
     PlayerShowChat(S2cPlayerShowChat),
     TeamSync(S2cTeamSync),
+    NpcTagValueSync(S2cNpcTagValueSync),
+    NpcTongSync(S2cNpcTongSync),
     /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
     RawUnknown {
         opcode: u8,
@@ -102,6 +104,8 @@ impl ServerPacket {
             Self::OpenSaleBoxSync(p) => p.opcode(),
             Self::PlayerShowChat(p) => p.opcode(),
             Self::TeamSync(p) => p.opcode(),
+            Self::NpcTagValueSync(p) => p.opcode(),
+            Self::NpcTongSync(p) => p.opcode(),
             Self::RawUnknown { opcode, .. } => *opcode,
         }
     }
@@ -132,6 +136,8 @@ impl EncodePacket for ServerPacket {
             Self::OpenSaleBoxSync(p) => p.encode(writer),
             Self::PlayerShowChat(p) => p.encode(writer),
             Self::TeamSync(p) => p.encode(writer),
+            Self::NpcTagValueSync(p) => p.encode(writer),
+            Self::NpcTongSync(p) => p.encode(writer),
             Self::RawUnknown { opcode, payload } => {
                 writer.write_u8(*opcode);
                 writer.write_bytes(payload);
@@ -330,6 +336,12 @@ impl ProtocolDispatcher {
                 S2cPlayerShowChat::decode(&mut reader).map(ServerPacket::PlayerShowChat)
             }
             Ok(S2cOpcode::TeamSync) => S2cTeamSync::decode(&mut reader).map(ServerPacket::TeamSync),
+            Ok(S2cOpcode::NpcTagValueSync) => {
+                S2cNpcTagValueSync::decode(&mut reader).map(ServerPacket::NpcTagValueSync)
+            }
+            Ok(S2cOpcode::NpcTongSync) => {
+                S2cNpcTongSync::decode(&mut reader).map(ServerPacket::NpcTongSync)
+            }
             Ok(_) => {
                 // Opcode đã đăng ký trong bảng S2cOpcode nhưng chưa có parser cụ thể
                 self.stats.unknown_s2c_opcodes += 1;

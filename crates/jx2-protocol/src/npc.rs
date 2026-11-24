@@ -974,6 +974,150 @@ impl DecodePacket for S2cNpcCustomCampSync {
     }
 }
 
+/// `S2C_NpcTagValueSync` (`0x34`, variable `9 + 4 * pairs.len()` bytes, `u32 wLength` at `+0x01`).
+///
+/// Verified from `z_unpacked.exe` (`g_nProtocolSize[0x34] = -1` at `VA 0x008f765c`,
+/// slot `+0xd0`, handler `0x004eab50 -> 0x005087b0`):
+/// - `+0x00`: `u8 opcode = 0x34`
+/// - `+0x01..+0x05`: `u32 wLength` (`total_len - 1`, min `total_len = 9`)
+/// - `+0x05..+0x09`: `u32 npc_id` (`dw_id`)
+/// - `+0x09..`: `(u16 tag, u16 value)` pairs (`pair_count = (wLength - 8) >> 2` at `0x00508844`)
+///
+/// Public API for `TASK-11-06-58`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S2cNpcTagValueSync {
+    pub npc_id: u32,
+    pub pairs: Vec<(u16, u16)>,
+}
+
+impl S2cNpcTagValueSync {
+    pub const OPCODE: u8 = S2cOpcode::NpcTagValueSync as u8;
+    pub const HEADER_SIZE: usize = 9;
+    pub const MAX_PACKET_SIZE: usize = 4096;
+}
+
+impl GamePacket for S2cNpcTagValueSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cNpcTagValueSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        let total_len = self
+            .pairs
+            .len()
+            .checked_mul(4)
+            .and_then(|n| Self::HEADER_SIZE.checked_add(n))
+            .ok_or(ProtocolError::PacketTooLarge {
+                actual: usize::MAX,
+                max: Self::MAX_PACKET_SIZE,
+            })?;
+        writer.write_s2c_variable_u32_header(
+            Self::OPCODE,
+            total_len,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
+        writer.write_u32_le(self.npc_id);
+        for &(tag, value) in &self.pairs {
+            writer.write_u16_le(tag);
+            writer.write_u16_le(value);
+        }
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cNpcTagValueSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let total_len = read_s2c_variable_u32_header(
+            reader,
+            Self::OPCODE,
+            Self::HEADER_SIZE,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
+        let tail_len = total_len - Self::HEADER_SIZE;
+        if tail_len % 4 != 0 {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: Self::HEADER_SIZE + (tail_len / 4) * 4,
+                actual: total_len,
+            });
+        }
+        let npc_id = reader.read_u32_le()?;
+        let pair_count = tail_len / 4;
+        let mut pairs = Vec::with_capacity(pair_count);
+        for _ in 0..pair_count {
+            let tag = reader.read_u16_le()?;
+            let value = reader.read_u16_le()?;
+            pairs.push((tag, value));
+        }
+        Ok(Self { npc_id, pairs })
+    }
+}
+
+/// `S2C_NpcTongSync` (`0x65`, fixed 78 bytes / `0x4e`).
+///
+/// Verified from `z_unpacked.exe` (`g_nProtocolSize[0x65] = 78` at `VA 0x008f7720`,
+/// slot `+0x194`, handler `0x004eb930`):
+/// - `+0x00`: `u8 opcode = 0x65`
+/// - `+0x01..+0x05`: `u32 npc_id` (`dw_id`, `0x004eb946`)
+/// - `+0x05..+0x09`: `u32 tong_figure` (`KNpc+0x25c`, `0x004eb9e1`)
+/// - `+0x09..+0x0d`: `u32 tong_name_id` (`KNpc+0x264`, `0x004eb971`)
+/// - `+0x0d`: `u8 tong_flag` (`KNpc+0x260`, `0x004eb9f0`)
+/// - `+0x0e..+0x2e`: `tong_name` (32B NUL-terminated TCVN3, `KNpc+0x214`, `0x004eb97a`)
+/// - `+0x2e..+0x4e`: `tong_title` (32B NUL-terminated TCVN3, `KNpc+0x238`, `0x004eb9ab`)
+///
+/// Public API for `TASK-11-06-58`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct S2cNpcTongSync {
+    pub npc_id: u32,
+    pub tong_figure: u32,
+    pub tong_name_id: u32,
+    pub tong_flag: u8,
+    pub tong_name: String,
+    pub tong_title: String,
+}
+
+impl S2cNpcTongSync {
+    pub const OPCODE: u8 = S2cOpcode::NpcTongSync as u8;
+    pub const PACKET_SIZE: usize = 78;
+}
+
+impl GamePacket for S2cNpcTongSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cNpcTongSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.npc_id);
+        writer.write_u32_le(self.tong_figure);
+        writer.write_u32_le(self.tong_name_id);
+        writer.write_u8(self.tong_flag);
+        writer.write_fixed_tcvn3_str(&self.tong_name, 32);
+        writer.write_fixed_tcvn3_str(&self.tong_title, 32);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cNpcTongSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_s2c_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE)?;
+        Ok(Self {
+            npc_id: reader.read_u32_le()?,
+            tong_figure: reader.read_u32_le()?,
+            tong_name_id: reader.read_u32_le()?,
+            tong_flag: reader.read_u8()?,
+            tong_name: reader.read_fixed_tcvn3_str(32)?,
+            tong_title: reader.read_fixed_tcvn3_str(32)?,
+        })
+    }
+}
+
 /// `S2C_NpcSyncWithoutPos` (`0x40`, fixed 25 bytes).
 ///
 /// Cross-verified from `SO2GameSvrD_unpacked.bin` (`VA 0x0064ac06`) and `z_unpacked.exe`
