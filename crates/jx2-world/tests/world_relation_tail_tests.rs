@@ -135,7 +135,7 @@ fn social_relation_predicates_preserve_precedence() {
     assert_eq!(
         world.evaluate_relation(Some(viewer5), Some(target5), &ctx),
         RelationOutcome::ConservativeUnknown {
-            reason: "beyond Task-34 scope; Task-11-06-35 owns continuation",
+            reason: "rows 10-12 mode predicates owned by TASK-11-06-53",
         }
     );
     assert_eq!(

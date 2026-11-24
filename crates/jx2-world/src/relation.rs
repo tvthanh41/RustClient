@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 
 use crate::entity::{EntityKey, LinkedEntityRef, NpcKind, WorldEntity};
+use crate::pk::LocalPkRelationView;
 use crate::team::TeamMembership;
 
 /// Raw `0x2`: self relation.
@@ -229,9 +230,9 @@ const RAW_DOING_6: u8 = 6;
 /// Evaluates the observed conditional peace inputs for `VA 0x00493edd..0x00493f35`.
 ///
 /// Early kind-13 routes (`0x004936c5`, `0x004936e7`) pass original `target_doing_5_or_6`;
-/// post-substitution routes (`0x004939fb`, `0x00493a3e`, `0x00493a70`, `0x00493e01`,
-/// `0x00493e45`, `0x00493e77`, plus downstream `TASK-11-06-53`) pass
-/// `resolved_target_doing_5_or_6`. Absent inputs stay conservatively unknown.
+/// post-substitution routes (`0x004939fb`, `0x00493a3e`, `0x00493a70`, `0x00493b84`,
+/// `0x00493c2d`, `0x00493e01`, `0x00493e45`, `0x00493e77`, plus downstream `TASK-11-06-53`)
+/// pass `resolved_target_doing_5_or_6`. Absent inputs stay conservatively unknown.
 fn evaluate_conditional_peace(
     viewer_peace: Option<bool>,
     target_peace: Option<bool>,
@@ -272,6 +273,7 @@ pub fn evaluate_verified_prefix(
         |_| None,
         &empty_table,
         |_, _| ViewerCounterpartView::VerifiedAbsent,
+        LocalPkRelationView::Unavailable,
     )
 }
 
@@ -295,7 +297,8 @@ where
 
 /// Evaluates relation between viewer and target entities, resolving
 /// pet/master links, viewer counterpart/team provenance (rows 3–5 and 8),
-/// custom camp rules, and verified conditional-peace entries (`0x00493edd..0x00493f35`).
+/// custom camp rules, Row-9 PK predicates (`0x00493aea..0x00493c37`), and
+/// verified conditional-peace entries (`0x00493edd..0x00493f35`).
 ///
 /// Row 3 requires `ctx.team_shortcut == Some(true)`, resolved kinds 5 vs 5, and a
 /// bound viewer counterpart (`ViewerCounterpartView::Bound`, any `slot_index`)
@@ -306,12 +309,14 @@ where
 /// `evaluate_conditional_peace` with `resolved_target_doing_5_or_6`;
 /// `VerifiedAbsent` or both bits clear falls through to custom-camp. Row 8
 /// (post-custom-camp PvP) requires `slot_index == 1` and a verified hit on that
-/// counterpart's roster. Verified conditional-peace entries call
-/// `evaluate_conditional_peace` with original `target_doing_5_or_6` (`0x004936c5`,
-/// `0x004936e7`) or `resolved_target_doing_5_or_6` (`0x004939fb`, `0x00493a3e`,
-/// `0x00493a70`, `0x00493e01`, `0x00493e45`, `0x00493e77`). Unmodeled PK/mode
-/// and early kind-13 player PK routes remain conservative unknown pending planned
-/// tasks (`TODO(FEAT-11-06-53)`, `U-50-1`).
+/// counterpart's roster. Row 9 evaluates PK Block A (`viewer` slot `1`, else PK
+/// Block B for `target` slot `1`) against `local_pk` and opposite `0x0800_0000`.
+/// Verified conditional-peace entries call `evaluate_conditional_peace` with
+/// original `target_doing_5_or_6` (`0x004936c5`, `0x004936e7`) or
+/// `resolved_target_doing_5_or_6` (`0x004939fb`, `0x00493a3e`, `0x00493a70`,
+/// `0x00493b84`, `0x00493c2d`, `0x00493e01`, `0x00493e45`, `0x00493e77`).
+/// Unmodeled mode/DWORD routes (rows 10–12) and early kind-13 player PK routes
+/// remain conservative unknown pending planned tasks (`TODO(FEAT-11-06-53)`, `U-50-1`).
 #[must_use]
 pub fn evaluate_verified_prefix_with_lookup<'a, F, C>(
     viewer: Option<&'a WorldEntity>,
@@ -320,6 +325,7 @@ pub fn evaluate_verified_prefix_with_lookup<'a, F, C>(
     lookup: F,
     custom_table: &CustomCampTable,
     counterpart_view: C,
+    local_pk: LocalPkRelationView,
 ) -> RelationOutcome
 where
     F: Fn(EntityKey) -> Option<&'a WorldEntity>,
@@ -674,11 +680,7 @@ where
                         RELATION_RAW_PLAYER_CAMP_ZERO
                     }));
                 }
-                TeamMembership::NotMember => {
-                    return RelationOutcome::ConservativeUnknown {
-                        reason: "row-9 PK and rows 10-12 mode predicates owned by downstream tasks",
-                    };
-                }
+                TeamMembership::NotMember => {}
                 TeamMembership::Unavailable => {
                     return RelationOutcome::ConservativeUnknown {
                         reason: "local viewer team roster unavailable for row-8 PvP team check",
@@ -686,8 +688,68 @@ where
                 }
             }
         }
+        // Row 9 (VA 0x00493aea..0x00493c37): PK Block A (viewer slot 1) else PK Block B (target slot 1).
+        // `0x00493b8e` jumps directly to `0x00493c37` after Block A misses (never enters Block B).
+        let viewer_is_slot_1 = matches!(
+            viewer_counterpart,
+            ViewerCounterpartView::Bound { slot_index: 1, .. }
+        );
+        if viewer_is_slot_1 {
+            let LocalPkRelationView::Authoritative {
+                enmity_state,
+                enmity_target_id,
+                exercise_active,
+            } = local_pk
+            else {
+                return RelationOutcome::ConservativeUnknown {
+                    reason: "local PK state unavailable for row-9 block A",
+                };
+            };
+            let pk_id_match = (enmity_state == 2 && enmity_target_id == resolved_target.dw_id)
+                || (exercise_active && enmity_target_id == resolved_target.dw_id);
+            if pk_id_match || (resolved_target.entity_flags & 0x0800_0000) != 0 {
+                return evaluate_conditional_peace(
+                    ctx.viewer_peace,
+                    ctx.target_peace,
+                    resolved_target_doing_5_or_6,
+                );
+            }
+        } else {
+            let target_counterpart = counterpart_view(resolved_target, resolved_viewer);
+            match target_counterpart {
+                ViewerCounterpartView::Unavailable => {
+                    return RelationOutcome::ConservativeUnknown {
+                        reason: "target counterpart provenance unavailable for row-9 block B",
+                    };
+                }
+                ViewerCounterpartView::Bound { slot_index: 1, .. } => {
+                    let LocalPkRelationView::Authoritative {
+                        enmity_state,
+                        enmity_target_id,
+                        exercise_active,
+                    } = local_pk
+                    else {
+                        return RelationOutcome::ConservativeUnknown {
+                            reason: "local PK state unavailable for row-9 block B",
+                        };
+                    };
+                    let pk_id_match = (enmity_state == 2
+                        && enmity_target_id == resolved_viewer.dw_id)
+                        || (exercise_active && enmity_target_id == resolved_viewer.dw_id);
+                    if pk_id_match || (resolved_viewer.entity_flags & 0x0800_0000) != 0 {
+                        return evaluate_conditional_peace(
+                            ctx.viewer_peace,
+                            ctx.target_peace,
+                            resolved_target_doing_5_or_6,
+                        );
+                    }
+                }
+                ViewerCounterpartView::VerifiedAbsent | ViewerCounterpartView::Bound { .. } => {}
+            }
+        }
+        // Row 9 conclusively fell through -> VA 0x00493c37 (mode block owned by TASK-11-06-53).
         return RelationOutcome::ConservativeUnknown {
-            reason: "beyond Task-34 scope; Task-11-06-35 owns continuation",
+            reason: "rows 10-12 mode predicates owned by TASK-11-06-53",
         };
     }
     // VA 0x00493ddd..0x00493ea1 / 0x0049402f: non-player tail block on resolved kinds.

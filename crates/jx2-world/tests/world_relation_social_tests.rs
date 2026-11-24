@@ -15,12 +15,12 @@ use jx2_protocol::player::{MoneyCandidate, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::social::S2cTeamSync;
 use jx2_protocol::{EncodePacket, PacketWriter};
 use jx2_world::{
-    evaluate_verified_prefix_with_lookup, CustomCampTable, LinkedEntityRef, LocalTeamState,
-    NpcDoing, NpcKind, NpcTemplateTable, RelationContext, RelationOutcome, RelationRaw,
-    TeamMembership, TeamRosterAuthority, ViewerCounterpartView, WorldState, WorldSyncHandler,
-    NPC_FLAG_TEAM_SNAPSHOT_BIT, RELATION_RAW_OBSERVED_NEUTRAL, RELATION_RAW_PLAYER_CAMP_ZERO,
-    RELATION_RAW_TARGET_DOING_5_6, TEAM_MEMBER_EVENT_PAYLOAD_LEN, TEAM_SNAPSHOT_FIXED_PAYLOAD_LEN,
-    TEAM_SNAPSHOT_NAME_STRIDE,
+    evaluate_verified_prefix_with_lookup, CustomCampTable, LinkedEntityRef, LocalPkRelationView,
+    LocalTeamState, NpcDoing, NpcKind, NpcTemplateTable, RelationContext, RelationOutcome,
+    RelationRaw, TeamMembership, TeamRosterAuthority, ViewerCounterpartView, WorldState,
+    WorldSyncHandler, NPC_FLAG_TEAM_SNAPSHOT_BIT, RELATION_RAW_OBSERVED_NEUTRAL,
+    RELATION_RAW_PLAYER_CAMP_ZERO, RELATION_RAW_TARGET_DOING_5_6, TEAM_MEMBER_EVENT_PAYLOAD_LEN,
+    TEAM_SNAPSHOT_FIXED_PAYLOAD_LEN, TEAM_SNAPSHOT_NAME_STRIDE,
 };
 
 use relation_common::{npc_normal_packet_with_custom, test_entity};
@@ -403,6 +403,7 @@ fn team_shortcuts_use_the_resolved_viewer_roster() {
                     slot_index: 2,
                     target_membership: TeamMembership::Member,
                 },
+                LocalPkRelationView::Unavailable,
             ),
             RelationOutcome::Raw(RelationRaw(expected_raw)),
             "row 3 accepts remote slot_index == 2"
@@ -421,6 +422,7 @@ fn team_shortcuts_use_the_resolved_viewer_roster() {
                     slot_index: 2,
                     target_membership: TeamMembership::Member,
                 },
+                LocalPkRelationView::Unavailable,
             ),
             RelationOutcome::ConservativeUnknown { .. }
         ),
@@ -437,6 +439,7 @@ fn team_shortcuts_use_the_resolved_viewer_roster() {
                 slot_index: 1,
                 target_membership: TeamMembership::Member,
             },
+            LocalPkRelationView::Unavailable,
         ),
         RelationOutcome::Raw(RelationRaw(RELATION_RAW_PLAYER_CAMP_ZERO)),
         "row 8 must accept slot_index == 1"
@@ -1408,6 +1411,7 @@ fn pre_lookup_flags_require_viewer_counterpart() {
                     |_| None,
                     &empty_table,
                     slot2_view,
+                    LocalPkRelationView::Unavailable,
                 ),
                 RelationOutcome::Raw(RelationRaw(expected)),
                 "row 4 accepts slot_index == 2 for {viewer_kind:?}"
@@ -1429,6 +1433,7 @@ fn pre_lookup_flags_require_viewer_counterpart() {
                 |_| None,
                 &empty_table,
                 slot2_view,
+                LocalPkRelationView::Unavailable,
             ),
             RelationOutcome::Raw(RelationRaw(RELATION_RAW_OBSERVED_NEUTRAL)),
             "row 5 peaceful accepts slot_index == 2 for {viewer_kind:?}"
@@ -1443,6 +1448,7 @@ fn pre_lookup_flags_require_viewer_counterpart() {
                     |_| None,
                     &empty_table,
                     slot2_view,
+                    LocalPkRelationView::Unavailable,
                 ),
                 RelationOutcome::Raw(RelationRaw(expected)),
                 "row 5 hostile accepts slot_index == 2 for {viewer_kind:?}"
@@ -1473,6 +1479,7 @@ fn pre_lookup_flags_require_viewer_counterpart() {
             |k| (k == master.key).then_some(&master),
             &empty_table,
             slot2_view,
+            LocalPkRelationView::Unavailable,
         ),
         RelationOutcome::Raw(RelationRaw(0x20)),
         "row 5 must read resolved_target.entity_flags and resolved_target_doing_5_or_6 after kind-4 substitution"
