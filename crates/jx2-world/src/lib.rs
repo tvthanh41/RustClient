@@ -3,6 +3,7 @@ pub mod entity;
 pub mod error;
 pub mod fsm;
 pub mod movement;
+pub mod overhead_color;
 pub mod pk;
 pub mod player_effect;
 pub mod player_visual;
@@ -36,6 +37,12 @@ pub use jx2_render::coords::{
 pub use movement::{
     dir64_cos_q10, dir64_from_delta, dir64_sin_q10, move_one_step, MoveStepResult, DIR64_COS_Q10,
     DIR64_SIN_Q10, MAX_STEP_SPEED_MPS,
+};
+pub use overhead_color::{
+    resolve_hp_bar_colors, HpBarColors, NameColorPalette, CHARACTER_NAME_COLOR_INI_PATH,
+    HP_BAR_EMPTY_ARGB, HP_BAR_GREEN_ARGB, HP_BAR_PLAYER_MODE2_ARGB, HP_BAR_PLAYER_MODE3_ARGB,
+    HP_BAR_RED_ARGB, HP_BAR_YELLOW_ARGB, KIND13_FLAG_40000000_COLOR_ARGB, MAX_LEVEL_DIFF_COLORS,
+    PLAYER_FLAG_8000_COLOR_ARGB, STALL_TEXT_COLOR_ARGB,
 };
 pub use pk::{LocalPkRelationView, LocalPkState, PkStateAuthority};
 pub use player_effect::{

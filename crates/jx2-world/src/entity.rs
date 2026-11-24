@@ -232,8 +232,8 @@ pub struct WorldEntity {
     pub kind: NpcKind,
     pub series: FiveElementSeries,
     pub camp: u8,
-    /// Current camp identifier.
-    /// `TODO(FEAT-11-06-09)`: verify nameplate/UI camp usage.
+    /// Current camp identifier (`KNpc+0xab`), consumed by
+    /// `overhead_color::NameColorPalette::resolve_name_color` (`0x004f9edc`).
     pub current_camp: u8,
     pub name: String,
     /// `0x24 +0x10b` (`KNpc+0x33f4`): NPC model resource override (`0x004e3228 -> 0x004f6900`).
