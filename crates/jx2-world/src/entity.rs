@@ -205,8 +205,6 @@ pub struct PlayerNormalSyncMirror {
     pub stat_d4: u32,
     /// Stat dword (net value of sequential writes). `TODO(FEAT-11-06A)`: nameplate; FEAT-14 stat panel.
     pub stat_d8: u32,
-    /// Tong name ID. `TODO(FEAT-11-06A)`: nameplate tong-name consumer.
-    pub tong_name_id: u32,
 }
 
 /// Generation-safe link to an owning or linked world entity.
@@ -330,6 +328,20 @@ pub struct WorldEntity {
     /// Supported fresh spawns start at Some(0); None represents unobserved external input.
     /// Packet 0x24 writes at VA 0x004e3740; 0x89 writes at VA 0x004ed547, including zero.
     pub custom_camp: Option<u32>,
+    /// Signed `KNpc+0x210` byte (`tt` in `GetRelation` `0x00493c37`; written by `0x23` `+0x0c`,
+    /// kind-5 `0x24` `+0x57`, and `0x34` tag `0x50`). Consumed by `TASK-11-06-53`.
+    /// `TODO(FEAT-11-06-53)`: consumed by rows 10-12 mode block.
+    pub relation_byte_210: Option<i8>,
+    /// Signed `KNpc+0x211` mode nibble (`mv`/`mt` in `0x00493c37`; written by kind-5 `0x24`
+    /// `+0x58 & 0xf` and `0x34` tag `0x52` low nibble). `TODO(FEAT-11-06-53)`.
+    pub relation_mode_211: Option<i8>,
+    /// Signed `KNpc+0x212` submode nibble (`sv`/`st` in `0x00493c37`; written by kind-5 `0x24`
+    /// `+0x58 >> 4` and `0x34` tag `0x52` high nibble). `TODO(FEAT-11-06-53)`.
+    pub relation_submode_212: Option<i8>,
+    /// Authoritative `KNpc+0x264` DWORD (`gv`/`gt` in `0x00493c37`; written by `0x23` `+0x10d`,
+    /// kind-5 `0x24` `+0x7a`, and `0x65` `+0x09`). Replaces `PlayerNormalSyncMirror::tong_name_id`.
+    /// `TODO(FEAT-11-06-53)`: consumed by rows 10-12 mode block.
+    pub tong_name_id: Option<u32>,
 }
 
 impl WorldEntity {

@@ -257,6 +257,10 @@ impl WorldState {
             master: Default::default(),
             linked: Default::default(),
             custom_camp: Some(0),
+            relation_byte_210: None,
+            relation_mode_211: None,
+            relation_submode_212: None,
+            tong_name_id: None,
         };
 
         self.spawn_entity(entity)

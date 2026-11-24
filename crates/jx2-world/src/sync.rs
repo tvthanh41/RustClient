@@ -12,7 +12,7 @@ use jx2_protocol::npc::{
     initial_doing_from_state_byte, C2sNpcRequest, NpcMinFlags, NpcNormalEquipRaw,
     S2cCustomCampPairSync, S2cNpcCommandSync, S2cNpcCustomCampSync, S2cNpcDeathSync, S2cNpcMedSync,
     S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync,
-    S2cNpcSyncWithoutPos, S2cSyncWorld,
+    S2cNpcSyncWithoutPos, S2cNpcTagValueSync, S2cNpcTongSync, S2cSyncWorld,
 };
 use jx2_protocol::player::{RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::social::S2cTeamSync;
@@ -230,6 +230,8 @@ impl WorldSyncHandler {
             ServerPacket::CustomCampPairSync(p) => self.on_custom_camp_pair_sync(world, p),
             ServerPacket::NpcCustomCampSync(p) => self.on_npc_custom_camp_sync(world, p),
             ServerPacket::TeamSync(p) => self.on_team_sync(world, p),
+            ServerPacket::NpcTagValueSync(p) => self.on_npc_tag_value_sync(world, p),
+            ServerPacket::NpcTongSync(p) => self.on_npc_tong_sync(world, p),
             _ => {}
         }
     }
@@ -258,6 +260,42 @@ impl WorldSyncHandler {
     /// local slot-1 team roster transitions.
     fn on_team_sync(&mut self, world: &mut WorldState, p: &S2cTeamSync) {
         world.apply_team_sync(p.sub_cmd, &p.payload);
+    }
+
+    /// `0x34` `S2C_NpcTagValueSync` (`VA 0x004eab50 -> 0x005087b0`): updates `KNpc+0x210`,
+    /// `KNpc+0x108` (`kind`), and `KNpc+0x211`/`+0x212` for an existing entity without spawning.
+    fn on_npc_tag_value_sync(&mut self, world: &mut WorldState, p: &S2cNpcTagValueSync) {
+        let Some(key) = world.get_by_dw_id(p.npc_id) else {
+            return;
+        };
+        let Some(entity) = world.get_mut(key) else {
+            return;
+        };
+        for &(tag, value) in &p.pairs {
+            match tag {
+                0x50 => entity.relation_byte_210 = Some(((value as i16) >> 8) as i8),
+                0x51 => entity.kind = NpcKind::from_raw(i32::from(value as i16)),
+                0x52 => {
+                    entity.relation_mode_211 = Some((value & 0x0f) as i8);
+                    entity.relation_submode_212 = Some(((value >> 4) & 0x0f) as i8);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// `0x65` `S2C_NpcTongSync` (`VA 0x004eb930`): updates `KNpc+0x264` (`tong_name_id`),
+    /// `tong_name`, and `tong_title` for an existing entity without spawning.
+    fn on_npc_tong_sync(&mut self, world: &mut WorldState, p: &S2cNpcTongSync) {
+        let Some(key) = world.get_by_dw_id(p.npc_id) else {
+            return;
+        };
+        let Some(entity) = world.get_mut(key) else {
+            return;
+        };
+        entity.tong_name_id = Some(p.tong_name_id);
+        entity.tong_name.clone_from(&p.tong_name);
+        entity.tong_title.clone_from(&p.tong_title);
     }
 
     /// `0x23` `S2C_PlayerNormalSync`: creates or binds local player and applies login position,
@@ -367,6 +405,10 @@ impl WorldSyncHandler {
             master: LinkedEntityRef::default(),
             linked: LinkedEntityRef::default(),
             custom_camp: Some(0),
+            relation_byte_210: Some(p.aux_0c as i8),
+            relation_mode_211: None,
+            relation_submode_212: None,
+            tong_name_id: Some(p.tong_name_id),
         };
         // Apply state flags word (bit 0x1 overrides sex byte).
         apply_player_state_flags(&mut entity, p.state_flags);
@@ -489,9 +531,14 @@ impl WorldSyncHandler {
         entity.stall_name.clone_from(&p.stall_name);
         // Secondary name: 0x24 and 0x23 write the same secondary_name field.
         entity.secondary_name.clone_from(&p.secondary_name);
-        // Paperdoll block is Player-only; extra appearance slots apply to all kinds.
+        // Paperdoll block and mode/+0x264 fields apply to Player (kind 5) only;
+        // extra appearance slots apply to all kinds.
         if p.kind == 5 {
             entity.equipment = equipment_from_raw(&p.equipment);
+            entity.relation_byte_210 = Some(p.aux_flags_57_5d[0] as i8);
+            entity.relation_mode_211 = Some((p.aux_flags_57_5d[1] & 0x0f) as i8);
+            entity.relation_submode_212 = Some((p.aux_flags_57_5d[1] >> 4) as i8);
+            entity.tong_name_id = Some(p.tong_name_id);
         } else {
             entity.equipment.extra_slots = p.equipment.extra_slots;
         }
@@ -1233,6 +1280,10 @@ impl WorldSyncHandler {
             master: LinkedEntityRef::default(),
             linked: LinkedEntityRef::default(),
             custom_camp: Some(0),
+            relation_byte_210: None,
+            relation_mode_211: None,
+            relation_submode_212: None,
+            tong_name_id: None,
         };
 
         match world.spawn_entity(entity) {
@@ -1307,6 +1358,9 @@ fn apply_player_fields(entity: &mut WorldEntity, p: &S2cPlayerNormalSync) {
     entity.life_percent = player_life_percent(p);
     // Apply state flags (overrides sex if bit 0x1 set).
     apply_player_state_flags(entity, p.state_flags);
+    // Refresh authoritative +0x210 and +0x264; preserve +0x211/+0x212 from 0x24/0x34.
+    entity.relation_byte_210 = Some(p.aux_0c as i8);
+    entity.tong_name_id = Some(p.tong_name_id);
     // Attribute payloads and stat tail copied to mirror.
     entity.player_normal_sync_mirror = player_normal_sync_mirror_from(p);
 }
@@ -1324,7 +1378,6 @@ fn player_normal_sync_mirror_from(p: &S2cPlayerNormalSync) -> PlayerNormalSyncMi
         stat_f9: p.stat_f9,
         stat_d4: p.stat_101,
         stat_d8: p.stat_109,
-        tong_name_id: p.tong_name_id,
     }
 }
 

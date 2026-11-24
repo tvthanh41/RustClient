@@ -65,6 +65,10 @@ pub fn test_entity(kind: NpcKind, doing: NpcDoing, key_seed: u64) -> WorldEntity
         master: Default::default(),
         linked: Default::default(),
         custom_camp: None,
+        relation_byte_210: None,
+        relation_mode_211: None,
+        relation_submode_212: None,
+        tong_name_id: None,
     }
 }
 

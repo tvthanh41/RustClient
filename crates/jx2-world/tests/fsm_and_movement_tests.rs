@@ -77,6 +77,10 @@ fn create_test_entity(
         master: Default::default(),
         linked: Default::default(),
         custom_camp: None,
+        relation_byte_210: None,
+        relation_mode_211: None,
+        relation_submode_212: None,
+        tong_name_id: None,
     }
 }
 

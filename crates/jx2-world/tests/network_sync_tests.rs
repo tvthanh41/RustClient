@@ -1032,10 +1032,8 @@ fn player_normal_sync_copies_stat_tail() {
     };
     deliver(&mut world, &mut handler, packet, 0);
 
-    let mirror = &world
-        .get(world.local_player.unwrap())
-        .unwrap()
-        .player_normal_sync_mirror;
+    let entity = world.get(world.local_player.unwrap()).unwrap();
+    let mirror = &entity.player_normal_sync_mirror;
     assert_eq!(mirror.stat_f9, 0x0F9);
     // Net collapse: the later write of each double-written pair wins.
     assert_eq!(
@@ -1046,7 +1044,7 @@ fn player_normal_sync_copies_stat_tail() {
         mirror.stat_d8, 0x109,
         "stat_d8 must be the last (+0x109) write"
     );
-    assert_eq!(mirror.tong_name_id, 0x10D);
+    assert_eq!(entity.tong_name_id, Some(0x10D));
 
     // A second `0x23` **replaces** the whole tail (never accumulates, requirement 7).
     let update = match player_sync(63, "Tail") {
@@ -1061,14 +1059,12 @@ fn player_normal_sync_copies_stat_tail() {
         other => other,
     };
     deliver(&mut world, &mut handler, update, 1);
-    let mirror = &world
-        .get(world.local_player.unwrap())
-        .unwrap()
-        .player_normal_sync_mirror;
+    let entity = world.get(world.local_player.unwrap()).unwrap();
+    let mirror = &entity.player_normal_sync_mirror;
     assert_eq!(mirror.stat_f9, 1);
     assert_eq!(mirror.stat_d4, 2);
     assert_eq!(mirror.stat_d8, 3);
-    assert_eq!(mirror.tong_name_id, 4);
+    assert_eq!(entity.tong_name_id, Some(4));
 }
 
 /// AC-5: the `+0x3f/+0x43` attribute payload dwords are stored raw in the mirror and are
