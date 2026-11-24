@@ -217,6 +217,8 @@ impl WorldState {
             // Template spawns have no `0x23`/`0x24` string producers yet; the wire
             // values are filled by `apply_npc_normal`/`apply_player_fields`.
             secondary_name: String::new(),
+            stall_state: 0,
+            custom_text_title_enabled: false,
             npc_res_type: template.npc_res_type.clone(),
             walk_speed,
             run_speed,

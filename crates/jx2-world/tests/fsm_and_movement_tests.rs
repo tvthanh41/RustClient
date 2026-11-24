@@ -38,6 +38,8 @@ fn create_test_entity(
         tong_title: String::new(),
         stall_name: String::new(),
         secondary_name: String::new(),
+        stall_state: 0,
+        custom_text_title_enabled: false,
         npc_res_type: "TestRes".into(),
         walk_speed,
         run_speed,

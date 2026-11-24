@@ -207,6 +207,8 @@ fn player_entity() -> WorldEntity {
         tong_title: String::new(),
         stall_name: String::new(),
         secondary_name: String::new(),
+        stall_state: 0,
+        custom_text_title_enabled: false,
         npc_res_type: "标准男主角".into(),
         walk_speed: 8,
         run_speed: 16,

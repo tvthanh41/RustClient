@@ -236,17 +236,28 @@ pub struct WorldEntity {
     /// `TODO(FEAT-11-06-09)`: verify nameplate/UI camp usage.
     pub current_camp: u8,
     pub name: String,
-    /// Player title, populated from NPC normal sync.
-    /// `TODO(FEAT-11-06A)`: consumed by the nameplate layer.
+    /// `0x24 +0x10b` (`KNpc+0x33f4`): NPC model resource override (`0x004e3228 -> 0x004f6900`).
+    /// Never rendered as an overhead nameplate title (`docs/evidence/overhead-nameplate-and-stall-draw.md` claim 11).
+    /// `TODO(FEAT-11-06-08)`: model-override lookup consumer.
     pub title: String,
     pub tong_name: String,
     pub tong_title: String,
-    /// Stall name for vending player/NPC.
-    /// `TODO(FEAT-11-06A)`: consumed by stall/nameplate render.
+    /// `0x23 +0x8c` / `0x24 +0xeb` (`KNpc+0x1ec`, len `+0x20c`): custom overhead text title drawn
+    /// when `custom_text_title_enabled` is true (`0x004faece..0x004faf38`). Wire field name retained per `U-7-5`.
+    /// `TODO(FEAT-11-06-07)`: consumed by `nameplate::build_overhead`.
     pub stall_name: String,
-    /// Secondary name string decoded from sync packets.
-    /// `TODO(FEAT-11-06A)`: verify renderer consumer in FEAT-11-06.
+    /// `0x23 +0xcc` / `0x24 +0xcb` (`KNpc+0x2ac`, writer `0x004abc00`, U-7 resolved): overhead stall
+    /// banner text read by `0x004abba0` and drawn by `0x004f98d0` when `stall_state > 0`. Wire field name retained per `U-7-5`.
+    /// `TODO(FEAT-11-06-07)`: consumed by `nameplate::build_overhead`.
     pub secondary_name: String,
+    /// `KNpc+0x2a8` stall state (`0x004abb50`/`0x004abb70`), written by `0x25` `flags1` `hint == 1`
+    /// (`0x004e4ad2..0x004e4aea`). Nonzero enables stall banner rendering (`0x004f98d0`).
+    /// `TODO(FEAT-11-06-07)`: consumed by `nameplate::build_overhead`.
+    pub stall_state: u8,
+    /// Mirrors `KNpc+0x1d8 == -1` (`0x004e38f5..0x004e3926`): true on kind-5 `0x24` when
+    /// `(tong_banner_raw & 0x00ff_ffff) == 0x00ff_ffff`, enabling custom text title (`+0x1ec`).
+    /// `TODO(FEAT-11-06-07)`: consumed by `nameplate::build_overhead`.
+    pub custom_text_title_enabled: bool,
     pub npc_res_type: String,
     pub walk_speed: u16,
     pub run_speed: u16,
@@ -311,8 +322,8 @@ pub struct WorldEntity {
     pub mode_val: u8,
     /// Doing state hint and auxiliary payload from `0x25` `flags1`.
     ///
+    /// Hint `1` updates `stall_state` (`KNpc+0x2a8`); hint `2` updates `aux_33dc` (`KNpc+0x33dc`).
     /// Remains opaque to visibility culling (`visibility::evaluate_entity_visibility`).
-    /// `TODO(FEAT-11-05D)`: unapplied attribute handling.
     /// `TODO(FEAT-11-06-08)`: render-pass part/effect consumer.
     /// `TODO(FEAT-11-06-09)`: audit remaining part/effect readers.
     pub doing_hint: u8,

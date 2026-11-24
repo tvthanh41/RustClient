@@ -26,6 +26,8 @@ pub fn test_entity(kind: NpcKind, doing: NpcDoing, key_seed: u64) -> WorldEntity
         tong_title: String::new(),
         stall_name: String::new(),
         secondary_name: String::new(),
+        stall_state: 0,
+        custom_text_title_enabled: false,
         npc_res_type: "Probe".into(),
         walk_speed: 8,
         run_speed: 12,

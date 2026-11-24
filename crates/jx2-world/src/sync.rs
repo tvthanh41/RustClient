@@ -363,6 +363,8 @@ impl WorldSyncHandler {
             // Stall name and secondary name are copied unconditionally.
             stall_name: p.stall_name.clone(),
             secondary_name: p.secondary_name.clone(),
+            stall_state: 0,
+            custom_text_title_enabled: false,
             npc_res_type: String::new(),
             walk_speed: world.templates.player_walk_speed,
             run_speed: world.templates.player_run_speed,
@@ -539,6 +541,8 @@ impl WorldSyncHandler {
             entity.relation_mode_211 = Some((p.aux_flags_57_5d[1] & 0x0f) as i8);
             entity.relation_submode_212 = Some((p.aux_flags_57_5d[1] >> 4) as i8);
             entity.tong_name_id = Some(p.tong_name_id);
+            // `KNpc+0x1d8 == -1` custom text title mode when `(genre, detail) == (0xff, 0xffff)`.
+            entity.custom_text_title_enabled = (p.tong_banner_raw & 0x00ff_ffff) == 0x00ff_ffff;
         } else {
             entity.equipment.extra_slots = p.equipment.extra_slots;
         }
@@ -702,14 +706,13 @@ impl WorldSyncHandler {
         if let Some(entity) = world.get_mut(key) {
             entity.doing_hint = hint;
             entity.hint_value = val8;
+            if hint == 1 && entity.stall_state != val8 {
+                entity.stall_state = val8;
+            }
             if hint == 2 {
                 entity.entity_flags |= 0x8000;
                 entity.aux_33dc = u32::from(val8);
             }
-        }
-        if hint == 1 {
-            // `TODO(FEAT-11-05D)`: target attribute unconfirmed.
-            self.stats.unhandled_subcommands += 1;
         }
 
         let delta = (target.x - current_mps.x)
@@ -1251,6 +1254,8 @@ impl WorldSyncHandler {
             tong_title: String::new(),
             stall_name: String::new(),
             secondary_name: String::new(),
+            stall_state: 0,
+            custom_text_title_enabled: false,
             npc_res_type: String::new(),
             walk_speed: 8,
             run_speed: 12,

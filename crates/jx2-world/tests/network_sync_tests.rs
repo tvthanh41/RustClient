@@ -2123,7 +2123,7 @@ fn pos_min_state_flags_and_secondary_gates() {
     assert_eq!(entity.doing_hint, 2);
     assert_eq!(entity.hint_value, 7);
 
-    // doing_hint 1 applies val8 through the unresolved 0x4abb70 attribute: counted.
+    // doing_hint 1 updates stall_state (`KNpc+0x2a8`) from val8 without counting unhandled.
     let before = handler.stats.unhandled_subcommands;
     deliver(
         &mut world,
@@ -2131,14 +2131,10 @@ fn pos_min_state_flags_and_secondary_gates() {
         pos_min_full(30, 100, 100, 90, 0, (1 << 12) | (5 << 8) | 0x10, 0, false),
         4,
     );
-    assert_eq!(handler.stats.unhandled_subcommands, before + 1);
-    assert_eq!(
-        world
-            .get(world.get_by_dw_id(30).unwrap())
-            .unwrap()
-            .hint_value,
-        5
-    );
+    assert_eq!(handler.stats.unhandled_subcommands, before);
+    let entity = world.get(world.get_by_dw_id(30).unwrap()).unwrap();
+    assert_eq!(entity.stall_state, 5);
+    assert_eq!(entity.hint_value, 5);
 
     // flag_bit30 sets the gate before the check, so the *same* packet snaps; the snap path
     // consumes and clears the flag.

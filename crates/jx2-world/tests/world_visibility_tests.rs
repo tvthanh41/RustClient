@@ -613,7 +613,8 @@ fn opaque_visual_hints_do_not_hide_entities() {
     npc_normal(&mut dispatcher, &mut sync, &mut world, 2001, 5, 0, 3);
     let k2001 = world.get_by_dw_id(2001).unwrap();
 
-    // `0x25` hint = 1 increments unhandled_subcommands and leaves visibility BOTH.
+    // `0x25` hint = 1 (val8 = 0) updates stall_state without incrementing unhandled_subcommands
+    // and leaves visibility BOTH.
     let before_unhandled = sync.stats.unhandled_subcommands;
     npc_pos_min(
         &mut dispatcher,
@@ -624,8 +625,9 @@ fn opaque_visual_hints_do_not_hide_entities() {
         0,
         4,
     );
-    assert_eq!(sync.stats.unhandled_subcommands, before_unhandled + 1);
+    assert_eq!(sync.stats.unhandled_subcommands, before_unhandled);
     assert_eq!(world.get(k2001).unwrap().doing_hint, 1);
+    assert_eq!(world.get(k2001).unwrap().stall_state, 0);
     assert_eq!(
         world.evaluate_visibility(k2001),
         VisibilityOutcome::Decided(EntityVisibility::BOTH)
