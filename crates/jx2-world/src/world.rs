@@ -504,8 +504,10 @@ impl WorldState {
     /// (`resolved_target.entity_flags` bits `0x0004_0000` and `0x0800_0000`) whenever
     /// the resolved viewer has a verified bound player counterpart (`0x0048eee0`),
     /// custom-camp routes, Row-9 PK predicates (`local_pk_relation_view()`),
-    /// verified conditional-peace entries (`RelationContext::{viewer_peace, target_peace}`),
-    /// the resolved viewer's counterpart/team provenance, and `RelationContext::team_shortcut`.
+    /// rows 10–12 mode/DWORD predicates (`relation_byte_210`, `relation_mode_211`,
+    /// `relation_submode_212`, `tong_name_id`), verified conditional-peace entries
+    /// (`RelationContext::{viewer_peace, target_peace}`), the resolved viewer's
+    /// counterpart/team provenance, and `RelationContext::team_shortcut`.
     #[must_use]
     pub fn evaluate_relation(
         &self,
