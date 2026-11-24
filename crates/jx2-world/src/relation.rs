@@ -164,10 +164,11 @@ pub fn display_category_for_raw(raw: u32) -> RelationDisplay {
 ///
 /// Peace bytes (`viewer_peace`, `target_peace`) are consumed by
 /// `evaluate_conditional_peace` (`VA 0x00493edd..0x00493f35`) on verified
-/// conditional-peace entries (`TASK-11-06-36`, row 5 `TASK-11-06-52`), and
-/// downstream by `TASK-11-06-53` once its route predicates land. Absent inputs (`None`)
-/// stay conservatively `ConservativeUnknown` (client `KNpc+0x39a5` has no nonzero
-/// writer in `z_unpacked.exe`; see `docs/evidence/task-36-peace-byte-writer-trace.md`).
+/// conditional-peace entries (`TASK-11-06-36`, row 5 `TASK-11-06-52`, row 9
+/// `TASK-11-06-60`), and downstream by `TASK-11-06-53` once its route predicates
+/// land. Absent inputs (`None`) stay conservatively `ConservativeUnknown` (client
+/// `KNpc+0x39a5` has no nonzero writer in `z_unpacked.exe`; see
+/// `docs/evidence/task-36-peace-byte-writer-trace.md`).
 /// `team_shortcut` carries caller `arg3` for the row-3 pre-lookup team shortcut.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RelationContext {
@@ -254,11 +255,12 @@ fn evaluate_conditional_peace(
 
 /// Evaluates relation between viewer and target entities without world lookup.
 ///
-/// Assumes no viewer player counterpart (`ViewerCounterpartView::VerifiedAbsent`).
+/// Assumes no player counterpart (`ViewerCounterpartView::VerifiedAbsent`) and
+/// unavailable local PK state (`LocalPkRelationView::Unavailable`).
 /// Note: `current_camp` is not read by `KNpcSet::GetRelation` (it evaluates `camp`).
 /// Verified conditional-peace entries use `evaluate_conditional_peace`; unmodeled
-/// PK, mode, and early kind-13 player PK branches remain conservative unknown
-/// pending planned tasks (`TODO(FEAT-11-06-53)`, `U-50-1`).
+/// mode/DWORD routes (rows 10–12) and early kind-13 player PK branches remain
+/// conservative unknown pending planned tasks (`TODO(FEAT-11-06-53)`, `U-50-1`).
 #[must_use]
 pub fn evaluate_verified_prefix(
     viewer: Option<&WorldEntity>,

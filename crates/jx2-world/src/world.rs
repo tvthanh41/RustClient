@@ -631,8 +631,8 @@ impl WorldState {
         self.local_pk.apply_sync(cp.dw_id, sub_cmd, payload);
     }
 
-    /// Returns verified counterpart provenance for `key` (consumed by relation rows 3-5 and 8,
-    /// plus downstream TASK-11-06-06).
+    /// Returns verified counterpart provenance for `key` (consumed by relation rows 3–5, 8,
+    /// and 9, plus downstream TASK-11-06-06).
     #[must_use]
     pub fn counterpart_for(&self, key: EntityKey) -> CounterpartLookup {
         let Some(entity) = self.entities.get(key) else {
