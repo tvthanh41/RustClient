@@ -537,8 +537,9 @@ impl WorldState {
     }
 
     /// Binds the ordinary `0x23` local player counterpart (slot `1`, VA `0x004e2a90 -> 0x00495660`)
-    /// after verifying live `key` matches `expected_dw_id`. Retains an existing `local_team` only
-    /// when owned by the same `expected_dw_id`; otherwise initializes a confirmed-inactive roster.
+    /// after verifying live `key` matches `expected_dw_id`. Retains existing `local_team` and
+    /// `local_pk` only when owned by the same `expected_dw_id`; otherwise initializes a
+    /// confirmed-inactive roster and confirmed-zeroed PK state.
     pub fn bind_local_player_counterpart(&mut self, key: EntityKey, expected_dw_id: u32) -> bool {
         let Some(entity) = self.entities.get(key) else {
             return false;

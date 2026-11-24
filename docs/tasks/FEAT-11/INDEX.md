@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 89 | 79 | 0 | 10 |
+| 89 | 80 | 0 | 9 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -116,7 +116,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-06-56](Task-11-06-56.md) | `0x2000` flag lifecycle and self-removal reset | [x] Completed |
 | [TASK-11-06-57](Task-11-06-57.md) | Eliminate custom-camp fallback masking in rows 4–5 tests | [x] Completed |
 | [TASK-11-06-58](Task-11-06-58.md) | Wire S2C 0x34/0x65 and unified mode/+0x264 fields | [x] Completed |
-| [TASK-11-06-59](Task-11-06-59.md) | Add LocalPkState and wire S2C 0x3A into world | [ ] Planned |
+| [TASK-11-06-59](Task-11-06-59.md) | Add LocalPkState and wire S2C 0x3A into world | [x] Completed |
 | [TASK-11-06-60](Task-11-06-60.md) | Wire Row-9 PK predicates into relation.rs | [ ] Planned |
 
 ## Dependency and ownership navigation
