@@ -332,9 +332,13 @@ fn visibility_policy_preserves_concealment_and_team_precedence() {
         VisibilityOutcome::Decided(EntityVisibility::BOTH)
     );
 
-    // 5. Early access grants: slot-1 target, self (non-slot-1), master->pet, pet->master.
+    // 5. Early access grants: slot-1 target (from non-self viewer), self (non-slot-1), master->pet, pet->master.
     world.get_mut(local_key).unwrap().attr_c1 |= 0x0002;
     assert!(is_entity_concealed(&world, local_key));
+    assert_eq!(
+        world.evaluate_visibility_for_viewer(Some(k2002), local_key),
+        VisibilityOutcome::Decided(EntityVisibility::BOTH)
+    );
     assert_eq!(
         world.evaluate_visibility(local_key),
         VisibilityOutcome::Decided(EntityVisibility::BOTH)
@@ -453,6 +457,11 @@ fn visibility_policy_preserves_concealment_and_team_precedence() {
         world.evaluate_visibility(k2003),
         VisibilityOutcome::Decided(EntityVisibility::HIDDEN)
     );
+    // `attr_c2 & 1 != 0` also blocks mode fallback (`0x004ae2ff..0x004ae309`).
+    npc_pos_min(&mut dispatcher, &mut sync, &mut world, 2003, 0, 5 << 1, 29);
+    world.get_mut(k2003).unwrap().attr_c2 = 0x0001;
+    assert!(!mode_fallback_allowed(world.get(k2003).unwrap()));
+    world.get_mut(k2003).unwrap().attr_c2 = 0;
 
     // 9. Unavailable local roster (`0x22` + detached `0x39` + same-ID `0x23`):
     // `attr_c1 & 2` returns ConservativeUnknown, whereas `mode_fallback_allowed` matching mode_val grants BOTH.
@@ -462,26 +471,26 @@ fn visibility_policy_preserves_concealment_and_team_precedence() {
         &mut sync,
         &mut world,
         &S2cTeamSync::new(5, team_snapshot_payload(1001, &[1001, 2002])),
-        29,
+        30,
     );
-    player_normal(&mut dispatcher, &mut sync, &mut world, 1001, 0x0001, 30);
-    npc_normal(&mut dispatcher, &mut sync, &mut world, 2002, 5, 0, 31);
-    npc_normal(&mut dispatcher, &mut sync, &mut world, 2003, 5, 0, 32);
+    player_normal(&mut dispatcher, &mut sync, &mut world, 1001, 0x0001, 31);
+    npc_normal(&mut dispatcher, &mut sync, &mut world, 2002, 5, 0, 32);
+    npc_normal(&mut dispatcher, &mut sync, &mut world, 2003, 5, 0, 33);
     let k2002_re = world.get_by_dw_id(2002).unwrap();
     let k2003_re = world.get_by_dw_id(2003).unwrap();
     assert_eq!(
         world.local_team_membership(2002),
         TeamMembership::Unavailable
     );
-    npc_pos_min(&mut dispatcher, &mut sync, &mut world, 2002, 0, 0x0001, 33);
+    npc_pos_min(&mut dispatcher, &mut sync, &mut world, 2002, 0, 0x0001, 34);
     assert_eq!(
         world.evaluate_visibility(k2002_re),
         VisibilityOutcome::ConservativeUnknown {
             reason: "local team roster authority unavailable",
         }
     );
-    npc_pos_min(&mut dispatcher, &mut sync, &mut world, 2003, 0, 5 << 1, 34);
-    npc_pos_min(&mut dispatcher, &mut sync, &mut world, 1001, 0, 5 << 1, 35);
+    npc_pos_min(&mut dispatcher, &mut sync, &mut world, 2003, 0, 5 << 1, 35);
+    npc_pos_min(&mut dispatcher, &mut sync, &mut world, 1001, 0, 5 << 1, 36);
     assert_eq!(
         world.evaluate_visibility(k2003_re),
         VisibilityOutcome::Decided(EntityVisibility::BOTH)
@@ -518,14 +527,28 @@ fn visibility_policy_applies_attr_c2_and_kind11_output_gates() {
         })
     );
 
-    // `attr_c2 & 1` on `VerifiedAbsent` remote entity -> HIDDEN (including when `doing == Death`).
+    // `attr_c2 & 1` on `VerifiedAbsent` remote entity conceals itself and its unconcealed pet,
+    // and remains HIDDEN via the unconditional output gate even when `doing == Death`.
+    npc_normal(&mut dispatcher, &mut sync, &mut world, 2005, 7, 2001, 4);
+    let k2005 = world.get_by_dw_id(2005).unwrap();
     world.get_mut(k2001).unwrap().attr_c2 |= 0x0001;
+    assert!(is_entity_concealed(&world, k2001));
+    assert!(is_entity_concealed(&world, k2005));
+    assert_eq!(
+        world.evaluate_visibility(k2005),
+        VisibilityOutcome::Decided(EntityVisibility::HIDDEN)
+    );
     assert_eq!(
         world.evaluate_visibility(k2001),
         VisibilityOutcome::Decided(EntityVisibility::HIDDEN)
     );
     world.get_mut(k2001).unwrap().doing = NpcDoing::Death;
     assert!(!is_entity_concealed(&world, k2001));
+    assert!(!is_entity_concealed(&world, k2005));
+    assert_eq!(
+        world.evaluate_visibility(k2005),
+        VisibilityOutcome::Decided(EntityVisibility::BOTH)
+    );
     assert_eq!(
         world.evaluate_visibility(k2001),
         VisibilityOutcome::Decided(EntityVisibility::HIDDEN)
@@ -545,17 +568,29 @@ fn visibility_policy_applies_attr_c2_and_kind11_output_gates() {
             duration_s: 10,
             state_raw: [0; 8],
         },
-        4,
+        5,
     );
     let k4001 = world.get_by_dw_id(4001).unwrap();
     world.get_mut(k4001).unwrap().attr_c2 |= 0x0001;
-    assert!(matches!(
+    assert_eq!(
         world.evaluate_visibility(k4001),
-        VisibilityOutcome::ConservativeUnknown { .. }
-    ));
+        VisibilityOutcome::ConservativeUnknown {
+            reason:
+                "unverified target counterpart provenance for team lookup (TODO(FEAT-11-06-51))",
+        }
+    );
+    // Bypass concealment (`doing == Death`) to hit the unconditional `attr_c2 & 1` output gate.
+    world.get_mut(k4001).unwrap().doing = NpcDoing::Death;
+    assert!(!is_entity_concealed(&world, k4001));
+    assert_eq!(
+        world.evaluate_visibility(k4001),
+        VisibilityOutcome::ConservativeUnknown {
+            reason: "unverified target counterpart for attr_c2 & 1 local-only overhead gate",
+        }
+    );
 
     // `NpcKind::Kind11` skips overhead while permitting model.
-    npc_normal(&mut dispatcher, &mut sync, &mut world, 2011, 11, 0, 5);
+    npc_normal(&mut dispatcher, &mut sync, &mut world, 2011, 11, 0, 6);
     let k2011 = world.get_by_dw_id(2011).unwrap();
     assert_eq!(world.get(k2011).unwrap().kind, NpcKind::Kind11);
     assert_eq!(
