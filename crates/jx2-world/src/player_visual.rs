@@ -176,16 +176,13 @@ impl<'a> PlayerVisualRequest<'a> {
 
 /// Mount composition facts for one player paperdoll.
 ///
-/// Real mount meshes in `人物类型.txt` mount tables expose **no** rider socket:
-/// a probe of every `标准男主角` mount row (`人类型` mount table, `2026-11-12`)
-/// found sockets only on non-horse entries (`飞鸢` `S_hs01..05`, the humanoid
-/// `m1_bd_modhuoju.Mesh` `S_HL`/`S_HR`) and every `RD_HORSE_*`/`zuoji-*`/
-/// `ma_0*` horse mesh reports an empty socket list. `PaperdollCharacter::update`
-/// looks up `s_rider` then `Bone01` and otherwise anchors the character parts at
-/// the paperdoll root transform, so this struct records that fallback instead of
-/// presenting it as a verified seat socket.
-/// `TODO(FEAT-11-06-08)`: the seat/bone anchor for real mounts is unverified;
-/// scene assembly must not claim correct rider placement until it is derived.
+/// Verified against `docs/evidence/model-transform-mount-and-override.md` (`SetHorse`
+/// `0x005f2f90`, `ApplyTransformToSlot` `0x005f2e80`): slots `0..=3` (head, body, leg,
+/// mount) are peer `KRUModel` entries that share the identical root world transform with
+/// no mount socket (`rider_anchor_is_root = true`), while seated posture and elevation are
+/// authored directly in the mounted `.ani` tracks (`有坐骑行为关联表`). Real horse mount
+/// meshes (`RD_HORSE_*` / `zuoji-*` / `ma_0*`) report an empty socket list; if a custom
+/// mesh exposes `s_rider` or `Bone01`, `PaperdollCharacter::update` uses it instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayerMountComposition {
     /// Resolved mount mesh path; empty when the entity is not mounted.
@@ -365,8 +362,10 @@ pub fn build_player_visual(
             tracing::debug!(
                 body_type = body_name,
                 mount = %part.mesh_path,
-                "mount exposes no s_rider/Bone01 socket: character parts anchor at the \
-                 paperdoll root transform (TODO(FEAT-11-06-08))"
+                "mount exposes no s_rider/Bone01 socket: slots 0..=3 share the identical root \
+                 world transform (`docs/evidence/model-transform-mount-and-override.md`: \
+                 SetHorse 0x005f2f90, ApplyTransformToSlot 0x005f2e80; seated posture is \
+                 authored in mounted .ani tracks)"
             );
         }
         paperdoll.mount = Some(mount_model);

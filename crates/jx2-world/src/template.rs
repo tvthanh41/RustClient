@@ -367,6 +367,26 @@ impl NpcTemplateTable {
     pub fn insert(&mut self, template: NpcTemplate) {
         self.templates.insert(template.template_id, template);
     }
+
+    /// Finds a template by exact name (`0x004f6900` model-override lookup).
+    /// Deterministically returns the lowest `template_id` on duplicate names.
+    pub fn find_by_name(&self, name: &str) -> Option<&NpcTemplate> {
+        if name.is_empty() {
+            return None;
+        }
+        self.templates
+            .values()
+            .filter(|tpl| tpl.name == name)
+            .min_by_key(|tpl| tpl.template_id)
+    }
+
+    /// Resolves `KNpc+0x33f4` (`WorldEntity::title`) to an override `npc_res_type`
+    /// (`0x004f6900..0x004f6964`), returning `None` when empty, unknown, or blank.
+    pub fn res_type_override(&self, title: &str) -> Option<&str> {
+        self.find_by_name(title)
+            .map(|tpl| tpl.npc_res_type.as_str())
+            .filter(|res| !res.is_empty())
+    }
 }
 
 #[inline]

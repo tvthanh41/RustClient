@@ -504,6 +504,28 @@ impl WorldState {
         self.by_dw_id.get(&dw_id).copied()
     }
 
+    /// Returns all live entities currently linked inside the active 3x3 region window,
+    /// deduplicated by `EntityKey` and sorted deterministically by `dw_id`.
+    ///
+    /// Detached entities (`region_slot == None`) and entities in the 6 inactive buffered
+    /// pool slots are excluded.
+    #[must_use]
+    pub fn active_entities(&self) -> Vec<(EntityKey, &WorldEntity)> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for reg in self.subworld.active_regions() {
+            for &key in &reg.entities {
+                if seen.insert(key) {
+                    if let Some(entity) = self.entities.get(key) {
+                        out.push((key, entity));
+                    }
+                }
+            }
+        }
+        out.sort_by_key(|(_, entity)| entity.dw_id);
+        out
+    }
+
     /// Evaluates relation for `viewer` and `target` using generation-safe world
     /// entity lookups for pet/master and linked-entity substitution, rows 4–5
     /// (`resolved_target.entity_flags` bits `0x0004_0000` and `0x0800_0000`) whenever

@@ -1,0 +1,79 @@
+//! World-space 3D model transforms and 64-direction orientation (`0x005f2c80..0x005f2f8d`).
+//!
+//! Public library API consumed by `WorldRenderBridge` (`TASK-11-06-08`).
+
+use std::f32::consts::PI;
+
+use jx2_render::{build_entity_world_transform, PaperdollCharacter, WorldMpsCoord};
+
+use crate::entity::WorldEntity;
+
+/// Converts a 64-direction heading (`0 = South`, `16 = West`, `32 = North`, `48 = East`)
+/// to yaw radians for [`build_entity_world_transform`] (`0.0 = South`, matching `DIR64_COS_Q10`/`DIR64_SIN_Q10`
+/// and `z_unpacked.exe` `SetDirection` `0x005f2c80..0x005f2d74`).
+#[inline]
+#[must_use]
+pub fn dir64_to_yaw_radians(dir: u8) -> f32 {
+    -((dir & 63) as f32) * (PI / 32.0)
+}
+
+/// Returns the entity's ground-plus-elevation world MPS coordinate `(mps.x, mps.y, entity.map_z)`.
+#[inline]
+#[must_use]
+pub fn entity_world_mps(entity: &WorldEntity) -> WorldMpsCoord {
+    let mps = entity.mps_pos();
+    WorldMpsCoord::new(mps.x, mps.y, entity.map_z)
+}
+
+/// Builds the 4x4 Direct3D row-major world transform for `entity` at `scale_pct`
+/// (`SetScale` `0x005f2d80` `/ 100.0`, `SetDirection` `0x005f2c80`).
+#[inline]
+#[must_use]
+pub fn entity_world_transform(entity: &WorldEntity, scale_pct: f32) -> [[f32; 4]; 4] {
+    build_entity_world_transform(
+        entity_world_mps(entity),
+        dir64_to_yaw_radians(entity.dir),
+        scale_pct,
+    )
+}
+
+/// Propagates `transform` across all paperdoll parts and weapon sockets WITHOUT advancing `elapsed_ms`.
+///
+/// Mirrors `ApplyTransformToSlot` (`0x005f2e80..0x005f2f8d`): mount, leg, body, and head share the
+/// exact root world transform (`rider_anchor_is_root = true` unless a custom mesh exposes `s_rider`/`Bone01`),
+/// while left/right weapons attach to `body`'s `S_HL`/`S_HR` sockets (`0x005f0dc1..0x005f0e11`).
+pub fn apply_paperdoll_world_transform(
+    paperdoll: &mut PaperdollCharacter,
+    transform: [[f32; 4]; 4],
+) {
+    paperdoll.set_world_transform(transform);
+    let rider_world = if let Some(mount) = &mut paperdoll.mount {
+        mount.world_transform = transform;
+        mount
+            .get_socket_world_matrix("s_rider")
+            .or_else(|| mount.get_socket_world_matrix("Bone01"))
+            .unwrap_or(transform)
+    } else {
+        transform
+    };
+    for part in [&mut paperdoll.head, &mut paperdoll.body, &mut paperdoll.leg]
+        .into_iter()
+        .flatten()
+    {
+        part.world_transform = rider_world;
+    }
+    if let Some(body) = &paperdoll.body {
+        if let Some(rw) = &mut paperdoll.right_weapon {
+            rw.world_transform = body
+                .get_socket_world_matrix("S_HR")
+                .or_else(|| body.get_socket_world_matrix("s_hand_r"))
+                .unwrap_or(rider_world);
+        }
+        if let Some(lw) = &mut paperdoll.left_weapon {
+            lw.world_transform = body
+                .get_socket_world_matrix("S_HL")
+                .or_else(|| body.get_socket_world_matrix("s_hand_l"))
+                .unwrap_or(rider_world);
+        }
+    }
+}

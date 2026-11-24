@@ -69,13 +69,18 @@ impl KSubWorld {
         self.pool.iter_mut().flatten().find(|reg| reg.id() == coord)
     }
 
-    /// Returns a reference to the region only if it is inside the active 3x3 window.
-    pub fn get_active_region(&self, coord: RegionCoord) -> Option<&KRegion> {
+    /// Iterates over all loaded `KRegion`s currently inside the active 3x3 window
+    /// (excludes the 6 buffered off-window pool slots).
+    pub fn active_regions(&self) -> impl Iterator<Item = &KRegion> {
         self.active_window
             .iter()
             .flatten()
             .filter_map(|&slot| self.pool[slot].as_ref())
-            .find(|reg| reg.id() == coord)
+    }
+
+    /// Returns a reference to the region only if it is inside the active 3x3 window.
+    pub fn get_active_region(&self, coord: RegionCoord) -> Option<&KRegion> {
+        self.active_regions().find(|reg| reg.id() == coord)
     }
 
     /// Checks if a region coordinate is currently within the active 3x3 window.

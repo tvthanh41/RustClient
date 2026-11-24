@@ -18,6 +18,7 @@ pub mod template;
 pub mod visibility;
 pub mod visual_action;
 pub mod visual_resources;
+pub mod visual_transform;
 mod visual_validation;
 pub mod world;
 
@@ -104,5 +105,8 @@ pub use visual_resources::{
     build_fixture_manifest, describe_vfs_provenance, load_normal_npc_model, load_npc_registry,
     wooden_dummy_expectation, NpcFixtureExpectation, NpcFixtureManifest, NpcVisualCache,
     ValidatedNpcModel, VfsProvenance, NPC_FIXTURE_ARCHIVE_PRECEDENCE,
+};
+pub use visual_transform::{
+    apply_paperdoll_world_transform, dir64_to_yaw_radians, entity_world_mps, entity_world_transform,
 };
 pub use world::WorldState;
