@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 93 | 87 | 0 | 6 |
+| 93 | 88 | 0 | 5 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -64,7 +64,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-06-04](Task-11-06-04.md) | FSM duration integration | [x] Completed |
 | [TASK-11-06-05](Task-11-06-05.md) | Relations and mode consumer | [x] Completed |
 | [TASK-11-06-06](Task-11-06-06.md) | Entity visibility eligibility policy | [x] Completed |
-| [TASK-11-06-07](Task-11-06-07.md) | Overhead text and health descriptors | [ ] Planned |
+| [TASK-11-06-07](Task-11-06-07.md) | Overhead text and health descriptors | [x] Completed |
 | [TASK-11-06-08](Task-11-06-08.md) | Visual cache, transforms, and scene collection | [ ] Planned |
 | [TASK-11-06-09](Task-11-06-09.md) | Packet-to-render assembly audit | [ ] Planned |
 | [TASK-11-06-10](Task-11-06-10.md) | Finite NPC geometry validation | [x] Completed |
