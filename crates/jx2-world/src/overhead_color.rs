@@ -78,7 +78,7 @@ pub struct NameColorPalette {
 }
 
 impl Default for NameColorPalette {
-    /// Returns the exact shipped `settings.pak` defaults (`VA 0x049f95b9`).
+    /// Returns the exact shipped `settings.pak` defaults (VFS hash `0x049f95b9`).
     fn default() -> Self {
         Self {
             npc_default: 0xFF00_FF00,

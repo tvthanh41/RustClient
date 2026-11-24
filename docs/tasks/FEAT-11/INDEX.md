@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 93 | 86 | 0 | 7 |
+| 93 | 87 | 0 | 6 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -121,7 +121,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-06-61](Task-11-06-61.md) | U-8 player sleep-effect transitions and asset lookup | [x] Completed |
 | [TASK-11-06-62](Task-11-06-62.md) | Unmask slot-1 and attr_c2 visibility test branches | [x] Completed |
 | [TASK-11-06-63](Task-11-06-63.md) | Overhead stall-state and custom-title-mode producers | [x] Completed |
-| [TASK-11-06-64](Task-11-06-64.md) | `character_name_color.ini` parser and color resolvers | [ ] Planned |
+| [TASK-11-06-64](Task-11-06-64.md) | `character_name_color.ini` parser and color resolvers | [x] Completed |
 
 ## Dependency and ownership navigation
 
