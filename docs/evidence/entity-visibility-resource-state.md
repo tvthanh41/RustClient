@@ -4,7 +4,7 @@
 - **Date:** 2026-11-19, consolidated from the cited 2026-11-12 and 2026-11-13 analyses.
 - **Confidence:** Observed instruction paths, packet bits and stores from the cited analyses. The visibility role is derived from sampled callers. Gameplay semantics and the open inputs below remain unresolved.
 - **Reproduce:** `objdump -d -M intel --start-address=<start> --stop-address=<end> C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe` with the ranges below and the linked source commands. Confirm the file identity with `Get-FileHash -Algorithm SHA256`.
-- **Used by:** [TASK-11-06-06](../tasks/FEAT-11/Task-11-06-06.md).
+- **Used by:** [TASK-11-06-06](../tasks/FEAT-11/Task-11-06-06.md), [TASK-11-06-61](../tasks/FEAT-11/Task-11-06-61.md).
 
 The artifact is the JX2-VIP-2022 private-server repack. The observations are specific to that artifact.
 
@@ -61,3 +61,22 @@ Reproduce the asset probe using the archives in `D:\Games\Volam\Client-2021-Offl
 ### Other sync hints
 
 17. The 0x25 hint value selects a dispatch case. In the sampled hint-1 path at 0x004e4ad2..0x004e4aea, 0x004abb70 writes KNpc+0x2a8 and forwards the value to resource +0x11a4 through 0x004f6fe0. Hint 2 can write KNpc+0x33dc with flag 0x8000 at 0x004e4bbd..0x004e4bd4. The paint dispatch reads that field under the 0x8000 gate at 0x004efd9a..0x004efddf. The model path at 0x004f7055..0x004f70f7 passes a value derived from it to a part-resource call under additional local and pass conditions. The specific render outcomes of these gated paths and the remaining raw min_flags inputs need paired fixtures. Preserve diagnostics for unsupported inputs.
+
+## Addendum (2026-11-24) — Paint pass split, full +0x3a18/+0x668c scans, and effect-table parser
+
+Verified binary identity (`19,681,280` bytes, SHA-256 `83BA1862E3D9ADC0651ED794B7F22F1BAA4A55E207C362ABCE6E1CCB8EC5421E`) and disassembled the exact gate and parser ranges with `objdump -d -M intel`.
+
+18. **Observed — Paint dispatch pass ordering (`0x004efc87..0x004efe39`):**
+    - Local viewer resolution (`0x004efc87..0x004efcd4`): loads `player_registry[1]` and its NPC via `0x0048b240`. If either is null, exits early (`0x004f03a8`), emitting neither model nor overhead.
+    - Concealment gate (`0x004efcd4..0x004efcf5`): calls `target->IsConcealed()` (`0x004ae060`). When nonzero, calls `target->CanSeeHidden(local_npc)` (`0x004ae130`); a zero return exits early (`0x004f03a8`), suppressing both model and overhead.
+    - `attr_c2 & 1` split (`0x004efcfa..0x004efd36`): runs unconditionally after the concealment gate (even when `IsConcealed` returned 0, e.g. `doing == 5 || 6`). If `(target.attr_c2 & 1) != 0`: only when `target->GetPlayerIdx() == 1` (`0x00409ee0`, local slot 1) does it invoke `0x004f7680` (overhead pass on `KNpc+0xe64`) before exiting (`0x004f03a8`); otherwise it exits immediately. Thus `attr_c2 & 1` suppresses model output for all targets and allows overhead output only for local slot 1.
+    - Normal pass gates (`0x004efd36..0x004efe39`): pass flag `0x4` invokes `0x004f7680` (overhead pass) unless `target.kind == 11` (`0x004efd41: cmp DWORD PTR [eax+0x108], 0xb`); pass flag `0x2` invokes `0x004f7000` (model pass); pass flag `0x1` invokes `0x004f6a90`.
+19. **Observed — Exact `0x004ae060` / `0x004ae130` / `0x004ae2b0` instruction contracts:**
+    - `0x004ae060` (`IsConcealed`): if `target` resolves a live master via `[target+0xb4]` whose `dw_id` (`0x007b4a60`) matches `[target+0xb8]`, recursively evaluates `master->IsConcealed()`; otherwise falls through to `target`. Calls `0x00497560` (`doing == 5 || doing == 6`, via `0x00422660(5)` / `0x00422660(6)`): if true, returns `0` (not concealed). Otherwise returns `1` iff `(attr_c1 & 2) != 0`, `(attr_c1 & 0xc000) == 0x4000`, or `(attr_c2 & 1) != 0`.
+    - `0x004ae130` (`CanSeeHidden(viewer)`): returns `0` if `viewer == NULL`; returns `1` on early grants: `target->GetPlayerIdx() == 1` (`0x004ae146`), `target == viewer` (`0x004ae15d`), `[target+0xb8] == viewer.dw_id` (`0x004ae16f`), or `[viewer+0xb8] == target.dw_id` (`0x004ae18c`). Team branch (`0x004ae1a9..0x004ae231`): resolves `p = 0x0048eee0(target)` first, falling back to `0x0048eee0(viewer)` only when `p == NULL`; when `p != NULL`, calls `0x0055bf20(p + 0x5d78)` (returns active roster pointer iff `[team+4] == 1 && [team+0] > 0`) and tests `0x004b0d70(roster, target.dw_id)` (returns `1` iff `0x004b0d20 != -1`). Mode fallback (`0x004ae231..0x004ae26a`): calls `0x004ae2b0(target)` (`(c1 & 2) == 0 && (c2 & 1) == 0 && (c1 & 0xc000) == 0x4000`) and returns `1` iff `target.mode_val != 0 && viewer.mode_val == target.mode_val`.
+20. **Observed — Code-section scans of `KNpc+0x3a18` and `KPlayer+0x668c` (`0x00401000..0x00800000`):**
+    - `+0x3a18` (`18 3a 00 00`): 51 hits; zero hits in `0x004ef000..0x004f8000` (paint dispatch, model draw, overhead draw). Confirms `0x23` mask `0x1000` (`KNpc+0x3a18`) is purely an alternate-part-slot selector (`0x0050ac59`/`0x0050ac78`, `0x005088b3..0x00508b05`, `0x0050a373`, `0x0048bf6c`) and does not hide model or overhead output.
+    - `+0x668c` (`8c 66 00 00`): 11 hits total — getter `0x00422b70` (`0x00422b7c`), setter `0x0048a0d0` (`0x0048a0e2..0x0048a107`), zero-initialization/reset (`0x00488a7e`, `0x00488b2b`, `0x00488b9a`, `0x00489656`, `0x004896c3`), and `0x0076b63a`. `0x23` update does not clear `+0x668c`; fresh player init/reset clears it to `0`.
+21. **Observed — Effect table parser (`0x0047e12c..0x0047e236`) and `0x03a60102` loader (`0x0054f7a7..0x0054f821`):**
+    - `0x0047e060` opens `\settings\npcres\角色特效.txt`, starts at 1-based row `2` (skipping header row 1), reads up to `256` entries (`0x100`): column 1 (`i32` ID via `KTabFile::GetInteger`, breaks on read failure or `id == 0`) and column 2 (80-byte path via `KTabFile::GetString`, skips empty path).
+    - `0x0054f780` unpacks `packed: u32` into `category = packed & 0xff` (must be `< 7`), `variant = (packed & 0x100) != 0`, and `effect_id = ((packed as i32) >> 16) as i16 as i32`. For `0x03a60102`: `category = 2`, `variant = 1`, `effect_id = 0x03a6` (`934`).
