@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 90 | 82 | 0 | 8 |
+| 91 | 83 | 0 | 8 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -63,7 +63,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-06-03](Task-11-06-03.md) | Action mapping and visual playback | [x] Completed |
 | [TASK-11-06-04](Task-11-06-04.md) | FSM duration integration | [x] Completed |
 | [TASK-11-06-05](Task-11-06-05.md) | Relations and mode consumer | [x] Completed |
-| [TASK-11-06-06](Task-11-06-06.md) | Entity visibility eligibility policy | [ ] Planned |
+| [TASK-11-06-06](Task-11-06-06.md) | Entity visibility eligibility policy | [x] Completed (remediation open: TASK-11-06-62) |
 | [TASK-11-06-07](Task-11-06-07.md) | Overhead text and health descriptors | [ ] Planned |
 | [TASK-11-06-08](Task-11-06-08.md) | Visual cache, transforms, and scene collection | [ ] Planned |
 | [TASK-11-06-09](Task-11-06-09.md) | Packet-to-render assembly audit | [ ] Planned |
@@ -119,9 +119,10 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-06-59](Task-11-06-59.md) | Add LocalPkState and wire S2C 0x3A into world | [x] Completed |
 | [TASK-11-06-60](Task-11-06-60.md) | Wire Row-9 PK predicates into relation.rs | [x] Completed |
 | [TASK-11-06-61](Task-11-06-61.md) | U-8 player sleep-effect transitions and asset lookup | [ ] Planned |
+| [TASK-11-06-62](Task-11-06-62.md) | Unmask slot-1 and attr_c2 visibility test branches | [ ] Planned |
 
 ## Dependency and ownership navigation
 
-[TASK-11-06-36](Task-11-06-36.md) owns conditional peace. Task 50 owns the social relation input plan. Task 51 remediation sequence is 11-06-54 -> 11-06-55 -> 11-06-56; Task 52 remediation is 11-06-57 (test-only); the shared `relation.rs` / prerequisite sequence for Task 53 is `11-04-03 -> 11-04-04` (`jx2-protocol`) feeding `11-06-58 -> 11-06-59 -> 11-06-60 -> 11-06-53` (`jx2-world`), after `11-06-51 -> 11-06-36 -> 11-06-52`; [TASK-11-06-06](Task-11-06-06.md) (visibility policy) feeds [TASK-11-06-61](Task-11-06-61.md) (U-8 sleep-effect transitions) after `11-06-51 -> 11-06-54 -> 11-06-55 -> 11-06-56`. Task 34's prerequisites 11-04-01 -> 11-06-44 -> 11-06-45 -> 11-06-46 are complete (11-04-02 is independent). Application integration remains in Task 07.
+[TASK-11-06-36](Task-11-06-36.md) owns conditional peace. Task 50 owns the social relation input plan. Task 51 remediation sequence is 11-06-54 -> 11-06-55 -> 11-06-56; Task 52 remediation is 11-06-57 (test-only); the shared `relation.rs` / prerequisite sequence for Task 53 is `11-04-03 -> 11-04-04` (`jx2-protocol`) feeding `11-06-58 -> 11-06-59 -> 11-06-60 -> 11-06-53` (`jx2-world`), after `11-06-51 -> 11-06-36 -> 11-06-52`; [TASK-11-06-06](Task-11-06-06.md) (visibility policy; test-only remediation is [11-06-62](Task-11-06-62.md)) feeds [TASK-11-06-61](Task-11-06-61.md) (U-8 sleep-effect transitions) after `11-06-51 -> 11-06-54 -> 11-06-55 -> 11-06-56`. Task 34's prerequisites 11-04-01 -> 11-06-44 -> 11-06-45 -> 11-06-46 are complete (11-04-02 is independent). Application integration remains in Task 07.
 
 Visual-bridge dependencies and unknown ownership: [Task-11-06 parent plan](Task-11-06.md#4-inherited-unknown-and-todo-ownership). Application integration: [Task-11-07](Task-11-07.md). Follow each task's dependencies and the repository's approval gates before execution.
