@@ -1,4 +1,7 @@
-use crate::codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
+use crate::codec::{
+    read_s2c_variable_u32_header, DecodePacket, EncodePacket, GamePacket, PacketReader,
+    PacketWriter,
+};
 use crate::error::ProtocolError;
 use crate::opcode::{C2sOpcode, S2cOpcode};
 
@@ -419,5 +422,75 @@ impl DecodePacket for C2sSetQuickBar {
             sub_param,
             entry_id,
         })
+    }
+}
+
+/// `S2C_PlayerPkSync` (`0x3a`, variable length `>= 6` bytes, `u32 wLength` at `+0x01`).
+///
+/// Verified from `z_unpacked.exe` (`g_nProtocolSize[0x3a] = -1` at `VA 0x008f7674`,
+/// slot `+0xe8`, dispatcher `0x004eb0d0`, jump table `0x004eb1e0`):
+/// - `+0x00`: `u8 opcode = 0x3a`
+/// - `+0x01..+0x05`: `u32 wLength` (`total_len - 1`, Little-Endian)
+/// - `+0x05`: `u8 sub_cmd` (`1..=5` dispatched to `player_registry[1]+0x5da0` methods)
+/// - `+0x06..`: `payload: Vec<u8>` (subtype-specific body)
+///
+/// Public API for `TASK-11-06-59`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S2cPlayerPkSync {
+    pub sub_cmd: u8,
+    pub payload: Vec<u8>,
+}
+
+impl S2cPlayerPkSync {
+    pub const OPCODE: u8 = S2cOpcode::PlayerPkSync as u8;
+    pub const HEADER_SIZE: usize = 6;
+    pub const MAX_PACKET_SIZE: usize = 1024;
+
+    #[inline]
+    pub const fn new(sub_cmd: u8, payload: Vec<u8>) -> Self {
+        Self { sub_cmd, payload }
+    }
+}
+
+impl GamePacket for S2cPlayerPkSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cPlayerPkSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        let total_len = Self::HEADER_SIZE + self.payload.len();
+        writer.write_s2c_variable_u32_header(
+            Self::OPCODE,
+            total_len,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
+        writer.write_u8(self.sub_cmd);
+        if !self.payload.is_empty() {
+            writer.write_bytes(&self.payload);
+        }
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cPlayerPkSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let total_len = read_s2c_variable_u32_header(
+            reader,
+            Self::OPCODE,
+            Self::HEADER_SIZE,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
+        let sub_cmd = reader.read_u8()?;
+        let payload_len = total_len - Self::HEADER_SIZE;
+        let payload = if payload_len > 0 {
+            reader.read_bytes(payload_len)?.to_vec()
+        } else {
+            Vec::new()
+        };
+
+        Ok(Self { sub_cmd, payload })
     }
 }

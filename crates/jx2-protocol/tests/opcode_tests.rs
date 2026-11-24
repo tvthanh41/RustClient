@@ -891,3 +891,46 @@ fn test_s2c_npc_tag_value_0x34_and_tong_0x65_specs() {
         })
     );
 }
+
+#[test]
+fn test_s2c_player_pk_sync_0x3a_spec() {
+    // TASK-11-04-04: 0x3a S2C_PlayerPkSync (variable u32 at +0x01, min 6, max 1024).
+    assert_eq!(S2cOpcode::try_from(0x3a), Ok(S2cOpcode::PlayerPkSync));
+    assert_eq!(u8::from(S2cOpcode::PlayerPkSync), 0x3a);
+    assert_eq!(S2cOpcode::PlayerPkSync.name(), "S2C_PlayerPkSync");
+    assert_eq!(
+        S2cOpcode::PlayerPkSync.length_spec(),
+        PacketLengthSpec::VariableU32AtOffset1 {
+            min_size: 6,
+            max_size: 1024,
+        }
+    );
+
+    // Valid 7B (subtype 1, wLength = 6) and 11B (subtype 4, wLength = 10) frames.
+    let mut f3a_7 = vec![0u8; 7];
+    f3a_7[0] = 0x3a;
+    f3a_7[1..5].copy_from_slice(&6u32.to_le_bytes());
+    f3a_7[5] = 1;
+    assert_eq!(validate_s2c_frame(&f3a_7), Ok(7));
+    assert_eq!(inspect_s2c_frame_len(&f3a_7), Ok(7));
+
+    let mut f3a_11 = vec![0u8; 11];
+    f3a_11[0] = 0x3a;
+    f3a_11[1..5].copy_from_slice(&10u32.to_le_bytes());
+    f3a_11[5] = 4;
+    assert_eq!(validate_s2c_frame(&f3a_11), Ok(11));
+    assert_eq!(inspect_s2c_frame_len(&f3a_11), Ok(11));
+
+    // Reject 5B frame (wLength = 4 -> total 5 < min_size 6).
+    let mut short_f3a = vec![0u8; 5];
+    short_f3a[0] = 0x3a;
+    short_f3a[1..5].copy_from_slice(&4u32.to_le_bytes());
+    assert_eq!(
+        validate_s2c_frame(&short_f3a),
+        Err(ProtocolError::LengthMismatch {
+            opcode: 0x3a,
+            expected: 6,
+            actual: 5,
+        })
+    );
+}

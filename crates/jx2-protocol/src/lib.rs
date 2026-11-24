@@ -31,7 +31,9 @@ pub use bishop::{
     BISHOP_ROLE_ENTRY_SIZE, BISHOP_ROLE_LIST_HEADER_SIZE, BISHOP_ROLE_NAME_SIZE,
 };
 pub use codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
-pub use combat::{C2sPkCommand, C2sSetQuickBar, S2cSkillExpSync, S2cSkillLevelSync};
+pub use combat::{
+    C2sPkCommand, C2sSetQuickBar, S2cPlayerPkSync, S2cSkillExpSync, S2cSkillLevelSync,
+};
 pub use dispatcher::{ClientPacket, DispatchStats, ProtocolDispatcher, ServerPacket};
 pub use error::ProtocolError;
 pub use game_login::{

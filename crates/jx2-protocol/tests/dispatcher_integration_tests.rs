@@ -8,8 +8,8 @@ use jx2_protocol::{
     S2cNpcCustomCampSync, S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync,
     S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos,
     S2cNpcTagValueSync, S2cNpcTongSync, S2cOpenSaleBoxSync, S2cPlayerAttr2Sync, S2cPlayerAttrSync,
-    S2cPlayerMoveItemSync, S2cPlayerNormalSync, S2cPlayerShowChat, S2cSkillExpSync,
-    S2cSkillLevelSync, S2cSyncWorld, S2cTeamSync, ServerPacket,
+    S2cPlayerMoveItemSync, S2cPlayerNormalSync, S2cPlayerPkSync, S2cPlayerShowChat,
+    S2cSkillExpSync, S2cSkillLevelSync, S2cSyncWorld, S2cTeamSync, ServerPacket,
 };
 
 #[test]
@@ -314,7 +314,12 @@ fn test_dispatcher_dispatch_all_s2c_types() {
     let b20 = dispatcher.encode_s2c(&p20).unwrap();
     assert_eq!(dispatcher.decode_s2c(&b20).unwrap(), p20);
 
-    assert_eq!(dispatcher.stats().total_s2c_packets, 48); // 24 encode + 24 decode
+    // 21. PlayerPkSync (0x3a, >= 6B)
+    let p21 = ServerPacket::PlayerPkSync(S2cPlayerPkSync::new(3, vec![2, 0x78, 0x56, 0x34, 0x12]));
+    let b21 = dispatcher.encode_s2c(&p21).unwrap();
+    assert_eq!(dispatcher.decode_s2c(&b21).unwrap(), p21);
+
+    assert_eq!(dispatcher.stats().total_s2c_packets, 50); // 25 encode + 25 decode
     assert_eq!(dispatcher.stats().error_count, 0);
 }
 
@@ -698,5 +703,57 @@ fn test_dispatcher_npc_tag_value_and_tong_roundtrip_and_malformed() {
     // Reject 77B 0x65 frame.
     let err_before = dispatcher.stats().error_count;
     assert!(dispatcher.decode_s2c(&[0x65u8; 77]).is_err());
+    assert_eq!(dispatcher.stats().error_count, err_before + 1);
+}
+
+#[test]
+fn test_dispatcher_player_pk_sync_roundtrip_and_short_frame() {
+    // TASK-11-04-04: round-trip 0x3a subtypes 3 and 4, plus 5B short-frame rejection.
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    // Subtype 3: mode = 2, id = 0x1234_5678, trailing name bytes.
+    let mut sub3_payload = vec![2];
+    sub3_payload.extend_from_slice(&0x1234_5678u32.to_le_bytes());
+    sub3_payload.extend_from_slice(b"TieuPhong\0");
+    let p_sub3 = ServerPacket::PlayerPkSync(S2cPlayerPkSync::new(3, sub3_payload.clone()));
+    let raw_sub3 = dispatcher.encode_s2c(&p_sub3).unwrap();
+    assert_eq!(raw_sub3.len(), 6 + sub3_payload.len());
+    assert_eq!(raw_sub3[0], 0x3a);
+    match dispatcher.decode_s2c(&raw_sub3).unwrap() {
+        ServerPacket::PlayerPkSync(decoded) => {
+            assert_eq!(decoded.sub_cmd, 3);
+            assert_eq!(decoded.payload, sub3_payload);
+        }
+        other => panic!("Expected PlayerPkSync subtype 3, got {other:?}"),
+    }
+
+    // Subtype 4: active = 1, id = 99.
+    let mut sub4_payload = vec![1];
+    sub4_payload.extend_from_slice(&99u32.to_le_bytes());
+    let p_sub4 = ServerPacket::PlayerPkSync(S2cPlayerPkSync::new(4, sub4_payload.clone()));
+    let raw_sub4 = dispatcher.encode_s2c(&p_sub4).unwrap();
+    assert_eq!(raw_sub4.len(), 11);
+    assert_eq!(raw_sub4[0], 0x3a);
+    match dispatcher.decode_s2c(&raw_sub4).unwrap() {
+        ServerPacket::PlayerPkSync(decoded) => {
+            assert_eq!(decoded.sub_cmd, 4);
+            assert_eq!(decoded.payload, sub4_payload);
+        }
+        other => panic!("Expected PlayerPkSync subtype 4, got {other:?}"),
+    }
+
+    // Reject 5B frame (wLength = 4 -> total_len = 5 < min_size = 6) and bump error_count.
+    let err_before = dispatcher.stats().error_count;
+    let mut short_3a = vec![0u8; 5];
+    short_3a[0] = 0x3a;
+    short_3a[1..5].copy_from_slice(&4u32.to_le_bytes());
+    assert!(matches!(
+        dispatcher.decode_s2c(&short_3a),
+        Err(ProtocolError::LengthMismatch {
+            opcode: 0x3a,
+            expected: 6,
+            actual: 5,
+        })
+    ));
     assert_eq!(dispatcher.stats().error_count, err_before + 1);
 }

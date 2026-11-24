@@ -1,7 +1,9 @@
 use bytes::Bytes;
 
 use crate::codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
-use crate::combat::{C2sPkCommand, C2sSetQuickBar, S2cSkillExpSync, S2cSkillLevelSync};
+use crate::combat::{
+    C2sPkCommand, C2sSetQuickBar, S2cPlayerPkSync, S2cSkillExpSync, S2cSkillLevelSync,
+};
 use crate::error::ProtocolError;
 use crate::item::{
     C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem,
@@ -69,6 +71,7 @@ pub enum ServerPacket {
     OpenSaleBoxSync(S2cOpenSaleBoxSync),
     PlayerShowChat(S2cPlayerShowChat),
     TeamSync(S2cTeamSync),
+    PlayerPkSync(S2cPlayerPkSync),
     NpcTagValueSync(S2cNpcTagValueSync),
     NpcTongSync(S2cNpcTongSync),
     /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
@@ -104,6 +107,7 @@ impl ServerPacket {
             Self::OpenSaleBoxSync(p) => p.opcode(),
             Self::PlayerShowChat(p) => p.opcode(),
             Self::TeamSync(p) => p.opcode(),
+            Self::PlayerPkSync(p) => p.opcode(),
             Self::NpcTagValueSync(p) => p.opcode(),
             Self::NpcTongSync(p) => p.opcode(),
             Self::RawUnknown { opcode, .. } => *opcode,
@@ -136,6 +140,7 @@ impl EncodePacket for ServerPacket {
             Self::OpenSaleBoxSync(p) => p.encode(writer),
             Self::PlayerShowChat(p) => p.encode(writer),
             Self::TeamSync(p) => p.encode(writer),
+            Self::PlayerPkSync(p) => p.encode(writer),
             Self::NpcTagValueSync(p) => p.encode(writer),
             Self::NpcTongSync(p) => p.encode(writer),
             Self::RawUnknown { opcode, payload } => {
@@ -336,6 +341,9 @@ impl ProtocolDispatcher {
                 S2cPlayerShowChat::decode(&mut reader).map(ServerPacket::PlayerShowChat)
             }
             Ok(S2cOpcode::TeamSync) => S2cTeamSync::decode(&mut reader).map(ServerPacket::TeamSync),
+            Ok(S2cOpcode::PlayerPkSync) => {
+                S2cPlayerPkSync::decode(&mut reader).map(ServerPacket::PlayerPkSync)
+            }
             Ok(S2cOpcode::NpcTagValueSync) => {
                 S2cNpcTagValueSync::decode(&mut reader).map(ServerPacket::NpcTagValueSync)
             }
