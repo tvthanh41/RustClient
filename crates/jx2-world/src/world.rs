@@ -12,6 +12,7 @@ use crate::entity::{EntityEquipment, EntityKey, NpcKind, PlayerNormalSyncMirror,
 use crate::error::WorldError;
 use crate::fsm::{NpcCommand, NpcDoing};
 use crate::movement::move_one_step;
+use crate::pk::{LocalPkRelationView, LocalPkState};
 use crate::region::KRegion;
 use crate::relation::CustomCampTable;
 use crate::skill::SkillTable;
@@ -54,6 +55,7 @@ pub struct WorldState {
     local_counterpart: Option<PlayerCounterpart>,
     verified_absent_counterparts: HashSet<EntityKey>,
     local_team: LocalTeamState,
+    local_pk: LocalPkState,
     // Image-global table VA 0x00a64e8c: full-image query/update refs 0x00493a19/0x004ed4c4.
     // NPC removal resets entity input (0x00494682 -> 0x0048eec5), not this shared table.
     // Keep pairs across removal/0x22; Task 46 records the static lifecycle evidence and limits.
@@ -73,6 +75,7 @@ impl WorldState {
             local_counterpart: None,
             verified_absent_counterparts: HashSet::new(),
             local_team: LocalTeamState::Unowned,
+            local_pk: LocalPkState::Unowned,
             custom_camps: CustomCampTable::new(),
         }
     }
@@ -553,16 +556,20 @@ impl WorldState {
         if self.local_team.owner_dw_id() != Some(expected_dw_id) {
             self.local_team = LocalTeamState::new_inactive(expected_dw_id);
         }
+        if self.local_pk.owner_dw_id() != Some(expected_dw_id) {
+            self.local_pk = LocalPkState::new_initialized(expected_dw_id);
+        }
         true
     }
 
-    /// Clears the live local counterpart binding (and optionally drops team ownership on identity
-    /// replacement or teardown).
+    /// Clears the live local counterpart binding (and optionally drops team/PK ownership on
+    /// identity replacement or teardown).
     pub fn unbind_local_player_counterpart(&mut self, clear_team: bool) {
         self.local_player = None;
         self.local_counterpart = None;
         if clear_team {
             self.local_team = LocalTeamState::Unowned;
+            self.local_pk = LocalPkState::Unowned;
         }
     }
 
@@ -598,6 +605,28 @@ impl WorldState {
                 }
             }
         }
+    }
+
+    /// Applies one decoded `0x3A` (`S2cPlayerPkSync`) event to the verified live local counterpart.
+    ///
+    /// When detached (e.g. between `0x22` `SyncWorld` and a same-ID `0x23` rebind) or when the
+    /// cached entity key is stale, Row-9-mutating sub-commands (`3 | 4`) downgrade any retained
+    /// `Owned` PK state to `PkStateAuthority::Unavailable`.
+    pub fn apply_player_pk_sync(&mut self, sub_cmd: u8, payload: &[u8]) {
+        let Some(cp) = self.local_counterpart else {
+            self.local_pk.note_detached_sync(sub_cmd);
+            return;
+        };
+        if self
+            .entities
+            .get(cp.entity_key)
+            .is_none_or(|entity| entity.dw_id != cp.dw_id)
+        {
+            self.local_counterpart = None;
+            self.local_pk.note_detached_sync(sub_cmd);
+            return;
+        }
+        self.local_pk.apply_sync(cp.dw_id, sub_cmd, payload);
     }
 
     /// Returns verified counterpart provenance for `key` (consumed by relation rows 3-5 and 8,
@@ -639,6 +668,22 @@ impl WorldState {
     #[must_use]
     pub fn local_team_state(&self) -> &LocalTeamState {
         &self.local_team
+    }
+
+    /// Consumed by relation.rs Row-9 evaluation (TASK-11-06-60).
+    #[must_use]
+    pub fn local_pk_relation_view(&self) -> LocalPkRelationView {
+        let Some(cp) = self.local_counterpart else {
+            return LocalPkRelationView::Unavailable;
+        };
+        if self
+            .entities
+            .get(cp.entity_key)
+            .is_none_or(|entity| entity.dw_id != cp.dw_id)
+        {
+            return LocalPkRelationView::Unavailable;
+        }
+        self.local_pk.relation_view(cp.dw_id)
     }
 
     #[must_use]
@@ -754,6 +799,7 @@ impl WorldState {
         {
             self.local_counterpart = None;
             self.local_team = LocalTeamState::Unowned;
+            self.local_pk = LocalPkState::Unowned;
         }
         if let Some(entity) = self.entities.remove(key) {
             self.by_dw_id.remove(&entity.dw_id);
@@ -786,6 +832,7 @@ impl WorldState {
             {
                 self.local_counterpart = None;
                 self.local_team = LocalTeamState::Unowned;
+                self.local_pk = LocalPkState::Unowned;
             }
             true
         } else {

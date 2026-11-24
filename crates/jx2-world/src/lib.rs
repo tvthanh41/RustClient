@@ -3,6 +3,7 @@ pub mod entity;
 pub mod error;
 pub mod fsm;
 pub mod movement;
+pub mod pk;
 pub mod player_visual;
 pub mod region;
 pub mod relation;
@@ -34,6 +35,7 @@ pub use movement::{
     dir64_cos_q10, dir64_from_delta, dir64_sin_q10, move_one_step, MoveStepResult, DIR64_COS_Q10,
     DIR64_SIN_Q10, MAX_STEP_SPEED_MPS,
 };
+pub use pk::{LocalPkRelationView, LocalPkState, PkStateAuthority};
 pub use player_visual::{
     body_type_for_figure, build_player_visual, select_player_body, sex_for_figure,
     PlayerBodySelection, PlayerEquipmentNote, PlayerMountComposition, PlayerVisualModel,

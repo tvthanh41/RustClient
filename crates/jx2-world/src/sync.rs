@@ -230,6 +230,7 @@ impl WorldSyncHandler {
             ServerPacket::CustomCampPairSync(p) => self.on_custom_camp_pair_sync(world, p),
             ServerPacket::NpcCustomCampSync(p) => self.on_npc_custom_camp_sync(world, p),
             ServerPacket::TeamSync(p) => self.on_team_sync(world, p),
+            ServerPacket::PlayerPkSync(p) => world.apply_player_pk_sync(p.sub_cmd, &p.payload),
             ServerPacket::NpcTagValueSync(p) => self.on_npc_tag_value_sync(world, p),
             ServerPacket::NpcTongSync(p) => self.on_npc_tong_sync(world, p),
             _ => {}
