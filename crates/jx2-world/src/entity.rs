@@ -244,19 +244,15 @@ pub struct WorldEntity {
     pub tong_title: String,
     /// `0x23 +0x8c` / `0x24 +0xeb` (`KNpc+0x1ec`, len `+0x20c`): custom overhead text title drawn
     /// when `custom_text_title_enabled` is true (`0x004faece..0x004faf38`). Wire field name retained per `U-7-5`.
-    /// `TODO(FEAT-11-06-07)`: consumed by `nameplate::build_overhead`.
     pub stall_name: String,
     /// `0x23 +0xcc` / `0x24 +0xcb` (`KNpc+0x2ac`, writer `0x004abc00`, U-7 resolved): overhead stall
     /// banner text read by `0x004abba0` and drawn by `0x004f98d0` when `stall_state > 0`. Wire field name retained per `U-7-5`.
-    /// `TODO(FEAT-11-06-07)`: consumed by `nameplate::build_overhead`.
     pub secondary_name: String,
     /// `KNpc+0x2a8` stall state (`0x004abb50`/`0x004abb70`), written by `0x25` `flags1` `hint == 1`
     /// (`0x004e4ad2..0x004e4aea`). Nonzero enables stall banner rendering (`0x004f98d0`).
-    /// `TODO(FEAT-11-06-07)`: consumed by `nameplate::build_overhead`.
     pub stall_state: u8,
     /// Mirrors `KNpc+0x1d8 == -1` (`0x004e38f5..0x004e3926`): true on kind-5 `0x24` when
     /// `(tong_banner_raw & 0x00ff_ffff) == 0x00ff_ffff`, enabling custom text title (`+0x1ec`).
-    /// `TODO(FEAT-11-06-07)`: consumed by `nameplate::build_overhead`.
     pub custom_text_title_enabled: bool,
     pub npc_res_type: String,
     pub walk_speed: u16,
