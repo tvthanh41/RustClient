@@ -12,6 +12,7 @@ pub mod subworld;
 pub mod sync;
 pub mod team;
 pub mod template;
+pub mod visibility;
 pub mod visual_action;
 pub mod visual_resources;
 mod visual_validation;
@@ -68,6 +69,10 @@ pub use team::{
     TEAM_SNAPSHOT_NAME_STRIDE,
 };
 pub use template::{NpcTableParser, NpcTemplateTable};
+pub use visibility::{
+    can_see_concealed, evaluate_entity_visibility, is_entity_concealed, mode_fallback_allowed,
+    ConcealmentAccess, EntityVisibility, VisibilityOutcome,
+};
 pub use visual_action::{
     action_mapping, advance_model, advance_paperdoll, clip_metadata_from_clip,
     full_action_inventory, sanitize_frame_delta_ms, set_model_clip_if_changed,

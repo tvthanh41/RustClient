@@ -528,6 +528,33 @@ impl WorldState {
         )
     }
 
+    /// Evaluates model and overhead paint eligibility for `target_key` using the verified
+    /// local slot-1 counterpart viewer (`0x004efc87..0x004efcd4`).
+    #[must_use]
+    pub fn evaluate_visibility(
+        &self,
+        target_key: EntityKey,
+    ) -> crate::visibility::VisibilityOutcome {
+        let viewer_key = self.local_player.filter(|&key| {
+            matches!(
+                self.counterpart_for(key),
+                CounterpartLookup::Bound(cp) if cp.slot_index == 1
+            )
+        });
+        crate::visibility::evaluate_entity_visibility(self, viewer_key, target_key)
+    }
+
+    /// Evaluates model and overhead paint eligibility for `target_key` from an explicit
+    /// `viewer_key` (`0x004efc87..0x004efe39`).
+    #[must_use]
+    pub fn evaluate_visibility_for_viewer(
+        &self,
+        viewer_key: Option<EntityKey>,
+        target_key: EntityKey,
+    ) -> crate::visibility::VisibilityOutcome {
+        crate::visibility::evaluate_entity_visibility(self, viewer_key, target_key)
+    }
+
     /// Records that `key` was created by a traced path with no player counterpart (ordinary `0x24`,
     /// VA `0x004e318b`), unless `key` is already bound as the local player.
     pub fn mark_counterpart_verified_absent(&mut self, key: EntityKey) {

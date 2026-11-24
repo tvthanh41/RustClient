@@ -279,8 +279,11 @@ pub struct WorldEntity {
     pub last_active_tick: Option<u64>,
     /// Raw entity flags word mirrored from entity sync.
     pub entity_flags: u32,
-    /// Visibility state flag mirrored from entity sync.
-    /// `TODO(FEAT-11-06A)`: verify polarity and refresh callbacks in FEAT-11-06.
+    /// Alternate part-slot selector bit mirrored from `0x23` mask `0x1000` (`KNpc+0x3a18`,
+    /// `0x0050ac49..0x0050ac90 -> 0x004fc9d0 -> 0x005f1cc0`).
+    ///
+    /// Does **not** hide model or overhead paint eligibility.
+    /// `TODO(FEAT-11-06-08)`: alternate part-slot selection consumer in render bridge.
     pub hidden_by_state_flag: bool,
     /// Attribute c1 word from sync packets (e.g. forced snap movement).
     pub attr_c1: u16,
@@ -292,23 +295,33 @@ pub struct WorldEntity {
     pub misc_flags_f0: u32,
     /// Client-side lifetime in simulation ticks for transient entities (duration_s * 18).
     pub duration_ticks: u32,
-    /// Raw state flags from minimal sync packets.
+    /// Raw state flags from `0x6d` minimal sync packets.
+    ///
+    /// Remains opaque to visibility culling (`visibility::evaluate_entity_visibility`).
     /// `TODO(FEAT-11-05D)`: unapplied camp flags handling.
     /// `TODO(FEAT-11-06A)`: consume minimal sync flags in the relation layer.
+    /// `TODO(FEAT-11-06-09)`: audit any remaining render-pass/effect consumer.
     pub min_flags: NpcMinFlags,
     /// Subworld index (negative indicates detached).
     /// `TODO(FEAT-11-02B)`: detached subworld producer support.
     pub subworld_index: i32,
-    /// Inferred concealment/visibility mode nibble.
-    /// `TODO(FEAT-11-06-06)`: concealment/visibility consumer.
+    /// Concealment/visibility mode nibble (`KNpc+0xf8`, `0x004ae240..0x004ae261`).
+    ///
+    /// Consumed by `visibility::can_see_concealed` under `mode_fallback_allowed` (`0x004ae2b0`).
     pub mode_val: u8,
-    /// Doing state hint and auxiliary payload.
+    /// Doing state hint and auxiliary payload from `0x25` `flags1`.
+    ///
+    /// Remains opaque to visibility culling (`visibility::evaluate_entity_visibility`).
     /// `TODO(FEAT-11-05D)`: unapplied attribute handling.
-    /// `TODO(FEAT-11-06A)`: consumed by animation/nameplate layer.
+    /// `TODO(FEAT-11-06-08)`: render-pass part/effect consumer.
+    /// `TODO(FEAT-11-06-09)`: audit remaining part/effect readers.
     pub doing_hint: u8,
     pub hint_value: u8,
-    /// Auxiliary sync state word.
-    /// `TODO(FEAT-11-06A)`: consumed by animation/nameplate layer.
+    /// Auxiliary sync state word (`KNpc+0x33dc`, written under `0x25` hint `2` with `0x8000` flag).
+    ///
+    /// Remains opaque to visibility culling (`visibility::evaluate_entity_visibility`).
+    /// `TODO(FEAT-11-06-08)`: render-pass part/effect consumer.
+    /// `TODO(FEAT-11-06-09)`: audit remaining part/effect readers.
     pub aux_33dc: u32,
     /// Initial command id and raw parameters from spawn sync.
     /// `TODO(FEAT-11-05I)`: command-specific parameter roles.
