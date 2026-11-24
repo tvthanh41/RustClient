@@ -173,12 +173,11 @@ pub struct SyncStats {
     pub filtered_local_commands: u64,
     /// `0x26`/`0x27`/`0x40` sub-values decoded but intentionally not applied.
     pub unhandled_subcommands: u64,
-    /// `0x25` packets for player-kind entities with unapplied state bit 3.
-    /// `TODO(FEAT-11-06A)`: Task-11-06 owns state consumer.
+    /// `0x25` packets for player-kind entities whose counterpart provenance is `Unavailable`
+    /// (remote `KPlayer` counterparts / `0x58` observers, `TODO(FEAT-11-06-51)`).
     pub unapplied_player_state_bit3: u64,
-    /// `0x6d` packets for player-kind entities with unapplied state bit 28.
-    /// `TODO(FEAT-11-05-18)`: tracking counter.
-    /// `TODO(FEAT-11-06A)`: Task-11-06 owns state consumer.
+    /// `0x6d` packets for player-kind entities whose counterpart provenance is `Unavailable`
+    /// (remote `KPlayer` counterparts / `0x58` observers, `TODO(FEAT-11-06-51)`).
     pub unapplied_player_state_bit28: u64,
     /// `0x23` packets whose sex byte is anomalous.
     pub anomalous_sex: u64,
@@ -752,19 +751,11 @@ impl WorldSyncHandler {
             entity.camp = (p.flags1 & 0x7) as u8;
         }
 
-        // Player state bit 3: counted as diagnostic while unapplied.
-        // `TODO(FEAT-11-06A)`: renderer state and reader probe.
-        let is_player_kind = world
-            .get(key)
-            .is_some_and(|entity| entity.kind == NpcKind::Player);
-        if is_player_kind {
-            self.stats.unapplied_player_state_bit3 += 1;
-        }
+        self.apply_player_sleep_signal(world, key, (p.flags1 & 0x08) != 0, false);
     }
 
     /// `0x6d` `S2C_NpcMinSync`: state-only sync for life, direction, flags, and camp.
     ///
-    /// `TODO(FEAT-11-05-18)`: player-state bit 28 tracking.
     /// `TODO(FEAT-11-06A)`: relation layer flag consumption.
     fn on_npc_min_sync(&mut self, world: &mut WorldState, p: &S2cNpcMinSync, current_tick: u64) {
         let Some(key) = world.get_by_dw_id(p.id) else {
@@ -801,14 +792,35 @@ impl WorldSyncHandler {
         if !is_local && is_alive_wire != local_alive {
             self.stats.unhandled_subcommands += 1;
         }
-        // Player-state bit 28 diagnostic counter (TODO(FEAT-11-05-18), TODO(FEAT-11-06A)).
-        let is_player_kind = world
-            .get(key)
-            .is_some_and(|entity| entity.kind == NpcKind::Player);
-        if is_player_kind {
-            self.stats.unapplied_player_state_bit28 += 1;
-        }
+        self.apply_player_sleep_signal(world, key, p.flags.bit28, true);
         self.stats.updated += 1;
+    }
+
+    /// Applies U-8 sleep-effect state (`0x25` `flags1` bit 3 at `0x004e4f3a..0x004e4ff0`,
+    /// `0x6d` `bit28` at `0x004e4626..0x004e46dc`).
+    fn apply_player_sleep_signal(
+        &mut self,
+        world: &mut WorldState,
+        key: EntityKey,
+        sleep_bit: bool,
+        from_min_sync: bool,
+    ) {
+        match world.counterpart_for(key) {
+            crate::team::CounterpartLookup::Bound(cp) if cp.slot_index == 1 => {
+                let _ = world.apply_local_sleep_bit(cp.dw_id, sleep_bit);
+            }
+            crate::team::CounterpartLookup::VerifiedAbsent => {}
+            crate::team::CounterpartLookup::Bound(_)
+            | crate::team::CounterpartLookup::Unavailable => {
+                if world.get(key).is_some_and(|e| e.kind == NpcKind::Player) {
+                    if from_min_sync {
+                        self.stats.unapplied_player_state_bit28 += 1;
+                    } else {
+                        self.stats.unapplied_player_state_bit3 += 1;
+                    }
+                }
+            }
+        }
     }
 
     /// `0x7e` `S2C_NpcMedSync`: skill-gated kind-14 spawn/update with linked owner, position, life, and dir.

@@ -13,6 +13,7 @@ use crate::error::WorldError;
 use crate::fsm::{NpcCommand, NpcDoing};
 use crate::movement::move_one_step;
 use crate::pk::{LocalPkRelationView, LocalPkState};
+use crate::player_effect::{LocalPlayerEffectState, PlayerSleepTransition};
 use crate::region::KRegion;
 use crate::relation::CustomCampTable;
 use crate::skill::SkillTable;
@@ -56,6 +57,7 @@ pub struct WorldState {
     verified_absent_counterparts: HashSet<EntityKey>,
     local_team: LocalTeamState,
     local_pk: LocalPkState,
+    local_effect_state: LocalPlayerEffectState,
     // Image-global table VA 0x00a64e8c: full-image query/update refs 0x00493a19/0x004ed4c4.
     // NPC removal resets entity input (0x00494682 -> 0x0048eec5), not this shared table.
     // Keep pairs across removal/0x22; Task 46 records the static lifecycle evidence and limits.
@@ -76,6 +78,7 @@ impl WorldState {
             verified_absent_counterparts: HashSet::new(),
             local_team: LocalTeamState::Unowned,
             local_pk: LocalPkState::Unowned,
+            local_effect_state: LocalPlayerEffectState::Unowned,
             custom_camps: CustomCampTable::new(),
         }
     }
@@ -567,9 +570,9 @@ impl WorldState {
     }
 
     /// Binds the ordinary `0x23` local player counterpart (slot `1`, VA `0x004e2a90 -> 0x00495660`)
-    /// after verifying live `key` matches `expected_dw_id`. Retains existing `local_team` and
-    /// `local_pk` only when owned by the same `expected_dw_id`; otherwise initializes a
-    /// confirmed-inactive roster and confirmed-zeroed PK state.
+    /// after verifying live `key` matches `expected_dw_id`. Retains existing `local_team`,
+    /// `local_pk`, and `local_effect_state` only when owned by the same `expected_dw_id`; otherwise
+    /// initializes a confirmed-inactive roster, confirmed-zeroed PK state, and clear effect state.
     pub fn bind_local_player_counterpart(&mut self, key: EntityKey, expected_dw_id: u32) -> bool {
         let Some(entity) = self.entities.get(key) else {
             return false;
@@ -590,10 +593,13 @@ impl WorldState {
         if self.local_pk.owner_dw_id() != Some(expected_dw_id) {
             self.local_pk = LocalPkState::new_initialized(expected_dw_id);
         }
+        if self.local_effect_state.owner_dw_id() != Some(expected_dw_id) {
+            self.local_effect_state = LocalPlayerEffectState::new_clear(expected_dw_id);
+        }
         true
     }
 
-    /// Clears the live local counterpart binding (and optionally drops team/PK ownership on
+    /// Clears the live local counterpart binding (and optionally drops team/PK/effect ownership on
     /// identity replacement or teardown).
     pub fn unbind_local_player_counterpart(&mut self, clear_team: bool) {
         self.local_player = None;
@@ -601,6 +607,7 @@ impl WorldState {
         if clear_team {
             self.local_team = LocalTeamState::Unowned;
             self.local_pk = LocalPkState::Unowned;
+            self.local_effect_state = LocalPlayerEffectState::Unowned;
         }
     }
 
@@ -717,6 +724,34 @@ impl WorldState {
         self.local_pk.relation_view(cp.dw_id)
     }
 
+    /// Applies one idempotent U-8 sleep-bit update (`KPlayer+0x668c` bit `4`) for the live
+    /// slot-1 local counterpart (`TASK-11-06-61`).
+    pub fn apply_local_sleep_bit(
+        &mut self,
+        expected_owner_dw_id: u32,
+        set: bool,
+    ) -> PlayerSleepTransition {
+        let Some(cp) = self.local_counterpart else {
+            return PlayerSleepTransition::Unchanged;
+        };
+        if cp.dw_id != expected_owner_dw_id
+            || self
+                .entities
+                .get(cp.entity_key)
+                .is_none_or(|entity| entity.dw_id != cp.dw_id)
+        {
+            return PlayerSleepTransition::Unchanged;
+        }
+        self.local_effect_state
+            .apply_sleep_bit(expected_owner_dw_id, set)
+    }
+
+    /// Read-only view of local slot-1 player sleep-effect state (public library API for `TASK-11-06-08`).
+    #[must_use]
+    pub fn local_effect_state(&self) -> LocalPlayerEffectState {
+        self.local_effect_state
+    }
+
     #[must_use]
     pub(crate) fn viewer_counterpart_view(
         &self,
@@ -831,6 +866,7 @@ impl WorldState {
             self.local_counterpart = None;
             self.local_team = LocalTeamState::Unowned;
             self.local_pk = LocalPkState::Unowned;
+            self.local_effect_state = LocalPlayerEffectState::Unowned;
         }
         if let Some(entity) = self.entities.remove(key) {
             self.by_dw_id.remove(&entity.dw_id);
@@ -864,6 +900,7 @@ impl WorldState {
                 self.local_counterpart = None;
                 self.local_team = LocalTeamState::Unowned;
                 self.local_pk = LocalPkState::Unowned;
+                self.local_effect_state = LocalPlayerEffectState::Unowned;
             }
             true
         } else {

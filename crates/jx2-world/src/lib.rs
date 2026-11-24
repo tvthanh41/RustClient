@@ -4,6 +4,7 @@ pub mod error;
 pub mod fsm;
 pub mod movement;
 pub mod pk;
+pub mod player_effect;
 pub mod player_visual;
 pub mod region;
 pub mod relation;
@@ -37,6 +38,11 @@ pub use movement::{
     DIR64_SIN_Q10, MAX_STEP_SPEED_MPS,
 };
 pub use pk::{LocalPkRelationView, LocalPkState, PkStateAuthority};
+pub use player_effect::{
+    unpack_effect_resource_id, LocalPlayerEffectState, NpcEffectTable, PlayerSleepTransition,
+    MAX_NPC_EFFECT_ENTRIES, NPC_EFFECT_TABLE_PATH, PLAYER_FLAG_SLEEP, SLEEP_EFFECT_ID,
+    SLEEP_EFFECT_RESOURCE_ID,
+};
 pub use player_visual::{
     body_type_for_figure, build_player_visual, select_player_body, sex_for_figure,
     PlayerBodySelection, PlayerEquipmentNote, PlayerMountComposition, PlayerVisualModel,
