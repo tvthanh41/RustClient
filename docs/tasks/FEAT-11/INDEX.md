@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 84 | 76 | 0 | 8 |
+| 89 | 76 | 0 | 13 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -28,6 +28,8 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | :--- | :--- | :--- |
 | [TASK-11-04-01](Task-11-04-01.md) | S2C opcodes 0x88/0x89 codecs | [x] Completed |
 | [TASK-11-04-02](Task-11-04-02.md) | Correct unverified S2C 0x70..0x74 | [x] Completed |
+| [TASK-11-04-03](Task-11-04-03.md) | Replace S2C 0x34 and 0x65 wire codecs | [ ] Planned |
+| [TASK-11-04-04](Task-11-04-04.md) | Add S2C 0x3A player PK sync wire codec | [ ] Planned |
 
 ## Task-11-05 sub-tasks
 
@@ -113,9 +115,12 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-06-55](Task-11-06-55.md) | Subtype-0 highest-empty-slot insertion | [x] Completed |
 | [TASK-11-06-56](Task-11-06-56.md) | `0x2000` flag lifecycle and self-removal reset | [x] Completed |
 | [TASK-11-06-57](Task-11-06-57.md) | Eliminate custom-camp fallback masking in rows 4–5 tests | [x] Completed |
+| [TASK-11-06-58](Task-11-06-58.md) | Wire S2C 0x34/0x65 and unified mode/+0x264 fields | [ ] Planned |
+| [TASK-11-06-59](Task-11-06-59.md) | Add LocalPkState and wire S2C 0x3A into world | [ ] Planned |
+| [TASK-11-06-60](Task-11-06-60.md) | Wire Row-9 PK predicates into relation.rs | [ ] Planned |
 
 ## Dependency and ownership navigation
 
-[TASK-11-06-36](Task-11-06-36.md) owns conditional peace. Task 50 owns the social relation input plan. Task 51 remediation sequence is 11-06-54 -> 11-06-55 -> 11-06-56; Task 52 remediation is 11-06-57 (test-only); the shared `relation.rs` implementation sequence is 11-06-51 -> 11-06-36 -> 11-06-52 -> 11-06-53; [TASK-11-06-06](Task-11-06-06.md) also depends on 11-06-51 (including remediation 11-06-54 -> 11-06-55 -> 11-06-56) for the verified local counterpart and team-roster producer. Task 34's prerequisites 11-04-01 -> 11-06-44 -> 11-06-45 -> 11-06-46 are complete (11-04-02 is independent). Application integration remains in Task 07.
+[TASK-11-06-36](Task-11-06-36.md) owns conditional peace. Task 50 owns the social relation input plan. Task 51 remediation sequence is 11-06-54 -> 11-06-55 -> 11-06-56; Task 52 remediation is 11-06-57 (test-only); the shared `relation.rs` / prerequisite sequence for Task 53 is `11-04-03 -> 11-04-04` (`jx2-protocol`) feeding `11-06-58 -> 11-06-59 -> 11-06-60 -> 11-06-53` (`jx2-world`), after `11-06-51 -> 11-06-36 -> 11-06-52`; [TASK-11-06-06](Task-11-06-06.md) also depends on 11-06-51 (including remediation 11-06-54 -> 11-06-55 -> 11-06-56) for the verified local counterpart and team-roster producer. Task 34's prerequisites 11-04-01 -> 11-06-44 -> 11-06-45 -> 11-06-46 are complete (11-04-02 is independent). Application integration remains in Task 07.
 
 Visual-bridge dependencies and unknown ownership: [Task-11-06 parent plan](Task-11-06.md#4-inherited-unknown-and-todo-ownership). Application integration: [Task-11-07](Task-11-07.md). Follow each task's dependencies and the repository's approval gates before execution.
