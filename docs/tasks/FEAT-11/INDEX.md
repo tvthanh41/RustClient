@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 91 | 84 | 0 | 7 |
+| 91 | 85 | 0 | 6 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -118,7 +118,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-06-58](Task-11-06-58.md) | Wire S2C 0x34/0x65 and unified mode/+0x264 fields | [x] Completed |
 | [TASK-11-06-59](Task-11-06-59.md) | Add LocalPkState and wire S2C 0x3A into world | [x] Completed |
 | [TASK-11-06-60](Task-11-06-60.md) | Wire Row-9 PK predicates into relation.rs | [x] Completed |
-| [TASK-11-06-61](Task-11-06-61.md) | U-8 player sleep-effect transitions and asset lookup | [ ] Planned |
+| [TASK-11-06-61](Task-11-06-61.md) | U-8 player sleep-effect transitions and asset lookup | [x] Completed |
 | [TASK-11-06-62](Task-11-06-62.md) | Unmask slot-1 and attr_c2 visibility test branches | [x] Completed |
 
 ## Dependency and ownership navigation
