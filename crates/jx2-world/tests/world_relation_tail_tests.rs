@@ -7,7 +7,7 @@ use jx2_protocol::npc::{S2cCustomCampPairSync, S2cNpcCustomCampSync, S2cSyncWorl
 use jx2_protocol::{dispatcher::ServerPacket, EncodePacket, PacketWriter, ProtocolDispatcher};
 use jx2_world::{
     EntityKey, NpcDoing, NpcTemplateTable, RelationContext, RelationOutcome, RelationRaw,
-    WorldState, WorldSyncHandler, RELATION_RAW_KIND8_GATE_DEFAULT,
+    WorldState, WorldSyncHandler, RELATION_RAW_KIND8_GATE_DEFAULT, RELATION_RAW_MODE_GATE_200,
 };
 use relation_common::{decode_0x40_packet, npc_normal_packet_with_custom, state_raw_with_owner};
 
@@ -134,9 +134,7 @@ fn social_relation_predicates_preserve_precedence() {
 
     assert_eq!(
         world.evaluate_relation(Some(viewer5), Some(target5), &ctx),
-        RelationOutcome::ConservativeUnknown {
-            reason: "rows 10-12 mode predicates owned by TASK-11-06-53",
-        }
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_MODE_GATE_200))
     );
     assert_eq!(
         world.evaluate_relation(Some(viewer9), Some(target9), &ctx),

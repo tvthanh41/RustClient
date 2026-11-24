@@ -13,12 +13,15 @@ use jx2_protocol::{EncodePacket, PacketWriter};
 use jx2_world::{
     evaluate_verified_prefix_with_lookup, CustomCampTable, LocalPkRelationView, NpcDoing, NpcKind,
     NpcTemplateTable, RelationContext, RelationOutcome, RelationRaw, TeamMembership,
-    ViewerCounterpartView, WorldState, WorldSyncHandler, RELATION_RAW_OBSERVED_NEUTRAL,
+    ViewerCounterpartView, WorldState, WorldSyncHandler, RELATION_RAW_MODE_GATE_200,
+    RELATION_RAW_OBSERVED_NEUTRAL,
 };
 
 use relation_common::{npc_normal_packet_with_custom, test_entity};
 
-const ROWS_10_12_FALLTHROUGH_REASON: &str = "rows 10-12 mode predicates owned by TASK-11-06-53";
+const BLOCK_A_UNOBSERVED_MODE_REASON: &str = "unobserved viewer mode byte (+0x211) for rows 10-12";
+const BLOCK_B_UNOBSERVED_MODE_REASON: &str =
+    "unobserved target mode byte (+0x211) for row-12 final arm";
 
 fn decode_wire<P: EncodePacket>(dispatcher: &mut ProtocolDispatcher, packet: &P) -> ServerPacket {
     let mut writer = PacketWriter::new();
@@ -199,8 +202,11 @@ fn row_9_pk_block_a_and_block_b_match_binary() {
         team_shortcut: Some(false),
     };
     let ctx_no_peace = RelationContext::without_peace().with_team_shortcut(false);
-    let fallthrough = RelationOutcome::ConservativeUnknown {
-        reason: ROWS_10_12_FALLTHROUGH_REASON,
+    let block_a_fallthrough = RelationOutcome::ConservativeUnknown {
+        reason: BLOCK_A_UNOBSERVED_MODE_REASON,
+    };
+    let block_b_fallthrough = RelationOutcome::ConservativeUnknown {
+        reason: BLOCK_B_UNOBSERVED_MODE_REASON,
     };
 
     // -------------------------------------------------------------------------
@@ -217,7 +223,7 @@ fn row_9_pk_block_a_and_block_b_match_binary() {
     );
     assert_eq!(
         world.evaluate_relation(Some(key_local), Some(key_b), &ctx_hostile),
-        fallthrough,
+        block_a_fallthrough,
         "0x3A sub-cmd 3 mode 1 must not trigger Row-9 Block A"
     );
 
@@ -259,7 +265,7 @@ fn row_9_pk_block_a_and_block_b_match_binary() {
     // Wrong target (C when enmity_target_id == B) misses Row 9 and falls through.
     assert_eq!(
         world.evaluate_relation(Some(key_local), Some(key_c), &ctx_hostile),
-        fallthrough,
+        block_a_fallthrough,
         "Block A with wrong target ID must fall through to rows 10-12"
     );
 
@@ -273,7 +279,7 @@ fn row_9_pk_block_a_and_block_b_match_binary() {
     );
     assert_eq!(
         world.evaluate_relation(Some(key_local), Some(key_b), &ctx_hostile),
-        fallthrough,
+        block_a_fallthrough,
         "0x3A sub-cmd 3 mode 0 must clear enmity and return to fallthrough"
     );
 
@@ -287,7 +293,7 @@ fn row_9_pk_block_a_and_block_b_match_binary() {
     );
     assert_eq!(
         world.evaluate_relation(Some(key_local), Some(key_b), &ctx_hostile),
-        fallthrough,
+        block_a_fallthrough,
         "Block A with enmity targeting other player must fall through for B"
     );
 
@@ -301,7 +307,7 @@ fn row_9_pk_block_a_and_block_b_match_binary() {
     );
     assert_eq!(
         world.evaluate_relation(Some(key_local), Some(key_b), &ctx_hostile),
-        fallthrough,
+        block_a_fallthrough,
         "0x3A sub-cmd 4 zeroes enmity_target_id so live WorldState falls through"
     );
     deliver_wire(
@@ -373,7 +379,7 @@ fn row_9_pk_block_a_and_block_b_match_binary() {
     world.get_mut(key_local).expect("local").doing = NpcDoing::Stand;
     assert_eq!(
         world.evaluate_relation(Some(key_c), Some(key_local), &ctx_hostile),
-        fallthrough,
+        block_b_fallthrough,
         "Block B must fall through when enmity_target_id != viewer C"
     );
 
@@ -387,7 +393,7 @@ fn row_9_pk_block_a_and_block_b_match_binary() {
     );
     assert_eq!(
         world.evaluate_relation(Some(key_b), Some(key_local), &ctx_hostile),
-        fallthrough,
+        block_b_fallthrough,
     );
 
     // Opposite flag 0x0800_0000 on resolved_viewer via 0x25 (flags1 bit 5) triggers Block B peace.
@@ -421,17 +427,18 @@ fn row_9_pk_block_a_and_block_b_match_binary() {
     );
     assert_eq!(
         world.evaluate_relation(Some(key_b), Some(key_local), &ctx_hostile),
-        fallthrough,
+        block_b_fallthrough,
     );
 
     // -------------------------------------------------------------------------
     // 3. Provenance & invalidation controls
     // -------------------------------------------------------------------------
 
-    // 3a. Two 0x24-spawned remote players (VerifiedAbsent on both sides) bypass Row 9.
+    // 3a. Two 0x24-spawned remote players (VerifiedAbsent on both sides) bypass Row 9 and reach
+    //     rows 10-12 (mv=0, mt=0 -> 0x200).
     assert_eq!(
         world.evaluate_relation(Some(key_b), Some(key_c), &ctx_hostile),
-        fallthrough,
+        RelationOutcome::Raw(RelationRaw(RELATION_RAW_MODE_GATE_200)),
         "two VerifiedAbsent 0x24 remote players must bypass Row 9 and reach rows 10-12"
     );
 

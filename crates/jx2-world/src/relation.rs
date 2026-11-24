@@ -22,6 +22,10 @@ pub const RELATION_RAW_TARGET_DOING_5_6: u32 = 0x10;
 pub const RELATION_RAW_KIND6_GATE_DEFAULT: u32 = 0x40;
 /// Raw `0x100`: kind-8 gate default (VA 0x0049402f).
 pub const RELATION_RAW_KIND8_GATE_DEFAULT: u32 = 0x100;
+/// Raw `0x200`: mode-block gate default (VA `0x00493f67`).
+pub const RELATION_RAW_MODE_GATE_200: u32 = 0x200;
+/// Raw `0x400`: mode-block gate default (VA `0x00493f99`).
+pub const RELATION_RAW_MODE_GATE_400: u32 = 0x400;
 /// Raw `0x8`: target kind 13 with monster/NPC viewer.
 pub const RELATION_RAW_KIND13_MONSTER_VIEWER: u32 = 0x8;
 /// Raw `0x2000`: target kind 13 with other viewer kind.
@@ -165,10 +169,9 @@ pub fn display_category_for_raw(raw: u32) -> RelationDisplay {
 /// Peace bytes (`viewer_peace`, `target_peace`) are consumed by
 /// `evaluate_conditional_peace` (`VA 0x00493edd..0x00493f35`) on verified
 /// conditional-peace entries (`TASK-11-06-36`, row 5 `TASK-11-06-52`, row 9
-/// `TASK-11-06-60`), and downstream by `TASK-11-06-53` once its route predicates
-/// land. Absent inputs (`None`) stay conservatively `ConservativeUnknown` (client
-/// `KNpc+0x39a5` has no nonzero writer in `z_unpacked.exe`; see
-/// `docs/evidence/task-36-peace-byte-writer-trace.md`).
+/// `TASK-11-06-60`, and rows 10–11 `TASK-11-06-53`). Absent inputs (`None`) stay
+/// conservatively `ConservativeUnknown` (client `KNpc+0x39a5` has no nonzero
+/// writer in `z_unpacked.exe`; see `docs/evidence/task-36-peace-byte-writer-trace.md`).
 /// `team_shortcut` carries caller `arg3` for the row-3 pre-lookup team shortcut.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RelationContext {
@@ -232,8 +235,9 @@ const RAW_DOING_6: u8 = 6;
 ///
 /// Early kind-13 routes (`0x004936c5`, `0x004936e7`) pass original `target_doing_5_or_6`;
 /// post-substitution routes (`0x004939fb`, `0x00493a3e`, `0x00493a70`, `0x00493b84`,
-/// `0x00493c2d`, `0x00493e01`, `0x00493e45`, `0x00493e77`, plus downstream `TASK-11-06-53`)
-/// pass `resolved_target_doing_5_or_6`. Absent inputs stay conservatively unknown.
+/// `0x00493c2d`, `0x00493c68`, `0x00493c8d`, `0x00493cd9`, `0x00493d33`, `0x00493d62`,
+/// `0x00493e01`, `0x00493e45`, `0x00493e77`) pass `resolved_target_doing_5_or_6`. Absent
+/// inputs stay conservatively unknown.
 fn evaluate_conditional_peace(
     viewer_peace: Option<bool>,
     target_peace: Option<bool>,
@@ -258,9 +262,10 @@ fn evaluate_conditional_peace(
 /// Assumes no player counterpart (`ViewerCounterpartView::VerifiedAbsent`) and
 /// unavailable local PK state (`LocalPkRelationView::Unavailable`).
 /// Note: `current_camp` is not read by `KNpcSet::GetRelation` (it evaluates `camp`).
-/// Verified conditional-peace entries use `evaluate_conditional_peace`; unmodeled
-/// mode/DWORD routes (rows 10–12) and early kind-13 player PK branches remain
-/// conservative unknown pending planned tasks (`TODO(FEAT-11-06-53)`, `U-50-1`).
+/// Verified conditional-peace entries use `evaluate_conditional_peace`; rows
+/// 10–12 mode/DWORD routes evaluate `relation_byte_210`, `relation_mode_211`,
+/// `relation_submode_212`, and `tong_name_id` conservatively when `None`; early
+/// kind-13 player PK branches remain conservative unknown pending `U-50-1`.
 #[must_use]
 pub fn evaluate_verified_prefix(
     viewer: Option<&WorldEntity>,
@@ -299,7 +304,8 @@ where
 
 /// Evaluates relation between viewer and target entities, resolving
 /// pet/master links, viewer counterpart/team provenance (rows 3–5 and 8),
-/// custom camp rules, Row-9 PK predicates (`0x00493aea..0x00493c37`), and
+/// custom camp rules, Row-9 PK predicates (`0x00493aea..0x00493c37`),
+/// rows 10–12 ordered mode/DWORD predicates (`0x00493c37..0x00493db9`), and
 /// verified conditional-peace entries (`0x00493edd..0x00493f35`).
 ///
 /// Row 3 requires `ctx.team_shortcut == Some(true)`, resolved kinds 5 vs 5, and a
@@ -313,12 +319,15 @@ where
 /// (post-custom-camp PvP) requires `slot_index == 1` and a verified hit on that
 /// counterpart's roster. Row 9 evaluates PK Block A (`viewer` slot `1`, else PK
 /// Block B for `target` slot `1`) against `local_pk` and opposite `0x0800_0000`.
-/// Verified conditional-peace entries call `evaluate_conditional_peace` with
-/// original `target_doing_5_or_6` (`0x004936c5`, `0x004936e7`) or
+/// Rows 10–12 evaluate `relation_mode_211` (`mv`/`mt`), signed `relation_byte_210`
+/// (`tt >= 4`), `relation_submode_212` (`sv`/`st`), and `tong_name_id` (`gv`/`gt`)
+/// lazily in binary order, returning `ConservativeUnknown` if any required `Option`
+/// is `None`. Verified conditional-peace entries call `evaluate_conditional_peace`
+/// with original `target_doing_5_or_6` (`0x004936c5`, `0x004936e7`) or
 /// `resolved_target_doing_5_or_6` (`0x004939fb`, `0x00493a3e`, `0x00493a70`,
-/// `0x00493b84`, `0x00493c2d`, `0x00493e01`, `0x00493e45`, `0x00493e77`).
-/// Unmodeled mode/DWORD routes (rows 10–12) and early kind-13 player PK routes
-/// remain conservative unknown pending planned tasks (`TODO(FEAT-11-06-53)`, `U-50-1`).
+/// `0x00493b84`, `0x00493c2d`, `0x00493c68`, `0x00493c8d`, `0x00493cd9`,
+/// `0x00493d33`, `0x00493d62`, `0x00493e01`, `0x00493e45`, `0x00493e77`).
+/// Early kind-13 player PK routes remain conservative unknown pending `U-50-1`.
 #[must_use]
 pub fn evaluate_verified_prefix_with_lookup<'a, F, C>(
     viewer: Option<&'a WorldEntity>,
@@ -749,10 +758,99 @@ where
                 ViewerCounterpartView::VerifiedAbsent | ViewerCounterpartView::Bound { .. } => {}
             }
         }
-        // Row 9 conclusively fell through -> VA 0x00493c37 (mode block owned by TASK-11-06-53).
-        return RelationOutcome::ConservativeUnknown {
-            reason: "rows 10-12 mode predicates owned by TASK-11-06-53",
+        // Rows 10-12 (VA 0x00493c37..0x00493db9): ordered mode/DWORD block on resolved kind-5 pair.
+        // Every arm reads `mv` (`+0x211`); remaining fields are checked lazily only when the
+        // binary branch actually reads them, so unobserved `None` never fabricates zero.
+        let gate_or_doing = |default_raw: u32| {
+            RelationOutcome::Raw(RelationRaw(if resolved_target_doing_5_or_6 {
+                RELATION_RAW_TARGET_DOING_5_6
+            } else {
+                default_raw
+            }))
         };
+        let peace = || {
+            evaluate_conditional_peace(
+                ctx.viewer_peace,
+                ctx.target_peace,
+                resolved_target_doing_5_or_6,
+            )
+        };
+        let Some(mv) = resolved_viewer.relation_mode_211 else {
+            return RelationOutcome::ConservativeUnknown {
+                reason: "unobserved viewer mode byte (+0x211) for rows 10-12",
+            };
+        };
+        if mv == 1 {
+            let (Some(tt), Some(mt)) = (
+                resolved_target.relation_byte_210,
+                resolved_target.relation_mode_211,
+            ) else {
+                return RelationOutcome::ConservativeUnknown {
+                    reason: "unobserved target +0x210 or +0x211 for row-10 mv==1",
+                };
+            };
+            if tt >= 4 && mt != 1 {
+                return peace(); // VA 0x00493c68 (signed tt >= 4)
+            }
+            if mt == 3 {
+                let Some(gv) = resolved_viewer.tong_name_id else {
+                    return RelationOutcome::ConservativeUnknown {
+                        reason: "unobserved viewer +0x264 for row-10 mv==1, mt==3",
+                    };
+                };
+                return if gv == 0 {
+                    peace()
+                } else {
+                    gate_or_doing(RELATION_RAW_MODE_GATE_200)
+                };
+            }
+            if mt == 2 {
+                return peace();
+            }
+            if mt == 1 {
+                let (Some(sv), Some(st)) = (
+                    resolved_viewer.relation_submode_212,
+                    resolved_target.relation_submode_212,
+                ) else {
+                    return RelationOutcome::ConservativeUnknown {
+                        reason: "unobserved +0x212 submode bytes for row-10 mv==1, mt==1",
+                    };
+                };
+                return if sv != st {
+                    peace()
+                } else {
+                    gate_or_doing(RELATION_RAW_MODE_GATE_400)
+                };
+            }
+            return gate_or_doing(RELATION_RAW_MODE_GATE_200);
+        }
+        if mv == 2 {
+            return peace();
+        }
+        if mv == 3 {
+            let (Some(gv), Some(gt)) = (resolved_viewer.tong_name_id, resolved_target.tong_name_id)
+            else {
+                return RelationOutcome::ConservativeUnknown {
+                    reason: "unobserved +0x264 DWORDs for row-11 mv==3",
+                };
+            };
+            return if gv == gt {
+                gate_or_doing(RELATION_RAW_PLAYER_CAMP_ZERO)
+            } else {
+                peace()
+            };
+        }
+        // Row 12 final arm (VA 0x00493d78..0x00493db9): `mt in {1, 2, 3}` -> 0x1, else -> 0x200.
+        let Some(mt) = resolved_target.relation_mode_211 else {
+            return RelationOutcome::ConservativeUnknown {
+                reason: "unobserved target mode byte (+0x211) for row-12 final arm",
+            };
+        };
+        return gate_or_doing(if matches!(mt, 1..=3) {
+            RELATION_RAW_OBSERVED_NEUTRAL
+        } else {
+            RELATION_RAW_MODE_GATE_200
+        });
     }
     // VA 0x00493ddd..0x00493ea1 / 0x0049402f: non-player tail block on resolved kinds.
     match resolved_viewer_kind_raw {
