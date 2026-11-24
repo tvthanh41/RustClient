@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 89 | 76 | 0 | 13 |
+| 89 | 77 | 0 | 12 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -28,7 +28,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | :--- | :--- | :--- |
 | [TASK-11-04-01](Task-11-04-01.md) | S2C opcodes 0x88/0x89 codecs | [x] Completed |
 | [TASK-11-04-02](Task-11-04-02.md) | Correct unverified S2C 0x70..0x74 | [x] Completed |
-| [TASK-11-04-03](Task-11-04-03.md) | Replace S2C 0x34 and 0x65 wire codecs | [ ] Planned |
+| [TASK-11-04-03](Task-11-04-03.md) | Replace S2C 0x34 and 0x65 wire codecs | [x] Completed |
 | [TASK-11-04-04](Task-11-04-04.md) | Add S2C 0x3A player PK sync wire codec | [ ] Planned |
 
 ## Task-11-05 sub-tasks
