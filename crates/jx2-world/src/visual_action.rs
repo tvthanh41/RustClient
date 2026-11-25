@@ -6,7 +6,7 @@
 //! - Visual playback elapsed time lives in `Model3D` / `PaperdollCharacter`.
 //!
 //! External task integration notes:
-//! - Full scene and lifecycle bridge is tracked under `TODO(FEAT-11-06-08)`.
+//! - Scene assembly and visual lifecycle are integrated via [`crate::render_bridge::WorldRenderBridge`].
 //! - Combat buffs, missiles, and equipment mapping are deferred to downstream tasks
 //!   (`TODO(FEAT-13-BUFFS)`, `TODO(FEAT-12-OBJECTS-MISSILES)`, `TODO(FEAT-14-EQUIP)`).
 //! - Walk command pathfinding deviation is tracked under `TODO(FEAT-11-06A)`.

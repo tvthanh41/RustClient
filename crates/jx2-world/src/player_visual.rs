@@ -10,7 +10,7 @@
 //!
 //! Equipment mapping from numeric wire IDs to display names is tracked under
 //! `TODO(FEAT-14-EQUIP)` and `TODO(FEAT-11-05A)`; defaults are used in the interim.
-//! Full production integration with the world render bridge is tracked under `TODO(FEAT-11-06-08)`.
+//! Scene assembly and visual lifecycle are integrated via [`crate::render_bridge::WorldRenderBridge`].
 
 use std::sync::Arc;
 

@@ -36,8 +36,9 @@ pub enum PlayerSleepTransition {
 ///
 /// Zero-initialized on fresh `0x23` identity bind (`0x00488a7e`, `0x00488b2b`, `0x00488b9a`,
 /// `0x004896c3`), preserved across same-ID `0x23` refreshes.
-/// `TODO(FEAT-11-06-08)`: consume `sleep_effect_active` in bridge assembly and trace clear-side
-/// `KNpc+0x3914` world-value copy (`0x004eed00`).
+/// `sleep_effect_active` is consumed by `WorldRenderBridge::collect_scene`
+/// (`RenderFrame::local_sleep_effect_active`).
+/// `TODO(FEAT-11-06-09)`: trace clear-side `KNpc+0x3914` world-value copy (`0x004eed00`, `U-8-1`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LocalPlayerEffectState {
     #[default]

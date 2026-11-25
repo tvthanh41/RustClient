@@ -7,12 +7,17 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use jx2_render::{CharacterBodyType, LogicalAction, Model3D, NpcResRegistry, PaperdollCharacter};
+use jx2_render::{
+    calculate_isometric_sort_key_mps, BlendMode, CharacterBodyType, IsometricCamera, LogicalAction,
+    Model3D, NpcResRegistry, PaperdollCharacter, SceneLayer, SceneQueue,
+};
 use jx2_vfs::VirtualFileSystem;
 
 use crate::action_duration::DurationPreparation;
 use crate::entity::{EntityKey, NpcKind, WorldEntity};
 use crate::error::WorldError;
+use crate::nameplate::{build_overhead, OverheadDisplayOptions, OverheadOverlayDescriptor};
+use crate::overhead_color::NameColorPalette;
 use crate::player_visual::{
     build_player_visual, select_player_body, PlayerEquipmentNote, PlayerMountComposition,
     PlayerVisualRequest,
@@ -24,6 +29,9 @@ use crate::visual_action::{
     set_model_clip_if_changed,
 };
 use crate::visual_resources::{load_npc_registry, NpcVisualCache};
+use crate::visual_transform::{
+    apply_paperdoll_world_transform, entity_world_mps, entity_world_transform,
+};
 use crate::visual_validation::pose_nonfinite_reason;
 use crate::world::WorldState;
 
@@ -106,6 +114,20 @@ pub struct FailedVisualEntry {
     pub request_key: VisualRequestKey,
     pub attempts: u32,
     pub last_error: String,
+}
+
+/// Complete CPU-side frame snapshot emitted by [`WorldRenderBridge::collect_scene`].
+///
+/// Intentionally carries no `alpha` field: FEAT-11 renders authoritative current positions
+/// (sub-tick interpolation and GPU upload belong to downstream renderer/session tasks).
+#[derive(Debug, Default)]
+pub struct RenderFrame {
+    /// Depth-sorted 3D scene items (`SceneLayer::WorldEntity`, deterministic tie-breaks).
+    pub scene: SceneQueue,
+    /// Projected overhead health bars and text stacks, sorted deterministically by `entity_id`.
+    pub overlays: Vec<OverheadOverlayDescriptor>,
+    /// Live slot-1 local player sleep-effect state (`KPlayer+0x668c` bit 4, `0x03a60102`).
+    pub local_sleep_effect_active: bool,
 }
 
 /// CPU-side visual cache, identity reconciliation, and single-advance animation bridge.
@@ -353,6 +375,75 @@ impl WorldRenderBridge {
                     }
                 }
             }
+        }
+    }
+
+    /// Reconciles active visuals and collects a depth-sorted [`RenderFrame`] without advancing time.
+    ///
+    /// Calling this method repeatedly between `advance_visuals` ticks has zero timing side effect.
+    /// Model and overhead eligibility follow [`WorldState::evaluate_visibility`] independently:
+    /// a failed 3D resource or local `attr_c2 & 1` suppresses meshes while retaining eligible overheads.
+    pub fn collect_scene(
+        &mut self,
+        world: &WorldState,
+        camera: &IsometricCamera,
+        palette: &NameColorPalette,
+        options: &OverheadDisplayOptions,
+    ) -> RenderFrame {
+        self.reconcile_active_entities(world);
+
+        let mut scene = SceneQueue::new();
+        let mut overlays = Vec::new();
+        let tint = [1.0, 1.0, 1.0, 1.0];
+
+        for (key, entity) in world.active_entities() {
+            if matches!(
+                world.evaluate_visibility(key),
+                VisibilityOutcome::Decided(EntityVisibility { model: true, .. })
+            ) {
+                if let Some(instance) = self.visuals.get_mut(&key) {
+                    let mps = entity_world_mps(entity);
+                    let sort_key = calculate_isometric_sort_key_mps(mps);
+                    let world_transform = entity_world_transform(entity, instance.scale_pct);
+                    let entity_id = u64::from(entity.dw_id);
+
+                    match &mut instance.model {
+                        EntityVisualModel::PlayerPaperdoll { paperdoll, .. } => {
+                            apply_paperdoll_world_transform(paperdoll, world_transform);
+                            scene.push_paperdoll(
+                                SceneLayer::WorldEntity,
+                                sort_key,
+                                entity_id,
+                                paperdoll,
+                                BlendMode::Opaque,
+                                tint,
+                            );
+                        }
+                        EntityVisualModel::NormalNpc { model, .. } => {
+                            model.world_transform = world_transform;
+                            scene.push_model(
+                                SceneLayer::WorldEntity,
+                                sort_key,
+                                entity_id,
+                                model,
+                                BlendMode::Opaque,
+                                tint,
+                            );
+                        }
+                    }
+                }
+            }
+
+            if let Some(overlay) = build_overhead(world, key, camera, palette, options) {
+                overlays.push(overlay);
+            }
+        }
+
+        scene.sort();
+        RenderFrame {
+            scene,
+            overlays,
+            local_sleep_effect_active: world.local_effect_state().sleep_active(),
         }
     }
 
