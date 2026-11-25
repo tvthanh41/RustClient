@@ -378,7 +378,7 @@ impl WorldSyncHandler {
             doing: NpcDoing::Stand,
             cur_frame: 0,
             total_frames: 0,
-            // Clip-derived durations are prepared once animation resources exist (TODO(FEAT-11-06-08)).
+            // Clip-derived durations are prepared via WorldRenderBridge::prepare_entity_durations (TODO(FEAT-11-07)).
             action_durations: Default::default(),
             duration_fallbacks: 0,
             target_mps: None,
@@ -1269,7 +1269,7 @@ impl WorldSyncHandler {
             doing: NpcDoing::Stand,
             cur_frame: 0,
             total_frames: 0,
-            // Clip-derived durations are prepared once animation resources exist (TODO(FEAT-11-06-08)).
+            // Clip-derived durations are prepared via WorldRenderBridge::prepare_entity_durations (TODO(FEAT-11-07)).
             action_durations: Default::default(),
             duration_fallbacks: 0,
             target_mps: None,

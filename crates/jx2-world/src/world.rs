@@ -232,9 +232,9 @@ impl WorldState {
             doing: NpcDoing::Stand,
             cur_frame: 0,
             total_frames: 0,
-            // No animation resource is loaded at spawn; the composition layer prepares
-            // clip-derived budgets via `WorldEntity::prepare_action_durations`
-            // (`TODO(FEAT-11-06-08)`).
+            // No animation resource is loaded at spawn; `WorldRenderBridge::prepare_entity_durations`
+            // prepares clip-derived budgets via `WorldEntity::prepare_action_durations`
+            // (`TODO(FEAT-11-07)` for spawn/frame ingestion).
             action_durations: Default::default(),
             duration_fallbacks: 0,
             target_mps: None,
@@ -853,7 +853,7 @@ impl WorldState {
     ///
     /// Returns `None` when the entity is unknown. This delegates to
     /// [`WorldEntity::prepare_action_durations`].
-    /// Planned callers: `TASK-11-07` spawn/frame ingestion and `TODO(FEAT-11-06-08)` resource changes.
+    /// Callers: `WorldRenderBridge::prepare_entity_durations` (`TODO(FEAT-11-07)` for spawn/frame ingestion).
     pub fn prepare_action_durations(
         &mut self,
         key: EntityKey,

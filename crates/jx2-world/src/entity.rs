@@ -238,7 +238,7 @@ pub struct WorldEntity {
     pub name: String,
     /// `0x24 +0x10b` (`KNpc+0x33f4`): NPC model resource override (`0x004e3228 -> 0x004f6900`).
     /// Never rendered as an overhead nameplate title (`docs/evidence/overhead-nameplate-and-stall-draw.md` claim 11).
-    /// `TODO(FEAT-11-06-08)`: model-override lookup consumer.
+    /// Consumed by `render_bridge::VisualRequestKey::from_entity` via `NpcTemplateTable::res_type_override`.
     pub title: String,
     pub tong_name: String,
     pub tong_title: String,
@@ -274,7 +274,7 @@ pub struct WorldEntity {
     /// Frame budget of the current state in 18 TPS simulation ticks.
     pub total_frames: u32,
     /// Immutable clip-derived frame budgets per `NpcDoing`.
-    /// `TODO(FEAT-11-06-08)`: composition-layer preparation bridge.
+    /// Prepared via `WorldRenderBridge::prepare_entity_durations` (`TODO(FEAT-11-07)` for spawn/frame ingestion).
     pub action_durations: ActionDurationTable,
     /// Diagnostic counter for commands resolved using fallback frame timing.
     pub duration_fallbacks: u32,
@@ -290,7 +290,7 @@ pub struct WorldEntity {
     /// `0x0050ac49..0x0050ac90 -> 0x004fc9d0 -> 0x005f1cc0`).
     ///
     /// Does **not** hide model or overhead paint eligibility.
-    /// `TODO(FEAT-11-06-08)`: alternate part-slot selection consumer in render bridge.
+    /// `TODO(FEAT-14-EQUIP)`: alternate part-slot selection consumer (`U-8-3`).
     pub hidden_by_state_flag: bool,
     /// Attribute c1 word from sync packets (e.g. forced snap movement).
     pub attr_c1: u16,
@@ -320,14 +320,12 @@ pub struct WorldEntity {
     ///
     /// Hint `1` updates `stall_state` (`KNpc+0x2a8`); hint `2` updates `aux_33dc` (`KNpc+0x33dc`).
     /// Remains opaque to visibility culling (`visibility::evaluate_entity_visibility`).
-    /// `TODO(FEAT-11-06-08)`: render-pass part/effect consumer.
     /// `TODO(FEAT-11-06-09)`: audit remaining part/effect readers.
     pub doing_hint: u8,
     pub hint_value: u8,
     /// Auxiliary sync state word (`KNpc+0x33dc`, written under `0x25` hint `2` with `0x8000` flag).
     ///
     /// Remains opaque to visibility culling (`visibility::evaluate_entity_visibility`).
-    /// `TODO(FEAT-11-06-08)`: render-pass part/effect consumer.
     /// `TODO(FEAT-11-06-09)`: audit remaining part/effect readers.
     pub aux_33dc: u32,
     /// Initial command id and raw parameters from spawn sync.

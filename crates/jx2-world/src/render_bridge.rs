@@ -1,0 +1,430 @@
+//! World-to-render CPU visual cache, identity reconciliation, and scene bridge.
+//!
+//! Public library API for `TASK-11-07` (`WorldSimulation::render_snapshot`) and `TASK-11-06-09`.
+//! Owns no simulation state and no clock mirror: `WorldState` owns entity truth, `EntityKey`
+//! generations own cached lifetimes, and `Model3D`/`PaperdollCharacter` own `elapsed_ms`.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use jx2_render::{CharacterBodyType, LogicalAction, Model3D, NpcResRegistry, PaperdollCharacter};
+use jx2_vfs::VirtualFileSystem;
+
+use crate::action_duration::DurationPreparation;
+use crate::entity::{EntityKey, NpcKind, WorldEntity};
+use crate::error::WorldError;
+use crate::player_visual::{
+    build_player_visual, select_player_body, PlayerEquipmentNote, PlayerMountComposition,
+    PlayerVisualRequest,
+};
+use crate::template::NpcTemplateTable;
+use crate::visibility::{EntityVisibility, VisibilityOutcome};
+use crate::visual_action::{
+    advance_model, advance_paperdoll, clip_metadata_from_clip, full_action_inventory,
+    set_model_clip_if_changed,
+};
+use crate::visual_resources::{load_npc_registry, NpcVisualCache};
+use crate::world::WorldState;
+
+/// Maximum load attempts per unchanged failed visual identity before suppressing retries/logs.
+pub const MAX_VISUAL_LOAD_ATTEMPTS: u32 = 1;
+/// Fallback player scale percentage when `人物类型.txt` entry is absent/non-positive (`0x005f2d80`).
+pub const DEFAULT_PLAYER_SCALE_PCT: f32 = 60.0;
+/// Fallback NPC scale percentage when resolved scale is non-finite/non-positive (`0x005f2d80`).
+pub const DEFAULT_NPC_SCALE_PCT: f32 = 50.0;
+
+/// Immutable visual request key derived solely from authoritative `WorldEntity` + `NpcTemplateTable`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum VisualRequestKey {
+    Player {
+        body_type: CharacterBodyType,
+        mounted: bool,
+        action: LogicalAction,
+    },
+    NormalNpc {
+        /// Effective display type (`title` template override per `0x004f6900`, else `entity.npc_res_type`).
+        display_type: String,
+        action: LogicalAction,
+    },
+}
+
+impl VisualRequestKey {
+    /// Derives the immutable request key from authoritative world state.
+    #[must_use]
+    pub fn from_entity(entity: &WorldEntity, templates: &NpcTemplateTable) -> Self {
+        let action = entity.doing.to_logical_action();
+        if entity.kind == NpcKind::Player {
+            let selection = select_player_body(entity.figure, entity.sex);
+            Self::Player {
+                body_type: selection.body_type,
+                mounted: entity.equipment.is_riding,
+                action,
+            }
+        } else {
+            let display_type = templates
+                .res_type_override(&entity.title)
+                .unwrap_or(entity.npc_res_type.as_str())
+                .to_string();
+            Self::NormalNpc {
+                display_type,
+                action,
+            }
+        }
+    }
+}
+
+/// CPU-resident visual model variant for one cached entity.
+// Preserves the exact unboxed `PaperdollCharacter` field contract required by TASK-11-06-08.
+#[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
+pub enum EntityVisualModel {
+    PlayerPaperdoll {
+        paperdoll: PaperdollCharacter,
+        mount: PlayerMountComposition,
+        equipment_note: PlayerEquipmentNote,
+    },
+    NormalNpc {
+        model: Model3D,
+        mesh_path: String,
+        mtl_path: String,
+        ani_path: String,
+    },
+}
+
+/// Cached visual entry owned by `WorldRenderBridge`, keyed by generational `EntityKey`.
+#[derive(Debug, Clone)]
+pub struct EntityVisualInstance {
+    pub request_key: VisualRequestKey,
+    pub model: EntityVisualModel,
+    pub scale_pct: f32,
+}
+
+/// Bounded failure state for one entity's last failed visual identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailedVisualEntry {
+    pub request_key: VisualRequestKey,
+    pub attempts: u32,
+    pub last_error: String,
+}
+
+/// CPU-side visual cache, identity reconciliation, and single-advance animation bridge.
+#[derive(Debug)]
+pub struct WorldRenderBridge {
+    vfs: Arc<VirtualFileSystem>,
+    registry: NpcResRegistry,
+    npc_cache: NpcVisualCache,
+    visuals: HashMap<EntityKey, EntityVisualInstance>,
+    failures: HashMap<EntityKey, FailedVisualEntry>,
+    load_attempts_total: u64,
+}
+
+impl WorldRenderBridge {
+    /// Loads the `NpcResRegistry` from `vfs` and initializes an empty bridge.
+    pub fn new(vfs: Arc<VirtualFileSystem>) -> Result<Self, WorldError> {
+        let registry = load_npc_registry(&vfs)?;
+        Ok(Self::with_registry(vfs, registry))
+    }
+
+    /// Creates a bridge using a pre-loaded `NpcResRegistry`.
+    #[must_use]
+    pub fn with_registry(vfs: Arc<VirtualFileSystem>, registry: NpcResRegistry) -> Self {
+        Self {
+            vfs,
+            registry,
+            npc_cache: NpcVisualCache::new(),
+            visuals: HashMap::new(),
+            failures: HashMap::new(),
+            load_attempts_total: 0,
+        }
+    }
+
+    /// Borrow of the loaded `NpcResRegistry`.
+    #[must_use]
+    pub fn registry(&self) -> &NpcResRegistry {
+        &self.registry
+    }
+
+    /// Number of currently cached active entity visual instances.
+    #[must_use]
+    pub fn cached_visual_count(&self) -> usize {
+        self.visuals.len()
+    }
+
+    /// Number of currently tracked failed entity entries.
+    #[must_use]
+    pub fn failed_visual_count(&self) -> usize {
+        self.failures.len()
+    }
+
+    /// Read-only inspection of one cached visual instance.
+    #[must_use]
+    pub fn get_visual(&self, key: EntityKey) -> Option<&EntityVisualInstance> {
+        self.visuals.get(&key)
+    }
+
+    /// Read-only inspection of one entity's bounded failure state.
+    #[must_use]
+    pub fn failure_for(&self, key: EntityKey) -> Option<&FailedVisualEntry> {
+        self.failures.get(&key)
+    }
+
+    /// Cumulative count of visual resource load attempts across the bridge lifetime.
+    #[must_use]
+    pub fn load_attempts_total(&self) -> u64 {
+        self.load_attempts_total
+    }
+
+    /// Reconciles cached visuals and bounded failure records against active entities in `world`.
+    pub(crate) fn reconcile_active_entities(&mut self, world: &WorldState) {
+        let active = world.active_entities();
+        let active_keys: HashSet<EntityKey> = active.iter().map(|(key, _)| *key).collect();
+        self.visuals.retain(|key, _| active_keys.contains(key));
+        self.failures.retain(|key, _| active_keys.contains(key));
+
+        for (key, entity) in active {
+            if !matches!(
+                world.evaluate_visibility(key),
+                VisibilityOutcome::Decided(EntityVisibility { model: true, .. })
+            ) {
+                self.visuals.remove(&key);
+                continue;
+            }
+
+            let request_key = VisualRequestKey::from_entity(entity, &world.templates);
+
+            if let Some(instance) = self.visuals.get_mut(&key) {
+                if instance.request_key == request_key {
+                    if let EntityVisualModel::PlayerPaperdoll { equipment_note, .. } =
+                        &mut instance.model
+                    {
+                        *equipment_note = PlayerEquipmentNote::from_equipment(&entity.equipment);
+                    }
+                    self.failures.remove(&key);
+                    continue;
+                }
+
+                // NormalNpc same-file clip-switch fast path.
+                if let (
+                    EntityVisualModel::NormalNpc {
+                        model,
+                        mesh_path,
+                        mtl_path,
+                        ani_path,
+                    },
+                    VisualRequestKey::NormalNpc {
+                        display_type,
+                        action,
+                    },
+                ) = (&mut instance.model, &request_key)
+                {
+                    if let Ok(resolved) = self.registry.resolve_normal_npc(display_type, *action) {
+                        let same_files = resolved.mesh_path == *mesh_path
+                            && resolved.mtl_path == *mtl_path
+                            && resolved.ani_path == *ani_path;
+                        let has_clip = model
+                            .anim_set
+                            .as_ref()
+                            .and_then(|anim| anim.find_clip(&resolved.clip_name))
+                            .is_some();
+                        if same_files && has_clip {
+                            model.speed_percent = resolved.speed_percent as f32;
+                            set_model_clip_if_changed(model, &resolved.clip_name);
+                            instance.scale_pct =
+                                sanitize_scale_pct(resolved.scale, DEFAULT_NPC_SCALE_PCT);
+                            instance.request_key = request_key;
+                            self.failures.remove(&key);
+                            continue;
+                        }
+                    }
+                }
+            }
+
+            if let Some(entry) = self.failures.get(&key) {
+                if entry.request_key == request_key && entry.attempts >= MAX_VISUAL_LOAD_ATTEMPTS {
+                    self.visuals.remove(&key);
+                    continue;
+                }
+            }
+
+            self.load_attempts_total += 1;
+            let load_result = match &request_key {
+                VisualRequestKey::Player { .. } => build_player_visual(
+                    &self.vfs,
+                    &self.registry,
+                    &PlayerVisualRequest::from_entity(entity),
+                )
+                .map(|built| {
+                    let scale_pct = self
+                        .registry
+                        .character_types
+                        .get(built.selection.body_type.as_str())
+                        .map(|entry| entry.scale)
+                        .map(|scale| sanitize_scale_pct(scale, DEFAULT_PLAYER_SCALE_PCT))
+                        .unwrap_or(DEFAULT_PLAYER_SCALE_PCT);
+                    EntityVisualInstance {
+                        request_key: request_key.clone(),
+                        model: EntityVisualModel::PlayerPaperdoll {
+                            paperdoll: built.paperdoll,
+                            mount: built.mount,
+                            equipment_note: built.equipment_note,
+                        },
+                        scale_pct,
+                    }
+                }),
+                VisualRequestKey::NormalNpc {
+                    display_type,
+                    action,
+                } => self
+                    .npc_cache
+                    .load_model(&self.vfs, &self.registry, display_type, *action)
+                    .map(|validated| {
+                        let scale_pct =
+                            sanitize_scale_pct(validated.resolved.scale, DEFAULT_NPC_SCALE_PCT);
+                        EntityVisualInstance {
+                            request_key: request_key.clone(),
+                            model: EntityVisualModel::NormalNpc {
+                                model: validated.model,
+                                mesh_path: validated.resolved.mesh_path,
+                                mtl_path: validated.resolved.mtl_path,
+                                ani_path: validated.resolved.ani_path,
+                            },
+                            scale_pct,
+                        }
+                    }),
+            };
+
+            match load_result {
+                Ok(instance) => {
+                    self.visuals.insert(key, instance);
+                    self.failures.remove(&key);
+                }
+                Err(err) => {
+                    self.visuals.remove(&key);
+                    let err_msg = err.to_string();
+                    tracing::warn!(
+                        entity_key = ?key,
+                        dw_id = entity.dw_id,
+                        error = %err_msg,
+                        "visual resource load failed"
+                    );
+                    match self.failures.get_mut(&key) {
+                        Some(entry) if entry.request_key == request_key => {
+                            entry.attempts = entry.attempts.saturating_add(1);
+                            entry.last_error = err_msg;
+                        }
+                        _ => {
+                            self.failures.insert(
+                                key,
+                                FailedVisualEntry {
+                                    request_key,
+                                    attempts: 1,
+                                    last_error: err_msg,
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Reconciles active visuals and advances each visible cached model exactly once by `dt_ms`.
+    pub fn advance_visuals(&mut self, world: &WorldState, dt_ms: f32) {
+        self.reconcile_active_entities(world);
+        for (key, _) in world.active_entities() {
+            if let Some(instance) = self.visuals.get_mut(&key) {
+                match &mut instance.model {
+                    EntityVisualModel::PlayerPaperdoll { paperdoll, .. } => {
+                        advance_paperdoll(paperdoll, dt_ms);
+                    }
+                    EntityVisualModel::NormalNpc { model, .. } => {
+                        advance_model(model, dt_ms);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Populates `WorldEntity::action_durations` from real clip metadata without requiring a render pass.
+    pub fn prepare_entity_durations(
+        &mut self,
+        world: &mut WorldState,
+        key: EntityKey,
+    ) -> Option<DurationPreparation> {
+        let clips = {
+            let entity = world.get(key)?;
+            let request_key = VisualRequestKey::from_entity(entity, &world.templates);
+
+            let mut seen_actions = HashSet::new();
+            let mut distinct_actions = Vec::new();
+            for entry in full_action_inventory() {
+                if seen_actions.insert(entry.action) {
+                    distinct_actions.push(entry.action);
+                }
+            }
+
+            let mut clips = Vec::new();
+            match request_key {
+                VisualRequestKey::Player { .. } => {
+                    for action in distinct_actions {
+                        let req = PlayerVisualRequest {
+                            figure: entity.figure,
+                            sex: entity.sex,
+                            mounted: entity.equipment.is_riding,
+                            equipment: &entity.equipment,
+                            action,
+                        };
+                        if let Ok(built) = build_player_visual(&self.vfs, &self.registry, &req) {
+                            if let Some(clip) = built
+                                .paperdoll
+                                .body
+                                .as_ref()
+                                .and_then(|b| b.get_active_clip())
+                            {
+                                if let Some(meta) = clip_metadata_from_clip(
+                                    action,
+                                    clip,
+                                    built.resolved.speed_percent,
+                                ) {
+                                    clips.push(meta);
+                                }
+                            }
+                        }
+                    }
+                }
+                VisualRequestKey::NormalNpc { display_type, .. } => {
+                    for action in distinct_actions {
+                        if let Ok(validated) = self.npc_cache.load_model(
+                            &self.vfs,
+                            &self.registry,
+                            &display_type,
+                            action,
+                        ) {
+                            if let Some(clip) = validated.model.get_active_clip() {
+                                if let Some(meta) = clip_metadata_from_clip(
+                                    action,
+                                    clip,
+                                    validated.resolved.speed_percent,
+                                ) {
+                                    clips.push(meta);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            clips
+        };
+
+        world.prepare_action_durations(key, &clips)
+    }
+}
+
+#[inline]
+fn sanitize_scale_pct(scale: f32, default_pct: f32) -> f32 {
+    if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        default_pct
+    }
+}

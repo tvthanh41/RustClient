@@ -10,6 +10,7 @@ pub mod player_effect;
 pub mod player_visual;
 pub mod region;
 pub mod relation;
+pub mod render_bridge;
 pub mod skill;
 pub mod subworld;
 pub mod sync;
@@ -77,6 +78,10 @@ pub use relation::{
     RELATION_RAW_KIND8_GATE_DEFAULT, RELATION_RAW_MODE_GATE_200, RELATION_RAW_MODE_GATE_400,
     RELATION_RAW_OBSERVED_NEUTRAL, RELATION_RAW_PET_OWNER_VIEWER, RELATION_RAW_PET_VIEWING_OWNER,
     RELATION_RAW_PLAYER_CAMP_ZERO, RELATION_RAW_SELF, RELATION_RAW_TARGET_DOING_5_6,
+};
+pub use render_bridge::{
+    EntityVisualInstance, EntityVisualModel, FailedVisualEntry, VisualRequestKey,
+    WorldRenderBridge, DEFAULT_NPC_SCALE_PCT, DEFAULT_PLAYER_SCALE_PCT, MAX_VISUAL_LOAD_ATTEMPTS,
 };
 pub use skill::{SkillDef, SkillTable};
 pub use subworld::{window_9_coords, KSubWorld, ACTIVE_WINDOW_SIZE, POOL_SIZE};
