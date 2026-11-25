@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 104 | 102 | 0 | 2 |
+| 106 | 102 | 0 | 4 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -86,7 +86,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-06-26](Task-11-06-26.md) | Viewer raw-state relation precedence | [x] Completed |
 | [TASK-11-06-27](Task-11-06-27.md) | Peace byte and kind-6 precedence | [x] Completed |
 | [TASK-11-06-28](Task-11-06-28.md) | Relation names and raw-value provenance | [x] Completed |
-| [TASK-11-06-29](Task-11-06-29.md) | NPC state and command alignment | [x] Completed; re-review pending |
+| [TASK-11-06-29](Task-11-06-29.md) | NPC state and command alignment | [x] Completed (remediation open: TASK-11-06-76, TASK-11-06-77) |
 | [TASK-11-06-30](Task-11-06-30.md) | Duration unit-test repair | [x] Completed |
 | [TASK-11-06-31](Task-11-06-31.md) | Relation display-category rename | [x] Completed |
 | [TASK-11-06-32](Task-11-06-32.md) | General target-doing display names | [x] Completed |
@@ -133,9 +133,11 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-06-73](Task-11-06-73.md) | Framed packet-to-render assembly seam tests | [x] Completed |
 | [TASK-11-06-74](Task-11-06-74.md) | Re-anchor `TODO(FEAT-11-06-09)` / `11-06A` in `jx2-world` core | [x] Completed |
 | [TASK-11-06-75](Task-11-06-75.md) | Clean remaining `TODO(FEAT-11-06A)` in `sync.rs`, `visual_action.rs`, and `jx2-protocol` | [x] Completed |
+| [TASK-11-06-76](Task-11-06-76.md) | Align `0x24` `Corpse` (`0x09`) initial frame budget to `0` | [ ] Planned |
+| [TASK-11-06-77](Task-11-06-77.md) | Add AC-4 sync seam tests and rename legacy FSM test | [ ] Planned |
 
 ## Dependency and ownership navigation
 
-[TASK-11-06-36](Task-11-06-36.md) owns conditional peace. Task 50 owns the social relation input plan. Task 51 remediation sequence is 11-06-54 -> 11-06-55 -> 11-06-56; Task 52 remediation is 11-06-57 (test-only); the shared `relation.rs` / prerequisite sequence for Task 53 is `11-04-03 -> 11-04-04` (`jx2-protocol`) feeding `11-06-58 -> 11-06-59 -> 11-06-60 -> 11-06-53` (`jx2-world`), after `11-06-51 -> 11-06-36 -> 11-06-52`; [TASK-11-06-06](Task-11-06-06.md) (visibility policy; test-only remediation is [11-06-62](Task-11-06-62.md)) feeds [TASK-11-06-61](Task-11-06-61.md) (U-8 sleep-effect transitions) after `11-06-51 -> 11-06-54 -> 11-06-55 -> 11-06-56`. Overhead descriptor sequence is `11-06-63 -> 11-06-64 -> 11-06-07` (`11-06-63` and `11-06-64` both edit `entity.rs` and must run sequentially before `11-06-07`). Visual-bridge scene sequence is `11-06-65 -> 11-06-66 -> 11-06-08 -> {11-06-72, 11-06-73} -> 11-06-74 -> 11-06-75 -> 11-06-09` (`11-06-65` provides active-entity iteration, title override lookup, verified mount anchor, and transform helpers; remediation [11-06-67](Task-11-06-67.md) makes `NpcTemplateTable::find_by_name` ASCII case-insensitive; `11-06-66` creates `render_bridge.rs` cache/identity/advance, with sequential remediation `11-06-71 -> 11-06-68 -> 11-06-69 -> 11-06-70`; `11-06-08` adds `RenderFrame` and non-advancing `collect_scene`; `11-06-72` adds corpus classification and `world_resource_corpus_tests`; `11-06-73` adds framed packet replay `world_visual_assembly_tests`; `11-06-74` and `11-06-75` clear all `TODO(FEAT-11-06-09)` and `TODO(FEAT-11-06A)` anchors across `crates/`; `11-06-09` reconciles `Task-11-07.md`). Task 34's prerequisites 11-04-01 -> 11-06-44 -> 11-06-45 -> 11-06-46 are complete (11-04-02 is independent). Application integration remains in Task 07.
+[TASK-11-06-36](Task-11-06-36.md) owns conditional peace. Task 29 remediation sequence is 11-06-76 -> 11-06-77. Task 50 owns the social relation input plan. Task 51 remediation sequence is 11-06-54 -> 11-06-55 -> 11-06-56; Task 52 remediation is 11-06-57 (test-only); the shared `relation.rs` / prerequisite sequence for Task 53 is `11-04-03 -> 11-04-04` (`jx2-protocol`) feeding `11-06-58 -> 11-06-59 -> 11-06-60 -> 11-06-53` (`jx2-world`), after `11-06-51 -> 11-06-36 -> 11-06-52`; [TASK-11-06-06](Task-11-06-06.md) (visibility policy; test-only remediation is [11-06-62](Task-11-06-62.md)) feeds [TASK-11-06-61](Task-11-06-61.md) (U-8 sleep-effect transitions) after `11-06-51 -> 11-06-54 -> 11-06-55 -> 11-06-56`. Overhead descriptor sequence is `11-06-63 -> 11-06-64 -> 11-06-07` (`11-06-63` and `11-06-64` both edit `entity.rs` and must run sequentially before `11-06-07`). Visual-bridge scene sequence is `11-06-65 -> 11-06-66 -> 11-06-08 -> {11-06-72, 11-06-73} -> 11-06-74 -> 11-06-75 -> 11-06-09` (`11-06-65` provides active-entity iteration, title override lookup, verified mount anchor, and transform helpers; remediation [11-06-67](Task-11-06-67.md) makes `NpcTemplateTable::find_by_name` ASCII case-insensitive; `11-06-66` creates `render_bridge.rs` cache/identity/advance, with sequential remediation `11-06-71 -> 11-06-68 -> 11-06-69 -> 11-06-70`; `11-06-08` adds `RenderFrame` and non-advancing `collect_scene`; `11-06-72` adds corpus classification and `world_resource_corpus_tests`; `11-06-73` adds framed packet replay `world_visual_assembly_tests`; `11-06-74` and `11-06-75` clear all `TODO(FEAT-11-06-09)` and `TODO(FEAT-11-06A)` anchors across `crates/`; `11-06-09` reconciles `Task-11-07.md`). Task 34's prerequisites 11-04-01 -> 11-06-44 -> 11-06-45 -> 11-06-46 are complete (11-04-02 is independent). Application integration remains in Task 07.
 
 Visual-bridge dependencies and unknown ownership: [Task-11-06 parent plan](Task-11-06.md#4-inherited-unknown-and-todo-ownership). Application integration: [Task-11-07](Task-11-07.md). Follow each task's dependencies and the repository's approval gates before execution.

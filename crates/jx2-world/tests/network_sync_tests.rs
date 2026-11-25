@@ -2087,8 +2087,8 @@ fn pos_min_state_flags_and_secondary_gates() {
     );
 
     // flags2 bit0 -> attribute 0xc1 bit 0x2; mode_val > 0 -> bit 0x4000.
-    // flags1 bit4 is the client's "not sitting" state; a standing entity must set it,
-    // otherwise the sit/stand correction path fires.
+    // flags1 bit4 carries the alive-state flag (`!(Death | Corpse)`); a standing entity must
+    // set it, otherwise the alive-state correction path fires.
     deliver(
         &mut world,
         &mut handler,
@@ -2197,7 +2197,7 @@ fn pos_min_state_flags_and_secondary_gates() {
     assert_eq!(local.life_percent, 100);
     assert_eq!(local.dir, 0);
 
-    // 0x6d: dir is skipped for Dialogers even when not casting.
+    // 0x6d: dir is skipped for Dialogers even when alive.
     world.get_mut(world.get_by_dw_id(30).unwrap()).unwrap().kind = NpcKind::Dialoger;
     world.get_mut(world.get_by_dw_id(30).unwrap()).unwrap().dir = 10;
     deliver(
@@ -2304,7 +2304,7 @@ fn pos_min_non_local_applies_flag_trio() {
     // `0x200000`/`0x8000000`/`0x40000` (`VA 0x004e48a6..0x004e48da` ->
     // `VA 0x004e4970..0x004e4996`); `0x6d` shares the helper so a mixed stream
     // converges. Bit 4 (`0x10`) is set so the standing entity does not trip the
-    // sit/stand correction counter.
+    // alive-state correction counter.
     let mut world = test_world();
     let mut handler = WorldSyncHandler::new();
     deliver(
@@ -2834,7 +2834,7 @@ fn pos_min_flags1_bit3_player_state() {
     assert_eq!(handler.stats.unapplied_player_state_bit3, 1);
     assert_eq!(world.local_effect_state().transition_counts(), (1, 1));
 
-    // No sit/stand or hint side effects tripped along the way.
+    // No alive-state or hint side effects tripped along the way.
     assert_eq!(handler.stats.unhandled_subcommands, unhandled_before);
 }
 
@@ -3031,7 +3031,7 @@ fn min_sync_bit28_player_state() {
     );
     assert_eq!(handler.stats.unapplied_player_state_bit28, 1);
 
-    // No sit/stand side effects tripped along the way.
+    // No alive-state side effects tripped along the way.
     assert_eq!(handler.stats.unhandled_subcommands, unhandled_before);
 }
 
@@ -3144,7 +3144,7 @@ fn interleaved_pos_min_and_min_sync_player_state() {
     assert_eq!(handler.stats.unapplied_player_state_bit3, 1);
     assert_eq!(handler.stats.unapplied_player_state_bit28, 1);
 
-    // No sit/stand or hint side effects tripped along the way.
+    // No alive-state or hint side effects tripped along the way.
     assert_eq!(handler.stats.unhandled_subcommands, unhandled_before);
 }
 
