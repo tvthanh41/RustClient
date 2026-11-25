@@ -459,4 +459,90 @@ fn test_real_client_npcres_registry_load_and_lookup() {
         r"\image\player\MA_STD\单手类剑攻击01.ani"
     );
     assert!(vfs.contains_hash(jx2_render::hash_gbk_path(&atk2_res.body_ani_path)));
+
+    // Duplicate-row first-match resolution ("山贼头目" row 357 vs duplicate row 1297).
+    let bandit_boss = registry
+        .resolve_normal_npc("山贼头目", LogicalAction::Attack1)
+        .expect("Resolve 山贼头目 Attack1");
+    assert_eq!(bandit_boss.mesh_path, r"\image\enemy\086\086.mesh");
+    assert_eq!(bandit_boss.mtl_path, r"\image\enemy\086\086b.Mtl");
+    assert_eq!(bandit_boss.ani_path, r"\image\enemy\086\086b.Ani");
+    assert_eq!(bandit_boss.clip_name, "攻击00");
+    assert_eq!(bandit_boss.speed_percent, 150);
+}
+
+#[test]
+fn test_duplicate_rows_preserve_first_row_across_npcres_tables() {
+    let mut registry = NpcResRegistry::new_empty();
+
+    let char_types_tab = jx2_data::TabDocument::parse(
+        "人物显示类型\t人物类型\t资源文件路经\t阴影大小\t高度\t缩放比例\t头部\t躯体\t下身\t坐骑\t躯体基本动作\t坐骑基本动作\n\
+         山贼头目\t普通Npc\t\\image\\enemy\\086\t2\t200\t100\t\t\t\t\t\t\n\
+         山贼头目\t普通Npc\t\\image\\enemy\\999\t3\t120\t55\t\t\t\t\t\t\n",
+    )
+    .expect("parse character_types");
+    registry.parse_character_types(&char_types_tab);
+    let char_entry = registry
+        .character_types
+        .get("山贼头目")
+        .expect("山贼头目 character type");
+    assert_eq!(char_entry.base_dir, r"\image\enemy\086");
+    assert_eq!(char_entry.scale, 100.0);
+    assert_eq!(char_entry.height, 200.0);
+
+    let normal_npcs_tab = jx2_data::TabDocument::parse(
+        "Npc显示类型\t模型\t贴图\t动画\t插槽1\t武器名称1\t插槽2\t武器名称2\n\
+         山贼头目\t086.mesh\t086b.Mtl\t086b.Ani\t\t\t\t\n\
+         山贼头目\t999.mesh\t999a.Mtl\t999a.Ani\t\t\t\t\n",
+    )
+    .expect("parse normal_npcs");
+    registry.parse_normal_npcs(&normal_npcs_tab);
+    let npc_entry = registry
+        .normal_npcs
+        .get("山贼头目")
+        .expect("山贼头目 normal npc");
+    assert_eq!(npc_entry.mesh, "086.mesh");
+    assert_eq!(npc_entry.mtl, "086b.Mtl");
+    assert_eq!(npc_entry.ani, "086b.Ani");
+
+    // Row 1 leaves 攻击2 empty while duplicate row 2 fills 攻击2 = 175 and overwrites 攻击1 = 100;
+    // whole-row skipping must keep 攻击1 = 150 and leave 攻击2 unpopulated.
+    let speeds_tab = jx2_data::TabDocument::parse(
+        "NPC显示类型\t普通站立\t攻击1\t攻击2\n\
+         山贼头目\t100\t150\t\n\
+         山贼头目\t100\t100\t175\n",
+    )
+    .expect("parse normal_npc_speeds");
+    registry.parse_normal_npc_speeds(&speeds_tab);
+    assert_eq!(
+        registry
+            .normal_npc_speeds
+            .get(&("山贼头目".to_string(), "攻击1".to_string()))
+            .copied(),
+        Some(150)
+    );
+    assert_eq!(
+        registry
+            .normal_npc_speeds
+            .get(&("山贼头目".to_string(), "攻击2".to_string()))
+            .copied(),
+        None
+    );
+
+    let part_tab = jx2_data::TabDocument::parse(
+        "装备显示类型\t模型\t贴图\n\
+         标准男头001\tm2_hd_mod001.mesh\tm2_hd_mod001a.mtl\n\
+         标准男头001\tm2_hd_dup999.mesh\tm2_hd_dup999a.mtl\n",
+    )
+    .expect("parse part_table");
+    registry.parse_part_table("标准男主角头部.txt", &part_tab);
+    assert_eq!(
+        registry
+            .equipment_parts
+            .get(&("标准男主角头部.txt".to_string(), "标准男头001".to_string())),
+        Some(&(
+            "m2_hd_mod001.mesh".to_string(),
+            "m2_hd_mod001a.mtl".to_string()
+        ))
+    );
 }

@@ -4,7 +4,7 @@
 //! Maps character models, equipment parts (head, body, leg, mount, weapon),
 //! and actions to concrete `.mesh`, `.mtl`, and `.ani` virtual paths.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use jx2_data::TabDocument;
 use jx2_vfs::{hash_bytes, normalize_virtual_path, VirtualFileSystem};
@@ -797,7 +797,7 @@ impl NpcResRegistry {
         self.resolve_player_paperdoll(body_type, &query, action)
     }
 
-    /// Parses `人物类型.txt` into `character_types`.
+    /// Parses `人物类型.txt` into `character_types` (first-row-wins per `0x0051f290` / `0x0047c000`).
     pub fn parse_character_types(&mut self, tab: &TabDocument) {
         let col_disp = tab.find_column("人物显示类型");
         let col_type = tab.find_column("人物类型");
@@ -817,6 +817,9 @@ impl NpcResRegistry {
                 Some(s) if !s.trim().is_empty() => s.trim().to_string(),
                 _ => continue,
             };
+            if self.character_types.contains_key(&display_type) {
+                continue;
+            }
 
             let is_player = col_type
                 .and_then(|c| tab.get_str(row, c))
@@ -898,7 +901,7 @@ impl NpcResRegistry {
         }
     }
 
-    /// Parses `普通npc资源.txt` into `normal_npcs`.
+    /// Parses `普通npc资源.txt` into `normal_npcs` (first-row-wins per `0x0051f290` / `0x0047c440`).
     pub fn parse_normal_npcs(&mut self, tab: &TabDocument) {
         let col_disp = tab.find_column("Npc显示类型");
         let col_mesh = tab.find_column("模型");
@@ -914,6 +917,9 @@ impl NpcResRegistry {
                 Some(s) if !s.trim().is_empty() => s.trim().to_string(),
                 _ => continue,
             };
+            if self.normal_npcs.contains_key(&display_type) {
+                continue;
+            }
 
             let mesh = col_mesh
                 .and_then(|c| tab.get_str(row, c))
@@ -973,18 +979,22 @@ impl NpcResRegistry {
         }
     }
 
-    /// Parses `普通npc资源信息.txt` into `normal_npc_speeds`.
+    /// Parses `普通npc资源信息.txt` into `normal_npc_speeds` (first-row-wins per `0x0051f290` / `0x0047c7f0`).
     pub fn parse_normal_npc_speeds(&mut self, tab: &TabDocument) {
         let col_disp = match tab.find_column("NPC显示类型") {
             Some(c) => c,
             None => return,
         };
 
+        let mut seen_display_types = HashSet::new();
         for row in 0..tab.row_count() {
             let display_type = match tab.get_str(row, col_disp) {
                 Some(s) if !s.trim().is_empty() => s.trim().to_string(),
                 _ => continue,
             };
+            if !seen_display_types.insert(display_type.clone()) {
+                continue;
+            }
 
             for col_idx in 0..tab.col_count() {
                 if col_idx == col_disp {
@@ -992,10 +1002,9 @@ impl NpcResRegistry {
                 }
                 if let Some(col_name) = tab.column_name(col_idx) {
                     if let Some(speed) = tab.get_int(row, col_idx) {
-                        self.normal_npc_speeds.insert(
-                            (display_type.clone(), col_name.to_string()),
-                            speed.max(0) as u32,
-                        );
+                        self.normal_npc_speeds
+                            .entry((display_type.clone(), col_name.to_string()))
+                            .or_insert(speed.max(0) as u32);
                     }
                 }
             }
@@ -1021,7 +1030,7 @@ impl NpcResRegistry {
         }
     }
 
-    /// Parses a player equipment part table (e.g. `标准男主角头部.txt`).
+    /// Parses a player equipment part table (e.g. `标准男主角头部.txt`, first-row-wins per `0x0051f290` / `0x0047ba93`).
     pub fn parse_part_table(&mut self, table_name: &str, tab: &TabDocument) {
         let col_disp = tab.find_column("装备显示类型");
         let col_mesh = tab.find_column("模型");
@@ -1038,7 +1047,8 @@ impl NpcResRegistry {
                 let mtl = mtl.trim().to_string();
                 if !disp.is_empty() {
                     self.equipment_parts
-                        .insert((table_name.to_string(), disp), (mesh, mtl));
+                        .entry((table_name.to_string(), disp))
+                        .or_insert((mesh, mtl));
                 }
             }
         }
