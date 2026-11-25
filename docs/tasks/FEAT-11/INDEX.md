@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 99 | 91 | 0 | 8 |
+| 100 | 91 | 0 | 9 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -128,9 +128,10 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-06-68](Task-11-06-68.md) | Apply resolved NormalNpc `speed_percent` on initial model assembly | [ ] Planned |
 | [TASK-11-06-69](Task-11-06-69.md) | Enforce clip timing and finite-pose validation on NormalNpc fast path | [ ] Planned |
 | [TASK-11-06-70](Task-11-06-70.md) | Add visibility suppression seam coverage for `WorldRenderBridge` | [ ] Planned |
+| [TASK-11-06-71](Task-11-06-71.md) | Make `NpcResRegistry` duplicate-row table lookups first-row-wins | [ ] Planned |
 
 ## Dependency and ownership navigation
 
-[TASK-11-06-36](Task-11-06-36.md) owns conditional peace. Task 50 owns the social relation input plan. Task 51 remediation sequence is 11-06-54 -> 11-06-55 -> 11-06-56; Task 52 remediation is 11-06-57 (test-only); the shared `relation.rs` / prerequisite sequence for Task 53 is `11-04-03 -> 11-04-04` (`jx2-protocol`) feeding `11-06-58 -> 11-06-59 -> 11-06-60 -> 11-06-53` (`jx2-world`), after `11-06-51 -> 11-06-36 -> 11-06-52`; [TASK-11-06-06](Task-11-06-06.md) (visibility policy; test-only remediation is [11-06-62](Task-11-06-62.md)) feeds [TASK-11-06-61](Task-11-06-61.md) (U-8 sleep-effect transitions) after `11-06-51 -> 11-06-54 -> 11-06-55 -> 11-06-56`. Overhead descriptor sequence is `11-06-63 -> 11-06-64 -> 11-06-07` (`11-06-63` and `11-06-64` both edit `entity.rs` and must run sequentially before `11-06-07`). Visual-bridge scene sequence is `11-06-65 -> 11-06-66 -> 11-06-08 -> 11-06-09` (`11-06-65` provides active-entity iteration, title override lookup, verified mount anchor, and transform helpers; remediation [11-06-67](Task-11-06-67.md) makes `NpcTemplateTable::find_by_name` ASCII case-insensitive; `11-06-66` creates `render_bridge.rs` cache/identity/advance, with sequential remediation `11-06-68 -> 11-06-69 -> 11-06-70`; `11-06-08` adds `RenderFrame` and non-advancing `collect_scene`). Task 34's prerequisites 11-04-01 -> 11-06-44 -> 11-06-45 -> 11-06-46 are complete (11-04-02 is independent). Application integration remains in Task 07.
+[TASK-11-06-36](Task-11-06-36.md) owns conditional peace. Task 50 owns the social relation input plan. Task 51 remediation sequence is 11-06-54 -> 11-06-55 -> 11-06-56; Task 52 remediation is 11-06-57 (test-only); the shared `relation.rs` / prerequisite sequence for Task 53 is `11-04-03 -> 11-04-04` (`jx2-protocol`) feeding `11-06-58 -> 11-06-59 -> 11-06-60 -> 11-06-53` (`jx2-world`), after `11-06-51 -> 11-06-36 -> 11-06-52`; [TASK-11-06-06](Task-11-06-06.md) (visibility policy; test-only remediation is [11-06-62](Task-11-06-62.md)) feeds [TASK-11-06-61](Task-11-06-61.md) (U-8 sleep-effect transitions) after `11-06-51 -> 11-06-54 -> 11-06-55 -> 11-06-56`. Overhead descriptor sequence is `11-06-63 -> 11-06-64 -> 11-06-07` (`11-06-63` and `11-06-64` both edit `entity.rs` and must run sequentially before `11-06-07`). Visual-bridge scene sequence is `11-06-65 -> 11-06-66 -> 11-06-08 -> 11-06-09` (`11-06-65` provides active-entity iteration, title override lookup, verified mount anchor, and transform helpers; remediation [11-06-67](Task-11-06-67.md) makes `NpcTemplateTable::find_by_name` ASCII case-insensitive; `11-06-66` creates `render_bridge.rs` cache/identity/advance, with sequential remediation `11-06-71 -> 11-06-68 -> 11-06-69 -> 11-06-70`; `11-06-08` adds `RenderFrame` and non-advancing `collect_scene`). Task 34's prerequisites 11-04-01 -> 11-06-44 -> 11-06-45 -> 11-06-46 are complete (11-04-02 is independent). Application integration remains in Task 07.
 
 Visual-bridge dependencies and unknown ownership: [Task-11-06 parent plan](Task-11-06.md#4-inherited-unknown-and-todo-ownership). Application integration: [Task-11-07](Task-11-07.md). Follow each task's dependencies and the repository's approval gates before execution.
