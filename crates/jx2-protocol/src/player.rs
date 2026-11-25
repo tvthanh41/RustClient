@@ -198,8 +198,9 @@ pub struct S2cPlayerNormalSync {
     /// Rust decodes all 32 wire bytes up to the first NUL; its encoder reserves
     /// the last byte for NUL. A received non-terminated field is preserved in
     /// the decoded String, whereas the client truncates it to 31 bytes.
-    /// Explicit unknown **U-7** (`Task-11-05-12`): no renderer consumer
-    /// observed; `TODO(FEAT-11-06A)` names the future owner.
+    /// **U-7 resolved** (`docs/evidence/overhead-nameplate-and-stall-draw.md` claim 11):
+    /// overhead stall banner text read by `0x004abba0` and drawn by `KNpcRes::PaintStall`
+    /// (`0x004f98d0`) via `jx2-world::nameplate::build_overhead` when `stall_state > 0`.
     pub secondary_name: String,
     /// `+0xec` feature-flag word: seven **global** booleans the client reads at
     /// `ds:0x9be5f9/fa/fb/fd/60a/610/614` (bits 0,1,2,4,5,6,7). These are global
@@ -208,21 +209,21 @@ pub struct S2cPlayerNormalSync {
     /// `SO2GameSvrD` packs **eight** bits (`0x1..0x80`,
     /// `VA 0x006490e4..0x006491cd`) while the `0x23` handler latches the seven
     /// above; the raw word keeps the packed bit 3 (`0x08`) intact.
-    /// `TODO(FEAT-11-06A)`: planned FEAT-11-06 / FEAT-13 hand-off.
+    /// `TODO(FEAT-13-COMBAT)`: global feature-flag consumer (`ds:0x9be5f9..0x9be614`).
     pub feature_flags: u16,
     /// `+0xee` player state word (`[player+0x6660]`, `VA 0x004e2de9..0x004e2df3`).
     /// The client widens the wire word with `movsx` into a signed dword, so a
     /// future consumer must reinterpret the stored raw `u16` as `i16 as i32`
     /// (values `>= 0x8000` are negative in `[player+0x6660]`). The raw `u16`
     /// store is deliberate for byte-exact round-tripping.
-    /// `TODO(FEAT-11-06A)`: planned FEAT-11-06 / FEAT-13 hand-off.
+    /// `TODO(FEAT-13-COMBAT)`: player state-word consumer (`[player+0x6660]`).
     pub player_word_ee: u16,
     /// `+0xf0..+0xf9` candidate currency/container block applied to `player+0x65f0`
     /// through `FUN_005a6d50` (`VA 0x004e2df9..0x004e2e21`). **Candidate only (U-6)** —
     /// no money-specific reader has been proven, so this is not authoritative money.
     pub money_candidate: MoneyCandidate,
     /// `+0xf9` stat dword -> `KNpc+0x38cc` (`VA 0x004e2d04`).
-    /// `TODO(FEAT-11-06A)`: nameplate/stat hand-off; FEAT-14 stat panel.
+    /// `TODO(FEAT-14-ATTRS)`: FEAT-14 stat panel.
     pub stat_f9: u32,
     /// `+0xfd` stat dword -> `KNpc+0x38d4` (`VA 0x004e2d16`). The client writes the same
     /// slot again with `+0x101` (`VA 0x004e2d28`), so only the **last** write is
@@ -237,7 +238,7 @@ pub struct S2cPlayerNormalSync {
     /// `+0x109` stat dword -> `KNpc+0x38d8` (second write to the same slot; last write wins).
     pub stat_109: u32,
     /// `+0x10d` dword -> `KNpc+0x264` (`VA 0x004e2f00`); the same slot `0x24` `+0x7a`
-    /// fills. `TODO(FEAT-11-06A)`: nameplate tong-name consumer.
+    /// fills. Consumed by `jx2-world::relation` rows 10–12 (`WorldEntity::tong_name_id`).
     pub tong_name_id: u32,
 }
 

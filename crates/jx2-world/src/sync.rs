@@ -663,13 +663,13 @@ impl WorldSyncHandler {
         let target = WorldMpsCoord::new_2d(p.position.mps_x as i32, p.position.mps_y as i32);
 
         // Mode nibble ((flags2 >> 1) & 0xf) stored in mode_val.
-        // `TODO(FEAT-11-06A)`: resolve concealment/visibility consumer.
+        // Consumed by `visibility::can_see_concealed` (`0x004ae240`).
         if let Some(entity) = world.get_mut(key) {
             entity.mode_val = ((p.flags2 >> 1) & 0xf) as u8;
         }
 
         // Life, direction, and flags are applied to non-local entities.
-        // `TODO(FEAT-11-06A)`: relation and nameplate flag consumption.
+        // Consumed by `visibility::evaluate_entity_visibility`, `relation.rs`, and `nameplate::build_overhead`.
         if !is_local {
             if let Some(entity) = world.get_mut(key) {
                 entity.life_percent = p.position.life_percent;
@@ -759,7 +759,7 @@ impl WorldSyncHandler {
 
     /// `0x6d` `S2C_NpcMinSync`: state-only sync for life, direction, flags, and camp.
     ///
-    /// `TODO(FEAT-11-06A)`: relation layer flag consumption.
+    /// Consumed by `visibility::evaluate_entity_visibility`, `relation.rs`, and `nameplate::build_overhead`.
     fn on_npc_min_sync(&mut self, world: &mut WorldState, p: &S2cNpcMinSync, current_tick: u64) {
         let Some(key) = world.get_by_dw_id(p.id) else {
             self.queue_request(world, p.id, current_tick);
@@ -1314,20 +1314,22 @@ impl WorldSyncHandler {
     }
 }
 
-/// Applies player state flags word (entity flags, sex override, and visibility bit).
+/// Applies player state flags word (entity flags, sex override, and alternate part-slot bit).
 ///
-/// `TODO(FEAT-11-06A)`: visual bridge refresh callbacks and visibility polarity verification.
+/// Visual reconciliation is pull-based in `WorldRenderBridge::reconcile_active_entities`
+/// (no push callbacks needed). `hidden_by_state_flag` (`0x1000`, `KNpc+0x3a18`) is an
+/// alternate part-slot selector (`0x005f1cc0`, `U-8-3`, `TODO(FEAT-14-EQUIP)`), not a visibility cull bit.
 fn apply_player_state_flags(entity: &mut WorldEntity, flags: u16) {
     set_flag(&mut entity.entity_flags, 0x4, flags & 0x0002 != 0);
     set_flag(&mut entity.entity_flags, 0x100, flags & 0x0004 != 0);
-    // Flag 0x2; `TODO(FEAT-11-06A)`: visual bridge refresh callback.
+    // Flag 0x2; reconciled pull-based by WorldRenderBridge::reconcile_active_entities.
     set_flag(&mut entity.entity_flags, 0x2, flags & 0x0008 != 0);
-    // Flag 0x2000; `TODO(FEAT-11-06A)`: visual bridge refresh callback.
+    // Flag 0x2000; reconciled pull-based by WorldRenderBridge::reconcile_active_entities.
     set_flag(&mut entity.entity_flags, 0x2000, flags & 0x0010 != 0);
     set_flag(&mut entity.entity_flags, 0x800, flags & 0x0020 != 0);
     set_flag(&mut entity.entity_flags, 0x4000, flags & 0x0040 != 0);
     set_flag(&mut entity.entity_flags, 0x20, flags & 0x0080 != 0);
-    // Flag 0x8; `TODO(FEAT-11-06A)`: visual bridge refresh callback.
+    // Flag 0x8; reconciled pull-based by WorldRenderBridge::reconcile_active_entities.
     set_flag(&mut entity.entity_flags, 0x8, flags & 0x0100 != 0);
     set_flag(&mut entity.entity_flags, 0x40, flags & 0x0200 != 0);
     set_flag(&mut entity.entity_flags, 0x200000, flags & 0x0400 != 0);
@@ -1349,7 +1351,7 @@ fn apply_player_state_flags(entity: &mut WorldEntity, flags: u16) {
         );
         entity.sex = flag_sex;
     }
-    // Bit 0x1000 visibility flag; `TODO(FEAT-11-06A)`: visual bridge consumption.
+    // Bit 0x1000 alternate part-slot selector (KNpc+0x3a18, 0x005f1cc0, U-8-3, TODO(FEAT-14-EQUIP)).
     entity.hidden_by_state_flag = flags & 0x1000 != 0;
 }
 

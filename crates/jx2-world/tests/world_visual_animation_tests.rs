@@ -1561,7 +1561,7 @@ fn unverified_actions_remain_explicit() {
 
     // cmd-2 Walk deviation and skill visual relevance stay owned elsewhere:
     // Walk is the FSM target even though the client handler ends in Stand
-    // plus separate pathfinding (TODO(FEAT-11-06A)); the mapping does not
+    // plus separate pathfinding (`TODO(FEAT-12-PATHFINDING)`); the mapping does not
     // invent combat.
     let walk = action_mapping(NpcDoing::Walk);
     assert_eq!(walk.action, LogicalAction::Walk);

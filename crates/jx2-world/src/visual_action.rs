@@ -9,7 +9,7 @@
 //! - Scene assembly and visual lifecycle are integrated via [`crate::render_bridge::WorldRenderBridge`].
 //! - Combat buffs, missiles, and equipment mapping are deferred to downstream tasks
 //!   (`TODO(FEAT-13-BUFFS)`, `TODO(FEAT-12-OBJECTS-MISSILES)`, `TODO(FEAT-14-EQUIP)`).
-//! - Walk command pathfinding deviation is tracked under `TODO(FEAT-11-06A)`.
+//! - Walk command pathfinding deviation is tracked under `TODO(FEAT-12-PATHFINDING)`.
 
 use jx2_render::{AnimationClip, LogicalAction, Model3D, PaperdollCharacter};
 

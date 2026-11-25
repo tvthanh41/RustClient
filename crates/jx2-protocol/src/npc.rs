@@ -1365,8 +1365,9 @@ pub struct S2cNpcNormalSync {
     /// Rust decodes all 32 wire bytes up to the first NUL; its encoder reserves
     /// the last byte for NUL. A received non-terminated field is preserved in
     /// the decoded String, whereas the client truncates it to 31 bytes.
-    /// Explicit unknown **U-7** (`Task-11-05-12`): no renderer consumer
-    /// observed; `TODO(FEAT-11-06A)` names the future owner.
+    /// **U-7 resolved** (`docs/evidence/overhead-nameplate-and-stall-draw.md` claim 11):
+    /// overhead stall banner text read by `0x004abba0` and drawn by `KNpcRes::PaintStall`
+    /// (`0x004f98d0`) via `jx2-world::nameplate::build_overhead` when `stall_state > 0`.
     pub secondary_name: String,
     pub stall_name: String,
     pub title: String,
