@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 102 | 96 | 0 | 6 |
+| 102 | 97 | 0 | 5 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -129,7 +129,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-06-69](Task-11-06-69.md) | Enforce clip timing and finite-pose validation on NormalNpc fast path | [x] Completed |
 | [TASK-11-06-70](Task-11-06-70.md) | Add visibility suppression seam coverage for `WorldRenderBridge` | [x] Completed |
 | [TASK-11-06-71](Task-11-06-71.md) | Make `NpcResRegistry` duplicate-row table lookups first-row-wins | [x] Completed |
-| [TASK-11-06-72](Task-11-06-72.md) | NPC template resource corpus classifier and manifest test | [ ] Planned |
+| [TASK-11-06-72](Task-11-06-72.md) | NPC template resource corpus classifier and manifest test | [x] Completed |
 | [TASK-11-06-73](Task-11-06-73.md) | Framed packet-to-render assembly seam tests | [ ] Planned |
 
 ## Dependency and ownership navigation
