@@ -353,7 +353,7 @@ fn template_table_res_type_override_resolves_deterministically() {
     let mut table = NpcTemplateTable::empty();
     table.insert(NpcTemplate {
         template_id: 20,
-        name: "BossAlpha".into(),
+        name: "BOSSALPHA".into(),
         kind: NpcKind::Monster,
         series_def: FiveElementSeries::Fire,
         series_atk: FiveElementSeries::Fire,
@@ -384,13 +384,35 @@ fn template_table_res_type_override_resolves_deterministically() {
         npc_res_type: String::new(),
         replace_res: String::new(),
     });
+    table.insert(NpcTemplate {
+        template_id: 40,
+        name: "BLANKRES".into(),
+        kind: NpcKind::Dialoger,
+        series_def: FiveElementSeries::Unknown,
+        series_atk: FiveElementSeries::Unknown,
+        life_max: 100,
+        walk_speed: 0,
+        npc_res_type: "res_40".into(),
+        replace_res: String::new(),
+    });
 
     assert_eq!(
         table.find_by_name("BossAlpha").map(|t| t.template_id),
         Some(5)
     );
+    assert_eq!(
+        table.find_by_name("bossalpha").map(|t| t.template_id),
+        Some(5)
+    );
+    assert_eq!(
+        table.find_by_name("BOSSALPHA").map(|t| t.template_id),
+        Some(5)
+    );
     assert_eq!(table.res_type_override("BossAlpha"), Some("res_5"));
+    assert_eq!(table.res_type_override("bossalpha"), Some("res_5"));
+    assert_eq!(table.res_type_override("bOsSaLpHa"), Some("res_5"));
     assert_eq!(table.res_type_override("BlankRes"), None);
+    assert_eq!(table.res_type_override("blankres"), None);
     assert_eq!(table.res_type_override(""), None);
     assert_eq!(table.res_type_override("MissingNpc"), None);
 }

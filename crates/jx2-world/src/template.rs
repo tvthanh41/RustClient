@@ -368,15 +368,15 @@ impl NpcTemplateTable {
         self.templates.insert(template.template_id, template);
     }
 
-    /// Finds a template by exact name (`0x004f6900` model-override lookup).
-    /// Deterministically returns the lowest `template_id` on duplicate names.
+    /// Finds a template by ASCII case-insensitive name (`0x004f6900 -> 0x00405e40(name, 0) -> shiina.dll::k_strlwr` `0x100e3ef0`).
+    /// Deterministically returns the lowest `template_id` on duplicate names (`0x005b3ec0` `std::_Tree::insert`).
     pub fn find_by_name(&self, name: &str) -> Option<&NpcTemplate> {
         if name.is_empty() {
             return None;
         }
         self.templates
             .values()
-            .filter(|tpl| tpl.name == name)
+            .filter(|tpl| tpl.name.eq_ignore_ascii_case(name))
             .min_by_key(|tpl| tpl.template_id)
     }
 
