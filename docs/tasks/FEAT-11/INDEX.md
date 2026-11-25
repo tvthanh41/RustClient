@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 100 | 94 | 0 | 6 |
+| 100 | 95 | 0 | 5 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -123,11 +123,11 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-06-63](Task-11-06-63.md) | Overhead stall-state and custom-title-mode producers | [x] Completed |
 | [TASK-11-06-64](Task-11-06-64.md) | `character_name_color.ini` parser and color resolvers | [x] Completed |
 | [TASK-11-06-65](Task-11-06-65.md) | Active-entity iteration, title override, and transform helpers | [x] Completed |
-| [TASK-11-06-66](Task-11-06-66.md) | Generational visual cache, identity, and failure isolation | [x] Completed (remediation open: TASK-11-06-70) |
+| [TASK-11-06-66](Task-11-06-66.md) | Generational visual cache, identity, and failure isolation | [x] Completed |
 | [TASK-11-06-67](Task-11-06-67.md) | ASCII case-insensitive NPC template name lookup | [x] Completed |
 | [TASK-11-06-68](Task-11-06-68.md) | Apply resolved NormalNpc `speed_percent` on initial model assembly | [x] Completed |
 | [TASK-11-06-69](Task-11-06-69.md) | Enforce clip timing and finite-pose validation on NormalNpc fast path | [x] Completed |
-| [TASK-11-06-70](Task-11-06-70.md) | Add visibility suppression seam coverage for `WorldRenderBridge` | [ ] Planned |
+| [TASK-11-06-70](Task-11-06-70.md) | Add visibility suppression seam coverage for `WorldRenderBridge` | [x] Completed |
 | [TASK-11-06-71](Task-11-06-71.md) | Make `NpcResRegistry` duplicate-row table lookups first-row-wins | [x] Completed |
 
 ## Dependency and ownership navigation
