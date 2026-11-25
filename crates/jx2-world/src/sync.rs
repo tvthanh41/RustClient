@@ -580,11 +580,13 @@ impl WorldSyncHandler {
                     entity.doing = doing;
                     entity.target_mps = None;
                     entity.cur_frame = 0;
-                    // Command-specific frame budgets:
-                    // Commands 8 and 11 use fixed 0x36 frames; command 10 uses param_y.
-                    // Other commands use metadata or tracked fallback.
+                    // Command-specific frame budgets (`z_unpacked.exe` `0x004e3662..0x004e36f7`):
+                    // Commands 8 and 11 use fixed 0x36 frames (`0x004a2a60`, `0x004a4040`),
+                    // command 9 (`Corpse`) uses 0 for non-players (`0x004a3f87`), and command 10
+                    // uses full-width `param_y` (`0x004a400b`). Other commands use metadata or fallback.
                     entity.total_frames = match command_id {
                         0x08 | 0x0b => 0x36,
+                        0x09 => 0,
                         0x0a => u32::try_from(p.command_params[1]).unwrap_or(1).max(1),
                         _ => entity.resolve_command_duration(doing, None).frames,
                     };
