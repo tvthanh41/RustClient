@@ -368,6 +368,13 @@ impl NpcTemplateTable {
         self.templates.insert(template.template_id, template);
     }
 
+    /// Iterates all loaded templates in ascending `template_id` order.
+    pub fn iter(&self) -> Vec<&NpcTemplate> {
+        let mut rows: Vec<&NpcTemplate> = self.templates.values().collect();
+        rows.sort_by_key(|tpl| tpl.template_id);
+        rows
+    }
+
     /// Finds a template by ASCII case-insensitive name (`0x004f6900 -> 0x00405e40(name, 0) -> shiina.dll::k_strlwr` `0x100e3ef0`).
     /// Deterministically returns the lowest `template_id` on duplicate names (`0x005b3ec0` `std::_Tree::insert`).
     pub fn find_by_name(&self, name: &str) -> Option<&NpcTemplate> {

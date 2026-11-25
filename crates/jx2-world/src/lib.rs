@@ -107,8 +107,9 @@ pub use visual_action::{
     unmapped_logical_actions, ActionMapping, MappingAssurance, VisualClipMetadata,
 };
 pub use visual_resources::{
-    build_fixture_manifest, describe_vfs_provenance, load_normal_npc_model, load_npc_registry,
-    wooden_dummy_expectation, NpcFixtureExpectation, NpcFixtureManifest, NpcVisualCache,
+    build_fixture_manifest, classify_npc_resource_corpus, describe_vfs_provenance,
+    load_normal_npc_model, load_npc_registry, wooden_dummy_expectation, NpcCorpusEntry,
+    NpcCorpusReport, NpcCorpusStatus, NpcFixtureExpectation, NpcFixtureManifest, NpcVisualCache,
     ValidatedNpcModel, VfsProvenance, NPC_FIXTURE_ARCHIVE_PRECEDENCE,
 };
 pub use visual_transform::{

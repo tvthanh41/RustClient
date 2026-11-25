@@ -703,3 +703,175 @@ pub fn load_normal_npc_model(
 
     assemble_validated_model(vfs, display_type, &resolved, mesh, material, anim_set)
 }
+
+/// Explicit support classification for one `\settings\npcs.txt` template entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NpcCorpusStatus {
+    /// Normal NPC resolved and validated through `NpcVisualCache::load_model`.
+    Supported {
+        mesh_path: String,
+        mtl_path: String,
+        ani_path: String,
+        clip_name: String,
+        vertices: usize,
+        faces: usize,
+        bones: usize,
+    },
+    /// Template references a player paperdoll body type (`人物显示类型`), handled by `player_visual`.
+    PlayerBodyType {
+        body_type: jx2_render::CharacterBodyType,
+    },
+    /// Template has an empty `npc_res_type` cell.
+    EmptyResType,
+    /// `npc_res_type` is absent from `NpcResRegistry` (`普通npc资源.txt` / `人物类型.txt`).
+    MissingRegistryEntry,
+    /// One required `.mesh`/`.mtl`/`.ani` file is missing from VFS.
+    MissingAsset { kind: NpcResourceKind, path: String },
+    /// One required `.mesh`/`.mtl`/`.ani` file failed binary parsing.
+    CorruptAsset { kind: NpcResourceKind, path: String },
+    /// Resolved `.ani` lacks the requested clip name.
+    UnknownClip { clip: String, available: usize },
+    /// Mesh geometry or evaluated frame-0 pose failed validation.
+    InvalidGeometryOrPose { reason: String },
+    /// Any other unexpected load error.
+    OtherError { reason: String },
+}
+
+/// Classification record for one template row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NpcCorpusEntry {
+    pub template_id: u16,
+    pub name: String,
+    pub npc_res_type: String,
+    pub status: NpcCorpusStatus,
+}
+
+/// Complete corpus classification report for one `NpcTemplateTable` + VFS snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NpcCorpusReport {
+    pub provenance: VfsProvenance,
+    pub action: LogicalAction,
+    pub entries: Vec<NpcCorpusEntry>,
+    pub supported: usize,
+    pub player_body_types: usize,
+    pub empty_res_type: usize,
+    pub missing_registry_entry: usize,
+    pub missing_asset: usize,
+    pub corrupt_asset: usize,
+    pub unknown_clip: usize,
+    pub invalid_geometry_or_pose: usize,
+    pub other_error: usize,
+}
+
+impl NpcCorpusReport {
+    #[must_use]
+    pub fn total_classified(&self) -> usize {
+        self.supported
+            + self.player_body_types
+            + self.empty_res_type
+            + self.missing_registry_entry
+            + self.missing_asset
+            + self.corrupt_asset
+            + self.unknown_clip
+            + self.invalid_geometry_or_pose
+            + self.other_error
+    }
+}
+
+/// Classifies every template in `templates` against `vfs` and `registry` for `action`.
+///
+/// Caches both parsed VFS assets (`NpcVisualCache`) and per-`npc_res_type` outcomes so
+/// templates sharing one `npc_res_type` are validated once deterministically.
+pub fn classify_npc_resource_corpus(
+    vfs: &VirtualFileSystem,
+    registry: &NpcResRegistry,
+    templates: &crate::template::NpcTemplateTable,
+    action: LogicalAction,
+) -> NpcCorpusReport {
+    let provenance = describe_vfs_provenance(vfs);
+    let mut cache = NpcVisualCache::new();
+    let mut memo: HashMap<String, NpcCorpusStatus> = HashMap::new();
+    let mut report = NpcCorpusReport {
+        provenance,
+        action,
+        entries: Vec::with_capacity(templates.len()),
+        supported: 0,
+        player_body_types: 0,
+        empty_res_type: 0,
+        missing_registry_entry: 0,
+        missing_asset: 0,
+        corrupt_asset: 0,
+        unknown_clip: 0,
+        invalid_geometry_or_pose: 0,
+        other_error: 0,
+    };
+
+    for tpl in templates.iter() {
+        let status = if tpl.npc_res_type.is_empty() {
+            NpcCorpusStatus::EmptyResType
+        } else if let Some(body_type) = jx2_render::CharacterBodyType::from_name(&tpl.npc_res_type)
+        {
+            NpcCorpusStatus::PlayerBodyType { body_type }
+        } else if let Some(cached) = memo.get(&tpl.npc_res_type) {
+            cached.clone()
+        } else {
+            let evaluated = match cache.load_model(vfs, registry, &tpl.npc_res_type, action) {
+                Ok(validated) => NpcCorpusStatus::Supported {
+                    mesh_path: validated.resolved.mesh_path,
+                    mtl_path: validated.resolved.mtl_path,
+                    ani_path: validated.resolved.ani_path,
+                    clip_name: validated.resolved.clip_name,
+                    vertices: validated.manifest.vertices,
+                    faces: validated.manifest.faces,
+                    bones: validated.manifest.bones,
+                },
+                Err(WorldError::NpcVisual(NpcVisualError::Missing {
+                    kind: NpcResourceKind::RegistryEntry,
+                    ..
+                })) => NpcCorpusStatus::MissingRegistryEntry,
+                Err(WorldError::NpcVisual(NpcVisualError::Missing { kind, path, .. })) => {
+                    NpcCorpusStatus::MissingAsset { kind, path }
+                }
+                Err(WorldError::NpcVisual(NpcVisualError::Corrupt { kind, path, .. })) => {
+                    NpcCorpusStatus::CorruptAsset { kind, path }
+                }
+                Err(WorldError::NpcVisual(NpcVisualError::UnknownClip {
+                    clip, available, ..
+                })) => NpcCorpusStatus::UnknownClip { clip, available },
+                Err(WorldError::NpcVisual(
+                    NpcVisualError::EmptyGeometry { .. }
+                    | NpcVisualError::InvalidGeometry { .. }
+                    | NpcVisualError::InvalidPose { .. },
+                )) => NpcCorpusStatus::InvalidGeometryOrPose {
+                    reason: format!("invalid geometry or pose for '{}'", tpl.npc_res_type),
+                },
+                Err(other) => NpcCorpusStatus::OtherError {
+                    reason: other.to_string(),
+                },
+            };
+            memo.insert(tpl.npc_res_type.clone(), evaluated.clone());
+            evaluated
+        };
+
+        match &status {
+            NpcCorpusStatus::Supported { .. } => report.supported += 1,
+            NpcCorpusStatus::PlayerBodyType { .. } => report.player_body_types += 1,
+            NpcCorpusStatus::EmptyResType => report.empty_res_type += 1,
+            NpcCorpusStatus::MissingRegistryEntry => report.missing_registry_entry += 1,
+            NpcCorpusStatus::MissingAsset { .. } => report.missing_asset += 1,
+            NpcCorpusStatus::CorruptAsset { .. } => report.corrupt_asset += 1,
+            NpcCorpusStatus::UnknownClip { .. } => report.unknown_clip += 1,
+            NpcCorpusStatus::InvalidGeometryOrPose { .. } => report.invalid_geometry_or_pose += 1,
+            NpcCorpusStatus::OtherError { .. } => report.other_error += 1,
+        }
+
+        report.entries.push(NpcCorpusEntry {
+            template_id: tpl.template_id,
+            name: tpl.name.clone(),
+            npc_res_type: tpl.npc_res_type.clone(),
+            status,
+        });
+    }
+
+    report
+}
