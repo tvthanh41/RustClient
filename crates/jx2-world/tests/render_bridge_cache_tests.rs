@@ -331,3 +331,48 @@ fn prepare_entity_durations_populates_world_table_independently() {
             > 0
     );
 }
+
+#[test]
+fn normal_npc_cold_load_and_fast_path_apply_resolved_speed_percent() {
+    let vfs = real_vfs();
+    let mut bridge = WorldRenderBridge::new(Arc::clone(&vfs)).expect("bridge init");
+    let (mut world, _player_key) = setup_world_with_local_player(&vfs);
+
+    // Cold-load `山贼头目` directly in Attack (`攻击1` speed_percent == 150 in settings.pak).
+    let cold_key = world
+        .spawn_from_setting_idx(0x5001, (4u32 << 16) | 1, Some(ACTIVE_MPS))
+        .expect("spawn cold npc");
+    {
+        let npc = world.get_mut(cold_key).expect("cold npc");
+        npc.npc_res_type = "山贼头目".to_string();
+        npc.doing = NpcDoing::Attack;
+    }
+
+    // Sibling starts in Stand (speed 100) then switches to Attack via the same-file fast path.
+    let warm_key = world
+        .spawn_from_setting_idx(0x5002, (4u32 << 16) | 1, Some(ACTIVE_MPS))
+        .expect("spawn warm npc");
+    world.get_mut(warm_key).expect("warm npc").npc_res_type = "山贼头目".to_string();
+
+    bridge.advance_visuals(&world, 100.0);
+    match &bridge.get_visual(cold_key).expect("cold visual").model {
+        EntityVisualModel::NormalNpc { model, .. } => {
+            assert_eq!(model.speed_percent, 150.0);
+            assert!((model.elapsed_ms - 150.0).abs() < 1e-3);
+        }
+        other => panic!("expected NormalNpc, got {other:?}"),
+    }
+
+    // Transition warm sibling Stand -> Attack; must match cold-load speed and elapsed progression.
+    let attempts_before_switch = bridge.load_attempts_total();
+    world.get_mut(warm_key).expect("warm npc").doing = NpcDoing::Attack;
+    bridge.advance_visuals(&world, 100.0);
+    assert_eq!(bridge.load_attempts_total(), attempts_before_switch);
+    match &bridge.get_visual(warm_key).expect("warm visual").model {
+        EntityVisualModel::NormalNpc { model, .. } => {
+            assert_eq!(model.speed_percent, 150.0);
+            assert!((model.elapsed_ms - 150.0).abs() < 1e-3);
+        }
+        other => panic!("expected NormalNpc, got {other:?}"),
+    }
+}

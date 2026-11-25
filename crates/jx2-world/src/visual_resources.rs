@@ -584,6 +584,7 @@ fn assemble_validated_model(
     validate_geometry_finite(display_type, &mesh)?;
 
     let mut model = Model3D::new(mesh, Some(material), Some(anim_set));
+    model.speed_percent = resolved.speed_percent as f32;
     model.set_clip(&resolved.clip_name);
     let available = model.anim_set.as_ref().map(|a| a.clip_count()).unwrap_or(0);
     let clip = model.get_active_clip().ok_or_else(|| {
