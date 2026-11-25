@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 104 | 99 | 0 | 5 |
+| 104 | 101 | 0 | 3 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -131,8 +131,8 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-06-71](Task-11-06-71.md) | Make `NpcResRegistry` duplicate-row table lookups first-row-wins | [x] Completed |
 | [TASK-11-06-72](Task-11-06-72.md) | NPC template resource corpus classifier and manifest test | [x] Completed |
 | [TASK-11-06-73](Task-11-06-73.md) | Framed packet-to-render assembly seam tests | [x] Completed |
-| [TASK-11-06-74](Task-11-06-74.md) | Re-anchor `TODO(FEAT-11-06-09)` / `11-06A` in `jx2-world` core | [ ] Planned |
-| [TASK-11-06-75](Task-11-06-75.md) | Clean remaining `TODO(FEAT-11-06A)` in `sync.rs`, `visual_action.rs`, and `jx2-protocol` | [ ] Planned |
+| [TASK-11-06-74](Task-11-06-74.md) | Re-anchor `TODO(FEAT-11-06-09)` / `11-06A` in `jx2-world` core | [x] Completed |
+| [TASK-11-06-75](Task-11-06-75.md) | Clean remaining `TODO(FEAT-11-06A)` in `sync.rs`, `visual_action.rs`, and `jx2-protocol` | [x] Completed |
 
 ## Dependency and ownership navigation
 
