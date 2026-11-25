@@ -634,3 +634,66 @@ fn normal_npc_fast_path_rejects_invalid_clip_and_evicts_stale_visual() {
         );
     }
 }
+
+#[test]
+fn hidden_entities_skip_vfs_load_and_evict_cached_visuals() {
+    let vfs = real_vfs();
+    let mut bridge = WorldRenderBridge::new(Arc::clone(&vfs)).expect("bridge init");
+    let (mut world, _player_key) = setup_world_with_local_player(&vfs);
+
+    // 1. Concealed at spawn (no VFS load): attr_c2 = 1 suppresses model for all targets.
+    let npc_key = world
+        .spawn_from_setting_idx(0x7001, (4u32 << 16) | 1, Some(ACTIVE_MPS))
+        .expect("spawn wooden dummy npc");
+    assert_eq!(world.get(npc_key).expect("npc").npc_res_type, "木人桩");
+    world.mark_counterpart_verified_absent(npc_key);
+    world.get_mut(npc_key).expect("npc").attr_c2 = 1;
+
+    bridge.advance_visuals(&world, 50.0);
+    assert!(bridge.get_visual(npc_key).is_none());
+    assert!(bridge.failure_for(npc_key).is_none());
+    assert_eq!(bridge.load_attempts_total(), 1);
+
+    // 2. Visible -> concealed: clearing attr_c2 loads the visual, then attr_c1 |= 2 evicts it.
+    world.get_mut(npc_key).expect("npc").attr_c2 = 0;
+    bridge.advance_visuals(&world, 50.0);
+    assert!(bridge.get_visual(npc_key).is_some());
+    assert_eq!(bridge.load_attempts_total(), 2);
+
+    world.get_mut(npc_key).expect("npc").attr_c1 |= 2;
+    bridge.advance_visuals(&world, 50.0);
+    assert!(bridge.get_visual(npc_key).is_none());
+    assert_eq!(bridge.load_attempts_total(), 2);
+
+    // 3. Concealed -> visible: clearing attr_c1 reloads cleanly at fresh elapsed_ms (25.0).
+    world.get_mut(npc_key).expect("npc").attr_c1 = 0;
+    bridge.advance_visuals(&world, 25.0);
+    let inst = bridge.get_visual(npc_key).expect("reloaded npc visual");
+    assert_eq!(bridge.load_attempts_total(), 3);
+    match &inst.model {
+        EntityVisualModel::NormalNpc { model, .. } => {
+            assert!((model.elapsed_ms - 25.0).abs() < 1e-3);
+        }
+        other => panic!("expected NormalNpc, got {other:?}"),
+    }
+
+    // 4. Unbound local viewer: without bind_local_player_counterpart, active NPCs stay unloaded.
+    let templates = NpcTemplateTable::from_vfs(&vfs).expect("npcs.txt must load");
+    let mut unbound_world = WorldState::new(templates);
+    unbound_world.recenter_region_window(ACTIVE_CENTER);
+    let unbound_npc_key = unbound_world
+        .spawn_from_setting_idx(0x7002, (4u32 << 16) | 1, Some(ACTIVE_MPS))
+        .expect("spawn unbound npc");
+    assert_eq!(
+        unbound_world
+            .get(unbound_npc_key)
+            .expect("npc")
+            .npc_res_type,
+        "木人桩"
+    );
+
+    let attempts_before_unbound = bridge.load_attempts_total();
+    bridge.advance_visuals(&unbound_world, 50.0);
+    assert_eq!(bridge.cached_visual_count(), 0);
+    assert_eq!(bridge.load_attempts_total(), attempts_before_unbound);
+}
