@@ -254,7 +254,7 @@ impl LocalTeamState {
                 }
             }
             // Subtype 2 (VA 0x004eaec6 -> 0x0055ac20 -> 0x004b1320): create team.
-            // PK guard `[player+0x5da0+0x08] == 0` is open (`TODO(FEAT-11-06-50)` / U-50-1):
+            // PK guard `[player+0x5da0+0x08] == 0` stays deferred (`TODO(FEAT-13-PK)`):
             // if known guards do not reject creation, resulting authority becomes Unavailable.
             2 => {
                 if !payload.is_empty() {

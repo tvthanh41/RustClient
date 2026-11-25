@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 104 | 101 | 0 | 3 |
+| 104 | 102 | 0 | 2 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -107,7 +107,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-06-47](Task-11-06-47.md) | Fresh-spawn relation gate controls | [x] Completed |
 | [TASK-11-06-48](Task-11-06-48.md) | Existing-update delivery controls | [x] Completed |
 | [TASK-11-06-49](Task-11-06-49.md) | Player prerequisite for the kind-12 target gate | [x] Completed |
-| [TASK-11-06-50](Task-11-06-50.md) | Social relation input wiring plan | [ ] Planned |
+| [TASK-11-06-50](Task-11-06-50.md) | Social relation input wiring plan | [x] Completed |
 | [TASK-11-06-51](Task-11-06-51.md) | Team-shortcut inputs (arg3, counterpart, roster) | [x] Completed |
 | [TASK-11-06-52](Task-11-06-52.md) | Pre-lookup flags in relation rows 4 and 5 | [x] Completed |
 | [TASK-11-06-53](Task-11-06-53.md) | Mode bytes and DWORD inputs in rows 10-12 | [x] Completed |
