@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 100 | 91 | 0 | 9 |
+| 100 | 92 | 0 | 8 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -128,7 +128,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-06-68](Task-11-06-68.md) | Apply resolved NormalNpc `speed_percent` on initial model assembly | [ ] Planned |
 | [TASK-11-06-69](Task-11-06-69.md) | Enforce clip timing and finite-pose validation on NormalNpc fast path | [ ] Planned |
 | [TASK-11-06-70](Task-11-06-70.md) | Add visibility suppression seam coverage for `WorldRenderBridge` | [ ] Planned |
-| [TASK-11-06-71](Task-11-06-71.md) | Make `NpcResRegistry` duplicate-row table lookups first-row-wins | [ ] Planned |
+| [TASK-11-06-71](Task-11-06-71.md) | Make `NpcResRegistry` duplicate-row table lookups first-row-wins | [x] Completed |
 
 ## Dependency and ownership navigation
 
