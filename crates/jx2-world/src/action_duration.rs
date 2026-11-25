@@ -4,8 +4,9 @@
 //! when a command has no explicit wire duration. Converts clip metadata from
 //! [`crate::visual_action::VisualClipMetadata`] into 18 TPS simulation ticks.
 //!
-//! Note: Explicit wire durations always take precedence. Exact frame-to-tick
-//! scaling against resource-derived action slots is tracked under `TODO(FEAT-11-06-09)`.
+//! Note: Explicit wire durations always take precedence. Legacy `+0x391c..+0x391e`
+//! (`0x004aa380`) is `ISkill` 3-phase leap timing (`docs/evidence/npc-duration-and-cooldown-audit.md`),
+//! not `KNpcRes` clip scaling; skill-parameterized timings are tracked under `TODO(FEAT-13-SKILLS)`.
 
 use crate::fsm::{NpcDoing, DEFAULT_UNLINKED_ACTION_FRAMES};
 use crate::sync::TICKS_PER_SECOND;

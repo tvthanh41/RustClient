@@ -191,19 +191,19 @@ pub struct PlayerNormalSyncMirror {
     /// `TODO(FEAT-14-ATTRS)`: FEAT-14 attribute container.
     pub attr_3_payload: u32,
     /// Global feature flags word.
-    /// `TODO(FEAT-11-06A)`: FEAT-11-06 / FEAT-13 hand-off.
+    /// `TODO(FEAT-13-COMBAT)`: global feature-flag consumer (`ds:0x9be5f9..0x9be614`).
     pub feature_flags: u16,
-    /// Player state word.
-    /// `TODO(FEAT-11-06A)`: FEAT-11-06 / FEAT-13 hand-off.
+    /// Player state word (`[player+0x6660]`).
+    /// `TODO(FEAT-13-COMBAT)`: player state-word consumer.
     pub player_word_ee: u16,
     /// Candidate currency/container block.
     /// `TODO(FEAT-14-ATTRS)`: FEAT-14 currency UI hand-off.
     pub money_candidate: MoneyCandidate,
-    /// Stat dword. `TODO(FEAT-11-06A)`: nameplate; FEAT-14 stat panel.
+    /// Stat dword. `TODO(FEAT-14-ATTRS)`: FEAT-14 stat panel.
     pub stat_f9: u32,
-    /// Stat dword (net value of sequential writes). `TODO(FEAT-11-06A)`: nameplate; FEAT-14 stat panel.
+    /// Stat dword (net value of sequential writes). `TODO(FEAT-14-ATTRS)`: FEAT-14 stat panel.
     pub stat_d4: u32,
-    /// Stat dword (net value of sequential writes). `TODO(FEAT-11-06A)`: nameplate; FEAT-14 stat panel.
+    /// Stat dword (net value of sequential writes). `TODO(FEAT-14-ATTRS)`: FEAT-14 stat panel.
     pub stat_d8: u32,
 }
 
@@ -224,10 +224,10 @@ pub struct WorldEntity {
     pub template_id: u16,
     pub level: u16,
     /// Raw sex byte: wire `1 = male`, `2 = female`.
-    /// `TODO(FEAT-11-06A)`: consumed by the nameplate/pronoun layer.
+    /// Consumed by `player_visual::select_player_body` and `render_bridge::VisualRequestKey::from_entity`.
     pub sex: u8,
     /// Raw body-figure selector (0..=3).
-    /// `TODO(FEAT-11-06A)`: consumed by the paperdoll/model-selection layer.
+    /// Consumed by `player_visual::select_player_body` and `render_bridge::VisualRequestKey::from_entity`.
     pub figure: u8,
     pub kind: NpcKind,
     pub series: FiveElementSeries,
@@ -306,8 +306,7 @@ pub struct WorldEntity {
     ///
     /// Remains opaque to visibility culling (`visibility::evaluate_entity_visibility`).
     /// `TODO(FEAT-11-05D)`: unapplied camp flags handling.
-    /// `TODO(FEAT-11-06A)`: consume minimal sync flags in the relation layer.
-    /// `TODO(FEAT-11-06-09)`: audit any remaining render-pass/effect consumer.
+    /// `TODO(FEAT-13-BUFFS)`: audit remaining raw `min_flags` bits (`docs/evidence/npc-duration-and-cooldown-audit.md`).
     pub min_flags: NpcMinFlags,
     /// Subworld index (negative indicates detached).
     /// `TODO(FEAT-11-02B)`: detached subworld producer support.
@@ -320,20 +319,20 @@ pub struct WorldEntity {
     ///
     /// Hint `1` updates `stall_state` (`KNpc+0x2a8`); hint `2` updates `aux_33dc` (`KNpc+0x33dc`).
     /// Remains opaque to visibility culling (`visibility::evaluate_entity_visibility`).
-    /// `TODO(FEAT-11-06-09)`: audit remaining part/effect readers.
+    /// `TODO(FEAT-14-EQUIP)`: audit remaining hint cases beyond stall (`1`) and `aux_33dc` (`2`) (`docs/evidence/npc-duration-and-cooldown-audit.md`).
     pub doing_hint: u8,
     pub hint_value: u8,
     /// Auxiliary sync state word (`KNpc+0x33dc`, written under `0x25` hint `2` with `0x8000` flag).
     ///
     /// Remains opaque to visibility culling (`visibility::evaluate_entity_visibility`).
-    /// `TODO(FEAT-11-06-09)`: audit remaining part/effect readers.
+    /// `TODO(FEAT-14-EQUIP)`: part-pass floor `min_slot` under `entity_flags & 0x8000` (`0x004f7055`, `U-8-2`, `docs/evidence/npc-duration-and-cooldown-audit.md`).
     pub aux_33dc: u32,
     /// Initial command id and raw parameters from spawn sync.
     /// `TODO(FEAT-11-05I)`: command-specific parameter roles.
     pub initial_command_id: u8,
     pub initial_command_params: [i32; 5],
     /// Last skill id and level decoded from attack/skill command.
-    /// `TODO(FEAT-11-06A)`: consumed by combat/animation layer.
+    /// `TODO(FEAT-13-SKILLS)`: consumed by FEAT-13 combat/skill layer.
     pub last_skill_id: u16,
     pub last_skill_level: u8,
     /// Player normal sync tail mirror; replaced on each player sync packet.

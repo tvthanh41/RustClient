@@ -3,7 +3,7 @@
 //! Evidence (`z_unpacked.exe`, `docs/evidence/entity-visibility-resource-state.md`):
 //! - Writers: `0x25` `flags1` bit 3 (`0x004e4f3a..0x004e4ff0`), `0x6d` `bit28` (`0x004e4626..0x004e46dc`).
 //! - Resource ID `0x03a60102`: category `2`, variant `1`, effect ID `0x03a6` (`934`) -> `\Image\effect\sfx\其他\睡眠.3e`.
-//! - Public library API for `TASK-11-06-08` scene/effect assembly.
+//! - Consumed by `WorldRenderBridge::collect_scene` (`RenderFrame::local_sleep_effect_active`).
 
 use std::collections::HashMap;
 
@@ -38,7 +38,9 @@ pub enum PlayerSleepTransition {
 /// `0x004896c3`), preserved across same-ID `0x23` refreshes.
 /// `sleep_effect_active` is consumed by `WorldRenderBridge::collect_scene`
 /// (`RenderFrame::local_sleep_effect_active`).
-/// `TODO(FEAT-11-06-09)`: trace clear-side `KNpc+0x3914` world-value copy (`0x004eed00`, `U-8-1`).
+/// Clear-side `KNpc+0x3914` (`0x004eed00`) is a 2-tick `SendCommand` debounce stamp
+/// (`0x0049ec22`, `docs/evidence/npc-duration-and-cooldown-audit.md`), not a visual field;
+/// optional debounce wiring is tracked under `TODO(FEAT-13-COMBAT)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LocalPlayerEffectState {
     #[default]

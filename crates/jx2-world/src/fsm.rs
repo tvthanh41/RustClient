@@ -7,7 +7,9 @@ use jx2_render::LogicalAction;
 /// Default fallback action duration (18 ticks = 1.0 s at 18 TPS) used only when a command
 /// carries no explicit duration and no verified clip metadata was prepared.
 ///
-/// TODO(FEAT-11-06-09): confirm legacy frame scaling against concrete action entries.
+/// Legacy `+0x391c..+0x391e` (`0x004aa380`) is `ISkill` 3-phase leap timing
+/// (`docs/evidence/npc-duration-and-cooldown-audit.md`); skill-parameterized durations are
+/// tracked under `TODO(FEAT-13-SKILLS)`.
 pub const DEFAULT_UNLINKED_ACTION_FRAMES: u16 = 18;
 
 /// 29-state character finite state machine (`0..=28`).
