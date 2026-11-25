@@ -1,10 +1,13 @@
 //! `TASK-11-06-66`: generational visual cache, resource identity, bounded failure isolation,
 //! and independent duration preparation tests backed by real client PAKs.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use jx2_render::{CharacterBodyType, LogicalAction, RegionCoord};
+use jx2_render::{
+    read_vfs_gbk, AnimationSetFile, CharacterBodyType, LogicalAction, RegionCoord, ANI_EOF_SENTINEL,
+};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
     EntityVisualModel, NpcDoing, NpcKind, NpcTemplateTable, VisualRequestKey, WorldRenderBridge,
@@ -374,5 +377,260 @@ fn normal_npc_cold_load_and_fast_path_apply_resolved_speed_percent() {
             assert!((model.elapsed_ms - 150.0).abs() < 1e-3);
         }
         other => panic!("expected NormalNpc, got {other:?}"),
+    }
+}
+
+static OVERLAY_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+struct OverlayGuard {
+    root: PathBuf,
+}
+
+impl OverlayGuard {
+    fn new(tag: &str) -> Self {
+        let id = OVERLAY_COUNTER.fetch_add(1, Ordering::SeqCst);
+        let root =
+            std::env::temp_dir().join(format!("jx2_11_06_69_{tag}_{}_{id}", std::process::id()));
+        if root.exists() {
+            let _ = std::fs::remove_dir_all(&root);
+        }
+        std::fs::create_dir_all(&root).expect("overlay scratch dir");
+        Self { root }
+    }
+
+    fn path(&self) -> &Path {
+        &self.root
+    }
+}
+
+impl Drop for OverlayGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn overlay_vfs_with(
+    guard: &OverlayGuard,
+    virtual_path: &str,
+    bytes: &[u8],
+) -> Arc<VirtualFileSystem> {
+    let disk_path = virtual_path
+        .split(['/', '\\'])
+        .filter(|s| !s.is_empty())
+        .fold(guard.path().to_path_buf(), |p, s| p.join(s));
+    std::fs::create_dir_all(disk_path.parent().expect("overlay parent")).expect("overlay dirs");
+    std::fs::write(&disk_path, bytes).expect("overlay file");
+
+    let mut vfs = VirtualFileSystem::new(guard.path(), FindFileMode::DiskFirst);
+    for pak_name in ["settings_c.pak", "settings.pak", "image.pak"] {
+        let pak = PakArchive::open(Path::new(REAL_CLIENT_DIR).join("data").join(pak_name))
+            .unwrap_or_else(|e| panic!("TASK-11-06-69: overlay open {pak_name}: {e}"));
+        vfs.add_package(pak);
+    }
+    Arc::new(vfs)
+}
+
+fn read_u32_le(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+}
+
+struct ClipPatchOffsets {
+    interval_offset: usize,
+    first_matrix_offset: Option<usize>,
+}
+
+fn find_clip_patch_offsets(ani_bytes: &[u8], clip_name: &str) -> ClipPatchOffsets {
+    let parsed = AnimationSetFile::parse(ani_bytes).expect("real .ani parses");
+    let target_idx = parsed
+        .clips
+        .iter()
+        .position(|c| c.name == clip_name)
+        .unwrap_or_else(|| panic!("clip '{clip_name}' not found in .ani"));
+
+    let num_anims = read_u32_le(ani_bytes, 8) as usize;
+    let mut cursor = 12usize;
+    for clip_idx in 0..num_anims {
+        if clip_idx > 0
+            && cursor + 4 <= ani_bytes.len()
+            && read_u32_le(ani_bytes, cursor) == ANI_EOF_SENTINEL
+        {
+            break;
+        }
+        let anim_type = read_u32_le(ani_bytes, cursor);
+        cursor += 34;
+        match anim_type {
+            10 => {
+                let num_bones = read_u32_le(ani_bytes, cursor) as usize;
+                let num_frames = read_u32_le(ani_bytes, cursor + 4) as usize;
+                let interval_offset = cursor + 8;
+                let matrices_offset = cursor + 12 + num_bones * 30;
+                if clip_idx == target_idx {
+                    return ClipPatchOffsets {
+                        interval_offset,
+                        first_matrix_offset: (num_bones > 0 && num_frames > 0)
+                            .then_some(matrices_offset),
+                    };
+                }
+                cursor = matrices_offset + num_bones * num_frames * 64;
+            }
+            1 | 2 => {
+                let num_verts = read_u32_le(ani_bytes, cursor + 4) as usize;
+                let num_frames = read_u32_le(ani_bytes, cursor + 8) as usize;
+                let interval_offset = cursor + 12;
+                if clip_idx == target_idx {
+                    return ClipPatchOffsets {
+                        interval_offset,
+                        first_matrix_offset: None,
+                    };
+                }
+                cursor += 16 + num_verts * 4 + num_verts * num_frames * 12;
+            }
+            100 => {
+                let count1 = read_u32_le(ani_bytes, cursor) as usize;
+                let count2 = read_u32_le(ani_bytes, cursor + 4) as usize;
+                assert_ne!(
+                    clip_idx, target_idx,
+                    "clip '{clip_name}' cannot be aux track"
+                );
+                cursor += 8 + 16 + count1 * count2 * 8;
+            }
+            other => panic!("unexpected anim_type {other} in .ani"),
+        }
+    }
+    panic!("clip '{clip_name}' index {target_idx} not reached");
+}
+
+#[test]
+fn normal_npc_same_file_clip_switch_fast_path_reuses_model_without_reload() {
+    let vfs = real_vfs();
+    let mut bridge = WorldRenderBridge::new(Arc::clone(&vfs)).expect("bridge init");
+    let (mut world, _player_key) = setup_world_with_local_player(&vfs);
+
+    let npc_key = world
+        .spawn_from_setting_idx(0x6001, (4u32 << 16) | 1, Some(ACTIVE_MPS))
+        .expect("spawn wooden dummy npc");
+    assert_eq!(world.get(npc_key).expect("npc").npc_res_type, "木人桩");
+
+    // Advance 100.0ms in NpcDoing::Stand ("站立01").
+    bridge.advance_visuals(&world, 100.0);
+    match &bridge.get_visual(npc_key).expect("stand visual").model {
+        EntityVisualModel::NormalNpc { model, .. } => {
+            assert_eq!(model.active_clip.as_deref(), Some("站立01"));
+            assert!((model.elapsed_ms - 100.0).abs() < 1e-3);
+        }
+        other => panic!("expected NormalNpc, got {other:?}"),
+    }
+
+    let attempts_before = bridge.load_attempts_total();
+
+    // Switch doing = NpcDoing::Hurt ("被击01") -> fast path switches clip without reload,
+    // resetting elapsed_ms on switch and advancing once by 16.0ms.
+    world.get_mut(npc_key).expect("npc").doing = NpcDoing::Hurt;
+    bridge.advance_visuals(&world, 16.0);
+    assert_eq!(bridge.load_attempts_total(), attempts_before);
+    match &bridge.get_visual(npc_key).expect("hurt visual").model {
+        EntityVisualModel::NormalNpc { model, .. } => {
+            assert_eq!(model.active_clip.as_deref(), Some("被击01"));
+            assert!((model.elapsed_ms - 16.0).abs() < 1e-3);
+        }
+        other => panic!("expected NormalNpc, got {other:?}"),
+    }
+
+    // Switch doing = NpcDoing::None (NormalStand, "站立01") -> switches clip via fast path.
+    world.get_mut(npc_key).expect("npc").doing = NpcDoing::None;
+    bridge.advance_visuals(&world, 20.0);
+    assert_eq!(bridge.load_attempts_total(), attempts_before);
+    match &bridge.get_visual(npc_key).expect("none visual").model {
+        EntityVisualModel::NormalNpc { model, .. } => {
+            assert_eq!(model.active_clip.as_deref(), Some("站立01"));
+            assert!((model.elapsed_ms - 20.0).abs() < 1e-3);
+        }
+        other => panic!("expected NormalNpc, got {other:?}"),
+    }
+
+    // Switch doing = NpcDoing::Stand (same LogicalAction::NormalStand, "站立01") ->
+    // clip does not change and elapsed_ms is preserved across the transition.
+    world.get_mut(npc_key).expect("npc").doing = NpcDoing::Stand;
+    bridge.advance_visuals(&world, 10.0);
+    assert_eq!(bridge.load_attempts_total(), attempts_before);
+    match &bridge.get_visual(npc_key).expect("stand again").model {
+        EntityVisualModel::NormalNpc { model, .. } => {
+            assert_eq!(model.active_clip.as_deref(), Some("站立01"));
+            assert!((model.elapsed_ms - 30.0).abs() < 1e-3);
+        }
+        other => panic!("expected NormalNpc, got {other:?}"),
+    }
+}
+
+#[test]
+fn normal_npc_fast_path_rejects_invalid_clip_and_evicts_stale_visual() {
+    let base_vfs = real_vfs();
+    let ani_path = r"\image\enemy\001\001a.Ani";
+    let base_ani_bytes = read_vfs_gbk(&base_vfs, ani_path).expect("read real 001a.Ani");
+    let offsets = find_clip_patch_offsets(&base_ani_bytes, "被击01");
+
+    // Case 1: zero frame_interval on "被击01" (fails clip duration validation on fast path).
+    let mut zero_interval_bytes = base_ani_bytes.clone();
+    zero_interval_bytes[offsets.interval_offset..offsets.interval_offset + 4]
+        .copy_from_slice(&0.0f32.to_le_bytes());
+    let zero_parsed =
+        AnimationSetFile::parse(&zero_interval_bytes).expect("zero-interval .ani parses");
+    assert_eq!(
+        zero_parsed
+            .find_clip("被击01")
+            .expect("hurt clip")
+            .total_duration_ms(),
+        0.0
+    );
+
+    // Case 2: NaN bone matrix on "被击01" (passes duration check, fails pose validation on fast path).
+    let matrix_offset = offsets
+        .first_matrix_offset
+        .expect("木人桩 被击01 must be skeletal with non-zero bones/frames");
+    let mut nan_pose_bytes = base_ani_bytes;
+    nan_pose_bytes[matrix_offset..matrix_offset + 4].copy_from_slice(&f32::NAN.to_le_bytes());
+    assert!(AnimationSetFile::parse(&nan_pose_bytes).is_ok());
+
+    for (tag, patched_bytes) in [
+        ("zero_interval", zero_interval_bytes),
+        ("nan_pose", nan_pose_bytes),
+    ] {
+        let guard = OverlayGuard::new(tag);
+        let vfs = overlay_vfs_with(&guard, ani_path, &patched_bytes);
+        let mut bridge = WorldRenderBridge::new(Arc::clone(&vfs)).expect("bridge init");
+        let (mut world, _player_key) = setup_world_with_local_player(&vfs);
+
+        let npc_key = world
+            .spawn_from_setting_idx(0x6002, (4u32 << 16) | 1, Some(ACTIVE_MPS))
+            .expect("spawn wooden dummy npc");
+
+        // Load in NpcDoing::Stand ("站立01" remains valid).
+        bridge.advance_visuals(&world, 16.0);
+        assert!(
+            bridge.get_visual(npc_key).is_some(),
+            "{tag}: initial Stand visual must load"
+        );
+
+        // Switch to NpcDoing::Hurt ("被击01" is invalid): fast path must reject,
+        // fall through to npc_cache.load_model, evict stale visual, and record bounded failure.
+        world.get_mut(npc_key).expect("npc").doing = NpcDoing::Hurt;
+        bridge.advance_visuals(&world, 16.0);
+
+        assert!(
+            bridge.get_visual(npc_key).is_none(),
+            "{tag}: stale visual must be evicted when fast path rejects invalid clip"
+        );
+        let failure = bridge
+            .failure_for(npc_key)
+            .unwrap_or_else(|| panic!("{tag}: expected FailedVisualEntry"));
+        assert_eq!(failure.attempts, MAX_VISUAL_LOAD_ATTEMPTS);
+
+        let attempts_after_failure = bridge.load_attempts_total();
+        bridge.advance_visuals(&world, 16.0);
+        assert_eq!(
+            bridge.load_attempts_total(),
+            attempts_after_failure,
+            "{tag}: bounded failure must suppress repeated reload attempts"
+        );
     }
 }

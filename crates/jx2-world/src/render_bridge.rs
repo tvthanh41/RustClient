@@ -24,6 +24,7 @@ use crate::visual_action::{
     set_model_clip_if_changed,
 };
 use crate::visual_resources::{load_npc_registry, NpcVisualCache};
+use crate::visual_validation::pose_nonfinite_reason;
 use crate::world::WorldState;
 
 /// Maximum load attempts per unchanged failed visual identity before suppressing retries/logs.
@@ -221,19 +222,29 @@ impl WorldRenderBridge {
                         let same_files = resolved.mesh_path == *mesh_path
                             && resolved.mtl_path == *mtl_path
                             && resolved.ani_path == *ani_path;
-                        let has_clip = model
+                        let clip_valid = model
                             .anim_set
                             .as_ref()
                             .and_then(|anim| anim.find_clip(&resolved.clip_name))
-                            .is_some();
-                        if same_files && has_clip {
-                            model.speed_percent = resolved.speed_percent as f32;
-                            set_model_clip_if_changed(model, &resolved.clip_name);
-                            instance.scale_pct =
-                                sanitize_scale_pct(resolved.scale, DEFAULT_NPC_SCALE_PCT);
-                            instance.request_key = request_key;
-                            self.failures.remove(&key);
-                            continue;
+                            .is_some_and(|clip| {
+                                let duration = clip.total_duration_ms();
+                                duration.is_finite() && duration > 0.0
+                            });
+                        if same_files && clip_valid {
+                            let mut candidate = model.clone();
+                            candidate.speed_percent = resolved.speed_percent as f32;
+                            set_model_clip_if_changed(&mut candidate, &resolved.clip_name);
+                            let pose = candidate.evaluate_pose();
+                            let pose_valid = pose.bone_palette.len() == candidate.mesh.bone_count()
+                                && pose_nonfinite_reason(&pose).is_none();
+                            if pose_valid {
+                                *model = candidate;
+                                instance.scale_pct =
+                                    sanitize_scale_pct(resolved.scale, DEFAULT_NPC_SCALE_PCT);
+                                instance.request_key = request_key;
+                                self.failures.remove(&key);
+                                continue;
+                            }
                         }
                     }
                 }
