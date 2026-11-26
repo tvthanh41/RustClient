@@ -52,3 +52,22 @@
 | Wall-follow entry (`m_nFindState == 0`, blocked) | 1. Calls `KSubWorld::TestBarrier(dest_x, dest_y)` (`0x00553980`); if destination cell is blocked AND distance `< 64` MPS (`0x40`), returns `0` (stop).<br>2. Quantizes desired direction to 8-dir `((dir + 4) >> 3) & 7`, probes `0`, then alternating `+i` (`side=1`) and `-i` (`side=0`) for `i = 1..=3` (converting 8-dir index back to `dir64 = d8 * 8`).<br>3. On first clear direction, sets `m_nFindState = 1`, `m_nFindTimer = 0`, `m_nPathSide = side`. |
 | Wall-follow continuation (`m_nFindState != 0`) | 1. If `m_nFindTimer++ >= 90` (`0x5a` ticks = 5.0 s at 18 TPS), stops and returns `0`.<br>2. First probes continuing `cur_dir`; if blocked, sweeps 4 candidate directions along `m_nPathSide`. |
 | `0x005b0ea0..0x005b10c0` LOS ray-march | Steps `31` MPS (`0x1f`) up to `100` steps (`0x64`), treating `0` (`NULL`) and `4` (`COLLISION_NPC`) as passable. |
+
+---
+
+## 2026-11-26 Addendum — Exact `KFindPath` Fields, `attr 0xa8` vs `attr 0xc1`, and `has_direct_los`
+
+- **Used by:** `TASK-12-02-01`, `TASK-12-02-02`, `TASK-12-02-03`
+- **Confidence:** `observed` (`objdump -d -M intel` on `z_unpacked.exe` at `0x004a60f0..0x004a61b0` and `0x005b05f0..0x005b0f9d`)
+
+1. **Root / immobilize attribute (`0x004a60f9..0x004a6119`):** `OnDoing[1]` queries `KAttribute` index `0xa8` (`168`) `& 2` via `0x00421fc0`. This is **not** `WorldEntity::attr_c1` (`0xc1` = `193`, concealment/visibility in `visibility.rs` and `sync.rs`).
+2. **`KFindPath` state fields (`KNpc+0xd4`, `0x005b0610..0x005b065e`):**
+   - `+0x0c`: `m_nFindTimer` (reset to `0` on arrival, wall-follow entry, or wall-follow abort; incremented up to `0x5a` = `90` in continuation).
+   - `+0x10`: `m_nFindState` (`0` = direct, `1` = wall-following).
+   - `+0x14`: `m_nPathSide` (`0` = left/`-i`, `1` = right/`+i`).
+   - `+0x18`: `m_nFindTimes` (retry counter in wall-follow entry: incremented at `0x005b07d9`; if `> 1`, resets to `0` and returns `0`; reset to `0` on `< 16` arrival or `< 64` blocked-goal abort).
+3. **`KFindPath::GetDir` exact branches (`0x005b0670..0x005b0c5f`):**
+   - Direct step `TestBarrierMin` returning `0xff` (`UnloadedRegion`) immediately returns `-1` (`0x005b0744`).
+   - Wall-follow entry (`m_nFindState == 0`) first probes `i = 0` (`d0 = quantize_dir8(want_dir) * 8`) at `0x005b0802..0x005b08c1`, choosing `m_nPathSide = 0` when `(d0 < want_dir && want_dir - d0 <= 4) || (d0 > want_dir && d0 - want_dir >= 60)` else `1`, before probing alternating `+i` / `-i` for `i in 1..4`.
+   - Wall-follow continuation (`m_nFindState != 0`) probes `cur_dir`, then sweeps `start_i..4` along `m_nPathSide` (`start_i` is `1` when `path_side == 1 && prefers_left` or `path_side == 0 && !prefers_left`, else `0`; `0x005b0a72..0x005b0c2c`), and resets `m_nFindState = 0`, `m_nFindTimer = 0` if all probes fail.
+4. **LOS ray-march (`0x005b0ea0..0x005b0f9d` vs `0x005b0fa0..0x005b10c0`):** `0x005b0ea0..0x005b0f9d` is the 2-arg LOS check allowing `0` (`Clear`) and `4` (`JumpFly`/`COLLISION_NPC`) up to `100` steps of `31` MPS and returning `true` when `CheckDistance(..., 31)` becomes false (`dist < 31` MPS). `0x005b0fa0..0x005b10c0` is a separate 3-arg variant matching a specific `nWaitBarrier` code.
