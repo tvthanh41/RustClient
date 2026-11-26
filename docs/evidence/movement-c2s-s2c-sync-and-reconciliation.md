@@ -1,0 +1,48 @@
+# Evidence: Movement C2S/S2C Sync & Position Reconciliation
+
+- **Binaries:**
+  - `z_unpacked.exe` — 19,681,280 bytes — SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e` (JX2-VIP-2022 repack, unpacked from Enigma)
+  - `SO2GameSvrD_unpacked.bin` — x86-64 ELF (`LOAD0` vaddr `0x400000`)
+- **Date:** 2026-11-26
+- **Confidence:** `observed` (client + server disassembly)
+- **Reproduce:** `objdump -d -M intel --start-address=0x005078d0 --stop-address=0x00507ac4 C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe`, `objdump -d -M intel --start-address=0x004e4c30 --stop-address=0x004e4ea5 C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe`, and `objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x00663bd4 --stop-address=0x00663dd0 D:/Games/Volam/Dev2021/GameServer2021/SO2GameSvrD_unpacked.bin`
+- **Used by:** TASK-12-04, TASK-12-05
+
+---
+
+## 1. `KNpc::SendClientCommand` (`0x0049d170..0x0049eb6d`)
+
+1. Stamps `KNpc+0x3914 = m_nLoopRate` (`0x0049d226`; paired with 2-tick debounce at `0x004eed00`).
+2. Jump table `0x0049eb70` dispatches commands `1..=20`. Command `2` (`MoveTo`) at `0x0049d35b` checks blocking doing states (`2, 5, 7, 8, 9, 0xa, 0xb, 0xd, 0xe, 0xf, 0x10, 0x11, 0x15, 0x1b`), `attr 0xc2 & 1`, and `(attr 0xa8 >> 6) == 2`.
+3. Cancels active `KPlayerAutoMove` (`0x005068d0` on global `0x00b80e78` at `0x0049d678`) before invoking local prediction `0x004a40f0`.
+4. At `0x0049eb11..0x0049eb51`, when `IsPlayer() == 1 && bFromServer == 0`, calls `0x00507a00` (`C2S 0x24`).
+
+---
+
+## 2. Outbound C2S Movement Packets (Client <-> Server Cross-Verified)
+
+| Opcode | Name | Client VA | Server VA | Wire Size & Layout | Callers / Server Action |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `0x24` | `C2S_NpcImmedCommandSync` | `0x00507a00` | `0x00663d08` | **18 bytes** fixed: `+0x00 = 0x24` (`u8`), `+0x01..+0x05 = u32` padding (unwritten by client; ignored by server), `+0x05 = cmd` (`u8`), `+0x06 = param_x` (`i32`), `+0x0a = param_y` (`i32`), `+0x0e = param_z` (`i32`) | Called by `SendClientCommand` (`0x0049eb4c`) for immediate `MoveTo` (`cmd = 2`). Server forwards to `KNpc::SendImmedCommand` (`0x5ab1b0`). |
+| `0x23` | `C2S_NpcCommandSync` | `0x005078d0` | `0x00663bd4` | **18 bytes** (`wLength = 0x11`) when `cmd != 3`; **26 bytes** (`wLength = 0x19`) when `cmd == 3` (`Attack`): `+0x00 = 0x23`, `+0x01..+0x05 = wLength` (`i32`), `+0x05 = cmd` (`u8`), `+0x06..+0x12 = param_x/y/z`, optional `+0x12..+0x1a = param4/5` | Callers: `0x4a028b`, `0x4a0356`, `0x4a04f1` (queued chase-move `cmd = 2`, `param_z = [subworld+0x20]`), `0x4a086a`. Server ignores `cmd == 0x1a`, masks `param_z &= 0xFFFF` for `cmd == 2` (`0x00663cab`), calls `KNpc::SendCommand` (`0x5aca52`). |
+
+**Existing Rust Protocol Defect (`crates/jx2-protocol/src/npc.rs::C2sNpcCommandSync`):** Currently encodes `26` bytes (`w_length = 25`) for all `cmd_kind` values, whereas `z_unpacked.exe` (`0x0050793e..0x005079a2`) emits `18` bytes (`w_length = 17`) whenever `cmd != 3` (`Attack`). Note: both `C2sNpcCommandSync` and `S2cNpcCommandSync` decode `w_length` dynamically, so fixing `C2sNpcCommandSync::w_length` and `EncodePacket` aligns wire length with the original client.
+
+---
+
+## 3. Inbound `S2C 0x25` (`NpcPosMinSync`) Position Reconciliation (`0x004e47b0..0x004e50d6`)
+
+| Target Entity | Max Axis Delta `max(\|dx\|, \|dy\|)` | Extra Gates | Legacy Client Action |
+| :--- | :---: | :--- | :--- |
+| Remote entity (`0x004e4c3a..0x004e4d96`) | `> 200` MPS | `\|\| m_RegionIndex < 0 \|\| (flags & 0x10) \|\| (attr_c1 & 8)` | Hard snap via `0x0050f2e0`; clears flag `0x10`. |
+| Remote entity (`0x004e4c3a..0x004e4d96`) | `51..=200` MPS | `IsDoing(0)` (`Stand`/`None`) | Dispatches `SendCommand(2, server_x, server_y)` to walk smoothly. |
+| Remote entity (`0x004e4c3a..0x004e4d96`) | `<= 50` MPS | `—` | Ignored (no snap or walk issued). |
+| Local player (`0x004e4d9b..0x004e4e9d`) | `> 400` MPS | `\|\| m_RegionIndex < 0 \|\| (flags & 0x10) \|\| (attr_c1 & 8)` | Hard snap via `0x0050f2e0` (reloads region via `0x005541f0` if unloaded); clears flag `0x10`. |
+| Local player (`0x004e4d9b..0x004e4e9d`) | `<= 400` MPS | `—` | No simulation-layer correction in legacy client. `crates/jx2-world/src/sync.rs` already implements the exact gates above; `jx2-nav` adds non-destructive visual LERP decay on top without mutating `MapCellCoord`. |
+
+---
+
+## 4. Audit Correction: `S2C 0x60..0x63` Are Not Movement Sync Packets
+
+- Earlier planning notes in `docs/features/FEAT-12-MOVEMENT-AND-PATHFINDING.md` listed `S2C 0x60` (`NpcWalkSync`, 14B) and `0x61..0x63`.
+- Verified in `z_unpacked.exe`: `S2C 0x60` (`0x004eb830`, `g_nProtocolSize[0x60] = 5` bytes) synchronizes `m_nLoopRate` (`[world+0x36d2d0]` / `+0x36d2d4`), and `S2C 0x61..0x63` are variable-length (`-1`) non-movement packets. All runtime movement synchronization arrives via `S2C 0x25` (`NpcPosMinSync`), `S2C 0x26` (`NpcCommandSync`), and `S2C 0x27` (`NpcSecondarySync`).
