@@ -828,10 +828,12 @@ impl WorldState {
     }
 
     /// Returns the transient lifetime in simulation ticks assigned by the `0x40`
-    /// `S2C_NpcSyncWithoutPos` handler (`duration_s * 18`, `[npc+0x38e0]`).
+    /// `S2C_NpcSyncWithoutPos` handler (`duration_s * 18`, `KNpc+0x38e0`).
     ///
-    /// `None` when `dw_id` is unknown. Task-11-07 consumes this to expire transient
-    /// entities; `0` means "no pending transient lifetime".
+    /// `None` when `dw_id` is unknown; `0` means no pending transient lifetime.
+    /// `KNpc::Activate` (`0x0049c690`) has no client-side expiry reader for `+0x38e0`
+    /// (`docs/evidence/world-tick-activation-and-guard.md` claim 8); server `0x29`
+    /// (`S2C_NpcRemoveSync`) remains authoritative for despawning.
     pub fn entity_duration_ticks(&self, dw_id: u32) -> Option<u32> {
         let key = self.by_dw_id.get(&dw_id).copied()?;
         self.entities.get(key).map(|entity| entity.duration_ticks)
@@ -1086,5 +1088,59 @@ impl WorldState {
             }
             Ok(())
         }
+    }
+
+    /// Executes one 18 TPS activation pass across the active 3x3 region window
+    /// (`KSubWorld::Activate` `0x00553640` -> `KRegion::Activate` `0x005addb0` ->
+    /// `KNpc::Activate` `0x0049c690`).
+    ///
+    /// - Activates the live local player once first when it resides in an active region.
+    /// - Iterates `subworld.active_window` in slot order, snapshotting each region's entity
+    ///   list upon visiting that slot so cross-region handovers cannot corrupt iteration.
+    /// - Checks `entity.last_active_tick == Some(loop_rate)` (`KNpc+0x3918`, `0x0049c6a8`)
+    ///   and stamps `Some(loop_rate)` **before** [`Self::step_entity_fsm`] (`0x0049c71a`),
+    ///   preventing double-ticking when an entity crosses into a later region slot.
+    /// - Ignores non-fatal per-entity `RegionNotActive` stops (the entity has already
+    ///   transitioned to `Stand`) so sibling entities continue activating.
+    /// - Public library API consumed by `WorldSimulation::step_ticks` (`TASK-11-07-02`).
+    pub fn step_single_tick(&mut self, loop_rate: u64) {
+        if let Some(local_key) = self.local_player {
+            let local_active = self
+                .entities
+                .get(local_key)
+                .is_some_and(|e| self.subworld.is_region_active(e.spatial.region));
+            if local_active {
+                self.activate_entity_once(local_key, loop_rate);
+            }
+        }
+
+        let active_slots: Vec<usize> = self
+            .subworld
+            .active_window
+            .iter()
+            .flatten()
+            .copied()
+            .collect();
+
+        for slot in active_slots {
+            let keys: Vec<EntityKey> = match self.subworld.pool[slot].as_ref() {
+                Some(reg) => reg.entities.clone(),
+                None => continue,
+            };
+            for key in keys {
+                self.activate_entity_once(key, loop_rate);
+            }
+        }
+    }
+
+    fn activate_entity_once(&mut self, key: EntityKey, loop_rate: u64) {
+        let Some(entity) = self.entities.get_mut(key) else {
+            return;
+        };
+        if entity.last_active_tick == Some(loop_rate) {
+            return;
+        }
+        entity.last_active_tick = Some(loop_rate);
+        let _ = self.step_entity_fsm(key);
     }
 }
