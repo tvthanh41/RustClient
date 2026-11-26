@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 10 | 7 | 0 | 3 |
+| 13 | 7 | 0 | 6 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -16,7 +16,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | :--- | :--- | :--- | :--- |
 | [TASK-12-01](Task-12-01.md) | Fix obstacle bitmask decoding and create jx2-nav ObstacleGrid (parent plan) | None | [x] Completed |
 | [TASK-12-02](Task-12-02.md) | Implement KFindPath local obstacle avoidance and world tick integration (parent plan) | TASK-12-01 | [x] Completed |
-| [TASK-12-03](Task-12-03.md) | Implement 8-dir A* pathfinder, DDA smoothing, and AutoMoveController | TASK-12-01 | [ ] Planned |
+| [TASK-12-03](Task-12-03.md) | Implement 8-dir A* pathfinder, DDA smoothing, and AutoMoveController (parent plan) | TASK-12-01 | [ ] Planned |
 | [TASK-12-04](Task-12-04.md) | Wire click-to-move input, C2S 0x24/0x23 emission, and local prediction | TASK-12-02, TASK-12-03 | [ ] Planned |
 | [TASK-12-05](Task-12-05.md) | Implement smooth visual position reconciliation and E2E seam tests | TASK-12-04 | [ ] Planned |
 
@@ -34,3 +34,11 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-12-02-01](Task-12-02-01.md) | Move 64-dir trig to jx2-nav and implement LocalPathFinder + has_direct_los | TASK-12-01 | [x] Completed |
 | [TASK-12-02-02](Task-12-02-02.md) | Implement EntityOccupancyQuery for KSubWorld and move_multi_step_with_avoidance in jx2-world | TASK-12-02-01 | [x] Completed |
 | [TASK-12-02-03](Task-12-02-03.md) | Wire LocalPathFinder, ObstacleGrid, and immobilize_root into WorldEntity & WorldState::step_entity_fsm | TASK-12-02-02 | [x] Completed |
+
+## Task-12-03 sub-tasks
+
+| Task | Title | Depends on | Status |
+| :--- | :--- | :--- | :--- |
+| [TASK-12-03-01](Task-12-03-01.md) | Add NavError pathfinding variants, ObstacleGrid grid helpers, and AStarPathfinder | TASK-12-01 | [ ] Planned |
+| [TASK-12-03-02](Task-12-03-02.md) | Implement grid-cell/MPS coordinate helpers, DDA LOS, and [32, 16, 8, 4, 2] smoother | TASK-12-03-01 | [ ] Planned |
+| [TASK-12-03-03](Task-12-03-03.md) | Implement same-map AutoMoveController with 32-waypoint chunking and stuck handling | TASK-12-03-02 | [ ] Planned |
