@@ -1,0 +1,14 @@
+[package]
+name = "jx2-nav"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Obstacle grid, local avoidance, A* pathfinding, and position reconciliation for JX2 Client"
+
+[dependencies]
+thiserror = "2.0"
+jx2-render = { path = "../jx2-render" }
+
+[dev-dependencies]
+jx2-vfs = { path = "../jx2-vfs" }
