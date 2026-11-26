@@ -122,11 +122,14 @@ fn test_real_active_region_grid_lifecycle() {
     let mps_in_bounds = WorldMpsCoord::new(90 * 512 + 16, 92 * 1024 + 16, 0);
     let obs = grid.get_obstacle_at_mps(mps_in_bounds);
     let reg_90_92 = grid.get_region(RegionCoord::new(90, 92)).unwrap();
-    assert_eq!(obs, reg_90_92.get_obstacle(0, 0));
+    assert_eq!(obs, reg_90_92.get_obstacle_at_subcell(0, 0, 16, 16));
 
     // Ngoài biên bản đồ
     let mps_out_bounds = WorldMpsCoord::new(0, 0, 0);
-    assert_eq!(grid.get_obstacle_at_mps(mps_out_bounds), ObstacleKind::Full);
+    assert_eq!(
+        grid.get_obstacle_at_mps(mps_out_bounds),
+        ObstacleKind::Normal
+    );
     assert_eq!(grid.get_raw_obstacle_at_mps(mps_out_bounds), 1);
     assert_eq!(grid.get_trap_at_mps(mps_out_bounds), None);
 }

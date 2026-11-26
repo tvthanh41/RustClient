@@ -1,5 +1,5 @@
 use jx2_render::coords::RegionCoord;
-use jx2_render::map_data::{MapList, RegionData, WorFile};
+use jx2_render::map_data::{MapList, ObstacleKind, ObstacleShape, RegionData, WorFile};
 use jx2_vfs::{hash_bytes, PakArchive};
 use std::path::Path;
 
@@ -183,4 +183,92 @@ fn test_compare_client_server_region_obstacles() {
             "Traps mismatch at region ({rx}, {ry})"
         );
     }
+}
+
+#[test]
+fn test_real_quanzhou_obstacle_bitmask_decoding() {
+    if !Path::new(MAPS_PAK_PATH).exists() {
+        eprintln!("Skipping test because PAK not found: {MAPS_PAK_PATH}");
+        return;
+    }
+
+    let pak = PakArchive::open(MAPS_PAK_PATH).expect("open maps.pak");
+    let raw_map_list = pak
+        .read_file(r"\maps\map_list.ini")
+        .expect("read map_list.ini");
+    let map_list = MapList::parse(&raw_map_list).expect("parse map_list.ini");
+    let qz = map_list.get(100).expect("Map 100 (Quanzhou)");
+
+    let raw_wor = pak
+        .read_file_by_hash(hash_bytes(&qz.wor_file_path_bytes()))
+        .expect("read Quanzhou .wor");
+    let wor = WorFile::parse(&raw_wor).expect("parse Quanzhou .wor");
+
+    let mut non_zero_cells = 0usize;
+    let mut triangle_checked = false;
+
+    for rx in wor.rect_left..=wor.rect_right {
+        for ry in wor.rect_top..=wor.rect_bottom {
+            let path = qz.region_c_path_bytes(rx, ry);
+            let h = hash_bytes(&path);
+            if !pak.contains_hash(h) {
+                continue;
+            }
+            let raw_reg = pak.read_file_by_hash(h).expect("read Region_C.dat");
+            let reg =
+                RegionData::parse(RegionCoord::new(rx, ry), &raw_reg).expect("parse Region_C");
+
+            for x in 0..16 {
+                for y in 0..32 {
+                    let raw = reg.obstacles[x][y];
+                    if raw == 0 {
+                        continue;
+                    }
+                    non_zero_cells += 1;
+
+                    let n_kind = (raw >> 4) & 0x0F;
+                    assert!(
+                        n_kind <= 5,
+                        "Unexpected nKind={n_kind} (raw=0x{raw:08x}) at ({rx},{ry}) cell ({x},{y})"
+                    );
+
+                    let kind = ObstacleKind::from_raw(raw);
+                    assert!(
+                        !matches!(kind, ObstacleKind::Other(_)),
+                        "Unexpected ObstacleKind::Other for raw=0x{raw:08x} at ({rx},{ry}) cell ({x},{y})"
+                    );
+
+                    if (2..=5).contains(&n_kind) {
+                        let shape = ObstacleShape::from_raw(raw);
+                        let (blocked_corner, open_corner) = match shape {
+                            ObstacleShape::LeftTop => ((0, 0), (31, 31)),
+                            ObstacleShape::RightTop => ((31, 0), (0, 31)),
+                            ObstacleShape::LeftBottom => ((0, 31), (31, 0)),
+                            ObstacleShape::RightBottom => ((31, 31), (0, 0)),
+                            ObstacleShape::Full => unreachable!(),
+                        };
+
+                        assert_eq!(
+                            reg.get_obstacle_at_subcell(x, y, blocked_corner.0, blocked_corner.1),
+                            kind
+                        );
+                        assert_eq!(
+                            reg.get_obstacle_at_subcell(x, y, open_corner.0, open_corner.1),
+                            ObstacleKind::None
+                        );
+                        triangle_checked = true;
+                    }
+                }
+            }
+        }
+    }
+
+    assert!(
+        non_zero_cells > 0,
+        "Expected non-zero obstacle cells in Map 100"
+    );
+    assert!(
+        triangle_checked,
+        "Expected at least one triangle obstacle cell (nKind 2..=5) in Map 100"
+    );
 }

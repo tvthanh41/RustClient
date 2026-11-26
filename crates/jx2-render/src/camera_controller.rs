@@ -191,8 +191,7 @@ impl CameraController {
         let obstacle = grid.get_obstacle_at_mps(world_mps);
         let trap_script_id = grid.get_trap_at_mps(world_mps).unwrap_or(0);
 
-        let is_walkable =
-            grid.wor().contains_region(map_cell.region) && obstacle == ObstacleKind::None;
+        let is_walkable = grid.wor().contains_region(map_cell.region) && obstacle.is_walkable();
 
         MapPickResult {
             screen,

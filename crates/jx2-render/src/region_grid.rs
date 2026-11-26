@@ -9,7 +9,7 @@
 use jx2_vfs::{hash_bytes, VfsError, VirtualFileSystem};
 use std::collections::HashMap;
 
-use crate::coords::{mps_to_map, RegionCoord, WorldMpsCoord};
+use crate::coords::{mps_to_map, RegionCoord, WorldMpsCoord, SUBCELL_FIXED_SHIFT};
 use crate::error::RenderError;
 use crate::map_data::{MapListEntry, ObstacleKind, RegionData, WorFile};
 
@@ -279,24 +279,31 @@ impl ActiveRegionGrid {
 
     /// Queries the obstacle flag for a continuous World Map Pixel Space coordinate.
     ///
-    /// Returns `ObstacleKind::Full` for coordinates outside map bounds or unloaded regions.
+    /// Returns `ObstacleKind::Normal` for coordinates outside map bounds or unloaded regions.
     pub fn get_obstacle_at_mps(&self, mps: WorldMpsCoord) -> ObstacleKind {
         let cell_coord = mps_to_map(mps);
         if !self.wor.contains_region(cell_coord.region) {
-            return ObstacleKind::Full;
+            return ObstacleKind::Normal;
         }
 
         match self.cache.get(&cell_coord.region) {
             Some(region) => {
-                region.get_obstacle(cell_coord.cell_x as usize, cell_coord.cell_y as usize)
+                let off_x = cell_coord.dx_fixed >> SUBCELL_FIXED_SHIFT;
+                let off_y = cell_coord.dy_fixed >> SUBCELL_FIXED_SHIFT;
+                region.get_obstacle_at_subcell(
+                    cell_coord.cell_x as usize,
+                    cell_coord.cell_y as usize,
+                    off_x,
+                    off_y,
+                )
             }
-            None => ObstacleKind::Full,
+            None => ObstacleKind::Normal,
         }
     }
 
     /// Queries the raw integer obstacle value for a continuous World Map Pixel Space coordinate.
     ///
-    /// Returns `1` (`ObstacleKind::Full`) for coordinates outside map bounds.
+    /// Returns `1` (`ObstacleKind::Normal`) for coordinates outside map bounds.
     pub fn get_raw_obstacle_at_mps(&self, mps: WorldMpsCoord) -> i32 {
         let cell_coord = mps_to_map(mps);
         if !self.wor.contains_region(cell_coord.region) {
@@ -375,9 +382,33 @@ mod tests {
 
         // Out of bounds MPS: region 50, 50
         let outside_mps = WorldMpsCoord::new(50 * 512, 50 * 1024, 0);
-        assert_eq!(grid.get_obstacle_at_mps(outside_mps), ObstacleKind::Full);
+        assert_eq!(grid.get_obstacle_at_mps(outside_mps), ObstacleKind::Normal);
         assert_eq!(grid.get_raw_obstacle_at_mps(outside_mps), 1);
         assert_eq!(grid.get_trap_at_mps(outside_mps), None);
+    }
+
+    #[test]
+    fn test_obstacle_at_mps_subcell_left_top_triangle() {
+        let wor = sample_wor();
+        let mut grid = ActiveRegionGrid::with_wor(100, b"test".to_vec(), wor);
+        let coord = RegionCoord::new(80, 86);
+        let mut region = RegionData::empty(coord);
+        region.is_empty = false;
+        region.obstacles[0][0] = 0x21; // LeftTop + Normal
+        grid.insert_region_for_testing(region);
+
+        let base_x = 80 * 512;
+        let base_y = 86 * 1024;
+        // Blocked half: (0, 0) -> 0 + 0 <= 32
+        assert_eq!(
+            grid.get_obstacle_at_mps(WorldMpsCoord::new(base_x, base_y, 0)),
+            ObstacleKind::Normal
+        );
+        // Open half: (31, 31) -> 31 + 31 > 32
+        assert_eq!(
+            grid.get_obstacle_at_mps(WorldMpsCoord::new(base_x + 31, base_y + 31, 0)),
+            ObstacleKind::None
+        );
     }
 
     #[test]

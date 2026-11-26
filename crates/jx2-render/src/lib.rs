@@ -51,8 +51,8 @@ pub use fx::{
     EXTENDED_3E_HEADER_SIZE, MIN_3E_HEADER_SIZE,
 };
 pub use map_data::{
-    BuildinObjectRef, GroundObjectRef, GroundTileRef, MapList, MapListEntry, ObstacleKind,
-    RegionData, TrapCell, WorFile,
+    decode_raw_obstacle_at_subcell, BuildinObjectRef, GroundObjectRef, GroundTileRef, MapList,
+    MapListEntry, ObstacleKind, ObstacleShape, RegionData, TrapCell, WorFile,
 };
 pub use material::{
     candidate_texture_virtual_paths, extract_filename, resolve_texture_virtual_path, D3dMaterial,

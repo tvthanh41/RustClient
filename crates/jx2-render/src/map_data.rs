@@ -337,50 +337,117 @@ impl WorFile {
     }
 }
 
-/// Classification of cell obstacle flags for navigation and combat.
+/// Sub-cell diagonal geometry (`nKind = (raw >> 4) & 0x0F`, `z_unpacked.exe` `VA 0x005e1598`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ObstacleShape {
+    Full,
+    LeftTop,
+    RightTop,
+    LeftBottom,
+    RightBottom,
+}
+
+impl ObstacleShape {
+    /// Decodes `(raw >> 4) & 0x0F` (`VA 0x005e1598`); values `>= 6` fail closed to `Full`.
+    #[inline]
+    pub const fn from_raw(raw: i32) -> Self {
+        match (raw >> 4) & 0x0F {
+            0 | 1 => Self::Full,
+            2 => Self::LeftTop,
+            3 => Self::RightTop,
+            4 => Self::LeftBottom,
+            5 => Self::RightBottom,
+            _ => Self::Full,
+        }
+    }
+
+    /// Returns `true` if sub-cell pixel `(off_x, off_y)` in `0..=31` is blocked (`VA 0x005e1540..0x005e1598`).
+    #[inline]
+    pub const fn blocks_subcell(self, off_x: i32, off_y: i32) -> bool {
+        match self {
+            Self::Full => true,
+            Self::LeftTop => off_x + off_y <= 32,
+            Self::RightTop => off_x >= off_y,
+            Self::LeftBottom => off_x <= off_y,
+            Self::RightBottom => off_x + off_y >= 32,
+        }
+    }
+}
+
+/// Cell passage rules (`nType = raw & 0x0F`, `VA 0x005e14a0`, `0x004a45d7`, `0x005e8c08..0x005e8c12`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ObstacleKind {
-    /// Walkable, jumpable, and projectile-passable.
     None,
-    /// Fully blocked: blocks walking, jumping, and projectiles.
-    Full,
-    /// Blocks walking, but allows jumping and projectile spells.
-    WalkBlock,
-    /// Blocks walking and jumping, but allows projectile spells.
-    JumpBlock,
-    /// Other custom/unrecognized obstacle mask value.
+    Normal,
+    Fly,
+    Jump,
+    JumpFly,
+    Monster,
     Other(i32),
 }
 
 impl ObstacleKind {
-    /// Maps a raw integer value from `m_Obstacle[16][32]` to an `ObstacleKind`.
+    /// Decodes low nibble `val & 0x0F` (`VA 0x005e14a0`).
     #[inline]
     pub const fn from_raw(val: i32) -> Self {
-        match val {
+        match val & 0x0F {
             0 => Self::None,
-            1 => Self::Full,
-            2 => Self::WalkBlock,
-            3 => Self::JumpBlock,
+            1 => Self::Normal,
+            2 => Self::Fly,
+            3 => Self::Jump,
+            4 => Self::JumpFly,
+            5 => Self::Monster,
             other => Self::Other(other),
         }
     }
 
-    /// Returns `true` if character can walk on this cell.
+    /// Encodes back to low-nibble `nType` (`0..=15`).
+    #[inline]
+    pub const fn to_n_type(&self) -> u8 {
+        match *self {
+            Self::None => 0,
+            Self::Normal => 1,
+            Self::Fly => 2,
+            Self::Jump => 3,
+            Self::JumpFly => 4,
+            Self::Monster => 5,
+            Self::Other(v) => (v & 0x0F) as u8,
+        }
+    }
+
+    /// Walkable only when `None` (`nType == 0`).
     #[inline]
     pub const fn is_walkable(&self) -> bool {
         matches!(self, Self::None)
     }
 
-    /// Returns `true` if character can jump / khinh công over this cell.
+    /// Jumpable unless `Normal` or unknown (`VA 0x004a45d7`: `cmp 1`).
     #[inline]
     pub const fn is_jumpable(&self) -> bool {
-        matches!(self, Self::None | Self::WalkBlock)
+        matches!(
+            self,
+            Self::None | Self::Fly | Self::Jump | Self::JumpFly | Self::Monster
+        )
     }
 
-    /// Returns `true` if projectile skills and ranged attacks can fly over this cell.
+    /// Projectile-passable unless `Normal`, `Jump`, or unknown (`VA 0x005e8c08..0x005e8c12`: `cmp 1`/`cmp 3`).
     #[inline]
     pub const fn is_projectile_passable(&self) -> bool {
-        matches!(self, Self::None | Self::WalkBlock | Self::JumpBlock)
+        matches!(self, Self::None | Self::Fly | Self::JumpFly | Self::Monster)
+    }
+}
+
+/// Evaluates `ObstacleKind` + `ObstacleShape` at sub-cell `(off_x, off_y)` in `0..=31` (`VA 0x005e14a0..0x005e1598`).
+#[inline]
+pub const fn decode_raw_obstacle_at_subcell(raw: i32, off_x: i32, off_y: i32) -> ObstacleKind {
+    let kind = ObstacleKind::from_raw(raw);
+    if matches!(kind, ObstacleKind::None) {
+        return ObstacleKind::None;
+    }
+    if ObstacleShape::from_raw(raw).blocks_subcell(off_x, off_y) {
+        kind
+    } else {
+        ObstacleKind::None
     }
 }
 
@@ -843,7 +910,23 @@ impl RegionData {
         if cell_x < 16 && cell_y < 32 {
             ObstacleKind::from_raw(self.obstacles[cell_x][cell_y])
         } else {
-            ObstacleKind::Full
+            ObstacleKind::Normal
+        }
+    }
+
+    /// Queries the obstacle flag at a specific sub-cell `(off_x, off_y)` in `[0..=31]`.
+    #[inline]
+    pub fn get_obstacle_at_subcell(
+        &self,
+        cell_x: usize,
+        cell_y: usize,
+        off_x: i32,
+        off_y: i32,
+    ) -> ObstacleKind {
+        if cell_x < 16 && cell_y < 32 {
+            decode_raw_obstacle_at_subcell(self.obstacles[cell_x][cell_y], off_x, off_y)
+        } else {
+            ObstacleKind::Normal
         }
     }
 
@@ -943,5 +1026,138 @@ mod tests {
         let empty_short = RegionData::parse(coord, &[0u8; 30]).expect("parse short");
         assert!(empty_short.is_empty);
         assert_eq!(empty_short.get_obstacle(0, 0), ObstacleKind::None);
+        assert_eq!(empty_short.get_obstacle(16, 0), ObstacleKind::Normal);
+        assert_eq!(
+            empty_short.get_obstacle_at_subcell(0, 0, 16, 16),
+            ObstacleKind::None
+        );
+        assert_eq!(
+            empty_short.get_obstacle_at_subcell(0, 32, 16, 16),
+            ObstacleKind::Normal
+        );
+    }
+
+    #[test]
+    fn test_obstacle_kind_from_raw_and_to_n_type() {
+        assert_eq!(ObstacleKind::from_raw(0x00), ObstacleKind::None);
+        assert_eq!(ObstacleKind::from_raw(0x00).to_n_type(), 0);
+
+        // 0x11..=0x54 low-nibble decoding
+        assert_eq!(ObstacleKind::from_raw(0x11), ObstacleKind::Normal);
+        assert_eq!(ObstacleKind::from_raw(0x21), ObstacleKind::Normal);
+        assert_eq!(ObstacleKind::from_raw(0x12), ObstacleKind::Fly);
+        assert_eq!(ObstacleKind::from_raw(0x52), ObstacleKind::Fly);
+        assert_eq!(ObstacleKind::from_raw(0x13), ObstacleKind::Jump);
+        assert_eq!(ObstacleKind::from_raw(0x14), ObstacleKind::JumpFly);
+        assert_eq!(ObstacleKind::from_raw(0x54), ObstacleKind::JumpFly);
+        assert_eq!(ObstacleKind::from_raw(0x05), ObstacleKind::Monster);
+        assert_eq!(ObstacleKind::from_raw(0x16), ObstacleKind::Other(6));
+
+        for raw in 0x11..=0x54 {
+            let kind = ObstacleKind::from_raw(raw);
+            assert_eq!(kind.to_n_type(), (raw & 0x0F) as u8);
+        }
+        assert_eq!(ObstacleKind::Jump.to_n_type(), 3);
+        assert_eq!(ObstacleKind::Monster.to_n_type(), 5);
+        assert_eq!(ObstacleKind::Other(6).to_n_type(), 6);
+    }
+
+    #[test]
+    fn test_obstacle_kind_passage_matrix() {
+        // (kind, walkable, jumpable, projectile_passable)
+        let cases = [
+            (ObstacleKind::None, true, true, true),
+            (ObstacleKind::Normal, false, false, false),
+            (ObstacleKind::Fly, false, true, true),
+            (ObstacleKind::Jump, false, true, false),
+            (ObstacleKind::JumpFly, false, true, true),
+            (ObstacleKind::Monster, false, true, true),
+            (ObstacleKind::Other(6), false, false, false),
+        ];
+
+        for (kind, walk, jump, proj) in cases {
+            assert_eq!(kind.is_walkable(), walk, "is_walkable for {:?}", kind);
+            assert_eq!(kind.is_jumpable(), jump, "is_jumpable for {:?}", kind);
+            assert_eq!(
+                kind.is_projectile_passable(),
+                proj,
+                "is_projectile_passable for {:?}",
+                kind
+            );
+        }
+    }
+
+    #[test]
+    fn test_obstacle_shape_from_raw_and_boundary_edges() {
+        assert_eq!(ObstacleShape::from_raw(0x01), ObstacleShape::Full);
+        assert_eq!(ObstacleShape::from_raw(0x11), ObstacleShape::Full);
+        assert_eq!(ObstacleShape::from_raw(0x21), ObstacleShape::LeftTop);
+        assert_eq!(ObstacleShape::from_raw(0x31), ObstacleShape::RightTop);
+        assert_eq!(ObstacleShape::from_raw(0x41), ObstacleShape::LeftBottom);
+        assert_eq!(ObstacleShape::from_raw(0x51), ObstacleShape::RightBottom);
+        assert_eq!(ObstacleShape::from_raw(0x61), ObstacleShape::Full);
+
+        // Full: all corners blocked
+        for &(x, y) in &[(0, 0), (31, 0), (0, 31), (31, 31)] {
+            assert!(ObstacleShape::Full.blocks_subcell(x, y));
+        }
+
+        // LeftTop: off_x + off_y <= 32
+        assert!(ObstacleShape::LeftTop.blocks_subcell(0, 0));
+        assert!(ObstacleShape::LeftTop.blocks_subcell(31, 0));
+        assert!(ObstacleShape::LeftTop.blocks_subcell(0, 31));
+        assert!(ObstacleShape::LeftTop.blocks_subcell(16, 16)); // 32 <= 32
+        assert!(ObstacleShape::LeftTop.blocks_subcell(15, 16)); // 31 <= 32
+        assert!(!ObstacleShape::LeftTop.blocks_subcell(16, 17)); // 33 > 32
+        assert!(!ObstacleShape::LeftTop.blocks_subcell(31, 31));
+
+        // RightTop: off_x >= off_y
+        assert!(ObstacleShape::RightTop.blocks_subcell(0, 0));
+        assert!(ObstacleShape::RightTop.blocks_subcell(31, 0));
+        assert!(ObstacleShape::RightTop.blocks_subcell(16, 16));
+        assert!(ObstacleShape::RightTop.blocks_subcell(31, 31));
+        assert!(!ObstacleShape::RightTop.blocks_subcell(0, 31));
+        assert!(!ObstacleShape::RightTop.blocks_subcell(15, 16));
+
+        // LeftBottom: off_x <= off_y
+        assert!(ObstacleShape::LeftBottom.blocks_subcell(0, 0));
+        assert!(ObstacleShape::LeftBottom.blocks_subcell(0, 31));
+        assert!(ObstacleShape::LeftBottom.blocks_subcell(16, 16));
+        assert!(ObstacleShape::LeftBottom.blocks_subcell(31, 31));
+        assert!(!ObstacleShape::LeftBottom.blocks_subcell(31, 0));
+        assert!(!ObstacleShape::LeftBottom.blocks_subcell(17, 16));
+
+        // RightBottom: off_x + off_y >= 32
+        assert!(!ObstacleShape::RightBottom.blocks_subcell(0, 0));
+        assert!(!ObstacleShape::RightBottom.blocks_subcell(31, 0));
+        assert!(!ObstacleShape::RightBottom.blocks_subcell(0, 31));
+        assert!(!ObstacleShape::RightBottom.blocks_subcell(15, 16)); // 31 < 32
+        assert!(ObstacleShape::RightBottom.blocks_subcell(16, 16)); // 32 >= 32
+        assert!(ObstacleShape::RightBottom.blocks_subcell(16, 17)); // 33 >= 32
+        assert!(ObstacleShape::RightBottom.blocks_subcell(31, 31));
+    }
+
+    #[test]
+    fn test_decode_raw_obstacle_at_subcell() {
+        assert_eq!(
+            decode_raw_obstacle_at_subcell(0x21, 0, 0),
+            ObstacleKind::Normal
+        );
+        assert_eq!(
+            decode_raw_obstacle_at_subcell(0x21, 31, 31),
+            ObstacleKind::None
+        );
+        assert_eq!(
+            decode_raw_obstacle_at_subcell(0x52, 31, 31),
+            ObstacleKind::Fly
+        );
+        assert_eq!(
+            decode_raw_obstacle_at_subcell(0x52, 0, 0),
+            ObstacleKind::None
+        );
+        assert_eq!(
+            decode_raw_obstacle_at_subcell(0x20, 0, 0),
+            ObstacleKind::None
+        );
     }
 }
