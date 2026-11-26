@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 106 | 103 | 0 | 3 |
+| 106 | 104 | 0 | 2 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -86,7 +86,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-06-26](Task-11-06-26.md) | Viewer raw-state relation precedence | [x] Completed |
 | [TASK-11-06-27](Task-11-06-27.md) | Peace byte and kind-6 precedence | [x] Completed |
 | [TASK-11-06-28](Task-11-06-28.md) | Relation names and raw-value provenance | [x] Completed |
-| [TASK-11-06-29](Task-11-06-29.md) | NPC state and command alignment | [x] Completed (remediation open: TASK-11-06-77) |
+| [TASK-11-06-29](Task-11-06-29.md) | NPC state and command alignment | [x] Completed |
 | [TASK-11-06-30](Task-11-06-30.md) | Duration unit-test repair | [x] Completed |
 | [TASK-11-06-31](Task-11-06-31.md) | Relation display-category rename | [x] Completed |
 | [TASK-11-06-32](Task-11-06-32.md) | General target-doing display names | [x] Completed |
@@ -134,7 +134,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-06-74](Task-11-06-74.md) | Re-anchor `TODO(FEAT-11-06-09)` / `11-06A` in `jx2-world` core | [x] Completed |
 | [TASK-11-06-75](Task-11-06-75.md) | Clean remaining `TODO(FEAT-11-06A)` in `sync.rs`, `visual_action.rs`, and `jx2-protocol` | [x] Completed |
 | [TASK-11-06-76](Task-11-06-76.md) | Align `0x24` `Corpse` (`0x09`) initial frame budget to `0` | [x] Completed |
-| [TASK-11-06-77](Task-11-06-77.md) | Add AC-4 sync seam tests and rename legacy FSM test | [ ] Planned |
+| [TASK-11-06-77](Task-11-06-77.md) | Add AC-4 sync seam tests and rename legacy FSM test | [x] Completed |
 
 ## Dependency and ownership navigation
 
