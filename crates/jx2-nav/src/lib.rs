@@ -2,6 +2,7 @@
 
 pub mod astar;
 pub mod automove;
+pub mod command_emitter;
 pub mod error;
 pub mod find_path;
 pub mod obstacle;
@@ -12,6 +13,10 @@ pub use astar::{AStarConfig, AStarPathfinder, CellCoord, PathResult};
 pub use automove::{
     AutoMoveAction, AutoMoveController, AutoMoveState, AUTOMOVE_ARRIVAL_DIST_MPS,
     AUTOMOVE_CHUNK_SIZE, DEFAULT_STUCK_CANCEL_TICKS,
+};
+pub use command_emitter::{
+    MoveBlockReason, MoveEmitRequest, MovementCommandEmitter, DUPLICATE_TARGET_TOLERANCE_MPS,
+    MOVE_CMD_DEBOUNCE_TICKS,
 };
 pub use error::NavError;
 pub use find_path::{has_direct_los, FindPathStep, LocalPathFinder};

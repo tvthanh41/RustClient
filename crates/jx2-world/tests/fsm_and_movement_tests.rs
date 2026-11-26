@@ -786,3 +786,53 @@ fn diagonal_movement_reaches_exact_destination_without_residual_error() {
     assert_eq!(final_ent.target_mps, None);
     assert_eq!(final_ent.cur_frame, 0);
 }
+
+#[test]
+fn npc_doing_blocks_client_move_matches_voluntary_move_gate() {
+    let allowed = [
+        NpcDoing::None,
+        NpcDoing::Stand,
+        NpcDoing::Walk,
+        NpcDoing::Run,
+        NpcDoing::None2,
+    ];
+    for state in allowed {
+        assert!(
+            !state.blocks_client_move(),
+            "{state:?} should allow voluntary client MoveTo commands"
+        );
+    }
+
+    let blocked = [
+        NpcDoing::Jump,
+        NpcDoing::Death,
+        NpcDoing::Corpse,
+        NpcDoing::Attack,
+        NpcDoing::Cast,
+        NpcDoing::Hurt,
+        NpcDoing::Knockdown,
+        NpcDoing::GetUp,
+        NpcDoing::Hurt2,
+        NpcDoing::SpecialSkill,
+        NpcDoing::Special1,
+        NpcDoing::Special2,
+        NpcDoing::Special3,
+        NpcDoing::RunAttack,
+        NpcDoing::ManyAttack,
+        NpcDoing::JumpAttack,
+        NpcDoing::Revive,
+        NpcDoing::Stall,
+        NpcDoing::MovePos,
+        NpcDoing::KnockBack,
+        NpcDoing::Drag,
+        NpcDoing::Special4,
+        NpcDoing::RunAttackMagic,
+        NpcDoing::Pet,
+    ];
+    for state in blocked {
+        assert!(
+            state.blocks_client_move(),
+            "{state:?} should block voluntary client MoveTo commands"
+        );
+    }
+}

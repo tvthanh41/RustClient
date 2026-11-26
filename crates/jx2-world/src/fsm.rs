@@ -146,6 +146,20 @@ impl NpcDoing {
             Self::KnockBack | Self::Drag => LogicalAction::Knockback,
         }
     }
+
+    /// Returns `true` when this state blocks voluntary client `MoveTo` commands
+    /// (`KNpc::SendClientCommand`, `VA 0x0049d1db` & `0x0049d35b`).
+    ///
+    /// Note: in `z_unpacked.exe`, raw `m_Doing == 1` is unified Walk/Run and `2` is Jump;
+    /// in Rust [`NpcDoing`], `Walk` (`2`) and `Run` (`3`) allow voluntary retargeting,
+    /// while `Jump` (`4`), death/stagger/combat/stall/forced-move states block it.
+    #[inline]
+    pub const fn blocks_client_move(self) -> bool {
+        !matches!(
+            self,
+            Self::None | Self::Stand | Self::Walk | Self::Run | Self::None2
+        )
+    }
 }
 
 impl From<NpcDoing> for u8 {

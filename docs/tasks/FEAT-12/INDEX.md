@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 16 | 12 | 0 | 4 |
+| 16 | 13 | 0 | 3 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -48,5 +48,5 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | Task | Title | Depends on | Status |
 | :--- | :--- | :--- | :--- |
 | [TASK-12-04-01](Task-12-04-01.md) | Align C2sNpcCommandSync (0x23) wire length (18B non-Attack / 26B Attack) | TASK-12-02, TASK-12-03 | [x] Completed |
-| [TASK-12-04-02](Task-12-04-02.md) | Add NpcDoing::blocks_client_move and implement MovementCommandEmitter (C2S 0x24) | TASK-12-04-01 | [ ] Planned |
+| [TASK-12-04-02](Task-12-04-02.md) | Add NpcDoing::blocks_client_move and implement MovementCommandEmitter (C2S 0x24) | TASK-12-04-01 | [x] Completed |
 | [TASK-12-04-03](Task-12-04-03.md) | Wire click-to-move, walk/run toggle, AutoMoveController, and outbound packets in GameSession | TASK-12-04-02 | [ ] Planned |
