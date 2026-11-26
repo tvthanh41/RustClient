@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 13 | 9 | 0 | 4 |
+| 13 | 11 | 0 | 2 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -16,7 +16,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | :--- | :--- | :--- | :--- |
 | [TASK-12-01](Task-12-01.md) | Fix obstacle bitmask decoding and create jx2-nav ObstacleGrid (parent plan) | None | [x] Completed |
 | [TASK-12-02](Task-12-02.md) | Implement KFindPath local obstacle avoidance and world tick integration (parent plan) | TASK-12-01 | [x] Completed |
-| [TASK-12-03](Task-12-03.md) | Implement 8-dir A* pathfinder, DDA smoothing, and AutoMoveController (parent plan) | TASK-12-01 | [ ] Planned |
+| [TASK-12-03](Task-12-03.md) | Implement 8-dir A* pathfinder, DDA smoothing, and AutoMoveController (parent plan) | TASK-12-01 | [x] Completed |
 | [TASK-12-04](Task-12-04.md) | Wire click-to-move input, C2S 0x24/0x23 emission, and local prediction | TASK-12-02, TASK-12-03 | [ ] Planned |
 | [TASK-12-05](Task-12-05.md) | Implement smooth visual position reconciliation and E2E seam tests | TASK-12-04 | [ ] Planned |
 
@@ -41,4 +41,4 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | :--- | :--- | :--- | :--- |
 | [TASK-12-03-01](Task-12-03-01.md) | Add NavError pathfinding variants, ObstacleGrid grid helpers, and AStarPathfinder | TASK-12-01 | [x] Completed |
 | [TASK-12-03-02](Task-12-03-02.md) | Implement grid-cell/MPS coordinate helpers, DDA LOS, and [32, 16, 8, 4, 2] smoother | TASK-12-03-01 | [x] Completed |
-| [TASK-12-03-03](Task-12-03-03.md) | Implement same-map AutoMoveController with 32-waypoint chunking and stuck handling | TASK-12-03-02 | [ ] Planned |
+| [TASK-12-03-03](Task-12-03-03.md) | Implement same-map AutoMoveController with 32-waypoint chunking and stuck handling | TASK-12-03-02 | [x] Completed |
