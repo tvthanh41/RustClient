@@ -92,6 +92,26 @@ pub fn doing_from_command_id(command_id: u32) -> Option<NpcDoing> {
     Some(doing)
 }
 
+/// Resolves the `0x24` `S2cNpcNormalSync` initial command frame budget for `command_id`/`doing`
+/// (`z_unpacked.exe` `0x004e3662..0x004e36f7`).
+///
+/// Single source of truth shared between `WorldSyncHandler::apply_npc_normal` and
+/// `WorldSimulation::feed_network_frame` post-preparation reconciliation.
+pub(crate) fn resolve_npc_normal_initial_total_frames(
+    entity: &mut WorldEntity,
+    command_id: u32,
+    doing: NpcDoing,
+    param_y: i32,
+) -> u32 {
+    match command_id {
+        0x01 | 0x02 | 0x0c | 0x10 => 0,
+        0x08 | 0x0b => 0x36,
+        0x09 => 0,
+        0x0a => u32::try_from(param_y).unwrap_or(1).max(1),
+        _ => entity.resolve_command_duration(doing, None).frames,
+    }
+}
+
 /// Sets or clears `mask` in a raw entity flag word.
 fn set_flag(bits: &mut u32, mask: u32, enabled: bool) {
     if enabled {
@@ -588,13 +608,12 @@ impl WorldSyncHandler {
                     // `0x004a4040`), command 9 (`Corpse`) uses 0 for non-players (`0x004a3f87`),
                     // and command 10 uses full-width `param_y` (`0x004a400b`). Other commands
                     // use metadata or fallback.
-                    entity.total_frames = match command_id {
-                        0x01 | 0x02 | 0x0c | 0x10 => 0,
-                        0x08 | 0x0b => 0x36,
-                        0x09 => 0,
-                        0x0a => u32::try_from(p.command_params[1]).unwrap_or(1).max(1),
-                        _ => entity.resolve_command_duration(doing, None).frames,
-                    };
+                    entity.total_frames = resolve_npc_normal_initial_total_frames(
+                        entity,
+                        command_id,
+                        doing,
+                        p.command_params[1],
+                    );
                 }
                 None => {
                     self.stats.unhandled_subcommands += 1;

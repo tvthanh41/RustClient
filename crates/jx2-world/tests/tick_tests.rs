@@ -141,6 +141,29 @@ fn npc_normal_sync_packet_with_title(
     title: &str,
     name: &str,
 ) -> ServerPacket {
+    npc_normal_sync_packet_with_title_and_state(
+        id,
+        npc_setting_idx,
+        mps,
+        dir,
+        life_percent,
+        title,
+        name,
+        0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn npc_normal_sync_packet_with_title_and_state(
+    id: u32,
+    npc_setting_idx: u32,
+    mps: (i32, i32),
+    dir: u8,
+    life_percent: u8,
+    title: &str,
+    name: &str,
+    state_byte: u8,
+) -> ServerPacket {
     ServerPacket::NpcNormalSync(Box::new(S2cNpcNormalSync {
         id,
         position: PackedNpcPosition {
@@ -155,7 +178,7 @@ fn npc_normal_sync_packet_with_title(
         series: 0,
         equipment: NpcNormalEquipRaw::default(),
         state_flags: 0,
-        state_byte: 0,
+        state_byte,
         stats_3d_41: [0; 5],
         camp: 5,
         command_params: [0; 5],
@@ -177,6 +200,29 @@ fn npc_normal_sync_packet_with_title(
         title: title.to_string(),
         name: name.to_string(),
     }))
+}
+
+fn expected_wasp_attack_ticks(vfs: &VirtualFileSystem, sim: &WorldSimulation) -> u16 {
+    let validated = load_normal_npc_model(
+        vfs,
+        sim.render_bridge.registry(),
+        "大黄蜂",
+        LogicalAction::Attack1,
+    )
+    .expect("wasp Attack1 model");
+    let clip = validated
+        .model
+        .get_active_clip()
+        .expect("wasp Attack1 active clip");
+    let meta = clip_metadata_from_clip(
+        LogicalAction::Attack1,
+        clip,
+        validated.resolved.speed_percent,
+    )
+    .expect("wasp Attack1 clip metadata");
+    let ticks = ticks_from_clip_metadata(&meta).expect("wasp Attack1 ticks");
+    assert!(ticks > 0);
+    ticks
 }
 
 struct OverlayGuard {
@@ -697,6 +743,124 @@ fn feed_frame_reprepares_durations_on_identity_change() {
     });
     assert!(feed_packet(&mut sim, &attack_pkt));
 
+    let entity = sim.world.get(dummy_key).expect("entity exists");
+    assert_eq!(entity.doing, NpcDoing::Attack);
+    assert_eq!(entity.total_frames, u32::from(expected_wasp_attack_ticks));
+    assert_eq!(sim.world.duration_fallback_count(DUMMY_ID), Some(0));
+}
+
+#[test]
+fn fresh_0x24_spawn_with_timed_initial_state_uses_prepared_clip_duration() {
+    let vfs = real_vfs();
+    let mut sim =
+        WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation::new must succeed");
+    let expected_wasp_attack_ticks = expected_wasp_attack_ticks(&vfs, &sim);
+
+    let spawn_mps = (ACTIVE_MPS.0 - 64, ACTIVE_MPS.1 + 32);
+    assert!(feed_packet(
+        &mut sim,
+        &sync_world_packet(100, ACTIVE_CENTER)
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, ACTIVE_MPS)
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &npc_normal_sync_packet_with_title_and_state(
+            DUMMY_ID,
+            WASP_SETTING_IDX,
+            spawn_mps,
+            16,
+            100,
+            "",
+            "Wasp",
+            7,
+        )
+    ));
+
+    let wasp_key = sim
+        .world
+        .get_by_dw_id(DUMMY_ID)
+        .expect("wasp must be spawned");
+    let wasp = sim.world.get(wasp_key).expect("wasp exists");
+    assert_eq!(wasp.doing, NpcDoing::Attack);
+    assert_eq!(
+        wasp.action_durations.frames_for(NpcDoing::Attack),
+        Some(expected_wasp_attack_ticks)
+    );
+    assert_eq!(wasp.total_frames, u32::from(expected_wasp_attack_ticks));
+    if expected_wasp_attack_ticks != 18 {
+        assert_ne!(wasp.total_frames, 18);
+    }
+    assert_eq!(sim.world.duration_fallback_count(DUMMY_ID), Some(0));
+
+    let wooden_dummy_id = DUMMY_ID + 1;
+    assert!(feed_packet(
+        &mut sim,
+        &npc_normal_sync_packet_with_title_and_state(
+            wooden_dummy_id,
+            WOODEN_DUMMY_SETTING_IDX,
+            (spawn_mps.0 + 32, spawn_mps.1),
+            16,
+            100,
+            "",
+            "Dummy",
+            7,
+        )
+    ));
+    let dummy_key = sim
+        .world
+        .get_by_dw_id(wooden_dummy_id)
+        .expect("wooden dummy must be spawned");
+    let dummy = sim.world.get(dummy_key).expect("wooden dummy exists");
+    assert_eq!(dummy.doing, NpcDoing::Attack);
+    assert_eq!(dummy.total_frames, 18);
+    assert_eq!(sim.world.duration_fallback_count(wooden_dummy_id), Some(1));
+}
+
+#[test]
+fn inplace_0x24_identity_change_with_timed_initial_state_uses_new_clip_duration() {
+    let vfs = real_vfs();
+    let mut sim =
+        WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation::new must succeed");
+    let dummy_mps = setup_world_with_dummy(&mut sim);
+    let dummy_key = sim
+        .world
+        .get_by_dw_id(DUMMY_ID)
+        .expect("wooden dummy must be spawned");
+
+    let wasp_tpl = sim
+        .world
+        .templates
+        .get(6)
+        .expect("template 6 (wasp) must exist")
+        .clone();
+    assert_eq!(
+        sim.world.templates.res_type_override(&wasp_tpl.name),
+        Some("大黄蜂")
+    );
+    let expected_wasp_attack_ticks = expected_wasp_attack_ticks(&vfs, &sim);
+
+    assert!(feed_packet(
+        &mut sim,
+        &npc_normal_sync_packet_with_title_and_state(
+            DUMMY_ID,
+            WOODEN_DUMMY_SETTING_IDX,
+            dummy_mps,
+            16,
+            100,
+            &wasp_tpl.name,
+            "Dummy",
+            7,
+        )
+    ));
+
+    assert_eq!(
+        sim.world.get_by_dw_id(DUMMY_ID),
+        Some(dummy_key),
+        "entity must update in-place without despawning"
+    );
     let entity = sim.world.get(dummy_key).expect("entity exists");
     assert_eq!(entity.doing, NpcDoing::Attack);
     assert_eq!(entity.total_frames, u32::from(expected_wasp_attack_ticks));

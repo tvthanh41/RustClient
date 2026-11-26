@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use jx2_protocol::npc::initial_doing_from_state_byte;
 use jx2_protocol::{C2sNpcRequest, ProtocolDispatcher, ServerPacket};
 use jx2_render::{CharacterBodyType, IsometricCamera};
 use jx2_vfs::VirtualFileSystem;
@@ -15,7 +16,9 @@ use crate::nameplate::OverheadDisplayOptions;
 use crate::overhead_color::NameColorPalette;
 use crate::player_visual::select_player_body;
 use crate::render_bridge::{RenderFrame, WorldRenderBridge};
-use crate::sync::WorldSyncHandler;
+use crate::sync::{
+    doing_from_command_id, resolve_npc_normal_initial_total_frames, WorldSyncHandler,
+};
 use crate::template::NpcTemplateTable;
 use crate::world::WorldState;
 
@@ -103,9 +106,13 @@ impl WorldSimulation {
         let before = target_dw_id
             .and_then(|id| self.world.get_by_dw_id(id))
             .and_then(|key| {
-                self.world
-                    .get(key)
-                    .map(|e| (key, duration_identity(e, &self.world.templates)))
+                self.world.get(key).map(|e| {
+                    (
+                        key,
+                        duration_identity(e, &self.world.templates),
+                        e.duration_fallbacks,
+                    )
+                })
             });
 
         self.sync
@@ -117,7 +124,7 @@ impl WorldSimulation {
                 .get(after_key)
                 .map(|e| duration_identity(e, &self.world.templates));
             let changed = match (&before, &after_id) {
-                (Some((bk, bid)), Some(aid)) => *bk != after_key || bid != aid,
+                (Some((bk, bid, _)), Some(aid)) => *bk != after_key || bid != aid,
                 (None, Some(_)) => true,
                 _ => false,
             };
@@ -125,6 +132,25 @@ impl WorldSimulation {
                 let _ = self
                     .render_bridge
                     .prepare_entity_durations(&mut self.world, after_key);
+                if let ServerPacket::NpcNormalSync(p) = &packet {
+                    if let Some(command_id) = initial_doing_from_state_byte(p.state_byte) {
+                        if let Some(doing) = doing_from_command_id(command_id) {
+                            let fallbacks_before = before
+                                .as_ref()
+                                .filter(|(bk, _, _)| *bk == after_key)
+                                .map_or(0, |(_, _, fb)| *fb);
+                            if let Some(entity) = self.world.get_mut(after_key) {
+                                entity.duration_fallbacks = fallbacks_before;
+                                entity.total_frames = resolve_npc_normal_initial_total_frames(
+                                    entity,
+                                    command_id,
+                                    doing,
+                                    p.command_params[1],
+                                );
+                            }
+                        }
+                    }
+                }
             }
         }
         true
