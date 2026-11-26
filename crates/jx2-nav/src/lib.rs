@@ -4,10 +4,14 @@ pub mod astar;
 pub mod error;
 pub mod find_path;
 pub mod obstacle;
+pub mod smoother;
 pub mod trig;
 
 pub use astar::{AStarConfig, AStarPathfinder, CellCoord, PathResult};
 pub use error::NavError;
 pub use find_path::{has_direct_los, FindPathStep, LocalPathFinder};
 pub use obstacle::{BarrierResult, EntityOccupancyQuery, MapRegionRect, ObstacleGrid};
+pub use smoother::{
+    cell_to_mps_center, dda_line_of_sight, mps_to_grid_cell, smooth_path_los, LOS_LOOKAHEAD_STEPS,
+};
 pub use trig::{dir64_cos_q10, dir64_from_delta, dir64_sin_q10, DIR64_COS_Q10, DIR64_SIN_Q10};
