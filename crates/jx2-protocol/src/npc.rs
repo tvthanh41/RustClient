@@ -179,7 +179,7 @@ impl From<NpcCommandKind> for u8 {
     }
 }
 
-/// Gói tin `C2S_NpcCommandSync` (`0x23`, 26 bytes).
+/// `C2S_NpcCommandSync` (`0x23`, 18 bytes for non-`Attack` / `wLength = 17`, or 26 bytes for `Attack` / `wLength = 25`).
 ///
 /// Lệnh di chuyển hoặc thi triển kỹ năng do Client gửi lên Server.
 ///
@@ -211,10 +211,13 @@ pub struct C2sNpcCommandSync {
 impl C2sNpcCommandSync {
     pub const OPCODE: u8 = 0x23;
 
-    /// Kích thước gói đầy đủ mà crate này gửi (wLength = 25).
+    /// Wire size in bytes for `Attack` / maximum packet size (`wLength = 25`).
     pub const PACKET_SIZE: usize = 26;
 
-    /// Tạo gói đầy đủ 26 byte; `reserved` mặc định 0.
+    /// Wire size in bytes for non-`Attack` commands (`wLength = 17`, `VA 0x00507956`).
+    pub const SHORT_PACKET_SIZE: usize = 18;
+
+    /// Creates a `C2sNpcCommandSync` (`18` bytes on the wire for non-`Attack`, `26` bytes for `Attack`); `reserved` defaults to `0`.
     #[inline]
     pub const fn new(
         cmd_kind: NpcCommandKind,
@@ -235,10 +238,25 @@ impl C2sNpcCommandSync {
         }
     }
 
-    /// Giá trị `wLength` tại `+0x01` (`total_len - 1`).
+    /// Wire `wLength` at `+0x01` (`17` for 18-byte non-`Attack` commands; `25` for 26-byte `Attack`,
+    /// verified in `z_unpacked.exe` `VA 0x0050794a`/`0x00507956` and `SO2GameSvrD` `VA 0x00663bd4`).
     #[inline]
     pub const fn w_length(&self) -> u16 {
-        (Self::PACKET_SIZE - 1) as u16
+        if matches!(self.cmd_kind, NpcCommandKind::Attack) {
+            (Self::PACKET_SIZE - 1) as u16
+        } else {
+            (Self::SHORT_PACKET_SIZE - 1) as u16
+        }
+    }
+
+    /// Total encoded wire length in bytes (`18` for non-`Attack`, `26` for `Attack`).
+    #[inline]
+    pub const fn wire_size(&self) -> usize {
+        if matches!(self.cmd_kind, NpcCommandKind::Attack) {
+            Self::PACKET_SIZE
+        } else {
+            Self::SHORT_PACKET_SIZE
+        }
     }
 }
 
@@ -258,8 +276,10 @@ impl EncodePacket for C2sNpcCommandSync {
         writer.write_i32_le(self.param_x);
         writer.write_i32_le(self.param_y);
         writer.write_i32_le(self.param_z);
-        writer.write_i32_le(self.param4);
-        writer.write_i32_le(self.param5);
+        if matches!(self.cmd_kind, NpcCommandKind::Attack) {
+            writer.write_i32_le(self.param4);
+            writer.write_i32_le(self.param5);
+        }
         Ok(())
     }
 }

@@ -115,6 +115,7 @@ fn test_c2s_npc_commands() {
     let c2s_cmd = C2sNpcCommandSync::new(NpcCommandKind::Attack, 1580, 3240, 0, 101, 202);
     assert_eq!(c2s_cmd.opcode(), 0x23);
     assert_eq!(c2s_cmd.w_length(), 25);
+    assert_eq!(c2s_cmd.wire_size(), 26);
 
     let mut writer1 = PacketWriter::new();
     c2s_cmd.encode(&mut writer1).unwrap();
@@ -129,6 +130,29 @@ fn test_c2s_npc_commands() {
     let dec1 = C2sNpcCommandSync::decode(&mut reader1).unwrap();
     assert_eq!(dec1, c2s_cmd);
     assert!(reader1.is_empty());
+
+    // Non-Attack (MoveTo) emits 18 bytes, wLength = 17, omitting param4/param5 (VA 0x00507987..0x005079a2)
+    let move_cmd = C2sNpcCommandSync::new(NpcCommandKind::MoveTo, 1580, 3240, 0, 101, 202);
+    assert_eq!(move_cmd.w_length(), 17);
+    assert_eq!(move_cmd.wire_size(), 18);
+
+    let mut move_writer = PacketWriter::new();
+    move_cmd.encode(&mut move_writer).unwrap();
+    let move_bytes = move_writer.freeze();
+    assert_eq!(move_bytes.len(), 18);
+    assert_eq!(u16::from_le_bytes([move_bytes[1], move_bytes[2]]), 17);
+    assert_eq!(move_bytes[5], 2);
+    assert_eq!(validate_c2s_frame(&move_bytes), Ok(18));
+
+    let mut move_reader = PacketReader::new(&move_bytes);
+    let dec_move = C2sNpcCommandSync::decode(&mut move_reader).unwrap();
+    assert_eq!(dec_move.cmd_kind, NpcCommandKind::MoveTo);
+    assert_eq!(dec_move.param_x, 1580);
+    assert_eq!(dec_move.param_y, 3240);
+    assert_eq!(dec_move.param_z, 0);
+    assert_eq!(dec_move.param4, 0);
+    assert_eq!(dec_move.param5, 0);
+    assert!(move_reader.is_empty());
 
     // Dạng ngắn 18 byte: header 6 + 3 i32, không có param4/param5
     let mut short = vec![0u8; 18];

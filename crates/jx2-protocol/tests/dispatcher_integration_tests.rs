@@ -333,7 +333,7 @@ fn test_dispatcher_dispatch_all_c2s_types() {
     let b1 = dispatcher.encode_c2s(&c1).unwrap();
     assert_eq!(dispatcher.decode_c2s(&b1).unwrap(), c1);
 
-    // 2. NpcCommandSync (0x23, 26B, wLength = 25)
+    // 2. NpcCommandSync (0x23, 18B, wLength = 17, VA 0x00507956)
     let c2 = ClientPacket::NpcCommandSync(C2sNpcCommandSync::new(
         NpcCommandKind::MoveTo,
         150000,
@@ -343,6 +343,7 @@ fn test_dispatcher_dispatch_all_c2s_types() {
         0,
     ));
     let b2 = dispatcher.encode_c2s(&c2).unwrap();
+    assert_eq!(b2.len(), 18);
     assert_eq!(dispatcher.decode_c2s(&b2).unwrap(), c2);
 
     // 3. NpcImmedCommandSync (0x24, 18B)
@@ -552,7 +553,7 @@ fn test_dispatcher_e2e_integration_with_jx2_net() {
     let received_packet = dispatcher.decode_s2c(&decrypted_payload).unwrap();
     assert_eq!(received_packet, player_sync);
 
-    // 2. Client gửi lệnh di chuyển C2sNpcCommandSync (26B, wLength = 25) ngược lại cho Server
+    // 2. Client gửi lệnh di chuyển C2sNpcCommandSync (18B, wLength = 17, VA 0x00507956 / 0x00663bd4) ngược lại cho Server
     let move_cmd = ClientPacket::NpcCommandSync(C2sNpcCommandSync::new(
         NpcCommandKind::MoveTo,
         150000,
@@ -562,14 +563,14 @@ fn test_dispatcher_e2e_integration_with_jx2_net() {
         0,
     ));
     let c2s_raw = dispatcher.encode_c2s(&move_cmd).unwrap();
-    assert_eq!(c2s_raw.len(), 26);
+    assert_eq!(c2s_raw.len(), 18);
 
     // Client mã hóa
     let mut client_enc_payload = c2s_raw.to_vec();
     client_cipher.process(&mut client_enc_payload);
 
     let client_framed = encode_frame(FramerMode::Standard, None, &client_enc_payload).unwrap();
-    assert_eq!(client_framed.len(), 28); // 2 + 26
+    assert_eq!(client_framed.len(), 20); // 2 + 18
 
     // Server framer nhận
     let mut server_framer = PacketFramer::new(FramerMode::Standard);
