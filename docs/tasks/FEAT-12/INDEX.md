@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 10 | 3 | 0 | 7 |
+| 10 | 4 | 0 | 6 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -31,6 +31,6 @@ Counts include primary tasks and sub-tasks owned by this feature.
 
 | Task | Title | Depends on | Status |
 | :--- | :--- | :--- | :--- |
-| [TASK-12-02-01](Task-12-02-01.md) | Move 64-dir trig to jx2-nav and implement LocalPathFinder + has_direct_los | TASK-12-01 | [ ] Planned |
+| [TASK-12-02-01](Task-12-02-01.md) | Move 64-dir trig to jx2-nav and implement LocalPathFinder + has_direct_los | TASK-12-01 | [x] Completed |
 | [TASK-12-02-02](Task-12-02-02.md) | Implement EntityOccupancyQuery for KSubWorld and move_multi_step_with_avoidance in jx2-world | TASK-12-02-01 | [ ] Planned |
 | [TASK-12-02-03](Task-12-02-03.md) | Wire LocalPathFinder, ObstacleGrid, and immobilize_root into WorldEntity & WorldState::step_entity_fsm | TASK-12-02-02 | [ ] Planned |

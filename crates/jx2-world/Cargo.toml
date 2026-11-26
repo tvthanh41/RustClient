@@ -13,4 +13,5 @@ jx2-vfs = { path = "../jx2-vfs" }
 jx2-data = { path = "../jx2-data" }
 jx2-text = { path = "../jx2-text" }
 jx2-render = { path = "../jx2-render" }
+jx2-nav = { path = "../jx2-nav" }
 jx2-protocol = { path = "../jx2-protocol" }
