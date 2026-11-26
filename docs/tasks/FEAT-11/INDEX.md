@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 106 | 104 | 0 | 2 |
+| 106 | 105 | 0 | 1 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -19,7 +19,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-03](Task-11-03.md) | Character state machine and movement | [x] Completed |
 | [TASK-11-04](Task-11-04.md) | Protocol framing and wire codecs | [x] Completed |
 | [TASK-11-05](Task-11-05.md) | Network entity synchronization | [x] Completed |
-| [TASK-11-06](Task-11-06.md) | Entity visual bridge (parent plan) | [ ] Planned |
+| [TASK-11-06](Task-11-06.md) | Entity visual bridge (parent plan) | [x] Completed |
 | [TASK-11-07](Task-11-07.md) | Simulation tick and application integration | [ ] Planned |
 
 ## Task-11-04 sub-tasks
