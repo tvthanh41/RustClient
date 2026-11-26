@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 110 | 109 | 0 | 1 |
+| 110 | 110 | 0 | 0 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -20,7 +20,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-04](Task-11-04.md) | Protocol framing and wire codecs | [x] Completed |
 | [TASK-11-05](Task-11-05.md) | Network entity synchronization | [x] Completed |
 | [TASK-11-06](Task-11-06.md) | Entity visual bridge (parent plan) | [x] Completed |
-| [TASK-11-07](Task-11-07.md) | Simulation tick and application integration (parent plan) | [x] Completed (remediation open: TASK-11-07-04) |
+| [TASK-11-07](Task-11-07.md) | Simulation tick and application integration (parent plan) | [x] Completed |
 
 ## Task-11-04 sub-tasks
 
@@ -141,9 +141,9 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | Task | Title | Status |
 | :--- | :--- | :--- |
 | [TASK-11-07-01](Task-11-07-01.md) | `WorldState::step_single_tick` and `+0x3918` guard | [x] Completed |
-| [TASK-11-07-02](Task-11-07-02.md) | `WorldSimulation` facade, ingestion, and TODO closure | [x] Completed (remediation open: TASK-11-07-04) |
+| [TASK-11-07-02](Task-11-07-02.md) | `WorldSimulation` facade, ingestion, and TODO closure | [x] Completed |
 | [TASK-11-07-03](Task-11-07-03.md) | `StepInfo::frame_delta` and `jx2_app::GameSession` seam | [x] Completed |
-| [TASK-11-07-04](Task-11-07-04.md) | Reconcile `0x24` timed initial durations after preparation | [ ] Planned |
+| [TASK-11-07-04](Task-11-07-04.md) | Reconcile `0x24` timed initial durations after preparation | [x] Completed |
 
 ## Dependency and ownership navigation
 
