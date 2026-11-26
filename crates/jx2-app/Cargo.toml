@@ -10,7 +10,11 @@ description = "Cross-platform Application Windowing, Dual-Rate Game Loop & Input
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 thiserror = "2.0"
 tracing = "0.1"
+jx2-render = { path = "../jx2-render" }
+jx2-world = { path = "../jx2-world" }
 
 [dev-dependencies]
 tracing-subscriber = "0.3"
+jx2-protocol = { path = "../jx2-protocol" }
+jx2-vfs = { path = "../jx2-vfs" }
 

@@ -203,3 +203,35 @@ fn test_interpolation_alpha_monotonicity_within_tick() {
     );
     assert!(tick_triggered, "Tick should have triggered at 60ms");
 }
+
+#[test]
+fn test_step_info_exposes_frame_delta() {
+    let mut loop_under_test = GameLoop::new(60);
+    let base = Instant::now();
+    let cases = [
+        (Duration::ZERO, 0u32, 0.0f32, true),
+        (Duration::from_millis(16), 0u32, 0.288f32, false),
+        (Duration::from_millis(50), 1u32, 0.188f32, false),
+        (Duration::from_millis(2000), 5u32, 0.0f32, true),
+    ];
+
+    let mut elapsed = Duration::ZERO;
+    for (delta, expected_ticks, expected_alpha, exact_alpha) in cases {
+        elapsed += delta;
+        let now = base + elapsed;
+        let info = loop_under_test.update_simulated(delta, now);
+        assert_eq!(info.frame_delta, delta);
+        assert_eq!(info.ticks, expected_ticks);
+        if exact_alpha {
+            assert_eq!(info.alpha, expected_alpha);
+        } else {
+            assert!(
+                (info.alpha - expected_alpha).abs() < 1e-4,
+                "delta {:?}: expected alpha ~{}, got {}",
+                delta,
+                expected_alpha,
+                info.alpha
+            );
+        }
+    }
+}

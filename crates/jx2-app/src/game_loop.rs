@@ -26,6 +26,8 @@ pub struct StepInfo {
     pub ticks: u32,
     /// Sub-tick interpolation factor in `[0.0, 1.0)` for rendering between previous and current states.
     pub alpha: f32,
+    /// Exact elapsed duration measured by `update` or passed to `update_simulated`.
+    pub frame_delta: Duration,
 }
 
 /// Dual-rate game loop controller.
@@ -115,7 +117,11 @@ impl GameLoop {
         self.total_frames += 1;
         self.fps_counter.record(now);
 
-        StepInfo { ticks, alpha }
+        StepInfo {
+            ticks,
+            alpha,
+            frame_delta: delta,
+        }
     }
 
     /// Marks the end of a render frame, applying frame pacing and sleeping/yielding if ahead of target FPS.
