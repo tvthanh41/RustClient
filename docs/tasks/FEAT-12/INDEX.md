@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 13 | 11 | 0 | 2 |
+| 16 | 11 | 0 | 5 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -17,7 +17,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-12-01](Task-12-01.md) | Fix obstacle bitmask decoding and create jx2-nav ObstacleGrid (parent plan) | None | [x] Completed |
 | [TASK-12-02](Task-12-02.md) | Implement KFindPath local obstacle avoidance and world tick integration (parent plan) | TASK-12-01 | [x] Completed |
 | [TASK-12-03](Task-12-03.md) | Implement 8-dir A* pathfinder, DDA smoothing, and AutoMoveController (parent plan) | TASK-12-01 | [x] Completed |
-| [TASK-12-04](Task-12-04.md) | Wire click-to-move input, C2S 0x24/0x23 emission, and local prediction | TASK-12-02, TASK-12-03 | [ ] Planned |
+| [TASK-12-04](Task-12-04.md) | Wire click-to-move input, C2S 0x24/0x23 emission, and local prediction (parent plan) | TASK-12-02, TASK-12-03 | [ ] Planned |
 | [TASK-12-05](Task-12-05.md) | Implement smooth visual position reconciliation and E2E seam tests | TASK-12-04 | [ ] Planned |
 
 ## Task-12-01 sub-tasks
@@ -42,3 +42,11 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-12-03-01](Task-12-03-01.md) | Add NavError pathfinding variants, ObstacleGrid grid helpers, and AStarPathfinder | TASK-12-01 | [x] Completed |
 | [TASK-12-03-02](Task-12-03-02.md) | Implement grid-cell/MPS coordinate helpers, DDA LOS, and [32, 16, 8, 4, 2] smoother | TASK-12-03-01 | [x] Completed |
 | [TASK-12-03-03](Task-12-03-03.md) | Implement same-map AutoMoveController with 32-waypoint chunking and stuck handling | TASK-12-03-02 | [x] Completed |
+
+## Task-12-04 sub-tasks
+
+| Task | Title | Depends on | Status |
+| :--- | :--- | :--- | :--- |
+| [TASK-12-04-01](Task-12-04-01.md) | Align C2sNpcCommandSync (0x23) wire length (18B non-Attack / 26B Attack) | TASK-12-02, TASK-12-03 | [ ] Planned |
+| [TASK-12-04-02](Task-12-04-02.md) | Add NpcDoing::blocks_client_move and implement MovementCommandEmitter (C2S 0x24) | TASK-12-04-01 | [ ] Planned |
+| [TASK-12-04-03](Task-12-04-03.md) | Wire click-to-move, walk/run toggle, AutoMoveController, and outbound packets in GameSession | TASK-12-04-02 | [ ] Planned |

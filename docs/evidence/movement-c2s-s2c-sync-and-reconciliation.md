@@ -46,3 +46,19 @@
 
 - Earlier planning notes in `docs/features/FEAT-12-MOVEMENT-AND-PATHFINDING.md` listed `S2C 0x60` (`NpcWalkSync`, 14B) and `0x61..0x63`.
 - Verified in `z_unpacked.exe`: `S2C 0x60` (`0x004eb830`, `g_nProtocolSize[0x60] = 5` bytes) synchronizes `m_nLoopRate` (`[world+0x36d2d0]` / `+0x36d2d4`), and `S2C 0x61..0x63` are variable-length (`-1`) non-movement packets. All runtime movement synchronization arrives via `S2C 0x25` (`NpcPosMinSync`), `S2C 0x26` (`NpcCommandSync`), and `S2C 0x27` (`NpcSecondarySync`).
+
+---
+
+## 2026-11-26 Addendum — `m_Doing` Numbering vs Rust `NpcDoing` & Exact `0x23`/`0x24` Layouts
+
+- **Used by:** `TASK-12-04-01`, `TASK-12-04-02`, `TASK-12-04-03`
+- **Confidence:** `observed` (`objdump -d -M intel` on `z_unpacked.exe` at `0x00422620..0x00422690`, `0x0049d170..0x0049d700`, `0x0049eb00..0x0049eb70`, and `0x005078d0..0x00507ac4`)
+
+1. **`KNpc::IsDoing` (`0x00422660`) vs Rust `jx2_world::NpcDoing`:**
+   - `0x00422660` compares `DWORD PTR [this+0xfc]` (`m_Doing`) against its argument.
+   - In `z_unpacked.exe`, `m_Doing == 0` is `Stand`/`None`, `m_Doing == 1` is unified Walk/Run (`OnDoing[1]` at `0x004a60f0`), and `m_Doing == 2` is non-walk (`Jump`/blocked in `0x0049d3ee`).
+   - In Rust `crates/jx2-world/src/fsm.rs`, `NpcDoing` separates `None (0)`, `Stand (1)`, `Walk (2)`, `Run (3)`, `Jump (4)`, `Death (5)`, `Corpse (6)`, etc. Never pass raw binary `m_Doing` integers (`2`) to filter Rust `NpcDoing`, or `NpcDoing::Walk` (`2`) will be falsely blocked. Gate voluntary client movement via a single source of truth (`NpcDoing::blocks_client_move`) that allows `None | Stand | Walk | Run | None2` and blocks all other states (`Jump`, `Death`, `Corpse`, `Attack`, `Cast`, `Hurt`, `Knockdown`, `GetUp`, `Hurt2`, `Special*`, `RunAttack*`, `ManyAttack`, `JumpAttack`, `Revive`, `Stall`, `MovePos`, `KnockBack`, `Drag`, `Pet`).
+   - Note also: in `0x0049d170`, preamble checks (`0x0049d1db..0x0049d206`, `m_Doing == 5 | 6`) and blocking-state checks (`0x0049d35b..0x0049d4a6`, including `attr 0xc2 & 1`) execute **before** cancelling `KPlayerAutoMove` (`0x0049d678`).
+2. **Verified `C2S 0x23` (`0x005078d0`) & `C2S 0x24` (`0x00507a00`) wire writes:**
+   - `0x0050793e..0x005079a2`: `0x23` writes `wLength = 0x19` (`25`, `26` bytes total, including `param4` at `+0x12` and `param5` at `+0x16`) iff `cmd == 3` (`Attack`); for all other commands it writes `wLength = 0x11` (`17`, `18` bytes total) and omits `param4`/`param5`.
+   - `0x00507a5b..0x00507a93`: `0x24` always sends `0x12` (`18`) bytes: `+0x00 = 0x24`, `+0x01..+0x05` unwritten padding (ignored by server `0x00663d08`; holds `npc_id` in Rust `C2sNpcImmedCommandSync`), `+0x05 = cmd`, `+0x06 = param_x`, `+0x0a = param_y`, `+0x0e = param_z`.
