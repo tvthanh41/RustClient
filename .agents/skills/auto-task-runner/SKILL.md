@@ -28,6 +28,7 @@ Before spawning any worker, run the following startup sequence:
    - Show the user the exact list of models returned by `swarm(action="models", all=true)` and ask which exact model name to map to each role.
    - **Never** omit `model`, never silently fall back to your own conversation model, and never guess a model name that is not in the returned list.
 5. Once all 3 roles are resolved, print a 1-line summary of the verified mapping to the user before starting task execution.
+6. **Git Branch Safety Check:** Run `git branch --show-current`. Never commit directly on `main` (per `AGENTS.md`). If currently on `main`, **STOP** and ask the user whether to create/switch to a feature branch (e.g., `feat/FEAT-XX-<feature-name>`) before running any tasks.
 
 ## Swarm Execution & Hygiene Rules
 
@@ -94,11 +95,19 @@ For each pending sub-task `<n>`, execute the following state machine:
 - **Action:** Spawn `swarm(action="add", name="fix-<n>-<i>", model=<assigned or escalated model>, workspace="inherit", brief=...)` with the sub-task acceptance criteria, modified file paths, and the reviewer's itemized bug list. Instruct it to apply fixes, re-run verification checks, and reply to `@coordinator` with `STATUS: COMPLETED`.
 - **Cleanup & Re-Review:** Once it replies, call `swarm(action="kill", name="fix-<n>-<i>")` and loop back to **Step 3** (`<i> + 1`).
 
-### Step 5: Finalize & Advance
+### Step 5: Update Task Tracking (Coordinator)
 - **Trigger:** Reviewer returns `STATUS: APPROVED`.
 - **Action:**
-  1. Update task tracking files accurately:
-     - Mark completed checklist items `[ ]` -> `[x]` in the task file (if applicable).
-     - If the sub-task is tracked in `docs/tasks/FEAT-XX/INDEX.md` and `docs/tasks/MASTER_TASK_INDEX.md`, update its status row and aggregate counts per repository rules.
-  2. Output a concise 1–2 line progress update in the main thread naming the exact models used (e.g., `✓ Completed <sub-task> [Executor: <exact-model> | Reviewer: <exact-model>]`).
-  3. Proceed immediately to the next pending sub-task until the entire requested item is finished. Do **not** run `git commit` or `git merge` unless the user explicitly requested it — leave the verified changes in the working tree and present a final completion summary when all sub-tasks finish.
+  - Mark completed checklist items `[ ]` -> `[x]` in the task file (if applicable).
+  - If the sub-task is tracked in `docs/tasks/FEAT-XX/INDEX.md` and `docs/tasks/MASTER_TASK_INDEX.md`, update its status row and aggregate counts per repository rules.
+
+### Step 6: Commit Changes & Advance (Coordinator)
+- **Trigger:** Step 5 is complete (review passed and task tracking updated).
+- **Action:**
+  1. Verify the current branch is **not** `main` (`git branch --show-current`).
+  2. Inspect `git status --short` and stage **only** the files modified/created for this sub-task plus the updated task/index files (`git add <paths>` — avoid blindly staging unrelated dirty files).
+  3. Commit using Conventional Commits in English:
+     - `git commit -m "feat(FEAT-XX): <concise sub-task summary>"` (or `fix(FEAT-XX): ...` for bug-fix tasks).
+  4. Never run `git push` or `git merge` into `main` without explicit user consent.
+  5. Output a concise 1–2 line progress update in the main thread naming the commit short SHA and exact models used (e.g., `✓ Completed <sub-task> (<short-sha>) [Executor: <exact-model> | Reviewer: <exact-model>]`).
+  6. Proceed immediately to the next pending sub-task until the entire requested item is finished, then present a final completion summary to the user.
