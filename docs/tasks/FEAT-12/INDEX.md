@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 13 | 7 | 0 | 6 |
+| 13 | 8 | 0 | 5 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -39,6 +39,6 @@ Counts include primary tasks and sub-tasks owned by this feature.
 
 | Task | Title | Depends on | Status |
 | :--- | :--- | :--- | :--- |
-| [TASK-12-03-01](Task-12-03-01.md) | Add NavError pathfinding variants, ObstacleGrid grid helpers, and AStarPathfinder | TASK-12-01 | [ ] Planned |
+| [TASK-12-03-01](Task-12-03-01.md) | Add NavError pathfinding variants, ObstacleGrid grid helpers, and AStarPathfinder | TASK-12-01 | [x] Completed |
 | [TASK-12-03-02](Task-12-03-02.md) | Implement grid-cell/MPS coordinate helpers, DDA LOS, and [32, 16, 8, 4, 2] smoother | TASK-12-03-01 | [ ] Planned |
 | [TASK-12-03-03](Task-12-03-03.md) | Implement same-map AutoMoveController with 32-waypoint chunking and stuck handling | TASK-12-03-02 | [ ] Planned |

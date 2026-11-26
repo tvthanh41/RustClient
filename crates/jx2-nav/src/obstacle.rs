@@ -52,6 +52,31 @@ impl MapRegionRect {
             && coord.ry >= self.top
             && coord.ry <= self.bottom
     }
+
+    /// Returns the inclusive region count along the X axis (`right - left + 1`).
+    #[inline]
+    pub const fn region_width(self) -> i32 {
+        self.right - self.left + 1
+    }
+
+    /// Returns the inclusive region count along the Y axis (`bottom - top + 1`).
+    #[inline]
+    pub const fn region_height(self) -> i32 {
+        self.bottom - self.top + 1
+    }
+
+    /// Returns the total `(grid_width, grid_height)` in cells, or `None` if inverted or overflowing.
+    #[inline]
+    pub fn grid_dimensions(self) -> Option<(i32, i32)> {
+        if self.right < self.left || self.bottom < self.top {
+            return None;
+        }
+        let reg_w = self.right.checked_sub(self.left)?.checked_add(1)?;
+        let reg_h = self.bottom.checked_sub(self.top)?.checked_add(1)?;
+        let width = reg_w.checked_mul(REGION_CELL_WIDTH)?;
+        let height = reg_h.checked_mul(REGION_CELL_HEIGHT)?;
+        Some((width, height))
+    }
 }
 
 /// Dynamic entity collision query bridge implemented by `jx2-world::KSubWorld` (TASK-12-02).
@@ -105,7 +130,8 @@ impl BarrierResult {
     }
 }
 
-type RegionObstacleCells = [[u8; REGION_CELL_HEIGHT as usize]; REGION_CELL_WIDTH as usize];
+pub(crate) type RegionObstacleCells =
+    [[u8; REGION_CELL_HEIGHT as usize]; REGION_CELL_WIDTH as usize];
 
 /// Compact static `Region_C.dat` obstacle grid with optional dynamic entity occupancy queries.
 #[derive(Debug, Clone, Default)]
@@ -146,6 +172,37 @@ impl ObstacleGrid {
     #[inline]
     pub const fn bounds(&self) -> Option<MapRegionRect> {
         self.bounds
+    }
+
+    /// Returns the total `(grid_width, grid_height)` in cells if bounded and valid.
+    #[inline]
+    pub fn grid_dimensions(&self) -> Option<(i32, i32)> {
+        self.bounds.and_then(MapRegionRect::grid_dimensions)
+    }
+
+    /// Returns a reference to the compact obstacle cells for `coord`, if loaded.
+    #[inline]
+    pub(crate) fn region_cells(&self, coord: RegionCoord) -> Option<&RegionObstacleCells> {
+        self.regions.get(&coord).map(Box::as_ref)
+    }
+
+    /// Returns `true` if map-local cell `(gx, gy)` is in bounds, loaded, and walkable.
+    pub fn is_grid_cell_walkable(&self, gx: i32, gy: i32) -> bool {
+        let Some(bounds) = self.bounds else {
+            return false;
+        };
+        let Some((w, h)) = bounds.grid_dimensions() else {
+            return false;
+        };
+        if gx < 0 || gx >= w || gy < 0 || gy >= h {
+            return false;
+        }
+        let rx = bounds.left + gx / REGION_CELL_WIDTH;
+        let cx = gx % REGION_CELL_WIDTH;
+        let ry = bounds.top + gy / REGION_CELL_HEIGHT;
+        let cy = gy % REGION_CELL_HEIGHT;
+        self.get_cell_barrier(RegionCoord::new(rx, ry), cx, cy)
+            .is_walkable()
     }
 
     /// Inserts or replaces a region's compact `(obstacles[x][y] & 0xFF) as u8` cells.
