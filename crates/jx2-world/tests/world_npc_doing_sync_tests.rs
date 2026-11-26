@@ -1,6 +1,9 @@
-//! Seam tests for `0x24` `S2cNpcNormalSync` initial doing state and frame budgets.
+//! Seam tests for `0x24`/`0x25`/`0x6d`/`0x26` doing-state dispatch, alive-state guards, and frame budgets.
 
-use jx2_protocol::npc::{PackedNpcPosition, S2cNpcNormalSync};
+use jx2_protocol::npc::{
+    NpcCommandKind, NpcMinFlags, PackedNpcPosition, S2cNpcCommandSync, S2cNpcMinSync,
+    S2cNpcNormalSync, S2cNpcPosMinSync,
+};
 use jx2_protocol::{ProtocolDispatcher, ServerPacket};
 use jx2_render::LogicalAction;
 use jx2_world::{
@@ -107,4 +110,259 @@ fn npc_normal_initial_corpse_command_uses_zero_frame_budget() {
     assert_eq!(entity.doing, NpcDoing::Corpse);
     assert_eq!(entity.total_frames, 0);
     assert_eq!(entity.duration_fallbacks, 0);
+}
+
+#[test]
+fn pos_min_and_min_sync_enforce_alive_state_and_corpse_dir_guards() {
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::default();
+
+    let spawn = ServerPacket::NpcNormalSync(Box::new(S2cNpcNormalSync {
+        id: 710,
+        position: PackedNpcPosition {
+            mps_x: 64,
+            mps_y: 64,
+            life_percent: 100,
+            dir: 4,
+            flag_bit30: false,
+        },
+        npc_setting_idx: (4 << 16) | 1,
+        kind: 3,
+        series: 0,
+        state_byte: 1, // INITIAL_DOING_TABLE[1] == 2 -> NpcDoing::Stand
+        camp: 5,
+        name: "GuardNpc".to_string(),
+        ..Default::default()
+    }));
+    deliver(&mut world, &mut handler, spawn, 0);
+
+    let key = world.get_by_dw_id(710).expect("entity 710 should exist");
+    {
+        let entity = world.get(key).expect("entity 710 should exist");
+        assert_eq!(entity.doing, NpcDoing::Stand);
+        assert_eq!(entity.dir, 4);
+    }
+
+    let pos_min = |life_percent: u8, dir: u8, flags1: u16| {
+        ServerPacket::NpcPosMinSync(S2cNpcPosMinSync {
+            id: 710,
+            position: PackedNpcPosition {
+                mps_x: 64,
+                mps_y: 64,
+                life_percent,
+                dir,
+                flag_bit30: false,
+            },
+            flags1,
+            flags2: 0,
+        })
+    };
+    let min_sync = |life_percent: u8, dir: u8, bit15: bool| {
+        ServerPacket::NpcMinSync(S2cNpcMinSync {
+            id: 710,
+            life_percent,
+            dir,
+            flags: NpcMinFlags {
+                bit15,
+                ..Default::default()
+            },
+        })
+    };
+    let cmd_sync = |cmd_kind: NpcCommandKind| {
+        ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: 710,
+            cmd_kind,
+            param_x: 0,
+            param_y: 0,
+            param_z: 0,
+            extra: 0,
+            skill_params: None,
+        })
+    };
+
+    // 1. Alive entity (NpcDoing::Stand):
+    let before = handler.stats.unhandled_subcommands;
+    deliver(&mut world, &mut handler, pos_min(92, 12, 1 << 4), 1);
+    assert_eq!(handler.stats.unhandled_subcommands, before);
+    assert_eq!(world.get(key).unwrap().dir, 12);
+    assert_eq!(world.get(key).unwrap().life_percent, 92);
+
+    deliver(&mut world, &mut handler, pos_min(85, 18, 0), 2);
+    assert_eq!(handler.stats.unhandled_subcommands, before + 1);
+
+    let before = handler.stats.unhandled_subcommands;
+    deliver(&mut world, &mut handler, min_sync(80, 20, true), 3);
+    assert_eq!(handler.stats.unhandled_subcommands, before);
+    assert_eq!(world.get(key).unwrap().dir, 20);
+    assert_eq!(world.get(key).unwrap().life_percent, 80);
+
+    deliver(&mut world, &mut handler, min_sync(75, 24, false), 4);
+    assert_eq!(handler.stats.unhandled_subcommands, before + 1);
+
+    // 2. Dead entity (NpcDoing::Death, entered via 0x26 NpcCommandKind::Death):
+    deliver(&mut world, &mut handler, cmd_sync(NpcCommandKind::Death), 5);
+    let dead_dir = {
+        let entity = world.get(key).unwrap();
+        assert_eq!(entity.doing, NpcDoing::Death);
+        entity.dir
+    };
+
+    let before = handler.stats.unhandled_subcommands;
+    deliver(&mut world, &mut handler, pos_min(10, 30, 0), 6);
+    assert_eq!(handler.stats.unhandled_subcommands, before);
+    assert_eq!(world.get(key).unwrap().dir, dead_dir);
+    assert_eq!(world.get(key).unwrap().life_percent, 10);
+
+    deliver(&mut world, &mut handler, pos_min(9, 34, 1 << 4), 7);
+    assert_eq!(handler.stats.unhandled_subcommands, before + 1);
+    assert_eq!(world.get(key).unwrap().dir, dead_dir);
+
+    let before = handler.stats.unhandled_subcommands;
+    deliver(&mut world, &mut handler, min_sync(8, 38, false), 8);
+    assert_eq!(handler.stats.unhandled_subcommands, before);
+    assert_eq!(world.get(key).unwrap().dir, dead_dir);
+    assert_eq!(world.get(key).unwrap().life_percent, 8);
+
+    deliver(&mut world, &mut handler, min_sync(7, 42, true), 9);
+    assert_eq!(handler.stats.unhandled_subcommands, before + 1);
+    assert_eq!(world.get(key).unwrap().dir, dead_dir);
+
+    // 3. Corpse entity (NpcDoing::Corpse, entered via 0x26 NpcCommandKind::Corpse from Death):
+    deliver(
+        &mut world,
+        &mut handler,
+        cmd_sync(NpcCommandKind::Corpse),
+        10,
+    );
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Corpse);
+
+    let before = handler.stats.unhandled_subcommands;
+    deliver(&mut world, &mut handler, pos_min(3, 46, 0), 11);
+    assert_eq!(handler.stats.unhandled_subcommands, before);
+    assert_eq!(world.get(key).unwrap().dir, dead_dir);
+    assert_eq!(world.get(key).unwrap().life_percent, 3);
+
+    deliver(&mut world, &mut handler, pos_min(2, 50, 1 << 4), 12);
+    assert_eq!(handler.stats.unhandled_subcommands, before + 1);
+    assert_eq!(world.get(key).unwrap().dir, dead_dir);
+
+    let before = handler.stats.unhandled_subcommands;
+    deliver(&mut world, &mut handler, min_sync(1, 54, false), 13);
+    assert_eq!(handler.stats.unhandled_subcommands, before);
+    assert_eq!(world.get(key).unwrap().dir, dead_dir);
+    assert_eq!(world.get(key).unwrap().life_percent, 1);
+
+    deliver(&mut world, &mut handler, min_sync(0, 58, true), 14);
+    assert_eq!(handler.stats.unhandled_subcommands, before + 1);
+    assert_eq!(world.get(key).unwrap().dir, dead_dir);
+}
+
+#[test]
+fn command_sync_dispatches_death_corpse_gate_and_full_width_hurt() {
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::default();
+
+    let spawn = ServerPacket::NpcNormalSync(Box::new(S2cNpcNormalSync {
+        id: 720,
+        position: PackedNpcPosition {
+            mps_x: 64,
+            mps_y: 64,
+            life_percent: 100,
+            dir: 0,
+            flag_bit30: false,
+        },
+        npc_setting_idx: (4 << 16) | 1,
+        kind: 3,
+        series: 0,
+        state_byte: 8, // INITIAL_DOING_TABLE[8] == 0 -> keeps default Stand with 0 duration_fallbacks
+        camp: 5,
+        name: "CmdNpc".to_string(),
+        ..Default::default()
+    }));
+    deliver(&mut world, &mut handler, spawn, 0);
+
+    let key = world.get_by_dw_id(720).expect("entity 720 should exist");
+    assert_eq!(world.get(key).unwrap().duration_fallbacks, 0);
+    let cmd_sync = |cmd_kind: NpcCommandKind, param_y: i32| {
+        ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: 720,
+            cmd_kind,
+            param_x: 0,
+            param_y,
+            param_z: 0,
+            extra: 0,
+            skill_params: None,
+        })
+    };
+
+    // 1. Hurt (0x0a) preserves full-width 32-bit param_y (> u16::MAX) without fallback.
+    deliver(
+        &mut world,
+        &mut handler,
+        cmd_sync(NpcCommandKind::Hurt, 70_000),
+        1,
+    );
+    {
+        let entity = world.get(key).unwrap();
+        assert_eq!(entity.doing, NpcDoing::Hurt);
+        assert_eq!(entity.total_frames, 70_000);
+        assert_eq!(entity.duration_fallbacks, 0);
+    }
+
+    // 2. Death (0x08) sets NpcDoing::Death with 0x36 frames.
+    deliver(
+        &mut world,
+        &mut handler,
+        cmd_sync(NpcCommandKind::Death, 0),
+        2,
+    );
+    {
+        let entity = world.get(key).unwrap();
+        assert_eq!(entity.doing, NpcDoing::Death);
+        assert_eq!(entity.total_frames, 0x36);
+    }
+
+    // 3. Hurt (0x0a) is rejected while in Death.
+    deliver(
+        &mut world,
+        &mut handler,
+        cmd_sync(NpcCommandKind::Hurt, 12),
+        3,
+    );
+    {
+        let entity = world.get(key).unwrap();
+        assert_eq!(entity.doing, NpcDoing::Death);
+        assert_eq!(entity.total_frames, 0x36);
+    }
+
+    // 4. Corpse (0x09) is accepted from Death with 0-frame budget and no fallback.
+    deliver(
+        &mut world,
+        &mut handler,
+        cmd_sync(NpcCommandKind::Corpse, 0),
+        4,
+    );
+    {
+        let entity = world.get(key).unwrap();
+        assert_eq!(entity.doing, NpcDoing::Corpse);
+        assert_eq!(entity.total_frames, 0);
+        assert_eq!(entity.duration_fallbacks, 0);
+    }
+
+    // 5. Death (0x08) and Knockdown (0x0b) are both rejected while in Corpse.
+    deliver(
+        &mut world,
+        &mut handler,
+        cmd_sync(NpcCommandKind::Death, 0),
+        5,
+    );
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Corpse);
+
+    deliver(
+        &mut world,
+        &mut handler,
+        cmd_sync(NpcCommandKind::Knockdown, 0),
+        6,
+    );
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Corpse);
 }

@@ -516,7 +516,7 @@ fn zero_delta_and_zero_speed_safely_transition_to_stand() {
 }
 
 #[test]
-fn skill_interrupted_by_hurt_while_magic_uninterruptible() {
+fn cast_interrupted_by_hurt_and_knockdown_recovers_via_getup() {
     let mut world = create_test_world();
     let init_spatial = MapCellCoord::new(RegionCoord::new(0, 0), 1, 1);
     let entity = create_test_entity(4001, init_spatial, 10, 20);
