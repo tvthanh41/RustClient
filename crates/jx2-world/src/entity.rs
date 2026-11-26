@@ -358,6 +358,14 @@ pub struct WorldEntity {
     /// kind-5 `0x24` `+0x7a`, and `0x65` `+0x09`). Replaces `PlayerNormalSyncMirror::tong_name_id`
     /// and is consumed by rows 10–12 in `relation.rs`.
     pub tong_name_id: Option<u32>,
+    /// Per-entity local wall-following avoidance state (`KNpc+0xd4`, `VA 0x005b05f0`).
+    pub local_path_finder: jx2_nav::LocalPathFinder,
+    /// Player walk/run toggle (`0x0200_0000`, `VA 0x004a617d`).
+    pub run_mode: bool,
+    /// Immobilize root gate (`attr 0xa8 & 2`, `VA 0x004a60f9`; distinct from `attr_c1` concealment).
+    pub immobilize_root: bool,
+    /// Allows multi-step speed > 32 MPS without clamping to 31 (`attr 0x177 != 0`, `VA 0x004a5875`).
+    pub allow_high_speed: bool,
 }
 
 impl WorldEntity {
@@ -421,6 +429,7 @@ impl WorldEntity {
                 self.knockback_speed = 0;
                 self.cur_frame = 0;
                 self.total_frames = 0;
+                self.local_path_finder.reset();
             }
             NpcCommand::Action { doing, frames } => {
                 self.doing = doing;
@@ -438,6 +447,7 @@ impl WorldEntity {
                 self.knockback_speed = 0;
                 self.cur_frame = 0;
                 self.total_frames = 0;
+                self.local_path_finder.reset();
             }
             NpcCommand::Walk {
                 target_mps_x,
@@ -454,6 +464,7 @@ impl WorldEntity {
                 self.knockback_speed = 0;
                 self.cur_frame = 0;
                 self.total_frames = 0;
+                self.local_path_finder.reset();
             }
             NpcCommand::Run {
                 target_mps_x,
@@ -470,6 +481,7 @@ impl WorldEntity {
                 self.knockback_speed = 0;
                 self.cur_frame = 0;
                 self.total_frames = 0;
+                self.local_path_finder.reset();
             }
             NpcCommand::Jump {
                 target_mps_x,

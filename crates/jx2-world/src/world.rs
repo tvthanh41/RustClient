@@ -11,7 +11,7 @@ use jx2_vfs::VirtualFileSystem;
 use crate::entity::{EntityEquipment, EntityKey, NpcKind, PlayerNormalSyncMirror, WorldEntity};
 use crate::error::WorldError;
 use crate::fsm::{NpcCommand, NpcDoing};
-use crate::movement::move_one_step;
+use crate::movement::{move_multi_step_with_avoidance, move_one_step};
 use crate::pk::{LocalPkRelationView, LocalPkState};
 use crate::player_effect::{LocalPlayerEffectState, PlayerSleepTransition};
 use crate::region::KRegion;
@@ -62,6 +62,8 @@ pub struct WorldState {
     // NPC removal resets entity input (0x00494682 -> 0x0048eec5), not this shared table.
     // Keep pairs across removal/0x22; Task 46 records the static lifecycle evidence and limits.
     custom_camps: CustomCampTable,
+    /// Optional terrain obstacle grid used by `step_entity_fsm` for `Walk`/`Run` avoidance.
+    pub obstacle_grid: Option<jx2_nav::ObstacleGrid>,
 }
 
 impl WorldState {
@@ -80,7 +82,13 @@ impl WorldState {
             local_pk: LocalPkState::Unowned,
             local_effect_state: LocalPlayerEffectState::Unowned,
             custom_camps: CustomCampTable::new(),
+            obstacle_grid: None,
         }
+    }
+
+    /// Installs or clears the terrain obstacle grid used for `Walk`/`Run` movement avoidance.
+    pub fn set_obstacle_grid(&mut self, grid: Option<jx2_nav::ObstacleGrid>) {
+        self.obstacle_grid = grid;
     }
 
     #[must_use]
@@ -268,6 +276,10 @@ impl WorldState {
             relation_mode_211: None,
             relation_submode_212: None,
             tong_name_id: None,
+            local_path_finder: Default::default(),
+            run_mode: false,
+            immobilize_root: false,
+            allow_high_speed: false,
         };
 
         self.spawn_entity(entity)
@@ -412,6 +424,7 @@ impl WorldState {
         self.verified_absent_counterparts.clear();
         self.local_player = None;
         self.local_counterpart = None;
+        self.obstacle_grid = None;
         self.subworld.reset(subworld_id, weather);
 
         let center = RegionCoord::from_region_id(region_id);
@@ -947,12 +960,59 @@ impl WorldState {
         Ok(entity.apply_command(cmd))
     }
 
+    fn reset_entity_to_stand(&mut self, key: EntityKey) {
+        if let Some(entity) = self.entities.get_mut(key) {
+            entity.doing = NpcDoing::Stand;
+            entity.target_mps = None;
+            entity.knockback_speed = 0;
+            entity.cur_frame = 0;
+            entity.total_frames = 0;
+            entity.local_path_finder.reset();
+        }
+    }
+
+    fn finish_movement_step(
+        &mut self,
+        key: EntityKey,
+        next_spatial: MapCellCoord,
+        dir: u8,
+        stopped: bool,
+    ) -> Result<(), WorldError> {
+        match self.set_entity_subcell_pos(key, next_spatial) {
+            Ok(()) => {
+                if let Some(entity) = self.entities.get_mut(key) {
+                    entity.dir = dir;
+                    if stopped {
+                        entity.doing = NpcDoing::Stand;
+                        entity.target_mps = None;
+                        entity.knockback_speed = 0;
+                        entity.cur_frame = 0;
+                        entity.total_frames = 0;
+                    } else {
+                        entity.cur_frame = entity.cur_frame.wrapping_add(1);
+                    }
+                }
+                Ok(())
+            }
+            Err(WorldError::RegionNotActive(r)) => {
+                // Cannot move into unloaded region: stop at boundary and transition to Stand
+                self.reset_entity_to_stand(key);
+                Err(WorldError::RegionNotActive(r))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     /// Advances an entity's finite state machine and movement by one 18 TPS simulation tick.
     ///
-    /// - Advances `cur_frame`.
-    /// - For movement states (`Walk`, `Run`, `Jump`, `MovePos`, `KnockBack`, `Drag`), executes
-    ///   `move_one_step` and updates `spatial` and `region_slot` via `set_entity_subcell_pos`.
-    ///   Transitions to `NpcDoing::Stand` upon arrival.
+    /// - For `Walk` and `Run`, immediately transitions to `NpcDoing::Stand` (resetting
+    ///   `local_path_finder`) without moving when `immobilize_root` is true. Otherwise, when
+    ///   `obstacle_grid` is `Some`, routes through `move_multi_step_with_avoidance` against
+    ///   `obstacle_grid` and `&self.subworld` occupancy, updating `spatial` and `region_slot`
+    ///   via `set_entity_subcell_pos` and transitioning to `NpcDoing::Stand` when `stopped`.
+    /// - For `Jump`, `MovePos`, `KnockBack`, `Drag`, and `Walk`/`Run` when `obstacle_grid` is
+    ///   `None`, executes `move_one_step` and updates `spatial` and `region_slot` via
+    ///   `set_entity_subcell_pos`, transitioning to `NpcDoing::Stand` upon arrival.
     /// - For timed states (`Attack`, `Cast`, `Hurt`, `GetUp`, `Hurt2`, `Special*`, `Revive`),
     ///   transitions to `NpcDoing::Stand` when `cur_frame >= total_frames`.
     /// - For `Knockdown` (`10`), transitions into `NpcDoing::GetUp` (`11`, 27 frames)
@@ -960,74 +1020,96 @@ impl WorldState {
     /// - For terminal states (`Death` `5`, `Corpse` `6`), holds state and clamps `cur_frame`
     ///   instead of returning to `Stand`.
     pub fn step_entity_fsm(&mut self, key: EntityKey) -> Result<(), WorldError> {
-        let (target, speed, is_movement) = {
+        let (
+            target,
+            speed,
+            is_movement,
+            immobilize_root,
+            allow_high_speed,
+            is_walk_or_run,
+            spatial,
+            cur_dir,
+            mut finder,
+        ) = {
             let entity = self.entities.get(key).ok_or(WorldError::InvalidEntityId)?;
-            match entity.doing {
-                NpcDoing::Walk => (entity.target_mps, entity.walk_speed, true),
-                NpcDoing::Run => (entity.target_mps, entity.run_speed, true),
-                NpcDoing::Jump => (entity.target_mps, entity.jump_speed, true),
-                NpcDoing::MovePos => (entity.target_mps, entity.walk_speed, true),
+            let (target, speed, is_movement, is_walk_or_run) = match entity.doing {
+                NpcDoing::Walk => (entity.target_mps, entity.walk_speed, true, true),
+                NpcDoing::Run => (entity.target_mps, entity.run_speed, true, true),
+                NpcDoing::Jump => (entity.target_mps, entity.jump_speed, true, false),
+                NpcDoing::MovePos => (entity.target_mps, entity.walk_speed, true, false),
                 NpcDoing::KnockBack => {
                     let speed = if entity.knockback_speed > 0 {
                         entity.knockback_speed
                     } else {
                         entity.walk_speed
                     };
-                    (entity.target_mps, speed, true)
+                    (entity.target_mps, speed, true, false)
                 }
-                NpcDoing::Drag => (entity.target_mps, entity.walk_speed, true),
-                _ => (None, 0, false),
-            }
+                NpcDoing::Drag => (entity.target_mps, entity.walk_speed, true, false),
+                _ => (None, 0, false, false),
+            };
+            (
+                target,
+                speed,
+                is_movement,
+                entity.immobilize_root,
+                entity.allow_high_speed,
+                is_walk_or_run,
+                entity.spatial,
+                entity.dir,
+                entity.local_path_finder,
+            )
         };
 
         if is_movement {
+            if is_walk_or_run && immobilize_root {
+                self.reset_entity_to_stand(key);
+                return Ok(());
+            }
+
             let Some((tx, ty)) = target else {
-                if let Some(entity) = self.entities.get_mut(key) {
-                    entity.doing = NpcDoing::Stand;
-                    entity.target_mps = None;
-                    entity.knockback_speed = 0;
-                    entity.cur_frame = 0;
-                    entity.total_frames = 0;
-                }
+                self.reset_entity_to_stand(key);
                 return Ok(());
             };
 
-            let spatial = {
-                let entity = self.entities.get(key).ok_or(WorldError::InvalidEntityId)?;
-                entity.spatial
-            };
-
-            let step = move_one_step(&spatial, tx, ty, speed);
-
-            match self.set_entity_subcell_pos(key, step.next_spatial) {
-                Ok(()) => {
+            if is_walk_or_run {
+                if let Some(ref grid) = self.obstacle_grid {
+                    let step = move_multi_step_with_avoidance(
+                        grid,
+                        Some(&self.subworld),
+                        &mut finder,
+                        &spatial,
+                        cur_dir,
+                        (tx, ty),
+                        speed,
+                        allow_high_speed,
+                    );
                     if let Some(entity) = self.entities.get_mut(key) {
-                        entity.dir = step.dir;
-                        if step.reached {
-                            entity.doing = NpcDoing::Stand;
-                            entity.target_mps = None;
-                            entity.knockback_speed = 0;
-                            entity.cur_frame = 0;
-                            entity.total_frames = 0;
-                        } else {
-                            entity.cur_frame = entity.cur_frame.wrapping_add(1);
+                        entity.local_path_finder = finder;
+                        if step.stopped {
+                            entity.local_path_finder.reset();
                         }
                     }
-                    Ok(())
-                }
-                Err(WorldError::RegionNotActive(r)) => {
-                    // Cannot move into unloaded region: stop at boundary and transition to Stand
-                    if let Some(entity) = self.entities.get_mut(key) {
-                        entity.doing = NpcDoing::Stand;
-                        entity.target_mps = None;
-                        entity.knockback_speed = 0;
-                        entity.cur_frame = 0;
-                        entity.total_frames = 0;
+
+                    if let Some(r) = step.unloaded_region {
+                        if step.next_spatial != spatial {
+                            let _ = self.set_entity_subcell_pos(key, step.next_spatial);
+                        }
+                        self.reset_entity_to_stand(key);
+                        return Err(WorldError::RegionNotActive(r));
                     }
-                    Err(WorldError::RegionNotActive(r))
+
+                    return self.finish_movement_step(
+                        key,
+                        step.next_spatial,
+                        step.dir,
+                        step.stopped,
+                    );
                 }
-                Err(e) => Err(e),
             }
+
+            let step = move_one_step(&spatial, tx, ty, speed);
+            self.finish_movement_step(key, step.next_spatial, step.dir, step.reached)
         } else {
             let entity = self
                 .entities

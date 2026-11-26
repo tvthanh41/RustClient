@@ -3,8 +3,9 @@ use jx2_render::coords::{
     map_to_mps, MapCellCoord, RegionCoord, REGION_CELL_HEIGHT, REGION_CELL_WIDTH,
 };
 use jx2_world::{
-    move_multi_step_with_avoidance, KSubWorld, NpcKind, COLLISION_CLEAR, COLLISION_MONSTER,
-    COLLISION_NPC, MAX_STEP_SPEED_MPS,
+    move_multi_step_with_avoidance, EntityEquipment, FiveElementSeries, KSubWorld, NpcCommand,
+    NpcDoing, NpcKind, NpcTemplateTable, PlayerNormalSyncMirror, WorldEntity, WorldState,
+    COLLISION_CLEAR, COLLISION_MONSTER, COLLISION_NPC, MAX_STEP_SPEED_MPS,
 };
 use slotmap::KeyData;
 
@@ -203,4 +204,329 @@ fn monster_footprint_blocks_or_detours_while_dialoger_npc_is_los_passable() {
         (8 * 32, 5 * 32),
         Some(&npc_world)
     ));
+}
+
+fn spawn_test_entity(
+    dw_id: u32,
+    kind: NpcKind,
+    spatial: MapCellCoord,
+    walk_speed: u16,
+    run_speed: u16,
+) -> WorldEntity {
+    WorldEntity {
+        key: KeyData::default().into(),
+        dw_id,
+        template_id: 1,
+        level: 1,
+        sex: 0,
+        figure: 0,
+        kind,
+        series: FiveElementSeries::Metal,
+        camp: 0,
+        current_camp: 0,
+        name: "TestEntity".into(),
+        title: String::new(),
+        tong_name: String::new(),
+        tong_title: String::new(),
+        stall_name: String::new(),
+        secondary_name: String::new(),
+        stall_state: 0,
+        custom_text_title_enabled: false,
+        npc_res_type: String::new(),
+        walk_speed,
+        run_speed,
+        jump_speed: 20,
+        life_percent: 100,
+        equipment: EntityEquipment::default(),
+        dir: 48,
+        knockback_speed: 0,
+        map_z: 0,
+        stature_offset: 0,
+        doing: NpcDoing::Stand,
+        cur_frame: 0,
+        total_frames: 0,
+        action_durations: Default::default(),
+        duration_fallbacks: 0,
+        target_mps: None,
+        spatial,
+        region_slot: None,
+        last_active_tick: None,
+        entity_flags: 0,
+        hidden_by_state_flag: false,
+        attr_c1: 0,
+        attr_c2: 0,
+        misc_flags_f0: 0,
+        duration_ticks: 0,
+        min_flags: Default::default(),
+        subworld_index: 0,
+        mode_val: 0,
+        doing_hint: 0,
+        hint_value: 0,
+        aux_33dc: 0,
+        initial_command_id: 0,
+        initial_command_params: [0; 5],
+        last_skill_id: 0,
+        last_skill_level: 0,
+        player_normal_sync_mirror: PlayerNormalSyncMirror::default(),
+        master: Default::default(),
+        linked: Default::default(),
+        custom_camp: None,
+        relation_byte_210: None,
+        relation_mode_211: None,
+        relation_submode_212: None,
+        tong_name_id: None,
+        local_path_finder: Default::default(),
+        run_mode: false,
+        immobilize_root: false,
+        allow_high_speed: false,
+    }
+}
+
+#[test]
+fn step_entity_fsm_routes_around_normal_barrier_to_stand() {
+    let reg = RegionCoord::new(0, 0);
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+    world.sync_world(1, reg.region_id(), 0);
+
+    let mut cells = empty_region_cells();
+    // 1-cell Normal barrier at cell_x = 4, cell_y = 5
+    cells[4][5] = 0x11;
+    let mut grid = ObstacleGrid::new();
+    grid.insert_raw_region(reg, cells);
+    world.set_obstacle_grid(Some(grid));
+
+    let start = MapCellCoord::new(reg, 2, 5); // (64, 160)
+    let dest = (6 * 32, 5 * 32); // (192, 160)
+    let key = world
+        .spawn_entity(spawn_test_entity(101, NpcKind::Player, start, 16, 24))
+        .unwrap();
+    assert!(world
+        .send_command(
+            key,
+            NpcCommand::Run {
+                target_mps_x: dest.0,
+                target_mps_y: dest.1,
+            }
+        )
+        .unwrap());
+
+    for _ in 0..40 {
+        world.step_entity_fsm(key).unwrap();
+        let ent = world.get(key).unwrap();
+        assert!(
+            !(ent.spatial.cell_x == 4 && ent.spatial.cell_y == 5),
+            "entity stepped onto Normal barrier at {:?}",
+            ent.spatial
+        );
+        if ent.doing == NpcDoing::Stand {
+            break;
+        }
+    }
+
+    let ent = world.get(key).unwrap();
+    assert_eq!(ent.doing, NpcDoing::Stand);
+    let pos = ent.mps_pos();
+    let dist_sq = (pos.x - dest.0).pow(2) + (pos.y - dest.1).pow(2);
+    assert!(
+        dist_sq < 16 * 16,
+        "expected entity within 16 MPS of {:?}, got {:?}",
+        dest,
+        pos
+    );
+}
+
+#[test]
+fn step_entity_fsm_live_monster_blocks_player_walk() {
+    let reg = RegionCoord::new(0, 0);
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+    world.sync_world(1, reg.region_id(), 0);
+
+    let mut grid = ObstacleGrid::new();
+    grid.insert_raw_region(reg, empty_region_cells());
+    world.set_obstacle_grid(Some(grid));
+
+    // Live Monster at (5, 5) creates a 3x3 monster_ref footprint around (5, 5).
+    let _monster = world
+        .spawn_entity(spawn_test_entity(
+            201,
+            NpcKind::Monster,
+            MapCellCoord::new(reg, 5, 5),
+            8,
+            12,
+        ))
+        .unwrap();
+
+    // Non-Monster walker (Player) walking due East through (5, 5).
+    let walker = world
+        .spawn_entity(spawn_test_entity(
+            202,
+            NpcKind::Player,
+            MapCellCoord::new(reg, 3, 5),
+            31,
+            31,
+        ))
+        .unwrap();
+    assert!(world
+        .send_command(
+            walker,
+            NpcCommand::Walk {
+                target_mps_x: 10 * 32,
+                target_mps_y: 5 * 32,
+            }
+        )
+        .unwrap());
+
+    let mut detoured_or_stopped = false;
+    for _ in 0..4 {
+        world.step_entity_fsm(walker).unwrap();
+        let ent = world.get(walker).unwrap();
+        assert!(
+            !(ent.spatial.cell_x == 5 && ent.spatial.cell_y == 5),
+            "walker stepped onto occupied monster cell (5, 5)"
+        );
+        if ent.doing == NpcDoing::Stand || ent.dir != 48 {
+            detoured_or_stopped = true;
+            break;
+        }
+    }
+    assert!(
+        detoured_or_stopped,
+        "expected live KRegion NpcKind::Monster to block or detour walker"
+    );
+}
+
+#[test]
+fn step_entity_fsm_immobilize_root_stops_walk_while_attr_c1_concealment_does_not() {
+    let reg = RegionCoord::new(0, 0);
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+    world.sync_world(1, reg.region_id(), 0);
+
+    let mut grid = ObstacleGrid::new();
+    grid.insert_raw_region(reg, empty_region_cells());
+    world.set_obstacle_grid(Some(grid));
+
+    let start = MapCellCoord::new(reg, 2, 5);
+
+    // 1. immobilize_root = true -> Stand on next tick with zero coordinate change.
+    let mut rooted_seed = spawn_test_entity(301, NpcKind::Player, start, 16, 24);
+    rooted_seed.immobilize_root = true;
+    let rooted = world.spawn_entity(rooted_seed).unwrap();
+    assert!(world
+        .send_command(
+            rooted,
+            NpcCommand::Run {
+                target_mps_x: 8 * 32,
+                target_mps_y: 5 * 32,
+            }
+        )
+        .unwrap());
+    world.step_entity_fsm(rooted).unwrap();
+    let rooted_ent = world.get(rooted).unwrap();
+    assert_eq!(rooted_ent.doing, NpcDoing::Stand);
+    assert_eq!(rooted_ent.spatial, start);
+    assert_eq!(rooted_ent.target_mps, None);
+
+    // 2. attr_c1 & 2 concealment alone does NOT block movement.
+    let mut concealed_seed = spawn_test_entity(302, NpcKind::Player, start, 16, 24);
+    concealed_seed.attr_c1 = 2;
+    let concealed = world.spawn_entity(concealed_seed).unwrap();
+    assert!(world
+        .send_command(
+            concealed,
+            NpcCommand::Walk {
+                target_mps_x: 8 * 32,
+                target_mps_y: 5 * 32,
+            }
+        )
+        .unwrap());
+    world.step_entity_fsm(concealed).unwrap();
+    let concealed_ent = world.get(concealed).unwrap();
+    assert_eq!(concealed_ent.doing, NpcDoing::Walk);
+    assert!(concealed_ent.mps_pos().x > map_to_mps(&start).x);
+}
+
+#[test]
+fn step_entity_fsm_high_speed_does_not_tunnel_normal_wall() {
+    let reg = RegionCoord::new(0, 0);
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+    world.sync_world(1, reg.region_id(), 0);
+
+    let mut wall_cells = empty_region_cells();
+    wall_cells[4].fill(0x11);
+    let mut grid = ObstacleGrid::new();
+    grid.insert_raw_region(reg, wall_cells);
+    world.set_obstacle_grid(Some(grid));
+
+    let start = MapCellCoord::new(reg, 3, 5); // (96, 160)
+    let mut runner_seed = spawn_test_entity(401, NpcKind::Player, start, 90, 90);
+    runner_seed.allow_high_speed = true;
+    let runner = world.spawn_entity(runner_seed).unwrap();
+    assert!(world
+        .send_command(
+            runner,
+            NpcCommand::Run {
+                target_mps_x: 8 * 32,
+                target_mps_y: 5 * 32,
+            }
+        )
+        .unwrap());
+
+    for tick in 0..3 {
+        world.step_entity_fsm(runner).unwrap();
+        let ent = world.get(runner).unwrap();
+        let pos = ent.mps_pos();
+        assert!(
+            pos.x < 4 * 32,
+            "tick {tick}: high-speed entity tunneled past 32-MPS Normal wall at x=128: landed at {:?}",
+            pos
+        );
+    }
+
+    // Verify allow_high_speed wiring in both directions on open terrain.
+    let mut open_world = WorldState::new(NpcTemplateTable::empty());
+    open_world.sync_world(1, reg.region_id(), 0);
+    let mut open_grid = ObstacleGrid::new();
+    open_grid.insert_raw_region(reg, empty_region_cells());
+    open_world.set_obstacle_grid(Some(open_grid));
+
+    let open_start = MapCellCoord::new(reg, 2, 5); // (64, 160)
+    let mut fast_seed = spawn_test_entity(402, NpcKind::Player, open_start, 90, 90);
+    fast_seed.allow_high_speed = true;
+    let fast_runner = open_world.spawn_entity(fast_seed).unwrap();
+    assert!(open_world
+        .send_command(
+            fast_runner,
+            NpcCommand::Run {
+                target_mps_x: 64 + 200,
+                target_mps_y: 160,
+            }
+        )
+        .unwrap());
+    open_world.step_entity_fsm(fast_runner).unwrap();
+    let fast_pos = open_world.get(fast_runner).unwrap().mps_pos();
+    assert_eq!(
+        (fast_pos.x, fast_pos.y),
+        (64 + 90, 160),
+        "allow_high_speed=true should advance full 90 MPS on open terrain"
+    );
+
+    let mut clamped_seed = spawn_test_entity(403, NpcKind::Player, open_start, 90, 90);
+    clamped_seed.allow_high_speed = false;
+    let clamped_runner = open_world.spawn_entity(clamped_seed).unwrap();
+    assert!(open_world
+        .send_command(
+            clamped_runner,
+            NpcCommand::Run {
+                target_mps_x: 64 + 200,
+                target_mps_y: 160,
+            }
+        )
+        .unwrap());
+    open_world.step_entity_fsm(clamped_runner).unwrap();
+    let clamped_pos = open_world.get(clamped_runner).unwrap().mps_pos();
+    assert_eq!(
+        (clamped_pos.x, clamped_pos.y),
+        (64 + MAX_STEP_SPEED_MPS as i32, 160),
+        "allow_high_speed=false should clamp to MAX_STEP_SPEED_MPS (31)"
+    );
 }

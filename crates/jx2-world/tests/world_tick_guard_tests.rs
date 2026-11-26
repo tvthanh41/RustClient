@@ -66,6 +66,10 @@ fn create_entity(dw_id: u32, spatial: MapCellCoord, walk_speed: u16) -> WorldEnt
         relation_mode_211: None,
         relation_submode_212: None,
         tong_name_id: None,
+        local_path_finder: Default::default(),
+        run_mode: false,
+        immobilize_root: false,
+        allow_high_speed: false,
     }
 }
 
