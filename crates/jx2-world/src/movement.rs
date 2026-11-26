@@ -5,6 +5,7 @@
 //! - Sub-cell stepping and 31 MPS speed clamp.
 //! - Heading calculation (`dir64_from_delta`) via nearest-neighbor trigonometric lookup.
 
+use jx2_nav::{EntityOccupancyQuery, FindPathStep, LocalPathFinder, ObstacleGrid};
 use jx2_render::coords::{
     map_to_mps, mps_to_map, MapCellCoord, RegionCoord, WorldMpsCoord, CELL_MPS_SIZE,
     REGION_CELL_HEIGHT, REGION_CELL_WIDTH, SUBCELL_FIXED_SCALE,
@@ -84,9 +85,27 @@ pub fn move_one_step(
     let step_off_x = dir64_cos_q10(dir) * (clamped_speed as i32);
     let step_off_y = dir64_sin_q10(dir) * (clamped_speed as i32);
 
+    let next_spatial = advance_spatial_q10(cur_spatial, step_off_x, step_off_y);
+
+    let next_mps = map_to_mps(&next_spatial);
+    let reached = next_mps.x == target_mps_x && next_mps.y == target_mps_y;
+
+    MoveStepResult {
+        next_spatial,
+        dir,
+        reached,
+    }
+}
+
+/// Advances `cur_spatial` by Q16.10 sub-cell offsets `(step_off_x, step_off_y)`,
+/// wrapping per-axis into `32`-MPS cells and `16x32` regions.
+fn advance_spatial_q10(
+    cur_spatial: &MapCellCoord,
+    step_off_x: i32,
+    step_off_y: i32,
+) -> MapCellCoord {
     let cell_size_fixed = CELL_MPS_SIZE * SUBCELL_FIXED_SCALE; // 32 * 1024 = 32768
 
-    // Per-axis cell and region wrapping
     let new_dx = cur_spatial.dx_fixed + step_off_x;
     let new_dy = cur_spatial.dy_fixed + step_off_y;
 
@@ -104,20 +123,101 @@ pub fn move_one_step(
     let final_cell_y = new_cell_y.rem_euclid(REGION_CELL_HEIGHT);
     let new_ry = cur_spatial.region.ry + region_delta_y;
 
-    let next_spatial = MapCellCoord::with_subcell(
+    MapCellCoord::with_subcell(
         RegionCoord::new(new_rx, new_ry),
         final_cell_x,
         final_cell_y,
         rem_dx,
         rem_dy,
-    );
+    )
+}
 
-    let next_mps = map_to_mps(&next_spatial);
-    let reached = next_mps.x == target_mps_x && next_mps.y == target_mps_y;
+/// Result of one multi-step movement tick (`z_unpacked.exe` `VA 0x004a5830`, `0x0048f090`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MultiStepMoveResult {
+    pub next_spatial: MapCellCoord,
+    pub dir: u8,
+    pub stopped: bool,
+    pub unloaded_region: Option<RegionCoord>,
+}
 
-    MoveStepResult {
-        next_spatial,
+/// Executes `speed / 31` chunks of `31` MPS plus `speed % 31` using `LocalPathFinder` (`VA 0x004a5830`).
+///
+/// When `!allow_high_speed && speed > 32` (`attr 0x177 == 0`), clamps `speed` to `31` (`MAX_STEP_SPEED_MPS`).
+#[allow(clippy::too_many_arguments)]
+pub fn move_multi_step_with_avoidance(
+    grid: &ObstacleGrid,
+    occ: Option<&dyn EntityOccupancyQuery>,
+    finder: &mut LocalPathFinder,
+    cur_spatial: &MapCellCoord,
+    cur_dir: u8,
+    dest_mps: (i32, i32),
+    speed: u16,
+    allow_high_speed: bool,
+) -> MultiStepMoveResult {
+    let mut eff_speed = speed;
+    if !allow_high_speed && eff_speed > 32 {
+        eff_speed = MAX_STEP_SPEED_MPS;
+    }
+
+    let mut dir = cur_dir & 63;
+    if eff_speed == 0 {
+        return MultiStepMoveResult {
+            next_spatial: *cur_spatial,
+            dir,
+            stopped: true,
+            unloaded_region: None,
+        };
+    }
+
+    let mut cur = *cur_spatial;
+    let full_chunks = eff_speed / MAX_STEP_SPEED_MPS;
+    let rem = eff_speed % MAX_STEP_SPEED_MPS;
+    let chunks = (0..full_chunks)
+        .map(|_| MAX_STEP_SPEED_MPS)
+        .chain((rem > 0).then_some(rem));
+
+    for chunk_speed in chunks {
+        match finder.next_step(grid, &cur, dir, dest_mps, chunk_speed, occ) {
+            FindPathStep::Move(next_dir) => {
+                dir = next_dir;
+                cur = advance_spatial_q10(
+                    &cur,
+                    dir64_cos_q10(dir) * chunk_speed as i32,
+                    dir64_sin_q10(dir) * chunk_speed as i32,
+                );
+            }
+            FindPathStep::ArrivedOrBlocked => {
+                return MultiStepMoveResult {
+                    next_spatial: cur,
+                    dir,
+                    stopped: true,
+                    unloaded_region: None,
+                };
+            }
+            FindPathStep::UnloadedRegion => {
+                let cur_mps = map_to_mps(&cur);
+                let want_dir = dir64_from_delta(dest_mps.0 - cur_mps.x, dest_mps.1 - cur_mps.y);
+                let target_reg = advance_spatial_q10(
+                    &cur,
+                    dir64_cos_q10(want_dir) * chunk_speed as i32,
+                    dir64_sin_q10(want_dir) * chunk_speed as i32,
+                )
+                .region;
+                return MultiStepMoveResult {
+                    next_spatial: cur,
+                    dir,
+                    stopped: true,
+                    unloaded_region: Some(target_reg),
+                };
+            }
+        }
+    }
+
+    MultiStepMoveResult {
+        next_spatial: cur,
         dir,
-        reached,
+        stopped: false,
+        unloaded_region: None,
     }
 }

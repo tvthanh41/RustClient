@@ -1,7 +1,10 @@
+use jx2_nav::EntityOccupancyQuery;
 use jx2_render::coords::RegionCoord;
 
 use crate::entity::EntityKey;
-use crate::region::{KRegion, DIR_EAST, DIR_NORTH, DIR_SOUTH, DIR_WEST};
+use crate::region::{
+    KRegion, COLLISION_CLEAR, COLLISION_NPC, DIR_EAST, DIR_NORTH, DIR_SOUTH, DIR_WEST,
+};
 
 /// Pool capacity replicating `KSubWorld::m_Region` (15 slots).
 pub const POOL_SIZE: usize = 15;
@@ -233,5 +236,21 @@ impl KSubWorld {
         self.update_neighbor_slots();
 
         evicted_entities
+    }
+}
+
+impl EntityOccupancyQuery for KSubWorld {
+    /// Returns `5` (`COLLISION_MONSTER`) when `monster_ref > 0`, `4` (`COLLISION_NPC`)
+    /// when `check_npc` is `true` and `npc_ref > 0`, and `0` (`COLLISION_CLEAR`) otherwise.
+    fn cell_collision(&self, region: RegionCoord, cell_x: i32, cell_y: i32, check_npc: bool) -> u8 {
+        let Some(reg) = self.get_region(region) else {
+            return COLLISION_CLEAR;
+        };
+        let code = reg.cell_collision(cell_x, cell_y);
+        if code == COLLISION_NPC && !check_npc {
+            COLLISION_CLEAR
+        } else {
+            code
+        }
     }
 }
