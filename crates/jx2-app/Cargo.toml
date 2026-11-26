@@ -12,9 +12,10 @@ thiserror = "2.0"
 tracing = "0.1"
 jx2-render = { path = "../jx2-render" }
 jx2-world = { path = "../jx2-world" }
+jx2-nav = { path = "../jx2-nav" }
+jx2-protocol = { path = "../jx2-protocol" }
 
 [dev-dependencies]
 tracing-subscriber = "0.3"
-jx2-protocol = { path = "../jx2-protocol" }
 jx2-vfs = { path = "../jx2-vfs" }
 
