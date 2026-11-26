@@ -378,7 +378,7 @@ impl WorldSyncHandler {
             doing: NpcDoing::Stand,
             cur_frame: 0,
             total_frames: 0,
-            // Clip-derived durations are prepared via WorldRenderBridge::prepare_entity_durations (TODO(FEAT-11-07)).
+            // Prepared by WorldSimulation::feed_network_frame via WorldRenderBridge::prepare_entity_durations.
             action_durations: Default::default(),
             duration_fallbacks: 0,
             target_mps: None,
@@ -581,10 +581,15 @@ impl WorldSyncHandler {
                     entity.target_mps = None;
                     entity.cur_frame = 0;
                     // Command-specific frame budgets (`z_unpacked.exe` `0x004e3662..0x004e36f7`):
-                    // Commands 8 and 11 use fixed 0x36 frames (`0x004a2a60`, `0x004a4040`),
-                    // command 9 (`Corpse`) uses 0 for non-players (`0x004a3f87`), and command 10
-                    // uses full-width `param_y` (`0x004a400b`). Other commands use metadata or fallback.
+                    // Reachable `None`/`Stand` entries in `INITIAL_DOING_TABLE` (`0x01` idx 0,
+                    // `0x02` idx 1, `0x0c` idx 12, `0x10` idx 18) use 0 directly without fallback
+                    // tracking (`0x0d`, `0x12`, `0x18`, `0x1c` are unreachable from `0x24` and
+                    // handled in `0x26`), commands 8 and 11 use fixed 0x36 frames (`0x004a2a60`,
+                    // `0x004a4040`), command 9 (`Corpse`) uses 0 for non-players (`0x004a3f87`),
+                    // and command 10 uses full-width `param_y` (`0x004a400b`). Other commands
+                    // use metadata or fallback.
                     entity.total_frames = match command_id {
+                        0x01 | 0x02 | 0x0c | 0x10 => 0,
                         0x08 | 0x0b => 0x36,
                         0x09 => 0,
                         0x0a => u32::try_from(p.command_params[1]).unwrap_or(1).max(1),
@@ -1004,9 +1009,13 @@ impl WorldSyncHandler {
         }
 
         match command_id {
-            // None command.
-            0x01 => {
+            // None command (`0x01`, `0x0c`, `0x0d`, `0x10`, `0x1c` -> `0x004a25f0` `OnStand`, no frame budget).
+            0x01 | 0x0c | 0x0d | 0x10 | 0x1c => {
                 self.send(world, key, NpcCommand::None);
+            }
+            // Stand command (`0x12`, `0x18` -> `0x004a2650` `SetDoing(1)`, no frame budget).
+            0x12 | 0x18 => {
+                self.send(world, key, NpcCommand::Stand);
             }
             // Move-to command mapped to Walk.
             0x02 => {
@@ -1271,7 +1280,7 @@ impl WorldSyncHandler {
             doing: NpcDoing::Stand,
             cur_frame: 0,
             total_frames: 0,
-            // Clip-derived durations are prepared via WorldRenderBridge::prepare_entity_durations (TODO(FEAT-11-07)).
+            // Prepared by WorldSimulation::feed_network_frame via WorldRenderBridge::prepare_entity_durations.
             action_durations: Default::default(),
             duration_fallbacks: 0,
             target_mps: None,

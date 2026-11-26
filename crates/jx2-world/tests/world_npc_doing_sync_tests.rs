@@ -366,3 +366,132 @@ fn command_sync_dispatches_death_corpse_gate_and_full_width_hurt() {
     );
     assert_eq!(world.get(key).unwrap().doing, NpcDoing::Corpse);
 }
+
+#[test]
+fn non_duration_none_and_stand_commands_use_zero_frame_budget() {
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::default();
+
+    let normal_stand_clip = [VisualClipMetadata {
+        action: LogicalAction::NormalStand,
+        clip_name: "站立01".to_string(),
+        num_frames: 9,
+        frame_interval_ms: 155.55556,
+        total_duration_ms: 1400.0,
+        speed_percent: 100,
+    }];
+
+    // 1. `0x24` `INITIAL_DOING_TABLE` reachable `None`/`Stand` state bytes:
+    //    0 -> 0x01 (`None`), 1 -> 0x02 (`Stand`), 12 -> 0x0c (`None`), 18 -> 0x10 (`None`).
+    for (idx, (state_byte, expected_cmd, expected_doing)) in [
+        (0u8, 0x01u8, NpcDoing::None),
+        (1, 0x02, NpcDoing::Stand),
+        (12, 0x0c, NpcDoing::None),
+        (18, 0x10, NpcDoing::None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dw_id = 730 + idx as u32;
+        let spawn = ServerPacket::NpcNormalSync(Box::new(S2cNpcNormalSync {
+            id: dw_id,
+            position: PackedNpcPosition {
+                mps_x: 64,
+                mps_y: 64,
+                life_percent: 100,
+                dir: 0,
+                flag_bit30: false,
+            },
+            npc_setting_idx: (4 << 16) | 1,
+            kind: 3,
+            series: 0,
+            state_byte,
+            camp: 5,
+            name: format!("StandInit{state_byte}"),
+            ..Default::default()
+        }));
+
+        deliver(&mut world, &mut handler, spawn.clone(), 0);
+        let key = world.get_by_dw_id(dw_id).expect("entity should spawn");
+        let entity = world.get(key).unwrap();
+        assert_eq!(entity.initial_command_id, expected_cmd);
+        assert_eq!(entity.doing, expected_doing);
+        assert_eq!(entity.total_frames, 0);
+        assert_eq!(entity.duration_fallbacks, 0);
+
+        // Even with prepared NormalStand clip metadata, duplicate 0x24 stays 0-budget.
+        world.prepare_action_durations(key, &normal_stand_clip);
+        deliver(&mut world, &mut handler, spawn, 1);
+        let entity = world.get(key).unwrap();
+        assert_eq!(entity.doing, expected_doing);
+        assert_eq!(entity.total_frames, 0);
+        assert_eq!(entity.duration_fallbacks, 0);
+    }
+
+    // 2. `0x26` non-duration `None`/`Stand` commands:
+    //    `0x0c`, `0x0d`, `0x10`, `0x1c` -> `NpcDoing::None`; `0x12`, `0x18` -> `NpcDoing::Stand`.
+    let spawn = ServerPacket::NpcNormalSync(Box::new(S2cNpcNormalSync {
+        id: 740,
+        position: PackedNpcPosition {
+            mps_x: 64,
+            mps_y: 64,
+            life_percent: 100,
+            dir: 0,
+            flag_bit30: false,
+        },
+        npc_setting_idx: (4 << 16) | 1,
+        kind: 3,
+        series: 0,
+        state_byte: 1,
+        camp: 5,
+        name: "StandCmdNpc".to_string(),
+        ..Default::default()
+    }));
+    deliver(&mut world, &mut handler, spawn, 0);
+    let key = world.get_by_dw_id(740).expect("entity 740 should exist");
+
+    let cases = [
+        (0x0cu8, NpcDoing::None),
+        (0x0d, NpcDoing::None),
+        (0x10, NpcDoing::None),
+        (0x1c, NpcDoing::None),
+        (0x12, NpcDoing::Stand),
+        (0x18, NpcDoing::Stand),
+    ];
+
+    for (tick_offset, (cmd_byte, expected_doing)) in cases.iter().enumerate() {
+        let cmd = ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: 740,
+            cmd_kind: NpcCommandKind::from(*cmd_byte),
+            param_x: 0,
+            param_y: 0,
+            param_z: 0,
+            extra: 0,
+            skill_params: None,
+        });
+        deliver(&mut world, &mut handler, cmd, 10 + tick_offset as u64);
+        let entity = world.get(key).unwrap();
+        assert_eq!(entity.doing, *expected_doing, "cmd 0x{cmd_byte:02x}");
+        assert_eq!(entity.total_frames, 0, "cmd 0x{cmd_byte:02x}");
+        assert_eq!(entity.duration_fallbacks, 0, "cmd 0x{cmd_byte:02x}");
+    }
+
+    // Also verify with prepared NormalStand metadata that 0x26 does not borrow visual clip frames.
+    world.prepare_action_durations(key, &normal_stand_clip);
+    for (tick_offset, (cmd_byte, expected_doing)) in cases.iter().enumerate() {
+        let cmd = ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: 740,
+            cmd_kind: NpcCommandKind::from(*cmd_byte),
+            param_x: 0,
+            param_y: 0,
+            param_z: 0,
+            extra: 0,
+            skill_params: None,
+        });
+        deliver(&mut world, &mut handler, cmd, 30 + tick_offset as u64);
+        let entity = world.get(key).unwrap();
+        assert_eq!(entity.doing, *expected_doing, "cmd 0x{cmd_byte:02x}");
+        assert_eq!(entity.total_frames, 0, "cmd 0x{cmd_byte:02x}");
+        assert_eq!(entity.duration_fallbacks, 0, "cmd 0x{cmd_byte:02x}");
+    }
+}

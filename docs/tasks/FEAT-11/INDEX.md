@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 109 | 106 | 0 | 3 |
+| 109 | 107 | 0 | 2 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -141,7 +141,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | Task | Title | Status |
 | :--- | :--- | :--- |
 | [TASK-11-07-01](Task-11-07-01.md) | `WorldState::step_single_tick` and `+0x3918` guard | [x] Completed |
-| [TASK-11-07-02](Task-11-07-02.md) | `WorldSimulation` facade, ingestion, and TODO closure | [ ] Planned |
+| [TASK-11-07-02](Task-11-07-02.md) | `WorldSimulation` facade, ingestion, and TODO closure | [x] Completed |
 | [TASK-11-07-03](Task-11-07-03.md) | `StepInfo::frame_delta` and `jx2_app::GameSession` seam | [ ] Planned |
 
 ## Dependency and ownership navigation

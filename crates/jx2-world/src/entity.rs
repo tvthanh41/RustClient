@@ -274,7 +274,7 @@ pub struct WorldEntity {
     /// Frame budget of the current state in 18 TPS simulation ticks.
     pub total_frames: u32,
     /// Immutable clip-derived frame budgets per `NpcDoing`.
-    /// Prepared via `WorldRenderBridge::prepare_entity_durations` (`TODO(FEAT-11-07)` for spawn/frame ingestion).
+    /// Prepared by `WorldSimulation::feed_network_frame` via `WorldRenderBridge::prepare_entity_durations`.
     pub action_durations: ActionDurationTable,
     /// Diagnostic counter for commands resolved using fallback frame timing.
     pub duration_fallbacks: u32,
