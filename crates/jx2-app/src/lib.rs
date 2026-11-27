@@ -13,4 +13,4 @@ pub mod window;
 pub use combat_input::{
     CombatAction, CombatInputRouter, ShortcutProfile, SkillShortcutBindings, SKILL_SHORTCUT_SLOTS,
 };
-pub use game_session::{GameSession, MAX_VISUAL_FRAME_DELTA_MS};
+pub use game_session::{CombatInputOutcome, GameSession, MAX_VISUAL_FRAME_DELTA_MS};

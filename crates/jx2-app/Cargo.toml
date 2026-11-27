@@ -19,4 +19,5 @@ jx2-protocol = { path = "../jx2-protocol" }
 [dev-dependencies]
 tracing-subscriber = "0.3"
 jx2-vfs = { path = "../jx2-vfs" }
+jx2-ui = { path = "../jx2-ui" }
 

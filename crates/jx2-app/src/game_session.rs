@@ -27,6 +27,18 @@ use crate::game_loop::{GameLoop, StepInfo};
 /// from advancing visual playback across seconds in a single frame.
 pub const MAX_VISUAL_FRAME_DELTA_MS: f32 = 250.0;
 
+/// Outcome produced by [`GameSession::handle_combat_action`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CombatInputOutcome {
+    None,
+    SelectedSkill(u16, u8),
+    BoundShortcut { slot: u8, skill_id: u16 },
+    Cast(CastDecision),
+    Moved(bool),
+    QuickBarTriggered(u8),
+    ScreenRequested(u8),
+}
+
 /// Public client composition root pairing [`GameLoop`] with [`WorldSimulation`].
 pub struct GameSession {
     pub game_loop: GameLoop,
@@ -36,6 +48,8 @@ pub struct GameSession {
     pub cmd_emitter: MovementCommandEmitter,
     pub reconciler: VisualPositionReconciler,
     pub quickbar: jx2_combat::QuickBarState,
+    pub skill_shortcuts: crate::SkillShortcutBindings,
+    pub selected_skill: Option<(u16, u8)>,
     outbound_packets: Vec<ClientPacket>,
     pending_waypoint_sync: Option<(i32, i32)>,
     last_automove_pos: Option<(i32, i32)>,
@@ -58,6 +72,8 @@ impl GameSession {
             cmd_emitter: MovementCommandEmitter::new(),
             reconciler: VisualPositionReconciler::new(),
             quickbar: jx2_combat::QuickBarState::default(),
+            skill_shortcuts: crate::SkillShortcutBindings::default(),
+            selected_skill: None,
             outbound_packets: Vec::new(),
             pending_waypoint_sync: None,
             last_automove_pos: None,
@@ -110,6 +126,97 @@ impl GameSession {
     /// Resets session-level combat UI/QuickBar state on world or local-player reset.
     pub fn reset_session_combat_state(&mut self) {
         self.quickbar.clear_all();
+        self.skill_shortcuts.clear_all();
+        self.selected_skill = None;
+    }
+
+    /// Selects a learned skill by ID if its learned level is valid (`0x0048abf0`).
+    ///
+    /// Leaves `selected_skill` unchanged and returns `false` if unlearned or invalid.
+    pub fn select_skill(&mut self, skill_id: u16) -> bool {
+        let Some(lvl) = self.sim.world.local_skills.base_level(skill_id) else {
+            return false;
+        };
+        let Ok(level) = u8::try_from(lvl) else {
+            return false;
+        };
+        if !self.sim.world.skills.is_valid_skill_level(skill_id, level) {
+            return false;
+        }
+        self.selected_skill = Some((skill_id, level));
+        true
+    }
+
+    /// Uses the selected skill for an admitted target or ground command. Legacy anchor: 0x0040c925.
+    pub fn handle_combat_action(
+        &mut self,
+        action: crate::CombatAction,
+        camera: &IsometricCamera,
+        cursor_target_dw_id: Option<u32>,
+        hovered_skill_id: Option<u16>,
+    ) -> CombatInputOutcome {
+        match action {
+            crate::CombatAction::ShortcutSkill(slot) => {
+                let Some(skill_id) = self.skill_shortcuts.get(slot) else {
+                    return CombatInputOutcome::None;
+                };
+                if self.select_skill(skill_id) {
+                    if let Some((id, lvl)) = self.selected_skill {
+                        CombatInputOutcome::SelectedSkill(id, lvl)
+                    } else {
+                        CombatInputOutcome::None
+                    }
+                } else {
+                    CombatInputOutcome::None
+                }
+            }
+            crate::CombatAction::DirectShortcutSkill(slot) => {
+                let Some(skill_id) = hovered_skill_id else {
+                    return CombatInputOutcome::None;
+                };
+                if self.skill_shortcuts.bind_direct(slot, skill_id) {
+                    CombatInputOutcome::BoundShortcut { slot, skill_id }
+                } else {
+                    CombatInputOutcome::None
+                }
+            }
+            crate::CombatAction::MouseForce1 { logical } => {
+                let Some((skill_id, _)) = self.selected_skill else {
+                    return CombatInputOutcome::None;
+                };
+                let decision = if let Some(dw_id) = cursor_target_dw_id {
+                    self.request_cast(skill_id, CastTarget::Entity(dw_id))
+                } else {
+                    let actor_z = self
+                        .sim
+                        .world
+                        .local_player
+                        .and_then(|key| self.sim.world.get(key))
+                        .map_or(0, |actor| actor.map_z);
+                    let world =
+                        camera.screen_to_world(ScreenCoord::new(logical.0, logical.1), actor_z);
+                    self.request_cast(
+                        skill_id,
+                        CastTarget::GroundMps {
+                            x: world.x,
+                            y: world.y,
+                        },
+                    )
+                };
+                // TODO(FEAT-13-17-CHASE): Handle right-click out-of-range chase-then-recheck.
+                CombatInputOutcome::Cast(decision)
+            }
+            crate::CombatAction::MouseAction { logical } => CombatInputOutcome::Moved(
+                self.request_click_move(camera, ScreenCoord::new(logical.0, logical.1)),
+            ),
+            crate::CombatAction::ShortcutUseItem(slot) => {
+                CombatInputOutcome::QuickBarTriggered(slot)
+            }
+            crate::CombatAction::ShortcutUseItemByPage { slot, .. } => {
+                CombatInputOutcome::QuickBarTriggered(slot)
+            }
+            crate::CombatAction::OpenScreen(screen) => CombatInputOutcome::ScreenRequested(screen),
+        }
     }
 
     /// Assigns or clears an observed QuickBar slot through the existing packet path. Legacy anchor: 0x0050ab00.
