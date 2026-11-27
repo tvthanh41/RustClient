@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 43 | 32 | 0 | 11 |
+| 43 | 33 | 0 | 10 |
 
 Counts include primary tasks and sub-tasks owned by this feature. Start with `TASK-13-01` and follow `Depends on` order. Each task requires review before the next starts.
 
@@ -108,7 +108,7 @@ Counts include primary tasks and sub-tasks owned by this feature. Start with `TA
 
 | Task | Title | Depends on | Status |
 | :--- | :--- | :--- | :--- |
-| [TASK-13-17-01](Task-13-17-01.md) | Implement CombatInputRouter and SkillShortcutBindings in jx2-app | TASK-13-16-01 | [ ] Planned |
+| [TASK-13-17-01](Task-13-17-01.md) | Implement CombatInputRouter and SkillShortcutBindings in jx2-app | TASK-13-16-01 | [x] Completed |
 | [TASK-13-17-02](Task-13-17-02.md) | Wire selected_skill and handle_combat_action into GameSession | TASK-13-16-02, TASK-13-17-01 | [ ] Planned |
 
 ## Task-13-18 sub-tasks
