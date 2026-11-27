@@ -97,7 +97,7 @@ impl WorldState {
         self
     }
 
-    /// Loads template and skill tables from the VFS and initializes `WorldState`.
+    /// Loads the world catalog used by NPC skill validation. Legacy anchor: 0x0046ce80.
     pub fn from_vfs(vfs: &VirtualFileSystem) -> Result<Self, WorldError> {
         let templates = NpcTemplateTable::from_vfs(vfs)?;
         let skills = SkillTable::from_vfs(vfs)?;

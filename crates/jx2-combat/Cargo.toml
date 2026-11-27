@@ -1,0 +1,16 @@
+[package]
+name = "jx2-combat"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+slotmap = "1.1"
+thiserror = "2.0"
+tracing = "0.1"
+jx2-vfs = { path = "../jx2-vfs" }
+jx2-data = { path = "../jx2-data" }
+jx2-protocol = { path = "../jx2-protocol" }
+jx2-render = { path = "../jx2-render" }
+jx2-nav = { path = "../jx2-nav" }

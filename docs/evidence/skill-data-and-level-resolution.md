@@ -166,3 +166,8 @@ The 1,815 resolved payloads all contain the `skillfunctions.lua` text. The 17 ar
 ## Addendum (2026-11-27) — Declarative script corpus audit
 
 An exhaustive scan of `Client-2021-Offline-Original/data/script.pak` across all entries containing `skillfunctions.lua` confirmed that **2,066 / 2,066** scripts define the declarative `SKILL = { ... }` table and **0** define a custom `function GetSkillLevelData` override. This bounds `U-2`: a pure-Rust declarative parser and `Line`/`Conic`/`Link` evaluator in `jx2-combat` handles the entire observed corpus deterministically, returning an explicit `UnsupportedSkillScript` error if any future or custom script deviates from the declarative subset.
+
+
+## Addendum (2026-11-27) — Signed remainder count in `settings.pak`
+
+Correction to the `settings.pak` row above: `z_unpacked.exe` (`0x0046c30b..0x0046c332`) computes `Type % 100` using x86 signed `cdq; idiv ecx` (`-1 % 100 == -1`, which satisfies `-2 < -1 < 51`). Consequently, the 15 rows with `Type == -1` (including ID 1) are accepted, yielding **2,418** accepted IDs in `Client-2021-Offline-Original/data/settings.pak` rather than `2,403` (which resulted from Python's Euclidean `% 100`).

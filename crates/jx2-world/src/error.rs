@@ -34,6 +34,9 @@ pub enum WorldError {
     #[error("data error: {0}")]
     Data(#[from] jx2_data::DataError),
 
+    #[error("combat error: {0}")]
+    Combat(#[from] jx2_combat::CombatError),
+
     #[error("render error: {0}")]
     Render(#[from] jx2_render::RenderError),
 

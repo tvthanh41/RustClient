@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 43 | 0 | 0 | 43 |
+| 43 | 1 | 0 | 42 |
 
 Counts include primary tasks and sub-tasks owned by this feature. Start with `TASK-13-01` and follow `Depends on` order. Each task requires review before the next starts.
 
@@ -14,7 +14,7 @@ Counts include primary tasks and sub-tasks owned by this feature. Start with `TA
 
 | Task | Title | Depends on | Status |
 | :--- | :--- | :--- | :--- |
-| [TASK-13-01](Task-13-01.md) | Load canonical skill definitions in jx2-combat | None | [ ] Planned |
+| [TASK-13-01](Task-13-01.md) | Load canonical skill definitions in jx2-combat | None | [x] Completed |
 | [TASK-13-02](Task-13-02.md) | Resolve per-level combat parameters (parent plan) | TASK-13-01 | [ ] Planned |
 | [TASK-13-03](Task-13-03.md) | Apply learned-skill records to the local player (parent plan) | TASK-13-01 | [ ] Planned |
 | [TASK-13-04](Task-13-04.md) | Track combat cooldowns and SkillCDShare mutexes on the world clock | TASK-13-03-02 | [ ] Planned |

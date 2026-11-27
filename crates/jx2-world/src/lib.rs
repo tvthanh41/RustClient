@@ -85,7 +85,7 @@ pub use render_bridge::{
     EntityVisualInstance, EntityVisualModel, FailedVisualEntry, RenderFrame, VisualRequestKey,
     WorldRenderBridge, DEFAULT_NPC_SCALE_PCT, DEFAULT_PLAYER_SCALE_PCT, MAX_VISUAL_LOAD_ATTEMPTS,
 };
-pub use skill::{SkillDef, SkillTable};
+pub use skill::{SkillCombatRow, SkillDef, SkillTable};
 pub use subworld::{window_9_coords, KSubWorld, ACTIVE_WINDOW_SIZE, POOL_SIZE};
 pub use sync::{
     SyncStats, WorldSyncHandler, DEATH_PURGE_BUFF_ID_RANGES, MAX_REQUESTED_ENTITY_COUNT,
