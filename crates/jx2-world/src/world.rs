@@ -45,6 +45,16 @@ fn is_valid_position(p: &MapCellCoord) -> bool {
         && (0..subcell_limit).contains(&p.dy_fixed)
 }
 
+/// Event emitted once when an active skill cast reaches its `release_frame`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CastReleaseEvent {
+    pub caster_dw_id: u32,
+    pub skill_id: u16,
+    pub skill_level: u8,
+    pub target: jx2_protocol::WireAttackTarget,
+    pub tick: u64,
+}
+
 /// Authoritative client-side world simulation state holding all active world entities.
 pub struct WorldState {
     entities: SlotMap<EntityKey, WorldEntity>,
@@ -68,6 +78,9 @@ pub struct WorldState {
     custom_camps: CustomCampTable,
     /// Optional terrain obstacle grid used by `step_entity_fsm` for `Walk`/`Run` avoidance.
     pub obstacle_grid: Option<jx2_nav::ObstacleGrid>,
+    /// Current 18 TPS simulation tick updated by [`Self::step_single_tick`].
+    pub current_tick: u64,
+    cast_release_events: Vec<CastReleaseEvent>,
 }
 
 impl WorldState {
@@ -91,7 +104,14 @@ impl WorldState {
             skill_mutex: jx2_combat::SkillMutexTable::default(),
             custom_camps: CustomCampTable::new(),
             obstacle_grid: None,
+            current_tick: 0,
+            cast_release_events: Vec::new(),
         }
+    }
+
+    /// Drains all pending [`CastReleaseEvent`]s emitted during simulation ticks.
+    pub fn drain_cast_release_events(&mut self) -> Vec<CastReleaseEvent> {
+        std::mem::take(&mut self.cast_release_events)
     }
 
     /// Installs or clears the terrain obstacle grid used for `Walk`/`Run` movement avoidance.
@@ -302,6 +322,7 @@ impl WorldState {
             run_mode: false,
             immobilize_root: false,
             allow_high_speed: false,
+            active_cast: None,
         };
 
         self.spawn_entity(entity)
@@ -438,8 +459,9 @@ impl WorldState {
         Ok(())
     }
 
-    /// Handles `S2cSyncWorld` (`0x22`) by clearing previous map entities, resetting the subworld,
-    /// setting subworld ID and weather, and loading the new center region and active window.
+    /// Handles `S2cSyncWorld` (`0x22`) by clearing previous map entities and pending cast
+    /// release events, resetting the subworld, setting subworld ID and weather, and loading the
+    /// new center region and active window.
     pub fn sync_world(&mut self, subworld_id: u32, region_id: u32, weather: u8) {
         self.entities.clear();
         self.by_dw_id.clear();
@@ -447,6 +469,7 @@ impl WorldState {
         self.local_player = None;
         self.local_counterpart = None;
         self.obstacle_grid = None;
+        self.cast_release_events.clear();
         self.subworld.reset(subworld_id, weather);
 
         let center = RegionCoord::from_region_id(region_id);
@@ -1003,6 +1026,7 @@ impl WorldState {
             entity.cur_frame = 0;
             entity.total_frames = 0;
             entity.last_attack_target = None;
+            entity.active_cast = None;
             entity.local_path_finder.reset();
         }
     }
@@ -1025,6 +1049,7 @@ impl WorldState {
                         entity.cur_frame = 0;
                         entity.total_frames = 0;
                         entity.last_attack_target = None;
+                        entity.active_cast = None;
                     } else {
                         entity.cur_frame = entity.cur_frame.wrapping_add(1);
                     }
@@ -1040,7 +1065,9 @@ impl WorldState {
         }
     }
 
-    /// Advances an entity's finite state machine and movement by one 18 TPS simulation tick.
+    /// Advances the accepted skill action on the fixed world tick. Legacy anchor: 0x004a6780.
+    ///
+    /// Advances an entity's finite state machine and movement by one 18 TPS simulation tick:
     ///
     /// - For `Walk` and `Run`, immediately transitions to `NpcDoing::Stand` (resetting
     ///   `local_path_finder`) without moving when `immobilize_root` is true. Otherwise, when
@@ -1050,8 +1077,16 @@ impl WorldState {
     /// - For `Jump`, `MovePos`, `KnockBack`, `Drag`, and `Walk`/`Run` when `obstacle_grid` is
     ///   `None`, executes `move_one_step` and updates `spatial` and `region_slot` via
     ///   `set_entity_subcell_pos`, transitioning to `NpcDoing::Stand` upon arrival.
-    /// - For timed states (`Attack`, `Cast`, `Hurt`, `GetUp`, `Hurt2`, `Special*`, `Revive`),
-    ///   transitions to `NpcDoing::Stand` when `cur_frame >= total_frames`.
+    /// - For `Attack` with `active_cast == Some(cast)`, advances `cur_frame`; when `!cast.released`
+    ///   and `cur_frame >= cast.release_frame`, marks `cast.released = true`, transitions
+    ///   `Attack -> Cast`, pushes a `CastReleaseEvent` into `self.cast_release_events`, and
+    ///   records local-player cooldown via `self.cooldowns.record_cooldown`. Once
+    ///   `cur_frame >= cast.total_frames` (either during `Attack` when `release_frame == total_frames`
+    ///   or during `Cast`), clears `active_cast = None` and transitions to `NpcDoing::Stand`
+    ///   (`cur_frame = 0`).
+    /// - For `Attack` and `Cast` when `active_cast == None`, and for other timed states
+    ///   (`Hurt`, `GetUp`, `Hurt2`, `Special*`, `Revive`), transitions to `NpcDoing::Stand` when
+    ///   `cur_frame >= total_frames.max(1)`.
     /// - For `Knockdown` (`10`), transitions into `NpcDoing::GetUp` (`11`, 27 frames)
     ///   when `cur_frame >= total_frames`.
     /// - For terminal states (`Death` `5`, `Corpse` `6`), holds state and clamps `cur_frame`
@@ -1153,9 +1188,71 @@ impl WorldState {
                 .get_mut(key)
                 .ok_or(WorldError::InvalidEntityId)?;
             match entity.doing {
-                NpcDoing::Attack
-                | NpcDoing::Cast
-                | NpcDoing::Hurt
+                NpcDoing::Attack => {
+                    entity.cur_frame += 1;
+                    if let Some(mut cast) = entity.active_cast {
+                        // TODO(FEAT-13-07-LEAP): skill-driven leap durations (U-4).
+                        if !cast.released && entity.cur_frame >= cast.release_frame {
+                            cast.released = true;
+                            entity.doing = NpcDoing::Cast;
+                            self.cast_release_events.push(CastReleaseEvent {
+                                caster_dw_id: entity.dw_id,
+                                skill_id: cast.skill_id,
+                                skill_level: cast.skill_level,
+                                target: cast.target,
+                                tick: self.current_tick,
+                            });
+                            if Some(key) == self.local_player {
+                                self.cooldowns.record_cooldown(
+                                    cast.skill_id,
+                                    self.current_tick,
+                                    cast.release_frame,
+                                    cast.cooldown_delay_ticks,
+                                    0,
+                                    self.local_skills.timing_adjust(cast.skill_id) as i32,
+                                );
+                            }
+                        }
+                        if entity.cur_frame >= cast.total_frames {
+                            entity.active_cast = None;
+                            entity.doing = NpcDoing::Stand;
+                            entity.cur_frame = 0;
+                            entity.total_frames = 0;
+                            entity.last_attack_target = None;
+                        } else {
+                            entity.active_cast = Some(cast);
+                        }
+                    } else {
+                        let total = entity.total_frames.max(1);
+                        if entity.cur_frame >= total {
+                            entity.doing = NpcDoing::Stand;
+                            entity.cur_frame = 0;
+                            entity.total_frames = 0;
+                            entity.last_attack_target = None;
+                        }
+                    }
+                }
+                NpcDoing::Cast => {
+                    entity.cur_frame += 1;
+                    if let Some(cast) = entity.active_cast {
+                        if entity.cur_frame >= cast.total_frames {
+                            entity.active_cast = None;
+                            entity.doing = NpcDoing::Stand;
+                            entity.cur_frame = 0;
+                            entity.total_frames = 0;
+                            entity.last_attack_target = None;
+                        }
+                    } else {
+                        let total = entity.total_frames.max(1);
+                        if entity.cur_frame >= total {
+                            entity.doing = NpcDoing::Stand;
+                            entity.cur_frame = 0;
+                            entity.total_frames = 0;
+                            entity.last_attack_target = None;
+                        }
+                    }
+                }
+                NpcDoing::Hurt
                 | NpcDoing::GetUp
                 | NpcDoing::Hurt2
                 | NpcDoing::SpecialSkill
@@ -1223,6 +1320,7 @@ impl WorldState {
     ///   transitioned to `Stand`) so sibling entities continue activating.
     /// - Public library API consumed by `WorldSimulation::step_ticks` (`TASK-11-07-02`).
     pub fn step_single_tick(&mut self, loop_rate: u64) {
+        self.current_tick = loop_rate;
         if let Some(local_key) = self.local_player {
             let local_active = self
                 .entities

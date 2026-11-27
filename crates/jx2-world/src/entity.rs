@@ -207,6 +207,18 @@ pub struct PlayerNormalSyncMirror {
     pub stat_d8: u32,
 }
 
+/// Active skill cast state tracked across `Attack` -> `Cast` -> `Stand` tick stages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActiveCastState {
+    pub skill_id: u16,
+    pub skill_level: u8,
+    pub target: jx2_protocol::WireAttackTarget,
+    pub release_frame: u32,
+    pub total_frames: u32,
+    pub released: bool,
+    pub cooldown_delay_ticks: i32,
+}
+
 /// Generation-safe link to an owning or linked world entity.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LinkedEntityRef {
@@ -368,6 +380,8 @@ pub struct WorldEntity {
     pub immobilize_root: bool,
     /// Allows multi-step speed > 32 MPS without clamping to 31 (`attr 0x177 != 0`, `VA 0x004a5875`).
     pub allow_high_speed: bool,
+    /// Active skill cast state driving `Attack` -> `Cast` -> `Stand` transitions.
+    pub active_cast: Option<ActiveCastState>,
 }
 
 impl WorldEntity {
@@ -422,6 +436,9 @@ impl WorldEntity {
         ) {
             return false;
         }
+
+        // Clear any pending active cast when an interrupting or replacement command is accepted.
+        self.active_cast = None;
 
         let cur_mps = self.mps_pos();
         match cmd {

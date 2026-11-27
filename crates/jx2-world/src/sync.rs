@@ -146,6 +146,7 @@ fn reset_to_on_stand(entity: &mut WorldEntity) {
     entity.cur_frame = 0;
     entity.total_frames = 0;
     entity.last_attack_target = None;
+    entity.active_cast = None;
 }
 
 /// Shared cmd-8 death-cast body for `0x26` id `8` and `0x2a`.
@@ -461,6 +462,7 @@ impl WorldSyncHandler {
             run_mode: false,
             immobilize_root: false,
             allow_high_speed: false,
+            active_cast: None,
         };
         // Apply state flags word (bit 0x1 overrides sex byte).
         apply_player_state_flags(&mut entity, p.state_flags);
@@ -630,6 +632,7 @@ impl WorldSyncHandler {
                     entity.doing = doing;
                     entity.target_mps = None;
                     entity.cur_frame = 0;
+                    entity.active_cast = None;
                     // Command-specific frame budgets (`z_unpacked.exe` `0x004e3662..0x004e36f7`):
                     // Reachable `None`/`Stand` entries in `INITIAL_DOING_TABLE` (`0x01` idx 0,
                     // `0x02` idx 1, `0x0c` idx 12, `0x10` idx 18) use 0 directly without fallback
@@ -1389,6 +1392,7 @@ impl WorldSyncHandler {
             run_mode: false,
             immobilize_root: false,
             allow_high_speed: false,
+            active_cast: None,
         };
 
         match world.spawn_entity(entity) {

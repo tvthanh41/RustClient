@@ -71,6 +71,7 @@ fn create_entity(dw_id: u32, spatial: MapCellCoord, walk_speed: u16) -> WorldEnt
         run_mode: false,
         immobilize_root: false,
         allow_high_speed: false,
+        active_cast: None,
     }
 }
 

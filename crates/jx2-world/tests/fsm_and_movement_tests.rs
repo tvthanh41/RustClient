@@ -88,6 +88,7 @@ fn create_test_entity(
         run_mode: false,
         immobilize_root: false,
         allow_high_speed: false,
+        active_cast: None,
     }
 }
 

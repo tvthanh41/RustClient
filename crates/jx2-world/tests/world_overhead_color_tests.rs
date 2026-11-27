@@ -260,6 +260,7 @@ fn base_entity(dw_id: u32, kind: NpcKind, level: u16) -> WorldEntity {
         run_mode: false,
         immobilize_root: false,
         allow_high_speed: false,
+        active_cast: None,
     }
 }
 
