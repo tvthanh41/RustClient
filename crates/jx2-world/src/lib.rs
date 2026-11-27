@@ -82,8 +82,9 @@ pub use relation::{
     RELATION_RAW_PLAYER_CAMP_ZERO, RELATION_RAW_SELF, RELATION_RAW_TARGET_DOING_5_6,
 };
 pub use render_bridge::{
-    EntityVisualInstance, EntityVisualModel, FailedVisualEntry, RenderFrame, VisualRequestKey,
-    WorldRenderBridge, DEFAULT_NPC_SCALE_PCT, DEFAULT_PLAYER_SCALE_PCT, MAX_VISUAL_LOAD_ATTEMPTS,
+    EntityVisualInstance, EntityVisualModel, FailedVisualEntry, MissileAudioEvent,
+    MissileRenderDescriptor, RenderFrame, VisualRequestKey, WorldRenderBridge,
+    DEFAULT_NPC_SCALE_PCT, DEFAULT_PLAYER_SCALE_PCT, MAX_VISUAL_LOAD_ATTEMPTS,
 };
 pub use skill::{SkillCombatRow, SkillDef, SkillTable};
 pub use subworld::{window_9_coords, KSubWorld, ACTIVE_WINDOW_SIZE, POOL_SIZE};

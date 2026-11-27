@@ -7,7 +7,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use jx2_combat::{MissileKey, MissilePhase};
 use jx2_nav::VisualPositionReconciler;
+use jx2_render::coords::map_to_mps;
 use jx2_render::{
     calculate_isometric_sort_key, BlendMode, CharacterBodyType, IsometricCamera, LogicalAction,
     Model3D, NpcResRegistry, PaperdollCharacter, SceneLayer, SceneQueue,
@@ -119,6 +121,27 @@ pub struct FailedVisualEntry {
     pub last_error: String,
 }
 
+/// Visual presentation descriptor for one active non-waiting missile.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MissileRenderDescriptor {
+    pub def_id: u16,
+    pub phase: MissilePhase,
+    pub world_mps: (i32, i32),
+    pub height: i32,
+    pub dir: u8,
+    pub sfx_raw: Vec<u8>,
+}
+
+/// One-shot audio trigger emitted when a missile enters a new presentation phase.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissileAudioEvent {
+    pub def_id: u16,
+    pub phase: MissilePhase,
+    /// Sound phase index: `0` = Fly, `1` = Collision, `2` = Vanish (Section 3).
+    pub sound_index: u8,
+    pub sound_raw: Vec<u8>,
+}
+
 /// Complete CPU-side frame snapshot emitted by [`WorldRenderBridge::collect_scene`].
 ///
 /// Intentionally carries no `alpha` field: FEAT-11 renders authoritative current positions
@@ -131,6 +154,10 @@ pub struct RenderFrame {
     pub overlays: Vec<OverheadOverlayDescriptor>,
     /// Live slot-1 local player sleep-effect state (`KPlayer+0x668c` bit 4, `0x03a60102`).
     pub local_sleep_effect_active: bool,
+    /// Active non-waiting missile visual descriptors projected from `WorldState::missiles`.
+    pub missiles: Vec<MissileRenderDescriptor>,
+    /// One-shot missile audio events emitted on `(MissileKey, MissilePhase)` transitions.
+    pub missile_audio_events: Vec<MissileAudioEvent>,
 }
 
 /// CPU-side visual cache, identity reconciliation, and single-advance animation bridge.
@@ -141,6 +168,7 @@ pub struct WorldRenderBridge {
     npc_cache: NpcVisualCache,
     visuals: HashMap<EntityKey, EntityVisualInstance>,
     failures: HashMap<EntityKey, FailedVisualEntry>,
+    presented_missile_phases: HashMap<MissileKey, MissilePhase>,
     load_attempts_total: u64,
 }
 
@@ -160,6 +188,7 @@ impl WorldRenderBridge {
             npc_cache: NpcVisualCache::new(),
             visuals: HashMap::new(),
             failures: HashMap::new(),
+            presented_missile_phases: HashMap::new(),
             load_attempts_total: 0,
         }
     }
@@ -474,11 +503,75 @@ impl WorldRenderBridge {
         }
 
         scene.sort();
+        let (missiles, missile_audio_events) = self.collect_missiles(world);
         RenderFrame {
             scene,
             overlays,
             local_sleep_effect_active: world.local_effect_state().sleep_active(),
+            missiles,
+            missile_audio_events,
         }
+    }
+
+    /// Projects active missile phases into the existing frame queue. Legacy anchor: 0x005ea420.
+    fn collect_missiles(
+        &mut self,
+        world: &WorldState,
+    ) -> (Vec<MissileRenderDescriptor>, Vec<MissileAudioEvent>) {
+        self.presented_missile_phases
+            .retain(|key, _| world.missiles.get(*key).is_some());
+
+        let mut missiles = Vec::new();
+        let mut missile_audio_events = Vec::new();
+
+        for (key, m) in world.missiles.iter() {
+            if m.phase == MissilePhase::Wait {
+                continue;
+            }
+
+            let res = world.missile_table.get_res(m.def_id);
+            let (sfx_raw, sound_index, sound_raw) = match m.phase {
+                MissilePhase::Wait => unreachable!(),
+                MissilePhase::Fly => (
+                    res.map(|r| r.fly_sfx_raw.clone()).unwrap_or_default(),
+                    0,
+                    res.map(|r| r.fly_sound_raw.clone()).unwrap_or_default(),
+                ),
+                MissilePhase::Collision => (
+                    res.map(|r| r.collision_sfx_raw.clone()).unwrap_or_default(),
+                    1,
+                    res.map(|r| r.collision_sound_raw.clone())
+                        .unwrap_or_default(),
+                ),
+                MissilePhase::Vanish => (
+                    res.map(|r| r.vanish_sfx_raw.clone()).unwrap_or_default(),
+                    2,
+                    res.map(|r| r.vanish_sound_raw.clone()).unwrap_or_default(),
+                ),
+            };
+
+            let world_mps = map_to_mps(&m.spatial);
+            missiles.push(MissileRenderDescriptor {
+                def_id: m.def_id,
+                phase: m.phase,
+                world_mps: (world_mps.x, world_mps.y),
+                height: m.height,
+                dir: m.dir,
+                sfx_raw,
+            });
+
+            if self.presented_missile_phases.get(&key) != Some(&m.phase) {
+                self.presented_missile_phases.insert(key, m.phase);
+                missile_audio_events.push(MissileAudioEvent {
+                    def_id: m.def_id,
+                    phase: m.phase,
+                    sound_index,
+                    sound_raw,
+                });
+            }
+        }
+
+        (missiles, missile_audio_events)
     }
 
     /// Populates `WorldEntity::action_durations` from real clip metadata without requiring a render pass.
