@@ -330,7 +330,10 @@ fn cast_request_uses_attack_command_and_inbound_uses_same_target_kind() {
 
     // 6. Step 1.1 & guard invariants:
     //    - Timed attack completion returns to Stand and clears last_attack_target.
-    let attack_frames = remote.total_frames.max(1);
+    let attack_frames = remote
+        .active_cast
+        .map_or(remote.total_frames, |c| c.total_frames)
+        .max(1);
     session.sim.step_ticks(attack_frames);
     let remote = session.sim.world.get(remote_key).expect("remote entity");
     assert_eq!(remote.doing, NpcDoing::Stand);

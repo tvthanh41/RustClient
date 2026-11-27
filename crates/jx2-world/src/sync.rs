@@ -10,10 +10,11 @@ use std::collections::HashMap;
 use jx2_nav::ReconcileEvent;
 use jx2_protocol::dispatcher::ServerPacket;
 use jx2_protocol::npc::{
-    initial_doing_from_state_byte, C2sNpcRequest, NpcCommandKind, NpcMinFlags, NpcNormalEquipRaw,
-    S2cCustomCampPairSync, S2cNpcCommandSync, S2cNpcCustomCampSync, S2cNpcDeathSync, S2cNpcMedSync,
-    S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync,
-    S2cNpcSyncWithoutPos, S2cNpcTagValueSync, S2cNpcTongSync, S2cSyncWorld,
+    initial_doing_from_state_byte, C2sNpcRequest, DecodedAttackCommand, NpcCommandKind,
+    NpcMinFlags, NpcNormalEquipRaw, S2cCustomCampPairSync, S2cNpcCommandSync, S2cNpcCustomCampSync,
+    S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPosMinSync,
+    S2cNpcRemoveSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos, S2cNpcTagValueSync,
+    S2cNpcTongSync, S2cSyncWorld,
 };
 use jx2_protocol::player::{RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::social::S2cTeamSync;
@@ -21,7 +22,7 @@ use jx2_protocol::WireAttackTarget;
 use jx2_render::coords::{mps_to_map, WorldMpsCoord};
 
 use crate::entity::{
-    EntityEquipment, EntityKey, FiveElementSeries, LinkedEntityRef, NpcKind,
+    ActiveCastState, EntityEquipment, EntityKey, FiveElementSeries, LinkedEntityRef, NpcKind,
     PlayerNormalSyncMirror, WorldEntity,
 };
 use crate::error::WorldError;
@@ -1126,6 +1127,7 @@ impl WorldSyncHandler {
                         entity.dir = previous_dir;
                     }
                 }
+                apply_attack_cast_state(world, key, &decoded);
             }
             return;
         }
@@ -1402,6 +1404,36 @@ impl WorldSyncHandler {
                 None
             }
         }
+    }
+}
+
+/// Applies accepted server action fields to the existing world command path. Legacy anchor: 0x004e50e0.
+fn apply_attack_cast_state(world: &mut WorldState, key: EntityKey, decoded: &DecodedAttackCommand) {
+    if decoded.skill_id == 0 {
+        return;
+    }
+    let action_rate = ((decoded.param4 >> 16) & 0xff) * 10;
+    let burst_time = world
+        .skills
+        .combat_row(decoded.skill_id)
+        .map_or(17, |r| r.burst_time)
+        .max(1);
+    let release_frame = if action_rate > 0 {
+        u32::try_from((i64::from(burst_time) * 100 / i64::from(action_rate)).max(1))
+            .unwrap_or(u32::MAX)
+    } else {
+        burst_time as u32
+    };
+    if let Some(entity) = world.get_mut(key) {
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: decoded.skill_id,
+            skill_level: decoded.skill_level,
+            target: decoded.target,
+            release_frame,
+            total_frames: release_frame.saturating_add(4),
+            released: false,
+            cooldown_delay_ticks: 0,
+        });
     }
 }
 

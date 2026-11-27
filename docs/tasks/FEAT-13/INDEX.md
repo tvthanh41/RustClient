@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 43 | 15 | 0 | 28 |
+| 43 | 17 | 0 | 26 |
 
 Counts include primary tasks and sub-tasks owned by this feature. Start with `TASK-13-01` and follow `Depends on` order. Each task requires review before the next starts.
 
@@ -20,7 +20,7 @@ Counts include primary tasks and sub-tasks owned by this feature. Start with `TA
 | [TASK-13-04](Task-13-04.md) | Track combat cooldowns and SkillCDShare mutexes on the world clock | TASK-13-03-02 | [x] Completed |
 | [TASK-13-05](Task-13-05.md) | Validate local cast requests and targets (parent plan) | TASK-13-04 | [x] Completed |
 | [TASK-13-06](Task-13-06.md) | Route cast commands through existing packet codecs (parent plan) | TASK-13-05 | [x] Completed |
-| [TASK-13-07](Task-13-07.md) | Advance accepted casts through world action stages (parent plan) | TASK-13-06 | [ ] Planned |
+| [TASK-13-07](Task-13-07.md) | Advance accepted casts through world action stages (parent plan) | TASK-13-06 | [x] Completed |
 | [TASK-13-08](Task-13-08.md) | Load missile definitions and resource references | TASK-13-05-01 | [ ] Planned |
 | [TASK-13-09](Task-13-09.md) | Decode missile phase and removal messages | TASK-13-06-01 | [ ] Planned |
 | [TASK-13-10](Task-13-10.md) | Spawn and step missiles on the world tick (parent plan) | TASK-13-07, TASK-13-08, TASK-13-09 | [ ] Planned |
@@ -67,7 +67,7 @@ Counts include primary tasks and sub-tasks owned by this feature. Start with `TA
 | Task | Title | Depends on | Status |
 | :--- | :--- | :--- | :--- |
 | [TASK-13-07-01](Task-13-07-01.md) | Implement ActiveCastState, CastReleaseEvent, and Attack/Cast tick stages | TASK-13-06 | [x] Completed |
-| [TASK-13-07-02](Task-13-07-02.md) | Wire 0x26 timing fields and GameSession cast stage entry | TASK-13-07-01 | [ ] Planned |
+| [TASK-13-07-02](Task-13-07-02.md) | Wire 0x26 timing fields and GameSession cast stage entry | TASK-13-07-01 | [x] Completed |
 
 ## Task-13-10 sub-tasks
 

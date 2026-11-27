@@ -5,7 +5,7 @@ use jx2_protocol::{ServerPacket, WireAttackTarget};
 use jx2_world::{
     ActiveCastState, CastReleaseEvent, EntityEquipment, EntityKey, FiveElementSeries, MapCellCoord,
     NpcCommand, NpcDoing, NpcKind, NpcTemplateTable, PlayerNormalSyncMirror, RegionCoord,
-    WorldEntity, WorldState, WorldSyncHandler,
+    SkillTable, WorldEntity, WorldState, WorldSyncHandler,
 };
 
 fn create_cast_world() -> (WorldState, EntityKey) {
@@ -436,4 +436,342 @@ fn reset_entity_to_stand_clears_active_cast() {
     assert_eq!(e.doing, NpcDoing::Stand);
     assert_eq!(e.active_cast, None);
     assert!(world.drain_cast_release_events().is_empty());
+}
+
+fn spawn_remote_npc_via_sync(
+    world: &mut WorldState,
+    handler: &mut WorldSyncHandler,
+    dw_id: u32,
+) -> EntityKey {
+    let spawn = ServerPacket::NpcNormalSync(Box::new(S2cNpcNormalSync {
+        id: dw_id,
+        position: PackedNpcPosition {
+            mps_x: 320,
+            mps_y: 320,
+            life_percent: 100,
+            dir: 0,
+            flag_bit30: false,
+        },
+        npc_setting_idx: 1,
+        kind: 0,
+        series: 0,
+        state_byte: 1,
+        camp: 2,
+        name: format!("Remote{dw_id}"),
+        ..Default::default()
+    }));
+    handler.handle_packet(world, &spawn, 0);
+    world.get_by_dw_id(dw_id).expect("remote npc spawned")
+}
+
+#[test]
+fn inbound_s2c_attack_populates_active_cast_and_scales_action_rate() {
+    let (mut world, _local_key) = create_cast_world();
+    world.skills = SkillTable::parse(
+        b"ID\tName\tType\tMaxLevel\tMaxExpandLevel\tBurstTime\n\
+          101\tSkill101\t1\t10\t10\t20\n\
+          102\tSkill102\t1\t10\t10\t2\n",
+    );
+    let mut handler = WorldSyncHandler::new();
+    let remote_key = spawn_remote_npc_via_sync(&mut world, &mut handler, 2002);
+
+    // 1. 100% speed: wire byte 10 -> action_rate = 10 * 10 = 100 -> release_frame = 20, total = 24.
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: 2002,
+            cmd_kind: NpcCommandKind::Attack,
+            param_x: -1,
+            param_y: 1001,
+            param_z: (3 << 16) | 101,
+            extra: 0,
+            skill_params: Some((10 << 16, 0)),
+        }),
+        0,
+    );
+    let remote = world.get(remote_key).unwrap();
+    assert_eq!(remote.doing, NpcDoing::Attack);
+    assert_eq!(
+        remote.active_cast,
+        Some(ActiveCastState {
+            skill_id: 101,
+            skill_level: 3,
+            target: WireAttackTarget::EntityId(1001),
+            release_frame: 20,
+            total_frames: 24,
+            released: false,
+            cooldown_delay_ticks: 0,
+        })
+    );
+
+    for tick in 1..20 {
+        world.step_single_tick(tick);
+        assert!(world.drain_cast_release_events().is_empty());
+        assert_eq!(world.get(remote_key).unwrap().doing, NpcDoing::Attack);
+    }
+
+    world.step_single_tick(20);
+    assert_eq!(
+        world.drain_cast_release_events(),
+        vec![CastReleaseEvent {
+            caster_dw_id: 2002,
+            skill_id: 101,
+            skill_level: 3,
+            target: WireAttackTarget::EntityId(1001),
+            tick: 20,
+        }]
+    );
+    assert_eq!(world.cooldowns.action_deadline(101), None);
+    let remote = world.get(remote_key).unwrap();
+    assert_eq!(remote.doing, NpcDoing::Cast);
+    assert_eq!(remote.cur_frame, 20);
+    assert!(remote.active_cast.is_some_and(|c| c.released));
+
+    for tick in 21..24 {
+        world.step_single_tick(tick);
+        assert!(world.drain_cast_release_events().is_empty());
+        assert_eq!(world.get(remote_key).unwrap().doing, NpcDoing::Cast);
+    }
+
+    world.step_single_tick(24);
+    assert!(world.drain_cast_release_events().is_empty());
+    let remote = world.get(remote_key).unwrap();
+    assert_eq!(remote.doing, NpcDoing::Stand);
+    assert_eq!(remote.active_cast, None);
+    assert_eq!(remote.life_percent, 100);
+
+    // 2. 200% speed: wire byte 20 -> action_rate = 200 -> release_frame = 20 * 100 / 200 = 10.
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: 2002,
+            cmd_kind: NpcCommandKind::Attack,
+            param_x: 400,
+            param_y: 500,
+            param_z: (2 << 16) | 101,
+            extra: 0,
+            skill_params: Some((20 << 16, 0)),
+        }),
+        24,
+    );
+    let cast_fast = world
+        .get(remote_key)
+        .unwrap()
+        .active_cast
+        .expect("200% active_cast");
+    assert_eq!(cast_fast.release_frame, 10);
+    assert_eq!(cast_fast.total_frames, 14);
+    for tick in 25..=33 {
+        world.step_single_tick(tick);
+        assert!(world.drain_cast_release_events().is_empty());
+    }
+    world.step_single_tick(34);
+    assert_eq!(world.drain_cast_release_events().len(), 1);
+    assert_eq!(world.get(remote_key).unwrap().doing, NpcDoing::Cast);
+    for tick in 35..=38 {
+        world.step_single_tick(tick);
+    }
+    assert_eq!(world.get(remote_key).unwrap().doing, NpcDoing::Stand);
+    assert_eq!(world.get(remote_key).unwrap().active_cast, None);
+
+    // 3. 50% speed: wire byte 5 -> action_rate = 50 -> release_frame = 20 * 100 / 50 = 40.
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: 2002,
+            cmd_kind: NpcCommandKind::Attack,
+            param_x: 400,
+            param_y: 500,
+            param_z: (1 << 16) | 101,
+            extra: 0,
+            skill_params: Some((5 << 16, 0)),
+        }),
+        38,
+    );
+    let cast_slow = world
+        .get(remote_key)
+        .unwrap()
+        .active_cast
+        .expect("50% active_cast");
+    assert_eq!(cast_slow.release_frame, 40);
+    assert_eq!(cast_slow.total_frames, 44);
+    for tick in 39..=82 {
+        world.step_single_tick(tick);
+    }
+    assert_eq!(world.drain_cast_release_events().len(), 1);
+    assert_eq!(world.get(remote_key).unwrap().doing, NpcDoing::Stand);
+    assert_eq!(world.get(remote_key).unwrap().active_cast, None);
+
+    // 4. High speed clamps release_frame to >= 1 (burst_time = 2, byte = 255 -> 200 / 2550 = 0 -> 1).
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: 2002,
+            cmd_kind: NpcCommandKind::Attack,
+            param_x: 400,
+            param_y: 500,
+            param_z: (1 << 16) | 102,
+            extra: 0,
+            skill_params: Some((255 << 16, 0)),
+        }),
+        82,
+    );
+    let cast_clamped = world
+        .get(remote_key)
+        .unwrap()
+        .active_cast
+        .expect("clamped active_cast");
+    assert_eq!(cast_clamped.release_frame, 1);
+    assert_eq!(cast_clamped.total_frames, 5);
+    for tick in 83..=87 {
+        world.step_single_tick(tick);
+    }
+    assert_eq!(world.drain_cast_release_events().len(), 1);
+    assert_eq!(world.get(remote_key).unwrap().doing, NpcDoing::Stand);
+    assert_eq!(world.get(remote_key).unwrap().active_cast, None);
+
+    // 5. action_rate == 0 (no div-by-zero) falls back to burst_time.
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: 2002,
+            cmd_kind: NpcCommandKind::Attack,
+            param_x: 400,
+            param_y: 500,
+            param_z: (1 << 16) | 101,
+            extra: 0,
+            skill_params: Some((0, 0)),
+        }),
+        87,
+    );
+    let cast_zero_rate = world
+        .get(remote_key)
+        .unwrap()
+        .active_cast
+        .expect("action_rate == 0 active_cast");
+    assert_eq!(cast_zero_rate.release_frame, 20);
+    assert_eq!(cast_zero_rate.total_frames, 24);
+    for tick in 88..107 {
+        world.step_single_tick(tick);
+        assert!(world.drain_cast_release_events().is_empty());
+    }
+    world.step_single_tick(107);
+    assert_eq!(world.drain_cast_release_events().len(), 1);
+    assert_eq!(world.get(remote_key).unwrap().doing, NpcDoing::Cast);
+    for tick in 108..=111 {
+        world.step_single_tick(tick);
+    }
+    assert_eq!(world.get(remote_key).unwrap().doing, NpcDoing::Stand);
+    assert_eq!(world.get(remote_key).unwrap().active_cast, None);
+}
+
+#[test]
+fn inbound_s2c_attack_skips_active_cast_when_skill_id_zero_or_rejected() {
+    let (mut world, _local_key) = create_cast_world();
+    world.skills = SkillTable::parse(
+        b"ID\tName\tType\tMaxLevel\tMaxExpandLevel\tBurstTime\n\
+          101\tSkill101\t1\t10\t10\t20\n",
+    );
+    let mut handler = WorldSyncHandler::new();
+    let remote_key = spawn_remote_npc_via_sync(&mut world, &mut handler, 2002);
+
+    // 1. decoded.skill_id == 0 enters Attack without attaching ActiveCastState or emitting releases.
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: 2002,
+            cmd_kind: NpcCommandKind::Attack,
+            param_x: -1,
+            param_y: 1001,
+            param_z: 0,
+            extra: 0,
+            skill_params: Some((10 << 16, 0)),
+        }),
+        0,
+    );
+    let remote = world.get(remote_key).unwrap();
+    assert_eq!(remote.doing, NpcDoing::Attack);
+    assert_eq!(remote.active_cast, None);
+    let frames = remote.total_frames.max(1);
+    for tick in 1..=u64::from(frames) {
+        world.step_single_tick(tick);
+        assert!(world.drain_cast_release_events().is_empty());
+    }
+    assert_eq!(world.get(remote_key).unwrap().doing, NpcDoing::Stand);
+
+    // 2. Rejected Attack while Hurt leaves active_cast == None.
+    let tick_base = u64::from(frames);
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: 2002,
+            cmd_kind: NpcCommandKind::Hurt,
+            param_x: 0,
+            param_y: 4,
+            param_z: 0,
+            extra: 0,
+            skill_params: None,
+        }),
+        tick_base,
+    );
+    assert_eq!(world.get(remote_key).unwrap().doing, NpcDoing::Hurt);
+
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: 2002,
+            cmd_kind: NpcCommandKind::Attack,
+            param_x: -1,
+            param_y: 1001,
+            param_z: (1 << 16) | 101,
+            extra: 0,
+            skill_params: Some((10 << 16, 0)),
+        }),
+        tick_base,
+    );
+    let remote = world.get(remote_key).unwrap();
+    assert_eq!(remote.doing, NpcDoing::Hurt);
+    assert_eq!(remote.active_cast, None);
+    for tick in (tick_base + 1)..=(tick_base + 10) {
+        world.step_single_tick(tick);
+        assert!(world.drain_cast_release_events().is_empty());
+    }
+
+    // 3. Rejected Attack while Death leaves active_cast == None.
+    let tick_death = tick_base + 10;
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: 2002,
+            cmd_kind: NpcCommandKind::Death,
+            param_x: 0,
+            param_y: 0,
+            param_z: 0,
+            extra: 0,
+            skill_params: None,
+        }),
+        tick_death,
+    );
+    assert_eq!(world.get(remote_key).unwrap().doing, NpcDoing::Death);
+
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: 2002,
+            cmd_kind: NpcCommandKind::Attack,
+            param_x: -1,
+            param_y: 1001,
+            param_z: (1 << 16) | 101,
+            extra: 0,
+            skill_params: Some((10 << 16, 0)),
+        }),
+        tick_death,
+    );
+    let remote = world.get(remote_key).unwrap();
+    assert_eq!(remote.doing, NpcDoing::Death);
+    assert_eq!(remote.active_cast, None);
+    for tick in (tick_death + 1)..=(tick_death + 10) {
+        world.step_single_tick(tick);
+        assert!(world.drain_cast_release_events().is_empty());
+    }
 }
