@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use jx2_combat::{validate_cast, CastDecision, CastRejection, CastSnapshot, CastTarget};
 use jx2_nav::{
     has_direct_los, AStarPathfinder, AutoMoveAction, AutoMoveController, MoveBlockReason,
-    MoveEmitRequest, MovementCommandEmitter, NavError, VisualPositionReconciler,
+    MoveEmitRequest, MovementCommandEmitter, NavError, ReconcileKind, VisualPositionReconciler,
 };
 use jx2_protocol::{ClientPacket, WireAttackTarget};
 use jx2_render::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
@@ -35,6 +35,7 @@ pub struct GameSession {
     pub astar: AStarPathfinder,
     pub cmd_emitter: MovementCommandEmitter,
     pub reconciler: VisualPositionReconciler,
+    pub quickbar: jx2_combat::QuickBarState,
     outbound_packets: Vec<ClientPacket>,
     pending_waypoint_sync: Option<(i32, i32)>,
     last_automove_pos: Option<(i32, i32)>,
@@ -56,6 +57,7 @@ impl GameSession {
             astar: AStarPathfinder::new(),
             cmd_emitter: MovementCommandEmitter::new(),
             reconciler: VisualPositionReconciler::new(),
+            quickbar: jx2_combat::QuickBarState::default(),
             outbound_packets: Vec::new(),
             pending_waypoint_sync: None,
             last_automove_pos: None,
@@ -105,18 +107,91 @@ impl GameSession {
         self.reconciler.clear_all();
     }
 
-    /// Decodes and applies one S2C frame via `WorldSimulation::feed_network_frame` and
+    /// Resets session-level combat UI/QuickBar state on world or local-player reset.
+    pub fn reset_session_combat_state(&mut self) {
+        self.quickbar.clear_all();
+    }
+
+    /// Assigns or clears an observed QuickBar slot through the existing packet path. Legacy anchor: 0x0050ab00.
+    pub fn assign_quickbar(
+        &mut self,
+        page: u8,
+        col: u8,
+        entry_type: u8,
+        sub_param: u8,
+        entry_id: i32,
+    ) -> Option<jx2_protocol::C2sSetQuickBar> {
+        if entry_type == 0 {
+            return self.clear_quickbar(page, col);
+        }
+        let entry = jx2_combat::QuickBarSlotEntry {
+            entry_type,
+            sub_param,
+            entry_id,
+        };
+        if !self.quickbar.assign(page, col, entry) {
+            return None;
+        }
+        let pkt = jx2_protocol::C2sSetQuickBar::new(col, page, entry_type, sub_param, entry_id);
+        self.outbound_packets.push(ClientPacket::SetQuickBar(pkt));
+        Some(pkt)
+    }
+
+    /// Clears an observed QuickBar slot through the existing packet path. Legacy anchor: 0x00417e37.
+    pub fn clear_quickbar(&mut self, page: u8, col: u8) -> Option<jx2_protocol::C2sSetQuickBar> {
+        if !self.quickbar.clear(page, col) {
+            return None;
+        }
+        let pkt = jx2_protocol::C2sSetQuickBar::new(col, page, 0, 0, 0);
+        self.outbound_packets.push(ClientPacket::SetQuickBar(pkt));
+        Some(pkt)
+    }
+
+    /// Returns the 8 slot views for `page` with live cooldown fractions.
+    pub fn quickbar_page_views(&self, page: u8) -> Vec<jx2_combat::QuickBarSlotView> {
+        self.quickbar.page_views(
+            page,
+            &self.sim.world.cooldowns,
+            &self.sim.world.skill_mutex,
+            self.sim.loop_rate,
+        )
+    }
+
+    /// Decodes and applies one S2C frame via `WorldSimulation::feed_network_frame`,
+    /// resets session combat state if the local player `dw_id` is replaced, and
     /// immediately applies any queued visual position reconciliation events.
     pub fn feed_network_frame(&mut self, frame: &[u8]) -> bool {
+        let prev_local_dw_id = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+            .map(|entity| entity.dw_id);
         let applied = self.sim.feed_network_frame(frame);
+        let after_local_dw_id = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+            .map(|entity| entity.dw_id);
+        if let Some(prev_dw_id) = prev_local_dw_id {
+            if after_local_dw_id != Some(prev_dw_id) {
+                self.reset_session_combat_state();
+            }
+        }
         self.sync_reconciler_events();
         applied
     }
 
-    /// Drains queued `ReconcileEvent`s from `WorldSyncHandler` into `self.reconciler`.
+    /// Drains queued `ReconcileEvent`s from `WorldSyncHandler` into `self.reconciler`
+    /// and resets session combat state on `ReconcileKind::ClearAll` (`S2C 0x22`).
     pub fn sync_reconciler_events(&mut self) {
-        self.reconciler
-            .apply_events(self.sim.sync.take_reconcile_events());
+        let events = self.sim.sync.take_reconcile_events();
+        let has_clear_all = events.iter().any(|e| e.kind == ReconcileKind::ClearAll);
+        self.reconciler.apply_events(events);
+        if has_clear_all {
+            self.reset_session_combat_state();
+        }
     }
 
     /// Returns the entity's visually smoothed `(x, y)` MPS coordinates without mutating
@@ -128,8 +203,9 @@ impl GameSession {
         Some(self.reconciler.visual_mps(dw_id, (pos.x, pos.y)))
     }
 
-    /// Drains outbound [`WorldSimulation`] NPC requests and queued movement and combat
-    /// ([`ClientPacket::NpcCommandSync`]) [`ClientPacket`]s.
+    /// Drains outbound [`WorldSimulation`] NPC requests and queued movement, combat
+    /// ([`ClientPacket::NpcCommandSync`]), and QuickBar (`0x29`, [`ClientPacket::SetQuickBar`])
+    /// [`ClientPacket`]s.
     pub fn drain_outbound_packets(&mut self) -> Vec<ClientPacket> {
         let mut out: Vec<ClientPacket> = self
             .sim

@@ -2,6 +2,7 @@ pub mod cooldown;
 pub mod data;
 pub mod error;
 pub mod missile;
+pub mod quickbar;
 pub mod roster;
 pub mod status;
 pub mod validator;
@@ -17,6 +18,9 @@ pub use error::CombatError;
 pub use missile::{
     ActiveMissile, MissileEngine, MissileKey, MissileOccupancyQuery, MissilePhase,
     MissileSpawnParams,
+};
+pub use quickbar::{
+    QuickBarSlotEntry, QuickBarSlotView, QuickBarState, QUICKBAR_COLS, QUICKBAR_PAGES,
 };
 pub use roster::LocalSkillRoster;
 pub use status::{

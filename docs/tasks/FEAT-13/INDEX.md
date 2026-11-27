@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 43 | 29 | 0 | 14 |
+| 43 | 30 | 0 | 13 |
 
 Counts include primary tasks and sub-tasks owned by this feature. Start with `TASK-13-01` and follow `Depends on` order. Each task requires review before the next starts.
 
@@ -101,7 +101,7 @@ Counts include primary tasks and sub-tasks owned by this feature. Start with `TA
 
 | Task | Title | Depends on | Status |
 | :--- | :--- | :--- | :--- |
-| [TASK-13-16-01](Task-13-16-01.md) | Implement QuickBarState and GameSession::assign_quickbar/clear_quickbar | TASK-13-07, TASK-13-15 | [ ] Planned |
+| [TASK-13-16-01](Task-13-16-01.md) | Implement QuickBarState and GameSession::assign_quickbar/clear_quickbar | TASK-13-07, TASK-13-15 | [x] Completed |
 | [TASK-13-16-02](Task-13-16-02.md) | Add ShellResult::consumed and QuickBarHudModel cooldown overlays in jx2-ui | TASK-13-16-01 | [ ] Planned |
 
 ## Task-13-17 sub-tasks
