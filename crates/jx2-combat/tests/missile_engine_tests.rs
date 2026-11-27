@@ -78,13 +78,13 @@ fn straight_move_kind_1_advances_50_mps_per_tick_and_kind_2_reverses() {
         },
     );
 
-    engine.step_tick(None, None, |_| None);
+    engine.step_tick(1, None, None, |_| None);
     let m: &ActiveMissile = engine.get(key).expect("missile alive");
     assert_eq!(m.phase, MissilePhase::Fly);
     let mps = map_to_mps(&m.spatial);
     assert_eq!((mps.x, mps.y), (0, 50));
 
-    engine.step_tick(None, None, |_| None);
+    engine.step_tick(1, None, None, |_| None);
     let mps2 = map_to_mps(&engine.get(key).unwrap().spatial);
     assert_eq!((mps2.x, mps2.y), (0, 100));
 
@@ -107,7 +107,7 @@ fn straight_move_kind_1_advances_50_mps_per_tick_and_kind_2_reverses() {
             ..Default::default()
         },
     );
-    engine.step_tick(None, None, |_| None);
+    engine.step_tick(1, None, None, |_| None);
     let mps0 = map_to_mps(&engine.get(key0).unwrap().spatial);
     assert_eq!((mps0.x, mps0.y), (10, 20));
 }
@@ -122,11 +122,11 @@ fn vertical_arc_integrates_height_and_ground_timeout_transitions() {
 
     let key = engine.spawn(&def, MissileSpawnParams::default());
 
-    engine.step_tick(None, None, |_| None);
+    engine.step_tick(1, None, None, |_| None);
     assert_eq!(engine.get(key).unwrap().height, 65);
     assert_eq!(engine.get(key).unwrap().z_speed, 3);
 
-    engine.step_tick(None, None, |_| None);
+    engine.step_tick(1, None, None, |_| None);
     assert_eq!(engine.get(key).unwrap().height, 68);
     assert_eq!(engine.get(key).unwrap().z_speed, 1);
 
@@ -134,7 +134,7 @@ fn vertical_arc_integrates_height_and_ground_timeout_transitions() {
     ground_def.height = 0;
     ground_def.auto_explode = 0;
     let g_key = engine.spawn(&ground_def, MissileSpawnParams::default());
-    engine.step_tick(None, None, |_| None);
+    engine.step_tick(1, None, None, |_| None);
     assert_eq!(engine.get(g_key).unwrap().phase, MissilePhase::Vanish);
 }
 
@@ -156,11 +156,11 @@ fn homing_move_kind_3_reaims_at_param1_interval() {
     );
 
     // Tick 1 (age = 1): 1 % 2 != 0, keeps dir = 0 (South)
-    engine.step_tick(None, None, |id| (id == 42).then_some((200, 0)));
+    engine.step_tick(1, None, None, |id| (id == 42).then_some((200, 0)));
     assert_eq!(engine.get(key).unwrap().dir, 0);
 
     // Tick 2 (age = 2): 2 % 2 == 0, re-aims from (0, 10) toward (200, 0)
-    engine.step_tick(None, None, |id| (id == 42).then_some((200, 0)));
+    engine.step_tick(2, None, None, |id| (id == 42).then_some((200, 0)));
     let expected_dir = dir64_from_delta(200, -10);
     assert_eq!(engine.get(key).unwrap().dir, expected_dir);
 }
@@ -225,7 +225,7 @@ fn terrain_and_occupancy_block_normal_missiles_with_type_bypasses() {
         },
     );
 
-    engine.step_tick(Some(&grid), Some(&occ), |_| None);
+    engine.step_tick(1, Some(&grid), Some(&occ), |_| None);
     assert_eq!(engine.get(k_t0).unwrap().phase, MissilePhase::Vanish);
     assert_eq!(engine.get(k_jump).unwrap().phase, MissilePhase::Vanish);
     assert_eq!(engine.get(k_t2).unwrap().phase, MissilePhase::Fly);
@@ -263,7 +263,7 @@ fn terrain_and_occupancy_block_normal_missiles_with_type_bypasses() {
         },
     );
 
-    engine.step_tick(Some(&grid_clear), Some(&occ), |_| None);
+    engine.step_tick(2, Some(&grid_clear), Some(&occ), |_| None);
     assert_eq!(engine.get(k_occ).unwrap().phase, MissilePhase::Collision);
     assert_eq!(engine.get(k_unloaded).unwrap().phase, MissilePhase::Vanish);
 }
@@ -340,7 +340,7 @@ fn move_kind_0_and_zero_speed_and_start_cell_check_barriers_and_occupancy() {
         },
     );
 
-    engine.step_tick(Some(&grid), Some(&occ), |_| None);
+    engine.step_tick(1, Some(&grid), Some(&occ), |_| None);
     assert_eq!(
         engine.get(k_mk0_terrain).unwrap().phase,
         MissilePhase::Vanish
@@ -396,23 +396,23 @@ fn wait_to_fly_lifetime_timeout_and_type_1_bypasses() {
     assert_eq!(engine.get(k_wait).unwrap().lifetime, 5);
 
     // Tick 1: age=1 < 2 -> stays Wait, does not move
-    engine.step_tick(Some(&grid), None, |_| None);
+    engine.step_tick(1, Some(&grid), None, |_| None);
     assert_eq!(engine.get(k_wait).unwrap().phase, MissilePhase::Wait);
     assert_eq!(map_to_mps(&engine.get(k_wait).unwrap().spatial).y, 32);
 
     // Tick 2: age=2 >= 2 -> enters Fly (no movement yet on transition tick)
-    engine.step_tick(Some(&grid), None, |_| None);
+    engine.step_tick(1, Some(&grid), None, |_| None);
     assert_eq!(engine.get(k_wait).unwrap().phase, MissilePhase::Fly);
     assert_eq!(map_to_mps(&engine.get(k_wait).unwrap().spatial).y, 32);
 
     // Ticks 3 & 4: flies 10 MPS per tick (age 3, 4)
-    engine.step_tick(Some(&grid), None, |_| None);
+    engine.step_tick(1, Some(&grid), None, |_| None);
     assert_eq!(map_to_mps(&engine.get(k_wait).unwrap().spatial).y, 42);
-    engine.step_tick(Some(&grid), None, |_| None);
+    engine.step_tick(1, Some(&grid), None, |_| None);
     assert_eq!(map_to_mps(&engine.get(k_wait).unwrap().spatial).y, 52);
 
     // Tick 5: age=5 >= lifetime(5) -> timeout uses auto_explode (true -> Collision)
-    engine.step_tick(Some(&grid), None, |_| None);
+    engine.step_tick(1, Some(&grid), None, |_| None);
     assert_eq!(engine.get(k_wait).unwrap().phase, MissilePhase::Collision);
 
     // Timeout with auto_explode = false -> Vanish
@@ -426,7 +426,7 @@ fn wait_to_fly_lifetime_timeout_and_type_1_bypasses() {
             ..Default::default()
         },
     );
-    engine.step_tick(Some(&grid), None, |_| None);
+    engine.step_tick(1, Some(&grid), None, |_| None);
     assert_eq!(
         engine.get(k_timeout_vanish).unwrap().phase,
         MissilePhase::Vanish
@@ -444,7 +444,7 @@ fn wait_to_fly_lifetime_timeout_and_type_1_bypasses() {
         },
     );
     assert_eq!(engine.get(k_t1).unwrap().lifetime, i32::MAX);
-    engine.step_tick(Some(&grid), Some(&occ), |_| None);
+    engine.step_tick(1, Some(&grid), Some(&occ), |_| None);
     assert_eq!(engine.get(k_t1).unwrap().phase, MissilePhase::Fly);
 }
 

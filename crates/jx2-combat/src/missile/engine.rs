@@ -290,14 +290,21 @@ impl MissileEngine {
         self.slots.remove(key).is_some()
     }
 
-    /// Advances the active missile phases and positions by one world tick. Legacy anchor: 0x005e7be0.
+    /// Retires expired projectiles from the same store used for sync. Legacy anchor: 0x004f5680.
     pub fn step_tick(
         &mut self,
+        loop_rate: u64,
         grid: Option<&ObstacleGrid>,
         occ: Option<&dyn MissileOccupancyQuery>,
         target_mps_fn: impl Fn(u32) -> Option<(i32, i32)>,
     ) {
-        for missile in self.slots.values_mut() {
+        let by_net_id = &mut self.by_net_id;
+        self.slots.retain(|key, missile| {
+            if grid.is_some_and(|g| !g.has_region(missile.spatial.region)) {
+                remove_net_id(by_net_id, key, missile.net_id);
+                return false;
+            }
+
             missile.age += 1;
 
             match missile.phase {
@@ -313,7 +320,7 @@ impl MissileEngine {
                             && missile.missile_type != 2)
                     {
                         missile.phase = terminal_hit_phase(missile.auto_explode);
-                        continue;
+                        return true;
                     }
 
                     if missile.z_speed != 0 {
@@ -356,8 +363,42 @@ impl MissileEngine {
                         missile.phase = hit_phase;
                     }
                 }
-                MissilePhase::Collision | MissilePhase::Vanish => {}
+                MissilePhase::Collision => {
+                    missile.phase = MissilePhase::Vanish;
+                }
+                MissilePhase::Vanish => {
+                    remove_net_id(by_net_id, key, missile.net_id);
+                    return false;
+                }
             }
+
+            true
+        });
+
+        // Type-1 sweep (0x004f19b2, 0x004f5680).
+        if loop_rate.is_multiple_of(18) {
+            self.retire_stale_type1(loop_rate);
+        }
+    }
+
+    fn retire_stale_type1(&mut self, loop_rate: u64) {
+        let by_net_id = &mut self.by_net_id;
+        self.slots.retain(|key, missile| {
+            let expired =
+                missile.missile_type == 1 && loop_rate.saturating_sub(missile.last_sync_tick) > 18;
+            if expired {
+                remove_net_id(by_net_id, key, missile.net_id);
+            }
+            !expired
+        });
+    }
+}
+
+#[inline]
+fn remove_net_id(by_net_id: &mut HashMap<u32, MissileKey>, key: MissileKey, net_id: Option<u32>) {
+    if let Some(id) = net_id {
+        if by_net_id.get(&id) == Some(&key) {
+            by_net_id.remove(&id);
         }
     }
 }
@@ -461,4 +502,94 @@ fn wrap_map_cell_coord(coord: &mut MapCellCoord) {
     let reg_dy = coord.cell_y.div_euclid(REGION_CELL_HEIGHT);
     coord.cell_y = coord.cell_y.rem_euclid(REGION_CELL_HEIGHT);
     coord.region.ry += reg_dy;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jx2_nav::MapRegionRect;
+    use jx2_render::coords::RegionCoord;
+
+    fn test_def(id: u16, missile_type: i32, lifetime: i32) -> MissileDef {
+        MissileDef {
+            id,
+            name_raw: b"UnitTestMissile".to_vec(),
+            missile_type,
+            lifetime,
+            height: 60,
+            speed: 0,
+            z_speed: 0,
+            z_acceleration: 0,
+            collid_range_w: 1,
+            collid_range_h: 1,
+            damage_range_w: 1,
+            damage_range_h: 1,
+            param1: 0,
+            param2: 0,
+            auto_explode: 0,
+            move_kind: 0,
+            damage_num_limit: -1,
+        }
+    }
+
+    #[test]
+    fn retirement_removes_entries_from_by_net_id_map() {
+        let mut grid = ObstacleGrid::with_bounds(MapRegionRect::new(0, 0, 0, 0));
+        grid.insert_raw_region(
+            RegionCoord::new(0, 0),
+            [[0u8; REGION_CELL_HEIGHT as usize]; REGION_CELL_WIDTH as usize],
+        );
+
+        let mut engine = MissileEngine::new();
+        let origin = mps_to_map(WorldMpsCoord::new_2d(0, 0));
+
+        // 1. Vanish completion removes net_id from `by_net_id`.
+        let vanish_def = test_def(1, 0, 1);
+        engine.spawn(
+            &vanish_def,
+            MissileSpawnParams {
+                net_id: Some(101),
+                spatial: origin,
+                ..Default::default()
+            },
+        );
+        assert_eq!(engine.by_net_id.len(), 1);
+        engine.step_tick(1, Some(&grid), None, |_| None);
+        assert_eq!(engine.by_net_id.len(), 1);
+        engine.step_tick(2, Some(&grid), None, |_| None);
+        assert!(engine.slots.is_empty());
+        assert!(engine.by_net_id.is_empty());
+
+        // 2. Unloaded region detachment removes net_id from `by_net_id`.
+        engine.spawn(
+            &vanish_def,
+            MissileSpawnParams {
+                net_id: Some(102),
+                spatial: mps_to_map(WorldMpsCoord::new_2d(512, 0)),
+                ..Default::default()
+            },
+        );
+        assert_eq!(engine.by_net_id.len(), 1);
+        engine.step_tick(3, Some(&grid), None, |_| None);
+        assert!(engine.slots.is_empty());
+        assert!(engine.by_net_id.is_empty());
+
+        // 3. Type-1 sweep removes expired net_id from `by_net_id`.
+        let type1_def = test_def(2, 1, 10);
+        engine.spawn(
+            &type1_def,
+            MissileSpawnParams {
+                net_id: Some(103),
+                spatial: origin,
+                last_sync_tick: 18,
+                ..Default::default()
+            },
+        );
+        assert_eq!(engine.by_net_id.len(), 1);
+        engine.step_tick(36, Some(&grid), None, |_| None);
+        assert_eq!(engine.by_net_id.len(), 1);
+        engine.step_tick(54, Some(&grid), None, |_| None);
+        assert!(engine.slots.is_empty());
+        assert!(engine.by_net_id.is_empty());
+    }
 }

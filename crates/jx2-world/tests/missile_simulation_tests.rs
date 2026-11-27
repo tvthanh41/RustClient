@@ -606,3 +606,146 @@ fn world_missile_occupancy_skips_launcher_and_matches_exact_cell_for_non_monster
     let npc_key = sim.world.get_by_dw_id(TARGET_NPC_ID).unwrap();
     assert_eq!(sim.world.get(npc_key).unwrap().life_percent, 75);
 }
+
+#[test]
+fn world_simulation_step_ticks_drives_type1_sweep_local_cast_and_retirement() {
+    let dir = TempVfsDir::new("sim_lifecycle_seam");
+    write_minimal_world_files(&dir, default_skills_tsv(), Some(default_missiles_tsv()));
+    let mut sim = build_sim(&dir);
+
+    assert!(feed_packet(
+        &mut sim,
+        &sync_world_packet(1, RegionCoord::new(0, 0))
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, (64, 64))
+    ));
+
+    // Load only region (0, 0) in ObstacleGrid while subworld has the 3x3 window around (0, 0).
+    let mut grid = ObstacleGrid::with_bounds(MapRegionRect::new(0, 0, 0, 0));
+    grid.insert_raw_region(
+        RegionCoord::new(0, 0),
+        [[0u8; REGION_CELL_HEIGHT as usize]; REGION_CELL_WIDTH as usize],
+    );
+    sim.world.set_obstacle_grid(Some(grid));
+
+    // 1. 0x2b type-1 sync at tick 18 survives tick 36 and expires at tick 54 via WorldSimulation::step_ticks.
+    sim.step_ticks(18);
+    assert_eq!(sim.world.current_tick, 18);
+    let sync_type1 = S2cMissileSync {
+        phase: MissileSyncPhase::Fly,
+        skill_level: 1,
+        skill_id: 101,
+        mps_x: 32,
+        mps_y: 64,
+        missile_id: 9101,
+        launcher_dw_id: LOCAL_PLAYER_ID,
+    };
+    assert!(feed_packet(
+        &mut sim,
+        &ServerPacket::MissileSync(sync_type1)
+    ));
+    assert_eq!(
+        sim.world
+            .missiles
+            .get_by_net_id(9101)
+            .expect("type-1 synced at 18")
+            .1
+            .last_sync_tick,
+        18
+    );
+
+    // Step to tick 36: 36 - 18 == 18 (not > 18) -> survives.
+    sim.step_ticks(18);
+    assert_eq!(sim.world.current_tick, 36);
+    assert!(sim.world.missiles.get_by_net_id(9101).is_some());
+
+    // Step to tick 54: 54 - 18 == 36 > 18 -> retired by WorldState::step_single_tick sweep.
+    sim.step_ticks(18);
+    assert_eq!(sim.world.current_tick, 54);
+    assert!(sim.world.missiles.get_by_net_id(9101).is_none());
+    assert!(sim.world.missiles.is_empty());
+
+    // 2. Local type-1 cast released on a sweep tick >= 36 (tick 72) survives spawn tick and tick 90,
+    //    then expires at tick 108.
+    sim.step_ticks(16);
+    assert_eq!(sim.world.current_tick, 70);
+    let local_key = sim.world.local_player.expect("local player exists");
+    {
+        let entity = sim.world.get_mut(local_key).expect("local entity");
+        assert!(entity.apply_command(NpcCommand::Attack {
+            target_x: 64,
+            target_y: 64,
+            frames: Some(4),
+        }));
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: 101,
+            skill_level: 1,
+            target: WireAttackTarget::GroundMps { x: 64, y: 64 },
+            release_frame: 2,
+            total_frames: 4,
+            released: false,
+            cooldown_delay_ticks: 5,
+        });
+    }
+    sim.step_ticks(2);
+    assert_eq!(sim.world.current_tick, 72);
+    assert_eq!(sim.world.missiles.len(), 1);
+    let (_, local_type1) = sim
+        .world
+        .missiles
+        .iter()
+        .next()
+        .expect("local type-1 alive");
+    assert_eq!(local_type1.missile_type, 1);
+    assert_eq!(local_type1.last_sync_tick, 72);
+
+    // Tick 90 (90 - 72 == 18): still alive.
+    sim.step_ticks(18);
+    assert_eq!(sim.world.current_tick, 90);
+    assert_eq!(sim.world.missiles.len(), 1);
+
+    // Tick 108 (108 - 72 == 36 > 18): retired.
+    sim.step_ticks(18);
+    assert_eq!(sim.world.current_tick, 108);
+    assert!(sim.world.missiles.is_empty());
+
+    // 3. Vanish completion retires normal missile after entering Vanish via 0x2b.
+    let sync_vanish = S2cMissileSync {
+        phase: MissileSyncPhase::Vanish,
+        skill_level: 1,
+        skill_id: 100,
+        mps_x: 64,
+        mps_y: 64,
+        missile_id: 9102,
+        launcher_dw_id: LOCAL_PLAYER_ID,
+    };
+    assert!(feed_packet(
+        &mut sim,
+        &ServerPacket::MissileSync(sync_vanish)
+    ));
+    assert!(sim.world.missiles.get_by_net_id(9102).is_some());
+    sim.step_ticks(1);
+    assert!(sim.world.missiles.get_by_net_id(9102).is_none());
+    assert!(sim.world.missiles.is_empty());
+
+    // 4. Unloaded-region retirement: missile in subworld-loaded (1, 0) absent from ObstacleGrid retires.
+    let sync_unloaded = S2cMissileSync {
+        phase: MissileSyncPhase::Fly,
+        skill_level: 1,
+        skill_id: 100,
+        mps_x: 512,
+        mps_y: 0,
+        missile_id: 9103,
+        launcher_dw_id: LOCAL_PLAYER_ID,
+    };
+    assert!(feed_packet(
+        &mut sim,
+        &ServerPacket::MissileSync(sync_unloaded)
+    ));
+    assert!(sim.world.missiles.get_by_net_id(9103).is_some());
+    sim.step_ticks(1);
+    assert!(sim.world.missiles.get_by_net_id(9103).is_none());
+    assert!(sim.world.missiles.is_empty());
+}

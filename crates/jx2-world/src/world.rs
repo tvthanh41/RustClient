@@ -1410,12 +1410,16 @@ impl WorldState {
         };
         let by_dw_id = &self.by_dw_id;
         let entities = &self.entities;
-        self.missiles
-            .step_tick(self.obstacle_grid.as_ref(), Some(&occ), |dw_id| {
+        self.missiles.step_tick(
+            self.current_tick,
+            self.obstacle_grid.as_ref(),
+            Some(&occ),
+            |dw_id| {
                 let key = by_dw_id.get(&dw_id).copied()?;
                 let mps = entities.get(key)?.mps_pos();
                 Some((mps.x, mps.y))
-            });
+            },
+        );
     }
 
     fn spawn_pending_missiles(&mut self) {
@@ -1477,7 +1481,11 @@ impl WorldState {
                     wait_ticks: row.missile_wait_time,
                     dir,
                     spatial: caster.spatial,
-                    last_sync_tick: 0,
+                    last_sync_tick: if def.missile_type == 1 {
+                        self.current_tick
+                    } else {
+                        0
+                    },
                 },
             );
         }
