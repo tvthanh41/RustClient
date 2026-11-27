@@ -1,0 +1,122 @@
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use jx2_combat::{CombatCooldowns, SkillMutexTable};
+use jx2_vfs::{FindFileMode, VirtualFileSystem};
+
+struct TempDirGuard {
+    path: PathBuf,
+}
+
+impl TempDirGuard {
+    fn new(prefix: &str) -> Self {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("{prefix}_{}_{}", std::process::id(), id));
+        fs::create_dir_all(&path).expect("create temp dir");
+        Self { path }
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+#[test]
+fn cooldown_deadline_and_linked_skill_share_readiness() {
+    let ini = b"[SkillCDShare]\nSkillSet0=465,967\n";
+    let mutex = SkillMutexTable::parse_ini(ini);
+
+    assert_eq!(mutex.linked_cd_skills(465), &[967]);
+    assert_eq!(mutex.linked_cd_skills(967), &[465]);
+    assert_eq!(mutex.linked_cd_skills(26), &[] as &[u16]);
+
+    let mut cooldowns = CombatCooldowns::default();
+    assert_eq!(cooldowns.action_deadline(465), None);
+    cooldowns.record_cooldown(465, 100, 0, 12, 0, 0);
+    assert_eq!(cooldowns.action_deadline(465), Some(100));
+
+    assert_eq!(cooldowns.remaining_ticks(465, 100, &mutex), 12);
+    assert_eq!(cooldowns.cooldown_fraction(465, 100, &mutex), 1.0);
+
+    assert_eq!(cooldowns.remaining_ticks(465, 106, &mutex), 6);
+    assert_eq!(cooldowns.cooldown_fraction(465, 106, &mutex), 0.5);
+
+    assert_eq!(cooldowns.remaining_ticks(465, 112, &mutex), 0);
+    assert_eq!(cooldowns.cooldown_fraction(465, 112, &mutex), 0.0);
+
+    // Linked skill 967 is blocked while 465 is on cooldown; unrelated skill 26 remains ready.
+    assert_eq!(cooldowns.remaining_ticks(967, 106, &mutex), 6);
+    assert_eq!(cooldowns.cooldown_fraction(967, 106, &mutex), 0.5);
+    assert_eq!(cooldowns.remaining_ticks(26, 106, &mutex), 0);
+    assert_eq!(cooldowns.cooldown_fraction(26, 106, &mutex), 0.0);
+
+    // Arithmetic: trunc(base_delay * (100 + pct_modifier) / 100) + flat_adjust, clamped >= 0.
+    // trunc(15 * (100 - 25) / 100) = trunc(1125 / 100) = 11; 11 + (-3) = 8.
+    // With action_offset = 2, total duration from now_tick (200) to cooldown_deadline (210) is 10.
+    cooldowns.clear();
+    assert_eq!(cooldowns.action_deadline(465), None);
+    cooldowns.record_cooldown(26, 200, 2, 15, -25, -3);
+    assert_eq!(cooldowns.action_deadline(26), Some(202));
+    assert_eq!(cooldowns.remaining_ticks(26, 200, &mutex), 10);
+    assert_eq!(cooldowns.cooldown_fraction(26, 200, &mutex), 1.0);
+    assert_eq!(cooldowns.remaining_ticks(26, 202, &mutex), 8);
+    assert!((cooldowns.cooldown_fraction(26, 202, &mutex) - 0.8).abs() < 1e-6);
+    assert_eq!(cooldowns.remaining_ticks(26, 205, &mutex), 5);
+    assert_eq!(cooldowns.cooldown_fraction(26, 205, &mutex), 0.5);
+    assert_eq!(cooldowns.remaining_ticks(26, 206, &mutex), 4);
+    assert!((cooldowns.cooldown_fraction(26, 206, &mutex) - 0.4).abs() < 1e-6);
+    assert_eq!(cooldowns.remaining_ticks(26, 210, &mutex), 0);
+    assert_eq!(cooldowns.cooldown_fraction(26, 210, &mutex), 0.0);
+
+    // Action-offset-only cooldown (action_offset > 0, delay == 0) sweeps over action_offset.
+    cooldowns.record_cooldown(88, 300, 4, 0, 0, 0);
+    assert_eq!(cooldowns.action_deadline(88), Some(304));
+    assert_eq!(cooldowns.remaining_ticks(88, 300, &mutex), 4);
+    assert_eq!(cooldowns.cooldown_fraction(88, 300, &mutex), 1.0);
+    assert_eq!(cooldowns.remaining_ticks(88, 302, &mutex), 2);
+    assert_eq!(cooldowns.cooldown_fraction(88, 302, &mutex), 0.5);
+    assert_eq!(cooldowns.remaining_ticks(88, 304, &mutex), 0);
+    assert_eq!(cooldowns.cooldown_fraction(88, 304, &mutex), 0.0);
+
+    // Negative total delay clamps to 0 without panicking in cooldown_fraction.
+    cooldowns.record_cooldown(77, 300, 0, 5, 0, -10);
+    assert_eq!(cooldowns.action_deadline(77), Some(300));
+    assert_eq!(cooldowns.remaining_ticks(77, 300, &mutex), 0);
+    assert_eq!(cooldowns.cooldown_fraction(77, 300, &mutex), 0.0);
+}
+
+#[test]
+fn skill_mutex_multi_set_dedup_and_from_vfs() {
+    let ini = b"[SkillCDShare]\nSkillSet0=465,967\nSkillSet1=967,1001,465\n";
+    let mutex = SkillMutexTable::parse_ini(ini);
+
+    assert_eq!(mutex.linked_cd_skills(465), &[967, 1001]);
+    assert_eq!(mutex.linked_cd_skills(967), &[465, 1001]);
+    assert_eq!(mutex.linked_cd_skills(1001), &[967, 465]);
+
+    // Missing skill_mutex.ini in VFS returns an empty table.
+    let empty_dir = TempDirGuard::new("jx2_combat_mutex_empty");
+    let empty_vfs = VirtualFileSystem::new(&empty_dir.path, FindFileMode::DiskFirst);
+    let empty_table = SkillMutexTable::from_vfs(&empty_vfs).expect("missing file defaults cleanly");
+    assert_eq!(empty_table.linked_cd_skills(465), &[] as &[u16]);
+
+    // Existing \settings\skill\skill_mutex.ini in VFS is loaded and parsed.
+    let vfs_dir = TempDirGuard::new("jx2_combat_mutex_vfs");
+    let skill_dir = vfs_dir.path.join("settings").join("skill");
+    fs::create_dir_all(&skill_dir).expect("create settings/skill dir");
+    fs::write(
+        skill_dir.join("skill_mutex.ini"),
+        b"[SkillCDShare]\nSkillSet0=10,20\nSkillSet1=20,30\n",
+    )
+    .expect("write skill_mutex.ini");
+
+    let vfs = VirtualFileSystem::new(&vfs_dir.path, FindFileMode::DiskFirst);
+    let loaded = SkillMutexTable::from_vfs(&vfs).expect("load skill_mutex.ini from vfs");
+    assert_eq!(loaded.linked_cd_skills(10), &[20]);
+    assert_eq!(loaded.linked_cd_skills(20), &[10, 30]);
+    assert_eq!(loaded.linked_cd_skills(30), &[20]);
+}

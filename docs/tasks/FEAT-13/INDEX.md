@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 43 | 7 | 0 | 36 |
+| 43 | 8 | 0 | 35 |
 
 Counts include primary tasks and sub-tasks owned by this feature. Start with `TASK-13-01` and follow `Depends on` order. Each task requires review before the next starts.
 
@@ -17,7 +17,7 @@ Counts include primary tasks and sub-tasks owned by this feature. Start with `TA
 | [TASK-13-01](Task-13-01.md) | Load canonical skill definitions in jx2-combat | None | [x] Completed |
 | [TASK-13-02](Task-13-02.md) | Resolve per-level combat parameters (parent plan) | TASK-13-01 | [x] Completed |
 | [TASK-13-03](Task-13-03.md) | Apply learned-skill records to the local player (parent plan) | TASK-13-01 | [x] Completed |
-| [TASK-13-04](Task-13-04.md) | Track combat cooldowns and SkillCDShare mutexes on the world clock | TASK-13-03-02 | [ ] Planned |
+| [TASK-13-04](Task-13-04.md) | Track combat cooldowns and SkillCDShare mutexes on the world clock | TASK-13-03-02 | [x] Completed |
 | [TASK-13-05](Task-13-05.md) | Validate local cast requests and targets (parent plan) | TASK-13-04 | [ ] Planned |
 | [TASK-13-06](Task-13-06.md) | Route cast commands through existing packet codecs (parent plan) | TASK-13-05 | [ ] Planned |
 | [TASK-13-07](Task-13-07.md) | Advance accepted casts through world action stages (parent plan) | TASK-13-06 | [ ] Planned |
