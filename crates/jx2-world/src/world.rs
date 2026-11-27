@@ -104,6 +104,16 @@ impl WorldState {
         Ok(Self::new(templates).with_skills(skills))
     }
 
+    /// Supplies the original VFS context to the skill-level resolver. Legacy anchor: 0x0046c051.
+    pub fn resolve_skill_level(
+        &self,
+        vfs: &jx2_vfs::VirtualFileSystem,
+        skill_id: u16,
+        level: u8,
+    ) -> Result<jx2_combat::SkillLevelData, WorldError> {
+        Ok(self.skills.resolve_level(vfs, skill_id, level)?)
+    }
+
     /// Spawns an entity into the world arena and links it into its loaded region if present.
     ///
     /// Rejects `dw_id == 0` with `WorldError::InvalidEntityId`.

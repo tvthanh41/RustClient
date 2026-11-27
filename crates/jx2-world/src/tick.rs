@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use jx2_combat::SkillLevelData;
 use jx2_nav::VisualPositionReconciler;
 use jx2_protocol::npc::initial_doing_from_state_byte;
 use jx2_protocol::{C2sNpcRequest, ProtocolDispatcher, ServerPacket};
@@ -33,6 +34,7 @@ pub struct WorldSimulation {
     pub palette: NameColorPalette,
     pub overhead_options: OverheadDisplayOptions,
     pub loop_rate: u64,
+    vfs: Option<Arc<VirtualFileSystem>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,7 +90,18 @@ impl WorldSimulation {
             palette,
             overhead_options: OverheadDisplayOptions::default(),
             loop_rate: 0,
+            vfs: Some(vfs),
         })
+    }
+
+    /// Resolves per-level combat parameters for `skill_id` at `level` using the simulation's VFS.
+    pub fn resolve_skill_level(
+        &self,
+        skill_id: u16,
+        level: u8,
+    ) -> Option<Result<SkillLevelData, WorldError>> {
+        let vfs = self.vfs.as_ref()?;
+        Some(self.world.resolve_skill_level(vfs, skill_id, level))
     }
 
     /// Decodes one complete S2C frame via `ProtocolDispatcher::decode_s2c`, applies it via

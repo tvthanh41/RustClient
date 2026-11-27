@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 
-use jx2_vfs::VirtualFileSystem;
+use jx2_vfs::{FindFileMode, VirtualFileSystem};
 
+use crate::data::skill_level::{resolve_level_from_script, SkillLevelData};
 use crate::error::CombatError;
 
 const MAX_DEFAULT_ATTRIBS: usize = 20;
@@ -285,6 +286,59 @@ impl SkillTable {
             .get(&skill_id)
             .is_some_and(|def| i32::from(skill_level) <= def.max_expand_level)
     }
+
+    /// Resolves the verified static defaults and level callback values for a skill. Legacy anchor: 0x0059b140.
+    pub fn resolve_level(
+        &self,
+        vfs: &VirtualFileSystem,
+        skill_id: u16,
+        level: u8,
+    ) -> Result<SkillLevelData, CombatError> {
+        let Some(def) = self.skills.get(&skill_id) else {
+            return Err(CombatError::InvalidSkillLevel { skill_id, level });
+        };
+        let Some(row) = self.combat_rows.get(&skill_id) else {
+            return Err(CombatError::InvalidSkillLevel { skill_id, level });
+        };
+        if level == 0 || i32::from(level) > def.max_expand_level {
+            return Err(CombatError::InvalidSkillLevel { skill_id, level });
+        }
+
+        if row.lvl_set_script_raw.is_empty() {
+            return resolve_level_from_script(skill_id, level, def, row, None);
+        }
+
+        let script_bytes = read_script_bytes(vfs, &row.lvl_set_script_raw).map_err(|_| {
+            CombatError::UnsupportedSkillScript {
+                skill_id,
+                reason: "missing LvlSetScript".into(),
+            }
+        })?;
+        resolve_level_from_script(skill_id, level, def, row, Some(&script_bytes))
+    }
+}
+
+/// Reads a skill script from `vfs` using raw GBK path bytes for PAK hash lookup and decoded path for disk lookup.
+pub fn read_script_bytes(vfs: &VirtualFileSystem, raw_path: &[u8]) -> Result<Vec<u8>, CombatError> {
+    let hash = jx2_vfs::hash_bytes(raw_path);
+    let decoded = match std::str::from_utf8(raw_path) {
+        Ok(s) => std::borrow::Cow::Borrowed(s),
+        Err(_) => std::borrow::Cow::Owned(jx2_data::decode_text_with(
+            raw_path,
+            jx2_data::TextEncoding::Gbk,
+        )),
+    };
+
+    let result = match vfs.find_mode() {
+        FindFileMode::DiskFirst => vfs
+            .read_file(&decoded)
+            .or_else(|_| vfs.read_file_by_hash(hash)),
+        FindFileMode::PakFirst => vfs
+            .read_file_by_hash(hash)
+            .or_else(|_| vfs.read_file(&decoded)),
+    };
+
+    result.map_err(CombatError::Vfs)
 }
 
 fn parse_cell_i32(cells: &[&[u8]], idx: usize, default: i32) -> i32 {

@@ -37,6 +37,25 @@ pub struct SkillLevelData {
     pub magic_imme: Vec<MagicFactorEntry>,
 }
 
+impl SkillLevelData {
+    /// Looks up a resolved integer attribute across base, cost, and missile attribute groups.
+    #[must_use]
+    pub fn attr_value(&self, key: &str) -> Option<i32> {
+        self.base_attribs
+            .iter()
+            .chain(self.cost_attribs.iter())
+            .chain(self.missile_attribs.iter())
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| *v)
+    }
+
+    /// Returns the resolved `"cost_mana_point"` attribute, defaulting to `0` when absent.
+    #[must_use]
+    pub fn cost_mana(&self) -> i32 {
+        self.attr_value("cost_mana_point").unwrap_or(0)
+    }
+}
+
 // Legacy attribute registries from `z_unpacked.exe` (`0x0059ba80` / `0x884350`, `0x884670`, `0x884b30`).
 const BASE_ATTRIB_KEYS: &[&str] = &[
     "skill_valid_object",
