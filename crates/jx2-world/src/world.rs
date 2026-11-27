@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use slotmap::SlotMap;
 
+use jx2_nav::EntityOccupancyQuery;
 use jx2_render::coords::{
     mps_to_map, MapCellCoord, RegionCoord, WorldMpsCoord, CELL_MPS_SIZE, REGION_CELL_HEIGHT,
     REGION_CELL_WIDTH, SUBCELL_FIXED_SCALE,
@@ -55,6 +56,41 @@ pub struct CastReleaseEvent {
     pub tick: u64,
 }
 
+/// Zero-allocation missile occupancy adapter over `KSubWorld` and `WorldState::entities`.
+struct WorldMissileOccupancy<'a> {
+    subworld: &'a KSubWorld,
+    entities: &'a SlotMap<EntityKey, WorldEntity>,
+}
+
+impl jx2_combat::MissileOccupancyQuery for WorldMissileOccupancy<'_> {
+    fn has_entity_hit(&self, missile: &jx2_combat::ActiveMissile) -> bool {
+        let pos = missile.spatial;
+        if self
+            .subworld
+            .cell_collision(pos.region, pos.cell_x, pos.cell_y, true)
+            == 0
+        {
+            return false;
+        }
+        let Some(reg) = self.subworld.get_region(pos.region) else {
+            return false;
+        };
+        // TODO(FEAT-13-10-U2): full candidate/relation predicate parity (0x005e8cf0 / 0x005e9275).
+        reg.entities.iter().any(|&key| {
+            let Some(e) = self.entities.get(key) else {
+                return false;
+            };
+            if e.dw_id == missile.launcher_dw_id {
+                return false;
+            }
+            (e.spatial.cell_x, e.spatial.cell_y) == (pos.cell_x, pos.cell_y)
+                || (e.kind == NpcKind::Monster
+                    && (e.spatial.cell_x - pos.cell_x).abs() <= 1
+                    && (e.spatial.cell_y - pos.cell_y).abs() <= 1)
+        })
+    }
+}
+
 /// Authoritative client-side world simulation state holding all active world entities.
 pub struct WorldState {
     entities: SlotMap<EntityKey, WorldEntity>,
@@ -72,6 +108,8 @@ pub struct WorldState {
     pub local_skills: jx2_combat::LocalSkillRoster,
     pub cooldowns: jx2_combat::CombatCooldowns,
     pub skill_mutex: jx2_combat::SkillMutexTable,
+    pub missile_table: jx2_combat::MissileTable,
+    pub missiles: jx2_combat::MissileEngine,
     // Image-global table VA 0x00a64e8c: full-image query/update refs 0x00493a19/0x004ed4c4.
     // NPC removal resets entity input (0x00494682 -> 0x0048eec5), not this shared table.
     // Keep pairs across removal/0x22; Task 46 records the static lifecycle evidence and limits.
@@ -81,6 +119,7 @@ pub struct WorldState {
     /// Current 18 TPS simulation tick updated by [`Self::step_single_tick`].
     pub current_tick: u64,
     cast_release_events: Vec<CastReleaseEvent>,
+    pending_missile_spawns: Vec<CastReleaseEvent>,
 }
 
 impl WorldState {
@@ -102,10 +141,13 @@ impl WorldState {
             local_skills: jx2_combat::LocalSkillRoster::default(),
             cooldowns: jx2_combat::CombatCooldowns::default(),
             skill_mutex: jx2_combat::SkillMutexTable::default(),
+            missile_table: jx2_combat::MissileTable::empty(),
+            missiles: jx2_combat::MissileEngine::new(),
             custom_camps: CustomCampTable::new(),
             obstacle_grid: None,
             current_tick: 0,
             cast_release_events: Vec::new(),
+            pending_missile_spawns: Vec::new(),
         }
     }
 
@@ -130,8 +172,16 @@ impl WorldState {
         let templates = NpcTemplateTable::from_vfs(vfs)?;
         let skills = SkillTable::from_vfs(vfs)?;
         let skill_mutex = jx2_combat::SkillMutexTable::from_vfs(vfs)?;
+        let missile_table = match jx2_combat::MissileTable::from_vfs(vfs) {
+            Ok(table) => table,
+            Err(jx2_combat::CombatError::Vfs(jx2_vfs::VfsError::FileNotFound(_))) => {
+                jx2_combat::MissileTable::empty()
+            }
+            Err(err) => return Err(WorldError::Combat(err)),
+        };
         let mut world = Self::new(templates).with_skills(skills);
         world.skill_mutex = skill_mutex;
+        world.missile_table = missile_table;
         Ok(world)
     }
 
@@ -459,9 +509,9 @@ impl WorldState {
         Ok(())
     }
 
-    /// Handles `S2cSyncWorld` (`0x22`) by clearing previous map entities and pending cast
-    /// release events, resetting the subworld, setting subworld ID and weather, and loading the
-    /// new center region and active window.
+    /// Handles `S2cSyncWorld` (`0x22`) by clearing previous map entities, active missiles,
+    /// and pending cast release events, resetting the subworld, setting subworld ID and weather,
+    /// and loading the new center region and active window.
     pub fn sync_world(&mut self, subworld_id: u32, region_id: u32, weather: u8) {
         self.entities.clear();
         self.by_dw_id.clear();
@@ -470,6 +520,8 @@ impl WorldState {
         self.local_counterpart = None;
         self.obstacle_grid = None;
         self.cast_release_events.clear();
+        self.pending_missile_spawns.clear();
+        self.missiles.clear();
         self.subworld.reset(subworld_id, weather);
 
         let center = RegionCoord::from_region_id(region_id);
@@ -1195,13 +1247,15 @@ impl WorldState {
                         if !cast.released && entity.cur_frame >= cast.release_frame {
                             cast.released = true;
                             entity.doing = NpcDoing::Cast;
-                            self.cast_release_events.push(CastReleaseEvent {
+                            let release_ev = CastReleaseEvent {
                                 caster_dw_id: entity.dw_id,
                                 skill_id: cast.skill_id,
                                 skill_level: cast.skill_level,
                                 target: cast.target,
                                 tick: self.current_tick,
-                            });
+                            };
+                            self.cast_release_events.push(release_ev);
+                            self.pending_missile_spawns.push(release_ev);
                             if Some(key) == self.local_player {
                                 self.cooldowns.record_cooldown(
                                     cast.skill_id,
@@ -1347,6 +1401,85 @@ impl WorldState {
             for key in keys {
                 self.activate_entity_once(key, loop_rate);
             }
+        }
+
+        self.spawn_pending_missiles();
+        let occ = WorldMissileOccupancy {
+            subworld: &self.subworld,
+            entities: &self.entities,
+        };
+        let by_dw_id = &self.by_dw_id;
+        let entities = &self.entities;
+        self.missiles
+            .step_tick(self.obstacle_grid.as_ref(), Some(&occ), |dw_id| {
+                let key = by_dw_id.get(&dw_id).copied()?;
+                let mps = entities.get(key)?.mps_pos();
+                Some((mps.x, mps.y))
+            });
+    }
+
+    fn spawn_pending_missiles(&mut self) {
+        let pending = std::mem::take(&mut self.pending_missile_spawns);
+        for ev in pending {
+            let Some(row) = self.skills.combat_row(ev.skill_id) else {
+                continue;
+            };
+            if row.missile_id == 0 {
+                continue;
+            }
+            let Some(def) = self.missile_table.get_def(row.missile_id) else {
+                continue;
+            };
+            let Some(caster_key) = self.by_dw_id.get(&ev.caster_dw_id).copied() else {
+                continue;
+            };
+            let Some(caster) = self.entities.get(caster_key) else {
+                continue;
+            };
+            let caster_mps = caster.mps_pos();
+            let (target_dw_id, dir) = match ev.target {
+                jx2_protocol::WireAttackTarget::EntityId(target_id) => {
+                    let dir = self
+                        .by_dw_id
+                        .get(&target_id)
+                        .copied()
+                        .and_then(|k| self.entities.get(k))
+                        .map(|t| t.mps_pos())
+                        .filter(|t_mps| t_mps.x != caster_mps.x || t_mps.y != caster_mps.y)
+                        .map_or(caster.dir, |t_mps| {
+                            crate::movement::dir64_from_delta(
+                                t_mps.x - caster_mps.x,
+                                t_mps.y - caster_mps.y,
+                            )
+                        });
+                    (Some(target_id), dir)
+                }
+                jx2_protocol::WireAttackTarget::GroundMps { x, y } => {
+                    let dx = x - caster_mps.x;
+                    let dy = y - caster_mps.y;
+                    let dir = if dx != 0 || dy != 0 {
+                        crate::movement::dir64_from_delta(dx, dy)
+                    } else {
+                        caster.dir
+                    };
+                    (None, dir)
+                }
+                jx2_protocol::WireAttackTarget::CursorToken(_) => (None, caster.dir),
+            };
+            self.missiles.spawn(
+                def,
+                jx2_combat::MissileSpawnParams {
+                    net_id: None,
+                    skill_id: ev.skill_id,
+                    skill_level: ev.skill_level,
+                    launcher_dw_id: ev.caster_dw_id,
+                    target_dw_id,
+                    wait_ticks: row.missile_wait_time,
+                    dir,
+                    spatial: caster.spatial,
+                    last_sync_tick: 0,
+                },
+            );
         }
     }
 

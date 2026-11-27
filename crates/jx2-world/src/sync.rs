@@ -18,7 +18,7 @@ use jx2_protocol::npc::{
 };
 use jx2_protocol::player::{RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::social::S2cTeamSync;
-use jx2_protocol::WireAttackTarget;
+use jx2_protocol::{S2cMissileSync, WireAttackTarget};
 use jx2_render::coords::{mps_to_map, WorldMpsCoord};
 
 use crate::entity::{
@@ -272,8 +272,33 @@ impl WorldSyncHandler {
             }
             ServerPacket::NpcTagValueSync(p) => self.on_npc_tag_value_sync(world, p),
             ServerPacket::NpcTongSync(p) => self.on_npc_tong_sync(world, p),
+            ServerPacket::MissileSync(p) => self.on_missile_sync(world, p, current_tick),
+            ServerPacket::MissileRemove(p) => {
+                world.missiles.apply_s2c_remove(p.missile_id);
+            }
             _ => {}
         }
+    }
+
+    /// Applies server missile messages to the live projectile store. Legacy anchor: 0x004e5b60.
+    fn on_missile_sync(&mut self, world: &mut WorldState, p: &S2cMissileSync, current_tick: u64) {
+        if world.local_player.is_none()
+            || !world.skills.is_valid_skill_level(p.skill_id, p.skill_level)
+        {
+            return;
+        }
+        let region = mps_to_map(WorldMpsCoord::new_2d(p.mps_x, p.mps_y)).region;
+        if !world.subworld.is_region_loaded(region) {
+            return;
+        }
+        let launcher_exists = world.get_by_dw_id(p.launcher_dw_id).is_some();
+        world.missiles.apply_s2c_sync(
+            p,
+            &world.missile_table,
+            &world.skills,
+            launcher_exists,
+            current_tick,
+        );
     }
 
     /// Returns and clears the queued `C2S 0x26` sub-opcode `0` recovery requests.

@@ -1,3 +1,6 @@
 pub mod engine;
 
-pub use engine::{ActiveMissile, MissileEngine, MissileKey, MissilePhase, MissileSpawnParams};
+pub use engine::{
+    ActiveMissile, MissileEngine, MissileKey, MissileOccupancyQuery, MissilePhase,
+    MissileSpawnParams,
+};

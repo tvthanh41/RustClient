@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 43 | 20 | 0 | 23 |
+| 43 | 22 | 0 | 21 |
 
 Counts include primary tasks and sub-tasks owned by this feature. Start with `TASK-13-01` and follow `Depends on` order. Each task requires review before the next starts.
 
@@ -23,7 +23,7 @@ Counts include primary tasks and sub-tasks owned by this feature. Start with `TA
 | [TASK-13-07](Task-13-07.md) | Advance accepted casts through world action stages (parent plan) | TASK-13-06 | [x] Completed |
 | [TASK-13-08](Task-13-08.md) | Load missile definitions and resource references | TASK-13-05-01 | [x] Completed |
 | [TASK-13-09](Task-13-09.md) | Decode missile phase and removal messages | TASK-13-06-01 | [x] Completed |
-| [TASK-13-10](Task-13-10.md) | Spawn and step missiles on the world tick (parent plan) | TASK-13-07, TASK-13-08, TASK-13-09 | [ ] Planned |
+| [TASK-13-10](Task-13-10.md) | Spawn and step missiles on the world tick (parent plan) | TASK-13-07, TASK-13-08, TASK-13-09 | [x] Completed |
 | [TASK-13-11](Task-13-11.md) | Present missile phases and retire finished effects (parent plan) | TASK-13-10 | [ ] Planned |
 | [TASK-13-12](Task-13-12.md) | Decode numeric combat feedback frames | TASK-13-09 | [ ] Planned |
 | [TASK-13-13](Task-13-13.md) | Render authoritative numeric overhead feedback (parent plan) | TASK-13-11, TASK-13-12 | [ ] Planned |
@@ -74,7 +74,7 @@ Counts include primary tasks and sub-tasks owned by this feature. Start with `TA
 | Task | Title | Depends on | Status |
 | :--- | :--- | :--- | :--- |
 | [TASK-13-10-01](Task-13-10-01.md) | Implement generational MissileEngine kinematics and sync in jx2-combat | TASK-13-08, TASK-13-09 | [x] Completed |
-| [TASK-13-10-02](Task-13-10-02.md) | Mount MissileEngine on WorldState and route 0x2b/0x75 | TASK-13-07, TASK-13-10-01 | [ ] Planned |
+| [TASK-13-10-02](Task-13-10-02.md) | Mount MissileEngine on WorldState and route 0x2b/0x75 | TASK-13-07, TASK-13-10-01 | [x] Completed |
 
 ## Task-13-11 sub-tasks
 

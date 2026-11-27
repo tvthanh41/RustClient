@@ -1,0 +1,608 @@
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+use jx2_combat::{CombatError, MissilePhase};
+use jx2_nav::{MapRegionRect, ObstacleGrid};
+use jx2_protocol::npc::{
+    NpcMinFlags, NpcNormalEquipRaw, PackedNpcPosition, S2cNpcMinSync, S2cNpcNormalSync,
+    S2cSyncWorld,
+};
+use jx2_protocol::player::{MoneyCandidate, S2cPlayerNormalSync};
+use jx2_protocol::{
+    MissileSyncPhase, ProtocolDispatcher, S2cMissileRemove, S2cMissileSync, ServerPacket,
+    WireAttackTarget,
+};
+use jx2_render::coords::{map_to_mps, RegionCoord, REGION_CELL_HEIGHT, REGION_CELL_WIDTH};
+use jx2_render::map_data::ObstacleKind;
+use jx2_vfs::{FindFileMode, VirtualFileSystem};
+use jx2_world::{
+    ActiveCastState, CastReleaseEvent, NpcCommand, NpcDoing, WorldError, WorldSimulation,
+    WorldState,
+};
+
+static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+const LOCAL_PLAYER_ID: u32 = 0x1001;
+const TARGET_NPC_ID: u32 = 0x2001;
+
+struct TempVfsDir {
+    root: PathBuf,
+}
+
+impl TempVfsDir {
+    fn new(prefix: &str) -> Self {
+        let seq = TEMP_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "jx2_missile_sim_{prefix}_{}_{}",
+            std::process::id(),
+            seq
+        ));
+        if root.exists() {
+            let _ = fs::remove_dir_all(&root);
+        }
+        fs::create_dir_all(&root).expect("create temp VFS root");
+        Self { root }
+    }
+
+    fn write_file(&self, rel: &str, bytes: &[u8]) {
+        let path = self.root.join(rel);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("create parent dirs");
+        }
+        fs::write(&path, bytes).expect("write temp VFS file");
+    }
+}
+
+impl Drop for TempVfsDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn write_minimal_world_files(
+    dir: &TempVfsDir,
+    skills_tsv: &[u8],
+    missiles: Option<(&[u8], &[u8])>,
+) {
+    dir.write_file(
+        "settings/npcs.txt",
+        concat!(
+            "Name\tKind\tSeriesDef\tSeriesAtk\tLife\tWalkSpeed\tC6\tC7\tC8\tC9\tNpcResType\tReplaceRes\n",
+            "STR_G_MAN_STD\t5\t0\t0\t100\t6\t0\t0\t0\t0\tPlayer\t\n",
+            "TestMonster\t4\t0\t0\t100\t8\t0\t0\t0\t0\tMonster\t\n",
+            "TestDialoger\t6\t0\t0\t100\t8\t0\t0\t0\t0\tDialoger\t\n",
+        )
+        .as_bytes(),
+    );
+    dir.write_file(
+        "settings/player/player_setting.ini",
+        b"[Main]\nWalk=6\nRun=12\n",
+    );
+    dir.write_file(
+        "settings/npcres/character_name_color.ini",
+        b"[NPC]\nLEVEL_DIFF_1=-999,0xff00ff00\n",
+    );
+    for npcres_file in [
+        "settings/npcres/人物类型.txt",
+        "settings/npcres/普通npc资源.txt",
+        "settings/npcres/普通npc资源信息.txt",
+        "settings/npcres/基本动作表.txt",
+        "settings/npcres/武器图形类型表.txt",
+        "settings/npcres/无坐骑行为关联表.txt",
+        "settings/npcres/有坐骑行为关联表.txt",
+    ] {
+        dir.write_file(npcres_file, b"ID\n");
+    }
+    dir.write_file("settings/skill/skills.txt", skills_tsv);
+    if let Some((defs_tsv, res_tsv)) = missiles {
+        dir.write_file("settings/skill/missles.txt", defs_tsv);
+        dir.write_file("settings/skill/missle_res.txt", res_tsv);
+    }
+}
+
+fn default_skills_tsv() -> &'static [u8] {
+    concat!(
+        "ID\tType\tMaxLevel\tMaxExpandLevel\tUseRange\tBurstTime\tMissleID\tMissleWaitTime\tMissleNum\tMisslesForm\n",
+        "100\t1\t10\t10\t300\t10\t10\t0\t1\t0\n",
+        "101\t1\t10\t10\t300\t10\t11\t0\t1\t0\n",
+        "102\t1\t10\t10\t300\t10\t12\t0\t1\t0\n",
+    )
+    .as_bytes()
+}
+
+fn default_missiles_tsv() -> (&'static [u8], &'static [u8]) {
+    let defs = concat!(
+        "ID\tName\tType\tLifeTime\tHeight\tSpeed\tZSpeed\tZAcceleration\t",
+        "CollidRangeW\tCollidRangeH\tDamageRangeW\tDamageRangeH\tParam1\tParam2\t",
+        "AutoExplode\tMoveKind\tDamageNumLimit\n",
+        "10\tFlyArcBolt\t0\t20\t60\t50\t5\t2\t1\t1\t1\t1\t0\t0\t1\t1\t-1\n",
+        "11\tAuraType1\t1\t10\t0\t0\t0\t0\t1\t1\t1\t1\t0\t0\t0\t0\t-1\n",
+        "12\tHomingBolt\t0\t20\t60\t10\t0\t0\t1\t1\t1\t1\t1\t0\t1\t3\t-1\n",
+    )
+    .as_bytes();
+    let res = b"ID\tFlySFX\tCollisionSFX\tVanishSFX\tFlySound\tCollisionSound\tVanishSound\n";
+    (defs, res)
+}
+
+fn build_sim(dir: &TempVfsDir) -> WorldSimulation {
+    let vfs = Arc::new(VirtualFileSystem::new(&dir.root, FindFileMode::DiskFirst));
+    WorldSimulation::new(vfs).expect("WorldSimulation::new must succeed")
+}
+
+fn feed_packet(sim: &mut WorldSimulation, packet: &ServerPacket) -> bool {
+    let mut encoder = ProtocolDispatcher::new();
+    let frame = encoder
+        .encode_s2c(packet)
+        .expect("S2C packet must encode cleanly")
+        .to_vec();
+    sim.feed_network_frame(&frame)
+}
+
+fn sync_world_packet(subworld_id: u32, center: RegionCoord) -> ServerPacket {
+    ServerPacket::SyncWorld(S2cSyncWorld {
+        subworld_id,
+        region_id: center.region_id(),
+        weather: 0,
+        reserved: [0; 4],
+    })
+}
+
+fn local_player_sync_packet(player_id: u32, mps: (i32, i32)) -> ServerPacket {
+    ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+        player_id,
+        sex: 1,
+        figure: 0,
+        level: 30,
+        camp: 1,
+        raw_0b: 0,
+        aux_0c: 0,
+        exp_low: 0,
+        exp_high: 0,
+        stat_15: 0,
+        stat_17: 0,
+        stat_19: 0,
+        stat_1b: 0,
+        stat_1d: 0,
+        field_1f: 0,
+        life: 100,
+        field_27: 0,
+        mana: 100,
+        field_2f: 0,
+        attr_11_raw: 0,
+        field_33: 0,
+        map_x: mps.0,
+        map_y: mps.1,
+        state_flags: 0x0001,
+        attr_2_payload: 0,
+        attr_3_payload: 0,
+        tong_name: String::new(),
+        tong_title: String::new(),
+        tong_field: 0,
+        tong_flag: 0,
+        stall_name: String::new(),
+        name: "HeroLocal".to_string(),
+        secondary_name: String::new(),
+        feature_flags: 0,
+        player_word_ee: 0,
+        money_candidate: MoneyCandidate::default(),
+        stat_f9: 0,
+        stat_fd: 0,
+        stat_101: 0,
+        stat_105: 0,
+        stat_109: 0,
+        tong_name_id: 0,
+    }))
+}
+
+fn npc_normal_sync_packet(
+    id: u32,
+    mps: (i32, i32),
+    template_id: u16,
+    kind: u8,
+    name: &str,
+) -> ServerPacket {
+    ServerPacket::NpcNormalSync(Box::new(S2cNpcNormalSync {
+        id,
+        position: PackedNpcPosition {
+            mps_x: mps.0 as u32,
+            mps_y: mps.1 as u32,
+            life_percent: 100,
+            dir: 0,
+            flag_bit30: false,
+        },
+        npc_setting_idx: (u32::from(template_id) << 16) | 1,
+        kind,
+        series: 0,
+        equipment: NpcNormalEquipRaw::default(),
+        state_flags: 0,
+        state_byte: 0,
+        stats_3d_41: [0; 5],
+        camp: 5,
+        command_params: [0; 5],
+        aux_flags_57_5d: [0; 7],
+        linked_npc_ids: [0; 5],
+        master_id: 0,
+        tong_banner_raw: 0,
+        tong_name_id: 0,
+        tong_name: String::new(),
+        tong_title: String::new(),
+        tong_figure: 0,
+        tong_flag: 0,
+        mount_aura_byte_c3: 0,
+        mount_aura_flag_c4: 0,
+        mount_aura_word_c5: 0,
+        aux_c7: 0,
+        secondary_name: String::new(),
+        stall_name: String::new(),
+        title: String::new(),
+        name: name.to_string(),
+    }))
+}
+
+fn npc_min_sync_life_packet(id: u32, life_percent: u8) -> ServerPacket {
+    ServerPacket::NpcMinSync(S2cNpcMinSync {
+        id,
+        life_percent,
+        dir: 0,
+        flags: NpcMinFlags {
+            bit15: true,
+            value3: 5,
+            ..Default::default()
+        },
+    })
+}
+
+#[test]
+fn world_ticks_move_missile_and_duplicate_phase_keeps_one_instance() {
+    let dir = TempVfsDir::new("move_dup_block");
+    write_minimal_world_files(&dir, default_skills_tsv(), Some(default_missiles_tsv()));
+    let mut sim = build_sim(&dir);
+
+    assert!(feed_packet(
+        &mut sim,
+        &sync_world_packet(1, RegionCoord::new(0, 0))
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, (0, 0))
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &npc_normal_sync_packet(TARGET_NPC_ID, (256, 256), 1, 4, "Dummy")
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &npc_min_sync_life_packet(TARGET_NPC_ID, 87)
+    ));
+
+    // Place a Normal barrier across row cell_y = 4 (y = 128..160) in region (0, 0).
+    let mut grid = ObstacleGrid::with_bounds(MapRegionRect::new(0, 0, 0, 0));
+    let mut cells = [[0u8; REGION_CELL_HEIGHT as usize]; REGION_CELL_WIDTH as usize];
+    cells[0][4] = ObstacleKind::Normal.to_n_type();
+    grid.insert_raw_region(RegionCoord::new(0, 0), cells);
+    sim.world.set_obstacle_grid(Some(grid));
+
+    // 1. 0x2b Fly missile (dir 0, speed 50, height 60, z_speed 5, z_accel 2).
+    let sync_fly = S2cMissileSync {
+        phase: MissileSyncPhase::Fly,
+        skill_level: 1,
+        skill_id: 100,
+        mps_x: 0,
+        mps_y: 0,
+        missile_id: 9001,
+        launcher_dw_id: LOCAL_PLAYER_ID,
+    };
+    assert!(feed_packet(&mut sim, &ServerPacket::MissileSync(sync_fly)));
+    assert_eq!(sim.world.missiles.len(), 1);
+
+    // Tick 1: advances (0, +50) MPS, vertical height 60 + 5 = 65.
+    sim.step_ticks(1);
+    {
+        let (_, m) = sim
+            .world
+            .missiles
+            .get_by_net_id(9001)
+            .expect("missile alive");
+        assert_eq!(m.phase, MissilePhase::Fly);
+        let mps = map_to_mps(&m.spatial);
+        assert_eq!((mps.x, mps.y), (0, 50));
+        assert_eq!(m.height, 65);
+    }
+
+    // Tick 2: advances (0, +50) -> (0, 100), vertical height 65 + 3 = 68.
+    sim.step_ticks(1);
+    {
+        let (_, m) = sim
+            .world
+            .missiles
+            .get_by_net_id(9001)
+            .expect("missile alive");
+        assert_eq!(m.phase, MissilePhase::Fly);
+        let mps = map_to_mps(&m.spatial);
+        assert_eq!((mps.x, mps.y), (0, 100));
+        assert_eq!(m.height, 68);
+    }
+
+    // 2. Duplicate 0x2b Fly keeps 1 active missile slot and preserves stored coordinates.
+    let dup_fly = S2cMissileSync {
+        mps_x: 200,
+        mps_y: 200,
+        ..sync_fly
+    };
+    assert!(feed_packet(&mut sim, &ServerPacket::MissileSync(dup_fly)));
+    assert_eq!(sim.world.missiles.len(), 1);
+    {
+        let (_, m) = sim
+            .world
+            .missiles
+            .get_by_net_id(9001)
+            .expect("missile still single slot");
+        let mps = map_to_mps(&m.spatial);
+        assert_eq!((mps.x, mps.y), (0, 100));
+    }
+
+    // 3. Tick 3: enters cell (0, 4) blocked by ObstacleGrid -> transitions to Vanish
+    // without mutating any NPC or player life_percent.
+    sim.step_ticks(1);
+    {
+        let (_, m) = sim
+            .world
+            .missiles
+            .get_by_net_id(9001)
+            .expect("missile still tracked until removed");
+        assert_eq!(m.phase, MissilePhase::Vanish);
+    }
+    let npc_key = sim.world.get_by_dw_id(TARGET_NPC_ID).expect("npc exists");
+    assert_eq!(sim.world.get(npc_key).unwrap().life_percent, 87);
+    let local_key = sim.world.local_player.expect("local player exists");
+    assert_eq!(sim.world.get(local_key).unwrap().life_percent, 100);
+
+    // 4. 0x75 removes the missile.
+    assert!(feed_packet(
+        &mut sim,
+        &ServerPacket::MissileRemove(S2cMissileRemove { missile_id: 9001 })
+    ));
+    assert!(sim.world.missiles.is_empty());
+    assert!(sim.world.missiles.get_by_net_id(9001).is_none());
+}
+
+#[test]
+fn cast_release_spawns_homing_missile_preserving_drain_and_sync_world_clears_missiles() {
+    let dir = TempVfsDir::new("cast_release_and_clear");
+    write_minimal_world_files(&dir, default_skills_tsv(), Some(default_missiles_tsv()));
+    let mut sim = build_sim(&dir);
+
+    assert!(feed_packet(
+        &mut sim,
+        &sync_world_packet(1, RegionCoord::new(0, 0))
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, (64, 64))
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &npc_normal_sync_packet(TARGET_NPC_ID, (64, 192), 1, 4, "Monster")
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &npc_min_sync_life_packet(TARGET_NPC_ID, 92)
+    ));
+
+    let local_key = sim.world.local_player.expect("local player exists");
+    let target = WireAttackTarget::EntityId(TARGET_NPC_ID);
+    {
+        let entity = sim.world.get_mut(local_key).expect("local entity");
+        assert!(entity.apply_command(NpcCommand::Attack {
+            target_x: 64,
+            target_y: 192,
+            frames: Some(4),
+        }));
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: 102,
+            skill_level: 1,
+            target,
+            release_frame: 2,
+            total_frames: 4,
+            released: false,
+            cooldown_delay_ticks: 5,
+        });
+    }
+
+    // Tick 1: pre-release.
+    sim.step_ticks(1);
+    assert!(sim.world.missiles.is_empty());
+    assert!(sim.world.drain_cast_release_events().is_empty());
+
+    // Tick 2: release_frame reached -> spawns missile AND preserves external CastReleaseEvent buffer.
+    sim.step_ticks(1);
+    assert_eq!(sim.world.missiles.len(), 1);
+    let (_, spawned) = sim.world.missiles.iter().next().expect("spawned missile");
+    assert_eq!(spawned.skill_id, 102);
+    assert_eq!(spawned.target_dw_id, Some(TARGET_NPC_ID));
+    assert_eq!(spawned.phase, MissilePhase::Fly);
+    let mps = map_to_mps(&spawned.spatial);
+    assert_eq!((mps.x, mps.y), (64, 74));
+
+    let released = sim.world.drain_cast_release_events();
+    assert_eq!(
+        released,
+        vec![CastReleaseEvent {
+            caster_dw_id: LOCAL_PLAYER_ID,
+            skill_id: 102,
+            skill_level: 1,
+            target,
+            tick: 2,
+        }]
+    );
+    assert_eq!(sim.world.get(local_key).unwrap().doing, NpcDoing::Cast);
+
+    // Step until missile reaches the 3x3 Monster occupancy footprint without mutating life_percent.
+    sim.step_ticks(9);
+    let (_, hit) = sim.world.missiles.iter().next().expect("missile tracked");
+    assert_eq!(hit.phase, MissilePhase::Collision);
+    let npc_key = sim.world.get_by_dw_id(TARGET_NPC_ID).unwrap();
+    assert_eq!(sim.world.get(npc_key).unwrap().life_percent, 92);
+
+    // 0x22 S2cSyncWorld clears missiles.
+    assert!(feed_packet(
+        &mut sim,
+        &sync_world_packet(2, RegionCoord::new(1, 1))
+    ));
+    assert!(sim.world.missiles.is_empty());
+}
+
+#[test]
+fn missile_sync_0x2b_enforces_local_player_skill_region_and_launcher_gates() {
+    let dir = TempVfsDir::new("sync_gates");
+    write_minimal_world_files(&dir, default_skills_tsv(), Some(default_missiles_tsv()));
+    let mut sim = build_sim(&dir);
+
+    assert!(feed_packet(
+        &mut sim,
+        &sync_world_packet(1, RegionCoord::new(0, 0))
+    ));
+
+    // Gate 1: local_player must exist.
+    let valid_fly = S2cMissileSync {
+        phase: MissileSyncPhase::Fly,
+        skill_level: 1,
+        skill_id: 100,
+        mps_x: 0,
+        mps_y: 0,
+        missile_id: 7001,
+        launcher_dw_id: LOCAL_PLAYER_ID,
+    };
+    assert!(feed_packet(&mut sim, &ServerPacket::MissileSync(valid_fly)));
+    assert!(sim.world.missiles.is_empty());
+
+    // Bind local player.
+    assert!(feed_packet(
+        &mut sim,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, (0, 0))
+    ));
+
+    // Gate 2: invalid skill level rejected.
+    let bad_level = S2cMissileSync {
+        skill_level: 99,
+        ..valid_fly
+    };
+    assert!(feed_packet(&mut sim, &ServerPacket::MissileSync(bad_level)));
+    assert!(sim.world.missiles.is_empty());
+
+    // Gate 3: unloaded region rejected (region (50, 50) is outside 3x3 window around (0, 0)).
+    let unloaded_region = S2cMissileSync {
+        mps_x: 50 * 512,
+        mps_y: 50 * 1024,
+        ..valid_fly
+    };
+    assert!(feed_packet(
+        &mut sim,
+        &ServerPacket::MissileSync(unloaded_region)
+    ));
+    assert!(sim.world.missiles.is_empty());
+
+    // Gate 4: missing launcher rejected for non-type-1, accepted for type-1.
+    let missing_launcher = S2cMissileSync {
+        launcher_dw_id: 0xDEAD,
+        ..valid_fly
+    };
+    assert!(feed_packet(
+        &mut sim,
+        &ServerPacket::MissileSync(missing_launcher)
+    ));
+    assert!(sim.world.missiles.is_empty());
+
+    let type1_missing_launcher = S2cMissileSync {
+        skill_id: 101,
+        missile_id: 7002,
+        launcher_dw_id: 0xDEAD,
+        ..valid_fly
+    };
+    assert!(feed_packet(
+        &mut sim,
+        &ServerPacket::MissileSync(type1_missing_launcher)
+    ));
+    assert_eq!(sim.world.missiles.len(), 1);
+}
+
+#[test]
+fn world_state_from_vfs_defaults_missing_missile_tables_and_rejects_malformed() {
+    let dir_missing = TempVfsDir::new("missing_missile_tables");
+    write_minimal_world_files(&dir_missing, default_skills_tsv(), None);
+    let vfs_missing = VirtualFileSystem::new(&dir_missing.root, FindFileMode::DiskFirst);
+    let world = WorldState::from_vfs(&vfs_missing)
+        .expect("WorldState::from_vfs must succeed when optional missles.txt is absent");
+    assert!(world.missile_table.is_empty());
+
+    let dir_bad = TempVfsDir::new("malformed_missile_table");
+    write_minimal_world_files(
+        &dir_bad,
+        default_skills_tsv(),
+        Some((b"ID\tName\n0\tInvalidZeroId\n", b"ID\n")),
+    );
+    let vfs_bad = VirtualFileSystem::new(&dir_bad.root, FindFileMode::DiskFirst);
+    let err = WorldState::from_vfs(&vfs_bad)
+        .err()
+        .expect("malformed missles.txt must fail loudly");
+    assert!(matches!(
+        err,
+        WorldError::Combat(CombatError::MalformedMissileTable { .. })
+    ));
+}
+
+#[test]
+fn world_missile_occupancy_skips_launcher_and_matches_exact_cell_for_non_monsters() {
+    let dir = TempVfsDir::new("occ_exact_cell");
+    write_minimal_world_files(&dir, default_skills_tsv(), Some(default_missiles_tsv()));
+    let mut sim = build_sim(&dir);
+
+    assert!(feed_packet(
+        &mut sim,
+        &sync_world_packet(1, RegionCoord::new(0, 0))
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, (0, 0))
+    ));
+    // Non-monster Dialoger at cell (0, 2) = (0, 64)
+    assert!(feed_packet(
+        &mut sim,
+        &npc_normal_sync_packet(TARGET_NPC_ID, (0, 64), 2, 6, "Dialoger")
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &npc_min_sync_life_packet(TARGET_NPC_ID, 75)
+    ));
+
+    // HomingBolt (speed=10, dir=0 South) launched from (0, 0) where launcher stands.
+    let sync_fly = S2cMissileSync {
+        phase: MissileSyncPhase::Fly,
+        skill_level: 1,
+        skill_id: 102,
+        mps_x: 0,
+        mps_y: 0,
+        missile_id: 8001,
+        launcher_dw_id: LOCAL_PLAYER_ID,
+    };
+    assert!(feed_packet(&mut sim, &ServerPacket::MissileSync(sync_fly)));
+
+    // After 5 ticks: (0, 50) is cell (0, 1) adjacent to Dialoger at (0, 2) -> still Fly.
+    sim.step_ticks(5);
+    assert_eq!(
+        sim.world.missiles.get_by_net_id(8001).unwrap().1.phase,
+        MissilePhase::Fly
+    );
+
+    // Tick 7: reaches (0, 70) in cell (0, 2) -> collides with non-monster at exact cell,
+    // without mutating life_percent.
+    sim.step_ticks(2);
+    assert_eq!(
+        sim.world.missiles.get_by_net_id(8001).unwrap().1.phase,
+        MissilePhase::Collision
+    );
+    let npc_key = sim.world.get_by_dw_id(TARGET_NPC_ID).unwrap();
+    assert_eq!(sim.world.get(npc_key).unwrap().life_percent, 75);
+}

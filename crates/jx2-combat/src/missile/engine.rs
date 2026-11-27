@@ -83,6 +83,22 @@ pub struct MissileSpawnParams {
     pub last_sync_tick: u64,
 }
 
+/// Entity occupancy query evaluated for an active missile at its current spatial cell.
+pub trait MissileOccupancyQuery {
+    fn has_entity_hit(&self, missile: &ActiveMissile) -> bool;
+}
+
+impl<T: EntityOccupancyQuery + ?Sized> MissileOccupancyQuery for T {
+    fn has_entity_hit(&self, missile: &ActiveMissile) -> bool {
+        self.cell_collision(
+            missile.spatial.region,
+            missile.spatial.cell_x,
+            missile.spatial.cell_y,
+            true,
+        ) != 0
+    }
+}
+
 /// Generational missile simulation engine and `0x2b`/`0x75` network sync state.
 #[derive(Debug, Clone, Default)]
 pub struct MissileEngine {
@@ -107,6 +123,12 @@ impl MissileEngine {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.slots.is_empty()
+    }
+
+    /// Removes all active missiles and clears network ID mappings.
+    pub fn clear(&mut self) {
+        self.slots.clear();
+        self.by_net_id.clear();
     }
 
     /// Returns a shared reference to the missile at `key`, if still alive.
@@ -272,7 +294,7 @@ impl MissileEngine {
     pub fn step_tick(
         &mut self,
         grid: Option<&ObstacleGrid>,
-        occ: Option<&dyn EntityOccupancyQuery>,
+        occ: Option<&dyn MissileOccupancyQuery>,
         target_mps_fn: impl Fn(u32) -> Option<(i32, i32)>,
     ) {
         for missile in self.slots.values_mut() {
@@ -355,7 +377,7 @@ fn check_and_step(
     missile: &mut ActiveMissile,
     step_mps: i32,
     grid: Option<&ObstacleGrid>,
-    occ: Option<&dyn EntityOccupancyQuery>,
+    occ: Option<&dyn MissileOccupancyQuery>,
 ) -> bool {
     if let Some(hit_phase) = check_current_cell(missile, grid, occ) {
         missile.phase = hit_phase;
@@ -392,7 +414,7 @@ fn check_and_step(
 fn check_current_cell(
     missile: &ActiveMissile,
     grid: Option<&ObstacleGrid>,
-    occ: Option<&dyn EntityOccupancyQuery>,
+    occ: Option<&dyn MissileOccupancyQuery>,
 ) -> Option<MissilePhase> {
     if let Some(grid) = grid {
         match grid.get_cell_barrier(
@@ -414,13 +436,7 @@ fn check_current_cell(
 
     if missile.missile_type != 1 && missile.missile_type != 2 {
         if let Some(occ) = occ {
-            if occ.cell_collision(
-                missile.spatial.region,
-                missile.spatial.cell_x,
-                missile.spatial.cell_y,
-                true,
-            ) != 0
-            {
+            if occ.has_entity_hit(missile) {
                 return Some(MissilePhase::Collision);
             }
         }

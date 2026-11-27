@@ -13,7 +13,10 @@ pub use data::{
     SkillDef, SkillLevelData, SkillTable,
 };
 pub use error::CombatError;
-pub use missile::{ActiveMissile, MissileEngine, MissileKey, MissilePhase, MissileSpawnParams};
+pub use missile::{
+    ActiveMissile, MissileEngine, MissileKey, MissileOccupancyQuery, MissilePhase,
+    MissileSpawnParams,
+};
 pub use roster::LocalSkillRoster;
 pub use validator::{
     mps_distance, validate_cast, AdmittedCast, CastDecision, CastRejection, CastSnapshot,
