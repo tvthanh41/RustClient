@@ -50,15 +50,15 @@ replace the Binary line with the artifact path, size, and hash.
 
 | Evidence file | Subject | Used by |
 | :--- | :--- | :--- |
-| [combat-cast-command-and-timing.md](combat-cast-command-and-timing.md) | Queued attack wire format, target forms, cooldown and cast stages | TASK-13-04, TASK-13-05, TASK-13-06, TASK-13-07, TASK-13-17, TASK-13-19 |
-| [combat-learned-skill-sync.md](combat-learned-skill-sync.md) | Learned-skill subtype, supplemental skill records and item opcode audit | TASK-13-03, TASK-13-04, TASK-13-17 |
-| [combat-overhead-feedback.md](combat-overhead-feedback.md) | Numeric combat feedback wire, overhead ring, colors and lifetimes | TASK-13-12, TASK-13-13, TASK-13-19 |
-| [combat-quickbar-and-shortcuts.md](combat-quickbar-and-shortcuts.md) | QuickBar persistence wire, binding actions and cursor arbitration | TASK-13-16, TASK-13-17, TASK-13-19 |
-| [combat-status-sync-and-death.md](combat-status-sync-and-death.md) | Local status synchronization, deadlines, death preservation and UI seam | TASK-13-14, TASK-13-15, TASK-13-19 |
-| [missile-definition-and-resource-tables.md](missile-definition-and-resource-tables.md) | Missile TSV definitions, resource lookup and archive fixtures | TASK-13-08, TASK-13-18 |
-| [missile-s2c-sync-and-remove.md](missile-s2c-sync-and-remove.md) | Missile phase and removal frames, target resolution and late sync | TASK-13-09, TASK-13-10 |
-| [missile-spawn-tick-and-presentation.md](missile-spawn-tick-and-presentation.md) | Fixed-tick motion, collision, phase effects and cleanup | TASK-13-10, TASK-13-11, TASK-13-19 |
-| [skill-data-and-level-resolution.md](skill-data-and-level-resolution.md) | Skill TSV paths, selected profiles, callback contracts and known values | TASK-13-01, TASK-13-02, TASK-13-05, TASK-13-18, TASK-13-19 |
+| [combat-cast-command-and-timing.md](combat-cast-command-and-timing.md) | Queued attack wire format, target forms, cooldown and cast stages | TASK-13-04, TASK-13-05-01, TASK-13-05-02, TASK-13-06-01, TASK-13-06-02, TASK-13-07-01, TASK-13-07-02, TASK-13-17-02, TASK-13-19 |
+| [combat-learned-skill-sync.md](combat-learned-skill-sync.md) | Learned-skill subtype, supplemental skill records and item opcode audit | TASK-13-03-01, TASK-13-03-02, TASK-13-04, TASK-13-17-02 |
+| [combat-overhead-feedback.md](combat-overhead-feedback.md) | Numeric combat feedback wire, overhead ring, colors and lifetimes | TASK-13-12, TASK-13-13-01, TASK-13-13-02, TASK-13-19 |
+| [combat-quickbar-and-shortcuts.md](combat-quickbar-and-shortcuts.md) | QuickBar persistence wire, binding actions and cursor arbitration | TASK-13-16-01, TASK-13-16-02, TASK-13-17-01, TASK-13-17-02, TASK-13-19 |
+| [combat-status-sync-and-death.md](combat-status-sync-and-death.md) | Local status synchronization, deadlines, death preservation and UI seam | TASK-13-14-01, TASK-13-14-02, TASK-13-15, TASK-13-19 |
+| [missile-definition-and-resource-tables.md](missile-definition-and-resource-tables.md) | Missile TSV definitions, resource lookup and archive fixtures | TASK-13-08, TASK-13-18-02 |
+| [missile-s2c-sync-and-remove.md](missile-s2c-sync-and-remove.md) | Missile phase and removal frames, target resolution and late sync | TASK-13-09, TASK-13-10-01, TASK-13-10-02 |
+| [missile-spawn-tick-and-presentation.md](missile-spawn-tick-and-presentation.md) | Fixed-tick motion, collision, phase effects and cleanup | TASK-13-10-01, TASK-13-10-02, TASK-13-11-01, TASK-13-11-02, TASK-13-19 |
+| [skill-data-and-level-resolution.md](skill-data-and-level-resolution.md) | Skill TSV paths, selected profiles, callback contracts and known values | TASK-13-01, TASK-13-02-01, TASK-13-02-02, TASK-13-05-01, TASK-13-18-01, TASK-13-18-02, TASK-13-19 |
 | [automove-astar-and-crossmap-pathfinder.md](automove-astar-and-crossmap-pathfinder.md) | `KAutoMove`/`KPlayerAutoMove`, `Extracted_Map_%d.map` A* + DDA LOS smoothing, and `WayOut*` / `WorldPathInfo.txt` graph | TASK-12-03, TASK-12-04 |
 | [custom-camp-relation-routing.md](custom-camp-relation-routing.md) | GetRelation custom-camp lookup, mutation, writers, dispatch and lifecycle | TASK-11-06-34, TASK-11-06-35, TASK-11-06-36, TASK-11-06-49 |
 | [entity-visibility-resource-state.md](entity-visibility-resource-state.md) | Entity visibility, player resource-state transitions, and concealment | TASK-11-06-06, TASK-11-06-61, TASK-11-06-07 |

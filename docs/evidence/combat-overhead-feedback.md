@@ -37,3 +37,8 @@ Reproduce the data and consumers with `objdump -s --start-address=0xb7fc64 --sto
 - **U-13-12.1, TASK-13-12.** Treat `0x37` byte `+9` as opaque. Producer names, the complete gameplay meaning of display kinds, and packet-capture confirmation remain open. Verify with a same-build server writer or a controlled replay before assigning combat outcome names.
 - **U-13-13.1, TASK-13-13.** The image aliases and consumer are anchored. Follow `0x0040a930` to the alias registration and validate the exact VFS resources, sizes, and alpha with a paired runtime frame before claiming visual parity. Cover mixed positive numeric events, expiry on loop ticks, ring wrap, and repeated frame collection in the Rust seam test.
 - **U-13-13.2, TASK-13-13.** Trace upstream callers for the four textual outcomes and the visible purpose of entity flag `0x10` before binding them to a Rust hit/miss or HP presentation rule.
+
+
+## Addendum (2026-11-27) — Entity flag `0x10` field identity
+
+Disassembly of `0x0049bc70` shows that it sets or clears bit masks on `KNpc+0x3598`. `S2C 0x25` (`S2cNpcPosMinSync`) calls `0x0049bc70` with mask `0x10` at `0x004e4c24`, `0x004e4d22`, and `0x004e4e98`, which maps directly to `WorldEntity::entity_flags` in `crates/jx2-world/src/entity.rs`. Therefore `0x35` (`0x004eac44`) setting `entity.entity_flags |= 0x10` writes the verified legacy bitfield.

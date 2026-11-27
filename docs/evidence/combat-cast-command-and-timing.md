@@ -31,3 +31,9 @@
 ## Addendum (2026-11-27) — Cursor-target command boundary
 
 Right-click world handling reaches `0x0040c925..0x0040c94c` after the cursor target query. That route passes `-2` as the first parameter to the queue, the cursor target as the second, and the result of `0x00422e60` as the fourth. The queued attack's `-2` handling reaches the checked missile/target lookup at `0x004a3c27..0x004a3cbe`, while the ordinary NPC stable-ID branch tests `-1` at `0x004a2f00`. These are observations at different processing stages. Keep the cursor-target token and stable NPC ID typed separately until U-3 reconstructs the conversion and confirms the resulting C2S bytes. Ground selection translates to world X/Y before the queue. [QuickBar and input traces](combat-quickbar-and-shortcuts.md)
+
+
+## Addendum (2026-11-27) — SkillCDShare mutex table and Euclidean MPS range
+
+1. **Linked cooldown source (`U-1` narrowed).** `KSkillManager` loads `\settings\skill\skill_mutex.ini` at `0x0046e1b0` (path VA `0x00866884`, PAK hash `0xd69cdb62`; `2,111` bytes in `update_c.pak`, `2,175` bytes in `settings_c.pak` and `settings.pak`). Section `[SkillCDShare]` (VA `0x0086697c`) keys `SkillSet0..SkillSetN` hold comma-separated skill IDs inserted symmetrically (`i != j`) into `KSkillManager+0x1c4` (`0x0046e6b6..0x0046e82f`) and queried by `0x0046eab0` inside `0x0051af10`.
+2. **Range unit and comparison (`U-2` narrowed).** `KSubWorld::GetDistance` (`VA 0x00494100`) computes the MPS delta `(cell1 - cell2) * 32 + ((off1 - off2) >> 10)` along each axis and returns integer Euclidean distance, which `KSkill::CanCast` compares against the resolved range at `0x005987e9` via `distance <= range` (`jle 0x5987fb`).

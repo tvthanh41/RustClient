@@ -38,3 +38,8 @@ Reproduce with `objdump -d -M intel` over `0x00421e80..0x00421f76`, `0x0040a510.
 - **U-13-14.1, TASK-13-14.** The sampled listing observes expiration as a displayed value. Trace the timer and clear writers before introducing automatic state removal at the deadline. Keep status identity and the loop clock shared with the world owner.
 - **U-13-15.1, TASK-13-15.** Follow event `0x87` from `0x0040a900` through its UI callback and establish how icon/title data is selected and updated. Keep `0x81` and `0x82` tails lossless until the pairing is confirmed.
 - **U-13-15.2, TASK-13-15.** Poison, frost, stun and burn presentation needs positive packet-to-entity-to-resource evidence. Trace the independent world resource callers and compare visual frames before adding tints or generic shader behavior.
+
+
+## Addendum (2026-11-27) — Complete status-table xref census (closes U-13-14.1)
+
+A full `.text` scan of `z_unpacked.exe` for immediate `0x00a64730` yields **exactly 11 references**: `0x0040f22b` (UI active-status query `0x00421e80`), `0x00489312` (`KPlayer::Release` calling `0x0040a510` clear), `0x004a2d79` / `0x004a2d86` / `0x004a2e69` (local death snapshot, clear, and `0x96..=0xa3` reinsert), and `0x004ec0c4` / `0x004ec0da` / `0x004ec144` / `0x004ec15a` / `0x004ec1f4` / `0x004ec20a` (`0x4d` / `0x81` / `0x82` handlers). No tick-driven automatic expiry writer exists; active bits are cleared only by S2C bit 15 = 0, local player death, or player lifetime reset.

@@ -161,3 +161,8 @@ The 1,815 resolved payloads all contain the `skillfunctions.lua` text. The 17 ar
 ## Addendum (2026-11-27) — Archive profile ownership
 
 [TASK-13-18](../tasks/FEAT-13/Task-13-18.md) owns the original-profile portion of U-1. TASK-13-01 uses the explicit plaintext fixture and retains archive precedence. TASK-13-18 verifies the selected-profile wrapper on the VFS-to-parser path before any default-profile parity claim.
+
+
+## Addendum (2026-11-27) — Declarative script corpus audit
+
+An exhaustive scan of `Client-2021-Offline-Original/data/script.pak` across all entries containing `skillfunctions.lua` confirmed that **2,066 / 2,066** scripts define the declarative `SKILL = { ... }` table and **0** define a custom `function GetSkillLevelData` override. This bounds `U-2`: a pure-Rust declarative parser and `Line`/`Conic`/`Link` evaluator in `jx2-combat` handles the entire observed corpus deterministically, returning an explicit `UnsupportedSkillScript` error if any future or custom script deviates from the declarative subset.
