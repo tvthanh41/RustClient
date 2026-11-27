@@ -11,7 +11,7 @@ pub use cooldown::{CombatCooldowns, SkillMutexTable};
 pub use data::missile_def::{MissileDef, MissileResDef, MissileTable};
 pub use data::{
     eval_link, resolve_level_from_script, CurveKind, CurvePoint, MagicFactorEntry, SkillCombatRow,
-    SkillDef, SkillLevelData, SkillTable,
+    SkillDef, SkillLevelData, SkillStateTitleTable, SkillTable,
 };
 pub use error::CombatError;
 pub use missile::{

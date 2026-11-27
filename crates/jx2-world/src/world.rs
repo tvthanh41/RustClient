@@ -107,6 +107,7 @@ pub struct WorldState {
     local_skills_owner: Option<u32>,
     pub local_skills: jx2_combat::LocalSkillRoster,
     pub local_statuses: jx2_combat::LocalStatusTable,
+    pub status_titles: jx2_combat::SkillStateTitleTable,
     pub cooldowns: jx2_combat::CombatCooldowns,
     pub skill_mutex: jx2_combat::SkillMutexTable,
     pub missile_table: jx2_combat::MissileTable,
@@ -141,6 +142,7 @@ impl WorldState {
             local_skills_owner: None,
             local_skills: jx2_combat::LocalSkillRoster::default(),
             local_statuses: jx2_combat::LocalStatusTable::default(),
+            status_titles: jx2_combat::SkillStateTitleTable::default(),
             cooldowns: jx2_combat::CombatCooldowns::default(),
             skill_mutex: jx2_combat::SkillMutexTable::default(),
             missile_table: jx2_combat::MissileTable::empty(),
@@ -181,9 +183,11 @@ impl WorldState {
             }
             Err(err) => return Err(WorldError::Combat(err)),
         };
+        let status_titles = jx2_combat::SkillStateTitleTable::from_vfs(vfs)?;
         let mut world = Self::new(templates).with_skills(skills);
         world.skill_mutex = skill_mutex;
         world.missile_table = missile_table;
+        world.status_titles = status_titles;
         Ok(world)
     }
 

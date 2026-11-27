@@ -142,6 +142,15 @@ pub struct MissileAudioEvent {
     pub sound_raw: Vec<u8>,
 }
 
+/// Live local-player status visual descriptor projected from `WorldState::local_statuses`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalStatusDescriptor {
+    pub status_id: u16,
+    pub remaining_seconds: i32,
+    pub payload: jx2_protocol::CombatStatusPayload,
+    pub title: Option<String>,
+}
+
 /// Complete CPU-side frame snapshot emitted by [`WorldRenderBridge::collect_scene`].
 ///
 /// Intentionally carries no `alpha` field: FEAT-11 renders authoritative current positions
@@ -154,6 +163,8 @@ pub struct RenderFrame {
     pub overlays: Vec<OverheadOverlayDescriptor>,
     /// Live slot-1 local player sleep-effect state (`KPlayer+0x668c` bit 4, `0x03a60102`).
     pub local_sleep_effect_active: bool,
+    /// Active local-player status descriptors projected from `WorldState::local_statuses`.
+    pub local_statuses: Vec<LocalStatusDescriptor>,
     /// Active non-waiting missile visual descriptors projected from `WorldState::missiles`.
     pub missiles: Vec<MissileRenderDescriptor>,
     /// One-shot missile audio events emitted on `(MissileKey, MissilePhase)` transitions.
@@ -425,8 +436,7 @@ impl WorldRenderBridge {
         self.collect_scene_inner(world, camera, palette, options, None)
     }
 
-    /// Reconciles active visuals and collects a depth-sorted [`RenderFrame`] with per-entity
-    /// visual reconciliation offsets applied without advancing time or mutating `WorldEntity.spatial`.
+    /// Reads live status deadlines and resources when building visual feedback. Legacy anchor: 0x004ec1a0.
     pub fn collect_scene_with_offsets(
         &mut self,
         world: &WorldState,
@@ -503,11 +513,40 @@ impl WorldRenderBridge {
         }
 
         scene.sort();
+        let local_statuses = if world.local_player.is_some() {
+            // TODO(FEAT-13-15-EVENT87): Map 0x87 UI icon/title callback selection once confirmed.
+            // TODO(FEAT-13-15-TINT): Apply poison/frost/stun/burn tint only after packet-to-resource proof (U-13-15.2).
+            world
+                .local_statuses
+                .active_snapshot(world.current_tick)
+                .into_iter()
+                .map(|entry| {
+                    let title = match entry.payload {
+                        jx2_protocol::CombatStatusPayload::Tail { word_7, .. } => world
+                            .status_titles
+                            .get(entry.status_id, word_7)
+                            .or_else(|| world.status_titles.get(entry.status_id, word_7 & 0xff))
+                            .map(str::to_owned),
+                        jx2_protocol::CombatStatusPayload::None
+                        | jx2_protocol::CombatStatusPayload::Param { .. } => None,
+                    };
+                    LocalStatusDescriptor {
+                        status_id: entry.status_id,
+                        remaining_seconds: entry.remaining_seconds,
+                        payload: entry.payload,
+                        title,
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let (missiles, missile_audio_events) = self.collect_missiles(world);
         RenderFrame {
             scene,
             overlays,
             local_sleep_effect_active: world.local_effect_state().sleep_active(),
+            local_statuses,
             missiles,
             missile_audio_events,
         }

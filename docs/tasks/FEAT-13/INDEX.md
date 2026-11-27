@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 43 | 28 | 0 | 15 |
+| 43 | 29 | 0 | 14 |
 
 Counts include primary tasks and sub-tasks owned by this feature. Start with `TASK-13-01` and follow `Depends on` order. Each task requires review before the next starts.
 
@@ -28,7 +28,7 @@ Counts include primary tasks and sub-tasks owned by this feature. Start with `TA
 | [TASK-13-12](Task-13-12.md) | Decode numeric combat feedback frames | TASK-13-09 | [ ] Planned |
 | [TASK-13-13](Task-13-13.md) | Render authoritative numeric overhead feedback (parent plan) | TASK-13-11, TASK-13-12 | [ ] Planned |
 | [TASK-13-14](Task-13-14.md) | Apply local status sync and death preservation (parent plan) | TASK-13-13 | [x] Completed |
-| [TASK-13-15](Task-13-15.md) | Present proven status visual effects | TASK-13-14-02 | [ ] Planned |
+| [TASK-13-15](Task-13-15.md) | Present proven status visual effects | TASK-13-14-02 | [x] Completed |
 | [TASK-13-16](Task-13-16.md) | Persist and display verified QuickBar selections (parent plan) | TASK-13-07, TASK-13-15 | [ ] Planned |
 | [TASK-13-17](Task-13-17.md) | Route mouse and hotkey actions into cast admission (parent plan) | TASK-13-15, TASK-13-16 | [ ] Planned |
 | [TASK-13-18](Task-13-18.md) | Load selected combat assets in the original archive profile (parent plan) | TASK-13-15 | [ ] Planned |
