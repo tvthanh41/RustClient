@@ -1,6 +1,6 @@
 ---
 name: auto-task-runner
-description: Autonomously executes a module's tasks and sub-tasks using isolated Swarm workers pinned to exact models (Neon - High for complexity triage, requirement clarification, and code review; Hydrogen - High or Hydrogen - Medium for implementation/fixes based on complexity) to guarantee exact model routing and minimize token consumption. Trigger when the user asks to complete or run tasks for a specific item or module (e.g., "run item 11-07").
+description: Autonomously executes a module's tasks and sub-tasks using isolated Swarm workers pinned to exact models (Neon - High for complexity triage, requirement clarification, and code review; Hydrogen - High or Hydrogen - Medium for implementation/fixes based on complexity, with immediate escalation to Hydrogen - High on medium/high/critical review findings) to guarantee exact model routing and minimize token consumption. Trigger when the user asks to complete or run tasks for a specific item or module (e.g., "run item 11-07").
 ---
 
 # Autonomous Task Runner (Swarm Exact-Model Protocol)
@@ -20,8 +20,8 @@ Before spawning any worker, run the following startup sequence:
 | Logical Role | Target Model | Responsibilities |
 | :--- | :--- | :--- |
 | **Neon - High** | Exact match for Neon (High) | Step 0 (Complexity Triage), Step 2 (Clarification), Step 3 (Code Review) |
-| **Hydrogen - High** | Exact match for Hydrogen (High) | Step 1 (High-complexity Implementation), Step 4 (High-complexity / Escalated Fixes) |
-| **Hydrogen - Medium** | Exact match for Hydrogen (Medium) | Step 1 (Medium-complexity Implementation), Step 4 (Medium-complexity Fixes) |
+| **Hydrogen - High** | Exact match for Hydrogen (High) | Step 1 (High-complexity Implementation), Step 4 (High-complexity Fixes, plus immediate escalation on any `MEDIUM`/`HIGH`/`CRITICAL` review issue) |
+| **Hydrogen - Medium** | Exact match for Hydrogen (Medium) | Step 1 (Medium-complexity Implementation), Step 4 (`LOW`-severity Fixes only, until escalated) |
 
 4. **Strict Model Fail-Safe:**
    - If **any** of the 3 target models/thinking levels cannot be unambiguously matched in the `swarm(action="models", all=true)` output, **STOP immediately**.
@@ -85,12 +85,14 @@ For each pending sub-task `<n>`, execute the following state machine:
 - **Trigger:** Executor (or fix worker) returns `STATUS: COMPLETED`. Track review iteration `<i>` starting at `1`.
 - **Action:** Spawn `swarm(action="add", name="review-<n>-<i>", model=<Neon - High>, workspace="inherit", brief=...)`.
 - **Brief Payload:** Sub-task acceptance criteria, list of modified files, executor's verification output, and pointer to `docs/03_REVIEW_PROCESS.md` & `docs/ENGINEERING_QUALITY_GATE.md` (if present in the repo).
-- **Instruction to Reviewer:** Read-only (do **not** modify source files). Inspect `git diff` and the modified files for bugs, edge cases, missing callers/wiring, and adherence to acceptance criteria. Reply to `@coordinator` with strictly `STATUS: APPROVED` or `STATUS: CHANGES_REQUESTED` plus an itemized list of issues/bugs.
+- **Instruction to Reviewer:** Read-only (do **not** modify source files). Inspect `git diff` and the modified files for bugs, edge cases, missing callers/wiring, and adherence to acceptance criteria. Reply to `@coordinator` with strictly `STATUS: APPROVED` or `STATUS: CHANGES_REQUESTED`. When returning `STATUS: CHANGES_REQUESTED`, include `MAX_SEVERITY: CRITICAL | HIGH | MEDIUM | LOW` and an itemized list of issues/bugs with each item tagged by severity (`[CRITICAL]`, `[HIGH]`, `[MEDIUM]`, or `[LOW]`).
 - **Cleanup:** Once the verdict is received, call `swarm(action="kill", name="review-<n>-<i>")`.
 
 ### Step 4: Bug Fix Loop (`Hydrogen - High` / `Hydrogen - Medium` <-> `Neon - High`)
 - **Trigger:** Reviewer returns `STATUS: CHANGES_REQUESTED`.
-- **Escalation Rule:** If `<Hydrogen - Medium>` fails review twice on the same sub-task, automatically escalate the 3rd fix attempt (`<i> = 3`) to `<Hydrogen - High>`.
+- **Escalation Rules:**
+  - **Immediate Severity Escalation:** If `<Hydrogen - Medium>` produces **any** finding with severity `MEDIUM`, `HIGH`, or `CRITICAL` (`MAX_SEVERITY` is `MEDIUM`, `HIGH`, or `CRITICAL`), immediately switch bug fixing to `<Hydrogen - High>` right away on that fix iteration (including `<i> = 1`) — do **not** wait for `<Hydrogen - Medium>` to attempt and fail the first fix. Once escalated, keep `<Hydrogen - High>` for all remaining fix iterations on that sub-task.
+  - **Repeated-Failure Escalation:** If `<Hydrogen - Medium>` only receives `LOW`-severity findings and fails review twice on the same sub-task, automatically escalate the 3rd fix attempt (`<i> = 3`) to `<Hydrogen - High>`.
 - **Guardrail:** Enforce a strict limit of **3 fix iterations** (`<i> = 1..3`) per sub-task. If the sub-task still receives `STATUS: CHANGES_REQUESTED` after the 3rd fix attempt's review, **halt execution immediately** and report the unresolved issues to the user for manual intervention.
 - **Action:** Spawn `swarm(action="add", name="fix-<n>-<i>", model=<assigned or escalated model>, workspace="inherit", brief=...)` with the sub-task acceptance criteria, modified file paths, and the reviewer's itemized bug list. Instruct it to apply fixes, re-run verification checks, and reply to `@coordinator` with `STATUS: COMPLETED`.
 - **Cleanup & Re-Review:** Once it replies, call `swarm(action="kill", name="fix-<n>-<i>")` and loop back to **Step 3** (`<i> + 1`).
