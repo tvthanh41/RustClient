@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 43 | 4 | 0 | 39 |
+| 43 | 5 | 0 | 38 |
 
 Counts include primary tasks and sub-tasks owned by this feature. Start with `TASK-13-01` and follow `Depends on` order. Each task requires review before the next starts.
 
@@ -45,7 +45,7 @@ Counts include primary tasks and sub-tasks owned by this feature. Start with `TA
 
 | Task | Title | Depends on | Status |
 | :--- | :--- | :--- | :--- |
-| [TASK-13-03-01](Task-13-03-01.md) | Decode learned-skill subtype 0x32/3 and supplemental 0x6e record | TASK-13-01 | [ ] Planned |
+| [TASK-13-03-01](Task-13-03-01.md) | Decode learned-skill subtype 0x32/3 and supplemental 0x6e record | TASK-13-01 | [x] Completed |
 | [TASK-13-03-02](Task-13-03-02.md) | Implement LocalSkillRoster and wire 0x32/0x6e in jx2-world | TASK-13-02-02, TASK-13-03-01 | [ ] Planned |
 
 ## Task-13-05 sub-tasks

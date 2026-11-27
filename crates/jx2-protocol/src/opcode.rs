@@ -575,6 +575,7 @@ pub enum S2cOpcode {
     NpcSitSync = 0x68,
     NpcRideSync = 0x69,
     NpcMinSync = 0x6d,
+    SkillModifierSync = 0x6e,
     // TASK-11-04-02: corrected from unverified PlayerExp/Life/Mana names; sizes from
     // z_unpacked.exe S2C table (0x008F774C/50/54/58/5C) and handlers below. No gameplay names.
     Unverified0x70 = 0x70,
@@ -680,6 +681,7 @@ impl S2cOpcode {
             Self::NpcSitSync => PacketLengthSpec::Fixed(10),
             Self::NpcRideSync => PacketLengthSpec::Fixed(10),
             Self::NpcMinSync => PacketLengthSpec::Fixed(9),
+            Self::SkillModifierSync => PacketLengthSpec::Fixed(14),
             // TASK-11-04-02: 0x70 fixed 13 (size VA 0x008F774C; handler 0x004eab70 reads +0x01/+0x05/+0x09).
             Self::Unverified0x70 => PacketLengthSpec::Fixed(13),
             // TASK-11-04-02: 0x71 variable (size VA 0x008F7750 = -1; S2C framer u32 at +0x01 +1 at
@@ -755,6 +757,7 @@ impl S2cOpcode {
             Self::NpcSitSync => "S2C_NpcSitSync",
             Self::NpcRideSync => "S2C_NpcRideSync",
             Self::NpcMinSync => "S2C_NpcMinSync",
+            Self::SkillModifierSync => "S2C_SkillModifierSync",
             Self::Unverified0x70 => "S2C_Unverified0x70",
             Self::Unverified0x71 => "S2C_Unverified0x71",
             Self::Unverified0x72 => "S2C_Unverified0x72",
@@ -820,6 +823,7 @@ impl TryFrom<u8> for S2cOpcode {
             0x68 => Ok(Self::NpcSitSync),
             0x69 => Ok(Self::NpcRideSync),
             0x6d => Ok(Self::NpcMinSync),
+            0x6e => Ok(Self::SkillModifierSync),
             0x70 => Ok(Self::Unverified0x70),
             0x71 => Ok(Self::Unverified0x71),
             0x72 => Ok(Self::Unverified0x72),

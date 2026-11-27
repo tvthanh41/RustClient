@@ -438,6 +438,21 @@ pub struct S2cPlayerAttrSync {
     pub value: i32,
 }
 
+impl S2cPlayerAttrSync {
+    /// Exposes the learned-skill subtype of the short player attribute sync. Legacy anchor: 0x004e7c16.
+    #[must_use]
+    pub fn learned_skill_delta(&self) -> Option<(u16, u16)> {
+        if self.attr_id != 3 {
+            return None;
+        }
+        let b = self.value.to_le_bytes();
+        Some((
+            u16::from_le_bytes([b[0], b[1]]),
+            u16::from_le_bytes([b[2], b[3]]),
+        ))
+    }
+}
+
 impl GamePacket for S2cPlayerAttrSync {
     #[inline]
     fn opcode(&self) -> u8 {

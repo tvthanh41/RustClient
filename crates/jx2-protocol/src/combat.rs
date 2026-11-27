@@ -125,6 +125,86 @@ impl DecodePacket for S2cSkillExpSync {
     }
 }
 
+/// Decodes the supplemental skill modifier record for the local player. Legacy anchor: 0x004e3d80.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cSkillModifierRecord {
+    pub skill_id: i16,       // +1
+    pub field_0: u16,        // +3
+    pub timing_adjust: i16,  // +5 (read as signed at 0x0051a8dd)
+    pub field_4: u8,         // +7
+    pub field_6: i8,         // +8 (sign-extended at 0x004e3df6)
+    pub field_2: u16,        // +9
+    pub completion_byte: u8, // +0xb
+    pub field_c: u16,        // +0xc
+}
+
+impl S2cSkillModifierRecord {
+    pub const OPCODE: u8 = S2cOpcode::SkillModifierSync as u8;
+    pub const PACKET_SIZE: usize = 14;
+
+    /// Returns `true` when all seven modifier fields are zero, matching the client's delete rule.
+    #[inline]
+    #[must_use]
+    pub const fn is_all_zero(&self) -> bool {
+        self.field_0 == 0
+            && self.timing_adjust == 0
+            && self.field_4 == 0
+            && self.field_6 == 0
+            && self.field_2 == 0
+            && self.completion_byte == 0
+            && self.field_c == 0
+    }
+}
+
+impl GamePacket for S2cSkillModifierRecord {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cSkillModifierRecord {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_i16_le(self.skill_id);
+        writer.write_u16_le(self.field_0);
+        writer.write_i16_le(self.timing_adjust);
+        writer.write_u8(self.field_4);
+        writer.write_i8(self.field_6);
+        writer.write_u16_le(self.field_2);
+        writer.write_u8(self.completion_byte);
+        writer.write_u16_le(self.field_c);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cSkillModifierRecord {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownS2cOpcode(op));
+        }
+        let skill_id = reader.read_i16_le()?;
+        let field_0 = reader.read_u16_le()?;
+        let timing_adjust = reader.read_i16_le()?;
+        let field_4 = reader.read_u8()?;
+        let field_6 = reader.read_i8()?;
+        let field_2 = reader.read_u16_le()?;
+        let completion_byte = reader.read_u8()?;
+        let field_c = reader.read_u16_le()?;
+        Ok(Self {
+            skill_id,
+            field_0,
+            timing_adjust,
+            field_4,
+            field_6,
+            field_2,
+            completion_byte,
+            field_c,
+        })
+    }
+}
+
 /// Gói tin lệnh điều khiển trạng thái Chiến đấu / Đồ sát / Cừu sát / Tỷ võ (`C2S_PK`, Opcode `0x2b`).
 ///
 /// Trích xuất trực tiếp từ nhị phân Server 2021: `KProtocolProcess::C2S_PK` (`VA 0x00668a2a`):

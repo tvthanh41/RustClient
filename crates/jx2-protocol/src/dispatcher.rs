@@ -3,6 +3,7 @@ use bytes::Bytes;
 use crate::codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 use crate::combat::{
     C2sPkCommand, C2sSetQuickBar, S2cPlayerPkSync, S2cSkillExpSync, S2cSkillLevelSync,
+    S2cSkillModifierRecord,
 };
 use crate::error::ProtocolError;
 use crate::item::{
@@ -66,6 +67,7 @@ pub enum ServerPacket {
     NpcCustomCampSync(S2cNpcCustomCampSync),
     SkillLevelSync(S2cSkillLevelSync),
     SkillExpSync(S2cSkillExpSync),
+    SkillModifierSync(S2cSkillModifierRecord),
     ItemSync(Box<S2cItemSync>),
     PlayerMoveItemSync(S2cPlayerMoveItemSync),
     OpenSaleBoxSync(S2cOpenSaleBoxSync),
@@ -102,6 +104,7 @@ impl ServerPacket {
             Self::NpcCustomCampSync(p) => p.opcode(),
             Self::SkillLevelSync(p) => p.opcode(),
             Self::SkillExpSync(p) => p.opcode(),
+            Self::SkillModifierSync(p) => p.opcode(),
             Self::ItemSync(p) => p.opcode(),
             Self::PlayerMoveItemSync(p) => p.opcode(),
             Self::OpenSaleBoxSync(p) => p.opcode(),
@@ -135,6 +138,7 @@ impl EncodePacket for ServerPacket {
             Self::NpcCustomCampSync(p) => p.encode(writer),
             Self::SkillLevelSync(p) => p.encode(writer),
             Self::SkillExpSync(p) => p.encode(writer),
+            Self::SkillModifierSync(p) => p.encode(writer),
             Self::ItemSync(p) => p.encode(writer),
             Self::PlayerMoveItemSync(p) => p.encode(writer),
             Self::OpenSaleBoxSync(p) => p.encode(writer),
@@ -313,6 +317,9 @@ impl ProtocolDispatcher {
             }
             Ok(S2cOpcode::SkillExpSync) => {
                 S2cSkillExpSync::decode(&mut reader).map(ServerPacket::SkillExpSync)
+            }
+            Ok(S2cOpcode::SkillModifierSync) => {
+                S2cSkillModifierRecord::decode(&mut reader).map(ServerPacket::SkillModifierSync)
             }
             // TODO(FEAT-12-OBJECTS-MISSILES): Object and missile parsers deferred to FEAT-12.
             Ok(
