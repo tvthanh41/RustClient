@@ -118,6 +118,8 @@ pub struct ShellResult {
     pub closed: Option<u32>,
     /// Lệnh script cần chạy (chuyển cho FEAT-18).
     pub scripts: Vec<String>,
+    /// `true` if the UI consumed the input event (should not fall through to the game world).
+    pub consumed: bool,
 }
 
 /// Kết quả một lần `Esc`.
@@ -300,6 +302,18 @@ impl DawnUiShell {
     /// Có modal nào đang mở.
     pub fn has_modal(&self) -> bool {
         self.screens.iter().any(|screen| screen.modal)
+    }
+
+    /// Returns `true` if any open screen currently has a focused edit control.
+    pub fn has_focused_edit(&self) -> bool {
+        self.screens
+            .iter()
+            .any(|screen| screen.edits.focused().is_some())
+    }
+
+    /// Returns `true` if a modal is open or a top-to-bottom hit test hits a widget on an open screen.
+    pub fn is_input_consumed_at(&self, point: PointI) -> bool {
+        self.has_modal() || self.screen_at(point).is_some()
     }
 
     /// Màn hình `id` có được nhận input không.
@@ -496,6 +510,9 @@ impl DawnUiShell {
         if self.screens.is_empty() {
             return result;
         }
+        if self.has_modal() && !matches!(event, UiEvent::FocusLost) {
+            result.consumed = true;
+        }
 
         let point = event_point(event);
         if let Some(point) = point {
@@ -558,10 +575,25 @@ impl DawnUiShell {
             }
 
             let screen = &mut self.screens[index];
+            let had_pointer_capture = screen.tree.is_dragging()
+                || screen.scrolls.is_dragging()
+                || screen.tree.captured().is_some()
+                || screen.buttons.pressed().is_some();
+
             // 1. Cây: capture/bubble + kéo cửa sổ `Moveable=1`.
             let dispatched = screen.tree.dispatch(event);
             if dispatched.target.is_some() || screen.tree.is_dragging() {
                 result.redraw = true;
+            }
+            if dispatched.consumed
+                || point.is_some_and(|pos| screen.tree.hit_test(pos).is_some())
+                || (had_pointer_capture
+                    && matches!(
+                        event,
+                        UiEvent::MouseMove { .. } | UiEvent::MouseUp { .. } | UiEvent::Wheel { .. }
+                    ))
+            {
+                result.consumed = true;
             }
 
             // 2. Cuộn trước để widget khác không nuốt sự kiện của thumb.
@@ -569,6 +601,7 @@ impl DawnUiShell {
                 let scroll = screen.scrolls.handle(&screen.tree, event, point);
                 result.redraw |= scroll.changed;
                 if scroll.changed {
+                    result.consumed = true;
                     scroll_sync = Some(index);
                 }
             }
@@ -581,8 +614,17 @@ impl DawnUiShell {
                 metrics,
                 self.clipboard.as_mut(),
             );
+            let edit_acted = !edit.actions.is_empty();
             result.redraw |= edit.changed;
             result.actions.extend(edit.actions);
+            if matches!(event, UiEvent::Key { .. } | UiEvent::TextInput(_))
+                && (had_edit_focus
+                    || edit.changed
+                    || edit_acted
+                    || screen.edits.focused().is_some())
+            {
+                result.consumed = true;
+            }
 
             // 4. Nút.
             //
@@ -661,8 +703,12 @@ impl DawnUiShell {
                 EscOutcome::Closed(hash) => {
                     result.closed = Some(hash);
                     result.redraw = true;
+                    result.consumed = true;
                 }
-                EscOutcome::CancelledInteraction => result.redraw = true,
+                EscOutcome::CancelledInteraction => {
+                    result.redraw = true;
+                    result.consumed = true;
+                }
                 EscOutcome::Ignored => {}
             }
         }

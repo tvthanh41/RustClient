@@ -150,5 +150,5 @@ pub use shell::{
 pub use tree::{ReparentFrame, UiTree, Widget, WidgetArena, WidgetFlags, WidgetId, WidgetState};
 pub use widgets::{
     behavior_for, button_spec, image_spec, moving_image_spec, rich_text_spec, text_spec, Behavior,
-    ButtonSpec, ButtonVisual, TooltipManager,
+    ButtonSpec, ButtonVisual, QuickBarHudModel, TooltipManager,
 };

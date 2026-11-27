@@ -14,6 +14,7 @@ pub mod jigsaw;
 pub mod list;
 pub mod object_matrix;
 pub mod page_set;
+pub mod quickbar;
 pub mod registry;
 pub mod rich_text;
 pub mod scroll;
@@ -36,6 +37,7 @@ pub use jigsaw::{jigsaw_spec, parse_segment, JigsawSpec};
 pub use list::{list_spec, ListModel, ListRow, ListSource, ListSpec};
 pub use object_matrix::{matrix_cells, matrix_spec, MatrixCell, MatrixGeometry, MatrixSpec};
 pub use page_set::{page_spec, PageSetModel, PageSpec};
+pub use quickbar::QuickBarHudModel;
 pub use registry::{
     behavior_for, is_button_class, is_interactive_class, is_sprite_class, Behavior,
 };
