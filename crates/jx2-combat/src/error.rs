@@ -14,4 +14,7 @@ pub enum CombatError {
 
     #[error("invalid skill level {level} for skill {skill_id}")]
     InvalidSkillLevel { skill_id: u16, level: u8 },
+
+    #[error("malformed missile table: {reason}")]
+    MalformedMissileTable { reason: String },
 }

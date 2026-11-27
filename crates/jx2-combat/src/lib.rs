@@ -5,6 +5,8 @@ pub mod roster;
 pub mod validator;
 
 pub use cooldown::{CombatCooldowns, SkillMutexTable};
+/// Exposes missile data to the combat simulation and presentation consumers. Legacy anchor: 0x0045caf0.
+pub use data::missile_def::{MissileDef, MissileResDef, MissileTable};
 pub use data::{
     eval_link, resolve_level_from_script, CurveKind, CurvePoint, MagicFactorEntry, SkillCombatRow,
     SkillDef, SkillLevelData, SkillTable,
