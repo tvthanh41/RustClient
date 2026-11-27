@@ -1,6 +1,7 @@
 pub mod cooldown;
 pub mod data;
 pub mod error;
+pub mod missile;
 pub mod roster;
 pub mod validator;
 
@@ -12,6 +13,7 @@ pub use data::{
     SkillDef, SkillLevelData, SkillTable,
 };
 pub use error::CombatError;
+pub use missile::{ActiveMissile, MissileEngine, MissileKey, MissilePhase, MissileSpawnParams};
 pub use roster::LocalSkillRoster;
 pub use validator::{
     mps_distance, validate_cast, AdmittedCast, CastDecision, CastRejection, CastSnapshot,

@@ -1,0 +1,448 @@
+use std::collections::HashMap;
+
+use jx2_nav::{
+    dir64_cos_q10, dir64_from_delta, dir64_sin_q10, BarrierResult, EntityOccupancyQuery,
+    ObstacleGrid,
+};
+use jx2_protocol::{MissileSyncPhase, S2cMissileSync};
+use jx2_render::coords::{
+    map_to_mps, mps_to_map, MapCellCoord, WorldMpsCoord, CELL_MPS_SIZE, REGION_CELL_HEIGHT,
+    REGION_CELL_WIDTH, SUBCELL_FIXED_SCALE,
+};
+use jx2_render::map_data::ObstacleKind;
+use slotmap::SlotMap;
+
+use crate::data::{MissileDef, MissileTable, SkillTable};
+
+const CELL_FIXED_SCALE: i32 = CELL_MPS_SIZE * SUBCELL_FIXED_SCALE;
+const SUBSTEP_MPS: i32 = 10;
+
+slotmap::new_key_type! {
+    /// Generational key identifying an active missile slot in [`MissileEngine`].
+    pub struct MissileKey;
+}
+
+/// Lifecycle phase of an active missile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum MissilePhase {
+    Wait = 0,
+    Fly = 1,
+    Collision = 2,
+    Vanish = 3,
+}
+
+impl From<MissileSyncPhase> for MissilePhase {
+    #[inline]
+    fn from(phase: MissileSyncPhase) -> Self {
+        match phase {
+            MissileSyncPhase::Fly => Self::Fly,
+            MissileSyncPhase::Collision => Self::Collision,
+            MissileSyncPhase::Vanish => Self::Vanish,
+        }
+    }
+}
+
+/// Runtime state for a single active missile instance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActiveMissile {
+    pub net_id: Option<u32>,
+    pub def_id: u16,
+    pub missile_type: i32,
+    pub move_kind: i32,
+    pub skill_id: u16,
+    pub skill_level: u8,
+    pub launcher_dw_id: u32,
+    pub target_dw_id: Option<u32>,
+    pub phase: MissilePhase,
+    pub wait_ticks: i32,
+    pub age: i32,
+    pub lifetime: i32,
+    pub dir: u8,
+    pub speed: i32,
+    pub height: i32,
+    pub z_speed: i8,
+    pub z_acceleration: i8,
+    pub param1: i32,
+    pub auto_explode: bool,
+    pub spatial: MapCellCoord,
+    pub last_sync_tick: u64,
+}
+
+/// Parameters supplied when spawning a missile into [`MissileEngine`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MissileSpawnParams {
+    pub net_id: Option<u32>,
+    pub skill_id: u16,
+    pub skill_level: u8,
+    pub launcher_dw_id: u32,
+    pub target_dw_id: Option<u32>,
+    pub wait_ticks: i32,
+    pub dir: u8,
+    pub spatial: MapCellCoord,
+    pub last_sync_tick: u64,
+}
+
+/// Generational missile simulation engine and `0x2b`/`0x75` network sync state.
+#[derive(Debug, Clone, Default)]
+pub struct MissileEngine {
+    slots: SlotMap<MissileKey, ActiveMissile>,
+    by_net_id: HashMap<u32, MissileKey>,
+}
+
+impl MissileEngine {
+    /// Creates an empty [`MissileEngine`].
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the number of active missiles.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// Returns `true` if there are no active missiles.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
+
+    /// Returns a shared reference to the missile at `key`, if still alive.
+    #[must_use]
+    pub fn get(&self, key: MissileKey) -> Option<&ActiveMissile> {
+        self.slots.get(key)
+    }
+
+    /// Returns a mutable reference to the missile at `key`, if still alive.
+    #[must_use]
+    pub fn get_mut(&mut self, key: MissileKey) -> Option<&mut ActiveMissile> {
+        self.slots.get_mut(key)
+    }
+
+    /// Resolves a network missile ID to its generational key and state.
+    #[must_use]
+    pub fn get_by_net_id(&self, net_id: u32) -> Option<(MissileKey, &ActiveMissile)> {
+        let &key = self.by_net_id.get(&net_id)?;
+        self.slots.get(key).map(|m| (key, m))
+    }
+
+    /// Iterates over all active `(MissileKey, &ActiveMissile)` pairs.
+    pub fn iter(&self) -> impl Iterator<Item = (MissileKey, &ActiveMissile)> {
+        self.slots.iter()
+    }
+
+    /// Spawns a new missile from `def` and `params`, returning its generational key.
+    ///
+    /// Legacy anchors: `0x0059a84f`, `0x0059a867..0x0059a8b9`, `0x005e82ad`.
+    pub fn spawn(&mut self, def: &MissileDef, params: MissileSpawnParams) -> MissileKey {
+        let wait_ticks = if params.wait_ticks > 1 {
+            params.wait_ticks - 1
+        } else {
+            params.wait_ticks.max(0)
+        };
+
+        let lifetime = if def.missile_type == 1 {
+            i32::MAX
+        } else {
+            def.lifetime.saturating_add(wait_ticks)
+        };
+
+        let mut dir = params.dir & 63;
+        if def.move_kind == 2 {
+            dir = (dir + 32) & 63;
+        }
+
+        let phase = if wait_ticks == 0 {
+            MissilePhase::Fly
+        } else {
+            MissilePhase::Wait
+        };
+
+        let net_id = params.net_id.filter(|&id| id != 0);
+        if let Some(id) = net_id {
+            if let Some(prev_key) = self.by_net_id.remove(&id) {
+                self.slots.remove(prev_key);
+            }
+        }
+
+        let missile = ActiveMissile {
+            net_id,
+            def_id: def.id,
+            missile_type: def.missile_type,
+            move_kind: def.move_kind,
+            skill_id: params.skill_id,
+            skill_level: params.skill_level,
+            launcher_dw_id: params.launcher_dw_id,
+            target_dw_id: params.target_dw_id,
+            phase,
+            wait_ticks,
+            age: 0,
+            lifetime,
+            dir,
+            speed: def.speed,
+            height: def.height,
+            z_speed: def.z_speed as i8,
+            z_acceleration: def.z_acceleration as i8,
+            param1: def.param1,
+            auto_explode: def.auto_explode != 0,
+            spatial: params.spatial,
+            last_sync_tick: params.last_sync_tick,
+        };
+
+        let key = self.slots.insert(missile);
+        if let Some(id) = net_id {
+            self.by_net_id.insert(id, key);
+        }
+        key
+    }
+
+    /// Applies an incoming `S2C 0x2b` missile phase synchronization packet.
+    ///
+    /// Legacy anchors: `0x004e5b60..0x004e5d42`, `0x0059ab20`, `0x004f5610`.
+    pub fn apply_s2c_sync(
+        &mut self,
+        sync: &S2cMissileSync,
+        table: &MissileTable,
+        skills: &SkillTable,
+        launcher_exists: bool,
+        now_tick: u64,
+    ) -> Option<MissileKey> {
+        if !skills.is_valid_skill_level(sync.skill_id, sync.skill_level) {
+            return None;
+        }
+        let combat_row = skills.combat_row(sync.skill_id)?;
+        let def = table.get_def(combat_row.missile_id)?;
+
+        let target_phase = MissilePhase::from(sync.phase);
+
+        if sync.missile_id != 0 {
+            if let Some(&key) = self.by_net_id.get(&sync.missile_id) {
+                if let Some(missile) = self.slots.get_mut(key) {
+                    if missile.missile_type == 1 {
+                        missile.last_sync_tick = now_tick;
+                    }
+                    if missile.phase != target_phase {
+                        missile.phase = target_phase;
+                    }
+                    return Some(key);
+                }
+                self.by_net_id.remove(&sync.missile_id);
+            }
+        }
+
+        if def.missile_type != 1 && !launcher_exists {
+            return None;
+        }
+
+        let key = self.spawn(
+            def,
+            MissileSpawnParams {
+                net_id: (sync.missile_id != 0).then_some(sync.missile_id),
+                skill_id: sync.skill_id,
+                skill_level: sync.skill_level,
+                launcher_dw_id: sync.launcher_dw_id,
+                target_dw_id: None,
+                wait_ticks: 0,
+                dir: 0,
+                spatial: mps_to_map(WorldMpsCoord::new_2d(sync.mps_x, sync.mps_y)),
+                last_sync_tick: if def.missile_type == 1 { now_tick } else { 0 },
+            },
+        );
+
+        if let Some(missile) = self.slots.get_mut(key) {
+            missile.phase = target_phase;
+        }
+
+        Some(key)
+    }
+
+    /// Applies an incoming `S2C 0x75` explicit missile removal packet.
+    ///
+    /// Legacy anchor: `0x004e5d70..0x004e5dc4`, `0x004f5170`.
+    pub fn apply_s2c_remove(&mut self, missile_id: u32) -> bool {
+        let Some(key) = self.by_net_id.remove(&missile_id) else {
+            return false;
+        };
+        self.slots.remove(key).is_some()
+    }
+
+    /// Advances the active missile phases and positions by one world tick. Legacy anchor: 0x005e7be0.
+    pub fn step_tick(
+        &mut self,
+        grid: Option<&ObstacleGrid>,
+        occ: Option<&dyn EntityOccupancyQuery>,
+        target_mps_fn: impl Fn(u32) -> Option<(i32, i32)>,
+    ) {
+        for missile in self.slots.values_mut() {
+            missile.age += 1;
+
+            match missile.phase {
+                MissilePhase::Wait => {
+                    if missile.age >= missile.wait_ticks {
+                        missile.phase = MissilePhase::Fly;
+                    }
+                }
+                MissilePhase::Fly => {
+                    if missile.age >= missile.lifetime
+                        || (missile.height <= 0
+                            && missile.missile_type != 1
+                            && missile.missile_type != 2)
+                    {
+                        missile.phase = terminal_hit_phase(missile.auto_explode);
+                        continue;
+                    }
+
+                    if missile.z_speed != 0 {
+                        missile.height = (missile.height + i32::from(missile.z_speed)).max(0);
+                        missile.z_speed = missile.z_speed.wrapping_sub(missile.z_acceleration);
+                    }
+
+                    if missile.move_kind == 3
+                        && missile.param1 > 0
+                        && missile.age % missile.param1 == 0
+                    {
+                        if let Some(target_id) = missile.target_dw_id {
+                            if let Some((tx, ty)) = target_mps_fn(target_id) {
+                                let cur = map_to_mps(&missile.spatial);
+                                let dx = tx - cur.x;
+                                let dy = ty - cur.y;
+                                if dx != 0 || dy != 0 {
+                                    missile.dir = dir64_from_delta(dx, dy);
+                                }
+                            }
+                        }
+                    }
+
+                    if (1..=3).contains(&missile.move_kind) {
+                        let speed = missile.speed.max(0);
+                        let full_steps = speed / SUBSTEP_MPS;
+                        let rem_step = speed % SUBSTEP_MPS;
+                        let mut stopped = false;
+
+                        for _ in 0..full_steps {
+                            if check_and_step(missile, SUBSTEP_MPS, grid, occ) {
+                                stopped = true;
+                                break;
+                            }
+                        }
+                        if !stopped {
+                            let _ = check_and_step(missile, rem_step, grid, occ);
+                        }
+                    } else if let Some(hit_phase) = check_current_cell(missile, grid, occ) {
+                        missile.phase = hit_phase;
+                    }
+                }
+                MissilePhase::Collision | MissilePhase::Vanish => {}
+            }
+        }
+    }
+}
+
+#[inline]
+fn terminal_hit_phase(auto_explode: bool) -> MissilePhase {
+    if auto_explode {
+        MissilePhase::Collision
+    } else {
+        MissilePhase::Vanish
+    }
+}
+
+/// Checks current cell against terrain/unloaded/occupancy (`0x005e8b80`),
+/// then advances by `step_mps` when positive and rejects unloaded destinations (`0x005e9a70`).
+fn check_and_step(
+    missile: &mut ActiveMissile,
+    step_mps: i32,
+    grid: Option<&ObstacleGrid>,
+    occ: Option<&dyn EntityOccupancyQuery>,
+) -> bool {
+    if let Some(hit_phase) = check_current_cell(missile, grid, occ) {
+        missile.phase = hit_phase;
+        return true;
+    }
+
+    if step_mps <= 0 {
+        return false;
+    }
+
+    let mut next_spatial = missile.spatial;
+    next_spatial.dx_fixed += dir64_cos_q10(missile.dir) * step_mps;
+    next_spatial.dy_fixed += dir64_sin_q10(missile.dir) * step_mps;
+    wrap_map_cell_coord(&mut next_spatial);
+
+    if let Some(grid) = grid {
+        if matches!(
+            grid.get_cell_barrier(
+                next_spatial.region,
+                next_spatial.cell_x,
+                next_spatial.cell_y
+            ),
+            BarrierResult::UnloadedRegion
+        ) {
+            missile.phase = MissilePhase::Vanish;
+            return true;
+        }
+    }
+
+    missile.spatial = next_spatial;
+    false
+}
+
+fn check_current_cell(
+    missile: &ActiveMissile,
+    grid: Option<&ObstacleGrid>,
+    occ: Option<&dyn EntityOccupancyQuery>,
+) -> Option<MissilePhase> {
+    if let Some(grid) = grid {
+        match grid.get_cell_barrier(
+            missile.spatial.region,
+            missile.spatial.cell_x,
+            missile.spatial.cell_y,
+        ) {
+            BarrierResult::Clear => {}
+            BarrierResult::Blocked(kind) => {
+                if missile.missile_type != 2
+                    && matches!(kind, ObstacleKind::Normal | ObstacleKind::Jump)
+                {
+                    return Some(MissilePhase::Vanish);
+                }
+            }
+            BarrierResult::UnloadedRegion => return Some(MissilePhase::Vanish),
+        }
+    }
+
+    if missile.missile_type != 1 && missile.missile_type != 2 {
+        if let Some(occ) = occ {
+            if occ.cell_collision(
+                missile.spatial.region,
+                missile.spatial.cell_x,
+                missile.spatial.cell_y,
+                true,
+            ) != 0
+            {
+                return Some(MissilePhase::Collision);
+            }
+        }
+    }
+
+    None
+}
+
+fn wrap_map_cell_coord(coord: &mut MapCellCoord) {
+    let cell_dx = coord.dx_fixed.div_euclid(CELL_FIXED_SCALE);
+    coord.dx_fixed = coord.dx_fixed.rem_euclid(CELL_FIXED_SCALE);
+    coord.cell_x += cell_dx;
+
+    let reg_dx = coord.cell_x.div_euclid(REGION_CELL_WIDTH);
+    coord.cell_x = coord.cell_x.rem_euclid(REGION_CELL_WIDTH);
+    coord.region.rx += reg_dx;
+
+    let cell_dy = coord.dy_fixed.div_euclid(CELL_FIXED_SCALE);
+    coord.dy_fixed = coord.dy_fixed.rem_euclid(CELL_FIXED_SCALE);
+    coord.cell_y += cell_dy;
+
+    let reg_dy = coord.cell_y.div_euclid(REGION_CELL_HEIGHT);
+    coord.cell_y = coord.cell_y.rem_euclid(REGION_CELL_HEIGHT);
+    coord.region.ry += reg_dy;
+}

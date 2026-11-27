@@ -1,0 +1,567 @@
+use jx2_combat::{
+    ActiveMissile, MissileDef, MissileEngine, MissileKey, MissilePhase, MissileSpawnParams,
+    MissileTable, SkillTable,
+};
+use jx2_nav::{dir64_from_delta, EntityOccupancyQuery, MapRegionRect, ObstacleGrid};
+use jx2_protocol::{MissileSyncPhase, S2cMissileSync};
+use jx2_render::coords::{
+    map_to_mps, mps_to_map, RegionCoord, WorldMpsCoord, REGION_CELL_HEIGHT, REGION_CELL_WIDTH,
+};
+use jx2_render::map_data::ObstacleKind;
+
+fn make_def(id: u16, missile_type: i32, move_kind: i32) -> MissileDef {
+    MissileDef {
+        id,
+        name_raw: b"TestMissile".to_vec(),
+        missile_type,
+        lifetime: 20,
+        height: 60,
+        speed: 50,
+        z_speed: 0,
+        z_acceleration: 0,
+        collid_range_w: 1,
+        collid_range_h: 1,
+        damage_range_w: 1,
+        damage_range_h: 1,
+        param1: 0,
+        param2: 0,
+        auto_explode: 1,
+        move_kind,
+        damage_num_limit: -1,
+    }
+}
+
+struct MockOcc {
+    blocked_cell: (RegionCoord, i32, i32),
+}
+
+impl EntityOccupancyQuery for MockOcc {
+    fn cell_collision(&self, region: RegionCoord, cell_x: i32, cell_y: i32, check_npc: bool) -> u8 {
+        if check_npc && (region, cell_x, cell_y) == self.blocked_cell {
+            5
+        } else {
+            0
+        }
+    }
+}
+
+fn build_tables() -> (MissileTable, SkillTable) {
+    let defs_tsv = concat!(
+        "ID\tName\tType\tLifeTime\tHeight\tSpeed\tZSpeed\tZAcceleration\t",
+        "CollidRangeW\tCollidRangeH\tDamageRangeW\tDamageRangeH\tParam1\tParam2\t",
+        "AutoExplode\tMoveKind\tDamageNumLimit\n",
+        "10\tNormalBolt\t0\t15\t60\t50\t0\t0\t1\t1\t1\t1\t0\t0\t1\t1\t-1\n",
+        "11\tAuraType1\t1\t10\t0\t0\t0\t0\t1\t1\t1\t1\t0\t0\t0\t0\t-1\n",
+    );
+    let res_tsv = "ID\tFlySFX\tCollisionSFX\tVanishSFX\tFlySound\tCollisionSound\tVanishSound\n";
+    let missiles = MissileTable::parse(defs_tsv.as_bytes(), res_tsv.as_bytes()).expect("missiles");
+
+    let skills_tsv = concat!(
+        "ID\tType\tMaxLevel\tMaxExpandLevel\tUseRange\tBurstTime\tMissleID\tMissleWaitTime\tMissleNum\tMisslesForm\n",
+        "100\t1\t10\t10\t300\t10\t10\t0\t1\t0\n",
+        "101\t1\t10\t10\t300\t10\t11\t0\t1\t0\n",
+    );
+    let skills = SkillTable::parse(skills_tsv.as_bytes());
+    (missiles, skills)
+}
+
+#[test]
+fn straight_move_kind_1_advances_50_mps_per_tick_and_kind_2_reverses() {
+    let mut engine = MissileEngine::new();
+    let def = make_def(1, 0, 1);
+    let key: MissileKey = engine.spawn(
+        &def,
+        MissileSpawnParams {
+            dir: 0,
+            spatial: mps_to_map(WorldMpsCoord::new_2d(0, 0)),
+            ..Default::default()
+        },
+    );
+
+    engine.step_tick(None, None, |_| None);
+    let m: &ActiveMissile = engine.get(key).expect("missile alive");
+    assert_eq!(m.phase, MissilePhase::Fly);
+    let mps = map_to_mps(&m.spatial);
+    assert_eq!((mps.x, mps.y), (0, 50));
+
+    engine.step_tick(None, None, |_| None);
+    let mps2 = map_to_mps(&engine.get(key).unwrap().spatial);
+    assert_eq!((mps2.x, mps2.y), (0, 100));
+
+    let def_kind2 = make_def(2, 0, 2);
+    let key2 = engine.spawn(
+        &def_kind2,
+        MissileSpawnParams {
+            dir: 0,
+            ..Default::default()
+        },
+    );
+    assert_eq!(engine.get(key2).unwrap().dir, 32);
+
+    let mut def_kind0 = make_def(3, 0, 0);
+    def_kind0.speed = 50;
+    let key0 = engine.spawn(
+        &def_kind0,
+        MissileSpawnParams {
+            spatial: mps_to_map(WorldMpsCoord::new_2d(10, 20)),
+            ..Default::default()
+        },
+    );
+    engine.step_tick(None, None, |_| None);
+    let mps0 = map_to_mps(&engine.get(key0).unwrap().spatial);
+    assert_eq!((mps0.x, mps0.y), (10, 20));
+}
+
+#[test]
+fn vertical_arc_integrates_height_and_ground_timeout_transitions() {
+    let mut engine = MissileEngine::new();
+    let mut def = make_def(1, 0, 0);
+    def.height = 60;
+    def.z_speed = 5;
+    def.z_acceleration = 2;
+
+    let key = engine.spawn(&def, MissileSpawnParams::default());
+
+    engine.step_tick(None, None, |_| None);
+    assert_eq!(engine.get(key).unwrap().height, 65);
+    assert_eq!(engine.get(key).unwrap().z_speed, 3);
+
+    engine.step_tick(None, None, |_| None);
+    assert_eq!(engine.get(key).unwrap().height, 68);
+    assert_eq!(engine.get(key).unwrap().z_speed, 1);
+
+    let mut ground_def = make_def(2, 0, 0);
+    ground_def.height = 0;
+    ground_def.auto_explode = 0;
+    let g_key = engine.spawn(&ground_def, MissileSpawnParams::default());
+    engine.step_tick(None, None, |_| None);
+    assert_eq!(engine.get(g_key).unwrap().phase, MissilePhase::Vanish);
+}
+
+#[test]
+fn homing_move_kind_3_reaims_at_param1_interval() {
+    let mut engine = MissileEngine::new();
+    let mut def = make_def(1, 0, 3);
+    def.param1 = 2;
+    def.speed = 10;
+
+    let key = engine.spawn(
+        &def,
+        MissileSpawnParams {
+            dir: 0,
+            target_dw_id: Some(42),
+            spatial: mps_to_map(WorldMpsCoord::new_2d(0, 0)),
+            ..Default::default()
+        },
+    );
+
+    // Tick 1 (age = 1): 1 % 2 != 0, keeps dir = 0 (South)
+    engine.step_tick(None, None, |id| (id == 42).then_some((200, 0)));
+    assert_eq!(engine.get(key).unwrap().dir, 0);
+
+    // Tick 2 (age = 2): 2 % 2 == 0, re-aims from (0, 10) toward (200, 0)
+    engine.step_tick(None, None, |id| (id == 42).then_some((200, 0)));
+    let expected_dir = dir64_from_delta(200, -10);
+    assert_eq!(engine.get(key).unwrap().dir, expected_dir);
+}
+
+#[test]
+fn terrain_and_occupancy_block_normal_missiles_with_type_bypasses() {
+    let mut grid = ObstacleGrid::with_bounds(MapRegionRect::new(0, 0, 0, 0));
+    let mut cells = [[0u8; REGION_CELL_HEIGHT as usize]; REGION_CELL_WIDTH as usize];
+    cells[0][1] = ObstacleKind::Normal.to_n_type();
+    cells[1][1] = ObstacleKind::Jump.to_n_type();
+    grid.insert_raw_region(RegionCoord::new(0, 0), cells);
+
+    let occ = MockOcc {
+        blocked_cell: (RegionCoord::new(0, 0), 0, 2),
+    };
+
+    let mut engine = MissileEngine::new();
+
+    // Type 0 blocked by Normal terrain at cell (0, 1) -> unconditionally Vanish even when auto_explode = 1
+    let mut def_t0 = make_def(1, 0, 1);
+    def_t0.speed = 40;
+    def_t0.auto_explode = 1;
+    let k_t0 = engine.spawn(
+        &def_t0,
+        MissileSpawnParams {
+            dir: 0,
+            spatial: mps_to_map(WorldMpsCoord::new_2d(0, 0)),
+            ..Default::default()
+        },
+    );
+
+    // Type 0 blocked by Jump terrain at cell (1, 1) -> unconditionally Vanish even when auto_explode = 1
+    let mut def_jump = make_def(2, 0, 1);
+    def_jump.speed = 40;
+    def_jump.auto_explode = 1;
+    let k_jump = engine.spawn(
+        &def_jump,
+        MissileSpawnParams {
+            dir: 0,
+            spatial: mps_to_map(WorldMpsCoord::new_2d(32, 0)),
+            ..Default::default()
+        },
+    );
+
+    // Type 2 bypasses Normal/Jump terrain and occupancy
+    let mut def_t2 = make_def(3, 2, 1);
+    def_t2.speed = 70;
+    let k_t2 = engine.spawn(
+        &def_t2,
+        MissileSpawnParams {
+            dir: 0,
+            spatial: mps_to_map(WorldMpsCoord::new_2d(0, 0)),
+            ..Default::default()
+        },
+    );
+    let k_t2_jump = engine.spawn(
+        &def_t2,
+        MissileSpawnParams {
+            dir: 0,
+            spatial: mps_to_map(WorldMpsCoord::new_2d(32, 0)),
+            ..Default::default()
+        },
+    );
+
+    engine.step_tick(Some(&grid), Some(&occ), |_| None);
+    assert_eq!(engine.get(k_t0).unwrap().phase, MissilePhase::Vanish);
+    assert_eq!(engine.get(k_jump).unwrap().phase, MissilePhase::Vanish);
+    assert_eq!(engine.get(k_t2).unwrap().phase, MissilePhase::Fly);
+    assert_eq!(engine.get(k_t2_jump).unwrap().phase, MissilePhase::Fly);
+
+    // Type 0 on clear terrain hits occupancy at cell (0, 2) -> unconditionally Collision even when auto_explode = 0
+    let mut grid_clear = ObstacleGrid::with_bounds(MapRegionRect::new(0, 0, 0, 0));
+    grid_clear.insert_raw_region(
+        RegionCoord::new(0, 0),
+        [[0u8; REGION_CELL_HEIGHT as usize]; REGION_CELL_WIDTH as usize],
+    );
+
+    let mut def_occ = make_def(4, 0, 1);
+    def_occ.speed = 70;
+    def_occ.auto_explode = 0;
+    let k_occ = engine.spawn(
+        &def_occ,
+        MissileSpawnParams {
+            dir: 0,
+            spatial: mps_to_map(WorldMpsCoord::new_2d(0, 0)),
+            ..Default::default()
+        },
+    );
+
+    // Unloaded region boundary -> unconditionally Vanish even for type 2 with auto_explode = 1
+    let mut def_unloaded = make_def(5, 2, 1);
+    def_unloaded.speed = 20;
+    def_unloaded.auto_explode = 1;
+    let k_unloaded = engine.spawn(
+        &def_unloaded,
+        MissileSpawnParams {
+            dir: 32, // North (-Y), stepping from y=0 into region ry=-1 (unloaded)
+            spatial: mps_to_map(WorldMpsCoord::new_2d(0, 0)),
+            ..Default::default()
+        },
+    );
+
+    engine.step_tick(Some(&grid_clear), Some(&occ), |_| None);
+    assert_eq!(engine.get(k_occ).unwrap().phase, MissilePhase::Collision);
+    assert_eq!(engine.get(k_unloaded).unwrap().phase, MissilePhase::Vanish);
+}
+
+#[test]
+fn move_kind_0_and_zero_speed_and_start_cell_check_barriers_and_occupancy() {
+    let mut grid = ObstacleGrid::with_bounds(MapRegionRect::new(0, 0, 0, 0));
+    let mut cells = [[0u8; REGION_CELL_HEIGHT as usize]; REGION_CELL_WIDTH as usize];
+    cells[0][1] = ObstacleKind::Normal.to_n_type();
+    grid.insert_raw_region(RegionCoord::new(0, 0), cells);
+
+    let occ = MockOcc {
+        blocked_cell: (RegionCoord::new(0, 0), 0, 2),
+    };
+
+    let mut engine = MissileEngine::new();
+
+    // MoveKind 0 on Normal terrain -> Vanish
+    let mut def_mk0_terrain = make_def(1, 0, 0);
+    def_mk0_terrain.auto_explode = 1;
+    let k_mk0_terrain = engine.spawn(
+        &def_mk0_terrain,
+        MissileSpawnParams {
+            spatial: mps_to_map(WorldMpsCoord::new_2d(0, 32)),
+            ..Default::default()
+        },
+    );
+
+    // MoveKind 0 on occupied cell -> Collision
+    let mut def_mk0_occ = make_def(2, 0, 0);
+    def_mk0_occ.auto_explode = 0;
+    let k_mk0_occ = engine.spawn(
+        &def_mk0_occ,
+        MissileSpawnParams {
+            spatial: mps_to_map(WorldMpsCoord::new_2d(0, 64)),
+            ..Default::default()
+        },
+    );
+
+    // MoveKind 1 with speed == 0 on occupied cell -> Collision
+    let mut def_zero_speed = make_def(3, 0, 1);
+    def_zero_speed.speed = 0;
+    def_zero_speed.auto_explode = 0;
+    let k_zero_speed = engine.spawn(
+        &def_zero_speed,
+        MissileSpawnParams {
+            spatial: mps_to_map(WorldMpsCoord::new_2d(0, 64)),
+            ..Default::default()
+        },
+    );
+
+    // MoveKind 1 starting on a blocked cell stops before advancing
+    let mut def_start_blocked = make_def(4, 0, 1);
+    def_start_blocked.speed = 50;
+    let start_pos = mps_to_map(WorldMpsCoord::new_2d(0, 32));
+    let k_start_blocked = engine.spawn(
+        &def_start_blocked,
+        MissileSpawnParams {
+            dir: 0,
+            spatial: start_pos,
+            ..Default::default()
+        },
+    );
+
+    // MoveKind 1 with speed == 40 (speed % 10 == 0) catches destination cell (0, 1) on same tick
+    let mut def_exact_mult = make_def(5, 0, 1);
+    def_exact_mult.speed = 40;
+    let k_exact_mult = engine.spawn(
+        &def_exact_mult,
+        MissileSpawnParams {
+            dir: 0,
+            spatial: mps_to_map(WorldMpsCoord::new_2d(0, 0)),
+            ..Default::default()
+        },
+    );
+
+    engine.step_tick(Some(&grid), Some(&occ), |_| None);
+    assert_eq!(
+        engine.get(k_mk0_terrain).unwrap().phase,
+        MissilePhase::Vanish
+    );
+    assert_eq!(
+        engine.get(k_mk0_occ).unwrap().phase,
+        MissilePhase::Collision
+    );
+    assert_eq!(
+        engine.get(k_zero_speed).unwrap().phase,
+        MissilePhase::Collision
+    );
+    assert_eq!(
+        engine.get(k_start_blocked).unwrap().phase,
+        MissilePhase::Vanish
+    );
+    assert_eq!(engine.get(k_start_blocked).unwrap().spatial, start_pos);
+    assert_eq!(
+        engine.get(k_exact_mult).unwrap().phase,
+        MissilePhase::Vanish
+    );
+}
+
+#[test]
+fn wait_to_fly_lifetime_timeout_and_type_1_bypasses() {
+    let mut grid = ObstacleGrid::with_bounds(MapRegionRect::new(0, 0, 0, 0));
+    grid.insert_raw_region(
+        RegionCoord::new(0, 0),
+        [[0u8; REGION_CELL_HEIGHT as usize]; REGION_CELL_WIDTH as usize],
+    );
+    let occ = MockOcc {
+        blocked_cell: (RegionCoord::new(0, 0), 0, 0),
+    };
+
+    let mut engine = MissileEngine::new();
+
+    // Wait -> Fly with wait_ticks > 1 decremented once on spawn (3 -> 2)
+    let mut def_wait = make_def(1, 0, 1);
+    def_wait.speed = 10;
+    def_wait.lifetime = 3;
+    def_wait.auto_explode = 1;
+    let k_wait = engine.spawn(
+        &def_wait,
+        MissileSpawnParams {
+            dir: 0,
+            wait_ticks: 3,
+            spatial: mps_to_map(WorldMpsCoord::new_2d(0, 32)),
+            ..Default::default()
+        },
+    );
+    assert_eq!(engine.get(k_wait).unwrap().wait_ticks, 2);
+    assert_eq!(engine.get(k_wait).unwrap().phase, MissilePhase::Wait);
+    assert_eq!(engine.get(k_wait).unwrap().lifetime, 5);
+
+    // Tick 1: age=1 < 2 -> stays Wait, does not move
+    engine.step_tick(Some(&grid), None, |_| None);
+    assert_eq!(engine.get(k_wait).unwrap().phase, MissilePhase::Wait);
+    assert_eq!(map_to_mps(&engine.get(k_wait).unwrap().spatial).y, 32);
+
+    // Tick 2: age=2 >= 2 -> enters Fly (no movement yet on transition tick)
+    engine.step_tick(Some(&grid), None, |_| None);
+    assert_eq!(engine.get(k_wait).unwrap().phase, MissilePhase::Fly);
+    assert_eq!(map_to_mps(&engine.get(k_wait).unwrap().spatial).y, 32);
+
+    // Ticks 3 & 4: flies 10 MPS per tick (age 3, 4)
+    engine.step_tick(Some(&grid), None, |_| None);
+    assert_eq!(map_to_mps(&engine.get(k_wait).unwrap().spatial).y, 42);
+    engine.step_tick(Some(&grid), None, |_| None);
+    assert_eq!(map_to_mps(&engine.get(k_wait).unwrap().spatial).y, 52);
+
+    // Tick 5: age=5 >= lifetime(5) -> timeout uses auto_explode (true -> Collision)
+    engine.step_tick(Some(&grid), None, |_| None);
+    assert_eq!(engine.get(k_wait).unwrap().phase, MissilePhase::Collision);
+
+    // Timeout with auto_explode = false -> Vanish
+    let mut def_timeout_vanish = make_def(2, 0, 0);
+    def_timeout_vanish.lifetime = 1;
+    def_timeout_vanish.auto_explode = 0;
+    let k_timeout_vanish = engine.spawn(
+        &def_timeout_vanish,
+        MissileSpawnParams {
+            spatial: mps_to_map(WorldMpsCoord::new_2d(0, 32)),
+            ..Default::default()
+        },
+    );
+    engine.step_tick(Some(&grid), None, |_| None);
+    assert_eq!(
+        engine.get(k_timeout_vanish).unwrap().phase,
+        MissilePhase::Vanish
+    );
+
+    // Type 1 bypasses height <= 0 ground timeout and occupancy checks
+    let mut def_t1 = make_def(3, 1, 0);
+    def_t1.height = 0;
+    def_t1.lifetime = 1;
+    let k_t1 = engine.spawn(
+        &def_t1,
+        MissileSpawnParams {
+            spatial: mps_to_map(WorldMpsCoord::new_2d(0, 0)),
+            ..Default::default()
+        },
+    );
+    assert_eq!(engine.get(k_t1).unwrap().lifetime, i32::MAX);
+    engine.step_tick(Some(&grid), Some(&occ), |_| None);
+    assert_eq!(engine.get(k_t1).unwrap().phase, MissilePhase::Fly);
+}
+
+#[test]
+fn s2c_0x2b_idempotency_and_0x75_removal() {
+    let (table, skills) = build_tables();
+    let mut engine = MissileEngine::new();
+
+    // Non-type-1 requires launcher_exists
+    let sync_no_launcher = S2cMissileSync {
+        phase: MissileSyncPhase::Fly,
+        skill_level: 1,
+        skill_id: 100,
+        mps_x: 100,
+        mps_y: 200,
+        missile_id: 9001,
+        launcher_dw_id: 77,
+    };
+    assert!(engine
+        .apply_s2c_sync(&sync_no_launcher, &table, &skills, false, 10)
+        .is_none());
+    assert!(engine.is_empty());
+
+    // With launcher_exists, allocates 1 slot
+    let key = engine
+        .apply_s2c_sync(&sync_no_launcher, &table, &skills, true, 10)
+        .expect("allocated");
+    assert_eq!(engine.len(), 1);
+    let initial_spatial = engine.get(key).unwrap().spatial;
+
+    // Duplicate 0x2b with same phase and different coords keeps 1 slot and preserves spatial
+    let dup_sync = S2cMissileSync {
+        mps_x: 999,
+        mps_y: 999,
+        ..sync_no_launcher
+    };
+    let key_dup = engine
+        .apply_s2c_sync(&dup_sync, &table, &skills, true, 20)
+        .expect("idempotent");
+    assert_eq!(key_dup, key);
+    assert_eq!(engine.len(), 1);
+    assert_eq!(engine.get(key).unwrap().spatial, initial_spatial);
+    assert_eq!(engine.get(key).unwrap().phase, MissilePhase::Fly);
+
+    // Different phase transitions without overwriting spatial
+    let vanish_sync = S2cMissileSync {
+        phase: MissileSyncPhase::Vanish,
+        ..dup_sync
+    };
+    let key_vanish = engine
+        .apply_s2c_sync(&vanish_sync, &table, &skills, true, 30)
+        .expect("transition");
+    assert_eq!(key_vanish, key);
+    assert_eq!(engine.get(key).unwrap().phase, MissilePhase::Vanish);
+    assert_eq!(engine.get(key).unwrap().spatial, initial_spatial);
+
+    // Type-1 allows missing launcher and updates last_sync_tick
+    let sync_type1 = S2cMissileSync {
+        phase: MissileSyncPhase::Fly,
+        skill_level: 1,
+        skill_id: 101,
+        mps_x: 32,
+        mps_y: 64,
+        missile_id: 9002,
+        launcher_dw_id: 88,
+    };
+    let key_t1 = engine
+        .apply_s2c_sync(&sync_type1, &table, &skills, false, 18)
+        .expect("type 1 allowed without launcher");
+    assert_eq!(engine.get(key_t1).unwrap().last_sync_tick, 18);
+    assert_eq!(engine.get(key_t1).unwrap().lifetime, i32::MAX);
+
+    engine
+        .apply_s2c_sync(&sync_type1, &table, &skills, false, 36)
+        .expect("type 1 refresh");
+    assert_eq!(engine.get(key_t1).unwrap().last_sync_tick, 36);
+
+    // Invalid skill/level on existing net_id must return None without mutating live slot
+    let invalid_skill_sync = S2cMissileSync {
+        phase: MissileSyncPhase::Vanish,
+        skill_id: 9999,
+        ..sync_type1
+    };
+    assert!(engine
+        .apply_s2c_sync(&invalid_skill_sync, &table, &skills, true, 99)
+        .is_none());
+    assert_eq!(engine.get(key_t1).unwrap().last_sync_tick, 36);
+    assert_eq!(engine.get(key_t1).unwrap().phase, MissilePhase::Fly);
+
+    let invalid_level_sync = S2cMissileSync {
+        phase: MissileSyncPhase::Collision,
+        skill_level: 0,
+        ..sync_type1
+    };
+    assert!(engine
+        .apply_s2c_sync(&invalid_level_sync, &table, &skills, true, 99)
+        .is_none());
+    assert_eq!(engine.get(key_t1).unwrap().last_sync_tick, 36);
+    assert_eq!(engine.get(key_t1).unwrap().phase, MissilePhase::Fly);
+
+    // Direct spawn with duplicate nonzero net_id replaces previous slot without orphaning
+    let def_dup = make_def(10, 0, 1);
+    let replaced_key = engine.spawn(
+        &def_dup,
+        MissileSpawnParams {
+            net_id: Some(9002),
+            ..Default::default()
+        },
+    );
+    assert_ne!(replaced_key, key_t1);
+    assert!(engine.get(key_t1).is_none());
+    assert_eq!(engine.get_by_net_id(9002).unwrap().0, replaced_key);
+    assert_eq!(engine.len(), 2);
+
+    // 0x75 removal
+    assert!(engine.apply_s2c_remove(9001));
+    assert!(!engine.apply_s2c_remove(9001));
+    assert!(engine.get(key).is_none());
+    assert_eq!(engine.len(), 1);
+}
