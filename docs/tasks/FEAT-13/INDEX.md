@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 43 | 35 | 0 | 8 |
+| 43 | 36 | 0 | 7 |
 
 Counts include primary tasks and sub-tasks owned by this feature. Start with `TASK-13-01` and follow `Depends on` order. Each task requires review before the next starts.
 
@@ -115,5 +115,5 @@ Counts include primary tasks and sub-tasks owned by this feature. Start with `TA
 
 | Task | Title | Depends on | Status |
 | :--- | :--- | :--- | :--- |
-| [TASK-13-18-01](Task-13-18-01.md) | Implement pure-Rust xx_config AES-256-CBC tab loader in jx2-data | TASK-13-08 | [ ] Planned |
+| [TASK-13-18-01](Task-13-18-01.md) | Implement pure-Rust xx_config AES-256-CBC tab loader in jx2-data | TASK-13-08 | [x] Completed |
 | [TASK-13-18-02](Task-13-18-02.md) | Wire xx_config tab loader into SkillTable and verify Original archive profile | TASK-13-15, TASK-13-18-01 | [ ] Planned |

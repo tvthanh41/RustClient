@@ -15,6 +15,9 @@ pub enum DataError {
     #[error("Lỗi định dạng giá trị không hợp lệ: {0}")]
     InvalidValue(String),
 
+    #[error("Decryption failed: {0}")]
+    DecryptionFailed(String),
+
     #[error("Lỗi I/O: {0}")]
     Io(#[from] std::io::Error),
 }
