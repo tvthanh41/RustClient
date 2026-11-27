@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 43 | 1 | 0 | 42 |
+| 43 | 2 | 0 | 41 |
 
 Counts include primary tasks and sub-tasks owned by this feature. Start with `TASK-13-01` and follow `Depends on` order. Each task requires review before the next starts.
 
@@ -38,7 +38,7 @@ Counts include primary tasks and sub-tasks owned by this feature. Start with `TA
 
 | Task | Title | Depends on | Status |
 | :--- | :--- | :--- | :--- |
-| [TASK-13-02-01](Task-13-02-01.md) | Implement pure-Rust declarative SKILL script parser and Link evaluator | TASK-13-01 | [ ] Planned |
+| [TASK-13-02-01](Task-13-02-01.md) | Implement pure-Rust declarative SKILL script parser and Link evaluator | TASK-13-01 | [x] Completed |
 | [TASK-13-02-02](Task-13-02-02.md) | Wire raw-GBK PAK script resolution into SkillTable and WorldState | TASK-13-02-01 | [ ] Planned |
 
 ## Task-13-03 sub-tasks

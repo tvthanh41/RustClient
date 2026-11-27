@@ -8,4 +8,10 @@ pub enum CombatError {
 
     #[error("data error: {0}")]
     Data(#[from] jx2_data::DataError),
+
+    #[error("unsupported skill script for skill {skill_id}: {reason}")]
+    UnsupportedSkillScript { skill_id: u16, reason: String },
+
+    #[error("invalid skill level {level} for skill {skill_id}")]
+    InvalidSkillLevel { skill_id: u16, level: u8 },
 }
