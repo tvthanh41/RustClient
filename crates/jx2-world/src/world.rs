@@ -178,7 +178,7 @@ impl WorldState {
         let skill_mutex = jx2_combat::SkillMutexTable::from_vfs(vfs)?;
         let missile_table = match jx2_combat::MissileTable::from_vfs(vfs) {
             Ok(table) => table,
-            Err(jx2_combat::CombatError::Vfs(jx2_vfs::VfsError::FileNotFound(_))) => {
+            Err(jx2_combat::CombatError::Data(jx2_data::DataError::FileNotFound(_))) => {
                 jx2_combat::MissileTable::empty()
             }
             Err(err) => return Err(WorldError::Combat(err)),

@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 
 use jx2_data::encoding::decode_text;
-use jx2_vfs::{VfsError, VirtualFileSystem};
+use jx2_data::DataError;
+use jx2_vfs::VirtualFileSystem;
 
 use crate::error::CombatError;
 
@@ -57,13 +58,14 @@ impl SkillStateTitleTable {
     /// Loads `\settings\skill\skill_state_titles.txt` from `vfs`, returning an empty table
     /// if the optional file is absent.
     pub fn from_vfs(vfs: &VirtualFileSystem) -> Result<Self, CombatError> {
-        let bytes = match vfs
-            .read_file(SKILL_STATE_TITLES_WIN)
-            .or_else(|_| vfs.read_file(SKILL_STATE_TITLES_UNIX))
-        {
+        let bytes = match super::load_tab_bytes_with_fallback(
+            vfs,
+            SKILL_STATE_TITLES_WIN,
+            SKILL_STATE_TITLES_UNIX,
+        ) {
             Ok(bytes) => bytes,
-            Err(VfsError::FileNotFound(_)) => return Ok(Self::default()),
-            Err(err) => return Err(CombatError::Vfs(err)),
+            Err(CombatError::Data(DataError::FileNotFound(_))) => return Ok(Self::default()),
+            Err(err) => return Err(err),
         };
         Ok(Self::parse_raw_bytes(&bytes))
     }

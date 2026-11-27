@@ -128,10 +128,13 @@ impl SkillTable {
         }
     }
 
+    /// Initializes the world skill catalog from the selected profile. Legacy anchor: 0x0046c051.
     pub fn from_vfs(vfs: &VirtualFileSystem) -> Result<Self, CombatError> {
-        let bytes = vfs
-            .read_file("\\settings\\skill\\skills.txt")
-            .or_else(|_| vfs.read_file("settings/skill/skills.txt"))?;
+        let bytes = super::load_tab_bytes_with_fallback(
+            vfs,
+            "\\settings\\skill\\skills.txt",
+            "settings/skill/skills.txt",
+        )?;
         Ok(Self::parse_raw_bytes(&bytes))
     }
 

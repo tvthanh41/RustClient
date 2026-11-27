@@ -9,3 +9,17 @@ pub use skill_level::{
     eval_link, resolve_level_from_script, CurveKind, CurvePoint, MagicFactorEntry, SkillLevelData,
 };
 pub use skill_state_title::SkillStateTitleTable;
+
+pub(crate) fn load_tab_bytes_with_fallback(
+    vfs: &jx2_vfs::VirtualFileSystem,
+    win_path: &str,
+    unix_path: &str,
+) -> Result<Vec<u8>, crate::error::CombatError> {
+    match jx2_data::load_tab_bytes_from_vfs(vfs, win_path) {
+        Ok(bytes) => Ok(bytes),
+        Err(jx2_data::DataError::FileNotFound(_)) => {
+            Ok(jx2_data::load_tab_bytes_from_vfs(vfs, unix_path)?)
+        }
+        Err(err) => Err(err.into()),
+    }
+}

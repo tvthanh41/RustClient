@@ -210,12 +210,10 @@ impl MissileTable {
 
     /// Loads `\settings\skill\missles.txt` and `\settings\skill\missle_res.txt` from `vfs`.
     pub fn from_vfs(vfs: &VirtualFileSystem) -> Result<Self, CombatError> {
-        let def_bytes = vfs
-            .read_file(MISSLES_TXT_WIN)
-            .or_else(|_| vfs.read_file(MISSLES_TXT_UNIX))?;
-        let res_bytes = vfs
-            .read_file(MISSLE_RES_TXT_WIN)
-            .or_else(|_| vfs.read_file(MISSLE_RES_TXT_UNIX))?;
+        let def_bytes =
+            super::load_tab_bytes_with_fallback(vfs, MISSLES_TXT_WIN, MISSLES_TXT_UNIX)?;
+        let res_bytes =
+            super::load_tab_bytes_with_fallback(vfs, MISSLE_RES_TXT_WIN, MISSLE_RES_TXT_UNIX)?;
         Self::parse(&def_bytes, &res_bytes)
     }
 
