@@ -40,9 +40,8 @@ pub const MAX_REQUESTED_ENTITY_COUNT: usize = 254;
 /// Simulation ticks per second used for timed entities (18 TPS).
 pub const TICKS_PER_SECOND: u32 = 18;
 
-/// Buff IDs removed by the death cast when entity level > 0.
-/// `TODO(FEAT-13-BUFFS)`: consume in the FEAT-13 status/buff layer.
-pub const DEATH_PURGE_BUFF_ID_RANGES: [(u16, u16); 2] = [(0x96, 0x9a), (0x9b, 0xa3)];
+/// Inclusive local status ID range preserved across local-player death (`0x004a2d51..0x004a2e72`).
+pub use jx2_combat::DEATH_PRESERVED_STATUS_ID_RANGE;
 
 /// Camp-to-current-camp mapping table (33 entries; out-of-range maps to 0).
 const CURRENT_CAMP_TABLE: [u8; 33] = [
@@ -251,9 +250,9 @@ impl WorldSyncHandler {
             ServerPacket::NpcMedSync(p) => self.on_npc_med_sync(world, p),
             ServerPacket::NpcSyncWithoutPos(p) => self.on_npc_sync_without_pos(world, p),
             ServerPacket::NpcSecondarySync(p) => self.on_npc_secondary_sync(world, p),
-            ServerPacket::NpcCommandSync(p) => self.on_npc_command_sync(world, p),
+            ServerPacket::NpcCommandSync(p) => self.on_npc_command_sync(world, p, current_tick),
             ServerPacket::NpcRemoveSync(p) => self.on_npc_remove_sync(world, p),
-            ServerPacket::NpcDeathSync(p) => self.on_npc_death_sync(world, p),
+            ServerPacket::NpcDeathSync(p) => self.on_npc_death_sync(world, p, current_tick),
             ServerPacket::CustomCampPairSync(p) => self.on_custom_camp_pair_sync(world, p),
             ServerPacket::NpcCustomCampSync(p) => self.on_npc_custom_camp_sync(world, p),
             ServerPacket::TeamSync(p) => self.on_team_sync(world, p),
@@ -275,6 +274,9 @@ impl WorldSyncHandler {
             ServerPacket::MissileSync(p) => self.on_missile_sync(world, p, current_tick),
             ServerPacket::MissileRemove(p) => {
                 world.missiles.apply_s2c_remove(p.missile_id);
+            }
+            ServerPacket::CombatStatus(msg) if world.local_player.is_some() => {
+                world.local_statuses.apply_update(msg, current_tick);
             }
             _ => {}
         }
@@ -1102,7 +1104,12 @@ impl WorldSyncHandler {
     ///
     /// Command IDs are mapped to corresponding `NpcDoing` states (`TODO(FEAT-11-05G)`).
     /// Local player only accepts commands allowed by [`local_player_accepts_command`].
-    fn on_npc_command_sync(&mut self, world: &mut WorldState, p: &S2cNpcCommandSync) {
+    fn on_npc_command_sync(
+        &mut self,
+        world: &mut WorldState,
+        p: &S2cNpcCommandSync,
+        current_tick: u64,
+    ) {
         let Some(key) = world.get_by_dw_id(p.npc_id) else {
             return;
         };
@@ -1223,6 +1230,9 @@ impl WorldSyncHandler {
                     if let Some(entity) = world.get_mut(key) {
                         apply_cmd8_death_cast(entity);
                     }
+                    if world.local_player == Some(key) {
+                        world.local_statuses.apply_death_preservation(current_tick);
+                    }
                 }
             }
             // Corpse state.
@@ -1268,7 +1278,12 @@ impl WorldSyncHandler {
     }
 
     /// `0x2a` `S2C_NpcDeathSync`: local-player death sync (applies cmd 8 death cast).
-    fn on_npc_death_sync(&mut self, world: &mut WorldState, p: &S2cNpcDeathSync) {
+    fn on_npc_death_sync(
+        &mut self,
+        world: &mut WorldState,
+        p: &S2cNpcDeathSync,
+        current_tick: u64,
+    ) {
         let Some(key) = world.get_by_dw_id(p.id) else {
             return;
         };
@@ -1291,6 +1306,7 @@ impl WorldSyncHandler {
                 apply_cmd8_death_cast(entity);
                 entity.dir = previous_dir;
             }
+            world.local_statuses.apply_death_preservation(current_tick);
         }
     }
 

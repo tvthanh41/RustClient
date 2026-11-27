@@ -10,7 +10,7 @@ use jx2_protocol::player::{MoneyCandidate, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{ClientPacket, ProtocolDispatcher, ServerPacket};
 use jx2_world::{
     FiveElementSeries, LocalPlayerEffectState, NpcDoing, NpcKind, NpcTemplate, NpcTemplateTable,
-    RegionCoord, SkillDef, WorldState, WorldSyncHandler, DEATH_PURGE_BUFF_ID_RANGES,
+    RegionCoord, SkillDef, WorldState, WorldSyncHandler, DEATH_PRESERVED_STATUS_ID_RANGE,
 };
 
 fn test_templates() -> NpcTemplateTable {
@@ -2839,11 +2839,9 @@ fn pos_min_flags1_bit3_player_state() {
 }
 
 #[test]
-fn death_purge_ranges_match_client_evidence() {
-    // TASK-11-05-06 AC-4: the purge id list is a FEAT-13 hand-off, not a model.
-    // Client: `VA 0x004a2d51..0x004a2e72` removes ids `0x96..=0x9a` and
-    // `0x9b..=0xa3` with `level > 0` via `FUN_004ae5a0`.
-    assert_eq!(DEATH_PURGE_BUFF_ID_RANGES, [(0x96, 0x9a), (0x9b, 0xa3)]);
+fn death_preserved_range_matches_client_evidence() {
+    // Client: `VA 0x004a2d51..0x004a2e72` preserves ids `0x96..=0xa3` with whole seconds > 0.
+    assert_eq!(DEATH_PRESERVED_STATUS_ID_RANGE, (0x96, 0xa3));
 }
 
 fn min_flags_bit28(set: bool) -> NpcMinFlags {

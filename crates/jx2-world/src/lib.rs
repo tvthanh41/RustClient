@@ -89,7 +89,7 @@ pub use render_bridge::{
 pub use skill::{SkillCombatRow, SkillDef, SkillTable};
 pub use subworld::{window_9_coords, KSubWorld, ACTIVE_WINDOW_SIZE, POOL_SIZE};
 pub use sync::{
-    SyncStats, WorldSyncHandler, DEATH_PURGE_BUFF_ID_RANGES, MAX_REQUESTED_ENTITY_COUNT,
+    SyncStats, WorldSyncHandler, DEATH_PRESERVED_STATUS_ID_RANGE, MAX_REQUESTED_ENTITY_COUNT,
     REQUEST_COOLDOWN_TICKS, TICKS_PER_SECOND,
 };
 pub use team::{

@@ -3,6 +3,7 @@ pub mod data;
 pub mod error;
 pub mod missile;
 pub mod roster;
+pub mod status;
 pub mod validator;
 
 pub use cooldown::{CombatCooldowns, SkillMutexTable};
@@ -18,6 +19,10 @@ pub use missile::{
     MissileSpawnParams,
 };
 pub use roster::LocalSkillRoster;
+pub use status::{
+    ActiveStatusEntry, LocalStatusTable, DEATH_PRESERVED_STATUS_ID_RANGE,
+    MAX_LISTED_STATUS_ENTRIES, MAX_LOCAL_STATUS_ID,
+};
 pub use validator::{
     mps_distance, validate_cast, AdmittedCast, CastDecision, CastRejection, CastSnapshot,
     CastTarget,

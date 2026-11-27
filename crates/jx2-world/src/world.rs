@@ -106,6 +106,7 @@ pub struct WorldState {
     local_effect_state: LocalPlayerEffectState,
     local_skills_owner: Option<u32>,
     pub local_skills: jx2_combat::LocalSkillRoster,
+    pub local_statuses: jx2_combat::LocalStatusTable,
     pub cooldowns: jx2_combat::CombatCooldowns,
     pub skill_mutex: jx2_combat::SkillMutexTable,
     pub missile_table: jx2_combat::MissileTable,
@@ -139,6 +140,7 @@ impl WorldState {
             local_effect_state: LocalPlayerEffectState::Unowned,
             local_skills_owner: None,
             local_skills: jx2_combat::LocalSkillRoster::default(),
+            local_statuses: jx2_combat::LocalStatusTable::default(),
             cooldowns: jx2_combat::CombatCooldowns::default(),
             skill_mutex: jx2_combat::SkillMutexTable::default(),
             missile_table: jx2_combat::MissileTable::empty(),
@@ -705,6 +707,7 @@ impl WorldState {
     fn reconcile_local_skills_owner(&mut self, owner_dw_id: Option<u32>) {
         if owner_dw_id.is_none() || self.local_skills_owner != owner_dw_id {
             self.local_skills.clear();
+            self.local_statuses.clear();
             self.cooldowns.clear();
         }
         self.local_skills_owner = owner_dw_id;
@@ -712,9 +715,10 @@ impl WorldState {
 
     /// Binds the ordinary `0x23` local player counterpart (slot `1`, VA `0x004e2a90 -> 0x00495660`)
     /// after verifying live `key` matches `expected_dw_id`. Retains existing `local_team`,
-    /// `local_pk`, `local_effect_state`, `local_skills`, and `cooldowns` only when owned by the
-    /// same `expected_dw_id`; otherwise initializes a confirmed-inactive roster, confirmed-zeroed
-    /// PK state, clear effect state, an empty `local_skills` roster, and cleared `cooldowns`.
+    /// `local_pk`, `local_effect_state`, `local_skills`, `local_statuses`, and `cooldowns` only
+    /// when owned by the same `expected_dw_id`; otherwise initializes a confirmed-inactive roster,
+    /// confirmed-zeroed PK state, clear effect state, an empty `local_skills` roster, a cleared
+    /// `local_statuses` table, and cleared `cooldowns`.
     pub fn bind_local_player_counterpart(&mut self, key: EntityKey, expected_dw_id: u32) -> bool {
         let Some(entity) = self.entities.get(key) else {
             return false;
@@ -743,7 +747,7 @@ impl WorldState {
     }
 
     /// Clears the live local counterpart binding (and optionally drops team/PK/effect/`local_skills`/
-    /// `cooldowns` ownership on identity replacement or teardown).
+    /// `local_statuses`/`cooldowns` ownership on identity replacement or teardown).
     pub fn unbind_local_player_counterpart(&mut self, clear_team: bool) {
         self.local_player = None;
         self.local_counterpart = None;
