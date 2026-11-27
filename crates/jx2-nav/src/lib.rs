@@ -6,6 +6,7 @@ pub mod command_emitter;
 pub mod error;
 pub mod find_path;
 pub mod obstacle;
+pub mod reconciler;
 pub mod smoother;
 pub mod trig;
 
@@ -21,6 +22,11 @@ pub use command_emitter::{
 pub use error::NavError;
 pub use find_path::{has_direct_los, FindPathStep, LocalPathFinder};
 pub use obstacle::{BarrierResult, EntityOccupancyQuery, MapRegionRect, ObstacleGrid};
+pub use reconciler::{
+    ReconcileConfig, ReconcileEvent, ReconcileKind, VisualPositionReconciler,
+    DEFAULT_RECONCILE_HALF_LIFE_MS, DEFAULT_RECONCILE_MAX_OFFSET_MPS,
+    DEFAULT_RECONCILE_SNAP_EPSILON_MPS,
+};
 pub use smoother::{
     cell_to_mps_center, dda_line_of_sight, mps_to_grid_cell, smooth_path_los, LOS_LOOKAHEAD_STEPS,
 };
