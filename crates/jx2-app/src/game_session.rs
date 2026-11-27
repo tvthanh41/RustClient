@@ -128,7 +128,8 @@ impl GameSession {
         Some(self.reconciler.visual_mps(dw_id, (pos.x, pos.y)))
     }
 
-    /// Drains outbound [`WorldSimulation`] NPC requests and queued movement [`ClientPacket`]s.
+    /// Drains outbound [`WorldSimulation`] NPC requests and queued movement and combat
+    /// ([`ClientPacket::NpcCommandSync`]) [`ClientPacket`]s.
     pub fn drain_outbound_packets(&mut self) -> Vec<ClientPacket> {
         let mut out: Vec<ClientPacket> = self
             .sim
@@ -495,5 +496,28 @@ impl GameSession {
             &self.sim.world.skill_mutex,
             &snap,
         )
+    }
+
+    /// Queues one attack after validating the local request. Legacy anchor: 0x004a086a.
+    pub fn request_cast(&mut self, skill_id: u16, target: CastTarget) -> CastDecision {
+        let decision = self.check_cast(skill_id, target);
+        if let CastDecision::Admitted(admitted) = decision {
+            let wire_target = match admitted.target {
+                CastTarget::Entity(id) => jx2_protocol::WireAttackTarget::EntityId(id),
+                CastTarget::GroundMps { x, y } => {
+                    jx2_protocol::WireAttackTarget::GroundMps { x, y }
+                }
+            };
+            let pkt = jx2_protocol::npc::C2sNpcCommandSync::attack(
+                admitted.skill_id,
+                admitted.skill_level,
+                wire_target,
+                0,
+                0,
+            );
+            self.outbound_packets
+                .push(ClientPacket::NpcCommandSync(pkt));
+        }
+        decision
     }
 }

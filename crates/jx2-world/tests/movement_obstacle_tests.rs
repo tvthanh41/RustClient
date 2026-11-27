@@ -267,6 +267,7 @@ fn spawn_test_entity(
         initial_command_params: [0; 5],
         last_skill_id: 0,
         last_skill_level: 0,
+        last_attack_target: None,
         player_normal_sync_mirror: PlayerNormalSyncMirror::default(),
         master: Default::default(),
         linked: Default::default(),

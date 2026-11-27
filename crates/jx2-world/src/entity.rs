@@ -335,6 +335,8 @@ pub struct WorldEntity {
     /// `TODO(FEAT-13-SKILLS)`: consumed by FEAT-13 combat/skill layer.
     pub last_skill_id: u16,
     pub last_skill_level: u8,
+    /// Last typed attack target decoded from `S2cNpcCommandSync::decode_attack`.
+    pub last_attack_target: Option<jx2_protocol::WireAttackTarget>,
     /// Player normal sync tail mirror; replaced on each player sync packet.
     pub player_normal_sync_mirror: PlayerNormalSyncMirror,
     /// Master entity identity and resolved slot key.
@@ -429,6 +431,7 @@ impl WorldEntity {
                 self.knockback_speed = 0;
                 self.cur_frame = 0;
                 self.total_frames = 0;
+                self.last_attack_target = None;
                 self.local_path_finder.reset();
             }
             NpcCommand::Action { doing, frames } => {
@@ -436,6 +439,12 @@ impl WorldEntity {
                 self.target_mps = None;
                 self.knockback_speed = 0;
                 self.cur_frame = 0;
+                if matches!(
+                    doing,
+                    NpcDoing::None | NpcDoing::Stand | NpcDoing::Death | NpcDoing::Corpse
+                ) {
+                    self.last_attack_target = None;
+                }
                 // No `.max(1)` here: an explicit `Some(0)` keeps its previous
                 // meaning. Only `None` consults the duration precedence.
                 let resolved = self.resolve_command_duration(doing, frames);
@@ -447,6 +456,7 @@ impl WorldEntity {
                 self.knockback_speed = 0;
                 self.cur_frame = 0;
                 self.total_frames = 0;
+                self.last_attack_target = None;
                 self.local_path_finder.reset();
             }
             NpcCommand::Walk {
@@ -456,6 +466,7 @@ impl WorldEntity {
                 if cur_mps.x == target_mps_x && cur_mps.y == target_mps_y {
                     self.doing = NpcDoing::Stand;
                     self.target_mps = None;
+                    self.last_attack_target = None;
                 } else {
                     self.doing = NpcDoing::Walk;
                     self.target_mps = Some((target_mps_x, target_mps_y));
@@ -473,6 +484,7 @@ impl WorldEntity {
                 if cur_mps.x == target_mps_x && cur_mps.y == target_mps_y {
                     self.doing = NpcDoing::Stand;
                     self.target_mps = None;
+                    self.last_attack_target = None;
                 } else {
                     self.doing = NpcDoing::Run;
                     self.target_mps = Some((target_mps_x, target_mps_y));
@@ -490,6 +502,7 @@ impl WorldEntity {
                 if cur_mps.x == target_mps_x && cur_mps.y == target_mps_y {
                     self.doing = NpcDoing::Stand;
                     self.target_mps = None;
+                    self.last_attack_target = None;
                 } else {
                     self.doing = NpcDoing::Jump;
                     self.target_mps = Some((target_mps_x, target_mps_y));
@@ -539,6 +552,7 @@ impl WorldEntity {
                 self.target_mps = None;
                 self.knockback_speed = 0;
                 self.cur_frame = 0;
+                self.last_attack_target = None;
                 let resolved = self.resolve_command_duration(self.doing, frames);
                 self.total_frames = resolved.frames.max(1);
             }
@@ -547,6 +561,7 @@ impl WorldEntity {
                 self.target_mps = None;
                 self.knockback_speed = 0;
                 self.cur_frame = 0;
+                self.last_attack_target = None;
                 let resolved = self.resolve_command_duration(self.doing, frames);
                 self.total_frames = resolved.frames;
             }

@@ -10,13 +10,14 @@ use std::collections::HashMap;
 use jx2_nav::ReconcileEvent;
 use jx2_protocol::dispatcher::ServerPacket;
 use jx2_protocol::npc::{
-    initial_doing_from_state_byte, C2sNpcRequest, NpcMinFlags, NpcNormalEquipRaw,
+    initial_doing_from_state_byte, C2sNpcRequest, NpcCommandKind, NpcMinFlags, NpcNormalEquipRaw,
     S2cCustomCampPairSync, S2cNpcCommandSync, S2cNpcCustomCampSync, S2cNpcDeathSync, S2cNpcMedSync,
     S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync,
     S2cNpcSyncWithoutPos, S2cNpcTagValueSync, S2cNpcTongSync, S2cSyncWorld,
 };
 use jx2_protocol::player::{RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::social::S2cTeamSync;
+use jx2_protocol::WireAttackTarget;
 use jx2_render::coords::{mps_to_map, WorldMpsCoord};
 
 use crate::entity::{
@@ -144,6 +145,7 @@ fn reset_to_on_stand(entity: &mut WorldEntity) {
     entity.knockback_speed = 0;
     entity.cur_frame = 0;
     entity.total_frames = 0;
+    entity.last_attack_target = None;
 }
 
 /// Shared cmd-8 death-cast body for `0x26` id `8` and `0x2a`.
@@ -158,6 +160,7 @@ fn apply_cmd8_death_cast(entity: &mut WorldEntity) {
     entity.map_z = 0;
     entity.misc_flags_f0 |= 2;
     entity.entity_flags |= 0x80;
+    entity.last_attack_target = None;
 }
 
 /// The `0x26` handler only forwards these command ids for the local player;
@@ -444,6 +447,7 @@ impl WorldSyncHandler {
             initial_command_params: [0; 5],
             last_skill_id: 0,
             last_skill_level: 0,
+            last_attack_target: None,
             // Fresh-spawn tail mirror and state flags mapping.
             player_normal_sync_mirror: player_normal_sync_mirror_from(p),
             master: LinkedEntityRef::default(),
@@ -1080,6 +1084,49 @@ impl WorldSyncHandler {
             return;
         }
 
+        if let Some(decoded) = p.decode_attack() {
+            let is_local_walk_attack = decoded.cmd_kind == NpcCommandKind::Walk;
+            if is_local_walk_attack && !is_local {
+                self.stats.filtered_local_commands += 1;
+                return;
+            }
+            let caster_mps = world
+                .get(key)
+                .map_or_else(|| WorldMpsCoord::new_2d(0, 0), WorldEntity::mps_pos);
+            let previous_dir = world.get(key).map_or(0, |entity| entity.dir);
+            let (target_x, target_y) = match decoded.target {
+                WireAttackTarget::EntityId(id) => world
+                    .get_by_dw_id(id)
+                    .and_then(|target_key| world.get(target_key))
+                    .map_or((caster_mps.x, caster_mps.y), |target_entity| {
+                        let mps = target_entity.mps_pos();
+                        (mps.x, mps.y)
+                    }),
+                WireAttackTarget::GroundMps { x, y } => (x, y),
+                WireAttackTarget::CursorToken(_) => (caster_mps.x, caster_mps.y),
+            };
+            let applied = self.send(
+                world,
+                key,
+                NpcCommand::Attack {
+                    target_x,
+                    target_y,
+                    frames: None,
+                },
+            );
+            if applied {
+                if let Some(entity) = world.get_mut(key) {
+                    entity.last_skill_id = decoded.skill_id;
+                    entity.last_skill_level = decoded.skill_level;
+                    entity.last_attack_target = Some(decoded.target);
+                    if is_local_walk_attack {
+                        entity.dir = previous_dir;
+                    }
+                }
+            }
+            return;
+        }
+
         match command_id {
             // None command (`0x01`, `0x0c`, `0x0d`, `0x10`, `0x1c` -> `0x004a25f0` `OnStand`, no frame budget).
             0x01 | 0x0c | 0x0d | 0x10 | 0x1c => {
@@ -1099,55 +1146,6 @@ impl WorldSyncHandler {
                         target_mps_y: p.param_y,
                     },
                 );
-            }
-            // Attack command with skill ID and level from param_z.
-            0x03 | 0x19 => {
-                let packed = p.param_z as u32;
-                let skill_id = (packed & 0xFFFF) as u16;
-                let skill_level = ((packed >> 16) & 0xFF) as u8;
-                if let Some(entity) = world.get_mut(key) {
-                    entity.last_skill_id = skill_id;
-                    entity.last_skill_level = skill_level;
-                }
-                self.send(
-                    world,
-                    key,
-                    NpcCommand::Attack {
-                        target_x: p.param_x,
-                        target_y: p.param_y,
-                        frames: None,
-                    },
-                );
-            }
-            // Local player skill attack encoding.
-            0x05 if p.param_x == -1 => {
-                if !is_local {
-                    self.stats.filtered_local_commands += 1;
-                    return;
-                }
-                let packed = p.param_z as u32;
-                let current = world
-                    .get(key)
-                    .map_or_else(|| WorldMpsCoord::new_2d(0, 0), WorldEntity::mps_pos);
-                if let Some(entity) = world.get_mut(key) {
-                    entity.last_skill_id = (packed & 0xFFFF) as u16;
-                    entity.last_skill_level = ((packed >> 24) & 0xFF) as u8;
-                }
-                let previous_dir = world.get(key).map_or(0, |entity| entity.dir);
-                let applied = self.send(
-                    world,
-                    key,
-                    NpcCommand::Attack {
-                        target_x: current.x,
-                        target_y: current.y,
-                        frames: None,
-                    },
-                );
-                if applied {
-                    if let Some(entity) = world.get_mut(key) {
-                        entity.dir = previous_dir;
-                    }
-                }
             }
             // Walk/Run/Jump action commands; durations resolved from metadata or fallback.
             0x05 => {
@@ -1377,6 +1375,7 @@ impl WorldSyncHandler {
             initial_command_params: [0; 5],
             last_skill_id: 0,
             last_skill_level: 0,
+            last_attack_target: None,
             // Default player mirror for provisional entities.
             player_normal_sync_mirror: PlayerNormalSyncMirror::default(),
             master: LinkedEntityRef::default(),

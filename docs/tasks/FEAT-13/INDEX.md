@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 43 | 12 | 0 | 31 |
+| 43 | 14 | 0 | 29 |
 
 Counts include primary tasks and sub-tasks owned by this feature. Start with `TASK-13-01` and follow `Depends on` order. Each task requires review before the next starts.
 
@@ -19,7 +19,7 @@ Counts include primary tasks and sub-tasks owned by this feature. Start with `TA
 | [TASK-13-03](Task-13-03.md) | Apply learned-skill records to the local player (parent plan) | TASK-13-01 | [x] Completed |
 | [TASK-13-04](Task-13-04.md) | Track combat cooldowns and SkillCDShare mutexes on the world clock | TASK-13-03-02 | [x] Completed |
 | [TASK-13-05](Task-13-05.md) | Validate local cast requests and targets (parent plan) | TASK-13-04 | [x] Completed |
-| [TASK-13-06](Task-13-06.md) | Route cast commands through existing packet codecs (parent plan) | TASK-13-05 | [ ] Planned |
+| [TASK-13-06](Task-13-06.md) | Route cast commands through existing packet codecs (parent plan) | TASK-13-05 | [x] Completed |
 | [TASK-13-07](Task-13-07.md) | Advance accepted casts through world action stages (parent plan) | TASK-13-06 | [ ] Planned |
 | [TASK-13-08](Task-13-08.md) | Load missile definitions and resource references | TASK-13-05-01 | [ ] Planned |
 | [TASK-13-09](Task-13-09.md) | Decode missile phase and removal messages | TASK-13-06-01 | [ ] Planned |
@@ -60,7 +60,7 @@ Counts include primary tasks and sub-tasks owned by this feature. Start with `TA
 | Task | Title | Depends on | Status |
 | :--- | :--- | :--- | :--- |
 | [TASK-13-06-01](Task-13-06-01.md) | Add attack constructors and target decoders to C2sNpcCommandSync and S2cNpcCommandSync | TASK-13-05 | [x] Completed |
-| [TASK-13-06-02](Task-13-06-02.md) | Wire typed attack routing in jx2-world and GameSession::request_cast | TASK-13-06-01 | [ ] Planned |
+| [TASK-13-06-02](Task-13-06-02.md) | Wire typed attack routing in jx2-world and GameSession::request_cast | TASK-13-06-01 | [x] Completed |
 
 ## Task-13-07 sub-tasks
 

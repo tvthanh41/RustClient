@@ -287,6 +287,7 @@ impl WorldState {
             initial_command_params: [0; 5],
             last_skill_id: 0,
             last_skill_level: 0,
+            last_attack_target: None,
             // Template-spawned entities carry no `0x23`; the mirror stays zeroed until
             // the local player's own `0x23` fills theirs (Task-11-05-02 requirement 10).
             player_normal_sync_mirror: PlayerNormalSyncMirror::default(),
@@ -1001,6 +1002,7 @@ impl WorldState {
             entity.knockback_speed = 0;
             entity.cur_frame = 0;
             entity.total_frames = 0;
+            entity.last_attack_target = None;
             entity.local_path_finder.reset();
         }
     }
@@ -1022,6 +1024,7 @@ impl WorldState {
                         entity.knockback_speed = 0;
                         entity.cur_frame = 0;
                         entity.total_frames = 0;
+                        entity.last_attack_target = None;
                     } else {
                         entity.cur_frame = entity.cur_frame.wrapping_add(1);
                     }
@@ -1171,6 +1174,7 @@ impl WorldState {
                         entity.doing = NpcDoing::Stand;
                         entity.cur_frame = 0;
                         entity.total_frames = 0;
+                        entity.last_attack_target = None;
                     }
                 }
                 NpcDoing::Knockdown => {
