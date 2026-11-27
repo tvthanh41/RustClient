@@ -1,6 +1,8 @@
 # FEAT-13: Hệ Thống Chiến Đấu, Kỹ Năng Võ Công & Đạn Đạo (Missile)
 ## Martial Arts Skill Trees, Projectile Trajectory Engine & Combat Visual Feedback
 
+The [FEAT-13 task index](../tasks/FEAT-13/INDEX.md) links the implementation plan, verified evidence and acceptance checks.
+
 > **Metadata:**
 > - **Mã tính năng:** `FEAT-13`
 > - **Mức độ ưu tiên:** `P1 (Core Gameplay - Cốt lõi trải nghiệm)`
