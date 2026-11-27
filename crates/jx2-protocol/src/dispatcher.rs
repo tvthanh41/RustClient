@@ -2,8 +2,8 @@ use bytes::Bytes;
 
 use crate::codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 use crate::combat::{
-    C2sPkCommand, C2sSetQuickBar, S2cMissileRemove, S2cMissileSync, S2cPlayerPkSync,
-    S2cSkillExpSync, S2cSkillLevelSync, S2cSkillModifierRecord,
+    C2sPkCommand, C2sSetQuickBar, S2cCombatStatus, S2cMissileRemove, S2cMissileSync,
+    S2cPlayerPkSync, S2cSkillExpSync, S2cSkillLevelSync, S2cSkillModifierRecord,
 };
 use crate::error::ProtocolError;
 use crate::item::{
@@ -78,6 +78,7 @@ pub enum ServerPacket {
     NpcTongSync(S2cNpcTongSync),
     MissileSync(S2cMissileSync),
     MissileRemove(S2cMissileRemove),
+    CombatStatus(S2cCombatStatus),
     /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
     RawUnknown {
         opcode: u8,
@@ -117,6 +118,7 @@ impl ServerPacket {
             Self::NpcTongSync(p) => p.opcode(),
             Self::MissileSync(p) => p.opcode(),
             Self::MissileRemove(p) => p.opcode(),
+            Self::CombatStatus(p) => p.opcode(),
             Self::RawUnknown { opcode, .. } => *opcode,
         }
     }
@@ -153,6 +155,7 @@ impl EncodePacket for ServerPacket {
             Self::NpcTongSync(p) => p.encode(writer),
             Self::MissileSync(p) => p.encode(writer),
             Self::MissileRemove(p) => p.encode(writer),
+            Self::CombatStatus(p) => p.encode(writer),
             Self::RawUnknown { opcode, payload } => {
                 writer.write_u8(*opcode);
                 writer.write_bytes(payload);
@@ -334,6 +337,11 @@ impl ProtocolDispatcher {
             Ok(S2cOpcode::MissileRemove) => {
                 S2cMissileRemove::decode(&mut reader).map(ServerPacket::MissileRemove)
             }
+            Ok(
+                S2cOpcode::CombatStatusShort
+                | S2cOpcode::CombatStatusWithParam
+                | S2cOpcode::CombatStatusWithTail,
+            ) => S2cCombatStatus::decode(&mut reader).map(ServerPacket::CombatStatus),
             // TODO(FEAT-12-OBJECTS-MISSILES): Object parsers deferred to FEAT-12.
             Ok(
                 S2cOpcode::ObjAddSync

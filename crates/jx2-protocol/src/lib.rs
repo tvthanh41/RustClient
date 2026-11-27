@@ -32,8 +32,9 @@ pub use bishop::{
 };
 pub use codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 pub use combat::{
-    C2sPkCommand, C2sSetQuickBar, MissileSyncPhase, S2cMissileRemove, S2cMissileSync,
-    S2cPlayerPkSync, S2cSkillExpSync, S2cSkillLevelSync, S2cSkillModifierRecord,
+    C2sPkCommand, C2sSetQuickBar, CombatStatusPayload, MissileSyncPhase, S2cCombatStatus,
+    S2cMissileRemove, S2cMissileSync, S2cPlayerPkSync, S2cSkillExpSync, S2cSkillLevelSync,
+    S2cSkillModifierRecord,
 };
 pub use dispatcher::{ClientPacket, DispatchStats, ProtocolDispatcher, ServerPacket};
 pub use error::ProtocolError;

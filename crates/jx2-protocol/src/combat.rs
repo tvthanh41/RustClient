@@ -697,3 +697,98 @@ impl DecodePacket for S2cMissileRemove {
         Ok(Self { missile_id })
     }
 }
+
+/// Optional trailing presentation arguments carried by `0x81` and `0x82` local status updates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CombatStatusPayload {
+    None,
+    Param { word_7: u16, word_9: u16 },
+    Tail { word_7: u16, bytes: [u8; 32] },
+}
+
+/// Decodes local status updates and preserves their presentation arguments. Legacy anchor: 0x004ec070.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cCombatStatus {
+    pub status_id: u16,      // packed +1 bits 0..14
+    pub active: bool,        // packed +1 bit 15
+    pub duration_ticks: i32, // +3 i32 LE
+    pub payload: CombatStatusPayload,
+}
+
+impl S2cCombatStatus {
+    pub const SHORT_OPCODE: u8 = S2cOpcode::CombatStatusShort as u8;
+    pub const PARAM_OPCODE: u8 = S2cOpcode::CombatStatusWithParam as u8;
+    pub const TAIL_OPCODE: u8 = S2cOpcode::CombatStatusWithTail as u8;
+    pub const SHORT_PACKET_SIZE: usize = 7;
+    pub const PARAM_PACKET_SIZE: usize = 11;
+    pub const TAIL_PACKET_SIZE: usize = 41;
+}
+
+impl GamePacket for S2cCombatStatus {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        match self.payload {
+            CombatStatusPayload::None => Self::SHORT_OPCODE,
+            CombatStatusPayload::Param { .. } => Self::PARAM_OPCODE,
+            CombatStatusPayload::Tail { .. } => Self::TAIL_OPCODE,
+        }
+    }
+}
+
+impl EncodePacket for S2cCombatStatus {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        if self.status_id > 0x7fff {
+            return Err(ProtocolError::InvalidField(
+                "status_id exceeds 15-bit range",
+            ));
+        }
+        let packed = self.status_id | if self.active { 0x8000 } else { 0 };
+        writer.write_u8(self.opcode());
+        writer.write_u16_le(packed);
+        writer.write_i32_le(self.duration_ticks);
+        match self.payload {
+            CombatStatusPayload::None => {}
+            CombatStatusPayload::Param { word_7, word_9 } => {
+                writer.write_u16_le(word_7);
+                writer.write_u16_le(word_9);
+            }
+            CombatStatusPayload::Tail { word_7, bytes } => {
+                writer.write_u16_le(word_7);
+                writer.write_bytes(&bytes);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cCombatStatus {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let op = reader.read_u8()?;
+        if !matches!(
+            op,
+            Self::SHORT_OPCODE | Self::PARAM_OPCODE | Self::TAIL_OPCODE
+        ) {
+            return Err(ProtocolError::UnknownS2cOpcode(op));
+        }
+        let packed = reader.read_u16_le()?;
+        let duration_ticks = reader.read_i32_le()?;
+        let payload = match op {
+            Self::SHORT_OPCODE => CombatStatusPayload::None,
+            Self::PARAM_OPCODE => CombatStatusPayload::Param {
+                word_7: reader.read_u16_le()?,
+                word_9: reader.read_u16_le()?,
+            },
+            Self::TAIL_OPCODE => CombatStatusPayload::Tail {
+                word_7: reader.read_u16_le()?,
+                bytes: reader.read_fixed_array::<32>()?,
+            },
+            _ => unreachable!(),
+        };
+        Ok(Self {
+            status_id: packed & 0x7fff,
+            active: (packed & 0x8000) != 0,
+            duration_ticks,
+            payload,
+        })
+    }
+}
