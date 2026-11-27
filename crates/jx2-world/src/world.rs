@@ -60,6 +60,8 @@ pub struct WorldState {
     local_effect_state: LocalPlayerEffectState,
     local_skills_owner: Option<u32>,
     pub local_skills: jx2_combat::LocalSkillRoster,
+    pub cooldowns: jx2_combat::CombatCooldowns,
+    pub skill_mutex: jx2_combat::SkillMutexTable,
     // Image-global table VA 0x00a64e8c: full-image query/update refs 0x00493a19/0x004ed4c4.
     // NPC removal resets entity input (0x00494682 -> 0x0048eec5), not this shared table.
     // Keep pairs across removal/0x22; Task 46 records the static lifecycle evidence and limits.
@@ -85,6 +87,8 @@ impl WorldState {
             local_effect_state: LocalPlayerEffectState::Unowned,
             local_skills_owner: None,
             local_skills: jx2_combat::LocalSkillRoster::default(),
+            cooldowns: jx2_combat::CombatCooldowns::default(),
+            skill_mutex: jx2_combat::SkillMutexTable::default(),
             custom_camps: CustomCampTable::new(),
             obstacle_grid: None,
         }
@@ -105,7 +109,10 @@ impl WorldState {
     pub fn from_vfs(vfs: &VirtualFileSystem) -> Result<Self, WorldError> {
         let templates = NpcTemplateTable::from_vfs(vfs)?;
         let skills = SkillTable::from_vfs(vfs)?;
-        Ok(Self::new(templates).with_skills(skills))
+        let skill_mutex = jx2_combat::SkillMutexTable::from_vfs(vfs)?;
+        let mut world = Self::new(templates).with_skills(skills);
+        world.skill_mutex = skill_mutex;
+        Ok(world)
     }
 
     /// Supplies the original VFS context to the skill-level resolver. Legacy anchor: 0x0046c051.
@@ -622,15 +629,16 @@ impl WorldState {
     fn reconcile_local_skills_owner(&mut self, owner_dw_id: Option<u32>) {
         if owner_dw_id.is_none() || self.local_skills_owner != owner_dw_id {
             self.local_skills.clear();
+            self.cooldowns.clear();
         }
         self.local_skills_owner = owner_dw_id;
     }
 
     /// Binds the ordinary `0x23` local player counterpart (slot `1`, VA `0x004e2a90 -> 0x00495660`)
     /// after verifying live `key` matches `expected_dw_id`. Retains existing `local_team`,
-    /// `local_pk`, `local_effect_state`, and `local_skills` only when owned by the same
-    /// `expected_dw_id`; otherwise initializes a confirmed-inactive roster, confirmed-zeroed PK
-    /// state, clear effect state, and an empty `local_skills` roster.
+    /// `local_pk`, `local_effect_state`, `local_skills`, and `cooldowns` only when owned by the
+    /// same `expected_dw_id`; otherwise initializes a confirmed-inactive roster, confirmed-zeroed
+    /// PK state, clear effect state, an empty `local_skills` roster, and cleared `cooldowns`.
     pub fn bind_local_player_counterpart(&mut self, key: EntityKey, expected_dw_id: u32) -> bool {
         let Some(entity) = self.entities.get(key) else {
             return false;
@@ -658,8 +666,8 @@ impl WorldState {
         true
     }
 
-    /// Clears the live local counterpart binding (and optionally drops team/PK/effect/`local_skills`
-    /// ownership on identity replacement or teardown).
+    /// Clears the live local counterpart binding (and optionally drops team/PK/effect/`local_skills`/
+    /// `cooldowns` ownership on identity replacement or teardown).
     pub fn unbind_local_player_counterpart(&mut self, clear_team: bool) {
         self.local_player = None;
         self.local_counterpart = None;

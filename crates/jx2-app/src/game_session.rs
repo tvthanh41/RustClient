@@ -7,13 +7,17 @@
 
 use std::time::{Duration, Instant};
 
+use jx2_combat::{validate_cast, CastDecision, CastRejection, CastSnapshot, CastTarget};
 use jx2_nav::{
     has_direct_los, AStarPathfinder, AutoMoveAction, AutoMoveController, MoveBlockReason,
     MoveEmitRequest, MovementCommandEmitter, NavError, VisualPositionReconciler,
 };
 use jx2_protocol::ClientPacket;
 use jx2_render::coords::{IsometricCamera, ScreenCoord};
-use jx2_world::{NpcCommand, NpcDoing, RenderFrame, WorldEntity, WorldSimulation};
+use jx2_world::{
+    NpcCommand, NpcDoing, RelationContext, RelationOutcome, RelationRaw, RenderFrame, WorldEntity,
+    WorldSimulation,
+};
 
 use crate::game_loop::{GameLoop, StepInfo};
 
@@ -377,5 +381,119 @@ impl GameSession {
         }
 
         let _ = self.dispatch_automove_step(cur_mps, self.automove_stuck_ticks);
+    }
+
+    /// Checks a request using the current world entity, target and skill state. Legacy anchor: 0x004a2f00.
+    #[must_use]
+    pub fn check_cast(&self, skill_id: u16, target: CastTarget) -> CastDecision {
+        let Some(local_key) = self.sim.world.local_player else {
+            return CastDecision::Rejected(CastRejection::ActorUnavailable);
+        };
+        let Some(actor) = self.sim.world.get(local_key) else {
+            return CastDecision::Rejected(CastRejection::ActorUnavailable);
+        };
+        let actor_alive = !matches!(actor.doing, NpcDoing::Death | NpcDoing::Corpse);
+        let actor_pos = actor.mps_pos();
+
+        // Pass level 1 when unlearned so validate_cast reports SkillNotLearned instead of InvalidLevel.
+        // Map base_level > u8::MAX to 0 so is_valid_skill_level rejects instead of clamping to 255.
+        let learned_level = self.sim.world.local_skills.base_level(skill_id);
+        let skill_level = learned_level.map_or(1, |lvl| u8::try_from(lvl).unwrap_or(0));
+
+        let skill_def = self.sim.world.skills.get(skill_id);
+        // Normalize skill_type % 100 (`0x0046c30b..0x0046c3a1`) and allowlist only verified active
+        // combat styles (`-1 | 0 | 1 | 2`); passive (`3`), sit (`6`), item (`50`), and others fail.
+        let skill_supported = skill_def.is_some_and(|def| {
+            let type_mod = def.skill_type % 100;
+            matches!(type_mod, -1..=2)
+        });
+
+        let fallback_range = self
+            .sim
+            .world
+            .skills
+            .combat_row(skill_id)
+            .map_or(0, |row| row.use_range);
+        let level_valid = self
+            .sim
+            .world
+            .skills
+            .is_valid_skill_level(skill_id, skill_level);
+        // Skip VFS script I/O when validate_cast will reject before range/mana evaluation.
+        let (max_range_mps, mana_cost) = if actor_alive
+            && skill_def.is_some()
+            && level_valid
+            && learned_level.is_some()
+            && skill_supported
+        {
+            match self.sim.resolve_skill_level(skill_id, skill_level) {
+                Some(Ok(data)) => (
+                    data.attr_value("skill_use_range").unwrap_or(fallback_range),
+                    data.cost_mana(),
+                ),
+                _ => (fallback_range, 0),
+            }
+        } else {
+            (fallback_range, 0)
+        };
+
+        let (target_mps, target_alive, relation_allows_attack) = match target {
+            CastTarget::Entity(dw_id) => {
+                if let Some(target_key) = self.sim.world.get_by_dw_id(dw_id) {
+                    if let Some(target_entity) = self.sim.world.get(target_key) {
+                        let target_pos = target_entity.mps_pos();
+                        let alive =
+                            !matches!(target_entity.doing, NpcDoing::Death | NpcDoing::Corpse);
+                        // Client peace byte `KNpc+0x39a5` has no nonzero writer and stays 0
+                        // (`docs/evidence/task-36-peace-byte-writer-trace.md`).
+                        let relation_ctx = RelationContext {
+                            viewer_peace: Some(false),
+                            target_peace: Some(false),
+                            team_shortcut: None,
+                        };
+                        let outcome = self.sim.world.evaluate_relation(
+                            Some(local_key),
+                            Some(target_key),
+                            &relation_ctx,
+                        );
+                        (
+                            Some((target_pos.x, target_pos.y)),
+                            alive,
+                            matches!(outcome, RelationOutcome::Raw(RelationRaw(0x8))),
+                        )
+                    } else {
+                        (None, false, false)
+                    }
+                } else {
+                    (None, false, false)
+                }
+            }
+            CastTarget::GroundMps { .. } => (None, false, false),
+        };
+
+        let snap = CastSnapshot {
+            skill_id,
+            skill_level,
+            skill_supported,
+            target,
+            actor_mps: (actor_pos.x, actor_pos.y),
+            actor_alive,
+            // TODO(FEAT-13-05-MANA): populate from local player absolute MP once FEAT-14 tracks it.
+            actor_mana: None,
+            target_mps,
+            target_alive,
+            relation_allows_attack,
+            max_range_mps,
+            mana_cost,
+            current_tick: self.sim.loop_rate,
+        };
+
+        validate_cast(
+            &self.sim.world.skills,
+            &self.sim.world.local_skills,
+            &self.sim.world.cooldowns,
+            &self.sim.world.skill_mutex,
+            &snap,
+        )
     }
 }

@@ -12,6 +12,7 @@ thiserror = "2.0"
 tracing = "0.1"
 jx2-render = { path = "../jx2-render" }
 jx2-world = { path = "../jx2-world" }
+jx2-combat = { path = "../jx2-combat" }
 jx2-nav = { path = "../jx2-nav" }
 jx2-protocol = { path = "../jx2-protocol" }
 
