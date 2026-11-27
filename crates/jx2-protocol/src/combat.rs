@@ -574,3 +574,126 @@ impl DecodePacket for S2cPlayerPkSync {
         Ok(Self { sub_cmd, payload })
     }
 }
+
+/// Phase byte for `S2C_MissileSync` (`0x2b`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum MissileSyncPhase {
+    Fly = 1,
+    Collision = 2,
+    Vanish = 3,
+}
+
+impl TryFrom<u8> for MissileSyncPhase {
+    type Error = ProtocolError;
+
+    #[inline]
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            1 => Ok(Self::Fly),
+            2 => Ok(Self::Collision),
+            3 => Ok(Self::Vanish),
+            _ => Err(ProtocolError::InvalidField("invalid missile sync phase")),
+        }
+    }
+}
+
+/// Decodes the existing missile phase and removal messages. Legacy anchor: 0x004e5b60.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cMissileSync {
+    pub phase: MissileSyncPhase, // +1 u8
+    pub skill_level: u8,         // +2 u8
+    pub skill_id: u16,           // +3 u16 LE
+    pub mps_x: i32,              // +5 i32 LE
+    pub mps_y: i32,              // +9 i32 LE
+    pub missile_id: u32,         // +13 u32 LE
+    pub launcher_dw_id: u32,     // +17 u32 LE
+}
+
+impl S2cMissileSync {
+    pub const OPCODE: u8 = S2cOpcode::MissileSync as u8;
+    pub const PACKET_SIZE: usize = 21;
+}
+
+impl GamePacket for S2cMissileSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cMissileSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(self.phase as u8);
+        writer.write_u8(self.skill_level);
+        writer.write_u16_le(self.skill_id);
+        writer.write_i32_le(self.mps_x);
+        writer.write_i32_le(self.mps_y);
+        writer.write_u32_le(self.missile_id);
+        writer.write_u32_le(self.launcher_dw_id);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cMissileSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownS2cOpcode(op));
+        }
+        let phase = MissileSyncPhase::try_from(reader.read_u8()?)?;
+        let skill_level = reader.read_u8()?;
+        let skill_id = reader.read_u16_le()?;
+        let mps_x = reader.read_i32_le()?;
+        let mps_y = reader.read_i32_le()?;
+        let missile_id = reader.read_u32_le()?;
+        let launcher_dw_id = reader.read_u32_le()?;
+        Ok(Self {
+            phase,
+            skill_level,
+            skill_id,
+            mps_x,
+            mps_y,
+            missile_id,
+            launcher_dw_id,
+        })
+    }
+}
+
+/// Decodes missile removal message (`S2C_MissileRemove`, opcode `0x75`). Legacy anchor: 0x004e5d70.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cMissileRemove {
+    pub missile_id: u32, // +1 u32 LE
+}
+
+impl S2cMissileRemove {
+    pub const OPCODE: u8 = S2cOpcode::MissileRemove as u8;
+    pub const PACKET_SIZE: usize = 5;
+}
+
+impl GamePacket for S2cMissileRemove {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cMissileRemove {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.missile_id);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cMissileRemove {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownS2cOpcode(op));
+        }
+        let missile_id = reader.read_u32_le()?;
+        Ok(Self { missile_id })
+    }
+}

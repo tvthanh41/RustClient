@@ -2,8 +2,8 @@ use bytes::Bytes;
 
 use crate::codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 use crate::combat::{
-    C2sPkCommand, C2sSetQuickBar, S2cPlayerPkSync, S2cSkillExpSync, S2cSkillLevelSync,
-    S2cSkillModifierRecord,
+    C2sPkCommand, C2sSetQuickBar, S2cMissileRemove, S2cMissileSync, S2cPlayerPkSync,
+    S2cSkillExpSync, S2cSkillLevelSync, S2cSkillModifierRecord,
 };
 use crate::error::ProtocolError;
 use crate::item::{
@@ -76,6 +76,8 @@ pub enum ServerPacket {
     PlayerPkSync(S2cPlayerPkSync),
     NpcTagValueSync(S2cNpcTagValueSync),
     NpcTongSync(S2cNpcTongSync),
+    MissileSync(S2cMissileSync),
+    MissileRemove(S2cMissileRemove),
     /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
     RawUnknown {
         opcode: u8,
@@ -113,6 +115,8 @@ impl ServerPacket {
             Self::PlayerPkSync(p) => p.opcode(),
             Self::NpcTagValueSync(p) => p.opcode(),
             Self::NpcTongSync(p) => p.opcode(),
+            Self::MissileSync(p) => p.opcode(),
+            Self::MissileRemove(p) => p.opcode(),
             Self::RawUnknown { opcode, .. } => *opcode,
         }
     }
@@ -147,6 +151,8 @@ impl EncodePacket for ServerPacket {
             Self::PlayerPkSync(p) => p.encode(writer),
             Self::NpcTagValueSync(p) => p.encode(writer),
             Self::NpcTongSync(p) => p.encode(writer),
+            Self::MissileSync(p) => p.encode(writer),
+            Self::MissileRemove(p) => p.encode(writer),
             Self::RawUnknown { opcode, payload } => {
                 writer.write_u8(*opcode);
                 writer.write_bytes(payload);
@@ -321,10 +327,16 @@ impl ProtocolDispatcher {
             Ok(S2cOpcode::SkillModifierSync) => {
                 S2cSkillModifierRecord::decode(&mut reader).map(ServerPacket::SkillModifierSync)
             }
-            // TODO(FEAT-12-OBJECTS-MISSILES): Object and missile parsers deferred to FEAT-12.
+            // Routes missile messages through the normal server packet dispatcher. Legacy anchor: 0x004e18a3.
+            Ok(S2cOpcode::MissileSync) => {
+                S2cMissileSync::decode(&mut reader).map(ServerPacket::MissileSync)
+            }
+            Ok(S2cOpcode::MissileRemove) => {
+                S2cMissileRemove::decode(&mut reader).map(ServerPacket::MissileRemove)
+            }
+            // TODO(FEAT-12-OBJECTS-MISSILES): Object parsers deferred to FEAT-12.
             Ok(
-                S2cOpcode::MissileSync
-                | S2cOpcode::ObjAddSync
+                S2cOpcode::ObjAddSync
                 | S2cOpcode::ObjSyncState
                 | S2cOpcode::ObjSyncTrap
                 | S2cOpcode::ObjRemove,

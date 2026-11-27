@@ -706,11 +706,13 @@ fn object_missile_frames_are_tracked_not_misdecoded() {
 
     let mut dispatcher = ProtocolDispatcher::new();
 
-    // 0x2b MissileSync (21B) -> RawUnknown
-    let missile = vec![0x2bu8; 21];
+    // 0x2b MissileSync (21B) -> decoded as ServerPacket::MissileSync
+    let mut missile = vec![0u8; 21];
+    missile[0] = 0x2b;
+    missile[1] = 1; // MissileSyncPhase::Fly
     assert!(matches!(
         dispatcher.decode_s2c(&missile).unwrap(),
-        ServerPacket::RawUnknown { opcode: 0x2b, .. }
+        ServerPacket::MissileSync(_)
     ));
 
     // 0x2c ObjAddSync (40B variable, u32 w_len = 39 at +0x01) -> RawUnknown
@@ -743,7 +745,7 @@ fn object_missile_frames_are_tracked_not_misdecoded() {
         ServerPacket::RawUnknown { opcode: 0x2f, .. }
     ));
 
-    assert_eq!(dispatcher.stats().unknown_s2c_opcodes, 5);
+    assert_eq!(dispatcher.stats().unknown_s2c_opcodes, 4);
     assert_eq!(dispatcher.stats().error_count, 0);
 }
 
