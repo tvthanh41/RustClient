@@ -117,6 +117,20 @@ pub fn build_overhead(
     palette: &NameColorPalette,
     options: &OverheadDisplayOptions,
 ) -> Option<OverheadOverlayDescriptor> {
+    build_overhead_with_offset(world, target_key, camera, palette, options, (0.0, 0.0))
+}
+
+/// Builds the CPU overhead health-bar and text-stack descriptor for `target_key` with an
+/// additive visual-only MPS offset `(offset.0, offset.1)` (`0x004f7680..0x004faf47`).
+#[must_use]
+pub fn build_overhead_with_offset(
+    world: &WorldState,
+    target_key: EntityKey,
+    camera: &IsometricCamera,
+    palette: &NameColorPalette,
+    options: &OverheadDisplayOptions,
+    offset: (f32, f32),
+) -> Option<OverheadOverlayDescriptor> {
     match world.evaluate_visibility(target_key) {
         VisibilityOutcome::Decided(EntityVisibility { overhead: true, .. }) => {}
         _ => return None,
@@ -124,9 +138,19 @@ pub fn build_overhead(
 
     let entity = world.get(target_key)?;
     let mps = entity.mps_pos();
+    let dx = if offset.0.is_finite() {
+        offset.0.round() as i32
+    } else {
+        0
+    };
+    let dy = if offset.1.is_finite() {
+        offset.1.round() as i32
+    } else {
+        0
+    };
     let base_world = WorldMpsCoord::new(
-        mps.x,
-        mps.y,
+        mps.x.saturating_add(dx),
+        mps.y.saturating_add(dy),
         entity.map_z.saturating_add(entity.stature_offset),
     );
     let project = |z_off: i32| {

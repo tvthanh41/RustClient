@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 19 | 16 | 0 | 3 |
+| 19 | 17 | 0 | 2 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -56,5 +56,5 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | Task | Title | Depends on | Status |
 | :--- | :--- | :--- | :--- |
 | [TASK-12-05-01](Task-12-05-01.md) | Implement VisualPositionReconciler in jx2-nav | TASK-12-04 | [x] Completed |
-| [TASK-12-05-02](Task-12-05-02.md) | Emit ReconcileEvent in WorldSyncHandler and apply visual offsets in WorldRenderBridge | TASK-12-05-01 | [ ] Planned |
+| [TASK-12-05-02](Task-12-05-02.md) | Emit ReconcileEvent in WorldSyncHandler and apply visual offsets in WorldRenderBridge | TASK-12-05-01 | [x] Completed |
 | [TASK-12-05-03](Task-12-05-03.md) | Wire VisualPositionReconciler into GameSession and add end-to-end movement seam tests | TASK-12-05-02 | [ ] Planned |

@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use jx2_nav::VisualPositionReconciler;
 use jx2_protocol::npc::initial_doing_from_state_byte;
 use jx2_protocol::{C2sNpcRequest, ProtocolDispatcher, ServerPacket};
 use jx2_render::{CharacterBodyType, IsometricCamera};
@@ -175,5 +176,23 @@ impl WorldSimulation {
         self.render_bridge.advance_visuals(&self.world, frame_dt_ms);
         self.render_bridge
             .collect_scene(&self.world, camera, &self.palette, &self.overhead_options)
+    }
+
+    /// Advances visual playback once by `frame_dt_ms`, then collects a non-advancing `RenderFrame`
+    /// with per-entity visual reconciliation offsets applied. Does not step simulation or increment `loop_rate`.
+    pub fn render_snapshot_with_offsets(
+        &mut self,
+        camera: &IsometricCamera,
+        frame_dt_ms: f32,
+        reconciler: &VisualPositionReconciler,
+    ) -> RenderFrame {
+        self.render_bridge.advance_visuals(&self.world, frame_dt_ms);
+        self.render_bridge.collect_scene_with_offsets(
+            &self.world,
+            camera,
+            &self.palette,
+            &self.overhead_options,
+            reconciler,
+        )
     }
 }

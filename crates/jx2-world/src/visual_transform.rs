@@ -30,11 +30,30 @@ pub fn entity_world_mps(entity: &WorldEntity) -> WorldMpsCoord {
 #[inline]
 #[must_use]
 pub fn entity_world_transform(entity: &WorldEntity, scale_pct: f32) -> [[f32; 4]; 4] {
-    build_entity_world_transform(
+    entity_world_transform_with_offset(entity, scale_pct, (0.0, 0.0))
+}
+
+/// Builds the 4x4 Direct3D row-major world transform for `entity` at `scale_pct` with an
+/// additive visual-only MPS offset `(offset_x, offset_y)` (does not mutate `entity.spatial`).
+#[inline]
+#[must_use]
+pub fn entity_world_transform_with_offset(
+    entity: &WorldEntity,
+    scale_pct: f32,
+    offset: (f32, f32),
+) -> [[f32; 4]; 4] {
+    let mut mat = build_entity_world_transform(
         entity_world_mps(entity),
         dir64_to_yaw_radians(entity.dir),
         scale_pct,
-    )
+    );
+    if offset.0.is_finite() {
+        mat[3][0] += offset.0;
+    }
+    if offset.1.is_finite() {
+        mat[3][1] += offset.1;
+    }
+    mat
 }
 
 /// Propagates `transform` across all paperdoll parts and weapon sockets WITHOUT advancing `elapsed_ms`.

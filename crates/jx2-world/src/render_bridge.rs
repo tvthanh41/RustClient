@@ -7,8 +7,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use jx2_nav::VisualPositionReconciler;
 use jx2_render::{
-    calculate_isometric_sort_key_mps, BlendMode, CharacterBodyType, IsometricCamera, LogicalAction,
+    calculate_isometric_sort_key, BlendMode, CharacterBodyType, IsometricCamera, LogicalAction,
     Model3D, NpcResRegistry, PaperdollCharacter, SceneLayer, SceneQueue,
 };
 use jx2_vfs::VirtualFileSystem;
@@ -16,7 +17,9 @@ use jx2_vfs::VirtualFileSystem;
 use crate::action_duration::DurationPreparation;
 use crate::entity::{EntityKey, NpcKind, WorldEntity};
 use crate::error::WorldError;
-use crate::nameplate::{build_overhead, OverheadDisplayOptions, OverheadOverlayDescriptor};
+use crate::nameplate::{
+    build_overhead_with_offset, OverheadDisplayOptions, OverheadOverlayDescriptor,
+};
 use crate::overhead_color::NameColorPalette;
 use crate::player_visual::{
     build_player_visual, select_player_body, PlayerEquipmentNote, PlayerMountComposition,
@@ -30,7 +33,7 @@ use crate::visual_action::{
 };
 use crate::visual_resources::{load_npc_registry, NpcVisualCache};
 use crate::visual_transform::{
-    apply_paperdoll_world_transform, entity_world_mps, entity_world_transform,
+    apply_paperdoll_world_transform, entity_world_mps, entity_world_transform_with_offset,
 };
 use crate::visual_validation::pose_nonfinite_reason;
 use crate::world::WorldState;
@@ -390,6 +393,30 @@ impl WorldRenderBridge {
         palette: &NameColorPalette,
         options: &OverheadDisplayOptions,
     ) -> RenderFrame {
+        self.collect_scene_inner(world, camera, palette, options, None)
+    }
+
+    /// Reconciles active visuals and collects a depth-sorted [`RenderFrame`] with per-entity
+    /// visual reconciliation offsets applied without advancing time or mutating `WorldEntity.spatial`.
+    pub fn collect_scene_with_offsets(
+        &mut self,
+        world: &WorldState,
+        camera: &IsometricCamera,
+        palette: &NameColorPalette,
+        options: &OverheadDisplayOptions,
+        reconciler: &VisualPositionReconciler,
+    ) -> RenderFrame {
+        self.collect_scene_inner(world, camera, palette, options, Some(reconciler))
+    }
+
+    fn collect_scene_inner(
+        &mut self,
+        world: &WorldState,
+        camera: &IsometricCamera,
+        palette: &NameColorPalette,
+        options: &OverheadDisplayOptions,
+        reconciler: Option<&VisualPositionReconciler>,
+    ) -> RenderFrame {
         self.reconcile_active_entities(world);
 
         let mut scene = SceneQueue::new();
@@ -397,14 +424,19 @@ impl WorldRenderBridge {
         let tint = [1.0, 1.0, 1.0, 1.0];
 
         for (key, entity) in world.active_entities() {
+            let offset = reconciler.map_or((0.0, 0.0), |r| r.offset(entity.dw_id));
             if matches!(
                 world.evaluate_visibility(key),
                 VisibilityOutcome::Decided(EntityVisibility { model: true, .. })
             ) {
                 if let Some(instance) = self.visuals.get_mut(&key) {
                     let mps = entity_world_mps(entity);
-                    let sort_key = calculate_isometric_sort_key_mps(mps);
-                    let world_transform = entity_world_transform(entity, instance.scale_pct);
+                    let sort_key = calculate_isometric_sort_key(
+                        mps.y as f64 + f64::from(offset.1),
+                        mps.z as f64,
+                    );
+                    let world_transform =
+                        entity_world_transform_with_offset(entity, instance.scale_pct, offset);
                     let entity_id = u64::from(entity.dw_id);
 
                     match &mut instance.model {
@@ -434,7 +466,9 @@ impl WorldRenderBridge {
                 }
             }
 
-            if let Some(overlay) = build_overhead(world, key, camera, palette, options) {
+            if let Some(overlay) =
+                build_overhead_with_offset(world, key, camera, palette, options, offset)
+            {
                 overlays.push(overlay);
             }
         }

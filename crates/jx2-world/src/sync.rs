@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use jx2_nav::ReconcileEvent;
 use jx2_protocol::dispatcher::ServerPacket;
 use jx2_protocol::npc::{
     initial_doing_from_state_byte, C2sNpcRequest, NpcMinFlags, NpcNormalEquipRaw,
@@ -207,6 +208,7 @@ pub struct SyncStats {
 pub struct WorldSyncHandler {
     pending_requests: Vec<C2sNpcRequest>,
     request_cooldowns: HashMap<u32, u64>,
+    reconcile_events: Vec<ReconcileEvent>,
     pub stats: SyncStats,
 }
 
@@ -222,6 +224,7 @@ impl WorldSyncHandler {
         Self {
             pending_requests: Vec::new(),
             request_cooldowns: HashMap::new(),
+            reconcile_events: Vec::new(),
             stats: SyncStats::default(),
         }
     }
@@ -261,9 +264,16 @@ impl WorldSyncHandler {
         std::mem::take(&mut self.pending_requests)
     }
 
+    /// Returns and clears queued visual position reconciliation events (`0x25`, `0x22`, `0x29`, `0x27`).
+    pub fn take_reconcile_events(&mut self) -> Vec<ReconcileEvent> {
+        std::mem::take(&mut self.reconcile_events)
+    }
+
     /// `0x22` `S2C_SyncWorld`: resets entities, switches map, and stores weather.
     fn on_sync_world(&mut self, world: &mut WorldState, p: &S2cSyncWorld) {
         world.sync_world(p.subworld_id, p.region_id, p.weather);
+        self.reconcile_events.clear();
+        self.reconcile_events.push(ReconcileEvent::clear_all());
     }
 
     /// S2C 0x88: VA 0x004ed4a0 forwards ordered keys and signed value to VA 0x005b5290.
@@ -759,16 +769,33 @@ impl WorldSyncHandler {
             if let Some(entity) = world.get_mut(key) {
                 entity.entity_flags &= !0x10;
             }
+            self.reconcile_events.push(ReconcileEvent::hard_snap(
+                p.id,
+                (current_mps.x, current_mps.y),
+                (target.x, target.y),
+            ));
         } else if !is_local && delta > 50 && doing == NpcDoing::None {
             // `TODO(FEAT-11-05F)`: direct Run sync.
-            self.send(
+            if self.send(
                 world,
                 key,
                 NpcCommand::Walk {
                     target_mps_x: target.x,
                     target_mps_y: target.y,
                 },
-            );
+            ) {
+                self.reconcile_events.push(ReconcileEvent::smooth_drift(
+                    p.id,
+                    (current_mps.x, current_mps.y),
+                    (target.x, target.y),
+                ));
+            }
+        } else if is_local && delta > 0 {
+            self.reconcile_events.push(ReconcileEvent::smooth_drift(
+                p.id,
+                (current_mps.x, current_mps.y),
+                (target.x, target.y),
+            ));
         }
 
         // Alive-state discrepancy check.
@@ -1001,9 +1028,19 @@ impl WorldSyncHandler {
                 self.stats.updated += 1;
             }
             0x0e => {
+                let old_mps = world.get(key).map(WorldEntity::mps_pos);
                 let mps = WorldMpsCoord::new_2d(p.param1, p.param2);
                 match world.set_entity_mps_pos(key, mps) {
-                    Ok(()) => self.stats.updated += 1,
+                    Ok(()) => {
+                        self.stats.updated += 1;
+                        if let Some(old) = old_mps {
+                            self.reconcile_events.push(ReconcileEvent::hard_snap(
+                                p.id,
+                                (old.x, old.y),
+                                (mps.x, mps.y),
+                            ));
+                        }
+                    }
                     Err(error) => {
                         tracing::warn!(id = p.id, %error, "0x27 forced move rejected");
                     }
@@ -1221,6 +1258,7 @@ impl WorldSyncHandler {
     fn on_npc_remove_sync(&mut self, world: &mut WorldState, p: &S2cNpcRemoveSync) {
         if world.remove_remote_by_dw_id(p.id).is_some() {
             self.stats.removed += 1;
+            self.reconcile_events.push(ReconcileEvent::remove(p.id));
         }
     }
 
