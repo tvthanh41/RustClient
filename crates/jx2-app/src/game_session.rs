@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use jx2_nav::{
     has_direct_los, AStarPathfinder, AutoMoveAction, AutoMoveController, MoveBlockReason,
-    MoveEmitRequest, MovementCommandEmitter, NavError,
+    MoveEmitRequest, MovementCommandEmitter, NavError, VisualPositionReconciler,
 };
 use jx2_protocol::ClientPacket;
 use jx2_render::coords::{IsometricCamera, ScreenCoord};
@@ -30,6 +30,7 @@ pub struct GameSession {
     pub auto_move: AutoMoveController,
     pub astar: AStarPathfinder,
     pub cmd_emitter: MovementCommandEmitter,
+    pub reconciler: VisualPositionReconciler,
     outbound_packets: Vec<ClientPacket>,
     pending_waypoint_sync: Option<(i32, i32)>,
     last_automove_pos: Option<(i32, i32)>,
@@ -50,6 +51,7 @@ impl GameSession {
             auto_move: AutoMoveController::new(),
             astar: AStarPathfinder::new(),
             cmd_emitter: MovementCommandEmitter::new(),
+            reconciler: VisualPositionReconciler::new(),
             outbound_packets: Vec::new(),
             pending_waypoint_sync: None,
             last_automove_pos: None,
@@ -91,10 +93,35 @@ impl GameSession {
         self.automove_stuck_ticks = 0;
     }
 
-    /// Resets both auto-movement state and [`MovementCommandEmitter`] debounce/target history.
+    /// Resets both auto-movement state, [`MovementCommandEmitter`] debounce/target history,
+    /// and tracked [`VisualPositionReconciler`] offsets.
     pub fn reset_movement_state(&mut self) {
         self.cancel_automove();
         self.cmd_emitter.reset();
+        self.reconciler.clear_all();
+    }
+
+    /// Decodes and applies one S2C frame via `WorldSimulation::feed_network_frame` and
+    /// immediately applies any queued visual position reconciliation events.
+    pub fn feed_network_frame(&mut self, frame: &[u8]) -> bool {
+        let applied = self.sim.feed_network_frame(frame);
+        self.sync_reconciler_events();
+        applied
+    }
+
+    /// Drains queued `ReconcileEvent`s from `WorldSyncHandler` into `self.reconciler`.
+    pub fn sync_reconciler_events(&mut self) {
+        self.reconciler
+            .apply_events(self.sim.sync.take_reconcile_events());
+    }
+
+    /// Returns the entity's visually smoothed `(x, y)` MPS coordinates without mutating
+    /// authoritative `WorldEntity.spatial`, or `None` if `dw_id` is not present.
+    #[must_use]
+    pub fn visual_entity_mps(&self, dw_id: u32) -> Option<(f32, f32)> {
+        let key = self.sim.world.get_by_dw_id(dw_id)?;
+        let pos = self.sim.world.get(key)?.mps_pos();
+        Some(self.reconciler.visual_mps(dw_id, (pos.x, pos.y)))
     }
 
     /// Drains outbound [`WorldSimulation`] NPC requests and queued movement [`ClientPacket`]s.
@@ -196,12 +223,15 @@ impl GameSession {
     }
 
     fn step_and_render(&mut self, step: StepInfo, camera: &IsometricCamera) -> RenderFrame {
+        self.sync_reconciler_events();
         for _ in 0..step.ticks {
             self.sim.step_ticks(1);
             self.drive_automove_tick();
         }
         let frame_dt_ms = (step.frame_delta.as_secs_f32() * 1000.0).min(MAX_VISUAL_FRAME_DELTA_MS);
-        self.sim.render_snapshot(camera, frame_dt_ms)
+        self.reconciler.advance(frame_dt_ms);
+        self.sim
+            .render_snapshot_with_offsets(camera, frame_dt_ms, &self.reconciler)
     }
 
     fn sync_doing_with_run_mode(player: &mut WorldEntity) {
