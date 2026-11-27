@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 43 | 11 | 0 | 32 |
+| 43 | 12 | 0 | 31 |
 
 Counts include primary tasks and sub-tasks owned by this feature. Start with `TASK-13-01` and follow `Depends on` order. Each task requires review before the next starts.
 
@@ -59,7 +59,7 @@ Counts include primary tasks and sub-tasks owned by this feature. Start with `TA
 
 | Task | Title | Depends on | Status |
 | :--- | :--- | :--- | :--- |
-| [TASK-13-06-01](Task-13-06-01.md) | Add attack constructors and target decoders to C2sNpcCommandSync and S2cNpcCommandSync | TASK-13-05 | [ ] Planned |
+| [TASK-13-06-01](Task-13-06-01.md) | Add attack constructors and target decoders to C2sNpcCommandSync and S2cNpcCommandSync | TASK-13-05 | [x] Completed |
 | [TASK-13-06-02](Task-13-06-02.md) | Wire typed attack routing in jx2-world and GameSession::request_cast | TASK-13-06-01 | [ ] Planned |
 
 ## Task-13-07 sub-tasks

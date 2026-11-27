@@ -48,10 +48,10 @@ pub use item::{
 };
 pub use npc::{
     initial_doing_from_state_byte, C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNpcRequest,
-    NpcCommandKind, NpcMinFlags, NpcNormalEquipRaw, PackedNpcPosition, S2cCustomCampPairSync,
-    S2cNpcCommandSync, S2cNpcCustomCampSync, S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync,
-    S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync,
-    S2cNpcSyncWithoutPos, S2cNpcTagValueSync, S2cNpcTongSync, S2cSyncWorld,
+    DecodedAttackCommand, NpcCommandKind, NpcMinFlags, NpcNormalEquipRaw, PackedNpcPosition,
+    S2cCustomCampPairSync, S2cNpcCommandSync, S2cNpcCustomCampSync, S2cNpcDeathSync, S2cNpcMedSync,
+    S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync,
+    S2cNpcSyncWithoutPos, S2cNpcTagValueSync, S2cNpcTongSync, S2cSyncWorld, WireAttackTarget,
 };
 pub use opcode::{
     inspect_c2s_frame_len, inspect_s2c_frame_len, validate_c2s_frame, validate_s2c_frame,

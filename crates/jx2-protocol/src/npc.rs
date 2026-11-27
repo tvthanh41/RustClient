@@ -179,6 +179,37 @@ impl From<NpcCommandKind> for u8 {
     }
 }
 
+/// Target specification for queued attack commands (`C2S_NpcCommandSync` / `S2C_NpcCommandSync`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WireAttackTarget {
+    /// Target an NPC or entity by its stable ID (`param_x == -1`, `param_y = id as i32`).
+    EntityId(u32),
+    /// Target a world MPS coordinate (`param_x = x`, `param_y = y`).
+    GroundMps { x: i32, y: i32 },
+    /// Target a cursor/missile token (`param_x == -2`, `param_y = token`).
+    CursorToken(i32),
+}
+
+/// Decoded queued attack command from `C2sNpcCommandSync` (`0x23`) or `S2cNpcCommandSync` (`0x26`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DecodedAttackCommand {
+    pub cmd_kind: NpcCommandKind,
+    pub skill_id: u16,
+    pub skill_level: u8,
+    pub target: WireAttackTarget,
+    pub param4: i32,
+    pub param5: i32,
+}
+
+#[inline]
+const fn decode_attack_target(param_x: i32, param_y: i32) -> WireAttackTarget {
+    match param_x {
+        -1 => WireAttackTarget::EntityId(param_y as u32),
+        -2 => WireAttackTarget::CursorToken(param_y),
+        x => WireAttackTarget::GroundMps { x, y: param_y },
+    }
+}
+
 /// `C2S_NpcCommandSync` (`0x23`, 18 bytes for non-`Attack` / `wLength = 17`, or 26 bytes for `Attack` / `wLength = 25`).
 ///
 /// Lệnh di chuyển hoặc thi triển kỹ năng do Client gửi lên Server.
@@ -257,6 +288,48 @@ impl C2sNpcCommandSync {
         } else {
             Self::SHORT_PACKET_SIZE
         }
+    }
+
+    /// Builds the queued attack form of the existing NPC command packet. Legacy anchor: `0x005078d0`.
+    #[must_use]
+    pub const fn attack(
+        skill_id: u16,
+        skill_level: u8,
+        target: WireAttackTarget,
+        param4: i32,
+        param5: i32,
+    ) -> Self {
+        let (param_x, param_y) = match target {
+            WireAttackTarget::EntityId(id) => (-1, id as i32),
+            WireAttackTarget::CursorToken(tok) => (-2, tok),
+            WireAttackTarget::GroundMps { x, y } => (x, y),
+        };
+        let param_z = ((skill_level as i32) << 16) | (skill_id as i32);
+        Self::new(
+            NpcCommandKind::Attack,
+            param_x,
+            param_y,
+            param_z,
+            param4,
+            param5,
+        )
+    }
+
+    /// Decodes a queued `Attack` (`0x03`) command into typed skill, level, target, and tail parameters.
+    #[must_use]
+    pub const fn decode_attack(&self) -> Option<DecodedAttackCommand> {
+        if !matches!(self.cmd_kind, NpcCommandKind::Attack) {
+            return None;
+        }
+        let raw_z = self.param_z as u32;
+        Some(DecodedAttackCommand {
+            cmd_kind: self.cmd_kind,
+            skill_id: (raw_z & 0xFFFF) as u16,
+            skill_level: ((raw_z >> 16) & 0xFF) as u8,
+            target: decode_attack_target(self.param_x, self.param_y),
+            param4: self.param4,
+            param5: self.param5,
+        })
     }
 }
 
@@ -395,6 +468,32 @@ pub struct S2cNpcCommandSync {
     pub param_z: i32,
     pub extra: u8,
     pub skill_params: Option<(i32, i32)>,
+}
+
+impl S2cNpcCommandSync {
+    /// Decodes `Attack` (`0x03`), `Attack2` (`0x19`), and local `Walk` (`0x05`, `param_x == -1`,
+    /// level in bits `24..31` at `0x0049eced`).
+    #[must_use]
+    pub const fn decode_attack(&self) -> Option<DecodedAttackCommand> {
+        let raw_z = self.param_z as u32;
+        let skill_level = match self.cmd_kind {
+            NpcCommandKind::Attack | NpcCommandKind::Attack2 => ((raw_z >> 16) & 0xFF) as u8,
+            NpcCommandKind::Walk if self.param_x == -1 => ((raw_z >> 24) & 0xFF) as u8,
+            _ => return None,
+        };
+        let (param4, param5) = match self.skill_params {
+            Some((p4, p5)) => (p4, p5),
+            None => (0, 0),
+        };
+        Some(DecodedAttackCommand {
+            cmd_kind: self.cmd_kind,
+            skill_id: (raw_z & 0xFFFF) as u16,
+            skill_level,
+            target: decode_attack_target(self.param_x, self.param_y),
+            param4,
+            param5,
+        })
+    }
 }
 
 impl GamePacket for S2cNpcCommandSync {
