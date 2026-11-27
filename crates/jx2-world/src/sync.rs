@@ -253,6 +253,18 @@ impl WorldSyncHandler {
             ServerPacket::NpcCustomCampSync(p) => self.on_npc_custom_camp_sync(world, p),
             ServerPacket::TeamSync(p) => self.on_team_sync(world, p),
             ServerPacket::PlayerPkSync(p) => world.apply_player_pk_sync(p.sub_cmd, &p.payload),
+            ServerPacket::PlayerAttrSync(p) => {
+                if world.local_player.is_some() {
+                    if let Some((id, lvl)) = p.learned_skill_delta() {
+                        world.local_skills.apply_learned_level(id, lvl);
+                    }
+                }
+            }
+            ServerPacket::SkillModifierSync(rec) => {
+                if world.local_player.is_some() {
+                    world.local_skills.apply_modifier(*rec);
+                }
+            }
             ServerPacket::NpcTagValueSync(p) => self.on_npc_tag_value_sync(world, p),
             ServerPacket::NpcTongSync(p) => self.on_npc_tong_sync(world, p),
             _ => {}

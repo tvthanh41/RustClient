@@ -1,8 +1,10 @@
 pub mod data;
 pub mod error;
+pub mod roster;
 
 pub use data::{
     eval_link, resolve_level_from_script, CurveKind, CurvePoint, MagicFactorEntry, SkillCombatRow,
     SkillDef, SkillLevelData, SkillTable,
 };
 pub use error::CombatError;
+pub use roster::LocalSkillRoster;

@@ -58,6 +58,8 @@ pub struct WorldState {
     local_team: LocalTeamState,
     local_pk: LocalPkState,
     local_effect_state: LocalPlayerEffectState,
+    local_skills_owner: Option<u32>,
+    pub local_skills: jx2_combat::LocalSkillRoster,
     // Image-global table VA 0x00a64e8c: full-image query/update refs 0x00493a19/0x004ed4c4.
     // NPC removal resets entity input (0x00494682 -> 0x0048eec5), not this shared table.
     // Keep pairs across removal/0x22; Task 46 records the static lifecycle evidence and limits.
@@ -81,6 +83,8 @@ impl WorldState {
             local_team: LocalTeamState::Unowned,
             local_pk: LocalPkState::Unowned,
             local_effect_state: LocalPlayerEffectState::Unowned,
+            local_skills_owner: None,
+            local_skills: jx2_combat::LocalSkillRoster::default(),
             custom_camps: CustomCampTable::new(),
             obstacle_grid: None,
         }
@@ -615,10 +619,18 @@ impl WorldState {
         }
     }
 
+    fn reconcile_local_skills_owner(&mut self, owner_dw_id: Option<u32>) {
+        if owner_dw_id.is_none() || self.local_skills_owner != owner_dw_id {
+            self.local_skills.clear();
+        }
+        self.local_skills_owner = owner_dw_id;
+    }
+
     /// Binds the ordinary `0x23` local player counterpart (slot `1`, VA `0x004e2a90 -> 0x00495660`)
     /// after verifying live `key` matches `expected_dw_id`. Retains existing `local_team`,
-    /// `local_pk`, and `local_effect_state` only when owned by the same `expected_dw_id`; otherwise
-    /// initializes a confirmed-inactive roster, confirmed-zeroed PK state, and clear effect state.
+    /// `local_pk`, `local_effect_state`, and `local_skills` only when owned by the same
+    /// `expected_dw_id`; otherwise initializes a confirmed-inactive roster, confirmed-zeroed PK
+    /// state, clear effect state, and an empty `local_skills` roster.
     pub fn bind_local_player_counterpart(&mut self, key: EntityKey, expected_dw_id: u32) -> bool {
         let Some(entity) = self.entities.get(key) else {
             return false;
@@ -642,11 +654,12 @@ impl WorldState {
         if self.local_effect_state.owner_dw_id() != Some(expected_dw_id) {
             self.local_effect_state = LocalPlayerEffectState::new_clear(expected_dw_id);
         }
+        self.reconcile_local_skills_owner(Some(expected_dw_id));
         true
     }
 
-    /// Clears the live local counterpart binding (and optionally drops team/PK/effect ownership on
-    /// identity replacement or teardown).
+    /// Clears the live local counterpart binding (and optionally drops team/PK/effect/`local_skills`
+    /// ownership on identity replacement or teardown).
     pub fn unbind_local_player_counterpart(&mut self, clear_team: bool) {
         self.local_player = None;
         self.local_counterpart = None;
@@ -654,6 +667,7 @@ impl WorldState {
             self.local_team = LocalTeamState::Unowned;
             self.local_pk = LocalPkState::Unowned;
             self.local_effect_state = LocalPlayerEffectState::Unowned;
+            self.reconcile_local_skills_owner(None);
         }
     }
 
@@ -906,6 +920,7 @@ impl WorldState {
         self.verified_absent_counterparts.remove(&key);
         if Some(key) == self.local_player {
             self.local_player = None;
+            self.reconcile_local_skills_owner(None);
         }
         if self
             .local_counterpart
@@ -915,6 +930,7 @@ impl WorldState {
             self.local_team = LocalTeamState::Unowned;
             self.local_pk = LocalPkState::Unowned;
             self.local_effect_state = LocalPlayerEffectState::Unowned;
+            self.reconcile_local_skills_owner(None);
         }
         if let Some(entity) = self.entities.remove(key) {
             self.by_dw_id.remove(&entity.dw_id);
@@ -938,22 +954,22 @@ impl WorldState {
     /// Returns `false` (and leaves the previous designation untouched) when `key`
     /// does not belong to a live entity, preventing a dangling protection key.
     pub fn set_local_player(&mut self, key: EntityKey) -> bool {
-        if self.entities.contains_key(key) {
-            self.local_player = Some(key);
-            self.verified_absent_counterparts.remove(&key);
-            if self
-                .local_counterpart
-                .is_some_and(|cp| cp.entity_key != key)
-            {
-                self.local_counterpart = None;
-                self.local_team = LocalTeamState::Unowned;
-                self.local_pk = LocalPkState::Unowned;
-                self.local_effect_state = LocalPlayerEffectState::Unowned;
-            }
-            true
-        } else {
-            false
+        let Some(dw_id) = self.entities.get(key).map(|entity| entity.dw_id) else {
+            return false;
+        };
+        self.reconcile_local_skills_owner(Some(dw_id));
+        self.local_player = Some(key);
+        self.verified_absent_counterparts.remove(&key);
+        if self
+            .local_counterpart
+            .is_some_and(|cp| cp.entity_key != key)
+        {
+            self.local_counterpart = None;
+            self.local_team = LocalTeamState::Unowned;
+            self.local_pk = LocalPkState::Unowned;
+            self.local_effect_state = LocalPlayerEffectState::Unowned;
         }
+        true
     }
 
     /// Dispatches an [`NpcCommand`] to an entity, respecting authoritative state priority guards.
