@@ -4,7 +4,7 @@ use jx2_app::GameSession;
 use jx2_ui::render::append_solid_box;
 use jx2_ui::{
     parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, QuickBarHudModel,
-    RectI, UiTextCmd, WidgetFlags, WidgetId,
+    RectI, ScreenId, UiTextCmd, WidgetFlags, WidgetId,
 };
 
 pub(crate) const F5_SKILLS_HASH: u32 = 0x4A58_3505;
@@ -33,6 +33,20 @@ $Text=LEARNED SKILLS\n";
 
 pub(crate) fn skill_layout() -> LayoutDoc {
     parse_layout(F5_SKILLS_INI, F5_SKILLS_HASH)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PendingSkillDrag {
+    pub screen_id: ScreenId,
+    pub local_dw_id: u32,
+    pub skill_id: u16,
+    pub start: PointI,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct SkillUiState {
+    pub scroll_offset: usize,
+    pub pending_drag: Option<PendingSkillDrag>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +103,47 @@ pub(crate) fn visible_rows(
 pub(crate) fn slot_rects(viewport_height: i32) -> [RectI; 8] {
     let y = viewport_height.saturating_sub(52).max(0);
     std::array::from_fn(|col| RectI::new(16 + col as i32 * 44, y, 40, 40))
+}
+
+pub(crate) fn clipped_slot_rects(viewport: (i32, i32)) -> [RectI; 8] {
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    slot_rects(viewport.1).map(|rect| rect.intersect(&viewport_rect))
+}
+
+pub(crate) fn quickbar_slot_at(viewport: (i32, i32), pos: PointI) -> Option<u8> {
+    clipped_slot_rects(viewport)
+        .into_iter()
+        .position(|rect| !rect.is_empty() && rect.contains(pos))
+        .map(|col| col as u8)
+}
+
+pub(crate) fn local_player_dw_id(session: &GameSession) -> Option<u32> {
+    let key = session.sim.world.local_player?;
+    session.sim.world.get(key).map(|entity| entity.dw_id)
+}
+
+pub(crate) fn hit_f5_skill_row(
+    shell: &DawnUiShell,
+    session: &GameSession,
+    cursor: PointI,
+    scroll_offset: usize,
+) -> Option<(ScreenId, u16)> {
+    let screen = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|screen| screen.tree.hit_test(cursor).is_some())?;
+    if screen.hash != F5_SKILLS_HASH || !shell.accepts_input(screen.id) {
+        return None;
+    }
+    let root = screen.tree.widget(screen.root)?;
+    if root.flags.contains(WidgetFlags::HIDDEN) {
+        return None;
+    }
+    visible_rows(root.absolute, shell.viewport(), session, scroll_offset)
+        .into_iter()
+        .find(|row| row.scissor.contains(cursor))
+        .map(|row| (screen.id, row.skill_id))
 }
 
 pub(crate) fn draw_f5_overlay(
@@ -155,9 +210,9 @@ pub(crate) fn draw_quickbar_hud(viewport: (i32, i32), session: &GameSession) -> 
     let mut list = DrawList::default();
     let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
     let rects = slot_rects(viewport.1);
+    let clipped = clipped_slot_rects(viewport);
 
-    for rect in rects {
-        let scissor = rect.intersect(&viewport_rect);
+    for (rect, scissor) in rects.into_iter().zip(clipped) {
         if !scissor.is_empty() {
             append_solid_box(
                 &mut list,
@@ -190,7 +245,9 @@ pub(crate) fn draw_quickbar_hud(viewport: (i32, i32), session: &GameSession) -> 
         let Some(&rect) = rects.get(usize::from(view.col)) else {
             continue;
         };
-        let scissor = rect.intersect(&viewport_rect);
+        let Some(&scissor) = clipped.get(usize::from(view.col)) else {
+            continue;
+        };
         if scissor.is_empty() {
             continue;
         }

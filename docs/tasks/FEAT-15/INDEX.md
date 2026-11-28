@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 22 | 5 | 0 | 17 |
+| 22 | 6 | 0 | 16 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -11,7 +11,7 @@
 | [TASK-15-03](Task-15-03.md) | Open the system menu through the existing Esc dispatcher | [x] Completed | [TASK-15-02](Task-15-02.md) |
 | [TASK-15-04](Task-15-04.md) | Route F3 and F4 to the item controller | [x] Completed | [TASK-15-03](Task-15-03.md) |
 | [TASK-15-05](Task-15-05.md) | Render the F5 learned-skill panel and page-zero QuickBar HUD | [x] Completed | [TASK-15-04](Task-15-04.md) |
-| [TASK-15-06](Task-15-06.md) | Bind F5-to-QuickBar drag-drop and Escape arbitration | [ ] Planned | [TASK-15-05](Task-15-05.md) |
+| [TASK-15-06](Task-15-06.md) | Bind F5-to-QuickBar drag-drop and Escape arbitration | [x] Completed | [TASK-15-05](Task-15-05.md) |
 | [TASK-15-07](Task-15-07.md) | Show world positions in the minimap | [ ] Planned | [TASK-15-06](Task-15-06.md) |
 | [TASK-15-08](Task-15-08.md) | Connect the TAB map to same-map auto-move | [ ] Planned | [TASK-15-07](Task-15-07.md) |
 | [TASK-15-09](Task-15-09.md) | Fix password edit state and add the async Bishop auth session | [ ] Planned | [TASK-15-08](Task-15-08.md) |

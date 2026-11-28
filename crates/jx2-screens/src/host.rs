@@ -1,6 +1,6 @@
 mod skill_screen;
 
-use jx2_app::input::{InputEvent, InputPipeline, VirtualCanvas};
+use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::{
     CombatAction, CombatInputRouter, GameSession, ItemSessionSetupError, ShortcutProfile,
@@ -18,6 +18,7 @@ use jx2_ui::widgets::{MemoryClipboard, TextMetrics};
 use jx2_ui::{
     item_screen_layouts, parse_layout, DawnUiShell, DrawList, ItemScreenController,
     ItemScreenInput, LayoutDoc, LayoutLoader, PointI, ShellResult, UiAction, UiEvent,
+    DRAG_THRESHOLD,
 };
 use jx2_vfs::Vfs;
 use winit::event::WindowEvent;
@@ -118,7 +119,7 @@ struct WorldItems {
     router: CombatInputRouter,
     camera: IsometricCamera,
     tables: Option<ItemAttributeTables>,
-    skill_scroll_offset: usize,
+    skill_ui: skill_screen::SkillUiState,
 }
 
 pub struct ScreenHost {
@@ -158,7 +159,7 @@ impl ScreenHost {
             router,
             camera,
             tables,
-            skill_scroll_offset: 0,
+            skill_ui: skill_screen::SkillUiState::default(),
         });
         Ok(())
     }
@@ -248,6 +249,27 @@ impl ScreenHost {
                 is_repeat: false
             }
         );
+        if fresh_escape && !self.shell.has_focused_edit() {
+            if let Some(world) = self.world.as_mut() {
+                if self.shell.has_modal() {
+                    world.skill_ui.pending_drag = None;
+                } else if let Some(pending) = world.skill_ui.pending_drag.take() {
+                    if let Some(screen) = self
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|screen| screen.id == pending.screen_id)
+                    {
+                        screen.tree.cancel_drag_and_capture();
+                    }
+                    return ShellResult {
+                        consumed: true,
+                        redraw: true,
+                        ..ShellResult::default()
+                    };
+                }
+            }
+        }
         let stack_was_empty = self.shell.screens().is_empty();
         let mut result = if let Some(world) = self.world.as_mut() {
             world.controller.handle_input(
@@ -323,7 +345,7 @@ impl ScreenHost {
             if result.closed == Some(skill_screen::F5_SKILLS_HASH)
                 || result.opened == Some(skill_screen::F5_SKILLS_HASH)
             {
-                world.skill_scroll_offset = 0;
+                world.skill_ui.scroll_offset = 0;
             }
             if let InputEvent::MouseWheel { delta_y, .. } = event {
                 if skill_screen::handle_f5_scroll(
@@ -331,11 +353,91 @@ impl ScreenHost {
                     &world.session,
                     self.last_cursor,
                     *delta_y,
-                    &mut world.skill_scroll_offset,
+                    &mut world.skill_ui.scroll_offset,
                 ) {
                     result.consumed = true;
                     result.redraw = true;
                 }
+            }
+
+            if matches!(event, InputEvent::WindowFocusChanged(false))
+                || result.closed == Some(skill_screen::F5_SKILLS_HASH)
+                || !self
+                    .shell
+                    .screens()
+                    .iter()
+                    .any(|screen| screen.hash == skill_screen::F5_SKILLS_HASH)
+            {
+                world.skill_ui.pending_drag = None;
+            }
+
+            match event {
+                InputEvent::MouseDown {
+                    button: MouseButton::Left,
+                    ..
+                } => {
+                    world.skill_ui.pending_drag = None;
+                    if let Some(local_dw_id) = skill_screen::local_player_dw_id(&world.session) {
+                        if let Some((screen_id, skill_id)) = skill_screen::hit_f5_skill_row(
+                            &self.shell,
+                            &world.session,
+                            self.last_cursor,
+                            world.skill_ui.scroll_offset,
+                        ) {
+                            world.skill_ui.pending_drag = Some(skill_screen::PendingSkillDrag {
+                                screen_id,
+                                local_dw_id,
+                                skill_id,
+                                start: self.last_cursor,
+                            });
+                            result.consumed = true;
+                        }
+                    }
+                }
+                InputEvent::MouseUp {
+                    button: MouseButton::Left,
+                    ..
+                } => {
+                    if let Some(pending) = world.skill_ui.pending_drag.take() {
+                        result.consumed = true;
+                        let dragged = (self.last_cursor.x - pending.start.x).abs()
+                            >= DRAG_THRESHOLD
+                            || (self.last_cursor.y - pending.start.y).abs() >= DRAG_THRESHOLD;
+                        if dragged
+                            && self.shell.accepts_input(pending.screen_id)
+                            && !self.shell.has_modal()
+                            && skill_screen::local_player_dw_id(&world.session)
+                                == Some(pending.local_dw_id)
+                            && world
+                                .session
+                                .sim
+                                .world
+                                .local_skills
+                                .base_level(pending.skill_id)
+                                .is_some()
+                            && !self.shell.is_input_consumed_at(self.last_cursor)
+                        {
+                            if let Some(col) = skill_screen::quickbar_slot_at(
+                                self.shell.viewport(),
+                                self.last_cursor,
+                            ) {
+                                let _ = world.session.assign_quickbar(
+                                    0,
+                                    col,
+                                    4,
+                                    0,
+                                    i32::from(pending.skill_id),
+                                );
+                                result.redraw = true;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+
+            if self.shell.has_modal() {
+                world.skill_ui.pending_drag = None;
             }
         }
 
@@ -372,7 +474,7 @@ impl ScreenHost {
                             part,
                             viewport,
                             &world.session,
-                            world.skill_scroll_offset,
+                            world.skill_ui.scroll_offset,
                         );
                     }
                 },

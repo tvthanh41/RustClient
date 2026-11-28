@@ -1,12 +1,12 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use jx2_app::input::InputEvent;
+use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::GameSession;
 use jx2_protocol::npc::S2cSyncWorld;
 use jx2_protocol::player::{MoneyCandidate, RoleSex, S2cPlayerNormalSync};
-use jx2_protocol::{ProtocolDispatcher, ServerPacket};
+use jx2_protocol::{C2sSetQuickBar, ClientPacket, ProtocolDispatcher, ServerPacket};
 use jx2_screens::host::{world_item_layouts, ScreenHost};
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{DawnUiShell, DrawItem, LayoutLoader, RectI, SpriteKey};
@@ -149,6 +149,37 @@ fn feed_learned_skill_raw(host: &mut ScreenHost, skill_id: u16, level: u16) {
 
 fn key_down(code: KeyCode, is_repeat: bool) -> InputEvent {
     InputEvent::KeyDown { code, is_repeat }
+}
+
+fn mouse_down(pos: (f32, f32)) -> InputEvent {
+    InputEvent::MouseDown {
+        button: MouseButton::Left,
+        logical: pos,
+    }
+}
+
+fn mouse_up(pos: (f32, f32)) -> InputEvent {
+    InputEvent::MouseUp {
+        button: MouseButton::Left,
+        logical: pos,
+    }
+}
+
+fn drag_left(
+    host: &mut ScreenHost,
+    from: (f32, f32),
+    to: (f32, f32),
+    now_ms: u32,
+    metrics: &FixedMetrics,
+) {
+    let _ = host.handle_input(&mouse_down(from), now_ms, metrics);
+    let _ = host.handle_input(&mouse_up(to), now_ms + 10, metrics);
+}
+
+fn drain_packets(host: &mut ScreenHost) -> Vec<ClientPacket> {
+    host.world_session_mut()
+        .expect("world session must be attached")
+        .drain_outbound_packets()
 }
 
 #[test]
@@ -385,5 +416,167 @@ fn f5_escape_close_resets_scroll_offset_on_reopen() {
             .texts()
             .any(|t| t.text.starts_with("SKILL 50 LV 3")),
         "expected SKILL 50 to be scrolled off after Escape close + F5 reopen"
+    );
+}
+
+#[test]
+fn f5_drop_assigns_only_a_learned_skill() {
+    let vfs = item_vfs();
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    // 1. Valid drop: skill 42 level 3 from F5 row 0 to QuickBar page 0 col 2.
+    let mut host = world_host(&vfs, make_shell());
+    bind_local_player(&mut host);
+    feed_learned_skill_raw(&mut host, 42, 3);
+    let _ = drain_packets(&mut host);
+
+    let open_res = host.handle_input(&key_down(KeyCode::F5, false), 10, &metrics);
+    assert_eq!(open_res.opened, Some(F5_SKILLS_HASH));
+
+    drag_left(&mut host, (360.0, 138.0), (124.0, 568.0), 20, &metrics);
+    let packets = drain_packets(&mut host);
+    assert_eq!(packets.len(), 1);
+    let encoded = dispatcher
+        .encode_c2s(&packets[0])
+        .expect("C2sSetQuickBar must encode cleanly");
+    assert_eq!(encoded.as_ref(), &[0x29, 0x82, 0, 0, 0, 42, 0, 0, 0]);
+
+    {
+        let session = host.world_session_mut().unwrap();
+        let views = session.quickbar_page_views(0);
+        let entry = views[2].entry.expect("QuickBar col 2 must be assigned");
+        assert_eq!(
+            (entry.entry_type, entry.sub_param, entry.entry_id),
+            (4, 0, 42)
+        );
+    }
+    let hud_draw = host.draw_list(30, &metrics);
+    assert!(
+        hud_draw
+            .texts()
+            .any(|t| t.text.as_ref() == "42" && t.rect == RectI::new(104, 548, 40, 40)),
+        "QuickBar page 0 col 2 must display skill 42"
+    );
+
+    // 2. Gap & outside HUD rejections emit 0 packets.
+    drag_left(&mut host, (360.0, 138.0), (102.0, 568.0), 40, &metrics);
+    assert!(drain_packets(&mut host).is_empty());
+    drag_left(&mut host, (360.0, 138.0), (124.0, 540.0), 60, &metrics);
+    assert!(drain_packets(&mut host).is_empty());
+
+    // 3. Stale skill rejection: press row, unlearn skill 42, release on QuickBar col 2.
+    let _ = host.handle_input(&mouse_down((360.0, 138.0)), 80, &metrics);
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&[0x32, 3, 42, 0, 0, 0]));
+    let _ = host.handle_input(&mouse_up((124.0, 568.0)), 90, &metrics);
+    assert!(drain_packets(&mut host).is_empty());
+    let after_unlearn = host.draw_list(90, &metrics);
+    assert!(!after_unlearn
+        .texts()
+        .any(|t| t.text.starts_with("SKILL 42")));
+
+    // 4. Escape cancel clears capture without closing F5, then second Escape closes F5.
+    feed_learned_skill_raw(&mut host, 42, 3);
+    let _ = drain_packets(&mut host);
+    let _ = host.handle_input(&mouse_down((360.0, 138.0)), 100, &metrics);
+    assert!(host.shell().screens()[0].tree.captured().is_some());
+    assert!(host.shell().screens()[0].tree.pressed().is_some());
+    let cancel_esc = host.handle_input(&key_down(KeyCode::Escape, false), 110, &metrics);
+    assert!(cancel_esc.consumed);
+    assert!(cancel_esc.redraw);
+    assert_eq!(cancel_esc.closed, None);
+    assert_eq!(host.shell().screens().len(), 1);
+    assert_eq!(host.shell().screens()[0].hash, F5_SKILLS_HASH);
+    assert_eq!(host.shell().screens()[0].tree.captured(), None);
+    assert_eq!(host.shell().screens()[0].tree.pressed(), None);
+
+    let release = host.handle_input(&mouse_up((124.0, 568.0)), 120, &metrics);
+    assert!(!release.consumed);
+    assert!(drain_packets(&mut host).is_empty());
+    assert_eq!(host.shell().screens().len(), 1);
+
+    let close_esc = host.handle_input(&key_down(KeyCode::Escape, false), 130, &metrics);
+    assert_eq!(close_esc.closed, Some(F5_SKILLS_HASH));
+    assert!(host.shell().screens().is_empty());
+
+    // Re-open F5 and verify a second fresh Escape closes it even before mouse_up arrives.
+    let reopen_res = host.handle_input(&key_down(KeyCode::F5, false), 132, &metrics);
+    assert_eq!(reopen_res.opened, Some(F5_SKILLS_HASH));
+    let _ = host.handle_input(&mouse_down((360.0, 138.0)), 134, &metrics);
+    assert!(host.shell().screens()[0].tree.captured().is_some());
+    let cancel_esc_2 = host.handle_input(&key_down(KeyCode::Escape, false), 136, &metrics);
+    assert!(cancel_esc_2.consumed);
+    assert_eq!(cancel_esc_2.closed, None);
+    assert_eq!(host.shell().screens()[0].tree.captured(), None);
+    assert_eq!(host.shell().screens()[0].tree.pressed(), None);
+    let immediate_close_esc = host.handle_input(&key_down(KeyCode::Escape, false), 137, &metrics);
+    assert_eq!(immediate_close_esc.closed, Some(F5_SKILLS_HASH));
+    assert!(host.shell().screens().is_empty());
+    let late_release = host.handle_input(&mouse_up((124.0, 568.0)), 138, &metrics);
+    assert!(!late_release.consumed);
+    assert!(drain_packets(&mut host).is_empty());
+
+    // 5. Modal rejection: SYSTEM_MENU_HASH open modally over F5 blocks drag-drop.
+    let mut modal_shell = make_shell();
+    assert!(modal_shell.open(F5_SKILLS_HASH));
+    assert!(modal_shell.open_modal(SYSTEM_MENU_HASH));
+    let mut modal_host = world_host(&vfs, modal_shell);
+    bind_local_player(&mut modal_host);
+    feed_learned_skill_raw(&mut modal_host, 42, 3);
+    let _ = drain_packets(&mut modal_host);
+
+    drag_left(
+        &mut modal_host,
+        (360.0, 138.0),
+        (124.0, 568.0),
+        140,
+        &metrics,
+    );
+    assert!(drain_packets(&mut modal_host).is_empty());
+
+    // 6. Scrolled row drag: skills 42..=50, wheel down 1 step, drag row 0 -> entry_id == 43.
+    let mut scroll_host = world_host(&vfs, make_shell());
+    bind_local_player(&mut scroll_host);
+    for id in 42u16..=50 {
+        feed_learned_skill_raw(&mut scroll_host, id, 3);
+    }
+    let _ = drain_packets(&mut scroll_host);
+    let open_scroll = scroll_host.handle_input(&key_down(KeyCode::F5, false), 160, &metrics);
+    assert_eq!(open_scroll.opened, Some(F5_SKILLS_HASH));
+
+    let _ = scroll_host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (360.0, 138.0),
+            logical: (360.0, 138.0),
+        },
+        170,
+        &metrics,
+    );
+    let wheel_res = scroll_host.handle_input(
+        &InputEvent::MouseWheel {
+            delta_x: 0.0,
+            delta_y: -1.0,
+        },
+        180,
+        &metrics,
+    );
+    assert!(wheel_res.consumed);
+
+    drag_left(
+        &mut scroll_host,
+        (360.0, 138.0),
+        (124.0, 568.0),
+        190,
+        &metrics,
+    );
+    let scroll_packets = drain_packets(&mut scroll_host);
+    assert_eq!(
+        scroll_packets,
+        vec![ClientPacket::SetQuickBar(C2sSetQuickBar::new(
+            2, 0, 4, 0, 43
+        ))]
     );
 }
