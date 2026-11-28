@@ -792,3 +792,74 @@ impl DecodePacket for S2cCombatStatus {
         })
     }
 }
+
+/// Decodes the numeric combat feedback payload without modifying entity health. Legacy anchor: 0x004eabe0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cCombatFeedback {
+    pub opcode: u8,        // 0x35, 0x36, or 0x37
+    pub target_dw_id: u32, // +1 u32 LE
+    pub amount: i32,       // +5 i32 LE
+    pub raw_kind: u8,      // +9 u8 (preserved losslessly for 0x37 round-trips)
+}
+
+impl S2cCombatFeedback {
+    pub const HIT_OPCODE: u8 = S2cOpcode::CombatFeedbackHit as u8;
+    pub const POPUP_OPCODE: u8 = S2cOpcode::CombatFeedbackPopup as u8;
+    pub const EXP_OPCODE: u8 = S2cOpcode::CombatFeedbackExp as u8;
+    pub const PACKET_SIZE: usize = 10;
+
+    /// Returns `5` (experience) when `opcode == 0x37` (`0x004ead00`), else `self.raw_kind`.
+    #[must_use]
+    pub const fn effective_kind(&self) -> u8 {
+        if self.opcode == Self::EXP_OPCODE {
+            5
+        } else {
+            self.raw_kind
+        }
+    }
+
+    const fn is_valid_opcode(opcode: u8) -> bool {
+        matches!(
+            opcode,
+            Self::HIT_OPCODE | Self::POPUP_OPCODE | Self::EXP_OPCODE
+        )
+    }
+}
+
+impl GamePacket for S2cCombatFeedback {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        self.opcode
+    }
+}
+
+impl EncodePacket for S2cCombatFeedback {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        if !Self::is_valid_opcode(self.opcode) {
+            return Err(ProtocolError::UnknownS2cOpcode(self.opcode));
+        }
+        writer.write_u8(self.opcode);
+        writer.write_u32_le(self.target_dw_id);
+        writer.write_i32_le(self.amount);
+        writer.write_u8(self.raw_kind);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cCombatFeedback {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let opcode = reader.read_u8()?;
+        if !Self::is_valid_opcode(opcode) {
+            return Err(ProtocolError::UnknownS2cOpcode(opcode));
+        }
+        let target_dw_id = reader.read_u32_le()?;
+        let amount = reader.read_i32_le()?;
+        let raw_kind = reader.read_u8()?;
+        Ok(Self {
+            opcode,
+            target_dw_id,
+            amount,
+            raw_kind,
+        })
+    }
+}

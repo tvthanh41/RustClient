@@ -2,8 +2,8 @@ use bytes::Bytes;
 
 use crate::codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 use crate::combat::{
-    C2sPkCommand, C2sSetQuickBar, S2cCombatStatus, S2cMissileRemove, S2cMissileSync,
-    S2cPlayerPkSync, S2cSkillExpSync, S2cSkillLevelSync, S2cSkillModifierRecord,
+    C2sPkCommand, C2sSetQuickBar, S2cCombatFeedback, S2cCombatStatus, S2cMissileRemove,
+    S2cMissileSync, S2cPlayerPkSync, S2cSkillExpSync, S2cSkillLevelSync, S2cSkillModifierRecord,
 };
 use crate::error::ProtocolError;
 use crate::item::{
@@ -79,6 +79,7 @@ pub enum ServerPacket {
     MissileSync(S2cMissileSync),
     MissileRemove(S2cMissileRemove),
     CombatStatus(S2cCombatStatus),
+    CombatFeedback(S2cCombatFeedback),
     /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
     RawUnknown {
         opcode: u8,
@@ -119,6 +120,7 @@ impl ServerPacket {
             Self::MissileSync(p) => p.opcode(),
             Self::MissileRemove(p) => p.opcode(),
             Self::CombatStatus(p) => p.opcode(),
+            Self::CombatFeedback(p) => p.opcode(),
             Self::RawUnknown { opcode, .. } => *opcode,
         }
     }
@@ -156,6 +158,7 @@ impl EncodePacket for ServerPacket {
             Self::MissileSync(p) => p.encode(writer),
             Self::MissileRemove(p) => p.encode(writer),
             Self::CombatStatus(p) => p.encode(writer),
+            Self::CombatFeedback(p) => p.encode(writer),
             Self::RawUnknown { opcode, payload } => {
                 writer.write_u8(*opcode);
                 writer.write_bytes(payload);
@@ -342,6 +345,11 @@ impl ProtocolDispatcher {
                 | S2cOpcode::CombatStatusWithParam
                 | S2cOpcode::CombatStatusWithTail,
             ) => S2cCombatStatus::decode(&mut reader).map(ServerPacket::CombatStatus),
+            Ok(
+                S2cOpcode::CombatFeedbackHit
+                | S2cOpcode::CombatFeedbackPopup
+                | S2cOpcode::CombatFeedbackExp,
+            ) => S2cCombatFeedback::decode(&mut reader).map(ServerPacket::CombatFeedback),
             // TODO(FEAT-12-OBJECTS-MISSILES): Object parsers deferred to FEAT-12.
             Ok(
                 S2cOpcode::ObjAddSync
