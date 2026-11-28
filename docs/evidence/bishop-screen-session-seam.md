@@ -4,7 +4,7 @@
 - **Date:** 2026-11-28
 - **Confidence:** observed for the codec source, example flow, and fixture test results. Live UI and server responses were unobserved during this research.
 - **Reproduce:** cargo test -p jx2-protocol bishop
-- **Used by:** [TASK-15-09](../tasks/FEAT-15/Task-15-09.md), [TASK-15-10](../tasks/FEAT-15/Task-15-10.md), [TASK-15-11](../tasks/FEAT-15/Task-15-11.md), [TASK-15-12](../tasks/FEAT-15/Task-15-12.md), [TASK-15-13](../tasks/FEAT-15/Task-15-13.md)
+- **Used by:** [TASK-15-09](../tasks/FEAT-15/Task-15-09.md), [TASK-15-10](../tasks/FEAT-15/Task-15-10.md), [TASK-15-11](../tasks/FEAT-15/Task-15-11.md), [TASK-15-12-01](../tasks/FEAT-15/Task-15-12-01.md), [TASK-15-12-02](../tasks/FEAT-15/Task-15-12-02.md), [TASK-15-13](../tasks/FEAT-15/Task-15-13.md)
 
 | ID | Source location | Observation |
 | --- | --- | --- |

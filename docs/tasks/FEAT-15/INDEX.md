@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 22 | 11 | 0 | 11 |
+| 24 | 11 | 0 | 13 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -17,9 +17,11 @@
 | [TASK-15-09](Task-15-09.md) | Fix password edit state and add the async Bishop auth session | [x] Completed | [TASK-15-08](Task-15-08.md) |
 | [TASK-15-10](Task-15-10.md) | Build the realm selection and sign-in screen in ScreenHost | [x] Completed | [TASK-15-09](Task-15-09.md) |
 | [TASK-15-11](Task-15-11.md) | Add Bishop role selection and EnterGame flow | [x] Completed | [TASK-15-10](Task-15-10.md) |
-| [TASK-15-12](Task-15-12.md) | Connect the 2021 GameServer transport and live world host loop | [ ] Planned | [TASK-15-11](Task-15-11.md) |
-| [TASK-15-13](Task-15-13.md) | Create a role through the verified Bishop request | [ ] Planned | [TASK-15-12](Task-15-12.md) |
-| [TASK-15-14](Task-15-14.md) | Apply window and audio options from the system menu | [ ] Planned | [TASK-15-13](Task-15-13.md) |
+| [TASK-15-12-01](Task-15-12-01.md) | Implement 2021 GameServer async transport (`GameServerTransport`) | [ ] Planned | [TASK-15-11](Task-15-11.md) |
+| [TASK-15-12-02](Task-15-12-02.md) | Wire GameServer world handoff, packet pump, and `main.rs` bootstrap | [ ] Planned | [TASK-15-12-01](Task-15-12-01.md) |
+| [TASK-15-13](Task-15-13.md) | Create a role through the verified Bishop request | [ ] Planned | [TASK-15-12-02](Task-15-12-02.md) |
+| [TASK-15-14-01](Task-15-14-01.md) | Add `SettingsSink`, `LiveSettingsSink`, and `OptionsScreen` model | [ ] Planned | [TASK-15-13](Task-15-13.md) |
+| [TASK-15-14-02](Task-15-14-02.md) | Wire system menu Options/Exit into `ScreenHost` and `main.rs` | [ ] Planned | [TASK-15-14-01](Task-15-14-01.md) |
 | [TASK-15-15](Task-15-15.md) | Establish the F11 quest log contract *(RE)* | [ ] Planned | — |
 | [TASK-15-16](Task-15-16.md) | Establish the chat panel contract *(RE)* | [ ] Planned | — |
 | [TASK-15-17](Task-15-17.md) | Establish the party and guild screen contracts *(RE)* | [ ] Planned | — |
