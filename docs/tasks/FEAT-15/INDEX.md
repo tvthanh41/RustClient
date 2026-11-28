@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 22 | 8 | 0 | 14 |
+| 22 | 9 | 0 | 13 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -14,7 +14,7 @@
 | [TASK-15-06](Task-15-06.md) | Bind F5-to-QuickBar drag-drop and Escape arbitration | [x] Completed | [TASK-15-05](Task-15-05.md) |
 | [TASK-15-07](Task-15-07.md) | Show world positions in the minimap | [x] Completed | [TASK-15-06](Task-15-06.md) |
 | [TASK-15-08](Task-15-08.md) | Connect the TAB map to same-map auto-move | [x] Completed | [TASK-15-07](Task-15-07.md) |
-| [TASK-15-09](Task-15-09.md) | Fix password edit state and add the async Bishop auth session | [ ] Planned | [TASK-15-08](Task-15-08.md) |
+| [TASK-15-09](Task-15-09.md) | Fix password edit state and add the async Bishop auth session | [x] Completed | [TASK-15-08](Task-15-08.md) |
 | [TASK-15-10](Task-15-10.md) | Build the realm selection and sign-in screen in ScreenHost | [ ] Planned | [TASK-15-09](Task-15-09.md) |
 | [TASK-15-11](Task-15-11.md) | Add Bishop role selection and EnterGame flow | [ ] Planned | [TASK-15-10](Task-15-10.md) |
 | [TASK-15-12](Task-15-12.md) | Connect the 2021 GameServer transport and live world host loop | [ ] Planned | [TASK-15-11](Task-15-11.md) |

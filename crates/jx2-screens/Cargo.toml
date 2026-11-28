@@ -7,16 +7,19 @@ license.workspace = true
 description = "Headless screen host and KUi screens for JX2 Client"
 
 [dependencies]
+bytes = "1"
 jx2-app = { path = "../jx2-app" }
 jx2-item = { path = "../jx2-item" }
+jx2-net = { path = "../jx2-net" }
+jx2-protocol = { path = "../jx2-protocol" }
 jx2-render = { path = "../jx2-render" }
 jx2-text = { path = "../jx2-text" }
 jx2-ui = { path = "../jx2-ui" }
 jx2-vfs = { path = "../jx2-vfs" }
 jx2-world = { path = "../jx2-world" }
+tokio = { version = "1.41", features = ["net", "rt", "rt-multi-thread", "sync", "time", "io-util"] }
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 wgpu = "30.0.1"
 
 [dev-dependencies]
 jx2-nav = { path = "../jx2-nav" }
-jx2-protocol = { path = "../jx2-protocol" }

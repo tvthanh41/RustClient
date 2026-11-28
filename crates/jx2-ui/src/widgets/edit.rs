@@ -12,6 +12,7 @@
 //! `Type=2` (2/4 section `WndEdit` thật) **chưa rõ ngữ nghĩa**. Ở đây `Type=1` là số,
 //! `Type=2` và mọi giá trị khác được xử lý như `Any` (không lọc) — không tự bịa quy tắc.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use jx2_app::keycodes::KeyCode;
@@ -466,6 +467,7 @@ pub struct EditInteraction {
     state: EditText,
     spec: Option<EditSpec>,
     blink: CaretBlink,
+    stored_values: HashMap<WidgetId, String>,
 }
 
 impl Default for EditInteraction {
@@ -482,6 +484,7 @@ impl EditInteraction {
             state: EditText::default(),
             spec: None,
             blink: CaretBlink::default(),
+            stored_values: HashMap::new(),
         }
     }
 
@@ -505,6 +508,33 @@ impl EditInteraction {
         self.focused.is_some() && self.blink.visible(now_ms)
     }
 
+    /// Returns the unmasked text value for `id`.
+    pub fn value(&self, tree: &UiTree, id: WidgetId) -> String {
+        if self.focused == Some(id) {
+            return self.state.text();
+        }
+        if let Some(stored) = self.stored_values.get(&id) {
+            return stored.clone();
+        }
+        tree.widget(id)
+            .and_then(edit_spec)
+            .map(|spec| spec.initial.to_string())
+            .unwrap_or_default()
+    }
+
+    /// Clears stored, active, and displayed text for `id`.
+    pub fn clear_widget(&mut self, tree: &mut UiTree, id: WidgetId) {
+        self.stored_values.remove(&id);
+        if self.focused == Some(id) {
+            self.state.set_text("");
+        }
+        if let Some(widget) = tree.widget_mut(id) {
+            widget
+                .props
+                .insert("$Text", crate::layout::RawValue::text(""));
+        }
+    }
+
     /// Focus vào một ô nhập (nạp nội dung hiện có trong cây).
     pub fn focus(&mut self, tree: &mut UiTree, id: WidgetId, now_ms: u32) -> bool {
         let Some(widget) = tree.widget(id) else {
@@ -513,7 +543,12 @@ impl EditInteraction {
         let Some(spec) = edit_spec(widget) else {
             return false;
         };
-        self.state = EditText::new(&spec.initial, spec.max_len, spec.password);
+        let initial = self
+            .stored_values
+            .get(&id)
+            .map(String::as_str)
+            .unwrap_or(&spec.initial);
+        self.state = EditText::new(initial, spec.max_len, spec.password);
         self.focused = Some(id);
         self.spec = Some(spec);
         self.blink.reset(now_ms);
@@ -526,11 +561,15 @@ impl EditInteraction {
         let id = self.focused.take()?;
         self.sync_props(tree, id);
         tree.set_focus(None);
-        Some(UiAction::TextCommitted(self.state.text()))
+        Some(UiAction::TextCommitted {
+            widget: id,
+            text: self.state.text(),
+        })
     }
 
     /// Ghi nội dung hiện tại trở lại `$Text` để tầng vẽ hiển thị.
-    fn sync_props(&self, tree: &mut UiTree, id: WidgetId) {
+    fn sync_props(&mut self, tree: &mut UiTree, id: WidgetId) {
+        self.stored_values.insert(id, self.state.text());
         if let Some(widget) = tree.widget_mut(id) {
             widget
                 .props
@@ -709,11 +748,13 @@ impl EditInteraction {
                 result.changed = true;
             }
             KeyCode::Enter | KeyCode::NumpadEnter => {
-                let text = self.state.text();
                 if let Some(id) = self.focused {
+                    let text = self.state.text();
                     self.sync_props(tree, id);
+                    result
+                        .actions
+                        .push(UiAction::TextCommitted { widget: id, text });
                 }
-                result.actions.push(UiAction::TextCommitted(text));
                 self.blink.reset(now_ms);
             }
             KeyCode::Tab => {

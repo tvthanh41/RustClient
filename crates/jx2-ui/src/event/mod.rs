@@ -155,7 +155,7 @@ pub enum UiAction {
     /// Yêu cầu chạy script (Lua) — FEAT-18 thực thi.
     RunScript(String),
     /// Nội dung ô nhập đã được xác nhận (Enter/blur).
-    TextCommitted(String),
+    TextCommitted { widget: WidgetId, text: String },
     /// Chuyển trang/tab.
     PageChanged(usize),
 }

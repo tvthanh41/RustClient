@@ -103,6 +103,16 @@ impl OpenScreen {
     pub fn edits(&self) -> &EditInteraction {
         &self.edits
     }
+
+    /// Returns the unmasked text value of an edit widget in this screen.
+    pub fn edit_value(&self, id: WidgetId) -> String {
+        self.edits.value(&self.tree, id)
+    }
+
+    /// Clears stored, active, and displayed text for an edit widget in this screen.
+    pub fn clear_edit(&mut self, id: WidgetId) {
+        self.edits.clear_widget(&mut self.tree, id);
+    }
 }
 
 /// Kết quả xử lý sự kiện của shell.

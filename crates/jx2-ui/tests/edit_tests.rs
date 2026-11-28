@@ -104,6 +104,7 @@ fn click_outside_blurs_and_commits() {
     let mut edit = EditInteraction::new();
     let mut clipboard = MemoryClipboard::default();
     let metrics = FixedMetrics { per_char: FONT_PX };
+    let id = tree.find("Input").unwrap();
     let pos = center(&tree);
     edit.handle(
         &mut tree,
@@ -126,7 +127,13 @@ fn click_outside_blurs_and_commits() {
         &mut clipboard,
     );
     assert!(result.blurred);
-    assert_eq!(result.actions, vec![UiAction::TextCommitted("abc".into())]);
+    assert_eq!(
+        result.actions,
+        vec![UiAction::TextCommitted {
+            widget: id,
+            text: "abc".into()
+        }]
+    );
     assert!(edit.focused().is_none());
 }
 
@@ -329,7 +336,13 @@ fn enter_commits_and_escape_blurs() {
         Modifiers::default(),
         &mut clipboard,
     );
-    assert_eq!(enter.actions, vec![UiAction::TextCommitted("abc".into())]);
+    assert_eq!(
+        enter.actions,
+        vec![UiAction::TextCommitted {
+            widget: id,
+            text: "abc".into()
+        }]
+    );
     assert!(edit.focused().is_some(), "Enter chỉ commit, không blur");
 
     let esc = press(
@@ -494,4 +507,59 @@ fn edit_text_helper_exposes_limits() {
         CARET_BLINK_MS, 500,
         "chu kỳ mặc định (U3: chưa đo từ client gốc)"
     );
+}
+
+#[test]
+fn password_blur_preserves_secret_and_clear_erases_it() {
+    let mut tree = edit_tree("Password=1\n$Text=\n");
+    let mut edit = EditInteraction::new();
+    let id = tree.find("Input").unwrap();
+    assert!(edit.focus(&mut tree, id, 0));
+
+    type_text(&mut edit, &mut tree, "sec");
+    assert_eq!(
+        tree.widget(id).unwrap().props.get_text("$Text").as_deref(),
+        Some("***")
+    );
+
+    let blurred = edit.blur(&mut tree);
+    assert_eq!(
+        blurred,
+        Some(UiAction::TextCommitted {
+            widget: id,
+            text: "sec".into(),
+        })
+    );
+    assert_eq!(edit.value(&tree, id), "sec");
+
+    assert!(edit.focus(&mut tree, id, 10));
+    assert_eq!(edit.value(&tree, id), "sec");
+    assert_eq!(edit.state().text(), "sec");
+
+    edit.clear_widget(&mut tree, id);
+    assert_eq!(edit.value(&tree, id), "");
+    assert_eq!(
+        tree.widget(id).unwrap().props.get_text("$Text").as_deref(),
+        Some("")
+    );
+
+    type_text(&mut edit, &mut tree, "abc");
+    assert_eq!(
+        edit.blur(&mut tree),
+        Some(UiAction::TextCommitted {
+            widget: id,
+            text: "abc".into(),
+        })
+    );
+    assert_eq!(edit.value(&tree, id), "abc");
+
+    edit.clear_widget(&mut tree, id);
+    assert_eq!(edit.value(&tree, id), "");
+    assert_eq!(
+        tree.widget(id).unwrap().props.get_text("$Text").as_deref(),
+        Some("")
+    );
+    assert!(edit.focus(&mut tree, id, 20));
+    assert_eq!(edit.value(&tree, id), "");
+    assert_eq!(edit.state().text(), "");
 }

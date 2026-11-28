@@ -1,0 +1,228 @@
+use std::net::SocketAddr;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use jx2_net::codec::framer::{encode_frame, PacketFramer};
+use jx2_net::handshake::build_account_begin;
+use jx2_net::FramerMode;
+use jx2_protocol::bishop::{
+    BishopLoginRequest, BISHOP_LOGIN_BODY_LENGTH, BISHOP_LOGIN_ERR_ACCOUNT_STATE,
+    BISHOP_LOGIN_PACKET_SIZE, BISHOP_LOGIN_SUCCESS, BISHOP_OPCODE_LOGIN,
+};
+use jx2_screens::bishop_session::{BishopEvent, BishopSession};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::runtime::{Builder, Runtime};
+
+fn build_verify_result(result_code: u32, account: &str) -> [u8; BISHOP_LOGIN_PACKET_SIZE] {
+    let mut bytes = [0u8; BISHOP_LOGIN_PACKET_SIZE];
+    bytes[0] = BISHOP_OPCODE_LOGIN;
+    bytes[1..3].copy_from_slice(&BISHOP_LOGIN_BODY_LENGTH.to_le_bytes());
+    bytes[3..7].copy_from_slice(&result_code.to_le_bytes());
+    let acct_bytes = account.as_bytes();
+    let len = acct_bytes.len().min(32);
+    bytes[7..7 + len].copy_from_slice(&acct_bytes[..len]);
+    bytes[0x6B..0x6F].copy_from_slice(&309u32.to_le_bytes());
+    bytes[0x6F..0x73].copy_from_slice(&2u32.to_le_bytes());
+    bytes
+}
+
+async fn read_login_request(stream: &mut TcpStream) -> BishopLoginRequest {
+    let mut framer = PacketFramer::new(FramerMode::WithIdentify4);
+    let mut buf = [0u8; 1024];
+    loop {
+        if let Some(frame) = framer.poll_next().expect("valid frame") {
+            assert!(frame.identify_code.is_some());
+            return BishopLoginRequest::decode(&frame.payload).expect("valid login request");
+        }
+        let n = stream.read(&mut buf).await.expect("read login");
+        assert!(n > 0, "unexpected EOF before login request");
+        framer.feed(&buf[..n]);
+    }
+}
+
+async fn send_handshake(stream: &mut TcpStream) -> std::io::Result<()> {
+    let handshake = build_account_begin(0x1122_3344, 0x5566_7788);
+    let frame = encode_frame(FramerMode::Standard, None, &handshake).expect("encode handshake");
+    stream.write_all(&frame).await?;
+    stream.flush().await
+}
+
+async fn wait_for_eof(stream: &mut TcpStream) {
+    let mut buf = [0u8; 64];
+    loop {
+        match stream.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+}
+
+fn spawn_peer<F, Fut>(rt: &Runtime, handler: F) -> SocketAddr
+where
+    F: FnOnce(TcpStream) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
+    let listener = rt
+        .block_on(TcpListener::bind("127.0.0.1:0"))
+        .expect("bind listener");
+    let addr = listener.local_addr().expect("listener addr");
+    rt.spawn(async move {
+        let (stream, _) = listener.accept().await.expect("accept peer");
+        handler(stream).await;
+    });
+    addr
+}
+
+fn spawn_success_peer(
+    rt: &Runtime,
+    account: &'static str,
+) -> (SocketAddr, mpsc::Receiver<()>, mpsc::Receiver<()>) {
+    let (sent_tx, sent_rx) = mpsc::channel();
+    let (eof_tx, eof_rx) = mpsc::channel();
+    let addr = spawn_peer(rt, move |mut stream| async move {
+        if send_handshake(&mut stream).await.is_err() {
+            return;
+        }
+        let req = read_login_request(&mut stream).await;
+        assert_eq!(req.bishop_version, 2);
+        let resp = build_verify_result(BISHOP_LOGIN_SUCCESS, account);
+        let frame = encode_frame(FramerMode::Standard4, None, &resp).expect("encode verify");
+        stream.write_all(&frame).await.expect("write verify");
+        stream.flush().await.expect("flush verify");
+        let _ = sent_tx.send(());
+        wait_for_eof(&mut stream).await;
+        let _ = eof_tx.send(());
+    });
+    (addr, sent_rx, eof_rx)
+}
+
+fn poll_until_event(session: &mut BishopSession, timeout: Duration) -> BishopEvent {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let mut events = session.poll();
+        if !events.is_empty() {
+            assert_eq!(events.len(), 1, "expected single event, got {events:?}");
+            return events.remove(0);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for BishopEvent"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn bishop_session_handles_rejection_stale_attempts_and_success() {
+    let peer_rt = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("peer runtime");
+
+    let reject_addr = spawn_peer(&peer_rt, |mut stream| async move {
+        if send_handshake(&mut stream).await.is_err() {
+            return;
+        }
+        let _req = read_login_request(&mut stream).await;
+        let resp = build_verify_result(BISHOP_LOGIN_ERR_ACCOUNT_STATE, "alice");
+        let frame = encode_frame(FramerMode::Standard4, None, &resp).expect("encode verify");
+        stream.write_all(&frame).await.expect("write verify");
+        stream.flush().await.expect("flush verify");
+    });
+
+    let (stalled_req_tx, stalled_req_rx) = mpsc::channel();
+    let (stalled_eof_tx, stalled_eof_rx) = mpsc::channel();
+    let stalled_addr = spawn_peer(&peer_rt, |mut stream| async move {
+        if send_handshake(&mut stream).await.is_err() {
+            return;
+        }
+        let _req = read_login_request(&mut stream).await;
+        let _ = stalled_req_tx.send(());
+        wait_for_eof(&mut stream).await;
+        let _ = stalled_eof_tx.send(());
+    });
+
+    let (queued_addr, queued_sent_rx, queued_eof_rx) = spawn_success_peer(&peer_rt, "stale-queued");
+    let (ok_addr, _ok_sent_rx, eof_rx) = spawn_success_peer(&peer_rt, "bob");
+    let (disconnect_queued_addr, dq_sent_rx, dq_eof_rx) =
+        spawn_success_peer(&peer_rt, "stale-disconnect");
+
+    let mut session = BishopSession::new().expect("create BishopSession");
+
+    // 1. Rejected login (0x50003) emits AuthFailed with matching attempt_id.
+    let attempt_reject = session.submit_login(reject_addr, "alice".into(), "wrong".into());
+    match poll_until_event(&mut session, Duration::from_secs(3)) {
+        BishopEvent::AuthFailed {
+            attempt_id,
+            message,
+        } => {
+            assert_eq!(attempt_id, attempt_reject);
+            assert!(
+                message.contains("50003"),
+                "expected 0x50003 in failure message, got: {message}"
+            );
+        }
+        other => panic!("expected AuthFailed, got {other:?}"),
+    }
+
+    // 2a. Stalled in-flight attempt is aborted (EOF on peer) when superseded.
+    let attempt_stalled = session.submit_login(stalled_addr, "bob".into(), "stale".into());
+    stalled_req_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("stalled peer should receive login request");
+
+    let attempt_queued = session.submit_login(queued_addr, "bob".into(), "queued".into());
+    assert!(attempt_queued > attempt_stalled);
+    stalled_eof_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("stalled peer should observe EOF when superseded");
+
+    // 2b. Already-queued event from a completed attempt is discarded by poll() after supersession.
+    queued_sent_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("queued peer should send verify response");
+    std::thread::sleep(Duration::from_millis(50));
+
+    let attempt_ok = session.submit_login(ok_addr, "bob".into(), "secret".into());
+    assert!(attempt_ok > attempt_queued);
+    queued_eof_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("queued peer should observe EOF when superseded");
+
+    match poll_until_event(&mut session, Duration::from_secs(3)) {
+        BishopEvent::AuthVerified { attempt_id, result } => {
+            assert_eq!(attempt_id, attempt_ok);
+            assert!(result.is_success());
+            assert_eq!(result.account_str(), Some("bob"));
+        }
+        other => panic!("expected AuthVerified, got {other:?}"),
+    }
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(
+        session.poll().is_empty(),
+        "stale attempt must not emit any events"
+    );
+
+    // 3. disconnect() closes the live Bishop connection cleanly (EOF on peer).
+    session.disconnect();
+    eof_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("peer should observe EOF after disconnect()");
+
+    // 4. disconnect() also discards an already-queued event before poll().
+    let _attempt_dq = session.submit_login(disconnect_queued_addr, "bob".into(), "queued2".into());
+    dq_sent_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("disconnect-queued peer should send verify response");
+    std::thread::sleep(Duration::from_millis(50));
+    session.disconnect();
+    dq_eof_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("disconnect-queued peer should observe EOF after disconnect()");
+    assert!(
+        session.poll().is_empty(),
+        "poll() must discard already-queued event after disconnect()"
+    );
+}
