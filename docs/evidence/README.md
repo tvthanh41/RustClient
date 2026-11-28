@@ -50,6 +50,11 @@ replace the Binary line with the artifact path, size, and hash.
 
 | Evidence file | Subject | Used by |
 | :--- | :--- | :--- |
+| [item-attributes-and-durability.md](item-attributes-and-durability.md) | Enhancement tables, item effects, and durability | TASK-14-05, TASK-14-08 |
+| [item-rooms-and-equipment.md](item-rooms-and-equipment.md) | F4 matrix geometry, item rooms, and F3 slot mapping | TASK-14-03, TASK-14-04, TASK-14-07 |
+| [item-sync-and-move-protocol.md](item-sync-and-move-protocol.md) | Item sync, move requests, removal, rejection, and QuickBar dispatch | TASK-14-02, TASK-14-03, TASK-14-06 |
+| [item-template-catalog.md](item-template-catalog.md) | Template keys, selected tables, and archive profiles | TASK-14-01 |
+| [item-tooltip-formatting.md](item-tooltip-formatting.md) | Item detail formatting and rich-text layout | TASK-14-07 |
 | [combat-cast-command-and-timing.md](combat-cast-command-and-timing.md) | Queued attack wire format, target forms, cooldown and cast stages | TASK-13-04, TASK-13-05-01, TASK-13-05-02, TASK-13-06-01, TASK-13-06-02, TASK-13-07-01, TASK-13-07-02, TASK-13-17-02, TASK-13-19 |
 | [combat-learned-skill-sync.md](combat-learned-skill-sync.md) | Learned-skill subtype, supplemental skill records and item opcode audit | TASK-13-03-01, TASK-13-03-02, TASK-13-04, TASK-13-17-02 |
 | [combat-overhead-feedback.md](combat-overhead-feedback.md) | Numeric combat feedback wire, overhead ring, colors and lifetimes | TASK-13-12, TASK-13-13-01, TASK-13-13-02, TASK-13-19 |
