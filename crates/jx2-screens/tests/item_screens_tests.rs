@@ -1,0 +1,267 @@
+use std::path::Path;
+use std::sync::Arc;
+
+use jx2_app::input::{InputEvent, MouseButton};
+use jx2_app::keycodes::KeyCode;
+use jx2_app::GameSession;
+use jx2_item::{EquipRequirements, ItemKey, ROOM_BAG, ROOM_EQUIP};
+use jx2_protocol::{ItemGridCoord, ProtocolDispatcher, S2cItemMoved, S2cItemSync, ServerPacket};
+use jx2_screens::host::{world_item_layouts, ScreenHost};
+use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
+use jx2_ui::{DawnUiShell, LayoutLoader, RectI, SpriteKey, F3_EQUIPMENT_HASH, F4_INVENTORY_HASH};
+use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+
+const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
+const SYSTEM_MENU_HASH: u32 = 0x4A58_3502;
+const VIEWPORT: (u32, u32) = (1024, 768);
+
+fn item_vfs() -> Arc<VirtualFileSystem> {
+    let client_path = Path::new(REAL_CLIENT_DIR);
+    assert!(
+        client_path.exists(),
+        "real client folder missing: {REAL_CLIENT_DIR}"
+    );
+    let data_dir = client_path.join("data");
+    let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+    for pak_name in ["update_c.pak"]
+        .into_iter()
+        .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+    {
+        let pak_path = data_dir.join(pak_name);
+        assert!(
+            pak_path.exists(),
+            "required pak missing: {}",
+            pak_path.display()
+        );
+        let archive =
+            PakArchive::open(&pak_path).unwrap_or_else(|e| panic!("cannot open {pak_name}: {e}"));
+        vfs.add_package(archive);
+    }
+    Arc::new(vfs)
+}
+
+fn world_host(vfs: &Arc<VirtualFileSystem>) -> ScreenHost {
+    let sim = WorldSimulation::new(Arc::clone(vfs)).expect("WorldSimulation must initialize");
+    let session = GameSession::new(sim);
+    let shell = DawnUiShell::new(
+        LayoutLoader::from_docs(world_item_layouts()),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    let mut host = ScreenHost::new(VIEWPORT, shell);
+    host.attach_world_items(session, vfs, None)
+        .expect("attach_world_items should succeed");
+    host
+}
+
+fn feed_s2c(host: &mut ScreenHost, packet: &ServerPacket) {
+    let mut dispatcher = ProtocolDispatcher::new();
+    let bytes = dispatcher
+        .encode_s2c(packet)
+        .expect("S2C packet must encode cleanly")
+        .to_vec();
+    let session = host
+        .world_session_mut()
+        .expect("world session must be attached");
+    assert!(
+        session.feed_network_frame(&bytes),
+        "S2C packet must apply cleanly"
+    );
+}
+
+fn encode_outbound(host: &mut ScreenHost) -> Vec<Vec<u8>> {
+    let mut dispatcher = ProtocolDispatcher::new();
+    let session = host
+        .world_session_mut()
+        .expect("world session must be attached");
+    session
+        .drain_outbound_packets()
+        .iter()
+        .map(|pkt| dispatcher.encode_c2s(pkt).unwrap().to_vec())
+        .collect()
+}
+
+fn key_down(code: KeyCode) -> InputEvent {
+    InputEvent::KeyDown {
+        code,
+        is_repeat: false,
+    }
+}
+
+fn left_down(x: f32, y: f32) -> InputEvent {
+    InputEvent::MouseDown {
+        button: MouseButton::Left,
+        logical: (x, y),
+    }
+}
+
+fn left_up(x: f32, y: f32) -> InputEvent {
+    InputEvent::MouseUp {
+        button: MouseButton::Left,
+        logical: (x, y),
+    }
+}
+
+#[test]
+fn f4_drag_into_f3_uses_the_live_controller() {
+    let vfs = item_vfs();
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut host = world_host(&vfs);
+
+    let weapon = ItemKey {
+        genre: 0,
+        detail: 0,
+        particular: 1,
+    };
+    let mut sync_pkt = S2cItemSync::new(
+        101,
+        weapon.genre,
+        weapon.detail,
+        weapon.particular,
+        1,
+        0,
+        ItemGridCoord::new(ROOM_BAG, 4, 11),
+    );
+    sync_pkt.cur_durability = 40;
+    sync_pkt.max_durability = 40;
+    feed_s2c(&mut host, &ServerPacket::ItemSync(Box::new(sync_pkt)));
+
+    // 1. Non-repeat F4 then F3 open F4_INVENTORY_HASH and F3_EQUIPMENT_HASH, each frames() + 1.
+    let frames_before_f4 = host.shell().frames();
+    let f4_res = host.handle_input(&key_down(KeyCode::F4), 10, &metrics);
+    assert_eq!(f4_res.opened, Some(F4_INVENTORY_HASH));
+    assert_eq!(host.shell().frames(), frames_before_f4 + 1);
+
+    let frames_before_f3 = host.shell().frames();
+    let f3_res = host.handle_input(&key_down(KeyCode::F3), 20, &metrics);
+    assert_eq!(f3_res.opened, Some(F3_EQUIPMENT_HASH));
+    assert_eq!(host.shell().frames(), frames_before_f3 + 1);
+
+    let draw_1 = host.draw_list(20, &metrics);
+    assert!(draw_1.texts().any(|t| t.text.contains("Inventory")));
+    assert!(draw_1.texts().any(|t| t.text.contains("Equipment")));
+    let bag_4_11 = RectI::new(132, 342, 22, 22);
+    let slot_2_rect = RectI::new(336, 78, 52, 30);
+    assert!(
+        draw_1
+            .quads()
+            .any(|q| q.dst == bag_4_11 && q.key != SpriteKey::SOLID)
+            || draw_1
+                .quads()
+                .any(|q| q.dst == bag_4_11 && q.key == SpriteKey::SOLID),
+        "item marker must appear at (132, 342, 22, 22)"
+    );
+    assert!(
+        !draw_1.quads().any(|q| q.dst == slot_2_rect),
+        "slot 2 must have no item marker initially"
+    );
+
+    // 2. Ordinary handle_input drag (133, 343) -> (37, 79) emits [0x25, 2, 4, 11, 2, 0, 0].
+    let _ = host.handle_input(&left_down(133.0, 343.0), 30, &metrics);
+    let _ = host.handle_input(&left_up(37.0, 79.0), 40, &metrics);
+    assert_eq!(
+        encode_outbound(&mut host),
+        vec![vec![0x25, 2, 4, 11, 2, 0, 0]]
+    );
+    let bag_0_0 = RectI::new(36, 78, 22, 22);
+    let draw_before_bag_move = host.draw_list(40, &metrics);
+    assert!(draw_before_bag_move.quads().any(|q| q.dst == bag_4_11));
+    assert!(!draw_before_bag_move.quads().any(|q| q.dst == bag_0_0));
+
+    feed_s2c(
+        &mut host,
+        &ServerPacket::ItemMoved(S2cItemMoved::new(101, ItemGridCoord::new(ROOM_BAG, 0, 0))),
+    );
+    let draw_after_bag_move = host.draw_list(50, &metrics);
+    assert!(!draw_after_bag_move.quads().any(|q| q.dst == bag_4_11));
+    assert!(draw_after_bag_move.quads().any(|q| q.dst == bag_0_0));
+
+    // 3. Drag (37, 79) -> (362, 93) with Unknown emits 0 packets; Met emits [0x25, 2, 0, 0, 1, 0, 2].
+    let _ = host.handle_input(&left_down(37.0, 79.0), 60, &metrics);
+    let _ = host.handle_input(&left_up(362.0, 93.0), 70, &metrics);
+    assert!(encode_outbound(&mut host).is_empty());
+
+    let _ = host.handle_input_with_equip_requirements(
+        &left_down(37.0, 79.0),
+        80,
+        &metrics,
+        EquipRequirements::Met,
+    );
+    let _ = host.handle_input_with_equip_requirements(
+        &left_up(362.0, 93.0),
+        90,
+        &metrics,
+        EquipRequirements::Met,
+    );
+    assert_eq!(
+        encode_outbound(&mut host),
+        vec![vec![0x25, 2, 0, 0, 1, 0, 2]]
+    );
+
+    let draw_before_equip = host.draw_list(90, &metrics);
+    assert!(draw_before_equip.quads().any(|q| q.dst == bag_0_0));
+    assert!(!draw_before_equip.quads().any(|q| q.dst == slot_2_rect));
+
+    feed_s2c(
+        &mut host,
+        &ServerPacket::ItemMoved(S2cItemMoved::new(101, ItemGridCoord::new(ROOM_EQUIP, 0, 2))),
+    );
+    let draw_after_equip = host.draw_list(100, &metrics);
+    assert!(!draw_after_equip.quads().any(|q| q.dst == bag_0_0));
+    assert!(draw_after_equip.quads().any(|q| q.dst == slot_2_rect));
+
+    // 4. Fresh world shell with F4, F3, and modal SYSTEM_MENU_HASH open blocks drag even with Met.
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+    let session = GameSession::new(sim);
+    let mut modal_shell = DawnUiShell::new(
+        LayoutLoader::from_docs(world_item_layouts()),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(modal_shell.open(F4_INVENTORY_HASH));
+    assert!(modal_shell.open(F3_EQUIPMENT_HASH));
+    assert!(modal_shell.open_modal(SYSTEM_MENU_HASH));
+    let mut modal_host = ScreenHost::new(VIEWPORT, modal_shell);
+    modal_host
+        .attach_world_items(session, &vfs, None)
+        .expect("attach_world_items should succeed");
+
+    let mut modal_sync = S2cItemSync::new(
+        101,
+        weapon.genre,
+        weapon.detail,
+        weapon.particular,
+        1,
+        0,
+        ItemGridCoord::new(ROOM_BAG, 4, 11),
+    );
+    modal_sync.cur_durability = 40;
+    modal_sync.max_durability = 40;
+    feed_s2c(
+        &mut modal_host,
+        &ServerPacket::ItemSync(Box::new(modal_sync)),
+    );
+
+    let _ = modal_host.handle_input_with_equip_requirements(
+        &left_down(133.0, 343.0),
+        10,
+        &metrics,
+        EquipRequirements::Met,
+    );
+    let _ = modal_host.handle_input_with_equip_requirements(
+        &left_up(362.0, 93.0),
+        20,
+        &metrics,
+        EquipRequirements::Met,
+    );
+
+    assert_eq!(
+        modal_host.shell().screens().last().map(|s| s.hash),
+        Some(SYSTEM_MENU_HASH)
+    );
+    assert!(encode_outbound(&mut modal_host).is_empty());
+    let modal_draw = modal_host.draw_list(20, &metrics);
+    assert!(modal_draw.quads().any(|q| q.dst == bag_4_11));
+    assert!(!modal_draw.quads().any(|q| q.dst == slot_2_rect));
+}

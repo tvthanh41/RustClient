@@ -2,14 +2,14 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 22 | 3 | 0 | 19 |
+| 22 | 4 | 0 | 18 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
 | [TASK-15-01](Task-15-01.md) | Assemble the headless screen host and startup fixture | [x] Completed | — |
 | [TASK-15-02](Task-15-02.md) | Wire the screen host into the winit and wgpu window loop | [x] Completed | [TASK-15-01](Task-15-01.md) |
 | [TASK-15-03](Task-15-03.md) | Open the system menu through the existing Esc dispatcher | [x] Completed | [TASK-15-02](Task-15-02.md) |
-| [TASK-15-04](Task-15-04.md) | Route F3 and F4 to the item controller | [ ] Planned | [TASK-15-03](Task-15-03.md) |
+| [TASK-15-04](Task-15-04.md) | Route F3 and F4 to the item controller | [x] Completed | [TASK-15-03](Task-15-03.md) |
 | [TASK-15-05](Task-15-05.md) | Render the F5 learned-skill panel and page-zero QuickBar HUD | [ ] Planned | [TASK-15-04](Task-15-04.md) |
 | [TASK-15-06](Task-15-06.md) | Bind F5-to-QuickBar drag-drop and Escape arbitration | [ ] Planned | [TASK-15-05](Task-15-05.md) |
 | [TASK-15-07](Task-15-07.md) | Show world positions in the minimap | [ ] Planned | [TASK-15-06](Task-15-06.md) |

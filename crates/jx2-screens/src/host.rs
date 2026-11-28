@@ -1,13 +1,21 @@
 use jx2_app::input::{InputEvent, InputPipeline, VirtualCanvas};
 use jx2_app::keycodes::KeyCode;
+use jx2_app::{CombatInputRouter, GameSession, ItemSessionSetupError, ShortcutProfile};
+use jx2_item::{
+    default_profile_rooms, EquipRequirements, EquipmentSlot, ItemAttributeTables, EQUIP_SLOT_COUNT,
+    ROOM_BAG,
+};
+use jx2_render::IsometricCamera;
 use jx2_text::{
     font::{AsfAlphaMode, AsfFont, FontSet},
     TextError,
 };
 use jx2_ui::widgets::{MemoryClipboard, TextMetrics};
 use jx2_ui::{
-    parse_layout, DawnUiShell, DrawList, LayoutLoader, PointI, ShellResult, UiAction, UiEvent,
+    item_screen_layouts, parse_layout, DawnUiShell, DrawList, ItemScreenController,
+    ItemScreenInput, LayoutDoc, LayoutLoader, PointI, ShellResult, UiAction, UiEvent,
 };
+use jx2_vfs::Vfs;
 use winit::event::WindowEvent;
 
 pub const STARTUP_HASH: u32 = 0x4A58_3501;
@@ -89,10 +97,30 @@ pub fn startup_shell(viewport: (u32, u32)) -> DawnUiShell {
     shell
 }
 
+fn item_equipment_slots() -> Vec<EquipmentSlot> {
+    (0..EQUIP_SLOT_COUNT as u8)
+        .map(EquipmentSlot::new)
+        .collect()
+}
+
+pub fn world_item_layouts() -> Vec<LayoutDoc> {
+    let [f3, f4] = item_screen_layouts(&item_equipment_slots());
+    vec![system_menu_layout(), f3, f4]
+}
+
+struct WorldItems {
+    session: GameSession,
+    controller: ItemScreenController,
+    router: CombatInputRouter,
+    camera: IsometricCamera,
+    tables: Option<ItemAttributeTables>,
+}
+
 pub struct ScreenHost {
     shell: DawnUiShell,
     input: InputPipeline,
     last_cursor: PointI,
+    world: Option<WorldItems>,
 }
 
 impl ScreenHost {
@@ -104,7 +132,33 @@ impl ScreenHost {
             shell,
             input,
             last_cursor: PointI::new(0, 0),
+            world: None,
         }
+    }
+
+    pub fn attach_world_items(
+        &mut self,
+        mut session: GameSession,
+        vfs: &Vfs,
+        tables: Option<ItemAttributeTables>,
+    ) -> Result<(), ItemSessionSetupError> {
+        session.configure_items(vfs, &default_profile_rooms(), &item_equipment_slots())?;
+        let (w, h) = self.shell.viewport();
+        let camera = IsometricCamera::new(w.max(1) as u32, h.max(1) as u32);
+        let controller = ItemScreenController::new(ROOM_BAG);
+        let router = CombatInputRouter::new(ShortcutProfile::sampled_default());
+        self.world = Some(WorldItems {
+            session,
+            controller,
+            router,
+            camera,
+            tables,
+        });
+        Ok(())
+    }
+
+    pub fn world_session_mut(&mut self) -> Option<&mut GameSession> {
+        self.world.as_mut().map(|world| &mut world.session)
     }
 
     pub fn handle_window_event(
@@ -122,6 +176,9 @@ impl ScreenHost {
             let _ = self.input.handle_window_event(event);
             self.input.drain_events().for_each(drop);
             self.shell.resize((size.width as i32, size.height as i32));
+            if let Some(world) = self.world.as_mut() {
+                world.camera.set_viewport(size.width, size.height);
+            }
             return ShellResult {
                 redraw: true,
                 ..ShellResult::default()
@@ -141,6 +198,21 @@ impl ScreenHost {
         event: &InputEvent,
         now_ms: u32,
         metrics: &dyn TextMetrics,
+    ) -> ShellResult {
+        self.handle_input_with_equip_requirements(
+            event,
+            now_ms,
+            metrics,
+            EquipRequirements::Unknown,
+        )
+    }
+
+    pub fn handle_input_with_equip_requirements(
+        &mut self,
+        event: &InputEvent,
+        now_ms: u32,
+        metrics: &dyn TextMetrics,
+        equip_requirements: EquipRequirements,
     ) -> ShellResult {
         if matches!(
             event,
@@ -162,13 +234,7 @@ impl ScreenHost {
             self.last_cursor = PointI::from(*logical);
         }
 
-        let Some(ui_event) = UiEvent::from_input_with_modifiers(
-            event,
-            self.last_cursor,
-            self.input.state().modifiers(),
-        ) else {
-            return ShellResult::default();
-        };
+        let modifiers = self.input.state().modifiers();
         let fresh_escape = matches!(
             event,
             InputEvent::KeyDown {
@@ -177,28 +243,50 @@ impl ScreenHost {
             }
         );
         let stack_was_empty = self.shell.screens().is_empty();
-        let mut result = self.shell.handle_with(&ui_event, now_ms, metrics);
+        let mut result = if let Some(world) = self.world.as_mut() {
+            world.controller.handle_input(
+                &mut self.shell,
+                &mut world.session,
+                &world.router,
+                &world.camera,
+                metrics,
+                ItemScreenInput {
+                    event,
+                    modifiers,
+                    cursor: self.last_cursor,
+                    now_ms,
+                    equip_requirements,
+                },
+            )
+        } else {
+            let Some(ui_event) =
+                UiEvent::from_input_with_modifiers(event, self.last_cursor, modifiers)
+            else {
+                return ShellResult::default();
+            };
+            let mut result = self.shell.handle_with(&ui_event, now_ms, metrics);
 
-        let _ = self.shell.drain_scripts();
-        let close_startup = result
-            .actions
-            .iter()
-            .any(|action| matches!(action, UiAction::RunScript(s) if s == CLOSE_STARTUP_SCRIPT));
-        if close_startup {
-            if let Some(top) = self.shell.screens().last() {
-                if top.hash == STARTUP_HASH {
-                    let id = top.id;
-                    let closed = self.shell.close(id);
-                    result.closed = closed;
-                    result.consumed = true;
-                    result.redraw = true;
+            let _ = self.shell.drain_scripts();
+            let close_startup = result.actions.iter().any(
+                |action| matches!(action, UiAction::RunScript(s) if s == CLOSE_STARTUP_SCRIPT),
+            );
+            if close_startup {
+                if let Some(top) = self.shell.screens().last() {
+                    if top.hash == STARTUP_HASH {
+                        let id = top.id;
+                        let closed = self.shell.close(id);
+                        result.closed = closed;
+                        result.consumed = true;
+                        result.redraw = true;
+                    }
                 }
             }
-        }
-        result.actions.retain(
-            |action| !matches!(action, UiAction::RunScript(s) if s == CLOSE_STARTUP_SCRIPT),
-        );
-        result.scripts.retain(|s| s != CLOSE_STARTUP_SCRIPT);
+            result.actions.retain(
+                |action| !matches!(action, UiAction::RunScript(s) if s == CLOSE_STARTUP_SCRIPT),
+            );
+            result.scripts.retain(|s| s != CLOSE_STARTUP_SCRIPT);
+            result
+        };
 
         if fresh_escape
             && stack_was_empty
@@ -217,7 +305,17 @@ impl ScreenHost {
     }
 
     pub fn draw_list(&self, now_ms: u32, metrics: &dyn TextMetrics) -> DrawList {
-        self.shell.draw_list_with(now_ms, metrics)
+        if let Some(world) = self.world.as_ref() {
+            world.controller.draw_list(
+                &self.shell,
+                &world.session,
+                world.tables.as_ref(),
+                now_ms,
+                metrics,
+            )
+        } else {
+            self.shell.draw_list_with(now_ms, metrics)
+        }
     }
 
     pub fn shell(&self) -> &DawnUiShell {
