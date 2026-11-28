@@ -1,5 +1,12 @@
 mod skill_screen;
 
+use std::path::PathBuf;
+
+use crate::bishop_session::{BishopEvent, BishopSession, RealmEntry};
+use crate::login::{
+    login_layout, LoginScreen, LOGIN_SCREEN_HASH, SCRIPT_LOGIN_SUBMIT, SCRIPT_REALM_NEXT,
+    SCRIPT_REALM_PREV,
+};
 use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::{
@@ -21,7 +28,8 @@ use jx2_ui::{
     DRAG_THRESHOLD,
 };
 use jx2_vfs::Vfs;
-use winit::event::WindowEvent;
+use winit::event::{ElementState, WindowEvent};
+use winit::keyboard::PhysicalKey;
 
 pub const STARTUP_HASH: u32 = 0x4A58_3501;
 pub(crate) const SYSTEM_MENU_HASH: u32 = 0x4A58_3502;
@@ -123,11 +131,17 @@ struct WorldItems {
     world_map: crate::world_map::WorldMapOverlay,
 }
 
+struct LoginState {
+    screen: LoginScreen,
+    bishop: BishopSession,
+}
+
 pub struct ScreenHost {
     shell: DawnUiShell,
     input: InputPipeline,
     last_cursor: PointI,
     world: Option<WorldItems>,
+    login: Option<LoginState>,
 }
 
 impl ScreenHost {
@@ -140,7 +154,37 @@ impl ScreenHost {
             input,
             last_cursor: PointI::new(0, 0),
             world: None,
+            login: None,
         }
+    }
+
+    pub fn with_login(
+        viewport: (u32, u32),
+        realms: Vec<RealmEntry>,
+        config_path: Option<PathBuf>,
+    ) -> std::io::Result<Self> {
+        let (w, h) = (viewport.0.max(1), viewport.1.max(1));
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![system_menu_layout(), login_layout()]),
+            (w as i32, h as i32),
+            Box::new(MemoryClipboard::default()),
+        );
+        let _ = shell.open_full(LOGIN_SCREEN_HASH, false, false);
+        let login_screen = LoginScreen::new(realms, config_path);
+        if let Some(screen) = shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == LOGIN_SCREEN_HASH)
+        {
+            login_screen.sync_widgets(screen);
+        }
+        let bishop = BishopSession::new()?;
+        let mut host = Self::new(viewport, shell);
+        host.login = Some(LoginState {
+            screen: login_screen,
+            bishop,
+        });
+        Ok(host)
     }
 
     pub fn attach_world_items(
@@ -194,12 +238,54 @@ impl ScreenHost {
             };
         }
 
+        if let WindowEvent::KeyboardInput {
+            event: key_event, ..
+        } = event
+        {
+            return self.handle_keyboard_input(
+                key_event.physical_key,
+                key_event.state,
+                key_event.repeat,
+                key_event.text.as_deref(),
+                now_ms,
+                metrics,
+            );
+        }
+
         let maybe = self.input.handle_window_event(event);
         self.input.drain_events().for_each(drop);
         match maybe {
             Some(input_event) => self.handle_input(&input_event, now_ms, metrics),
             None => ShellResult::default(),
         }
+    }
+
+    pub fn handle_keyboard_input(
+        &mut self,
+        physical_key: PhysicalKey,
+        state: ElementState,
+        is_repeat: bool,
+        text: Option<&str>,
+        now_ms: u32,
+        metrics: &dyn TextMetrics,
+    ) -> ShellResult {
+        let code = jx2_app::keycodes::from_winit_key(physical_key);
+        let is_pressed = state == ElementState::Pressed;
+        let input_event = self.input.process_key(code, is_pressed, is_repeat);
+        self.input.drain_events().for_each(drop);
+        let mut result = self.handle_input(&input_event, now_ms, metrics);
+
+        let modifiers = self.input.state().modifiers();
+        if is_pressed && !modifiers.control && !modifiers.alt && !modifiers.super_key {
+            if let Some(text) = text {
+                for ch in text.chars().filter(|ch| !ch.is_control()) {
+                    let char_result =
+                        self.handle_input(&InputEvent::CharReceived(ch), now_ms, metrics);
+                    merge_shell_result(&mut result, char_result);
+                }
+            }
+        }
+        result
     }
 
     pub fn handle_input(
@@ -322,6 +408,81 @@ impl ScreenHost {
                 |action| !matches!(action, UiAction::RunScript(s) if s == CLOSE_STARTUP_SCRIPT),
             );
             result.scripts.retain(|s| s != CLOSE_STARTUP_SCRIPT);
+
+            if let Some(login) = self.login.as_mut() {
+                let is_enter = matches!(
+                    event,
+                    InputEvent::KeyDown {
+                        code: KeyCode::Enter | KeyCode::NumpadEnter,
+                        ..
+                    }
+                );
+                let password_id = self
+                    .shell
+                    .screens()
+                    .iter()
+                    .find(|s| s.hash == LOGIN_SCREEN_HASH)
+                    .and_then(|s| s.tree.find("PasswordEdit"));
+
+                let mut realm_delta = 0isize;
+                let mut submit = false;
+                for action in &result.actions {
+                    match action {
+                        UiAction::RunScript(s) if s == SCRIPT_REALM_PREV => realm_delta -= 1,
+                        UiAction::RunScript(s) if s == SCRIPT_REALM_NEXT => realm_delta += 1,
+                        UiAction::RunScript(s) if s == SCRIPT_LOGIN_SUBMIT => submit = true,
+                        UiAction::TextCommitted { widget, .. }
+                            if is_enter && Some(*widget) == password_id =>
+                        {
+                            submit = true;
+                        }
+                        _ => {}
+                    }
+                }
+
+                result.actions.retain(|action| match action {
+                    UiAction::RunScript(s) => {
+                        s != SCRIPT_REALM_PREV && s != SCRIPT_REALM_NEXT && s != SCRIPT_LOGIN_SUBMIT
+                    }
+                    UiAction::TextCommitted { widget, .. } => Some(*widget) != password_id,
+                    _ => true,
+                });
+                result.scripts.retain(|s| {
+                    s != SCRIPT_REALM_PREV && s != SCRIPT_REALM_NEXT && s != SCRIPT_LOGIN_SUBMIT
+                });
+
+                if realm_delta != 0 {
+                    login.screen.step_realm(realm_delta);
+                    if let Some(screen) = self
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| s.hash == LOGIN_SCREEN_HASH)
+                    {
+                        login.screen.sync_widgets(screen);
+                    }
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+
+                if submit {
+                    let prepared = self
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| s.hash == LOGIN_SCREEN_HASH)
+                        .and_then(|screen| {
+                            let prep = login.screen.try_prepare_submit(screen);
+                            login.screen.sync_widgets(screen);
+                            prep
+                        });
+                    if let Some((realm, account, password)) = prepared {
+                        login.bishop.submit_login(realm.addr, account, password);
+                    }
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+            }
             result
         };
 
@@ -501,6 +662,29 @@ impl ScreenHost {
 
     pub fn tick(&mut self, now_ms: u32) {
         let _ = self.shell.tick(now_ms);
+        if let Some(login) = self.login.as_mut() {
+            let events = login.bishop.poll();
+            if !events.is_empty() {
+                for event in events {
+                    match event {
+                        BishopEvent::AuthFailed { message, .. } => {
+                            login.screen.on_auth_failed(&message);
+                        }
+                        BishopEvent::AuthVerified { .. } => {
+                            login.screen.on_auth_verified();
+                        }
+                    }
+                }
+                if let Some(screen) = self
+                    .shell
+                    .screens_mut()
+                    .iter_mut()
+                    .find(|s| s.hash == LOGIN_SCREEN_HASH)
+                {
+                    login.screen.sync_widgets(screen);
+                }
+            }
+        }
     }
 
     pub fn draw_list(&self, now_ms: u32, metrics: &dyn TextMetrics) -> DrawList {
@@ -537,6 +721,23 @@ impl ScreenHost {
     pub fn shell(&self) -> &DawnUiShell {
         &self.shell
     }
+
+    pub fn drain_scripts(&mut self) -> Vec<String> {
+        self.shell.drain_scripts()
+    }
+}
+
+fn merge_shell_result(dst: &mut ShellResult, src: ShellResult) {
+    dst.actions.extend(src.actions);
+    dst.redraw |= src.redraw;
+    if src.opened.is_some() {
+        dst.opened = src.opened;
+    }
+    if src.closed.is_some() {
+        dst.closed = src.closed;
+    }
+    dst.scripts.extend(src.scripts);
+    dst.consumed |= src.consumed;
 }
 
 fn glyph_rows(code: u8) -> Option<[u8; 7]> {
@@ -589,6 +790,8 @@ fn glyph_rows(code: u8) -> Option<[u8; 7]> {
         b'%' => [17, 2, 4, 8, 16, 17, 0],
         b'?' => [14, 17, 1, 2, 4, 0, 4],
         b'*' => [0, 21, 14, 31, 14, 21, 0],
+        b'<' => [2, 4, 8, 16, 8, 4, 2],
+        b'>' => [8, 4, 2, 1, 2, 4, 8],
         _ => return None,
     };
     Some(rows)

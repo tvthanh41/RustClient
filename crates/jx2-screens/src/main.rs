@@ -1,10 +1,13 @@
 use std::error::Error;
+use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use jx2_app::config::AppConfig;
 use jx2_app::window::AppWindow;
 use jx2_render::{GraphicsContext, RenderConfig};
-use jx2_screens::host::{startup_fonts, startup_shell, ScreenHost};
+use jx2_screens::bishop_session::RealmEntry;
+use jx2_screens::host::{startup_fonts, ScreenHost};
 use jx2_text::font::FontSet;
 use jx2_ui::render::{FontMetrics, UiRenderer, UiSpriteAtlas};
 use winit::application::ApplicationHandler;
@@ -42,7 +45,16 @@ impl ScreenApp {
         let size = window.physical_size();
         let dims = (size.width.max(1), size.height.max(1));
 
-        let host = ScreenHost::new(dims, startup_shell(dims));
+        let addr: SocketAddr = std::env::var("BISHOP_ADDR")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], 32489)));
+        let realms = vec![RealmEntry {
+            id: "local".to_string(),
+            name: "LOCAL REALM".to_string(),
+            addr,
+        }];
+        let host = ScreenHost::with_login(dims, realms, Some(PathBuf::from("config.ini")))?;
         let fonts = startup_fonts()?;
         let context =
             GraphicsContext::new_windowed(window.raw_window().clone(), RenderConfig::default())?;

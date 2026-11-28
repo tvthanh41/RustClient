@@ -265,6 +265,14 @@ impl AppConfig {
             .and_then(|kvs| kvs.get(&key_lower))
             .map(|s| s.as_str())
     }
+
+    /// Inserts or updates a value in an arbitrary section, normalizing names to ASCII lowercase.
+    pub fn set_extra_value(&mut self, section: &str, key: &str, value: impl Into<String>) {
+        self.extra_sections
+            .entry(section.to_ascii_lowercase())
+            .or_default()
+            .insert(key.to_ascii_lowercase(), value.into());
+    }
 }
 
 fn parse_bool(val: &str, default: bool) -> bool {
