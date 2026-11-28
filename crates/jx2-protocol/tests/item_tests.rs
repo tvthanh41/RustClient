@@ -1,8 +1,9 @@
 use jx2_protocol::{
-    validate_c2s_frame, C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sTradeApplyStart, C2sTradeCmd,
-    C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange,
-    DecodePacket, EncodePacket, GamePacket, ItemGridCoord, PacketReader, PacketWriter,
-    ProtocolDispatcher, ProtocolError, S2cItemSync, S2cOpenSaleBoxSync, S2cQuickBarSync,
+    validate_c2s_frame, validate_s2c_frame, C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sSeparateItem,
+    C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem,
+    C2sTradeReplyStart, C2sTradeStateChange, DecodePacket, EncodePacket, GamePacket, ItemGridCoord,
+    PacketReader, PacketWriter, ProtocolDispatcher, ProtocolError, S2cItemCountSync,
+    S2cItemDurabilitySync, S2cItemMoved, S2cItemSync, S2cOpenSaleBoxSync, S2cQuickBarSync,
     ServerPacket,
 };
 
@@ -280,4 +281,91 @@ fn test_trade_all_commands_roundtrip() {
     let mut writer = PacketWriter::new();
     cmd.encode(&mut writer).unwrap();
     assert_eq!(writer.freeze().len(), 5);
+}
+
+#[test]
+fn test_item_moved_roundtrip() {
+    let packet = S2cItemMoved::new(0x1234_5678, ItemGridCoord::new(2, 4, 7));
+    assert_eq!(packet.opcode(), 0x33);
+    assert_eq!(S2cItemMoved::SUB_TYPE, 0x0b);
+    assert_eq!(S2cItemMoved::PACKET_SIZE, 10);
+
+    let mut writer = PacketWriter::new();
+    packet.encode(&mut writer).unwrap();
+    let bytes = writer.freeze();
+
+    assert_eq!(bytes.len(), 10);
+    assert_eq!(bytes[0], 0x33);
+    assert_eq!(bytes[1], 0x0b);
+    assert_eq!(&bytes[2..6], &0x1234_5678u32.to_le_bytes());
+    assert_eq!(&bytes[6..10], &[2, 4, 7, 0]);
+    assert_eq!(validate_s2c_frame(&bytes), Ok(10));
+
+    let mut reader = PacketReader::new(&bytes);
+    assert_eq!(S2cItemMoved::decode(&mut reader).unwrap(), packet);
+    assert!(reader.is_empty());
+}
+
+#[test]
+fn test_separate_item_roundtrip() {
+    let packet = C2sSeparateItem::new(ItemGridCoord::new(1, 3, 2), 25);
+    assert_eq!(packet.opcode(), 0x40);
+    assert_eq!(C2sSeparateItem::PACKET_SIZE, 6);
+
+    let mut writer = PacketWriter::new();
+    packet.encode(&mut writer).unwrap();
+    let bytes = writer.freeze();
+
+    assert_eq!(bytes.len(), 6);
+    assert_eq!(bytes[0], 0x40);
+    assert_eq!(&bytes[1..4], &[1, 3, 2]);
+    assert_eq!(&bytes[4..6], &25u16.to_le_bytes());
+    assert_eq!(validate_c2s_frame(&bytes), Ok(6));
+
+    let mut reader = PacketReader::new(&bytes);
+    assert_eq!(C2sSeparateItem::decode(&mut reader).unwrap(), packet);
+    assert!(reader.is_empty());
+}
+
+#[test]
+fn test_item_count_sync_roundtrip() {
+    let packet = S2cItemCountSync::new(1024, 50);
+    assert_eq!(packet.opcode(), 0x3b);
+    assert_eq!(S2cItemCountSync::PACKET_SIZE, 7);
+
+    let mut writer = PacketWriter::new();
+    packet.encode(&mut writer).unwrap();
+    let bytes = writer.freeze();
+
+    assert_eq!(bytes.len(), 7);
+    assert_eq!(bytes[0], 0x3b);
+    assert_eq!(&bytes[1..5], &1024u32.to_le_bytes());
+    assert_eq!(&bytes[5..7], &50u16.to_le_bytes());
+    assert_eq!(validate_s2c_frame(&bytes), Ok(7));
+
+    let mut reader = PacketReader::new(&bytes);
+    assert_eq!(S2cItemCountSync::decode(&mut reader).unwrap(), packet);
+    assert!(reader.is_empty());
+}
+
+#[test]
+fn test_item_durability_sync_roundtrip() {
+    let packet = S2cItemDurabilitySync::new(2050, 85, 100);
+    assert_eq!(packet.opcode(), 0x44);
+    assert_eq!(S2cItemDurabilitySync::PACKET_SIZE, 9);
+
+    let mut writer = PacketWriter::new();
+    packet.encode(&mut writer).unwrap();
+    let bytes = writer.freeze();
+
+    assert_eq!(bytes.len(), 9);
+    assert_eq!(bytes[0], 0x44);
+    assert_eq!(&bytes[1..5], &2050u32.to_le_bytes());
+    assert_eq!(&bytes[5..7], &85i16.to_le_bytes());
+    assert_eq!(&bytes[7..9], &100i16.to_le_bytes());
+    assert_eq!(validate_s2c_frame(&bytes), Ok(9));
+
+    let mut reader = PacketReader::new(&bytes);
+    assert_eq!(S2cItemDurabilitySync::decode(&mut reader).unwrap(), packet);
+    assert!(reader.is_empty());
 }

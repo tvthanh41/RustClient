@@ -2,15 +2,15 @@ use bytes::Bytes;
 use jx2_protocol::{
     C2sNotifyEnvelope, C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNpcRequest, C2sPkCommand,
     C2sPlayerAddProperty, C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sPlayerSelectResult,
-    C2sSetQuickBar, C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd, ClientPacket, ItemGridCoord,
-    MoneyCandidate, NpcCommandKind, NpcMinFlags, PackedNpcPosition, ProtocolDispatcher,
-    ProtocolError, RoleSex, S2cCustomCampPairSync, S2cItemMoveRejected, S2cItemRemove,
-    S2cItemSessionReset, S2cItemSync, S2cNpcCommandSync, S2cNpcCustomCampSync, S2cNpcDeathSync,
-    S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync,
-    S2cNpcSecondarySync, S2cNpcSyncWithoutPos, S2cNpcTagValueSync, S2cNpcTongSync,
-    S2cOpenSaleBoxSync, S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerNormalSync,
-    S2cPlayerPkSync, S2cPlayerShowChat, S2cQuickBarSync, S2cSkillExpSync, S2cSkillLevelSync,
-    S2cSyncWorld, S2cTeamSync, ServerPacket,
+    C2sSeparateItem, C2sSetQuickBar, C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd, ClientPacket,
+    ItemGridCoord, MoneyCandidate, NpcCommandKind, NpcMinFlags, PackedNpcPosition,
+    ProtocolDispatcher, ProtocolError, RoleSex, S2cCustomCampPairSync, S2cItemCountSync,
+    S2cItemDurabilitySync, S2cItemMoveRejected, S2cItemMoved, S2cItemRemove, S2cItemSessionReset,
+    S2cItemSync, S2cNpcCommandSync, S2cNpcCustomCampSync, S2cNpcDeathSync, S2cNpcMedSync,
+    S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync,
+    S2cNpcSyncWithoutPos, S2cNpcTagValueSync, S2cNpcTongSync, S2cOpenSaleBoxSync,
+    S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerNormalSync, S2cPlayerPkSync, S2cPlayerShowChat,
+    S2cQuickBarSync, S2cSyncWorld, S2cTeamSync, ServerPacket,
 };
 
 #[test]
@@ -211,13 +211,13 @@ fn test_dispatcher_dispatch_all_s2c_types() {
     let b10 = dispatcher.encode_s2c(&p10).unwrap();
     assert_eq!(dispatcher.decode_s2c(&b10).unwrap(), p10);
 
-    // 11. SkillLevelSync (0x3b, 7B)
-    let p11 = ServerPacket::SkillLevelSync(S2cSkillLevelSync::new(1024, 20));
+    // 11. ItemCountSync (0x3b, 7B)
+    let p11 = ServerPacket::ItemCountSync(S2cItemCountSync::new(1024, 20));
     let b11 = dispatcher.encode_s2c(&p11).unwrap();
     assert_eq!(dispatcher.decode_s2c(&b11).unwrap(), p11);
 
-    // 12. SkillExpSync (0x44, 9B)
-    let p12 = ServerPacket::SkillExpSync(S2cSkillExpSync::new(1024, 20, 5));
+    // 12. ItemDurabilitySync (0x44, 9B)
+    let p12 = ServerPacket::ItemDurabilitySync(S2cItemDurabilitySync::new(1024, 20, 50));
     let b12 = dispatcher.encode_s2c(&p12).unwrap();
     assert_eq!(dispatcher.decode_s2c(&b12).unwrap(), p12);
 
@@ -322,6 +322,35 @@ fn test_dispatcher_dispatch_all_s2c_types() {
 
     assert_eq!(dispatcher.stats().total_s2c_packets, 50); // 25 encode + 25 decode
     assert_eq!(dispatcher.stats().error_count, 0);
+}
+
+#[test]
+fn test_dispatcher_item_moved_and_separate_item() {
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    // S2C 0x33 subtype 0x0b routes to ItemMoved
+    let moved = ServerPacket::ItemMoved(S2cItemMoved::new(9001, ItemGridCoord::new(1, 3, 4)));
+    let moved_bytes = dispatcher.encode_s2c(&moved).unwrap();
+    assert_eq!(moved_bytes.len(), 10);
+    assert_eq!(moved_bytes[0], 0x33);
+    assert_eq!(moved_bytes[1], 0x0b);
+    assert_eq!(dispatcher.decode_s2c(&moved_bytes).unwrap(), moved);
+
+    // Other S2C 0x33 subtypes remain PlayerAttr2Sync
+    let attr2 = ServerPacket::PlayerAttr2Sync(S2cPlayerAttr2Sync {
+        sub_type: 0x01,
+        val1: 100,
+        val2: 200,
+    });
+    let attr2_bytes = dispatcher.encode_s2c(&attr2).unwrap();
+    assert_eq!(dispatcher.decode_s2c(&attr2_bytes).unwrap(), attr2);
+
+    // C2S 0x40 SeparateItem routes through ClientPacket
+    let split = ClientPacket::SeparateItem(C2sSeparateItem::new(ItemGridCoord::new(1, 2, 5), 10));
+    let split_bytes = dispatcher.encode_c2s(&split).unwrap();
+    assert_eq!(split_bytes.len(), 6);
+    assert_eq!(split_bytes[0], 0x40);
+    assert_eq!(dispatcher.decode_c2s(&split_bytes).unwrap(), split);
 }
 
 #[test]

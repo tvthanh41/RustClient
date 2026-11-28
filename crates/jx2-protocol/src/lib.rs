@@ -33,8 +33,7 @@ pub use bishop::{
 pub use codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 pub use combat::{
     C2sPkCommand, C2sSetQuickBar, CombatStatusPayload, MissileSyncPhase, S2cCombatFeedback,
-    S2cCombatStatus, S2cMissileRemove, S2cMissileSync, S2cPlayerPkSync, S2cSkillExpSync,
-    S2cSkillLevelSync, S2cSkillModifierRecord,
+    S2cCombatStatus, S2cMissileRemove, S2cMissileSync, S2cPlayerPkSync, S2cSkillModifierRecord,
 };
 pub use dispatcher::{ClientPacket, DispatchStats, ProtocolDispatcher, ServerPacket};
 pub use error::ProtocolError;
@@ -43,10 +42,10 @@ pub use game_login::{
     GAME_LOGIN_OFFSET_PLAYER_INDEX, GAME_LOGIN_OFFSET_TOKEN, GAME_LOGIN_OPCODE,
 };
 pub use item::{
-    C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem,
-    C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange, ItemGridCoord,
-    S2cItemMoveRejected, S2cItemRemove, S2cItemSessionReset, S2cItemSync, S2cOpenSaleBoxSync,
-    S2cQuickBarSync,
+    C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sSeparateItem, C2sTradeApplyStart, C2sTradeCmd,
+    C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange,
+    ItemGridCoord, S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoveRejected, S2cItemMoved,
+    S2cItemRemove, S2cItemSessionReset, S2cItemSync, S2cOpenSaleBoxSync, S2cQuickBarSync,
 };
 pub use npc::{
     initial_doing_from_state_byte, C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNpcRequest,

@@ -355,11 +355,11 @@ fn test_opcode_specs() {
         PacketLengthSpec::Fixed(25)
     );
     assert_eq!(
-        S2cOpcode::SkillLevelSync.length_spec(),
+        S2cOpcode::ItemCountSync.length_spec(),
         PacketLengthSpec::Fixed(7)
     );
     assert_eq!(
-        S2cOpcode::SkillExpSync.length_spec(),
+        S2cOpcode::ItemDurabilitySync.length_spec(),
         PacketLengthSpec::Fixed(9)
     );
     assert_eq!(

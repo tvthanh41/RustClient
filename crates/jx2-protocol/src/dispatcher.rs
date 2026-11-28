@@ -3,14 +3,14 @@ use bytes::Bytes;
 use crate::codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 use crate::combat::{
     C2sPkCommand, C2sSetQuickBar, S2cCombatFeedback, S2cCombatStatus, S2cMissileRemove,
-    S2cMissileSync, S2cPlayerPkSync, S2cSkillExpSync, S2cSkillLevelSync, S2cSkillModifierRecord,
+    S2cMissileSync, S2cPlayerPkSync, S2cSkillModifierRecord,
 };
 use crate::error::ProtocolError;
 use crate::item::{
-    C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem,
-    C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange,
-    S2cItemMoveRejected, S2cItemRemove, S2cItemSessionReset, S2cItemSync, S2cOpenSaleBoxSync,
-    S2cQuickBarSync,
+    C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sSeparateItem, C2sTradeApplyStart, C2sTradeCmd,
+    C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange,
+    S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoveRejected, S2cItemMoved, S2cItemRemove,
+    S2cItemSessionReset, S2cItemSync, S2cOpenSaleBoxSync, S2cQuickBarSync,
 };
 use crate::npc::{
     C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNpcRequest, S2cCustomCampPairSync,
@@ -66,8 +66,9 @@ pub enum ServerPacket {
     NpcDeathSync(S2cNpcDeathSync),
     CustomCampPairSync(S2cCustomCampPairSync),
     NpcCustomCampSync(S2cNpcCustomCampSync),
-    SkillLevelSync(S2cSkillLevelSync),
-    SkillExpSync(S2cSkillExpSync),
+    ItemMoved(S2cItemMoved),
+    ItemCountSync(S2cItemCountSync),
+    ItemDurabilitySync(S2cItemDurabilitySync),
     SkillModifierSync(S2cSkillModifierRecord),
     ItemSync(Box<S2cItemSync>),
     ItemRemove(S2cItemRemove),
@@ -110,8 +111,9 @@ impl ServerPacket {
             Self::NpcDeathSync(p) => p.opcode(),
             Self::CustomCampPairSync(p) => p.opcode(),
             Self::NpcCustomCampSync(p) => p.opcode(),
-            Self::SkillLevelSync(p) => p.opcode(),
-            Self::SkillExpSync(p) => p.opcode(),
+            Self::ItemMoved(p) => p.opcode(),
+            Self::ItemCountSync(p) => p.opcode(),
+            Self::ItemDurabilitySync(p) => p.opcode(),
             Self::SkillModifierSync(p) => p.opcode(),
             Self::ItemSync(p) => p.opcode(),
             Self::ItemRemove(_) | Self::ItemMoveRejected(_) | Self::ItemSessionReset(_) => {
@@ -151,8 +153,9 @@ impl EncodePacket for ServerPacket {
             Self::NpcDeathSync(p) => p.encode(writer),
             Self::CustomCampPairSync(p) => p.encode(writer),
             Self::NpcCustomCampSync(p) => p.encode(writer),
-            Self::SkillLevelSync(p) => p.encode(writer),
-            Self::SkillExpSync(p) => p.encode(writer),
+            Self::ItemMoved(p) => p.encode(writer),
+            Self::ItemCountSync(p) => p.encode(writer),
+            Self::ItemDurabilitySync(p) => p.encode(writer),
             Self::SkillModifierSync(p) => p.encode(writer),
             Self::ItemSync(p) => p.encode(writer),
             Self::ItemRemove(p) => S2cPlayerAttrSync {
@@ -200,6 +203,7 @@ pub enum ClientPacket {
     Pk(C2sPkCommand),
     SetQuickBar(C2sSetQuickBar),
     PlayerMoveItem(C2sPlayerMoveItem),
+    SeparateItem(C2sSeparateItem),
     PlayerBuyCmd(C2sPlayerBuyCmd),
     Trade(C2sTradeCmd),
     Team(C2sTeamCmd),
@@ -223,6 +227,7 @@ impl ClientPacket {
             Self::Pk(p) => p.opcode(),
             Self::SetQuickBar(p) => p.opcode(),
             Self::PlayerMoveItem(p) => p.opcode(),
+            Self::SeparateItem(p) => p.opcode(),
             Self::PlayerBuyCmd(p) => p.opcode(),
             Self::Trade(p) => p.opcode(),
             Self::Team(p) => p.opcode(),
@@ -243,6 +248,7 @@ impl EncodePacket for ClientPacket {
             Self::Pk(p) => p.encode(writer),
             Self::SetQuickBar(p) => p.encode(writer),
             Self::PlayerMoveItem(p) => p.encode(writer),
+            Self::SeparateItem(p) => p.encode(writer),
             Self::PlayerBuyCmd(p) => p.encode(writer),
             Self::Trade(p) => p.encode(writer),
             Self::Team(p) => p.encode(writer),
@@ -322,9 +328,13 @@ impl ProtocolDispatcher {
                     _ => ServerPacket::PlayerAttrSync(p),
                 })
             }
-            Ok(S2cOpcode::PlayerAttrSyncLong) => {
-                S2cPlayerAttr2Sync::decode(&mut reader).map(ServerPacket::PlayerAttr2Sync)
-            }
+            Ok(S2cOpcode::PlayerAttrSyncLong) => S2cPlayerAttr2Sync::decode(&mut reader).map(|p| {
+                if p.sub_type == S2cItemMoved::SUB_TYPE {
+                    ServerPacket::ItemMoved(S2cItemMoved::from_packed(p.val1 as u32, p.val2 as u32))
+                } else {
+                    ServerPacket::PlayerAttr2Sync(p)
+                }
+            }),
             Ok(S2cOpcode::NpcCommandSync) => {
                 S2cNpcCommandSync::decode(&mut reader).map(ServerPacket::NpcCommandSync)
             }
@@ -357,11 +367,11 @@ impl ProtocolDispatcher {
             Ok(S2cOpcode::NpcCustomCampSync) => {
                 S2cNpcCustomCampSync::decode(&mut reader).map(ServerPacket::NpcCustomCampSync)
             }
-            Ok(S2cOpcode::SkillLevelSync) => {
-                S2cSkillLevelSync::decode(&mut reader).map(ServerPacket::SkillLevelSync)
+            Ok(S2cOpcode::ItemCountSync) => {
+                S2cItemCountSync::decode(&mut reader).map(ServerPacket::ItemCountSync)
             }
-            Ok(S2cOpcode::SkillExpSync) => {
-                S2cSkillExpSync::decode(&mut reader).map(ServerPacket::SkillExpSync)
+            Ok(S2cOpcode::ItemDurabilitySync) => {
+                S2cItemDurabilitySync::decode(&mut reader).map(ServerPacket::ItemDurabilitySync)
             }
             Ok(S2cOpcode::SkillModifierSync) => {
                 S2cSkillModifierRecord::decode(&mut reader).map(ServerPacket::SkillModifierSync)
@@ -483,6 +493,9 @@ impl ProtocolDispatcher {
             }
             Ok(C2sOpcode::PlayerMoveItem) => {
                 C2sPlayerMoveItem::decode(&mut reader).map(ClientPacket::PlayerMoveItem)
+            }
+            Ok(C2sOpcode::SeparateItem) => {
+                C2sSeparateItem::decode(&mut reader).map(ClientPacket::SeparateItem)
             }
             Ok(C2sOpcode::PlayerBuyCmd) => {
                 C2sPlayerBuyCmd::decode(&mut reader).map(ClientPacket::PlayerBuyCmd)

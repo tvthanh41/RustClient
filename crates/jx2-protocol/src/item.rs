@@ -330,6 +330,233 @@ pub struct S2cItemSessionReset {
     pub raw_value: u32,
 }
 
+/// Item moved from S2C 0x33 subtype 0x0b (legacy 0x004e9fed / 0x00770c46).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cItemMoved {
+    pub item_id: u32,
+    pub coord: ItemGridCoord,
+}
+
+impl S2cItemMoved {
+    pub const OPCODE: u8 = S2cOpcode::PlayerAttrSyncLong as u8;
+    pub const SUB_TYPE: u8 = 0x0b;
+    pub const PACKET_SIZE: usize = 10;
+
+    #[inline]
+    pub const fn new(item_id: u32, coord: ItemGridCoord) -> Self {
+        Self { item_id, coord }
+    }
+
+    #[inline]
+    pub const fn from_packed(item_id: u32, packed_coord: u32) -> Self {
+        Self {
+            item_id,
+            coord: ItemGridCoord::new(
+                (packed_coord & 0xff) as u8,
+                ((packed_coord >> 8) & 0xff) as u8,
+                ((packed_coord >> 16) & 0xff) as u8,
+            ),
+        }
+    }
+
+    #[inline]
+    pub const fn packed_coord(&self) -> u32 {
+        (self.coord.room as u32) | ((self.coord.x as u32) << 8) | ((self.coord.y as u32) << 16)
+    }
+}
+
+impl GamePacket for S2cItemMoved {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cItemMoved {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(Self::SUB_TYPE);
+        writer.write_i32_le(self.item_id as i32);
+        writer.write_i32_le(self.packed_coord() as i32);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cItemMoved {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownS2cOpcode(op));
+        }
+        let sub_type = reader.read_u8()?;
+        if sub_type != Self::SUB_TYPE {
+            return Err(ProtocolError::InvalidSubOpcode {
+                opcode: Self::OPCODE,
+                sub_opcode: sub_type,
+            });
+        }
+        let item_id = reader.read_u32_le()?;
+        let packed_coord = reader.read_u32_le()?;
+        Ok(Self::from_packed(item_id, packed_coord))
+    }
+}
+
+/// Stack split request C2S 0x40 (6 bytes; legacy 0x00669f4e / 0x0076ba4a).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct C2sSeparateItem {
+    pub source: ItemGridCoord,
+    pub split_count: u16,
+}
+
+impl C2sSeparateItem {
+    pub const OPCODE: u8 = C2sOpcode::SeparateItem as u8;
+    pub const PACKET_SIZE: usize = 6;
+
+    #[inline]
+    pub const fn new(source: ItemGridCoord, split_count: u16) -> Self {
+        Self {
+            source,
+            split_count,
+        }
+    }
+}
+
+impl GamePacket for C2sSeparateItem {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sSeparateItem {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(self.source.room);
+        writer.write_u8(self.source.x);
+        writer.write_u8(self.source.y);
+        writer.write_u16_le(self.split_count);
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sSeparateItem {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownC2sOpcode(op));
+        }
+        let room = reader.read_u8()?;
+        let x = reader.read_u8()?;
+        let y = reader.read_u8()?;
+        let split_count = reader.read_u16_le()?;
+        Ok(Self {
+            source: ItemGridCoord::new(room, x, y),
+            split_count,
+        })
+    }
+}
+
+/// Stack/count update S2C 0x3b (7 bytes; legacy 0x004eb200 / 0x0064e132).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cItemCountSync {
+    pub item_id: u32,
+    pub count: u16,
+}
+
+impl S2cItemCountSync {
+    pub const OPCODE: u8 = S2cOpcode::ItemCountSync as u8;
+    pub const PACKET_SIZE: usize = 7;
+
+    #[inline]
+    pub const fn new(item_id: u32, count: u16) -> Self {
+        Self { item_id, count }
+    }
+}
+
+impl GamePacket for S2cItemCountSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cItemCountSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.item_id);
+        writer.write_u16_le(self.count);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cItemCountSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownS2cOpcode(op));
+        }
+        let item_id = reader.read_u32_le()?;
+        let count = reader.read_u16_le()?;
+        Ok(Self { item_id, count })
+    }
+}
+
+/// Durability/count sync S2C 0x44 (9 bytes; legacy 0x004e2380).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cItemDurabilitySync {
+    pub item_id: u32,
+    pub current: i16,
+    pub maximum: i16,
+}
+
+impl S2cItemDurabilitySync {
+    pub const OPCODE: u8 = S2cOpcode::ItemDurabilitySync as u8;
+    pub const PACKET_SIZE: usize = 9;
+
+    #[inline]
+    pub const fn new(item_id: u32, current: i16, maximum: i16) -> Self {
+        Self {
+            item_id,
+            current,
+            maximum,
+        }
+    }
+}
+
+impl GamePacket for S2cItemDurabilitySync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cItemDurabilitySync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.item_id);
+        writer.write_i16_le(self.current);
+        writer.write_i16_le(self.maximum);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cItemDurabilitySync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownS2cOpcode(op));
+        }
+        let item_id = reader.read_u32_le()?;
+        let current = reader.read_i16_le()?;
+        let maximum = reader.read_i16_le()?;
+        Ok(Self {
+            item_id,
+            current,
+            maximum,
+        })
+    }
+}
+
 /// QuickBar update from S2C 0x38. Legacy anchor: 0x004ead20.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct S2cQuickBarSync {

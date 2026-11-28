@@ -1,78 +1,7 @@
 use jx2_protocol::{
     validate_c2s_frame, C2sPkCommand, C2sSetQuickBar, DecodePacket, EncodePacket, GamePacket,
-    PacketReader, PacketWriter, ProtocolError, S2cSkillExpSync, S2cSkillLevelSync,
+    PacketReader, PacketWriter, ProtocolError,
 };
-
-#[test]
-fn test_skill_level_sync_roundtrip_and_size() {
-    let packet = S2cSkillLevelSync::new(1024, 20);
-    assert_eq!(packet.opcode(), 0x3b);
-
-    let mut writer = PacketWriter::new();
-    packet.encode(&mut writer).unwrap();
-    let bytes = writer.freeze();
-
-    assert_eq!(bytes.len(), 7);
-    assert_eq!(bytes[0], 0x3b);
-    assert_eq!(&bytes[1..5], &1024i32.to_le_bytes());
-    assert_eq!(&bytes[5..7], &20u16.to_le_bytes());
-
-    let mut reader = PacketReader::new(&bytes);
-    let decoded = S2cSkillLevelSync::decode(&mut reader).unwrap();
-    assert_eq!(decoded, packet);
-    assert!(reader.is_empty());
-
-    // Test skill level 0
-    let zero_skill = S2cSkillLevelSync::new(55, 0);
-    let mut writer = PacketWriter::new();
-    zero_skill.encode(&mut writer).unwrap();
-    let zero_bytes = writer.freeze();
-    let mut reader = PacketReader::new(&zero_bytes);
-    assert_eq!(
-        S2cSkillLevelSync::decode(&mut reader).unwrap().skill_level,
-        0
-    );
-
-    // Test buffer too short
-    let mut short_reader = PacketReader::new(&bytes[..6]);
-    assert_eq!(
-        S2cSkillLevelSync::decode(&mut short_reader),
-        Err(ProtocolError::UnexpectedEof {
-            expected: 2,
-            actual: 1
-        })
-    );
-
-    // Test wrong opcode
-    let mut wrong_bytes = bytes.to_vec();
-    wrong_bytes[0] = 0x99;
-    let mut wrong_reader = PacketReader::new(&wrong_bytes);
-    assert_eq!(
-        S2cSkillLevelSync::decode(&mut wrong_reader),
-        Err(ProtocolError::UnknownS2cOpcode(0x99))
-    );
-}
-
-#[test]
-fn test_skill_exp_sync_roundtrip_and_size() {
-    let packet = S2cSkillExpSync::new(2050, 15, 3);
-    assert_eq!(packet.opcode(), 0x44);
-
-    let mut writer = PacketWriter::new();
-    packet.encode(&mut writer).unwrap();
-    let bytes = writer.freeze();
-
-    assert_eq!(bytes.len(), 9);
-    assert_eq!(bytes[0], 0x44);
-    assert_eq!(&bytes[1..5], &2050i32.to_le_bytes());
-    assert_eq!(&bytes[5..7], &15u16.to_le_bytes());
-    assert_eq!(&bytes[7..9], &3u16.to_le_bytes());
-
-    let mut reader = PacketReader::new(&bytes);
-    let decoded = S2cSkillExpSync::decode(&mut reader).unwrap();
-    assert_eq!(decoded, packet);
-    assert!(reader.is_empty());
-}
 
 #[test]
 fn test_pk_switch_mode() {
