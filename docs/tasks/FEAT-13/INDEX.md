@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 43 | 42 | 0 | 1 |
+| 43 | 43 | 0 | 0 |
 
 Counts include primary tasks and sub-tasks owned by this feature. Start with `TASK-13-01` and follow `Depends on` order. Each task requires review before the next starts.
 
@@ -32,7 +32,7 @@ Counts include primary tasks and sub-tasks owned by this feature. Start with `TA
 | [TASK-13-16](Task-13-16.md) | Persist and display verified QuickBar selections (parent plan) | TASK-13-07, TASK-13-15 | [x] Completed |
 | [TASK-13-17](Task-13-17.md) | Route mouse and hotkey actions into cast admission (parent plan) | TASK-13-15, TASK-13-16 | [x] Completed |
 | [TASK-13-18](Task-13-18.md) | Load selected combat assets in the original archive profile (parent plan) | TASK-13-15 | [x] Completed |
-| [TASK-13-19](Task-13-19.md) | Verify the combat loop through the session entry points | TASK-13-17, TASK-13-18 | [ ] Planned |
+| [TASK-13-19](Task-13-19.md) | Verify the combat loop through the session entry points | TASK-13-17, TASK-13-18 | [x] Completed |
 
 ## Task-13-02 sub-tasks
 
