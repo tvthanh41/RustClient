@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 43 | 40 | 0 | 3 |
+| 43 | 42 | 0 | 1 |
 
 Counts include primary tasks and sub-tasks owned by this feature. Start with `TASK-13-01` and follow `Depends on` order. Each task requires review before the next starts.
 
@@ -26,7 +26,7 @@ Counts include primary tasks and sub-tasks owned by this feature. Start with `TA
 | [TASK-13-10](Task-13-10.md) | Spawn and step missiles on the world tick (parent plan) | TASK-13-07, TASK-13-08, TASK-13-09 | [x] Completed |
 | [TASK-13-11](Task-13-11.md) | Present missile phases and retire finished effects (parent plan) | TASK-13-10 | [x] Completed |
 | [TASK-13-12](Task-13-12.md) | Decode numeric combat feedback frames | TASK-13-09 | [x] Completed |
-| [TASK-13-13](Task-13-13.md) | Render authoritative numeric overhead feedback (parent plan) | TASK-13-11, TASK-13-12 | [ ] Planned |
+| [TASK-13-13](Task-13-13.md) | Render authoritative numeric overhead feedback (parent plan) | TASK-13-11, TASK-13-12 | [x] Completed |
 | [TASK-13-14](Task-13-14.md) | Apply local status sync and death preservation (parent plan) | TASK-13-13 | [x] Completed |
 | [TASK-13-15](Task-13-15.md) | Present proven status visual effects | TASK-13-14-02 | [x] Completed |
 | [TASK-13-16](Task-13-16.md) | Persist and display verified QuickBar selections (parent plan) | TASK-13-07, TASK-13-15 | [x] Completed |
@@ -88,7 +88,7 @@ Counts include primary tasks and sub-tasks owned by this feature. Start with `TA
 | Task | Title | Depends on | Status |
 | :--- | :--- | :--- | :--- |
 | [TASK-13-13-01](Task-13-13-01.md) | Implement OverheadFeedbackQueue 20-slot ring in jx2-combat | TASK-13-11-01, TASK-13-12 | [x] Completed |
-| [TASK-13-13-02](Task-13-13-02.md) | Wire 0x35-0x37 feedback into WorldEntity, sync, and WorldRenderBridge | TASK-13-11-02, TASK-13-13-01 | [ ] Planned |
+| [TASK-13-13-02](Task-13-13-02.md) | Wire 0x35-0x37 feedback into WorldEntity, sync, and WorldRenderBridge | TASK-13-11-02, TASK-13-13-01 | [x] Completed |
 
 ## Task-13-14 sub-tasks
 

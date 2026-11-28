@@ -77,6 +77,7 @@ pub fn test_entity(kind: NpcKind, doing: NpcDoing, key_seed: u64) -> WorldEntity
         immobilize_root: false,
         allow_high_speed: false,
         active_cast: None,
+        overhead_feedback: Default::default(),
     }
 }
 

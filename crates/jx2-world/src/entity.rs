@@ -382,6 +382,8 @@ pub struct WorldEntity {
     pub allow_high_speed: bool,
     /// Active skill cast state driving `Attack` -> `Cast` -> `Stand` transitions.
     pub active_cast: Option<ActiveCastState>,
+    /// Circular 20-slot overhead numeric feedback queue (`0x35..0x37`, legacy anchor `0x004f7cb0`).
+    pub overhead_feedback: jx2_combat::OverheadFeedbackQueue,
 }
 
 impl WorldEntity {

@@ -151,6 +151,18 @@ pub struct LocalStatusDescriptor {
     pub title: Option<String>,
 }
 
+/// Projected overhead numeric combat feedback descriptor for one active entity slot.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CombatFeedbackDescriptor {
+    pub entity_dw_id: u32,
+    pub world_mps: (i32, i32),
+    pub horizontal_offset: i32,
+    pub amount: i32,
+    pub kind: u8,
+    pub remaining_ticks: i32,
+    pub aliases: Vec<String>,
+}
+
 /// Complete CPU-side frame snapshot emitted by [`WorldRenderBridge::collect_scene`].
 ///
 /// Intentionally carries no `alpha` field: FEAT-11 renders authoritative current positions
@@ -169,6 +181,8 @@ pub struct RenderFrame {
     pub missiles: Vec<MissileRenderDescriptor>,
     /// One-shot missile audio events emitted on `(MissileKey, MissilePhase)` transitions.
     pub missile_audio_events: Vec<MissileAudioEvent>,
+    /// Active overhead numeric combat feedback descriptors projected from active entities.
+    pub combat_feedback: Vec<CombatFeedbackDescriptor>,
 }
 
 /// CPU-side visual cache, identity reconciliation, and single-advance animation bridge.
@@ -448,6 +462,7 @@ impl WorldRenderBridge {
         self.collect_scene_inner(world, camera, palette, options, Some(reconciler))
     }
 
+    /// Projects queued feedback from world tick timestamps. Legacy anchor: 0x004f8600.
     fn collect_scene_inner(
         &mut self,
         world: &WorldState,
@@ -460,16 +475,29 @@ impl WorldRenderBridge {
 
         let mut scene = SceneQueue::new();
         let mut overlays = Vec::new();
+        let mut combat_feedback = Vec::new();
         let tint = [1.0, 1.0, 1.0, 1.0];
 
         for (key, entity) in world.active_entities() {
+            let mps = entity_world_mps(entity);
+            for view in entity.overhead_feedback.active_entries(world.current_tick) {
+                combat_feedback.push(CombatFeedbackDescriptor {
+                    entity_dw_id: entity.dw_id,
+                    world_mps: (mps.x, mps.y),
+                    horizontal_offset: view.horizontal_offset,
+                    amount: view.amount,
+                    kind: view.kind,
+                    remaining_ticks: view.remaining_ticks,
+                    aliases: view.aliases,
+                });
+            }
+
             let offset = reconciler.map_or((0.0, 0.0), |r| r.offset(entity.dw_id));
             if matches!(
                 world.evaluate_visibility(key),
                 VisibilityOutcome::Decided(EntityVisibility { model: true, .. })
             ) {
                 if let Some(instance) = self.visuals.get_mut(&key) {
-                    let mps = entity_world_mps(entity);
                     let sort_key = calculate_isometric_sort_key(
                         mps.y as f64 + f64::from(offset.1),
                         mps.z as f64,
@@ -549,6 +577,7 @@ impl WorldRenderBridge {
             local_statuses,
             missiles,
             missile_audio_events,
+            combat_feedback,
         }
     }
 

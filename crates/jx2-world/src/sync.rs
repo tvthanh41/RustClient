@@ -18,7 +18,7 @@ use jx2_protocol::npc::{
 };
 use jx2_protocol::player::{RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::social::S2cTeamSync;
-use jx2_protocol::{S2cMissileSync, WireAttackTarget};
+use jx2_protocol::{S2cCombatFeedback, S2cMissileSync, WireAttackTarget};
 use jx2_render::coords::{mps_to_map, WorldMpsCoord};
 
 use crate::entity::{
@@ -278,7 +278,32 @@ impl WorldSyncHandler {
             ServerPacket::CombatStatus(msg) if world.local_player.is_some() => {
                 world.local_statuses.apply_update(msg, current_tick);
             }
+            ServerPacket::CombatFeedback(p) => self.on_combat_feedback(world, p, current_tick),
             _ => {}
+        }
+    }
+
+    /// Applies a valid feedback frame to the resolved entity's overhead queue. Legacy anchor: 0x004f7cb0.
+    fn on_combat_feedback(
+        &mut self,
+        world: &mut WorldState,
+        p: &S2cCombatFeedback,
+        current_tick: u64,
+    ) {
+        if p.amount <= 0 {
+            return;
+        }
+        let Some(key) = world.get_by_dw_id(p.target_dw_id) else {
+            return;
+        };
+        let Some(entity) = world.get_mut(key) else {
+            return;
+        };
+        entity
+            .overhead_feedback
+            .push(p.amount, p.effective_kind(), current_tick);
+        if p.opcode == S2cCombatFeedback::HIT_OPCODE {
+            entity.entity_flags |= 0x10;
         }
     }
 
@@ -491,6 +516,7 @@ impl WorldSyncHandler {
             immobilize_root: false,
             allow_high_speed: false,
             active_cast: None,
+            overhead_feedback: Default::default(),
         };
         // Apply state flags word (bit 0x1 overrides sex byte).
         apply_player_state_flags(&mut entity, p.state_flags);
@@ -1436,6 +1462,7 @@ impl WorldSyncHandler {
             immobilize_root: false,
             allow_high_speed: false,
             active_cast: None,
+            overhead_feedback: Default::default(),
         };
 
         match world.spawn_entity(entity) {
