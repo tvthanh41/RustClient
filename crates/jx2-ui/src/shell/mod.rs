@@ -776,6 +776,15 @@ impl DawnUiShell {
     /// cuộn và lớp phủ ô nhập của chính nó; hộp tooltip nằm trên cùng và được đo bằng
     /// `metrics` (bóc thẻ rich-text trước khi đo).
     pub fn draw_list_with(&self, now_ms: u32, metrics: &dyn TextMetrics) -> DrawList {
+        self.draw_list_with_overlays(now_ms, metrics, |_, _| {})
+    }
+
+    pub(crate) fn draw_list_with_overlays(
+        &self,
+        now_ms: u32,
+        metrics: &dyn TextMetrics,
+        mut overlay: impl FnMut(&OpenScreen, &mut DrawList),
+    ) -> DrawList {
         let mut list = DrawList::default();
         for screen in &self.screens {
             let mut part = build_draw_list_at(&screen.tree, now_ms);
@@ -824,6 +833,7 @@ impl DawnUiShell {
                     append_edit_overlay(&mut part, id, &overlay);
                 }
             }
+            overlay(screen, &mut part);
             list.extend(part);
         }
 

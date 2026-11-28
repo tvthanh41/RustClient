@@ -16,6 +16,7 @@ jx2-text = { path = "../jx2-text" }
 jx2-app = { path = "../jx2-app" }
 jx2-render = { path = "../jx2-render" }
 jx2-combat = { path = "../jx2-combat" }
+jx2-item = { path = "../jx2-item" }
 
 [dev-dependencies]
 png = "0.17"

@@ -114,6 +114,7 @@ pub mod error;
 pub mod event;
 pub mod geometry;
 pub mod interaction;
+pub mod item_screen;
 pub mod layout;
 pub mod render;
 pub mod script_action;
@@ -131,6 +132,7 @@ pub use event::{
 };
 pub use geometry::{PointI, RectI};
 pub use interaction::{ButtonInteraction, InteractionResult};
+pub use item_screen::{item_screen_layouts, F3_EQUIPMENT_HASH, F4_INVENTORY_HASH};
 pub use layout::{
     apply_layout, apply_resolution_overrides, ini::parse_layout, load_all_layouts_from_pak,
     load_layout, load_layout_from_pak, summarize, DockSide, Edges, HAlign, LayoutConfig, LayoutDoc,
