@@ -279,3 +279,127 @@ fn lower_profile_loads_plaintext_weapon() {
     assert_eq!(weapon.durability(), Some(40));
     assert_eq!(weapon.required_level(), Some(1));
 }
+
+#[test]
+fn t1_branch_schemas_and_surface_exclusion() {
+    let synth_dir = TempDirGuard::new("jx2_item_t1_branches");
+    let item_dir = synth_dir.path.join("settings").join("item");
+    std::fs::create_dir_all(&item_dir).expect("create item dir");
+
+    let mut left_pearl_bytes = Vec::new();
+    left_pearl_bytes.extend_from_slice(b"Name\tGenre\tDetail\tParticular\r\n");
+    let mut lp_cols: Vec<&[u8]> = vec![b""; 20];
+    lp_cols[0] = b"LeftPearl";
+    lp_cols[1] = b"0";
+    lp_cols[2] = b"122";
+    lp_cols[3] = b"1";
+    lp_cols[7] = b"999";
+    lp_cols[14] = b"80";
+    left_pearl_bytes.extend_from_slice(&make_row(&lp_cols));
+    std::fs::write(item_dir.join("left_pearl.txt"), &left_pearl_bytes)
+        .expect("write left_pearl.txt");
+
+    let mut armory_bytes = Vec::new();
+    armory_bytes.extend_from_slice(b"Name\tGenre\tDetail\tParticular\r\n");
+    let mut armory_cols: Vec<&[u8]> = vec![b""; 20];
+    armory_cols[0] = b"ArmoryPiece";
+    armory_cols[1] = b"0";
+    armory_cols[2] = b"113";
+    armory_cols[3] = b"1";
+    armory_cols[7] = b"50";
+    armory_cols[14] = b"75";
+    armory_bytes.extend_from_slice(&make_row(&armory_cols));
+    std::fs::write(item_dir.join("armory.txt"), &armory_bytes).expect("write armory.txt");
+
+    let mut gem_bytes = Vec::new();
+    gem_bytes.extend_from_slice(b"Name\tGenre\tDetail\tParticular\r\n");
+    let mut gem_cols: Vec<&[u8]> = vec![b""; 10];
+    gem_cols[0] = b"RubyGem";
+    gem_cols[1] = b"2";
+    gem_cols[2] = b"22";
+    gem_cols[3] = b"1";
+    gem_cols[6] = b"99";
+    gem_bytes.extend_from_slice(&make_row(&gem_cols));
+    std::fs::write(item_dir.join("gem.txt"), &gem_bytes).expect("write gem.txt");
+
+    let mut surface_bytes = Vec::new();
+    surface_bytes.extend_from_slice(b"Name\tGenre\tDetail\tParticular\r\n");
+    surface_bytes.extend_from_slice(b"SurfaceRow\t0\t200\t99\r\n");
+    std::fs::write(item_dir.join("surface.txt"), &surface_bytes).expect("write surface.txt");
+
+    let vfs = Vfs::new(&synth_dir.path, FindFileMode::DiskFirst);
+    let catalog = ItemCatalog::from_vfs(&vfs).expect("load T1 branch fixture");
+
+    assert_eq!(catalog.len(), 3);
+    assert!(!catalog.is_empty());
+
+    let left_pearl = catalog
+        .get(ItemKey {
+            genre: 0,
+            detail: 122,
+            particular: 1,
+        })
+        .expect("left_pearl (0, 122, 1)");
+    assert_eq!(left_pearl.durability(), Some(100));
+    assert_eq!(left_pearl.required_level(), Some(80));
+    assert_eq!(left_pearl.stack_cap(), None);
+
+    let armory = catalog
+        .get(ItemKey {
+            genre: 0,
+            detail: 113,
+            particular: 1,
+        })
+        .expect("armory (0, 113, 1)");
+    assert_eq!(armory.durability(), None);
+    assert_eq!(armory.required_level(), Some(75));
+    assert_eq!(armory.stack_cap(), None);
+
+    let gem = catalog
+        .get(ItemKey {
+            genre: 2,
+            detail: 22,
+            particular: 1,
+        })
+        .expect("gem (2, 22, 1)");
+    assert_eq!(gem.stack_cap(), Some(99));
+    assert_eq!(gem.durability(), None);
+    assert_eq!(gem.required_level(), None);
+
+    assert!(catalog
+        .get(ItemKey {
+            genre: 0,
+            detail: 200,
+            particular: 99,
+        })
+        .is_none());
+}
+
+#[test]
+#[ignore]
+fn selected_profile_loads_all_29_t1_tables() {
+    let root = PathBuf::from(
+        std::env::var("JX2_ITEM_TEST_CLIENT_ROOT")
+            .expect("JX2_ITEM_TEST_CLIENT_ROOT must be set for ignored profile tests"),
+    );
+
+    let mut update_vfs = Vfs::new(&root, FindFileMode::PakFirst);
+    update_vfs
+        .load_package(root.join("data").join("update_c.pak"))
+        .expect("load update_c.pak");
+    update_vfs
+        .load_package(root.join("data").join("settings_c.pak"))
+        .expect("load settings_c.pak");
+    let update_catalog = ItemCatalog::from_vfs(&update_vfs).expect("load update_c+settings_c");
+    assert_eq!(update_catalog.len(), 24_555);
+
+    let mut lower_vfs = Vfs::new(&root, FindFileMode::PakFirst);
+    lower_vfs
+        .load_package(root.join("data").join("settings.pak"))
+        .expect("load settings.pak");
+    lower_vfs
+        .load_package(root.join("data").join("settings_c.pak"))
+        .expect("load settings_c.pak");
+    let lower_catalog = ItemCatalog::from_vfs(&lower_vfs).expect("load settings+settings_c");
+    assert_eq!(lower_catalog.len(), 23_085);
+}

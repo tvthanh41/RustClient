@@ -2,11 +2,36 @@ use jx2_data::{load_tab_bytes_from_vfs, tcvn3_to_utf8, DataError};
 use jx2_vfs::Vfs;
 use std::collections::HashMap;
 
-const CORE_ITEM_TABLES: [&str; 4] = [
-    r"\settings\item\weapon.txt",
+const T1_ITEM_TABLE_PATHS: [&str; 29] = [
+    r"\settings\item\book.txt",
     r"\settings\item\cloth.txt",
-    r"\settings\item\ring.txt",
+    r"\settings\item\cap.txt",
+    r"\settings\item\weapon.txt",
+    r"\settings\item\shoe.txt",
+    r"\settings\item\horse.txt",
     r"\settings\item\usable.txt",
+    r"\settings\item\other.txt",
+    r"\settings\item\stone.txt",
+    r"\settings\item\ring.txt",
+    r"\settings\item\fu.txt",
+    r"\settings\item\quest.txt",
+    r"\settings\item\jue.txt",
+    r"\settings\item\gu_matrix.txt",
+    r"\settings\item\gu_insect.txt",
+    r"\settings\item\pet_book.txt",
+    r"\settings\item\cixiu.txt",
+    r"\settings\item\pet.txt",
+    r"\settings\item\cape.txt",
+    r"\settings\item\foot.txt",
+    r"\settings\item\badge.txt",
+    r"\settings\item\gem.txt",
+    r"\settings\item\skill_app.txt",
+    r"\settings\item\gang_tokens.txt",
+    r"\settings\item\ornament.txt",
+    r"\settings\item\armory.txt",
+    r"\settings\item\plate_item.txt",
+    r"\settings\item\activity_item.txt",
+    r"\settings\item\left_pearl.txt",
 ];
 
 /// Identifies a template across item table families (legacy 0x004c5f94).
@@ -90,11 +115,11 @@ pub struct ItemCatalog {
 }
 
 impl ItemCatalog {
-    /// Loads the four core item tables (`weapon.txt`, `cloth.txt`, `ring.txt`, `usable.txt`) from VFS.
+    /// Loads all 29 T1 non-surface item tables from VFS (`surface.txt` excluded).
     pub fn from_vfs(vfs: &Vfs) -> Result<Self, ItemCatalogError> {
         let mut templates = HashMap::new();
 
-        for path in CORE_ITEM_TABLES {
+        for path in T1_ITEM_TABLE_PATHS {
             let bytes = match load_tab_bytes_from_vfs(vfs, path) {
                 Ok(raw) => raw,
                 Err(DataError::FileNotFound(_)) => continue,
@@ -164,16 +189,19 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
         let weight = parse_optional_int(cols.get(4).copied());
         let price = parse_optional_int(cols.get(5).copied());
 
-        let (durability, required_level, stack_cap) = match genre {
-            0 => (
+        let (durability, required_level, stack_cap) = match (genre, detail) {
+            (0, 0x7a) => (Some(100), parse_optional_int(cols.get(14).copied()), None),
+            (0, 0x71..=0x74) => (None, parse_optional_int(cols.get(14).copied()), None),
+            (0, 0x6b | 0x70) | (0, 0x77..=0x79) => (None, None, None),
+            (0, _) => (
                 parse_optional_int(cols.get(7).copied()),
                 parse_optional_int(cols.get(14).copied()),
                 None,
             ),
-            1 => {
+            (1, _) | (2, _) => {
                 let cap = parse_optional_int(cols.get(6).copied())
                     .filter(|&v| v > 0)
-                    .map(|v| v as u16);
+                    .map(|v| u16::try_from(v).unwrap_or(u16::MAX));
                 (None, None, cap)
             }
             _ => (None, None, None),
