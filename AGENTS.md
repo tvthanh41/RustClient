@@ -66,6 +66,18 @@
 
 ---
 
+## Code Comments — Self-Explanatory Code First (MANDATORY)
+
+> **Why:** Code changed, comments didn't, and outdated comments now mislead readers. A wrong comment is worse than none.
+
+1. **Code explains itself.** Use clear names, small functions, named constants, and types instead of comments. If code needs a comment to be understood, rename or restructure it first.
+2. **Comment only the *why*, never the *what*.** Allowed: non-obvious intent, invariants, workarounds, legacy-binary quirks (cite the evidence file, e.g. `// See docs/evidence/<subject>.md`), safety (`// SAFETY:`), and tracked debt (`// TODO(FEAT-XX-YY)`).
+3. **Keep it short.** One line is the default. No banners, no multi-paragraph essays, no restating the signature in doc comments. Findings, history, and reasoning belong in `docs/evidence/` or git commits, not in code.
+4. **Forbidden:** comments that restate the code, commented-out code, change logs / task narratives (`// Fixed in Task-13-05`, `// Added for review finding`), and stale TODOs without a tracked ID.
+5. **Change the code ⇒ update or delete its comment in the same commit.** When touching a file, remove nearby comments that are wrong or noise. Reviewers treat an outdated or redundant comment as a finding.
+
+---
+
 ## Mandatory Rules for Reverse Engineering (RE) — Preventing False Conclusions
 
 > **Real Incident (2026-11):** An agent previously concluded *"color table could not be found, had to infer"* (in reality, the 44-color table was in Shiina.dll), and *"z.exe is packed so it cannot be extracted"* (in reality, only 3/28 binaries were packed; Shiina.dll, represent3.dll, Engine.dll are uncompressed; z.exe still exposes imports/resources/version info).
