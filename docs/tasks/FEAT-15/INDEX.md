@@ -2,11 +2,11 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 22 | 0 | 0 | 22 |
+| 22 | 1 | 0 | 21 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
-| [TASK-15-01](Task-15-01.md) | Assemble the headless screen host and startup fixture | [ ] Planned | — |
+| [TASK-15-01](Task-15-01.md) | Assemble the headless screen host and startup fixture | [x] Completed | — |
 | [TASK-15-02](Task-15-02.md) | Wire the screen host into the winit and wgpu window loop | [ ] Planned | [TASK-15-01](Task-15-01.md) |
 | [TASK-15-03](Task-15-03.md) | Open the system menu through the existing Esc dispatcher | [ ] Planned | [TASK-15-02](Task-15-02.md) |
 | [TASK-15-04](Task-15-04.md) | Route F3 and F4 to the item controller | [ ] Planned | [TASK-15-03](Task-15-03.md) |
