@@ -112,11 +112,18 @@ impl WorldSimulation {
     /// or unknown/unparsed frames (`ServerPacket::RawUnknown`, incrementing
     /// `dispatcher.stats().unknown_s2c_opcodes`), without mutating `WorldState`.
     pub fn feed_network_frame(&mut self, frame: &[u8]) -> bool {
-        let packet = match self.dispatcher.decode_s2c(frame) {
-            Ok(ServerPacket::RawUnknown { .. }) | Err(_) => return false,
-            Ok(packet) => packet,
+        let Ok(packet) = self.dispatcher.decode_s2c(frame) else {
+            return false;
         };
-        let target_dw_id = packet_identity_target_dw_id(&packet);
+        self.apply_decoded_server_packet(&packet)
+    }
+
+    /// Applies an already-decoded world packet through the normal sync and visual timing path.
+    pub fn apply_decoded_server_packet(&mut self, packet: &ServerPacket) -> bool {
+        if matches!(packet, ServerPacket::RawUnknown { .. }) {
+            return false;
+        }
+        let target_dw_id = packet_identity_target_dw_id(packet);
         let before = target_dw_id
             .and_then(|id| self.world.get_by_dw_id(id))
             .and_then(|key| {
@@ -130,7 +137,7 @@ impl WorldSimulation {
             });
 
         self.sync
-            .handle_packet(&mut self.world, &packet, self.loop_rate);
+            .handle_packet(&mut self.world, packet, self.loop_rate);
 
         if let Some(after_key) = target_dw_id.and_then(|id| self.world.get_by_dw_id(id)) {
             let after_id = self
@@ -146,7 +153,7 @@ impl WorldSimulation {
                 let _ = self
                     .render_bridge
                     .prepare_entity_durations(&mut self.world, after_key);
-                if let ServerPacket::NpcNormalSync(p) = &packet {
+                if let ServerPacket::NpcNormalSync(p) = packet {
                     if let Some(command_id) = initial_doing_from_state_byte(p.state_byte) {
                         if let Some(doing) = doing_from_command_id(command_id) {
                             let fallbacks_before = before

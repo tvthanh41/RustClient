@@ -15,9 +15,10 @@ jx2-world = { path = "../jx2-world" }
 jx2-combat = { path = "../jx2-combat" }
 jx2-nav = { path = "../jx2-nav" }
 jx2-protocol = { path = "../jx2-protocol" }
+jx2-item = { path = "../jx2-item" }
+jx2-vfs = { path = "../jx2-vfs" }
 
 [dev-dependencies]
 tracing-subscriber = "0.3"
-jx2-vfs = { path = "../jx2-vfs" }
 jx2-ui = { path = "../jx2-ui" }
 

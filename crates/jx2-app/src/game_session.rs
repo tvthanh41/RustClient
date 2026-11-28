@@ -8,6 +8,9 @@
 use std::time::{Duration, Instant};
 
 use jx2_combat::{validate_cast, CastDecision, CastRejection, CastSnapshot, CastTarget};
+use jx2_item::{
+    EquipmentSlot, EquipmentView, InventoryError, InventoryState, ItemCatalog, ItemCatalogError,
+};
 use jx2_nav::{
     has_direct_los, AStarPathfinder, AutoMoveAction, AutoMoveController, MoveBlockReason,
     MoveEmitRequest, MovementCommandEmitter, NavError, ReconcileKind, VisualPositionReconciler,
@@ -39,6 +42,29 @@ pub enum CombatInputOutcome {
     ScreenRequested(u8),
 }
 
+/// Error returned when [`GameSession::configure_items`] fails to load item data or build rooms.
+#[derive(Debug, thiserror::Error)]
+pub enum ItemSessionSetupError {
+    #[error(transparent)]
+    Catalog(#[from] ItemCatalogError),
+    #[error(transparent)]
+    Inventory(#[from] InventoryError),
+}
+
+#[allow(dead_code)] // Consumed by TASK-14-06-02.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PendingItemMove {
+    item_id: u32,
+}
+
+#[allow(dead_code)] // Consumed by TASK-14-06-02.
+struct ItemSession {
+    catalog: ItemCatalog,
+    inventory: InventoryState,
+    equipment_slots: Vec<EquipmentSlot>,
+    pending_move: Option<PendingItemMove>,
+}
+
 /// Public client composition root pairing [`GameLoop`] with [`WorldSimulation`].
 pub struct GameSession {
     pub game_loop: GameLoop,
@@ -50,6 +76,7 @@ pub struct GameSession {
     pub quickbar: jx2_combat::QuickBarState,
     pub skill_shortcuts: crate::SkillShortcutBindings,
     pub selected_skill: Option<(u16, u8)>,
+    items: Option<ItemSession>,
     outbound_packets: Vec<ClientPacket>,
     pending_waypoint_sync: Option<(i32, i32)>,
     last_automove_pos: Option<(i32, i32)>,
@@ -74,11 +101,58 @@ impl GameSession {
             quickbar: jx2_combat::QuickBarState::default(),
             skill_shortcuts: crate::SkillShortcutBindings::default(),
             selected_skill: None,
+            items: None,
             outbound_packets: Vec::new(),
             pending_waypoint_sync: None,
             last_automove_pos: None,
             automove_stuck_ticks: 0,
         }
+    }
+
+    /// Configures item catalog, inventory rooms, and verified equipment slots for this session.
+    ///
+    /// Preserves any existing item session if loading the catalog or constructing rooms fails.
+    pub fn configure_items(
+        &mut self,
+        vfs: &jx2_vfs::Vfs,
+        rooms: &[jx2_item::RoomSpec],
+        equipment_slots: &[jx2_item::EquipmentSlot],
+    ) -> Result<(), ItemSessionSetupError> {
+        let catalog = ItemCatalog::from_vfs(vfs)?;
+        let inventory = InventoryState::new(rooms)?;
+        self.items = Some(ItemSession {
+            catalog,
+            inventory,
+            equipment_slots: equipment_slots.to_vec(),
+            pending_move: None,
+        });
+        self.outbound_packets.retain(|pkt| {
+            !matches!(
+                pkt,
+                ClientPacket::PlayerMoveItem(_) | ClientPacket::SeparateItem(_)
+            )
+        });
+        Ok(())
+    }
+
+    /// Returns the confirmed inventory state when items have been configured.
+    #[must_use]
+    pub fn inventory(&self) -> Option<&jx2_item::InventoryState> {
+        self.items.as_ref().map(|items| &items.inventory)
+    }
+
+    /// Returns the loaded item template catalog when items have been configured.
+    #[must_use]
+    pub fn item_catalog(&self) -> Option<&jx2_item::ItemCatalog> {
+        self.items.as_ref().map(|items| &items.catalog)
+    }
+
+    /// Returns a read-only equipment view over the configured inventory and slots.
+    #[must_use]
+    pub fn equipment_view(&self) -> Option<jx2_item::EquipmentView<'_, '_>> {
+        self.items
+            .as_ref()
+            .map(|items| EquipmentView::new(&items.inventory, &items.equipment_slots))
     }
 
     /// Toggles the local player's walk/run movement mode and updates active `Walk`/`Run` doing.
