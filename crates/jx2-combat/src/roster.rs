@@ -44,6 +44,11 @@ impl LocalSkillRoster {
         self.learned_levels.get(&skill_id).copied()
     }
 
+    /// Iterates `(skill_id, base_level)` in ascending `skill_id` order.
+    pub fn learned_levels(&self) -> impl Iterator<Item = (u16, u16)> + '_ {
+        self.learned_levels.iter().map(|(&id, &level)| (id, level))
+    }
+
     #[must_use]
     pub fn modifier(&self, skill_id: u16) -> Option<&S2cSkillModifierRecord> {
         self.modifiers.get(&skill_id)

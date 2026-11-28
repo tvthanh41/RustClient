@@ -1,6 +1,10 @@
+mod skill_screen;
+
 use jx2_app::input::{InputEvent, InputPipeline, VirtualCanvas};
 use jx2_app::keycodes::KeyCode;
-use jx2_app::{CombatInputRouter, GameSession, ItemSessionSetupError, ShortcutProfile};
+use jx2_app::{
+    CombatAction, CombatInputRouter, GameSession, ItemSessionSetupError, ShortcutProfile,
+};
 use jx2_item::{
     default_profile_rooms, EquipRequirements, EquipmentSlot, ItemAttributeTables, EQUIP_SLOT_COUNT,
     ROOM_BAG,
@@ -105,7 +109,7 @@ fn item_equipment_slots() -> Vec<EquipmentSlot> {
 
 pub fn world_item_layouts() -> Vec<LayoutDoc> {
     let [f3, f4] = item_screen_layouts(&item_equipment_slots());
-    vec![system_menu_layout(), f3, f4]
+    vec![system_menu_layout(), f3, f4, skill_screen::skill_layout()]
 }
 
 struct WorldItems {
@@ -114,6 +118,7 @@ struct WorldItems {
     router: CombatInputRouter,
     camera: IsometricCamera,
     tables: Option<ItemAttributeTables>,
+    skill_scroll_offset: usize,
 }
 
 pub struct ScreenHost {
@@ -153,6 +158,7 @@ impl ScreenHost {
             router,
             camera,
             tables,
+            skill_scroll_offset: 0,
         });
         Ok(())
     }
@@ -288,6 +294,51 @@ impl ScreenHost {
             result
         };
 
+        if let Some(world) = self.world.as_mut() {
+            // DawnUiShell::handle_with returns consumed=false for F5 while a modal is open.
+            if !result.consumed
+                && !self.shell.has_modal()
+                && matches!(
+                    world.router.route(event, modifiers, false),
+                    Some(CombatAction::OpenScreen(5))
+                )
+            {
+                if let Some(id) = self
+                    .shell
+                    .screens()
+                    .iter()
+                    .find(|s| s.hash == skill_screen::F5_SKILLS_HASH)
+                    .map(|s| s.id)
+                {
+                    let closed = self.shell.close(id);
+                    result.closed = closed;
+                    result.consumed = true;
+                    result.redraw = true;
+                } else if self.shell.open(skill_screen::F5_SKILLS_HASH) {
+                    result.opened = Some(skill_screen::F5_SKILLS_HASH);
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+            }
+            if result.closed == Some(skill_screen::F5_SKILLS_HASH)
+                || result.opened == Some(skill_screen::F5_SKILLS_HASH)
+            {
+                world.skill_scroll_offset = 0;
+            }
+            if let InputEvent::MouseWheel { delta_y, .. } = event {
+                if skill_screen::handle_f5_scroll(
+                    &self.shell,
+                    &world.session,
+                    self.last_cursor,
+                    *delta_y,
+                    &mut world.skill_scroll_offset,
+                ) {
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+            }
+        }
+
         if fresh_escape
             && stack_was_empty
             && !result.consumed
@@ -306,13 +357,28 @@ impl ScreenHost {
 
     pub fn draw_list(&self, now_ms: u32, metrics: &dyn TextMetrics) -> DrawList {
         if let Some(world) = self.world.as_ref() {
-            world.controller.draw_list(
+            let viewport = self.shell.viewport();
+            let mut list = skill_screen::draw_quickbar_hud(viewport, &world.session);
+            let shell_list = world.controller.draw_list_with_screen_overlay(
                 &self.shell,
                 &world.session,
                 world.tables.as_ref(),
                 now_ms,
                 metrics,
-            )
+                |screen, part| {
+                    if screen.hash == skill_screen::F5_SKILLS_HASH {
+                        skill_screen::draw_f5_overlay(
+                            screen,
+                            part,
+                            viewport,
+                            &world.session,
+                            world.skill_scroll_offset,
+                        );
+                    }
+                },
+            );
+            list.extend(shell_list);
+            list
         } else {
             self.shell.draw_list_with(now_ms, metrics)
         }

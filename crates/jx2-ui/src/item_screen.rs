@@ -316,15 +316,30 @@ impl ItemScreenController {
         now_ms: u32,
         metrics: &dyn TextMetrics,
     ) -> DrawList {
-        let mut list =
-            shell.draw_list_with_overlays(now_ms, metrics, |screen, part| match screen.hash {
+        self.draw_list_with_screen_overlay(shell, session, tables, now_ms, metrics, |_, _| {})
+    }
+
+    /// Builds the combined UI draw list, invoking `overlay` once per open screen in shell z-order.
+    pub fn draw_list_with_screen_overlay(
+        &self,
+        shell: &DawnUiShell,
+        session: &GameSession,
+        tables: Option<&ItemAttributeTables>,
+        now_ms: u32,
+        metrics: &dyn TextMetrics,
+        mut overlay: impl FnMut(&OpenScreen, &mut DrawList),
+    ) -> DrawList {
+        let mut list = shell.draw_list_with_overlays(now_ms, metrics, |screen, part| {
+            match screen.hash {
                 F4_INVENTORY_HASH => self.draw_f4_overlay(screen, part, session),
                 F3_EQUIPMENT_HASH => {
                     self.draw_f3_overlay(screen, part, session);
                     self.append_f3_character_stats(screen, session, part);
                 }
                 _ => {}
-            });
+            }
+            overlay(screen, part);
+        });
         self.append_item_tooltip(&mut list, shell, session, tables, now_ms, metrics);
         list
     }

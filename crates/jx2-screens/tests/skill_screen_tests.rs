@@ -1,0 +1,389 @@
+use std::path::Path;
+use std::sync::Arc;
+
+use jx2_app::input::InputEvent;
+use jx2_app::keycodes::KeyCode;
+use jx2_app::GameSession;
+use jx2_protocol::npc::S2cSyncWorld;
+use jx2_protocol::player::{MoneyCandidate, RoleSex, S2cPlayerNormalSync};
+use jx2_protocol::{ProtocolDispatcher, ServerPacket};
+use jx2_screens::host::{world_item_layouts, ScreenHost};
+use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
+use jx2_ui::{DawnUiShell, DrawItem, LayoutLoader, RectI, SpriteKey};
+use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+use jx2_world::{RegionCoord, SkillDef, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+
+const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
+const F5_SKILLS_HASH: u32 = 0x4A58_3505;
+const SYSTEM_MENU_HASH: u32 = 0x4A58_3502;
+const VIEWPORT: (u32, u32) = (800, 600);
+
+fn item_vfs() -> Arc<VirtualFileSystem> {
+    let client_path = Path::new(REAL_CLIENT_DIR);
+    assert!(
+        client_path.exists(),
+        "real client folder missing: {REAL_CLIENT_DIR}"
+    );
+    let data_dir = client_path.join("data");
+    let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+    for pak_name in ["update_c.pak"]
+        .into_iter()
+        .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+    {
+        let pak_path = data_dir.join(pak_name);
+        assert!(
+            pak_path.exists(),
+            "required pak missing: {}",
+            pak_path.display()
+        );
+        let archive =
+            PakArchive::open(&pak_path).unwrap_or_else(|e| panic!("cannot open {pak_name}: {e}"));
+        vfs.add_package(archive);
+    }
+    Arc::new(vfs)
+}
+
+fn world_host(vfs: &Arc<VirtualFileSystem>, shell: DawnUiShell) -> ScreenHost {
+    let sim = WorldSimulation::new(Arc::clone(vfs)).expect("WorldSimulation must initialize");
+    let session = GameSession::new(sim);
+    let mut host = ScreenHost::new(VIEWPORT, shell);
+    host.attach_world_items(session, vfs, None)
+        .expect("attach_world_items should succeed");
+    host
+}
+
+fn make_shell() -> DawnUiShell {
+    DawnUiShell::new(
+        LayoutLoader::from_docs(world_item_layouts()),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    )
+}
+
+fn feed_s2c(host: &mut ScreenHost, packet: &ServerPacket) {
+    let mut dispatcher = ProtocolDispatcher::new();
+    let bytes = dispatcher
+        .encode_s2c(packet)
+        .expect("S2C packet must encode cleanly")
+        .to_vec();
+    let session = host
+        .world_session_mut()
+        .expect("world session must be attached");
+    assert!(
+        session.feed_network_frame(&bytes),
+        "S2C packet must apply cleanly"
+    );
+}
+
+fn bind_local_player(host: &mut ScreenHost) {
+    feed_s2c(
+        host,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 1,
+            region_id: RegionCoord::new(0, 0).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    feed_s2c(
+        host,
+        &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+            player_id: 1001,
+            sex: u8::from(RoleSex::Male),
+            figure: 1,
+            level: 42,
+            camp: 2,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 0,
+            stat_17: 0,
+            stat_19: 0,
+            stat_1b: 0,
+            stat_1d: 0,
+            field_1f: 0,
+            life: 100,
+            field_27: 0,
+            mana: 0,
+            field_2f: 0,
+            attr_11_raw: 0,
+            field_33: 0,
+            map_x: 0,
+            map_y: 0,
+            state_flags: 0x0001,
+            attr_2_payload: 0,
+            attr_3_payload: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "Hero".to_string(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            money_candidate: MoneyCandidate::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        })),
+    );
+}
+
+fn feed_learned_skill_raw(host: &mut ScreenHost, skill_id: u16, level: u16) {
+    let mut frame = [0x32u8, 3, 0, 0, 0, 0];
+    frame[2..4].copy_from_slice(&skill_id.to_le_bytes());
+    frame[4..6].copy_from_slice(&level.to_le_bytes());
+    let session = host
+        .world_session_mut()
+        .expect("world session must be attached");
+    assert!(
+        session.feed_network_frame(&frame),
+        "0x32/3 frame must apply cleanly"
+    );
+}
+
+fn key_down(code: KeyCode, is_repeat: bool) -> InputEvent {
+    InputEvent::KeyDown { code, is_repeat }
+}
+
+#[test]
+fn f5_panel_renders_learned_skills_scrolls_and_respects_modals() {
+    let vfs = item_vfs();
+    let metrics = FixedMetrics { per_char: 7 };
+
+    // 1. Fresh F5 opens F5_SKILLS_HASH; z-order: QuickBar HUD < F5 background < LEARNED SKILLS.
+    let mut host = world_host(&vfs, make_shell());
+    bind_local_player(&mut host);
+    {
+        let session = host.world_session_mut().unwrap();
+        assert!(session.feed_network_frame(&[0x32, 3, 42, 0, 3, 0]));
+        session.sim.world.skills.insert(SkillDef {
+            id: 42,
+            skill_type: 0,
+            max_level: 5,
+            max_expand_level: 5,
+        });
+    }
+
+    let open_res = host.handle_input(&key_down(KeyCode::F5, false), 10, &metrics);
+    assert_eq!(open_res.opened, Some(F5_SKILLS_HASH));
+    assert!(open_res.consumed);
+    assert!(open_res.redraw);
+    assert_eq!(host.shell().screens().len(), 1);
+    let f5_id = host.shell().screens()[0].id;
+
+    let draw_1 = host.draw_list(10, &metrics);
+    let qb_col2_rect = RectI::new(104, 548, 40, 40);
+    let f5_bg_rect = RectI::new(330, 96, 256, 240);
+    let qb_col2_idx = draw_1
+        .items
+        .iter()
+        .position(|item| matches!(item, DrawItem::Quad(q) if q.dst == qb_col2_rect && q.key == SpriteKey::SOLID))
+        .expect("QuickBar column 2 background quad must be drawn");
+    let f5_bg_idx = draw_1
+        .items
+        .iter()
+        .position(|item| matches!(item, DrawItem::Quad(q) if q.dst == f5_bg_rect && q.key == SpriteKey::SOLID))
+        .expect("F5 panel background quad must be drawn");
+    let title_idx = draw_1
+        .items
+        .iter()
+        .position(|item| matches!(item, DrawItem::Text(t) if t.text.as_ref() == "LEARNED SKILLS"))
+        .expect("LEARNED SKILLS title must be drawn");
+    assert!(
+        qb_col2_idx < f5_bg_idx,
+        "QuickBar HUD must render before F5"
+    );
+    assert!(
+        f5_bg_idx < title_idx,
+        "F5 background must render before title"
+    );
+    assert!(
+        draw_1
+            .texts()
+            .any(|t| t.text.as_ref() == "SKILL 42 LV 3 MAX 5"),
+        "F5 must render learned skill 42 with MAX 5"
+    );
+
+    let repeat_res = host.handle_input(&key_down(KeyCode::F5, true), 20, &metrics);
+    assert_eq!(repeat_res.opened, None);
+    assert_eq!(repeat_res.closed, None);
+    assert_eq!(host.shell().screens().len(), 1);
+    assert_eq!(host.shell().screens()[0].id, f5_id);
+
+    // 2. Modal SYSTEM_MENU_HASH on top of F5: F5 row before SYSTEM MENU; fresh F5 blocked; Esc + F5 closes F5.
+    let mut modal_shell = make_shell();
+    assert!(modal_shell.open(F5_SKILLS_HASH));
+    assert!(modal_shell.open_modal(SYSTEM_MENU_HASH));
+    let mut modal_host = world_host(&vfs, modal_shell);
+    bind_local_player(&mut modal_host);
+    {
+        let session = modal_host.world_session_mut().unwrap();
+        assert!(session.feed_network_frame(&[0x32, 3, 42, 0, 3, 0]));
+        session.sim.world.skills.insert(SkillDef {
+            id: 42,
+            skill_type: 0,
+            max_level: 5,
+            max_expand_level: 5,
+        });
+    }
+
+    let modal_draw = modal_host.draw_list(30, &metrics);
+    let f5_row_idx = modal_draw
+        .items
+        .iter()
+        .position(
+            |item| matches!(item, DrawItem::Text(t) if t.text.as_ref() == "SKILL 42 LV 3 MAX 5"),
+        )
+        .expect("F5 skill row must render under modal");
+    let sys_menu_idx = modal_draw
+        .items
+        .iter()
+        .position(|item| matches!(item, DrawItem::Text(t) if t.text.as_ref() == "SYSTEM MENU"))
+        .expect("SYSTEM MENU must render on top");
+    assert!(f5_row_idx < sys_menu_idx, "F5 must render before modal");
+
+    let blocked_f5 = modal_host.handle_input(&key_down(KeyCode::F5, false), 40, &metrics);
+    assert_eq!(blocked_f5.opened, None);
+    assert_eq!(blocked_f5.closed, None);
+    let hashes: Vec<u32> = modal_host
+        .shell()
+        .screens()
+        .iter()
+        .map(|s| s.hash)
+        .collect();
+    assert_eq!(hashes, vec![F5_SKILLS_HASH, SYSTEM_MENU_HASH]);
+
+    let esc_res = modal_host.handle_input(&key_down(KeyCode::Escape, false), 50, &metrics);
+    assert_eq!(esc_res.closed, Some(SYSTEM_MENU_HASH));
+    let close_f5 = modal_host.handle_input(&key_down(KeyCode::F5, false), 60, &metrics);
+    assert_eq!(close_f5.closed, Some(F5_SKILLS_HASH));
+    assert!(modal_host.shell().screens().is_empty());
+    let after_close = modal_host.draw_list(60, &metrics);
+    assert!(!after_close
+        .texts()
+        .any(|t| t.text.contains("LEARNED SKILLS") || t.text.contains("SKILL 42")));
+
+    // 3. Nine skills (42..=50, level 3): shows 42..=49, then MouseMove + MouseWheel(-1.0) shows 43..=50.
+    let mut scroll_host = world_host(&vfs, make_shell());
+    bind_local_player(&mut scroll_host);
+    for id in 42u16..=50 {
+        feed_learned_skill_raw(&mut scroll_host, id, 3);
+    }
+    let open_scroll = scroll_host.handle_input(&key_down(KeyCode::F5, false), 70, &metrics);
+    assert_eq!(open_scroll.opened, Some(F5_SKILLS_HASH));
+
+    let before_wheel = scroll_host.draw_list(70, &metrics);
+    for id in 42u16..=49 {
+        let prefix = format!("SKILL {id} LV 3");
+        assert!(
+            before_wheel.texts().any(|t| t.text.starts_with(&prefix)),
+            "expected {prefix} before scroll"
+        );
+    }
+    assert!(!before_wheel
+        .texts()
+        .any(|t| t.text.starts_with("SKILL 50 LV 3")));
+
+    let _ = scroll_host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (360.0, 138.0),
+            logical: (360.0, 138.0),
+        },
+        80,
+        &metrics,
+    );
+    let wheel_res = scroll_host.handle_input(
+        &InputEvent::MouseWheel {
+            delta_x: 0.0,
+            delta_y: -1.0,
+        },
+        90,
+        &metrics,
+    );
+    assert!(wheel_res.consumed);
+    assert!(wheel_res.redraw);
+
+    let after_wheel = scroll_host.draw_list(90, &metrics);
+    assert!(!after_wheel
+        .texts()
+        .any(|t| t.text.starts_with("SKILL 42 LV 3")));
+    for id in 43u16..=50 {
+        let prefix = format!("SKILL {id} LV 3");
+        assert!(
+            after_wheel.texts().any(|t| t.text.starts_with(&prefix)),
+            "expected {prefix} after scroll"
+        );
+    }
+    let row0_skill = after_wheel
+        .texts()
+        .find(|t| t.text.starts_with("SKILL "))
+        .expect("row 0 skill text must exist");
+    assert!(row0_skill.text.starts_with("SKILL 43 LV 3"));
+    assert_eq!(row0_skill.rect, RectI::new(342, 132, 232, 24));
+}
+
+#[test]
+fn f5_escape_close_resets_scroll_offset_on_reopen() {
+    let vfs = item_vfs();
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut host = world_host(&vfs, make_shell());
+    bind_local_player(&mut host);
+    for id in 42u16..=50 {
+        feed_learned_skill_raw(&mut host, id, 3);
+    }
+
+    let open_res = host.handle_input(&key_down(KeyCode::F5, false), 10, &metrics);
+    assert_eq!(open_res.opened, Some(F5_SKILLS_HASH));
+
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (360.0, 138.0),
+            logical: (360.0, 138.0),
+        },
+        20,
+        &metrics,
+    );
+    let wheel_res = host.handle_input(
+        &InputEvent::MouseWheel {
+            delta_x: 0.0,
+            delta_y: -1.0,
+        },
+        30,
+        &metrics,
+    );
+    assert!(wheel_res.consumed);
+    let scrolled = host.draw_list(30, &metrics);
+    assert!(!scrolled
+        .texts()
+        .any(|t| t.text.starts_with("SKILL 42 LV 3")));
+    assert!(scrolled
+        .texts()
+        .any(|t| t.text.starts_with("SKILL 50 LV 3")));
+
+    let esc_res = host.handle_input(&key_down(KeyCode::Escape, false), 40, &metrics);
+    assert_eq!(esc_res.closed, Some(F5_SKILLS_HASH));
+    assert!(esc_res.consumed);
+    assert!(host.shell().screens().is_empty());
+
+    let reopen_res = host.handle_input(&key_down(KeyCode::F5, false), 50, &metrics);
+    assert_eq!(reopen_res.opened, Some(F5_SKILLS_HASH));
+    let reopened = host.draw_list(50, &metrics);
+    assert!(
+        reopened
+            .texts()
+            .any(|t| t.text.starts_with("SKILL 42 LV 3")),
+        "expected SKILL 42 after Escape close + F5 reopen"
+    );
+    assert!(
+        !reopened
+            .texts()
+            .any(|t| t.text.starts_with("SKILL 50 LV 3")),
+        "expected SKILL 50 to be scrolled off after Escape close + F5 reopen"
+    );
+}
