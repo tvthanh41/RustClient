@@ -319,7 +319,10 @@ impl ItemScreenController {
         let mut list =
             shell.draw_list_with_overlays(now_ms, metrics, |screen, part| match screen.hash {
                 F4_INVENTORY_HASH => self.draw_f4_overlay(screen, part, session),
-                F3_EQUIPMENT_HASH => self.draw_f3_overlay(screen, part, session),
+                F3_EQUIPMENT_HASH => {
+                    self.draw_f3_overlay(screen, part, session);
+                    self.append_f3_character_stats(screen, session, part);
+                }
                 _ => {}
             });
         self.append_item_tooltip(&mut list, shell, session, tables, now_ms, metrics);
@@ -424,6 +427,65 @@ impl ItemScreenController {
             };
             let template = catalog.and_then(|c| c.get(placed.item.key));
             push_item_marker_quad(part, widget_id, dst, template);
+        }
+    }
+
+    fn append_f3_character_stats(
+        &self,
+        screen: &OpenScreen,
+        session: &GameSession,
+        part: &mut DrawList,
+    ) {
+        const STATS_FONT: u16 = 12;
+        const STATS_COLOR: [u8; 3] = [238, 224, 196];
+        const STATS_ROW_HEIGHT: i32 = 14;
+
+        let Some(stats_id) = screen.tree.find("CharacterStats") else {
+            return;
+        };
+        let Some(widget) = screen.tree.widget(stats_id) else {
+            return;
+        };
+        if widget.flags.contains(WidgetFlags::HIDDEN) {
+            return;
+        }
+        let panel_clip = widget.absolute.intersect(&widget.clip);
+        if panel_clip.is_empty() {
+            return;
+        }
+
+        let dmg = session.local_character_damage();
+        let rows = [("Outer damage", dmg.outer), ("Inner damage", dmg.inner)];
+
+        for (idx, (label, range)) in rows.into_iter().enumerate() {
+            let row_rect = RectI::new(
+                widget.absolute.x,
+                widget.absolute.y + (idx as i32) * STATS_ROW_HEIGHT,
+                widget.absolute.width,
+                STATS_ROW_HEIGHT,
+            );
+            let scissor = row_rect.intersect(&panel_clip);
+            if scissor.is_empty() {
+                continue;
+            }
+            let text = match range {
+                Some((min, max)) => format!("{label} {min}-{max}"),
+                None => format!("{label} \u{2014}"),
+            };
+            part.items.push(DrawItem::Text(UiTextCmd {
+                widget: stats_id,
+                text: Arc::from(text),
+                font: STATS_FONT,
+                color: STATS_COLOR,
+                border: None,
+                rect: row_rect,
+                h_align: 0,
+                v_align: 0,
+                multiline: false,
+                row_space: 0,
+                scissor,
+            }));
+            part.stats.texts += 1;
         }
     }
 
