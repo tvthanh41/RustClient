@@ -1,12 +1,18 @@
 use std::fmt::Write;
 
-use jx2_item::EquipmentSlot;
+use jx2_app::input::{InputEvent, MouseButton};
+use jx2_app::{CombatAction, CombatInputOutcome, CombatInputRouter, GameSession};
+use jx2_item::{EquipRequirements, EquipmentSlot, InventoryLocation, ROOM_EQUIP};
+use jx2_render::coords::IsometricCamera;
 
+use crate::drag_drop::DRAG_THRESHOLD;
+use crate::event::{Modifiers, UiEvent};
 use crate::geometry::{PointI, RectI};
 use crate::layout::{ini::parse_layout, LayoutDoc};
-use crate::shell::{DawnUiShell, OpenScreen};
+use crate::shell::{modal::ScreenId, DawnUiShell, OpenScreen, ShellResult};
 use crate::tree::UiTree;
 use crate::widgets::object_matrix::{matrix_spec, MatrixGeometry};
+use crate::widgets::{TextMetrics, TooltipManager};
 
 /// Layout hash for the F3 Equipment window.
 pub const F3_EQUIPMENT_HASH: u32 = 0x4a58_3203;
@@ -90,6 +96,264 @@ fn build_f3_layout(slots: &[EquipmentSlot]) -> LayoutDoc {
     parse_layout(ini.as_bytes(), F3_EQUIPMENT_HASH)
 }
 
+/// Per-frame input context passed to [`ItemScreenController::handle_input`].
+#[derive(Debug, Clone, Copy)]
+pub struct ItemScreenInput<'a> {
+    pub event: &'a InputEvent,
+    pub modifiers: Modifiers,
+    pub cursor: PointI,
+    pub now_ms: u32,
+    pub equip_requirements: EquipRequirements,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PendingPress {
+    screen_id: ScreenId,
+    source: InventoryLocation,
+    item_id: u32,
+    origin: PointI,
+}
+
+/// Controller routing F3/F4 hotkeys, item hover tooltips, and drag-and-drop move intents.
+#[derive(Debug)]
+pub struct ItemScreenController {
+    primary_room: u8,
+    tooltips: TooltipManager<(ScreenId, InventoryLocation, u32)>,
+    active_press: Option<PendingPress>,
+}
+
+impl ItemScreenController {
+    /// Creates a controller bound to `primary_room` for the F4 inventory grid.
+    pub fn new(primary_room: u8) -> Self {
+        Self {
+            primary_room,
+            tooltips: TooltipManager::default(),
+            active_press: None,
+        }
+    }
+
+    /// Returns the currently selected F4 inventory room ID.
+    pub fn primary_room(&self) -> u8 {
+        self.primary_room
+    }
+
+    /// Returns the currently hovered item target, if any.
+    pub fn hovered_item(&self) -> Option<(ScreenId, InventoryLocation, u32)> {
+        self.tooltips.hovered()
+    }
+
+    /// Returns the item target whose delayed tooltip is visible at `now_ms`.
+    pub fn visible_tooltip(&self, now_ms: u32) -> Option<(ScreenId, InventoryLocation, u32)> {
+        self.tooltips.visible(now_ms)
+    }
+
+    /// Switches the F4 primary room to a configured `5×12` room, rejecting `ROOM_EQUIP`.
+    pub fn select_bag_room(&mut self, session: &GameSession, room: u8) -> bool {
+        if room == ROOM_EQUIP {
+            return false;
+        }
+        let Some(view) = session.inventory().and_then(|inv| inv.room_view(room)) else {
+            return false;
+        };
+        if u16::from(view.width) != INVENTORY_GRID_COLS
+            || u16::from(view.height) != INVENTORY_GRID_ROWS
+        {
+            return false;
+        }
+        if self.primary_room != room {
+            self.primary_room = room;
+            self.tooltips.hide();
+            self.active_press = None;
+        }
+        true
+    }
+
+    /// Routes F3, F4 and item pointer intents for the app host.
+    pub fn handle_input(
+        &mut self,
+        shell: &mut DawnUiShell,
+        session: &mut GameSession,
+        router: &CombatInputRouter,
+        camera: &IsometricCamera,
+        metrics: &dyn TextMetrics,
+        input: ItemScreenInput<'_>,
+    ) -> ShellResult {
+        let ui_event =
+            UiEvent::from_input_with_modifiers(input.event, input.cursor, input.modifiers);
+        let pointer = ui_event
+            .as_ref()
+            .and_then(UiEvent::position)
+            .unwrap_or(input.cursor);
+
+        let mut result = match &ui_event {
+            Some(ev) => shell.handle_with(ev, input.now_ms, metrics),
+            None => ShellResult::default(),
+        };
+
+        if matches!(input.event, InputEvent::WindowFocusChanged(false)) {
+            let prev_hover = self.tooltips.hovered();
+            self.tooltips.hide();
+            self.active_press = None;
+            result.redraw |= prev_hover != self.tooltips.hovered();
+            return result;
+        }
+
+        if matches!(
+            input.event,
+            InputEvent::KeyDown { .. } | InputEvent::KeyUp { .. }
+        ) {
+            if let Some(action @ CombatAction::OpenScreen(3 | 4)) =
+                router.route(input.event, input.modifiers, result.consumed)
+            {
+                if let CombatInputOutcome::ScreenRequested(screen) =
+                    session.handle_combat_action(action, camera, None, None)
+                {
+                    let hash = match screen {
+                        3 => F3_EQUIPMENT_HASH,
+                        4 => F4_INVENTORY_HASH,
+                        _ => unreachable!(),
+                    };
+                    if shell.open(hash) {
+                        result.opened = Some(hash);
+                        result.redraw = true;
+                        result.consumed = true;
+                    }
+                }
+            }
+        }
+
+        match input.event {
+            InputEvent::MouseDown {
+                button: MouseButton::Left,
+                ..
+            } => {
+                if let Some((screen_id, source, item_id)) =
+                    self.item_hit_at(shell, session, pointer)
+                {
+                    self.active_press = Some(PendingPress {
+                        screen_id,
+                        source,
+                        item_id,
+                        origin: pointer,
+                    });
+                    result.consumed = true;
+                } else {
+                    self.active_press = None;
+                }
+            }
+            InputEvent::MouseUp {
+                button: MouseButton::Left,
+                ..
+            } => {
+                if let Some(press) = self.active_press.take() {
+                    let dx = (pointer.x - press.origin.x).abs();
+                    let dy = (pointer.y - press.origin.y).abs();
+                    if (dx >= DRAG_THRESHOLD || dy >= DRAG_THRESHOLD)
+                        && shell.accepts_input(press.screen_id)
+                        && confirmed_item_at(session, press.source) == Some(press.item_id)
+                    {
+                        if let Some((_, target)) = self.location_at(shell, pointer) {
+                            if target != press.source {
+                                let requirements = if target.room == ROOM_EQUIP {
+                                    input.equip_requirements
+                                } else {
+                                    EquipRequirements::Unknown
+                                };
+                                let _ =
+                                    session.request_item_move(press.item_id, target, requirements);
+                                result.consumed = true;
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+
+        if self
+            .active_press
+            .is_some_and(|press| !shell.accepts_input(press.screen_id))
+        {
+            self.active_press = None;
+        }
+
+        let hit = if self.active_press.is_some() {
+            None
+        } else {
+            self.item_hit_at(shell, session, pointer)
+        };
+        let prev_hover = self.tooltips.hovered();
+        self.tooltips.update(hit, input.now_ms);
+        result.redraw |= prev_hover != self.tooltips.hovered();
+
+        result
+    }
+
+    fn location_at(
+        &self,
+        shell: &DawnUiShell,
+        cursor: PointI,
+    ) -> Option<(ScreenId, InventoryLocation)> {
+        let screen = topmost_item_screen(shell, cursor)?;
+        let loc = match screen.hash {
+            F4_INVENTORY_HASH => {
+                let (x, y) = inventory_cell_at(&screen.tree, cursor)?;
+                InventoryLocation {
+                    room: self.primary_room,
+                    x: x as u8,
+                    y: y as u8,
+                }
+            }
+            F3_EQUIPMENT_HASH => equipment_slot_at(&screen.tree, cursor)?.location(),
+            _ => return None,
+        };
+        Some((screen.id, loc))
+    }
+
+    fn item_hit_at(
+        &self,
+        shell: &DawnUiShell,
+        session: &GameSession,
+        cursor: PointI,
+    ) -> Option<(ScreenId, InventoryLocation, u32)> {
+        let (screen_id, loc) = self.location_at(shell, cursor)?;
+        let item_id = confirmed_item_at(session, loc)?;
+        Some((screen_id, loc, item_id))
+    }
+}
+
+fn confirmed_item_at(session: &GameSession, loc: InventoryLocation) -> Option<u32> {
+    if loc.room == ROOM_EQUIP {
+        if loc.x != 0 {
+            return None;
+        }
+        return session
+            .equipment_view()?
+            .equipped(EquipmentSlot::new(loc.y))
+            .map(|placed| placed.item.id);
+    }
+    let view = session.inventory()?.room_view(loc.room)?;
+    if loc.x >= view.width || loc.y >= view.height {
+        return None;
+    }
+    let idx = usize::from(loc.y) * usize::from(view.width) + usize::from(loc.x);
+    view.cells
+        .get(idx)
+        .copied()
+        .flatten()
+        .map(|placed| placed.item.id)
+}
+
+fn equipment_slot_at(tree: &UiTree, cursor: PointI) -> Option<EquipmentSlot> {
+    let hit = tree.hit_test(cursor)?;
+    let name = tree.widget(hit)?.name.as_ref();
+    let idx = name.strip_prefix("EquipSlot")?.parse::<u8>().ok()?;
+    let slot = EquipmentSlot::new(idx);
+    equipment_slot_rect(tree, slot)?
+        .contains(cursor)
+        .then_some(slot)
+}
+
 /// Returns the clipped screen-space rect for F4 inventory cell `(x, y)`.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn inventory_cell_rect(tree: &UiTree, x: u16, y: u16) -> Option<RectI> {
@@ -105,7 +369,6 @@ pub(crate) fn inventory_cell_rect(tree: &UiTree, x: u16, y: u16) -> Option<RectI
 }
 
 /// Returns the F4 inventory cell `(x, y)` containing `cursor`, excluding border gaps.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn inventory_cell_at(tree: &UiTree, cursor: PointI) -> Option<(u16, u16)> {
     for y in 0..INVENTORY_GRID_ROWS {
         for x in 0..INVENTORY_GRID_COLS {
@@ -120,7 +383,6 @@ pub(crate) fn inventory_cell_at(tree: &UiTree, cursor: PointI) -> Option<(u16, u
 }
 
 /// Returns the clipped screen-space rect for an F3 `EquipSlot{index}` widget.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn equipment_slot_rect(tree: &UiTree, slot: EquipmentSlot) -> Option<RectI> {
     let name = format!("EquipSlot{}", slot.index());
     let id = tree.find(&name)?;
@@ -130,7 +392,6 @@ pub(crate) fn equipment_slot_rect(tree: &UiTree, slot: EquipmentSlot) -> Option<
 }
 
 /// Returns the topmost F3 or F4 screen hit at `cursor`, respecting modals and overlapping windows.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn topmost_item_screen(shell: &DawnUiShell, cursor: PointI) -> Option<&OpenScreen> {
     for screen in shell.screens().iter().rev() {
         if !shell.accepts_input(screen.id) {
