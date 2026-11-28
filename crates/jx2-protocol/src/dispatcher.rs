@@ -8,8 +8,9 @@ use crate::combat::{
 use crate::error::ProtocolError;
 use crate::item::{
     C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem,
-    C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange, S2cItemSync,
-    S2cOpenSaleBoxSync, S2cPlayerMoveItemSync,
+    C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange,
+    S2cItemMoveRejected, S2cItemRemove, S2cItemSessionReset, S2cItemSync, S2cOpenSaleBoxSync,
+    S2cQuickBarSync,
 };
 use crate::npc::{
     C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNpcRequest, S2cCustomCampPairSync,
@@ -69,7 +70,10 @@ pub enum ServerPacket {
     SkillExpSync(S2cSkillExpSync),
     SkillModifierSync(S2cSkillModifierRecord),
     ItemSync(Box<S2cItemSync>),
-    PlayerMoveItemSync(S2cPlayerMoveItemSync),
+    ItemRemove(S2cItemRemove),
+    ItemMoveRejected(S2cItemMoveRejected),
+    ItemSessionReset(S2cItemSessionReset),
+    QuickBarSync(S2cQuickBarSync),
     OpenSaleBoxSync(S2cOpenSaleBoxSync),
     PlayerShowChat(S2cPlayerShowChat),
     TeamSync(S2cTeamSync),
@@ -110,7 +114,10 @@ impl ServerPacket {
             Self::SkillExpSync(p) => p.opcode(),
             Self::SkillModifierSync(p) => p.opcode(),
             Self::ItemSync(p) => p.opcode(),
-            Self::PlayerMoveItemSync(p) => p.opcode(),
+            Self::ItemRemove(_) | Self::ItemMoveRejected(_) | Self::ItemSessionReset(_) => {
+                S2cOpcode::PlayerAttrSyncShort as u8
+            }
+            Self::QuickBarSync(p) => p.opcode(),
             Self::OpenSaleBoxSync(p) => p.opcode(),
             Self::PlayerShowChat(p) => p.opcode(),
             Self::TeamSync(p) => p.opcode(),
@@ -148,7 +155,22 @@ impl EncodePacket for ServerPacket {
             Self::SkillExpSync(p) => p.encode(writer),
             Self::SkillModifierSync(p) => p.encode(writer),
             Self::ItemSync(p) => p.encode(writer),
-            Self::PlayerMoveItemSync(p) => p.encode(writer),
+            Self::ItemRemove(p) => S2cPlayerAttrSync {
+                attr_id: 0x01,
+                value: p.item_id as i32,
+            }
+            .encode(writer),
+            Self::ItemMoveRejected(p) => S2cPlayerAttrSync {
+                attr_id: 0x16,
+                value: p.raw_value as i32,
+            }
+            .encode(writer),
+            Self::ItemSessionReset(p) => S2cPlayerAttrSync {
+                attr_id: 0x20,
+                value: p.raw_value as i32,
+            }
+            .encode(writer),
+            Self::QuickBarSync(p) => p.encode(writer),
             Self::OpenSaleBoxSync(p) => p.encode(writer),
             Self::PlayerShowChat(p) => p.encode(writer),
             Self::TeamSync(p) => p.encode(writer),
@@ -287,7 +309,18 @@ impl ProtocolDispatcher {
             Ok(S2cOpcode::PlayerNormalSync) => S2cPlayerNormalSync::decode(&mut reader)
                 .map(|p| ServerPacket::PlayerNormalSync(Box::new(p))),
             Ok(S2cOpcode::PlayerAttrSyncShort) => {
-                S2cPlayerAttrSync::decode(&mut reader).map(ServerPacket::PlayerAttrSync)
+                S2cPlayerAttrSync::decode(&mut reader).map(|p| match p.attr_id {
+                    0x01 => ServerPacket::ItemRemove(S2cItemRemove {
+                        item_id: p.value as u32,
+                    }),
+                    0x16 => ServerPacket::ItemMoveRejected(S2cItemMoveRejected {
+                        raw_value: p.value as u32,
+                    }),
+                    0x20 => ServerPacket::ItemSessionReset(S2cItemSessionReset {
+                        raw_value: p.value as u32,
+                    }),
+                    _ => ServerPacket::PlayerAttrSync(p),
+                })
             }
             Ok(S2cOpcode::PlayerAttrSyncLong) => {
                 S2cPlayerAttr2Sync::decode(&mut reader).map(ServerPacket::PlayerAttr2Sync)
@@ -366,8 +399,8 @@ impl ProtocolDispatcher {
             Ok(S2cOpcode::ItemSync) => {
                 S2cItemSync::decode(&mut reader).map(|p| ServerPacket::ItemSync(Box::new(p)))
             }
-            Ok(S2cOpcode::PlayerMoveItemSync) => {
-                S2cPlayerMoveItemSync::decode(&mut reader).map(ServerPacket::PlayerMoveItemSync)
+            Ok(S2cOpcode::QuickBarSync) => {
+                S2cQuickBarSync::decode(&mut reader).map(ServerPacket::QuickBarSync)
             }
             Ok(S2cOpcode::OpenSaleBoxSync) => {
                 S2cOpenSaleBoxSync::decode(&mut reader).map(ServerPacket::OpenSaleBoxSync)

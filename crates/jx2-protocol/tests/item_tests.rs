@@ -2,7 +2,8 @@ use jx2_protocol::{
     validate_c2s_frame, C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sTradeApplyStart, C2sTradeCmd,
     C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange,
     DecodePacket, EncodePacket, GamePacket, ItemGridCoord, PacketReader, PacketWriter,
-    ProtocolError, S2cItemSync, S2cOpenSaleBoxSync, S2cPlayerMoveItemSync,
+    ProtocolDispatcher, ProtocolError, S2cItemSync, S2cOpenSaleBoxSync, S2cQuickBarSync,
+    ServerPacket,
 };
 
 #[test]
@@ -50,6 +51,8 @@ fn test_item_sync_roundtrip_fixed_97_bytes() {
     assert_eq!(bytes[17], 2); // Series
     assert_eq!(&bytes[18..22], &15u32.to_le_bytes()); // Luck
     assert_eq!(bytes[0x26], 7); // Enhance +7
+    assert_eq!(&bytes[0x27..0x29], &100u16.to_le_bytes()); // max_durability
+    assert_eq!(&bytes[0x29..0x2b], &85u16.to_le_bytes()); // cur_durability
     assert_eq!(bytes[0x5e], 1); // Room
     assert_eq!(bytes[0x5f], 4); // X
     assert_eq!(bytes[0x60], 2); // Y
@@ -61,33 +64,24 @@ fn test_item_sync_roundtrip_fixed_97_bytes() {
 }
 
 #[test]
-fn test_item_sync_with_custom_str() {
-    let mut item = S2cItemSync::new(
-        200999,
-        3,
-        1,
-        1001,
-        99,
-        0,
-        ItemGridCoord::new(0, 1, 0), // Trang bị trên người
-    );
-    item.custom_str = "Huyen Tinh Thanh Lenh".to_string();
+fn item_sync_preserves_raw_tail() {
+    let mut raw = [0u8; 100];
+    raw[0..5].copy_from_slice(&[0x31, 0x63, 0, 0, 0]);
+    raw[5..9].copy_from_slice(&[0x78, 0x56, 0x34, 0x12]);
+    raw[0x5e..0x61].copy_from_slice(&[1, 4, 2]);
+    raw[0x61..0x64].copy_from_slice(&[0xfd, 0x00, 0x81]);
+
+    let mut reader = PacketReader::new(&raw);
+    let decoded = S2cItemSync::decode(&mut reader).unwrap();
+    assert_eq!(decoded.item_id, 0x1234_5678);
+    assert_eq!(decoded.coord, ItemGridCoord::new(1, 4, 2));
+    assert_eq!(decoded.custom_tail, vec![0xfd, 0x00, 0x81]);
+    assert!(reader.is_empty());
 
     let mut writer = PacketWriter::new();
-    item.encode(&mut writer).unwrap();
+    decoded.encode(&mut writer).unwrap();
     let bytes = writer.freeze();
-
-    let custom_bytes_len = jx2_data::utf8_to_tcvn3(&item.custom_str).len();
-    assert_eq!(bytes.len(), 97 + custom_bytes_len);
-
-    let w_len = u32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]) as usize;
-    assert_eq!(w_len + 1, 97 + custom_bytes_len);
-
-    let mut reader = PacketReader::new(&bytes);
-    let decoded = S2cItemSync::decode(&mut reader).unwrap();
-    assert_eq!(decoded.item_id, item.item_id);
-    assert_eq!(decoded.custom_str, item.custom_str);
-    assert!(reader.is_empty());
+    assert_eq!(bytes.as_ref(), &raw);
 
     // Test buffer with declared total_len < 97 bytes
     let tiny_bytes = vec![0x31u8, 50, 0, 0, 0];
@@ -112,10 +106,7 @@ fn test_item_sync_with_custom_str() {
 
 #[test]
 fn test_item_move_roundtrip_7_bytes() {
-    let move_cmd = C2sPlayerMoveItem::new(
-        ItemGridCoord::new(1, 2, 3), // F4 bag, ô (2, 3)
-        ItemGridCoord::new(0, 5, 0), // Trang bị vũ khí
-    );
+    let move_cmd = C2sPlayerMoveItem::new(ItemGridCoord::new(1, 2, 3), ItemGridCoord::new(0, 5, 0));
     assert_eq!(move_cmd.opcode(), 0x25);
     assert_eq!(C2sPlayerMoveItem::PACKET_SIZE, 7);
 
@@ -125,12 +116,12 @@ fn test_item_move_roundtrip_7_bytes() {
 
     assert_eq!(bytes.len(), 7);
     assert_eq!(bytes[0], 0x25);
-    assert_eq!(bytes[1], 1); // from_room
-    assert_eq!(bytes[2], 2); // from_x
-    assert_eq!(bytes[3], 3); // from_y
-    assert_eq!(bytes[4], 0); // to_room
-    assert_eq!(bytes[5], 5); // to_x
-    assert_eq!(bytes[6], 0); // to_y
+    assert_eq!(bytes[1], 1);
+    assert_eq!(bytes[2], 2);
+    assert_eq!(bytes[3], 3);
+    assert_eq!(bytes[4], 0);
+    assert_eq!(bytes[5], 5);
+    assert_eq!(bytes[6], 0);
 
     let mut reader = PacketReader::new(&bytes);
     let decoded = C2sPlayerMoveItem::decode(&mut reader).unwrap();
@@ -139,24 +130,28 @@ fn test_item_move_roundtrip_7_bytes() {
 }
 
 #[test]
-fn test_player_move_item_sync_9_bytes() {
-    let packet = S2cPlayerMoveItemSync::new(0x01020304, 88888);
+fn quickbar_sync_preserves_reserved_bits() {
+    let raw = [0x38, 0xa9, 0x2a, 0, 0x80, 0x78, 0x56, 0x34, 0x12];
+    let mut dispatcher = ProtocolDispatcher::new();
+    let pkt = dispatcher.decode_s2c(&raw).unwrap();
+
+    let packet = match pkt {
+        ServerPacket::QuickBarSync(p) => p,
+        other => panic!("unexpected packet variant: {other:?}"),
+    };
     assert_eq!(packet.opcode(), 0x38);
-    assert_eq!(S2cPlayerMoveItemSync::PACKET_SIZE, 9);
+    assert_eq!(S2cQuickBarSync::PACKET_SIZE, 9);
+    assert_eq!(packet.packed_slot, 0x8000_2aa9);
+    assert_eq!(packet.raw_value, 0x1234_5678);
+    assert_eq!(packet.column(), 1);
+    assert_eq!(packet.page(), 1);
+    assert_eq!(packet.entry_type(), 5);
+    assert_eq!(packet.parameter(), 42);
 
-    let mut writer = PacketWriter::new();
-    packet.encode(&mut writer).unwrap();
-    let bytes = writer.freeze();
-
-    assert_eq!(bytes.len(), 9);
-    assert_eq!(bytes[0], 0x38);
-    assert_eq!(&bytes[1..5], &0x01020304i32.to_le_bytes());
-    assert_eq!(&bytes[5..9], &88888u32.to_le_bytes());
-
-    let mut reader = PacketReader::new(&bytes);
-    let decoded = S2cPlayerMoveItemSync::decode(&mut reader).unwrap();
-    assert_eq!(decoded, packet);
-    assert!(reader.is_empty());
+    let encoded = dispatcher
+        .encode_s2c(&ServerPacket::QuickBarSync(packet))
+        .unwrap();
+    assert_eq!(encoded.as_ref(), &raw);
 }
 
 #[test]

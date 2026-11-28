@@ -45,7 +45,8 @@ pub use game_login::{
 pub use item::{
     C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem,
     C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange, ItemGridCoord,
-    S2cItemSync, S2cOpenSaleBoxSync, S2cPlayerMoveItemSync,
+    S2cItemMoveRejected, S2cItemRemove, S2cItemSessionReset, S2cItemSync, S2cOpenSaleBoxSync,
+    S2cQuickBarSync,
 };
 pub use npc::{
     initial_doing_from_state_byte, C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNpcRequest,

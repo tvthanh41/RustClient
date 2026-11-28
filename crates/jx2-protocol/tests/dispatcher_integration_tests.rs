@@ -4,12 +4,13 @@ use jx2_protocol::{
     C2sPlayerAddProperty, C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sPlayerSelectResult,
     C2sSetQuickBar, C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd, ClientPacket, ItemGridCoord,
     MoneyCandidate, NpcCommandKind, NpcMinFlags, PackedNpcPosition, ProtocolDispatcher,
-    ProtocolError, RoleSex, S2cCustomCampPairSync, S2cItemSync, S2cNpcCommandSync,
-    S2cNpcCustomCampSync, S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync,
-    S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos,
-    S2cNpcTagValueSync, S2cNpcTongSync, S2cOpenSaleBoxSync, S2cPlayerAttr2Sync, S2cPlayerAttrSync,
-    S2cPlayerMoveItemSync, S2cPlayerNormalSync, S2cPlayerPkSync, S2cPlayerShowChat,
-    S2cSkillExpSync, S2cSkillLevelSync, S2cSyncWorld, S2cTeamSync, ServerPacket,
+    ProtocolError, RoleSex, S2cCustomCampPairSync, S2cItemMoveRejected, S2cItemRemove,
+    S2cItemSessionReset, S2cItemSync, S2cNpcCommandSync, S2cNpcCustomCampSync, S2cNpcDeathSync,
+    S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync,
+    S2cNpcSecondarySync, S2cNpcSyncWithoutPos, S2cNpcTagValueSync, S2cNpcTongSync,
+    S2cOpenSaleBoxSync, S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerNormalSync,
+    S2cPlayerPkSync, S2cPlayerShowChat, S2cQuickBarSync, S2cSkillExpSync, S2cSkillLevelSync,
+    S2cSyncWorld, S2cTeamSync, ServerPacket,
 };
 
 #[test]
@@ -102,7 +103,7 @@ fn test_dispatcher_dispatch_all_s2c_types() {
 
     // 3. PlayerAttrSync (0x32, 6B)
     let p3 = ServerPacket::PlayerAttrSync(S2cPlayerAttrSync {
-        attr_id: 0x20,
+        attr_id: 0x05,
         value: 12500,
     });
     let b3 = dispatcher.encode_s2c(&p3).unwrap();
@@ -265,13 +266,13 @@ fn test_dispatcher_dispatch_all_s2c_types() {
 
     // 14. ItemSync (0x31, 97+B)
     let mut item = S2cItemSync::new(8888, 1, 2, 305, 80, 1, ItemGridCoord::new(1, 0, 0));
-    item.custom_str = "Huyền Thiết Kiếm".to_string();
+    item.custom_tail = vec![0xfd, 0x00, 0x81];
     let p14 = ServerPacket::ItemSync(Box::new(item));
     let b14 = dispatcher.encode_s2c(&p14).unwrap();
     assert_eq!(dispatcher.decode_s2c(&b14).unwrap(), p14);
 
-    // 15. PlayerMoveItemSync (0x38, 9B)
-    let p15 = ServerPacket::PlayerMoveItemSync(S2cPlayerMoveItemSync::new(0x01020304, 8888));
+    // 15. QuickBarSync (0x38, 9B)
+    let p15 = ServerPacket::QuickBarSync(S2cQuickBarSync::new(0x8000_2aa9, 8888));
     let b15 = dispatcher.encode_s2c(&p15).unwrap();
     assert_eq!(dispatcher.decode_s2c(&b15).unwrap(), p15);
 
@@ -757,4 +758,81 @@ fn test_dispatcher_player_pk_sync_roundtrip_and_short_frame() {
         })
     ));
     assert_eq!(dispatcher.stats().error_count, err_before + 1);
+}
+
+#[test]
+fn item_events_preserve_other_short_sync_subtypes() {
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    // 0x32/0x01 -> ItemRemove
+    let mut raw_remove = [0u8; 6];
+    raw_remove[0] = 0x32;
+    raw_remove[1] = 0x01;
+    raw_remove[2..6].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+    let decoded_remove = dispatcher.decode_s2c(&raw_remove).unwrap();
+    assert_eq!(
+        decoded_remove,
+        ServerPacket::ItemRemove(S2cItemRemove {
+            item_id: 0x1234_5678
+        })
+    );
+    assert_eq!(
+        dispatcher.encode_s2c(&decoded_remove).unwrap().as_ref(),
+        &raw_remove
+    );
+
+    // 0x32/0x16 -> ItemMoveRejected
+    let mut raw_rejected = [0u8; 6];
+    raw_rejected[0] = 0x32;
+    raw_rejected[1] = 0x16;
+    raw_rejected[2..6].copy_from_slice(&0x0000_0007u32.to_le_bytes());
+    let decoded_rejected = dispatcher.decode_s2c(&raw_rejected).unwrap();
+    assert_eq!(
+        decoded_rejected,
+        ServerPacket::ItemMoveRejected(S2cItemMoveRejected { raw_value: 7 })
+    );
+    assert_eq!(
+        dispatcher.encode_s2c(&decoded_rejected).unwrap().as_ref(),
+        &raw_rejected
+    );
+
+    // 0x32/0x20 -> ItemSessionReset
+    let mut raw_reset = [0u8; 6];
+    raw_reset[0] = 0x32;
+    raw_reset[1] = 0x20;
+    raw_reset[2..6].copy_from_slice(&0xdead_beefu32.to_le_bytes());
+    let decoded_reset = dispatcher.decode_s2c(&raw_reset).unwrap();
+    assert_eq!(
+        decoded_reset,
+        ServerPacket::ItemSessionReset(S2cItemSessionReset {
+            raw_value: 0xdead_beef
+        })
+    );
+    assert_eq!(
+        dispatcher.encode_s2c(&decoded_reset).unwrap().as_ref(),
+        &raw_reset
+    );
+
+    // 0x32/0x03 -> PlayerAttrSync with learned_skill_delta == Some((26, 6))
+    let mut raw_skill = [0u8; 6];
+    raw_skill[0] = 0x32;
+    raw_skill[1] = 0x03;
+    raw_skill[2..4].copy_from_slice(&26u16.to_le_bytes());
+    raw_skill[4..6].copy_from_slice(&6u16.to_le_bytes());
+    match dispatcher.decode_s2c(&raw_skill).unwrap() {
+        ServerPacket::PlayerAttrSync(sync) => {
+            assert_eq!(sync.learned_skill_delta(), Some((26, 6)));
+        }
+        other => panic!("expected PlayerAttrSync, got {other:?}"),
+    }
+
+    // Truncated 0x32/0x01 frame
+    let truncated = [0x32u8, 0x01, 0, 0, 0];
+    assert!(matches!(
+        dispatcher.decode_s2c(&truncated),
+        Err(ProtocolError::UnexpectedEof {
+            expected: 6,
+            actual: 5
+        })
+    ));
 }

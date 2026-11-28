@@ -5,14 +5,11 @@ use crate::codec::{
 use crate::error::ProtocolError;
 use crate::opcode::{C2sOpcode, S2cOpcode};
 
-/// Tọa độ vị trí một ô trong hệ thống hòm đồ / túi đồ / rương trang bị
+/// Raw item room and cell coordinates. Legacy anchor: 0x0064bdb5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct ItemGridCoord {
-    /// Phân loại kho đồ: 0 = Rương trang bị, 1 = Hành trang chính (F4), 2 = Rương chứa đồ (F5)...
     pub room: u8,
-    /// Cột x (tọa độ ngang)
     pub x: u8,
-    /// Dòng y (tọa độ dọc)
     pub y: u8,
 }
 
@@ -23,36 +20,34 @@ impl ItemGridCoord {
     }
 }
 
-/// Detailed item synchronization packet (`S2C_ItemSync`, Opcode `0x31`).
+/// Item sync with opaque trailing bytes. Legacy anchors: 0x0040eb38 and 0x004e6626.
 ///
-/// Verified in `SO2GameSvrD_unpacked.bin` (`VA 0x0064b422` / `0x0064bdee`) and `z_unpacked.exe`
-/// (`VA 0x0040eb38`):
-/// - Base size: **97 bytes** (`0x61`), plus optional trailing TCVN3 `custom_str`.
+/// Base size: **97 bytes** (`0x61`), plus optional opaque trailing bytes (`custom_tail`).
 /// - `+0x00`: `u8 opcode = 0x31`
 /// - `+0x01..+0x05`: `u32 wLength` (`total_len - 1`, Little-Endian)
 /// - `+0x05..+0x09`: `u32 item_id`
-/// - `+0x09`: `u8 genre` (Thể loại chính: 1 = Trang bị, 2 = Dược phẩm/Tiêu hao...)
-/// - `+0x0a`: `u8 detail` (Phân loại chi tiết)
-/// - `+0x0b..+0x0d`: `u16 particular` (ID mẫu vật phẩm)
-/// - `+0x0d..+0x11`: `u32 level` (Đẳng cấp yêu cầu / cấp bậc đồ)
-/// - `+0x11`: `u8 series` (Ngũ hành)
-/// - `+0x12..+0x16`: `u32 luck` (May mắn)
-/// - `+0x16..+0x1c`: `[u16; 3] magic_level` (Cấp độ của 3 dòng thuộc tính ma pháp)
-/// - `+0x1c..+0x22`: `[u16; 3] magic_value` (Giá trị của 3 dòng thuộc tính ma pháp)
-/// - `+0x22..+0x26`: `u32 bit_flags` (Cờ trạng thái: Khóa, Giám định, v.v.)
-/// - `+0x26`: `u8 enhance` (Cấp cường hóa `+0..+15`)
-/// - `+0x27..+0x29`: `u16 cur_durability` (Độ bền hiện tại)
-/// - `+0x29..+0x2b`: `u16 max_durability` (Độ bền tối đa)
-/// - `+0x2b..+0x2d`: `u16 stack_count` (Số lượng xếp chồng hiện tại)
-/// - `+0x2d..+0x2f`: `u16 max_stack_count` (Giới hạn xếp chồng)
-/// - `+0x2f..+0x33`: `u32 expire_time` (Thời hạn sử dụng tính bằng epoch timestamp)
-/// - `+0x33..+0x37`: `u32 price` (Giá bán ra cửa hàng NPC)
+/// - `+0x09`: `u8 genre`
+/// - `+0x0a`: `u8 detail`
+/// - `+0x0b..+0x0d`: `u16 particular`
+/// - `+0x0d..+0x11`: `u32 level`
+/// - `+0x11`: `u8 series`
+/// - `+0x12..+0x16`: `u32 luck`
+/// - `+0x16..+0x1c`: `[u16; 3] magic_level`
+/// - `+0x1c..+0x22`: `[u16; 3] magic_value`
+/// - `+0x22..+0x26`: `u32 bit_flags`
+/// - `+0x26`: `u8 enhance`
+/// - `+0x27..+0x29`: `u16 max_durability` (`KItem+0x66`)
+/// - `+0x29..+0x2b`: `u16 cur_durability` (`KItem+0x72`)
+/// - `+0x2b..+0x2d`: `u16 stack_count`
+/// - `+0x2d..+0x2f`: `u16 max_stack_count`
+/// - `+0x2f..+0x33`: `u32 expire_time`
+/// - `+0x33..+0x37`: `u32 price`
 /// - `+0x37`: `u8 padding_37`
-/// - `+0x38..+0x54`: `[u8; 28] generator_param` (28 bytes thông số sinh đồ)
+/// - `+0x38..+0x54`: `[u8; 28] generator_param`
 /// - `+0x54..+0x58`: `u32 random_seed`
 /// - `+0x58..+0x5e`: `[u8; 6] extra_param`
-/// - `+0x5e..+0x61`: `coord: ItemGridCoord` (Vị trí room, x, y)
-/// - `+0x61..`: `custom_str: String` (Chuỗi tên riêng / người chế tạo mã hóa TCVN3)
+/// - `+0x5e..+0x61`: `coord: ItemGridCoord` (room, x, y)
+/// - `+0x61..`: `custom_tail: Vec<u8>` (opaque trailing bytes)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct S2cItemSync {
     pub item_id: u32,
@@ -66,8 +61,8 @@ pub struct S2cItemSync {
     pub magic_value: [u16; 3],
     pub bit_flags: u32,
     pub enhance: u8,
-    pub cur_durability: u16,
     pub max_durability: u16,
+    pub cur_durability: u16,
     pub stack_count: u16,
     pub max_stack_count: u16,
     pub expire_time: u32,
@@ -77,7 +72,8 @@ pub struct S2cItemSync {
     pub random_seed: u32,
     pub extra_param: [u8; 6],
     pub coord: ItemGridCoord,
-    pub custom_str: String,
+    /// Raw bytes beginning at frame offset 0x61. Legacy anchor: 0x0064bd5f.
+    pub custom_tail: Vec<u8>,
 }
 
 impl S2cItemSync {
@@ -108,8 +104,8 @@ impl S2cItemSync {
             magic_value: [0; 3],
             bit_flags: 0,
             enhance: 0,
-            cur_durability: 100,
             max_durability: 100,
+            cur_durability: 100,
             stack_count: 1,
             max_stack_count: 1,
             expire_time: 0,
@@ -119,7 +115,7 @@ impl S2cItemSync {
             random_seed: 0,
             extra_param: [0; 6],
             coord,
-            custom_str: String::new(),
+            custom_tail: Vec::new(),
         }
     }
 }
@@ -133,13 +129,7 @@ impl GamePacket for S2cItemSync {
 
 impl EncodePacket for S2cItemSync {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
-        let custom_bytes = if self.custom_str.is_empty() {
-            Vec::new()
-        } else {
-            jx2_data::utf8_to_tcvn3(&self.custom_str)
-        };
-
-        let total_len = Self::BASE_PACKET_SIZE + custom_bytes.len();
+        let total_len = Self::BASE_PACKET_SIZE + self.custom_tail.len();
         writer.write_s2c_variable_u32_header(
             Self::OPCODE,
             total_len,
@@ -162,8 +152,8 @@ impl EncodePacket for S2cItemSync {
 
         writer.write_u32_le(self.bit_flags);
         writer.write_u8(self.enhance);
-        writer.write_u16_le(self.cur_durability);
         writer.write_u16_le(self.max_durability);
+        writer.write_u16_le(self.cur_durability);
         writer.write_u16_le(self.stack_count);
         writer.write_u16_le(self.max_stack_count);
         writer.write_u32_le(self.expire_time);
@@ -175,10 +165,7 @@ impl EncodePacket for S2cItemSync {
         writer.write_u8(self.coord.room);
         writer.write_u8(self.coord.x);
         writer.write_u8(self.coord.y);
-
-        if !custom_bytes.is_empty() {
-            writer.write_bytes(&custom_bytes);
-        }
+        writer.write_bytes(&self.custom_tail);
 
         Ok(())
     }
@@ -212,8 +199,8 @@ impl DecodePacket for S2cItemSync {
 
         let bit_flags = reader.read_u32_le()?;
         let enhance = reader.read_u8()?;
-        let cur_durability = reader.read_u16_le()?;
         let max_durability = reader.read_u16_le()?;
+        let cur_durability = reader.read_u16_le()?;
         let stack_count = reader.read_u16_le()?;
         let max_stack_count = reader.read_u16_le()?;
         let expire_time = reader.read_u32_le()?;
@@ -225,13 +212,9 @@ impl DecodePacket for S2cItemSync {
         let room = reader.read_u8()?;
         let x = reader.read_u8()?;
         let y = reader.read_u8()?;
-
-        let custom_str_len = total_len - Self::BASE_PACKET_SIZE;
-        let custom_str = if custom_str_len > 0 {
-            reader.read_variable_tcvn3_str(custom_str_len)?
-        } else {
-            String::new()
-        };
+        let custom_tail = reader
+            .read_bytes(total_len - Self::BASE_PACKET_SIZE)?
+            .to_vec();
 
         Ok(Self {
             item_id,
@@ -245,8 +228,8 @@ impl DecodePacket for S2cItemSync {
             magic_value,
             bit_flags,
             enhance,
-            cur_durability,
             max_durability,
+            cur_durability,
             stack_count,
             max_stack_count,
             expire_time,
@@ -256,7 +239,7 @@ impl DecodePacket for S2cItemSync {
             random_seed,
             extra_param,
             coord: ItemGridCoord::new(room, x, y),
-            custom_str,
+            custom_tail,
         })
     }
 }
@@ -329,59 +312,91 @@ impl DecodePacket for C2sPlayerMoveItem {
     }
 }
 
-/// Gói tin Server xác nhận đồng bộ vị trí vật phẩm (`S2C_PlayerMoveItemSync`, Opcode `0x38`).
-///
-/// Trích xuất từ nhị phân 2021 tại `VA 0x0064d222`:
-/// - Kích thước cố định: đúng **9 bytes** (`#pragma pack(1)`).
-/// - `+0x00`: `u8 opcode = 0x38`
-/// - `+0x01..+0x05`: `i32 packed_pos`
-/// - `+0x05..+0x09`: `u32 item_id`
+/// Item removal from S2C 0x32 subtype 0x01. Legacy anchor: 0x004e7910.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct S2cPlayerMoveItemSync {
-    pub packed_pos: i32,
+pub struct S2cItemRemove {
     pub item_id: u32,
 }
 
-impl S2cPlayerMoveItemSync {
-    pub const OPCODE: u8 = S2cOpcode::PlayerMoveItemSync as u8;
+/// Move rejection from S2C 0x32 subtype 0x16. Legacy anchor: 0x004e824a.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cItemMoveRejected {
+    pub raw_value: u32,
+}
+
+/// Item-session reset from S2C 0x32 subtype 0x20. Legacy anchor: 0x004e84f6.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cItemSessionReset {
+    pub raw_value: u32,
+}
+
+/// QuickBar update from S2C 0x38. Legacy anchor: 0x004ead20.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cQuickBarSync {
+    pub packed_slot: u32,
+    pub raw_value: u32,
+}
+
+impl S2cQuickBarSync {
+    pub const OPCODE: u8 = S2cOpcode::QuickBarSync as u8;
     pub const PACKET_SIZE: usize = 9;
 
     #[inline]
-    pub const fn new(packed_pos: i32, item_id: u32) -> Self {
+    pub const fn new(packed_slot: u32, raw_value: u32) -> Self {
         Self {
-            packed_pos,
-            item_id,
+            packed_slot,
+            raw_value,
         }
+    }
+
+    #[inline]
+    pub const fn column(&self) -> u8 {
+        (self.packed_slot & 0x07) as u8
+    }
+
+    #[inline]
+    pub const fn page(&self) -> u8 {
+        ((self.packed_slot >> 3) & 0x03) as u8
+    }
+
+    #[inline]
+    pub const fn entry_type(&self) -> u8 {
+        ((self.packed_slot >> 5) & 0x07) as u8
+    }
+
+    #[inline]
+    pub const fn parameter(&self) -> u8 {
+        ((self.packed_slot >> 8) & 0x3f) as u8
     }
 }
 
-impl GamePacket for S2cPlayerMoveItemSync {
+impl GamePacket for S2cQuickBarSync {
     #[inline]
     fn opcode(&self) -> u8 {
         Self::OPCODE
     }
 }
 
-impl EncodePacket for S2cPlayerMoveItemSync {
+impl EncodePacket for S2cQuickBarSync {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
         writer.write_u8(Self::OPCODE);
-        writer.write_i32_le(self.packed_pos);
-        writer.write_u32_le(self.item_id);
+        writer.write_u32_le(self.packed_slot);
+        writer.write_u32_le(self.raw_value);
         Ok(())
     }
 }
 
-impl DecodePacket for S2cPlayerMoveItemSync {
+impl DecodePacket for S2cQuickBarSync {
     fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
         let op = reader.read_u8()?;
         if op != Self::OPCODE {
             return Err(ProtocolError::UnknownS2cOpcode(op));
         }
-        let packed_pos = reader.read_i32_le()?;
-        let item_id = reader.read_u32_le()?;
+        let packed_slot = reader.read_u32_le()?;
+        let raw_value = reader.read_u32_le()?;
         Ok(Self {
-            packed_pos,
-            item_id,
+            packed_slot,
+            raw_value,
         })
     }
 }
