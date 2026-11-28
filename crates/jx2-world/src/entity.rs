@@ -228,6 +228,15 @@ pub struct LinkedEntityRef {
     pub key: Option<EntityKey>,
 }
 
+/// Server-effective damage bounds (`KNpc+0x36c..+0x378`, `S2C 0x34` tags `0x24..=0x2b`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EffectiveDamageSync {
+    pub outer_min: Option<i32>,
+    pub outer_max: Option<i32>,
+    pub inner_min: Option<i32>,
+    pub inner_max: Option<i32>,
+}
+
 /// Client-side simulation state of a world entity (NPC, Player, Monster, Dialoger, etc.).
 #[derive(Debug, Clone)]
 pub struct WorldEntity {
@@ -384,6 +393,8 @@ pub struct WorldEntity {
     pub active_cast: Option<ActiveCastState>,
     /// Circular 20-slot overhead numeric feedback queue (`0x35..0x37`, legacy anchor `0x004f7cb0`).
     pub overhead_feedback: jx2_combat::OverheadFeedbackQueue,
+    /// Server-effective outer/inner damage bounds mirrored from `S2C 0x34` tags `0x24..=0x2b`.
+    pub effective_damage: EffectiveDamageSync,
 }
 
 impl WorldEntity {

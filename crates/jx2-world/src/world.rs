@@ -380,6 +380,7 @@ impl WorldState {
             allow_high_speed: false,
             active_cast: None,
             overhead_feedback: Default::default(),
+            effective_damage: Default::default(),
         };
 
         self.spawn_entity(entity)

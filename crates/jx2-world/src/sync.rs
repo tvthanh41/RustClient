@@ -22,8 +22,8 @@ use jx2_protocol::{S2cCombatFeedback, S2cMissileSync, WireAttackTarget};
 use jx2_render::coords::{mps_to_map, WorldMpsCoord};
 
 use crate::entity::{
-    ActiveCastState, EntityEquipment, EntityKey, FiveElementSeries, LinkedEntityRef, NpcKind,
-    PlayerNormalSyncMirror, WorldEntity,
+    ActiveCastState, EffectiveDamageSync, EntityEquipment, EntityKey, FiveElementSeries,
+    LinkedEntityRef, NpcKind, PlayerNormalSyncMirror, WorldEntity,
 };
 use crate::error::WorldError;
 use crate::fsm::{NpcCommand, NpcDoing};
@@ -112,6 +112,18 @@ pub(crate) fn resolve_npc_normal_initial_total_frames(
         0x0a => u32::try_from(param_y).unwrap_or(1).max(1),
         _ => entity.resolve_command_duration(doing, None).frames,
     }
+}
+
+/// Merges the signed high 16-bit word of a `S2C 0x34` tag pair into an `i32` bound.
+fn merge_hi16(field: &mut Option<i32>, value: u16) {
+    let cur = field.unwrap_or(0);
+    *field = Some((i32::from(value as i16) << 16) | (cur & 0xffff));
+}
+
+/// Merges the unsigned low 16-bit word of a `S2C 0x34` tag pair into an `i32` bound.
+fn merge_lo16(field: &mut Option<i32>, value: u16) {
+    let cur = field.unwrap_or(0);
+    *field = Some((cur & !0xffff) | i32::from(value));
 }
 
 /// Sets or clears `mask` in a raw entity flag word.
@@ -279,6 +291,11 @@ impl WorldSyncHandler {
                 world.local_statuses.apply_update(msg, current_tick);
             }
             ServerPacket::CombatFeedback(p) => self.on_combat_feedback(world, p, current_tick),
+            ServerPacket::ItemSessionReset(_) => {
+                if let Some(entity) = world.local_player.and_then(|key| world.get_mut(key)) {
+                    entity.effective_damage = EffectiveDamageSync::default();
+                }
+            }
             _ => {}
         }
     }
@@ -362,7 +379,7 @@ impl WorldSyncHandler {
     }
 
     /// `0x34` `S2C_NpcTagValueSync` (`VA 0x004eab50 -> 0x005087b0`): updates `KNpc+0x210`,
-    /// `KNpc+0x108` (`kind`), and `KNpc+0x211`/`+0x212` for an existing entity without spawning.
+    /// `KNpc+0x108` (`kind`), `KNpc+0x211`/`+0x212`, and `KNpc+0x36c..+0x378` (`effective_damage`).
     fn on_npc_tag_value_sync(&mut self, world: &mut WorldState, p: &S2cNpcTagValueSync) {
         let Some(key) = world.get_by_dw_id(p.npc_id) else {
             return;
@@ -372,6 +389,14 @@ impl WorldSyncHandler {
         };
         for &(tag, value) in &p.pairs {
             match tag {
+                0x24 => merge_hi16(&mut entity.effective_damage.outer_max, value),
+                0x25 => merge_lo16(&mut entity.effective_damage.outer_max, value),
+                0x26 => merge_hi16(&mut entity.effective_damage.outer_min, value),
+                0x27 => merge_lo16(&mut entity.effective_damage.outer_min, value),
+                0x28 => merge_hi16(&mut entity.effective_damage.inner_max, value),
+                0x29 => merge_lo16(&mut entity.effective_damage.inner_max, value),
+                0x2a => merge_hi16(&mut entity.effective_damage.inner_min, value),
+                0x2b => merge_lo16(&mut entity.effective_damage.inner_min, value),
                 0x50 => entity.relation_byte_210 = Some(((value as i16) >> 8) as i8),
                 0x51 => entity.kind = NpcKind::from_raw(i32::from(value as i16)),
                 0x52 => {
@@ -517,6 +542,7 @@ impl WorldSyncHandler {
             allow_high_speed: false,
             active_cast: None,
             overhead_feedback: Default::default(),
+            effective_damage: EffectiveDamageSync::default(),
         };
         // Apply state flags word (bit 0x1 overrides sex byte).
         apply_player_state_flags(&mut entity, p.state_flags);
@@ -1463,6 +1489,7 @@ impl WorldSyncHandler {
             allow_high_speed: false,
             active_cast: None,
             overhead_feedback: Default::default(),
+            effective_damage: EffectiveDamageSync::default(),
         };
 
         match world.spawn_entity(entity) {

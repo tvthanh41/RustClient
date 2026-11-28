@@ -112,6 +112,7 @@ fn synthetic_entity(dw_id: u32, spatial: MapCellCoord) -> WorldEntity {
         allow_high_speed: false,
         active_cast: None,
         overhead_feedback: Default::default(),
+        effective_damage: Default::default(),
     }
 }
 

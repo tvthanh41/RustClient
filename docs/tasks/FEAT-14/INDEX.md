@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 15 | 13 | 0 | 2 |
+| 15 | 14 | 0 | 1 |
 
 | Task | Title | Complexity | Status | Depends on |
 | --- | --- | :---: | --- | --- |
@@ -19,5 +19,5 @@
 | [TASK-14-07-01](Task-14-07-01.md) | Add draw_list_with_overlays, item_screen_layouts, and F4/F3 hit geometry | Medium | [x] Completed | 14-06-01 |
 | [TASK-14-07-02](Task-14-07-02.md) | Implement ItemScreenController::handle_input | High | [x] Completed | 14-06-02, 14-07-01 |
 | [TASK-14-07-03](Task-14-07-03.md) | Implement ItemScreenController::draw_list and tooltip rendering | High | [x] Completed | 14-05-02, 14-07-02 |
-| [TASK-14-08-01](Task-14-08-01.md) | Mirror S2C 0x34 damage tags and expose local_character_damage | Medium | [ ] Planned | 14-06-02 |
+| [TASK-14-08-01](Task-14-08-01.md) | Mirror S2C 0x34 damage tags and expose local_character_damage | Medium | [x] Completed | 14-06-02 |
 | [TASK-14-08-02](Task-14-08-02.md) | Render F3 CharacterStats outer/inner damage and verify lifecycle | Medium | [ ] Planned | 14-07-03, 14-08-01 |

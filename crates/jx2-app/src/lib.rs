@@ -14,5 +14,6 @@ pub use combat_input::{
     CombatAction, CombatInputRouter, ShortcutProfile, SkillShortcutBindings, SKILL_SHORTCUT_SLOTS,
 };
 pub use game_session::{
-    CombatInputOutcome, GameSession, ItemSessionSetupError, MAX_VISUAL_FRAME_DELTA_MS,
+    CombatInputOutcome, GameSession, ItemSessionSetupError, LocalCharacterDamage,
+    MAX_VISUAL_FRAME_DELTA_MS,
 };

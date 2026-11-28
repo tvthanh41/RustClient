@@ -29,8 +29,8 @@ pub use action_duration::{
     DurationPreparation, ResolvedActionDuration, NPC_DOING_STATE_COUNT, SIMULATION_TICK_MS,
 };
 pub use entity::{
-    ActiveCastState, EntityEquipment, EntityKey, FiveElementSeries, LinkedEntityRef, NpcKind,
-    NpcTemplate, PlayerNormalSyncMirror, WorldEntity,
+    ActiveCastState, EffectiveDamageSync, EntityEquipment, EntityKey, FiveElementSeries,
+    LinkedEntityRef, NpcKind, NpcTemplate, PlayerNormalSyncMirror, WorldEntity,
 };
 pub use error::{NpcResourceKind, NpcVisualError, PlayerPartKind, PlayerVisualError, WorldError};
 pub use fsm::{can_change_doing, NpcCommand, NpcDoing, DEFAULT_UNLINKED_ACTION_FRAMES};

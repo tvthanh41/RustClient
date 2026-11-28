@@ -282,6 +282,7 @@ fn spawn_test_entity(
         allow_high_speed: false,
         active_cast: None,
         overhead_feedback: Default::default(),
+        effective_damage: Default::default(),
     }
 }
 

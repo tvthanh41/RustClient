@@ -38,6 +38,13 @@ use crate::game_loop::{GameLoop, StepInfo};
 /// from advancing visual playback across seconds in a single frame.
 pub const MAX_VISUAL_FRAME_DELTA_MS: f32 = 250.0;
 
+/// Carries the current local character's verified damage bounds for F3.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LocalCharacterDamage {
+    pub outer: Option<(i32, i32)>,
+    pub inner: Option<(i32, i32)>,
+}
+
 /// Outcome produced by [`GameSession::handle_combat_action`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CombatInputOutcome {
@@ -164,6 +171,24 @@ impl GameSession {
         self.items
             .as_ref()
             .map(|items| EquipmentView::new(&items.inventory, &items.equipment_slots))
+    }
+
+    /// Reads server-effective damage from the bound local player (0x00415559, 0x005096b1).
+    #[must_use]
+    pub fn local_character_damage(&self) -> LocalCharacterDamage {
+        let Some(entity) = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+        else {
+            return LocalCharacterDamage::default();
+        };
+        let dmg = entity.effective_damage;
+        LocalCharacterDamage {
+            outer: dmg.outer_min.zip(dmg.outer_max),
+            inner: dmg.inner_min.zip(dmg.inner_max),
+        }
     }
 
     /// Toggles the local player's walk/run movement mode and updates active `Walk`/`Run` doing.
@@ -400,7 +425,7 @@ impl GameSession {
             }
             ServerPacket::ItemSessionReset(_) if self.items.is_some() => {
                 self.reset_item_session();
-                true
+                self.sim.apply_decoded_server_packet(&packet)
             }
             _ => self.sim.apply_decoded_server_packet(&packet),
         };
