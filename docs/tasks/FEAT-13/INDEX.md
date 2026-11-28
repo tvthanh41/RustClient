@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 43 | 39 | 0 | 4 |
+| 43 | 40 | 0 | 3 |
 
 Counts include primary tasks and sub-tasks owned by this feature. Start with `TASK-13-01` and follow `Depends on` order. Each task requires review before the next starts.
 
@@ -87,7 +87,7 @@ Counts include primary tasks and sub-tasks owned by this feature. Start with `TA
 
 | Task | Title | Depends on | Status |
 | :--- | :--- | :--- | :--- |
-| [TASK-13-13-01](Task-13-13-01.md) | Implement OverheadFeedbackQueue 20-slot ring in jx2-combat | TASK-13-11-01, TASK-13-12 | [ ] Planned |
+| [TASK-13-13-01](Task-13-13-01.md) | Implement OverheadFeedbackQueue 20-slot ring in jx2-combat | TASK-13-11-01, TASK-13-12 | [x] Completed |
 | [TASK-13-13-02](Task-13-13-02.md) | Wire 0x35-0x37 feedback into WorldEntity, sync, and WorldRenderBridge | TASK-13-11-02, TASK-13-13-01 | [ ] Planned |
 
 ## Task-13-14 sub-tasks

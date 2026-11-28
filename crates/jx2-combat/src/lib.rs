@@ -1,6 +1,7 @@
 pub mod cooldown;
 pub mod data;
 pub mod error;
+pub mod feedback;
 pub mod missile;
 pub mod quickbar;
 pub mod roster;
@@ -15,6 +16,9 @@ pub use data::{
     SkillDef, SkillLevelData, SkillStateTitleTable, SkillTable,
 };
 pub use error::CombatError;
+pub use feedback::{
+    OverheadFeedbackQueue, OverheadFeedbackView, OVERHEAD_KIND_LIFETIMES, OVERHEAD_RING_CAPACITY,
+};
 pub use missile::{
     ActiveMissile, MissileEngine, MissileKey, MissileOccupancyQuery, MissilePhase,
     MissileSpawnParams,
