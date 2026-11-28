@@ -5,17 +5,25 @@
 //! executes fixed 18 TPS simulation steps, and produces one CPU [`RenderFrame`] per frame.
 //! GPU upload and sub-tick interpolation remain outside `FEAT-11`.
 
+use std::num::NonZeroU16;
 use std::time::{Duration, Instant};
 
 use jx2_combat::{validate_cast, CastDecision, CastRejection, CastSnapshot, CastTarget};
 use jx2_item::{
-    EquipmentSlot, EquipmentView, InventoryError, InventoryState, ItemCatalog, ItemCatalogError,
+    slot_accepts_item, ConfirmedInventoryChange, EquipRequestDecision, EquipRequirements,
+    EquipmentSlot, EquipmentView, InventoryError, InventoryLocation, InventoryState, ItemCatalog,
+    ItemCatalogError, ItemInstance, ItemKey, PlacementTarget, RawItemDetails, RoomSpec, ROOM_BAG,
+    ROOM_EQUIP, ROOM_HAND, ROOM_STORAGE, ROOM_SWAP_SCRATCH,
 };
 use jx2_nav::{
     has_direct_los, AStarPathfinder, AutoMoveAction, AutoMoveController, MoveBlockReason,
     MoveEmitRequest, MovementCommandEmitter, NavError, ReconcileKind, VisualPositionReconciler,
 };
-use jx2_protocol::{ClientPacket, WireAttackTarget};
+use jx2_protocol::{
+    C2sPlayerMoveItem, C2sSeparateItem, ClientPacket, ItemGridCoord, S2cItemCountSync,
+    S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync, S2cQuickBarSync, ServerPacket,
+    WireAttackTarget,
+};
 use jx2_render::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
 use jx2_world::{
     ActiveCastState, NpcCommand, NpcDoing, RelationContext, RelationOutcome, RelationRaw,
@@ -51,18 +59,18 @@ pub enum ItemSessionSetupError {
     Inventory(#[from] InventoryError),
 }
 
-#[allow(dead_code)] // Consumed by TASK-14-06-02.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PendingItemMove {
     item_id: u32,
 }
 
-#[allow(dead_code)] // Consumed by TASK-14-06-02.
 struct ItemSession {
     catalog: ItemCatalog,
     inventory: InventoryState,
+    rooms: Vec<RoomSpec>,
     equipment_slots: Vec<EquipmentSlot>,
     pending_move: Option<PendingItemMove>,
+    owner_dw_id: Option<u32>,
 }
 
 /// Public client composition root pairing [`GameLoop`] with [`WorldSimulation`].
@@ -120,18 +128,21 @@ impl GameSession {
     ) -> Result<(), ItemSessionSetupError> {
         let catalog = ItemCatalog::from_vfs(vfs)?;
         let inventory = InventoryState::new(rooms)?;
+        let owner_dw_id = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+            .map(|entity| entity.dw_id);
         self.items = Some(ItemSession {
             catalog,
             inventory,
+            rooms: rooms.to_vec(),
             equipment_slots: equipment_slots.to_vec(),
             pending_move: None,
+            owner_dw_id,
         });
-        self.outbound_packets.retain(|pkt| {
-            !matches!(
-                pkt,
-                ClientPacket::PlayerMoveItem(_) | ClientPacket::SeparateItem(_)
-            )
-        });
+        self.clear_queued_item_packets();
         Ok(())
     }
 
@@ -338,9 +349,9 @@ impl GameSession {
         )
     }
 
-    /// Decodes and applies one S2C frame via `WorldSimulation::feed_network_frame`,
-    /// resets session combat state if the local player `dw_id` is replaced, and
-    /// immediately applies any queued visual position reconciliation events.
+    /// Decodes one S2C frame, routes QuickBar and configured item updates, forwards world
+    /// packets to `WorldSimulation::apply_decoded_server_packet`, resets combat/item session
+    /// state on role transitions, and applies visual position reconciliation events.
     pub fn feed_network_frame(&mut self, frame: &[u8]) -> bool {
         let prev_local_dw_id = self
             .sim
@@ -348,13 +359,68 @@ impl GameSession {
             .local_player
             .and_then(|key| self.sim.world.get(key))
             .map(|entity| entity.dw_id);
-        let applied = self.sim.feed_network_frame(frame);
+        let packet = match self.sim.dispatcher.decode_s2c(frame) {
+            Ok(packet) => packet,
+            Err(_) => {
+                self.sync_reconciler_events();
+                return false;
+            }
+        };
+
+        let applied = match &packet {
+            ServerPacket::QuickBarSync(p) => {
+                self.handle_quickbar_sync(*p);
+                true
+            }
+            ServerPacket::ItemSync(p) if self.items.is_some() => {
+                self.handle_item_sync(frame, p);
+                true
+            }
+            ServerPacket::ItemMoved(p) if self.items.is_some() => {
+                self.handle_item_moved(*p);
+                true
+            }
+            ServerPacket::ItemCountSync(p) if self.items.is_some() => {
+                self.handle_item_count_sync(*p);
+                true
+            }
+            ServerPacket::ItemDurabilitySync(p) if self.items.is_some() => {
+                self.handle_item_durability_sync(*p);
+                true
+            }
+            ServerPacket::ItemRemove(p) if self.items.is_some() => {
+                self.handle_item_remove(*p);
+                true
+            }
+            ServerPacket::ItemMoveRejected(_) if self.items.is_some() => {
+                if let Some(session) = self.items.as_mut() {
+                    session.pending_move = None;
+                }
+                true
+            }
+            ServerPacket::ItemSessionReset(_) if self.items.is_some() => {
+                self.reset_item_session();
+                true
+            }
+            _ => self.sim.apply_decoded_server_packet(&packet),
+        };
+
         let after_local_dw_id = self
             .sim
             .world
             .local_player
             .and_then(|key| self.sim.world.get(key))
             .map(|entity| entity.dw_id);
+        if matches!(packet, ServerPacket::PlayerNormalSync(_)) {
+            if let Some(owner_dw_id) = self.items.as_ref().map(|session| session.owner_dw_id) {
+                if owner_dw_id != after_local_dw_id {
+                    self.reset_item_session();
+                }
+                if let Some(session) = self.items.as_mut() {
+                    session.owner_dw_id = after_local_dw_id;
+                }
+            }
+        }
         if let Some(prev_dw_id) = prev_local_dw_id {
             if after_local_dw_id != Some(prev_dw_id) {
                 self.reset_session_combat_state();
@@ -362,6 +428,384 @@ impl GameSession {
         }
         self.sync_reconciler_events();
         applied
+    }
+
+    /// Queues a validated item move intent without changing confirmed placement (0x00663dce).
+    pub fn request_item_move(
+        &mut self,
+        item_id: u32,
+        target: InventoryLocation,
+        requirements: EquipRequirements,
+    ) -> bool {
+        let Some(session) = self.items.as_mut() else {
+            return false;
+        };
+        if session.pending_move.is_some() {
+            return false;
+        }
+        let Some(placed) = session.inventory.item(item_id) else {
+            return false;
+        };
+        let src = placed.location;
+        if src == target || src.room == ROOM_SWAP_SCRATCH || target.room == ROOM_SWAP_SCRATCH {
+            return false;
+        }
+        let Some(target_room) = session.inventory.room_view(target.room) else {
+            return false;
+        };
+        if target.x >= target_room.width || target.y >= target_room.height {
+            return false;
+        }
+
+        if target.room == ROOM_EQUIP {
+            if target.x != 0 {
+                return false;
+            }
+            let slot = EquipmentSlot::new(target.y);
+            let equip_view = EquipmentView::new(&session.inventory, &session.equipment_slots);
+            let allowed = match equip_view.check_equip_request(item_id, slot, requirements) {
+                EquipRequestDecision::Allowed => true,
+                EquipRequestDecision::Occupied => {
+                    slot_accepts_item(slot, placed.item.key)
+                        && requirements == EquipRequirements::Met
+                }
+                _ => false,
+            };
+            if !allowed {
+                return false;
+            }
+        }
+
+        let pkt = C2sPlayerMoveItem::new(
+            ItemGridCoord::new(src.room, src.x, src.y),
+            ItemGridCoord::new(target.room, target.x, target.y),
+        );
+        self.outbound_packets
+            .push(ClientPacket::PlayerMoveItem(pkt));
+        session.pending_move = Some(PendingItemMove { item_id });
+        true
+    }
+
+    /// Queues a validated stack split intent (`C2S 0x40`, legacy 0x00502e70).
+    pub fn request_item_split(&mut self, item_id: u32, split_count: u16) -> bool {
+        let Some(session) = self.items.as_mut() else {
+            return false;
+        };
+        if session.pending_move.is_some() || split_count == 0 {
+            return false;
+        }
+        let Some(hand_view) = session.inventory.room_view(ROOM_HAND) else {
+            return false;
+        };
+        if hand_view.cells.iter().any(Option::is_some) {
+            return false;
+        }
+        let Some(placed) = session.inventory.item(item_id) else {
+            return false;
+        };
+        if placed.item.key.genre == 0 || !matches!(placed.location.room, ROOM_BAG | ROOM_STORAGE) {
+            return false;
+        }
+        let Some(qty) = placed.item.quantity() else {
+            return false;
+        };
+        if qty.get() <= split_count {
+            return false;
+        }
+
+        let pkt = C2sSeparateItem::new(
+            ItemGridCoord::new(placed.location.room, placed.location.x, placed.location.y),
+            split_count,
+        );
+        self.outbound_packets.push(ClientPacket::SeparateItem(pkt));
+        session.pending_move = Some(PendingItemMove { item_id });
+        true
+    }
+
+    fn clear_queued_item_packets(&mut self) {
+        self.outbound_packets.retain(|pkt| {
+            !matches!(
+                pkt,
+                ClientPacket::PlayerMoveItem(_) | ClientPacket::SeparateItem(_)
+            )
+        });
+    }
+
+    fn reset_item_session(&mut self) {
+        let Some(session) = self.items.as_mut() else {
+            return;
+        };
+        if let Ok(fresh_inventory) = InventoryState::new(&session.rooms) {
+            session.inventory = fresh_inventory;
+        }
+        session.pending_move = None;
+        session.owner_dw_id = None;
+        self.clear_queued_item_packets();
+    }
+
+    fn handle_quickbar_sync(&mut self, pkt: S2cQuickBarSync) {
+        let page = pkt.page();
+        let col = pkt.column();
+        match pkt.entry_type() {
+            0 if pkt.raw_value == 0 => {
+                let _ = self.quickbar.clear(page, col);
+            }
+            4 => {
+                let _ = self.quickbar.assign(
+                    page,
+                    col,
+                    jx2_combat::QuickBarSlotEntry {
+                        entry_type: 4,
+                        sub_param: pkt.parameter(),
+                        entry_id: pkt.raw_value as i32,
+                    },
+                );
+            }
+            5 => {
+                let valid_item = pkt.raw_value > 0
+                    && self
+                        .items
+                        .as_ref()
+                        .and_then(|session| session.inventory.item(pkt.raw_value))
+                        .is_some_and(|placed| {
+                            matches!(placed.location.room, ROOM_EQUIP | ROOM_BAG)
+                        });
+                if valid_item {
+                    let _ = self.quickbar.assign(
+                        page,
+                        col,
+                        jx2_combat::QuickBarSlotEntry {
+                            entry_type: 5,
+                            sub_param: 0,
+                            entry_id: pkt.raw_value as i32,
+                        },
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_item_sync(&mut self, frame: &[u8], pkt: &S2cItemSync) {
+        let Some(session) = self.items.as_mut() else {
+            return;
+        };
+        let details = (frame.len() >= S2cItemSync::BASE_PACKET_SIZE).then(|| {
+            let mut fields = [0u8; 0x51];
+            fields.copy_from_slice(&frame[0x0d..0x5e]);
+            RawItemDetails {
+                fields,
+                custom_tail: pkt.custom_tail.clone(),
+            }
+        });
+        let key = ItemKey {
+            genre: pkt.genre,
+            detail: pkt.detail,
+            particular: pkt.particular,
+        };
+        let (quantity, stack_cap) = if pkt.genre != 0 {
+            (
+                NonZeroU16::new(pkt.cur_durability),
+                session
+                    .catalog
+                    .get(key)
+                    .and_then(|tpl| tpl.stack_cap())
+                    .and_then(NonZeroU16::new),
+            )
+        } else {
+            (None, None)
+        };
+        let Ok(item) = ItemInstance::new(pkt.item_id, key, quantity, stack_cap, details) else {
+            return;
+        };
+        let target = if pkt.coord.room == ROOM_EQUIP {
+            PlacementTarget::Exact(InventoryLocation {
+                room: ROOM_EQUIP,
+                x: 0,
+                y: pkt.coord.y,
+            })
+        } else if pkt.coord.x == 0xff || pkt.coord.y == 0xff {
+            PlacementTarget::FirstFree {
+                room: pkt.coord.room,
+            }
+        } else {
+            PlacementTarget::Exact(InventoryLocation {
+                room: pkt.coord.room,
+                x: pkt.coord.x,
+                y: pkt.coord.y,
+            })
+        };
+        let _ = session
+            .inventory
+            .apply_confirmed_change(&[ConfirmedInventoryChange::Upsert { item, target }]);
+    }
+
+    fn handle_item_moved(&mut self, pkt: S2cItemMoved) {
+        let Some(session) = self.items.as_mut() else {
+            return;
+        };
+        session.pending_move = None;
+        let Some(moved) = session.inventory.item(pkt.item_id) else {
+            return;
+        };
+        let target_loc = InventoryLocation {
+            room: pkt.coord.room,
+            x: pkt.coord.x,
+            y: pkt.coord.y,
+        };
+        let Some(room_view) = session.inventory.room_view(target_loc.room) else {
+            return;
+        };
+        if target_loc.x >= room_view.width || target_loc.y >= room_view.height {
+            return;
+        }
+        let cell_idx =
+            usize::from(target_loc.y) * usize::from(room_view.width) + usize::from(target_loc.x);
+        let displaced = room_view
+            .cells
+            .get(cell_idx)
+            .copied()
+            .flatten()
+            .filter(|other| other.item.id != pkt.item_id);
+
+        if let Some(other) = displaced {
+            let scratch = InventoryLocation {
+                room: ROOM_SWAP_SCRATCH,
+                x: 0,
+                y: 0,
+            };
+            let changes = [
+                ConfirmedInventoryChange::Upsert {
+                    item: other.item.clone(),
+                    target: PlacementTarget::Exact(scratch),
+                },
+                ConfirmedInventoryChange::Upsert {
+                    item: moved.item.clone(),
+                    target: PlacementTarget::Exact(target_loc),
+                },
+            ];
+            let _ = session.inventory.apply_confirmed_change(&changes);
+        } else {
+            let _ = session
+                .inventory
+                .apply_confirmed_change(&[ConfirmedInventoryChange::Upsert {
+                    item: moved.item.clone(),
+                    target: PlacementTarget::Exact(target_loc),
+                }]);
+        }
+    }
+
+    fn handle_item_count_sync(&mut self, pkt: S2cItemCountSync) {
+        let Some(session) = self.items.as_mut() else {
+            return;
+        };
+        session.pending_move = None;
+        let Some(placed) = session.inventory.item(pkt.item_id) else {
+            return;
+        };
+        let key = placed.item.key;
+        if pkt.count == 0 && key.genre != 0 {
+            let _ = session
+                .inventory
+                .apply_confirmed_change(&[ConfirmedInventoryChange::Remove {
+                    item_id: pkt.item_id,
+                }]);
+            return;
+        }
+        let mut details = placed.item.details.clone();
+        if let Some(d) = details.as_mut() {
+            d.fields[0x1c..0x1e].copy_from_slice(&pkt.count.to_le_bytes());
+        }
+        let (quantity, stack_cap) = if key.genre != 0 {
+            (
+                NonZeroU16::new(pkt.count),
+                session
+                    .catalog
+                    .get(key)
+                    .and_then(|tpl| tpl.stack_cap())
+                    .and_then(NonZeroU16::new),
+            )
+        } else {
+            (None, None)
+        };
+        if let Ok(updated) = ItemInstance::new(pkt.item_id, key, quantity, stack_cap, details) {
+            let _ = session
+                .inventory
+                .apply_confirmed_change(&[ConfirmedInventoryChange::Upsert {
+                    item: updated,
+                    target: PlacementTarget::Exact(placed.location),
+                }]);
+        }
+    }
+
+    fn handle_item_durability_sync(&mut self, pkt: S2cItemDurabilitySync) {
+        let Some(session) = self.items.as_mut() else {
+            return;
+        };
+        let Some(placed) = session.inventory.item(pkt.item_id) else {
+            return;
+        };
+        if pkt.current >= 1 {
+            session.pending_move = None;
+        }
+        let key = placed.item.key;
+        if pkt.current < 1 && key.genre != 0 {
+            let _ = session
+                .inventory
+                .apply_confirmed_change(&[ConfirmedInventoryChange::Remove {
+                    item_id: pkt.item_id,
+                }]);
+            return;
+        }
+        let cur_u16 = u16::try_from(pkt.current).unwrap_or(0);
+        let max_u16 = u16::try_from(pkt.maximum).unwrap_or(0);
+        let mut details = placed.item.details.clone();
+        if let Some(d) = details.as_mut() {
+            if pkt.current >= 1 || key.genre != 0 {
+                d.fields[0x1a..0x1c].copy_from_slice(&max_u16.to_le_bytes());
+            }
+            d.fields[0x1c..0x1e].copy_from_slice(&cur_u16.to_le_bytes());
+        }
+        let (quantity, stack_cap) = if key.genre != 0 {
+            (
+                NonZeroU16::new(cur_u16),
+                session
+                    .catalog
+                    .get(key)
+                    .and_then(|tpl| tpl.stack_cap())
+                    .and_then(NonZeroU16::new),
+            )
+        } else {
+            (None, None)
+        };
+        if let Ok(updated) = ItemInstance::new(pkt.item_id, key, quantity, stack_cap, details) {
+            let _ = session
+                .inventory
+                .apply_confirmed_change(&[ConfirmedInventoryChange::Upsert {
+                    item: updated,
+                    target: PlacementTarget::Exact(placed.location),
+                }]);
+        }
+    }
+
+    fn handle_item_remove(&mut self, pkt: S2cItemRemove) {
+        let Some(session) = self.items.as_mut() else {
+            return;
+        };
+        if session.inventory.item(pkt.item_id).is_none() {
+            return;
+        }
+        let _ = session
+            .inventory
+            .apply_confirmed_change(&[ConfirmedInventoryChange::Remove {
+                item_id: pkt.item_id,
+            }]);
+        if session
+            .pending_move
+            .is_some_and(|pending| pending.item_id == pkt.item_id)
+        {
+            session.pending_move = None;
+        }
     }
 
     /// Drains queued `ReconcileEvent`s from `WorldSyncHandler` into `self.reconciler`
@@ -385,7 +829,8 @@ impl GameSession {
     }
 
     /// Drains outbound [`WorldSimulation`] NPC requests and queued movement, combat
-    /// ([`ClientPacket::NpcCommandSync`]), and QuickBar (`0x29`, [`ClientPacket::SetQuickBar`])
+    /// ([`ClientPacket::NpcCommandSync`]), QuickBar (`0x29`, [`ClientPacket::SetQuickBar`]),
+    /// and item (`0x25` [`ClientPacket::PlayerMoveItem`], `0x40` [`ClientPacket::SeparateItem`])
     /// [`ClientPacket`]s.
     pub fn drain_outbound_packets(&mut self) -> Vec<ClientPacket> {
         let mut out: Vec<ClientPacket> = self
