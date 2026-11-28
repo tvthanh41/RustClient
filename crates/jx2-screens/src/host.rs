@@ -460,7 +460,8 @@ impl ScreenHost {
     pub fn draw_list(&self, now_ms: u32, metrics: &dyn TextMetrics) -> DrawList {
         if let Some(world) = self.world.as_ref() {
             let viewport = self.shell.viewport();
-            let mut list = skill_screen::draw_quickbar_hud(viewport, &world.session);
+            let mut list = crate::minimap::draw_minimap(&world.session, viewport);
+            list.extend(skill_screen::draw_quickbar_hud(viewport, &world.session));
             let shell_list = world.controller.draw_list_with_screen_overlay(
                 &self.shell,
                 &world.session,

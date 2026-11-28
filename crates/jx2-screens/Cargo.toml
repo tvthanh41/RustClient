@@ -13,9 +13,9 @@ jx2-render = { path = "../jx2-render" }
 jx2-text = { path = "../jx2-text" }
 jx2-ui = { path = "../jx2-ui" }
 jx2-vfs = { path = "../jx2-vfs" }
+jx2-world = { path = "../jx2-world" }
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 wgpu = "30.0.1"
 
 [dev-dependencies]
 jx2-protocol = { path = "../jx2-protocol" }
-jx2-world = { path = "../jx2-world" }
