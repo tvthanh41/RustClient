@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 22 | 10 | 0 | 12 |
+| 22 | 11 | 0 | 11 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -16,7 +16,7 @@
 | [TASK-15-08](Task-15-08.md) | Connect the TAB map to same-map auto-move | [x] Completed | [TASK-15-07](Task-15-07.md) |
 | [TASK-15-09](Task-15-09.md) | Fix password edit state and add the async Bishop auth session | [x] Completed | [TASK-15-08](Task-15-08.md) |
 | [TASK-15-10](Task-15-10.md) | Build the realm selection and sign-in screen in ScreenHost | [x] Completed | [TASK-15-09](Task-15-09.md) |
-| [TASK-15-11](Task-15-11.md) | Add Bishop role selection and EnterGame flow | [ ] Planned | [TASK-15-10](Task-15-10.md) |
+| [TASK-15-11](Task-15-11.md) | Add Bishop role selection and EnterGame flow | [x] Completed | [TASK-15-10](Task-15-10.md) |
 | [TASK-15-12](Task-15-12.md) | Connect the 2021 GameServer transport and live world host loop | [ ] Planned | [TASK-15-11](Task-15-11.md) |
 | [TASK-15-13](Task-15-13.md) | Create a role through the verified Bishop request | [ ] Planned | [TASK-15-12](Task-15-12.md) |
 | [TASK-15-14](Task-15-14.md) | Apply window and audio options from the system menu | [ ] Planned | [TASK-15-13](Task-15-13.md) |

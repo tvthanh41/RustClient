@@ -275,6 +275,10 @@ fn sign_in_failure_can_retry_on_the_selected_realm() {
                 encode_frame(FramerMode::Standard4, None, &resp).expect("encode verify result");
             stream.write_all(&frame).await.expect("write verify");
             stream.flush().await.expect("flush verify");
+            if attempt == 1 {
+                let mut drain = [0u8; 64];
+                while matches!(stream.read(&mut drain).await, Ok(n) if n > 0) {}
+            }
         }
     });
 

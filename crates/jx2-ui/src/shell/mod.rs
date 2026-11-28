@@ -789,7 +789,7 @@ impl DawnUiShell {
         self.draw_list_with_overlays(now_ms, metrics, |_, _| {})
     }
 
-    pub(crate) fn draw_list_with_overlays(
+    pub fn draw_list_with_overlays(
         &self,
         now_ms: u32,
         metrics: &dyn TextMetrics,

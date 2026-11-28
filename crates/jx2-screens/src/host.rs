@@ -7,6 +7,9 @@ use crate::login::{
     login_layout, LoginScreen, LOGIN_SCREEN_HASH, SCRIPT_LOGIN_SUBMIT, SCRIPT_REALM_NEXT,
     SCRIPT_REALM_PREV,
 };
+use crate::role_select::{
+    role_select_layout, RoleSelectScreen, ROLE_SELECT_HASH, SCRIPT_ROLE_ENTER,
+};
 use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::{
@@ -16,6 +19,7 @@ use jx2_item::{
     default_profile_rooms, EquipRequirements, EquipmentSlot, ItemAttributeTables, EQUIP_SLOT_COUNT,
     ROOM_BAG,
 };
+use jx2_protocol::bishop::BishopEnterGameInfo;
 use jx2_render::IsometricCamera;
 use jx2_text::{
     font::{AsfAlphaMode, AsfFont, FontSet},
@@ -24,7 +28,7 @@ use jx2_text::{
 use jx2_ui::widgets::{MemoryClipboard, TextMetrics};
 use jx2_ui::{
     item_screen_layouts, parse_layout, DawnUiShell, DrawList, ItemScreenController,
-    ItemScreenInput, LayoutDoc, LayoutLoader, PointI, ShellResult, UiAction, UiEvent,
+    ItemScreenInput, LayoutDoc, LayoutLoader, PointI, ShellResult, UiAction, UiEvent, WidgetFlags,
     DRAG_THRESHOLD,
 };
 use jx2_vfs::Vfs;
@@ -133,7 +137,9 @@ struct WorldItems {
 
 struct LoginState {
     screen: LoginScreen,
+    role_select: RoleSelectScreen,
     bishop: BishopSession,
+    pending_enter_info: Option<BishopEnterGameInfo>,
 }
 
 pub struct ScreenHost {
@@ -165,7 +171,11 @@ impl ScreenHost {
     ) -> std::io::Result<Self> {
         let (w, h) = (viewport.0.max(1), viewport.1.max(1));
         let mut shell = DawnUiShell::new(
-            LayoutLoader::from_docs(vec![system_menu_layout(), login_layout()]),
+            LayoutLoader::from_docs(vec![
+                system_menu_layout(),
+                login_layout(),
+                role_select_layout(),
+            ]),
             (w as i32, h as i32),
             Box::new(MemoryClipboard::default()),
         );
@@ -182,9 +192,17 @@ impl ScreenHost {
         let mut host = Self::new(viewport, shell);
         host.login = Some(LoginState {
             screen: login_screen,
+            role_select: RoleSelectScreen::new(),
             bishop,
+            pending_enter_info: None,
         });
         Ok(host)
+    }
+
+    pub fn take_pending_enter_info(&mut self) -> Option<BishopEnterGameInfo> {
+        self.login
+            .as_mut()
+            .and_then(|login| login.pending_enter_info.take())
     }
 
     pub fn attach_world_items(
@@ -426,11 +444,13 @@ impl ScreenHost {
 
                 let mut realm_delta = 0isize;
                 let mut submit = false;
+                let mut role_enter = false;
                 for action in &result.actions {
                     match action {
                         UiAction::RunScript(s) if s == SCRIPT_REALM_PREV => realm_delta -= 1,
                         UiAction::RunScript(s) if s == SCRIPT_REALM_NEXT => realm_delta += 1,
                         UiAction::RunScript(s) if s == SCRIPT_LOGIN_SUBMIT => submit = true,
+                        UiAction::RunScript(s) if s == SCRIPT_ROLE_ENTER => role_enter = true,
                         UiAction::TextCommitted { widget, .. }
                             if is_enter && Some(*widget) == password_id =>
                         {
@@ -442,13 +462,19 @@ impl ScreenHost {
 
                 result.actions.retain(|action| match action {
                     UiAction::RunScript(s) => {
-                        s != SCRIPT_REALM_PREV && s != SCRIPT_REALM_NEXT && s != SCRIPT_LOGIN_SUBMIT
+                        s != SCRIPT_REALM_PREV
+                            && s != SCRIPT_REALM_NEXT
+                            && s != SCRIPT_LOGIN_SUBMIT
+                            && s != SCRIPT_ROLE_ENTER
                     }
                     UiAction::TextCommitted { widget, .. } => Some(*widget) != password_id,
                     _ => true,
                 });
                 result.scripts.retain(|s| {
-                    s != SCRIPT_REALM_PREV && s != SCRIPT_REALM_NEXT && s != SCRIPT_LOGIN_SUBMIT
+                    s != SCRIPT_REALM_PREV
+                        && s != SCRIPT_REALM_NEXT
+                        && s != SCRIPT_LOGIN_SUBMIT
+                        && s != SCRIPT_ROLE_ENTER
                 });
 
                 if realm_delta != 0 {
@@ -478,6 +504,72 @@ impl ScreenHost {
                         });
                     if let Some((realm, account, password)) = prepared {
                         login.bishop.submit_login(realm.addr, account, password);
+                    }
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+
+                if matches!(
+                    event,
+                    InputEvent::MouseDown {
+                        button: MouseButton::Left,
+                        ..
+                    }
+                ) && !self.shell.has_modal()
+                {
+                    let clicked_role_root = self
+                        .shell
+                        .screens()
+                        .iter()
+                        .rev()
+                        .find_map(|screen| {
+                            let hit = screen.tree.hit_test(self.last_cursor)?;
+                            Some((screen.id, screen.hash, hit))
+                        })
+                        .and_then(|(screen_id, hash, hit)| {
+                            if hash != ROLE_SELECT_HASH || !self.shell.accepts_input(screen_id) {
+                                return None;
+                            }
+                            let screen = self.shell.screens().iter().find(|s| s.id == screen_id)?;
+                            if screen.tree.find("EnterBtn") == Some(hit) {
+                                return None;
+                            }
+                            let root = screen.tree.widget(screen.root)?;
+                            if root.flags.contains(WidgetFlags::HIDDEN) {
+                                return None;
+                            }
+                            Some(root.absolute)
+                        });
+
+                    if let Some(root_rect) = clicked_role_root {
+                        if login.role_select.select_at(root_rect, self.last_cursor) {
+                            if let Some(screen) = self
+                                .shell
+                                .screens_mut()
+                                .iter_mut()
+                                .find(|s| s.hash == ROLE_SELECT_HASH)
+                            {
+                                login.role_select.sync_widgets(screen);
+                            }
+                            result.consumed = true;
+                            result.redraw = true;
+                        }
+                    }
+                }
+
+                if role_enter {
+                    if let Some(name) = login.role_select.try_begin_enter() {
+                        if let Err(err) = login.bishop.request_enter_game(name) {
+                            login.role_select.on_enter_failed(&err.to_string());
+                        }
+                    }
+                    if let Some(screen) = self
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| s.hash == ROLE_SELECT_HASH)
+                    {
+                        login.role_select.sync_widgets(screen);
                     }
                     result.consumed = true;
                     result.redraw = true;
@@ -673,6 +765,33 @@ impl ScreenHost {
                         BishopEvent::AuthVerified { .. } => {
                             login.screen.on_auth_verified();
                         }
+                        BishopEvent::RoleList { roles, .. } => {
+                            login.role_select.set_roles(roles);
+                            if let Some(login_id) = self
+                                .shell
+                                .screens()
+                                .iter()
+                                .find(|s| s.hash == LOGIN_SCREEN_HASH)
+                                .map(|s| s.id)
+                            {
+                                let _ = self.shell.close(login_id);
+                            }
+                            if !self
+                                .shell
+                                .screens()
+                                .iter()
+                                .any(|s| s.hash == ROLE_SELECT_HASH)
+                            {
+                                let _ = self.shell.open_full(ROLE_SELECT_HASH, false, false);
+                            }
+                        }
+                        BishopEvent::EnterGameInfo { info, .. } => {
+                            login.pending_enter_info = Some(info);
+                            login.role_select.on_enter_succeeded();
+                        }
+                        BishopEvent::EnterGameFailed { message, .. } => {
+                            login.role_select.on_enter_failed(&message);
+                        }
                     }
                 }
                 if let Some(screen) = self
@@ -682,6 +801,14 @@ impl ScreenHost {
                     .find(|s| s.hash == LOGIN_SCREEN_HASH)
                 {
                     login.screen.sync_widgets(screen);
+                }
+                if let Some(screen) = self
+                    .shell
+                    .screens_mut()
+                    .iter_mut()
+                    .find(|s| s.hash == ROLE_SELECT_HASH)
+                {
+                    login.role_select.sync_widgets(screen);
                 }
             }
         }
@@ -713,6 +840,14 @@ impl ScreenHost {
             );
             list.extend(shell_list);
             list
+        } else if let Some(login) = self.login.as_ref() {
+            let viewport = self.shell.viewport();
+            self.shell
+                .draw_list_with_overlays(now_ms, metrics, |screen, part| {
+                    if screen.hash == ROLE_SELECT_HASH {
+                        login.role_select.draw_overlay(screen, part, viewport);
+                    }
+                })
         } else {
             self.shell.draw_list_with(now_ms, metrics)
         }
