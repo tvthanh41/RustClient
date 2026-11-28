@@ -1,11 +1,11 @@
 ---
 name: auto-task-runner
-description: Autonomously executes a module's tasks and sub-tasks using isolated Swarm workers pinned to exact models (Neon - High for complexity triage, requirement clarification, and code review; Hydrogen - High or Hydrogen - Medium for implementation/fixes based on complexity, with immediate escalation to Hydrogen - High on medium/high/critical review findings) to guarantee exact model routing and minimize token consumption. Trigger when the user asks to complete or run tasks for a specific item or module (e.g., "run item 11-07").
+description: Autonomously executes a module's tasks and sub-tasks using isolated Swarm workers pinned to exact models. Each task's declared `Complexity` field selects the worker model (Medium -> Hydrogen - Medium, High -> Hydrogen - High, "do not assign to Hydrogen" -> Neon - High); Neon - High also performs requirement clarification and code review, with immediate escalation from Hydrogen - Medium to Hydrogen - High on medium/high/critical review findings. Guarantees exact model routing and minimizes token consumption. Trigger when the user asks to complete or run tasks for a specific item or module (e.g., "run item 11-07").
 ---
 
 # Autonomous Task Runner (Swarm Exact-Model Protocol)
 
-When the user requests to complete the tasks and sub-tasks of a target item or module (e.g., `11-07`), act strictly as the **Swarm Coordinator**. Do not write implementation code, assess task complexity, or perform deep code reviews directly in the main conversation thread. Instead, explicitly orchestrate every step using the **`swarm`** tool so each role is pinned to its exact requested model with a fresh worker conversation.
+When the user requests to complete the tasks and sub-tasks of a target item or module (e.g., `11-07`), act strictly as the **Swarm Coordinator**. Do not write implementation code or perform deep code reviews directly in the main conversation thread. Instead, explicitly orchestrate every step using the **`swarm`** tool so each role is pinned to its exact requested model with a fresh worker conversation.
 
 > **Important:** Do **NOT** use `invoke_subagent` for this skill. `invoke_subagent` only accepts opaque tier aliases (`inherit`, `flash_lite`, `flash`, `pro`) and cannot guarantee exact model or thinking-level selection. Always use the `swarm` tool as specified below.
 
@@ -19,7 +19,7 @@ Before spawning any worker, run the following startup sequence:
 
 | Logical Role | Target Model | Responsibilities |
 | :--- | :--- | :--- |
-| **Neon - High** | Exact match for Neon (High) | Step 0 (Complexity Triage), Step 2 (Clarification), Step 3 (Code Review) |
+| **Neon - High** | Exact match for Neon (High) | Step 1 (Implementation of tasks marked "do not assign to Hydrogen"), Step 2 (Clarification), Step 3 (Code Review), Step 4 (Fixes for Neon-assigned tasks) |
 | **Hydrogen - High** | Exact match for Hydrogen (High) | Step 1 (High-complexity Implementation), Step 4 (High-complexity Fixes, plus immediate escalation on any `MEDIUM`/`HIGH`/`CRITICAL` review issue) |
 | **Hydrogen - Medium** | Exact match for Hydrogen (Medium) | Step 1 (Medium-complexity Implementation), Step 4 (`LOW`-severity Fixes only, until escalated) |
 
@@ -37,7 +37,6 @@ Before spawning any worker, run the following startup sequence:
    - Always use `workspace: "inherit"` (sub-tasks execute sequentially in the current working tree; `kill` never deletes an `inherit` workspace).
    - Never pass `fork` — every worker must start with a fresh, isolated conversation.
    - Keep worker `name` strictly valid: **lowercase, starting with a letter/digit, only `a-z`, `0-9`, `-`, `_`, max 24 characters**, and never `all`, `coordinator`, or `coordinator-*`. Use a sequential sub-task counter `<n>` (`1, 2, 3...`) and iteration `<i>` (`1, 2, 3`):
-     - Triage: `triage-<n>`
      - Implement: `exec-<n>` (or `exec-<n>-r` after clarification)
      - Clarify: `clarify-<n>`
      - Review: `review-<n>-<i>`
@@ -53,22 +52,25 @@ Before spawning any worker, run the following startup sequence:
    - Identify all pending sub-tasks (unfinished rows in `INDEX.md` and/or incomplete `[ ]` items in the task document).
    - Process them sequentially, one sub-task at a time, using counter `<n>` (`1, 2, 3...`).
 
+## Model Routing by Declared Complexity
+
+Every task document declares its complexity in its header (`- **Complexity:** ...`). The coordinator reads that field and assigns the worker model directly — there is **no** complexity-triage step.
+
+| Declared `Complexity` field | Assigned worker model |
+| :--- | :--- |
+| `[Complexity: Medium]` | `<Hydrogen - Medium>` |
+| `[Complexity: High]` | `<Hydrogen - High>` |
+| Contains `do not assign to Hydrogen` (e.g., `[RE — Neon High] *(Evidence / binary RE only; do not assign to Hydrogen)*`) | `<Neon - High>` |
+
+- **Fail-Safe:** If a sub-task has no `Complexity` field, or its value matches none of the rows above, **STOP** and ask the user which model to assign. Never guess or assess complexity yourself.
+- The assigned model is the sub-task's **worker model** for Steps 1, 2 (resumed executor), and 4, subject to the escalation rules in Step 4.
+
 ## Sub-Task Execution Loop
 
 For each pending sub-task `<n>`, execute the following state machine:
 
-### Step 0: Complexity Assessment (`Neon - High`)
-- **Skip Condition:** If the sub-task explicitly specifies `[Complexity: High]` or `[Complexity: Medium]`, use that designation and skip directly to **Step 1**.
-- **Action:** Spawn `swarm(action="add", name="triage-<n>", model=<Neon - High>, workspace="inherit", brief=...)`.
-- **Brief Payload:** Sub-task ID/description, acceptance criteria, and relevant target file paths. Instruct the worker: read-only analysis (do **not** edit files); evaluate architecture impact, multi-file dependencies, edge cases, and algorithmic difficulty; reply to `@coordinator` with strictly one tag:
-  - `COMPLEXITY: HIGH` (complex logic, core architecture changes, cross-module integrations, or tricky state management).
-  - `COMPLEXITY: MEDIUM` (standard CRUD, routine UI/API updates, isolated logic, or straightforward refactoring).
-- **Cleanup:** Once the tag is received, call `swarm(action="kill", name="triage-<n>")`.
-
-### Step 1: Implementation (`Hydrogen - High` or `Hydrogen - Medium`)
-- **Model Routing:**
-  - `COMPLEXITY: HIGH` -> `<Hydrogen - High>`
-  - `COMPLEXITY: MEDIUM` -> `<Hydrogen - Medium>`
+### Step 1: Implementation (assigned worker model)
+- **Model Routing:** Use the worker model resolved from the task's declared `Complexity` (see **Model Routing by Declared Complexity**).
 - **Action:** Spawn `swarm(action="add", name="exec-<n>", model=<assigned model>, workspace="inherit", brief=...)`.
 - **Brief Payload:** Sub-task details, acceptance criteria, relevant source file paths, and pointer to `docs/02_TASK_EXECUTION_FRAMEWORK.md` (if present in the repo).
 - **Instruction to Executor:** Implement the sub-task cleanly and run relevant verification checks (build/tests/lint). If any requirement is ambiguous or missing, stop immediately without guessing and reply to `@coordinator` with a structured list of questions tagged `STATUS: NEEDS_CLARIFICATION`. Otherwise, complete the changes and reply to `@coordinator` with `STATUS: COMPLETED`, modified file paths, and verification results.
@@ -78,23 +80,27 @@ For each pending sub-task `<n>`, execute the following state machine:
 - **Trigger:** Executor returns `STATUS: NEEDS_CLARIFICATION`.
 - **Action:** Spawn `swarm(action="add", name="clarify-<n>", model=<Neon - High>, workspace="inherit", brief=...)`.
 - **Brief Payload:** The executor's specific questions + file paths to the relevant feature spec, evidence files, or architecture docs.
-- **Instruction to Clarifier:** Read-only (do **not** edit files). Answer the questions concisely based strictly on the project specifications and reply to `@coordinator`.
-- **Cleanup & Resume:** Call `swarm(action="kill", name="clarify-<n>")`. Then spawn a **fresh** executor `swarm(action="add", name="exec-<n>-r", model=<assigned model>, workspace="inherit", brief=...)` with the original sub-task payload plus Neon's answers to complete Step 1, and `kill` it upon completion.
+- **Instruction to Clarifier:** Read-only (do **not** edit files). Answer the questions concisely based strictly on the project specifications and reply to `@coordinator`. If the specifications cannot answer a question, say so explicitly instead of guessing.
+- **Cleanup & Resume:** Call `swarm(action="kill", name="clarify-<n>")`. If any question remains unanswerable from the specifications, **STOP** and ask the user. Otherwise spawn a **fresh** executor `swarm(action="add", name="exec-<n>-r", model=<assigned model>, workspace="inherit", brief=...)` with the original sub-task payload plus Neon's answers to complete Step 1, and `kill` it upon completion.
 
 ### Step 3: Code Review (`Neon - High`)
 - **Trigger:** Executor (or fix worker) returns `STATUS: COMPLETED`. Track review iteration `<i>` starting at `1`.
-- **Action:** Spawn `swarm(action="add", name="review-<n>-<i>", model=<Neon - High>, workspace="inherit", brief=...)`.
+- **Action:** Spawn `swarm(action="add", name="review-<n>-<i>", model=<Neon - High>, workspace="inherit", brief=...)`. The reviewer is always a fresh worker, even when the executor was also `Neon - High`.
 - **Brief Payload:** Sub-task acceptance criteria, list of modified files, executor's verification output, and pointer to `docs/03_REVIEW_PROCESS.md` & `docs/ENGINEERING_QUALITY_GATE.md` (if present in the repo).
 - **Instruction to Reviewer:** Read-only (do **not** modify source files). Inspect `git diff` and the modified files for bugs, edge cases, missing callers/wiring, and adherence to acceptance criteria. Reply to `@coordinator` with strictly `STATUS: APPROVED` or `STATUS: CHANGES_REQUESTED`. When returning `STATUS: CHANGES_REQUESTED`, include `MAX_SEVERITY: CRITICAL | HIGH | MEDIUM | LOW` and an itemized list of issues/bugs with each item tagged by severity (`[CRITICAL]`, `[HIGH]`, `[MEDIUM]`, or `[LOW]`).
 - **Cleanup:** Once the verdict is received, call `swarm(action="kill", name="review-<n>-<i>")`.
 
-### Step 4: Bug Fix Loop (`Hydrogen - High` / `Hydrogen - Medium` <-> `Neon - High`)
+### Step 4: Bug Fix Loop (assigned worker model <-> `Neon - High` reviewer)
 - **Trigger:** Reviewer returns `STATUS: CHANGES_REQUESTED`.
-- **Escalation Rules:**
-  - **Immediate Severity Escalation:** If `<Hydrogen - Medium>` produces **any** finding with severity `MEDIUM`, `HIGH`, or `CRITICAL` (`MAX_SEVERITY` is `MEDIUM`, `HIGH`, or `CRITICAL`), immediately switch bug fixing to `<Hydrogen - High>` right away on that fix iteration (including `<i> = 1`) — do **not** wait for `<Hydrogen - Medium>` to attempt and fail the first fix. Once escalated, keep `<Hydrogen - High>` for all remaining fix iterations on that sub-task.
+- **Fix Model:** By default, fixes use the sub-task's assigned worker model:
+  - `Neon - High` tasks: always fixed by `<Neon - High>` (never reassigned to Hydrogen; no escalation applies).
+  - `Hydrogen - High` tasks: always fixed by `<Hydrogen - High>`.
+  - `Hydrogen - Medium` tasks: fixed by `<Hydrogen - Medium>` unless escalated per the rules below.
+- **Escalation Rules (`Hydrogen - Medium` tasks only):**
+  - **Immediate Severity Escalation:** If a review of `<Hydrogen - Medium>` work produces **any** finding with severity `MEDIUM`, `HIGH`, or `CRITICAL` (`MAX_SEVERITY` is `MEDIUM`, `HIGH`, or `CRITICAL`), immediately switch bug fixing to `<Hydrogen - High>` on that fix iteration (including `<i> = 1`) — do **not** wait for `<Hydrogen - Medium>` to attempt and fail the first fix. Once escalated, keep `<Hydrogen - High>` for all remaining fix iterations on that sub-task.
   - **Repeated-Failure Escalation:** If `<Hydrogen - Medium>` only receives `LOW`-severity findings and fails review twice on the same sub-task, automatically escalate the 3rd fix attempt (`<i> = 3`) to `<Hydrogen - High>`.
 - **Guardrail:** Enforce a strict limit of **3 fix iterations** (`<i> = 1..3`) per sub-task. If the sub-task still receives `STATUS: CHANGES_REQUESTED` after the 3rd fix attempt's review, **halt execution immediately** and report the unresolved issues to the user for manual intervention.
-- **Action:** Spawn `swarm(action="add", name="fix-<n>-<i>", model=<assigned or escalated model>, workspace="inherit", brief=...)` with the sub-task acceptance criteria, modified file paths, and the reviewer's itemized bug list. Instruct it to apply fixes, re-run verification checks, and reply to `@coordinator` with `STATUS: COMPLETED`.
+- **Action:** Spawn `swarm(action="add", name="fix-<n>-<i>", model=<fix model>, workspace="inherit", brief=...)` with the sub-task acceptance criteria, modified file paths, and the reviewer's itemized bug list. Instruct it to apply fixes, re-run verification checks, and reply to `@coordinator` with `STATUS: COMPLETED`.
 - **Cleanup & Re-Review:** Once it replies, call `swarm(action="kill", name="fix-<n>-<i>")` and loop back to **Step 3** (`<i> + 1`).
 
 ### Step 5: Update Task Tracking (Coordinator)
