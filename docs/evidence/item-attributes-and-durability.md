@@ -19,3 +19,26 @@
 | --- | --- | --- |
 | U-1 | TASK-14-05 | Trace one ordinary weapon and one triggered affix from template and synchronized instance through effective outer/inner damage. Compare base, enhancement 10, bonus present/absent, and zero durability. Verify the unit and rounding of each table term before publishing a formula. |
 | U-2 | TASK-14-08 | Verify the owner of the displayed equipped modifiers and the events that refresh them on equip, unequip, broken equipment and session reset. |
+
+## Addendum (2026-11-28) — U-1 Per-Item Formula and U-2 F3 Damage Owner
+
+- **U-1 resolved (client `0x004e6450..0x004e7810`, `0x00560e90..0x00564345`, `0x004b1e70..0x004b374d`; server `0x0064b450..0x0064be00`, `0x0084e900..0x00851911`):**
+  - **`S2C 0x31` offsets (`RawItemDetails::fields` index = `frame_off - 0x0d`):**
+    - `+0x16..+0x1b` (`3 × u16`): `word & 0x3fff` = `item_attribute.txt` `ID` (`0` or `0x3fff` = empty); `word >> 14` = grade/set bits.
+    - `+0x1c..+0x21` (`3 × u16`): `word >> 11` = `magic_level` (`0..=31`), `word & 0x7ff` = `magic_value_seed` (`0..=2047`).
+    - `+0x22` (`u32`): flags (`0x1` = identified/generated, gates enhancement & `CalcAttrib`).
+    - `+0x26` (`u8`): `enhance` level.
+    - `+0x27` (`u16`): `max_durability` (`genre == 0`) / `max_stack` (`genre == 1 | 2`).
+    - `+0x29` (`u16`): `cur_durability` (`genre == 0`) / `stack_count` (`genre == 1 | 2`).
+  - **`weapon_enhance.txt` row cap & arithmetic:** Both client (`0x00561098..0x005610ab`) and server (`0x0084ea6d..0x0084ea7a`) load at most **15 rows (`EnhanceNum` `1..=15`)**: `[1, 1, 3, 4, 5, 6, 10, 5, 5, 5, 3, 3, 3, 2, 2]`.
+    - **Weapon (`genre == 0 && detail < 15`, `0x00564070`, `0x00851771`):** iterative compounding loop for `i = 0..enhance.min(15)` independently on `lo` (min damage) and `hi` (max damage), using truncating signed integer division (`idiv 100`) and a minimum `+1` increment per step:
+      `add = (pct * v) / 100; v += if add > 0 { add } else { 1 };`
+      Exact reference outputs: `(10, 20) -> +10 = (20, 31)`, `+15 = (25, 36)`; `(50, 100) -> +10 = (75, 151)`, `+15 = (83, 169)`; `(100, 120) -> +10 = (151, 181)`, `+15 = (169, 202)`.
+    - **Armor (`genre == 0 && detail >= 15`, `0x0056428d..0x0056433c`):** cumulative additive sum of `OutEnhance`/`InterEnhance` across `0..enhance.min(15)`.
+  - **Zero-durability (`cur_durability == 0`):** disables weapon damage (`0x00512c36`), armor defense (`0x00513b45`), and equip magic/enhance attributes (`0x004b1e98`, `0x005040c4`) when `genre == 0` (exempting `detail == 0x6b` and `0x70`).
+  - **`item_attribute.txt` (`0x0052be20`, `0x0052cd30`, `0x004b1e70`):** keyed by `ID` column; `OnEquip` calls `0x004b1e70` with `trigger_filter = 0`, activating only sub-effects whose trigger type equals `0` (passive/on-equip).
+- **U-2 resolved (`KUiStatus::UpdateData` `0x00733c20` → `GetGameData(2)` `0x00415559..0x004155c8`; `S2C 0x34` `0x005096b1..0x00509920`, `0x0050a625`; `S2C 0x5c` `0x004ecb60`):**
+  - F3 reads signed `i32` attributes `0x1e` (`KNpc+0x36c` Outer Min), `0x1f` (`+0x370` Outer Max), `0x20` (`+0x374` Inner Min), `0x21` (`+0x378` Inner Max).
+  - **Definitive runtime owner:** **`server-effective`** via **`S2C 0x34` (`S2cNpcTagValueSync`)** tags `0x24`/`0x25` (Outer Max HI16/LO16), `0x26`/`0x27` (Outer Min HI16/LO16), `0x28`/`0x29` (Inner Max HI16/LO16), `0x2a`/`0x2b` (Inner Min HI16/LO16) + sole F3 runtime refresh trigger `CoreDataChanged(3)` at `0x0050a625` (with optional `S2C 0x5c` additive deltas).
+  - Negative proof: `OnEquip` (`0x00503af0`), `OnUnEquip` (`0x00503f10`), `S2C 0x23`, `0x32`, `0x33`, and `0x44` never write `0x1e..0x21` and never call `CalcAllAttrib`.
+- **Reproduce:** `objdump -d -M intel` on `0x00561080..0x00561140`, `0x00564070..0x00564345`, `0x004b1e90..0x004b1ec5`, `0x00512c30..0x00512c50`, `0x00415550..0x004155d0`, `0x005096b0..0x00509926`, `0x0050a603..0x0050a63e` (`z_unpacked.exe`).

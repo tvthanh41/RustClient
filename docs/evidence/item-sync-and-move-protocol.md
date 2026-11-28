@@ -27,3 +27,21 @@ Multi-byte fields below are little-endian. Opcode direction is part of the contr
 | --- | --- | --- |
 | U-1 | TASK-14-02 | Check the shortest populated `0x31` tail emitted by the server, text encoding and termination, and the typed semantics of signed words on representative item categories. Preserve raw bytes where semantic evidence remains incomplete. |
 | U-2 | TASK-14-06 | Record one successful move, one rejected move, a split, and a fresh-login snapshot in the local offline environment. Identify the success frame sequence, session boundaries, and whether equip and unequip reuse the normal move path. |
+
+## Addendum (2026-11-28) — W6, U-1, U-2, and Existing Codec Corrections
+
+- **W6 verified (`0x004ead20`, `0x0048a2d0`, `0x004ffb50`):**
+  - `entry_type == 0 | 4` forwards `sub_param` directly to `0x0048a2d0`.
+  - Other types (including `entry_type == 5`) resolve `value` as item ID via `KItemList::FindSame` (`0x004ffb50`): missing ID (`<= 0`) is silently dropped; only `room == 1` or `room == 2` is accepted; `sub_param` is hardcoded to `0` (`0x004eae03`).
+- **U-1 resolved (`S2C 0x31` tail & per-genre words; server `0x0064b422..0x0064be10`, client `0x004e6610..0x004e6d75`):**
+  - `+0x61..` (`custom_tail`): `BelongPlayerName` (disabled in both binaries). Server `0x74d11a` returns `""`, always sending 97 bytes (`[pkt+1] == 0x60`). Client `0x4e6613` enters `0x4b39b0` only when `total_len >= 99` (`[pkt+1] > 0x61`) and logs disabled without storing. Preserve trailing bytes opaquely.
+  - **Existing codec bug (`crates/jx2-protocol/src/item.rs`):** Wire `+0x27` (`u16`) is **`max_durability` / `max_stack`** (`KItem+0x66`) and wire `+0x29` (`u16`) is **`cur_durability` / `stack_count`** (`KItem+0x72`). The existing Rust struct swapped them.
+  - Per-genre word mapping: default uses `+0x16..+0x1b` (`magic_attr_id`), `+0x1c..+0x21` (`magic_level_and_seed`), `+0x27` (`max`), `+0x29` (`cur`), `+0x2b/+0x2d` (`lingqi/max_lingqi`, or hi/lo suit ID when `flags & 0x10000`). `(2, 0x10)` Gu insect sign-extends `i16` at `+0x16` (lifespan) and `+0x18` (hunger) and packs 4 bytes across `+0x27/+0x29`; `(2, 0x12)` LingShi, `(2, 0x14)` Pet, `(0, 0x6b|0x70)` Books, and `(0, 0x71..=0x75)` Armory remap `+0x1c..+0x2d` per `0x004e6a58..0x004e6d73`.
+- **U-2 resolved (static client + server trace):**
+  - **`S2C 0x33` subtype `0x0b` (10 bytes, `val1 = item_id:u32`, `val2 = room | (x << 8) | (y << 16)`):** emitted by server `0x00770c46 -> 0x0064f7de`, handled by client `0x004e9740 -> 0x004e9fed`. Move/equip/unequip to empty cell = **1× `0x33/0x0b`** (never `0x31`). Swap of two occupied cells = **2× `0x33/0x0b`** (client parks displaced occupant in scratch room `0x21` `(0,0)` via `0x004fe350` on the first frame, then moves it to `src` on the second).
+  - **`S2C 0x3b` (7 bytes: `[0x3b, item_id:u32, new_count:u16]`):** emitted by server `0x0064e132`, handled by client `0x004eb200` (updates stack/durability, removes non-equip if `< 1`, clears pending flag). Currently mislabeled `S2cSkillLevelSync` in `jx2-protocol`.
+  - **`S2C 0x44` (9 bytes: `[0x44, item_id:u32, cur:i16, max:i16]`):** handled by client `0x004e2380` (removes stackable if `cur < 1`, else writes `0` to `cur`). Currently mislabeled `S2cSkillExpSync` in `jx2-protocol`.
+  - **`C2S 0x40` (`SeparateItem`, 6 bytes: `[0x40, room:u8, x:u8, y:u8, split_count:u16]`):** server `0x00669f4e -> 0x0076ba4a`. Success emits **`S2C 0x31`** (new split stack in room `0` hand) + **`S2C 0x3b`** (remaining count); failure emits no packet.
+  - **Stack merge (`C2S 0x25` with `src.room == 0 || dst.room == 0`):** emits `S2C 0x32/0x01` + `S2C 0x3b` (+ `S2C 0x31` if partial overflow) (+ `S2C 0x32/0x16`).
+  - **Session reset (`KItemList::ClearAll` `0x004fe870`):** **`S2C 0x32` subtype `0x20`** (`0x004e84f6`, logout/role-select) and **fresh-login `S2C 0x23`** (`0x004e2a90` when `PlayerSet` is empty). Same-role map-change `S2C 0x23` preserves items.
+- **Reproduce:** `objdump -d -M intel` on `0x004ead20..0x004eae26`, `0x0048a2d0..0x0048a3fe`, `0x004e6610..0x004e6d75`, `0x004e2380..0x004e251c`, `0x004e84f6..0x004e8530`, `0x004e9fed..0x004ea223`, `0x004eb200..0x004eb390` (`z_unpacked.exe`) and `0x0064b422..0x0064be10`, `0x00669f4e..0x00669fde`, `0x00766ffa..0x00768105`, `0x0076ba4a..0x0076bf29`, `0x00770c46..0x00770cb6` (`SO2GameSvrD_unpacked.bin`).

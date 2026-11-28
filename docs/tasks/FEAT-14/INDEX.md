@@ -2,15 +2,22 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 8 | 0 | 0 | 8 |
+| 15 | 0 | 0 | 15 |
 
-| Task | Title | Status | Depends on |
-| --- | --- | --- | --- |
-| [TASK-14-01](Task-14-01.md) | Load the item template catalog | [ ] Planned | — |
-| [TASK-14-02](Task-14-02.md) | Verify and correct item packet decoding | [ ] Planned | — |
-| [TASK-14-03](Task-14-03.md) | Store item instances and bag placement | [ ] Planned | 01, 02 |
-| [TASK-14-04](Task-14-04.md) | Model equipment slots and eligibility | [ ] Planned | 03 |
-| [TASK-14-05](Task-14-05.md) | Resolve item attributes from verified inputs | [ ] Planned | 04 |
-| [TASK-14-06](Task-14-06.md) | Apply item synchronization in the app session | [ ] Planned | 02, 04 |
-| [TASK-14-07](Task-14-07.md) | Present F4 inventory, F3 equipment, and item details | [ ] Planned | 05, 06 |
-| [TASK-14-08](Task-14-08.md) | Project equipped attributes into character state | [ ] Planned | 07 |
+| Task | Title | Complexity | Status | Depends on |
+| --- | --- | :---: | --- | --- |
+| [TASK-14-01-01](Task-14-01-01.md) | Scaffold jx2-item and load core item catalog tables | Medium | [ ] Planned | — |
+| [TASK-14-01-02](Task-14-01-02.md) | Extend ItemCatalog to all 29 T1 item tables and exclude surface.txt | Medium | [ ] Planned | 14-01-01 |
+| [TASK-14-02-01](Task-14-02-01.md) | Fix S2cItemSync, 0x38 QuickBar, and 0x32 item subtypes | Medium | [ ] Planned | — |
+| [TASK-14-02-02](Task-14-02-02.md) | Add 0x33/0x0b move sync, C2S 0x40 split, and fix 0x3b/0x44 item sync codecs | Medium | [ ] Planned | 14-02-01 |
+| [TASK-14-03](Task-14-03.md) | Store confirmed item instances and atomic bag placement | Medium | [ ] Planned | 14-01-01, 14-02-01 |
+| [TASK-14-04](Task-14-04.md) | Model equipment slots and equip-request eligibility | Medium | [ ] Planned | 14-03 |
+| [TASK-14-05-01](Task-14-05-01.md) | Load ItemAttributeTables and define attribute result types | Medium | [ ] Planned | 14-04 |
+| [TASK-14-05-02](Task-14-05-02.md) | Implement resolve_item_attributes from verified U-1 formulas | High | [ ] Planned | 14-05-01 |
+| [TASK-14-06-01](Task-14-06-01.md) | Extract apply_decoded_server_packet and add GameSession::configure_items | Medium | [ ] Planned | 14-02-02, 14-04 |
+| [TASK-14-06-02](Task-14-06-02.md) | Wire item/QuickBar sync and move/split intents in GameSession | High | [ ] Planned | 14-06-01 |
+| [TASK-14-07-01](Task-14-07-01.md) | Add draw_list_with_overlays, item_screen_layouts, and F4/F3 hit geometry | Medium | [ ] Planned | 14-06-01 |
+| [TASK-14-07-02](Task-14-07-02.md) | Implement ItemScreenController::handle_input | High | [ ] Planned | 14-06-02, 14-07-01 |
+| [TASK-14-07-03](Task-14-07-03.md) | Implement ItemScreenController::draw_list and tooltip rendering | High | [ ] Planned | 14-05-02, 14-07-02 |
+| [TASK-14-08-01](Task-14-08-01.md) | Mirror S2C 0x34 damage tags and expose local_character_damage | Medium | [ ] Planned | 14-06-02 |
+| [TASK-14-08-02](Task-14-08-02.md) | Render F3 CharacterStats outer/inner damage and verify lifecycle | Medium | [ ] Planned | 14-07-03, 14-08-01 |

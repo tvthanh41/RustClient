@@ -40,3 +40,24 @@ The weapon `(0, 0, 1)` appears on line 23 of both weapon profiles. Its weight is
 U-2 is resolved. The selected ring payload contains two 12-byte fragment descriptors at payload offset `0x18fc68`. They point to `0x8` and `0x160b62` with NRV2B output sizes 2,097,152 and 279,712 bytes. Concatenate the two outputs, then apply the configured ASCII-hex transformation. The decoded ring table is 1,188,424 bytes, SHA-256 `00b47623c5dcab00c24be69c74746d209e3f79337e943149629d1849f04dab79`, with 3,554 distinct numeric keys beginning with `(0, 102, 1)`.
 
 An independent probe through `Vfs::new(root, FindFileMode::PakFirst)`, `Vfs::load_package` for `update_c.pak` then `settings_c.pak`, and `jx2_data::load_tab_from_vfs` parsed `weapon.txt` (2,788 rows, 34 columns), `cloth.txt` (3,115, 34), `ring.txt` (3,554, 34), and `usable.txt` (342, 29). These parser counts are distinct from the nonblank and strict numeric line counts above. Reproduce the row counts by querying `TabDocument::row_count` and `col_count` for the four virtual paths.
+
+## Addendum (2026-11-28) — U-1, T1 30-Table Schemas, surface.txt, and Encoding
+
+- **U-1 resolved (`Shiina.dll!KTabFile` `0x100c7e90`, `0x100c8490`, `0x100c85f0`; `z_unpacked.exe` `0x004c5f50`, `0x004c8250`, `0x00536160`):**
+  - `KTabFile::GetValue` (`0x100c7e90`) returns `0` for out-of-bounds, `-1` for empty cell (`len == 0`), and `+1` for non-empty cell. `GetString` (`0x100c8490`) and `GetInteger` (`0x100c85f0`, calling `MSVCR90.dll!atoi`) propagate `-1`/`0` when empty/OOB and return `+1` when non-empty.
+  - `0x004c5f50` iterates 1-based data rows `2..=height` (skipping header row 1) and skips a row **only when return value `< 0` (empty cell)** on column 1 (`name`), 2 (`genre`), 3 (`detail`), or 4 (`particular`). Every explanatory row `2..=22` of `weapon.txt` has an empty column 1 (`""`) and is skipped before columns 2–4 are parsed.
+  - Legacy performs no range checks on `(genre, detail, particular)` (truncating `atoi` output to `u8`, `u8`, `u16`). Empirically across all 29 item tables in both `(update_c.pak, settings_c.pak)` and `(settings.pak, settings_c.pak)`, empty-cell filtering yields `0` non-strict-numeric rows and `0` out-of-range keys.
+  - Duplicate key policy in `0x004c8250` (`std::_Tree::insert`, `_Multi == false`, key comparator `0x00536160` calling `memcmp(a, b, 4)`): **first wins** (existing entry is kept; later duplicates are silently ignored; `0` duplicates exist empirically across all 29 tables).
+- **Missing-file policy (`0x004c5db0`, `0x004c5f50`, `0x004c7930`):** Optional — missing files are silently skipped (`void` loaders jump to cleanup when `g_OpenTabFile` returns null). All 30 T1 files exist in both `(update_c.pak -> settings_c.pak)` (24,555 item entries + 2,167 `surface.txt` entries) and `(settings.pak -> settings_c.pak)` (23,085 item entries + 1,790 `surface.txt` entries).
+- **Positional 1-based columns in `0x004c5f50` (all 29 non-surface tables):**
+  - Col `1`: `name` (`char[32]`, **TCVN3** single-byte Vietnamese across all 29 data tables; header rows may contain GBK).
+  - Col `2`: `genre` (`u8`), Col `3`: `detail` (`u8`), Col `4`: `particular` (`u16`).
+  - Col `5`: `weight` (`i32`), Col `6`: `price` (`i32`), Col `7`: `stack_cap` (stackables) / five-elements (equip `genre == 0`) / yin-yang (`book`).
+  - Cols `8..18` branch by `(genre, detail)`:
+    - Default equipment (`weapon`, `cloth`, `cap`, `shoe`, `ring`, `horse`, `cape`, `foot`, `badge`, etc.): Col `8` = `durability` (`i32`), Col `15` = `required_level` (`i32`).
+    - `(0, 0x71..=0x74)` (`armory`): Col `15` = `required_level` (`i32`).
+    - `(0, 0x7a)` (`left_pearl`): hardcodes `durability = 100` (`0x4c6e4c`), Col `15` = `required_level` (`i32`).
+    - `(0, 0x6b | 0x70)`, `(1, *)`, `(2, 0x0b | 0x0f | 0x10 | 0x11 | 0x14 | 0x96)`, `(0, 0x77..=0x79)`: specialized string/int columns without standard equip `durability`/`required_level`.
+  - Col `19`: `resource_path` (small UI icon, `char[80]`); Col `20`: large UI icon (`char[80]`).
+- **`surface.txt` (`0x004c7930`):** Loads into a **separate** `std::map<ItemKey, SurfaceEntry>` at `this+0x20` (cols 2–4 key, cols 5–12 four body-type small/large icons, cols 13–17 models; GBK; col 1 unread) — does **not** insert into the main item template catalog (`this+0x00`).
+- **Reproduce:** `objdump -d -M intel --start-address=0x004c5db0 --stop-address=0x004c7f70 z_unpacked.exe`, `0x004c8250..0x004c8411`, `0x00536160..0x00536188`, and `Shiina.dll` `0x100c7e90..0x100c8ee8`.
