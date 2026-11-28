@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 24 | 11 | 0 | 13 |
+| 27 | 11 | 0 | 16 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -17,8 +17,11 @@
 | [TASK-15-09](Task-15-09.md) | Fix password edit state and add the async Bishop auth session | [x] Completed | [TASK-15-08](Task-15-08.md) |
 | [TASK-15-10](Task-15-10.md) | Build the realm selection and sign-in screen in ScreenHost | [x] Completed | [TASK-15-09](Task-15-09.md) |
 | [TASK-15-11](Task-15-11.md) | Add Bishop role selection and EnterGame flow | [x] Completed | [TASK-15-10](Task-15-10.md) |
+| [TASK-15-11-01](Task-15-11-01.md) | Fit every decodable role row inside the role-select panel | [ ] Planned | [TASK-15-11](Task-15-11.md) |
+| [TASK-15-11-02](Task-15-11-02.md) | Return to sign-in when the Bishop link is lost on role select | [ ] Planned | [TASK-15-11-01](Task-15-11-01.md) |
+| [TASK-15-11-03](Task-15-11-03.md) | Keep sign-in locked while the role list is loading | [ ] Planned | [TASK-15-11-02](Task-15-11-02.md) |
 | [TASK-15-12-01](Task-15-12-01.md) | Implement 2021 GameServer async transport (`GameServerTransport`) | [ ] Planned | [TASK-15-11](Task-15-11.md) |
-| [TASK-15-12-02](Task-15-12-02.md) | Wire GameServer world handoff, packet pump, and `main.rs` bootstrap | [ ] Planned | [TASK-15-12-01](Task-15-12-01.md) |
+| [TASK-15-12-02](Task-15-12-02.md) | Wire GameServer world handoff, packet pump, and `main.rs` bootstrap | [ ] Planned | [TASK-15-12-01](Task-15-12-01.md), [TASK-15-11-03](Task-15-11-03.md) |
 | [TASK-15-13](Task-15-13.md) | Create a role through the verified Bishop request | [ ] Planned | [TASK-15-12-02](Task-15-12-02.md) |
 | [TASK-15-14-01](Task-15-14-01.md) | Add `SettingsSink`, `LiveSettingsSink`, and `OptionsScreen` model | [ ] Planned | [TASK-15-13](Task-15-13.md) |
 | [TASK-15-14-02](Task-15-14-02.md) | Wire system menu Options/Exit into `ScreenHost` and `main.rs` | [ ] Planned | [TASK-15-14-01](Task-15-14-01.md) |
