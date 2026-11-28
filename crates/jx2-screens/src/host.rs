@@ -1,4 +1,5 @@
 use jx2_app::input::{InputEvent, InputPipeline, VirtualCanvas};
+use jx2_app::keycodes::KeyCode;
 use jx2_text::{
     font::{AsfAlphaMode, AsfFont, FontSet},
     TextError,
@@ -10,6 +11,7 @@ use jx2_ui::{
 use winit::event::WindowEvent;
 
 pub const STARTUP_HASH: u32 = 0x4A58_3501;
+pub(crate) const SYSTEM_MENU_HASH: u32 = 0x4A58_3502;
 
 const CLOSE_STARTUP_SCRIPT: &str = "CloseStartup()";
 
@@ -44,11 +46,42 @@ OverColor=255,216,128\n\
 $Label=CLOSE\n\
 Script=CloseStartup()\n";
 
+pub(crate) fn system_menu_layout() -> jx2_ui::LayoutDoc {
+    let ini = br#"[Main]
+._WndType=WndWindow
+Left=48
+Top=40
+Width=224
+Height=88
+[Title]
+._WndType=WndText
+._Parent=Main
+Left=16
+Top=12
+Width=192
+Height=20
+Color=255,255,255
+Font=12
+$Text=SYSTEM MENU
+[ResumeHint]
+._WndType=WndText
+._Parent=Main
+Left=16
+Top=44
+Width=192
+Height=20
+Color=232,232,232
+Font=12
+$Text=ESC TO RESUME
+"#;
+    jx2_ui::parse_layout(ini, SYSTEM_MENU_HASH)
+}
+
 pub fn startup_shell(viewport: (u32, u32)) -> DawnUiShell {
     let (w, h) = (viewport.0.max(1), viewport.1.max(1));
     let doc = parse_layout(STARTUP_INI, STARTUP_HASH);
     let mut shell = DawnUiShell::new(
-        LayoutLoader::from_docs(vec![doc]),
+        LayoutLoader::from_docs(vec![doc, system_menu_layout()]),
         (w as i32, h as i32),
         Box::new(MemoryClipboard::default()),
     );
@@ -109,6 +142,19 @@ impl ScreenHost {
         now_ms: u32,
         metrics: &dyn TextMetrics,
     ) -> ShellResult {
+        if matches!(
+            event,
+            InputEvent::KeyDown {
+                code: KeyCode::Escape,
+                is_repeat: true
+            }
+        ) {
+            return ShellResult {
+                consumed: true,
+                ..ShellResult::default()
+            };
+        }
+
         if let InputEvent::MouseMove { logical, .. }
         | InputEvent::MouseDown { logical, .. }
         | InputEvent::MouseUp { logical, .. } = event
@@ -123,6 +169,14 @@ impl ScreenHost {
         ) else {
             return ShellResult::default();
         };
+        let fresh_escape = matches!(
+            event,
+            InputEvent::KeyDown {
+                code: KeyCode::Escape,
+                is_repeat: false
+            }
+        );
+        let stack_was_empty = self.shell.screens().is_empty();
         let mut result = self.shell.handle_with(&ui_event, now_ms, metrics);
 
         let _ = self.shell.drain_scripts();
@@ -145,6 +199,16 @@ impl ScreenHost {
             |action| !matches!(action, UiAction::RunScript(s) if s == CLOSE_STARTUP_SCRIPT),
         );
         result.scripts.retain(|s| s != CLOSE_STARTUP_SCRIPT);
+
+        if fresh_escape
+            && stack_was_empty
+            && !result.consumed
+            && self.shell.open_modal(SYSTEM_MENU_HASH)
+        {
+            result.opened = Some(SYSTEM_MENU_HASH);
+            result.consumed = true;
+            result.redraw = true;
+        }
         result
     }
 
