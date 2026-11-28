@@ -1,17 +1,28 @@
 use std::fmt::Write;
+use std::sync::Arc;
 
 use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::{CombatAction, CombatInputOutcome, CombatInputRouter, GameSession};
-use jx2_item::{EquipRequirements, EquipmentSlot, InventoryLocation, ROOM_EQUIP};
+use jx2_item::{
+    resolve_item_attributes, DurabilityCondition, EquipRequirements, EquipmentSlot,
+    InventoryLocation, ItemAffixState, ItemAttributeContext, ItemAttributeTables, ItemDurability,
+    ItemInstance, ItemTemplate, PlacedItem, ROOM_EQUIP,
+};
 use jx2_render::coords::IsometricCamera;
 
 use crate::drag_drop::DRAG_THRESHOLD;
 use crate::event::{Modifiers, UiEvent};
 use crate::geometry::{PointI, RectI};
 use crate::layout::{ini::parse_layout, LayoutDoc};
+use crate::render::draw_list::{
+    append_solid_box, DrawItem, DrawList, SpriteKey, UiQuad, UiTextCmd,
+};
 use crate::shell::{modal::ScreenId, DawnUiShell, OpenScreen, ShellResult};
-use crate::tree::UiTree;
+use crate::tree::{UiTree, WidgetFlags, WidgetId};
 use crate::widgets::object_matrix::{matrix_spec, MatrixGeometry};
+use crate::widgets::tooltip::{
+    measure_tooltip_size, place_tooltip, TOOLTIP_PADDING_X, TOOLTIP_PADDING_Y,
+};
 use crate::widgets::{TextMetrics, TooltipManager};
 
 /// Layout hash for the F3 Equipment window.
@@ -114,12 +125,16 @@ struct PendingPress {
     origin: PointI,
 }
 
+const TOOLTIP_FONT: u16 = 12;
+const FALLBACK_ITEM_MARKER_TINT: [u8; 4] = [208, 176, 96, 255];
+
 /// Controller routing F3/F4 hotkeys, item hover tooltips, and drag-and-drop move intents.
 #[derive(Debug)]
 pub struct ItemScreenController {
     primary_room: u8,
     tooltips: TooltipManager<(ScreenId, InventoryLocation, u32)>,
     active_press: Option<PendingPress>,
+    last_cursor: Option<PointI>,
 }
 
 impl ItemScreenController {
@@ -129,6 +144,7 @@ impl ItemScreenController {
             primary_room,
             tooltips: TooltipManager::default(),
             active_press: None,
+            last_cursor: None,
         }
     }
 
@@ -194,9 +210,11 @@ impl ItemScreenController {
             let prev_hover = self.tooltips.hovered();
             self.tooltips.hide();
             self.active_press = None;
+            self.last_cursor = None;
             result.redraw |= prev_hover != self.tooltips.hovered();
             return result;
         }
+        self.last_cursor = Some(pointer);
 
         if matches!(
             input.event,
@@ -289,6 +307,233 @@ impl ItemScreenController {
         result
     }
 
+    /// Builds the combined UI draw list with F4 bag cells, F3 equipment slots, and delayed item tooltips.
+    pub fn draw_list(
+        &self,
+        shell: &DawnUiShell,
+        session: &GameSession,
+        tables: Option<&ItemAttributeTables>,
+        now_ms: u32,
+        metrics: &dyn TextMetrics,
+    ) -> DrawList {
+        let mut list =
+            shell.draw_list_with_overlays(now_ms, metrics, |screen, part| match screen.hash {
+                F4_INVENTORY_HASH => self.draw_f4_overlay(screen, part, session),
+                F3_EQUIPMENT_HASH => self.draw_f3_overlay(screen, part, session),
+                _ => {}
+            });
+        self.append_item_tooltip(&mut list, shell, session, tables, now_ms, metrics);
+        list
+    }
+
+    fn draw_f4_overlay(&self, screen: &OpenScreen, part: &mut DrawList, session: &GameSession) {
+        let Some(grid_id) = screen.tree.find("ItemGrid") else {
+            return;
+        };
+        let Some(grid_widget) = screen.tree.widget(grid_id) else {
+            return;
+        };
+        if grid_widget.flags.contains(WidgetFlags::HIDDEN) {
+            return;
+        }
+        let Some(view) = session
+            .inventory()
+            .and_then(|inv| inv.room_view(self.primary_room))
+        else {
+            return;
+        };
+        let catalog = session.item_catalog();
+
+        for y in 0..u16::from(view.height) {
+            for x in 0..u16::from(view.width) {
+                let idx = usize::from(y) * usize::from(view.width) + usize::from(x);
+                let Some(placed) = view.cells.get(idx).copied().flatten() else {
+                    continue;
+                };
+                let Some(dst) = inventory_cell_rect(&screen.tree, x, y) else {
+                    continue;
+                };
+                let template = catalog.and_then(|c| c.get(placed.item.key));
+                push_item_marker_quad(part, grid_id, dst, template);
+
+                if let Some(qty) = placed.item.quantity() {
+                    part.items.push(DrawItem::Text(UiTextCmd {
+                        widget: grid_id,
+                        text: Arc::from(qty.get().to_string()),
+                        font: TOOLTIP_FONT,
+                        color: [255, 255, 255],
+                        border: Some([0, 0, 0]),
+                        rect: dst,
+                        h_align: 2,
+                        v_align: 2,
+                        multiline: false,
+                        row_space: 0,
+                        scissor: dst,
+                    }));
+                    part.stats.texts += 1;
+                }
+            }
+        }
+
+        if let Some(main_widget) = screen.tree.widget(screen.root) {
+            let label_rect = RectI::new(
+                grid_widget.absolute.x,
+                grid_widget.absolute.bottom(),
+                grid_widget.absolute.width,
+                (main_widget.absolute.bottom() - grid_widget.absolute.bottom()).max(12),
+            )
+            .intersect(&main_widget.clip);
+            if !label_rect.is_empty() {
+                part.items.push(DrawItem::Text(UiTextCmd {
+                    widget: screen.root,
+                    text: Arc::from(format!("Free: {}", view.free_cells())),
+                    font: TOOLTIP_FONT,
+                    color: [220, 220, 220],
+                    border: None,
+                    rect: label_rect,
+                    h_align: 0,
+                    v_align: 1,
+                    multiline: false,
+                    row_space: 0,
+                    scissor: label_rect,
+                }));
+                part.stats.texts += 1;
+            }
+        }
+    }
+
+    fn draw_f3_overlay(&self, screen: &OpenScreen, part: &mut DrawList, session: &GameSession) {
+        let Some(equip) = session.equipment_view() else {
+            return;
+        };
+        let catalog = session.item_catalog();
+
+        for (slot, placed) in equip.iter() {
+            let slot_name = format!("EquipSlot{}", slot.index());
+            let Some(widget_id) = screen.tree.find(&slot_name) else {
+                continue;
+            };
+            let Some(widget) = screen.tree.widget(widget_id) else {
+                continue;
+            };
+            if widget.flags.contains(WidgetFlags::HIDDEN) {
+                continue;
+            }
+            let Some(dst) = equipment_slot_rect(&screen.tree, slot) else {
+                continue;
+            };
+            let template = catalog.and_then(|c| c.get(placed.item.key));
+            push_item_marker_quad(part, widget_id, dst, template);
+        }
+    }
+
+    fn append_item_tooltip(
+        &self,
+        list: &mut DrawList,
+        shell: &DawnUiShell,
+        session: &GameSession,
+        tables: Option<&ItemAttributeTables>,
+        now_ms: u32,
+        metrics: &dyn TextMetrics,
+    ) {
+        let Some((screen_id, loc, item_id)) = self.tooltips.visible(now_ms) else {
+            return;
+        };
+        let Some(cursor) = self.last_cursor else {
+            return;
+        };
+        let Some(screen) = shell.screens().iter().find(|s| s.id == screen_id) else {
+            return;
+        };
+        if !shell.accepts_input(screen_id) {
+            return;
+        }
+        if topmost_item_screen(shell, cursor).is_none_or(|top| top.id != screen_id) {
+            return;
+        }
+
+        let (tooltip_widget, cell_rect) = match screen.hash {
+            F4_INVENTORY_HASH if loc.room == self.primary_room => {
+                let Some(widget_id) = screen.tree.find("ItemGrid") else {
+                    return;
+                };
+                let Some(rect) =
+                    inventory_cell_rect(&screen.tree, u16::from(loc.x), u16::from(loc.y))
+                else {
+                    return;
+                };
+                (widget_id, rect)
+            }
+            F3_EQUIPMENT_HASH if loc.room == ROOM_EQUIP && loc.x == 0 => {
+                let slot = EquipmentSlot::new(loc.y);
+                let slot_name = format!("EquipSlot{}", slot.index());
+                let Some(widget_id) = screen.tree.find(&slot_name) else {
+                    return;
+                };
+                let Some(rect) = equipment_slot_rect(&screen.tree, slot) else {
+                    return;
+                };
+                (widget_id, rect)
+            }
+            _ => return,
+        };
+        if !cell_rect.contains(cursor) {
+            return;
+        }
+
+        let Some(placed) = confirmed_placed_at(session, loc) else {
+            return;
+        };
+        if placed.item.id != item_id {
+            return;
+        }
+
+        let template = session
+            .item_catalog()
+            .and_then(|catalog| catalog.get(placed.item.key));
+        let lines = build_item_tooltip_lines(placed, template, tables, loc.room == ROOM_EQUIP);
+        let joined = lines
+            .iter()
+            .map(|line| line.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let tooltip_rect = place_tooltip_clamped(cursor, shell.viewport(), &joined, metrics);
+
+        append_solid_box(
+            list,
+            tooltip_widget,
+            tooltip_rect,
+            [18, 20, 28, 235],
+            [130, 140, 160, 255],
+            tooltip_rect,
+        );
+        let line_height = i32::from(TOOLTIP_FONT);
+        let text_w = (tooltip_rect.width - TOOLTIP_PADDING_X * 2).max(0);
+        for (row_idx, line) in lines.iter().enumerate() {
+            let row_rect = RectI::new(
+                tooltip_rect.x + TOOLTIP_PADDING_X,
+                tooltip_rect.y + TOOLTIP_PADDING_Y + (row_idx as i32) * line_height,
+                text_w,
+                line_height,
+            );
+            list.items.push(DrawItem::Text(UiTextCmd {
+                widget: tooltip_widget,
+                text: Arc::from(line.text.as_str()),
+                font: TOOLTIP_FONT,
+                color: line.color,
+                border: None,
+                rect: row_rect,
+                h_align: 0,
+                v_align: 0,
+                multiline: false,
+                row_space: 0,
+                scissor: tooltip_rect,
+            }));
+            list.stats.texts += 1;
+        }
+    }
+
     fn location_at(
         &self,
         shell: &DawnUiShell,
@@ -322,26 +567,163 @@ impl ItemScreenController {
     }
 }
 
-fn confirmed_item_at(session: &GameSession, loc: InventoryLocation) -> Option<u32> {
+struct TooltipLine {
+    text: String,
+    color: [u8; 3],
+}
+
+fn place_tooltip_clamped(
+    cursor: PointI,
+    viewport: (i32, i32),
+    text: &str,
+    metrics: &dyn TextMetrics,
+) -> RectI {
+    let (raw_w, raw_h) = measure_tooltip_size(text, TOOLTIP_FONT, metrics);
+    let vp_w = viewport.0.max(1);
+    let vp_h = viewport.1.max(1);
+    // place_tooltip assumes size fits inside viewport and clamps coordinates against max - size.
+    let clamped_size = (raw_w.min(vp_w), raw_h.min(vp_h));
+    place_tooltip(cursor, clamped_size, RectI::new(0, 0, vp_w, vp_h))
+}
+
+fn item_sprite_key(template: Option<&ItemTemplate>) -> SpriteKey {
+    template
+        .and_then(ItemTemplate::resource_path)
+        .filter(|path| !path.is_empty())
+        .map(|path| SpriteKey::from_path_bytes(path, 0))
+        .unwrap_or(SpriteKey::SOLID)
+}
+
+fn push_item_marker_quad(
+    part: &mut DrawList,
+    widget: WidgetId,
+    dst: RectI,
+    template: Option<&ItemTemplate>,
+) {
+    let key = item_sprite_key(template);
+    let tint = if key == SpriteKey::SOLID {
+        FALLBACK_ITEM_MARKER_TINT
+    } else {
+        [255, 255, 255, 255]
+    };
+    part.items.push(DrawItem::Quad(UiQuad {
+        widget,
+        key,
+        dst,
+        tint,
+        scissor: dst,
+        stretch: true,
+        src: None,
+    }));
+    part.stats.quads += 1;
+}
+
+fn raw_enhancement_level(item: &ItemInstance) -> Option<u8> {
+    let details = item.details.as_ref()?;
+    let flags = u32::from_le_bytes([
+        details.fields[0x15],
+        details.fields[0x16],
+        details.fields[0x17],
+        details.fields[0x18],
+    ]);
+    let identified = (flags & 0x1) != 0;
+    let enhance = details.fields[0x19];
+    (identified && enhance > 0).then_some(enhance)
+}
+
+fn build_item_tooltip_lines(
+    placed: &PlacedItem,
+    template: Option<&ItemTemplate>,
+    tables: Option<&ItemAttributeTables>,
+    equipped: bool,
+) -> Vec<TooltipLine> {
+    let resolved = tables.map(|t| {
+        resolve_item_attributes(
+            t,
+            template,
+            &placed.item,
+            ItemAttributeContext {
+                equipped,
+                trigger_active: None,
+            },
+        )
+    });
+    let enhance = match &resolved {
+        Some(r) => r.enhancement_level,
+        None => raw_enhancement_level(&placed.item),
+    };
+    let base_name = template
+        .map(ItemTemplate::name)
+        .filter(|name| !name.is_empty())
+        .unwrap_or("Unknown item");
+    let title = match enhance {
+        Some(level) => format!("[+{level}] {base_name}"),
+        None => base_name.to_string(),
+    };
+    let mut lines = vec![TooltipLine {
+        text: title,
+        color: [238, 224, 196],
+    }];
+
+    if let Some(resolved) = resolved {
+        if let ItemDurability::Known {
+            current,
+            maximum,
+            condition,
+        } = resolved.durability
+        {
+            let color = if condition == DurabilityCondition::Broken {
+                [235, 90, 90]
+            } else {
+                [220, 220, 220]
+            };
+            lines.push(TooltipLine {
+                text: format!("Durability {current}/{maximum}"),
+                color,
+            });
+        }
+        for affix in resolved.affixes {
+            let color = match affix.state {
+                ItemAffixState::Active => [130, 214, 165],
+                ItemAffixState::Inactive | ItemAffixState::Unknown => [156, 161, 170],
+            };
+            let text = if affix.value >= 0 {
+                format!("{}: +{}", affix.name, affix.value)
+            } else {
+                format!("{}: {}", affix.name, affix.value)
+            };
+            lines.push(TooltipLine { text, color });
+        }
+        if let Some(price) = template.and_then(ItemTemplate::price).filter(|&p| p > 0) {
+            lines.push(TooltipLine {
+                text: format!("Price: {price}"),
+                color: [220, 200, 140],
+            });
+        }
+    }
+
+    lines
+}
+
+fn confirmed_placed_at(session: &GameSession, loc: InventoryLocation) -> Option<&PlacedItem> {
     if loc.room == ROOM_EQUIP {
         if loc.x != 0 {
             return None;
         }
         return session
             .equipment_view()?
-            .equipped(EquipmentSlot::new(loc.y))
-            .map(|placed| placed.item.id);
+            .equipped(EquipmentSlot::new(loc.y));
     }
     let view = session.inventory()?.room_view(loc.room)?;
     if loc.x >= view.width || loc.y >= view.height {
         return None;
     }
     let idx = usize::from(loc.y) * usize::from(view.width) + usize::from(loc.x);
-    view.cells
-        .get(idx)
-        .copied()
-        .flatten()
-        .map(|placed| placed.item.id)
+    view.cells.get(idx).copied().flatten()
+}
+
+fn confirmed_item_at(session: &GameSession, loc: InventoryLocation) -> Option<u32> {
+    confirmed_placed_at(session, loc).map(|placed| placed.item.id)
 }
 
 fn equipment_slot_at(tree: &UiTree, cursor: PointI) -> Option<EquipmentSlot> {
@@ -355,13 +737,15 @@ fn equipment_slot_at(tree: &UiTree, cursor: PointI) -> Option<EquipmentSlot> {
 }
 
 /// Returns the clipped screen-space rect for F4 inventory cell `(x, y)`.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn inventory_cell_rect(tree: &UiTree, x: u16, y: u16) -> Option<RectI> {
     if x >= INVENTORY_GRID_COLS || y >= INVENTORY_GRID_ROWS {
         return None;
     }
     let id = tree.find("ItemGrid")?;
     let grid = tree.widget(id)?;
+    if grid.flags.contains(WidgetFlags::HIDDEN) {
+        return None;
+    }
     let spec = matrix_spec(grid)?;
     let geometry = MatrixGeometry::new(grid.absolute, &spec)?;
     let rect = geometry.slot_rect(x, y)?.intersect(&grid.clip);
@@ -387,6 +771,9 @@ pub(crate) fn equipment_slot_rect(tree: &UiTree, slot: EquipmentSlot) -> Option<
     let name = format!("EquipSlot{}", slot.index());
     let id = tree.find(&name)?;
     let widget = tree.widget(id)?;
+    if widget.flags.contains(WidgetFlags::HIDDEN) {
+        return None;
+    }
     let rect = widget.absolute.intersect(&widget.clip);
     (rect.width > 0 && rect.height > 0).then_some(rect)
 }
@@ -488,5 +875,46 @@ mod tests {
             topmost_item_screen(&shell, PointI::new(220, 80)).map(|s| s.hash),
             None
         );
+    }
+
+    #[test]
+    fn clamped_tooltip_rect_stays_within_tiny_viewport() {
+        let vp = (40, 20);
+        let metrics = crate::widgets::FixedMetrics { per_char: 7 };
+        let text = "Very long item title\nSecond line";
+        let (raw_w, raw_h) = measure_tooltip_size(text, TOOLTIP_FONT, &metrics);
+        assert!(raw_w > vp.0 && raw_h > vp.1);
+
+        let rect = place_tooltip_clamped(PointI::new(10, 10), vp, text, &metrics);
+        assert!(rect.x >= 0 && rect.right() <= vp.0);
+        assert!(rect.y >= 0 && rect.bottom() <= vp.1);
+        assert_eq!((rect.width, rect.height), vp);
+
+        let zero_rect = place_tooltip_clamped(PointI::new(10, 10), (0, -5), text, &metrics);
+        assert_eq!(zero_rect, RectI::new(0, 0, 1, 1));
+    }
+
+    #[test]
+    fn hidden_grid_and_equip_slot_return_no_rect() {
+        let [f3, f4] = item_screen_layouts(&[EquipmentSlot::new(2)]);
+        let mut f4_tree = UiTree::from_layout(&f4);
+        let grid_id = f4_tree.find("ItemGrid").expect("ItemGrid");
+        f4_tree
+            .widget_mut(grid_id)
+            .expect("grid widget")
+            .flags
+            .insert(WidgetFlags::HIDDEN);
+        assert_eq!(inventory_cell_rect(&f4_tree, 0, 0), None);
+        assert_eq!(inventory_cell_at(&f4_tree, PointI::new(40, 80)), None);
+
+        let mut f3_tree = UiTree::from_layout(&f3);
+        let slot_id = f3_tree.find("EquipSlot2").expect("EquipSlot2");
+        f3_tree
+            .widget_mut(slot_id)
+            .expect("slot widget")
+            .flags
+            .insert(WidgetFlags::HIDDEN);
+        assert_eq!(equipment_slot_rect(&f3_tree, EquipmentSlot::new(2)), None);
+        assert_eq!(equipment_slot_at(&f3_tree, PointI::new(220, 80)), None);
     }
 }
