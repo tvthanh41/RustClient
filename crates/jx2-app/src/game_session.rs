@@ -936,6 +936,33 @@ impl GameSession {
         Ok(self.dispatch_automove_step((cur_mps.x, cur_mps.y), 0))
     }
 
+    /// Returns validated half-open MPS bounds `((min_x, min_y), (max_x, max_y))` derived from the
+    /// active `ObstacleGrid::bounds()` (`512 x 1024` MPS per region), or `None` if unbounded/invalid.
+    pub fn active_map_mps_bounds(&self) -> Option<((i32, i32), (i32, i32))> {
+        let rect = self.sim.world.obstacle_grid.as_ref()?.bounds()?;
+        if rect.right < rect.left || rect.bottom < rect.top {
+            return None;
+        }
+        let min_x = rect
+            .left
+            .checked_mul(jx2_render::coords::REGION_MPS_WIDTH)?;
+        let min_y = rect
+            .top
+            .checked_mul(jx2_render::coords::REGION_MPS_HEIGHT)?;
+        let max_x = rect
+            .right
+            .checked_add(1)?
+            .checked_mul(jx2_render::coords::REGION_MPS_WIDTH)?;
+        let max_y = rect
+            .bottom
+            .checked_add(1)?
+            .checked_mul(jx2_render::coords::REGION_MPS_HEIGHT)?;
+        if max_x <= min_x || max_y <= min_y {
+            return None;
+        }
+        Some(((min_x, min_y), (max_x, max_y)))
+    }
+
     /// Advances the wall-clock [`GameLoop`], runs pending 18 TPS simulation ticks, and returns
     /// one single-advance [`RenderFrame`].
     pub fn update(&mut self, camera: &IsometricCamera) -> RenderFrame {

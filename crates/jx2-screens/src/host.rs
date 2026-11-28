@@ -120,6 +120,7 @@ struct WorldItems {
     camera: IsometricCamera,
     tables: Option<ItemAttributeTables>,
     skill_ui: skill_screen::SkillUiState,
+    world_map: crate::world_map::WorldMapOverlay,
 }
 
 pub struct ScreenHost {
@@ -160,6 +161,7 @@ impl ScreenHost {
             camera,
             tables,
             skill_ui: skill_screen::SkillUiState::default(),
+            world_map: crate::world_map::WorldMapOverlay::default(),
         });
         Ok(())
     }
@@ -267,6 +269,13 @@ impl ScreenHost {
                         redraw: true,
                         ..ShellResult::default()
                     };
+                } else if world.world_map.is_open() {
+                    world.world_map.set_open(false);
+                    return ShellResult {
+                        consumed: true,
+                        redraw: true,
+                        ..ShellResult::default()
+                    };
                 }
             }
         }
@@ -317,6 +326,21 @@ impl ScreenHost {
         };
 
         if let Some(world) = self.world.as_mut() {
+            if !result.consumed
+                && !self.shell.has_modal()
+                && !self.shell.has_focused_edit()
+                && matches!(
+                    event,
+                    InputEvent::KeyDown {
+                        code: KeyCode::Tab,
+                        is_repeat: false
+                    }
+                )
+            {
+                world.world_map.toggle();
+                result.consumed = true;
+                result.redraw = true;
+            }
             // DawnUiShell::handle_with returns consumed=false for F5 while a modal is open.
             if !result.consumed
                 && !self.shell.has_modal()
@@ -374,7 +398,7 @@ impl ScreenHost {
             match event {
                 InputEvent::MouseDown {
                     button: MouseButton::Left,
-                    ..
+                    logical,
                 } => {
                     world.skill_ui.pending_drag = None;
                     if let Some(local_dw_id) = skill_screen::local_player_dw_id(&world.session) {
@@ -391,6 +415,28 @@ impl ScreenHost {
                                 start: self.last_cursor,
                             });
                             result.consumed = true;
+                        }
+                    }
+                    if !result.consumed && world.world_map.is_open() && !self.shell.has_modal() {
+                        let pos = PointI::from(*logical);
+                        let panel =
+                            crate::world_map::WorldMapOverlay::panel_rect(self.shell.viewport());
+                        if !self.shell.is_input_consumed_at(pos) && panel.contains(pos) {
+                            if let Some((mps_min, mps_max)) = world.session.active_map_mps_bounds()
+                            {
+                                if let Some(proj) = crate::world_map::WorldMapProjection::new(
+                                    panel, mps_min, mps_max,
+                                ) {
+                                    if let Some(dest) = proj.screen_to_mps(pos) {
+                                        if matches!(world.session.request_automove(dest), Ok(true))
+                                        {
+                                            world.world_map.set_last_dest(Some(dest));
+                                        }
+                                    }
+                                }
+                            }
+                            result.consumed = true;
+                            result.redraw = true;
                         }
                     }
                 }
@@ -462,6 +508,7 @@ impl ScreenHost {
             let viewport = self.shell.viewport();
             let mut list = crate::minimap::draw_minimap(&world.session, viewport);
             list.extend(skill_screen::draw_quickbar_hud(viewport, &world.session));
+            list.extend(world.world_map.draw(&world.session, viewport));
             let shell_list = world.controller.draw_list_with_screen_overlay(
                 &self.shell,
                 &world.session,

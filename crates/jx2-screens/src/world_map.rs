@@ -1,0 +1,184 @@
+use jx2_app::GameSession;
+use jx2_ui::{DrawItem, DrawList, PointI, RectI, SpriteKey, UiQuad, WidgetId};
+
+const WORLD_MAP_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 2);
+const PANEL_TINT: [u8; 4] = [18, 28, 42, 236];
+const LOCAL_TINT: [u8; 4] = [124, 233, 205, 255];
+const DEST_TINT: [u8; 4] = [255, 214, 102, 255];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WorldMapProjection {
+    display: RectI,
+    mps_min: (i32, i32),
+    mps_max: (i32, i32),
+}
+
+impl WorldMapProjection {
+    pub(crate) fn new(display: RectI, mps_min: (i32, i32), mps_max: (i32, i32)) -> Option<Self> {
+        if display.is_empty() || mps_max.0 <= mps_min.0 || mps_max.1 <= mps_min.1 {
+            return None;
+        }
+        Some(Self {
+            display,
+            mps_min,
+            mps_max,
+        })
+    }
+
+    pub(crate) fn screen_to_mps(&self, point: PointI) -> Option<(i32, i32)> {
+        if !self.display.contains(point) {
+            return None;
+        }
+        let dx = i64::from(point.x - self.display.x);
+        let dy = i64::from(point.y - self.display.y);
+        let span_x = i64::from(self.mps_max.0) - i64::from(self.mps_min.0);
+        let span_y = i64::from(self.mps_max.1) - i64::from(self.mps_min.1);
+        let mps_x =
+            (i64::from(self.mps_min.0) + dx * span_x / i64::from(self.display.width)) as i32;
+        let mps_y =
+            (i64::from(self.mps_min.1) + dy * span_y / i64::from(self.display.height)) as i32;
+        Some((mps_x, mps_y))
+    }
+
+    pub(crate) fn mps_to_screen(&self, mps: (f32, f32)) -> Option<PointI> {
+        let span_x = (i64::from(self.mps_max.0) - i64::from(self.mps_min.0)) as f64;
+        let span_y = (i64::from(self.mps_max.1) - i64::from(self.mps_min.1)) as f64;
+        let px = f64::from(self.display.x)
+            + ((f64::from(mps.0) - f64::from(self.mps_min.0)) * f64::from(self.display.width))
+                / span_x;
+        let py = f64::from(self.display.y)
+            + ((f64::from(mps.1) - f64::from(self.mps_min.1)) * f64::from(self.display.height))
+                / span_y;
+        if !px.is_finite() || !py.is_finite() {
+            return None;
+        }
+        let point = PointI::new(px.round() as i32, py.round() as i32);
+        self.display.contains(point).then_some(point)
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct WorldMapOverlay {
+    open: bool,
+    last_dest_mps: Option<(i32, i32)>,
+}
+
+impl WorldMapOverlay {
+    pub(crate) fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub(crate) fn set_open(&mut self, open: bool) {
+        self.open = open;
+    }
+
+    pub(crate) fn toggle(&mut self) {
+        self.open = !self.open;
+    }
+
+    pub(crate) fn set_last_dest(&mut self, dest: Option<(i32, i32)>) {
+        self.last_dest_mps = dest;
+    }
+
+    pub(crate) fn panel_rect(viewport: (i32, i32)) -> RectI {
+        let (vw, vh) = viewport;
+        let w = vw.saturating_sub(32).clamp(0, 400);
+        let h = vh.saturating_sub(32).clamp(0, 200);
+        let x = (vw - w) / 2;
+        let y = (vh - h) / 2;
+        RectI::new(x, y, w, h).intersect(&RectI::new(0, 0, vw.max(0), vh.max(0)))
+    }
+
+    pub(crate) fn draw(&self, session: &GameSession, viewport: (i32, i32)) -> DrawList {
+        let mut list = DrawList::default();
+        if !self.open {
+            return list;
+        }
+        let panel = Self::panel_rect(viewport);
+        if panel.is_empty() {
+            return list;
+        }
+
+        push_quad(&mut list, panel, panel, PANEL_TINT);
+
+        let Some((mps_min, mps_max)) = session.active_map_mps_bounds() else {
+            return list;
+        };
+        let Some(proj) = WorldMapProjection::new(panel, mps_min, mps_max) else {
+            return list;
+        };
+
+        if let Some((lx, ly)) = session
+            .sim
+            .world
+            .local_player
+            .and_then(|key| session.sim.world.get(key))
+            .and_then(|entity| session.visual_entity_mps(entity.dw_id))
+        {
+            if let Some(point) = proj.mps_to_screen((lx, ly)) {
+                push_quad(
+                    &mut list,
+                    RectI::new(point.x - 2, point.y - 2, 5, 5),
+                    panel,
+                    LOCAL_TINT,
+                );
+            }
+        }
+
+        if let Some((dx, dy)) = self.last_dest_mps {
+            if let Some(point) = proj.mps_to_screen((dx as f32, dy as f32)) {
+                push_quad(
+                    &mut list,
+                    RectI::new(point.x - 2, point.y - 2, 5, 5),
+                    panel,
+                    DEST_TINT,
+                );
+            }
+        }
+
+        list
+    }
+}
+
+fn push_quad(list: &mut DrawList, dst: RectI, panel: RectI, tint: [u8; 4]) {
+    let dst = dst.intersect(&panel);
+    if dst.is_empty() {
+        return;
+    }
+    list.items.push(DrawItem::Quad(UiQuad {
+        widget: WORLD_MAP_DRAW_TAG,
+        key: SpriteKey::SOLID,
+        dst,
+        tint,
+        scissor: panel,
+        stretch: true,
+        src: None,
+    }));
+    list.stats.quads += 1;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn projection_maps_and_rejects_invalid_inputs() {
+        assert!(WorldMapProjection::new(RectI::new(0, 0, 0, 100), (0, 0), (2048, 1024)).is_none());
+        assert!(
+            WorldMapProjection::new(RectI::new(0, 0, 200, 100), (2048, 0), (2048, 1024)).is_none()
+        );
+        assert!(
+            WorldMapProjection::new(RectI::new(0, 0, 200, 100), (0, 1024), (2048, 1024)).is_none()
+        );
+
+        let proj = WorldMapProjection::new(RectI::new(0, 0, 200, 100), (0, 0), (2048, 1024))
+            .expect("valid projection");
+        assert_eq!(proj.screen_to_mps(PointI::new(50, 25)), Some((512, 256)));
+        assert_eq!(proj.screen_to_mps(PointI::new(200, 25)), None);
+        assert_eq!(
+            proj.mps_to_screen((512.0, 256.0)),
+            Some(PointI::new(50, 25))
+        );
+        assert_eq!(proj.mps_to_screen((2048.0, 256.0)), None);
+    }
+}

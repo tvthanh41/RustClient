@@ -18,4 +18,5 @@ winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 wgpu = "30.0.1"
 
 [dev-dependencies]
+jx2-nav = { path = "../jx2-nav" }
 jx2-protocol = { path = "../jx2-protocol" }
