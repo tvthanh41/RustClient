@@ -4,7 +4,7 @@
 - **Date:** 2026-11-28
 - **Confidence:** observed for byte ranges and instructions. Derived for the type census. Runtime screen reachability is unobserved.
 - **Reproduce:** Use the Node.js census and objdump commands below.
-- **Used by:** [TASK-15-01](../tasks/FEAT-15/Task-15-01.md), [TASK-15-05](../tasks/FEAT-15/Task-15-05.md), [TASK-15-11](../tasks/FEAT-15/Task-15-11.md), [TASK-15-12](../tasks/FEAT-15/Task-15-12.md), [TASK-15-13](../tasks/FEAT-15/Task-15-13.md), [TASK-15-14](../tasks/FEAT-15/Task-15-14.md), [TASK-15-15](../tasks/FEAT-15/Task-15-15.md), [TASK-15-16](../tasks/FEAT-15/Task-15-16.md)
+- **Used by:** [TASK-15-01](../tasks/FEAT-15/Task-15-01.md), [TASK-15-07](../tasks/FEAT-15/Task-15-07.md), [TASK-15-15](../tasks/FEAT-15/Task-15-15.md), [TASK-15-16](../tasks/FEAT-15/Task-15-16.md), [TASK-15-17](../tasks/FEAT-15/Task-15-17.md), [TASK-15-18](../tasks/FEAT-15/Task-15-18.md), [TASK-15-19](../tasks/FEAT-15/Task-15-19.md), [TASK-15-20](../tasks/FEAT-15/Task-15-20.md)
 
 The canonical executable is from the JX2-VIP-2022 repack documented in the [reverse-engineering workflow](../REVERSE_ENGINEERING_WORKFLOW.md#12-canonical-location-of-unpacked-binary-z_unpackedexe-mandatory). REA identified it as an x86 PE and independently returned the expected hash. This analysis is build-specific.
 
@@ -52,4 +52,4 @@ objdump -s --start-address=0x00887eb0 --stop-address=0x00887ec0 "$env:TEMP/z_unp
 objdump -d -M intel --start-address=0x005dba84 --stop-address=0x005dbaa7 "$env:TEMP/z_unpacked.exe"
 ~~~
 
-**U-1** — Live reachability and layout-source mapping for the remaining types are open. [TASK-15-16](../tasks/FEAT-15/Task-15-16.md) owns the coverage ledger and verification plan. The screen host can proceed after approval using original layouts and independently specified behavior.
+**U-1** — Live reachability and layout-source mapping for the remaining types are open. [TASK-15-20](../tasks/FEAT-15/Task-15-20.md) owns the coverage ledger and verification plan. The screen host can proceed after approval using original layouts and independently specified behavior.

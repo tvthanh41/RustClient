@@ -4,7 +4,7 @@
 - **Date:** 2026-11-28
 - **Confidence:** observed for the keys in this file. The mapping from option indices to runtime settings is unobserved.
 - **Reproduce:** Run the PowerShell commands below. They emit only section names and keys.
-- **Used by:** [TASK-15-07](../tasks/FEAT-15/Task-15-07.md), [TASK-15-10](../tasks/FEAT-15/Task-15-10.md)
+- **Used by:** [TASK-15-10](../tasks/FEAT-15/Task-15-10.md), [TASK-15-14](../tasks/FEAT-15/Task-15-14.md)
 
 | ID | Source location | Observation |
 | --- | --- | --- |
@@ -21,4 +21,4 @@ Get-Content $file | ForEach-Object {
 }
 ~~~
 
-**U-1** — Mapping legacy option indices to settings requires a reader/writer trace or controlled before/after observations. [TASK-15-10](../tasks/FEAT-15/Task-15-10.md) owns the compatibility decision. Its first scope uses named Rust options.
+**U-1** — Mapping legacy option indices to settings requires a reader/writer trace or controlled before/after observations. [TASK-15-14](../tasks/FEAT-15/Task-15-14.md) owns the compatibility decision. Its first scope uses named Rust options.

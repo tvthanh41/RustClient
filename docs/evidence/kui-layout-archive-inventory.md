@@ -4,7 +4,7 @@
 - **Date:** 2026-11-28
 - **Confidence:** observed for the archive identity and parser output. Derived for consequences of archive identification and lookup.
 - **Reproduce:** cargo test -p jx2-ui --test real_ui_pak_tests -- --nocapture
-- **Used by:** [TASK-15-01](../tasks/FEAT-15/Task-15-01.md), [TASK-15-16](../tasks/FEAT-15/Task-15-16.md)
+- **Used by:** [TASK-15-01](../tasks/FEAT-15/Task-15-01.md), [TASK-15-20](../tasks/FEAT-15/Task-15-20.md)
 
 | ID | Source location | Observation |
 | --- | --- | --- |

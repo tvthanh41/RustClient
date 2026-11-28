@@ -4,7 +4,7 @@
 - **Date:** 2026-11-28
 - **Confidence:** observed for the codec source, example flow, and fixture test results. Live UI and server responses were unobserved during this research.
 - **Reproduce:** cargo test -p jx2-protocol bishop
-- **Used by:** [TASK-15-07](../tasks/FEAT-15/Task-15-07.md), [TASK-15-08](../tasks/FEAT-15/Task-15-08.md), [TASK-15-09](../tasks/FEAT-15/Task-15-09.md)
+- **Used by:** [TASK-15-09](../tasks/FEAT-15/Task-15-09.md), [TASK-15-10](../tasks/FEAT-15/Task-15-10.md), [TASK-15-11](../tasks/FEAT-15/Task-15-11.md), [TASK-15-12](../tasks/FEAT-15/Task-15-12.md), [TASK-15-13](../tasks/FEAT-15/Task-15-13.md)
 
 | ID | Source location | Observation |
 | --- | --- | --- |
@@ -14,4 +14,4 @@
 
 All ten filtered Bishop tests passed. This was a replay of checked-in fixtures. No live sign-in or traffic capture was performed.
 
-- **U-1** — Deletion, extra create-role parameters and preview asset identity need separate contracts. [TASK-15-09](../tasks/FEAT-15/Task-15-09.md) owns the evidence decision and implements only the fixture-backed creation flow.
+- **U-1** — Deletion, extra create-role parameters and preview asset identity need separate contracts. [TASK-15-13](../tasks/FEAT-15/Task-15-13.md) owns the evidence decision and implements only the fixture-backed creation flow.

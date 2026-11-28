@@ -4,7 +4,7 @@
 - **Date:** 2026-11-28
 - **Confidence:** observed for source, dependency declarations, and tests. Derived for the assembly gap.
 - **Reproduce:** Run the source searches and existing seam tests below from the workspace root.
-- **Used by:** [TASK-15-01](../tasks/FEAT-15/Task-15-01.md), [TASK-15-02](../tasks/FEAT-15/Task-15-02.md), [TASK-15-03](../tasks/FEAT-15/Task-15-03.md), [TASK-15-04](../tasks/FEAT-15/Task-15-04.md), [TASK-15-05](../tasks/FEAT-15/Task-15-05.md), [TASK-15-06](../tasks/FEAT-15/Task-15-06.md), [TASK-15-10](../tasks/FEAT-15/Task-15-10.md), [TASK-15-11](../tasks/FEAT-15/Task-15-11.md), [TASK-15-12](../tasks/FEAT-15/Task-15-12.md), [TASK-15-13](../tasks/FEAT-15/Task-15-13.md), [TASK-15-14](../tasks/FEAT-15/Task-15-14.md), [TASK-15-17](../tasks/FEAT-15/Task-15-17.md)
+- **Used by:** [TASK-15-01](../tasks/FEAT-15/Task-15-01.md), [TASK-15-02](../tasks/FEAT-15/Task-15-02.md), [TASK-15-03](../tasks/FEAT-15/Task-15-03.md), [TASK-15-04](../tasks/FEAT-15/Task-15-04.md), [TASK-15-05](../tasks/FEAT-15/Task-15-05.md), [TASK-15-06](../tasks/FEAT-15/Task-15-06.md), [TASK-15-07](../tasks/FEAT-15/Task-15-07.md), [TASK-15-08](../tasks/FEAT-15/Task-15-08.md), [TASK-15-12](../tasks/FEAT-15/Task-15-12.md), [TASK-15-14](../tasks/FEAT-15/Task-15-14.md), [TASK-15-15](../tasks/FEAT-15/Task-15-15.md), [TASK-15-16](../tasks/FEAT-15/Task-15-16.md), [TASK-15-17](../tasks/FEAT-15/Task-15-17.md), [TASK-15-18](../tasks/FEAT-15/Task-15-18.md), [TASK-15-21](../tasks/FEAT-15/Task-15-21.md), [TASK-15-22](../tasks/FEAT-15/Task-15-22.md)
 
 | ID | Source location | Observation |
 | --- | --- | --- |
@@ -33,4 +33,4 @@ The four Esc tests, ten item integration tests, and one combat input routing tes
 
 `rg -n 'EquipRequirements::(Met|Unknown)' crates -g '*.rs' --glob '!**/tests/**' --glob '!**/examples/**'` reproduces the production scan.
 
-**U-1** — The screen host needs an authoritative equipment eligibility producer before it can enable live equip requests. [TASK-15-17](../tasks/FEAT-15/Task-15-17.md) owns the evidence and follow-up contract. [TASK-15-03](../tasks/FEAT-15/Task-15-03.md) can route bag movement and verify the equip seam with explicit fixture eligibility while live unknowns stay blocked.
+**U-1** — The screen host needs an authoritative equipment eligibility producer before it can enable live equip requests. [TASK-15-21](../tasks/FEAT-15/Task-15-21.md) owns the evidence and follow-up contract. [TASK-15-04](../tasks/FEAT-15/Task-15-04.md) can route bag movement and verify the equip seam with explicit fixture eligibility while live unknowns stay blocked.

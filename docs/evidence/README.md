@@ -50,11 +50,11 @@ replace the Binary line with the artifact path, size, and hash.
 
 | Evidence file | Subject | Used by |
 | :--- | :--- | :--- |
-| [bishop-screen-session-seam.md](bishop-screen-session-seam.md) | Authentication and character screen transport boundaries | TASK-15-07, TASK-15-08, TASK-15-09 |
-| [kui-layout-archive-inventory.md](kui-layout-archive-inventory.md) | Layout parser census and lookup | TASK-15-01, TASK-15-16 |
-| [kui-type-and-config-inventory.md](kui-type-and-config-inventory.md) | Legacy UI class census and configuration references | TASK-15-01, TASK-15-05, TASK-15-11, TASK-15-12, TASK-15-13, TASK-15-14, TASK-15-15, TASK-15-16 |
-| [kui-user-settings.md](kui-user-settings.md) | Saved server selection and options | TASK-15-07, TASK-15-10 |
-| [screen-runtime-assembly.md](screen-runtime-assembly.md) | Rust UI host, input routing, and screen integration | TASK-15-01 through TASK-15-06, TASK-15-10 through TASK-15-14, TASK-15-17 |
+| [bishop-screen-session-seam.md](bishop-screen-session-seam.md) | Authentication and character screen transport boundaries | TASK-15-09 through TASK-15-13 |
+| [kui-layout-archive-inventory.md](kui-layout-archive-inventory.md) | Layout parser census and lookup | TASK-15-01, TASK-15-20 |
+| [kui-type-and-config-inventory.md](kui-type-and-config-inventory.md) | Legacy UI class census and configuration references | TASK-15-01, TASK-15-07, TASK-15-15 through TASK-15-20 |
+| [kui-user-settings.md](kui-user-settings.md) | Saved server selection and options | TASK-15-10, TASK-15-14 |
+| [screen-runtime-assembly.md](screen-runtime-assembly.md) | Rust UI host, input routing, and screen integration | TASK-15-01 through TASK-15-08, TASK-15-12, TASK-15-14 through TASK-15-18, TASK-15-21, TASK-15-22 |
 | [item-attributes-and-durability.md](item-attributes-and-durability.md) | Enhancement tables, item effects, and durability | TASK-14-05-01, TASK-14-05-02, TASK-14-08-01, TASK-14-08-02 |
 | [item-rooms-and-equipment.md](item-rooms-and-equipment.md) | F4 matrix geometry, item rooms, and F3 slot mapping | TASK-14-03, TASK-14-04, TASK-14-06-01, TASK-14-06-02, TASK-14-07-01, TASK-14-07-02, TASK-14-07-03 |
 | [item-sync-and-move-protocol.md](item-sync-and-move-protocol.md) | Item sync, move requests, removal, rejection, and QuickBar dispatch | TASK-14-02-01, TASK-14-02-02, TASK-14-03, TASK-14-06-02 |
