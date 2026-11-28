@@ -1,0 +1,11 @@
+[package]
+name = "jx2-item"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+jx2-data = { path = "../jx2-data" }
+jx2-vfs = { path = "../jx2-vfs" }
+thiserror = "2.0"

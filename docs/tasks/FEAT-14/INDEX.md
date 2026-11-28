@@ -2,11 +2,11 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 15 | 0 | 0 | 15 |
+| 15 | 1 | 0 | 14 |
 
 | Task | Title | Complexity | Status | Depends on |
 | --- | --- | :---: | --- | --- |
-| [TASK-14-01-01](Task-14-01-01.md) | Scaffold jx2-item and load core item catalog tables | Medium | [ ] Planned | — |
+| [TASK-14-01-01](Task-14-01-01.md) | Scaffold jx2-item and load core item catalog tables | Medium | [x] Completed | — |
 | [TASK-14-01-02](Task-14-01-02.md) | Extend ItemCatalog to all 29 T1 item tables and exclude surface.txt | Medium | [ ] Planned | 14-01-01 |
 | [TASK-14-02-01](Task-14-02-01.md) | Fix S2cItemSync, 0x38 QuickBar, and 0x32 item subtypes | Medium | [ ] Planned | — |
 | [TASK-14-02-02](Task-14-02-02.md) | Add 0x33/0x0b move sync, C2S 0x40 split, and fix 0x3b/0x44 item sync codecs | Medium | [ ] Planned | 14-02-01 |

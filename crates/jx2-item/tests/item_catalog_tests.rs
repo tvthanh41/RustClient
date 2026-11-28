@@ -1,0 +1,281 @@
+use jx2_data::DataError;
+use jx2_item::{ItemCatalog, ItemCatalogError, ItemKey};
+use jx2_vfs::{FindFileMode, Vfs};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static TEMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+struct TempDirGuard {
+    path: PathBuf,
+}
+
+impl TempDirGuard {
+    fn new(prefix: &str) -> Self {
+        let id = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("{prefix}_{}_{}", std::process::id(), id));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("create temp dir");
+        Self { path }
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+fn make_row(cols: &[&[u8]]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (idx, col) in cols.iter().enumerate() {
+        if idx > 0 {
+            out.push(b'\t');
+        }
+        out.extend_from_slice(col);
+    }
+    out.extend_from_slice(b"\r\n");
+    out
+}
+
+#[test]
+fn catalog_applies_verified_row_policy() {
+    // 1. Missing tables yield an empty catalog without error.
+    let empty_dir = TempDirGuard::new("jx2_item_empty");
+    let empty_vfs = Vfs::new(&empty_dir.path, FindFileMode::DiskFirst);
+    let empty_catalog = ItemCatalog::from_vfs(&empty_vfs).expect("missing tables are optional");
+    assert!(empty_catalog.is_empty());
+
+    // 2. Synthetic weapon + usable tables verify skip, first-wins, raw col 19 bytes, and key components.
+    let synth_dir = TempDirGuard::new("jx2_item_synth");
+    let settings_dir = synth_dir.path.join("settings");
+    let item_dir = settings_dir.join("item");
+    std::fs::create_dir_all(&item_dir).expect("create item dir");
+
+    let mut weapon_bytes = Vec::new();
+    // Header line 1
+    weapon_bytes.extend_from_slice(b"Name\tGenre\tDetail\tParticular\r\n");
+    // Explanatory row with empty col 1 (skipped)
+    weapon_bytes.extend_from_slice(b"\t0\t0\t99\t10\t20\r\n");
+
+    let mut cols_first: Vec<&[u8]> = vec![b""; 20];
+    cols_first[0] = b"FirstSword";
+    cols_first[1] = b"0";
+    cols_first[2] = b"0";
+    cols_first[3] = b"1";
+    cols_first[4] = b"35";
+    cols_first[5] = b"100";
+    cols_first[7] = b"40";
+    cols_first[14] = b"5";
+    // Non-UTF-8 raw bytes in col 19
+    cols_first[18] = b"\\spr\\item\\\xff\xfe.spr";
+    weapon_bytes.extend_from_slice(&make_row(&cols_first));
+
+    // Duplicate key (0, 0, 1) with different fields — must be ignored (first wins)
+    let mut cols_dup: Vec<&[u8]> = vec![b""; 20];
+    cols_dup[0] = b"SecondSword";
+    cols_dup[1] = b"0";
+    cols_dup[2] = b"0";
+    cols_dup[3] = b"1";
+    cols_dup[4] = b"999";
+    cols_dup[5] = b"999";
+    cols_dup[7] = b"999";
+    cols_dup[14] = b"99";
+    weapon_bytes.extend_from_slice(&make_row(&cols_dup));
+
+    // Keys differing in detail and particular must not collide
+    let mut cols_detail: Vec<&[u8]> = vec![b""; 20];
+    cols_detail[0] = b"DetailSword";
+    cols_detail[1] = b"0";
+    cols_detail[2] = b"1";
+    cols_detail[3] = b"1";
+    weapon_bytes.extend_from_slice(&make_row(&cols_detail));
+
+    let mut cols_part: Vec<&[u8]> = vec![b""; 20];
+    cols_part[0] = b"PartSword";
+    cols_part[1] = b"0";
+    cols_part[2] = b"0";
+    cols_part[3] = b"2";
+    weapon_bytes.extend_from_slice(&make_row(&cols_part));
+
+    std::fs::write(item_dir.join("weapon.txt"), &weapon_bytes).expect("write weapon.txt");
+
+    let mut usable_bytes = Vec::new();
+    usable_bytes.extend_from_slice(b"Name\tGenre\tDetail\tParticular\r\n");
+    // Same (detail=0, particular=1) but genre=1 must not collide with (0, 0, 1)
+    usable_bytes.extend_from_slice(b"UsableHerb\t1\t0\t1\t2\t50\t999\r\n");
+    std::fs::write(item_dir.join("usable.txt"), &usable_bytes).expect("write usable.txt");
+
+    let vfs = Vfs::new(&synth_dir.path, FindFileMode::DiskFirst);
+    let catalog = ItemCatalog::from_vfs(&vfs).expect("load synthetic catalog");
+
+    assert_eq!(catalog.len(), 4);
+    assert!(catalog
+        .get(ItemKey {
+            genre: 0,
+            detail: 0,
+            particular: 99,
+        })
+        .is_none());
+
+    let first = catalog
+        .get(ItemKey {
+            genre: 0,
+            detail: 0,
+            particular: 1,
+        })
+        .expect("first (0, 0, 1)");
+    assert_eq!(first.name(), "FirstSword");
+    assert_eq!(first.weight(), Some(35));
+    assert_eq!(first.price(), Some(100));
+    assert_eq!(first.durability(), Some(40));
+    assert_eq!(first.required_level(), Some(5));
+    assert_eq!(first.stack_cap(), None);
+    assert_eq!(
+        first.resource_path(),
+        Some(b"\\spr\\item\\\xff\xfe.spr".as_slice())
+    );
+
+    let detail_diff = catalog
+        .get(ItemKey {
+            genre: 0,
+            detail: 1,
+            particular: 1,
+        })
+        .expect("distinct detail");
+    assert_eq!(detail_diff.name(), "DetailSword");
+
+    let part_diff = catalog
+        .get(ItemKey {
+            genre: 0,
+            detail: 0,
+            particular: 2,
+        })
+        .expect("distinct particular");
+    assert_eq!(part_diff.name(), "PartSword");
+
+    let usable = catalog
+        .get(ItemKey {
+            genre: 1,
+            detail: 0,
+            particular: 1,
+        })
+        .expect("distinct genre");
+    assert_eq!(usable.name(), "UsableHerb");
+    assert_eq!(usable.weight(), Some(2));
+    assert_eq!(usable.price(), Some(50));
+    assert_eq!(usable.stack_cap(), Some(999));
+    assert_eq!(usable.durability(), None);
+    assert_eq!(usable.required_level(), None);
+
+    // 3. Corrupted AES-encrypted table propagates DecryptionFailed inside ItemCatalogError::Table
+    std::fs::write(
+        settings_dir.join("xx_config.ini"),
+        "[Main]\r\nSwitch=1\r\n[FilePath_X]\r\nX_1=\\settings\\item\\weapon.txt\r\nCount=1\r\n",
+    )
+    .expect("write xx_config.ini");
+    std::fs::write(item_dir.join("weapon.txt"), b"NOT_VALID_HEX_CIPHERTEXT")
+        .expect("write corrupt weapon.txt");
+
+    let err = ItemCatalog::from_vfs(&vfs).expect_err("corrupt AES table must fail");
+    match err {
+        ItemCatalogError::Table { path, source } => {
+            assert_eq!(path, r"\settings\item\weapon.txt");
+            assert!(matches!(source, DataError::DecryptionFailed(_)));
+        }
+        other => panic!("unexpected error variant: {other:?}"),
+    }
+}
+
+#[test]
+#[ignore]
+fn selected_profile_loads_composite_item_keys() {
+    let root = PathBuf::from(
+        std::env::var("JX2_ITEM_TEST_CLIENT_ROOT")
+            .expect("JX2_ITEM_TEST_CLIENT_ROOT must be set for ignored profile tests"),
+    );
+    let mut vfs = Vfs::new(&root, FindFileMode::PakFirst);
+    vfs.load_package(root.join("data").join("update_c.pak"))
+        .expect("load update_c.pak");
+    vfs.load_package(root.join("data").join("settings_c.pak"))
+        .expect("load settings_c.pak");
+
+    let catalog = ItemCatalog::from_vfs(&vfs).expect("load selected profile catalog");
+
+    let weapon = catalog
+        .get(ItemKey {
+            genre: 0,
+            detail: 0,
+            particular: 1,
+        })
+        .expect("weapon (0, 0, 1)");
+    assert_eq!(weapon.weight(), Some(35));
+    assert_eq!(weapon.price(), Some(1));
+    assert_eq!(weapon.durability(), Some(40));
+    assert_eq!(weapon.required_level(), Some(1));
+
+    let cloth = catalog
+        .get(ItemKey {
+            genre: 0,
+            detail: 100,
+            particular: 1,
+        })
+        .expect("cloth (0, 100, 1)");
+    assert_eq!(cloth.weight(), Some(10));
+    assert_eq!(cloth.price(), Some(1));
+    assert_eq!(cloth.durability(), Some(80));
+
+    assert!(catalog
+        .get(ItemKey {
+            genre: 0,
+            detail: 102,
+            particular: 1,
+        })
+        .is_some());
+
+    let usable_1 = catalog
+        .get(ItemKey {
+            genre: 1,
+            detail: 2,
+            particular: 1,
+        })
+        .expect("usable (1, 2, 1)");
+    assert_eq!(usable_1.price(), Some(2));
+    assert_eq!(usable_1.stack_cap(), Some(999));
+
+    let usable_2 = catalog
+        .get(ItemKey {
+            genre: 1,
+            detail: 0,
+            particular: 125,
+        })
+        .expect("usable (1, 0, 125)");
+    assert_eq!(usable_2.stack_cap(), Some(9999));
+}
+
+#[test]
+#[ignore]
+fn lower_profile_loads_plaintext_weapon() {
+    let root = PathBuf::from(
+        std::env::var("JX2_ITEM_TEST_CLIENT_ROOT")
+            .expect("JX2_ITEM_TEST_CLIENT_ROOT must be set for ignored profile tests"),
+    );
+    let mut vfs = Vfs::new(&root, FindFileMode::PakFirst);
+    vfs.load_package(root.join("data").join("settings.pak"))
+        .expect("load settings.pak");
+    vfs.load_package(root.join("data").join("settings_c.pak"))
+        .expect("load settings_c.pak");
+
+    let catalog = ItemCatalog::from_vfs(&vfs).expect("load lower profile catalog");
+    let weapon = catalog
+        .get(ItemKey {
+            genre: 0,
+            detail: 0,
+            particular: 1,
+        })
+        .expect("weapon (0, 0, 1)");
+    assert_eq!(weapon.weight(), Some(35));
+    assert_eq!(weapon.price(), Some(1));
+    assert_eq!(weapon.durability(), Some(40));
+    assert_eq!(weapon.required_level(), Some(1));
+}
