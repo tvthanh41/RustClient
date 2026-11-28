@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 15 | 7 | 0 | 8 |
+| 15 | 8 | 0 | 7 |
 
 | Task | Title | Complexity | Status | Depends on |
 | --- | --- | :---: | --- | --- |
@@ -13,7 +13,7 @@
 | [TASK-14-03](Task-14-03.md) | Store confirmed item instances and atomic bag placement | Medium | [x] Completed | 14-01-01, 14-02-01 |
 | [TASK-14-04](Task-14-04.md) | Model equipment slots and equip-request eligibility | Medium | [x] Completed | 14-03 |
 | [TASK-14-05-01](Task-14-05-01.md) | Load ItemAttributeTables and define attribute result types | Medium | [x] Completed | 14-04 |
-| [TASK-14-05-02](Task-14-05-02.md) | Implement resolve_item_attributes from verified U-1 formulas | High | [ ] Planned | 14-05-01 |
+| [TASK-14-05-02](Task-14-05-02.md) | Implement resolve_item_attributes from verified U-1 formulas | High | [x] Completed | 14-05-01 |
 | [TASK-14-06-01](Task-14-06-01.md) | Extract apply_decoded_server_packet and add GameSession::configure_items | Medium | [ ] Planned | 14-02-02, 14-04 |
 | [TASK-14-06-02](Task-14-06-02.md) | Wire item/QuickBar sync and move/split intents in GameSession | High | [ ] Planned | 14-06-01 |
 | [TASK-14-07-01](Task-14-07-01.md) | Add draw_list_with_overlays, item_screen_layouts, and F4/F3 hit geometry | Medium | [ ] Planned | 14-06-01 |

@@ -1,3 +1,5 @@
+use crate::catalog::{parse_c_atoi, parse_i32_pair_bytes};
+use crate::{ItemInstance, ItemTemplate};
 use jx2_data::{load_tab_from_vfs, DataError, TabDocument};
 use jx2_vfs::Vfs;
 use std::collections::HashMap;
@@ -5,6 +7,10 @@ use std::collections::HashMap;
 const ITEM_ATTRIBUTE_TABLE_PATH: &str = r"\settings\item\item_attribute.txt";
 const WEAPON_ENHANCE_TABLE_PATH: &str = r"\settings\item\enhance\weapon_enhance.txt";
 const LEGACY_ENHANCE_CAP: u8 = 15;
+const SUB_EFFECT_COUNT: usize = 3;
+const SUB_EFFECT_COL_BASE: usize = 8;
+const SUB_EFFECT_COL_STRIDE: usize = 4;
+const MIN_FULL_ATTRIBUTE_COLS: usize = 30;
 
 /// Errors returned when loading or validating item attribute tables.
 #[derive(Debug, thiserror::Error)]
@@ -31,18 +37,33 @@ pub struct WeaponEnhancementRow {
     pub inter_enhance: i32,
 }
 
+#[derive(Debug, Clone)]
+struct ItemAttributeSubEffect {
+    trigger: i32,
+    key: String,
+    base: i32,
+    step: i32,
+}
+
+#[derive(Debug, Clone)]
+struct ItemAttributeEntry {
+    sub_effects: [Option<ItemAttributeSubEffect>; SUB_EFFECT_COUNT],
+    min_lv: i32,
+    max_lv: i32,
+    is_fixed: bool,
+}
+
 /// Loaded item attribute and weapon enhancement tables.
 #[derive(Debug, Clone)]
 pub struct ItemAttributeTables {
-    #[allow(dead_code)] // Consumed by TASK-14-05-02 attribute resolution.
-    item_attribute: TabDocument,
+    item_attributes: HashMap<u16, ItemAttributeEntry>,
     weapon_enhance: HashMap<u8, WeaponEnhancementRow>,
 }
 
 impl ItemAttributeTables {
     /// Loads item attribute and weapon enhancement tables from the selected VFS (0x0052be72, 0x00560e90).
     pub fn from_vfs(vfs: &Vfs) -> Result<Self, ItemAttributeTableError> {
-        let item_attribute =
+        let item_attr_doc =
             load_tab_from_vfs(vfs, ITEM_ATTRIBUTE_TABLE_PATH).map_err(|source| {
                 ItemAttributeTableError::Table {
                     path: ITEM_ATTRIBUTE_TABLE_PATH,
@@ -56,9 +77,10 @@ impl ItemAttributeTables {
             }
         })?;
 
+        let item_attributes = parse_item_attribute_table(&item_attr_doc)?;
         let weapon_enhance = parse_weapon_enhance_table(&weapon_doc)?;
         Ok(Self {
-            item_attribute,
+            item_attributes,
             weapon_enhance,
         })
     }
@@ -71,6 +93,81 @@ impl ItemAttributeTables {
         }
         self.weapon_enhance.get(&level).copied()
     }
+}
+
+fn parse_item_attribute_table(
+    doc: &TabDocument,
+) -> Result<HashMap<u16, ItemAttributeEntry>, ItemAttributeTableError> {
+    let id_col = require_column(doc, ITEM_ATTRIBUTE_TABLE_PATH, "ID")?;
+    let (level_range_col, is_fixed_col) = if doc.col_count() >= MIN_FULL_ATTRIBUTE_COLS {
+        (Some(doc.col_count() - 2), Some(doc.col_count() - 1))
+    } else {
+        (None, None)
+    };
+    let mut entries = HashMap::with_capacity(doc.row_count());
+
+    for row_idx in 0..doc.row_count() {
+        let Some(id_raw) = doc.get_str(row_idx, id_col).map(str::trim) else {
+            continue;
+        };
+        if id_raw.is_empty() {
+            continue;
+        }
+        let Ok(id_val) = id_raw.parse::<i32>() else {
+            continue;
+        };
+        let Ok(id) = u16::try_from(id_val) else {
+            continue;
+        };
+
+        let (raw_min, raw_max) = level_range_col
+            .and_then(|col| doc.get_str(row_idx, col))
+            .and_then(|s| parse_i32_pair_bytes(s.as_bytes()))
+            .unwrap_or((0, 0));
+        // Clamp matches z_unpacked.exe 0x0052c156..0x0052c1b3.
+        let min_lv = if (1..=7).contains(&raw_min) {
+            raw_min
+        } else {
+            1
+        };
+        let max_lv = raw_max.clamp(7, 100);
+        let is_fixed = is_fixed_col
+            .and_then(|col| doc.get_str(row_idx, col))
+            .map(|s| parse_c_atoi(s.as_bytes()))
+            .is_some_and(|v| v != 0);
+
+        let sub_effects = std::array::from_fn(|k| {
+            let base_col = SUB_EFFECT_COL_BASE + k * SUB_EFFECT_COL_STRIDE;
+            let key = doc.get_str(row_idx, base_col + 2)?.trim();
+            if key.is_empty() {
+                return None;
+            }
+            let trigger = doc
+                .get_str(row_idx, base_col + 1)
+                .map(|s| parse_c_atoi(s.as_bytes()))
+                .unwrap_or(0);
+            let (base, step) = doc
+                .get_str(row_idx, base_col + 3)
+                .and_then(|s| parse_i32_pair_bytes(s.as_bytes()))
+                .unwrap_or((0, 0));
+            Some(ItemAttributeSubEffect {
+                trigger,
+                key: key.to_string(),
+                base,
+                step,
+            })
+        });
+
+        // First-wins matches legacy std::map insertion at 0x0052c02a.
+        entries.entry(id).or_insert(ItemAttributeEntry {
+            sub_effects,
+            min_lv,
+            max_lv,
+            is_fixed,
+        });
+    }
+
+    Ok(entries)
 }
 
 fn require_column(
@@ -230,7 +327,10 @@ pub struct ResolvedItemAffix {
 pub enum EquippedDamage {
     Unknown,
     Disabled,
-    Active { outer: i32, inner: i32 },
+    Active {
+        outer: (i32, i32),
+        inner: (i32, i32),
+    },
 }
 
 /// Aggregated attribute resolution result for an item instance.
@@ -240,4 +340,247 @@ pub struct ResolvedItemAttributes {
     pub enhancement_level: Option<u8>,
     pub affixes: Vec<ResolvedItemAffix>,
     pub equipped_damage: EquippedDamage,
+}
+
+/// Applies iterative compounding weapon enhancement over levels 1..=enhance.min(15) (0x00564070).
+#[must_use]
+pub fn calc_weapon_enhanced_damage(
+    base_min: i32,
+    base_max: i32,
+    enhance: u8,
+    tables: &ItemAttributeTables,
+) -> (i32, i32) {
+    apply_weapon_enhancement_loop(base_min, base_max, enhance, tables, |row| row.out_enhance)
+}
+
+fn calc_weapon_enhanced_pair(
+    base_outer: (i32, i32),
+    base_inner: (i32, i32),
+    enhance: u8,
+    tables: &ItemAttributeTables,
+) -> ((i32, i32), (i32, i32)) {
+    let outer = apply_weapon_enhancement_loop(base_outer.0, base_outer.1, enhance, tables, |row| {
+        row.out_enhance
+    });
+    let inner = apply_weapon_enhancement_loop(base_inner.0, base_inner.1, enhance, tables, |row| {
+        row.inter_enhance
+    });
+    (outer, inner)
+}
+
+fn apply_weapon_enhancement_loop(
+    base_min: i32,
+    base_max: i32,
+    enhance: u8,
+    tables: &ItemAttributeTables,
+    pct_fn: impl Fn(WeaponEnhancementRow) -> i32,
+) -> (i32, i32) {
+    let mut lo = base_min;
+    let mut hi = base_max;
+    for lv in 1..=enhance.min(LEGACY_ENHANCE_CAP) {
+        let Some(row) = tables.weapon_enhancement(lv) else {
+            break;
+        };
+        let pct = pct_fn(row);
+        if hi > 0 {
+            let add_hi = (pct * hi) / 100;
+            hi += if add_hi > 0 { add_hi } else { 1 };
+        }
+        if lo > 0 {
+            let add_lo = (pct * lo) / 100;
+            lo += if add_lo > 0 { add_lo } else { 1 };
+        }
+    }
+    (lo, hi)
+}
+
+// See docs/evidence/item-attributes-and-durability.md (Shiina.dll!g_Random at 0x100da750).
+struct ShiinaRng {
+    seed: u32,
+}
+
+impl ShiinaRng {
+    fn new(seed: u32) -> Self {
+        Self { seed }
+    }
+
+    fn next(&mut self, max_val: u32) -> u32 {
+        if max_val == 0 {
+            return 0;
+        }
+        self.seed = self.seed.wrapping_mul(0x0f25).wrapping_add(0x7385);
+        self.seed % max_val
+    }
+}
+
+fn eval_curve(base: i32, step: i32, min_lv: i32, lv: i32) -> i32 {
+    if lv < min_lv {
+        0
+    } else {
+        base + (lv - min_lv) * step
+    }
+}
+
+fn compute_affix_value(
+    sub: &ItemAttributeSubEffect,
+    min_lv: i32,
+    is_fixed: bool,
+    magic_level: i32,
+    rng: &mut ShiinaRng,
+) -> i32 {
+    let hi = eval_curve(sub.base, sub.step, min_lv, magic_level);
+    let lo = if magic_level <= 1 {
+        hi / 2
+    } else {
+        eval_curve(sub.base, sub.step, min_lv, magic_level - 1)
+    };
+    if is_fixed {
+        (hi / 10).max(1)
+    } else {
+        let max_val = u32::try_from(hi.saturating_sub(lo)).unwrap_or(0);
+        let r = rng.next(max_val) as i32;
+        ((lo + r) / 10 + 1).max(1)
+    }
+}
+
+fn resolve_affix_state(
+    context: ItemAttributeContext,
+    condition: DurabilityCondition,
+    trigger: i32,
+) -> ItemAffixState {
+    if !context.equipped || condition == DurabilityCondition::Broken {
+        ItemAffixState::Inactive
+    } else if trigger == 0 || context.trigger_active == Some(true) {
+        ItemAffixState::Active
+    } else if context.trigger_active.is_none() {
+        ItemAffixState::Unknown
+    } else {
+        ItemAffixState::Inactive
+    }
+}
+
+fn read_u16_le(fields: &[u8], offset: usize) -> u16 {
+    u16::from_le_bytes([fields[offset], fields[offset + 1]])
+}
+
+fn read_u32_le(fields: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes([
+        fields[offset],
+        fields[offset + 1],
+        fields[offset + 2],
+        fields[offset + 3],
+    ])
+}
+
+/// Resolves verified item durability, enhancement, affixes, and weapon damage (0x00503af0).
+#[must_use]
+pub fn resolve_item_attributes(
+    tables: &ItemAttributeTables,
+    template: Option<&ItemTemplate>,
+    item: &ItemInstance,
+    context: ItemAttributeContext,
+) -> ResolvedItemAttributes {
+    let Some(details) = &item.details else {
+        return ResolvedItemAttributes {
+            durability: ItemDurability::Unknown,
+            enhancement_level: None,
+            affixes: Vec::new(),
+            equipped_damage: if context.equipped {
+                EquippedDamage::Unknown
+            } else {
+                EquippedDamage::Disabled
+            },
+        };
+    };
+
+    let fields = &details.fields;
+    let flags = read_u32_le(fields, 0x15);
+    let identified = (flags & 0x1) != 0;
+    let enhance = fields[0x19];
+    let enhancement_level = if identified && enhance > 0 {
+        Some(enhance)
+    } else {
+        None
+    };
+
+    let (durability, condition) = if item.key.genre == 0 {
+        let maximum = read_u16_le(fields, 0x1a);
+        let current = read_u16_le(fields, 0x1c);
+        let condition = if current == 0 && item.key.detail != 0x6b && item.key.detail != 0x70 {
+            DurabilityCondition::Broken
+        } else {
+            DurabilityCondition::Serviceable
+        };
+        (
+            ItemDurability::Known {
+                current,
+                maximum,
+                condition,
+            },
+            condition,
+        )
+    } else {
+        (ItemDurability::Unknown, DurabilityCondition::Serviceable)
+    };
+
+    let mut affixes = Vec::new();
+    if identified {
+        for i in 0..3 {
+            let raw_id = read_u16_le(fields, 0x09 + i * 2);
+            let raw_lv = read_u16_le(fields, 0x0f + i * 2);
+            let magic_id = raw_id & 0x3fff;
+            if magic_id == 0 || magic_id == 0x3fff {
+                continue;
+            }
+            let Some(entry) = tables.item_attributes.get(&magic_id) else {
+                continue;
+            };
+            let magic_level = i32::from(raw_lv >> 11);
+            if magic_level < 1 || magic_level > entry.max_lv {
+                continue;
+            }
+            let magic_value_seed = u32::from(raw_lv & 0x7ff);
+            let mut rng = ShiinaRng::new(magic_value_seed);
+
+            for sub in entry.sub_effects.iter().flatten() {
+                let value =
+                    compute_affix_value(sub, entry.min_lv, entry.is_fixed, magic_level, &mut rng);
+                let state = resolve_affix_state(context, condition, sub.trigger);
+                affixes.push(ResolvedItemAffix {
+                    name: sub.key.clone(),
+                    value,
+                    state,
+                });
+            }
+        }
+    }
+
+    let base_damage = template.and_then(|t| match (t.outer_damage(), t.inner_damage()) {
+        (None, None) => None,
+        (outer, inner) => Some((outer.unwrap_or((0, 0)), inner.unwrap_or((0, 0)))),
+    });
+
+    let equipped_damage = if !context.equipped
+        || condition == DurabilityCondition::Broken
+        || !(item.key.genre == 0 && item.key.detail < 15)
+    {
+        EquippedDamage::Disabled
+    } else if let Some((base_outer, base_inner)) = base_damage {
+        let (outer, inner) = calc_weapon_enhanced_pair(
+            base_outer,
+            base_inner,
+            enhancement_level.unwrap_or(0),
+            tables,
+        );
+        EquippedDamage::Active { outer, inner }
+    } else {
+        EquippedDamage::Unknown
+    };
+
+    ResolvedItemAttributes {
+        durability,
+        enhancement_level,
+        affixes,
+        equipped_damage,
+    }
 }

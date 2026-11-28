@@ -4,9 +4,9 @@ mod equipment;
 mod inventory;
 
 pub use attributes::{
-    DurabilityCondition, EquippedDamage, ItemAffixState, ItemAttributeContext,
-    ItemAttributeTableError, ItemAttributeTables, ItemDurability, ResolvedItemAffix,
-    ResolvedItemAttributes, WeaponEnhancementRow,
+    calc_weapon_enhanced_damage, resolve_item_attributes, DurabilityCondition, EquippedDamage,
+    ItemAffixState, ItemAttributeContext, ItemAttributeTableError, ItemAttributeTables,
+    ItemDurability, ResolvedItemAffix, ResolvedItemAttributes, WeaponEnhancementRow,
 };
 pub use catalog::{ItemCatalog, ItemCatalogError, ItemKey, ItemTemplate};
 pub use equipment::{

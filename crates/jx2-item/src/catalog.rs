@@ -68,6 +68,8 @@ pub struct ItemTemplate {
     durability: Option<i32>,
     required_level: Option<i32>,
     stack_cap: Option<u16>,
+    outer_damage: Option<(i32, i32)>,
+    inner_damage: Option<(i32, i32)>,
     resource_path: Option<Vec<u8>>,
 }
 
@@ -100,6 +102,16 @@ impl ItemTemplate {
     #[must_use]
     pub fn stack_cap(&self) -> Option<u16> {
         self.stack_cap
+    }
+
+    #[must_use]
+    pub fn outer_damage(&self) -> Option<(i32, i32)> {
+        self.outer_damage
+    }
+
+    #[must_use]
+    pub fn inner_damage(&self) -> Option<(i32, i32)> {
+        self.inner_damage
     }
 
     #[must_use]
@@ -207,6 +219,15 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
             _ => (None, None, None),
         };
 
+        let (outer_damage, inner_damage) = if genre == 0 && detail < 15 {
+            (
+                parse_optional_range(cols.get(9).copied()),
+                parse_optional_range(cols.get(10).copied()),
+            )
+        } else {
+            (None, None)
+        };
+
         let resource_path = cols
             .get(18)
             .copied()
@@ -222,17 +243,36 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
                 durability,
                 required_level,
                 stack_cap,
+                outer_damage,
+                inner_damage,
                 resource_path,
             },
         );
     }
 }
 
+fn parse_optional_range(cell: Option<&[u8]>) -> Option<(i32, i32)> {
+    parse_i32_pair_bytes(cell?)
+}
+
 fn parse_optional_int(cell: Option<&[u8]>) -> Option<i32> {
     cell.filter(|c| !c.is_empty()).map(parse_c_atoi)
 }
 
-fn parse_c_atoi(bytes: &[u8]) -> i32 {
+pub(crate) fn parse_i32_pair_bytes(bytes: &[u8]) -> Option<(i32, i32)> {
+    let raw = bytes.trim_ascii();
+    if raw.is_empty() {
+        return None;
+    }
+    if let Some(pos) = raw.iter().position(|&b| b == b';') {
+        Some((parse_c_atoi(&raw[..pos]), parse_c_atoi(&raw[pos + 1..])))
+    } else {
+        let val = parse_c_atoi(raw);
+        Some((val, val))
+    }
+}
+
+pub(crate) fn parse_c_atoi(bytes: &[u8]) -> i32 {
     let mut idx = 0;
     while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
         idx += 1;
