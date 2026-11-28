@@ -1,7 +1,13 @@
+mod attributes;
 mod catalog;
 mod equipment;
 mod inventory;
 
+pub use attributes::{
+    DurabilityCondition, EquippedDamage, ItemAffixState, ItemAttributeContext,
+    ItemAttributeTableError, ItemAttributeTables, ItemDurability, ResolvedItemAffix,
+    ResolvedItemAttributes, WeaponEnhancementRow,
+};
 pub use catalog::{ItemCatalog, ItemCatalogError, ItemKey, ItemTemplate};
 pub use equipment::{
     default_slot, slot_accepts_item, EquipRequestDecision, EquipRequirements, EquipmentSlot,
