@@ -1,4 +1,5 @@
 pub mod bishop_session;
+pub mod game_transport;
 pub mod host;
 pub mod login;
 mod minimap;

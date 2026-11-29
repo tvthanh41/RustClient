@@ -17,7 +17,7 @@ jx2-text = { path = "../jx2-text" }
 jx2-ui = { path = "../jx2-ui" }
 jx2-vfs = { path = "../jx2-vfs" }
 jx2-world = { path = "../jx2-world" }
-tokio = { version = "1.41", features = ["net", "rt", "rt-multi-thread", "sync", "time", "io-util"] }
+tokio = { version = "1.41", features = ["macros", "net", "rt", "rt-multi-thread", "sync", "time", "io-util"] }
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 wgpu = "30.0.1"
 
