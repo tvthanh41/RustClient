@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 40 | 34 | 0 | 6 |
+| 40 | 35 | 0 | 5 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -40,7 +40,7 @@
 | [TASK-15-17-03](Task-15-17-03.md) | Wire `KUiTeamManage` Party screen and `P` hotkey in `ScreenHost` | [x] Completed | [TASK-15-17-02](Task-15-17-02.md) |
 | [TASK-15-17-04](Task-15-17-04.md) | Rename `S2C 0x48`, raise `S2C 0x62` framing cap, and add Guild codecs | [x] Completed | [TASK-15-17](Task-15-17.md) |
 | [TASK-15-17-05](Task-15-17-05.md) | Store Guild identity on `WorldEntity`, add `GuildStore`, and wire `GameSession` | [x] Completed | [TASK-15-17-04](Task-15-17-04.md), [TASK-15-17-02](Task-15-17-02.md) |
-| [TASK-15-17-06](Task-15-17-06.md) | Add Guild overview screen and unsupported-action gating in `ScreenHost` | [ ] Planned | [TASK-15-17-05](Task-15-17-05.md), [TASK-15-17-03](Task-15-17-03.md) |
+| [TASK-15-17-06](Task-15-17-06.md) | Add Guild overview screen and unsupported-action gating in `ScreenHost` | [x] Completed | [TASK-15-17-05](Task-15-17-05.md), [TASK-15-17-03](Task-15-17-03.md) |
 | [TASK-15-18](Task-15-18.md) | Establish the trade and stall screen contracts *(RE)* | [ ] Planned | — |
 | [TASK-15-19](Task-15-19.md) | Establish the storage and merchant screen contracts *(RE)* | [ ] Planned | — |
 | [TASK-15-20](Task-15-20.md) | Map legacy screen reachability and layout coverage *(RE)* | [ ] Planned | — |

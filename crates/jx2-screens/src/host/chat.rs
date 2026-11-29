@@ -19,6 +19,8 @@ const LINE_HEIGHT: i32 = 16;
 const TAB_BAR_Y_OFFSET: i32 = 6;
 const TAB_BAR_HEIGHT: i32 = 20;
 const TAB_GAP: i32 = 4;
+const GUILD_CHIP_WIDTH: i32 = 64;
+const GUILD_CHIP_RIGHT_MARGIN: i32 = 8;
 const LOG_Y_OFFSET: i32 = 30;
 const BANNER_Y_OFFSET: i32 = 112;
 const CHIP_X_OFFSET: i32 = 8;
@@ -174,7 +176,7 @@ fn channel_tab_rects<'a>(
     let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
     let mut x = root.x + 8;
     let y = root.y + TAB_BAR_Y_OFFSET;
-    let max_right = root.x + root.width - 8;
+    let max_right = root.x + root.width - GUILD_CHIP_RIGHT_MARGIN - GUILD_CHIP_WIDTH - TAB_GAP;
     let mut tabs = Vec::with_capacity(view.channels.len());
 
     for channel in &view.channels {
@@ -438,6 +440,63 @@ pub(crate) fn draw_chat_overlay(
             chip_clip,
         );
     }
+
+    if let Some((guild_rect, guild_clip)) = guild_toggle_chip_rect(root.absolute, viewport) {
+        let guild_clip = guild_clip.intersect(&panel_clip);
+        if !guild_clip.is_empty() {
+            append_solid_box(
+                part,
+                screen.root,
+                guild_rect,
+                [36, 48, 66, 230],
+                [110, 128, 154, 255],
+                guild_clip,
+            );
+            push_text(
+                part,
+                screen.root,
+                Arc::from("[GUILD]"),
+                [240, 240, 240],
+                guild_rect,
+                guild_clip,
+            );
+        }
+    }
+}
+
+fn guild_toggle_chip_rect(root: RectI, viewport: (i32, i32)) -> Option<(RectI, RectI)> {
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let rect = RectI::new(
+        root.x + root.width - GUILD_CHIP_RIGHT_MARGIN - GUILD_CHIP_WIDTH,
+        root.y + TAB_BAR_Y_OFFSET,
+        GUILD_CHIP_WIDTH,
+        TAB_BAR_HEIGHT,
+    );
+    let scissor = rect.intersect(&root).intersect(&viewport_rect);
+    (!scissor.is_empty()).then_some((rect, scissor))
+}
+
+/// Returns `true` when `cursor` hits the `[GUILD]` toggle chip on the top-most unblocked chat panel.
+pub(crate) fn hit_guild_toggle_chip(shell: &DawnUiShell, cursor: PointI) -> bool {
+    let Some(screen) = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|screen| screen.tree.hit_test(cursor).is_some())
+    else {
+        return false;
+    };
+    if screen.hash != CHAT_PANEL_HASH || !shell.accepts_input(screen.id) {
+        return false;
+    }
+    let Some(root) = screen.tree.widget(screen.root) else {
+        return false;
+    };
+    if root.flags.contains(WidgetFlags::HIDDEN) {
+        return false;
+    }
+    guild_toggle_chip_rect(root.absolute, shell.viewport())
+        .is_some_and(|(_, scissor)| scissor.contains(cursor))
 }
 
 /// Returns `Some(channel_id)` when `cursor` hits a channel tab on the top-most unblocked chat panel.

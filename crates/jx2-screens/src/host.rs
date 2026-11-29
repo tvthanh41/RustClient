@@ -1,4 +1,5 @@
 mod chat;
+mod guild;
 mod party;
 mod quest_log;
 mod skill_screen;
@@ -173,6 +174,7 @@ pub fn world_item_layouts() -> Vec<LayoutDoc> {
         quest_log::quest_log_layout(),
         chat::chat_panel_layout(),
         party::party_panel_layout(),
+        guild::guild_panel_layout(),
     ]
 }
 
@@ -186,6 +188,7 @@ struct WorldItems {
     quest_ui: quest_log::QuestLogUiState,
     chat_ui: chat::ChatUiState,
     party_ui: party::PartyUiState,
+    guild_ui: guild::GuildUiState,
     world_map: crate::world_map::WorldMapOverlay,
 }
 
@@ -254,6 +257,30 @@ fn toggle_normal_screen(shell: &mut DawnUiShell, hash: u32, result: &mut ShellRe
         result.consumed = true;
         result.redraw = true;
     }
+}
+
+fn toggle_guild_panel_inner(
+    shell: &mut DawnUiShell,
+    world: &mut WorldItems,
+    result: &mut ShellResult,
+) -> bool {
+    toggle_normal_screen(shell, guild::GUILD_PANEL_HASH, result);
+    if result.opened == Some(guild::GUILD_PANEL_HASH)
+        || result.closed == Some(guild::GUILD_PANEL_HASH)
+    {
+        world.guild_ui = guild::GuildUiState::default();
+        if result.opened == Some(guild::GUILD_PANEL_HASH) {
+            guild::sync_guild_edit_visibility(
+                shell,
+                matches!(
+                    world.session.guild_view(),
+                    jx2_social::GuildPanelView::MemberSummary { .. }
+                ),
+            );
+        }
+        return true;
+    }
+    false
 }
 
 fn return_to_login_on_disconnect(shell: &mut DawnUiShell, login: &mut LoginState, message: &str) {
@@ -410,9 +437,21 @@ impl ScreenHost {
             quest_ui: quest_log::QuestLogUiState::default(),
             chat_ui: chat::ChatUiState::default(),
             party_ui: party::PartyUiState::default(),
+            guild_ui: guild::GuildUiState::default(),
             world_map: crate::world_map::WorldMapOverlay::default(),
         });
         Ok(())
+    }
+
+    pub fn toggle_guild_panel(&mut self) -> bool {
+        let Some(world) = self.world.as_mut() else {
+            return false;
+        };
+        if self.shell.has_modal() {
+            return false;
+        }
+        let mut result = ShellResult::default();
+        toggle_guild_panel_inner(&mut self.shell, world, &mut result)
     }
 
     pub fn world_session_mut(&mut self) -> Option<&mut GameSession> {
@@ -540,6 +579,16 @@ impl ScreenHost {
         | InputEvent::MouseUp { logical, .. } = event
         {
             self.last_cursor = PointI::from(*logical);
+        }
+
+        if let Some(world) = self.world.as_ref() {
+            guild::sync_guild_edit_visibility(
+                &mut self.shell,
+                matches!(
+                    world.session.guild_view(),
+                    jx2_social::GuildPanelView::MemberSummary { .. }
+                ),
+            );
         }
 
         let modifiers = self.input.state().modifiers();
@@ -1102,6 +1151,11 @@ impl ScreenHost {
             {
                 world.party_ui = party::PartyUiState::default();
             }
+            if result.closed == Some(guild::GUILD_PANEL_HASH)
+                || result.opened == Some(guild::GUILD_PANEL_HASH)
+            {
+                world.guild_ui = guild::GuildUiState::default();
+            }
             if let InputEvent::MouseWheel { delta_y, .. } = event {
                 if skill_screen::handle_f5_scroll(
                     &self.shell,
@@ -1194,31 +1248,104 @@ impl ScreenHost {
                                 result.consumed = true;
                                 result.redraw = true;
                             } else if !self.shell.has_modal() {
-                                let party_view = world.session.party_view();
-                                if let Some(outcome) = party::handle_party_click(
-                                    &self.shell,
-                                    &party_view,
-                                    self.last_cursor,
-                                    &mut world.party_ui,
-                                ) {
-                                    if let party::PartyClickOutcome::Action(req) = outcome {
-                                        if !self.game_transport.is_connected() {
-                                            world.party_ui.status_banner =
-                                                Some(party::format_party_error(
-                                                    jx2_social::PartyActionError::Disconnected,
-                                                ));
-                                        } else {
-                                            match world.session.request_party_action(req) {
-                                                Ok(_) => world.party_ui.status_banner = None,
-                                                Err(err) => {
-                                                    world.party_ui.status_banner =
-                                                        Some(party::format_party_error(err));
+                                if chat::hit_guild_toggle_chip(&self.shell, self.last_cursor) {
+                                    let _ = toggle_guild_panel_inner(
+                                        &mut self.shell,
+                                        world,
+                                        &mut result,
+                                    );
+                                } else {
+                                    let party_view = world.session.party_view();
+                                    if let Some(outcome) = party::handle_party_click(
+                                        &self.shell,
+                                        &party_view,
+                                        self.last_cursor,
+                                        &mut world.party_ui,
+                                    ) {
+                                        if let party::PartyClickOutcome::Action(req) = outcome {
+                                            if !self.game_transport.is_connected() {
+                                                world.party_ui.status_banner =
+                                                    Some(party::format_party_error(
+                                                        jx2_social::PartyActionError::Disconnected,
+                                                    ));
+                                            } else {
+                                                match world.session.request_party_action(req) {
+                                                    Ok(_) => world.party_ui.status_banner = None,
+                                                    Err(err) => {
+                                                        world.party_ui.status_banner =
+                                                            Some(party::format_party_error(err));
+                                                    }
                                                 }
                                             }
                                         }
+                                        result.consumed = true;
+                                        result.redraw = true;
+                                    } else {
+                                        let guild_view = world.session.guild_view();
+                                        if let Some(req) = guild::handle_guild_click(
+                                            &self.shell,
+                                            &guild_view,
+                                            self.last_cursor,
+                                        ) {
+                                            if let jx2_social::GuildActionRequest::Unsupported {
+                                                ..
+                                            } = req
+                                            {
+                                                if let Err(err) =
+                                                    world.session.request_guild_action(req)
+                                                {
+                                                    world.guild_ui.status_banner =
+                                                        Some(guild::format_guild_error(err));
+                                                }
+                                            } else if !self.game_transport.is_connected() {
+                                                world.guild_ui.status_banner =
+                                                    Some(guild::format_guild_error(
+                                                        jx2_social::GuildActionError::Disconnected,
+                                                    ));
+                                            } else {
+                                                let clear_widget = match &req {
+                                                    jx2_social::GuildActionRequest::KickMember {
+                                                        ..
+                                                    } => Some(guild::GUILD_KICK_INPUT),
+                                                    jx2_social::GuildActionRequest::UpdateRule {
+                                                        ..
+                                                    } => Some(guild::GUILD_RULE_INPUT),
+                                                    jx2_social::GuildActionRequest::PostNotice {
+                                                        ..
+                                                    } => Some(guild::GUILD_NOTICE_INPUT),
+                                                    _ => None,
+                                                };
+                                                match world.session.request_guild_action(req) {
+                                                    Ok(_) => {
+                                                        world.guild_ui.status_banner = None;
+                                                        if let Some(widget_name) = clear_widget {
+                                                            if let Some(screen) = self
+                                                                .shell
+                                                                .screens_mut()
+                                                                .iter_mut()
+                                                                .find(|s| {
+                                                                    s.hash
+                                                                        == guild::GUILD_PANEL_HASH
+                                                                })
+                                                            {
+                                                                if let Some(id) =
+                                                                    screen.tree.find(widget_name)
+                                                                {
+                                                                    screen.clear_edit(id);
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                    Err(err) => {
+                                                        world.guild_ui.status_banner =
+                                                            Some(guild::format_guild_error(err));
+                                                    }
+                                                }
+                                            }
+                                            result.consumed = true;
+                                            result.redraw = true;
+                                        }
                                     }
-                                    result.consumed = true;
-                                    result.redraw = true;
                                 }
                             }
                         }
@@ -1629,6 +1756,16 @@ impl ScreenHost {
                 }
             }
         }
+
+        if let Some(world) = self.world.as_ref() {
+            guild::sync_guild_edit_visibility(
+                &mut self.shell,
+                matches!(
+                    world.session.guild_view(),
+                    jx2_social::GuildPanelView::MemberSummary { .. }
+                ),
+            );
+        }
     }
 
     pub fn draw_list(&self, now_ms: u32, metrics: &dyn TextMetrics) -> DrawList {
@@ -1645,6 +1782,12 @@ impl ScreenHost {
                 .iter()
                 .any(|s| s.hash == party::PARTY_PANEL_HASH)
                 .then(|| world.session.party_view());
+            let guild_view = self
+                .shell
+                .screens()
+                .iter()
+                .any(|s| s.hash == guild::GUILD_PANEL_HASH)
+                .then(|| world.session.guild_view());
             let shell_list = world.controller.draw_list_with_screen_overlay(
                 &self.shell,
                 &world.session,
@@ -1678,6 +1821,16 @@ impl ScreenHost {
                                 viewport,
                                 party_view,
                                 &world.party_ui,
+                            );
+                        }
+                    } else if screen.hash == guild::GUILD_PANEL_HASH {
+                        if let Some(guild_view) = guild_view.as_ref() {
+                            guild::draw_guild_overlay(
+                                screen,
+                                part,
+                                viewport,
+                                guild_view,
+                                &world.guild_ui,
                             );
                         }
                     } else if screen.hash == OPTIONS_SCREEN_HASH {
