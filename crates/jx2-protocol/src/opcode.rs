@@ -569,7 +569,7 @@ pub enum S2cOpcode {
     OpenSaleBoxSync = 0x43,
     ItemDurabilitySync = 0x44,
     PlayerRankSync = 0x45,
-    TongSync = 0x48,
+    TradeStateSync = 0x48,
     CombatStatusShort = 0x4d,
     SyncTaskValue = 0x50,
     TaskProgressText = 0x51,
@@ -677,9 +677,8 @@ impl S2cOpcode {
             Self::OpenSaleBoxSync => PacketLengthSpec::Fixed(21),
             Self::ItemDurabilitySync => PacketLengthSpec::Fixed(9),
             Self::PlayerRankSync => PacketLengthSpec::Fixed(6),
-            // Verified in z_unpacked.exe g_nProtocolSize[0x48] = 5 (VA 0x008F76AC); handler 0x4e2630 -> 0x5531e0.
-            // TODO(FEAT-11-04A): Audit 0x48 payload and enum naming in tong feature.
-            Self::TongSync => PacketLengthSpec::Fixed(5),
+            // g_nProtocolSize[0x48] = 5 (0x008f76ac); KPlayerTrade 0x004e2630 -> KUiTrade, not Guild.
+            Self::TradeStateSync => PacketLengthSpec::Fixed(5),
             Self::CombatStatusShort => PacketLengthSpec::Fixed(7),
             // g_nProtocolSize[0x50] = 9 (VA 0x008f76cc); handler 0x004ebe00.
             Self::SyncTaskValue => PacketLengthSpec::Fixed(9),
@@ -695,10 +694,10 @@ impl S2cOpcode {
             Self::NotifyBig => PacketLengthSpec::Fixed(25),
             Self::NpcWalkSync => PacketLengthSpec::Fixed(14),
             Self::NpcRunSync => PacketLengthSpec::Fixed(14),
-            // g_nProtocolSize[0x62] = -1 (0x008f7714); KTongHandler 0x00481be0.
+            // g_nProtocolSize[0x62] = -1 (0x008f7714); KTongHandler 0x00481be0; max_size >= 8192 for S2C 0x62 sub 0x34 (5,210 B).
             Self::NewTongHandler => PacketLengthSpec::VariableU32AtOffset1 {
                 min_size: 6,
-                max_size: 4096,
+                max_size: 8192,
             },
             Self::NpcStandSync => PacketLengthSpec::Fixed(10),
             Self::NpcAttackSync => PacketLengthSpec::Fixed(18),
@@ -779,7 +778,7 @@ impl S2cOpcode {
             Self::OpenSaleBoxSync => "S2C_OpenSaleBoxSync",
             Self::ItemDurabilitySync => "S2C_ItemDurabilitySync",
             Self::PlayerRankSync => "S2C_PlayerRankSync",
-            Self::TongSync => "S2C_TongSync",
+            Self::TradeStateSync => "S2C_TradeStateSync",
             Self::CombatStatusShort => "S2C_CombatStatusShort",
             Self::SyncTaskValue => "S2C_SyncTaskValue",
             Self::TaskProgressText => "S2C_TaskProgressText",
@@ -852,7 +851,7 @@ impl TryFrom<u8> for S2cOpcode {
             0x43 => Ok(Self::OpenSaleBoxSync),
             0x44 => Ok(Self::ItemDurabilitySync),
             0x45 => Ok(Self::PlayerRankSync),
-            0x48 => Ok(Self::TongSync),
+            0x48 => Ok(Self::TradeStateSync),
             0x4d => Ok(Self::CombatStatusShort),
             0x50 => Ok(Self::SyncTaskValue),
             0x51 => Ok(Self::TaskProgressText),

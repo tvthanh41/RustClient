@@ -1,7 +1,8 @@
 use bytes::Bytes;
 
 use crate::chat::{
-    C2sExtendChat, C2sTongChatSend, S2cChatChannel, S2cDynChannelSync, S2cNewTongHandler,
+    C2sExtendChat, C2sNewTongHandler, C2sTongChatSend, S2cChatChannel, S2cDynChannelSync,
+    S2cNewTongHandler,
 };
 use crate::codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 use crate::combat::{
@@ -230,6 +231,7 @@ pub enum ClientPacket {
     Notify(C2sNotifyEnvelope),
     ExtendChat(C2sExtendChat),
     TongChatSend(C2sTongChatSend),
+    NewTongHandler(C2sNewTongHandler),
     /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
     RawUnknown {
         opcode: u8,
@@ -256,6 +258,7 @@ impl ClientPacket {
             Self::Notify(p) => p.opcode(),
             Self::ExtendChat(p) => p.opcode(),
             Self::TongChatSend(p) => p.opcode(),
+            Self::NewTongHandler(p) => p.opcode(),
             Self::RawUnknown { opcode, .. } => *opcode,
         }
     }
@@ -279,6 +282,7 @@ impl EncodePacket for ClientPacket {
             Self::Notify(p) => p.encode(writer),
             Self::ExtendChat(p) => p.encode(writer),
             Self::TongChatSend(p) => p.encode(writer),
+            Self::NewTongHandler(p) => p.encode(writer),
             Self::RawUnknown { opcode, payload } => {
                 writer.write_u8(*opcode);
                 writer.write_bytes(payload);
@@ -566,6 +570,20 @@ impl ProtocolDispatcher {
             }
             Ok(C2sOpcode::NewTongHandler) if raw.get(5) == Some(&C2sTongChatSend::SUB_OPCODE) => {
                 C2sTongChatSend::decode(&mut reader).map(ClientPacket::TongChatSend)
+            }
+            Ok(C2sOpcode::NewTongHandler)
+                if matches!(
+                    raw.get(5).copied(),
+                    Some(
+                        C2sNewTongHandler::KICK_MEMBER_SUB
+                            | C2sNewTongHandler::LEAVE_GUILD_SUB
+                            | C2sNewTongHandler::UPDATE_RULE_SUB
+                            | C2sNewTongHandler::POST_NOTICE_SUB
+                            | C2sNewTongHandler::REFRESH_BASE_INFO_SUB
+                    )
+                ) =>
+            {
+                C2sNewTongHandler::decode(&mut reader).map(ClientPacket::NewTongHandler)
             }
             Ok(_) => {
                 self.stats.unknown_c2s_opcodes += 1;

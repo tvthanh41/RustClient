@@ -225,20 +225,18 @@ impl ChatStore {
     }
 
     pub fn apply_tong_handler(&mut self, pkt: &S2cNewTongHandler) {
-        match pkt {
-            S2cNewTongHandler::ChatArrival {
-                sender, message, ..
-            } => {
-                self.push_message(
-                    ChatMessageSource::Channel {
-                        channel_id: TONG_CHANNEL_ID,
-                        sender: sender.clone(),
-                        succeeded: true,
-                    },
-                    message.clone(),
-                );
-            }
-            S2cNewTongHandler::UnknownSub { .. } => {}
+        if let S2cNewTongHandler::ChatArrival {
+            sender, message, ..
+        } = pkt
+        {
+            self.push_message(
+                ChatMessageSource::Channel {
+                    channel_id: TONG_CHANNEL_ID,
+                    sender: sender.clone(),
+                    succeeded: true,
+                },
+                message.clone(),
+            );
         }
     }
 

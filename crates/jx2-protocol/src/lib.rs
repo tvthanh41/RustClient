@@ -33,7 +33,8 @@ pub use bishop::{
     BISHOP_ROLE_ENTRY_SIZE, BISHOP_ROLE_LIST_HEADER_SIZE, BISHOP_ROLE_NAME_SIZE,
 };
 pub use chat::{
-    C2sExtendChat, C2sTongChatSend, S2cChatChannel, S2cDynChannelSync, S2cNewTongHandler,
+    C2sExtendChat, C2sNewTongHandler, C2sTongChatSend, S2cChatChannel, S2cDynChannelSync,
+    S2cNewTongHandler, S2cTongBaseInfo,
 };
 pub use codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 pub use combat::{

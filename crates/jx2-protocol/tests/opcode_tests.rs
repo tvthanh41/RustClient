@@ -347,7 +347,7 @@ fn test_opcode_specs() {
         }
     );
     assert_eq!(
-        S2cOpcode::TongSync.length_spec(),
+        S2cOpcode::TradeStateSync.length_spec(),
         PacketLengthSpec::Fixed(5)
     );
     assert_eq!(
