@@ -1,8 +1,10 @@
 mod skill_screen;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use crate::bishop_session::{BishopEvent, BishopSession, RealmEntry};
+use crate::game_transport::{GameServerTransport, GameTransportEvent};
 use crate::login::{
     login_layout, LoginScreen, LOGIN_SCREEN_HASH, SCRIPT_LOGIN_SUBMIT, SCRIPT_REALM_NEXT,
     SCRIPT_REALM_PREV,
@@ -20,6 +22,7 @@ use jx2_item::{
     ROOM_BAG,
 };
 use jx2_protocol::bishop::BishopEnterGameInfo;
+use jx2_protocol::ProtocolDispatcher;
 use jx2_render::IsometricCamera;
 use jx2_text::{
     font::{AsfAlphaMode, AsfFont, FontSet},
@@ -32,6 +35,7 @@ use jx2_ui::{
     DRAG_THRESHOLD,
 };
 use jx2_vfs::Vfs;
+use jx2_world::WorldSimulation;
 use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::PhysicalKey;
 
@@ -142,11 +146,21 @@ struct LoginState {
     pending_enter_info: Option<BishopEnterGameInfo>,
 }
 
+#[derive(Clone)]
+pub struct WorldBootstrap {
+    pub vfs: Arc<Vfs>,
+    pub tables: Option<ItemAttributeTables>,
+}
+
 pub struct ScreenHost {
     shell: DawnUiShell,
     input: InputPipeline,
     last_cursor: PointI,
     world: Option<WorldItems>,
+    world_bootstrap: Option<WorldBootstrap>,
+    // Drop transport before login so TCP tasks abort before BishopSession's Runtime shuts down.
+    game_transport: GameServerTransport,
+    protocol_dispatcher: ProtocolDispatcher,
     login: Option<LoginState>,
 }
 
@@ -160,6 +174,9 @@ impl ScreenHost {
             input,
             last_cursor: PointI::new(0, 0),
             world: None,
+            world_bootstrap: None,
+            game_transport: GameServerTransport::new(),
+            protocol_dispatcher: ProtocolDispatcher::new(),
             login: None,
         }
     }
@@ -203,6 +220,17 @@ impl ScreenHost {
         self.login
             .as_mut()
             .and_then(|login| login.pending_enter_info.take())
+    }
+
+    pub fn set_world_bootstrap(&mut self, bootstrap: WorldBootstrap) {
+        self.world_bootstrap = Some(bootstrap);
+    }
+
+    pub fn disconnect_active_sessions(&mut self) {
+        self.game_transport.disconnect();
+        if let Some(login) = self.login.as_mut() {
+            login.bishop.disconnect();
+        }
     }
 
     pub fn attach_world_items(
@@ -786,8 +814,16 @@ impl ScreenHost {
                             }
                         }
                         BishopEvent::EnterGameInfo { info, .. } => {
-                            login.pending_enter_info = Some(info);
-                            login.role_select.on_enter_succeeded();
+                            login.pending_enter_info = Some(info.clone());
+                            if self.world_bootstrap.is_none() {
+                                login
+                                    .role_select
+                                    .on_enter_failed("WORLD DATA NOT CONFIGURED");
+                            } else if let Err(err) =
+                                self.game_transport.connect(login.bishop.runtime(), &info)
+                            {
+                                login.role_select.on_enter_failed(&err.to_string());
+                            }
                         }
                         BishopEvent::EnterGameFailed { message, .. } => {
                             let has_live_link = login.bishop.has_live_link();
@@ -840,6 +876,104 @@ impl ScreenHost {
                 }
             }
         }
+
+        for event in self.game_transport.poll() {
+            match event {
+                GameTransportEvent::Failed { message, .. } => {
+                    if let Some(login) = self.login.as_mut() {
+                        login.role_select.on_enter_failed(&message);
+                        if let Some(screen) = self
+                            .shell
+                            .screens_mut()
+                            .iter_mut()
+                            .find(|s| s.hash == ROLE_SELECT_HASH)
+                        {
+                            login.role_select.sync_widgets(screen);
+                        }
+                    }
+                }
+                GameTransportEvent::Connected {
+                    first_sync_world, ..
+                } => {
+                    let Some((vfs, tables)) = self
+                        .world_bootstrap
+                        .as_ref()
+                        .map(|b| (Arc::clone(&b.vfs), b.tables.clone()))
+                    else {
+                        self.game_transport.disconnect();
+                        if let Some(login) = self.login.as_mut() {
+                            login
+                                .role_select
+                                .on_enter_failed("WORLD DATA NOT CONFIGURED");
+                            if let Some(screen) = self
+                                .shell
+                                .screens_mut()
+                                .iter_mut()
+                                .find(|s| s.hash == ROLE_SELECT_HASH)
+                            {
+                                login.role_select.sync_widgets(screen);
+                            }
+                        }
+                        continue;
+                    };
+
+                    let init_result: Result<(), String> = (|| {
+                        let sim =
+                            WorldSimulation::new(Arc::clone(&vfs)).map_err(|e| e.to_string())?;
+                        let session = GameSession::new(sim);
+                        self.attach_world_items(session, &vfs, tables)
+                            .map_err(|e| e.to_string())
+                    })();
+
+                    if let Err(err) = init_result {
+                        self.game_transport.disconnect();
+                        self.world = None;
+                        if let Some(login) = self.login.as_mut() {
+                            login
+                                .role_select
+                                .on_enter_failed(&format!("WORLD INIT FAILED: {err}"));
+                            if let Some(screen) = self
+                                .shell
+                                .screens_mut()
+                                .iter_mut()
+                                .find(|s| s.hash == ROLE_SELECT_HASH)
+                            {
+                                login.role_select.sync_widgets(screen);
+                            }
+                        }
+                        continue;
+                    }
+
+                    self.shell = DawnUiShell::new(
+                        LayoutLoader::from_docs(world_item_layouts()),
+                        self.shell.viewport(),
+                        Box::new(MemoryClipboard::default()),
+                    );
+                    if let Some(world) = self.world.as_mut() {
+                        let _ = world.session.feed_network_frame(&first_sync_world);
+                    }
+                    if let Some(login) = self.login.as_mut() {
+                        login.bishop.disconnect();
+                    }
+                }
+                GameTransportEvent::Frame { payload, .. } => {
+                    if let Some(world) = self.world.as_mut() {
+                        let _ = world.session.feed_network_frame(&payload);
+                    }
+                }
+                GameTransportEvent::Disconnected { .. } => {}
+            }
+        }
+
+        if self.game_transport.is_connected() {
+            if let Some(world) = self.world.as_mut() {
+                for packet in world.session.drain_outbound_packets() {
+                    if let Ok(bytes) = self.protocol_dispatcher.encode_c2s(&packet) {
+                        let _ = self.game_transport.send_frame(bytes.to_vec());
+                    }
+                }
+            }
+        }
     }
 
     pub fn draw_list(&self, now_ms: u32, metrics: &dyn TextMetrics) -> DrawList {
@@ -887,6 +1021,12 @@ impl ScreenHost {
 
     pub fn drain_scripts(&mut self) -> Vec<String> {
         self.shell.drain_scripts()
+    }
+}
+
+impl Drop for ScreenHost {
+    fn drop(&mut self) {
+        self.disconnect_active_sessions();
     }
 }
 

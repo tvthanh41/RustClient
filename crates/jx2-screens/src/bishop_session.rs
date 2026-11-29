@@ -101,6 +101,10 @@ impl BishopSession {
         })
     }
 
+    pub fn runtime(&self) -> &Runtime {
+        &self.runtime
+    }
+
     /// Starts an asynchronous Bishop login attempt, superseding any active attempt or link.
     pub fn submit_login(&mut self, addr: SocketAddr, account: String, mut password: String) -> u64 {
         self.clear_active();

@@ -1,15 +1,18 @@
 use std::error::Error;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use jx2_app::config::AppConfig;
 use jx2_app::window::AppWindow;
+use jx2_item::ItemAttributeTables;
 use jx2_render::{GraphicsContext, RenderConfig};
 use jx2_screens::bishop_session::RealmEntry;
-use jx2_screens::host::{startup_fonts, ScreenHost};
+use jx2_screens::host::{startup_fonts, ScreenHost, WorldBootstrap};
 use jx2_text::font::FontSet;
 use jx2_ui::render::{FontMetrics, UiRenderer, UiSpriteAtlas};
+use jx2_vfs::{FindFileMode, Vfs, VfsConfig};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -54,7 +57,10 @@ impl ScreenApp {
             name: "LOCAL REALM".to_string(),
             addr,
         }];
-        let host = ScreenHost::with_login(dims, realms, Some(PathBuf::from("config.ini")))?;
+        let mut host = ScreenHost::with_login(dims, realms, Some(PathBuf::from("config.ini")))?;
+        if let Some(bootstrap) = load_world_bootstrap() {
+            host.set_world_bootstrap(bootstrap);
+        }
         let fonts = startup_fonts()?;
         let context =
             GraphicsContext::new_windowed(window.raw_window().clone(), RenderConfig::default())?;
@@ -80,6 +86,28 @@ impl ScreenApp {
             surface_size: (size.width, size.height),
         })
     }
+}
+
+fn load_world_bootstrap() -> Option<WorldBootstrap> {
+    let candidates = [
+        std::env::var_os("JX2_DATA_DIR").map(PathBuf::from),
+        std::env::var_os("JX2_CLIENT_DIR").map(PathBuf::from),
+        Some(PathBuf::from("data")),
+        Some(PathBuf::from(".")),
+    ];
+    let root = candidates
+        .into_iter()
+        .flatten()
+        .find(|dir| dir.join("package.ini").is_file())?;
+    let vfs = Vfs::init(VfsConfig {
+        root_dir: root,
+        package_ini_name: "package.ini".into(),
+        find_mode: FindFileMode::PakFirst,
+    })
+    .ok()?;
+    let vfs = Arc::new(vfs);
+    let tables = ItemAttributeTables::from_vfs(&vfs).ok();
+    Some(WorldBootstrap { vfs, tables })
 }
 
 fn elapsed_ms(started_at: Instant) -> u32 {
