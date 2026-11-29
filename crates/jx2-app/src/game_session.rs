@@ -20,9 +20,9 @@ use jx2_nav::{
     MoveEmitRequest, MovementCommandEmitter, NavError, ReconcileKind, VisualPositionReconciler,
 };
 use jx2_protocol::{
-    C2sPlayerMoveItem, C2sSeparateItem, C2sTeamCmd, ClientPacket, ItemGridCoord, S2cItemCountSync,
-    S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync, S2cQuickBarSync,
-    S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
+    C2sNewTongHandler, C2sPlayerMoveItem, C2sSeparateItem, C2sTeamCmd, ClientPacket, ItemGridCoord,
+    S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync,
+    S2cNewTongHandler, S2cQuickBarSync, S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
 };
 use jx2_render::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
 use jx2_world::{
@@ -112,6 +112,7 @@ pub struct GameSession {
     quest_catalog: jx2_quest::QuestCatalog,
     chat: jx2_social::ChatStore,
     party: jx2_social::PartySocialState,
+    guild: jx2_social::GuildStore,
     outbound_packets: Vec<ClientPacket>,
     pending_waypoint_sync: Option<(i32, i32)>,
     last_automove_pos: Option<(i32, i32)>,
@@ -141,6 +142,7 @@ impl GameSession {
             quest_catalog: jx2_quest::QuestCatalog::default(),
             chat: jx2_social::ChatStore::default(),
             party: jx2_social::PartySocialState::default(),
+            guild: jx2_social::GuildStore::default(),
             outbound_packets: Vec::new(),
             pending_waypoint_sync: None,
             last_automove_pos: None,
@@ -489,6 +491,61 @@ impl GameSession {
         Ok(cmd)
     }
 
+    /// Projects read-only guild overview combining local `WorldEntity` identity and `GuildStore`.
+    #[must_use]
+    pub fn guild_view(&self) -> jx2_social::GuildPanelView {
+        let last_notice = self.guild.last_notice().cloned();
+        let Some(entity) = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+        else {
+            return jx2_social::GuildPanelView::NotInGuild { last_notice };
+        };
+        let tong_name_id = entity.tong_name_id.unwrap_or(0);
+        let in_guild = !entity.tong_name.is_empty() || tong_name_id != 0;
+        if !in_guild {
+            return jx2_social::GuildPanelView::NotInGuild { last_notice };
+        }
+        jx2_social::GuildPanelView::MemberSummary {
+            tong_name: entity.tong_name.clone(),
+            tong_title: entity.tong_title.clone(),
+            tong_name_id,
+            tong_figure: entity.tong_figure,
+            tong_flag: entity.tong_flag,
+            level: self.guild.level(),
+            population: self.guild.population(),
+            rank: self.guild.rank(),
+            cash: self.guild.cash(),
+            recent_events: self.guild.recent_events().iter().cloned().collect(),
+            last_notice,
+        }
+    }
+
+    /// Validates a guild action against local membership/input guards and queues `C2S 0x48`.
+    pub fn request_guild_action(
+        &mut self,
+        req: jx2_social::GuildActionRequest,
+    ) -> Result<C2sNewTongHandler, jx2_social::GuildActionError> {
+        if let jx2_social::GuildActionRequest::Unsupported { label } = req {
+            return Err(jx2_social::GuildActionError::Unsupported(label));
+        }
+        let Some(entity) = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+        else {
+            return Err(jx2_social::GuildActionError::Disconnected);
+        };
+        let in_guild = !entity.tong_name.is_empty() || entity.tong_name_id.unwrap_or(0) != 0;
+        let pkt = jx2_social::validate_guild_action(in_guild, req)?;
+        self.outbound_packets
+            .push(ClientPacket::NewTongHandler(pkt.clone()));
+        Ok(pkt)
+    }
+
     /// Reads server-effective damage from the bound local player (0x00415559, 0x005096b1).
     #[must_use]
     pub fn local_character_damage(&self) -> LocalCharacterDamage {
@@ -762,8 +819,32 @@ impl GameSession {
                 self.chat.apply_dyn_channel(p);
                 true
             }
-            ServerPacket::NewTongHandler(p) => {
+            ServerPacket::NewTongHandler(ref p) => {
                 self.chat.apply_tong_handler(p);
+                if self
+                    .sim
+                    .world
+                    .local_player
+                    .and_then(|k| self.sim.world.get(k))
+                    .is_some()
+                {
+                    match self.guild.apply_telemetry_or_notice(p) {
+                        jx2_social::GuildMembershipEffect::ApplyBaseInfo => {
+                            if let S2cNewTongHandler::BaseInfo(info) = p {
+                                self.sim.world.apply_local_tong_base_info(
+                                    info.tong_name.clone(),
+                                    info.duty_title.clone(),
+                                    info.tong_figure,
+                                    info.tong_flag,
+                                );
+                            }
+                        }
+                        jx2_social::GuildMembershipEffect::ClearMembership => {
+                            self.sim.world.clear_local_tong_identity();
+                        }
+                        jx2_social::GuildMembershipEffect::None => {}
+                    }
+                }
                 true
             }
             ServerPacket::TeamSync(p) => {
@@ -800,6 +881,7 @@ impl GameSession {
                 self.quest.clear();
                 self.chat.clear();
                 self.party.reset();
+                self.guild.reset();
             }
         }
         if let ServerPacket::PlayerNormalSync(p) = &packet {

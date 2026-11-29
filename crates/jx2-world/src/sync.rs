@@ -409,7 +409,7 @@ impl WorldSyncHandler {
     }
 
     /// `0x65` `S2C_NpcTongSync` (`VA 0x004eb930`): updates `KNpc+0x264` (`tong_name_id`),
-    /// `tong_name`, and `tong_title` for an existing entity without spawning.
+    /// `tong_figure`, `tong_flag`, `tong_name`, and `tong_title` for an existing entity without spawning.
     fn on_npc_tong_sync(&mut self, world: &mut WorldState, p: &S2cNpcTongSync) {
         let Some(key) = world.get_by_dw_id(p.npc_id) else {
             return;
@@ -418,6 +418,8 @@ impl WorldSyncHandler {
             return;
         };
         entity.tong_name_id = Some(p.tong_name_id);
+        entity.tong_figure = p.tong_figure;
+        entity.tong_flag = p.tong_flag;
         entity.tong_name.clone_from(&p.tong_name);
         entity.tong_title.clone_from(&p.tong_title);
     }
@@ -484,6 +486,8 @@ impl WorldSyncHandler {
             title: String::new(),
             tong_name: p.tong_name.clone(),
             tong_title: p.tong_title.clone(),
+            tong_figure: p.tong_field,
+            tong_flag: p.tong_flag,
             // Stall name and secondary name are copied unconditionally.
             stall_name: p.stall_name.clone(),
             secondary_name: p.secondary_name.clone(),
@@ -665,7 +669,7 @@ impl WorldSyncHandler {
         entity.stall_name.clone_from(&p.stall_name);
         // Secondary name: 0x24 and 0x23 write the same secondary_name field.
         entity.secondary_name.clone_from(&p.secondary_name);
-        // Paperdoll block and mode/+0x264 fields apply to Player (kind 5) only;
+        // Paperdoll block and mode/+0x25c/+0x260/+0x264 fields apply to Player (kind 5) only;
         // extra appearance slots apply to all kinds.
         if p.kind == 5 {
             entity.equipment = equipment_from_raw(&p.equipment);
@@ -673,10 +677,14 @@ impl WorldSyncHandler {
             entity.relation_mode_211 = Some((p.aux_flags_57_5d[1] & 0x0f) as i8);
             entity.relation_submode_212 = Some((p.aux_flags_57_5d[1] >> 4) as i8);
             entity.tong_name_id = Some(p.tong_name_id);
+            entity.tong_figure = p.tong_figure;
+            entity.tong_flag = p.tong_flag;
             // `KNpc+0x1d8 == -1` custom text title mode when `(genre, detail) == (0xff, 0xffff)`.
             entity.custom_text_title_enabled = (p.tong_banner_raw & 0x00ff_ffff) == 0x00ff_ffff;
         } else {
             entity.equipment.extra_slots = p.equipment.extra_slots;
+            entity.tong_figure = 0;
+            entity.tong_flag = 0;
         }
         if p.kind == 13 {
             set_flag(
@@ -1432,6 +1440,8 @@ impl WorldSyncHandler {
             title: String::new(),
             tong_name: String::new(),
             tong_title: String::new(),
+            tong_figure: 0,
+            tong_flag: 0,
             stall_name: String::new(),
             secondary_name: String::new(),
             stall_state: 0,
@@ -1596,9 +1606,11 @@ fn apply_player_fields(entity: &mut WorldEntity, p: &S2cPlayerNormalSync) {
     entity.life_percent = player_life_percent(p);
     // Apply state flags (overrides sex if bit 0x1 set).
     apply_player_state_flags(entity, p.state_flags);
-    // Refresh authoritative +0x210 and +0x264; preserve +0x211/+0x212 from 0x24/0x34.
+    // Refresh authoritative +0x210, +0x25c, +0x260, and +0x264; preserve +0x211/+0x212 from 0x24/0x34.
     entity.relation_byte_210 = Some(p.aux_0c as i8);
     entity.tong_name_id = Some(p.tong_name_id);
+    entity.tong_figure = p.tong_field;
+    entity.tong_flag = p.tong_flag;
     // Attribute payloads and stat tail copied to mirror.
     entity.player_normal_sync_mirror = player_normal_sync_mirror_from(p);
 }

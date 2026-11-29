@@ -263,6 +263,12 @@ pub struct WorldEntity {
     pub title: String,
     pub tong_name: String,
     pub tong_title: String,
+    /// Guild figure / emblem (`KNpc+0x25c`), written by `0x23` (`+0x87`), `0x24` (`kind == 5`),
+    /// `0x65` (`+0x05`), and `0x62` sub `0x28` (`+0x57`).
+    pub tong_figure: u32,
+    /// Guild flag (`KNpc+0x260`), written by `0x23` (`+0x8b`), `0x24` (`kind == 5`),
+    /// `0x65` (`+0x0d`), and `0x62` sub `0x28` (`+0x52`).
+    pub tong_flag: u8,
     /// `0x23 +0x8c` / `0x24 +0xeb` (`KNpc+0x1ec`, len `+0x20c`): custom overhead text title drawn
     /// when `custom_text_title_enabled` is true (`0x004faece..0x004faf38`). Wire field name retained per `U-7-5`.
     pub stall_name: String,

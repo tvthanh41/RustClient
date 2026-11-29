@@ -1,8 +1,15 @@
-//! Authoritative social state owner (FEAT-17): chat ([`ChatStore`], [`ChatPanelView`]) and transient party prompts/views ([`PartySocialState`], [`PartyPanelView`]).
+//! Authoritative social state owner (FEAT-17): chat ([`ChatStore`], [`ChatPanelView`]), transient party prompts/views ([`PartySocialState`], [`PartyPanelView`]), and guild telemetry/notices/actions ([`GuildStore`], [`GuildPanelView`]).
 
+mod guild;
 mod party;
 mod store;
 mod view;
+
+pub use guild::{
+    validate_guild_action, GuildActionError, GuildActionRequest, GuildEventEntry,
+    GuildMembershipEffect, GuildNotice, GuildNoticeKind, GuildPanelView, GuildStore,
+    MAX_GUILD_MEMBER_NAME_TCVN3_BYTES, MAX_GUILD_TEXT_TCVN3_BYTES, MAX_RECENT_GUILD_EVENTS,
+};
 
 pub use party::{
     NearbyPlayerView, PartyActionError, PartyActionRequest, PartyFeedbackNotice, PartyMemberView,

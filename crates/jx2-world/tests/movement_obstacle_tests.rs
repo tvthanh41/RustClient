@@ -228,6 +228,8 @@ fn spawn_test_entity(
         title: String::new(),
         tong_name: String::new(),
         tong_title: String::new(),
+        tong_figure: 0,
+        tong_flag: 0,
         stall_name: String::new(),
         secondary_name: String::new(),
         stall_state: 0,

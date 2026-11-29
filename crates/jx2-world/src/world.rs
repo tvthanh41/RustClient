@@ -318,6 +318,8 @@ impl WorldState {
             title: String::new(),
             tong_name: String::new(),
             tong_title: String::new(),
+            tong_figure: 0,
+            tong_flag: 0,
             stall_name: String::new(),
             // Template spawns have no `0x23`/`0x24` string producers yet; the wire
             // values are filled by `apply_npc_normal`/`apply_player_fields`.
@@ -825,6 +827,43 @@ impl WorldState {
                 }
             }
         }
+    }
+
+    /// Updates local `WorldEntity` guild identity from `S2C 0x62 sub 0x28` (`0x005a5840..0x005a58a9`).
+    pub fn apply_local_tong_base_info(
+        &mut self,
+        tong_name: String,
+        tong_title: String,
+        tong_figure: u32,
+        tong_flag: u8,
+    ) -> bool {
+        let Some(key) = self.local_player else {
+            return false;
+        };
+        let Some(entity) = self.entities.get_mut(key) else {
+            return false;
+        };
+        entity.tong_name = tong_name;
+        entity.tong_title = tong_title;
+        entity.tong_figure = tong_figure;
+        entity.tong_flag = tong_flag;
+        true
+    }
+
+    /// Clears local `WorldEntity` guild identity (`0x005a5ea0 -> 0x005a8880(0)`).
+    pub fn clear_local_tong_identity(&mut self) -> bool {
+        let Some(key) = self.local_player else {
+            return false;
+        };
+        let Some(entity) = self.entities.get_mut(key) else {
+            return false;
+        };
+        entity.tong_name_id = Some(0);
+        entity.tong_figure = 0;
+        entity.tong_flag = 0;
+        entity.tong_name.clear();
+        entity.tong_title.clear();
+        true
     }
 
     /// Applies one decoded `0x3A` (`S2cPlayerPkSync`) event to the verified live local counterpart.
