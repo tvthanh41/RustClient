@@ -3,6 +3,7 @@ mod guild;
 mod party;
 mod quest_log;
 mod skill_screen;
+mod stall;
 mod trade;
 
 use std::path::PathBuf;
@@ -27,8 +28,9 @@ use jx2_app::config::WindowMode;
 use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::{
-    CombatAction, CombatInputRouter, GameSession, ItemSessionSetupError, ShortcutProfile,
-    TradeError, TradeStage, SCREEN_ID_PARTY, TRADE_GRID_HEIGHT, TRADE_GRID_WIDTH,
+    BuyerStallStage, CombatAction, CombatInputRouter, GameSession, ItemSessionSetupError,
+    SellerStallStage, ShortcutProfile, StallError, TradeError, TradeStage, SCREEN_ID_PARTY,
+    TRADE_GRID_HEIGHT, TRADE_GRID_WIDTH,
 };
 use jx2_item::{
     default_profile_rooms, EquipRequirements, EquipmentSlot, ItemAttributeTables, EQUIP_SLOT_COUNT,
@@ -46,7 +48,7 @@ use jx2_ui::widgets::{MemoryClipboard, TextMetrics};
 use jx2_ui::{
     item_screen_layouts, parse_layout, DawnUiShell, DrawList, ItemScreenController,
     ItemScreenInput, LayoutDoc, LayoutLoader, PointI, ShellResult, UiAction, UiEvent, WidgetFlags,
-    DRAG_THRESHOLD,
+    DRAG_THRESHOLD, F4_INVENTORY_HASH,
 };
 use jx2_vfs::Vfs;
 use jx2_world::WorldSimulation;
@@ -178,6 +180,10 @@ pub fn world_item_layouts() -> Vec<LayoutDoc> {
         guild::guild_panel_layout(),
         trade::trade_panel_layout(),
         trade::trade_invite_layout(),
+        stall::stall_manage_layout(),
+        stall::stall_buy_layout(),
+        stall::stall_price_modal_layout(),
+        stall::stall_buy_confirm_modal_layout(),
     ]
 }
 
@@ -193,6 +199,7 @@ struct WorldItems {
     party_ui: party::PartyUiState,
     guild_ui: guild::GuildUiState,
     trade_ui: trade::TradeUiState,
+    stall_ui: stall::StallUiState,
     last_tick_ms: Option<u32>,
     world_map: crate::world_map::WorldMapOverlay,
 }
@@ -444,6 +451,7 @@ impl ScreenHost {
             party_ui: party::PartyUiState::default(),
             guild_ui: guild::GuildUiState::default(),
             trade_ui: trade::TradeUiState::default(),
+            stall_ui: stall::StallUiState::default(),
             last_tick_ms: None,
             world_map: crate::world_map::WorldMapOverlay::default(),
         });
@@ -466,6 +474,57 @@ impl ScreenHost {
             }
             Err(err) => {
                 world.trade_ui.status_banner = Some(trade::format_trade_error(err));
+                Err(err)
+            }
+        }
+    }
+
+    pub fn open_stall_manage(&mut self) -> bool {
+        if self.shell.has_modal() {
+            return false;
+        }
+        let Some(world) = self.world.as_mut() else {
+            return false;
+        };
+        let is_open = self
+            .shell
+            .screens()
+            .iter()
+            .any(|s| s.hash == stall::STALL_MANAGE_PANEL_HASH);
+        if is_open {
+            let _ = close_screen_by_hash(&mut self.shell, stall::STALL_MANAGE_PANEL_HASH);
+            world.session.stall_close_manage();
+            world.stall_ui.mark_price_target_item_id = None;
+            world.stall_ui.mark_price_draft_copper = 0;
+            world.stall_ui.status_banner = None;
+            true
+        } else {
+            world.session.stall_open_manage();
+            let opened = self.shell.open(stall::STALL_MANAGE_PANEL_HASH);
+            let view = world.session.seller_stall_view();
+            world.stall_ui.banner_draft = view.banner.clone();
+            world.stall_ui.status_banner = None;
+            stall::sync_manage_banner_edit(&mut self.shell, &view, &mut world.stall_ui);
+            opened
+        }
+    }
+
+    pub fn inspect_stalling_entity(&mut self, seller_dw_id: u32) -> Result<(), StallError> {
+        let Some(world) = self.world.as_mut() else {
+            return Err(StallError::Disconnected);
+        };
+        if !self.game_transport.is_connected() {
+            world.stall_ui.status_banner =
+                Some(stall::format_stall_error(StallError::Disconnected));
+            return Err(StallError::Disconnected);
+        }
+        match world.session.stall_inspect(seller_dw_id) {
+            Ok(_) => {
+                world.stall_ui.status_banner = None;
+                Ok(())
+            }
+            Err(err) => {
+                world.stall_ui.status_banner = Some(stall::format_stall_error(err));
                 Err(err)
             }
         }
@@ -609,7 +668,7 @@ impl ScreenHost {
             self.last_cursor = PointI::from(*logical);
         }
 
-        if let Some(world) = self.world.as_ref() {
+        if let Some(world) = self.world.as_mut() {
             guild::sync_guild_edit_visibility(
                 &mut self.shell,
                 matches!(
@@ -617,6 +676,8 @@ impl ScreenHost {
                     jx2_social::GuildPanelView::MemberSummary { .. }
                 ),
             );
+            let seller_view = world.session.seller_stall_view();
+            stall::sync_manage_banner_edit(&mut self.shell, &seller_view, &mut world.stall_ui);
         }
 
         let modifiers = self.input.state().modifiers();
@@ -1003,6 +1064,8 @@ impl ScreenHost {
         };
 
         let mut pending_trade_invite: Option<u32> = None;
+        let mut pending_stall_inspect: Option<u32> = None;
+        let mut pending_toggle_stall_manage = false;
         if let Some(world) = self.world.as_mut() {
             if fresh_escape
                 && !result.consumed
@@ -1203,6 +1266,30 @@ impl ScreenHost {
                     world.trade_ui.dismissed_screen_hash = Some(trade::TRADE_INVITE_HASH);
                 }
             }
+            if result.closed == Some(stall::STALL_PRICE_MODAL_HASH) {
+                world.stall_ui.mark_price_target_item_id = None;
+                world.stall_ui.mark_price_draft_copper = 0;
+                world.stall_ui.status_banner = None;
+            }
+            if result.closed == Some(stall::STALL_BUY_CONFIRM_MODAL_HASH) {
+                world.stall_ui.buy_confirm_item_id = None;
+                world.stall_ui.buy_confirm_price_copper = 0;
+                world.stall_ui.status_banner = None;
+            }
+            if result.closed == Some(stall::STALL_BUY_PANEL_HASH) {
+                let _ = close_screen_by_hash(&mut self.shell, stall::STALL_BUY_CONFIRM_MODAL_HASH);
+                world.session.stall_close_buyer();
+                world.stall_ui.buy_confirm_item_id = None;
+                world.stall_ui.buy_confirm_price_copper = 0;
+                world.stall_ui.status_banner = None;
+            }
+            if result.closed == Some(stall::STALL_MANAGE_PANEL_HASH) {
+                let _ = close_screen_by_hash(&mut self.shell, stall::STALL_PRICE_MODAL_HASH);
+                world.session.stall_close_manage();
+                world.stall_ui.mark_price_target_item_id = None;
+                world.stall_ui.mark_price_draft_copper = 0;
+                world.stall_ui.status_banner = None;
+            }
             if let InputEvent::MouseWheel { delta_y, .. } = event {
                 if skill_screen::handle_f5_scroll(
                     &self.shell,
@@ -1294,8 +1381,199 @@ impl ScreenHost {
                                 world.chat_ui.status_banner = None;
                                 result.consumed = true;
                                 result.redraw = true;
+                            } else if let Some(outcome) = {
+                                let seller_view = world.session.seller_stall_view();
+                                let buyer_view = world.session.buyer_stall_view();
+                                stall::handle_stall_click(
+                                    &self.shell,
+                                    &seller_view,
+                                    &buyer_view,
+                                    self.last_cursor,
+                                    &mut world.stall_ui,
+                                )
+                            } {
+                                match outcome {
+                                    stall::StallClickOutcome::Consumed => {}
+                                    stall::StallClickOutcome::SetBanner(banner) => {
+                                        if !self.game_transport.is_connected() {
+                                            world.stall_ui.status_banner = Some(
+                                                stall::format_stall_error(StallError::Disconnected),
+                                            );
+                                        } else {
+                                            match world.session.stall_set_banner(&banner) {
+                                                Ok(_) => world.stall_ui.status_banner = None,
+                                                Err(err) => {
+                                                    world.stall_ui.status_banner =
+                                                        Some(stall::format_stall_error(err));
+                                                }
+                                            }
+                                        }
+                                    }
+                                    stall::StallClickOutcome::OpenPriceModal {
+                                        item_id,
+                                        price_copper,
+                                    } => {
+                                        if world.session.seller_stall_view().stage
+                                            != SellerStallStage::Stalling
+                                        {
+                                            world.stall_ui.mark_price_target_item_id =
+                                                Some(item_id);
+                                            world.stall_ui.mark_price_draft_copper = price_copper;
+                                            world.stall_ui.status_banner = None;
+                                            let _ = self
+                                                .shell
+                                                .open_modal(stall::STALL_PRICE_MODAL_HASH);
+                                        }
+                                    }
+                                    stall::StallClickOutcome::ConfirmMarkPrice {
+                                        item_id,
+                                        price_copper,
+                                    } => {
+                                        if !self.game_transport.is_connected() {
+                                            world.stall_ui.status_banner = Some(
+                                                stall::format_stall_error(StallError::Disconnected),
+                                            );
+                                        } else {
+                                            match world
+                                                .session
+                                                .stall_mark_prices(&[(item_id, price_copper)])
+                                            {
+                                                Ok(_) => {
+                                                    world.stall_ui.mark_price_target_item_id = None;
+                                                    world.stall_ui.mark_price_draft_copper = 0;
+                                                    world.stall_ui.status_banner = None;
+                                                    let _ = close_screen_by_hash(
+                                                        &mut self.shell,
+                                                        stall::STALL_PRICE_MODAL_HASH,
+                                                    );
+                                                }
+                                                Err(err) => {
+                                                    world.stall_ui.status_banner =
+                                                        Some(stall::format_stall_error(err));
+                                                }
+                                            }
+                                        }
+                                    }
+                                    stall::StallClickOutcome::CancelPriceModal => {
+                                        world.stall_ui.mark_price_target_item_id = None;
+                                        world.stall_ui.mark_price_draft_copper = 0;
+                                        world.stall_ui.status_banner = None;
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            stall::STALL_PRICE_MODAL_HASH,
+                                        );
+                                    }
+                                    stall::StallClickOutcome::OpenStall => {
+                                        if !self.game_transport.is_connected() {
+                                            world.stall_ui.status_banner = Some(
+                                                stall::format_stall_error(StallError::Disconnected),
+                                            );
+                                        } else {
+                                            match world.session.stall_open() {
+                                                Ok(_) => world.stall_ui.status_banner = None,
+                                                Err(err) => {
+                                                    world.stall_ui.status_banner =
+                                                        Some(stall::format_stall_error(err));
+                                                }
+                                            }
+                                        }
+                                    }
+                                    stall::StallClickOutcome::CloseStall => {
+                                        if !self.game_transport.is_connected() {
+                                            world.stall_ui.status_banner = Some(
+                                                stall::format_stall_error(StallError::Disconnected),
+                                            );
+                                        } else {
+                                            match world.session.stall_close() {
+                                                Ok(_) => world.stall_ui.status_banner = None,
+                                                Err(err) => {
+                                                    world.stall_ui.status_banner =
+                                                        Some(stall::format_stall_error(err));
+                                                }
+                                            }
+                                        }
+                                    }
+                                    stall::StallClickOutcome::CloseManagePanel => {
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            stall::STALL_PRICE_MODAL_HASH,
+                                        );
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            stall::STALL_MANAGE_PANEL_HASH,
+                                        );
+                                        world.session.stall_close_manage();
+                                        world.stall_ui.mark_price_target_item_id = None;
+                                        world.stall_ui.mark_price_draft_copper = 0;
+                                        world.stall_ui.status_banner = None;
+                                    }
+                                    stall::StallClickOutcome::OpenBuyConfirm {
+                                        item_id,
+                                        price_copper,
+                                    } => {
+                                        world.stall_ui.buy_confirm_item_id = Some(item_id);
+                                        world.stall_ui.buy_confirm_price_copper = price_copper;
+                                        world.stall_ui.status_banner = None;
+                                        let _ = self
+                                            .shell
+                                            .open_modal(stall::STALL_BUY_CONFIRM_MODAL_HASH);
+                                    }
+                                    stall::StallClickOutcome::ConfirmBuy { item_id } => {
+                                        if !self.game_transport.is_connected() {
+                                            world.stall_ui.status_banner = Some(
+                                                stall::format_stall_error(StallError::Disconnected),
+                                            );
+                                        } else {
+                                            match world.session.stall_buy(item_id) {
+                                                Ok(_) => {
+                                                    world.stall_ui.buy_confirm_item_id = None;
+                                                    world.stall_ui.buy_confirm_price_copper = 0;
+                                                    world.stall_ui.status_banner = None;
+                                                    let _ = close_screen_by_hash(
+                                                        &mut self.shell,
+                                                        stall::STALL_BUY_CONFIRM_MODAL_HASH,
+                                                    );
+                                                }
+                                                Err(err) => {
+                                                    world.stall_ui.status_banner =
+                                                        Some(stall::format_stall_error(err));
+                                                }
+                                            }
+                                        }
+                                    }
+                                    stall::StallClickOutcome::CancelBuyConfirm => {
+                                        world.stall_ui.buy_confirm_item_id = None;
+                                        world.stall_ui.buy_confirm_price_copper = 0;
+                                        world.stall_ui.status_banner = None;
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            stall::STALL_BUY_CONFIRM_MODAL_HASH,
+                                        );
+                                    }
+                                    stall::StallClickOutcome::CloseBuyPanel => {
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            stall::STALL_BUY_CONFIRM_MODAL_HASH,
+                                        );
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            stall::STALL_BUY_PANEL_HASH,
+                                        );
+                                        world.session.stall_close_buyer();
+                                        world.stall_ui.buy_confirm_item_id = None;
+                                        world.stall_ui.buy_confirm_price_copper = 0;
+                                        world.stall_ui.status_banner = None;
+                                    }
+                                }
+                                result.consumed = true;
+                                result.redraw = true;
                             } else if !self.shell.has_modal() {
-                                if chat::hit_guild_toggle_chip(&self.shell, self.last_cursor) {
+                                if stall::hit_f4_stall_button(&self.shell, self.last_cursor) {
+                                    pending_toggle_stall_manage = true;
+                                    result.consumed = true;
+                                    result.redraw = true;
+                                } else if chat::hit_guild_toggle_chip(&self.shell, self.last_cursor)
+                                {
                                     let _ = toggle_guild_panel_inner(
                                         &mut self.shell,
                                         world,
@@ -1333,6 +1611,11 @@ impl ScreenHost {
                                             }
                                             party::PartyClickOutcome::InviteTrade(target_dw_id) => {
                                                 pending_trade_invite = Some(target_dw_id);
+                                            }
+                                            party::PartyClickOutcome::InspectStall(
+                                                target_dw_id,
+                                            ) => {
+                                                pending_stall_inspect = Some(target_dw_id);
                                             }
                                         }
                                         result.consumed = true;
@@ -1546,6 +1829,15 @@ impl ScreenHost {
             }
         }
 
+        if pending_toggle_stall_manage {
+            let _ = self.open_stall_manage();
+        }
+        if let Some(seller_dw_id) = pending_stall_inspect {
+            let inspect_res = self.inspect_stalling_entity(seller_dw_id);
+            if let Some(world) = self.world.as_mut() {
+                world.party_ui.status_banner = inspect_res.err().map(stall::format_stall_error);
+            }
+        }
         if let Some(target_dw_id) = pending_trade_invite {
             let trade_res = self.request_trade_with_target(target_dw_id);
             if let Some(world) = self.world.as_mut() {
@@ -1900,6 +2192,7 @@ impl ScreenHost {
         let trade_connected = self.game_transport.is_connected();
         if let Some(world) = self.world.as_mut() {
             sync_trade_panels_inner(&mut self.shell, world, trade_connected);
+            sync_stall_panels_inner(&mut self.shell, world);
             guild::sync_guild_edit_visibility(
                 &mut self.shell,
                 matches!(
@@ -1916,6 +2209,8 @@ impl ScreenHost {
             let mut list = crate::minimap::draw_minimap(&world.session, viewport);
             list.extend(skill_screen::draw_quickbar_hud(viewport, &world.session));
             list.extend(world.world_map.draw(&world.session, viewport));
+            let buyer_stall_view = world.session.buyer_stall_view();
+            list.extend(stall::draw_stall_notice_hud(viewport, &buyer_stall_view));
             let quest_view = world.session.quest_log_view();
             let chat_view = world.session.chat_view();
             let party_view = self
@@ -1936,6 +2231,12 @@ impl ScreenHost {
                 .iter()
                 .any(|s| s.hash == trade::TRADE_PANEL_HASH || s.hash == trade::TRADE_INVITE_HASH)
                 .then(|| world.session.trade_view());
+            let has_stall_manage = self
+                .shell
+                .screens()
+                .iter()
+                .any(|s| s.hash == stall::STALL_MANAGE_PANEL_HASH);
+            let seller_stall_view = has_stall_manage.then(|| world.session.seller_stall_view());
             let shell_list = world.controller.draw_list_with_screen_overlay(
                 &self.shell,
                 &world.session,
@@ -1943,7 +2244,9 @@ impl ScreenHost {
                 now_ms,
                 metrics,
                 |screen, part| {
-                    if screen.hash == skill_screen::F5_SKILLS_HASH {
+                    if screen.hash == F4_INVENTORY_HASH {
+                        stall::draw_f4_stall_button(screen, part, viewport, has_stall_manage);
+                    } else if screen.hash == skill_screen::F5_SKILLS_HASH {
                         skill_screen::draw_f5_overlay(
                             screen,
                             part,
@@ -2001,6 +2304,38 @@ impl ScreenHost {
                                 &world.trade_ui,
                             );
                         }
+                    } else if screen.hash == stall::STALL_MANAGE_PANEL_HASH {
+                        if let Some(seller_view) = seller_stall_view.as_ref() {
+                            stall::draw_stall_manage_overlay(
+                                screen,
+                                part,
+                                viewport,
+                                seller_view,
+                                &world.stall_ui,
+                            );
+                        }
+                    } else if screen.hash == stall::STALL_PRICE_MODAL_HASH {
+                        stall::draw_stall_price_modal_overlay(
+                            screen,
+                            part,
+                            viewport,
+                            &world.stall_ui,
+                        );
+                    } else if screen.hash == stall::STALL_BUY_PANEL_HASH {
+                        stall::draw_stall_buy_overlay(
+                            screen,
+                            part,
+                            viewport,
+                            &buyer_stall_view,
+                            &world.stall_ui,
+                        );
+                    } else if screen.hash == stall::STALL_BUY_CONFIRM_MODAL_HASH {
+                        stall::draw_stall_buy_confirm_overlay(
+                            screen,
+                            part,
+                            viewport,
+                            &world.stall_ui,
+                        );
                     } else if screen.hash == OPTIONS_SCREEN_HASH {
                         self.options.draw_overlay(screen, part, viewport);
                     }
@@ -2218,6 +2553,50 @@ fn sync_trade_panels_inner(shell: &mut DawnUiShell, world: &mut WorldItems, is_c
                 world.trade_ui = trade::TradeUiState::default();
             }
         }
+    }
+}
+
+fn sync_stall_panels_inner(shell: &mut DawnUiShell, world: &mut WorldItems) {
+    let seller_view = world.session.seller_stall_view();
+    if seller_view.stage == SellerStallStage::Stalling
+        && shell
+            .screens()
+            .iter()
+            .any(|s| s.hash == stall::STALL_PRICE_MODAL_HASH)
+    {
+        let _ = close_screen_by_hash(shell, stall::STALL_PRICE_MODAL_HASH);
+        world.stall_ui.mark_price_target_item_id = None;
+        world.stall_ui.mark_price_draft_copper = 0;
+    }
+    stall::sync_manage_banner_edit(shell, &seller_view, &mut world.stall_ui);
+
+    let buyer_view = world.session.buyer_stall_view();
+    let has_buy_panel = shell
+        .screens()
+        .iter()
+        .any(|s| s.hash == stall::STALL_BUY_PANEL_HASH);
+    let has_buy_confirm = shell
+        .screens()
+        .iter()
+        .any(|s| s.hash == stall::STALL_BUY_CONFIRM_MODAL_HASH);
+
+    match buyer_view.stage {
+        BuyerStallStage::Browsing { .. } | BuyerStallStage::Buying { .. } => {
+            if !has_buy_panel {
+                let _ = shell.open(stall::STALL_BUY_PANEL_HASH);
+            }
+        }
+        BuyerStallStage::Idle => {
+            if has_buy_confirm {
+                let _ = close_screen_by_hash(shell, stall::STALL_BUY_CONFIRM_MODAL_HASH);
+                world.stall_ui.buy_confirm_item_id = None;
+                world.stall_ui.buy_confirm_price_copper = 0;
+            }
+            if has_buy_panel {
+                let _ = close_screen_by_hash(shell, stall::STALL_BUY_PANEL_HASH);
+            }
+        }
+        BuyerStallStage::Fetching { .. } => {}
     }
 }
 

@@ -75,11 +75,13 @@ pub(crate) enum PartyClickOutcome {
     Consumed,
     Action(PartyActionRequest),
     InviteTrade(u32),
+    InspectStall(u32),
 }
 
 enum ButtonTarget {
     Action(PartyActionRequest),
     InviteTrade(u32),
+    InspectStall(u32),
     MissingMember,
     MissingNearby,
 }
@@ -266,6 +268,10 @@ fn party_buttons(
         Some(target_dw_id) => ButtonTarget::InviteTrade(target_dw_id),
         None => ButtonTarget::MissingNearby,
     };
+    let inspect_target = match resolved_nearby_dw_id(view, ui) {
+        Some(target_dw_id) => ButtonTarget::InspectStall(target_dw_id),
+        None => ButtonTarget::MissingNearby,
+    };
 
     match view.role {
         PartyRoleState::Closed => {
@@ -313,6 +319,15 @@ fn party_buttons(
                 trade_target,
                 false,
             );
+            push_button(
+                &mut buttons,
+                root,
+                panel_clip,
+                (12, BTN_ROW2_Y_OFFSET, 118, BTN_HEIGHT),
+                "INSPECT STALL".to_owned(),
+                inspect_target,
+                false,
+            );
         }
         PartyRoleState::Member => {
             push_button(
@@ -342,6 +357,15 @@ fn party_buttons(
                 (244, BTN_ROW1_Y_OFFSET, 118, BTN_HEIGHT),
                 "INVITE TRADE".to_owned(),
                 trade_target,
+                false,
+            );
+            push_button(
+                &mut buttons,
+                root,
+                panel_clip,
+                (12, BTN_ROW2_Y_OFFSET, 118, BTN_HEIGHT),
+                "INSPECT STALL".to_owned(),
+                inspect_target,
                 false,
             );
         }
@@ -419,7 +443,7 @@ fn party_buttons(
                 &mut buttons,
                 root,
                 panel_clip,
-                (12, BTN_ROW2_Y_OFFSET, 142, BTN_HEIGHT),
+                (12, BTN_ROW2_Y_OFFSET, 108, BTN_HEIGHT),
                 reject_label.to_owned(),
                 ButtonTarget::Action(PartyActionRequest::SetRejectInvite {
                     reject: !view.reject_invites,
@@ -435,7 +459,7 @@ fn party_buttons(
                 &mut buttons,
                 root,
                 panel_clip,
-                (160, BTN_ROW2_Y_OFFSET, 142, BTN_HEIGHT),
+                (124, BTN_ROW2_Y_OFFSET, 104, BTN_HEIGHT),
                 flag40_label.to_owned(),
                 ButtonTarget::Action(PartyActionRequest::SetTeamFlag0x40 {
                     enabled: !view.team_flag_0x40,
@@ -446,9 +470,18 @@ fn party_buttons(
                 &mut buttons,
                 root,
                 panel_clip,
-                (308, BTN_ROW2_Y_OFFSET, 140, BTN_HEIGHT),
+                (232, BTN_ROW2_Y_OFFSET, 106, BTN_HEIGHT),
                 "INVITE TRADE".to_owned(),
                 trade_target,
+                false,
+            );
+            push_button(
+                &mut buttons,
+                root,
+                panel_clip,
+                (342, BTN_ROW2_Y_OFFSET, 106, BTN_HEIGHT),
+                "INSPECT STALL".to_owned(),
+                inspect_target,
                 false,
             );
         }
@@ -954,6 +987,9 @@ pub(crate) fn handle_party_click(
         ButtonTarget::Action(req) => Some(PartyClickOutcome::Action(req)),
         ButtonTarget::InviteTrade(target_dw_id) => {
             Some(PartyClickOutcome::InviteTrade(target_dw_id))
+        }
+        ButtonTarget::InspectStall(target_dw_id) => {
+            Some(PartyClickOutcome::InspectStall(target_dw_id))
         }
         ButtonTarget::MissingMember => {
             ui.status_banner = Some("Select a party member first".to_owned());
