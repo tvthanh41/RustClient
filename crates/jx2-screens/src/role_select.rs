@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use jx2_protocol::bishop::BishopRoleEntry;
+use jx2_protocol::bishop::{BishopRoleEntry, BISHOP_MAX_ROLES};
 use jx2_ui::layout::RawValue;
 use jx2_ui::render::append_solid_box;
 use jx2_ui::tree::WidgetFlags;
@@ -12,9 +12,13 @@ pub(crate) const SCRIPT_ROLE_ENTER: &str = "RoleEnter()";
 
 const ROW_OFFSET_X: i32 = 16;
 const ROW_OFFSET_Y: i32 = 44;
-const ROW_WIDTH: i32 = 328;
-const ROW_HEIGHT: i32 = 26;
-const ROW_STEP_Y: i32 = 30;
+const ROW_WIDTH: i32 = 160;
+const ROW_HEIGHT: i32 = 24;
+const ROW_STEP_X: i32 = 168;
+const ROW_STEP_Y: i32 = 26;
+const ROWS_PER_COLUMN: usize = 6;
+const ROW_COLUMNS: usize = 2;
+const _: () = assert!(ROWS_PER_COLUMN * ROW_COLUMNS >= BISHOP_MAX_ROLES);
 
 const ROLE_SELECT_INI: &[u8] = b"\
 [Main]\n\
@@ -67,9 +71,11 @@ pub(crate) fn role_select_layout() -> LayoutDoc {
 pub fn row_rects(root_rect: RectI, count: usize) -> Vec<RectI> {
     (0..count)
         .map(|idx| {
+            let column = (idx / ROWS_PER_COLUMN) as i32;
+            let row = (idx % ROWS_PER_COLUMN) as i32;
             RectI::new(
-                root_rect.x + ROW_OFFSET_X,
-                root_rect.y + ROW_OFFSET_Y + (idx as i32) * ROW_STEP_Y,
+                root_rect.x + ROW_OFFSET_X + column * ROW_STEP_X,
+                root_rect.y + ROW_OFFSET_Y + row * ROW_STEP_Y,
                 ROW_WIDTH,
                 ROW_HEIGHT,
             )

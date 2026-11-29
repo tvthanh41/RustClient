@@ -414,8 +414,8 @@ fn role_select_requests_only_the_selected_role() {
         "clicking EnterBtn before selecting a role must emit 0 C2S 0x23 packets"
     );
 
-    // Click row 1 ("hero_b") at root (220, 140) + row 1 offset (16, 74) -> center (400, 227).
-    let (sel_press, _) = click_at(&mut eof_host, 400.0, 227.0, 120, &metrics);
+    // Click row 1 ("hero_b") at root (220, 140) + row 1 offset (16, 70) -> center (316, 222).
+    let (sel_press, _) = click_at(&mut eof_host, 316.0, 222.0, 120, &metrics);
     assert!(sel_press.consumed && sel_press.redraw);
 
     let (enter_press, enter_release) = click_at(&mut eof_host, 306.0, 356.0, 130, &metrics);
@@ -460,7 +460,7 @@ fn role_select_requests_only_the_selected_role() {
         EnterReply::SendEnterInfo,
     );
     let mut ok_host = login_to_role_select(ok_addr, &metrics);
-    let _ = click_at(&mut ok_host, 400.0, 227.0, 200, &metrics);
+    let _ = click_at(&mut ok_host, 316.0, 222.0, 200, &metrics);
     let _ = click_at(&mut ok_host, 306.0, 356.0, 210, &metrics);
 
     let sent_role = ok_enter_rx
@@ -492,8 +492,8 @@ fn role_select_requests_only_the_selected_role() {
 fn fresh_role_list_clears_invalidated_selection_and_pending_blocks_selection() {
     let root = RectI::new(220, 140, 360, 280);
     let rects = row_rects(root, 2);
-    assert_eq!(rects[0], RectI::new(236, 184, 328, 26));
-    assert_eq!(rects[1], RectI::new(236, 214, 328, 26));
+    assert_eq!(rects[0], RectI::new(236, 184, 160, 24));
+    assert_eq!(rects[1], RectI::new(236, 210, 160, 24));
 
     let mut screen = RoleSelectScreen::new();
     screen.set_roles(vec![role_entry(b"hero_a"), role_entry(b"hero_b")]);
@@ -578,4 +578,89 @@ fn bishop_session_rejects_unauthenticated_and_discards_stale_enter_responses() {
         session.poll().is_empty(),
         "poll() must discard stale EnterGameInfo after disconnect()"
     );
+}
+
+#[test]
+fn all_decodable_roles_are_visible_and_selectable() {
+    let peer_rt = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("peer runtime");
+    let fonts = startup_fonts().expect("startup_fonts");
+    let metrics = FontMetrics::new(&fonts);
+
+    let names: Vec<&'static str> = vec![
+        "hero_00", "hero_01", "hero_02", "hero_03", "hero_04", "hero_05", "hero_06", "hero_07",
+        "hero_08", "hero_09", "hero_10", "hero_11",
+    ];
+    let (addr, enter_rx) = spawn_role_peer(&peer_rt, names.clone(), EnterReply::ObserveOnly);
+    let mut host = login_to_role_select(addr, &metrics);
+
+    let (root, title, enter_btn, status_text) = {
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == ROLE_SELECT_HASH)
+            .expect("role select screen must be open");
+        let abs = |name: &str| {
+            let id = screen.tree.find(name).expect("widget must exist");
+            screen.tree.widget(id).expect("widget node").absolute
+        };
+        (
+            screen.tree.widget(screen.root).expect("root node").absolute,
+            abs("Title"),
+            abs("EnterBtn"),
+            abs("StatusText"),
+        )
+    };
+
+    let rects = row_rects(root, 12);
+    assert_eq!(rects.len(), 12);
+    for (idx, rect) in rects.iter().enumerate() {
+        assert_eq!(
+            rect.intersect(&root),
+            *rect,
+            "row {idx} must lie inside panel root"
+        );
+        assert!(
+            rect.intersect(&title).is_empty(),
+            "row {idx} must not intersect Title"
+        );
+        assert!(
+            rect.intersect(&enter_btn).is_empty(),
+            "row {idx} must not intersect EnterBtn"
+        );
+        assert!(
+            rect.intersect(&status_text).is_empty(),
+            "row {idx} must not intersect StatusText"
+        );
+    }
+
+    let draw_list = host.draw_list(100, &metrics);
+    for name in &names {
+        assert!(
+            draw_list
+                .items
+                .iter()
+                .any(|item| matches!(item, DrawItem::Text(cmd) if cmd.text.as_ref() == *name)),
+            "draw_list must contain DrawItem::Text for {name}"
+        );
+    }
+
+    let row_11 = rects[11];
+    let center_x = f64::from(row_11.x + row_11.width / 2);
+    let center_y = f64::from(row_11.y + row_11.height / 2);
+    let (sel_press, _) = click_at(&mut host, center_x, center_y, 120, &metrics);
+    assert!(sel_press.consumed && sel_press.redraw);
+
+    let (enter_press, enter_release) = click_at(&mut host, 306.0, 356.0, 130, &metrics);
+    assert_role_enter_stripped(&mut host, &enter_press);
+    assert_role_enter_stripped(&mut host, &enter_release);
+
+    let entered = enter_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("peer should receive C2S 0x23 for hero_11");
+    assert_eq!(entered, "hero_11");
 }

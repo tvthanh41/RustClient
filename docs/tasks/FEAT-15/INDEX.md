@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 27 | 11 | 0 | 16 |
+| 27 | 12 | 0 | 15 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -17,7 +17,7 @@
 | [TASK-15-09](Task-15-09.md) | Fix password edit state and add the async Bishop auth session | [x] Completed | [TASK-15-08](Task-15-08.md) |
 | [TASK-15-10](Task-15-10.md) | Build the realm selection and sign-in screen in ScreenHost | [x] Completed | [TASK-15-09](Task-15-09.md) |
 | [TASK-15-11](Task-15-11.md) | Add Bishop role selection and EnterGame flow | [x] Completed | [TASK-15-10](Task-15-10.md) |
-| [TASK-15-11-01](Task-15-11-01.md) | Fit every decodable role row inside the role-select panel | [ ] Planned | [TASK-15-11](Task-15-11.md) |
+| [TASK-15-11-01](Task-15-11-01.md) | Fit every decodable role row inside the role-select panel | [x] Completed | [TASK-15-11](Task-15-11.md) |
 | [TASK-15-11-02](Task-15-11-02.md) | Return to sign-in when the Bishop link is lost on role select | [ ] Planned | [TASK-15-11-01](Task-15-11-01.md) |
 | [TASK-15-11-03](Task-15-11-03.md) | Keep sign-in locked while the role list is loading | [ ] Planned | [TASK-15-11-02](Task-15-11-02.md) |
 | [TASK-15-12-01](Task-15-12-01.md) | Implement 2021 GameServer async transport (`GameServerTransport`) | [ ] Planned | [TASK-15-11](Task-15-11.md) |
