@@ -115,7 +115,7 @@ pub const G_N_PROTOCOL_SIZE: [i32; 85] = [
     5,   // 0x6E ActCdkGetAward
     33,  // 0x6F ActiveCode
     -1,  // 0x70
-    -1,  // 0x71
+    -1,  // 0x71 ExtendChat
     -1,  // 0x72
     -1,  // 0x73
 ];
@@ -222,6 +222,7 @@ pub enum C2sOpcode {
     DisassembleLeftPearl = 0x6d,
     ActCdkGetAward = 0x6e,
     ActiveCode = 0x6f,
+    ExtendChat = 0x71,
 }
 
 impl C2sOpcode {
@@ -276,18 +277,20 @@ impl C2sOpcode {
                 max_size: 128,
             },
             Self::SyncCompList => PacketLengthSpec::Fixed(6),
-            Self::NewTongHandler => PacketLengthSpec::VariableU16AtOffset1 {
-                min_size: 3,
-                max_size: 512,
+            // u32 wLength at +0x01 with upper 16 bits 0 (SO2GameSvrD 0x0067b892 / 0x0087ee82 / 0x00832bee).
+            Self::NewTongHandler => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 6,
+                max_size: 65536,
             },
             Self::GamePlugAnti => PacketLengthSpec::VariableU16AtOffset1 {
                 min_size: 3,
                 max_size: 256,
             },
             Self::RandomTaskCallBack => PacketLengthSpec::Fixed(9),
-            Self::DynChannelMsg => PacketLengthSpec::VariableU16AtOffset1 {
-                min_size: 3,
-                max_size: 512,
+            // u32 wLength at +0x01 with upper 16 bits 0 (SO2GameSvrD 0x0067b892 / 0x0087ee82 / 0x00832bee).
+            Self::DynChannelMsg => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 6,
+                max_size: 65536,
             },
             Self::CommonInputString => PacketLengthSpec::VariableU16AtOffset1 {
                 min_size: 3,
@@ -347,6 +350,10 @@ impl C2sOpcode {
             },
             Self::ActCdkGetAward => PacketLengthSpec::Fixed(5),
             Self::ActiveCode => PacketLengthSpec::Fixed(33),
+            Self::ExtendChat => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 7,
+                max_size: 4096,
+            },
         }
     }
 
@@ -424,6 +431,7 @@ impl C2sOpcode {
             Self::DisassembleLeftPearl => "C2S_DisassembleLeftPearl",
             Self::ActCdkGetAward => "C2S_ActCDKGetAward",
             Self::ActiveCode => "C2S_ActiveCode",
+            Self::ExtendChat => "C2S_ExtendChat",
         }
     }
 }
@@ -504,6 +512,7 @@ impl TryFrom<u8> for C2sOpcode {
             0x6d => Ok(Self::DisassembleLeftPearl),
             0x6e => Ok(Self::ActCdkGetAward),
             0x6f => Ok(Self::ActiveCode),
+            0x71 => Ok(Self::ExtendChat),
             other => Err(ProtocolError::UnknownC2sOpcode(other)),
         }
     }
@@ -553,6 +562,7 @@ pub enum S2cOpcode {
     TeamSync = 0x39,
     PlayerPkSync = 0x3a,
     ItemCountSync = 0x3b,
+    ChatChannel = 0x3d,
     NpcSyncWithoutPos = 0x40,
     PlayerFactionSync = 0x41,
     PlayerReputeSync = 0x42,
@@ -566,15 +576,12 @@ pub enum S2cOpcode {
     NotifyBig = 0x55,
     NpcWalkSync = 0x60,
     NpcRunSync = 0x61,
-    NpcJumpSync = 0x62,
+    NewTongHandler = 0x62,
     NpcStandSync = 0x63,
     NpcAttackSync = 0x64,
     NpcTongSync = 0x65,
     NpcHurtSync = 0x66,
-    // TODO(FEAT-11-04A): Audit `0x60..=0x69` S2C table (`z_unpacked.exe` VA 0x008F770C..0x008F7730);
-    // `0x67` was renamed from legacy `NpcDeathSync` (actual S2C_NpcDeathSync is `0x2a` at VA 0x004e5480)
-    // and points to variable handler VA 0x004ecf60 (`g_nProtocolSize[0x67] = -1`).
-    Unverified0x67 = 0x67,
+    DynChannelSync = 0x67,
     NpcSitSync = 0x68,
     NpcRideSync = 0x69,
     NpcMinSync = 0x6d,
@@ -659,6 +666,11 @@ impl S2cOpcode {
                 max_size: 1024,
             },
             Self::ItemCountSync => PacketLengthSpec::Fixed(7),
+            // g_nProtocolSize[0x3d] = -1 (0x008f7680); handler 0x005e57f0.
+            Self::ChatChannel => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 9,
+                max_size: 4096,
+            },
             Self::NpcSyncWithoutPos => PacketLengthSpec::Fixed(25),
             Self::PlayerFactionSync => PacketLengthSpec::Fixed(6),
             Self::PlayerReputeSync => PacketLengthSpec::Fixed(10),
@@ -683,15 +695,19 @@ impl S2cOpcode {
             Self::NotifyBig => PacketLengthSpec::Fixed(25),
             Self::NpcWalkSync => PacketLengthSpec::Fixed(14),
             Self::NpcRunSync => PacketLengthSpec::Fixed(14),
-            Self::NpcJumpSync => PacketLengthSpec::Fixed(14),
+            // g_nProtocolSize[0x62] = -1 (0x008f7714); KTongHandler 0x00481be0.
+            Self::NewTongHandler => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 6,
+                max_size: 4096,
+            },
             Self::NpcStandSync => PacketLengthSpec::Fixed(10),
             Self::NpcAttackSync => PacketLengthSpec::Fixed(18),
             // Verified z_unpacked.exe g_nProtocolSize[0x65] = 0x4e (78B, VA 0x008f7720), handler 0x004eb930.
             Self::NpcTongSync => PacketLengthSpec::Fixed(78),
             Self::NpcHurtSync => PacketLengthSpec::Fixed(10),
-            // TODO(FEAT-11-04A): g_nProtocolSize[0x67] = -1 (VA 0x008F7728), handler VA 0x004ecf60.
-            Self::Unverified0x67 => PacketLengthSpec::VariableU32AtOffset1 {
-                min_size: 5,
+            // g_nProtocolSize[0x67] = -1 (0x008f7728); handler 0x005e67a0.
+            Self::DynChannelSync => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 9,
                 max_size: 4096,
             },
             Self::NpcSitSync => PacketLengthSpec::Fixed(10),
@@ -756,6 +772,7 @@ impl S2cOpcode {
             Self::TeamSync => "S2C_TeamSync",
             Self::PlayerPkSync => "S2C_PlayerPkSync",
             Self::ItemCountSync => "S2C_ItemCountSync",
+            Self::ChatChannel => "S2C_ChatChannel",
             Self::NpcSyncWithoutPos => "S2C_NpcSyncWithoutPos",
             Self::PlayerFactionSync => "S2C_PlayerFactionSync",
             Self::PlayerReputeSync => "S2C_PlayerReputeSync",
@@ -769,12 +786,12 @@ impl S2cOpcode {
             Self::NotifyBig => "S2C_NotifyBig",
             Self::NpcWalkSync => "S2C_NpcWalkSync",
             Self::NpcRunSync => "S2C_NpcRunSync",
-            Self::NpcJumpSync => "S2C_NpcJumpSync",
+            Self::NewTongHandler => "S2C_NewTongHandler",
             Self::NpcStandSync => "S2C_NpcStandSync",
             Self::NpcAttackSync => "S2C_NpcAttackSync",
             Self::NpcTongSync => "S2C_NpcTongSync",
             Self::NpcHurtSync => "S2C_NpcHurtSync",
-            Self::Unverified0x67 => "S2C_Unverified0x67",
+            Self::DynChannelSync => "S2C_DynChannelSync",
             Self::NpcSitSync => "S2C_NpcSitSync",
             Self::NpcRideSync => "S2C_NpcRideSync",
             Self::NpcMinSync => "S2C_NpcMinSync",
@@ -828,6 +845,7 @@ impl TryFrom<u8> for S2cOpcode {
             0x39 => Ok(Self::TeamSync),
             0x3a => Ok(Self::PlayerPkSync),
             0x3b => Ok(Self::ItemCountSync),
+            0x3d => Ok(Self::ChatChannel),
             0x40 => Ok(Self::NpcSyncWithoutPos),
             0x41 => Ok(Self::PlayerFactionSync),
             0x42 => Ok(Self::PlayerReputeSync),
@@ -841,12 +859,12 @@ impl TryFrom<u8> for S2cOpcode {
             0x55 => Ok(Self::NotifyBig),
             0x60 => Ok(Self::NpcWalkSync),
             0x61 => Ok(Self::NpcRunSync),
-            0x62 => Ok(Self::NpcJumpSync),
+            0x62 => Ok(Self::NewTongHandler),
             0x63 => Ok(Self::NpcStandSync),
             0x64 => Ok(Self::NpcAttackSync),
             0x65 => Ok(Self::NpcTongSync),
             0x66 => Ok(Self::NpcHurtSync),
-            0x67 => Ok(Self::Unverified0x67),
+            0x67 => Ok(Self::DynChannelSync),
             0x68 => Ok(Self::NpcSitSync),
             0x69 => Ok(Self::NpcRideSync),
             0x6d => Ok(Self::NpcMinSync),

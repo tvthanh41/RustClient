@@ -167,10 +167,10 @@ fn test_variable_u16_validation_formula() {
     // expected_total_len = wLength + 1
     // Total buffer size must match expected_total_len!
 
-    // Test C2S_DynChannelMsg (0x4b)
+    // Test C2S_SetMoodPhrase (0x46, VariableU16AtOffset1 { min_size: 3, max_size: 128 })
     // Suppose payload total_len = 50. Then wLength = 49 (0x0031).
     let mut packet = vec![0u8; 50];
-    packet[0] = 0x4b;
+    packet[0] = 0x46;
     let w_len: u16 = 49;
     packet[1..3].copy_from_slice(&w_len.to_le_bytes());
 
@@ -179,7 +179,7 @@ fn test_variable_u16_validation_formula() {
 
     // Header incomplete (< 3 bytes)
     assert_eq!(
-        validate_c2s_frame(&[0x4b, 0x10]),
+        validate_c2s_frame(&[0x46, 0x10]),
         Err(ProtocolError::UnexpectedEof {
             expected: 3,
             actual: 2
@@ -188,7 +188,7 @@ fn test_variable_u16_validation_formula() {
 
     // Mismatched total len
     let mut bad_packet = vec![0u8; 40];
-    bad_packet[0] = 0x4b;
+    bad_packet[0] = 0x46;
     let w_len_large: u16 = 80;
     bad_packet[1..3].copy_from_slice(&w_len_large.to_le_bytes());
     // total_len = 81, actual = 40

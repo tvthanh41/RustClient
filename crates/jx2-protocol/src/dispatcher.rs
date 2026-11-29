@@ -1,5 +1,8 @@
 use bytes::Bytes;
 
+use crate::chat::{
+    C2sExtendChat, C2sTongChatSend, S2cChatChannel, S2cDynChannelSync, S2cNewTongHandler,
+};
 use crate::codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 use crate::combat::{
     C2sPkCommand, C2sSetQuickBar, S2cCombatFeedback, S2cCombatStatus, S2cMissileRemove,
@@ -78,6 +81,9 @@ pub enum ServerPacket {
     QuickBarSync(S2cQuickBarSync),
     OpenSaleBoxSync(S2cOpenSaleBoxSync),
     PlayerShowChat(S2cPlayerShowChat),
+    ChatChannel(S2cChatChannel),
+    DynChannelSync(S2cDynChannelSync),
+    NewTongHandler(S2cNewTongHandler),
     TeamSync(S2cTeamSync),
     PlayerPkSync(S2cPlayerPkSync),
     NpcTagValueSync(S2cNpcTagValueSync),
@@ -125,6 +131,9 @@ impl ServerPacket {
             Self::QuickBarSync(p) => p.opcode(),
             Self::OpenSaleBoxSync(p) => p.opcode(),
             Self::PlayerShowChat(p) => p.opcode(),
+            Self::ChatChannel(p) => p.opcode(),
+            Self::DynChannelSync(p) => p.opcode(),
+            Self::NewTongHandler(p) => p.opcode(),
             Self::TeamSync(p) => p.opcode(),
             Self::PlayerPkSync(p) => p.opcode(),
             Self::NpcTagValueSync(p) => p.opcode(),
@@ -181,6 +190,9 @@ impl EncodePacket for ServerPacket {
             Self::QuickBarSync(p) => p.encode(writer),
             Self::OpenSaleBoxSync(p) => p.encode(writer),
             Self::PlayerShowChat(p) => p.encode(writer),
+            Self::ChatChannel(p) => p.encode(writer),
+            Self::DynChannelSync(p) => p.encode(writer),
+            Self::NewTongHandler(p) => p.encode(writer),
             Self::TeamSync(p) => p.encode(writer),
             Self::PlayerPkSync(p) => p.encode(writer),
             Self::NpcTagValueSync(p) => p.encode(writer),
@@ -216,6 +228,8 @@ pub enum ClientPacket {
     Team(C2sTeamCmd),
     PlayerSelectResult(C2sPlayerSelectResult),
     Notify(C2sNotifyEnvelope),
+    ExtendChat(C2sExtendChat),
+    TongChatSend(C2sTongChatSend),
     /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
     RawUnknown {
         opcode: u8,
@@ -240,6 +254,8 @@ impl ClientPacket {
             Self::Team(p) => p.opcode(),
             Self::PlayerSelectResult(p) => p.opcode(),
             Self::Notify(p) => p.opcode(),
+            Self::ExtendChat(p) => p.opcode(),
+            Self::TongChatSend(p) => p.opcode(),
             Self::RawUnknown { opcode, .. } => *opcode,
         }
     }
@@ -261,6 +277,8 @@ impl EncodePacket for ClientPacket {
             Self::Team(p) => p.encode(writer),
             Self::PlayerSelectResult(p) => p.encode(writer),
             Self::Notify(p) => p.encode(writer),
+            Self::ExtendChat(p) => p.encode(writer),
+            Self::TongChatSend(p) => p.encode(writer),
             Self::RawUnknown { opcode, payload } => {
                 writer.write_u8(*opcode);
                 writer.write_bytes(payload);
@@ -427,6 +445,15 @@ impl ProtocolDispatcher {
             Ok(S2cOpcode::PlayerShowChat) => {
                 S2cPlayerShowChat::decode(&mut reader).map(ServerPacket::PlayerShowChat)
             }
+            Ok(S2cOpcode::ChatChannel) => {
+                S2cChatChannel::decode(&mut reader).map(ServerPacket::ChatChannel)
+            }
+            Ok(S2cOpcode::DynChannelSync) => {
+                S2cDynChannelSync::decode(&mut reader).map(ServerPacket::DynChannelSync)
+            }
+            Ok(S2cOpcode::NewTongHandler) => {
+                S2cNewTongHandler::decode(&mut reader).map(ServerPacket::NewTongHandler)
+            }
             Ok(S2cOpcode::TeamSync) => S2cTeamSync::decode(&mut reader).map(ServerPacket::TeamSync),
             Ok(S2cOpcode::PlayerPkSync) => {
                 S2cPlayerPkSync::decode(&mut reader).map(ServerPacket::PlayerPkSync)
@@ -533,6 +560,12 @@ impl ProtocolDispatcher {
             }
             Ok(C2sOpcode::Notify | C2sOpcode::NotifyBig) => {
                 C2sNotifyEnvelope::decode(&mut reader).map(ClientPacket::Notify)
+            }
+            Ok(C2sOpcode::ExtendChat) => {
+                C2sExtendChat::decode(&mut reader).map(ClientPacket::ExtendChat)
+            }
+            Ok(C2sOpcode::NewTongHandler) if raw.get(5) == Some(&C2sTongChatSend::SUB_OPCODE) => {
+                C2sTongChatSend::decode(&mut reader).map(ClientPacket::TongChatSend)
             }
             Ok(_) => {
                 self.stats.unknown_c2s_opcodes += 1;

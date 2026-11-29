@@ -6,6 +6,7 @@
 //! và các cấu trúc dữ liệu gói tin `#pragma pack(1)`.
 
 pub mod bishop;
+pub mod chat;
 pub mod codec;
 pub mod combat;
 pub mod dispatcher;
@@ -30,6 +31,9 @@ pub use bishop::{
     BISHOP_OPCODE_CREATE_ROLE_RESULT, BISHOP_OPCODE_DELETE_ROLE, BISHOP_OPCODE_ENTER_GAME,
     BISHOP_OPCODE_LOGIN, BISHOP_OPCODE_ROLE_LIST, BISHOP_PLAYER_PORT, BISHOP_PROTOCOL_VERSION,
     BISHOP_ROLE_ENTRY_SIZE, BISHOP_ROLE_LIST_HEADER_SIZE, BISHOP_ROLE_NAME_SIZE,
+};
+pub use chat::{
+    C2sExtendChat, C2sTongChatSend, S2cChatChannel, S2cDynChannelSync, S2cNewTongHandler,
 };
 pub use codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 pub use combat::{
