@@ -223,3 +223,13 @@ objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-addre
 objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x66a3c6 --stop-address=0x66a433 "$env:TEMP\SO2GameSvrD_unpacked_noshdr.bin"
 objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x66bd94 --stop-address=0x66be72 "$env:TEMP\SO2GameSvrD_unpacked_noshdr.bin"
 ```
+
+
+---
+
+## Addendum (2026-11-29) — planning corrections for TASK-15-15-01..03
+
+1. **Correction — shortcut profile name (Observed, Rust scan).** `ShortcutProfile::default_jx2()` (cited in §1 and §6 Slice 3) does not exist. The production profile is `ShortcutProfile::sampled_default()` (`crates/jx2-app/src/combat_input.rs`, `SCREEN_KEYS` loop binding `F1..=F8` to `CombatAction::OpenScreen(1..=8)`), installed by `ScreenHost::attach_world_items` (`CombatInputRouter::new(ShortcutProfile::sampled_default())`). `ItemScreenController` consumes only `OpenScreen(3 | 4)` (`crates/jx2-ui/src/item_screen.rs`), so `OpenScreen(11)` reaches `ScreenHost`.
+2. **Refinement — repeatable fill rule (Observed, `z_unpacked.exe` SHA-256 `83ba1862…5421e`, `objdump -d -M intel --start-address=0x0040f0be --stop-address=0x0040f212`).** The count query (`[ebp+0xc] == 0`) returns `nSave[300] + (nSave[345] != 0)` (`0x0040f0c4..0x0040f0fd`). The fill loop starts at base `0x151` and steps by 4 while `base <= 0x159` (`0x0040f128..0x0040f14d`), skips a base whose `nSave[base] == 0` (`0x0040f178`), emits four `(id, value)` pairs for `base..base+3` (`0x0040f17a..0x0040f1d5`), and stops once the emitted record count reaches the caller capacity `[ebp+0x10]` (`0x0040f1e6..0x0040f1f7`).
+3. **Refinement — catalog gating (Derived from §4 rows 2–3).** `GetGameData(0x42)` / `GetGameData(0x43)` return every non-zero task value in range, but an entry is only listed after matching `MainEventDesc.txt` (`0x007827a0`) / `SubEventDesc.txt` (`0x007826f0`). `nSave` is a general task-variable table, so a projection that lists unmatched values would show non-quest counters. Until U-2 resolves the catalog schemas, Main-Event and Sub-Event entries must be catalog-filtered and are therefore absent in production.
+4. **Refinement — consumer-less decoders (Derived).** No consumer exists for `S2C 0x33/0x17` (U-5) or `S2C 0x51`/`0x98` progress (target-name hash → GTask condition mapping is U-2). Slice 1 therefore adds framing only for `0x51`/`0x98` (`VariableU32AtOffset1`, minimum 7 B = opcode + `wLength` + `msg_id`) and leaves `0x33/0x17` on the generic `S2cPlayerAttr2Sync` path; typed decoding is owned by FEAT-16 (`TASK-16-04`).
