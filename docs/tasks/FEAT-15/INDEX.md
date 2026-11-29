@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 30 | 23 | 0 | 7 |
+| 30 | 24 | 0 | 6 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -29,7 +29,7 @@
 | [TASK-15-15-01](Task-15-15-01.md) | Decode task-value and GTask-state packets and fix S2C 0x50 framing | [x] Completed | [TASK-15-15](Task-15-15.md) |
 | [TASK-15-15-02](Task-15-15-02.md) | Store quest state in `jx2-quest` and expose `GameSession::quest_log_view` | [x] Completed | [TASK-15-15-01](Task-15-15-01.md) |
 | [TASK-15-15-03](Task-15-15-03.md) | Open the read-only F11 quest log from the live quest projection | [x] Completed | [TASK-15-15-02](Task-15-15-02.md) |
-| [TASK-15-16](Task-15-16.md) | Establish the chat panel contract *(RE)* | [ ] Planned | — |
+| [TASK-15-16](Task-15-16.md) | Establish the chat panel contract *(RE)* | [x] Completed | — |
 | [TASK-15-17](Task-15-17.md) | Establish the party and guild screen contracts *(RE)* | [ ] Planned | — |
 | [TASK-15-18](Task-15-18.md) | Establish the trade and stall screen contracts *(RE)* | [ ] Planned | — |
 | [TASK-15-19](Task-15-19.md) | Establish the storage and merchant screen contracts *(RE)* | [ ] Planned | — |
