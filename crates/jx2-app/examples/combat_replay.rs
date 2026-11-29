@@ -8,7 +8,7 @@ use jx2_app::game_loop::TICK_DURATION;
 use jx2_app::{CombatAction, CombatInputOutcome, GameSession};
 use jx2_combat::{CastDecision, MissileDef, MissileSpawnParams};
 use jx2_protocol::npc::{NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync};
-use jx2_protocol::player::{MoneyCandidate, S2cPlayerAttrSync, S2cPlayerNormalSync};
+use jx2_protocol::player::{AntiAddictionState, S2cPlayerAttrSync, S2cPlayerNormalSync};
 use jx2_protocol::{
     ClientPacket, CombatStatusPayload, MissileSyncPhase, ProtocolDispatcher, S2cCombatFeedback,
     S2cCombatStatus, S2cMissileRemove, S2cMissileSync, S2cSyncWorld, ServerPacket,
@@ -109,8 +109,8 @@ fn local_player_sync_packet(player_id: u32, mps: (i32, i32)) -> ServerPacket {
         map_x: mps.0,
         map_y: mps.1,
         state_flags: 0x0001,
-        attr_2_payload: 0,
-        attr_3_payload: 0,
+        bag_silver: 0,
+        storage_silver: 0,
         tong_name: String::new(),
         tong_title: String::new(),
         tong_field: 0,
@@ -120,7 +120,7 @@ fn local_player_sync_packet(player_id: u32, mps: (i32, i32)) -> ServerPacket {
         secondary_name: String::new(),
         feature_flags: 0,
         player_word_ee: 0,
-        money_candidate: MoneyCandidate::default(),
+        anti_addiction: AntiAddictionState::default(),
         stat_f9: 0,
         stat_fd: 0,
         stat_101: 0,

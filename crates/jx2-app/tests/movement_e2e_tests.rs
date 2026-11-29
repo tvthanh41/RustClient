@@ -16,7 +16,7 @@ use jx2_nav::{AutoMoveState, BarrierResult, MapRegionRect, ObstacleGrid};
 use jx2_protocol::npc::{
     NpcCommandKind, NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, S2cNpcPosMinSync,
 };
-use jx2_protocol::player::{MoneyCandidate, S2cPlayerNormalSync};
+use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
 use jx2_protocol::{ClientPacket, ProtocolDispatcher, S2cSyncWorld, ServerPacket};
 use jx2_render::{IsometricCamera, ObstacleKind, RegionCoord, SceneItem, WorldMpsCoord};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
@@ -95,8 +95,8 @@ fn local_player_sync_packet(player_id: u32, mps: (i32, i32)) -> ServerPacket {
         map_x: mps.0,
         map_y: mps.1,
         state_flags: 0x0001,
-        attr_2_payload: 0,
-        attr_3_payload: 0,
+        bag_silver: 0,
+        storage_silver: 0,
         tong_name: String::new(),
         tong_title: String::new(),
         tong_field: 0,
@@ -106,7 +106,7 @@ fn local_player_sync_packet(player_id: u32, mps: (i32, i32)) -> ServerPacket {
         secondary_name: String::new(),
         feature_flags: 0,
         player_word_ee: 0,
-        money_candidate: MoneyCandidate::default(),
+        anti_addiction: AntiAddictionState::default(),
         stat_f9: 0,
         stat_fd: 0,
         stat_101: 0,

@@ -6,7 +6,7 @@ use jx2_app::GameSession;
 use jx2_protocol::npc::{
     NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, S2cNpcSyncWithoutPos, S2cSyncWorld,
 };
-use jx2_protocol::player::{MoneyCandidate, RoleSex, S2cPlayerNormalSync};
+use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{ProtocolDispatcher, ServerPacket};
 use jx2_screens::host::{startup_shell, world_item_layouts, ScreenHost};
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
@@ -114,8 +114,8 @@ fn player_normal(host: &mut ScreenHost, player_id: u32, map_x: i32, map_y: i32, 
             map_x,
             map_y,
             state_flags,
-            attr_2_payload: 0,
-            attr_3_payload: 0,
+            bag_silver: 0,
+            storage_silver: 0,
             tong_name: String::new(),
             tong_title: String::new(),
             tong_field: 0,
@@ -125,7 +125,7 @@ fn player_normal(host: &mut ScreenHost, player_id: u32, map_x: i32, map_y: i32, 
             secondary_name: String::new(),
             feature_flags: 0,
             player_word_ee: 0,
-            money_candidate: MoneyCandidate::default(),
+            anti_addiction: AntiAddictionState::default(),
             stat_f9: 0,
             stat_fd: 0,
             stat_101: 0,

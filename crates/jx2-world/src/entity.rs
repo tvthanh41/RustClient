@@ -1,5 +1,5 @@
 use jx2_protocol::npc::NpcMinFlags;
-use jx2_protocol::player::MoneyCandidate;
+use jx2_protocol::player::AntiAddictionState;
 use jx2_render::coords::{map_to_mps, MapCellCoord, WorldMpsCoord};
 use slotmap::new_key_type;
 
@@ -196,9 +196,9 @@ pub struct PlayerNormalSyncMirror {
     /// Player state word (`[player+0x6660]`).
     /// `TODO(FEAT-13-COMBAT)`: player state-word consumer.
     pub player_word_ee: u16,
-    /// Candidate currency/container block.
-    /// `TODO(FEAT-14-ATTRS)`: FEAT-14 currency UI hand-off.
-    pub money_candidate: MoneyCandidate,
+    /// Anti-addiction / playtime fatigue block (`S2C 0x23 +0xf0..+0xf9`).
+    /// See `docs/evidence/trade-stall-screen-contract.md` §2.1.
+    pub anti_addiction: AntiAddictionState,
     /// Stat dword. `TODO(FEAT-14-ATTRS)`: FEAT-14 stat panel.
     pub stat_f9: u32,
     /// Stat dword (net value of sequential writes). `TODO(FEAT-14-ATTRS)`: FEAT-14 stat panel.

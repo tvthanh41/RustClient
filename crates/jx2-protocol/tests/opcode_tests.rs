@@ -347,8 +347,39 @@ fn test_opcode_specs() {
         }
     );
     assert_eq!(
-        S2cOpcode::TradeStateSync.length_spec(),
+        S2cOpcode::SystemMessageId.length_spec(),
+        PacketLengthSpec::Fixed(3)
+    );
+    assert_eq!(
+        S2cOpcode::TradeStartSync.length_spec(),
+        PacketLengthSpec::Fixed(6)
+    );
+    assert_eq!(
+        S2cOpcode::TradeApplySync.length_spec(),
         PacketLengthSpec::Fixed(5)
+    );
+    assert_eq!(
+        S2cOpcode::TradeStateSync.length_spec(),
+        PacketLengthSpec::Fixed(2)
+    );
+    assert_eq!(
+        S2cOpcode::TradeMoneySync.length_spec(),
+        PacketLengthSpec::Fixed(5)
+    );
+    assert_eq!(
+        S2cOpcode::ExchangeMoneySync.length_spec(),
+        PacketLengthSpec::Fixed(7)
+    );
+    assert_eq!(
+        S2cOpcode::StallAdvSync.length_spec(),
+        PacketLengthSpec::Fixed(37)
+    );
+    assert_eq!(
+        S2cOpcode::StallRestoreSync.length_spec(),
+        PacketLengthSpec::VariableU32AtOffset1 {
+            min_size: 41,
+            max_size: 321,
+        }
     );
     assert_eq!(
         S2cOpcode::NotifyBig.length_spec(),
@@ -468,19 +499,26 @@ fn test_runtime_g_nprotocolsize_fixed_values() {
         PacketLengthSpec::Fixed(6)
     );
     assert_eq!(
-        C2sOpcode::StallApplyStart.length_spec(),
+        C2sOpcode::StallSetSellAdv.length_spec(),
         PacketLengthSpec::Fixed(33)
     );
     assert_eq!(
-        C2sOpcode::StallPutItem.length_spec(),
+        C2sOpcode::StallMarkPrice.length_spec(),
+        PacketLengthSpec::VariableU32AtOffset1 {
+            min_size: 17,
+            max_size: 65,
+        }
+    );
+    assert_eq!(
+        C2sOpcode::StallSetSellState.length_spec(),
         PacketLengthSpec::Fixed(5)
     );
     assert_eq!(
-        C2sOpcode::StallGetItem.length_spec(),
+        C2sOpcode::StallViewStall.length_spec(),
         PacketLengthSpec::Fixed(5)
     );
     assert_eq!(
-        C2sOpcode::StallStateChange.length_spec(),
+        C2sOpcode::StallBuy.length_spec(),
         PacketLengthSpec::Fixed(13)
     );
     assert_eq!(
@@ -581,7 +619,6 @@ fn test_runtime_g_nprotocolsize_fixed_values() {
         min_size: 3,
         max_size: 65535,
     };
-    assert_eq!(C2sOpcode::StallReplyStart.length_spec(), any_var);
     assert_eq!(C2sOpcode::MasterPrentice.length_spec(), any_var);
     assert_eq!(C2sOpcode::SyncRequire.length_spec(), any_var);
     assert_eq!(C2sOpcode::AgentRequire.length_spec(), any_var);

@@ -1,6 +1,6 @@
 use crate::codec::{
-    read_s2c_variable_u32_header, DecodePacket, EncodePacket, GamePacket, PacketReader,
-    PacketWriter,
+    read_c2s_variable_u32_header, read_s2c_variable_u32_header, DecodePacket, EncodePacket,
+    GamePacket, PacketReader, PacketWriter,
 };
 use crate::error::ProtocolError;
 use crate::opcode::{C2sOpcode, S2cOpcode};
@@ -1051,11 +1051,11 @@ impl DecodePacket for C2sTradeMoneySync {
     }
 }
 
-/// Lệnh chuyển đổi trạng thái giao dịch: Khóa / Đồng ý / Hủy (`C2S_TradeStateChange`, Opcode `0x39`, 2 bytes).
+/// Trade state change (`C2S_TradeStateChange`, Opcode `0x39`, 2 bytes).
 ///
-/// Trích xuất từ SO2GameSvrD @ 0x00669876 -> `KPlayerTrade::ChangeState` @ 0x0054289c:
-/// `+0x01`: `new_state: u8` (0=UnLock, 1=Lock, 2=Confirm). Hàm chỉ đọc đúng 1 byte
-/// sau opcode và phản hồi S2C tương ứng cũng chỉ dài 2 byte (`*param_2 = 0x47; send(..., 2)`).
+/// Verified in `docs/evidence/trade-stall-screen-contract.md` §3.2
+/// (`z_unpacked.exe 0x00553010`, `SO2GameSvrD 0x0054289c`):
+/// `+0x01`: `new_state: u8` (`0` = Cancel Trade, `1` = Lock, `2` = Confirm; there is no unlock).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct C2sTradeStateChange {
     pub new_state: u8,
@@ -1064,6 +1064,9 @@ pub struct C2sTradeStateChange {
 impl C2sTradeStateChange {
     pub const OPCODE: u8 = C2sOpcode::TradeStateChange as u8;
     pub const PACKET_SIZE: usize = 2;
+    pub const STATE_CANCEL: u8 = 0;
+    pub const STATE_LOCK: u8 = 1;
+    pub const STATE_CONFIRM: u8 = 2;
 
     #[inline]
     pub const fn new(new_state: u8) -> Self {
@@ -1151,5 +1154,957 @@ impl DecodePacket for C2sTradeCmd {
             0x39 => Ok(Self::StateChange(C2sTradeStateChange::decode(reader)?)),
             other => Err(ProtocolError::UnknownC2sOpcode(other)),
         }
+    }
+}
+
+fn read_fixed_header(
+    reader: &mut PacketReader<'_>,
+    expected_opcode: u8,
+    expected_size: usize,
+    is_c2s: bool,
+) -> Result<(), ProtocolError> {
+    let actual = reader.remaining();
+    let op = reader.read_u8()?;
+    if op != expected_opcode {
+        return Err(if is_c2s {
+            ProtocolError::UnknownC2sOpcode(op)
+        } else {
+            ProtocolError::UnknownS2cOpcode(op)
+        });
+    }
+    if actual != expected_size {
+        return Err(ProtocolError::LengthMismatch {
+            opcode: expected_opcode,
+            expected: expected_size,
+            actual,
+        });
+    }
+    Ok(())
+}
+
+fn read_s2c_0x32_sub(
+    reader: &mut PacketReader<'_>,
+    expected_sub: u8,
+) -> Result<i32, ProtocolError> {
+    let opcode = S2cOpcode::PlayerAttrSyncShort as u8;
+    read_fixed_header(reader, opcode, 6, false)?;
+    let sub = reader.read_u8()?;
+    if sub != expected_sub {
+        return Err(ProtocolError::InvalidSubOpcode {
+            opcode,
+            sub_opcode: sub,
+        });
+    }
+    reader.read_i32_le()
+}
+
+fn encode_exchange_money(
+    writer: &mut PacketWriter,
+    opcode: u8,
+    src_room: u8,
+    dst_room: u8,
+    amount: i32,
+) {
+    writer.write_u8(opcode);
+    writer.write_u8(src_room);
+    writer.write_u8(dst_room);
+    writer.write_i32_le(amount);
+}
+
+fn decode_exchange_money(
+    reader: &mut PacketReader<'_>,
+    opcode: u8,
+    is_c2s: bool,
+) -> Result<(u8, u8, i32), ProtocolError> {
+    read_fixed_header(reader, opcode, 7, is_c2s)?;
+    let src_room = reader.read_u8()?;
+    let dst_room = reader.read_u8()?;
+    let amount = reader.read_i32_le()?;
+    Ok((src_room, dst_room, amount))
+}
+
+fn write_stall_items(writer: &mut PacketWriter, items: &[StallItemPrice]) {
+    writer.write_u32_le(items.len() as u32);
+    for item in items {
+        writer.write_u32_le(item.item_id);
+        writer.write_u32_le(item.price);
+    }
+}
+
+fn read_stall_items(
+    reader: &mut PacketReader<'_>,
+    opcode: u8,
+    total_len: usize,
+    header_size: usize,
+    min_count: usize,
+    max_count: usize,
+    err_msg: &'static str,
+) -> Result<Vec<StallItemPrice>, ProtocolError> {
+    let count = reader.read_u32_le()? as usize;
+    if count < min_count || count > max_count {
+        return Err(ProtocolError::InvalidField(err_msg));
+    }
+    let expected_len = header_size + count * 8;
+    if total_len != expected_len {
+        return Err(ProtocolError::LengthMismatch {
+            opcode,
+            expected: expected_len,
+            actual: total_len,
+        });
+    }
+    let mut items = Vec::with_capacity(count);
+    for _ in 0..count {
+        let item_id = reader.read_u32_le()?;
+        let price = reader.read_u32_le()?;
+        items.push(StallItemPrice { item_id, price });
+    }
+    Ok(items)
+}
+
+// ============================================================================
+// TRADE S2C & SYSTEM MESSAGE PACKETS
+// ============================================================================
+
+/// Incoming trade request (`S2C_TradeApplySync`, `0x46`, 5 bytes).
+/// See `docs/evidence/trade-stall-screen-contract.md` §3.2 (`0x005426ea` / `0x004e2570`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cTradeApplySync {
+    pub requester_dw_id: u32,
+}
+
+impl S2cTradeApplySync {
+    pub const OPCODE: u8 = S2cOpcode::TradeApplySync as u8;
+    pub const PACKET_SIZE: usize = 5;
+
+    #[inline]
+    pub const fn new(requester_dw_id: u32) -> Self {
+        Self { requester_dw_id }
+    }
+}
+
+impl GamePacket for S2cTradeApplySync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cTradeApplySync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.requester_dw_id);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cTradeApplySync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE, false)?;
+        let requester_dw_id = reader.read_u32_le()?;
+        Ok(Self { requester_dw_id })
+    }
+}
+
+/// Trade session start/reset (`S2C_TradeStartSync`, `0x45`, 6 bytes).
+/// See `docs/evidence/trade-stall-screen-contract.md` §3.2 (`0x005419be` / `0x004e2520`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cTradeStartSync {
+    pub partner_level_or_zero: u8,
+    pub partner_dw_id: u32,
+}
+
+impl S2cTradeStartSync {
+    pub const OPCODE: u8 = S2cOpcode::TradeStartSync as u8;
+    pub const PACKET_SIZE: usize = 6;
+
+    #[inline]
+    pub const fn new(partner_level_or_zero: u8, partner_dw_id: u32) -> Self {
+        Self {
+            partner_level_or_zero,
+            partner_dw_id,
+        }
+    }
+}
+
+impl GamePacket for S2cTradeStartSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cTradeStartSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(self.partner_level_or_zero);
+        writer.write_u32_le(self.partner_dw_id);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cTradeStartSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE, false)?;
+        let partner_level_or_zero = reader.read_u8()?;
+        let partner_dw_id = reader.read_u32_le()?;
+        Ok(Self {
+            partner_level_or_zero,
+            partner_dw_id,
+        })
+    }
+}
+
+/// Trade state transition (`S2C_TradeStateSync`, `0x47`, 2 bytes: `0`=close, `1`=partner locked, `2`=partner confirmed).
+/// See `docs/evidence/trade-stall-screen-contract.md` §3.2 (`0x0054289c` / `0x004e25e0`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cTradeStateSync {
+    pub state: u8,
+}
+
+impl S2cTradeStateSync {
+    pub const OPCODE: u8 = S2cOpcode::TradeStateSync as u8;
+    pub const PACKET_SIZE: usize = 2;
+    pub const STATE_CLOSE: u8 = 0;
+    pub const STATE_PARTNER_LOCKED: u8 = 1;
+    pub const STATE_PARTNER_CONFIRMED: u8 = 2;
+
+    #[inline]
+    pub const fn new(state: u8) -> Self {
+        Self { state }
+    }
+}
+
+impl GamePacket for S2cTradeStateSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cTradeStateSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(self.state);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cTradeStateSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE, false)?;
+        let state = reader.read_u8()?;
+        Ok(Self { state })
+    }
+}
+
+/// Partner offered silver sync (`S2C_TradeMoneySync`, `0x48`, 5 bytes).
+/// See `docs/evidence/trade-stall-screen-contract.md` §3.2 (`0x00541fb8` / `0x004e2630`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cTradeMoneySync {
+    pub partner_silver: i32,
+}
+
+impl S2cTradeMoneySync {
+    pub const OPCODE: u8 = S2cOpcode::TradeMoneySync as u8;
+    pub const PACKET_SIZE: usize = 5;
+
+    #[inline]
+    pub const fn new(partner_silver: i32) -> Self {
+        Self { partner_silver }
+    }
+}
+
+impl GamePacket for S2cTradeMoneySync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cTradeMoneySync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_i32_le(self.partner_silver);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cTradeMoneySync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE, false)?;
+        let partner_silver = reader.read_i32_le()?;
+        Ok(Self { partner_silver })
+    }
+}
+
+/// Localized system message ID (`S2C_SystemMessageId`, `0x42`, 3 bytes).
+/// See `docs/evidence/trade-stall-screen-contract.md` §3.2 (`0x0064e1fc` / `0x004eb440`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cSystemMessageId {
+    pub msg_id: u16,
+}
+
+impl S2cSystemMessageId {
+    pub const OPCODE: u8 = S2cOpcode::SystemMessageId as u8;
+    pub const PACKET_SIZE: usize = 3;
+
+    #[inline]
+    pub const fn new(msg_id: u16) -> Self {
+        Self { msg_id }
+    }
+}
+
+impl GamePacket for S2cSystemMessageId {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cSystemMessageId {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u16_le(self.msg_id);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cSystemMessageId {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE, false)?;
+        let msg_id = reader.read_u16_le()?;
+        Ok(Self { msg_id })
+    }
+}
+
+// ============================================================================
+// SILVER & OPEN-UI PACKETS
+// ============================================================================
+
+/// Live bag silver update (`S2C 0x32` sub `0x02`, 6 bytes).
+/// See `docs/evidence/trade-stall-screen-contract.md` §2.2 (`0x0064cd64` / `0x004e7972`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cBagSilverSync {
+    pub new_bag_silver: i32,
+}
+
+impl S2cBagSilverSync {
+    pub const OPCODE: u8 = S2cOpcode::PlayerAttrSyncShort as u8;
+    pub const SUB_TYPE: u8 = 0x02;
+    pub const PACKET_SIZE: usize = 6;
+
+    #[inline]
+    pub const fn new(new_bag_silver: i32) -> Self {
+        Self { new_bag_silver }
+    }
+}
+
+impl GamePacket for S2cBagSilverSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cBagSilverSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(Self::SUB_TYPE);
+        writer.write_i32_le(self.new_bag_silver);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cBagSilverSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let new_bag_silver = read_s2c_0x32_sub(reader, Self::SUB_TYPE)?;
+        Ok(Self { new_bag_silver })
+    }
+}
+
+/// Live storage silver update (`S2C 0x32` sub `0x21`, 6 bytes).
+/// See `docs/evidence/trade-stall-screen-contract.md` §2.2 (`0x0064cdae` / `0x004e7b40`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cStorageSilverSync {
+    pub new_storage_silver: i32,
+}
+
+impl S2cStorageSilverSync {
+    pub const OPCODE: u8 = S2cOpcode::PlayerAttrSyncShort as u8;
+    pub const SUB_TYPE: u8 = 0x21;
+    pub const PACKET_SIZE: usize = 6;
+
+    #[inline]
+    pub const fn new(new_storage_silver: i32) -> Self {
+        Self { new_storage_silver }
+    }
+}
+
+impl GamePacket for S2cStorageSilverSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cStorageSilverSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(Self::SUB_TYPE);
+        writer.write_i32_le(self.new_storage_silver);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cStorageSilverSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let new_storage_silver = read_s2c_0x32_sub(reader, Self::SUB_TYPE)?;
+        Ok(Self { new_storage_silver })
+    }
+}
+
+/// Server-driven OpenUI notification (`S2C 0x32` sub `0x07`, 6 bytes: `u16 ui_id`, `u16 param`).
+/// See `docs/evidence/trade-stall-screen-contract.md` §4.2 (`0x0064e5bc` / `0x004e7ef1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cOpenUiSync {
+    pub ui_id: u16,
+    pub param: u16,
+}
+
+impl S2cOpenUiSync {
+    pub const OPCODE: u8 = S2cOpcode::PlayerAttrSyncShort as u8;
+    pub const SUB_TYPE: u8 = 0x07;
+    pub const PACKET_SIZE: usize = 6;
+    pub const UI_ID_STALL: u16 = 0x000e;
+
+    #[inline]
+    pub const fn new(ui_id: u16, param: u16) -> Self {
+        Self { ui_id, param }
+    }
+
+    #[inline]
+    pub const fn from_raw_value(value: i32) -> Self {
+        let b = value.to_le_bytes();
+        Self {
+            ui_id: u16::from_le_bytes([b[0], b[1]]),
+            param: u16::from_le_bytes([b[2], b[3]]),
+        }
+    }
+
+    #[inline]
+    pub const fn to_raw_value(self) -> i32 {
+        let u = self.ui_id.to_le_bytes();
+        let p = self.param.to_le_bytes();
+        i32::from_le_bytes([u[0], u[1], p[0], p[1]])
+    }
+}
+
+impl GamePacket for S2cOpenUiSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cOpenUiSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(Self::SUB_TYPE);
+        writer.write_u16_le(self.ui_id);
+        writer.write_u16_le(self.param);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cOpenUiSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let raw = read_s2c_0x32_sub(reader, Self::SUB_TYPE)?;
+        Ok(Self::from_raw_value(raw))
+    }
+}
+
+/// Bag <-> Storage silver transfer request (`C2S_ExchangeMoney`, `0x3b`, 7 bytes).
+/// See `docs/evidence/trade-stall-screen-contract.md` §2.2 (`0x006698ce`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct C2sExchangeMoney {
+    pub src_room: u8,
+    pub dst_room: u8,
+    pub amount: i32,
+}
+
+impl C2sExchangeMoney {
+    pub const OPCODE: u8 = C2sOpcode::ExchangeMoney as u8;
+    pub const PACKET_SIZE: usize = 7;
+
+    #[inline]
+    pub const fn new(src_room: u8, dst_room: u8, amount: i32) -> Self {
+        Self {
+            src_room,
+            dst_room,
+            amount,
+        }
+    }
+}
+
+impl GamePacket for C2sExchangeMoney {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sExchangeMoney {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        encode_exchange_money(
+            writer,
+            Self::OPCODE,
+            self.src_room,
+            self.dst_room,
+            self.amount,
+        );
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sExchangeMoney {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let (src_room, dst_room, amount) = decode_exchange_money(reader, Self::OPCODE, true)?;
+        Ok(Self {
+            src_room,
+            dst_room,
+            amount,
+        })
+    }
+}
+
+/// Bag <-> Storage silver transfer confirm (`S2C_ExchangeMoneySync`, `0x4a`, 7 bytes).
+/// See `docs/evidence/trade-stall-screen-contract.md` §2.2 (`0x004e2680`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cExchangeMoney {
+    pub src_room: u8,
+    pub dst_room: u8,
+    pub amount: i32,
+}
+
+impl S2cExchangeMoney {
+    pub const OPCODE: u8 = S2cOpcode::ExchangeMoneySync as u8;
+    pub const PACKET_SIZE: usize = 7;
+
+    #[inline]
+    pub const fn new(src_room: u8, dst_room: u8, amount: i32) -> Self {
+        Self {
+            src_room,
+            dst_room,
+            amount,
+        }
+    }
+}
+
+impl GamePacket for S2cExchangeMoney {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cExchangeMoney {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        encode_exchange_money(
+            writer,
+            Self::OPCODE,
+            self.src_room,
+            self.dst_room,
+            self.amount,
+        );
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cExchangeMoney {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let (src_room, dst_room, amount) = decode_exchange_money(reader, Self::OPCODE, false)?;
+        Ok(Self {
+            src_room,
+            dst_room,
+            amount,
+        })
+    }
+}
+
+// ============================================================================
+// PLAYER STALL PACKETS (C2S 0x41..0x45, S2C 0x59 / 0x5b)
+// ============================================================================
+
+/// Item ID + copper price pair used by `C2S 0x42` (`StallMarkPrice`) and `S2C 0x5b` (`StallRestoreSync`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StallItemPrice {
+    pub item_id: u32,
+    pub price: u32,
+}
+
+impl StallItemPrice {
+    #[inline]
+    pub const fn new(item_id: u32, price: u32) -> Self {
+        Self { item_id, price }
+    }
+}
+
+/// Set stall banner text (`C2S_StallSetSellAdv`, `0x41`, 33 bytes: 32-B NUL-padded TCVN3).
+/// See `docs/evidence/trade-stall-screen-contract.md` §4.2 (`0x0050b740` / `0x00669fde`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct C2sStallSetSellAdv {
+    pub adv: String,
+}
+
+impl C2sStallSetSellAdv {
+    pub const OPCODE: u8 = C2sOpcode::StallSetSellAdv as u8;
+    pub const PACKET_SIZE: usize = 33;
+    pub const MAX_ADV_BYTES: usize = 32;
+
+    #[inline]
+    pub fn new(adv: impl Into<String>) -> Self {
+        Self { adv: adv.into() }
+    }
+}
+
+impl GamePacket for C2sStallSetSellAdv {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sStallSetSellAdv {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_fixed_tcvn3_str(&self.adv, Self::MAX_ADV_BYTES);
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sStallSetSellAdv {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE, true)?;
+        let adv = reader.read_fixed_tcvn3_str(Self::MAX_ADV_BYTES)?;
+        Ok(Self { adv })
+    }
+}
+
+/// Mark stall prices (`C2S_StallMarkPrice`, `0x42`, `VariableU32AtOffset1`, `1..=7` items).
+/// See `docs/evidence/trade-stall-screen-contract.md` §4.2 (`0x0050b7d0` / `0x0066a014`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct C2sStallMarkPrice {
+    pub items: Vec<StallItemPrice>,
+}
+
+impl C2sStallMarkPrice {
+    pub const OPCODE: u8 = C2sOpcode::StallMarkPrice as u8;
+    pub const HEADER_SIZE: usize = 9;
+    pub const MIN_ITEMS: usize = 1;
+    pub const MAX_ITEMS: usize = 7;
+    pub const MIN_SIZE: usize = 17;
+    pub const MAX_SIZE: usize = 65;
+
+    #[inline]
+    pub fn new(items: Vec<StallItemPrice>) -> Result<Self, ProtocolError> {
+        if items.is_empty() || items.len() > Self::MAX_ITEMS {
+            return Err(ProtocolError::InvalidField(
+                "C2sStallMarkPrice item count must be in 1..=7",
+            ));
+        }
+        Ok(Self { items })
+    }
+}
+
+impl GamePacket for C2sStallMarkPrice {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sStallMarkPrice {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        if self.items.is_empty() || self.items.len() > Self::MAX_ITEMS {
+            return Err(ProtocolError::InvalidField(
+                "C2sStallMarkPrice item count must be in 1..=7",
+            ));
+        }
+        let total_len = Self::HEADER_SIZE + self.items.len() * 8;
+        writer.write_s2c_variable_u32_header(Self::OPCODE, total_len, Some(Self::MAX_SIZE))?;
+        write_stall_items(writer, &self.items);
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sStallMarkPrice {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let total_len =
+            read_c2s_variable_u32_header(reader, Self::OPCODE, Self::MIN_SIZE, Self::MAX_SIZE)?;
+        let items = read_stall_items(
+            reader,
+            Self::OPCODE,
+            total_len,
+            Self::HEADER_SIZE,
+            Self::MIN_ITEMS,
+            Self::MAX_ITEMS,
+            "C2sStallMarkPrice item count must be in 1..=7",
+        )?;
+        Ok(Self { items })
+    }
+}
+
+/// Open or close seller's stall (`C2S_StallSetSellState`, `0x43`, 5 bytes: `u32 open_flag`).
+/// See `docs/evidence/trade-stall-screen-contract.md` §4.2 (`0x0050b8e0` / `0x0066a0b0`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct C2sStallSetSellState {
+    pub open_flag: u32,
+}
+
+impl C2sStallSetSellState {
+    pub const OPCODE: u8 = C2sOpcode::StallSetSellState as u8;
+    pub const PACKET_SIZE: usize = 5;
+
+    #[inline]
+    pub const fn new(open_flag: u32) -> Self {
+        Self { open_flag }
+    }
+}
+
+impl GamePacket for C2sStallSetSellState {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sStallSetSellState {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.open_flag);
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sStallSetSellState {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE, true)?;
+        let open_flag = reader.read_u32_le()?;
+        Ok(Self { open_flag })
+    }
+}
+
+/// Request buyer view of a seller's stall (`C2S_StallViewStall`, `0x44`, 5 bytes).
+/// See `docs/evidence/trade-stall-screen-contract.md` §4.2 (`0x0050b940` / `0x0066a0f2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct C2sStallViewStall {
+    pub seller_dw_id: u32,
+}
+
+impl C2sStallViewStall {
+    pub const OPCODE: u8 = C2sOpcode::StallViewStall as u8;
+    pub const PACKET_SIZE: usize = 5;
+
+    #[inline]
+    pub const fn new(seller_dw_id: u32) -> Self {
+        Self { seller_dw_id }
+    }
+}
+
+impl GamePacket for C2sStallViewStall {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sStallViewStall {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.seller_dw_id);
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sStallViewStall {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE, true)?;
+        let seller_dw_id = reader.read_u32_le()?;
+        Ok(Self { seller_dw_id })
+    }
+}
+
+/// Buy one item from a stall at `expected_price` (`C2S_StallBuy`, `0x45`, 13 bytes).
+/// See `docs/evidence/trade-stall-screen-contract.md` §4.2 (`0x0050b9a0` / `0x0066a12c`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct C2sStallBuy {
+    pub seller_dw_id: u32,
+    pub item_id: u32,
+    pub expected_price: u32,
+}
+
+impl C2sStallBuy {
+    pub const OPCODE: u8 = C2sOpcode::StallBuy as u8;
+    pub const PACKET_SIZE: usize = 13;
+
+    #[inline]
+    pub const fn new(seller_dw_id: u32, item_id: u32, expected_price: u32) -> Self {
+        Self {
+            seller_dw_id,
+            item_id,
+            expected_price,
+        }
+    }
+}
+
+impl GamePacket for C2sStallBuy {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sStallBuy {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.seller_dw_id);
+        writer.write_u32_le(self.item_id);
+        writer.write_u32_le(self.expected_price);
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sStallBuy {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE, true)?;
+        let seller_dw_id = reader.read_u32_le()?;
+        let item_id = reader.read_u32_le()?;
+        let expected_price = reader.read_u32_le()?;
+        Ok(Self {
+            seller_dw_id,
+            item_id,
+            expected_price,
+        })
+    }
+}
+
+/// Broadcast stall banner update (`S2C_StallAdvSync`, `0x59`, 37 bytes).
+/// See `docs/evidence/trade-stall-screen-contract.md` §4.2 (`0x0064fab6` / `0x004ecdb0`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S2cStallAdvSync {
+    pub npc_dw_id: u32,
+    pub adv: String,
+}
+
+impl S2cStallAdvSync {
+    pub const OPCODE: u8 = S2cOpcode::StallAdvSync as u8;
+    pub const PACKET_SIZE: usize = 37;
+    pub const MAX_ADV_BYTES: usize = 32;
+
+    #[inline]
+    pub fn new(npc_dw_id: u32, adv: impl Into<String>) -> Self {
+        Self {
+            npc_dw_id,
+            adv: adv.into(),
+        }
+    }
+}
+
+impl GamePacket for S2cStallAdvSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cStallAdvSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.npc_dw_id);
+        writer.write_fixed_tcvn3_str(&self.adv, Self::MAX_ADV_BYTES);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cStallAdvSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE, false)?;
+        let npc_dw_id = reader.read_u32_le()?;
+        let adv = reader.read_fixed_tcvn3_str(Self::MAX_ADV_BYTES)?;
+        Ok(Self { npc_dw_id, adv })
+    }
+}
+
+/// Login/reconnect stall banner and Room `7` prices restore (`S2C_StallRestoreSync`, `0x5b`, `VariableU32AtOffset1`).
+/// See `docs/evidence/trade-stall-screen-contract.md` §4.2 (`0x0064fc42` / `0x004ece20`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S2cStallRestoreSync {
+    pub adv: String,
+    pub items: Vec<StallItemPrice>,
+}
+
+impl S2cStallRestoreSync {
+    pub const OPCODE: u8 = S2cOpcode::StallRestoreSync as u8;
+    pub const MAX_ADV_BYTES: usize = 32;
+    pub const HEADER_SIZE: usize = 41;
+    pub const MAX_ITEMS: usize = 35;
+    pub const MIN_SIZE: usize = 41;
+    pub const MAX_SIZE: usize = 321;
+
+    #[inline]
+    pub fn new(adv: impl Into<String>, items: Vec<StallItemPrice>) -> Result<Self, ProtocolError> {
+        if items.len() > Self::MAX_ITEMS {
+            return Err(ProtocolError::InvalidField(
+                "S2cStallRestoreSync item count must be <= 35",
+            ));
+        }
+        Ok(Self {
+            adv: adv.into(),
+            items,
+        })
+    }
+}
+
+impl GamePacket for S2cStallRestoreSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cStallRestoreSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        if self.items.len() > Self::MAX_ITEMS {
+            return Err(ProtocolError::InvalidField(
+                "S2cStallRestoreSync item count must be <= 35",
+            ));
+        }
+        let total_len = Self::HEADER_SIZE + self.items.len() * 8;
+        writer.write_s2c_variable_u32_header(Self::OPCODE, total_len, Some(Self::MAX_SIZE))?;
+        writer.write_fixed_tcvn3_str(&self.adv, Self::MAX_ADV_BYTES);
+        write_stall_items(writer, &self.items);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cStallRestoreSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let total_len = read_s2c_variable_u32_header(
+            reader,
+            Self::OPCODE,
+            Self::MIN_SIZE,
+            Some(Self::MAX_SIZE),
+        )?;
+        let adv = reader.read_fixed_tcvn3_str(Self::MAX_ADV_BYTES)?;
+        let items = read_stall_items(
+            reader,
+            Self::OPCODE,
+            total_len,
+            Self::HEADER_SIZE,
+            0,
+            Self::MAX_ITEMS,
+            "S2cStallRestoreSync item count must be <= 35",
+        )?;
+        Ok(Self { adv, items })
     }
 }

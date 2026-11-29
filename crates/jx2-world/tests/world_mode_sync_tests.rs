@@ -5,7 +5,7 @@ use jx2_protocol::npc::{
     NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, S2cNpcTagValueSync, S2cNpcTongSync,
     S2cSyncWorld,
 };
-use jx2_protocol::player::{MoneyCandidate, RoleSex, S2cPlayerNormalSync};
+use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{EncodePacket, PacketWriter, ProtocolDispatcher};
 use jx2_world::{NpcKind, NpcTemplateTable, WorldState, WorldSyncHandler};
 
@@ -88,8 +88,8 @@ fn player_normal(id: u32, aux_0c: u8, tong_name_id: u32) -> S2cPlayerNormalSync 
         map_x: 100 * 32,
         map_y: 100 * 32,
         state_flags: 0x0001,
-        attr_2_payload: 0,
-        attr_3_payload: 0,
+        bag_silver: 0,
+        storage_silver: 0,
         tong_name: "TongInit".to_string(),
         tong_title: "TitleInit".to_string(),
         tong_field: 0,
@@ -99,7 +99,7 @@ fn player_normal(id: u32, aux_0c: u8, tong_name_id: u32) -> S2cPlayerNormalSync 
         secondary_name: String::new(),
         feature_flags: 0,
         player_word_ee: 0,
-        money_candidate: MoneyCandidate::default(),
+        anti_addiction: AntiAddictionState::default(),
         stat_f9: 0,
         stat_fd: 0,
         stat_101: 0,

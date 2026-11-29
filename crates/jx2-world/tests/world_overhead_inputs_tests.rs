@@ -7,7 +7,7 @@ use jx2_protocol::dispatcher::{ProtocolDispatcher, ServerPacket};
 use jx2_protocol::npc::{
     NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, S2cNpcPosMinSync, S2cSyncWorld,
 };
-use jx2_protocol::player::{MoneyCandidate, RoleSex, S2cPlayerNormalSync};
+use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{EncodePacket, PacketWriter};
 use jx2_world::{NpcTemplateTable, WorldState, WorldSyncHandler};
 
@@ -80,8 +80,8 @@ fn overhead_inputs_wire_stall_state_and_custom_title_mode() {
             map_x: 100 * 32,
             map_y: 100 * 32,
             state_flags: 0,
-            attr_2_payload: 0,
-            attr_3_payload: 0,
+            bag_silver: 0,
+            storage_silver: 0,
             tong_name: String::new(),
             tong_title: String::new(),
             tong_field: 0,
@@ -91,7 +91,7 @@ fn overhead_inputs_wire_stall_state_and_custom_title_mode() {
             secondary_name: "Local Stall".to_string(),
             feature_flags: 0,
             player_word_ee: 0,
-            money_candidate: MoneyCandidate::default(),
+            anti_addiction: AntiAddictionState::default(),
             stat_f9: 0,
             stat_fd: 0,
             stat_101: 0,

@@ -8,7 +8,7 @@ mod relation_common;
 use jx2_protocol::combat::S2cPlayerPkSync;
 use jx2_protocol::dispatcher::{ProtocolDispatcher, ServerPacket};
 use jx2_protocol::npc::{PackedNpcPosition, S2cNpcCustomCampSync, S2cNpcPosMinSync, S2cSyncWorld};
-use jx2_protocol::player::{MoneyCandidate, RoleSex, S2cPlayerNormalSync};
+use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{EncodePacket, PacketWriter};
 use jx2_world::{
     evaluate_verified_prefix_with_lookup, CustomCampTable, LocalPkRelationView, NpcDoing, NpcKind,
@@ -77,8 +77,8 @@ fn player_normal_packet(player_id: u32, camp: u8) -> S2cPlayerNormalSync {
         map_x: 100 * 32,
         map_y: 100 * 32,
         state_flags: 0x0001,
-        attr_2_payload: 0,
-        attr_3_payload: 0,
+        bag_silver: 0,
+        storage_silver: 0,
         tong_name: String::new(),
         tong_title: String::new(),
         tong_field: 0,
@@ -88,7 +88,7 @@ fn player_normal_packet(player_id: u32, camp: u8) -> S2cPlayerNormalSync {
         secondary_name: String::new(),
         feature_flags: 0,
         player_word_ee: 0,
-        money_candidate: MoneyCandidate::default(),
+        anti_addiction: AntiAddictionState::default(),
         stat_f9: 0,
         stat_fd: 0,
         stat_101: 0,

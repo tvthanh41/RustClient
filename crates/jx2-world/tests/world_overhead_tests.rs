@@ -8,7 +8,7 @@ use jx2_protocol::npc::{
     NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcTongSync,
     S2cSyncWorld,
 };
-use jx2_protocol::player::{MoneyCandidate, RoleSex, S2cPlayerNormalSync};
+use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{EncodePacket, PacketWriter};
 use jx2_render::coords::{IsometricCamera, ScreenCoord};
 use jx2_world::{
@@ -95,8 +95,8 @@ fn spawn_local_player(
             map_x: mps_x,
             map_y: mps_y,
             state_flags: 0x0001,
-            attr_2_payload: 0,
-            attr_3_payload: 0,
+            bag_silver: 0,
+            storage_silver: 0,
             tong_name: String::new(),
             tong_title: String::new(),
             tong_field: 0,
@@ -106,7 +106,7 @@ fn spawn_local_player(
             secondary_name: String::new(),
             feature_flags: 0,
             player_word_ee: 0,
-            money_candidate: MoneyCandidate::default(),
+            anti_addiction: AntiAddictionState::default(),
             stat_f9: 0,
             stat_fd: 0,
             stat_101: 0,
@@ -511,8 +511,8 @@ fn overhead_text_stack_preserves_verified_slots() {
             map_x: 3200,
             map_y: 6400,
             state_flags: 0x4001,
-            attr_2_payload: 0,
-            attr_3_payload: 0,
+            bag_silver: 0,
+            storage_silver: 0,
             tong_name: "LocalTong".to_string(),
             tong_title: String::new(),
             tong_field: 0,
@@ -522,7 +522,7 @@ fn overhead_text_stack_preserves_verified_slots() {
             secondary_name: String::new(),
             feature_flags: 0,
             player_word_ee: 0,
-            money_candidate: MoneyCandidate::default(),
+            anti_addiction: AntiAddictionState::default(),
             stat_f9: 0,
             stat_fd: 0,
             stat_101: 0,

@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use jx2_app::GameSession;
 use jx2_protocol::npc::{NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync};
-use jx2_protocol::player::{MoneyCandidate, RoleSex, S2cPlayerNormalSync};
+use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
     C2sNewTongHandler, ClientPacket, ProtocolDispatcher, S2cNewTongHandler, S2cNpcTongSync,
     S2cTongBaseInfo, ServerPacket,
@@ -102,8 +102,8 @@ fn send_player_normal_sync_with_tong(
             map_x: 0,
             map_y: 0,
             state_flags: 0x0001,
-            attr_2_payload: 0,
-            attr_3_payload: 0,
+            bag_silver: 0,
+            storage_silver: 0,
             tong_name: tong_name.to_string(),
             tong_title: tong_title.to_string(),
             tong_field,
@@ -113,7 +113,7 @@ fn send_player_normal_sync_with_tong(
             secondary_name: String::new(),
             feature_flags: 0,
             player_word_ee: 0,
-            money_candidate: MoneyCandidate::default(),
+            anti_addiction: AntiAddictionState::default(),
             stat_f9: 0,
             stat_fd: 0,
             stat_101: 0,

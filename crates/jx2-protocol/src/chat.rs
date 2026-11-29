@@ -1,6 +1,6 @@
 use crate::codec::{
-    read_s2c_variable_u32_header, DecodePacket, EncodePacket, GamePacket, PacketReader,
-    PacketWriter,
+    read_c2s_variable_u32_header, read_s2c_variable_u32_header, DecodePacket, EncodePacket,
+    GamePacket, PacketReader, PacketWriter,
 };
 use crate::error::ProtocolError;
 use crate::opcode::{C2sOpcode, S2cOpcode};
@@ -32,51 +32,6 @@ fn check_min_len(opcode: u8, min: usize, actual: usize) -> Result<(), ProtocolEr
         });
     }
     Ok(())
-}
-
-fn read_c2s_variable_u32_header(
-    reader: &mut PacketReader<'_>,
-    expected_opcode: u8,
-    min_size: usize,
-    max_size: usize,
-) -> Result<usize, ProtocolError> {
-    let total_available = reader.remaining();
-    let op = reader.read_u8()?;
-    if op != expected_opcode {
-        return Err(ProtocolError::UnknownC2sOpcode(op));
-    }
-    let w_len = reader.read_u32_le()? as usize;
-    let total_len = w_len.checked_add(1).ok_or(ProtocolError::PacketTooLarge {
-        actual: usize::MAX,
-        max: max_size,
-    })?;
-    if total_len < min_size {
-        return Err(ProtocolError::LengthMismatch {
-            opcode: expected_opcode,
-            expected: min_size,
-            actual: total_len,
-        });
-    }
-    if total_len > max_size {
-        return Err(ProtocolError::PacketTooLarge {
-            actual: total_len,
-            max: max_size,
-        });
-    }
-    if total_available < total_len {
-        return Err(ProtocolError::UnexpectedEof {
-            expected: total_len - 5,
-            actual: reader.remaining(),
-        });
-    }
-    if total_available > total_len {
-        return Err(ProtocolError::LengthMismatch {
-            opcode: expected_opcode,
-            expected: total_len,
-            actual: total_available,
-        });
-    }
-    Ok(total_len)
 }
 
 fn encode_u8_tcvn3(text: &str) -> Result<Vec<u8>, ProtocolError> {

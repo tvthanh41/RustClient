@@ -430,10 +430,34 @@ pub(crate) fn read_s2c_variable_u32_header(
     min_size: usize,
     max_size: Option<usize>,
 ) -> Result<usize, ProtocolError> {
+    read_variable_u32_header(reader, expected_opcode, min_size, max_size, false)
+}
+
+/// Validates and reads a 5-byte C2S `VariableU32AtOffset1` header (`[opcode: u8][wLength: u32 LE]`).
+pub(crate) fn read_c2s_variable_u32_header(
+    reader: &mut PacketReader<'_>,
+    expected_opcode: u8,
+    min_size: usize,
+    max_size: usize,
+) -> Result<usize, ProtocolError> {
+    read_variable_u32_header(reader, expected_opcode, min_size, Some(max_size), true)
+}
+
+fn read_variable_u32_header(
+    reader: &mut PacketReader<'_>,
+    expected_opcode: u8,
+    min_size: usize,
+    max_size: Option<usize>,
+    is_c2s: bool,
+) -> Result<usize, ProtocolError> {
     let total_available = reader.remaining();
     let op = reader.read_u8()?;
     if op != expected_opcode {
-        return Err(ProtocolError::UnknownS2cOpcode(op));
+        return Err(if is_c2s {
+            ProtocolError::UnknownC2sOpcode(op)
+        } else {
+            ProtocolError::UnknownS2cOpcode(op)
+        });
     }
     let w_len = reader.read_u32_le()? as usize;
     let total_len = w_len.checked_add(1).ok_or(ProtocolError::PacketTooLarge {

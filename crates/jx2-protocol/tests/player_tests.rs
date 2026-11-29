@@ -1,6 +1,6 @@
 use jx2_protocol::{
-    validate_s2c_frame, C2sPlayerAddProperty, DecodePacket, EncodePacket, GamePacket,
-    MoneyCandidate, PacketReader, PacketWriter, ProtocolDispatcher, ProtocolError, RoleSex,
+    validate_s2c_frame, AntiAddictionState, C2sPlayerAddProperty, DecodePacket, EncodePacket,
+    GamePacket, PacketReader, PacketWriter, ProtocolDispatcher, ProtocolError, RoleSex,
     S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerNormalSync, S2cSyncWorld, ServerPacket,
 };
 
@@ -87,8 +87,8 @@ fn player_normal_sync_identity_offsets() {
         // `+0x3d` state-flags word (Task-11-05-13): one-hot player state, not a
         // subworld selector. Distinctive bit pattern proves the exact offset.
         state_flags: 0x2A55,
-        attr_2_payload: 0,
-        attr_3_payload: 0,
+        bag_silver: 0,
+        storage_silver: 0,
         tong_name: String::new(),
         tong_title: String::new(),
         tong_field: 0,
@@ -98,7 +98,7 @@ fn player_normal_sync_identity_offsets() {
         secondary_name: String::new(),
         feature_flags: 0,
         player_word_ee: 0,
-        money_candidate: MoneyCandidate::default(),
+        anti_addiction: AntiAddictionState::default(),
         stat_f9: 0,
         stat_fd: 0,
         stat_101: 0,
@@ -173,8 +173,8 @@ fn player_normal_sync_state_flags_offsets() {
         map_x: 0,
         map_y: 0,
         state_flags: 0x5A5A,
-        attr_2_payload: 0,
-        attr_3_payload: 0,
+        bag_silver: 0,
+        storage_silver: 0,
         tong_name: String::new(),
         tong_title: String::new(),
         tong_field: 0,
@@ -184,7 +184,7 @@ fn player_normal_sync_state_flags_offsets() {
         secondary_name: String::new(),
         feature_flags: 0,
         player_word_ee: 0,
-        money_candidate: MoneyCandidate::default(),
+        anti_addiction: AntiAddictionState::default(),
         stat_f9: 0,
         stat_fd: 0,
         stat_101: 0,
@@ -244,8 +244,8 @@ fn player_normal_sync_roundtrip_identity() {
         map_x: 1580,
         map_y: 3240,
         state_flags: 101,
-        attr_2_payload: 5_000_000,
-        attr_3_payload: 10_000_000,
+        bag_silver: 5_000_000,
+        storage_silver: 10_000_000,
         tong_name: "Thiếu Lâm Tự".to_string(),
         tong_title: "Phương Trượng".to_string(),
         tong_field: 99999,
@@ -255,7 +255,7 @@ fn player_normal_sync_roundtrip_identity() {
         secondary_name: "Kiều Phong".to_string(),
         feature_flags: 0b1010_1101,
         player_word_ee: 0xBEEF,
-        money_candidate: MoneyCandidate {
+        anti_addiction: AntiAddictionState {
             kind: 1,
             value_lo: 0x1234_5678,
             value_hi: 0x9ABC_DEF0,
@@ -325,8 +325,8 @@ fn player_normal_sync_roundtrip_identity() {
     assert_eq!(decoded.map_x, packet.map_x);
     assert_eq!(decoded.map_y, packet.map_y);
     assert_eq!(decoded.state_flags, packet.state_flags);
-    assert_eq!(decoded.attr_2_payload, packet.attr_2_payload);
-    assert_eq!(decoded.attr_3_payload, packet.attr_3_payload);
+    assert_eq!(decoded.bag_silver, packet.bag_silver);
+    assert_eq!(decoded.storage_silver, packet.storage_silver);
     assert_eq!(decoded.tong_name, packet.tong_name);
     assert_eq!(decoded.tong_title, packet.tong_title);
     assert_eq!(decoded.stall_name, packet.stall_name);
@@ -334,7 +334,7 @@ fn player_normal_sync_roundtrip_identity() {
     assert_eq!(decoded.secondary_name, packet.secondary_name);
     assert_eq!(decoded.feature_flags, packet.feature_flags);
     assert_eq!(decoded.player_word_ee, packet.player_word_ee);
-    assert_eq!(decoded.money_candidate, packet.money_candidate);
+    assert_eq!(decoded.anti_addiction, packet.anti_addiction);
     assert_eq!(decoded.stat_f9, packet.stat_f9);
     assert_eq!(decoded.stat_fd, packet.stat_fd);
     assert_eq!(decoded.stat_101, packet.stat_101);
@@ -449,8 +449,8 @@ fn player_normal_sync_tail_offsets() {
         map_x: 0,
         map_y: 0,
         state_flags: 0,
-        attr_2_payload: 0xAABB_CCDD,
-        attr_3_payload: 0x1122_3344,
+        bag_silver: 0xAABB_CCDDu32 as i32,
+        storage_silver: 0x1122_3344,
         tong_name: String::new(),
         tong_title: String::new(),
         tong_field: 0,
@@ -460,7 +460,7 @@ fn player_normal_sync_tail_offsets() {
         secondary_name: String::new(),
         feature_flags: 0xF7, // bits 0,1,2,4,5,6,7 — the seven client-consumed global booleans
         player_word_ee: 0x5EE,
-        money_candidate: MoneyCandidate {
+        anti_addiction: AntiAddictionState {
             kind: 0x77,
             value_lo: 0x0F1F1F1F,
             value_hi: 0x0F5F5F5F,
@@ -482,22 +482,18 @@ fn player_normal_sync_tail_offsets() {
         u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
     };
 
-    // +0x3f / +0x43: attribute payload dwords (U-1), previously mislabelled money.
-    assert_eq!(
-        dword_at(0x3f),
-        0xAABB_CCDD,
-        "attr_2_payload must stay at +0x3f"
-    );
+    // +0x3f / +0x43: bag_silver and storage_silver.
+    assert_eq!(dword_at(0x3f), 0xAABB_CCDD, "bag_silver must stay at +0x3f");
     assert_eq!(
         dword_at(0x43),
         0x1122_3344,
-        "attr_3_payload must stay at +0x43"
+        "storage_silver must stay at +0x43"
     );
 
     // +0xec..+0x110: the named tail (37 bytes, exactly the old extended_fields blob).
     assert_eq!(u16::from_le_bytes([bytes[0xec], bytes[0xed]]), 0xF7);
     assert_eq!(u16::from_le_bytes([bytes[0xee], bytes[0xef]]), 0x5EE);
-    assert_eq!(bytes[0xf0], 0x77, "money_candidate.kind must stay at +0xf0");
+    assert_eq!(bytes[0xf0], 0x77, "anti_addiction.kind must stay at +0xf0");
     assert_eq!(dword_at(0xf1), 0x0F1F_1F1F);
     assert_eq!(dword_at(0xf5), 0x0F5F_5F5F);
     assert_eq!(dword_at(0xf9), 0x0F9F_9F9F);
@@ -550,8 +546,8 @@ fn player_normal_sync_tail_roundtrip() {
         map_x: 1234,
         map_y: 5678,
         state_flags: 7,
-        attr_2_payload: 0x0102_0304,
-        attr_3_payload: 0x0506_0708,
+        bag_silver: 0x0102_0304,
+        storage_silver: 0x0506_0708,
         tong_name: "Tông".to_string(),
         tong_title: "Trưởng".to_string(),
         tong_field: 3,
@@ -561,7 +557,7 @@ fn player_normal_sync_tail_roundtrip() {
         secondary_name: "Biệt danh".to_string(),
         feature_flags: 0xFFFF,
         player_word_ee: 0x1234,
-        money_candidate: MoneyCandidate {
+        anti_addiction: AntiAddictionState {
             kind: 0xAB,
             value_lo: u32::MAX,
             value_hi: u32::MAX - 1,
@@ -588,9 +584,9 @@ fn player_normal_sync_tail_roundtrip() {
     assert_eq!(decoded.stat_101, 0x2222_2222);
     assert_eq!(decoded.stat_105, 0x3333_3333);
     assert_eq!(decoded.stat_109, 0x4444_4444);
-    assert_eq!(decoded.money_candidate.kind, 0xAB);
-    assert_eq!(decoded.money_candidate.value_lo, u32::MAX);
-    assert_eq!(decoded.money_candidate.value_hi, u32::MAX - 1);
+    assert_eq!(decoded.anti_addiction.kind, 0xAB);
+    assert_eq!(decoded.anti_addiction.value_lo, u32::MAX);
+    assert_eq!(decoded.anti_addiction.value_hi, u32::MAX - 1);
     assert_eq!(decoded.feature_flags, 0xFFFF);
 
     let mut writer2 = PacketWriter::new();
@@ -633,8 +629,8 @@ fn player_normal_sync_string_slots() {
         map_x: 0,
         map_y: 0,
         state_flags: 0,
-        attr_2_payload: 0,
-        attr_3_payload: 0,
+        bag_silver: 0,
+        storage_silver: 0,
         tong_name: String::new(),
         tong_title: String::new(),
         tong_field: 0,
@@ -644,7 +640,7 @@ fn player_normal_sync_string_slots() {
         secondary_name: "SecondaryName".to_string(), // 13 ASCII bytes at +0xcc
         feature_flags: 0,
         player_word_ee: 0,
-        money_candidate: MoneyCandidate::default(),
+        anti_addiction: AntiAddictionState::default(),
         stat_f9: 0,
         stat_fd: 0,
         stat_101: 0,
@@ -743,8 +739,8 @@ fn player_normal_sync_string_roundtrip() {
         map_x: 0,
         map_y: 0,
         state_flags: 0,
-        attr_2_payload: 0,
-        attr_3_payload: 0,
+        bag_silver: 0,
+        storage_silver: 0,
         tong_name: "Thiếu Lâm".to_string(),
         tong_title: "Đệ tử".to_string(),
         tong_field: 0,
@@ -754,7 +750,7 @@ fn player_normal_sync_string_roundtrip() {
         secondary_name: "Kiều Phong".to_string(),
         feature_flags: 0x0102,
         player_word_ee: 0,
-        money_candidate: MoneyCandidate::default(),
+        anti_addiction: AntiAddictionState::default(),
         stat_f9: 0,
         stat_fd: 0,
         stat_101: 0,
@@ -837,8 +833,8 @@ fn player_normal_sync_low_field_names() {
         map_x: 0,
         map_y: 0,
         state_flags: 0,
-        attr_2_payload: 0,
-        attr_3_payload: 0,
+        bag_silver: 0,
+        storage_silver: 0,
         tong_name: String::new(),
         tong_title: String::new(),
         tong_field: 0,
@@ -848,7 +844,7 @@ fn player_normal_sync_low_field_names() {
         secondary_name: String::new(),
         feature_flags: 0,
         player_word_ee: 0,
-        money_candidate: MoneyCandidate::default(),
+        anti_addiction: AntiAddictionState::default(),
         stat_f9: 0,
         stat_fd: 0,
         stat_101: 0,
@@ -914,8 +910,8 @@ fn player_normal_sync_exp_split_offsets() {
         map_x: 0,
         map_y: 0,
         state_flags: 0,
-        attr_2_payload: 0,
-        attr_3_payload: 0,
+        bag_silver: 0,
+        storage_silver: 0,
         tong_name: String::new(),
         tong_title: String::new(),
         tong_field: 0,
@@ -925,7 +921,7 @@ fn player_normal_sync_exp_split_offsets() {
         secondary_name: String::new(),
         feature_flags: 0,
         player_word_ee: 0,
-        money_candidate: MoneyCandidate::default(),
+        anti_addiction: AntiAddictionState::default(),
         stat_f9: 0,
         stat_fd: 0,
         stat_101: 0,

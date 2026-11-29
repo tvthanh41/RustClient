@@ -1620,11 +1620,11 @@ fn apply_player_fields(entity: &mut WorldEntity, p: &S2cPlayerNormalSync) {
 /// Net values of sequential writes (stat_101 and stat_109) are stored.
 fn player_normal_sync_mirror_from(p: &S2cPlayerNormalSync) -> PlayerNormalSyncMirror {
     PlayerNormalSyncMirror {
-        attr_2_payload: p.attr_2_payload,
-        attr_3_payload: p.attr_3_payload,
+        attr_2_payload: p.bag_silver as u32,
+        attr_3_payload: p.storage_silver as u32,
         feature_flags: p.feature_flags,
         player_word_ee: p.player_word_ee,
-        money_candidate: p.money_candidate,
+        anti_addiction: p.anti_addiction,
         stat_f9: p.stat_f9,
         stat_d4: p.stat_101,
         stat_d8: p.stat_109,

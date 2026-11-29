@@ -1,9 +1,9 @@
 use bytes::Bytes;
 use jx2_protocol::{
-    C2sNotifyEnvelope, C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNpcRequest, C2sPkCommand,
-    C2sPlayerAddProperty, C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sPlayerSelectResult,
-    C2sSeparateItem, C2sSetQuickBar, C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd, ClientPacket,
-    ItemGridCoord, MoneyCandidate, NpcCommandKind, NpcMinFlags, PackedNpcPosition,
+    AntiAddictionState, C2sNotifyEnvelope, C2sNpcCommandSync, C2sNpcImmedCommandSync,
+    C2sNpcRequest, C2sPkCommand, C2sPlayerAddProperty, C2sPlayerBuyCmd, C2sPlayerMoveItem,
+    C2sPlayerSelectResult, C2sSeparateItem, C2sSetQuickBar, C2sTeamCmd, C2sTradeApplyStart,
+    C2sTradeCmd, ClientPacket, ItemGridCoord, NpcCommandKind, NpcMinFlags, PackedNpcPosition,
     ProtocolDispatcher, ProtocolError, RoleSex, S2cCustomCampPairSync, S2cItemCountSync,
     S2cItemDurabilitySync, S2cItemMoveRejected, S2cItemMoved, S2cItemRemove, S2cItemSessionReset,
     S2cItemSync, S2cNpcCommandSync, S2cNpcCustomCampSync, S2cNpcDeathSync, S2cNpcMedSync,
@@ -75,8 +75,8 @@ fn test_dispatcher_dispatch_all_s2c_types() {
         map_x: 1580,
         map_y: 3240,
         state_flags: 101,
-        attr_2_payload: 5_000_000,
-        attr_3_payload: 10_000_000,
+        bag_silver: 5_000_000,
+        storage_silver: 10_000_000,
         tong_name: "Thiếu Lâm Tự".to_string(),
         tong_title: "Phương Trượng".to_string(),
         tong_field: 99999,
@@ -86,7 +86,7 @@ fn test_dispatcher_dispatch_all_s2c_types() {
         secondary_name: "Kiều Phong".to_string(),
         feature_flags: 0x55,
         player_word_ee: 0x2021,
-        money_candidate: MoneyCandidate {
+        anti_addiction: AntiAddictionState {
             kind: 1,
             value_lo: 1_000_000,
             value_hi: 2_000_000,
@@ -517,8 +517,8 @@ fn test_dispatcher_e2e_integration_with_jx2_net() {
         map_x: 1580,
         map_y: 3240,
         state_flags: 101,
-        attr_2_payload: 5_000_000,
-        attr_3_payload: 10_000_000,
+        bag_silver: 5_000_000,
+        storage_silver: 10_000_000,
         tong_name: "Thiếu Lâm Tự".to_string(),
         tong_title: "Phương Trượng".to_string(),
         tong_field: 99999,
@@ -528,7 +528,7 @@ fn test_dispatcher_e2e_integration_with_jx2_net() {
         secondary_name: "Kiều Phong".to_string(),
         feature_flags: 0x55,
         player_word_ee: 0x2021,
-        money_candidate: MoneyCandidate {
+        anti_addiction: AntiAddictionState {
             kind: 1,
             value_lo: 1_000_000,
             value_hi: 2_000_000,

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use jx2_app::GameSession;
 use jx2_combat::QuickBarSlotEntry;
-use jx2_protocol::player::{MoneyCandidate, S2cPlayerNormalSync};
+use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
 use jx2_protocol::{C2sSetQuickBar, ClientPacket, ProtocolDispatcher, S2cSyncWorld, ServerPacket};
 use jx2_render::RegionCoord;
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
@@ -87,8 +87,8 @@ fn player_sync_packet(player_id: u32, name: &str) -> ServerPacket {
         map_x: 3 * 512 + 128,
         map_y: 3 * 1024 + 128,
         state_flags: 0x0001,
-        attr_2_payload: 0,
-        attr_3_payload: 0,
+        bag_silver: 0,
+        storage_silver: 0,
         tong_name: String::new(),
         tong_title: String::new(),
         tong_field: 0,
@@ -98,7 +98,7 @@ fn player_sync_packet(player_id: u32, name: &str) -> ServerPacket {
         secondary_name: String::new(),
         feature_flags: 0,
         player_word_ee: 0,
-        money_candidate: MoneyCandidate::default(),
+        anti_addiction: AntiAddictionState::default(),
         stat_f9: 0,
         stat_fd: 0,
         stat_101: 0,

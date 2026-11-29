@@ -34,11 +34,11 @@ fn fixed_cstr(s: &str, len: usize) -> Vec<u8> {
 }
 
 #[test]
-fn s2c_0x48_is_trade_state_sync_and_0x62_cap_is_8192() {
-    assert_eq!(S2cOpcode::try_from(0x48), Ok(S2cOpcode::TradeStateSync));
-    assert_eq!(S2cOpcode::TradeStateSync.name(), "S2C_TradeStateSync");
+fn s2c_0x48_is_trade_money_sync_and_0x62_cap_is_8192() {
+    assert_eq!(S2cOpcode::try_from(0x48), Ok(S2cOpcode::TradeMoneySync));
+    assert_eq!(S2cOpcode::TradeMoneySync.name(), "S2C_TradeMoneySync");
     assert_eq!(
-        S2cOpcode::TradeStateSync.length_spec(),
+        S2cOpcode::TradeMoneySync.length_spec(),
         PacketLengthSpec::Fixed(5)
     );
     assert_eq!(

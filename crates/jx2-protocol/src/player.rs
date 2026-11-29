@@ -40,26 +40,25 @@ impl From<RoleSex> for u8 {
     }
 }
 
-/// Candidate currency/container block at the `0x23` tail `+0xf0..+0xf9` (Task-11-05-02).
+/// Anti-addiction / playtime fatigue block at `S2C 0x23` tail `+0xf0..+0xf9`.
 ///
-/// The client applies it to `player+0x65f0` through `FUN_005a6d50`
-/// (`z_unpacked.exe` `VA 0x004e2df9..0x004e2e21`: `kind = packet+0xf0`,
-/// `value_lo = packet+0xf1`, `value_hi = packet+0xf5`), but no money-specific
-/// reader has been proven yet. Do **not** expose this as authoritative currency
-/// until unknown **U-6** closes (`REVIEW-Task-11-05.md` §4); the next probe is to
-/// disassemble `FUN_005a6d50` and the `player+0x65f0` container and cross-check the
-/// `SO2GameSvrD` packer.
+/// Verified in `docs/evidence/trade-stall-screen-contract.md` §2.1:
+/// - Server packs `[player+0x6838]` (`u8` -> `+0xf0`), `[player+0x683c]` (`u32` -> `+0xf1`),
+///   and `[player+0x6840]` (`u32` -> `+0xf5`) (`SO2GameSvrD 0x00649092..0x006490bf`).
+/// - Client calls `FUN_005a6d50(player + 0x65f0, kind, value_lo, value_hi)`
+///   (`z_unpacked.exe 0x004e2df9..0x004e2e21`), comparing `value_lo` (online seconds)
+///   against 3h (`0x2a30`) and 5h (`0x4650`) fatigue thresholds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct MoneyCandidate {
-    /// `+0xf0` candidate kind/tag byte (raw, semantics **U-6**).
+pub struct AntiAddictionState {
+    /// `+0xf0` anti-addiction status/kind byte (`[player+0x6838]`).
     pub kind: u8,
-    /// `+0xf1` candidate low dword (raw, semantics **U-6**).
+    /// `+0xf1` accumulated online time in seconds (`[player+0x683c]`).
     pub value_lo: u32,
-    /// `+0xf5` candidate high dword (raw, semantics **U-6**).
+    /// `+0xf5` auxiliary anti-addiction dword (`[player+0x6840]`).
     pub value_hi: u32,
 }
 
-impl MoneyCandidate {
+impl AntiAddictionState {
     /// Writes the 9-byte block (`u8`, `u32`, `u32`, little-endian) at `+0xf0..+0xf9`.
     pub fn encode(&self, writer: &mut PacketWriter) {
         writer.write_u8(self.kind);
@@ -91,8 +90,8 @@ impl MoneyCandidate {
 /// The rest of the layout was re-derived from `FUN_004e2a90`: the client reads a
 /// 5 x `u16` stat block at `+0x15..+0x1f`, then four 32-bit fields (`+0x1f`, `+0x23` =
 /// current life via attribute 2, `+0x27`, `+0x2b` = current mana via attribute `0xf`),
-/// three `u16` fields, the map block, the `+0x3f/+0x43` attribute-payload dwords
-/// (**U-1**, review HIGH-2 — they are *not* money), the string blocks (stall name /
+/// three `u16` fields, the map block, `+0x3f` Bag Silver / `+0x43` Storage Silver
+/// (`docs/evidence/trade-stall-screen-contract.md` §2.2), the string blocks (stall name /
 /// name / secondary name — **no title slot exists in `0x23`**, review MEDIUM-2), and
 /// the named `+0xec..+0x110` tail. The previous `remain_point + 10 x u16 stats + PK` split
 /// misaligned everything from `+0x15` onward.
@@ -161,16 +160,14 @@ pub struct S2cPlayerNormalSync {
     /// last write wins over `+0x07`) and the `KNpc+0x3a18` render bit (bit `0x1000`).
     /// See `jx2_world::sync::apply_player_state_flags` for the single shared mapping.
     pub state_flags: u16,
-    /// `+0x3f` raw attribute-2 payload dword: the client pushes it as attribute `2` on
-    /// the player-template container (`FUN_00500da0(player+0x200, 2, …)` at
-    /// `VA 0x004e2e3f..0x004e2e4b`). Stored raw — the semantics are unresolved (**U-1**),
-    /// so this is **not** money and must never be applied as life/mana/currency
-    /// (review HIGH-2, `Task-11-05-02`). `TODO(FEAT-14-ATTRS)`: attribute-container consumer.
-    pub attr_2_payload: u32,
-    /// `+0x43` raw attribute-3 payload dword: the client pushes it as attribute `3` on the
-    /// same container (`VA 0x004e2e59..0x004e2e68`). Raw semantics unresolved (**U-1**).
-    /// `TODO(FEAT-14-ATTRS)`: attribute-container consumer.
-    pub attr_3_payload: u32,
+    /// `+0x3f..+0x43` authoritative initial bag silver (`i32` LE, Room `2`).
+    /// See `docs/evidence/trade-stall-screen-contract.md` §2.2 (`SO2GameSvrD 0x00648e26`,
+    /// `z_unpacked.exe 0x004e2e3f`).
+    pub bag_silver: i32,
+    /// `+0x43..+0x47` authoritative initial storage silver (`i32` LE, Room `3`).
+    /// See `docs/evidence/trade-stall-screen-contract.md` §2.2 (`SO2GameSvrD 0x00648e44`,
+    /// `z_unpacked.exe 0x004e2e57`).
+    pub storage_silver: i32,
     // Chuỗi thông tin TCVN3 (tự động chuyển sang UTF-8)
     pub tong_name: String,
     pub tong_title: String,
@@ -218,10 +215,9 @@ pub struct S2cPlayerNormalSync {
     /// store is deliberate for byte-exact round-tripping.
     /// `TODO(FEAT-13-COMBAT)`: player state-word consumer (`[player+0x6660]`).
     pub player_word_ee: u16,
-    /// `+0xf0..+0xf9` candidate currency/container block applied to `player+0x65f0`
-    /// through `FUN_005a6d50` (`VA 0x004e2df9..0x004e2e21`). **Candidate only (U-6)** —
-    /// no money-specific reader has been proven, so this is not authoritative money.
-    pub money_candidate: MoneyCandidate,
+    /// `+0xf0..+0xf9` anti-addiction / playtime fatigue block (`player+0x65f0`).
+    /// See `docs/evidence/trade-stall-screen-contract.md` §2.1.
+    pub anti_addiction: AntiAddictionState,
     /// `+0xf9` stat dword -> `KNpc+0x38cc` (`VA 0x004e2d04`).
     /// `TODO(FEAT-14-ATTRS)`: FEAT-14 stat panel.
     pub stat_f9: u32,
@@ -285,9 +281,9 @@ impl EncodePacket for S2cPlayerNormalSync {
         // `+0x3d` state-flags word (one-hot player state, not a subworld id).
         writer.write_u16_le(self.state_flags);
 
-        // Raw attribute payload dwords at +0x3f/+0x43 (U-1; not money).
-        writer.write_u32_le(self.attr_2_payload);
-        writer.write_u32_le(self.attr_3_payload);
+        // Authoritative bag silver (+0x3f) and storage silver (+0x43).
+        writer.write_i32_le(self.bag_silver);
+        writer.write_i32_le(self.storage_silver);
 
         // Fixed char[32] strings
         writer.write_fixed_tcvn3_str(&self.tong_name, 32);
@@ -301,7 +297,7 @@ impl EncodePacket for S2cPlayerNormalSync {
         // Named tail +0xec..+0x110 (37 bytes; was the opaque extended_fields blob).
         writer.write_u16_le(self.feature_flags);
         writer.write_u16_le(self.player_word_ee);
-        self.money_candidate.encode(writer);
+        self.anti_addiction.encode(writer);
         writer.write_u32_le(self.stat_f9);
         writer.write_u32_le(self.stat_fd);
         writer.write_u32_le(self.stat_101);
@@ -359,9 +355,9 @@ impl DecodePacket for S2cPlayerNormalSync {
         let map_y = reader.read_i32_le()?;
         let state_flags = reader.read_u16_le()?;
 
-        // Raw attribute payload dwords at +0x3f/+0x43 (U-1; not money).
-        let attr_2_payload = reader.read_u32_le()?;
-        let attr_3_payload = reader.read_u32_le()?;
+        // Authoritative bag silver (+0x3f) and storage silver (+0x43).
+        let bag_silver = reader.read_i32_le()?;
+        let storage_silver = reader.read_i32_le()?;
 
         let tong_name = reader.read_fixed_tcvn3_str(32)?;
         let tong_title = reader.read_fixed_tcvn3_str(32)?;
@@ -374,7 +370,7 @@ impl DecodePacket for S2cPlayerNormalSync {
         // Named tail +0xec..+0x110 (37 bytes; was the opaque extended_fields blob).
         let feature_flags = reader.read_u16_le()?;
         let player_word_ee = reader.read_u16_le()?;
-        let money_candidate = MoneyCandidate::decode(reader)?;
+        let anti_addiction = AntiAddictionState::decode(reader)?;
         let stat_f9 = reader.read_u32_le()?;
         let stat_fd = reader.read_u32_le()?;
         let stat_101 = reader.read_u32_le()?;
@@ -407,8 +403,8 @@ impl DecodePacket for S2cPlayerNormalSync {
             map_x,
             map_y,
             state_flags,
-            attr_2_payload,
-            attr_3_payload,
+            bag_silver,
+            storage_silver,
             tong_name,
             tong_title,
             tong_field,
@@ -418,7 +414,7 @@ impl DecodePacket for S2cPlayerNormalSync {
             secondary_name,
             feature_flags,
             player_word_ee,
-            money_candidate,
+            anti_addiction,
             stat_f9,
             stat_fd,
             stat_101,

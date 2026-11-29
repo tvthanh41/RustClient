@@ -5,7 +5,7 @@ use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::GameSession;
 use jx2_protocol::npc::S2cSyncWorld;
-use jx2_protocol::player::{MoneyCandidate, RoleSex, S2cPlayerNormalSync};
+use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{C2sSetQuickBar, ClientPacket, ProtocolDispatcher, ServerPacket};
 use jx2_screens::host::{world_item_layouts, ScreenHost};
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
@@ -112,8 +112,8 @@ fn bind_local_player(host: &mut ScreenHost) {
             map_x: 0,
             map_y: 0,
             state_flags: 0x0001,
-            attr_2_payload: 0,
-            attr_3_payload: 0,
+            bag_silver: 0,
+            storage_silver: 0,
             tong_name: String::new(),
             tong_title: String::new(),
             tong_field: 0,
@@ -123,7 +123,7 @@ fn bind_local_player(host: &mut ScreenHost) {
             secondary_name: String::new(),
             feature_flags: 0,
             player_word_ee: 0,
-            money_candidate: MoneyCandidate::default(),
+            anti_addiction: AntiAddictionState::default(),
             stat_f9: 0,
             stat_fd: 0,
             stat_101: 0,

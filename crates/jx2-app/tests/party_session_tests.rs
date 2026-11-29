@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use jx2_app::GameSession;
-use jx2_protocol::player::{MoneyCandidate, RoleSex, S2cPlayerNormalSync};
+use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
     C2sTeamCmd, ClientPacket, PacketWriter, ProtocolDispatcher, S2cPlayerPkSync, S2cSyncWorld,
     S2cTeamSync, ServerPacket,
@@ -93,8 +93,8 @@ fn send_player_normal_sync_with_flags(
             map_x: 0,
             map_y: 0,
             state_flags,
-            attr_2_payload: 0,
-            attr_3_payload: 0,
+            bag_silver: 0,
+            storage_silver: 0,
             tong_name: String::new(),
             tong_title: String::new(),
             tong_field: 0,
@@ -104,7 +104,7 @@ fn send_player_normal_sync_with_flags(
             secondary_name: String::new(),
             feature_flags: 0,
             player_word_ee: 0,
-            money_candidate: MoneyCandidate::default(),
+            anti_addiction: AntiAddictionState::default(),
             stat_f9: 0,
             stat_fd: 0,
             stat_101: 0,

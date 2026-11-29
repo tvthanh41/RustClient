@@ -6,7 +6,7 @@ use jx2_protocol::npc::{
     S2cNpcCommandSync, S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync,
     S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos, S2cSyncWorld,
 };
-use jx2_protocol::player::{MoneyCandidate, RoleSex, S2cPlayerNormalSync};
+use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{ClientPacket, ProtocolDispatcher, ServerPacket};
 use jx2_world::{
     FiveElementSeries, LocalPlayerEffectState, NpcDoing, NpcKind, NpcTemplate, NpcTemplateTable,
@@ -192,8 +192,8 @@ fn player_sync(id: u32, name: &str) -> ServerPacket {
         map_x: 0,
         map_y: 0,
         state_flags: 0x0001, // male bit matches the `RoleSex::Male` fixture sex
-        attr_2_payload: 0,
-        attr_3_payload: 0,
+        bag_silver: 0,
+        storage_silver: 0,
         tong_name: "Tông".to_string(),
         tong_title: "Đệ tử".to_string(),
         tong_field: 0,
@@ -203,7 +203,7 @@ fn player_sync(id: u32, name: &str) -> ServerPacket {
         secondary_name: String::new(),
         feature_flags: 0,
         player_word_ee: 0,
-        money_candidate: MoneyCandidate::default(),
+        anti_addiction: AntiAddictionState::default(),
         stat_f9: 0,
         stat_fd: 0,
         stat_101: 0,
@@ -1080,8 +1080,8 @@ fn player_normal_sync_copies_attribute_payloads() {
             let mut inner = *inner;
             inner.field_1f = 400;
             inner.life = 100; // life_percent = 25 comes from +0x23/+0x1f, not +0x3f
-            inner.attr_2_payload = 0x1234_5678;
-            inner.attr_3_payload = 0x9ABC_DEF0;
+            inner.bag_silver = 0x1234_5678;
+            inner.storage_silver = 0x9ABC_DEF0u32 as i32;
             ServerPacket::PlayerNormalSync(Box::new(inner))
         }
         other => other,
@@ -1126,17 +1126,17 @@ fn player_normal_sync_copies_tail_flags() {
     );
 }
 
-/// AC-4: the `+0xf0..+0xf9` block is mirrored as a `MoneyCandidate` only — the entity
+/// AC-4: the `+0xf0..+0xf9` block is mirrored as an `AntiAddictionState` only — the entity
 /// exposes no authoritative money field, so the currency consumer cannot read it as one.
 #[test]
-fn player_normal_sync_copies_money_candidate() {
+fn player_normal_sync_copies_anti_addiction() {
     let mut world = WorldState::new(test_templates());
     let mut handler = WorldSyncHandler::new();
 
-    let packet = match player_sync(66, "Money") {
+    let packet = match player_sync(66, "Fatigue") {
         ServerPacket::PlayerNormalSync(inner) => {
             let mut inner = *inner;
-            inner.money_candidate = MoneyCandidate {
+            inner.anti_addiction = AntiAddictionState {
                 kind: 2,
                 value_lo: 777_777,
                 value_hi: 888_888,
@@ -1152,8 +1152,8 @@ fn player_normal_sync_copies_money_candidate() {
         .unwrap()
         .player_normal_sync_mirror;
     assert_eq!(
-        mirror.money_candidate,
-        MoneyCandidate {
+        mirror.anti_addiction,
+        AntiAddictionState {
             kind: 2,
             value_lo: 777_777,
             value_hi: 888_888,

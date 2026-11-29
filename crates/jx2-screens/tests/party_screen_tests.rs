@@ -17,7 +17,7 @@ use jx2_protocol::bishop::{
     BISHOP_ROLE_LIST_HEADER_SIZE, BISHOP_ROLE_NAME_SIZE,
 };
 use jx2_protocol::game_login::{GAME_LOGIN_BODY_SIZE, GAME_LOGIN_OPCODE};
-use jx2_protocol::player::{MoneyCandidate, RoleSex, S2cPlayerNormalSync};
+use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{PacketWriter, ProtocolDispatcher, S2cSyncWorld, S2cTeamSync, ServerPacket};
 use jx2_screens::bishop_session::RealmEntry;
 use jx2_screens::host::{startup_fonts, world_item_layouts, ScreenHost, WorldBootstrap};
@@ -184,8 +184,8 @@ fn player_normal_sync_packet(player_id: u32, name: &str, state_flags: u16) -> Se
         map_x: 0,
         map_y: 0,
         state_flags,
-        attr_2_payload: 0,
-        attr_3_payload: 0,
+        bag_silver: 0,
+        storage_silver: 0,
         tong_name: String::new(),
         tong_title: String::new(),
         tong_field: 0,
@@ -195,7 +195,7 @@ fn player_normal_sync_packet(player_id: u32, name: &str, state_flags: u16) -> Se
         secondary_name: String::new(),
         feature_flags: 0,
         player_word_ee: 0,
-        money_candidate: MoneyCandidate::default(),
+        anti_addiction: AntiAddictionState::default(),
         stat_f9: 0,
         stat_fd: 0,
         stat_101: 0,

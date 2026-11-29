@@ -48,10 +48,14 @@ pub use game_login::{
     GAME_LOGIN_OFFSET_PLAYER_INDEX, GAME_LOGIN_OFFSET_TOKEN, GAME_LOGIN_OPCODE,
 };
 pub use item::{
-    C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sSeparateItem, C2sTradeApplyStart, C2sTradeCmd,
-    C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange,
-    ItemGridCoord, S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoveRejected, S2cItemMoved,
-    S2cItemRemove, S2cItemSessionReset, S2cItemSync, S2cOpenSaleBoxSync, S2cQuickBarSync,
+    C2sExchangeMoney, C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sSeparateItem, C2sStallBuy,
+    C2sStallMarkPrice, C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall,
+    C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem,
+    C2sTradeReplyStart, C2sTradeStateChange, ItemGridCoord, S2cBagSilverSync, S2cExchangeMoney,
+    S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoveRejected, S2cItemMoved, S2cItemRemove,
+    S2cItemSessionReset, S2cItemSync, S2cOpenSaleBoxSync, S2cOpenUiSync, S2cQuickBarSync,
+    S2cStallAdvSync, S2cStallRestoreSync, S2cStorageSilverSync, S2cSystemMessageId,
+    S2cTradeApplySync, S2cTradeMoneySync, S2cTradeStartSync, S2cTradeStateSync, StallItemPrice,
 };
 pub use npc::{
     initial_doing_from_state_byte, C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNpcRequest,
@@ -65,7 +69,7 @@ pub use opcode::{
     C2sOpcode, PacketLengthSpec, S2cOpcode,
 };
 pub use player::{
-    C2sPlayerAddProperty, MoneyCandidate, RoleSex, S2cPlayerAttr2Sync, S2cPlayerAttrSync,
+    AntiAddictionState, C2sPlayerAddProperty, RoleSex, S2cPlayerAttr2Sync, S2cPlayerAttrSync,
     S2cPlayerNormalSync,
 };
 pub use quest::{S2cGTaskStateSync, S2cSyncTaskValue};
