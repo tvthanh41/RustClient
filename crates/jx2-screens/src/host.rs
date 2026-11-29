@@ -1,3 +1,4 @@
+mod chat;
 mod quest_log;
 mod skill_screen;
 
@@ -32,6 +33,7 @@ use jx2_item::{
 use jx2_protocol::bishop::BishopEnterGameInfo;
 use jx2_protocol::ProtocolDispatcher;
 use jx2_render::IsometricCamera;
+use jx2_social::{ChatSendError, ChatSendRequest};
 use jx2_text::{
     font::{AsfAlphaMode, AsfFont, FontSet},
     TextError,
@@ -167,6 +169,7 @@ pub fn world_item_layouts() -> Vec<LayoutDoc> {
         f4,
         skill_screen::skill_layout(),
         quest_log::quest_log_layout(),
+        chat::chat_panel_layout(),
     ]
 }
 
@@ -178,6 +181,7 @@ struct WorldItems {
     tables: Option<ItemAttributeTables>,
     skill_ui: skill_screen::SkillUiState,
     quest_ui: quest_log::QuestLogUiState,
+    chat_ui: chat::ChatUiState,
     world_map: crate::world_map::WorldMapOverlay,
 }
 
@@ -186,6 +190,48 @@ struct LoginState {
     role_select: RoleSelectScreen,
     bishop: BishopSession,
     pending_enter_info: Option<BishopEnterGameInfo>,
+}
+
+fn ensure_chat_panel_open(shell: &mut DawnUiShell) {
+    if !shell
+        .screens()
+        .iter()
+        .any(|screen| screen.hash == chat::CHAT_PANEL_HASH)
+    {
+        let _ = shell.open_full(chat::CHAT_PANEL_HASH, false, false);
+    }
+}
+
+fn find_chat_edit(shell: &DawnUiShell) -> Option<(usize, jx2_ui::WidgetId)> {
+    shell
+        .screens()
+        .iter()
+        .enumerate()
+        .find_map(|(idx, screen)| {
+            (screen.hash == chat::CHAT_PANEL_HASH)
+                .then(|| screen.tree.find(chat::CHAT_INPUT_NAME).map(|id| (idx, id)))
+                .flatten()
+        })
+}
+
+fn is_chat_edit_focused(shell: &DawnUiShell) -> bool {
+    find_chat_edit(shell)
+        .is_some_and(|(idx, id)| shell.screens()[idx].edits().focused() == Some(id))
+}
+
+fn is_chat_edit_composing(shell: &DawnUiShell) -> bool {
+    find_chat_edit(shell).is_some_and(|(idx, id)| {
+        let edits = shell.screens()[idx].edits();
+        edits.focused() == Some(id) && edits.has_active_preedit()
+    })
+}
+
+fn focus_chat_edit(shell: &mut DawnUiShell, now_ms: u32) -> bool {
+    ensure_chat_panel_open(shell);
+    let Some((idx, id)) = find_chat_edit(shell) else {
+        return false;
+    };
+    shell.screens_mut()[idx].focus_edit(id, now_ms)
 }
 
 fn toggle_normal_screen(shell: &mut DawnUiShell, hash: u32, result: &mut ShellResult) {
@@ -358,6 +404,7 @@ impl ScreenHost {
             tables,
             skill_ui: skill_screen::SkillUiState::default(),
             quest_ui: quest_log::QuestLogUiState::default(),
+            chat_ui: chat::ChatUiState::default(),
             world_map: crate::world_map::WorldMapOverlay::default(),
         });
         Ok(())
@@ -468,7 +515,15 @@ impl ScreenHost {
                 code: KeyCode::Escape,
                 is_repeat: true
             }
-        ) {
+        ) || (self.world.is_some()
+            && matches!(
+                event,
+                InputEvent::KeyDown {
+                    code: KeyCode::Enter | KeyCode::NumpadEnter,
+                    is_repeat: true
+                }
+            ))
+        {
             return ShellResult {
                 consumed: true,
                 ..ShellResult::default()
@@ -518,7 +573,24 @@ impl ScreenHost {
                 }
             }
         }
-        let stack_was_empty = self.shell.screens().is_empty();
+        let stack_effectively_empty = self.shell.screens().is_empty()
+            || (self.world.is_some()
+                && self
+                    .shell
+                    .screens()
+                    .iter()
+                    .all(|s| s.hash == chat::CHAT_PANEL_HASH));
+        let had_modal = self.shell.has_modal();
+        let had_focused_edit = self.shell.has_focused_edit();
+        let chat_edit_was_focused = self.world.is_some() && is_chat_edit_focused(&self.shell);
+        let chat_edit_was_composing = self.world.is_some() && is_chat_edit_composing(&self.shell);
+        let is_fresh_enter = matches!(
+            event,
+            InputEvent::KeyDown {
+                code: KeyCode::Enter | KeyCode::NumpadEnter,
+                is_repeat: false
+            }
+        );
         let mut result = if let Some(world) = self.world.as_mut() {
             world.controller.handle_input(
                 &mut self.shell,
@@ -849,6 +921,122 @@ impl ScreenHost {
         };
 
         if let Some(world) = self.world.as_mut() {
+            if fresh_escape
+                && !result.consumed
+                && !stack_effectively_empty
+                && !had_focused_edit
+                && !self.shell.has_focused_edit()
+                && self
+                    .shell
+                    .screens()
+                    .last()
+                    .is_some_and(|s| s.hash == chat::CHAT_PANEL_HASH)
+            {
+                if let Some(id) = self
+                    .shell
+                    .screens()
+                    .iter()
+                    .rev()
+                    .take_while(|s| self.shell.accepts_input(s.id))
+                    .find(|s| s.closable)
+                    .map(|s| s.id)
+                {
+                    result.closed = self.shell.close(id);
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+            }
+            if !had_modal && chat_edit_was_focused && !chat_edit_was_composing {
+                if is_fresh_enter {
+                    if let Some((screen_idx, edit_id)) = find_chat_edit(&self.shell) {
+                        let committed_text =
+                            result.actions.iter().find_map(|action| match action {
+                                UiAction::TextCommitted { widget, text } if *widget == edit_id => {
+                                    Some(text.clone())
+                                }
+                                _ => None,
+                            });
+                        result.actions.retain(|action| {
+                            !matches!(action, UiAction::TextCommitted { widget, .. } if *widget == edit_id)
+                        });
+                        if let Some(raw_text) = committed_text {
+                            if raw_text.trim().is_empty() {
+                                world.chat_ui.status_banner = None;
+                                world.chat_ui.recall_cursor = None;
+                                let _ = self.shell.screens_mut()[screen_idx].blur_edit();
+                            } else {
+                                let send_result = if !self.game_transport.is_connected() {
+                                    Err(ChatSendError::Disconnected)
+                                } else {
+                                    let chat_view = world.session.chat_view();
+                                    match world.chat_ui.resolved_channel(&chat_view) {
+                                        Some(channel) => {
+                                            let req = ChatSendRequest::Channel {
+                                                channel_id: channel.channel_id,
+                                                text: raw_text.clone(),
+                                            };
+                                            world.session.request_chat_send(&req, now_ms)
+                                        }
+                                        None => Err(ChatSendError::ChannelNotSubscribed),
+                                    }
+                                };
+                                match send_result {
+                                    Ok(()) => {
+                                        world.chat_ui.push_recall(raw_text);
+                                        world.chat_ui.status_banner = None;
+                                        let screen = &mut self.shell.screens_mut()[screen_idx];
+                                        screen.clear_edit(edit_id);
+                                        let _ = screen.blur_edit();
+                                    }
+                                    Err(err) => {
+                                        world.chat_ui.status_banner =
+                                            Some(chat::ChatUiState::format_error(err));
+                                        self.shell.screens_mut()[screen_idx]
+                                            .set_edit_text(edit_id, &raw_text);
+                                    }
+                                }
+                            }
+                            result.consumed = true;
+                            result.redraw = true;
+                        }
+                    }
+                } else if !modifiers.alt && !modifiers.super_key {
+                    if let InputEvent::KeyDown {
+                        code: code @ (KeyCode::ArrowUp | KeyCode::ArrowDown),
+                        ..
+                    } = event
+                    {
+                        let delta = if *code == KeyCode::ArrowUp { -1 } else { 1 };
+                        if modifiers.control {
+                            let chat_view = world.session.chat_view();
+                            if world.chat_ui.cycle_channel(&chat_view, delta) {
+                                world.chat_ui.status_banner = None;
+                                result.consumed = true;
+                                result.redraw = true;
+                            }
+                        } else if let Some(recalled) =
+                            world.chat_ui.step_recall(delta).map(str::to_string)
+                        {
+                            if let Some((screen_idx, edit_id)) = find_chat_edit(&self.shell) {
+                                self.shell.screens_mut()[screen_idx]
+                                    .set_edit_text(edit_id, &recalled);
+                                result.consumed = true;
+                                result.redraw = true;
+                            }
+                        }
+                    }
+                }
+            } else if is_fresh_enter
+                && !result.consumed
+                && !had_modal
+                && !had_focused_edit
+                && !self.shell.has_modal()
+                && !self.shell.has_focused_edit()
+                && focus_chat_edit(&mut self.shell, now_ms)
+            {
+                result.consumed = true;
+                result.redraw = true;
+            }
             if !result.consumed
                 && !self.shell.has_modal()
                 && !self.shell.has_focused_edit()
@@ -915,6 +1103,19 @@ impl ScreenHost {
                     ) {
                         result.consumed = true;
                         result.redraw = true;
+                    } else {
+                        let chat_view = world.session.chat_view();
+                        if chat::handle_chat_scroll(
+                            &self.shell,
+                            &chat_view,
+                            self.last_cursor,
+                            *delta_y,
+                            &mut world.chat_ui.scroll_offset,
+                            world.chat_ui.status_banner.is_some(),
+                        ) {
+                            result.consumed = true;
+                            result.redraw = true;
+                        }
                     }
                 }
             }
@@ -963,6 +1164,16 @@ impl ScreenHost {
                             world.quest_ui.selected = Some(selected);
                             result.consumed = true;
                             result.redraw = true;
+                        } else {
+                            let chat_view = world.session.chat_view();
+                            if let Some(channel_id) =
+                                chat::hit_channel_tab(&self.shell, &chat_view, self.last_cursor)
+                            {
+                                world.chat_ui.active_channel_id = Some(channel_id);
+                                world.chat_ui.status_banner = None;
+                                result.consumed = true;
+                                result.redraw = true;
+                            }
                         }
                     }
                     if !result.consumed && world.world_map.is_open() && !self.shell.has_modal() {
@@ -1038,7 +1249,7 @@ impl ScreenHost {
         self.handle_system_and_options_actions(&mut result);
 
         if fresh_escape
-            && stack_was_empty
+            && stack_effectively_empty
             && !result.consumed
             && self.shell.open_modal(SYSTEM_MENU_HASH)
         {
@@ -1345,6 +1556,7 @@ impl ScreenHost {
                         self.shell.viewport(),
                         Box::new(MemoryClipboard::default()),
                     );
+                    ensure_chat_panel_open(&mut self.shell);
                     if let Some(world) = self.world.as_mut() {
                         let _ = world.session.feed_network_frame(&first_sync_world);
                     }
@@ -1379,6 +1591,7 @@ impl ScreenHost {
             list.extend(skill_screen::draw_quickbar_hud(viewport, &world.session));
             list.extend(world.world_map.draw(&world.session, viewport));
             let quest_view = world.session.quest_log_view();
+            let chat_view = world.session.chat_view();
             let shell_list = world.controller.draw_list_with_screen_overlay(
                 &self.shell,
                 &world.session,
@@ -1402,6 +1615,8 @@ impl ScreenHost {
                             &quest_view,
                             &world.quest_ui,
                         );
+                    } else if screen.hash == chat::CHAT_PANEL_HASH {
+                        chat::draw_chat_overlay(screen, part, viewport, &chat_view, &world.chat_ui);
                     } else if screen.hash == OPTIONS_SCREEN_HASH {
                         self.options.draw_overlay(screen, part, viewport);
                     }
