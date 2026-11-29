@@ -1,3 +1,4 @@
+mod quest_log;
 mod skill_screen;
 
 use std::path::PathBuf;
@@ -165,6 +166,7 @@ pub fn world_item_layouts() -> Vec<LayoutDoc> {
         f3,
         f4,
         skill_screen::skill_layout(),
+        quest_log::quest_log_layout(),
     ]
 }
 
@@ -175,6 +177,7 @@ struct WorldItems {
     camera: IsometricCamera,
     tables: Option<ItemAttributeTables>,
     skill_ui: skill_screen::SkillUiState,
+    quest_ui: quest_log::QuestLogUiState,
     world_map: crate::world_map::WorldMapOverlay,
 }
 
@@ -183,6 +186,24 @@ struct LoginState {
     role_select: RoleSelectScreen,
     bishop: BishopSession,
     pending_enter_info: Option<BishopEnterGameInfo>,
+}
+
+fn toggle_normal_screen(shell: &mut DawnUiShell, hash: u32, result: &mut ShellResult) {
+    if let Some(id) = shell
+        .screens()
+        .iter()
+        .find(|s| s.hash == hash)
+        .map(|s| s.id)
+    {
+        let closed = shell.close(id);
+        result.closed = closed;
+        result.consumed = true;
+        result.redraw = true;
+    } else if shell.open(hash) {
+        result.opened = Some(hash);
+        result.consumed = true;
+        result.redraw = true;
+    }
 }
 
 fn return_to_login_on_disconnect(shell: &mut DawnUiShell, login: &mut LoginState, message: &str) {
@@ -336,6 +357,7 @@ impl ScreenHost {
             camera,
             tables,
             skill_ui: skill_screen::SkillUiState::default(),
+            quest_ui: quest_log::QuestLogUiState::default(),
             world_map: crate::world_map::WorldMapOverlay::default(),
         });
         Ok(())
@@ -850,27 +872,27 @@ impl ScreenHost {
                     Some(CombatAction::OpenScreen(5))
                 )
             {
-                if let Some(id) = self
-                    .shell
-                    .screens()
-                    .iter()
-                    .find(|s| s.hash == skill_screen::F5_SKILLS_HASH)
-                    .map(|s| s.id)
-                {
-                    let closed = self.shell.close(id);
-                    result.closed = closed;
-                    result.consumed = true;
-                    result.redraw = true;
-                } else if self.shell.open(skill_screen::F5_SKILLS_HASH) {
-                    result.opened = Some(skill_screen::F5_SKILLS_HASH);
-                    result.consumed = true;
-                    result.redraw = true;
-                }
+                toggle_normal_screen(&mut self.shell, skill_screen::F5_SKILLS_HASH, &mut result);
             }
             if result.closed == Some(skill_screen::F5_SKILLS_HASH)
                 || result.opened == Some(skill_screen::F5_SKILLS_HASH)
             {
                 world.skill_ui.scroll_offset = 0;
+            }
+            if !result.consumed
+                && !self.shell.has_modal()
+                && !self.shell.has_focused_edit()
+                && matches!(
+                    world.router.route(event, modifiers, false),
+                    Some(CombatAction::OpenScreen(11))
+                )
+            {
+                toggle_normal_screen(&mut self.shell, quest_log::F11_QUEST_LOG_HASH, &mut result);
+            }
+            if result.closed == Some(quest_log::F11_QUEST_LOG_HASH)
+                || result.opened == Some(quest_log::F11_QUEST_LOG_HASH)
+            {
+                world.quest_ui = quest_log::QuestLogUiState::default();
             }
             if let InputEvent::MouseWheel { delta_y, .. } = event {
                 if skill_screen::handle_f5_scroll(
@@ -882,6 +904,18 @@ impl ScreenHost {
                 ) {
                     result.consumed = true;
                     result.redraw = true;
+                } else {
+                    let quest_view = world.session.quest_log_view();
+                    if quest_log::handle_quest_log_scroll(
+                        &self.shell,
+                        &quest_view,
+                        self.last_cursor,
+                        *delta_y,
+                        &mut world.quest_ui.scroll_offset,
+                    ) {
+                        result.consumed = true;
+                        result.redraw = true;
+                    }
                 }
             }
 
@@ -916,6 +950,19 @@ impl ScreenHost {
                                 start: self.last_cursor,
                             });
                             result.consumed = true;
+                        }
+                    }
+                    if world.skill_ui.pending_drag.is_none() {
+                        let quest_view = world.session.quest_log_view();
+                        if let Some(selected) = quest_log::hit_quest_row(
+                            &self.shell,
+                            &quest_view,
+                            self.last_cursor,
+                            world.quest_ui.scroll_offset,
+                        ) {
+                            world.quest_ui.selected = Some(selected);
+                            result.consumed = true;
+                            result.redraw = true;
                         }
                     }
                     if !result.consumed && world.world_map.is_open() && !self.shell.has_modal() {
@@ -1331,6 +1378,7 @@ impl ScreenHost {
             let mut list = crate::minimap::draw_minimap(&world.session, viewport);
             list.extend(skill_screen::draw_quickbar_hud(viewport, &world.session));
             list.extend(world.world_map.draw(&world.session, viewport));
+            let quest_view = world.session.quest_log_view();
             let shell_list = world.controller.draw_list_with_screen_overlay(
                 &self.shell,
                 &world.session,
@@ -1345,6 +1393,14 @@ impl ScreenHost {
                             viewport,
                             &world.session,
                             world.skill_ui.scroll_offset,
+                        );
+                    } else if screen.hash == quest_log::F11_QUEST_LOG_HASH {
+                        quest_log::draw_quest_log_overlay(
+                            screen,
+                            part,
+                            viewport,
+                            &quest_view,
+                            &world.quest_ui,
                         );
                     } else if screen.hash == OPTIONS_SCREEN_HASH {
                         self.options.draw_overlay(screen, part, viewport);

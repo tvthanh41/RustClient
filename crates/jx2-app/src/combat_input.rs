@@ -172,6 +172,9 @@ impl ShortcutProfile {
             profile.bind_key(key, none, CombatAction::OpenScreen((idx + 1) as u8));
         }
 
+        // Legacy autoexec: AddCommand("F11", "", "Open([[tasknote]])"); see docs/evidence/quest-log-screen-contract.md §2.2.
+        profile.bind_key(KeyCode::F11, none, CombatAction::OpenScreen(11));
+
         profile
     }
 }

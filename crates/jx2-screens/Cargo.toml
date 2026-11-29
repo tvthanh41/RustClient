@@ -13,6 +13,7 @@ jx2-audio = { path = "../jx2-audio" }
 jx2-item = { path = "../jx2-item" }
 jx2-net = { path = "../jx2-net" }
 jx2-protocol = { path = "../jx2-protocol" }
+jx2-quest = { path = "../jx2-quest" }
 jx2-render = { path = "../jx2-render" }
 jx2-text = { path = "../jx2-text" }
 jx2-ui = { path = "../jx2-ui" }
