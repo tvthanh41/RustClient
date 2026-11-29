@@ -339,7 +339,7 @@ impl BishopCreateRoleRequest {
     /// Tạo request với params tuỳ chọn.
     pub fn with_params(name: &str, params: [u8; 3]) -> Result<Self, ProtocolError> {
         let bytes = name.as_bytes();
-        if bytes.len() > 31 {
+        if bytes.is_empty() || bytes.len() > 31 || bytes.contains(&0) {
             return Err(ProtocolError::InvalidField("create role name"));
         }
         let mut name_buf = [0u8; 32];
@@ -638,6 +638,18 @@ mod tests {
             body,
             vec![0x21, 0x03, 0x00, 0x00, b't', b'e', b's', b't', b'a', b'b', b'c', 0x00]
         );
+    }
+
+    #[test]
+    fn create_role_rejects_empty_and_embedded_nul() {
+        assert!(matches!(
+            BishopCreateRoleRequest::new(""),
+            Err(ProtocolError::InvalidField(_))
+        ));
+        assert!(matches!(
+            BishopCreateRoleRequest::new("ab\0c"),
+            Err(ProtocolError::InvalidField(_))
+        ));
     }
 
     #[test]

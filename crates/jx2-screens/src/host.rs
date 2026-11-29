@@ -10,7 +10,8 @@ use crate::login::{
     SCRIPT_REALM_PREV,
 };
 use crate::role_select::{
-    role_select_layout, RoleSelectScreen, ROLE_SELECT_HASH, SCRIPT_ROLE_ENTER,
+    create_role_layout, role_select_layout, RoleSelectScreen, CREATE_ROLE_HASH, ROLE_SELECT_HASH,
+    SCRIPT_ROLE_CREATE_BACK, SCRIPT_ROLE_CREATE_OPEN, SCRIPT_ROLE_CREATE_SUBMIT, SCRIPT_ROLE_ENTER,
 };
 use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};
 use jx2_app::keycodes::KeyCode;
@@ -146,6 +147,36 @@ struct LoginState {
     pending_enter_info: Option<BishopEnterGameInfo>,
 }
 
+fn return_to_login_on_disconnect(shell: &mut DawnUiShell, login: &mut LoginState, message: &str) {
+    login.role_select.on_enter_failed("");
+    login.role_select.on_create_failed("");
+    login.role_select.set_roles(Vec::new());
+    login.pending_enter_info = None;
+    login
+        .screen
+        .on_auth_failed(&format!("DISCONNECTED: {message}"));
+    for hash in [CREATE_ROLE_HASH, ROLE_SELECT_HASH] {
+        if let Some(id) = shell
+            .screens()
+            .iter()
+            .find(|s| s.hash == hash)
+            .map(|s| s.id)
+        {
+            let _ = shell.close(id);
+        }
+    }
+    if !shell.screens().iter().any(|s| s.hash == LOGIN_SCREEN_HASH) {
+        let _ = shell.open_full(LOGIN_SCREEN_HASH, false, false);
+    }
+    if let Some(screen) = shell
+        .screens_mut()
+        .iter_mut()
+        .find(|s| s.hash == LOGIN_SCREEN_HASH)
+    {
+        login.screen.sync_widgets(screen);
+    }
+}
+
 #[derive(Clone)]
 pub struct WorldBootstrap {
     pub vfs: Arc<Vfs>,
@@ -192,6 +223,7 @@ impl ScreenHost {
                 system_menu_layout(),
                 login_layout(),
                 role_select_layout(),
+                create_role_layout(),
             ]),
             (w as i32, h as i32),
             Box::new(MemoryClipboard::default()),
@@ -469,20 +501,43 @@ impl ScreenHost {
                     .iter()
                     .find(|s| s.hash == LOGIN_SCREEN_HASH)
                     .and_then(|s| s.tree.find("PasswordEdit"));
+                let role_name_id = self
+                    .shell
+                    .screens()
+                    .iter()
+                    .find(|s| s.hash == CREATE_ROLE_HASH)
+                    .and_then(|s| s.tree.find("RoleNameEdit"));
 
                 let mut realm_delta = 0isize;
                 let mut submit = false;
                 let mut role_enter = false;
+                let mut role_create_open = false;
+                let mut role_create_back = false;
+                let mut role_create_submit = false;
                 for action in &result.actions {
                     match action {
                         UiAction::RunScript(s) if s == SCRIPT_REALM_PREV => realm_delta -= 1,
                         UiAction::RunScript(s) if s == SCRIPT_REALM_NEXT => realm_delta += 1,
                         UiAction::RunScript(s) if s == SCRIPT_LOGIN_SUBMIT => submit = true,
                         UiAction::RunScript(s) if s == SCRIPT_ROLE_ENTER => role_enter = true,
+                        UiAction::RunScript(s) if s == SCRIPT_ROLE_CREATE_OPEN => {
+                            role_create_open = true;
+                        }
+                        UiAction::RunScript(s) if s == SCRIPT_ROLE_CREATE_BACK => {
+                            role_create_back = true;
+                        }
+                        UiAction::RunScript(s) if s == SCRIPT_ROLE_CREATE_SUBMIT => {
+                            role_create_submit = true;
+                        }
                         UiAction::TextCommitted { widget, .. }
                             if is_enter && Some(*widget) == password_id =>
                         {
                             submit = true;
+                        }
+                        UiAction::TextCommitted { widget, .. }
+                            if is_enter && Some(*widget) == role_name_id =>
+                        {
+                            role_create_submit = true;
                         }
                         _ => {}
                     }
@@ -494,8 +549,13 @@ impl ScreenHost {
                             && s != SCRIPT_REALM_NEXT
                             && s != SCRIPT_LOGIN_SUBMIT
                             && s != SCRIPT_ROLE_ENTER
+                            && s != SCRIPT_ROLE_CREATE_OPEN
+                            && s != SCRIPT_ROLE_CREATE_BACK
+                            && s != SCRIPT_ROLE_CREATE_SUBMIT
                     }
-                    UiAction::TextCommitted { widget, .. } => Some(*widget) != password_id,
+                    UiAction::TextCommitted { widget, .. } => {
+                        Some(*widget) != password_id && Some(*widget) != role_name_id
+                    }
                     _ => true,
                 });
                 result.scripts.retain(|s| {
@@ -503,6 +563,9 @@ impl ScreenHost {
                         && s != SCRIPT_REALM_NEXT
                         && s != SCRIPT_LOGIN_SUBMIT
                         && s != SCRIPT_ROLE_ENTER
+                        && s != SCRIPT_ROLE_CREATE_OPEN
+                        && s != SCRIPT_ROLE_CREATE_BACK
+                        && s != SCRIPT_ROLE_CREATE_SUBMIT
                 });
 
                 if realm_delta != 0 {
@@ -559,7 +622,9 @@ impl ScreenHost {
                                 return None;
                             }
                             let screen = self.shell.screens().iter().find(|s| s.id == screen_id)?;
-                            if screen.tree.find("EnterBtn") == Some(hit) {
+                            if screen.tree.find("EnterBtn") == Some(hit)
+                                || screen.tree.find("OpenCreateBtn") == Some(hit)
+                            {
                                 return None;
                             }
                             let root = screen.tree.widget(screen.root)?;
@@ -585,10 +650,112 @@ impl ScreenHost {
                     }
                 }
 
+                if role_create_open {
+                    if login.role_select.can_open_create()
+                        && self.shell.open_modal(CREATE_ROLE_HASH)
+                    {
+                        login.role_select.on_create_open();
+                        if let Some(screen) = self
+                            .shell
+                            .screens_mut()
+                            .iter_mut()
+                            .find(|s| s.hash == CREATE_ROLE_HASH)
+                        {
+                            if let Some(id) = screen.tree.find("RoleNameEdit") {
+                                screen.clear_edit(id);
+                            }
+                            login.role_select.sync_create_widgets(screen);
+                        }
+                        if let Some(screen) = self
+                            .shell
+                            .screens_mut()
+                            .iter_mut()
+                            .find(|s| s.hash == ROLE_SELECT_HASH)
+                        {
+                            login.role_select.sync_widgets(screen);
+                        }
+                        result.opened = Some(CREATE_ROLE_HASH);
+                    }
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+
+                if role_create_back {
+                    if !login.role_select.is_pending_create() {
+                        if let Some(create_id) = self
+                            .shell
+                            .screens()
+                            .iter()
+                            .find(|s| s.hash == CREATE_ROLE_HASH)
+                            .map(|s| s.id)
+                        {
+                            let closed = self.shell.close(create_id);
+                            result.closed = closed;
+                        }
+                    }
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+
+                if role_create_submit {
+                    let entered_name = self
+                        .shell
+                        .screens()
+                        .iter()
+                        .find(|s| s.hash == CREATE_ROLE_HASH)
+                        .and_then(|screen| {
+                            screen
+                                .tree
+                                .find("RoleNameEdit")
+                                .map(|id| screen.edit_value(id))
+                        });
+                    if let Some(raw_name) = entered_name {
+                        if let Ok(valid_name) = login.role_select.try_begin_create(&raw_name) {
+                            if let Err(err) = login.bishop.request_create_role(valid_name) {
+                                if login.bishop.has_live_link() {
+                                    login.role_select.on_create_failed(&err.to_string());
+                                } else {
+                                    return_to_login_on_disconnect(
+                                        &mut self.shell,
+                                        login,
+                                        &err.to_string(),
+                                    );
+                                }
+                            }
+                        }
+                        if let Some(screen) = self
+                            .shell
+                            .screens_mut()
+                            .iter_mut()
+                            .find(|s| s.hash == CREATE_ROLE_HASH)
+                        {
+                            login.role_select.sync_create_widgets(screen);
+                        }
+                        if let Some(screen) = self
+                            .shell
+                            .screens_mut()
+                            .iter_mut()
+                            .find(|s| s.hash == ROLE_SELECT_HASH)
+                        {
+                            login.role_select.sync_widgets(screen);
+                        }
+                    }
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+
                 if role_enter {
                     if let Some(name) = login.role_select.try_begin_enter() {
                         if let Err(err) = login.bishop.request_enter_game(name) {
-                            login.role_select.on_enter_failed(&err.to_string());
+                            if login.bishop.has_live_link() {
+                                login.role_select.on_enter_failed(&err.to_string());
+                            } else {
+                                return_to_login_on_disconnect(
+                                    &mut self.shell,
+                                    login,
+                                    &err.to_string(),
+                                );
+                            }
                         }
                     }
                     if let Some(screen) = self
@@ -813,6 +980,25 @@ impl ScreenHost {
                                 let _ = self.shell.open_full(ROLE_SELECT_HASH, false, false);
                             }
                         }
+                        BishopEvent::RoleCreated { name, .. } => {
+                            login.role_select.on_role_created(&name);
+                            if let Some(create_id) = self
+                                .shell
+                                .screens()
+                                .iter()
+                                .find(|s| s.hash == CREATE_ROLE_HASH)
+                                .map(|s| s.id)
+                            {
+                                let _ = self.shell.close(create_id);
+                            }
+                        }
+                        BishopEvent::RoleCreateFailed { message, .. } => {
+                            if login.bishop.has_live_link() {
+                                login.role_select.on_create_failed(&message);
+                            } else {
+                                return_to_login_on_disconnect(&mut self.shell, login, &message);
+                            }
+                        }
                         BishopEvent::EnterGameInfo { info, .. } => {
                             login.pending_enter_info = Some(info.clone());
                             if self.world_bootstrap.is_none() {
@@ -826,34 +1012,10 @@ impl ScreenHost {
                             }
                         }
                         BishopEvent::EnterGameFailed { message, .. } => {
-                            let has_live_link = login.bishop.has_live_link();
-                            login.role_select.on_enter_failed(if has_live_link {
-                                &message
+                            if login.bishop.has_live_link() {
+                                login.role_select.on_enter_failed(&message);
                             } else {
-                                ""
-                            });
-                            if !has_live_link {
-                                login.role_select.set_roles(Vec::new());
-                                login
-                                    .screen
-                                    .on_auth_failed(&format!("DISCONNECTED: {message}"));
-                                if let Some(role_id) = self
-                                    .shell
-                                    .screens()
-                                    .iter()
-                                    .find(|s| s.hash == ROLE_SELECT_HASH)
-                                    .map(|s| s.id)
-                                {
-                                    let _ = self.shell.close(role_id);
-                                }
-                                if !self
-                                    .shell
-                                    .screens()
-                                    .iter()
-                                    .any(|s| s.hash == LOGIN_SCREEN_HASH)
-                                {
-                                    let _ = self.shell.open_full(LOGIN_SCREEN_HASH, false, false);
-                                }
+                                return_to_login_on_disconnect(&mut self.shell, login, &message);
                             }
                         }
                     }
@@ -873,6 +1035,14 @@ impl ScreenHost {
                     .find(|s| s.hash == ROLE_SELECT_HASH)
                 {
                     login.role_select.sync_widgets(screen);
+                }
+                if let Some(screen) = self
+                    .shell
+                    .screens_mut()
+                    .iter_mut()
+                    .find(|s| s.hash == CREATE_ROLE_HASH)
+                {
+                    login.role_select.sync_create_widgets(screen);
                 }
             }
         }
@@ -1008,6 +1178,10 @@ impl ScreenHost {
                 .draw_list_with_overlays(now_ms, metrics, |screen, part| {
                     if screen.hash == ROLE_SELECT_HASH {
                         login.role_select.draw_overlay(screen, part, viewport);
+                    } else if screen.hash == CREATE_ROLE_HASH {
+                        login
+                            .role_select
+                            .draw_create_overlay(screen, part, viewport);
                     }
                 })
         } else {

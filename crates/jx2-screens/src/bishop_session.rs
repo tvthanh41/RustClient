@@ -7,9 +7,9 @@ use bytes::BytesMut;
 use jx2_net::transport::{FramedReader, FramedWriter};
 use jx2_net::FramerMode;
 use jx2_protocol::bishop::{
-    BishopEnterGameInfo, BishopEnterGameRequest, BishopLoginRequest, BishopRoleEntry,
-    BishopRoleList, BishopVerifyResult, BISHOP_LOGIN_ERR_ACCOUNT,
-    BISHOP_LOGIN_ERR_ACCOUNT_NOT_FOUND, BISHOP_LOGIN_ERR_ACCOUNT_STATE,
+    BishopCreateRoleRequest, BishopCreateRoleResult, BishopEnterGameInfo, BishopEnterGameRequest,
+    BishopLoginRequest, BishopRoleEntry, BishopRoleList, BishopVerifyResult,
+    BISHOP_LOGIN_ERR_ACCOUNT, BISHOP_LOGIN_ERR_ACCOUNT_NOT_FOUND, BISHOP_LOGIN_ERR_ACCOUNT_STATE,
     BISHOP_LOGIN_ERR_BISHOP_VERSION, BISHOP_LOGIN_ERR_BLACKLIST,
     BISHOP_LOGIN_ERR_GAME_VERSION_UNKNOWN,
 };
@@ -46,6 +46,14 @@ pub enum BishopEvent {
         attempt_id: u64,
         roles: Vec<BishopRoleEntry>,
     },
+    RoleCreated {
+        attempt_id: u64,
+        name: String,
+    },
+    RoleCreateFailed {
+        attempt_id: u64,
+        message: String,
+    },
     EnterGameInfo {
         attempt_id: u64,
         info: BishopEnterGameInfo,
@@ -68,7 +76,7 @@ enum LinkSlot {
     Closed,
 }
 
-enum EnterGameError {
+enum BishopRequestError {
     Decode(String),
     Transport(String),
 }
@@ -203,9 +211,7 @@ impl BishopSession {
         attempt_id
     }
 
-    /// Sends `C2S 0x23` (`BishopEnterGameRequest`) on the live authenticated Bishop stream.
-    pub fn request_enter_game(&mut self, role_name: String) -> Result<u64, ProtocolError> {
-        let req = BishopEnterGameRequest::new(&role_name)?;
+    fn take_active_link(&self) -> Result<(Arc<Mutex<LinkSlot>>, BishopLink), ProtocolError> {
         let link_slot = self
             .active_link
             .as_ref()
@@ -214,75 +220,97 @@ impl BishopSession {
                 "bishop session not authenticated",
             ))?;
 
-        let mut link = {
-            let mut guard = lock_slot(&link_slot);
-            match &*guard {
-                LinkSlot::Active(_) => {
-                    let LinkSlot::Active(link) = std::mem::replace(&mut *guard, LinkSlot::InFlight)
-                    else {
-                        unreachable!();
-                    };
-                    link
+        let mut guard = lock_slot(&link_slot);
+        match &*guard {
+            LinkSlot::Active(_) => {
+                let LinkSlot::Active(link) = std::mem::replace(&mut *guard, LinkSlot::InFlight)
+                else {
+                    unreachable!();
+                };
+                drop(guard);
+                Ok((link_slot, link))
+            }
+            LinkSlot::InFlight => Err(ProtocolError::InvalidField(
+                "bishop request already in flight",
+            )),
+            LinkSlot::Pending | LinkSlot::Closed => Err(ProtocolError::InvalidField(
+                "bishop session not authenticated",
+            )),
+        }
+    }
+
+    /// Sends `C2S 0x21` (`BishopCreateRoleRequest`) on the live authenticated Bishop stream.
+    pub fn request_create_role(&mut self, name: String) -> Result<u64, ProtocolError> {
+        let req = BishopCreateRoleRequest::new(&name)?;
+        let (link_slot, mut link) = self.take_active_link()?;
+
+        let attempt_id = self.active_attempt;
+        let tx = self.tx.clone();
+        let task = self.runtime.spawn(async move {
+            match request_create(&mut link, req).await {
+                Ok(result) => {
+                    if restore_active_link(&link_slot, link) {
+                        let event = if result.is_success() {
+                            BishopEvent::RoleCreated { attempt_id, name }
+                        } else {
+                            BishopEvent::RoleCreateFailed {
+                                attempt_id,
+                                message: format!(
+                                    "Bishop rejected role creation (code={})",
+                                    result.result
+                                ),
+                            }
+                        };
+                        let _ = tx.send(event);
+                    }
                 }
-                LinkSlot::InFlight => {
-                    return Err(ProtocolError::InvalidField(
-                        "enter game request already in flight",
-                    ));
+                Err(BishopRequestError::Decode(message)) => {
+                    if restore_active_link(&link_slot, link) {
+                        let _ = tx.send(BishopEvent::RoleCreateFailed {
+                            attempt_id,
+                            message,
+                        });
+                    }
                 }
-                LinkSlot::Pending | LinkSlot::Closed => {
-                    return Err(ProtocolError::InvalidField(
-                        "bishop session not authenticated",
-                    ));
+                Err(BishopRequestError::Transport(message)) => {
+                    if close_link_slot(&link_slot) {
+                        let _ = tx.send(BishopEvent::RoleCreateFailed {
+                            attempt_id,
+                            message,
+                        });
+                    }
                 }
             }
-        };
+        });
+
+        self.active_task = Some(task);
+        Ok(attempt_id)
+    }
+
+    /// Sends `C2S 0x23` (`BishopEnterGameRequest`) on the live authenticated Bishop stream.
+    pub fn request_enter_game(&mut self, role_name: String) -> Result<u64, ProtocolError> {
+        let req = BishopEnterGameRequest::new(&role_name)?;
+        let (link_slot, mut link) = self.take_active_link()?;
 
         let attempt_id = self.active_attempt;
         let tx = self.tx.clone();
         let task = self.runtime.spawn(async move {
             match request_enter(&mut link, req).await {
                 Ok(info) => {
-                    let restored = {
-                        let mut guard = lock_slot(&link_slot);
-                        if matches!(*guard, LinkSlot::InFlight) {
-                            *guard = LinkSlot::Active(link);
-                            true
-                        } else {
-                            false
-                        }
-                    };
-                    if restored {
+                    if restore_active_link(&link_slot, link) {
                         let _ = tx.send(BishopEvent::EnterGameInfo { attempt_id, info });
                     }
                 }
-                Err(EnterGameError::Decode(message)) => {
-                    let should_notify = {
-                        let mut guard = lock_slot(&link_slot);
-                        if matches!(*guard, LinkSlot::InFlight) {
-                            *guard = LinkSlot::Active(link);
-                            true
-                        } else {
-                            false
-                        }
-                    };
-                    if should_notify {
+                Err(BishopRequestError::Decode(message)) => {
+                    if restore_active_link(&link_slot, link) {
                         let _ = tx.send(BishopEvent::EnterGameFailed {
                             attempt_id,
                             message,
                         });
                     }
                 }
-                Err(EnterGameError::Transport(message)) => {
-                    let should_notify = {
-                        let mut guard = lock_slot(&link_slot);
-                        if matches!(*guard, LinkSlot::Closed) {
-                            false
-                        } else {
-                            *guard = LinkSlot::Closed;
-                            true
-                        }
-                    };
-                    if should_notify {
+                Err(BishopRequestError::Transport(message)) => {
+                    if close_link_slot(&link_slot) {
                         let _ = tx.send(BishopEvent::EnterGameFailed {
                             attempt_id,
                             message,
@@ -304,6 +332,8 @@ impl BishopSession {
                 BishopEvent::AuthVerified { attempt_id, .. }
                 | BishopEvent::AuthFailed { attempt_id, .. }
                 | BishopEvent::RoleList { attempt_id, .. }
+                | BishopEvent::RoleCreated { attempt_id, .. }
+                | BishopEvent::RoleCreateFailed { attempt_id, .. }
                 | BishopEvent::EnterGameInfo { attempt_id, .. }
                 | BishopEvent::EnterGameFailed { attempt_id, .. } => *attempt_id,
             };
@@ -349,6 +379,26 @@ fn lock_slot(slot: &Mutex<LinkSlot>) -> std::sync::MutexGuard<'_, LinkSlot> {
     match slot.lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+fn restore_active_link(link_slot: &Mutex<LinkSlot>, link: BishopLink) -> bool {
+    let mut guard = lock_slot(link_slot);
+    if matches!(*guard, LinkSlot::InFlight) {
+        *guard = LinkSlot::Active(link);
+        true
+    } else {
+        false
+    }
+}
+
+fn close_link_slot(link_slot: &Mutex<LinkSlot>) -> bool {
+    let mut guard = lock_slot(link_slot);
+    if matches!(*guard, LinkSlot::Closed) {
+        false
+    } else {
+        *guard = LinkSlot::Closed;
+        true
     }
 }
 
@@ -402,28 +452,63 @@ async fn read_role_list(
     BishopRoleList::decode(&frame).map_err(|err| format!("invalid Bishop role list: {err}"))
 }
 
-async fn request_enter(
+async fn request_create(
     link: &mut BishopLink,
-    req: BishopEnterGameRequest,
-) -> Result<BishopEnterGameInfo, EnterGameError> {
+    req: BishopCreateRoleRequest,
+) -> Result<BishopCreateRoleResult, BishopRequestError> {
     tokio::time::timeout(
         BISHOP_RESPONSE_TIMEOUT,
         link.writer
             .write_packet(BytesMut::from(&req.encode_body()[..])),
     )
     .await
-    .map_err(|_| EnterGameError::Transport("Bishop enter game send timed out".to_string()))?
-    .map_err(|err| EnterGameError::Transport(format!("failed to send Bishop enter game: {err}")))?;
+    .map_err(|_| BishopRequestError::Transport("Bishop create role send timed out".to_string()))?
+    .map_err(|err| {
+        BishopRequestError::Transport(format!("failed to send Bishop create role: {err}"))
+    })?;
 
     let frame = tokio::time::timeout(BISHOP_RESPONSE_TIMEOUT, link.reader.read_packet())
         .await
-        .map_err(|_| EnterGameError::Transport("Bishop enter game response timed out".to_string()))?
+        .map_err(|_| {
+            BishopRequestError::Transport("Bishop create role response timed out".to_string())
+        })?
         .map_err(|err| {
-            EnterGameError::Transport(format!("failed to read Bishop enter game info: {err}"))
+            BishopRequestError::Transport(format!(
+                "failed to read Bishop create role result: {err}"
+            ))
+        })?;
+
+    BishopCreateRoleResult::decode(&frame).map_err(|err| {
+        BishopRequestError::Decode(format!("invalid Bishop create role result: {err}"))
+    })
+}
+
+async fn request_enter(
+    link: &mut BishopLink,
+    req: BishopEnterGameRequest,
+) -> Result<BishopEnterGameInfo, BishopRequestError> {
+    tokio::time::timeout(
+        BISHOP_RESPONSE_TIMEOUT,
+        link.writer
+            .write_packet(BytesMut::from(&req.encode_body()[..])),
+    )
+    .await
+    .map_err(|_| BishopRequestError::Transport("Bishop enter game send timed out".to_string()))?
+    .map_err(|err| {
+        BishopRequestError::Transport(format!("failed to send Bishop enter game: {err}"))
+    })?;
+
+    let frame = tokio::time::timeout(BISHOP_RESPONSE_TIMEOUT, link.reader.read_packet())
+        .await
+        .map_err(|_| {
+            BishopRequestError::Transport("Bishop enter game response timed out".to_string())
+        })?
+        .map_err(|err| {
+            BishopRequestError::Transport(format!("failed to read Bishop enter game info: {err}"))
         })?;
 
     BishopEnterGameInfo::decode(&frame)
-        .map_err(|err| EnterGameError::Decode(format!("invalid Bishop enter game info: {err}")))
+        .map_err(|err| BishopRequestError::Decode(format!("invalid Bishop enter game info: {err}")))
 }
 
 fn describe_verify_failure(code: u32) -> String {

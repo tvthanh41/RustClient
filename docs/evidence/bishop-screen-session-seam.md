@@ -15,3 +15,9 @@
 All ten filtered Bishop tests passed. This was a replay of checked-in fixtures. No live sign-in or traffic capture was performed.
 
 - **U-1** — Deletion, extra create-role parameters and preview asset identity need separate contracts. [TASK-15-13](../tasks/FEAT-15/Task-15-13.md) owns the evidence decision and implements only the fixture-backed creation flow.
+
+## Addendum (2026-11-29)
+
+- **U-1 concrete follow-up probes and owners:**
+  - `KUiNewPlayer` UI layout and 3D preview bindings (`z_unpacked.exe` `VA 0x008fc8e4`, cited in [kui-type-and-config-inventory.md](kui-type-and-config-inventory.md) `B2`): owned by `TASK-15-20`.
+  - Bishop `C2S 0x22` (`BISHOP_OPCODE_DELETE_ROLE`) deletion body and non-default `BishopCreateRoleRequest` appearance params (`params != [3, 0, 0]`): owned by a follow-up Bishop RE probe (`TODO(FEAT-15-U1-BISHOP)` — static/dynamic trace of `KUiNewPlayer` / `KUiSelPlayer` callers of `SendData`).

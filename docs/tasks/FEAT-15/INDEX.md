@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 27 | 16 | 0 | 11 |
+| 27 | 17 | 0 | 10 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -22,7 +22,7 @@
 | [TASK-15-11-03](Task-15-11-03.md) | Keep sign-in locked while the role list is loading | [x] Completed | [TASK-15-11-02](Task-15-11-02.md) |
 | [TASK-15-12-01](Task-15-12-01.md) | Implement 2021 GameServer async transport (`GameServerTransport`) | [x] Completed | [TASK-15-11](Task-15-11.md) |
 | [TASK-15-12-02](Task-15-12-02.md) | Wire GameServer world handoff, packet pump, and `main.rs` bootstrap | [x] Completed | [TASK-15-12-01](Task-15-12-01.md), [TASK-15-11-03](Task-15-11-03.md) |
-| [TASK-15-13](Task-15-13.md) | Create a role through the verified Bishop request | [ ] Planned | [TASK-15-12-02](Task-15-12-02.md) |
+| [TASK-15-13](Task-15-13.md) | Create a role through the verified Bishop request | [x] Completed | [TASK-15-12-02](Task-15-12-02.md) |
 | [TASK-15-14-01](Task-15-14-01.md) | Add `SettingsSink`, `LiveSettingsSink`, and `OptionsScreen` model | [ ] Planned | [TASK-15-13](Task-15-13.md) |
 | [TASK-15-14-02](Task-15-14-02.md) | Wire system menu Options/Exit into `ScreenHost` and `main.rs` | [ ] Planned | [TASK-15-14-01](Task-15-14-01.md) |
 | [TASK-15-15](Task-15-15.md) | Establish the F11 quest log contract *(RE)* | [ ] Planned | — |
