@@ -240,3 +240,421 @@ fn emoji_and_cjk_are_single_chars() {
     );
     assert_eq!(edit.state().text(), "a😀");
 }
+
+fn shell_with_focused_edit() -> (jx2_ui::DawnUiShell, jx2_ui::WidgetId) {
+    let ini = "[Main]\nWidth=300\nHeight=120\n\
+         [Input]\n._WndType=WndEdit\n._Parent=Main\nLeft=20\nTop=20\nWidth=200\nHeight=20\n$Text=\n";
+    let doc = jx2_ui::parse_layout(ini.as_bytes(), 0x1234_5678);
+    let loader = jx2_ui::shell::loader::LayoutLoader::from_docs(vec![doc]);
+    let mut shell =
+        jx2_ui::DawnUiShell::new(loader, (1280, 720), Box::new(MemoryClipboard::default()));
+    assert!(shell.open(0x1234_5678));
+    let edit_id = shell.screens()[0].tree.find("Input").unwrap();
+    assert!(shell.screens_mut()[0].focus_edit(edit_id, 0));
+    (shell, edit_id)
+}
+
+fn dispatch_input(
+    shell: &mut jx2_ui::DawnUiShell,
+    input: &jx2_app::input::InputEvent,
+    now_ms: u32,
+) -> jx2_ui::shell::ShellResult {
+    let event = UiEvent::from_input_with_modifiers(
+        input,
+        jx2_ui::PointI::new(0, 0),
+        jx2_ui::Modifiers::default(),
+    )
+    .expect("input event must map to UiEvent");
+    shell.handle_with(&event, now_ms, &FixedMetrics { per_char: FONT_PX })
+}
+
+#[test]
+fn ime_preedit_blocks_enter_commit_until_ime_commit() {
+    let (mut shell, edit_id) = shell_with_focused_edit();
+
+    let preedit_res = dispatch_input(
+        &mut shell,
+        &jx2_app::input::InputEvent::ImePreedit("chao".into(), Some((0, 4))),
+        10,
+    );
+    assert!(preedit_res.consumed);
+    assert!(preedit_res.redraw);
+    assert!(shell.has_active_ime_preedit());
+    assert_eq!(shell.screens()[0].edit_value(edit_id), "");
+
+    let draw_list = shell.draw_list_with(10, &FixedMetrics { per_char: FONT_PX });
+    let has_preedit_text = draw_list.items.iter().any(|item| match item {
+        jx2_ui::render::draw_list::DrawItem::Text(cmd) => cmd.text.as_ref() == "chao",
+        _ => false,
+    });
+    assert!(
+        has_preedit_text,
+        "draw list should contain active preedit text"
+    );
+    let has_preedit_underline = draw_list.items.iter().any(|item| match item {
+        jx2_ui::render::draw_list::DrawItem::Quad(quad) => {
+            quad.key == jx2_ui::render::draw_list::SpriteKey::SOLID
+                && quad.dst.height == 1
+                && quad.dst.width == 4 * FONT_PX
+                && quad.dst.x == 20
+        }
+        _ => false,
+    });
+    assert!(
+        has_preedit_underline,
+        "draw list should contain active preedit underline quad"
+    );
+
+    let enter_during_preedit = dispatch_input(
+        &mut shell,
+        &jx2_app::input::InputEvent::KeyDown {
+            code: jx2_app::keycodes::KeyCode::Enter,
+            is_repeat: false,
+        },
+        20,
+    );
+    assert!(enter_during_preedit.consumed);
+    assert!(
+        !enter_during_preedit
+            .actions
+            .iter()
+            .any(|a| matches!(a, jx2_ui::UiAction::TextCommitted { .. })),
+        "Enter during active preedit must not emit TextCommitted"
+    );
+    assert!(shell.has_focused_edit());
+    assert!(shell.has_active_ime_preedit());
+
+    let commit_res = dispatch_input(
+        &mut shell,
+        &jx2_app::input::InputEvent::ImeCommit("chào".into()),
+        30,
+    );
+    assert!(commit_res.consumed);
+    assert!(!shell.has_active_ime_preedit());
+    assert_eq!(shell.screens()[0].edit_value(edit_id), "chào");
+
+    let enter_after_commit = dispatch_input(
+        &mut shell,
+        &jx2_app::input::InputEvent::KeyDown {
+            code: jx2_app::keycodes::KeyCode::Enter,
+            is_repeat: false,
+        },
+        40,
+    );
+    assert!(enter_after_commit.consumed);
+    let committed: Vec<&str> = enter_after_commit
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            jx2_ui::UiAction::TextCommitted { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(committed, vec!["chào"]);
+}
+
+#[test]
+fn escape_cancels_preedit_before_blurring() {
+    let (mut shell, _edit_id) = shell_with_focused_edit();
+
+    dispatch_input(
+        &mut shell,
+        &jx2_app::input::InputEvent::ImePreedit("xin".into(), Some((0, 3))),
+        10,
+    );
+    assert!(shell.has_active_ime_preedit());
+    assert!(shell.has_focused_edit());
+
+    let first_esc = dispatch_input(
+        &mut shell,
+        &jx2_app::input::InputEvent::KeyDown {
+            code: jx2_app::keycodes::KeyCode::Escape,
+            is_repeat: false,
+        },
+        20,
+    );
+    assert!(first_esc.consumed);
+    assert!(first_esc.redraw);
+    assert!(first_esc.closed.is_none());
+    assert!(!shell.has_active_ime_preedit());
+    assert!(shell.has_focused_edit());
+
+    let second_esc = dispatch_input(
+        &mut shell,
+        &jx2_app::input::InputEvent::KeyDown {
+            code: jx2_app::keycodes::KeyCode::Escape,
+            is_repeat: false,
+        },
+        30,
+    );
+    assert!(second_esc.consumed);
+    assert!(second_esc.closed.is_none());
+    assert!(!shell.has_focused_edit());
+
+    let third_esc = dispatch_input(
+        &mut shell,
+        &jx2_app::input::InputEvent::KeyDown {
+            code: jx2_app::keycodes::KeyCode::Escape,
+            is_repeat: false,
+        },
+        40,
+    );
+    assert!(third_esc.consumed);
+    assert!(third_esc.redraw);
+    assert_eq!(third_esc.closed, Some(0x1234_5678));
+    assert!(shell.screens().is_empty());
+}
+
+#[test]
+fn empty_preedit_and_focus_lost_clear_composition() {
+    let (mut shell, _edit_id) = shell_with_focused_edit();
+
+    dispatch_input(
+        &mut shell,
+        &jx2_app::input::InputEvent::ImePreedit("xin".into(), Some((0, 3))),
+        10,
+    );
+    assert!(shell.has_active_ime_preedit());
+
+    let empty_res = dispatch_input(
+        &mut shell,
+        &jx2_app::input::InputEvent::ImePreedit(String::new(), None),
+        20,
+    );
+    assert!(empty_res.consumed);
+    assert!(empty_res.redraw);
+    assert!(!shell.has_active_ime_preedit());
+    assert!(shell.has_focused_edit());
+
+    dispatch_input(
+        &mut shell,
+        &jx2_app::input::InputEvent::ImePreedit("chao".into(), Some((0, 4))),
+        30,
+    );
+    assert!(shell.has_active_ime_preedit());
+
+    let focus_lost_res = dispatch_input(
+        &mut shell,
+        &jx2_app::input::InputEvent::WindowFocusChanged(false),
+        40,
+    );
+    assert!(focus_lost_res.redraw);
+    assert!(!shell.has_active_ime_preedit());
+    assert!(!shell.has_focused_edit());
+}
+
+#[test]
+fn unfocused_ime_preedit_on_non_modal_screen_is_ignored() {
+    let ini = "[Main]\nWidth=300\nHeight=120\n\
+         [Input]\n._WndType=WndEdit\n._Parent=Main\nLeft=20\nTop=20\nWidth=200\nHeight=20\n$Text=\n";
+    let doc = jx2_ui::parse_layout(ini.as_bytes(), 0x1234_5678);
+    let loader = jx2_ui::shell::loader::LayoutLoader::from_docs(vec![doc]);
+    let mut shell =
+        jx2_ui::DawnUiShell::new(loader, (1280, 720), Box::new(MemoryClipboard::default()));
+    assert!(shell.open(0x1234_5678));
+    assert!(!shell.has_focused_edit());
+
+    let res = dispatch_input(
+        &mut shell,
+        &jx2_app::input::InputEvent::ImePreedit("xin".into(), Some((0, 3))),
+        10,
+    );
+    assert!(!res.consumed);
+    assert!(!res.redraw);
+    assert!(!shell.has_active_ime_preedit());
+}
+
+#[test]
+fn preedit_cursor_moves_caret_x_and_clamps_utf8_boundaries() {
+    let (mut tree, mut edit, _id) = focused("$Text=ab\n");
+    let metrics = FixedMetrics { per_char: FONT_PX };
+    let mut clipboard = MemoryClipboard::default();
+    let base_caret_x = 20 + 2 * FONT_PX;
+
+    let mut send_preedit = |cursor: Option<(usize, usize)>| {
+        edit.handle(
+            &mut tree,
+            &UiEvent::ImePreedit {
+                text: "chào".into(),
+                cursor,
+            },
+            10,
+            &metrics,
+            &mut clipboard,
+        );
+        edit.overlay(&tree, 10, &metrics).expect("focused overlay")
+    };
+
+    let at_start = send_preedit(Some((0, 0)));
+    assert_eq!(at_start.caret_x, base_caret_x);
+    assert!(at_start.selection.is_none());
+
+    let at_mid = send_preedit(Some((2, 2)));
+    assert_eq!(at_mid.caret_x, base_caret_x + 2 * FONT_PX);
+    assert!(at_mid.selection.is_none());
+
+    // Byte offset 3 lands inside multi-byte 'à' (bytes 2..4); must floor to byte 2.
+    let at_mid_utf8 = send_preedit(Some((3, 3)));
+    assert_eq!(at_mid_utf8.caret_x, base_caret_x + 2 * FONT_PX);
+
+    let after_accent = send_preedit(Some((4, 4)));
+    assert_eq!(after_accent.caret_x, base_caret_x + 3 * FONT_PX);
+
+    let ranged = send_preedit(Some((1, 4)));
+    assert_eq!(ranged.caret_x, base_caret_x + 3 * FONT_PX);
+    assert_eq!(
+        ranged.selection,
+        Some((base_caret_x + FONT_PX, base_caret_x + 3 * FONT_PX))
+    );
+
+    let out_of_bounds = send_preedit(Some((99, 200)));
+    assert_eq!(out_of_bounds.caret_x, base_caret_x + 4 * FONT_PX);
+
+    let no_cursor = send_preedit(None);
+    assert_eq!(no_cursor.caret_x, base_caret_x);
+}
+
+#[test]
+fn password_edit_masks_preedit_and_measures_masked_cursor() {
+    struct AsymmetricMetrics;
+    impl jx2_ui::widgets::edit::TextMetrics for AsymmetricMetrics {
+        fn advance(&self, text: &str, _font: u16) -> i32 {
+            text.chars()
+                .map(|ch| {
+                    if ch == jx2_ui::widgets::edit::PASSWORD_MASK {
+                        5
+                    } else {
+                        13
+                    }
+                })
+                .sum()
+        }
+    }
+
+    let ini = "[Main]\nWidth=300\nHeight=120\n\
+         [Input]\n._WndType=WndEdit\n._Parent=Main\nLeft=20\nTop=20\nWidth=200\nHeight=20\nPassword=1\n$Text=a\n";
+    let doc = jx2_ui::parse_layout(ini.as_bytes(), 0x1234_5678);
+    let loader = jx2_ui::shell::loader::LayoutLoader::from_docs(vec![doc]);
+    let mut shell =
+        jx2_ui::DawnUiShell::new(loader, (1280, 720), Box::new(MemoryClipboard::default()));
+    assert!(shell.open(0x1234_5678));
+    let edit_id = shell.screens()[0].tree.find("Input").unwrap();
+    assert!(shell.screens_mut()[0].focus_edit(edit_id, 0));
+
+    let event = UiEvent::ImePreedit {
+        text: "chào".into(),
+        cursor: Some((4, 4)),
+    };
+    let res = shell.handle_with(&event, 10, &AsymmetricMetrics);
+    assert!(res.consumed);
+    assert!(res.redraw);
+
+    let overlay = shell.screens()[0]
+        .edits()
+        .overlay(&shell.screens()[0].tree, 10, &AsymmetricMetrics)
+        .expect("focused password overlay");
+    let pre = overlay.preedit.expect("preedit overlay");
+    assert_eq!(pre.text, "****");
+    assert_eq!(pre.width, 4 * 5);
+    assert_eq!(pre.x, 20 + 5);
+    // Byte 4 ("chà" = 3 chars) measured with PASSWORD_MASK width 5, not plaintext width 13.
+    assert_eq!(overlay.caret_x, 20 + 5 + 3 * 5);
+
+    let draw_list = shell.draw_list_with(10, &AsymmetricMetrics);
+    let has_masked_preedit = draw_list.items.iter().any(|item| match item {
+        jx2_ui::render::draw_list::DrawItem::Text(cmd) => cmd.text.as_ref() == "****",
+        _ => false,
+    });
+    assert!(has_masked_preedit);
+    let leaks_plaintext = draw_list.items.iter().any(|item| match item {
+        jx2_ui::render::draw_list::DrawItem::Text(cmd) => {
+            cmd.text.contains("chào") || cmd.text.contains('a')
+        }
+        _ => false,
+    });
+    assert!(
+        !leaks_plaintext,
+        "password draw list must not expose plaintext"
+    );
+}
+
+#[test]
+fn open_screen_set_edit_text_and_blur_edit_clamp_and_clear_preedit() {
+    let ini = "[Main]\nWidth=300\nHeight=120\n\
+         [Input]\n._WndType=WndEdit\n._Parent=Main\nLeft=20\nTop=20\nWidth=200\nHeight=20\nMaxLen=5\n$Text=\n\
+         [Secret]\n._WndType=WndEdit\n._Parent=Main\nLeft=20\nTop=50\nWidth=200\nHeight=20\nMaxLen=5\nPassword=1\n$Text=\n\
+         [Label]\n._WndType=WndText\n._Parent=Main\nLeft=20\nTop=80\nWidth=200\nHeight=20\n$Text=keep\n";
+    let doc = jx2_ui::parse_layout(ini.as_bytes(), 0x1234_5678);
+    let loader = jx2_ui::shell::loader::LayoutLoader::from_docs(vec![doc]);
+    let mut shell =
+        jx2_ui::DawnUiShell::new(loader, (1280, 720), Box::new(MemoryClipboard::default()));
+    assert!(shell.open(0x1234_5678));
+
+    let edit_id = shell.screens()[0].tree.find("Input").unwrap();
+    let secret_id = shell.screens()[0].tree.find("Secret").unwrap();
+    let label_id = shell.screens()[0].tree.find("Label").unwrap();
+
+    // Unfocused set_edit_text must clamp to MaxLen and mask password display.
+    shell.screens_mut()[0].set_edit_text(edit_id, "123456789");
+    assert_eq!(shell.screens()[0].edit_value(edit_id), "12345");
+    assert_eq!(
+        shell.screens()[0]
+            .tree
+            .widget(edit_id)
+            .unwrap()
+            .props
+            .get_text("$Text")
+            .as_deref(),
+        Some("12345")
+    );
+
+    shell.screens_mut()[0].set_edit_text(secret_id, "abcdefg");
+    assert_eq!(shell.screens()[0].edit_value(secret_id), "abcde");
+    assert_eq!(
+        shell.screens()[0]
+            .tree
+            .widget(secret_id)
+            .unwrap()
+            .props
+            .get_text("$Text")
+            .as_deref(),
+        Some("*****")
+    );
+
+    // Non-WndEdit widget id must be ignored cleanly.
+    shell.screens_mut()[0].set_edit_text(label_id, "overwritten");
+    assert_eq!(
+        shell.screens()[0]
+            .tree
+            .widget(label_id)
+            .unwrap()
+            .props
+            .get_text("$Text")
+            .as_deref(),
+        Some("keep")
+    );
+
+    // Focused set_edit_text must clamp to MaxLen, place caret at end, and clear active preedit.
+    assert!(shell.screens_mut()[0].focus_edit(edit_id, 0));
+    dispatch_input(
+        &mut shell,
+        &jx2_app::input::InputEvent::ImePreedit("xy".into(), Some((0, 2))),
+        10,
+    );
+    assert!(shell.has_active_ime_preedit());
+
+    shell.screens_mut()[0].set_edit_text(edit_id, "Nguyễn Hoàng");
+    assert_eq!(shell.screens()[0].edit_value(edit_id), "Nguyễ");
+    assert_eq!(shell.screens()[0].edits().state().caret(), 5);
+    assert!(!shell.has_active_ime_preedit());
+
+    let committed = shell.screens_mut()[0].blur_edit();
+    assert_eq!(
+        committed,
+        Some(jx2_ui::UiAction::TextCommitted {
+            widget: edit_id,
+            text: "Nguyễ".into(),
+        })
+    );
+    assert!(!shell.has_focused_edit());
+}

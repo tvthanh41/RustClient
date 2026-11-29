@@ -358,8 +358,23 @@ pub struct EditResult {
     pub blurred: bool,
 }
 
+/// Active IME preedit composition overlay placed at the caret.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EditPreeditOverlay {
+    /// Active IME composition text.
+    pub text: String,
+    /// Absolute X coordinate where preedit begins.
+    pub x: i32,
+    /// Measured pixel width of `text`.
+    pub width: i32,
+    /// Font size.
+    pub font: u16,
+    /// RGBA color.
+    pub color: [u8; 4],
+}
+
 /// Lớp phủ cần vẽ thêm cho ô nhập (caret + nền vùng chọn), toạ độ **tuyệt đối**.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct EditOverlay {
     /// Khung ô nhập.
     pub rect: RectI,
@@ -375,6 +390,8 @@ pub struct EditOverlay {
     pub selection_color: [u8; 4],
     /// Vùng cắt hiệu lực.
     pub scissor: RectI,
+    /// Active IME preedit composition overlay, if any.
+    pub preedit: Option<EditPreeditOverlay>,
 }
 
 /// Đọc thuộc tính `WndEdit` từ widget.
@@ -468,6 +485,7 @@ pub struct EditInteraction {
     spec: Option<EditSpec>,
     blink: CaretBlink,
     stored_values: HashMap<WidgetId, String>,
+    preedit: Option<(String, Option<(usize, usize)>)>,
 }
 
 impl Default for EditInteraction {
@@ -485,7 +503,21 @@ impl EditInteraction {
             spec: None,
             blink: CaretBlink::default(),
             stored_values: HashMap::new(),
+            preedit: None,
         }
+    }
+
+    /// Returns `true` if a non-empty IME preedit composition string is active.
+    pub fn has_active_preedit(&self) -> bool {
+        self.preedit.as_ref().is_some_and(|(t, _)| !t.is_empty())
+    }
+
+    /// Returns the active non-empty IME preedit text, if any.
+    pub fn preedit_text(&self) -> Option<&str> {
+        self.preedit
+            .as_ref()
+            .filter(|(t, _)| !t.is_empty())
+            .map(|(t, _)| t.as_str())
     }
 
     /// Widget đang focus.
@@ -527,11 +559,32 @@ impl EditInteraction {
         self.stored_values.remove(&id);
         if self.focused == Some(id) {
             self.state.set_text("");
+            self.preedit = None;
         }
         if let Some(widget) = tree.widget_mut(id) {
             widget
                 .props
                 .insert("$Text", crate::layout::RawValue::text(""));
+        }
+    }
+
+    /// Sets stored, active (if focused), and displayed text for `id`.
+    pub fn set_text(&mut self, tree: &mut UiTree, id: WidgetId, text: &str) {
+        let Some(spec) = tree.widget(id).and_then(edit_spec) else {
+            return;
+        };
+        let edit = EditText::new(text, spec.max_len, spec.password);
+        if self.focused == Some(id) {
+            self.state = edit;
+            self.preedit = None;
+            self.sync_props(tree, id);
+        } else {
+            self.stored_values.insert(id, edit.text());
+            if let Some(widget) = tree.widget_mut(id) {
+                widget
+                    .props
+                    .insert("$Text", crate::layout::RawValue::text(edit.display()));
+            }
         }
     }
 
@@ -551,6 +604,7 @@ impl EditInteraction {
         self.state = EditText::new(initial, spec.max_len, spec.password);
         self.focused = Some(id);
         self.spec = Some(spec);
+        self.preedit = None;
         self.blink.reset(now_ms);
         tree.set_focus(Some(id));
         true
@@ -559,6 +613,7 @@ impl EditInteraction {
     /// Bỏ focus (commit nội dung).
     pub fn blur(&mut self, tree: &mut UiTree) -> Option<UiAction> {
         let id = self.focused.take()?;
+        self.preedit = None;
         self.sync_props(tree, id);
         tree.set_focus(None);
         Some(UiAction::TextCommitted {
@@ -638,6 +693,10 @@ impl EditInteraction {
                 if self.focused.is_none() {
                     return result;
                 }
+                if self.preedit.take().is_some() {
+                    result.changed = true;
+                    self.blink.reset(now_ms);
+                }
                 let edit_type = self
                     .spec
                     .as_ref()
@@ -649,6 +708,21 @@ impl EditInteraction {
                     if let Some(id) = self.focused {
                         self.sync_props(tree, id);
                     }
+                }
+            }
+            UiEvent::ImePreedit { text, cursor } => {
+                if self.focused.is_none() {
+                    return result;
+                }
+                if text.is_empty() {
+                    if self.preedit.take().is_some() {
+                        result.changed = true;
+                        self.blink.reset(now_ms);
+                    }
+                } else {
+                    self.preedit = Some((text.clone(), *cursor));
+                    self.blink.reset(now_ms);
+                    result.changed = true;
                 }
             }
             UiEvent::Key {
@@ -741,6 +815,12 @@ impl EditInteraction {
                 }
             }
             KeyCode::Escape => {
+                if self.has_active_preedit() {
+                    self.preedit = None;
+                    result.changed = true;
+                    self.blink.reset(now_ms);
+                    return;
+                }
                 if let Some(action) = self.blur(tree) {
                     result.actions.push(action);
                 }
@@ -748,6 +828,10 @@ impl EditInteraction {
                 result.changed = true;
             }
             KeyCode::Enter | KeyCode::NumpadEnter => {
+                if self.has_active_preedit() {
+                    self.blink.reset(now_ms);
+                    return;
+                }
                 if let Some(id) = self.focused {
                     let text = self.state.text();
                     self.sync_props(tree, id);
@@ -802,15 +886,58 @@ impl EditInteraction {
             rect.x + metrics.advance(&prefix, font)
         };
 
-        let selection = self
+        let mut selection = self
             .state
             .selection()
             .map(|(start, end)| (x_of(start), x_of(end)));
         let selection_color = spec.selection_background.unwrap_or([40, 60, 120]);
+        let base_caret_x = x_of(self.state.caret);
+        let mut caret_x = base_caret_x;
+        let preedit =
+            self.preedit
+                .as_ref()
+                .filter(|(t, _)| !t.is_empty())
+                .map(|(raw_text, cursor)| {
+                    let display_text = if spec.password {
+                        mask_str(raw_text)
+                    } else {
+                        raw_text.clone()
+                    };
+                    let preedit_x_at = |clamped_byte: usize| -> i32 {
+                        let prefix = &raw_text[..clamped_byte];
+                        let advance = if spec.password {
+                            metrics.advance(&mask_str(prefix), font)
+                        } else {
+                            metrics.advance(prefix, font)
+                        };
+                        base_caret_x + advance
+                    };
+                    if let Some((start, end)) = *cursor {
+                        let start = floor_char_boundary(raw_text, start);
+                        let end = floor_char_boundary(raw_text, end);
+                        caret_x = preedit_x_at(end);
+                        let (lo, hi) = if start <= end {
+                            (start, end)
+                        } else {
+                            (end, start)
+                        };
+                        if hi > lo {
+                            selection = Some((preedit_x_at(lo), preedit_x_at(hi)));
+                        }
+                    }
+                    let width = metrics.advance(&display_text, font);
+                    EditPreeditOverlay {
+                        text: display_text,
+                        x: base_caret_x,
+                        width,
+                        font,
+                        color: [spec.color[0], spec.color[1], spec.color[2], 255],
+                    }
+                });
 
         Some(EditOverlay {
             rect,
-            caret_x: x_of(self.state.caret),
+            caret_x,
             caret_visible: self.blink.visible(now_ms),
             selection,
             caret_color: [255, 255, 255, 255],
@@ -821,8 +948,21 @@ impl EditInteraction {
                 160,
             ],
             scissor: widget.clip,
+            preedit,
         })
     }
+}
+
+fn mask_str(text: &str) -> String {
+    text.chars().map(|_| PASSWORD_MASK).collect()
+}
+
+fn floor_char_boundary(text: &str, byte_idx: usize) -> usize {
+    let mut idx = byte_idx.min(text.len());
+    while idx > 0 && !text.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    idx
 }
 
 #[cfg(test)]

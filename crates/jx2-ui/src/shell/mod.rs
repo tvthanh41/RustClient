@@ -113,6 +113,21 @@ impl OpenScreen {
     pub fn clear_edit(&mut self, id: WidgetId) {
         self.edits.clear_widget(&mut self.tree, id);
     }
+
+    /// Focuses an edit widget in this screen.
+    pub fn focus_edit(&mut self, id: WidgetId, now_ms: u32) -> bool {
+        self.edits.focus(&mut self.tree, id, now_ms)
+    }
+
+    /// Blurs the currently focused edit widget in this screen, if any.
+    pub fn blur_edit(&mut self) -> Option<UiAction> {
+        self.edits.blur(&mut self.tree)
+    }
+
+    /// Sets the text of an edit widget in this screen.
+    pub fn set_edit_text(&mut self, id: WidgetId, text: &str) {
+        self.edits.set_text(&mut self.tree, id, text);
+    }
 }
 
 /// Kết quả xử lý sự kiện của shell.
@@ -319,6 +334,13 @@ impl DawnUiShell {
         self.screens
             .iter()
             .any(|screen| screen.edits.focused().is_some())
+    }
+
+    /// Returns `true` if any open screen currently has an active IME preedit composition.
+    pub fn has_active_ime_preedit(&self) -> bool {
+        self.screens
+            .iter()
+            .any(|screen| screen.edits.has_active_preedit())
     }
 
     /// Returns `true` if a modal is open or a top-to-bottom hit test hits a widget on an open screen.
@@ -627,11 +649,13 @@ impl DawnUiShell {
             let edit_acted = !edit.actions.is_empty();
             result.redraw |= edit.changed;
             result.actions.extend(edit.actions);
-            if matches!(event, UiEvent::Key { .. } | UiEvent::TextInput(_))
-                && (had_edit_focus
-                    || edit.changed
-                    || edit_acted
-                    || screen.edits.focused().is_some())
+            if matches!(
+                event,
+                UiEvent::Key { .. } | UiEvent::TextInput(_) | UiEvent::ImePreedit { .. }
+            ) && (had_edit_focus
+                || edit.changed
+                || edit_acted
+                || screen.edits.focused().is_some())
             {
                 result.consumed = true;
             }
@@ -972,7 +996,7 @@ impl DawnUiShell {
                 .drag_owner()
                 .or_else(|| self.press_owner())
                 .or_else(|| point.and_then(|point| self.screen_at(point))),
-            UiEvent::Key { .. } | UiEvent::TextInput(_) => self
+            UiEvent::Key { .. } | UiEvent::TextInput(_) | UiEvent::ImePreedit { .. } => self
                 .edit_focus_owner()
                 .or_else(|| self.screens.len().checked_sub(1)),
             UiEvent::FocusLost => None,

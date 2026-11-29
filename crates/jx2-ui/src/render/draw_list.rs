@@ -370,6 +370,36 @@ pub fn append_edit_overlay(list: &mut DrawList, widget: WidgetId, overlay: &Edit
         }));
         list.stats.quads += 1;
     }
+    // Active IME preedit text + 1 px underline.
+    if let Some(pre) = &overlay.preedit {
+        let width = pre.width.max(1);
+        list.items.push(DrawItem::Text(UiTextCmd {
+            widget,
+            text: Arc::from(pre.text.as_str()),
+            font: pre.font,
+            color: [pre.color[0], pre.color[1], pre.color[2]],
+            border: None,
+            rect: RectI::new(pre.x, rect.y, width, rect.height),
+            h_align: 0,
+            v_align: 0,
+            multiline: false,
+            row_space: 0,
+            scissor: overlay.scissor,
+        }));
+        list.stats.texts += 1;
+
+        let underline_y = rect.y + (rect.height - 2).max(0);
+        list.items.push(DrawItem::Quad(UiQuad {
+            widget,
+            key: SpriteKey::SOLID,
+            dst: RectI::new(pre.x, underline_y, width, 1),
+            tint: pre.color,
+            scissor: overlay.scissor,
+            stretch: true,
+            src: None,
+        }));
+        list.stats.quads += 1;
+    }
 }
 
 /// Vẽ một hộp chữ nhật đặc 1 px viền quanh `rect` (nền + viền) — dùng cho tooltip.

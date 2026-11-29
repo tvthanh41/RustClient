@@ -840,7 +840,7 @@ impl UiTree {
                 let hit = self.hit_test(*pos);
                 self.fill_paths(&mut result, hit);
             }
-            UiEvent::Key { .. } | UiEvent::TextInput(_) => {
+            UiEvent::Key { .. } | UiEvent::TextInput(_) | UiEvent::ImePreedit { .. } => {
                 self.fill_paths(&mut result, self.focus);
             }
             UiEvent::FocusLost => {

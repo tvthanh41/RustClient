@@ -57,6 +57,13 @@ pub enum UiEvent {
     },
     /// Chuỗi ký tự đã hoàn tất (IME commit hoặc ký tự đơn).
     TextInput(String),
+    /// Active IME preedit composition string and optional byte-range cursor.
+    ImePreedit {
+        /// Current composition text.
+        text: String,
+        /// Optional selection/cursor byte range within `text`.
+        cursor: Option<(usize, usize)>,
+    },
     /// Cửa sổ/cây mất focus — phải huỷ kéo, bỏ giữ chuột.
     FocusLost,
 }
@@ -69,7 +76,9 @@ impl UiEvent {
             | Self::MouseDown { pos, .. }
             | Self::MouseUp { pos, .. }
             | Self::Wheel { pos, .. } => Some(*pos),
-            Self::Key { .. } | Self::TextInput(_) | Self::FocusLost => None,
+            Self::Key { .. } | Self::TextInput(_) | Self::ImePreedit { .. } | Self::FocusLost => {
+                None
+            }
         }
     }
 
@@ -103,7 +112,10 @@ impl UiEvent {
             }),
             InputEvent::CharReceived(ch) => Some(Self::TextInput(ch.to_string())),
             InputEvent::ImeCommit(text) => Some(Self::TextInput(text.clone())),
-            InputEvent::ImePreedit(_, _) => None,
+            InputEvent::ImePreedit(text, cursor) => Some(Self::ImePreedit {
+                text: text.clone(),
+                cursor: *cursor,
+            }),
             InputEvent::MouseMove { logical, .. } => Some(Self::MouseMove {
                 pos: PointI::from(*logical),
             }),

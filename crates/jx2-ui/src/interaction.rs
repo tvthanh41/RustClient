@@ -165,7 +165,10 @@ impl ButtonInteraction {
                 self.hovered = None;
                 result.redraw = true;
             }
-            UiEvent::Wheel { .. } | UiEvent::Key { .. } | UiEvent::TextInput(_) => {}
+            UiEvent::Wheel { .. }
+            | UiEvent::Key { .. }
+            | UiEvent::TextInput(_)
+            | UiEvent::ImePreedit { .. } => {}
         }
 
         result

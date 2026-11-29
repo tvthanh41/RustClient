@@ -27,8 +27,8 @@ pub use button::{
 };
 pub use clipboard::{ClipboardSink, MemoryClipboard, NoopClipboard};
 pub use edit::{
-    edit_spec, CaretBlink, EditInteraction, EditOverlay, EditResult, EditSpec, EditText, EditType,
-    FixedMetrics, TextMetrics, CARET_BLINK_MS, PASSWORD_MASK,
+    edit_spec, CaretBlink, EditInteraction, EditOverlay, EditPreeditOverlay, EditResult, EditSpec,
+    EditText, EditType, FixedMetrics, TextMetrics, CARET_BLINK_MS, PASSWORD_MASK,
 };
 pub use image::{
     frame_for_state, image_spec, moving_frame_at, moving_image_spec, ImageSpec, MovingImageSpec,
