@@ -116,6 +116,7 @@ enum EnterReply {
     ObserveOnly,
     CloseEof,
     SendEnterInfo,
+    SendMalformedThenInfo,
 }
 
 fn spawn_role_peer(
@@ -148,8 +149,10 @@ fn spawn_role_peer(
             .expect("write role list");
         stream.flush().await.expect("flush role list");
 
+        let mut enter_count = 0usize;
         while let Some(payload) = read_next_c2s_frame(&mut stream, &mut framer).await {
             if payload.first().copied() == Some(BISHOP_OPCODE_ENTER_GAME) {
+                enter_count += 1;
                 let role_name = decode_enter_role_name(&payload);
                 let _ = enter_tx.send(role_name.clone());
                 match reply {
@@ -167,6 +170,19 @@ fn spawn_role_peer(
                             .await
                             .expect("write enter info");
                         stream.flush().await.expect("flush enter info");
+                    }
+                    EnterReply::SendMalformedThenInfo => {
+                        let body = if enter_count == 1 {
+                            let mut malformed = [0u8; 59];
+                            malformed[0] = 0x7F;
+                            malformed
+                        } else {
+                            build_enter_game_info_body(&role_name)
+                        };
+                        let frame = encode_frame(FramerMode::Standard4, None, &body)
+                            .expect("encode enter reply");
+                        stream.write_all(&frame).await.expect("write enter reply");
+                        stream.flush().await.expect("flush enter reply");
                     }
                 }
             }
@@ -283,6 +299,40 @@ fn is_enter_disabled(host: &ScreenHost) -> bool {
         .contains(WidgetFlags::DISABLED)
 }
 
+fn login_widget_text(host: &ScreenHost, name: &str) -> String {
+    let screen = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LOGIN_SCREEN_HASH)
+        .expect("login screen must be open");
+    let id = screen.tree.find(name).expect("login widget must exist");
+    let widget = screen
+        .tree
+        .widget(id)
+        .expect("login widget node must exist");
+    match widget.props.get("$Text") {
+        Some(RawValue::Text(s)) => s.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn is_login_submit_disabled(host: &ScreenHost) -> bool {
+    let screen = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LOGIN_SCREEN_HASH)
+        .expect("login screen must be open");
+    let id = screen.tree.find("SubmitBtn").expect("SubmitBtn must exist");
+    screen
+        .tree
+        .widget(id)
+        .expect("SubmitBtn node must exist")
+        .flags
+        .contains(WidgetFlags::DISABLED)
+}
+
 fn login_to_role_select(addr: SocketAddr, metrics: &FontMetrics<'_>) -> ScreenHost {
     let realms = vec![RealmEntry {
         id: "r1".to_string(),
@@ -377,7 +427,7 @@ fn role_select_requests_only_the_selected_role() {
     // 2 & 3. Two roles ("hero_a", "hero_b") with peer closing stream (EOF) on enter:
     //        clicking EnterBtn before selecting emits 0 packets;
     //        clicking row 1 ("hero_b") then EnterBtn sends C2S 0x23 naming "hero_b";
-    //        peer EOF keeps ROLE_SELECT_HASH open, reports failure in StatusText, and re-enables EnterBtn.
+    //        peer EOF closes ROLE_SELECT_HASH and reopens LOGIN_SCREEN_HASH with DISCONNECTED status.
     let (eof_addr, eof_enter_rx) =
         spawn_role_peer(&peer_rt, vec!["hero_a", "hero_b"], EnterReply::CloseEof);
     let mut eof_host = login_to_role_select(eof_addr, &metrics);
@@ -432,23 +482,27 @@ fn role_select_requests_only_the_selected_role() {
     let mut now_ms = 150u32;
     loop {
         eof_host.tick(now_ms);
-        if !is_enter_disabled(&eof_host) {
+        if has_screen(&eof_host, LOGIN_SCREEN_HASH) {
             break;
         }
         assert!(
             Instant::now() < deadline,
-            "timed out waiting for EOF failure to re-enable EnterBtn"
+            "timed out waiting for EOF failure to reopen LOGIN_SCREEN_HASH"
         );
         std::thread::sleep(Duration::from_millis(10));
         now_ms = now_ms.saturating_add(16);
     }
     assert!(
-        has_screen(&eof_host, ROLE_SELECT_HASH),
-        "ROLE_SELECT_HASH must remain open after EOF failure"
+        !has_screen(&eof_host, ROLE_SELECT_HASH),
+        "ROLE_SELECT_HASH must close after EOF failure"
     );
     assert!(
-        !role_status_text(&eof_host).is_empty(),
-        "StatusText must report EOF failure"
+        login_widget_text(&eof_host, "StatusText").starts_with("DISCONNECTED"),
+        "login StatusText must report DISCONNECTED after EOF failure"
+    );
+    assert!(
+        !is_login_submit_disabled(&eof_host),
+        "SubmitBtn must be re-enabled on reopened login screen"
     );
     assert!(eof_host.take_pending_enter_info().is_none());
 
@@ -663,4 +717,179 @@ fn all_decodable_roles_are_visible_and_selectable() {
         .recv_timeout(Duration::from_secs(3))
         .expect("peer should receive C2S 0x23 for hero_11");
     assert_eq!(entered, "hero_11");
+}
+
+#[test]
+fn enter_rejection_keeps_role_select_retryable() {
+    let peer_rt = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("peer runtime");
+    let fonts = startup_fonts().expect("startup_fonts");
+    let metrics = FontMetrics::new(&fonts);
+
+    let (addr, enter_rx) = spawn_role_peer(
+        &peer_rt,
+        vec!["hero_a", "hero_b"],
+        EnterReply::SendMalformedThenInfo,
+    );
+    let mut host = login_to_role_select(addr, &metrics);
+
+    let _ = click_at(&mut host, 316.0, 222.0, 110, &metrics);
+    let _ = click_at(&mut host, 306.0, 356.0, 120, &metrics);
+    assert!(is_enter_disabled(&host));
+    assert_eq!(
+        enter_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("peer should receive first C2S 0x23 for hero_b"),
+        "hero_b"
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut now_ms = 140u32;
+    loop {
+        host.tick(now_ms);
+        if !is_enter_disabled(&host) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for EnterBtn to re-enable after malformed reply"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+        now_ms = now_ms.saturating_add(16);
+    }
+    assert!(
+        has_screen(&host, ROLE_SELECT_HASH),
+        "ROLE_SELECT_HASH must remain open after decode rejection"
+    );
+    assert!(
+        !role_status_text(&host).is_empty(),
+        "StatusText must report decode rejection"
+    );
+
+    let _ = click_at(&mut host, 306.0, 356.0, now_ms.saturating_add(10), &metrics);
+    assert_eq!(
+        enter_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("peer should receive second C2S 0x23 for hero_b"),
+        "hero_b"
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut now_ms = now_ms.saturating_add(20);
+    let info = loop {
+        host.tick(now_ms);
+        if let Some(info) = host.take_pending_enter_info() {
+            break info;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for BishopEnterGameInfo on retry"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+        now_ms = now_ms.saturating_add(16);
+    };
+    assert_eq!(info.role_name_str(), Some("hero_b"));
+}
+
+#[test]
+fn role_select_clears_status_after_disconnect_and_reauth() {
+    let fonts = startup_fonts().expect("startup_fonts must load");
+    let metrics = FontMetrics::new(&fonts);
+    let peer_rt = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+
+    let listener = peer_rt
+        .block_on(TcpListener::bind("127.0.0.1:0"))
+        .expect("bind listener");
+    let addr = listener.local_addr().expect("listener addr");
+    peer_rt.spawn(async move {
+        for attempt in 0..2 {
+            let (mut stream, _) = listener.accept().await.expect("accept peer");
+            if send_handshake(&mut stream).await.is_err() {
+                return;
+            }
+            let mut framer = PacketFramer::new(FramerMode::WithIdentify4);
+            let login_payload = read_next_c2s_frame(&mut stream, &mut framer)
+                .await
+                .expect("login request");
+            let _ = BishopLoginRequest::decode(&login_payload).expect("valid login");
+
+            let verify = build_verify_result(BISHOP_LOGIN_SUCCESS, "thanh");
+            let verify_frame =
+                encode_frame(FramerMode::Standard4, None, &verify).expect("encode verify");
+            stream.write_all(&verify_frame).await.expect("write verify");
+
+            let role_body = build_role_list_body(&["hero_a", "hero_b"]);
+            let role_frame =
+                encode_frame(FramerMode::Standard4, None, &role_body).expect("encode role list");
+            stream
+                .write_all(&role_frame)
+                .await
+                .expect("write role list");
+            stream.flush().await.expect("flush role list");
+
+            if attempt == 0 {
+                while let Some(payload) = read_next_c2s_frame(&mut stream, &mut framer).await {
+                    if payload.first().copied() == Some(BISHOP_OPCODE_ENTER_GAME) {
+                        let _ = stream.shutdown().await;
+                        break;
+                    }
+                }
+            } else {
+                let _ = read_next_c2s_frame(&mut stream, &mut framer).await;
+            }
+        }
+    });
+
+    let mut host = login_to_role_select(addr, &metrics);
+    let _ = click_at(&mut host, 316.0, 222.0, 120, &metrics);
+    let _ = click_at(&mut host, 306.0, 356.0, 130, &metrics);
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut now_ms = 150u32;
+    loop {
+        host.tick(now_ms);
+        if has_screen(&host, LOGIN_SCREEN_HASH) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for EOF failure to reopen LOGIN_SCREEN_HASH"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+        now_ms = now_ms.saturating_add(16);
+    }
+
+    // Re-authenticate from the reopened LOGIN_SCREEN_HASH.
+    let _ = click_at(&mut host, 400.0, 241.0, now_ms.saturating_add(10), &metrics);
+    type_text(&mut host, "thanh", now_ms.saturating_add(15), &metrics);
+    let _ = click_at(&mut host, 400.0, 281.0, now_ms.saturating_add(20), &metrics);
+    type_text(&mut host, "secret123", now_ms.saturating_add(25), &metrics);
+    let _ = click_at(&mut host, 306.0, 328.0, now_ms.saturating_add(30), &metrics);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    now_ms = now_ms.saturating_add(40);
+    loop {
+        host.tick(now_ms);
+        if has_screen(&host, ROLE_SELECT_HASH) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for ROLE_SELECT_HASH after re-authentication"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+        now_ms = now_ms.saturating_add(16);
+    }
+
+    assert_eq!(
+        role_status_text(&host),
+        "",
+        "ROLE_SELECT_HASH StatusText must not retain stale disconnect error after re-auth"
+    );
 }

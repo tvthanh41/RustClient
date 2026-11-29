@@ -310,6 +310,13 @@ impl BishopSession {
         events
     }
 
+    /// Whether an authenticated Bishop stream is still available for role requests.
+    pub fn has_live_link(&self) -> bool {
+        self.active_link.as_ref().is_some_and(|slot| {
+            matches!(*lock_slot(slot), LinkSlot::Active(_) | LinkSlot::InFlight)
+        })
+    }
+
     /// Cancels any active attempt and drops the live Bishop socket connection.
     pub fn disconnect(&mut self) {
         self.active_attempt = self.active_attempt.wrapping_add(1);

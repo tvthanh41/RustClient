@@ -790,7 +790,35 @@ impl ScreenHost {
                             login.role_select.on_enter_succeeded();
                         }
                         BishopEvent::EnterGameFailed { message, .. } => {
-                            login.role_select.on_enter_failed(&message);
+                            let has_live_link = login.bishop.has_live_link();
+                            login.role_select.on_enter_failed(if has_live_link {
+                                &message
+                            } else {
+                                ""
+                            });
+                            if !has_live_link {
+                                login.role_select.set_roles(Vec::new());
+                                login
+                                    .screen
+                                    .on_auth_failed(&format!("DISCONNECTED: {message}"));
+                                if let Some(role_id) = self
+                                    .shell
+                                    .screens()
+                                    .iter()
+                                    .find(|s| s.hash == ROLE_SELECT_HASH)
+                                    .map(|s| s.id)
+                                {
+                                    let _ = self.shell.close(role_id);
+                                }
+                                if !self
+                                    .shell
+                                    .screens()
+                                    .iter()
+                                    .any(|s| s.hash == LOGIN_SCREEN_HASH)
+                                {
+                                    let _ = self.shell.open_full(LOGIN_SCREEN_HASH, false, false);
+                                }
+                            }
                         }
                     }
                 }
