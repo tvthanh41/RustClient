@@ -1,0 +1,11 @@
+[package]
+name = "jx2-social"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Authoritative chat state, channel registry, and send validation for JX2 Client (FEAT-17)"
+
+[dependencies]
+jx2-data = { path = "../jx2-data" }
+jx2-protocol = { path = "../jx2-protocol" }

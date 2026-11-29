@@ -95,6 +95,7 @@ pub struct GameSession {
     quest: jx2_quest::QuestStore,
     // TODO(FEAT-16-04): load MainEventDesc.txt / SubEventDesc.txt rows (U-2).
     quest_catalog: jx2_quest::QuestCatalog,
+    chat: jx2_social::ChatStore,
     outbound_packets: Vec<ClientPacket>,
     pending_waypoint_sync: Option<(i32, i32)>,
     last_automove_pos: Option<(i32, i32)>,
@@ -122,6 +123,7 @@ impl GameSession {
             items: None,
             quest: jx2_quest::QuestStore::default(),
             quest_catalog: jx2_quest::QuestCatalog::default(),
+            chat: jx2_social::ChatStore::default(),
             outbound_packets: Vec::new(),
             pending_waypoint_sync: None,
             last_automove_pos: None,
@@ -186,6 +188,23 @@ impl GameSession {
 
     pub fn quest_catalog_mut(&mut self) -> &mut jx2_quest::QuestCatalog {
         &mut self.quest_catalog
+    }
+
+    /// Read-only chat panel snapshot (subscribed channels and delivered history).
+    #[must_use]
+    pub fn chat_view(&self) -> jx2_social::ChatPanelView {
+        self.chat.view()
+    }
+
+    /// Validates a chat send request and queues the outbound packet without mutating history.
+    pub fn request_chat_send(
+        &mut self,
+        req: &jx2_social::ChatSendRequest,
+        now_ms: u32,
+    ) -> Result<(), jx2_social::ChatSendError> {
+        let pkt = self.chat.prepare_send(req, now_ms)?;
+        self.outbound_packets.push(pkt);
+        Ok(())
     }
 
     /// Reads server-effective damage from the bound local player (0x00415559, 0x005096b1).
@@ -389,10 +408,11 @@ impl GameSession {
         )
     }
 
-    /// Decodes one S2C frame, routes QuickBar, quest (`SyncTaskValue`, `GTaskStateSync`), and
-    /// configured item updates, forwards world packets to
-    /// `WorldSimulation::apply_decoded_server_packet`, resets combat, item, and quest session
-    /// state on role transitions, and applies visual position reconciliation events.
+    /// Decodes one S2C frame, routes QuickBar, quest (`SyncTaskValue`, `GTaskStateSync`), chat
+    /// (`ChatChannel`, `DynChannelSync`, `NewTongHandler`), and configured item updates, forwards
+    /// world packets to `WorldSimulation::apply_decoded_server_packet`, resets combat, item,
+    /// quest, and chat session state on role transitions, and applies visual position reconciliation
+    /// events.
     pub fn feed_network_frame(&mut self, frame: &[u8]) -> bool {
         let prev_local_dw_id = self
             .sim
@@ -452,6 +472,18 @@ impl GameSession {
                     .set_gtask_state(p.category, p.slot_id, p.state_flag);
                 true
             }
+            ServerPacket::ChatChannel(p) => {
+                self.chat.apply_chat_channel(p);
+                true
+            }
+            ServerPacket::DynChannelSync(p) => {
+                self.chat.apply_dyn_channel(p);
+                true
+            }
+            ServerPacket::NewTongHandler(p) => {
+                self.chat.apply_tong_handler(p);
+                true
+            }
             _ => self.sim.apply_decoded_server_packet(&packet),
         };
 
@@ -475,6 +507,23 @@ impl GameSession {
             if after_local_dw_id != Some(prev_dw_id) {
                 self.reset_session_combat_state();
                 self.quest.clear();
+                self.chat.clear();
+            }
+        }
+        if let ServerPacket::PlayerNormalSync(p) = &packet {
+            if after_local_dw_id == Some(p.player_id) {
+                let synced_name = self
+                    .sim
+                    .world
+                    .local_player
+                    .and_then(|k| self.sim.world.get(k))
+                    .map(|entity| entity.name.as_str())
+                    .filter(|name| !name.is_empty())
+                    .or_else(|| (!p.name.is_empty()).then_some(p.name.as_str()))
+                    .map(str::to_string);
+                if let Some(name) = synced_name {
+                    self.chat.set_local_player_name(Some(name));
+                }
             }
         }
         self.sync_reconciler_events();
@@ -881,6 +930,7 @@ impl GameSession {
 
     /// Drains outbound [`WorldSimulation`] NPC requests and queued movement, combat
     /// ([`ClientPacket::NpcCommandSync`]), QuickBar (`0x29`, [`ClientPacket::SetQuickBar`]),
+    /// chat (`0x71` [`ClientPacket::ExtendChat`], `0x48` [`ClientPacket::TongChatSend`]),
     /// and item (`0x25` [`ClientPacket::PlayerMoveItem`], `0x40` [`ClientPacket::SeparateItem`])
     /// [`ClientPacket`]s.
     pub fn drain_outbound_packets(&mut self) -> Vec<ClientPacket> {

@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 34 | 25 | 0 | 9 |
+| 34 | 26 | 0 | 8 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -31,7 +31,7 @@
 | [TASK-15-15-03](Task-15-15-03.md) | Open the read-only F11 quest log from the live quest projection | [x] Completed | [TASK-15-15-02](Task-15-15-02.md) |
 | [TASK-15-16](Task-15-16.md) | Establish the chat panel contract *(RE)* | [x] Completed | — |
 | [TASK-15-16-01](Task-15-16-01.md) | Add chat protocol opcodes, framing fixes, and wire codecs | [x] Completed | [TASK-15-16](Task-15-16.md) |
-| [TASK-15-16-02](Task-15-16-02.md) | Create `jx2-social` ChatStore and wire GameSession chat receive/send | [ ] Planned | [TASK-15-16-01](Task-15-16-01.md) |
+| [TASK-15-16-02](Task-15-16-02.md) | Create `jx2-social` ChatStore and wire GameSession chat receive/send | [x] Completed | [TASK-15-16-01](Task-15-16-01.md) |
 | [TASK-15-16-03](Task-15-16-03.md) | Propagate `ImePreedit` through `jx2-ui` and guard edit Enter/Escape | [ ] Planned | [TASK-15-16](Task-15-16.md) |
 | [TASK-15-16-04](Task-15-16-04.md) | Add multichannel chat panel and Enter/IME/retry arbitration in `ScreenHost` | [ ] Planned | [TASK-15-16-02](Task-15-16-02.md), [TASK-15-16-03](Task-15-16-03.md) |
 | [TASK-15-17](Task-15-17.md) | Establish the party and guild screen contracts *(RE)* | [ ] Planned | — |
