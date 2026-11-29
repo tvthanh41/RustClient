@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 27 | 19 | 0 | 8 |
+| 27 | 20 | 0 | 7 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -25,7 +25,7 @@
 | [TASK-15-13](Task-15-13.md) | Create a role through the verified Bishop request | [x] Completed | [TASK-15-12-02](Task-15-12-02.md) |
 | [TASK-15-14-01](Task-15-14-01.md) | Add `SettingsSink`, `LiveSettingsSink`, and `OptionsScreen` model | [x] Completed | [TASK-15-13](Task-15-13.md) |
 | [TASK-15-14-02](Task-15-14-02.md) | Wire system menu Options/Exit into `ScreenHost` and `main.rs` | [x] Completed | [TASK-15-14-01](Task-15-14-01.md) |
-| [TASK-15-15](Task-15-15.md) | Establish the F11 quest log contract *(RE)* | [ ] Planned | — |
+| [TASK-15-15](Task-15-15.md) | Establish the F11 quest log contract *(RE)* | [x] Completed | — |
 | [TASK-15-16](Task-15-16.md) | Establish the chat panel contract *(RE)* | [ ] Planned | — |
 | [TASK-15-17](Task-15-17.md) | Establish the party and guild screen contracts *(RE)* | [ ] Planned | — |
 | [TASK-15-18](Task-15-18.md) | Establish the trade and stall screen contracts *(RE)* | [ ] Planned | — |
