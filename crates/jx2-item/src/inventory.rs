@@ -7,8 +7,149 @@ pub const ROOM_HAND: u8 = 0; // 1x1 cursor/hand
 pub const ROOM_EQUIP: u8 = 1; // 1x36 equipment
 pub const ROOM_BAG: u8 = 2; // 5x12 main F4 bag (60 cells)
 pub const ROOM_STORAGE: u8 = 3; // 5x70 storage repository
+pub const ROOM_TRADE_SELF: u8 = 5; // 3x5 local trade table
+pub const ROOM_TRADE_PARTNER: u8 = 6; // 3x5 partner trade table
+pub const ROOM_STALL_SELL: u8 = 7; // 5x7 seller stall grid
+pub const ROOM_STALL_BUY: u8 = 9; // 5x7 buyer stall grid
 pub const ROOM_PEARL_BAG: u8 = 24; // 10x30 pearl bag
 pub const ROOM_SWAP_SCRATCH: u8 = 33; // 1x1 temporary swap cell (0x21)
+
+/// Maximum copper-denominated silver supported by `KItemList::SetMoney` (`0x77359400`, `z_unpacked.exe 0x00500da0`).
+pub const MAX_SILVER_COPPER: i32 = 2_000_000_000;
+
+/// Copper-denominated breakdown matching legacy Gold / Silver / Copper display (`z_unpacked.exe 0x00702230`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SilverDenomination {
+    pub gold: i32,
+    pub silver: i32,
+    pub copper: i32,
+}
+
+/// Splits a copper amount into Gold (`10_000`), Silver (`100`), and Copper (`1`), clamped to `0..=MAX_SILVER_COPPER`.
+#[must_use]
+pub fn split_copper(amount: i32) -> SilverDenomination {
+    let clamped = amount.clamp(0, MAX_SILVER_COPPER);
+    SilverDenomination {
+        gold: clamped / 10_000,
+        silver: (clamped % 10_000) / 100,
+        copper: clamped % 100,
+    }
+}
+
+/// Composes Gold, Silver, and Copper fields into copper, returning `None` if negative or `> MAX_SILVER_COPPER`.
+#[must_use]
+pub fn compose_copper(gold: i32, silver: i32, copper: i32) -> Option<i32> {
+    if gold < 0 || silver < 0 || copper < 0 {
+        return None;
+    }
+    let total = i64::from(gold)
+        .checked_mul(10_000)?
+        .checked_add(i64::from(silver).checked_mul(100)?)?
+        .checked_add(i64::from(copper))?;
+    if total <= i64::from(MAX_SILVER_COPPER) {
+        Some(total as i32)
+    } else {
+        None
+    }
+}
+
+/// Authoritative copper-denominated silver ledger for Bag (Room `2`) and Storage (Room `3`).
+///
+/// See `docs/evidence/trade-stall-screen-contract.md` §2.2 (`S2C 0x23 +0x3f/+0x43`, `0x32/0x02`, `0x32/0x21`, `0x4a`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SilverLedger {
+    bag_silver: i32,
+    storage_silver: i32,
+}
+
+impl SilverLedger {
+    #[must_use]
+    pub fn new(bag_silver: i32, storage_silver: i32) -> Self {
+        Self {
+            bag_silver: bag_silver.clamp(0, MAX_SILVER_COPPER),
+            storage_silver: storage_silver.clamp(0, MAX_SILVER_COPPER),
+        }
+    }
+
+    #[must_use]
+    pub fn bag_silver(&self) -> i32 {
+        self.bag_silver
+    }
+
+    #[must_use]
+    pub fn storage_silver(&self) -> i32 {
+        self.storage_silver
+    }
+
+    #[must_use]
+    pub fn bag_denomination(&self) -> SilverDenomination {
+        split_copper(self.bag_silver)
+    }
+
+    #[must_use]
+    pub fn storage_denomination(&self) -> SilverDenomination {
+        split_copper(self.storage_silver)
+    }
+
+    /// Sets initial bag and storage balances from `S2C 0x23` (`+0x3f` / `+0x43`).
+    pub fn set_initial(&mut self, bag_silver: i32, storage_silver: i32) {
+        self.bag_silver = bag_silver.clamp(0, MAX_SILVER_COPPER);
+        self.storage_silver = storage_silver.clamp(0, MAX_SILVER_COPPER);
+    }
+
+    /// Applies a live bag silver replacement (`S2C 0x32` sub `0x02`) and returns `new - old`.
+    pub fn set_bag_silver(&mut self, new_bag_silver: i32) -> i32 {
+        let clamped = new_bag_silver.clamp(0, MAX_SILVER_COPPER);
+        let delta = clamped - self.bag_silver;
+        self.bag_silver = clamped;
+        delta
+    }
+
+    /// Applies a live storage silver replacement (`S2C 0x32` sub `0x21`) and returns `new - old`.
+    pub fn set_storage_silver(&mut self, new_storage_silver: i32) -> i32 {
+        let clamped = new_storage_silver.clamp(0, MAX_SILVER_COPPER);
+        let delta = clamped - self.storage_silver;
+        self.storage_silver = clamped;
+        delta
+    }
+
+    /// Applies a server-confirmed room silver exchange (`S2C 0x4a`) between Room `2` and Room `3`.
+    pub fn apply_exchange(&mut self, src_room: u8, dst_room: u8, amount: i32) -> bool {
+        if amount <= 0 {
+            return false;
+        }
+        match (src_room, dst_room) {
+            (ROOM_BAG, ROOM_STORAGE) => {
+                let Some(next_storage) = self.storage_silver.checked_add(amount) else {
+                    return false;
+                };
+                if self.bag_silver < amount || next_storage > MAX_SILVER_COPPER {
+                    return false;
+                }
+                self.bag_silver -= amount;
+                self.storage_silver = next_storage;
+                true
+            }
+            (ROOM_STORAGE, ROOM_BAG) => {
+                let Some(next_bag) = self.bag_silver.checked_add(amount) else {
+                    return false;
+                };
+                if self.storage_silver < amount || next_bag > MAX_SILVER_COPPER {
+                    return false;
+                }
+                self.storage_silver -= amount;
+                self.bag_silver = next_bag;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.bag_silver = 0;
+        self.storage_silver = 0;
+    }
+}
 
 pub fn default_profile_rooms() -> Vec<RoomSpec> {
     vec![
@@ -31,6 +172,26 @@ pub fn default_profile_rooms() -> Vec<RoomSpec> {
             room: ROOM_STORAGE,
             width: 5,
             height: 70,
+        },
+        RoomSpec {
+            room: ROOM_TRADE_SELF,
+            width: 3,
+            height: 5,
+        },
+        RoomSpec {
+            room: ROOM_TRADE_PARTNER,
+            width: 3,
+            height: 5,
+        },
+        RoomSpec {
+            room: ROOM_STALL_SELL,
+            width: 5,
+            height: 7,
+        },
+        RoomSpec {
+            room: ROOM_STALL_BUY,
+            width: 5,
+            height: 7,
         },
         RoomSpec {
             room: ROOM_PEARL_BAG,
@@ -77,6 +238,7 @@ pub struct ItemInstance {
     pub id: u32,
     pub key: ItemKey,
     quantity: Option<NonZeroU16>,
+    pub stall_price: u32,
     pub details: Option<RawItemDetails>,
 }
 
@@ -100,8 +262,24 @@ impl ItemInstance {
             id,
             key,
             quantity,
+            stall_price: 0,
             details,
         })
+    }
+
+    #[must_use]
+    pub fn with_stall_price(mut self, price: u32) -> Self {
+        self.stall_price = price;
+        self
+    }
+
+    #[must_use]
+    pub fn stall_price(&self) -> u32 {
+        self.stall_price
+    }
+
+    pub fn set_stall_price(&mut self, price: u32) {
+        self.stall_price = price;
     }
 
     pub fn quantity(&self) -> Option<NonZeroU16> {
@@ -186,6 +364,13 @@ impl InventoryState {
 
     pub fn item(&self, id: u32) -> Option<&PlacedItem> {
         self.items.get(&id)
+    }
+
+    /// Removes all items currently located in `room` and returns how many were removed.
+    pub fn clear_room(&mut self, room: u8) -> usize {
+        let before = self.items.len();
+        self.items.retain(|_, placed| placed.location.room != room);
+        before - self.items.len()
     }
 
     pub fn room_view(&self, room: u8) -> Option<RoomView<'_>> {

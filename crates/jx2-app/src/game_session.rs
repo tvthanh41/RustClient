@@ -12,17 +12,20 @@ use jx2_combat::{validate_cast, CastDecision, CastRejection, CastSnapshot, CastT
 use jx2_item::{
     slot_accepts_item, ConfirmedInventoryChange, EquipRequestDecision, EquipRequirements,
     EquipmentSlot, EquipmentView, InventoryError, InventoryLocation, InventoryState, ItemCatalog,
-    ItemCatalogError, ItemInstance, ItemKey, PlacementTarget, RawItemDetails, RoomSpec, ROOM_BAG,
-    ROOM_EQUIP, ROOM_HAND, ROOM_STORAGE, ROOM_SWAP_SCRATCH,
+    ItemCatalogError, ItemInstance, ItemKey, PlacementTarget, RawItemDetails, RoomSpec,
+    SilverLedger, ROOM_BAG, ROOM_EQUIP, ROOM_HAND, ROOM_STORAGE, ROOM_SWAP_SCRATCH,
+    ROOM_TRADE_PARTNER, ROOM_TRADE_SELF,
 };
 use jx2_nav::{
     has_direct_los, AStarPathfinder, AutoMoveAction, AutoMoveController, MoveBlockReason,
     MoveEmitRequest, MovementCommandEmitter, NavError, ReconcileKind, VisualPositionReconciler,
 };
 use jx2_protocol::{
-    C2sNewTongHandler, C2sPlayerMoveItem, C2sSeparateItem, C2sTeamCmd, ClientPacket, ItemGridCoord,
-    S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync,
-    S2cNewTongHandler, S2cQuickBarSync, S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
+    C2sNewTongHandler, C2sPlayerMoveItem, C2sSeparateItem, C2sTeamCmd, C2sTradeApplyStart,
+    C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart,
+    C2sTradeStateChange, ClientPacket, ItemGridCoord, S2cItemCountSync, S2cItemDurabilitySync,
+    S2cItemMoved, S2cItemRemove, S2cItemSync, S2cNewTongHandler, S2cQuickBarSync, S2cTeamSyncEvent,
+    ServerPacket, WireAttackTarget,
 };
 use jx2_render::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
 use jx2_world::{
@@ -32,6 +35,7 @@ use jx2_world::{
 };
 
 use crate::game_loop::{GameLoop, StepInfo};
+use crate::trade::{TradeError, TradePanelView, TradeSessionState};
 
 const NPC_FLAG_REJECT_PARTY_INVITES: u32 = 0x20;
 const NPC_FLAG_TEAM_FLAG_0X40: u32 = 0x40;
@@ -113,6 +117,10 @@ pub struct GameSession {
     chat: jx2_social::ChatStore,
     party: jx2_social::PartySocialState,
     guild: jx2_social::GuildStore,
+    silver: SilverLedger,
+    trade: TradeSessionState,
+    session_clock_ms: u64,
+    session_clock_sub_ms_ns: u32,
     outbound_packets: Vec<ClientPacket>,
     pending_waypoint_sync: Option<(i32, i32)>,
     last_automove_pos: Option<(i32, i32)>,
@@ -143,6 +151,10 @@ impl GameSession {
             chat: jx2_social::ChatStore::default(),
             party: jx2_social::PartySocialState::default(),
             guild: jx2_social::GuildStore::default(),
+            silver: SilverLedger::default(),
+            trade: TradeSessionState::default(),
+            session_clock_ms: 0,
+            session_clock_sub_ms_ns: 0,
             outbound_packets: Vec::new(),
             pending_waypoint_sync: None,
             last_automove_pos: None,
@@ -197,6 +209,157 @@ impl GameSession {
         self.items
             .as_ref()
             .map(|items| EquipmentView::new(&items.inventory, &items.equipment_slots))
+    }
+
+    /// Advances the monotonic session clock used by trade cooldowns (`dt_ms` milliseconds).
+    pub fn advance_clock_ms(&mut self, dt_ms: u64) {
+        self.session_clock_ms = self.session_clock_ms.saturating_add(dt_ms);
+    }
+
+    /// Returns the authoritative copper-denominated silver ledger (Bag Room `2` & Storage Room `3`).
+    #[must_use]
+    pub fn silver_ledger(&self) -> &SilverLedger {
+        &self.silver
+    }
+
+    /// Returns whether incoming trade invites are auto-declined (`[player+0x5300]`).
+    #[must_use]
+    pub fn trade_auto_reject(&self) -> bool {
+        self.trade.auto_reject()
+    }
+
+    /// Sets whether incoming trade invites are auto-declined (`[player+0x5300]`).
+    pub fn set_trade_auto_reject(&mut self, reject: bool) {
+        self.trade.set_auto_reject(reject);
+    }
+
+    /// Read-only projection of two-player trade state, Room `5`/`6` items, silver, and 6s timer.
+    #[must_use]
+    pub fn trade_view(&self) -> TradePanelView {
+        self.trade.project_view(
+            self.inventory(),
+            self.silver.bag_silver(),
+            self.session_clock_ms,
+        )
+    }
+
+    /// Sends a trade invitation (`C2S 0x34`) to `target_dw_id`.
+    pub fn request_trade(&mut self, target_dw_id: u32) -> Result<C2sTradeApplyStart, TradeError> {
+        let Some(local_dw_id) = self.local_player_dw_id() else {
+            return Err(TradeError::Disconnected);
+        };
+        let is_busy = self.is_local_player_trade_busy();
+        let pkt = self
+            .trade
+            .begin_invite(local_dw_id, target_dw_id, is_busy)?;
+        self.outbound_packets
+            .push(ClientPacket::Trade(C2sTradeCmd::ApplyStart(pkt)));
+        Ok(pkt)
+    }
+
+    /// Accepts or declines a pending trade invitation (`C2S 0x35`).
+    pub fn reply_trade(&mut self, accept: bool) -> Result<C2sTradeReplyStart, TradeError> {
+        if self.local_player_dw_id().is_none() {
+            return Err(TradeError::Disconnected);
+        }
+        let is_busy = self.is_local_player_trade_busy();
+        let pkt = self.trade.reply_invite(accept, is_busy)?;
+        self.outbound_packets
+            .push(ClientPacket::Trade(C2sTradeCmd::ReplyStart(pkt)));
+        Ok(pkt)
+    }
+
+    /// Offers a Bag (Room `2`) item onto Trade Room `5` at `(dst_x, dst_y)` (`C2S 0x36`).
+    pub fn trade_put_item(
+        &mut self,
+        bag_x: u8,
+        bag_y: u8,
+        dst_x: u8,
+        dst_y: u8,
+    ) -> Result<C2sTradePutItem, TradeError> {
+        self.trade.ensure_editable()?;
+        let session = self.items.as_ref().ok_or(TradeError::ItemsNotConfigured)?;
+        let bag_view = session
+            .inventory
+            .room_view(ROOM_BAG)
+            .ok_or(TradeError::ItemsNotConfigured)?;
+        let trade_view = session
+            .inventory
+            .room_view(ROOM_TRADE_SELF)
+            .ok_or(TradeError::ItemsNotConfigured)?;
+        if bag_x >= bag_view.width
+            || bag_y >= bag_view.height
+            || dst_x >= trade_view.width
+            || dst_y >= trade_view.height
+        {
+            return Err(TradeError::InvalidLocation);
+        }
+        let bag_idx = usize::from(bag_y) * usize::from(bag_view.width) + usize::from(bag_x);
+        let placed = bag_view
+            .cells
+            .get(bag_idx)
+            .copied()
+            .flatten()
+            .ok_or(TradeError::ItemNotFound)?;
+        let trade_idx = usize::from(dst_y) * usize::from(trade_view.width) + usize::from(dst_x);
+        if trade_view.cells.get(trade_idx).copied().flatten().is_some() {
+            return Err(TradeError::SlotOccupied);
+        }
+        self.trade.add_self_offer(placed.item.id, dst_x, dst_y)?;
+        let pkt = C2sTradePutItem::new(ROOM_BAG, bag_x, bag_y, dst_x, dst_y);
+        self.outbound_packets
+            .push(ClientPacket::Trade(C2sTradeCmd::PutItem(pkt)));
+        Ok(pkt)
+    }
+
+    /// Removes a previously offered item at `(trade_x, trade_y)` in Room `5` (`C2S 0x37`).
+    pub fn trade_get_item(
+        &mut self,
+        trade_x: u8,
+        trade_y: u8,
+    ) -> Result<C2sTradeGetItem, TradeError> {
+        let pkt = self.trade.remove_self_offer(trade_x, trade_y)?;
+        self.outbound_packets
+            .push(ClientPacket::Trade(C2sTradeCmd::GetItem(pkt)));
+        Ok(pkt)
+    }
+
+    /// Updates offered copper-denominated silver (`0 <= amount <= bag_silver`, `C2S 0x38`).
+    pub fn trade_set_silver(
+        &mut self,
+        amount_copper: i32,
+    ) -> Result<C2sTradeMoneySync, TradeError> {
+        let pkt = self
+            .trade
+            .set_self_silver(amount_copper, self.silver.bag_silver())?;
+        self.outbound_packets
+            .push(ClientPacket::Trade(C2sTradeCmd::MoneySync(pkt)));
+        Ok(pkt)
+    }
+
+    /// Latches local trade lock and queues `C2S 0x39(1)` (no server self-echo).
+    pub fn trade_lock(&mut self) -> Result<C2sTradeStateChange, TradeError> {
+        let pkt = self.trade.latch_lock()?;
+        self.outbound_packets
+            .push(ClientPacket::Trade(C2sTradeCmd::StateChange(pkt)));
+        Ok(pkt)
+    }
+
+    /// Confirms trade once both players are locked and the 6,000 ms cooldown has elapsed (`C2S 0x39(2)`).
+    pub fn trade_confirm(&mut self) -> Result<C2sTradeStateChange, TradeError> {
+        let pkt = self.trade.latch_confirm(self.session_clock_ms)?;
+        self.outbound_packets
+            .push(ClientPacket::Trade(C2sTradeCmd::StateChange(pkt)));
+        Ok(pkt)
+    }
+
+    /// Cancels the active trade (`C2S 0x39(0)`), resets trade state, and clears Rooms `5`/`6`.
+    pub fn trade_cancel(&mut self) -> Result<C2sTradeStateChange, TradeError> {
+        let pkt = self.trade.cancel()?;
+        self.clear_trade_rooms();
+        self.outbound_packets
+            .push(ClientPacket::Trade(C2sTradeCmd::StateChange(pkt)));
+        Ok(pkt)
     }
 
     /// Read-only F11 quest-log snapshot.
@@ -856,6 +1019,60 @@ impl GameSession {
                 }
                 applied
             }
+            ServerPacket::BagSilverSync(p) => {
+                let _ = self.silver.set_bag_silver(p.new_bag_silver);
+                true
+            }
+            ServerPacket::StorageSilverSync(p) => {
+                let _ = self.silver.set_storage_silver(p.new_storage_silver);
+                true
+            }
+            ServerPacket::ExchangeMoney(p) => {
+                let _ = self.silver.apply_exchange(p.src_room, p.dst_room, p.amount);
+                true
+            }
+            ServerPacket::TradeApplySync(p) => {
+                let requester_name = self.entity_display_name(p.requester_dw_id);
+                let is_busy = self.is_local_player_trade_busy();
+                if let Some(auto_decline) =
+                    self.trade
+                        .on_trade_apply(p.requester_dw_id, requester_name, is_busy)
+                {
+                    self.outbound_packets
+                        .push(ClientPacket::Trade(C2sTradeCmd::ReplyStart(auto_decline)));
+                }
+                true
+            }
+            ServerPacket::TradeStartSync(p) => {
+                self.clear_trade_rooms();
+                let partner_name = if p.partner_level_or_zero != 0 {
+                    self.entity_display_name(p.partner_dw_id)
+                } else {
+                    String::new()
+                };
+                self.trade.on_trade_start(
+                    p.partner_level_or_zero,
+                    p.partner_dw_id,
+                    partner_name,
+                    self.session_clock_ms,
+                );
+                true
+            }
+            ServerPacket::TradeMoneySync(p) => {
+                self.trade
+                    .on_partner_money_changed(p.partner_silver, self.session_clock_ms);
+                true
+            }
+            ServerPacket::TradeStateSync(p) => {
+                if self.trade.on_trade_state(p.state, self.session_clock_ms) {
+                    self.clear_trade_rooms();
+                }
+                true
+            }
+            ServerPacket::SystemMessageId(p) => {
+                self.trade.on_system_message(p.msg_id);
+                true
+            }
             _ => self.sim.apply_decoded_server_packet(&packet),
         };
 
@@ -882,10 +1099,16 @@ impl GameSession {
                 self.chat.clear();
                 self.party.reset();
                 self.guild.reset();
+                self.silver.reset();
+                self.trade.reset();
+                self.clear_trade_rooms();
+                self.outbound_packets
+                    .retain(|pkt| !matches!(pkt, ClientPacket::Trade(_)));
             }
         }
         if let ServerPacket::PlayerNormalSync(p) = &packet {
             if after_local_dw_id == Some(p.player_id) {
+                self.silver.set_initial(p.bag_silver, p.storage_silver);
                 if let Some(entity) = self
                     .sim
                     .world
@@ -1099,6 +1322,7 @@ impl GameSession {
         let Ok(item) = ItemInstance::new(pkt.item_id, key, quantity, stack_cap, details) else {
             return;
         };
+        let item = item.with_stall_price(pkt.price);
         let target = if pkt.coord.room == ROOM_EQUIP {
             PlacementTarget::Exact(InventoryLocation {
                 room: ROOM_EQUIP,
@@ -1116,9 +1340,14 @@ impl GameSession {
                 y: pkt.coord.y,
             })
         };
-        let _ = session
+        if session
             .inventory
-            .apply_confirmed_change(&[ConfirmedInventoryChange::Upsert { item, target }]);
+            .apply_confirmed_change(&[ConfirmedInventoryChange::Upsert { item, target }])
+            .is_ok()
+            && pkt.coord.room == ROOM_TRADE_PARTNER
+        {
+            self.trade.on_partner_item_changed(self.session_clock_ms);
+        }
     }
 
     fn handle_item_moved(&mut self, pkt: S2cItemMoved) {
@@ -1185,12 +1414,15 @@ impl GameSession {
             return;
         };
         let key = placed.item.key;
+        let location = placed.location;
+        let stall_price = placed.item.stall_price;
         if pkt.count == 0 && key.genre != 0 {
             let _ = session
                 .inventory
                 .apply_confirmed_change(&[ConfirmedInventoryChange::Remove {
                     item_id: pkt.item_id,
                 }]);
+            self.notify_item_removed_from_trade(pkt.item_id, location.room);
             return;
         }
         let mut details = placed.item.details.clone();
@@ -1213,8 +1445,8 @@ impl GameSession {
             let _ = session
                 .inventory
                 .apply_confirmed_change(&[ConfirmedInventoryChange::Upsert {
-                    item: updated,
-                    target: PlacementTarget::Exact(placed.location),
+                    item: updated.with_stall_price(stall_price),
+                    target: PlacementTarget::Exact(location),
                 }]);
         }
     }
@@ -1230,12 +1462,15 @@ impl GameSession {
             session.pending_move = None;
         }
         let key = placed.item.key;
+        let location = placed.location;
+        let stall_price = placed.item.stall_price;
         if pkt.current < 1 && key.genre != 0 {
             let _ = session
                 .inventory
                 .apply_confirmed_change(&[ConfirmedInventoryChange::Remove {
                     item_id: pkt.item_id,
                 }]);
+            self.notify_item_removed_from_trade(pkt.item_id, location.room);
             return;
         }
         let cur_u16 = u16::try_from(pkt.current).unwrap_or(0);
@@ -1263,8 +1498,8 @@ impl GameSession {
             let _ = session
                 .inventory
                 .apply_confirmed_change(&[ConfirmedInventoryChange::Upsert {
-                    item: updated,
-                    target: PlacementTarget::Exact(placed.location),
+                    item: updated.with_stall_price(stall_price),
+                    target: PlacementTarget::Exact(location),
                 }]);
         }
     }
@@ -1273,9 +1508,10 @@ impl GameSession {
         let Some(session) = self.items.as_mut() else {
             return;
         };
-        if session.inventory.item(pkt.item_id).is_none() {
+        let Some(placed) = session.inventory.item(pkt.item_id) else {
             return;
-        }
+        };
+        let removed_room = placed.location.room;
         let _ = session
             .inventory
             .apply_confirmed_change(&[ConfirmedInventoryChange::Remove {
@@ -1287,6 +1523,51 @@ impl GameSession {
         {
             session.pending_move = None;
         }
+        self.notify_item_removed_from_trade(pkt.item_id, removed_room);
+    }
+
+    fn notify_item_removed_from_trade(&mut self, item_id: u32, removed_room: u8) {
+        self.trade.on_self_item_removed(item_id);
+        if removed_room == ROOM_TRADE_PARTNER {
+            self.trade.on_partner_item_changed(self.session_clock_ms);
+        }
+    }
+
+    fn clear_trade_rooms(&mut self) {
+        if let Some(session) = self.items.as_mut() {
+            session.inventory.clear_room(ROOM_TRADE_SELF);
+            session.inventory.clear_room(ROOM_TRADE_PARTNER);
+        }
+    }
+
+    fn local_player_dw_id(&self) -> Option<u32> {
+        self.sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+            .map(|entity| entity.dw_id)
+    }
+
+    fn is_local_player_trade_busy(&self) -> bool {
+        let Some(entity) = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+        else {
+            return true;
+        };
+        entity.stall_state != 0 || matches!(entity.doing, NpcDoing::Death | NpcDoing::Corpse)
+    }
+
+    fn entity_display_name(&self, dw_id: u32) -> String {
+        self.sim
+            .world
+            .get_by_dw_id(dw_id)
+            .and_then(|key| self.sim.world.get(key))
+            .map(|entity| entity.name.as_str())
+            .filter(|name| !name.is_empty())
+            .map_or_else(|| format!("#{dw_id}"), str::to_owned)
     }
 
     /// Drains queued `ReconcileEvent`s from `WorldSyncHandler` into `self.reconciler`
@@ -1439,6 +1720,11 @@ impl GameSession {
     }
 
     fn step_and_render(&mut self, step: StepInfo, camera: &IsometricCamera) -> RenderFrame {
+        let total_ns = u128::from(self.session_clock_sub_ms_ns) + step.frame_delta.as_nanos();
+        let dt_ms = u64::try_from(total_ns / 1_000_000).unwrap_or(u64::MAX);
+        self.session_clock_sub_ms_ns = (total_ns % 1_000_000) as u32;
+        self.advance_clock_ms(dt_ms);
+
         self.sync_reconciler_events();
         for _ in 0..step.ticks {
             self.sim.step_ticks(1);

@@ -14,7 +14,9 @@ pub use equipment::{
     EquipmentView, EQUIP_DETAIL_TABLE, EQUIP_SLOT_COUNT,
 };
 pub use inventory::{
-    default_profile_rooms, ConfirmedInventoryChange, InventoryError, InventoryLocation,
-    InventoryState, ItemInstance, PlacedItem, PlacementTarget, RawItemDetails, RoomSpec, RoomView,
-    ROOM_BAG, ROOM_EQUIP, ROOM_HAND, ROOM_PEARL_BAG, ROOM_STORAGE, ROOM_SWAP_SCRATCH,
+    compose_copper, default_profile_rooms, split_copper, ConfirmedInventoryChange, InventoryError,
+    InventoryLocation, InventoryState, ItemInstance, PlacedItem, PlacementTarget, RawItemDetails,
+    RoomSpec, RoomView, SilverDenomination, SilverLedger, MAX_SILVER_COPPER, ROOM_BAG, ROOM_EQUIP,
+    ROOM_HAND, ROOM_PEARL_BAG, ROOM_STALL_BUY, ROOM_STALL_SELL, ROOM_STORAGE, ROOM_SWAP_SCRATCH,
+    ROOM_TRADE_PARTNER, ROOM_TRADE_SELF,
 };

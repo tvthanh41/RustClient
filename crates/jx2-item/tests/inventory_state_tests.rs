@@ -1,8 +1,10 @@
 use std::num::NonZeroU16;
 
 use jx2_item::{
-    default_profile_rooms, ConfirmedInventoryChange, InventoryError, InventoryLocation,
-    InventoryState, ItemInstance, ItemKey, PlacementTarget, RawItemDetails, RoomSpec, ROOM_BAG,
+    compose_copper, default_profile_rooms, split_copper, ConfirmedInventoryChange, InventoryError,
+    InventoryLocation, InventoryState, ItemInstance, ItemKey, PlacementTarget, RawItemDetails,
+    RoomSpec, SilverDenomination, SilverLedger, MAX_SILVER_COPPER, ROOM_BAG, ROOM_STALL_BUY,
+    ROOM_STALL_SELL, ROOM_STORAGE, ROOM_TRADE_PARTNER, ROOM_TRADE_SELF,
 };
 
 fn test_key(detail: u8) -> ItemKey {
@@ -430,4 +432,111 @@ fn unknown_template_keeps_opaque_details() {
         stored.item.details.as_ref().unwrap().custom_tail,
         vec![0x81, 0]
     );
+}
+
+#[test]
+fn trade_and_stall_rooms_and_stall_price_are_registered() {
+    let mut state = InventoryState::new(&default_profile_rooms()).expect("valid rooms");
+
+    let trade_self = state.room_view(ROOM_TRADE_SELF).expect("room 5 registered");
+    assert_eq!((trade_self.width, trade_self.height), (3, 5));
+    let trade_partner = state
+        .room_view(ROOM_TRADE_PARTNER)
+        .expect("room 6 registered");
+    assert_eq!((trade_partner.width, trade_partner.height), (3, 5));
+    let stall_sell = state.room_view(ROOM_STALL_SELL).expect("room 7 registered");
+    assert_eq!((stall_sell.width, stall_sell.height), (5, 7));
+    let stall_buy = state.room_view(ROOM_STALL_BUY).expect("room 9 registered");
+    assert_eq!((stall_buy.width, stall_buy.height), (5, 7));
+
+    let mut priced = make_item(777, 5, Some(1)).with_stall_price(125_403);
+    assert_eq!(priced.stall_price, 125_403);
+    assert_eq!(priced.stall_price(), 125_403);
+    priced.set_stall_price(250_000);
+    assert_eq!(priced.stall_price, 250_000);
+
+    state
+        .apply_confirmed_change(&[
+            ConfirmedInventoryChange::Upsert {
+                item: priced,
+                target: PlacementTarget::Exact(InventoryLocation {
+                    room: ROOM_STALL_BUY,
+                    x: 4,
+                    y: 6,
+                }),
+            },
+            ConfirmedInventoryChange::Upsert {
+                item: make_item(888, 6, Some(1)),
+                target: PlacementTarget::Exact(InventoryLocation {
+                    room: ROOM_BAG,
+                    x: 0,
+                    y: 0,
+                }),
+            },
+        ])
+        .expect("insert stall buy and bag items");
+
+    assert_eq!(state.item(777).unwrap().item.stall_price(), 250_000);
+    assert_eq!(state.clear_room(ROOM_STALL_BUY), 1);
+    assert!(state.item(777).is_none());
+    assert!(state.item(888).is_some());
+}
+
+#[test]
+fn silver_ledger_denominations_clamping_and_exchange() {
+    assert_eq!(
+        split_copper(123_456),
+        SilverDenomination {
+            gold: 12,
+            silver: 34,
+            copper: 56,
+        }
+    );
+    assert_eq!(
+        split_copper(-50),
+        SilverDenomination {
+            gold: 0,
+            silver: 0,
+            copper: 0,
+        }
+    );
+    assert_eq!(compose_copper(12, 34, 56), Some(123_456));
+    assert_eq!(compose_copper(200_000, 0, 0), Some(MAX_SILVER_COPPER));
+    assert_eq!(compose_copper(200_000, 0, 1), None);
+    assert_eq!(compose_copper(-1, 0, 0), None);
+
+    let mut ledger = SilverLedger::default();
+    ledger.set_initial(-10, MAX_SILVER_COPPER + 500);
+    assert_eq!(ledger.bag_silver(), 0);
+    assert_eq!(ledger.storage_silver(), MAX_SILVER_COPPER);
+
+    assert_eq!(ledger.set_bag_silver(50_205), 50_205);
+    assert_eq!(
+        ledger.bag_denomination(),
+        SilverDenomination {
+            gold: 5,
+            silver: 2,
+            copper: 5,
+        }
+    );
+    assert_eq!(ledger.set_bag_silver(40_000), -10_205);
+    assert_eq!(
+        ledger.set_storage_silver(100_000),
+        100_000 - MAX_SILVER_COPPER
+    );
+
+    assert!(ledger.apply_exchange(ROOM_BAG, ROOM_STORAGE, 15_000));
+    assert_eq!(ledger.bag_silver(), 25_000);
+    assert_eq!(ledger.storage_silver(), 115_000);
+
+    assert!(ledger.apply_exchange(ROOM_STORAGE, ROOM_BAG, 10_000));
+    assert_eq!(ledger.bag_silver(), 35_000);
+    assert_eq!(ledger.storage_silver(), 105_000);
+
+    // Invalid exchanges leave balances unchanged.
+    assert!(!ledger.apply_exchange(ROOM_BAG, ROOM_STORAGE, 0));
+    assert!(!ledger.apply_exchange(ROOM_BAG, ROOM_STORAGE, 50_000));
+    assert!(!ledger.apply_exchange(ROOM_BAG, ROOM_TRADE_SELF, 100));
+    assert_eq!(ledger.bag_silver(), 35_000);
+    assert_eq!(ledger.storage_silver(), 105_000);
 }
