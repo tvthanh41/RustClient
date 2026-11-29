@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 40 | 36 | 0 | 4 |
+| 45 | 36 | 0 | 9 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -42,6 +42,11 @@
 | [TASK-15-17-05](Task-15-17-05.md) | Store Guild identity on `WorldEntity`, add `GuildStore`, and wire `GameSession` | [x] Completed | [TASK-15-17-04](Task-15-17-04.md), [TASK-15-17-02](Task-15-17-02.md) |
 | [TASK-15-17-06](Task-15-17-06.md) | Add Guild overview screen and unsupported-action gating in `ScreenHost` | [x] Completed | [TASK-15-17-05](Task-15-17-05.md), [TASK-15-17-03](Task-15-17-03.md) |
 | [TASK-15-18](Task-15-18.md) | Establish the trade and stall screen contracts *(RE)* | [x] Completed | — |
+| [TASK-15-18-01](Task-15-18-01.md) | Retire `MoneyCandidate` (`U-6`), fix Trade/Stall opcodes and framing, and add wire codecs | [ ] Planned | [TASK-15-18](Task-15-18.md) |
+| [TASK-15-18-02](Task-15-18-02.md) | Add Trade/Stall inventory rooms, Silver ledger, and `GameSession` Trade state machine | [ ] Planned | [TASK-15-18-01](Task-15-18-01.md) |
+| [TASK-15-18-03](Task-15-18-03.md) | Wire `KUiTrade` screen, invite prompt, and 6s confirm gate in `ScreenHost` | [ ] Planned | [TASK-15-18-02](Task-15-18-02.md) |
+| [TASK-15-18-04](Task-15-18-04.md) | Add Seller/Buyer Stall domain state, banner sync, and `GameSession` Stall seam | [ ] Planned | [TASK-15-18-02](Task-15-18-02.md) |
+| [TASK-15-18-05](Task-15-18-05.md) | Wire `KUiStallManage`, `KUiStall`, price modal, and bag/inspect triggers in `ScreenHost` | [ ] Planned | [TASK-15-18-03](Task-15-18-03.md), [TASK-15-18-04](Task-15-18-04.md) |
 | [TASK-15-19](Task-15-19.md) | Establish the storage and merchant screen contracts *(RE)* | [ ] Planned | — |
 | [TASK-15-20](Task-15-20.md) | Map legacy screen reachability and layout coverage *(RE)* | [ ] Planned | — |
 | [TASK-15-21](Task-15-21.md) | Resolve F3 equip eligibility and stat-point contracts *(RE)* | [ ] Planned | [TASK-15-04](Task-15-04.md) |
