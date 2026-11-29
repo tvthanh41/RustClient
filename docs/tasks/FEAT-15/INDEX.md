@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 34 | 28 | 0 | 6 |
+| 34 | 29 | 0 | 5 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -34,7 +34,7 @@
 | [TASK-15-16-02](Task-15-16-02.md) | Create `jx2-social` ChatStore and wire GameSession chat receive/send | [x] Completed | [TASK-15-16-01](Task-15-16-01.md) |
 | [TASK-15-16-03](Task-15-16-03.md) | Propagate `ImePreedit` through `jx2-ui` and guard edit Enter/Escape | [x] Completed | [TASK-15-16](Task-15-16.md) |
 | [TASK-15-16-04](Task-15-16-04.md) | Add multichannel chat panel and Enter/IME/retry arbitration in `ScreenHost` | [x] Completed | [TASK-15-16-02](Task-15-16-02.md), [TASK-15-16-03](Task-15-16-03.md) |
-| [TASK-15-17](Task-15-17.md) | Establish the party and guild screen contracts *(RE)* | [ ] Planned | — |
+| [TASK-15-17](Task-15-17.md) | Establish the party and guild screen contracts *(RE)* | [x] Completed | — |
 | [TASK-15-18](Task-15-18.md) | Establish the trade and stall screen contracts *(RE)* | [ ] Planned | — |
 | [TASK-15-19](Task-15-19.md) | Establish the storage and merchant screen contracts *(RE)* | [ ] Planned | — |
 | [TASK-15-20](Task-15-20.md) | Map legacy screen reachability and layout coverage *(RE)* | [ ] Planned | — |
