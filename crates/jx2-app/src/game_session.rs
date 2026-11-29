@@ -13,19 +13,20 @@ use jx2_item::{
     slot_accepts_item, ConfirmedInventoryChange, EquipRequestDecision, EquipRequirements,
     EquipmentSlot, EquipmentView, InventoryError, InventoryLocation, InventoryState, ItemCatalog,
     ItemCatalogError, ItemInstance, ItemKey, PlacementTarget, RawItemDetails, RoomSpec,
-    SilverLedger, ROOM_BAG, ROOM_EQUIP, ROOM_HAND, ROOM_STORAGE, ROOM_SWAP_SCRATCH,
-    ROOM_TRADE_PARTNER, ROOM_TRADE_SELF,
+    SilverLedger, MAX_SILVER_COPPER, ROOM_BAG, ROOM_EQUIP, ROOM_HAND, ROOM_STALL_BUY,
+    ROOM_STALL_SELL, ROOM_STORAGE, ROOM_SWAP_SCRATCH, ROOM_TRADE_PARTNER, ROOM_TRADE_SELF,
 };
 use jx2_nav::{
     has_direct_los, AStarPathfinder, AutoMoveAction, AutoMoveController, MoveBlockReason,
     MoveEmitRequest, MovementCommandEmitter, NavError, ReconcileKind, VisualPositionReconciler,
 };
 use jx2_protocol::{
-    C2sNewTongHandler, C2sPlayerMoveItem, C2sSeparateItem, C2sTeamCmd, C2sTradeApplyStart,
+    C2sNewTongHandler, C2sPlayerMoveItem, C2sSeparateItem, C2sStallBuy, C2sStallMarkPrice,
+    C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall, C2sTeamCmd, C2sTradeApplyStart,
     C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart,
     C2sTradeStateChange, ClientPacket, ItemGridCoord, S2cItemCountSync, S2cItemDurabilitySync,
-    S2cItemMoved, S2cItemRemove, S2cItemSync, S2cNewTongHandler, S2cQuickBarSync, S2cTeamSyncEvent,
-    ServerPacket, WireAttackTarget,
+    S2cItemMoved, S2cItemRemove, S2cItemSync, S2cNewTongHandler, S2cOpenUiSync, S2cQuickBarSync,
+    S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
 };
 use jx2_render::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
 use jx2_world::{
@@ -35,7 +36,10 @@ use jx2_world::{
 };
 
 use crate::game_loop::{GameLoop, StepInfo};
-use crate::trade::{TradeError, TradePanelView, TradeSessionState};
+use crate::stall::{
+    BuyerStallState, BuyerStallView, SellerStallState, SellerStallView, StallError,
+};
+use crate::trade::{TradeError, TradePanelView, TradeSessionState, TradeStage};
 
 const NPC_FLAG_REJECT_PARTY_INVITES: u32 = 0x20;
 const NPC_FLAG_TEAM_FLAG_0X40: u32 = 0x40;
@@ -119,6 +123,8 @@ pub struct GameSession {
     guild: jx2_social::GuildStore,
     silver: SilverLedger,
     trade: TradeSessionState,
+    seller_stall: SellerStallState,
+    buyer_stall: BuyerStallState,
     session_clock_ms: u64,
     session_clock_sub_ms_ns: u32,
     outbound_packets: Vec<ClientPacket>,
@@ -153,6 +159,8 @@ impl GameSession {
             guild: jx2_social::GuildStore::default(),
             silver: SilverLedger::default(),
             trade: TradeSessionState::default(),
+            seller_stall: SellerStallState::default(),
+            buyer_stall: BuyerStallState::default(),
             session_clock_ms: 0,
             session_clock_sub_ms_ns: 0,
             outbound_packets: Vec::new(),
@@ -360,6 +368,178 @@ impl GameSession {
         self.outbound_packets
             .push(ClientPacket::Trade(C2sTradeCmd::StateChange(pkt)));
         Ok(pkt)
+    }
+
+    /// Read-only projection of seller stall state, Room `7` items, banner, and marked prices.
+    #[must_use]
+    pub fn seller_stall_view(&self) -> SellerStallView {
+        let player_name = self.local_player_name().unwrap_or_default();
+        self.seller_stall
+            .project_view(self.inventory(), player_name)
+    }
+
+    /// Read-only projection of buyer stall inspection state, Room `9` items, banner, and notices.
+    #[must_use]
+    pub fn buyer_stall_view(&self) -> BuyerStallView {
+        let world_banner = self
+            .buyer_stall
+            .watched_seller_dw_id()
+            .and_then(|id| self.sim.world.entity_stall_banner(id));
+        self.buyer_stall
+            .project_view(self.inventory(), self.silver.bag_silver(), world_banner)
+    }
+
+    /// Opens seller stall preparation (`Closed` -> `Preparing`), initializing default `"Cửa hiệu <PlayerName>"` when empty.
+    pub fn stall_open_manage(&mut self) {
+        let player_name = self.local_player_name().unwrap_or_default().to_owned();
+        self.seller_stall.open_preparing(&player_name);
+    }
+
+    /// Closes seller stall preparation UI without altering an open stall.
+    pub fn stall_close_manage(&mut self) {
+        self.seller_stall.close_preparing();
+    }
+
+    /// Sets seller stall banner (`C2S 0x41`, UTF-8 -> 32-B TCVN3 on wire).
+    pub fn stall_set_banner(
+        &mut self,
+        banner_utf8: &str,
+    ) -> Result<C2sStallSetSellAdv, StallError> {
+        if self.local_player_dw_id().is_none() {
+            return Err(StallError::Disconnected);
+        }
+        let pkt = self.seller_stall.set_banner(banner_utf8)?;
+        self.outbound_packets
+            .push(ClientPacket::StallSetSellAdv(pkt.clone()));
+        Ok(pkt)
+    }
+
+    /// Marks copper-denominated prices on Room `7` items (`C2S 0x42`, split into `<= 7`-item frames).
+    pub fn stall_mark_prices(
+        &mut self,
+        entries: &[(u32, u32)],
+    ) -> Result<Vec<C2sStallMarkPrice>, StallError> {
+        if self.local_player_dw_id().is_none() {
+            return Err(StallError::Disconnected);
+        }
+        if self.seller_stall.is_stalling() {
+            return Err(StallError::StallOpen);
+        }
+        if entries.is_empty() {
+            return Err(StallError::EmptyPriceBatch);
+        }
+        {
+            let session = self.items.as_ref().ok_or(StallError::ItemsNotConfigured)?;
+            for &(item_id, price) in entries {
+                let Some(placed) = session.inventory.item(item_id) else {
+                    return Err(StallError::ItemNotInStall);
+                };
+                if placed.location.room != ROOM_STALL_SELL {
+                    return Err(StallError::ItemNotInStall);
+                }
+                if price == 0 || price > MAX_SILVER_COPPER as u32 {
+                    return Err(StallError::InvalidPrice);
+                }
+            }
+        }
+        let batches = self.seller_stall.mark_prices_batches(entries)?;
+        for &(item_id, price) in entries {
+            self.set_room7_item_stall_price(item_id, price);
+        }
+        for batch in &batches {
+            self.outbound_packets
+                .push(ClientPacket::StallMarkPrice(batch.clone()));
+        }
+        Ok(batches)
+    }
+
+    /// Validates seller open pre-checks and queues `C2S 0x43(1)` (`StallSetSellState`).
+    pub fn stall_open(&mut self) -> Result<C2sStallSetSellState, StallError> {
+        let Some(local_entity) = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+        else {
+            return Err(StallError::Disconnected);
+        };
+        let is_alive = !matches!(local_entity.doing, NpcDoing::Death | NpcDoing::Corpse);
+        let session = self.items.as_ref().ok_or(StallError::ItemsNotConfigured)?;
+        let room7 = session
+            .inventory
+            .room_view(ROOM_STALL_SELL)
+            .ok_or(StallError::ItemsNotConfigured)?;
+        let room7_item_ids: Vec<u32> = room7
+            .cells
+            .into_iter()
+            .flatten()
+            .map(|placed| placed.item.id)
+            .collect();
+        let trade_idle = matches!(self.trade.stage(), TradeStage::Idle);
+        let pkt = self
+            .seller_stall
+            .validate_open(&room7_item_ids, trade_idle, is_alive)?;
+        self.outbound_packets
+            .push(ClientPacket::StallSetSellState(pkt));
+        Ok(pkt)
+    }
+
+    /// Queues `C2S 0x43(0)` (`StallSetSellState`) to close the local player's open stall.
+    pub fn stall_close(&mut self) -> Result<C2sStallSetSellState, StallError> {
+        if self.local_player_dw_id().is_none() {
+            return Err(StallError::Disconnected);
+        }
+        let pkt = self.seller_stall.close()?;
+        self.outbound_packets
+            .push(ClientPacket::StallSetSellState(pkt));
+        Ok(pkt)
+    }
+
+    /// Inspects a stalling player (`C2S 0x44`), clearing Room `9` and entering `Fetching`.
+    pub fn stall_inspect(&mut self, seller_dw_id: u32) -> Result<C2sStallViewStall, StallError> {
+        let Some(local_dw_id) = self.local_player_dw_id() else {
+            return Err(StallError::Disconnected);
+        };
+        if self.items.is_none() {
+            return Err(StallError::ItemsNotConfigured);
+        }
+        let known_stall_state = self.sim.world.entity_stall_state(seller_dw_id);
+        let pkt = self
+            .buyer_stall
+            .begin_inspect(local_dw_id, seller_dw_id, known_stall_state)?;
+        self.clear_buyer_stall_room();
+        self.outbound_packets
+            .push(ClientPacket::StallViewStall(pkt));
+        Ok(pkt)
+    }
+
+    /// Buys a Room `9` item at its displayed `stall_price` (`C2S 0x45`) without mutating Bag or Silver locally.
+    pub fn stall_buy(&mut self, item_id: u32) -> Result<C2sStallBuy, StallError> {
+        if self.local_player_dw_id().is_none() {
+            return Err(StallError::Disconnected);
+        }
+        let expected_price = {
+            let session = self.items.as_ref().ok_or(StallError::ItemsNotConfigured)?;
+            let placed = session
+                .inventory
+                .item(item_id)
+                .ok_or(StallError::BuyerItemNotFound)?;
+            if placed.location.room != ROOM_STALL_BUY {
+                return Err(StallError::BuyerItemNotFound);
+            }
+            placed.item.stall_price
+        };
+        let pkt = self
+            .buyer_stall
+            .begin_buy(item_id, expected_price, self.silver.bag_silver())?;
+        self.outbound_packets.push(ClientPacket::StallBuy(pkt));
+        Ok(pkt)
+    }
+
+    /// Closes the buyer stall window locally, clearing Room `9` and returning to `Idle`.
+    pub fn stall_close_buyer(&mut self) {
+        self.clear_buyer_stall_room();
+        self.buyer_stall.close_local();
     }
 
     /// Read-only F11 quest-log snapshot.
@@ -916,12 +1096,11 @@ impl GameSession {
     /// quest, and chat session state on role transitions, and applies visual position reconciliation
     /// events.
     pub fn feed_network_frame(&mut self, frame: &[u8]) -> bool {
-        let prev_local_dw_id = self
-            .sim
-            .world
-            .local_player
-            .and_then(|key| self.sim.world.get(key))
-            .map(|entity| entity.dw_id);
+        let prev_local_dw_id = self.local_player_dw_id();
+        let prev_local_stall_state = self.local_player_stall_state();
+        let watched_seller_id = self.buyer_stall.watched_seller_dw_id();
+        let prev_watched_seller_stall_state =
+            watched_seller_id.and_then(|id| self.sim.world.entity_stall_state(id));
         let packet = match self.sim.dispatcher.decode_s2c(frame) {
             Ok(packet) => packet,
             Err(_) => {
@@ -962,7 +1141,17 @@ impl GameSession {
                 true
             }
             ServerPacket::ItemSessionReset(_) if self.items.is_some() => {
+                self.seller_stall.reset();
+                self.buyer_stall.reset();
+                self.clear_stall_packets();
                 self.reset_item_session();
+                self.sim.apply_decoded_server_packet(&packet)
+            }
+            ServerPacket::SyncWorld(_) => {
+                self.clear_buyer_stall_room();
+                self.buyer_stall.reset();
+                self.seller_stall.on_local_stall_state_changed(0);
+                self.clear_stall_packets();
                 self.sim.apply_decoded_server_packet(&packet)
             }
             ServerPacket::SyncTaskValue(p) => {
@@ -1021,6 +1210,7 @@ impl GameSession {
             }
             ServerPacket::BagSilverSync(p) => {
                 let _ = self.silver.set_bag_silver(p.new_bag_silver);
+                self.buyer_stall.on_buy_commit_or_resync();
                 true
             }
             ServerPacket::StorageSilverSync(p) => {
@@ -1029,6 +1219,38 @@ impl GameSession {
             }
             ServerPacket::ExchangeMoney(p) => {
                 let _ = self.silver.apply_exchange(p.src_room, p.dst_room, p.amount);
+                true
+            }
+            ServerPacket::StallAdvSync(p) => {
+                self.sim
+                    .world
+                    .set_entity_stall_banner(p.npc_dw_id, p.adv.clone());
+                if self.local_player_dw_id() == Some(p.npc_dw_id) {
+                    self.seller_stall.on_banner_synced(p.adv.clone());
+                }
+                self.buyer_stall.on_banner_updated(p.npc_dw_id, &p.adv);
+                true
+            }
+            ServerPacket::StallRestoreSync(p) => {
+                self.seller_stall.apply_restore(p.adv.clone(), &p.items);
+                if let Some(local_dw_id) = self.local_player_dw_id() {
+                    self.sim
+                        .world
+                        .set_entity_stall_banner(local_dw_id, p.adv.clone());
+                }
+                self.sync_room7_prices_from_seller_stall();
+                true
+            }
+            ServerPacket::OpenUiSync(p) => {
+                if p.ui_id == S2cOpenUiSync::UI_ID_STALL && p.param == 0x0001 {
+                    let banner = self
+                        .buyer_stall
+                        .watched_seller_dw_id()
+                        .and_then(|id| self.sim.world.entity_stall_banner(id))
+                        .unwrap_or_default()
+                        .to_owned();
+                    self.buyer_stall.on_open_ui_stall(banner);
+                }
                 true
             }
             ServerPacket::TradeApplySync(p) => {
@@ -1076,16 +1298,14 @@ impl GameSession {
             _ => self.sim.apply_decoded_server_packet(&packet),
         };
 
-        let after_local_dw_id = self
-            .sim
-            .world
-            .local_player
-            .and_then(|key| self.sim.world.get(key))
-            .map(|entity| entity.dw_id);
+        let after_local_dw_id = self.local_player_dw_id();
         if matches!(packet, ServerPacket::PlayerNormalSync(_)) {
             if let Some(owner_dw_id) = self.items.as_ref().map(|session| session.owner_dw_id) {
                 if owner_dw_id != after_local_dw_id {
                     self.reset_item_session();
+                    self.seller_stall.reset();
+                    self.buyer_stall.reset();
+                    self.clear_stall_packets();
                 }
                 if let Some(session) = self.items.as_mut() {
                     session.owner_dw_id = after_local_dw_id;
@@ -1102,6 +1322,15 @@ impl GameSession {
                 self.silver.reset();
                 self.trade.reset();
                 self.clear_trade_rooms();
+                if after_local_dw_id.is_some() {
+                    self.seller_stall.reset();
+                    self.clear_stall_rooms();
+                } else {
+                    self.seller_stall.on_local_stall_state_changed(0);
+                    self.clear_buyer_stall_room();
+                }
+                self.buyer_stall.reset();
+                self.clear_stall_packets();
                 self.outbound_packets
                     .retain(|pkt| !matches!(pkt, ClientPacket::Trade(_)));
             }
@@ -1130,6 +1359,36 @@ impl GameSession {
                 }
             }
         }
+        let after_local_stall_state = self.local_player_stall_state();
+        if after_local_stall_state != prev_local_stall_state {
+            if let Some(state) = after_local_stall_state {
+                self.seller_stall.on_local_stall_state_changed(state);
+                if state != 0 && matches!(self.trade.stage(), TradeStage::InvitePrompt { .. }) {
+                    if let Ok(decline) = self.trade.reply_invite(false, true) {
+                        self.outbound_packets
+                            .push(ClientPacket::Trade(C2sTradeCmd::ReplyStart(decline)));
+                    }
+                }
+            }
+        }
+        if let Some(seller_dw_id) = watched_seller_id {
+            if !matches!(packet, ServerPacket::SyncWorld(_)) {
+                let after_seller_stall_state = self.sim.world.entity_stall_state(seller_dw_id);
+                let closed_by_sync = after_seller_stall_state == Some(0)
+                    && (prev_watched_seller_stall_state != Some(0)
+                        || matches!(&packet, ServerPacket::NpcMinSync(p) if p.id == seller_dw_id)
+                        || matches!(&packet, ServerPacket::NpcPosMinSync(p) if p.id == seller_dw_id));
+                let despawned =
+                    after_seller_stall_state.is_none() && prev_watched_seller_stall_state.is_some();
+                if (closed_by_sync || despawned)
+                    && self
+                        .buyer_stall
+                        .on_seller_stall_state_changed(seller_dw_id, 0)
+                {
+                    self.clear_buyer_stall_room();
+                }
+            }
+        }
         self.sync_reconciler_events();
         applied
     }
@@ -1141,6 +1400,8 @@ impl GameSession {
         target: InventoryLocation,
         requirements: EquipRequirements,
     ) -> bool {
+        let seller_locked = self.seller_stall.is_stalling()
+            || self.local_player_stall_state().is_some_and(|s| s != 0);
         let Some(session) = self.items.as_mut() else {
             return false;
         };
@@ -1152,6 +1413,12 @@ impl GameSession {
         };
         let src = placed.location;
         if src == target || src.room == ROOM_SWAP_SCRATCH || target.room == ROOM_SWAP_SCRATCH {
+            return false;
+        }
+        if src.room == ROOM_STALL_BUY || target.room == ROOM_STALL_BUY {
+            return false;
+        }
+        if seller_locked && (src.room == ROOM_STALL_SELL || target.room == ROOM_STALL_SELL) {
             return false;
         }
         let Some(target_room) = session.inventory.room_view(target.room) else {
@@ -1322,7 +1589,16 @@ impl GameSession {
         let Ok(item) = ItemInstance::new(pkt.item_id, key, quantity, stack_cap, details) else {
             return;
         };
-        let item = item.with_stall_price(pkt.price);
+        let effective_price = if pkt.coord.room == ROOM_STALL_SELL && pkt.price == 0 {
+            self.seller_stall
+                .marked_prices()
+                .get(&pkt.item_id)
+                .copied()
+                .unwrap_or(0)
+        } else {
+            pkt.price
+        };
+        let item = item.with_stall_price(effective_price);
         let target = if pkt.coord.room == ROOM_EQUIP {
             PlacementTarget::Exact(InventoryLocation {
                 room: ROOM_EQUIP,
@@ -1340,13 +1616,20 @@ impl GameSession {
                 y: pkt.coord.y,
             })
         };
+        if pkt.coord.room == ROOM_STALL_BUY && self.buyer_stall.should_clear_room9_on_sync() {
+            session.inventory.clear_room(ROOM_STALL_BUY);
+            self.buyer_stall.on_room9_sync_item();
+        }
         if session
             .inventory
             .apply_confirmed_change(&[ConfirmedInventoryChange::Upsert { item, target }])
             .is_ok()
-            && pkt.coord.room == ROOM_TRADE_PARTNER
         {
-            self.trade.on_partner_item_changed(self.session_clock_ms);
+            if pkt.coord.room == ROOM_TRADE_PARTNER {
+                self.trade.on_partner_item_changed(self.session_clock_ms);
+            } else if pkt.coord.room == ROOM_BAG {
+                self.buyer_stall.on_buy_commit_or_resync();
+            }
         }
     }
 
@@ -1358,6 +1641,7 @@ impl GameSession {
         let Some(moved) = session.inventory.item(pkt.item_id) else {
             return;
         };
+        let prev_room = moved.location.room;
         let target_loc = InventoryLocation {
             room: pkt.coord.room,
             x: pkt.coord.x,
@@ -1378,7 +1662,19 @@ impl GameSession {
             .flatten()
             .filter(|other| other.item.id != pkt.item_id);
 
-        if let Some(other) = displaced {
+        let moved_item = if prev_room == ROOM_STALL_SELL && target_loc.room != ROOM_STALL_SELL {
+            moved.item.clone().with_stall_price(0)
+        } else {
+            moved.item.clone()
+        };
+
+        let applied = if let Some(other) = displaced {
+            let displaced_id = other.item.id;
+            let displaced_room = other.location.room;
+            let mut displaced_item = other.item.clone();
+            if displaced_room == ROOM_STALL_SELL {
+                displaced_item.set_stall_price(0);
+            }
             let scratch = InventoryLocation {
                 room: ROOM_SWAP_SCRATCH,
                 x: 0,
@@ -1386,22 +1682,30 @@ impl GameSession {
             };
             let changes = [
                 ConfirmedInventoryChange::Upsert {
-                    item: other.item.clone(),
+                    item: displaced_item,
                     target: PlacementTarget::Exact(scratch),
                 },
                 ConfirmedInventoryChange::Upsert {
-                    item: moved.item.clone(),
+                    item: moved_item,
                     target: PlacementTarget::Exact(target_loc),
                 },
             ];
-            let _ = session.inventory.apply_confirmed_change(&changes);
+            let ok = session.inventory.apply_confirmed_change(&changes).is_ok();
+            if ok && displaced_room == ROOM_STALL_SELL {
+                self.seller_stall.prune_room7_item(displaced_id);
+            }
+            ok
         } else {
-            let _ = session
+            session
                 .inventory
                 .apply_confirmed_change(&[ConfirmedInventoryChange::Upsert {
-                    item: moved.item.clone(),
+                    item: moved_item,
                     target: PlacementTarget::Exact(target_loc),
-                }]);
+                }])
+                .is_ok()
+        };
+        if applied && prev_room == ROOM_STALL_SELL && target_loc.room != ROOM_STALL_SELL {
+            self.seller_stall.prune_room7_item(pkt.item_id);
         }
     }
 
@@ -1531,6 +1835,9 @@ impl GameSession {
         if removed_room == ROOM_TRADE_PARTNER {
             self.trade.on_partner_item_changed(self.session_clock_ms);
         }
+        if removed_room == ROOM_STALL_SELL {
+            self.seller_stall.prune_room7_item(item_id);
+        }
     }
 
     fn clear_trade_rooms(&mut self) {
@@ -1540,12 +1847,107 @@ impl GameSession {
         }
     }
 
+    fn clear_buyer_stall_room(&mut self) {
+        if let Some(session) = self.items.as_mut() {
+            session.inventory.clear_room(ROOM_STALL_BUY);
+        }
+    }
+
+    fn clear_stall_rooms(&mut self) {
+        if let Some(session) = self.items.as_mut() {
+            session.inventory.clear_room(ROOM_STALL_SELL);
+            session.inventory.clear_room(ROOM_STALL_BUY);
+        }
+    }
+
+    fn clear_stall_packets(&mut self) {
+        self.outbound_packets.retain(|pkt| {
+            !matches!(
+                pkt,
+                ClientPacket::StallSetSellAdv(_)
+                    | ClientPacket::StallMarkPrice(_)
+                    | ClientPacket::StallSetSellState(_)
+                    | ClientPacket::StallViewStall(_)
+                    | ClientPacket::StallBuy(_)
+            )
+        });
+    }
+
+    fn set_room7_item_stall_price(&mut self, item_id: u32, price: u32) {
+        let Some(session) = self.items.as_mut() else {
+            return;
+        };
+        let Some(placed) = session.inventory.item(item_id) else {
+            return;
+        };
+        if placed.location.room != ROOM_STALL_SELL {
+            return;
+        }
+        let updated = placed.item.clone().with_stall_price(price);
+        let target = PlacementTarget::Exact(placed.location);
+        let _ = session
+            .inventory
+            .apply_confirmed_change(&[ConfirmedInventoryChange::Upsert {
+                item: updated,
+                target,
+            }]);
+    }
+
+    fn sync_room7_prices_from_seller_stall(&mut self) {
+        let Some(session) = self.items.as_mut() else {
+            return;
+        };
+        let updates: Vec<ConfirmedInventoryChange> = session
+            .inventory
+            .room_view(ROOM_STALL_SELL)
+            .map(|view| {
+                view.cells
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|placed| {
+                        let price = self
+                            .seller_stall
+                            .marked_prices()
+                            .get(&placed.item.id)
+                            .copied()
+                            .unwrap_or(0);
+                        (placed.item.stall_price != price).then(|| {
+                            ConfirmedInventoryChange::Upsert {
+                                item: placed.item.clone().with_stall_price(price),
+                                target: PlacementTarget::Exact(placed.location),
+                            }
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !updates.is_empty() {
+            let _ = session.inventory.apply_confirmed_change(&updates);
+        }
+    }
+
     fn local_player_dw_id(&self) -> Option<u32> {
         self.sim
             .world
             .local_player
             .and_then(|key| self.sim.world.get(key))
             .map(|entity| entity.dw_id)
+    }
+
+    fn local_player_name(&self) -> Option<&str> {
+        self.sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+            .map(|entity| entity.name.as_str())
+    }
+
+    fn local_player_stall_state(&self) -> Option<u8> {
+        self.sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+            .map(|entity| entity.stall_state)
     }
 
     fn is_local_player_trade_busy(&self) -> bool {

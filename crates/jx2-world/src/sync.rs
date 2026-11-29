@@ -941,12 +941,12 @@ impl WorldSyncHandler {
                 }
                 apply_pos_min_flag_trio(entity, p.flags.flag2 != 0, p.flags.bit29, p.flags.bit30);
             }
-            // Camp and snap flag.
+            // Camp, stall state (bits 20..27), and snap flag (docs/evidence/trade-stall-screen-contract.md §4.2).
             entity.camp = p.flags.value3;
+            entity.stall_state = p.flags.camp_raw;
             if p.flags.bit14 {
                 entity.entity_flags |= 0x10;
             }
-            // `TODO(FEAT-11-05D)`: camp_raw handling.
             entity.min_flags = p.flags;
         }
 

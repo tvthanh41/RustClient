@@ -1019,6 +1019,35 @@ impl WorldState {
         true
     }
 
+    /// Updates `WorldEntity.secondary_name` (stall banner) for `npc_dw_id` (`S2C 0x59` / `0x5b`,
+    /// `z_unpacked.exe 0x004ecdb0 -> KNpc::SetStallName 0x004abc00`).
+    pub fn set_entity_stall_banner(&mut self, npc_dw_id: u32, banner_utf8: String) -> bool {
+        let Some(key) = self.by_dw_id.get(&npc_dw_id).copied() else {
+            return false;
+        };
+        let Some(entity) = self.entities.get_mut(key) else {
+            return false;
+        };
+        entity.secondary_name = banner_utf8;
+        true
+    }
+
+    /// Returns the entity's current `stall_state` (`KNpc+0x2a8`), or `None` if not in world.
+    #[must_use]
+    pub fn entity_stall_state(&self, npc_dw_id: u32) -> Option<u8> {
+        let key = self.by_dw_id.get(&npc_dw_id).copied()?;
+        self.entities.get(key).map(|entity| entity.stall_state)
+    }
+
+    /// Returns the entity's current overhead stall banner (`WorldEntity.secondary_name`), or `None` if not in world.
+    #[must_use]
+    pub fn entity_stall_banner(&self, npc_dw_id: u32) -> Option<&str> {
+        let key = self.by_dw_id.get(&npc_dw_id).copied()?;
+        self.entities
+            .get(key)
+            .map(|entity| entity.secondary_name.as_str())
+    }
+
     /// Returns the total count of entities in the world arena.
     pub fn entity_count(&self) -> usize {
         self.entities.len()
