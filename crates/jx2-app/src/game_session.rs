@@ -92,6 +92,9 @@ pub struct GameSession {
     pub skill_shortcuts: crate::SkillShortcutBindings,
     pub selected_skill: Option<(u16, u8)>,
     items: Option<ItemSession>,
+    quest: jx2_quest::QuestStore,
+    // TODO(FEAT-16-04): load MainEventDesc.txt / SubEventDesc.txt rows (U-2).
+    quest_catalog: jx2_quest::QuestCatalog,
     outbound_packets: Vec<ClientPacket>,
     pending_waypoint_sync: Option<(i32, i32)>,
     last_automove_pos: Option<(i32, i32)>,
@@ -117,6 +120,8 @@ impl GameSession {
             skill_shortcuts: crate::SkillShortcutBindings::default(),
             selected_skill: None,
             items: None,
+            quest: jx2_quest::QuestStore::default(),
+            quest_catalog: jx2_quest::QuestCatalog::default(),
             outbound_packets: Vec::new(),
             pending_waypoint_sync: None,
             last_automove_pos: None,
@@ -171,6 +176,16 @@ impl GameSession {
         self.items
             .as_ref()
             .map(|items| EquipmentView::new(&items.inventory, &items.equipment_slots))
+    }
+
+    /// Read-only F11 quest-log snapshot.
+    #[must_use]
+    pub fn quest_log_view(&self) -> jx2_quest::QuestLogView {
+        self.quest.project(&self.quest_catalog)
+    }
+
+    pub fn quest_catalog_mut(&mut self) -> &mut jx2_quest::QuestCatalog {
+        &mut self.quest_catalog
     }
 
     /// Reads server-effective damage from the bound local player (0x00415559, 0x005096b1).
@@ -374,8 +389,9 @@ impl GameSession {
         )
     }
 
-    /// Decodes one S2C frame, routes QuickBar and configured item updates, forwards world
-    /// packets to `WorldSimulation::apply_decoded_server_packet`, resets combat/item session
+    /// Decodes one S2C frame, routes QuickBar, quest (`SyncTaskValue`, `GTaskStateSync`), and
+    /// configured item updates, forwards world packets to
+    /// `WorldSimulation::apply_decoded_server_packet`, resets combat, item, and quest session
     /// state on role transitions, and applies visual position reconciliation events.
     pub fn feed_network_frame(&mut self, frame: &[u8]) -> bool {
         let prev_local_dw_id = self
@@ -427,6 +443,15 @@ impl GameSession {
                 self.reset_item_session();
                 self.sim.apply_decoded_server_packet(&packet)
             }
+            ServerPacket::SyncTaskValue(p) => {
+                self.quest.set_task_value(p.task_id, p.value);
+                true
+            }
+            ServerPacket::GTaskStateSync(p) => {
+                self.quest
+                    .set_gtask_state(p.category, p.slot_id, p.state_flag);
+                true
+            }
             _ => self.sim.apply_decoded_server_packet(&packet),
         };
 
@@ -449,6 +474,7 @@ impl GameSession {
         if let Some(prev_dw_id) = prev_local_dw_id {
             if after_local_dw_id != Some(prev_dw_id) {
                 self.reset_session_combat_state();
+                self.quest.clear();
             }
         }
         self.sync_reconciler_events();
