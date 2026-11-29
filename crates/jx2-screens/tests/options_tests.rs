@@ -1,0 +1,494 @@
+use std::cell::RefCell;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+use jx2_app::config::{AppConfig, WindowMode};
+use jx2_app::input::{InputEvent, MouseButton};
+use jx2_app::keycodes::KeyCode;
+use jx2_app::GameSession;
+use jx2_audio::{AudioEngine, Bus};
+use jx2_screens::host::{startup_shell, world_item_layouts, ScreenHost, STARTUP_HASH};
+use jx2_screens::options::{LiveSettingsSink, SettingsSink, OPTIONS_SCREEN_HASH};
+use jx2_ui::layout::RawValue;
+use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
+use jx2_ui::{DawnUiShell, LayoutLoader, ShellResult};
+use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+
+const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
+const SYSTEM_MENU_HASH: u32 = 0x4A58_3502;
+const VIEWPORT: (u32, u32) = (800, 600);
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+struct TempDir {
+    path: PathBuf,
+}
+
+impl TempDir {
+    fn new(prefix: &str) -> Self {
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "jx2_screens_options_{prefix}_{}_{}",
+            std::process::id(),
+            id
+        ));
+        fs::create_dir_all(&path).expect("create temp dir");
+        Self { path }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+struct FailingSink {
+    mode: WindowMode,
+    volume: u8,
+    err: &'static str,
+}
+
+impl SettingsSink for FailingSink {
+    fn window_mode(&self) -> WindowMode {
+        self.mode
+    }
+
+    fn master_volume(&self) -> u8 {
+        self.volume
+    }
+
+    fn apply_and_save(&mut self, _mode: WindowMode, _master_volume: u8) -> Result<(), String> {
+        Err(self.err.to_string())
+    }
+}
+
+fn mock_vfs(root: &Path) -> Arc<VirtualFileSystem> {
+    Arc::new(VirtualFileSystem::new(root, FindFileMode::DiskFirst))
+}
+
+fn world_fixture_vfs() -> Arc<VirtualFileSystem> {
+    let client_path = Path::new(REAL_CLIENT_DIR);
+    assert!(
+        client_path.exists(),
+        "real client folder missing: {REAL_CLIENT_DIR}"
+    );
+    let data_dir = client_path.join("data");
+    let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+    for pak_name in ["update_c.pak"]
+        .into_iter()
+        .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+    {
+        let pak_path = data_dir.join(pak_name);
+        assert!(
+            pak_path.exists(),
+            "required pak missing: {}",
+            pak_path.display()
+        );
+        let archive =
+            PakArchive::open(&pak_path).unwrap_or_else(|e| panic!("cannot open {pak_name}: {e}"));
+        vfs.add_package(archive);
+    }
+    Arc::new(vfs)
+}
+
+fn screen_hashes(host: &ScreenHost) -> Vec<u32> {
+    host.shell().screens().iter().map(|s| s.hash).collect()
+}
+
+fn widget_text(host: &ScreenHost, screen_hash: u32, name: &str) -> String {
+    let screen = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == screen_hash)
+        .unwrap_or_else(|| panic!("screen {screen_hash:#x} not open"));
+    let id = screen.tree.find(name).expect("widget exists");
+    let widget = screen.tree.widget(id).expect("widget data exists");
+    match widget.props.get("$Text") {
+        Some(RawValue::Text(s)) => s.to_string(),
+        other => panic!("unexpected $Text value for {name}: {other:?}"),
+    }
+}
+
+fn click_widget(
+    host: &mut ScreenHost,
+    screen_hash: u32,
+    name: &str,
+    next_ts: &mut impl FnMut() -> u32,
+    metrics: &FixedMetrics,
+) -> ShellResult {
+    let (cx, cy) = {
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == screen_hash)
+            .unwrap_or_else(|| panic!("screen {screen_hash:#x} not open"));
+        let id = screen.tree.find(name).expect("widget exists");
+        let rect = screen.tree.widget(id).expect("widget data exists").absolute;
+        (
+            (rect.x + rect.width / 2) as f32,
+            (rect.y + rect.height / 2) as f32,
+        )
+    };
+    let _ = host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Left,
+            logical: (cx, cy),
+        },
+        next_ts(),
+        metrics,
+    );
+    host.handle_input(
+        &InputEvent::MouseUp {
+            button: MouseButton::Left,
+            logical: (cx, cy),
+        },
+        next_ts(),
+        metrics,
+    )
+}
+
+fn esc_down() -> InputEvent {
+    InputEvent::KeyDown {
+        code: KeyCode::Escape,
+        is_repeat: false,
+    }
+}
+
+#[test]
+fn options_apply_once_and_cancel_discards_draft() {
+    let tmp = TempDir::new("startup");
+    let config_path = tmp.path().join("config.ini");
+    fs::write(&config_path, "[Client]\nFullScreen=0\n").expect("write config.ini");
+
+    let vfs = mock_vfs(tmp.path());
+    let mut audio = AudioEngine::mock(Arc::clone(&vfs))
+        .expect("mock audio")
+        .with_config_root(tmp.path())
+        .expect("audio config root");
+    audio.set_volume(Bus::Master, 60);
+    audio.save_config().expect("save audio.ini");
+
+    let config = AppConfig::from_file(&config_path).expect("load config.ini");
+    let recorded: Rc<RefCell<Vec<WindowMode>>> = Rc::new(RefCell::new(Vec::new()));
+    let recorded_cb = Rc::clone(&recorded);
+    let sink = LiveSettingsSink::new(config, config_path.clone(), audio, move |mode| {
+        recorded_cb.borrow_mut().push(mode);
+    });
+
+    let mut host = ScreenHost::new(VIEWPORT, startup_shell(VIEWPORT));
+    host.set_settings_sink(Box::new(sink));
+
+    let metrics = FixedMetrics { per_char: 8 };
+    let mut now = 10u32;
+    let mut next_ts = || {
+        now += 10;
+        now
+    };
+
+    assert_eq!(screen_hashes(&host), vec![STARTUP_HASH]);
+    let res = host.handle_input(&esc_down(), next_ts(), &metrics);
+    assert_eq!(res.closed, Some(STARTUP_HASH));
+    assert!(screen_hashes(&host).is_empty());
+
+    let res = host.handle_input(&esc_down(), next_ts(), &metrics);
+    assert_eq!(res.opened, Some(SYSTEM_MENU_HASH));
+    assert_eq!(screen_hashes(&host), vec![SYSTEM_MENU_HASH]);
+
+    let _ = click_widget(
+        &mut host,
+        SYSTEM_MENU_HASH,
+        "OptionsBtn",
+        &mut next_ts,
+        &metrics,
+    );
+    assert_eq!(
+        screen_hashes(&host),
+        vec![SYSTEM_MENU_HASH, OPTIONS_SCREEN_HASH]
+    );
+    assert_eq!(
+        widget_text(&host, OPTIONS_SCREEN_HASH, "ModeLabel"),
+        "MODE: WINDOWED"
+    );
+    assert_eq!(
+        widget_text(&host, OPTIONS_SCREEN_HASH, "VolLabel"),
+        "VOLUME: 60"
+    );
+
+    let _ = click_widget(
+        &mut host,
+        OPTIONS_SCREEN_HASH,
+        "BorderlessBtn",
+        &mut next_ts,
+        &metrics,
+    );
+    for _ in 0..3 {
+        let _ = click_widget(
+            &mut host,
+            OPTIONS_SCREEN_HASH,
+            "VolDownBtn",
+            &mut next_ts,
+            &metrics,
+        );
+    }
+    assert_eq!(
+        widget_text(&host, OPTIONS_SCREEN_HASH, "ModeLabel"),
+        "MODE: BORDERLESS"
+    );
+    assert_eq!(
+        widget_text(&host, OPTIONS_SCREEN_HASH, "VolLabel"),
+        "VOLUME: 30"
+    );
+    assert!(recorded.borrow().is_empty());
+
+    let _ = click_widget(
+        &mut host,
+        OPTIONS_SCREEN_HASH,
+        "ApplyBtn",
+        &mut next_ts,
+        &metrics,
+    );
+    assert_eq!(*recorded.borrow(), vec![WindowMode::Borderless]);
+    assert_eq!(screen_hashes(&host), vec![SYSTEM_MENU_HASH]);
+    assert_eq!(
+        AppConfig::from_file(&config_path)
+            .expect("reload config.ini")
+            .mode,
+        WindowMode::Borderless
+    );
+    let reloaded_audio = AudioEngine::mock(Arc::clone(&vfs))
+        .expect("reload mock audio")
+        .with_config_root(tmp.path())
+        .expect("reload audio config root");
+    assert_eq!(reloaded_audio.volume(Bus::Master), 30);
+
+    // Cancel discards draft without calling apply_window or writing to disk.
+    let _ = click_widget(
+        &mut host,
+        SYSTEM_MENU_HASH,
+        "OptionsBtn",
+        &mut next_ts,
+        &metrics,
+    );
+    assert_eq!(
+        widget_text(&host, OPTIONS_SCREEN_HASH, "ModeLabel"),
+        "MODE: BORDERLESS"
+    );
+    assert_eq!(
+        widget_text(&host, OPTIONS_SCREEN_HASH, "VolLabel"),
+        "VOLUME: 30"
+    );
+    let _ = click_widget(
+        &mut host,
+        OPTIONS_SCREEN_HASH,
+        "WindowedBtn",
+        &mut next_ts,
+        &metrics,
+    );
+    let _ = click_widget(
+        &mut host,
+        OPTIONS_SCREEN_HASH,
+        "VolDownBtn",
+        &mut next_ts,
+        &metrics,
+    );
+    let _ = click_widget(
+        &mut host,
+        OPTIONS_SCREEN_HASH,
+        "CancelBtn",
+        &mut next_ts,
+        &metrics,
+    );
+    assert_eq!(screen_hashes(&host), vec![SYSTEM_MENU_HASH]);
+    assert_eq!(*recorded.borrow(), vec![WindowMode::Borderless]);
+    assert_eq!(
+        AppConfig::from_file(&config_path)
+            .expect("reload config.ini")
+            .mode,
+        WindowMode::Borderless
+    );
+
+    let _ = click_widget(
+        &mut host,
+        SYSTEM_MENU_HASH,
+        "OptionsBtn",
+        &mut next_ts,
+        &metrics,
+    );
+    assert_eq!(
+        widget_text(&host, OPTIONS_SCREEN_HASH, "ModeLabel"),
+        "MODE: BORDERLESS"
+    );
+    assert_eq!(
+        widget_text(&host, OPTIONS_SCREEN_HASH, "VolLabel"),
+        "VOLUME: 30"
+    );
+
+    // Escape closes only OPTIONS_SCREEN_HASH and discards draft.
+    let _ = click_widget(
+        &mut host,
+        OPTIONS_SCREEN_HASH,
+        "WindowedBtn",
+        &mut next_ts,
+        &metrics,
+    );
+    let _ = host.handle_input(&esc_down(), next_ts(), &metrics);
+    assert_eq!(screen_hashes(&host), vec![SYSTEM_MENU_HASH]);
+    assert_eq!(*recorded.borrow(), vec![WindowMode::Borderless]);
+
+    // Failing sink keeps OPTIONS_SCREEN_HASH open and displays StatusText error.
+    host.set_settings_sink(Box::new(FailingSink {
+        mode: WindowMode::Borderless,
+        volume: 30,
+        err: "SAVE FAILED: io",
+    }));
+    let _ = click_widget(
+        &mut host,
+        SYSTEM_MENU_HASH,
+        "OptionsBtn",
+        &mut next_ts,
+        &metrics,
+    );
+    let _ = click_widget(
+        &mut host,
+        OPTIONS_SCREEN_HASH,
+        "ApplyBtn",
+        &mut next_ts,
+        &metrics,
+    );
+    assert_eq!(
+        screen_hashes(&host),
+        vec![SYSTEM_MENU_HASH, OPTIONS_SCREEN_HASH]
+    );
+    assert_eq!(
+        widget_text(&host, OPTIONS_SCREEN_HASH, "StatusText"),
+        "SAVE FAILED: io"
+    );
+
+    // Escape out of options, then click ExitBtn on SYSTEM_MENU_HASH.
+    let _ = host.handle_input(&esc_down(), next_ts(), &metrics);
+    assert_eq!(screen_hashes(&host), vec![SYSTEM_MENU_HASH]);
+    assert!(!host.exit_requested());
+    let _ = click_widget(
+        &mut host,
+        SYSTEM_MENU_HASH,
+        "ExitBtn",
+        &mut next_ts,
+        &metrics,
+    );
+    assert!(host.exit_requested());
+}
+
+#[test]
+fn world_mode_system_menu_opens_options_and_exits() {
+    let tmp = TempDir::new("world");
+    let config_path = tmp.path().join("config.ini");
+    fs::write(&config_path, "[Client]\nFullScreen=0\n").expect("write config.ini");
+
+    let vfs = mock_vfs(tmp.path());
+    let mut audio = AudioEngine::mock(Arc::clone(&vfs))
+        .expect("mock audio")
+        .with_config_root(tmp.path())
+        .expect("audio config root");
+    audio.set_volume(Bus::Master, 80);
+    audio.save_config().expect("save audio.ini");
+
+    let config = AppConfig::from_file(&config_path).expect("load config.ini");
+    let recorded: Rc<RefCell<Vec<WindowMode>>> = Rc::new(RefCell::new(Vec::new()));
+    let recorded_cb = Rc::clone(&recorded);
+    let sink = LiveSettingsSink::new(config, config_path.clone(), audio, move |mode| {
+        recorded_cb.borrow_mut().push(mode);
+    });
+
+    let shell = DawnUiShell::new(
+        LayoutLoader::from_docs(world_item_layouts()),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    let world_vfs = world_fixture_vfs();
+    let sim =
+        WorldSimulation::new(Arc::clone(&world_vfs)).expect("WorldSimulation must initialize");
+    let session = GameSession::new(sim);
+    let mut host = ScreenHost::new(VIEWPORT, shell);
+    host.attach_world_items(session, &world_vfs, None)
+        .expect("attach_world_items should succeed");
+    host.set_settings_sink(Box::new(sink));
+
+    let metrics = FixedMetrics { per_char: 8 };
+    let mut now = 10u32;
+    let mut next_ts = || {
+        now += 10;
+        now
+    };
+
+    let res = host.handle_input(&esc_down(), next_ts(), &metrics);
+    assert_eq!(res.opened, Some(SYSTEM_MENU_HASH));
+    assert_eq!(screen_hashes(&host), vec![SYSTEM_MENU_HASH]);
+
+    let _ = click_widget(
+        &mut host,
+        SYSTEM_MENU_HASH,
+        "OptionsBtn",
+        &mut next_ts,
+        &metrics,
+    );
+    assert_eq!(
+        screen_hashes(&host),
+        vec![SYSTEM_MENU_HASH, OPTIONS_SCREEN_HASH]
+    );
+    let _ = click_widget(
+        &mut host,
+        OPTIONS_SCREEN_HASH,
+        "BorderlessBtn",
+        &mut next_ts,
+        &metrics,
+    );
+    let _ = click_widget(
+        &mut host,
+        OPTIONS_SCREEN_HASH,
+        "VolUpBtn",
+        &mut next_ts,
+        &metrics,
+    );
+    let _ = click_widget(
+        &mut host,
+        OPTIONS_SCREEN_HASH,
+        "ApplyBtn",
+        &mut next_ts,
+        &metrics,
+    );
+
+    assert_eq!(screen_hashes(&host), vec![SYSTEM_MENU_HASH]);
+    assert_eq!(*recorded.borrow(), vec![WindowMode::Borderless]);
+    assert_eq!(
+        AppConfig::from_file(&config_path)
+            .expect("reload config.ini")
+            .mode,
+        WindowMode::Borderless
+    );
+    let reloaded_audio = AudioEngine::mock(Arc::clone(&vfs))
+        .expect("reload mock audio")
+        .with_config_root(tmp.path())
+        .expect("reload audio config root");
+    assert_eq!(reloaded_audio.volume(Bus::Master), 90);
+
+    assert!(!host.exit_requested());
+    let _ = click_widget(
+        &mut host,
+        SYSTEM_MENU_HASH,
+        "ExitBtn",
+        &mut next_ts,
+        &metrics,
+    );
+    assert!(host.exit_requested());
+}

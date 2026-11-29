@@ -16,7 +16,6 @@ pub const SCRIPT_OPT_VOL_INC: &str = "OptVolInc()";
 pub const SCRIPT_OPT_APPLY: &str = "OptApply()";
 pub const SCRIPT_OPT_CANCEL: &str = "OptCancel()";
 
-#[allow(dead_code)] // TODO(FEAT-15-14-02): wired into ScreenHost in TASK-15-14-02.
 const OPTIONS_INI: &[u8] = b"\
 [Main]\n\
 ._WndType=WndWindow\n\
@@ -148,7 +147,6 @@ Color=255,255,255\n\
 $Text=\n\
 ";
 
-#[allow(dead_code)] // TODO(FEAT-15-14-02): wired into ScreenHost in TASK-15-14-02.
 pub(crate) fn options_layout() -> LayoutDoc {
     parse_layout(OPTIONS_INI, OPTIONS_SCREEN_HASH)
 }
@@ -309,7 +307,6 @@ impl OptionsScreen {
         set_text(screen, "StatusText", self.status.as_str());
     }
 
-    #[allow(dead_code)] // TODO(FEAT-15-14-02): wired into ScreenHost in TASK-15-14-02.
     pub(crate) fn draw_overlay(
         &self,
         screen: &OpenScreen,

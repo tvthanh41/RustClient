@@ -1,15 +1,19 @@
+use std::cell::RefCell;
 use std::error::Error;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use jx2_app::config::AppConfig;
 use jx2_app::window::AppWindow;
+use jx2_audio::AudioEngine;
 use jx2_item::ItemAttributeTables;
 use jx2_render::{GraphicsContext, RenderConfig};
 use jx2_screens::bishop_session::RealmEntry;
 use jx2_screens::host::{startup_fonts, ScreenHost, WorldBootstrap};
+use jx2_screens::options::LiveSettingsSink;
 use jx2_text::font::FontSet;
 use jx2_ui::render::{FontMetrics, UiRenderer, UiSpriteAtlas};
 use jx2_vfs::{FindFileMode, Vfs, VfsConfig};
@@ -26,7 +30,7 @@ const CLEAR_COLOR: wgpu::Color = wgpu::Color {
 };
 
 struct ActiveWindow {
-    window: AppWindow,
+    window: Rc<RefCell<AppWindow>>,
     context: GraphicsContext,
     atlas: UiSpriteAtlas,
     fonts: FontSet,
@@ -44,8 +48,16 @@ struct ScreenApp {
 
 impl ScreenApp {
     fn init_window(event_loop: &ActiveEventLoop) -> Result<ActiveWindow, Box<dyn Error>> {
-        let window = AppWindow::create(event_loop, AppConfig::new("Screen Workspace"))?;
-        let size = window.physical_size();
+        let config_root = PathBuf::from(".");
+        let config_path = config_root.join("config.ini");
+        let mut config = AppConfig::from_file_or_default(&config_path);
+        config.title = "Screen Workspace".into();
+
+        let window = Rc::new(RefCell::new(AppWindow::create(event_loop, config.clone())?));
+        let (size, raw_window) = {
+            let win = window.borrow();
+            (win.physical_size(), win.raw_window().clone())
+        };
         let dims = (size.width.max(1), size.height.max(1));
 
         let addr: SocketAddr = std::env::var("BISHOP_ADDR")
@@ -57,13 +69,28 @@ impl ScreenApp {
             name: "LOCAL REALM".to_string(),
             addr,
         }];
-        let mut host = ScreenHost::with_login(dims, realms, Some(PathBuf::from("config.ini")))?;
-        if let Some(bootstrap) = load_world_bootstrap() {
+        let mut host = ScreenHost::with_login(dims, realms, Some(config_path.clone()))?;
+        let world_bootstrap = load_world_bootstrap();
+        let audio_vfs = world_bootstrap
+            .as_ref()
+            .map(|b| Arc::clone(&b.vfs))
+            .unwrap_or_else(|| Arc::new(Vfs::new(&config_root, FindFileMode::DiskFirst)));
+        if let Some(bootstrap) = world_bootstrap {
             host.set_world_bootstrap(bootstrap);
         }
+        let audio = AudioEngine::new(Arc::clone(&audio_vfs))
+            .or_else(|_| AudioEngine::mock(Arc::clone(&audio_vfs)))?
+            .with_config_root(&config_root)?;
+        let win_ref = Rc::clone(&window);
+        host.set_settings_sink(Box::new(LiveSettingsSink::new(
+            config,
+            config_path,
+            audio,
+            move |mode| win_ref.borrow_mut().set_fullscreen(mode),
+        )));
+
         let fonts = startup_fonts()?;
-        let context =
-            GraphicsContext::new_windowed(window.raw_window().clone(), RenderConfig::default())?;
+        let context = GraphicsContext::new_windowed(raw_window, RenderConfig::default())?;
         let atlas = UiSpriteAtlas::new(16);
         let renderer = UiRenderer::new(
             context.device(),
@@ -73,7 +100,7 @@ impl ScreenApp {
             &fonts,
             dims,
         )?;
-        window.request_redraw();
+        window.borrow().request_redraw();
 
         Ok(ActiveWindow {
             window,
@@ -137,12 +164,13 @@ impl ApplicationHandler for ScreenApp {
         let Some(active) = self.state.as_mut() else {
             return;
         };
-        if window_id != active.window.id() {
+        if window_id != active.window.borrow().id() {
             return;
         }
 
         match event {
             WindowEvent::CloseRequested => {
+                active.host.disconnect_active_sessions();
                 event_loop.exit();
             }
             WindowEvent::Resized(new_size) => {
@@ -159,7 +187,7 @@ impl ApplicationHandler for ScreenApp {
                 let now_ms = elapsed_ms(active.started_at);
                 let metrics = FontMetrics::new(&active.fonts);
                 let _ = active.host.handle_window_event(&event, now_ms, &metrics);
-                active.window.request_redraw();
+                active.window.borrow().request_redraw();
             }
             WindowEvent::RedrawRequested => {
                 if active.surface_size.0 == 0 || active.surface_size.1 == 0 {
@@ -207,8 +235,12 @@ impl ApplicationHandler for ScreenApp {
                 let now_ms = elapsed_ms(active.started_at);
                 let metrics = FontMetrics::new(&active.fonts);
                 let result = active.host.handle_window_event(&event, now_ms, &metrics);
+                if active.host.exit_requested() {
+                    event_loop.exit();
+                    return;
+                }
                 if result.redraw || result.consumed {
-                    active.window.request_redraw();
+                    active.window.borrow().request_redraw();
                 }
             }
         }
@@ -220,7 +252,7 @@ impl ApplicationHandler for ScreenApp {
         ));
         if let Some(active) = self.state.as_ref() {
             if active.surface_size.0 > 0 && active.surface_size.1 > 0 {
-                active.window.request_redraw();
+                active.window.borrow().request_redraw();
             }
         }
     }

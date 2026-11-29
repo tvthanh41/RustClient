@@ -9,10 +9,16 @@ use crate::login::{
     login_layout, LoginScreen, LOGIN_SCREEN_HASH, SCRIPT_LOGIN_SUBMIT, SCRIPT_REALM_NEXT,
     SCRIPT_REALM_PREV,
 };
+use crate::options::{
+    options_layout, OptionsScreen, SettingsSink, OPTIONS_SCREEN_HASH, SCRIPT_OPT_APPLY,
+    SCRIPT_OPT_CANCEL, SCRIPT_OPT_MODE_BORDERLESS, SCRIPT_OPT_MODE_WINDOWED, SCRIPT_OPT_VOL_DEC,
+    SCRIPT_OPT_VOL_INC,
+};
 use crate::role_select::{
     create_role_layout, role_select_layout, RoleSelectScreen, CREATE_ROLE_HASH, ROLE_SELECT_HASH,
     SCRIPT_ROLE_CREATE_BACK, SCRIPT_ROLE_CREATE_OPEN, SCRIPT_ROLE_CREATE_SUBMIT, SCRIPT_ROLE_ENTER,
 };
+use jx2_app::config::WindowMode;
 use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::{
@@ -44,6 +50,8 @@ pub const STARTUP_HASH: u32 = 0x4A58_3501;
 pub(crate) const SYSTEM_MENU_HASH: u32 = 0x4A58_3502;
 
 const CLOSE_STARTUP_SCRIPT: &str = "CloseStartup()";
+const SCRIPT_OPEN_OPTIONS: &str = "OpenOptions()";
+const SCRIPT_EXIT_GAME: &str = "ExitGame()";
 
 const STARTUP_INI: &[u8] = b"\
 [Main]\n\
@@ -82,7 +90,7 @@ pub(crate) fn system_menu_layout() -> jx2_ui::LayoutDoc {
 Left=48
 Top=40
 Width=224
-Height=88
+Height=168
 [Title]
 ._WndType=WndText
 ._Parent=Main
@@ -103,6 +111,30 @@ Height=20
 Color=232,232,232
 Font=12
 $Text=ESC TO RESUME
+[OptionsBtn]
+._WndType=WndLabeledBtn
+._Parent=Main
+Left=16
+Top=76
+Width=192
+Height=32
+Font=12
+Color=255,255,255
+OverColor=255,216,128
+$Label=OPTIONS
+Script=OpenOptions()
+[ExitBtn]
+._WndType=WndLabeledBtn
+._Parent=Main
+Left=16
+Top=120
+Width=192
+Height=32
+Font=12
+Color=255,255,255
+OverColor=255,216,128
+$Label=EXIT
+Script=ExitGame()
 "#;
     jx2_ui::parse_layout(ini, SYSTEM_MENU_HASH)
 }
@@ -111,7 +143,7 @@ pub fn startup_shell(viewport: (u32, u32)) -> DawnUiShell {
     let (w, h) = (viewport.0.max(1), viewport.1.max(1));
     let doc = parse_layout(STARTUP_INI, STARTUP_HASH);
     let mut shell = DawnUiShell::new(
-        LayoutLoader::from_docs(vec![doc, system_menu_layout()]),
+        LayoutLoader::from_docs(vec![doc, system_menu_layout(), options_layout()]),
         (w as i32, h as i32),
         Box::new(MemoryClipboard::default()),
     );
@@ -127,7 +159,13 @@ fn item_equipment_slots() -> Vec<EquipmentSlot> {
 
 pub fn world_item_layouts() -> Vec<LayoutDoc> {
     let [f3, f4] = item_screen_layouts(&item_equipment_slots());
-    vec![system_menu_layout(), f3, f4, skill_screen::skill_layout()]
+    vec![
+        system_menu_layout(),
+        options_layout(),
+        f3,
+        f4,
+        skill_screen::skill_layout(),
+    ]
 }
 
 struct WorldItems {
@@ -193,6 +231,9 @@ pub struct ScreenHost {
     game_transport: GameServerTransport,
     protocol_dispatcher: ProtocolDispatcher,
     login: Option<LoginState>,
+    options: OptionsScreen,
+    settings: Option<Box<dyn SettingsSink>>,
+    exit_requested: bool,
 }
 
 impl ScreenHost {
@@ -209,6 +250,9 @@ impl ScreenHost {
             game_transport: GameServerTransport::new(),
             protocol_dispatcher: ProtocolDispatcher::new(),
             login: None,
+            options: OptionsScreen::default(),
+            settings: None,
+            exit_requested: false,
         }
     }
 
@@ -221,6 +265,7 @@ impl ScreenHost {
         let mut shell = DawnUiShell::new(
             LayoutLoader::from_docs(vec![
                 system_menu_layout(),
+                options_layout(),
                 login_layout(),
                 role_select_layout(),
                 create_role_layout(),
@@ -256,6 +301,14 @@ impl ScreenHost {
 
     pub fn set_world_bootstrap(&mut self, bootstrap: WorldBootstrap) {
         self.world_bootstrap = Some(bootstrap);
+    }
+
+    pub fn set_settings_sink(&mut self, sink: Box<dyn SettingsSink>) {
+        self.settings = Some(sink);
+    }
+
+    pub fn exit_requested(&self) -> bool {
+        self.exit_requested
     }
 
     pub fn disconnect_active_sessions(&mut self) {
@@ -935,6 +988,8 @@ impl ScreenHost {
             }
         }
 
+        self.handle_system_and_options_actions(&mut result);
+
         if fresh_escape
             && stack_was_empty
             && !result.consumed
@@ -945,6 +1000,130 @@ impl ScreenHost {
             result.redraw = true;
         }
         result
+    }
+
+    fn sync_options_widgets(&mut self) {
+        if let Some(screen) = self
+            .shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == OPTIONS_SCREEN_HASH)
+        {
+            self.options.sync_widgets(screen);
+        }
+    }
+
+    fn close_options_screen(&mut self) -> Option<u32> {
+        let id = self
+            .shell
+            .screens()
+            .iter()
+            .find(|s| s.hash == OPTIONS_SCREEN_HASH)
+            .map(|s| s.id)?;
+        self.shell.close(id)
+    }
+
+    fn handle_system_and_options_actions(&mut self, result: &mut ShellResult) {
+        let _ = self.shell.drain_scripts();
+        if result.closed == Some(OPTIONS_SCREEN_HASH) {
+            self.options.discard();
+        }
+
+        let mut tokens = Vec::new();
+        for action in &result.actions {
+            if let UiAction::RunScript(s) = action {
+                if matches!(
+                    s.as_str(),
+                    SCRIPT_OPEN_OPTIONS
+                        | SCRIPT_OPT_MODE_WINDOWED
+                        | SCRIPT_OPT_MODE_BORDERLESS
+                        | SCRIPT_OPT_VOL_DEC
+                        | SCRIPT_OPT_VOL_INC
+                        | SCRIPT_OPT_APPLY
+                        | SCRIPT_OPT_CANCEL
+                        | SCRIPT_EXIT_GAME
+                ) {
+                    tokens.push(s.clone());
+                }
+            }
+        }
+
+        if tokens.is_empty() {
+            return;
+        }
+
+        let is_handled = |s: &str| {
+            matches!(
+                s,
+                SCRIPT_OPEN_OPTIONS
+                    | SCRIPT_OPT_MODE_WINDOWED
+                    | SCRIPT_OPT_MODE_BORDERLESS
+                    | SCRIPT_OPT_VOL_DEC
+                    | SCRIPT_OPT_VOL_INC
+                    | SCRIPT_OPT_APPLY
+                    | SCRIPT_OPT_CANCEL
+                    | SCRIPT_EXIT_GAME
+            )
+        };
+        result
+            .actions
+            .retain(|action| !matches!(action, UiAction::RunScript(s) if is_handled(s)));
+        result.scripts.retain(|s| !is_handled(s));
+        result.consumed = true;
+        result.redraw = true;
+
+        for token in tokens {
+            match token.as_str() {
+                SCRIPT_OPEN_OPTIONS => {
+                    self.options.open_from(self.settings.as_deref());
+                    if self.shell.open_modal(OPTIONS_SCREEN_HASH) {
+                        result.opened = Some(OPTIONS_SCREEN_HASH);
+                    }
+                    self.sync_options_widgets();
+                }
+                SCRIPT_OPT_MODE_WINDOWED => {
+                    self.options.set_mode(WindowMode::Windowed);
+                    self.sync_options_widgets();
+                }
+                SCRIPT_OPT_MODE_BORDERLESS => {
+                    self.options.set_mode(WindowMode::Borderless);
+                    self.sync_options_widgets();
+                }
+                SCRIPT_OPT_VOL_DEC => {
+                    self.options.adjust_volume(-10);
+                    self.sync_options_widgets();
+                }
+                SCRIPT_OPT_VOL_INC => {
+                    self.options.adjust_volume(10);
+                    self.sync_options_widgets();
+                }
+                SCRIPT_OPT_APPLY => {
+                    let ok = self.options.apply(
+                        self.settings
+                            .as_mut()
+                            .map(|s| s.as_mut() as &mut dyn SettingsSink),
+                    );
+                    if ok {
+                        if let Some(closed) = self.close_options_screen() {
+                            result.closed = Some(closed);
+                        }
+                    } else {
+                        self.sync_options_widgets();
+                    }
+                }
+                SCRIPT_OPT_CANCEL => {
+                    self.options.discard();
+                    if let Some(closed) = self.close_options_screen() {
+                        result.closed = Some(closed);
+                    }
+                }
+                SCRIPT_EXIT_GAME => {
+                    self.disconnect_active_sessions();
+                    self.exit_requested = true;
+                }
+                _ => {}
+            }
+        }
     }
 
     pub fn tick(&mut self, now_ms: u32) {
@@ -1167,6 +1346,8 @@ impl ScreenHost {
                             &world.session,
                             world.skill_ui.scroll_offset,
                         );
+                    } else if screen.hash == OPTIONS_SCREEN_HASH {
+                        self.options.draw_overlay(screen, part, viewport);
                     }
                 },
             );
@@ -1182,10 +1363,18 @@ impl ScreenHost {
                         login
                             .role_select
                             .draw_create_overlay(screen, part, viewport);
+                    } else if screen.hash == OPTIONS_SCREEN_HASH {
+                        self.options.draw_overlay(screen, part, viewport);
                     }
                 })
         } else {
-            self.shell.draw_list_with(now_ms, metrics)
+            let viewport = self.shell.viewport();
+            self.shell
+                .draw_list_with_overlays(now_ms, metrics, |screen, part| {
+                    if screen.hash == OPTIONS_SCREEN_HASH {
+                        self.options.draw_overlay(screen, part, viewport);
+                    }
+                })
         }
     }
 
