@@ -20,17 +20,32 @@ use jx2_nav::{
     MoveEmitRequest, MovementCommandEmitter, NavError, ReconcileKind, VisualPositionReconciler,
 };
 use jx2_protocol::{
-    C2sPlayerMoveItem, C2sSeparateItem, ClientPacket, ItemGridCoord, S2cItemCountSync,
-    S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync, S2cQuickBarSync, ServerPacket,
-    WireAttackTarget,
+    C2sPlayerMoveItem, C2sSeparateItem, C2sTeamCmd, ClientPacket, ItemGridCoord, S2cItemCountSync,
+    S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync, S2cQuickBarSync,
+    S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
 };
 use jx2_render::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
 use jx2_world::{
-    ActiveCastState, NpcCommand, NpcDoing, RelationContext, RelationOutcome, RelationRaw,
-    RenderFrame, WorldEntity, WorldSimulation,
+    ActiveCastState, CounterpartLookup, LocalPkRelationView, LocalTeamState, NpcCommand, NpcDoing,
+    NpcKind, RelationContext, RelationOutcome, RelationRaw, RenderFrame, TeamRosterAuthority,
+    WorldEntity, WorldSimulation, MAX_TEAM_MEMBERS, NPC_FLAG_TEAM_CREATE_BLOCKED,
 };
 
 use crate::game_loop::{GameLoop, StepInfo};
+
+const NPC_FLAG_REJECT_PARTY_INVITES: u32 = 0x20;
+const NPC_FLAG_TEAM_FLAG_0X40: u32 = 0x40;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TeamSyncSnapshot {
+    bound_dw_id: Option<u32>,
+    authoritative: bool,
+    active: bool,
+    leader_id: u32,
+    loot_mode: u8,
+    slot_dw_ids: [u32; MAX_TEAM_MEMBERS],
+    member_count: usize,
+}
 
 /// Upper bound on visual frame delta passed to `WorldSimulation::render_snapshot` (ms).
 ///
@@ -96,6 +111,7 @@ pub struct GameSession {
     // TODO(FEAT-16-04): load MainEventDesc.txt / SubEventDesc.txt rows (U-2).
     quest_catalog: jx2_quest::QuestCatalog,
     chat: jx2_social::ChatStore,
+    party: jx2_social::PartySocialState,
     outbound_packets: Vec<ClientPacket>,
     pending_waypoint_sync: Option<(i32, i32)>,
     last_automove_pos: Option<(i32, i32)>,
@@ -124,6 +140,7 @@ impl GameSession {
             quest: jx2_quest::QuestStore::default(),
             quest_catalog: jx2_quest::QuestCatalog::default(),
             chat: jx2_social::ChatStore::default(),
+            party: jx2_social::PartySocialState::default(),
             outbound_packets: Vec::new(),
             pending_waypoint_sync: None,
             last_automove_pos: None,
@@ -205,6 +222,271 @@ impl GameSession {
         let pkt = self.chat.prepare_send(req, now_ms)?;
         self.outbound_packets.push(pkt);
         Ok(())
+    }
+
+    /// Read-only party panel projection combining `WorldState.local_team`, AOI players, and prompts.
+    #[must_use]
+    pub fn party_view(&self) -> jx2_social::PartyPanelView {
+        let local_entity = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key));
+        let local_dw_id = local_entity.map(|entity| entity.dw_id);
+
+        let (role, leader_id, loot_mode, members) =
+            match (local_dw_id, self.sim.world.local_team_state()) {
+                (
+                    Some(local_id),
+                    LocalTeamState::Owned {
+                        owner_dw_id,
+                        authority: TeamRosterAuthority::Authoritative,
+                        active,
+                        leader_id,
+                        loot_mode,
+                        slots,
+                    },
+                ) if *owner_dw_id == local_id => {
+                    let members: Vec<_> = slots
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, slot)| slot.dw_id != 0)
+                        .map(|(slot_idx, slot)| {
+                            let name = if !slot.name.is_empty() {
+                                slot.name.clone()
+                            } else if let Some(aoi_name) = self
+                                .sim
+                                .world
+                                .get_by_dw_id(slot.dw_id)
+                                .and_then(|key| self.sim.world.get(key))
+                                .map(|entity| entity.name.as_str())
+                                .filter(|name| !name.is_empty())
+                            {
+                                aoi_name.to_owned()
+                            } else {
+                                format!("#{}", slot.dw_id)
+                            };
+                            jx2_social::PartyMemberView {
+                                slot: slot_idx,
+                                dw_id: slot.dw_id,
+                                name,
+                                is_leader: slot.dw_id == *leader_id,
+                                online: slot.online,
+                                camp: slot.camp,
+                                attr: slot.attr,
+                                route: slot.route,
+                                map_id: slot.map_id,
+                                pos_x: slot.pos_x,
+                                pos_y: slot.pos_y,
+                            }
+                        })
+                        .collect();
+                    if !*active || members.is_empty() {
+                        (jx2_social::PartyRoleState::Closed, 0, 0, Vec::new())
+                    } else {
+                        let role = if *leader_id == local_id {
+                            jx2_social::PartyRoleState::Leader
+                        } else {
+                            jx2_social::PartyRoleState::Member
+                        };
+                        (role, *leader_id, *loot_mode, members)
+                    }
+                }
+                _ => (jx2_social::PartyRoleState::Unavailable, 0, 0, Vec::new()),
+            };
+
+        let mut nearby_players: Vec<jx2_social::NearbyPlayerView> = self
+            .sim
+            .world
+            .active_entities()
+            .into_iter()
+            .filter_map(|(_, entity)| {
+                if entity.kind != NpcKind::Player
+                    || entity.dw_id == 0
+                    || Some(entity.dw_id) == local_dw_id
+                {
+                    return None;
+                }
+                let name = if entity.name.is_empty() {
+                    format!("#{}", entity.dw_id)
+                } else {
+                    entity.name.clone()
+                };
+                Some(jx2_social::NearbyPlayerView {
+                    dw_id: entity.dw_id,
+                    name,
+                })
+            })
+            .collect();
+        nearby_players.sort_by_key(|player| player.dw_id);
+
+        jx2_social::PartyPanelView {
+            role,
+            leader_id,
+            loot_mode,
+            members,
+            nearby_players,
+            pending_invites: self.party.pending_invites().to_vec(),
+            pending_applies: self.party.pending_applies().to_vec(),
+            reject_invites: self.party.reject_invites(),
+            team_flag_0x40: self.party.team_flag_0x40(),
+            last_notice: self.party.last_notice().cloned(),
+        }
+    }
+
+    /// Validates a party action against authoritative roster/PK guards and queues `C2S 0x2a`.
+    pub fn request_party_action(
+        &mut self,
+        action: jx2_social::PartyActionRequest,
+    ) -> Result<C2sTeamCmd, jx2_social::PartyActionError> {
+        use jx2_social::{PartyActionError, PartyActionRequest};
+
+        let Some(local_entity) = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+        else {
+            return Err(PartyActionError::RosterUnavailable);
+        };
+        let local_dw_id = local_entity.dw_id;
+        let local_flags = local_entity.entity_flags;
+
+        let (active, leader_id, slot_dw_ids) = match self.sim.world.local_team_state() {
+            LocalTeamState::Owned {
+                owner_dw_id,
+                authority: TeamRosterAuthority::Authoritative,
+                active,
+                leader_id,
+                slots,
+                ..
+            } if *owner_dw_id == local_dw_id => {
+                let ids: [u32; MAX_TEAM_MEMBERS] = std::array::from_fn(|i| slots[i].dw_id);
+                let has_members = ids.iter().any(|&dw_id| dw_id != 0);
+                (*active && has_members, *leader_id, ids)
+            }
+            _ => return Err(PartyActionError::RosterUnavailable),
+        };
+        let is_leader = active && leader_id == local_dw_id;
+
+        let cmd = match action {
+            PartyActionRequest::CreateTeam => {
+                if active || (local_flags & NPC_FLAG_TEAM_CREATE_BLOCKED) != 0 {
+                    return Err(PartyActionError::CreateBlocked);
+                }
+                match self.sim.world.local_pk_relation_view() {
+                    LocalPkRelationView::Unavailable => {
+                        return Err(PartyActionError::RosterUnavailable);
+                    }
+                    LocalPkRelationView::Authoritative { enmity_state, .. }
+                        if enmity_state != 0 =>
+                    {
+                        return Err(PartyActionError::CreateBlocked);
+                    }
+                    LocalPkRelationView::Authoritative { .. } => C2sTeamCmd::create_team(),
+                }
+            }
+            PartyActionRequest::DismissTeam => {
+                if !is_leader {
+                    return Err(PartyActionError::NotLeader);
+                }
+                C2sTeamCmd::dismiss_team()
+            }
+            PartyActionRequest::LeaveTeam => {
+                if !active {
+                    return Err(PartyActionError::NotInParty);
+                }
+                C2sTeamCmd::leave_team()
+            }
+            PartyActionRequest::InvitePlayer { target_dw_id } => {
+                if !is_leader {
+                    return Err(PartyActionError::NotLeader);
+                }
+                if target_dw_id == 0 || target_dw_id == local_dw_id {
+                    return Err(PartyActionError::InvalidTarget);
+                }
+                C2sTeamCmd::invite_player(target_dw_id as i32)
+            }
+            PartyActionRequest::ApplyJoin { leader_dw_id } => {
+                if active {
+                    return Err(PartyActionError::AlreadyInParty);
+                }
+                if leader_dw_id == 0 || leader_dw_id == local_dw_id {
+                    return Err(PartyActionError::InvalidTarget);
+                }
+                C2sTeamCmd::apply_to_team(leader_dw_id as i32)
+            }
+            PartyActionRequest::ReplyInvite {
+                inviter_dw_id,
+                accept,
+            } => {
+                if active {
+                    return Err(PartyActionError::AlreadyInParty);
+                }
+                if inviter_dw_id == 0 || inviter_dw_id == local_dw_id {
+                    return Err(PartyActionError::InvalidTarget);
+                }
+                self.party.consume_invite(inviter_dw_id);
+                C2sTeamCmd::reply_invite(inviter_dw_id as i32, accept)
+            }
+            PartyActionRequest::ReplyApply {
+                applicant_dw_id,
+                accept,
+            } => {
+                if !is_leader {
+                    return Err(PartyActionError::NotLeader);
+                }
+                if applicant_dw_id == 0 || applicant_dw_id == local_dw_id {
+                    return Err(PartyActionError::InvalidTarget);
+                }
+                self.party.consume_apply(applicant_dw_id);
+                C2sTeamCmd::reply_apply(applicant_dw_id as i32, accept)
+            }
+            PartyActionRequest::KickMember { member_dw_id } => {
+                if !is_leader {
+                    return Err(PartyActionError::NotLeader);
+                }
+                if member_dw_id == 0
+                    || member_dw_id == local_dw_id
+                    || !slot_dw_ids.contains(&member_dw_id)
+                {
+                    return Err(PartyActionError::InvalidTarget);
+                }
+                C2sTeamCmd::kick_member(member_dw_id as i32)
+            }
+            PartyActionRequest::TransferLeader { member_dw_id } => {
+                if !is_leader {
+                    return Err(PartyActionError::NotLeader);
+                }
+                if member_dw_id == 0
+                    || member_dw_id == local_dw_id
+                    || !slot_dw_ids.contains(&member_dw_id)
+                {
+                    return Err(PartyActionError::InvalidTarget);
+                }
+                C2sTeamCmd::transfer_leader(member_dw_id as i32)
+            }
+            PartyActionRequest::SetLootMode { mode } => {
+                if !is_leader {
+                    return Err(PartyActionError::NotLeader);
+                }
+                if mode > 3 {
+                    return Err(PartyActionError::InvalidLootMode);
+                }
+                C2sTeamCmd::set_loot_mode(mode)
+            }
+            PartyActionRequest::SetRejectInvite { reject } => {
+                self.party.set_reject_invites(reject);
+                C2sTeamCmd::set_reject_invite(reject)
+            }
+            PartyActionRequest::SetTeamFlag0x40 { enabled } => {
+                self.party.set_team_flag_0x40(enabled);
+                C2sTeamCmd::set_team_flag_0x40(enabled)
+            }
+        };
+
+        self.outbound_packets.push(ClientPacket::Team(cmd));
+        Ok(cmd)
     }
 
     /// Reads server-effective damage from the bound local player (0x00415559, 0x005096b1).
@@ -484,6 +766,15 @@ impl GameSession {
                 self.chat.apply_tong_handler(p);
                 true
             }
+            ServerPacket::TeamSync(p) => {
+                let pre = self.team_sync_snapshot();
+                let applied = self.sim.apply_decoded_server_packet(&packet);
+                let post = self.team_sync_snapshot();
+                if let Ok(ev) = p.decode_event() {
+                    self.apply_party_team_sync_event(&ev, &pre, &post);
+                }
+                applied
+            }
             _ => self.sim.apply_decoded_server_packet(&packet),
         };
 
@@ -508,21 +799,29 @@ impl GameSession {
                 self.reset_session_combat_state();
                 self.quest.clear();
                 self.chat.clear();
+                self.party.reset();
             }
         }
         if let ServerPacket::PlayerNormalSync(p) = &packet {
             if after_local_dw_id == Some(p.player_id) {
-                let synced_name = self
+                if let Some(entity) = self
                     .sim
                     .world
                     .local_player
                     .and_then(|k| self.sim.world.get(k))
-                    .map(|entity| entity.name.as_str())
-                    .filter(|name| !name.is_empty())
-                    .or_else(|| (!p.name.is_empty()).then_some(p.name.as_str()))
-                    .map(str::to_string);
-                if let Some(name) = synced_name {
-                    self.chat.set_local_player_name(Some(name));
+                {
+                    if !entity.name.is_empty() {
+                        self.chat.set_local_player_name(Some(entity.name.clone()));
+                    } else if !p.name.is_empty() {
+                        self.chat.set_local_player_name(Some(p.name.clone()));
+                    }
+                    self.party.set_reject_invites(
+                        (entity.entity_flags & NPC_FLAG_REJECT_PARTY_INVITES) != 0,
+                    );
+                    self.party
+                        .set_team_flag_0x40((entity.entity_flags & NPC_FLAG_TEAM_FLAG_0X40) != 0);
+                } else if !p.name.is_empty() {
+                    self.chat.set_local_player_name(Some(p.name.clone()));
                 }
             }
         }
@@ -1417,5 +1716,135 @@ impl GameSession {
             }
         }
         decision
+    }
+
+    fn team_sync_snapshot(&self) -> TeamSyncSnapshot {
+        let bound_dw_id =
+            self.sim
+                .world
+                .local_player
+                .and_then(|key| match self.sim.world.counterpart_for(key) {
+                    CounterpartLookup::Bound(cp) => Some(cp.dw_id),
+                    _ => None,
+                });
+        match (bound_dw_id, self.sim.world.local_team_state()) {
+            (
+                Some(local_id),
+                LocalTeamState::Owned {
+                    owner_dw_id,
+                    authority,
+                    active,
+                    leader_id,
+                    loot_mode,
+                    slots,
+                },
+            ) if *owner_dw_id == local_id => {
+                let slot_dw_ids: [u32; MAX_TEAM_MEMBERS] = std::array::from_fn(|i| slots[i].dw_id);
+                let member_count = slot_dw_ids.iter().filter(|&&id| id != 0).count();
+                TeamSyncSnapshot {
+                    bound_dw_id: Some(local_id),
+                    authoritative: *authority == TeamRosterAuthority::Authoritative,
+                    active: *active,
+                    leader_id: *leader_id,
+                    loot_mode: *loot_mode,
+                    slot_dw_ids,
+                    member_count,
+                }
+            }
+            _ => TeamSyncSnapshot {
+                bound_dw_id,
+                authoritative: false,
+                active: false,
+                leader_id: 0,
+                loot_mode: 0,
+                slot_dw_ids: [0; MAX_TEAM_MEMBERS],
+                member_count: 0,
+            },
+        }
+    }
+
+    fn apply_party_team_sync_event(
+        &mut self,
+        ev: &S2cTeamSyncEvent,
+        pre: &TeamSyncSnapshot,
+        post: &TeamSyncSnapshot,
+    ) {
+        let Some(local_dw_id) = post.bound_dw_id else {
+            return;
+        };
+        let same_bound_owner = pre.bound_dw_id == Some(local_dw_id);
+        let should_apply = match ev {
+            S2cTeamSyncEvent::CreateTeam => {
+                same_bound_owner && !pre.active && post.active && post.authoritative
+            }
+            S2cTeamSyncEvent::DisbandTeam => {
+                same_bound_owner
+                    && (pre.active || pre.member_count > 0 || !pre.authoritative)
+                    && !post.active
+                    && post.authoritative
+            }
+            S2cTeamSyncEvent::AddMember { member_dw_id, .. } => {
+                same_bound_owner
+                    && pre.authoritative
+                    && pre.active
+                    && post.authoritative
+                    && post.active
+                    && *member_dw_id != 0
+                    && !pre.slot_dw_ids.contains(member_dw_id)
+                    && post.slot_dw_ids.contains(member_dw_id)
+            }
+            S2cTeamSyncEvent::RemoveMember { .. } => {
+                same_bound_owner
+                    && pre.authoritative
+                    && pre.active
+                    && (post.active != pre.active
+                        || post.leader_id != pre.leader_id
+                        || post.slot_dw_ids != pre.slot_dw_ids)
+            }
+            S2cTeamSyncEvent::FullSnapshot { .. } => {
+                same_bound_owner
+                    && post.active
+                    && (!pre.active
+                        || !pre.authoritative
+                        || post.leader_id != pre.leader_id
+                        || post.loot_mode != pre.loot_mode
+                        || post.slot_dw_ids != pre.slot_dw_ids)
+            }
+            S2cTeamSyncEvent::LeaderChanged { .. } => {
+                same_bound_owner
+                    && pre.authoritative
+                    && post.authoritative
+                    && post.active
+                    && post.leader_id != pre.leader_id
+            }
+            S2cTeamSyncEvent::LootModeSync { .. } => {
+                same_bound_owner
+                    && pre.authoritative
+                    && post.authoritative
+                    && post.active
+                    && post.loot_mode != pre.loot_mode
+            }
+            S2cTeamSyncEvent::ApplyReceived { .. } => {
+                post.authoritative
+                    && post.active
+                    && post.member_count > 0
+                    && post.leader_id == local_dw_id
+            }
+            S2cTeamSyncEvent::InviteReceived { .. }
+            | S2cTeamSyncEvent::JoinedNotice { .. }
+            | S2cTeamSyncEvent::RejectedNoticeA { .. }
+            | S2cTeamSyncEvent::RejectedNoticeB { .. } => true,
+            S2cTeamSyncEvent::MemberPosSync { .. } | S2cTeamSyncEvent::MemberAttrSync { .. } => {
+                false
+            }
+        };
+        if should_apply {
+            self.party.on_team_sync_event(ev, local_dw_id);
+            if matches!(ev, S2cTeamSyncEvent::RemoveMember { .. })
+                && (!post.active || post.member_count == 0)
+            {
+                self.party.clear_applies();
+            }
+        }
     }
 }
