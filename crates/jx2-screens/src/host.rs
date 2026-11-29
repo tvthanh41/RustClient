@@ -3,6 +3,7 @@ mod guild;
 mod party;
 mod quest_log;
 mod skill_screen;
+mod trade;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -27,11 +28,11 @@ use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::{
     CombatAction, CombatInputRouter, GameSession, ItemSessionSetupError, ShortcutProfile,
-    SCREEN_ID_PARTY,
+    TradeError, TradeStage, SCREEN_ID_PARTY, TRADE_GRID_HEIGHT, TRADE_GRID_WIDTH,
 };
 use jx2_item::{
     default_profile_rooms, EquipRequirements, EquipmentSlot, ItemAttributeTables, EQUIP_SLOT_COUNT,
-    ROOM_BAG,
+    ROOM_BAG, ROOM_TRADE_SELF,
 };
 use jx2_protocol::bishop::BishopEnterGameInfo;
 use jx2_protocol::ProtocolDispatcher;
@@ -175,6 +176,8 @@ pub fn world_item_layouts() -> Vec<LayoutDoc> {
         chat::chat_panel_layout(),
         party::party_panel_layout(),
         guild::guild_panel_layout(),
+        trade::trade_panel_layout(),
+        trade::trade_invite_layout(),
     ]
 }
 
@@ -189,6 +192,8 @@ struct WorldItems {
     chat_ui: chat::ChatUiState,
     party_ui: party::PartyUiState,
     guild_ui: guild::GuildUiState,
+    trade_ui: trade::TradeUiState,
+    last_tick_ms: Option<u32>,
     world_map: crate::world_map::WorldMapOverlay,
 }
 
@@ -438,9 +443,32 @@ impl ScreenHost {
             chat_ui: chat::ChatUiState::default(),
             party_ui: party::PartyUiState::default(),
             guild_ui: guild::GuildUiState::default(),
+            trade_ui: trade::TradeUiState::default(),
+            last_tick_ms: None,
             world_map: crate::world_map::WorldMapOverlay::default(),
         });
         Ok(())
+    }
+
+    pub fn request_trade_with_target(&mut self, target_dw_id: u32) -> Result<(), TradeError> {
+        let Some(world) = self.world.as_mut() else {
+            return Err(TradeError::Disconnected);
+        };
+        if !self.game_transport.is_connected() {
+            world.trade_ui.status_banner =
+                Some(trade::format_trade_error(TradeError::Disconnected));
+            return Err(TradeError::Disconnected);
+        }
+        match world.session.request_trade(target_dw_id) {
+            Ok(_) => {
+                world.trade_ui.status_banner = None;
+                Ok(())
+            }
+            Err(err) => {
+                world.trade_ui.status_banner = Some(trade::format_trade_error(err));
+                Err(err)
+            }
+        }
     }
 
     pub fn toggle_guild_panel(&mut self) -> bool {
@@ -974,6 +1002,7 @@ impl ScreenHost {
             result
         };
 
+        let mut pending_trade_invite: Option<u32> = None;
         if let Some(world) = self.world.as_mut() {
             if fresh_escape
                 && !result.consumed
@@ -1156,6 +1185,24 @@ impl ScreenHost {
             {
                 world.guild_ui = guild::GuildUiState::default();
             }
+            if result.closed == Some(trade::TRADE_PANEL_HASH) {
+                if self.game_transport.is_connected() {
+                    let _ = world.session.trade_cancel();
+                    world.trade_ui = trade::TradeUiState::default();
+                } else {
+                    world.trade_ui = trade::TradeUiState::default();
+                    world.trade_ui.dismissed_screen_hash = Some(trade::TRADE_PANEL_HASH);
+                }
+            }
+            if result.closed == Some(trade::TRADE_INVITE_HASH) {
+                if self.game_transport.is_connected() {
+                    let _ = world.session.reply_trade(false);
+                    world.trade_ui = trade::TradeUiState::default();
+                } else {
+                    world.trade_ui = trade::TradeUiState::default();
+                    world.trade_ui.dismissed_screen_hash = Some(trade::TRADE_INVITE_HASH);
+                }
+            }
             if let InputEvent::MouseWheel { delta_y, .. } = event {
                 if skill_screen::handle_f5_scroll(
                     &self.shell,
@@ -1262,18 +1309,97 @@ impl ScreenHost {
                                         self.last_cursor,
                                         &mut world.party_ui,
                                     ) {
-                                        if let party::PartyClickOutcome::Action(req) = outcome {
+                                        match outcome {
+                                            party::PartyClickOutcome::Consumed => {}
+                                            party::PartyClickOutcome::Action(req) => {
+                                                if !self.game_transport.is_connected() {
+                                                    world.party_ui.status_banner = Some(
+                                                        party::format_party_error(
+                                                            jx2_social::PartyActionError::Disconnected,
+                                                        ),
+                                                    );
+                                                } else {
+                                                    match world.session.request_party_action(req) {
+                                                        Ok(_) => {
+                                                            world.party_ui.status_banner = None
+                                                        }
+                                                        Err(err) => {
+                                                            world.party_ui.status_banner = Some(
+                                                                party::format_party_error(err),
+                                                            );
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            party::PartyClickOutcome::InviteTrade(target_dw_id) => {
+                                                pending_trade_invite = Some(target_dw_id);
+                                            }
+                                        }
+                                        result.consumed = true;
+                                        result.redraw = true;
+                                    } else if let Some(outcome) = {
+                                        let trade_view = world.session.trade_view();
+                                        trade::handle_trade_invite_click(
+                                            &self.shell,
+                                            &trade_view,
+                                            self.last_cursor,
+                                        )
+                                        .or_else(|| {
+                                            trade::handle_trade_click(
+                                                &self.shell,
+                                                &trade_view,
+                                                self.last_cursor,
+                                                &mut world.trade_ui,
+                                            )
+                                        })
+                                    } {
+                                        if let trade::TradeClickOutcome::Action(action) = outcome {
                                             if !self.game_transport.is_connected() {
-                                                world.party_ui.status_banner =
-                                                    Some(party::format_party_error(
-                                                        jx2_social::PartyActionError::Disconnected,
+                                                world.trade_ui.status_banner =
+                                                    Some(trade::format_trade_error(
+                                                        TradeError::Disconnected,
                                                     ));
                                             } else {
-                                                match world.session.request_party_action(req) {
-                                                    Ok(_) => world.party_ui.status_banner = None,
+                                                let action_res = match action {
+                                                    trade::TradeAction::ReplyInvite(accept) => {
+                                                        world
+                                                            .session
+                                                            .reply_trade(accept)
+                                                            .map(|_| ())
+                                                    }
+                                                    trade::TradeAction::OfferBagItem => {
+                                                        offer_bag_item_to_trade(&mut world.session)
+                                                    }
+                                                    trade::TradeAction::GetItem(x, y) => world
+                                                        .session
+                                                        .trade_get_item(x, y)
+                                                        .map(|_| ()),
+                                                    trade::TradeAction::SetSilver(amount) => world
+                                                        .session
+                                                        .trade_set_silver(amount)
+                                                        .map(|_| ()),
+                                                    trade::TradeAction::Lock => {
+                                                        world.session.trade_lock().map(|_| ())
+                                                    }
+                                                    trade::TradeAction::Confirm => {
+                                                        world.session.trade_confirm().map(|_| ())
+                                                    }
+                                                    trade::TradeAction::Cancel => {
+                                                        world.session.trade_cancel().map(|_| ())
+                                                    }
+                                                };
+                                                match action_res {
+                                                    Ok(()) => {
+                                                        world.trade_ui.status_banner = None;
+                                                        sync_trade_panels_inner(
+                                                            &mut self.shell,
+                                                            world,
+                                                            true,
+                                                        );
+                                                    }
                                                     Err(err) => {
-                                                        world.party_ui.status_banner =
-                                                            Some(party::format_party_error(err));
+                                                        world.trade_ui.status_banner =
+                                                            Some(trade::format_trade_error(err));
                                                     }
                                                 }
                                             }
@@ -1420,6 +1546,13 @@ impl ScreenHost {
             }
         }
 
+        if let Some(target_dw_id) = pending_trade_invite {
+            let trade_res = self.request_trade_with_target(target_dw_id);
+            if let Some(world) = self.world.as_mut() {
+                world.party_ui.status_banner = trade_res.err().map(trade::format_trade_error);
+            }
+        }
+
         self.handle_system_and_options_actions(&mut result);
 
         if fresh_escape
@@ -1560,6 +1693,13 @@ impl ScreenHost {
 
     pub fn tick(&mut self, now_ms: u32) {
         let _ = self.shell.tick(now_ms);
+        if let Some(world) = self.world.as_mut() {
+            let dt_ms = match world.last_tick_ms.replace(now_ms) {
+                Some(prev) => u64::from(now_ms.saturating_sub(prev)),
+                None => 0,
+            };
+            world.session.advance_clock_ms(dt_ms);
+        }
         if let Some(login) = self.login.as_mut() {
             let events = login.bishop.poll();
             if !events.is_empty() {
@@ -1757,7 +1897,9 @@ impl ScreenHost {
             }
         }
 
-        if let Some(world) = self.world.as_ref() {
+        let trade_connected = self.game_transport.is_connected();
+        if let Some(world) = self.world.as_mut() {
+            sync_trade_panels_inner(&mut self.shell, world, trade_connected);
             guild::sync_guild_edit_visibility(
                 &mut self.shell,
                 matches!(
@@ -1788,6 +1930,12 @@ impl ScreenHost {
                 .iter()
                 .any(|s| s.hash == guild::GUILD_PANEL_HASH)
                 .then(|| world.session.guild_view());
+            let trade_view = self
+                .shell
+                .screens()
+                .iter()
+                .any(|s| s.hash == trade::TRADE_PANEL_HASH || s.hash == trade::TRADE_INVITE_HASH)
+                .then(|| world.session.trade_view());
             let shell_list = world.controller.draw_list_with_screen_overlay(
                 &self.shell,
                 &world.session,
@@ -1831,6 +1979,26 @@ impl ScreenHost {
                                 viewport,
                                 guild_view,
                                 &world.guild_ui,
+                            );
+                        }
+                    } else if screen.hash == trade::TRADE_PANEL_HASH {
+                        if let Some(trade_view) = trade_view.as_ref() {
+                            trade::draw_trade_overlay(
+                                screen,
+                                part,
+                                viewport,
+                                trade_view,
+                                &world.trade_ui,
+                            );
+                        }
+                    } else if screen.hash == trade::TRADE_INVITE_HASH {
+                        if let Some(trade_view) = trade_view.as_ref() {
+                            trade::draw_trade_invite_overlay(
+                                screen,
+                                part,
+                                viewport,
+                                trade_view,
+                                &world.trade_ui,
                             );
                         }
                     } else if screen.hash == OPTIONS_SCREEN_HASH {
@@ -1985,4 +2153,115 @@ pub fn startup_fonts() -> Result<FontSet, TextError> {
 
     let font = AsfFont::parse(&bytes, AsfAlphaMode::Binarize)?;
     Ok(FontSet::from_fonts(vec![font]))
+}
+
+fn close_screen_by_hash(shell: &mut DawnUiShell, hash: u32) -> bool {
+    let ids: Vec<_> = shell
+        .screens()
+        .iter()
+        .filter(|s| s.hash == hash)
+        .map(|s| s.id)
+        .collect();
+    let mut closed = false;
+    for id in ids {
+        closed |= shell.close(id).is_some();
+    }
+    closed
+}
+
+fn sync_trade_panels_inner(shell: &mut DawnUiShell, world: &mut WorldItems, is_connected: bool) {
+    if is_connected {
+        world.trade_ui.dismissed_screen_hash = None;
+    }
+    let view = world.session.trade_view();
+    let has_invite = shell
+        .screens()
+        .iter()
+        .any(|s| s.hash == trade::TRADE_INVITE_HASH);
+    let has_panel = shell
+        .screens()
+        .iter()
+        .any(|s| s.hash == trade::TRADE_PANEL_HASH);
+    match view.stage {
+        TradeStage::InvitePrompt { .. } => {
+            if has_panel {
+                let _ = close_screen_by_hash(shell, trade::TRADE_PANEL_HASH);
+            }
+            if world.trade_ui.dismissed_screen_hash == Some(trade::TRADE_PANEL_HASH) {
+                world.trade_ui.dismissed_screen_hash = None;
+            }
+            if !has_invite && world.trade_ui.dismissed_screen_hash != Some(trade::TRADE_INVITE_HASH)
+            {
+                let _ = shell.open(trade::TRADE_INVITE_HASH);
+            }
+        }
+        TradeStage::Active { .. } => {
+            if has_invite {
+                let _ = close_screen_by_hash(shell, trade::TRADE_INVITE_HASH);
+            }
+            if world.trade_ui.dismissed_screen_hash == Some(trade::TRADE_INVITE_HASH) {
+                world.trade_ui.dismissed_screen_hash = None;
+            }
+            if !has_panel && world.trade_ui.dismissed_screen_hash != Some(trade::TRADE_PANEL_HASH) {
+                let _ = shell.open(trade::TRADE_PANEL_HASH);
+            }
+            world.trade_ui.sync_from_view(&view);
+        }
+        TradeStage::Idle | TradeStage::InviteSent { .. } => {
+            if has_invite {
+                let _ = close_screen_by_hash(shell, trade::TRADE_INVITE_HASH);
+            }
+            if has_panel {
+                let _ = close_screen_by_hash(shell, trade::TRADE_PANEL_HASH);
+            }
+            if has_invite || has_panel || world.trade_ui.dismissed_screen_hash.is_some() {
+                world.trade_ui = trade::TradeUiState::default();
+            }
+        }
+    }
+}
+
+fn offer_bag_item_to_trade(session: &mut GameSession) -> Result<(), TradeError> {
+    let view = session.trade_view();
+    let inv = session.inventory().ok_or(TradeError::ItemsNotConfigured)?;
+    let bag = inv
+        .room_view(ROOM_BAG)
+        .ok_or(TradeError::ItemsNotConfigured)?;
+    let (bag_x, bag_y) = bag
+        .cells
+        .iter()
+        .enumerate()
+        .find_map(|(idx, cell)| {
+            let placed = cell.as_ref()?;
+            if view.self_items.iter().any(|e| e.item.id == placed.item.id) {
+                return None;
+            }
+            let x = (idx % usize::from(bag.width)) as u8;
+            let y = (idx / usize::from(bag.width)) as u8;
+            Some((x, y))
+        })
+        .ok_or(TradeError::ItemNotFound)?;
+
+    let trade_room = inv
+        .room_view(ROOM_TRADE_SELF)
+        .ok_or(TradeError::ItemsNotConfigured)?;
+    let mut free_cell = None;
+    'outer: for y in 0..TRADE_GRID_HEIGHT {
+        for x in 0..TRADE_GRID_WIDTH {
+            let room_free = trade_room
+                .cells
+                .get(usize::from(y) * usize::from(trade_room.width) + usize::from(x))
+                .copied()
+                .flatten()
+                .is_none();
+            let offer_free = !view.self_items.iter().any(|e| e.x == x && e.y == y);
+            if room_free && offer_free {
+                free_cell = Some((x, y));
+                break 'outer;
+            }
+        }
+    }
+    let (dst_x, dst_y) = free_cell.ok_or(TradeError::SlotOccupied)?;
+    session.trade_put_item(bag_x, bag_y, dst_x, dst_y)?;
+    Ok(())
 }
