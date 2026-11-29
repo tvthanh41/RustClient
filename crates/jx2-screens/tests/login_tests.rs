@@ -383,6 +383,10 @@ fn sign_in_failure_can_retry_on_the_selected_realm() {
 
     let ok_status = poll_until_status(&mut host, Duration::from_secs(3), |s| s == "AUTHENTICATED");
     assert_eq!(ok_status, "AUTHENTICATED");
+    assert!(
+        is_submit_disabled(&host),
+        "sign-in must stay locked while the role list loads"
+    );
 
     // 4. Read temp_config_path from disk -> assert [login] contains last_realm_id=r2,
     //    file contains neither "secret123" nor its MD5 hash, and fresh ScreenHost reloads r2.

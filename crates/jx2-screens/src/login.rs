@@ -225,7 +225,6 @@ impl LoginScreen {
     }
 
     pub fn on_auth_verified(&mut self) {
-        self.pending = false;
         self.status = "AUTHENTICATED".into();
     }
 }

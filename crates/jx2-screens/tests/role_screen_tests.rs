@@ -112,6 +112,26 @@ where
     addr
 }
 
+fn spawn_verify_then_close_peer(rt: &Runtime) -> SocketAddr {
+    spawn_peer(rt, |mut stream| async move {
+        if send_handshake(&mut stream).await.is_err() {
+            return;
+        }
+        let mut framer = PacketFramer::new(FramerMode::WithIdentify4);
+        let login_payload = read_next_c2s_frame(&mut stream, &mut framer)
+            .await
+            .expect("login request");
+        let _ = BishopLoginRequest::decode(&login_payload).expect("valid login");
+
+        let verify = build_verify_result(BISHOP_LOGIN_SUCCESS, "thanh");
+        let verify_frame =
+            encode_frame(FramerMode::Standard4, None, &verify).expect("encode verify");
+        stream.write_all(&verify_frame).await.expect("write verify");
+        stream.flush().await.expect("flush verify");
+        let _ = stream.shutdown().await;
+    })
+}
+
 enum EnterReply {
     ObserveOnly,
     CloseEof,
@@ -333,6 +353,14 @@ fn is_login_submit_disabled(host: &ScreenHost) -> bool {
         .contains(WidgetFlags::DISABLED)
 }
 
+fn submit_sign_in(host: &mut ScreenHost, metrics: &FontMetrics<'_>) {
+    let _ = click_at(host, 400.0, 241.0, 10, metrics);
+    type_text(host, "thanh", 15, metrics);
+    let _ = click_at(host, 400.0, 281.0, 20, metrics);
+    type_text(host, "secret123", 25, metrics);
+    let _ = click_at(host, 306.0, 328.0, 30, metrics);
+}
+
 fn login_to_role_select(addr: SocketAddr, metrics: &FontMetrics<'_>) -> ScreenHost {
     let realms = vec![RealmEntry {
         id: "r1".to_string(),
@@ -342,11 +370,7 @@ fn login_to_role_select(addr: SocketAddr, metrics: &FontMetrics<'_>) -> ScreenHo
     let mut host = ScreenHost::with_login((800, 600), realms, None).expect("with_login");
     assert!(has_screen(&host, LOGIN_SCREEN_HASH));
 
-    let _ = click_at(&mut host, 400.0, 241.0, 10, metrics);
-    type_text(&mut host, "thanh", 15, metrics);
-    let _ = click_at(&mut host, 400.0, 281.0, 20, metrics);
-    type_text(&mut host, "secret123", 25, metrics);
-    let _ = click_at(&mut host, 306.0, 328.0, 30, metrics);
+    submit_sign_in(&mut host, metrics);
 
     let deadline = Instant::now() + Duration::from_secs(3);
     let mut now_ms = 50u32;
@@ -891,5 +915,48 @@ fn role_select_clears_status_after_disconnect_and_reauth() {
         role_status_text(&host),
         "",
         "ROLE_SELECT_HASH StatusText must not retain stale disconnect error after re-auth"
+    );
+}
+
+#[test]
+fn role_list_failure_unlocks_sign_in() {
+    let rt = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("peer runtime");
+    let fonts = startup_fonts().expect("startup_fonts");
+    let metrics = FontMetrics::new(&fonts);
+    let addr = spawn_verify_then_close_peer(&rt);
+
+    let realms = vec![RealmEntry {
+        id: "r1".to_string(),
+        name: "TEST REALM".to_string(),
+        addr,
+    }];
+    let mut host = ScreenHost::with_login((800, 600), realms, None).expect("with_login");
+    submit_sign_in(&mut host, &metrics);
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut now_ms = 50u32;
+    loop {
+        host.tick(now_ms);
+        let status = login_widget_text(&host, "StatusText");
+        if status != "AUTHENTICATED" && status != "SIGNING IN..." {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for role-list failure status, last status: {status}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+        now_ms = now_ms.saturating_add(16);
+    }
+
+    assert!(has_screen(&host, LOGIN_SCREEN_HASH));
+    assert!(!has_screen(&host, ROLE_SELECT_HASH));
+    assert!(
+        !is_login_submit_disabled(&host),
+        "SubmitBtn must unlock when role list fails after AuthVerified"
     );
 }

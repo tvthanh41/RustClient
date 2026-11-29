@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 27 | 13 | 0 | 14 |
+| 27 | 14 | 0 | 13 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -19,7 +19,7 @@
 | [TASK-15-11](Task-15-11.md) | Add Bishop role selection and EnterGame flow | [x] Completed | [TASK-15-10](Task-15-10.md) |
 | [TASK-15-11-01](Task-15-11-01.md) | Fit every decodable role row inside the role-select panel | [x] Completed | [TASK-15-11](Task-15-11.md) |
 | [TASK-15-11-02](Task-15-11-02.md) | Return to sign-in when the Bishop link is lost on role select | [x] Completed | [TASK-15-11-01](Task-15-11-01.md) |
-| [TASK-15-11-03](Task-15-11-03.md) | Keep sign-in locked while the role list is loading | [ ] Planned | [TASK-15-11-02](Task-15-11-02.md) |
+| [TASK-15-11-03](Task-15-11-03.md) | Keep sign-in locked while the role list is loading | [x] Completed | [TASK-15-11-02](Task-15-11-02.md) |
 | [TASK-15-12-01](Task-15-12-01.md) | Implement 2021 GameServer async transport (`GameServerTransport`) | [ ] Planned | [TASK-15-11](Task-15-11.md) |
 | [TASK-15-12-02](Task-15-12-02.md) | Wire GameServer world handoff, packet pump, and `main.rs` bootstrap | [ ] Planned | [TASK-15-12-01](Task-15-12-01.md), [TASK-15-11-03](Task-15-11-03.md) |
 | [TASK-15-13](Task-15-13.md) | Create a role through the verified Bishop request | [ ] Planned | [TASK-15-12-02](Task-15-12-02.md) |
