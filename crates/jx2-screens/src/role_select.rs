@@ -430,7 +430,7 @@ impl RoleSelectScreen {
     }
 }
 
-fn prepend_panel_background(
+pub(crate) fn prepend_panel_background(
     screen: &OpenScreen,
     part: &mut DrawList,
     viewport: (i32, i32),

@@ -9,6 +9,7 @@ description = "Headless screen host and KUi screens for JX2 Client"
 [dependencies]
 bytes = "1"
 jx2-app = { path = "../jx2-app" }
+jx2-audio = { path = "../jx2-audio" }
 jx2-item = { path = "../jx2-item" }
 jx2-net = { path = "../jx2-net" }
 jx2-protocol = { path = "../jx2-protocol" }
