@@ -22,6 +22,7 @@ use crate::opcode::{validate_c2s_frame, validate_s2c_frame, C2sOpcode, S2cOpcode
 use crate::player::{
     C2sPlayerAddProperty, S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerNormalSync,
 };
+use crate::quest::{S2cGTaskStateSync, S2cSyncTaskValue};
 use crate::social::{
     C2sNotifyEnvelope, C2sPlayerSelectResult, C2sTeamCmd, S2cPlayerShowChat, S2cTeamSync,
 };
@@ -85,6 +86,8 @@ pub enum ServerPacket {
     MissileRemove(S2cMissileRemove),
     CombatStatus(S2cCombatStatus),
     CombatFeedback(S2cCombatFeedback),
+    SyncTaskValue(S2cSyncTaskValue),
+    GTaskStateSync(S2cGTaskStateSync),
     /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
     RawUnknown {
         opcode: u8,
@@ -130,6 +133,8 @@ impl ServerPacket {
             Self::MissileRemove(p) => p.opcode(),
             Self::CombatStatus(p) => p.opcode(),
             Self::CombatFeedback(p) => p.opcode(),
+            Self::SyncTaskValue(p) => p.opcode(),
+            Self::GTaskStateSync(p) => p.opcode(),
             Self::RawUnknown { opcode, .. } => *opcode,
         }
     }
@@ -184,6 +189,8 @@ impl EncodePacket for ServerPacket {
             Self::MissileRemove(p) => p.encode(writer),
             Self::CombatStatus(p) => p.encode(writer),
             Self::CombatFeedback(p) => p.encode(writer),
+            Self::SyncTaskValue(p) => p.encode(writer),
+            Self::GTaskStateSync(p) => p.encode(writer),
             Self::RawUnknown { opcode, payload } => {
                 writer.write_u8(*opcode);
                 writer.write_bytes(payload);
@@ -331,6 +338,8 @@ impl ProtocolDispatcher {
             Ok(S2cOpcode::PlayerAttrSyncLong) => S2cPlayerAttr2Sync::decode(&mut reader).map(|p| {
                 if p.sub_type == S2cItemMoved::SUB_TYPE {
                     ServerPacket::ItemMoved(S2cItemMoved::from_packed(p.val1 as u32, p.val2 as u32))
+                } else if p.sub_type == S2cGTaskStateSync::SUB_TYPE {
+                    ServerPacket::GTaskStateSync(S2cGTaskStateSync::from_attr2(&p))
                 } else {
                     ServerPacket::PlayerAttr2Sync(p)
                 }
@@ -427,6 +436,9 @@ impl ProtocolDispatcher {
             }
             Ok(S2cOpcode::NpcTongSync) => {
                 S2cNpcTongSync::decode(&mut reader).map(ServerPacket::NpcTongSync)
+            }
+            Ok(S2cOpcode::SyncTaskValue) => {
+                S2cSyncTaskValue::decode(&mut reader).map(ServerPacket::SyncTaskValue)
             }
             Ok(_) => {
                 // Opcode đã đăng ký trong bảng S2cOpcode nhưng chưa có parser cụ thể

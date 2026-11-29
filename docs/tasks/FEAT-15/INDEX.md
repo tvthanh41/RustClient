@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 30 | 20 | 0 | 10 |
+| 30 | 21 | 0 | 9 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -26,7 +26,7 @@
 | [TASK-15-14-01](Task-15-14-01.md) | Add `SettingsSink`, `LiveSettingsSink`, and `OptionsScreen` model | [x] Completed | [TASK-15-13](Task-15-13.md) |
 | [TASK-15-14-02](Task-15-14-02.md) | Wire system menu Options/Exit into `ScreenHost` and `main.rs` | [x] Completed | [TASK-15-14-01](Task-15-14-01.md) |
 | [TASK-15-15](Task-15-15.md) | Establish the F11 quest log contract *(RE)* | [x] Completed | — |
-| [TASK-15-15-01](Task-15-15-01.md) | Decode task-value and GTask-state packets and fix S2C 0x50 framing | [ ] Planned | [TASK-15-15](Task-15-15.md) |
+| [TASK-15-15-01](Task-15-15-01.md) | Decode task-value and GTask-state packets and fix S2C 0x50 framing | [x] Completed | [TASK-15-15](Task-15-15.md) |
 | [TASK-15-15-02](Task-15-15-02.md) | Store quest state in `jx2-quest` and expose `GameSession::quest_log_view` | [ ] Planned | [TASK-15-15-01](Task-15-15-01.md) |
 | [TASK-15-15-03](Task-15-15-03.md) | Open the read-only F11 quest log from the live quest projection | [ ] Planned | [TASK-15-15-02](Task-15-15-02.md) |
 | [TASK-15-16](Task-15-16.md) | Establish the chat panel contract *(RE)* | [ ] Planned | — |

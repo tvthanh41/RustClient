@@ -561,7 +561,8 @@ pub enum S2cOpcode {
     PlayerRankSync = 0x45,
     TongSync = 0x48,
     CombatStatusShort = 0x4d,
-    PlayerPkValueSync = 0x50,
+    SyncTaskValue = 0x50,
+    TaskProgressText = 0x51,
     NotifyBig = 0x55,
     NpcWalkSync = 0x60,
     NpcRunSync = 0x61,
@@ -591,6 +592,7 @@ pub enum S2cOpcode {
     CombatStatusWithTail = 0x82,
     CustomCampPairSync = 0x88,
     NpcCustomCampSync = 0x89,
+    TaskProgressPacked = 0x98,
     PingResponse = 0xe6,
 }
 
@@ -667,7 +669,15 @@ impl S2cOpcode {
             // TODO(FEAT-11-04A): Audit 0x48 payload and enum naming in tong feature.
             Self::TongSync => PacketLengthSpec::Fixed(5),
             Self::CombatStatusShort => PacketLengthSpec::Fixed(7),
-            Self::PlayerPkValueSync => PacketLengthSpec::Fixed(6),
+            // g_nProtocolSize[0x50] = 9 (VA 0x008f76cc); handler 0x004ebe00.
+            Self::SyncTaskValue => PacketLengthSpec::Fixed(9),
+            // Variable (g_nProtocolSize = -1); msg_id 0x21 progress handlers 0x004eb470 / 0x004eb560. Typed decoding: TODO(FEAT-16-04).
+            Self::TaskProgressText | Self::TaskProgressPacked => {
+                PacketLengthSpec::VariableU32AtOffset1 {
+                    min_size: 7,
+                    max_size: 4096,
+                }
+            }
             // Verified in z_unpacked.exe g_nProtocolSize[0x55] = 25 (VA 0x008F76E0); handler 0x4ec6b0.
             // TODO(FEAT-11-04A): Audit 0x55 S2C semantics and rename from NotifyBig.
             Self::NotifyBig => PacketLengthSpec::Fixed(25),
@@ -754,7 +764,8 @@ impl S2cOpcode {
             Self::PlayerRankSync => "S2C_PlayerRankSync",
             Self::TongSync => "S2C_TongSync",
             Self::CombatStatusShort => "S2C_CombatStatusShort",
-            Self::PlayerPkValueSync => "S2C_PlayerPKValueSync",
+            Self::SyncTaskValue => "S2C_SyncTaskValue",
+            Self::TaskProgressText => "S2C_TaskProgressText",
             Self::NotifyBig => "S2C_NotifyBig",
             Self::NpcWalkSync => "S2C_NpcWalkSync",
             Self::NpcRunSync => "S2C_NpcRunSync",
@@ -779,6 +790,7 @@ impl S2cOpcode {
             Self::CombatStatusWithTail => "S2C_CombatStatusWithTail",
             Self::CustomCampPairSync => "S2C_CustomCampPairSync",
             Self::NpcCustomCampSync => "S2C_NpcCustomCampSync",
+            Self::TaskProgressPacked => "S2C_TaskProgressPacked",
             Self::PingResponse => "S2C_PingResponse",
         }
     }
@@ -824,7 +836,8 @@ impl TryFrom<u8> for S2cOpcode {
             0x45 => Ok(Self::PlayerRankSync),
             0x48 => Ok(Self::TongSync),
             0x4d => Ok(Self::CombatStatusShort),
-            0x50 => Ok(Self::PlayerPkValueSync),
+            0x50 => Ok(Self::SyncTaskValue),
+            0x51 => Ok(Self::TaskProgressText),
             0x55 => Ok(Self::NotifyBig),
             0x60 => Ok(Self::NpcWalkSync),
             0x61 => Ok(Self::NpcRunSync),
@@ -849,6 +862,7 @@ impl TryFrom<u8> for S2cOpcode {
             0x82 => Ok(Self::CombatStatusWithTail),
             0x88 => Ok(Self::CustomCampPairSync),
             0x89 => Ok(Self::NpcCustomCampSync),
+            0x98 => Ok(Self::TaskProgressPacked),
             0xe6 => Ok(Self::PingResponse),
             other => Err(ProtocolError::UnknownS2cOpcode(other)),
         }

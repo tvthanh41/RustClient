@@ -15,6 +15,7 @@ pub mod item;
 pub mod npc;
 pub mod opcode;
 pub mod player;
+pub mod quest;
 pub mod social;
 
 pub use bishop::{
@@ -62,6 +63,7 @@ pub use player::{
     C2sPlayerAddProperty, MoneyCandidate, RoleSex, S2cPlayerAttr2Sync, S2cPlayerAttrSync,
     S2cPlayerNormalSync,
 };
+pub use quest::{S2cGTaskStateSync, S2cSyncTaskValue};
 pub use social::{
     C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, C2sPlayerSelectResult, C2sTeamCmd,
     S2cPlayerShowChat, S2cTeamSync, TeamSubCmd,
