@@ -10,6 +10,9 @@ use crate::keycodes::KeyCode;
 /// Number of skill shortcut slots (`0..=8`). Legacy anchor: `0x00703e96`.
 pub const SKILL_SHORTCUT_SLOTS: usize = 9;
 
+/// Screen identifier for the Party management panel (`KUiTeamManage`, `P` hotkey).
+pub const SCREEN_ID_PARTY: u8 = 12;
+
 /// High-level combat and UI actions produced by [`CombatInputRouter`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CombatAction {
@@ -174,6 +177,13 @@ impl ShortcutProfile {
 
         // Legacy autoexec: AddCommand("F11", "", "Open([[tasknote]])"); see docs/evidence/quest-log-screen-contract.md §2.2.
         profile.bind_key(KeyCode::F11, none, CombatAction::OpenScreen(11));
+
+        // Legacy autoexec: AddCommand("P", "", "Open([[team]])"); see docs/evidence/party-guild-screen-contract.md §2.1.
+        profile.bind_key(
+            KeyCode::KeyP,
+            none,
+            CombatAction::OpenScreen(SCREEN_ID_PARTY),
+        );
 
         profile
     }

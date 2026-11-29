@@ -1,4 +1,5 @@
 mod chat;
+mod party;
 mod quest_log;
 mod skill_screen;
 
@@ -25,6 +26,7 @@ use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::{
     CombatAction, CombatInputRouter, GameSession, ItemSessionSetupError, ShortcutProfile,
+    SCREEN_ID_PARTY,
 };
 use jx2_item::{
     default_profile_rooms, EquipRequirements, EquipmentSlot, ItemAttributeTables, EQUIP_SLOT_COUNT,
@@ -170,6 +172,7 @@ pub fn world_item_layouts() -> Vec<LayoutDoc> {
         skill_screen::skill_layout(),
         quest_log::quest_log_layout(),
         chat::chat_panel_layout(),
+        party::party_panel_layout(),
     ]
 }
 
@@ -182,6 +185,7 @@ struct WorldItems {
     skill_ui: skill_screen::SkillUiState,
     quest_ui: quest_log::QuestLogUiState,
     chat_ui: chat::ChatUiState,
+    party_ui: party::PartyUiState,
     world_map: crate::world_map::WorldMapOverlay,
 }
 
@@ -405,6 +409,7 @@ impl ScreenHost {
             skill_ui: skill_screen::SkillUiState::default(),
             quest_ui: quest_log::QuestLogUiState::default(),
             chat_ui: chat::ChatUiState::default(),
+            party_ui: party::PartyUiState::default(),
             world_map: crate::world_map::WorldMapOverlay::default(),
         });
         Ok(())
@@ -1082,6 +1087,21 @@ impl ScreenHost {
             {
                 world.quest_ui = quest_log::QuestLogUiState::default();
             }
+            if !result.consumed
+                && !self.shell.has_modal()
+                && !self.shell.has_focused_edit()
+                && matches!(
+                    world.router.route(event, modifiers, false),
+                    Some(CombatAction::OpenScreen(SCREEN_ID_PARTY))
+                )
+            {
+                toggle_normal_screen(&mut self.shell, party::PARTY_PANEL_HASH, &mut result);
+            }
+            if result.closed == Some(party::PARTY_PANEL_HASH)
+                || result.opened == Some(party::PARTY_PANEL_HASH)
+            {
+                world.party_ui = party::PartyUiState::default();
+            }
             if let InputEvent::MouseWheel { delta_y, .. } = event {
                 if skill_screen::handle_f5_scroll(
                     &self.shell,
@@ -1173,6 +1193,33 @@ impl ScreenHost {
                                 world.chat_ui.status_banner = None;
                                 result.consumed = true;
                                 result.redraw = true;
+                            } else if !self.shell.has_modal() {
+                                let party_view = world.session.party_view();
+                                if let Some(outcome) = party::handle_party_click(
+                                    &self.shell,
+                                    &party_view,
+                                    self.last_cursor,
+                                    &mut world.party_ui,
+                                ) {
+                                    if let party::PartyClickOutcome::Action(req) = outcome {
+                                        if !self.game_transport.is_connected() {
+                                            world.party_ui.status_banner =
+                                                Some(party::format_party_error(
+                                                    jx2_social::PartyActionError::Disconnected,
+                                                ));
+                                        } else {
+                                            match world.session.request_party_action(req) {
+                                                Ok(_) => world.party_ui.status_banner = None,
+                                                Err(err) => {
+                                                    world.party_ui.status_banner =
+                                                        Some(party::format_party_error(err));
+                                                }
+                                            }
+                                        }
+                                    }
+                                    result.consumed = true;
+                                    result.redraw = true;
+                                }
                             }
                         }
                     }
@@ -1592,6 +1639,12 @@ impl ScreenHost {
             list.extend(world.world_map.draw(&world.session, viewport));
             let quest_view = world.session.quest_log_view();
             let chat_view = world.session.chat_view();
+            let party_view = self
+                .shell
+                .screens()
+                .iter()
+                .any(|s| s.hash == party::PARTY_PANEL_HASH)
+                .then(|| world.session.party_view());
             let shell_list = world.controller.draw_list_with_screen_overlay(
                 &self.shell,
                 &world.session,
@@ -1617,6 +1670,16 @@ impl ScreenHost {
                         );
                     } else if screen.hash == chat::CHAT_PANEL_HASH {
                         chat::draw_chat_overlay(screen, part, viewport, &chat_view, &world.chat_ui);
+                    } else if screen.hash == party::PARTY_PANEL_HASH {
+                        if let Some(party_view) = party_view.as_ref() {
+                            party::draw_party_overlay(
+                                screen,
+                                part,
+                                viewport,
+                                party_view,
+                                &world.party_ui,
+                            );
+                        }
                     } else if screen.hash == OPTIONS_SCREEN_HASH {
                         self.options.draw_overlay(screen, part, viewport);
                     }

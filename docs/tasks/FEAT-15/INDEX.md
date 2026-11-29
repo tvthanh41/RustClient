@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 40 | 31 | 0 | 9 |
+| 40 | 32 | 0 | 8 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -37,7 +37,7 @@
 | [TASK-15-17](Task-15-17.md) | Establish the party and guild screen contracts *(RE)* | [x] Completed | — |
 | [TASK-15-17-01](Task-15-17-01.md) | Repair Party `C2S 0x2a`/`S2C 0x39` codecs, `sub 2` authority, and rich roster | [x] Completed | [TASK-15-17](Task-15-17.md) |
 | [TASK-15-17-02](Task-15-17-02.md) | Add `PartySocialState` and `GameSession` party view and emitter seam | [x] Completed | [TASK-15-17-01](Task-15-17-01.md) |
-| [TASK-15-17-03](Task-15-17-03.md) | Wire `KUiTeamManage` Party screen and `P` hotkey in `ScreenHost` | [ ] Planned | [TASK-15-17-02](Task-15-17-02.md) |
+| [TASK-15-17-03](Task-15-17-03.md) | Wire `KUiTeamManage` Party screen and `P` hotkey in `ScreenHost` | [x] Completed | [TASK-15-17-02](Task-15-17-02.md) |
 | [TASK-15-17-04](Task-15-17-04.md) | Rename `S2C 0x48`, raise `S2C 0x62` framing cap, and add Guild codecs | [ ] Planned | [TASK-15-17](Task-15-17.md) |
 | [TASK-15-17-05](Task-15-17-05.md) | Store Guild identity on `WorldEntity`, add `GuildStore`, and wire `GameSession` | [ ] Planned | [TASK-15-17-04](Task-15-17-04.md), [TASK-15-17-02](Task-15-17-02.md) |
 | [TASK-15-17-06](Task-15-17-06.md) | Add Guild overview screen and unsupported-action gating in `ScreenHost` | [ ] Planned | [TASK-15-17-05](Task-15-17-05.md), [TASK-15-17-03](Task-15-17-03.md) |
