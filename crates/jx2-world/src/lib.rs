@@ -94,10 +94,10 @@ pub use sync::{
     REQUEST_COOLDOWN_TICKS, TICKS_PER_SECOND,
 };
 pub use team::{
-    CounterpartLookup, LocalTeamState, PlayerCounterpart, TeamMembership, TeamRosterAuthority,
-    TeamSlot, TeamSyncApplyResult, MAX_TEAM_MEMBERS, NPC_FLAG_TEAM_CREATE_BLOCKED,
-    NPC_FLAG_TEAM_SNAPSHOT_BIT, TEAM_MEMBER_EVENT_PAYLOAD_LEN, TEAM_SNAPSHOT_FIXED_PAYLOAD_LEN,
-    TEAM_SNAPSHOT_NAME_STRIDE,
+    CounterpartLookup, LocalTeamOwnerContext, LocalTeamState, PlayerCounterpart, TeamMembership,
+    TeamRosterAuthority, TeamSlot, TeamSyncApplyResult, MAX_TEAM_MEMBERS,
+    NPC_FLAG_TEAM_CREATE_BLOCKED, NPC_FLAG_TEAM_LEADER_BIT, NPC_FLAG_TEAM_SNAPSHOT_BIT,
+    TEAM_MEMBER_EVENT_PAYLOAD_LEN, TEAM_SNAPSHOT_FIXED_PAYLOAD_LEN, TEAM_SNAPSHOT_NAME_STRIDE,
 };
 pub use template::{NpcTableParser, NpcTemplateTable};
 pub use tick::WorldSimulation;

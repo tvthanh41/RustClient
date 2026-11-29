@@ -6,6 +6,7 @@
 #[allow(dead_code)]
 mod relation_common;
 
+use jx2_protocol::combat::S2cPlayerPkSync;
 use jx2_protocol::dispatcher::{ProtocolDispatcher, ServerPacket};
 use jx2_protocol::npc::{
     NpcMinFlags, PackedNpcPosition, S2cCustomCampPairSync, S2cNpcCustomCampSync, S2cNpcMinSync,
@@ -18,9 +19,9 @@ use jx2_world::{
     evaluate_verified_prefix_with_lookup, CustomCampTable, LinkedEntityRef, LocalPkRelationView,
     LocalTeamState, NpcDoing, NpcKind, NpcTemplateTable, RelationContext, RelationOutcome,
     RelationRaw, TeamMembership, TeamRosterAuthority, ViewerCounterpartView, WorldState,
-    WorldSyncHandler, NPC_FLAG_TEAM_SNAPSHOT_BIT, RELATION_RAW_OBSERVED_NEUTRAL,
-    RELATION_RAW_PLAYER_CAMP_ZERO, RELATION_RAW_TARGET_DOING_5_6, TEAM_MEMBER_EVENT_PAYLOAD_LEN,
-    TEAM_SNAPSHOT_FIXED_PAYLOAD_LEN, TEAM_SNAPSHOT_NAME_STRIDE,
+    WorldSyncHandler, NPC_FLAG_TEAM_LEADER_BIT, NPC_FLAG_TEAM_SNAPSHOT_BIT,
+    RELATION_RAW_OBSERVED_NEUTRAL, RELATION_RAW_PLAYER_CAMP_ZERO, RELATION_RAW_TARGET_DOING_5_6,
+    TEAM_MEMBER_EVENT_PAYLOAD_LEN, TEAM_SNAPSHOT_FIXED_PAYLOAD_LEN, TEAM_SNAPSHOT_NAME_STRIDE,
 };
 
 use relation_common::{npc_normal_packet_with_custom, test_entity};
@@ -606,9 +607,79 @@ fn team_roster_lifecycle_preserves_relation_precedence() {
     assert!(!world.local_team_state().is_active());
     assert_eq!(world.local_team_membership(ID_B), TeamMembership::NotMember);
 
-    // 5. Subtype 2 unresolved creation guard -> Unavailable -> subtype 3 clear recovery.
+    // 5. Subtype 2 guards: enmity_state != 0 rejects cleanly while staying Authoritative;
+    //    enmity_state == 0 activates authoritatively (`0x2000` + `0x800`);
+    //    LocalPkRelationView::Unavailable downgrades -> subtype 3 clears & recovers.
+    let mut enmity_payload = vec![0u8; 5];
+    enmity_payload[0] = 2;
+    enmity_payload[1..5].copy_from_slice(&ID_B.to_le_bytes());
+    let pkt_enmity_on = decode_wire(&mut dispatcher, &S2cPlayerPkSync::new(3, enmity_payload));
+    sync.handle_packet(&mut world, &pkt_enmity_on, 20);
+
     let pkt_create = team_sync_packet(&mut dispatcher, 2, Vec::new());
-    sync.handle_packet(&mut world, &pkt_create, 20);
+    sync.handle_packet(&mut world, &pkt_create, 21);
+    assert_eq!(
+        world.local_team_state().authority(),
+        TeamRosterAuthority::Authoritative,
+        "enmity_state != 0 must keep roster Authoritative and reject creation"
+    );
+    assert!(!world.local_team_state().is_active());
+    assert_eq!(world.local_team_membership(ID_A), TeamMembership::NotMember);
+
+    let pkt_enmity_off = decode_wire(&mut dispatcher, &S2cPlayerPkSync::new(4, vec![0; 5]));
+    sync.handle_packet(&mut world, &pkt_enmity_off, 22);
+    sync.handle_packet(&mut world, &pkt_create, 23);
+    assert_eq!(
+        world.local_team_state().authority(),
+        TeamRosterAuthority::Authoritative
+    );
+    assert!(world.local_team_state().is_active());
+    assert_eq!(world.local_team_state().leader_id(), Some(ID_A));
+    assert_eq!(world.local_team_membership(ID_A), TeamMembership::Member);
+    assert_eq!(world.local_team_membership(ID_B), TeamMembership::NotMember);
+    assert_ne!(
+        world.get(key_a).expect("A").entity_flags & NPC_FLAG_TEAM_SNAPSHOT_BIT,
+        0
+    );
+    assert_ne!(
+        world.get(key_a).expect("A").entity_flags & NPC_FLAG_TEAM_LEADER_BIT,
+        0
+    );
+
+    let pkt_disband_created = team_sync_packet(&mut dispatcher, 3, Vec::new());
+    sync.handle_packet(&mut world, &pkt_disband_created, 24);
+    assert!(!world.local_team_state().is_active());
+    assert_eq!(
+        world.get(key_a).expect("A").entity_flags
+            & (NPC_FLAG_TEAM_SNAPSHOT_BIT | NPC_FLAG_TEAM_LEADER_BIT),
+        0
+    );
+
+    // Force LocalPkRelationView::Unavailable via detached 0x3A sub 3 + same-ID 0x23 rebind.
+    let pkt_detach_pk = sync_world_packet(&mut dispatcher, 99, 0);
+    sync.handle_packet(&mut world, &pkt_detach_pk, 25);
+    let pkt_pk_detached = decode_wire(&mut dispatcher, &S2cPlayerPkSync::new(3, vec![0; 5]));
+    sync.handle_packet(&mut world, &pkt_pk_detached, 26);
+    let pkt_a_rebind_pk = player_normal_packet(&mut dispatcher, ID_A, 1);
+    sync.handle_packet(&mut world, &pkt_a_rebind_pk, 27);
+    let pkt_a_custom_pk = decode_wire(
+        &mut dispatcher,
+        &S2cNpcCustomCampSync {
+            id: ID_A,
+            custom_camp: 111,
+        },
+    );
+    sync.handle_packet(&mut world, &pkt_a_custom_pk, 28);
+    let pkt_b_respawn_pk = npc_normal_packet_with_custom(ID_B, 5, 2, 0, 0, [0; 5], 0, 222);
+    sync.handle_packet(&mut world, &pkt_b_respawn_pk, 29);
+    let key_a = world.get_by_dw_id(ID_A).expect("A rebound");
+    let key_b = world.get_by_dw_id(ID_B).expect("B respawned");
+    assert_eq!(
+        world.local_pk_relation_view(),
+        LocalPkRelationView::Unavailable
+    );
+
+    sync.handle_packet(&mut world, &pkt_create, 30);
     assert_eq!(
         world.local_team_state().authority(),
         TeamRosterAuthority::Unavailable
@@ -622,11 +693,11 @@ fn team_roster_lifecycle_preserves_relation_precedence() {
             world.evaluate_relation(Some(key_a), Some(key_b), &ctx_row3),
             RelationOutcome::ConservativeUnknown { .. }
         ),
-        "Unavailable roster after subtype 2 must keep (A, B) ConservativeUnknown"
+        "Unavailable roster after Unavailable PK subtype 2 must keep (A, B) ConservativeUnknown"
     );
 
     let pkt_clear = team_sync_packet(&mut dispatcher, 3, Vec::new());
-    sync.handle_packet(&mut world, &pkt_clear, 21);
+    sync.handle_packet(&mut world, &pkt_clear, 31);
     assert_eq!(
         world.local_team_state().authority(),
         TeamRosterAuthority::Authoritative

@@ -70,5 +70,6 @@ pub use player::{
 pub use quest::{S2cGTaskStateSync, S2cSyncTaskValue};
 pub use social::{
     C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, C2sPlayerSelectResult, C2sTeamCmd,
-    S2cPlayerShowChat, S2cTeamSync, TeamSubCmd,
+    S2cPlayerShowChat, S2cTeamMemberPos, S2cTeamSnapshotMember, S2cTeamSync, S2cTeamSyncEvent,
+    TeamSubCmd,
 };

@@ -20,8 +20,8 @@ use crate::relation::CustomCampTable;
 use crate::skill::SkillTable;
 use crate::subworld::KSubWorld;
 use crate::team::{
-    CounterpartLookup, LocalTeamState, PlayerCounterpart, TeamMembership,
-    NPC_FLAG_TEAM_SNAPSHOT_BIT,
+    CounterpartLookup, LocalTeamOwnerContext, LocalTeamState, PlayerCounterpart, TeamMembership,
+    NPC_FLAG_TEAM_LEADER_BIT, NPC_FLAG_TEAM_SNAPSHOT_BIT,
 };
 use crate::template::NpcTemplateTable;
 
@@ -775,25 +775,53 @@ impl WorldState {
             self.local_team.note_detached_sync(sub_cmd);
             return;
         };
-        let Some(owner_flags) = self
+        let Some((owner_flags, owner_name, owner_camp, owner_attr)) = self
             .entities
             .get(cp.entity_key)
             .filter(|entity| entity.dw_id == cp.dw_id)
-            .map(|entity| entity.entity_flags)
+            .map(|entity| {
+                (
+                    entity.entity_flags,
+                    if sub_cmd == 2 {
+                        entity.name.clone()
+                    } else {
+                        String::new()
+                    },
+                    entity.camp,
+                    entity.level as u8,
+                )
+            })
         else {
             self.local_counterpart = None;
             self.local_team.note_detached_sync(sub_cmd);
             return;
         };
+        let local_pk = self.local_pk_relation_view();
+        let owner_ctx = LocalTeamOwnerContext {
+            entity_flags: owner_flags,
+            name: &owner_name,
+            camp: owner_camp,
+            attr: owner_attr,
+            // `KNpc` does not yet mirror `player+0x1c8` / task `0x602` route byte.
+            route: 0,
+            local_pk,
+        };
         let result = self
             .local_team
-            .apply_sync(cp.dw_id, owner_flags, sub_cmd, payload);
-        if let Some(set_flag) = result.owner_flag_2000 {
-            if let Some(entity) = self.entities.get_mut(cp.entity_key) {
+            .apply_sync(cp.dw_id, owner_ctx, sub_cmd, payload);
+        if let Some(entity) = self.entities.get_mut(cp.entity_key) {
+            if let Some(set_flag) = result.owner_flag_2000 {
                 if set_flag {
                     entity.entity_flags |= NPC_FLAG_TEAM_SNAPSHOT_BIT;
                 } else {
                     entity.entity_flags &= !NPC_FLAG_TEAM_SNAPSHOT_BIT;
+                }
+            }
+            if let Some(set_flag) = result.owner_flag_800 {
+                if set_flag {
+                    entity.entity_flags |= NPC_FLAG_TEAM_LEADER_BIT;
+                } else {
+                    entity.entity_flags &= !NPC_FLAG_TEAM_LEADER_BIT;
                 }
             }
         }

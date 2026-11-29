@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 40 | 29 | 0 | 11 |
+| 40 | 30 | 0 | 10 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -35,7 +35,7 @@
 | [TASK-15-16-03](Task-15-16-03.md) | Propagate `ImePreedit` through `jx2-ui` and guard edit Enter/Escape | [x] Completed | [TASK-15-16](Task-15-16.md) |
 | [TASK-15-16-04](Task-15-16-04.md) | Add multichannel chat panel and Enter/IME/retry arbitration in `ScreenHost` | [x] Completed | [TASK-15-16-02](Task-15-16-02.md), [TASK-15-16-03](Task-15-16-03.md) |
 | [TASK-15-17](Task-15-17.md) | Establish the party and guild screen contracts *(RE)* | [x] Completed | — |
-| [TASK-15-17-01](Task-15-17-01.md) | Repair Party `C2S 0x2a`/`S2C 0x39` codecs, `sub 2` authority, and rich roster | [ ] Planned | [TASK-15-17](Task-15-17.md) |
+| [TASK-15-17-01](Task-15-17-01.md) | Repair Party `C2S 0x2a`/`S2C 0x39` codecs, `sub 2` authority, and rich roster | [x] Completed | [TASK-15-17](Task-15-17.md) |
 | [TASK-15-17-02](Task-15-17-02.md) | Add `PartySocialState` and `GameSession` party view and emitter seam | [ ] Planned | [TASK-15-17-01](Task-15-17-01.md) |
 | [TASK-15-17-03](Task-15-17-03.md) | Wire `KUiTeamManage` Party screen and `P` hotkey in `ScreenHost` | [ ] Planned | [TASK-15-17-02](Task-15-17-02.md) |
 | [TASK-15-17-04](Task-15-17-04.md) | Rename `S2C 0x48`, raise `S2C 0x62` framing cap, and add Guild codecs | [ ] Planned | [TASK-15-17](Task-15-17.md) |

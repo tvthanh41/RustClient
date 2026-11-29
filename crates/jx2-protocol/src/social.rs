@@ -113,39 +113,40 @@ impl DecodePacket for S2cPlayerShowChat {
     }
 }
 
-/// Các lệnh con (Sub-Opcode) của gói tin Tổ đội `C2S_Team` (`0x2a`)
+/// Sub-opcodes for `C2S_Team` (`0x2a`).
 ///
-/// Trích xuất từ nhị phân Server 2021 tại `VA 0x00668b88..0x00668da2`:
-/// Server giới hạn `btSubCmd <= 12` (`0x0c`), kiểm tra `cmp $0xc, %eax; ja reject`.
+/// Verified against `z_unpacked.exe` (`0x0050aff0`, jump table `0x0050b5a8`) and
+/// `SO2GameSvrD` (`C2S_Team` `0x00668b88`, jump table `0x013ab300`, `sub_cmd <= 0x0c`).
+/// See `docs/evidence/party-guild-screen-contract.md` §2.2.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TeamSubCmd {
-    /// 0: Tạo tổ đội mới
+    /// 0: Create a new party (`param1 = 0, param2 = 0`).
     CreateTeam = 0,
-    /// 1: Xin gia nhập tổ đội của người khác
-    ApplyJoin = 1,
-    /// 2: Mời người khác vào tổ đội
-    InviteJoin = 2,
-    /// 3: Phản hồi đơn xin gia nhập (đồng ý/từ chối)
-    ReplyApply = 3,
-    /// 4: Phản hồi lời mời gia nhập (đồng ý/từ chối)
-    ReplyInvite = 4,
-    /// 5: Tự rời khỏi tổ đội
+    /// 1: Close party recruitment / legacy dismiss (`param1 = 0, param2 = 0`).
+    CloseTeam = 1,
+    /// 2: Leader disbands the party (`param1 = 0, param2 = 0`).
+    DismissTeam = 2,
+    /// 3: Leader invites target player (`param1 = target_dw_id, param2 = 0`).
+    InviteJoin = 3,
+    /// 4: Solo player applies to join leader's party (`param1 = leader_dw_id, param2 = 0`).
+    ApplyJoin = 4,
+    /// 5: Member leaves the party (`param1 = 0, param2 = 0`).
     LeaveTeam = 5,
-    /// 6: Đội trưởng trục xuất thành viên
-    KickMember = 6,
-    /// 7: Nhường chức vị đội trưởng
-    TransferLeader = 7,
-    /// 8: Đội trưởng giải tán tổ đội
-    DismissTeam = 8,
-    /// 9: Thiết lập chế độ chia sẻ vật phẩm rơi (Tự do, Luân phiên...)
-    SetPickupMode = 9,
-    /// 10: Bật/tắt trạng thái PK đi theo đội trưởng
-    SetPkFollow = 10,
-    /// 11: Yêu cầu cập nhật thông tin đội
-    QueryTeamInfo = 11,
-    /// 12: Thiết lập trạng thái chiêu mộ thành viên
-    SetRecruitState = 12,
+    /// 6: Target player replies to party invite (`param1 = inviter_dw_id, param2 = accept 0|1`).
+    ReplyInvite = 6,
+    /// 7: Leader replies to join application (`param1 = applicant_dw_id, param2 = accept 0|1`).
+    ReplyApply = 7,
+    /// 8: Leader kicks a party member (`param1 = member_dw_id, param2 = 0`).
+    KickMember = 8,
+    /// 9: Leader transfers leadership to a member (`param1 = member_dw_id, param2 = 0`).
+    TransferLeader = 9,
+    /// 10: Leader sets loot distribution mode (`param1 = 0, param2 = mode 0..=3`).
+    SetLootMode = 10,
+    /// 11: Toggle auto-reject incoming party invites (`param1 = 0, param2 = reject 0|1`).
+    SetRejectInvite = 11,
+    /// 12: Toggle party UI/apply flag `0x40` (`param1 = 0, param2 = enabled 0|1`).
+    SetTeamFlag0x40 = 12,
 }
 
 impl TryFrom<u8> for TeamSubCmd {
@@ -155,18 +156,18 @@ impl TryFrom<u8> for TeamSubCmd {
     fn try_from(val: u8) -> Result<Self, Self::Error> {
         match val {
             0 => Ok(Self::CreateTeam),
-            1 => Ok(Self::ApplyJoin),
-            2 => Ok(Self::InviteJoin),
-            3 => Ok(Self::ReplyApply),
-            4 => Ok(Self::ReplyInvite),
+            1 => Ok(Self::CloseTeam),
+            2 => Ok(Self::DismissTeam),
+            3 => Ok(Self::InviteJoin),
+            4 => Ok(Self::ApplyJoin),
             5 => Ok(Self::LeaveTeam),
-            6 => Ok(Self::KickMember),
-            7 => Ok(Self::TransferLeader),
-            8 => Ok(Self::DismissTeam),
-            9 => Ok(Self::SetPickupMode),
-            10 => Ok(Self::SetPkFollow),
-            11 => Ok(Self::QueryTeamInfo),
-            12 => Ok(Self::SetRecruitState),
+            6 => Ok(Self::ReplyInvite),
+            7 => Ok(Self::ReplyApply),
+            8 => Ok(Self::KickMember),
+            9 => Ok(Self::TransferLeader),
+            10 => Ok(Self::SetLootMode),
+            11 => Ok(Self::SetRejectInvite),
+            12 => Ok(Self::SetTeamFlag0x40),
             invalid => Err(ProtocolError::InvalidSubOpcode {
                 opcode: C2sOpcode::Team as u8,
                 sub_opcode: invalid,
@@ -175,14 +176,10 @@ impl TryFrom<u8> for TeamSubCmd {
     }
 }
 
-/// Gói tin lệnh thao tác Tổ đội (`C2S_Team`, Opcode `0x2a`).
+/// Fixed 10-byte party action packet (`C2S_Team`, Opcode `0x2a`).
 ///
-/// Trích xuất từ nhị phân Server 2021 tại `VA 0x00668b88`:
-/// - Kích thước cố định: đúng **10 bytes** (`#pragma pack(1)`).
-/// - `+0x00`: `u8 opcode = 0x2a`
-/// - `+0x01`: `u8 sub_cmd` (0..=12)
-/// - `+0x02..+0x06`: `i32 param1` (Target ID / Player ID)
-/// - `+0x06..+0x0a`: `i32 param2` (Flag chấp nhận / Chế độ / Extra)
+/// Layout (`#pragma pack(1)`): `+0x00 = 0x2a`, `+0x01 = sub_cmd (0..=12)`,
+/// `+0x02..+0x06 = param1 (i32 LE)`, `+0x06..+0x0a = param2 (i32 LE)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct C2sTeamCmd {
     pub sub_cmd: TeamSubCmd,
@@ -203,38 +200,91 @@ impl C2sTeamCmd {
         }
     }
 
-    /// Lệnh tạo đội mới
+    /// Create a new party (`sub 0`).
     #[inline]
     pub const fn create_team() -> Self {
         Self::new(TeamSubCmd::CreateTeam, 0, 0)
     }
 
-    /// Lệnh mời người chơi gia nhập đội
+    /// Close party / legacy dismiss (`sub 1`).
     #[inline]
-    pub const fn invite_player(target_player_id: i32) -> Self {
-        Self::new(TeamSubCmd::InviteJoin, target_player_id, 0)
+    pub const fn close_team() -> Self {
+        Self::new(TeamSubCmd::CloseTeam, 0, 0)
     }
 
-    /// Lệnh xin gia nhập đội của người chơi khác
+    /// Leader disbands the party (`sub 2`).
     #[inline]
-    pub const fn apply_to_team(leader_player_id: i32) -> Self {
-        Self::new(TeamSubCmd::ApplyJoin, leader_player_id, 0)
+    pub const fn dismiss_team() -> Self {
+        Self::new(TeamSubCmd::DismissTeam, 0, 0)
     }
 
-    /// Lệnh phản hồi lời mời vào đội (accept: true = đồng ý, false = từ chối)
+    /// Invite a player to join the party (`sub 3`).
     #[inline]
-    pub const fn reply_invite(leader_player_id: i32, accept: bool) -> Self {
+    pub const fn invite_player(target_dw_id: i32) -> Self {
+        Self::new(TeamSubCmd::InviteJoin, target_dw_id, 0)
+    }
+
+    /// Apply to join a leader's party (`sub 4`).
+    #[inline]
+    pub const fn apply_to_team(leader_dw_id: i32) -> Self {
+        Self::new(TeamSubCmd::ApplyJoin, leader_dw_id, 0)
+    }
+
+    /// Leave the current party (`sub 5`).
+    #[inline]
+    pub const fn leave_team() -> Self {
+        Self::new(TeamSubCmd::LeaveTeam, 0, 0)
+    }
+
+    /// Reply to an incoming party invite (`sub 6`).
+    #[inline]
+    pub const fn reply_invite(inviter_dw_id: i32, accept: bool) -> Self {
         Self::new(
             TeamSubCmd::ReplyInvite,
-            leader_player_id,
+            inviter_dw_id,
             if accept { 1 } else { 0 },
         )
     }
 
-    /// Lệnh rời đội
+    /// Reply to an incoming join application (`sub 7`).
     #[inline]
-    pub const fn leave_team() -> Self {
-        Self::new(TeamSubCmd::LeaveTeam, 0, 0)
+    pub const fn reply_apply(applicant_dw_id: i32, accept: bool) -> Self {
+        Self::new(
+            TeamSubCmd::ReplyApply,
+            applicant_dw_id,
+            if accept { 1 } else { 0 },
+        )
+    }
+
+    /// Kick a member from the party (`sub 8`).
+    #[inline]
+    pub const fn kick_member(member_dw_id: i32) -> Self {
+        Self::new(TeamSubCmd::KickMember, member_dw_id, 0)
+    }
+
+    /// Transfer party leadership to another member (`sub 9`).
+    #[inline]
+    pub const fn transfer_leader(member_dw_id: i32) -> Self {
+        Self::new(TeamSubCmd::TransferLeader, member_dw_id, 0)
+    }
+
+    /// Set party loot mode (`sub 10`, clamped to `0..=3`, encoded in `param2` at `+0x06`).
+    #[inline]
+    pub const fn set_loot_mode(mode: u8) -> Self {
+        let clamped = if mode > 3 { 3 } else { mode };
+        Self::new(TeamSubCmd::SetLootMode, 0, clamped as i32)
+    }
+
+    /// Toggle auto-reject incoming party invites (`sub 11`, encoded in `param2` at `+0x06`).
+    #[inline]
+    pub const fn set_reject_invite(reject: bool) -> Self {
+        Self::new(TeamSubCmd::SetRejectInvite, 0, if reject { 1 } else { 0 })
+    }
+
+    /// Toggle party flag `0x40` (`sub 12`, encoded in `param2` at `+0x06`).
+    #[inline]
+    pub const fn set_team_flag_0x40(enabled: bool) -> Self {
+        Self::new(TeamSubCmd::SetTeamFlag0x40, 0, if enabled { 1 } else { 0 })
     }
 }
 
@@ -275,28 +325,349 @@ impl DecodePacket for C2sTeamCmd {
 
 /// Server team synchronization packet (`S2C_TeamSync`, Opcode `0x39`).
 ///
-/// Verified in `SO2GameSvrD_unpacked.bin` (`VA 0x0064d4f0..0x0064d557`) and `z_unpacked.exe`
-/// (`VA 0x0040eb38` / `0x004eae30`):
-/// - Variable length: `wLength` (`u32`, `total_len - 1`) at `+0x01..+0x05`.
-/// - `+0x00`: `u8 opcode = 0x39`
-/// - `+0x01..+0x05`: `u32 wLength` (`total_len - 1`, Little-Endian)
-/// - `+0x05`: `u8 sub_cmd` (`0..=13` dispatched by client `0x004eae30` jump table)
-/// - `+0x06..`: `payload: Vec<u8>` (sub-command-specific body; // TODO(FEAT-11-04A): decode 0x39 sub-commands 0..=13)
+/// Verified in `SO2GameSvrD` (`0x0064d4f0`, `0x0064dda0`) and `z_unpacked.exe` (`0x004eae30`).
+/// Envelope: `+0x00 = 0x39`, `+0x01..+0x05 = u32 wLength (total_len - 1)`,
+/// `+0x05 = sub_cmd (0..=13)`, `+0x06.. = payload`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct S2cTeamSync {
     pub sub_cmd: u8,
     pub payload: Vec<u8>,
 }
 
+/// Decoded member entry from an `S2C 0x39 sub 5` (`FullSnapshot`) packet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S2cTeamSnapshotMember {
+    pub dw_id: u32,
+    pub online: bool,
+    pub camp: u8,
+    pub attr: u8,
+    pub route: u8,
+    pub name: String,
+}
+
+/// Decoded member position entry from an `S2C 0x39 sub 11` (`MemberPosSync`) packet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cTeamMemberPos {
+    pub dw_id: u32,
+    pub map_id: u16,
+    pub pos_x: u16,
+    pub pos_y: u16,
+}
+
+/// Typed `S2C 0x39` (`S2cTeamSync`) subtype event (`0..=13`).
+///
+/// See `docs/evidence/party-guild-screen-contract.md` §2.3.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum S2cTeamSyncEvent {
+    AddMember {
+        member_dw_id: u32,
+        online: bool,
+        camp: u8,
+        attr: u8,
+        route: u8,
+        name: String,
+    },
+    RemoveMember {
+        member_dw_id: u32,
+        name: String,
+    },
+    CreateTeam,
+    DisbandTeam,
+    InviteReceived {
+        inviter_dw_id: u32,
+        inviter_name: String,
+    },
+    FullSnapshot {
+        leader_id: u32,
+        loot_mode: u8,
+        members: Vec<S2cTeamSnapshotMember>,
+    },
+    JoinedNotice {
+        leader_name: String,
+    },
+    ApplyReceived {
+        applicant_dw_id: u32,
+        applicant_name: String,
+    },
+    RejectedNoticeA {
+        target_dw_id: u32,
+        target_name: String,
+    },
+    RejectedNoticeB {
+        target_dw_id: u32,
+        target_name: String,
+    },
+    LeaderChanged {
+        new_leader_dw_id: u32,
+        new_leader_name: String,
+    },
+    MemberPosSync {
+        entries: Vec<S2cTeamMemberPos>,
+    },
+    LootModeSync {
+        loot_mode: u8,
+    },
+    MemberAttrSync {
+        member_dw_id: u32,
+        online: bool,
+        camp: u8,
+        attr: u8,
+        route: u8,
+        name: String,
+    },
+}
+
 impl S2cTeamSync {
     pub const OPCODE: u8 = S2cOpcode::TeamSync as u8;
     pub const HEADER_SIZE: usize = 6;
     pub const MAX_PACKET_SIZE: usize = 1024;
+    pub const MAX_SNAPSHOT_MEMBERS: usize = 8;
+    pub const MEMBER_EVENT_PAYLOAD_SIZE: usize = 40;
+    pub const SNAPSHOT_FIXED_PAYLOAD_SIZE: usize = 73;
+    pub const SNAPSHOT_NAME_STRIDE: usize = 21;
+    pub const POS_ENTRY_SIZE: usize = 11;
 
     #[inline]
     pub const fn new(sub_cmd: u8, payload: Vec<u8>) -> Self {
         Self { sub_cmd, payload }
     }
+
+    /// Decodes the typed `S2C 0x39` payload for `self.sub_cmd` (`0..=13`).
+    pub fn decode_event(&self) -> Result<S2cTeamSyncEvent, ProtocolError> {
+        Self::decode_event_parts(self.sub_cmd, &self.payload)
+    }
+
+    /// Decodes a typed `S2C 0x39` event directly from `(sub_cmd, payload)` without copying.
+    pub fn decode_event_parts(
+        sub_cmd: u8,
+        payload: &[u8],
+    ) -> Result<S2cTeamSyncEvent, ProtocolError> {
+        let mut reader = PacketReader::new(payload);
+        match sub_cmd {
+            0 => {
+                expect_exact_payload_len(
+                    Self::OPCODE,
+                    payload.len(),
+                    Self::MEMBER_EVENT_PAYLOAD_SIZE,
+                )?;
+                let member_dw_id = reader.read_u32_le()?;
+                let online = reader.read_u8()? != 0;
+                let camp = reader.read_u8()?;
+                let attr = reader.read_u8()?;
+                let route = reader.read_u8()?;
+                let name = reader.read_fixed_tcvn3_str(32)?;
+                Ok(S2cTeamSyncEvent::AddMember {
+                    member_dw_id,
+                    online,
+                    camp,
+                    attr,
+                    route,
+                    name,
+                })
+            }
+            1 => {
+                expect_exact_payload_len(
+                    Self::OPCODE,
+                    payload.len(),
+                    Self::MEMBER_EVENT_PAYLOAD_SIZE,
+                )?;
+                let member_dw_id = reader.read_u32_le()?;
+                let _reserved = reader.read_bytes(4)?;
+                let name = reader.read_fixed_tcvn3_str(32)?;
+                Ok(S2cTeamSyncEvent::RemoveMember { member_dw_id, name })
+            }
+            2 => {
+                expect_exact_payload_len(Self::OPCODE, payload.len(), 0)?;
+                Ok(S2cTeamSyncEvent::CreateTeam)
+            }
+            3 => {
+                expect_exact_payload_len(Self::OPCODE, payload.len(), 0)?;
+                Ok(S2cTeamSyncEvent::DisbandTeam)
+            }
+            4 => {
+                expect_exact_payload_len(
+                    Self::OPCODE,
+                    payload.len(),
+                    Self::MEMBER_EVENT_PAYLOAD_SIZE,
+                )?;
+                let inviter_dw_id = reader.read_u32_le()?;
+                let _reserved = reader.read_bytes(4)?;
+                let inviter_name = reader.read_fixed_tcvn3_str(32)?;
+                Ok(S2cTeamSyncEvent::InviteReceived {
+                    inviter_dw_id,
+                    inviter_name,
+                })
+            }
+            5 => {
+                if payload.len() < Self::SNAPSHOT_FIXED_PAYLOAD_SIZE {
+                    return Err(ProtocolError::LengthMismatch {
+                        opcode: Self::OPCODE,
+                        expected: Self::SNAPSHOT_FIXED_PAYLOAD_SIZE,
+                        actual: payload.len(),
+                    });
+                }
+                let leader_id = reader.read_u32_le()?;
+                let count = reader.read_u32_le()? as usize;
+                if !(1..=Self::MAX_SNAPSHOT_MEMBERS).contains(&count) {
+                    return Err(ProtocolError::InvalidField(
+                        "S2cTeamSync sub 5 member count must be 1..=8",
+                    ));
+                }
+                let expected_len =
+                    Self::SNAPSHOT_FIXED_PAYLOAD_SIZE + count * Self::SNAPSHOT_NAME_STRIDE;
+                expect_exact_payload_len(Self::OPCODE, payload.len(), expected_len)?;
+                let loot_mode = reader.read_u8()?;
+                let mut dw_ids = [0u32; Self::MAX_SNAPSHOT_MEMBERS];
+                for dw_id in &mut dw_ids {
+                    *dw_id = reader.read_u32_le()?;
+                }
+                let online = reader.read_fixed_array::<8>()?;
+                let camp = reader.read_fixed_array::<8>()?;
+                let attr = reader.read_fixed_array::<8>()?;
+                let route = reader.read_fixed_array::<8>()?;
+                let mut members = Vec::with_capacity(count);
+                for i in 0..count {
+                    let name = reader.read_fixed_tcvn3_str(Self::SNAPSHOT_NAME_STRIDE)?;
+                    members.push(S2cTeamSnapshotMember {
+                        dw_id: dw_ids[i],
+                        online: online[i] != 0,
+                        camp: camp[i],
+                        attr: attr[i],
+                        route: route[i],
+                        name,
+                    });
+                }
+                Ok(S2cTeamSyncEvent::FullSnapshot {
+                    leader_id,
+                    loot_mode,
+                    members,
+                })
+            }
+            6 => {
+                if payload.is_empty() {
+                    return Err(ProtocolError::LengthMismatch {
+                        opcode: Self::OPCODE,
+                        expected: 1,
+                        actual: 0,
+                    });
+                }
+                let leader_name = reader.read_remaining_tcvn3_str()?;
+                Ok(S2cTeamSyncEvent::JoinedNotice { leader_name })
+            }
+            7..=10 => {
+                if payload.len() < 8 {
+                    return Err(ProtocolError::LengthMismatch {
+                        opcode: Self::OPCODE,
+                        expected: 8,
+                        actual: payload.len(),
+                    });
+                }
+                let dw_id = reader.read_u32_le()?;
+                let _reserved = reader.read_bytes(4)?;
+                let name = reader.read_remaining_tcvn3_str()?;
+                match sub_cmd {
+                    7 => Ok(S2cTeamSyncEvent::ApplyReceived {
+                        applicant_dw_id: dw_id,
+                        applicant_name: name,
+                    }),
+                    8 => Ok(S2cTeamSyncEvent::RejectedNoticeA {
+                        target_dw_id: dw_id,
+                        target_name: name,
+                    }),
+                    9 => Ok(S2cTeamSyncEvent::RejectedNoticeB {
+                        target_dw_id: dw_id,
+                        target_name: name,
+                    }),
+                    10 => Ok(S2cTeamSyncEvent::LeaderChanged {
+                        new_leader_dw_id: dw_id,
+                        new_leader_name: name,
+                    }),
+                    _ => unreachable!(),
+                }
+            }
+            11 => {
+                if payload.len() < 4 {
+                    return Err(ProtocolError::LengthMismatch {
+                        opcode: Self::OPCODE,
+                        expected: 4,
+                        actual: payload.len(),
+                    });
+                }
+                let count = reader.read_u32_le()? as usize;
+                let expected_len = count
+                    .checked_mul(Self::POS_ENTRY_SIZE)
+                    .and_then(|bytes| bytes.checked_add(4))
+                    .ok_or(ProtocolError::InvalidField(
+                        "S2cTeamSync sub 11 position count overflow",
+                    ))?;
+                expect_exact_payload_len(Self::OPCODE, payload.len(), expected_len)?;
+                let mut entries = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let dw_id = reader.read_u32_le()?;
+                    // `+0x0e` byte is skipped unread by client `0x004b0da0` (`U-1`).
+                    let _unk = reader.read_u8()?;
+                    let map_id = reader.read_u16_le()?;
+                    let pos_x = reader.read_u16_le()?;
+                    let pos_y = reader.read_u16_le()?;
+                    entries.push(S2cTeamMemberPos {
+                        dw_id,
+                        map_id,
+                        pos_x,
+                        pos_y,
+                    });
+                }
+                Ok(S2cTeamSyncEvent::MemberPosSync { entries })
+            }
+            12 => {
+                expect_exact_payload_len(Self::OPCODE, payload.len(), 1)?;
+                let loot_mode = reader.read_u8()?;
+                Ok(S2cTeamSyncEvent::LootModeSync { loot_mode })
+            }
+            13 => {
+                if payload.len() < 8 {
+                    return Err(ProtocolError::LengthMismatch {
+                        opcode: Self::OPCODE,
+                        expected: 8,
+                        actual: payload.len(),
+                    });
+                }
+                let member_dw_id = reader.read_u32_le()?;
+                let online = reader.read_u8()? != 0;
+                let camp = reader.read_u8()?;
+                let attr = reader.read_u8()?;
+                let route = reader.read_u8()?;
+                let name = reader.read_remaining_tcvn3_str()?;
+                Ok(S2cTeamSyncEvent::MemberAttrSync {
+                    member_dw_id,
+                    online,
+                    camp,
+                    attr,
+                    route,
+                    name,
+                })
+            }
+            invalid => Err(ProtocolError::InvalidSubOpcode {
+                opcode: Self::OPCODE,
+                sub_opcode: invalid,
+            }),
+        }
+    }
+}
+
+#[inline]
+fn expect_exact_payload_len(
+    opcode: u8,
+    actual: usize,
+    expected: usize,
+) -> Result<(), ProtocolError> {
+    if actual != expected {
+        return Err(ProtocolError::LengthMismatch {
+            opcode,
+            expected,
+            actual,
+        });
+    }
+    Ok(())
 }
 
 impl GamePacket for S2cTeamSync {
