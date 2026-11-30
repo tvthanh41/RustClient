@@ -1,0 +1,1112 @@
+use std::sync::Arc;
+
+use jx2_app::{
+    MerchantShopView, ShopError, ShopRepairMode, SHOP_MAX_BUY_COUNT, SHOP_MIN_BUY_COUNT,
+};
+use jx2_item::split_copper;
+use jx2_ui::render::append_solid_box;
+use jx2_ui::widgets::{matrix_spec, MatrixGeometry};
+use jx2_ui::{
+    parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RectI, UiTextCmd,
+    WidgetFlags, WidgetId, F4_INVENTORY_HASH,
+};
+
+pub(crate) const SHOP_PANEL_HASH: u32 = 0x4A58_3520;
+pub(crate) const SHOP_BUY_MODAL_HASH: u32 = 0x4A58_3521;
+pub(crate) const SHOP_SELL_MODAL_HASH: u32 = 0x4A58_3522;
+pub(crate) const SHOP_REPAIR_MODAL_HASH: u32 = 0x4A58_3523;
+
+const GRID_COLS: usize = 2;
+const GRID_ROWS: usize = 6;
+const GRID_X: i32 = 14;
+const GRID_Y: i32 = 92;
+const CELL_W: i32 = 192;
+const CELL_H: i32 = 42;
+const CELL_GAP_X: i32 = 8;
+const CELL_GAP_Y: i32 = 4;
+
+const SHOP_PANEL_INI: &[u8] = b"\
+[Main]\n\
+._WndType=WndWindow\n\
+Left=190\n\
+Top=40\n\
+Width=420\n\
+Height=440\n\
+\n\
+[Title]\n\
+._WndType=WndText\n\
+._Parent=Main\n\
+Left=14\n\
+Top=8\n\
+Width=240\n\
+Height=20\n\
+Font=12\n\
+Color=255,255,255\n\
+$Text=MERCHANT SHOP\n";
+
+const SHOP_BUY_MODAL_INI: &[u8] = b"\
+[Main]\n\
+._WndType=WndWindow\n\
+Left=230\n\
+Top=140\n\
+Width=340\n\
+Height=216\n\
+\n\
+[Title]\n\
+._WndType=WndText\n\
+._Parent=Main\n\
+Left=14\n\
+Top=8\n\
+Width=240\n\
+Height=20\n\
+Font=12\n\
+Color=255,255,255\n\
+$Text=BUY CONFIRM\n";
+
+const SHOP_SELL_MODAL_INI: &[u8] = b"\
+[Main]\n\
+._WndType=WndWindow\n\
+Left=240\n\
+Top=150\n\
+Width=320\n\
+Height=168\n\
+\n\
+[Title]\n\
+._WndType=WndText\n\
+._Parent=Main\n\
+Left=14\n\
+Top=8\n\
+Width=240\n\
+Height=20\n\
+Font=12\n\
+Color=255,255,255\n\
+$Text=SELL CONFIRM\n";
+
+const SHOP_REPAIR_MODAL_INI: &[u8] = b"\
+[Main]\n\
+._WndType=WndWindow\n\
+Left=240\n\
+Top=150\n\
+Width=320\n\
+Height=168\n\
+\n\
+[Title]\n\
+._WndType=WndText\n\
+._Parent=Main\n\
+Left=14\n\
+Top=8\n\
+Width=240\n\
+Height=20\n\
+Font=12\n\
+Color=255,255,255\n\
+$Text=REPAIR CONFIRM\n";
+
+/// Builds the layout document for `KUiShop` (`SHOP_PANEL_HASH`).
+pub(crate) fn shop_panel_layout() -> LayoutDoc {
+    parse_layout(SHOP_PANEL_INI, SHOP_PANEL_HASH)
+}
+
+/// Builds the layout document for the Buy quantity confirm modal (`SHOP_BUY_MODAL_HASH`).
+pub(crate) fn shop_buy_modal_layout() -> LayoutDoc {
+    parse_layout(SHOP_BUY_MODAL_INI, SHOP_BUY_MODAL_HASH)
+}
+
+/// Builds the layout document for `KUiTradeConfirmSell` (`SHOP_SELL_MODAL_HASH`).
+pub(crate) fn shop_sell_modal_layout() -> LayoutDoc {
+    parse_layout(SHOP_SELL_MODAL_INI, SHOP_SELL_MODAL_HASH)
+}
+
+/// Builds the layout document for `KUiTradeConfirmRepair` (`SHOP_REPAIR_MODAL_HASH`).
+pub(crate) fn shop_repair_modal_layout() -> LayoutDoc {
+    parse_layout(SHOP_REPAIR_MODAL_INI, SHOP_REPAIR_MODAL_HASH)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ShopMode {
+    #[default]
+    Buy,
+    Sell,
+    Repair,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingShopBuy {
+    pub buy_idx: u8,
+    pub name: String,
+    pub unit_price_copper: u32,
+    pub count: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingShopSell {
+    pub item_id: u32,
+    pub name: String,
+    pub stack_count: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingShopRepair {
+    pub item_id: u32,
+    pub name: String,
+    pub room: u8,
+    pub x: u8,
+    pub y: u8,
+    pub mode: ShopRepairMode,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct ShopUiState {
+    pub prev_is_open: bool,
+    pub prev_shop_key: Option<(u16, u16)>,
+    pub mode: ShopMode,
+    pub pending_buy: Option<PendingShopBuy>,
+    pub pending_sell: Option<PendingShopSell>,
+    pub pending_repair: Option<PendingShopRepair>,
+    pub status_banner: Option<String>,
+    pub modal_status_banner: Option<String>,
+}
+
+impl ShopUiState {
+    pub(crate) fn clear_modals(&mut self) {
+        self.pending_buy = None;
+        self.pending_sell = None;
+        self.pending_repair = None;
+        self.modal_status_banner = None;
+    }
+
+    pub(crate) fn reset_closed(&mut self) {
+        self.prev_is_open = false;
+        self.prev_shop_key = None;
+        self.mode = ShopMode::Buy;
+        self.clear_modals();
+        self.status_banner = None;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShopClickOutcome {
+    Consumed,
+    ClosePanel,
+    SetMode(ShopMode),
+    PrevPage,
+    NextPage,
+    OpenBuyModal(u8),
+    ConfirmBuy,
+    CancelBuyModal,
+    ConfirmSell,
+    CancelSellModal,
+    ConfirmRepair,
+    CancelRepairModal,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum ShopButtonKind {
+    StepBuyCount(i32),
+    SetBuyCount(u16),
+    Outcome(ShopClickOutcome),
+}
+
+struct ShopButton {
+    label: String,
+    kind: ShopButtonKind,
+    enabled: bool,
+    active: bool,
+    rect: RectI,
+    scissor: RectI,
+}
+
+pub(crate) fn format_copper(amount: i32) -> String {
+    let denom = split_copper(amount);
+    format!("{}g {}s {}c", denom.gold, denom.silver, denom.copper)
+}
+
+pub(crate) fn format_shop_error(err: ShopError) -> String {
+    match err {
+        ShopError::Disconnected => "Disconnected: cannot send shop command".to_owned(),
+        ShopError::ItemsNotConfigured => "Inventory not ready for shop".to_owned(),
+        ShopError::CatalogNotConfigured => "Shop catalog not configured".to_owned(),
+        ShopError::NotOpen => "Merchant shop is not open".to_owned(),
+        ShopError::InvalidCount => "Buy quantity must be 1..=1000".to_owned(),
+        ShopError::ItemNotFound => "Item not found in shop or bag".to_owned(),
+        ShopError::ItemNotSellable => "Item must be in Bag to sell".to_owned(),
+        ShopError::InvalidLocation => "Invalid repair slot".to_owned(),
+        ShopError::CoinCurrencyUnsupported => "Coin items unavailable (U-3)".to_owned(),
+        ShopError::InsufficientSilver => "Insufficient bag silver".to_owned(),
+    }
+}
+
+fn clipped_rect(root: RectI, panel_clip: RectI, x: i32, y: i32, w: i32, h: i32) -> (RectI, RectI) {
+    let rect = RectI::new(root.x + x, root.y + y, w, h);
+    let scissor = rect.intersect(&panel_clip);
+    (rect, scissor)
+}
+
+fn panel_clip_rect(screen: &OpenScreen, viewport: (i32, i32)) -> Option<(RectI, RectI)> {
+    let root = screen.tree.widget(screen.root)?;
+    if root.flags.contains(WidgetFlags::HIDDEN) {
+        return None;
+    }
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let panel_clip = root
+        .absolute
+        .intersect(&root.clip)
+        .intersect(&viewport_rect);
+    if panel_clip.is_empty() {
+        return None;
+    }
+    Some((root.absolute, panel_clip))
+}
+
+fn push_text(
+    part: &mut DrawList,
+    widget: WidgetId,
+    text: Arc<str>,
+    color: [u8; 3],
+    rect: RectI,
+    scissor: RectI,
+) {
+    part.items.push(DrawItem::Text(UiTextCmd {
+        widget,
+        text,
+        font: 12,
+        color,
+        border: None,
+        rect,
+        h_align: 0,
+        v_align: 1,
+        multiline: false,
+        row_space: 0,
+        scissor,
+    }));
+    part.stats.texts += 1;
+}
+
+fn push_button(
+    out: &mut Vec<ShopButton>,
+    root: RectI,
+    panel_clip: RectI,
+    bounds: (i32, i32, i32, i32),
+    label: &str,
+    kind: ShopButtonKind,
+    enabled: bool,
+) {
+    push_toggle_button(out, root, panel_clip, bounds, label, kind, (enabled, false));
+}
+
+fn push_toggle_button(
+    out: &mut Vec<ShopButton>,
+    root: RectI,
+    panel_clip: RectI,
+    bounds: (i32, i32, i32, i32),
+    label: &str,
+    kind: ShopButtonKind,
+    state: (bool, bool),
+) {
+    let (enabled, active) = state;
+    let (rect, scissor) = clipped_rect(root, panel_clip, bounds.0, bounds.1, bounds.2, bounds.3);
+    if !scissor.is_empty() {
+        out.push(ShopButton {
+            label: label.to_owned(),
+            kind,
+            enabled,
+            active,
+            rect,
+            scissor,
+        });
+    }
+}
+
+fn grid_cell_rect(root: RectI, panel_clip: RectI, slot_idx: usize) -> (RectI, RectI) {
+    let col = (slot_idx % GRID_COLS) as i32;
+    let row = (slot_idx / GRID_COLS) as i32;
+    let x = GRID_X + col * (CELL_W + CELL_GAP_X);
+    let y = GRID_Y + row * (CELL_H + CELL_GAP_Y);
+    clipped_rect(root, panel_clip, x, y, CELL_W, CELL_H)
+}
+
+fn shop_panel_buttons(
+    root: RectI,
+    panel_clip: RectI,
+    view: &MerchantShopView,
+    ui: &ShopUiState,
+) -> Vec<ShopButton> {
+    let mut out = Vec::new();
+    push_button(
+        &mut out,
+        root,
+        panel_clip,
+        (342, 8, 64, 22),
+        "CLOSE",
+        ShopButtonKind::Outcome(ShopClickOutcome::ClosePanel),
+        true,
+    );
+    push_toggle_button(
+        &mut out,
+        root,
+        panel_clip,
+        (14, 58, 90, 24),
+        "BUY",
+        ShopButtonKind::Outcome(ShopClickOutcome::SetMode(ShopMode::Buy)),
+        (true, ui.mode == ShopMode::Buy),
+    );
+    push_toggle_button(
+        &mut out,
+        root,
+        panel_clip,
+        (112, 58, 90, 24),
+        "SELL",
+        ShopButtonKind::Outcome(ShopClickOutcome::SetMode(ShopMode::Sell)),
+        (true, ui.mode == ShopMode::Sell),
+    );
+    push_toggle_button(
+        &mut out,
+        root,
+        panel_clip,
+        (210, 58, 90, 24),
+        "REPAIR",
+        ShopButtonKind::Outcome(ShopClickOutcome::SetMode(ShopMode::Repair)),
+        (true, ui.mode == ShopMode::Repair),
+    );
+    push_button(
+        &mut out,
+        root,
+        panel_clip,
+        (14, 374, 80, 24),
+        "PREV",
+        ShopButtonKind::Outcome(ShopClickOutcome::PrevPage),
+        view.active_page > 0,
+    );
+    push_button(
+        &mut out,
+        root,
+        panel_clip,
+        (230, 374, 80, 24),
+        "NEXT",
+        ShopButtonKind::Outcome(ShopClickOutcome::NextPage),
+        view.page_count > 0 && view.active_page + 1 < view.page_count,
+    );
+    out
+}
+
+fn buy_modal_buttons(root: RectI, panel_clip: RectI) -> Vec<ShopButton> {
+    let mut out = Vec::new();
+    for (label, bounds, kind) in [
+        ("-10", (14, 104, 46, 24), ShopButtonKind::StepBuyCount(-10)),
+        ("-1", (66, 104, 46, 24), ShopButtonKind::StepBuyCount(-1)),
+        ("+1", (118, 104, 46, 24), ShopButtonKind::StepBuyCount(1)),
+        ("+10", (170, 104, 46, 24), ShopButtonKind::StepBuyCount(10)),
+        (
+            "MIN",
+            (222, 104, 48, 24),
+            ShopButtonKind::SetBuyCount(SHOP_MIN_BUY_COUNT),
+        ),
+        (
+            "MAX",
+            (276, 104, 48, 24),
+            ShopButtonKind::SetBuyCount(SHOP_MAX_BUY_COUNT),
+        ),
+        (
+            "CONFIRM BUY",
+            (14, 144, 148, 26),
+            ShopButtonKind::Outcome(ShopClickOutcome::ConfirmBuy),
+        ),
+        (
+            "CANCEL",
+            (176, 144, 148, 26),
+            ShopButtonKind::Outcome(ShopClickOutcome::CancelBuyModal),
+        ),
+    ] {
+        push_button(&mut out, root, panel_clip, bounds, label, kind, true);
+    }
+    out
+}
+
+fn sell_modal_buttons(root: RectI, panel_clip: RectI) -> Vec<ShopButton> {
+    let mut out = Vec::new();
+    push_button(
+        &mut out,
+        root,
+        panel_clip,
+        (14, 96, 138, 26),
+        "CONFIRM SELL",
+        ShopButtonKind::Outcome(ShopClickOutcome::ConfirmSell),
+        true,
+    );
+    push_button(
+        &mut out,
+        root,
+        panel_clip,
+        (168, 96, 138, 26),
+        "CANCEL",
+        ShopButtonKind::Outcome(ShopClickOutcome::CancelSellModal),
+        true,
+    );
+    out
+}
+
+fn repair_modal_buttons(root: RectI, panel_clip: RectI) -> Vec<ShopButton> {
+    let mut out = Vec::new();
+    push_button(
+        &mut out,
+        root,
+        panel_clip,
+        (14, 96, 138, 26),
+        "CONFIRM REPAIR",
+        ShopButtonKind::Outcome(ShopClickOutcome::ConfirmRepair),
+        true,
+    );
+    push_button(
+        &mut out,
+        root,
+        panel_clip,
+        (168, 96, 138, 26),
+        "CANCEL",
+        ShopButtonKind::Outcome(ShopClickOutcome::CancelRepairModal),
+        true,
+    );
+    out
+}
+
+fn draw_button_list(part: &mut DrawList, widget: WidgetId, buttons: &[ShopButton]) {
+    for btn in buttons {
+        let (bg, border, fg) = if !btn.enabled {
+            ([30, 32, 38, 220], [84, 88, 98, 220], [128, 132, 140])
+        } else if btn.active {
+            ([64, 90, 128, 245], [240, 212, 128, 255], [255, 244, 200])
+        } else {
+            ([44, 52, 68, 240], [160, 174, 198, 255], [242, 242, 246])
+        };
+        append_solid_box(part, widget, btn.rect, bg, border, btn.scissor);
+        let label_rect = RectI::new(
+            btn.rect.x + 6,
+            btn.rect.y,
+            (btn.rect.width - 12).max(1),
+            btn.rect.height,
+        );
+        push_text(
+            part,
+            widget,
+            Arc::from(btn.label.as_str()),
+            fg,
+            label_rect,
+            btn.scissor,
+        );
+    }
+}
+
+pub(crate) fn draw_shop_overlay(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    viewport: (i32, i32),
+    view: &MerchantShopView,
+    ui: &ShopUiState,
+) {
+    let Some((root, panel_clip)) = panel_clip_rect(screen, viewport) else {
+        return;
+    };
+
+    let mode_text = match ui.mode {
+        ShopMode::Buy => "BUY",
+        ShopMode::Sell => "SELL (click Bag)",
+        ShopMode::Repair => "REPAIR (click Bag)",
+    };
+    let (info_rect, info_clip) = clipped_rect(root, panel_clip, 14, 34, 392, 18);
+    if !info_clip.is_empty() {
+        let label = format!(
+            "Shop #{}  Rate: {}%  Mode: {}",
+            view.shop_id, view.price_rate, mode_text
+        );
+        push_text(
+            part,
+            screen.root,
+            Arc::from(label.as_str()),
+            [236, 220, 152],
+            info_rect,
+            info_clip,
+        );
+    }
+
+    let max_slots = GRID_COLS * GRID_ROWS;
+    for slot_idx in 0..max_slots {
+        let (rect, scissor) = grid_cell_rect(root, panel_clip, slot_idx);
+        if scissor.is_empty() {
+            continue;
+        }
+        let item = view.page_items.get(slot_idx);
+        let (bg, border) = match item {
+            Some(entry) if entry.coin_guarded => ([44, 30, 34, 225], [148, 86, 92, 230]),
+            Some(_) => ([38, 50, 72, 232], [136, 164, 202, 255]),
+            None => ([24, 28, 36, 205], [68, 76, 92, 210]),
+        };
+        append_solid_box(part, screen.root, rect, bg, border, scissor);
+
+        if let Some(entry) = item {
+            let title = if entry.name.is_empty() {
+                format!("Goods #{}", entry.goods_id)
+            } else {
+                entry.name.clone()
+            };
+            let title_rect = RectI::new(rect.x + 6, rect.y + 3, (rect.width - 12).max(1), 16);
+            let title_color = if entry.coin_guarded {
+                [172, 156, 156]
+            } else {
+                [236, 240, 248]
+            };
+            push_text(
+                part,
+                screen.root,
+                Arc::from(title.as_str()),
+                title_color,
+                title_rect,
+                scissor,
+            );
+
+            let price_line = if entry.coin_guarded {
+                format!("COIN ONLY ({})", entry.coin)
+            } else {
+                let signed_price = i32::try_from(entry.unit_price_copper).unwrap_or(i32::MAX);
+                format_copper(signed_price)
+            };
+            let price_color = if entry.coin_guarded {
+                [220, 128, 128]
+            } else {
+                [248, 216, 124]
+            };
+            let price_rect = RectI::new(rect.x + 6, rect.y + 21, (rect.width - 12).max(1), 16);
+            push_text(
+                part,
+                screen.root,
+                Arc::from(price_line.as_str()),
+                price_color,
+                price_rect,
+                scissor,
+            );
+        }
+    }
+
+    let (page_rect, page_clip) = clipped_rect(root, panel_clip, 102, 376, 120, 20);
+    if !page_clip.is_empty() {
+        let total_pages = view.page_count.max(1);
+        let page_label = format!("Page {}/{}", view.active_page + 1, total_pages);
+        push_text(
+            part,
+            screen.root,
+            Arc::from(page_label.as_str()),
+            [220, 228, 240],
+            page_rect,
+            page_clip,
+        );
+    }
+
+    let (bag_rect, bag_clip) = clipped_rect(root, panel_clip, 14, 404, 240, 18);
+    if !bag_clip.is_empty() {
+        let bag_label = format!("Bag: {}", format_copper(view.bag_silver));
+        push_text(
+            part,
+            screen.root,
+            Arc::from(bag_label.as_str()),
+            [208, 220, 236],
+            bag_rect,
+            bag_clip,
+        );
+    }
+
+    let buttons = shop_panel_buttons(root, panel_clip, view, ui);
+    draw_button_list(part, screen.root, &buttons);
+
+    if let Some(status) = ui.status_banner.as_deref() {
+        let (rect, scissor) = clipped_rect(root, panel_clip, 14, 420, 392, 18);
+        if !scissor.is_empty() {
+            push_text(
+                part,
+                screen.root,
+                Arc::from(status),
+                [255, 148, 148],
+                rect,
+                scissor,
+            );
+        }
+    }
+}
+
+pub(crate) fn draw_buy_modal_overlay(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    viewport: (i32, i32),
+    view: &MerchantShopView,
+    ui: &ShopUiState,
+) {
+    let Some((root, panel_clip)) = panel_clip_rect(screen, viewport) else {
+        return;
+    };
+    if let Some(buy) = ui.pending_buy.as_ref() {
+        let (name_rect, name_clip) = clipped_rect(root, panel_clip, 14, 34, 312, 18);
+        if !name_clip.is_empty() {
+            push_text(
+                part,
+                screen.root,
+                Arc::from(buy.name.as_str()),
+                [242, 244, 248],
+                name_rect,
+                name_clip,
+            );
+        }
+
+        let unit_i32 = i32::try_from(buy.unit_price_copper).unwrap_or(i32::MAX);
+        let (unit_rect, unit_clip) = clipped_rect(root, panel_clip, 14, 56, 312, 18);
+        if !unit_clip.is_empty() {
+            let label = format!("Unit: {}   Qty: {}", format_copper(unit_i32), buy.count);
+            push_text(
+                part,
+                screen.root,
+                Arc::from(label.as_str()),
+                [236, 220, 152],
+                unit_rect,
+                unit_clip,
+            );
+        }
+
+        let total = u64::from(buy.unit_price_copper).saturating_mul(u64::from(buy.count));
+        let total_i32 = i32::try_from(total).unwrap_or(i32::MAX);
+        let (total_rect, total_clip) = clipped_rect(root, panel_clip, 14, 78, 312, 18);
+        if !total_clip.is_empty() {
+            let label = format!(
+                "Total: {}   Bag: {}",
+                format_copper(total_i32),
+                format_copper(view.bag_silver)
+            );
+            push_text(
+                part,
+                screen.root,
+                Arc::from(label.as_str()),
+                [208, 220, 236],
+                total_rect,
+                total_clip,
+            );
+        }
+    }
+
+    let buttons = buy_modal_buttons(root, panel_clip);
+    draw_button_list(part, screen.root, &buttons);
+
+    if let Some(err) = ui.modal_status_banner.as_deref() {
+        let (rect, scissor) = clipped_rect(root, panel_clip, 14, 180, 312, 18);
+        if !scissor.is_empty() {
+            push_text(
+                part,
+                screen.root,
+                Arc::from(err),
+                [255, 148, 148],
+                rect,
+                scissor,
+            );
+        }
+    }
+}
+
+pub(crate) fn draw_sell_modal_overlay(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    viewport: (i32, i32),
+    ui: &ShopUiState,
+) {
+    let Some((root, panel_clip)) = panel_clip_rect(screen, viewport) else {
+        return;
+    };
+    if let Some(sell) = ui.pending_sell.as_ref() {
+        let (item_rect, item_clip) = clipped_rect(root, panel_clip, 14, 38, 292, 18);
+        if !item_clip.is_empty() {
+            let label = format!("Sell: {} (x{})", sell.name, sell.stack_count);
+            push_text(
+                part,
+                screen.root,
+                Arc::from(label.as_str()),
+                [242, 244, 248],
+                item_rect,
+                item_clip,
+            );
+        }
+        let (warn_rect, warn_clip) = clipped_rect(root, panel_clip, 14, 60, 292, 18);
+        if !warn_clip.is_empty() {
+            push_text(
+                part,
+                screen.root,
+                Arc::from("Item will be permanently sold."),
+                [236, 200, 140],
+                warn_rect,
+                warn_clip,
+            );
+        }
+    }
+
+    let buttons = sell_modal_buttons(root, panel_clip);
+    draw_button_list(part, screen.root, &buttons);
+
+    if let Some(err) = ui.modal_status_banner.as_deref() {
+        let (rect, scissor) = clipped_rect(root, panel_clip, 14, 132, 292, 18);
+        if !scissor.is_empty() {
+            push_text(
+                part,
+                screen.root,
+                Arc::from(err),
+                [255, 148, 148],
+                rect,
+                scissor,
+            );
+        }
+    }
+}
+
+pub(crate) fn draw_repair_modal_overlay(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    viewport: (i32, i32),
+    ui: &ShopUiState,
+) {
+    let Some((root, panel_clip)) = panel_clip_rect(screen, viewport) else {
+        return;
+    };
+    if let Some(repair) = ui.pending_repair.as_ref() {
+        let (item_rect, item_clip) = clipped_rect(root, panel_clip, 14, 38, 292, 18);
+        if !item_clip.is_empty() {
+            let label = format!("Repair: {} (Bag {},{})", repair.name, repair.x, repair.y);
+            push_text(
+                part,
+                screen.root,
+                Arc::from(label.as_str()),
+                [242, 244, 248],
+                item_rect,
+                item_clip,
+            );
+        }
+        let (mode_rect, mode_clip) = clipped_rect(root, panel_clip, 14, 60, 292, 18);
+        if !mode_clip.is_empty() {
+            push_text(
+                part,
+                screen.root,
+                Arc::from("Mode: Normal"),
+                [208, 220, 236],
+                mode_rect,
+                mode_clip,
+            );
+        }
+    }
+
+    let buttons = repair_modal_buttons(root, panel_clip);
+    draw_button_list(part, screen.root, &buttons);
+
+    if let Some(err) = ui.modal_status_banner.as_deref() {
+        let (rect, scissor) = clipped_rect(root, panel_clip, 14, 132, 292, 18);
+        if !scissor.is_empty() {
+            push_text(
+                part,
+                screen.root,
+                Arc::from(err),
+                [255, 148, 148],
+                rect,
+                scissor,
+            );
+        }
+    }
+}
+
+fn topmost_screen_with_hash(shell: &DawnUiShell, cursor: PointI, hash: u32) -> Option<&OpenScreen> {
+    for screen in shell.screens().iter().rev() {
+        if !shell.accepts_input(screen.id) {
+            break;
+        }
+        if screen.tree.hit_test(cursor).is_some() {
+            return (screen.hash == hash).then_some(screen);
+        }
+    }
+    None
+}
+
+pub(crate) fn f4_bag_cell_at(shell: &DawnUiShell, cursor: PointI) -> Option<(u8, u8)> {
+    let f4 = topmost_screen_with_hash(shell, cursor, F4_INVENTORY_HASH)?;
+    let grid_id = f4.tree.find("ItemGrid")?;
+    let grid = f4.tree.widget(grid_id)?;
+    if grid.flags.contains(WidgetFlags::HIDDEN) {
+        return None;
+    }
+    let spec = matrix_spec(grid)?;
+    let geometry = MatrixGeometry::new(grid.absolute, &spec)?;
+    for y in 0..spec.v_units {
+        for x in 0..spec.h_units {
+            if let Some(rect) = geometry.slot_rect(x, y) {
+                if rect.intersect(&grid.clip).contains(cursor) {
+                    return Some((x as u8, y as u8));
+                }
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn shop_cell_at(
+    shell: &DawnUiShell,
+    cursor: PointI,
+    item_count: usize,
+) -> Option<usize> {
+    let screen = topmost_screen_with_hash(shell, cursor, SHOP_PANEL_HASH)?;
+    let (root, panel_clip) = panel_clip_rect(screen, shell.viewport())?;
+    let slots = item_count.min(GRID_COLS * GRID_ROWS);
+    for slot_idx in 0..slots {
+        let (_rect, scissor) = grid_cell_rect(root, panel_clip, slot_idx);
+        if !scissor.is_empty() && scissor.contains(cursor) {
+            return Some(slot_idx);
+        }
+    }
+    None
+}
+
+pub(crate) fn handle_shop_click(
+    shell: &DawnUiShell,
+    view: &MerchantShopView,
+    cursor: PointI,
+    ui: &mut ShopUiState,
+) -> Option<ShopClickOutcome> {
+    let viewport = shell.viewport();
+
+    if let Some(modal) = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| s.hash == SHOP_BUY_MODAL_HASH)
+    {
+        if shell.accepts_input(modal.id) {
+            let (root, panel_clip) = panel_clip_rect(modal, viewport)?;
+            if !panel_clip.contains(cursor) {
+                return None;
+            }
+            for btn in buy_modal_buttons(root, panel_clip) {
+                if btn.scissor.contains(cursor) {
+                    if !btn.enabled {
+                        return Some(ShopClickOutcome::Consumed);
+                    }
+                    match btn.kind {
+                        ShopButtonKind::StepBuyCount(delta) => {
+                            if let Some(buy) = ui.pending_buy.as_mut() {
+                                let next = (i32::from(buy.count) + delta).clamp(
+                                    i32::from(SHOP_MIN_BUY_COUNT),
+                                    i32::from(SHOP_MAX_BUY_COUNT),
+                                );
+                                buy.count = next as u16;
+                                ui.modal_status_banner = None;
+                            }
+                            return Some(ShopClickOutcome::Consumed);
+                        }
+                        ShopButtonKind::SetBuyCount(count) => {
+                            if let Some(buy) = ui.pending_buy.as_mut() {
+                                buy.count = count.clamp(SHOP_MIN_BUY_COUNT, SHOP_MAX_BUY_COUNT);
+                                ui.modal_status_banner = None;
+                            }
+                            return Some(ShopClickOutcome::Consumed);
+                        }
+                        ShopButtonKind::Outcome(outcome) => return Some(outcome),
+                    }
+                }
+            }
+            return Some(ShopClickOutcome::Consumed);
+        }
+    }
+
+    if let Some(modal) = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| s.hash == SHOP_SELL_MODAL_HASH)
+    {
+        if shell.accepts_input(modal.id) {
+            let (root, panel_clip) = panel_clip_rect(modal, viewport)?;
+            if !panel_clip.contains(cursor) {
+                return None;
+            }
+            for btn in sell_modal_buttons(root, panel_clip) {
+                if btn.scissor.contains(cursor) {
+                    if let ShopButtonKind::Outcome(outcome) = btn.kind {
+                        return Some(outcome);
+                    }
+                }
+            }
+            return Some(ShopClickOutcome::Consumed);
+        }
+    }
+
+    if let Some(modal) = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| s.hash == SHOP_REPAIR_MODAL_HASH)
+    {
+        if shell.accepts_input(modal.id) {
+            let (root, panel_clip) = panel_clip_rect(modal, viewport)?;
+            if !panel_clip.contains(cursor) {
+                return None;
+            }
+            for btn in repair_modal_buttons(root, panel_clip) {
+                if btn.scissor.contains(cursor) {
+                    if let ShopButtonKind::Outcome(outcome) = btn.kind {
+                        return Some(outcome);
+                    }
+                }
+            }
+            return Some(ShopClickOutcome::Consumed);
+        }
+    }
+
+    let screen = topmost_screen_with_hash(shell, cursor, SHOP_PANEL_HASH)?;
+    let (root, panel_clip) = panel_clip_rect(screen, viewport)?;
+    if !panel_clip.contains(cursor) {
+        return None;
+    }
+
+    for btn in shop_panel_buttons(root, panel_clip, view, ui) {
+        if btn.scissor.contains(cursor) {
+            if !btn.enabled {
+                return Some(ShopClickOutcome::Consumed);
+            }
+            if let ShopButtonKind::Outcome(outcome) = btn.kind {
+                return Some(outcome);
+            }
+        }
+    }
+
+    if ui.mode == ShopMode::Buy {
+        if let Some(slot_idx) = shop_cell_at(shell, cursor, view.page_items.len()) {
+            if let Some(entry) = view.page_items.get(slot_idx) {
+                if entry.coin_guarded {
+                    ui.status_banner = Some(format_shop_error(ShopError::CoinCurrencyUnsupported));
+                    return Some(ShopClickOutcome::Consumed);
+                }
+                return Some(ShopClickOutcome::OpenBuyModal(entry.buy_idx));
+            }
+        }
+    }
+
+    Some(ShopClickOutcome::Consumed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jx2_app::MerchantShopItemView;
+    use jx2_ui::widgets::MemoryClipboard;
+    use jx2_ui::{item_screen_layouts, LayoutLoader};
+
+    const OVERLAY_HASH: u32 = 0x4A58_9922;
+
+    fn test_shell_with_overlay() -> DawnUiShell {
+        let [_, f4] = item_screen_layouts(&[]);
+        let overlay = parse_layout(
+            b"[Main]\n._WndType=WndWindow\nLeft=0\nTop=0\nWidth=640\nHeight=500\n",
+            OVERLAY_HASH,
+        );
+        DawnUiShell::new(
+            LayoutLoader::from_docs(vec![f4, shop_panel_layout(), overlay]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        )
+    }
+
+    #[test]
+    fn f4_and_shop_cell_hit_testing_rejects_occluding_topmost_screen() {
+        let mut shell = test_shell_with_overlay();
+        assert!(shell.open(F4_INVENTORY_HASH));
+        assert!(shell.open(SHOP_PANEL_HASH));
+
+        let f4_cell_0_0 = PointI::new(47, 89);
+        let shop_cell_0 = PointI::new(190 + GRID_X + 10, 40 + GRID_Y + 10);
+        assert_eq!(f4_bag_cell_at(&shell, f4_cell_0_0), Some((0, 0)));
+        assert_eq!(shop_cell_at(&shell, shop_cell_0, 4), Some(0));
+
+        assert!(shell.open(OVERLAY_HASH));
+        assert_eq!(f4_bag_cell_at(&shell, f4_cell_0_0), None);
+        assert_eq!(shop_cell_at(&shell, shop_cell_0, 4), None);
+    }
+
+    #[test]
+    fn handle_shop_click_ignores_goods_grid_in_sell_or_repair_mode() {
+        let mut shell = test_shell_with_overlay();
+        assert!(shell.open(SHOP_PANEL_HASH));
+
+        let view = MerchantShopView {
+            is_open: true,
+            shop_id: 1,
+            price_rate: 100,
+            active_page: 0,
+            page_count: 1,
+            page_size: 12,
+            bag_silver: 10_000,
+            page_items: vec![
+                MerchantShopItemView {
+                    buy_idx: 0,
+                    goods_id: 10,
+                    genre: 1,
+                    detail: 0,
+                    particular: 1,
+                    series: 0,
+                    base_price_copper: 100,
+                    unit_price_copper: 100,
+                    coin: 0,
+                    coin_guarded: false,
+                    faction_repute: 0,
+                    name: "Silver Potion".to_owned(),
+                },
+                MerchantShopItemView {
+                    buy_idx: 1,
+                    goods_id: 11,
+                    genre: 1,
+                    detail: 0,
+                    particular: 2,
+                    series: 0,
+                    base_price_copper: 0,
+                    unit_price_copper: 0,
+                    coin: 5,
+                    coin_guarded: true,
+                    faction_repute: 0,
+                    name: "Coin Charm".to_owned(),
+                },
+            ],
+            all_items: Vec::new(),
+        };
+
+        let silver_cell = PointI::new(190 + GRID_X + 10, 40 + GRID_Y + 10);
+        let coin_cell = PointI::new(190 + GRID_X + CELL_W + CELL_GAP_X + 10, 40 + GRID_Y + 10);
+
+        for mode in [ShopMode::Sell, ShopMode::Repair] {
+            let mut ui = ShopUiState {
+                mode,
+                ..ShopUiState::default()
+            };
+            assert_eq!(
+                handle_shop_click(&shell, &view, silver_cell, &mut ui),
+                Some(ShopClickOutcome::Consumed)
+            );
+            assert!(ui.status_banner.is_none());
+
+            assert_eq!(
+                handle_shop_click(&shell, &view, coin_cell, &mut ui),
+                Some(ShopClickOutcome::Consumed)
+            );
+            assert!(ui.status_banner.is_none());
+        }
+
+        let mut buy_ui = ShopUiState {
+            mode: ShopMode::Buy,
+            ..ShopUiState::default()
+        };
+        assert_eq!(
+            handle_shop_click(&shell, &view, silver_cell, &mut buy_ui),
+            Some(ShopClickOutcome::OpenBuyModal(0))
+        );
+        assert_eq!(
+            handle_shop_click(&shell, &view, coin_cell, &mut buy_ui),
+            Some(ShopClickOutcome::Consumed)
+        );
+        assert_eq!(
+            buy_ui.status_banner.as_deref(),
+            Some("Coin items unavailable (U-3)")
+        );
+    }
+}

@@ -2,6 +2,7 @@ mod chat;
 mod guild;
 mod party;
 mod quest_log;
+mod shop;
 mod skill_screen;
 mod stall;
 mod storage;
@@ -30,8 +31,9 @@ use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::{
     BuyerStallStage, CombatAction, CombatInputRouter, GameSession, ItemSessionSetupError,
-    SellerStallStage, ShortcutProfile, StallError, StorageBoxRequest, StorageError, TradeError,
-    TradeStage, SCREEN_ID_PARTY, STORAGE_GRID_HEIGHT, TRADE_GRID_HEIGHT, TRADE_GRID_WIDTH,
+    SellerStallStage, ShopError, ShopRepairMode, ShortcutProfile, StallError, StorageBoxRequest,
+    StorageError, TradeError, TradeStage, SCREEN_ID_PARTY, SHOP_MIN_BUY_COUNT, STORAGE_GRID_HEIGHT,
+    TRADE_GRID_HEIGHT, TRADE_GRID_WIDTH,
 };
 use jx2_item::{
     default_profile_rooms, EquipRequirements, EquipmentSlot, InventoryLocation,
@@ -188,6 +190,10 @@ pub fn world_item_layouts() -> Vec<LayoutDoc> {
         storage::storage_panel_layout(),
         storage::storage_silver_modal_layout(),
         storage::storage_password_modal_layout(),
+        shop::shop_panel_layout(),
+        shop::shop_buy_modal_layout(),
+        shop::shop_sell_modal_layout(),
+        shop::shop_repair_modal_layout(),
     ]
 }
 
@@ -205,6 +211,7 @@ struct WorldItems {
     trade_ui: trade::TradeUiState,
     stall_ui: stall::StallUiState,
     storage_ui: storage::StorageUiState,
+    shop_ui: shop::ShopUiState,
     last_tick_ms: Option<u32>,
     world_map: crate::world_map::WorldMapOverlay,
 }
@@ -458,6 +465,7 @@ impl ScreenHost {
             trade_ui: trade::TradeUiState::default(),
             stall_ui: stall::StallUiState::default(),
             storage_ui: storage::StorageUiState::default(),
+            shop_ui: shop::ShopUiState::default(),
             last_tick_ms: None,
             world_map: crate::world_map::WorldMapOverlay::default(),
         });
@@ -712,6 +720,16 @@ impl ScreenHost {
                         redraw: true,
                         ..ShellResult::default()
                     };
+                } else if world.session.merchant_shop_view().is_open
+                    && world.shop_ui.mode != shop::ShopMode::Buy
+                {
+                    world.shop_ui.mode = shop::ShopMode::Buy;
+                    world.shop_ui.status_banner = None;
+                    return ShellResult {
+                        consumed: true,
+                        redraw: true,
+                        ..ShellResult::default()
+                    };
                 } else if world.world_map.is_open() {
                     world.world_map.set_open(false);
                     return ShellResult {
@@ -719,6 +737,70 @@ impl ScreenHost {
                         redraw: true,
                         ..ShellResult::default()
                     };
+                }
+            }
+        }
+        if matches!(
+            event,
+            InputEvent::MouseDown {
+                button: MouseButton::Left,
+                ..
+            }
+        ) && !self.shell.has_modal()
+        {
+            if let Some(world) = self.world.as_mut() {
+                if world.session.merchant_shop_view().is_open
+                    && world.shop_ui.mode != shop::ShopMode::Buy
+                {
+                    if let Some((bx, by)) = shop::f4_bag_cell_at(&self.shell, self.last_cursor) {
+                        let placed = world.session.inventory().and_then(|inv| {
+                            inv.room_view(ROOM_BAG).and_then(|room| {
+                                let idx =
+                                    usize::from(by) * usize::from(room.width) + usize::from(bx);
+                                room.cells.get(idx).and_then(|cell| cell.as_ref().cloned())
+                            })
+                        });
+                        if let Some(placed) = placed {
+                            let name = world
+                                .session
+                                .item_catalog()
+                                .and_then(|cat| cat.get(placed.item.key))
+                                .map(|tpl| tpl.name().to_owned())
+                                .unwrap_or_else(|| format!("#{}", placed.item.id));
+                            match world.shop_ui.mode {
+                                shop::ShopMode::Sell => {
+                                    world.shop_ui.pending_sell = Some(shop::PendingShopSell {
+                                        item_id: placed.item.id,
+                                        name,
+                                        stack_count: placed
+                                            .item
+                                            .quantity()
+                                            .map_or(1, std::num::NonZeroU16::get),
+                                    });
+                                    world.shop_ui.modal_status_banner = None;
+                                    let _ = self.shell.open_modal(shop::SHOP_SELL_MODAL_HASH);
+                                }
+                                shop::ShopMode::Repair => {
+                                    world.shop_ui.pending_repair = Some(shop::PendingShopRepair {
+                                        item_id: placed.item.id,
+                                        name,
+                                        room: ROOM_BAG,
+                                        x: bx,
+                                        y: by,
+                                        mode: ShopRepairMode::Normal,
+                                    });
+                                    world.shop_ui.modal_status_banner = None;
+                                    let _ = self.shell.open_modal(shop::SHOP_REPAIR_MODAL_HASH);
+                                }
+                                shop::ShopMode::Buy => {}
+                            }
+                        }
+                        return ShellResult {
+                            consumed: true,
+                            redraw: true,
+                            ..ShellResult::default()
+                        };
+                    }
                 }
             }
         }
@@ -1309,6 +1391,24 @@ impl ScreenHost {
                 let _ = close_screen_by_hash(&mut self.shell, storage::STORAGE_PASSWORD_MODAL_HASH);
                 world.session.close_storage_local();
                 world.storage_ui.reset_closed();
+            }
+            if result.closed == Some(shop::SHOP_BUY_MODAL_HASH) {
+                world.shop_ui.pending_buy = None;
+                world.shop_ui.modal_status_banner = None;
+            }
+            if result.closed == Some(shop::SHOP_SELL_MODAL_HASH) {
+                world.shop_ui.pending_sell = None;
+                world.shop_ui.modal_status_banner = None;
+            }
+            if result.closed == Some(shop::SHOP_REPAIR_MODAL_HASH) {
+                world.shop_ui.pending_repair = None;
+                world.shop_ui.modal_status_banner = None;
+            }
+            if result.closed == Some(shop::SHOP_PANEL_HASH)
+                || (result.closed == Some(F4_INVENTORY_HASH)
+                    && world.session.merchant_shop_view().is_open)
+            {
+                close_shop_with_f4(&mut self.shell, world);
             }
             if let InputEvent::MouseWheel { delta_y, .. } = event {
                 if skill_screen::handle_f5_scroll(
@@ -1943,6 +2043,205 @@ impl ScreenHost {
                                                 }
                                             }
                                         }
+                                    }
+                                }
+                                result.consumed = true;
+                                result.redraw = true;
+                            } else if let Some(outcome) = {
+                                let shop_view = world.session.merchant_shop_view();
+                                shop::handle_shop_click(
+                                    &self.shell,
+                                    &shop_view,
+                                    self.last_cursor,
+                                    &mut world.shop_ui,
+                                )
+                            } {
+                                match outcome {
+                                    shop::ShopClickOutcome::Consumed => {}
+                                    shop::ShopClickOutcome::ClosePanel => {
+                                        close_shop_with_f4(&mut self.shell, world);
+                                    }
+                                    shop::ShopClickOutcome::SetMode(mode) => {
+                                        world.shop_ui.mode = mode;
+                                        world.shop_ui.status_banner = None;
+                                    }
+                                    shop::ShopClickOutcome::PrevPage => {
+                                        let cur = world.session.merchant_shop_view().active_page;
+                                        if cur > 0 {
+                                            let _ = world.session.set_shop_active_page(cur - 1);
+                                            world.shop_ui.status_banner = None;
+                                        }
+                                    }
+                                    shop::ShopClickOutcome::NextPage => {
+                                        let view = world.session.merchant_shop_view();
+                                        if view.active_page + 1 < view.page_count {
+                                            let _ = world
+                                                .session
+                                                .set_shop_active_page(view.active_page + 1);
+                                            world.shop_ui.status_banner = None;
+                                        }
+                                    }
+                                    shop::ShopClickOutcome::OpenBuyModal(buy_idx) => {
+                                        let view = world.session.merchant_shop_view();
+                                        if let Some(entry) = view.item_by_buy_idx(buy_idx) {
+                                            if !entry.coin_guarded {
+                                                let name = if entry.name.is_empty() {
+                                                    format!("Goods #{}", entry.goods_id)
+                                                } else {
+                                                    entry.name.clone()
+                                                };
+                                                world.shop_ui.pending_buy =
+                                                    Some(shop::PendingShopBuy {
+                                                        buy_idx: entry.buy_idx,
+                                                        name,
+                                                        unit_price_copper: entry.unit_price_copper,
+                                                        count: SHOP_MIN_BUY_COUNT,
+                                                    });
+                                                world.shop_ui.modal_status_banner = None;
+                                                let _ = self
+                                                    .shell
+                                                    .open_modal(shop::SHOP_BUY_MODAL_HASH);
+                                            }
+                                        }
+                                    }
+                                    shop::ShopClickOutcome::ConfirmBuy => {
+                                        if let Some(buy) = world.shop_ui.pending_buy.clone() {
+                                            let res = if !self.game_transport.is_connected() {
+                                                Err(ShopError::Disconnected)
+                                            } else {
+                                                world
+                                                    .session
+                                                    .shop_buy(buy.buy_idx, buy.count)
+                                                    .map(|_| ())
+                                            };
+                                            match res {
+                                                Ok(()) => {
+                                                    world.shop_ui.pending_buy = None;
+                                                    world.shop_ui.modal_status_banner = None;
+                                                    world.shop_ui.status_banner = None;
+                                                    let _ = close_screen_by_hash(
+                                                        &mut self.shell,
+                                                        shop::SHOP_BUY_MODAL_HASH,
+                                                    );
+                                                }
+                                                Err(err) => {
+                                                    world.shop_ui.modal_status_banner =
+                                                        Some(shop::format_shop_error(err));
+                                                }
+                                            }
+                                        }
+                                    }
+                                    shop::ShopClickOutcome::CancelBuyModal => {
+                                        world.shop_ui.pending_buy = None;
+                                        world.shop_ui.modal_status_banner = None;
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            shop::SHOP_BUY_MODAL_HASH,
+                                        );
+                                    }
+                                    shop::ShopClickOutcome::ConfirmSell => {
+                                        if let Some(sell) = world.shop_ui.pending_sell.clone() {
+                                            let res = if !self.game_transport.is_connected() {
+                                                Err(ShopError::Disconnected)
+                                            } else {
+                                                world.session.shop_sell(sell.item_id).map(|_| ())
+                                            };
+                                            match res {
+                                                Ok(()) => {
+                                                    world.shop_ui.pending_sell = None;
+                                                    world.shop_ui.modal_status_banner = None;
+                                                    world.shop_ui.status_banner = None;
+                                                    let _ = close_screen_by_hash(
+                                                        &mut self.shell,
+                                                        shop::SHOP_SELL_MODAL_HASH,
+                                                    );
+                                                }
+                                                Err(err) => {
+                                                    world.shop_ui.modal_status_banner =
+                                                        Some(shop::format_shop_error(err));
+                                                }
+                                            }
+                                        }
+                                    }
+                                    shop::ShopClickOutcome::CancelSellModal => {
+                                        world.shop_ui.pending_sell = None;
+                                        world.shop_ui.modal_status_banner = None;
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            shop::SHOP_SELL_MODAL_HASH,
+                                        );
+                                    }
+                                    shop::ShopClickOutcome::ConfirmRepair => {
+                                        if let Some(repair) = world.shop_ui.pending_repair.clone() {
+                                            let res = if !self.game_transport.is_connected() {
+                                                Err(ShopError::Disconnected)
+                                            } else {
+                                                let item_check = world
+                                                    .session
+                                                    .inventory()
+                                                    .ok_or(ShopError::ItemsNotConfigured)
+                                                    .and_then(|inv| {
+                                                        let room = inv
+                                                            .room_view(repair.room)
+                                                            .ok_or(ShopError::InvalidLocation)?;
+                                                        if repair.x >= room.width
+                                                            || repair.y >= room.height
+                                                        {
+                                                            return Err(ShopError::InvalidLocation);
+                                                        }
+                                                        let idx = usize::from(repair.y)
+                                                            * usize::from(room.width)
+                                                            + usize::from(repair.x);
+                                                        let matches = room
+                                                            .cells
+                                                            .get(idx)
+                                                            .and_then(|cell| cell.as_ref())
+                                                            .is_some_and(|placed| {
+                                                                placed.item.id == repair.item_id
+                                                            });
+                                                        if matches {
+                                                            Ok(())
+                                                        } else {
+                                                            Err(ShopError::ItemNotFound)
+                                                        }
+                                                    });
+                                                match item_check {
+                                                    Ok(()) => world
+                                                        .session
+                                                        .shop_repair(
+                                                            repair.room,
+                                                            repair.x,
+                                                            repair.y,
+                                                            repair.mode,
+                                                        )
+                                                        .map(|_| ()),
+                                                    Err(err) => Err(err),
+                                                }
+                                            };
+                                            match res {
+                                                Ok(()) => {
+                                                    world.shop_ui.pending_repair = None;
+                                                    world.shop_ui.modal_status_banner = None;
+                                                    world.shop_ui.status_banner = None;
+                                                    let _ = close_screen_by_hash(
+                                                        &mut self.shell,
+                                                        shop::SHOP_REPAIR_MODAL_HASH,
+                                                    );
+                                                }
+                                                Err(err) => {
+                                                    world.shop_ui.modal_status_banner =
+                                                        Some(shop::format_shop_error(err));
+                                                }
+                                            }
+                                        }
+                                    }
+                                    shop::ShopClickOutcome::CancelRepairModal => {
+                                        world.shop_ui.pending_repair = None;
+                                        world.shop_ui.modal_status_banner = None;
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            shop::SHOP_REPAIR_MODAL_HASH,
+                                        );
                                     }
                                 }
                                 result.consumed = true;
@@ -2653,6 +2952,7 @@ impl ScreenHost {
             sync_trade_panels_inner(&mut self.shell, world, trade_connected);
             sync_stall_panels_inner(&mut self.shell, world);
             sync_storage_panels_inner(&mut self.shell, world);
+            sync_shop_panels_inner(&mut self.shell, world);
             guild::sync_guild_edit_visibility(
                 &mut self.shell,
                 matches!(
@@ -2707,6 +3007,17 @@ impl ScreenHost {
                         || s.hash == storage::STORAGE_PASSWORD_MODAL_HASH
                 })
                 .then(|| world.session.storage_panel_view());
+            let shop_view = self
+                .shell
+                .screens()
+                .iter()
+                .any(|s| {
+                    s.hash == shop::SHOP_PANEL_HASH
+                        || s.hash == shop::SHOP_BUY_MODAL_HASH
+                        || s.hash == shop::SHOP_SELL_MODAL_HASH
+                        || s.hash == shop::SHOP_REPAIR_MODAL_HASH
+                })
+                .then(|| world.session.merchant_shop_view());
             let shell_list = world.controller.draw_list_with_screen_overlay(
                 &self.shell,
                 &world.session,
@@ -2836,6 +3147,30 @@ impl ScreenHost {
                                 &world.storage_ui,
                             );
                         }
+                    } else if screen.hash == shop::SHOP_PANEL_HASH {
+                        if let Some(shop_view) = shop_view.as_ref() {
+                            shop::draw_shop_overlay(
+                                screen,
+                                part,
+                                viewport,
+                                shop_view,
+                                &world.shop_ui,
+                            );
+                        }
+                    } else if screen.hash == shop::SHOP_BUY_MODAL_HASH {
+                        if let Some(shop_view) = shop_view.as_ref() {
+                            shop::draw_buy_modal_overlay(
+                                screen,
+                                part,
+                                viewport,
+                                shop_view,
+                                &world.shop_ui,
+                            );
+                        }
+                    } else if screen.hash == shop::SHOP_SELL_MODAL_HASH {
+                        shop::draw_sell_modal_overlay(screen, part, viewport, &world.shop_ui);
+                    } else if screen.hash == shop::SHOP_REPAIR_MODAL_HASH {
+                        shop::draw_repair_modal_overlay(screen, part, viewport, &world.shop_ui);
                     } else if screen.hash == OPTIONS_SCREEN_HASH {
                         self.options.draw_overlay(screen, part, viewport);
                     }
@@ -3194,4 +3529,43 @@ fn sync_storage_panels_inner(shell: &mut DawnUiShell, world: &mut WorldItems) {
         world.storage_ui.reset_closed();
     }
     world.storage_ui.prev_is_open = view.is_open;
+}
+
+fn close_shop_with_f4(shell: &mut DawnUiShell, world: &mut WorldItems) {
+    let _ = close_screen_by_hash(shell, shop::SHOP_BUY_MODAL_HASH);
+    let _ = close_screen_by_hash(shell, shop::SHOP_SELL_MODAL_HASH);
+    let _ = close_screen_by_hash(shell, shop::SHOP_REPAIR_MODAL_HASH);
+    let _ = close_screen_by_hash(shell, shop::SHOP_PANEL_HASH);
+    if !world.session.storage_panel_view().is_open {
+        let _ = close_screen_by_hash(shell, F4_INVENTORY_HASH);
+    }
+    world.session.close_shop_local();
+    world.shop_ui.reset_closed();
+}
+
+fn sync_shop_panels_inner(shell: &mut DawnUiShell, world: &mut WorldItems) {
+    let view = world.session.merchant_shop_view();
+    let shop_key = view.is_open.then_some((view.shop_id, view.price_rate));
+    if view.is_open && !world.shop_ui.prev_is_open {
+        if !shell.screens().iter().any(|s| s.hash == F4_INVENTORY_HASH) {
+            let _ = shell.open(F4_INVENTORY_HASH);
+        }
+        if !shell
+            .screens()
+            .iter()
+            .any(|s| s.hash == shop::SHOP_PANEL_HASH)
+        {
+            let _ = shell.open(shop::SHOP_PANEL_HASH);
+        }
+    } else if view.is_open && world.shop_ui.prev_shop_key != shop_key {
+        let _ = close_screen_by_hash(shell, shop::SHOP_BUY_MODAL_HASH);
+        let _ = close_screen_by_hash(shell, shop::SHOP_SELL_MODAL_HASH);
+        let _ = close_screen_by_hash(shell, shop::SHOP_REPAIR_MODAL_HASH);
+        world.shop_ui.clear_modals();
+        world.shop_ui.status_banner = None;
+    } else if !view.is_open && world.shop_ui.prev_is_open {
+        close_shop_with_f4(shell, world);
+    }
+    world.shop_ui.prev_is_open = view.is_open;
+    world.shop_ui.prev_shop_key = shop_key;
 }
