@@ -583,6 +583,10 @@ impl ConnectedWorldHarness {
             &player_normal_sync_packet(101, HERO_A_NAME, bag_silver, AntiAddictionState::default()),
             |s| s.sim.world.local_player.is_some(),
         );
+        assert!(matches!(
+            self.recv_c2s_packet(),
+            ClientPacket::BoxOperation(pkt) if pkt.op_code == 0
+        ));
         spawn_aoi_player(&mut self.host, partner_dw_id, partner_name);
     }
 }
@@ -771,6 +775,7 @@ fn disconnected_trade_actions_show_feedback_with_zero_packets() {
         let session = host.world_session_mut().expect("world session");
         assert!(session.feed_network_frame(&sync_world));
         assert!(session.feed_network_frame(&player_sync));
+        let _ = session.drain_outbound_packets();
     }
     spawn_aoi_player(&mut host, 202, "PartnerB");
     {
@@ -918,6 +923,7 @@ fn disconnected_esc_on_trade_panel_and_invite_closes_with_zero_packets() {
         let session = host.world_session_mut().expect("world session");
         assert!(session.feed_network_frame(&sync_world));
         assert!(session.feed_network_frame(&player_sync));
+        let _ = session.drain_outbound_packets();
     }
     spawn_aoi_player(&mut host, 202, "PartnerB");
 
@@ -1016,6 +1022,7 @@ fn party_invite_trade_button_emits_c2s_0x34_and_shows_error_when_disconnected() 
         let session = host.world_session_mut().expect("world session");
         assert!(session.feed_network_frame(&sync_world));
         assert!(session.feed_network_frame(&player_sync));
+        let _ = session.drain_outbound_packets();
     }
     spawn_aoi_player(&mut host, 202, "PartnerB");
     let _ = host.handle_input(

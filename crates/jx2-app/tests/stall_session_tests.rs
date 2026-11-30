@@ -135,6 +135,7 @@ fn bind_local_player(session: &mut GameSession, player_id: u32, name: &str, bag_
         }),
     );
     feed_player_normal_sync(session, player_id, name, bag_silver);
+    let _ = session.drain_outbound_packets();
 }
 
 fn spawn_aoi_player(session: &mut GameSession, dw_id: u32, name: &str) {

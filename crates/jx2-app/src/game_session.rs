@@ -21,12 +21,13 @@ use jx2_nav::{
     MoveEmitRequest, MovementCommandEmitter, NavError, ReconcileKind, VisualPositionReconciler,
 };
 use jx2_protocol::{
-    C2sNewTongHandler, C2sPlayerMoveItem, C2sSeparateItem, C2sStallBuy, C2sStallMarkPrice,
-    C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall, C2sTeamCmd, C2sTradeApplyStart,
-    C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart,
-    C2sTradeStateChange, ClientPacket, ItemGridCoord, S2cItemCountSync, S2cItemDurabilitySync,
-    S2cItemMoved, S2cItemRemove, S2cItemSync, S2cNewTongHandler, S2cOpenUiSync, S2cQuickBarSync,
-    S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
+    C2sBoxOperation, C2sExchangeMoney, C2sNewTongHandler, C2sPlayerMoveItem, C2sSeparateItem,
+    C2sStallBuy, C2sStallMarkPrice, C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall,
+    C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync,
+    C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange, ClientPacket, ItemGridCoord,
+    S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync,
+    S2cNewTongHandler, S2cOpenUiSync, S2cQuickBarSync, S2cTeamSyncEvent, ServerPacket,
+    WireAttackTarget,
 };
 use jx2_render::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
 use jx2_world::{
@@ -39,6 +40,7 @@ use crate::game_loop::{GameLoop, StepInfo};
 use crate::stall::{
     BuyerStallState, BuyerStallView, SellerStallState, SellerStallView, StallError,
 };
+use crate::storage::{StorageBoxRequest, StorageError, StoragePanelView, StorageSessionState};
 use crate::trade::{TradeError, TradePanelView, TradeSessionState, TradeStage};
 
 const NPC_FLAG_REJECT_PARTY_INVITES: u32 = 0x20;
@@ -125,6 +127,8 @@ pub struct GameSession {
     trade: TradeSessionState,
     seller_stall: SellerStallState,
     buyer_stall: BuyerStallState,
+    storage: StorageSessionState,
+    storage_owner_dw_id: Option<u32>,
     session_clock_ms: u64,
     session_clock_sub_ms_ns: u32,
     outbound_packets: Vec<ClientPacket>,
@@ -161,6 +165,8 @@ impl GameSession {
             trade: TradeSessionState::default(),
             seller_stall: SellerStallState::default(),
             buyer_stall: BuyerStallState::default(),
+            storage: StorageSessionState::default(),
+            storage_owner_dw_id: None,
             session_clock_ms: 0,
             session_clock_sub_ms_ns: 0,
             outbound_packets: Vec::new(),
@@ -540,6 +546,114 @@ impl GameSession {
     pub fn stall_close_buyer(&mut self) {
         self.clear_buyer_stall_room();
         self.buyer_stall.close_local();
+    }
+
+    /// Read-only projection of `KUiStoreBox` open state, lock flags, pages, silver, and active page items.
+    #[must_use]
+    pub fn storage_panel_view(&self) -> StoragePanelView {
+        self.storage.project_view(self.inventory(), &self.silver)
+    }
+
+    /// Closes `KUiStoreBox` locally with no C2S close packet (`z_unpacked.exe 0x006fd820`).
+    pub fn close_storage_local(&mut self) {
+        self.storage.close_local();
+    }
+
+    /// Switches active storage page (`0 <= page < unlocked_pages`).
+    pub fn set_storage_active_page(&mut self, page: u8) -> bool {
+        self.storage.set_active_page(page)
+    }
+
+    /// Updates unlocked storage pages, clamped to `2..=10` pending `U-1`.
+    pub fn set_storage_unlocked_pages(&mut self, pages: u8) {
+        self.storage.set_unlocked_pages(pages);
+    }
+
+    /// Moves an item involving `ROOM_STORAGE` (`3`) when storage is open and within unlocked pages (`y < unlocked_pages * 7`).
+    pub fn storage_move_item(
+        &mut self,
+        item_id: u32,
+        target: InventoryLocation,
+        requirements: EquipRequirements,
+    ) -> Result<(), StorageError> {
+        self.storage.validate_open()?;
+        let session = self
+            .items
+            .as_ref()
+            .ok_or(StorageError::ItemsNotConfigured)?;
+        let placed = session
+            .inventory
+            .item(item_id)
+            .ok_or(StorageError::InvalidLocation)?;
+        if placed.location.room == ROOM_STORAGE {
+            self.storage
+                .validate_storage_coord(placed.location.x, placed.location.y)?;
+        }
+        if target.room == ROOM_STORAGE {
+            self.storage.validate_storage_coord(target.x, target.y)?;
+        }
+        if self.request_item_move(item_id, target, requirements) {
+            Ok(())
+        } else {
+            Err(StorageError::InvalidMove)
+        }
+    }
+
+    /// Splits a stack in `ROOM_STORAGE` (`3`) or `ROOM_BAG` (`2`) when storage is open (`C2S 0x40`).
+    pub fn storage_split_item(
+        &mut self,
+        item_id: u32,
+        split_count: u16,
+    ) -> Result<(), StorageError> {
+        self.storage.validate_open()?;
+        let session = self
+            .items
+            .as_ref()
+            .ok_or(StorageError::ItemsNotConfigured)?;
+        let placed = session
+            .inventory
+            .item(item_id)
+            .ok_or(StorageError::InvalidLocation)?;
+        if placed.location.room == ROOM_STORAGE {
+            self.storage
+                .validate_storage_coord(placed.location.x, placed.location.y)?;
+        }
+        if self.request_item_split(item_id, split_count) {
+            Ok(())
+        } else {
+            Err(StorageError::InvalidSplit)
+        }
+    }
+
+    /// Deposits or withdraws copper-denominated silver between Bag (`2`) and Storage (`3`) (`C2S 0x3b`).
+    pub fn storage_exchange_silver(
+        &mut self,
+        src_room: u8,
+        dst_room: u8,
+        amount: i32,
+    ) -> Result<C2sExchangeMoney, StorageError> {
+        if self.local_player_dw_id().is_none() {
+            return Err(StorageError::Disconnected);
+        }
+        let pkt =
+            self.storage
+                .validate_exchange_silver(&self.silver, src_room, dst_room, amount)?;
+        self.outbound_packets.push(ClientPacket::ExchangeMoney(pkt));
+        Ok(pkt)
+    }
+
+    /// Validates and queues a `C2S 0x3c` (`BoxOperation`) request.
+    pub fn storage_box_operation(
+        &mut self,
+        request: StorageBoxRequest<'_>,
+    ) -> Result<C2sBoxOperation, StorageError> {
+        if self.local_player_dw_id().is_none() {
+            return Err(StorageError::Disconnected);
+        }
+        let pkt = request.to_packet()?;
+        self.outbound_packets
+            .push(ClientPacket::BoxOperation(Box::new(pkt)));
+        Ok(pkt)
     }
 
     /// Read-only F11 quest-log snapshot.
@@ -1143,7 +1257,9 @@ impl GameSession {
             ServerPacket::ItemSessionReset(_) if self.items.is_some() => {
                 self.seller_stall.reset();
                 self.buyer_stall.reset();
+                self.storage.close_local();
                 self.clear_stall_packets();
+                self.clear_storage_packets();
                 self.reset_item_session();
                 self.sim.apply_decoded_server_packet(&packet)
             }
@@ -1151,7 +1267,9 @@ impl GameSession {
                 self.clear_buyer_stall_room();
                 self.buyer_stall.reset();
                 self.seller_stall.on_local_stall_state_changed(0);
+                self.storage.close_local();
                 self.clear_stall_packets();
+                self.clear_storage_packets();
                 self.sim.apply_decoded_server_packet(&packet)
             }
             ServerPacket::SyncTaskValue(p) => {
@@ -1253,6 +1371,15 @@ impl GameSession {
                 }
                 true
             }
+            ServerPacket::OpenStoreBoxSync(p) => {
+                self.storage.on_open_store_box(p.box_state);
+                true
+            }
+            ServerPacket::BoxOperationSync(p) => {
+                self.storage
+                    .on_box_operation_sync(p.op_code, p.box_state, p.result_code);
+                true
+            }
             ServerPacket::TradeApplySync(p) => {
                 let requester_name = self.entity_display_name(p.requester_dw_id);
                 let is_busy = self.is_local_player_trade_busy();
@@ -1325,12 +1452,16 @@ impl GameSession {
                 if after_local_dw_id.is_some() {
                     self.seller_stall.reset();
                     self.clear_stall_rooms();
+                    self.storage.reset();
+                    self.storage_owner_dw_id = None;
                 } else {
                     self.seller_stall.on_local_stall_state_changed(0);
                     self.clear_buyer_stall_room();
+                    self.storage.close_local();
                 }
                 self.buyer_stall.reset();
                 self.clear_stall_packets();
+                self.clear_storage_packets();
                 self.outbound_packets
                     .retain(|pkt| !matches!(pkt, ClientPacket::Trade(_)));
             }
@@ -1338,6 +1469,16 @@ impl GameSession {
         if let ServerPacket::PlayerNormalSync(p) = &packet {
             if after_local_dw_id == Some(p.player_id) {
                 self.silver.set_initial(p.bag_silver, p.storage_silver);
+                if self.storage_owner_dw_id != Some(p.player_id) {
+                    self.storage.reset();
+                    self.storage_owner_dw_id = Some(p.player_id);
+                    self.outbound_packets
+                        .push(ClientPacket::BoxOperation(Box::new(
+                            C2sBoxOperation::query(),
+                        )));
+                } else {
+                    self.storage.close_local();
+                }
                 if let Some(entity) = self
                     .sim
                     .world
@@ -1421,6 +1562,15 @@ impl GameSession {
         if seller_locked && (src.room == ROOM_STALL_SELL || target.room == ROOM_STALL_SELL) {
             return false;
         }
+        if (src.room == ROOM_STORAGE && self.storage.validate_storage_coord(src.x, src.y).is_err())
+            || (target.room == ROOM_STORAGE
+                && self
+                    .storage
+                    .validate_storage_coord(target.x, target.y)
+                    .is_err())
+        {
+            return false;
+        }
         let Some(target_room) = session.inventory.room_view(target.room) else {
             return false;
         };
@@ -1475,6 +1625,14 @@ impl GameSession {
             return false;
         };
         if placed.item.key.genre == 0 || !matches!(placed.location.room, ROOM_BAG | ROOM_STORAGE) {
+            return false;
+        }
+        if placed.location.room == ROOM_STORAGE
+            && self
+                .storage
+                .validate_storage_coord(placed.location.x, placed.location.y)
+                .is_err()
+        {
             return false;
         }
         let Some(qty) = placed.item.quantity() else {
@@ -1873,6 +2031,15 @@ impl GameSession {
         });
     }
 
+    fn clear_storage_packets(&mut self) {
+        self.outbound_packets.retain(|pkt| {
+            !matches!(
+                pkt,
+                ClientPacket::ExchangeMoney(_) | ClientPacket::BoxOperation(_)
+            )
+        });
+    }
+
     fn set_room7_item_stall_price(&mut self, item_id: u32, price: u32) {
         let Some(session) = self.items.as_mut() else {
             return;
@@ -2213,10 +2380,12 @@ impl GameSession {
                 self.outbound_packets
                     .push(ClientPacket::NpcImmedCommandSync(pkt));
                 self.pending_waypoint_sync = None;
+                self.storage.close_local();
                 self.apply_local_move(key, run_mode, target_mps);
                 true
             }
             Err(MoveBlockReason::Debounced) if defer_on_debounce => {
+                self.storage.close_local();
                 self.apply_local_move(key, run_mode, target_mps);
                 self.pending_waypoint_sync = Some(target_mps);
                 true

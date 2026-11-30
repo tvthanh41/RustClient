@@ -133,6 +133,10 @@ fn bind_local_player(host: &mut ScreenHost) {
             tong_name_id: 0,
         })),
     );
+    let _ = host
+        .world_session_mut()
+        .expect("world session")
+        .drain_outbound_packets();
 }
 
 fn key_down(code: KeyCode, is_repeat: bool) -> InputEvent {

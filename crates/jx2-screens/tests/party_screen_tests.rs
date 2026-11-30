@@ -216,6 +216,7 @@ fn bind_local_player(host: &mut ScreenHost, player_id: u32, name: &str, state_fl
     let session = host.world_session_mut().expect("world session");
     assert!(session.feed_network_frame(&sync_world));
     assert!(session.feed_network_frame(&player_sync));
+    let _ = session.drain_outbound_packets();
 }
 
 fn spawn_aoi_player(host: &mut ScreenHost, dw_id: u32, name: &str) {
@@ -950,6 +951,7 @@ fn disconnected_and_rejected_actions_show_feedback_with_zero_outbound_packets() 
                     .is_some_and(|e| (e.entity_flags & NPC_FLAG_TEAM_CREATE_BLOCKED) != 0)
         },
     );
+    assert_eq!(harness.pump_outbound()[..2], [0x3c, 0x00]);
 
     let _ = harness
         .host
@@ -1001,6 +1003,7 @@ fn connected_party_buttons_and_prompt_accept_emit_exact_c2s_0x2a_frames() {
         &player_normal_sync_packet(1001, "Hero", 0x0001),
         |session| session.party_view().role == PartyRoleState::Closed,
     );
+    assert_eq!(harness.pump_outbound()[..2], [0x3c, 0x00]);
     spawn_aoi_player(&mut harness.host, 2002, "Peer");
 
     let open_res =

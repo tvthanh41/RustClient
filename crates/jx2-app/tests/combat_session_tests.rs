@@ -196,6 +196,7 @@ fn session_replay_links_cast_projectile_and_authoritative_feedback() {
         &mut session,
         &local_player_sync_packet(LOCAL_PLAYER_ID, ACTIVE_MPS),
     );
+    let _ = session.drain_outbound_packets();
     feed_s2c(
         &mut session,
         &enemy_npc_sync_packet(ENEMY_NPC_ID, enemy_mps, 100),

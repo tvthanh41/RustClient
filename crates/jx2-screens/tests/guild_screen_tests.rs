@@ -259,6 +259,7 @@ fn bind_local_player(host: &mut ScreenHost, player_id: u32, name: &str) {
     let session = host.world_session_mut().expect("world session");
     assert!(session.feed_network_frame(&sync_world));
     assert!(session.feed_network_frame(&player_sync));
+    let _ = session.drain_outbound_packets();
 }
 
 fn feed_raw_frame(host: &mut ScreenHost, frame: &[u8]) {
@@ -941,6 +942,7 @@ fn all_five_admitted_guild_controls_queue_exact_c2s_0x48_frames() {
         encode_s2c(&player_normal_sync_packet(1001, HERO_A_NAME)),
         |session| session.sim.world.local_player.is_some(),
     );
+    assert_eq!(harness.pump_outbound()[..2], [0x3c, 0x00]);
     harness.send_s2c_raw_and_wait(
         raw_s2c_0x65(1001, 4, 0xAABB_CCDD, 2, "AzureGuild", "Leader"),
         |session| matches!(session.guild_view(), GuildPanelView::MemberSummary { .. }),
@@ -1060,6 +1062,7 @@ fn unsupported_controls_and_disconnected_clicks_show_feedback_with_zero_packets(
         encode_s2c(&player_normal_sync_packet(1001, HERO_A_NAME)),
         |session| session.sim.world.local_player.is_some(),
     );
+    assert_eq!(harness.pump_outbound()[..2], [0x3c, 0x00]);
     harness.send_s2c_raw_and_wait(
         raw_s2c_0x65(1001, 4, 0xAABB_CCDD, 2, "AzureGuild", "Leader"),
         |session| matches!(session.guild_view(), GuildPanelView::MemberSummary { .. }),
@@ -1104,6 +1107,7 @@ fn focused_guild_input_blocks_chat_enter_and_esc_blurs_before_closing() {
         encode_s2c(&player_normal_sync_packet(1001, HERO_A_NAME)),
         |session| session.sim.world.local_player.is_some(),
     );
+    assert_eq!(harness.pump_outbound()[..2], [0x3c, 0x00]);
     harness.send_s2c_raw_and_wait(
         raw_s2c_0x65(1001, 4, 0xAABB_CCDD, 2, "AzureGuild", "Leader"),
         |session| matches!(session.guild_view(), GuildPanelView::MemberSummary { .. }),
@@ -1184,6 +1188,7 @@ fn not_in_guild_hides_edits_and_leaving_blurs_and_clears_drafts() {
         encode_s2c(&player_normal_sync_packet(1001, HERO_A_NAME)),
         |session| session.sim.world.local_player.is_some(),
     );
+    assert_eq!(harness.pump_outbound()[..2], [0x3c, 0x00]);
     assert!(harness.host.toggle_guild_panel());
 
     // While NotInGuild, all three guild edits are hidden and clicking their coordinates does not focus them.

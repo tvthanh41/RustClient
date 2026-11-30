@@ -61,6 +61,7 @@ fn bind_local_player(session: &mut GameSession, player_id: u32, name: &str) {
     }));
     assert!(session.feed_network_frame(&sync_world));
     send_player_normal_sync(session, player_id, name);
+    let _ = session.drain_outbound_packets();
 }
 
 fn send_player_normal_sync(session: &mut GameSession, player_id: u32, name: &str) {

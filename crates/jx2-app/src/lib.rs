@@ -8,6 +8,7 @@ pub mod game_session;
 pub mod input;
 pub mod keycodes;
 pub mod stall;
+pub mod storage;
 pub mod timer;
 pub mod trade;
 pub mod window;
@@ -25,6 +26,14 @@ pub use stall::{
     SellerStallState, SellerStallView, StallError, StallItemEntry, STALL_DEFAULT_BANNER_PREFIX,
     STALL_GRID_HEIGHT, STALL_GRID_WIDTH, STALL_MARK_PRICE_BATCH_LIMIT, STALL_MAX_ITEMS,
     STALL_REMOTE_CLOSED_NOTICE,
+};
+pub use storage::{
+    BoxOperationFeedback, StorageBoxRequest, StorageError, StorageItemEntry, StoragePanelView,
+    StorageSessionState, BOX_STATE_ACTIVE_LOCK_GATE, BOX_STATE_FLAG_0X10, BOX_STATE_FLAG_0X80,
+    BOX_STATE_FORCE_UNLOCK_PENDING, BOX_STATE_HAS_PASSWORD, BOX_STATE_LOCK_FEATURE_ENABLED,
+    BOX_STATE_LOCK_SLOT_1, BOX_STATE_LOCK_SLOT_2, BOX_STATE_LOCK_SYSTEM_ACTIVE,
+    STORAGE_DEFAULT_PAGES, STORAGE_GRID_HEIGHT, STORAGE_GRID_WIDTH, STORAGE_MAX_PAGES,
+    STORAGE_MIN_PAGES,
 };
 pub use trade::{
     TradeError, TradeItemEntry, TradeNotice, TradeNoticeKind, TradePanelView, TradeSessionState,

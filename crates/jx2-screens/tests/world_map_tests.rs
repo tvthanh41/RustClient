@@ -120,6 +120,10 @@ fn player_normal(host: &mut ScreenHost, player_id: u32, map_x: i32, map_y: i32) 
             tong_name_id: 0,
         })),
     );
+    let _ = host
+        .world_session_mut()
+        .expect("world session")
+        .drain_outbound_packets();
 }
 
 fn world_map_quads(list: &DrawList) -> Vec<&UiQuad> {

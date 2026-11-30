@@ -627,6 +627,10 @@ impl ConnectedWorldHarness {
             &player_normal_sync_packet(101, HERO_A_NAME, bag_silver),
             |s| s.sim.world.local_player.is_some(),
         );
+        assert!(matches!(
+            self.recv_c2s_packet(),
+            ClientPacket::BoxOperation(pkt) if pkt.op_code == 0
+        ));
         spawn_aoi_player(&mut self.host, partner_dw_id, partner_name);
     }
 }

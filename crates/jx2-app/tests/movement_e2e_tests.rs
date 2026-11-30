@@ -180,6 +180,7 @@ fn setup_session() -> (GameSession, IsometricCamera) {
             ACTIVE_MPS
         )))
     );
+    let _ = session.drain_outbound_packets();
     let camera = IsometricCamera::with_focus(ACTIVE_MPS.0, ACTIVE_MPS.1, 1280, 720);
     (session, camera)
 }

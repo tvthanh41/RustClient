@@ -607,6 +607,7 @@ fn admitted_guild_actions_emit_exact_c2s_0x48_frames_and_unsupported_emit_zero()
 
     // Bound but not in guild: RefreshBaseInfo is admitted, others return NotInGuild.
     send_player_normal_sync(&mut session, 1001, "SoloPlayer", 0, "", "");
+    let _ = session.drain_outbound_packets();
     assert_eq!(
         session.request_guild_action(GuildActionRequest::LeaveGuild),
         Err(GuildActionError::NotInGuild)

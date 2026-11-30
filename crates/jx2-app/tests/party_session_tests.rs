@@ -134,6 +134,7 @@ fn bind_local_player_with_flags(
     }));
     assert!(session.feed_network_frame(&sync_world));
     send_player_normal_sync_with_flags(session, player_id, name, state_flags);
+    let _ = session.drain_outbound_packets();
 }
 
 fn bind_local_player(session: &mut GameSession, player_id: u32, name: &str) {
