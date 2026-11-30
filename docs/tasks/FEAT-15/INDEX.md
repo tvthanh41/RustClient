@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 45 | 41 | 0 | 4 |
+| 50 | 42 | 0 | 8 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -47,7 +47,12 @@
 | [TASK-15-18-03](Task-15-18-03.md) | Wire `KUiTrade` screen, invite prompt, and 6s confirm gate in `ScreenHost` | [x] Completed | [TASK-15-18-02](Task-15-18-02.md) |
 | [TASK-15-18-04](Task-15-18-04.md) | Add Seller/Buyer Stall domain state, banner sync, and `GameSession` Stall seam | [x] Completed | [TASK-15-18-02](Task-15-18-02.md) |
 | [TASK-15-18-05](Task-15-18-05.md) | Wire `KUiStallManage`, `KUiStall`, price modal, and bag/inspect triggers in `ScreenHost` | [x] Completed | [TASK-15-18-03](Task-15-18-03.md), [TASK-15-18-04](Task-15-18-04.md) |
-| [TASK-15-19](Task-15-19.md) | Establish the storage and merchant screen contracts *(RE)* | [ ] Planned | — |
+| [TASK-15-19](Task-15-19.md) | Establish the storage and merchant screen contracts *(RE)* | [x] Completed | — |
+| [TASK-15-19-01](Task-15-19-01.md) | Fix `S2C 0x43`/`C2S 0x27` and add Storage/Merchant wire codecs | [ ] Planned | [TASK-15-19](Task-15-19.md) |
+| [TASK-15-19-02](Task-15-19-02.md) | Add Storage domain state (`ROOM_STORAGE`), silver transfer, and `GameSession` Storage seam | [ ] Planned | [TASK-15-19-01](Task-15-19-01.md) |
+| [TASK-15-19-03](Task-15-19-03.md) | Wire `KUiStoreBox` screen, silver transfer, and password/lock modals in `ScreenHost` | [ ] Planned | [TASK-15-19-02](Task-15-19-02.md) |
+| [TASK-15-19-04](Task-15-19-04.md) | Add `buysell.txt`/`goods.txt` catalog loader and `GameSession` Merchant shop seam | [ ] Planned | [TASK-15-19-01](Task-15-19-01.md) |
+| [TASK-15-19-05](Task-15-19-05.md) | Wire `KUiShop` screen, confirm buy/sell/repair modals, and `ScreenHost` wiring | [ ] Planned | [TASK-15-19-04](Task-15-19-04.md) |
 | [TASK-15-20](Task-15-20.md) | Map legacy screen reachability and layout coverage *(RE)* | [ ] Planned | — |
 | [TASK-15-21](Task-15-21.md) | Resolve F3 equip eligibility and stat-point contracts *(RE)* | [ ] Planned | [TASK-15-04](Task-15-04.md) |
 | [TASK-15-22](Task-15-22.md) | Resolve F4 bag actions and F5 skill-spending contracts *(RE)* | [ ] Planned | [TASK-15-06](Task-15-06.md) |
