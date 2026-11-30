@@ -11,14 +11,15 @@ use crate::combat::{
 };
 use crate::error::ProtocolError;
 use crate::item::{
-    C2sExchangeMoney, C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sSeparateItem, C2sStallBuy,
-    C2sStallMarkPrice, C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall,
-    C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem,
-    C2sTradeReplyStart, C2sTradeStateChange, S2cBagSilverSync, S2cExchangeMoney, S2cItemCountSync,
+    C2sBoxOperation, C2sExchangeMoney, C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sRepairItem,
+    C2sSellItem, C2sSeparateItem, C2sStallBuy, C2sStallMarkPrice, C2sStallSetSellAdv,
+    C2sStallSetSellState, C2sStallViewStall, C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem,
+    C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange, S2cBagSilverSync,
+    S2cBoxOperationSync, S2cExchangeMoney, S2cIdentifyItemSync, S2cItemCountSync,
     S2cItemDurabilitySync, S2cItemMoveRejected, S2cItemMoved, S2cItemRemove, S2cItemSessionReset,
-    S2cItemSync, S2cOpenSaleBoxSync, S2cOpenUiSync, S2cQuickBarSync, S2cStallAdvSync,
-    S2cStallRestoreSync, S2cStorageSilverSync, S2cSystemMessageId, S2cTradeApplySync,
-    S2cTradeMoneySync, S2cTradeStartSync, S2cTradeStateSync,
+    S2cItemSync, S2cOpenSaleSync, S2cOpenStoreBoxSync, S2cOpenUiSync, S2cQuickBarSync,
+    S2cStallAdvSync, S2cStallRestoreSync, S2cStorageSilverSync, S2cSystemMessageId,
+    S2cTradeApplySync, S2cTradeMoneySync, S2cTradeStartSync, S2cTradeStateSync,
 };
 use crate::npc::{
     C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNpcRequest, S2cCustomCampPairSync,
@@ -84,7 +85,10 @@ pub enum ServerPacket {
     ItemMoveRejected(S2cItemMoveRejected),
     ItemSessionReset(S2cItemSessionReset),
     QuickBarSync(S2cQuickBarSync),
-    OpenSaleBoxSync(S2cOpenSaleBoxSync),
+    IdentifyItemSync(S2cIdentifyItemSync),
+    OpenSaleSync(S2cOpenSaleSync),
+    OpenStoreBoxSync(S2cOpenStoreBoxSync),
+    BoxOperationSync(S2cBoxOperationSync),
     TradeApplySync(S2cTradeApplySync),
     TradeStartSync(S2cTradeStartSync),
     TradeStateSync(S2cTradeStateSync),
@@ -145,7 +149,10 @@ impl ServerPacket {
                 S2cOpcode::PlayerAttrSyncShort as u8
             }
             Self::QuickBarSync(p) => p.opcode(),
-            Self::OpenSaleBoxSync(p) => p.opcode(),
+            Self::IdentifyItemSync(p) => p.opcode(),
+            Self::OpenSaleSync(p) => p.opcode(),
+            Self::OpenStoreBoxSync(p) => p.opcode(),
+            Self::BoxOperationSync(p) => p.opcode(),
             Self::TradeApplySync(p) => p.opcode(),
             Self::TradeStartSync(p) => p.opcode(),
             Self::TradeStateSync(p) => p.opcode(),
@@ -215,7 +222,10 @@ impl EncodePacket for ServerPacket {
             }
             .encode(writer),
             Self::QuickBarSync(p) => p.encode(writer),
-            Self::OpenSaleBoxSync(p) => p.encode(writer),
+            Self::IdentifyItemSync(p) => p.encode(writer),
+            Self::OpenSaleSync(p) => p.encode(writer),
+            Self::OpenStoreBoxSync(p) => p.encode(writer),
+            Self::BoxOperationSync(p) => p.encode(writer),
             Self::TradeApplySync(p) => p.encode(writer),
             Self::TradeStartSync(p) => p.encode(writer),
             Self::TradeStateSync(p) => p.encode(writer),
@@ -262,8 +272,11 @@ pub enum ClientPacket {
     PlayerMoveItem(C2sPlayerMoveItem),
     SeparateItem(C2sSeparateItem),
     PlayerBuyCmd(C2sPlayerBuyCmd),
+    SellItem(C2sSellItem),
+    RepairItem(C2sRepairItem),
     Trade(C2sTradeCmd),
     ExchangeMoney(C2sExchangeMoney),
+    BoxOperation(Box<C2sBoxOperation>),
     StallSetSellAdv(C2sStallSetSellAdv),
     StallMarkPrice(C2sStallMarkPrice),
     StallSetSellState(C2sStallSetSellState),
@@ -295,8 +308,11 @@ impl ClientPacket {
             Self::PlayerMoveItem(p) => p.opcode(),
             Self::SeparateItem(p) => p.opcode(),
             Self::PlayerBuyCmd(p) => p.opcode(),
+            Self::SellItem(p) => p.opcode(),
+            Self::RepairItem(p) => p.opcode(),
             Self::Trade(p) => p.opcode(),
             Self::ExchangeMoney(p) => p.opcode(),
+            Self::BoxOperation(p) => p.opcode(),
             Self::StallSetSellAdv(p) => p.opcode(),
             Self::StallMarkPrice(p) => p.opcode(),
             Self::StallSetSellState(p) => p.opcode(),
@@ -325,8 +341,11 @@ impl EncodePacket for ClientPacket {
             Self::PlayerMoveItem(p) => p.encode(writer),
             Self::SeparateItem(p) => p.encode(writer),
             Self::PlayerBuyCmd(p) => p.encode(writer),
+            Self::SellItem(p) => p.encode(writer),
+            Self::RepairItem(p) => p.encode(writer),
             Self::Trade(p) => p.encode(writer),
             Self::ExchangeMoney(p) => p.encode(writer),
+            Self::BoxOperation(p) => p.encode(writer),
             Self::StallSetSellAdv(p) => p.encode(writer),
             Self::StallMarkPrice(p) => p.encode(writer),
             Self::StallSetSellState(p) => p.encode(writer),
@@ -400,11 +419,15 @@ impl ProtocolDispatcher {
                 .map(|p| ServerPacket::PlayerNormalSync(Box::new(p))),
             Ok(S2cOpcode::PlayerAttrSyncShort) => {
                 S2cPlayerAttrSync::decode(&mut reader).map(|p| match p.attr_id {
+                    0x00 => ServerPacket::OpenSaleSync(S2cOpenSaleSync::from_raw_value(p.value)),
                     0x01 => ServerPacket::ItemRemove(S2cItemRemove {
                         item_id: p.value as u32,
                     }),
                     0x02 => ServerPacket::BagSilverSync(S2cBagSilverSync::new(p.value)),
                     0x07 => ServerPacket::OpenUiSync(S2cOpenUiSync::from_raw_value(p.value)),
+                    0x0e => {
+                        ServerPacket::OpenStoreBoxSync(S2cOpenStoreBoxSync::from_raw_value(p.value))
+                    }
                     0x16 => ServerPacket::ItemMoveRejected(S2cItemMoveRejected {
                         raw_value: p.value as u32,
                     }),
@@ -501,8 +524,11 @@ impl ProtocolDispatcher {
             Ok(S2cOpcode::QuickBarSync) => {
                 S2cQuickBarSync::decode(&mut reader).map(ServerPacket::QuickBarSync)
             }
-            Ok(S2cOpcode::OpenSaleBoxSync) => {
-                S2cOpenSaleBoxSync::decode(&mut reader).map(ServerPacket::OpenSaleBoxSync)
+            Ok(S2cOpcode::IdentifyItemSync) => {
+                S2cIdentifyItemSync::decode(&mut reader).map(ServerPacket::IdentifyItemSync)
+            }
+            Ok(S2cOpcode::BoxOperationSync) => {
+                S2cBoxOperationSync::decode(&mut reader).map(ServerPacket::BoxOperationSync)
             }
             Ok(S2cOpcode::SystemMessageId) => {
                 S2cSystemMessageId::decode(&mut reader).map(ServerPacket::SystemMessageId)
@@ -640,6 +666,8 @@ impl ProtocolDispatcher {
             Ok(C2sOpcode::ExchangeMoney) => {
                 C2sExchangeMoney::decode(&mut reader).map(ClientPacket::ExchangeMoney)
             }
+            Ok(C2sOpcode::BoxOperation) => C2sBoxOperation::decode(&mut reader)
+                .map(|p| ClientPacket::BoxOperation(Box::new(p))),
             Ok(C2sOpcode::StallSetSellAdv) => {
                 C2sStallSetSellAdv::decode(&mut reader).map(ClientPacket::StallSetSellAdv)
             }
@@ -659,6 +687,22 @@ impl ProtocolDispatcher {
             }
             Ok(C2sOpcode::Notify) if raw.get(1) == Some(&C2sNpcRequest::SUB_OPCODE) => {
                 C2sNpcRequest::decode(&mut reader).map(ClientPacket::NpcRequest)
+            }
+            Ok(C2sOpcode::Notify) if raw.get(1) == Some(&C2sSellItem::SUB_OPCODE) => {
+                C2sSellItem::decode(&mut reader).map(ClientPacket::SellItem)
+            }
+            Ok(C2sOpcode::Notify)
+                if matches!(
+                    raw.get(1).copied(),
+                    Some(
+                        C2sRepairItem::SUB_NORMAL
+                            | C2sRepairItem::SUB_SPECIAL_MODE_1
+                            | C2sRepairItem::SUB_SPECIAL_MODE_2_OR_4
+                            | C2sRepairItem::SUB_SPECIAL_MODE_3
+                    )
+                ) =>
+            {
+                C2sRepairItem::decode(&mut reader).map(ClientPacket::RepairItem)
             }
             Ok(C2sOpcode::Notify | C2sOpcode::NotifyBig) => {
                 C2sNotifyEnvelope::decode(&mut reader).map(ClientPacket::Notify)

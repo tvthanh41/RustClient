@@ -351,6 +351,14 @@ fn test_opcode_specs() {
         PacketLengthSpec::Fixed(3)
     );
     assert_eq!(
+        S2cOpcode::IdentifyItemSync.length_spec(),
+        PacketLengthSpec::Fixed(21)
+    );
+    assert_eq!(
+        S2cOpcode::BoxOperationSync.length_spec(),
+        PacketLengthSpec::Fixed(10)
+    );
+    assert_eq!(
         S2cOpcode::TradeStartSync.length_spec(),
         PacketLengthSpec::Fixed(6)
     );

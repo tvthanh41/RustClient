@@ -1,10 +1,11 @@
 use jx2_protocol::{
-    validate_c2s_frame, validate_s2c_frame, C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sSeparateItem,
-    C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem,
-    C2sTradeReplyStart, C2sTradeStateChange, DecodePacket, EncodePacket, GamePacket, ItemGridCoord,
-    PacketReader, PacketWriter, ProtocolDispatcher, ProtocolError, S2cItemCountSync,
-    S2cItemDurabilitySync, S2cItemMoved, S2cItemSync, S2cOpenSaleBoxSync, S2cQuickBarSync,
-    ServerPacket,
+    box_password_md5_hex, validate_c2s_frame, validate_s2c_frame, C2sBoxOperation, C2sPlayerBuyCmd,
+    C2sPlayerMoveItem, C2sRepairItem, C2sSellItem, C2sSeparateItem, C2sTradeApplyStart,
+    C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart,
+    C2sTradeStateChange, DecodePacket, EncodePacket, GamePacket, ItemGridCoord, PacketReader,
+    PacketWriter, ProtocolDispatcher, ProtocolError, S2cBoxOperationSync, S2cIdentifyItemSync,
+    S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoved, S2cItemSync, S2cOpenSaleSync,
+    S2cOpenStoreBoxSync, S2cQuickBarSync, ServerPacket,
 };
 
 #[test]
@@ -157,7 +158,7 @@ fn quickbar_sync_preserves_reserved_bits() {
 
 #[test]
 fn test_player_buy_cmd_7_bytes() {
-    let buy_cmd = C2sPlayerBuyCmd::new([0x01, 0x02, 0x03], 5, 257);
+    let buy_cmd = C2sPlayerBuyCmd::new(0x01, 0x02, 0x03, 5, 257).unwrap();
     assert_eq!(buy_cmd.opcode(), 0x27);
     assert_eq!(C2sPlayerBuyCmd::PACKET_SIZE, 7);
 
@@ -167,21 +168,59 @@ fn test_player_buy_cmd_7_bytes() {
 
     assert_eq!(bytes.len(), 7);
     assert_eq!(bytes[0], 0x27);
-    assert_eq!(&bytes[1..4], &[0x01, 0x02, 0x03]);
-    assert_eq!(bytes[4], 5);
+    assert_eq!(bytes[1], 0x01); // dest_y
+    assert_eq!(bytes[2], 0x02); // dest_x
+    assert_eq!(bytes[3], 0x03); // dest_room
+    assert_eq!(bytes[4], 5); // buy_idx
     assert_eq!(&bytes[5..7], &257u16.to_le_bytes());
 
     let mut reader = PacketReader::new(&bytes);
     let decoded = C2sPlayerBuyCmd::decode(&mut reader).unwrap();
     assert_eq!(decoded, buy_cmd);
     assert!(reader.is_empty());
+
+    // Boundary counts 1 and 1000 succeed; 0 and 1001 are rejected on new, encode, and decode.
+    assert!(C2sPlayerBuyCmd::for_bag(0, 1).is_ok());
+    assert!(C2sPlayerBuyCmd::for_bag(0, 1000).is_ok());
+    assert!(matches!(
+        C2sPlayerBuyCmd::for_bag(0, 0),
+        Err(ProtocolError::InvalidField(_))
+    ));
+    assert!(matches!(
+        C2sPlayerBuyCmd::for_bag(0, 1001),
+        Err(ProtocolError::InvalidField(_))
+    ));
+
+    let invalid_zero = C2sPlayerBuyCmd {
+        dest_y: 0,
+        dest_x: 0,
+        dest_room: 2,
+        buy_idx: 1,
+        count: 0,
+    };
+    let mut w = PacketWriter::new();
+    assert!(matches!(
+        invalid_zero.encode(&mut w),
+        Err(ProtocolError::InvalidField(_))
+    ));
+
+    let raw_over = [0x27u8, 0, 0, 2, 1, 0xe9, 0x03]; // count = 1001
+    assert!(matches!(
+        C2sPlayerBuyCmd::decode(&mut PacketReader::new(&raw_over)),
+        Err(ProtocolError::InvalidField(_))
+    ));
 }
 
 #[test]
-fn test_open_sale_box_sync_21_bytes() {
-    let packet = S2cOpenSaleBoxSync::new(101, 100, 2, 50);
+fn test_identify_item_sync_21_bytes() {
+    let packet = S2cIdentifyItemSync::new(
+        101,
+        0x1234_5678,
+        [1, 2, 3, 4, 5, 6],
+        [10, 20, 30, 40, 50, 60],
+    );
     assert_eq!(packet.opcode(), 0x43);
-    assert_eq!(S2cOpenSaleBoxSync::PACKET_SIZE, 21);
+    assert_eq!(S2cIdentifyItemSync::PACKET_SIZE, 21);
 
     let mut writer = PacketWriter::new();
     packet.encode(&mut writer).unwrap();
@@ -190,13 +229,13 @@ fn test_open_sale_box_sync_21_bytes() {
     assert_eq!(bytes.len(), 21);
     assert_eq!(bytes[0], 0x43);
     assert_eq!(&bytes[1..5], &101u32.to_le_bytes());
-    assert_eq!(&bytes[5..9], &100u32.to_le_bytes());
-    assert_eq!(&bytes[9..13], &2u32.to_le_bytes());
-    assert_eq!(&bytes[13..17], &50u32.to_le_bytes());
-    assert_eq!(&bytes[17..21], &0u32.to_le_bytes());
+    assert_eq!(&bytes[5..9], &0x1234_5678u32.to_le_bytes());
+    assert_eq!(&bytes[9..15], &[1, 2, 3, 4, 5, 6]);
+    assert_eq!(&bytes[15..21], &[10, 20, 30, 40, 50, 60]);
+    assert_eq!(validate_s2c_frame(&bytes), Ok(21));
 
     let mut reader = PacketReader::new(&bytes);
-    let decoded = S2cOpenSaleBoxSync::decode(&mut reader).unwrap();
+    let decoded = S2cIdentifyItemSync::decode(&mut reader).unwrap();
     assert_eq!(decoded, packet);
     assert!(reader.is_empty());
 }
@@ -368,4 +407,139 @@ fn test_item_durability_sync_roundtrip() {
     let mut reader = PacketReader::new(&bytes);
     assert_eq!(S2cItemDurabilitySync::decode(&mut reader).unwrap(), packet);
     assert!(reader.is_empty());
+}
+
+#[test]
+fn test_storage_and_merchant_codecs_roundtrip() {
+    // 1. S2cOpenSaleSync (0x32 sub 0x00, 6 B)
+    let open_sale = S2cOpenSaleSync::with_default_rate(42);
+    assert_eq!(open_sale.price_rate, 100);
+    let mut w = PacketWriter::new();
+    open_sale.encode(&mut w).unwrap();
+    let b = w.freeze();
+    assert_eq!(b.as_ref(), &[0x32, 0x00, 42, 0, 100, 0]);
+    assert_eq!(validate_s2c_frame(&b), Ok(6));
+    assert_eq!(
+        S2cOpenSaleSync::decode(&mut PacketReader::new(&b)).unwrap(),
+        open_sale
+    );
+
+    // 2. S2cOpenStoreBoxSync (0x32 sub 0x0e, 6 B)
+    let open_box = S2cOpenStoreBoxSync::new(0x0000_020e);
+    let mut w = PacketWriter::new();
+    open_box.encode(&mut w).unwrap();
+    let b = w.freeze();
+    assert_eq!(b.len(), 6);
+    assert_eq!(&b[..2], &[0x32, 0x0e]);
+    assert_eq!(&b[2..6], &0x0000_020eu32.to_le_bytes());
+    assert_eq!(validate_s2c_frame(&b), Ok(6));
+    assert_eq!(
+        S2cOpenStoreBoxSync::decode(&mut PacketReader::new(&b)).unwrap(),
+        open_box
+    );
+
+    // 3. S2cBoxOperationSync (0x4b, 10 B)
+    let box_sync = S2cBoxOperationSync::new(4, 0x020f, 0);
+    let mut w = PacketWriter::new();
+    box_sync.encode(&mut w).unwrap();
+    let b = w.freeze();
+    assert_eq!(b.len(), 10);
+    assert_eq!(b[0], 0x4b);
+    assert_eq!(b[1], 4);
+    assert_eq!(&b[2..6], &0x020fu32.to_le_bytes());
+    assert_eq!(&b[6..10], &0u32.to_le_bytes());
+    assert_eq!(validate_s2c_frame(&b), Ok(10));
+    assert_eq!(
+        S2cBoxOperationSync::decode(&mut PacketReader::new(&b)).unwrap(),
+        box_sync
+    );
+
+    // 4. C2sBoxOperation (0x3c, 130 B) + uppercase 32-char MD5 hex padded to 64 B
+    assert_eq!(
+        box_password_md5_hex("123"),
+        "202CB962AC59075B964B07152D234B70"
+    );
+    let set_pw = C2sBoxOperation::set_password("123").unwrap();
+    let mut w = PacketWriter::new();
+    set_pw.encode(&mut w).unwrap();
+    let b = w.freeze();
+    assert_eq!(b.len(), 130);
+    assert_eq!(b[0], 0x3c);
+    assert_eq!(b[1], C2sBoxOperation::OP_SET_PASSWORD);
+    assert_eq!(&b[2..34], b"202CB962AC59075B964B07152D234B70");
+    assert!(b[34..66].iter().all(|&byte| byte == 0));
+    assert_eq!(&b[66..98], b"202CB962AC59075B964B07152D234B70");
+    assert!(b[98..130].iter().all(|&byte| byte == 0));
+    assert_eq!(validate_c2s_frame(&b), Ok(130));
+    assert_eq!(
+        C2sBoxOperation::decode(&mut PacketReader::new(&b)).unwrap(),
+        set_pw
+    );
+
+    let lock_op = C2sBoxOperation::lock("123", 0x0200).unwrap();
+    assert_eq!(lock_op.op_code, C2sBoxOperation::OP_LOCK);
+    assert_eq!(&lock_op.new_password_or_mask[..4], &0x0200u32.to_le_bytes());
+    assert!(lock_op.new_password_or_mask[4..].iter().all(|&x| x == 0));
+
+    let prep = C2sBoxOperation::prepare_force_unlock(true);
+    assert_eq!(prep.op_code, C2sBoxOperation::OP_PREPARE_FORCE_UNLOCK);
+    assert_eq!(&prep.old_password_md5[..4], &1u32.to_le_bytes());
+
+    assert!(matches!(
+        C2sBoxOperation::set_password("12"),
+        Err(ProtocolError::InvalidField(_))
+    ));
+    assert!(matches!(
+        C2sBoxOperation::set_password("123456789"),
+        Err(ProtocolError::InvalidField(_))
+    ));
+    assert!(matches!(
+        C2sBoxOperation::new(9, [0; 64], [0; 64]),
+        Err(ProtocolError::InvalidSubOpcode {
+            opcode: 0x3c,
+            sub_opcode: 9
+        })
+    ));
+
+    // 5. C2sSellItem (0x26/0x04, 6 B)
+    let sell = C2sSellItem::new(0x1122_3344);
+    let mut w = PacketWriter::new();
+    sell.encode(&mut w).unwrap();
+    let b = w.freeze();
+    assert_eq!(b.as_ref(), &[0x26, 0x04, 0x44, 0x33, 0x22, 0x11]);
+    assert_eq!(validate_c2s_frame(&b), Ok(6));
+    assert_eq!(
+        C2sSellItem::decode(&mut PacketReader::new(&b)).unwrap(),
+        sell
+    );
+
+    // 6. C2sRepairItem (0x26/0x0c, 0x10, 0x11, 0x12, 6 B)
+    for (repair, expected_sub, expected_flag) in [
+        (C2sRepairItem::normal(2, 3, 4).unwrap(), 0x0c, 0),
+        (C2sRepairItem::special_mode1(1, 0, 5).unwrap(), 0x10, 0),
+        (C2sRepairItem::special_mode2(2, 1, 2).unwrap(), 0x11, 0),
+        (C2sRepairItem::special_mode3(2, 1, 2).unwrap(), 0x12, 0),
+        (C2sRepairItem::special_mode4(1, 2, 0).unwrap(), 0x11, 1),
+    ] {
+        let mut w = PacketWriter::new();
+        repair.encode(&mut w).unwrap();
+        let b = w.freeze();
+        assert_eq!(b.len(), 6);
+        assert_eq!(b[0], 0x26);
+        assert_eq!(b[1], expected_sub);
+        assert_eq!(b[5], expected_flag);
+        assert_eq!(validate_c2s_frame(&b), Ok(6));
+        assert_eq!(
+            C2sRepairItem::decode(&mut PacketReader::new(&b)).unwrap(),
+            repair
+        );
+    }
+    assert!(matches!(
+        C2sRepairItem::normal(25, 0, 0),
+        Err(ProtocolError::InvalidField(_))
+    ));
+    assert!(matches!(
+        C2sRepairItem::new(0x11, 0, 0, 2, 2),
+        Err(ProtocolError::InvalidField(_))
+    ));
 }

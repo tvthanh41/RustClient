@@ -1,16 +1,17 @@
 use bytes::Bytes;
 use jx2_protocol::{
-    AntiAddictionState, C2sNotifyEnvelope, C2sNpcCommandSync, C2sNpcImmedCommandSync,
-    C2sNpcRequest, C2sPkCommand, C2sPlayerAddProperty, C2sPlayerBuyCmd, C2sPlayerMoveItem,
-    C2sPlayerSelectResult, C2sSeparateItem, C2sSetQuickBar, C2sTeamCmd, C2sTradeApplyStart,
-    C2sTradeCmd, ClientPacket, ItemGridCoord, NpcCommandKind, NpcMinFlags, PackedNpcPosition,
-    ProtocolDispatcher, ProtocolError, RoleSex, S2cCustomCampPairSync, S2cItemCountSync,
-    S2cItemDurabilitySync, S2cItemMoveRejected, S2cItemMoved, S2cItemRemove, S2cItemSessionReset,
-    S2cItemSync, S2cNpcCommandSync, S2cNpcCustomCampSync, S2cNpcDeathSync, S2cNpcMedSync,
-    S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync,
-    S2cNpcSyncWithoutPos, S2cNpcTagValueSync, S2cNpcTongSync, S2cOpenSaleBoxSync,
-    S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerNormalSync, S2cPlayerPkSync, S2cPlayerShowChat,
-    S2cQuickBarSync, S2cSyncWorld, S2cTeamSync, ServerPacket,
+    inspect_s2c_frame_len, AntiAddictionState, C2sBoxOperation, C2sNotifyEnvelope,
+    C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNpcRequest, C2sPkCommand, C2sPlayerAddProperty,
+    C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sPlayerSelectResult, C2sRepairItem, C2sSellItem,
+    C2sSeparateItem, C2sSetQuickBar, C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd, ClientPacket,
+    ItemGridCoord, NpcCommandKind, NpcMinFlags, PackedNpcPosition, ProtocolDispatcher,
+    ProtocolError, RoleSex, S2cBoxOperationSync, S2cCustomCampPairSync, S2cIdentifyItemSync,
+    S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoveRejected, S2cItemMoved, S2cItemRemove,
+    S2cItemSessionReset, S2cItemSync, S2cNpcCommandSync, S2cNpcCustomCampSync, S2cNpcDeathSync,
+    S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync,
+    S2cNpcSecondarySync, S2cNpcSyncWithoutPos, S2cNpcTagValueSync, S2cNpcTongSync, S2cOpenSaleSync,
+    S2cOpenStoreBoxSync, S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerNormalSync,
+    S2cPlayerPkSync, S2cPlayerShowChat, S2cQuickBarSync, S2cSyncWorld, S2cTeamSync, ServerPacket,
 };
 
 #[test]
@@ -276,8 +277,13 @@ fn test_dispatcher_dispatch_all_s2c_types() {
     let b15 = dispatcher.encode_s2c(&p15).unwrap();
     assert_eq!(dispatcher.decode_s2c(&b15).unwrap(), p15);
 
-    // 16. OpenSaleBoxSync (0x43, 21B)
-    let p16 = ServerPacket::OpenSaleBoxSync(S2cOpenSaleBoxSync::new(10, 100, 1, 0));
+    // 16. IdentifyItemSync (0x43, 21B)
+    let p16 = ServerPacket::IdentifyItemSync(S2cIdentifyItemSync::new(
+        10,
+        100,
+        [1, 2, 3, 4, 5, 6],
+        [7, 8, 9, 10, 11, 12],
+    ));
     let b16 = dispatcher.encode_s2c(&p16).unwrap();
     assert_eq!(dispatcher.decode_s2c(&b16).unwrap(), p16);
 
@@ -406,7 +412,7 @@ fn test_dispatcher_dispatch_all_c2s_types() {
     assert_eq!(dispatcher.decode_c2s(&b6).unwrap(), c6);
 
     // 7. PlayerBuyCmd (0x27, 7B)
-    let c7 = ClientPacket::PlayerBuyCmd(C2sPlayerBuyCmd::new([1, 2, 3], 0, 5));
+    let c7 = ClientPacket::PlayerBuyCmd(C2sPlayerBuyCmd::new(1, 2, 3, 0, 5).unwrap());
     let b7 = dispatcher.encode_c2s(&c7).unwrap();
     assert_eq!(dispatcher.decode_c2s(&b7).unwrap(), c7);
 
@@ -864,4 +870,70 @@ fn item_events_preserve_other_short_sync_subtypes() {
             actual: 5
         })
     ));
+}
+
+#[test]
+fn test_dispatcher_storage_merchant_back_to_back_stream_and_c2s() {
+    use jx2_net::{encode_frame, FramerMode, PacketFramer};
+
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    // 1. Back-to-back S2C packets: 0x32/0x00 (6B), 0x32/0x0e (6B), 0x43 (21B), 0x4b (10B)
+    let expected = vec![
+        ServerPacket::OpenSaleSync(S2cOpenSaleSync::new(12, 100)),
+        ServerPacket::OpenStoreBoxSync(S2cOpenStoreBoxSync::new(0x020e)),
+        ServerPacket::IdentifyItemSync(S2cIdentifyItemSync::new(
+            7788,
+            0x0102_0304,
+            [1, 2, 3, 4, 5, 6],
+            [10, 10, 5, 0, 0, 0],
+        )),
+        ServerPacket::BoxOperationSync(S2cBoxOperationSync::new(1, 0x020e, 0)),
+    ];
+
+    let mut raw_stream = Vec::new();
+    let mut tcp_stream = Vec::new();
+    for pkt in &expected {
+        let encoded = dispatcher.encode_s2c(pkt).unwrap();
+        raw_stream.extend_from_slice(&encoded);
+        let framed = encode_frame(FramerMode::Standard, None, &encoded).unwrap();
+        tcp_stream.extend_from_slice(&framed);
+    }
+    assert_eq!(raw_stream.len(), 6 + 6 + 21 + 10);
+
+    // Decode contiguous unframed S2C stream using inspect_s2c_frame_len without desync
+    let mut cursor = 0;
+    let mut decoded_raw = Vec::new();
+    while cursor < raw_stream.len() {
+        let frame_len = inspect_s2c_frame_len(&raw_stream[cursor..]).unwrap();
+        let pkt = dispatcher
+            .decode_s2c(&raw_stream[cursor..cursor + frame_len])
+            .unwrap();
+        decoded_raw.push(pkt);
+        cursor += frame_len;
+    }
+    assert_eq!(cursor, raw_stream.len());
+    assert_eq!(decoded_raw, expected);
+
+    // Decode TCP-framed stream via PacketFramer -> ProtocolDispatcher::decode_s2c
+    let mut framer = PacketFramer::new(FramerMode::Standard);
+    framer.feed(&tcp_stream);
+    let mut decoded_tcp = Vec::new();
+    while let Some(frame) = framer.poll_next().unwrap() {
+        decoded_tcp.push(dispatcher.decode_s2c(&frame.payload).unwrap());
+    }
+    assert_eq!(decoded_tcp, expected);
+
+    // 2. Roundtrip C2S Storage/Merchant commands through ProtocolDispatcher
+    let c2s_packets = vec![
+        ClientPacket::PlayerBuyCmd(C2sPlayerBuyCmd::for_bag(3, 50).unwrap()),
+        ClientPacket::BoxOperation(Box::new(C2sBoxOperation::set_password("abc123").unwrap())),
+        ClientPacket::SellItem(C2sSellItem::new(90001)),
+        ClientPacket::RepairItem(C2sRepairItem::normal(2, 1, 3).unwrap()),
+        ClientPacket::RepairItem(C2sRepairItem::special_mode4(1, 0, 0).unwrap()),
+    ];
+    for pkt in c2s_packets {
+        let encoded = dispatcher.encode_c2s(&pkt).unwrap();
+        assert_eq!(dispatcher.decode_c2s(&encoded).unwrap(), pkt);
+    }
 }

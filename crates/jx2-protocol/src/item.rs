@@ -1,3 +1,7 @@
+use std::fmt::Write as _;
+
+use md5::{Digest, Md5};
+
 use crate::codec::{
     read_c2s_variable_u32_header, read_s2c_variable_u32_header, DecodePacket, EncodePacket,
     GamePacket, PacketReader, PacketWriter,
@@ -628,17 +632,13 @@ impl DecodePacket for S2cQuickBarSync {
     }
 }
 
-/// Gói tin Client gửi yêu cầu mua vật phẩm từ cửa hàng NPC (`C2S_PlayerBuyCmd`, Opcode `0x27`).
-///
-/// Trích xuất từ nhị phân Server 2021 tại `VA 0x00668140`:
-/// - Kích thước cố định: đúng **7 bytes** (`#pragma pack(1)`).
-/// - `+0x00`: `u8 opcode = 0x27`
-/// - `+0x01..+0x04`: `[u8; 3] shop_header`
-/// - `+0x04`: `u8 buy_idx` (Vị trí món đồ trong shop)
-/// - `+0x05..+0x07`: `u16 count` (Số lượng mua / packed destination coords)
+/// Buy item request (`C2S_PlayerBuyCmd`, `0x27`, 7 bytes).
+/// See `docs/evidence/storage-merchant-screen-contract.md` §1 & §3.4 (`0x005084b0` / `0x00668140`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct C2sPlayerBuyCmd {
-    pub shop_header: [u8; 3],
+    pub dest_y: u8,
+    pub dest_x: u8,
+    pub dest_room: u8,
     pub buy_idx: u8,
     pub count: u16,
 }
@@ -646,28 +646,35 @@ pub struct C2sPlayerBuyCmd {
 impl C2sPlayerBuyCmd {
     pub const OPCODE: u8 = C2sOpcode::PlayerBuyCmd as u8;
     pub const PACKET_SIZE: usize = 7;
+    pub const MIN_COUNT: u16 = 1;
+    pub const MAX_COUNT: u16 = 1000;
 
     #[inline]
-    pub const fn new(shop_header: [u8; 3], buy_idx: u8, count: u16) -> Self {
-        Self {
-            shop_header,
+    pub fn new(
+        dest_y: u8,
+        dest_x: u8,
+        dest_room: u8,
+        buy_idx: u8,
+        count: u16,
+    ) -> Result<Self, ProtocolError> {
+        if !(Self::MIN_COUNT..=Self::MAX_COUNT).contains(&count) {
+            return Err(ProtocolError::InvalidField(
+                "C2sPlayerBuyCmd::count must be in 1..=1000",
+            ));
+        }
+        Ok(Self {
+            dest_y,
+            dest_x,
+            dest_room,
             buy_idx,
             count,
-        }
+        })
     }
 
+    /// Convenience constructor targeting `ROOM_BAG` (`2`) with zeroed `(dest_y, dest_x)` placeholders.
     #[inline]
-    pub const fn with_room_pos(
-        shop_header: [u8; 3],
-        buy_idx: u8,
-        dest_room: u8,
-        dest_pos: u8,
-    ) -> Self {
-        Self {
-            shop_header,
-            buy_idx,
-            count: (dest_room as u16) | ((dest_pos as u16) << 8),
-        }
+    pub fn for_bag(buy_idx: u8, count: u16) -> Result<Self, ProtocolError> {
+        Self::new(0, 0, 2, buy_idx, count)
     }
 }
 
@@ -680,8 +687,15 @@ impl GamePacket for C2sPlayerBuyCmd {
 
 impl EncodePacket for C2sPlayerBuyCmd {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        if !(Self::MIN_COUNT..=Self::MAX_COUNT).contains(&self.count) {
+            return Err(ProtocolError::InvalidField(
+                "C2sPlayerBuyCmd::count must be in 1..=1000",
+            ));
+        }
         writer.write_u8(Self::OPCODE);
-        writer.write_fixed_array(self.shop_header);
+        writer.write_u8(self.dest_y);
+        writer.write_u8(self.dest_x);
+        writer.write_u8(self.dest_room);
         writer.write_u8(self.buy_idx);
         writer.write_u16_le(self.count);
         Ok(())
@@ -690,94 +704,72 @@ impl EncodePacket for C2sPlayerBuyCmd {
 
 impl DecodePacket for C2sPlayerBuyCmd {
     fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
-        let op = reader.read_u8()?;
-        if op != Self::OPCODE {
-            return Err(ProtocolError::UnknownC2sOpcode(op));
-        }
-        let shop_header = reader.read_fixed_array::<3>()?;
+        read_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE, true)?;
+        let dest_y = reader.read_u8()?;
+        let dest_x = reader.read_u8()?;
+        let dest_room = reader.read_u8()?;
         let buy_idx = reader.read_u8()?;
         let count = reader.read_u16_le()?;
-
-        Ok(Self {
-            shop_header,
-            buy_idx,
-            count,
-        })
+        Self::new(dest_y, dest_x, dest_room, buy_idx, count)
     }
 }
 
-/// Gói tin Server mở giao diện cửa hàng NPC bán đồ (`S2C_OpenSaleBoxSync`, Opcode `0x43`).
-///
-/// Trích xuất từ nhị phân 2021 tại `VA 0x0064e862`:
-/// - Kích thước cố định: đúng **21 bytes** (`0x15`, `#pragma pack(1)`).
-/// - `+0x00`: `u8 opcode = 0x43`
-/// - `+0x01..+0x05`: `u32 shop_id`
-/// - `+0x05..+0x09`: `u32 discount_rate`
-/// - `+0x09..+0x0d`: `u32 shop_kind`
-/// - `+0x0d..+0x11`: `u32 extra_param`
-/// - `+0x11..+0x15`: `u32 reserved`
+/// Item identification sync (`S2C_IdentifyItemSync`, `0x43`, 21 bytes).
+/// See `docs/evidence/storage-merchant-screen-contract.md` §1 & §3.4 (`0x0064e862` / `0x004e22b0`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct S2cOpenSaleBoxSync {
-    pub shop_id: u32,
-    pub discount_rate: u32,
-    pub shop_kind: u32,
-    pub extra_param: u32,
-    pub reserved: u32,
+pub struct S2cIdentifyItemSync {
+    pub item_dw_id: u32,
+    pub param: u32,
+    pub magic_id: [u8; 6],
+    pub magic_level: [u8; 6],
 }
 
-impl S2cOpenSaleBoxSync {
-    pub const OPCODE: u8 = S2cOpcode::OpenSaleBoxSync as u8;
+impl S2cIdentifyItemSync {
+    pub const OPCODE: u8 = S2cOpcode::IdentifyItemSync as u8;
     pub const PACKET_SIZE: usize = 21;
 
     #[inline]
-    pub const fn new(shop_id: u32, discount_rate: u32, shop_kind: u32, extra_param: u32) -> Self {
+    pub const fn new(item_dw_id: u32, param: u32, magic_id: [u8; 6], magic_level: [u8; 6]) -> Self {
         Self {
-            shop_id,
-            discount_rate,
-            shop_kind,
-            extra_param,
-            reserved: 0,
+            item_dw_id,
+            param,
+            magic_id,
+            magic_level,
         }
     }
 }
 
-impl GamePacket for S2cOpenSaleBoxSync {
+impl GamePacket for S2cIdentifyItemSync {
     #[inline]
     fn opcode(&self) -> u8 {
         Self::OPCODE
     }
 }
 
-impl EncodePacket for S2cOpenSaleBoxSync {
+impl EncodePacket for S2cIdentifyItemSync {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
         writer.write_u8(Self::OPCODE);
-        writer.write_u32_le(self.shop_id);
-        writer.write_u32_le(self.discount_rate);
-        writer.write_u32_le(self.shop_kind);
-        writer.write_u32_le(self.extra_param);
-        writer.write_u32_le(self.reserved);
+        writer.write_u32_le(self.item_dw_id);
+        writer.write_u32_le(self.param);
+        writer.write_fixed_array(self.magic_id);
+        writer.write_fixed_array(self.magic_level);
         Ok(())
     }
 }
 
-impl DecodePacket for S2cOpenSaleBoxSync {
+impl DecodePacket for S2cIdentifyItemSync {
     fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
-        let op = reader.read_u8()?;
-        if op != Self::OPCODE {
-            return Err(ProtocolError::UnknownS2cOpcode(op));
-        }
-        let shop_id = reader.read_u32_le()?;
-        let discount_rate = reader.read_u32_le()?;
-        let shop_kind = reader.read_u32_le()?;
-        let extra_param = reader.read_u32_le()?;
-        let reserved = reader.read_u32_le()?;
+        read_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE, false)?;
+        let item_dw_id = reader.read_u32_le()?;
+        let param = reader.read_u32_le()?;
+        let magic_id = reader.read_fixed_array::<6>()?;
+        let magic_level = reader.read_fixed_array::<6>()?;
 
         Ok(Self {
-            shop_id,
-            discount_rate,
-            shop_kind,
-            extra_param,
-            reserved,
+            item_dw_id,
+            param,
+            magic_id,
+            magic_level,
         })
     }
 }
@@ -2106,5 +2098,543 @@ impl DecodePacket for S2cStallRestoreSync {
             "S2cStallRestoreSync item count must be <= 35",
         )?;
         Ok(Self { adv, items })
+    }
+}
+
+// ============================================================================
+// STORAGE & MERCHANT SHOP PACKETS (S2C 0x32/0x00, 0x32/0x0e, 0x4b; C2S 0x3c, 0x26)
+// ============================================================================
+
+/// Computes uppercase 32-char MD5 hex matching `Shiina.dll!KG_EDStringToMD5String` (`0x100c2bb0`).
+pub fn box_password_md5_hex(password: &str) -> String {
+    let mut hasher = Md5::new();
+    hasher.update(password.as_bytes());
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(32);
+    for byte in digest {
+        let _ = write!(hex, "{byte:02X}");
+    }
+    hex
+}
+
+/// Validates a `3..=8` byte storage password and encodes its uppercase 32-char MD5 hex NUL-padded to 64 B.
+pub fn encode_box_password_slot(password: &str) -> Result<[u8; 64], ProtocolError> {
+    let len = password.len();
+    if !(C2sBoxOperation::MIN_PASSWORD_LEN..=C2sBoxOperation::MAX_PASSWORD_LEN).contains(&len) {
+        return Err(ProtocolError::InvalidField(
+            "C2sBoxOperation password length must be in 3..=8 bytes",
+        ));
+    }
+    let hex = box_password_md5_hex(password);
+    let mut slot = [0u8; 64];
+    slot[..32].copy_from_slice(hex.as_bytes());
+    Ok(slot)
+}
+
+/// Merchant shop open notification (`S2C 0x32` sub `0x00`, 6 bytes).
+/// See `docs/evidence/storage-merchant-screen-contract.md` §3.2 (`0x006fdcab` / `0x004e78dd`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cOpenSaleSync {
+    pub shop_id: u16,
+    pub price_rate: u16,
+}
+
+impl S2cOpenSaleSync {
+    pub const OPCODE: u8 = S2cOpcode::PlayerAttrSyncShort as u8;
+    pub const SUB_TYPE: u8 = 0x00;
+    pub const PACKET_SIZE: usize = 6;
+    pub const DEFAULT_PRICE_RATE: u16 = 100;
+
+    #[inline]
+    pub const fn new(shop_id: u16, price_rate: u16) -> Self {
+        Self {
+            shop_id,
+            price_rate,
+        }
+    }
+
+    #[inline]
+    pub const fn with_default_rate(shop_id: u16) -> Self {
+        Self {
+            shop_id,
+            price_rate: Self::DEFAULT_PRICE_RATE,
+        }
+    }
+
+    #[inline]
+    pub const fn from_raw_value(value: i32) -> Self {
+        let b = value.to_le_bytes();
+        Self {
+            shop_id: u16::from_le_bytes([b[0], b[1]]),
+            price_rate: u16::from_le_bytes([b[2], b[3]]),
+        }
+    }
+}
+
+impl Default for S2cOpenSaleSync {
+    #[inline]
+    fn default() -> Self {
+        Self::with_default_rate(0)
+    }
+}
+
+impl GamePacket for S2cOpenSaleSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cOpenSaleSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(Self::SUB_TYPE);
+        writer.write_u16_le(self.shop_id);
+        writer.write_u16_le(self.price_rate);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cOpenSaleSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let raw = read_s2c_0x32_sub(reader, Self::SUB_TYPE)?;
+        Ok(Self::from_raw_value(raw))
+    }
+}
+
+/// Storage box open notification (`S2C 0x32` sub `0x0e`, 6 bytes).
+/// See `docs/evidence/storage-merchant-screen-contract.md` §2.2 (`0x0064f2da` / `0x004e7fb0`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cOpenStoreBoxSync {
+    pub box_state: u32,
+}
+
+impl S2cOpenStoreBoxSync {
+    pub const OPCODE: u8 = S2cOpcode::PlayerAttrSyncShort as u8;
+    pub const SUB_TYPE: u8 = 0x0e;
+    pub const PACKET_SIZE: usize = 6;
+
+    #[inline]
+    pub const fn new(box_state: u32) -> Self {
+        Self { box_state }
+    }
+
+    #[inline]
+    pub const fn from_raw_value(value: i32) -> Self {
+        Self {
+            box_state: value as u32,
+        }
+    }
+}
+
+impl GamePacket for S2cOpenStoreBoxSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cOpenStoreBoxSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(Self::SUB_TYPE);
+        writer.write_u32_le(self.box_state);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cOpenStoreBoxSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let raw = read_s2c_0x32_sub(reader, Self::SUB_TYPE)?;
+        Ok(Self::from_raw_value(raw))
+    }
+}
+
+/// Storage password/lock operation response (`S2C_BoxOperationSync`, `0x4b`, 10 bytes).
+/// See `docs/evidence/storage-merchant-screen-contract.md` §2.3 (`0x0064e984` / `0x004e26e0`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cBoxOperationSync {
+    pub op_code: u8,
+    pub box_state: u32,
+    pub result_code: u32,
+}
+
+impl S2cBoxOperationSync {
+    pub const OPCODE: u8 = S2cOpcode::BoxOperationSync as u8;
+    pub const PACKET_SIZE: usize = 10;
+
+    #[inline]
+    pub const fn new(op_code: u8, box_state: u32, result_code: u32) -> Self {
+        Self {
+            op_code,
+            box_state,
+            result_code,
+        }
+    }
+}
+
+impl GamePacket for S2cBoxOperationSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cBoxOperationSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(self.op_code);
+        writer.write_u32_le(self.box_state);
+        writer.write_u32_le(self.result_code);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cBoxOperationSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE, false)?;
+        let op_code = reader.read_u8()?;
+        let box_state = reader.read_u32_le()?;
+        let result_code = reader.read_u32_le()?;
+        Ok(Self {
+            op_code,
+            box_state,
+            result_code,
+        })
+    }
+}
+
+/// Storage password/lock request (`C2S_BoxOperation`, `0x3c`, 130 bytes).
+/// See `docs/evidence/storage-merchant-screen-contract.md` §2.4 (`0x00507bd0` / `0x0066999e`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct C2sBoxOperation {
+    pub op_code: u8,
+    pub old_password_md5: [u8; 64],
+    pub new_password_or_mask: [u8; 64],
+}
+
+impl C2sBoxOperation {
+    pub const OPCODE: u8 = C2sOpcode::BoxOperation as u8;
+    pub const PACKET_SIZE: usize = 130;
+    pub const MAX_OP_CODE: u8 = 8;
+    pub const MIN_PASSWORD_LEN: usize = 3;
+    pub const MAX_PASSWORD_LEN: usize = 8;
+    pub const OP_QUERY: u8 = 0;
+    pub const OP_SET_PASSWORD: u8 = 1;
+    pub const OP_CHANGE_PASSWORD: u8 = 2;
+    pub const OP_CANCEL_PASSWORD: u8 = 3;
+    pub const OP_LOCK: u8 = 4;
+    pub const OP_UNLOCK: u8 = 5;
+    pub const OP_COMPLETE_FORCE_UNLOCK: u8 = 6;
+    pub const OP_INTERNAL_GM: u8 = 7;
+    pub const OP_PREPARE_FORCE_UNLOCK: u8 = 8;
+
+    #[inline]
+    pub fn new(
+        op_code: u8,
+        old_password_md5: [u8; 64],
+        new_password_or_mask: [u8; 64],
+    ) -> Result<Self, ProtocolError> {
+        Self::validate_op_code(op_code)?;
+        Ok(Self {
+            op_code,
+            old_password_md5,
+            new_password_or_mask,
+        })
+    }
+
+    #[inline]
+    pub const fn query() -> Self {
+        Self {
+            op_code: Self::OP_QUERY,
+            old_password_md5: [0u8; 64],
+            new_password_or_mask: [0u8; 64],
+        }
+    }
+
+    pub fn set_password(password: &str) -> Result<Self, ProtocolError> {
+        let slot = encode_box_password_slot(password)?;
+        Ok(Self {
+            op_code: Self::OP_SET_PASSWORD,
+            old_password_md5: slot,
+            new_password_or_mask: slot,
+        })
+    }
+
+    pub fn change_password(old_password: &str, new_password: &str) -> Result<Self, ProtocolError> {
+        Ok(Self {
+            op_code: Self::OP_CHANGE_PASSWORD,
+            old_password_md5: encode_box_password_slot(old_password)?,
+            new_password_or_mask: encode_box_password_slot(new_password)?,
+        })
+    }
+
+    pub fn cancel_password(password: &str) -> Result<Self, ProtocolError> {
+        let slot = encode_box_password_slot(password)?;
+        Ok(Self {
+            op_code: Self::OP_CANCEL_PASSWORD,
+            old_password_md5: slot,
+            new_password_or_mask: slot,
+        })
+    }
+
+    pub fn lock(password: &str, lock_mask: u32) -> Result<Self, ProtocolError> {
+        Ok(Self {
+            op_code: Self::OP_LOCK,
+            old_password_md5: encode_box_password_slot(password)?,
+            new_password_or_mask: Self::u32_slot(lock_mask),
+        })
+    }
+
+    pub fn unlock(password: &str, unlock_mask: u32) -> Result<Self, ProtocolError> {
+        Ok(Self {
+            op_code: Self::OP_UNLOCK,
+            old_password_md5: encode_box_password_slot(password)?,
+            new_password_or_mask: Self::u32_slot(unlock_mask),
+        })
+    }
+
+    #[inline]
+    pub const fn complete_force_unlock() -> Self {
+        Self {
+            op_code: Self::OP_COMPLETE_FORCE_UNLOCK,
+            old_password_md5: [0u8; 64],
+            new_password_or_mask: [0u8; 64],
+        }
+    }
+
+    #[inline]
+    pub fn prepare_force_unlock(enable: bool) -> Self {
+        Self {
+            op_code: Self::OP_PREPARE_FORCE_UNLOCK,
+            old_password_md5: Self::u32_slot(u32::from(enable)),
+            new_password_or_mask: [0u8; 64],
+        }
+    }
+
+    #[inline]
+    fn u32_slot(value: u32) -> [u8; 64] {
+        let mut slot = [0u8; 64];
+        slot[..4].copy_from_slice(&value.to_le_bytes());
+        slot
+    }
+
+    #[inline]
+    fn validate_op_code(op_code: u8) -> Result<(), ProtocolError> {
+        if op_code > Self::MAX_OP_CODE {
+            return Err(ProtocolError::InvalidSubOpcode {
+                opcode: Self::OPCODE,
+                sub_opcode: op_code,
+            });
+        }
+        Ok(())
+    }
+}
+
+impl GamePacket for C2sBoxOperation {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sBoxOperation {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        Self::validate_op_code(self.op_code)?;
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(self.op_code);
+        writer.write_fixed_array(self.old_password_md5);
+        writer.write_fixed_array(self.new_password_or_mask);
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sBoxOperation {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE, true)?;
+        let op_code = reader.read_u8()?;
+        Self::validate_op_code(op_code)?;
+        let old_password_md5 = reader.read_fixed_array::<64>()?;
+        let new_password_or_mask = reader.read_fixed_array::<64>()?;
+        Ok(Self {
+            op_code,
+            old_password_md5,
+            new_password_or_mask,
+        })
+    }
+}
+
+/// Sell item to merchant (`C2S_Notify` `0x26` sub `0x04`, 6 bytes).
+/// See `docs/evidence/storage-merchant-screen-contract.md` §3.4 (`0x00664e91`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct C2sSellItem {
+    pub item_id: u32,
+}
+
+impl C2sSellItem {
+    pub const OPCODE: u8 = C2sOpcode::Notify as u8;
+    pub const SUB_OPCODE: u8 = 0x04;
+    pub const PACKET_SIZE: usize = 6;
+
+    #[inline]
+    pub const fn new(item_id: u32) -> Self {
+        Self { item_id }
+    }
+}
+
+impl GamePacket for C2sSellItem {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sSellItem {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(Self::SUB_OPCODE);
+        writer.write_u32_le(self.item_id);
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sSellItem {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE, true)?;
+        let sub_opcode = reader.read_u8()?;
+        if sub_opcode != Self::SUB_OPCODE {
+            return Err(ProtocolError::InvalidSubOpcode {
+                opcode: Self::OPCODE,
+                sub_opcode,
+            });
+        }
+        let item_id = reader.read_u32_le()?;
+        Ok(Self { item_id })
+    }
+}
+
+/// Repair item at `(room, x, y)` (`C2S_Notify` `0x26` sub `0x0c, 0x10..=0x12`, 6 bytes).
+/// See `docs/evidence/storage-merchant-screen-contract.md` §3.4 (`0x0066556d`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct C2sRepairItem {
+    pub sub_opcode: u8,
+    pub x: u8,
+    pub y: u8,
+    pub room: u8,
+    pub mode_flag: u8,
+}
+
+impl C2sRepairItem {
+    pub const OPCODE: u8 = C2sOpcode::Notify as u8;
+    pub const PACKET_SIZE: usize = 6;
+    pub const SUB_NORMAL: u8 = 0x0c;
+    pub const SUB_SPECIAL_MODE_1: u8 = 0x10;
+    pub const SUB_SPECIAL_MODE_2_OR_4: u8 = 0x11;
+    pub const SUB_SPECIAL_MODE_3: u8 = 0x12;
+    pub const MAX_ROOM: u8 = 24;
+
+    pub fn new(
+        sub_opcode: u8,
+        x: u8,
+        y: u8,
+        room: u8,
+        mode_flag: u8,
+    ) -> Result<Self, ProtocolError> {
+        Self::validate(sub_opcode, room, mode_flag)?;
+        Ok(Self {
+            sub_opcode,
+            x,
+            y,
+            room,
+            mode_flag,
+        })
+    }
+
+    #[inline]
+    pub fn normal(room: u8, x: u8, y: u8) -> Result<Self, ProtocolError> {
+        Self::new(Self::SUB_NORMAL, x, y, room, 0)
+    }
+
+    #[inline]
+    pub fn special_mode1(room: u8, x: u8, y: u8) -> Result<Self, ProtocolError> {
+        Self::new(Self::SUB_SPECIAL_MODE_1, x, y, room, 0)
+    }
+
+    #[inline]
+    pub fn special_mode2(room: u8, x: u8, y: u8) -> Result<Self, ProtocolError> {
+        Self::new(Self::SUB_SPECIAL_MODE_2_OR_4, x, y, room, 0)
+    }
+
+    #[inline]
+    pub fn special_mode3(room: u8, x: u8, y: u8) -> Result<Self, ProtocolError> {
+        Self::new(Self::SUB_SPECIAL_MODE_3, x, y, room, 0)
+    }
+
+    #[inline]
+    pub fn special_mode4(room: u8, x: u8, y: u8) -> Result<Self, ProtocolError> {
+        Self::new(Self::SUB_SPECIAL_MODE_2_OR_4, x, y, room, 1)
+    }
+
+    #[inline]
+    pub const fn coord(&self) -> ItemGridCoord {
+        ItemGridCoord::new(self.room, self.x, self.y)
+    }
+
+    fn validate(sub_opcode: u8, room: u8, mode_flag: u8) -> Result<(), ProtocolError> {
+        if !matches!(
+            sub_opcode,
+            Self::SUB_NORMAL
+                | Self::SUB_SPECIAL_MODE_1
+                | Self::SUB_SPECIAL_MODE_2_OR_4
+                | Self::SUB_SPECIAL_MODE_3
+        ) {
+            return Err(ProtocolError::InvalidSubOpcode {
+                opcode: Self::OPCODE,
+                sub_opcode,
+            });
+        }
+        if room > Self::MAX_ROOM {
+            return Err(ProtocolError::InvalidField(
+                "C2sRepairItem::room must be in 0..=24",
+            ));
+        }
+        if sub_opcode == Self::SUB_SPECIAL_MODE_2_OR_4 && mode_flag > 1 {
+            return Err(ProtocolError::InvalidField(
+                "C2sRepairItem::mode_flag must be 0 or 1 for sub 0x11",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl GamePacket for C2sRepairItem {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sRepairItem {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        Self::validate(self.sub_opcode, self.room, self.mode_flag)?;
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(self.sub_opcode);
+        writer.write_u8(self.x);
+        writer.write_u8(self.y);
+        writer.write_u8(self.room);
+        writer.write_u8(self.mode_flag);
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sRepairItem {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE, true)?;
+        let sub_opcode = reader.read_u8()?;
+        let x = reader.read_u8()?;
+        let y = reader.read_u8()?;
+        let room = reader.read_u8()?;
+        let mode_flag = reader.read_u8()?;
+        Self::new(sub_opcode, x, y, room, mode_flag)
     }
 }
