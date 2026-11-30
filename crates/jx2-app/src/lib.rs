@@ -7,6 +7,7 @@ pub mod game_loop;
 pub mod game_session;
 pub mod input;
 pub mod keycodes;
+pub mod shop;
 pub mod stall;
 pub mod storage;
 pub mod timer;
@@ -20,6 +21,11 @@ pub use combat_input::{
 pub use game_session::{
     CombatInputOutcome, GameSession, ItemSessionSetupError, LocalCharacterDamage,
     MAX_VISUAL_FRAME_DELTA_MS,
+};
+pub use shop::{
+    scale_shop_silver_price, MerchantShopItemView, MerchantShopState, MerchantShopView, ShopError,
+    ShopRepairMode, SHOP_DEFAULT_PAGE_SIZE, SHOP_DEFAULT_PRICE_RATE, SHOP_MAX_BUY_COUNT,
+    SHOP_MIN_BUY_COUNT,
 };
 pub use stall::{
     default_stall_banner, BuyerStallStage, BuyerStallState, BuyerStallView, SellerStallStage,

@@ -2,6 +2,7 @@ mod attributes;
 mod catalog;
 mod equipment;
 mod inventory;
+mod shop_catalog;
 
 pub use attributes::{
     calc_weapon_enhanced_damage, resolve_item_attributes, DurabilityCondition, EquippedDamage,
@@ -19,4 +20,8 @@ pub use inventory::{
     RoomSpec, RoomView, SilverDenomination, SilverLedger, MAX_SILVER_COPPER, ROOM_BAG, ROOM_EQUIP,
     ROOM_HAND, ROOM_PEARL_BAG, ROOM_STALL_BUY, ROOM_STALL_SELL, ROOM_STORAGE, ROOM_SWAP_SCRATCH,
     ROOM_TRADE_PARTNER, ROOM_TRADE_SELF,
+};
+pub use shop_catalog::{
+    parse_buysell_cell, GoodsEntry, ShopCatalog, ShopCatalogError, ShopGoodsEntry,
+    BUYSELL_TAB_PATH, GOODS_TAB_PATH,
 };
