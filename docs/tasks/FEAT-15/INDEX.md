@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 50 | 44 | 0 | 6 |
+| 50 | 45 | 0 | 5 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -50,7 +50,7 @@
 | [TASK-15-19](Task-15-19.md) | Establish the storage and merchant screen contracts *(RE)* | [x] Completed | — |
 | [TASK-15-19-01](Task-15-19-01.md) | Fix `S2C 0x43`/`C2S 0x27` and add Storage/Merchant wire codecs | [x] Completed | [TASK-15-19](Task-15-19.md) |
 | [TASK-15-19-02](Task-15-19-02.md) | Add Storage domain state (`ROOM_STORAGE`), silver transfer, and `GameSession` Storage seam | [x] Completed | [TASK-15-19-01](Task-15-19-01.md) |
-| [TASK-15-19-03](Task-15-19-03.md) | Wire `KUiStoreBox` screen, silver transfer, and password/lock modals in `ScreenHost` | [ ] Planned | [TASK-15-19-02](Task-15-19-02.md) |
+| [TASK-15-19-03](Task-15-19-03.md) | Wire `KUiStoreBox` screen, silver transfer, and password/lock modals in `ScreenHost` | [x] Completed | [TASK-15-19-02](Task-15-19-02.md) |
 | [TASK-15-19-04](Task-15-19-04.md) | Add `buysell.txt`/`goods.txt` catalog loader and `GameSession` Merchant shop seam | [ ] Planned | [TASK-15-19-01](Task-15-19-01.md) |
 | [TASK-15-19-05](Task-15-19-05.md) | Wire `KUiShop` screen, confirm buy/sell/repair modals, and `ScreenHost` wiring | [ ] Planned | [TASK-15-19-04](Task-15-19-04.md) |
 | [TASK-15-20](Task-15-20.md) | Map legacy screen reachability and layout coverage *(RE)* | [ ] Planned | — |

@@ -4,6 +4,7 @@ mod party;
 mod quest_log;
 mod skill_screen;
 mod stall;
+mod storage;
 mod trade;
 
 use std::path::PathBuf;
@@ -29,12 +30,12 @@ use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::{
     BuyerStallStage, CombatAction, CombatInputRouter, GameSession, ItemSessionSetupError,
-    SellerStallStage, ShortcutProfile, StallError, TradeError, TradeStage, SCREEN_ID_PARTY,
-    TRADE_GRID_HEIGHT, TRADE_GRID_WIDTH,
+    SellerStallStage, ShortcutProfile, StallError, StorageBoxRequest, StorageError, TradeError,
+    TradeStage, SCREEN_ID_PARTY, STORAGE_GRID_HEIGHT, TRADE_GRID_HEIGHT, TRADE_GRID_WIDTH,
 };
 use jx2_item::{
-    default_profile_rooms, EquipRequirements, EquipmentSlot, ItemAttributeTables, EQUIP_SLOT_COUNT,
-    ROOM_BAG, ROOM_TRADE_SELF,
+    default_profile_rooms, EquipRequirements, EquipmentSlot, InventoryLocation,
+    ItemAttributeTables, EQUIP_SLOT_COUNT, ROOM_BAG, ROOM_STORAGE, ROOM_TRADE_SELF,
 };
 use jx2_protocol::bishop::BishopEnterGameInfo;
 use jx2_protocol::ProtocolDispatcher;
@@ -184,6 +185,9 @@ pub fn world_item_layouts() -> Vec<LayoutDoc> {
         stall::stall_buy_layout(),
         stall::stall_price_modal_layout(),
         stall::stall_buy_confirm_modal_layout(),
+        storage::storage_panel_layout(),
+        storage::storage_silver_modal_layout(),
+        storage::storage_password_modal_layout(),
     ]
 }
 
@@ -200,6 +204,7 @@ struct WorldItems {
     guild_ui: guild::GuildUiState,
     trade_ui: trade::TradeUiState,
     stall_ui: stall::StallUiState,
+    storage_ui: storage::StorageUiState,
     last_tick_ms: Option<u32>,
     world_map: crate::world_map::WorldMapOverlay,
 }
@@ -452,6 +457,7 @@ impl ScreenHost {
             guild_ui: guild::GuildUiState::default(),
             trade_ui: trade::TradeUiState::default(),
             stall_ui: stall::StallUiState::default(),
+            storage_ui: storage::StorageUiState::default(),
             last_tick_ms: None,
             world_map: crate::world_map::WorldMapOverlay::default(),
         });
@@ -1290,6 +1296,20 @@ impl ScreenHost {
                 world.stall_ui.mark_price_draft_copper = 0;
                 world.stall_ui.status_banner = None;
             }
+            if result.closed == Some(storage::STORAGE_SILVER_MODAL_HASH) {
+                world.storage_ui.silver_modal_mode = None;
+                world.storage_ui.silver_draft_copper = 0;
+                world.storage_ui.modal_status_banner = None;
+            }
+            if result.closed == Some(storage::STORAGE_PASSWORD_MODAL_HASH) {
+                world.storage_ui.modal_status_banner = None;
+            }
+            if result.closed == Some(storage::STORAGE_PANEL_HASH) {
+                let _ = close_screen_by_hash(&mut self.shell, storage::STORAGE_SILVER_MODAL_HASH);
+                let _ = close_screen_by_hash(&mut self.shell, storage::STORAGE_PASSWORD_MODAL_HASH);
+                world.session.close_storage_local();
+                world.storage_ui.reset_closed();
+            }
             if let InputEvent::MouseWheel { delta_y, .. } = event {
                 if skill_screen::handle_f5_scroll(
                     &self.shell,
@@ -1338,6 +1358,18 @@ impl ScreenHost {
             {
                 world.skill_ui.pending_drag = None;
             }
+            if matches!(
+                event,
+                InputEvent::WindowFocusChanged(false) | InputEvent::MouseDown { .. }
+            ) || result.closed == Some(storage::STORAGE_PANEL_HASH)
+                || !self
+                    .shell
+                    .screens()
+                    .iter()
+                    .any(|screen| screen.hash == storage::STORAGE_PANEL_HASH)
+            {
+                world.storage_ui.pending_drag = None;
+            }
 
             match event {
                 InputEvent::MouseDown {
@@ -1345,6 +1377,7 @@ impl ScreenHost {
                     logical,
                 } => {
                     world.skill_ui.pending_drag = None;
+                    world.storage_ui.pending_drag = None;
                     if let Some(local_dw_id) = skill_screen::local_player_dw_id(&world.session) {
                         if let Some((screen_id, skill_id)) = skill_screen::hit_f5_skill_row(
                             &self.shell,
@@ -1567,6 +1600,353 @@ impl ScreenHost {
                                 }
                                 result.consumed = true;
                                 result.redraw = true;
+                            } else if let Some(outcome) = {
+                                let storage_view = world.session.storage_panel_view();
+                                storage::handle_storage_click(
+                                    &self.shell,
+                                    &storage_view,
+                                    self.last_cursor,
+                                    &mut world.storage_ui,
+                                )
+                            } {
+                                match outcome {
+                                    storage::StorageClickOutcome::Consumed => {
+                                        let storage_view = world.session.storage_panel_view();
+                                        if !self.shell.has_modal() && storage_view.is_open {
+                                            if let Some((gx, gy)) = storage::storage_cell_at(
+                                                &self.shell,
+                                                self.last_cursor,
+                                            ) {
+                                                if let Some(entry) =
+                                                    storage_view.page_items.iter().find(|entry| {
+                                                        entry.x == gx && entry.page_y == gy
+                                                    })
+                                                {
+                                                    world.storage_ui.pending_drag =
+                                                        Some(storage::PendingStorageDrag {
+                                                            item_id: entry.item.id,
+                                                            source: InventoryLocation {
+                                                                room: ROOM_STORAGE,
+                                                                x: entry.x,
+                                                                y: entry.y,
+                                                            },
+                                                            origin: self.last_cursor,
+                                                        });
+                                                }
+                                            }
+                                        }
+                                    }
+                                    storage::StorageClickOutcome::ClosePanel => {
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            storage::STORAGE_SILVER_MODAL_HASH,
+                                        );
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            storage::STORAGE_PASSWORD_MODAL_HASH,
+                                        );
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            storage::STORAGE_PANEL_HASH,
+                                        );
+                                        world.session.close_storage_local();
+                                        world.storage_ui.reset_closed();
+                                    }
+                                    storage::StorageClickOutcome::SelectPage(page) => {
+                                        if world.session.set_storage_active_page(page) {
+                                            world.storage_ui.selected_storage_item = None;
+                                            world.storage_ui.status_banner = None;
+                                        }
+                                    }
+                                    storage::StorageClickOutcome::OpenSilverModal(mode) => {
+                                        world.storage_ui.silver_modal_mode = Some(mode);
+                                        world.storage_ui.silver_draft_copper = 0;
+                                        world.storage_ui.modal_status_banner = None;
+                                        let _ = self
+                                            .shell
+                                            .open_modal(storage::STORAGE_SILVER_MODAL_HASH);
+                                    }
+                                    storage::StorageClickOutcome::ConfirmSilverTransfer => {
+                                        let (src_room, dst_room) =
+                                            match world.storage_ui.silver_modal_mode {
+                                                Some(storage::SilverModalMode::Withdraw) => {
+                                                    (ROOM_STORAGE, ROOM_BAG)
+                                                }
+                                                _ => (ROOM_BAG, ROOM_STORAGE),
+                                            };
+                                        if !self.game_transport.is_connected() {
+                                            world.storage_ui.modal_status_banner =
+                                                Some(storage::format_storage_error(
+                                                    StorageError::Disconnected,
+                                                ));
+                                        } else {
+                                            match world.session.storage_exchange_silver(
+                                                src_room,
+                                                dst_room,
+                                                world.storage_ui.silver_draft_copper,
+                                            ) {
+                                                Ok(_) => {
+                                                    world.storage_ui.silver_modal_mode = None;
+                                                    world.storage_ui.silver_draft_copper = 0;
+                                                    world.storage_ui.modal_status_banner = None;
+                                                    world.storage_ui.status_banner = None;
+                                                    let _ = close_screen_by_hash(
+                                                        &mut self.shell,
+                                                        storage::STORAGE_SILVER_MODAL_HASH,
+                                                    );
+                                                }
+                                                Err(err) => {
+                                                    world.storage_ui.modal_status_banner =
+                                                        Some(storage::format_storage_error(err));
+                                                }
+                                            }
+                                        }
+                                    }
+                                    storage::StorageClickOutcome::CancelSilverModal => {
+                                        world.storage_ui.silver_modal_mode = None;
+                                        world.storage_ui.silver_draft_copper = 0;
+                                        world.storage_ui.modal_status_banner = None;
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            storage::STORAGE_SILVER_MODAL_HASH,
+                                        );
+                                    }
+                                    storage::StorageClickOutcome::OpenPasswordModal => {
+                                        world.storage_ui.modal_status_banner = None;
+                                        let _ = self
+                                            .shell
+                                            .open_modal(storage::STORAGE_PASSWORD_MODAL_HASH);
+                                        storage::clear_password_modal_inputs(&mut self.shell);
+                                    }
+                                    storage::StorageClickOutcome::SubmitSetPassword => {
+                                        let (pw, _) =
+                                            storage::read_password_modal_inputs(&self.shell);
+                                        let res = if !self.game_transport.is_connected() {
+                                            Err(StorageError::Disconnected)
+                                        } else {
+                                            storage::validate_password_len(&pw).and_then(|()| {
+                                                storage::execute_password_request(
+                                                    &mut world.session,
+                                                    StorageBoxRequest::SetPassword {
+                                                        password: &pw,
+                                                    },
+                                                )
+                                            })
+                                        };
+                                        match res {
+                                            Ok(()) => {
+                                                world.storage_ui.modal_status_banner = None;
+                                                storage::clear_password_modal_inputs(
+                                                    &mut self.shell,
+                                                );
+                                            }
+                                            Err(err) => {
+                                                world.storage_ui.modal_status_banner =
+                                                    Some(storage::format_storage_error(err));
+                                            }
+                                        }
+                                    }
+                                    storage::StorageClickOutcome::SubmitChangePassword => {
+                                        let (old_pw, new_pw) =
+                                            storage::read_password_modal_inputs(&self.shell);
+                                        let res = if !self.game_transport.is_connected() {
+                                            Err(StorageError::Disconnected)
+                                        } else {
+                                            storage::validate_password_len(&old_pw)
+                                                .and_then(|()| {
+                                                    storage::validate_password_len(&new_pw)
+                                                })
+                                                .and_then(|()| {
+                                                    storage::execute_password_request(
+                                                        &mut world.session,
+                                                        StorageBoxRequest::ChangePassword {
+                                                            old_password: &old_pw,
+                                                            new_password: &new_pw,
+                                                        },
+                                                    )
+                                                })
+                                        };
+                                        match res {
+                                            Ok(()) => {
+                                                world.storage_ui.modal_status_banner = None;
+                                                storage::clear_password_modal_inputs(
+                                                    &mut self.shell,
+                                                );
+                                            }
+                                            Err(err) => {
+                                                world.storage_ui.modal_status_banner =
+                                                    Some(storage::format_storage_error(err));
+                                            }
+                                        }
+                                    }
+                                    storage::StorageClickOutcome::SubmitClearPassword => {
+                                        let (pw, _) =
+                                            storage::read_password_modal_inputs(&self.shell);
+                                        let res = if !self.game_transport.is_connected() {
+                                            Err(StorageError::Disconnected)
+                                        } else {
+                                            storage::validate_password_len(&pw).and_then(|()| {
+                                                storage::execute_password_request(
+                                                    &mut world.session,
+                                                    StorageBoxRequest::CancelPassword {
+                                                        password: &pw,
+                                                    },
+                                                )
+                                            })
+                                        };
+                                        match res {
+                                            Ok(()) => {
+                                                world.storage_ui.modal_status_banner = None;
+                                                storage::clear_password_modal_inputs(
+                                                    &mut self.shell,
+                                                );
+                                            }
+                                            Err(err) => {
+                                                world.storage_ui.modal_status_banner =
+                                                    Some(storage::format_storage_error(err));
+                                            }
+                                        }
+                                    }
+                                    storage::StorageClickOutcome::SubmitLock => {
+                                        let (pw, _) =
+                                            storage::read_password_modal_inputs(&self.shell);
+                                        let res = if !self.game_transport.is_connected() {
+                                            Err(StorageError::Disconnected)
+                                        } else {
+                                            storage::validate_password_len(&pw).and_then(|()| {
+                                                storage::execute_password_request(
+                                                    &mut world.session,
+                                                    StorageBoxRequest::Lock {
+                                                        password: &pw,
+                                                        lock_mask: 3,
+                                                    },
+                                                )
+                                            })
+                                        };
+                                        match res {
+                                            Ok(()) => {
+                                                world.storage_ui.modal_status_banner = None;
+                                                storage::clear_password_modal_inputs(
+                                                    &mut self.shell,
+                                                );
+                                            }
+                                            Err(err) => {
+                                                world.storage_ui.modal_status_banner =
+                                                    Some(storage::format_storage_error(err));
+                                            }
+                                        }
+                                    }
+                                    storage::StorageClickOutcome::SubmitUnlock => {
+                                        let (pw, _) =
+                                            storage::read_password_modal_inputs(&self.shell);
+                                        let res = if !self.game_transport.is_connected() {
+                                            Err(StorageError::Disconnected)
+                                        } else {
+                                            storage::validate_password_len(&pw).and_then(|()| {
+                                                storage::execute_password_request(
+                                                    &mut world.session,
+                                                    StorageBoxRequest::Unlock {
+                                                        password: &pw,
+                                                        unlock_mask: 3,
+                                                    },
+                                                )
+                                            })
+                                        };
+                                        match res {
+                                            Ok(()) => {
+                                                world.storage_ui.modal_status_banner = None;
+                                                storage::clear_password_modal_inputs(
+                                                    &mut self.shell,
+                                                );
+                                            }
+                                            Err(err) => {
+                                                world.storage_ui.modal_status_banner =
+                                                    Some(storage::format_storage_error(err));
+                                            }
+                                        }
+                                    }
+                                    storage::StorageClickOutcome::SubmitPrepareForceUnlock(
+                                        enable,
+                                    ) => {
+                                        let res = if !self.game_transport.is_connected() {
+                                            Err(StorageError::Disconnected)
+                                        } else {
+                                            storage::execute_password_request(
+                                                &mut world.session,
+                                                StorageBoxRequest::PrepareForceUnlock { enable },
+                                            )
+                                        };
+                                        world.storage_ui.modal_status_banner =
+                                            res.err().map(storage::format_storage_error);
+                                    }
+                                    storage::StorageClickOutcome::SubmitCompleteForceUnlock => {
+                                        let res = if !self.game_transport.is_connected() {
+                                            Err(StorageError::Disconnected)
+                                        } else {
+                                            storage::execute_password_request(
+                                                &mut world.session,
+                                                StorageBoxRequest::CompleteForceUnlock,
+                                            )
+                                        };
+                                        world.storage_ui.modal_status_banner =
+                                            res.err().map(storage::format_storage_error);
+                                    }
+                                    storage::StorageClickOutcome::CancelPasswordModal => {
+                                        world.storage_ui.modal_status_banner = None;
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            storage::STORAGE_PASSWORD_MODAL_HASH,
+                                        );
+                                    }
+                                    storage::StorageClickOutcome::StoreSelectedBagItem => {
+                                        if let Some(item_id) = world.storage_ui.selected_bag_item {
+                                            let res = if !self.game_transport.is_connected() {
+                                                Err(StorageError::Disconnected)
+                                            } else {
+                                                storage::move_bag_item_to_storage_page(
+                                                    &mut world.session,
+                                                    item_id,
+                                                )
+                                            };
+                                            match res {
+                                                Ok(()) => {
+                                                    world.storage_ui.selected_bag_item = None;
+                                                    world.storage_ui.status_banner = None;
+                                                }
+                                                Err(err) => {
+                                                    world.storage_ui.status_banner =
+                                                        Some(storage::format_storage_error(err));
+                                                }
+                                            }
+                                        }
+                                    }
+                                    storage::StorageClickOutcome::TakeSelectedStorageItem => {
+                                        if let Some(item_id) =
+                                            world.storage_ui.selected_storage_item
+                                        {
+                                            let res = if !self.game_transport.is_connected() {
+                                                Err(StorageError::Disconnected)
+                                            } else {
+                                                storage::move_storage_item_to_bag(
+                                                    &mut world.session,
+                                                    item_id,
+                                                )
+                                            };
+                                            match res {
+                                                Ok(()) => {
+                                                    world.storage_ui.selected_storage_item = None;
+                                                    world.storage_ui.status_banner = None;
+                                                }
+                                                Err(err) => {
+                                                    world.storage_ui.status_banner =
+                                                        Some(storage::format_storage_error(err));
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                result.consumed = true;
+                                result.redraw = true;
                             } else if !self.shell.has_modal() {
                                 if stall::hit_f4_stall_button(&self.shell, self.last_cursor) {
                                     pending_toggle_stall_manage = true;
@@ -1759,6 +2139,37 @@ impl ScreenHost {
                             }
                         }
                     }
+                    if !self.shell.has_modal() && world.session.storage_panel_view().is_open {
+                        if let Some((bx, by)) =
+                            storage::f4_bag_cell_at(&self.shell, self.last_cursor)
+                        {
+                            let clicked_item_id = world.session.inventory().and_then(|inv| {
+                                inv.room_view(ROOM_BAG).and_then(|room| {
+                                    let idx =
+                                        usize::from(by) * usize::from(room.width) + usize::from(bx);
+                                    room.cells
+                                        .get(idx)
+                                        .and_then(|cell| cell.as_ref().map(|p| p.item.id))
+                                })
+                            });
+                            if world.storage_ui.selected_bag_item != clicked_item_id {
+                                result.redraw = true;
+                            }
+                            world.storage_ui.selected_bag_item = clicked_item_id;
+                            if let Some(item_id) = clicked_item_id {
+                                world.storage_ui.pending_drag = Some(storage::PendingStorageDrag {
+                                    item_id,
+                                    source: InventoryLocation {
+                                        room: ROOM_BAG,
+                                        x: bx,
+                                        y: by,
+                                    },
+                                    origin: self.last_cursor,
+                                });
+                                result.redraw = true;
+                            }
+                        }
+                    }
                     if !result.consumed && world.world_map.is_open() && !self.shell.has_modal() {
                         let pos = PointI::from(*logical);
                         let panel =
@@ -1786,6 +2197,53 @@ impl ScreenHost {
                     button: MouseButton::Left,
                     ..
                 } => {
+                    if let Some(drag) = world.storage_ui.pending_drag.take() {
+                        let dragged = (self.last_cursor.x - drag.origin.x).abs() >= DRAG_THRESHOLD
+                            || (self.last_cursor.y - drag.origin.y).abs() >= DRAG_THRESHOLD;
+                        if dragged
+                            && !self.shell.has_modal()
+                            && world.session.storage_panel_view().is_open
+                        {
+                            let storage_view = world.session.storage_panel_view();
+                            if let Some((gx, gy)) =
+                                storage::storage_cell_at(&self.shell, self.last_cursor)
+                            {
+                                let target = InventoryLocation {
+                                    room: ROOM_STORAGE,
+                                    x: gx,
+                                    y: storage_view.active_page * STORAGE_GRID_HEIGHT + gy,
+                                };
+                                if target != drag.source {
+                                    execute_storage_drag_move(
+                                        self.game_transport.is_connected(),
+                                        world,
+                                        drag,
+                                        target,
+                                    );
+                                    result.consumed = true;
+                                    result.redraw = true;
+                                }
+                            } else if drag.source.room == ROOM_STORAGE {
+                                if let Some((bx, by)) =
+                                    storage::f4_bag_cell_at(&self.shell, self.last_cursor)
+                                {
+                                    let target = InventoryLocation {
+                                        room: ROOM_BAG,
+                                        x: bx,
+                                        y: by,
+                                    };
+                                    execute_storage_drag_move(
+                                        self.game_transport.is_connected(),
+                                        world,
+                                        drag,
+                                        target,
+                                    );
+                                    result.consumed = true;
+                                    result.redraw = true;
+                                }
+                            }
+                        }
+                    }
                     if let Some(pending) = world.skill_ui.pending_drag.take() {
                         result.consumed = true;
                         let dragged = (self.last_cursor.x - pending.start.x).abs()
@@ -1826,6 +2284,7 @@ impl ScreenHost {
 
             if self.shell.has_modal() {
                 world.skill_ui.pending_drag = None;
+                world.storage_ui.pending_drag = None;
             }
         }
 
@@ -2193,6 +2652,7 @@ impl ScreenHost {
         if let Some(world) = self.world.as_mut() {
             sync_trade_panels_inner(&mut self.shell, world, trade_connected);
             sync_stall_panels_inner(&mut self.shell, world);
+            sync_storage_panels_inner(&mut self.shell, world);
             guild::sync_guild_edit_visibility(
                 &mut self.shell,
                 matches!(
@@ -2237,6 +2697,16 @@ impl ScreenHost {
                 .iter()
                 .any(|s| s.hash == stall::STALL_MANAGE_PANEL_HASH);
             let seller_stall_view = has_stall_manage.then(|| world.session.seller_stall_view());
+            let storage_view = self
+                .shell
+                .screens()
+                .iter()
+                .any(|s| {
+                    s.hash == storage::STORAGE_PANEL_HASH
+                        || s.hash == storage::STORAGE_SILVER_MODAL_HASH
+                        || s.hash == storage::STORAGE_PASSWORD_MODAL_HASH
+                })
+                .then(|| world.session.storage_panel_view());
             let shell_list = world.controller.draw_list_with_screen_overlay(
                 &self.shell,
                 &world.session,
@@ -2336,6 +2806,36 @@ impl ScreenHost {
                             viewport,
                             &world.stall_ui,
                         );
+                    } else if screen.hash == storage::STORAGE_PANEL_HASH {
+                        if let Some(storage_view) = storage_view.as_ref() {
+                            storage::draw_storage_overlay(
+                                screen,
+                                part,
+                                viewport,
+                                storage_view,
+                                &world.storage_ui,
+                            );
+                        }
+                    } else if screen.hash == storage::STORAGE_SILVER_MODAL_HASH {
+                        if let Some(storage_view) = storage_view.as_ref() {
+                            storage::draw_silver_modal_overlay(
+                                screen,
+                                part,
+                                viewport,
+                                storage_view,
+                                &world.storage_ui,
+                            );
+                        }
+                    } else if screen.hash == storage::STORAGE_PASSWORD_MODAL_HASH {
+                        if let Some(storage_view) = storage_view.as_ref() {
+                            storage::draw_password_modal_overlay(
+                                screen,
+                                part,
+                                viewport,
+                                storage_view,
+                                &world.storage_ui,
+                            );
+                        }
                     } else if screen.hash == OPTIONS_SCREEN_HASH {
                         self.options.draw_overlay(screen, part, viewport);
                     }
@@ -2643,4 +3143,55 @@ fn offer_bag_item_to_trade(session: &mut GameSession) -> Result<(), TradeError> 
     let (dst_x, dst_y) = free_cell.ok_or(TradeError::SlotOccupied)?;
     session.trade_put_item(bag_x, bag_y, dst_x, dst_y)?;
     Ok(())
+}
+
+fn execute_storage_drag_move(
+    connected: bool,
+    world: &mut WorldItems,
+    drag: storage::PendingStorageDrag,
+    target: InventoryLocation,
+) {
+    let res = if !connected {
+        Err(StorageError::Disconnected)
+    } else {
+        world
+            .session
+            .storage_move_item(drag.item_id, target, EquipRequirements::Unknown)
+    };
+    match res {
+        Ok(()) => {
+            if world.storage_ui.selected_bag_item == Some(drag.item_id) {
+                world.storage_ui.selected_bag_item = None;
+            }
+            if world.storage_ui.selected_storage_item == Some(drag.item_id) {
+                world.storage_ui.selected_storage_item = None;
+            }
+            world.storage_ui.status_banner = None;
+        }
+        Err(err) => {
+            world.storage_ui.status_banner = Some(storage::format_storage_error(err));
+        }
+    }
+}
+
+fn sync_storage_panels_inner(shell: &mut DawnUiShell, world: &mut WorldItems) {
+    let view = world.session.storage_panel_view();
+    if view.is_open && !world.storage_ui.prev_is_open {
+        if !shell.screens().iter().any(|s| s.hash == F4_INVENTORY_HASH) {
+            let _ = shell.open(F4_INVENTORY_HASH);
+        }
+        if !shell
+            .screens()
+            .iter()
+            .any(|s| s.hash == storage::STORAGE_PANEL_HASH)
+        {
+            let _ = shell.open(storage::STORAGE_PANEL_HASH);
+        }
+    } else if !view.is_open && world.storage_ui.prev_is_open {
+        let _ = close_screen_by_hash(shell, storage::STORAGE_SILVER_MODAL_HASH);
+        let _ = close_screen_by_hash(shell, storage::STORAGE_PASSWORD_MODAL_HASH);
+        let _ = close_screen_by_hash(shell, storage::STORAGE_PANEL_HASH);
+        world.storage_ui.reset_closed();
+    }
+    world.storage_ui.prev_is_open = view.is_open;
 }
