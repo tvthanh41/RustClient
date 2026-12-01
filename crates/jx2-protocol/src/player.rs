@@ -113,7 +113,9 @@ pub struct S2cPlayerNormalSync {
     /// deliberately different for `128..=255` (a range the client cannot index).
     /// The `Task-11-06` consumer decides the fallback for out-of-range bytes.
     pub level: u8,
-    /// `m_Camp` (`+0x0a`).
+    /// `+0x0a` player `route` (`0..=32`, `KNpc+0xaa`), from which `KNpc+0xab` faction
+    /// (`0..=10`) and `KNpc+0xac` branched camp (`0` = novice, `1..=3` = branched) are derived.
+    /// See `docs/evidence/character-equip-and-stat-actions.md` §1.3.
     pub camp: u8,
     /// `+0x0b` raw byte. Never read by `FUN_004e2a90`
     /// (`z_unpacked.exe` `VA 0x004e2a90..0x004e3046`); kept for byte-exact framing.

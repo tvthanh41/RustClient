@@ -237,6 +237,19 @@ pub struct EffectiveDamageSync {
     pub inner_max: Option<i32>,
 }
 
+/// Server-confirmed character stats and equip modifiers (`S2C 0x23` + `S2C 0x34`).
+/// See `docs/evidence/character-equip-and-stat-actions.md` §1.2, §2.1.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CharacterStatSync {
+    pub unspent_stat_points: Option<i32>, // S2C 0x34 tag 0x1a (local player only, 0x005090e9)
+    pub confirmed_base: [i32; 5], // [Str, Vit, Dex, Eng, Ins] — 0x23 +0x15..+0x1d & 0x34 0x2f..=0x33
+    pub effective: [i32; 5], // [Str, Vit, Dex, Eng, Ins] — 0x23 +0x15..+0x1d & 0x34 0x34..=0x38
+    pub allowed_weapon_mask: u32, // S2C 0x34 tag 0x48 (KNpc.attr[0x33], 0x005099d5)
+    pub equip_level_reduction: i16, // S2C 0x34 tag 0x4f (KNpc.attr[0xe4], 0x00509ace)
+    pub external_injury: i32, // GetData(1)+0x30 (0x00733900)
+    pub internal_injury: i32, // GetData(1)+0x34 (0x00733900)
+}
+
 /// Client-side simulation state of a world entity (NPC, Player, Monster, Dialoger, etc.).
 #[derive(Debug, Clone)]
 pub struct WorldEntity {
@@ -401,6 +414,8 @@ pub struct WorldEntity {
     pub overhead_feedback: jx2_combat::OverheadFeedbackQueue,
     /// Server-effective outer/inner damage bounds mirrored from `S2C 0x34` tags `0x24..=0x2b`.
     pub effective_damage: EffectiveDamageSync,
+    /// Server-confirmed base/effective stats, unspent points, and equip modifiers (`S2C 0x23` + `S2C 0x34`).
+    pub stat_sync: CharacterStatSync,
 }
 
 impl WorldEntity {

@@ -81,6 +81,7 @@ pub fn test_entity(kind: NpcKind, doing: NpcDoing, key_seed: u64) -> WorldEntity
         active_cast: None,
         overhead_feedback: Default::default(),
         effective_damage: Default::default(),
+        stat_sync: Default::default(),
     }
 }
 

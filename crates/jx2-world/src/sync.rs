@@ -22,8 +22,8 @@ use jx2_protocol::{S2cCombatFeedback, S2cMissileSync, WireAttackTarget};
 use jx2_render::coords::{mps_to_map, WorldMpsCoord};
 
 use crate::entity::{
-    ActiveCastState, EffectiveDamageSync, EntityEquipment, EntityKey, FiveElementSeries,
-    LinkedEntityRef, NpcKind, PlayerNormalSyncMirror, WorldEntity,
+    ActiveCastState, CharacterStatSync, EffectiveDamageSync, EntityEquipment, EntityKey,
+    FiveElementSeries, LinkedEntityRef, NpcKind, PlayerNormalSyncMirror, WorldEntity,
 };
 use crate::error::WorldError;
 use crate::fsm::{NpcCommand, NpcDoing};
@@ -294,6 +294,7 @@ impl WorldSyncHandler {
             ServerPacket::ItemSessionReset(_) => {
                 if let Some(entity) = world.local_player.and_then(|key| world.get_mut(key)) {
                     entity.effective_damage = EffectiveDamageSync::default();
+                    entity.stat_sync = CharacterStatSync::default();
                 }
             }
             _ => {}
@@ -379,16 +380,21 @@ impl WorldSyncHandler {
     }
 
     /// `0x34` `S2C_NpcTagValueSync` (`VA 0x004eab50 -> 0x005087b0`): updates `KNpc+0x210`,
-    /// `KNpc+0x108` (`kind`), `KNpc+0x211`/`+0x212`, and `KNpc+0x36c..+0x378` (`effective_damage`).
+    /// `KNpc+0x108` (`kind`), `KNpc+0x211`/`+0x212`, `KNpc+0x36c..+0x378` (`effective_damage`),
+    /// and stat/equip tags `0x1a`, `0x2f..=0x38`, `0x48`, `0x4f`.
     fn on_npc_tag_value_sync(&mut self, world: &mut WorldState, p: &S2cNpcTagValueSync) {
         let Some(key) = world.get_by_dw_id(p.npc_id) else {
             return;
         };
+        let is_local = world.local_player == Some(key);
         let Some(entity) = world.get_mut(key) else {
             return;
         };
         for &(tag, value) in &p.pairs {
             match tag {
+                0x1a if is_local => {
+                    entity.stat_sync.unspent_stat_points = Some(i32::from(value as i16));
+                }
                 0x24 => merge_hi16(&mut entity.effective_damage.outer_max, value),
                 0x25 => merge_lo16(&mut entity.effective_damage.outer_max, value),
                 0x26 => merge_hi16(&mut entity.effective_damage.outer_min, value),
@@ -397,6 +403,19 @@ impl WorldSyncHandler {
                 0x29 => merge_lo16(&mut entity.effective_damage.inner_max, value),
                 0x2a => merge_hi16(&mut entity.effective_damage.inner_min, value),
                 0x2b => merge_lo16(&mut entity.effective_damage.inner_min, value),
+                0x2f..=0x33 => {
+                    entity.stat_sync.confirmed_base[usize::from(tag - 0x2f)] =
+                        i32::from(value as i16);
+                }
+                0x34..=0x38 => {
+                    entity.stat_sync.effective[usize::from(tag - 0x34)] = i32::from(value as i16);
+                }
+                0x48 => {
+                    entity.stat_sync.allowed_weapon_mask = u32::from(value);
+                }
+                0x4f => {
+                    entity.stat_sync.equip_level_reduction = value as i16;
+                }
                 0x50 => entity.relation_byte_210 = Some(((value as i16) >> 8) as i8),
                 0x51 => entity.kind = NpcKind::from_raw(i32::from(value as i16)),
                 0x52 => {
@@ -547,6 +566,11 @@ impl WorldSyncHandler {
             active_cast: None,
             overhead_feedback: Default::default(),
             effective_damage: EffectiveDamageSync::default(),
+            stat_sync: CharacterStatSync {
+                confirmed_base: initial_stats_from_player_sync(p),
+                effective: initial_stats_from_player_sync(p),
+                ..Default::default()
+            },
         };
         // Apply state flags word (bit 0x1 overrides sex byte).
         apply_player_state_flags(&mut entity, p.state_flags);
@@ -1500,6 +1524,7 @@ impl WorldSyncHandler {
             active_cast: None,
             overhead_feedback: Default::default(),
             effective_damage: EffectiveDamageSync::default(),
+            stat_sync: CharacterStatSync::default(),
         };
 
         match world.spawn_entity(entity) {
@@ -1613,6 +1638,19 @@ fn apply_player_fields(entity: &mut WorldEntity, p: &S2cPlayerNormalSync) {
     entity.tong_flag = p.tong_flag;
     // Attribute payloads and stat tail copied to mirror.
     entity.player_normal_sync_mirror = player_normal_sync_mirror_from(p);
+    let initial_stats = initial_stats_from_player_sync(p);
+    entity.stat_sync.confirmed_base = initial_stats;
+    entity.stat_sync.effective = initial_stats;
+}
+
+fn initial_stats_from_player_sync(p: &S2cPlayerNormalSync) -> [i32; 5] {
+    [
+        i32::from(p.stat_15),
+        i32::from(p.stat_17),
+        i32::from(p.stat_19),
+        i32::from(p.stat_1b),
+        i32::from(p.stat_1d),
+    ]
 }
 
 /// Builds the player normal sync tail mirror from decoded packet fields.

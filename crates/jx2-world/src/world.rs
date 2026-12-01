@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use slotmap::SlotMap;
 
 use jx2_nav::EntityOccupancyQuery;
+use jx2_protocol::player::AntiAddictionState;
 use jx2_render::coords::{
     mps_to_map, MapCellCoord, RegionCoord, WorldMpsCoord, CELL_MPS_SIZE, REGION_CELL_HEIGHT,
     REGION_CELL_WIDTH, SUBCELL_FIXED_SCALE,
@@ -54,6 +55,38 @@ pub struct CastReleaseEvent {
     pub skill_level: u8,
     pub target: jx2_protocol::WireAttackTarget,
     pub tick: u64,
+}
+
+/// Read-only local player equipment eligibility context projected from `WorldState`.
+/// See `docs/evidence/character-equip-and-stat-actions.md` §1.4.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalEquipContext {
+    pub level: u16,
+    pub reborn_count: Option<u16>,
+    pub equip_level_reduction: i16,
+    pub sex: u8,
+    pub figure: u8,
+    pub route: u8,
+    pub allowed_weapon_mask: u32,
+    pub pk_mode: Option<u8>,
+    pub slot_lock_mask: Option<u32>,
+    pub faction_reputation: Option<i32>,
+    pub task_6b3_state: Option<i32>,
+    pub costume_appearance_valid: Option<(bool, bool)>,
+}
+
+/// Read-only local player stat-allocation snapshot projected from `WorldState`.
+/// See `docs/evidence/character-equip-and-stat-actions.md` §2.1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalStatAllocationState {
+    pub confirmed_remain_points: Option<i32>,
+    pub confirmed_base_stats: [i32; 5],
+    pub effective_stats: [i32; 5],
+    pub anti_addiction: AntiAddictionState,
+    pub external_injury: i32,
+    pub internal_injury: i32,
+    pub reborn_stat_cap: Option<i32>,
+    pub doing: NpcDoing,
 }
 
 /// Zero-allocation missile occupancy adapter over `KSubWorld` and `WorldState::entities`.
@@ -383,6 +416,7 @@ impl WorldState {
             active_cast: None,
             overhead_feedback: Default::default(),
             effective_damage: Default::default(),
+            stat_sync: Default::default(),
         };
 
         self.spawn_entity(entity)
@@ -827,6 +861,46 @@ impl WorldState {
                 }
             }
         }
+    }
+
+    /// Projects the local player's equipment eligibility context, or `None` before `S2C 0x23`.
+    pub fn local_equip_context(&self) -> Option<LocalEquipContext> {
+        let key = self.local_player?;
+        let entity = self.entities.get(key)?;
+        Some(LocalEquipContext {
+            level: entity.level,
+            // U-3: KPlayer+0x1c8 / Task 0x602 sync not yet wired.
+            reborn_count: None,
+            equip_level_reduction: entity.stat_sync.equip_level_reduction,
+            sex: entity.sex,
+            figure: entity.figure,
+            route: entity.camp,
+            allowed_weapon_mask: entity.stat_sync.allowed_weapon_mask,
+            // TODO(FEAT-13-PK): wire authoritative KPlayer+0x5da0 PK mode once synced.
+            pk_mode: None,
+            // U-1, U-2, U-4: unobserved upstream writers deferred to server validation.
+            slot_lock_mask: None,
+            faction_reputation: None,
+            task_6b3_state: None,
+            costume_appearance_valid: None,
+        })
+    }
+
+    /// Projects the local player's server-confirmed stat allocation state, or `None` before `S2C 0x23`.
+    pub fn local_stat_allocation_state(&self) -> Option<LocalStatAllocationState> {
+        let key = self.local_player?;
+        let entity = self.entities.get(key)?;
+        Some(LocalStatAllocationState {
+            confirmed_remain_points: entity.stat_sync.unspent_stat_points,
+            confirmed_base_stats: entity.stat_sync.confirmed_base,
+            effective_stats: entity.stat_sync.effective,
+            anti_addiction: entity.player_normal_sync_mirror.anti_addiction,
+            external_injury: entity.stat_sync.external_injury,
+            internal_injury: entity.stat_sync.internal_injury,
+            // U-3: reborn stat cap table not yet wired.
+            reborn_stat_cap: None,
+            doing: entity.doing,
+        })
     }
 
     /// Updates local `WorldEntity` guild identity from `S2C 0x62 sub 0x28` (`0x005a5840..0x005a58a9`).

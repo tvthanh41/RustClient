@@ -285,6 +285,7 @@ fn spawn_test_entity(
         active_cast: None,
         overhead_feedback: Default::default(),
         effective_damage: Default::default(),
+        stat_sync: Default::default(),
     }
 }
 
