@@ -171,3 +171,7 @@ An exhaustive scan of `Client-2021-Offline-Original/data/script.pak` across all 
 ## Addendum (2026-11-27) — Signed remainder count in `settings.pak`
 
 Correction to the `settings.pak` row above: `z_unpacked.exe` (`0x0046c30b..0x0046c332`) computes `Type % 100` using x86 signed `cdq; idiv ecx` (`-1 % 100 == -1`, which satisfies `-2 < -1 < 51`). Consequently, the 15 rows with `Type == -1` (including ID 1) are accepted, yielding **2,418** accepted IDs in `Client-2021-Offline-Original/data/settings.pak` rather than `2,403` (which resulted from Python's Euclidean `% 100`).
+
+## Addendum (2026-12-01) — Repack startup profile
+
+The `update_c.pak` row above measures an explicit archive fixture. The executable's [startup package order](kui-legacy-skin-widget-bindings.md#package-order-and-theme) establishes the actual first match for this install. The [skill icon lookup](kui-legacy-skin-widget-bindings.md#slot-bindings-and-skill-icons) identifies the selected resource table and its native path prefix. For `Shiina.dll`, use the measured digest linked in the KUi audit's artifact header. The digest in this file's original header transposes two characters.
