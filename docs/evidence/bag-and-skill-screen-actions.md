@@ -101,3 +101,42 @@ Static disassembly of `z_unpacked.exe` (`SHA-256 = 83ba1862e3d9adc0651ed794b7f22
    - Remaining `U-3` static RE scope: client credential preparation before `0x0050bf40` and lock/unlock UI transitions.
 4. **B1 / U-1 static anchor:**
    - `KUiItem` helper `0x006c0360` (called from `0x006c4158` / `0x006c4168`) calls `CoreShell::OperationRequest(0x16, &obj, 5)` at `0x006c04f6..0x006c050a` (with an optional confirmation gate via `GetGameData(0x7d, &obj, 5)` at `0x006c045f..0x006c04f1`) and `OperationRequest(0x25, &obj, 0)` at `0x006c0594..0x006c05a7`. Remaining `U-1` static RE scope: neutral-bag click entry into `0x006c0360`, wire bytes emitted by `OperationRequest(0x16)`, and server consumption/rejection frames.
+
+## Addendum (2026-12-01 — U-2 resolution)
+
+Static disassembly of `z_unpacked.exe` (`19,681,280` bytes, SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`, `file_offset = VA - 0x00400000`) and `SO2GameSvrD_unpacked.bin` (`25,399,296` bytes, SHA-256 `ca9fb6ec6fd71f004840f4d5ca6d68518dc3796bb737e5621044ad6c3a9ae224`, `file_offset = VA - 0x00400000`) resolves `U-2` completely (Confidence: **observed** for all instructions, strings, `.text` xrefs, and server guards; **derived** for Rust `item_id` tie-breaker mapping):
+
+1. **`0x00504bd0..0x00504f5f` (`file 0x104bd0..0x104f5f`) is Pearl Bag quick-deposit (`room 0x18`), NOT room-2 sort or temporary placement:**
+   - `0x00504bee` (`file 0x104bee`) immediately returns when `room != 0x18`. It scans room `2` (`this+0x78`), filters items with `0x00504e30 -> 0x00422710`, enqueues `(2, x, y)` onto a separate queue `this+0x5064` (state `this+0x507c..0x5088`), is invoked from CoreShell `0x0041c9af`/`0x0041c9bf`, and advances via `S2C 0x33/0x0b` (`0x004ea21e -> 0x00504db0`). System strings are `"Bỏ vào nhanh bắt đầu..."` (`0x009b19a8`, `file 0x5b19a8`) and `"Bỏ vào nhanh kết thúc"` (`0x009b1aa8`, `file 0x5b1aa8`).
+   - Room-2 sort (`0x005047e0` / `0x005049b0`) never calls `0x00504bd0` and uses no temporary cell or separate stacking pass.
+2. **Room-2 sort preparation (`0x005047e0..0x0050499e`, `file 0x1047e0..0x10499e`) and ordering (`0x005058e0..0x0050596f`, `file 0x1058e0..0x10596f`):**
+   - Whitelists rooms `{2, 3, 0x18}` (`0x005047fe..0x00504810`). Checks lock gate `0x00503140` (`file 0x103140`: `([this+0x4ffc] & 0x1) != 0`, matching `BOX_STATE_ACTIVE_LOCK_GATE`) at `0x00504815..0x00504838`; when locked, posts `"Rương đang khóa..."` (`0x0091e0a8`, `file 0x51e0a8`) and exits without touching `this+0x5044`.
+   - Clears `this+0x5044` (`0x0050485e -> 0x0048c820`), scans `room` in row-major order via `KInventory::FindNextItem` (`0x00517360`, `file 0x117360`), reads `genre` (`u8` zero-extended at `0x004b3820`), `detail` (`u8` zero-extended at `0x004b3860`), `particular` (`u16` zero-extended at `0x004b38a0`), and `list_idx` (1-based `KItemList::m_Items[]` slot index allocated from `this+0x4fec`, not a wire field), and inserts into `std::map` at `this+0x5044` ordered strictly ascending by `(genre, detail, particular, list_idx)`.
+   - Resets target cursor `(this+0x503c, this+0x5040) = (0, 0)` (`0x0050496a..0x00504981`) and posts `"Bắt đầu, trong quá trình sắp xếp không được vào thao tác"` (`0x009b17a8`, `file 0x5b17a8`).
+   - Rust mapping (derived): `InventoryState` stores `BTreeMap<u32, PlacedItem>` without a client-local `m_Items[]` slot array; ascending `item_id: u32` serves as the deterministic unique tie-breaker corresponding to `list_idx` when `(genre, detail, particular)` collide.
+3. **No stack merging during room-2 sort (client + server double-confirmed):**
+   - Client `0x005047e0..0x00504bcc` never merges stacks and never routes through `ROOM_HAND` (`0`); every move uses `src.room == 2 && dst.room == 2`.
+   - Server `KItemList::SwitchItem` (`SO2GameSvrD_unpacked.bin` `0x007675fe..0x0076765b`, `file 0x3675fe..0x36765b`) enters stack-merge ONLY when `src.room == 0 || dst.room == 0` (`0x00767636..0x0076764d`). For `room 2 -> room 2`, two identical partial stacks ALWAYS swap cells (emitting 2× `S2C 0x33/0x0b`) and preserve both item IDs and stack counts unchanged.
+4. **Step dispatch (`0x005049b0..0x00504bcc`, `file 0x1049b0..0x104bcc`) and authoritative swap order:**
+   - Driven from `KPlayer::Activate` (`0x0048a0b5`, `file 0x08a0b5`). Exits immediately when `this+0x5044` is empty (`0x007b25b0`) or request guard `[this+0x48] != 0` (`0x004221b0`, `file 0x0221b0`).
+   - Peeks `it = map.begin()` (`0x005a85d0`), dynamically re-reads live `(src_x, src_y)` from `m_Items[list_idx]` (`+0x300/+0x304` at `0x00504a4e..0x00504a75`), and when `(src_room, src_x, src_y) != (dst_room, dst_x, dst_y)` calls `KPlayer::SwitchItem` (`0x0048a1c0`, `file 0x08a1c0`), which sets `[this+0x48] = 1` (`0x00501750`) and emits 7-byte `C2S 0x25` (`0x00507ad0`, `file 0x107ad0`).
+   - Ignores `0x0048a1c0`'s return value, unconditionally advances target `(x, y)` in row-major single-cell order (`x += 1; if x >= width { y += 1; x -= width }`, `0x00504b26..0x00504b78`), erases `it` (`0x00504b99 -> 0x0048d2d0`), and posts `"Sắp xếp kết thúc."` (`0x009b18a8`, `file 0x5b18a8`) when empty.
+   - Server swap emission order (`0x00767e0c..0x00767fc6`, `file 0x367e0c..0x367fc6`): emits `S2C 0x33/0x0b(src_item, dst)` first (`0x00767ed0 -> 0x00770c46`), then `S2C 0x33/0x0b(dst_item, src)` second (`0x00767fc6 -> 0x00770c46`). Client `S2C 0x33/0x0b` (`0x004e9fed..0x004ea223`, `file 0x0e9fed..0x0ea223`) parks the displaced occupant in scratch room `0x21` `(0,0)` (`0x004fe350`) on Frame 1 and clears `[this+0x48]` (`0x00501770`) on each frame; Rust must wait for both confirmed placements (with the displaced item out of `0x21`) before dispatching the next move.
+5. **Rejection continuation on `S2C 0x32/0x16` (`0x004e824a..0x004e8283`, `file 0x0e824a..0x0e8283`) — skip-and-continue (no stop, no replan):**
+   - Exhaustive `.text` (`0x00401000..0x0085f000`) immediate scan for `0x5044` confirms `this+0x5044` is referenced only by `KItemList` ctor/dtor (`0x004fd5ca`, `0x004fd6f8`, EH `0x007cb92e`/`0x007cb9ae`), `0x005047e0` (`0x0050485a`, `0x00504933`), and `0x005049b0` (`0x005049cc`, `0x00504a1b`, `0x00504a32`, `0x00504b95`, `0x00504ba3`).
+   - On `S2C 0x32/0x16` (`[0x32, 0x16, 0x00, 0x00, 0x00, 0x00]`, emitted on server failure at `0x004ddfb7..0x004ddfe0`, `file 0x0ddfb7..0x0ddfe0`), client `0x004e827e` calls only `0x00501770` (`[this+0x48] = 0`). It does NOT clear `this+0x5044`, does NOT re-plan, and does NOT retry or roll back the entry/target cursor already erased and advanced at `0x00504b26..0x00504b99`.
+   - Therefore, on `ItemMoveRejected` during an active sort run, the runner clears `pending_move`, **skips the rejected step, and continues dispatching the next remaining planned entry** (re-reading its live confirmed source cell before sending `C2S 0x25`, or ending cleanly if no entries remain).
+
+Reproduce:
+
+```powershell
+$client = 'C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe'
+$server = 'D:/Games/Volam/Dev2021/GameServer2021/SO2GameSvrD_unpacked.bin'
+objdump -d -M intel --start-address=0x005047e0 --stop-address=0x00504f60 $client
+objdump -d -M intel --start-address=0x004e824a --stop-address=0x004e8288 $client
+objdump -d -M intel --start-address=0x004e9fed --stop-address=0x004ea228 $client
+objdump -d -M intel --start-address=0x0048a0a9 --stop-address=0x0048a2cf $client
+objdump -d -M intel --start-address=0x00503140 --stop-address=0x00503160 $client
+objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x007675fe --stop-address=0x00767661 $server
+objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x00767e0c --stop-address=0x00767fcb $server
+```
