@@ -71,6 +71,15 @@ pub struct ItemTemplate {
     outer_damage: Option<(i32, i32)>,
     inner_damage: Option<(i32, i32)>,
     resource_path: Option<Vec<u8>>,
+    required_sex: Option<i16>,
+    required_figure: i16,
+    require_non_novice_or_horse_kind: i16,
+    required_route: Option<i16>,
+    costume_faction_type: Option<i32>,
+    miji_skill_id: Option<i32>,
+    pearl_group_5c: Option<i32>,
+    pearl_special_64: Option<u16>,
+    pearl_type_60: Option<i32>,
 }
 
 impl ItemTemplate {
@@ -118,6 +127,51 @@ impl ItemTemplate {
     pub fn resource_path(&self) -> Option<&[u8]> {
         self.resource_path.as_deref()
     }
+
+    #[must_use]
+    pub fn required_sex(&self) -> Option<i16> {
+        self.required_sex
+    }
+
+    #[must_use]
+    pub fn required_figure(&self) -> i16 {
+        self.required_figure
+    }
+
+    #[must_use]
+    pub fn require_non_novice_or_horse_kind(&self) -> i16 {
+        self.require_non_novice_or_horse_kind
+    }
+
+    #[must_use]
+    pub fn required_route(&self) -> Option<i16> {
+        self.required_route
+    }
+
+    #[must_use]
+    pub fn costume_faction_type(&self) -> Option<i32> {
+        self.costume_faction_type
+    }
+
+    #[must_use]
+    pub fn miji_skill_id(&self) -> Option<i32> {
+        self.miji_skill_id
+    }
+
+    #[must_use]
+    pub fn pearl_group_5c(&self) -> Option<i32> {
+        self.pearl_group_5c
+    }
+
+    #[must_use]
+    pub fn pearl_special_64(&self) -> Option<u16> {
+        self.pearl_special_64
+    }
+
+    #[must_use]
+    pub fn pearl_type_60(&self) -> Option<i32> {
+        self.pearl_type_60
+    }
 }
 
 /// Composite-key catalog of core item templates loaded from VFS tables.
@@ -153,6 +207,11 @@ impl ItemCatalog {
     #[must_use]
     pub fn get(&self, key: ItemKey) -> Option<&ItemTemplate> {
         self.templates.get(&key)
+    }
+
+    /// Parses one raw TSV item table into the catalog (preserving first-wins insertion).
+    pub fn parse_table_bytes(&mut self, bytes: &[u8]) {
+        parse_table_into(bytes, &mut self.templates);
     }
 
     #[must_use]
@@ -204,7 +263,12 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
         let (durability, required_level, stack_cap) = match (genre, detail) {
             (0, 0x7a) => (Some(100), parse_optional_int(cols.get(14).copied()), None),
             (0, 0x71..=0x74) => (None, parse_optional_int(cols.get(14).copied()), None),
-            (0, 0x6b | 0x70) | (0, 0x77..=0x79) => (None, None, None),
+            (0, 0x6b | 0x70) => (
+                None,
+                parse_optional_int(cols.get(24).copied()).map(|v| i32::from(v as i16)),
+                None,
+            ),
+            (0, 0x77..=0x79) => (None, None, None),
             (0, _) => (
                 parse_optional_int(cols.get(7).copied()),
                 parse_optional_int(cols.get(14).copied()),
@@ -234,6 +298,49 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
             .filter(|c| !c.is_empty())
             .map(<[u8]>::to_vec);
 
+        let mut required_sex = None;
+        let mut required_figure: i16 = -1;
+        let mut require_non_novice_or_horse_kind: i16 = 0;
+        let mut required_route = None;
+        let mut costume_faction_type = None;
+        let mut miji_skill_id = None;
+        let mut pearl_group_5c = None;
+        let mut pearl_special_64 = None;
+        let mut pearl_type_60 = None;
+
+        match (genre, detail) {
+            (0, 0x6b | 0x70) => {
+                required_sex = Some(0);
+                required_figure = -1;
+                required_route = parse_optional_int(cols.get(27).copied()).map(|v| v as i16);
+                miji_skill_id = parse_first_token_int(cols.get(7).copied());
+            }
+            (0, 0x7a) => {
+                pearl_group_5c = parse_optional_int(cols.get(8).copied());
+                pearl_special_64 = parse_optional_int(cols.get(10).copied()).map(|v| v as u16);
+                pearl_type_60 = parse_optional_int(cols.get(13).copied());
+                required_sex = parse_optional_int(cols.get(15).copied()).map(|v| v as i16);
+                required_figure = parse_required_figure(cols.get(16).copied());
+                require_non_novice_or_horse_kind = parse_non_novice_flag(&cols);
+                required_route = parse_optional_int(cols.get(27).copied()).map(|v| v as i16);
+            }
+            (0, _) => {
+                costume_faction_type = parse_optional_int(cols.get(13).copied());
+                required_sex = parse_optional_int(cols.get(15).copied()).map(|v| v as i16);
+                required_figure = parse_required_figure(cols.get(16).copied());
+                require_non_novice_or_horse_kind = match detail {
+                    0x69 => parse_optional_int(cols.get(17).copied()).unwrap_or(0) as i16,
+                    0x71..=0x74 | 0x77..=0x79 => 0,
+                    _ => parse_non_novice_flag(&cols),
+                };
+                required_route = parse_optional_int(cols.get(27).copied()).map(|v| v as i16);
+            }
+            (2, 0x06) => {
+                required_route = parse_optional_int(cols.get(27).copied()).map(|v| v as i16);
+            }
+            _ => {}
+        }
+
         templates.insert(
             key,
             ItemTemplate {
@@ -246,9 +353,34 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
                 outer_damage,
                 inner_damage,
                 resource_path,
+                required_sex,
+                required_figure,
+                require_non_novice_or_horse_kind,
+                required_route,
+                costume_faction_type,
+                miji_skill_id,
+                pearl_group_5c,
+                pearl_special_64,
+                pearl_type_60,
             },
         );
     }
+}
+
+fn parse_required_figure(cell: Option<&[u8]>) -> i16 {
+    parse_optional_int(cell).unwrap_or(0).wrapping_sub(1) as i16
+}
+
+fn parse_non_novice_flag(cols: &[&[u8]]) -> i16 {
+    i16::from(cols.get(17).is_some_and(|c| !c.is_empty()))
+}
+
+fn parse_first_token_int(cell: Option<&[u8]>) -> Option<i32> {
+    let bytes = cell?;
+    let tok = bytes
+        .split(|&b| b == b';')
+        .find(|part| !part.trim_ascii().is_empty())?;
+    Some(parse_c_atoi(tok))
 }
 
 fn parse_optional_range(cell: Option<&[u8]>) -> Option<(i32, i32)> {

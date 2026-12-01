@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 68 | 55 | 0 | 13 |
+| 68 | 56 | 0 | 12 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -55,7 +55,7 @@
 | [TASK-15-19-05](Task-15-19-05.md) | Wire `KUiShop` screen, confirm buy/sell/repair modals, and `ScreenHost` wiring | [x] Completed | [TASK-15-19-04](Task-15-19-04.md) |
 | [TASK-15-20](Task-15-20.md) | Map legacy screen reachability and layout coverage *(RE)* | [x] Completed | — |
 | [TASK-15-21](Task-15-21.md) | Resolve F3 equip eligibility and stat-point contracts *(RE)* | [x] Completed | [TASK-15-04](Task-15-04.md) |
-| [TASK-15-21-01](Task-15-21-01.md) | Parse `ItemTemplate` equip columns and implement `evaluate_equip_requirements` in `jx2-item` | [ ] Planned | [TASK-15-21](Task-15-21.md) |
+| [TASK-15-21-01](Task-15-21-01.md) | Parse `ItemTemplate` equip columns and implement `evaluate_equip_requirements` in `jx2-item` | [x] Completed | [TASK-15-21](Task-15-21.md) |
 | [TASK-15-21-02](Task-15-21-02.md) | Decode `S2C 0x34` stat/equip tags and expose `WorldState` equip and stat-allocation projections | [ ] Planned | [TASK-15-21](Task-15-21.md) |
 | [TASK-15-21-03](Task-15-21-03.md) | Wire live `EquipRequirements` evaluation into `GameSession`, `ItemScreenController`, and `ScreenHost` | [ ] Planned | [TASK-15-21-01](Task-15-21-01.md), [TASK-15-21-02](Task-15-21-02.md) |
 | [TASK-15-21-04](Task-15-21-04.md) | Fix `C2sPlayerAddProperty` guard and add `GameSession` `C2S 0x28` / `C2S 0x26/0x0e` stat dispatch | [ ] Planned | [TASK-15-21-02](Task-15-21-02.md), [TASK-15-21-03](Task-15-21-03.md) |

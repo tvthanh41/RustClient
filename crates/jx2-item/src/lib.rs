@@ -11,8 +11,10 @@ pub use attributes::{
 };
 pub use catalog::{ItemCatalog, ItemCatalogError, ItemKey, ItemTemplate};
 pub use equipment::{
-    default_slot, slot_accepts_item, EquipRequestDecision, EquipRequirements, EquipmentSlot,
-    EquipmentView, EQUIP_DETAIL_TABLE, EQUIP_SLOT_COUNT,
+    default_slot, evaluate_equip_requirements, evaluate_equip_requirements_detailed, route_to_camp,
+    route_to_faction, slot_accepts_item, EquipEligibilityContext, EquipRejectionReason,
+    EquipRequestDecision, EquipRequirements, EquipSkillLookup, EquipmentSlot, EquipmentView,
+    MijiSkillInfo, EQUIP_DETAIL_TABLE, EQUIP_SLOT_COUNT, ROUTE_TO_CAMP, ROUTE_TO_FACTION,
 };
 pub use inventory::{
     compose_copper, default_profile_rooms, split_copper, ConfirmedInventoryChange, InventoryError,
