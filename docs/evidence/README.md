@@ -51,6 +51,7 @@ replace the Binary line with the artifact path, size, and hash.
 | Evidence file | Subject | Used by |
 | :--- | :--- | :--- |
 | [bishop-screen-session-seam.md](bishop-screen-session-seam.md) | Authentication and character screen transport boundaries | TASK-15-09 through TASK-15-11, TASK-15-12-01, TASK-15-12-02, TASK-15-13 |
+| [character-equip-and-stat-actions.md](character-equip-and-stat-actions.md) | Live equipment eligibility (`CanEquip`, `U-1`) and F3 stat-point allocation (`C2S 0x28` / `S2C 0x34`) | TASK-15-21 |
 | [feat15-visual-review-findings.md](feat15-visual-review-findings.md) | FEAT-15 headless render visual audit, overlaps, clipping, font, and skinning gaps | TASK-15-23-01 through TASK-15-23-03, TASK-15-24 through TASK-15-24-06 |
 | [kui-layout-archive-inventory.md](kui-layout-archive-inventory.md) | Layout parser census and lookup | TASK-15-01, TASK-15-20 |
 | [kui-type-and-config-inventory.md](kui-type-and-config-inventory.md) | Legacy UI class census and configuration references | TASK-15-01, TASK-15-07, TASK-15-13, TASK-15-15 through TASK-15-20 |
