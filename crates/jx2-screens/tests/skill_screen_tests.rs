@@ -679,3 +679,82 @@ fn f5_displays_archive_skill_name_and_details() {
     );
     assert!(drain_packets(&mut host).is_empty());
 }
+
+#[test]
+fn f5_route_sync_switches_branch_membership() {
+    let vfs = skill_metadata_vfs();
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut host = world_host(&vfs, make_shell());
+    bind_local_player_with_route(&mut host, 2);
+    feed_learned_skill_raw(&mut host, 26, 3);
+    let _ = drain_packets(&mut host);
+
+    let open_res = host.handle_input(&key_down(KeyCode::F5, false), 10, &metrics);
+    assert_eq!(open_res.opened, Some(F5_SKILLS_HASH));
+
+    let f5_draw = host.draw_list(10, &metrics);
+    let row_labels: Vec<&str> = f5_draw
+        .texts()
+        .map(|t| t.text.as_ref())
+        .filter(|text| text.contains(" LV "))
+        .collect();
+    assert!(
+        row_labels.len() >= 4,
+        "expected at least 4 F5 rows, got {row_labels:?}"
+    );
+    for (idx, expected) in [
+        "Hỗn Nguyên Nhất Khí Công LV 0",
+        "Thiếu Lâm đao pháp LV 0",
+        "Thiếu Lâm côn pháp LV 0",
+        "Kim Chung Tráo LV 3",
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert!(
+            row_labels[idx].starts_with(expected),
+            "row {idx} expected to start with {expected:?}, got {:?}",
+            row_labels[idx]
+        );
+    }
+
+    // Unlearned row 0 cannot be dragged to QuickBar.
+    drag_left(&mut host, (360.0, 138.0), (124.0, 568.0), 20, &metrics);
+    assert!(drain_packets(&mut host).is_empty());
+
+    // Learned row 3 (skill 26) drags to QuickBar slot 2.
+    drag_left(&mut host, (360.0, 210.0), (124.0, 568.0), 40, &metrics);
+    let packets = drain_packets(&mut host);
+    assert_eq!(packets.len(), 1);
+    let mut dispatcher = ProtocolDispatcher::new();
+    let encoded = dispatcher
+        .encode_c2s(&packets[0])
+        .expect("C2sSetQuickBar must encode cleanly");
+    assert_eq!(
+        encoded.as_ref(),
+        &[0x29, 0x82, 0x00, 0x00, 0x00, 0x1a, 0x00, 0x00, 0x00]
+    );
+
+    // Switching to route 0 via PlayerNormalSync drops unlearned route-2 rows.
+    feed_local_player_route(&mut host, 0);
+    let route0_draw = host.draw_list(60, &metrics);
+    let route0_labels: Vec<&str> = route0_draw
+        .texts()
+        .map(|t| t.text.as_ref())
+        .filter(|text| text.contains(" LV "))
+        .collect();
+    assert!(
+        !route0_labels.iter().any(|text| {
+            text.starts_with("Hỗn Nguyên Nhất Khí Công")
+                || text.starts_with("Thiếu Lâm đao pháp")
+                || text.starts_with("Thiếu Lâm côn pháp")
+        }),
+        "unlearned route-2 rows must disappear on route 0: {route0_labels:?}"
+    );
+    assert!(
+        route0_labels.len() >= 2
+            && route0_labels[0].starts_with("Khinh công LV 0")
+            && route0_labels[1].starts_with("Kim Chung Tráo LV 3"),
+        "expected route 0 row 0 'Khinh công LV 0' and row 1 'Kim Chung Tráo LV 3', got {route0_labels:?}"
+    );
+}

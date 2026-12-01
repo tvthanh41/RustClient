@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use jx2_vfs::{FindFileMode, VirtualFileSystem};
 
@@ -6,6 +6,45 @@ use crate::data::skill_level::{resolve_level_from_script, SkillLevelData};
 use crate::error::CombatError;
 
 const MAX_DEFAULT_ATTRIBS: usize = 20;
+
+/// Per-route F5 skill-branch layout hashes (`0x008fdbe8`, S3 `0x006d4d0e..0x006d5cbb`).
+const SKILL_BRANCH_HASHES: [u32; 33] = [
+    0xdb79_3830,
+    0xdb79_3830,
+    0xfe3e_39f6,
+    0x30f2_4cc2,
+    0x4374_2c90,
+    0xdb79_3830,
+    0xecbe_8125,
+    0xdb79_3830,
+    0x8dd9_d5b7,
+    0x2d4c_9c27,
+    0xdb79_3830,
+    0xf2ac_33c8,
+    0xa0ac_6f7d,
+    0xdb79_3830,
+    0x0a53_5919,
+    0xa23c_e166,
+    0xdb79_3830,
+    0x72ae_08b6,
+    0xfac5_f5d4,
+    0xdb79_3830,
+    0x30e0_9afd,
+    0x948c_7f5e,
+    0xdb79_3830,
+    0xa8d7_0a7e,
+    0xdb79_3830,
+    0x1037_d3e0,
+    0x1039_95d0,
+    0x0447_2208,
+    0xdb79_3830,
+    0xbceb_6c6e,
+    0x0516_33b4,
+    0x46ee_a6d8,
+    0xe5b7_2c74,
+];
+/// Common movement skill layout hash (`SkillBox_Jump.SkillId`, S3 `0x006d4eb8..0x006d50f0`).
+const COMMON_MOVEMENT_SKILL_HASH: u32 = 0xedd1_0ced;
 
 /// Canonical `skills.txt` definition row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +75,8 @@ pub struct SkillTable {
     combat_rows: HashMap<u16, SkillCombatRow>,
     display_names: HashMap<u16, String>,
     learning_details: HashMap<u16, String>,
+    branch_skills: HashMap<u32, Vec<u16>>,
+    common_movement_skill: Option<u16>,
 }
 
 struct HeaderColumns {
@@ -133,6 +174,8 @@ impl SkillTable {
             combat_rows: HashMap::new(),
             display_names: HashMap::new(),
             learning_details: HashMap::new(),
+            branch_skills: HashMap::new(),
+            common_movement_skill: None,
         }
     }
 
@@ -146,6 +189,48 @@ impl SkillTable {
         let mut table = Self::parse_raw_bytes(&bytes);
         if let Ok(detail_bytes) = vfs.read_file_by_hash(0x8371_fe2b) {
             table.learning_details = parse_learning_details(&detail_bytes);
+        }
+        let mut loaded_hashes = HashSet::new();
+        for &hash in &SKILL_BRANCH_HASHES {
+            if !loaded_hashes.insert(hash) {
+                continue;
+            }
+            let Ok(branch_bytes) = vfs.read_file_by_hash(hash) else {
+                continue;
+            };
+            let Ok(doc) = jx2_data::IniDocument::parse(&String::from_utf8_lossy(&branch_bytes))
+            else {
+                continue;
+            };
+            let Some(skill_num) = doc
+                .get_u32("Main", "SkillNum")
+                .and_then(|n| usize::try_from(n).ok())
+                .filter(|&n| n <= doc.sections().len())
+            else {
+                continue;
+            };
+            let mut ids = Vec::with_capacity(skill_num);
+            for idx in 0..skill_num {
+                let Some(skill_id) = doc
+                    .get_u32(&format!("SkillBox_{idx}"), "SkillId")
+                    .and_then(|id| u16::try_from(id).ok())
+                    .filter(|&id| id > 0)
+                else {
+                    continue;
+                };
+                if !ids.contains(&skill_id) {
+                    ids.push(skill_id);
+                }
+            }
+            table.branch_skills.insert(hash, ids);
+        }
+        if let Ok(move_bytes) = vfs.read_file_by_hash(COMMON_MOVEMENT_SKILL_HASH) {
+            if let Ok(doc) = jx2_data::IniDocument::parse(&String::from_utf8_lossy(&move_bytes)) {
+                table.common_movement_skill = doc
+                    .get_u32("SkillBox_Jump", "SkillId")
+                    .and_then(|id| u16::try_from(id).ok())
+                    .filter(|&id| id > 0);
+            }
         }
         Ok(table)
     }
@@ -275,6 +360,8 @@ impl SkillTable {
             combat_rows,
             display_names,
             learning_details: HashMap::new(),
+            branch_skills: HashMap::new(),
+            common_movement_skill: None,
         }
     }
 
@@ -309,6 +396,19 @@ impl SkillTable {
     #[must_use]
     pub fn learning_details(&self, skill_id: u16) -> Option<&str> {
         self.learning_details.get(&skill_id).map(String::as_str)
+    }
+
+    /// Returns the ordered skill IDs for `route` (`0..=32`) from the loaded S3 branch layout (`0x008fdbe8`).
+    #[must_use]
+    pub fn branch_skill_ids(&self, route: u8) -> Option<&[u16]> {
+        let &hash = SKILL_BRANCH_HASHES.get(usize::from(route))?;
+        self.branch_skills.get(&hash).map(Vec::as_slice)
+    }
+
+    /// Returns the common movement skill ID (`SkillBox_Jump.SkillId` in `0xedd1_0ced`).
+    #[must_use]
+    pub fn common_movement_skill_id(&self) -> Option<u16> {
+        self.common_movement_skill
     }
 
     #[must_use]

@@ -73,18 +73,46 @@ pub(crate) struct SkillRow {
     pub label: String,
 }
 
+fn listed_skills(session: &GameSession) -> Vec<(u16, u16)> {
+    let local_skills = &session.sim.world.local_skills;
+    let Some(branch_ids) = session
+        .sim
+        .world
+        .local_equip_context()
+        .and_then(|local| session.sim.world.skills.branch_skill_ids(local.route))
+    else {
+        return local_skills.learned_levels().collect();
+    };
+    let mut ordered = Vec::new();
+    let mut push_unique = |skill_id: u16| {
+        if !ordered.iter().any(|&(id, _)| id == skill_id) {
+            ordered.push((skill_id, local_skills.base_level(skill_id).unwrap_or(0)));
+        }
+    };
+    for &skill_id in branch_ids {
+        push_unique(skill_id);
+    }
+    if let Some(move_id) = session.sim.world.skills.common_movement_skill_id() {
+        push_unique(move_id);
+    }
+    for (skill_id, _) in local_skills.learned_levels() {
+        push_unique(skill_id);
+    }
+    ordered
+}
+
 pub(crate) fn visible_rows(
     root_rect: RectI,
     viewport: (i32, i32),
     session: &GameSession,
     scroll_offset: usize,
 ) -> Vec<SkillRow> {
-    let learned: Vec<(u16, u16)> = session.sim.world.local_skills.learned_levels().collect();
-    let max_scroll = learned.len().saturating_sub(MAX_VISIBLE_ROWS);
+    let skills = listed_skills(session);
+    let max_scroll = skills.len().saturating_sub(MAX_VISIBLE_ROWS);
     let start = scroll_offset.min(max_scroll);
     let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
 
-    learned
+    skills
         .into_iter()
         .skip(start)
         .take(MAX_VISIBLE_ROWS)
@@ -192,7 +220,14 @@ pub(crate) fn hit_f5_skill_row(
     cursor: PointI,
     scroll_offset: usize,
 ) -> Option<(ScreenId, u16)> {
-    hit_f5_row(shell, session, cursor, scroll_offset).map(|(id, row)| (id, row.skill_id))
+    let (id, row) = hit_f5_row(shell, session, cursor, scroll_offset)?;
+    session
+        .sim
+        .world
+        .local_skills
+        .base_level(row.skill_id)
+        .is_some()
+        .then_some((id, row.skill_id))
 }
 
 pub(crate) fn hit_f5_info(
@@ -486,7 +521,7 @@ pub(crate) fn handle_f5_scroll(
     if !is_f5_scroll_target(shell, cursor) {
         return false;
     }
-    let total = session.sim.world.local_skills.learned_levels().count();
+    let total = listed_skills(session).len();
     apply_scroll_delta(scroll_offset, total, delta_y)
 }
 
