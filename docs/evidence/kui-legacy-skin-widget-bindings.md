@@ -1,0 +1,90 @@
+# Evidence: KUi legacy layout and sprite audit
+
+- **Date:** 2026-12-01.
+- **Artifacts:** The canonical `z_unpacked.exe`, `ui.pak`, and `update_c.pak` from the [priority screen inventory](kui-type-and-config-inventory.md#reproduction) and [archive census](kui-layout-archive-inventory.md). The `Shiina.dll` identity matches the [bag and skill evidence](bag-and-skill-screen-actions.md).
+- **Confidence:** Observed for decoded archive records, parser and sprite-source results, and native instructions. Derived for the lookup that would follow from a specified package order. Runtime package selections and widget activation remain open.
+- **Used by:** [TASK-15-24](../tasks/FEAT-15/Task-15-24.md), [TASK-15-24-01](../tasks/FEAT-15/Task-15-24-01.md) through [TASK-15-24-06](../tasks/FEAT-15/Task-15-24-06.md).
+
+## Layout and sprite coverage
+
+An archive probe inspected 29 distinct layout hashes across all 13 screen groups, including the secondary chat layout found in U-6. It decoded 43 archive entries. All 43 completed `parse_layout` and `UiTree::from_layout` with zero severe parser warnings. Eight entries emitted 17 warnings in total. Nine of the 14 base/update pairs differ in the set of section names or parser-assigned classes.
+
+Each archive cell gives the payload offset, the parser-selected root and its declared width × height, the explicitly typed section count over the total section count, and the decoded frame-zero count over the count of distinct hashes referenced by explicit `Image=` values ending in `.spr`. A dash in a dimension means the layout supplies no parseable value for that axis. The probe resolved 338 of 346 per-entry sprite references under this definition. State-specific frames, fields other than `Image`, and atlas packing remain unmeasured.
+
+| Group | Layout hash | `ui.pak` | `update_c.pak` |
+| --- | --- | --- | --- |
+| SCR-01 | `0x7676fac8` | `0x00084e1a` · `Main` 750×550 · 0/22 · 10/10 | `0x43b1e181` · `Main` 750×550 · 0/22 · 10/10 |
+| SCR-01 | `0x46ef3b3b` | `0x0008563c` · `Init` 800×400 · 0/29 · 0/0 | `0x43c0e9ec` · `Init` 800×600 · 0/27 · 0/0 |
+| SCR-02 | `0xfb1b47c4` | `0x0008b0f1` · `SelRole` 800×1024 · 6/53 · 11/11 | `0x4a508369` · `SelRole` 800×1024 · 5/53 · 12/12 |
+| SCR-02 | `0xa88348cf` | `0x0007ccd9` · `NewPlayer` 800×1024 · 5/41 · 11/11 | `0x4a3d40b4` · `NewPlayer` 800×1024 · 4/43 · 12/12 |
+| SCR-03 | `0x3c652479` | `0x0005f581` · `Main` 360×400 · 51/76 · 21/22 | `0x54cdb4f4` · `Main` 530×500 · 56/82 · 22/26 |
+| SCR-03 | `0x7a35dec6` | `0x0005ddec` · `MainHead` 380×500 · 11/12 · 4/4 | `0x45bc1330` · `MainHead` 380×500 · 14/15 · 4/4 |
+| SCR-04 | `0x4b7593bb` | `0x0005d71b` · `MainHead` 228×400 · 12/30 · 11/11 | `0x4530f067` · `MainHead` 228×400 · 12/31 · 11/11 |
+| SCR-04 | `0x0fd2045a` | `0x0005d249` · `MainHead` 223×310 · 8/20 · 8/8 | `0x288e1311` · `MainHead` 223×310 · 8/23 · 11/11 |
+| SCR-05 | `0xc6f24499` | `0x0005ce86` · `MainHead` 232×421 · 11/11 · 4/4 | `0x05bfece8` · `MainHead` 460×391 · 10/10 · 4/4 |
+| SCR-05 | `0xdb793830` | `0x0007519c` · `Main` 220×324 · 7/11 · 2/2 | — |
+| SCR-05 | `0xedd10ced` | `0x000796a1` · `SkillBox_Jump` —×— · 1/1 · 0/0 | — |
+| SCR-05 | `0x49ed0636` | `0x00079a7f` · `Main` —×— · 0/1 · 0/0 | — |
+| SCR-06 | `0xa1b1d57c` | `0x00067573` · `wndMain` 150×170 · 8/19 · 13/13 | — |
+| SCR-06 | `0x7d4f1e51` | `0x00067045` · `wndMain` 274×294 · 13/25 · 18/18 | — |
+| SCR-07 | `0xbeade0c7` | `0x00066a27` · `WorldMap` 800×600 · 15/35 · 8/11 | — |
+| SCR-08 | `0x30cd8627` | `0x000621ce` · `ImgMain` 560×354 · 2/5 · 3/3 | — |
+| SCR-08 | `0x617a4d01` | `0x00061d95` · `ImgMain_Page` 552×346 · 10/23 · 3/3 | — |
+| SCR-09 | `0x181bce67` | `0x0007fdce` · `Main` 313×0 · 1/61 · 5/5 | `0x43a25b8e` · `Main` 313×0 · 1/61 · 5/5 |
+| SCR-09 | `0x701d2957` | `0x00088299` · `Main` 145×361 · 9/14 · 9/9 | `0x43b1dd46` · `Main` 145×361 · 9/14 · 9/9 |
+| SCR-10 | `0xb2b0d28a` | `0x0004b014` · `Main` 165×225 · 1/7 · 2/2 | `0x43b20dd0` · `Main` 165×225 · 1/7 · 2/2 |
+| SCR-10 | `0xa6e77a63` | `0x000875cf` · `Main` 232×391 · 35/41 · 12/12 | `0x43b20092` · `Main` 232×391 · 35/41 · 12/12 |
+| SCR-11 | `0x69104ac6` | `0x00084241` · `Main` 281×411 · 3/33 · 6/6 | `0x458a60a7` · `Main` 281×411 · 3/36 · 7/7 |
+| SCR-11 | `0x6b461df4` | `0x0007b918` · `Main` 232×391 · 1/11 · 6/6 | — |
+| SCR-11 | `0x7bc72b99` | `0x0007b5f1` · `Main` 232×391 · 1/10 · 6/6 | — |
+| SCR-12 | `0xff78f807` | `0x0008dd6d` · `Main` 285×386 · 34/41 · 10/10 | — |
+| SCR-12 | `0x0fd376e4` | `0x0008d9fc` · `Main` 126×228 · 0/28 · 1/1 | — |
+| SCR-12 | `0xf428b83a` | `0x00069b8f` · `Main` 600×453 · 6/8 · 4/4 | — |
+| SCR-13 | `0xd869935d` | `0x00062b4a` · `Main` —×— · 16/31 · 17/17 | — |
+| SCR-13 | `0x8bffef9a` | `0x000521e7` · `Main` 232×391 · 9/19 · 12/12 | — |
+
+The login layout at `0x7676fac8` contains `Left_1024` and `Top_1024` in both archives. The update adds `Left_1280` and `Top_1280`. Role select has both pairs in the base copy and only the 1280 pair in the update. Role creation has the 1280 pair in the base copy and neither in the update. These are observed key names. The archive probe did not measure how the client applies them to display modes.
+
+### Binding samples and parser gaps
+
+These section names come from the archives. Where `._WndType` is absent, the parser supplies `WndWindow`. A default class records parser behavior, and the legacy widget class still has to be traced at its initializer.
+
+| Group | Selected sections and conditions |
+| --- | --- |
+| SCR-01 | `Account`, `Password`, `Login`, and `Cancel` are present in both login copies. The login and login-background INIs have zero explicit widget types. The background uses the separate `Init` root and has zero explicit `Image=.spr` hits under this probe. |
+| SCR-02 | `RoleIndex0`–`RoleIndex2` are `WndLabeledBtn` and `ScrollUp`/`ScrollDown` are `WndButton` in both role-select copies. `Ok` and `New` exist in role select. Role creation uses `Name` and `OK`. `Name` has no explicit widget type. |
+| SCR-03 | `EquipPad` is `WndImage`. The separate frame has `BtnClose` as `WndButton` under `MainHead`. Both equipment copies report unresolved `ImgBook` and `BookTxt` parents (`Book`) and an unresolved `ImgObjectBoxAnqi` parent (`EquiptPad`). The update adds controls including `btnArtifact`, `btnCloseAttr2`, and `btnOpenAttr2`. |
+| SCR-04 | `ItemBox` names `Main` as its parent in both main inventory copies, and neither resolves it. In the extension, `ItemBox` names `MainHead`. `TxtPageIndex` names missing `Fanye` in both main copies and the base extension. `BtnExBag` is `WndButton` in all four copies. |
+| SCR-05 | The frame's `MainHead` is `WndImage` and `BtnClose` is `WndButton` in both archives. The no-route and movement pads each declare `SkillBox_Jump`. The QuickBar layout identity remains to be established separately. |
+| SCR-06 | Both minimap layouts have `btnWorldMap` and `btnLargeMap` as `WndButton`. The compact layout has duplicate section `10` at line 170 and the larger layout has duplicate section `12` at line 189. |
+| SCR-07 | The separate world map declares `btnWorldMap` as `WndButton`. `BtnViewMode_Normal_x`, `BtnViewMode_Enemy_x`, `BtnViewMode_Dropitem_x`, and `BtnViewMode_Showplace_x` name missing parent `WndMain`. The regional map shares the SCR-06 layouts under the [screen ledger](kui-type-and-config-inventory.md#screen-ledger). |
+| SCR-08 | The main layout declares `ImgMain` as `WndImage`. The system-task page declares `ListIndex_Scroll_Btn` and `ScrollIndex_Btn` as `WndButton`. |
+| SCR-09 | The left message pad declares `TabButton` as `WndLabeledBtn` in both archives. The separate chat centre declares `CloseBtn` as `WndButton` and `BtnFriend`, `BtnEnemy`, and `BtnReject` as `WndLabeledBtn`. See U-5 and U-6 below. |
+| SCR-10 | `Options`, `ExitToSelGame`, and `ExitGame` in the Esc layout have no explicit type. The options layout declares `BtnWindowMode`, `BtnFullScreenMode`, `BtnMusicUp`, and `BtnSoundUp` as `WndButton` and `BtnOk`/`BtnCancel` as `WndLabeledBtn`. The identifiers alone leave the Rust settings contract open. |
+| SCR-11 | Trade declares `BtnClose` and `BtnHelp` as `WndButton`. The stall management and buyer layouts have one explicitly typed section each, so the rest of their widget classes require initializer evidence. |
+| SCR-12 | Team management declares `BtnBuildTeam` and `BtnInvite` as `WndLabeledBtn`. The team overview has zero explicit widget types. The guild main layout declares `BtnClose` as `WndButton` and `BtnTongMainPad_0`–`BtnTongMainPad_3` as `WndLabeledBtn`. The older guild manager is U-7. |
+| SCR-13 | Storage and merchant both contain `ItemBox` with no explicit type. Storage declares `BtnSortOut` as `WndButton` and the merchant declares `BtnHelp` as `WndButton`. The modal layout and action bindings remain outside these two indexed windows. |
+
+### Sprite and icon lookup
+
+- **Layout sprites.** The current `PakSpriteSource::from_data_dir` excludes `update_c.pak` from its five archive names. The equipment update's `btnArtifact` hash `0x093ccca8` occurs in `update_c.pak` at index record `0x5650b244` and payload `0x5485983a`, outside the source's current mounts. The other distinct misses in this probe were equipment `0xdb5910d3`, `0xbf913d5a`, and `0x8149a2a5`, and world map `0x9d26451b`, `0x5fa38ded`, and `0x1c0b81c7`. The independent index scan returned zero matches for those six hashes in the 15 files inspected. This result covers direct hashes of the recorded `Image` bytes.
+- **Item icons.** `ItemTemplate::resource_path` stores the raw bytes from one-based column 19, consistent with the [item table evidence](item-template-catalog.md). In the sampled tables, `PakSpriteSource::contains` matched `1656/1704` weapon, `2249/2737` cloth, `2614/3554` ring, and `326/342` usable rows whose column 19 ends in `.spr`. These are row counts and index membership checks. The separate `surface.txt` schema is covered in the item table evidence.
+- **Skill icons.** The decoded `skills.txt` had 61 columns, no `Ui` or `Icon` header, and zero cells ending in `.spr`. The separate `skill_res.txt` had 44 columns and `Icon` at one-based column 37. It had 786 `.spr` values. Direct hashing and adding one leading backslash each produced zero matches in the current sprite source. The values include bare filenames. The resource prefix and the mapping from skill IDs to renderable sprite keys still need verification. The native table openers are recorded in [skill definition evidence](skill-data-and-level-resolution.md#skill-definition-loading).
+
+## Native loader probes
+
+In the measured executable regions, the file offset is `VA − 0x00400000`. In the `Shiina.dll` `.text` ranges below, it is `VA − 0x10000c00`. The REA section-header record is `ev_b60246779ce0be25d3d9fe7fbe5ce474ba8287d78e6c347abf4ab427ef90339d`.
+
+| Probe | Static finding | Remaining verification |
+| --- | --- | --- |
+| U-5 | `0x006678c1` tests byte `[eax+0x1ddd]`. Zero selects the right-hand literal at `0x0088da98`, and nonzero selects the left at `0x0088daac`. Both branches converge on the same INI open at `0x006678ef`. A zero return jumps to cleanup at `0x0066791b`. The computed right-hand hash `0xd0d93fcd` is absent from all 15 scanned indexes. The constructed loose path was absent under the client root and its `UserData` directory. | Observe both branches in a running offline profile. Capture the actual theme path, active resolver mode, and return value. |
+| U-6 | `0x006844e0` obtains the theme at `0x00684620` and calls `0x00684250` at `0x0068462a`. The helper checks global `0x00bb90e8`, formats the GBK literal at `0x0088f7bc` (`%s\聊天主窗口.ini`), and opens the result at `0x006842bd`. A nonzero handle is passed to `0x00683c30`. The expanded path gives `0x701d2957`, which the index scanner found in `ui.pak`, `update_c.pak`, and `shiina.pak`. Both audit copies parse and all nine measured sprite references decode. | The static layout identity is established. The live global condition and selected archive are covered by U-8. |
+| U-7 | `0x006ed7ac` pushes the literal at `0x00894eb0` and opens the formatted path at `0x006ed7d6`. A zero result jumps to cleanup at `0x006edde2`. The old manager hash `0xa77e2617` is absent from the 15 scanned indexes, and the probed loose paths were absent. The guild main hash in SCR-12 is a separate route. | Invoke the named older manager in a controlled offline profile and capture the theme, resulting path, and returned handle. |
+| U-8 | The captured thunk at `0x0085f198` contains `0x100c6820`, the `Shiina.dll` export for `g_OpenIniFile`. Its resolver at `0x100c3f10` conditionally orders disk and archive lookups using `0x101fbcdc`. The PAK lookup at `0x100ccaa0` walks the loaded array from index zero and returns on the first hit. The local `package.ini` lists `update_c.pak` at slot 2 and `Ui.pak` at slot 6. The independent scan confirms the shared login hash `0x7676fac8` and base-only `0xff78f807` under those configured mounts. | Capture the loaded package order, resolver mode, and selected source for both hashes and the right-chat miss. The static file lists and archive algorithm establish the predicted order for that configuration. |
+
+## Reproduction
+
+1. Verify the artifact hashes and run `cargo test -p jx2-ui --test real_ui_pak_tests`. Take the distinct layout hashes from the linked screen ledger and add `0x701d2957`. Open the two archives individually with `PakArchive::open`. For each present `find_entry`, read with `read_entry`, parse with `parse_layout`, and build with `UiTree::from_layout`. Compare section-name/class pairs across copies and count parser warnings using `LayoutWarning::is_severe`.
+2. In each parsed layout, enumerate `WidgetDef::explicit` entries whose key is `Image` and whose value ends in `.spr`. Preserve the raw path bytes and deduplicate by `hash_bytes` within an archive entry. Probe `PakSpriteSource::contains` and `frame(SpriteKey::from_path_bytes(path, 0))` for each hash.
+3. Independently read each local PAK's little-endian entry count at file byte 4 and index start at byte 8. Scan the first DWORD of every 16-byte index record. This scan covered 129,077 records in 15 files. Decode the NUL-terminated GBK literals at the indicated executable VAs and check the constructed paths under the client root and `UserData`. Use `objdump -d -M intel` with the given VA bounds and `objdump -p` for the DLL export.
+4. For table checks, mount `update_c.pak`, `settings_c.pak`, and `settings.pak` in that order with `Vfs` in `FindFileMode::PakFirst`, then read the bytes with `jx2_data::load_tab_bytes_from_vfs`. Split headers and cells by tabs, count the `.spr` suffixes, and test hashes with the same sprite source.

@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 75 | 67 | 0 | 8 |
+| 75 | 67 | 1 | 7 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -74,7 +74,7 @@
 | [TASK-15-23-01](Task-15-23-01.md) | Add opaque panel backdrops to storage, shop, login, item, and menu screens | [x] Completed | — |
 | [TASK-15-23-02](Task-15-23-02.md) | Resolve 800x600 HUD, chat, and panel layout collisions | [x] Completed | [TASK-15-23-01](Task-15-23-01.md) |
 | [TASK-15-23-03](Task-15-23-03.md) | Load client font.pak in jx2-screens runtime with startup_fonts fallback | [x] Completed | — |
-| [TASK-15-24](Task-15-24.md) | Audit legacy ui.pak widget bindings and sprite assets for all 13 screen groups *(RE)* | [ ] Planned | [TASK-15-20](Task-15-20.md) |
+| [TASK-15-24](Task-15-24.md) | Audit legacy ui.pak widget bindings and sprite assets for all 13 screen groups *(RE)* | [~] In progress | [TASK-15-20](Task-15-20.md) |
 | [TASK-15-24-01](Task-15-24-01.md) | Wire archive-backed ui.pak LayoutLoader and PakSpriteSource atlas into ScreenHost and main.rs | [ ] Planned | [TASK-15-24](Task-15-24.md), [TASK-15-23-03](Task-15-23-03.md) |
 | [TASK-15-24-02](Task-15-24-02.md) | Skin Login, Role Select, Create Role, System Menu, and Options with legacy ui.pak layouts | [ ] Planned | [TASK-15-24-01](Task-15-24-01.md) |
 | [TASK-15-24-03](Task-15-24-03.md) | Skin F3 Equipment, F4 Inventory, F5 Skills, and QuickBar with legacy ui.pak layouts and .spr icons | [ ] Planned | [TASK-15-24-01](Task-15-24-01.md) |
