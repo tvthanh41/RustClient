@@ -682,9 +682,13 @@ fn f3_draw_reads_confirmed_equipment() {
             .any(|q| q.dst == expected_slot2 && q.key != SpriteKey::SOLID),
         "EquipSlot2 must draw item sprite marker at (216, 78, 52, 30)"
     );
+    let mut empty_slot_quads = list.quads().filter(|q| q.dst == expected_slot12);
+    let background = empty_slot_quads.next().expect("EquipSlot12 background");
+    assert_eq!(background.key, SpriteKey::SOLID);
+    assert_eq!(background.tint, [12, 16, 24, 255]);
     assert!(
-        !list.quads().any(|q| q.dst == expected_slot12),
-        "empty EquipSlot12 must emit no item quad"
+        empty_slot_quads.next().is_none(),
+        "empty EquipSlot12 must emit only its background at full slot size"
     );
 
     // Hover EquipSlot2 to verify multi-row attribute tooltip formatting with ItemAttributeTables.

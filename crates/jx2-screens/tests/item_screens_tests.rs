@@ -12,6 +12,10 @@ use jx2_ui::{DawnUiShell, LayoutLoader, RectI, SpriteKey, F3_EQUIPMENT_HASH, F4_
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
 
+#[path = "support/panel_backdrop.rs"]
+mod panel_backdrop;
+use panel_backdrop::assert_panel_backdrop;
+
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 const SYSTEM_MENU_HASH: u32 = 0x4A58_3502;
 const VIEWPORT: (u32, u32) = (1024, 768);
@@ -138,11 +142,15 @@ fn f4_drag_into_f3_uses_the_live_controller() {
     assert_eq!(f3_res.opened, Some(F3_EQUIPMENT_HASH));
     assert_eq!(host.shell().frames(), frames_before_f3 + 1);
 
+    assert_panel_backdrop(&host, 20, &metrics, F3_EQUIPMENT_HASH, "Equipment");
+    assert_panel_backdrop(&host, 20, &metrics, F4_INVENTORY_HASH, "Inventory");
     let draw_1 = host.draw_list(20, &metrics);
     assert!(draw_1.texts().any(|t| t.text.contains("Inventory")));
     assert!(draw_1.texts().any(|t| t.text.contains("Equipment")));
     let bag_4_11 = RectI::new(132, 342, 22, 22);
     let slot_2_rect = RectI::new(336, 78, 52, 30);
+    let slot_2_quad_count =
+        |draw: &jx2_ui::DrawList| draw.quads().filter(|q| q.dst == slot_2_rect).count();
     assert!(
         draw_1
             .quads()
@@ -152,9 +160,16 @@ fn f4_drag_into_f3_uses_the_live_controller() {
                 .any(|q| q.dst == bag_4_11 && q.key == SpriteKey::SOLID),
         "item marker must appear at (132, 342, 22, 22)"
     );
+    assert_eq!(
+        slot_2_quad_count(&draw_1),
+        1,
+        "empty slot 2 must draw its background"
+    );
     assert!(
-        !draw_1.quads().any(|q| q.dst == slot_2_rect),
-        "slot 2 must have no item marker initially"
+        draw_1.quads().any(|q| q.dst == slot_2_rect
+            && q.key == SpriteKey::SOLID
+            && q.tint == [12, 16, 24, 255]),
+        "empty slot 2 must have an opaque solid fill"
     );
 
     // 2. Ordinary handle_input drag (133, 343) -> (37, 79) emits [0x25, 2, 4, 11, 2, 0, 0].
@@ -201,7 +216,7 @@ fn f4_drag_into_f3_uses_the_live_controller() {
 
     let draw_before_equip = host.draw_list(90, &metrics);
     assert!(draw_before_equip.quads().any(|q| q.dst == bag_0_0));
-    assert!(!draw_before_equip.quads().any(|q| q.dst == slot_2_rect));
+    assert_eq!(slot_2_quad_count(&draw_before_equip), 1);
 
     feed_s2c(
         &mut host,
@@ -209,7 +224,7 @@ fn f4_drag_into_f3_uses_the_live_controller() {
     );
     let draw_after_equip = host.draw_list(100, &metrics);
     assert!(!draw_after_equip.quads().any(|q| q.dst == bag_0_0));
-    assert!(draw_after_equip.quads().any(|q| q.dst == slot_2_rect));
+    assert_eq!(slot_2_quad_count(&draw_after_equip), 2);
 
     // 4. Fresh world shell with F4, F3, and modal SYSTEM_MENU_HASH open blocks drag even with Met.
     let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
@@ -261,7 +276,8 @@ fn f4_drag_into_f3_uses_the_live_controller() {
         Some(SYSTEM_MENU_HASH)
     );
     assert!(encode_outbound(&mut modal_host).is_empty());
+    assert_panel_backdrop(&modal_host, 20, &metrics, SYSTEM_MENU_HASH, "SYSTEM MENU");
     let modal_draw = modal_host.draw_list(20, &metrics);
     assert!(modal_draw.quads().any(|q| q.dst == bag_4_11));
-    assert!(!modal_draw.quads().any(|q| q.dst == slot_2_rect));
+    assert_eq!(slot_2_quad_count(&modal_draw), 1);
 }

@@ -25,6 +25,10 @@ use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode as WinitKeyCode, PhysicalKey};
 
+#[path = "support/panel_backdrop.rs"]
+mod panel_backdrop;
+use panel_backdrop::{assert_panel_backdrop, assert_solid_backdrop_before};
+
 fn build_verify_result(result_code: u32, account: &str) -> [u8; BISHOP_LOGIN_PACKET_SIZE] {
     let mut bytes = [0u8; BISHOP_LOGIN_PACKET_SIZE];
     bytes[0] = BISHOP_OPCODE_LOGIN;
@@ -423,6 +427,7 @@ fn keyboard_input_seam_types_text_and_ignores_modified_or_control_chars() {
         addr: "127.0.0.1:0".parse().expect("addr"),
     }];
     let mut host = ScreenHost::with_login((800, 600), realms, None).expect("with_login");
+    assert_panel_backdrop(&host, 0, &metrics, LOGIN_SCREEN_HASH, "SIGN IN");
 
     let _ = click_at(&mut host, 400.0, 241.0, 10, &metrics);
     let _ = host.handle_keyboard_input(
@@ -477,6 +482,16 @@ fn keyboard_input_seam_types_text_and_ignores_modified_or_control_chars() {
         &metrics,
     );
     assert_eq!(widget_text(&host, "AccountEdit"), "a");
+    let screen = host.shell().screens().last().unwrap();
+    let account = widget_id(&host, "AccountEdit");
+    let draw = host.draw_list(20, &metrics);
+    let account_text_index = draw.items.iter().position(|item| matches!(
+        item, jx2_ui::DrawItem::Text(text) if text.widget == account && text.text.as_ref() == "a"
+    )).expect("account text");
+    for name in ["AccountEdit", "PasswordEdit"] {
+        let id = widget_id(&host, name);
+        assert_solid_backdrop_before(&draw, screen.tree.widget(id).unwrap(), account_text_index);
+    }
 
     // Replacing selection with a single character verifies Ctrl+A selected "a".
     let _ = host.handle_keyboard_input(

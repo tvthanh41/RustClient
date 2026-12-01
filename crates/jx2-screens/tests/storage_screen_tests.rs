@@ -1,4 +1,8 @@
 use std::net::SocketAddr;
+
+#[path = "support/panel_backdrop.rs"]
+mod panel_backdrop;
+use panel_backdrop::{assert_panel_backdrop, assert_solid_backdrop_before};
 use std::path::Path;
 use std::sync::{mpsc, Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -627,6 +631,13 @@ fn storage_screen_end_to_end_over_loopback_tcp() {
         screen_hashes(&h.host).contains(&STORAGE_PANEL_HASH),
         "KUiStoreBox must open on S2C 0x32 sub 0x0e"
     );
+    assert_panel_backdrop(
+        &h.host,
+        h.now_ms,
+        &metrics,
+        STORAGE_PANEL_HASH,
+        "STORAGE BOX",
+    );
     assert!(
         screen_hashes(&h.host).contains(&F4_INVENTORY_HASH),
         "F4 Bag must auto-open alongside KUiStoreBox"
@@ -671,6 +682,13 @@ fn storage_screen_end_to_end_over_loopback_tcp() {
     click_text_button(&mut h.host, "DEPOSIT", h.now_ms, &metrics);
     h.now_ms += 20;
     assert!(screen_hashes(&h.host).contains(&STORAGE_SILVER_MODAL_HASH));
+    assert_panel_backdrop(
+        &h.host,
+        h.now_ms,
+        &metrics,
+        STORAGE_SILVER_MODAL_HASH,
+        "SILVER TRANSFER",
+    );
 
     click_text_button(&mut h.host, "+1G", h.now_ms, &metrics);
     h.now_ms += 20;
@@ -729,11 +747,33 @@ fn storage_screen_end_to_end_over_loopback_tcp() {
     click_text_button(&mut h.host, "PASSWORD", h.now_ms, &metrics);
     h.now_ms += 20;
     assert!(screen_hashes(&h.host).contains(&STORAGE_PASSWORD_MODAL_HASH));
+    assert_panel_backdrop(
+        &h.host,
+        h.now_ms,
+        &metrics,
+        STORAGE_PASSWORD_MODAL_HASH,
+        "STORAGE SECURITY",
+    );
 
     // Focus InputPassword at (230 + 110 + 20, 120 + 36 + 10) = (360, 166)
     click_panel(&mut h.host, 360, 166, h.now_ms, &metrics);
     h.now_ms += 20;
     type_ascii_chars(&mut h.host, "ab", &mut h.now_ms, &metrics);
+    let password_modal = h.host.shell().screens().last().unwrap();
+    let password = password_modal.tree.find("InputPassword").unwrap();
+    let draw = h.host.draw_list(h.now_ms, &metrics);
+    let password_text_index = draw.items.iter().position(|item| matches!(
+        item, jx2_ui::DrawItem::Text(text) if text.widget == password && !text.text.is_empty()
+            && password_modal.tree.widget(password).unwrap().absolute.intersect(&text.rect) == text.rect
+    )).expect("password field text");
+    for name in ["InputPassword", "InputNewPassword"] {
+        let id = password_modal.tree.find(name).unwrap();
+        assert_solid_backdrop_before(
+            &draw,
+            password_modal.tree.widget(id).unwrap(),
+            password_text_index,
+        );
+    }
     click_text_button(&mut h.host, "SET PW", h.now_ms, &metrics);
     h.now_ms += 20;
     h.host.tick(h.now_ms);

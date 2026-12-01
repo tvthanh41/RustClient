@@ -93,7 +93,7 @@ const CREATE_ROLE_INI: &[u8] = b"\
 Left=220\n\
 Top=140\n\
 Width=360\n\
-Height=220\n\
+Height=280\n\
 \n\
 [Title]\n\
 ._WndType=WndText\n\
@@ -370,7 +370,7 @@ impl RoleSelectScreen {
             screen,
             part,
             viewport,
-            [20, 24, 34, 240],
+            [20, 24, 34, 255],
             [120, 130, 150, 255],
         );
     }
@@ -437,6 +437,10 @@ pub(crate) fn prepend_panel_background(
     fill: [u8; 4],
     border: [u8; 4],
 ) -> Option<(RectI, RectI)> {
+    prepend_panel_and_edit_backgrounds(screen, part, viewport, fill, border, &[])
+}
+
+pub(crate) fn panel_clip_rect(screen: &OpenScreen, viewport: (i32, i32)) -> Option<(RectI, RectI)> {
     let root = screen.tree.widget(screen.root)?;
     if root.flags.contains(WidgetFlags::HIDDEN) {
         return None;
@@ -447,19 +451,42 @@ pub(crate) fn prepend_panel_background(
         .absolute
         .intersect(&root.clip)
         .intersect(&viewport_rect);
-    if !panel_clip.is_empty() {
-        let mut bg = DrawList::default();
+    (!panel_clip.is_empty()).then_some((root.absolute, panel_clip))
+}
+
+pub(crate) fn prepend_panel_and_edit_backgrounds(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    viewport: (i32, i32),
+    fill: [u8; 4],
+    border: [u8; 4],
+    edit_names: &[&str],
+) -> Option<(RectI, RectI)> {
+    let (root, panel_clip) = panel_clip_rect(screen, viewport)?;
+    let mut bg = DrawList::default();
+    append_solid_box(&mut bg, screen.root, root, fill, border, panel_clip);
+    for name in edit_names {
+        let Some(widget) = screen.tree.find(name).and_then(|id| screen.tree.widget(id)) else {
+            continue;
+        };
+        let clip = widget
+            .absolute
+            .intersect(&widget.clip)
+            .intersect(&panel_clip);
+        if clip.is_empty() || widget.flags.contains(WidgetFlags::HIDDEN) {
+            continue;
+        }
         append_solid_box(
             &mut bg,
-            screen.root,
-            root.absolute,
-            fill,
-            border,
-            panel_clip,
+            widget.id,
+            widget.absolute,
+            [12, 16, 24, 255],
+            [96, 112, 140, 255],
+            clip,
         );
-        // DawnUiShell emits widget text before calling screen overlays, so prepend the background.
-        part.items.splice(0..0, bg.items);
-        part.stats.quads += bg.stats.quads;
     }
-    Some((root.absolute, panel_clip))
+    // The shell has already emitted widget text and carets.
+    part.items.splice(0..0, bg.items);
+    part.stats.quads += bg.stats.quads;
+    Some((root, panel_clip))
 }

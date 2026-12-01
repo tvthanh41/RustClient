@@ -23,8 +23,9 @@ use crate::options::{
     SCRIPT_OPT_VOL_INC,
 };
 use crate::role_select::{
-    create_role_layout, role_select_layout, RoleSelectScreen, CREATE_ROLE_HASH, ROLE_SELECT_HASH,
-    SCRIPT_ROLE_CREATE_BACK, SCRIPT_ROLE_CREATE_OPEN, SCRIPT_ROLE_CREATE_SUBMIT, SCRIPT_ROLE_ENTER,
+    create_role_layout, prepend_panel_background, role_select_layout, RoleSelectScreen,
+    CREATE_ROLE_HASH, ROLE_SELECT_HASH, SCRIPT_ROLE_CREATE_BACK, SCRIPT_ROLE_CREATE_OPEN,
+    SCRIPT_ROLE_CREATE_SUBMIT, SCRIPT_ROLE_ENTER,
 };
 use jx2_app::config::WindowMode;
 use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};
@@ -3203,8 +3204,8 @@ impl ScreenHost {
                         shop::draw_sell_modal_overlay(screen, part, viewport, &world.shop_ui);
                     } else if screen.hash == shop::SHOP_REPAIR_MODAL_HASH {
                         shop::draw_repair_modal_overlay(screen, part, viewport, &world.shop_ui);
-                    } else if screen.hash == OPTIONS_SCREEN_HASH {
-                        self.options.draw_overlay(screen, part, viewport);
+                    } else {
+                        self.draw_common_screen_overlay(screen, part, viewport);
                     }
                 },
             );
@@ -3220,18 +3221,42 @@ impl ScreenHost {
                         login
                             .role_select
                             .draw_create_overlay(screen, part, viewport);
-                    } else if screen.hash == OPTIONS_SCREEN_HASH {
-                        self.options.draw_overlay(screen, part, viewport);
+                    } else {
+                        self.draw_common_screen_overlay(screen, part, viewport);
                     }
                 })
         } else {
             let viewport = self.shell.viewport();
             self.shell
                 .draw_list_with_overlays(now_ms, metrics, |screen, part| {
-                    if screen.hash == OPTIONS_SCREEN_HASH {
-                        self.options.draw_overlay(screen, part, viewport);
-                    }
+                    self.draw_common_screen_overlay(screen, part, viewport);
                 })
+        }
+    }
+
+    fn draw_common_screen_overlay(
+        &self,
+        screen: &jx2_ui::OpenScreen,
+        part: &mut DrawList,
+        viewport: (i32, i32),
+    ) {
+        match screen.hash {
+            STARTUP_HASH | SYSTEM_MENU_HASH => {
+                prepend_panel_background(
+                    screen,
+                    part,
+                    viewport,
+                    [20, 24, 34, 255],
+                    [110, 124, 150, 255],
+                );
+            }
+            LOGIN_SCREEN_HASH => {
+                if let Some(login) = &self.login {
+                    login.screen.draw_overlay(screen, part, viewport);
+                }
+            }
+            OPTIONS_SCREEN_HASH => self.options.draw_overlay(screen, part, viewport),
+            _ => {}
         }
     }
 

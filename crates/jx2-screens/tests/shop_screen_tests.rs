@@ -1,4 +1,8 @@
 use std::net::SocketAddr;
+
+#[path = "support/panel_backdrop.rs"]
+mod panel_backdrop;
+use panel_backdrop::assert_panel_backdrop;
 use std::path::Path;
 use std::sync::{mpsc, Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -576,6 +580,13 @@ fn shop_screen_end_to_end_over_loopback_tcp() {
     h.host.tick(h.now_ms);
     let hashes = screen_hashes(&h.host);
     assert!(hashes.contains(&SHOP_PANEL_HASH));
+    assert_panel_backdrop(
+        &h.host,
+        h.now_ms,
+        &metrics,
+        SHOP_PANEL_HASH,
+        "MERCHANT SHOP",
+    );
     assert!(hashes.contains(&F4_INVENTORY_HASH));
 
     let texts = draw_texts(&h.host, h.now_ms, &metrics);
@@ -623,6 +634,13 @@ fn shop_screen_end_to_end_over_loopback_tcp() {
     click_panel(&mut h.host, 190 + 14 + 20, 40 + 92 + 20, h.now_ms, &metrics);
     h.now_ms += 16;
     assert!(screen_hashes(&h.host).contains(&SHOP_BUY_MODAL_HASH));
+    assert_panel_backdrop(
+        &h.host,
+        h.now_ms,
+        &metrics,
+        SHOP_BUY_MODAL_HASH,
+        "BUY CONFIRM",
+    );
     press_escape(&mut h.host, h.now_ms, &metrics);
     h.now_ms += 16;
     assert!(!screen_hashes(&h.host).contains(&SHOP_BUY_MODAL_HASH));
@@ -691,6 +709,13 @@ fn shop_screen_end_to_end_over_loopback_tcp() {
     click_panel(&mut h.host, 47, 89, h.now_ms, &metrics);
     h.now_ms += 16;
     assert!(screen_hashes(&h.host).contains(&SHOP_SELL_MODAL_HASH));
+    assert_panel_backdrop(
+        &h.host,
+        h.now_ms,
+        &metrics,
+        SHOP_SELL_MODAL_HASH,
+        "SELL CONFIRM",
+    );
 
     press_escape(&mut h.host, h.now_ms, &metrics);
     h.now_ms += 16;
@@ -725,6 +750,13 @@ fn shop_screen_end_to_end_over_loopback_tcp() {
     click_panel(&mut h.host, 47, 89, h.now_ms, &metrics);
     h.now_ms += 16;
     assert!(screen_hashes(&h.host).contains(&SHOP_REPAIR_MODAL_HASH));
+    assert_panel_backdrop(
+        &h.host,
+        h.now_ms,
+        &metrics,
+        SHOP_REPAIR_MODAL_HASH,
+        "REPAIR CONFIRM",
+    );
 
     press_escape(&mut h.host, h.now_ms, &metrics);
     h.now_ms += 16;

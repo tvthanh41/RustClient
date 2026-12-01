@@ -13,6 +13,10 @@ use jx2_ui::{
     WidgetFlags, WidgetId, F4_INVENTORY_HASH,
 };
 
+use crate::role_select::{
+    panel_clip_rect, prepend_panel_and_edit_backgrounds, prepend_panel_background,
+};
+
 pub(crate) const STORAGE_PANEL_HASH: u32 = 0x4A58_3515;
 pub(crate) const STORAGE_SILVER_MODAL_HASH: u32 = 0x4A58_3516;
 pub(crate) const STORAGE_PASSWORD_MODAL_HASH: u32 = 0x4A58_3517;
@@ -226,22 +230,6 @@ fn clipped_rect(root: RectI, panel_clip: RectI, x: i32, y: i32, w: i32, h: i32) 
     let rect = RectI::new(root.x + x, root.y + y, w, h);
     let scissor = rect.intersect(&panel_clip);
     (rect, scissor)
-}
-
-fn panel_clip_rect(screen: &OpenScreen, viewport: (i32, i32)) -> Option<(RectI, RectI)> {
-    let root = screen.tree.widget(screen.root)?;
-    if root.flags.contains(WidgetFlags::HIDDEN) {
-        return None;
-    }
-    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
-    let panel_clip = root
-        .absolute
-        .intersect(&root.clip)
-        .intersect(&viewport_rect);
-    if panel_clip.is_empty() {
-        return None;
-    }
-    Some((root.absolute, panel_clip))
 }
 
 fn push_text(
@@ -617,7 +605,13 @@ pub(crate) fn draw_storage_overlay(
     view: &StoragePanelView,
     ui: &StorageUiState,
 ) {
-    let Some((root, panel_clip)) = panel_clip_rect(screen, viewport) else {
+    let Some((root, panel_clip)) = prepend_panel_background(
+        screen,
+        part,
+        viewport,
+        [18, 22, 32, 255],
+        [104, 118, 142, 255],
+    ) else {
         return;
     };
 
@@ -739,7 +733,13 @@ pub(crate) fn draw_silver_modal_overlay(
     view: &StoragePanelView,
     ui: &StorageUiState,
 ) {
-    let Some((root, panel_clip)) = panel_clip_rect(screen, viewport) else {
+    let Some((root, panel_clip)) = prepend_panel_background(
+        screen,
+        part,
+        viewport,
+        [20, 24, 36, 255],
+        [136, 154, 184, 255],
+    ) else {
         return;
     };
     let mode_label = match ui.silver_modal_mode {
@@ -813,7 +813,14 @@ pub(crate) fn draw_password_modal_overlay(
     view: &StoragePanelView,
     ui: &StorageUiState,
 ) {
-    let Some((root, panel_clip)) = panel_clip_rect(screen, viewport) else {
+    let Some((root, panel_clip)) = prepend_panel_and_edit_backgrounds(
+        screen,
+        part,
+        viewport,
+        [20, 24, 36, 255],
+        [136, 154, 184, 255],
+        &[STORAGE_PW_INPUT, STORAGE_NEW_PW_INPUT],
+    ) else {
         return;
     };
     let (pw_lbl_rect, pw_lbl_clip) = clipped_rect(root, panel_clip, 14, 38, 92, 18);

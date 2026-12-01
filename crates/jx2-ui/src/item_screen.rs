@@ -345,6 +345,7 @@ impl ItemScreenController {
     }
 
     fn draw_f4_overlay(&self, screen: &OpenScreen, part: &mut DrawList, session: &GameSession) {
+        prepend_item_panel_background(screen, part);
         let Some(grid_id) = screen.tree.find("ItemGrid") else {
             return;
         };
@@ -421,6 +422,7 @@ impl ItemScreenController {
     }
 
     fn draw_f3_overlay(&self, screen: &OpenScreen, part: &mut DrawList, session: &GameSession) {
+        prepend_item_panel_background(screen, part);
         let Some(equip) = session.equipment_view() else {
             return;
         };
@@ -669,6 +671,46 @@ fn item_sprite_key(template: Option<&ItemTemplate>) -> SpriteKey {
         .filter(|path| !path.is_empty())
         .map(|path| SpriteKey::from_path_bytes(path, 0))
         .unwrap_or(SpriteKey::SOLID)
+}
+
+fn prepend_item_panel_background(screen: &OpenScreen, part: &mut DrawList) {
+    let Some(root) = screen.tree.widget(screen.root) else {
+        return;
+    };
+    let clip = root.absolute.intersect(&root.clip);
+    if clip.is_empty() || root.flags.contains(WidgetFlags::HIDDEN) {
+        return;
+    }
+
+    let mut background = DrawList::default();
+    let border = [104, 118, 142, 255];
+    append_solid_box(
+        &mut background,
+        root.id,
+        root.absolute,
+        [20, 24, 34, 255],
+        border,
+        clip,
+    );
+    if screen.hash == F3_EQUIPMENT_HASH {
+        for slot in screen.tree.arena().iter().filter(|widget| {
+            widget.name.starts_with("EquipSlot") && !widget.flags.contains(WidgetFlags::HIDDEN)
+        }) {
+            let clip = slot.absolute.intersect(&slot.clip).intersect(&clip);
+            if !clip.is_empty() {
+                append_solid_box(
+                    &mut background,
+                    slot.id,
+                    slot.absolute,
+                    [12, 16, 24, 255],
+                    border,
+                    clip,
+                );
+            }
+        }
+    }
+    part.items.splice(0..0, background.items);
+    part.stats.quads += background.stats.quads;
 }
 
 fn push_item_marker_quad(

@@ -26,6 +26,10 @@ use winit::dpi::PhysicalPosition;
 use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode as WinitKeyCode, PhysicalKey};
 
+#[path = "support/panel_backdrop.rs"]
+mod panel_backdrop;
+use panel_backdrop::assert_panel_backdrop;
+
 fn build_verify_result(result_code: u32, account: &str) -> [u8; BISHOP_LOGIN_PACKET_SIZE] {
     let mut bytes = [0u8; BISHOP_LOGIN_PACKET_SIZE];
     bytes[0] = BISHOP_OPCODE_LOGIN;
@@ -355,6 +359,20 @@ fn creation_keeps_the_list_server_owned() {
     let (_, open_release) = click_at(&mut host, 478.0, 356.0, 100, &metrics);
     assert_create_scripts_stripped(&mut host, &open_release);
     assert!(has_screen(&host, CREATE_ROLE_HASH));
+    let root_rect = |hash| {
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|screen| screen.hash == hash)
+            .unwrap();
+        screen.tree.widget(screen.root).unwrap().absolute
+    };
+    let select_root = root_rect(ROLE_SELECT_HASH);
+    let create_root = root_rect(CREATE_ROLE_HASH);
+    assert!(create_root.height >= 280);
+    assert_eq!(create_root.intersect(&select_root), select_root);
+    assert_panel_backdrop(&host, 100, &metrics, CREATE_ROLE_HASH, "CREATE ROLE");
 
     let (_, empty_submit) = click_at(&mut host, 306.0, 254.0, 110, &metrics);
     assert_create_scripts_stripped(&mut host, &empty_submit);

@@ -3,9 +3,10 @@ use std::path::PathBuf;
 use jx2_app::config::AppConfig;
 use jx2_ui::layout::RawValue;
 use jx2_ui::tree::WidgetFlags;
-use jx2_ui::{parse_layout, LayoutDoc, OpenScreen};
+use jx2_ui::{parse_layout, DrawList, LayoutDoc, OpenScreen};
 
 use crate::bishop_session::RealmEntry;
+use crate::role_select::prepend_panel_and_edit_backgrounds;
 
 pub const LOGIN_SCREEN_HASH: u32 = 0x4A58_3507;
 
@@ -130,6 +131,22 @@ pub struct LoginScreen {
 }
 
 impl LoginScreen {
+    pub(crate) fn draw_overlay(
+        &self,
+        screen: &OpenScreen,
+        part: &mut DrawList,
+        viewport: (i32, i32),
+    ) {
+        prepend_panel_and_edit_backgrounds(
+            screen,
+            part,
+            viewport,
+            [20, 24, 34, 255],
+            [110, 124, 150, 255],
+            &["AccountEdit", "PasswordEdit"],
+        );
+    }
+
     pub fn new(realms: Vec<RealmEntry>, config_path: Option<PathBuf>) -> Self {
         let selected = config_path
             .as_ref()

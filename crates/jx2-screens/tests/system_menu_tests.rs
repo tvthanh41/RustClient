@@ -4,6 +4,10 @@ use jx2_screens::host::{startup_shell, ScreenHost, STARTUP_HASH};
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{parse_layout, DawnUiShell, LayoutDoc, LayoutLoader};
 
+#[path = "support/panel_backdrop.rs"]
+mod panel_backdrop;
+use panel_backdrop::assert_panel_backdrop;
+
 const SYSTEM_MENU_HASH: u32 = 0x4A58_3502;
 const VIEWPORT: (u32, u32) = (800, 600);
 
@@ -61,6 +65,7 @@ fn escape_arbitrates_shell_before_menu() {
     // 1. Registration & toggle
     let mut host = ScreenHost::new(VIEWPORT, startup_shell(VIEWPORT));
     assert_eq!(screen_hashes(&host), vec![STARTUP_HASH]);
+    assert_panel_backdrop(&host, 0, &metrics, STARTUP_HASH, "READY");
 
     let res = host.handle_input(&esc_down(false), next_ts(), &metrics);
     assert_eq!(res.closed, Some(STARTUP_HASH));
@@ -82,6 +87,7 @@ fn escape_arbitrates_shell_before_menu() {
     let menu_screen = &host.shell().screens()[0];
     assert!(menu_screen.modal);
     assert!(menu_screen.closable);
+    assert_panel_backdrop(&host, next_ts(), &metrics, SYSTEM_MENU_HASH, "SYSTEM MENU");
     let texts = drawn_texts(&host, next_ts(), &metrics);
     assert!(texts.iter().any(|t| t == "SYSTEM MENU"));
     assert!(texts.iter().any(|t| t == "ESC TO RESUME"));
