@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 68 | 60 | 0 | 8 |
+| 75 | 60 | 1 | 14 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -60,7 +60,14 @@
 | [TASK-15-21-03](Task-15-21-03.md) | Wire live `EquipRequirements` evaluation into `GameSession`, `ItemScreenController`, and `ScreenHost` | [x] Completed | [TASK-15-21-01](Task-15-21-01.md), [TASK-15-21-02](Task-15-21-02.md) |
 | [TASK-15-21-04](Task-15-21-04.md) | Fix `C2sPlayerAddProperty` guard and add `GameSession` `C2S 0x28` / `C2S 0x26/0x0e` stat dispatch | [x] Completed | [TASK-15-21-02](Task-15-21-02.md), [TASK-15-21-03](Task-15-21-03.md) |
 | [TASK-15-21-05](Task-15-21-05.md) | Add F3 two-phase `StatAllocationDraft` UI and wire Confirm/Cancel in `ScreenHost` | [x] Completed | [TASK-15-21-03](Task-15-21-03.md), [TASK-15-21-04](Task-15-21-04.md) |
-| [TASK-15-22](Task-15-22.md) | Resolve F4 bag actions and F5 skill-spending contracts *(RE)* | [ ] Planned | [TASK-15-06](Task-15-06.md) |
+| [TASK-15-22](Task-15-22.md) | Resolve F4 bag actions and F5 skill-spending contracts *(RE)* | [~] In progress | [TASK-15-06](Task-15-06.md) |
+| [TASK-15-22-01](Task-15-22-01.md) | Show F5 skill names and learning descriptions | [ ] Planned | [TASK-15-22](Task-15-22.md) |
+| [TASK-15-22-02](Task-15-22-02.md) | Load F5 branch membership from the selected route | [ ] Planned | [TASK-15-22-01](Task-15-22-01.md) |
+| [TASK-15-22-03](Task-15-22-03.md) | Show server-reported F4 protection status | [ ] Planned | [TASK-15-22-02](Task-15-22-02.md) |
+| [TASK-15-22-04](Task-15-22-04.md) | Sort F4 inventory through confirmed item moves | [ ] Planned | [TASK-15-22-03](Task-15-22-03.md) |
+| [TASK-15-22-05](Task-15-22-05.md) | Wire confirmed F4 lock and unlock controls | [ ] Planned | [TASK-15-22-04](Task-15-22-04.md) |
+| [TASK-15-22-06](Task-15-22-06.md) | Wire a verified F4 consumable-use action | [ ] Planned | [TASK-15-22-05](Task-15-22-05.md) |
+| [TASK-15-22-07](Task-15-22-07.md) | Request F5 skill learning and reconcile confirmed levels | [ ] Planned | [TASK-15-22-06](Task-15-22-06.md), [TASK-16-01](../../features/FEAT-16-NPC-DIALOG-QUEST.md#task-16-01-cài-đặt-bộ-điều-khiển-hội-thoại-npcdialoguecontroller) |
 | [TASK-15-20-01](Task-15-20-01.md) | Report package membership and lookup priority by hash | [x] Completed | [TASK-15-20](Task-15-20.md) |
 | [TASK-15-20-02](Task-15-20-02.md) | Open the regional map from the minimap HUD | [x] Completed | [TASK-15-20](Task-15-20.md), [TASK-15-08](Task-15-08.md) |
 | [TASK-15-20-03](Task-15-20-03.md) | Show a read-only party roster in the world HUD | [x] Completed | [TASK-15-20](Task-15-20.md), [TASK-15-20-02](Task-15-20-02.md), [TASK-15-17-03](Task-15-17-03.md) |
