@@ -5,6 +5,7 @@ use jx2_social::{
     ChatChannelInfo, ChatMessageSource, ChatPanelView, ChatSendError, DeliveredChatMessage,
 };
 use jx2_ui::render::append_solid_box;
+use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{
     parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RectI, UiTextCmd,
     WidgetFlags, WidgetId,
@@ -35,7 +36,7 @@ const INPUT_HEIGHT: i32 = 20;
 const CHAT_PANEL_INI: &[u8] = b"\
 [Main]\n\
 ._WndType=WndWindow\n\
-Left=420\n\
+Left=440\n\
 Top=430\n\
 Width=360\n\
 Height=160\n\
@@ -164,6 +165,7 @@ impl ChatUiState {
 
 struct ChannelTabRect<'a> {
     channel: &'a ChatChannelInfo,
+    label: &'a str,
     rect: RectI,
     scissor: RectI,
 }
@@ -172,15 +174,34 @@ fn channel_tab_rects<'a>(
     root: RectI,
     viewport: (i32, i32),
     view: &'a ChatPanelView,
+    metrics: &dyn TextMetrics,
 ) -> Vec<ChannelTabRect<'a>> {
     let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
     let mut x = root.x + 8;
     let y = root.y + TAB_BAR_Y_OFFSET;
     let max_right = root.x + root.width - GUILD_CHIP_RIGHT_MARGIN - GUILD_CHIP_WIDTH - TAB_GAP;
     let mut tabs = Vec::with_capacity(view.channels.len());
+    let width_for = |label: &str| (metrics.advance(label, 12) + 8).clamp(38, 76);
+    let full_width = view
+        .channels
+        .iter()
+        .map(|channel| width_for(&channel.name) + TAB_GAP)
+        .sum::<i32>()
+        - TAB_GAP;
+    let compact = view.channels.len() > 4 && x + full_width > max_right;
 
     for channel in &view.channels {
-        let width = (channel.name.chars().count().max(3) as i32 * 8 + 12).clamp(44, 88);
+        let label = if compact {
+            let end = channel
+                .name
+                .char_indices()
+                .nth(2)
+                .map_or(channel.name.len(), |(i, _)| i);
+            &channel.name[..end]
+        } else {
+            &channel.name
+        };
+        let width = width_for(label);
         if x + width > max_right {
             break;
         }
@@ -189,6 +210,7 @@ fn channel_tab_rects<'a>(
         if !scissor.is_empty() {
             tabs.push(ChannelTabRect {
                 channel,
+                label,
                 rect,
                 scissor,
             });
@@ -275,6 +297,7 @@ pub(crate) fn draw_chat_overlay(
     viewport: (i32, i32),
     view: &ChatPanelView,
     ui: &ChatUiState,
+    metrics: &dyn TextMetrics,
 ) {
     let Some(root) = screen.tree.widget(screen.root) else {
         return;
@@ -336,7 +359,7 @@ pub(crate) fn draw_chat_overlay(
     part.stats.quads += bg.stats.quads;
 
     let active_id = ui.resolved_channel(view).map(|c| c.channel_id);
-    for tab in channel_tab_rects(root.absolute, viewport, view) {
+    for tab in channel_tab_rects(root.absolute, viewport, view, metrics) {
         let is_active = active_id == Some(tab.channel.channel_id);
         let (fill, border, text_color) = if is_active {
             ([56, 72, 98, 235], [140, 168, 210, 255], [255, 255, 255])
@@ -347,7 +370,7 @@ pub(crate) fn draw_chat_overlay(
         push_text(
             part,
             screen.root,
-            Arc::from(tab.channel.name.as_str()),
+            Arc::from(tab.label),
             text_color,
             tab.rect,
             tab.scissor,
@@ -504,6 +527,7 @@ pub(crate) fn hit_channel_tab(
     shell: &DawnUiShell,
     view: &ChatPanelView,
     cursor: PointI,
+    metrics: &dyn TextMetrics,
 ) -> Option<u32> {
     let screen = shell
         .screens()
@@ -517,7 +541,7 @@ pub(crate) fn hit_channel_tab(
     if root.flags.contains(WidgetFlags::HIDDEN) {
         return None;
     }
-    channel_tab_rects(root.absolute, shell.viewport(), view)
+    channel_tab_rects(root.absolute, shell.viewport(), view, metrics)
         .into_iter()
         .find(|tab| tab.scissor.contains(cursor))
         .map(|tab| tab.channel.channel_id)
@@ -626,7 +650,14 @@ mod tests {
             ..Default::default()
         };
         let mut draw = DrawList::default();
-        draw_chat_overlay(screen, &mut draw, (800, 600), &view, &ui);
+        draw_chat_overlay(
+            screen,
+            &mut draw,
+            (800, 600),
+            &view,
+            &ui,
+            &jx2_ui::widgets::FixedMetrics { per_char: 8 },
+        );
         let drawn: Vec<&str> = draw.texts().map(|t| t.text.as_ref()).collect();
         assert!(drawn.iter().any(|t| t.contains("msg-0")));
         assert!(!drawn.iter().any(|t| t.contains("msg-5")));

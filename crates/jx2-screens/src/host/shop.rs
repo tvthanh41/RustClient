@@ -24,19 +24,20 @@ pub(crate) const SHOP_REPAIR_MODAL_HASH: u32 = 0x4A58_3523;
 const GRID_COLS: usize = 2;
 const GRID_ROWS: usize = 6;
 const GRID_X: i32 = 14;
-const GRID_Y: i32 = 92;
+const GRID_Y: i32 = 88;
 const CELL_W: i32 = 192;
-const CELL_H: i32 = 42;
+const CELL_H: i32 = 38;
 const CELL_GAP_X: i32 = 8;
 const CELL_GAP_Y: i32 = 4;
+const PAGINATION_Y: i32 = GRID_Y + GRID_ROWS as i32 * (CELL_H + CELL_GAP_Y) + 4;
 
 const SHOP_PANEL_INI: &[u8] = b"\
 [Main]\n\
 ._WndType=WndWindow\n\
 Left=190\n\
-Top=40\n\
+Top=16\n\
 Width=420\n\
-Height=440\n\
+Height=408\n\
 \n\
 [Title]\n\
 ._WndType=WndText\n\
@@ -360,7 +361,7 @@ fn shop_panel_buttons(
         &mut out,
         root,
         panel_clip,
-        (14, 374, 80, 24),
+        (14, PAGINATION_Y, 80, 24),
         "PREV",
         ShopButtonKind::Outcome(ShopClickOutcome::PrevPage),
         view.active_page > 0,
@@ -369,7 +370,7 @@ fn shop_panel_buttons(
         &mut out,
         root,
         panel_clip,
-        (230, 374, 80, 24),
+        (230, PAGINATION_Y, 80, 24),
         "NEXT",
         ShopButtonKind::Outcome(ShopClickOutcome::NextPage),
         view.page_count > 0 && view.active_page + 1 < view.page_count,
@@ -579,7 +580,7 @@ pub(crate) fn draw_shop_overlay(
         }
     }
 
-    let (page_rect, page_clip) = clipped_rect(root, panel_clip, 102, 376, 120, 20);
+    let (page_rect, page_clip) = clipped_rect(root, panel_clip, 102, PAGINATION_Y + 2, 120, 20);
     if !page_clip.is_empty() {
         let total_pages = view.page_count.max(1);
         let page_label = format!("Page {}/{}", view.active_page + 1, total_pages);
@@ -593,7 +594,7 @@ pub(crate) fn draw_shop_overlay(
         );
     }
 
-    let (bag_rect, bag_clip) = clipped_rect(root, panel_clip, 14, 404, 240, 18);
+    let (bag_rect, bag_clip) = clipped_rect(root, panel_clip, 14, PAGINATION_Y + 27, 240, 18);
     if !bag_clip.is_empty() {
         let bag_label = format!("Bag: {}", format_copper(view.bag_silver));
         push_text(
@@ -610,7 +611,7 @@ pub(crate) fn draw_shop_overlay(
     draw_button_list(part, screen.root, &buttons);
 
     if let Some(status) = ui.status_banner.as_deref() {
-        let (rect, scissor) = clipped_rect(root, panel_clip, 14, 420, 392, 18);
+        let (rect, scissor) = clipped_rect(root, panel_clip, 14, PAGINATION_Y + 45, 392, 18);
         if !scissor.is_empty() {
             push_text(
                 part,
@@ -1017,7 +1018,9 @@ mod tests {
         assert!(shell.open(SHOP_PANEL_HASH));
 
         let f4_cell_0_0 = PointI::new(47, 89);
-        let shop_cell_0 = PointI::new(190 + GRID_X + 10, 40 + GRID_Y + 10);
+        let screen = shell.screens().last().unwrap();
+        let (root, clip) = panel_clip_rect(screen, shell.viewport()).unwrap();
+        let shop_cell_0 = grid_cell_rect(root, clip, 0).0.center();
         assert_eq!(f4_bag_cell_at(&shell, f4_cell_0_0), Some((0, 0)));
         assert_eq!(shop_cell_at(&shell, shop_cell_0, 4), Some(0));
 
@@ -1072,8 +1075,10 @@ mod tests {
             all_items: Vec::new(),
         };
 
-        let silver_cell = PointI::new(190 + GRID_X + 10, 40 + GRID_Y + 10);
-        let coin_cell = PointI::new(190 + GRID_X + CELL_W + CELL_GAP_X + 10, 40 + GRID_Y + 10);
+        let screen = shell.screens().last().unwrap();
+        let (root, clip) = panel_clip_rect(screen, shell.viewport()).unwrap();
+        let silver_cell = grid_cell_rect(root, clip, 0).0.center();
+        let coin_cell = grid_cell_rect(root, clip, 1).0.center();
 
         for mode in [ShopMode::Sell, ShopMode::Repair] {
             let mut ui = ShopUiState {

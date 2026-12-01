@@ -148,7 +148,9 @@ fn f4_drag_into_f3_uses_the_live_controller() {
     assert!(draw_1.texts().any(|t| t.text.contains("Inventory")));
     assert!(draw_1.texts().any(|t| t.text.contains("Equipment")));
     let bag_4_11 = RectI::new(132, 342, 22, 22);
-    let slot_2_rect = RectI::new(336, 78, 52, 30);
+    let slot_2_rect = RectI::new(306, 78, 52, 30);
+    let slot_2_center = slot_2_rect.center();
+    let equip_drop = left_up(slot_2_center.x as f32, slot_2_center.y as f32);
     let slot_2_quad_count =
         |draw: &jx2_ui::DrawList| draw.quads().filter(|q| q.dst == slot_2_rect).count();
     assert!(
@@ -192,9 +194,9 @@ fn f4_drag_into_f3_uses_the_live_controller() {
     assert!(!draw_after_bag_move.quads().any(|q| q.dst == bag_4_11));
     assert!(draw_after_bag_move.quads().any(|q| q.dst == bag_0_0));
 
-    // 3. Drag (37, 79) -> (362, 93) with Unknown emits 0 packets; Met emits [0x25, 2, 0, 0, 1, 0, 2].
+    // 3. Drag to EquipSlot2 with either unknown or met requirements.
     let _ = host.handle_input(&left_down(37.0, 79.0), 60, &metrics);
-    let _ = host.handle_input(&left_up(362.0, 93.0), 70, &metrics);
+    let _ = host.handle_input(&equip_drop, 70, &metrics);
     assert!(encode_outbound(&mut host).is_empty());
 
     let _ = host.handle_input_with_equip_requirements(
@@ -204,7 +206,7 @@ fn f4_drag_into_f3_uses_the_live_controller() {
         EquipRequirements::Met,
     );
     let _ = host.handle_input_with_equip_requirements(
-        &left_up(362.0, 93.0),
+        &equip_drop,
         90,
         &metrics,
         EquipRequirements::Met,
@@ -265,7 +267,7 @@ fn f4_drag_into_f3_uses_the_live_controller() {
         EquipRequirements::Met,
     );
     let _ = modal_host.handle_input_with_equip_requirements(
-        &left_up(362.0, 93.0),
+        &equip_drop,
         20,
         &metrics,
         EquipRequirements::Met,

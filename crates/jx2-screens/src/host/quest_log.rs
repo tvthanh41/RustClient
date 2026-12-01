@@ -10,21 +10,23 @@ use jx2_ui::{
 pub(crate) const F11_QUEST_LOG_HASH: u32 = 0x4A58_350B;
 
 const MAX_VISIBLE_ROWS: usize = 10;
-const ROW_HEIGHT: i32 = 20;
+const LIST_ROW_HEIGHT: i32 = 28;
+const DETAIL_TITLE_HEIGHT: i32 = 28;
+const DETAIL_ROW_HEIGHT: i32 = 20;
 
 const LIST_X_OFFSET: i32 = 12;
 const LIST_Y_OFFSET: i32 = 36;
-const LIST_WIDTH: i32 = 200;
-const DETAIL_X_OFFSET: i32 = 224;
+const LIST_WIDTH: i32 = 236;
+const DETAIL_X_OFFSET: i32 = 256;
 const DETAIL_Y_OFFSET: i32 = 36;
-const DETAIL_WIDTH: i32 = 204;
+const DETAIL_WIDTH: i32 = 212;
 
 const F11_QUEST_LOG_INI: &[u8] = b"\
 [Main]\n\
 ._WndType=WndWindow\n\
-Left=180\n\
-Top=80\n\
-Width=440\n\
+Left=240\n\
+Top=48\n\
+Width=480\n\
 Height=320\n\
 \n\
 [Title]\n\
@@ -32,7 +34,7 @@ Height=320\n\
 ._Parent=Main\n\
 Left=12\n\
 Top=8\n\
-Width=416\n\
+Width=456\n\
 Height=20\n\
 Font=12\n\
 Color=255,255,255\n\
@@ -100,9 +102,9 @@ fn status_label(status: QuestStatus) -> &'static str {
 fn list_row_rect(root: RectI, idx: usize) -> RectI {
     RectI::new(
         root.x + LIST_X_OFFSET,
-        root.y + LIST_Y_OFFSET + (idx as i32) * ROW_HEIGHT,
+        root.y + LIST_Y_OFFSET + (idx as i32) * LIST_ROW_HEIGHT,
         LIST_WIDTH,
-        ROW_HEIGHT,
+        LIST_ROW_HEIGHT,
     )
 }
 
@@ -144,6 +146,7 @@ fn push_text(
     color: [u8; 3],
     rect: RectI,
     scissor: RectI,
+    multiline: bool,
 ) {
     part.items.push(DrawItem::Text(UiTextCmd {
         widget,
@@ -154,7 +157,7 @@ fn push_text(
         rect,
         h_align: 0,
         v_align: 1,
-        multiline: false,
+        multiline,
         row_space: 0,
         scissor,
     }));
@@ -208,6 +211,7 @@ pub(crate) fn draw_quest_log_overlay(
                 [240, 240, 240],
                 rect,
                 scissor,
+                false,
             );
         }
         return;
@@ -223,6 +227,7 @@ pub(crate) fn draw_quest_log_overlay(
                     [255, 216, 128],
                     visible.rect,
                     visible.scissor,
+                    false,
                 );
             }
             QuestRow::Entry(entry) => {
@@ -248,6 +253,7 @@ pub(crate) fn draw_quest_log_overlay(
                     [240, 240, 240],
                     visible.rect,
                     visible.scissor,
+                    true,
                 );
             }
         }
@@ -281,13 +287,16 @@ pub(crate) fn draw_quest_log_overlay(
     }
     detail_lines.push((format!("ID: {}", entry.quest_id), [240, 240, 240]));
 
+    let mut y = root.absolute.y + DETAIL_Y_OFFSET;
     for (line_idx, (text, color)) in detail_lines.into_iter().enumerate() {
-        let rect = RectI::new(
-            root.absolute.x + DETAIL_X_OFFSET,
-            root.absolute.y + DETAIL_Y_OFFSET + (line_idx as i32) * ROW_HEIGHT,
-            DETAIL_WIDTH,
-            ROW_HEIGHT,
-        );
+        let is_title = line_idx == 0;
+        let height = if is_title {
+            DETAIL_TITLE_HEIGHT
+        } else {
+            DETAIL_ROW_HEIGHT
+        };
+        let rect = RectI::new(root.absolute.x + DETAIL_X_OFFSET, y, DETAIL_WIDTH, height);
+        y += height;
         let scissor = rect.intersect(&root.absolute).intersect(&viewport_rect);
         if !scissor.is_empty() {
             push_text(
@@ -297,6 +306,7 @@ pub(crate) fn draw_quest_log_overlay(
                 color,
                 rect,
                 scissor,
+                is_title,
             );
         }
     }

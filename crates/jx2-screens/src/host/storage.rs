@@ -34,9 +34,9 @@ const STORAGE_PANEL_INI: &[u8] = b"\
 [Main]\n\
 ._WndType=WndWindow\n\
 Left=190\n\
-Top=40\n\
+Top=20\n\
 Width=340\n\
-Height=420\n\
+Height=404\n\
 \n\
 [Title]\n\
 ._WndType=WndText\n\
@@ -367,7 +367,7 @@ fn storage_panel_buttons(
         &mut out,
         root,
         panel_clip,
-        (22, 366, 144, 22),
+        (22, 362, 144, 22),
         "STORE SELECTED",
         StorageButtonKind::Outcome(StorageClickOutcome::StoreSelectedBagItem),
         view.is_open && ui.selected_bag_item.is_some(),
@@ -376,7 +376,7 @@ fn storage_panel_buttons(
         &mut out,
         root,
         panel_clip,
-        (174, 366, 144, 22),
+        (174, 362, 144, 22),
         "TAKE SELECTED",
         StorageButtonKind::Outcome(StorageClickOutcome::TakeSelectedStorageItem),
         view.is_open && ui.selected_storage_item.is_some(),
@@ -712,7 +712,7 @@ pub(crate) fn draw_storage_overlay(
         .as_deref()
         .or_else(|| view.last_feedback.as_ref().map(|fb| fb.text.as_str()));
     if let Some(text) = status_text {
-        let (rect, scissor) = clipped_rect(root, panel_clip, 22, 394, 296, 18);
+        let (rect, scissor) = clipped_rect(root, panel_clip, 22, 385, 296, 18);
         if !scissor.is_empty() {
             let color = if ui.status_banner.is_some()
                 || view.last_feedback.as_ref().is_some_and(|fb| !fb.succeeded)
@@ -1171,7 +1171,9 @@ mod tests {
         assert!(shell.open(STORAGE_PANEL_HASH));
 
         let f4_cell_0_0 = PointI::new(47, 89);
-        let storage_cell_0_0 = PointI::new(190 + GRID_X + 10, 40 + GRID_Y + 10);
+        let screen = shell.screens().last().unwrap();
+        let (root, clip) = panel_clip_rect(screen, shell.viewport()).unwrap();
+        let storage_cell_0_0 = grid_cell_rect(root, clip, 0, 0).0.center();
         assert_eq!(f4_bag_cell_at(&shell, f4_cell_0_0), Some((0, 0)));
         assert_eq!(storage_cell_at(&shell, storage_cell_0_0), Some((0, 0)));
 

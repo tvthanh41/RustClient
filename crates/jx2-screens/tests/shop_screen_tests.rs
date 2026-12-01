@@ -626,12 +626,18 @@ fn shop_screen_end_to_end_over_loopback_tcp() {
         .merchant_shop_view();
     assert_eq!(page1_view.active_page, 0);
     assert_eq!(page1_view.page_items[0].buy_idx, 0);
+    let first_item = &page1_view.page_items[0];
+    let first_title = if first_item.name.is_empty() {
+        format!("Goods #{}", first_item.goods_id)
+    } else {
+        first_item.name.clone()
+    };
     let page1_texts = draw_texts(&h.host, h.now_ms, &metrics);
     assert!(page1_texts.iter().any(|t| t == "Page 1/4"));
     assert!(page1_texts.iter().any(|t| t == "0g 0s 9c"));
 
     // 2. Click first shop item -> opens Buy modal; Esc closes modal while keeping KUiShop open.
-    click_panel(&mut h.host, 190 + 14 + 20, 40 + 92 + 20, h.now_ms, &metrics);
+    click_text_button(&mut h.host, &first_title, h.now_ms, &metrics);
     h.now_ms += 16;
     assert!(screen_hashes(&h.host).contains(&SHOP_BUY_MODAL_HASH));
     assert_panel_backdrop(
@@ -647,7 +653,7 @@ fn shop_screen_end_to_end_over_loopback_tcp() {
     assert!(screen_hashes(&h.host).contains(&SHOP_PANEL_HASH));
 
     // Re-open Buy modal, increment qty to 2 & confirm -> emits C2S 0x27.
-    click_panel(&mut h.host, 190 + 14 + 20, 40 + 92 + 20, h.now_ms, &metrics);
+    click_text_button(&mut h.host, &first_title, h.now_ms, &metrics);
     h.now_ms += 16;
     assert!(screen_hashes(&h.host).contains(&SHOP_BUY_MODAL_HASH));
 
@@ -702,7 +708,7 @@ fn shop_screen_end_to_end_over_loopback_tcp() {
         .iter()
         .any(|t| t.contains("Mode: SELL (click Bag)")));
 
-    click_panel(&mut h.host, 190 + 14 + 20, 40 + 92 + 20, h.now_ms, &metrics);
+    click_text_button(&mut h.host, &first_title, h.now_ms, &metrics);
     h.now_ms += 16;
     assert!(!screen_hashes(&h.host).contains(&SHOP_BUY_MODAL_HASH));
 
@@ -743,7 +749,7 @@ fn shop_screen_end_to_end_over_loopback_tcp() {
         .iter()
         .any(|t| t.contains("Mode: REPAIR (click Bag)")));
 
-    click_panel(&mut h.host, 190 + 14 + 20, 40 + 92 + 20, h.now_ms, &metrics);
+    click_text_button(&mut h.host, &first_title, h.now_ms, &metrics);
     h.now_ms += 16;
     assert!(!screen_hashes(&h.host).contains(&SHOP_BUY_MODAL_HASH));
 
@@ -829,7 +835,7 @@ fn shop_screen_end_to_end_over_loopback_tcp() {
     );
     h.now_ms += 16;
     h.host.tick(h.now_ms);
-    click_panel(&mut h.host, 190 + 14 + 20, 40 + 92 + 20, h.now_ms, &metrics);
+    click_text_button(&mut h.host, &first_title, h.now_ms, &metrics);
     h.now_ms += 16;
     assert!(screen_hashes(&h.host).contains(&SHOP_BUY_MODAL_HASH));
 

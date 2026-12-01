@@ -556,7 +556,7 @@ fn enter_focuses_chat_input_and_ignores_repeat() {
     let _ = host.handle_input(
         &InputEvent::MouseDown {
             button: MouseButton::Left,
-            logical: (440.0, 446.0),
+            logical: (460.0, 446.0),
         },
         70,
         &metrics,
@@ -564,7 +564,7 @@ fn enter_focuses_chat_input_and_ignores_repeat() {
     let _ = host.handle_input(
         &InputEvent::MouseUp {
             button: MouseButton::Left,
-            logical: (440.0, 446.0),
+            logical: (460.0, 446.0),
         },
         75,
         &metrics,
@@ -929,11 +929,11 @@ fn recall_ring_and_channel_tab_switch() {
         }))
     );
 
-    // Clicking the first tab ("Nearby" at x=428..488, y=436..456) switches back to channel 1.
+    // Clicking Nearby switches back to channel 1.
     let tab_click = harness.host.handle_input(
         &InputEvent::MouseDown {
             button: MouseButton::Left,
-            logical: (440.0, 446.0),
+            logical: (460.0, 446.0),
         },
         harness.now_ms + 20,
         &metrics,
@@ -942,7 +942,7 @@ fn recall_ring_and_channel_tab_switch() {
     let _ = harness.host.handle_input(
         &InputEvent::MouseUp {
             button: MouseButton::Left,
-            logical: (440.0, 446.0),
+            logical: (460.0, 446.0),
         },
         harness.now_ms + 25,
         &metrics,

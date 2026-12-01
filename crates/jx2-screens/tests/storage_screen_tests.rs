@@ -832,6 +832,9 @@ fn storage_screen_end_to_end_over_loopback_tcp() {
 
     // 6. Empty bag cell clears selection; WindowFocusChanged(false) clears pending drag;
     //    drag F4 Bag item #8001 at (0,0) -> KUiStoreBox cell (1,0) emits C2S 0x25 and clears selection
+    let storage_cell = find_text_center(&h.host, "#9001", h.now_ms, &metrics);
+    let empty_storage_cell = (300.0, storage_cell.1 as f32);
+    let empty_storage_physical = (300.0, f64::from(storage_cell.1));
     click_panel(&mut h.host, 47, 89, h.now_ms, &metrics);
     h.now_ms += 10;
     assert_eq!(
@@ -861,8 +864,8 @@ fn storage_screen_end_to_end_over_loopback_tcp() {
     );
     let _ = h.host.handle_input(
         &InputEvent::MouseMove {
-            logical: (300.0, 120.0),
-            physical: (300.0, 120.0),
+            logical: empty_storage_cell,
+            physical: empty_storage_physical,
         },
         h.now_ms + 10,
         &metrics,
@@ -870,7 +873,7 @@ fn storage_screen_end_to_end_over_loopback_tcp() {
     let _ = h.host.handle_input(
         &InputEvent::MouseUp {
             button: MouseButton::Left,
-            logical: (300.0, 120.0),
+            logical: empty_storage_cell,
         },
         h.now_ms + 15,
         &metrics,
@@ -891,8 +894,8 @@ fn storage_screen_end_to_end_over_loopback_tcp() {
     );
     let _ = h.host.handle_input(
         &InputEvent::MouseMove {
-            logical: (300.0, 120.0),
-            physical: (300.0, 120.0),
+            logical: empty_storage_cell,
+            physical: empty_storage_physical,
         },
         h.now_ms + 10,
         &metrics,
@@ -900,7 +903,7 @@ fn storage_screen_end_to_end_over_loopback_tcp() {
     let _ = h.host.handle_input(
         &InputEvent::MouseUp {
             button: MouseButton::Left,
-            logical: (300.0, 120.0),
+            logical: empty_storage_cell,
         },
         h.now_ms + 20,
         &metrics,
@@ -920,7 +923,13 @@ fn storage_screen_end_to_end_over_loopback_tcp() {
 
     // 6b. Disconnected guard prevents TakeSelectedStorageItem and surfaces StorageError::Disconnected
     h.host.disconnect_active_sessions();
-    click_panel(&mut h.host, 222, 116, h.now_ms + 25, &metrics);
+    click_panel(
+        &mut h.host,
+        storage_cell.0,
+        storage_cell.1,
+        h.now_ms + 25,
+        &metrics,
+    );
     click_text_button(&mut h.host, "TAKE SELECTED", h.now_ms + 30, &metrics);
     h.now_ms += 40;
     let disconnected_texts = draw_texts(&h.host, h.now_ms, &metrics);

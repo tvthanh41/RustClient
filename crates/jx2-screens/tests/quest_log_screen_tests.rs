@@ -251,7 +251,17 @@ fn quest_log_renders_live_states_and_selection() {
         .drain_outbound_packets()
         .is_empty());
 
-    let click_res = host.handle_input(&mouse_down((200.0, 186.0)), 20, &metrics);
+    let main_quest = draw_open
+        .texts()
+        .find(|text| text.text.as_ref() == "MAIN 7 - IN PROGRESS")
+        .unwrap()
+        .rect
+        .center();
+    let click_res = host.handle_input(
+        &mouse_down((main_quest.x as f32, main_quest.y as f32)),
+        20,
+        &metrics,
+    );
     assert!(click_res.consumed);
     assert!(click_res.redraw);
     assert!(host

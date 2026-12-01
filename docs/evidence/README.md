@@ -51,7 +51,7 @@ replace the Binary line with the artifact path, size, and hash.
 | Evidence file | Subject | Used by |
 | :--- | :--- | :--- |
 | [bishop-screen-session-seam.md](bishop-screen-session-seam.md) | Authentication and character screen transport boundaries | TASK-15-09 through TASK-15-11, TASK-15-12-01, TASK-15-12-02, TASK-15-13 |
-| [feat15-visual-review-findings.md](feat15-visual-review-findings.md) | Missing backdrops and Create Role coverage | TASK-15-23-01 |
+| [feat15-visual-review-findings.md](feat15-visual-review-findings.md) | Backdrops, window geometry, and text clipping | TASK-15-23-01 through TASK-15-23-02 |
 | [kui-layout-archive-inventory.md](kui-layout-archive-inventory.md) | Layout parser census and lookup | TASK-15-01, TASK-15-20 |
 | [kui-type-and-config-inventory.md](kui-type-and-config-inventory.md) | Legacy UI class census and configuration references | TASK-15-01, TASK-15-07, TASK-15-13, TASK-15-15 through TASK-15-20 |
 | [kui-user-settings.md](kui-user-settings.md) | Saved server selection and options | TASK-15-10, TASK-15-14-01, TASK-15-14-02 |

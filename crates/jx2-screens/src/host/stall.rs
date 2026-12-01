@@ -30,9 +30,9 @@ const STALL_MANAGE_PANEL_INI: &[u8] = b"\
 [Main]\n\
 ._WndType=WndWindow\n\
 Left=120\n\
-Top=48\n\
+Top=24\n\
 Width=500\n\
-Height=400\n\
+Height=396\n\
 \n\
 [Title]\n\
 ._WndType=WndText\n\
@@ -61,9 +61,9 @@ const STALL_BUY_PANEL_INI: &[u8] = b"\
 [Main]\n\
 ._WndType=WndWindow\n\
 Left=140\n\
-Top=48\n\
+Top=24\n\
 Width=500\n\
-Height=400\n\
+Height=396\n\
 \n\
 [Title]\n\
 ._WndType=WndText\n\

@@ -48,11 +48,12 @@ use jx2_text::{
     font::{AsfAlphaMode, AsfFont, FontSet},
     TextError,
 };
+use jx2_ui::layout::RawValue;
 use jx2_ui::widgets::{MemoryClipboard, TextMetrics};
 use jx2_ui::{
     item_screen_layouts, parse_layout, DawnUiShell, DrawList, ItemScreenController,
     ItemScreenInput, LayoutDoc, LayoutLoader, PointI, ShellResult, UiAction, UiEvent, WidgetFlags,
-    DRAG_THRESHOLD, F4_INVENTORY_HASH,
+    DRAG_THRESHOLD, F3_EQUIPMENT_HASH, F4_INVENTORY_HASH,
 };
 use jx2_vfs::Vfs;
 use jx2_world::WorldSimulation;
@@ -100,8 +101,8 @@ Script=CloseStartup()\n";
 pub(crate) fn system_menu_layout() -> jx2_ui::LayoutDoc {
     let ini = br#"[Main]
 ._WndType=WndWindow
-Left=48
-Top=40
+Left=288
+Top=180
 Width=224
 Height=168
 [Title]
@@ -171,7 +172,13 @@ fn item_equipment_slots() -> Vec<EquipmentSlot> {
 }
 
 pub fn world_item_layouts() -> Vec<LayoutDoc> {
-    let [f3, f4] = item_screen_layouts(&item_equipment_slots());
+    let [mut f3, f4] = item_screen_layouts(&item_equipment_slots());
+    if let Some(root) = f3.root {
+        // F3 fits between the F4 window and the pinned chat panel.
+        let root = &mut f3.sections[root].explicit;
+        root.insert("Left", RawValue::raw(&b"170"[..]));
+        root.insert("Width", RawValue::raw(&b"270"[..]));
+    }
     vec![
         system_menu_layout(),
         options_layout(),
@@ -1525,9 +1532,12 @@ impl ScreenHost {
                             result.redraw = true;
                         } else {
                             let chat_view = world.session.chat_view();
-                            if let Some(channel_id) =
-                                chat::hit_channel_tab(&self.shell, &chat_view, self.last_cursor)
-                            {
+                            if let Some(channel_id) = chat::hit_channel_tab(
+                                &self.shell,
+                                &chat_view,
+                                self.last_cursor,
+                                metrics,
+                            ) {
                                 world.chat_ui.active_channel_id = Some(channel_id);
                                 world.chat_ui.status_banner = None;
                                 result.consumed = true;
@@ -3007,6 +3017,18 @@ impl ScreenHost {
                 .any(|screen| screen.hash == party::PARTY_PANEL_HASH)
             {
                 Some(world.session.party_view())
+            } else if self.shell.screens().iter().any(|screen| {
+                matches!(
+                    screen.hash,
+                    F3_EQUIPMENT_HASH
+                        | F4_INVENTORY_HASH
+                        | stall::STALL_MANAGE_PANEL_HASH
+                        | stall::STALL_BUY_PANEL_HASH
+                        | storage::STORAGE_PANEL_HASH
+                        | shop::SHOP_PANEL_HASH
+                )
+            }) {
+                None
             } else {
                 let members = world.session.party_hud_members();
                 list.extend(party::draw_party_hud(viewport, &members));
@@ -3077,7 +3099,14 @@ impl ScreenHost {
                             &world.quest_ui,
                         );
                     } else if screen.hash == chat::CHAT_PANEL_HASH {
-                        chat::draw_chat_overlay(screen, part, viewport, &chat_view, &world.chat_ui);
+                        chat::draw_chat_overlay(
+                            screen,
+                            part,
+                            viewport,
+                            &chat_view,
+                            &world.chat_ui,
+                            metrics,
+                        );
                     } else if screen.hash == party::PARTY_PANEL_HASH {
                         if let Some(party_view) = party_view.as_ref() {
                             party::draw_party_overlay(

@@ -39,8 +39,8 @@ const BANNER_Y_OFFSET: i32 = 318;
 const GUILD_PANEL_INI: &[u8] = b"\
 [Main]\n\
 ._WndType=WndWindow\n\
-Left=150\n\
-Top=54\n\
+Left=240\n\
+Top=40\n\
 Width=480\n\
 Height=360\n\
 \n\

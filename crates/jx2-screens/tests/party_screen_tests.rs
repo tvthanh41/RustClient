@@ -765,6 +765,25 @@ fn party_world_hud_tracks_confirmed_roster_without_opening_panel() {
     assert_eq!(close.closed, Some(PARTY_PANEL_HASH));
     assert_roster_labels(&host.draw_list(5, &metrics));
 
+    for (key, hash) in [
+        (KeyCode::F3, jx2_ui::F3_EQUIPMENT_HASH),
+        (KeyCode::F4, jx2_ui::F4_INVENTORY_HASH),
+    ] {
+        assert_eq!(
+            host.handle_input(&key_down(key, false), 5, &metrics).opened,
+            Some(hash)
+        );
+        assert!(party_hud_rows(&host.draw_list(5, &metrics))
+            .next()
+            .is_none());
+        assert_eq!(
+            host.handle_input(&key_down(KeyCode::Escape, false), 5, &metrics)
+                .closed,
+            Some(hash)
+        );
+        assert_roster_labels(&host.draw_list(5, &metrics));
+    }
+
     host.handle_window_event(
         &WindowEvent::Resized(PhysicalSize::new(100, 75)),
         6,
