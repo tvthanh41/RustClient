@@ -8,6 +8,7 @@ use jx2_ui::{
 };
 
 pub(crate) const F5_SKILLS_HASH: u32 = 0x4A58_3505;
+pub(crate) const F5_INFO_HASH: u32 = 0x4A58_3524;
 
 const MAX_VISIBLE_ROWS: usize = 8;
 const HUD_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 0);
@@ -31,8 +32,20 @@ Font=12\n\
 Color=255,255,255\n\
 $Text=LEARNED SKILLS\n";
 
+const F5_INFO_INI: &[u8] = b"\
+[Main]\n\
+._WndType=WndWindow\n\
+Left=190\n\
+Top=170\n\
+Width=420\n\
+Height=260\n";
+
 pub(crate) fn skill_layout() -> LayoutDoc {
     parse_layout(F5_SKILLS_INI, F5_SKILLS_HASH)
+}
+
+pub(crate) fn skill_info_layout() -> LayoutDoc {
+    parse_layout(F5_INFO_INI, F5_INFO_HASH)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +60,7 @@ pub(crate) struct PendingSkillDrag {
 pub(crate) struct SkillUiState {
     pub scroll_offset: usize,
     pub pending_drag: Option<PendingSkillDrag>,
+    pub info_target: Option<(u32, u16)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +68,8 @@ pub(crate) struct SkillRow {
     pub skill_id: u16,
     pub rect: RectI,
     pub scissor: RectI,
+    pub label_rect: RectI,
+    pub info_rect: Option<RectI>,
     pub label: String,
 }
 
@@ -84,16 +100,40 @@ pub(crate) fn visible_rows(
             if scissor.is_empty() {
                 return None;
             }
-            let mut label = format!("SKILL {skill_id} LV {base_level}");
+            let mut label = match session.sim.world.skills.display_name(skill_id) {
+                Some(name) => format!("{name} LV {base_level}"),
+                None => format!("SKILL {skill_id} LV {base_level}"),
+            };
             if let Some(def) = session.sim.world.skills.get(skill_id) {
                 if def.max_expand_level > 0 {
                     label.push_str(&format!(" MAX {}", def.max_expand_level));
                 }
             }
+            let has_details = session
+                .sim
+                .world
+                .skills
+                .learning_details(skill_id)
+                .is_some();
+            let (label_rect, info_rect) = if has_details {
+                (
+                    RectI::new(rect.x, rect.y, rect.width - 48, rect.height),
+                    Some(RectI::new(
+                        rect.x + rect.width - 44,
+                        rect.y,
+                        44,
+                        rect.height,
+                    )),
+                )
+            } else {
+                (rect, None)
+            };
             Some(SkillRow {
                 skill_id,
                 rect,
                 scissor,
+                label_rect,
+                info_rect,
                 label,
             })
         })
@@ -122,12 +162,12 @@ pub(crate) fn local_player_dw_id(session: &GameSession) -> Option<u32> {
     session.sim.world.get(key).map(|entity| entity.dw_id)
 }
 
-pub(crate) fn hit_f5_skill_row(
+fn hit_f5_row(
     shell: &DawnUiShell,
     session: &GameSession,
     cursor: PointI,
     scroll_offset: usize,
-) -> Option<(ScreenId, u16)> {
+) -> Option<(ScreenId, SkillRow)> {
     let screen = shell
         .screens()
         .iter()
@@ -143,7 +183,28 @@ pub(crate) fn hit_f5_skill_row(
     visible_rows(root.absolute, shell.viewport(), session, scroll_offset)
         .into_iter()
         .find(|row| row.scissor.contains(cursor))
-        .map(|row| (screen.id, row.skill_id))
+        .map(|row| (screen.id, row))
+}
+
+pub(crate) fn hit_f5_skill_row(
+    shell: &DawnUiShell,
+    session: &GameSession,
+    cursor: PointI,
+    scroll_offset: usize,
+) -> Option<(ScreenId, u16)> {
+    hit_f5_row(shell, session, cursor, scroll_offset).map(|(id, row)| (id, row.skill_id))
+}
+
+pub(crate) fn hit_f5_info(
+    shell: &DawnUiShell,
+    session: &GameSession,
+    cursor: PointI,
+    scroll_offset: usize,
+) -> Option<(ScreenId, u16)> {
+    let (screen_id, row) = hit_f5_row(shell, session, cursor, scroll_offset)?;
+    row.info_rect
+        .is_some_and(|r| r.intersect(&row.scissor).contains(cursor))
+        .then_some((screen_id, row.skill_id))
 }
 
 pub(crate) fn draw_f5_overlay(
@@ -195,12 +256,127 @@ pub(crate) fn draw_f5_overlay(
             font: 12,
             color: [240, 240, 240],
             border: None,
-            rect: row.rect,
+            rect: row.label_rect,
             h_align: 0,
             v_align: 1,
             multiline: false,
             row_space: 0,
-            scissor: row.scissor,
+            scissor: row.label_rect.intersect(&row.scissor),
+        }));
+        part.stats.texts += 1;
+
+        if let Some(info_rect) = row.info_rect {
+            let info_scissor = info_rect.intersect(&row.scissor);
+            if !info_scissor.is_empty() {
+                append_solid_box(
+                    part,
+                    screen.root,
+                    info_rect,
+                    [44, 54, 74, 235],
+                    [120, 140, 175, 255],
+                    info_scissor,
+                );
+                part.items.push(DrawItem::Text(UiTextCmd {
+                    widget: screen.root,
+                    text: Arc::from("Info"),
+                    font: 12,
+                    color: [240, 244, 250],
+                    border: None,
+                    rect: info_rect,
+                    h_align: 1,
+                    v_align: 1,
+                    multiline: false,
+                    row_space: 0,
+                    scissor: info_scissor,
+                }));
+                part.stats.texts += 1;
+            }
+        }
+    }
+}
+
+pub(crate) fn draw_f5_info_overlay(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    viewport: (i32, i32),
+    session: &GameSession,
+    skill_id: u16,
+) {
+    let Some(root) = screen.tree.widget(screen.root) else {
+        return;
+    };
+    if root.flags.contains(WidgetFlags::HIDDEN) {
+        return;
+    }
+
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let panel_clip = root
+        .absolute
+        .intersect(&root.clip)
+        .intersect(&viewport_rect);
+    if panel_clip.is_empty() {
+        return;
+    }
+
+    let mut bg = DrawList::default();
+    append_solid_box(
+        &mut bg,
+        screen.root,
+        root.absolute,
+        [20, 24, 36, 245],
+        [136, 154, 184, 255],
+        panel_clip,
+    );
+    part.items.splice(0..0, bg.items);
+    part.stats.quads += bg.stats.quads;
+
+    let title = session
+        .sim
+        .world
+        .skills
+        .display_name(skill_id)
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("SKILL {skill_id}"));
+    let title_rect = RectI::new(
+        root.absolute.x + 16,
+        root.absolute.y + 12,
+        root.absolute.width - 32,
+        20,
+    );
+    part.items.push(DrawItem::Text(UiTextCmd {
+        widget: screen.root,
+        text: Arc::from(title.as_str()),
+        font: 12,
+        color: [240, 244, 250],
+        border: None,
+        rect: title_rect,
+        h_align: 0,
+        v_align: 1,
+        multiline: false,
+        row_space: 0,
+        scissor: panel_clip,
+    }));
+    part.stats.texts += 1;
+
+    if let Some(body) = session.sim.world.skills.learning_details(skill_id) {
+        let body_rect = RectI::new(
+            root.absolute.x + 16,
+            root.absolute.y + 40,
+            root.absolute.width - 32,
+            root.absolute.height - 56,
+        );
+        part.items.push(DrawItem::Text(UiTextCmd {
+            widget: screen.root,
+            text: Arc::from(body),
+            font: 12,
+            color: [240, 244, 250],
+            border: None,
+            rect: body_rect,
+            h_align: 0,
+            v_align: 0,
+            multiline: true,
+            row_space: 2,
+            scissor: panel_clip,
         }));
         part.stats.texts += 1;
     }

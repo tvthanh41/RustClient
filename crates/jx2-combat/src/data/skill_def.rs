@@ -34,10 +34,13 @@ pub struct SkillCombatRow {
 pub struct SkillTable {
     skills: HashMap<u16, SkillDef>,
     combat_rows: HashMap<u16, SkillCombatRow>,
+    display_names: HashMap<u16, String>,
+    learning_details: HashMap<u16, String>,
 }
 
 struct HeaderColumns {
     id: usize,
+    name: Option<usize>,
     skill_type: Option<usize>,
     max_level: Option<usize>,
     max_expand_level: Option<usize>,
@@ -55,6 +58,7 @@ struct HeaderColumns {
 impl HeaderColumns {
     fn from_header_line(header_line: &[u8]) -> Option<Self> {
         let mut col_id = None;
+        let mut name_col = None;
         let mut skill_type = None;
         let mut max_level = None;
         let mut max_expand_level = None;
@@ -73,6 +77,7 @@ impl HeaderColumns {
             let trimmed = name.trim();
             match trimmed {
                 "ID" => col_id = Some(idx),
+                "Name" => name_col = Some(idx),
                 "Type" => skill_type = Some(idx),
                 "MaxLevel" => max_level = Some(idx),
                 "MaxExpandLevel" => max_expand_level = Some(idx),
@@ -103,6 +108,7 @@ impl HeaderColumns {
 
         Some(Self {
             id: col_id?,
+            name: name_col,
             skill_type,
             max_level,
             max_expand_level,
@@ -125,6 +131,8 @@ impl SkillTable {
         Self {
             skills: HashMap::new(),
             combat_rows: HashMap::new(),
+            display_names: HashMap::new(),
+            learning_details: HashMap::new(),
         }
     }
 
@@ -135,7 +143,11 @@ impl SkillTable {
             "\\settings\\skill\\skills.txt",
             "settings/skill/skills.txt",
         )?;
-        Ok(Self::parse_raw_bytes(&bytes))
+        let mut table = Self::parse_raw_bytes(&bytes);
+        if let Ok(detail_bytes) = vfs.read_file_by_hash(0x8371_fe2b) {
+            table.learning_details = parse_learning_details(&detail_bytes);
+        }
+        Ok(table)
     }
 
     /// Loads verified combat skill definition rows using the selected VFS profile. Legacy anchor: 0x0046c010.
@@ -155,6 +167,7 @@ impl SkillTable {
 
         let mut skills = HashMap::new();
         let mut combat_rows = HashMap::new();
+        let mut display_names = HashMap::new();
 
         for raw in lines {
             let line = trim_cr(raw);
@@ -163,11 +176,27 @@ impl SkillTable {
             }
             let cells: Vec<&[u8]> = line.split(|&b| b == b'\t').collect();
             let id = parse_cell_i32(&cells, cols.id, -1);
+            if id <= 0 || id >= 0x10000 {
+                continue;
+            }
+            let id_u16 = id as u16;
+            if let Some(name_idx) = cols.name {
+                if let Some(raw_name) = cells.get(name_idx).copied() {
+                    let trimmed_name = trim_ascii_whitespace(raw_name);
+                    if !trimmed_name.is_empty() {
+                        let decoded = jx2_data::encoding::decode_text(trimmed_name);
+                        let clean_name = decoded.trim();
+                        if !clean_name.is_empty() {
+                            display_names.insert(id_u16, clean_name.to_owned());
+                        }
+                    }
+                }
+            }
             let skill_type = cols
                 .skill_type
                 .map_or(-2, |idx| parse_cell_i32(&cells, idx, -2));
             let type_mod = skill_type % 100;
-            if id <= 0 || id >= 0x10000 || type_mod <= -2 || type_mod >= 51 {
+            if type_mod <= -2 || type_mod >= 51 {
                 continue;
             }
 
@@ -177,7 +206,6 @@ impl SkillTable {
             let max_expand_level = cols
                 .max_expand_level
                 .map_or(max_level, |idx| parse_cell_i32(&cells, idx, max_level));
-            let id_u16 = id as u16;
 
             let missile_id_raw = cols
                 .missile_id
@@ -245,6 +273,8 @@ impl SkillTable {
         Self {
             skills,
             combat_rows,
+            display_names,
+            learning_details: HashMap::new(),
         }
     }
 
@@ -267,6 +297,18 @@ impl SkillTable {
     #[must_use]
     pub fn combat_row(&self, id: u16) -> Option<&SkillCombatRow> {
         self.combat_rows.get(&id)
+    }
+
+    /// Returns the localized `skills.txt` display name for `skill_id` (`0x0046c3a4..0x0046c420`).
+    #[must_use]
+    pub fn display_name(&self, skill_id: u16) -> Option<&str> {
+        self.display_names.get(&skill_id).map(String::as_str)
+    }
+
+    /// Returns the formatted `0x8371_fe2b` learning description for `skill_id` (`0x004627be`, `0x006d7180`).
+    #[must_use]
+    pub fn learning_details(&self, skill_id: u16) -> Option<&str> {
+        self.learning_details.get(&skill_id).map(String::as_str)
     }
 
     #[must_use]
@@ -342,6 +384,57 @@ pub fn read_script_bytes(vfs: &VirtualFileSystem, raw_path: &[u8]) -> Result<Vec
     };
 
     result.map_err(CombatError::Vfs)
+}
+
+fn parse_learning_details(bytes: &[u8]) -> HashMap<u16, String> {
+    let mut lines = bytes.split(|&b| b == b'\n');
+    let Some(_) = lines.find_map(|raw| {
+        let trimmed = trim_cr(raw);
+        (!trimmed.is_empty()).then_some(trimmed)
+    }) else {
+        return HashMap::new();
+    };
+
+    let mut details = HashMap::new();
+    for raw in lines {
+        let line = trim_cr(raw);
+        if line.is_empty() {
+            continue;
+        }
+        let cells: Vec<&[u8]> = line.split(|&b| b == b'\t').collect();
+        let Some(id_bytes) = cells.first().copied().map(trim_ascii_whitespace) else {
+            continue;
+        };
+        let Ok(id_str) = std::str::from_utf8(id_bytes) else {
+            continue;
+        };
+        let Ok(skill_id) = id_str.parse::<u16>() else {
+            continue;
+        };
+        if skill_id == 0 {
+            continue;
+        }
+
+        let mut pieces = Vec::new();
+        for col_idx in 2..=5 {
+            let Some(raw_piece) = cells.get(col_idx).copied() else {
+                continue;
+            };
+            let trimmed_piece = trim_ascii_whitespace(raw_piece);
+            if trimmed_piece.is_empty() {
+                continue;
+            }
+            let decoded = jx2_data::encoding::decode_text(trimmed_piece);
+            let clean = decoded.trim();
+            if !clean.is_empty() {
+                pieces.push(clean.to_owned());
+            }
+        }
+        if !pieces.is_empty() {
+            details.insert(skill_id, pieces.join("\n"));
+        }
+    }
+    details
 }
 
 fn parse_cell_i32(cells: &[&[u8]], idx: usize, default: i32) -> i32 {

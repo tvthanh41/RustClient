@@ -185,6 +185,7 @@ pub fn world_item_layouts() -> Vec<LayoutDoc> {
         f3,
         f4,
         skill_screen::skill_layout(),
+        skill_screen::skill_info_layout(),
         quest_log::quest_log_layout(),
         chat::chat_panel_layout(),
         party::party_panel_layout(),
@@ -1387,6 +1388,13 @@ impl ScreenHost {
                 world.stall_ui.mark_price_draft_copper = 0;
                 world.stall_ui.status_banner = None;
             }
+            if result.closed == Some(skill_screen::F5_INFO_HASH) {
+                world.skill_ui.info_target = None;
+            }
+            if result.closed == Some(skill_screen::F5_SKILLS_HASH) {
+                let _ = close_screen_by_hash(&mut self.shell, skill_screen::F5_INFO_HASH);
+                world.skill_ui.info_target = None;
+            }
             if result.closed == Some(stall::STALL_BUY_CONFIRM_MODAL_HASH) {
                 world.stall_ui.buy_confirm_item_id = None;
                 world.stall_ui.buy_confirm_price_copper = 0;
@@ -1524,6 +1532,28 @@ impl ScreenHost {
                         return result;
                     }
                     if let Some(local_dw_id) = skill_screen::local_player_dw_id(&world.session) {
+                        if let Some((f5_screen_id, skill_id)) = skill_screen::hit_f5_info(
+                            &self.shell,
+                            &world.session,
+                            self.last_cursor,
+                            world.skill_ui.scroll_offset,
+                        ) {
+                            if let Some(screen) = self
+                                .shell
+                                .screens_mut()
+                                .iter_mut()
+                                .find(|screen| screen.id == f5_screen_id)
+                            {
+                                screen.tree.cancel_drag_and_capture();
+                            }
+                            if self.shell.open_full(skill_screen::F5_INFO_HASH, true, true) {
+                                world.skill_ui.info_target = Some((local_dw_id, skill_id));
+                                result.opened = Some(skill_screen::F5_INFO_HASH);
+                                result.consumed = true;
+                                result.redraw = true;
+                                return result;
+                            }
+                        }
                         if let Some((screen_id, skill_id)) = skill_screen::hit_f5_skill_row(
                             &self.shell,
                             &world.session,
@@ -3000,6 +3030,12 @@ impl ScreenHost {
 
         let trade_connected = self.game_transport.is_connected();
         if let Some(world) = self.world.as_mut() {
+            if world.skill_ui.info_target.is_some_and(|(owner_dw_id, _)| {
+                skill_screen::local_player_dw_id(&world.session) != Some(owner_dw_id)
+            }) {
+                let _ = close_screen_by_hash(&mut self.shell, skill_screen::F5_INFO_HASH);
+                world.skill_ui.info_target = None;
+            }
             sync_trade_panels_inner(&mut self.shell, world, trade_connected);
             sync_stall_panels_inner(&mut self.shell, world);
             sync_storage_panels_inner(&mut self.shell, world);
@@ -3110,6 +3146,19 @@ impl ScreenHost {
                             &world.session,
                             world.skill_ui.scroll_offset,
                         );
+                    } else if screen.hash == skill_screen::F5_INFO_HASH {
+                        if let Some((owner_dw_id, skill_id)) = world.skill_ui.info_target {
+                            if skill_screen::local_player_dw_id(&world.session) == Some(owner_dw_id)
+                            {
+                                skill_screen::draw_f5_info_overlay(
+                                    screen,
+                                    part,
+                                    viewport,
+                                    &world.session,
+                                    skill_id,
+                                );
+                            }
+                        }
                     } else if screen.hash == quest_log::F11_QUEST_LOG_HASH {
                         quest_log::draw_quest_log_overlay(
                             screen,

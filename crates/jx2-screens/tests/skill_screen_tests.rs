@@ -15,10 +15,11 @@ use jx2_world::{RegionCoord, SkillDef, WorldSimulation, NPC_FIXTURE_ARCHIVE_PREC
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 const F5_SKILLS_HASH: u32 = 0x4A58_3505;
+const F5_INFO_HASH: u32 = 0x4A58_3524;
 const SYSTEM_MENU_HASH: u32 = 0x4A58_3502;
 const VIEWPORT: (u32, u32) = (800, 600);
 
-fn item_vfs() -> Arc<VirtualFileSystem> {
+fn pak_vfs(pak_names: &[&str]) -> Arc<VirtualFileSystem> {
     let client_path = Path::new(REAL_CLIENT_DIR);
     assert!(
         client_path.exists(),
@@ -26,10 +27,7 @@ fn item_vfs() -> Arc<VirtualFileSystem> {
     );
     let data_dir = client_path.join("data");
     let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
-    for pak_name in ["update_c.pak"]
-        .into_iter()
-        .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
-    {
+    for pak_name in pak_names {
         let pak_path = data_dir.join(pak_name);
         assert!(
             pak_path.exists(),
@@ -41,6 +39,16 @@ fn item_vfs() -> Arc<VirtualFileSystem> {
         vfs.add_package(archive);
     }
     Arc::new(vfs)
+}
+
+fn item_vfs() -> Arc<VirtualFileSystem> {
+    let mut paks = vec!["update_c.pak"];
+    paks.extend_from_slice(NPC_FIXTURE_ARCHIVE_PRECEDENCE);
+    pak_vfs(&paks)
+}
+
+fn skill_metadata_vfs() -> Arc<VirtualFileSystem> {
+    pak_vfs(&["settings.pak", "settings_c.pak", "ui.pak", "image.pak"])
 }
 
 fn world_host(vfs: &Arc<VirtualFileSystem>, shell: DawnUiShell) -> ScreenHost {
@@ -75,16 +83,7 @@ fn feed_s2c(host: &mut ScreenHost, packet: &ServerPacket) {
     );
 }
 
-fn bind_local_player(host: &mut ScreenHost) {
-    feed_s2c(
-        host,
-        &ServerPacket::SyncWorld(S2cSyncWorld {
-            subworld_id: 1,
-            region_id: RegionCoord::new(0, 0).region_id(),
-            weather: 0,
-            reserved: [0; 4],
-        }),
-    );
+fn feed_local_player_route(host: &mut ScreenHost, route: u8) {
     feed_s2c(
         host,
         &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
@@ -92,7 +91,7 @@ fn bind_local_player(host: &mut ScreenHost) {
             sex: u8::from(RoleSex::Male),
             figure: 1,
             level: 42,
-            camp: 2,
+            camp: route,
             raw_0b: 0,
             aux_0c: 0,
             exp_low: 0,
@@ -132,6 +131,23 @@ fn bind_local_player(host: &mut ScreenHost) {
             tong_name_id: 0,
         })),
     );
+}
+
+fn bind_local_player_with_route(host: &mut ScreenHost, route: u8) {
+    feed_s2c(
+        host,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 1,
+            region_id: RegionCoord::new(0, 0).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    feed_local_player_route(host, route);
+}
+
+fn bind_local_player(host: &mut ScreenHost) {
+    bind_local_player_with_route(host, 2);
 }
 
 fn feed_learned_skill_raw(host: &mut ScreenHost, skill_id: u16, level: u16) {
@@ -190,6 +206,7 @@ fn f5_panel_renders_learned_skills_scrolls_and_respects_modals() {
     // 1. Fresh F5 opens F5_SKILLS_HASH; z-order: QuickBar HUD < F5 background < LEARNED SKILLS.
     let mut host = world_host(&vfs, make_shell());
     bind_local_player(&mut host);
+    host.world_session_mut().unwrap().sim.world.skills = Default::default();
     {
         let session = host.world_session_mut().unwrap();
         assert!(session.feed_network_frame(&[0x32, 3, 42, 0, 3, 0]));
@@ -253,6 +270,7 @@ fn f5_panel_renders_learned_skills_scrolls_and_respects_modals() {
     assert!(modal_shell.open_modal(SYSTEM_MENU_HASH));
     let mut modal_host = world_host(&vfs, modal_shell);
     bind_local_player(&mut modal_host);
+    modal_host.world_session_mut().unwrap().sim.world.skills = Default::default();
     {
         let session = modal_host.world_session_mut().unwrap();
         assert!(session.feed_network_frame(&[0x32, 3, 42, 0, 3, 0]));
@@ -303,6 +321,7 @@ fn f5_panel_renders_learned_skills_scrolls_and_respects_modals() {
     // 3. Nine skills (42..=50, level 3): shows 42..=49, then MouseMove + MouseWheel(-1.0) shows 43..=50.
     let mut scroll_host = world_host(&vfs, make_shell());
     bind_local_player(&mut scroll_host);
+    scroll_host.world_session_mut().unwrap().sim.world.skills = Default::default();
     for id in 42u16..=50 {
         feed_learned_skill_raw(&mut scroll_host, id, 3);
     }
@@ -365,6 +384,7 @@ fn f5_escape_close_resets_scroll_offset_on_reopen() {
     let metrics = FixedMetrics { per_char: 7 };
     let mut host = world_host(&vfs, make_shell());
     bind_local_player(&mut host);
+    host.world_session_mut().unwrap().sim.world.skills = Default::default();
     for id in 42u16..=50 {
         feed_learned_skill_raw(&mut host, id, 3);
     }
@@ -428,6 +448,7 @@ fn f5_drop_assigns_only_a_learned_skill() {
     // 1. Valid drop: skill 42 level 3 from F5 row 0 to QuickBar page 0 col 2.
     let mut host = world_host(&vfs, make_shell());
     bind_local_player(&mut host);
+    host.world_session_mut().unwrap().sim.world.skills = Default::default();
     feed_learned_skill_raw(&mut host, 42, 3);
     let _ = drain_packets(&mut host);
 
@@ -579,4 +600,82 @@ fn f5_drop_assigns_only_a_learned_skill() {
             2, 0, 4, 0, 43
         ))]
     );
+}
+
+#[test]
+fn f5_displays_archive_skill_name_and_details() {
+    let vfs = skill_metadata_vfs();
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut host = world_host(&vfs, make_shell());
+    bind_local_player_with_route(&mut host, 0);
+    feed_learned_skill_raw(&mut host, 20, 1);
+    feed_learned_skill_raw(&mut host, 26, 3);
+    feed_learned_skill_raw(&mut host, 65535, 2);
+    let _ = drain_packets(&mut host);
+
+    let open_res = host.handle_input(&key_down(KeyCode::F5, false), 10, &metrics);
+    assert_eq!(open_res.opened, Some(F5_SKILLS_HASH));
+
+    let f5_draw = host.draw_list(10, &metrics);
+    for expected in ["Khinh công LV 1", "Kim Chung Tráo LV 3", "SKILL 65535 LV 2"] {
+        assert!(
+            f5_draw.texts().any(|t| t.text.starts_with(expected)),
+            "expected F5 row label starting with {expected:?}"
+        );
+    }
+
+    // Skill 20 (row 0) has no learning details, so clicking Info slot does not open modal.
+    let _ = host.handle_input(&mouse_down((552.0, 140.0)), 20, &metrics);
+    let _ = host.handle_input(&mouse_up((552.0, 140.0)), 25, &metrics);
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == F5_INFO_HASH),
+        "F5 Info modal must stay closed for skill 20"
+    );
+
+    // Skill 26 (row 1) has learning details; clicking Info opens F5_INFO_HASH.
+    let info_down = host.handle_input(&mouse_down((552.0, 165.0)), 30, &metrics);
+    assert_eq!(info_down.opened, Some(F5_INFO_HASH));
+    assert!(info_down.consumed);
+    assert!(info_down.redraw);
+    let _ = host.handle_input(&mouse_up((552.0, 165.0)), 35, &metrics);
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == F5_INFO_HASH),
+        "F5 Info modal must be open"
+    );
+
+    let info_draw = host.draw_list(40, &metrics);
+    assert!(
+        info_draw.texts().any(|t| t.text.contains("Thiếu Lâm")),
+        "Info modal must display Thiếu Lâm"
+    );
+    assert!(
+        info_draw.texts().any(|t| t.text.contains("Yêu cầu")),
+        "Info modal must display Yêu cầu"
+    );
+
+    let esc_res = host.handle_input(&key_down(KeyCode::Escape, false), 50, &metrics);
+    assert_eq!(esc_res.closed, Some(F5_INFO_HASH));
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == F5_INFO_HASH),
+        "F5 Info modal must close on Escape"
+    );
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == F5_SKILLS_HASH),
+        "F5 skills panel must remain open after closing Info modal"
+    );
+    assert!(drain_packets(&mut host).is_empty());
 }
