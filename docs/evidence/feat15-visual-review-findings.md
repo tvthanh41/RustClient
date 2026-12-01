@@ -4,7 +4,7 @@
 - **Date:** 2026-12-01
 - **Confidence:** observed (for emitted draw lists, widget rects, missing backdrop quads, and `glyphs_missing` counts)
 - **Reproduce:** Inspect draw-list emitters in `crates/jx2-screens/src/host.rs`, `login.rs`, `role_select.rs`, `main.rs`, `host/{storage,shop,stall,chat,party,quest_log,guild}.rs`, and `crates/jx2-ui/src/item_screen.rs` at `(800, 600)`.
-- **Used by:** [TASK-15-23-01](../tasks/FEAT-15/Task-15-23-01.md), [TASK-15-23-02](../tasks/FEAT-15/Task-15-23-02.md), [TASK-15-23-03](../tasks/FEAT-15/Task-15-23-03.md)
+- **Used by:** [TASK-15-23-01](../tasks/FEAT-15/Task-15-23-01.md), [TASK-15-23-02](../tasks/FEAT-15/Task-15-23-02.md), [TASK-15-23-03](../tasks/FEAT-15/Task-15-23-03.md), [TASK-15-24](../tasks/FEAT-15/Task-15-24.md), [TASK-15-24-01](../tasks/FEAT-15/Task-15-24-01.md) through [TASK-15-24-06](../tasks/FEAT-15/Task-15-24-06.md)
 
 | ID | Source location | Observation |
 | --- | --- | --- |
@@ -12,6 +12,7 @@
 | **V2** | `host.rs`, `host/{party.rs,guild.rs,quest_log.rs,stall.rs,storage.rs,shop.rs,chat.rs}`, `item_screen.rs` | At `800×600`, Party Roster HUD `(16, 44, 216, 12+16N)` overlaps `SYSTEM_MENU_HASH` `(48, 40)`, `F4_INVENTORY_HASH` `(20, 40)`, `F3_EQUIPMENT_HASH` `(200, 40)`, and `GUILD_PANEL_HASH` `(150, 54)`. Persistent `CHAT_PANEL_HASH` `(420, 430, 360, 160)` overlaps `STALL_MANAGE_PANEL_HASH` `(120, 48, 500, 400; bottom 448)`, `STALL_BUY_PANEL_HASH` `(140, 48, 500, 400; bottom 448)`, `STORAGE_PANEL_HASH` `(190, 40, 340, 420; bottom 460)`, and `SHOP_PANEL_HASH` `(190, 40, 420, 440; bottom 480; Shop `NEXT` button overlaps Chat's top-left tab bar)`. |
 | **V3** | `crates/jx2-screens/src/host/{chat.rs,quest_log.rs}` | `CHAT_PANEL_HASH` (`Width=360`) clips long chat lines at the right edge and breaks out of `channel_tab_rects` after 4 tabs (`Nearby`, `Party`, `Guild`, `World`), omitting the 5th subscribed channel (`System`) before `[GUILD]`. `F11_QUEST_LOG_HASH` (`LIST_WIDTH=200`) clips longer quest rows (`"BIANJING INVESTIGATION - IN PROGRESS"`). |
 | **V4** | `crates/jx2-screens/src/{main.rs,host.rs}` | `ScreenApp::init_window` in `main.rs` unconditionally calls `startup_fonts()` (a 48-glyph `12×12` uppercase bitmap subset) even when client `font.pak` is available. On `PARTY_PANEL_HASH` + `CHAT_PANEL_HASH`, `startup_fonts()` reports `glyphs_missing = 25` (dropping `[`, `]`, `_`, `(`, `)`, `!`) and clips wide labels (`INDIVIDUA`, `REJECT INV:`, `FLAG 0X40:`, `INVITE TRAD`, `INSPECT STA`), whereas `FontSet::load_from_dir` (`font.pak`) renders proportional ASCII + Vietnamese with `glyphs_missing = 0`. |
+| **V5** | `crates/jx2-screens/src/{main.rs,host.rs}`, `kui-type-and-config-inventory.md` (Addendum 2026-11-30) | `jx2-screens` currently runs on synthetic inline INI layouts (`0x4A58_3501`–`0x4A58_3523`) and `UiSpriteAtlas::new(16)` with zero `.spr` frames loaded (`PakSpriteSource` unused in `jx2-screens`). Legacy `\ui\第三版\*.ini` layout hashes for `SCR-01`–`SCR-13` are mapped in `kui-type-and-config-inventory.md`, and `jx2-ui` (`FEAT-10`) already implements `LayoutLoader::from_pak` and `PakSpriteSource`, but widget-section binding and sprite-atlas loading are not yet wired into `jx2-screens`. |
 
 ### Addendum 2026-12-01 — World equipment and Quest Log
 
