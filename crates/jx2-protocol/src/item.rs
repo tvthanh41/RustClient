@@ -1,4 +1,4 @@
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 
 use md5::{Digest, Md5};
 
@@ -2117,18 +2117,40 @@ pub fn box_password_md5_hex(password: &str) -> String {
     hex
 }
 
-/// Validates a `3..=8` byte storage password and encodes its uppercase 32-char MD5 hex NUL-padded to 64 B.
-pub fn encode_box_password_slot(password: &str) -> Result<[u8; 64], ProtocolError> {
-    let len = password.len();
-    if !(C2sBoxOperation::MIN_PASSWORD_LEN..=C2sBoxOperation::MAX_PASSWORD_LEN).contains(&len) {
-        return Err(ProtocolError::InvalidField(
-            "C2sBoxOperation password length must be in 3..=8 bytes",
-        ));
+fn encode_md5_password_slot(
+    password: &str,
+    min_len: usize,
+    max_len: usize,
+    len_error: &'static str,
+) -> Result<[u8; 64], ProtocolError> {
+    if !(min_len..=max_len).contains(&password.len()) {
+        return Err(ProtocolError::InvalidField(len_error));
     }
     let hex = box_password_md5_hex(password);
     let mut slot = [0u8; 64];
     slot[..32].copy_from_slice(hex.as_bytes());
     Ok(slot)
+}
+
+/// Validates a `3..=8` byte storage password and encodes its uppercase 32-char MD5 hex NUL-padded to 64 B.
+pub fn encode_box_password_slot(password: &str) -> Result<[u8; 64], ProtocolError> {
+    encode_md5_password_slot(
+        password,
+        C2sBoxOperation::MIN_PASSWORD_LEN,
+        C2sBoxOperation::MAX_PASSWORD_LEN,
+        "C2sBoxOperation password length must be in 3..=8 bytes",
+    )
+}
+
+/// Validates a `3..=8` byte item-lock password and encodes its uppercase 32-char MD5 hex NUL-padded to 64 B.
+/// See `docs/evidence/bag-and-skill-screen-actions.md` (Addendum 2026-12-01 — U-3 resolution).
+pub fn encode_item_lock_password_slot(password: &str) -> Result<[u8; 64], ProtocolError> {
+    encode_md5_password_slot(
+        password,
+        C2sItemLockOp::MIN_PASSWORD_LEN,
+        C2sItemLockOp::MAX_PASSWORD_LEN,
+        "C2sItemLockOp password length must be in 3..=8 bytes",
+    )
 }
 
 /// Merchant shop open notification (`S2C 0x32` sub `0x00`, 6 bytes).
@@ -2636,5 +2658,90 @@ impl DecodePacket for C2sRepairItem {
         let room = reader.read_u8()?;
         let mode_flag = reader.read_u8()?;
         Self::new(sub_opcode, x, y, room, mode_flag)
+    }
+}
+
+/// Account-level item protection request (`C2S_ItemLockOp`, `0x54`, 130 bytes).
+/// See `docs/evidence/bag-and-skill-screen-actions.md` (`0x0050bf40` / `0x0066aaa6`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct C2sItemLockOp {
+    pub operation: u8,
+    pub field_a: [u8; 64],
+    pub field_b: [u8; 64],
+}
+
+impl fmt::Debug for C2sItemLockOp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("C2sItemLockOp")
+            .field("operation", &self.operation)
+            .field("field_a", &"<redacted>")
+            .field("field_b", &"<redacted>")
+            .finish()
+    }
+}
+
+impl C2sItemLockOp {
+    pub const OPCODE: u8 = C2sOpcode::ItemLockOp as u8;
+    pub const PACKET_SIZE: usize = 130;
+    pub const MAX_OPERATION: u8 = 0x0e;
+    pub const MIN_PASSWORD_LEN: usize = 3;
+    pub const MAX_PASSWORD_LEN: usize = 8;
+    pub const OP_SET_PASSWORD: u8 = 0x01;
+    pub const OP_CHANGE_PASSWORD: u8 = 0x02;
+    pub const OP_FORCE_UNLOCK_START: u8 = 0x03;
+    pub const OP_FORCE_UNLOCK_CANCEL: u8 = 0x04;
+    pub const OP_UNLOCK_SESSION: u8 = 0x06;
+    pub const OP_CONFIRM_ITEM_UNLOCK: u8 = 0x0b;
+    pub const OP_ALT_UNLOCK_SESSION: u8 = 0x0d;
+    pub const OP_ALT_SET_PASSWORD: u8 = 0x0e;
+
+    /// Constructs a validated `C2S 0x54` frame from already-prepared 64-byte wire slots.
+    #[inline]
+    pub fn new(operation: u8, field_a: [u8; 64], field_b: [u8; 64]) -> Result<Self, ProtocolError> {
+        Self::validate_operation(operation)?;
+        Ok(Self {
+            operation,
+            field_a,
+            field_b,
+        })
+    }
+
+    #[inline]
+    fn validate_operation(operation: u8) -> Result<(), ProtocolError> {
+        if operation > Self::MAX_OPERATION {
+            return Err(ProtocolError::InvalidSubOpcode {
+                opcode: Self::OPCODE,
+                sub_opcode: operation,
+            });
+        }
+        Ok(())
+    }
+}
+
+impl GamePacket for C2sItemLockOp {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sItemLockOp {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        Self::validate_operation(self.operation)?;
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(self.operation);
+        writer.write_fixed_array(self.field_a);
+        writer.write_fixed_array(self.field_b);
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sItemLockOp {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE, true)?;
+        let operation = reader.read_u8()?;
+        let field_a = reader.read_fixed_array::<64>()?;
+        let field_b = reader.read_fixed_array::<64>()?;
+        Self::new(operation, field_a, field_b)
     }
 }

@@ -6,6 +6,7 @@
 //! GPU upload and sub-tick interpolation remain outside `FEAT-11`.
 
 use std::collections::VecDeque;
+use std::fmt;
 use std::num::NonZeroU16;
 use std::time::{Duration, Instant};
 
@@ -24,13 +25,14 @@ use jx2_nav::{
     MoveEmitRequest, MovementCommandEmitter, NavError, ReconcileKind, VisualPositionReconciler,
 };
 use jx2_protocol::{
-    C2sBoxOperation, C2sExchangeMoney, C2sNewTongHandler, C2sNotifyEnvelope, C2sPlayerAddProperty,
-    C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sRepairItem, C2sSellItem, C2sSeparateItem, C2sStallBuy,
-    C2sStallMarkPrice, C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall, C2sTeamCmd,
-    C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem,
-    C2sTradeReplyStart, C2sTradeStateChange, ClientPacket, ItemGridCoord, S2cItemCountSync,
-    S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync, S2cNewTongHandler,
-    S2cOpenUiSync, S2cQuickBarSync, S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
+    encode_item_lock_password_slot, C2sBoxOperation, C2sExchangeMoney, C2sItemLockOp,
+    C2sNewTongHandler, C2sNotifyEnvelope, C2sPlayerAddProperty, C2sPlayerBuyCmd, C2sPlayerMoveItem,
+    C2sRepairItem, C2sSellItem, C2sSeparateItem, C2sStallBuy, C2sStallMarkPrice,
+    C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall, C2sTeamCmd, C2sTradeApplyStart,
+    C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart,
+    C2sTradeStateChange, ClientPacket, ItemGridCoord, S2cItemCountSync, S2cItemDurabilitySync,
+    S2cItemMoved, S2cItemRemove, S2cItemSync, S2cNewTongHandler, S2cOpenUiSync, S2cQuickBarSync,
+    S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
 };
 use jx2_render::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
 pub use jx2_world::LocalStatAllocationState;
@@ -101,6 +103,91 @@ pub enum ItemSessionSetupError {
     Inventory(#[from] InventoryError),
 }
 
+/// Account-level item protection action currently in flight (`C2S 0x54`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemProtectionOp {
+    Enable,
+    Unlock,
+}
+
+impl ItemProtectionOp {
+    /// Returns the `C2S 0x54` wire operation byte (`0x01` or `0x06`).
+    #[must_use]
+    pub const fn wire_op(self) -> u8 {
+        match self {
+            Self::Enable => C2sItemLockOp::OP_SET_PASSWORD,
+            Self::Unlock => C2sItemLockOp::OP_UNLOCK_SESSION,
+        }
+    }
+}
+
+/// Request parameters for [`GameSession::request_item_protection`].
+#[derive(Clone, Copy)]
+pub enum ItemProtectionRequest<'a> {
+    Enable {
+        password: &'a str,
+        confirm_password: &'a str,
+    },
+    Unlock {
+        password: &'a str,
+    },
+}
+
+impl fmt::Debug for ItemProtectionRequest<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Enable { .. } => f
+                .debug_struct("Enable")
+                .field("password", &"<redacted>")
+                .field("confirm_password", &"<redacted>")
+                .finish(),
+            Self::Unlock { .. } => f
+                .debug_struct("Unlock")
+                .field("password", &"<redacted>")
+                .finish(),
+        }
+    }
+}
+
+/// Resolved server outcome for an account-level item protection request (`S2C 0x32/0x2b`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemProtectionOutcome {
+    Enabled,
+    AlreadyConfigured,
+    EnableRejected { result: u16 },
+    Unlocked,
+    WrongPassword { remaining_retries: Option<u8> },
+    RetryLimitExceeded,
+    UnlockRejected { result: u16 },
+}
+
+impl ItemProtectionOutcome {
+    const fn from_server(op: ItemProtectionOp, result: u16, remaining_retries: Option<u8>) -> Self {
+        match (op, result) {
+            (ItemProtectionOp::Enable, 1) => Self::Enabled,
+            (ItemProtectionOp::Enable, 0) => Self::AlreadyConfigured,
+            (ItemProtectionOp::Enable, _) => Self::EnableRejected { result },
+            (ItemProtectionOp::Unlock, 1) => Self::Unlocked,
+            (ItemProtectionOp::Unlock, 0) => Self::WrongPassword { remaining_retries },
+            (ItemProtectionOp::Unlock, 2) => Self::RetryLimitExceeded,
+            (ItemProtectionOp::Unlock, _) => Self::UnlockRejected { result },
+        }
+    }
+}
+
+/// Error returned when [`GameSession::request_item_protection`] rejects a request locally.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ItemProtectionError {
+    #[error("items are not configured")]
+    ItemsNotConfigured,
+    #[error("a protection request is already pending")]
+    RequestPending,
+    #[error("password must be 3 to 8 bytes")]
+    InvalidPasswordLength,
+    #[error("passwords do not match")]
+    PasswordMismatch,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PendingItemMove {
     item_id: u32,
@@ -128,6 +215,10 @@ struct ItemSession {
     active_sort: Option<ActiveBagSort>,
     owner_dw_id: Option<u32>,
     item_protection_enabled: Option<bool>,
+    item_protection_unlocked: bool,
+    item_protection_retries: Option<u8>,
+    pending_item_protection: Option<ItemProtectionOp>,
+    last_item_protection_outcome: Option<ItemProtectionOutcome>,
 }
 
 /// Public client composition root pairing [`GameLoop`] with [`WorldSimulation`].
@@ -142,6 +233,7 @@ pub struct GameSession {
     pub skill_shortcuts: crate::SkillShortcutBindings,
     pub selected_skill: Option<(u16, u8)>,
     items: Option<ItemSession>,
+    item_session_epoch: u64,
     quest: jx2_quest::QuestStore,
     // TODO(FEAT-16-04): load MainEventDesc.txt / SubEventDesc.txt rows (U-2).
     quest_catalog: jx2_quest::QuestCatalog,
@@ -183,6 +275,7 @@ impl GameSession {
             skill_shortcuts: crate::SkillShortcutBindings::default(),
             selected_skill: None,
             items: None,
+            item_session_epoch: 0,
             quest: jx2_quest::QuestStore::default(),
             quest_catalog: jx2_quest::QuestCatalog::default(),
             chat: jx2_social::ChatStore::default(),
@@ -232,7 +325,12 @@ impl GameSession {
             active_sort: None,
             owner_dw_id,
             item_protection_enabled: None,
+            item_protection_unlocked: false,
+            item_protection_retries: None,
+            pending_item_protection: None,
+            last_item_protection_outcome: None,
         });
+        self.item_session_epoch = self.item_session_epoch.wrapping_add(1);
         self.shop_catalog = shop_catalog;
         self.clear_queued_item_packets();
         Ok(())
@@ -262,6 +360,83 @@ impl GameSession {
         self.items
             .as_ref()
             .and_then(|items| items.item_protection_enabled)
+    }
+
+    /// Returns whether session-verified item protection unlock (`0x02000000` flag) is active.
+    #[must_use]
+    pub fn item_protection_unlocked(&self) -> bool {
+        self.items
+            .as_ref()
+            .is_some_and(|items| items.item_protection_unlocked)
+    }
+
+    /// Returns remaining item protection password retries (`player+0x87b8`) when synced.
+    #[must_use]
+    pub fn item_protection_retries(&self) -> Option<u8> {
+        self.items
+            .as_ref()
+            .and_then(|items| items.item_protection_retries)
+    }
+
+    /// Returns the unresolved account-level item protection action, if one is in flight.
+    #[must_use]
+    pub fn pending_item_protection(&self) -> Option<ItemProtectionOp> {
+        self.items
+            .as_ref()
+            .and_then(|items| items.pending_item_protection)
+    }
+
+    /// Returns the most recent resolved `S2C 0x32/0x2b` item protection outcome, if any.
+    #[must_use]
+    pub fn last_item_protection_outcome(&self) -> Option<ItemProtectionOutcome> {
+        self.items
+            .as_ref()
+            .and_then(|items| items.last_item_protection_outcome)
+    }
+
+    /// Monotonic counter incremented when item session state resets or reconfigures.
+    #[must_use]
+    pub fn item_session_epoch(&self) -> u64 {
+        self.item_session_epoch
+    }
+
+    /// Validates credentials at the session boundary and queues a `C2S 0x54` (`ItemLockOp`) request.
+    pub fn request_item_protection(
+        &mut self,
+        request: ItemProtectionRequest<'_>,
+    ) -> Result<(), ItemProtectionError> {
+        let Some(items) = self.items.as_ref() else {
+            return Err(ItemProtectionError::ItemsNotConfigured);
+        };
+        if items.pending_item_protection.is_some() {
+            return Err(ItemProtectionError::RequestPending);
+        }
+        let (op, slot_a) = match request {
+            ItemProtectionRequest::Enable {
+                password,
+                confirm_password,
+            } => {
+                let slot = encode_item_lock_password_slot(password)
+                    .map_err(|_| ItemProtectionError::InvalidPasswordLength)?;
+                if password != confirm_password {
+                    return Err(ItemProtectionError::PasswordMismatch);
+                }
+                (ItemProtectionOp::Enable, slot)
+            }
+            ItemProtectionRequest::Unlock { password } => {
+                let slot = encode_item_lock_password_slot(password)
+                    .map_err(|_| ItemProtectionError::InvalidPasswordLength)?;
+                (ItemProtectionOp::Unlock, slot)
+            }
+        };
+        let pkt = C2sItemLockOp::new(op.wire_op(), slot_a, [0u8; 64])
+            .expect("ItemProtectionOp::wire_op() is always <= MAX_OPERATION");
+        let items = self.items.as_mut().expect("checked above");
+        items.pending_item_protection = Some(op);
+        items.last_item_protection_outcome = None;
+        self.outbound_packets
+            .push(ClientPacket::ItemLockOp(Box::new(pkt)));
+        Ok(())
     }
 
     /// Returns the loaded item template catalog when items have been configured.
@@ -1718,17 +1893,70 @@ impl GameSession {
                 self.trade.on_system_message(p.msg_id);
                 true
             }
-            // L3 (`0x004e868c..0x004e89bd`): S2C 0x32/0x2b updates player flag 0x00800000.
+            // L3 + U-3 (`0x004e868c..0x004e89bd`): S2C 0x32/0x2b updates protection flags and retries.
             ServerPacket::PlayerAttrSync(p) if p.attr_id == 0x2b && self.items.is_some() => {
                 let [kind_lo, kind_hi, result_lo, result_hi] = p.value.to_le_bytes();
                 let kind = u16::from_le_bytes([kind_lo, kind_hi]);
                 let result = u16::from_le_bytes([result_lo, result_hi]);
                 if let Some(items) = self.items.as_mut() {
-                    match (kind, result) {
-                        (0, value) => items.item_protection_enabled = Some(value != 0),
-                        (1 | 0x0e, 1) => items.item_protection_enabled = Some(true),
-                        (5, value) => items.item_protection_enabled = Some(value == 0),
+                    match kind {
+                        0 => {
+                            let enabled = result != 0;
+                            items.item_protection_enabled = Some(enabled);
+                            if !enabled {
+                                items.item_protection_unlocked = false;
+                            }
+                        }
+                        1 | 0x0e => {
+                            if result == 1 {
+                                items.item_protection_enabled = Some(true);
+                            }
+                        }
+                        2 => {
+                            items.item_protection_unlocked = false;
+                            if result != 1 {
+                                if let Some(retries) = items.item_protection_retries.as_mut() {
+                                    *retries = retries.saturating_sub(1);
+                                }
+                            }
+                        }
+                        5 => {
+                            let enabled = result == 0;
+                            items.item_protection_enabled = Some(enabled);
+                            if !enabled {
+                                items.item_protection_unlocked = false;
+                            }
+                        }
+                        6 | 0x0d => {
+                            if result == 1 {
+                                items.item_protection_unlocked = true;
+                            } else {
+                                items.item_protection_unlocked = false;
+                                if let Some(retries) = items.item_protection_retries.as_mut() {
+                                    *retries = retries.saturating_sub(1);
+                                }
+                            }
+                        }
+                        8 => {
+                            items.item_protection_retries = Some(result as u8);
+                        }
+                        0x0b if result == 0 => {
+                            if let Some(retries) = items.item_protection_retries.as_mut() {
+                                *retries = retries.saturating_sub(1);
+                            }
+                        }
                         _ => {}
+                    }
+                    if let Some(pending) = items.pending_item_protection {
+                        if kind == u16::from(pending.wire_op()) {
+                            items.pending_item_protection = None;
+                            items.last_item_protection_outcome =
+                                Some(ItemProtectionOutcome::from_server(
+                                    pending,
+                                    result,
+                                    items.item_protection_retries,
+                                ));
+                        }
                     }
                 }
                 true
@@ -2065,7 +2293,9 @@ impl GameSession {
         self.outbound_packets.retain(|pkt| {
             !matches!(
                 pkt,
-                ClientPacket::PlayerMoveItem(_) | ClientPacket::SeparateItem(_)
+                ClientPacket::PlayerMoveItem(_)
+                    | ClientPacket::SeparateItem(_)
+                    | ClientPacket::ItemLockOp(_)
             )
         });
     }
@@ -2081,6 +2311,11 @@ impl GameSession {
         session.active_sort = None;
         session.owner_dw_id = None;
         session.item_protection_enabled = None;
+        session.item_protection_unlocked = false;
+        session.item_protection_retries = None;
+        session.pending_item_protection = None;
+        session.last_item_protection_outcome = None;
+        self.item_session_epoch = self.item_session_epoch.wrapping_add(1);
         self.clear_queued_item_packets();
     }
 

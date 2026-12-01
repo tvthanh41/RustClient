@@ -11,11 +11,11 @@ use crate::combat::{
 };
 use crate::error::ProtocolError;
 use crate::item::{
-    C2sBoxOperation, C2sExchangeMoney, C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sRepairItem,
-    C2sSellItem, C2sSeparateItem, C2sStallBuy, C2sStallMarkPrice, C2sStallSetSellAdv,
-    C2sStallSetSellState, C2sStallViewStall, C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem,
-    C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange, S2cBagSilverSync,
-    S2cBoxOperationSync, S2cExchangeMoney, S2cIdentifyItemSync, S2cItemCountSync,
+    C2sBoxOperation, C2sExchangeMoney, C2sItemLockOp, C2sPlayerBuyCmd, C2sPlayerMoveItem,
+    C2sRepairItem, C2sSellItem, C2sSeparateItem, C2sStallBuy, C2sStallMarkPrice,
+    C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall, C2sTradeApplyStart, C2sTradeCmd,
+    C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange,
+    S2cBagSilverSync, S2cBoxOperationSync, S2cExchangeMoney, S2cIdentifyItemSync, S2cItemCountSync,
     S2cItemDurabilitySync, S2cItemMoveRejected, S2cItemMoved, S2cItemRemove, S2cItemSessionReset,
     S2cItemSync, S2cOpenSaleSync, S2cOpenStoreBoxSync, S2cOpenUiSync, S2cQuickBarSync,
     S2cStallAdvSync, S2cStallRestoreSync, S2cStorageSilverSync, S2cSystemMessageId,
@@ -277,6 +277,7 @@ pub enum ClientPacket {
     Trade(C2sTradeCmd),
     ExchangeMoney(C2sExchangeMoney),
     BoxOperation(Box<C2sBoxOperation>),
+    ItemLockOp(Box<C2sItemLockOp>),
     StallSetSellAdv(C2sStallSetSellAdv),
     StallMarkPrice(C2sStallMarkPrice),
     StallSetSellState(C2sStallSetSellState),
@@ -313,6 +314,7 @@ impl ClientPacket {
             Self::Trade(p) => p.opcode(),
             Self::ExchangeMoney(p) => p.opcode(),
             Self::BoxOperation(p) => p.opcode(),
+            Self::ItemLockOp(p) => p.opcode(),
             Self::StallSetSellAdv(p) => p.opcode(),
             Self::StallMarkPrice(p) => p.opcode(),
             Self::StallSetSellState(p) => p.opcode(),
@@ -346,6 +348,7 @@ impl EncodePacket for ClientPacket {
             Self::Trade(p) => p.encode(writer),
             Self::ExchangeMoney(p) => p.encode(writer),
             Self::BoxOperation(p) => p.encode(writer),
+            Self::ItemLockOp(p) => p.encode(writer),
             Self::StallSetSellAdv(p) => p.encode(writer),
             Self::StallMarkPrice(p) => p.encode(writer),
             Self::StallSetSellState(p) => p.encode(writer),
@@ -668,6 +671,9 @@ impl ProtocolDispatcher {
             }
             Ok(C2sOpcode::BoxOperation) => C2sBoxOperation::decode(&mut reader)
                 .map(|p| ClientPacket::BoxOperation(Box::new(p))),
+            Ok(C2sOpcode::ItemLockOp) => {
+                C2sItemLockOp::decode(&mut reader).map(|p| ClientPacket::ItemLockOp(Box::new(p)))
+            }
             Ok(C2sOpcode::StallSetSellAdv) => {
                 C2sStallSetSellAdv::decode(&mut reader).map(ClientPacket::StallSetSellAdv)
             }

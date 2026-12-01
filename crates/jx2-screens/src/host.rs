@@ -1,5 +1,6 @@
 mod chat;
 mod guild;
+mod item_protection;
 mod party;
 mod quest_log;
 mod shop;
@@ -65,7 +66,7 @@ use winit::keyboard::PhysicalKey;
 pub const STARTUP_HASH: u32 = 0x4A58_3501;
 pub(crate) const SYSTEM_MENU_HASH: u32 = 0x4A58_3502;
 const F4_SORT_CONFIRM_MODAL_HASH: u32 = 0x4A58_3525;
-const F4_SORT_BTN_GEOM: (i32, i32, i32, i32) = (16, 342, 118, 20);
+const F4_SORT_BTN_GEOM: (i32, i32, i32, i32) = (16, 342, 56, 20);
 const F4_SORT_CONFIRM_BTN_GEOM: (i32, i32, i32, i32) = (14, 84, 128, 26);
 const F4_SORT_CANCEL_BTN_GEOM: (i32, i32, i32, i32) = (158, 84, 128, 26);
 
@@ -220,6 +221,7 @@ pub fn world_item_layouts() -> Vec<LayoutDoc> {
         f3,
         f4,
         f4_sort_confirm_modal_layout(),
+        item_protection::f4_protection_modal_layout(),
         skill_screen::skill_layout(),
         skill_screen::skill_info_layout(),
         quest_log::quest_log_layout(),
@@ -257,6 +259,7 @@ struct WorldItems {
     stall_ui: stall::StallUiState,
     storage_ui: storage::StorageUiState,
     shop_ui: shop::ShopUiState,
+    protect_ui: item_protection::F4ProtectionUiState,
     last_tick_ms: Option<u32>,
     world_map: crate::world_map::WorldMapOverlay,
 }
@@ -496,6 +499,10 @@ impl ScreenHost {
         let camera = IsometricCamera::new(w.max(1) as u32, h.max(1) as u32);
         let controller = ItemScreenController::new(ROOM_BAG);
         let router = CombatInputRouter::new(ShortcutProfile::sampled_default());
+        let protect_ui = item_protection::F4ProtectionUiState::for_session(
+            &session,
+            skill_screen::local_player_dw_id(&session),
+        );
         self.world = Some(WorldItems {
             session,
             controller,
@@ -511,6 +518,7 @@ impl ScreenHost {
             stall_ui: stall::StallUiState::default(),
             storage_ui: storage::StorageUiState::default(),
             shop_ui: shop::ShopUiState::default(),
+            protect_ui,
             last_tick_ms: None,
             world_map: crate::world_map::WorldMapOverlay::default(),
         });
@@ -742,6 +750,12 @@ impl ScreenHost {
             );
             let seller_view = world.session.seller_stall_view();
             stall::sync_manage_banner_edit(&mut self.shell, &seller_view, &mut world.stall_ui);
+            item_protection::sync_f4_protection_modal(
+                &mut self.shell,
+                &mut world.protect_ui,
+                &world.session,
+                skill_screen::local_player_dw_id(&world.session),
+            );
         }
 
         let modifiers = self.input.state().modifiers();
@@ -865,6 +879,13 @@ impl ScreenHost {
         let had_focused_edit = self.shell.has_focused_edit();
         let chat_edit_was_focused = self.world.is_some() && is_chat_edit_focused(&self.shell);
         let chat_edit_was_composing = self.world.is_some() && is_chat_edit_composing(&self.shell);
+        let protect_modal_was_open_with_preedit =
+            self.world.is_some() && item_protection::has_active_modal_preedit(&self.shell);
+        let protect_edit_ids = if self.world.is_some() {
+            item_protection::protection_modal_edit_ids(&self.shell)
+        } else {
+            [None, None]
+        };
         let is_fresh_enter = matches!(
             event,
             InputEvent::KeyDown {
@@ -887,6 +908,13 @@ impl ScreenHost {
                     equip_requirements,
                 },
             );
+            shell_result.actions.retain(|action| {
+                !matches!(
+                    action,
+                    UiAction::TextCommitted { widget, .. }
+                        if protect_edit_ids.contains(&Some(*widget))
+                )
+            });
             match world.controller.take_stat_action() {
                 StatAllocationAction::Confirm { deltas } => {
                     let _ = world.session.request_add_property(deltas);
@@ -1221,6 +1249,23 @@ impl ScreenHost {
         let mut pending_toggle_stall_manage = false;
         if let Some(world) = self.world.as_mut() {
             if fresh_escape
+                && !protect_modal_was_open_with_preedit
+                && result.closed != Some(item_protection::F4_PROTECTION_MODAL_HASH)
+                && self
+                    .shell
+                    .screens()
+                    .last()
+                    .is_some_and(|s| s.hash == item_protection::F4_PROTECTION_MODAL_HASH)
+                && item_protection::close_f4_protection_modal(
+                    &mut self.shell,
+                    &mut world.protect_ui,
+                )
+            {
+                result.closed = Some(item_protection::F4_PROTECTION_MODAL_HASH);
+                result.consumed = true;
+                result.redraw = true;
+            }
+            if fresh_escape
                 && !result.consumed
                 && !stack_effectively_empty
                 && !had_focused_edit
@@ -1476,8 +1521,18 @@ impl ScreenHost {
                 world.shop_ui.pending_repair = None;
                 world.shop_ui.modal_status_banner = None;
             }
+            if result.closed == Some(item_protection::F4_PROTECTION_MODAL_HASH) {
+                let _ = item_protection::close_f4_protection_modal(
+                    &mut self.shell,
+                    &mut world.protect_ui,
+                );
+            }
             if result.closed == Some(F4_INVENTORY_HASH) {
                 let _ = close_screen_by_hash(&mut self.shell, F4_SORT_CONFIRM_MODAL_HASH);
+                let _ = item_protection::close_f4_protection_modal(
+                    &mut self.shell,
+                    &mut world.protect_ui,
+                );
             }
             if result.closed == Some(shop::SHOP_PANEL_HASH)
                 || (result.closed == Some(F4_INVENTORY_HASH)
@@ -2388,6 +2443,33 @@ impl ScreenHost {
                                 }
                                 result.consumed = true;
                                 result.redraw = true;
+                            } else if let Some(outcome) =
+                                item_protection::handle_f4_protection_modal_click(
+                                    &self.shell,
+                                    self.last_cursor,
+                                )
+                            {
+                                match outcome {
+                                    item_protection::F4ProtectionModalOutcome::Consumed => {}
+                                    item_protection::F4ProtectionModalOutcome::Confirm => {
+                                        item_protection::submit_f4_protection_modal(
+                                            &mut self.shell,
+                                            &mut world.session,
+                                            &mut world.protect_ui,
+                                        );
+                                    }
+                                    item_protection::F4ProtectionModalOutcome::Cancel => {
+                                        if item_protection::close_f4_protection_modal(
+                                            &mut self.shell,
+                                            &mut world.protect_ui,
+                                        ) {
+                                            result.closed =
+                                                Some(item_protection::F4_PROTECTION_MODAL_HASH);
+                                        }
+                                    }
+                                }
+                                result.consumed = true;
+                                result.redraw = true;
                             } else if !self.shell.has_modal() {
                                 if stall::hit_f4_stall_button(&self.shell, self.last_cursor) {
                                     pending_toggle_stall_manage = true;
@@ -2396,6 +2478,20 @@ impl ScreenHost {
                                 } else if hit_f4_sort_button(&self.shell, self.last_cursor) {
                                     if self.shell.open_modal(F4_SORT_CONFIRM_MODAL_HASH) {
                                         result.opened = Some(F4_SORT_CONFIRM_MODAL_HASH);
+                                    }
+                                    result.consumed = true;
+                                    result.redraw = true;
+                                } else if hit_f4_protect_button(&self.shell, self.last_cursor) {
+                                    let owner = skill_screen::local_player_dw_id(&world.session);
+                                    if item_protection::open_f4_protection_modal(
+                                        &mut self.shell,
+                                        &mut world.protect_ui,
+                                        &world.session,
+                                        owner,
+                                        now_ms,
+                                    ) {
+                                        result.opened =
+                                            Some(item_protection::F4_PROTECTION_MODAL_HASH);
                                     }
                                     result.consumed = true;
                                     result.redraw = true;
@@ -3110,6 +3206,12 @@ impl ScreenHost {
             sync_stall_panels_inner(&mut self.shell, world);
             sync_storage_panels_inner(&mut self.shell, world);
             sync_shop_panels_inner(&mut self.shell, world);
+            item_protection::sync_f4_protection_modal(
+                &mut self.shell,
+                &mut world.protect_ui,
+                &world.session,
+                skill_screen::local_player_dw_id(&world.session),
+            );
             guild::sync_guild_edit_visibility(
                 &mut self.shell,
                 matches!(
@@ -3204,6 +3306,11 @@ impl ScreenHost {
                 .screens()
                 .iter()
                 .any(|s| s.hash == F4_SORT_CONFIRM_MODAL_HASH);
+            let protect_modal_open = self
+                .shell
+                .screens()
+                .iter()
+                .any(|s| s.hash == item_protection::F4_PROTECTION_MODAL_HASH);
             let shell_list = world.controller.draw_list_with_screen_overlay(
                 &self.shell,
                 &world.session,
@@ -3225,8 +3332,23 @@ impl ScreenHost {
                             viewport,
                             world.session.is_bag_sort_active() || sort_modal_open,
                         );
+                        draw_f4_protect_button(
+                            screen,
+                            part,
+                            viewport,
+                            world.session.item_protection_enabled(),
+                            world.session.pending_item_protection().is_some() || protect_modal_open,
+                        );
                     } else if screen.hash == F4_SORT_CONFIRM_MODAL_HASH {
                         draw_f4_sort_confirm_modal(screen, part, viewport);
+                    } else if screen.hash == item_protection::F4_PROTECTION_MODAL_HASH {
+                        item_protection::draw_f4_protection_modal(
+                            screen,
+                            part,
+                            viewport,
+                            &world.session,
+                            &world.protect_ui,
+                        );
                     } else if screen.hash == skill_screen::F5_SKILLS_HASH {
                         skill_screen::draw_f5_overlay(
                             screen,
@@ -3532,16 +3654,18 @@ fn push_f4_sort_text(
     part.stats.texts += 1;
 }
 
-fn draw_f4_sort_button(
+fn draw_f4_control_button(
     screen: &OpenScreen,
     part: &mut DrawList,
     viewport: (i32, i32),
+    geom: (i32, i32, i32, i32),
+    label: &str,
     active: bool,
 ) {
     let Some((root, panel_clip)) = panel_clip_rect(screen, viewport) else {
         return;
     };
-    let (rect, scissor) = f4_sort_clipped_rect(root, panel_clip, F4_SORT_BTN_GEOM);
+    let (rect, scissor) = f4_sort_clipped_rect(root, panel_clip, geom);
     if scissor.is_empty() {
         return;
     }
@@ -3551,10 +3675,36 @@ fn draw_f4_sort_button(
         ([36, 48, 68, 235], [116, 140, 176, 255])
     };
     append_solid_box(part, screen.root, rect, fill, border, scissor);
-    push_f4_sort_text(part, screen.root, "Sort", [240, 244, 250], rect, scissor, 1);
+    push_f4_sort_text(part, screen.root, label, [240, 244, 250], rect, scissor, 1);
 }
 
-fn hit_f4_sort_button(shell: &DawnUiShell, cursor: PointI) -> bool {
+fn draw_f4_sort_button(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    viewport: (i32, i32),
+    active: bool,
+) {
+    draw_f4_control_button(screen, part, viewport, F4_SORT_BTN_GEOM, "Sort", active);
+}
+
+fn draw_f4_protect_button(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    viewport: (i32, i32),
+    enabled: Option<bool>,
+    active: bool,
+) {
+    draw_f4_control_button(
+        screen,
+        part,
+        viewport,
+        item_protection::F4_PROTECT_BTN_GEOM,
+        item_protection::f4_protection_button_label(enabled),
+        active,
+    );
+}
+
+fn hit_f4_control_button(shell: &DawnUiShell, cursor: PointI, geom: (i32, i32, i32, i32)) -> bool {
     let Some(screen) = shell
         .screens()
         .iter()
@@ -3569,8 +3719,16 @@ fn hit_f4_sort_button(shell: &DawnUiShell, cursor: PointI) -> bool {
     let Some((root, panel_clip)) = panel_clip_rect(screen, shell.viewport()) else {
         return false;
     };
-    let (_, scissor) = f4_sort_clipped_rect(root, panel_clip, F4_SORT_BTN_GEOM);
+    let (_, scissor) = f4_sort_clipped_rect(root, panel_clip, geom);
     !scissor.is_empty() && scissor.contains(cursor)
+}
+
+fn hit_f4_sort_button(shell: &DawnUiShell, cursor: PointI) -> bool {
+    hit_f4_control_button(shell, cursor, F4_SORT_BTN_GEOM)
+}
+
+fn hit_f4_protect_button(shell: &DawnUiShell, cursor: PointI) -> bool {
+    hit_f4_control_button(shell, cursor, item_protection::F4_PROTECT_BTN_GEOM)
 }
 
 fn draw_f4_sort_confirm_modal(screen: &OpenScreen, part: &mut DrawList, viewport: (i32, i32)) {
@@ -3986,6 +4144,7 @@ fn close_shop_with_f4(shell: &mut DawnUiShell, world: &mut WorldItems) {
     let _ = close_screen_by_hash(shell, shop::SHOP_PANEL_HASH);
     if !world.session.storage_panel_view().is_open {
         let _ = close_screen_by_hash(shell, F4_SORT_CONFIRM_MODAL_HASH);
+        let _ = item_protection::close_f4_protection_modal(shell, &mut world.protect_ui);
         let _ = close_screen_by_hash(shell, F4_INVENTORY_HASH);
     }
     world.session.close_shop_local();

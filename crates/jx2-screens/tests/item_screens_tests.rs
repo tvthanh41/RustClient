@@ -3,12 +3,15 @@ use std::sync::Arc;
 
 use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
-use jx2_app::GameSession;
+use jx2_app::{
+    GameSession, ItemProtectionError, ItemProtectionOp, ItemProtectionOutcome,
+    ItemProtectionRequest,
+};
 use jx2_item::{EquipRequirements, ItemKey, ROOM_BAG, ROOM_EQUIP, ROOM_STORAGE, ROOM_SWAP_SCRATCH};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
-    ItemGridCoord, ProtocolDispatcher, S2cItemMoved, S2cItemSync, S2cNpcTagValueSync,
-    S2cOpenStoreBoxSync, ServerPacket,
+    C2sItemLockOp, ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemMoved, S2cItemSync,
+    S2cNpcTagValueSync, S2cOpenStoreBoxSync, ServerPacket,
 };
 use jx2_screens::host::{world_item_layouts, ScreenHost};
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
@@ -985,5 +988,629 @@ fn f4_sort_waits_for_authoritative_placements() {
         .iter()
         .any(|s| s.hash == F4_SORT_CONFIRM_MODAL_HASH));
     assert!(!modal_host.world_session_mut().unwrap().is_bag_sort_active());
+    assert!(encode_outbound(&mut modal_host).is_empty());
+}
+
+fn type_ascii_chars(host: &mut ScreenHost, text: &str, now_ms: &mut u32, metrics: &FixedMetrics) {
+    for ch in text.chars() {
+        let _ = host.handle_input(&InputEvent::CharReceived(ch), *now_ms, metrics);
+        *now_ms += 5;
+    }
+}
+
+fn expected_lock_op_frame(op: u8, md5_hex: &[u8; 32]) -> Vec<u8> {
+    let mut frame = vec![0u8; 130];
+    frame[0] = 0x54;
+    frame[1] = op;
+    frame[2..34].copy_from_slice(md5_hex);
+    frame
+}
+
+fn modal_edit_center(host: &ScreenHost, modal_hash: u32, name: &str) -> (f32, f32) {
+    let modal = host
+        .shell()
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| s.hash == modal_hash)
+        .expect("modal must be open");
+    let id = modal.tree.find(name).expect("edit widget must exist");
+    let center = modal.tree.widget(id).unwrap().absolute.center();
+    (center.x as f32, center.y as f32)
+}
+
+fn modal_edit_value(host: &ScreenHost, modal_hash: u32, name: &str) -> String {
+    let modal = host
+        .shell()
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| s.hash == modal_hash)
+        .expect("modal must be open");
+    let id = modal.tree.find(name).expect("edit widget must exist");
+    modal.edit_value(id)
+}
+
+fn modal_edit_state_text(host: &ScreenHost, modal_hash: u32) -> String {
+    let modal = host
+        .shell()
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| s.hash == modal_hash)
+        .expect("modal must be open");
+    modal.edits().state().text()
+}
+
+fn assert_no_text_committed(res: &jx2_ui::ShellResult, context: &str) {
+    assert!(
+        !res.actions
+            .iter()
+            .any(|action| matches!(action, jx2_ui::UiAction::TextCommitted { .. })),
+        "{context}: must not leak protection password via TextCommitted: {:?}",
+        res.actions
+    );
+}
+
+fn click_point_checked(
+    host: &mut ScreenHost,
+    pt: (f32, f32),
+    now_ms: u32,
+    metrics: &FixedMetrics,
+    context: &str,
+) {
+    let down_res = host.handle_input(&left_down(pt.0, pt.1), now_ms, metrics);
+    assert_no_text_committed(&down_res, context);
+    let up_res = host.handle_input(&left_up(pt.0, pt.1), now_ms + 5, metrics);
+    assert_no_text_committed(&up_res, context);
+}
+
+#[test]
+fn f4_protection_actions_wait_for_server_result() {
+    const F4_PROTECTION_MODAL_HASH: u32 = 0x4A58_3526;
+    const MD5_OK: &[u8; 32] = b"E10ADC3949BA59ABBE56E057F20F883E";
+    const MD5_BAD: &[u8; 32] = b"52C69E3A57331081823331C4E69D3F2E";
+
+    let vfs = item_vfs();
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut host = world_host(&vfs);
+
+    let f4_res = host.handle_input(&key_down(KeyCode::F4), 10, &metrics);
+    assert_eq!(f4_res.opened, Some(F4_INVENTORY_HASH));
+
+    let has_text = |host: &ScreenHost, now_ms: u32, expected: &str| -> bool {
+        host.draw_list(now_ms, &metrics)
+            .texts()
+            .any(|t| t.text.as_ref() == expected)
+    };
+    let protection_indicator = |host: &ScreenHost, now_ms: u32| -> Option<String> {
+        host.draw_list(now_ms, &metrics)
+            .texts()
+            .find(|t| t.text.as_ref() == "Protection on" || t.text.as_ref() == "Protection off")
+            .map(|t| t.text.to_string())
+    };
+    let modal_open = |host: &ScreenHost| -> bool {
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == F4_PROTECTION_MODAL_HASH)
+    };
+
+    // Initial unconfigured state: indicator hidden, button shows "Lock".
+    assert_eq!(protection_indicator(&host, 20), None);
+    assert!(has_text(&host, 20, "Lock"));
+
+    // 1. Open F4 unconfigured -> Lock modal opens with 0 outbound packets;
+    //    local validation failures (short password, confirm mismatch) emit 0 packets;
+    //    Cancel and Escape clear edits and emit 0 packets.
+    let lock_pt = find_drawn_text_center(&host, 20, &metrics, "Lock");
+    click_point(&mut host, lock_pt, 30, &metrics);
+    assert!(modal_open(&host));
+    assert!(encode_outbound(&mut host).is_empty());
+
+    // Over-long password rejected at session boundary with 0 packets.
+    assert_eq!(
+        host.world_session_mut()
+            .unwrap()
+            .request_item_protection(ItemProtectionRequest::Unlock {
+                password: "123456789",
+            }),
+        Err(ItemProtectionError::InvalidPasswordLength)
+    );
+    assert!(encode_outbound(&mut host).is_empty());
+
+    // Short password ("12") in Lock mode -> local error, modal stays open, 0 packets.
+    let mut now_ms = 40;
+    let pw_pt = modal_edit_center(&host, F4_PROTECTION_MODAL_HASH, "InputProtectPassword");
+    let cfg_pt = modal_edit_center(&host, F4_PROTECTION_MODAL_HASH, "InputProtectConfirm");
+    click_point_checked(&mut host, pw_pt, now_ms, &metrics, "focus password");
+    now_ms += 10;
+    type_ascii_chars(&mut host, "12", &mut now_ms, &metrics);
+    let enter_pw_res = host.handle_input(&key_down(KeyCode::Enter), now_ms, &metrics);
+    assert_no_text_committed(&enter_pw_res, "Enter in InputProtectPassword");
+    now_ms += 5;
+    click_point_checked(
+        &mut host,
+        cfg_pt,
+        now_ms,
+        &metrics,
+        "field switch to confirm",
+    );
+    now_ms += 10;
+    type_ascii_chars(&mut host, "12", &mut now_ms, &metrics);
+    let enter_cfg_res = host.handle_input(&key_down(KeyCode::Enter), now_ms, &metrics);
+    assert_no_text_committed(&enter_cfg_res, "Enter in InputProtectConfirm");
+    now_ms += 5;
+    let confirm_pt = find_drawn_text_center(&host, now_ms, &metrics, "Confirm");
+    click_point_checked(&mut host, confirm_pt, now_ms + 5, &metrics, "Confirm error");
+    now_ms += 20;
+    assert!(modal_open(&host));
+    assert!(encode_outbound(&mut host).is_empty());
+    assert!(has_text(&host, now_ms, "Password must be 3 to 8 bytes"));
+
+    // Cancel clears edits and closes modal with 0 packets.
+    click_point_checked(&mut host, pw_pt, now_ms, &metrics, "refocus before Cancel");
+    now_ms += 10;
+    let cancel_pt = find_drawn_text_center(&host, now_ms, &metrics, "Cancel");
+    click_point_checked(&mut host, cancel_pt, now_ms + 5, &metrics, "Cancel");
+    now_ms += 20;
+    assert!(!modal_open(&host));
+    assert!(encode_outbound(&mut host).is_empty());
+
+    // Reopen, test Confirm mismatch ("123456" / "654321"), then Escape clears edits & closes with 0 packets.
+    click_point(&mut host, lock_pt, now_ms, &metrics);
+    now_ms += 20;
+    assert!(modal_open(&host));
+    assert_eq!(
+        modal_edit_value(&host, F4_PROTECTION_MODAL_HASH, "InputProtectPassword"),
+        ""
+    );
+    assert_eq!(
+        modal_edit_value(&host, F4_PROTECTION_MODAL_HASH, "InputProtectConfirm"),
+        ""
+    );
+    click_point_checked(
+        &mut host,
+        pw_pt,
+        now_ms,
+        &metrics,
+        "focus password mismatch",
+    );
+    now_ms += 10;
+    type_ascii_chars(&mut host, "123456", &mut now_ms, &metrics);
+    click_point_checked(&mut host, cfg_pt, now_ms, &metrics, "field switch mismatch");
+    now_ms += 10;
+    type_ascii_chars(&mut host, "654321", &mut now_ms, &metrics);
+    // Password=1 masks drawn text.
+    assert!(!has_text(&host, now_ms, "123456"));
+    assert!(!has_text(&host, now_ms, "654321"));
+    click_point_checked(
+        &mut host,
+        confirm_pt,
+        now_ms + 5,
+        &metrics,
+        "Confirm mismatch",
+    );
+    now_ms += 20;
+    assert!(modal_open(&host));
+    assert!(encode_outbound(&mut host).is_empty());
+    assert!(has_text(&host, now_ms, "Passwords do not match"));
+
+    // Refocus confirm edit and press Escape directly -> closes in one Escape with 0 packets.
+    click_point_checked(&mut host, cfg_pt, now_ms, &metrics, "refocus before Escape");
+    now_ms += 10;
+    let esc_res = host.handle_input(&key_down(KeyCode::Escape), now_ms, &metrics);
+    assert_no_text_committed(&esc_res, "Escape");
+    now_ms += 10;
+    assert_eq!(esc_res.closed, Some(F4_PROTECTION_MODAL_HASH));
+    assert!(!modal_open(&host));
+    assert!(encode_outbound(&mut host).is_empty());
+
+    // 2. Reopen in Lock mode, type "123456" + "123456", click Confirm -> exact 130-byte C2S 0x54 op=0x01,
+    //    edits cleared immediately, duplicate Confirm emits 0 extra packets.
+    click_point(&mut host, lock_pt, now_ms, &metrics);
+    now_ms += 20;
+    assert_eq!(
+        modal_edit_value(&host, F4_PROTECTION_MODAL_HASH, "InputProtectPassword"),
+        ""
+    );
+    assert_eq!(
+        modal_edit_value(&host, F4_PROTECTION_MODAL_HASH, "InputProtectConfirm"),
+        ""
+    );
+    click_point_checked(&mut host, pw_pt, now_ms, &metrics, "focus password lock");
+    now_ms += 10;
+    type_ascii_chars(&mut host, "123456", &mut now_ms, &metrics);
+    click_point_checked(&mut host, cfg_pt, now_ms, &metrics, "field switch lock");
+    now_ms += 10;
+    type_ascii_chars(&mut host, "123456", &mut now_ms, &metrics);
+    click_point_checked(&mut host, confirm_pt, now_ms + 5, &metrics, "Confirm lock");
+    now_ms += 20;
+
+    let frames = encode_outbound(&mut host);
+    assert_eq!(frames, vec![expected_lock_op_frame(0x01, MD5_OK)]);
+    assert_eq!(
+        modal_edit_value(&host, F4_PROTECTION_MODAL_HASH, "InputProtectPassword"),
+        ""
+    );
+    assert_eq!(
+        modal_edit_value(&host, F4_PROTECTION_MODAL_HASH, "InputProtectConfirm"),
+        ""
+    );
+    assert!(
+        modal_edit_state_text(&host, F4_PROTECTION_MODAL_HASH).is_empty(),
+        "EditInteraction::state must be empty after Lock submit"
+    );
+    assert_eq!(
+        host.world_session_mut().unwrap().pending_item_protection(),
+        Some(ItemProtectionOp::Enable)
+    );
+    assert!(has_text(&host, now_ms, "Request pending..."));
+
+    // Verify Debug redacts both 64-byte fields on C2sItemLockOp.
+    let decoded = ProtocolDispatcher::new().decode_c2s(&frames[0]).unwrap();
+    let ClientPacket::ItemLockOp(ref lock_pkt) = decoded else {
+        panic!("expected ClientPacket::ItemLockOp, got {decoded:?}");
+    };
+    assert_eq!(lock_pkt.operation, C2sItemLockOp::OP_SET_PASSWORD);
+    let dbg = format!("{lock_pkt:?}");
+    assert!(
+        dbg.contains("<redacted>"),
+        "Debug must redact fields: {dbg}"
+    );
+    assert!(
+        !dbg.contains("E10ADC") && !dbg.contains("69, 49"),
+        "Debug must not leak field bytes: {dbg}"
+    );
+
+    // Duplicate Confirm while pending emits 0 extra packets.
+    click_point(&mut host, confirm_pt, now_ms + 5, &metrics);
+    now_ms += 20;
+    assert!(encode_outbound(&mut host).is_empty());
+    assert_eq!(
+        host.world_session_mut().unwrap().pending_item_protection(),
+        Some(ItemProtectionOp::Enable)
+    );
+
+    // 3. Feed auxiliary kind=8 (retries=10): keeps Enable pending; duplicate Confirm still 0 packets.
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&[0x32, 0x2b, 0x08, 0x00, 0x0a, 0x00]));
+    {
+        let session = host.world_session_mut().unwrap();
+        assert_eq!(session.item_protection_retries(), Some(10));
+        assert_eq!(
+            session.pending_item_protection(),
+            Some(ItemProtectionOp::Enable)
+        );
+    }
+    click_point(&mut host, confirm_pt, now_ms + 5, &metrics);
+    now_ms += 20;
+    assert!(encode_outbound(&mut host).is_empty());
+
+    // Feed kind=1, result=1 -> enabled=Some(true), "Protection on" visible, pending cleared, outcome shown.
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&[0x32, 0x2b, 0x01, 0x00, 0x01, 0x00]));
+    {
+        let session = host.world_session_mut().unwrap();
+        assert_eq!(session.item_protection_enabled(), Some(true));
+        assert!(!session.item_protection_unlocked());
+        assert_eq!(session.pending_item_protection(), None);
+        assert_eq!(
+            session.last_item_protection_outcome(),
+            Some(ItemProtectionOutcome::Enabled)
+        );
+    }
+    assert_eq!(
+        protection_indicator(&host, now_ms).as_deref(),
+        Some("Protection on")
+    );
+    assert!(has_text(&host, now_ms, "Protection enabled"));
+
+    // Close modal via Escape before testing Unlock mode & already-configured rejection.
+    let _ = host.handle_input(&key_down(KeyCode::Escape), now_ms, &metrics);
+    now_ms += 20;
+    assert!(!modal_open(&host));
+    assert!(has_text(&host, now_ms, "Unlock"));
+
+    // Also test Lock-rejected (already configured) at session boundary: enabled stays Some(true), unlocked=false.
+    assert_eq!(
+        host.world_session_mut()
+            .unwrap()
+            .request_item_protection(ItemProtectionRequest::Enable {
+                password: "123456",
+                confirm_password: "123456",
+            }),
+        Ok(())
+    );
+    assert_eq!(
+        encode_outbound(&mut host),
+        vec![expected_lock_op_frame(0x01, MD5_OK)]
+    );
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&[0x32, 0x2b, 0x01, 0x00, 0x00, 0x00]));
+    {
+        let session = host.world_session_mut().unwrap();
+        assert_eq!(session.item_protection_enabled(), Some(true));
+        assert!(!session.item_protection_unlocked());
+        assert_eq!(session.pending_item_protection(), None);
+        assert_eq!(
+            session.last_item_protection_outcome(),
+            Some(ItemProtectionOutcome::AlreadyConfigured)
+        );
+    }
+
+    // 4. Reopen in Unlock mode -> submit wrong password "999999" -> exact C2S 0x54 op=0x06 MD5_BAD;
+    //    feed [0x32, 0x2b, 0x06, 0x00, 0x00, 0x00] -> unlocked=false, retries=Some(9), retry allowed.
+    let unlock_pt = find_drawn_text_center(&host, now_ms, &metrics, "Unlock");
+    click_point(&mut host, unlock_pt, now_ms + 5, &metrics);
+    now_ms += 20;
+    assert!(modal_open(&host));
+    assert!(!has_text(&host, now_ms, "Confirm:"));
+    assert!(encode_outbound(&mut host).is_empty());
+
+    click_point_checked(
+        &mut host,
+        pw_pt,
+        now_ms,
+        &metrics,
+        "focus password unlock bad",
+    );
+    now_ms += 10;
+    type_ascii_chars(&mut host, "999999", &mut now_ms, &metrics);
+    click_point_checked(
+        &mut host,
+        confirm_pt,
+        now_ms + 5,
+        &metrics,
+        "Confirm unlock bad",
+    );
+    now_ms += 20;
+    assert_eq!(
+        encode_outbound(&mut host),
+        vec![expected_lock_op_frame(0x06, MD5_BAD)]
+    );
+    assert_eq!(
+        modal_edit_value(&host, F4_PROTECTION_MODAL_HASH, "InputProtectPassword"),
+        ""
+    );
+    assert!(
+        modal_edit_state_text(&host, F4_PROTECTION_MODAL_HASH).is_empty(),
+        "EditInteraction::state must be empty after Unlock submit"
+    );
+
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&[0x32, 0x2b, 0x06, 0x00, 0x00, 0x00]));
+    {
+        let session = host.world_session_mut().unwrap();
+        assert_eq!(session.item_protection_enabled(), Some(true));
+        assert!(!session.item_protection_unlocked());
+        assert_eq!(session.item_protection_retries(), Some(9));
+        assert_eq!(session.pending_item_protection(), None);
+        assert_eq!(
+            session.last_item_protection_outcome(),
+            Some(ItemProtectionOutcome::WrongPassword {
+                remaining_retries: Some(9),
+            })
+        );
+    }
+    assert!(has_text(&host, now_ms, "Wrong password (9 retries left)"));
+
+    // 5. Submit correct password "123456" in Unlock mode -> exact C2S 0x54 op=0x06 MD5_OK;
+    //    feed [0x32, 0x2b, 0x06, 0x00, 0x01, 0x00] -> enabled=Some(true), unlocked=true, outcome shown.
+    click_point(&mut host, pw_pt, now_ms, &metrics);
+    now_ms += 10;
+    type_ascii_chars(&mut host, "123456", &mut now_ms, &metrics);
+    click_point(&mut host, confirm_pt, now_ms + 5, &metrics);
+    now_ms += 20;
+    assert_eq!(
+        encode_outbound(&mut host),
+        vec![expected_lock_op_frame(0x06, MD5_OK)]
+    );
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&[0x32, 0x2b, 0x06, 0x00, 0x01, 0x00]));
+    {
+        let session = host.world_session_mut().unwrap();
+        assert_eq!(session.item_protection_enabled(), Some(true));
+        assert!(session.item_protection_unlocked());
+        assert_eq!(session.pending_item_protection(), None);
+        assert_eq!(
+            session.last_item_protection_outcome(),
+            Some(ItemProtectionOutcome::Unlocked)
+        );
+    }
+    assert_eq!(
+        protection_indicator(&host, now_ms).as_deref(),
+        Some("Protection on")
+    );
+    assert!(has_text(&host, now_ms, "Session unlocked"));
+
+    // 6. Verify retry-limit-exceeded (0x06, 0x02) from retries=1 -> retries=Some(0), outcome shown.
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&[0x32, 0x2b, 0x08, 0x00, 0x01, 0x00]));
+    click_point(&mut host, pw_pt, now_ms, &metrics);
+    now_ms += 10;
+    type_ascii_chars(&mut host, "999999", &mut now_ms, &metrics);
+    click_point(&mut host, confirm_pt, now_ms + 5, &metrics);
+    now_ms += 20;
+    assert_eq!(
+        encode_outbound(&mut host),
+        vec![expected_lock_op_frame(0x06, MD5_BAD)]
+    );
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&[0x32, 0x2b, 0x06, 0x00, 0x02, 0x00]));
+    {
+        let session = host.world_session_mut().unwrap();
+        assert_eq!(session.item_protection_enabled(), Some(true));
+        assert!(!session.item_protection_unlocked());
+        assert_eq!(session.item_protection_retries(), Some(0));
+        assert_eq!(session.pending_item_protection(), None);
+        assert_eq!(
+            session.last_item_protection_outcome(),
+            Some(ItemProtectionOutcome::RetryLimitExceeded)
+        );
+    }
+    assert!(has_text(&host, now_ms, "Retry limit exceeded"));
+
+    // 7. Initial login sync fixture (configured): (0, 1) then (8, 10) -> (Some(true), false, Some(10)).
+    let mut login_host = world_host(&vfs);
+    let _ = login_host.handle_input(&key_down(KeyCode::F4), 10, &metrics);
+    assert!(login_host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&[0x32, 0x2b, 0x00, 0x00, 0x01, 0x00]));
+    assert!(login_host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&[0x32, 0x2b, 0x08, 0x00, 0x0a, 0x00]));
+    {
+        let session = login_host.world_session_mut().unwrap();
+        assert_eq!(session.item_protection_enabled(), Some(true));
+        assert!(!session.item_protection_unlocked());
+        assert_eq!(session.item_protection_retries(), Some(10));
+    }
+    assert_eq!(
+        protection_indicator(&login_host, 20).as_deref(),
+        Some("Protection on")
+    );
+    assert!(has_text(&login_host, 20, "Unlock"));
+
+    // 8. Type into modal, queue ItemLockOp, then feed ItemSessionReset (0x32/0x20) ->
+    //    protection status/unlocked/retries/pending reset, queued ItemLockOp discarded, modal edits cleared.
+    let _ = host.handle_input(&key_down(KeyCode::Escape), now_ms, &metrics);
+    now_ms += 20;
+    // Queue an op, then reset session before draining outbound packets; also open modal with typed text.
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&[0x32, 0x2b, 0x00, 0x00, 0x00, 0x00]));
+    let lock_pt_after_reset = find_drawn_text_center(&host, now_ms, &metrics, "Lock");
+    click_point(&mut host, lock_pt_after_reset, now_ms + 5, &metrics);
+    now_ms += 20;
+    click_point(&mut host, pw_pt, now_ms, &metrics);
+    now_ms += 10;
+    type_ascii_chars(&mut host, "123456", &mut now_ms, &metrics);
+    click_point(&mut host, cfg_pt, now_ms, &metrics);
+    now_ms += 10;
+    type_ascii_chars(&mut host, "123456", &mut now_ms, &metrics);
+    click_point(&mut host, confirm_pt, now_ms + 5, &metrics);
+    now_ms += 20;
+    // Also type residual draft before reset arrives.
+    click_point(&mut host, pw_pt, now_ms, &metrics);
+    now_ms += 10;
+    type_ascii_chars(&mut host, "999", &mut now_ms, &metrics);
+
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&[0x32, 0x20, 0x00, 0x00, 0x00, 0x00]));
+    host.tick(now_ms + 10);
+    {
+        let session = host.world_session_mut().unwrap();
+        assert_eq!(session.item_protection_enabled(), None);
+        assert!(!session.item_protection_unlocked());
+        assert_eq!(session.item_protection_retries(), None);
+        assert_eq!(session.pending_item_protection(), None);
+        assert_eq!(session.last_item_protection_outcome(), None);
+    }
+    assert!(encode_outbound(&mut host).is_empty());
+    assert_eq!(protection_indicator(&host, now_ms + 20), None);
+    assert!(!modal_open(&host));
+
+    // Reopening after reset has empty fields and Lock mode.
+    let reopen_lock_pt = find_drawn_text_center(&host, now_ms + 20, &metrics, "Lock");
+    click_point(&mut host, reopen_lock_pt, now_ms + 25, &metrics);
+    now_ms += 30;
+    assert!(modal_open(&host));
+    assert_eq!(
+        modal_edit_value(&host, F4_PROTECTION_MODAL_HASH, "InputProtectPassword"),
+        ""
+    );
+    assert_eq!(
+        modal_edit_value(&host, F4_PROTECTION_MODAL_HASH, "InputProtectConfirm"),
+        ""
+    );
+    assert!(encode_outbound(&mut host).is_empty());
+
+    // 9. Owner change (PlayerNormalSync with a new player_id) closes and clears open protection modal.
+    let esc_before_owner = host.handle_input(&key_down(KeyCode::Escape), now_ms, &metrics);
+    assert_no_text_committed(&esc_before_owner, "Escape before owner change");
+    now_ms += 10;
+    assert!(!modal_open(&host));
+
+    feed_player_normal_sync(&mut host, 1001, 50, u8::from(RoleSex::Male), 1);
+    host.tick(now_ms);
+    now_ms += 10;
+
+    click_point(&mut host, reopen_lock_pt, now_ms, &metrics);
+    now_ms += 10;
+    assert!(modal_open(&host));
+    click_point_checked(&mut host, pw_pt, now_ms, &metrics, "owner pw");
+    now_ms += 10;
+    type_ascii_chars(&mut host, "123456", &mut now_ms, &metrics);
+    click_point_checked(&mut host, cfg_pt, now_ms, &metrics, "owner cfg");
+    now_ms += 10;
+    type_ascii_chars(&mut host, "123456", &mut now_ms, &metrics);
+    assert_eq!(
+        modal_edit_value(&host, F4_PROTECTION_MODAL_HASH, "InputProtectPassword"),
+        "123456"
+    );
+    assert_eq!(
+        modal_edit_value(&host, F4_PROTECTION_MODAL_HASH, "InputProtectConfirm"),
+        "123456"
+    );
+
+    feed_player_normal_sync(&mut host, 1002, 50, u8::from(RoleSex::Male), 1);
+    host.tick(now_ms);
+    now_ms += 10;
+    assert!(
+        !modal_open(&host),
+        "owner change must close open protection modal"
+    );
+    assert!(encode_outbound(&mut host).is_empty());
+
+    click_point(&mut host, reopen_lock_pt, now_ms, &metrics);
+    assert!(modal_open(&host));
+    assert_eq!(
+        modal_edit_value(&host, F4_PROTECTION_MODAL_HASH, "InputProtectPassword"),
+        ""
+    );
+    assert_eq!(
+        modal_edit_value(&host, F4_PROTECTION_MODAL_HASH, "InputProtectConfirm"),
+        ""
+    );
+    assert!(
+        modal_edit_state_text(&host, F4_PROTECTION_MODAL_HASH).is_empty(),
+        "EditInteraction::state must be empty after owner change"
+    );
+
+    // 10. Modal above F4 blocks clicking F4 protection button.
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+    let mut modal_shell = DawnUiShell::new(
+        LayoutLoader::from_docs(world_item_layouts()),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(modal_shell.open(F4_INVENTORY_HASH));
+    assert!(modal_shell.open_modal(SYSTEM_MENU_HASH));
+    let mut modal_host = ScreenHost::new(VIEWPORT, modal_shell);
+    modal_host
+        .attach_world_items(GameSession::new(sim), &vfs, None)
+        .expect("attach_world_items should succeed");
+    click_point(&mut modal_host, reopen_lock_pt, 10, &metrics);
+    assert!(!modal_open(&modal_host));
     assert!(encode_outbound(&mut modal_host).is_empty());
 }

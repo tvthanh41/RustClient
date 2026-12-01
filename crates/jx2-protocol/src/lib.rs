@@ -48,16 +48,17 @@ pub use game_login::{
     GAME_LOGIN_OFFSET_PLAYER_INDEX, GAME_LOGIN_OFFSET_TOKEN, GAME_LOGIN_OPCODE,
 };
 pub use item::{
-    box_password_md5_hex, encode_box_password_slot, C2sBoxOperation, C2sExchangeMoney,
-    C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sRepairItem, C2sSellItem, C2sSeparateItem, C2sStallBuy,
-    C2sStallMarkPrice, C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall,
-    C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem,
-    C2sTradeReplyStart, C2sTradeStateChange, ItemGridCoord, S2cBagSilverSync, S2cBoxOperationSync,
-    S2cExchangeMoney, S2cIdentifyItemSync, S2cItemCountSync, S2cItemDurabilitySync,
-    S2cItemMoveRejected, S2cItemMoved, S2cItemRemove, S2cItemSessionReset, S2cItemSync,
-    S2cOpenSaleSync, S2cOpenStoreBoxSync, S2cOpenUiSync, S2cQuickBarSync, S2cStallAdvSync,
-    S2cStallRestoreSync, S2cStorageSilverSync, S2cSystemMessageId, S2cTradeApplySync,
-    S2cTradeMoneySync, S2cTradeStartSync, S2cTradeStateSync, StallItemPrice,
+    box_password_md5_hex, encode_box_password_slot, encode_item_lock_password_slot,
+    C2sBoxOperation, C2sExchangeMoney, C2sItemLockOp, C2sPlayerBuyCmd, C2sPlayerMoveItem,
+    C2sRepairItem, C2sSellItem, C2sSeparateItem, C2sStallBuy, C2sStallMarkPrice,
+    C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall, C2sTradeApplyStart, C2sTradeCmd,
+    C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange,
+    ItemGridCoord, S2cBagSilverSync, S2cBoxOperationSync, S2cExchangeMoney, S2cIdentifyItemSync,
+    S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoveRejected, S2cItemMoved, S2cItemRemove,
+    S2cItemSessionReset, S2cItemSync, S2cOpenSaleSync, S2cOpenStoreBoxSync, S2cOpenUiSync,
+    S2cQuickBarSync, S2cStallAdvSync, S2cStallRestoreSync, S2cStorageSilverSync,
+    S2cSystemMessageId, S2cTradeApplySync, S2cTradeMoneySync, S2cTradeStartSync, S2cTradeStateSync,
+    StallItemPrice,
 };
 pub use npc::{
     initial_doing_from_state_byte, C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNpcRequest,

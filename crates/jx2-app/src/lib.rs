@@ -19,8 +19,9 @@ pub use combat_input::{
     SKILL_SHORTCUT_SLOTS,
 };
 pub use game_session::{
-    CombatInputOutcome, GameSession, ItemSessionSetupError, LocalCharacterDamage,
-    LocalStatAllocationState, MAX_VISUAL_FRAME_DELTA_MS,
+    CombatInputOutcome, GameSession, ItemProtectionError, ItemProtectionOp, ItemProtectionOutcome,
+    ItemProtectionRequest, ItemSessionSetupError, LocalCharacterDamage, LocalStatAllocationState,
+    MAX_VISUAL_FRAME_DELTA_MS,
 };
 pub use shop::{
     scale_shop_silver_price, MerchantShopItemView, MerchantShopState, MerchantShopView, ShopError,
