@@ -237,3 +237,82 @@ objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-addre
 objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x00a24960 --stop-address=0x00a24c35 $server
 objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x00a253e4 --stop-address=0x00a25b40 $server
 ```
+
+## Addendum (2026-12-01 — U-1 resolution)
+
+Static disassembly of `z_unpacked.exe` (`19,681,280` bytes, SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`, `file_offset = VA - 0x00400000`) and `SO2GameSvrD_unpacked.bin` (`25,399,296` bytes, SHA-256 `ca9fb6ec6fd71f004840f4d5ca6d68518dc3796bb737e5621044ad6c3a9ae224`, `file_offset = VA - 0x00400000`) resolves `U-1` completely (Confidence: **observed** for all client/server instructions, vtables, jump tables, string bytes, and packet layouts; **derived** for Rust `ItemScreenController`/`GameSession` scope alignment):
+
+1. **Neutral F4 matrix gesture (`WM_RBUTTONUP` `0x205` -> `0x513` -> `KUiItem::OnUseItem` `0x006c0360`) and B1 anchor refinement:**
+   - `KUiItem` constructor (`0x006c2780`, `file 0x2c2780`) constructs `ItemBox` at `KUiItem+0x435c` via `KWndObjectMatrix::KWndObjectMatrix` (`0x00691f40`, `file 0x291f40`, vtable `0x0088ff6c`), whose `WndProc` (`vtable+0x10`) is **`0x00693ef0`** (`file 0x293ef0`, jump table `0x006942f4` for `0x200..=0x205`). The `0x00693690` handler cited in B1 is `KWndObjectBox::WndProc` (single-slot boxes); both share the same `0x205 -> 0x513` notification pattern.
+   - In `KWndObjectMatrix::WndProc` (`0x0069406c..0x00694110`, `file 0x29406c..0x294110`), **`WM_RBUTTONUP` (`0x205`)** calls `GetItemAtPoint(x, y)` (`0x00692b60`):
+     - **Occupied cell (`idx >= 0`, `0x0069409d..0x006940f0`):** copies the 24-byte `KUiDraggedObject` to stack and calls `parent->WndProc(0x513, &obj, this)` (`WND_N_RIGHT_CLICK_ITEM`).
+     - **Empty cell (`idx < 0`, `0x006940f3..0x00694110`):** forwards `parent->WndProc(0x205, wParam, lParam)` to `KUiItem::WndProc` (`0x006c38b0..0x006c391c`, `file 0x2c38b0..0x2c391c`), which only clears active special cursor modes (`0x40000000` / `0xbc3a00` / `this+0x4510`) and emits **no C2S packet**.
+   - In `KUiItem::WndProc` (`0x006c3730`), the `0x513` branch (`0x006c3e27..0x006c419d`, `file 0x2c3e27..0x2c419d`) gates neutral bag use in order:
+     - Special UI cursor modes (`g_UiBase::GetStatus()` `0x0062bc20` testing `0x200 | 0x800000 | 0x2000000 | 0x1000000 | 0x4000000`, `0x006c3e27..0x006c3e8f`) cancel/dispatch those modes at `0x006c4005`.
+     - `Shift` held (`GetAsyncKeyState(0x10) & 0x8000`, `0x006c3e90..0x006c3ee6`) routes to link/split (`0x006c0980`) or shop-mode (`0x006c4153`).
+     - Open companion panels (`0x00623930` / `0x00623990` / `0x006fd800`, `0x006c3ee7..0x006c3f88`) route to room `0x18` (`0x006c07d0`) or room `0x0c` (`0x006c0710`, `OperationRequest(0x0b)`).
+     - **Neutral F4 bag (`0x006c3f89..0x006c3f97`):** calls `g_UiBase::IsOperationEnable(2)` (`0x0062beb0` -> jump table `0x0062bf50[2]` = `0x0062bee9`: returns `1` iff `GetStatus() == 0`, i.e., `UIS_S_IDLE`). When enabled, jumps to `0x006c4153`: `push 1; push edi; call 0x006c0360` (`KUiItem::OnUseItem(pObj, bRightClick=1)`).
+   - Inside `KUiItem::OnUseItem` (`0x006c0360..0x006c05c1`, `file 0x2c0360..0x2c05c1`), with `bRightClick == 1` (`0x006c0439`):
+     - Packs `KUiObjAtRegion` (`uGenre`, `uId`, `DataX`, `DataY + page_offset`, `DataW`, `DataH`, `eContainer = 5` = `UOC_ITEM_TAKE_WITH`).
+     - Tests `g_UiBase::GetStatus() & 0x6` (`0x006c043e..0x006c0445`):
+       - **Nonzero (shop Sell/Repair mode, `0x006c0511..0x006c05a8`):** checks `GetGameData(0x4d)` + Shift, else invokes `CoreShell::OperationRequest(0x25, &obj, 0)` (`0x00418a6a -> 0x00508540` = **`C2S 0x26/0x04` `C2sSellItem`** `[0x26, 0x04, item_id:u32 LE]`).
+       - **Zero (neutral bag, `0x006c044b..0x006c050e`):** confirms `IsOperationEnable(2) != 0`, queries `CoreShell::GetGameData(0x7d, &obj, 5)` (`0x0040eb70` -> `0x00413397` -> `0x00504710`: returns `1` only for bind-on-equip items with `(KItem+0xc14 & 0x8) == 0 && (KItem+0xc14 & 0x4) != 0`, opening the TCVN3 prompt `"Vật phẩm này được trang bị xong sẽ bị khóa, Xác định có muốn trang bị không??"` at `0x009a6ba8`, whose confirm callback `0x006c3a7c` re-enters `0x006c0360`). For ordinary consumables (`GetGameData(0x7d) == 0`), calls **`CoreShell::OperationRequest(0x16, &obj, 5)`** at `0x006c04f6..0x006c050a`.
+
+2. **CoreShell `OperationRequest(0x16)` -> `KItemList::UseItem` -> exact C2S wire bytes (`C2S 0x26/0x02`):**
+   - `ICoreShell` vtable is at `0x00860d84` (`vtable+0x08 = 0x0040eb70` `GetGameData`, `vtable+0x0c = 0x00417780` `OperationRequest`, jump table `0x0041ca88` indexed by `uOper - 1`).
+   - `OperationRequest(0x16)` (`0x0041865c..0x004187ab`, `file 0x01865c..0x0187ab`): rejects when local NPC state `[npc+0xfc]` is `5` or `6` (`0x00422660`); maps `eContainer == 5` via jump table `0x0041cde0` / byte table `0x0041cdf4[5 - 3] = 1` -> `0x0041871c` -> **`room = 2` (`ROOM_BAG`)**; requires `obj.uGenre == 5 && obj.uId > 0 && room != -1`; calls **`KItemList::UseItem(room=2, x, y)`** at **`0x004ff550`** (`file 0x0ff550`).
+   - `KItemList::UseItem` (`0x004ff550..0x004ffad5`, `file 0x0ff550..0x0ffad5`) pre-send guards:
+     - Returns `0` (no packet) if `[this+0x48] != 0` (`0x004ff5f6 -> 0x004221b0`, pending item request guard).
+     - Looks up `list_idx` at `(room, x, y)` (`0x004ff61e -> 0x00517170`); returns `0` if empty or confirmed room not in `{1, 2}` (`0x004ff656..0x004ff674`).
+     - Returns `0` if item flag `0x10` is set (`0x004ff6ad -> 0x00422750(0x10)` on `KItem+0xc14`, populated from `S2C 0x31` byte `+0x11` bit `0x80` at `0x004e68c7..0x004e68d6`).
+     - **Item-class admission (`0x004ff70d..0x004ff98a`):**
+       - Medicine (`KItem::IsMedicine` at `0x004b9900..0x004b9939`: `genre == 1 && detail <= 7`): checks cooldown/peace-battle/state `0xaf`; `detail == 5` (`0x004ff87a..0x004ff8a3`) issues local NPC command `0x14` instead of `0x26/0x02`; all other `genre == 1, detail <= 7` reach `0x004ff98b`.
+       - Non-medicine (`0x004ff92b..0x004ff98a`): reaches `0x004ff98b` only if `CanEquip(item) != 0` (`0x004fe960`), OR `[item+0xba4] != 0` (has script), OR `genre == 2` (`0x004ff953..0x004ff95b`). All other items (e.g. unequippable `genre == 0` without script, or `genre >= 3`) return `0` at `0x004ff984` with **no packet**.
+     - **Important:** `KItemList::UseItem` does **not** set `[this+0x48]` (`pending_move`), so a silent server rejection never wedges subsequent moves or uses.
+   - **Wire serializer (`0x004ff9cc -> 0x0050a870..0x0050a8cf`, `file 0x10a870..0x10a8cf`):** Fixed **6-byte `C2S 0x26` (`C2sOpcode::Notify`), subtype `0x02`**:
+     - `+0x00`: `0x26` (`u8` opcode)
+     - `+0x01`: `0x02` (`u8` sub_opcode)
+     - `+0x02`: `room` (`u8`, `0x02` for F4 `ROOM_BAG`)
+     - `+0x03`: `x` (`u8`, `0..5`)
+     - `+0x04`: `y` (`u8`, `0..12`)
+     - `+0x05`: `0x7f` (`u8` constant trailing sentinel written at `0x0050a893`)
+
+3. **Server handler (`SO2GameSvrD_unpacked.bin` `0x00664ddb`, `0x00764e3e`) and exact S2C responses / silence:**
+   - `C2S 0x26` jump table entry `0x013ab0c0 + 4*2` dispatches to **`0x00664ddb..0x00664e1d`** (`file 0x264ddb..0x264e1d`), which reads `room = [pkt+2]`, `x = [pkt+3]`, `y = [pkt+4]` (ignoring byte `+5`) and calls **`KItemList::UseItem(player+0x3a8, room, x, y)`** at **`0x00764e3e..0x00765d55`** (`file 0x364e3e..0x365d55`).
+   - Entry guards (`0x00764e97..0x007651a4`): NPC state `0xa8`/`0xc2`, `0 <= room <= 0x18`, cell lookup `0x0074401a` (empty -> return `0`), room in `{1, 2}`, item flag `0x10` (`0x004b9f1c`), item-lock check (`0x004e90ee`). Every guard failure returns `0` with **complete silence (0 S2C frames; no `S2C 0x32/0x16`)**.
+   - **Usable medicine (`genre == 1`, `0x007651f8..0x00765841`):** after cooldown/battle-peace/state `0xaf` checks and effect application:
+     - **Stack count `> 1` (`0x00765730..0x007657d2`):** decrements `[item+0x96]` by 1, updates weight, and calls `0x0064e132` (`file 0x24e132..0x24e199`), emitting **7-byte `S2C 0x3b`** (`[0x3b, item_id:u32 LE, new_count:u16 LE]` = existing `ServerPacket::ItemCountSync`).
+     - **Stack count `<= 1` (`0x007657d7..0x00765841`):** calls `KItemList::Remove` (`0x00763654`, tail `0x00763c8f..0x00763d81`, `file 0x363c8f..0x363d81`), emitting **6-byte `S2C 0x32/0x01`** (`[0x32, 0x01, item_id:u32 LE]` = existing `ServerPacket::ItemRemove`).
+   - **Non-medicine (`genre != 1`, `0x00765842..0x00765d46`):**
+     - `genre == 2` or `[item+0x574] != 0` invokes Lua `OnUse` (`0x00d6d774` / `0x004b170c`). If the item has no usable script or script declines consumption, no inventory mutation frame is emitted (**silence**).
+     - Otherwise calls `KItemList::CanEquip` (`0x00763f18` at `0x00765bd5`); if `CanEquip == 0` (unusable item), jumps to `0x00765d3f` and returns with **complete silence (0 S2C frames)**, leaving item ID, placement, and count unchanged.
+
+4. **Rust `ItemScreenController` / `GameSession` mapping (derived):**
+   - `jx2-ui` `ItemScreenController` tracks an in-progress left-button drag via `active_press: Option<PendingPress>`. On `InputEvent::MouseUp { button: MouseButton::Right, .. }`, if `active_press.is_some()` (active drag), modal/non-topmost blocks F4, `modifiers.shift` is held, or F4 is in a non-neutral mode (e.g., merchant shop Sell/Repair mode or active bag sort), the controller must **not** call `request_use_bag_item` (emitting 0 bytes while preserving `active_press` and `DawnUiShell`'s `consumed = true` for points hitting F4).
+   - Because TASK-15-22-06 excludes equip/move gestures (`Do NOT touch: QuickBar activation, equip and move gestures, and bulk use`), `GameSession::request_use_bag_item` admits bag consumables (`genre == 1 && detail <= 7 && detail != 5`) and scriptable/misc `genre == 2` items (rejecting `genre == 0` equipment, `genre >= 3`, and `series & 0x80 != 0` disabled items client-side with 0 bytes), re-reads confirmed `(ROOM_BAG, x, y)` by `item_id`, queues `C2sUseItem` (`[0x26, 0x02, 2, x, y, 0x7f]`), does not set `pending_move`, and relies on existing `ServerPacket::ItemCountSync` (`0x3b`) and `ServerPacket::ItemRemove` (`0x32/0x01`) handlers for authoritative count decrement / removal.
+
+Reproduce:
+
+```powershell
+$client = 'C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe'
+$server = 'D:/Games/Volam/Dev2021/GameServer2021/SO2GameSvrD_unpacked.bin'
+Get-FileHash -LiteralPath $client,$server
+objdump -d -M intel --start-address=0x00691f40 --stop-address=0x00691fb5 $client
+objdump -d -M intel --start-address=0x00693ef0 --stop-address=0x00694112 $client
+objdump -s --start-address=0x006942f4 --stop-address=0x0069430c $client
+objdump -d -M intel --start-address=0x006c38b0 --stop-address=0x006c391d $client
+objdump -d -M intel --start-address=0x006c3e27 --stop-address=0x006c419f $client
+objdump -d -M intel --start-address=0x006c0360 --stop-address=0x006c05c2 $client
+objdump -d -M intel --start-address=0x0062beb0 --stop-address=0x0062bf08 $client
+objdump -d -M intel --start-address=0x0041865c --stop-address=0x004187b0 $client
+objdump -s --start-address=0x0041cde0 --stop-address=0x0041ce00 $client
+objdump -d -M intel --start-address=0x004ff550 --stop-address=0x004ffad8 $client
+objdump -d -M intel --start-address=0x004b9900 --stop-address=0x004b993a $client
+objdump -d -M intel --start-address=0x0050a870 --stop-address=0x0050a8cf $client
+objdump -d -M intel --start-address=0x00504710 --stop-address=0x005047d8 $client
+objdump -d -M intel --start-address=0x004e68c4 --stop-address=0x004e68db $client
+objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x00664ddb --stop-address=0x00664e22 $server
+objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x00764e3e --stop-address=0x00765d55 $server
+objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x0064e132 --stop-address=0x0064e19a $server
+objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x00763c85 --stop-address=0x00763d86 $server
+```
