@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 75 | 66 | 0 | 9 |
+| 75 | 67 | 0 | 8 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -66,7 +66,7 @@
 | [TASK-15-22-03](Task-15-22-03.md) | Show server-reported F4 protection status | [x] Completed | [TASK-15-22-02](Task-15-22-02.md) |
 | [TASK-15-22-04](Task-15-22-04.md) | Sort F4 inventory through confirmed item moves | [x] Completed | [TASK-15-22-03](Task-15-22-03.md) |
 | [TASK-15-22-05](Task-15-22-05.md) | Wire confirmed F4 lock and unlock controls | [x] Completed | [TASK-15-22-04](Task-15-22-04.md) |
-| [TASK-15-22-06](Task-15-22-06.md) | Wire a verified F4 consumable-use action | [ ] Planned | [TASK-15-22-05](Task-15-22-05.md) |
+| [TASK-15-22-06](Task-15-22-06.md) | Wire a verified F4 consumable-use action | [x] Completed | [TASK-15-22-05](Task-15-22-05.md) |
 | [TASK-15-22-07](Task-15-22-07.md) | Request F5 skill learning and reconcile confirmed levels | [ ] Planned | [TASK-15-22-06](Task-15-22-06.md), [TASK-16-01](../../features/FEAT-16-NPC-DIALOG-QUEST.md#task-16-01-cài-đặt-bộ-điều-khiển-hội-thoại-npcdialoguecontroller) |
 | [TASK-15-20-01](Task-15-20-01.md) | Report package membership and lookup priority by hash | [x] Completed | [TASK-15-20](Task-15-20.md) |
 | [TASK-15-20-02](Task-15-20-02.md) | Open the regional map from the minimap HUD | [x] Completed | [TASK-15-20](Task-15-20.md), [TASK-15-08](Task-15-08.md) |

@@ -30,9 +30,9 @@ use jx2_protocol::{
     C2sRepairItem, C2sSellItem, C2sSeparateItem, C2sStallBuy, C2sStallMarkPrice,
     C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall, C2sTeamCmd, C2sTradeApplyStart,
     C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart,
-    C2sTradeStateChange, ClientPacket, ItemGridCoord, S2cItemCountSync, S2cItemDurabilitySync,
-    S2cItemMoved, S2cItemRemove, S2cItemSync, S2cNewTongHandler, S2cOpenUiSync, S2cQuickBarSync,
-    S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
+    C2sTradeStateChange, C2sUseItem, ClientPacket, ItemGridCoord, S2cItemCountSync,
+    S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync, S2cNewTongHandler,
+    S2cOpenUiSync, S2cQuickBarSync, S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
 };
 use jx2_render::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
 pub use jx2_world::LocalStatAllocationState;
@@ -2162,6 +2162,50 @@ impl GameSession {
         true
     }
 
+    /// Queues a `C2S 0x26/0x02` bag item use request without mutating inventory (`0x004ff550`).
+    pub fn request_use_bag_item(&mut self, item_id: u32) -> bool {
+        if self.is_bag_sort_active() {
+            return false;
+        }
+        let Some(session) = self.items.as_ref() else {
+            return false;
+        };
+        if session.pending_move.is_some() {
+            return false;
+        }
+        let Some(placed) = session.inventory.item(item_id) else {
+            return false;
+        };
+        if placed.location.room != ROOM_BAG {
+            return false;
+        }
+        let Some(bag) = session.inventory.room_view(ROOM_BAG) else {
+            return false;
+        };
+        if placed.location.x >= bag.width || placed.location.y >= bag.height {
+            return false;
+        }
+        // S2C 0x31 byte +0x11 (`series`) bit 0x80 maps to client disabled item flag 0x10.
+        if placed
+            .item
+            .details
+            .as_ref()
+            .is_some_and(|d| (d.fields[0x04] & 0x80) != 0)
+        {
+            return false;
+        }
+        let key = placed.item.key;
+        let usable = (key.genre == 1 && key.detail <= 7 && key.detail != 5) || key.genre == 2;
+        if !usable {
+            return false;
+        }
+        let Ok(pkt) = C2sUseItem::new(ROOM_BAG, placed.location.x, placed.location.y) else {
+            return false;
+        };
+        self.outbound_packets.push(ClientPacket::UseItem(pkt));
+        true
+    }
+
     /// Returns `true` when an F4 `ROOM_BAG` sort run is currently active.
     #[must_use]
     pub fn is_bag_sort_active(&self) -> bool {
@@ -2296,6 +2340,7 @@ impl GameSession {
                 ClientPacket::PlayerMoveItem(_)
                     | ClientPacket::SeparateItem(_)
                     | ClientPacket::ItemLockOp(_)
+                    | ClientPacket::UseItem(_)
             )
         });
     }

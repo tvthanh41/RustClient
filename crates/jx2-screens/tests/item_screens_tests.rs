@@ -7,17 +7,23 @@ use jx2_app::{
     GameSession, ItemProtectionError, ItemProtectionOp, ItemProtectionOutcome,
     ItemProtectionRequest,
 };
-use jx2_item::{EquipRequirements, ItemKey, ROOM_BAG, ROOM_EQUIP, ROOM_STORAGE, ROOM_SWAP_SCRATCH};
+use jx2_item::{
+    EquipRequirements, InventoryLocation, ItemKey, ROOM_BAG, ROOM_EQUIP, ROOM_STORAGE,
+    ROOM_SWAP_SCRATCH,
+};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
-    C2sItemLockOp, ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemMoved, S2cItemSync,
-    S2cNpcTagValueSync, S2cOpenStoreBoxSync, ServerPacket,
+    C2sItemLockOp, ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemCountSync, S2cItemMoved,
+    S2cItemRemove, S2cItemSync, S2cNpcTagValueSync, S2cOpenSaleSync, S2cOpenStoreBoxSync,
+    ServerPacket,
 };
 use jx2_screens::host::{world_item_layouts, ScreenHost};
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{DawnUiShell, LayoutLoader, RectI, SpriteKey, F3_EQUIPMENT_HASH, F4_INVENTORY_HASH};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+use winit::event::ElementState;
+use winit::keyboard::{KeyCode as WinitKeyCode, PhysicalKey};
 
 #[path = "support/panel_backdrop.rs"]
 mod panel_backdrop;
@@ -1613,4 +1619,339 @@ fn f4_protection_actions_wait_for_server_result() {
     click_point(&mut modal_host, reopen_lock_pt, 10, &metrics);
     assert!(!modal_open(&modal_host));
     assert!(encode_outbound(&mut modal_host).is_empty());
+}
+
+fn bag_cell_center(x: i32, y: i32) -> (f32, f32) {
+    let center = RectI::new(36 + 24 * x, 78 + 24 * y, 22, 22).center();
+    (center.x as f32, center.y as f32)
+}
+
+fn right_up(pt: (f32, f32)) -> InputEvent {
+    InputEvent::MouseUp {
+        button: MouseButton::Right,
+        logical: pt,
+    }
+}
+
+fn assert_bag_item_state(
+    host: &mut ScreenHost,
+    item_id: u32,
+    x: u8,
+    y: u8,
+    expected_count: Option<u16>,
+) {
+    let session = host
+        .world_session_mut()
+        .expect("world session must be attached");
+    let inv = session.inventory().expect("inventory must be initialized");
+    let placed = inv
+        .item(item_id)
+        .unwrap_or_else(|| panic!("expected item {item_id} in inventory"));
+    assert_eq!(
+        placed.location,
+        InventoryLocation {
+            room: ROOM_BAG,
+            x,
+            y,
+        }
+    );
+    assert_eq!(
+        placed.item.quantity().map(std::num::NonZeroU16::get),
+        expected_count
+    );
+}
+
+#[test]
+fn f4_consumable_use_reconciles_server_inventory() {
+    let vfs = item_vfs();
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut host = world_host(&vfs);
+
+    let consumable_key = ItemKey {
+        genre: 1,
+        detail: 2,
+        particular: 1,
+    };
+    let misc_key = ItemKey {
+        genre: 2,
+        detail: 1,
+        particular: 1,
+    };
+    let equip_key = ItemKey {
+        genre: 0,
+        detail: 0,
+        particular: 1,
+    };
+
+    sync_u2_sort_item(
+        &mut host,
+        301,
+        consumable_key,
+        ItemGridCoord::new(ROOM_BAG, 0, 0),
+        3,
+        999,
+    );
+    sync_u2_sort_item(
+        &mut host,
+        302,
+        consumable_key,
+        ItemGridCoord::new(ROOM_BAG, 1, 0),
+        1,
+        999,
+    );
+    sync_u2_sort_item(
+        &mut host,
+        303,
+        misc_key,
+        ItemGridCoord::new(ROOM_BAG, 2, 0),
+        2,
+        99,
+    );
+    sync_u2_sort_item(
+        &mut host,
+        304,
+        equip_key,
+        ItemGridCoord::new(ROOM_BAG, 3, 0),
+        40,
+        40,
+    );
+    let mut disabled_pkt = S2cItemSync::new(
+        305,
+        consumable_key.genre,
+        consumable_key.detail,
+        consumable_key.particular,
+        1,
+        0x80,
+        ItemGridCoord::new(ROOM_BAG, 4, 0),
+    );
+    disabled_pkt.cur_durability = 2;
+    disabled_pkt.max_durability = 999;
+    feed_s2c(&mut host, &ServerPacket::ItemSync(Box::new(disabled_pkt)));
+
+    let mut now_ms = 10;
+    let f4_res = host.handle_input(&key_down(KeyCode::F4), now_ms, &metrics);
+    assert_eq!(f4_res.opened, Some(F4_INVENTORY_HASH));
+    now_ms += 10;
+
+    // 1. Usable consumable (decrement): sends 0x26/0x02, leaves count=3 until S2C 0x3b arrives.
+    let c00 = bag_cell_center(0, 0);
+    let res1 = host.handle_input(&right_up(c00), now_ms, &metrics);
+    assert!(res1.consumed);
+    assert_eq!(
+        encode_outbound(&mut host),
+        vec![vec![0x26, 0x02, 0x02, 0x00, 0x00, 0x7f]]
+    );
+    assert_bag_item_state(&mut host, 301, 0, 0, Some(3));
+
+    let mut dispatcher = ProtocolDispatcher::new();
+    let count_sync_pkt = ServerPacket::ItemCountSync(S2cItemCountSync::new(301, 2));
+    let count_sync_wire = dispatcher.encode_s2c(&count_sync_pkt).unwrap().to_vec();
+    assert_eq!(
+        count_sync_wire,
+        vec![0x3b, 0x2d, 0x01, 0x00, 0x00, 0x02, 0x00]
+    );
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&count_sync_wire));
+    assert_bag_item_state(&mut host, 301, 0, 0, Some(2));
+    now_ms += 10;
+
+    // 2. Usable consumable (final charge remove): sends 0x26/0x02, keeps item until S2C 0x32/0x01.
+    let c10 = bag_cell_center(1, 0);
+    let res2 = host.handle_input(&right_up(c10), now_ms, &metrics);
+    assert!(res2.consumed);
+    assert_eq!(
+        encode_outbound(&mut host),
+        vec![vec![0x26, 0x02, 0x02, 0x01, 0x00, 0x7f]]
+    );
+    assert_bag_item_state(&mut host, 302, 1, 0, Some(1));
+
+    let remove_pkt = ServerPacket::ItemRemove(S2cItemRemove { item_id: 302 });
+    let remove_wire = dispatcher.encode_s2c(&remove_pkt).unwrap().to_vec();
+    assert_eq!(remove_wire, vec![0x32, 0x01, 0x2e, 0x01, 0x00, 0x00]);
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&remove_wire));
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .inventory()
+        .unwrap()
+        .item(302)
+        .is_none());
+    now_ms += 10;
+
+    // 3. Unusable item — server-silent (genre == 2): sends 0x26/0x02, silence leaves state & drag unblocked.
+    let c20 = bag_cell_center(2, 0);
+    let res3 = host.handle_input(&right_up(c20), now_ms, &metrics);
+    assert!(res3.consumed);
+    assert_eq!(
+        encode_outbound(&mut host),
+        vec![vec![0x26, 0x02, 0x02, 0x02, 0x00, 0x7f]]
+    );
+    assert_bag_item_state(&mut host, 303, 2, 0, Some(2));
+    now_ms += 10;
+    // Subsequent use still dispatches without waiting on any pending_move.
+    let res3_next = host.handle_input(&right_up(c00), now_ms, &metrics);
+    assert!(res3_next.consumed);
+    assert_eq!(
+        encode_outbound(&mut host),
+        vec![vec![0x26, 0x02, 0x02, 0x00, 0x00, 0x7f]]
+    );
+    now_ms += 10;
+
+    // 4. Unusable item — client-rejected (genre == 0 and disabled series=0x80): 0 outbound bytes.
+    let c30 = bag_cell_center(3, 0);
+    let c40 = bag_cell_center(4, 0);
+    let res4_equip = host.handle_input(&right_up(c30), now_ms, &metrics);
+    assert!(res4_equip.consumed);
+    assert!(encode_outbound(&mut host).is_empty());
+    assert_bag_item_state(&mut host, 304, 3, 0, None);
+    now_ms += 10;
+
+    let res4_disabled = host.handle_input(&right_up(c40), now_ms, &metrics);
+    assert!(res4_disabled.consumed);
+    assert!(encode_outbound(&mut host).is_empty());
+    assert_bag_item_state(&mut host, 305, 4, 0, Some(2));
+    now_ms += 10;
+
+    // 5. Empty F4 cell: consumed, 0 outbound bytes, inventory unchanged.
+    let c01 = bag_cell_center(0, 1);
+    let res5 = host.handle_input(&right_up(c01), now_ms, &metrics);
+    assert!(res5.consumed);
+    assert!(encode_outbound(&mut host).is_empty());
+    assert_bag_item_state(&mut host, 301, 0, 0, Some(2));
+    now_ms += 10;
+
+    // 6. Active left-button drag blocks right-click use and completes on MouseUp(Left).
+    let _ = host.handle_input(&left_down(c00.0, c00.1), now_ms, &metrics);
+    now_ms += 5;
+    let res6_right = host.handle_input(&right_up(c00), now_ms, &metrics);
+    assert!(res6_right.consumed);
+    assert!(encode_outbound(&mut host).is_empty());
+    assert_bag_item_state(&mut host, 301, 0, 0, Some(2));
+    now_ms += 5;
+    let res6_right_other = host.handle_input(&right_up(c10), now_ms, &metrics);
+    assert!(res6_right_other.consumed);
+    assert!(encode_outbound(&mut host).is_empty());
+    now_ms += 5;
+    let _ = host.handle_input(&left_up(c01.0, c01.1), now_ms, &metrics);
+    assert_eq!(
+        encode_outbound(&mut host),
+        vec![vec![0x25, 0x02, 0x00, 0x00, 0x02, 0x00, 0x01]]
+    );
+    // Reconcile the drag back to (0, 0) for the remaining checks.
+    feed_s2c(
+        &mut host,
+        &ServerPacket::ItemMoved(S2cItemMoved::new(301, ItemGridCoord::new(ROOM_BAG, 0, 0))),
+    );
+    assert_bag_item_state(&mut host, 301, 0, 0, Some(2));
+    now_ms += 10;
+
+    // 7. Modal overlap (SYSTEM_MENU_HASH): consumed, 0 outbound bytes, item unchanged.
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+    let mut modal_shell = DawnUiShell::new(
+        LayoutLoader::from_docs(world_item_layouts()),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(modal_shell.open(F4_INVENTORY_HASH));
+    assert!(modal_shell.open_modal(SYSTEM_MENU_HASH));
+    let mut modal_host = ScreenHost::new(VIEWPORT, modal_shell);
+    modal_host
+        .attach_world_items(GameSession::new(sim), &vfs, None)
+        .expect("attach_world_items should succeed");
+    sync_u2_sort_item(
+        &mut modal_host,
+        301,
+        consumable_key,
+        ItemGridCoord::new(ROOM_BAG, 0, 0),
+        2,
+        999,
+    );
+    let res7 = modal_host.handle_input(&right_up(c00), now_ms, &metrics);
+    assert!(res7.consumed);
+    assert!(encode_outbound(&mut modal_host).is_empty());
+    assert_bag_item_state(&mut modal_host, 301, 0, 0, Some(2));
+    now_ms += 10;
+
+    // 8a. Non-neutral F4 context: Shift held.
+    let _ = host.handle_keyboard_input(
+        PhysicalKey::Code(WinitKeyCode::ShiftLeft),
+        ElementState::Pressed,
+        false,
+        None,
+        now_ms,
+        &metrics,
+    );
+    now_ms += 5;
+    let res8_shift = host.handle_input(&right_up(c00), now_ms, &metrics);
+    assert!(res8_shift.consumed);
+    assert!(encode_outbound(&mut host).is_empty());
+    assert_bag_item_state(&mut host, 301, 0, 0, Some(2));
+    now_ms += 5;
+    let _ = host.handle_keyboard_input(
+        PhysicalKey::Code(WinitKeyCode::ShiftLeft),
+        ElementState::Released,
+        false,
+        None,
+        now_ms,
+        &metrics,
+    );
+    now_ms += 10;
+
+    // 8b. Non-neutral F4 context: Merchant shop open in ShopMode::Sell and ShopMode::Repair.
+    feed_s2c(
+        &mut host,
+        &ServerPacket::OpenSaleSync(S2cOpenSaleSync {
+            shop_id: 0,
+            price_rate: 100,
+        }),
+    );
+    host.tick(now_ms);
+    now_ms += 10;
+
+    let sell_pt = find_drawn_text_center(&host, now_ms, &metrics, "SELL");
+    click_point(&mut host, sell_pt, now_ms, &metrics);
+    now_ms += 10;
+    let res8_sell = host.handle_input(&right_up(c00), now_ms, &metrics);
+    assert!(res8_sell.consumed);
+    assert!(encode_outbound(&mut host).is_empty());
+    assert_bag_item_state(&mut host, 301, 0, 0, Some(2));
+    now_ms += 10;
+
+    let repair_pt = find_drawn_text_center(&host, now_ms, &metrics, "REPAIR");
+    click_point(&mut host, repair_pt, now_ms, &metrics);
+    now_ms += 10;
+    let res8_repair = host.handle_input(&right_up(c00), now_ms, &metrics);
+    assert!(res8_repair.consumed);
+    assert!(encode_outbound(&mut host).is_empty());
+    assert_bag_item_state(&mut host, 301, 0, 0, Some(2));
+    now_ms += 10;
+
+    // Close Repair mode, then close shop, and reopen F4 for active bag sort check.
+    let _ = host.handle_input(&key_down(KeyCode::Escape), now_ms, &metrics);
+    now_ms += 10;
+    let _ = host.handle_input(&key_down(KeyCode::Escape), now_ms, &metrics);
+    now_ms += 10;
+    let f4_reopen = host.handle_input(&key_down(KeyCode::F4), now_ms, &metrics);
+    assert_eq!(f4_reopen.opened, Some(F4_INVENTORY_HASH));
+    now_ms += 10;
+
+    // 8c. Non-neutral F4 context: Bag sort active.
+    let sort_pt = find_drawn_text_center(&host, now_ms, &metrics, "Sort");
+    click_point(&mut host, sort_pt, now_ms, &metrics);
+    now_ms += 10;
+    let confirm_pt = find_drawn_text_center(&host, now_ms, &metrics, "Confirm");
+    click_point(&mut host, confirm_pt, now_ms, &metrics);
+    now_ms += 10;
+    assert!(host.world_session_mut().unwrap().is_bag_sort_active());
+    assert!(!encode_outbound(&mut host).is_empty());
+
+    let res8_sort = host.handle_input(&right_up(c00), now_ms, &metrics);
+    assert!(res8_sort.consumed);
+    assert!(encode_outbound(&mut host).is_empty());
+    assert_bag_item_state(&mut host, 301, 0, 0, Some(2));
 }

@@ -9,7 +9,7 @@ use jx2_app::{
 use jx2_item::{
     resolve_item_attributes, DurabilityCondition, EquipRequirements, EquipmentSlot,
     InventoryLocation, ItemAffixState, ItemAttributeContext, ItemAttributeTables, ItemDurability,
-    ItemInstance, ItemTemplate, PlacedItem, ROOM_EQUIP,
+    ItemInstance, ItemTemplate, PlacedItem, ROOM_BAG, ROOM_EQUIP,
 };
 use jx2_render::coords::IsometricCamera;
 
@@ -580,6 +580,20 @@ impl ItemScreenController {
                                 result.consumed = true;
                             }
                         }
+                    }
+                }
+            }
+            InputEvent::MouseUp {
+                button: MouseButton::Right,
+                ..
+            } if self.active_press.is_none() && !input.modifiers.shift => {
+                if let Some((_, loc, item_id)) = self.item_hit_at(shell, session, pointer) {
+                    if loc.room == ROOM_BAG
+                        && topmost_item_screen(shell, pointer)
+                            .is_some_and(|screen| screen.hash == F4_INVENTORY_HASH)
+                        && session.request_use_bag_item(item_id)
+                    {
+                        result.redraw = true;
                     }
                 }
             }

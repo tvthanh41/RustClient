@@ -2486,6 +2486,81 @@ impl DecodePacket for C2sBoxOperation {
     }
 }
 
+/// Use item at `(room, x, y)` (`C2S_Notify` `0x26` sub `0x02`, 6 bytes).
+/// See `docs/evidence/bag-and-skill-screen-actions.md` (`0x004ff550` / `0x0050a870`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct C2sUseItem {
+    pub coord: ItemGridCoord,
+    pub trailing: u8,
+}
+
+impl C2sUseItem {
+    pub const OPCODE: u8 = C2sOpcode::Notify as u8;
+    pub const SUB_OPCODE: u8 = 0x02;
+    pub const PACKET_SIZE: usize = 6;
+    pub const TRAILING_BYTE: u8 = 0x7f;
+    pub const MAX_ROOM: u8 = 24;
+
+    pub fn new(room: u8, x: u8, y: u8) -> Result<Self, ProtocolError> {
+        Self::validate_room(room)?;
+        Ok(Self {
+            coord: ItemGridCoord::new(room, x, y),
+            trailing: Self::TRAILING_BYTE,
+        })
+    }
+
+    fn validate_room(room: u8) -> Result<(), ProtocolError> {
+        if room > Self::MAX_ROOM {
+            return Err(ProtocolError::InvalidField(
+                "C2sUseItem::coord.room must be in 0..=24",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl GamePacket for C2sUseItem {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sUseItem {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        Self::validate_room(self.coord.room)?;
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(Self::SUB_OPCODE);
+        writer.write_u8(self.coord.room);
+        writer.write_u8(self.coord.x);
+        writer.write_u8(self.coord.y);
+        writer.write_u8(self.trailing);
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sUseItem {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE, true)?;
+        let sub_opcode = reader.read_u8()?;
+        if sub_opcode != Self::SUB_OPCODE {
+            return Err(ProtocolError::InvalidSubOpcode {
+                opcode: Self::OPCODE,
+                sub_opcode,
+            });
+        }
+        let room = reader.read_u8()?;
+        let x = reader.read_u8()?;
+        let y = reader.read_u8()?;
+        let trailing = reader.read_u8()?;
+        Self::validate_room(room)?;
+        Ok(Self {
+            coord: ItemGridCoord::new(room, x, y),
+            trailing,
+        })
+    }
+}
+
 /// Sell item to merchant (`C2S_Notify` `0x26` sub `0x04`, 6 bytes).
 /// See `docs/evidence/storage-merchant-screen-contract.md` §3.4 (`0x00664e91`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

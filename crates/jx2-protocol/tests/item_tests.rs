@@ -2,10 +2,10 @@ use jx2_protocol::{
     box_password_md5_hex, validate_c2s_frame, validate_s2c_frame, C2sBoxOperation, C2sPlayerBuyCmd,
     C2sPlayerMoveItem, C2sRepairItem, C2sSellItem, C2sSeparateItem, C2sTradeApplyStart,
     C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart,
-    C2sTradeStateChange, DecodePacket, EncodePacket, GamePacket, ItemGridCoord, PacketReader,
-    PacketWriter, ProtocolDispatcher, ProtocolError, S2cBoxOperationSync, S2cIdentifyItemSync,
-    S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoved, S2cItemSync, S2cOpenSaleSync,
-    S2cOpenStoreBoxSync, S2cQuickBarSync, ServerPacket,
+    C2sTradeStateChange, C2sUseItem, DecodePacket, EncodePacket, GamePacket, ItemGridCoord,
+    PacketReader, PacketWriter, ProtocolDispatcher, ProtocolError, S2cBoxOperationSync,
+    S2cIdentifyItemSync, S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoved, S2cItemSync,
+    S2cOpenSaleSync, S2cOpenStoreBoxSync, S2cQuickBarSync, ServerPacket,
 };
 
 #[test]
@@ -541,5 +541,54 @@ fn test_storage_and_merchant_codecs_roundtrip() {
     assert!(matches!(
         C2sRepairItem::new(0x11, 0, 0, 2, 2),
         Err(ProtocolError::InvalidField(_))
+    ));
+
+    // 7. C2sUseItem (0x26/0x02, 6 B)
+    let use_item = C2sUseItem::new(2, 0, 0).unwrap();
+    let mut w = PacketWriter::new();
+    use_item.encode(&mut w).unwrap();
+    let b = w.freeze();
+    assert_eq!(b.as_ref(), &[0x26, 0x02, 0x02, 0x00, 0x00, 0x7f]);
+    assert_eq!(validate_c2s_frame(&b), Ok(6));
+    assert_eq!(
+        C2sUseItem::decode(&mut PacketReader::new(&b)).unwrap(),
+        use_item
+    );
+
+    // Non-default trailing byte is preserved on decode and re-encode.
+    let custom_trailing = [0x26, 0x02, 2, 1, 3, 0x42];
+    let decoded_custom = C2sUseItem::decode(&mut PacketReader::new(&custom_trailing)).unwrap();
+    assert_eq!(decoded_custom.coord, ItemGridCoord::new(2, 1, 3));
+    assert_eq!(decoded_custom.trailing, 0x42);
+    let mut w = PacketWriter::new();
+    decoded_custom.encode(&mut w).unwrap();
+    assert_eq!(w.freeze().as_ref(), &custom_trailing);
+
+    // Validation failures on new, encode, and decode.
+    assert!(matches!(
+        C2sUseItem::new(25, 0, 0),
+        Err(ProtocolError::InvalidField(_))
+    ));
+    let invalid_room_pkt = C2sUseItem {
+        coord: ItemGridCoord::new(25, 0, 0),
+        trailing: C2sUseItem::TRAILING_BYTE,
+    };
+    let mut w = PacketWriter::new();
+    assert!(matches!(
+        invalid_room_pkt.encode(&mut w),
+        Err(ProtocolError::InvalidField(_))
+    ));
+    let bad_room_wire = [0x26, 0x02, 25, 0, 0, 0x7f];
+    assert!(matches!(
+        C2sUseItem::decode(&mut PacketReader::new(&bad_room_wire)),
+        Err(ProtocolError::InvalidField(_))
+    ));
+    let bad_sub_wire = [0x26, 0x03, 2, 0, 0, 0x7f];
+    assert!(matches!(
+        C2sUseItem::decode(&mut PacketReader::new(&bad_sub_wire)),
+        Err(ProtocolError::InvalidSubOpcode {
+            opcode: 0x26,
+            sub_opcode: 0x03
+        })
     ));
 }

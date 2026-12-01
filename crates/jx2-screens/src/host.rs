@@ -868,6 +868,26 @@ impl ScreenHost {
                 }
             }
         }
+        if matches!(
+            event,
+            InputEvent::MouseUp {
+                button: MouseButton::Right,
+                ..
+            }
+        ) && !self.shell.has_modal()
+        {
+            if let Some(world) = self.world.as_ref() {
+                if world.session.merchant_shop_view().is_open
+                    && world.shop_ui.mode != shop::ShopMode::Buy
+                    && shop::f4_bag_cell_at(&self.shell, self.last_cursor).is_some()
+                {
+                    return ShellResult {
+                        consumed: true,
+                        ..ShellResult::default()
+                    };
+                }
+            }
+        }
         let stack_effectively_empty = self.shell.screens().is_empty()
             || (self.world.is_some()
                 && self

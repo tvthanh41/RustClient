@@ -15,11 +15,11 @@ use crate::item::{
     C2sRepairItem, C2sSellItem, C2sSeparateItem, C2sStallBuy, C2sStallMarkPrice,
     C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall, C2sTradeApplyStart, C2sTradeCmd,
     C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange,
-    S2cBagSilverSync, S2cBoxOperationSync, S2cExchangeMoney, S2cIdentifyItemSync, S2cItemCountSync,
-    S2cItemDurabilitySync, S2cItemMoveRejected, S2cItemMoved, S2cItemRemove, S2cItemSessionReset,
-    S2cItemSync, S2cOpenSaleSync, S2cOpenStoreBoxSync, S2cOpenUiSync, S2cQuickBarSync,
-    S2cStallAdvSync, S2cStallRestoreSync, S2cStorageSilverSync, S2cSystemMessageId,
-    S2cTradeApplySync, S2cTradeMoneySync, S2cTradeStartSync, S2cTradeStateSync,
+    C2sUseItem, S2cBagSilverSync, S2cBoxOperationSync, S2cExchangeMoney, S2cIdentifyItemSync,
+    S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoveRejected, S2cItemMoved, S2cItemRemove,
+    S2cItemSessionReset, S2cItemSync, S2cOpenSaleSync, S2cOpenStoreBoxSync, S2cOpenUiSync,
+    S2cQuickBarSync, S2cStallAdvSync, S2cStallRestoreSync, S2cStorageSilverSync,
+    S2cSystemMessageId, S2cTradeApplySync, S2cTradeMoneySync, S2cTradeStartSync, S2cTradeStateSync,
 };
 use crate::npc::{
     C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNpcRequest, S2cCustomCampPairSync,
@@ -272,6 +272,7 @@ pub enum ClientPacket {
     PlayerMoveItem(C2sPlayerMoveItem),
     SeparateItem(C2sSeparateItem),
     PlayerBuyCmd(C2sPlayerBuyCmd),
+    UseItem(C2sUseItem),
     SellItem(C2sSellItem),
     RepairItem(C2sRepairItem),
     Trade(C2sTradeCmd),
@@ -309,6 +310,7 @@ impl ClientPacket {
             Self::PlayerMoveItem(p) => p.opcode(),
             Self::SeparateItem(p) => p.opcode(),
             Self::PlayerBuyCmd(p) => p.opcode(),
+            Self::UseItem(p) => p.opcode(),
             Self::SellItem(p) => p.opcode(),
             Self::RepairItem(p) => p.opcode(),
             Self::Trade(p) => p.opcode(),
@@ -343,6 +345,7 @@ impl EncodePacket for ClientPacket {
             Self::PlayerMoveItem(p) => p.encode(writer),
             Self::SeparateItem(p) => p.encode(writer),
             Self::PlayerBuyCmd(p) => p.encode(writer),
+            Self::UseItem(p) => p.encode(writer),
             Self::SellItem(p) => p.encode(writer),
             Self::RepairItem(p) => p.encode(writer),
             Self::Trade(p) => p.encode(writer),
@@ -693,6 +696,9 @@ impl ProtocolDispatcher {
             }
             Ok(C2sOpcode::Notify) if raw.get(1) == Some(&C2sNpcRequest::SUB_OPCODE) => {
                 C2sNpcRequest::decode(&mut reader).map(ClientPacket::NpcRequest)
+            }
+            Ok(C2sOpcode::Notify) if raw.get(1) == Some(&C2sUseItem::SUB_OPCODE) => {
+                C2sUseItem::decode(&mut reader).map(ClientPacket::UseItem)
             }
             Ok(C2sOpcode::Notify) if raw.get(1) == Some(&C2sSellItem::SUB_OPCODE) => {
                 C2sSellItem::decode(&mut reader).map(ClientPacket::SellItem)

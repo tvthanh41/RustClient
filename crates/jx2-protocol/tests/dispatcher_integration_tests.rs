@@ -3,15 +3,16 @@ use jx2_protocol::{
     inspect_s2c_frame_len, AntiAddictionState, C2sBoxOperation, C2sNotifyEnvelope,
     C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNpcRequest, C2sPkCommand, C2sPlayerAddProperty,
     C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sPlayerSelectResult, C2sRepairItem, C2sSellItem,
-    C2sSeparateItem, C2sSetQuickBar, C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd, ClientPacket,
-    ItemGridCoord, NpcCommandKind, NpcMinFlags, PackedNpcPosition, ProtocolDispatcher,
-    ProtocolError, RoleSex, S2cBoxOperationSync, S2cCustomCampPairSync, S2cIdentifyItemSync,
-    S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoveRejected, S2cItemMoved, S2cItemRemove,
-    S2cItemSessionReset, S2cItemSync, S2cNpcCommandSync, S2cNpcCustomCampSync, S2cNpcDeathSync,
-    S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync,
-    S2cNpcSecondarySync, S2cNpcSyncWithoutPos, S2cNpcTagValueSync, S2cNpcTongSync, S2cOpenSaleSync,
-    S2cOpenStoreBoxSync, S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerNormalSync,
-    S2cPlayerPkSync, S2cPlayerShowChat, S2cQuickBarSync, S2cSyncWorld, S2cTeamSync, ServerPacket,
+    C2sSeparateItem, C2sSetQuickBar, C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd, C2sUseItem,
+    ClientPacket, ItemGridCoord, NpcCommandKind, NpcMinFlags, PackedNpcPosition,
+    ProtocolDispatcher, ProtocolError, RoleSex, S2cBoxOperationSync, S2cCustomCampPairSync,
+    S2cIdentifyItemSync, S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoveRejected,
+    S2cItemMoved, S2cItemRemove, S2cItemSessionReset, S2cItemSync, S2cNpcCommandSync,
+    S2cNpcCustomCampSync, S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync,
+    S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos,
+    S2cNpcTagValueSync, S2cNpcTongSync, S2cOpenSaleSync, S2cOpenStoreBoxSync, S2cPlayerAttr2Sync,
+    S2cPlayerAttrSync, S2cPlayerNormalSync, S2cPlayerPkSync, S2cPlayerShowChat, S2cQuickBarSync,
+    S2cSyncWorld, S2cTeamSync, ServerPacket,
 };
 
 #[test]
@@ -927,6 +928,7 @@ fn test_dispatcher_storage_merchant_back_to_back_stream_and_c2s() {
     // 2. Roundtrip C2S Storage/Merchant commands through ProtocolDispatcher
     let c2s_packets = vec![
         ClientPacket::PlayerBuyCmd(C2sPlayerBuyCmd::for_bag(3, 50).unwrap()),
+        ClientPacket::UseItem(C2sUseItem::new(2, 1, 0).unwrap()),
         ClientPacket::BoxOperation(Box::new(C2sBoxOperation::set_password("abc123").unwrap())),
         ClientPacket::SellItem(C2sSellItem::new(90001)),
         ClientPacket::RepairItem(C2sRepairItem::normal(2, 1, 3).unwrap()),
