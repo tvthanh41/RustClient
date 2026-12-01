@@ -23,9 +23,9 @@ use crate::options::{
     SCRIPT_OPT_VOL_INC,
 };
 use crate::role_select::{
-    create_role_layout, prepend_panel_background, role_select_layout, RoleSelectScreen,
-    CREATE_ROLE_HASH, ROLE_SELECT_HASH, SCRIPT_ROLE_CREATE_BACK, SCRIPT_ROLE_CREATE_OPEN,
-    SCRIPT_ROLE_CREATE_SUBMIT, SCRIPT_ROLE_ENTER,
+    create_role_layout, panel_clip_rect, prepend_panel_background, role_select_layout,
+    RoleSelectScreen, CREATE_ROLE_HASH, ROLE_SELECT_HASH, SCRIPT_ROLE_CREATE_BACK,
+    SCRIPT_ROLE_CREATE_OPEN, SCRIPT_ROLE_CREATE_SUBMIT, SCRIPT_ROLE_ENTER,
 };
 use jx2_app::config::WindowMode;
 use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};
@@ -49,6 +49,7 @@ use jx2_text::{
     TextError,
 };
 use jx2_ui::layout::RawValue;
+use jx2_ui::render::append_solid_box;
 use jx2_ui::widgets::{MemoryClipboard, TextMetrics};
 use jx2_ui::{
     item_screen_layouts, parse_layout, DawnUiShell, DrawItem, DrawList, ItemScreenController,
@@ -63,6 +64,33 @@ use winit::keyboard::PhysicalKey;
 
 pub const STARTUP_HASH: u32 = 0x4A58_3501;
 pub(crate) const SYSTEM_MENU_HASH: u32 = 0x4A58_3502;
+const F4_SORT_CONFIRM_MODAL_HASH: u32 = 0x4A58_3525;
+const F4_SORT_BTN_GEOM: (i32, i32, i32, i32) = (16, 342, 118, 20);
+const F4_SORT_CONFIRM_BTN_GEOM: (i32, i32, i32, i32) = (14, 84, 128, 26);
+const F4_SORT_CANCEL_BTN_GEOM: (i32, i32, i32, i32) = (158, 84, 128, 26);
+
+const F4_SORT_CONFIRM_MODAL_INI: &[u8] = b"\
+[Main]\n\
+._WndType=WndWindow\n\
+Left=250\n\
+Top=160\n\
+Width=300\n\
+Height=132\n\
+\n\
+[Title]\n\
+._WndType=WndText\n\
+._Parent=Main\n\
+Left=14\n\
+Top=8\n\
+Width=240\n\
+Height=20\n\
+Font=12\n\
+Color=255,255,255\n\
+$Text=SORT INVENTORY\n";
+
+fn f4_sort_confirm_modal_layout() -> LayoutDoc {
+    parse_layout(F4_SORT_CONFIRM_MODAL_INI, F4_SORT_CONFIRM_MODAL_HASH)
+}
 
 const CLOSE_STARTUP_SCRIPT: &str = "CloseStartup()";
 const SCRIPT_OPEN_OPTIONS: &str = "OpenOptions()";
@@ -173,18 +201,25 @@ fn item_equipment_slots() -> Vec<EquipmentSlot> {
 }
 
 pub fn world_item_layouts() -> Vec<LayoutDoc> {
-    let [mut f3, f4] = item_screen_layouts(&item_equipment_slots());
+    let [mut f3, mut f4] = item_screen_layouts(&item_equipment_slots());
     if let Some(root) = f3.root {
         // F3 fits between the F4 window and the pinned chat panel.
         let root = &mut f3.sections[root].explicit;
         root.insert("Left", RawValue::raw(&b"170"[..]));
         root.insert("Width", RawValue::raw(&b"270"[..]));
     }
+    if let Some(root) = f4.root {
+        // Reserve space below the protection line (324..340) while keeping Top(40)+Height <= 424 < chat_top(426).
+        f4.sections[root]
+            .explicit
+            .insert("Height", RawValue::raw(&b"370"[..]));
+    }
     vec![
         system_menu_layout(),
         options_layout(),
         f3,
         f4,
+        f4_sort_confirm_modal_layout(),
         skill_screen::skill_layout(),
         skill_screen::skill_info_layout(),
         quest_log::quest_log_layout(),
@@ -1441,6 +1476,9 @@ impl ScreenHost {
                 world.shop_ui.pending_repair = None;
                 world.shop_ui.modal_status_banner = None;
             }
+            if result.closed == Some(F4_INVENTORY_HASH) {
+                let _ = close_screen_by_hash(&mut self.shell, F4_SORT_CONFIRM_MODAL_HASH);
+            }
             if result.closed == Some(shop::SHOP_PANEL_HASH)
                 || (result.closed == Some(F4_INVENTORY_HASH)
                     && world.session.merchant_shop_view().is_open)
@@ -2325,9 +2363,40 @@ impl ScreenHost {
                                 }
                                 result.consumed = true;
                                 result.redraw = true;
+                            } else if let Some(outcome) =
+                                handle_f4_sort_modal_click(&self.shell, self.last_cursor)
+                            {
+                                match outcome {
+                                    F4SortModalOutcome::Consumed => {}
+                                    F4SortModalOutcome::Confirm => {
+                                        if close_screen_by_hash(
+                                            &mut self.shell,
+                                            F4_SORT_CONFIRM_MODAL_HASH,
+                                        ) {
+                                            result.closed = Some(F4_SORT_CONFIRM_MODAL_HASH);
+                                        }
+                                        let _ = world.session.request_bag_sort();
+                                    }
+                                    F4SortModalOutcome::Cancel => {
+                                        if close_screen_by_hash(
+                                            &mut self.shell,
+                                            F4_SORT_CONFIRM_MODAL_HASH,
+                                        ) {
+                                            result.closed = Some(F4_SORT_CONFIRM_MODAL_HASH);
+                                        }
+                                    }
+                                }
+                                result.consumed = true;
+                                result.redraw = true;
                             } else if !self.shell.has_modal() {
                                 if stall::hit_f4_stall_button(&self.shell, self.last_cursor) {
                                     pending_toggle_stall_manage = true;
+                                    result.consumed = true;
+                                    result.redraw = true;
+                                } else if hit_f4_sort_button(&self.shell, self.last_cursor) {
+                                    if self.shell.open_modal(F4_SORT_CONFIRM_MODAL_HASH) {
+                                        result.opened = Some(F4_SORT_CONFIRM_MODAL_HASH);
+                                    }
                                     result.consumed = true;
                                     result.redraw = true;
                                 } else if chat::hit_guild_toggle_chip(&self.shell, self.last_cursor)
@@ -3130,6 +3199,11 @@ impl ScreenHost {
                         || s.hash == shop::SHOP_REPAIR_MODAL_HASH
                 })
                 .then(|| world.session.merchant_shop_view());
+            let sort_modal_open = self
+                .shell
+                .screens()
+                .iter()
+                .any(|s| s.hash == F4_SORT_CONFIRM_MODAL_HASH);
             let shell_list = world.controller.draw_list_with_screen_overlay(
                 &self.shell,
                 &world.session,
@@ -3145,6 +3219,14 @@ impl ScreenHost {
                             viewport,
                             world.session.item_protection_enabled(),
                         );
+                        draw_f4_sort_button(
+                            screen,
+                            part,
+                            viewport,
+                            world.session.is_bag_sort_active() || sort_modal_open,
+                        );
+                    } else if screen.hash == F4_SORT_CONFIRM_MODAL_HASH {
+                        draw_f4_sort_confirm_modal(screen, part, viewport);
                     } else if screen.hash == skill_screen::F5_SKILLS_HASH {
                         skill_screen::draw_f5_overlay(
                             screen,
@@ -3413,6 +3495,155 @@ fn draw_f4_protection_status(
         scissor,
     }));
     part.stats.texts += 1;
+}
+
+fn f4_sort_clipped_rect(
+    root: RectI,
+    panel_clip: RectI,
+    geom: (i32, i32, i32, i32),
+) -> (RectI, RectI) {
+    let rect = RectI::new(root.x + geom.0, root.y + geom.1, geom.2, geom.3);
+    let scissor = rect.intersect(&panel_clip);
+    (rect, scissor)
+}
+
+fn push_f4_sort_text(
+    part: &mut DrawList,
+    widget: jx2_ui::WidgetId,
+    label: &str,
+    color: [u8; 3],
+    rect: RectI,
+    scissor: RectI,
+    h_align: u8,
+) {
+    part.items.push(DrawItem::Text(UiTextCmd {
+        widget,
+        text: Arc::from(label),
+        font: 12,
+        color,
+        border: None,
+        rect,
+        h_align,
+        v_align: 1,
+        multiline: false,
+        row_space: 0,
+        scissor,
+    }));
+    part.stats.texts += 1;
+}
+
+fn draw_f4_sort_button(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    viewport: (i32, i32),
+    active: bool,
+) {
+    let Some((root, panel_clip)) = panel_clip_rect(screen, viewport) else {
+        return;
+    };
+    let (rect, scissor) = f4_sort_clipped_rect(root, panel_clip, F4_SORT_BTN_GEOM);
+    if scissor.is_empty() {
+        return;
+    }
+    let (fill, border) = if active {
+        ([54, 78, 108, 240], [160, 200, 245, 255])
+    } else {
+        ([36, 48, 68, 235], [116, 140, 176, 255])
+    };
+    append_solid_box(part, screen.root, rect, fill, border, scissor);
+    push_f4_sort_text(part, screen.root, "Sort", [240, 244, 250], rect, scissor, 1);
+}
+
+fn hit_f4_sort_button(shell: &DawnUiShell, cursor: PointI) -> bool {
+    let Some(screen) = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| s.tree.hit_test(cursor).is_some())
+    else {
+        return false;
+    };
+    if screen.hash != F4_INVENTORY_HASH || !shell.accepts_input(screen.id) {
+        return false;
+    }
+    let Some((root, panel_clip)) = panel_clip_rect(screen, shell.viewport()) else {
+        return false;
+    };
+    let (_, scissor) = f4_sort_clipped_rect(root, panel_clip, F4_SORT_BTN_GEOM);
+    !scissor.is_empty() && scissor.contains(cursor)
+}
+
+fn draw_f4_sort_confirm_modal(screen: &OpenScreen, part: &mut DrawList, viewport: (i32, i32)) {
+    let Some((root, panel_clip)) = prepend_panel_background(
+        screen,
+        part,
+        viewport,
+        [20, 24, 36, 255],
+        [136, 154, 184, 255],
+    ) else {
+        return;
+    };
+    let (prompt_rect, prompt_clip) = f4_sort_clipped_rect(root, panel_clip, (14, 42, 272, 20));
+    if !prompt_clip.is_empty() {
+        push_f4_sort_text(
+            part,
+            screen.root,
+            "Sort F4 inventory?",
+            [236, 240, 248],
+            prompt_rect,
+            prompt_clip,
+            0,
+        );
+    }
+    for (label, geom) in [
+        ("Confirm", F4_SORT_CONFIRM_BTN_GEOM),
+        ("Cancel", F4_SORT_CANCEL_BTN_GEOM),
+    ] {
+        let (rect, scissor) = f4_sort_clipped_rect(root, panel_clip, geom);
+        if scissor.is_empty() {
+            continue;
+        }
+        append_solid_box(
+            part,
+            screen.root,
+            rect,
+            [44, 52, 68, 240],
+            [160, 174, 198, 255],
+            scissor,
+        );
+        push_f4_sort_text(part, screen.root, label, [242, 242, 246], rect, scissor, 1);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum F4SortModalOutcome {
+    Consumed,
+    Confirm,
+    Cancel,
+}
+
+fn handle_f4_sort_modal_click(shell: &DawnUiShell, cursor: PointI) -> Option<F4SortModalOutcome> {
+    let modal = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| s.hash == F4_SORT_CONFIRM_MODAL_HASH)?;
+    if !shell.accepts_input(modal.id) {
+        return None;
+    }
+    let (root, panel_clip) = panel_clip_rect(modal, shell.viewport())?;
+    if !panel_clip.contains(cursor) {
+        return None;
+    }
+    let (_, confirm_clip) = f4_sort_clipped_rect(root, panel_clip, F4_SORT_CONFIRM_BTN_GEOM);
+    if !confirm_clip.is_empty() && confirm_clip.contains(cursor) {
+        return Some(F4SortModalOutcome::Confirm);
+    }
+    let (_, cancel_clip) = f4_sort_clipped_rect(root, panel_clip, F4_SORT_CANCEL_BTN_GEOM);
+    if !cancel_clip.is_empty() && cancel_clip.contains(cursor) {
+        return Some(F4SortModalOutcome::Cancel);
+    }
+    Some(F4SortModalOutcome::Consumed)
 }
 
 impl Drop for ScreenHost {
@@ -3754,6 +3985,7 @@ fn close_shop_with_f4(shell: &mut DawnUiShell, world: &mut WorldItems) {
     let _ = close_screen_by_hash(shell, shop::SHOP_REPAIR_MODAL_HASH);
     let _ = close_screen_by_hash(shell, shop::SHOP_PANEL_HASH);
     if !world.session.storage_panel_view().is_open {
+        let _ = close_screen_by_hash(shell, F4_SORT_CONFIRM_MODAL_HASH);
         let _ = close_screen_by_hash(shell, F4_INVENTORY_HASH);
     }
     world.session.close_shop_local();

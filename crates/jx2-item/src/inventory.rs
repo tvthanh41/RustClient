@@ -391,6 +391,51 @@ impl InventoryState {
         })
     }
 
+    /// Plans row-major `ROOM_BAG` moves sorted by `(genre, detail, particular, item_id)` (`z_unpacked.exe 0x005047e0`, `0x005058e0`).
+    #[must_use]
+    pub fn plan_bag_sort(&self) -> Vec<(u32, InventoryLocation)> {
+        let Some(spec) = self.rooms.get(&ROOM_BAG) else {
+            return Vec::new();
+        };
+        let mut entries: Vec<&PlacedItem> = self
+            .items
+            .values()
+            .filter(|placed| placed.location.room == ROOM_BAG)
+            .collect();
+        entries.sort_by_key(|placed| {
+            (
+                placed.item.key.genre,
+                placed.item.key.detail,
+                placed.item.key.particular,
+                placed.item.id,
+            )
+        });
+        let width = spec.width;
+        let height = spec.height;
+        let mut x = 0u8;
+        let mut y = 0u8;
+        let mut plan = Vec::new();
+        for placed in entries {
+            if y >= height {
+                break;
+            }
+            let target = InventoryLocation {
+                room: ROOM_BAG,
+                x,
+                y,
+            };
+            if placed.location != target {
+                plan.push((placed.item.id, target));
+            }
+            x += 1;
+            if x >= width {
+                y += 1;
+                x -= width;
+            }
+        }
+        plan
+    }
+
     /// Applies a verified placement batch atomically, using legacy row-major free-cell order (0x00517580).
     pub fn apply_confirmed_change(
         &mut self,

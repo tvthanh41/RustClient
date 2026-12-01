@@ -4,10 +4,11 @@ use std::sync::Arc;
 use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::GameSession;
-use jx2_item::{EquipRequirements, ItemKey, ROOM_BAG, ROOM_EQUIP};
+use jx2_item::{EquipRequirements, ItemKey, ROOM_BAG, ROOM_EQUIP, ROOM_STORAGE, ROOM_SWAP_SCRATCH};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
-    ItemGridCoord, ProtocolDispatcher, S2cItemMoved, S2cItemSync, S2cNpcTagValueSync, ServerPacket,
+    ItemGridCoord, ProtocolDispatcher, S2cItemMoved, S2cItemSync, S2cNpcTagValueSync,
+    S2cOpenStoreBoxSync, ServerPacket,
 };
 use jx2_screens::host::{world_item_layouts, ScreenHost};
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
@@ -553,4 +554,436 @@ fn f4_protection_display_follows_server_confirmation() {
         .feed_network_frame(&[0x32, 0x20, 0x00, 0x00, 0x00, 0x00]));
     assert_eq!(protection_text(&host), None);
     assert!(encode_outbound(&mut host).is_empty());
+}
+
+fn sync_u2_sort_item(
+    host: &mut ScreenHost,
+    item_id: u32,
+    key: ItemKey,
+    coord: ItemGridCoord,
+    cur: u16,
+    max: u16,
+) {
+    let mut pkt = S2cItemSync::new(item_id, key.genre, key.detail, key.particular, 1, 0, coord);
+    pkt.cur_durability = cur;
+    pkt.max_durability = max;
+    feed_s2c(host, &ServerPacket::ItemSync(Box::new(pkt)));
+}
+
+fn sync_u2_sort_fixture(host: &mut ScreenHost) {
+    let equip_a = ItemKey {
+        genre: 0,
+        detail: 0,
+        particular: 1,
+    };
+    let equip_b = ItemKey {
+        genre: 0,
+        detail: 100,
+        particular: 1,
+    };
+    let stack_key = ItemKey {
+        genre: 1,
+        detail: 2,
+        particular: 1,
+    };
+    sync_u2_sort_item(
+        host,
+        100,
+        equip_a,
+        ItemGridCoord::new(ROOM_BAG, 0, 0),
+        40,
+        40,
+    );
+    sync_u2_sort_item(
+        host,
+        101,
+        equip_a,
+        ItemGridCoord::new(ROOM_BAG, 3, 0),
+        40,
+        40,
+    );
+    sync_u2_sort_item(
+        host,
+        102,
+        equip_b,
+        ItemGridCoord::new(ROOM_BAG, 1, 0),
+        40,
+        40,
+    );
+    sync_u2_sort_item(
+        host,
+        103,
+        stack_key,
+        ItemGridCoord::new(ROOM_BAG, 4, 0),
+        5,
+        999,
+    );
+    sync_u2_sort_item(
+        host,
+        104,
+        stack_key,
+        ItemGridCoord::new(ROOM_BAG, 2, 0),
+        7,
+        999,
+    );
+    sync_u2_sort_item(
+        host,
+        105,
+        stack_key,
+        ItemGridCoord::new(ROOM_BAG, 2, 1),
+        3,
+        999,
+    );
+}
+
+fn find_drawn_text_center(
+    host: &ScreenHost,
+    now_ms: u32,
+    metrics: &FixedMetrics,
+    label: &str,
+) -> (f32, f32) {
+    let draw = host.draw_list(now_ms, metrics);
+    let rect = draw
+        .texts()
+        .filter(|t| t.text.as_ref() == label)
+        .last()
+        .unwrap_or_else(|| panic!("missing drawn label {label:?}"))
+        .rect;
+    let center = rect.center();
+    (center.x as f32, center.y as f32)
+}
+
+fn click_point(host: &mut ScreenHost, pt: (f32, f32), now_ms: u32, metrics: &FixedMetrics) {
+    let _ = host.handle_input(&left_down(pt.0, pt.1), now_ms, metrics);
+    let _ = host.handle_input(&left_up(pt.0, pt.1), now_ms + 5, metrics);
+}
+
+#[test]
+fn f4_sort_waits_for_authoritative_placements() {
+    const F4_SORT_CONFIRM_MODAL_HASH: u32 = 0x4A58_3525;
+
+    let vfs = item_vfs();
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut host = world_host(&vfs);
+
+    sync_u2_sort_fixture(&mut host);
+    // Unrelated storage item used to verify non-matching S2cItemMoved does not advance Move 1.
+    sync_u2_sort_item(
+        &mut host,
+        200,
+        ItemKey {
+            genre: 0,
+            detail: 0,
+            particular: 1,
+        },
+        ItemGridCoord::new(ROOM_STORAGE, 0, 0),
+        40,
+        40,
+    );
+
+    let f4_res = host.handle_input(&key_down(KeyCode::F4), 10, &metrics);
+    assert_eq!(f4_res.opened, Some(F4_INVENTORY_HASH));
+    let sort_pt = find_drawn_text_center(&host, 20, &metrics, "Sort");
+
+    // 1a. Click Sort -> modal opens with 0 outbound packets; Cancel / Escape emit 0 packets.
+    click_point(&mut host, sort_pt, 30, &metrics);
+    assert!(host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == F4_SORT_CONFIRM_MODAL_HASH));
+    assert!(encode_outbound(&mut host).is_empty());
+
+    let cancel_pt = find_drawn_text_center(&host, 40, &metrics, "Cancel");
+    click_point(&mut host, cancel_pt, 50, &metrics);
+    assert!(!host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == F4_SORT_CONFIRM_MODAL_HASH));
+    assert!(encode_outbound(&mut host).is_empty());
+
+    click_point(&mut host, sort_pt, 60, &metrics);
+    assert!(host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == F4_SORT_CONFIRM_MODAL_HASH));
+    let esc_modal = host.handle_input(&key_down(KeyCode::Escape), 70, &metrics);
+    assert_eq!(esc_modal.closed, Some(F4_SORT_CONFIRM_MODAL_HASH));
+    assert!(encode_outbound(&mut host).is_empty());
+
+    // 1b. Reopen and click Confirm -> emits Move 1 (`101 -> (2, 1, 0)`).
+    click_point(&mut host, sort_pt, 80, &metrics);
+    let confirm_pt = find_drawn_text_center(&host, 90, &metrics, "Confirm");
+    click_point(&mut host, confirm_pt, 100, &metrics);
+    assert!(!host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == F4_SORT_CONFIRM_MODAL_HASH));
+    assert_eq!(
+        encode_outbound(&mut host),
+        vec![vec![0x25, 0x02, 0x03, 0x00, 0x02, 0x01, 0x00]]
+    );
+
+    // 2. Unrelated S2cItemMoved leaves Move 1 pending and queues 0 outbound packets.
+    feed_s2c(
+        &mut host,
+        &ServerPacket::ItemMoved(S2cItemMoved::new(
+            200,
+            ItemGridCoord::new(ROOM_STORAGE, 1, 0),
+        )),
+    );
+    assert!(host.world_session_mut().unwrap().is_bag_sort_active());
+    assert!(encode_outbound(&mut host).is_empty());
+    {
+        let session = host.world_session_mut().unwrap();
+        assert!(!session.request_item_move(
+            100,
+            jx2_item::InventoryLocation {
+                room: ROOM_BAG,
+                x: 0,
+                y: 1,
+            },
+            jx2_item::EquipRequirements::Unknown,
+        ));
+        assert!(!session.request_item_split(103, 1));
+    }
+    assert!(encode_outbound(&mut host).is_empty());
+
+    // 3. S2C 1a parks 102 in scratch 0x21 (0, 0) with 0 outbound; S2C 1b confirms swap and queues Move 2.
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&[0x33, 0x0b, 0x65, 0x00, 0x00, 0x00, 0x02, 0x01, 0x00, 0x00]));
+    {
+        let inv = host.world_session_mut().unwrap().inventory().unwrap();
+        assert_eq!(
+            inv.item(101).unwrap().location,
+            jx2_item::InventoryLocation {
+                room: ROOM_BAG,
+                x: 1,
+                y: 0
+            }
+        );
+        assert_eq!(
+            inv.item(102).unwrap().location,
+            jx2_item::InventoryLocation {
+                room: ROOM_SWAP_SCRATCH,
+                x: 0,
+                y: 0
+            }
+        );
+    }
+    assert!(encode_outbound(&mut host).is_empty());
+    {
+        let session = host.world_session_mut().unwrap();
+        assert!(!session.request_item_move(
+            100,
+            jx2_item::InventoryLocation {
+                room: ROOM_BAG,
+                x: 0,
+                y: 1,
+            },
+            jx2_item::EquipRequirements::Unknown,
+        ));
+        assert!(!session.request_item_split(103, 1));
+    }
+    assert!(encode_outbound(&mut host).is_empty());
+
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&[0x33, 0x0b, 0x66, 0x00, 0x00, 0x00, 0x02, 0x03, 0x00, 0x00]));
+    {
+        let inv = host.world_session_mut().unwrap().inventory().unwrap();
+        assert_eq!(
+            inv.item(101).unwrap().location,
+            jx2_item::InventoryLocation {
+                room: ROOM_BAG,
+                x: 1,
+                y: 0
+            }
+        );
+        assert_eq!(
+            inv.item(102).unwrap().location,
+            jx2_item::InventoryLocation {
+                room: ROOM_BAG,
+                x: 3,
+                y: 0
+            }
+        );
+    }
+    assert_eq!(
+        encode_outbound(&mut host),
+        vec![vec![0x25, 0x02, 0x03, 0x00, 0x02, 0x02, 0x00]]
+    );
+
+    // 4. Complete Move 2, Move 3 (identical stacks preserve counts 5 and 7, dynamic skip of entry 4), and Move 4.
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&[0x33, 0x0b, 0x66, 0x00, 0x00, 0x00, 0x02, 0x02, 0x00, 0x00]));
+    assert!(encode_outbound(&mut host).is_empty());
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&[0x33, 0x0b, 0x68, 0x00, 0x00, 0x00, 0x02, 0x03, 0x00, 0x00]));
+    assert_eq!(
+        encode_outbound(&mut host),
+        vec![vec![0x25, 0x02, 0x04, 0x00, 0x02, 0x03, 0x00]]
+    );
+
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&[0x33, 0x0b, 0x67, 0x00, 0x00, 0x00, 0x02, 0x03, 0x00, 0x00]));
+    assert!(encode_outbound(&mut host).is_empty());
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&[0x33, 0x0b, 0x68, 0x00, 0x00, 0x00, 0x02, 0x04, 0x00, 0x00]));
+    assert_eq!(
+        encode_outbound(&mut host),
+        vec![vec![0x25, 0x02, 0x02, 0x01, 0x02, 0x00, 0x01]]
+    );
+
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&[0x33, 0x0b, 0x69, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01, 0x00]));
+    assert!(encode_outbound(&mut host).is_empty());
+    {
+        let session = host.world_session_mut().unwrap();
+        assert!(!session.is_bag_sort_active());
+        let inv = session.inventory().unwrap();
+        assert!(inv
+            .room_view(ROOM_SWAP_SCRATCH)
+            .unwrap()
+            .cells
+            .iter()
+            .all(Option::is_none));
+        let expect = [
+            (100u32, (0u8, 0u8), None),
+            (101, (1, 0), None),
+            (102, (2, 0), None),
+            (103, (3, 0), Some(5u16)),
+            (104, (4, 0), Some(7)),
+            (105, (0, 1), Some(3)),
+        ];
+        for (id, (x, y), qty) in expect {
+            let placed = inv.item(id).unwrap();
+            assert_eq!(
+                placed.location,
+                jx2_item::InventoryLocation {
+                    room: ROOM_BAG,
+                    x,
+                    y
+                }
+            );
+            assert_eq!(placed.item.quantity().map(std::num::NonZeroU16::get), qty);
+        }
+    }
+
+    // 5. S2C 0x32/0x16 skip-and-continue + S2C 0x32/0x20 mid-run reset + BOX_STATE_ACTIVE_LOCK_GATE.
+    let mut reject_host = world_host(&vfs);
+    sync_u2_sort_fixture(&mut reject_host);
+    let _ = reject_host.handle_input(&key_down(KeyCode::F4), 10, &metrics);
+    let sort_pt = find_drawn_text_center(&reject_host, 20, &metrics, "Sort");
+    click_point(&mut reject_host, sort_pt, 30, &metrics);
+    let confirm_pt = find_drawn_text_center(&reject_host, 40, &metrics, "Confirm");
+    click_point(&mut reject_host, confirm_pt, 50, &metrics);
+    assert_eq!(
+        encode_outbound(&mut reject_host),
+        vec![vec![0x25, 0x02, 0x03, 0x00, 0x02, 0x01, 0x00]]
+    );
+
+    assert!(reject_host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&[0x32, 0x16, 0x00, 0x00, 0x00, 0x00]));
+    {
+        let inv = reject_host
+            .world_session_mut()
+            .unwrap()
+            .inventory()
+            .unwrap();
+        assert_eq!(
+            inv.item(101).unwrap().location,
+            jx2_item::InventoryLocation {
+                room: ROOM_BAG,
+                x: 3,
+                y: 0
+            }
+        );
+        assert_eq!(
+            inv.item(102).unwrap().location,
+            jx2_item::InventoryLocation {
+                room: ROOM_BAG,
+                x: 1,
+                y: 0
+            }
+        );
+    }
+    assert_eq!(
+        encode_outbound(&mut reject_host),
+        vec![vec![0x25, 0x02, 0x01, 0x00, 0x02, 0x02, 0x00]]
+    );
+
+    assert!(reject_host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&[0x32, 0x20, 0x00, 0x00, 0x00, 0x00]));
+    assert!(!reject_host
+        .world_session_mut()
+        .unwrap()
+        .is_bag_sort_active());
+    assert!(encode_outbound(&mut reject_host).is_empty());
+    assert!(reject_host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&[0x32, 0x16, 0x00, 0x00, 0x00, 0x00]));
+    assert!(encode_outbound(&mut reject_host).is_empty());
+
+    // Lock gate (BOX_STATE_ACTIVE_LOCK_GATE = 0x0001) blocks sorting before planning.
+    let mut locked_host = world_host(&vfs);
+    sync_u2_sort_fixture(&mut locked_host);
+    feed_s2c(
+        &mut locked_host,
+        &ServerPacket::OpenStoreBoxSync(S2cOpenStoreBoxSync { box_state: 0x0001 }),
+    );
+    let _ = locked_host.handle_input(&key_down(KeyCode::F4), 10, &metrics);
+    let sort_pt = find_drawn_text_center(&locked_host, 20, &metrics, "Sort");
+    click_point(&mut locked_host, sort_pt, 30, &metrics);
+    let confirm_pt = find_drawn_text_center(&locked_host, 40, &metrics, "Confirm");
+    click_point(&mut locked_host, confirm_pt, 50, &metrics);
+    assert!(!locked_host
+        .world_session_mut()
+        .unwrap()
+        .is_bag_sort_active());
+    assert!(encode_outbound(&mut locked_host).is_empty());
+
+    // A modal above F4 blocks clicking Sort.
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+    let mut modal_shell = DawnUiShell::new(
+        LayoutLoader::from_docs(world_item_layouts()),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(modal_shell.open(F4_INVENTORY_HASH));
+    assert!(modal_shell.open_modal(SYSTEM_MENU_HASH));
+    let mut modal_host = ScreenHost::new(VIEWPORT, modal_shell);
+    modal_host
+        .attach_world_items(GameSession::new(sim), &vfs, None)
+        .expect("attach_world_items should succeed");
+    sync_u2_sort_fixture(&mut modal_host);
+    click_point(&mut modal_host, sort_pt, 10, &metrics);
+    assert!(!modal_host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == F4_SORT_CONFIRM_MODAL_HASH));
+    assert!(!modal_host.world_session_mut().unwrap().is_bag_sort_active());
+    assert!(encode_outbound(&mut modal_host).is_empty());
 }

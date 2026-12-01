@@ -5,6 +5,7 @@
 //! executes fixed 18 TPS simulation steps, and produces one CPU [`RenderFrame`] per frame.
 //! GPU upload and sub-tick interpolation remain outside `FEAT-11`.
 
+use std::collections::VecDeque;
 use std::num::NonZeroU16;
 use std::time::{Duration, Instant};
 
@@ -44,7 +45,10 @@ use crate::shop::{MerchantShopState, MerchantShopView, ShopError, ShopRepairMode
 use crate::stall::{
     BuyerStallState, BuyerStallView, SellerStallState, SellerStallView, StallError,
 };
-use crate::storage::{StorageBoxRequest, StorageError, StoragePanelView, StorageSessionState};
+use crate::storage::{
+    StorageBoxRequest, StorageError, StoragePanelView, StorageSessionState,
+    BOX_STATE_ACTIVE_LOCK_GATE,
+};
 use crate::trade::{TradeError, TradePanelView, TradeSessionState, TradeStage};
 
 const NPC_FLAG_REJECT_PARTY_INVITES: u32 = 0x20;
@@ -102,12 +106,26 @@ struct PendingItemMove {
     item_id: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PendingSortStep {
+    item_id: u32,
+    target: InventoryLocation,
+    displaced: Option<(u32, InventoryLocation)>,
+}
+
+#[derive(Debug, Default)]
+struct ActiveBagSort {
+    remaining: VecDeque<(u32, InventoryLocation)>,
+    in_flight: Option<PendingSortStep>,
+}
+
 struct ItemSession {
     catalog: ItemCatalog,
     inventory: InventoryState,
     rooms: Vec<RoomSpec>,
     equipment_slots: Vec<EquipmentSlot>,
     pending_move: Option<PendingItemMove>,
+    active_sort: Option<ActiveBagSort>,
     owner_dw_id: Option<u32>,
     item_protection_enabled: Option<bool>,
 }
@@ -211,6 +229,7 @@ impl GameSession {
             rooms: rooms.to_vec(),
             equipment_slots: equipment_slots.to_vec(),
             pending_move: None,
+            active_sort: None,
             owner_dw_id,
             item_protection_enabled: None,
         });
@@ -1497,8 +1516,20 @@ impl GameSession {
                 true
             }
             ServerPacket::ItemMoveRejected(_) if self.items.is_some() => {
-                if let Some(session) = self.items.as_mut() {
+                let continue_sort = if let Some(session) = self.items.as_mut() {
                     session.pending_move = None;
+                    if let Some(sort) = session.active_sort.as_mut() {
+                        // Legacy `0x004e827e` clears only the wait flag; skip rejected step and continue.
+                        sort.in_flight = None;
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                if continue_sort {
+                    self.dispatch_next_bag_sort_step();
                 }
                 true
             }
@@ -1825,6 +1856,18 @@ impl GameSession {
         target: InventoryLocation,
         requirements: EquipRequirements,
     ) -> bool {
+        if self.is_bag_sort_active() {
+            return false;
+        }
+        self.request_item_move_inner(item_id, target, requirements)
+    }
+
+    fn request_item_move_inner(
+        &mut self,
+        item_id: u32,
+        target: InventoryLocation,
+        requirements: EquipRequirements,
+    ) -> bool {
         let seller_locked = self.seller_stall.is_stalling()
             || self.local_player_stall_state().is_some_and(|s| s != 0);
         let Some(session) = self.items.as_mut() else {
@@ -1891,12 +1934,95 @@ impl GameSession {
         true
     }
 
+    /// Returns `true` when an F4 `ROOM_BAG` sort run is currently active.
+    #[must_use]
+    pub fn is_bag_sort_active(&self) -> bool {
+        self.items
+            .as_ref()
+            .is_some_and(|session| session.active_sort.is_some())
+    }
+
+    /// Starts an authoritative `ROOM_BAG` sort via confirmed `C2S 0x25` moves (`docs/evidence/bag-and-skill-screen-actions.md`).
+    pub fn request_bag_sort(&mut self) -> bool {
+        if (self.storage.box_state() & BOX_STATE_ACTIVE_LOCK_GATE) != 0 {
+            return false;
+        }
+        let Some(session) = self.items.as_mut() else {
+            return false;
+        };
+        if session.pending_move.is_some() || session.active_sort.is_some() {
+            return false;
+        }
+        let plan = session.inventory.plan_bag_sort();
+        if plan.is_empty() {
+            return false;
+        }
+        session.active_sort = Some(ActiveBagSort {
+            remaining: plan.into(),
+            in_flight: None,
+        });
+        self.dispatch_next_bag_sort_step()
+    }
+
+    fn dispatch_next_bag_sort_step(&mut self) -> bool {
+        loop {
+            let next = {
+                let Some(session) = self.items.as_mut() else {
+                    return false;
+                };
+                let Some(sort) = session.active_sort.as_mut() else {
+                    return false;
+                };
+                let mut found = None;
+                while let Some((item_id, target)) = sort.remaining.pop_front() {
+                    let Some(placed) = session.inventory.item(item_id) else {
+                        continue;
+                    };
+                    if placed.location.room != ROOM_BAG || placed.location == target {
+                        continue;
+                    }
+                    let live_src = placed.location;
+                    let displaced = session
+                        .inventory
+                        .room_view(ROOM_BAG)
+                        .and_then(|room| {
+                            let idx = usize::from(target.y) * usize::from(room.width)
+                                + usize::from(target.x);
+                            room.cells.get(idx).and_then(|cell| *cell)
+                        })
+                        .filter(|other| other.item.id != item_id)
+                        .map(|other| (other.item.id, live_src));
+                    found = Some(PendingSortStep {
+                        item_id,
+                        target,
+                        displaced,
+                    });
+                    break;
+                }
+                if found.is_none() {
+                    session.active_sort = None;
+                }
+                found
+            };
+
+            let Some(step) = next else {
+                return false;
+            };
+            if self.request_item_move_inner(step.item_id, step.target, EquipRequirements::Unknown) {
+                if let Some(sort) = self.items.as_mut().and_then(|s| s.active_sort.as_mut()) {
+                    sort.in_flight = Some(step);
+                }
+                return true;
+            }
+        }
+    }
+
     /// Queues a validated stack split intent (`C2S 0x40`, legacy 0x00502e70).
     pub fn request_item_split(&mut self, item_id: u32, split_count: u16) -> bool {
         let Some(session) = self.items.as_mut() else {
             return false;
         };
-        if session.pending_move.is_some() || split_count == 0 {
+        if session.pending_move.is_some() || session.active_sort.is_some() || split_count == 0 {
             return false;
         }
         let Some(hand_view) = session.inventory.room_view(ROOM_HAND) else {
@@ -1952,6 +2078,7 @@ impl GameSession {
             session.inventory = fresh_inventory;
         }
         session.pending_move = None;
+        session.active_sort = None;
         session.owner_dw_id = None;
         session.item_protection_enabled = None;
         self.clear_queued_item_packets();
@@ -2149,6 +2276,41 @@ impl GameSession {
         };
         if applied && prev_room == ROOM_STALL_SELL && target_loc.room != ROOM_STALL_SELL {
             self.seller_stall.prune_room7_item(pkt.item_id);
+        }
+        let advance_sort = applied
+            && self
+                .items
+                .as_ref()
+                .and_then(|session| {
+                    session
+                        .active_sort
+                        .as_ref()
+                        .and_then(|sort| sort.in_flight)
+                        .map(|step| {
+                            let main_confirmed = session
+                                .inventory
+                                .item(step.item_id)
+                                .is_some_and(|placed| placed.location == step.target);
+                            let displaced_confirmed = match step.displaced {
+                                Some((displaced_id, expected_src)) => session
+                                    .inventory
+                                    .item(displaced_id)
+                                    .is_some_and(|placed| placed.location == expected_src),
+                                None => true,
+                            };
+                            let scratch_empty = session
+                                .inventory
+                                .room_view(ROOM_SWAP_SCRATCH)
+                                .is_some_and(|room| room.cells.iter().all(Option::is_none));
+                            main_confirmed && displaced_confirmed && scratch_empty
+                        })
+                })
+                .unwrap_or(false);
+        if advance_sort {
+            if let Some(sort) = self.items.as_mut().and_then(|s| s.active_sort.as_mut()) {
+                sort.in_flight = None;
+            }
+            self.dispatch_next_bag_sort_step();
         }
     }
 
