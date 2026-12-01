@@ -217,7 +217,7 @@ impl TestHarness {
                 modifiers: Modifiers::default(),
                 cursor: PointI::new(0, 0),
                 now_ms: 100,
-                equip_requirements: EquipRequirements::Met,
+                equip_requirements: Some(EquipRequirements::Met),
             },
         );
     }

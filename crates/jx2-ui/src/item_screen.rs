@@ -114,7 +114,7 @@ pub struct ItemScreenInput<'a> {
     pub modifiers: Modifiers,
     pub cursor: PointI,
     pub now_ms: u32,
-    pub equip_requirements: EquipRequirements,
+    pub equip_requirements: Option<EquipRequirements>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -273,7 +273,12 @@ impl ItemScreenController {
                         if let Some((_, target)) = self.location_at(shell, pointer) {
                             if target != press.source {
                                 let requirements = if target.room == ROOM_EQUIP {
-                                    input.equip_requirements
+                                    input.equip_requirements.unwrap_or_else(|| {
+                                        session.evaluate_equip_requirements(
+                                            press.item_id,
+                                            EquipmentSlot::new(target.y),
+                                        )
+                                    })
                                 } else {
                                     EquipRequirements::Unknown
                                 };

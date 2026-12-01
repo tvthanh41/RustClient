@@ -647,12 +647,7 @@ impl ScreenHost {
         now_ms: u32,
         metrics: &dyn TextMetrics,
     ) -> ShellResult {
-        self.handle_input_with_equip_requirements(
-            event,
-            now_ms,
-            metrics,
-            EquipRequirements::Unknown,
-        )
+        self.handle_input_inner(event, now_ms, metrics, None)
     }
 
     pub fn handle_input_with_equip_requirements(
@@ -661,6 +656,16 @@ impl ScreenHost {
         now_ms: u32,
         metrics: &dyn TextMetrics,
         equip_requirements: EquipRequirements,
+    ) -> ShellResult {
+        self.handle_input_inner(event, now_ms, metrics, Some(equip_requirements))
+    }
+
+    fn handle_input_inner(
+        &mut self,
+        event: &InputEvent,
+        now_ms: u32,
+        metrics: &dyn TextMetrics,
+        equip_requirements: Option<EquipRequirements>,
     ) -> ShellResult {
         if matches!(
             event,
@@ -3588,9 +3593,10 @@ fn execute_storage_drag_move(
     let res = if !connected {
         Err(StorageError::Disconnected)
     } else {
-        world
+        let req = world
             .session
-            .storage_move_item(drag.item_id, target, EquipRequirements::Unknown)
+            .evaluate_equip_requirements(drag.item_id, EquipmentSlot::new(target.y));
+        world.session.storage_move_item(drag.item_id, target, req)
     };
     match res {
         Ok(()) => {

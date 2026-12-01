@@ -5,7 +5,10 @@ use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::GameSession;
 use jx2_item::{EquipRequirements, ItemKey, ROOM_BAG, ROOM_EQUIP};
-use jx2_protocol::{ItemGridCoord, ProtocolDispatcher, S2cItemMoved, S2cItemSync, ServerPacket};
+use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
+use jx2_protocol::{
+    ItemGridCoord, ProtocolDispatcher, S2cItemMoved, S2cItemSync, S2cNpcTagValueSync, ServerPacket,
+};
 use jx2_screens::host::{world_item_layouts, ScreenHost};
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{DawnUiShell, LayoutLoader, RectI, SpriteKey, F3_EQUIPMENT_HASH, F4_INVENTORY_HASH};
@@ -282,4 +285,184 @@ fn f4_drag_into_f3_uses_the_live_controller() {
     let modal_draw = modal_host.draw_list(20, &metrics);
     assert!(modal_draw.quads().any(|q| q.dst == bag_4_11));
     assert_eq!(slot_2_quad_count(&modal_draw), 1);
+}
+
+fn feed_player_normal_sync(host: &mut ScreenHost, player_id: u32, level: u8, sex: u8, route: u8) {
+    feed_s2c(
+        host,
+        &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+            player_id,
+            sex,
+            figure: 1,
+            level,
+            camp: route,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 0,
+            stat_17: 0,
+            stat_19: 0,
+            stat_1b: 0,
+            stat_1d: 0,
+            field_1f: 100,
+            life: 100,
+            field_27: 0,
+            mana: 0,
+            field_2f: 0,
+            attr_11_raw: 0,
+            field_33: 0,
+            map_x: 0,
+            map_y: 0,
+            state_flags: 0,
+            bag_silver: 0,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: format!("Player{player_id}"),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        })),
+    );
+    // Drain any initial handshake/ready packet emitted upon S2C 0x23.
+    let _ = encode_outbound(host);
+}
+
+fn drag_bag_4_11_to_equip_slot_2(host: &mut ScreenHost, metrics: &FixedMetrics) {
+    let _ = host.handle_input(&key_down(KeyCode::F4), 10, metrics);
+    let _ = host.handle_input(&key_down(KeyCode::F3), 20, metrics);
+    let slot_2_center = RectI::new(306, 78, 52, 30).center();
+    let _ = host.handle_input(&left_down(133.0, 343.0), 30, metrics);
+    let _ = host.handle_input(
+        &left_up(slot_2_center.x as f32, slot_2_center.y as f32),
+        40,
+        metrics,
+    );
+}
+
+fn sync_bag_item(host: &mut ScreenHost, item_id: u32, key: ItemKey, bit_flags: u32) {
+    let mut sync_pkt = S2cItemSync::new(
+        item_id,
+        key.genre,
+        key.detail,
+        key.particular,
+        1,
+        0,
+        ItemGridCoord::new(ROOM_BAG, 4, 11),
+    );
+    sync_pkt.bit_flags = bit_flags;
+    sync_pkt.cur_durability = 40;
+    sync_pkt.max_durability = 40;
+    feed_s2c(host, &ServerPacket::ItemSync(Box::new(sync_pkt)));
+}
+
+#[test]
+fn handle_input_equip_met_with_deferred_unknowns_dispatches_c2s_0x25() {
+    let vfs = item_vfs();
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut host = world_host(&vfs);
+
+    feed_player_normal_sync(&mut host, 1, 99, u8::from(RoleSex::Male), 2);
+    sync_bag_item(
+        &mut host,
+        101,
+        ItemKey {
+            genre: 0,
+            detail: 0,
+            particular: 1,
+        },
+        1,
+    );
+
+    assert_eq!(
+        host.world_session_mut()
+            .unwrap()
+            .evaluate_equip_requirements_detailed(101, jx2_item::EquipmentSlot::new(2)),
+        (EquipRequirements::Met, None)
+    );
+    drag_bag_4_11_to_equip_slot_2(&mut host, &metrics);
+    assert_eq!(
+        encode_outbound(&mut host),
+        vec![vec![0x25, 2, 4, 11, 1, 0, 2]]
+    );
+}
+
+#[test]
+fn handle_input_equip_unmet_unidentified_and_weapon_mask_emit_zero_packets() {
+    let vfs = item_vfs();
+    let metrics = FixedMetrics { per_char: 7 };
+    let weapon = ItemKey {
+        genre: 0,
+        detail: 0,
+        particular: 1,
+    };
+
+    // Unidentified item (bit_flags = 0) -> Unmet, zero packets.
+    let mut unidentified_host = world_host(&vfs);
+    feed_player_normal_sync(&mut unidentified_host, 1, 80, u8::from(RoleSex::Male), 1);
+    sync_bag_item(&mut unidentified_host, 101, weapon, 0);
+    drag_bag_4_11_to_equip_slot_2(&mut unidentified_host, &metrics);
+    assert!(encode_outbound(&mut unidentified_host).is_empty());
+
+    // Wrong allowed_weapon_mask (S2C 0x34 tag 0x48 = 0x0002 excludes detail = 0) -> Unmet, zero packets.
+    let mut mask_host = world_host(&vfs);
+    feed_player_normal_sync(&mut mask_host, 1, 80, u8::from(RoleSex::Male), 1);
+    feed_s2c(
+        &mut mask_host,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: 1,
+            pairs: vec![(0x48, 0x0002)],
+        }),
+    );
+    sync_bag_item(&mut mask_host, 101, weapon, 1);
+    drag_bag_4_11_to_equip_slot_2(&mut mask_host, &metrics);
+    assert!(encode_outbound(&mut mask_host).is_empty());
+}
+
+#[test]
+fn handle_input_equip_unknown_before_s2c_0x23_and_unknown_template_fail_closed() {
+    let vfs = item_vfs();
+    let metrics = FixedMetrics { per_char: 7 };
+
+    // Before S2C 0x23 arrives -> Unknown, fail-closed zero packets.
+    let mut pre_sync_host = world_host(&vfs);
+    sync_bag_item(
+        &mut pre_sync_host,
+        101,
+        ItemKey {
+            genre: 0,
+            detail: 0,
+            particular: 1,
+        },
+        1,
+    );
+    drag_bag_4_11_to_equip_slot_2(&mut pre_sync_host, &metrics);
+    assert!(encode_outbound(&mut pre_sync_host).is_empty());
+
+    // Unknown template key -> Unknown, fail-closed zero packets.
+    let mut unknown_tpl_host = world_host(&vfs);
+    feed_player_normal_sync(&mut unknown_tpl_host, 1, 80, u8::from(RoleSex::Male), 1);
+    sync_bag_item(
+        &mut unknown_tpl_host,
+        101,
+        ItemKey {
+            genre: 0,
+            detail: 0,
+            particular: 65000,
+        },
+        1,
+    );
+    drag_bag_4_11_to_equip_slot_2(&mut unknown_tpl_host, &metrics);
+    assert!(encode_outbound(&mut unknown_tpl_host).is_empty());
 }

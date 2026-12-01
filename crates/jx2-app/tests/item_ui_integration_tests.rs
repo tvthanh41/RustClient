@@ -143,7 +143,7 @@ impl TestHarness {
                 modifiers: Modifiers::default(),
                 cursor,
                 now_ms,
-                equip_requirements,
+                equip_requirements: Some(equip_requirements),
             },
         )
     }

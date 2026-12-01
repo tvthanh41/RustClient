@@ -10,12 +10,13 @@ use std::time::{Duration, Instant};
 
 use jx2_combat::{validate_cast, CastDecision, CastRejection, CastSnapshot, CastTarget};
 use jx2_item::{
-    slot_accepts_item, ConfirmedInventoryChange, EquipRequestDecision, EquipRequirements,
-    EquipmentSlot, EquipmentView, InventoryError, InventoryLocation, InventoryState, ItemCatalog,
-    ItemCatalogError, ItemInstance, ItemKey, PlacementTarget, RawItemDetails, RoomSpec,
-    ShopCatalog, ShopCatalogError, SilverLedger, MAX_SILVER_COPPER, ROOM_BAG, ROOM_EQUIP,
-    ROOM_HAND, ROOM_STALL_BUY, ROOM_STALL_SELL, ROOM_STORAGE, ROOM_SWAP_SCRATCH,
-    ROOM_TRADE_PARTNER, ROOM_TRADE_SELF,
+    evaluate_equip_requirements_detailed, slot_accepts_item, ConfirmedInventoryChange,
+    EquipEligibilityContext, EquipRejectionReason, EquipRequestDecision, EquipRequirements,
+    EquipSkillLookup, EquipmentSlot, EquipmentView, InventoryError, InventoryLocation,
+    InventoryState, ItemCatalog, ItemCatalogError, ItemInstance, ItemKey, MijiSkillInfo,
+    PlacementTarget, RawItemDetails, RoomSpec, ShopCatalog, ShopCatalogError, SilverLedger,
+    MAX_SILVER_COPPER, ROOM_BAG, ROOM_EQUIP, ROOM_HAND, ROOM_STALL_BUY, ROOM_STALL_SELL,
+    ROOM_STORAGE, ROOM_SWAP_SCRATCH, ROOM_TRADE_PARTNER, ROOM_TRADE_SELF,
 };
 use jx2_nav::{
     has_direct_los, AStarPathfinder, AutoMoveAction, AutoMoveController, MoveBlockReason,
@@ -244,6 +245,62 @@ impl GameSession {
         self.items
             .as_ref()
             .map(|items| EquipmentView::new(&items.inventory, &items.equipment_slots))
+    }
+
+    /// Evaluates live client equip eligibility (`KItemList::CanEquip`, `0x004fe960`).
+    #[must_use]
+    pub fn evaluate_equip_requirements(
+        &self,
+        item_id: u32,
+        slot: EquipmentSlot,
+    ) -> EquipRequirements {
+        self.evaluate_equip_requirements_detailed(item_id, slot).0
+    }
+
+    /// Evaluates live client equip eligibility with an optional rejection reason.
+    #[must_use]
+    pub fn evaluate_equip_requirements_detailed(
+        &self,
+        item_id: u32,
+        slot: EquipmentSlot,
+    ) -> (EquipRequirements, Option<EquipRejectionReason>) {
+        let Some(items) = self.items.as_ref() else {
+            return (EquipRequirements::Unknown, None);
+        };
+        let Some(placed) = items.inventory.item(item_id) else {
+            return (EquipRequirements::Unknown, None);
+        };
+        let equip_view = EquipmentView::new(&items.inventory, &items.equipment_slots);
+        let ctx = self
+            .sim
+            .world
+            .local_equip_context()
+            .map(|c| EquipEligibilityContext {
+                level: c.level,
+                reborn_count: c.reborn_count,
+                equip_level_reduction: c.equip_level_reduction,
+                sex: c.sex,
+                figure: c.figure,
+                route: c.route,
+                allowed_weapon_mask: c.allowed_weapon_mask,
+                pk_mode: c.pk_mode,
+                slot_lock_mask: c.slot_lock_mask,
+                faction_reputation: c.faction_reputation,
+                task_6b3_state: c.task_6b3_state,
+                costume_appearance_valid: c.costume_appearance_valid,
+            });
+        let skills = WorldEquipSkillLookup {
+            skills: &self.sim.world.skills,
+            local_skills: &self.sim.world.local_skills,
+        };
+        evaluate_equip_requirements_detailed(
+            &placed.item,
+            &items.catalog,
+            slot,
+            &equip_view,
+            ctx.as_ref(),
+            Some(&skills),
+        )
     }
 
     /// Advances the monotonic session clock used by trade cooldowns (`dt_ms` milliseconds).
@@ -2944,5 +3001,20 @@ impl GameSession {
                 self.party.clear_applies();
             }
         }
+    }
+}
+
+struct WorldEquipSkillLookup<'a> {
+    skills: &'a jx2_combat::SkillTable,
+    local_skills: &'a jx2_combat::LocalSkillRoster,
+}
+
+impl EquipSkillLookup for WorldEquipSkillLookup<'_> {
+    fn lookup_skill(&self, skill_id: u16) -> Option<MijiSkillInfo> {
+        let def = self.skills.get(skill_id)?;
+        Some(MijiSkillInfo {
+            style: def.skill_type,
+            level: self.local_skills.base_level(skill_id).unwrap_or(0),
+        })
     }
 }
