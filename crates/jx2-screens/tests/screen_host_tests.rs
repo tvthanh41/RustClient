@@ -1,7 +1,71 @@
-use jx2_screens::host::{startup_fonts, startup_shell, ScreenHost, STARTUP_HASH};
+use std::fs;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use jx2_screens::host::{
+    load_runtime_fonts, startup_fonts, startup_shell, ScreenHost, STARTUP_HASH,
+};
+use jx2_text::{AsfAlphaMode, FontSet, TextError};
 use jx2_ui::render::FontMetrics;
+use jx2_ui::widgets::TextMetrics;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+
+#[test]
+fn load_runtime_fonts_uses_client_pak_when_present_and_falls_back_when_missing() {
+    let startup = startup_fonts().unwrap();
+    let fallback_metrics = FontMetrics::new(&startup);
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let temp =
+        std::env::temp_dir().join(format!("jx2-screen-fonts-{}-{nonce}", std::process::id()));
+    fs::create_dir(&temp).unwrap();
+    let empty_dir = load_runtime_fonts(Some(&temp));
+    let archive = temp.join("font.pak");
+    fs::write(&archive, b"invalid archive").unwrap();
+    let invalid_archive = load_runtime_fonts(Some(&temp));
+    fs::remove_file(&archive).unwrap();
+    fs::remove_dir(&temp).unwrap();
+
+    for fallback in [load_runtime_fonts(None).unwrap(), empty_dir.unwrap()] {
+        let metrics = FontMetrics::new(&fallback);
+        assert_eq!(fallback.fonts().len(), startup.fonts().len());
+        for text in ["Aa09", "[Guild]", "Tiếng Việt"] {
+            assert_eq!(
+                metrics.advance(text, 12),
+                fallback_metrics.advance(text, 12)
+            );
+        }
+    }
+    assert!(matches!(
+        invalid_archive,
+        Err(TextError::AssetSource { .. })
+    ));
+
+    let data = Path::new(r"D:\Games\Volam\Client-2021-Offline-Original\data");
+    if data.is_dir() {
+        let fonts = load_runtime_fonts(Some(data)).expect("client font.pak");
+        let expected = FontSet::load_from_dir(data, AsfAlphaMode::Exact).unwrap();
+        assert_eq!(fonts.fonts().len(), expected.fonts().len());
+        let loaded = fonts.composite(12).unwrap();
+        let metrics = FontMetrics::new(&fonts);
+        let expected_metrics = FontMetrics::new(&expected);
+        let sample = "a[] Tiếng Việt";
+        for ch in sample.chars().filter(|ch| !ch.is_whitespace()) {
+            assert!(loaded.glyph(ch as u32).is_some(), "missing glyph {ch:?}");
+        }
+        assert_eq!(
+            metrics.advance(sample, 12),
+            expected_metrics.advance(sample, 12)
+        );
+        assert_ne!(
+            metrics.advance(sample, 12),
+            fallback_metrics.advance(sample, 12)
+        );
+    }
+}
 
 fn run_startup_case(host: &mut ScreenHost, metrics: &FontMetrics<'_>) {
     host.tick(0);

@@ -8,7 +8,7 @@ mod stall;
 mod storage;
 mod trade;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::bishop_session::{BishopEvent, BishopSession, RealmEntry};
@@ -3372,6 +3372,19 @@ fn glyph_rows(code: u8) -> Option<[u8; 7]> {
         _ => return None,
     };
     Some(rows)
+}
+
+pub fn load_runtime_fonts(data_dir: Option<&Path>) -> Result<FontSet, TextError> {
+    if let Some(dir) = data_dir {
+        let archive = dir.join("font.pak");
+        let present = archive.try_exists().map_err(|err| TextError::AssetSource {
+            message: format!("{}: {err}", archive.display()),
+        })?;
+        if present {
+            return FontSet::load_from_dir(dir, AsfAlphaMode::Exact);
+        }
+    }
+    startup_fonts()
 }
 
 pub fn startup_fonts() -> Result<FontSet, TextError> {

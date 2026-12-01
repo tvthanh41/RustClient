@@ -12,7 +12,7 @@ use jx2_audio::AudioEngine;
 use jx2_item::ItemAttributeTables;
 use jx2_render::{GraphicsContext, RenderConfig};
 use jx2_screens::bishop_session::RealmEntry;
-use jx2_screens::host::{startup_fonts, ScreenHost, WorldBootstrap};
+use jx2_screens::host::{load_runtime_fonts, ScreenHost, WorldBootstrap};
 use jx2_screens::options::LiveSettingsSink;
 use jx2_text::font::FontSet;
 use jx2_ui::render::{FontMetrics, UiRenderer, UiSpriteAtlas};
@@ -89,7 +89,8 @@ impl ScreenApp {
             move |mode| win_ref.borrow_mut().set_fullscreen(mode),
         )));
 
-        let fonts = startup_fonts()?;
+        let font_dir = resolve_client_data_dir();
+        let fonts = load_runtime_fonts(font_dir.as_deref())?;
         let context = GraphicsContext::new_windowed(raw_window, RenderConfig::default())?;
         let atlas = UiSpriteAtlas::new(16);
         let renderer = UiRenderer::new(
@@ -115,17 +116,26 @@ impl ScreenApp {
     }
 }
 
-fn load_world_bootstrap() -> Option<WorldBootstrap> {
-    let candidates = [
+fn client_data_candidates() -> impl Iterator<Item = PathBuf> {
+    [
         std::env::var_os("JX2_DATA_DIR").map(PathBuf::from),
         std::env::var_os("JX2_CLIENT_DIR").map(PathBuf::from),
         Some(PathBuf::from("data")),
         Some(PathBuf::from(".")),
-    ];
-    let root = candidates
-        .into_iter()
-        .flatten()
-        .find(|dir| dir.join("package.ini").is_file())?;
+    ]
+    .into_iter()
+    .flatten()
+}
+
+fn resolve_client_data_dir() -> Option<PathBuf> {
+    client_data_candidates()
+        .flat_map(|dir| [dir.join("data"), dir])
+        // Let the loader report inaccessible archives alongside malformed ones.
+        .find(|dir| dir.join("font.pak").try_exists().unwrap_or(true))
+}
+
+fn load_world_bootstrap() -> Option<WorldBootstrap> {
+    let root = client_data_candidates().find(|dir| dir.join("package.ini").is_file())?;
     let vfs = Vfs::init(VfsConfig {
         root_dir: root,
         package_ini_name: "package.ini".into(),
