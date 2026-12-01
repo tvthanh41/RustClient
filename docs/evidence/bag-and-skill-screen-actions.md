@@ -140,3 +140,100 @@ objdump -d -M intel --start-address=0x00503140 --stop-address=0x00503160 $client
 objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x007675fe --stop-address=0x00767661 $server
 objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x00767e0c --stop-address=0x00767fcb $server
 ```
+
+## Addendum (2026-12-01 — U-3 resolution)
+
+Static disassembly of `z_unpacked.exe` (`19,681,280` bytes, SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`, `file_offset = VA - 0x00400000`), `Shiina.dll` (`2,185,728` bytes, SHA-256 `4ed822383bcaf499f9daa996e7a16720d8702374e8665488179670d4e3365d92`, image base `0x10000000`), and `SO2GameSvrD_unpacked.bin` (`25,399,296` bytes, SHA-256 `ca9fb6ec6fd71f004840f4d5ca6d68518dc3796bb737e5621044ad6c3a9ae224`, `file_offset = VA - 0x00400000`) resolves `U-3` completely (Confidence: **observed** for all client/server instructions, IAT/PLT symbols, strings, and jump tables; **derived** for Rust session/UI state mapping):
+
+1. **Client credential validation, hashing, and `C2S 0x54` serialization (`0x006dbc00..0x006dc6f1`, `0x0040ae60..0x0040beca`, `0x0050bf40..0x0050c025`):**
+   - **Plaintext length & confirmation rules:** Password dialog (`0xbc5cf0`, vtable `0x00893df4`) reads up to 32 bytes from `WndEdit` (`0x00712ec0`) and enforces **`3..=8` bytes** (`add eax, -3; cmp eax, 5; ja`) in all three submit paths:
+     - Mode `0` (verify / unlock, `0x006dbc00..0x006dbd20`, `file 0x2bbc00..0x2bbd20`): single edit box (`this+0x194`) checked to `3..=8` bytes (`0x006dbc49..0x006dbc4f`); invalid length posts error (`0x0095e6a8`) and emits no packet.
+     - Mode `1` (set initial protection password, `0x006dc3a0..0x006dc4a7`, `file 0x2bc3a0..0x2bc4a7`) and Mode `2`/`3` (change password, `0x006dc4b0..0x006dc603`, `file 0x2bc4b0..0x2bc603`): call validator `0x006dbd30..0x006dbee2` (`file 0x2bbd30..0x2bbee2`), which verifies `strcmp(new_pw [+0x2cc], confirm_pw [+0x404]) == 0` (mismatch posts `0x0095e1a8`) and checks `new_pw` (and `old_pw [+0x194]` in mode `2`/`3`) length in `3..=8` bytes (`0x006dbe7c..0x006dbecb`).
+   - **Hash transformation (identical to `C2sBoxOperation` `0x3c`):** Each output 64-byte slot is zeroed via `memset(dst, 0, 0x40)` (`0x007aa312`), then filled by indirect IAT call `DWORD PTR ds:0x0085f05c` (`0x006dbc8c`, `0x006dc43e`, `0x006dc554`, `0x006dc565`). Runtime-bound IAT slot `0x0085f05c` (`file 0x45f05c`) holds `0x100c2bb0` = **`Shiina.dll!KG_EDStringToMD5String`** (export ordinal 201, RVA `0x000c2bb0`, `file 0x0c1fb0`). `KG_EDStringToMD5String` hashes the exact raw plaintext bytes (no salt, no case folding) and formats all 16 MD5 bytes using `"%02X%02X..."` (`Shiina.dll` `0x101008a8`), yielding **32 uppercase ASCII hex bytes + 32 trailing `0x00` bytes**. Immediately after hashing, the dialog zeroes the stack plaintext buffer(s) (`0x006dbc97..0x006dbcb3`, `0x006dc449..0x006dc465`, `0x006dc573..0x006dc5af`).
+   - **CoreShell command routing (`vtable[+0x30]` = `0x0040ae60`, jump table `0x0040c394` indexed by `id - 2`):**
+     - `0x2b` (`0x0040be15`) -> `0x0050bf40(0x01, field_a, NULL)` (set initial protection password / enable protection).
+     - `0x2c` (`0x0040be43`) -> `0x0050bf40(0x02, field_a, field_b)` (change password: old MD5, new MD5).
+     - `0x2d` (`0x0040be5c`) -> `0x0050bf40(0x03, NULL, NULL)` (start force-unlock countdown).
+     - `0x2e` (`0x0040be71`) -> `0x0050bf40(0x04, NULL, NULL)` (cancel force-unlock countdown).
+     - `0x2f` (`0x0040be86`) -> `0x0050bf40(0x06, field_a, NULL)` (verify password / unlock session).
+     - `0x30` (`0x0040beb4`) -> `0x0050bf40(0x0b, field_a, NULL)` (confirm per-item unlock).
+     - `0x31` (`0x0040be2c`) -> `0x0050bf40(0x0e, field_a, NULL)` (alternate-UI set password, caller `0x007266a4`).
+     - `0x32` (`0x0040be9d`) -> `0x0050bf40(0x0d, field_a, NULL)` (alternate-UI verify password, caller `0x007266de`).
+   - **Wire frame (`0x0050bf40..0x0050c025`, `file 0x10bf40..0x10c025`):** Fixed **130 bytes** (`0x82`): `[0x54, op, field_a[64], field_b[64]]`. Zeroes both 64-byte slots (`0x007aa312`), copies 64 bytes from each non-null pointer via `0x007aaa52` (`memcpy`, identical to `C2S 0x3c` at `0x00507c06`/`0x00507c18`), and sends `0x82` bytes.
+
+2. **Four-bit player protection state model (`CoreShell::GetGameData` `0x00414990` -> `0x004163db..0x004164e7`):**
+   - `KPlayer+0x668c` (client writer `0x0048a0d0`, `file 0x08a0d0`) mirrors server `KPlayer+0x8720c` (reader `0x004d49b8`, writer `0x004dcea8`) with four independent protection flags queried via `GetGameData(0x13, sub, 0)` (`0x004163db..0x0041645d`, `file 0x0163db..0x01645d`):
+     - `sub = 0` (`0x00800000`): **Protection configured / enabled** (password exists; `item_protection_enabled()` in Rust).
+     - `sub = 1` (`0x01000000`): **Force-unlock countdown active**.
+     - `sub = 2` (`0x02000000`): **Session password verified / unlocked** (authorizes unlock actions for this session without disabling `0x00800000`).
+     - `sub = 3` (`0x04000000`): **Per-item pending-unlock items present**.
+   - `GetGameData(0x14, 0, 0)` (`0x00416462`, `file 0x016462`) returns `u8` remaining password retries at `player+0x87b8`.
+   - `GetGameData(0x15, 0, 0)` (`0x00416474`, `file 0x016474`) returns remaining force-unlock hours (`u16` at `player+0x87ba` minus elapsed hours since `player+0x87bc`).
+
+3. **F4 lock/unlock selector, password dialog, and `CoreDataChanged(0x7f)` UI transitions:**
+   - **F4 `BtnLock` (`KUiItem+0x3e74`, `0x006c35be..0x006c3629`, `file 0x2c35be..0x2c3629`):** Queries `GetGameData(0x13, 0, 0)` (`0x00800000`).
+     - When `0x00800000 == 0` (unconfigured): writes callback tag `[KUiItem+0x42d0] = 1`, opens password dialog (`0x006dcf70`, mode `1`, target `KUiItem`). On Confirm (`0x006dc3a0`), dialog writes `MD5(pw)` to `KUiItem+0x42d4` and sends `0x501(1)` -> `KUiItem` `0x006c395d` invokes `CoreShell(0x2b, +0x42d4, 0)` (`C2S 0x54 op=0x01`) and closes dialog (`0x006dba70`).
+     - When `0x00800000 != 0` (configured): opens lock selector `KUiLockItem` (`0xbc1df4`, `0x006c31c0`).
+   - **`KUiLockItem` selector (`0x006c23df..0x006c2451`, WndProc `0x006c1970..0x006c1be0`, `file 0x2c1970..0x2c1be0`):**
+     - `BtnLock` (`+0x220`, `0x006c19b1..0x006c19fd`): enters per-item lock cursor mode (`0x01000000`; out of scope for TASK-15-22-05).
+     - `BtnUnlock` (`+0x494`, `0x006c1a02..0x006c1ab2`): requires `0x00800000 != 0`. If `0x02000000 == 0` (session still locked), writes `[KUiItem+0x42d0] = 3` and opens password dialog (`0x006dcf70`, mode `0`, target `KUiItem`). On Confirm (`0x006dbc00`), dialog writes `MD5(pw)` to `KUiItem+0x42d4` and sends `0x501(3)` -> `KUiItem` `0x006c39c9` invokes `CoreShell(0x2f, +0x42d4, 0)` (`C2S 0x54 op=0x06`) and closes dialog (`0x006dba70`). If `0x02000000 != 0`, enters per-item unlock cursor mode (`0x02000000`).
+     - `BtnViewLockItem` (`+0x708`, `0x006c1ad0`): invokes CoreShell `0x85`.
+     - `BtnConfirmUnlock` (`+0x97c`, enabled only when `0x04000000 != 0` at `0x006c0c62..0x006c0c94`): opens password dialog mode `0` -> `0x006c1ba1` invokes `CoreShell(0x30)` (`C2S 0x54 op=0x0b`; per-item, out of scope).
+   - **F4 `BtnPassword` (`KUiItem+0x40a0`, `0x006c362e..0x006c36b1`, enabled only when `0x00800000 != 0` at `0x006c1db4..0x006c1dee`):** Checks `GetGameData(0x14)` (retries); if `0` calls `0x006c0ca0(2)` (exhausted error), else sets `[KUiItem+0x42d0] = 2`, opens password dialog mode `3`, and on Confirm `0x006c398c` invokes `CoreShell(0x2c, old_md5, new_md5)` (`C2S 0x54 op=0x02`).
+   - **Cancel / Escape (`0x006dcf04..0x006dcf16`, `0x006dd297`, `0x006dc0d0 -> 0x006dba70`):** Clicking Cancel (`+0x178c`) / Close (`+0x1a00`) or pressing `ESC` (`0x1b`) closes and destroys `0xbc5cf0` without posting `0x501` and without emitting any C2S bytes.
+   - **Server outcome callbacks (`CoreDataChanged(0x7f, kind, result)` at `0x00634a0d..0x00634b3c`, jump table `0x00636068`):**
+     - `kind 1` (`0x006c32c0..0x006c335e`): `result != 0` opens `KUiLockItem` and refreshes F4; `result == 0` posts `"error, have itempass already!!!"` (`0x008927e0`).
+     - `kind 2` (`0x006c0ca0..0x006c0da2`): `result == 1` posts success; `result == 0` re-opens change-password dialog; `result == 2` posts retry-exhausted error.
+     - `kind 6` (`0x006c0ed0..0x006c0fe2`): `result == 1` activates unlocked cursor mode; `result == 0` re-opens unlock password dialog with formatted remaining retries from `GetGameData(0x14)`; `result == 2` posts retry-exhausted error without reopening.
+
+4. **Server `C2S_ItemLockOp` (`0x0066aaa6..0x0066ad2c`), `KItemLock` handlers (`0x00a253e4..0x00a25b40`), and `S2C 0x32/0x2b` response matching:**
+   - **ELF PLT resolution** (`.dynsym` at `file 0x53b0`, `.dynstr` at `file 0x16828`): `0x0044bfc8` (GOT `0x1e8ee88`, sym 300) = **`memcpy`**; `0x0044c098` (GOT `0x1e8eef0`, sym 315) = **`memcmp`**. Server stores and compares all **64 bytes** binary-exact, making the 32 trailing `0x00` padding bytes wire-significant.
+   - **`S2C 0x32/0x2b` wire format (`0x0064f77a..0x0064f7dd`):** 6 bytes `[0x32, 0x2b, kind_lo, kind_hi, result_lo, result_hi]` (`u32 LE = (result << 16) | kind`). `C2S_ItemLockOp` tail (`0x0066aceb..0x0066ad2c`) ALWAYS replies with `kind = req.op` and `result = handler_return_value`.
+   - **Complete jump table `0x013ab3e8` (`op 0..=0x0e`) and exact reply sequences:**
+     - `op 0x01` / `0x0e` (`0x0066ab45 -> 0x00a253e4(lock, player, field_a)`): if `0x00800000` already set -> returns `0` -> emits `[kind=op, result=0]`. Otherwise `memcpy(lock+8, field_a, 64)`, sets `0x00800000 = 1`, emits auxiliary `[kind=8, result=10-fail_count]` (`0x00a2544b..0x00a25484` via `0x00a2597a`), returns `1`, and tail emits `[kind=op, result=1]`.
+     - `op 0x02` (`0x0066ab6f -> 0x00a25490(lock, player, field_a, field_b)`): calls day-rollover check (`0x004e18de`); if `fail_count ([lock+1]) > 9` returns `2`; else `memcmp(lock+8, field_a, 64) == 0` -> `memcpy(lock+8, field_b, 64)`, clears `0x02000000 = 0`, returns `1`; mismatch -> `fail_count += 1`, returns `0`. Tail emits `[kind=2, result]`.
+     - `op 0x03` (`0x0066aba1 -> 0x00a2553a`): records force-unlock start time, sets `0x01000000 = 1`, returns `0x150` (336 h) -> emits `[kind=3, result=0x150]`.
+     - `op 0x04` (`0x0066abc3 -> 0x00a25588`): clears force-unlock flag, clears `0x01000000 = 0` (returns `1` if previously set else `0`) -> emits `[kind=4, result]`.
+     - `op 0x06` / `0x0d` (`0x0066ac3b -> 0x00a258c4(lock, player, field_a)`): calls `0x004e18de`; if `fail_count > 9` clears `0x02000000 = 0`, returns `2`; else `memcmp(lock+8, field_a, 64) == 0` -> sets `0x02000000 = 1`, returns `1`; mismatch -> clears `0x02000000 = 0`, increments `fail_count += 1`, returns `0`. Tail emits `[kind=op, result]`.
+     - `op 0x0b` (`0x0066ac65 -> 0x00a25a9a(lock, player, field_a)`): per-item confirm unlock; emits `[kind=7, has_pending]` then `[kind=0x0b, result]`.
+     - Unmapped ops (`0x00, 0x05, 0x07..0x0a, 0x0c`): default `result = 0` -> emits `[kind=op, result=0]`.
+   - **Client `S2C 0x32/0x2b` matching (`0x004e868c..0x004e89bd`):**
+     - `kind 0`: `0x00800000 = (result != 0)`.
+     - `kind 1` / `0x0e`: if `result == 1`, `0x00800000 = true`; if `result != 1`, `0x00800000` unchanged.
+     - `kind 2`: `0x02000000 = false`; if `result != 1`, `player+0x87b8 -= 1`.
+     - `kind 5`: `0x00800000 = (result == 0)` and `0x01000000 = (result == 0)`.
+     - `kind 6` / `0x0d`: if `result == 1`, `0x02000000 = true`; else `0x02000000 = false` and `player+0x87b8 -= 1`.
+     - `kind 7`: `0x04000000 = (result != 0)`.
+     - `kind 8`: `player+0x87b8 = result as u8`.
+   - **Note on clearing `0x00800000`:** There is no single-packet C2S op that directly clears `0x00800000`; `0x00800000` transitions `true -> false` only on server-pushed `kind=0, result=0` or force-unlock expiry `kind=5, result=1`. The in-session F4 lock/unlock cycle therefore uses **`op 0x01`** (unconfigured -> enables `0x00800000 = true`, session locked `0x02000000 = false`) followed by **`op 0x06`** (configured -> verifies password and sets session-unlocked `0x02000000 = true` while `0x00800000` remains `true`).
+
+5. **Initial login status sync (`SO2GameSvrD_unpacked.bin` `KItemLock::Load`, `0x00a24960..0x00a2518e`, `file 0x624960..0x62518e`):**
+   - If `[lock+8] == 0` (no password configured): emits no `kind=0` frame; client starts with all four flags `false` (and Rust `item_protection_enabled() == None` until a status frame arrives).
+   - If `[lock+2] != 0` and force-unlock elapsed time `> 0x127500` s (14 days, `0x00a24a72..0x00a24b05`): zeroes lock struct, clears `0x00800000` & `0x01000000`, emits `[kind=5, result=1]`.
+   - If `[lock+2] != 0` and unexpired (`0x00a24b0a..0x00a24b91`): sets `0x01000000 = 1`, emits `[kind=3, remaining_hours]`.
+   - If `[lock+8] != 0` (configured, `0x00a24b92..0x00a24c34`): sets `0x00800000 = 1`, emits `[kind=0, result=1]` (`[0x32, 0x2b, 0x00, 0x00, 0x01, 0x00]`) followed by `[kind=8, result=10-fail_count]` (`[0x32, 0x2b, 0x08, 0x00, rem_lo, rem_hi]`). Session-unlock `0x02000000` always starts `false` on login.
+   - If any per-item pending unlocks exist (`0x00a2511e..0x00a25170`): sets `0x04000000 = 1`, emits `[kind=7, result=1]`.
+
+Reproduce:
+
+```powershell
+$client = 'C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe'
+$shiina = 'D:/Games/Volam/Client-2021-Offline-Original/Shiina.dll'
+$server = 'D:/Games/Volam/Dev2021/GameServer2021/SO2GameSvrD_unpacked.bin'
+Get-FileHash -LiteralPath $client,$shiina,$server
+objdump -d -M intel --start-address=0x0050bf40 --stop-address=0x0050c028 $client
+objdump -d -M intel --start-address=0x0040be15 --stop-address=0x0040becb $client
+objdump -d -M intel --start-address=0x004163db --stop-address=0x004164ea $client
+objdump -d -M intel --start-address=0x004e868c --stop-address=0x004e89bd $client
+objdump -d -M intel --start-address=0x006c1970 --stop-address=0x006c1be0 $client
+objdump -d -M intel --start-address=0x006c35be --stop-address=0x006c36b5 $client
+objdump -d -M intel --start-address=0x006c395d --stop-address=0x006c39f8 $client
+objdump -d -M intel --start-address=0x006dbc00 --stop-address=0x006dc6f2 $client
+objdump -d -M intel --start-address=0x00634a0d --stop-address=0x00634b3d $client
+objdump -s --start-address=0x0085f050 --stop-address=0x0085f060 $client
+objdump -d -M intel --start-address=0x100c2bb0 --stop-address=0x100c2cce $shiina
+objdump -s --start-address=0x101008a8 --stop-address=0x101008d8 $shiina
+objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x0066aaa6 --stop-address=0x0066ad35 $server
+objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x00a24960 --stop-address=0x00a24c35 $server
+objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x00a253e4 --stop-address=0x00a25b40 $server
+```
