@@ -51,9 +51,10 @@ use jx2_text::{
 use jx2_ui::layout::RawValue;
 use jx2_ui::widgets::{MemoryClipboard, TextMetrics};
 use jx2_ui::{
-    item_screen_layouts, parse_layout, DawnUiShell, DrawList, ItemScreenController,
-    ItemScreenInput, LayoutDoc, LayoutLoader, PointI, ShellResult, StatAllocationAction, UiAction,
-    UiEvent, WidgetFlags, DRAG_THRESHOLD, F3_EQUIPMENT_HASH, F4_INVENTORY_HASH,
+    item_screen_layouts, parse_layout, DawnUiShell, DrawItem, DrawList, ItemScreenController,
+    ItemScreenInput, LayoutDoc, LayoutLoader, OpenScreen, PointI, RectI, ShellResult,
+    StatAllocationAction, UiAction, UiEvent, UiTextCmd, WidgetFlags, DRAG_THRESHOLD,
+    F3_EQUIPMENT_HASH, F4_INVENTORY_HASH,
 };
 use jx2_vfs::Vfs;
 use jx2_world::WorldSimulation;
@@ -3138,6 +3139,12 @@ impl ScreenHost {
                 |screen, part| {
                     if screen.hash == F4_INVENTORY_HASH {
                         stall::draw_f4_stall_button(screen, part, viewport, has_stall_manage);
+                        draw_f4_protection_status(
+                            screen,
+                            part,
+                            viewport,
+                            world.session.item_protection_enabled(),
+                        );
                     } else if screen.hash == skill_screen::F5_SKILLS_HASH {
                         skill_screen::draw_f5_overlay(
                             screen,
@@ -3334,7 +3341,7 @@ impl ScreenHost {
 
     fn draw_common_screen_overlay(
         &self,
-        screen: &jx2_ui::OpenScreen,
+        screen: &OpenScreen,
         part: &mut DrawList,
         viewport: (i32, i32),
     ) {
@@ -3365,6 +3372,47 @@ impl ScreenHost {
     pub fn drain_scripts(&mut self) -> Vec<String> {
         self.shell.drain_scripts()
     }
+}
+
+fn draw_f4_protection_status(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    viewport: (i32, i32),
+    enabled: Option<bool>,
+) {
+    let Some(enabled) = enabled else {
+        return;
+    };
+    let Some(root) = screen.tree.widget(screen.root) else {
+        return;
+    };
+    if root.flags.contains(WidgetFlags::HIDDEN) {
+        return;
+    }
+    let rect = RectI::new(root.absolute.x + 16, root.absolute.y + 324, 118, 16);
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let scissor = rect.intersect(&root.clip).intersect(&viewport_rect);
+    if scissor.is_empty() {
+        return;
+    }
+    part.items.push(DrawItem::Text(UiTextCmd {
+        widget: screen.root,
+        text: Arc::from(if enabled {
+            "Protection on"
+        } else {
+            "Protection off"
+        }),
+        font: 12,
+        color: [230, 236, 245],
+        border: None,
+        rect,
+        h_align: 0,
+        v_align: 1,
+        multiline: false,
+        row_space: 0,
+        scissor,
+    }));
+    part.stats.texts += 1;
 }
 
 impl Drop for ScreenHost {

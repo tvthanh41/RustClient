@@ -466,3 +466,91 @@ fn handle_input_equip_unknown_before_s2c_0x23_and_unknown_template_fail_closed()
     drag_bag_4_11_to_equip_slot_2(&mut unknown_tpl_host, &metrics);
     assert!(encode_outbound(&mut unknown_tpl_host).is_empty());
 }
+
+#[test]
+fn f4_protection_display_follows_server_confirmation() {
+    let vfs = item_vfs();
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut host = world_host(&vfs);
+
+    sync_bag_item(
+        &mut host,
+        101,
+        ItemKey {
+            genre: 0,
+            detail: 0,
+            particular: 1,
+        },
+        1,
+    );
+    let f4_res = host.handle_input(&key_down(KeyCode::F4), 10, &metrics);
+    assert_eq!(f4_res.opened, Some(F4_INVENTORY_HASH));
+
+    let protection_text = |host: &ScreenHost| -> Option<String> {
+        let draw = host.draw_list(20, &metrics);
+        let found = draw
+            .texts()
+            .find(|t| t.text.as_ref() == "Protection on" || t.text.as_ref() == "Protection off")
+            .map(|t| t.text.to_string());
+        found
+    };
+
+    assert_eq!(protection_text(&host), None);
+    assert!(encode_outbound(&mut host).is_empty());
+
+    let steps: [([u8; 6], Option<&str>); 9] = [
+        ([0x32, 0x2b, 0x01, 0x00, 0x00, 0x00], None),
+        ([0x32, 0x2b, 0x01, 0x00, 0x01, 0x00], Some("Protection on")),
+        ([0x32, 0x2b, 0x01, 0x00, 0x00, 0x00], Some("Protection on")),
+        ([0x32, 0x2b, 0x07, 0x00, 0x00, 0x00], Some("Protection on")),
+        ([0x32, 0x2b, 0x05, 0x00, 0x01, 0x00], Some("Protection off")),
+        ([0x32, 0x2b, 0x0e, 0x00, 0x01, 0x00], Some("Protection on")),
+        ([0x32, 0x2b, 0x05, 0x00, 0x00, 0x00], Some("Protection on")),
+        ([0x32, 0x2b, 0x00, 0x00, 0x00, 0x00], Some("Protection off")),
+        ([0x32, 0x2b, 0x00, 0x00, 0x01, 0x00], Some("Protection on")),
+    ];
+
+    for (idx, (frame, expected)) in steps.iter().enumerate() {
+        assert!(
+            host.world_session_mut().unwrap().feed_network_frame(frame),
+            "frame {idx} must apply"
+        );
+        assert_eq!(
+            protection_text(&host).as_deref(),
+            *expected,
+            "unexpected protection status after frame {idx}"
+        );
+        assert!(
+            encode_outbound(&mut host).is_empty(),
+            "unexpected outbound packet after frame {idx}"
+        );
+        if idx == 0 {
+            let item = host
+                .world_session_mut()
+                .unwrap()
+                .inventory()
+                .unwrap()
+                .item(101)
+                .expect("item 101 must remain after 01 00 00 00 rejection");
+            assert_eq!(item.location.room, ROOM_BAG);
+            assert_eq!((item.location.x, item.location.y), (4, 11));
+        }
+    }
+
+    let item = host
+        .world_session_mut()
+        .unwrap()
+        .inventory()
+        .unwrap()
+        .item(101)
+        .expect("item 101 must remain before item session reset");
+    assert_eq!(item.location.room, ROOM_BAG);
+    assert_eq!((item.location.x, item.location.y), (4, 11));
+
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&[0x32, 0x20, 0x00, 0x00, 0x00, 0x00]));
+    assert_eq!(protection_text(&host), None);
+    assert!(encode_outbound(&mut host).is_empty());
+}

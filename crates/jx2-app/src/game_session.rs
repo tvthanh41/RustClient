@@ -109,6 +109,7 @@ struct ItemSession {
     equipment_slots: Vec<EquipmentSlot>,
     pending_move: Option<PendingItemMove>,
     owner_dw_id: Option<u32>,
+    item_protection_enabled: Option<bool>,
 }
 
 /// Public client composition root pairing [`GameLoop`] with [`WorldSimulation`].
@@ -211,6 +212,7 @@ impl GameSession {
             equipment_slots: equipment_slots.to_vec(),
             pending_move: None,
             owner_dw_id,
+            item_protection_enabled: None,
         });
         self.shop_catalog = shop_catalog;
         self.clear_queued_item_packets();
@@ -232,6 +234,15 @@ impl GameSession {
     #[must_use]
     pub fn inventory(&self) -> Option<&jx2_item::InventoryState> {
         self.items.as_ref().map(|items| &items.inventory)
+    }
+
+    /// Returns confirmed account-level item protection (`0x00800000` flag from `S2C 0x32/0x2b`,
+    /// `0x004e868c..0x004e89bd`; see `docs/evidence/bag-and-skill-screen-actions.md`).
+    #[must_use]
+    pub fn item_protection_enabled(&self) -> Option<bool> {
+        self.items
+            .as_ref()
+            .and_then(|items| items.item_protection_enabled)
     }
 
     /// Returns the loaded item template catalog when items have been configured.
@@ -1676,6 +1687,21 @@ impl GameSession {
                 self.trade.on_system_message(p.msg_id);
                 true
             }
+            // L3 (`0x004e868c..0x004e89bd`): S2C 0x32/0x2b updates player flag 0x00800000.
+            ServerPacket::PlayerAttrSync(p) if p.attr_id == 0x2b && self.items.is_some() => {
+                let [kind_lo, kind_hi, result_lo, result_hi] = p.value.to_le_bytes();
+                let kind = u16::from_le_bytes([kind_lo, kind_hi]);
+                let result = u16::from_le_bytes([result_lo, result_hi]);
+                if let Some(items) = self.items.as_mut() {
+                    match (kind, result) {
+                        (0, value) => items.item_protection_enabled = Some(value != 0),
+                        (1 | 0x0e, 1) => items.item_protection_enabled = Some(true),
+                        (5, value) => items.item_protection_enabled = Some(value == 0),
+                        _ => {}
+                    }
+                }
+                true
+            }
             _ => self.sim.apply_decoded_server_packet(&packet),
         };
 
@@ -1927,6 +1953,7 @@ impl GameSession {
         }
         session.pending_move = None;
         session.owner_dw_id = None;
+        session.item_protection_enabled = None;
         self.clear_queued_item_packets();
     }
 
