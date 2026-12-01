@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 53 | 50 | 0 | 3 |
+| 53 | 51 | 0 | 2 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -58,4 +58,4 @@
 | [TASK-15-22](Task-15-22.md) | Resolve F4 bag actions and F5 skill-spending contracts *(RE)* | [ ] Planned | [TASK-15-06](Task-15-06.md) |
 | [TASK-15-20-01](Task-15-20-01.md) | Report package membership and lookup priority by hash | [x] Completed | [TASK-15-20](Task-15-20.md) |
 | [TASK-15-20-02](Task-15-20-02.md) | Open the regional map from the minimap HUD | [x] Completed | [TASK-15-20](Task-15-20.md), [TASK-15-08](Task-15-08.md) |
-| [TASK-15-20-03](Task-15-20-03.md) | Show a read-only party roster in the world HUD | [ ] Planned | [TASK-15-20](Task-15-20.md), [TASK-15-20-02](Task-15-20-02.md), [TASK-15-17-03](Task-15-17-03.md) |
+| [TASK-15-20-03](Task-15-20-03.md) | Show a read-only party roster in the world HUD | [x] Completed | [TASK-15-20](Task-15-20.md), [TASK-15-20-02](Task-15-20-02.md), [TASK-15-17-03](Task-15-17-03.md) |

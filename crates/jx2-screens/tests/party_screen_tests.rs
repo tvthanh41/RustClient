@@ -25,7 +25,7 @@ use jx2_screens::role_select::ROLE_SELECT_HASH;
 use jx2_social::PartyRoleState;
 use jx2_ui::render::FontMetrics;
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
-use jx2_ui::{DawnUiShell, LayoutLoader};
+use jx2_ui::{DawnUiShell, DrawList, LayoutLoader, RectI, UiTextCmd, WidgetId};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
     NpcKind, RegionCoord, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE,
@@ -35,12 +35,13 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
-use winit::dpi::PhysicalPosition;
+use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceId, ElementState, MouseButton as WinitMouseButton, WindowEvent};
 use winit::keyboard::{KeyCode as WinitKeyCode, PhysicalKey};
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 const PARTY_PANEL_HASH: u32 = 0x4A58_350D;
+const PARTY_HUD_WIDGET: WidgetId = WidgetId::new(u32::MAX, 4);
 const CHAT_PANEL_HASH: u32 = 0x4A58_350C;
 const SYSTEM_MENU_HASH: u32 = 0x4A58_3502;
 const CHAT_INPUT_NAME: &str = "ChatInputEdit";
@@ -141,6 +142,10 @@ fn click_text_button(host: &mut ScreenHost, exact_text: &str, now_ms: u32, metri
 
 fn screen_hashes(host: &ScreenHost) -> Vec<u32> {
     host.shell().screens().iter().map(|s| s.hash).collect()
+}
+
+fn party_hud_rows(list: &DrawList) -> impl Iterator<Item = &UiTextCmd> {
+    list.texts().filter(|text| text.widget == PARTY_HUD_WIDGET)
 }
 
 fn chat_edit_value(host: &ScreenHost) -> Option<String> {
@@ -686,6 +691,108 @@ impl ConnectedWorldHarness {
             "unexpected queued outbound packet in GameSession"
         );
     }
+}
+
+#[test]
+fn party_world_hud_tracks_confirmed_roster_without_opening_panel() {
+    let vfs = item_vfs();
+    let mut host = world_host(&vfs);
+    let metrics = FixedMetrics { per_char: 8 };
+    bind_local_player(&mut host, 1001, "Hero", 0x0001);
+    let bound = host.draw_list(0, &metrics);
+    assert!(party_hud_rows(&bound).next().is_none());
+    assert!(bound.quads().all(|quad| quad.widget != PARTY_HUD_WIDGET));
+
+    let mut snapshot = payload_full_snapshot(2002, 3, &[(1001, "Hero"), (2002, "Bob")]);
+    let online_offset = 4 + 4 + 1 + 8 * 4;
+    snapshot[online_offset + 1] = 0;
+    feed_team_sync(&mut host, 5, snapshot.clone());
+
+    let assert_roster_labels = |list: &DrawList| {
+        assert_eq!(
+            party_hud_rows(list)
+                .map(|row| row.text.as_ref())
+                .collect::<Vec<_>>(),
+            ["Hero [Online]", "Bob [Leader] [Offline]"]
+        );
+    };
+    let world_list = host.draw_list(1, &metrics);
+    assert_roster_labels(&world_list);
+    let rows: Vec<_> = party_hud_rows(&world_list).collect();
+    assert_eq!(rows[0].rect, RectI::new(22, 50, 204, 16));
+    assert_eq!(rows[1].rect, RectI::new(22, 66, 204, 16));
+    assert_eq!(rows[0].scissor, rows[0].rect);
+    assert_eq!(rows[1].scissor, rows[1].rect);
+    assert_eq!(rows[0].color, [240, 244, 250]);
+    assert_eq!(rows[1].color, [165, 178, 192]);
+    let screens_before_press = screen_hashes(&host);
+    assert!(!screens_before_press.contains(&PARTY_PANEL_HASH));
+    let center = rows[0].rect.center();
+    let logical = (center.x as f32, center.y as f32);
+    let press = host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Left,
+            logical,
+        },
+        2,
+        &metrics,
+    );
+    assert!(!press.consumed);
+    assert_eq!(screen_hashes(&host), screens_before_press);
+    assert_roster_labels(&host.draw_list(2, &metrics));
+    host.handle_input(
+        &InputEvent::MouseUp {
+            button: MouseButton::Left,
+            logical,
+        },
+        3,
+        &metrics,
+    );
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .drain_outbound_packets()
+        .is_empty());
+
+    let open = host.handle_input(&key_down(KeyCode::KeyP, false), 4, &metrics);
+    assert_eq!(open.opened, Some(PARTY_PANEL_HASH));
+    let management_list = host.draw_list(4, &metrics);
+    assert!(party_hud_rows(&management_list).next().is_none());
+    assert!(management_list
+        .texts()
+        .any(|text| text.text.as_ref() == "STATUS: MEMBER"));
+    let close = host.handle_input(&key_down(KeyCode::KeyP, false), 5, &metrics);
+    assert_eq!(close.closed, Some(PARTY_PANEL_HASH));
+    assert_roster_labels(&host.draw_list(5, &metrics));
+
+    host.handle_window_event(
+        &WindowEvent::Resized(PhysicalSize::new(100, 75)),
+        6,
+        &metrics,
+    );
+    let clipped = host.draw_list(6, &metrics);
+    assert_roster_labels(&clipped);
+    let scissors: Vec<_> = party_hud_rows(&clipped).map(|row| row.scissor).collect();
+    assert_eq!(
+        scissors,
+        [RectI::new(22, 50, 78, 16), RectI::new(22, 66, 78, 9)]
+    );
+    host.handle_window_event(
+        &WindowEvent::Resized(PhysicalSize::new(VIEWPORT.0, VIEWPORT.1)),
+        7,
+        &metrics,
+    );
+
+    feed_team_sync(&mut host, 3, Vec::new());
+    assert!(party_hud_rows(&host.draw_list(8, &metrics))
+        .next()
+        .is_none());
+    feed_team_sync(&mut host, 5, snapshot);
+    assert_roster_labels(&host.draw_list(9, &metrics));
+    bind_local_player(&mut host, 3003, "Next", 0x0001);
+    assert!(party_hud_rows(&host.draw_list(10, &metrics))
+        .next()
+        .is_none());
 }
 
 #[test]

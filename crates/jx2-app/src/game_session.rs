@@ -800,74 +800,8 @@ impl GameSession {
     /// Read-only party panel projection combining `WorldState.local_team`, AOI players, and prompts.
     #[must_use]
     pub fn party_view(&self) -> jx2_social::PartyPanelView {
-        let local_entity = self
-            .sim
-            .world
-            .local_player
-            .and_then(|key| self.sim.world.get(key));
-        let local_dw_id = local_entity.map(|entity| entity.dw_id);
-
-        let (role, leader_id, loot_mode, members) =
-            match (local_dw_id, self.sim.world.local_team_state()) {
-                (
-                    Some(local_id),
-                    LocalTeamState::Owned {
-                        owner_dw_id,
-                        authority: TeamRosterAuthority::Authoritative,
-                        active,
-                        leader_id,
-                        loot_mode,
-                        slots,
-                    },
-                ) if *owner_dw_id == local_id => {
-                    let members: Vec<_> = slots
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, slot)| slot.dw_id != 0)
-                        .map(|(slot_idx, slot)| {
-                            let name = if !slot.name.is_empty() {
-                                slot.name.clone()
-                            } else if let Some(aoi_name) = self
-                                .sim
-                                .world
-                                .get_by_dw_id(slot.dw_id)
-                                .and_then(|key| self.sim.world.get(key))
-                                .map(|entity| entity.name.as_str())
-                                .filter(|name| !name.is_empty())
-                            {
-                                aoi_name.to_owned()
-                            } else {
-                                format!("#{}", slot.dw_id)
-                            };
-                            jx2_social::PartyMemberView {
-                                slot: slot_idx,
-                                dw_id: slot.dw_id,
-                                name,
-                                is_leader: slot.dw_id == *leader_id,
-                                online: slot.online,
-                                camp: slot.camp,
-                                attr: slot.attr,
-                                route: slot.route,
-                                map_id: slot.map_id,
-                                pos_x: slot.pos_x,
-                                pos_y: slot.pos_y,
-                            }
-                        })
-                        .collect();
-                    if !*active || members.is_empty() {
-                        (jx2_social::PartyRoleState::Closed, 0, 0, Vec::new())
-                    } else {
-                        let role = if *leader_id == local_id {
-                            jx2_social::PartyRoleState::Leader
-                        } else {
-                            jx2_social::PartyRoleState::Member
-                        };
-                        (role, *leader_id, *loot_mode, members)
-                    }
-                }
-                _ => (jx2_social::PartyRoleState::Unavailable, 0, 0, Vec::new()),
-            };
-
+        let local_dw_id = self.local_player_dw_id();
+        let (role, leader_id, loot_mode, members) = self.project_party_roster(local_dw_id);
         let mut nearby_players: Vec<jx2_social::NearbyPlayerView> = self
             .sim
             .world
@@ -904,6 +838,83 @@ impl GameSession {
             reject_invites: self.party.reject_invites(),
             team_flag_0x40: self.party.team_flag_0x40(),
             last_notice: self.party.last_notice().cloned(),
+        }
+    }
+
+    /// Projects the roster for frame drawing without scanning nearby players.
+    #[must_use]
+    pub fn party_hud_members(&self) -> Vec<jx2_social::PartyMemberView> {
+        let (_, _, _, members) = self.project_party_roster(self.local_player_dw_id());
+        members
+    }
+
+    fn project_party_roster(
+        &self,
+        local_dw_id: Option<u32>,
+    ) -> (
+        jx2_social::PartyRoleState,
+        u32,
+        u8,
+        Vec<jx2_social::PartyMemberView>,
+    ) {
+        match (local_dw_id, self.sim.world.local_team_state()) {
+            (
+                Some(local_id),
+                LocalTeamState::Owned {
+                    owner_dw_id,
+                    authority: TeamRosterAuthority::Authoritative,
+                    active,
+                    leader_id,
+                    loot_mode,
+                    slots,
+                },
+            ) if *owner_dw_id == local_id => {
+                let members: Vec<_> = slots
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, slot)| slot.dw_id != 0)
+                    .map(|(slot_idx, slot)| {
+                        let name = if !slot.name.is_empty() {
+                            slot.name.clone()
+                        } else if let Some(aoi_name) = self
+                            .sim
+                            .world
+                            .get_by_dw_id(slot.dw_id)
+                            .and_then(|key| self.sim.world.get(key))
+                            .map(|entity| entity.name.as_str())
+                            .filter(|name| !name.is_empty())
+                        {
+                            aoi_name.to_owned()
+                        } else {
+                            format!("#{}", slot.dw_id)
+                        };
+                        jx2_social::PartyMemberView {
+                            slot: slot_idx,
+                            dw_id: slot.dw_id,
+                            name,
+                            is_leader: slot.dw_id == *leader_id,
+                            online: slot.online,
+                            camp: slot.camp,
+                            attr: slot.attr,
+                            route: slot.route,
+                            map_id: slot.map_id,
+                            pos_x: slot.pos_x,
+                            pos_y: slot.pos_y,
+                        }
+                    })
+                    .collect();
+                if !*active || members.is_empty() {
+                    (jx2_social::PartyRoleState::Closed, 0, 0, Vec::new())
+                } else {
+                    let role = if *leader_id == local_id {
+                        jx2_social::PartyRoleState::Leader
+                    } else {
+                        jx2_social::PartyRoleState::Member
+                    };
+                    (role, *leader_id, *loot_mode, members)
+                }
+            }
+            _ => (jx2_social::PartyRoleState::Unavailable, 0, 0, Vec::new()),
         }
     }
 

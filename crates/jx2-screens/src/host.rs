@@ -2999,12 +2999,18 @@ impl ScreenHost {
             list.extend(stall::draw_stall_notice_hud(viewport, &buyer_stall_view));
             let quest_view = world.session.quest_log_view();
             let chat_view = world.session.chat_view();
-            let party_view = self
+            let party_view = if self
                 .shell
                 .screens()
                 .iter()
-                .any(|s| s.hash == party::PARTY_PANEL_HASH)
-                .then(|| world.session.party_view());
+                .any(|screen| screen.hash == party::PARTY_PANEL_HASH)
+            {
+                Some(world.session.party_view())
+            } else {
+                let members = world.session.party_hud_members();
+                list.extend(party::draw_party_hud(viewport, &members));
+                None
+            };
             let guild_view = self
                 .shell
                 .screens()

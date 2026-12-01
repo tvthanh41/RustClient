@@ -11,6 +11,7 @@ use jx2_ui::{
 
 pub(crate) const PARTY_PANEL_HASH: u32 = 0x4A58_350D;
 
+const PARTY_HUD_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 4);
 const MAX_VISIBLE_MEMBERS: usize = 8;
 const MAX_VISIBLE_NEARBY: usize = 8;
 const ROW_HEIGHT: i32 = 16;
@@ -526,6 +527,57 @@ fn format_member_row(member: &PartyMemberView) -> String {
     } else {
         format!("{prefix}{} {online}", member.name)
     }
+}
+
+pub(crate) fn draw_party_hud(viewport: (i32, i32), members: &[PartyMemberView]) -> DrawList {
+    let mut list = DrawList::default();
+    let members = &members[..members.len().min(MAX_VISIBLE_MEMBERS)];
+    if members.is_empty() {
+        return list;
+    }
+
+    let panel = RectI::new(16, 44, 216, 12 + members.len() as i32 * ROW_HEIGHT);
+    let panel_clip = panel.intersect(&RectI::new(0, 0, viewport.0, viewport.1));
+    if panel_clip.is_empty() {
+        return list;
+    }
+
+    append_solid_box(
+        &mut list,
+        PARTY_HUD_DRAW_TAG,
+        panel_clip,
+        [24, 28, 40, 230],
+        [81, 102, 128, 255],
+        panel_clip,
+    );
+    for (index, member) in members.iter().enumerate() {
+        let row = RectI::new(
+            panel.x + 6,
+            panel.y + 6 + index as i32 * ROW_HEIGHT,
+            204,
+            ROW_HEIGHT,
+        );
+        let scissor = row.intersect(&panel_clip);
+        if scissor.is_empty() {
+            continue;
+        }
+
+        let leader = if member.is_leader { " [Leader]" } else { "" };
+        let (status, color) = if member.online {
+            ("[Online]", [240, 244, 250])
+        } else {
+            ("[Offline]", [165, 178, 192])
+        };
+        push_text(
+            &mut list,
+            PARTY_HUD_DRAW_TAG,
+            format!("{}{leader} {status}", member.name).into(),
+            color,
+            row,
+            scissor,
+        );
+    }
+    list
 }
 
 /// Draws the Party panel (`KUiTeamManage`) backdrop, member/nearby lists, prompts, controls, and feedback.
