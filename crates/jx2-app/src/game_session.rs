@@ -23,15 +23,16 @@ use jx2_nav::{
     MoveEmitRequest, MovementCommandEmitter, NavError, ReconcileKind, VisualPositionReconciler,
 };
 use jx2_protocol::{
-    C2sBoxOperation, C2sExchangeMoney, C2sNewTongHandler, C2sPlayerBuyCmd, C2sPlayerMoveItem,
-    C2sRepairItem, C2sSellItem, C2sSeparateItem, C2sStallBuy, C2sStallMarkPrice,
-    C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall, C2sTeamCmd, C2sTradeApplyStart,
-    C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart,
-    C2sTradeStateChange, ClientPacket, ItemGridCoord, S2cItemCountSync, S2cItemDurabilitySync,
-    S2cItemMoved, S2cItemRemove, S2cItemSync, S2cNewTongHandler, S2cOpenUiSync, S2cQuickBarSync,
-    S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
+    C2sBoxOperation, C2sExchangeMoney, C2sNewTongHandler, C2sNotifyEnvelope, C2sPlayerAddProperty,
+    C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sRepairItem, C2sSellItem, C2sSeparateItem, C2sStallBuy,
+    C2sStallMarkPrice, C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall, C2sTeamCmd,
+    C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem,
+    C2sTradeReplyStart, C2sTradeStateChange, ClientPacket, ItemGridCoord, S2cItemCountSync,
+    S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync, S2cNewTongHandler,
+    S2cOpenUiSync, S2cQuickBarSync, S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
 };
 use jx2_render::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
+pub use jx2_world::LocalStatAllocationState;
 use jx2_world::{
     ActiveCastState, CounterpartLookup, LocalPkRelationView, LocalTeamState, NpcCommand, NpcDoing,
     NpcKind, RelationContext, RelationOutcome, RelationRaw, RenderFrame, TeamRosterAuthority,
@@ -301,6 +302,60 @@ impl GameSession {
             ctx.as_ref(),
             Some(&skills),
         )
+    }
+
+    /// Projects the local player's server-confirmed stat allocation state, or `None` before `S2C 0x23`.
+    #[must_use]
+    pub fn local_stat_allocation_state(&self) -> Option<LocalStatAllocationState> {
+        self.sim.world.local_stat_allocation_state()
+    }
+
+    /// Requests an authoritative stat resync (`C2S 0x26` subtype `0x0e`) unless dead/corpse.
+    pub fn request_stat_resync(&mut self) -> bool {
+        let Some(entity) = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+        else {
+            return false;
+        };
+        if matches!(entity.doing, NpcDoing::Death | NpcDoing::Corpse) {
+            return false;
+        }
+        self.outbound_packets
+            .push(ClientPacket::Notify(C2sNotifyEnvelope::standard(0x0e, 0)));
+        true
+    }
+
+    /// Dispatches `C2S 0x28` (`[Str, Vit, Dex, Eng, Ins]`) followed by `C2S 0x26/0x0e` resync.
+    ///
+    /// Never mutates confirmed stats locally; awaits `S2C 0x34` confirmation.
+    pub fn request_add_property(&mut self, deltas: [i16; 5]) -> bool {
+        let Some(entity) = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+        else {
+            return false;
+        };
+        if matches!(entity.doing, NpcDoing::Death | NpcDoing::Corpse) {
+            return false;
+        }
+        if deltas.iter().any(|&d| d < 0) || deltas.iter().all(|&d| d == 0) {
+            return false;
+        }
+        let Ok(pkt) =
+            C2sPlayerAddProperty::new(deltas[0], deltas[1], deltas[2], deltas[3], deltas[4])
+        else {
+            return false;
+        };
+        self.outbound_packets
+            .push(ClientPacket::PlayerAddProperty(pkt));
+        self.outbound_packets
+            .push(ClientPacket::Notify(C2sNotifyEnvelope::standard(0x0e, 0)));
+        true
     }
 
     /// Advances the monotonic session clock used by trade cooldowns (`dt_ms` milliseconds).

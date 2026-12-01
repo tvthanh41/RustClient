@@ -545,11 +545,8 @@ pub struct C2sPlayerAddProperty {
 }
 
 impl C2sPlayerAddProperty {
-    /// Khởi tạo gói tin cộng điểm tiềm năng kèm kiểm tra điều kiện an toàn
-    /// theo GameServer (mỗi giá trị cộng thêm phải >= 0 và < 1000 như tại VA 0x006681fa).
-    /// Thứ tự thuộc tính trong SO2GameSvrD @ 0x006681d8:
-    /// 0: Sức mạnh (Strength, +0x01), 1: Gân cốt (Vitality, +0x03),
-    /// 2: Thân pháp (Dexterity, +0x05), 3: Nội công (Energy, +0x07), 4: Linh hoạt (Insight, +0x09).
+    /// Builds `C2S_PlayerAddProperty` (`0x28`, 11 bytes) in order `[Str, Vit, Dex, Eng, Ins]`.
+    /// Rejects negative deltas (`z_unpacked.exe 0x00734400`; server `0x006681d8` has no `< 1000` cap).
     pub fn new(
         add_strength: i16,
         add_vitality: i16,
@@ -557,19 +554,19 @@ impl C2sPlayerAddProperty {
         add_energy: i16,
         add_insight: i16,
     ) -> Result<Self, ProtocolError> {
-        let vals = [
+        if [
             add_strength,
             add_vitality,
             add_dexterity,
             add_energy,
             add_insight,
-        ];
-        for &v in &vals {
-            if !(0..1000).contains(&v) {
-                return Err(ProtocolError::InvalidField(
-                    "add property value must be in range 0..1000",
-                ));
-            }
+        ]
+        .iter()
+        .any(|&v| v < 0)
+        {
+            return Err(ProtocolError::InvalidField(
+                "add property value must be non-negative",
+            ));
         }
         Ok(Self {
             add_strength,

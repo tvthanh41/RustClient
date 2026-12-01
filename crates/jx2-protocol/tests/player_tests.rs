@@ -411,7 +411,7 @@ fn test_player_add_property_11_bytes() {
 
     // Validation boundary tests
     assert!(C2sPlayerAddProperty::new(-1, 0, 0, 0, 0).is_err());
-    assert!(C2sPlayerAddProperty::new(1000, 0, 0, 0, 0).is_err());
+    assert!(C2sPlayerAddProperty::new(1000, 0, 0, 0, 0).is_ok());
     assert!(C2sPlayerAddProperty::new(0, 999, 0, 0, 0).is_ok());
     assert!(C2sPlayerAddProperty::new(0, 0, 0, 0, 0).is_ok());
 }

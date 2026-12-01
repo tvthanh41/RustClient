@@ -20,7 +20,7 @@ pub use combat_input::{
 };
 pub use game_session::{
     CombatInputOutcome, GameSession, ItemSessionSetupError, LocalCharacterDamage,
-    MAX_VISUAL_FRAME_DELTA_MS,
+    LocalStatAllocationState, MAX_VISUAL_FRAME_DELTA_MS,
 };
 pub use shop::{
     scale_shop_silver_price, MerchantShopItemView, MerchantShopState, MerchantShopView, ShopError,
