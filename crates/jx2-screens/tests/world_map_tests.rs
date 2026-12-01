@@ -10,13 +10,21 @@ use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{ClientPacket, ProtocolDispatcher, ServerPacket};
 use jx2_screens::host::{world_item_layouts, ScreenHost};
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
-use jx2_ui::{DawnUiShell, DrawItem, DrawList, LayoutLoader, RectI, SpriteKey, UiQuad, WidgetId};
+use jx2_ui::{
+    parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, LayoutLoader, PointI, RectI,
+    ShellResult, SpriteKey, UiQuad, UiTextCmd, WidgetId,
+};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{RegionCoord, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::event::{DeviceId, ElementState, MouseButton as WinitMouseButton, WindowEvent};
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 const VIEWPORT: (u32, u32) = (800, 600);
 const WORLD_MAP_WIDGET: WidgetId = WidgetId::new(u32::MAX, 2);
+const MAP_BUTTON_WIDGET: WidgetId = WidgetId::new(u32::MAX, 3);
+const MAP_BUTTON_CLOSED: [u8; 4] = [34, 52, 68, 240];
+const MAP_BUTTON_OPEN: [u8; 4] = [47, 91, 83, 255];
 
 fn item_vfs() -> Arc<VirtualFileSystem> {
     let client_path = Path::new(REAL_CLIENT_DIR);
@@ -44,13 +52,23 @@ fn item_vfs() -> Arc<VirtualFileSystem> {
 }
 
 fn world_host(vfs: &Arc<VirtualFileSystem>) -> ScreenHost {
+    world_host_with_window(vfs, None)
+}
+
+fn world_host_with_window(vfs: &Arc<VirtualFileSystem>, window: Option<LayoutDoc>) -> ScreenHost {
     let sim = WorldSimulation::new(Arc::clone(vfs)).expect("WorldSimulation must initialize");
     let session = GameSession::new(sim);
-    let shell = DawnUiShell::new(
-        LayoutLoader::from_docs(world_item_layouts()),
+    let mut layouts = world_item_layouts();
+    let window_hash = window.as_ref().map(|doc| doc.hash);
+    layouts.extend(window);
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(layouts),
         (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
         Box::new(MemoryClipboard::default()),
     );
+    if let Some(hash) = window_hash {
+        assert!(shell.open(hash));
+    }
     let mut host = ScreenHost::new(VIEWPORT, shell);
     host.attach_world_items(session, vfs, None)
         .expect("attach_world_items should succeed");
@@ -140,6 +158,76 @@ fn world_map_quads(list: &DrawList) -> Vec<&UiQuad> {
         .collect()
 }
 
+fn map_button_quad(list: &DrawList) -> Option<&UiQuad> {
+    list.quads().find(|quad| quad.widget == MAP_BUTTON_WIDGET)
+}
+
+fn map_button_label(list: &DrawList) -> Option<&UiTextCmd> {
+    list.texts().find(|text| text.widget == MAP_BUTTON_WIDGET)
+}
+
+fn assert_map_state(list: &DrawList, open: bool) {
+    assert_eq!(!world_map_quads(list).is_empty(), open);
+    let tint = if open {
+        MAP_BUTTON_OPEN
+    } else {
+        MAP_BUTTON_CLOSED
+    };
+    assert_eq!(map_button_quad(list).expect("map button").tint, tint);
+}
+
+fn move_pointer(host: &mut ScreenHost, point: PointI, now_ms: u32, metrics: &FixedMetrics) {
+    host.handle_window_event(
+        &WindowEvent::CursorMoved {
+            device_id: DeviceId::dummy(),
+            position: PhysicalPosition::new(f64::from(point.x), f64::from(point.y)),
+        },
+        now_ms,
+        metrics,
+    );
+}
+
+fn left_button(
+    host: &mut ScreenHost,
+    state: ElementState,
+    now_ms: u32,
+    metrics: &FixedMetrics,
+) -> ShellResult {
+    host.handle_window_event(
+        &WindowEvent::MouseInput {
+            device_id: DeviceId::dummy(),
+            state,
+            button: WinitMouseButton::Left,
+        },
+        now_ms,
+        metrics,
+    )
+}
+
+fn press_key(host: &mut ScreenHost, code: KeyCode, now_ms: u32, metrics: &FixedMetrics) {
+    host.handle_input(
+        &InputEvent::KeyDown {
+            code,
+            is_repeat: false,
+        },
+        now_ms,
+        metrics,
+    );
+}
+
+fn install_obstacle_grid(host: &mut ScreenHost) {
+    let session = host.world_session_mut().expect("world session");
+    let mut grid = ObstacleGrid::with_bounds(MapRegionRect::new(0, 0, 3, 0));
+    for rx in 0..=3 {
+        grid.insert_raw_region(RegionCoord::new(rx, 0), [[0u8; 32]; 16]);
+    }
+    session.sim.world.obstacle_grid = Some(grid);
+    assert_eq!(
+        session.active_map_mps_bounds(),
+        Some(((0, 0), (2048, 1024)))
+    );
+}
+
 #[test]
 fn tab_map_projects_click_to_automove() {
     let metrics = FixedMetrics { per_char: 7 };
@@ -147,18 +235,7 @@ fn tab_map_projects_click_to_automove() {
     let mut host = world_host(&vfs);
 
     player_normal(&mut host, 1001, 128, 128);
-    {
-        let session = host.world_session_mut().expect("world session");
-        let mut grid = ObstacleGrid::with_bounds(MapRegionRect::new(0, 0, 3, 0));
-        for rx in 0..=3 {
-            grid.insert_raw_region(RegionCoord::new(rx, 0), [[0u8; 32]; 16]);
-        }
-        session.sim.world.obstacle_grid = Some(grid);
-        assert_eq!(
-            session.active_map_mps_bounds(),
-            Some(((0, 0), (2048, 1024)))
-        );
-    }
+    install_obstacle_grid(&mut host);
 
     assert!(world_map_quads(&host.draw_list(0, &metrics)).is_empty());
 
@@ -242,4 +319,128 @@ fn tab_map_projects_click_to_automove() {
     assert!(esc.redraw);
     assert!(host.shell().screens().is_empty());
     assert!(world_map_quads(&host.draw_list(9, &metrics)).is_empty());
+}
+
+#[test]
+fn minimap_map_control_shares_tab_state_and_respects_shell_input() {
+    let metrics = FixedMetrics { per_char: 7 };
+    let vfs = item_vfs();
+    let mut host = world_host(&vfs);
+    let unbound = host.draw_list(0, &metrics);
+    assert!(map_button_quad(&unbound).is_none());
+    assert!(map_button_label(&unbound).is_none());
+
+    player_normal(&mut host, 1001, 128, 128);
+    let initial = host.draw_list(1, &metrics);
+    let expected = RectI::new(684, 120, 100, 24);
+    let quad = map_button_quad(&initial).expect("map button");
+    assert_eq!(quad.key, SpriteKey::SOLID);
+    assert_eq!(quad.dst, expected);
+    assert_eq!(quad.scissor, expected);
+    let label = map_button_label(&initial).expect("map button label");
+    assert_eq!(label.text.as_ref(), "Map");
+    assert_eq!(label.rect, expected);
+    assert_eq!(label.scissor, expected);
+    assert_map_state(&initial, false);
+
+    let center = quad.dst.center();
+    move_pointer(&mut host, center, 2, &metrics);
+    let press = left_button(&mut host, ElementState::Pressed, 3, &metrics);
+    assert!(press.consumed && press.redraw);
+    assert_map_state(&host.draw_list(3, &metrics), true);
+    left_button(&mut host, ElementState::Released, 4, &metrics);
+    assert_map_state(&host.draw_list(4, &metrics), true);
+
+    press_key(&mut host, KeyCode::Tab, 5, &metrics);
+    assert_map_state(&host.draw_list(5, &metrics), false);
+    press_key(&mut host, KeyCode::Tab, 6, &metrics);
+    assert_map_state(&host.draw_list(6, &metrics), true);
+    let press = left_button(&mut host, ElementState::Pressed, 7, &metrics);
+    assert!(press.consumed && press.redraw);
+    assert_map_state(&host.draw_list(7, &metrics), false);
+    left_button(&mut host, ElementState::Released, 8, &metrics);
+    assert_map_state(&host.draw_list(8, &metrics), false);
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .drain_outbound_packets()
+        .is_empty());
+
+    press_key(&mut host, KeyCode::Escape, 9, &metrics);
+    assert!(host.shell().has_modal());
+    left_button(&mut host, ElementState::Pressed, 10, &metrics);
+    assert_map_state(&host.draw_list(10, &metrics), false);
+    left_button(&mut host, ElementState::Released, 11, &metrics);
+    press_key(&mut host, KeyCode::Escape, 12, &metrics);
+    press_key(&mut host, KeyCode::Enter, 13, &metrics);
+    assert!(host.shell().has_focused_edit());
+    left_button(&mut host, ElementState::Pressed, 14, &metrics);
+    assert_map_state(&host.draw_list(14, &metrics), false);
+    left_button(&mut host, ElementState::Released, 15, &metrics);
+
+    if host.shell().has_focused_edit() {
+        press_key(&mut host, KeyCode::Escape, 16, &metrics);
+    }
+    assert!(!host.shell().has_modal());
+    assert!(!host.shell().has_focused_edit());
+    press_key(&mut host, KeyCode::Tab, 17, &metrics);
+    host.handle_window_event(
+        &WindowEvent::Resized(PhysicalSize::new(320, 240)),
+        18,
+        &metrics,
+    );
+    install_obstacle_grid(&mut host);
+    let narrow = host.draw_list(18, &metrics);
+    assert_map_state(&narrow, true);
+    let button = map_button_quad(&narrow).expect("map button in narrow viewport");
+    assert_eq!(button.dst, RectI::new(204, 120, 100, 24));
+    let center = button.dst.center();
+    let map_quads = world_map_quads(&narrow);
+    assert!(map_quads[0].dst.contains(center));
+
+    press_key(&mut host, KeyCode::Enter, 19, &metrics);
+    assert!(host.shell().has_focused_edit());
+    assert!(!host.shell().is_input_consumed_at(center));
+    move_pointer(&mut host, center, 20, &metrics);
+    left_button(&mut host, ElementState::Pressed, 21, &metrics);
+    let after_press = host.draw_list(21, &metrics);
+    assert_map_state(&after_press, true);
+    assert_eq!(world_map_quads(&after_press), map_quads);
+    left_button(&mut host, ElementState::Released, 22, &metrics);
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .drain_outbound_packets()
+        .is_empty());
+
+    host.handle_window_event(
+        &WindowEvent::Resized(PhysicalSize::new(800, 120)),
+        23,
+        &metrics,
+    );
+    let clipped = host.draw_list(23, &metrics);
+    assert!(map_button_quad(&clipped).is_none());
+    assert!(map_button_label(&clipped).is_none());
+}
+
+#[test]
+fn minimap_map_control_yields_to_overlapping_shell_window() {
+    let metrics = FixedMetrics { per_char: 7 };
+    let window = parse_layout(
+        b"[Main]\n._WndType=WndWindow\nLeft=684\nTop=120\nWidth=100\nHeight=24\n\n\
+          [Button]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=0\nTop=0\nWidth=100\nHeight=24\n$Label=Test\n",
+        0xa0d0_5020,
+    );
+    let vfs = item_vfs();
+    let mut host = world_host_with_window(&vfs, Some(window));
+    player_normal(&mut host, 1001, 128, 128);
+
+    let center = PointI::new(734, 132);
+    assert!(!host.shell().has_modal());
+    assert!(!host.shell().has_focused_edit());
+    assert!(host.shell().is_input_consumed_at(center));
+    move_pointer(&mut host, center, 1, &metrics);
+    assert!(left_button(&mut host, ElementState::Pressed, 2, &metrics).consumed);
+    left_button(&mut host, ElementState::Released, 3, &metrics);
+    assert_map_state(&host.draw_list(3, &metrics), false);
 }

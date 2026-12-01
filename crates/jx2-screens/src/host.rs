@@ -1478,6 +1478,23 @@ impl ScreenHost {
                 } => {
                     world.skill_ui.pending_drag = None;
                     world.storage_ui.pending_drag = None;
+                    let pointer = PointI::from(*logical);
+                    let over_map_button =
+                        crate::minimap::map_button_rect(&world.session, self.shell.viewport())
+                            .is_some_and(|rect| rect.contains(pointer));
+                    if over_map_button
+                        && !result.consumed
+                        && !had_modal
+                        && !had_focused_edit
+                        && !self.shell.has_modal()
+                        && !self.shell.has_focused_edit()
+                        && !self.shell.is_input_consumed_at(pointer)
+                    {
+                        world.world_map.toggle();
+                        result.consumed = true;
+                        result.redraw = true;
+                        return result;
+                    }
                     if let Some(local_dw_id) = skill_screen::local_player_dw_id(&world.session) {
                         if let Some((screen_id, skill_id)) = skill_screen::hit_f5_skill_row(
                             &self.shell,
@@ -2469,17 +2486,20 @@ impl ScreenHost {
                             }
                         }
                     }
-                    if !result.consumed && world.world_map.is_open() && !self.shell.has_modal() {
-                        let pos = PointI::from(*logical);
+                    if !result.consumed
+                        && !over_map_button
+                        && world.world_map.is_open()
+                        && !self.shell.has_modal()
+                    {
                         let panel =
                             crate::world_map::WorldMapOverlay::panel_rect(self.shell.viewport());
-                        if !self.shell.is_input_consumed_at(pos) && panel.contains(pos) {
+                        if !self.shell.is_input_consumed_at(pointer) && panel.contains(pointer) {
                             if let Some((mps_min, mps_max)) = world.session.active_map_mps_bounds()
                             {
                                 if let Some(proj) = crate::world_map::WorldMapProjection::new(
                                     panel, mps_min, mps_max,
                                 ) {
-                                    if let Some(dest) = proj.screen_to_mps(pos) {
+                                    if let Some(dest) = proj.screen_to_mps(pointer) {
                                         if matches!(world.session.request_automove(dest), Ok(true))
                                         {
                                             world.world_map.set_last_dest(Some(dest));
@@ -2969,6 +2989,12 @@ impl ScreenHost {
             let mut list = crate::minimap::draw_minimap(&world.session, viewport);
             list.extend(skill_screen::draw_quickbar_hud(viewport, &world.session));
             list.extend(world.world_map.draw(&world.session, viewport));
+            crate::minimap::append_map_button(
+                &mut list,
+                &world.session,
+                viewport,
+                world.world_map.is_open(),
+            );
             let buyer_stall_view = world.session.buyer_stall_view();
             list.extend(stall::draw_stall_notice_hud(viewport, &buyer_stall_view));
             let quest_view = world.session.quest_log_view();
