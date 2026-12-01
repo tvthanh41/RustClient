@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 75 | 60 | 1 | 14 |
+| 75 | 61 | 0 | 14 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -60,7 +60,7 @@
 | [TASK-15-21-03](Task-15-21-03.md) | Wire live `EquipRequirements` evaluation into `GameSession`, `ItemScreenController`, and `ScreenHost` | [x] Completed | [TASK-15-21-01](Task-15-21-01.md), [TASK-15-21-02](Task-15-21-02.md) |
 | [TASK-15-21-04](Task-15-21-04.md) | Fix `C2sPlayerAddProperty` guard and add `GameSession` `C2S 0x28` / `C2S 0x26/0x0e` stat dispatch | [x] Completed | [TASK-15-21-02](Task-15-21-02.md), [TASK-15-21-03](Task-15-21-03.md) |
 | [TASK-15-21-05](Task-15-21-05.md) | Add F3 two-phase `StatAllocationDraft` UI and wire Confirm/Cancel in `ScreenHost` | [x] Completed | [TASK-15-21-03](Task-15-21-03.md), [TASK-15-21-04](Task-15-21-04.md) |
-| [TASK-15-22](Task-15-22.md) | Resolve F4 bag actions and F5 skill-spending contracts *(RE)* | [~] In progress | [TASK-15-06](Task-15-06.md) |
+| [TASK-15-22](Task-15-22.md) | Resolve F4 bag actions and F5 skill-spending contracts *(RE)* | [x] Completed | [TASK-15-06](Task-15-06.md) |
 | [TASK-15-22-01](Task-15-22-01.md) | Show F5 skill names and learning descriptions | [ ] Planned | [TASK-15-22](Task-15-22.md) |
 | [TASK-15-22-02](Task-15-22-02.md) | Load F5 branch membership from the selected route | [ ] Planned | [TASK-15-22-01](Task-15-22-01.md) |
 | [TASK-15-22-03](Task-15-22-03.md) | Show server-reported F4 protection status | [ ] Planned | [TASK-15-22-02](Task-15-22-02.md) |

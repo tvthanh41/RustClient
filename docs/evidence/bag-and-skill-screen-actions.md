@@ -80,3 +80,24 @@ e5b72c74
 | U-4 | TASK-15-22-07 and FEAT-16 dialogue | Capture an accepted and declined `Say` interaction and a cap/eligibility failure. Trace request, response, option reply, resource sync and the learned-level delta. A separate remaining-skill-point field or opcode has not been observed. A profile that claims to support a point pool needs its own positive server writer and client reader evidence before adding a point counter. |
 
 No legacy client or matching local server process was available for these runtime probes during the static investigation.
+
+## Addendum (2026-12-01 — TASK-15-22 review)
+
+Static disassembly of `z_unpacked.exe` (`SHA-256 = 83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`) and `SO2GameSvrD_unpacked.bin` (`SHA-256 = ca9fb6ec6fd71f004840f4d5ca6d68518dc3796bb737e5621044ad6c3a9ae224`) corrects two items above and records static entry points for `U-1`–`U-3`:
+
+1. **L3 complete `S2C 0x32/0x2b` client dispatch (`0x004e868c..0x004e89bd`, 15-entry jump table `0x004e96dc` for `kind 0..=0x0e`):**
+   - `kind 0` (`0x004e86de`): assigns player flag `0x00800000` from `result != 0`.
+   - `kind 1` and `kind 0x0e` (`0x004e86fa`, shared target): when `result == 1`, sets flag `0x00800000` to `true`; otherwise leaves `0x00800000` unchanged.
+   - `kind 5` (`0x004e882e..0x004e8868`): sets both `0x00800000` and `0x01000000` to `(result == 0)` — a nonzero result clears protection flag `0x00800000`, while result `0` sets it.
+   - Non-`0x00800000` cases: `kind 2` (`0x004e8761`) clears `0x02000000` (and decrements retry byte at `player+0x87b8` when `result != 1`); `kind 3` (`0x004e87af`) sets `0x01000000` and records timer state; `kind 4` (`0x004e87fe`) sets `0x01000000 = (result == 0)`; `kind 6`/`0x0d` (`0x004e886d`) sets `0x02000000 = (result == 1)`; `kind 7` (`0x004e88fd`) sets `0x04000000`; `kind 8` (`0x004e8919`) writes `player+0x87b8`.
+2. **B3 / U-2 correction (sort comparator and single-cell stepping):**
+   - `0x0048d2d0` is `std::_Tree::erase` (called at `0x00504b99` to remove the front entry of the map at `this+0x5044`), not a comparator.
+   - Sort key construction at `0x005048ca..0x00504937` builds `(list_idx: i32, genre: i32 [0x4b3820], detail: i32 [0x4b3860], particular: i32 [0x4b38a0])` and inserts it via `0x005051a0`.
+   - The actual comparator (`0x00505450 -> 0x005058e0..0x0050596f`) compares signed `i32` fields strictly ascending in order `(genre, detail, particular, list_idx)`.
+   - The sort target scan (`0x00504b26..0x00504b78`) advances `(x, y)` by single cells (`x += 1; if x >= width { y += 1; x -= width }`), with no multi-cell footprint sizing.
+   - Remaining `U-2` static RE scope: stacking/temp placement in `0x00504bd0` and `S2C 0x32/0x16` rejection behavior on `this+0x5044`.
+3. **L2 / U-3 static server dispatch (`0x0066aaa6..0x0066ad2c`, jump table `0x013ab3e8` for `op 0..=0x0e`):**
+   - `op 1`/`0x0e` -> `0x00a253e4(field_a)`, `op 2` -> `0x00a25490(field_a, field_b)`, `op 3` -> `0x00a2553a()`, `op 4` -> `0x00a25588()`, `op 6`/`0x0d` -> `0x00a258c4(field_a)`, `op 0x0b` -> `0x00a25a9a(field_a)` (also emits `kind 7`).
+   - Remaining `U-3` static RE scope: client credential preparation before `0x0050bf40` and lock/unlock UI transitions.
+4. **B1 / U-1 static anchor:**
+   - `KUiItem` helper `0x006c0360` (called from `0x006c4158` / `0x006c4168`) calls `CoreShell::OperationRequest(0x16, &obj, 5)` at `0x006c04f6..0x006c050a` (with an optional confirmation gate via `GetGameData(0x7d, &obj, 5)` at `0x006c045f..0x006c04f1`) and `OperationRequest(0x25, &obj, 0)` at `0x006c0594..0x006c05a7`. Remaining `U-1` static RE scope: neutral-bag click entry into `0x006c0360`, wire bytes emitted by `OperationRequest(0x16)`, and server consumption/rejection frames.
