@@ -133,8 +133,8 @@ pub use event::{
 pub use geometry::{PointI, RectI};
 pub use interaction::{ButtonInteraction, InteractionResult};
 pub use item_screen::{
-    item_screen_layouts, ItemScreenController, ItemScreenInput, F3_EQUIPMENT_HASH,
-    F4_INVENTORY_HASH,
+    item_screen_layouts, ItemScreenController, ItemScreenInput, StatAllocationAction,
+    StatAllocationDraft, DEFAULT_STAT_CAP, F3_EQUIPMENT_HASH, F4_INVENTORY_HASH, FATIGUE_LOCK_SECS,
 };
 pub use layout::{
     apply_layout, apply_resolution_overrides, ini::parse_layout, load_all_layouts_from_pak,

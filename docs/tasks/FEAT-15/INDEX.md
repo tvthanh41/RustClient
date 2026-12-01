@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 68 | 59 | 0 | 9 |
+| 68 | 60 | 0 | 8 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -59,7 +59,7 @@
 | [TASK-15-21-02](Task-15-21-02.md) | Decode `S2C 0x34` stat/equip tags and expose `WorldState` equip and stat-allocation projections | [x] Completed | [TASK-15-21](Task-15-21.md) |
 | [TASK-15-21-03](Task-15-21-03.md) | Wire live `EquipRequirements` evaluation into `GameSession`, `ItemScreenController`, and `ScreenHost` | [x] Completed | [TASK-15-21-01](Task-15-21-01.md), [TASK-15-21-02](Task-15-21-02.md) |
 | [TASK-15-21-04](Task-15-21-04.md) | Fix `C2sPlayerAddProperty` guard and add `GameSession` `C2S 0x28` / `C2S 0x26/0x0e` stat dispatch | [x] Completed | [TASK-15-21-02](Task-15-21-02.md), [TASK-15-21-03](Task-15-21-03.md) |
-| [TASK-15-21-05](Task-15-21-05.md) | Add F3 two-phase `StatAllocationDraft` UI and wire Confirm/Cancel in `ScreenHost` | [ ] Planned | [TASK-15-21-03](Task-15-21-03.md), [TASK-15-21-04](Task-15-21-04.md) |
+| [TASK-15-21-05](Task-15-21-05.md) | Add F3 two-phase `StatAllocationDraft` UI and wire Confirm/Cancel in `ScreenHost` | [x] Completed | [TASK-15-21-03](Task-15-21-03.md), [TASK-15-21-04](Task-15-21-04.md) |
 | [TASK-15-22](Task-15-22.md) | Resolve F4 bag actions and F5 skill-spending contracts *(RE)* | [ ] Planned | [TASK-15-06](Task-15-06.md) |
 | [TASK-15-20-01](Task-15-20-01.md) | Report package membership and lookup priority by hash | [x] Completed | [TASK-15-20](Task-15-20.md) |
 | [TASK-15-20-02](Task-15-20-02.md) | Open the regional map from the minimap HUD | [x] Completed | [TASK-15-20](Task-15-20.md), [TASK-15-08](Task-15-08.md) |

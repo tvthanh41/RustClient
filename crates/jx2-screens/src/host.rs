@@ -52,8 +52,8 @@ use jx2_ui::layout::RawValue;
 use jx2_ui::widgets::{MemoryClipboard, TextMetrics};
 use jx2_ui::{
     item_screen_layouts, parse_layout, DawnUiShell, DrawList, ItemScreenController,
-    ItemScreenInput, LayoutDoc, LayoutLoader, PointI, ShellResult, UiAction, UiEvent, WidgetFlags,
-    DRAG_THRESHOLD, F3_EQUIPMENT_HASH, F4_INVENTORY_HASH,
+    ItemScreenInput, LayoutDoc, LayoutLoader, PointI, ShellResult, StatAllocationAction, UiAction,
+    UiEvent, WidgetFlags, DRAG_THRESHOLD, F3_EQUIPMENT_HASH, F4_INVENTORY_HASH,
 };
 use jx2_vfs::Vfs;
 use jx2_world::WorldSimulation;
@@ -836,7 +836,7 @@ impl ScreenHost {
             }
         );
         let mut result = if let Some(world) = self.world.as_mut() {
-            world.controller.handle_input(
+            let mut shell_result = world.controller.handle_input(
                 &mut self.shell,
                 &mut world.session,
                 &world.router,
@@ -849,7 +849,22 @@ impl ScreenHost {
                     now_ms,
                     equip_requirements,
                 },
-            )
+            );
+            match world.controller.take_stat_action() {
+                StatAllocationAction::Confirm { deltas } => {
+                    let _ = world.session.request_add_property(deltas);
+                    shell_result.redraw = true;
+                }
+                StatAllocationAction::Cancel => {
+                    let _ = world.session.request_stat_resync();
+                    shell_result.redraw = true;
+                }
+                StatAllocationAction::FatigueBlocked => {
+                    shell_result.redraw = true;
+                }
+                StatAllocationAction::None => {}
+            }
+            shell_result
         } else {
             let Some(ui_event) =
                 UiEvent::from_input_with_modifiers(event, self.last_cursor, modifiers)
