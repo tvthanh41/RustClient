@@ -107,3 +107,10 @@ U-1 still owns live validation and the unmapped remainder of the 249 RTTI names.
 - **C3. Archive diagnostics.** The real-archive tests enumerate base layout counts. The index probe against every installed PAK listed in package.ini finds 0x7676fac8 in slots 2 and 6, 0xff78f807 only in slot 6, and 0xd0d93fcd in none. PakArchive::find_entry and Vfs::packages can drive a read-only diagnostic for those cases. Vfs::read_file_by_hash reads the first indexed match. U-8 covers legacy runtime resolution.
 - **C4. Map HUD entry.** ScreenHost::handle_input_with_equip_requirements opens WorldMapOverlay via Tab. The compact minimap in crates/jx2-screens/src/minimap.rs contains no pointer control. The optional original HUD button can drive the existing regional overlay through the same production input path and leave same-map projection and movement in the current owner.
 - **C5. Party HUD.** ScreenHost::draw_list presents party state only while PARTY_PANEL_HASH is open. The authoritative roster is already projected by GameSession::party_view from WorldState::local_team_state. Read-only HUD rows can use that roster for member names, online flags and leader status. No health value is available in PartyMemberView.
+
+## Addendum (2026-12-01) — SCR-08 `KUiTaskNotePageBase` destructor correction
+
+In the 2026-11-30 `SCR-08` row, `0x006f70ac` and `0x006f76f1` were both listed as constructing `KUiTaskNotePageBase` (`0x008fe21c`). Disassembly of `z_unpacked.exe` (`objdump -d -M intel` at `0x006f70a1..0x006f70b1`, `0x006f6db0..0x006f6e08`, and `0x006f76e6..0x006f76f6`) confirms:
+
+- `0x006f76f1` (`call 0x006f7130` inside `KUiTaskNote::KUiTaskNote`, ascending EH states) is the `KUiTaskNotePageBase` constructor call (`0x006f7130` writes vtable `0x008954f4` at `0x006f716c`).
+- `0x006f70ac` (`call 0x006f6db0` inside `~KUiTaskNote`, descending EH states) is the `~KUiTaskNotePageBase` destructor call (`0x006f6db0` writes vtable `0x008954f4` at `0x006f6dd9`, sets EH state `0x12`, and frees `[esi+0x2984]` via `0x007aa762`).
