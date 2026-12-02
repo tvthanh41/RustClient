@@ -18,7 +18,7 @@
 
 pub mod arena;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::event::{DispatchResult, UiEvent, WindowDrag};
@@ -59,15 +59,30 @@ pub struct UiTree {
     pub(crate) last_sizes: HashMap<WidgetId, (i32, i32)>,
     /// Viewport của lượt layout gần nhất.
     pub(crate) last_viewport: Option<crate::layout::engine::LayoutViewport>,
+    pub(crate) exact_width_overrides: bool,
 }
 
 impl UiTree {
     /// Dựng cây từ một layout đã parse.
     pub fn from_layout(doc: &LayoutDoc) -> Self {
-        let mut arena = WidgetArena::new();
-        let mut ids: Vec<WidgetId> = Vec::with_capacity(doc.sections.len());
+        Self::from_layout_with_resolution_overrides(doc, false)
+    }
 
+    pub(crate) fn from_layout_with_resolution_overrides(
+        doc: &LayoutDoc,
+        exact_width_overrides: bool,
+    ) -> Self {
+        let mut arena = WidgetArena::new();
+        let (mut variants, variant_sections) = if exact_width_overrides {
+            resolution_sections(doc)
+        } else {
+            (HashMap::new(), HashSet::new())
+        };
+        let mut ids = vec![None; doc.sections.len()];
         for (index, def) in doc.sections.iter().enumerate() {
+            if variant_sections.contains(&index) {
+                continue;
+            }
             let local = local_rect(def);
             let flags = flags_for(def);
             let mut widget = Widget::new(
@@ -81,7 +96,10 @@ impl UiTree {
             if flags.contains(WidgetFlags::DISABLED) {
                 widget.state = WidgetState::Disabled;
             }
-            ids.push(arena.insert(widget));
+            if let Some(variants) = variants.remove(&index) {
+                widget.resolution_variants = variants;
+            }
+            ids[index] = Some(arena.insert(widget));
         }
 
         // Nối cây theo `parent_index` (đã resolve, không có chu trình).
@@ -89,7 +107,7 @@ impl UiTree {
             let Some(parent_index) = def.parent_index else {
                 continue;
             };
-            if let (Some(&parent_id), Some(&child_id)) = (ids.get(parent_index), ids.get(index)) {
+            if let (Some(&Some(parent_id)), Some(child_id)) = (ids.get(parent_index), ids[index]) {
                 link_child(&mut arena, parent_id, child_id);
             }
         }
@@ -99,7 +117,7 @@ impl UiTree {
             .iter()
             .enumerate()
             .filter(|(_, def)| def.parent_index.is_none())
-            .map(|(index, _)| ids[index])
+            .filter_map(|(index, _)| ids[index])
             .collect();
 
         let mut tree = Self {
@@ -114,6 +132,7 @@ impl UiTree {
             drag: None,
             last_sizes: HashMap::new(),
             last_viewport: None,
+            exact_width_overrides,
         };
         tree.reflow();
         tree.normalize_scroll_parents();
@@ -606,6 +625,48 @@ impl UiTree {
         crate::layout::engine::apply_layout(self, viewport)
     }
 
+    pub(crate) fn select_resolution_variants(
+        &mut self,
+        viewport: crate::layout::engine::LayoutViewport,
+    ) {
+        let selected = match (viewport.width, viewport.height) {
+            (_, 768 | 709) => Some(0),
+            (1280, _) => Some(1),
+            (_, 1080 | 999) => Some(2),
+            _ => None,
+        };
+        for widget in self.arena.iter_mut() {
+            let next = selected.filter(|&slot| widget.resolution_variants[slot].is_some());
+            if widget.active_resolution_variant == next {
+                continue;
+            }
+            let previous_image = widget.image_path().map(<[u8]>::to_vec);
+            let previous_x = widget.resolution_variant().and_then(|v| v.get_i32("Left"));
+            let previous_y = widget.resolution_variant().and_then(|v| v.get_i32("Top"));
+            widget.active_resolution_variant = next;
+            if previous_x.is_some() {
+                widget.local.x = widget.props.get_i32("Left").unwrap_or_default();
+            }
+            if previous_y.is_some() {
+                widget.local.y = widget.props.get_i32("Top").unwrap_or_default();
+            }
+            if previous_image.as_deref() != widget.image_path() {
+                if widget.props.get_i32("Width").unwrap_or_default() <= 0 {
+                    widget.local.width = 0;
+                }
+                if widget
+                    .props
+                    .get_i32("Height")
+                    .or_else(|| widget.props.get_i32("Heigh"))
+                    .unwrap_or_default()
+                    <= 0
+                {
+                    widget.local.height = 0;
+                }
+            }
+        }
+    }
+
     /// Điền kích thước **tự nhiên** của `.spr` cho widget đang có một trục `<= 0`.
     ///
     /// Tương ứng `KWndImage::Init` của client gốc (`z_unpacked.exe`
@@ -1082,6 +1143,42 @@ impl UiTree {
             }
         }
     }
+}
+
+type ResolutionSections = HashMap<usize, [Option<crate::layout::PropertyBag>; 3]>;
+
+fn resolution_sections(doc: &LayoutDoc) -> (ResolutionSections, HashSet<usize>) {
+    let by_name: HashMap<_, _> = doc
+        .sections
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(index, def)| (def.name.to_ascii_lowercase(), index))
+        .collect();
+    let mut variants = ResolutionSections::new();
+    let mut variant_sections = HashSet::new();
+    for (index, def) in doc.sections.iter().enumerate() {
+        if def.type_declared || def.parent.is_some() {
+            continue;
+        }
+        let Some((base, suffix)) = def.name.rsplit_once('_') else {
+            continue;
+        };
+        let slot = match suffix {
+            "01" => 0,
+            "02" => 1,
+            "03" => 2,
+            _ => continue,
+        };
+        let Some(&base_index) = by_name.get(&base.to_ascii_lowercase()) else {
+            continue;
+        };
+        if doc.sections[base_index].get_bool("AutoAglin") == Some(true) {
+            variants.entry(base_index).or_default()[slot] = Some(def.props().clone());
+            variant_sections.insert(index);
+        }
+    }
+    (variants, variant_sections)
 }
 
 /// Iterator con trực tiếp (xuôi hoặc ngược z-order).

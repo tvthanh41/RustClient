@@ -120,7 +120,7 @@ pub fn stretch_of(widget: &Widget) -> bool {
 
 /// Thông số vẽ ảnh tĩnh, `None` nếu widget không có `Image` hoặc là lớp không vẽ ảnh.
 pub fn image_spec(widget: &Widget) -> Option<ImageSpec> {
-    let path = widget.props.get_bytes("Image")?;
+    let path = widget.image_path()?;
     if path.is_empty() {
         return None;
     }

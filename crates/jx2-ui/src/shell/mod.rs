@@ -361,22 +361,29 @@ impl DawnUiShell {
     /// Đổi kích thước khung nhìn (layout lại mọi màn hình).
     pub fn resize(&mut self, viewport: (i32, i32)) {
         self.viewport = viewport;
+        let layout_viewport = crate::layout::engine::LayoutViewport::new(viewport.0, viewport.1);
         for screen in &mut self.screens {
+            screen.tree.select_resolution_variants(layout_viewport);
+            if let Some(dimensions) = self.sprite_dimensions.as_deref_mut() {
+                screen.tree.resolve_natural_sizes(dimensions);
+            }
             if let Some(root) = screen.tree.root() {
-                let rect = screen.tree.widget(root).map(|widget| widget.local);
-                if let Some(rect) = rect {
-                    let width = rect.width.min(viewport.0).max(1);
-                    let height = rect.height.min(viewport.1).max(1);
+                if let Some(widget) = screen.tree.widget(root) {
+                    let rect = widget.local;
+                    let natural_width = widget.props.get_i32("Width").filter(|&size| size > 0);
+                    let natural_height = widget
+                        .props
+                        .get_i32("Height")
+                        .or_else(|| widget.props.get_i32("Heigh"))
+                        .filter(|&size| size > 0);
+                    let width = natural_width.unwrap_or(rect.width).min(viewport.0).max(1);
+                    let height = natural_height.unwrap_or(rect.height).min(viewport.1).max(1);
                     screen.tree.set_local_rect(
                         root,
                         crate::geometry::RectI::new(rect.x, rect.y, width, height),
                     );
                 }
-                screen
-                    .tree
-                    .apply_layout(crate::layout::engine::LayoutViewport::new(
-                        viewport.0, viewport.1,
-                    ));
+                screen.tree.apply_layout(layout_viewport);
             }
         }
         // Bố cục đổi ⇒ `ScrollAxis`/`SlideEnd` mặc định và toạ độ `<bar>_Btn` phải khớp
@@ -436,9 +443,10 @@ impl DawnUiShell {
     }
 
     fn push_doc(&mut self, doc: &LayoutDoc, modal: bool, closable: bool) {
-        let mut tree = UiTree::from_layout(doc);
-        // B1: điền kích thước tự nhiên `.spr` **trước** layout để hit-test/bước vẽ
-        // dùng cùng một kích thước (khớp `KWndImage::Init`).
+        let mut tree =
+            UiTree::from_layout_with_resolution_overrides(doc, self.loader.exact_width_overrides);
+        let viewport = crate::layout::engine::LayoutViewport::new(self.viewport.0, self.viewport.1);
+        tree.select_resolution_variants(viewport);
         if let Some(dimensions) = self.sprite_dimensions.as_mut() {
             tree.resolve_natural_sizes(dimensions.as_mut());
         }
@@ -455,10 +463,7 @@ impl DawnUiShell {
             root,
             crate::geometry::RectI::new(natural.x, natural.y, width, height),
         );
-        tree.apply_layout(crate::layout::engine::LayoutViewport::new(
-            self.viewport.0,
-            self.viewport.1,
-        ));
+        tree.apply_layout(viewport);
 
         // Tự gắn các thanh cuộn tìm thấy trong màn hình (tường minh + tổ hợp).
         let mut scrolls = ScrollInteraction::new();

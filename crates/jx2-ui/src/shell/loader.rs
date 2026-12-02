@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use crate::layout::{parse_layout, LayoutDoc, LayoutSetStats};
+use crate::UiError;
 use jx2_vfs::PakArchive;
 
 /// Chỉ mục layout của `ui.pak` + bí danh tên.
@@ -17,9 +18,34 @@ pub struct LayoutLoader {
     by_hash: HashMap<u32, usize>,
     aliases: HashMap<String, u32>,
     skipped: usize,
+    pub(crate) exact_width_overrides: bool,
 }
 
 impl LayoutLoader {
+    /// Load explicitly selected layouts from archives ordered highest priority first.
+    pub fn from_archive_hashes<'a>(
+        hashes: &[u32],
+        archives: impl IntoIterator<Item = &'a PakArchive>,
+    ) -> Result<Self, UiError> {
+        let archives: Vec<_> = archives.into_iter().collect();
+        let mut layouts = Vec::with_capacity(hashes.len());
+        for &hash in hashes {
+            let archive = archives
+                .iter()
+                .find(|archive| archive.contains_hash(hash))
+                .ok_or(UiError::EntryNotFound { hash })?;
+            let doc = crate::layout::load_layout_from_pak(archive, hash)?;
+            if doc.sections.is_empty() {
+                return Err(UiError::EmptyLayout { hash });
+            }
+            layouts.push(doc);
+        }
+        Ok(Self {
+            exact_width_overrides: true,
+            ..Self::from_docs(layouts)
+        })
+    }
+
     /// Nạp toàn bộ layout có section `._WndType` từ `ui.pak`.
     pub fn from_pak(pak: &PakArchive) -> Self {
         let mut loader = Self::default();
@@ -43,9 +69,7 @@ impl LayoutLoader {
     pub fn from_docs(layouts: Vec<LayoutDoc>) -> Self {
         let mut loader = Self {
             layouts,
-            by_hash: HashMap::new(),
-            aliases: HashMap::new(),
-            skipped: 0,
+            ..Self::default()
         };
         for (index, doc) in loader.layouts.iter().enumerate() {
             loader.by_hash.insert(doc.hash, index);

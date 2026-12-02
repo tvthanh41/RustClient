@@ -540,7 +540,7 @@ pub fn collect_sprite_keys(tree: &UiTree) -> Vec<SpriteKey> {
             keys.extend(spec.frames.iter().copied());
         }
 
-        let Some(path) = widget.props.get_bytes("Image") else {
+        let Some(path) = widget.image_path() else {
             continue;
         };
         if path.is_empty() {

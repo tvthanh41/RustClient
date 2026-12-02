@@ -9,7 +9,9 @@ mod stall;
 mod storage;
 mod trade;
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::bishop_session::{BishopEvent, BishopSession, RealmEntry};
@@ -50,12 +52,12 @@ use jx2_text::{
     TextError,
 };
 use jx2_ui::layout::RawValue;
-use jx2_ui::render::append_solid_box;
+use jx2_ui::render::{append_solid_box, collect_sprite_keys, PakSpriteSource, SpriteKey};
 use jx2_ui::widgets::{MemoryClipboard, TextMetrics};
 use jx2_ui::{
     item_screen_layouts, parse_layout, DawnUiShell, DrawItem, DrawList, ItemScreenController,
     ItemScreenInput, LayoutDoc, LayoutLoader, OpenScreen, PointI, RectI, ShellResult,
-    StatAllocationAction, UiAction, UiEvent, UiTextCmd, WidgetFlags, DRAG_THRESHOLD,
+    StatAllocationAction, UiAction, UiError, UiEvent, UiTextCmd, WidgetFlags, DRAG_THRESHOLD,
     F3_EQUIPMENT_HASH, F4_INVENTORY_HASH,
 };
 use jx2_vfs::Vfs;
@@ -461,6 +463,22 @@ impl ScreenHost {
             pending_enter_info: None,
         });
         Ok(host)
+    }
+
+    pub fn with_archived_layout(
+        viewport: (u32, u32),
+        source: Rc<RefCell<PakSpriteSource>>,
+        hash: u32,
+    ) -> Result<Self, UiError> {
+        let loader = LayoutLoader::from_archive_hashes(&[hash], source.borrow().archives())?;
+        let mut shell = DawnUiShell::new(
+            loader,
+            (viewport.0.max(1) as i32, viewport.1.max(1) as i32),
+            Box::new(MemoryClipboard::default()),
+        );
+        shell.set_sprite_dimensions(Box::new(source));
+        shell.open_full(hash, false, false);
+        Ok(Self::new(viewport, shell))
     }
 
     pub fn take_pending_enter_info(&mut self) -> Option<BishopEnterGameInfo> {
@@ -3561,6 +3579,16 @@ impl ScreenHost {
                     self.draw_common_screen_overlay(screen, part, viewport);
                 })
         }
+    }
+
+    pub fn collect_active_sprite_keys(&self, draw_list: &DrawList) -> Vec<SpriteKey> {
+        let mut keys = draw_list.sprite_keys();
+        for screen in self.shell.screens() {
+            keys.extend(collect_sprite_keys(&screen.tree));
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        keys
     }
 
     fn draw_common_screen_overlay(

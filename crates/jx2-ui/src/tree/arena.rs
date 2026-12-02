@@ -194,6 +194,8 @@ pub struct Widget {
     pub state: WidgetState,
     /// Thuộc tính layout (đã áp `._prototype`).
     pub props: PropertyBag,
+    pub(crate) resolution_variants: [Option<PropertyBag>; 3],
+    pub(crate) active_resolution_variant: Option<usize>,
     /// Kích thước mong muốn đo được từ Measure Pass (W, H).
     pub desired_size: (i32, i32),
 }
@@ -227,7 +229,19 @@ impl Widget {
             state: WidgetState::Normal,
             desired_size: (local.width, local.height),
             props,
+            resolution_variants: [None, None, None],
+            active_resolution_variant: None,
         }
+    }
+
+    pub(crate) fn resolution_variant(&self) -> Option<&PropertyBag> {
+        self.resolution_variants[self.active_resolution_variant?].as_ref()
+    }
+
+    pub(crate) fn image_path(&self) -> Option<&[u8]> {
+        self.resolution_variant()
+            .and_then(|variant| variant.get_bytes("Image"))
+            .or_else(|| self.props.get_bytes("Image"))
     }
 
     /// Widget có bị ẩn cùng cây con hay không (`Hide`/`DummyWnd`).

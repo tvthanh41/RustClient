@@ -15,8 +15,11 @@ use jx2_screens::bishop_session::RealmEntry;
 use jx2_screens::host::{load_runtime_fonts, ScreenHost, WorldBootstrap};
 use jx2_screens::options::LiveSettingsSink;
 use jx2_text::font::FontSet;
-use jx2_ui::render::{FontMetrics, UiRenderer, UiSpriteAtlas};
-use jx2_vfs::{FindFileMode, Vfs, VfsConfig};
+use jx2_ui::render::{
+    FontMetrics, PakSpriteSource, SpriteKey, UiRenderer, UiSpriteAtlas, DEFAULT_ATLAS_SIZE,
+};
+use jx2_ui::DrawList;
+use jx2_vfs::{hash_virtual_path, FindFileMode, Vfs, VfsConfig};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -36,6 +39,8 @@ struct ActiveWindow {
     fonts: FontSet,
     renderer: UiRenderer,
     host: ScreenHost,
+    sprite_source: Option<Rc<RefCell<PakSpriteSource>>>,
+    active_sprite_keys: Vec<SpriteKey>,
     started_at: Instant,
     surface_size: (u32, u32),
 }
@@ -44,22 +49,107 @@ struct ActiveWindow {
 struct ScreenApp {
     state: Option<ActiveWindow>,
     fatal_error: Option<Box<dyn Error>>,
+    preview: Option<ArchivePreview>,
+}
+
+struct ArchivePreview {
+    layout_hash: u32,
+    archives: Vec<PathBuf>,
+}
+
+impl ArchivePreview {
+    fn from_args() -> Result<Option<Self>, Box<dyn Error>> {
+        let mut args = std::env::args_os().skip(1);
+        let Some(flag) = args.next() else {
+            return Ok(None);
+        };
+        let usage = "Usage: jx2-screens --preview-ui <virtual-layout-path> <highest-priority.pak> [more.pak ...]";
+        if flag != "--preview-ui" {
+            return Err(usage.into());
+        }
+        let layout = args
+            .next()
+            .and_then(|path| path.into_string().ok())
+            .ok_or(usage)?;
+        let archives: Vec<_> = args.map(PathBuf::from).collect();
+        if layout.trim().is_empty() || archives.is_empty() {
+            return Err(usage.into());
+        }
+        Ok(Some(Self {
+            layout_hash: hash_virtual_path(&layout),
+            archives,
+        }))
+    }
 }
 
 impl ScreenApp {
-    fn init_window(event_loop: &ActiveEventLoop) -> Result<ActiveWindow, Box<dyn Error>> {
-        let config_root = PathBuf::from(".");
-        let config_path = config_root.join("config.ini");
+    fn init_window(
+        event_loop: &ActiveEventLoop,
+        preview: Option<&ArchivePreview>,
+    ) -> Result<ActiveWindow, Box<dyn Error>> {
+        let config_path = PathBuf::from("config.ini");
         let mut config = AppConfig::from_file_or_default(&config_path);
-        config.title = "Screen Workspace".into();
-
+        config.title = if preview.is_some() {
+            "Archive Layout Preview"
+        } else {
+            "Screen Workspace"
+        }
+        .into();
         let window = Rc::new(RefCell::new(AppWindow::create(event_loop, config.clone())?));
         let (size, raw_window) = {
             let win = window.borrow();
             (win.physical_size(), win.raw_window().clone())
         };
         let dims = (size.width.max(1), size.height.max(1));
+        let (host, sprite_source, fonts) = if let Some(preview) = preview {
+            let source = Rc::new(RefCell::new(PakSpriteSource::from_pak_paths(
+                &preview.archives,
+            )?));
+            let host =
+                ScreenHost::with_archived_layout(dims, Rc::clone(&source), preview.layout_hash)?;
+            (host, Some(source), load_runtime_fonts(None)?)
+        } else {
+            let font_dir = resolve_client_data_dir();
+            let host = Self::init_login(dims, config, config_path, &window)?;
+            (host, None, load_runtime_fonts(font_dir.as_deref())?)
+        };
+        let context = GraphicsContext::new_windowed(raw_window, RenderConfig::default())?;
+        let atlas = if sprite_source.is_some() {
+            UiSpriteAtlas::new(DEFAULT_ATLAS_SIZE)
+        } else {
+            UiSpriteAtlas::new(64)
+        };
+        let renderer = UiRenderer::new(
+            context.device(),
+            context.queue(),
+            context.texture_format,
+            &atlas,
+            &fonts,
+            dims,
+        )?;
+        window.borrow().request_redraw();
 
+        Ok(ActiveWindow {
+            window,
+            context,
+            atlas,
+            fonts,
+            renderer,
+            host,
+            sprite_source,
+            active_sprite_keys: Vec::new(),
+            started_at: Instant::now(),
+            surface_size: (size.width, size.height),
+        })
+    }
+
+    fn init_login(
+        dims: (u32, u32),
+        config: AppConfig,
+        config_path: PathBuf,
+        window: &Rc<RefCell<AppWindow>>,
+    ) -> Result<ScreenHost, Box<dyn Error>> {
+        let config_root = PathBuf::from(".");
         let addr: SocketAddr = std::env::var("BISHOP_ADDR")
             .ok()
             .and_then(|s| s.parse().ok())
@@ -81,7 +171,7 @@ impl ScreenApp {
         let audio = AudioEngine::new(Arc::clone(&audio_vfs))
             .or_else(|_| AudioEngine::mock(Arc::clone(&audio_vfs)))?
             .with_config_root(&config_root)?;
-        let win_ref = Rc::clone(&window);
+        let win_ref = Rc::clone(window);
         host.set_settings_sink(Box::new(LiveSettingsSink::new(
             config,
             config_path,
@@ -89,30 +179,40 @@ impl ScreenApp {
             move |mode| win_ref.borrow_mut().set_fullscreen(mode),
         )));
 
-        let font_dir = resolve_client_data_dir();
-        let fonts = load_runtime_fonts(font_dir.as_deref())?;
-        let context = GraphicsContext::new_windowed(raw_window, RenderConfig::default())?;
-        let atlas = UiSpriteAtlas::new(16);
-        let renderer = UiRenderer::new(
-            context.device(),
-            context.queue(),
-            context.texture_format,
-            &atlas,
-            &fonts,
-            dims,
-        )?;
-        window.borrow().request_redraw();
+        Ok(host)
+    }
+}
 
-        Ok(ActiveWindow {
-            window,
-            context,
-            atlas,
-            fonts,
-            renderer,
-            host,
-            started_at: Instant::now(),
-            surface_size: (size.width, size.height),
-        })
+impl ActiveWindow {
+    fn sync_sprite_atlas(&mut self, draw_list: &DrawList) -> Result<(), String> {
+        let Some(source) = self.sprite_source.as_ref() else {
+            return Ok(());
+        };
+        let keys = self.host.collect_active_sprite_keys(draw_list);
+        if keys == self.active_sprite_keys {
+            return Ok(());
+        }
+        let mut source = source.borrow_mut();
+        let added = self.atlas.fill_from(&mut *source, &keys);
+        if !self.atlas.overflow().is_empty() {
+            // A previous screen can occupy space even after its widgets close.
+            let mut atlas = UiSpriteAtlas::new(DEFAULT_ATLAS_SIZE);
+            atlas.fill_from(&mut *source, &keys);
+            if !atlas.overflow().is_empty() {
+                return Err(format!(
+                    "Active UI images exceed the {DEFAULT_ATLAS_SIZE}px sprite atlas: {:?}",
+                    atlas.overflow()
+                ));
+            }
+            self.atlas = atlas;
+            self.renderer
+                .update_sprite_atlas(self.context.queue(), &self.atlas);
+        } else if added > 0 {
+            self.renderer
+                .update_sprite_atlas(self.context.queue(), &self.atlas);
+        }
+        self.active_sprite_keys = keys;
+        Ok(())
     }
 }
 
@@ -156,7 +256,7 @@ impl ApplicationHandler for ScreenApp {
         if self.state.is_some() {
             return;
         }
-        match Self::init_window(event_loop) {
+        match Self::init_window(event_loop, self.preview.as_ref()) {
             Ok(active) => self.state = Some(active),
             Err(err) => {
                 self.fatal_error = Some(err);
@@ -207,6 +307,11 @@ impl ApplicationHandler for ScreenApp {
                 active.host.tick(now_ms);
                 let metrics = FontMetrics::new(&active.fonts);
                 let draw_list = active.host.draw_list(now_ms, &metrics);
+                if let Err(err) = active.sync_sprite_atlas(&draw_list) {
+                    self.fatal_error = Some(err.into());
+                    event_loop.exit();
+                    return;
+                }
 
                 let Some(surface) = active.context.surface.as_ref() else {
                     return;
@@ -270,7 +375,10 @@ impl ApplicationHandler for ScreenApp {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let event_loop = EventLoop::new()?;
-    let mut app = ScreenApp::default();
+    let mut app = ScreenApp {
+        preview: ArchivePreview::from_args()?,
+        ..ScreenApp::default()
+    };
     event_loop.run_app(&mut app)?;
     if let Some(err) = app.fatal_error {
         return Err(err);

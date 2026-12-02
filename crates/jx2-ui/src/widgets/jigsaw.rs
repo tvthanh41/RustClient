@@ -43,7 +43,7 @@ pub fn jigsaw_spec(widget: &Widget) -> Option<JigsawSpec> {
     if !matches!(widget.class, WndClass::Jigsaw | WndClass::Jigsaw2) {
         return None;
     }
-    let raw = widget.props.get_bytes("Image")?;
+    let raw = widget.image_path()?;
     if raw.is_empty() {
         return None;
     }

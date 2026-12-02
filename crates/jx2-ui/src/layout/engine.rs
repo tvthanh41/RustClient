@@ -311,6 +311,7 @@ pub struct LayoutReport {
 
 /// Chạy layout engine cho toàn cây rồi tính lại toạ độ tuyệt đối/clip.
 pub fn apply_layout(tree: &mut UiTree, viewport: LayoutViewport) -> LayoutReport {
+    tree.select_resolution_variants(viewport);
     let overrides = apply_resolution_overrides(tree, viewport.width);
 
     let stale: Vec<WidgetId> = tree
@@ -869,6 +870,10 @@ fn apply_auto_align_children(tree: &mut UiTree, parent: WidgetId, parent_size: (
                 _ => {}
             }
         }
+        if let Some(variant) = widget.resolution_variant() {
+            rect.x = variant.get_i32("Left").unwrap_or(rect.x);
+            rect.y = variant.get_i32("Top").unwrap_or(rect.y);
+        }
         if let Some(widget) = tree.widget_mut(child) {
             widget.local = rect;
         }
@@ -879,8 +884,24 @@ fn apply_auto_align_children(tree: &mut UiTree, parent: WidgetId, parent_size: (
 pub fn apply_resolution_overrides(tree: &mut UiTree, viewport_width: i32) -> usize {
     let mut updates: Vec<(WidgetId, Option<i32>, Option<i32>)> = Vec::new();
     for widget in tree.arena().iter() {
-        let x = pick_resolution_value(&widget.props, "Left", viewport_width);
-        let y = pick_resolution_value(&widget.props, "Top", viewport_width);
+        let variant = widget.resolution_variant();
+        let position = |axis| {
+            variant
+                .and_then(|variant| variant.get_i32(axis))
+                .or_else(|| {
+                    if tree.exact_width_overrides {
+                        exact_width_value(&widget.props, axis, viewport_width).or_else(|| {
+                            let previous = tree.last_viewport()?.width;
+                            exact_width_value(&widget.props, axis, previous)?;
+                            Some(widget.props.get_i32(axis).unwrap_or_default())
+                        })
+                    } else {
+                        pick_resolution_value(&widget.props, axis, viewport_width)
+                    }
+                })
+        };
+        let x = position("Left");
+        let y = position("Top");
         if x.is_some() || y.is_some() {
             updates.push((widget.id, x, y));
         }
@@ -897,6 +918,13 @@ pub fn apply_resolution_overrides(tree: &mut UiTree, viewport_width: i32) -> usi
         }
     }
     count
+}
+
+fn exact_width_value(props: &PropertyBag, axis: &str, width: i32) -> Option<i32> {
+    match width {
+        1024 | 1280 | 1920 => props.get_i32(&format!("{axis}_{width}")),
+        _ => None,
+    }
 }
 
 fn pick_resolution_value(props: &PropertyBag, base: &str, viewport_width: i32) -> Option<i32> {
