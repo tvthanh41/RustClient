@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 75 | 69 | 1 | 5 |
+| 75 | 70 | 1 | 4 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -76,8 +76,8 @@
 | [TASK-15-23-03](Task-15-23-03.md) | Load client font.pak in jx2-screens runtime with startup_fonts fallback | [x] Completed | — |
 | [TASK-15-24](Task-15-24.md) | Audit legacy ui.pak widget bindings and sprite assets for all 13 screen groups *(RE)* | [x] Completed | [TASK-15-20](Task-15-20.md) |
 | [TASK-15-24-01](Task-15-24-01.md) | Load project UI layouts and sprites from PAK archives | [x] Completed | [TASK-15-24](Task-15-24.md), [TASK-15-23-03](Task-15-23-03.md) |
-| [TASK-15-24-02](Task-15-24-02.md) | Style sign-in, character selection and creation, and system settings | [~] In progress | [TASK-15-24-01](Task-15-24-01.md) |
-| [TASK-15-24-03](Task-15-24-03.md) | Skin F3 Equipment, F4 Inventory, F5 Skills, and QuickBar with legacy ui.pak layouts and .spr icons | [ ] Planned | [TASK-15-24-01](Task-15-24-01.md) |
+| [TASK-15-24-02](Task-15-24-02.md) | Style sign-in, character selection and creation, and system settings | [x] Completed | [TASK-15-24-01](Task-15-24-01.md) |
+| [TASK-15-24-03](Task-15-24-03.md) | Style Equipment, Inventory, Skills, and QuickBar | [~] In progress | [TASK-15-24-01](Task-15-24-01.md) |
 | [TASK-15-24-04](Task-15-24-04.md) | Skin Minimap, Regional/World Map, and F11 Quest Log with legacy ui.pak layouts | [ ] Planned | [TASK-15-24-01](Task-15-24-01.md) |
 | [TASK-15-24-05](Task-15-24-05.md) | Skin Multichannel Chat, Party HUD/Manage, and Guild panels with legacy ui.pak layouts | [ ] Planned | [TASK-15-24-01](Task-15-24-01.md) |
 | [TASK-15-24-06](Task-15-24-06.md) | Skin Trade, Stall, Storage, and Merchant Shop panels with legacy ui.pak layouts and item icons | [ ] Planned | [TASK-15-24-01](Task-15-24-01.md), [TASK-15-24-03](Task-15-24-03.md) |

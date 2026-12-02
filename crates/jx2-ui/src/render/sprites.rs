@@ -136,15 +136,26 @@ impl PakSpriteSource {
         self.cache.insert(hash, loaded.clone());
         loaded
     }
-}
+    /// Checks whether a frame can be decoded, sharing the cache used by atlas uploads.
+    pub fn has_frame(&mut self, key: SpriteKey) -> bool {
+        self.cached_frame(key).is_some()
+    }
 
-impl SpriteSource for PakSpriteSource {
-    fn frame(&mut self, key: SpriteKey) -> Option<DecodedSprFrame> {
-        if let Some(entry) = self.frames.get(&key) {
-            return entry.clone();
+    fn cached_frame(&mut self, key: SpriteKey) -> Option<&DecodedSprFrame> {
+        if !self.frames.contains_key(&key) {
+            let decoded = self.decode(key);
+            match &decoded {
+                Some(_) => self.hits += 1,
+                None => self.misses += 1,
+            }
+            self.frames.insert(key, decoded);
         }
+        self.frames.get(&key).and_then(Option::as_ref)
+    }
+
+    fn decode(&mut self, key: SpriteKey) -> Option<DecodedSprFrame> {
         let sprite = self.load(key.hash);
-        let decoded = sprite.and_then(|sprite| {
+        sprite.and_then(|sprite| {
             if sprite.is_dds_spr() {
                 // Sprite DDS cần texture ngoài — chưa hỗ trợ (ghi nhận ở Task-10-04).
                 return None;
@@ -156,13 +167,13 @@ impl SpriteSource for PakSpriteSource {
             // `Frame` vượt số khung ⇒ kẹp về khung cuối (dữ liệu thật có `Frame=255`).
             let index = (key.frame as usize).min(count - 1);
             sprite.decode_frame(index).ok()
-        });
-        match &decoded {
-            Some(_) => self.hits += 1,
-            None => self.misses += 1,
-        }
-        self.frames.insert(key, decoded.clone());
-        decoded
+        })
+    }
+}
+
+impl SpriteSource for PakSpriteSource {
+    fn frame(&mut self, key: SpriteKey) -> Option<DecodedSprFrame> {
+        self.cached_frame(key).cloned()
     }
 
     fn contains(&self, hash: u32) -> bool {

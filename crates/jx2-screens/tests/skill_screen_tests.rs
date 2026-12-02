@@ -8,6 +8,7 @@ use jx2_protocol::npc::S2cSyncWorld;
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{C2sSetQuickBar, ClientPacket, ProtocolDispatcher, ServerPacket};
 use jx2_screens::host::{world_item_layouts, ScreenHost};
+use jx2_ui::render::UiSpriteAtlas;
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{DawnUiShell, DrawItem, LayoutLoader, RectI, SpriteKey};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
@@ -375,7 +376,10 @@ fn f5_panel_renders_learned_skills_scrolls_and_respects_modals() {
         .find(|t| t.text.starts_with("SKILL "))
         .expect("row 0 skill text must exist");
     assert!(row0_skill.text.starts_with("SKILL 43 LV 3"));
-    assert_eq!(row0_skill.rect, RectI::new(342, 132, 232, 24));
+    assert_eq!(row0_skill.rect, RectI::new(370, 132, 202, 24));
+    assert!(after_wheel
+        .quads()
+        .any(|quad| quad.dst == RectI::new(342, 132, 232, 24) && quad.key == SpriteKey::SOLID));
 }
 
 #[test]
@@ -471,14 +475,36 @@ fn f5_drop_assigns_only_a_learned_skill() {
             (entry.entry_type, entry.sub_param, entry.entry_id),
             (4, 0, 42)
         );
+        session
+            .sim
+            .world
+            .cooldowns
+            .record_cooldown(42, session.sim.loop_rate, 0, 10, 0, 0);
     }
     let hud_draw = host.draw_list(30, &metrics);
-    assert!(
-        hud_draw
-            .texts()
-            .any(|t| t.text.as_ref() == "42" && t.rect == RectI::new(104, 548, 40, 40)),
-        "QuickBar page 0 col 2 must display skill 42"
-    );
+    let skill_icon = SpriteKey::from_path(r"\project-ui\icons\skill.spr", 0);
+    assert!(hud_draw
+        .quads()
+        .any(|q| q.dst == RectI::new(346, 134, 20, 20) && q.key == skill_icon));
+    let hud_quads: Vec<_> = hud_draw.quads().collect();
+    let icon_index = hud_quads
+        .iter()
+        .position(|q| q.dst == RectI::new(109, 553, 30, 30) && q.key == skill_icon)
+        .expect("QuickBar must display the assigned skill icon");
+    assert!(hud_quads[icon_index + 1..].iter().any(|quad| {
+        quad.dst == RectI::new(104, 548, 40, 40)
+            && quad.key == SpriteKey::SOLID
+            && quad.tint == [0, 0, 0, 160]
+    }));
+    assert!(hud_draw.texts().any(|text| {
+        text.text.as_ref() == "42"
+            && text.rect == RectI::new(106, 548, 35, 38)
+            && text.h_align == 2
+            && text.v_align == 2
+    }));
+    let mut atlas = UiSpriteAtlas::new(64);
+    assert!(host.fill_sprite_atlas(&mut atlas, &hud_draw).unwrap());
+    assert_eq!(atlas.entry(skill_icon).unwrap().height, 12);
 
     // 2. Gap & outside HUD rejections emit 0 packets.
     drag_left(&mut host, (360.0, 138.0), (102.0, 568.0), 40, &metrics);

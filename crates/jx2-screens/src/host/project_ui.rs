@@ -1,11 +1,10 @@
-use std::cell::RefCell;
+use std::cell::{RefCell, RefMut};
 use std::collections::{BTreeSet, HashMap};
 use std::io;
 use std::path::Path;
 use std::rc::Rc;
 
-use jx2_ui::render::UiSpriteAtlas;
-use jx2_ui::{parse_layout, DawnUiShell, DrawList, LayoutDoc, PakSpriteSource};
+use jx2_ui::{parse_layout, DawnUiShell, LayoutDoc, PakSpriteSource};
 use jx2_vfs::{PakArchive, VfsError};
 
 pub(super) struct ProjectUiAssets {
@@ -73,7 +72,7 @@ impl ProjectUiAssets {
         shell.set_sprite_dimensions(Box::new(Rc::clone(&self.sprites)));
     }
 
-    pub(super) fn fill_atlas(&self, atlas: &mut UiSpriteAtlas, draw_list: &DrawList) -> bool {
-        atlas.fill_from(&mut *self.sprites.borrow_mut(), &draw_list.sprite_keys()) > 0
+    pub(super) fn sprites(&self) -> RefMut<'_, PakSpriteSource> {
+        self.sprites.borrow_mut()
     }
 }

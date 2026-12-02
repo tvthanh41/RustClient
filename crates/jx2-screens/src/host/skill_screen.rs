@@ -2,10 +2,16 @@ use std::sync::Arc;
 
 use jx2_app::GameSession;
 use jx2_ui::render::append_solid_box;
+use jx2_ui::render::screen_style::{
+    append_panel, push_sprite, root_art_index, HEADER, INSET, PANEL_EDGE,
+};
 use jx2_ui::{
     parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, QuickBarHudModel,
     RectI, ScreenId, UiTextCmd, WidgetFlags, WidgetId,
 };
+
+use super::project_icons::ProjectSprites;
+use crate::role_select::panel_clip_rect;
 
 pub(crate) const F5_SKILLS_HASH: u32 = 0x4A58_3505;
 pub(crate) const F5_INFO_HASH: u32 = 0x4A58_3524;
@@ -28,8 +34,8 @@ Left=12\n\
 Top=8\n\
 Width=232\n\
 Height=20\n\
-Font=12\n\
-Color=255,255,255\n\
+Font=16\n\
+Color=226,237,250\n\
 $Text=LEARNED SKILLS\n";
 
 const F5_INFO_INI: &[u8] = b"\
@@ -121,7 +127,7 @@ pub(crate) fn visible_rows(
             let rect = RectI::new(
                 root_rect.x + 12,
                 root_rect.y + 36 + (idx as i32) * 24,
-                232,
+                root_rect.width - 24,
                 24,
             );
             let scissor = rect.intersect(&root_rect).intersect(&viewport_rect);
@@ -143,7 +149,7 @@ pub(crate) fn visible_rows(
                 .skills
                 .learning_details(skill_id)
                 .is_some();
-            let (label_rect, info_rect) = if has_details {
+            let (label_rect, info_rect) = if has_details && rect.width >= 80 {
                 (
                     RectI::new(rect.x, rect.y, rect.width - 48, rect.height),
                     Some(RectI::new(
@@ -248,55 +254,55 @@ pub(crate) fn draw_f5_overlay(
     viewport: (i32, i32),
     session: &GameSession,
     scroll_offset: usize,
+    sprites: &ProjectSprites<'_>,
 ) {
-    let Some(root) = screen.tree.widget(screen.root) else {
+    let Some((root_rect, panel_clip)) = panel_clip_rect(screen, viewport) else {
         return;
     };
-    if root.flags.contains(WidgetFlags::HIDDEN) {
-        return;
-    }
-
-    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
-    let panel_clip = root
-        .absolute
-        .intersect(&root.clip)
-        .intersect(&viewport_rect);
-    if !panel_clip.is_empty() {
+    if root_art_index(part, screen.root).is_none() {
         let mut bg = DrawList::default();
-        append_solid_box(
-            &mut bg,
-            screen.root,
-            root.absolute,
-            [20, 24, 34, 224],
-            [120, 130, 150, 255],
-            panel_clip,
-        );
-        // DawnUiShell emits widget text before calling screen overlays, so prepend the background.
+        append_panel(&mut bg, screen.root, root_rect, panel_clip);
         part.items.splice(0..0, bg.items);
         part.stats.quads += bg.stats.quads;
     }
 
-    for row in visible_rows(root.absolute, viewport, session, scroll_offset) {
-        append_solid_box(
+    let movement = session.sim.world.skills.common_movement_skill_id();
+    for row in visible_rows(root_rect, viewport, session, scroll_offset) {
+        append_solid_box(part, screen.root, row.rect, INSET, PANEL_EDGE, row.scissor);
+        let icon = sprites.skill_icon(row.skill_id, movement == Some(row.skill_id));
+        let icon_rect = RectI::new(row.rect.x + 4, row.rect.y + 2, 20, 20);
+        let icon_alpha = if session
+            .sim
+            .world
+            .local_skills
+            .base_level(row.skill_id)
+            .is_some()
+        {
+            255
+        } else {
+            132
+        };
+        push_sprite(
             part,
             screen.root,
-            row.rect,
-            [30, 36, 48, 220],
-            [82, 92, 112, 255],
+            icon,
+            icon_rect,
+            [255, 255, 255, icon_alpha],
             row.scissor,
         );
+        let label_rect = row.label_rect.deflate(28, 0, 2, 0);
         part.items.push(DrawItem::Text(UiTextCmd {
             widget: screen.root,
             text: Arc::from(row.label.as_str()),
             font: 12,
             color: [240, 240, 240],
             border: None,
-            rect: row.label_rect,
+            rect: label_rect,
             h_align: 0,
             v_align: 1,
             multiline: false,
             row_space: 0,
-            scissor: row.label_rect.intersect(&row.scissor),
+            scissor: label_rect.intersect(&row.scissor),
         }));
         part.stats.texts += 1;
 
@@ -307,8 +313,8 @@ pub(crate) fn draw_f5_overlay(
                     part,
                     screen.root,
                     info_rect,
-                    [44, 54, 74, 235],
-                    [120, 140, 175, 255],
+                    HEADER,
+                    PANEL_EDGE,
                     info_scissor,
                 );
                 part.items.push(DrawItem::Text(UiTextCmd {
@@ -353,17 +359,12 @@ pub(crate) fn draw_f5_info_overlay(
         return;
     }
 
-    let mut bg = DrawList::default();
-    append_solid_box(
-        &mut bg,
-        screen.root,
-        root.absolute,
-        [20, 24, 36, 245],
-        [136, 154, 184, 255],
-        panel_clip,
-    );
-    part.items.splice(0..0, bg.items);
-    part.stats.quads += bg.stats.quads;
+    if root_art_index(part, screen.root).is_none() {
+        let mut bg = DrawList::default();
+        append_panel(&mut bg, screen.root, root.absolute, panel_clip);
+        part.items.splice(0..0, bg.items);
+        part.stats.quads += bg.stats.quads;
+    }
 
     let title = session
         .sim
@@ -417,35 +418,31 @@ pub(crate) fn draw_f5_info_overlay(
     }
 }
 
-pub(crate) fn draw_quickbar_hud(viewport: (i32, i32), session: &GameSession) -> DrawList {
+pub(crate) fn draw_quickbar_hud(
+    viewport: (i32, i32),
+    session: &GameSession,
+    sprites: &ProjectSprites<'_>,
+) -> DrawList {
     let mut list = DrawList::default();
     let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
     let rects = slot_rects(viewport.1);
     let clipped = clipped_slot_rects(viewport);
 
+    let slot_art = sprites.quickbar_slot();
     for (rect, scissor) in rects.into_iter().zip(clipped) {
-        if !scissor.is_empty() {
-            append_solid_box(
-                &mut list,
-                HUD_DRAW_TAG,
-                rect,
-                [24, 28, 38, 210],
-                [110, 120, 140, 255],
-                scissor,
-            );
+        if scissor.is_empty() {
+            continue;
+        }
+        if let Some(key) = slot_art {
+            push_sprite(&mut list, HUD_DRAW_TAG, key, rect, [255; 4], scissor);
+        } else {
+            append_solid_box(&mut list, HUD_DRAW_TAG, rect, INSET, PANEL_EDGE, scissor);
         }
     }
 
     let views = session.quickbar_page_views(0);
-    let model = QuickBarHudModel {
-        slot_rects: rects,
-        widget: HUD_DRAW_TAG,
-    };
-    for quad in model.build_cooldown_quads(&views, viewport_rect) {
-        list.items.push(DrawItem::Quad(quad));
-        list.stats.quads += 1;
-    }
-
+    let movement = session.sim.world.skills.common_movement_skill_id();
+    let mut labels = DrawList::default();
     for view in &views {
         let Some(entry) = view.entry else {
             continue;
@@ -462,22 +459,51 @@ pub(crate) fn draw_quickbar_hud(viewport: (i32, i32), session: &GameSession) -> 
         if scissor.is_empty() {
             continue;
         }
-        list.items.push(DrawItem::Text(UiTextCmd {
+        let skill_id = if entry.entry_type == 4 {
+            u16::try_from(entry.entry_id).ok()
+        } else {
+            None
+        };
+        let (label_rect, align) = if let Some(skill_id) = skill_id {
+            let key = sprites.skill_icon(skill_id, movement == Some(skill_id));
+            push_sprite(
+                &mut list,
+                HUD_DRAW_TAG,
+                key,
+                rect.deflate(5, 5, 5, 5),
+                [255; 4],
+                scissor,
+            );
+            (rect.deflate(2, 0, 3, 2), 2)
+        } else {
+            (rect, 1)
+        };
+        labels.items.push(DrawItem::Text(UiTextCmd {
             widget: HUD_DRAW_TAG,
             text: Arc::from(entry.entry_id.to_string()),
             font: 12,
             color: [255, 255, 255],
             border: Some([0, 0, 0]),
-            rect,
-            h_align: 1,
-            v_align: 1,
+            rect: label_rect,
+            h_align: align,
+            v_align: align,
             multiline: false,
             row_space: 0,
             scissor,
         }));
-        list.stats.texts += 1;
+        labels.stats.texts += 1;
     }
 
+    let model = QuickBarHudModel {
+        slot_rects: rects,
+        widget: HUD_DRAW_TAG,
+    };
+    for quad in model.build_cooldown_quads(&views, viewport_rect) {
+        list.items.push(DrawItem::Quad(quad));
+        list.stats.quads += 1;
+    }
+
+    list.extend(labels);
     list
 }
 

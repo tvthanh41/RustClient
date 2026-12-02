@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use bytes::BytesMut;
 use jx2_app::input::InputEvent;
 use jx2_app::keycodes::KeyCode as AppKeyCode;
+use jx2_item::{ROOM_BAG, ROOM_EQUIP};
 use jx2_net::build_account_begin;
 use jx2_net::codec::framer::{encode_frame, PacketFramer};
 use jx2_net::transport::{FramedReader, FramedWriter, TransportError};
@@ -21,7 +22,10 @@ use jx2_protocol::bishop::{
     BISHOP_ROLE_LIST_HEADER_SIZE, BISHOP_ROLE_NAME_SIZE,
 };
 use jx2_protocol::game_login::{GAME_LOGIN_BODY_SIZE, GAME_LOGIN_OPCODE};
-use jx2_protocol::{ClientPacket, ProtocolDispatcher, S2cQuickBarSync, S2cSyncWorld, ServerPacket};
+use jx2_protocol::{
+    ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemSync, S2cQuickBarSync, S2cSyncWorld,
+    ServerPacket,
+};
 use jx2_screens::bishop_session::RealmEntry;
 use jx2_screens::host::{startup_fonts, ScreenHost, WorldBootstrap};
 use jx2_screens::login::LOGIN_SCREEN_HASH;
@@ -30,7 +34,7 @@ use jx2_screens::role_select::ROLE_SELECT_HASH;
 use jx2_ui::layout::RawValue;
 use jx2_ui::render::{FontMetrics, SpriteKey, UiSpriteAtlas, DEFAULT_ATLAS_SIZE};
 use jx2_ui::tree::WidgetFlags;
-use jx2_ui::F4_INVENTORY_HASH;
+use jx2_ui::{F3_EQUIPMENT_HASH, F4_INVENTORY_HASH};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::NPC_FIXTURE_ARCHIVE_PRECEDENCE;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -47,6 +51,16 @@ const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 const TEST_SEND_KEY: u32 = 0x1122_3344;
 const TEST_RECV_KEY: u32 = 0x5566_7788;
 const SYSTEM_MENU_HASH: u32 = 0x4A58_3502;
+const F5_SKILLS_HASH: u32 = 0x4A58_3505;
+const EQUIPMENT_SKIN: &[u8] =
+    b"[Main]\n._WndType=WndWindow\nLeft=170\nTop=40\nWidth=270\nHeight=330\n\
+[Title]\n._WndType=WndText\n._Parent=Main\nLeft=16\nTop=10\nWidth=220\nHeight=20\n$Text=Equipment\n\
+[EquipSlot2]\n._WndType=WndObjectBox\n._Parent=Main\nLeft=136\nTop=38\nWidth=52\nHeight=30\n";
+const INVENTORY_SKIN: &[u8] = b"[Main]\n._WndType=WndWindow\nLeft=20\nTop=40\nWidth=150\nHeight=370\n\
+[Title]\n._WndType=WndText\n._Parent=Main\nLeft=16\nTop=10\nWidth=118\nHeight=20\n$Text=Inventory\n\
+[ItemGrid]\n._WndType=WndRoomMatrix\n._Parent=Main\nLeft=16\nTop=38\nWidth=118\nHeight=286\nHUnits=5\nVUnits=12\nUnitBorder=2\n";
+const SKILLS_SKIN: &[u8] = b"[Main]\n._WndType=WndWindow\nLeft=330\nTop=96\nWidth=256\nHeight=240\n\
+[Title]\n._WndType=WndText\n._Parent=Main\nLeft=12\nTop=8\nWidth=232\nHeight=20\n$Text=LEARNED SKILLS\n";
 
 #[derive(Clone, Copy)]
 struct RoleIdentity {
@@ -437,6 +451,10 @@ fn only_the_selected_role_enters_when_the_game_peer_is_ready() {
     }];
     let project_ui = ProjectUiFixture::new();
     let badge = SpriteKey::from_path(r"\project-ui\world-badge.spr", 0);
+    let item_icon = SpriteKey::from_path(r"\project-ui\items\0-0-1.spr", 0);
+    let skill_icon = SpriteKey::from_path(r"\project-ui\skills\42.spr", 0);
+    let corrupt_icon = SpriteKey::from_path(r"\project-ui\skills\43.spr", 0);
+    let bar_skin = SpriteKey::from_path(r"\project-ui\quickbar-slot.spr", 0);
     let chat_layout = br"
 [Main]
 ._WndType=WndWindow
@@ -473,10 +491,17 @@ Image=\project-ui\world-badge.spr
                 OPTIONS_SCREEN_HASH,
                 include_bytes!("../src/layouts/options.ini"),
             ),
+            (F3_EQUIPMENT_HASH, EQUIPMENT_SKIN),
+            (F4_INVENTORY_HASH, INVENTORY_SKIN),
+            (F5_SKILLS_HASH, SKILLS_SKIN),
         ],
         &[
             (0x4A58_350C, chat_layout),
             (badge.hash, &solid_sprite(3, [35, 180, 90])),
+            (item_icon.hash, &solid_sprite(5, [150, 195, 240])),
+            (skill_icon.hash, &solid_sprite(6, [190, 160, 245])),
+            (corrupt_icon.hash, b"invalid sprite"),
+            (bar_skin.hash, &solid_sprite(4, [30, 50, 75])),
         ],
     );
     let mut host = ScreenHost::with_project_ui((800, 600), realms, None, Some(project_ui.path()))
@@ -660,6 +685,27 @@ Image=\project-ui\world-badge.spr
         Some(SYSTEM_MENU_HASH)
     );
 
+    {
+        let session = host.world_session_mut().unwrap();
+        let mut dispatcher = ProtocolDispatcher::new();
+        for (id, coord) in [
+            (101, ItemGridCoord::new(ROOM_BAG, 0, 0)),
+            (102, ItemGridCoord::new(ROOM_EQUIP, 0, 2)),
+        ] {
+            let item = S2cItemSync::new(id, 0, 0, 1, 1, 0, coord);
+            let frame = dispatcher
+                .encode_s2c(&ServerPacket::ItemSync(Box::new(item)))
+                .unwrap();
+            assert!(session.feed_network_frame(&frame));
+        }
+        for id in [42, 43] {
+            session.sim.world.local_skills.apply_learned_level(id, 3);
+        }
+        session.assign_quickbar(0, 2, 4, 0, 42).unwrap();
+        session.assign_quickbar(0, 3, 4, 0, 43).unwrap();
+        let _ = session.drain_outbound_packets();
+    }
+
     let f4_res = host.handle_input(
         &InputEvent::KeyDown {
             code: AppKeyCode::F4,
@@ -669,6 +715,41 @@ Image=\project-ui\world-badge.spr
         &metrics,
     );
     assert_eq!(f4_res.opened, Some(F4_INVENTORY_HASH));
+    assert_archived_panel(&host, now_ms, &metrics, F4_INVENTORY_HASH, "Inventory");
+    for (code, hash, title) in [
+        (AppKeyCode::F3, F3_EQUIPMENT_HASH, "Equipment"),
+        (AppKeyCode::F5, F5_SKILLS_HASH, "LEARNED SKILLS"),
+    ] {
+        now_ms += 16;
+        let result = host.handle_input(
+            &InputEvent::KeyDown {
+                code,
+                is_repeat: false,
+            },
+            now_ms,
+            &metrics,
+        );
+        assert_eq!(result.opened, Some(hash));
+        assert_archived_panel(&host, now_ms, &metrics, hash, title);
+    }
+    let draw = host.draw_list(now_ms, &metrics);
+    for (key, dst) in [
+        (item_icon, jx2_ui::RectI::new(36, 78, 22, 22)),
+        (item_icon, jx2_ui::RectI::new(306, 78, 52, 30)),
+        (skill_icon, jx2_ui::RectI::new(346, 134, 20, 20)),
+        (skill_icon, jx2_ui::RectI::new(109, 553, 30, 30)),
+        (bar_skin, jx2_ui::RectI::new(16, 548, 40, 40)),
+        (
+            SpriteKey::from_path(r"\project-ui\icons\skill.spr", 0),
+            jx2_ui::RectI::new(153, 553, 30, 30),
+        ),
+    ] {
+        assert!(
+            draw.quads().any(|quad| quad.key == key && quad.dst == dst),
+            "{key:?} at {dst:?}"
+        );
+    }
+    assert!(!draw.quads().any(|quad| quad.key == corrupt_icon));
 
     let (expected_1, expected_2) = {
         let mut dispatcher = ProtocolDispatcher::new();

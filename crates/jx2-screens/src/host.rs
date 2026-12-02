@@ -2,6 +2,7 @@ mod chat;
 mod guild;
 mod item_protection;
 mod party;
+mod project_icons;
 mod project_ui;
 mod quest_log;
 mod shop;
@@ -51,6 +52,7 @@ use jx2_text::{
     font::{AsfAlphaMode, AsfFont, FontSet},
     TextError,
 };
+use jx2_ui::item_screen::ItemScreenAppearance;
 use jx2_ui::layout::RawValue;
 use jx2_ui::render::{append_solid_box, UiSpriteAtlas};
 use jx2_ui::widgets::{MemoryClipboard, TextMetrics};
@@ -65,6 +67,7 @@ use jx2_world::WorldSimulation;
 use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::PhysicalKey;
 
+use project_icons::ProjectSprites;
 use project_ui::ProjectUiAssets;
 
 pub const STARTUP_HASH: u32 = 0x4A58_3501;
@@ -3239,10 +3242,8 @@ impl ScreenHost {
         atlas: &mut UiSpriteAtlas,
         draw_list: &DrawList,
     ) -> std::io::Result<bool> {
-        let Some(assets) = self.ui_assets.as_ref() else {
-            return Ok(false);
-        };
-        let added = assets.fill_atlas(atlas, draw_list);
+        let mut sprites = ProjectSprites(self.ui_assets.as_ref());
+        let added = atlas.fill_from(&mut sprites, &draw_list.sprite_keys()) > 0;
         if let Some(key) = atlas.overflow().first() {
             return Err(std::io::Error::other(format!(
                 "Project UI sprite atlas ({} px) cannot fit {key:?}",
@@ -3255,8 +3256,13 @@ impl ScreenHost {
     pub fn draw_list(&self, now_ms: u32, metrics: &dyn TextMetrics) -> DrawList {
         if let Some(world) = self.world.as_ref() {
             let viewport = self.shell.viewport();
+            let sprites = ProjectSprites(self.ui_assets.as_ref());
             let mut list = crate::minimap::draw_minimap(&world.session, viewport);
-            list.extend(skill_screen::draw_quickbar_hud(viewport, &world.session));
+            list.extend(skill_screen::draw_quickbar_hud(
+                viewport,
+                &world.session,
+                &sprites,
+            ));
             list.extend(world.world_map.draw(&world.session, viewport));
             crate::minimap::append_map_button(
                 &mut list,
@@ -3341,13 +3347,9 @@ impl ScreenHost {
                 .screens()
                 .iter()
                 .any(|s| s.hash == item_protection::F4_PROTECTION_MODAL_HASH);
-            let shell_list = world.controller.draw_list_with_screen_overlay(
-                &self.shell,
-                &world.session,
-                world.tables.as_ref(),
-                now_ms,
-                metrics,
-                |screen, part| {
+            let appearance = ItemScreenAppearance {
+                icon: |key, _: Option<&jx2_item::ItemTemplate>| sprites.item_icon(key),
+                overlay: |screen: &OpenScreen, part: &mut DrawList| {
                     if screen.hash == F4_INVENTORY_HASH {
                         stall::draw_f4_stall_button(screen, part, viewport, has_stall_manage);
                         draw_f4_protection_status(
@@ -3386,6 +3388,7 @@ impl ScreenHost {
                             viewport,
                             &world.session,
                             world.skill_ui.scroll_offset,
+                            &sprites,
                         );
                     } else if screen.hash == skill_screen::F5_INFO_HASH {
                         if let Some((owner_dw_id, skill_id)) = world.skill_ui.info_target {
@@ -3547,6 +3550,14 @@ impl ScreenHost {
                         self.draw_common_screen_overlay(screen, part, viewport);
                     }
                 },
+            };
+            let shell_list = world.controller.draw_list_with_appearance(
+                &self.shell,
+                &world.session,
+                world.tables.as_ref(),
+                now_ms,
+                metrics,
+                appearance,
             );
             list.extend(shell_list);
             list

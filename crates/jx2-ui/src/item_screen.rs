@@ -9,7 +9,7 @@ use jx2_app::{
 use jx2_item::{
     resolve_item_attributes, DurabilityCondition, EquipRequirements, EquipmentSlot,
     InventoryLocation, ItemAffixState, ItemAttributeContext, ItemAttributeTables, ItemDurability,
-    ItemInstance, ItemTemplate, PlacedItem, ROOM_BAG, ROOM_EQUIP,
+    ItemInstance, ItemKey, ItemTemplate, PlacedItem, ROOM_BAG, ROOM_EQUIP,
 };
 use jx2_render::coords::IsometricCamera;
 
@@ -17,9 +17,8 @@ use crate::drag_drop::DRAG_THRESHOLD;
 use crate::event::{Modifiers, UiEvent};
 use crate::geometry::{PointI, RectI};
 use crate::layout::{ini::parse_layout, LayoutDoc};
-use crate::render::draw_list::{
-    append_solid_box, DrawItem, DrawList, SpriteKey, UiQuad, UiTextCmd,
-};
+use crate::render::draw_list::{append_solid_box, DrawItem, DrawList, SpriteKey, UiTextCmd};
+use crate::render::screen_style::{append_panel, push_sprite, root_art_index, INSET, PANEL_EDGE};
 use crate::shell::{modal::ScreenId, DawnUiShell, OpenScreen, ShellResult};
 use crate::tree::{UiTree, WidgetFlags, WidgetId};
 use crate::widgets::object_matrix::{matrix_spec, MatrixGeometry};
@@ -59,6 +58,8 @@ Left=16
 Top=10
 Width=118
 Height=20
+Font=16
+Color=226,237,250
 $Text=Inventory
 
 [ItemGrid]
@@ -89,7 +90,7 @@ fn build_f3_layout(slots: &[EquipmentSlot]) -> LayoutDoc {
     let _ = writeln!(
         ini,
         "[Main]\n._WndType=WndWindow\nLeft=200\nTop=40\nWidth=278\nHeight={root_height}\n\n\
-         [Title]\n._WndType=WndText\n._Parent=Main\nLeft=16\nTop=10\nWidth=246\nHeight=20\n$Text=Equipment\n"
+         [Title]\n._WndType=WndText\n._Parent=Main\nLeft=16\nTop=10\nWidth=246\nHeight=20\nFont=16\nColor=226,237,250\n$Text=Equipment\n"
     );
 
     for (i, index) in indices.iter().enumerate() {
@@ -291,6 +292,11 @@ struct PendingPress {
 
 const TOOLTIP_FONT: u16 = 12;
 const FALLBACK_ITEM_MARKER_TINT: [u8; 4] = [208, 176, 96, 255];
+
+pub struct ItemScreenAppearance<Icon, Overlay> {
+    pub icon: Icon,
+    pub overlay: Overlay,
+}
 
 /// Controller routing F3/F4 hotkeys, item hover tooltips, and drag-and-drop move intents.
 #[derive(Debug)]
@@ -639,13 +645,40 @@ impl ItemScreenController {
         tables: Option<&ItemAttributeTables>,
         now_ms: u32,
         metrics: &dyn TextMetrics,
-        mut overlay: impl FnMut(&OpenScreen, &mut DrawList),
+        overlay: impl FnMut(&OpenScreen, &mut DrawList),
     ) -> DrawList {
+        self.draw_list_with_appearance(
+            shell,
+            session,
+            tables,
+            now_ms,
+            metrics,
+            ItemScreenAppearance {
+                icon: |_, template: Option<&ItemTemplate>| item_sprite_key(template),
+                overlay,
+            },
+        )
+    }
+
+    /// Draws the item screens with caller-supplied icons and additional screen content.
+    pub fn draw_list_with_appearance(
+        &self,
+        shell: &DawnUiShell,
+        session: &GameSession,
+        tables: Option<&ItemAttributeTables>,
+        now_ms: u32,
+        metrics: &dyn TextMetrics,
+        appearance: ItemScreenAppearance<
+            impl Fn(ItemKey, Option<&ItemTemplate>) -> SpriteKey,
+            impl FnMut(&OpenScreen, &mut DrawList),
+        >,
+    ) -> DrawList {
+        let ItemScreenAppearance { icon, mut overlay } = appearance;
         let mut list = shell.draw_list_with_overlays(now_ms, metrics, |screen, part| {
             match screen.hash {
-                F4_INVENTORY_HASH => self.draw_f4_overlay(screen, part, session),
+                F4_INVENTORY_HASH => self.draw_f4_overlay(screen, part, session, &icon),
                 F3_EQUIPMENT_HASH => {
-                    self.draw_f3_overlay(screen, part, session);
+                    self.draw_f3_overlay(screen, part, session, &icon);
                     self.append_f3_character_stats(screen, session, part);
                     self.append_f3_stat_allocation(screen, session, part);
                 }
@@ -657,7 +690,13 @@ impl ItemScreenController {
         list
     }
 
-    fn draw_f4_overlay(&self, screen: &OpenScreen, part: &mut DrawList, session: &GameSession) {
+    fn draw_f4_overlay(
+        &self,
+        screen: &OpenScreen,
+        part: &mut DrawList,
+        session: &GameSession,
+        icon: &impl Fn(ItemKey, Option<&ItemTemplate>) -> SpriteKey,
+    ) {
         prepend_item_panel_background(screen, part);
         let Some(grid_id) = screen.tree.find("ItemGrid") else {
             return;
@@ -686,7 +725,7 @@ impl ItemScreenController {
                     continue;
                 };
                 let template = catalog.and_then(|c| c.get(placed.item.key));
-                push_item_marker_quad(part, grid_id, dst, template);
+                push_item_marker_quad(part, grid_id, dst, icon(placed.item.key, template));
 
                 if let Some(qty) = placed.item.quantity() {
                     part.items.push(DrawItem::Text(UiTextCmd {
@@ -734,7 +773,13 @@ impl ItemScreenController {
         }
     }
 
-    fn draw_f3_overlay(&self, screen: &OpenScreen, part: &mut DrawList, session: &GameSession) {
+    fn draw_f3_overlay(
+        &self,
+        screen: &OpenScreen,
+        part: &mut DrawList,
+        session: &GameSession,
+        icon: &impl Fn(ItemKey, Option<&ItemTemplate>) -> SpriteKey,
+    ) {
         prepend_item_panel_background(screen, part);
         let Some(equip) = session.equipment_view() else {
             return;
@@ -756,7 +801,7 @@ impl ItemScreenController {
                 continue;
             };
             let template = catalog.and_then(|c| c.get(placed.item.key));
-            push_item_marker_quad(part, widget_id, dst, template);
+            push_item_marker_quad(part, widget_id, dst, icon(placed.item.key, template));
         }
     }
 
@@ -1229,58 +1274,42 @@ fn prepend_item_panel_background(screen: &OpenScreen, part: &mut DrawList) {
     }
 
     let mut background = DrawList::default();
-    let border = [104, 118, 142, 255];
-    append_solid_box(
-        &mut background,
-        root.id,
-        root.absolute,
-        [20, 24, 34, 255],
-        border,
-        clip,
-    );
+    let root_art = root_art_index(part, root.id);
+    if root_art.is_none() {
+        append_panel(&mut background, root.id, root.absolute, clip);
+    }
     if screen.hash == F3_EQUIPMENT_HASH {
         for slot in screen.tree.arena().iter().filter(|widget| {
             widget.name.starts_with("EquipSlot") && !widget.flags.contains(WidgetFlags::HIDDEN)
         }) {
             let clip = slot.absolute.intersect(&slot.clip).intersect(&clip);
-            if !clip.is_empty() {
+            let has_art = part
+                .quads()
+                .any(|quad| quad.widget == slot.id && quad.key != SpriteKey::SOLID);
+            if !clip.is_empty() && !has_art {
                 append_solid_box(
                     &mut background,
                     slot.id,
                     slot.absolute,
-                    [12, 16, 24, 255],
-                    border,
+                    INSET,
+                    PANEL_EDGE,
                     clip,
                 );
             }
         }
     }
-    part.items.splice(0..0, background.items);
+    let insert_at = root_art.map_or(0, |index| index + 1);
+    part.items.splice(insert_at..insert_at, background.items);
     part.stats.quads += background.stats.quads;
 }
 
-fn push_item_marker_quad(
-    part: &mut DrawList,
-    widget: WidgetId,
-    dst: RectI,
-    template: Option<&ItemTemplate>,
-) {
-    let key = item_sprite_key(template);
+fn push_item_marker_quad(part: &mut DrawList, widget: WidgetId, dst: RectI, key: SpriteKey) {
     let tint = if key == SpriteKey::SOLID {
         FALLBACK_ITEM_MARKER_TINT
     } else {
         [255, 255, 255, 255]
     };
-    part.items.push(DrawItem::Quad(UiQuad {
-        widget,
-        key,
-        dst,
-        tint,
-        scissor: dst,
-        stretch: true,
-        src: None,
-    }));
-    part.stats.quads += 1;
+    push_sprite(part, widget, key, dst, tint, dst);
 }
 
 fn raw_enhancement_level(item: &ItemInstance) -> Option<u8> {
