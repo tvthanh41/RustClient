@@ -1,2 +1,2 @@
-target/
-.tmp.driveupload/
+/target/
+/.tmp.driveupload/
