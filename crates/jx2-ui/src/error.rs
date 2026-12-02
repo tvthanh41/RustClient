@@ -22,4 +22,8 @@ pub enum UiError {
         /// Mã băm entry.
         hash: u32,
     },
+
+    /// I/O error outside archive loading.
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
 }

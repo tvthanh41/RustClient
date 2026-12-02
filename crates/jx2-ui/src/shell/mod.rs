@@ -128,6 +128,24 @@ impl OpenScreen {
     pub fn set_edit_text(&mut self, id: WidgetId, text: &str) {
         self.edits.set_text(&mut self.tree, id, text);
     }
+
+    /// Synchronizes a button's `CHECKED` flag with `ButtonInteraction`.
+    pub fn set_button_checked(&mut self, id: WidgetId, checked: bool) {
+        self.buttons.set_checked(&mut self.tree, id, checked);
+    }
+
+    /// Sets a scrollbar's position and repositions its `<bar>_Btn` thumb on the CPU.
+    pub fn set_scroll_pos(
+        &mut self,
+        bar: WidgetId,
+        pos: i32,
+        dimensions: Option<&mut dyn SpriteDimensions>,
+    ) {
+        if let Some(model) = self.scrolls.model_mut(bar) {
+            model.set_pos(pos);
+        }
+        self.scrolls.sync_tree(&mut self.tree, dimensions);
+    }
 }
 
 /// Kết quả xử lý sự kiện của shell.

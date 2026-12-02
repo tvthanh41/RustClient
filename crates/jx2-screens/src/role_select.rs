@@ -4,18 +4,44 @@ use jx2_protocol::bishop::{
     BishopCreateRoleRequest, BishopRoleEntry, BISHOP_MAX_ROLES, BISHOP_ROLE_ENTRY_SIZE,
     BISHOP_ROLE_NAME_SIZE,
 };
-use jx2_ui::layout::RawValue;
+use jx2_ui::layout::{RawValue, WndClass};
 use jx2_ui::render::append_solid_box;
 use jx2_ui::tree::WidgetFlags;
-use jx2_ui::{parse_layout, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RectI, UiTextCmd};
+use jx2_ui::{
+    parse_layout, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RectI, ReparentFrame,
+    UiTextCmd,
+};
+
+use crate::login::{bind_legacy_widget, hide_legacy_widget};
 
 pub const ROLE_SELECT_HASH: u32 = 0x4A58_3508;
 pub const CREATE_ROLE_HASH: u32 = 0x4A58_3509;
+pub const LEGACY_ROLE_SELECT_HASH: u32 = 0xfb1b_47c4;
+pub const LEGACY_CREATE_ROLE_HASH: u32 = 0xa883_48cf;
+
+pub const fn is_role_select_hash(hash: u32) -> bool {
+    hash == ROLE_SELECT_HASH || hash == LEGACY_ROLE_SELECT_HASH
+}
+
+pub const fn is_create_role_hash(hash: u32) -> bool {
+    hash == CREATE_ROLE_HASH || hash == LEGACY_CREATE_ROLE_HASH
+}
 
 pub(crate) const SCRIPT_ROLE_ENTER: &str = "RoleEnter()";
 pub(crate) const SCRIPT_ROLE_CREATE_OPEN: &str = "RoleCreateOpen()";
 pub(crate) const SCRIPT_ROLE_CREATE_BACK: &str = "RoleCreateBack()";
 pub(crate) const SCRIPT_ROLE_CREATE_SUBMIT: &str = "RoleCreateSubmit()";
+pub(crate) const SCRIPT_ROLE_SLOT_0: &str = "RoleSlot0()";
+pub(crate) const SCRIPT_ROLE_SLOT_1: &str = "RoleSlot1()";
+pub(crate) const SCRIPT_ROLE_SLOT_2: &str = "RoleSlot2()";
+pub(crate) const SCRIPT_ROLE_SCROLL_UP: &str = "RoleScrollUp()";
+pub(crate) const SCRIPT_ROLE_SCROLL_DOWN: &str = "RoleScrollDown()";
+pub(crate) const SCRIPT_ROLE_SELECT_CANCEL: &str = "RoleSelectCancel()";
+pub(crate) const SCRIPT_ROLE_DELETE: &str = "RoleDelete()";
+pub(crate) const SCRIPT_ROLE_BODY_0: &str = "RoleBody0()";
+pub(crate) const SCRIPT_ROLE_BODY_1: &str = "RoleBody1()";
+pub(crate) const SCRIPT_ROLE_BODY_2: &str = "RoleBody2()";
+pub(crate) const SCRIPT_ROLE_BODY_3: &str = "RoleBody3()";
 
 const ROW_OFFSET_X: i32 = 16;
 const ROW_OFFSET_Y: i32 = 44;
@@ -180,6 +206,8 @@ pub fn row_rects(root_rect: RectI, count: usize) -> Vec<RectI> {
 pub struct RoleSelectScreen {
     roles: Vec<BishopRoleEntry>,
     selected_name: Option<String>,
+    scroll_offset: usize,
+    body_type: usize,
     pending_enter: bool,
     status: String,
     pending_create: bool,
@@ -221,6 +249,7 @@ impl RoleSelectScreen {
 
     pub fn set_roles(&mut self, roles: Vec<BishopRoleEntry>) {
         self.roles = roles;
+        self.scroll_offset = 0;
         if let Some(selected) = self.selected_name.as_deref() {
             let still_present = self
                 .roles
@@ -230,6 +259,38 @@ impl RoleSelectScreen {
                 self.selected_name = None;
             }
         }
+    }
+
+    pub fn select_slot(&mut self, slot: usize) -> bool {
+        if self.pending_enter {
+            return false;
+        }
+        let Some(role) = self.roles.get(self.scroll_offset + slot) else {
+            return false;
+        };
+        let Some(name) = role.name_str() else {
+            return false;
+        };
+        self.selected_name = Some(name.to_string());
+        true
+    }
+
+    pub fn scroll(&mut self, delta: isize) {
+        if self.roles.len() <= 3 {
+            self.scroll_offset = 0;
+            return;
+        }
+        let max_offset = self.roles.len() - 3;
+        self.scroll_offset =
+            (self.scroll_offset as isize + delta).clamp(0, max_offset as isize) as usize;
+    }
+
+    pub fn set_body_type(&mut self, body_type: usize) {
+        self.body_type = body_type.min(3);
+    }
+
+    pub fn on_delete_requested(&mut self) {
+        self.status = "DELETE ROLE NOT SUPPORTED".into();
     }
 
     pub fn select_at(&mut self, root_rect: RectI, pos: PointI) -> bool {
@@ -320,37 +381,118 @@ impl RoleSelectScreen {
     }
 
     pub fn sync_widgets(&self, screen: &mut OpenScreen) {
-        if let Some(id) = screen.tree.find("StatusText") {
-            if let Some(widget) = screen.tree.widget_mut(id) {
-                widget
-                    .props
-                    .insert("$Text", RawValue::text(self.status.as_str()));
+        for status_name in ["StatusText", "LifeTime"] {
+            if let Some(id) = screen.tree.find(status_name) {
+                if let Some(widget) = screen.tree.widget_mut(id) {
+                    widget
+                        .props
+                        .insert("$Text", RawValue::text(self.status.as_str()));
+                }
             }
         }
-        if let Some(id) = screen.tree.find("EnterBtn") {
-            if let Some(widget) = screen.tree.widget_mut(id) {
-                widget.flags.set(WidgetFlags::DISABLED, self.pending_enter);
+        for name in ["EnterBtn", "Ok"] {
+            if let Some(id) = screen.tree.find(name) {
+                if let Some(widget) = screen.tree.widget_mut(id) {
+                    widget.flags.set(WidgetFlags::DISABLED, self.pending_enter);
+                }
             }
         }
-        if let Some(id) = screen.tree.find("OpenCreateBtn") {
+        if let Some(id) = screen.tree.find("Del") {
             if let Some(widget) = screen.tree.widget_mut(id) {
                 widget.flags.set(
                     WidgetFlags::DISABLED,
-                    !self.roles.is_empty() || self.pending_enter || self.pending_create,
+                    self.roles.is_empty() || self.selected_name.is_none() || self.pending_enter,
                 );
+            }
+        }
+        for name in ["OpenCreateBtn", "New"] {
+            if let Some(id) = screen.tree.find(name) {
+                if let Some(widget) = screen.tree.widget_mut(id) {
+                    widget.flags.set(
+                        WidgetFlags::DISABLED,
+                        !self.roles.is_empty() || self.pending_enter || self.pending_create,
+                    );
+                }
+            }
+        }
+        let mut selected_slot: Option<usize> = None;
+        for slot in 0..3 {
+            let role = self.roles.get(self.scroll_offset + slot);
+            let name_text = role.and_then(|r| r.name_str()).unwrap_or("");
+            let is_selected = role
+                .and_then(|r| r.name_str())
+                .is_some_and(|n| self.selected_name.as_deref() == Some(n));
+            if is_selected {
+                selected_slot = Some(slot);
+            }
+            if let Some(id) = screen.tree.find(&format!("RoleIndex{slot}")) {
+                screen.set_button_checked(id, is_selected);
+            }
+            if let Some(id) = screen.tree.find(&format!("Name{slot}")) {
+                if let Some(widget) = screen.tree.widget_mut(id) {
+                    widget.props.insert("$Text", RawValue::text(name_text));
+                    widget.flags.set(WidgetFlags::HIDDEN, role.is_none());
+                }
+            }
+            for prefix in ["Level", "LoginOrDeleteTime"] {
+                if let Some(id) = screen.tree.find(&format!("{prefix}{slot}")) {
+                    if let Some(widget) = screen.tree.widget_mut(id) {
+                        if role.is_none() {
+                            widget.props.insert("$Text", RawValue::text(""));
+                        }
+                        widget.flags.set(WidgetFlags::HIDDEN, role.is_none());
+                    }
+                }
+            }
+            if let Some(id) = screen.tree.find(&format!("Freeze{slot}")) {
+                if let Some(widget) = screen.tree.widget_mut(id) {
+                    widget.flags.set(WidgetFlags::HIDDEN, true);
+                }
+            }
+        }
+        if let Some(sel_id) = screen.tree.find("ImgSelected") {
+            let player_rect = selected_slot
+                .and_then(|slot| screen.tree.find(&format!("Player{slot}")))
+                .and_then(|pid| screen.tree.widget(pid))
+                .map(|w| w.local);
+            let mut moved = false;
+            if let Some(widget) = screen.tree.widget_mut(sel_id) {
+                match player_rect {
+                    Some(rect) => {
+                        widget.local = rect;
+                        widget.flags.set(WidgetFlags::HIDDEN, false);
+                        moved = true;
+                    }
+                    None => {
+                        widget.flags.set(WidgetFlags::HIDDEN, true);
+                    }
+                }
+            }
+            if moved {
+                screen.tree.reflow();
             }
         }
     }
 
     pub fn sync_create_widgets(&self, screen: &mut OpenScreen) {
-        if let Some(id) = screen.tree.find("StatusText") {
-            if let Some(widget) = screen.tree.widget_mut(id) {
-                widget
-                    .props
-                    .insert("$Text", RawValue::text(self.create_status.as_str()));
+        for status_name in ["StatusText", "LifeTime"] {
+            if let Some(id) = screen.tree.find(status_name) {
+                if let Some(widget) = screen.tree.widget_mut(id) {
+                    widget
+                        .props
+                        .insert("$Text", RawValue::text(self.create_status.as_str()));
+                }
             }
         }
-        for name in ["CreateBtn", "BackBtn"] {
+        for (idx, name) in ["ManNormal", "ManStrong", "WomanSexy", "WomanAmoretto"]
+            .iter()
+            .enumerate()
+        {
+            if let Some(id) = screen.tree.find(name) {
+                screen.set_button_checked(id, self.body_type == idx);
+            }
+        }
+        for name in ["CreateBtn", "BackBtn", "OK", "Cancel"] {
             if let Some(id) = screen.tree.find(name) {
                 if let Some(widget) = screen.tree.widget_mut(id) {
                     widget.flags.set(WidgetFlags::DISABLED, self.pending_create);
@@ -366,6 +508,9 @@ impl RoleSelectScreen {
         part: &mut DrawList,
         viewport: (i32, i32),
     ) {
+        if has_legacy_sprite(screen) {
+            return;
+        }
         let _ = prepend_panel_background(
             screen,
             part,
@@ -381,6 +526,9 @@ impl RoleSelectScreen {
         part: &mut DrawList,
         viewport: (i32, i32),
     ) {
+        if has_legacy_sprite(screen) {
+            return;
+        }
         let Some((root_rect, panel_clip)) = prepend_panel_background(
             screen,
             part,
@@ -489,4 +637,150 @@ pub(crate) fn prepend_panel_and_edit_backgrounds(
     part.items.splice(0..0, bg.items);
     part.stats.quads += bg.stats.quads;
     Some((root, panel_clip))
+}
+
+pub(crate) fn has_legacy_sprite(screen: &OpenScreen) -> bool {
+    screen.tree.arena().iter().any(|widget| {
+        widget
+            .props
+            .get_text("Image")
+            .is_some_and(|path| !path.trim().is_empty())
+    })
+}
+
+fn reparent_roots_under(screen: &mut OpenScreen, root_name: &str) {
+    let Some(root_id) = screen.tree.find(root_name) else {
+        return;
+    };
+    let siblings: Vec<_> = screen
+        .tree
+        .roots()
+        .iter()
+        .copied()
+        .filter(|&id| id != root_id)
+        .collect();
+    let mut changed = false;
+    for child in siblings {
+        if screen
+            .tree
+            .reparent(child, root_id, ReparentFrame::ParentCoordinates)
+        {
+            changed = true;
+        }
+    }
+    if changed {
+        screen.tree.reflow();
+    }
+}
+
+pub(crate) fn bind_legacy_role_select_widgets(screen: &mut OpenScreen) {
+    if screen.hash != LEGACY_ROLE_SELECT_HASH {
+        return;
+    }
+    reparent_roots_under(screen, "SelRole");
+    for (slot, script) in [
+        (0, SCRIPT_ROLE_SLOT_0),
+        (1, SCRIPT_ROLE_SLOT_1),
+        (2, SCRIPT_ROLE_SLOT_2),
+    ] {
+        bind_legacy_widget(
+            screen,
+            &format!("Player{slot}"),
+            WndClass::WndButton,
+            Some(script),
+        );
+        bind_legacy_widget(
+            screen,
+            &format!("RoleIndex{slot}"),
+            WndClass::WndLabeledBtn,
+            Some(script),
+        );
+        for prefix in ["Name", "Level", "LoginOrDeleteTime", "Freeze"] {
+            let name = format!("{prefix}{slot}");
+            bind_legacy_widget(screen, &name, WndClass::WndText, None);
+            hide_legacy_widget(screen, &name);
+        }
+        hide_legacy_widget(screen, &format!("RoleTransfer{slot}"));
+    }
+    for name in [
+        "LifeTime",
+        "SelDeleteRoleTip",
+        "RefuseLogin",
+        "RefuseRole0",
+        "RefuseRole1",
+        "RefuseRole2",
+    ] {
+        bind_legacy_widget(screen, name, WndClass::WndText, None);
+    }
+    bind_legacy_widget(
+        screen,
+        "ScrollUp",
+        WndClass::WndButton,
+        Some(SCRIPT_ROLE_SCROLL_UP),
+    );
+    bind_legacy_widget(
+        screen,
+        "ScrollDown",
+        WndClass::WndButton,
+        Some(SCRIPT_ROLE_SCROLL_DOWN),
+    );
+    bind_legacy_widget(screen, "Ok", WndClass::WndButton, Some(SCRIPT_ROLE_ENTER));
+    bind_legacy_widget(
+        screen,
+        "Cancel",
+        WndClass::WndButton,
+        Some(SCRIPT_ROLE_SELECT_CANCEL),
+    );
+    bind_legacy_widget(
+        screen,
+        "New",
+        WndClass::WndButton,
+        Some(SCRIPT_ROLE_CREATE_OPEN),
+    );
+    bind_legacy_widget(screen, "Del", WndClass::WndButton, Some(SCRIPT_ROLE_DELETE));
+    bind_legacy_widget(screen, "Transfer", WndClass::WndButton, None);
+    for hidden_name in ["ImgHover", "ImgSelected", "PicFrame", "SelDeleteRoleTip"] {
+        hide_legacy_widget(screen, hidden_name);
+    }
+}
+
+pub(crate) fn bind_legacy_create_role_widgets(screen: &mut OpenScreen) {
+    if screen.hash != LEGACY_CREATE_ROLE_HASH {
+        return;
+    }
+    reparent_roots_under(screen, "NewPlayer");
+    bind_legacy_widget(screen, "Name", WndClass::WndEdit, None);
+    if let Some(id) = screen.tree.find("Name") {
+        screen.clear_edit(id);
+    }
+    bind_legacy_widget(screen, "LifeTime", WndClass::WndText, None);
+    bind_legacy_widget(
+        screen,
+        "OK",
+        WndClass::WndButton,
+        Some(SCRIPT_ROLE_CREATE_SUBMIT),
+    );
+    bind_legacy_widget(
+        screen,
+        "Cancel",
+        WndClass::WndButton,
+        Some(SCRIPT_ROLE_CREATE_BACK),
+    );
+    for (name, script) in [
+        ("ManNormal", SCRIPT_ROLE_BODY_0),
+        ("ManStrong", SCRIPT_ROLE_BODY_1),
+        ("WomanSexy", SCRIPT_ROLE_BODY_2),
+        ("WomanAmoretto", SCRIPT_ROLE_BODY_3),
+    ] {
+        bind_legacy_widget(screen, name, WndClass::WndButton, Some(script));
+    }
+    for hidden_name in [
+        "PicFrame",
+        "OnSelBgImg",
+        "btnAgreeMent",
+        "txtAgreeMent",
+        "btnYHXY",
+    ] {
+        hide_legacy_widget(screen, hidden_name);
+    }
 }

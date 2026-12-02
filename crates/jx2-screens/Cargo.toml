@@ -26,3 +26,4 @@ wgpu = "30.0.1"
 
 [dev-dependencies]
 jx2-nav = { path = "../jx2-nav" }
+png = "0.17"

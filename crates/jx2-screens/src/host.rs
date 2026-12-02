@@ -17,18 +17,28 @@ use std::sync::Arc;
 use crate::bishop_session::{BishopEvent, BishopSession, RealmEntry};
 use crate::game_transport::{GameServerTransport, GameTransportEvent};
 use crate::login::{
-    login_layout, LoginScreen, LOGIN_SCREEN_HASH, SCRIPT_LOGIN_SUBMIT, SCRIPT_REALM_NEXT,
-    SCRIPT_REALM_PREV,
+    bind_legacy_login_bg_widgets, bind_legacy_login_widgets, bind_legacy_realm_select_widgets,
+    is_login_hash, is_realm_select_hash, login_layout, select_legacy_login_bg, LoginScreen,
+    LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH, LOGIN_SCREEN_HASH,
+    SCRIPT_LOGIN_CANCEL, SCRIPT_LOGIN_SUBMIT, SCRIPT_OPEN_REALM_SELECT, SCRIPT_REALM_CANCEL,
+    SCRIPT_REALM_CONFIRM, SCRIPT_REALM_NEXT, SCRIPT_REALM_PREV, SCRIPT_TOGGLE_MINI_KEYBOARD,
+    SCRIPT_TOGGLE_REMEMBER,
 };
 use crate::options::{
-    options_layout, OptionsScreen, SettingsSink, OPTIONS_SCREEN_HASH, SCRIPT_OPT_APPLY,
-    SCRIPT_OPT_CANCEL, SCRIPT_OPT_MODE_BORDERLESS, SCRIPT_OPT_MODE_WINDOWED, SCRIPT_OPT_VOL_DEC,
-    SCRIPT_OPT_VOL_INC,
+    bind_legacy_options_widgets, bind_legacy_system_menu_widgets, is_options_hash,
+    is_system_menu_hash, options_layout, OptionsScreen, SettingsSink, LEGACY_OPTIONS_HASH,
+    LEGACY_SYSTEM_MENU_HASH, OPTIONS_SCREEN_HASH, SCRIPT_OPT_APPLY, SCRIPT_OPT_CANCEL,
+    SCRIPT_OPT_MODE_BORDERLESS, SCRIPT_OPT_MODE_WINDOWED, SCRIPT_OPT_VOL_DEC, SCRIPT_OPT_VOL_INC,
 };
 use crate::role_select::{
-    create_role_layout, panel_clip_rect, prepend_panel_background, role_select_layout,
-    RoleSelectScreen, CREATE_ROLE_HASH, ROLE_SELECT_HASH, SCRIPT_ROLE_CREATE_BACK,
-    SCRIPT_ROLE_CREATE_OPEN, SCRIPT_ROLE_CREATE_SUBMIT, SCRIPT_ROLE_ENTER,
+    bind_legacy_create_role_widgets, bind_legacy_role_select_widgets, create_role_layout,
+    has_legacy_sprite, is_create_role_hash, is_role_select_hash, panel_clip_rect,
+    prepend_panel_background, role_select_layout, RoleSelectScreen, CREATE_ROLE_HASH,
+    LEGACY_CREATE_ROLE_HASH, LEGACY_ROLE_SELECT_HASH, ROLE_SELECT_HASH, SCRIPT_ROLE_BODY_0,
+    SCRIPT_ROLE_BODY_1, SCRIPT_ROLE_BODY_2, SCRIPT_ROLE_BODY_3, SCRIPT_ROLE_CREATE_BACK,
+    SCRIPT_ROLE_CREATE_OPEN, SCRIPT_ROLE_CREATE_SUBMIT, SCRIPT_ROLE_DELETE, SCRIPT_ROLE_ENTER,
+    SCRIPT_ROLE_SCROLL_DOWN, SCRIPT_ROLE_SCROLL_UP, SCRIPT_ROLE_SELECT_CANCEL, SCRIPT_ROLE_SLOT_0,
+    SCRIPT_ROLE_SLOT_1, SCRIPT_ROLE_SLOT_2,
 };
 use jx2_app::config::WindowMode;
 use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};
@@ -52,7 +62,9 @@ use jx2_text::{
     TextError,
 };
 use jx2_ui::layout::RawValue;
-use jx2_ui::render::{append_solid_box, collect_sprite_keys, PakSpriteSource, SpriteKey};
+use jx2_ui::render::{
+    append_solid_box, collect_sprite_keys, PakSpriteSource, SpriteError, SpriteKey,
+};
 use jx2_ui::widgets::{MemoryClipboard, TextMetrics};
 use jx2_ui::{
     item_screen_layouts, parse_layout, DawnUiShell, DrawItem, DrawList, ItemScreenController,
@@ -98,6 +110,8 @@ fn f4_sort_confirm_modal_layout() -> LayoutDoc {
 const CLOSE_STARTUP_SCRIPT: &str = "CloseStartup()";
 const SCRIPT_OPEN_OPTIONS: &str = "OpenOptions()";
 const SCRIPT_EXIT_GAME: &str = "ExitGame()";
+const SCRIPT_EXIT_TO_SEL_GAME: &str = "ExitToSelGame()";
+const SCRIPT_CLOSE_SYSTEM_MENU: &str = "CloseSystemMenu()";
 
 const STARTUP_INI: &[u8] = b"\
 [Main]\n\
@@ -357,6 +371,86 @@ fn toggle_guild_panel_inner(
     false
 }
 
+pub const LEGACY_CLIENT_PAKS: [&str; 8] = [
+    "shiina.pak",
+    "update.pak",
+    "update_c.pak",
+    "resource.pak",
+    "ui.pak",
+    "image.pak",
+    "uimage.pak",
+    "spr.pak",
+];
+
+/// Open the ordered legacy PAK sprite/layout source from a client `data/` directory.
+pub fn open_legacy_sprite_source(
+    data_dir: &Path,
+) -> Result<Option<Rc<RefCell<PakSpriteSource>>>, SpriteError> {
+    let paths: Vec<PathBuf> = LEGACY_CLIENT_PAKS
+        .iter()
+        .map(|name| data_dir.join(name))
+        .filter(|path| path.is_file())
+        .collect();
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(Rc::new(RefCell::new(
+        PakSpriteSource::from_pak_paths(&paths)?,
+    ))))
+}
+
+fn bind_legacy_screen_widgets(screen: &mut OpenScreen) {
+    bind_legacy_login_bg_widgets(screen);
+    bind_legacy_login_widgets(screen);
+    bind_legacy_realm_select_widgets(screen);
+    bind_legacy_role_select_widgets(screen);
+    bind_legacy_create_role_widgets(screen);
+    bind_legacy_system_menu_widgets(screen);
+    bind_legacy_options_widgets(screen);
+}
+
+fn sync_login_background(shell: &mut DawnUiShell) {
+    let has_realm_select = shell.screens().iter().any(|s| is_realm_select_hash(s.hash));
+    let has_create_role = shell.screens().iter().any(|s| is_create_role_hash(s.hash));
+
+    let active_bg = shell
+        .screens()
+        .iter()
+        .rev()
+        .filter(|s| s.hash != LEGACY_LOGIN_BG_HASH)
+        .find_map(|s| {
+            let from_prop = s
+                .tree
+                .root()
+                .and_then(|id| s.tree.widget(id))
+                .and_then(|w| w.props.get_text("LoginBg"))
+                .filter(|v| !v.trim().is_empty())
+                .map(|v| v.to_string());
+            from_prop.or_else(|| match s.hash {
+                LEGACY_CREATE_ROLE_HASH => Some("Login4".to_string()),
+                LEGACY_ROLE_SELECT_HASH => Some("Login3".to_string()),
+                LEGACY_REALM_SELECT_HASH => Some("Login2".to_string()),
+                LEGACY_LOGIN_HASH => Some("Login5".to_string()),
+                _ => None,
+            })
+        })
+        .unwrap_or_else(|| "Init".to_string());
+
+    for screen in shell.screens_mut() {
+        if screen.hash == LEGACY_LOGIN_BG_HASH {
+            select_legacy_login_bg(screen, &active_bg);
+        } else if is_login_hash(screen.hash) {
+            if let Some(root) = screen.tree.widget_mut(screen.root) {
+                root.flags.set(WidgetFlags::HIDDEN, has_realm_select);
+            }
+        } else if is_role_select_hash(screen.hash) {
+            if let Some(root) = screen.tree.widget_mut(screen.root) {
+                root.flags.set(WidgetFlags::HIDDEN, has_create_role);
+            }
+        }
+    }
+}
+
 fn return_to_login_on_disconnect(shell: &mut DawnUiShell, login: &mut LoginState, message: &str) {
     login.role_select.on_enter_failed("");
     login.role_select.on_create_failed("");
@@ -365,7 +459,13 @@ fn return_to_login_on_disconnect(shell: &mut DawnUiShell, login: &mut LoginState
     login
         .screen
         .on_auth_failed(&format!("DISCONNECTED: {message}"));
-    for hash in [CREATE_ROLE_HASH, ROLE_SELECT_HASH] {
+    for hash in [
+        CREATE_ROLE_HASH,
+        LEGACY_CREATE_ROLE_HASH,
+        ROLE_SELECT_HASH,
+        LEGACY_ROLE_SELECT_HASH,
+        LEGACY_REALM_SELECT_HASH,
+    ] {
         if let Some(id) = shell
             .screens()
             .iter()
@@ -375,16 +475,23 @@ fn return_to_login_on_disconnect(shell: &mut DawnUiShell, login: &mut LoginState
             let _ = shell.close(id);
         }
     }
-    if !shell.screens().iter().any(|s| s.hash == LOGIN_SCREEN_HASH) {
-        let _ = shell.open_full(LOGIN_SCREEN_HASH, false, false);
+    let login_hash = if shell.loader().by_hash(LEGACY_LOGIN_HASH).is_some() {
+        LEGACY_LOGIN_HASH
+    } else {
+        LOGIN_SCREEN_HASH
+    };
+    if !shell.screens().iter().any(|s| is_login_hash(s.hash)) {
+        let _ = shell.open_full(login_hash, false, false);
     }
     if let Some(screen) = shell
         .screens_mut()
         .iter_mut()
-        .find(|s| s.hash == LOGIN_SCREEN_HASH)
+        .find(|s| is_login_hash(s.hash))
     {
+        bind_legacy_screen_widgets(screen);
         login.screen.sync_widgets(screen);
     }
+    sync_login_background(shell);
 }
 
 #[derive(Clone)]
@@ -405,6 +512,7 @@ pub struct ScreenHost {
     login: Option<LoginState>,
     options: OptionsScreen,
     settings: Option<Box<dyn SettingsSink>>,
+    pak_source: Option<Rc<RefCell<PakSpriteSource>>>,
     exit_requested: bool,
 }
 
@@ -424,6 +532,7 @@ impl ScreenHost {
             login: None,
             options: OptionsScreen::default(),
             settings: None,
+            pak_source: None,
             exit_requested: false,
         }
     }
@@ -465,6 +574,51 @@ impl ScreenHost {
         Ok(host)
     }
 
+    pub fn with_login_and_paks(
+        viewport: (u32, u32),
+        realms: Vec<RealmEntry>,
+        config_path: Option<PathBuf>,
+        source: Rc<RefCell<PakSpriteSource>>,
+    ) -> Result<Self, UiError> {
+        const LEGACY_HASHES: [u32; 7] = [
+            LEGACY_LOGIN_BG_HASH,
+            LEGACY_LOGIN_HASH,
+            LEGACY_REALM_SELECT_HASH,
+            LEGACY_ROLE_SELECT_HASH,
+            LEGACY_CREATE_ROLE_HASH,
+            LEGACY_SYSTEM_MENU_HASH,
+            LEGACY_OPTIONS_HASH,
+        ];
+        let (w, h) = (viewport.0.max(1), viewport.1.max(1));
+        let loader = LayoutLoader::from_archive_hashes(&LEGACY_HASHES, source.borrow().archives())?;
+        let mut shell = DawnUiShell::new(
+            loader,
+            (w as i32, h as i32),
+            Box::new(MemoryClipboard::default()),
+        );
+        shell.set_sprite_dimensions(Box::new(source.clone()));
+        let _ = shell.open_full(LEGACY_LOGIN_BG_HASH, false, false);
+        let _ = shell.open_full(LEGACY_LOGIN_HASH, false, false);
+        let login_screen = LoginScreen::new(realms, config_path);
+        for screen in shell.screens_mut() {
+            bind_legacy_screen_widgets(screen);
+            if screen.hash == LEGACY_LOGIN_HASH {
+                login_screen.sync_widgets(screen);
+            }
+        }
+        sync_login_background(&mut shell);
+        let bishop = BishopSession::new()?;
+        let mut host = Self::new(viewport, shell);
+        host.pak_source = Some(source);
+        host.login = Some(LoginState {
+            screen: login_screen,
+            role_select: RoleSelectScreen::new(),
+            bishop,
+            pending_enter_info: None,
+        });
+        Ok(host)
+    }
+
     pub fn with_archived_layout(
         viewport: (u32, u32),
         source: Rc<RefCell<PakSpriteSource>>,
@@ -476,9 +630,26 @@ impl ScreenHost {
             (viewport.0.max(1) as i32, viewport.1.max(1) as i32),
             Box::new(MemoryClipboard::default()),
         );
-        shell.set_sprite_dimensions(Box::new(source));
+        shell.set_sprite_dimensions(Box::new(source.clone()));
         shell.open_full(hash, false, false);
-        Ok(Self::new(viewport, shell))
+        let mut host = Self::new(viewport, shell);
+        host.pak_source = Some(source);
+        let options = &host.options;
+        if let Some(screen) = host.shell.screens_mut().iter_mut().find(|s| s.hash == hash) {
+            bind_legacy_screen_widgets(screen);
+            if is_options_hash(hash) {
+                options.sync_widgets(screen);
+            }
+        }
+        Ok(host)
+    }
+
+    fn active_hash(&self, legacy: u32, fallback: u32) -> u32 {
+        if self.shell.loader().by_hash(legacy).is_some() {
+            legacy
+        } else {
+            fallback
+        }
     }
 
     pub fn take_pending_enter_info(&mut self) -> Option<BishopEnterGameInfo> {
@@ -1008,26 +1179,55 @@ impl ScreenHost {
                     .shell
                     .screens()
                     .iter()
-                    .find(|s| s.hash == LOGIN_SCREEN_HASH)
-                    .and_then(|s| s.tree.find("PasswordEdit"));
+                    .find(|s| is_login_hash(s.hash))
+                    .and_then(|s| {
+                        s.tree
+                            .find("PasswordEdit")
+                            .or_else(|| s.tree.find("Password"))
+                    });
                 let role_name_id = self
                     .shell
                     .screens()
                     .iter()
-                    .find(|s| s.hash == CREATE_ROLE_HASH)
-                    .and_then(|s| s.tree.find("RoleNameEdit"));
+                    .find(|s| is_create_role_hash(s.hash))
+                    .and_then(|s| s.tree.find("RoleNameEdit").or_else(|| s.tree.find("Name")));
 
                 let mut realm_delta = 0isize;
                 let mut submit = false;
+                let mut login_cancel = false;
+                let mut toggle_remember = false;
+                let mut toggle_mini_keyboard = false;
+                let mut open_realm_select = false;
+                let mut close_realm_select = false;
                 let mut role_enter = false;
                 let mut role_create_open = false;
                 let mut role_create_back = false;
                 let mut role_create_submit = false;
+                let mut role_delete = false;
+                let mut role_slot: Option<usize> = None;
+                let mut role_scroll: isize = 0;
+                let mut role_body: Option<usize> = None;
+                let mut role_select_cancel = false;
                 for action in &result.actions {
                     match action {
                         UiAction::RunScript(s) if s == SCRIPT_REALM_PREV => realm_delta -= 1,
                         UiAction::RunScript(s) if s == SCRIPT_REALM_NEXT => realm_delta += 1,
                         UiAction::RunScript(s) if s == SCRIPT_LOGIN_SUBMIT => submit = true,
+                        UiAction::RunScript(s) if s == SCRIPT_LOGIN_CANCEL => login_cancel = true,
+                        UiAction::RunScript(s) if s == SCRIPT_TOGGLE_REMEMBER => {
+                            toggle_remember = true;
+                        }
+                        UiAction::RunScript(s) if s == SCRIPT_TOGGLE_MINI_KEYBOARD => {
+                            toggle_mini_keyboard = true;
+                        }
+                        UiAction::RunScript(s) if s == SCRIPT_OPEN_REALM_SELECT => {
+                            open_realm_select = true;
+                        }
+                        UiAction::RunScript(s)
+                            if s == SCRIPT_REALM_CONFIRM || s == SCRIPT_REALM_CANCEL =>
+                        {
+                            close_realm_select = true;
+                        }
                         UiAction::RunScript(s) if s == SCRIPT_ROLE_ENTER => role_enter = true,
                         UiAction::RunScript(s) if s == SCRIPT_ROLE_CREATE_OPEN => {
                             role_create_open = true;
@@ -1038,6 +1238,19 @@ impl ScreenHost {
                         UiAction::RunScript(s) if s == SCRIPT_ROLE_CREATE_SUBMIT => {
                             role_create_submit = true;
                         }
+                        UiAction::RunScript(s) if s == SCRIPT_ROLE_DELETE => role_delete = true,
+                        UiAction::RunScript(s) if s == SCRIPT_ROLE_SLOT_0 => role_slot = Some(0),
+                        UiAction::RunScript(s) if s == SCRIPT_ROLE_SLOT_1 => role_slot = Some(1),
+                        UiAction::RunScript(s) if s == SCRIPT_ROLE_SLOT_2 => role_slot = Some(2),
+                        UiAction::RunScript(s) if s == SCRIPT_ROLE_SCROLL_UP => role_scroll -= 1,
+                        UiAction::RunScript(s) if s == SCRIPT_ROLE_SCROLL_DOWN => role_scroll += 1,
+                        UiAction::RunScript(s) if s == SCRIPT_ROLE_SELECT_CANCEL => {
+                            role_select_cancel = true;
+                        }
+                        UiAction::RunScript(s) if s == SCRIPT_ROLE_BODY_0 => role_body = Some(0),
+                        UiAction::RunScript(s) if s == SCRIPT_ROLE_BODY_1 => role_body = Some(1),
+                        UiAction::RunScript(s) if s == SCRIPT_ROLE_BODY_2 => role_body = Some(2),
+                        UiAction::RunScript(s) if s == SCRIPT_ROLE_BODY_3 => role_body = Some(3),
                         UiAction::TextCommitted { widget, .. }
                             if is_enter && Some(*widget) == password_id =>
                         {
@@ -1052,41 +1265,168 @@ impl ScreenHost {
                     }
                 }
 
+                let is_login_or_role_script = |s: &str| {
+                    matches!(
+                        s,
+                        SCRIPT_REALM_PREV
+                            | SCRIPT_REALM_NEXT
+                            | SCRIPT_LOGIN_SUBMIT
+                            | SCRIPT_LOGIN_CANCEL
+                            | SCRIPT_TOGGLE_REMEMBER
+                            | SCRIPT_TOGGLE_MINI_KEYBOARD
+                            | SCRIPT_OPEN_REALM_SELECT
+                            | SCRIPT_REALM_CONFIRM
+                            | SCRIPT_REALM_CANCEL
+                            | SCRIPT_ROLE_ENTER
+                            | SCRIPT_ROLE_CREATE_OPEN
+                            | SCRIPT_ROLE_CREATE_BACK
+                            | SCRIPT_ROLE_CREATE_SUBMIT
+                            | SCRIPT_ROLE_DELETE
+                            | SCRIPT_ROLE_SLOT_0
+                            | SCRIPT_ROLE_SLOT_1
+                            | SCRIPT_ROLE_SLOT_2
+                            | SCRIPT_ROLE_SCROLL_UP
+                            | SCRIPT_ROLE_SCROLL_DOWN
+                            | SCRIPT_ROLE_SELECT_CANCEL
+                            | SCRIPT_ROLE_BODY_0
+                            | SCRIPT_ROLE_BODY_1
+                            | SCRIPT_ROLE_BODY_2
+                            | SCRIPT_ROLE_BODY_3
+                    )
+                };
                 result.actions.retain(|action| match action {
-                    UiAction::RunScript(s) => {
-                        s != SCRIPT_REALM_PREV
-                            && s != SCRIPT_REALM_NEXT
-                            && s != SCRIPT_LOGIN_SUBMIT
-                            && s != SCRIPT_ROLE_ENTER
-                            && s != SCRIPT_ROLE_CREATE_OPEN
-                            && s != SCRIPT_ROLE_CREATE_BACK
-                            && s != SCRIPT_ROLE_CREATE_SUBMIT
-                    }
+                    UiAction::RunScript(s) => !is_login_or_role_script(s),
                     UiAction::TextCommitted { widget, .. } => {
                         Some(*widget) != password_id && Some(*widget) != role_name_id
                     }
                     _ => true,
                 });
-                result.scripts.retain(|s| {
-                    s != SCRIPT_REALM_PREV
-                        && s != SCRIPT_REALM_NEXT
-                        && s != SCRIPT_LOGIN_SUBMIT
-                        && s != SCRIPT_ROLE_ENTER
-                        && s != SCRIPT_ROLE_CREATE_OPEN
-                        && s != SCRIPT_ROLE_CREATE_BACK
-                        && s != SCRIPT_ROLE_CREATE_SUBMIT
-                });
+                result.scripts.retain(|s| !is_login_or_role_script(s));
+                if result
+                    .closed
+                    .is_some_and(|h| is_realm_select_hash(h) || is_create_role_hash(h))
+                {
+                    sync_login_background(&mut self.shell);
+                }
 
-                if realm_delta != 0 {
-                    login.screen.step_realm(realm_delta);
+                if matches!(
+                    event,
+                    InputEvent::MouseDown {
+                        button: MouseButton::Left,
+                        ..
+                    }
+                ) {
+                    let clicked_list_realm = self
+                        .shell
+                        .screens()
+                        .iter()
+                        .rev()
+                        .find(|s| self.shell.accepts_input(s.id))
+                        .is_some_and(|screen| {
+                            login.screen.select_realm_at(screen, self.last_cursor)
+                        });
+                    if clicked_list_realm {
+                        for screen in self.shell.screens_mut() {
+                            if is_login_hash(screen.hash) {
+                                login.screen.sync_widgets(screen);
+                            } else if is_realm_select_hash(screen.hash) {
+                                login.screen.sync_realm_select_widgets(screen);
+                            }
+                        }
+                        result.consumed = true;
+                        result.redraw = true;
+                    }
+                }
+
+                if toggle_remember {
+                    login.screen.toggle_remember();
                     if let Some(screen) = self
                         .shell
                         .screens_mut()
                         .iter_mut()
-                        .find(|s| s.hash == LOGIN_SCREEN_HASH)
+                        .find(|s| is_login_hash(s.hash))
                     {
                         login.screen.sync_widgets(screen);
                     }
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+
+                if toggle_mini_keyboard {
+                    login.screen.toggle_mini_keyboard();
+                    if let Some(screen) = self
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| is_login_hash(s.hash))
+                    {
+                        login.screen.sync_widgets(screen);
+                    }
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+
+                if realm_delta != 0 {
+                    login.screen.step_realm(realm_delta);
+                    for screen in self.shell.screens_mut() {
+                        if is_login_hash(screen.hash) {
+                            login.screen.sync_widgets(screen);
+                        } else if is_realm_select_hash(screen.hash) {
+                            login.screen.sync_realm_select_widgets(screen);
+                        }
+                    }
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+
+                if open_realm_select
+                    && self
+                        .shell
+                        .loader()
+                        .by_hash(LEGACY_REALM_SELECT_HASH)
+                        .is_some()
+                    && self.shell.open_modal(LEGACY_REALM_SELECT_HASH)
+                {
+                    if let Some(screen) = self
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| s.hash == LEGACY_REALM_SELECT_HASH)
+                    {
+                        bind_legacy_screen_widgets(screen);
+                        login.screen.sync_realm_select_widgets(screen);
+                    }
+                    sync_login_background(&mut self.shell);
+                    result.opened = Some(LEGACY_REALM_SELECT_HASH);
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+
+                if close_realm_select {
+                    if let Some(id) = self
+                        .shell
+                        .screens()
+                        .iter()
+                        .find(|s| is_realm_select_hash(s.hash))
+                        .map(|s| s.id)
+                    {
+                        result.closed = self.shell.close(id);
+                    }
+                    if let Some(screen) = self
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| is_login_hash(s.hash))
+                    {
+                        login.screen.sync_widgets(screen);
+                    }
+                    sync_login_background(&mut self.shell);
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+
+                if login_cancel {
+                    self.exit_requested = true;
                     result.consumed = true;
                     result.redraw = true;
                 }
@@ -1096,7 +1436,7 @@ impl ScreenHost {
                         .shell
                         .screens_mut()
                         .iter_mut()
-                        .find(|s| s.hash == LOGIN_SCREEN_HASH)
+                        .find(|s| is_login_hash(s.hash))
                         .and_then(|screen| {
                             let prep = login.screen.try_prepare_submit(screen);
                             login.screen.sync_widgets(screen);
@@ -1105,6 +1445,70 @@ impl ScreenHost {
                     if let Some((realm, account, password)) = prepared {
                         login.bishop.submit_login(realm.addr, account, password);
                     }
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+
+                if let Some(slot) = role_slot {
+                    if login.role_select.select_slot(slot) {
+                        if let Some(screen) = self
+                            .shell
+                            .screens_mut()
+                            .iter_mut()
+                            .find(|s| is_role_select_hash(s.hash))
+                        {
+                            login.role_select.sync_widgets(screen);
+                        }
+                    }
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+
+                if role_scroll != 0 {
+                    login.role_select.scroll(role_scroll);
+                    if let Some(screen) = self
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| is_role_select_hash(s.hash))
+                    {
+                        login.role_select.sync_widgets(screen);
+                    }
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+
+                if let Some(body) = role_body {
+                    login.role_select.set_body_type(body);
+                    if let Some(screen) = self
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| is_create_role_hash(s.hash))
+                    {
+                        login.role_select.sync_create_widgets(screen);
+                    }
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+
+                if role_delete {
+                    login.role_select.on_delete_requested();
+                    if let Some(screen) = self
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| is_role_select_hash(s.hash))
+                    {
+                        login.role_select.sync_widgets(screen);
+                    }
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+
+                if role_select_cancel {
+                    login.bishop.disconnect();
+                    return_to_login_on_disconnect(&mut self.shell, login, "");
                     result.consumed = true;
                     result.redraw = true;
                 }
@@ -1149,7 +1553,7 @@ impl ScreenHost {
                                 .shell
                                 .screens_mut()
                                 .iter_mut()
-                                .find(|s| s.hash == ROLE_SELECT_HASH)
+                                .find(|s| is_role_select_hash(s.hash))
                             {
                                 login.role_select.sync_widgets(screen);
                             }
@@ -1160,17 +1564,30 @@ impl ScreenHost {
                 }
 
                 if role_create_open {
-                    if login.role_select.can_open_create()
-                        && self.shell.open_modal(CREATE_ROLE_HASH)
+                    let create_hash = if self
+                        .shell
+                        .loader()
+                        .by_hash(LEGACY_CREATE_ROLE_HASH)
+                        .is_some()
                     {
+                        LEGACY_CREATE_ROLE_HASH
+                    } else {
+                        CREATE_ROLE_HASH
+                    };
+                    if login.role_select.can_open_create() && self.shell.open_modal(create_hash) {
                         login.role_select.on_create_open();
                         if let Some(screen) = self
                             .shell
                             .screens_mut()
                             .iter_mut()
-                            .find(|s| s.hash == CREATE_ROLE_HASH)
+                            .find(|s| s.hash == create_hash)
                         {
-                            if let Some(id) = screen.tree.find("RoleNameEdit") {
+                            bind_legacy_screen_widgets(screen);
+                            if let Some(id) = screen
+                                .tree
+                                .find("RoleNameEdit")
+                                .or_else(|| screen.tree.find("Name"))
+                            {
                                 screen.clear_edit(id);
                             }
                             login.role_select.sync_create_widgets(screen);
@@ -1179,11 +1596,12 @@ impl ScreenHost {
                             .shell
                             .screens_mut()
                             .iter_mut()
-                            .find(|s| s.hash == ROLE_SELECT_HASH)
+                            .find(|s| is_role_select_hash(s.hash))
                         {
                             login.role_select.sync_widgets(screen);
                         }
-                        result.opened = Some(CREATE_ROLE_HASH);
+                        sync_login_background(&mut self.shell);
+                        result.opened = Some(create_hash);
                     }
                     result.consumed = true;
                     result.redraw = true;
@@ -1195,11 +1613,12 @@ impl ScreenHost {
                             .shell
                             .screens()
                             .iter()
-                            .find(|s| s.hash == CREATE_ROLE_HASH)
+                            .find(|s| is_create_role_hash(s.hash))
                             .map(|s| s.id)
                         {
                             let closed = self.shell.close(create_id);
                             result.closed = closed;
+                            sync_login_background(&mut self.shell);
                         }
                     }
                     result.consumed = true;
@@ -1211,11 +1630,12 @@ impl ScreenHost {
                         .shell
                         .screens()
                         .iter()
-                        .find(|s| s.hash == CREATE_ROLE_HASH)
+                        .find(|s| is_create_role_hash(s.hash))
                         .and_then(|screen| {
                             screen
                                 .tree
                                 .find("RoleNameEdit")
+                                .or_else(|| screen.tree.find("Name"))
                                 .map(|id| screen.edit_value(id))
                         });
                     if let Some(raw_name) = entered_name {
@@ -1236,7 +1656,7 @@ impl ScreenHost {
                             .shell
                             .screens_mut()
                             .iter_mut()
-                            .find(|s| s.hash == CREATE_ROLE_HASH)
+                            .find(|s| is_create_role_hash(s.hash))
                         {
                             login.role_select.sync_create_widgets(screen);
                         }
@@ -1244,7 +1664,7 @@ impl ScreenHost {
                             .shell
                             .screens_mut()
                             .iter_mut()
-                            .find(|s| s.hash == ROLE_SELECT_HASH)
+                            .find(|s| is_role_select_hash(s.hash))
                         {
                             login.role_select.sync_widgets(screen);
                         }
@@ -1271,7 +1691,7 @@ impl ScreenHost {
                         .shell
                         .screens_mut()
                         .iter_mut()
-                        .find(|s| s.hash == ROLE_SELECT_HASH)
+                        .find(|s| is_role_select_hash(s.hash))
                     {
                         login.role_select.sync_widgets(screen);
                     }
@@ -2888,14 +3308,42 @@ impl ScreenHost {
             }
         }
 
+        if result
+            .closed
+            .is_some_and(|h| is_create_role_hash(h) || is_realm_select_hash(h))
+        {
+            sync_login_background(&mut self.shell);
+        }
+
+        if let Some(opt_screen) = self
+            .shell
+            .screens()
+            .iter()
+            .find(|s| is_options_hash(s.hash))
+        {
+            if self.options.sync_volume_from_scrolls(opt_screen) {
+                self.sync_options_widgets();
+                result.redraw = true;
+            }
+        }
+
         self.handle_system_and_options_actions(&mut result);
 
+        let system_menu_hash = self.active_hash(LEGACY_SYSTEM_MENU_HASH, SYSTEM_MENU_HASH);
         if fresh_escape
             && stack_effectively_empty
             && !result.consumed
-            && self.shell.open_modal(SYSTEM_MENU_HASH)
+            && self.shell.open_modal(system_menu_hash)
         {
-            result.opened = Some(SYSTEM_MENU_HASH);
+            if let Some(screen) = self
+                .shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == system_menu_hash)
+            {
+                bind_legacy_screen_widgets(screen);
+            }
+            result.opened = Some(system_menu_hash);
             result.consumed = true;
             result.redraw = true;
         }
@@ -2907,7 +3355,7 @@ impl ScreenHost {
             .shell
             .screens_mut()
             .iter_mut()
-            .find(|s| s.hash == OPTIONS_SCREEN_HASH)
+            .find(|s| is_options_hash(s.hash))
         {
             self.options.sync_widgets(screen);
         }
@@ -2918,14 +3366,14 @@ impl ScreenHost {
             .shell
             .screens()
             .iter()
-            .find(|s| s.hash == OPTIONS_SCREEN_HASH)
+            .find(|s| is_options_hash(s.hash))
             .map(|s| s.id)?;
         self.shell.close(id)
     }
 
     fn handle_system_and_options_actions(&mut self, result: &mut ShellResult) {
         let _ = self.shell.drain_scripts();
-        if result.closed == Some(OPTIONS_SCREEN_HASH) {
+        if result.closed.is_some_and(is_options_hash) {
             self.options.discard();
         }
 
@@ -2942,6 +3390,8 @@ impl ScreenHost {
                         | SCRIPT_OPT_APPLY
                         | SCRIPT_OPT_CANCEL
                         | SCRIPT_EXIT_GAME
+                        | SCRIPT_EXIT_TO_SEL_GAME
+                        | SCRIPT_CLOSE_SYSTEM_MENU
                 ) {
                     tokens.push(s.clone());
                 }
@@ -2963,6 +3413,8 @@ impl ScreenHost {
                     | SCRIPT_OPT_APPLY
                     | SCRIPT_OPT_CANCEL
                     | SCRIPT_EXIT_GAME
+                    | SCRIPT_EXIT_TO_SEL_GAME
+                    | SCRIPT_CLOSE_SYSTEM_MENU
             )
         };
         result
@@ -2976,8 +3428,17 @@ impl ScreenHost {
             match token.as_str() {
                 SCRIPT_OPEN_OPTIONS => {
                     self.options.open_from(self.settings.as_deref());
-                    if self.shell.open_modal(OPTIONS_SCREEN_HASH) {
-                        result.opened = Some(OPTIONS_SCREEN_HASH);
+                    let options_hash = self.active_hash(LEGACY_OPTIONS_HASH, OPTIONS_SCREEN_HASH);
+                    if self.shell.open_modal(options_hash) {
+                        if let Some(screen) = self
+                            .shell
+                            .screens_mut()
+                            .iter_mut()
+                            .find(|s| s.hash == options_hash)
+                        {
+                            bind_legacy_screen_widgets(screen);
+                        }
+                        result.opened = Some(options_hash);
                     }
                     self.sync_options_widgets();
                 }
@@ -3021,6 +3482,29 @@ impl ScreenHost {
                     self.disconnect_active_sessions();
                     self.exit_requested = true;
                 }
+                SCRIPT_EXIT_TO_SEL_GAME => {
+                    if let Some(id) = self
+                        .shell
+                        .screens()
+                        .iter()
+                        .find(|s| is_system_menu_hash(s.hash))
+                        .map(|s| s.id)
+                    {
+                        result.closed = self.shell.close(id);
+                    }
+                    self.disconnect_active_sessions();
+                }
+                SCRIPT_CLOSE_SYSTEM_MENU => {
+                    if let Some(id) = self
+                        .shell
+                        .screens()
+                        .iter()
+                        .find(|s| is_system_menu_hash(s.hash))
+                        .map(|s| s.id)
+                    {
+                        result.closed = self.shell.close(id);
+                    }
+                }
                 _ => {}
             }
         }
@@ -3048,23 +3532,48 @@ impl ScreenHost {
                         }
                         BishopEvent::RoleList { roles, .. } => {
                             login.role_select.set_roles(roles);
-                            if let Some(login_id) = self
-                                .shell
-                                .screens()
-                                .iter()
-                                .find(|s| s.hash == LOGIN_SCREEN_HASH)
-                                .map(|s| s.id)
-                            {
-                                let _ = self.shell.close(login_id);
+                            for hash in [
+                                LOGIN_SCREEN_HASH,
+                                LEGACY_LOGIN_HASH,
+                                LEGACY_REALM_SELECT_HASH,
+                            ] {
+                                if let Some(login_id) = self
+                                    .shell
+                                    .screens()
+                                    .iter()
+                                    .find(|s| s.hash == hash)
+                                    .map(|s| s.id)
+                                {
+                                    let _ = self.shell.close(login_id);
+                                }
                             }
+                            let role_hash = if self
+                                .shell
+                                .loader()
+                                .by_hash(LEGACY_ROLE_SELECT_HASH)
+                                .is_some()
+                            {
+                                LEGACY_ROLE_SELECT_HASH
+                            } else {
+                                ROLE_SELECT_HASH
+                            };
                             if !self
                                 .shell
                                 .screens()
                                 .iter()
-                                .any(|s| s.hash == ROLE_SELECT_HASH)
+                                .any(|s| is_role_select_hash(s.hash))
                             {
-                                let _ = self.shell.open_full(ROLE_SELECT_HASH, false, false);
+                                let _ = self.shell.open_full(role_hash, false, false);
+                                if let Some(screen) = self
+                                    .shell
+                                    .screens_mut()
+                                    .iter_mut()
+                                    .find(|s| s.hash == role_hash)
+                                {
+                                    bind_legacy_screen_widgets(screen);
+                                }
                             }
+                            sync_login_background(&mut self.shell);
                         }
                         BishopEvent::RoleCreated { name, .. } => {
                             login.role_select.on_role_created(&name);
@@ -3072,11 +3581,12 @@ impl ScreenHost {
                                 .shell
                                 .screens()
                                 .iter()
-                                .find(|s| s.hash == CREATE_ROLE_HASH)
+                                .find(|s| is_create_role_hash(s.hash))
                                 .map(|s| s.id)
                             {
                                 let _ = self.shell.close(create_id);
                             }
+                            sync_login_background(&mut self.shell);
                         }
                         BishopEvent::RoleCreateFailed { message, .. } => {
                             if login.bishop.has_live_link() {
@@ -3110,7 +3620,7 @@ impl ScreenHost {
                     .shell
                     .screens_mut()
                     .iter_mut()
-                    .find(|s| s.hash == LOGIN_SCREEN_HASH)
+                    .find(|s| is_login_hash(s.hash))
                 {
                     login.screen.sync_widgets(screen);
                 }
@@ -3118,7 +3628,7 @@ impl ScreenHost {
                     .shell
                     .screens_mut()
                     .iter_mut()
-                    .find(|s| s.hash == ROLE_SELECT_HASH)
+                    .find(|s| is_role_select_hash(s.hash))
                 {
                     login.role_select.sync_widgets(screen);
                 }
@@ -3126,7 +3636,7 @@ impl ScreenHost {
                     .shell
                     .screens_mut()
                     .iter_mut()
-                    .find(|s| s.hash == CREATE_ROLE_HASH)
+                    .find(|s| is_create_role_hash(s.hash))
                 {
                     login.role_select.sync_create_widgets(screen);
                 }
@@ -3142,7 +3652,7 @@ impl ScreenHost {
                             .shell
                             .screens_mut()
                             .iter_mut()
-                            .find(|s| s.hash == ROLE_SELECT_HASH)
+                            .find(|s| is_role_select_hash(s.hash))
                         {
                             login.role_select.sync_widgets(screen);
                         }
@@ -3165,7 +3675,7 @@ impl ScreenHost {
                                 .shell
                                 .screens_mut()
                                 .iter_mut()
-                                .find(|s| s.hash == ROLE_SELECT_HASH)
+                                .find(|s| is_role_select_hash(s.hash))
                             {
                                 login.role_select.sync_widgets(screen);
                             }
@@ -3192,7 +3702,7 @@ impl ScreenHost {
                                 .shell
                                 .screens_mut()
                                 .iter_mut()
-                                .find(|s| s.hash == ROLE_SELECT_HASH)
+                                .find(|s| is_role_select_hash(s.hash))
                             {
                                 login.role_select.sync_widgets(screen);
                             }
@@ -3200,11 +3710,24 @@ impl ScreenHost {
                         continue;
                     }
 
-                    self.shell = DawnUiShell::new(
-                        LayoutLoader::from_docs(world_item_layouts()),
+                    let mut docs = world_item_layouts();
+                    if let Some(source) = self.pak_source.as_ref() {
+                        if let Ok(legacy_loader) = LayoutLoader::from_archive_hashes(
+                            &[LEGACY_SYSTEM_MENU_HASH, LEGACY_OPTIONS_HASH],
+                            source.borrow().archives(),
+                        ) {
+                            docs.extend(legacy_loader.layouts().iter().cloned());
+                        }
+                    }
+                    let mut world_shell = DawnUiShell::new(
+                        LayoutLoader::from_docs(docs),
                         self.shell.viewport(),
                         Box::new(MemoryClipboard::default()),
                     );
+                    if let Some(source) = self.pak_source.as_ref() {
+                        world_shell.set_sprite_dimensions(Box::new(Rc::clone(source)));
+                    }
+                    self.shell = world_shell;
                     ensure_chat_panel_open(&mut self.shell);
                     if let Some(world) = self.world.as_mut() {
                         let _ = world.session.feed_network_frame(&first_sync_world);
@@ -3562,9 +4085,9 @@ impl ScreenHost {
             let viewport = self.shell.viewport();
             self.shell
                 .draw_list_with_overlays(now_ms, metrics, |screen, part| {
-                    if screen.hash == ROLE_SELECT_HASH {
+                    if is_role_select_hash(screen.hash) {
                         login.role_select.draw_overlay(screen, part, viewport);
-                    } else if screen.hash == CREATE_ROLE_HASH {
+                    } else if is_create_role_hash(screen.hash) {
                         login
                             .role_select
                             .draw_create_overlay(screen, part, viewport);
@@ -3597,8 +4120,8 @@ impl ScreenHost {
         part: &mut DrawList,
         viewport: (i32, i32),
     ) {
-        match screen.hash {
-            STARTUP_HASH | SYSTEM_MENU_HASH => {
+        if screen.hash == STARTUP_HASH || is_system_menu_hash(screen.hash) {
+            if !has_legacy_sprite(screen) {
                 prepend_panel_background(
                     screen,
                     part,
@@ -3607,13 +4130,16 @@ impl ScreenHost {
                     [110, 124, 150, 255],
                 );
             }
-            LOGIN_SCREEN_HASH => {
-                if let Some(login) = &self.login {
-                    login.screen.draw_overlay(screen, part, viewport);
-                }
+        } else if is_login_hash(screen.hash) {
+            if let Some(login) = &self.login {
+                login.screen.draw_overlay(screen, part, viewport);
             }
-            OPTIONS_SCREEN_HASH => self.options.draw_overlay(screen, part, viewport),
-            _ => {}
+        } else if is_realm_select_hash(screen.hash) {
+            if let Some(login) = &self.login {
+                login.screen.draw_realm_select_overlay(screen, part);
+            }
+        } else if is_options_hash(screen.hash) {
+            self.options.draw_overlay(screen, part, viewport);
         }
     }
 

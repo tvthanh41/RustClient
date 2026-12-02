@@ -90,6 +90,16 @@ pub fn frame_for_state(widget: &Widget) -> u16 {
                 return clamp_frame(frame);
             }
         }
+        if checked && widget.props.get_bool("CheckBox").unwrap_or(false) {
+            if let Some(frame) = widget
+                .props
+                .get_i32("Down")
+                .or_else(|| widget.props.get_i32("CheckOver"))
+                .filter(|frame| *frame >= 0)
+            {
+                return clamp_frame(frame);
+            }
+        }
         if let Some(frame) = widget.props.get_i32("Up") {
             return clamp_frame(frame);
         }
@@ -251,6 +261,19 @@ mod tests {
         );
         w2.flags.insert(WidgetFlags::DISABLED);
         assert_eq!(frame_for_state(&w2), 4);
+
+        let mut cb = widget(
+            WndClass::WndButton,
+            &[
+                ("Image", "cb.spr"),
+                ("CheckBox", "1"),
+                ("Up", "0"),
+                ("Down", "1"),
+            ],
+        );
+        assert_eq!(frame_for_state(&cb), 0);
+        cb.flags.insert(WidgetFlags::CHECKED);
+        assert_eq!(frame_for_state(&cb), 1);
     }
 
     #[test]

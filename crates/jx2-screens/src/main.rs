@@ -12,13 +12,15 @@ use jx2_audio::AudioEngine;
 use jx2_item::ItemAttributeTables;
 use jx2_render::{GraphicsContext, RenderConfig};
 use jx2_screens::bishop_session::RealmEntry;
-use jx2_screens::host::{load_runtime_fonts, ScreenHost, WorldBootstrap};
+use jx2_screens::host::{
+    load_runtime_fonts, open_legacy_sprite_source, ScreenHost, WorldBootstrap,
+};
 use jx2_screens::options::LiveSettingsSink;
 use jx2_text::font::FontSet;
 use jx2_ui::render::{
     FontMetrics, PakSpriteSource, SpriteKey, UiRenderer, UiSpriteAtlas, DEFAULT_ATLAS_SIZE,
 };
-use jx2_ui::DrawList;
+use jx2_ui::{DrawList, UiError};
 use jx2_vfs::{hash_virtual_path, FindFileMode, Vfs, VfsConfig};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
@@ -32,6 +34,8 @@ const CLEAR_COLOR: wgpu::Color = wgpu::Color {
     a: 1.0,
 };
 
+type SharedPakSource = Rc<RefCell<PakSpriteSource>>;
+
 struct ActiveWindow {
     window: Rc<RefCell<AppWindow>>,
     context: GraphicsContext,
@@ -39,7 +43,7 @@ struct ActiveWindow {
     fonts: FontSet,
     renderer: UiRenderer,
     host: ScreenHost,
-    sprite_source: Option<Rc<RefCell<PakSpriteSource>>>,
+    sprite_source: Option<SharedPakSource>,
     active_sprite_keys: Vec<SpriteKey>,
     started_at: Instant,
     surface_size: (u32, u32),
@@ -110,8 +114,18 @@ impl ScreenApp {
             (host, Some(source), load_runtime_fonts(None)?)
         } else {
             let font_dir = resolve_client_data_dir();
-            let host = Self::init_login(dims, config, config_path, &window)?;
-            (host, None, load_runtime_fonts(font_dir.as_deref())?)
+            let pak_dir = font_dir.clone().or_else(resolve_legacy_pak_dir);
+            let candidate_source = match pak_dir.as_deref() {
+                Some(dir) => open_legacy_sprite_source(dir)?,
+                None => None,
+            };
+            let (host, sprite_source) =
+                Self::init_login(dims, config, config_path, &window, candidate_source)?;
+            (
+                host,
+                sprite_source,
+                load_runtime_fonts(font_dir.as_deref())?,
+            )
         };
         let context = GraphicsContext::new_windowed(raw_window, RenderConfig::default())?;
         let atlas = if sprite_source.is_some() {
@@ -148,7 +162,8 @@ impl ScreenApp {
         config: AppConfig,
         config_path: PathBuf,
         window: &Rc<RefCell<AppWindow>>,
-    ) -> Result<ScreenHost, Box<dyn Error>> {
+        sprite_source: Option<SharedPakSource>,
+    ) -> Result<(ScreenHost, Option<SharedPakSource>), Box<dyn Error>> {
         let config_root = PathBuf::from(".");
         let addr: SocketAddr = std::env::var("BISHOP_ADDR")
             .ok()
@@ -159,7 +174,25 @@ impl ScreenApp {
             name: "LOCAL REALM".to_string(),
             addr,
         }];
-        let mut host = ScreenHost::with_login(dims, realms, Some(config_path.clone()))?;
+        let (mut host, active_source) = match sprite_source {
+            Some(source) => match ScreenHost::with_login_and_paks(
+                dims,
+                realms.clone(),
+                Some(config_path.clone()),
+                Rc::clone(&source),
+            ) {
+                Ok(host) => (host, Some(source)),
+                Err(UiError::EntryNotFound { .. }) => (
+                    ScreenHost::with_login(dims, realms, Some(config_path.clone()))?,
+                    None,
+                ),
+                Err(err) => return Err(Box::new(err)),
+            },
+            None => (
+                ScreenHost::with_login(dims, realms, Some(config_path.clone()))?,
+                None,
+            ),
+        };
         let world_bootstrap = load_world_bootstrap();
         let audio_vfs = world_bootstrap
             .as_ref()
@@ -179,7 +212,7 @@ impl ScreenApp {
             move |mode| win_ref.borrow_mut().set_fullscreen(mode),
         )));
 
-        Ok(host)
+        Ok((host, active_source))
     }
 }
 
@@ -232,6 +265,12 @@ fn resolve_client_data_dir() -> Option<PathBuf> {
         .flat_map(|dir| [dir.join("data"), dir])
         // Let the loader report inaccessible archives alongside malformed ones.
         .find(|dir| dir.join("font.pak").try_exists().unwrap_or(true))
+}
+
+fn resolve_legacy_pak_dir() -> Option<PathBuf> {
+    client_data_candidates()
+        .flat_map(|dir| [dir.join("data"), dir])
+        .find(|dir| dir.join("shiina.pak").is_file() || dir.join("ui.pak").is_file())
 }
 
 fn load_world_bootstrap() -> Option<WorldBootstrap> {

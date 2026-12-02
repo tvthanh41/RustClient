@@ -80,6 +80,14 @@ impl ButtonInteraction {
         self.checked.get(&id.index()).copied().unwrap_or(false)
     }
 
+    /// Synchronize a widget's checked state in both `UiTree` flags and `ButtonInteraction`.
+    pub fn set_checked(&mut self, tree: &mut UiTree, id: WidgetId, checked: bool) {
+        if let Some(widget) = tree.widget_mut(id) {
+            widget.flags.set(WidgetFlags::CHECKED, checked);
+        }
+        self.checked.insert(id.index(), checked);
+    }
+
     /// Xử lý một sự kiện; trả về hành động + cờ cần vẽ lại.
     pub fn handle(
         &mut self,

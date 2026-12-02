@@ -2,12 +2,24 @@ use std::path::PathBuf;
 
 use jx2_app::config::{AppConfig, WindowMode};
 use jx2_audio::{AudioEngine, Bus, DEFAULT_RAMP};
-use jx2_ui::layout::RawValue;
+use jx2_ui::layout::{RawValue, WndClass};
+use jx2_ui::tree::WidgetFlags;
 use jx2_ui::{parse_layout, DrawList, LayoutDoc, OpenScreen};
 
-use crate::role_select::prepend_panel_background;
+use crate::login::bind_legacy_widget;
+use crate::role_select::{has_legacy_sprite, prepend_panel_background};
 
 pub const OPTIONS_SCREEN_HASH: u32 = 0x4A58_350A;
+pub const LEGACY_SYSTEM_MENU_HASH: u32 = 0xb2b0_d28a;
+pub const LEGACY_OPTIONS_HASH: u32 = 0xa6e7_7a63;
+
+pub const fn is_system_menu_hash(hash: u32) -> bool {
+    hash == crate::host::SYSTEM_MENU_HASH || hash == LEGACY_SYSTEM_MENU_HASH
+}
+
+pub const fn is_options_hash(hash: u32) -> bool {
+    hash == OPTIONS_SCREEN_HASH || hash == LEGACY_OPTIONS_HASH
+}
 
 pub const SCRIPT_OPT_MODE_WINDOWED: &str = "OptModeWindowed()";
 pub const SCRIPT_OPT_MODE_BORDERLESS: &str = "OptModeBorderless()";
@@ -274,6 +286,29 @@ impl OptionsScreen {
             .clamp(0, 100) as u8;
     }
 
+    pub(crate) fn sync_volume_from_scrolls(&mut self, screen: &OpenScreen) -> bool {
+        for bar_name in ["ScrollMusic", "ScrollSound"] {
+            let Some(bar_id) = screen.tree.find(bar_name) else {
+                continue;
+            };
+            let Some(model) = screen.scrolls().model(bar_id) else {
+                continue;
+            };
+            let max_pos = model.max_pos();
+            if max_pos <= model.min {
+                continue;
+            }
+            let span = max_pos - model.min;
+            let expected_pos = model.min + (i32::from(self.draft_volume) * span + 50) / 100;
+            if model.pos != expected_pos {
+                let rel = model.pos - model.min;
+                self.draft_volume = ((rel * 100 + span / 2) / span).clamp(0, 100) as u8;
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn discard(&mut self) {
         self.status.clear();
     }
@@ -305,6 +340,26 @@ impl OptionsScreen {
         let vol_label = format!("VOLUME: {}", self.draft_volume);
         set_text(screen, "VolLabel", &vol_label);
         set_text(screen, "StatusText", self.status.as_str());
+
+        let is_windowed = self.draft_mode == WindowMode::Windowed;
+        if let Some(id) = screen.tree.find("BtnWindowMode") {
+            screen.set_button_checked(id, is_windowed);
+        }
+        if let Some(id) = screen.tree.find("BtnFullScreenMode") {
+            screen.set_button_checked(id, !is_windowed);
+        }
+        for bar_name in ["ScrollMusic", "ScrollSound"] {
+            let Some(bar_id) = screen.tree.find(bar_name) else {
+                continue;
+            };
+            let target_pos = screen.scrolls().model(bar_id).map(|model| {
+                let span = (model.max_pos() - model.min).max(0);
+                model.min + (i32::from(self.draft_volume) * span + 50) / 100
+            });
+            if let Some(pos) = target_pos {
+                screen.set_scroll_pos(bar_id, pos, None);
+            }
+        }
     }
 
     pub(crate) fn draw_overlay(
@@ -313,6 +368,9 @@ impl OptionsScreen {
         part: &mut DrawList,
         viewport: (i32, i32),
     ) {
+        if has_legacy_sprite(screen) {
+            return;
+        }
         let _ = prepend_panel_background(
             screen,
             part,
@@ -327,6 +385,122 @@ fn set_text(screen: &mut OpenScreen, name: &str, text: &str) {
     if let Some(id) = screen.tree.find(name) {
         if let Some(widget) = screen.tree.widget_mut(id) {
             widget.props.insert("$Text", RawValue::text(text));
+        }
+    }
+}
+
+pub(crate) fn bind_legacy_system_menu_widgets(screen: &mut OpenScreen) {
+    if screen.hash != LEGACY_SYSTEM_MENU_HASH {
+        return;
+    }
+    bind_legacy_widget(screen, "Title", WndClass::WndText, None);
+    bind_legacy_widget(
+        screen,
+        "Options",
+        WndClass::WndLabeledBtn,
+        Some("OpenOptions()"),
+    );
+    bind_legacy_widget(
+        screen,
+        "ExitToSelGame",
+        WndClass::WndLabeledBtn,
+        Some("ExitToSelGame()"),
+    );
+    bind_legacy_widget(screen, "Trusteeship", WndClass::WndLabeledBtn, None);
+    if let Some(id) = screen.tree.find("Trusteeship") {
+        if let Some(widget) = screen.tree.widget_mut(id) {
+            widget.flags.set(WidgetFlags::DISABLED, true);
+        }
+    }
+    bind_legacy_widget(
+        screen,
+        "ExitGame",
+        WndClass::WndLabeledBtn,
+        Some("ExitGame()"),
+    );
+    bind_legacy_widget(
+        screen,
+        "Cancel",
+        WndClass::WndLabeledBtn,
+        Some("CloseSystemMenu()"),
+    );
+}
+
+pub(crate) fn bind_legacy_options_widgets(screen: &mut OpenScreen) {
+    if screen.hash != LEGACY_OPTIONS_HASH {
+        return;
+    }
+    bind_legacy_widget(screen, "Title", WndClass::WndText, None);
+    let mut resized = false;
+    for (name, min_w, min_h) in [("TxtWindowMode", 68, 14), ("TxtScreenMode_0", 100, 14)] {
+        if let Some(id) = screen.tree.find(name) {
+            if let Some(widget) = screen.tree.widget_mut(id) {
+                if widget.local.width <= 0 || widget.local.height <= 0 {
+                    widget.local.width = widget.local.width.max(min_w);
+                    widget.local.height = widget.local.height.max(min_h);
+                    resized = true;
+                }
+            }
+        }
+    }
+    if resized {
+        screen.tree.reflow();
+    }
+    for bar in ["ScrollMusic", "ScrollSound"] {
+        bind_legacy_widget(screen, bar, WndClass::WndScrollBar, None);
+    }
+    for thumb in ["ScrollMusic_Btn", "ScrollSound_Btn"] {
+        bind_legacy_widget(screen, thumb, WndClass::WndButton, None);
+    }
+    bind_legacy_widget(
+        screen,
+        "BtnWindowMode",
+        WndClass::WndButton,
+        Some(SCRIPT_OPT_MODE_WINDOWED),
+    );
+    bind_legacy_widget(
+        screen,
+        "BtnFullScreenMode",
+        WndClass::WndButton,
+        Some(SCRIPT_OPT_MODE_BORDERLESS),
+    );
+    for name in ["BtnMusicDown", "BtnSoundDown"] {
+        bind_legacy_widget(screen, name, WndClass::WndButton, Some(SCRIPT_OPT_VOL_DEC));
+    }
+    for name in ["BtnMusicUp", "BtnSoundUp"] {
+        bind_legacy_widget(screen, name, WndClass::WndButton, Some(SCRIPT_OPT_VOL_INC));
+    }
+    bind_legacy_widget(
+        screen,
+        "BtnOk",
+        WndClass::WndLabeledBtn,
+        Some(SCRIPT_OPT_APPLY),
+    );
+    for name in ["BtnCancel", "BtnClose"] {
+        bind_legacy_widget(
+            screen,
+            name,
+            WndClass::WndLabeledBtn,
+            Some(SCRIPT_OPT_CANCEL),
+        );
+    }
+    // U-10: unbacked gameplay/graphics/help controls remain disabled until OptionsScreen models them.
+    for name in [
+        "BtnHideNearPlayer",
+        "BtnAllowExchange",
+        "BtnLightSwitch",
+        "BtnShowOutfits",
+        "BtnShowEnhance",
+        "BtnResolution",
+        "BtnDefaultMode",
+        "BtnGameHelp",
+        "BtnPopMenu",
+        "BtnHelp",
+    ] {
+        if let Some(id) = screen.tree.find(name) {
+            if let Some(widget) = screen.tree.widget_mut(id) {
+                widget.flags.set(WidgetFlags::DISABLED, true);
+            }
         }
     }
 }
