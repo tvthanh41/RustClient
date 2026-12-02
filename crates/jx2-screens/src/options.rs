@@ -3,9 +3,9 @@ use std::path::PathBuf;
 use jx2_app::config::{AppConfig, WindowMode};
 use jx2_audio::{AudioEngine, Bus, DEFAULT_RAMP};
 use jx2_ui::layout::RawValue;
-use jx2_ui::{parse_layout, DrawList, LayoutDoc, OpenScreen, RectI, WidgetFlags};
+use jx2_ui::{parse_layout, DrawList, LayoutDoc, OpenScreen};
 
-use crate::screen_chrome::{prepend_screen_chrome, push_fill, ACCENT, PANEL_EDGE};
+use crate::role_select::prepend_panel_background;
 
 pub const OPTIONS_SCREEN_HASH: u32 = 0x4A58_350A;
 
@@ -16,7 +16,136 @@ pub const SCRIPT_OPT_VOL_INC: &str = "OptVolInc()";
 pub const SCRIPT_OPT_APPLY: &str = "OptApply()";
 pub const SCRIPT_OPT_CANCEL: &str = "OptCancel()";
 
-const OPTIONS_INI: &[u8] = include_bytes!("layouts/options.ini");
+const OPTIONS_INI: &[u8] = b"\
+[Main]\n\
+._WndType=WndWindow\n\
+Left=220\n\
+Top=140\n\
+Width=360\n\
+Height=260\n\
+\n\
+[Title]\n\
+._WndType=WndText\n\
+._Parent=Main\n\
+Left=16\n\
+Top=12\n\
+Width=328\n\
+Height=20\n\
+Font=12\n\
+Color=255,255,255\n\
+$Text=OPTIONS\n\
+\n\
+[ModeLabel]\n\
+._WndType=WndText\n\
+._Parent=Main\n\
+Left=16\n\
+Top=44\n\
+Width=328\n\
+Height=20\n\
+Font=12\n\
+Color=255,255,255\n\
+$Text=MODE: WINDOWED\n\
+\n\
+[WindowedBtn]\n\
+._WndType=WndLabeledBtn\n\
+._Parent=Main\n\
+Left=16\n\
+Top=70\n\
+Width=140\n\
+Height=28\n\
+Font=12\n\
+Color=255,255,255\n\
+OverColor=255,216,128\n\
+$Label=WINDOWED\n\
+Script=OptModeWindowed()\n\
+\n\
+[BorderlessBtn]\n\
+._WndType=WndLabeledBtn\n\
+._Parent=Main\n\
+Left=172\n\
+Top=70\n\
+Width=140\n\
+Height=28\n\
+Font=12\n\
+Color=255,255,255\n\
+OverColor=255,216,128\n\
+$Label=BORDERLESS\n\
+Script=OptModeBorderless()\n\
+\n\
+[VolLabel]\n\
+._WndType=WndText\n\
+._Parent=Main\n\
+Left=16\n\
+Top=114\n\
+Width=200\n\
+Height=20\n\
+Font=12\n\
+Color=255,255,255\n\
+$Text=VOLUME: 100\n\
+\n\
+[VolDownBtn]\n\
+._WndType=WndLabeledBtn\n\
+._Parent=Main\n\
+Left=224\n\
+Top=110\n\
+Width=44\n\
+Height=28\n\
+Font=12\n\
+Color=255,255,255\n\
+OverColor=255,216,128\n\
+$Label=-10\n\
+Script=OptVolDec()\n\
+\n\
+[VolUpBtn]\n\
+._WndType=WndLabeledBtn\n\
+._Parent=Main\n\
+Left=276\n\
+Top=110\n\
+Width=44\n\
+Height=28\n\
+Font=12\n\
+Color=255,255,255\n\
+OverColor=255,216,128\n\
+$Label=+10\n\
+Script=OptVolInc()\n\
+\n\
+[ApplyBtn]\n\
+._WndType=WndLabeledBtn\n\
+._Parent=Main\n\
+Left=16\n\
+Top=162\n\
+Width=140\n\
+Height=32\n\
+Font=12\n\
+Color=255,255,255\n\
+OverColor=255,216,128\n\
+$Label=APPLY\n\
+Script=OptApply()\n\
+\n\
+[CancelBtn]\n\
+._WndType=WndLabeledBtn\n\
+._Parent=Main\n\
+Left=172\n\
+Top=162\n\
+Width=140\n\
+Height=32\n\
+Font=12\n\
+Color=255,255,255\n\
+OverColor=255,216,128\n\
+$Label=CANCEL\n\
+Script=OptCancel()\n\
+\n\
+[StatusText]\n\
+._WndType=WndText\n\
+._Parent=Main\n\
+Left=16\n\
+Top=208\n\
+Width=328\n\
+Height=24\n\
+Font=12\n\
+Color=255,255,255\n\
+$Text=\n\
+";
 
 pub(crate) fn options_layout() -> LayoutDoc {
     parse_layout(OPTIONS_INI, OPTIONS_SCREEN_HASH)
@@ -184,31 +313,12 @@ impl OptionsScreen {
         part: &mut DrawList,
         viewport: (i32, i32),
     ) {
-        let Some((_, panel_clip)) = prepend_screen_chrome(screen, part, viewport, "ApplyBtn")
-        else {
-            return;
-        };
-        let Some(track) = screen
-            .tree
-            .find("VolumeTrack")
-            .and_then(|id| screen.tree.widget(id))
-        else {
-            return;
-        };
-        if track.flags.contains(WidgetFlags::HIDDEN) {
-            return;
-        }
-
-        let rect = track.absolute;
-        let clip = rect.intersect(&track.clip).intersect(&panel_clip);
-        push_fill(part, track.id, rect, PANEL_EDGE, clip);
-        let width = (i64::from(rect.width) * i64::from(self.draft_volume) / 100) as i32;
-        push_fill(
+        let _ = prepend_panel_background(
+            screen,
             part,
-            track.id,
-            RectI::new(rect.x, rect.y, width, rect.height),
-            ACCENT,
-            clip,
+            viewport,
+            [20, 24, 34, 240],
+            [120, 130, 150, 255],
         );
     }
 }

@@ -26,16 +26,9 @@ use winit::dpi::PhysicalPosition;
 use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode as WinitKeyCode, PhysicalKey};
 
-#[path = "support/front_end_skin.rs"]
-mod front_end_skin;
 #[path = "support/panel_backdrop.rs"]
 mod panel_backdrop;
-#[path = "support/project_ui.rs"]
-mod project_ui;
-
-use front_end_skin::{assert_archived_panel, write_front_end_skin};
 use panel_backdrop::assert_panel_backdrop;
-use project_ui::ProjectUiFixture;
 
 fn build_verify_result(result_code: u32, account: &str) -> [u8; BISHOP_LOGIN_PACKET_SIZE] {
     let mut bytes = [0u8; BISHOP_LOGIN_PACKET_SIZE];
@@ -308,29 +301,17 @@ fn wait_for_role_select(host: &mut ScreenHost, start_ms: u32) -> u32 {
     }
 }
 
-fn login_to_role_select(
-    addr: SocketAddr,
-    metrics: &FontMetrics<'_>,
-    skin: Option<&ProjectUiFixture>,
-) -> ScreenHost {
+fn login_to_role_select(addr: SocketAddr, metrics: &FontMetrics<'_>) -> ScreenHost {
     let realms = vec![RealmEntry {
         id: "r1".to_string(),
         name: "TEST REALM".to_string(),
         addr,
     }];
-    let mut host =
-        ScreenHost::with_project_ui((800, 600), realms, None, skin.map(ProjectUiFixture::path))
-            .expect("screen host");
+    let mut host = ScreenHost::with_login((800, 600), realms, None).expect("with_login");
     assert!(has_screen(&host, LOGIN_SCREEN_HASH));
-    if skin.is_some() {
-        assert_archived_panel(&host, 0, metrics, LOGIN_SCREEN_HASH, "SIGN IN");
-    }
 
     submit_sign_in(&mut host, 10, metrics);
-    let ready_at = wait_for_role_select(&mut host, 50);
-    if skin.is_some() {
-        assert_archived_panel(&host, ready_at, metrics, ROLE_SELECT_HASH, "SELECT ROLE");
-    }
+    let _ = wait_for_role_select(&mut host, 50);
     host
 }
 
@@ -366,26 +347,7 @@ fn creation_keeps_the_list_server_owned() {
     let (addr, create_rx, enter_rx) = spawn_create_role_peer(&rt);
     let fonts = startup_fonts().expect("startup fonts");
     let metrics = FontMetrics::new(&fonts);
-    let skin = ProjectUiFixture::new();
-    write_front_end_skin(
-        &skin,
-        &[
-            (
-                LOGIN_SCREEN_HASH,
-                include_bytes!("../src/layouts/login.ini"),
-            ),
-            (
-                ROLE_SELECT_HASH,
-                include_bytes!("../src/layouts/role_select.ini"),
-            ),
-            (
-                CREATE_ROLE_HASH,
-                include_bytes!("../src/layouts/create_role.ini"),
-            ),
-        ],
-        &[],
-    );
-    let mut host = login_to_role_select(addr, &metrics, Some(&skin));
+    let mut host = login_to_role_select(addr, &metrics);
 
     assert!(!is_widget_disabled(
         &host,
@@ -410,7 +372,7 @@ fn creation_keeps_the_list_server_owned() {
     let create_root = root_rect(CREATE_ROLE_HASH);
     assert!(create_root.height >= 280);
     assert_eq!(create_root.intersect(&select_root), select_root);
-    assert_archived_panel(&host, 100, &metrics, CREATE_ROLE_HASH, "CREATE ROLE");
+    assert_panel_backdrop(&host, 100, &metrics, CREATE_ROLE_HASH, "CREATE ROLE");
 
     let (_, empty_submit) = click_at(&mut host, 306.0, 254.0, 110, &metrics);
     assert_create_scripts_stripped(&mut host, &empty_submit);
@@ -582,12 +544,11 @@ fn create_role_eof_returns_to_login_with_disconnected_status() {
 
     let fonts = startup_fonts().expect("startup fonts");
     let metrics = FontMetrics::new(&fonts);
-    let mut host = login_to_role_select(addr, &metrics, None);
+    let mut host = login_to_role_select(addr, &metrics);
 
     let (_, open_release) = click_at(&mut host, 478.0, 356.0, 100, &metrics);
     assert_create_scripts_stripped(&mut host, &open_release);
     assert!(has_screen(&host, CREATE_ROLE_HASH));
-    assert_panel_backdrop(&host, 100, &metrics, CREATE_ROLE_HASH, "CREATE ROLE");
 
     let _ = click_at(&mut host, 400.0, 205.0, 110, &metrics);
     type_text(&mut host, "hero_new", 120, &metrics);

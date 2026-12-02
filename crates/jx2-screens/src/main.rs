@@ -15,7 +15,7 @@ use jx2_screens::bishop_session::RealmEntry;
 use jx2_screens::host::{load_runtime_fonts, ScreenHost, WorldBootstrap};
 use jx2_screens::options::LiveSettingsSink;
 use jx2_text::font::FontSet;
-use jx2_ui::render::{FontMetrics, UiRenderer, UiSpriteAtlas, DEFAULT_ATLAS_SIZE};
+use jx2_ui::render::{FontMetrics, UiRenderer, UiSpriteAtlas};
 use jx2_vfs::{FindFileMode, Vfs, VfsConfig};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
@@ -69,13 +69,7 @@ impl ScreenApp {
             name: "LOCAL REALM".to_string(),
             addr,
         }];
-        let ui_asset_dir = std::env::var_os("JX2_UI_ASSET_DIR").map(PathBuf::from);
-        let mut host = ScreenHost::with_project_ui(
-            dims,
-            realms,
-            Some(config_path.clone()),
-            ui_asset_dir.as_deref(),
-        )?;
+        let mut host = ScreenHost::with_login(dims, realms, Some(config_path.clone()))?;
         let world_bootstrap = load_world_bootstrap();
         let audio_vfs = world_bootstrap
             .as_ref()
@@ -98,7 +92,7 @@ impl ScreenApp {
         let font_dir = resolve_client_data_dir();
         let fonts = load_runtime_fonts(font_dir.as_deref())?;
         let context = GraphicsContext::new_windowed(raw_window, RenderConfig::default())?;
-        let atlas = UiSpriteAtlas::new(DEFAULT_ATLAS_SIZE);
+        let atlas = UiSpriteAtlas::new(16);
         let renderer = UiRenderer::new(
             context.device(),
             context.queue(),
@@ -213,17 +207,6 @@ impl ApplicationHandler for ScreenApp {
                 active.host.tick(now_ms);
                 let metrics = FontMetrics::new(&active.fonts);
                 let draw_list = active.host.draw_list(now_ms, &metrics);
-                match active.host.fill_sprite_atlas(&mut active.atlas, &draw_list) {
-                    Ok(true) => active
-                        .renderer
-                        .update_sprite_atlas(active.context.queue(), &active.atlas),
-                    Ok(false) => {}
-                    Err(err) => {
-                        self.fatal_error = Some(err.into());
-                        event_loop.exit();
-                        return;
-                    }
-                }
 
                 let Some(surface) = active.context.surface.as_ref() else {
                     return;

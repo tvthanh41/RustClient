@@ -2,8 +2,6 @@ mod chat;
 mod guild;
 mod item_protection;
 mod party;
-mod project_icons;
-mod project_ui;
 mod quest_log;
 mod shop;
 mod skill_screen;
@@ -30,7 +28,6 @@ use crate::role_select::{
     RoleSelectScreen, CREATE_ROLE_HASH, ROLE_SELECT_HASH, SCRIPT_ROLE_CREATE_BACK,
     SCRIPT_ROLE_CREATE_OPEN, SCRIPT_ROLE_CREATE_SUBMIT, SCRIPT_ROLE_ENTER,
 };
-use crate::screen_chrome::prepend_screen_chrome;
 use jx2_app::config::WindowMode;
 use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};
 use jx2_app::keycodes::KeyCode;
@@ -52,9 +49,8 @@ use jx2_text::{
     font::{AsfAlphaMode, AsfFont, FontSet},
     TextError,
 };
-use jx2_ui::item_screen::ItemScreenAppearance;
 use jx2_ui::layout::RawValue;
-use jx2_ui::render::{append_solid_box, UiSpriteAtlas};
+use jx2_ui::render::append_solid_box;
 use jx2_ui::widgets::{MemoryClipboard, TextMetrics};
 use jx2_ui::{
     item_screen_layouts, parse_layout, DawnUiShell, DrawItem, DrawList, ItemScreenController,
@@ -66,9 +62,6 @@ use jx2_vfs::Vfs;
 use jx2_world::WorldSimulation;
 use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::PhysicalKey;
-
-use project_icons::ProjectSprites;
-use project_ui::ProjectUiAssets;
 
 pub const STARTUP_HASH: u32 = 0x4A58_3501;
 pub(crate) const SYSTEM_MENU_HASH: u32 = 0x4A58_3502;
@@ -136,37 +129,69 @@ $Label=CLOSE\n\
 Script=CloseStartup()\n";
 
 pub(crate) fn system_menu_layout() -> jx2_ui::LayoutDoc {
-    let ini = include_bytes!("layouts/system_menu.ini");
+    let ini = br#"[Main]
+._WndType=WndWindow
+Left=288
+Top=180
+Width=224
+Height=168
+[Title]
+._WndType=WndText
+._Parent=Main
+Left=16
+Top=12
+Width=192
+Height=20
+Color=255,255,255
+Font=12
+$Text=SYSTEM MENU
+[ResumeHint]
+._WndType=WndText
+._Parent=Main
+Left=16
+Top=44
+Width=192
+Height=20
+Color=232,232,232
+Font=12
+$Text=ESC TO RESUME
+[OptionsBtn]
+._WndType=WndLabeledBtn
+._Parent=Main
+Left=16
+Top=76
+Width=192
+Height=32
+Font=12
+Color=255,255,255
+OverColor=255,216,128
+$Label=OPTIONS
+Script=OpenOptions()
+[ExitBtn]
+._WndType=WndLabeledBtn
+._Parent=Main
+Left=16
+Top=120
+Width=192
+Height=32
+Font=12
+Color=255,255,255
+OverColor=255,216,128
+$Label=EXIT
+Script=ExitGame()
+"#;
     jx2_ui::parse_layout(ini, SYSTEM_MENU_HASH)
 }
 
 pub fn startup_shell(viewport: (u32, u32)) -> DawnUiShell {
+    let (w, h) = (viewport.0.max(1), viewport.1.max(1));
     let doc = parse_layout(STARTUP_INI, STARTUP_HASH);
-    let mut shell = screen_shell(
-        viewport,
-        vec![doc, system_menu_layout(), options_layout()],
-        None,
-    );
-    let _ = shell.open(STARTUP_HASH);
-    shell
-}
-
-fn screen_shell(
-    viewport: (u32, u32),
-    mut layouts: Vec<LayoutDoc>,
-    ui_assets: Option<&ProjectUiAssets>,
-) -> DawnUiShell {
-    if let Some(assets) = ui_assets {
-        assets.apply_layouts(&mut layouts);
-    }
     let mut shell = DawnUiShell::new(
-        LayoutLoader::from_docs(layouts),
-        (viewport.0.max(1) as i32, viewport.1.max(1) as i32),
+        LayoutLoader::from_docs(vec![doc, system_menu_layout(), options_layout()]),
+        (w as i32, h as i32),
         Box::new(MemoryClipboard::default()),
     );
-    if let Some(assets) = ui_assets {
-        assets.set_sprite_dimensions(&mut shell);
-    }
+    let _ = shell.open(STARTUP_HASH);
     shell
 }
 
@@ -368,7 +393,6 @@ pub struct WorldBootstrap {
 
 pub struct ScreenHost {
     shell: DawnUiShell,
-    ui_assets: Option<ProjectUiAssets>,
     input: InputPipeline,
     last_cursor: PointI,
     world: Option<WorldItems>,
@@ -389,7 +413,6 @@ impl ScreenHost {
         let input = InputPipeline::new(VirtualCanvas::new(w as f32, h as f32), w, h);
         Self {
             shell,
-            ui_assets: None,
             input,
             last_cursor: PointI::new(0, 0),
             world: None,
@@ -408,33 +431,18 @@ impl ScreenHost {
         realms: Vec<RealmEntry>,
         config_path: Option<PathBuf>,
     ) -> std::io::Result<Self> {
-        Self::with_project_ui(viewport, realms, config_path, None)
-    }
-
-    /// Loads optional overrides from `screen-ui-patch.pak` and `screen-ui.pak`, in that order.
-    pub fn with_project_ui(
-        viewport: (u32, u32),
-        realms: Vec<RealmEntry>,
-        config_path: Option<PathBuf>,
-        asset_dir: Option<&Path>,
-    ) -> std::io::Result<Self> {
-        let layouts = vec![
-            system_menu_layout(),
-            options_layout(),
-            login_layout(),
-            role_select_layout(),
-            create_role_layout(),
-        ];
-        let ui_assets = if let Some(directory) = asset_dir {
-            let hashes = layouts
-                .iter()
-                .map(|doc| doc.hash)
-                .chain(world_item_layouts().into_iter().map(|doc| doc.hash));
-            ProjectUiAssets::load(directory, hashes)?
-        } else {
-            None
-        };
-        let mut shell = screen_shell(viewport, layouts, ui_assets.as_ref());
+        let (w, h) = (viewport.0.max(1), viewport.1.max(1));
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![
+                system_menu_layout(),
+                options_layout(),
+                login_layout(),
+                role_select_layout(),
+                create_role_layout(),
+            ]),
+            (w as i32, h as i32),
+            Box::new(MemoryClipboard::default()),
+        );
         let _ = shell.open_full(LOGIN_SCREEN_HASH, false, false);
         let login_screen = LoginScreen::new(realms, config_path);
         if let Some(screen) = shell
@@ -446,7 +454,6 @@ impl ScreenHost {
         }
         let bishop = BishopSession::new()?;
         let mut host = Self::new(viewport, shell);
-        host.ui_assets = ui_assets;
         host.login = Some(LoginState {
             screen: login_screen,
             role_select: RoleSelectScreen::new(),
@@ -3175,11 +3182,10 @@ impl ScreenHost {
                         continue;
                     }
 
-                    let (w, h) = self.shell.viewport();
-                    self.shell = screen_shell(
-                        (w as u32, h as u32),
-                        world_item_layouts(),
-                        self.ui_assets.as_ref(),
+                    self.shell = DawnUiShell::new(
+                        LayoutLoader::from_docs(world_item_layouts()),
+                        self.shell.viewport(),
+                        Box::new(MemoryClipboard::default()),
                     );
                     ensure_chat_panel_open(&mut self.shell);
                     if let Some(world) = self.world.as_mut() {
@@ -3236,33 +3242,11 @@ impl ScreenHost {
         }
     }
 
-    /// Packs the frames referenced by this redraw, including HUD and overlay quads.
-    pub fn fill_sprite_atlas(
-        &self,
-        atlas: &mut UiSpriteAtlas,
-        draw_list: &DrawList,
-    ) -> std::io::Result<bool> {
-        let mut sprites = ProjectSprites(self.ui_assets.as_ref());
-        let added = atlas.fill_from(&mut sprites, &draw_list.sprite_keys()) > 0;
-        if let Some(key) = atlas.overflow().first() {
-            return Err(std::io::Error::other(format!(
-                "Project UI sprite atlas ({} px) cannot fit {key:?}",
-                atlas.size()
-            )));
-        }
-        Ok(added)
-    }
-
     pub fn draw_list(&self, now_ms: u32, metrics: &dyn TextMetrics) -> DrawList {
         if let Some(world) = self.world.as_ref() {
             let viewport = self.shell.viewport();
-            let sprites = ProjectSprites(self.ui_assets.as_ref());
             let mut list = crate::minimap::draw_minimap(&world.session, viewport);
-            list.extend(skill_screen::draw_quickbar_hud(
-                viewport,
-                &world.session,
-                &sprites,
-            ));
+            list.extend(skill_screen::draw_quickbar_hud(viewport, &world.session));
             list.extend(world.world_map.draw(&world.session, viewport));
             crate::minimap::append_map_button(
                 &mut list,
@@ -3347,9 +3331,13 @@ impl ScreenHost {
                 .screens()
                 .iter()
                 .any(|s| s.hash == item_protection::F4_PROTECTION_MODAL_HASH);
-            let appearance = ItemScreenAppearance {
-                icon: |key, _: Option<&jx2_item::ItemTemplate>| sprites.item_icon(key),
-                overlay: |screen: &OpenScreen, part: &mut DrawList| {
+            let shell_list = world.controller.draw_list_with_screen_overlay(
+                &self.shell,
+                &world.session,
+                world.tables.as_ref(),
+                now_ms,
+                metrics,
+                |screen, part| {
                     if screen.hash == F4_INVENTORY_HASH {
                         stall::draw_f4_stall_button(screen, part, viewport, has_stall_manage);
                         draw_f4_protection_status(
@@ -3388,7 +3376,6 @@ impl ScreenHost {
                             viewport,
                             &world.session,
                             world.skill_ui.scroll_offset,
-                            &sprites,
                         );
                     } else if screen.hash == skill_screen::F5_INFO_HASH {
                         if let Some((owner_dw_id, skill_id)) = world.skill_ui.info_target {
@@ -3550,14 +3537,6 @@ impl ScreenHost {
                         self.draw_common_screen_overlay(screen, part, viewport);
                     }
                 },
-            };
-            let shell_list = world.controller.draw_list_with_appearance(
-                &self.shell,
-                &world.session,
-                world.tables.as_ref(),
-                now_ms,
-                metrics,
-                appearance,
             );
             list.extend(shell_list);
             list
@@ -3567,6 +3546,10 @@ impl ScreenHost {
                 .draw_list_with_overlays(now_ms, metrics, |screen, part| {
                     if screen.hash == ROLE_SELECT_HASH {
                         login.role_select.draw_overlay(screen, part, viewport);
+                    } else if screen.hash == CREATE_ROLE_HASH {
+                        login
+                            .role_select
+                            .draw_create_overlay(screen, part, viewport);
                     } else {
                         self.draw_common_screen_overlay(screen, part, viewport);
                     }
@@ -3587,7 +3570,7 @@ impl ScreenHost {
         viewport: (i32, i32),
     ) {
         match screen.hash {
-            STARTUP_HASH => {
+            STARTUP_HASH | SYSTEM_MENU_HASH => {
                 prepend_panel_background(
                     screen,
                     part,
@@ -3596,14 +3579,10 @@ impl ScreenHost {
                     [110, 124, 150, 255],
                 );
             }
-            SYSTEM_MENU_HASH => {
-                prepend_screen_chrome(screen, part, viewport, "OptionsBtn");
-            }
-            LOGIN_SCREEN_HASH if self.login.is_some() => {
-                prepend_screen_chrome(screen, part, viewport, "SubmitBtn");
-            }
-            CREATE_ROLE_HASH if self.login.is_some() => {
-                prepend_screen_chrome(screen, part, viewport, "CreateBtn");
+            LOGIN_SCREEN_HASH => {
+                if let Some(login) = &self.login {
+                    login.screen.draw_overlay(screen, part, viewport);
+                }
             }
             OPTIONS_SCREEN_HASH => self.options.draw_overlay(screen, part, viewport),
             _ => {}

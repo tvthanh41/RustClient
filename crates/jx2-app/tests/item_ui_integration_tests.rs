@@ -685,7 +685,7 @@ fn f3_draw_reads_confirmed_equipment() {
     let mut empty_slot_quads = list.quads().filter(|q| q.dst == expected_slot12);
     let background = empty_slot_quads.next().expect("EquipSlot12 background");
     assert_eq!(background.key, SpriteKey::SOLID);
-    assert_eq!(background.tint, [9, 16, 27, 255]);
+    assert_eq!(background.tint, [12, 16, 24, 255]);
     assert!(
         empty_slot_quads.next().is_none(),
         "empty EquipSlot12 must emit only its background at full slot size"

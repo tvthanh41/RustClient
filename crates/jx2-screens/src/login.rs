@@ -3,9 +3,10 @@ use std::path::PathBuf;
 use jx2_app::config::AppConfig;
 use jx2_ui::layout::RawValue;
 use jx2_ui::tree::WidgetFlags;
-use jx2_ui::{parse_layout, LayoutDoc, OpenScreen};
+use jx2_ui::{parse_layout, DrawList, LayoutDoc, OpenScreen};
 
 use crate::bishop_session::RealmEntry;
+use crate::role_select::prepend_panel_and_edit_backgrounds;
 
 pub const LOGIN_SCREEN_HASH: u32 = 0x4A58_3507;
 
@@ -13,7 +14,108 @@ pub(crate) const SCRIPT_REALM_PREV: &str = "RealmPrev()";
 pub(crate) const SCRIPT_REALM_NEXT: &str = "RealmNext()";
 pub(crate) const SCRIPT_LOGIN_SUBMIT: &str = "LoginSubmit()";
 
-const LOGIN_INI: &[u8] = include_bytes!("layouts/login.ini");
+const LOGIN_INI: &[u8] = b"\
+[Main]\n\
+._WndType=WndWindow\n\
+Left=220\n\
+Top=140\n\
+Width=360\n\
+Height=260\n\
+\n\
+[Title]\n\
+._WndType=WndText\n\
+._Parent=Main\n\
+Left=16\n\
+Top=12\n\
+Width=328\n\
+Height=20\n\
+Font=12\n\
+Color=255,255,255\n\
+$Text=SIGN IN\n\
+\n\
+[RealmPrev]\n\
+._WndType=WndLabeledBtn\n\
+._Parent=Main\n\
+Left=16\n\
+Top=44\n\
+Width=32\n\
+Height=28\n\
+Font=12\n\
+Color=255,255,255\n\
+OverColor=255,216,128\n\
+$Label=<\n\
+Script=RealmPrev()\n\
+\n\
+[RealmLabel]\n\
+._WndType=WndText\n\
+._Parent=Main\n\
+Left=56\n\
+Top=48\n\
+Width=248\n\
+Height=20\n\
+Font=12\n\
+Color=255,255,255\n\
+$Text=\n\
+\n\
+[RealmNext]\n\
+._WndType=WndLabeledBtn\n\
+._Parent=Main\n\
+Left=312\n\
+Top=44\n\
+Width=32\n\
+Height=28\n\
+Font=12\n\
+Color=255,255,255\n\
+OverColor=255,216,128\n\
+$Label=>\n\
+Script=RealmNext()\n\
+\n\
+[AccountEdit]\n\
+._WndType=WndEdit\n\
+._Parent=Main\n\
+Left=16\n\
+Top=88\n\
+Width=328\n\
+Height=26\n\
+Font=12\n\
+MaxLen=32\n\
+$Text=\n\
+\n\
+[PasswordEdit]\n\
+._WndType=WndEdit\n\
+._Parent=Main\n\
+Left=16\n\
+Top=128\n\
+Width=328\n\
+Height=26\n\
+Font=12\n\
+MaxLen=32\n\
+Password=1\n\
+$Text=\n\
+\n\
+[SubmitBtn]\n\
+._WndType=WndLabeledBtn\n\
+._Parent=Main\n\
+Left=16\n\
+Top=172\n\
+Width=140\n\
+Height=32\n\
+Font=12\n\
+Color=255,255,255\n\
+OverColor=255,216,128\n\
+$Label=SIGN IN\n\
+Script=LoginSubmit()\n\
+\n\
+[StatusText]\n\
+._WndType=WndText\n\
+._Parent=Main\n\
+Left=16\n\
+Top=218\n\
+Width=328\n\
+Height=24\n\
+Font=12\n\
+Color=255,255,255\n\
+$Text=\n";
 
 pub(crate) fn login_layout() -> LayoutDoc {
     parse_layout(LOGIN_INI, LOGIN_SCREEN_HASH)
@@ -29,6 +131,22 @@ pub struct LoginScreen {
 }
 
 impl LoginScreen {
+    pub(crate) fn draw_overlay(
+        &self,
+        screen: &OpenScreen,
+        part: &mut DrawList,
+        viewport: (i32, i32),
+    ) {
+        prepend_panel_and_edit_backgrounds(
+            screen,
+            part,
+            viewport,
+            [20, 24, 34, 255],
+            [110, 124, 150, 255],
+            &["AccountEdit", "PasswordEdit"],
+        );
+    }
+
     pub fn new(realms: Vec<RealmEntry>, config_path: Option<PathBuf>) -> Self {
         let selected = config_path
             .as_ref()

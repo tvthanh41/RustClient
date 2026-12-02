@@ -4,7 +4,6 @@ pub mod atlas;
 pub mod draw_list;
 pub mod metrics;
 pub mod renderer;
-pub mod screen_style;
 pub mod sprites;
 
 pub use atlas::{AtlasEntry, UiSpriteAtlas, DEFAULT_ATLAS_SIZE};
