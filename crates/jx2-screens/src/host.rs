@@ -29,6 +29,7 @@ use crate::role_select::{
     RoleSelectScreen, CREATE_ROLE_HASH, ROLE_SELECT_HASH, SCRIPT_ROLE_CREATE_BACK,
     SCRIPT_ROLE_CREATE_OPEN, SCRIPT_ROLE_CREATE_SUBMIT, SCRIPT_ROLE_ENTER,
 };
+use crate::screen_chrome::prepend_screen_chrome;
 use jx2_app::config::WindowMode;
 use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};
 use jx2_app::keycodes::KeyCode;
@@ -132,57 +133,7 @@ $Label=CLOSE\n\
 Script=CloseStartup()\n";
 
 pub(crate) fn system_menu_layout() -> jx2_ui::LayoutDoc {
-    let ini = br#"[Main]
-._WndType=WndWindow
-Left=288
-Top=180
-Width=224
-Height=168
-[Title]
-._WndType=WndText
-._Parent=Main
-Left=16
-Top=12
-Width=192
-Height=20
-Color=255,255,255
-Font=12
-$Text=SYSTEM MENU
-[ResumeHint]
-._WndType=WndText
-._Parent=Main
-Left=16
-Top=44
-Width=192
-Height=20
-Color=232,232,232
-Font=12
-$Text=ESC TO RESUME
-[OptionsBtn]
-._WndType=WndLabeledBtn
-._Parent=Main
-Left=16
-Top=76
-Width=192
-Height=32
-Font=12
-Color=255,255,255
-OverColor=255,216,128
-$Label=OPTIONS
-Script=OpenOptions()
-[ExitBtn]
-._WndType=WndLabeledBtn
-._Parent=Main
-Left=16
-Top=120
-Width=192
-Height=32
-Font=12
-Color=255,255,255
-OverColor=255,216,128
-$Label=EXIT
-Script=ExitGame()
-"#;
+    let ini = include_bytes!("layouts/system_menu.ini");
     jx2_ui::parse_layout(ini, SYSTEM_MENU_HASH)
 }
 
@@ -3605,10 +3556,6 @@ impl ScreenHost {
                 .draw_list_with_overlays(now_ms, metrics, |screen, part| {
                     if screen.hash == ROLE_SELECT_HASH {
                         login.role_select.draw_overlay(screen, part, viewport);
-                    } else if screen.hash == CREATE_ROLE_HASH {
-                        login
-                            .role_select
-                            .draw_create_overlay(screen, part, viewport);
                     } else {
                         self.draw_common_screen_overlay(screen, part, viewport);
                     }
@@ -3629,7 +3576,7 @@ impl ScreenHost {
         viewport: (i32, i32),
     ) {
         match screen.hash {
-            STARTUP_HASH | SYSTEM_MENU_HASH => {
+            STARTUP_HASH => {
                 prepend_panel_background(
                     screen,
                     part,
@@ -3638,10 +3585,14 @@ impl ScreenHost {
                     [110, 124, 150, 255],
                 );
             }
-            LOGIN_SCREEN_HASH => {
-                if let Some(login) = &self.login {
-                    login.screen.draw_overlay(screen, part, viewport);
-                }
+            SYSTEM_MENU_HASH => {
+                prepend_screen_chrome(screen, part, viewport, "OptionsBtn");
+            }
+            LOGIN_SCREEN_HASH if self.login.is_some() => {
+                prepend_screen_chrome(screen, part, viewport, "SubmitBtn");
+            }
+            CREATE_ROLE_HASH if self.login.is_some() => {
+                prepend_screen_chrome(screen, part, viewport, "CreateBtn");
             }
             OPTIONS_SCREEN_HASH => self.options.draw_overlay(screen, part, viewport),
             _ => {}

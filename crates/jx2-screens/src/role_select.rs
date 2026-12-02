@@ -9,6 +9,8 @@ use jx2_ui::render::append_solid_box;
 use jx2_ui::tree::WidgetFlags;
 use jx2_ui::{parse_layout, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RectI, UiTextCmd};
 
+use crate::screen_chrome::{prepend_screen_chrome, ACCENT, PANEL_EDGE};
+
 pub const ROLE_SELECT_HASH: u32 = 0x4A58_3508;
 pub const CREATE_ROLE_HASH: u32 = 0x4A58_3509;
 
@@ -27,133 +29,13 @@ const ROWS_PER_COLUMN: usize = 6;
 const ROW_COLUMNS: usize = 2;
 const _: () = assert!(ROWS_PER_COLUMN * ROW_COLUMNS >= BISHOP_MAX_ROLES);
 
-const ROLE_SELECT_INI: &[u8] = b"\
-[Main]\n\
-._WndType=WndWindow\n\
-Left=220\n\
-Top=140\n\
-Width=360\n\
-Height=280\n\
-\n\
-[Title]\n\
-._WndType=WndText\n\
-._Parent=Main\n\
-Left=16\n\
-Top=12\n\
-Width=328\n\
-Height=20\n\
-Font=12\n\
-Color=255,255,255\n\
-$Text=SELECT ROLE\n\
-\n\
-[EnterBtn]\n\
-._WndType=WndLabeledBtn\n\
-._Parent=Main\n\
-Left=16\n\
-Top=200\n\
-Width=140\n\
-Height=32\n\
-Font=12\n\
-Color=255,255,255\n\
-OverColor=255,216,128\n\
-$Label=ENTER WORLD\n\
-Script=RoleEnter()\n\
-\n\
-[OpenCreateBtn]\n\
-._WndType=WndLabeledBtn\n\
-._Parent=Main\n\
-Left=172\n\
-Top=200\n\
-Width=172\n\
-Height=32\n\
-Font=12\n\
-Color=255,255,255\n\
-OverColor=255,216,128\n\
-$Label=CREATE ROLE\n\
-Script=RoleCreateOpen()\n\
-\n\
-[StatusText]\n\
-._WndType=WndText\n\
-._Parent=Main\n\
-Left=16\n\
-Top=242\n\
-Width=328\n\
-Height=24\n\
-Font=12\n\
-Color=255,255,255\n\
-$Text=\n";
+const ROLE_SELECT_INI: &[u8] = include_bytes!("layouts/role_select.ini");
 
 pub(crate) fn role_select_layout() -> LayoutDoc {
     parse_layout(ROLE_SELECT_INI, ROLE_SELECT_HASH)
 }
 
-const CREATE_ROLE_INI: &[u8] = b"\
-[Main]\n\
-._WndType=WndWindow\n\
-Left=220\n\
-Top=140\n\
-Width=360\n\
-Height=280\n\
-\n\
-[Title]\n\
-._WndType=WndText\n\
-._Parent=Main\n\
-Left=16\n\
-Top=12\n\
-Width=328\n\
-Height=20\n\
-Font=12\n\
-Color=255,255,255\n\
-$Text=CREATE ROLE\n\
-\n\
-[RoleNameEdit]\n\
-._WndType=WndEdit\n\
-._Parent=Main\n\
-Left=16\n\
-Top=52\n\
-Width=328\n\
-Height=26\n\
-Font=12\n\
-Color=255,255,255\n\
-MaxLen=31\n\
-$Text=\n\
-\n\
-[CreateBtn]\n\
-._WndType=WndLabeledBtn\n\
-._Parent=Main\n\
-Left=16\n\
-Top=98\n\
-Width=140\n\
-Height=32\n\
-Font=12\n\
-Color=255,255,255\n\
-OverColor=255,216,128\n\
-$Label=CREATE\n\
-Script=RoleCreateSubmit()\n\
-\n\
-[BackBtn]\n\
-._WndType=WndLabeledBtn\n\
-._Parent=Main\n\
-Left=172\n\
-Top=98\n\
-Width=120\n\
-Height=32\n\
-Font=12\n\
-Color=255,255,255\n\
-OverColor=255,216,128\n\
-$Label=BACK\n\
-Script=RoleCreateBack()\n\
-\n\
-[StatusText]\n\
-._WndType=WndText\n\
-._Parent=Main\n\
-Left=16\n\
-Top=150\n\
-Width=328\n\
-Height=24\n\
-Font=12\n\
-Color=255,255,255\n\
-$Text=\n";
+const CREATE_ROLE_INI: &[u8] = include_bytes!("layouts/create_role.ini");
 
 pub(crate) fn create_role_layout() -> LayoutDoc {
     parse_layout(CREATE_ROLE_INI, CREATE_ROLE_HASH)
@@ -360,34 +242,20 @@ impl RoleSelectScreen {
         screen.closable = !self.pending_create;
     }
 
-    pub(crate) fn draw_create_overlay(
-        &self,
-        screen: &OpenScreen,
-        part: &mut DrawList,
-        viewport: (i32, i32),
-    ) {
-        let _ = prepend_panel_background(
-            screen,
-            part,
-            viewport,
-            [20, 24, 34, 255],
-            [120, 130, 150, 255],
-        );
-    }
-
     pub(crate) fn draw_overlay(
         &self,
         screen: &OpenScreen,
         part: &mut DrawList,
         viewport: (i32, i32),
     ) {
-        let Some((root_rect, panel_clip)) = prepend_panel_background(
-            screen,
-            part,
-            viewport,
-            [20, 24, 34, 224],
-            [120, 130, 150, 255],
-        ) else {
+        let primary_button = if self.can_open_create() {
+            "OpenCreateBtn"
+        } else {
+            "EnterBtn"
+        };
+        let Some((root_rect, panel_clip)) =
+            prepend_screen_chrome(screen, part, viewport, primary_button)
+        else {
             return;
         };
 
@@ -403,9 +271,9 @@ impl RoleSelectScreen {
             let name = role.name_str();
             let is_selected = self.selected_name.is_some() && self.selected_name.as_deref() == name;
             let (fill, border) = if is_selected {
-                ([56, 86, 132, 235], [255, 216, 128, 255])
+                ([28, 78, 75, 255], ACCENT)
             } else {
-                ([30, 36, 48, 220], [82, 92, 112, 255])
+                ([22, 33, 49, 255], PANEL_EDGE)
             };
             append_solid_box(part, screen.root, rect, fill, border, scissor);
             part.items.push(DrawItem::Text(UiTextCmd {
@@ -413,12 +281,12 @@ impl RoleSelectScreen {
                 text: Arc::from(name.unwrap_or("<binary>")),
                 font: 12,
                 color: if is_selected {
-                    [255, 240, 192]
+                    [208, 255, 242]
                 } else {
-                    [240, 240, 240]
+                    [226, 237, 250]
                 },
                 border: None,
-                rect,
+                rect: rect.deflate(8, 0, 6, 0),
                 h_align: 0,
                 v_align: 1,
                 multiline: false,

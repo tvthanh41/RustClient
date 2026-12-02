@@ -492,6 +492,12 @@ fn keyboard_input_seam_types_text_and_ignores_modified_or_control_chars() {
         let id = widget_id(&host, name);
         assert_solid_backdrop_before(&draw, screen.tree.widget(id).unwrap(), account_text_index);
     }
+    let field = screen.tree.widget(account).unwrap().absolute;
+    assert!(draw.quads().any(|quad| {
+        quad.widget == account
+            && quad.dst == jx2_ui::RectI::new(field.x, field.y, field.width, 1)
+            && quad.tint == [112, 225, 198, 255]
+    }));
 
     // Replacing selection with a single character verifies Ctrl+A selected "a".
     let _ = host.handle_keyboard_input(

@@ -1,3 +1,5 @@
+#[path = "support/front_end_skin.rs"]
+mod front_end_skin;
 #[path = "support/project_ui.rs"]
 mod project_ui;
 
@@ -23,6 +25,7 @@ use jx2_protocol::{ClientPacket, ProtocolDispatcher, S2cQuickBarSync, S2cSyncWor
 use jx2_screens::bishop_session::RealmEntry;
 use jx2_screens::host::{startup_fonts, ScreenHost, WorldBootstrap};
 use jx2_screens::login::LOGIN_SCREEN_HASH;
+use jx2_screens::options::OPTIONS_SCREEN_HASH;
 use jx2_screens::role_select::ROLE_SELECT_HASH;
 use jx2_ui::layout::RawValue;
 use jx2_ui::render::{FontMetrics, SpriteKey, UiSpriteAtlas, DEFAULT_ATLAS_SIZE};
@@ -37,11 +40,13 @@ use winit::dpi::PhysicalPosition;
 use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode as WinitKeyCode, PhysicalKey};
 
+use front_end_skin::{assert_archived_panel, write_front_end_skin};
 use project_ui::{solid_sprite, ProjectUiFixture};
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 const TEST_SEND_KEY: u32 = 0x1122_3344;
 const TEST_RECV_KEY: u32 = 0x5566_7788;
+const SYSTEM_MENU_HASH: u32 = 0x4A58_3502;
 
 #[derive(Clone, Copy)]
 struct RoleIdentity {
@@ -457,8 +462,18 @@ Left=2
 Top=2
 Image=\project-ui\world-badge.spr
 ";
-    project_ui.write_archive(
-        "screen-ui.pak",
+    write_front_end_skin(
+        &project_ui,
+        &[
+            (
+                SYSTEM_MENU_HASH,
+                include_bytes!("../src/layouts/system_menu.ini"),
+            ),
+            (
+                OPTIONS_SCREEN_HASH,
+                include_bytes!("../src/layouts/options.ini"),
+            ),
+        ],
         &[
             (0x4A58_350C, chat_layout),
             (badge.hash, &solid_sprite(3, [35, 180, 90])),
@@ -614,6 +629,37 @@ Image=\project-ui\world-badge.spr
     );
 
     assert!(!has_screen(&host, ROLE_SELECT_HASH));
+    let escape = InputEvent::KeyDown {
+        code: AppKeyCode::Escape,
+        is_repeat: false,
+    };
+    now_ms += 16;
+    assert_eq!(
+        host.handle_input(&escape, now_ms, &metrics).opened,
+        Some(SYSTEM_MENU_HASH)
+    );
+    assert_archived_panel(&host, now_ms, &metrics, SYSTEM_MENU_HASH, "SYSTEM MENU");
+    now_ms += 16;
+    click_at(&mut host, 400.0, 272.0, now_ms, &metrics);
+    assert_archived_panel(&host, now_ms, &metrics, OPTIONS_SCREEN_HASH, "OPTIONS");
+    now_ms += 16;
+    click_at(&mut host, 465.0, 265.0, now_ms, &metrics);
+    let draw = host.draw_list(now_ms, &metrics);
+    assert!(draw.texts().any(|text| text.text.as_ref() == "VOLUME: 90"));
+    assert!(draw.quads().any(|quad| {
+        quad.dst == jx2_ui::RectI::new(236, 285, 273, 4) && quad.tint == [112, 225, 198, 255]
+    }));
+    now_ms += 16;
+    assert_eq!(
+        host.handle_input(&escape, now_ms, &metrics).closed,
+        Some(OPTIONS_SCREEN_HASH)
+    );
+    now_ms += 16;
+    assert_eq!(
+        host.handle_input(&escape, now_ms, &metrics).closed,
+        Some(SYSTEM_MENU_HASH)
+    );
+
     let f4_res = host.handle_input(
         &InputEvent::KeyDown {
             code: AppKeyCode::F4,
