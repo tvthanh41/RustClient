@@ -2,6 +2,7 @@ mod chat;
 mod guild;
 mod item_protection;
 mod party;
+mod project_ui;
 mod quest_log;
 mod shop;
 mod skill_screen;
@@ -50,7 +51,7 @@ use jx2_text::{
     TextError,
 };
 use jx2_ui::layout::RawValue;
-use jx2_ui::render::append_solid_box;
+use jx2_ui::render::{append_solid_box, UiSpriteAtlas};
 use jx2_ui::widgets::{MemoryClipboard, TextMetrics};
 use jx2_ui::{
     item_screen_layouts, parse_layout, DawnUiShell, DrawItem, DrawList, ItemScreenController,
@@ -62,6 +63,8 @@ use jx2_vfs::Vfs;
 use jx2_world::WorldSimulation;
 use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::PhysicalKey;
+
+use project_ui::ProjectUiAssets;
 
 pub const STARTUP_HASH: u32 = 0x4A58_3501;
 pub(crate) const SYSTEM_MENU_HASH: u32 = 0x4A58_3502;
@@ -184,14 +187,32 @@ Script=ExitGame()
 }
 
 pub fn startup_shell(viewport: (u32, u32)) -> DawnUiShell {
-    let (w, h) = (viewport.0.max(1), viewport.1.max(1));
     let doc = parse_layout(STARTUP_INI, STARTUP_HASH);
-    let mut shell = DawnUiShell::new(
-        LayoutLoader::from_docs(vec![doc, system_menu_layout(), options_layout()]),
-        (w as i32, h as i32),
-        Box::new(MemoryClipboard::default()),
+    let mut shell = screen_shell(
+        viewport,
+        vec![doc, system_menu_layout(), options_layout()],
+        None,
     );
     let _ = shell.open(STARTUP_HASH);
+    shell
+}
+
+fn screen_shell(
+    viewport: (u32, u32),
+    mut layouts: Vec<LayoutDoc>,
+    ui_assets: Option<&ProjectUiAssets>,
+) -> DawnUiShell {
+    if let Some(assets) = ui_assets {
+        assets.apply_layouts(&mut layouts);
+    }
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(layouts),
+        (viewport.0.max(1) as i32, viewport.1.max(1) as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    if let Some(assets) = ui_assets {
+        assets.set_sprite_dimensions(&mut shell);
+    }
     shell
 }
 
@@ -393,6 +414,7 @@ pub struct WorldBootstrap {
 
 pub struct ScreenHost {
     shell: DawnUiShell,
+    ui_assets: Option<ProjectUiAssets>,
     input: InputPipeline,
     last_cursor: PointI,
     world: Option<WorldItems>,
@@ -413,6 +435,7 @@ impl ScreenHost {
         let input = InputPipeline::new(VirtualCanvas::new(w as f32, h as f32), w, h);
         Self {
             shell,
+            ui_assets: None,
             input,
             last_cursor: PointI::new(0, 0),
             world: None,
@@ -431,18 +454,33 @@ impl ScreenHost {
         realms: Vec<RealmEntry>,
         config_path: Option<PathBuf>,
     ) -> std::io::Result<Self> {
-        let (w, h) = (viewport.0.max(1), viewport.1.max(1));
-        let mut shell = DawnUiShell::new(
-            LayoutLoader::from_docs(vec![
-                system_menu_layout(),
-                options_layout(),
-                login_layout(),
-                role_select_layout(),
-                create_role_layout(),
-            ]),
-            (w as i32, h as i32),
-            Box::new(MemoryClipboard::default()),
-        );
+        Self::with_project_ui(viewport, realms, config_path, None)
+    }
+
+    /// Loads optional overrides from `screen-ui-patch.pak` and `screen-ui.pak`, in that order.
+    pub fn with_project_ui(
+        viewport: (u32, u32),
+        realms: Vec<RealmEntry>,
+        config_path: Option<PathBuf>,
+        asset_dir: Option<&Path>,
+    ) -> std::io::Result<Self> {
+        let layouts = vec![
+            system_menu_layout(),
+            options_layout(),
+            login_layout(),
+            role_select_layout(),
+            create_role_layout(),
+        ];
+        let ui_assets = if let Some(directory) = asset_dir {
+            let hashes = layouts
+                .iter()
+                .map(|doc| doc.hash)
+                .chain(world_item_layouts().into_iter().map(|doc| doc.hash));
+            ProjectUiAssets::load(directory, hashes)?
+        } else {
+            None
+        };
+        let mut shell = screen_shell(viewport, layouts, ui_assets.as_ref());
         let _ = shell.open_full(LOGIN_SCREEN_HASH, false, false);
         let login_screen = LoginScreen::new(realms, config_path);
         if let Some(screen) = shell
@@ -454,6 +492,7 @@ impl ScreenHost {
         }
         let bishop = BishopSession::new()?;
         let mut host = Self::new(viewport, shell);
+        host.ui_assets = ui_assets;
         host.login = Some(LoginState {
             screen: login_screen,
             role_select: RoleSelectScreen::new(),
@@ -3182,10 +3221,11 @@ impl ScreenHost {
                         continue;
                     }
 
-                    self.shell = DawnUiShell::new(
-                        LayoutLoader::from_docs(world_item_layouts()),
-                        self.shell.viewport(),
-                        Box::new(MemoryClipboard::default()),
+                    let (w, h) = self.shell.viewport();
+                    self.shell = screen_shell(
+                        (w as u32, h as u32),
+                        world_item_layouts(),
+                        self.ui_assets.as_ref(),
                     );
                     ensure_chat_panel_open(&mut self.shell);
                     if let Some(world) = self.world.as_mut() {
@@ -3240,6 +3280,25 @@ impl ScreenHost {
                 ),
             );
         }
+    }
+
+    /// Packs the frames referenced by this redraw, including HUD and overlay quads.
+    pub fn fill_sprite_atlas(
+        &self,
+        atlas: &mut UiSpriteAtlas,
+        draw_list: &DrawList,
+    ) -> std::io::Result<bool> {
+        let Some(assets) = self.ui_assets.as_ref() else {
+            return Ok(false);
+        };
+        let added = assets.fill_atlas(atlas, draw_list);
+        if let Some(key) = atlas.overflow().first() {
+            return Err(std::io::Error::other(format!(
+                "Project UI sprite atlas ({} px) cannot fit {key:?}",
+                atlas.size()
+            )));
+        }
+        Ok(added)
     }
 
     pub fn draw_list(&self, now_ms: u32, metrics: &dyn TextMetrics) -> DrawList {

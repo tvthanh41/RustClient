@@ -1,3 +1,6 @@
+#[path = "support/project_ui.rs"]
+mod project_ui;
+
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{mpsc, Arc};
@@ -22,7 +25,7 @@ use jx2_screens::host::{startup_fonts, ScreenHost, WorldBootstrap};
 use jx2_screens::login::LOGIN_SCREEN_HASH;
 use jx2_screens::role_select::ROLE_SELECT_HASH;
 use jx2_ui::layout::RawValue;
-use jx2_ui::render::FontMetrics;
+use jx2_ui::render::{FontMetrics, SpriteKey, UiSpriteAtlas, DEFAULT_ATLAS_SIZE};
 use jx2_ui::tree::WidgetFlags;
 use jx2_ui::F4_INVENTORY_HASH;
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
@@ -33,6 +36,8 @@ use tokio::runtime::{Builder, Runtime};
 use winit::dpi::PhysicalPosition;
 use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode as WinitKeyCode, PhysicalKey};
+
+use project_ui::{solid_sprite, ProjectUiFixture};
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 const TEST_SEND_KEY: u32 = 0x1122_3344;
@@ -425,7 +430,42 @@ fn only_the_selected_role_enters_when_the_game_peer_is_ready() {
         name: "TEST REALM".to_string(),
         addr: bishop_addr,
     }];
-    let mut host = ScreenHost::with_login((800, 600), realms, None).expect("with_login");
+    let project_ui = ProjectUiFixture::new();
+    let badge = SpriteKey::from_path(r"\project-ui\world-badge.spr", 0);
+    let chat_layout = br"
+[Main]
+._WndType=WndWindow
+Left=440
+Top=430
+Width=360
+Height=160
+
+[ChatInputEdit]
+._WndType=WndEdit
+._Parent=Main
+Left=78
+Top=132
+Width=272
+Height=20
+Font=12
+MaxLen=128
+
+[WorldBadge]
+._WndType=WndImage
+._Parent=Main
+Left=2
+Top=2
+Image=\project-ui\world-badge.spr
+";
+    project_ui.write_archive(
+        "screen-ui.pak",
+        &[
+            (0x4A58_350C, chat_layout),
+            (badge.hash, &solid_sprite(3, [35, 180, 90])),
+        ],
+    );
+    let mut host = ScreenHost::with_project_ui((800, 600), realms, None, Some(project_ui.path()))
+        .expect("host with project UI");
     host.set_world_bootstrap(WorldBootstrap {
         vfs: item_vfs(),
         tables: None,
@@ -514,6 +554,12 @@ fn only_the_selected_role_enters_when_the_game_peer_is_ready() {
             .subworld_id,
         200
     );
+    let world_draw = host.draw_list(now_ms, &metrics);
+    let quad = world_draw.quads().find(|quad| quad.key == badge).unwrap();
+    assert_eq!(quad.dst, jx2_ui::RectI::new(442, 432, 3, 3));
+    let mut atlas = UiSpriteAtlas::new(DEFAULT_ATLAS_SIZE);
+    assert!(host.fill_sprite_atlas(&mut atlas, &world_draw).unwrap());
+    assert_eq!(atlas.entry(badge).unwrap().width, 3);
 
     let inbound_1_deadline = Instant::now() + Duration::from_secs(3);
     loop {

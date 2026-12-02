@@ -367,6 +367,12 @@ impl UiRenderer {
         );
     }
 
+    /// Uploads pixels into the existing sprite texture. The atlas must retain its size.
+    pub fn update_sprite_atlas(&self, queue: &wgpu::Queue, atlas: &UiSpriteAtlas) {
+        assert_eq!(self.sprite_texture.width(), atlas.size());
+        write_atlas_pixels(queue, &self.sprite_texture, atlas);
+    }
+
     /// Sinh vertex cho một lệnh chữ (có cache layout).
     ///
     /// Áp **đúng** `cmd.color` (màu theo trạng thái nút) làm màu mặc định của
@@ -655,9 +661,15 @@ fn upload_rgba(
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
+    write_atlas_pixels(queue, &texture, atlas);
+    texture
+}
+
+fn write_atlas_pixels(queue: &wgpu::Queue, texture: &wgpu::Texture, atlas: &UiSpriteAtlas) {
+    let size = atlas.size();
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
-            texture: &texture,
+            texture,
             mip_level: 0,
             origin: wgpu::Origin3d::ZERO,
             aspect: wgpu::TextureAspect::All,
@@ -674,7 +686,6 @@ fn upload_rgba(
             depth_or_array_layers: 1,
         },
     );
-    texture
 }
 
 fn upload_glyph_rgba(

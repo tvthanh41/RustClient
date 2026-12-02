@@ -93,7 +93,7 @@ impl PakSpriteSource {
         })
     }
 
-    /// Nạp từ danh sách gói có sẵn (dùng cho test).
+    /// Creates a sprite source from open archives in search order.
     pub fn from_archives(paks: Vec<(&'static str, PakArchive)>) -> Self {
         Self {
             paks,
