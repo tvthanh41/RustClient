@@ -77,6 +77,11 @@ impl LayoutLoader {
         loader
     }
 
+    /// Enables exact-width (`_1024`/`_1280`/`_1920`) and `_01..03` section overrides on `UiTree` build.
+    pub fn set_exact_width_overrides(&mut self, enabled: bool) {
+        self.exact_width_overrides = enabled;
+    }
+
     /// Số layout.
     pub fn len(&self) -> usize {
         self.layouts.len()
@@ -134,5 +139,16 @@ impl LayoutLoader {
     /// Toàn bộ layout.
     pub fn layouts(&self) -> &[LayoutDoc] {
         &self.layouts
+    }
+
+    /// Inserts or replaces a layout document by its hash.
+    pub fn upsert(&mut self, doc: LayoutDoc) {
+        if let Some(&idx) = self.by_hash.get(&doc.hash) {
+            self.layouts[idx] = doc;
+        } else {
+            let idx = self.layouts.len();
+            self.by_hash.insert(doc.hash, idx);
+            self.layouts.push(doc);
+        }
     }
 }

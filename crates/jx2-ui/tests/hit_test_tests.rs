@@ -135,6 +135,12 @@ fn non_clipping_parent_allows_decorations_outside_its_rect() {
         Some(decor),
         "trang trí tràn khung vẫn nhận chuột (dữ liệu thật có Left=-13)"
     );
+    assert_eq!(
+        tree.hit_test(mouse((-5, -5))),
+        Some(decor),
+        "non-clipping parent allows hitting child outside parent bounds"
+    );
+    assert_eq!(tree.hit_test(mouse((-20, -20))), None);
 }
 
 #[test]

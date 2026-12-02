@@ -87,7 +87,9 @@ pub use render_bridge::{
     VisualRequestKey, WorldRenderBridge, DEFAULT_NPC_SCALE_PCT, DEFAULT_PLAYER_SCALE_PCT,
     MAX_VISUAL_LOAD_ATTEMPTS,
 };
-pub use skill::{SkillCombatRow, SkillDef, SkillTable};
+pub use skill::{
+    SkillCombatRow, SkillDef, SkillTable, COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES,
+};
 pub use subworld::{window_9_coords, KSubWorld, ACTIVE_WINDOW_SIZE, POOL_SIZE};
 pub use sync::{
     SyncStats, WorldSyncHandler, DEATH_PRESERVED_STATUS_ID_RANGE, MAX_REQUESTED_ENTITY_COUNT,

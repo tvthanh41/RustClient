@@ -13,6 +13,7 @@ use bytes::BytesMut;
 use jx2_app::config::WindowMode;
 use jx2_app::input::{InputEvent, MouseButton as AppMouseButton};
 use jx2_app::keycodes::KeyCode as AppKeyCode;
+use jx2_item::{ItemKey, ROOM_BAG, ROOM_STORAGE};
 use jx2_net::codec::framer::{encode_frame, PacketFramer};
 use jx2_net::handshake::build_account_begin;
 use jx2_net::transport::{FramedReader, FramedWriter};
@@ -24,12 +25,16 @@ use jx2_protocol::bishop::{
     BISHOP_OPCODE_ROLE_LIST, BISHOP_ROLE_ENTRY_SIZE, BISHOP_ROLE_LIST_HEADER_SIZE,
     BISHOP_ROLE_NAME_SIZE,
 };
-use jx2_protocol::{ProtocolDispatcher, S2cSyncWorld, ServerPacket};
+use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
+use jx2_protocol::{
+    ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemMoved, S2cItemSync, S2cNpcTagValueSync,
+    S2cOpenSaleSync, S2cOpenStoreBoxSync, S2cSyncWorld, ServerPacket,
+};
 use jx2_render::{GraphicsContext, RenderConfig};
 use jx2_screens::bishop_session::RealmEntry;
 use jx2_screens::host::{
     load_runtime_fonts, open_legacy_sprite_source as open_shared_legacy_sprite_source,
-    startup_fonts, ScreenHost, WorldBootstrap,
+    startup_fonts, ScreenHost, WorldBootstrap, LEGACY_F5_FRAME_HASH, LEGACY_QUICKBAR_HASH,
 };
 use jx2_screens::login::{LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH};
 use jx2_screens::options::{SettingsSink, LEGACY_OPTIONS_HASH, LEGACY_SYSTEM_MENU_HASH};
@@ -40,11 +45,14 @@ use jx2_ui::render::{
     DEFAULT_ATLAS_SIZE,
 };
 use jx2_ui::tree::WidgetFlags;
-use jx2_ui::{LayoutLoader, RectI, ShellResult, UiError};
+use jx2_ui::{
+    LayoutLoader, RectI, ShellResult, UiError, LEGACY_F3_FRAME_HASH, LEGACY_F4_EXT_BAG_HASH,
+    LEGACY_F4_INVENTORY_HASH, LEGACY_F4_LOCK_OP_HASH, LEGACY_PROMPT_HASH,
+};
 use jx2_vfs::{
     hash_virtual_path, FindFileMode, PakArchive, VirtualFileSystem, MAGIC_PACK, PAK_HEADER_SIZE,
 };
-use jx2_world::NPC_FIXTURE_ARCHIVE_PRECEDENCE;
+use jx2_world::{RegionCoord, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::{Builder, Runtime};
@@ -1422,4 +1430,1309 @@ fn legacy_scr01_02_10_bindings_interactions_and_screenshot_gate() {
     }
     host_roles.disconnect_active_sessions();
     host_create.disconnect_active_sessions();
+}
+
+fn full_world_vfs_from_data_dir(data_dir: &Path) -> Arc<VirtualFileSystem> {
+    let client_root = data_dir.parent().unwrap_or(data_dir);
+    let mut vfs = VirtualFileSystem::new(client_root, FindFileMode::PakFirst);
+    for pak_name in ["shiina.pak", "update.pak", "update_c.pak"]
+        .into_iter()
+        .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+    {
+        let path = data_dir.join(pak_name);
+        if path.is_file() {
+            if let Ok(archive) = PakArchive::open(&path) {
+                vfs.add_package(archive);
+            }
+        }
+    }
+    Arc::new(vfs)
+}
+
+fn spawn_mock_game_server_recording(rt: &Runtime) -> (u16, mpsc::Receiver<ClientPacket>) {
+    let listener = rt
+        .block_on(TcpListener::bind("127.0.0.1:0"))
+        .expect("bind recording game server");
+    let port = listener.local_addr().unwrap().port();
+    let (c2s_tx, c2s_rx) = mpsc::channel();
+    rt.spawn(async move {
+        let Ok((stream, _)) = listener.accept().await else {
+            return;
+        };
+        let (read_half, write_half) = stream.into_split();
+        let mut peer_reader = FramedReader::new(read_half, FramerMode::WithIdentify4, 65535);
+        let mut peer_writer = FramedWriter::new(write_half, FramerMode::Standard);
+        let handshake = build_account_begin(0x1122_3344, 0x5566_7788);
+        let _ = peer_writer
+            .write_packet(BytesMut::from(&handshake[..]))
+            .await;
+        peer_writer.set_framer_mode(FramerMode::Standard4);
+        let _ = peer_reader.read_packet().await;
+        let mut dispatcher = ProtocolDispatcher::new();
+        let sync_world = ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 200,
+            region_id: 0x0003_0004,
+            weather: 0,
+            reserved: [0u8; 4],
+        });
+        let bytes = dispatcher.encode_s2c(&sync_world).unwrap();
+        let _ = peer_writer.write_packet(BytesMut::from(&bytes[..])).await;
+        while let Ok(frame) = peer_reader.read_packet().await {
+            if let Ok(pkt) = dispatcher.decode_c2s(&frame) {
+                let _ = c2s_tx.send(pkt);
+            }
+        }
+    });
+    (port, c2s_rx)
+}
+
+fn feed_world_s2c(host: &mut ScreenHost, packet: &ServerPacket) {
+    let mut dispatcher = ProtocolDispatcher::new();
+    let bytes = dispatcher
+        .encode_s2c(packet)
+        .expect("S2C packet must encode")
+        .to_vec();
+    let session = host
+        .world_session_mut()
+        .expect("world session must be attached");
+    assert!(
+        session.feed_network_frame(&bytes),
+        "S2C packet must apply cleanly"
+    );
+}
+
+fn feed_learned_skill_raw(host: &mut ScreenHost, skill_id: u16, level: u16) {
+    let mut frame = [0x32u8, 3, 0, 0, 0, 0];
+    frame[2..4].copy_from_slice(&skill_id.to_le_bytes());
+    frame[4..6].copy_from_slice(&level.to_le_bytes());
+    let session = host
+        .world_session_mut()
+        .expect("world session must be attached");
+    assert!(
+        session.feed_network_frame(&frame),
+        "0x32/3 frame must apply cleanly"
+    );
+}
+
+fn drag_points(
+    host: &mut ScreenHost,
+    from: (i32, i32),
+    to: (i32, i32),
+    now_ms: &mut u32,
+    metrics: &FontMetrics<'_>,
+) -> ShellResult {
+    *now_ms += 10;
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (from.0 as f64, from.1 as f64),
+            logical: (from.0 as f32, from.1 as f32),
+        },
+        *now_ms,
+        metrics,
+    );
+    *now_ms += 10;
+    let _ = host.handle_input(
+        &InputEvent::MouseDown {
+            button: AppMouseButton::Left,
+            logical: (from.0 as f32, from.1 as f32),
+        },
+        *now_ms,
+        metrics,
+    );
+    *now_ms += 10;
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (to.0 as f64, to.1 as f64),
+            logical: (to.0 as f32, to.1 as f32),
+        },
+        *now_ms,
+        metrics,
+    );
+    *now_ms += 10;
+    host.handle_input(
+        &InputEvent::MouseUp {
+            button: AppMouseButton::Left,
+            logical: (to.0 as f32, to.1 as f32),
+        },
+        *now_ms,
+        metrics,
+    )
+}
+
+fn wait_for_c2s<F>(
+    host: &mut ScreenHost,
+    rx: &mpsc::Receiver<ClientPacket>,
+    now_ms: &mut u32,
+    pred: F,
+) -> Option<ClientPacket>
+where
+    F: Fn(&ClientPacket) -> bool,
+{
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        *now_ms += 16;
+        host.tick(*now_ms);
+        while let Ok(pkt) = rx.try_recv() {
+            if pred(&pkt) {
+                return Some(pkt);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    None
+}
+
+#[test]
+fn legacy_scr03_04_05_bindings_interactions_and_screenshot_gate() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping legacy PAK test: data dir not found");
+        return;
+    };
+    let mut source = open_legacy_sprite_source(&data_dir);
+    let fonts = load_runtime_fonts(Some(&data_dir)).expect("load font.pak");
+    let metrics = FontMetrics::new(&fonts);
+    let out_dir = screenshot_output_dir();
+    let gpu = GraphicsContext::new_headless(800, 600, RenderConfig::default()).ok();
+
+    let rt = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let (game_port, c2s_rx) = spawn_mock_game_server_recording(&rt);
+    let (bishop_addr, _login_rx, _) = spawn_mock_bishop(&rt, vec!["ThanhLong"], game_port);
+
+    let realms = vec![RealmEntry {
+        id: "r1".into(),
+        name: "TestRealm 1".into(),
+        addr: bishop_addr,
+    }];
+
+    let mut now_ms = 100u32;
+    let mut host =
+        ScreenHost::with_login_and_paks((800, 600), realms, None, source.clone()).expect("login");
+    host.set_world_bootstrap(WorldBootstrap {
+        vfs: full_world_vfs_from_data_dir(&data_dir),
+        tables: None,
+    });
+
+    // Login -> Role Select -> Enter Game -> World Connected.
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Account",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "tester", &mut now_ms, &metrics);
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Password",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "secret", &mut now_ms, &metrics);
+    click_widget(&mut host, LEGACY_LOGIN_HASH, "Login", &mut now_ms, &metrics);
+
+    let role_deadline = Instant::now() + Duration::from_secs(10);
+    while !host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_ROLE_SELECT_HASH)
+    {
+        now_ms += 16;
+        host.tick(now_ms);
+        assert!(
+            Instant::now() < role_deadline,
+            "timed out waiting for role select"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    click_widget(
+        &mut host,
+        LEGACY_ROLE_SELECT_HASH,
+        "Player0",
+        &mut now_ms,
+        &metrics,
+    );
+    click_widget(
+        &mut host,
+        LEGACY_ROLE_SELECT_HASH,
+        "Ok",
+        &mut now_ms,
+        &metrics,
+    );
+
+    let world_deadline = Instant::now() + Duration::from_secs(15);
+    while host.world_session_mut().is_none() {
+        now_ms += 16;
+        host.tick(now_ms);
+        assert!(
+            Instant::now() < world_deadline,
+            "timed out waiting for world connect"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_QUICKBAR_HASH),
+        "QuickBar 0xf6ac8088 must open automatically on GameTransportEvent::Connected"
+    );
+
+    // Seed Shaolin route 2 character, stats, real catalog items, and real learned skills.
+    feed_world_s2c(
+        &mut host,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 200,
+            region_id: RegionCoord::new(0, 0).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    feed_world_s2c(
+        &mut host,
+        &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+            player_id: 1001,
+            sex: u8::from(RoleSex::Male),
+            figure: 1,
+            level: 60,
+            camp: 2,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 12_345,
+            exp_high: 0,
+            stat_15: 50,
+            stat_17: 40,
+            stat_19: 40,
+            stat_1b: 25,
+            stat_1d: 20,
+            field_1f: 20,
+            life: 1500,
+            field_27: 1500,
+            mana: 800,
+            field_2f: 800,
+            attr_11_raw: 0,
+            field_33: 0,
+            map_x: 0,
+            map_y: 0,
+            state_flags: 0x0001,
+            bag_silver: 123_456,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "ThanhLong".to_string(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        })),
+    );
+    feed_world_s2c(
+        &mut host,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: 1001,
+            pairs: vec![
+                (0x1a, 20),
+                (0x24, 0),
+                (0x25, 420),
+                (0x26, 0),
+                (0x27, 280),
+                (0x28, 0),
+                (0x29, 310),
+                (0x2a, 0),
+                (0x2b, 195),
+                (0x2f, 50),
+                (0x30, 40),
+                (0x31, 40),
+                (0x32, 25),
+                (0x33, 20),
+                (0x34, 50),
+                (0x35, 40),
+                (0x36, 40),
+                (0x37, 25),
+                (0x38, 20),
+            ],
+        }),
+    );
+    now_ms += 16;
+    host.tick(now_ms);
+
+    let (equip_key, bag_key, bag_key_2, branch_skills) = {
+        let session = host.world_session_mut().expect("session");
+        let catalog = session.item_catalog().expect("item catalog loaded");
+        let find_with_spr = |genre: u8| -> ItemKey {
+            let mut candidate = None;
+            for detail in 0..=15 {
+                for particular in 1..=200 {
+                    let k = ItemKey {
+                        genre,
+                        detail,
+                        particular,
+                    };
+                    if catalog
+                        .get(k)
+                        .and_then(|t| t.resource_path())
+                        .is_some_and(|p| !p.is_empty())
+                    {
+                        candidate = Some(k);
+                        break;
+                    }
+                }
+                if candidate.is_some() {
+                    break;
+                }
+            }
+            candidate.unwrap_or_else(|| panic!("expected real .spr catalog item for genre {genre}"))
+        };
+        let equip_k = find_with_spr(0);
+        let bag_k1 = ItemKey {
+            genre: 0,
+            detail: 0,
+            particular: 1,
+        };
+        let bag_k = if catalog
+            .get(bag_k1)
+            .and_then(|t| t.resource_path())
+            .is_some_and(|p| !p.is_empty())
+        {
+            bag_k1
+        } else {
+            equip_k
+        };
+        let bag_k2 = find_with_spr(1);
+        let route_skills: Vec<u16> = session
+            .sim
+            .world
+            .skills
+            .branch_skill_ids(2)
+            .expect("Shaolin branch 2 skill ids")
+            .iter()
+            .copied()
+            .take(4)
+            .collect();
+        for &sid in &route_skills {
+            assert!(
+                session.sim.world.skills.icon_path_bytes(sid).is_some(),
+                "skill {sid} must resolve col 37 icon from skill_res.txt"
+            );
+        }
+        assert!(
+            session.sim.world.skills.icon_path_bytes(20).is_some(),
+            "jump skill 20 must resolve col 37 icon from skill_res.txt"
+        );
+        (equip_k, bag_k, bag_k2, route_skills)
+    };
+
+    // Equip weapon at slot 2 (ROOM_EQUIP = 1, x = 0, y = 2), bag items at (0, 0) & (1, 0).
+    let mut eq_pkt = S2cItemSync::new(
+        5001,
+        equip_key.genre,
+        equip_key.detail,
+        equip_key.particular,
+        1,
+        0,
+        ItemGridCoord::new(1, 0, 2),
+    );
+    eq_pkt.cur_durability = 50;
+    eq_pkt.max_durability = 50;
+    feed_world_s2c(&mut host, &ServerPacket::ItemSync(Box::new(eq_pkt)));
+
+    feed_world_s2c(
+        &mut host,
+        &ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            5002,
+            bag_key.genre,
+            bag_key.detail,
+            bag_key.particular,
+            1,
+            0,
+            ItemGridCoord::new(ROOM_BAG, 0, 0),
+        ))),
+    );
+    feed_world_s2c(
+        &mut host,
+        &ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            5003,
+            bag_key_2.genre,
+            bag_key_2.detail,
+            bag_key_2.particular,
+            3,
+            0,
+            ItemGridCoord::new(ROOM_BAG, 1, 0),
+        ))),
+    );
+    feed_learned_skill_raw(&mut host, 20, 10);
+    for (idx, &sid) in branch_skills.iter().enumerate() {
+        feed_learned_skill_raw(&mut host, sid, (idx as u16) + 1);
+    }
+
+    // 1. F3 Equipment (0x7a35dec6 + 0x3c652479): verify bindings, icon sprites, stat allocation, and screenshot 07.
+    now_ms += 10;
+    let f3_res = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::F3,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(f3_res.opened, Some(LEGACY_F3_FRAME_HASH));
+    {
+        let f3_screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .expect("legacy F3 open");
+        for name in ["Main", "AttributePad"] {
+            let id = f3_screen.tree.find(name).expect(name);
+            assert!(
+                !f3_screen
+                    .tree
+                    .widget(id)
+                    .unwrap()
+                    .flags
+                    .contains(WidgetFlags::DUMMY),
+                "{name} must have DUMMY cleared"
+            );
+        }
+        let draw = host.draw_list(now_ms, &metrics);
+        assert!(
+            draw.texts().any(|t| t.text.contains("12345")),
+            "legacy F3 must display TxtCurLevelExp with player experience 12345"
+        );
+        assert!(
+            draw.texts().any(|t| t.text.contains('\u{2014}')),
+            "legacy F3 must display TxtNextLevelExp"
+        );
+        let keys = host.collect_active_sprite_keys(&draw);
+        assert!(
+            keys.iter().filter(|&&k| k != SpriteKey::SOLID).count() >= 5,
+            "legacy F3 must render chrome + equipped .spr quads"
+        );
+        for &k in &keys {
+            if k != SpriteKey::SOLID {
+                assert!(
+                    source.borrow_mut().frame(k).is_some(),
+                    "legacy F3 missing sprite {k:?}"
+                );
+            }
+        }
+        if let Some(context) = &gpu {
+            let (_loaded, missing) = render_host_to_png(
+                context,
+                &host,
+                &mut source,
+                &fonts,
+                &metrics,
+                &out_dir.join("07_f3_equipment.png"),
+            );
+            assert_eq!(
+                missing, 0,
+                "07_f3_equipment.png had {missing} missing quads"
+            );
+        }
+    }
+
+    // Drag legacy F3 MainHead by (+24, +18) and verify AttributePad moves in lockstep.
+    let (head_before, attr_before) = {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .unwrap();
+        let head = f3
+            .tree
+            .widget(f3.tree.find("MainHead").unwrap())
+            .unwrap()
+            .absolute;
+        let attr = f3
+            .tree
+            .widget(f3.tree.find("AttributePad").unwrap())
+            .unwrap()
+            .absolute;
+        (head, attr)
+    };
+    drag_points(
+        &mut host,
+        (head_before.x + 20, head_before.y + 12),
+        (head_before.x + 44, head_before.y + 30),
+        &mut now_ms,
+        &metrics,
+    );
+    let (head_after, attr_after) = {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .unwrap();
+        let head = f3
+            .tree
+            .widget(f3.tree.find("MainHead").unwrap())
+            .unwrap()
+            .absolute;
+        let attr = f3
+            .tree
+            .widget(f3.tree.find("AttributePad").unwrap())
+            .unwrap()
+            .absolute;
+        (head, attr)
+    };
+    assert_eq!(
+        (head_after.x - head_before.x, head_after.y - head_before.y),
+        (24, 18)
+    );
+    assert_eq!(
+        (attr_after.x - attr_before.x, attr_after.y - attr_before.y),
+        (24, 18),
+        "AttributePad must move in lockstep with MainHead on drag"
+    );
+
+    // Click `+` on Str (row 0) then Confirm (`BtnAttribPointModifyOK`) on the moved F3 and assert C2sPlayerAddProperty arrives.
+    let (add_pt, ok_pt) = {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .unwrap();
+        let add_id = f3.tree.find("AddAttrBtns").unwrap();
+        let add_rect = f3.tree.widget(add_id).unwrap().absolute;
+        let ok_id = f3.tree.find("BtnAttribPointModifyOK").unwrap();
+        let ok_rect = f3.tree.widget(ok_id).unwrap().absolute;
+        (
+            (add_rect.center().x, add_rect.center().y),
+            (ok_rect.center().x, ok_rect.center().y),
+        )
+    };
+    click_point(&mut host, add_pt.0, add_pt.1, &mut now_ms, &metrics);
+    click_point(&mut host, ok_pt.0, ok_pt.1, &mut now_ms, &metrics);
+    assert!(
+        wait_for_c2s(&mut host, &c2s_rx, &mut now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::PlayerAddProperty(_)
+        ))
+        .is_some(),
+        "F3 AttributePad + and OK must emit C2sPlayerAddProperty"
+    );
+    click_widget(
+        &mut host,
+        LEGACY_F3_FRAME_HASH,
+        "BtnClose",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_F3_FRAME_HASH),
+        "F3 BtnClose must close 0x7a35dec6"
+    );
+
+    // 2. F4 Inventory (0x4b7593bb + 0x0fd2045a + 0x6c932e86 + 0xb0809fc5):
+    // verify bindings, item sprites, move, ext bag overlay isolation, legacy modals, and screenshot 08.
+    now_ms += 10;
+    let f4_res = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::F4,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(f4_res.opened, Some(LEGACY_F4_INVENTORY_HASH));
+    {
+        let draw = host.draw_list(now_ms, &metrics);
+        let keys = host.collect_active_sprite_keys(&draw);
+        assert!(
+            keys.iter().filter(|&&k| k != SpriteKey::SOLID).count() >= 4,
+            "legacy F4 must render chrome + item .spr quads"
+        );
+        for &k in &keys {
+            if k != SpriteKey::SOLID {
+                assert!(
+                    source.borrow_mut().frame(k).is_some(),
+                    "legacy F4 missing sprite {k:?}"
+                );
+            }
+        }
+        if let Some(context) = &gpu {
+            let (_loaded, missing) = render_host_to_png(
+                context,
+                &host,
+                &mut source,
+                &fonts,
+                &metrics,
+                &out_dir.join("08_f4_inventory.png"),
+            );
+            assert_eq!(
+                missing, 0,
+                "08_f4_inventory.png had {missing} missing quads"
+            );
+        }
+    }
+
+    let (cell_0_0, cell_1_0, cell_2_1) = {
+        let f4 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F4_INVENTORY_HASH)
+            .unwrap();
+        let grid_id = f4.tree.find("ItemBox").expect("ItemBox");
+        let grid_rect = f4.tree.widget(grid_id).unwrap().absolute;
+        (
+            (grid_rect.x + 19, grid_rect.y + 19),
+            (grid_rect.x + 41 + 19, grid_rect.y + 19),
+            (grid_rect.x + 2 * 41 + 19, grid_rect.y + 41 + 19),
+        )
+    };
+    drag_points(&mut host, cell_0_0, cell_2_1, &mut now_ms, &metrics);
+    assert!(
+        wait_for_c2s(&mut host, &c2s_rx, &mut now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::PlayerMoveItem(_)
+        ))
+        .is_some(),
+        "F4 drag across ItemBox cells must emit C2sPlayerMoveItem"
+    );
+    click_widget(
+        &mut host,
+        LEGACY_F4_INVENTORY_HASH,
+        "BtnExBag",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_F4_EXT_BAG_HASH),
+        "BtnExBag must open 0x0fd2045a extension bag"
+    );
+    {
+        let draw_ext = host.draw_list(now_ms, &metrics);
+        let weight_count = draw_ext
+            .texts()
+            .filter(|t| t.text.as_ref() == "2/60")
+            .count();
+        assert_eq!(
+            weight_count, 1,
+            "TxtWeight must only draw on primary 0x4b7593bb, not on extension bag 0x0fd2045a"
+        );
+        assert!(
+            !draw_ext.texts().any(|t| t.text.starts_with("Free:")),
+            "extension bag must not emit synthetic Free: label"
+        );
+    }
+
+    // Legacy F4 sort prompt (0x6c932e86): Cancel emits 0 packets; Confirm closes and emits C2sPlayerMoveItem.
+    while c2s_rx.try_recv().is_ok() {}
+    feed_world_s2c(
+        &mut host,
+        &ServerPacket::ItemMoved(S2cItemMoved::new(5002, ItemGridCoord::new(ROOM_BAG, 2, 1))),
+    );
+    click_widget(
+        &mut host,
+        LEGACY_F4_INVENTORY_HASH,
+        "SortOutItem",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_PROMPT_HASH),
+        "SortOutItem must open legacy prompt modal 0x6c932e86"
+    );
+    {
+        let draw_prompt = host.draw_list(now_ms, &metrics);
+        for k in host.collect_active_sprite_keys(&draw_prompt) {
+            if k != SpriteKey::SOLID {
+                assert!(
+                    source.borrow_mut().frame(k).is_some(),
+                    "0x6c932e86 missing sprite {k:?}"
+                );
+            }
+        }
+    }
+    click_widget(
+        &mut host,
+        LEGACY_PROMPT_HASH,
+        "SecondBtn",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_PROMPT_HASH),
+        "0x6c932e86 SecondBtn must close sort prompt"
+    );
+    assert!(c2s_rx.try_recv().is_err(), "Cancel must emit 0 packets");
+
+    click_widget(
+        &mut host,
+        LEGACY_F4_INVENTORY_HASH,
+        "SortOutItem",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_PROMPT_HASH));
+    click_widget(
+        &mut host,
+        LEGACY_PROMPT_HASH,
+        "FirstBtn",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_PROMPT_HASH),
+        "0x6c932e86 FirstBtn must close sort prompt"
+    );
+    assert!(
+        wait_for_c2s(&mut host, &c2s_rx, &mut now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::PlayerMoveItem(_)
+        ))
+        .is_some(),
+        "0x6c932e86 FirstBtn must start bag sort and emit C2sPlayerMoveItem"
+    );
+    feed_world_s2c(
+        &mut host,
+        &ServerPacket::ItemMoved(S2cItemMoved::new(5002, ItemGridCoord::new(ROOM_BAG, 0, 0))),
+    );
+    now_ms += 16;
+    host.tick(now_ms);
+    assert!(
+        !host.world_session_mut().unwrap().is_bag_sort_active(),
+        "bag sort must finish after authoritative S2cItemMoved"
+    );
+
+    // Legacy F4 lock selector (0xb0809fc5): when protection is enabled, BtnLock opens 0xb0809fc5.
+    {
+        let session = host.world_session_mut().unwrap();
+        assert!(session.feed_network_frame(&[0x32, 0x2b, 0x00, 0x00, 0x01, 0x00]));
+    }
+    now_ms += 16;
+    host.tick(now_ms);
+    click_widget(
+        &mut host,
+        LEGACY_F4_INVENTORY_HASH,
+        "BtnLock",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_F4_LOCK_OP_HASH),
+        "BtnLock with protection enabled must open 0xb0809fc5"
+    );
+    {
+        let draw_lock = host.draw_list(now_ms, &metrics);
+        assert!(
+            draw_lock
+                .texts()
+                .any(|t| t.text.as_ref() == "Protection on"),
+            "0xb0809fc5 ShowInfo must render Protection on"
+        );
+        for k in host.collect_active_sprite_keys(&draw_lock) {
+            if k != SpriteKey::SOLID {
+                assert!(
+                    source.borrow_mut().frame(k).is_some(),
+                    "0xb0809fc5 missing sprite {k:?}"
+                );
+            }
+        }
+    }
+    click_widget(
+        &mut host,
+        LEGACY_F4_LOCK_OP_HASH,
+        "BtnUnlock",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_F4_LOCK_OP_HASH),
+        "0xb0809fc5 BtnUnlock must close selector modal"
+    );
+    assert!(
+        host.shell().screens().iter().any(|s| s.hash == 0x4A58_3526),
+        "0xb0809fc5 BtnUnlock must open F4_PROTECTION_MODAL_HASH"
+    );
+    now_ms += 10;
+    let _ = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::Escape,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    click_widget(
+        &mut host,
+        LEGACY_F4_INVENTORY_HASH,
+        "BtnLock",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_F4_LOCK_OP_HASH));
+    click_widget(
+        &mut host,
+        LEGACY_F4_LOCK_OP_HASH,
+        "BtnClose",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_F4_LOCK_OP_HASH),
+        "0xb0809fc5 BtnClose must close selector modal"
+    );
+
+    click_widget(
+        &mut host,
+        LEGACY_F4_INVENTORY_HASH,
+        "CloseBtn",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_F4_INVENTORY_HASH),
+        "F4 CloseBtn must close 0x4b7593bb"
+    );
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_F4_EXT_BAG_HASH),
+        "F4 CloseBtn must also close extension bag 0x0fd2045a"
+    );
+
+    // 2b. Legacy F4 <-> Shop & F4 <-> Storage seams.
+    while c2s_rx.try_recv().is_ok() {}
+    feed_world_s2c(
+        &mut host,
+        &ServerPacket::OpenSaleSync(S2cOpenSaleSync {
+            shop_id: 0,
+            price_rate: 100,
+        }),
+    );
+    now_ms += 16;
+    host.tick(now_ms);
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_F4_INVENTORY_HASH),
+        "Shop sync must open legacy F4 0x4b7593bb"
+    );
+    // Switch Shop to Sell mode by clicking "SELL" on the shop panel.
+    let sell_btn = {
+        let draw = host.draw_list(now_ms, &metrics);
+        let pos = draw
+            .texts()
+            .find(|t| t.text.as_ref() == "SELL")
+            .map(|t| t.rect.center())
+            .expect("Shop SELL button");
+        pos
+    };
+    click_point(&mut host, sell_btn.x, sell_btn.y, &mut now_ms, &metrics);
+    // Right-click on consumable item 5003 at (1, 0) in Sell mode must be suppressed (0 C2sUseItem).
+    now_ms += 10;
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (cell_1_0.0 as f64, cell_1_0.1 as f64),
+            logical: (cell_1_0.0 as f32, cell_1_0.1 as f32),
+        },
+        now_ms,
+        &metrics,
+    );
+    now_ms += 10;
+    let _ = host.handle_input(
+        &InputEvent::MouseDown {
+            button: AppMouseButton::Right,
+            logical: (cell_1_0.0 as f32, cell_1_0.1 as f32),
+        },
+        now_ms,
+        &metrics,
+    );
+    now_ms += 10;
+    let _ = host.handle_input(
+        &InputEvent::MouseUp {
+            button: AppMouseButton::Right,
+            logical: (cell_1_0.0 as f32, cell_1_0.1 as f32),
+        },
+        now_ms,
+        &metrics,
+    );
+    now_ms += 16;
+    host.tick(now_ms);
+    while let Ok(pkt) = c2s_rx.try_recv() {
+        assert!(
+            !matches!(pkt, ClientPacket::UseItem(_)),
+            "Right-clicking F4 ItemBox in Shop Sell mode must NOT emit C2sUseItem: {pkt:?}"
+        );
+    }
+    // Left-click on item 5003 at (1, 0) in Sell mode must open SHOP_SELL_MODAL_HASH (0x4A58_3522).
+    click_point(&mut host, cell_1_0.0, cell_1_0.1, &mut now_ms, &metrics);
+    assert!(
+        host.shell().screens().iter().any(|s| s.hash == 0x4A58_3522),
+        "Left-clicking legacy F4 ItemBox in Shop Sell mode must open SHOP_SELL_MODAL_HASH"
+    );
+    now_ms += 10;
+    let _ = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::Escape,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    click_widget(
+        &mut host,
+        LEGACY_F4_INVENTORY_HASH,
+        "CloseBtn",
+        &mut now_ms,
+        &metrics,
+    );
+
+    // Storage seam: open Storage + legacy F4, drag item 5003 from (1, 0) to storage (0, 0).
+    while c2s_rx.try_recv().is_ok() {}
+    feed_world_s2c(
+        &mut host,
+        &ServerPacket::OpenStoreBoxSync(S2cOpenStoreBoxSync { box_state: 0x0002 }),
+    );
+    now_ms += 16;
+    host.tick(now_ms);
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_F4_INVENTORY_HASH),
+        "Storage sync must open legacy F4 0x4b7593bb"
+    );
+    let storage_cell_0_0 = {
+        let storage_root = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == 0x4A58_3515)
+            .map(|s| s.tree.widget(s.root).unwrap().absolute)
+            .expect("Storage panel open");
+        (storage_root.x + 22 + 28, storage_root.y + 66 + 14)
+    };
+    drag_points(&mut host, cell_1_0, storage_cell_0_0, &mut now_ms, &metrics);
+    let storage_pkt = wait_for_c2s(&mut host, &c2s_rx, &mut now_ms, |pkt| {
+        matches!(pkt, ClientPacket::PlayerMoveItem(_))
+    })
+    .expect("Dragging legacy F4 ItemBox to Storage must emit C2sPlayerMoveItem");
+    if let ClientPacket::PlayerMoveItem(mv) = storage_pkt {
+        assert_eq!(mv.from.room, ROOM_BAG);
+        assert_eq!(mv.to.room, ROOM_STORAGE);
+    }
+    // Close Storage & F4 cleanly before F5 test.
+    while host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == 0x4A58_3515 || s.hash == LEGACY_F4_INVENTORY_HASH)
+    {
+        now_ms += 10;
+        let _ = host.handle_input(
+            &InputEvent::KeyDown {
+                code: AppKeyCode::Escape,
+                is_repeat: false,
+            },
+            now_ms,
+            &metrics,
+        );
+    }
+
+    // 3. F5 Skills (0xc6f24499 + route 2 0xfe3e39f6 + 0xedd10ced) & QuickBar (0xf6ac8088).
+    now_ms += 10;
+    let f5_res = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::F5,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(f5_res.opened, Some(LEGACY_F5_FRAME_HASH));
+
+    let skill_box_center = {
+        let f5 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+            .expect("legacy F5 open");
+        let jump_id = f5.tree.find("SkillBox_Jump").expect("SkillBox_Jump");
+        let jump_w = f5.tree.widget(jump_id).unwrap();
+        assert_eq!(
+            jump_w.props.get_i32("SkillId"),
+            Some(20),
+            "SkillBox_Jump must inherit SkillId=20 from 0xedd10ced"
+        );
+        let draw = host.draw_list(now_ms, &metrics);
+        let keys = host.collect_active_sprite_keys(&draw);
+        assert!(
+            keys.iter().filter(|&&k| k != SpriteKey::SOLID).count() >= 5,
+            "legacy F5 must render chrome + real .spr skill icons"
+        );
+        for &k in &keys {
+            if k != SpriteKey::SOLID {
+                assert!(
+                    source.borrow_mut().frame(k).is_some(),
+                    "legacy F5 missing sprite {k:?}"
+                );
+            }
+        }
+        if let Some(context) = &gpu {
+            let (_loaded, missing) = render_host_to_png(
+                context,
+                &host,
+                &mut source,
+                &fonts,
+                &metrics,
+                &out_dir.join("09_f5_skills.png"),
+            );
+            assert_eq!(missing, 0, "09_f5_skills.png had {missing} missing quads");
+        }
+        let target_box = f5
+            .tree
+            .arena()
+            .iter()
+            .find(|w| {
+                w.name.starts_with("SkillBox_")
+                    && !w.flags.contains(WidgetFlags::HIDDEN)
+                    && w.props.get_i32("SkillId") == Some(20)
+            })
+            .unwrap();
+        (
+            target_box.absolute.center().x,
+            target_box.absolute.center().y,
+        )
+    };
+
+    let qb_slot0 = {
+        let qb = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_QUICKBAR_HASH)
+            .expect("QuickBar open");
+        let box0_id = qb.tree.find("MainBox_0").expect("MainBox_0");
+        let box0_rect = qb.tree.widget(box0_id).unwrap().absolute;
+        (box0_rect.center().x, box0_rect.center().y)
+    };
+
+    drag_points(&mut host, skill_box_center, qb_slot0, &mut now_ms, &metrics);
+    assert!(
+        wait_for_c2s(&mut host, &c2s_rx, &mut now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::SetQuickBar(_)
+        ))
+        .is_some(),
+        "Dragging F5 SkillBox to QuickBar slot 0 must emit C2sSetQuickBar"
+    );
+
+    // Live F5 route update while F5 is open (route 2 -> route 3) refreshes open SkillBox_ IDs;
+    // also verify unlearned SkillBox without learning_details does not open F5_INFO_HASH.
+    let route3_skills: Vec<u16> = host
+        .world_session_mut()
+        .unwrap()
+        .sim
+        .world
+        .skills
+        .branch_skill_ids(3)
+        .expect("route 3 skills")
+        .to_vec();
+    feed_world_s2c(
+        &mut host,
+        &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+            player_id: 1001,
+            sex: u8::from(RoleSex::Male),
+            figure: 1,
+            level: 60,
+            camp: 3,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 12_345,
+            exp_high: 0,
+            stat_15: 50,
+            stat_17: 40,
+            stat_19: 40,
+            stat_1b: 25,
+            stat_1d: 20,
+            field_1f: 20,
+            life: 1500,
+            field_27: 1500,
+            mana: 800,
+            field_2f: 800,
+            attr_11_raw: 0,
+            field_33: 0,
+            map_x: 0,
+            map_y: 0,
+            state_flags: 0x0001,
+            bag_silver: 123_456,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "ThanhLong".to_string(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        })),
+    );
+    now_ms += 16;
+    host.tick(now_ms);
+    {
+        let f5 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+            .expect("legacy F5 remains open on route change");
+        let open_ids: Vec<u16> = f5
+            .tree
+            .arena()
+            .iter()
+            .filter(|w| w.name.starts_with("SkillBox_") && !w.flags.contains(WidgetFlags::HIDDEN))
+            .filter_map(|w| {
+                w.props
+                    .get_i32("SkillId")
+                    .and_then(|v| u16::try_from(v).ok())
+            })
+            .collect();
+        assert!(
+            route3_skills.iter().all(|id| open_ids.contains(id)),
+            "Live F5 route change to route 3 must refresh open SkillBox_ IDs ({open_ids:?})"
+        );
+    }
+
+    click_widget(
+        &mut host,
+        LEGACY_F5_FRAME_HASH,
+        "BtnClose",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_F5_FRAME_HASH),
+        "F5 BtnClose must close 0xc6f24499"
+    );
+
+    // 4. QuickBar screenshot 10 & page cycling.
+    {
+        let draw = host.draw_list(now_ms, &metrics);
+        let keys = host.collect_active_sprite_keys(&draw);
+        for &k in &keys {
+            if k != SpriteKey::SOLID {
+                assert!(
+                    source.borrow_mut().frame(k).is_some(),
+                    "legacy QuickBar missing sprite {k:?}"
+                );
+            }
+        }
+        if let Some(context) = &gpu {
+            let (_loaded, missing) = render_host_to_png(
+                context,
+                &host,
+                &mut source,
+                &fonts,
+                &metrics,
+                &out_dir.join("10_quickbar.png"),
+            );
+            assert_eq!(missing, 0, "10_quickbar.png had {missing} missing quads");
+        }
+    }
+    click_widget(
+        &mut host,
+        LEGACY_QUICKBAR_HASH,
+        "BtnMainNextPage",
+        &mut now_ms,
+        &metrics,
+    );
+    let draw_page2 = host.draw_list(now_ms, &metrics);
+    assert!(
+        draw_page2.texts().any(|t| t.text.as_ref() == "2"),
+        "QuickBar BtnMainNextPage must advance page indicator to 2"
+    );
+    click_widget(
+        &mut host,
+        LEGACY_QUICKBAR_HASH,
+        "BtnMainPrePage",
+        &mut now_ms,
+        &metrics,
+    );
+    let draw_page1 = host.draw_list(now_ms, &metrics);
+    assert!(
+        draw_page1.texts().any(|t| t.text.as_ref() == "1"),
+        "QuickBar BtnMainPrePage must return page indicator to 1"
+    );
+
+    host.disconnect_active_sessions();
 }

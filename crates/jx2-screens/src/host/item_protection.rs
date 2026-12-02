@@ -228,6 +228,21 @@ pub(crate) fn close_f4_protection_modal(
     shell.close(id).is_some()
 }
 
+pub(crate) fn close_f4_protection_ui(
+    shell: &mut DawnUiShell,
+    ui: &mut F4ProtectionUiState,
+) -> bool {
+    let closed_modal = close_f4_protection_modal(shell, ui);
+    let closed_lock_op = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| s.hash == jx2_ui::LEGACY_F4_LOCK_OP_HASH)
+        .map(|s| s.id)
+        .is_some_and(|id| shell.close(id).is_some());
+    closed_modal || closed_lock_op
+}
+
 pub(crate) fn sync_f4_protection_modal(
     shell: &mut DawnUiShell,
     ui: &mut F4ProtectionUiState,
@@ -236,7 +251,7 @@ pub(crate) fn sync_f4_protection_modal(
 ) {
     let epoch = session.item_session_epoch();
     if epoch != ui.seen_item_epoch || owner_dw_id != ui.seen_owner_dw_id {
-        let _ = close_f4_protection_modal(shell, ui);
+        let _ = close_f4_protection_ui(shell, ui);
         ui.seen_item_epoch = epoch;
         ui.seen_owner_dw_id = owner_dw_id;
     }

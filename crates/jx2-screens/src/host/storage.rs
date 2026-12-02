@@ -7,10 +7,9 @@ use jx2_item::{
     split_copper, EquipRequirements, InventoryLocation, MAX_SILVER_COPPER, ROOM_BAG, ROOM_STORAGE,
 };
 use jx2_ui::render::append_solid_box;
-use jx2_ui::widgets::{matrix_spec, MatrixGeometry};
 use jx2_ui::{
     parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RectI, UiTextCmd,
-    WidgetFlags, WidgetId, F4_INVENTORY_HASH,
+    WidgetId,
 };
 
 use crate::role_select::{
@@ -880,27 +879,6 @@ fn topmost_screen_with_hash(shell: &DawnUiShell, cursor: PointI, hash: u32) -> O
     None
 }
 
-pub(crate) fn f4_bag_cell_at(shell: &DawnUiShell, cursor: PointI) -> Option<(u8, u8)> {
-    let f4 = topmost_screen_with_hash(shell, cursor, F4_INVENTORY_HASH)?;
-    let grid_id = f4.tree.find("ItemGrid")?;
-    let grid = f4.tree.widget(grid_id)?;
-    if grid.flags.contains(WidgetFlags::HIDDEN) {
-        return None;
-    }
-    let spec = matrix_spec(grid)?;
-    let geometry = MatrixGeometry::new(grid.absolute, &spec)?;
-    for y in 0..spec.v_units {
-        for x in 0..spec.h_units {
-            if let Some(rect) = geometry.slot_rect(x, y) {
-                if rect.intersect(&grid.clip).contains(cursor) {
-                    return Some((x as u8, y as u8));
-                }
-            }
-        }
-    }
-    None
-}
-
 pub(crate) fn storage_cell_at(shell: &DawnUiShell, cursor: PointI) -> Option<(u8, u8)> {
     let screen = topmost_screen_with_hash(shell, cursor, STORAGE_PANEL_HASH)?;
     let (root, panel_clip) = panel_clip_rect(screen, shell.viewport())?;
@@ -1166,6 +1144,7 @@ mod tests {
 
     #[test]
     fn f4_and_storage_cell_hit_testing_rejects_occluding_topmost_screen() {
+        use jx2_ui::{f4_bag_cell_at, F4_INVENTORY_HASH};
         let mut shell = test_shell_with_overlay();
         assert!(shell.open(F4_INVENTORY_HASH));
         assert!(shell.open(STORAGE_PANEL_HASH));

@@ -4,7 +4,9 @@ pub mod skill_level;
 pub mod skill_state_title;
 
 pub use missile_def::{MissileDef, MissileResDef, MissileTable};
-pub use skill_def::{SkillCombatRow, SkillDef, SkillTable};
+pub use skill_def::{
+    SkillCombatRow, SkillDef, SkillTable, COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES,
+};
 pub use skill_level::{
     eval_link, resolve_level_from_script, CurveKind, CurvePoint, MagicFactorEntry, SkillLevelData,
 };

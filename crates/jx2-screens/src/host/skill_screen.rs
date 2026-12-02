@@ -4,11 +4,23 @@ use jx2_app::GameSession;
 use jx2_ui::render::append_solid_box;
 use jx2_ui::{
     parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, QuickBarHudModel,
-    RectI, ScreenId, UiTextCmd, WidgetFlags, WidgetId,
+    RawValue, RectI, ScreenId, SpriteKey, UiQuad, UiTextCmd, WidgetFlags, WidgetId, WndClass,
 };
 
 pub(crate) const F5_SKILLS_HASH: u32 = 0x4A58_3505;
 pub(crate) const F5_INFO_HASH: u32 = 0x4A58_3524;
+
+pub const LEGACY_F5_FRAME_HASH: u32 = 0xc6f2_4499;
+pub(crate) const LEGACY_F5_NO_ROUTE_HASH: u32 = 0xdb79_3830;
+pub const LEGACY_QUICKBAR_HASH: u32 = 0xf6ac_8088;
+
+pub(crate) const SCRIPT_F5_CLOSE: &str = "SkillF5Close()";
+pub(crate) const SCRIPT_QB_PREV_PAGE: &str = "QuickBarPrevPage()";
+pub(crate) const SCRIPT_QB_NEXT_PAGE: &str = "QuickBarNextPage()";
+
+pub(crate) const fn is_f5_skills_hash(hash: u32) -> bool {
+    matches!(hash, F5_SKILLS_HASH | LEGACY_F5_FRAME_HASH)
+}
 
 const MAX_VISIBLE_ROWS: usize = 8;
 const HUD_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 0);
@@ -48,6 +60,289 @@ pub(crate) fn skill_info_layout() -> LayoutDoc {
     parse_layout(F5_INFO_INI, F5_INFO_HASH)
 }
 
+fn find_section_ci(doc: &LayoutDoc, name: &str) -> Option<usize> {
+    doc.sections
+        .iter()
+        .position(|s| s.name.eq_ignore_ascii_case(name))
+}
+
+fn reparent_unlinked_in_doc(doc: &mut LayoutDoc, target: usize) {
+    for (idx, sec) in doc.sections.iter_mut().enumerate() {
+        if idx == target || sec.parent_index.is_some() {
+            continue;
+        }
+        sec.parent_index = Some(target);
+        sec.implicit_parent = false;
+    }
+}
+
+/// Composes the legacy F5 frame (`0xc6f24499`) with the active route skill tree and jump skill (`0xedd10ced`).
+pub(crate) fn compose_legacy_f5_layout(
+    frame: &LayoutDoc,
+    pad: &LayoutDoc,
+    jump: Option<&LayoutDoc>,
+) -> LayoutDoc {
+    let mut doc = frame.clone();
+    doc.hash = LEGACY_F5_FRAME_HASH;
+    let Some(frame_head) = find_section_ci(&doc, "MainHead").or(doc.root) else {
+        return doc;
+    };
+    reparent_unlinked_in_doc(&mut doc, frame_head);
+
+    let jump_skill_sec =
+        jump.and_then(|j| find_section_ci(j, "SkillBox_Jump").map(|i| &j.sections[i]));
+    let offset = doc.sections.len();
+    let pad_main_local = find_section_ci(pad, "Main").or(pad.root);
+    let mut pad_main_in_doc = None;
+    let mut pad_main0_in_doc = None;
+    let mut jump_found_in_pad = false;
+
+    for (i, sec) in pad.sections.iter().enumerate() {
+        let mut cloned = sec.clone();
+        if Some(i) == pad_main_local {
+            cloned.parent_index = Some(frame_head);
+            cloned.implicit_parent = false;
+            pad_main_in_doc = Some(offset + i);
+        } else if let Some(parent_idx) = cloned.parent_index {
+            cloned.parent_index = Some(offset + parent_idx);
+        } else {
+            cloned.parent_index = pad_main_local.map(|m| offset + m);
+        }
+
+        if cloned.name.eq_ignore_ascii_case("Main0") {
+            pad_main0_in_doc = Some(offset + i);
+        }
+        if cloned.name.eq_ignore_ascii_case("SkillBox_Jump") {
+            jump_found_in_pad = true;
+            if let Some(jsec) = jump_skill_sec {
+                for entry in jsec.explicit.iter() {
+                    let missing = cloned
+                        .explicit
+                        .get_bytes(&entry.key)
+                        .is_none_or(|v| v.iter().all(|b| b.is_ascii_whitespace()));
+                    if missing && !entry.key.eq_ignore_ascii_case("._Parent") {
+                        cloned
+                            .explicit
+                            .insert(entry.key.clone(), entry.value.clone());
+                        if let Some(resolved) = cloned.resolved.as_mut() {
+                            resolved.insert(entry.key.clone(), entry.value.clone());
+                        }
+                    }
+                }
+            }
+        }
+        doc.sections.push(cloned);
+    }
+
+    if !jump_found_in_pad {
+        if let Some(jsec) = jump_skill_sec {
+            let mut cloned = jsec.clone();
+            cloned.parent_index = Some(pad_main0_in_doc.or(pad_main_in_doc).unwrap_or(frame_head));
+            cloned.implicit_parent = false;
+            doc.sections.push(cloned);
+        }
+    }
+
+    doc.root = Some(frame_head);
+    doc
+}
+
+/// Normalizes a legacy QuickBar (`0xf6ac8088`) layout document.
+pub(crate) fn prepare_legacy_quickbar_layout(layout: &LayoutDoc) -> LayoutDoc {
+    let mut doc = layout.clone();
+    doc.hash = LEGACY_QUICKBAR_HASH;
+    if let Some(main_idx) = find_section_ci(&doc, "Main").or(doc.root) {
+        reparent_unlinked_in_doc(&mut doc, main_idx);
+        doc.root = Some(main_idx);
+    }
+    doc
+}
+
+fn set_widget_class_and_script(
+    screen: &mut OpenScreen,
+    name: &str,
+    class: WndClass,
+    script: Option<&str>,
+) {
+    let Some(id) = screen.tree.find(name) else {
+        return;
+    };
+    let Some(w) = screen.tree.widget_mut(id) else {
+        return;
+    };
+    w.class = class;
+    let interactive = matches!(
+        w.class,
+        WndClass::WndButton
+            | WndClass::WndLabeledBtn
+            | WndClass::WndLabeledButton
+            | WndClass::WndPureTextBtn
+            | WndClass::WndHelpButton
+            | WndClass::WndObjectBox
+    );
+    w.flags.set(WidgetFlags::INTERACTIVE, interactive);
+    if matches!(
+        w.class,
+        WndClass::WndButton | WndClass::WndLabeledBtn | WndClass::WndLabeledButton
+    ) && w.props.get_i32("Up").is_none()
+    {
+        w.props.insert("Up", RawValue::text("0"));
+    }
+    if let Some(s) = script {
+        w.props.insert("Script", RawValue::text(s));
+    }
+}
+
+fn hide_widget_by_name(screen: &mut OpenScreen, name: &str) {
+    if let Some(id) = screen.tree.find(name) {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.flags.insert(WidgetFlags::HIDDEN);
+            w.flags.remove(WidgetFlags::INTERACTIVE);
+        }
+    }
+}
+
+fn strip_missing_sprites(screen: &mut OpenScreen, mut sprite_exists: impl FnMut(u32) -> bool) {
+    let missing: Vec<(WidgetId, bool)> = screen
+        .tree
+        .arena()
+        .iter()
+        .filter_map(|w| {
+            let path = w.props.get_bytes("Image")?;
+            if path.is_empty() {
+                return None;
+            }
+            let hash = jx2_vfs::hash_bytes(path);
+            (!sprite_exists(hash)).then(|| (w.id, screen.tree.children(w.id).next().is_none()))
+        })
+        .collect();
+    for (id, is_leaf) in missing {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.props.insert("Image", RawValue::text(""));
+            if is_leaf {
+                w.flags.insert(WidgetFlags::HIDDEN);
+                w.flags.remove(WidgetFlags::INTERACTIVE);
+            }
+        }
+    }
+}
+
+/// Binds native widget classes, scripts, and missing-`.spr` guards on the legacy F5 skill screen.
+pub(crate) fn bind_legacy_f5_widgets(
+    screen: &mut OpenScreen,
+    sprite_exists: impl FnMut(u32) -> bool,
+) {
+    if screen.hash != LEGACY_F5_FRAME_HASH {
+        return;
+    }
+    set_widget_class_and_script(
+        screen,
+        "BtnClose",
+        WndClass::WndButton,
+        Some(SCRIPT_F5_CLOSE),
+    );
+    set_widget_class_and_script(screen, "BtnHelp", WndClass::WndButton, None);
+    if let Some(id) = screen.tree.find("BtnHelp") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.flags.insert(WidgetFlags::DISABLED);
+        }
+    }
+    for i in 0..=3 {
+        let name = format!("BtnInfoPad_{i}");
+        set_widget_class_and_script(screen, &name, WndClass::WndLabeledBtn, None);
+        if i == 0 {
+            if let Some(id) = screen.tree.find(&name) {
+                screen.set_button_checked(id, true);
+            }
+        } else if let Some(id) = screen.tree.find(&name) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.insert(WidgetFlags::DISABLED);
+            }
+        }
+    }
+    set_widget_class_and_script(screen, "BGBtn_11", WndClass::WndButton, None);
+
+    let skill_box_ids: Vec<WidgetId> = screen
+        .tree
+        .arena()
+        .iter()
+        .filter(|w| w.name.starts_with("SkillBox_"))
+        .map(|w| w.id)
+        .collect();
+    for id in skill_box_ids {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.class = WndClass::WndObjectBox;
+            w.flags.insert(WidgetFlags::INTERACTIVE);
+            w.flags.remove(WidgetFlags::DUMMY);
+        }
+    }
+
+    for template in [
+        "LearnSkillBtn",
+        "UseLevelCtrlBtn",
+        "UseLevelLabelBtn",
+        "Book",
+    ] {
+        hide_widget_by_name(screen, template);
+    }
+
+    strip_missing_sprites(screen, sprite_exists);
+}
+
+/// Binds native widget classes, scripts, and collapsed sub-bar visibility on the legacy QuickBar (`0xf6ac8088`).
+pub(crate) fn bind_legacy_quickbar_widgets(
+    screen: &mut OpenScreen,
+    sprite_exists: impl FnMut(u32) -> bool,
+) {
+    if screen.hash != LEGACY_QUICKBAR_HASH {
+        return;
+    }
+    if let Some(main_id) = screen.tree.find("Main").or(Some(screen.root)) {
+        if let Some(w) = screen.tree.widget_mut(main_id) {
+            w.flags.remove(WidgetFlags::DUMMY);
+            w.flags.insert(WidgetFlags::INTERACTIVE);
+        }
+    }
+    set_widget_class_and_script(
+        screen,
+        "BtnMainPrePage",
+        WndClass::WndButton,
+        Some(SCRIPT_QB_PREV_PAGE),
+    );
+    set_widget_class_and_script(
+        screen,
+        "BtnMainNextPage",
+        WndClass::WndButton,
+        Some(SCRIPT_QB_NEXT_PAGE),
+    );
+    set_widget_class_and_script(screen, "BtnMainExpand", WndClass::WndButton, None);
+    if let Some(id) = screen.tree.find("BtnMainExpand") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.flags.insert(WidgetFlags::DISABLED);
+        }
+    }
+
+    for hidden in [
+        "SubBar",
+        "SubBarImg",
+        "BarPageNum",
+        "BarBox_0",
+        "BarSpecialNum_0",
+        "BarLock",
+        "BarUnlock",
+        "BtnClose",
+        "BtnHelp",
+        "BtnMainPand",
+        "MainBox_0",
+        "ShortKeyNum_0",
+        "SpecialNum_0",
+    ] {
+        hide_widget_by_name(screen, hidden);
+    }
+
+    strip_missing_sprites(screen, sprite_exists);
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PendingSkillDrag {
     pub screen_id: ScreenId,
@@ -61,6 +356,8 @@ pub(crate) struct SkillUiState {
     pub scroll_offset: usize,
     pub pending_drag: Option<PendingSkillDrag>,
     pub info_target: Option<(u32, u16)>,
+    pub quickbar_page: u8,
+    pub active_f5_route: Option<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -185,9 +482,86 @@ pub(crate) fn quickbar_slot_at(viewport: (i32, i32), pos: PointI) -> Option<u8> 
         .map(|col| col as u8)
 }
 
+pub(crate) fn legacy_quickbar_slot_rects(
+    screen: &OpenScreen,
+    viewport: (i32, i32),
+) -> Option<[RectI; 8]> {
+    if screen.hash != LEGACY_QUICKBAR_HASH {
+        return None;
+    }
+    let main_w = screen.tree.widget(screen.root)?;
+    if main_w.flags.contains(WidgetFlags::HIDDEN) {
+        return None;
+    }
+    let _ = viewport;
+    let interval_x = main_w.props.get_i32("BoxIntervalX").unwrap_or(42);
+    let base = screen
+        .tree
+        .find("MainBox_0")
+        .and_then(|id| screen.tree.widget(id))
+        .map(|w| {
+            RectI::new(
+                w.absolute.x,
+                w.absolute.y,
+                w.absolute.width.max(36),
+                w.absolute.height.max(36),
+            )
+        })
+        .unwrap_or_else(|| RectI::new(main_w.absolute.x + 50, main_w.absolute.y + 4, 36, 36));
+    Some(std::array::from_fn(|col| {
+        RectI::new(
+            base.x + (col as i32) * interval_x,
+            base.y,
+            base.width,
+            base.height,
+        )
+    }))
+}
+
+pub(crate) fn legacy_quickbar_slot_at(shell: &DawnUiShell, pos: PointI) -> Option<u8> {
+    let viewport = shell.viewport();
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let screen = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| s.hash == LEGACY_QUICKBAR_HASH && shell.accepts_input(s.id))?;
+    let rects = legacy_quickbar_slot_rects(screen, viewport)?;
+    rects
+        .into_iter()
+        .position(|rect| {
+            let clipped = rect.intersect(&viewport_rect);
+            !clipped.is_empty() && clipped.contains(pos)
+        })
+        .map(|col| col as u8)
+}
+
 pub(crate) fn local_player_dw_id(session: &GameSession) -> Option<u32> {
     let key = session.sim.world.local_player?;
     session.sim.world.get(key).map(|entity| entity.dw_id)
+}
+
+fn legacy_f5_skill_boxes(
+    screen: &OpenScreen,
+    viewport_rect: RectI,
+) -> Vec<(WidgetId, u16, RectI, RectI)> {
+    screen
+        .tree
+        .arena()
+        .iter()
+        .filter_map(|w| {
+            if !w.name.starts_with("SkillBox_") || w.flags.contains(WidgetFlags::HIDDEN) {
+                return None;
+            }
+            let skill_id = w
+                .props
+                .get_i32("SkillId")
+                .and_then(|v| u16::try_from(v).ok())
+                .filter(|&id| id > 0)?;
+            let scissor = w.absolute.intersect(&w.clip).intersect(&viewport_rect);
+            (!scissor.is_empty()).then_some((w.id, skill_id, w.absolute, scissor))
+        })
+        .collect()
 }
 
 fn hit_f5_row(
@@ -220,6 +594,28 @@ pub(crate) fn hit_f5_skill_row(
     cursor: PointI,
     scroll_offset: usize,
 ) -> Option<(ScreenId, u16)> {
+    let top_screen = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|screen| screen.tree.hit_test(cursor).is_some())?;
+    if top_screen.hash == LEGACY_F5_FRAME_HASH && shell.accepts_input(top_screen.id) {
+        let viewport = shell.viewport();
+        let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+        return legacy_f5_skill_boxes(top_screen, viewport_rect)
+            .into_iter()
+            .find(|(_, skill_id, _, scissor)| {
+                scissor.contains(cursor)
+                    && session
+                        .sim
+                        .world
+                        .local_skills
+                        .base_level(*skill_id)
+                        .is_some()
+            })
+            .map(|(_, skill_id, _, _)| (top_screen.id, skill_id));
+    }
+
     let (id, row) = hit_f5_row(shell, session, cursor, scroll_offset)?;
     session
         .sim
@@ -236,6 +632,34 @@ pub(crate) fn hit_f5_info(
     cursor: PointI,
     scroll_offset: usize,
 ) -> Option<(ScreenId, u16)> {
+    let top_screen = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|screen| screen.tree.hit_test(cursor).is_some())?;
+    if top_screen.hash == LEGACY_F5_FRAME_HASH && shell.accepts_input(top_screen.id) {
+        let viewport = shell.viewport();
+        let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+        return legacy_f5_skill_boxes(top_screen, viewport_rect)
+            .into_iter()
+            .find(|(_, skill_id, _, scissor)| {
+                scissor.contains(cursor)
+                    && session
+                        .sim
+                        .world
+                        .local_skills
+                        .base_level(*skill_id)
+                        .is_none()
+                    && session
+                        .sim
+                        .world
+                        .skills
+                        .learning_details(*skill_id)
+                        .is_some()
+            })
+            .map(|(_, skill_id, _, _)| (top_screen.id, skill_id));
+    }
+
     let (screen_id, row) = hit_f5_row(shell, session, cursor, scroll_offset)?;
     row.info_rect
         .is_some_and(|r| r.intersect(&row.scissor).contains(cursor))
@@ -257,6 +681,63 @@ pub(crate) fn draw_f5_overlay(
     }
 
     let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    if screen.hash == LEGACY_F5_FRAME_HASH {
+        for (wid, skill_id, rect, scissor) in legacy_f5_skill_boxes(screen, viewport_rect) {
+            let learned_level = session.sim.world.local_skills.base_level(skill_id);
+            let icon_key = session
+                .sim
+                .world
+                .skills
+                .icon_path_bytes(skill_id)
+                .filter(|path| !path.is_empty())
+                .map(|path| SpriteKey::from_path_bytes(path, 0))
+                .unwrap_or(SpriteKey::SOLID);
+            if icon_key == SpriteKey::SOLID {
+                append_solid_box(
+                    part,
+                    wid,
+                    rect,
+                    [36, 42, 56, 200],
+                    [92, 102, 120, 255],
+                    scissor,
+                );
+            } else {
+                let tint = if learned_level.is_some() {
+                    [255, 255, 255, 255]
+                } else {
+                    [110, 110, 120, 210]
+                };
+                part.items.push(DrawItem::Quad(UiQuad {
+                    widget: wid,
+                    key: icon_key,
+                    dst: rect,
+                    tint,
+                    scissor,
+                    stretch: true,
+                    src: None,
+                }));
+                part.stats.quads += 1;
+            }
+            if let Some(level) = learned_level {
+                part.items.push(DrawItem::Text(UiTextCmd {
+                    widget: wid,
+                    text: Arc::from(level.to_string()),
+                    font: 11,
+                    color: [255, 232, 128],
+                    border: Some([0, 0, 0]),
+                    rect,
+                    h_align: 2,
+                    v_align: 2,
+                    multiline: false,
+                    row_space: 0,
+                    scissor,
+                }));
+                part.stats.texts += 1;
+            }
+        }
+        return;
+    }
+
     let panel_clip = root
         .absolute
         .intersect(&root.clip)
@@ -479,6 +960,144 @@ pub(crate) fn draw_quickbar_hud(viewport: (i32, i32), session: &GameSession) -> 
     }
 
     list
+}
+
+pub(crate) fn draw_legacy_quickbar_overlay(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    viewport: (i32, i32),
+    session: &GameSession,
+    page: u8,
+) {
+    let Some(rects) = legacy_quickbar_slot_rects(screen, viewport) else {
+        return;
+    };
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let clipped = rects.map(|rect| rect.intersect(&viewport_rect));
+    let views = session.quickbar_page_views(page);
+
+    for view in &views {
+        let Some(entry) = view.entry else {
+            continue;
+        };
+        if entry.entry_type == 0 {
+            continue;
+        }
+        let col = usize::from(view.col);
+        let Some(&rect) = rects.get(col) else {
+            continue;
+        };
+        let Some(&scissor) = clipped.get(col) else {
+            continue;
+        };
+        if scissor.is_empty() {
+            continue;
+        }
+        let icon_key = if entry.entry_type == 4 {
+            u16::try_from(entry.entry_id)
+                .ok()
+                .and_then(|skill_id| session.sim.world.skills.icon_path_bytes(skill_id))
+                .filter(|path| !path.is_empty())
+                .map(|path| SpriteKey::from_path_bytes(path, 0))
+                .unwrap_or(SpriteKey::SOLID)
+        } else {
+            SpriteKey::SOLID
+        };
+        if icon_key == SpriteKey::SOLID {
+            append_solid_box(
+                part,
+                screen.root,
+                rect,
+                [48, 58, 76, 210],
+                [120, 130, 150, 255],
+                scissor,
+            );
+            part.items.push(DrawItem::Text(UiTextCmd {
+                widget: screen.root,
+                text: Arc::from(entry.entry_id.to_string()),
+                font: 11,
+                color: [255, 255, 255],
+                border: Some([0, 0, 0]),
+                rect,
+                h_align: 1,
+                v_align: 1,
+                multiline: false,
+                row_space: 0,
+                scissor,
+            }));
+            part.stats.texts += 1;
+        } else {
+            part.items.push(DrawItem::Quad(UiQuad {
+                widget: screen.root,
+                key: icon_key,
+                dst: rect,
+                tint: [255, 255, 255, 255],
+                scissor,
+                stretch: true,
+                src: None,
+            }));
+            part.stats.quads += 1;
+        }
+    }
+
+    let model = QuickBarHudModel {
+        slot_rects: rects,
+        widget: screen.root,
+    };
+    for quad in model.build_cooldown_quads(&views, viewport_rect) {
+        part.items.push(DrawItem::Quad(quad));
+        part.stats.quads += 1;
+    }
+
+    for (col, (&rect, &scissor)) in rects.iter().zip(clipped.iter()).enumerate() {
+        if scissor.is_empty() {
+            continue;
+        }
+        part.items.push(DrawItem::Text(UiTextCmd {
+            widget: screen.root,
+            text: Arc::from((col + 1).to_string()),
+            font: 11,
+            color: [170, 170, 170],
+            border: Some([0, 0, 0]),
+            rect: RectI::new(rect.x + 2, rect.y + 1, rect.width - 2, 12),
+            h_align: 0,
+            v_align: 0,
+            multiline: false,
+            row_space: 0,
+            scissor,
+        }));
+        part.stats.texts += 1;
+    }
+
+    if let Some(page_id) = screen.tree.find("MainPageNum") {
+        if let Some(w) = screen.tree.widget(page_id) {
+            if !w.flags.contains(WidgetFlags::HIDDEN) {
+                let page_rect = RectI::new(
+                    w.absolute.x,
+                    w.absolute.y,
+                    w.absolute.width.max(18),
+                    w.absolute.height.max(12),
+                );
+                let scissor = page_rect.intersect(&viewport_rect);
+                if !scissor.is_empty() {
+                    part.items.push(DrawItem::Text(UiTextCmd {
+                        widget: page_id,
+                        text: Arc::from((page + 1).to_string()),
+                        font: 11,
+                        color: [255, 255, 255],
+                        border: Some([0, 0, 0]),
+                        rect: page_rect,
+                        h_align: 1,
+                        v_align: 1,
+                        multiline: false,
+                        row_space: 0,
+                        scissor,
+                    }));
+                    part.stats.texts += 1;
+                }
+            }
+        }
+    }
 }
 
 fn is_f5_scroll_target(shell: &DawnUiShell, cursor: PointI) -> bool {

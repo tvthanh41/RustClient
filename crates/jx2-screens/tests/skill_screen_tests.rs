@@ -758,3 +758,68 @@ fn f5_route_sync_switches_branch_membership() {
         "expected route 0 row 0 'Khinh công LV 0' and row 1 'Kim Chung Tráo LV 3', got {route0_labels:?}"
     );
 }
+
+#[test]
+fn legacy_f5_info_guards_against_empty_learning_details() {
+    let vfs = skill_metadata_vfs();
+    let metrics = FixedMetrics { per_char: 7 };
+    let legacy_f5 = jx2_ui::parse_layout(
+        b"[MainHead]\n._WndType=WndImage\nLeft=10\nTop=20\nWidth=460\nHeight=391\n\
+          [SkillBox_Jump]\n._WndType=WndObjectBox\n._Parent=MainHead\nLeft=20\nTop=40\nWidth=36\nHeight=36\nSkillId=20\n\
+          [SkillBox_Detail]\n._WndType=WndObjectBox\n._Parent=MainHead\nLeft=70\nTop=40\nWidth=36\nHeight=36\nSkillId=26\n",
+        jx2_screens::host::LEGACY_F5_FRAME_HASH,
+    );
+    let mut docs = world_item_layouts();
+    docs.push(legacy_f5);
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(docs),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(shell.open(jx2_screens::host::LEGACY_F5_FRAME_HASH));
+
+    let mut host = world_host(&vfs, shell);
+    bind_local_player_with_route(&mut host, 2);
+    assert!(
+        host.world_session_mut()
+            .unwrap()
+            .sim
+            .world
+            .skills
+            .learning_details(20)
+            .is_none(),
+        "skill 20 has no learning details"
+    );
+    assert!(
+        host.world_session_mut()
+            .unwrap()
+            .sim
+            .world
+            .skills
+            .learning_details(26)
+            .is_some(),
+        "skill 26 has learning details"
+    );
+
+    // Click unlearned SkillBox_Jump (skill 20, no learning_details) -> F5_INFO_HASH must NOT open.
+    let _ = host.handle_input(&mouse_down((48.0, 78.0)), 10, &metrics);
+    let _ = host.handle_input(&mouse_up((48.0, 78.0)), 15, &metrics);
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == F5_INFO_HASH),
+        "legacy F5 info modal must NOT open when learning_details(skill_id) is None"
+    );
+
+    // Click unlearned SkillBox_Detail (skill 26, has learning_details) -> F5_INFO_HASH opens.
+    let info_res = host.handle_input(&mouse_down((98.0, 78.0)), 20, &metrics);
+    assert_eq!(info_res.opened, Some(F5_INFO_HASH));
+    let _ = host.handle_input(&mouse_up((98.0, 78.0)), 25, &metrics);
+    assert!(host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == F5_INFO_HASH));
+}

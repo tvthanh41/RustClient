@@ -1445,6 +1445,17 @@ impl GameSession {
         Ok(pkt)
     }
 
+    /// Returns `(level, experience)` for the bound local player from `S2C 0x23`.
+    #[must_use]
+    pub fn local_experience(&self) -> Option<(u16, u64)> {
+        let entity = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))?;
+        Some((entity.level, entity.player_normal_sync_mirror.experience))
+    }
+
     /// Reads server-effective damage from the bound local player (0x00415559, 0x005096b1).
     #[must_use]
     pub fn local_character_damage(&self) -> LocalCharacterDamage {

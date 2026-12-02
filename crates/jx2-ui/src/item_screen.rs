@@ -16,7 +16,7 @@ use jx2_render::coords::IsometricCamera;
 use crate::drag_drop::DRAG_THRESHOLD;
 use crate::event::{Modifiers, UiEvent};
 use crate::geometry::{PointI, RectI};
-use crate::layout::{ini::parse_layout, LayoutDoc};
+use crate::layout::{ini::parse_layout, LayoutDoc, RawValue, WndClass};
 use crate::render::draw_list::{
     append_solid_box, DrawItem, DrawList, SpriteKey, UiQuad, UiTextCmd,
 };
@@ -28,10 +28,58 @@ use crate::widgets::tooltip::{
 };
 use crate::widgets::{TextMetrics, TooltipManager};
 
-/// Layout hash for the F3 Equipment window.
+/// Layout hash for the synthetic F3 Equipment window.
 pub const F3_EQUIPMENT_HASH: u32 = 0x4a58_3203;
-/// Layout hash for the F4 Inventory window.
+/// Layout hash for the synthetic F4 Inventory window.
 pub const F4_INVENTORY_HASH: u32 = 0x4a58_3204;
+
+/// Legacy F3 parent frame layout (`\ui\第三版\主界面-玩家信息分页-公用底图.ini`).
+pub const LEGACY_F3_FRAME_HASH: u32 = 0x7a35_dec6;
+/// Legacy F3 equipment/attributes tab (`\ui\第三版\主界面-玩家信息分页-属性装备.ini`).
+pub const LEGACY_F3_EQUIP_HASH: u32 = 0x3c65_2479;
+/// Legacy F4 primary inventory (`\ui\第三版\主界面-物品栏.ini`).
+pub const LEGACY_F4_INVENTORY_HASH: u32 = 0x4b75_93bb;
+/// Legacy F4 extension bag (`\ui\第三版\主界面-物品栏-扩展.ini`).
+pub const LEGACY_F4_EXT_BAG_HASH: u32 = 0x0fd2_045a;
+/// Legacy F4 item lock selector modal (`\ui\第三版\物品锁定选择.ini`).
+pub const LEGACY_F4_LOCK_OP_HASH: u32 = 0xb080_9fc5;
+/// Legacy prompt confirmation modal (`\ui\第三版\提示.ini`).
+pub const LEGACY_PROMPT_HASH: u32 = 0x6c93_2e86;
+
+pub const SCRIPT_F3_CLOSE: &str = "ItemF3Close()";
+pub const SCRIPT_F4_CLOSE: &str = "ItemF4Close()";
+pub const SCRIPT_F4_OPEN_F3: &str = "ItemF4OpenF3()";
+pub const SCRIPT_F4_EX_BAG: &str = "ItemF4ExBag()";
+pub const SCRIPT_F4_SORT: &str = "ItemF4Sort()";
+pub const SCRIPT_F4_SORT_CONFIRM: &str = "ItemF4SortConfirm()";
+pub const SCRIPT_F4_SORT_CANCEL: &str = "ItemF4SortCancel()";
+pub const SCRIPT_F4_STALL: &str = "ItemF4Stall()";
+pub const SCRIPT_F4_LOCK: &str = "ItemF4Lock()";
+pub const SCRIPT_F4_LOCK_OP_CLOSE: &str = "ItemF4LockOpClose()";
+pub const SCRIPT_F4_LOCK_OP_UNLOCK: &str = "ItemF4LockOpUnlock()";
+pub const SCRIPT_F4_PASSWORD: &str = "ItemF4Password()";
+pub const SCRIPT_F4_EXT_CLOSE: &str = "ItemF4ExtClose()";
+
+/// Returns `true` when `hash` identifies a synthetic or legacy F3 equipment window.
+pub const fn is_f3_screen_hash(hash: u32) -> bool {
+    matches!(
+        hash,
+        F3_EQUIPMENT_HASH | LEGACY_F3_FRAME_HASH | LEGACY_F3_EQUIP_HASH
+    )
+}
+
+/// Returns `true` when `hash` identifies a synthetic or legacy F4 inventory or extension bag window.
+pub const fn is_f4_screen_hash(hash: u32) -> bool {
+    matches!(
+        hash,
+        F4_INVENTORY_HASH | LEGACY_F4_INVENTORY_HASH | LEGACY_F4_EXT_BAG_HASH
+    )
+}
+
+/// Returns `true` when `hash` identifies the primary F4 inventory window.
+pub const fn is_f4_primary_hash(hash: u32) -> bool {
+    matches!(hash, F4_INVENTORY_HASH | LEGACY_F4_INVENTORY_HASH)
+}
 
 pub(crate) const INVENTORY_GRID_COLS: u16 = 5;
 pub(crate) const INVENTORY_GRID_ROWS: u16 = 12;
@@ -110,6 +158,467 @@ fn build_f3_layout(slots: &[EquipmentSlot]) -> LayoutDoc {
     );
 
     parse_layout(ini.as_bytes(), F3_EQUIPMENT_HASH)
+}
+
+fn find_section_ci(doc: &LayoutDoc, name: &str) -> Option<usize> {
+    doc.sections
+        .iter()
+        .position(|s| s.name.eq_ignore_ascii_case(name))
+}
+
+fn reparent_unlinked_in_doc(doc: &mut LayoutDoc, root_idx: usize) {
+    for idx in 0..doc.sections.len() {
+        if idx == root_idx || doc.sections[idx].parent_index.is_some() {
+            continue;
+        }
+        doc.sections[idx].parent_index = Some(root_idx);
+        doc.sections[idx].implicit_parent = true;
+    }
+}
+
+/// Composes legacy F3 frame (`0x7a35dec6`) with equipment/attribute pad (`0x3c652479`).
+pub fn compose_legacy_f3_layout(frame: &LayoutDoc, equip: &LayoutDoc) -> LayoutDoc {
+    let mut doc = frame.clone();
+    doc.hash = LEGACY_F3_FRAME_HASH;
+    let Some(frame_head) = find_section_ci(&doc, "MainHead").or(doc.root) else {
+        return doc;
+    };
+    reparent_unlinked_in_doc(&mut doc, frame_head);
+
+    let offset = doc.sections.len();
+    let equip_main_local = find_section_ci(equip, "Main").or(equip.root);
+    let equip_pad_local = find_section_ci(equip, "EquipPad");
+    let page_book_local = find_section_ci(equip, "PageBook");
+    let attr_pad_local = find_section_ci(equip, "AttributePad");
+
+    let equip_main_left = equip_main_local
+        .and_then(|i| equip.sections[i].explicit.get_i32("Left"))
+        .unwrap_or(0);
+    let equip_main_top = equip_main_local
+        .and_then(|i| equip.sections[i].explicit.get_i32("Top"))
+        .unwrap_or(0);
+
+    for (i, sec) in equip.sections.iter().enumerate() {
+        let mut cloned = sec.clone();
+        if Some(i) == attr_pad_local {
+            // Keep `AttributePad` parented to `MainHead` so window drag and resize move both together.
+            let attr_left = cloned.explicit.get_i32("Left").unwrap_or(0);
+            let attr_top = cloned.explicit.get_i32("Top").unwrap_or(0);
+            let rel_left = equip_main_left + attr_left;
+            let rel_top = equip_main_top + attr_top;
+            cloned.parent_index = Some(frame_head);
+            cloned.implicit_parent = false;
+            cloned
+                .explicit
+                .insert("Left", RawValue::text(rel_left.to_string()));
+            cloned
+                .explicit
+                .insert("Top", RawValue::text(rel_top.to_string()));
+            if let Some(resolved) = cloned.resolved.as_mut() {
+                resolved.insert("Left", RawValue::text(rel_left.to_string()));
+                resolved.insert("Top", RawValue::text(rel_top.to_string()));
+            }
+        } else if Some(i) == equip_main_local {
+            cloned.parent_index = Some(frame_head);
+            cloned.implicit_parent = false;
+        } else if let Some(parent_idx) = cloned.parent_index {
+            cloned.parent_index = Some(offset + parent_idx);
+        } else if cloned
+            .parent
+            .as_deref()
+            .is_some_and(|p| p.eq_ignore_ascii_case("EquiptPad"))
+        {
+            cloned.parent_index = equip_pad_local.map(|p| offset + p);
+        } else if cloned
+            .parent
+            .as_deref()
+            .is_some_and(|p| p.eq_ignore_ascii_case("Book"))
+        {
+            cloned.parent_index = page_book_local.map(|p| offset + p);
+        } else {
+            cloned.parent_index = equip_main_local.map(|p| offset + p);
+        }
+        doc.sections.push(cloned);
+    }
+
+    doc.root = Some(frame_head);
+    doc
+}
+
+/// Normalizes orphan sections (`._Parent=Main` or missing `._Parent`) under `MainHead` for legacy F4 layouts.
+pub fn prepare_legacy_f4_layout(layout: &LayoutDoc) -> LayoutDoc {
+    let mut doc = layout.clone();
+    if let Some(head) = find_section_ci(&doc, "MainHead") {
+        reparent_unlinked_in_doc(&mut doc, head);
+        doc.root = Some(head);
+    }
+    doc
+}
+
+fn set_widget_class_and_script(
+    screen: &mut OpenScreen,
+    name: &str,
+    class: WndClass,
+    script: Option<&str>,
+) {
+    let Some(id) = screen.tree.find(name) else {
+        return;
+    };
+    let Some(w) = screen.tree.widget_mut(id) else {
+        return;
+    };
+    w.class = class;
+    let interactive = matches!(
+        w.class,
+        WndClass::WndButton
+            | WndClass::WndLabeledBtn
+            | WndClass::WndLabeledButton
+            | WndClass::WndPureTextBtn
+            | WndClass::WndHelpButton
+            | WndClass::WndEdit
+            | WndClass::WndList
+            | WndClass::WndScrollBar
+            | WndClass::WndObjectBox
+            | WndClass::WndObjectMatrix
+            | WndClass::WndRoomMatrix
+    );
+    w.flags.set(WidgetFlags::INTERACTIVE, interactive);
+    if matches!(
+        w.class,
+        WndClass::WndButton | WndClass::WndLabeledBtn | WndClass::WndLabeledButton
+    ) && w.props.get_i32("Up").is_none()
+    {
+        w.props.insert("Up", RawValue::text("0"));
+    }
+    if let Some(s) = script {
+        w.props.insert("Script", RawValue::text(s));
+    }
+}
+
+fn hide_widget_by_name(screen: &mut OpenScreen, name: &str) {
+    if let Some(id) = screen.tree.find(name) {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.flags.insert(WidgetFlags::HIDDEN);
+            w.flags.remove(WidgetFlags::INTERACTIVE);
+        }
+    }
+}
+
+fn disable_widget_by_name(screen: &mut OpenScreen, name: &str) {
+    if let Some(id) = screen.tree.find(name) {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.flags.insert(WidgetFlags::DISABLED);
+        }
+    }
+}
+
+/// Binds native `KWnd*` widget classes, scripts, and missing-`.spr` guards on a legacy F3 screen.
+pub fn bind_legacy_f3_widgets(screen: &mut OpenScreen, mut sprite_exists: impl FnMut(u32) -> bool) {
+    if screen.hash != LEGACY_F3_FRAME_HASH {
+        return;
+    }
+    for clear_dummy in ["Main", "AttributePad"] {
+        if let Some(id) = screen.tree.find(clear_dummy) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.remove(WidgetFlags::DUMMY);
+                if clear_dummy == "AttributePad" {
+                    w.flags.insert(WidgetFlags::INTERACTIVE);
+                }
+            }
+        }
+    }
+
+    set_widget_class_and_script(
+        screen,
+        "BtnClose",
+        WndClass::WndButton,
+        Some(SCRIPT_F3_CLOSE),
+    );
+    set_widget_class_and_script(screen, "BtnHelp", WndClass::WndButton, None);
+    disable_widget_by_name(screen, "BtnHelp");
+
+    for i in 0..=5 {
+        let name = format!("BtnInfoPad_{i}");
+        set_widget_class_and_script(screen, &name, WndClass::WndLabeledBtn, None);
+        if i == 0 {
+            if let Some(id) = screen.tree.find(&name) {
+                screen.set_button_checked(id, true);
+            }
+        } else if i == 5 {
+            hide_widget_by_name(screen, &name);
+        } else {
+            disable_widget_by_name(screen, &name);
+        }
+    }
+
+    for name in ["LevelUpBtn", "LevelUpFairBtn", "btnLeftPearl"] {
+        set_widget_class_and_script(screen, name, WndClass::WndLabeledBtn, None);
+    }
+    for name in [
+        "Bntzouzuang",
+        "Bntyouzuang",
+        "BtnForceUnlock",
+        "BtnItemUnlocking",
+        "CheckButton",
+        "BtnAttribPointModifyOK",
+        "BtnAttribPointModifyCancel",
+    ] {
+        set_widget_class_and_script(screen, name, WndClass::WndButton, None);
+    }
+    for name in ["AddAttrBtns", "DecAttrBtns"] {
+        set_widget_class_and_script(screen, name, WndClass::WndButton, None);
+        hide_widget_by_name(screen, name);
+    }
+
+    for idx in (0..=12).chain(17..=28) {
+        let name = format!("Obj_{idx}");
+        set_widget_class_and_script(screen, &name, WndClass::WndObjectBox, None);
+    }
+
+    for hidden in [
+        "RoleImg",
+        "ChangeModelView",
+        "SelfImage",
+        "RoleDetail",
+        "PageBook",
+        "ImgBook",
+        "BookTxt",
+        "txtOuterWounding",
+        "txtInnerWounding",
+        "txtBothWounding",
+        "PetView",
+        "TextAttrs",
+        "TxtCurLevelExp",
+        "TxtNextLevelExp",
+        "BtnForceUnlock",
+        "BtnItemUnlocking",
+    ] {
+        hide_widget_by_name(screen, hidden);
+    }
+
+    // Clear missing `.spr` references (`btnPopSys` 0xdb5910d3, etc.) so atlas checks report 0 missing quads.
+    let missing_img_ids: Vec<WidgetId> = screen
+        .tree
+        .arena()
+        .iter()
+        .filter_map(|w| {
+            let path = w.image_path()?;
+            if path.is_empty() {
+                return None;
+            }
+            let hash = jx2_vfs::hash_bytes(path);
+            (!sprite_exists(hash)).then_some(w.id)
+        })
+        .collect();
+    for id in missing_img_ids {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.props.insert("Image", RawValue::text(""));
+            w.flags.insert(WidgetFlags::HIDDEN);
+            w.flags.remove(WidgetFlags::INTERACTIVE);
+        }
+    }
+}
+
+/// Binds native `KWnd*` widget classes and scripts on a legacy F4 inventory/extension screen.
+pub fn bind_legacy_f4_widgets(screen: &mut OpenScreen) {
+    if !matches!(
+        screen.hash,
+        LEGACY_F4_INVENTORY_HASH | LEGACY_F4_EXT_BAG_HASH
+    ) {
+        return;
+    }
+    if let Some(id) = screen.tree.find("ItemBox") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.class = WndClass::WndObjectMatrix;
+            w.flags.insert(WidgetFlags::INTERACTIVE);
+            // Suppress opaque HaveBgColor=200,200,200 fill over the legacy slot artwork.
+            w.props.insert("HaveBgColor", RawValue::text("0"));
+        }
+    }
+
+    if screen.hash == LEGACY_F4_INVENTORY_HASH {
+        set_widget_class_and_script(
+            screen,
+            "CloseBtn",
+            WndClass::WndButton,
+            Some(SCRIPT_F4_CLOSE),
+        );
+        set_widget_class_and_script(
+            screen,
+            "OpenStatusBtn",
+            WndClass::WndButton,
+            Some(SCRIPT_F4_OPEN_F3),
+        );
+        set_widget_class_and_script(
+            screen,
+            "BtnExBag",
+            WndClass::WndButton,
+            Some(SCRIPT_F4_EX_BAG),
+        );
+        set_widget_class_and_script(
+            screen,
+            "SortOutItem",
+            WndClass::WndButton,
+            Some(SCRIPT_F4_SORT),
+        );
+        set_widget_class_and_script(
+            screen,
+            "MakeStallBtn",
+            WndClass::WndButton,
+            Some(SCRIPT_F4_STALL),
+        );
+        set_widget_class_and_script(screen, "BtnLock", WndClass::WndButton, Some(SCRIPT_F4_LOCK));
+        set_widget_class_and_script(
+            screen,
+            "BtnPassword",
+            WndClass::WndButton,
+            Some(SCRIPT_F4_PASSWORD),
+        );
+        for name in ["BtnSeparateItem", "BtnHelp"] {
+            set_widget_class_and_script(screen, name, WndClass::WndButton, None);
+            disable_widget_by_name(screen, name);
+        }
+        for name in [
+            "TxtPageIndex",
+            "TxtExBagID",
+            "otherinfo",
+            "ItemLockinfo",
+            "txtLowYinPiao",
+            "txtJinJuan",
+            "txtYinJuan",
+            "btnJinJuan",
+            "btnYinJuan",
+            "TxtWeight",
+            "TxtGold",
+            "TxtSilver",
+            "TxtCopper",
+        ] {
+            hide_widget_by_name(screen, name);
+        }
+    } else {
+        set_widget_class_and_script(
+            screen,
+            "CloseBtn",
+            WndClass::WndButton,
+            Some(SCRIPT_F4_EXT_CLOSE),
+        );
+        set_widget_class_and_script(
+            screen,
+            "BtnExBag",
+            WndClass::WndButton,
+            Some(SCRIPT_F4_EX_BAG),
+        );
+        set_widget_class_and_script(
+            screen,
+            "OpenStatusBtn",
+            WndClass::WndButton,
+            Some(SCRIPT_F4_OPEN_F3),
+        );
+        set_widget_class_and_script(
+            screen,
+            "MakeStallBtn",
+            WndClass::WndButton,
+            Some(SCRIPT_F4_STALL),
+        );
+        for name in ["BtnPrevPage", "BtnNextPage", "BtnSeparateItem", "BtnHelp"] {
+            set_widget_class_and_script(screen, name, WndClass::WndButton, None);
+        }
+        for name in [
+            "otherinfo",
+            "TxtExBagID",
+            "TxtWeight",
+            "TxtGold",
+            "TxtSilver",
+            "TxtCopper",
+        ] {
+            hide_widget_by_name(screen, name);
+        }
+    }
+}
+
+/// Binds `0x6c932e86` (`提示.ini`) as the F4 inventory sort confirmation modal.
+pub fn bind_legacy_f4_sort_prompt(screen: &mut OpenScreen) {
+    if screen.hash != LEGACY_PROMPT_HASH {
+        return;
+    }
+    for hidden in ["NpcPic", "ImgHead"] {
+        hide_widget_by_name(screen, hidden);
+    }
+    if let Some(id) = screen.tree.find("Info") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.class = WndClass::WndText;
+            w.flags
+                .remove(WidgetFlags::HIDDEN | WidgetFlags::INTERACTIVE);
+            w.props
+                .insert("$Text", RawValue::text("Sort inventory items?"));
+            w.props.insert("HAlign", RawValue::text("1"));
+            w.props.insert("VAlign", RawValue::text("1"));
+            w.local.height = 64;
+        }
+    }
+    set_widget_class_and_script(
+        screen,
+        "FirstBtn",
+        WndClass::WndLabeledBtn,
+        Some(SCRIPT_F4_SORT_CONFIRM),
+    );
+    if let Some(id) = screen.tree.find("FirstBtn") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.props.insert("$Label", RawValue::text("Confirm"));
+        }
+    }
+    set_widget_class_and_script(
+        screen,
+        "SecondBtn",
+        WndClass::WndLabeledBtn,
+        Some(SCRIPT_F4_SORT_CANCEL),
+    );
+    if let Some(id) = screen.tree.find("SecondBtn") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.props.insert("$Label", RawValue::text("Cancel"));
+        }
+    }
+    screen.tree.reflow();
+}
+
+/// Binds `0xb0809fc5` (`KUiItemLockOp`) widgets and scripts for the F4 lock-action selector modal.
+pub fn bind_legacy_f4_lock_op_widgets(screen: &mut OpenScreen, protection_enabled: Option<bool>) {
+    if screen.hash != LEGACY_F4_LOCK_OP_HASH {
+        return;
+    }
+    set_widget_class_and_script(
+        screen,
+        "BtnClose",
+        WndClass::WndButton,
+        Some(SCRIPT_F4_LOCK_OP_CLOSE),
+    );
+    set_widget_class_and_script(
+        screen,
+        "BtnUnlock",
+        WndClass::WndLabeledBtn,
+        Some(SCRIPT_F4_LOCK_OP_UNLOCK),
+    );
+    for name in ["BtnLock", "BtnViewLockItem", "BtnConfirmUnlock"] {
+        set_widget_class_and_script(screen, name, WndClass::WndLabeledBtn, None);
+        disable_widget_by_name(screen, name);
+    }
+    if let Some(id) = screen.tree.find("ShowInfo") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.class = WndClass::WndText;
+            w.flags
+                .remove(WidgetFlags::HIDDEN | WidgetFlags::INTERACTIVE);
+            if w.local.height <= 0 {
+                w.local.height = 16;
+            }
+            let status = if protection_enabled == Some(true) {
+                "Protection on"
+            } else {
+                "Protection off"
+            };
+            w.props.insert("$Text", RawValue::text(status));
+        }
+    }
+    screen.tree.reflow();
 }
 
 /// Default per-stat allocation cap for non-reborn characters (`0x15e`).
@@ -516,8 +1025,20 @@ impl ItemScreenController {
                     session.handle_combat_action(action, camera, None, None)
                 {
                     let hash = match screen {
-                        3 => F3_EQUIPMENT_HASH,
-                        4 => F4_INVENTORY_HASH,
+                        3 => {
+                            if shell.loader().by_hash(LEGACY_F3_FRAME_HASH).is_some() {
+                                LEGACY_F3_FRAME_HASH
+                            } else {
+                                F3_EQUIPMENT_HASH
+                            }
+                        }
+                        4 => {
+                            if shell.loader().by_hash(LEGACY_F4_INVENTORY_HASH).is_some() {
+                                LEGACY_F4_INVENTORY_HASH
+                            } else {
+                                F4_INVENTORY_HASH
+                            }
+                        }
                         _ => unreachable!(),
                     };
                     if shell.open(hash) {
@@ -590,7 +1111,7 @@ impl ItemScreenController {
                 if let Some((_, loc, item_id)) = self.item_hit_at(shell, session, pointer) {
                     if loc.room == ROOM_BAG
                         && topmost_item_screen(shell, pointer)
-                            .is_some_and(|screen| screen.hash == F4_INVENTORY_HASH)
+                            .is_some_and(|screen| is_f4_screen_hash(screen.hash))
                         && session.request_use_bag_item(item_id)
                     {
                         result.redraw = true;
@@ -642,14 +1163,12 @@ impl ItemScreenController {
         mut overlay: impl FnMut(&OpenScreen, &mut DrawList),
     ) -> DrawList {
         let mut list = shell.draw_list_with_overlays(now_ms, metrics, |screen, part| {
-            match screen.hash {
-                F4_INVENTORY_HASH => self.draw_f4_overlay(screen, part, session),
-                F3_EQUIPMENT_HASH => {
-                    self.draw_f3_overlay(screen, part, session);
-                    self.append_f3_character_stats(screen, session, part);
-                    self.append_f3_stat_allocation(screen, session, part);
-                }
-                _ => {}
+            if is_f4_screen_hash(screen.hash) {
+                self.draw_f4_overlay(screen, part, session);
+            } else if is_f3_screen_hash(screen.hash) {
+                self.draw_f3_overlay(screen, part, session);
+                self.append_f3_character_stats(screen, session, part);
+                self.append_f3_stat_allocation(screen, session, part);
             }
             overlay(screen, part);
         });
@@ -659,7 +1178,9 @@ impl ItemScreenController {
 
     fn draw_f4_overlay(&self, screen: &OpenScreen, part: &mut DrawList, session: &GameSession) {
         prepend_item_panel_background(screen, part);
-        let Some(grid_id) = screen.tree.find("ItemGrid") else {
+        let Some((grid_id, y_offset, visible_rows)) =
+            inventory_grid_info(&screen.tree, screen.hash)
+        else {
             return;
         };
         let Some(grid_widget) = screen.tree.widget(grid_id) else {
@@ -676,13 +1197,14 @@ impl ItemScreenController {
         };
         let catalog = session.item_catalog();
 
-        for y in 0..u16::from(view.height) {
+        let y_end = (y_offset + visible_rows).min(u16::from(view.height));
+        for y in y_offset..y_end {
             for x in 0..u16::from(view.width) {
                 let idx = usize::from(y) * usize::from(view.width) + usize::from(x);
                 let Some(placed) = view.cells.get(idx).copied().flatten() else {
                     continue;
                 };
-                let Some(dst) = inventory_cell_rect(&screen.tree, x, y) else {
+                let Some(dst) = inventory_cell_rect_for(&screen.tree, screen.hash, x, y) else {
                     continue;
                 };
                 let template = catalog.and_then(|c| c.get(placed.item.key));
@@ -707,43 +1229,88 @@ impl ItemScreenController {
             }
         }
 
-        if let Some(main_widget) = screen.tree.widget(screen.root) {
-            let label_rect = RectI::new(
-                grid_widget.absolute.x,
-                grid_widget.absolute.bottom(),
-                grid_widget.absolute.width,
-                (main_widget.absolute.bottom() - grid_widget.absolute.bottom()).max(12),
-            )
-            .intersect(&main_widget.clip);
-            if !label_rect.is_empty() {
+        if screen.hash == LEGACY_F4_INVENTORY_HASH {
+            let denom = session.silver_ledger().bag_denomination();
+            let used_cells = usize::from(view.width) * usize::from(view.height) - view.free_cells();
+            let total_cells = usize::from(view.width) * usize::from(view.height);
+            let fields = [
+                (
+                    "TxtWeight",
+                    format!("{used_cells}/{total_cells}"),
+                    [190, 190, 190],
+                    0u8,
+                ),
+                ("TxtGold", denom.gold.to_string(), [255, 188, 0], 2u8),
+                ("TxtSilver", denom.silver.to_string(), [255, 255, 255], 2u8),
+                ("TxtCopper", denom.copper.to_string(), [167, 203, 140], 2u8),
+            ];
+            for (name, value, color, h_align) in fields {
+                let Some(wid) = screen.tree.find(name) else {
+                    continue;
+                };
+                let Some(w) = screen.tree.widget(wid) else {
+                    continue;
+                };
+                let scissor = w.absolute.intersect(&w.clip);
+                if scissor.is_empty() {
+                    continue;
+                }
                 part.items.push(DrawItem::Text(UiTextCmd {
-                    widget: screen.root,
-                    text: Arc::from(format!("Free: {}", view.free_cells())),
-                    font: TOOLTIP_FONT,
-                    color: [220, 220, 220],
-                    border: None,
-                    rect: label_rect,
-                    h_align: 0,
+                    widget: wid,
+                    text: Arc::from(value),
+                    font: 12,
+                    color,
+                    border: Some([0, 0, 0]),
+                    rect: w.absolute,
+                    h_align,
                     v_align: 1,
                     multiline: false,
                     row_space: 0,
-                    scissor: label_rect,
+                    scissor,
                 }));
                 part.stats.texts += 1;
+            }
+        } else if screen.hash == F4_INVENTORY_HASH {
+            if let Some(main_widget) = screen.tree.widget(screen.root) {
+                let label_rect = RectI::new(
+                    grid_widget.absolute.x,
+                    grid_widget.absolute.bottom(),
+                    grid_widget.absolute.width,
+                    (main_widget.absolute.bottom() - grid_widget.absolute.bottom()).max(12),
+                )
+                .intersect(&main_widget.clip);
+                if !label_rect.is_empty() {
+                    part.items.push(DrawItem::Text(UiTextCmd {
+                        widget: screen.root,
+                        text: Arc::from(format!("Free: {}", view.free_cells())),
+                        font: TOOLTIP_FONT,
+                        color: [220, 220, 220],
+                        border: None,
+                        rect: label_rect,
+                        h_align: 0,
+                        v_align: 1,
+                        multiline: false,
+                        row_space: 0,
+                        scissor: label_rect,
+                    }));
+                    part.stats.texts += 1;
+                }
             }
         }
     }
 
     fn draw_f3_overlay(&self, screen: &OpenScreen, part: &mut DrawList, session: &GameSession) {
         prepend_item_panel_background(screen, part);
+        if screen.hash == LEGACY_F3_FRAME_HASH {
+            append_f3_exp_labels(screen, part, session);
+        }
         let Some(equip) = session.equipment_view() else {
             return;
         };
         let catalog = session.item_catalog();
 
         for (slot, placed) in equip.iter() {
-            let slot_name = format!("EquipSlot{}", slot.index());
-            let Some(widget_id) = screen.tree.find(&slot_name) else {
+            let Some(widget_id) = equipment_slot_widget_id(&screen.tree, slot) else {
                 continue;
             };
             let Some(widget) = screen.tree.widget(widget_id) else {
@@ -770,28 +1337,53 @@ impl ItemScreenController {
         const STATS_COLOR: [u8; 3] = [238, 224, 196];
         const STATS_ROW_HEIGHT: i32 = 14;
 
-        let Some(stats_id) = screen.tree.find("CharacterStats") else {
-            return;
-        };
-        let Some(widget) = screen.tree.widget(stats_id) else {
-            return;
-        };
-        if widget.flags.contains(WidgetFlags::HIDDEN) {
-            return;
-        }
-        let panel_clip = widget.absolute.intersect(&widget.clip);
-        if panel_clip.is_empty() {
-            return;
-        }
+        let (stats_id, origin, width, panel_clip) =
+            if let Some(stats_id) = screen.tree.find("CharacterStats") {
+                let Some(widget) = screen.tree.widget(stats_id) else {
+                    return;
+                };
+                if widget.flags.contains(WidgetFlags::HIDDEN) {
+                    return;
+                }
+                let panel_clip = widget.absolute.intersect(&widget.clip);
+                if panel_clip.is_empty() {
+                    return;
+                }
+                (
+                    stats_id,
+                    PointI::new(widget.absolute.x, widget.absolute.y),
+                    widget.absolute.width,
+                    panel_clip,
+                )
+            } else if let Some(attr_id) = screen.tree.find("AttributePad") {
+                let Some(widget) = screen.tree.widget(attr_id) else {
+                    return;
+                };
+                if widget.flags.contains(WidgetFlags::HIDDEN) {
+                    return;
+                }
+                let panel_clip = widget.absolute.intersect(&widget.clip);
+                if panel_clip.is_empty() {
+                    return;
+                }
+                (
+                    attr_id,
+                    PointI::new(widget.absolute.x + 18, widget.absolute.y + 13),
+                    (widget.absolute.width - 28).max(0),
+                    panel_clip,
+                )
+            } else {
+                return;
+            };
 
         let dmg = session.local_character_damage();
         let rows = [("Outer damage", dmg.outer), ("Inner damage", dmg.inner)];
 
         for (idx, (label, range)) in rows.into_iter().enumerate() {
             let row_rect = RectI::new(
-                widget.absolute.x,
-                widget.absolute.y + (idx as i32) * STATS_ROW_HEIGHT,
-                widget.absolute.width,
+                origin.x,
+                origin.y + (idx as i32) * STATS_ROW_HEIGHT,
+                width,
                 STATS_ROW_HEIGHT,
             );
             let scissor = row_rect.intersect(&panel_clip);
@@ -829,7 +1421,7 @@ impl ItemScreenController {
         let Some(screen) = topmost_item_screen(shell, pointer) else {
             return false;
         };
-        if screen.hash != F3_EQUIPMENT_HASH {
+        if !is_f3_screen_hash(screen.hash) {
             return false;
         }
         let Some((_, panel_rect)) = f3_stat_panel(screen) else {
@@ -842,7 +1434,7 @@ impl ItemScreenController {
         let controls_visible = state
             .as_ref()
             .is_some_and(StatAllocationDraft::controls_visible);
-        let geom = StatAllocationGeometry::new(panel_rect);
+        let geom = StatAllocationGeometry::for_screen(screen, panel_rect);
         let Some(hit) = stat_allocation_hit(&geom, controls_visible, pointer) else {
             return false;
         };
@@ -913,7 +1505,8 @@ impl ItemScreenController {
         let Some((alloc_id, panel_clip)) = f3_stat_panel(screen) else {
             return;
         };
-        let geom = StatAllocationGeometry::new(panel_clip);
+        let legacy_mode = has_legacy_image(screen);
+        let geom = StatAllocationGeometry::for_screen(screen, panel_clip);
         let state = session.local_stat_allocation_state();
         let drafting = self.stat_draft.draft_remain.is_some();
 
@@ -982,74 +1575,118 @@ impl ItemScreenController {
             );
 
             if controls_visible {
-                for (btn_rect, btn_label) in
-                    [(geom.sub_buttons[i], "-"), (geom.add_buttons[i], "+")]
-                {
-                    append_solid_box(part, alloc_id, btn_rect, BTN_FILL, BTN_BORDER, panel_clip);
-                    push_stat_text(part, alloc_id, btn_label, BTN_TEXT, btn_rect, 1, panel_clip);
+                if legacy_mode {
+                    let add_key = widget_image_sprite(screen, "AddAttrBtns");
+                    let sub_key = widget_image_sprite(screen, "DecAttrBtns");
+                    for (btn_rect, key, fallback_label) in [
+                        (geom.sub_buttons[i], sub_key, "-"),
+                        (geom.add_buttons[i], add_key, "+"),
+                    ] {
+                        if let Some(key) = key {
+                            let scissor = btn_rect.intersect(&panel_clip);
+                            if !scissor.is_empty() {
+                                part.items.push(DrawItem::Quad(UiQuad {
+                                    widget: alloc_id,
+                                    key,
+                                    dst: btn_rect,
+                                    tint: [255, 255, 255, 255],
+                                    scissor,
+                                    stretch: false,
+                                    src: None,
+                                }));
+                                part.stats.quads += 1;
+                            }
+                        } else {
+                            append_solid_box(
+                                part, alloc_id, btn_rect, BTN_FILL, BTN_BORDER, panel_clip,
+                            );
+                            push_stat_text(
+                                part,
+                                alloc_id,
+                                fallback_label,
+                                BTN_TEXT,
+                                btn_rect,
+                                1,
+                                panel_clip,
+                            );
+                        }
+                    }
+                } else {
+                    for (btn_rect, btn_label) in
+                        [(geom.sub_buttons[i], "-"), (geom.add_buttons[i], "+")]
+                    {
+                        append_solid_box(
+                            part, alloc_id, btn_rect, BTN_FILL, BTN_BORDER, panel_clip,
+                        );
+                        push_stat_text(
+                            part, alloc_id, btn_label, BTN_TEXT, btn_rect, 1, panel_clip,
+                        );
+                    }
                 }
             }
         }
 
-        let can_confirm = matches!(
-            (self.stat_draft.draft_remain, state.as_ref().and_then(|s| s.confirmed_remain_points)),
-            (Some(draft), Some(confirmed)) if confirmed > 0 && draft < confirmed
-        );
-        let confirm_fill = if can_confirm {
-            BTN_FILL
-        } else {
-            BTN_DISABLED_FILL
-        };
-        let confirm_text = if can_confirm {
-            BTN_TEXT
-        } else {
-            BTN_DISABLED_TEXT
-        };
-        append_solid_box(
-            part,
-            alloc_id,
-            geom.confirm_button,
-            confirm_fill,
-            BTN_BORDER,
-            panel_clip,
-        );
-        push_stat_text(
-            part,
-            alloc_id,
-            "Confirm",
-            confirm_text,
-            geom.confirm_button,
-            1,
-            panel_clip,
-        );
+        if !legacy_mode {
+            let can_confirm = matches!(
+                (self.stat_draft.draft_remain, state.as_ref().and_then(|s| s.confirmed_remain_points)),
+                (Some(draft), Some(confirmed)) if confirmed > 0 && draft < confirmed
+            );
+            let confirm_fill = if can_confirm {
+                BTN_FILL
+            } else {
+                BTN_DISABLED_FILL
+            };
+            let confirm_text = if can_confirm {
+                BTN_TEXT
+            } else {
+                BTN_DISABLED_TEXT
+            };
+            append_solid_box(
+                part,
+                alloc_id,
+                geom.confirm_button,
+                confirm_fill,
+                BTN_BORDER,
+                panel_clip,
+            );
+            push_stat_text(
+                part,
+                alloc_id,
+                "Confirm",
+                confirm_text,
+                geom.confirm_button,
+                1,
+                panel_clip,
+            );
 
-        let cancel_fill = if drafting {
-            BTN_FILL
-        } else {
-            BTN_DISABLED_FILL
-        };
-        let cancel_text = if drafting {
-            BTN_TEXT
-        } else {
-            BTN_DISABLED_TEXT
-        };
-        append_solid_box(
-            part,
-            alloc_id,
-            geom.cancel_button,
-            cancel_fill,
-            BTN_BORDER,
-            panel_clip,
-        );
-        push_stat_text(
-            part,
-            alloc_id,
-            "Cancel",
-            cancel_text,
-            geom.cancel_button,
-            1,
-            panel_clip,
-        );
+            let cancel_fill = if drafting {
+                BTN_FILL
+            } else {
+                BTN_DISABLED_FILL
+            };
+            let cancel_text = if drafting {
+                BTN_TEXT
+            } else {
+                BTN_DISABLED_TEXT
+            };
+            append_solid_box(
+                part,
+                alloc_id,
+                geom.cancel_button,
+                cancel_fill,
+                BTN_BORDER,
+                panel_clip,
+            );
+            push_stat_text(
+                part,
+                alloc_id,
+                "Cancel",
+                cancel_text,
+                geom.cancel_button,
+                1,
+                panel_clip,
+            );
+        }
     }
 
     fn append_item_tooltip(
@@ -1077,31 +1714,32 @@ impl ItemScreenController {
             return;
         }
 
-        let (tooltip_widget, cell_rect) = match screen.hash {
-            F4_INVENTORY_HASH if loc.room == self.primary_room => {
-                let Some(widget_id) = screen.tree.find("ItemGrid") else {
+        let (tooltip_widget, cell_rect) =
+            if is_f4_screen_hash(screen.hash) && loc.room == self.primary_room {
+                let Some((widget_id, _, _)) = inventory_grid_info(&screen.tree, screen.hash) else {
                     return;
                 };
-                let Some(rect) =
-                    inventory_cell_rect(&screen.tree, u16::from(loc.x), u16::from(loc.y))
-                else {
+                let Some(rect) = inventory_cell_rect_for(
+                    &screen.tree,
+                    screen.hash,
+                    u16::from(loc.x),
+                    u16::from(loc.y),
+                ) else {
                     return;
                 };
                 (widget_id, rect)
-            }
-            F3_EQUIPMENT_HASH if loc.room == ROOM_EQUIP && loc.x == 0 => {
+            } else if is_f3_screen_hash(screen.hash) && loc.room == ROOM_EQUIP && loc.x == 0 {
                 let slot = EquipmentSlot::new(loc.y);
-                let slot_name = format!("EquipSlot{}", slot.index());
-                let Some(widget_id) = screen.tree.find(&slot_name) else {
+                let Some(widget_id) = equipment_slot_widget_id(&screen.tree, slot) else {
                     return;
                 };
                 let Some(rect) = equipment_slot_rect(&screen.tree, slot) else {
                     return;
                 };
                 (widget_id, rect)
-            }
-            _ => return,
-        };
+            } else {
+                return;
+            };
         if !cell_rect.contains(cursor) {
             return;
         }
@@ -1165,17 +1803,17 @@ impl ItemScreenController {
         cursor: PointI,
     ) -> Option<(ScreenId, InventoryLocation)> {
         let screen = topmost_item_screen(shell, cursor)?;
-        let loc = match screen.hash {
-            F4_INVENTORY_HASH => {
-                let (x, y) = inventory_cell_at(&screen.tree, cursor)?;
-                InventoryLocation {
-                    room: self.primary_room,
-                    x: x as u8,
-                    y: y as u8,
-                }
+        let loc = if is_f4_screen_hash(screen.hash) {
+            let (x, y) = inventory_cell_at_for(&screen.tree, screen.hash, cursor)?;
+            InventoryLocation {
+                room: self.primary_room,
+                x: x as u8,
+                y: y as u8,
             }
-            F3_EQUIPMENT_HASH => equipment_slot_at(&screen.tree, cursor)?.location(),
-            _ => return None,
+        } else if is_f3_screen_hash(screen.hash) {
+            equipment_slot_at(&screen.tree, cursor)?.location()
+        } else {
+            return None;
         };
         Some((screen.id, loc))
     }
@@ -1219,7 +1857,23 @@ fn item_sprite_key(template: Option<&ItemTemplate>) -> SpriteKey {
         .unwrap_or(SpriteKey::SOLID)
 }
 
+fn has_legacy_image(screen: &OpenScreen) -> bool {
+    matches!(
+        screen.hash,
+        LEGACY_F3_FRAME_HASH | LEGACY_F4_INVENTORY_HASH | LEGACY_F4_EXT_BAG_HASH
+    )
+}
+
+fn widget_image_sprite(screen: &OpenScreen, name: &str) -> Option<SpriteKey> {
+    let id = screen.tree.find(name)?;
+    let path = screen.tree.widget(id)?.image_path()?;
+    (!path.is_empty()).then(|| SpriteKey::from_path_bytes(path, 0))
+}
+
 fn prepend_item_panel_background(screen: &OpenScreen, part: &mut DrawList) {
+    if has_legacy_image(screen) {
+        return;
+    }
     let Some(root) = screen.tree.widget(screen.root) else {
         return;
     };
@@ -1391,37 +2045,64 @@ fn confirmed_item_at(session: &GameSession, loc: InventoryLocation) -> Option<u3
     confirmed_placed_at(session, loc).map(|placed| placed.item.id)
 }
 
+fn equipment_slot_widget_id(tree: &UiTree, slot: EquipmentSlot) -> Option<WidgetId> {
+    let idx = slot.index();
+    tree.find(&format!("EquipSlot{idx}"))
+        .or_else(|| tree.find(&format!("Obj_{idx}")))
+}
+
 fn equipment_slot_at(tree: &UiTree, cursor: PointI) -> Option<EquipmentSlot> {
     let hit = tree.hit_test(cursor)?;
     let name = tree.widget(hit)?.name.as_ref();
-    let idx = name.strip_prefix("EquipSlot")?.parse::<u8>().ok()?;
+    let idx = name
+        .strip_prefix("EquipSlot")
+        .or_else(|| name.strip_prefix("Obj_"))?
+        .parse::<u8>()
+        .ok()?;
     let slot = EquipmentSlot::new(idx);
     equipment_slot_rect(tree, slot)?
         .contains(cursor)
         .then_some(slot)
 }
 
-/// Returns the clipped screen-space rect for F4 inventory cell `(x, y)`.
-pub(crate) fn inventory_cell_rect(tree: &UiTree, x: u16, y: u16) -> Option<RectI> {
-    if x >= INVENTORY_GRID_COLS || y >= INVENTORY_GRID_ROWS {
-        return None;
-    }
-    let id = tree.find("ItemGrid")?;
+fn inventory_grid_info(tree: &UiTree, screen_hash: u32) -> Option<(WidgetId, u16, u16)> {
+    let id = tree.find("ItemGrid").or_else(|| tree.find("ItemBox"))?;
     let grid = tree.widget(id)?;
     if grid.flags.contains(WidgetFlags::HIDDEN) {
         return None;
     }
     let spec = matrix_spec(grid)?;
+    let y_offset = if screen_hash == LEGACY_F4_EXT_BAG_HASH {
+        6
+    } else {
+        0
+    };
+    let visible_rows = spec
+        .v_units
+        .min(INVENTORY_GRID_ROWS.saturating_sub(y_offset));
+    Some((id, y_offset, visible_rows))
+}
+
+fn inventory_cell_rect_for(tree: &UiTree, screen_hash: u32, x: u16, y: u16) -> Option<RectI> {
+    if x >= INVENTORY_GRID_COLS {
+        return None;
+    }
+    let (id, y_offset, visible_rows) = inventory_grid_info(tree, screen_hash)?;
+    if y < y_offset || y >= y_offset + visible_rows {
+        return None;
+    }
+    let grid = tree.widget(id)?;
+    let spec = matrix_spec(grid)?;
     let geometry = MatrixGeometry::new(grid.absolute, &spec)?;
-    let rect = geometry.slot_rect(x, y)?.intersect(&grid.clip);
+    let rect = geometry.slot_rect(x, y - y_offset)?.intersect(&grid.clip);
     (rect.width > 0 && rect.height > 0).then_some(rect)
 }
 
-/// Returns the F4 inventory cell `(x, y)` containing `cursor`, excluding border gaps.
-pub(crate) fn inventory_cell_at(tree: &UiTree, cursor: PointI) -> Option<(u16, u16)> {
-    for y in 0..INVENTORY_GRID_ROWS {
+fn inventory_cell_at_for(tree: &UiTree, screen_hash: u32, cursor: PointI) -> Option<(u16, u16)> {
+    let (_, y_offset, visible_rows) = inventory_grid_info(tree, screen_hash)?;
+    for y in y_offset..(y_offset + visible_rows) {
         for x in 0..INVENTORY_GRID_COLS {
-            if let Some(rect) = inventory_cell_rect(tree, x, y) {
+            if let Some(rect) = inventory_cell_rect_for(tree, screen_hash, x, y) {
                 if rect.contains(cursor) {
                     return Some((x, y));
                 }
@@ -1431,10 +2112,31 @@ pub(crate) fn inventory_cell_at(tree: &UiTree, cursor: PointI) -> Option<(u16, u
     None
 }
 
-/// Returns the clipped screen-space rect for an F3 `EquipSlot{index}` widget.
+/// Returns the clipped screen-space rect for F4 inventory cell `(x, y)`.
+#[cfg(test)]
+pub(crate) fn inventory_cell_rect(tree: &UiTree, x: u16, y: u16) -> Option<RectI> {
+    let hash = if tree.find("ItemBox").is_some() {
+        LEGACY_F4_INVENTORY_HASH
+    } else {
+        F4_INVENTORY_HASH
+    };
+    inventory_cell_rect_for(tree, hash, x, y)
+}
+
+/// Returns the F4 inventory cell `(x, y)` containing `cursor`, excluding border gaps.
+#[cfg(test)]
+pub(crate) fn inventory_cell_at(tree: &UiTree, cursor: PointI) -> Option<(u16, u16)> {
+    let hash = if tree.find("ItemBox").is_some() {
+        LEGACY_F4_INVENTORY_HASH
+    } else {
+        F4_INVENTORY_HASH
+    };
+    inventory_cell_at_for(tree, hash, cursor)
+}
+
+/// Returns the clipped screen-space rect for an F3 `EquipSlot{index}` or `Obj_{index}` widget.
 pub(crate) fn equipment_slot_rect(tree: &UiTree, slot: EquipmentSlot) -> Option<RectI> {
-    let name = format!("EquipSlot{}", slot.index());
-    let id = tree.find(&name)?;
+    let id = equipment_slot_widget_id(tree, slot)?;
     let widget = tree.widget(id)?;
     if widget.flags.contains(WidgetFlags::HIDDEN) {
         return None;
@@ -1455,6 +2157,74 @@ struct StatAllocationGeometry {
 }
 
 impl StatAllocationGeometry {
+    fn for_screen(screen: &OpenScreen, panel: RectI) -> Self {
+        if !has_legacy_image(screen) {
+            return Self::new(panel);
+        }
+        let widget_rect = |name: &str| {
+            screen
+                .tree
+                .find(name)
+                .and_then(|id| screen.tree.widget(id))
+                .map(|w| w.absolute)
+        };
+        let Some(add_rect) = widget_rect("AddAttrBtns") else {
+            return Self::new(panel);
+        };
+        let Some(sub_rect) = widget_rect("DecAttrBtns") else {
+            return Self::new(panel);
+        };
+        let confirm_button = widget_rect("BtnAttribPointModifyOK")
+            .unwrap_or_else(|| RectI::new(panel.x + 16, panel.bottom() - 48, 60, 22));
+        let cancel_button = widget_rect("BtnAttribPointModifyCancel")
+            .unwrap_or_else(|| RectI::new(confirm_button.right() + 8, confirm_button.y, 60, 22));
+
+        let btn_h = add_rect.height.max(14);
+        let btn_w = add_rect.width.max(14);
+        let sub_w = sub_rect.width.max(14);
+        let step = ((confirm_button.y - add_rect.y - 6) / (STAT_COUNT as i32)).clamp(btn_h + 2, 26);
+        let label_left = panel.x + 16;
+        let label_right = sub_rect.x.min(add_rect.x) - 4;
+        let label_w = (label_right - label_left).max(60);
+
+        let mut stat_labels = [RectI::default(); STAT_COUNT];
+        let mut sub_buttons = [RectI::default(); STAT_COUNT];
+        let mut add_buttons = [RectI::default(); STAT_COUNT];
+        for i in 0..STAT_COUNT {
+            let row_y = add_rect.y + (i as i32) * step;
+            stat_labels[i] = RectI::new(label_left, row_y, label_w, btn_h);
+            sub_buttons[i] = RectI::new(sub_rect.x, row_y, sub_w, btn_h);
+            add_buttons[i] = RectI::new(add_rect.x, row_y, btn_w, btn_h);
+        }
+
+        let header_remain = widget_rect("AttribPoint")
+            .map(|r| {
+                RectI::new(
+                    r.x.max(panel.x + 16),
+                    r.y,
+                    r.width.max(76),
+                    r.height.max(16),
+                )
+            })
+            .unwrap_or_else(|| RectI::new(label_left, add_rect.y - 22, 84, 16));
+        let header_status = RectI::new(
+            header_remain.right() + 4,
+            header_remain.y,
+            (panel.right() - header_remain.right() - 12).max(40),
+            header_remain.height,
+        );
+
+        Self {
+            header_remain,
+            header_status,
+            stat_labels,
+            sub_buttons,
+            add_buttons,
+            confirm_button,
+            cancel_button,
+        }
+    }
+
     fn new(panel: RectI) -> Self {
         let mut stat_labels = [RectI::default(); STAT_COUNT];
         let mut sub_buttons = [RectI::default(); STAT_COUNT];
@@ -1510,7 +2280,10 @@ fn stat_allocation_hit(
 }
 
 fn f3_stat_panel(screen: &OpenScreen) -> Option<(WidgetId, RectI)> {
-    let id = screen.tree.find("StatAllocation")?;
+    let id = screen
+        .tree
+        .find("StatAllocation")
+        .or_else(|| screen.tree.find("AttributePad"))?;
     let widget = screen.tree.widget(id)?;
     if widget.flags.contains(WidgetFlags::HIDDEN) {
         return None;
@@ -1525,7 +2298,7 @@ fn f3_stat_accepts_input(shell: &DawnUiShell) -> bool {
     }
     shell.screens().iter().rev().any(|screen| {
         shell.accepts_input(screen.id)
-            && screen.hash == F3_EQUIPMENT_HASH
+            && is_f3_screen_hash(screen.hash)
             && f3_stat_panel(screen).is_some()
     })
 }
@@ -1566,11 +2339,81 @@ pub(crate) fn topmost_item_screen(shell: &DawnUiShell, cursor: PointI) -> Option
             break;
         }
         if screen.tree.hit_test(cursor).is_some() {
-            return (screen.hash == F3_EQUIPMENT_HASH || screen.hash == F4_INVENTORY_HASH)
+            return (is_f3_screen_hash(screen.hash) || is_f4_screen_hash(screen.hash))
                 .then_some(screen);
         }
     }
     None
+}
+
+/// Returns the bag cell `(x, y)` under `cursor` on the topmost visible F4 inventory or extension bag screen.
+pub fn f4_bag_cell_at(shell: &DawnUiShell, cursor: PointI) -> Option<(u8, u8)> {
+    let screen = topmost_item_screen(shell, cursor)?;
+    if !is_f4_screen_hash(screen.hash) {
+        return None;
+    }
+    let (x, y) = inventory_cell_at_for(&screen.tree, screen.hash, cursor)?;
+    Some((x as u8, y as u8))
+}
+
+fn append_f3_exp_labels(screen: &OpenScreen, part: &mut DrawList, session: &GameSession) {
+    let exp_info = session.local_experience();
+    let cur_value = exp_info
+        .map(|(_, exp)| exp.to_string())
+        .unwrap_or_else(|| "\u{2014}".to_string());
+    let next_value = "\u{2014}".to_string();
+    for (name, value, default_prefix, default_color) in [
+        ("TxtCurLevelExp", cur_value, "Current:", [232, 223, 84]),
+        ("TxtNextLevelExp", next_value, "Next:", [255, 255, 255]),
+    ] {
+        let Some(wid) = screen.tree.find(name) else {
+            continue;
+        };
+        let Some(w) = screen.tree.widget(wid) else {
+            continue;
+        };
+        let scissor = w.absolute.intersect(&w.clip);
+        if scissor.is_empty() {
+            continue;
+        }
+        let prefix = w
+            .props
+            .get_text("$PrefixText")
+            .filter(|p| !p.trim().is_empty())
+            .unwrap_or(std::borrow::Cow::Borrowed(default_prefix));
+        let text = format!("{prefix} {value}");
+        let color = w.props.get_color("Color").unwrap_or(default_color);
+        let border = w.props.get_color("BorderColor");
+        let font = w
+            .props
+            .get_i32("Font")
+            .map(|f| f.clamp(1, 200) as u16)
+            .unwrap_or(12);
+        let h_align = w
+            .props
+            .get_i32("HAlign")
+            .map(|v| v.clamp(0, 2) as u8)
+            .unwrap_or(0);
+        let v_align = w
+            .props
+            .get_i32("VAlign")
+            .map(|v| v.clamp(0, 2) as u8)
+            .unwrap_or(0);
+        part.items.push(DrawItem::Text(UiTextCmd {
+            widget: wid,
+            text: Arc::from(text),
+            font,
+            color,
+            border,
+            rect: w.absolute,
+            h_align,
+            v_align,
+            multiline: false,
+            row_space: 0,
+            scissor,
+        }));
+        part.stats.texts += 1;
+    }
 }
 
 #[cfg(test)]
@@ -1741,5 +2584,126 @@ mod tests {
             stat_allocation_hit(&geom, false, geom.cancel_button.center()),
             Some(StatHit::Cancel)
         );
+    }
+
+    #[test]
+    fn legacy_f3_drag_keeps_attribute_pad_attached_and_hittable() {
+        let frame = parse_layout(
+            b"[MainHead]\n._WndType=WndImage\nLeft=1\nTop=55\nWidth=380\nHeight=500\nMoveable=1\n",
+            LEGACY_F3_FRAME_HASH,
+        );
+        let equip = parse_layout(
+            b"[Main]\n._WndType=WndImage\nLeft=10\nTop=57\nWidth=360\nHeight=400\nDummyWnd=1\n\
+              [AttributePad]\nLeft=368\nTop=-58\nWidth=178\nHeight=506\nDummyWnd=1\n\
+              [AddAttrBtns]\n._WndType=WndButton\n._Parent=AttributePad\nLeft=124\nTop=320\nWidth=13\nHeight=13\n\
+              [BtnAttribPointModifyOK]\n._WndType=WndButton\n._Parent=AttributePad\nLeft=135\nTop=410\nWidth=22\nHeight=15\n\
+              [TxtCurLevelExp]\n._WndType=WndText\nLeft=18\nTop=388\nWidth=255\nHeight=14\n$PrefixText=Cur:\n\
+              [TxtNextLevelExp]\n._WndType=WndText\nLeft=18\nTop=406\nWidth=255\nHeight=14\n$PrefixText=Next:\n",
+            LEGACY_F3_EQUIP_HASH,
+        );
+        let composed = compose_legacy_f3_layout(&frame, &equip);
+        let loader = LayoutLoader::from_docs(vec![composed]);
+        let mut shell = DawnUiShell::new(loader, (1024, 768), Box::new(MemoryClipboard::default()));
+        assert!(shell.open(LEGACY_F3_FRAME_HASH));
+        {
+            let screen = &mut shell.screens_mut()[0];
+            bind_legacy_f3_widgets(screen, |_| true);
+            assert_eq!(screen.tree.roots().len(), 1);
+            let head = screen.tree.find("MainHead").unwrap();
+            let attr = screen.tree.find("AttributePad").unwrap();
+            assert_eq!(screen.tree.root_of(attr), Some(head));
+            assert_eq!(
+                screen.tree.widget(attr).unwrap().absolute,
+                RectI::new(379, 54, 178, 506)
+            );
+        }
+
+        // Drag MainHead by (+40, +25) and verify AttributePad + AddAttrBtns follow and stay hittable.
+        let metrics = crate::widgets::FixedMetrics { per_char: 7 };
+        shell.handle_with(
+            &UiEvent::MouseDown {
+                pos: PointI::new(20, 70),
+                button: MouseButton::Left,
+            },
+            10,
+            &metrics,
+        );
+        shell.handle_with(
+            &UiEvent::MouseMove {
+                pos: PointI::new(60, 95),
+            },
+            20,
+            &metrics,
+        );
+        shell.handle_with(
+            &UiEvent::MouseUp {
+                pos: PointI::new(60, 95),
+                button: MouseButton::Left,
+            },
+            30,
+            &metrics,
+        );
+
+        let screen = &shell.screens()[0];
+        let head_abs = screen
+            .tree
+            .widget(screen.tree.find("MainHead").unwrap())
+            .unwrap()
+            .absolute;
+        let attr_abs = screen
+            .tree
+            .widget(screen.tree.find("AttributePad").unwrap())
+            .unwrap()
+            .absolute;
+        let add_abs = screen
+            .tree
+            .widget(screen.tree.find("AddAttrBtns").unwrap())
+            .unwrap()
+            .absolute;
+        let ok_abs = screen
+            .tree
+            .widget(screen.tree.find("BtnAttribPointModifyOK").unwrap())
+            .unwrap()
+            .absolute;
+        assert_eq!(head_abs, RectI::new(41, 80, 380, 500));
+        assert_eq!(attr_abs, RectI::new(419, 79, 178, 506));
+        assert_eq!(add_abs, RectI::new(543, 399, 13, 13));
+        assert_eq!(
+            screen.tree.hit_test(add_abs.center()),
+            screen.tree.find("AttributePad")
+        );
+        assert_eq!(
+            screen.tree.hit_test(ok_abs.center()),
+            screen.tree.find("BtnAttribPointModifyOK")
+        );
+    }
+
+    #[test]
+    fn shared_f4_bag_cell_at_handles_legacy_primary_and_ext_bag() {
+        let primary = prepare_legacy_f4_layout(&parse_layout(
+            b"[MainHead]\nWidth=228\nHeight=400\nLeft=100\nTop=100\n\
+              [ItemBox]\n._Parent=MainHead\nLeft=12\nTop=68\nWidth=205\nHeight=246\nHUnits=5\nVUnits=6\nUnitBorder=3\n",
+            LEGACY_F4_INVENTORY_HASH,
+        ));
+        let ext = prepare_legacy_f4_layout(&parse_layout(
+            b"[MainHead]\nWidth=223\nHeight=310\nLeft=350\nTop=100\n\
+              [ItemBox]\n._Parent=MainHead\nLeft=12\nTop=34\nWidth=205\nHeight=246\nHUnits=5\nVUnits=6\nUnitBorder=3\n",
+            LEGACY_F4_EXT_BAG_HASH,
+        ));
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![primary, ext]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(LEGACY_F4_INVENTORY_HASH));
+        assert!(shell.open(LEGACY_F4_EXT_BAG_HASH));
+        for screen in shell.screens_mut() {
+            bind_legacy_f4_widgets(screen);
+        }
+
+        // Primary ItemBox cell (0, 0) at (112+10, 168+10) = (122, 178)
+        assert_eq!(f4_bag_cell_at(&shell, PointI::new(122, 178)), Some((0, 0)));
+        // Extension bag ItemBox cell (0, 6) at (362+10, 134+10) = (372, 144)
+        assert_eq!(f4_bag_cell_at(&shell, PointI::new(372, 144)), Some((0, 6)));
     }
 }

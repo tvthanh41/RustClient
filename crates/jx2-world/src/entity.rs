@@ -205,6 +205,8 @@ pub struct PlayerNormalSyncMirror {
     pub stat_d4: u32,
     /// Stat dword (net value of sequential writes). `TODO(FEAT-14-ATTRS)`: FEAT-14 stat panel.
     pub stat_d8: u32,
+    /// Current character experience from `S2C 0x23` (`exp_high << 32 | exp_low`).
+    pub experience: u64,
 }
 
 /// Active skill cast state tracked across `Attack` -> `Cast` -> `Stand` tick stages.

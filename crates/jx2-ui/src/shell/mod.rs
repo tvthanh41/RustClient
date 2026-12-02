@@ -292,6 +292,10 @@ impl DawnUiShell {
         &self.loader
     }
 
+    pub fn loader_mut(&mut self) -> &mut LayoutLoader {
+        &mut self.loader
+    }
+
     /// Các màn hình đang mở (dưới → trên).
     pub fn screens(&self) -> &[OpenScreen] {
         &self.screens
@@ -460,7 +464,46 @@ impl DawnUiShell {
         true
     }
 
-    fn push_doc(&mut self, doc: &LayoutDoc, modal: bool, closable: bool) {
+    /// Rebuilds an already-open screen in place from the current layout in [`Self::loader`],
+    /// preserving its `ScreenId`, z-order, modal/closable flags, and window position.
+    pub fn reload_open_screen(&mut self, hash: u32) -> bool {
+        let Some(index) = self.screens.iter().position(|s| s.hash == hash) else {
+            return false;
+        };
+        let Some(doc) = self.loader.by_hash(hash).cloned() else {
+            return false;
+        };
+        let prev_pos = self.screens[index]
+            .tree
+            .widget(self.screens[index].root)
+            .map(|w| PointI::new(w.local.x, w.local.y));
+        let Some((mut tree, root)) = self.build_tree_from_doc(&doc) else {
+            return false;
+        };
+        if let Some(pos) = prev_pos {
+            if let Some(w) = tree.widget(root) {
+                if w.local.x != pos.x || w.local.y != pos.y {
+                    let rect =
+                        crate::geometry::RectI::new(pos.x, pos.y, w.local.width, w.local.height);
+                    tree.set_local_rect(root, rect);
+                }
+            }
+        }
+        let mut scrolls = ScrollInteraction::new();
+        scrolls.rebind(&tree);
+        let screen = &mut self.screens[index];
+        screen.tree = tree;
+        screen.root = root;
+        screen.buttons = ButtonInteraction::new();
+        screen.edits = EditInteraction::new();
+        screen.scrolls = scrolls;
+        screen.caret_visible = false;
+        self.sync_screen_scrolls(index, false);
+        self.refresh_cursor();
+        true
+    }
+
+    fn build_tree_from_doc(&mut self, doc: &LayoutDoc) -> Option<(UiTree, WidgetId)> {
         let mut tree =
             UiTree::from_layout_with_resolution_overrides(doc, self.loader.exact_width_overrides);
         let viewport = crate::layout::engine::LayoutViewport::new(self.viewport.0, self.viewport.1);
@@ -468,9 +511,7 @@ impl DawnUiShell {
         if let Some(dimensions) = self.sprite_dimensions.as_mut() {
             tree.resolve_natural_sizes(dimensions.as_mut());
         }
-        let Some(root) = tree.root() else {
-            return;
-        };
+        let root = tree.root()?;
         let natural = tree
             .widget(root)
             .map(|widget| widget.local)
@@ -482,6 +523,13 @@ impl DawnUiShell {
             crate::geometry::RectI::new(natural.x, natural.y, width, height),
         );
         tree.apply_layout(viewport);
+        Some((tree, root))
+    }
+
+    fn push_doc(&mut self, doc: &LayoutDoc, modal: bool, closable: bool) {
+        let Some((tree, root)) = self.build_tree_from_doc(doc) else {
+            return;
+        };
 
         // Tự gắn các thanh cuộn tìm thấy trong màn hình (tường minh + tổ hợp).
         let mut scrolls = ScrollInteraction::new();

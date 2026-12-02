@@ -776,13 +776,16 @@ impl UiTree {
             return None;
         }
         let widget = self.arena.get(id)?;
-        if !widget.absolute.contains(point) || !widget.clip.contains(point) {
+        if !widget.clip.contains(point) {
             return None;
         }
         if widget
             .flags
             .intersects(WidgetFlags::HIDDEN | WidgetFlags::DUMMY)
         {
+            return None;
+        }
+        if widget.flags.contains(WidgetFlags::CLIPS_CHILDREN) && !widget.absolute.contains(point) {
             return None;
         }
 
@@ -794,9 +797,10 @@ impl UiTree {
             child = self.arena.get(child_id).and_then(|w| w.prev_sibling);
         }
 
-        if widget
-            .flags
-            .intersects(WidgetFlags::DISABLED | WidgetFlags::PENETRABLE | WidgetFlags::VIRTUAL)
+        if !widget.absolute.contains(point)
+            || widget
+                .flags
+                .intersects(WidgetFlags::DISABLED | WidgetFlags::PENETRABLE | WidgetFlags::VIRTUAL)
         {
             return None;
         }
@@ -827,13 +831,16 @@ impl UiTree {
             return None;
         }
         let widget = self.arena.get(id)?;
-        if !widget.absolute.contains(point) || !widget.clip.contains(point) {
+        if !widget.clip.contains(point) {
             return None;
         }
         if widget
             .flags
             .intersects(WidgetFlags::HIDDEN | WidgetFlags::DUMMY)
         {
+            return None;
+        }
+        if widget.flags.contains(WidgetFlags::CLIPS_CHILDREN) && !widget.absolute.contains(point) {
             return None;
         }
 
@@ -845,7 +852,8 @@ impl UiTree {
             child = self.arena.get(child_id).and_then(|w| w.prev_sibling);
         }
 
-        if widget.flags.contains(WidgetFlags::INTERACTIVE)
+        if widget.absolute.contains(point)
+            && widget.flags.contains(WidgetFlags::INTERACTIVE)
             && !widget
                 .flags
                 .intersects(WidgetFlags::DISABLED | WidgetFlags::PENETRABLE | WidgetFlags::VIRTUAL)

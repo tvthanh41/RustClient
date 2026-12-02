@@ -8,7 +8,7 @@ use crate::error::CombatError;
 const MAX_DEFAULT_ATTRIBS: usize = 20;
 
 /// Per-route F5 skill-branch layout hashes (`0x008fdbe8`, S3 `0x006d4d0e..0x006d5cbb`).
-const SKILL_BRANCH_HASHES: [u32; 33] = [
+pub const SKILL_BRANCH_HASHES: [u32; 33] = [
     0xdb79_3830,
     0xdb79_3830,
     0xfe3e_39f6,
@@ -44,7 +44,11 @@ const SKILL_BRANCH_HASHES: [u32; 33] = [
     0xe5b7_2c74,
 ];
 /// Common movement skill layout hash (`SkillBox_Jump.SkillId`, S3 `0x006d4eb8..0x006d50f0`).
-const COMMON_MOVEMENT_SKILL_HASH: u32 = 0xedd1_0ced;
+pub const COMMON_MOVEMENT_SKILL_HASH: u32 = 0xedd1_0ced;
+/// Raw GBK prefix `\uimage\技能图标\` concatenated ahead of `skill_res.txt` col 37 (`0x004669b9..0x004669d2`).
+const SKILL_ICON_PREFIX_GBK: &[u8] = b"\x5cuimage\x5c\xbc\xbc\xc4\xdc\xcd\xbc\xb1\xea\x5c";
+const SKILL_RES_WIN: &str = "\\settings\\skill\\skill_res.txt";
+const SKILL_RES_UNIX: &str = "settings/skill/skill_res.txt";
 
 /// Canonical `skills.txt` definition row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +79,7 @@ pub struct SkillTable {
     combat_rows: HashMap<u16, SkillCombatRow>,
     display_names: HashMap<u16, String>,
     learning_details: HashMap<u16, String>,
+    icon_paths: HashMap<u16, Vec<u8>>,
     branch_skills: HashMap<u32, Vec<u16>>,
     common_movement_skill: Option<u16>,
 }
@@ -174,6 +179,7 @@ impl SkillTable {
             combat_rows: HashMap::new(),
             display_names: HashMap::new(),
             learning_details: HashMap::new(),
+            icon_paths: HashMap::new(),
             branch_skills: HashMap::new(),
             common_movement_skill: None,
         }
@@ -189,6 +195,13 @@ impl SkillTable {
         let mut table = Self::parse_raw_bytes(&bytes);
         if let Ok(detail_bytes) = vfs.read_file_by_hash(0x8371_fe2b) {
             table.learning_details = parse_learning_details(&detail_bytes);
+        }
+        match super::load_tab_bytes_with_fallback(vfs, SKILL_RES_WIN, SKILL_RES_UNIX) {
+            Ok(res_bytes) => {
+                table.icon_paths = parse_skill_res_icons(&res_bytes);
+            }
+            Err(CombatError::Data(jx2_data::DataError::FileNotFound(_))) => {}
+            Err(err) => return Err(err),
         }
         let mut loaded_hashes = HashSet::new();
         for &hash in &SKILL_BRANCH_HASHES {
@@ -360,6 +373,7 @@ impl SkillTable {
             combat_rows,
             display_names,
             learning_details: HashMap::new(),
+            icon_paths: HashMap::new(),
             branch_skills: HashMap::new(),
             common_movement_skill: None,
         }
@@ -396,6 +410,21 @@ impl SkillTable {
     #[must_use]
     pub fn learning_details(&self, skill_id: u16) -> Option<&str> {
         self.learning_details.get(&skill_id).map(String::as_str)
+    }
+
+    /// Returns the raw GBK `.spr` path (`\uimage\技能图标\` + `skill_res.txt` col 37) for `skill_id`.
+    #[must_use]
+    pub fn icon_path_bytes(&self, skill_id: u16) -> Option<&[u8]> {
+        self.icon_paths.get(&skill_id).map(Vec::as_slice)
+    }
+
+    /// Returns the F5 layout hash for `route`, defaulting to the no-route layout (`0xdb793830`).
+    #[must_use]
+    pub fn branch_layout_hash(route: u8) -> u32 {
+        SKILL_BRANCH_HASHES
+            .get(usize::from(route))
+            .copied()
+            .unwrap_or(SKILL_BRANCH_HASHES[0])
     }
 
     /// Returns the ordered skill IDs for `route` (`0..=32`) from the loaded S3 branch layout (`0x008fdbe8`).
@@ -484,6 +513,59 @@ pub fn read_script_bytes(vfs: &VirtualFileSystem, raw_path: &[u8]) -> Result<Vec
     };
 
     result.map_err(CombatError::Vfs)
+}
+
+fn parse_skill_res_icons(bytes: &[u8]) -> HashMap<u16, Vec<u8>> {
+    let mut lines = bytes.split(|&b| b == b'\n');
+    let Some(header_line) = lines.find_map(|raw| {
+        let trimmed = trim_cr(raw);
+        (!trimmed.is_empty()).then_some(trimmed)
+    }) else {
+        return HashMap::new();
+    };
+
+    let mut id_col = None;
+    let mut icon_col = None;
+    for (idx, cell) in header_line.split(|&b| b == b'\t').enumerate() {
+        match String::from_utf8_lossy(cell).trim() {
+            "ID" => id_col = Some(idx),
+            "Icon" => icon_col = Some(idx),
+            _ => {}
+        }
+    }
+    let id_col = id_col.unwrap_or(0);
+    let Some(icon_col) = icon_col else {
+        return HashMap::new();
+    };
+
+    let mut icons = HashMap::new();
+    for raw in lines {
+        let line = trim_cr(raw);
+        if line.is_empty() {
+            continue;
+        }
+        let cells: Vec<&[u8]> = line.split(|&b| b == b'\t').collect();
+        let id = parse_cell_i32(&cells, id_col, -1);
+        if id <= 0 || id >= 0x10000 {
+            continue;
+        }
+        let Some(raw_icon) = cells.get(icon_col).copied().map(trim_ascii_whitespace) else {
+            continue;
+        };
+        if raw_icon.is_empty() {
+            continue;
+        }
+        let full_path = if raw_icon.starts_with(b"\\") || raw_icon.starts_with(b"/") {
+            raw_icon.to_vec()
+        } else {
+            let mut buf = Vec::with_capacity(SKILL_ICON_PREFIX_GBK.len() + raw_icon.len());
+            buf.extend_from_slice(SKILL_ICON_PREFIX_GBK);
+            buf.extend_from_slice(raw_icon);
+            buf
+        };
+        icons.entry(id as u16).or_insert(full_path);
+    }
+    icons
 }
 
 fn parse_learning_details(bytes: &[u8]) -> HashMap<u16, String> {

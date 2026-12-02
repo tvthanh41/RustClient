@@ -10,6 +10,7 @@ mod storage;
 mod trade;
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -67,13 +68,22 @@ use jx2_ui::render::{
 };
 use jx2_ui::widgets::{MemoryClipboard, TextMetrics};
 use jx2_ui::{
-    item_screen_layouts, parse_layout, DawnUiShell, DrawItem, DrawList, ItemScreenController,
+    bind_legacy_f3_widgets, bind_legacy_f4_lock_op_widgets, bind_legacy_f4_sort_prompt,
+    bind_legacy_f4_widgets, compose_legacy_f3_layout, f4_bag_cell_at, is_f3_screen_hash,
+    is_f4_primary_hash, is_f4_screen_hash, item_screen_layouts, load_layout_from_pak, parse_layout,
+    prepare_legacy_f4_layout, DawnUiShell, DrawItem, DrawList, ItemScreenController,
     ItemScreenInput, LayoutDoc, LayoutLoader, OpenScreen, PointI, RectI, ShellResult,
     StatAllocationAction, UiAction, UiError, UiEvent, UiTextCmd, WidgetFlags, DRAG_THRESHOLD,
-    F3_EQUIPMENT_HASH, F4_INVENTORY_HASH,
+    F3_EQUIPMENT_HASH, F4_INVENTORY_HASH, LEGACY_F3_EQUIP_HASH, LEGACY_F3_FRAME_HASH,
+    LEGACY_F4_EXT_BAG_HASH, LEGACY_F4_INVENTORY_HASH, LEGACY_F4_LOCK_OP_HASH, LEGACY_PROMPT_HASH,
+    SCRIPT_F3_CLOSE, SCRIPT_F4_CLOSE, SCRIPT_F4_EXT_CLOSE, SCRIPT_F4_EX_BAG, SCRIPT_F4_LOCK,
+    SCRIPT_F4_LOCK_OP_CLOSE, SCRIPT_F4_LOCK_OP_UNLOCK, SCRIPT_F4_OPEN_F3, SCRIPT_F4_PASSWORD,
+    SCRIPT_F4_SORT, SCRIPT_F4_SORT_CANCEL, SCRIPT_F4_SORT_CONFIRM, SCRIPT_F4_STALL,
 };
-use jx2_vfs::Vfs;
-use jx2_world::WorldSimulation;
+use jx2_vfs::{PakArchive, Vfs};
+use jx2_world::{SkillTable, WorldSimulation, COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES};
+
+pub use skill_screen::{LEGACY_F5_FRAME_HASH, LEGACY_QUICKBAR_HASH};
 use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::PhysicalKey;
 
@@ -278,6 +288,163 @@ struct WorldItems {
     protect_ui: item_protection::F4ProtectionUiState,
     last_tick_ms: Option<u32>,
     world_map: crate::world_map::WorldMapOverlay,
+}
+
+#[derive(Clone)]
+struct LegacyF5Assets {
+    frame: LayoutDoc,
+    jump: Option<LayoutDoc>,
+    branches: HashMap<u32, LayoutDoc>,
+}
+
+fn load_optional_layout(archives: &[PakArchive], hash: u32) -> Option<LayoutDoc> {
+    let archive = archives.iter().find(|pak| pak.contains_hash(hash))?;
+    let doc = load_layout_from_pak(archive, hash).ok()?;
+    (!doc.sections.is_empty()).then_some(doc)
+}
+
+fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option<LegacyF5Assets>) {
+    let mut docs = Vec::new();
+    if let (Some(frame), Some(equip)) = (
+        load_optional_layout(archives, LEGACY_F3_FRAME_HASH),
+        load_optional_layout(archives, LEGACY_F3_EQUIP_HASH),
+    ) {
+        docs.push(compose_legacy_f3_layout(&frame, &equip));
+    }
+    if let Some(f4) = load_optional_layout(archives, LEGACY_F4_INVENTORY_HASH) {
+        docs.push(prepare_legacy_f4_layout(&f4));
+    }
+    if let Some(ext) = load_optional_layout(archives, LEGACY_F4_EXT_BAG_HASH) {
+        docs.push(prepare_legacy_f4_layout(&ext));
+    }
+    for extra in [LEGACY_F4_LOCK_OP_HASH, LEGACY_PROMPT_HASH] {
+        if let Some(doc) = load_optional_layout(archives, extra) {
+            docs.push(doc);
+        }
+    }
+    if let Some(qb) = load_optional_layout(archives, skill_screen::LEGACY_QUICKBAR_HASH) {
+        docs.push(skill_screen::prepare_legacy_quickbar_layout(&qb));
+    }
+
+    let f5_assets =
+        load_optional_layout(archives, skill_screen::LEGACY_F5_FRAME_HASH).and_then(|frame| {
+            let jump = load_optional_layout(archives, COMMON_MOVEMENT_SKILL_HASH);
+            let mut branches = HashMap::new();
+            for &branch_hash in &SKILL_BRANCH_HASHES {
+                if let std::collections::hash_map::Entry::Vacant(e) = branches.entry(branch_hash) {
+                    if let Some(doc) = load_optional_layout(archives, branch_hash) {
+                        e.insert(doc);
+                    }
+                }
+            }
+            let initial_pad = branches
+                .get(&skill_screen::LEGACY_F5_NO_ROUTE_HASH)
+                .or_else(|| branches.values().next())?;
+            docs.push(skill_screen::compose_legacy_f5_layout(
+                &frame,
+                initial_pad,
+                jump.as_ref(),
+            ));
+            Some(LegacyF5Assets {
+                frame,
+                jump,
+                branches,
+            })
+        });
+
+    (docs, f5_assets)
+}
+
+fn sprite_exists_in_pak(pak_source: Option<&Rc<RefCell<PakSpriteSource>>>, hash: u32) -> bool {
+    let Some(source) = pak_source else {
+        return true;
+    };
+    source
+        .borrow()
+        .archives()
+        .iter()
+        .any(|pak| pak.contains_hash(hash))
+}
+
+fn bind_legacy_world_screen(
+    screen: &mut OpenScreen,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+) {
+    bind_legacy_f3_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
+    bind_legacy_f4_widgets(screen);
+    skill_screen::bind_legacy_f5_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
+    skill_screen::bind_legacy_quickbar_widgets(screen, |hash| {
+        sprite_exists_in_pak(pak_source, hash)
+    });
+}
+
+fn ensure_quickbar_open(
+    shell: &mut DawnUiShell,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+) {
+    if shell
+        .loader()
+        .by_hash(skill_screen::LEGACY_QUICKBAR_HASH)
+        .is_none()
+    {
+        return;
+    }
+    if !shell
+        .screens()
+        .iter()
+        .any(|s| s.hash == skill_screen::LEGACY_QUICKBAR_HASH)
+    {
+        let _ = shell.open_full(skill_screen::LEGACY_QUICKBAR_HASH, false, false);
+    }
+    if let Some(screen) = shell
+        .screens_mut()
+        .iter_mut()
+        .find(|s| s.hash == skill_screen::LEGACY_QUICKBAR_HASH)
+    {
+        bind_legacy_world_screen(screen, pak_source);
+    }
+}
+
+fn sync_legacy_f5_route_layout(
+    shell: &mut DawnUiShell,
+    world: &mut WorldItems,
+    assets: Option<&LegacyF5Assets>,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+) {
+    let Some(assets) = assets else {
+        return;
+    };
+    let route = world
+        .session
+        .sim
+        .world
+        .local_equip_context()
+        .map(|ctx| ctx.route)
+        .unwrap_or(0);
+    if world.skill_ui.active_f5_route == Some(route) {
+        return;
+    }
+    let branch_hash = SkillTable::branch_layout_hash(route);
+    let Some(pad) = assets
+        .branches
+        .get(&branch_hash)
+        .or_else(|| assets.branches.get(&skill_screen::LEGACY_F5_NO_ROUTE_HASH))
+    else {
+        return;
+    };
+    let doc = skill_screen::compose_legacy_f5_layout(&assets.frame, pad, assets.jump.as_ref());
+    shell.loader_mut().upsert(doc);
+    world.skill_ui.active_f5_route = Some(route);
+    if shell.reload_open_screen(skill_screen::LEGACY_F5_FRAME_HASH) {
+        world.skill_ui.pending_drag = None;
+        if let Some(screen) = shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == skill_screen::LEGACY_F5_FRAME_HASH)
+        {
+            bind_legacy_world_screen(screen, pak_source);
+        }
+    }
 }
 
 struct LoginState {
@@ -513,6 +680,7 @@ pub struct ScreenHost {
     options: OptionsScreen,
     settings: Option<Box<dyn SettingsSink>>,
     pak_source: Option<Rc<RefCell<PakSpriteSource>>>,
+    legacy_f5_assets: Option<LegacyF5Assets>,
     exit_requested: bool,
 }
 
@@ -533,6 +701,7 @@ impl ScreenHost {
             options: OptionsScreen::default(),
             settings: None,
             pak_source: None,
+            legacy_f5_assets: None,
             exit_requested: false,
         }
     }
@@ -1005,7 +1174,7 @@ impl ScreenHost {
                 if world.session.merchant_shop_view().is_open
                     && world.shop_ui.mode != shop::ShopMode::Buy
                 {
-                    if let Some((bx, by)) = shop::f4_bag_cell_at(&self.shell, self.last_cursor) {
+                    if let Some((bx, by)) = f4_bag_cell_at(&self.shell, self.last_cursor) {
                         let placed = world.session.inventory().and_then(|inv| {
                             inv.room_view(ROOM_BAG).and_then(|room| {
                                 let idx =
@@ -1068,7 +1237,7 @@ impl ScreenHost {
             if let Some(world) = self.world.as_ref() {
                 if world.session.merchant_shop_view().is_open
                     && world.shop_ui.mode != shop::ShopMode::Buy
-                    && shop::f4_bag_cell_at(&self.shell, self.last_cursor).is_some()
+                    && f4_bag_cell_at(&self.shell, self.last_cursor).is_some()
                 {
                     return ShellResult {
                         consumed: true,
@@ -1079,11 +1248,12 @@ impl ScreenHost {
         }
         let stack_effectively_empty = self.shell.screens().is_empty()
             || (self.world.is_some()
-                && self
-                    .shell
-                    .screens()
-                    .iter()
-                    .all(|s| s.hash == chat::CHAT_PANEL_HASH));
+                && self.shell.screens().iter().all(|s| {
+                    matches!(
+                        s.hash,
+                        chat::CHAT_PANEL_HASH | skill_screen::LEGACY_QUICKBAR_HASH
+                    )
+                }));
         let had_modal = self.shell.has_modal();
         let had_focused_edit = self.shell.has_focused_edit();
         let chat_edit_was_focused = self.world.is_some() && is_chat_edit_focused(&self.shell);
@@ -1137,6 +1307,16 @@ impl ScreenHost {
                     shell_result.redraw = true;
                 }
                 StatAllocationAction::None => {}
+            }
+            if let Some(opened_hash) = shell_result.opened {
+                if let Some(screen) = self
+                    .shell
+                    .screens_mut()
+                    .iter_mut()
+                    .find(|s| s.hash == opened_hash)
+                {
+                    bind_legacy_world_screen(screen, self.pak_source.as_ref());
+                }
             }
             shell_result
         } else {
@@ -1705,6 +1885,7 @@ impl ScreenHost {
         let mut pending_trade_invite: Option<u32> = None;
         let mut pending_stall_inspect: Option<u32> = None;
         let mut pending_toggle_stall_manage = false;
+        self.handle_world_ui_scripts(&mut result, now_ms, &mut pending_toggle_stall_manage);
         if let Some(world) = self.world.as_mut() {
             if fresh_escape
                 && !protect_modal_was_open_with_preedit
@@ -1728,11 +1909,12 @@ impl ScreenHost {
                 && !stack_effectively_empty
                 && !had_focused_edit
                 && !self.shell.has_focused_edit()
-                && self
-                    .shell
-                    .screens()
-                    .last()
-                    .is_some_and(|s| s.hash == chat::CHAT_PANEL_HASH)
+                && self.shell.screens().last().is_some_and(|s| {
+                    matches!(
+                        s.hash,
+                        chat::CHAT_PANEL_HASH | skill_screen::LEGACY_QUICKBAR_HASH
+                    )
+                })
             {
                 if let Some(id) = self
                     .shell
@@ -1862,10 +2044,36 @@ impl ScreenHost {
                     Some(CombatAction::OpenScreen(5))
                 )
             {
-                toggle_normal_screen(&mut self.shell, skill_screen::F5_SKILLS_HASH, &mut result);
+                sync_legacy_f5_route_layout(
+                    &mut self.shell,
+                    world,
+                    self.legacy_f5_assets.as_ref(),
+                    self.pak_source.as_ref(),
+                );
+                let f5_hash = if self
+                    .shell
+                    .loader()
+                    .by_hash(skill_screen::LEGACY_F5_FRAME_HASH)
+                    .is_some()
+                {
+                    skill_screen::LEGACY_F5_FRAME_HASH
+                } else {
+                    skill_screen::F5_SKILLS_HASH
+                };
+                toggle_normal_screen(&mut self.shell, f5_hash, &mut result);
+                if result.opened == Some(f5_hash) {
+                    if let Some(screen) = self
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| s.hash == f5_hash)
+                    {
+                        bind_legacy_world_screen(screen, self.pak_source.as_ref());
+                    }
+                }
             }
-            if result.closed == Some(skill_screen::F5_SKILLS_HASH)
-                || result.opened == Some(skill_screen::F5_SKILLS_HASH)
+            if result.closed.is_some_and(skill_screen::is_f5_skills_hash)
+                || result.opened.is_some_and(skill_screen::is_f5_skills_hash)
             {
                 world.skill_ui.scroll_offset = 0;
             }
@@ -1930,7 +2138,7 @@ impl ScreenHost {
             if result.closed == Some(skill_screen::F5_INFO_HASH) {
                 world.skill_ui.info_target = None;
             }
-            if result.closed == Some(skill_screen::F5_SKILLS_HASH) {
+            if result.closed.is_some_and(skill_screen::is_f5_skills_hash) {
                 let _ = close_screen_by_hash(&mut self.shell, skill_screen::F5_INFO_HASH);
                 world.skill_ui.info_target = None;
             }
@@ -1985,15 +2193,15 @@ impl ScreenHost {
                     &mut world.protect_ui,
                 );
             }
-            if result.closed == Some(F4_INVENTORY_HASH) {
+            if result.closed.is_some_and(is_f4_primary_hash) {
+                let _ = close_screen_by_hash(&mut self.shell, LEGACY_F4_EXT_BAG_HASH);
                 let _ = close_screen_by_hash(&mut self.shell, F4_SORT_CONFIRM_MODAL_HASH);
-                let _ = item_protection::close_f4_protection_modal(
-                    &mut self.shell,
-                    &mut world.protect_ui,
-                );
+                let _ = close_screen_by_hash(&mut self.shell, LEGACY_PROMPT_HASH);
+                let _ =
+                    item_protection::close_f4_protection_ui(&mut self.shell, &mut world.protect_ui);
             }
             if result.closed == Some(shop::SHOP_PANEL_HASH)
-                || (result.closed == Some(F4_INVENTORY_HASH)
+                || (result.closed.is_some_and(is_f4_primary_hash)
                     && world.session.merchant_shop_view().is_open)
             {
                 close_shop_with_f4(&mut self.shell, world);
@@ -2037,12 +2245,12 @@ impl ScreenHost {
             }
 
             if matches!(event, InputEvent::WindowFocusChanged(false))
-                || result.closed == Some(skill_screen::F5_SKILLS_HASH)
+                || result.closed.is_some_and(skill_screen::is_f5_skills_hash)
                 || !self
                     .shell
                     .screens()
                     .iter()
-                    .any(|screen| screen.hash == skill_screen::F5_SKILLS_HASH)
+                    .any(|screen| skill_screen::is_f5_skills_hash(screen.hash))
             {
                 world.skill_ui.pending_drag = None;
             }
@@ -3141,9 +3349,7 @@ impl ScreenHost {
                         }
                     }
                     if !self.shell.has_modal() && world.session.storage_panel_view().is_open {
-                        if let Some((bx, by)) =
-                            storage::f4_bag_cell_at(&self.shell, self.last_cursor)
-                        {
+                        if let Some((bx, by)) = f4_bag_cell_at(&self.shell, self.last_cursor) {
                             let clicked_item_id = world.session.inventory().and_then(|inv| {
                                 inv.room_view(ROOM_BAG).and_then(|room| {
                                     let idx =
@@ -3229,7 +3435,7 @@ impl ScreenHost {
                                 }
                             } else if drag.source.room == ROOM_STORAGE {
                                 if let Some((bx, by)) =
-                                    storage::f4_bag_cell_at(&self.shell, self.last_cursor)
+                                    f4_bag_cell_at(&self.shell, self.last_cursor)
                                 {
                                     let target = InventoryLocation {
                                         room: ROOM_BAG,
@@ -3265,14 +3471,42 @@ impl ScreenHost {
                                 .local_skills
                                 .base_level(pending.skill_id)
                                 .is_some()
-                            && !self.shell.is_input_consumed_at(self.last_cursor)
                         {
-                            if let Some(col) = skill_screen::quickbar_slot_at(
-                                self.shell.viewport(),
-                                self.last_cursor,
-                            ) {
+                            let drop_col = if self
+                                .shell
+                                .screens()
+                                .iter()
+                                .any(|s| s.hash == skill_screen::LEGACY_QUICKBAR_HASH)
+                            {
+                                let top_is_quickbar_or_none = self
+                                    .shell
+                                    .screens()
+                                    .iter()
+                                    .rev()
+                                    .find(|s| {
+                                        !self.shell.accepts_input(s.id)
+                                            || s.tree.hit_test(self.last_cursor).is_some()
+                                    })
+                                    .is_none_or(|s| s.hash == skill_screen::LEGACY_QUICKBAR_HASH);
+                                if top_is_quickbar_or_none {
+                                    skill_screen::legacy_quickbar_slot_at(
+                                        &self.shell,
+                                        self.last_cursor,
+                                    )
+                                } else {
+                                    None
+                                }
+                            } else if !self.shell.is_input_consumed_at(self.last_cursor) {
+                                skill_screen::quickbar_slot_at(
+                                    self.shell.viewport(),
+                                    self.last_cursor,
+                                )
+                            } else {
+                                None
+                            };
+                            if let Some(col) = drop_col {
                                 let _ = world.session.assign_quickbar(
-                                    0,
+                                    world.skill_ui.quickbar_page,
                                     col,
                                     4,
                                     0,
@@ -3369,6 +3603,244 @@ impl ScreenHost {
             .find(|s| is_options_hash(s.hash))
             .map(|s| s.id)?;
         self.shell.close(id)
+    }
+
+    fn handle_world_ui_scripts(
+        &mut self,
+        result: &mut ShellResult,
+        now_ms: u32,
+        pending_toggle_stall_manage: &mut bool,
+    ) {
+        let Some(world) = self.world.as_mut() else {
+            return;
+        };
+        let is_handled = |s: &str| {
+            matches!(
+                s,
+                SCRIPT_F3_CLOSE
+                    | SCRIPT_F4_CLOSE
+                    | SCRIPT_F4_EXT_CLOSE
+                    | SCRIPT_F4_OPEN_F3
+                    | SCRIPT_F4_EX_BAG
+                    | SCRIPT_F4_SORT
+                    | SCRIPT_F4_SORT_CONFIRM
+                    | SCRIPT_F4_SORT_CANCEL
+                    | SCRIPT_F4_STALL
+                    | SCRIPT_F4_LOCK
+                    | SCRIPT_F4_LOCK_OP_CLOSE
+                    | SCRIPT_F4_LOCK_OP_UNLOCK
+                    | SCRIPT_F4_PASSWORD
+                    | skill_screen::SCRIPT_F5_CLOSE
+                    | skill_screen::SCRIPT_QB_PREV_PAGE
+                    | skill_screen::SCRIPT_QB_NEXT_PAGE
+            )
+        };
+        let tokens: Vec<String> = result
+            .actions
+            .iter()
+            .filter_map(|action| match action {
+                UiAction::RunScript(s) if is_handled(s) => Some(s.clone()),
+                _ => None,
+            })
+            .collect();
+        if tokens.is_empty() {
+            return;
+        }
+        result
+            .actions
+            .retain(|action| !matches!(action, UiAction::RunScript(s) if is_handled(s)));
+        result.scripts.retain(|s| !is_handled(s));
+        result.consumed = true;
+        result.redraw = true;
+
+        for token in tokens {
+            match token.as_str() {
+                SCRIPT_F3_CLOSE => {
+                    if close_screen_by_hash(&mut self.shell, LEGACY_F3_FRAME_HASH) {
+                        result.closed = Some(LEGACY_F3_FRAME_HASH);
+                    } else if close_screen_by_hash(&mut self.shell, F3_EQUIPMENT_HASH) {
+                        result.closed = Some(F3_EQUIPMENT_HASH);
+                    }
+                }
+                SCRIPT_F4_CLOSE => {
+                    let _ = close_screen_by_hash(&mut self.shell, LEGACY_F4_EXT_BAG_HASH);
+                    if close_screen_by_hash(&mut self.shell, LEGACY_F4_INVENTORY_HASH) {
+                        result.closed = Some(LEGACY_F4_INVENTORY_HASH);
+                    } else if close_screen_by_hash(&mut self.shell, F4_INVENTORY_HASH) {
+                        result.closed = Some(F4_INVENTORY_HASH);
+                    }
+                }
+                SCRIPT_F4_EXT_CLOSE => {
+                    if close_screen_by_hash(&mut self.shell, LEGACY_F4_EXT_BAG_HASH) {
+                        result.closed = Some(LEGACY_F4_EXT_BAG_HASH);
+                    }
+                }
+                SCRIPT_F4_OPEN_F3 => {
+                    let f3_hash = if self.shell.loader().by_hash(LEGACY_F3_FRAME_HASH).is_some() {
+                        LEGACY_F3_FRAME_HASH
+                    } else {
+                        F3_EQUIPMENT_HASH
+                    };
+                    toggle_normal_screen(&mut self.shell, f3_hash, result);
+                    if result.opened == Some(f3_hash) {
+                        if let Some(screen) = self
+                            .shell
+                            .screens_mut()
+                            .iter_mut()
+                            .find(|s| s.hash == f3_hash)
+                        {
+                            bind_legacy_world_screen(screen, self.pak_source.as_ref());
+                        }
+                    }
+                }
+                SCRIPT_F4_EX_BAG => {
+                    if self
+                        .shell
+                        .loader()
+                        .by_hash(LEGACY_F4_EXT_BAG_HASH)
+                        .is_some()
+                    {
+                        toggle_normal_screen(&mut self.shell, LEGACY_F4_EXT_BAG_HASH, result);
+                        if result.opened == Some(LEGACY_F4_EXT_BAG_HASH) {
+                            if let Some(screen) = self
+                                .shell
+                                .screens_mut()
+                                .iter_mut()
+                                .find(|s| s.hash == LEGACY_F4_EXT_BAG_HASH)
+                            {
+                                bind_legacy_world_screen(screen, self.pak_source.as_ref());
+                            }
+                        }
+                    }
+                }
+                SCRIPT_F4_SORT => {
+                    if !self.shell.has_modal() {
+                        let modal_hash =
+                            if self.shell.loader().by_hash(LEGACY_PROMPT_HASH).is_some() {
+                                LEGACY_PROMPT_HASH
+                            } else {
+                                F4_SORT_CONFIRM_MODAL_HASH
+                            };
+                        if self.shell.open_modal(modal_hash) {
+                            if modal_hash == LEGACY_PROMPT_HASH {
+                                if let Some(screen) = self
+                                    .shell
+                                    .screens_mut()
+                                    .iter_mut()
+                                    .rev()
+                                    .find(|s| s.hash == LEGACY_PROMPT_HASH)
+                                {
+                                    bind_legacy_f4_sort_prompt(screen);
+                                }
+                            }
+                            result.opened = Some(modal_hash);
+                        }
+                    }
+                }
+                SCRIPT_F4_SORT_CONFIRM => {
+                    if close_screen_by_hash(&mut self.shell, LEGACY_PROMPT_HASH) {
+                        result.closed = Some(LEGACY_PROMPT_HASH);
+                    }
+                    let _ = world.session.request_bag_sort();
+                }
+                SCRIPT_F4_SORT_CANCEL => {
+                    if close_screen_by_hash(&mut self.shell, LEGACY_PROMPT_HASH) {
+                        result.closed = Some(LEGACY_PROMPT_HASH);
+                    }
+                }
+                SCRIPT_F4_STALL => {
+                    *pending_toggle_stall_manage = true;
+                }
+                SCRIPT_F4_LOCK => {
+                    if !self.shell.has_modal() {
+                        let protection_enabled = world.session.item_protection_enabled();
+                        if protection_enabled == Some(true)
+                            && self
+                                .shell
+                                .loader()
+                                .by_hash(LEGACY_F4_LOCK_OP_HASH)
+                                .is_some()
+                        {
+                            if self.shell.open_modal(LEGACY_F4_LOCK_OP_HASH) {
+                                if let Some(screen) = self
+                                    .shell
+                                    .screens_mut()
+                                    .iter_mut()
+                                    .rev()
+                                    .find(|s| s.hash == LEGACY_F4_LOCK_OP_HASH)
+                                {
+                                    bind_legacy_f4_lock_op_widgets(screen, protection_enabled);
+                                }
+                                result.opened = Some(LEGACY_F4_LOCK_OP_HASH);
+                            }
+                        } else {
+                            let owner = skill_screen::local_player_dw_id(&world.session);
+                            if item_protection::open_f4_protection_modal(
+                                &mut self.shell,
+                                &mut world.protect_ui,
+                                &world.session,
+                                owner,
+                                now_ms,
+                            ) {
+                                result.opened = Some(item_protection::F4_PROTECTION_MODAL_HASH);
+                            }
+                        }
+                    }
+                }
+                SCRIPT_F4_LOCK_OP_CLOSE => {
+                    if close_screen_by_hash(&mut self.shell, LEGACY_F4_LOCK_OP_HASH) {
+                        result.closed = Some(LEGACY_F4_LOCK_OP_HASH);
+                    }
+                }
+                SCRIPT_F4_LOCK_OP_UNLOCK => {
+                    let _ = close_screen_by_hash(&mut self.shell, LEGACY_F4_LOCK_OP_HASH);
+                    let owner = skill_screen::local_player_dw_id(&world.session);
+                    if item_protection::open_f4_protection_modal(
+                        &mut self.shell,
+                        &mut world.protect_ui,
+                        &world.session,
+                        owner,
+                        now_ms,
+                    ) {
+                        result.opened = Some(item_protection::F4_PROTECTION_MODAL_HASH);
+                    }
+                }
+                SCRIPT_F4_PASSWORD => {
+                    if !self.shell.has_modal() {
+                        let owner = skill_screen::local_player_dw_id(&world.session);
+                        if item_protection::open_f4_protection_modal(
+                            &mut self.shell,
+                            &mut world.protect_ui,
+                            &world.session,
+                            owner,
+                            now_ms,
+                        ) {
+                            result.opened = Some(item_protection::F4_PROTECTION_MODAL_HASH);
+                        }
+                    }
+                }
+                skill_screen::SCRIPT_F5_CLOSE => {
+                    if close_screen_by_hash(&mut self.shell, skill_screen::LEGACY_F5_FRAME_HASH) {
+                        result.closed = Some(skill_screen::LEGACY_F5_FRAME_HASH);
+                    } else if close_screen_by_hash(&mut self.shell, skill_screen::F5_SKILLS_HASH) {
+                        result.closed = Some(skill_screen::F5_SKILLS_HASH);
+                    }
+                }
+                skill_screen::SCRIPT_QB_PREV_PAGE | skill_screen::SCRIPT_QB_NEXT_PAGE => {
+                    let pages = (0u8..8)
+                        .take_while(|&p| !world.session.quickbar_page_views(p).is_empty())
+                        .count()
+                        .max(1) as u8;
+                    let cur = world.skill_ui.quickbar_page % pages;
+                    world.skill_ui.quickbar_page = if token == skill_screen::SCRIPT_QB_NEXT_PAGE {
+                        (cur + 1) % pages
+                    } else {
+                        (cur + pages - 1) % pages
+                    };
+                }
+                _ => {}
+            }
+        }
     }
 
     fn handle_system_and_options_actions(&mut self, result: &mut ShellResult) {
@@ -3711,16 +4183,26 @@ impl ScreenHost {
                     }
 
                     let mut docs = world_item_layouts();
+                    let mut has_legacy_paks = false;
+                    let mut legacy_f5_assets = None;
                     if let Some(source) = self.pak_source.as_ref() {
+                        has_legacy_paks = true;
+                        let borrowed = source.borrow();
+                        let archives = borrowed.archives();
                         if let Ok(legacy_loader) = LayoutLoader::from_archive_hashes(
                             &[LEGACY_SYSTEM_MENU_HASH, LEGACY_OPTIONS_HASH],
-                            source.borrow().archives(),
+                            archives,
                         ) {
                             docs.extend(legacy_loader.layouts().iter().cloned());
                         }
+                        let (world_legacy_docs, f5_assets) = load_legacy_world_layouts(archives);
+                        docs.extend(world_legacy_docs);
+                        legacy_f5_assets = f5_assets;
                     }
+                    let mut world_loader = LayoutLoader::from_docs(docs);
+                    world_loader.set_exact_width_overrides(has_legacy_paks);
                     let mut world_shell = DawnUiShell::new(
-                        LayoutLoader::from_docs(docs),
+                        world_loader,
                         self.shell.viewport(),
                         Box::new(MemoryClipboard::default()),
                     );
@@ -3728,9 +4210,17 @@ impl ScreenHost {
                         world_shell.set_sprite_dimensions(Box::new(Rc::clone(source)));
                     }
                     self.shell = world_shell;
+                    self.legacy_f5_assets = legacy_f5_assets;
                     ensure_chat_panel_open(&mut self.shell);
+                    ensure_quickbar_open(&mut self.shell, self.pak_source.as_ref());
                     if let Some(world) = self.world.as_mut() {
                         let _ = world.session.feed_network_frame(&first_sync_world);
+                        sync_legacy_f5_route_layout(
+                            &mut self.shell,
+                            world,
+                            self.legacy_f5_assets.as_ref(),
+                            self.pak_source.as_ref(),
+                        );
                     }
                     if let Some(login) = self.login.as_mut() {
                         login.bishop.disconnect();
@@ -3739,6 +4229,12 @@ impl ScreenHost {
                 GameTransportEvent::Frame { payload, .. } => {
                     if let Some(world) = self.world.as_mut() {
                         let _ = world.session.feed_network_frame(&payload);
+                        sync_legacy_f5_route_layout(
+                            &mut self.shell,
+                            world,
+                            self.legacy_f5_assets.as_ref(),
+                            self.pak_source.as_ref(),
+                        );
                     }
                 }
                 GameTransportEvent::Disconnected { .. } => {}
@@ -3757,6 +4253,12 @@ impl ScreenHost {
 
         let trade_connected = self.game_transport.is_connected();
         if let Some(world) = self.world.as_mut() {
+            sync_legacy_f5_route_layout(
+                &mut self.shell,
+                world,
+                self.legacy_f5_assets.as_ref(),
+                self.pak_source.as_ref(),
+            );
             if world.skill_ui.info_target.is_some_and(|(owner_dw_id, _)| {
                 skill_screen::local_player_dw_id(&world.session) != Some(owner_dw_id)
             }) {
@@ -3787,7 +4289,14 @@ impl ScreenHost {
         if let Some(world) = self.world.as_ref() {
             let viewport = self.shell.viewport();
             let mut list = crate::minimap::draw_minimap(&world.session, viewport);
-            list.extend(skill_screen::draw_quickbar_hud(viewport, &world.session));
+            let has_legacy_quickbar = self
+                .shell
+                .screens()
+                .iter()
+                .any(|s| s.hash == skill_screen::LEGACY_QUICKBAR_HASH);
+            if !has_legacy_quickbar {
+                list.extend(skill_screen::draw_quickbar_hud(viewport, &world.session));
+            }
             list.extend(world.world_map.draw(&world.session, viewport));
             crate::minimap::append_map_button(
                 &mut list,
@@ -3807,15 +4316,15 @@ impl ScreenHost {
             {
                 Some(world.session.party_view())
             } else if self.shell.screens().iter().any(|screen| {
-                matches!(
-                    screen.hash,
-                    F3_EQUIPMENT_HASH
-                        | F4_INVENTORY_HASH
-                        | stall::STALL_MANAGE_PANEL_HASH
-                        | stall::STALL_BUY_PANEL_HASH
-                        | storage::STORAGE_PANEL_HASH
-                        | shop::SHOP_PANEL_HASH
-                )
+                is_f3_screen_hash(screen.hash)
+                    || is_f4_screen_hash(screen.hash)
+                    || matches!(
+                        screen.hash,
+                        stall::STALL_MANAGE_PANEL_HASH
+                            | stall::STALL_BUY_PANEL_HASH
+                            | storage::STORAGE_PANEL_HASH
+                            | shop::SHOP_PANEL_HASH
+                    )
             }) {
                 None
             } else {
@@ -3866,12 +4375,11 @@ impl ScreenHost {
                 .shell
                 .screens()
                 .iter()
-                .any(|s| s.hash == F4_SORT_CONFIRM_MODAL_HASH);
-            let protect_modal_open = self
-                .shell
-                .screens()
-                .iter()
-                .any(|s| s.hash == item_protection::F4_PROTECTION_MODAL_HASH);
+                .any(|s| s.hash == F4_SORT_CONFIRM_MODAL_HASH || s.hash == LEGACY_PROMPT_HASH);
+            let protect_modal_open = self.shell.screens().iter().any(|s| {
+                s.hash == item_protection::F4_PROTECTION_MODAL_HASH
+                    || s.hash == LEGACY_F4_LOCK_OP_HASH
+            });
             let shell_list = world.controller.draw_list_with_screen_overlay(
                 &self.shell,
                 &world.session,
@@ -3910,13 +4418,21 @@ impl ScreenHost {
                             &world.session,
                             &world.protect_ui,
                         );
-                    } else if screen.hash == skill_screen::F5_SKILLS_HASH {
+                    } else if skill_screen::is_f5_skills_hash(screen.hash) {
                         skill_screen::draw_f5_overlay(
                             screen,
                             part,
                             viewport,
                             &world.session,
                             world.skill_ui.scroll_offset,
+                        );
+                    } else if screen.hash == skill_screen::LEGACY_QUICKBAR_HASH {
+                        skill_screen::draw_legacy_quickbar_overlay(
+                            screen,
+                            part,
+                            viewport,
+                            &world.session,
+                            world.skill_ui.quickbar_page,
                         );
                     } else if screen.hash == skill_screen::F5_INFO_HASH {
                         if let Some((owner_dw_id, skill_id)) = world.skill_ui.info_target {
@@ -4692,8 +5208,17 @@ fn execute_storage_drag_move(
 fn sync_storage_panels_inner(shell: &mut DawnUiShell, world: &mut WorldItems) {
     let view = world.session.storage_panel_view();
     if view.is_open && !world.storage_ui.prev_is_open {
-        if !shell.screens().iter().any(|s| s.hash == F4_INVENTORY_HASH) {
-            let _ = shell.open(F4_INVENTORY_HASH);
+        if !shell.screens().iter().any(|s| is_f4_primary_hash(s.hash)) {
+            let f4_hash = if shell.loader().by_hash(LEGACY_F4_INVENTORY_HASH).is_some() {
+                LEGACY_F4_INVENTORY_HASH
+            } else {
+                F4_INVENTORY_HASH
+            };
+            if shell.open(f4_hash) {
+                if let Some(screen) = shell.screens_mut().iter_mut().find(|s| s.hash == f4_hash) {
+                    bind_legacy_f4_widgets(screen);
+                }
+            }
         }
         if !shell
             .screens()
@@ -4717,8 +5242,11 @@ fn close_shop_with_f4(shell: &mut DawnUiShell, world: &mut WorldItems) {
     let _ = close_screen_by_hash(shell, shop::SHOP_REPAIR_MODAL_HASH);
     let _ = close_screen_by_hash(shell, shop::SHOP_PANEL_HASH);
     if !world.session.storage_panel_view().is_open {
+        let _ = close_screen_by_hash(shell, LEGACY_F4_EXT_BAG_HASH);
         let _ = close_screen_by_hash(shell, F4_SORT_CONFIRM_MODAL_HASH);
-        let _ = item_protection::close_f4_protection_modal(shell, &mut world.protect_ui);
+        let _ = close_screen_by_hash(shell, LEGACY_PROMPT_HASH);
+        let _ = item_protection::close_f4_protection_ui(shell, &mut world.protect_ui);
+        let _ = close_screen_by_hash(shell, LEGACY_F4_INVENTORY_HASH);
         let _ = close_screen_by_hash(shell, F4_INVENTORY_HASH);
     }
     world.session.close_shop_local();
@@ -4729,8 +5257,17 @@ fn sync_shop_panels_inner(shell: &mut DawnUiShell, world: &mut WorldItems) {
     let view = world.session.merchant_shop_view();
     let shop_key = view.is_open.then_some((view.shop_id, view.price_rate));
     if view.is_open && !world.shop_ui.prev_is_open {
-        if !shell.screens().iter().any(|s| s.hash == F4_INVENTORY_HASH) {
-            let _ = shell.open(F4_INVENTORY_HASH);
+        if !shell.screens().iter().any(|s| is_f4_primary_hash(s.hash)) {
+            let f4_hash = if shell.loader().by_hash(LEGACY_F4_INVENTORY_HASH).is_some() {
+                LEGACY_F4_INVENTORY_HASH
+            } else {
+                F4_INVENTORY_HASH
+            };
+            if shell.open(f4_hash) {
+                if let Some(screen) = shell.screens_mut().iter_mut().find(|s| s.hash == f4_hash) {
+                    bind_legacy_f4_widgets(screen);
+                }
+            }
         }
         if !shell
             .screens()

@@ -1666,6 +1666,7 @@ fn player_normal_sync_mirror_from(p: &S2cPlayerNormalSync) -> PlayerNormalSyncMi
         stat_f9: p.stat_f9,
         stat_d4: p.stat_101,
         stat_d8: p.stat_109,
+        experience: (u64::from(p.exp_high) << 32) | u64::from(p.exp_low),
     }
 }
 
