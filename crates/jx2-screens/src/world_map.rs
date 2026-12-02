@@ -1,5 +1,18 @@
 use jx2_app::GameSession;
-use jx2_ui::{DrawItem, DrawList, PointI, RectI, SpriteKey, UiQuad, WidgetId};
+use jx2_ui::{
+    DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RectI, SpriteKey, UiQuad, WidgetFlags,
+    WidgetId, WndClass,
+};
+
+use crate::minimap::{
+    hide_widget, reparent_unlinked_to_root, set_widget_button, strip_missing_sprites,
+    SCRIPT_WORLD_MAP_OPEN,
+};
+
+pub const LEGACY_REGIONAL_MAP_HASH: u32 = 0x7d4f_1e51;
+pub const LEGACY_WORLD_MAP_HASH: u32 = 0xbeade0c7;
+pub(crate) const SCRIPT_MINIMAP_SMALL: &str = "MinimapSmall()";
+pub(crate) const SCRIPT_WORLD_MAP_CLOSE: &str = "WorldMapClose()";
 
 const WORLD_MAP_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 2);
 const PANEL_TINT: [u8; 4] = [18, 28, 42, 236];
@@ -57,6 +70,127 @@ impl WorldMapProjection {
     }
 }
 
+/// Normalizes the legacy TAB regional map layout (`0x7d4f1e51`).
+pub(crate) fn prepare_legacy_regional_map_layout(layout: &LayoutDoc) -> LayoutDoc {
+    let mut doc = layout.clone();
+    doc.hash = LEGACY_REGIONAL_MAP_HASH;
+    reparent_unlinked_to_root(&mut doc, "wndMain");
+    doc
+}
+
+/// Binds interactive buttons and hides collapsed-mode chrome on `0x7d4f1e51`.
+pub(crate) fn bind_legacy_regional_map_widgets(
+    screen: &mut OpenScreen,
+    sprite_exists: impl FnMut(u32) -> bool,
+) {
+    if screen.hash != LEGACY_REGIONAL_MAP_HASH {
+        return;
+    }
+    set_widget_button(screen, "btnSmallMap", Some(SCRIPT_MINIMAP_SMALL));
+    set_widget_button(screen, "btnWorldMap", Some(SCRIPT_WORLD_MAP_OPEN));
+    for btn in [
+        "btnArrowUp",
+        "btnArrowDown",
+        "btnArrowLeft",
+        "btnArrowRight",
+        "btnFlag",
+        "btnDesPos",
+        "btnPandMap",
+        "BtnFlag",
+    ] {
+        set_widget_button(screen, btn, None);
+    }
+    for hidden in [
+        "ImgPosBar",
+        "ImgHideBtnBar",
+        "btnExpandMap",
+        "btnLargeMap",
+        "Arrow",
+        "ArrowSpeed",
+        "txtTime",
+    ] {
+        hide_widget(screen, hidden);
+    }
+    strip_missing_sprites(screen, sprite_exists);
+}
+
+/// Normalizes the legacy `G` world map layout (`0xbeade0c7`).
+pub(crate) fn prepare_legacy_world_map_layout(layout: &LayoutDoc) -> LayoutDoc {
+    let mut doc = layout.clone();
+    doc.hash = LEGACY_WORLD_MAP_HASH;
+    reparent_unlinked_to_root(&mut doc, "WorldMap");
+    doc
+}
+
+/// Binds world map controls, hides unpositioned template overlays, and guards missing `BtnViewMode_*` `.spr`s.
+pub(crate) fn bind_legacy_world_map_widgets(
+    screen: &mut OpenScreen,
+    sprite_exists: impl FnMut(u32) -> bool,
+) {
+    if screen.hash != LEGACY_WORLD_MAP_HASH {
+        return;
+    }
+    if let Some(root) = screen.tree.widget_mut(screen.root) {
+        root.class = WndClass::WndImage;
+    }
+    set_widget_button(screen, "BtnClose", Some(SCRIPT_WORLD_MAP_CLOSE));
+    for hidden in [
+        "ShadowOptions",
+        "BtnOption1",
+        "BtnOption2",
+        "BtnOption3",
+        "TxtOption1",
+        "TxtOption2",
+        "TxtOption3",
+        "TxtAlert",
+        "BtnInputPos",
+        "BtnOptions",
+        "MapShadow",
+        "MapEdit",
+        "MapList",
+        "NpcShadow",
+        "NpcEdit",
+        "NpcList",
+        "BtnListViewMode_X",
+        "BtnListViewMode_List",
+        "LocusNameMode_x",
+        "LocusViewType",
+        "Locus",
+        "Sign",
+        "InfoText",
+        "MapNameText",
+        "btnWorldMap",
+        "BtnLocusNameMode_x",
+        "bianjing",
+        "quanzhou",
+    ] {
+        hide_widget(screen, hidden);
+    }
+    strip_missing_sprites(screen, sprite_exists);
+}
+
+pub(crate) fn legacy_regional_map_rect(screen: &OpenScreen, viewport: (i32, i32)) -> Option<RectI> {
+    if screen.hash != LEGACY_REGIONAL_MAP_HASH {
+        return None;
+    }
+    if screen
+        .tree
+        .widget(screen.root)
+        .is_some_and(|root| root.flags.contains(WidgetFlags::HIDDEN))
+    {
+        return None;
+    }
+    let map_id = screen.tree.find("MapRect")?;
+    let w = screen.tree.widget(map_id)?;
+    if w.flags.contains(WidgetFlags::HIDDEN) {
+        return None;
+    }
+    let rect = w
+        .absolute
+        .intersect(&RectI::new(0, 0, viewport.0.max(0), viewport.1.max(0)));
+    (!rect.is_empty()).then_some(rect)
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct WorldMapOverlay {
     open: bool,
@@ -89,23 +223,12 @@ impl WorldMapOverlay {
         RectI::new(x, y, w, h).intersect(&RectI::new(0, 0, vw.max(0), vh.max(0)))
     }
 
-    pub(crate) fn draw(&self, session: &GameSession, viewport: (i32, i32)) -> DrawList {
-        let mut list = DrawList::default();
-        if !self.open {
-            return list;
-        }
-        let panel = Self::panel_rect(viewport);
-        if panel.is_empty() {
-            return list;
-        }
-
-        push_quad(&mut list, panel, panel, PANEL_TINT);
-
+    pub(crate) fn draw_markers(&self, session: &GameSession, panel: RectI, list: &mut DrawList) {
         let Some((mps_min, mps_max)) = session.active_map_mps_bounds() else {
-            return list;
+            return;
         };
         let Some(proj) = WorldMapProjection::new(panel, mps_min, mps_max) else {
-            return list;
+            return;
         };
 
         if let Some((lx, ly)) = session
@@ -117,7 +240,7 @@ impl WorldMapOverlay {
         {
             if let Some(point) = proj.mps_to_screen((lx, ly)) {
                 push_quad(
-                    &mut list,
+                    list,
                     RectI::new(point.x - 2, point.y - 2, 5, 5),
                     panel,
                     LOCAL_TINT,
@@ -128,16 +251,42 @@ impl WorldMapOverlay {
         if let Some((dx, dy)) = self.last_dest_mps {
             if let Some(point) = proj.mps_to_screen((dx as f32, dy as f32)) {
                 push_quad(
-                    &mut list,
+                    list,
                     RectI::new(point.x - 2, point.y - 2, 5, 5),
                     panel,
                     DEST_TINT,
                 );
             }
         }
+    }
 
+    pub(crate) fn draw(&self, session: &GameSession, viewport: (i32, i32)) -> DrawList {
+        let mut list = DrawList::default();
+        if !self.open {
+            return list;
+        }
+        let panel = Self::panel_rect(viewport);
+        if panel.is_empty() {
+            return list;
+        }
+
+        push_quad(&mut list, panel, panel, PANEL_TINT);
+        self.draw_markers(session, panel, &mut list);
         list
     }
+}
+
+pub(crate) fn draw_legacy_regional_map_overlay(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    overlay: &WorldMapOverlay,
+    session: &GameSession,
+    viewport: (i32, i32),
+) {
+    let Some(panel) = legacy_regional_map_rect(screen, viewport) else {
+        return;
+    };
+    overlay.draw_markers(session, panel, part);
 }
 
 fn push_quad(list: &mut DrawList, dst: RectI, panel: RectI, tint: [u8; 4]) {

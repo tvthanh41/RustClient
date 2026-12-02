@@ -14,6 +14,7 @@ use jx2_app::config::WindowMode;
 use jx2_app::input::{InputEvent, MouseButton as AppMouseButton};
 use jx2_app::keycodes::KeyCode as AppKeyCode;
 use jx2_item::{ItemKey, ROOM_BAG, ROOM_STORAGE};
+use jx2_nav::{MapRegionRect, ObstacleGrid};
 use jx2_net::codec::framer::{encode_frame, PacketFramer};
 use jx2_net::handshake::build_account_begin;
 use jx2_net::transport::{FramedReader, FramedWriter};
@@ -30,24 +31,26 @@ use jx2_protocol::{
     ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemMoved, S2cItemSync, S2cNpcTagValueSync,
     S2cOpenSaleSync, S2cOpenStoreBoxSync, S2cSyncWorld, ServerPacket,
 };
+use jx2_quest::MainEventDef;
 use jx2_render::{GraphicsContext, RenderConfig};
 use jx2_screens::bishop_session::RealmEntry;
 use jx2_screens::host::{
     load_runtime_fonts, open_legacy_sprite_source as open_shared_legacy_sprite_source,
-    startup_fonts, ScreenHost, WorldBootstrap, LEGACY_F5_FRAME_HASH, LEGACY_QUICKBAR_HASH,
+    startup_fonts, ScreenHost, WorldBootstrap, LEGACY_F11_QUEST_FRAME_HASH, LEGACY_F5_FRAME_HASH,
+    LEGACY_MINIMAP_HASH, LEGACY_QUICKBAR_HASH, LEGACY_REGIONAL_MAP_HASH, LEGACY_WORLD_MAP_HASH,
 };
 use jx2_screens::login::{LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH};
 use jx2_screens::options::{SettingsSink, LEGACY_OPTIONS_HASH, LEGACY_SYSTEM_MENU_HASH};
 use jx2_screens::role_select::{LEGACY_CREATE_ROLE_HASH, LEGACY_ROLE_SELECT_HASH};
 use jx2_ui::layout::WndClass;
 use jx2_ui::render::{
-    FontMetrics, PakSpriteSource, SpriteKey, SpriteSource, UiRenderer, UiSpriteAtlas,
-    DEFAULT_ATLAS_SIZE,
+    build_draw_list_at, FontMetrics, PakSpriteSource, SpriteKey, SpriteSource, UiRenderer,
+    UiSpriteAtlas, DEFAULT_ATLAS_SIZE,
 };
 use jx2_ui::tree::WidgetFlags;
 use jx2_ui::{
-    LayoutLoader, RectI, ShellResult, UiError, LEGACY_F3_FRAME_HASH, LEGACY_F4_EXT_BAG_HASH,
-    LEGACY_F4_INVENTORY_HASH, LEGACY_F4_LOCK_OP_HASH, LEGACY_PROMPT_HASH,
+    LayoutLoader, RectI, ShellResult, UiError, WidgetId, LEGACY_F3_FRAME_HASH,
+    LEGACY_F4_EXT_BAG_HASH, LEGACY_F4_INVENTORY_HASH, LEGACY_F4_LOCK_OP_HASH, LEGACY_PROMPT_HASH,
 };
 use jx2_vfs::{
     hash_virtual_path, FindFileMode, PakArchive, VirtualFileSystem, MAGIC_PACK, PAK_HEADER_SIZE,
@@ -2732,6 +2735,740 @@ fn legacy_scr03_04_05_bindings_interactions_and_screenshot_gate() {
     assert!(
         draw_page1.texts().any(|t| t.text.as_ref() == "1"),
         "QuickBar BtnMainPrePage must return page indicator to 1"
+    );
+
+    host.disconnect_active_sessions();
+}
+
+#[test]
+fn legacy_scr06_07_08_bindings_interactions_and_screenshot_gate() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping legacy PAK test: data dir not found");
+        return;
+    };
+    let mut source = open_legacy_sprite_source(&data_dir);
+    let fonts = load_runtime_fonts(Some(&data_dir)).expect("load font.pak");
+    let metrics = FontMetrics::new(&fonts);
+    let out_dir = screenshot_output_dir();
+    let gpu = GraphicsContext::new_headless(800, 600, RenderConfig::default()).ok();
+
+    let rt = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let (game_port, c2s_rx) = spawn_mock_game_server_recording(&rt);
+    let (bishop_addr, _login_rx, _) = spawn_mock_bishop(&rt, vec!["ThanhLong"], game_port);
+
+    let realms = vec![RealmEntry {
+        id: "r1".into(),
+        name: "TestRealm 1".into(),
+        addr: bishop_addr,
+    }];
+
+    let mut now_ms = 100u32;
+    let mut host =
+        ScreenHost::with_login_and_paks((800, 600), realms, None, source.clone()).expect("login");
+    host.set_world_bootstrap(WorldBootstrap {
+        vfs: full_world_vfs_from_data_dir(&data_dir),
+        tables: None,
+    });
+
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Account",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "tester", &mut now_ms, &metrics);
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Password",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "secret", &mut now_ms, &metrics);
+    click_widget(&mut host, LEGACY_LOGIN_HASH, "Login", &mut now_ms, &metrics);
+
+    let role_deadline = Instant::now() + Duration::from_secs(10);
+    while !host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_ROLE_SELECT_HASH)
+    {
+        now_ms += 16;
+        host.tick(now_ms);
+        assert!(
+            Instant::now() < role_deadline,
+            "timed out waiting for role select"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    click_widget(
+        &mut host,
+        LEGACY_ROLE_SELECT_HASH,
+        "Player0",
+        &mut now_ms,
+        &metrics,
+    );
+    click_widget(
+        &mut host,
+        LEGACY_ROLE_SELECT_HASH,
+        "Ok",
+        &mut now_ms,
+        &metrics,
+    );
+    let world_deadline = Instant::now() + Duration::from_secs(15);
+    while host.world_session_mut().is_none() {
+        now_ms += 16;
+        host.tick(now_ms);
+        assert!(
+            Instant::now() < world_deadline,
+            "timed out waiting for world session"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    feed_world_s2c(
+        &mut host,
+        &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+            player_id: 1001,
+            sex: u8::from(RoleSex::Male),
+            figure: 1,
+            level: 42,
+            camp: 1,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 0,
+            stat_17: 0,
+            stat_19: 0,
+            stat_1b: 0,
+            stat_1d: 0,
+            field_1f: 0,
+            life: 100,
+            field_27: 0,
+            mana: 0,
+            field_2f: 0,
+            attr_11_raw: 0,
+            field_33: 0,
+            map_x: 128,
+            map_y: 128,
+            state_flags: 0x0001,
+            bag_silver: 0,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "ThanhLong".to_string(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        })),
+    );
+    {
+        let session = host.world_session_mut().unwrap();
+        let mut grid = ObstacleGrid::with_bounds(MapRegionRect::new(0, 0, 3, 0));
+        for rx in 0..=3 {
+            grid.insert_raw_region(RegionCoord::new(rx, 0), [[0u8; 32]; 16]);
+        }
+        session.sim.world.obstacle_grid = Some(grid);
+        assert!(session.feed_network_frame(&[0x33, 0x18, 2, 0, 1, 0, 5, 0, 0, 0]));
+        session.quest_catalog_mut().insert_main_event(
+            7,
+            MainEventDef {
+                title: "MAIN 7".into(),
+                finish_step: 3,
+            },
+        );
+        assert!(session.feed_network_frame(&[0x50, 7, 0, 0, 0, 1, 0, 0, 0]));
+        let _ = session.drain_outbound_packets();
+    }
+    now_ms += 16;
+    host.tick(now_ms);
+
+    // 1. SCR-06 Compact Minimap (0xa1b1d57c)
+    let minimap_draw_tag = WidgetId::new(u32::MAX, 0);
+    let map_button_draw_tag = WidgetId::new(u32::MAX, 3);
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_MINIMAP_HASH),
+        "legacy Minimap 0xa1b1d57c must be open in world mode"
+    );
+    {
+        let minimap = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_MINIMAP_HASH)
+            .unwrap();
+        assert!(
+            !minimap
+                .tree
+                .widget(minimap.root)
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN),
+            "0xa1b1d57c must be visible initially"
+        );
+        let draw = host.draw_list(now_ms, &metrics);
+        assert!(
+            draw.quads().any(|q| q.widget == minimap_draw_tag),
+            "0xa1b1d57c must emit minimap entity quads when visible"
+        );
+        let keys = host.collect_active_sprite_keys(&draw);
+        assert!(
+            keys.iter().filter(|&&k| k != SpriteKey::SOLID).count() >= 5,
+            "legacy Minimap must emit non-SOLID .spr quads"
+        );
+        for &k in &keys {
+            if k != SpriteKey::SOLID {
+                assert!(
+                    source.borrow_mut().frame(k).is_some(),
+                    "legacy Minimap missing sprite {k:?}"
+                );
+            }
+        }
+        if let Some(context) = &gpu {
+            let (_loaded, missing) = render_host_to_png(
+                context,
+                &host,
+                &mut source,
+                &fonts,
+                &metrics,
+                &out_dir.join("11_minimap.png"),
+            );
+            assert_eq!(missing, 0, "11_minimap.png had {missing} missing quads");
+        }
+    }
+
+    // 1b. Clicking btnWorldMap on 0xa1b1d57c opens 0xbeade0c7, and Escape closes it.
+    let world_open_res = click_widget(
+        &mut host,
+        LEGACY_MINIMAP_HASH,
+        "btnWorldMap",
+        &mut now_ms,
+        &metrics,
+    );
+    assert_eq!(world_open_res.opened, Some(LEGACY_WORLD_MAP_HASH));
+    now_ms += 10;
+    let esc_world_res = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::Escape,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(esc_world_res.closed, Some(LEGACY_WORLD_MAP_HASH));
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_WORLD_MAP_HASH),
+        "Escape must close 0xbeade0c7"
+    );
+
+    // 2. SCR-07 Regional Map (0x7d4f1e51): click btnLargeMap -> hide 0xa1b1d57c -> click MapRect for automove -> btnSmallMap restore
+    click_widget(
+        &mut host,
+        LEGACY_MINIMAP_HASH,
+        "btnLargeMap",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_REGIONAL_MAP_HASH),
+        "btnLargeMap must open legacy Regional Map 0x7d4f1e51"
+    );
+    {
+        let minimap = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_MINIMAP_HASH)
+            .unwrap();
+        assert!(
+            minimap
+                .tree
+                .widget(minimap.root)
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN),
+            "0xa1b1d57c root must be HIDDEN while 0x7d4f1e51 is open"
+        );
+        assert!(
+            build_draw_list_at(&minimap.tree, now_ms).is_empty(),
+            "0xa1b1d57c tree must emit 0 items while 0x7d4f1e51 is open"
+        );
+    }
+    let map_rect_center = {
+        let regional = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_REGIONAL_MAP_HASH)
+            .unwrap();
+        let rect = regional
+            .tree
+            .widget(regional.tree.find("MapRect").expect("MapRect"))
+            .unwrap()
+            .absolute;
+        (rect.center().x, rect.center().y)
+    };
+    click_point(
+        &mut host,
+        map_rect_center.0,
+        map_rect_center.1,
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        wait_for_c2s(&mut host, &c2s_rx, &mut now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::NpcImmedCommandSync(_)
+        ))
+        .is_some(),
+        "Clicking MapRect on legacy Regional Map must emit C2sNpcImmedCommandSync"
+    );
+    {
+        let draw = host.draw_list(now_ms, &metrics);
+        assert!(
+            !draw.quads().any(|q| q.widget == minimap_draw_tag),
+            "0xa1b1d57c entity overlay must not render while 0x7d4f1e51 is open"
+        );
+        assert!(
+            !draw.quads().any(|q| q.widget == map_button_draw_tag),
+            "synthetic Map button must not render while 0x7d4f1e51 is open"
+        );
+        assert!(
+            !draw.texts().any(|t| t.text.as_ref() == "Map"),
+            "synthetic Map label must not render while 0x7d4f1e51 is open"
+        );
+        let keys = host.collect_active_sprite_keys(&draw);
+        assert!(
+            keys.iter().filter(|&&k| k != SpriteKey::SOLID).count() >= 8,
+            "legacy Regional Map must emit non-SOLID .spr quads"
+        );
+        for &k in &keys {
+            if k != SpriteKey::SOLID {
+                assert!(
+                    source.borrow_mut().frame(k).is_some(),
+                    "legacy Regional Map missing sprite {k:?}"
+                );
+            }
+        }
+        if let Some(context) = &gpu {
+            let (_loaded, missing) = render_host_to_png(
+                context,
+                &host,
+                &mut source,
+                &fonts,
+                &metrics,
+                &out_dir.join("12_regional_map.png"),
+            );
+            assert_eq!(
+                missing, 0,
+                "12_regional_map.png had {missing} missing quads"
+            );
+        }
+    }
+
+    // 2b. Click btnWorldMap on 0x7d4f1e51 -> Escape closes only 0xbeade0c7 (SmartEsc z-order)
+    let world_from_regional = click_widget(
+        &mut host,
+        LEGACY_REGIONAL_MAP_HASH,
+        "btnWorldMap",
+        &mut now_ms,
+        &metrics,
+    );
+    assert_eq!(world_from_regional.opened, Some(LEGACY_WORLD_MAP_HASH));
+    now_ms += 10;
+    let esc_top_world = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::Escape,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(esc_top_world.closed, Some(LEGACY_WORLD_MAP_HASH));
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_REGIONAL_MAP_HASH),
+        "0x7d4f1e51 must stay open when Escape closes 0xbeade0c7 above it"
+    );
+
+    click_widget(
+        &mut host,
+        LEGACY_REGIONAL_MAP_HASH,
+        "btnSmallMap",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_REGIONAL_MAP_HASH),
+        "btnSmallMap must close 0x7d4f1e51"
+    );
+    {
+        let minimap = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_MINIMAP_HASH)
+            .unwrap();
+        assert!(
+            !minimap
+                .tree
+                .widget(minimap.root)
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN),
+            "0xa1b1d57c must be restored when 0x7d4f1e51 closes via btnSmallMap"
+        );
+        let draw = host.draw_list(now_ms, &metrics);
+        assert!(
+            draw.quads().any(|q| q.widget == minimap_draw_tag),
+            "0xa1b1d57c overlay must resume rendering after 0x7d4f1e51 closes"
+        );
+    }
+
+    // 2c. Tab opens 0x7d4f1e51 -> F11 opens on top -> Escape closes F11 first -> second Escape closes 0x7d4f1e51 & restores 0xa1b1d57c
+    now_ms += 10;
+    let tab_open = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::Tab,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(tab_open.opened, Some(LEGACY_REGIONAL_MAP_HASH));
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_MINIMAP_HASH)
+            .unwrap()
+            .tree
+            .widget(
+                host.shell()
+                    .screens()
+                    .iter()
+                    .find(|s| s.hash == LEGACY_MINIMAP_HASH)
+                    .unwrap()
+                    .root
+            )
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN),
+        "0xa1b1d57c must hide when 0x7d4f1e51 opens via Tab"
+    );
+    now_ms += 10;
+    let f11_above = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::F11,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(f11_above.opened, Some(LEGACY_F11_QUEST_FRAME_HASH));
+    now_ms += 10;
+    let esc_f11 = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::Escape,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(esc_f11.closed, Some(LEGACY_F11_QUEST_FRAME_HASH));
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_REGIONAL_MAP_HASH),
+        "Escape must close F11 above 0x7d4f1e51 before closing 0x7d4f1e51"
+    );
+    now_ms += 10;
+    let esc_regional = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::Escape,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(esc_regional.closed, Some(LEGACY_REGIONAL_MAP_HASH));
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_MINIMAP_HASH)
+            .unwrap()
+            .tree
+            .widget(
+                host.shell()
+                    .screens()
+                    .iter()
+                    .find(|s| s.hash == LEGACY_MINIMAP_HASH)
+                    .unwrap()
+                    .root
+            )
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN),
+        "0xa1b1d57c must restore when 0x7d4f1e51 closes via Escape"
+    );
+
+    // 3. SCR-07 World Map (0xbeade0c7): press G, verify .jpg 0x52c4534e + missing BtnViewMode_* guard, screenshot 13
+    now_ms += 10;
+    let g_res = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::KeyG,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(g_res.opened, Some(LEGACY_WORLD_MAP_HASH));
+    {
+        let draw = host.draw_list(now_ms, &metrics);
+        let keys = host.collect_active_sprite_keys(&draw);
+        let jpg_key = SpriteKey::new(0x52c4_534e, 0);
+        assert!(
+            keys.contains(&jpg_key),
+            "legacy World Map must emit .jpg background 0x52c4534e"
+        );
+        for &k in &keys {
+            if k != SpriteKey::SOLID {
+                assert!(
+                    source.borrow_mut().frame(k).is_some(),
+                    "legacy World Map missing sprite {k:?}"
+                );
+            }
+        }
+        if let Some(context) = &gpu {
+            let (_loaded, missing) = render_host_to_png(
+                context,
+                &host,
+                &mut source,
+                &fonts,
+                &metrics,
+                &out_dir.join("13_world_map.png"),
+            );
+            assert_eq!(missing, 0, "13_world_map.png had {missing} missing quads");
+        }
+    }
+    click_widget(
+        &mut host,
+        LEGACY_WORLD_MAP_HASH,
+        "BtnClose",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_WORLD_MAP_HASH),
+        "World Map BtnClose must close 0xbeade0c7"
+    );
+
+    // 4. SCR-08 F11 Quest Log (0x30cd8627 + 0x617a4d01): press F11, select quest, verify detail + screenshot 14
+    now_ms += 10;
+    let f11_res = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::F11,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(f11_res.opened, Some(LEGACY_F11_QUEST_FRAME_HASH));
+    let quest_pt = {
+        let draw = host.draw_list(now_ms, &metrics);
+        let keys = host.collect_active_sprite_keys(&draw);
+        assert!(
+            keys.iter().filter(|&&k| k != SpriteKey::SOLID).count() >= 3,
+            "legacy F11 Quest Log must emit non-SOLID .spr quads"
+        );
+        let entry = draw
+            .texts()
+            .find(|t| t.text.as_ref() == "MAIN 7 - IN PROGRESS")
+            .expect("legacy F11 Quest Log must display seeded quest row");
+        (entry.rect.center().x, entry.rect.center().y)
+    };
+    click_point(&mut host, quest_pt.0, quest_pt.1, &mut now_ms, &metrics);
+    {
+        let draw = host.draw_list(now_ms, &metrics);
+        assert!(
+            draw.texts().any(|t| t.text.as_ref() == "STEP 1/3"),
+            "Selecting quest row in legacy F11 Quest Log must display STEP 1/3"
+        );
+        if let Some(context) = &gpu {
+            let (_loaded, missing) = render_host_to_png(
+                context,
+                &host,
+                &mut source,
+                &fonts,
+                &metrics,
+                &out_dir.join("14_quest_log.png"),
+            );
+            assert_eq!(missing, 0, "14_quest_log.png had {missing} missing quads");
+        }
+    }
+
+    // 4b. Legacy F11 scroll buttons & wheel scrolling with >= 10 rows (ListIndex height 270 -> 9 visible rows)
+    {
+        let session = host.world_session_mut().unwrap();
+        for id in 10u8..=18u8 {
+            session.quest_catalog_mut().insert_main_event(
+                u16::from(id),
+                MainEventDef {
+                    title: format!("MAIN {id}"),
+                    finish_step: 2,
+                },
+            );
+            assert!(session.feed_network_frame(&[0x50, id, 0, 0, 0, 1, 0, 0, 0]));
+        }
+        let _ = session.drain_outbound_packets();
+    }
+    assert!(
+        !host
+            .draw_list(now_ms, &metrics)
+            .texts()
+            .any(|t| t.text.as_ref() == "MAIN 18 - IN PROGRESS"),
+        "Last quest row must initially be scrolled below the 9-row viewport"
+    );
+    // 13 total rows, 9 visible rows => max_scroll = 4; click BtnScrollDown1 6 times to test clamping.
+    for _ in 0..6 {
+        click_widget(
+            &mut host,
+            LEGACY_F11_QUEST_FRAME_HASH,
+            "BtnScrollDown1",
+            &mut now_ms,
+            &metrics,
+        );
+    }
+    assert!(
+        host.draw_list(now_ms, &metrics)
+            .texts()
+            .any(|t| t.text.as_ref() == "MAIN 18 - IN PROGRESS"),
+        "BtnScrollDown1 must reach the final row MAIN 18 - IN PROGRESS"
+    );
+    // Single BtnScrollUp1 click must immediately scroll up (no dead offset accumulated past bottom).
+    click_widget(
+        &mut host,
+        LEGACY_F11_QUEST_FRAME_HASH,
+        "BtnScrollUp1",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        !host
+            .draw_list(now_ms, &metrics)
+            .texts()
+            .any(|t| t.text.as_ref() == "MAIN 18 - IN PROGRESS"),
+        "Single BtnScrollUp1 after overscrolling must immediately scroll up"
+    );
+    let list_center = {
+        let f11 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F11_QUEST_FRAME_HASH)
+            .unwrap();
+        f11.tree
+            .widget(f11.tree.find("ListIndex").expect("ListIndex"))
+            .unwrap()
+            .absolute
+            .center()
+    };
+    now_ms += 10;
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (list_center.x as f64, list_center.y as f64),
+            logical: (list_center.x as f32, list_center.y as f32),
+        },
+        now_ms,
+        &metrics,
+    );
+    now_ms += 10;
+    let wheel_down = host.handle_input(
+        &InputEvent::MouseWheel {
+            delta_x: 0.0,
+            delta_y: -1.0,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert!(wheel_down.consumed);
+    assert!(
+        host.draw_list(now_ms, &metrics)
+            .texts()
+            .any(|t| t.text.as_ref() == "MAIN 18 - IN PROGRESS"),
+        "MouseWheel down must reach the final row MAIN 18 - IN PROGRESS"
+    );
+    now_ms += 10;
+    let wheel_up = host.handle_input(
+        &InputEvent::MouseWheel {
+            delta_x: 0.0,
+            delta_y: 4.0,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert!(wheel_up.consumed);
+    assert!(
+        host.draw_list(now_ms, &metrics)
+            .texts()
+            .any(|t| t.text.as_ref() == "TASKS"),
+        "MouseWheel up must return to top row TASKS"
+    );
+
+    click_widget(
+        &mut host,
+        LEGACY_F11_QUEST_FRAME_HASH,
+        "BtnClose",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_F11_QUEST_FRAME_HASH),
+        "Quest Log BtnClose must close 0x30cd8627"
     );
 
     host.disconnect_active_sessions();

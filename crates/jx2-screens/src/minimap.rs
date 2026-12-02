@@ -1,17 +1,163 @@
 use jx2_app::GameSession;
-use jx2_ui::{DrawItem, DrawList, PointI, RectI, SpriteKey, UiQuad, UiTextCmd, WidgetId};
+use jx2_ui::{
+    DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RawValue, RectI, SpriteKey, UiQuad,
+    UiTextCmd, WidgetFlags, WidgetId, WndClass,
+};
 use jx2_world::{EntityKey, EntityVisibility, NpcKind, VisibilityOutcome};
+
+pub const LEGACY_MINIMAP_HASH: u32 = 0xa1b1_d57c;
+pub(crate) const SCRIPT_MINIMAP_LARGE: &str = "MinimapLarge()";
+pub(crate) const SCRIPT_WORLD_MAP_OPEN: &str = "WorldMapOpen()";
 
 const PIXELS_PER_MPS: f32 = 1.0;
 const MINIMAP_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 0);
 const MAP_BUTTON_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 3);
 
+pub(crate) fn reparent_unlinked_to_root(doc: &mut LayoutDoc, root_name: &str) {
+    let Some(root_idx) = doc
+        .sections
+        .iter()
+        .position(|s| s.name.eq_ignore_ascii_case(root_name))
+        .or(doc.root)
+    else {
+        return;
+    };
+    for (idx, sec) in doc.sections.iter_mut().enumerate() {
+        if idx == root_idx || sec.parent_index.is_some() {
+            continue;
+        }
+        sec.parent_index = Some(root_idx);
+        sec.implicit_parent = false;
+    }
+    doc.root = Some(root_idx);
+}
+
+pub(crate) fn set_widget_button(screen: &mut OpenScreen, name: &str, script: Option<&str>) {
+    let Some(id) = screen.tree.find(name) else {
+        return;
+    };
+    let Some(w) = screen.tree.widget_mut(id) else {
+        return;
+    };
+    w.class = WndClass::WndButton;
+    w.flags.insert(WidgetFlags::INTERACTIVE);
+    w.flags.remove(WidgetFlags::DUMMY);
+    if let Some(script) = script {
+        w.props.insert("Script", RawValue::text(script));
+    }
+}
+
+pub(crate) fn hide_widget(screen: &mut OpenScreen, name: &str) {
+    let Some(id) = screen.tree.find(name) else {
+        return;
+    };
+    if let Some(w) = screen.tree.widget_mut(id) {
+        w.flags.insert(WidgetFlags::HIDDEN);
+        w.flags.remove(WidgetFlags::INTERACTIVE);
+    }
+}
+
+pub(crate) fn strip_missing_sprites(
+    screen: &mut OpenScreen,
+    mut sprite_exists: impl FnMut(u32) -> bool,
+) {
+    let missing: Vec<(WidgetId, bool)> = screen
+        .tree
+        .arena()
+        .iter()
+        .filter_map(|w| {
+            let path = w.props.get_bytes("Image")?;
+            if path.is_empty() {
+                return None;
+            }
+            let hash = jx2_vfs::hash_bytes(path);
+            (!sprite_exists(hash)).then(|| (w.id, screen.tree.children(w.id).next().is_none()))
+        })
+        .collect();
+    for (id, is_leaf) in missing {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.props.insert("Image", RawValue::text(""));
+            if is_leaf {
+                w.flags.insert(WidgetFlags::HIDDEN);
+                w.flags.remove(WidgetFlags::INTERACTIVE);
+            }
+        }
+    }
+}
+
+/// Normalizes the legacy compact minimap layout (`0xa1b1d57c`).
+pub(crate) fn prepare_legacy_minimap_layout(layout: &LayoutDoc) -> LayoutDoc {
+    let mut doc = layout.clone();
+    doc.hash = LEGACY_MINIMAP_HASH;
+    reparent_unlinked_to_root(&mut doc, "wndMain");
+    doc
+}
+
+/// Binds interactive buttons and hides collapsed-mode chrome on `0xa1b1d57c`.
+pub(crate) fn bind_legacy_minimap_widgets(
+    screen: &mut OpenScreen,
+    sprite_exists: impl FnMut(u32) -> bool,
+) {
+    if screen.hash != LEGACY_MINIMAP_HASH {
+        return;
+    }
+    set_widget_button(screen, "btnLargeMap", Some(SCRIPT_MINIMAP_LARGE));
+    set_widget_button(screen, "btnWorldMap", Some(SCRIPT_WORLD_MAP_OPEN));
+    for btn in ["btnFlag", "btnDesPos", "btnPandMap", "BtnFlag"] {
+        set_widget_button(screen, btn, None);
+    }
+    for hidden in ["ImgPosBar", "ImgHideBtnBar", "btnExpandMap", "Arrow"] {
+        hide_widget(screen, hidden);
+    }
+    strip_missing_sprites(screen, sprite_exists);
+}
+
+pub(crate) fn legacy_minimap_map_rect(screen: &OpenScreen, viewport: (i32, i32)) -> Option<RectI> {
+    if screen.hash != LEGACY_MINIMAP_HASH {
+        return None;
+    }
+    if screen
+        .tree
+        .widget(screen.root)
+        .is_some_and(|root| root.flags.contains(WidgetFlags::HIDDEN))
+    {
+        return None;
+    }
+    let map_id = screen.tree.find("MapRect")?;
+    let w = screen.tree.widget(map_id)?;
+    if w.flags.contains(WidgetFlags::HIDDEN) {
+        return None;
+    }
+    let rect = w
+        .absolute
+        .intersect(&RectI::new(0, 0, viewport.0.max(0), viewport.1.max(0)));
+    (!rect.is_empty()).then_some(rect)
+}
+
+pub(crate) fn draw_legacy_minimap_overlay(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    session: &GameSession,
+    viewport: (i32, i32),
+) {
+    if screen
+        .tree
+        .widget(screen.root)
+        .is_some_and(|root| root.flags.contains(WidgetFlags::HIDDEN))
+    {
+        return;
+    }
+    let Some(panel) = legacy_minimap_map_rect(screen, viewport) else {
+        return;
+    };
+    draw_minimap_entities(session, panel, part);
+}
+
 pub(crate) fn draw_minimap(session: &GameSession, viewport: (i32, i32)) -> DrawList {
     let mut list = DrawList::default();
-    let world = &session.sim.world;
-    let Some((local_key, (local_x, local_y))) = minimap_player_position(session) else {
+    if minimap_player_position(session).is_none() {
         return list;
-    };
+    }
     let (width, height) = viewport;
     let panel = minimap_bounds(viewport).intersect(&RectI::new(0, 0, width, height));
     if panel.is_empty() {
@@ -19,6 +165,15 @@ pub(crate) fn draw_minimap(session: &GameSession, viewport: (i32, i32)) -> DrawL
     }
 
     push_quad(&mut list, MINIMAP_DRAW_TAG, panel, panel, [21, 34, 48, 224]);
+    draw_minimap_entities(session, panel, &mut list);
+    list
+}
+
+fn draw_minimap_entities(session: &GameSession, panel: RectI, list: &mut DrawList) {
+    let world = &session.sim.world;
+    let Some((local_key, (local_x, local_y))) = minimap_player_position(session) else {
+        return;
+    };
     let center = panel.center();
     for (key, entity) in world.active_entities() {
         if key == local_key
@@ -46,7 +201,7 @@ pub(crate) fn draw_minimap(session: &GameSession, viewport: (i32, i32)) -> DrawL
             _ => [160, 174, 187, 255],
         };
         push_quad(
-            &mut list,
+            list,
             MINIMAP_DRAW_TAG,
             RectI::new(point.x - 1, point.y - 1, 3, 3),
             panel,
@@ -54,16 +209,15 @@ pub(crate) fn draw_minimap(session: &GameSession, viewport: (i32, i32)) -> DrawL
         );
     }
     push_quad(
-        &mut list,
+        list,
         MINIMAP_DRAW_TAG,
         RectI::new(center.x - 2, center.y - 2, 5, 5),
         panel,
         [124, 233, 205, 255],
     );
-    list
 }
 
-fn minimap_player_position(session: &GameSession) -> Option<(EntityKey, (f32, f32))> {
+pub(crate) fn minimap_player_position(session: &GameSession) -> Option<(EntityKey, (f32, f32))> {
     let world = &session.sim.world;
     let key = world.local_player?;
     let player = world.get(key)?;

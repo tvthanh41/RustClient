@@ -83,6 +83,9 @@ use jx2_ui::{
 use jx2_vfs::{PakArchive, Vfs};
 use jx2_world::{SkillTable, WorldSimulation, COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES};
 
+pub use crate::minimap::LEGACY_MINIMAP_HASH;
+pub use crate::world_map::{LEGACY_REGIONAL_MAP_HASH, LEGACY_WORLD_MAP_HASH};
+pub use quest_log::LEGACY_F11_QUEST_FRAME_HASH;
 pub use skill_screen::{LEGACY_F5_FRAME_HASH, LEGACY_QUICKBAR_HASH};
 use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::PhysicalKey;
@@ -325,6 +328,28 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
     if let Some(qb) = load_optional_layout(archives, skill_screen::LEGACY_QUICKBAR_HASH) {
         docs.push(skill_screen::prepare_legacy_quickbar_layout(&qb));
     }
+    if let Some(minimap) = load_optional_layout(archives, crate::minimap::LEGACY_MINIMAP_HASH) {
+        docs.push(crate::minimap::prepare_legacy_minimap_layout(&minimap));
+    }
+    if let Some(regional) =
+        load_optional_layout(archives, crate::world_map::LEGACY_REGIONAL_MAP_HASH)
+    {
+        docs.push(crate::world_map::prepare_legacy_regional_map_layout(
+            &regional,
+        ));
+    }
+    if let Some(world_map) = load_optional_layout(archives, crate::world_map::LEGACY_WORLD_MAP_HASH)
+    {
+        docs.push(crate::world_map::prepare_legacy_world_map_layout(
+            &world_map,
+        ));
+    }
+    if let (Some(qframe), Some(qpage)) = (
+        load_optional_layout(archives, quest_log::LEGACY_F11_QUEST_FRAME_HASH),
+        load_optional_layout(archives, quest_log::LEGACY_F11_QUEST_PAGE_HASH),
+    ) {
+        docs.push(quest_log::compose_legacy_quest_log_layout(&qframe, &qpage));
+    }
 
     let f5_assets =
         load_optional_layout(archives, skill_screen::LEGACY_F5_FRAME_HASH).and_then(|frame| {
@@ -376,32 +401,112 @@ fn bind_legacy_world_screen(
     skill_screen::bind_legacy_quickbar_widgets(screen, |hash| {
         sprite_exists_in_pak(pak_source, hash)
     });
+    crate::minimap::bind_legacy_minimap_widgets(screen, |hash| {
+        sprite_exists_in_pak(pak_source, hash)
+    });
+    crate::world_map::bind_legacy_regional_map_widgets(screen, |hash| {
+        sprite_exists_in_pak(pak_source, hash)
+    });
+    crate::world_map::bind_legacy_world_map_widgets(screen, |hash| {
+        sprite_exists_in_pak(pak_source, hash)
+    });
+    quest_log::bind_legacy_quest_log_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
+}
+
+fn ensure_persistent_hud_open(
+    shell: &mut DawnUiShell,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    hash: u32,
+) {
+    if shell.loader().by_hash(hash).is_none() {
+        return;
+    }
+    if !shell.screens().iter().any(|s| s.hash == hash) {
+        let _ = shell.open_full(hash, false, false);
+    }
+    if let Some(screen) = shell.screens_mut().iter_mut().find(|s| s.hash == hash) {
+        bind_legacy_world_screen(screen, pak_source);
+    }
 }
 
 fn ensure_quickbar_open(
     shell: &mut DawnUiShell,
     pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
 ) {
-    if shell
-        .loader()
-        .by_hash(skill_screen::LEGACY_QUICKBAR_HASH)
-        .is_none()
-    {
-        return;
-    }
-    if !shell
+    ensure_persistent_hud_open(shell, pak_source, skill_screen::LEGACY_QUICKBAR_HASH);
+    ensure_persistent_hud_open(shell, pak_source, crate::minimap::LEGACY_MINIMAP_HASH);
+}
+
+fn has_legacy_minimap_ui(shell: &DawnUiShell) -> bool {
+    shell.screens().iter().any(|s| {
+        s.hash == crate::minimap::LEGACY_MINIMAP_HASH
+            || s.hash == crate::world_map::LEGACY_REGIONAL_MAP_HASH
+    })
+}
+
+fn sync_legacy_minimap_visibility(shell: &mut DawnUiShell) {
+    let regional_open = shell
         .screens()
         .iter()
-        .any(|s| s.hash == skill_screen::LEGACY_QUICKBAR_HASH)
-    {
-        let _ = shell.open_full(skill_screen::LEGACY_QUICKBAR_HASH, false, false);
+        .any(|s| s.hash == crate::world_map::LEGACY_REGIONAL_MAP_HASH);
+    for screen in shell.screens_mut() {
+        if screen.hash == crate::minimap::LEGACY_MINIMAP_HASH {
+            if let Some(root) = screen.tree.widget_mut(screen.root) {
+                root.flags.set(WidgetFlags::HIDDEN, regional_open);
+            }
+        }
     }
-    if let Some(screen) = shell
-        .screens_mut()
-        .iter_mut()
-        .find(|s| s.hash == skill_screen::LEGACY_QUICKBAR_HASH)
-    {
-        bind_legacy_world_screen(screen, pak_source);
+}
+
+fn open_legacy_regional_map(
+    shell: &mut DawnUiShell,
+    world: &mut WorldItems,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    result: &mut ShellResult,
+) {
+    if shell.open_full(crate::world_map::LEGACY_REGIONAL_MAP_HASH, false, true) {
+        if let Some(screen) = shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == crate::world_map::LEGACY_REGIONAL_MAP_HASH)
+        {
+            bind_legacy_world_screen(screen, pak_source);
+        }
+        world.world_map.set_open(true);
+        sync_legacy_minimap_visibility(shell);
+        result.opened = Some(crate::world_map::LEGACY_REGIONAL_MAP_HASH);
+    }
+}
+
+fn close_legacy_regional_map(
+    shell: &mut DawnUiShell,
+    world: &mut WorldItems,
+    result: &mut ShellResult,
+) -> bool {
+    if close_screen_by_hash(shell, crate::world_map::LEGACY_REGIONAL_MAP_HASH) {
+        world.world_map.set_open(false);
+        sync_legacy_minimap_visibility(shell);
+        result.closed = Some(crate::world_map::LEGACY_REGIONAL_MAP_HASH);
+        true
+    } else {
+        false
+    }
+}
+
+fn open_legacy_world_map(
+    shell: &mut DawnUiShell,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    result: &mut ShellResult,
+) {
+    if shell.open_full(crate::world_map::LEGACY_WORLD_MAP_HASH, false, true) {
+        if let Some(screen) = shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == crate::world_map::LEGACY_WORLD_MAP_HASH)
+        {
+            bind_legacy_world_screen(screen, pak_source);
+        }
+        result.opened = Some(crate::world_map::LEGACY_WORLD_MAP_HASH);
     }
 }
 
@@ -1152,13 +1257,6 @@ impl ScreenHost {
                         redraw: true,
                         ..ShellResult::default()
                     };
-                } else if world.world_map.is_open() {
-                    world.world_map.set_open(false);
-                    return ShellResult {
-                        consumed: true,
-                        redraw: true,
-                        ..ShellResult::default()
-                    };
                 }
             }
         }
@@ -1251,7 +1349,9 @@ impl ScreenHost {
                 && self.shell.screens().iter().all(|s| {
                     matches!(
                         s.hash,
-                        chat::CHAT_PANEL_HASH | skill_screen::LEGACY_QUICKBAR_HASH
+                        chat::CHAT_PANEL_HASH
+                            | skill_screen::LEGACY_QUICKBAR_HASH
+                            | crate::minimap::LEGACY_MINIMAP_HASH
                     )
                 }));
         let had_modal = self.shell.has_modal();
@@ -1912,7 +2012,9 @@ impl ScreenHost {
                 && self.shell.screens().last().is_some_and(|s| {
                     matches!(
                         s.hash,
-                        chat::CHAT_PANEL_HASH | skill_screen::LEGACY_QUICKBAR_HASH
+                        chat::CHAT_PANEL_HASH
+                            | skill_screen::LEGACY_QUICKBAR_HASH
+                            | crate::minimap::LEGACY_MINIMAP_HASH
                     )
                 })
             {
@@ -1929,6 +2031,10 @@ impl ScreenHost {
                     result.consumed = true;
                     result.redraw = true;
                 }
+            }
+            if result.closed == Some(crate::world_map::LEGACY_REGIONAL_MAP_HASH) {
+                world.world_map.set_open(false);
+                sync_legacy_minimap_visibility(&mut self.shell);
             }
             if !had_modal && chat_edit_was_focused && !chat_edit_was_composing {
                 if is_fresh_enter {
@@ -2032,7 +2138,47 @@ impl ScreenHost {
                     }
                 )
             {
-                world.world_map.toggle();
+                if self
+                    .shell
+                    .loader()
+                    .by_hash(crate::world_map::LEGACY_REGIONAL_MAP_HASH)
+                    .is_some()
+                {
+                    if !close_legacy_regional_map(&mut self.shell, world, &mut result) {
+                        open_legacy_regional_map(
+                            &mut self.shell,
+                            world,
+                            self.pak_source.as_ref(),
+                            &mut result,
+                        );
+                    }
+                } else {
+                    world.world_map.toggle();
+                }
+                result.consumed = true;
+                result.redraw = true;
+            }
+            if !result.consumed
+                && !self.shell.has_modal()
+                && !self.shell.has_focused_edit()
+                && matches!(
+                    event,
+                    InputEvent::KeyDown {
+                        code: KeyCode::KeyG,
+                        is_repeat: false
+                    }
+                )
+                && self
+                    .shell
+                    .loader()
+                    .by_hash(crate::world_map::LEGACY_WORLD_MAP_HASH)
+                    .is_some()
+            {
+                if close_screen_by_hash(&mut self.shell, crate::world_map::LEGACY_WORLD_MAP_HASH) {
+                    result.closed = Some(crate::world_map::LEGACY_WORLD_MAP_HASH);
+                } else {
+                    open_legacy_world_map(&mut self.shell, self.pak_source.as_ref(), &mut result);
+                }
                 result.consumed = true;
                 result.redraw = true;
             }
@@ -2085,10 +2231,30 @@ impl ScreenHost {
                     Some(CombatAction::OpenScreen(11))
                 )
             {
-                toggle_normal_screen(&mut self.shell, quest_log::F11_QUEST_LOG_HASH, &mut result);
+                let quest_hash = if self
+                    .shell
+                    .loader()
+                    .by_hash(quest_log::LEGACY_F11_QUEST_FRAME_HASH)
+                    .is_some()
+                {
+                    quest_log::LEGACY_F11_QUEST_FRAME_HASH
+                } else {
+                    quest_log::F11_QUEST_LOG_HASH
+                };
+                toggle_normal_screen(&mut self.shell, quest_hash, &mut result);
+                if result.opened == Some(quest_hash) {
+                    if let Some(screen) = self
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| s.hash == quest_hash)
+                    {
+                        bind_legacy_world_screen(screen, self.pak_source.as_ref());
+                    }
+                }
             }
-            if result.closed == Some(quest_log::F11_QUEST_LOG_HASH)
-                || result.opened == Some(quest_log::F11_QUEST_LOG_HASH)
+            if result.closed.is_some_and(quest_log::is_quest_log_hash)
+                || result.opened.is_some_and(quest_log::is_quest_log_hash)
             {
                 world.quest_ui = quest_log::QuestLogUiState::default();
             }
@@ -2275,8 +2441,9 @@ impl ScreenHost {
                     world.skill_ui.pending_drag = None;
                     world.storage_ui.pending_drag = None;
                     let pointer = PointI::from(*logical);
-                    let over_map_button =
-                        crate::minimap::map_button_rect(&world.session, self.shell.viewport())
+                    let has_legacy_minimap = has_legacy_minimap_ui(&self.shell);
+                    let over_map_button = !has_legacy_minimap
+                        && crate::minimap::map_button_rect(&world.session, self.shell.viewport())
                             .is_some_and(|rect| rect.contains(pointer));
                     if over_map_button
                         && !result.consumed
@@ -3377,14 +3544,56 @@ impl ScreenHost {
                             }
                         }
                     }
-                    if !result.consumed
+                    let legacy_regional_panel = self
+                        .shell
+                        .screens()
+                        .iter()
+                        .find(|s| s.hash == crate::world_map::LEGACY_REGIONAL_MAP_HASH)
+                        .and_then(|s| {
+                            crate::world_map::legacy_regional_map_rect(s, self.shell.viewport())
+                        });
+                    let regional_hit_button = self
+                        .shell
+                        .screens()
+                        .iter()
+                        .find(|s| s.hash == crate::world_map::LEGACY_REGIONAL_MAP_HASH)
+                        .and_then(|s| {
+                            let wid = s.tree.hit_test(pointer)?;
+                            s.tree.widget(wid).map(|w| {
+                                matches!(
+                                    w.class,
+                                    jx2_ui::layout::WndClass::WndButton
+                                        | jx2_ui::layout::WndClass::WndLabeledBtn
+                                        | jx2_ui::layout::WndClass::WndLabeledButton
+                                )
+                            })
+                        })
+                        .unwrap_or(false);
+                    let allow_regional_click = legacy_regional_panel.is_some()
+                        && !regional_hit_button
+                        && result.actions.is_empty();
+                    if (!result.consumed || allow_regional_click)
                         && !over_map_button
-                        && world.world_map.is_open()
+                        && (world.world_map.is_open() || legacy_regional_panel.is_some())
                         && !self.shell.has_modal()
                     {
-                        let panel =
-                            crate::world_map::WorldMapOverlay::panel_rect(self.shell.viewport());
-                        if !self.shell.is_input_consumed_at(pointer) && panel.contains(pointer) {
+                        let panel = legacy_regional_panel.unwrap_or_else(|| {
+                            crate::world_map::WorldMapOverlay::panel_rect(self.shell.viewport())
+                        });
+                        let blocked_by_shell = if legacy_regional_panel.is_some() {
+                            self.shell
+                                .screens()
+                                .iter()
+                                .rev()
+                                .take_while(|s| self.shell.accepts_input(s.id))
+                                .find(|s| s.tree.hit_test(pointer).is_some())
+                                .is_some_and(|s| {
+                                    s.hash != crate::world_map::LEGACY_REGIONAL_MAP_HASH
+                                })
+                        } else {
+                            self.shell.is_input_consumed_at(pointer)
+                        };
+                        if !blocked_by_shell && panel.contains(pointer) {
                             if let Some((mps_min, mps_max)) = world.session.active_map_mps_bounds()
                             {
                                 if let Some(proj) = crate::world_map::WorldMapProjection::new(
@@ -3563,6 +3772,27 @@ impl ScreenHost {
 
         self.handle_system_and_options_actions(&mut result);
 
+        if fresh_escape
+            && !result.consumed
+            && !had_focused_edit
+            && !self.shell.has_modal()
+            && !self.shell.has_focused_edit()
+            && stack_effectively_empty
+            && self
+                .shell
+                .loader()
+                .by_hash(crate::world_map::LEGACY_REGIONAL_MAP_HASH)
+                .is_none()
+        {
+            if let Some(world) = self.world.as_mut() {
+                if world.world_map.is_open() {
+                    world.world_map.set_open(false);
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+            }
+        }
+
         let system_menu_hash = self.active_hash(LEGACY_SYSTEM_MENU_HASH, SYSTEM_MENU_HASH);
         if fresh_escape
             && stack_effectively_empty
@@ -3633,6 +3863,13 @@ impl ScreenHost {
                     | skill_screen::SCRIPT_F5_CLOSE
                     | skill_screen::SCRIPT_QB_PREV_PAGE
                     | skill_screen::SCRIPT_QB_NEXT_PAGE
+                    | crate::minimap::SCRIPT_MINIMAP_LARGE
+                    | crate::minimap::SCRIPT_WORLD_MAP_OPEN
+                    | crate::world_map::SCRIPT_MINIMAP_SMALL
+                    | crate::world_map::SCRIPT_WORLD_MAP_CLOSE
+                    | quest_log::SCRIPT_QUEST_CLOSE
+                    | quest_log::SCRIPT_QUEST_SCROLL_UP
+                    | quest_log::SCRIPT_QUEST_SCROLL_DOWN
             )
         };
         let tokens: Vec<String> = result
@@ -3837,6 +4074,56 @@ impl ScreenHost {
                     } else {
                         (cur + pages - 1) % pages
                     };
+                }
+                crate::minimap::SCRIPT_MINIMAP_LARGE => {
+                    open_legacy_regional_map(
+                        &mut self.shell,
+                        world,
+                        self.pak_source.as_ref(),
+                        result,
+                    );
+                }
+                crate::world_map::SCRIPT_MINIMAP_SMALL => {
+                    let _ = close_legacy_regional_map(&mut self.shell, world, result);
+                }
+                crate::minimap::SCRIPT_WORLD_MAP_OPEN => {
+                    open_legacy_world_map(&mut self.shell, self.pak_source.as_ref(), result);
+                }
+                crate::world_map::SCRIPT_WORLD_MAP_CLOSE => {
+                    if close_screen_by_hash(
+                        &mut self.shell,
+                        crate::world_map::LEGACY_WORLD_MAP_HASH,
+                    ) {
+                        result.closed = Some(crate::world_map::LEGACY_WORLD_MAP_HASH);
+                    }
+                }
+                quest_log::SCRIPT_QUEST_CLOSE => {
+                    if close_screen_by_hash(&mut self.shell, quest_log::LEGACY_F11_QUEST_FRAME_HASH)
+                    {
+                        world.quest_ui = quest_log::QuestLogUiState::default();
+                        result.closed = Some(quest_log::LEGACY_F11_QUEST_FRAME_HASH);
+                    } else if close_screen_by_hash(&mut self.shell, quest_log::F11_QUEST_LOG_HASH) {
+                        world.quest_ui = quest_log::QuestLogUiState::default();
+                        result.closed = Some(quest_log::F11_QUEST_LOG_HASH);
+                    }
+                }
+                quest_log::SCRIPT_QUEST_SCROLL_UP => {
+                    let quest_view = world.session.quest_log_view();
+                    quest_log::step_quest_log_scroll(
+                        &self.shell,
+                        &quest_view,
+                        &mut world.quest_ui.scroll_offset,
+                        false,
+                    );
+                }
+                quest_log::SCRIPT_QUEST_SCROLL_DOWN => {
+                    let quest_view = world.session.quest_log_view();
+                    quest_log::step_quest_log_scroll(
+                        &self.shell,
+                        &quest_view,
+                        &mut world.quest_ui.scroll_offset,
+                        true,
+                    );
                 }
                 _ => {}
             }
@@ -4288,7 +4575,12 @@ impl ScreenHost {
     pub fn draw_list(&self, now_ms: u32, metrics: &dyn TextMetrics) -> DrawList {
         if let Some(world) = self.world.as_ref() {
             let viewport = self.shell.viewport();
-            let mut list = crate::minimap::draw_minimap(&world.session, viewport);
+            let has_legacy_minimap = has_legacy_minimap_ui(&self.shell);
+            let mut list = if has_legacy_minimap {
+                DrawList::default()
+            } else {
+                crate::minimap::draw_minimap(&world.session, viewport)
+            };
             let has_legacy_quickbar = self
                 .shell
                 .screens()
@@ -4297,13 +4589,22 @@ impl ScreenHost {
             if !has_legacy_quickbar {
                 list.extend(skill_screen::draw_quickbar_hud(viewport, &world.session));
             }
-            list.extend(world.world_map.draw(&world.session, viewport));
-            crate::minimap::append_map_button(
-                &mut list,
-                &world.session,
-                viewport,
-                world.world_map.is_open(),
-            );
+            if self
+                .shell
+                .loader()
+                .by_hash(crate::world_map::LEGACY_REGIONAL_MAP_HASH)
+                .is_none()
+            {
+                list.extend(world.world_map.draw(&world.session, viewport));
+            }
+            if !has_legacy_minimap {
+                crate::minimap::append_map_button(
+                    &mut list,
+                    &world.session,
+                    viewport,
+                    world.world_map.is_open(),
+                );
+            }
             let buyer_stall_view = world.session.buyer_stall_view();
             list.extend(stall::draw_stall_notice_hud(viewport, &buyer_stall_view));
             let quest_view = world.session.quest_log_view();
@@ -4447,7 +4748,22 @@ impl ScreenHost {
                                 );
                             }
                         }
-                    } else if screen.hash == quest_log::F11_QUEST_LOG_HASH {
+                    } else if screen.hash == crate::minimap::LEGACY_MINIMAP_HASH {
+                        crate::minimap::draw_legacy_minimap_overlay(
+                            screen,
+                            part,
+                            &world.session,
+                            viewport,
+                        );
+                    } else if screen.hash == crate::world_map::LEGACY_REGIONAL_MAP_HASH {
+                        crate::world_map::draw_legacy_regional_map_overlay(
+                            screen,
+                            part,
+                            &world.world_map,
+                            &world.session,
+                            viewport,
+                        );
+                    } else if quest_log::is_quest_log_hash(screen.hash) {
                         quest_log::draw_quest_log_overlay(
                             screen,
                             part,

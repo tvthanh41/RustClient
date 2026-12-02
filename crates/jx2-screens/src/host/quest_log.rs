@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::minimap::{hide_widget, set_widget_button, strip_missing_sprites};
 use jx2_quest::{QuestEntryView, QuestFamily, QuestLogView, QuestStatus};
 use jx2_ui::render::append_solid_box;
 use jx2_ui::{
@@ -8,6 +9,16 @@ use jx2_ui::{
 };
 
 pub(crate) const F11_QUEST_LOG_HASH: u32 = 0x4A58_350B;
+pub const LEGACY_F11_QUEST_FRAME_HASH: u32 = 0x30cd_8627;
+pub(crate) const LEGACY_F11_QUEST_PAGE_HASH: u32 = 0x617a_4d01;
+
+pub(crate) const SCRIPT_QUEST_CLOSE: &str = "QuestLogClose()";
+pub(crate) const SCRIPT_QUEST_SCROLL_UP: &str = "QuestLogScrollUp()";
+pub(crate) const SCRIPT_QUEST_SCROLL_DOWN: &str = "QuestLogScrollDown()";
+
+pub(crate) const fn is_quest_log_hash(hash: u32) -> bool {
+    matches!(hash, F11_QUEST_LOG_HASH | LEGACY_F11_QUEST_FRAME_HASH)
+}
 
 const MAX_VISIBLE_ROWS: usize = 10;
 const LIST_ROW_HEIGHT: i32 = 28;
@@ -43,6 +54,105 @@ $Text=QUEST LOG\n";
 /// Builds the layout document for the read-only F11 quest log panel.
 pub(crate) fn quest_log_layout() -> LayoutDoc {
     parse_layout(F11_QUEST_LOG_INI, F11_QUEST_LOG_HASH)
+}
+
+fn find_section_ci(doc: &LayoutDoc, name: &str) -> Option<usize> {
+    doc.sections
+        .iter()
+        .position(|s| s.name.eq_ignore_ascii_case(name))
+}
+
+/// Composes the legacy F11 quest log frame (`0x30cd8627`) with its embedded page (`0x617a4d01`).
+pub(crate) fn compose_legacy_quest_log_layout(frame: &LayoutDoc, page: &LayoutDoc) -> LayoutDoc {
+    let mut doc = frame.clone();
+    doc.hash = LEGACY_F11_QUEST_FRAME_HASH;
+    let Some(img_main) = find_section_ci(&doc, "ImgMain").or(doc.root) else {
+        return doc;
+    };
+    for (idx, sec) in doc.sections.iter_mut().enumerate() {
+        if idx == img_main || sec.parent_index.is_some() {
+            continue;
+        }
+        sec.parent_index = Some(img_main);
+        sec.implicit_parent = false;
+    }
+
+    let offset = doc.sections.len();
+    let page_root = find_section_ci(page, "ImgMain_Page").or(page.root);
+    let list_index = find_section_ci(page, "ListIndex");
+    let list_index_scroll = find_section_ci(page, "ListIndex_Scroll");
+    let scroll_index = find_section_ci(page, "ScrollIndex");
+    let list_step = find_section_ci(page, "ListTaskStep");
+    let list_step_scroll = find_section_ci(page, "ListTaskStep_Scroll");
+
+    for (i, sec) in page.sections.iter().enumerate() {
+        let mut cloned = sec.clone();
+        let parent = if Some(i) == page_root {
+            Some(img_main)
+        } else if cloned.name.eq_ignore_ascii_case("ListIndex_List")
+            || cloned.name.eq_ignore_ascii_case("ListIndex_Scroll")
+        {
+            list_index.or(page_root).map(|p| offset + p)
+        } else if cloned.name.eq_ignore_ascii_case("ListIndex_Scroll_Btn") {
+            list_index_scroll
+                .or(list_index)
+                .or(page_root)
+                .map(|p| offset + p)
+        } else if cloned.name.eq_ignore_ascii_case("ScrollIndex_Btn") {
+            scroll_index.or(page_root).map(|p| offset + p)
+        } else if cloned.name.eq_ignore_ascii_case("ListTaskStep_List")
+            || cloned.name.eq_ignore_ascii_case("ListTaskStep_Scroll")
+        {
+            list_step.or(page_root).map(|p| offset + p)
+        } else if cloned.name.eq_ignore_ascii_case("ListTaskStep_Scroll_Btn") {
+            list_step_scroll
+                .or(list_step)
+                .or(page_root)
+                .map(|p| offset + p)
+        } else {
+            page_root.map(|p| offset + p).or(Some(img_main))
+        };
+        cloned.parent_index = parent;
+        cloned.implicit_parent = false;
+        doc.sections.push(cloned);
+    }
+
+    doc.root = Some(img_main);
+    doc
+}
+
+/// Binds interactive buttons and hides overlapping template labels on `0x30cd8627`.
+pub(crate) fn bind_legacy_quest_log_widgets(
+    screen: &mut OpenScreen,
+    sprite_exists: impl FnMut(u32) -> bool,
+) {
+    if screen.hash != LEGACY_F11_QUEST_FRAME_HASH {
+        return;
+    }
+    set_widget_button(screen, "BtnClose", Some(SCRIPT_QUEST_CLOSE));
+    set_widget_button(screen, "BtnScrollUp1", Some(SCRIPT_QUEST_SCROLL_UP));
+    set_widget_button(screen, "BtnScrollDown1", Some(SCRIPT_QUEST_SCROLL_DOWN));
+    for btn in [
+        "BtnHelp",
+        "BtnScrollUp2",
+        "BtnScrollDown2",
+        "ListIndex_Scroll_Btn",
+        "ListTaskStep_Scroll_Btn",
+        "ScrollIndex_Btn",
+    ] {
+        set_widget_button(screen, btn, None);
+    }
+    for hidden in [
+        "TxtCanBeReceivedTip",
+        "TxtNoCanBeReceivedTask",
+        "TxtCanNotBeReceivedTip",
+        "TxtNoCanNotBeReceivedTask",
+        "TxtLevelLimitTip",
+        "ScrollIndex",
+    ] {
+        hide_widget(screen, hidden);
+    }
+    strip_missing_sprites(screen, sprite_exists);
 }
 
 #[derive(Debug, Default)]
@@ -99,11 +209,101 @@ fn status_label(status: QuestStatus) -> &'static str {
     }
 }
 
-fn list_row_rect(root: RectI, idx: usize) -> RectI {
+fn quest_log_areas(screen: &OpenScreen, root: RectI) -> (RectI, RectI) {
+    if screen.hash == LEGACY_F11_QUEST_FRAME_HASH {
+        let list_area = screen
+            .tree
+            .find("ListIndex")
+            .and_then(|id| screen.tree.widget(id))
+            .map(|w| w.absolute)
+            .unwrap_or_else(|| {
+                RectI::new(
+                    root.x + LIST_X_OFFSET,
+                    root.y + LIST_Y_OFFSET,
+                    LIST_WIDTH,
+                    (MAX_VISIBLE_ROWS as i32) * LIST_ROW_HEIGHT,
+                )
+            });
+        let detail_area = screen
+            .tree
+            .find("MsgBox_TaskStep")
+            .and_then(|id| screen.tree.widget(id))
+            .map(|w| w.absolute)
+            .unwrap_or_else(|| {
+                RectI::new(
+                    root.x + DETAIL_X_OFFSET,
+                    root.y + DETAIL_Y_OFFSET,
+                    DETAIL_WIDTH,
+                    root.height - DETAIL_Y_OFFSET,
+                )
+            });
+        return (list_area, detail_area);
+    }
+    (
+        RectI::new(
+            root.x + LIST_X_OFFSET,
+            root.y + LIST_Y_OFFSET,
+            LIST_WIDTH,
+            (MAX_VISIBLE_ROWS as i32) * LIST_ROW_HEIGHT,
+        ),
+        RectI::new(
+            root.x + DETAIL_X_OFFSET,
+            root.y + DETAIL_Y_OFFSET,
+            DETAIL_WIDTH,
+            root.height - DETAIL_Y_OFFSET,
+        ),
+    )
+}
+
+fn max_visible_rows_for_area(list_area: RectI) -> usize {
+    (list_area.height / LIST_ROW_HEIGHT)
+        .max(1)
+        .min(MAX_VISIBLE_ROWS as i32) as usize
+}
+
+fn max_scroll_for(total_rows: usize, max_visible_rows: usize) -> usize {
+    total_rows.saturating_sub(max_visible_rows)
+}
+
+fn quest_log_max_visible_rows(screen: &OpenScreen) -> usize {
+    let Some(root) = screen.tree.widget(screen.root) else {
+        return MAX_VISIBLE_ROWS;
+    };
+    let (list_area, _) = quest_log_areas(screen, root.absolute);
+    max_visible_rows_for_area(list_area)
+}
+
+fn active_quest_log_max_visible_rows(shell: &DawnUiShell) -> usize {
+    shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| is_quest_log_hash(s.hash))
+        .map(quest_log_max_visible_rows)
+        .unwrap_or(MAX_VISIBLE_ROWS)
+}
+
+fn step_scroll(
+    scroll_offset: &mut usize,
+    total_rows: usize,
+    max_visible_rows: usize,
+    down: bool,
+    steps: usize,
+) {
+    let max_scroll = max_scroll_for(total_rows, max_visible_rows);
+    let current = (*scroll_offset).min(max_scroll);
+    *scroll_offset = if down {
+        current.saturating_add(steps).min(max_scroll)
+    } else {
+        current.saturating_sub(steps)
+    };
+}
+
+fn list_row_rect(list_area: RectI, idx: usize) -> RectI {
     RectI::new(
-        root.x + LIST_X_OFFSET,
-        root.y + LIST_Y_OFFSET + (idx as i32) * LIST_ROW_HEIGHT,
-        LIST_WIDTH,
+        list_area.x,
+        list_area.y + (idx as i32) * LIST_ROW_HEIGHT,
+        list_area.width,
         LIST_ROW_HEIGHT,
     )
 }
@@ -116,20 +316,22 @@ struct VisibleRow<'a> {
 
 fn visible_rows<'a>(
     rows: &'a [QuestRow],
+    list_area: RectI,
     root: RectI,
     viewport: (i32, i32),
     scroll_offset: usize,
 ) -> Vec<VisibleRow<'a>> {
     let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
-    let max_scroll = rows.len().saturating_sub(MAX_VISIBLE_ROWS);
+    let max_rows = max_visible_rows_for_area(list_area);
+    let max_scroll = max_scroll_for(rows.len(), max_rows);
     let start = scroll_offset.min(max_scroll);
 
     rows.iter()
         .skip(start)
-        .take(MAX_VISIBLE_ROWS)
+        .take(max_rows)
         .enumerate()
         .filter_map(|(idx, row)| {
-            let rect = list_row_rect(root, idx);
+            let rect = list_row_rect(list_area, idx);
             let scissor = rect.intersect(&root).intersect(&viewport_rect);
             if scissor.is_empty() {
                 return None;
@@ -180,11 +382,12 @@ pub(crate) fn draw_quest_log_overlay(
     }
 
     let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let has_legacy_image = root.props.get_bytes("Image").is_some_and(|b| !b.is_empty());
     let panel_clip = root
         .absolute
         .intersect(&root.clip)
         .intersect(&viewport_rect);
-    if !panel_clip.is_empty() {
+    if !has_legacy_image && !panel_clip.is_empty() {
         let mut bg = DrawList::default();
         append_solid_box(
             &mut bg,
@@ -199,9 +402,10 @@ pub(crate) fn draw_quest_log_overlay(
         part.stats.quads += bg.stats.quads;
     }
 
+    let (list_area, detail_area) = quest_log_areas(screen, root.absolute);
     let rows = build_rows(view);
     if rows.is_empty() {
-        let rect = list_row_rect(root.absolute, 0);
+        let rect = list_row_rect(list_area, 0);
         let scissor = rect.intersect(&root.absolute).intersect(&viewport_rect);
         if !scissor.is_empty() {
             push_text(
@@ -217,7 +421,7 @@ pub(crate) fn draw_quest_log_overlay(
         return;
     }
 
-    for visible in visible_rows(&rows, root.absolute, viewport, ui.scroll_offset) {
+    for visible in visible_rows(&rows, list_area, root.absolute, viewport, ui.scroll_offset) {
         match visible.row {
             QuestRow::Header(title) => {
                 push_text(
@@ -287,7 +491,7 @@ pub(crate) fn draw_quest_log_overlay(
     }
     detail_lines.push((format!("ID: {}", entry.quest_id), [240, 240, 240]));
 
-    let mut y = root.absolute.y + DETAIL_Y_OFFSET;
+    let mut y = detail_area.y;
     for (line_idx, (text, color)) in detail_lines.into_iter().enumerate() {
         let is_title = line_idx == 0;
         let height = if is_title {
@@ -295,7 +499,7 @@ pub(crate) fn draw_quest_log_overlay(
         } else {
             DETAIL_ROW_HEIGHT
         };
-        let rect = RectI::new(root.absolute.x + DETAIL_X_OFFSET, y, DETAIL_WIDTH, height);
+        let rect = RectI::new(detail_area.x, y, detail_area.width, height);
         y += height;
         let scissor = rect.intersect(&root.absolute).intersect(&viewport_rect);
         if !scissor.is_empty() {
@@ -324,7 +528,7 @@ pub(crate) fn hit_quest_row(
         .iter()
         .rev()
         .find(|screen| screen.tree.hit_test(cursor).is_some())?;
-    if screen.hash != F11_QUEST_LOG_HASH || !shell.accepts_input(screen.id) {
+    if !is_quest_log_hash(screen.hash) || !shell.accepts_input(screen.id) {
         return None;
     }
     let root = screen.tree.widget(screen.root)?;
@@ -332,44 +536,65 @@ pub(crate) fn hit_quest_row(
         return None;
     }
 
+    let (list_area, _) = quest_log_areas(screen, root.absolute);
     let rows = build_rows(view);
-    let hit = visible_rows(&rows, root.absolute, shell.viewport(), scroll_offset)
-        .into_iter()
-        .find(|visible| visible.scissor.contains(cursor))?;
+    let hit = visible_rows(
+        &rows,
+        list_area,
+        root.absolute,
+        shell.viewport(),
+        scroll_offset,
+    )
+    .into_iter()
+    .find(|visible| visible.scissor.contains(cursor))?;
     match hit.row {
         QuestRow::Header(_) => None,
         QuestRow::Entry(entry) => Some((entry.family, entry.quest_id)),
     }
 }
 
-fn is_quest_log_scroll_target(shell: &DawnUiShell, cursor: PointI) -> bool {
+fn quest_log_scroll_target_screen(shell: &DawnUiShell, cursor: PointI) -> Option<&OpenScreen> {
     for screen in shell.screens().iter().rev() {
         if !shell.accepts_input(screen.id) {
             break;
         }
         if screen.tree.hit_test(cursor).is_some() {
-            return screen.hash == F11_QUEST_LOG_HASH;
+            return is_quest_log_hash(screen.hash).then_some(screen);
         }
     }
-    false
+    None
 }
 
-fn apply_scroll_delta(scroll_offset: &mut usize, total_rows: usize, delta_y: f32) -> bool {
+fn apply_scroll_delta(
+    scroll_offset: &mut usize,
+    total_rows: usize,
+    max_visible_rows: usize,
+    delta_y: f32,
+) -> bool {
     if !delta_y.is_finite() {
         return false;
     }
-    let max_scroll = total_rows.saturating_sub(MAX_VISIBLE_ROWS);
-    let current = (*scroll_offset).min(max_scroll);
     let steps = delta_y.round() as i32;
-    let delta = steps.unsigned_abs() as usize;
-    *scroll_offset = if steps < 0 {
-        current.saturating_add(delta).min(max_scroll)
-    } else if steps > 0 {
-        current.saturating_sub(delta)
-    } else {
-        current
-    };
+    step_scroll(
+        scroll_offset,
+        total_rows,
+        max_visible_rows,
+        steps < 0,
+        steps.unsigned_abs() as usize,
+    );
     true
+}
+
+/// Steps the active F11 quest log scroll offset by 1 row up or down, clamped to the active `list_area`.
+pub(crate) fn step_quest_log_scroll(
+    shell: &DawnUiShell,
+    view: &QuestLogView,
+    scroll_offset: &mut usize,
+    down: bool,
+) {
+    let max_rows = active_quest_log_max_visible_rows(shell);
+    let total = build_rows(view).len();
+    step_scroll(scroll_offset, total, max_rows, down, 1);
 }
 
 /// Applies mouse-wheel scrolling when the F11 quest log panel is the top hit-tested target.
@@ -380,11 +605,12 @@ pub(crate) fn handle_quest_log_scroll(
     delta_y: f32,
     scroll_offset: &mut usize,
 ) -> bool {
-    if !is_quest_log_scroll_target(shell, cursor) {
+    let Some(screen) = quest_log_scroll_target_screen(shell, cursor) else {
         return false;
-    }
+    };
+    let max_rows = quest_log_max_visible_rows(screen);
     let total = build_rows(view).len();
-    apply_scroll_delta(scroll_offset, total, delta_y)
+    apply_scroll_delta(scroll_offset, total, max_rows, delta_y)
 }
 
 #[cfg(test)]
@@ -394,14 +620,37 @@ mod tests {
     #[test]
     fn quest_log_scroll_delta_clamps_and_rejects_non_finite() {
         let mut offset = 4;
-        assert!(apply_scroll_delta(&mut offset, 11, 1.0));
+        assert!(apply_scroll_delta(&mut offset, 11, MAX_VISIBLE_ROWS, 1.0));
         assert_eq!(offset, 0);
 
         let mut offset = 0;
-        assert!(apply_scroll_delta(&mut offset, 14, -1e12));
+        assert!(apply_scroll_delta(&mut offset, 14, MAX_VISIBLE_ROWS, -1e12));
         assert_eq!(offset, 4);
 
-        assert!(!apply_scroll_delta(&mut offset, 14, f32::NAN));
+        assert!(!apply_scroll_delta(
+            &mut offset,
+            14,
+            MAX_VISIBLE_ROWS,
+            f32::NAN
+        ));
         assert_eq!(offset, 4);
+    }
+
+    #[test]
+    fn quest_log_scroll_limits_follow_list_area_height() {
+        // Legacy ListIndex height = 270 -> 270 / 28 = 9 visible rows.
+        let legacy_area = RectI::new(0, 0, 200, 270);
+        let max_rows = max_visible_rows_for_area(legacy_area);
+        assert_eq!(max_rows, 9);
+
+        let mut offset = 0;
+        // With 10 rows and 9 visible rows, max_scroll must be 1 so row 9 is reachable.
+        step_scroll(&mut offset, 10, max_rows, true, 1);
+        assert_eq!(offset, 1);
+        // Stepping past bottom does not accumulate dead offset.
+        step_scroll(&mut offset, 10, max_rows, true, 1);
+        assert_eq!(offset, 1);
+        step_scroll(&mut offset, 10, max_rows, false, 1);
+        assert_eq!(offset, 0);
     }
 }
