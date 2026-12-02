@@ -17,3 +17,4 @@ Cargo.lock
 # Project Ghidra/REA tạm khi phân tích binary - không commit
 /rea_work/
 
+.tmp.driveupload/
