@@ -85,6 +85,9 @@ use jx2_world::{SkillTable, WorldSimulation, COMMON_MOVEMENT_SKILL_HASH, SKILL_B
 
 pub use crate::minimap::LEGACY_MINIMAP_HASH;
 pub use crate::world_map::{LEGACY_REGIONAL_MAP_HASH, LEGACY_WORLD_MAP_HASH};
+pub use chat::LEGACY_CHAT_PANEL_HASH;
+pub use guild::LEGACY_GUILD_PANEL_HASH;
+pub use party::{LEGACY_PARTY_HUD_HASH, LEGACY_PARTY_PANEL_HASH};
 pub use quest_log::LEGACY_F11_QUEST_FRAME_HASH;
 pub use skill_screen::{LEGACY_F5_FRAME_HASH, LEGACY_QUICKBAR_HASH};
 use winit::event::{ElementState, WindowEvent};
@@ -350,6 +353,30 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
     ) {
         docs.push(quest_log::compose_legacy_quest_log_layout(&qframe, &qpage));
     }
+    if let (Some(chat_pad), Some(player_bar)) = (
+        load_optional_layout(archives, chat::LEGACY_CHAT_PANEL_HASH),
+        load_optional_layout(archives, chat::LEGACY_PLAYER_BAR_HASH),
+    ) {
+        docs.push(chat::compose_legacy_chat_layout(&chat_pad, &player_bar));
+    }
+    if let Some(party_manage) = load_optional_layout(archives, party::LEGACY_PARTY_PANEL_HASH) {
+        docs.push(party::prepare_legacy_party_layout(&party_manage));
+    }
+    if let Some(party_hud) = load_optional_layout(archives, party::LEGACY_PARTY_HUD_HASH) {
+        docs.push(party::prepare_legacy_party_hud_layout(&party_hud));
+    }
+    if let (Some(gframe), Some(gt0), Some(gt1), Some(gt2), Some(gt3)) = (
+        load_optional_layout(archives, guild::LEGACY_GUILD_PANEL_HASH),
+        load_optional_layout(archives, guild::LEGACY_GUILD_TAB_HASHES[0]),
+        load_optional_layout(archives, guild::LEGACY_GUILD_TAB_HASHES[1]),
+        load_optional_layout(archives, guild::LEGACY_GUILD_TAB_HASHES[2]),
+        load_optional_layout(archives, guild::LEGACY_GUILD_TAB_HASHES[3]),
+    ) {
+        docs.push(guild::compose_legacy_guild_layout(
+            &gframe,
+            [&gt0, &gt1, &gt2, &gt3],
+        ));
+    }
 
     let f5_assets =
         load_optional_layout(archives, skill_screen::LEGACY_F5_FRAME_HASH).and_then(|frame| {
@@ -411,6 +438,9 @@ fn bind_legacy_world_screen(
         sprite_exists_in_pak(pak_source, hash)
     });
     quest_log::bind_legacy_quest_log_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
+    chat::bind_legacy_chat_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
+    party::bind_legacy_party_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
+    guild::bind_legacy_guild_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
 }
 
 fn ensure_persistent_hud_open(
@@ -421,11 +451,10 @@ fn ensure_persistent_hud_open(
     if shell.loader().by_hash(hash).is_none() {
         return;
     }
-    if !shell.screens().iter().any(|s| s.hash == hash) {
-        let _ = shell.open_full(hash, false, false);
-    }
-    if let Some(screen) = shell.screens_mut().iter_mut().find(|s| s.hash == hash) {
-        bind_legacy_world_screen(screen, pak_source);
+    if !shell.screens().iter().any(|s| s.hash == hash) && shell.open_full(hash, false, false) {
+        if let Some(screen) = shell.screens_mut().iter_mut().find(|s| s.hash == hash) {
+            bind_legacy_world_screen(screen, pak_source);
+        }
     }
 }
 
@@ -435,6 +464,16 @@ fn ensure_quickbar_open(
 ) {
     ensure_persistent_hud_open(shell, pak_source, skill_screen::LEGACY_QUICKBAR_HASH);
     ensure_persistent_hud_open(shell, pak_source, crate::minimap::LEGACY_MINIMAP_HASH);
+    ensure_persistent_hud_open(shell, pak_source, party::LEGACY_PARTY_HUD_HASH);
+    if let Some(hud) = shell
+        .screens_mut()
+        .iter_mut()
+        .find(|s| s.hash == party::LEGACY_PARTY_HUD_HASH)
+    {
+        if let Some(root) = hud.tree.widget_mut(hud.root) {
+            root.flags.insert(WidgetFlags::HIDDEN);
+        }
+    }
 }
 
 fn has_legacy_minimap_ui(shell: &DawnUiShell) -> bool {
@@ -559,13 +598,33 @@ struct LoginState {
     pending_enter_info: Option<BishopEnterGameInfo>,
 }
 
-fn ensure_chat_panel_open(shell: &mut DawnUiShell) {
+fn ensure_chat_panel_open(
+    shell: &mut DawnUiShell,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+) {
+    let target_hash = if shell
+        .loader()
+        .by_hash(chat::LEGACY_CHAT_PANEL_HASH)
+        .is_some()
+    {
+        chat::LEGACY_CHAT_PANEL_HASH
+    } else {
+        chat::CHAT_PANEL_HASH
+    };
     if !shell
         .screens()
         .iter()
-        .any(|screen| screen.hash == chat::CHAT_PANEL_HASH)
+        .any(|screen| screen.hash == target_hash)
+        && shell.open_full(target_hash, false, false)
+        && target_hash == chat::LEGACY_CHAT_PANEL_HASH
     {
-        let _ = shell.open_full(chat::CHAT_PANEL_HASH, false, false);
+        if let Some(screen) = shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == target_hash)
+        {
+            bind_legacy_world_screen(screen, pak_source);
+        }
     }
 }
 
@@ -575,8 +634,8 @@ fn find_chat_edit(shell: &DawnUiShell) -> Option<(usize, jx2_ui::WidgetId)> {
         .iter()
         .enumerate()
         .find_map(|(idx, screen)| {
-            (screen.hash == chat::CHAT_PANEL_HASH)
-                .then(|| screen.tree.find(chat::CHAT_INPUT_NAME).map(|id| (idx, id)))
+            chat::is_chat_panel_hash(screen.hash)
+                .then(|| chat::find_chat_input_id(screen).map(|id| (idx, id)))
                 .flatten()
         })
 }
@@ -593,8 +652,12 @@ fn is_chat_edit_composing(shell: &DawnUiShell) -> bool {
     })
 }
 
-fn focus_chat_edit(shell: &mut DawnUiShell, now_ms: u32) -> bool {
-    ensure_chat_panel_open(shell);
+fn focus_chat_edit(
+    shell: &mut DawnUiShell,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    now_ms: u32,
+) -> bool {
+    ensure_chat_panel_open(shell, pak_source);
     let Some((idx, id)) = find_chat_edit(shell) else {
         return false;
     };
@@ -621,21 +684,41 @@ fn toggle_normal_screen(shell: &mut DawnUiShell, hash: u32, result: &mut ShellRe
 
 fn toggle_guild_panel_inner(
     shell: &mut DawnUiShell,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
     world: &mut WorldItems,
     result: &mut ShellResult,
 ) -> bool {
-    toggle_normal_screen(shell, guild::GUILD_PANEL_HASH, result);
-    if result.opened == Some(guild::GUILD_PANEL_HASH)
-        || result.closed == Some(guild::GUILD_PANEL_HASH)
+    let guild_hash = if shell
+        .loader()
+        .by_hash(guild::LEGACY_GUILD_PANEL_HASH)
+        .is_some()
+    {
+        guild::LEGACY_GUILD_PANEL_HASH
+    } else {
+        guild::GUILD_PANEL_HASH
+    };
+    toggle_normal_screen(shell, guild_hash, result);
+    if result.opened.is_some_and(guild::is_guild_panel_hash)
+        || result.closed.is_some_and(guild::is_guild_panel_hash)
     {
         world.guild_ui = guild::GuildUiState::default();
-        if result.opened == Some(guild::GUILD_PANEL_HASH) {
+        if let Some(opened_hash) = result.opened {
+            if opened_hash == guild::LEGACY_GUILD_PANEL_HASH {
+                if let Some(screen) = shell
+                    .screens_mut()
+                    .iter_mut()
+                    .find(|s| s.hash == opened_hash)
+                {
+                    bind_legacy_world_screen(screen, pak_source);
+                }
+            }
             guild::sync_guild_edit_visibility(
                 shell,
                 matches!(
                     world.session.guild_view(),
                     jx2_social::GuildPanelView::MemberSummary { .. }
                 ),
+                world.guild_ui.active_tab,
             );
         }
         return true;
@@ -1068,7 +1151,12 @@ impl ScreenHost {
             return false;
         }
         let mut result = ShellResult::default();
-        toggle_guild_panel_inner(&mut self.shell, world, &mut result)
+        toggle_guild_panel_inner(
+            &mut self.shell,
+            self.pak_source.as_ref(),
+            world,
+            &mut result,
+        )
     }
 
     pub fn world_session_mut(&mut self) -> Option<&mut GameSession> {
@@ -1210,6 +1298,7 @@ impl ScreenHost {
                     world.session.guild_view(),
                     jx2_social::GuildPanelView::MemberSummary { .. }
                 ),
+                world.guild_ui.active_tab,
             );
             let seller_view = world.session.seller_stall_view();
             stall::sync_manage_banner_edit(&mut self.shell, &seller_view, &mut world.stall_ui);
@@ -1347,12 +1436,13 @@ impl ScreenHost {
         let stack_effectively_empty = self.shell.screens().is_empty()
             || (self.world.is_some()
                 && self.shell.screens().iter().all(|s| {
-                    matches!(
-                        s.hash,
-                        chat::CHAT_PANEL_HASH
-                            | skill_screen::LEGACY_QUICKBAR_HASH
-                            | crate::minimap::LEGACY_MINIMAP_HASH
-                    )
+                    chat::is_chat_panel_hash(s.hash)
+                        || matches!(
+                            s.hash,
+                            skill_screen::LEGACY_QUICKBAR_HASH
+                                | crate::minimap::LEGACY_MINIMAP_HASH
+                                | party::LEGACY_PARTY_HUD_HASH
+                        )
                 }));
         let had_modal = self.shell.has_modal();
         let had_focused_edit = self.shell.has_focused_edit();
@@ -2010,12 +2100,13 @@ impl ScreenHost {
                 && !had_focused_edit
                 && !self.shell.has_focused_edit()
                 && self.shell.screens().last().is_some_and(|s| {
-                    matches!(
-                        s.hash,
-                        chat::CHAT_PANEL_HASH
-                            | skill_screen::LEGACY_QUICKBAR_HASH
-                            | crate::minimap::LEGACY_MINIMAP_HASH
-                    )
+                    chat::is_chat_panel_hash(s.hash)
+                        || matches!(
+                            s.hash,
+                            skill_screen::LEGACY_QUICKBAR_HASH
+                                | crate::minimap::LEGACY_MINIMAP_HASH
+                                | party::LEGACY_PARTY_HUD_HASH
+                        )
                 })
             {
                 if let Some(id) = self
@@ -2122,7 +2213,7 @@ impl ScreenHost {
                 && !had_focused_edit
                 && !self.shell.has_modal()
                 && !self.shell.has_focused_edit()
-                && focus_chat_edit(&mut self.shell, now_ms)
+                && focus_chat_edit(&mut self.shell, self.pak_source.as_ref(), now_ms)
             {
                 result.consumed = true;
                 result.redraw = true;
@@ -2266,15 +2357,39 @@ impl ScreenHost {
                     Some(CombatAction::OpenScreen(SCREEN_ID_PARTY))
                 )
             {
-                toggle_normal_screen(&mut self.shell, party::PARTY_PANEL_HASH, &mut result);
+                let party_hash = if self
+                    .shell
+                    .loader()
+                    .by_hash(party::LEGACY_PARTY_PANEL_HASH)
+                    .is_some()
+                {
+                    party::LEGACY_PARTY_PANEL_HASH
+                } else {
+                    party::PARTY_PANEL_HASH
+                };
+                toggle_normal_screen(&mut self.shell, party_hash, &mut result);
+                if let Some(opened_hash) = result.opened {
+                    if opened_hash == party::LEGACY_PARTY_PANEL_HASH {
+                        if let Some(screen) = self
+                            .shell
+                            .screens_mut()
+                            .iter_mut()
+                            .find(|s| s.hash == opened_hash)
+                        {
+                            bind_legacy_world_screen(screen, self.pak_source.as_ref());
+                        }
+                        let party_view = world.session.party_view();
+                        party::sync_legacy_party_widgets(&mut self.shell, &party_view);
+                    }
+                }
             }
-            if result.closed == Some(party::PARTY_PANEL_HASH)
-                || result.opened == Some(party::PARTY_PANEL_HASH)
+            if result.closed.is_some_and(party::is_party_panel_hash)
+                || result.opened.is_some_and(party::is_party_panel_hash)
             {
                 world.party_ui = party::PartyUiState::default();
             }
-            if result.closed == Some(guild::GUILD_PANEL_HASH)
-                || result.opened == Some(guild::GUILD_PANEL_HASH)
+            if result.closed.is_some_and(guild::is_guild_panel_hash)
+                || result.opened.is_some_and(guild::is_guild_panel_hash)
             {
                 world.guild_ui = guild::GuildUiState::default();
             }
@@ -3332,6 +3447,7 @@ impl ScreenHost {
                                 {
                                     let _ = toggle_guild_panel_inner(
                                         &mut self.shell,
+                                        self.pak_source.as_ref(),
                                         world,
                                         &mut result,
                                     );
@@ -3468,31 +3584,37 @@ impl ScreenHost {
                                                         jx2_social::GuildActionError::Disconnected,
                                                     ));
                                             } else {
-                                                let clear_widget = match &req {
+                                                let clear_kind = match &req {
                                                     jx2_social::GuildActionRequest::KickMember {
                                                         ..
-                                                    } => Some(guild::GUILD_KICK_INPUT),
+                                                    } => Some(0u8),
                                                     jx2_social::GuildActionRequest::UpdateRule {
                                                         ..
-                                                    } => Some(guild::GUILD_RULE_INPUT),
+                                                    } => Some(1u8),
                                                     jx2_social::GuildActionRequest::PostNotice {
                                                         ..
-                                                    } => Some(guild::GUILD_NOTICE_INPUT),
+                                                    } => Some(2u8),
                                                     _ => None,
                                                 };
                                                 match world.session.request_guild_action(req) {
                                                     Ok(_) => {
                                                         world.guild_ui.status_banner = None;
-                                                        if let Some(widget_name) = clear_widget {
+                                                        if let Some(kind) = clear_kind {
                                                             if let Some(screen) = self
                                                                 .shell
                                                                 .screens_mut()
                                                                 .iter_mut()
                                                                 .find(|s| {
-                                                                    s.hash
-                                                                        == guild::GUILD_PANEL_HASH
+                                                                    guild::is_guild_panel_hash(
+                                                                        s.hash,
+                                                                    )
                                                                 })
                                                             {
+                                                                let widget_name = match kind {
+                                                                    0 => guild::guild_kick_input_name(screen.hash),
+                                                                    1 => guild::guild_rule_input_name(screen.hash),
+                                                                    _ => guild::guild_notice_input_name(screen.hash),
+                                                                };
                                                                 if let Some(id) =
                                                                     screen.tree.find(widget_name)
                                                                 {
@@ -3870,6 +3992,19 @@ impl ScreenHost {
                     | quest_log::SCRIPT_QUEST_CLOSE
                     | quest_log::SCRIPT_QUEST_SCROLL_UP
                     | quest_log::SCRIPT_QUEST_SCROLL_DOWN
+                    | chat::SCRIPT_CHAT_SEND
+                    | chat::SCRIPT_CHAT_CYCLE_CHANNEL
+                    | chat::SCRIPT_CHAT_TOGGLE_GUILD
+                    | chat::SCRIPT_CHAT_TOGGLE_PARTY
+                    | chat::SCRIPT_CHAT_SCROLL_UP
+                    | chat::SCRIPT_CHAT_SCROLL_DOWN
+                    | chat::SCRIPT_CHAT_SCROLL_BOTTOM
+                    | party::SCRIPT_PARTY_CLOSE
+                    | guild::SCRIPT_GUILD_CLOSE
+                    | guild::SCRIPT_GUILD_TAB_0
+                    | guild::SCRIPT_GUILD_TAB_1
+                    | guild::SCRIPT_GUILD_TAB_2
+                    | guild::SCRIPT_GUILD_TAB_3
             )
         };
         let tokens: Vec<String> = result
@@ -4124,6 +4259,146 @@ impl ScreenHost {
                         &mut world.quest_ui.scroll_offset,
                         true,
                     );
+                }
+                chat::SCRIPT_CHAT_SEND => {
+                    if let Some((screen_idx, edit_id)) = find_chat_edit(&self.shell) {
+                        let raw_text = self.shell.screens()[screen_idx]
+                            .edit_value(edit_id)
+                            .to_owned();
+                        if raw_text.trim().is_empty() {
+                            world.chat_ui.status_banner = None;
+                            world.chat_ui.recall_cursor = None;
+                            let _ = self.shell.screens_mut()[screen_idx].blur_edit();
+                        } else {
+                            let send_result = if !self.game_transport.is_connected() {
+                                Err(ChatSendError::Disconnected)
+                            } else {
+                                let chat_view = world.session.chat_view();
+                                match world.chat_ui.resolved_channel(&chat_view) {
+                                    Some(channel) => {
+                                        let req = ChatSendRequest::Channel {
+                                            channel_id: channel.channel_id,
+                                            text: raw_text.clone(),
+                                        };
+                                        world.session.request_chat_send(&req, now_ms)
+                                    }
+                                    None => Err(ChatSendError::ChannelNotSubscribed),
+                                }
+                            };
+                            match send_result {
+                                Ok(()) => {
+                                    world.chat_ui.push_recall(raw_text);
+                                    world.chat_ui.status_banner = None;
+                                    let screen = &mut self.shell.screens_mut()[screen_idx];
+                                    screen.clear_edit(edit_id);
+                                    let _ = screen.blur_edit();
+                                }
+                                Err(err) => {
+                                    world.chat_ui.status_banner =
+                                        Some(chat::ChatUiState::format_error(err));
+                                    self.shell.screens_mut()[screen_idx]
+                                        .set_edit_text(edit_id, &raw_text);
+                                }
+                            }
+                        }
+                    }
+                }
+                chat::SCRIPT_CHAT_CYCLE_CHANNEL => {
+                    let chat_view = world.session.chat_view();
+                    if world.chat_ui.cycle_channel(&chat_view, 1) {
+                        world.chat_ui.status_banner = None;
+                    }
+                }
+                chat::SCRIPT_CHAT_TOGGLE_GUILD => {
+                    let _ = toggle_guild_panel_inner(
+                        &mut self.shell,
+                        self.pak_source.as_ref(),
+                        world,
+                        result,
+                    );
+                }
+                guild::SCRIPT_GUILD_CLOSE => {
+                    if close_screen_by_hash(&mut self.shell, guild::LEGACY_GUILD_PANEL_HASH) {
+                        world.guild_ui = guild::GuildUiState::default();
+                        result.closed = Some(guild::LEGACY_GUILD_PANEL_HASH);
+                    } else if close_screen_by_hash(&mut self.shell, guild::GUILD_PANEL_HASH) {
+                        world.guild_ui = guild::GuildUiState::default();
+                        result.closed = Some(guild::GUILD_PANEL_HASH);
+                    }
+                }
+                guild::SCRIPT_GUILD_TAB_0
+                | guild::SCRIPT_GUILD_TAB_1
+                | guild::SCRIPT_GUILD_TAB_2
+                | guild::SCRIPT_GUILD_TAB_3 => {
+                    world.guild_ui.active_tab = match token.as_str() {
+                        guild::SCRIPT_GUILD_TAB_0 => 0,
+                        guild::SCRIPT_GUILD_TAB_1 => 1,
+                        guild::SCRIPT_GUILD_TAB_2 => 2,
+                        _ => 3,
+                    };
+                    guild::sync_guild_edit_visibility(
+                        &mut self.shell,
+                        matches!(
+                            world.session.guild_view(),
+                            jx2_social::GuildPanelView::MemberSummary { .. }
+                        ),
+                        world.guild_ui.active_tab,
+                    );
+                }
+                chat::SCRIPT_CHAT_TOGGLE_PARTY => {
+                    let party_hash = if self
+                        .shell
+                        .loader()
+                        .by_hash(party::LEGACY_PARTY_PANEL_HASH)
+                        .is_some()
+                    {
+                        party::LEGACY_PARTY_PANEL_HASH
+                    } else {
+                        party::PARTY_PANEL_HASH
+                    };
+                    toggle_normal_screen(&mut self.shell, party_hash, result);
+                    if result.opened == Some(party::LEGACY_PARTY_PANEL_HASH) {
+                        if let Some(screen) = self
+                            .shell
+                            .screens_mut()
+                            .iter_mut()
+                            .find(|s| s.hash == party::LEGACY_PARTY_PANEL_HASH)
+                        {
+                            bind_legacy_world_screen(screen, self.pak_source.as_ref());
+                        }
+                        let party_view = world.session.party_view();
+                        party::sync_legacy_party_widgets(&mut self.shell, &party_view);
+                    }
+                    if result.closed.is_some_and(party::is_party_panel_hash)
+                        || result.opened.is_some_and(party::is_party_panel_hash)
+                    {
+                        world.party_ui = party::PartyUiState::default();
+                    }
+                }
+                party::SCRIPT_PARTY_CLOSE => {
+                    if close_screen_by_hash(&mut self.shell, party::LEGACY_PARTY_PANEL_HASH) {
+                        world.party_ui = party::PartyUiState::default();
+                        result.closed = Some(party::LEGACY_PARTY_PANEL_HASH);
+                    } else if close_screen_by_hash(&mut self.shell, party::PARTY_PANEL_HASH) {
+                        world.party_ui = party::PartyUiState::default();
+                        result.closed = Some(party::PARTY_PANEL_HASH);
+                    }
+                }
+                chat::SCRIPT_CHAT_SCROLL_UP => {
+                    let chat_view = world.session.chat_view();
+                    let limit = chat::visible_line_limit(world.chat_ui.status_banner.is_some());
+                    let max_scroll = chat_view.messages.len().saturating_sub(limit);
+                    world.chat_ui.scroll_offset = world
+                        .chat_ui
+                        .scroll_offset
+                        .saturating_add(1)
+                        .min(max_scroll);
+                }
+                chat::SCRIPT_CHAT_SCROLL_DOWN => {
+                    world.chat_ui.scroll_offset = world.chat_ui.scroll_offset.saturating_sub(1);
+                }
+                chat::SCRIPT_CHAT_SCROLL_BOTTOM => {
+                    world.chat_ui.scroll_offset = 0;
                 }
                 _ => {}
             }
@@ -4498,7 +4773,7 @@ impl ScreenHost {
                     }
                     self.shell = world_shell;
                     self.legacy_f5_assets = legacy_f5_assets;
-                    ensure_chat_panel_open(&mut self.shell);
+                    ensure_chat_panel_open(&mut self.shell, self.pak_source.as_ref());
                     ensure_quickbar_open(&mut self.shell, self.pak_source.as_ref());
                     if let Some(world) = self.world.as_mut() {
                         let _ = world.session.feed_network_frame(&first_sync_world);
@@ -4568,7 +4843,34 @@ impl ScreenHost {
                     world.session.guild_view(),
                     jx2_social::GuildPanelView::MemberSummary { .. }
                 ),
+                world.guild_ui.active_tab,
             );
+            let party_view = world.session.party_view();
+            party::sync_legacy_party_widgets(&mut self.shell, &party_view);
+            let hide_party_hud = world.session.party_hud_members().is_empty()
+                || self.shell.screens().iter().any(|screen| {
+                    party::is_party_panel_hash(screen.hash)
+                        || guild::is_guild_panel_hash(screen.hash)
+                        || is_f3_screen_hash(screen.hash)
+                        || is_f4_screen_hash(screen.hash)
+                        || matches!(
+                            screen.hash,
+                            stall::STALL_MANAGE_PANEL_HASH
+                                | stall::STALL_BUY_PANEL_HASH
+                                | storage::STORAGE_PANEL_HASH
+                                | shop::SHOP_PANEL_HASH
+                        )
+                });
+            if let Some(hud) = self
+                .shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == party::LEGACY_PARTY_HUD_HASH)
+            {
+                if let Some(root) = hud.tree.widget_mut(hud.root) {
+                    root.flags.set(WidgetFlags::HIDDEN, hide_party_hud);
+                }
+            }
         }
     }
 
@@ -4609,15 +4911,22 @@ impl ScreenHost {
             list.extend(stall::draw_stall_notice_hud(viewport, &buyer_stall_view));
             let quest_view = world.session.quest_log_view();
             let chat_view = world.session.chat_view();
+            let party_hud_members = world.session.party_hud_members();
+            let has_legacy_party_hud = self
+                .shell
+                .screens()
+                .iter()
+                .any(|s| s.hash == party::LEGACY_PARTY_HUD_HASH);
             let party_view = if self
                 .shell
                 .screens()
                 .iter()
-                .any(|screen| screen.hash == party::PARTY_PANEL_HASH)
+                .any(|screen| party::is_party_panel_hash(screen.hash))
             {
                 Some(world.session.party_view())
             } else if self.shell.screens().iter().any(|screen| {
-                is_f3_screen_hash(screen.hash)
+                guild::is_guild_panel_hash(screen.hash)
+                    || is_f3_screen_hash(screen.hash)
                     || is_f4_screen_hash(screen.hash)
                     || matches!(
                         screen.hash,
@@ -4629,15 +4938,16 @@ impl ScreenHost {
             }) {
                 None
             } else {
-                let members = world.session.party_hud_members();
-                list.extend(party::draw_party_hud(viewport, &members));
+                if !has_legacy_party_hud {
+                    list.extend(party::draw_party_hud(viewport, &party_hud_members));
+                }
                 None
             };
             let guild_view = self
                 .shell
                 .screens()
                 .iter()
-                .any(|s| s.hash == guild::GUILD_PANEL_HASH)
+                .any(|s| guild::is_guild_panel_hash(s.hash))
                 .then(|| world.session.guild_view());
             let trade_view = self
                 .shell
@@ -4771,7 +5081,7 @@ impl ScreenHost {
                             &quest_view,
                             &world.quest_ui,
                         );
-                    } else if screen.hash == chat::CHAT_PANEL_HASH {
+                    } else if chat::is_chat_panel_hash(screen.hash) {
                         chat::draw_chat_overlay(
                             screen,
                             part,
@@ -4780,7 +5090,14 @@ impl ScreenHost {
                             &world.chat_ui,
                             metrics,
                         );
-                    } else if screen.hash == party::PARTY_PANEL_HASH {
+                    } else if screen.hash == party::LEGACY_PARTY_HUD_HASH {
+                        party::draw_legacy_party_hud_overlay(
+                            screen,
+                            part,
+                            viewport,
+                            &party_hud_members,
+                        );
+                    } else if party::is_party_panel_hash(screen.hash) {
                         if let Some(party_view) = party_view.as_ref() {
                             party::draw_party_overlay(
                                 screen,
@@ -4790,7 +5107,7 @@ impl ScreenHost {
                                 &world.party_ui,
                             );
                         }
-                    } else if screen.hash == guild::GUILD_PANEL_HASH {
+                    } else if guild::is_guild_panel_hash(screen.hash) {
                         if let Some(guild_view) = guild_view.as_ref() {
                             guild::draw_guild_overlay(
                                 screen,

@@ -28,16 +28,18 @@ use jx2_protocol::bishop::{
 };
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
-    ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemMoved, S2cItemSync, S2cNpcTagValueSync,
-    S2cOpenSaleSync, S2cOpenStoreBoxSync, S2cSyncWorld, ServerPacket,
+    C2sExtendChat, C2sNewTongHandler, ClientPacket, ItemGridCoord, ProtocolDispatcher,
+    S2cChatChannel, S2cItemMoved, S2cItemSync, S2cNpcTagValueSync, S2cOpenSaleSync,
+    S2cOpenStoreBoxSync, S2cSyncWorld, S2cTeamSync, ServerPacket, TeamSubCmd,
 };
 use jx2_quest::MainEventDef;
 use jx2_render::{GraphicsContext, RenderConfig};
 use jx2_screens::bishop_session::RealmEntry;
 use jx2_screens::host::{
     load_runtime_fonts, open_legacy_sprite_source as open_shared_legacy_sprite_source,
-    startup_fonts, ScreenHost, WorldBootstrap, LEGACY_F11_QUEST_FRAME_HASH, LEGACY_F5_FRAME_HASH,
-    LEGACY_MINIMAP_HASH, LEGACY_QUICKBAR_HASH, LEGACY_REGIONAL_MAP_HASH, LEGACY_WORLD_MAP_HASH,
+    startup_fonts, ScreenHost, WorldBootstrap, LEGACY_CHAT_PANEL_HASH, LEGACY_F11_QUEST_FRAME_HASH,
+    LEGACY_F5_FRAME_HASH, LEGACY_GUILD_PANEL_HASH, LEGACY_MINIMAP_HASH, LEGACY_PARTY_HUD_HASH,
+    LEGACY_PARTY_PANEL_HASH, LEGACY_QUICKBAR_HASH, LEGACY_REGIONAL_MAP_HASH, LEGACY_WORLD_MAP_HASH,
 };
 use jx2_screens::login::{LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH};
 use jx2_screens::options::{SettingsSink, LEGACY_OPTIONS_HASH, LEGACY_SYSTEM_MENU_HASH};
@@ -55,7 +57,7 @@ use jx2_ui::{
 use jx2_vfs::{
     hash_virtual_path, FindFileMode, PakArchive, VirtualFileSystem, MAGIC_PACK, PAK_HEADER_SIZE,
 };
-use jx2_world::{RegionCoord, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+use jx2_world::{NpcKind, RegionCoord, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::{Builder, Runtime};
@@ -3469,6 +3471,1122 @@ fn legacy_scr06_07_08_bindings_interactions_and_screenshot_gate() {
             .iter()
             .any(|s| s.hash == LEGACY_F11_QUEST_FRAME_HASH),
         "Quest Log BtnClose must close 0x30cd8627"
+    );
+
+    host.disconnect_active_sessions();
+}
+
+fn scr09_12_fixed_cstr(buf: &mut Vec<u8>, s: &str, len: usize) {
+    let mut slot = vec![0u8; len];
+    let bytes = s.as_bytes();
+    let n = bytes.len().min(len.saturating_sub(1));
+    slot[..n].copy_from_slice(&bytes[..n]);
+    buf.extend_from_slice(&slot);
+}
+
+fn scr09_12_party_frame(sub_cmd: u8, payload: &[u8]) -> Vec<u8> {
+    let mut dispatcher = ProtocolDispatcher::new();
+    dispatcher
+        .encode_s2c(&ServerPacket::TeamSync(S2cTeamSync::new(
+            sub_cmd,
+            payload.to_vec(),
+        )))
+        .expect("encode S2cTeamSync")
+        .to_vec()
+}
+
+fn scr09_12_party_snapshot(leader_dw_id: u32, members: &[(u32, u8, &str)]) -> Vec<u8> {
+    let mut body = Vec::new();
+    body.extend_from_slice(&leader_dw_id.to_le_bytes());
+    body.extend_from_slice(&(members.len() as u32).to_le_bytes());
+    body.push(3);
+    for idx in 0..8 {
+        let id = members.get(idx).map_or(0, |m| m.0);
+        body.extend_from_slice(&id.to_le_bytes());
+    }
+    for idx in 0..8 {
+        body.push(u8::from(idx < members.len()));
+    }
+    for idx in 0..8 {
+        body.push(u8::from(idx < members.len()));
+    }
+    for idx in 0..8 {
+        body.push(u8::from(idx < members.len()));
+    }
+    for idx in 0..8 {
+        let route = members.get(idx).map_or(0, |m| m.1);
+        body.push(route);
+    }
+    for (_, _, name) in members {
+        scr09_12_fixed_cstr(&mut body, name, 21);
+    }
+    scr09_12_party_frame(5, &body)
+}
+
+fn scr09_12_id_name_payload(dw_id: u32, name: &str) -> Vec<u8> {
+    let mut body = Vec::new();
+    body.extend_from_slice(&dw_id.to_le_bytes());
+    body.extend_from_slice(&[0u8; 4]);
+    scr09_12_fixed_cstr(&mut body, name, name.len() + 1);
+    body
+}
+
+fn scr09_12_invite_payload(inviter_dw_id: u32, name: &str) -> Vec<u8> {
+    let mut body = Vec::new();
+    body.extend_from_slice(&inviter_dw_id.to_le_bytes());
+    body.extend_from_slice(&[0u8; 4]);
+    scr09_12_fixed_cstr(&mut body, name, 32);
+    body
+}
+
+fn scr09_12_guild_sync(
+    npc_id: u32,
+    tong_figure: u32,
+    tong_name_id: u32,
+    tong_flag: u8,
+    tong_name: &str,
+    tong_title: &str,
+) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(78);
+    buf.push(0x65);
+    buf.extend_from_slice(&npc_id.to_le_bytes());
+    buf.extend_from_slice(&tong_figure.to_le_bytes());
+    buf.extend_from_slice(&tong_name_id.to_le_bytes());
+    buf.push(tong_flag);
+    scr09_12_fixed_cstr(&mut buf, tong_name, 32);
+    scr09_12_fixed_cstr(&mut buf, tong_title, 32);
+    buf
+}
+
+fn scr09_12_guild_0x62(sub_cmd: u8, body: &[u8]) -> Vec<u8> {
+    let total_len = 6 + body.len();
+    let w_len = (total_len - 1) as u32;
+    let mut buf = Vec::with_capacity(total_len);
+    buf.push(0x62);
+    buf.extend_from_slice(&w_len.to_le_bytes());
+    buf.push(sub_cmd);
+    buf.extend_from_slice(body);
+    buf
+}
+
+fn scr09_12_guild_base_info(tong_name: &str, duty_title: &str, population: u32) -> Vec<u8> {
+    let mut body = Vec::with_capacity(101);
+    scr09_12_fixed_cstr(&mut body, tong_name, 32);
+    scr09_12_fixed_cstr(&mut body, duty_title, 32);
+    body.extend_from_slice(&5u32.to_le_bytes());
+    body.extend_from_slice(&population.to_le_bytes());
+    body.extend_from_slice(&12u32.to_le_bytes());
+    body.push(1);
+    body.extend_from_slice(&40u32.to_le_bytes());
+    body.extend_from_slice(&1u32.to_le_bytes());
+    body.extend_from_slice(&50u32.to_le_bytes());
+    body.extend_from_slice(&12345u32.to_le_bytes());
+    body.extend_from_slice(&70u32.to_le_bytes());
+    body.extend_from_slice(&80u32.to_le_bytes());
+    scr09_12_guild_0x62(0x28, &body)
+}
+
+fn click_draw_text(
+    host: &mut ScreenHost,
+    label: &str,
+    now_ms: &mut u32,
+    metrics: &FontMetrics<'_>,
+) -> ShellResult {
+    let draw = host.draw_list(*now_ms, metrics);
+    let pt = draw
+        .texts()
+        .find(|t| t.text.as_ref() == label)
+        .unwrap_or_else(|| panic!("missing text button {label:?}"))
+        .rect
+        .center();
+    click_point(host, pt.x, pt.y, now_ms, metrics)
+}
+
+#[test]
+fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping legacy PAK test: data dir not found");
+        return;
+    };
+    let mut source = open_legacy_sprite_source(&data_dir);
+    let fonts = load_runtime_fonts(Some(&data_dir)).expect("load font.pak");
+    let metrics = FontMetrics::new(&fonts);
+    let out_dir = screenshot_output_dir();
+    let gpu = GraphicsContext::new_headless(800, 600, RenderConfig::default()).ok();
+
+    let rt = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let (game_port, c2s_rx) = spawn_mock_game_server_recording(&rt);
+    let (bishop_addr, _login_rx, _) = spawn_mock_bishop(&rt, vec!["ThanhLong"], game_port);
+
+    let realms = vec![RealmEntry {
+        id: "r1".into(),
+        name: "TestRealm 1".into(),
+        addr: bishop_addr,
+    }];
+    let mut now_ms = 100u32;
+    let mut host =
+        ScreenHost::with_login_and_paks((800, 600), realms, None, source.clone()).expect("login");
+    host.set_world_bootstrap(WorldBootstrap {
+        vfs: full_world_vfs_from_data_dir(&data_dir),
+        tables: None,
+    });
+
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Account",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "tester", &mut now_ms, &metrics);
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Password",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "secret", &mut now_ms, &metrics);
+    click_widget(&mut host, LEGACY_LOGIN_HASH, "Login", &mut now_ms, &metrics);
+
+    let role_deadline = Instant::now() + Duration::from_secs(10);
+    while !host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_ROLE_SELECT_HASH)
+    {
+        now_ms += 16;
+        host.tick(now_ms);
+        assert!(
+            Instant::now() < role_deadline,
+            "timed out waiting for role select"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    click_widget(
+        &mut host,
+        LEGACY_ROLE_SELECT_HASH,
+        "Player0",
+        &mut now_ms,
+        &metrics,
+    );
+    click_widget(
+        &mut host,
+        LEGACY_ROLE_SELECT_HASH,
+        "Ok",
+        &mut now_ms,
+        &metrics,
+    );
+    let world_deadline = Instant::now() + Duration::from_secs(15);
+    while host.world_session_mut().is_none() {
+        now_ms += 16;
+        host.tick(now_ms);
+        assert!(
+            Instant::now() < world_deadline,
+            "timed out waiting for world session"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    feed_world_s2c(
+        &mut host,
+        &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+            player_id: 1001,
+            sex: u8::from(RoleSex::Male),
+            figure: 1,
+            level: 42,
+            camp: 1,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 0,
+            stat_17: 0,
+            stat_19: 0,
+            stat_1b: 0,
+            stat_1d: 0,
+            field_1f: 0,
+            life: 100,
+            field_27: 0,
+            mana: 0,
+            field_2f: 0,
+            attr_11_raw: 0,
+            field_33: 0,
+            map_x: 128,
+            map_y: 128,
+            state_flags: 0x0001,
+            bag_silver: 0,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "ThanhLong".to_string(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        })),
+    );
+    now_ms += 16;
+    host.tick(now_ms);
+
+    // 1. SCR-09 Multichannel Chat (0x181bce67 + 0x0c294e41):
+    //    - Verify WndMain sits at y=530 below ChatRoom_List (354..474) and tabs/[GUILD] (504..523)
+    //    - Verify channels, messages, scroll clamping (6 lines without banner), draft retention on Enter refocus, and send
+    {
+        let chat = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_CHAT_PANEL_HASH)
+            .expect("legacy Chat 0x181bce67 must be open in world mode");
+        let input_id = chat.tree.find("InputEdit").expect("InputEdit");
+        assert_eq!(chat.tree.widget(input_id).unwrap().class, WndClass::WndEdit);
+        let wnd_main_rect = chat
+            .tree
+            .widget(chat.tree.find("WndMain").expect("WndMain"))
+            .unwrap()
+            .absolute;
+        let list_rect = chat
+            .tree
+            .widget(chat.tree.find("ChatRoom_List").expect("ChatRoom_List"))
+            .unwrap()
+            .absolute;
+        assert_eq!(
+            wnd_main_rect.y, 530,
+            "WndMain must remain at Top=530 (not auto-aligned over ChatRoom_List)"
+        );
+        assert!(
+            wnd_main_rect.y >= list_rect.y + list_rect.height,
+            "WndMain ({wnd_main_rect:?}) must not overlap ChatRoom_List ({list_rect:?})"
+        );
+    }
+    for (name, id) in [("Nearby", 1u32), ("World", 2u32)] {
+        feed_world_s2c(
+            &mut host,
+            &ServerPacket::ChatChannel(S2cChatChannel::NotifyChannelId {
+                channel_name: name.to_string(),
+                channel_id: id,
+                cost: 0,
+                flag: 0,
+            }),
+        );
+    }
+    for idx in 1..=8u32 {
+        feed_world_s2c(
+            &mut host,
+            &ServerPacket::ChatChannel(S2cChatChannel::ChannelMessage {
+                sender: "Peer".to_string(),
+                channel_id: 1,
+                message: format!("msg-{idx}"),
+            }),
+        );
+    }
+    now_ms += 16;
+    host.tick(now_ms);
+    // Scroll clamping check: 8 messages, visible limit 6 => max_scroll = 2.
+    for _ in 0..4 {
+        click_widget(
+            &mut host,
+            LEGACY_CHAT_PANEL_HASH,
+            "ChatRoom_Up",
+            &mut now_ms,
+            &metrics,
+        );
+    }
+    assert!(
+        host.draw_list(now_ms, &metrics)
+            .texts()
+            .any(|t| t.text.as_ref().contains("msg-1")),
+        "ChatRoom_Up must reach oldest msg-1"
+    );
+    // One ChatRoom_Down click must immediately scroll down (no dead scroll offset past max_scroll=2).
+    click_widget(
+        &mut host,
+        LEGACY_CHAT_PANEL_HASH,
+        "ChatRoom_Down",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        !host
+            .draw_list(now_ms, &metrics)
+            .texts()
+            .any(|t| t.text.as_ref().contains("msg-1")),
+        "Single ChatRoom_Down after overscrolling must immediately hide msg-1"
+    );
+    click_widget(
+        &mut host,
+        LEGACY_CHAT_PANEL_HASH,
+        "ChatRoom_Bottom",
+        &mut now_ms,
+        &metrics,
+    );
+    // Channel tab click & BtnPinDao cycle.
+    click_draw_text(&mut host, "World", &mut now_ms, &metrics);
+    click_widget(
+        &mut host,
+        LEGACY_CHAT_PANEL_HASH,
+        "BtnPinDao",
+        &mut now_ms,
+        &metrics,
+    );
+    // Enter focus -> IME preedit + Enter -> IME commit -> Escape blur -> Enter refocus preserves draft.
+    now_ms += 10;
+    let enter_focus = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::Enter,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert!(enter_focus.consumed);
+    assert!(
+        host.shell().has_focused_edit(),
+        "Enter must focus legacy Chat InputEdit"
+    );
+    now_ms += 10;
+    let _ = host.handle_input(
+        &InputEvent::ImePreedit("ni".to_string(), Some((2, 2))),
+        now_ms,
+        &metrics,
+    );
+    now_ms += 10;
+    let _ = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::Enter,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert!(
+        host.shell().has_focused_edit(),
+        "Enter during IME preedit must not blur/send Chat InputEdit"
+    );
+    now_ms += 10;
+    let _ = host.handle_input(
+        &InputEvent::ImeCommit("Hello JX2".to_string()),
+        now_ms,
+        &metrics,
+    );
+    now_ms += 10;
+    let _ = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::Escape,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert!(!host.shell().has_focused_edit());
+    now_ms += 10;
+    let _ = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::Enter,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert!(host.shell().has_focused_edit());
+    {
+        let chat = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_CHAT_PANEL_HASH)
+            .unwrap();
+        let input_id = chat.tree.find("InputEdit").unwrap();
+        assert_eq!(
+            chat.edit_value(input_id),
+            "Hello JX2",
+            "Refocusing InputEdit via Enter must retain existing draft"
+        );
+    }
+    {
+        let draw = host.draw_list(now_ms, &metrics);
+        let keys = host.collect_active_sprite_keys(&draw);
+        assert!(
+            keys.contains(&SpriteKey::new(0x7dcf_b691, 0)),
+            "legacy Chat must emit WndMain l聊天输入框.spr (0x7dcfb691); got keys={keys:?}"
+        );
+        for &k in &keys {
+            if k != SpriteKey::SOLID {
+                assert!(
+                    source.borrow_mut().frame(k).is_some(),
+                    "legacy Chat missing sprite {k:?}"
+                );
+            }
+        }
+        if let Some(context) = &gpu {
+            let (_loaded, missing) = render_host_to_png(
+                context,
+                &host,
+                &mut source,
+                &fonts,
+                &metrics,
+                &out_dir.join("15_chat.png"),
+            );
+            assert_eq!(missing, 0, "15_chat.png had {missing} missing quads");
+        }
+    }
+    while c2s_rx.try_recv().is_ok() {}
+    click_widget(
+        &mut host,
+        LEGACY_CHAT_PANEL_HASH,
+        "BtnSendMessage",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        wait_for_c2s(&mut host, &c2s_rx, &mut now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::ExtendChat(C2sExtendChat::ChannelSay { message, .. }) if message == "Hello JX2"
+        ))
+        .is_some(),
+        "BtnSendMessage must send draft Hello JX2"
+    );
+    // Ensure InputEdit is blurred so hotkeys work.
+    if host.shell().has_focused_edit() {
+        now_ms += 10;
+        let _ = host.handle_input(
+            &InputEvent::KeyDown {
+                code: AppKeyCode::Escape,
+                is_repeat: false,
+            },
+            now_ms,
+            &metrics,
+        );
+    }
+    assert!(!host.shell().has_focused_edit());
+
+    // 2. SCR-12 Party HUD (0x0fd376e4): seed 2-member party roster via subcmd 5 snapshot
+    {
+        let pkt = scr09_12_party_snapshot(1001, &[(1001, 2, "ThanhLong"), (1002, 3, "KiemKhach")]);
+        let session = host.world_session_mut().unwrap();
+        assert!(session.feed_network_frame(&pkt));
+        let _ = session.drain_outbound_packets();
+    }
+    now_ms += 16;
+    host.tick(now_ms);
+    {
+        let hud = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_PARTY_HUD_HASH)
+            .expect("legacy Party HUD 0x0fd376e4 must be mounted");
+        assert!(
+            !hud.tree
+                .widget(hud.root)
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN),
+            "0x0fd376e4 must be visible when party_hud_members is non-empty"
+        );
+        let draw = host.draw_list(now_ms, &metrics);
+        let keys = host.collect_active_sprite_keys(&draw);
+        assert!(
+            keys.contains(&SpriteKey::new(0x7aa8_b025, 0)),
+            "legacy Party HUD must emit ImageBack 0x7aa8b025; got keys={keys:?}"
+        );
+        assert!(
+            keys.contains(&SpriteKey::new(0x21e0_5fac, 0)),
+            "legacy Party HUD must emit leader flag sprite 0x21e05fac"
+        );
+        assert!(
+            keys.contains(&SpriteKey::new(0x9933_e9ce, 0))
+                && keys.contains(&SpriteKey::new(0xf83c_c0f0, 0)),
+            "legacy Party HUD must emit ImgList route sprites; got keys={keys:?}"
+        );
+        assert!(draw.texts().any(|t| t.text.as_ref() == "ThanhLong"));
+        assert!(
+            !draw.texts().any(|t| t.text.as_ref() == "ddddddddddd"),
+            "legacy Party HUD must clear Name4 INI placeholder text"
+        );
+        if let Some(context) = &gpu {
+            let (_loaded, missing) = render_host_to_png(
+                context,
+                &host,
+                &mut source,
+                &fonts,
+                &metrics,
+                &out_dir.join("16_party_hud.png"),
+            );
+            assert_eq!(missing, 0, "16_party_hud.png had {missing} missing quads");
+        }
+    }
+
+    // 3. SCR-12 Party Management (0xff78f807): P toggles 0xff78f807, ListMember/ListNearby == WndList,
+    //    row selection, action buttons, and Invite/Apply Accept/Decline prompts + last_notice.
+    {
+        let session = host.world_session_mut().unwrap();
+        let local_key = session.sim.world.local_player.expect("local player");
+        let mut nearby = session.sim.world.get(local_key).unwrap().clone();
+        nearby.dw_id = 2002;
+        nearby.kind = NpcKind::Player;
+        nearby.name = "NearbyHero".to_string();
+        session.sim.world.spawn_entity(nearby).unwrap();
+        // Seed pending apply (sub 7) + kick/leave notice (sub 4) so prompt and last_notice render.
+        assert!(session.feed_network_frame(&scr09_12_party_frame(
+            7,
+            &scr09_12_id_name_payload(4004, "Applicant")
+        )));
+        let _ = session.drain_outbound_packets();
+    }
+    now_ms += 10;
+    let p_res = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::KeyP,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(p_res.opened, Some(LEGACY_PARTY_PANEL_HASH));
+    now_ms += 16;
+    host.tick(now_ms);
+    {
+        let party = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_PARTY_PANEL_HASH)
+            .expect("legacy Party Manage 0xff78f807");
+        for list_name in ["ListMember", "ListNearby"] {
+            let id = party.tree.find(list_name).expect(list_name);
+            assert_eq!(
+                party.tree.widget(id).unwrap().class,
+                WndClass::WndList,
+                "{list_name} must be overridden to WndList"
+            );
+        }
+        let nearby_rect = party
+            .tree
+            .widget(party.tree.find("ListNearby").unwrap())
+            .unwrap()
+            .absolute;
+        let draw = host.draw_list(now_ms, &metrics);
+        let apply_cmd = draw
+            .texts()
+            .find(|t| t.text.as_ref() == "APPLY: Applicant")
+            .expect("legacy Party Manage must render APPLY prompt");
+        assert!(
+            apply_cmd.rect.intersect(&nearby_rect).is_empty(),
+            "APPLY prompt ({:?}) must not overlap ListNearby ({nearby_rect:?})",
+            apply_cmd.rect
+        );
+        assert!(draw.texts().any(|t| t.text.as_ref() == "ACCEPT"));
+        assert!(draw.texts().any(|t| t.text.as_ref() == "DECLINE"));
+        let keys = host.collect_active_sprite_keys(&draw);
+        assert!(
+            keys.iter().filter(|&&k| k != SpriteKey::SOLID).count() >= 4,
+            "legacy Party Manage must emit non-SOLID .spr quads"
+        );
+        for &k in &keys {
+            if k != SpriteKey::SOLID {
+                assert!(
+                    source.borrow_mut().frame(k).is_some(),
+                    "legacy Party Manage missing sprite {k:?}"
+                );
+            }
+        }
+        if let Some(context) = &gpu {
+            let (_loaded, missing) = render_host_to_png(
+                context,
+                &host,
+                &mut source,
+                &fonts,
+                &metrics,
+                &out_dir.join("17_party_manage.png"),
+            );
+            assert_eq!(
+                missing, 0,
+                "17_party_manage.png had {missing} missing quads"
+            );
+        }
+    }
+    while c2s_rx.try_recv().is_ok() {}
+    // Accept pending apply -> C2sTeamCmd(ReplyApply, 4004, 1)
+    click_draw_text(&mut host, "ACCEPT", &mut now_ms, &metrics);
+    assert!(
+        wait_for_c2s(&mut host, &c2s_rx, &mut now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::Team(cmd) if cmd.sub_cmd == TeamSubCmd::ReplyApply && cmd.param1 == 4004 && cmd.param2 == 1
+        ))
+        .is_some(),
+        "ACCEPT on legacy Party Manage must emit ReplyApply(4004, 1)"
+    );
+    // Select nearby row -> click BtnInvite -> C2sTeamCmd(InviteJoin, 2002, 0)
+    click_draw_text(&mut host, "NearbyHero", &mut now_ms, &metrics);
+    click_widget(
+        &mut host,
+        LEGACY_PARTY_PANEL_HASH,
+        "BtnInvite",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        wait_for_c2s(&mut host, &c2s_rx, &mut now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::Team(cmd) if cmd.sub_cmd == TeamSubCmd::InviteJoin && cmd.param1 == 2002
+        ))
+        .is_some(),
+        "Clicking NearbyHero + BtnInvite must emit InviteJoin(2002)"
+    );
+    // Select member row -> click BtnKick -> C2sTeamCmd(KickMember, 1002, 0)
+    click_draw_text(&mut host, "KiemKhach", &mut now_ms, &metrics);
+    click_widget(
+        &mut host,
+        LEGACY_PARTY_PANEL_HASH,
+        "BtnKick",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        wait_for_c2s(&mut host, &c2s_rx, &mut now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::Team(cmd) if cmd.sub_cmd == TeamSubCmd::KickMember && cmd.param1 == 1002
+        ))
+        .is_some(),
+        "Clicking KiemKhach + BtnKick must emit KickMember(1002)"
+    );
+    // Transition to Closed and test incoming Invite Decline + last_notice.
+    {
+        let session = host.world_session_mut().unwrap();
+        assert!(session.feed_network_frame(&scr09_12_party_frame(3, &[])));
+        assert!(session.feed_network_frame(&scr09_12_party_frame(
+            4,
+            &scr09_12_invite_payload(3003, "Inviter")
+        )));
+        let _ = session.drain_outbound_packets();
+    }
+    now_ms += 16;
+    host.tick(now_ms);
+    {
+        let dl = host.draw_list(now_ms, &metrics);
+        assert!(dl.texts().any(|t| t.text.as_ref() == "INVITE: Inviter"));
+        assert!(
+            dl.texts()
+                .any(|t| t.text.as_ref() == "Inviter invited you to join a party."),
+            "legacy Party Manage must draw view.last_notice"
+        );
+    }
+    click_draw_text(&mut host, "DECLINE", &mut now_ms, &metrics);
+    assert!(
+        wait_for_c2s(&mut host, &c2s_rx, &mut now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::Team(cmd) if cmd.sub_cmd == TeamSubCmd::ReplyInvite && cmd.param1 == 3003 && cmd.param2 == 0
+        ))
+        .is_some(),
+        "DECLINE on legacy Party Manage must emit ReplyInvite(3003, 0)"
+    );
+    now_ms += 10;
+    let esc_party = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::Escape,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(esc_party.closed, Some(LEGACY_PARTY_PANEL_HASH));
+
+    // Re-seed 2-member party roster so we can verify Party HUD is hidden behind Guild.
+    {
+        let pkt = scr09_12_party_snapshot(1001, &[(1001, 2, "ThanhLong"), (1002, 3, "KiemKhach")]);
+        let session = host.world_session_mut().unwrap();
+        assert!(session.feed_network_frame(&pkt));
+        let _ = session.drain_outbound_packets();
+    }
+    now_ms += 16;
+    host.tick(now_ms);
+
+    // 4a. SCR-12 Guild NotInGuild gating: member-only buttons emit 0 packets; Tab1/BtnRefresh works.
+    let guild_chip_pt = {
+        let draw = host.draw_list(now_ms, &metrics);
+        let chip = draw
+            .texts()
+            .find(|t| t.text.as_ref() == "[GUILD]")
+            .expect("[GUILD] chip on legacy Chat");
+        (chip.rect.center().x, chip.rect.center().y)
+    };
+    let _ = click_point(
+        &mut host,
+        guild_chip_pt.0,
+        guild_chip_pt.1,
+        &mut now_ms,
+        &metrics,
+    );
+    now_ms += 16;
+    host.tick(now_ms);
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_GUILD_PANEL_HASH),
+        "Clicking [GUILD] chip must open legacy Guild 0xf428b83a"
+    );
+    {
+        let hud = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_PARTY_HUD_HASH)
+            .unwrap();
+        assert!(
+            hud.tree
+                .widget(hud.root)
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN),
+            "Party HUD 0x0fd376e4 must be hidden while Guild 0xf428b83a is open"
+        );
+    }
+    while c2s_rx.try_recv().is_ok() {}
+    for btn in ["Tab0/BtnTongKick", "Tab0/BtnUpdateMsg", "Tab0/BtnTongExit"] {
+        click_widget(
+            &mut host,
+            LEGACY_GUILD_PANEL_HASH,
+            btn,
+            &mut now_ms,
+            &metrics,
+        );
+    }
+    now_ms += 16;
+    host.tick(now_ms);
+    assert!(
+        c2s_rx.try_recv().is_err(),
+        "NotInGuild must block Tab0 member actions"
+    );
+    click_widget(
+        &mut host,
+        LEGACY_GUILD_PANEL_HASH,
+        "BtnTongMainPad_1",
+        &mut now_ms,
+        &metrics,
+    );
+    click_widget(
+        &mut host,
+        LEGACY_GUILD_PANEL_HASH,
+        "Tab1/BtnRefresh",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        wait_for_c2s(&mut host, &c2s_rx, &mut now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::NewTongHandler(C2sNewTongHandler::RefreshBaseInfo)
+        ))
+        .is_some(),
+        "Tab1/BtnRefresh must still emit RefreshBaseInfo in NotInGuild"
+    );
+    click_widget(
+        &mut host,
+        LEGACY_GUILD_PANEL_HASH,
+        "BtnClose",
+        &mut now_ms,
+        &metrics,
+    );
+
+    // 4b. SCR-12 Guild MemberSummary: edits, backdrops, telemetry, tab-isolated clicks, Kick/Notice/Rule submit
+    {
+        let session = host.world_session_mut().unwrap();
+        let pkt = scr09_12_guild_sync(1001, 1, 0x1234_5678, 1, "ThienDiaHoi", "BangChu");
+        assert!(session.feed_network_frame(&pkt));
+        let base = scr09_12_guild_base_info("ThienDiaHoi", "BangChu", 42);
+        assert!(session.feed_network_frame(&base));
+        assert!(session.feed_network_frame(&scr09_12_guild_0x62(0x2a, &5u32.to_le_bytes())));
+        assert!(session.feed_network_frame(&scr09_12_guild_0x62(0x2e, &42u32.to_le_bytes())));
+        assert!(session.feed_network_frame(&scr09_12_guild_0x62(0x31, &12345u32.to_le_bytes())));
+        let _ = session.drain_outbound_packets();
+    }
+    let _ = click_point(
+        &mut host,
+        guild_chip_pt.0,
+        guild_chip_pt.1,
+        &mut now_ms,
+        &metrics,
+    );
+    now_ms += 16;
+    host.tick(now_ms);
+    {
+        let guild_screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_GUILD_PANEL_HASH)
+            .expect("legacy Guild 0xf428b83a");
+        let kick_id = guild_screen.tree.find("Tab0/InputKickTarget").unwrap();
+        let notice_id = guild_screen.tree.find("Tab0/MsgBox").unwrap();
+        let rule_id = guild_screen.tree.find("Tab2/MsgBox").unwrap();
+        assert_eq!(guild_screen.edit_value(notice_id), "");
+        assert_eq!(guild_screen.edit_value(rule_id), "");
+
+        let kick_rect = guild_screen.tree.widget(kick_id).unwrap().absolute;
+        let remove_rect = guild_screen
+            .tree
+            .widget(guild_screen.tree.find("Tab0/BtnTongMemberRemove").unwrap())
+            .unwrap()
+            .absolute;
+        let count_title_rect = guild_screen
+            .tree
+            .widget(guild_screen.tree.find("Tab0/TongMemberCountTitle").unwrap())
+            .unwrap()
+            .absolute;
+        assert!(
+            kick_rect.intersect(&remove_rect).is_empty()
+                && kick_rect.intersect(&count_title_rect).is_empty(),
+            "Tab0/InputKickTarget ({kick_rect:?}) must not overlap BtnTongMemberRemove ({remove_rect:?}) or TongMemberCountTitle ({count_title_rect:?})"
+        );
+        let agent_id = guild_screen.tree.find("Tab0/BtnTongAgent").unwrap();
+        assert!(
+            guild_screen
+                .tree
+                .widget(agent_id)
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::DISABLED),
+            "Unsupported Tab0/BtnTongAgent must have WidgetFlags::DISABLED"
+        );
+
+        let draw = host.draw_list(now_ms, &metrics);
+        assert!(
+            draw.texts().any(|t| t.text.as_ref() == "42"),
+            "Tab0/TxtTongMemberCount must display live population 42"
+        );
+        assert!(
+            !draw.texts().any(|t| t.text.as_ref() == "999/999"),
+            "Static 999/999 placeholder must be cleared"
+        );
+        // Edit backdrops must appear AFTER Tab0/Main sprite (not spliced behind index 0).
+        let tab0_main_id = guild_screen.tree.find("Tab0/Main").unwrap();
+        let tab0_main_pos = draw
+            .items
+            .iter()
+            .position(|item| matches!(item, jx2_ui::DrawItem::Quad(q) if q.widget == tab0_main_id))
+            .expect("Tab0/Main quad");
+        let notice_bg_pos = draw
+            .items
+            .iter()
+            .position(|item| matches!(item, jx2_ui::DrawItem::Quad(q) if q.widget == notice_id))
+            .expect("Tab0/MsgBox backdrop quad");
+        assert!(
+            notice_bg_pos > tab0_main_pos,
+            "Tab0/MsgBox backdrop ({notice_bg_pos}) must render after Tab0/Main ({tab0_main_pos})"
+        );
+
+        let keys = host.collect_active_sprite_keys(&draw);
+        assert!(
+            keys.iter().filter(|&&k| k != SpriteKey::SOLID).count() >= 4,
+            "legacy Guild must emit non-SOLID .spr quads"
+        );
+        for &k in &keys {
+            if k != SpriteKey::SOLID {
+                assert!(
+                    source.borrow_mut().frame(k).is_some(),
+                    "legacy Guild missing sprite {k:?}"
+                );
+            }
+        }
+        if let Some(context) = &gpu {
+            let (_loaded, missing) = render_host_to_png(
+                context,
+                &host,
+                &mut source,
+                &fonts,
+                &metrics,
+                &out_dir.join("18_guild.png"),
+            );
+            assert_eq!(missing, 0, "18_guild.png had {missing} missing quads");
+        }
+    }
+    while c2s_rx.try_recv().is_ok() {}
+    // Unsupported button shows banner with 0 packets.
+    click_widget(
+        &mut host,
+        LEGACY_GUILD_PANEL_HASH,
+        "Tab0/BtnTongAgent",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        host.draw_list(now_ms, &metrics)
+            .texts()
+            .any(|t| t.text.as_ref() == "Unsupported action: Appoint"),
+        "Unsupported Tab0/BtnTongAgent must show Unsupported banner"
+    );
+    assert!(c2s_rx.try_recv().is_err());
+
+    // Tab 0 Kick submit
+    click_widget(
+        &mut host,
+        LEGACY_GUILD_PANEL_HASH,
+        "Tab0/InputKickTarget",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "BadMember", &mut now_ms, &metrics);
+    click_widget(
+        &mut host,
+        LEGACY_GUILD_PANEL_HASH,
+        "Tab0/BtnTongKick",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        wait_for_c2s(&mut host, &c2s_rx, &mut now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::NewTongHandler(C2sNewTongHandler::KickMember { member_name }) if member_name == "BadMember"
+        ))
+        .is_some(),
+        "Tab0/BtnTongKick must emit KickMember(BadMember)"
+    );
+
+    // Tab 0 Notice submit
+    click_widget(
+        &mut host,
+        LEGACY_GUILD_PANEL_HASH,
+        "Tab0/MsgBox",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "GuildNotice", &mut now_ms, &metrics);
+    click_widget(
+        &mut host,
+        LEGACY_GUILD_PANEL_HASH,
+        "Tab0/BtnUpdateMsg",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        wait_for_c2s(&mut host, &c2s_rx, &mut now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::NewTongHandler(C2sNewTongHandler::PostNotice { text }) if text == "GuildNotice"
+        ))
+        .is_some(),
+        "Tab0/BtnUpdateMsg must emit PostNotice(GuildNotice)"
+    );
+
+    // Switch to Tab 1: verify Tab1/Main visible AND clicking Tab0/BtnTongKick coordinates does NOT hit hidden Tab 0 button.
+    let tab0_kick_center = {
+        let g = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_GUILD_PANEL_HASH)
+            .unwrap();
+        g.tree
+            .widget(g.tree.find("Tab0/BtnTongKick").unwrap())
+            .unwrap()
+            .absolute
+            .center()
+    };
+    click_widget(
+        &mut host,
+        LEGACY_GUILD_PANEL_HASH,
+        "BtnTongMainPad_1",
+        &mut now_ms,
+        &metrics,
+    );
+    now_ms += 16;
+    host.tick(now_ms);
+    {
+        let g = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_GUILD_PANEL_HASH)
+            .unwrap();
+        assert!(!g
+            .tree
+            .widget(g.tree.find("Tab1/Main").unwrap())
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN));
+        assert!(g
+            .tree
+            .widget(g.tree.find("Tab0/Main").unwrap())
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN));
+    }
+    while c2s_rx.try_recv().is_ok() {}
+    let _ = click_point(
+        &mut host,
+        tab0_kick_center.x,
+        tab0_kick_center.y,
+        &mut now_ms,
+        &metrics,
+    );
+    now_ms += 16;
+    host.tick(now_ms);
+    assert!(
+        c2s_rx.try_recv().is_err(),
+        "Clicking hidden Tab0/BtnTongKick coordinates while on Tab 1 must emit 0 packets"
+    );
+
+    // Switch to Tab 2: Rule submit
+    click_widget(
+        &mut host,
+        LEGACY_GUILD_PANEL_HASH,
+        "BtnTongMainPad_2",
+        &mut now_ms,
+        &metrics,
+    );
+    click_widget(
+        &mut host,
+        LEGACY_GUILD_PANEL_HASH,
+        "Tab2/MsgBox",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "GuildRule", &mut now_ms, &metrics);
+    click_widget(
+        &mut host,
+        LEGACY_GUILD_PANEL_HASH,
+        "Tab2/BtnUpdateMsg",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        wait_for_c2s(&mut host, &c2s_rx, &mut now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::NewTongHandler(C2sNewTongHandler::UpdateRule { text }) if text == "GuildRule"
+        ))
+        .is_some(),
+        "Tab2/BtnUpdateMsg must emit UpdateRule(GuildRule)"
+    );
+
+    click_widget(
+        &mut host,
+        LEGACY_GUILD_PANEL_HASH,
+        "BtnClose",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_GUILD_PANEL_HASH),
+        "Guild BtnClose must close 0xf428b83a"
     );
 
     host.disconnect_active_sessions();

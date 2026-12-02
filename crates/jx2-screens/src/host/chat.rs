@@ -1,18 +1,45 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+use crate::minimap::{
+    hide_widget, reparent_unlinked_to_root, set_widget_button, strip_missing_sprites,
+};
 use jx2_social::{
     ChatChannelInfo, ChatMessageSource, ChatPanelView, ChatSendError, DeliveredChatMessage,
 };
 use jx2_ui::render::append_solid_box;
 use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{
-    parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RectI, UiTextCmd,
-    WidgetFlags, WidgetId,
+    parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RawValue, RectI,
+    SpriteKey, UiQuad, UiTextCmd, WidgetFlags, WidgetId, WndClass,
 };
 
 pub(crate) const CHAT_PANEL_HASH: u32 = 0x4A58_350C;
+pub const LEGACY_CHAT_PANEL_HASH: u32 = 0x181b_ce67;
+pub(crate) const LEGACY_PLAYER_BAR_HASH: u32 = 0x0c29_4e41;
 pub(crate) const CHAT_INPUT_NAME: &str = "ChatInputEdit";
+pub(crate) const LEGACY_CHAT_INPUT_NAME: &str = "InputEdit";
+
+pub(crate) const SCRIPT_CHAT_SEND: &str = "ChatSend()";
+pub(crate) const SCRIPT_CHAT_CYCLE_CHANNEL: &str = "ChatCycleChannel()";
+pub(crate) const SCRIPT_CHAT_TOGGLE_GUILD: &str = "ChatToggleGuild()";
+pub(crate) const SCRIPT_CHAT_TOGGLE_PARTY: &str = "ChatToggleParty()";
+pub(crate) const SCRIPT_CHAT_SCROLL_UP: &str = "ChatScrollUp()";
+pub(crate) const SCRIPT_CHAT_SCROLL_DOWN: &str = "ChatScrollDown()";
+pub(crate) const SCRIPT_CHAT_SCROLL_BOTTOM: &str = "ChatScrollBottom()";
+
+const LEGACY_TAB_BUTTON_SPR_HASH: u32 = 0xbd14_e7de;
+
+pub(crate) const fn is_chat_panel_hash(hash: u32) -> bool {
+    matches!(hash, CHAT_PANEL_HASH | LEGACY_CHAT_PANEL_HASH)
+}
+
+pub(crate) fn find_chat_input_id(screen: &OpenScreen) -> Option<WidgetId> {
+    screen
+        .tree
+        .find(LEGACY_CHAT_INPUT_NAME)
+        .or_else(|| screen.tree.find(CHAT_INPUT_NAME))
+}
 const RECALL_CAPACITY: usize = 8;
 const MAX_VISIBLE_LINES: usize = 6;
 const LINE_HEIGHT: i32 = 16;
@@ -56,6 +83,146 @@ $Text=\n";
 /// Builds the layout document for the persistent world chat panel.
 pub(crate) fn chat_panel_layout() -> LayoutDoc {
     parse_layout(CHAT_PANEL_INI, CHAT_PANEL_HASH)
+}
+
+fn find_section_ci(doc: &LayoutDoc, name: &str) -> Option<usize> {
+    doc.sections
+        .iter()
+        .position(|s| s.name.eq_ignore_ascii_case(name))
+}
+
+/// Composes `0x181bce67` (`KUiMsgCentrePad`) and `0x0c294e41` (`KUiPlayerBar`) into one HUD root.
+pub(crate) fn compose_legacy_chat_layout(
+    chat_pad: &LayoutDoc,
+    player_bar: &LayoutDoc,
+) -> LayoutDoc {
+    let mut doc = chat_pad.clone();
+    doc.hash = LEGACY_CHAT_PANEL_HASH;
+    reparent_unlinked_to_root(&mut doc, "Main");
+    let Some(main_idx) = find_section_ci(&doc, "Main").or(doc.root) else {
+        return doc;
+    };
+    let main_top = doc.sections[main_idx].props().get_i32("Top").unwrap_or(354);
+    let main_sec = &mut doc.sections[main_idx];
+    main_sec.explicit.insert("Width", RawValue::text("800"));
+    main_sec.explicit.insert("Height", RawValue::text("246"));
+    main_sec.explicit.insert("Penetrable", RawValue::text("1"));
+
+    let offset = doc.sections.len();
+    let bar_root = find_section_ci(player_bar, "WndMain").or(player_bar.root);
+    for (i, sec) in player_bar.sections.iter().enumerate() {
+        let mut cloned = sec.clone();
+        if Some(i) == bar_root {
+            cloned.parent_index = Some(main_idx);
+            cloned.implicit_parent = false;
+            let bar_top = cloned.props().get_i32("Top").unwrap_or(530);
+            cloned
+                .explicit
+                .insert("Top", RawValue::text((bar_top - main_top).to_string()));
+            // Strip AutoAglin from reparented WndMain so apply_auto_align_children does not
+            // overwrite Top=(bar_top - main_top) with vertical centering inside Main.
+            for bag in std::iter::once(&mut cloned.explicit).chain(cloned.resolved.iter_mut()) {
+                bag.insert("AutoAglin", RawValue::text("0"));
+                bag.insert("XAglinType", RawValue::text("0"));
+                bag.insert("YAglinType", RawValue::text("0"));
+            }
+        } else if cloned.name.starts_with("WndMain_") {
+            // Skip resolution-specific duplicate root sections; WndMain holds the base 800x600 bar.
+            cloned.parent_index = Some(main_idx);
+            cloned.implicit_parent = false;
+            cloned.explicit.insert("Width", RawValue::text("0"));
+            cloned.explicit.insert("Height", RawValue::text("0"));
+        } else {
+            cloned.parent_index = bar_root.map(|r| offset + r).or(Some(main_idx));
+            cloned.implicit_parent = false;
+        }
+        doc.sections.push(cloned);
+    }
+    doc.root = Some(main_idx);
+    doc
+}
+
+/// Binds interactive chat/player-bar widgets and hides overlapping template variants on `0x181bce67`.
+pub(crate) fn bind_legacy_chat_widgets(
+    screen: &mut OpenScreen,
+    sprite_exists: impl FnMut(u32) -> bool,
+) {
+    if screen.hash != LEGACY_CHAT_PANEL_HASH {
+        return;
+    }
+    if let Some(w) = screen.tree.widget_mut(screen.root) {
+        w.flags.remove(WidgetFlags::DUMMY);
+    }
+    if let Some(id) = screen.tree.find("WndMain") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            if w.class == WndClass::WndWindow {
+                w.class = WndClass::WndImage;
+            }
+            w.flags.remove(WidgetFlags::DUMMY);
+        }
+    }
+    if let Some(id) = screen.tree.find(LEGACY_CHAT_INPUT_NAME) {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.class = WndClass::WndEdit;
+            w.flags.insert(WidgetFlags::INTERACTIVE);
+            w.flags.remove(WidgetFlags::DUMMY);
+            w.props.insert("Font", RawValue::text("12"));
+            w.props.insert("Color", RawValue::text("255,255,255"));
+            w.props.insert("MaxLen", RawValue::text("128"));
+        }
+        screen.clear_edit(id);
+    }
+    set_widget_button(screen, "BtnPinDao", Some(SCRIPT_CHAT_CYCLE_CHANNEL));
+    set_widget_button(screen, "BtnSendMessage", Some(SCRIPT_CHAT_SEND));
+    set_widget_button(screen, "BtnBangPai", Some(SCRIPT_CHAT_TOGGLE_GUILD));
+    set_widget_button(screen, "BtnZuDui", Some(SCRIPT_CHAT_TOGGLE_PARTY));
+    set_widget_button(screen, "ChatRoom_Up", Some(SCRIPT_CHAT_SCROLL_UP));
+    set_widget_button(screen, "ChatRoom_Down", Some(SCRIPT_CHAT_SCROLL_DOWN));
+    set_widget_button(screen, "ChatRoom_Bottom", Some(SCRIPT_CHAT_SCROLL_BOTTOM));
+    for btn in [
+        "SizeBtn",
+        "ChatRoom_Scroll_Btn",
+        "BtnBiaoQing",
+        "BtnZhiTiDongZhuo",
+        "BtnRoleInfo",
+        "BtnDaoJu",
+        "BtnMeridian",
+        "BtnSkill",
+        "BtnRenWu",
+        "BtnHaoYou",
+        "BtnXiTong",
+        "BtnBattleGround",
+        "BtnFightMode_Normal",
+        "BtnMotionState_Run",
+    ] {
+        set_widget_button(screen, btn, None);
+    }
+    for hidden in [
+        "TabButton",
+        "BtnFightMode_Compare_1",
+        "BtnFightMode_Compare_2",
+        "BtnFightMode_Compare_3",
+        "BtnFightMode_Death",
+        "BtnFightMode_Tong",
+        "BtnListFightMode",
+        "BtnListFightMode_List",
+        "BtnListCombatState",
+        "BtnListCombatState_List",
+        "BtnListCombatState_Battle",
+        "BtnListCombatState_GestConvention",
+        "BtnList3V3Info",
+        "BtnListCombatState_pvp",
+        "BtnListMotionState",
+        "BtnListMotionState_List",
+        "BtnMotionState_Walk",
+        "BtnMotionState_Sit",
+        "WndMain_01",
+        "WndMain_02",
+        "WndMain_03",
+    ] {
+        hide_widget(screen, hidden);
+    }
+    strip_missing_sprites(screen, sprite_exists);
 }
 
 /// UI-local state for the chat panel (active channel selection, scrollback, recall ring, error banner).
@@ -170,16 +337,28 @@ struct ChannelTabRect<'a> {
     scissor: RectI,
 }
 
+fn chat_tab_bar_bounds(is_legacy: bool, root: RectI) -> (i32, i32, i32, i32) {
+    if is_legacy {
+        (root.x + 14, root.y + 150, root.x + 245, 19)
+    } else {
+        (
+            root.x + 8,
+            root.y + TAB_BAR_Y_OFFSET,
+            root.x + root.width - GUILD_CHIP_RIGHT_MARGIN - GUILD_CHIP_WIDTH - TAB_GAP,
+            TAB_BAR_HEIGHT,
+        )
+    }
+}
+
 fn channel_tab_rects<'a>(
+    is_legacy: bool,
     root: RectI,
     viewport: (i32, i32),
     view: &'a ChatPanelView,
     metrics: &dyn TextMetrics,
 ) -> Vec<ChannelTabRect<'a>> {
     let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
-    let mut x = root.x + 8;
-    let y = root.y + TAB_BAR_Y_OFFSET;
-    let max_right = root.x + root.width - GUILD_CHIP_RIGHT_MARGIN - GUILD_CHIP_WIDTH - TAB_GAP;
+    let (mut x, y, max_right, tab_h) = chat_tab_bar_bounds(is_legacy, root);
     let mut tabs = Vec::with_capacity(view.channels.len());
     let width_for = |label: &str| (metrics.advance(label, 12) + 8).clamp(38, 76);
     let full_width = view
@@ -205,7 +384,7 @@ fn channel_tab_rects<'a>(
         if x + width > max_right {
             break;
         }
-        let rect = RectI::new(x, y, width, TAB_BAR_HEIGHT);
+        let rect = RectI::new(x, y, width, tab_h);
         let scissor = rect.intersect(&root).intersect(&viewport_rect);
         if !scissor.is_empty() {
             tabs.push(ChannelTabRect {
@@ -315,7 +494,8 @@ pub(crate) fn draw_chat_overlay(
         return;
     }
 
-    let edit_id = screen.tree.find(CHAT_INPUT_NAME);
+    let is_legacy = screen.hash == LEGACY_CHAT_PANEL_HASH;
+    let edit_id = find_chat_input_id(screen);
     let input_rect = edit_id
         .and_then(|id| screen.tree.widget(id))
         .map(|w| w.absolute)
@@ -329,44 +509,82 @@ pub(crate) fn draw_chat_overlay(
         });
     let input_clip = input_rect.intersect(&panel_clip);
 
-    // Prepend backgrounds so DawnUiShell's ChatInputEdit text and caret/preedit draw on top.
+    // Prepend backgrounds so DawnUiShell's edit text and caret/preedit draw on top.
     let mut bg = DrawList::default();
-    append_solid_box(
-        &mut bg,
-        screen.root,
-        root.absolute,
-        [16, 20, 28, 210],
-        [100, 114, 136, 255],
-        panel_clip,
-    );
-    if !input_clip.is_empty() {
-        let focused = edit_id.is_some() && screen.edits().focused() == edit_id;
-        let (fill, border) = if focused {
-            ([20, 26, 36, 235], [140, 180, 240, 255])
-        } else {
-            ([14, 18, 26, 210], [88, 100, 120, 255])
-        };
+    if is_legacy {
+        let log_bg = screen
+            .tree
+            .find("ChatRoom_List")
+            .and_then(|id| screen.tree.widget(id))
+            .map(|w| w.absolute)
+            .unwrap_or_else(|| RectI::new(root.absolute.x + 20, root.absolute.y, 280, 120));
+        let log_clip = log_bg.intersect(&panel_clip);
+        if !log_clip.is_empty() {
+            append_solid_box(
+                &mut bg,
+                screen.root,
+                log_bg,
+                [10, 14, 20, 145],
+                [64, 76, 96, 180],
+                log_clip,
+            );
+        }
+    } else {
         append_solid_box(
             &mut bg,
-            edit_id.unwrap_or(screen.root),
-            input_rect,
-            fill,
-            border,
-            input_clip,
+            screen.root,
+            root.absolute,
+            [16, 20, 28, 210],
+            [100, 114, 136, 255],
+            panel_clip,
         );
+        if !input_clip.is_empty() {
+            let focused = edit_id.is_some() && screen.edits().focused() == edit_id;
+            let (fill, border) = if focused {
+                ([20, 26, 36, 235], [140, 180, 240, 255])
+            } else {
+                ([14, 18, 26, 210], [88, 100, 120, 255])
+            };
+            append_solid_box(
+                &mut bg,
+                edit_id.unwrap_or(screen.root),
+                input_rect,
+                fill,
+                border,
+                input_clip,
+            );
+        }
     }
     part.items.splice(0..0, bg.items);
     part.stats.quads += bg.stats.quads;
 
     let active_id = ui.resolved_channel(view).map(|c| c.channel_id);
-    for tab in channel_tab_rects(root.absolute, viewport, view, metrics) {
+    for tab in channel_tab_rects(is_legacy, root.absolute, viewport, view, metrics) {
         let is_active = active_id == Some(tab.channel.channel_id);
-        let (fill, border, text_color) = if is_active {
-            ([56, 72, 98, 235], [140, 168, 210, 255], [255, 255, 255])
+        let text_color = if is_active {
+            [255, 255, 255]
         } else {
-            ([28, 34, 46, 220], [82, 92, 112, 255], [200, 208, 220])
+            [200, 208, 220]
         };
-        append_solid_box(part, screen.root, tab.rect, fill, border, tab.scissor);
+        if is_legacy {
+            part.items.push(DrawItem::Quad(UiQuad {
+                widget: screen.root,
+                key: SpriteKey::new(LEGACY_TAB_BUTTON_SPR_HASH, u16::from(is_active)),
+                dst: tab.rect,
+                src: None,
+                stretch: false,
+                tint: [255, 255, 255, 255],
+                scissor: tab.scissor,
+            }));
+            part.stats.quads += 1;
+        } else {
+            let (fill, border) = if is_active {
+                ([56, 72, 98, 235], [140, 168, 210, 255])
+            } else {
+                ([28, 34, 46, 220], [82, 92, 112, 255])
+            };
+            append_solid_box(part, screen.root, tab.rect, fill, border, tab.scissor);
+        }
         push_text(
             part,
             screen.root,
@@ -384,11 +602,20 @@ pub(crate) fn draw_chat_overlay(
     let end = total.saturating_sub(clamped_scroll);
     let start = end.saturating_sub(visible_limit);
 
+    let (log_x, log_y, log_w) = if is_legacy {
+        (root.absolute.x + 24, root.absolute.y + 4, 272)
+    } else {
+        (
+            root.absolute.x + 8,
+            root.absolute.y + LOG_Y_OFFSET,
+            root.absolute.width - 16,
+        )
+    };
     for (row_idx, msg) in view.messages[start..end].iter().enumerate() {
         let rect = RectI::new(
-            root.absolute.x + 8,
-            root.absolute.y + LOG_Y_OFFSET + (row_idx as i32) * LINE_HEIGHT,
-            root.absolute.width - 16,
+            log_x,
+            log_y + (row_idx as i32) * LINE_HEIGHT,
+            log_w,
             LINE_HEIGHT,
         );
         let scissor = rect.intersect(&panel_clip);
@@ -407,12 +634,21 @@ pub(crate) fn draw_chat_overlay(
     }
 
     if let Some(banner) = ui.status_banner.as_deref() {
-        let banner_rect = RectI::new(
-            root.absolute.x + 8,
-            root.absolute.y + BANNER_Y_OFFSET,
-            root.absolute.width - 16,
-            LINE_HEIGHT,
-        );
+        let banner_rect = if is_legacy {
+            RectI::new(
+                root.absolute.x + 20,
+                root.absolute.y + 124,
+                280,
+                LINE_HEIGHT,
+            )
+        } else {
+            RectI::new(
+                root.absolute.x + 8,
+                root.absolute.y + BANNER_Y_OFFSET,
+                root.absolute.width - 16,
+                LINE_HEIGHT,
+            )
+        };
         let banner_clip = banner_rect.intersect(&panel_clip);
         if !banner_clip.is_empty() {
             append_solid_box(
@@ -434,37 +670,41 @@ pub(crate) fn draw_chat_overlay(
         }
     }
 
-    let chip_rect = RectI::new(
-        root.absolute.x + CHIP_X_OFFSET,
-        root.absolute.y + CHIP_Y_OFFSET,
-        CHIP_WIDTH,
-        CHIP_HEIGHT,
-    );
-    let chip_clip = chip_rect.intersect(&panel_clip);
-    if !chip_clip.is_empty() {
-        append_solid_box(
-            part,
-            screen.root,
-            chip_rect,
-            [32, 42, 58, 230],
-            [100, 114, 136, 255],
-            chip_clip,
+    if !is_legacy {
+        let chip_rect = RectI::new(
+            root.absolute.x + CHIP_X_OFFSET,
+            root.absolute.y + CHIP_Y_OFFSET,
+            CHIP_WIDTH,
+            CHIP_HEIGHT,
         );
-        let chip_label = ui
-            .resolved_channel(view)
-            .map(|c| c.name.as_str())
-            .unwrap_or("NONE");
-        push_text(
-            part,
-            screen.root,
-            Arc::from(chip_label),
-            [240, 240, 240],
-            chip_rect,
-            chip_clip,
-        );
+        let chip_clip = chip_rect.intersect(&panel_clip);
+        if !chip_clip.is_empty() {
+            append_solid_box(
+                part,
+                screen.root,
+                chip_rect,
+                [32, 42, 58, 230],
+                [100, 114, 136, 255],
+                chip_clip,
+            );
+            let chip_label = ui
+                .resolved_channel(view)
+                .map(|c| c.name.as_str())
+                .unwrap_or("NONE");
+            push_text(
+                part,
+                screen.root,
+                Arc::from(chip_label),
+                [240, 240, 240],
+                chip_rect,
+                chip_clip,
+            );
+        }
     }
 
-    if let Some((guild_rect, guild_clip)) = guild_toggle_chip_rect(root.absolute, viewport) {
+    if let Some((guild_rect, guild_clip)) =
+        guild_toggle_chip_rect(is_legacy, root.absolute, viewport)
+    {
         let guild_clip = guild_clip.intersect(&panel_clip);
         if !guild_clip.is_empty() {
             append_solid_box(
@@ -487,39 +727,58 @@ pub(crate) fn draw_chat_overlay(
     }
 }
 
-fn guild_toggle_chip_rect(root: RectI, viewport: (i32, i32)) -> Option<(RectI, RectI)> {
+fn guild_toggle_chip_rect(
+    is_legacy: bool,
+    root: RectI,
+    viewport: (i32, i32),
+) -> Option<(RectI, RectI)> {
     let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
-    let rect = RectI::new(
-        root.x + root.width - GUILD_CHIP_RIGHT_MARGIN - GUILD_CHIP_WIDTH,
-        root.y + TAB_BAR_Y_OFFSET,
-        GUILD_CHIP_WIDTH,
-        TAB_BAR_HEIGHT,
-    );
+    let rect = if is_legacy {
+        RectI::new(root.x + 249, root.y + 150, GUILD_CHIP_WIDTH, 19)
+    } else {
+        RectI::new(
+            root.x + root.width - GUILD_CHIP_RIGHT_MARGIN - GUILD_CHIP_WIDTH,
+            root.y + TAB_BAR_Y_OFFSET,
+            GUILD_CHIP_WIDTH,
+            TAB_BAR_HEIGHT,
+        )
+    };
     let scissor = rect.intersect(&root).intersect(&viewport_rect);
     (!scissor.is_empty()).then_some((rect, scissor))
 }
 
+fn unblocked_chat_screen(shell: &DawnUiShell, cursor: PointI) -> Option<&OpenScreen> {
+    for screen in shell.screens().iter().rev() {
+        if !shell.accepts_input(screen.id) {
+            break;
+        }
+        if is_chat_panel_hash(screen.hash) {
+            let root = screen.tree.widget(screen.root)?;
+            if !root.flags.contains(WidgetFlags::HIDDEN) {
+                return Some(screen);
+            }
+        }
+        if screen.tree.hit_test(cursor).is_some() {
+            return None;
+        }
+    }
+    None
+}
+
 /// Returns `true` when `cursor` hits the `[GUILD]` toggle chip on the top-most unblocked chat panel.
 pub(crate) fn hit_guild_toggle_chip(shell: &DawnUiShell, cursor: PointI) -> bool {
-    let Some(screen) = shell
-        .screens()
-        .iter()
-        .rev()
-        .find(|screen| screen.tree.hit_test(cursor).is_some())
-    else {
+    let Some(screen) = unblocked_chat_screen(shell, cursor) else {
         return false;
     };
-    if screen.hash != CHAT_PANEL_HASH || !shell.accepts_input(screen.id) {
-        return false;
-    }
     let Some(root) = screen.tree.widget(screen.root) else {
         return false;
     };
-    if root.flags.contains(WidgetFlags::HIDDEN) {
-        return false;
-    }
-    guild_toggle_chip_rect(root.absolute, shell.viewport())
-        .is_some_and(|(_, scissor)| scissor.contains(cursor))
+    guild_toggle_chip_rect(
+        screen.hash == LEGACY_CHAT_PANEL_HASH,
+        root.absolute,
+        shell.viewport(),
+    )
+    .is_some_and(|(_, scissor)| scissor.contains(cursor))
 }
 
 /// Returns `Some(channel_id)` when `cursor` hits a channel tab on the top-most unblocked chat panel.
@@ -529,37 +788,35 @@ pub(crate) fn hit_channel_tab(
     cursor: PointI,
     metrics: &dyn TextMetrics,
 ) -> Option<u32> {
-    let screen = shell
-        .screens()
-        .iter()
-        .rev()
-        .find(|screen| screen.tree.hit_test(cursor).is_some())?;
-    if screen.hash != CHAT_PANEL_HASH || !shell.accepts_input(screen.id) {
-        return None;
-    }
+    let screen = unblocked_chat_screen(shell, cursor)?;
     let root = screen.tree.widget(screen.root)?;
-    if root.flags.contains(WidgetFlags::HIDDEN) {
-        return None;
-    }
-    channel_tab_rects(root.absolute, shell.viewport(), view, metrics)
-        .into_iter()
-        .find(|tab| tab.scissor.contains(cursor))
-        .map(|tab| tab.channel.channel_id)
+    channel_tab_rects(
+        screen.hash == LEGACY_CHAT_PANEL_HASH,
+        root.absolute,
+        shell.viewport(),
+        view,
+        metrics,
+    )
+    .into_iter()
+    .find(|tab| tab.scissor.contains(cursor))
+    .map(|tab| tab.channel.channel_id)
 }
 
 fn is_chat_scroll_target(shell: &DawnUiShell, cursor: PointI) -> bool {
-    for screen in shell.screens().iter().rev() {
-        if !shell.accepts_input(screen.id) {
-            break;
-        }
-        if screen.tree.hit_test(cursor).is_some() {
-            return screen.hash == CHAT_PANEL_HASH;
-        }
+    let Some(screen) = unblocked_chat_screen(shell, cursor) else {
+        return false;
+    };
+    if screen.hash == LEGACY_CHAT_PANEL_HASH {
+        return screen
+            .tree
+            .find("ChatRoom_List")
+            .and_then(|id| screen.tree.widget(id))
+            .is_some_and(|w| w.absolute.contains(cursor));
     }
-    false
+    screen.tree.hit_test(cursor).is_some()
 }
 
-fn visible_line_limit(has_banner: bool) -> usize {
+pub(crate) fn visible_line_limit(has_banner: bool) -> usize {
     if has_banner {
         MAX_VISIBLE_LINES - 1
     } else {

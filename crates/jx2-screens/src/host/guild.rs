@@ -1,16 +1,57 @@
 use std::sync::Arc;
 
+use crate::minimap::{reparent_unlinked_to_root, set_widget_button, strip_missing_sprites};
 use jx2_social::{GuildActionError, GuildActionRequest, GuildNoticeKind, GuildPanelView};
 use jx2_ui::render::append_solid_box;
 use jx2_ui::{
-    parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RectI, UiTextCmd,
-    WidgetFlags, WidgetId,
+    parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RawValue, RectI,
+    UiTextCmd, WidgetFlags, WidgetId, WndClass,
 };
 
 pub(crate) const GUILD_PANEL_HASH: u32 = 0x4A58_350E;
+pub const LEGACY_GUILD_PANEL_HASH: u32 = 0xf428_b83a;
+pub(crate) const LEGACY_GUILD_TAB_HASHES: [u32; 4] =
+    [0x1dd8_769d, 0xc568_dd1f, 0x3116_72b3, 0x8ab9_408f];
 pub(crate) const GUILD_KICK_INPUT: &str = "InputKickTarget";
 pub(crate) const GUILD_RULE_INPUT: &str = "InputRule";
 pub(crate) const GUILD_NOTICE_INPUT: &str = "InputNotice";
+pub(crate) const LEGACY_GUILD_KICK_INPUT: &str = "Tab0/InputKickTarget";
+pub(crate) const LEGACY_GUILD_RULE_INPUT: &str = "Tab2/MsgBox";
+pub(crate) const LEGACY_GUILD_NOTICE_INPUT: &str = "Tab0/MsgBox";
+
+pub(crate) const SCRIPT_GUILD_CLOSE: &str = "GuildClose()";
+pub(crate) const SCRIPT_GUILD_TAB_0: &str = "GuildTab(0)";
+pub(crate) const SCRIPT_GUILD_TAB_1: &str = "GuildTab(1)";
+pub(crate) const SCRIPT_GUILD_TAB_2: &str = "GuildTab(2)";
+pub(crate) const SCRIPT_GUILD_TAB_3: &str = "GuildTab(3)";
+
+pub(crate) const fn is_guild_panel_hash(hash: u32) -> bool {
+    matches!(hash, GUILD_PANEL_HASH | LEGACY_GUILD_PANEL_HASH)
+}
+
+pub(crate) fn guild_kick_input_name(hash: u32) -> &'static str {
+    if hash == LEGACY_GUILD_PANEL_HASH {
+        LEGACY_GUILD_KICK_INPUT
+    } else {
+        GUILD_KICK_INPUT
+    }
+}
+
+pub(crate) fn guild_rule_input_name(hash: u32) -> &'static str {
+    if hash == LEGACY_GUILD_PANEL_HASH {
+        LEGACY_GUILD_RULE_INPUT
+    } else {
+        GUILD_RULE_INPUT
+    }
+}
+
+pub(crate) fn guild_notice_input_name(hash: u32) -> &'static str {
+    if hash == LEGACY_GUILD_PANEL_HASH {
+        LEGACY_GUILD_NOTICE_INPUT
+    } else {
+        GUILD_NOTICE_INPUT
+    }
+}
 
 const MAX_VISIBLE_EVENTS: usize = 4;
 const ROW_HEIGHT: i32 = 16;
@@ -96,15 +137,224 @@ pub(crate) fn guild_panel_layout() -> LayoutDoc {
     parse_layout(GUILD_PANEL_INI, GUILD_PANEL_HASH)
 }
 
-/// Synchronizes visibility, focus, and draft text of the guild edit widgets with membership state.
-pub(crate) fn sync_guild_edit_visibility(shell: &mut DawnUiShell, in_guild: bool) {
+fn find_section_ci(doc: &LayoutDoc, name: &str) -> Option<usize> {
+    doc.sections
+        .iter()
+        .position(|s| s.name.eq_ignore_ascii_case(name))
+}
+
+const LEGACY_UNSUPPORTED_GUILD_BUTTONS: [(&str, &str); 14] = [
+    ("Tab0/BtnTongAgent", "Appoint"),
+    ("Tab0/BtnTongDemise", "Demise"),
+    ("Tab0/BtnTongMemberRemove", "Dismiss"),
+    ("Tab1/BtnTongTitle", "Title"),
+    ("Tab1/BtnOnLine", "OnlineFilter"),
+    ("Tab1/BtnOperation", "Operation"),
+    ("Tab2/BtnUpdateLimit", "Permissions"),
+    ("Tab3/BtnChangeTotem", "Totem"),
+    ("Tab3/BtnShop", "Treasury"),
+    ("Tab3/btnHandinMaterial_0", "TotemMaterial"),
+    ("Tab3/btnHandinMaterial_1", "TotemMaterial"),
+    ("Tab3/btnHandinMaterial_2", "TotemMaterial"),
+    ("Tab3/btnHandinMaterial_3", "TotemMaterial"),
+    ("Tab3/btnHandinMaterial_4", "TotemMaterial"),
+];
+
+fn set_widget_edit(screen: &mut OpenScreen, name: &str, max_len: &str) {
+    let Some(id) = screen.tree.find(name) else {
+        return;
+    };
+    if let Some(w) = screen.tree.widget_mut(id) {
+        w.class = WndClass::WndEdit;
+        w.flags.insert(WidgetFlags::INTERACTIVE);
+        w.flags.remove(WidgetFlags::DUMMY);
+        w.props.insert("Font", RawValue::text("12"));
+        w.props.insert("Color", RawValue::text("255,255,255"));
+        w.props.insert("MaxLen", RawValue::text(max_len));
+    }
+    screen.clear_edit(id);
+}
+
+/// Composes `0xf428b83a` (`KUiTongManageMain`) with its 4 child tab layouts (`0x1dd8769d`, `0xc568dd1f`, `0x311672b3`, `0x8ab9408f`).
+pub(crate) fn compose_legacy_guild_layout(frame: &LayoutDoc, tabs: [&LayoutDoc; 4]) -> LayoutDoc {
+    let mut doc = frame.clone();
+    doc.hash = LEGACY_GUILD_PANEL_HASH;
+    reparent_unlinked_to_root(&mut doc, "Main");
+    let Some(frame_main) = find_section_ci(&doc, "Main").or(doc.root) else {
+        return doc;
+    };
+
+    for (tab_idx, tab_doc) in tabs.iter().enumerate() {
+        let offset = doc.sections.len();
+        let tab_main = find_section_ci(tab_doc, "Main").or(tab_doc.root);
+        let prefix = format!("Tab{tab_idx}/");
+        for (i, sec) in tab_doc.sections.iter().enumerate() {
+            let mut cloned = sec.clone();
+            cloned.name = format!("{prefix}{}", cloned.name).into();
+            if Some(i) == tab_main {
+                cloned.parent_index = Some(frame_main);
+                cloned.implicit_parent = false;
+            } else {
+                cloned.parent_index = cloned
+                    .parent_index
+                    .or(tab_main)
+                    .map(|p| offset + p)
+                    .or(Some(frame_main));
+                cloned.implicit_parent = false;
+            }
+            doc.sections.push(cloned);
+        }
+        if tab_idx == 0 {
+            let extra = parse_layout(
+                b"[Tab0/InputKickTarget]\n._WndType=WndEdit\nLeft=360\nTop=284\nWidth=140\nHeight=19\nFont=12\nColor=255,255,255\nMaxLen=31\n$Text=\n",
+                0,
+            );
+            if let Some(mut sec) = extra.sections.into_iter().next() {
+                sec.parent_index = tab_main.map(|p| offset + p).or(Some(frame_main));
+                sec.implicit_parent = false;
+                doc.sections.push(sec);
+            }
+        }
+    }
+
+    doc.root = Some(frame_main);
+    doc
+}
+
+/// Binds legacy Guild frame + tab widgets, edits, and disabled states on `0xf428b83a`.
+pub(crate) fn bind_legacy_guild_widgets(
+    screen: &mut OpenScreen,
+    sprite_exists: impl FnMut(u32) -> bool,
+) {
+    if screen.hash != LEGACY_GUILD_PANEL_HASH {
+        return;
+    }
+    for img_name in ["Main", "Tab0/Main", "Tab1/Main", "Tab2/Main", "Tab3/Main"] {
+        if let Some(id) = screen.tree.find(img_name) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                if w.class == WndClass::WndWindow {
+                    w.class = WndClass::WndImage;
+                }
+                w.flags.remove(WidgetFlags::DUMMY);
+            }
+        }
+    }
+    set_widget_button(screen, "BtnClose", Some(SCRIPT_GUILD_CLOSE));
+    set_widget_button(screen, "BtnHelp", None);
+    for (idx, script) in [
+        SCRIPT_GUILD_TAB_0,
+        SCRIPT_GUILD_TAB_1,
+        SCRIPT_GUILD_TAB_2,
+        SCRIPT_GUILD_TAB_3,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = format!("BtnTongMainPad_{idx}");
+        set_widget_button(screen, &name, Some(script));
+        if let Some(id) = screen.tree.find(&name) {
+            screen.set_button_checked(id, idx == 0);
+        }
+    }
+    set_widget_edit(screen, LEGACY_GUILD_KICK_INPUT, "31");
+    set_widget_edit(screen, LEGACY_GUILD_NOTICE_INPUT, "128");
+    set_widget_edit(screen, LEGACY_GUILD_RULE_INPUT, "128");
+    for btn in [
+        "Tab0/BtnUpdateMsg",
+        "Tab0/BtnTongKick",
+        "Tab0/BtnTongExit",
+        "Tab1/BtnRefresh",
+        "Tab2/BtnUpdateMsg",
+    ] {
+        set_widget_button(screen, btn, None);
+    }
+    for (btn, _) in LEGACY_UNSUPPORTED_GUILD_BUTTONS {
+        set_widget_button(screen, btn, None);
+        if let Some(id) = screen.tree.find(btn) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.insert(WidgetFlags::DISABLED);
+            }
+        }
+    }
+    for text_name in [
+        "Tab0/TxtTongMemberCount",
+        "Tab1/TxtTongMemberCount",
+        "Tab1/txtTongLevel",
+        "Tab1/txtTongCash",
+        "Tab1/txtLiveness",
+    ] {
+        if let Some(id) = screen.tree.find(text_name) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.props.insert("$Text", RawValue::text(""));
+            }
+        }
+    }
+    strip_missing_sprites(screen, sprite_exists);
+}
+
+/// Synchronizes visibility, focus, and draft text of the guild edit widgets and legacy tabs.
+pub(crate) fn sync_guild_edit_visibility(
+    shell: &mut DawnUiShell,
+    in_guild: bool,
+    active_tab: usize,
+) {
     let Some(screen) = shell
         .screens_mut()
         .iter_mut()
-        .find(|s| s.hash == GUILD_PANEL_HASH)
+        .find(|s| is_guild_panel_hash(s.hash))
     else {
         return;
     };
+
+    if screen.hash == LEGACY_GUILD_PANEL_HASH {
+        let clamped_tab = active_tab.min(3);
+        for idx in 0..4 {
+            if let Some(id) = screen.tree.find(&format!("Tab{idx}/Main")) {
+                if let Some(w) = screen.tree.widget_mut(id) {
+                    w.flags.set(WidgetFlags::HIDDEN, idx != clamped_tab);
+                }
+            }
+            if let Some(id) = screen.tree.find(&format!("BtnTongMainPad_{idx}")) {
+                screen.set_button_checked(id, idx == clamped_tab);
+            }
+        }
+        let edits = [
+            (LEGACY_GUILD_KICK_INPUT, clamped_tab == 0),
+            (LEGACY_GUILD_NOTICE_INPUT, clamped_tab == 0),
+            (LEGACY_GUILD_RULE_INPUT, clamped_tab == 2),
+        ];
+        for (name, tab_visible) in edits {
+            let Some(id) = screen.tree.find(name) else {
+                continue;
+            };
+            if !in_guild {
+                if screen.edits().focused() == Some(id) {
+                    let _ = screen.blur_edit();
+                }
+                screen.clear_edit(id);
+            } else if !tab_visible && screen.edits().focused() == Some(id) {
+                let _ = screen.blur_edit();
+            }
+            if let Some(widget) = screen.tree.widget_mut(id) {
+                widget
+                    .flags
+                    .set(WidgetFlags::HIDDEN, !in_guild || !tab_visible);
+            }
+        }
+        for btn in [
+            "Tab0/BtnTongKick",
+            "Tab0/BtnUpdateMsg",
+            "Tab0/BtnTongExit",
+            "Tab2/BtnUpdateMsg",
+        ] {
+            if let Some(id) = screen.tree.find(btn) {
+                if let Some(w) = screen.tree.widget_mut(id) {
+                    w.flags.set(WidgetFlags::DISABLED, !in_guild);
+                }
+            }
+        }
+        return;
+    }
 
     for name in [GUILD_KICK_INPUT, GUILD_RULE_INPUT, GUILD_NOTICE_INPUT] {
         let Some(id) = screen.tree.find(name) else {
@@ -124,6 +374,7 @@ pub(crate) fn sync_guild_edit_visibility(shell: &mut DawnUiShell, in_guild: bool
 
 #[derive(Debug, Default)]
 pub(crate) struct GuildUiState {
+    pub active_tab: usize,
     pub status_banner: Option<String>,
 }
 
@@ -340,6 +591,260 @@ fn format_opt<T: std::fmt::Display>(val: Option<T>) -> String {
     val.map_or_else(|| "-".to_owned(), |v| v.to_string())
 }
 
+fn insert_legacy_edit_backdrop(
+    part: &mut DrawList,
+    screen: &OpenScreen,
+    name: &str,
+    fallback_y: i32,
+    root_rect: RectI,
+    panel_clip: RectI,
+) {
+    let mut bg = DrawList::default();
+    draw_edit_backdrop(&mut bg, screen, name, fallback_y, root_rect, panel_clip);
+    if bg.items.is_empty() {
+        return;
+    }
+    let edit_id = screen.tree.find(name);
+    let insert_at = edit_id
+        .and_then(|id| {
+            part.items.iter().position(|item| match item {
+                DrawItem::Quad(q) => q.widget == id,
+                DrawItem::Text(t) => t.widget == id,
+            })
+        })
+        .unwrap_or(part.items.len());
+    let added_quads = bg.stats.quads;
+    part.items.splice(insert_at..insert_at, bg.items);
+    part.stats.quads += added_quads;
+}
+
+fn draw_widget_value(
+    part: &mut DrawList,
+    screen: &OpenScreen,
+    panel_clip: RectI,
+    name: &str,
+    val: &str,
+) {
+    if let Some(rect) = screen
+        .tree
+        .find(name)
+        .and_then(|id| screen.tree.widget(id))
+        .map(|w| w.absolute)
+    {
+        let clip = rect.intersect(&panel_clip);
+        if !clip.is_empty() {
+            push_text(
+                part,
+                screen.root,
+                Arc::from(val),
+                [220, 232, 240],
+                rect,
+                clip,
+            );
+        }
+    }
+}
+
+fn draw_legacy_guild_overlay(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    root_rect: RectI,
+    panel_clip: RectI,
+    view: &GuildPanelView,
+    ui: &GuildUiState,
+) {
+    let tab = ui.active_tab.min(3);
+    if matches!(view, GuildPanelView::MemberSummary { .. }) {
+        if tab == 0 {
+            insert_legacy_edit_backdrop(
+                part,
+                screen,
+                LEGACY_GUILD_KICK_INPUT,
+                284,
+                root_rect,
+                panel_clip,
+            );
+            insert_legacy_edit_backdrop(
+                part,
+                screen,
+                LEGACY_GUILD_NOTICE_INPUT,
+                327,
+                root_rect,
+                panel_clip,
+            );
+        } else if tab == 2 {
+            insert_legacy_edit_backdrop(
+                part,
+                screen,
+                LEGACY_GUILD_RULE_INPUT,
+                301,
+                root_rect,
+                panel_clip,
+            );
+        }
+    }
+
+    let last_notice = match view {
+        GuildPanelView::NotInGuild { last_notice } => {
+            let (rect, scissor) = clipped_rect(root_rect, panel_clip, 24, 96, 540, 20);
+            if !scissor.is_empty() {
+                push_text(
+                    part,
+                    screen.root,
+                    Arc::from("Not in a guild"),
+                    [200, 208, 220],
+                    rect,
+                    scissor,
+                );
+            }
+            last_notice.as_ref()
+        }
+        GuildPanelView::MemberSummary {
+            tong_name,
+            tong_title,
+            tong_name_id,
+            tong_figure,
+            tong_flag,
+            level,
+            population,
+            rank,
+            cash,
+            recent_events,
+            last_notice,
+        } => {
+            let (name_rect, name_clip) = clipped_rect(root_rect, panel_clip, 180, 8, 240, 18);
+            if !name_clip.is_empty() {
+                let text = format!("{tong_name} (ID: 0x{tong_name_id:08x})");
+                push_text(
+                    part,
+                    screen.root,
+                    Arc::from(text.as_str()),
+                    [255, 224, 140],
+                    name_rect,
+                    name_clip,
+                );
+            }
+            if tab == 0 {
+                let summary = format!(
+                    "Title: {tong_title} | Fig: {tong_figure} Flag: {tong_flag} | Lv: {} Pop: {} Rank: {} Cash: {}",
+                    format_opt(*level),
+                    format_opt(*population),
+                    format_opt(*rank),
+                    format_opt(*cash)
+                );
+                let (rect, scissor) = clipped_rect(root_rect, panel_clip, 16, 88, 550, 18);
+                if !scissor.is_empty() {
+                    push_text(
+                        part,
+                        screen.root,
+                        Arc::from(summary.as_str()),
+                        [220, 232, 240],
+                        rect,
+                        scissor,
+                    );
+                }
+                let skip = recent_events.len().saturating_sub(6);
+                for (idx, ev) in recent_events.iter().skip(skip).enumerate() {
+                    let (ev_rect, ev_clip) = clipped_rect(
+                        root_rect,
+                        panel_clip,
+                        16,
+                        112 + (idx as i32) * ROW_HEIGHT,
+                        550,
+                        ROW_HEIGHT,
+                    );
+                    if !ev_clip.is_empty() {
+                        let line = format!("[{}] {}", ev.timestamp_or_id, ev.message);
+                        push_text(
+                            part,
+                            screen.root,
+                            Arc::from(line.as_str()),
+                            [228, 234, 242],
+                            ev_rect,
+                            ev_clip,
+                        );
+                    }
+                }
+                if let Some(kick_rect) = screen
+                    .tree
+                    .find(LEGACY_GUILD_KICK_INPUT)
+                    .and_then(|id| screen.tree.widget(id))
+                    .map(|w| w.absolute)
+                {
+                    let lbl_rect = RectI::new(kick_rect.x - 42, kick_rect.y + 1, 38, 16);
+                    let lbl_clip = lbl_rect.intersect(&panel_clip);
+                    if !lbl_clip.is_empty() {
+                        push_text(
+                            part,
+                            screen.root,
+                            Arc::from("Kick:"),
+                            [200, 208, 220],
+                            lbl_rect,
+                            lbl_clip,
+                        );
+                    }
+                }
+                draw_widget_value(
+                    part,
+                    screen,
+                    panel_clip,
+                    "Tab0/TxtTongMemberCount",
+                    &format_opt(*population),
+                );
+            } else if tab == 1 {
+                for (name, val) in [
+                    ("Tab1/txtTongLevel", format_opt(*level)),
+                    ("Tab1/txtTongCash", format!("Cash: {}", format_opt(*cash))),
+                    ("Tab1/TxtTongMemberCount", format_opt(*population)),
+                ] {
+                    draw_widget_value(part, screen, panel_clip, name, &val);
+                }
+            }
+            last_notice.as_ref()
+        }
+    };
+
+    if let Some(notice) = last_notice {
+        let (rect, scissor) = clipped_rect(root_rect, panel_clip, 340, 35, 210, 18);
+        if !scissor.is_empty() {
+            let color = match notice.kind {
+                GuildNoticeKind::Error => [255, 140, 120],
+                GuildNoticeKind::Ack => [160, 236, 176],
+                GuildNoticeKind::MembershipCleared => [255, 224, 128],
+            };
+            push_text(
+                part,
+                screen.root,
+                Arc::from(notice.text.as_str()),
+                color,
+                rect,
+                scissor,
+            );
+        }
+    }
+    if let Some(banner) = ui.status_banner.as_deref() {
+        let (rect, scissor) = clipped_rect(root_rect, panel_clip, 12, 430, 576, 18);
+        if !scissor.is_empty() {
+            append_solid_box(
+                part,
+                screen.root,
+                rect,
+                [44, 22, 26, 235],
+                [160, 72, 72, 255],
+                scissor,
+            );
+            push_text(
+                part,
+                screen.root,
+                Arc::from(banner),
+                [255, 140, 120],
+                rect,
+                scissor,
+            );
+        }
+    }
+}
+
 /// Draws the Guild overview panel backdrop, identity/telemetry fields, events, controls, and feedback.
 pub(crate) fn draw_guild_overlay(
     screen: &OpenScreen,
@@ -361,6 +866,11 @@ pub(crate) fn draw_guild_overlay(
         .intersect(&root.clip)
         .intersect(&viewport_rect);
     if panel_clip.is_empty() {
+        return;
+    }
+
+    if screen.hash == LEGACY_GUILD_PANEL_HASH {
+        draw_legacy_guild_overlay(screen, part, root.absolute, panel_clip, view, ui);
         return;
     }
 
@@ -661,6 +1171,76 @@ fn read_trimmed_edit(screen: &OpenScreen, widget_name: &str) -> String {
         .unwrap_or_default()
 }
 
+fn is_legacy_widget_visible(screen: &OpenScreen, mut id: WidgetId) -> bool {
+    while let Some(w) = screen.tree.widget(id) {
+        if w.flags.intersects(WidgetFlags::HIDDEN | WidgetFlags::DUMMY) {
+            return false;
+        }
+        let Some(parent) = w.parent else {
+            return true;
+        };
+        id = parent;
+    }
+    false
+}
+
+fn legacy_guild_widget_hits(
+    screen: &OpenScreen,
+    panel_clip: RectI,
+    name: &str,
+    cursor: PointI,
+    require_enabled: bool,
+) -> bool {
+    let Some(id) = screen.tree.find(name) else {
+        return false;
+    };
+    let Some(w) = screen.tree.widget(id) else {
+        return false;
+    };
+    if require_enabled && w.flags.contains(WidgetFlags::DISABLED) {
+        return false;
+    }
+    is_legacy_widget_visible(screen, id) && w.absolute.intersect(&panel_clip).contains(cursor)
+}
+
+fn handle_legacy_guild_click(
+    screen: &OpenScreen,
+    panel_clip: RectI,
+    view: &GuildPanelView,
+    cursor: PointI,
+) -> Option<GuildActionRequest> {
+    if legacy_guild_widget_hits(screen, panel_clip, "Tab1/BtnRefresh", cursor, true) {
+        return Some(GuildActionRequest::RefreshBaseInfo);
+    }
+    if !matches!(view, GuildPanelView::MemberSummary { .. }) {
+        return None;
+    }
+    if legacy_guild_widget_hits(screen, panel_clip, "Tab0/BtnTongKick", cursor, true) {
+        return Some(GuildActionRequest::KickMember {
+            member_name: read_trimmed_edit(screen, LEGACY_GUILD_KICK_INPUT),
+        });
+    }
+    if legacy_guild_widget_hits(screen, panel_clip, "Tab0/BtnUpdateMsg", cursor, true) {
+        return Some(GuildActionRequest::PostNotice {
+            text: read_trimmed_edit(screen, LEGACY_GUILD_NOTICE_INPUT),
+        });
+    }
+    if legacy_guild_widget_hits(screen, panel_clip, "Tab0/BtnTongExit", cursor, true) {
+        return Some(GuildActionRequest::LeaveGuild);
+    }
+    if legacy_guild_widget_hits(screen, panel_clip, "Tab2/BtnUpdateMsg", cursor, true) {
+        return Some(GuildActionRequest::UpdateRule {
+            text: read_trimmed_edit(screen, LEGACY_GUILD_RULE_INPUT),
+        });
+    }
+    for (name, label) in LEGACY_UNSUPPORTED_GUILD_BUTTONS {
+        if legacy_guild_widget_hits(screen, panel_clip, name, cursor, false) {
+            return Some(GuildActionRequest::Unsupported { label });
+        }
+    }
+    None
+}
+
 /// Handles a left mouse click on the top-most unblocked Guild panel, returning the requested action.
 pub(crate) fn handle_guild_click(
     shell: &DawnUiShell,
@@ -675,7 +1255,7 @@ pub(crate) fn handle_guild_click(
         .iter()
         .rev()
         .find(|screen| screen.tree.hit_test(cursor).is_some())?;
-    if screen.hash != GUILD_PANEL_HASH || !shell.accepts_input(screen.id) {
+    if !is_guild_panel_hash(screen.hash) || !shell.accepts_input(screen.id) {
         return None;
     }
     let root = screen.tree.widget(screen.root)?;
@@ -691,6 +1271,10 @@ pub(crate) fn handle_guild_click(
         .intersect(&viewport_rect);
     if panel_clip.is_empty() {
         return None;
+    }
+
+    if screen.hash == LEGACY_GUILD_PANEL_HASH {
+        return handle_legacy_guild_click(screen, panel_clip, view, cursor);
     }
 
     let btn = guild_buttons(root.absolute, panel_clip, view)
