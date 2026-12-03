@@ -5,7 +5,7 @@ use jx2_quest::{QuestEntryView, QuestFamily, QuestLogView, QuestStatus};
 use jx2_ui::render::append_solid_box;
 use jx2_ui::{
     parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RectI, UiTextCmd,
-    WidgetFlags, WidgetId,
+    WidgetFlags, WidgetId, WndClass,
 };
 
 pub(crate) const F11_QUEST_LOG_HASH: u32 = 0x4A58_350B;
@@ -141,6 +141,12 @@ pub(crate) fn bind_legacy_quest_log_widgets(
         "ScrollIndex_Btn",
     ] {
         set_widget_button(screen, btn, None);
+    }
+    if let Some(id) = screen.tree.find("TxtTitle") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.class = WndClass::WndText;
+            w.flags.remove(WidgetFlags::DUMMY);
+        }
     }
     for hidden in [
         "TxtCanBeReceivedTip",

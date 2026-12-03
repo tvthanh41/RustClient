@@ -3319,6 +3319,22 @@ fn legacy_scr06_07_08_bindings_interactions_and_screenshot_gate() {
         &metrics,
     );
     assert_eq!(f11_res.opened, Some(LEGACY_F11_QUEST_FRAME_HASH));
+    {
+        let f11 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F11_QUEST_FRAME_HASH)
+            .expect("legacy F11 Quest Log screen");
+        let title_id = f11.tree.find("TxtTitle").expect("TxtTitle widget");
+        let f11_draw = build_draw_list_at(&f11.tree, now_ms);
+        assert!(
+            f11_draw
+                .texts()
+                .any(|t| t.widget == title_id && !t.text.trim().is_empty()),
+            "0x30cd8627[TxtTitle] must emit a non-empty UiTextCmd"
+        );
+    }
     let quest_pt = {
         let draw = host.draw_list(now_ms, &metrics);
         let keys = host.collect_active_sprite_keys(&draw);
