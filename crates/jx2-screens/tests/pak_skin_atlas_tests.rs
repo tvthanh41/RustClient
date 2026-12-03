@@ -3398,8 +3398,71 @@ fn legacy_scr06_07_08_bindings_interactions_and_screenshot_gate() {
             .expect("legacy F11 Quest Log must display seeded quest row");
         (entry.rect.center().x, entry.rect.center().y)
     };
-    click_point(&mut host, quest_pt.0, quest_pt.1, &mut now_ms, &metrics);
+    let img_main_before = {
+        let f11 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F11_QUEST_FRAME_HASH)
+            .expect("legacy F11 Quest Log screen");
+        f11.tree
+            .widget(f11.tree.find("ImgMain").expect("ImgMain"))
+            .unwrap()
+            .absolute
+    };
+    now_ms += 10;
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (quest_pt.0 as f64, quest_pt.1 as f64),
+            logical: (quest_pt.0 as f32, quest_pt.1 as f32),
+        },
+        now_ms,
+        &metrics,
+    );
+    now_ms += 10;
+    let _ = host.handle_input(
+        &InputEvent::MouseDown {
+            button: AppMouseButton::Left,
+            logical: (quest_pt.0 as f32, quest_pt.1 as f32),
+        },
+        now_ms,
+        &metrics,
+    );
+    let drag_pt = (quest_pt.0 + 40, quest_pt.1 + 40);
+    now_ms += 10;
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (drag_pt.0 as f64, drag_pt.1 as f64),
+            logical: (drag_pt.0 as f32, drag_pt.1 as f32),
+        },
+        now_ms,
+        &metrics,
+    );
+    now_ms += 10;
+    let _ = host.handle_input(
+        &InputEvent::MouseUp {
+            button: AppMouseButton::Left,
+            logical: (drag_pt.0 as f32, drag_pt.1 as f32),
+        },
+        now_ms,
+        &metrics,
+    );
     {
+        let f11 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F11_QUEST_FRAME_HASH)
+            .expect("legacy F11 Quest Log screen");
+        let img_main_after = f11
+            .tree
+            .widget(f11.tree.find("ImgMain").expect("ImgMain"))
+            .unwrap()
+            .absolute;
+        assert_eq!(
+            img_main_after, img_main_before,
+            "Clicking and dragging on a quest row must not move Moveable=1 ImgMain"
+        );
         let draw = host.draw_list(now_ms, &metrics);
         assert!(
             draw.texts().any(|t| t.text.as_ref() == "STEP 1/3"),

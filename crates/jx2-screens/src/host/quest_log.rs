@@ -148,6 +148,15 @@ pub(crate) fn bind_legacy_quest_log_widgets(
             w.flags.remove(WidgetFlags::DUMMY);
         }
     }
+    for list in ["ListIndex", "ListIndex_List"] {
+        if let Some(id) = screen.tree.find(list) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.class = WndClass::WndList;
+                w.flags.insert(WidgetFlags::INTERACTIVE);
+                w.flags.remove(WidgetFlags::DUMMY);
+            }
+        }
+    }
     for hidden in [
         "TxtCanBeReceivedTip",
         "TxtNoCanBeReceivedTask",
