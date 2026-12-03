@@ -2956,16 +2956,18 @@ fn legacy_scr06_07_08_bindings_interactions_and_screenshot_gate() {
             !minimap_draw.quads().any(|q| q.key.hash == 0xc937_1d0d),
             "0xa1b1d57c must not emit stray BtnFlag sprite 0xc9371d0d"
         );
+        for required_hash in [0x456a_fc74u32, 0x23ff_34a3u32] {
+            assert!(
+                minimap_draw.quads().any(|q| q.key.hash == required_hash),
+                "0xa1b1d57c tree must emit expected sprite 0x{required_hash:08x}"
+            );
+        }
         let draw = host.draw_list(now_ms, &metrics);
         assert!(
             draw.quads().any(|q| q.widget == minimap_draw_tag),
             "0xa1b1d57c must emit minimap entity quads when visible"
         );
         let keys = host.collect_active_sprite_keys(&draw);
-        assert!(
-            keys.iter().filter(|&&k| k != SpriteKey::SOLID).count() >= 5,
-            "legacy Minimap must emit non-SOLID .spr quads"
-        );
         for &k in &keys {
             if k != SpriteKey::SOLID {
                 assert!(
@@ -3083,6 +3085,12 @@ fn legacy_scr06_07_08_bindings_interactions_and_screenshot_gate() {
             !regional_draw.quads().any(|q| q.key.hash == 0xc937_1d0d),
             "0x7d4f1e51 must not emit stray BtnFlag sprite 0xc9371d0d"
         );
+        for required_hash in [0x4a3c_d55cu32, 0x96fb_ba52u32, 0xde7b_2721u32] {
+            assert!(
+                regional_draw.quads().any(|q| q.key.hash == required_hash),
+                "0x7d4f1e51 tree must emit expected sprite 0x{required_hash:08x}"
+            );
+        }
         let rect = regional
             .tree
             .widget(regional.tree.find("MapRect").expect("MapRect"))
@@ -3090,6 +3098,30 @@ fn legacy_scr06_07_08_bindings_interactions_and_screenshot_gate() {
             .absolute;
         (rect.center().x, rect.center().y)
     };
+    while c2s_rx.try_recv().is_ok() {}
+    let _ = host.world_session_mut().unwrap().drain_outbound_packets();
+    click_widget(
+        &mut host,
+        LEGACY_REGIONAL_MAP_HASH,
+        "btnArrowUp",
+        &mut now_ms,
+        &metrics,
+    );
+    let arrow_queued = host.world_session_mut().unwrap().drain_outbound_packets();
+    assert!(
+        !arrow_queued
+            .iter()
+            .any(|pkt| matches!(pkt, ClientPacket::NpcImmedCommandSync(_))),
+        "Clicking 0x7d4f1e51[btnArrowUp] must not queue C2sNpcImmedCommandSync automove"
+    );
+    now_ms += 16;
+    host.tick(now_ms);
+    while let Ok(pkt) = c2s_rx.try_recv() {
+        assert!(
+            !matches!(pkt, ClientPacket::NpcImmedCommandSync(_)),
+            "Clicking 0x7d4f1e51[btnArrowUp] must not emit C2sNpcImmedCommandSync automove"
+        );
+    }
     click_point(
         &mut host,
         map_rect_center.0,
@@ -3120,10 +3152,6 @@ fn legacy_scr06_07_08_bindings_interactions_and_screenshot_gate() {
             "synthetic Map label must not render while 0x7d4f1e51 is open"
         );
         let keys = host.collect_active_sprite_keys(&draw);
-        assert!(
-            keys.iter().filter(|&&k| k != SpriteKey::SOLID).count() >= 8,
-            "legacy Regional Map must emit non-SOLID .spr quads"
-        );
         for &k in &keys {
             if k != SpriteKey::SOLID {
                 assert!(
@@ -3384,14 +3412,15 @@ fn legacy_scr06_07_08_bindings_interactions_and_screenshot_gate() {
                 .any(|t| t.widget == title_id && !t.text.trim().is_empty()),
             "0x30cd8627[TxtTitle] must emit a non-empty UiTextCmd"
         );
+        for required_hash in [0xf8df_cb44u32, 0xec14_9eccu32] {
+            assert!(
+                f11_draw.quads().any(|q| q.key.hash == required_hash),
+                "0x30cd8627 tree must emit expected sprite 0x{required_hash:08x}"
+            );
+        }
     }
     let quest_pt = {
         let draw = host.draw_list(now_ms, &metrics);
-        let keys = host.collect_active_sprite_keys(&draw);
-        assert!(
-            keys.iter().filter(|&&k| k != SpriteKey::SOLID).count() >= 3,
-            "legacy F11 Quest Log must emit non-SOLID .spr quads"
-        );
         let entry = draw
             .texts()
             .find(|t| t.text.as_ref() == "MAIN 7 - IN PROGRESS")
