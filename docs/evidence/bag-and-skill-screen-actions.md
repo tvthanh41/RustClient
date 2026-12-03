@@ -316,3 +316,8 @@ objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-addre
 objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x0064e132 --stop-address=0x0064e19a $server
 objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x00763c85 --stop-address=0x00763d86 $server
 ```
+
+
+## Addendum (2026-12-03 — U-4 ownership re-homed to FEAT-16)
+
+`TASK-15-22-07` was re-homed to `FEAT-16` as [`TASK-16-05`](../tasks/FEAT-16/Task-16-05.md). `U-4` is now owned by `TASK-16-05` and FEAT-16 dialogue (`TASK-16-01`).

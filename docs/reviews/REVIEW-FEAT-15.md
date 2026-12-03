@@ -2,7 +2,7 @@
 - **Date:** 2026-12-03
 - **Scope:** `crates/jx2-screens` and FEAT-15 seams in `jx2-app`, `jx2-combat`, `jx2-item`, `jx2-protocol`, `jx2-quest`, `jx2-social`, `jx2-ui`, `jx2-vfs`, `jx2-world` (`TASK-15-01`..`TASK-15-24-24`, branch `feat/FEAT-15-ui-screens` at `8fcd028`)
 - **Verdict:** Pass with remediation
-- **Merge recommendation:** Do not merge to `main` until `F-01`..`F-04` close and the disposition of `TASK-15-22-07` (defer/re-home to `FEAT-16`) is confirmed.
+- **Merge recommendation:** Do not merge to `main` until `F-01`..`F-04` close (`TASK-15-22-07` has been re-homed to `FEAT-16` as `TASK-16-05`).
 
 ## Triage
 | Finding | Severity | Evidence | Disposition |
@@ -15,7 +15,7 @@
 
 ## Notes
 
-- **Audit Pass 1 (Coverage):** All 13 priority screen groups (`SCR-01`..`SCR-13`) and their legacy `ui.pak`/`shiina.pak`/`update_c.pak` layouts, `.spr`/`.jpg` rendering, and fallback headless tests are implemented and verified across `TASK-15-01`..`TASK-15-24-24`. The sole unimplemented task is `TASK-15-22-07` (F5 skill learning confirmation), which is explicitly blocked on `FEAT-16` (`TASK-16-01`, NPC dialogue controller — `docs/tasks/FEAT-16/` not initialized) and `U-4` RE (`docs/evidence/bag-and-skill-screen-actions.md`). Recommend deferring or re-homing `TASK-15-22-07` to `FEAT-16` once `F-01`..`F-04` close.
+- **Audit Pass 1 (Coverage):** All 13 priority screen groups (`SCR-01`..`SCR-13`) and their legacy `ui.pak`/`shiina.pak`/`update_c.pak` layouts, `.spr`/`.jpg` rendering, and fallback headless tests are implemented and verified across `TASK-15-01`..`TASK-15-24-24`. The former `TASK-15-22-07` (F5 skill learning confirmation) has been re-homed to `FEAT-16` as [TASK-16-05](../tasks/FEAT-16/Task-16-05.md) (blocked on `TASK-16-01` and `U-4` in `docs/evidence/bag-and-skill-screen-actions.md`), leaving `F-01`..`F-04` as the only open items on `FEAT-15`.
 - **Audit Pass 2 (End-to-End Wiring):** `main.rs -> ScreenHost -> DawnUiShell -> GameSession` connects Login, Role Select/Create, GameServer handoff, F3/F4/F5/QuickBar, Minimap/Regional/World Map, F11 Quest Log (`QuestCatalog` anchored to `TODO(FEAT-16-04)` + `U-2`), Chat, Party, Guild, Trade, Stall, Storage, Merchant Shop, System Menu, and Options. Two production wiring seams broke across tasks: `F-01` (`main.rs::load_world_bootstrap` fails when `JX2_DATA_DIR` points at `data/` and hardcodes `package.ini` instead of `EopiVip.ini`) and `F-03` (legacy `KUiPlayerBar` bottom HUD shortcuts for F3/F4/F5/F11/Esc have no scripts).
 - **Audit Pass 3 (Cross-Task Consistency):** `GameSession` owns authoritative world/item/quest/social/economy state; `DawnUiShell` owns screen z-order, focus, and modal floor. `F-02` (`ExitToSelGame` disconnects without leaving the world shell) and `F-04` (`should_hide_party_hud` misses Trade/F5/F11/World Map) are cross-task lifecycle/visibility seams.
 - **Audit Pass 4 (Binary Fidelity):** `DawnUiShell::handle_with` consumes keys under modal/focused-edit states, protecting F3/F4/F5/F11/P/Tab/G hotkeys; `EopiVip.ini` precedence is implemented for UI PAKs (`open_legacy_sprite_source`) but diverged from `load_world_bootstrap` (`F-01`).
