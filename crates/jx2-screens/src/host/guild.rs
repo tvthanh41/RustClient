@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use crate::minimap::{reparent_unlinked_to_root, set_widget_button, strip_missing_sprites};
+use crate::minimap::{
+    hide_widget, reparent_unlinked_to_root, set_widget_button, strip_missing_sprites,
+};
 use jx2_social::{GuildActionError, GuildActionRequest, GuildNoticeKind, GuildPanelView};
 use jx2_ui::render::append_solid_box;
 use jx2_ui::{
@@ -218,6 +220,14 @@ pub(crate) fn compose_legacy_guild_layout(frame: &LayoutDoc, tabs: [&LayoutDoc; 
     }
 
     doc.root = Some(frame_main);
+    for sec in &mut doc.sections {
+        if sec.name.eq_ignore_ascii_case("MainTitle")
+            || sec.name.eq_ignore_ascii_case("Tab1/txtTongLevelTitle")
+        {
+            sec.class = WndClass::WndText;
+            sec.explicit.insert("._WndType", RawValue::text("WndText"));
+        }
+    }
     doc
 }
 
@@ -276,13 +286,15 @@ pub(crate) fn bind_legacy_guild_widgets(
             }
         }
     }
-    for text_name in [
-        "Tab0/TxtTongMemberCount",
-        "Tab1/TxtTongMemberCount",
-        "Tab1/txtTongLevel",
-        "Tab1/txtTongCash",
-        "Tab1/txtLiveness",
+    for placeholder in [
+        "Tab0/TxtTongMemberObj_1",
+        "Tab0/TxtTongMemberObj_2",
+        "Tab1/TextGXD",
+        "Tab1/BtnUpdateTitleName",
     ] {
+        hide_widget(screen, placeholder);
+    }
+    for text_name in ["Tab0/TxtTongMemberCount", "Tab1/TxtTongMemberCount"] {
         if let Some(id) = screen.tree.find(text_name) {
             if let Some(w) = screen.tree.widget_mut(id) {
                 w.props.insert("$Text", RawValue::text(""));
@@ -307,6 +319,11 @@ pub(crate) fn sync_guild_edit_visibility(
     };
 
     if screen.hash == LEGACY_GUILD_PANEL_HASH {
+        if let Some(id) = screen.tree.find("MainTitle") {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.set(WidgetFlags::HIDDEN, in_guild);
+            }
+        }
         let clamped_tab = active_tab.min(3);
         for idx in 0..4 {
             if let Some(id) = screen.tree.find(&format!("Tab{idx}/Main")) {

@@ -89,6 +89,12 @@ pub(crate) fn prepare_legacy_party_layout(layout: &LayoutDoc) -> LayoutDoc {
         {
             sec.class = WndClass::WndList;
             sec.explicit.insert("._WndType", RawValue::text("WndList"));
+        } else if sec.name.eq_ignore_ascii_case("TxtTeamMemberListLabel")
+            || sec.name.eq_ignore_ascii_case("TxtNearbyPlayerListLabel")
+            || sec.name.eq_ignore_ascii_case("TxtLootType")
+        {
+            sec.class = WndClass::WndText;
+            sec.explicit.insert("._WndType", RawValue::text("WndText"));
         }
     }
     doc

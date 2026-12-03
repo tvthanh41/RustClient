@@ -4256,6 +4256,24 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
                 quad.key
             );
         }
+        for header_name in [
+            "TxtTeamMemberListLabel",
+            "TxtNearbyPlayerListLabel",
+            "TxtLootType",
+        ] {
+            let hdr_id = party.tree.find(header_name).expect(header_name);
+            assert_eq!(
+                party.tree.widget(hdr_id).unwrap().class,
+                WndClass::WndText,
+                "{header_name} must be promoted to WndText"
+            );
+            assert!(
+                party_draw
+                    .texts()
+                    .any(|t| t.widget == hdr_id && !t.text.is_empty()),
+                "{header_name} must emit a non-empty text command"
+            );
+        }
         let nearby_rect = party
             .tree
             .widget(party.tree.find("ListNearby").unwrap())
@@ -4456,6 +4474,27 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
                 .contains(WidgetFlags::HIDDEN),
             "Party HUD 0x0fd376e4 must be hidden while Guild 0xf428b83a is open"
         );
+        let guild_screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_GUILD_PANEL_HASH)
+            .expect("legacy Guild 0xf428b83a");
+        let guild_draw = build_draw_list_at(&guild_screen.tree, now_ms);
+        let main_title_id = guild_screen.tree.find("MainTitle").expect("MainTitle");
+        assert!(
+            guild_draw
+                .texts()
+                .any(|t| t.widget == main_title_id && !t.text.is_empty()),
+            "MainTitle must emit a non-empty text command in NotInGuild"
+        );
+        for forbidden in ["Chờ xử lý 1", "Chờ xử lý 2", "Độ cống hiến cá nhân:"]
+        {
+            assert!(
+                !guild_draw.texts().any(|t| t.text.as_ref() == forbidden),
+                "Guild Tab0 must hide static placeholder {forbidden:?}"
+            );
+        }
     }
     while c2s_rx.try_recv().is_ok() {}
     for btn in ["Tab0/BtnTongKick", "Tab0/BtnUpdateMsg", "Tab0/BtnTongExit"] {
@@ -4480,6 +4519,32 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
         &mut now_ms,
         &metrics,
     );
+    {
+        let guild_screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_GUILD_PANEL_HASH)
+            .expect("legacy Guild 0xf428b83a");
+        let guild_draw = build_draw_list_at(&guild_screen.tree, now_ms);
+        let level_title_id = guild_screen
+            .tree
+            .find("Tab1/txtTongLevelTitle")
+            .expect("Tab1/txtTongLevelTitle");
+        assert!(
+            guild_draw
+                .texts()
+                .any(|t| t.widget == level_title_id && !t.text.is_empty()),
+            "Tab1/txtTongLevelTitle must emit a non-empty text command on Tab 1"
+        );
+        for forbidden in ["Chờ xử lý 1", "Chờ xử lý 2", "Độ cống hiến cá nhân:"]
+        {
+            assert!(
+                !guild_draw.texts().any(|t| t.text.as_ref() == forbidden),
+                "Guild Tab1 must hide static placeholder {forbidden:?}"
+            );
+        }
+    }
     click_widget(
         &mut host,
         LEGACY_GUILD_PANEL_HASH,
@@ -4563,6 +4628,24 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
                 .contains(WidgetFlags::DISABLED),
             "Unsupported Tab0/BtnTongAgent must have WidgetFlags::DISABLED"
         );
+        let main_title_id = guild_screen.tree.find("MainTitle").expect("MainTitle");
+        assert!(
+            guild_screen
+                .tree
+                .widget(main_title_id)
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN),
+            "MainTitle must be hidden in MemberSummary so dynamic tong_name does not collide"
+        );
+        let guild_draw = build_draw_list_at(&guild_screen.tree, now_ms);
+        for forbidden in ["Chờ xử lý 1", "Chờ xử lý 2", "Độ cống hiến cá nhân:"]
+        {
+            assert!(
+                !guild_draw.texts().any(|t| t.text.as_ref() == forbidden),
+                "Guild MemberSummary must hide static placeholder {forbidden:?}"
+            );
+        }
 
         let draw = host.draw_list(now_ms, &metrics);
         assert!(
