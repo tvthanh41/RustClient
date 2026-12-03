@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 92 | 86 | 0 | 6 |
+| 92 | 87 | 0 | 5 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -93,7 +93,7 @@
 | [TASK-15-24-16](Task-15-24-16.md) | Hide exact-case BtnFlag config section in legacy Minimap and Regional Map | [x] Completed | [TASK-15-24-15](Task-15-24-15.md) |
 | [TASK-15-24-17](Task-15-24-17.md) | Promote ListIndex and ListIndex_List to interactive WndList in legacy F11 Quest Log | [x] Completed | [TASK-15-24-16](Task-15-24-16.md) |
 | [TASK-15-24-18](Task-15-24-18.md) | Scope SCR-06 to SCR-08 sprite assertions to owning screen trees and test pan-arrow isolation | [x] Completed | [TASK-15-24-17](Task-15-24-17.md) |
-| [TASK-15-24-19](Task-15-24-19.md) | Pin idle frame Up=0 on legacy Party Management action buttons | [ ] Planned | [TASK-15-24-18](Task-15-24-18.md), [TASK-15-24-05](Task-15-24-05.md) |
+| [TASK-15-24-19](Task-15-24-19.md) | Pin idle frame Up=0 on legacy Party Management action buttons | [x] Completed | [TASK-15-24-18](Task-15-24-18.md), [TASK-15-24-05](Task-15-24-05.md) |
 | [TASK-15-24-20](Task-15-24-20.md) | Promote untyped Party and Guild headers to WndText and hide Guild placeholders | [ ] Planned | [TASK-15-24-19](Task-15-24-19.md) |
 | [TASK-15-24-21](Task-15-24-21.md) | Sync legacy Party HUD visibility live, gate non-leader loot radios, and check hidden ancestors | [ ] Planned | [TASK-15-24-20](Task-15-24-20.md) |
 | [TASK-15-24-22](Task-15-24-22.md) | Fix Guild cross-tree WidgetId assertion and add legacy Chat, Party, and Guild interaction tests | [ ] Planned | [TASK-15-24-21](Task-15-24-21.md) |

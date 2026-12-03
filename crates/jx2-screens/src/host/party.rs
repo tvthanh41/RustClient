@@ -150,6 +150,18 @@ pub(crate) fn bind_legacy_party_widgets(
         ] {
             set_widget_button(screen, btn, None);
         }
+        for btn in [
+            "BtnBuildTeam",
+            "BtnInvite",
+            "BtnApplyJoin",
+            "BtnKick",
+            "BtnAppoint",
+            "BtnRefresh",
+            "BtnDismiss",
+            "BtnLeave",
+        ] {
+            crate::host::trade::ensure_button_idle_frame(screen, btn);
+        }
         for i in 0..8 {
             hide_widget(screen, &format!("ImgPlayerFlag{i}"));
         }

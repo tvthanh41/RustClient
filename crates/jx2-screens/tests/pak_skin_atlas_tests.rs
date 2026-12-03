@@ -4237,6 +4237,25 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
                 "{list_name} must be overridden to WndList"
             );
         }
+        let party_draw = build_draw_list_at(&party.tree, now_ms);
+        for btn_name in [
+            "BtnInvite",
+            "BtnKick",
+            "BtnAppoint",
+            "BtnDismiss",
+            "BtnRefresh",
+        ] {
+            let btn_id = party.tree.find(btn_name).expect(btn_name);
+            let quad = party_draw
+                .quads()
+                .find(|q| q.widget == btn_id && q.key != SpriteKey::SOLID)
+                .unwrap_or_else(|| panic!("{btn_name} must emit a sprite quad in Leader state"));
+            assert_eq!(
+                quad.key.frame, 0,
+                "idle {btn_name} must render in frame 0 (Up=0), got {:?}",
+                quad.key
+            );
+        }
         let nearby_rect = party
             .tree
             .widget(party.tree.find("ListNearby").unwrap())
@@ -4340,6 +4359,25 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
     now_ms += 16;
     host.tick(now_ms);
     {
+        let party = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_PARTY_PANEL_HASH)
+            .expect("legacy Party Manage 0xff78f807");
+        let party_draw = build_draw_list_at(&party.tree, now_ms);
+        for btn_name in ["BtnBuildTeam", "BtnApplyJoin"] {
+            let btn_id = party.tree.find(btn_name).expect(btn_name);
+            let quad = party_draw
+                .quads()
+                .find(|q| q.widget == btn_id && q.key != SpriteKey::SOLID)
+                .unwrap_or_else(|| panic!("{btn_name} must emit a sprite quad in Closed state"));
+            assert_eq!(
+                quad.key.frame, 0,
+                "idle {btn_name} must render in frame 0 (Up=0), got {:?}",
+                quad.key
+            );
+        }
         let dl = host.draw_list(now_ms, &metrics);
         assert!(dl.texts().any(|t| t.text.as_ref() == "INVITE: Inviter"));
         assert!(
