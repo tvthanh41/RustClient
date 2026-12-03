@@ -1,79 +1,45 @@
+mod economy_legacy_common;
+
 use std::{
     cell::RefCell,
     fs::File,
     io::BufWriter,
-    net::SocketAddr,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{mpsc, Arc},
-    time::{Duration, Instant},
 };
 
-use bytes::BytesMut;
-use jx2_app::input::{InputEvent, MouseButton as AppMouseButton};
+use economy_legacy_common::{
+    click_point_no_tick, click_widget, click_widget_no_tick, enter_legacy_economy_world,
+    feed_world_s2c, find_real_spr_item_key, legacy_data_dir, make_item_sync, press_key,
+    wait_for_c2s, LegacyEconomyHarness, LOCAL_DW_ID, PARTNER_DW_ID,
+};
 use jx2_app::keycodes::KeyCode as AppKeyCode;
 use jx2_app::{BuyerStallStage, SellerStallStage, TradeStage};
 use jx2_item::{
-    ItemKey, ROOM_BAG, ROOM_STALL_BUY, ROOM_STALL_SELL, ROOM_STORAGE, ROOM_TRADE_PARTNER,
-    ROOM_TRADE_SELF,
-};
-use jx2_net::codec::framer::{encode_frame, PacketFramer};
-use jx2_net::handshake::build_account_begin;
-use jx2_net::transport::{FramedReader, FramedWriter};
-use jx2_net::FramerMode;
-use jx2_protocol::bishop::{
-    BishopLoginRequest, BISHOP_CREATE_ROLE_RESULT_SIZE, BISHOP_LOGIN_BODY_LENGTH,
-    BISHOP_LOGIN_PACKET_SIZE, BISHOP_LOGIN_SUCCESS, BISHOP_OPCODE_CREATE_ROLE,
-    BISHOP_OPCODE_CREATE_ROLE_RESULT, BISHOP_OPCODE_ENTER_GAME, BISHOP_OPCODE_LOGIN,
-    BISHOP_OPCODE_ROLE_LIST, BISHOP_ROLE_ENTRY_SIZE, BISHOP_ROLE_LIST_HEADER_SIZE,
-    BISHOP_ROLE_NAME_SIZE,
+    ROOM_BAG, ROOM_STALL_BUY, ROOM_STALL_SELL, ROOM_STORAGE, ROOM_TRADE_PARTNER, ROOM_TRADE_SELF,
 };
 use jx2_protocol::npc::NpcMinFlags;
-use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
-    C2sTradeCmd, ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cBoxOperationSync, S2cItemSync,
-    S2cNpcMinSync, S2cOpenSaleSync, S2cOpenStoreBoxSync, S2cOpenUiSync, S2cStallAdvSync,
-    S2cSyncWorld, S2cTradeApplySync, S2cTradeStartSync, S2cTradeStateSync, ServerPacket,
+    C2sTradeCmd, ClientPacket, S2cBoxOperationSync, S2cNpcMinSync, S2cOpenSaleSync,
+    S2cOpenStoreBoxSync, S2cOpenUiSync, S2cStallAdvSync, S2cTradeApplySync, S2cTradeStartSync,
+    S2cTradeStateSync, ServerPacket,
 };
 use jx2_render::{GraphicsContext, RenderConfig};
-use jx2_screens::bishop_session::RealmEntry;
 use jx2_screens::host::{
-    load_runtime_fonts, open_legacy_sprite_source as open_shared_legacy_sprite_source, ScreenHost,
-    WorldBootstrap, LEGACY_SHOP_BUY_MODAL_HASH, LEGACY_SHOP_PANEL_HASH,
-    LEGACY_SHOP_REPAIR_MODAL_HASH, LEGACY_SHOP_SELL_MODAL_HASH, LEGACY_STALL_BUY_CONFIRM_HASH,
-    LEGACY_STALL_BUY_PANEL_HASH, LEGACY_STALL_MANAGE_PANEL_HASH, LEGACY_STALL_PRICE_MODAL_HASH,
-    LEGACY_STORAGE_DEPOSIT_HASH, LEGACY_STORAGE_PANEL_HASH, LEGACY_STORAGE_PW_ASK_HASH,
-    LEGACY_STORAGE_PW_CHANGE_HASH, LEGACY_STORAGE_PW_SET_HASH, LEGACY_STORAGE_WITHDRAW_HASH,
-    LEGACY_TRADE_INVITE_HASH, LEGACY_TRADE_PANEL_HASH,
+    ScreenHost, LEGACY_SHOP_BUY_MODAL_HASH, LEGACY_SHOP_PANEL_HASH, LEGACY_SHOP_REPAIR_MODAL_HASH,
+    LEGACY_SHOP_SELL_MODAL_HASH, LEGACY_STALL_BUY_CONFIRM_HASH, LEGACY_STALL_BUY_PANEL_HASH,
+    LEGACY_STALL_MANAGE_PANEL_HASH, LEGACY_STALL_PRICE_MODAL_HASH, LEGACY_STORAGE_DEPOSIT_HASH,
+    LEGACY_STORAGE_PANEL_HASH, LEGACY_STORAGE_PW_ASK_HASH, LEGACY_STORAGE_PW_CHANGE_HASH,
+    LEGACY_STORAGE_PW_SET_HASH, LEGACY_STORAGE_WITHDRAW_HASH, LEGACY_TRADE_INVITE_HASH,
+    LEGACY_TRADE_PANEL_HASH,
 };
-use jx2_screens::login::LEGACY_LOGIN_HASH;
-use jx2_screens::role_select::LEGACY_ROLE_SELECT_HASH;
 use jx2_ui::layout::WndClass;
 use jx2_ui::render::{
-    build_draw_list, FontMetrics, PakSpriteSource, SpriteKey, SpriteSource, UiRenderer,
-    UiSpriteAtlas, DEFAULT_ATLAS_SIZE,
+    build_draw_list, FontMetrics, PakSpriteSource, SpriteKey, UiRenderer, UiSpriteAtlas,
+    DEFAULT_ATLAS_SIZE,
 };
 use jx2_ui::tree::WidgetFlags;
-use jx2_ui::{LEGACY_F4_INVENTORY_HASH, LEGACY_PROMPT_HASH};
-use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
-use jx2_world::{NpcKind, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::runtime::{Builder, Runtime};
-
-const LOCAL_DW_ID: u32 = 1001;
-const PARTNER_DW_ID: u32 = 2002;
-
-fn legacy_data_dir() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("JX2_TEST_DATA_DIR") {
-        let path = PathBuf::from(dir);
-        if path.join("ui.pak").exists() {
-            return Some(path);
-        }
-    }
-    let default = PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original\data");
-    default.join("ui.pak").exists().then_some(default)
-}
+use jx2_ui::{DrawItem, LEGACY_F4_INVENTORY_HASH, LEGACY_PROMPT_HASH};
 
 fn screenshot_output_dir() -> PathBuf {
     std::env::var_os("JX2_SCREENSHOT_DIR")
@@ -81,27 +47,23 @@ fn screenshot_output_dir() -> PathBuf {
         .unwrap_or_else(|| std::env::temp_dir().join("jx2_screens_screenshots"))
 }
 
-fn open_legacy_sprite_source(data_dir: &Path) -> Rc<RefCell<PakSpriteSource>> {
-    open_shared_legacy_sprite_source(data_dir)
-        .expect("open legacy sprite source")
-        .expect("legacy sprite source present")
-}
-
-fn full_world_vfs_from_data_dir(data_dir: &Path) -> Arc<VirtualFileSystem> {
-    let client_root = data_dir.parent().unwrap_or(data_dir);
-    let mut vfs = VirtualFileSystem::new(client_root, FindFileMode::PakFirst);
-    for pak_name in ["update_c.pak"]
-        .into_iter()
-        .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
-    {
-        let pak_path = data_dir.join(pak_name);
-        if pak_path.exists() {
-            if let Ok(archive) = PakArchive::open(&pak_path) {
-                vfs.add_package(archive);
-            }
-        }
-    }
-    Arc::new(vfs)
+fn min_sync_stall(dw_id: u32, stall_state: u8) -> ServerPacket {
+    let flag2 = (stall_state & 1) << 1;
+    ServerPacket::NpcMinSync(S2cNpcMinSync {
+        id: dw_id,
+        life_percent: 100,
+        dir: 0,
+        flags: NpcMinFlags {
+            bit14: false,
+            bit15: true,
+            value3: 1,
+            flag2,
+            camp_raw: stall_state,
+            bit28: false,
+            bit29: false,
+            bit30: false,
+        },
+    })
 }
 
 fn render_host_to_png(
@@ -207,241 +169,6 @@ fn render_host_to_png(
     (loaded, stats.quads_missing)
 }
 
-fn build_verify_result(result_code: u32, account: &str) -> [u8; BISHOP_LOGIN_PACKET_SIZE] {
-    let mut bytes = [0u8; BISHOP_LOGIN_PACKET_SIZE];
-    bytes[0] = BISHOP_OPCODE_LOGIN;
-    bytes[1..3].copy_from_slice(&BISHOP_LOGIN_BODY_LENGTH.to_le_bytes());
-    bytes[3..7].copy_from_slice(&result_code.to_le_bytes());
-    let acct_bytes = account.as_bytes();
-    let len = acct_bytes.len().min(32);
-    bytes[7..7 + len].copy_from_slice(&acct_bytes[..len]);
-    bytes[0x6B..0x6F].copy_from_slice(&309u32.to_le_bytes());
-    bytes[0x6F..0x73].copy_from_slice(&2u32.to_le_bytes());
-    bytes
-}
-
-fn build_role_list_body(names: &[&str]) -> Vec<u8> {
-    let mut body = vec![0u8; BISHOP_ROLE_LIST_HEADER_SIZE + names.len() * BISHOP_ROLE_ENTRY_SIZE];
-    body[0] = BISHOP_OPCODE_ROLE_LIST;
-    body[0x0A] = names.len() as u8;
-    for (idx, name) in names.iter().enumerate() {
-        let start = BISHOP_ROLE_LIST_HEADER_SIZE + idx * BISHOP_ROLE_ENTRY_SIZE;
-        let bytes = name.as_bytes();
-        let len = bytes.len().min(BISHOP_ROLE_NAME_SIZE);
-        body[start..start + len].copy_from_slice(&bytes[..len]);
-    }
-    body
-}
-
-fn build_create_role_result_body(success: bool) -> [u8; BISHOP_CREATE_ROLE_RESULT_SIZE] {
-    let mut body = [0u8; BISHOP_CREATE_ROLE_RESULT_SIZE];
-    body[0] = BISHOP_OPCODE_CREATE_ROLE_RESULT;
-    body[0x25..0x27].copy_from_slice(&(u16::from(success)).to_le_bytes());
-    body
-}
-
-fn build_enter_game_info_body(role_name: &str, game_port: u16) -> [u8; 59] {
-    let mut body = [0u8; 59];
-    body[0] = BISHOP_OPCODE_ENTER_GAME;
-    let bytes = role_name.as_bytes();
-    let len = bytes.len().min(32);
-    body[1..1 + len].copy_from_slice(&bytes[..len]);
-    body[33..37].copy_from_slice(&1u32.to_le_bytes());
-    body[37..41].copy_from_slice(&9u32.to_le_bytes());
-    body[41..45].copy_from_slice(&0x7D98_3643u32.to_le_bytes());
-    body[45..51].copy_from_slice(&[0x00, 0x0C, 0x29, 0x35, 0xD5, 0x37]);
-    body[53..57].copy_from_slice(&[127, 0, 0, 1]);
-    body[57..59].copy_from_slice(&game_port.to_le_bytes());
-    body
-}
-
-async fn send_handshake(stream: &mut TcpStream) -> std::io::Result<()> {
-    let handshake = build_account_begin(0x1122_3344, 0x5566_7788);
-    let frame = encode_frame(FramerMode::Standard, None, &handshake).expect("encode handshake");
-    stream.write_all(&frame).await?;
-    stream.flush().await
-}
-
-async fn read_next_c2s_frame(stream: &mut TcpStream, framer: &mut PacketFramer) -> Option<Vec<u8>> {
-    let mut buf = [0u8; 1024];
-    loop {
-        if let Some(frame) = framer.poll_next().expect("valid frame") {
-            return Some(frame.payload.to_vec());
-        }
-        let n = stream.read(&mut buf).await.ok()?;
-        if n == 0 {
-            return None;
-        }
-        framer.feed(&buf[..n]);
-    }
-}
-
-fn spawn_mock_bishop(rt: &Runtime, initial_roles: Vec<&'static str>, game_port: u16) -> SocketAddr {
-    let listener = rt
-        .block_on(TcpListener::bind("127.0.0.1:0"))
-        .expect("bind bishop");
-    let addr = listener.local_addr().expect("bishop addr");
-    rt.spawn(async move {
-        let Ok((mut stream, _)) = listener.accept().await else {
-            return;
-        };
-        if send_handshake(&mut stream).await.is_err() {
-            return;
-        }
-        let mut framer = PacketFramer::new(FramerMode::WithIdentify4);
-        let Some(login_payload) = read_next_c2s_frame(&mut stream, &mut framer).await else {
-            return;
-        };
-        let req = BishopLoginRequest::decode(&login_payload).expect("decode BishopLoginRequest");
-        let acct_end = req.account.iter().position(|&b| b == 0).unwrap_or(32);
-        let acct_str = std::str::from_utf8(&req.account[..acct_end]).unwrap_or("");
-
-        let verify = build_verify_result(BISHOP_LOGIN_SUCCESS, acct_str);
-        let verify_frame = encode_frame(FramerMode::Standard4, None, &verify).unwrap();
-        let _ = stream.write_all(&verify_frame).await;
-        let role_refs: Vec<&str> = initial_roles.clone();
-        let roles_body = build_role_list_body(&role_refs);
-        let roles_frame = encode_frame(FramerMode::Standard4, None, &roles_body).unwrap();
-        let _ = stream.write_all(&roles_frame).await;
-        let _ = stream.flush().await;
-
-        while let Some(payload) = read_next_c2s_frame(&mut stream, &mut framer).await {
-            match payload.first().copied() {
-                Some(BISHOP_OPCODE_CREATE_ROLE) => {
-                    let res = build_create_role_result_body(true);
-                    let frame = encode_frame(FramerMode::Standard4, None, &res).unwrap();
-                    let _ = stream.write_all(&frame).await;
-                    let _ = stream.flush().await;
-                }
-                Some(BISHOP_OPCODE_ENTER_GAME) => {
-                    let end = payload[5..37].iter().position(|&b| b == 0).unwrap_or(32);
-                    let role_name =
-                        std::str::from_utf8(&payload[5..5 + end]).unwrap_or("ThanhLong");
-                    let info = build_enter_game_info_body(role_name, game_port);
-                    let frame = encode_frame(FramerMode::Standard4, None, &info).unwrap();
-                    let _ = stream.write_all(&frame).await;
-                    let _ = stream.flush().await;
-                }
-                _ => {}
-            }
-        }
-    });
-    addr
-}
-
-fn spawn_mock_game_server_recording(rt: &Runtime) -> (u16, mpsc::Receiver<ClientPacket>) {
-    let listener = rt
-        .block_on(TcpListener::bind("127.0.0.1:0"))
-        .expect("bind recording game server");
-    let port = listener.local_addr().unwrap().port();
-    let (c2s_tx, c2s_rx) = mpsc::channel();
-    rt.spawn(async move {
-        let Ok((stream, _)) = listener.accept().await else {
-            return;
-        };
-        let (read_half, write_half) = stream.into_split();
-        let mut peer_reader = FramedReader::new(read_half, FramerMode::WithIdentify4, 65535);
-        let mut peer_writer = FramedWriter::new(write_half, FramerMode::Standard);
-        let handshake = build_account_begin(0x1122_3344, 0x5566_7788);
-        let _ = peer_writer
-            .write_packet(BytesMut::from(&handshake[..]))
-            .await;
-        peer_writer.set_framer_mode(FramerMode::Standard4);
-        let _ = peer_reader.read_packet().await;
-        let mut dispatcher = ProtocolDispatcher::new();
-        let sync_world = ServerPacket::SyncWorld(S2cSyncWorld {
-            subworld_id: 200,
-            region_id: 0x0003_0004,
-            weather: 0,
-            reserved: [0u8; 4],
-        });
-        let bytes = dispatcher.encode_s2c(&sync_world).unwrap();
-        let _ = peer_writer.write_packet(BytesMut::from(&bytes[..])).await;
-        while let Ok(frame) = peer_reader.read_packet().await {
-            if let Ok(pkt) = dispatcher.decode_c2s(&frame) {
-                let _ = c2s_tx.send(pkt);
-            }
-        }
-    });
-    (port, c2s_rx)
-}
-
-fn feed_world_s2c(host: &mut ScreenHost, packet: &ServerPacket) {
-    let mut dispatcher = ProtocolDispatcher::new();
-    let bytes = dispatcher
-        .encode_s2c(packet)
-        .expect("S2C packet must encode")
-        .to_vec();
-    let session = host
-        .world_session_mut()
-        .expect("world session must be attached");
-    assert!(
-        session.feed_network_frame(&bytes),
-        "S2C packet must apply cleanly"
-    );
-}
-
-fn click_point_no_tick(
-    host: &mut ScreenHost,
-    x: i32,
-    y: i32,
-    now_ms: &mut u32,
-    metrics: &FontMetrics,
-) {
-    let logical = (x as f32, y as f32);
-    *now_ms += 16;
-    let _ = host.handle_input(
-        &InputEvent::MouseDown {
-            button: AppMouseButton::Left,
-            logical,
-        },
-        *now_ms,
-        metrics,
-    );
-    *now_ms += 16;
-    let _ = host.handle_input(
-        &InputEvent::MouseUp {
-            button: AppMouseButton::Left,
-            logical,
-        },
-        *now_ms,
-        metrics,
-    );
-}
-
-fn click_widget_no_tick(
-    host: &mut ScreenHost,
-    hash: u32,
-    name: &str,
-    now_ms: &mut u32,
-    metrics: &FontMetrics,
-) {
-    let screen = host
-        .shell()
-        .screens()
-        .iter()
-        .rev()
-        .find(|s| s.hash == hash)
-        .unwrap_or_else(|| panic!("screen 0x{hash:08x} not open"));
-    let id = screen
-        .tree
-        .find(name)
-        .unwrap_or_else(|| panic!("widget {name} missing on 0x{hash:08x}"));
-    let pt = screen.tree.widget(id).unwrap().absolute.center();
-    click_point_no_tick(host, pt.x, pt.y, now_ms, metrics);
-}
-
-fn click_widget(
-    host: &mut ScreenHost,
-    hash: u32,
-    name: &str,
-    now_ms: &mut u32,
-    metrics: &FontMetrics,
-) {
-    click_widget_no_tick(host, hash, name, now_ms, metrics);
-    host.tick(*now_ms);
-}
-
 fn assert_idle_buttons(host: &ScreenHost, hash: u32, buttons: &[&str]) {
     let screen = host
         .shell()
@@ -489,270 +216,25 @@ fn assert_hidden_no_draw_items(host: &ScreenHost, hash: u32, names: &[&str]) {
     }
 }
 
-fn type_ascii(host: &mut ScreenHost, text: &str, now_ms: &mut u32, metrics: &FontMetrics) {
-    for ch in text.chars() {
-        *now_ms += 5;
-        let _ = host.handle_input(&InputEvent::CharReceived(ch), *now_ms, metrics);
-    }
-    host.tick(*now_ms);
-}
-
-fn press_key(host: &mut ScreenHost, code: AppKeyCode, now_ms: &mut u32, metrics: &FontMetrics) {
-    *now_ms += 16;
-    let _ = host.handle_input(
-        &InputEvent::KeyDown {
-            code,
-            is_repeat: false,
-        },
-        *now_ms,
-        metrics,
-    );
-    *now_ms += 16;
-    let _ = host.handle_input(&InputEvent::KeyUp { code }, *now_ms, metrics);
-    host.tick(*now_ms);
-}
-
-fn wait_for_c2s(
-    host: &mut ScreenHost,
-    rx: &mpsc::Receiver<ClientPacket>,
-    now_ms: &mut u32,
-    pred: impl Fn(&ClientPacket) -> bool,
-) -> Option<ClientPacket> {
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline {
-        *now_ms += 16;
-        host.tick(*now_ms);
-        while let Ok(pkt) = rx.try_recv() {
-            if pred(&pkt) {
-                return Some(pkt);
-            }
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    None
-}
-
-fn make_item_sync(item_id: u32, key: ItemKey, room: u8, x: u8, y: u8, price: u32) -> ServerPacket {
-    let mut pkt = S2cItemSync::new(
-        item_id,
-        key.genre,
-        key.detail,
-        key.particular,
-        1,
-        0,
-        ItemGridCoord::new(room, x, y),
-    );
-    pkt.price = price;
-    ServerPacket::ItemSync(Box::new(pkt))
-}
-
-fn min_sync_stall(dw_id: u32, stall_state: u8) -> ServerPacket {
-    let flag2 = (stall_state & 1) << 1;
-    ServerPacket::NpcMinSync(S2cNpcMinSync {
-        id: dw_id,
-        life_percent: 100,
-        dir: 0,
-        flags: NpcMinFlags {
-            bit14: false,
-            bit15: true,
-            value3: 1,
-            flag2,
-            camp_raw: stall_state,
-            bit28: false,
-            bit29: false,
-            bit30: false,
-        },
-    })
-}
-
-fn find_real_spr_item_key(
-    host: &mut ScreenHost,
-    source: &Rc<RefCell<PakSpriteSource>>,
-) -> (ItemKey, SpriteKey) {
-    let catalog = host
-        .world_session_mut()
-        .expect("world session")
-        .item_catalog()
-        .expect("item catalog loaded from client PAKs");
-    for genre in [1u8, 2, 0] {
-        for detail in 0u8..20 {
-            for particular in 0u16..200 {
-                let key = ItemKey {
-                    genre,
-                    detail,
-                    particular,
-                };
-                if let Some(tpl) = catalog.get(key) {
-                    if let Some(path) = tpl.resource_path() {
-                        if !path.is_empty() {
-                            let sk = SpriteKey::from_path_bytes(path, 0);
-                            if source.borrow_mut().frame(sk).is_some() {
-                                return (key, sk);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    panic!("no ItemCatalog entry with a decodable .spr icon found in mounted PAKs");
-}
-
 #[test]
 fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
     let Some(data_dir) = legacy_data_dir() else {
         eprintln!("Skipping legacy economy PAK test: data dir not found");
         return;
     };
-    let mut source = open_legacy_sprite_source(&data_dir);
-    let fonts = load_runtime_fonts(Some(&data_dir)).expect("load font.pak");
-    let metrics = FontMetrics::new(&fonts);
     let out_dir = screenshot_output_dir();
     let gpu = GraphicsContext::new_headless(800, 600, RenderConfig::default()).ok();
 
-    let rt = Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-        .expect("tokio runtime");
-    let (game_port, c2s_rx) = spawn_mock_game_server_recording(&rt);
-    let bishop_addr = spawn_mock_bishop(&rt, vec!["ThanhLong"], game_port);
-    let realms = vec![RealmEntry {
-        id: "r1".into(),
-        name: "TestRealm 1".into(),
-        addr: bishop_addr,
-    }];
-
-    let mut now_ms = 100u32;
-    let mut host =
-        ScreenHost::with_login_and_paks((800, 600), realms, None, source.clone()).expect("login");
-    host.set_world_bootstrap(WorldBootstrap {
-        vfs: full_world_vfs_from_data_dir(&data_dir),
-        tables: None,
-    });
-
-    click_widget(
-        &mut host,
-        LEGACY_LOGIN_HASH,
-        "Account",
-        &mut now_ms,
-        &metrics,
-    );
-    type_ascii(&mut host, "tester", &mut now_ms, &metrics);
-    click_widget(
-        &mut host,
-        LEGACY_LOGIN_HASH,
-        "Password",
-        &mut now_ms,
-        &metrics,
-    );
-    type_ascii(&mut host, "secret", &mut now_ms, &metrics);
-    click_widget(&mut host, LEGACY_LOGIN_HASH, "Login", &mut now_ms, &metrics);
-
-    let role_deadline = Instant::now() + Duration::from_secs(10);
-    while !host
-        .shell()
-        .screens()
-        .iter()
-        .any(|s| s.hash == LEGACY_ROLE_SELECT_HASH)
-    {
-        now_ms += 16;
-        host.tick(now_ms);
-        assert!(
-            Instant::now() < role_deadline,
-            "timed out waiting for role select"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    click_widget(
-        &mut host,
-        LEGACY_ROLE_SELECT_HASH,
-        "Player0",
-        &mut now_ms,
-        &metrics,
-    );
-    click_widget(
-        &mut host,
-        LEGACY_ROLE_SELECT_HASH,
-        "Ok",
-        &mut now_ms,
-        &metrics,
-    );
-
-    let world_deadline = Instant::now() + Duration::from_secs(15);
-    while host.world_session_mut().is_none() {
-        now_ms += 16;
-        host.tick(now_ms);
-        assert!(
-            Instant::now() < world_deadline,
-            "timed out waiting for world session"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
-
-    // Sync local player via S2cPlayerNormalSync and spawn partner entity in AoI.
-    feed_world_s2c(
-        &mut host,
-        &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
-            player_id: LOCAL_DW_ID,
-            sex: u8::from(RoleSex::Male),
-            figure: 1,
-            level: 42,
-            camp: 1,
-            raw_0b: 0,
-            aux_0c: 0,
-            exp_low: 0,
-            exp_high: 0,
-            stat_15: 0,
-            stat_17: 0,
-            stat_19: 0,
-            stat_1b: 0,
-            stat_1d: 0,
-            field_1f: 0,
-            life: 100,
-            field_27: 0,
-            mana: 0,
-            field_2f: 0,
-            attr_11_raw: 0,
-            field_33: 0,
-            map_x: 128,
-            map_y: 128,
-            state_flags: 0x0001,
-            bag_silver: 100_000,
-            storage_silver: 50_000,
-            tong_name: String::new(),
-            tong_title: String::new(),
-            tong_field: 0,
-            tong_flag: 0,
-            stall_name: String::new(),
-            name: "ThanhLong".to_string(),
-            secondary_name: String::new(),
-            feature_flags: 0,
-            player_word_ee: 0,
-            anti_addiction: AntiAddictionState::default(),
-            stat_f9: 0,
-            stat_fd: 0,
-            stat_101: 0,
-            stat_105: 0,
-            stat_109: 0,
-            tong_name_id: 0,
-        })),
-    );
-    now_ms += 16;
-    host.tick(now_ms);
-    {
-        let session = host.world_session_mut().unwrap();
-        let local_key = session.sim.world.local_player.expect("local player");
-        let mut partner = session.sim.world.get(local_key).unwrap().clone();
-        partner.dw_id = PARTNER_DW_ID;
-        partner.kind = NpcKind::Player;
-        partner.name = "PartnerHero".to_owned();
-        session
-            .sim
-            .world
-            .spawn_entity(partner)
-            .expect("spawn partner");
-    }
+    let LegacyEconomyHarness {
+        _rt: rt,
+        mut host,
+        mut source,
+        fonts,
+        c2s_rx,
+        mut now_ms,
+    } = enter_legacy_economy_world(&data_dir);
+    let _ = &rt;
+    let metrics = FontMetrics::new(&fonts);
 
     let (real_item_key, real_item_sprite) = find_real_spr_item_key(&mut host, &source);
 
@@ -811,14 +293,13 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
             .find(|s| s.hash == LEGACY_TRADE_INVITE_HASH)
             .unwrap();
         for hidden in ["NpcPic", "ImgHead"] {
-            if let Some(id) = invite.tree.find(hidden) {
-                assert!(invite
-                    .tree
-                    .widget(id)
-                    .unwrap()
-                    .flags
-                    .contains(WidgetFlags::HIDDEN));
-            }
+            let id = invite.tree.find(hidden).expect(hidden);
+            assert!(invite
+                .tree
+                .widget(id)
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN));
         }
         let invite_draw = build_draw_list(&invite.tree);
         for (btn, label) in [("FirstBtn", "Accept"), ("SecondBtn", "Decline")] {
@@ -943,17 +424,16 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
             "TxtSelfCarryLabel",
             "TxtSelfCarry",
         ] {
-            if let Some(id) = screen.tree.find(hidden) {
-                assert!(
-                    screen
-                        .tree
-                        .widget(id)
-                        .unwrap()
-                        .flags
-                        .contains(WidgetFlags::HIDDEN),
-                    "Trade placeholder {hidden} must be hidden"
-                );
-            }
+            let id = screen.tree.find(hidden).expect(hidden);
+            assert!(
+                screen
+                    .tree
+                    .widget(id)
+                    .unwrap()
+                    .flags
+                    .contains(WidgetFlags::HIDDEN),
+                "Trade placeholder {hidden} must be hidden"
+            );
         }
         if let Some(ctx) = &gpu {
             let (_loaded, missing) = render_host_to_png(
@@ -1656,10 +1136,13 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
             .find(|s| s.hash == LEGACY_SHOP_PANEL_HASH)
             .unwrap();
         let draw = host.draw_list(now_ms, &metrics);
-        let keys = host.collect_active_sprite_keys(&draw);
+        let item_box_id = screen.tree.find("ItemBox").expect("Shop ItemBox");
         assert!(
-            keys.iter().filter(|&&k| k != SpriteKey::SOLID).count() >= 2,
-            "Legacy Merchant Shop must emit non-SOLID .spr frame and item icons"
+            draw.items.iter().any(|item| matches!(
+                item,
+                DrawItem::Quad(q) if q.widget == item_box_id && q.key != SpriteKey::SOLID
+            )),
+            "Legacy Merchant Shop ItemBox must emit at least one non-SOLID .spr quad"
         );
         let title_id = screen.tree.find("WndTitle").expect("WndTitle");
         assert!(
@@ -1701,67 +1184,67 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
             .absolute;
         click_point_no_tick(&mut host, grid.x + 12, grid.y + 12, &mut now_ms, &metrics);
     }
-    if host
-        .shell()
-        .screens()
-        .iter()
-        .any(|s| s.hash == LEGACY_SHOP_BUY_MODAL_HASH)
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_SHOP_BUY_MODAL_HASH),
+        "clicking first shop cell in ItemBox must open LEGACY_SHOP_BUY_MODAL_HASH (0xcbdbe826)"
+    );
     {
-        {
-            let modal = host
-                .shell()
-                .screens()
-                .iter()
-                .find(|s| s.hash == LEGACY_SHOP_BUY_MODAL_HASH)
-                .unwrap();
-            let edit = modal.tree.find("EditCount").expect("EditCount");
-            assert_eq!(modal.tree.widget(edit).unwrap().class, WndClass::WndEdit);
-            assert_eq!(
-                modal.edit_value(edit),
-                "1",
-                "Shop Buy modal EditCount must sync to 1 immediately on open"
-            );
-            let modal_draw = build_draw_list(&modal.tree);
-            let txt_name = modal.tree.find("TxtName").expect("TxtName");
-            let name_text = modal_draw
-                .texts()
-                .find(|t| t.widget == txt_name)
-                .expect("Shop Buy modal TxtName must emit text")
-                .text
-                .as_ref();
-            assert!(
-                !name_text.trim().is_empty()
-                    && name_text != "Tên vật phẩm:"
-                    && name_text != "hhhhhhhhh",
-                "Shop Buy modal TxtName must reflect live item name, got {name_text:?}"
-            );
-            for field in ["TxtGold", "TxtSilver", "TxtCoin"] {
-                let id = modal.tree.find(field).expect(field);
-                let val = modal_draw
-                    .texts()
-                    .find(|t| t.widget == id)
-                    .unwrap_or_else(|| panic!("Shop Buy modal {field} must emit text"))
-                    .text
-                    .as_ref();
-                assert!(
-                    val != "99999" && val.parse::<u32>().is_ok(),
-                    "Shop Buy modal {field} must reflect live price, got {val:?}"
-                );
-            }
-        }
-        assert_idle_buttons(&host, LEGACY_SHOP_BUY_MODAL_HASH, &["BtnOK", "BtnCancel"]);
-        assert_hidden_no_draw_items(
-            &host,
-            LEGACY_SHOP_BUY_MODAL_HASH,
-            &["TxtTotalWeight", "ImgWeight"],
-        );
-        press_key(&mut host, AppKeyCode::Escape, &mut now_ms, &metrics);
-        assert!(!host
+        let modal = host
             .shell()
             .screens()
             .iter()
-            .any(|s| s.hash == LEGACY_SHOP_BUY_MODAL_HASH));
+            .find(|s| s.hash == LEGACY_SHOP_BUY_MODAL_HASH)
+            .unwrap();
+        let edit = modal.tree.find("EditCount").expect("EditCount");
+        assert_eq!(modal.tree.widget(edit).unwrap().class, WndClass::WndEdit);
+        assert_eq!(
+            modal.edit_value(edit),
+            "1",
+            "Shop Buy modal EditCount must sync to 1 immediately on open"
+        );
+        let modal_draw = build_draw_list(&modal.tree);
+        let txt_name = modal.tree.find("TxtName").expect("TxtName");
+        let name_text = modal_draw
+            .texts()
+            .find(|t| t.widget == txt_name)
+            .expect("Shop Buy modal TxtName must emit text")
+            .text
+            .as_ref();
+        assert!(
+            !name_text.trim().is_empty()
+                && name_text != "Tên vật phẩm:"
+                && name_text != "hhhhhhhhh",
+            "Shop Buy modal TxtName must reflect live item name, got {name_text:?}"
+        );
+        for field in ["TxtGold", "TxtSilver", "TxtCoin"] {
+            let id = modal.tree.find(field).expect(field);
+            let val = modal_draw
+                .texts()
+                .find(|t| t.widget == id)
+                .unwrap_or_else(|| panic!("Shop Buy modal {field} must emit text"))
+                .text
+                .as_ref();
+            assert!(
+                val != "99999" && val.parse::<u32>().is_ok(),
+                "Shop Buy modal {field} must reflect live price, got {val:?}"
+            );
+        }
     }
+    assert_idle_buttons(&host, LEGACY_SHOP_BUY_MODAL_HASH, &["BtnOK", "BtnCancel"]);
+    assert_hidden_no_draw_items(
+        &host,
+        LEGACY_SHOP_BUY_MODAL_HASH,
+        &["TxtTotalWeight", "ImgWeight"],
+    );
+    press_key(&mut host, AppKeyCode::Escape, &mut now_ms, &metrics);
+    assert!(!host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_SHOP_BUY_MODAL_HASH));
 
     // SellBtn + click F4 bag (0,0) -> Sell Modal (0xd0f94be0) without extra tick
     click_widget(
@@ -1771,83 +1254,94 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
         &mut now_ms,
         &metrics,
     );
-    if let Some(f4) = host
+    let sell_f4_rect = {
+        let f4 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F4_INVENTORY_HASH)
+            .expect("F4 inventory must be open for Shop Sell");
+        let box_id = f4
+            .tree
+            .find("ItemBox")
+            .expect("F4 ItemBox must exist for Shop Sell");
+        f4.tree.widget(box_id).unwrap().absolute
+    };
+    click_point_no_tick(
+        &mut host,
+        sell_f4_rect.x + 12,
+        sell_f4_rect.y + 12,
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_SHOP_SELL_MODAL_HASH),
+        "clicking F4 bag cell in Sell mode must open LEGACY_SHOP_SELL_MODAL_HASH (0xd0f94be0)"
+    );
+    let expected_sell_count = host
+        .world_session_mut()
+        .unwrap()
+        .inventory()
+        .and_then(|inv| inv.room_view(ROOM_BAG))
+        .and_then(|room| {
+            room.cells
+                .first()
+                .and_then(|cell| cell.as_ref())
+                .and_then(|placed| placed.item.quantity())
+        })
+        .map_or(1, std::num::NonZeroU16::get)
+        .to_string();
+    {
+        let modal = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_SHOP_SELL_MODAL_HASH)
+            .unwrap();
+        let modal_draw = build_draw_list(&modal.tree);
+        let txt_name = modal.tree.find("TxtName").expect("TxtName");
+        let name_text = modal_draw
+            .texts()
+            .find(|t| t.widget == txt_name)
+            .expect("Shop Sell modal TxtName must emit text")
+            .text
+            .as_ref();
+        assert!(
+            !name_text.trim().is_empty()
+                && name_text != "Tên vật phẩm:"
+                && name_text != "hhhhhhhhh",
+            "Shop Sell modal TxtName must reflect live item name, got {name_text:?}"
+        );
+        for (field, expected) in [
+            ("EditCount", expected_sell_count.as_str()),
+            ("TxtGold", "0"),
+            ("TxtSilver", "0"),
+            ("TxtCoin", "0"),
+        ] {
+            let id = modal.tree.find(field).expect(field);
+            assert!(
+                modal_draw
+                    .texts()
+                    .any(|t| t.widget == id && t.text.as_ref() == expected),
+                "Shop Sell modal {field} must emit {expected:?} immediately on open"
+            );
+        }
+    }
+    assert_idle_buttons(&host, LEGACY_SHOP_SELL_MODAL_HASH, &["BtnOK", "BtnCancel"]);
+    assert_hidden_no_draw_items(
+        &host,
+        LEGACY_SHOP_SELL_MODAL_HASH,
+        &["TxtTotalWeight", "ImgWeight"],
+    );
+    press_key(&mut host, AppKeyCode::Escape, &mut now_ms, &metrics);
+    assert!(!host
         .shell()
         .screens()
         .iter()
-        .find(|s| s.hash == LEGACY_F4_INVENTORY_HASH)
-    {
-        if let Some(box_id) = f4.tree.find("ItemBox") {
-            let rect = f4.tree.widget(box_id).unwrap().absolute;
-            click_point_no_tick(&mut host, rect.x + 12, rect.y + 12, &mut now_ms, &metrics);
-            assert!(host
-                .shell()
-                .screens()
-                .iter()
-                .any(|s| s.hash == LEGACY_SHOP_SELL_MODAL_HASH));
-            let expected_sell_count = host
-                .world_session_mut()
-                .unwrap()
-                .inventory()
-                .and_then(|inv| inv.room_view(ROOM_BAG))
-                .and_then(|room| {
-                    room.cells
-                        .first()
-                        .and_then(|cell| cell.as_ref())
-                        .and_then(|placed| placed.item.quantity())
-                })
-                .map_or(1, std::num::NonZeroU16::get)
-                .to_string();
-            {
-                let modal = host
-                    .shell()
-                    .screens()
-                    .iter()
-                    .find(|s| s.hash == LEGACY_SHOP_SELL_MODAL_HASH)
-                    .unwrap();
-                let modal_draw = build_draw_list(&modal.tree);
-                let txt_name = modal.tree.find("TxtName").expect("TxtName");
-                let name_text = modal_draw
-                    .texts()
-                    .find(|t| t.widget == txt_name)
-                    .expect("Shop Sell modal TxtName must emit text")
-                    .text
-                    .as_ref();
-                assert!(
-                    !name_text.trim().is_empty()
-                        && name_text != "Tên vật phẩm:"
-                        && name_text != "hhhhhhhhh",
-                    "Shop Sell modal TxtName must reflect live item name, got {name_text:?}"
-                );
-                for (field, expected) in [
-                    ("EditCount", expected_sell_count.as_str()),
-                    ("TxtGold", "0"),
-                    ("TxtSilver", "0"),
-                    ("TxtCoin", "0"),
-                ] {
-                    let id = modal.tree.find(field).expect(field);
-                    assert!(
-                        modal_draw
-                            .texts()
-                            .any(|t| t.widget == id && t.text.as_ref() == expected),
-                        "Shop Sell modal {field} must emit {expected:?} immediately on open"
-                    );
-                }
-            }
-            assert_idle_buttons(&host, LEGACY_SHOP_SELL_MODAL_HASH, &["BtnOK", "BtnCancel"]);
-            assert_hidden_no_draw_items(
-                &host,
-                LEGACY_SHOP_SELL_MODAL_HASH,
-                &["TxtTotalWeight", "ImgWeight"],
-            );
-            press_key(&mut host, AppKeyCode::Escape, &mut now_ms, &metrics);
-            assert!(!host
-                .shell()
-                .screens()
-                .iter()
-                .any(|s| s.hash == LEGACY_SHOP_SELL_MODAL_HASH));
-        }
-    }
+        .any(|s| s.hash == LEGACY_SHOP_SELL_MODAL_HASH));
 
     // RepairBtn + click F4 bag (0,0) -> Repair Modal (0xf1f23506) without extra tick
     click_widget(
@@ -1857,64 +1351,75 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
         &mut now_ms,
         &metrics,
     );
-    if let Some(f4) = host
+    let repair_f4_rect = {
+        let f4 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F4_INVENTORY_HASH)
+            .expect("F4 inventory must be open for Shop Repair");
+        let box_id = f4
+            .tree
+            .find("ItemBox")
+            .expect("F4 ItemBox must exist for Shop Repair");
+        f4.tree.widget(box_id).unwrap().absolute
+    };
+    click_point_no_tick(
+        &mut host,
+        repair_f4_rect.x + 12,
+        repair_f4_rect.y + 12,
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_SHOP_REPAIR_MODAL_HASH),
+        "clicking F4 bag cell in Repair mode must open LEGACY_SHOP_REPAIR_MODAL_HASH (0xf1f23506)"
+    );
+    {
+        let modal = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_SHOP_REPAIR_MODAL_HASH)
+            .unwrap();
+        let modal_draw = build_draw_list(&modal.tree);
+        let txt_name = modal.tree.find("TxtName").expect("TxtName");
+        let name_text = modal_draw
+            .texts()
+            .find(|t| t.widget == txt_name)
+            .expect("Shop Repair modal TxtName must emit text")
+            .text
+            .as_ref();
+        assert!(
+            !name_text.trim().is_empty()
+                && name_text != "Tên vật phẩm:"
+                && name_text != "hhhhhhhhh",
+            "Shop Repair modal TxtName must reflect live item name, got {name_text:?}"
+        );
+        for field in ["TxtPriceGold", "TxtPriceSilver", "TxtPriceCopper"] {
+            let id = modal.tree.find(field).expect(field);
+            assert!(
+                modal_draw
+                    .texts()
+                    .any(|t| t.widget == id && t.text.as_ref() == "0"),
+                "Shop Repair modal {field} must emit \"0\" immediately on open"
+            );
+        }
+    }
+    assert_idle_buttons(
+        &host,
+        LEGACY_SHOP_REPAIR_MODAL_HASH,
+        &["BtnOK", "BtnCancel"],
+    );
+    press_key(&mut host, AppKeyCode::Escape, &mut now_ms, &metrics);
+    assert!(!host
         .shell()
         .screens()
         .iter()
-        .find(|s| s.hash == LEGACY_F4_INVENTORY_HASH)
-    {
-        if let Some(box_id) = f4.tree.find("ItemBox") {
-            let rect = f4.tree.widget(box_id).unwrap().absolute;
-            click_point_no_tick(&mut host, rect.x + 12, rect.y + 12, &mut now_ms, &metrics);
-            assert!(host
-                .shell()
-                .screens()
-                .iter()
-                .any(|s| s.hash == LEGACY_SHOP_REPAIR_MODAL_HASH));
-            {
-                let modal = host
-                    .shell()
-                    .screens()
-                    .iter()
-                    .find(|s| s.hash == LEGACY_SHOP_REPAIR_MODAL_HASH)
-                    .unwrap();
-                let modal_draw = build_draw_list(&modal.tree);
-                let txt_name = modal.tree.find("TxtName").expect("TxtName");
-                let name_text = modal_draw
-                    .texts()
-                    .find(|t| t.widget == txt_name)
-                    .expect("Shop Repair modal TxtName must emit text")
-                    .text
-                    .as_ref();
-                assert!(
-                    !name_text.trim().is_empty()
-                        && name_text != "Tên vật phẩm:"
-                        && name_text != "hhhhhhhhh",
-                    "Shop Repair modal TxtName must reflect live item name, got {name_text:?}"
-                );
-                for field in ["TxtPriceGold", "TxtPriceSilver", "TxtPriceCopper"] {
-                    let id = modal.tree.find(field).expect(field);
-                    assert!(
-                        modal_draw
-                            .texts()
-                            .any(|t| t.widget == id && t.text.as_ref() == "0"),
-                        "Shop Repair modal {field} must emit \"0\" immediately on open"
-                    );
-                }
-            }
-            assert_idle_buttons(
-                &host,
-                LEGACY_SHOP_REPAIR_MODAL_HASH,
-                &["BtnOK", "BtnCancel"],
-            );
-            press_key(&mut host, AppKeyCode::Escape, &mut now_ms, &metrics);
-            assert!(!host
-                .shell()
-                .screens()
-                .iter()
-                .any(|s| s.hash == LEGACY_SHOP_REPAIR_MODAL_HASH));
-        }
-    }
+        .any(|s| s.hash == LEGACY_SHOP_REPAIR_MODAL_HASH));
 
     // SmartEsc: first Esc exits Repair mode back to Buy (Shop stays open); second Esc closes Shop.
     press_key(&mut host, AppKeyCode::Escape, &mut now_ms, &metrics);
