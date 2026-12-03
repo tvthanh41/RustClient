@@ -39,7 +39,9 @@ use jx2_screens::host::{
     load_runtime_fonts, open_legacy_sprite_source as open_shared_legacy_sprite_source,
     startup_fonts, ScreenHost, WorldBootstrap, LEGACY_CHAT_PANEL_HASH, LEGACY_F11_QUEST_FRAME_HASH,
     LEGACY_F5_FRAME_HASH, LEGACY_GUILD_PANEL_HASH, LEGACY_MINIMAP_HASH, LEGACY_PARTY_HUD_HASH,
-    LEGACY_PARTY_PANEL_HASH, LEGACY_QUICKBAR_HASH, LEGACY_REGIONAL_MAP_HASH, LEGACY_WORLD_MAP_HASH,
+    LEGACY_PARTY_PANEL_HASH, LEGACY_QUICKBAR_HASH, LEGACY_REGIONAL_MAP_HASH,
+    LEGACY_SHOP_PANEL_HASH, LEGACY_SHOP_SELL_MODAL_HASH, LEGACY_STORAGE_PANEL_HASH,
+    LEGACY_WORLD_MAP_HASH,
 };
 use jx2_screens::login::{LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH};
 use jx2_screens::options::{SettingsSink, LEGACY_OPTIONS_HASH, LEGACY_SYSTEM_MENU_HASH};
@@ -2379,17 +2381,14 @@ fn legacy_scr03_04_05_bindings_interactions_and_screenshot_gate() {
             .any(|s| s.hash == LEGACY_F4_INVENTORY_HASH),
         "Shop sync must open legacy F4 0x4b7593bb"
     );
-    // Switch Shop to Sell mode by clicking "SELL" on the shop panel.
-    let sell_btn = {
-        let draw = host.draw_list(now_ms, &metrics);
-        let pos = draw
-            .texts()
-            .find(|t| t.text.as_ref() == "SELL")
-            .map(|t| t.rect.center())
-            .expect("Shop SELL button");
-        pos
-    };
-    click_point(&mut host, sell_btn.x, sell_btn.y, &mut now_ms, &metrics);
+    // Switch Shop to Sell mode by clicking SellBtn on the legacy shop panel.
+    click_widget(
+        &mut host,
+        LEGACY_SHOP_PANEL_HASH,
+        "SellBtn",
+        &mut now_ms,
+        &metrics,
+    );
     // Right-click on consumable item 5003 at (1, 0) in Sell mode must be suppressed (0 C2sUseItem).
     now_ms += 10;
     let _ = host.handle_input(
@@ -2426,11 +2425,14 @@ fn legacy_scr03_04_05_bindings_interactions_and_screenshot_gate() {
             "Right-clicking F4 ItemBox in Shop Sell mode must NOT emit C2sUseItem: {pkt:?}"
         );
     }
-    // Left-click on item 5003 at (1, 0) in Sell mode must open SHOP_SELL_MODAL_HASH (0x4A58_3522).
+    // Left-click on item 5003 at (1, 0) in Sell mode must open LEGACY_SHOP_SELL_MODAL_HASH.
     click_point(&mut host, cell_1_0.0, cell_1_0.1, &mut now_ms, &metrics);
     assert!(
-        host.shell().screens().iter().any(|s| s.hash == 0x4A58_3522),
-        "Left-clicking legacy F4 ItemBox in Shop Sell mode must open SHOP_SELL_MODAL_HASH"
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_SHOP_SELL_MODAL_HASH),
+        "Left-clicking legacy F4 ItemBox in Shop Sell mode must open LEGACY_SHOP_SELL_MODAL_HASH"
     );
     now_ms += 10;
     let _ = host.handle_input(
@@ -2465,14 +2467,15 @@ fn legacy_scr03_04_05_bindings_interactions_and_screenshot_gate() {
         "Storage sync must open legacy F4 0x4b7593bb"
     );
     let storage_cell_0_0 = {
-        let storage_root = host
+        let storage = host
             .shell()
             .screens()
             .iter()
-            .find(|s| s.hash == 0x4A58_3515)
-            .map(|s| s.tree.widget(s.root).unwrap().absolute)
+            .find(|s| s.hash == LEGACY_STORAGE_PANEL_HASH)
             .expect("Storage panel open");
-        (storage_root.x + 22 + 28, storage_root.y + 66 + 14)
+        let grid_id = storage.tree.find("ItemBox").expect("Storage ItemBox");
+        let grid = storage.tree.widget(grid_id).unwrap().absolute;
+        (grid.x + grid.width / 10, grid.y + grid.height / 14)
     };
     drag_points(&mut host, cell_1_0, storage_cell_0_0, &mut now_ms, &metrics);
     let storage_pkt = wait_for_c2s(&mut host, &c2s_rx, &mut now_ms, |pkt| {
@@ -2488,7 +2491,7 @@ fn legacy_scr03_04_05_bindings_interactions_and_screenshot_gate() {
         .shell()
         .screens()
         .iter()
-        .any(|s| s.hash == 0x4A58_3515 || s.hash == LEGACY_F4_INVENTORY_HASH)
+        .any(|s| s.hash == LEGACY_STORAGE_PANEL_HASH || s.hash == LEGACY_F4_INVENTORY_HASH)
     {
         now_ms += 10;
         let _ = host.handle_input(
