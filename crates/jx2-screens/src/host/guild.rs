@@ -263,6 +263,9 @@ pub(crate) fn bind_legacy_guild_widgets(
         let name = format!("BtnTongMainPad_{idx}");
         set_widget_button(screen, &name, Some(script));
         if let Some(id) = screen.tree.find(&name) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.props.insert("CheckBox", RawValue::text("1"));
+            }
             screen.set_button_checked(id, idx == 0);
         }
     }

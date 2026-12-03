@@ -4120,6 +4120,32 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
     }
     {
         let draw = host.draw_list(now_ms, &metrics);
+        let chat_screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_CHAT_PANEL_HASH)
+            .expect("legacy Chat 0x181bce67");
+        let bg_btn_id = chat_screen
+            .tree
+            .find("BtnBattleGround")
+            .expect("BtnBattleGround");
+        assert!(
+            chat_screen
+                .tree
+                .widget(bg_btn_id)
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN),
+            "BtnBattleGround must be HIDDEN so it does not overlap BtnMotionState_Run"
+        );
+        let pin_id = chat_screen.tree.find("BtnPinDao").expect("BtnPinDao");
+        let pin_rect = chat_screen.tree.widget(pin_id).unwrap().absolute;
+        assert!(
+            draw.texts()
+                .any(|t| !t.rect.intersect(&pin_rect).is_empty() && !t.text.is_empty()),
+            "BtnPinDao ({pin_rect:?}) must contain a rendered active channel indicator"
+        );
         let keys = host.collect_active_sprite_keys(&draw);
         assert!(
             keys.contains(&SpriteKey::new(0x7dcf_b691, 0)),
@@ -4682,6 +4708,22 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
             "MainTitle must be hidden in MemberSummary so dynamic tong_name does not collide"
         );
         let guild_draw = build_draw_list_at(&guild_screen.tree, now_ms);
+        for (idx, expected_frame) in [(0usize, 1u16), (1, 0), (2, 0), (3, 0)] {
+            let tab_btn_name = format!("BtnTongMainPad_{idx}");
+            let tab_btn_id = guild_screen
+                .tree
+                .find(&tab_btn_name)
+                .unwrap_or_else(|| panic!("{tab_btn_name} missing"));
+            let quad = guild_draw
+                .quads()
+                .find(|q| q.widget == tab_btn_id && q.key != SpriteKey::SOLID)
+                .unwrap_or_else(|| panic!("{tab_btn_name} must emit a sprite quad"));
+            assert_eq!(
+                quad.key.frame, expected_frame,
+                "{tab_btn_name} must render in frame {expected_frame}, got {:?}",
+                quad.key
+            );
+        }
         for forbidden in ["Chờ xử lý 1", "Chờ xử lý 2", "Độ cống hiến cá nhân:"]
         {
             assert!(

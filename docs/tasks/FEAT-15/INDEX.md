@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 92 | 90 | 0 | 2 |
+| 92 | 91 | 0 | 1 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -97,4 +97,4 @@
 | [TASK-15-24-20](Task-15-24-20.md) | Promote untyped Party and Guild headers to WndText and hide Guild placeholders | [x] Completed | [TASK-15-24-19](Task-15-24-19.md) |
 | [TASK-15-24-21](Task-15-24-21.md) | Sync legacy Party HUD visibility live, gate non-leader loot radios, and check hidden ancestors | [x] Completed | [TASK-15-24-20](Task-15-24-20.md) |
 | [TASK-15-24-22](Task-15-24-22.md) | Fix Guild cross-tree WidgetId assertion and add legacy Chat, Party, and Guild interaction tests | [x] Completed | [TASK-15-24-21](Task-15-24-21.md) |
-| [TASK-15-24-23](Task-15-24-23.md) | Polish legacy Chat BtnPinDao and BtnBattleGround chrome and Guild active tab sprite frame | [ ] Planned | [TASK-15-24-22](Task-15-24-22.md) |
+| [TASK-15-24-23](Task-15-24-23.md) | Polish legacy Chat BtnPinDao and BtnBattleGround chrome and Guild active tab sprite frame | [x] Completed | [TASK-15-24-22](Task-15-24-22.md) |

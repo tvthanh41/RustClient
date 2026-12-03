@@ -191,7 +191,6 @@ pub(crate) fn bind_legacy_chat_widgets(
         "BtnRenWu",
         "BtnHaoYou",
         "BtnXiTong",
-        "BtnBattleGround",
         "BtnFightMode_Normal",
         "BtnMotionState_Run",
     ] {
@@ -199,6 +198,7 @@ pub(crate) fn bind_legacy_chat_widgets(
     }
     for hidden in [
         "TabButton",
+        "BtnBattleGround",
         "BtnFightMode_Compare_1",
         "BtnFightMode_Compare_2",
         "BtnFightMode_Compare_3",
@@ -699,6 +699,31 @@ pub(crate) fn draw_chat_overlay(
                 chip_rect,
                 chip_clip,
             );
+        }
+    } else if let Some(pin_id) = screen.tree.find("BtnPinDao") {
+        if let Some(pin_rect) = screen.tree.widget(pin_id).map(|w| w.absolute) {
+            let pin_clip = pin_rect.intersect(&panel_clip);
+            if !pin_clip.is_empty() {
+                let short_label: String = ui
+                    .resolved_channel(view)
+                    .and_then(|c| c.name.chars().next())
+                    .map(|ch| ch.to_uppercase().to_string())
+                    .unwrap_or_else(|| "?".to_string());
+                part.items.push(DrawItem::Text(UiTextCmd {
+                    widget: pin_id,
+                    text: Arc::from(short_label.as_str()),
+                    font: 12,
+                    color: [255, 232, 160],
+                    border: None,
+                    rect: pin_rect,
+                    h_align: 1,
+                    v_align: 1,
+                    multiline: false,
+                    row_space: 0,
+                    scissor: pin_clip,
+                }));
+                part.stats.texts += 1;
+            }
         }
     }
 
