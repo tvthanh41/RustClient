@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 96 | 92 | 0 | 4 |
+| 96 | 93 | 0 | 3 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -98,7 +98,7 @@
 | [TASK-15-24-22](Task-15-24-22.md) | Fix Guild cross-tree WidgetId assertion and add legacy Chat, Party, and Guild interaction tests | [x] Completed | [TASK-15-24-21](Task-15-24-21.md) |
 | [TASK-15-24-23](Task-15-24-23.md) | Polish legacy Chat BtnPinDao and BtnBattleGround chrome and Guild active tab sprite frame | [x] Completed | [TASK-15-24-22](Task-15-24-22.md) |
 | [TASK-15-24-24](Task-15-24-24.md) | Fix vacuous Guild TextGXD/BtnUpdateTitleName assertions and sync Party HUD on public panel toggles | [x] Completed | [TASK-15-24-20](Task-15-24-20.md), [TASK-15-24-21](Task-15-24-21.md) |
-| [TASK-15-12-03](Task-15-12-03.md) | Resolve client root from JX2_DATA_DIR parent and prefer EopiVip.ini in WorldBootstrap | [ ] Planned | [TASK-15-12-02](Task-15-12-02.md) |
+| [TASK-15-12-03](Task-15-12-03.md) | Resolve client root from JX2_DATA_DIR parent and prefer EopiVip.ini in WorldBootstrap | [x] Completed | [TASK-15-12-02](Task-15-12-02.md) |
 | [TASK-15-24-25](Task-15-24-25.md) | Return to Login screen and tear down world shell on ExitToSelGame | [ ] Planned | [TASK-15-24-02](Task-15-24-02.md), [TASK-15-12-02](Task-15-12-02.md) |
 | [TASK-15-24-26](Task-15-24-26.md) | Wire legacy KUiPlayerBar bottom HUD shortcuts for F3, F4, F5, F11, and System Menu | [ ] Planned | [TASK-15-24-25](Task-15-24-25.md) |
 | [TASK-15-24-27](Task-15-24-27.md) | Hide Party HUD when Trade, F5 Skills, F11 Quest Log, or World Map is open | [ ] Planned | [TASK-15-24-26](Task-15-24-26.md) |

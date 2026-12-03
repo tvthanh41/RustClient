@@ -273,11 +273,35 @@ fn resolve_legacy_pak_dir() -> Option<PathBuf> {
         .find(|dir| dir.join("shiina.pak").is_file() || dir.join("ui.pak").is_file())
 }
 
+const WORLD_PACKAGE_INI_NAMES: [&str; 3] = ["EopiVip.ini", "EoPiVIP.ini", "package.ini"];
+
+fn resolve_world_package_ini<I: IntoIterator<Item = PathBuf>>(
+    candidates: I,
+) -> Option<(PathBuf, String)> {
+    for candidate in candidates {
+        let parent = candidate.parent().map(|parent| {
+            if parent.as_os_str().is_empty() {
+                PathBuf::from(".")
+            } else {
+                parent.to_path_buf()
+            }
+        });
+        for root in [Some(candidate), parent].into_iter().flatten() {
+            for ini_name in WORLD_PACKAGE_INI_NAMES {
+                if root.join(ini_name).is_file() {
+                    return Some((root, ini_name.to_string()));
+                }
+            }
+        }
+    }
+    None
+}
+
 fn load_world_bootstrap() -> Option<WorldBootstrap> {
-    let root = client_data_candidates().find(|dir| dir.join("package.ini").is_file())?;
+    let (root_dir, package_ini_name) = resolve_world_package_ini(client_data_candidates())?;
     let vfs = Vfs::init(VfsConfig {
-        root_dir: root,
-        package_ini_name: "package.ini".into(),
+        root_dir,
+        package_ini_name,
         find_mode: FindFileMode::PakFirst,
     })
     .ok()?;
@@ -423,4 +447,94 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err(err);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct TempDirGuard {
+        path: PathBuf,
+    }
+
+    impl TempDirGuard {
+        fn new(label: &str) -> Self {
+            static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir()
+                .join(format!("jx2_screens_{label}_{}_{id}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).expect("create temp test dir");
+            Self { path }
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    #[test]
+    fn resolve_world_package_ini_accepts_data_dir_parent_and_prefers_eopivip() {
+        let temp_root = TempDirGuard::new("prefer_eopivip");
+        let data_dir = temp_root.path.join("data");
+        fs::create_dir_all(&data_dir).expect("create data dir");
+        fs::write(temp_root.path.join("package.ini"), "[Package]\n").expect("write package.ini");
+        fs::write(temp_root.path.join("EopiVip.ini"), "[Package]\n").expect("write EopiVip.ini");
+
+        let resolved = resolve_world_package_ini([data_dir]);
+        assert_eq!(
+            resolved,
+            Some((temp_root.path.clone(), "EopiVip.ini".to_string()))
+        );
+    }
+
+    #[test]
+    fn resolve_world_package_ini_falls_back_to_package_ini_when_eopivip_absent() {
+        let temp_root = TempDirGuard::new("fallback_package_ini");
+        fs::write(temp_root.path.join("package.ini"), "[Package]\n").expect("write package.ini");
+
+        assert_eq!(
+            resolve_world_package_ini([temp_root.path.clone()]),
+            Some((temp_root.path.clone(), "package.ini".to_string()))
+        );
+
+        let empty_dir = TempDirGuard::new("empty_dir");
+        assert_eq!(resolve_world_package_ini([empty_dir.path.clone()]), None);
+    }
+
+    #[test]
+    fn load_world_bootstrap_from_real_client_mounts_shiina_and_settings_when_present() {
+        let data_dir = PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original\data");
+        if !data_dir.is_dir() {
+            return;
+        }
+
+        let (root_dir, package_ini_name) =
+            resolve_world_package_ini([data_dir]).expect("resolve real client package ini");
+        let vfs = Vfs::init(VfsConfig {
+            root_dir,
+            package_ini_name,
+            find_mode: FindFileMode::PakFirst,
+        })
+        .expect("initialize VFS from real client");
+
+        let names: Vec<String> = vfs
+            .package_names()
+            .into_iter()
+            .map(|name| name.to_ascii_lowercase())
+            .collect();
+        assert!(
+            names.iter().any(|name| name == "shiina.pak"),
+            "expected shiina.pak in mounted packages, got {names:?}"
+        );
+        assert!(
+            names.iter().any(|name| name == "settings.pak"),
+            "expected settings.pak in mounted packages, got {names:?}"
+        );
+        assert!(ItemAttributeTables::from_vfs(&vfs).is_ok());
+    }
 }
