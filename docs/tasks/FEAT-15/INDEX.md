@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 83 | 82 | 0 | 1 |
+| 92 | 82 | 0 | 10 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -78,8 +78,8 @@
 | [TASK-15-24-01](Task-15-24-01.md) | Wire archive-backed UI layouts and images into ScreenHost | [x] Completed | [TASK-15-24](Task-15-24.md), [TASK-15-23-03](Task-15-23-03.md) |
 | [TASK-15-24-02](Task-15-24-02.md) | Skin Login, Role Select, Create Role, System Menu, and Options with legacy ui.pak layouts | [x] Completed | [TASK-15-24-01](Task-15-24-01.md) |
 | [TASK-15-24-03](Task-15-24-03.md) | Skin F3 Equipment, F4 Inventory, F5 Skills, and QuickBar with legacy ui.pak layouts and .spr icons | [x] Completed | [TASK-15-24-01](Task-15-24-01.md) |
-| [TASK-15-24-04](Task-15-24-04.md) | Skin Minimap, Regional/World Map, and F11 Quest Log with legacy ui.pak layouts | [x] Completed | [TASK-15-24-01](Task-15-24-01.md) |
-| [TASK-15-24-05](Task-15-24-05.md) | Skin Multichannel Chat, Party HUD/Manage, and Guild panels with legacy ui.pak layouts | [x] Completed | [TASK-15-24-01](Task-15-24-01.md) |
+| [TASK-15-24-04](Task-15-24-04.md) | Skin Minimap, Regional/World Map, and F11 Quest Log with legacy ui.pak layouts | [x] Completed (remediation open: Task-15-24-15..18) | [TASK-15-24-01](Task-15-24-01.md) |
+| [TASK-15-24-05](Task-15-24-05.md) | Skin Multichannel Chat, Party HUD/Manage, and Guild panels with legacy ui.pak layouts | [x] Completed (remediation open: Task-15-24-19..23) | [TASK-15-24-01](Task-15-24-01.md) |
 | [TASK-15-24-06](Task-15-24-06.md) | Skin Trade, Stall, Storage, and Merchant Shop panels with legacy ui.pak layouts and item icons | [x] Completed | [TASK-15-24-01](Task-15-24-01.md), [TASK-15-24-03](Task-15-24-03.md) |
 | [TASK-15-24-07](Task-15-24-07.md) | Update F4-Shop and F4-Storage seam assertions in pak_skin_atlas_tests for legacy economy panels | [x] Completed | [TASK-15-24-06](Task-15-24-06.md) |
 | [TASK-15-24-08](Task-15-24-08.md) | Reparent 0xd869935d Storage children onto ImgMain and promote untyped text widgets | [x] Completed | [TASK-15-24-07](Task-15-24-07.md) |
@@ -89,3 +89,12 @@
 | [TASK-15-24-12](Task-15-24-12.md) | Preserve height overrides across reflow and check hidden ancestors in economy widget helpers | [x] Completed | [TASK-15-24-11](Task-15-24-11.md) |
 | [TASK-15-24-13](Task-15-24-13.md) | Scope Shop ItemBox and legacy skin draw-list assertions to the owning screen/rect | [x] Completed | [TASK-15-24-11](Task-15-24-11.md) |
 | [TASK-15-24-14](Task-15-24-14.md) | Assert Trade Invite decline packet in legacy F4 sort coexistence test | [x] Completed | [TASK-15-24-11](Task-15-24-11.md) |
+| [TASK-15-24-15](Task-15-24-15.md) | Promote untyped TxtTitle to WndText in legacy F11 Quest Log | [ ] Planned | [TASK-15-24-04](Task-15-24-04.md) |
+| [TASK-15-24-16](Task-15-24-16.md) | Hide exact-case BtnFlag config section in legacy Minimap and Regional Map | [ ] Planned | [TASK-15-24-15](Task-15-24-15.md) |
+| [TASK-15-24-17](Task-15-24-17.md) | Promote ListIndex and ListIndex_List to interactive WndList in legacy F11 Quest Log | [ ] Planned | [TASK-15-24-16](Task-15-24-16.md) |
+| [TASK-15-24-18](Task-15-24-18.md) | Scope SCR-06 to SCR-08 sprite assertions to owning screen trees and test pan-arrow isolation | [ ] Planned | [TASK-15-24-17](Task-15-24-17.md) |
+| [TASK-15-24-19](Task-15-24-19.md) | Pin idle frame Up=0 on legacy Party Management action buttons | [ ] Planned | [TASK-15-24-18](Task-15-24-18.md), [TASK-15-24-05](Task-15-24-05.md) |
+| [TASK-15-24-20](Task-15-24-20.md) | Promote untyped Party and Guild headers to WndText and hide Guild placeholders | [ ] Planned | [TASK-15-24-19](Task-15-24-19.md) |
+| [TASK-15-24-21](Task-15-24-21.md) | Sync legacy Party HUD visibility live, gate non-leader loot radios, and check hidden ancestors | [ ] Planned | [TASK-15-24-20](Task-15-24-20.md) |
+| [TASK-15-24-22](Task-15-24-22.md) | Fix Guild cross-tree WidgetId assertion and add legacy Chat, Party, and Guild interaction tests | [ ] Planned | [TASK-15-24-21](Task-15-24-21.md) |
+| [TASK-15-24-23](Task-15-24-23.md) | Polish legacy Chat BtnPinDao and BtnBattleGround chrome and Guild active tab sprite frame | [ ] Planned | [TASK-15-24-22](Task-15-24-22.md) |

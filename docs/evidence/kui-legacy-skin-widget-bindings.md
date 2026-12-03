@@ -756,3 +756,29 @@ Observed directly from `D:\Games\Volam\Client-2021-Offline-Original\data\{shiina
 4. **Modal buttons with `Frame=255`/`202` and no `Up=` key (`shiina.pak`/`ui.pak`), plus placeholder labels:**
    - `0x6c932e86` (`FirstBtn`/`SecondBtn`: `Frame=202`, no `Up=`, no `$Label`), `0x39e0499c`/`0x1aba112e` (`OkBtn`/`CancelBtn`: `Frame=255`, no `Up=`), `0xab7af56a`/`0x248f22a9`/`0x6811a646` (`Confirm`/`Cancel`/`ForceUnlock`/`CancelForceUnlock`: `Frame=255`, no `Up=`), `0xf1f23506` (`BtnOK`/`BtnCancel`: `Frame=255`, no `Up=`). In DawnUI (`frame_for_state` + `PakSpriteSource::frame`), missing `Up` falls back to `Frame`, clamping `255`/`202` to the last (hover/pressed) sprite frame.
    - `0xa64f06af` has `[TxtCountLabel]` (`$Text=Chän:`), `[TxtTotalWeight]` (`$Text=NÆng`), and `[ImgWeight]`; `0xcbdbe826` has `[TxtTotalWeight]` (`$Text=NÆng`) and `[ImgWeight]`; `0xd0f94be0` has `[TxtTotalWeight]` (`$Text=9999`) and `[ImgWeight]`.
+
+
+---
+
+## Addendum 2026-12-03 — Map, Quest, Chat, Party, and Guild Legacy INI Review Evidence
+
+Observed directly from `D:\Games\Volam\Client-2021-Offline-Original\data\{shiina,ui,uimage}.pak` and `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (`SHA-256 = 83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`) (confidence: **observed**):
+
+1. **F11 Quest Log untyped sections (`0x30cd8627`, `0x617a4d01`, `ui.pak`):**
+   - `0x30cd8627[TxtTitle]` (`Left=236, Top=8, Width=95, Height=16, HAlign=1, Font=14, $Text= Trang nhiÖm vô, Color=166,255,202, Disable=1`) omits `._WndType`; `KUiTaskNote` (`0x006f7690`/`0x006f77b0`) binds it as `KWndTextLenT<32>`.
+   - `0x30cd8627[ImgMain]` sets `Moveable=1`. `0x617a4d01[ListIndex]` and `[ListIndex_List]` omit `._WndType` (defaulting to non-interactive `WndWindow`); `KUiTaskNotePageBase` (`0x006f7130`) binds `ListIndex` as `KWndScrollTreeList`.
+2. **Minimap & Regional Map `[btnFlag]` vs `[BtnFlag]` collision (`0xa1b1d57c`, `0x7d4f1e51`, `shiina.pak`/`ui.pak`):**
+   - Both INIs define `[btnFlag]` (`._WndType=WndButton`, right-rail toolbar at `Left=132`/`255, Top=77`) and a second untyped `[BtnFlag]` (`Left=73, Top=129, 14×14, Image=\Spr\Ui3\小地图\小地图－旗帜按钮.spr` `0xc9371d0d`, `FlagImage=\Spr\Ui3\小地图\地图小旗帜.spr`).
+   - Disassembly of `KUiMiniMap::LoadScheme` (`0x006804f0..0x00680835`) confirms `[btnFlag]` (`0x0068061a`, `0x88f4d4`) is a `KWndButton` while `[BtnFlag]` (`0x006807a6..0x006807c3`, `0x88f438` + `"FlagImage"` `0x88f440`) is read only as a config section for the waypoint flag sprite path and is never added as a child widget.
+3. **Party Management idle action buttons & untyped headers (`0xff78f807`, `ui.pak`):**
+   - `BtnBuildTeam`, `BtnInvite`, `BtnApplyJoin`, `BtnKick`, `BtnAppoint`, `BtnRefresh`, `BtnDismiss`, and `BtnLeave` declare `Image=\UImage\第三版\t通用\a按钮\3字按钮_a.spr` (`0x29b0d928`, 3 frames: `0=idle`, `1=down/disabled`, `2=hover`), `Over=1`, `Down=1`, `OverFrame=2`, `Frame=255`, and omit `Up=`.
+   - `TxtTeamMemberListLabel` (`$Text="Danh sách"`), `TxtNearbyPlayerListLabel` (`$Text="Danh sách"`), and `TxtLootType` (`$Text="Cách thức nhặt đồ"`) omit `._WndType=WndText`.
+4. **Guild untyped headers, template placeholders, and tab button flags (`0xf428b83a`, `0x1dd8769d`, `0xc568dd1f`, `ui.pak`):**
+   - `0xf428b83a[MainTitle]` (`$Text="Bang hội"`) and `0xc568dd1f[txtTongLevelTitle]` (`$Text="Đẳng cấp:"`) omit `._WndType=WndText`.
+   - `0x1dd8769d[TxtTongMemberObj_1]` (`$Text="Chờ xử lý 1"`), `0x1dd8769d[TxtTongMemberObj_2]` (`$Text="Chờ xử lý 2"`), `0xc568dd1f[TextGXD]` (dangling `._Parent=AttributePad`, `$PrefixText="Độ cống hiến cá nhân:"`, `$Text="0"`), and `0xc568dd1f[BtnUpdateTitleName]` (`Left=0, Top=0, 15×15`) are static template placeholders.
+   - `0xf428b83a[BtnTongMainPad_0..3]` omit `CheckBox=1` (`Up=0`, `Down=1`), so `set_button_checked` updates `CheckedColor` without switching sprite frame to `Down=1`.
+5. **Chat bottom toolbar chrome (`0x0c294e41`, `shiina.pak`/`ui.pak`):**
+   - `BtnPinDao` (`Left=2, Top=5, 18×18`) declares an empty `Image=` (runtime binds channel label/icon dynamically).
+   - `BtnBattleGround` (`Left=688, Width=23`) overlaps `BtnMotionState_Run` (`Left=680, Width=23`) by 15 px when both are visible.
+6. **Out-of-scope `jx2-text` observation (`0x1dd8769d[BtnTongKick]`, `ui.pak`):**
+   - Raw bytes for `$Label` are `a7 75 e6 69` (TCVN3 `"Đuổi"`). Both `0xA7 0x75` and `0xE6 0x69` are valid GBK byte pairs, so `jx2_text::decode_mixed` (`crates/jx2-text/src/encoding/mixed.rs`) currently misclassifies the 4-byte label as GBK.
