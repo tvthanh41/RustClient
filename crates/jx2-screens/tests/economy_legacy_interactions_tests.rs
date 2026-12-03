@@ -732,12 +732,13 @@ fn legacy_f4_sort_confirm_coexists_with_trade_invite_clone() {
         &mut now_ms,
         &metrics,
     );
-    let _ = wait_for_c2s(
+    wait_for_c2s(
         &mut host,
         &c2s_rx,
         &mut now_ms,
         |pkt| matches!(pkt, ClientPacket::Trade(C2sTradeCmd::ReplyStart(r)) if !r.accept),
-    );
+    )
+    .expect("SecondBtn on Trade Invite (0x6c932e87) must emit TradeReplyStart(accept=false)");
 
     // Open F4 and click SortOutItem -> opens LEGACY_PROMPT_HASH (0x6c932e86), not 0x6c932e87.
     press_key(&mut host, AppKeyCode::F4, &mut now_ms, &metrics);
