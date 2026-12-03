@@ -185,6 +185,7 @@ pub(crate) fn set_widget_edit(
     let Some(id) = screen.tree.find(name) else {
         return;
     };
+    let mut needs_reflow = false;
     if let Some(w) = screen.tree.widget_mut(id) {
         w.class = WndClass::WndEdit;
         w.flags.insert(WidgetFlags::INTERACTIVE);
@@ -197,11 +198,16 @@ pub(crate) fn set_widget_edit(
             w.props.insert("Password", RawValue::text("1"));
         }
         if let Some(h) = min_height {
-            if w.absolute.height < h {
-                w.absolute.height = h;
-                w.props.insert("Height", RawValue::text(h.to_string()));
+            if w.local.height < h || w.absolute.height < h {
+                w.local.height = w.local.height.max(h);
+                w.props
+                    .insert("Height", RawValue::text(w.local.height.to_string()));
+                needs_reflow = true;
             }
         }
+    }
+    if needs_reflow {
+        screen.tree.reflow();
     }
     screen.clear_edit(id);
 }
@@ -210,12 +216,17 @@ pub(crate) fn ensure_text_height(screen: &mut OpenScreen, name: &str, min_height
     let Some(id) = screen.tree.find(name) else {
         return;
     };
+    let mut needs_reflow = false;
     if let Some(w) = screen.tree.widget_mut(id) {
-        if w.absolute.height < min_height {
-            w.absolute.height = min_height;
+        if w.local.height < min_height || w.absolute.height < min_height {
+            w.local.height = w.local.height.max(min_height);
             w.props
-                .insert("Height", RawValue::text(min_height.to_string()));
+                .insert("Height", RawValue::text(w.local.height.to_string()));
+            needs_reflow = true;
         }
+    }
+    if needs_reflow {
+        screen.tree.reflow();
     }
 }
 
@@ -226,9 +237,28 @@ pub(crate) fn widget_hit(screen: &OpenScreen, name: &str, cursor: PointI) -> boo
     let Some(w) = screen.tree.widget(id) else {
         return false;
     };
-    !w.flags.contains(WidgetFlags::HIDDEN)
-        && !w.flags.contains(WidgetFlags::DISABLED)
-        && w.absolute.contains(cursor)
+    if w.flags.contains(WidgetFlags::HIDDEN)
+        || w.flags.contains(WidgetFlags::DISABLED)
+        || !w.absolute.contains(cursor)
+    {
+        return false;
+    }
+    let mut parent = w.parent;
+    let mut guard = 0;
+    while let Some(pid) = parent {
+        let Some(ancestor) = screen.tree.widget(pid) else {
+            return false;
+        };
+        if ancestor.flags.contains(WidgetFlags::HIDDEN) {
+            return false;
+        }
+        parent = ancestor.parent;
+        guard += 1;
+        if guard > 4096 {
+            return false;
+        }
+    }
+    true
 }
 
 const CELL_W: i32 = 48;
@@ -1514,5 +1544,133 @@ pub(crate) fn handle_trade_click(
             TradeAction::SetSilver(ui.offer_copper_draft),
         )),
         TradeButtonKind::Action(action) => Some(TradeClickOutcome::Action(action)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jx2_ui::widgets::MemoryClipboard;
+    use jx2_ui::LayoutLoader;
+
+    const TEST_SCREEN_HASH: u32 = 0x4A58_9912;
+
+    fn open_test_screen(ini: &[u8]) -> DawnUiShell {
+        let doc = parse_layout(ini, TEST_SCREEN_HASH);
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![doc]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(TEST_SCREEN_HASH));
+        shell
+    }
+
+    #[test]
+    fn height_overrides_survive_tree_reflow() {
+        let mut shell = open_test_screen(
+            b"\
+[Main]
+._WndType=WndWindow
+Left=10
+Top=20
+Width=200
+Height=100
+
+[EditVal]
+._WndType=WndText
+._Parent=Main
+Left=8
+Top=10
+Width=80
+Height=0
+
+[TxtVal]
+._WndType=WndText
+._Parent=Main
+Left=8
+Top=34
+Width=80
+Height=0
+",
+        );
+        let screen = shell.screens_mut().last_mut().unwrap();
+        let edit_id = screen.tree.find("EditVal").unwrap();
+        let text_id = screen.tree.find("TxtVal").unwrap();
+        assert_eq!(screen.tree.widget(edit_id).unwrap().absolute.height, 0);
+        assert_eq!(screen.tree.widget(text_id).unwrap().absolute.height, 0);
+
+        set_widget_edit(screen, "EditVal", "4", false, Some(14));
+        ensure_text_height(screen, "TxtVal", 14);
+        screen.tree.reflow();
+
+        let edit_w = screen.tree.widget(edit_id).unwrap();
+        assert!(edit_w.local.height >= 14);
+        assert!(edit_w.absolute.height >= 14);
+        assert!(!edit_w.clip.is_empty());
+
+        let text_w = screen.tree.widget(text_id).unwrap();
+        assert!(text_w.local.height >= 14);
+        assert!(text_w.absolute.height >= 14);
+        assert!(!text_w.clip.is_empty());
+    }
+
+    #[test]
+    fn widget_hit_rejects_widget_with_hidden_ancestor() {
+        let mut shell = open_test_screen(
+            b"\
+[Main]
+._WndType=WndWindow
+Left=10
+Top=20
+Width=200
+Height=100
+
+[Group]
+._WndType=WndWindow
+._Parent=Main
+Left=10
+Top=10
+Width=120
+Height=60
+
+[Btn]
+._WndType=WndButton
+._Parent=Group
+Left=5
+Top=5
+Width=50
+Height=20
+",
+        );
+        let screen = shell.screens_mut().last_mut().unwrap();
+        let btn_id = screen.tree.find("Btn").unwrap();
+        let group_id = screen.tree.find("Group").unwrap();
+        let main_id = screen.tree.find("Main").unwrap();
+        let cursor = screen.tree.widget(btn_id).unwrap().absolute.center();
+
+        assert!(widget_hit(screen, "Btn", cursor));
+
+        screen
+            .tree
+            .widget_mut(group_id)
+            .unwrap()
+            .flags
+            .insert(WidgetFlags::HIDDEN);
+        assert!(!widget_hit(screen, "Btn", cursor));
+
+        screen
+            .tree
+            .widget_mut(group_id)
+            .unwrap()
+            .flags
+            .remove(WidgetFlags::HIDDEN);
+        screen
+            .tree
+            .widget_mut(main_id)
+            .unwrap()
+            .flags
+            .insert(WidgetFlags::HIDDEN);
+        assert!(!widget_hit(screen, "Btn", cursor));
     }
 }
