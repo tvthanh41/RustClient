@@ -1,15 +1,224 @@
 use std::sync::Arc;
 
+use crate::minimap::{
+    hide_widget, reparent_unlinked_to_root, set_widget_button, strip_missing_sprites,
+};
 use jx2_app::{TradeError, TradePanelView, TradeStage, TRADE_GRID_HEIGHT, TRADE_GRID_WIDTH};
-use jx2_item::split_copper;
+use jx2_item::{split_copper, ItemCatalog, ItemKey, ItemTemplate, MAX_SILVER_COPPER};
 use jx2_ui::render::append_solid_box;
 use jx2_ui::{
-    parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RectI, UiTextCmd,
-    WidgetFlags, WidgetId,
+    parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RawValue, RectI,
+    SpriteKey, UiQuad, UiTextCmd, WidgetFlags, WidgetId, WndClass,
 };
 
 pub(crate) const TRADE_PANEL_HASH: u32 = 0x4A58_350F;
 pub(crate) const TRADE_INVITE_HASH: u32 = 0x4A58_3510;
+pub const LEGACY_TRADE_PANEL_HASH: u32 = 0x6910_4ac6;
+pub const LEGACY_TRADE_INVITE_HASH: u32 = 0x6c93_2e87;
+
+pub(crate) const fn is_trade_panel_hash(hash: u32) -> bool {
+    matches!(hash, TRADE_PANEL_HASH | LEGACY_TRADE_PANEL_HASH)
+}
+
+pub(crate) const fn is_trade_invite_hash(hash: u32) -> bool {
+    matches!(hash, TRADE_INVITE_HASH | LEGACY_TRADE_INVITE_HASH)
+}
+
+pub(crate) const LEGACY_TRADE_MONEY_EDITS: [&str; 3] =
+    ["SelfMoneyGold", "SelfMoneySilver", "SelfMoneyCoin"];
+
+const LEGACY_TRADE_HIDDEN_YINPIAO: [&str; 6] = [
+    "SelfLowYinpiao",
+    "SelfHighYinpiao",
+    "OtherLowYinpiao",
+    "OtherHighYinpiao",
+    "TextSelfLowYinPiao",
+    "TextSelfHighYinPiao",
+];
+
+/// Resolves an item's `.spr` icon `SpriteKey` from `ItemCatalog`, falling back to `SpriteKey::SOLID`
+/// when unmapped or missing from the mounted PAK archives.
+pub(crate) fn resolve_item_icon_sprite(
+    catalog: Option<&ItemCatalog>,
+    key: ItemKey,
+    mut sprite_exists: impl FnMut(u32) -> bool,
+) -> SpriteKey {
+    let Some(path) = catalog
+        .and_then(|cat| cat.get(key))
+        .and_then(ItemTemplate::resource_path)
+        .filter(|path| !path.is_empty())
+    else {
+        return SpriteKey::SOLID;
+    };
+    let sprite = SpriteKey::from_path_bytes(path, 0);
+    if !sprite_exists(sprite.hash) {
+        return SpriteKey::SOLID;
+    }
+    sprite
+}
+
+/// Computes a grid cell rect inside a legacy `KWndObjectMatrix` bounding rect.
+pub(crate) fn legacy_grid_cell_rect(
+    grid_rect: RectI,
+    panel_clip: RectI,
+    cols: u8,
+    rows: u8,
+    gx: u8,
+    gy: u8,
+) -> (RectI, RectI) {
+    let cols_i = i32::from(cols.max(1));
+    let rows_i = i32::from(rows.max(1));
+    let x0 = grid_rect.x + i32::from(gx) * grid_rect.width / cols_i;
+    let x1 = grid_rect.x + (i32::from(gx) + 1) * grid_rect.width / cols_i;
+    let y0 = grid_rect.y + i32::from(gy) * grid_rect.height / rows_i;
+    let y1 = grid_rect.y + (i32::from(gy) + 1) * grid_rect.height / rows_i;
+    let rect = RectI::new(x0, y0, (x1 - x0).max(1), (y1 - y0).max(1));
+    let scissor = rect.intersect(&panel_clip);
+    (rect, scissor)
+}
+
+pub(crate) fn legacy_grid_cell_at(
+    grid_rect: RectI,
+    cols: u8,
+    rows: u8,
+    cursor: PointI,
+) -> Option<(u8, u8)> {
+    if !grid_rect.contains(cursor) || grid_rect.width <= 0 || grid_rect.height <= 0 {
+        return None;
+    }
+    let gx = ((cursor.x - grid_rect.x) * i32::from(cols) / grid_rect.width)
+        .clamp(0, i32::from(cols) - 1) as u8;
+    let gy = ((cursor.y - grid_rect.y) * i32::from(rows) / grid_rect.height)
+        .clamp(0, i32::from(rows) - 1) as u8;
+    Some((gx, gy))
+}
+
+pub(crate) fn parse_gold_silver_coin_edits(
+    screen: &OpenScreen,
+    gold_name: &str,
+    silver_name: &str,
+    coin_name: &str,
+) -> i32 {
+    let parse_u64 = |name: &str| -> u64 {
+        screen
+            .tree
+            .find(name)
+            .map(|id| screen.edit_value(id))
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(0)
+    };
+    let g = parse_u64(gold_name);
+    let s = parse_u64(silver_name);
+    let c = parse_u64(coin_name);
+    let total = g
+        .saturating_mul(10_000)
+        .saturating_add(s.saturating_mul(100))
+        .saturating_add(c);
+    total.min(MAX_SILVER_COPPER as u64) as i32
+}
+
+pub(crate) fn set_edit_text(screen: &mut OpenScreen, name: &str, value: &str) {
+    let Some(id) = screen.tree.find(name) else {
+        return;
+    };
+    if screen.edit_value(id) == value {
+        return;
+    }
+    screen.set_edit_text(id, value);
+}
+
+pub(crate) fn set_text_prop(screen: &mut OpenScreen, name: &str, value: &str) {
+    let Some(id) = screen.tree.find(name) else {
+        return;
+    };
+    if let Some(w) = screen.tree.widget_mut(id) {
+        w.props.insert("$Text", RawValue::text(value));
+    }
+}
+
+pub(crate) fn set_widget_visible(screen: &mut OpenScreen, name: &str, visible: bool) {
+    let Some(id) = screen.tree.find(name) else {
+        return;
+    };
+    if let Some(w) = screen.tree.widget_mut(id) {
+        if visible {
+            w.flags.remove(WidgetFlags::HIDDEN);
+        } else {
+            w.flags.insert(WidgetFlags::HIDDEN);
+        }
+    }
+}
+
+pub(crate) fn set_widget_enabled(screen: &mut OpenScreen, name: &str, enabled: bool) {
+    let Some(id) = screen.tree.find(name) else {
+        return;
+    };
+    if let Some(w) = screen.tree.widget_mut(id) {
+        if enabled {
+            w.flags.remove(WidgetFlags::DISABLED);
+            w.flags.insert(WidgetFlags::INTERACTIVE);
+        } else {
+            w.flags.insert(WidgetFlags::DISABLED);
+            w.flags.remove(WidgetFlags::INTERACTIVE);
+        }
+    }
+}
+
+pub(crate) fn set_widget_edit(
+    screen: &mut OpenScreen,
+    name: &str,
+    max_len: &str,
+    password: bool,
+    min_height: Option<i32>,
+) {
+    let Some(id) = screen.tree.find(name) else {
+        return;
+    };
+    if let Some(w) = screen.tree.widget_mut(id) {
+        w.class = WndClass::WndEdit;
+        w.flags.insert(WidgetFlags::INTERACTIVE);
+        w.flags.remove(WidgetFlags::DUMMY);
+        w.flags.remove(WidgetFlags::HIDDEN);
+        w.props.insert("Font", RawValue::text("12"));
+        w.props.insert("Color", RawValue::text("255,255,255"));
+        w.props.insert("MaxLen", RawValue::text(max_len));
+        if password {
+            w.props.insert("Password", RawValue::text("1"));
+        }
+        if let Some(h) = min_height {
+            if w.absolute.height < h {
+                w.absolute.height = h;
+                w.props.insert("Height", RawValue::text(h.to_string()));
+            }
+        }
+    }
+    screen.clear_edit(id);
+}
+
+pub(crate) fn ensure_text_height(screen: &mut OpenScreen, name: &str, min_height: i32) {
+    let Some(id) = screen.tree.find(name) else {
+        return;
+    };
+    if let Some(w) = screen.tree.widget_mut(id) {
+        if w.absolute.height < min_height {
+            w.absolute.height = min_height;
+            w.props
+                .insert("Height", RawValue::text(min_height.to_string()));
+        }
+    }
+}
+
+pub(crate) fn widget_hit(screen: &OpenScreen, name: &str, cursor: PointI) -> bool {
+    let Some(id) = screen.tree.find(name) else {
+        return false;
+    };
+    let Some(w) = screen.tree.widget(id) else {
+        return false;
+    };
+    !w.flags.contains(WidgetFlags::HIDDEN)
+        && !w.flags.contains(WidgetFlags::DISABLED)
+        && w.absolute.contains(cursor)
+}
 
 const CELL_W: i32 = 48;
 const CELL_H: i32 = 28;
@@ -78,12 +287,215 @@ pub(crate) fn trade_invite_layout() -> LayoutDoc {
     parse_layout(TRADE_INVITE_INI, TRADE_INVITE_HASH)
 }
 
+/// Normalizes `0x69104ac6` (`KUiTrade`) for legacy PAK skinning.
+pub(crate) fn prepare_legacy_trade_layout(layout: &LayoutDoc) -> LayoutDoc {
+    let mut doc = layout.clone();
+    doc.hash = LEGACY_TRADE_PANEL_HASH;
+    reparent_unlinked_to_root(&mut doc, "Main");
+    for sec in &mut doc.sections {
+        if let Some(max_len) = match &*sec.name {
+            "SelfMoneyGold" => Some("6"),
+            "SelfMoneySilver" | "SelfMoneyCoin" => Some("2"),
+            _ => None,
+        } {
+            sec.class = WndClass::WndEdit;
+            sec.explicit.insert("._WndType", RawValue::text("WndEdit"));
+            sec.explicit.insert("MaxLen", RawValue::text(max_len));
+        }
+    }
+    doc
+}
+
+/// Clones `0x6c932e86` (`提示.ini`) under `LEGACY_TRADE_INVITE_HASH` (`0x6c932e87`) so
+/// `LEGACY_PROMPT_HASH` remains exclusively owned by F4 sort confirmation.
+pub(crate) fn prepare_legacy_trade_invite_layout(layout: &LayoutDoc) -> LayoutDoc {
+    let mut doc = layout.clone();
+    doc.hash = LEGACY_TRADE_INVITE_HASH;
+    reparent_unlinked_to_root(&mut doc, "Main");
+    doc
+}
+
+/// Binds interactive widgets on `0x69104ac6` (`KUiTrade`) and `0x6c932e87` (Trade Invite).
+pub(crate) fn bind_legacy_trade_widgets(
+    screen: &mut OpenScreen,
+    sprite_exists: impl FnMut(u32) -> bool,
+) {
+    if screen.hash == LEGACY_TRADE_PANEL_HASH {
+        if let Some(w) = screen.tree.widget_mut(screen.root) {
+            if w.class == WndClass::WndWindow {
+                w.class = WndClass::WndImage;
+            }
+            w.flags.remove(WidgetFlags::DUMMY);
+        }
+        for dup in ["Main_01", "Main_02", "Main_03"] {
+            if screen.tree.find(dup) != Some(screen.root) {
+                hide_widget(screen, dup);
+            }
+        }
+        set_widget_visible(screen, "ImgBackLockOther", false);
+        set_widget_visible(screen, "ImgbackLockSelf", false);
+        set_widget_edit(screen, "SelfMoneyGold", "6", false, None);
+        set_widget_edit(screen, "SelfMoneySilver", "2", false, None);
+        set_widget_edit(screen, "SelfMoneyCoin", "2", false, None);
+        for hidden in LEGACY_TRADE_HIDDEN_YINPIAO {
+            hide_widget(screen, hidden);
+        }
+        for btn in ["OkBtn", "TradeBtn", "CancelBtn", "BtnClose"] {
+            set_widget_button(screen, btn, None);
+        }
+        set_widget_enabled(screen, "BtnHelp", false);
+        strip_missing_sprites(screen, sprite_exists);
+    } else if screen.hash == LEGACY_TRADE_INVITE_HASH {
+        if let Some(w) = screen.tree.widget_mut(screen.root) {
+            if w.class == WndClass::WndWindow {
+                w.class = WndClass::WndImage;
+            }
+            w.flags.remove(WidgetFlags::DUMMY);
+        }
+        hide_widget(screen, "NpcPic");
+        hide_widget(screen, "ImgHead");
+        set_widget_button(screen, "FirstBtn", None);
+        set_widget_button(screen, "SecondBtn", None);
+        set_text_prop(screen, "FirstBtn", "Accept");
+        set_text_prop(screen, "SecondBtn", "Decline");
+        strip_missing_sprites(screen, sprite_exists);
+    }
+}
+
+/// Syncs dynamic labels, lock overlays, money edits, and button states on legacy Trade screens.
+pub(crate) fn sync_legacy_trade_widgets(
+    screen: &mut OpenScreen,
+    view: &TradePanelView,
+    ui: &mut TradeUiState,
+    self_name: &str,
+) {
+    if screen.hash == LEGACY_TRADE_INVITE_HASH {
+        if let TradeStage::InvitePrompt { requester_name, .. } = &view.stage {
+            let msg = format!("{requester_name} wants to trade");
+            set_text_prop(screen, "Info", &msg);
+        }
+        return;
+    }
+    if screen.hash != LEGACY_TRADE_PANEL_HASH {
+        return;
+    }
+
+    let prev_synced = ui.last_synced_self_silver;
+    ui.sync_from_view(view);
+    if prev_synced != view.self_silver {
+        ui.synced_edit_copper = None;
+    }
+
+    set_widget_visible(screen, "ImgBackLockOther", view.partner_locked);
+    set_widget_visible(screen, "ImgbackLockSelf", view.self_locked);
+
+    let (partner_name, partner_level) = match &view.stage {
+        TradeStage::Active {
+            partner_name,
+            partner_level,
+            ..
+        } => (partner_name.as_str(), *partner_level),
+        _ => ("", 0),
+    };
+    set_text_prop(screen, "SelfName", self_name);
+    set_text_prop(screen, "OtherName", partner_name);
+    set_text_prop(screen, "OtherLevel", &format!("Lv.{partner_level}"));
+
+    let other_denom = split_copper(view.partner_silver);
+    set_text_prop(screen, "OtherMoneyGold", &other_denom.gold.to_string());
+    set_text_prop(screen, "OtherMoneySilver", &other_denom.silver.to_string());
+    set_text_prop(screen, "OtherMoneyCoin", &other_denom.copper.to_string());
+
+    let unlocked = !view.self_locked;
+    for name in LEGACY_TRADE_MONEY_EDITS {
+        set_widget_enabled(screen, name, unlocked);
+    }
+    if view.self_locked {
+        if ui.synced_edit_copper != Some(view.self_silver) {
+            let d = split_copper(view.self_silver);
+            set_edit_text(screen, "SelfMoneyGold", &d.gold.to_string());
+            set_edit_text(screen, "SelfMoneySilver", &d.silver.to_string());
+            set_edit_text(screen, "SelfMoneyCoin", &d.copper.to_string());
+            ui.synced_edit_copper = Some(view.self_silver);
+        }
+    } else if ui.synced_edit_copper.is_none() {
+        let d = split_copper(ui.offer_copper_draft);
+        set_edit_text(screen, "SelfMoneyGold", &d.gold.to_string());
+        set_edit_text(screen, "SelfMoneySilver", &d.silver.to_string());
+        set_edit_text(screen, "SelfMoneyCoin", &d.copper.to_string());
+        ui.synced_edit_copper = Some(ui.offer_copper_draft);
+    } else {
+        ui.offer_copper_draft = parse_gold_silver_coin_edits(
+            screen,
+            "SelfMoneyGold",
+            "SelfMoneySilver",
+            "SelfMoneyCoin",
+        );
+    }
+
+    let can_confirm = view.self_locked
+        && view.partner_locked
+        && !view.self_confirmed
+        && view.confirm_cooldown_remaining_ms == 0;
+    set_widget_enabled(screen, "OkBtn", unlocked);
+    set_widget_enabled(screen, "TradeBtn", can_confirm);
+    set_widget_enabled(screen, "CancelBtn", true);
+    set_widget_enabled(screen, "BtnClose", true);
+
+    let info_text = if let Some(banner) = ui.status_banner.as_deref() {
+        banner.to_owned()
+    } else if view.confirm_cooldown_remaining_ms > 0 {
+        format!(
+            "Confirm available in {}s",
+            view.confirm_cooldown_remaining_ms.div_ceil(1000)
+        )
+    } else if let Some(notice) = view.last_notice.as_ref() {
+        notice.text.clone()
+    } else if view.partner_confirmed {
+        "Partner confirmed".to_owned()
+    } else if view.partner_locked {
+        "Partner locked".to_owned()
+    } else {
+        String::new()
+    };
+    set_text_prop(screen, "InfoText", &info_text);
+}
+
+/// Returns `Some(TradeAction::SetSilver(draft))` when Enter is pressed while a legacy trade
+/// currency edit is focused and the offer is unlocked.
+pub(crate) fn handle_trade_enter_key(
+    shell: &DawnUiShell,
+    view: &TradePanelView,
+    ui: &mut TradeUiState,
+) -> Option<TradeAction> {
+    if view.self_locked {
+        return None;
+    }
+    let screen = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| s.hash == LEGACY_TRADE_PANEL_HASH && shell.accepts_input(s.id))?;
+    let focused = screen.edits().focused()?;
+    let is_money_edit = LEGACY_TRADE_MONEY_EDITS
+        .iter()
+        .any(|name| screen.tree.find(name) == Some(focused));
+    if !is_money_edit {
+        return None;
+    }
+    let draft =
+        parse_gold_silver_coin_edits(screen, "SelfMoneyGold", "SelfMoneySilver", "SelfMoneyCoin");
+    ui.offer_copper_draft = draft;
+    Some(TradeAction::SetSilver(draft))
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct TradeUiState {
     pub offer_copper_draft: i32,
     pub status_banner: Option<String>,
     pub dismissed_screen_hash: Option<u32>,
     last_synced_self_silver: i32,
+    pub synced_edit_copper: Option<i32>,
 }
 
 impl TradeUiState {
@@ -102,6 +514,7 @@ pub(crate) enum TradeAction {
     OfferBagItem,
     GetItem(u8, u8),
     SetSilver(i32),
+    SetSilverThenLock(i32),
     Lock,
     Confirm,
     Cancel,
@@ -357,7 +770,75 @@ fn draw_grid(
     }
 }
 
-/// Draws the incoming trade invitation prompt (`TRADE_INVITE_HASH`).
+fn draw_legacy_trade_grid(
+    part: &mut DrawList,
+    screen: &OpenScreen,
+    grid_name: &str,
+    panel_clip: RectI,
+    items: &[jx2_app::TradeItemEntry],
+    catalog: Option<&ItemCatalog>,
+    sprite_exists: &mut impl FnMut(u32) -> bool,
+) {
+    let Some(grid_id) = screen.tree.find(grid_name) else {
+        return;
+    };
+    let Some(grid_w) = screen.tree.widget(grid_id) else {
+        return;
+    };
+    if grid_w.flags.contains(WidgetFlags::HIDDEN) {
+        return;
+    }
+    let grid_rect = grid_w.absolute;
+    for entry in items {
+        if entry.x >= TRADE_GRID_WIDTH || entry.y >= TRADE_GRID_HEIGHT {
+            continue;
+        }
+        let (rect, scissor) = legacy_grid_cell_rect(
+            grid_rect,
+            panel_clip,
+            TRADE_GRID_WIDTH,
+            TRADE_GRID_HEIGHT,
+            entry.x,
+            entry.y,
+        );
+        if scissor.is_empty() {
+            continue;
+        }
+        let sprite = resolve_item_icon_sprite(catalog, entry.item.key, &mut *sprite_exists);
+        if sprite != SpriteKey::SOLID {
+            part.items.push(DrawItem::Quad(UiQuad {
+                widget: grid_id,
+                key: sprite,
+                dst: rect,
+                tint: [255, 255, 255, 255],
+                scissor,
+                stretch: true,
+                src: None,
+            }));
+            part.stats.quads += 1;
+        } else {
+            append_solid_box(
+                part,
+                grid_id,
+                rect,
+                [44, 62, 86, 220],
+                [128, 160, 200, 255],
+                scissor,
+            );
+            let label = format!("#{}", entry.item.key.particular);
+            push_text(
+                part,
+                grid_id,
+                Arc::from(label.as_str()),
+                [235, 240, 248],
+                rect,
+                scissor,
+            );
+        }
+    }
+}
+
+/// Draws the incoming trade invitation prompt (`TRADE_INVITE_HASH` or `LEGACY_TRADE_INVITE_HASH`).
 pub(crate) fn draw_trade_invite_overlay(
     screen: &OpenScreen,
     part: &mut DrawList,
@@ -377,6 +858,30 @@ pub(crate) fn draw_trade_invite_overlay(
         .intersect(&root.clip)
         .intersect(&viewport_rect);
     if panel_clip.is_empty() {
+        return;
+    }
+
+    if screen.hash == LEGACY_TRADE_INVITE_HASH {
+        if let Some(banner) = ui.status_banner.as_deref() {
+            let (rect, scissor) = clipped_rect(
+                root.absolute,
+                panel_clip,
+                16,
+                (root.absolute.height - 22).max(4),
+                (root.absolute.width - 32).max(1),
+                18,
+            );
+            if !scissor.is_empty() {
+                push_text(
+                    part,
+                    screen.root,
+                    Arc::from(banner),
+                    [255, 140, 120],
+                    rect,
+                    scissor,
+                );
+            }
+        }
         return;
     }
 
@@ -478,13 +983,15 @@ pub(crate) fn draw_trade_invite_overlay(
     }
 }
 
-/// Draws the `KUiTrade` overlay (`TRADE_PANEL_HASH`) strictly from `TradePanelView`.
+/// Draws the `KUiTrade` overlay (`TRADE_PANEL_HASH` or `LEGACY_TRADE_PANEL_HASH`) strictly from `TradePanelView`.
 pub(crate) fn draw_trade_overlay(
     screen: &OpenScreen,
     part: &mut DrawList,
     viewport: (i32, i32),
     view: &TradePanelView,
     ui: &TradeUiState,
+    catalog: Option<&ItemCatalog>,
+    mut sprite_exists: impl FnMut(u32) -> bool,
 ) {
     let Some(root) = screen.tree.widget(screen.root) else {
         return;
@@ -498,6 +1005,56 @@ pub(crate) fn draw_trade_overlay(
         .intersect(&root.clip)
         .intersect(&viewport_rect);
     if panel_clip.is_empty() {
+        return;
+    }
+
+    if screen.hash == LEGACY_TRADE_PANEL_HASH {
+        draw_legacy_trade_grid(
+            part,
+            screen,
+            "OtherItemsBox",
+            panel_clip,
+            &view.partner_items,
+            catalog,
+            &mut sprite_exists,
+        );
+        draw_legacy_trade_grid(
+            part,
+            screen,
+            "SelfItemsBox",
+            panel_clip,
+            &view.self_items,
+            catalog,
+            &mut sprite_exists,
+        );
+        if let Some(banner) = ui.status_banner.as_deref() {
+            let (rect, scissor) = clipped_rect(
+                root.absolute,
+                panel_clip,
+                8,
+                (root.absolute.height - 20).max(4),
+                (root.absolute.width - 16).max(1),
+                16,
+            );
+            if !scissor.is_empty() {
+                append_solid_box(
+                    part,
+                    screen.root,
+                    rect,
+                    [44, 22, 26, 225],
+                    [160, 72, 72, 255],
+                    scissor,
+                );
+                push_text(
+                    part,
+                    screen.root,
+                    Arc::from(banner),
+                    [255, 140, 120],
+                    rect,
+                    scissor,
+                );
+            }
+        }
         return;
     }
 
@@ -710,7 +1267,7 @@ pub(crate) fn draw_trade_overlay(
     }
 }
 
-/// Handles a left click on the incoming trade invite prompt (`TRADE_INVITE_HASH`).
+/// Handles a left click on the incoming trade invite prompt (`TRADE_INVITE_HASH` or `LEGACY_TRADE_INVITE_HASH`).
 pub(crate) fn handle_trade_invite_click(
     shell: &DawnUiShell,
     view: &TradePanelView,
@@ -721,7 +1278,7 @@ pub(crate) fn handle_trade_invite_click(
         .iter()
         .rev()
         .find(|s| s.tree.hit_test(cursor).is_some())?;
-    if screen.hash != TRADE_INVITE_HASH || !shell.accepts_input(screen.id) {
+    if !is_trade_invite_hash(screen.hash) || !shell.accepts_input(screen.id) {
         return None;
     }
     let root = screen.tree.widget(screen.root)?;
@@ -729,6 +1286,16 @@ pub(crate) fn handle_trade_invite_click(
         return None;
     }
     if !matches!(view.stage, TradeStage::InvitePrompt { .. }) {
+        return Some(TradeClickOutcome::Consumed);
+    }
+
+    if screen.hash == LEGACY_TRADE_INVITE_HASH {
+        if widget_hit(screen, "FirstBtn", cursor) {
+            return Some(TradeClickOutcome::Action(TradeAction::ReplyInvite(true)));
+        }
+        if widget_hit(screen, "SecondBtn", cursor) {
+            return Some(TradeClickOutcome::Action(TradeAction::ReplyInvite(false)));
+        }
         return Some(TradeClickOutcome::Consumed);
     }
 
@@ -767,7 +1334,8 @@ pub(crate) fn handle_trade_invite_click(
     Some(TradeClickOutcome::Consumed)
 }
 
-/// Handles a left click on `KUiTrade` (`TRADE_PANEL_HASH`), updating draft silver or returning an action.
+/// Handles a left click on `KUiTrade` (`TRADE_PANEL_HASH` or `LEGACY_TRADE_PANEL_HASH`),
+/// updating draft silver or returning an action.
 pub(crate) fn handle_trade_click(
     shell: &DawnUiShell,
     view: &TradePanelView,
@@ -779,7 +1347,7 @@ pub(crate) fn handle_trade_click(
         .iter()
         .rev()
         .find(|s| s.tree.hit_test(cursor).is_some())?;
-    if screen.hash != TRADE_PANEL_HASH || !shell.accepts_input(screen.id) {
+    if !is_trade_panel_hash(screen.hash) || !shell.accepts_input(screen.id) {
         return None;
     }
     let root = screen.tree.widget(screen.root)?;
@@ -798,6 +1366,71 @@ pub(crate) fn handle_trade_click(
     }
 
     ui.sync_from_view(view);
+
+    if screen.hash == LEGACY_TRADE_PANEL_HASH {
+        if !view.self_locked
+            && LEGACY_TRADE_MONEY_EDITS
+                .iter()
+                .any(|name| widget_hit(screen, name, cursor))
+        {
+            return None;
+        }
+        if widget_hit(screen, "CancelBtn", cursor) || widget_hit(screen, "BtnClose", cursor) {
+            return Some(TradeClickOutcome::Action(TradeAction::Cancel));
+        }
+        if widget_hit(screen, "OkBtn", cursor) {
+            if view.self_locked {
+                return Some(TradeClickOutcome::Consumed);
+            }
+            let draft = parse_gold_silver_coin_edits(
+                screen,
+                "SelfMoneyGold",
+                "SelfMoneySilver",
+                "SelfMoneyCoin",
+            );
+            ui.offer_copper_draft = draft;
+            if draft != view.self_silver {
+                return Some(TradeClickOutcome::Action(TradeAction::SetSilverThenLock(
+                    draft,
+                )));
+            }
+            return Some(TradeClickOutcome::Action(TradeAction::Lock));
+        }
+        if widget_hit(screen, "TradeBtn", cursor) {
+            let can_confirm = view.self_locked
+                && view.partner_locked
+                && !view.self_confirmed
+                && view.confirm_cooldown_remaining_ms == 0;
+            if can_confirm {
+                return Some(TradeClickOutcome::Action(TradeAction::Confirm));
+            }
+            return Some(TradeClickOutcome::Consumed);
+        }
+        if !view.self_locked {
+            if let Some(grid_id) = screen.tree.find("SelfItemsBox") {
+                if let Some(grid_w) = screen.tree.widget(grid_id) {
+                    if !grid_w.flags.contains(WidgetFlags::HIDDEN)
+                        && grid_w.absolute.contains(cursor)
+                    {
+                        if let Some((gx, gy)) = legacy_grid_cell_at(
+                            grid_w.absolute,
+                            TRADE_GRID_WIDTH,
+                            TRADE_GRID_HEIGHT,
+                            cursor,
+                        ) {
+                            if view.self_items.iter().any(|e| e.x == gx && e.y == gy) {
+                                return Some(TradeClickOutcome::Action(TradeAction::GetItem(
+                                    gx, gy,
+                                )));
+                            }
+                            return Some(TradeClickOutcome::Action(TradeAction::OfferBagItem));
+                        }
+                    }
+                }
+            }
+        }
+        return Some(TradeClickOutcome::Consumed);
+    }
 
     if !view.self_locked {
         for entry in &view.self_items {

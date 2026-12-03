@@ -1,13 +1,20 @@
 use std::sync::Arc;
 
+use crate::host::trade::{
+    ensure_text_height, legacy_grid_cell_at, legacy_grid_cell_rect, resolve_item_icon_sprite,
+    set_edit_text, set_text_prop, set_widget_edit, set_widget_enabled, widget_hit,
+};
+use crate::minimap::{
+    hide_widget, reparent_unlinked_to_root, set_widget_button, strip_missing_sprites,
+};
 use jx2_app::{
     MerchantShopView, ShopError, ShopRepairMode, SHOP_MAX_BUY_COUNT, SHOP_MIN_BUY_COUNT,
 };
-use jx2_item::split_copper;
+use jx2_item::{split_copper, ItemCatalog, ItemKey};
 use jx2_ui::render::append_solid_box;
 use jx2_ui::{
-    parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RectI, UiTextCmd,
-    WidgetId,
+    parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RawValue, RectI,
+    SpriteKey, UiQuad, UiTextCmd, WidgetFlags, WidgetId, WndClass,
 };
 
 use crate::role_select::{panel_clip_rect, prepend_panel_background};
@@ -19,6 +26,30 @@ pub(crate) const SHOP_PANEL_HASH: u32 = 0x4A58_3520;
 pub(crate) const SHOP_BUY_MODAL_HASH: u32 = 0x4A58_3521;
 pub(crate) const SHOP_SELL_MODAL_HASH: u32 = 0x4A58_3522;
 pub(crate) const SHOP_REPAIR_MODAL_HASH: u32 = 0x4A58_3523;
+
+pub const LEGACY_SHOP_PANEL_HASH: u32 = 0x8bff_ef9a;
+pub const LEGACY_SHOP_BUY_MODAL_HASH: u32 = 0xcbdb_e826;
+pub const LEGACY_SHOP_SELL_MODAL_HASH: u32 = 0xd0f9_4be0;
+pub const LEGACY_SHOP_REPAIR_MODAL_HASH: u32 = 0xf1f2_3506;
+
+const LEGACY_SHOP_GRID_COLS: u8 = 5;
+const LEGACY_SHOP_GRID_ROWS: u8 = 7;
+
+pub(crate) const fn is_shop_panel_hash(hash: u32) -> bool {
+    matches!(hash, SHOP_PANEL_HASH | LEGACY_SHOP_PANEL_HASH)
+}
+
+pub(crate) const fn is_shop_buy_modal_hash(hash: u32) -> bool {
+    matches!(hash, SHOP_BUY_MODAL_HASH | LEGACY_SHOP_BUY_MODAL_HASH)
+}
+
+pub(crate) const fn is_shop_sell_modal_hash(hash: u32) -> bool {
+    matches!(hash, SHOP_SELL_MODAL_HASH | LEGACY_SHOP_SELL_MODAL_HASH)
+}
+
+pub(crate) const fn is_shop_repair_modal_hash(hash: u32) -> bool {
+    matches!(hash, SHOP_REPAIR_MODAL_HASH | LEGACY_SHOP_REPAIR_MODAL_HASH)
+}
 
 const GRID_COLS: usize = 2;
 const GRID_ROWS: usize = 6;
@@ -124,6 +155,207 @@ pub(crate) fn shop_sell_modal_layout() -> LayoutDoc {
 /// Builds the layout document for `KUiTradeConfirmRepair` (`SHOP_REPAIR_MODAL_HASH`).
 pub(crate) fn shop_repair_modal_layout() -> LayoutDoc {
     parse_layout(SHOP_REPAIR_MODAL_INI, SHOP_REPAIR_MODAL_HASH)
+}
+
+/// Normalizes `0x8bffef9a` (`KUiShop`) for legacy PAK skinning.
+pub(crate) fn prepare_legacy_shop_layout(layout: &LayoutDoc) -> LayoutDoc {
+    let mut doc = layout.clone();
+    doc.hash = LEGACY_SHOP_PANEL_HASH;
+    reparent_unlinked_to_root(&mut doc, "Main");
+    doc
+}
+
+/// Normalizes `0xcbdbe826` (`KUiTradeConfirmBuy`) for legacy PAK skinning.
+pub(crate) fn prepare_legacy_shop_buy_modal_layout(layout: &LayoutDoc) -> LayoutDoc {
+    let mut doc = layout.clone();
+    doc.hash = LEGACY_SHOP_BUY_MODAL_HASH;
+    reparent_unlinked_to_root(&mut doc, "ImgMain");
+    for sec in &mut doc.sections {
+        if sec.name.eq_ignore_ascii_case("EditCount") {
+            sec.class = WndClass::WndEdit;
+            sec.explicit.insert("._WndType", RawValue::text("WndEdit"));
+            sec.explicit.insert("MaxLen", RawValue::text("4"));
+            sec.explicit.insert("Height", RawValue::text("14"));
+        } else if matches!(&*sec.name, "TxtGold" | "TxtSilver" | "TxtCoin") {
+            sec.explicit.insert("Height", RawValue::text("14"));
+        }
+    }
+    doc
+}
+
+/// Normalizes `0xd0f94be0` (`KUiTradeConfirmSell`) for legacy PAK skinning.
+pub(crate) fn prepare_legacy_shop_sell_modal_layout(layout: &LayoutDoc) -> LayoutDoc {
+    let mut doc = layout.clone();
+    doc.hash = LEGACY_SHOP_SELL_MODAL_HASH;
+    reparent_unlinked_to_root(&mut doc, "ImgMain");
+    let root_idx = doc.root;
+    for (idx, sec) in doc.sections.iter_mut().enumerate() {
+        if sec.name.eq_ignore_ascii_case("TxtTotalPrice") {
+            if let Some(r) = root_idx {
+                if idx != r {
+                    sec.parent_index = Some(r);
+                    sec.implicit_parent = false;
+                }
+            }
+        }
+        if matches!(&*sec.name, "TxtGold" | "TxtSilver" | "TxtCoin") {
+            sec.explicit.insert("Height", RawValue::text("14"));
+        }
+    }
+    doc
+}
+
+/// Normalizes `0xf1f23506` (`KUiTradeConfirmRepair`) for legacy PAK skinning.
+pub(crate) fn prepare_legacy_shop_repair_modal_layout(layout: &LayoutDoc) -> LayoutDoc {
+    let mut doc = layout.clone();
+    doc.hash = LEGACY_SHOP_REPAIR_MODAL_HASH;
+    reparent_unlinked_to_root(&mut doc, "ImgMain");
+    doc
+}
+
+/// Binds interactive widgets on all 4 legacy Merchant Shop screens and strips missing sprites.
+pub(crate) fn bind_legacy_shop_widgets(
+    screen: &mut OpenScreen,
+    sprite_exists: impl FnMut(u32) -> bool,
+) {
+    match screen.hash {
+        LEGACY_SHOP_PANEL_HASH => {
+            if let Some(w) = screen.tree.widget_mut(screen.root) {
+                if w.class == WndClass::WndWindow {
+                    w.class = WndClass::WndImage;
+                }
+                w.flags.remove(WidgetFlags::DUMMY);
+            }
+            for btn in [
+                "CloseBtn",
+                "PrePageBtn",
+                "NextPageBtn",
+                "BuyBtn",
+                "SellBtn",
+                "RepairBtn",
+            ] {
+                set_widget_button(screen, btn, None);
+            }
+            set_widget_enabled(screen, "JudgeBtn", false);
+            set_widget_enabled(screen, "BtnHelp", false);
+            strip_missing_sprites(screen, sprite_exists);
+        }
+        LEGACY_SHOP_BUY_MODAL_HASH => {
+            if let Some(w) = screen.tree.widget_mut(screen.root) {
+                if w.class == WndClass::WndWindow {
+                    w.class = WndClass::WndImage;
+                }
+                w.flags.remove(WidgetFlags::DUMMY);
+            }
+            set_widget_edit(screen, "EditCount", "4", false, Some(14));
+            for field in ["TxtGold", "TxtSilver", "TxtCoin"] {
+                ensure_text_height(screen, field, 14);
+            }
+            hide_widget(screen, "TxtMoneySY");
+            hide_widget(screen, "ImgMoneySY");
+            for btn in ["BtnIncrease", "BtnDecrease", "BtnOK", "BtnCancel"] {
+                set_widget_button(screen, btn, None);
+            }
+            strip_missing_sprites(screen, sprite_exists);
+        }
+        LEGACY_SHOP_SELL_MODAL_HASH => {
+            if let Some(w) = screen.tree.widget_mut(screen.root) {
+                if w.class == WndClass::WndWindow {
+                    w.class = WndClass::WndImage;
+                }
+                w.flags.remove(WidgetFlags::DUMMY);
+            }
+            hide_widget(screen, "TxtTotalPrice");
+            set_widget_enabled(screen, "BtnIncrease", false);
+            set_widget_enabled(screen, "BtnDecrease", false);
+            for field in ["TxtGold", "TxtSilver", "TxtCoin"] {
+                ensure_text_height(screen, field, 14);
+            }
+            for btn in ["BtnOK", "BtnCancel"] {
+                set_widget_button(screen, btn, None);
+            }
+            strip_missing_sprites(screen, sprite_exists);
+        }
+        LEGACY_SHOP_REPAIR_MODAL_HASH => {
+            if let Some(w) = screen.tree.widget_mut(screen.root) {
+                if w.class == WndClass::WndWindow {
+                    w.class = WndClass::WndImage;
+                }
+                w.flags.remove(WidgetFlags::DUMMY);
+            }
+            for btn in ["BtnOK", "BtnCancel"] {
+                set_widget_button(screen, btn, None);
+            }
+            strip_missing_sprites(screen, sprite_exists);
+        }
+        _ => {}
+    }
+}
+
+/// Syncs dynamic labels and quantity inputs on legacy Merchant Shop screens.
+pub(crate) fn sync_legacy_shop_widgets(
+    shell: &mut DawnUiShell,
+    view: &MerchantShopView,
+    ui: &mut ShopUiState,
+) {
+    for screen in shell.screens_mut() {
+        match screen.hash {
+            LEGACY_SHOP_PANEL_HASH => {
+                set_text_prop(
+                    screen,
+                    "TxtPageIndex",
+                    &format!("{}/{}", view.active_page + 1, view.page_count.max(1)),
+                );
+                set_text_prop(screen, "TxtCess", &format!("{}%", view.price_rate));
+                set_widget_enabled(screen, "PrePageBtn", view.active_page > 0);
+                set_widget_enabled(
+                    screen,
+                    "NextPageBtn",
+                    view.page_count > 0 && view.active_page + 1 < view.page_count,
+                );
+            }
+            LEGACY_SHOP_BUY_MODAL_HASH => {
+                if let Some(buy) = ui.pending_buy.as_mut() {
+                    if let Some(edit_id) = screen.tree.find("EditCount") {
+                        let focused = screen.edits().focused() == Some(edit_id);
+                        if focused {
+                            if let Ok(parsed) = screen.edit_value(edit_id).trim().parse::<u16>() {
+                                buy.count = parsed.clamp(SHOP_MIN_BUY_COUNT, SHOP_MAX_BUY_COUNT);
+                            }
+                        } else {
+                            set_edit_text(screen, "EditCount", &buy.count.to_string());
+                        }
+                    }
+                    set_text_prop(screen, "TxtName", &buy.name);
+                    let total =
+                        u64::from(buy.unit_price_copper).saturating_mul(u64::from(buy.count));
+                    let total_i32 = i32::try_from(total).unwrap_or(i32::MAX);
+                    let d = split_copper(total_i32);
+                    set_text_prop(screen, "TxtGold", &d.gold.to_string());
+                    set_text_prop(screen, "TxtSilver", &d.silver.to_string());
+                    set_text_prop(screen, "TxtCoin", &d.copper.to_string());
+                }
+            }
+            LEGACY_SHOP_SELL_MODAL_HASH => {
+                if let Some(sell) = ui.pending_sell.as_ref() {
+                    set_text_prop(screen, "TxtName", &sell.name);
+                    set_text_prop(screen, "EditCount", &sell.stack_count.to_string());
+                    set_text_prop(screen, "TxtGold", "0");
+                    set_text_prop(screen, "TxtSilver", "0");
+                    set_text_prop(screen, "TxtCoin", "0");
+                }
+            }
+            LEGACY_SHOP_REPAIR_MODAL_HASH => {
+                if let Some(repair) = ui.pending_repair.as_ref() {
+                    set_text_prop(screen, "TxtName", &repair.name);
+                    set_text_prop(screen, "TxtPriceGold", "0");
+                    set_text_prop(screen, "TxtPriceSilver", "0");
+                    set_text_prop(screen, "TxtPriceCopper", "0");
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -483,13 +715,118 @@ fn draw_button_list(part: &mut DrawList, widget: WidgetId, buttons: &[ShopButton
     }
 }
 
+fn draw_legacy_shop_grid(
+    part: &mut DrawList,
+    screen: &OpenScreen,
+    panel_clip: RectI,
+    view: &MerchantShopView,
+    catalog: Option<&ItemCatalog>,
+    sprite_exists: &mut impl FnMut(u32) -> bool,
+) {
+    let Some(grid_id) = screen.tree.find("ItemBox") else {
+        return;
+    };
+    let Some(grid_w) = screen.tree.widget(grid_id) else {
+        return;
+    };
+    if grid_w.flags.contains(WidgetFlags::HIDDEN) {
+        return;
+    }
+    let grid_rect = grid_w.absolute;
+    let max_slots = usize::from(LEGACY_SHOP_GRID_COLS) * usize::from(LEGACY_SHOP_GRID_ROWS);
+    for (idx, entry) in view.page_items.iter().take(max_slots).enumerate() {
+        let col = (idx % usize::from(LEGACY_SHOP_GRID_COLS)) as u8;
+        let row = (idx / usize::from(LEGACY_SHOP_GRID_COLS)) as u8;
+        let (rect, scissor) = legacy_grid_cell_rect(
+            grid_rect,
+            panel_clip,
+            LEGACY_SHOP_GRID_COLS,
+            LEGACY_SHOP_GRID_ROWS,
+            col,
+            row,
+        );
+        if scissor.is_empty() {
+            continue;
+        }
+        let key = ItemKey {
+            genre: entry.genre,
+            detail: entry.detail,
+            particular: entry.particular,
+        };
+        let sprite = resolve_item_icon_sprite(catalog, key, &mut *sprite_exists);
+        if sprite != SpriteKey::SOLID {
+            let tint = if entry.coin_guarded {
+                [160, 120, 120, 220]
+            } else {
+                [255, 255, 255, 255]
+            };
+            part.items.push(DrawItem::Quad(UiQuad {
+                widget: grid_id,
+                key: sprite,
+                dst: rect,
+                tint,
+                scissor,
+                stretch: true,
+                src: None,
+            }));
+            part.stats.quads += 1;
+        } else {
+            let (bg, border) = if entry.coin_guarded {
+                ([44, 30, 34, 225], [148, 86, 92, 230])
+            } else {
+                ([38, 50, 72, 220], [136, 164, 202, 255])
+            };
+            append_solid_box(part, grid_id, rect, bg, border, scissor);
+            let label = format!("#{}", entry.goods_id);
+            push_text(
+                part,
+                grid_id,
+                Arc::from(label.as_str()),
+                [236, 240, 248],
+                rect,
+                scissor,
+            );
+        }
+    }
+}
+
 pub(crate) fn draw_shop_overlay(
     screen: &OpenScreen,
     part: &mut DrawList,
     viewport: (i32, i32),
     view: &MerchantShopView,
     ui: &ShopUiState,
+    catalog: Option<&ItemCatalog>,
+    mut sprite_exists: impl FnMut(u32) -> bool,
 ) {
+    if screen.hash == LEGACY_SHOP_PANEL_HASH {
+        let Some((root, panel_clip)) = panel_clip_rect(screen, viewport) else {
+            return;
+        };
+        draw_legacy_shop_grid(part, screen, panel_clip, view, catalog, &mut sprite_exists);
+        if let Some(status) = ui.status_banner.as_deref() {
+            let (rect, scissor) = clipped_rect(
+                root,
+                panel_clip,
+                8,
+                (root.height - 20).max(4),
+                (root.width - 16).max(1),
+                16,
+            );
+            if !scissor.is_empty() {
+                push_text(
+                    part,
+                    screen.root,
+                    Arc::from(status),
+                    [255, 148, 148],
+                    rect,
+                    scissor,
+                );
+            }
+        }
+        return;
+    }
+
     let Some((root, panel_clip)) = prepend_panel_background(
         screen,
         part,
@@ -631,6 +968,33 @@ pub(crate) fn draw_buy_modal_overlay(
     view: &MerchantShopView,
     ui: &ShopUiState,
 ) {
+    if screen.hash == LEGACY_SHOP_BUY_MODAL_HASH {
+        let Some((root, panel_clip)) = panel_clip_rect(screen, viewport) else {
+            return;
+        };
+        if let Some(err) = ui.modal_status_banner.as_deref() {
+            let (rect, scissor) = clipped_rect(
+                root,
+                panel_clip,
+                4,
+                (root.height - 16).max(2),
+                (root.width - 8).max(1),
+                14,
+            );
+            if !scissor.is_empty() {
+                push_text(
+                    part,
+                    screen.root,
+                    Arc::from(err),
+                    [255, 148, 148],
+                    rect,
+                    scissor,
+                );
+            }
+        }
+        return;
+    }
+
     let Some((root, panel_clip)) =
         prepend_panel_background(screen, part, viewport, MODAL_FILL, MODAL_BORDER)
     else {
@@ -707,6 +1071,33 @@ pub(crate) fn draw_sell_modal_overlay(
     viewport: (i32, i32),
     ui: &ShopUiState,
 ) {
+    if screen.hash == LEGACY_SHOP_SELL_MODAL_HASH {
+        let Some((root, panel_clip)) = panel_clip_rect(screen, viewport) else {
+            return;
+        };
+        if let Some(err) = ui.modal_status_banner.as_deref() {
+            let (rect, scissor) = clipped_rect(
+                root,
+                panel_clip,
+                4,
+                (root.height - 16).max(2),
+                (root.width - 8).max(1),
+                14,
+            );
+            if !scissor.is_empty() {
+                push_text(
+                    part,
+                    screen.root,
+                    Arc::from(err),
+                    [255, 148, 148],
+                    rect,
+                    scissor,
+                );
+            }
+        }
+        return;
+    }
+
     let Some((root, panel_clip)) =
         prepend_panel_background(screen, part, viewport, MODAL_FILL, MODAL_BORDER)
     else {
@@ -762,6 +1153,33 @@ pub(crate) fn draw_repair_modal_overlay(
     viewport: (i32, i32),
     ui: &ShopUiState,
 ) {
+    if screen.hash == LEGACY_SHOP_REPAIR_MODAL_HASH {
+        let Some((root, panel_clip)) = panel_clip_rect(screen, viewport) else {
+            return;
+        };
+        if let Some(err) = ui.modal_status_banner.as_deref() {
+            let (rect, scissor) = clipped_rect(
+                root,
+                panel_clip,
+                4,
+                (root.height - 16).max(2),
+                (root.width - 8).max(1),
+                14,
+            );
+            if !scissor.is_empty() {
+                push_text(
+                    part,
+                    screen.root,
+                    Arc::from(err),
+                    [255, 148, 148],
+                    rect,
+                    scissor,
+                );
+            }
+        }
+        return;
+    }
+
     let Some((root, panel_clip)) =
         prepend_panel_background(screen, part, viewport, MODAL_FILL, MODAL_BORDER)
     else {
@@ -811,13 +1229,17 @@ pub(crate) fn draw_repair_modal_overlay(
     }
 }
 
-fn topmost_screen_with_hash(shell: &DawnUiShell, cursor: PointI, hash: u32) -> Option<&OpenScreen> {
+fn topmost_screen_matching(
+    shell: &DawnUiShell,
+    cursor: PointI,
+    pred: impl Fn(u32) -> bool,
+) -> Option<&OpenScreen> {
     for screen in shell.screens().iter().rev() {
         if !shell.accepts_input(screen.id) {
             break;
         }
         if screen.tree.hit_test(cursor).is_some() {
-            return (screen.hash == hash).then_some(screen);
+            return pred(screen.hash).then_some(screen);
         }
     }
     None
@@ -828,7 +1250,22 @@ pub(crate) fn shop_cell_at(
     cursor: PointI,
     item_count: usize,
 ) -> Option<usize> {
-    let screen = topmost_screen_with_hash(shell, cursor, SHOP_PANEL_HASH)?;
+    let screen = topmost_screen_matching(shell, cursor, is_shop_panel_hash)?;
+    if screen.hash == LEGACY_SHOP_PANEL_HASH {
+        let grid_id = screen.tree.find("ItemBox")?;
+        let grid_w = screen.tree.widget(grid_id)?;
+        if grid_w.flags.contains(WidgetFlags::HIDDEN) {
+            return None;
+        }
+        let (col, row) = legacy_grid_cell_at(
+            grid_w.absolute,
+            LEGACY_SHOP_GRID_COLS,
+            LEGACY_SHOP_GRID_ROWS,
+            cursor,
+        )?;
+        let idx = usize::from(row) * usize::from(LEGACY_SHOP_GRID_COLS) + usize::from(col);
+        return (idx < item_count).then_some(idx);
+    }
     let (root, panel_clip) = panel_clip_rect(screen, shell.viewport())?;
     let slots = item_count.min(GRID_COLS * GRID_ROWS);
     for slot_idx in 0..slots {
@@ -852,12 +1289,51 @@ pub(crate) fn handle_shop_click(
         .screens()
         .iter()
         .rev()
-        .find(|s| s.hash == SHOP_BUY_MODAL_HASH)
+        .find(|s| is_shop_buy_modal_hash(s.hash))
     {
         if shell.accepts_input(modal.id) {
             let (root, panel_clip) = panel_clip_rect(modal, viewport)?;
             if !panel_clip.contains(cursor) {
                 return None;
+            }
+            if modal.hash == LEGACY_SHOP_BUY_MODAL_HASH {
+                if widget_hit(modal, "EditCount", cursor) {
+                    return None;
+                }
+                if widget_hit(modal, "BtnCancel", cursor) {
+                    return Some(ShopClickOutcome::CancelBuyModal);
+                }
+                if widget_hit(modal, "BtnIncrease", cursor) {
+                    if let Some(buy) = ui.pending_buy.as_mut() {
+                        buy.count = buy
+                            .count
+                            .saturating_add(1)
+                            .clamp(SHOP_MIN_BUY_COUNT, SHOP_MAX_BUY_COUNT);
+                        ui.modal_status_banner = None;
+                    }
+                    return Some(ShopClickOutcome::Consumed);
+                }
+                if widget_hit(modal, "BtnDecrease", cursor) {
+                    if let Some(buy) = ui.pending_buy.as_mut() {
+                        buy.count = buy
+                            .count
+                            .saturating_sub(1)
+                            .clamp(SHOP_MIN_BUY_COUNT, SHOP_MAX_BUY_COUNT);
+                        ui.modal_status_banner = None;
+                    }
+                    return Some(ShopClickOutcome::Consumed);
+                }
+                if widget_hit(modal, "BtnOK", cursor) {
+                    if let Some(buy) = ui.pending_buy.as_mut() {
+                        if let Some(id) = modal.tree.find("EditCount") {
+                            if let Ok(parsed) = modal.edit_value(id).trim().parse::<u16>() {
+                                buy.count = parsed.clamp(SHOP_MIN_BUY_COUNT, SHOP_MAX_BUY_COUNT);
+                            }
+                        }
+                    }
+                    return Some(ShopClickOutcome::ConfirmBuy);
+                }
+                return Some(ShopClickOutcome::Consumed);
             }
             for btn in buy_modal_buttons(root, panel_clip) {
                 if btn.scissor.contains(cursor) {
@@ -895,12 +1371,21 @@ pub(crate) fn handle_shop_click(
         .screens()
         .iter()
         .rev()
-        .find(|s| s.hash == SHOP_SELL_MODAL_HASH)
+        .find(|s| is_shop_sell_modal_hash(s.hash))
     {
         if shell.accepts_input(modal.id) {
             let (root, panel_clip) = panel_clip_rect(modal, viewport)?;
             if !panel_clip.contains(cursor) {
                 return None;
+            }
+            if modal.hash == LEGACY_SHOP_SELL_MODAL_HASH {
+                if widget_hit(modal, "BtnCancel", cursor) {
+                    return Some(ShopClickOutcome::CancelSellModal);
+                }
+                if widget_hit(modal, "BtnOK", cursor) {
+                    return Some(ShopClickOutcome::ConfirmSell);
+                }
+                return Some(ShopClickOutcome::Consumed);
             }
             for btn in sell_modal_buttons(root, panel_clip) {
                 if btn.scissor.contains(cursor) {
@@ -917,12 +1402,21 @@ pub(crate) fn handle_shop_click(
         .screens()
         .iter()
         .rev()
-        .find(|s| s.hash == SHOP_REPAIR_MODAL_HASH)
+        .find(|s| is_shop_repair_modal_hash(s.hash))
     {
         if shell.accepts_input(modal.id) {
             let (root, panel_clip) = panel_clip_rect(modal, viewport)?;
             if !panel_clip.contains(cursor) {
                 return None;
+            }
+            if modal.hash == LEGACY_SHOP_REPAIR_MODAL_HASH {
+                if widget_hit(modal, "BtnCancel", cursor) {
+                    return Some(ShopClickOutcome::CancelRepairModal);
+                }
+                if widget_hit(modal, "BtnOK", cursor) {
+                    return Some(ShopClickOutcome::ConfirmRepair);
+                }
+                return Some(ShopClickOutcome::Consumed);
             }
             for btn in repair_modal_buttons(root, panel_clip) {
                 if btn.scissor.contains(cursor) {
@@ -935,10 +1429,47 @@ pub(crate) fn handle_shop_click(
         }
     }
 
-    let screen = topmost_screen_with_hash(shell, cursor, SHOP_PANEL_HASH)?;
+    let screen = topmost_screen_matching(shell, cursor, is_shop_panel_hash)?;
     let (root, panel_clip) = panel_clip_rect(screen, viewport)?;
     if !panel_clip.contains(cursor) {
         return None;
+    }
+
+    if screen.hash == LEGACY_SHOP_PANEL_HASH {
+        if widget_hit(screen, "CloseBtn", cursor) {
+            return Some(ShopClickOutcome::ClosePanel);
+        }
+        if widget_hit(screen, "PrePageBtn", cursor) && view.active_page > 0 {
+            return Some(ShopClickOutcome::PrevPage);
+        }
+        if widget_hit(screen, "NextPageBtn", cursor)
+            && view.page_count > 0
+            && view.active_page + 1 < view.page_count
+        {
+            return Some(ShopClickOutcome::NextPage);
+        }
+        if widget_hit(screen, "BuyBtn", cursor) {
+            return Some(ShopClickOutcome::SetMode(ShopMode::Buy));
+        }
+        if widget_hit(screen, "SellBtn", cursor) {
+            return Some(ShopClickOutcome::SetMode(ShopMode::Sell));
+        }
+        if widget_hit(screen, "RepairBtn", cursor) {
+            return Some(ShopClickOutcome::SetMode(ShopMode::Repair));
+        }
+        if ui.mode == ShopMode::Buy {
+            if let Some(slot_idx) = shop_cell_at(shell, cursor, view.page_items.len()) {
+                if let Some(entry) = view.page_items.get(slot_idx) {
+                    if entry.coin_guarded {
+                        ui.status_banner =
+                            Some(format_shop_error(ShopError::CoinCurrencyUnsupported));
+                        return Some(ShopClickOutcome::Consumed);
+                    }
+                    return Some(ShopClickOutcome::OpenBuyModal(entry.buy_idx));
+                }
+            }
+        }
+        return Some(ShopClickOutcome::Consumed);
     }
 
     for btn in shop_panel_buttons(root, panel_clip, view, ui) {

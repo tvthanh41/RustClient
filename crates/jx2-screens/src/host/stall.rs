@@ -1,14 +1,22 @@
 use std::sync::Arc;
 
+use crate::host::trade::{
+    ensure_text_height, legacy_grid_cell_at, legacy_grid_cell_rect, parse_gold_silver_coin_edits,
+    resolve_item_icon_sprite, set_edit_text, set_text_prop, set_widget_edit, set_widget_enabled,
+    set_widget_visible, widget_hit,
+};
+use crate::minimap::{
+    hide_widget, reparent_unlinked_to_root, set_widget_button, strip_missing_sprites,
+};
 use jx2_app::{
     BuyerStallStage, BuyerStallView, SellerStallStage, SellerStallView, StallError,
     STALL_GRID_HEIGHT, STALL_GRID_WIDTH,
 };
-use jx2_item::{split_copper, MAX_SILVER_COPPER};
+use jx2_item::{split_copper, ItemCatalog, MAX_SILVER_COPPER};
 use jx2_ui::render::append_solid_box;
 use jx2_ui::{
-    parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RectI, UiTextCmd,
-    WidgetFlags, WidgetId, F4_INVENTORY_HASH,
+    parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RawValue, RectI,
+    SpriteKey, UiQuad, UiTextCmd, WidgetFlags, WidgetId, WndClass, F4_INVENTORY_HASH,
 };
 
 pub(crate) const STALL_MANAGE_PANEL_HASH: u32 = 0x4A58_3511;
@@ -16,7 +24,43 @@ pub(crate) const STALL_BUY_PANEL_HASH: u32 = 0x4A58_3512;
 pub(crate) const STALL_PRICE_MODAL_HASH: u32 = 0x4A58_3513;
 pub(crate) const STALL_BUY_CONFIRM_MODAL_HASH: u32 = 0x4A58_3514;
 
+pub const LEGACY_STALL_MANAGE_PANEL_HASH: u32 = 0x6b46_1df4;
+pub const LEGACY_STALL_BUY_PANEL_HASH: u32 = 0x7bc7_2b99;
+pub const LEGACY_STALL_PRICE_MODAL_HASH: u32 = 0xd05e_a8b1;
+pub const LEGACY_STALL_BUY_CONFIRM_HASH: u32 = 0xa64f_06af;
+
+pub(crate) const fn is_stall_manage_hash(hash: u32) -> bool {
+    matches!(
+        hash,
+        STALL_MANAGE_PANEL_HASH | LEGACY_STALL_MANAGE_PANEL_HASH
+    )
+}
+
+pub(crate) const fn is_stall_buy_hash(hash: u32) -> bool {
+    matches!(hash, STALL_BUY_PANEL_HASH | LEGACY_STALL_BUY_PANEL_HASH)
+}
+
+pub(crate) const fn is_stall_price_modal_hash(hash: u32) -> bool {
+    matches!(hash, STALL_PRICE_MODAL_HASH | LEGACY_STALL_PRICE_MODAL_HASH)
+}
+
+pub(crate) const fn is_stall_buy_confirm_hash(hash: u32) -> bool {
+    matches!(
+        hash,
+        STALL_BUY_CONFIRM_MODAL_HASH | LEGACY_STALL_BUY_CONFIRM_HASH
+    )
+}
+
 pub(crate) const STALL_BANNER_INPUT: &str = "InputBanner";
+pub(crate) const LEGACY_STALL_BANNER_INPUT: &str = "EdtSellAdv";
+
+pub(crate) fn stall_banner_input_name(hash: u32) -> &'static str {
+    if hash == LEGACY_STALL_MANAGE_PANEL_HASH {
+        LEGACY_STALL_BANNER_INPUT
+    } else {
+        STALL_BANNER_INPUT
+    }
+}
 
 const CELL_W: i32 = 90;
 const CELL_H: i32 = 34;
@@ -134,11 +178,222 @@ pub(crate) fn stall_buy_confirm_modal_layout() -> LayoutDoc {
     parse_layout(STALL_BUY_CONFIRM_MODAL_INI, STALL_BUY_CONFIRM_MODAL_HASH)
 }
 
+/// Normalizes `0x6b461df4` (`KUiStallManage`) for legacy PAK skinning.
+pub(crate) fn prepare_legacy_stall_manage_layout(layout: &LayoutDoc) -> LayoutDoc {
+    let mut doc = layout.clone();
+    doc.hash = LEGACY_STALL_MANAGE_PANEL_HASH;
+    reparent_unlinked_to_root(&mut doc, "Main");
+    for sec in &mut doc.sections {
+        if sec.name.eq_ignore_ascii_case("EdtSellAdv") {
+            sec.class = WndClass::WndEdit;
+            sec.explicit.insert("._WndType", RawValue::text("WndEdit"));
+            sec.explicit.insert("MaxLen", RawValue::text("31"));
+        }
+    }
+    doc
+}
+
+/// Normalizes `0x7bc72b99` (`KUiStall`) for legacy PAK skinning.
+pub(crate) fn prepare_legacy_stall_buy_layout(layout: &LayoutDoc) -> LayoutDoc {
+    let mut doc = layout.clone();
+    doc.hash = LEGACY_STALL_BUY_PANEL_HASH;
+    reparent_unlinked_to_root(&mut doc, "Main");
+    doc
+}
+
+/// Normalizes `0xd05ea8b1` (`KUiTradeConfirmMarkPrice`), promoting `ImgMain` as root and
+/// overriding `TxtGold`/`TxtSilver`/`TxtCoin` (`Height=0` in INI) to `WndEdit` with `Height=14`.
+pub(crate) fn prepare_legacy_stall_price_modal_layout(layout: &LayoutDoc) -> LayoutDoc {
+    let mut doc = layout.clone();
+    doc.hash = LEGACY_STALL_PRICE_MODAL_HASH;
+    reparent_unlinked_to_root(&mut doc, "ImgMain");
+    let root_idx = doc.root;
+    for (idx, sec) in doc.sections.iter_mut().enumerate() {
+        if sec.name.eq_ignore_ascii_case("TxtTotalPrice") {
+            if let Some(r) = root_idx {
+                if idx != r {
+                    sec.parent_index = Some(r);
+                    sec.implicit_parent = false;
+                }
+            }
+        }
+        if let Some(max_len) = match &*sec.name {
+            "TxtGold" => Some("6"),
+            "TxtSilver" | "TxtCoin" => Some("2"),
+            _ => None,
+        } {
+            sec.class = WndClass::WndEdit;
+            sec.explicit.insert("._WndType", RawValue::text("WndEdit"));
+            sec.explicit.insert("MaxLen", RawValue::text(max_len));
+            sec.explicit.insert("Height", RawValue::text("14"));
+        }
+    }
+    doc
+}
+
+/// Normalizes `0xa64f06af` (`KUiTradeConfirmBuySmall`) for buyer stall purchase confirmation.
+pub(crate) fn prepare_legacy_stall_buy_confirm_layout(layout: &LayoutDoc) -> LayoutDoc {
+    let mut doc = layout.clone();
+    doc.hash = LEGACY_STALL_BUY_CONFIRM_HASH;
+    reparent_unlinked_to_root(&mut doc, "ImgMain");
+    for sec in &mut doc.sections {
+        if matches!(&*sec.name, "TxtGold" | "TxtSilver" | "TxtCoin") {
+            sec.explicit.insert("Height", RawValue::text("14"));
+        }
+    }
+    doc
+}
+
+/// Binds interactive widgets on all 4 legacy Stall screens and strips missing sprites.
+pub(crate) fn bind_legacy_stall_widgets(
+    screen: &mut OpenScreen,
+    sprite_exists: impl FnMut(u32) -> bool,
+) {
+    match screen.hash {
+        LEGACY_STALL_MANAGE_PANEL_HASH => {
+            if let Some(w) = screen.tree.widget_mut(screen.root) {
+                if w.class == WndClass::WndWindow {
+                    w.class = WndClass::WndImage;
+                }
+                w.flags.remove(WidgetFlags::DUMMY);
+            }
+            set_widget_edit(screen, LEGACY_STALL_BANNER_INPUT, "31", false, None);
+            for btn in [
+                "BtnSwitchStall",
+                "BtnCancelStall",
+                "BtnMarkPrice",
+                "BtnClose",
+            ] {
+                set_widget_button(screen, btn, None);
+            }
+            set_widget_enabled(screen, "BtnViewMessage", false);
+            set_widget_enabled(screen, "BtnHelp", false);
+            set_widget_visible(screen, "BtnCancelStall", false);
+            set_widget_enabled(screen, "BtnCancelStall", false);
+            strip_missing_sprites(screen, sprite_exists);
+        }
+        LEGACY_STALL_BUY_PANEL_HASH => {
+            if let Some(w) = screen.tree.widget_mut(screen.root) {
+                if w.class == WndClass::WndWindow {
+                    w.class = WndClass::WndImage;
+                }
+                w.flags.remove(WidgetFlags::DUMMY);
+            }
+            for btn in ["BtnBuyIn", "BtnCancel", "BtnClose"] {
+                set_widget_button(screen, btn, None);
+            }
+            set_widget_enabled(screen, "BtnLeftMessage", false);
+            set_widget_enabled(screen, "BtnHelp", false);
+            strip_missing_sprites(screen, sprite_exists);
+        }
+        LEGACY_STALL_PRICE_MODAL_HASH => {
+            if let Some(w) = screen.tree.widget_mut(screen.root) {
+                if w.class == WndClass::WndWindow {
+                    w.class = WndClass::WndImage;
+                }
+                w.flags.remove(WidgetFlags::DUMMY);
+            }
+            for hidden in [
+                "TxtTotalPrice",
+                "EditCount",
+                "BtnIncrease",
+                "BtnDecrease",
+                "TxtCountLabel",
+                "TxtTotalWeight",
+                "ImgWeight",
+            ] {
+                hide_widget(screen, hidden);
+            }
+            set_widget_edit(screen, "TxtGold", "6", false, Some(14));
+            set_widget_edit(screen, "TxtSilver", "2", false, Some(14));
+            set_widget_edit(screen, "TxtCoin", "2", false, Some(14));
+            for btn in ["BtnOK", "BtnCancel"] {
+                set_widget_button(screen, btn, None);
+            }
+            strip_missing_sprites(screen, sprite_exists);
+        }
+        LEGACY_STALL_BUY_CONFIRM_HASH => {
+            if let Some(w) = screen.tree.widget_mut(screen.root) {
+                if w.class == WndClass::WndWindow {
+                    w.class = WndClass::WndImage;
+                }
+                w.flags.remove(WidgetFlags::DUMMY);
+            }
+            for hidden in ["TxtTotalPrice", "EditCount", "BtnIncrease", "BtnDecrease"] {
+                hide_widget(screen, hidden);
+            }
+            for field in ["TxtGold", "TxtSilver", "TxtCoin"] {
+                ensure_text_height(screen, field, 14);
+            }
+            for btn in ["BtnOK", "BtnCancel"] {
+                set_widget_button(screen, btn, None);
+            }
+            strip_missing_sprites(screen, sprite_exists);
+        }
+        _ => {}
+    }
+}
+
+/// Syncs dynamic labels, mutually exclusive buttons, and modal fields on legacy Stall screens.
+pub(crate) fn sync_legacy_stall_widgets(
+    shell: &mut DawnUiShell,
+    seller_view: &SellerStallView,
+    buyer_view: &BuyerStallView,
+    ui: &mut StallUiState,
+) {
+    let stalling = seller_view.stage == SellerStallStage::Stalling;
+    for screen in shell.screens_mut() {
+        match screen.hash {
+            LEGACY_STALL_MANAGE_PANEL_HASH => {
+                set_widget_visible(screen, "BtnSwitchStall", !stalling);
+                set_widget_enabled(screen, "BtnSwitchStall", !stalling);
+                set_widget_visible(screen, "BtnCancelStall", stalling);
+                set_widget_enabled(screen, "BtnCancelStall", stalling);
+                set_widget_enabled(
+                    screen,
+                    "BtnMarkPrice",
+                    !stalling && !seller_view.items.is_empty(),
+                );
+                set_widget_enabled(screen, LEGACY_STALL_BANNER_INPUT, !stalling);
+            }
+            LEGACY_STALL_BUY_PANEL_HASH => {
+                set_text_prop(screen, "txtSellAdv", &buyer_view.seller_banner);
+                set_widget_enabled(screen, "BtnBuyIn", !buyer_view.items.is_empty());
+            }
+            LEGACY_STALL_PRICE_MODAL_HASH => {
+                if ui.price_modal_edits_synced != ui.mark_price_target_item_id {
+                    if let Some(item_id) = ui.mark_price_target_item_id {
+                        set_text_prop(screen, "TxtName", &format!("Item #{item_id}"));
+                    }
+                    let d = split_copper(ui.mark_price_draft_copper.min(i32::MAX as u32) as i32);
+                    set_edit_text(screen, "TxtGold", &d.gold.to_string());
+                    set_edit_text(screen, "TxtSilver", &d.silver.to_string());
+                    set_edit_text(screen, "TxtCoin", &d.copper.to_string());
+                    ui.price_modal_edits_synced = ui.mark_price_target_item_id;
+                }
+            }
+            LEGACY_STALL_BUY_CONFIRM_HASH => {
+                if let Some(item_id) = ui.buy_confirm_item_id {
+                    set_text_prop(screen, "TxtName", &format!("Item #{item_id}"));
+                }
+                let d = split_copper(ui.buy_confirm_price_copper.min(i32::MAX as u32) as i32);
+                set_text_prop(screen, "TxtGold", &d.gold.to_string());
+                set_text_prop(screen, "TxtSilver", &d.silver.to_string());
+                set_text_prop(screen, "TxtCoin", &d.copper.to_string());
+            }
+            _ => {}
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct StallUiState {
     pub banner_draft: String,
+    pub selected_manage_item_id: Option<u32>,
+    pub selected_buy_item_id: Option<u32>,
     pub mark_price_target_item_id: Option<u32>,
     pub mark_price_draft_copper: u32,
+    pub price_modal_edits_synced: Option<u32>,
     pub buy_confirm_item_id: Option<u32>,
     pub buy_confirm_price_copper: u32,
     pub status_banner: Option<String>,
@@ -148,6 +403,7 @@ pub(crate) struct StallUiState {
 pub(crate) enum StallClickOutcome {
     Consumed,
     SetBanner(String),
+    SetBannerAndOpenStall(String),
     OpenPriceModal { item_id: u32, price_copper: u32 },
     ConfirmMarkPrice { item_id: u32, price_copper: u32 },
     CancelPriceModal,
@@ -543,7 +799,7 @@ fn buy_confirm_buttons(root: RectI, panel_clip: RectI, ui: &StallUiState) -> Vec
     out
 }
 
-/// Synchronizes `InputBanner` edit visibility and text with seller stall state.
+/// Synchronizes `InputBanner` / `EdtSellAdv` edit visibility and text with seller stall state.
 pub(crate) fn sync_manage_banner_edit(
     shell: &mut DawnUiShell,
     view: &SellerStallView,
@@ -559,11 +815,13 @@ pub(crate) fn sync_manage_banner_edit(
     let Some(screen) = shell
         .screens_mut()
         .iter_mut()
-        .find(|s| s.hash == STALL_MANAGE_PANEL_HASH)
+        .find(|s| is_stall_manage_hash(s.hash))
     else {
         return;
     };
-    let Some(edit_id) = screen.tree.find(STALL_BANNER_INPUT) else {
+    let is_legacy = screen.hash == LEGACY_STALL_MANAGE_PANEL_HASH;
+    let input_name = stall_banner_input_name(screen.hash);
+    let Some(edit_id) = screen.tree.find(input_name) else {
         return;
     };
     let is_focused = screen.edits().focused() == Some(edit_id);
@@ -571,12 +829,27 @@ pub(crate) fn sync_manage_banner_edit(
         if is_focused {
             let _ = screen.blur_edit();
         }
-        if let Some(widget) = screen.tree.widget_mut(edit_id) {
+        if is_legacy {
+            if let Some(widget) = screen.tree.widget_mut(edit_id) {
+                widget.flags.insert(WidgetFlags::DISABLED);
+                widget.flags.remove(WidgetFlags::INTERACTIVE);
+            }
+            let shown = if view.banner.is_empty() {
+                ui.banner_draft.as_str()
+            } else {
+                view.banner.as_str()
+            };
+            if screen.edit_value(edit_id) != shown {
+                screen.set_edit_text(edit_id, shown);
+            }
+        } else if let Some(widget) = screen.tree.widget_mut(edit_id) {
             widget.flags.set(WidgetFlags::HIDDEN, true);
         }
     } else {
         if let Some(widget) = screen.tree.widget_mut(edit_id) {
             widget.flags.set(WidgetFlags::HIDDEN, false);
+            widget.flags.remove(WidgetFlags::DISABLED);
+            widget.flags.insert(WidgetFlags::INTERACTIVE);
         }
         if is_focused {
             let current = screen.edit_value(edit_id);
@@ -653,17 +926,156 @@ pub(crate) fn hit_f4_stall_button(shell: &DawnUiShell, cursor: PointI) -> bool {
     !scissor.is_empty() && scissor.contains(cursor)
 }
 
-/// Draws `KUiStallManage` (`STALL_MANAGE_PANEL_HASH`) strictly from `SellerStallView`.
+fn format_compact_price(price_copper: u32) -> String {
+    if price_copper == 0 {
+        return "--".to_owned();
+    }
+    let d = split_copper(price_copper.min(i32::MAX as u32) as i32);
+    if d.gold > 0 {
+        format!("{}g", d.gold)
+    } else if d.silver > 0 {
+        format!("{}s", d.silver)
+    } else {
+        format!("{}c", d.copper)
+    }
+}
+
+fn draw_legacy_stall_grid(
+    part: &mut DrawList,
+    screen: &OpenScreen,
+    panel_clip: RectI,
+    items: &[jx2_app::StallItemEntry],
+    selected_item_id: Option<u32>,
+    catalog: Option<&ItemCatalog>,
+    sprite_exists: &mut impl FnMut(u32) -> bool,
+) {
+    let Some(grid_id) = screen.tree.find("StallItemBox") else {
+        return;
+    };
+    let Some(grid_w) = screen.tree.widget(grid_id) else {
+        return;
+    };
+    if grid_w.flags.contains(WidgetFlags::HIDDEN) {
+        return;
+    }
+    let grid_rect = grid_w.absolute;
+    for entry in items {
+        if entry.x >= STALL_GRID_WIDTH || entry.y >= STALL_GRID_HEIGHT {
+            continue;
+        }
+        let (rect, scissor) = legacy_grid_cell_rect(
+            grid_rect,
+            panel_clip,
+            STALL_GRID_WIDTH,
+            STALL_GRID_HEIGHT,
+            entry.x,
+            entry.y,
+        );
+        if scissor.is_empty() {
+            continue;
+        }
+        let sprite = resolve_item_icon_sprite(catalog, entry.item.key, &mut *sprite_exists);
+        if sprite != SpriteKey::SOLID {
+            part.items.push(DrawItem::Quad(UiQuad {
+                widget: grid_id,
+                key: sprite,
+                dst: rect,
+                tint: [255, 255, 255, 255],
+                scissor,
+                stretch: true,
+                src: None,
+            }));
+            part.stats.quads += 1;
+        } else {
+            append_solid_box(
+                part,
+                grid_id,
+                rect,
+                [44, 62, 86, 220],
+                [128, 160, 200, 255],
+                scissor,
+            );
+            let id_label = format!("#{}", entry.item.key.particular);
+            push_text(
+                part,
+                grid_id,
+                Arc::from(id_label.as_str()),
+                [235, 240, 248],
+                rect,
+                scissor,
+            );
+        }
+        if selected_item_id == Some(entry.item.id) {
+            append_solid_box(
+                part,
+                grid_id,
+                rect,
+                [0, 0, 0, 0],
+                [255, 224, 96, 255],
+                scissor,
+            );
+        }
+        let badge_rect = RectI::new(
+            rect.x + 1,
+            rect.y + (rect.height - 13).max(0),
+            rect.width - 2,
+            13,
+        );
+        let badge_clip = badge_rect.intersect(&scissor);
+        if !badge_clip.is_empty() {
+            let badge = format_compact_price(entry.price_copper);
+            let color = if entry.price_copper > 0 {
+                [255, 224, 128]
+            } else {
+                [255, 136, 128]
+            };
+            push_text(
+                part,
+                grid_id,
+                Arc::from(badge.as_str()),
+                color,
+                badge_rect,
+                badge_clip,
+            );
+        }
+    }
+}
+
+/// Draws `KUiStallManage` (`STALL_MANAGE_PANEL_HASH` or `LEGACY_STALL_MANAGE_PANEL_HASH`)
+/// strictly from `SellerStallView`.
 pub(crate) fn draw_stall_manage_overlay(
     screen: &OpenScreen,
     part: &mut DrawList,
     viewport: (i32, i32),
     view: &SellerStallView,
     ui: &StallUiState,
+    catalog: Option<&ItemCatalog>,
+    mut sprite_exists: impl FnMut(u32) -> bool,
 ) {
     let Some((root, panel_clip)) = panel_clip_rect(screen, viewport) else {
         return;
     };
+
+    if screen.hash == LEGACY_STALL_MANAGE_PANEL_HASH {
+        draw_legacy_stall_grid(
+            part,
+            screen,
+            panel_clip,
+            &view.items,
+            ui.selected_manage_item_id,
+            catalog,
+            &mut sprite_exists,
+        );
+        draw_status_banner(
+            part,
+            screen.root,
+            root,
+            panel_clip,
+            (8, (root.height - 20).max(4), (root.width - 16).max(1), 16),
+            ui.status_banner.as_deref(),
+        );
+        return;
+    }
 
     let stalling = view.stage == SellerStallStage::Stalling;
     let edit_id = screen.tree.find(STALL_BANNER_INPUT);
@@ -782,7 +1194,7 @@ pub(crate) fn draw_stall_manage_overlay(
     );
 }
 
-/// Draws `KUiTradeConfirmMarkPrice` (`STALL_PRICE_MODAL_HASH`).
+/// Draws `KUiTradeConfirmMarkPrice` (`STALL_PRICE_MODAL_HASH` or `LEGACY_STALL_PRICE_MODAL_HASH`).
 pub(crate) fn draw_stall_price_modal_overlay(
     screen: &OpenScreen,
     part: &mut DrawList,
@@ -792,6 +1204,18 @@ pub(crate) fn draw_stall_price_modal_overlay(
     let Some((root, panel_clip)) = panel_clip_rect(screen, viewport) else {
         return;
     };
+
+    if screen.hash == LEGACY_STALL_PRICE_MODAL_HASH {
+        draw_status_banner(
+            part,
+            screen.root,
+            root,
+            panel_clip,
+            (4, (root.height - 16).max(2), (root.width - 8).max(1), 14),
+            ui.status_banner.as_deref(),
+        );
+        return;
+    }
 
     let mut bg = DrawList::default();
     append_solid_box(
@@ -846,17 +1270,41 @@ pub(crate) fn draw_stall_price_modal_overlay(
     );
 }
 
-/// Draws `KUiStall` (`STALL_BUY_PANEL_HASH`) strictly from `BuyerStallView`.
+/// Draws `KUiStall` (`STALL_BUY_PANEL_HASH` or `LEGACY_STALL_BUY_PANEL_HASH`) strictly from `BuyerStallView`.
 pub(crate) fn draw_stall_buy_overlay(
     screen: &OpenScreen,
     part: &mut DrawList,
     viewport: (i32, i32),
     view: &BuyerStallView,
     ui: &StallUiState,
+    catalog: Option<&ItemCatalog>,
+    mut sprite_exists: impl FnMut(u32) -> bool,
 ) {
     let Some((root, panel_clip)) = panel_clip_rect(screen, viewport) else {
         return;
     };
+
+    if screen.hash == LEGACY_STALL_BUY_PANEL_HASH {
+        draw_legacy_stall_grid(
+            part,
+            screen,
+            panel_clip,
+            &view.items,
+            ui.selected_buy_item_id,
+            catalog,
+            &mut sprite_exists,
+        );
+        let banner = ui.status_banner.as_deref().or(view.last_notice.as_deref());
+        draw_status_banner(
+            part,
+            screen.root,
+            root,
+            panel_clip,
+            (8, (root.height - 20).max(4), (root.width - 16).max(1), 16),
+            banner,
+        );
+        return;
+    }
 
     let mut bg = DrawList::default();
     append_solid_box(
@@ -912,7 +1360,7 @@ pub(crate) fn draw_stall_buy_overlay(
     );
 }
 
-/// Draws the buy confirmation modal (`STALL_BUY_CONFIRM_MODAL_HASH`).
+/// Draws the buy confirmation modal (`STALL_BUY_CONFIRM_MODAL_HASH` or `LEGACY_STALL_BUY_CONFIRM_HASH`).
 pub(crate) fn draw_stall_buy_confirm_overlay(
     screen: &OpenScreen,
     part: &mut DrawList,
@@ -922,6 +1370,18 @@ pub(crate) fn draw_stall_buy_confirm_overlay(
     let Some((root, panel_clip)) = panel_clip_rect(screen, viewport) else {
         return;
     };
+
+    if screen.hash == LEGACY_STALL_BUY_CONFIRM_HASH {
+        draw_status_banner(
+            part,
+            screen.root,
+            root,
+            panel_clip,
+            (4, (root.height - 16).max(2), (root.width - 8).max(1), 14),
+            ui.status_banner.as_deref(),
+        );
+        return;
+    }
 
     let mut bg = DrawList::default();
     append_solid_box(
@@ -1030,6 +1490,151 @@ pub(crate) fn handle_stall_click(
     let (root, panel_clip) = panel_clip_rect(screen, shell.viewport())?;
 
     match screen.hash {
+        LEGACY_STALL_PRICE_MODAL_HASH => {
+            if ["TxtGold", "TxtSilver", "TxtCoin"]
+                .iter()
+                .any(|name| widget_hit(screen, name, cursor))
+            {
+                return None;
+            }
+            if widget_hit(screen, "BtnCancel", cursor) {
+                return Some(StallClickOutcome::CancelPriceModal);
+            }
+            if widget_hit(screen, "BtnOK", cursor) {
+                let Some(item_id) = ui.mark_price_target_item_id else {
+                    return Some(StallClickOutcome::Consumed);
+                };
+                let copper =
+                    parse_gold_silver_coin_edits(screen, "TxtGold", "TxtSilver", "TxtCoin") as u32;
+                ui.mark_price_draft_copper = copper;
+                return Some(StallClickOutcome::ConfirmMarkPrice {
+                    item_id,
+                    price_copper: copper,
+                });
+            }
+            Some(StallClickOutcome::Consumed)
+        }
+        LEGACY_STALL_BUY_CONFIRM_HASH => {
+            if widget_hit(screen, "BtnCancel", cursor) {
+                return Some(StallClickOutcome::CancelBuyConfirm);
+            }
+            if widget_hit(screen, "BtnOK", cursor) {
+                let Some(item_id) = ui.buy_confirm_item_id else {
+                    return Some(StallClickOutcome::Consumed);
+                };
+                return Some(StallClickOutcome::ConfirmBuy { item_id });
+            }
+            Some(StallClickOutcome::Consumed)
+        }
+        LEGACY_STALL_MANAGE_PANEL_HASH => {
+            let stalling = seller_view.stage == SellerStallStage::Stalling;
+            if let Some(edit_id) = screen.tree.find(LEGACY_STALL_BANNER_INPUT) {
+                let edit_text = screen.edit_value(edit_id);
+                if !edit_text.is_empty() || screen.edits().focused() == Some(edit_id) {
+                    ui.banner_draft = edit_text;
+                }
+            }
+            if !stalling && widget_hit(screen, LEGACY_STALL_BANNER_INPUT, cursor) {
+                return None;
+            }
+            if widget_hit(screen, "BtnClose", cursor) {
+                return Some(StallClickOutcome::CloseManagePanel);
+            }
+            if !stalling && widget_hit(screen, "BtnSwitchStall", cursor) {
+                if ui.banner_draft != seller_view.banner && !ui.banner_draft.trim().is_empty() {
+                    return Some(StallClickOutcome::SetBannerAndOpenStall(
+                        ui.banner_draft.clone(),
+                    ));
+                }
+                return Some(StallClickOutcome::OpenStall);
+            }
+            if stalling && widget_hit(screen, "BtnCancelStall", cursor) {
+                return Some(StallClickOutcome::CloseStall);
+            }
+            if !stalling && widget_hit(screen, "BtnMarkPrice", cursor) {
+                let target = ui
+                    .selected_manage_item_id
+                    .and_then(|id| seller_view.items.iter().find(|e| e.item.id == id))
+                    .or_else(|| seller_view.items.first());
+                if let Some(entry) = target {
+                    return Some(StallClickOutcome::OpenPriceModal {
+                        item_id: entry.item.id,
+                        price_copper: entry.price_copper,
+                    });
+                }
+                return Some(StallClickOutcome::Consumed);
+            }
+            if !stalling {
+                if let Some(grid_id) = screen.tree.find("StallItemBox") {
+                    if let Some(grid_w) = screen.tree.widget(grid_id) {
+                        if !grid_w.flags.contains(WidgetFlags::HIDDEN)
+                            && grid_w.absolute.contains(cursor)
+                        {
+                            if let Some((gx, gy)) = legacy_grid_cell_at(
+                                grid_w.absolute,
+                                STALL_GRID_WIDTH,
+                                STALL_GRID_HEIGHT,
+                                cursor,
+                            ) {
+                                if let Some(entry) =
+                                    seller_view.items.iter().find(|e| e.x == gx && e.y == gy)
+                                {
+                                    ui.selected_manage_item_id = Some(entry.item.id);
+                                    return Some(StallClickOutcome::OpenPriceModal {
+                                        item_id: entry.item.id,
+                                        price_copper: entry.price_copper,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Some(StallClickOutcome::Consumed)
+        }
+        LEGACY_STALL_BUY_PANEL_HASH => {
+            if widget_hit(screen, "BtnClose", cursor) || widget_hit(screen, "BtnCancel", cursor) {
+                return Some(StallClickOutcome::CloseBuyPanel);
+            }
+            if widget_hit(screen, "BtnBuyIn", cursor) {
+                let target = ui
+                    .selected_buy_item_id
+                    .and_then(|id| buyer_view.items.iter().find(|e| e.item.id == id))
+                    .or_else(|| buyer_view.items.first());
+                if let Some(entry) = target {
+                    return Some(StallClickOutcome::OpenBuyConfirm {
+                        item_id: entry.item.id,
+                        price_copper: entry.price_copper,
+                    });
+                }
+                return Some(StallClickOutcome::Consumed);
+            }
+            if let Some(grid_id) = screen.tree.find("StallItemBox") {
+                if let Some(grid_w) = screen.tree.widget(grid_id) {
+                    if !grid_w.flags.contains(WidgetFlags::HIDDEN)
+                        && grid_w.absolute.contains(cursor)
+                    {
+                        if let Some((gx, gy)) = legacy_grid_cell_at(
+                            grid_w.absolute,
+                            STALL_GRID_WIDTH,
+                            STALL_GRID_HEIGHT,
+                            cursor,
+                        ) {
+                            if let Some(entry) =
+                                buyer_view.items.iter().find(|e| e.x == gx && e.y == gy)
+                            {
+                                ui.selected_buy_item_id = Some(entry.item.id);
+                                return Some(StallClickOutcome::OpenBuyConfirm {
+                                    item_id: entry.item.id,
+                                    price_copper: entry.price_copper,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            Some(StallClickOutcome::Consumed)
+        }
         STALL_PRICE_MODAL_HASH => {
             let Some(btn) = price_modal_buttons(root, panel_clip, ui)
                 .into_iter()

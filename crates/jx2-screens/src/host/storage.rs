@@ -1,15 +1,24 @@
 use std::sync::Arc;
 
+use crate::host::trade::{
+    legacy_grid_cell_at, legacy_grid_cell_rect, parse_gold_silver_coin_edits,
+    resolve_item_icon_sprite, set_text_prop, set_widget_edit, set_widget_enabled,
+    set_widget_visible, widget_hit,
+};
+use crate::minimap::{
+    hide_widget, reparent_unlinked_to_root, set_widget_button, strip_missing_sprites,
+};
 use jx2_app::{
     StorageBoxRequest, StorageError, StoragePanelView, STORAGE_GRID_HEIGHT, STORAGE_GRID_WIDTH,
 };
 use jx2_item::{
-    split_copper, EquipRequirements, InventoryLocation, MAX_SILVER_COPPER, ROOM_BAG, ROOM_STORAGE,
+    split_copper, EquipRequirements, InventoryLocation, ItemCatalog, MAX_SILVER_COPPER, ROOM_BAG,
+    ROOM_STORAGE,
 };
 use jx2_ui::render::append_solid_box;
 use jx2_ui::{
-    parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RectI, UiTextCmd,
-    WidgetId,
+    parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RawValue, RectI,
+    SpriteKey, UiQuad, UiTextCmd, WidgetFlags, WidgetId, WndClass,
 };
 
 use crate::role_select::{
@@ -19,6 +28,34 @@ use crate::role_select::{
 pub(crate) const STORAGE_PANEL_HASH: u32 = 0x4A58_3515;
 pub(crate) const STORAGE_SILVER_MODAL_HASH: u32 = 0x4A58_3516;
 pub(crate) const STORAGE_PASSWORD_MODAL_HASH: u32 = 0x4A58_3517;
+
+pub const LEGACY_STORAGE_PANEL_HASH: u32 = 0xd869_935d;
+pub const LEGACY_STORAGE_DEPOSIT_HASH: u32 = 0x39e0_499c;
+pub const LEGACY_STORAGE_WITHDRAW_HASH: u32 = 0x1aba_112e;
+pub const LEGACY_STORAGE_PW_ASK_HASH: u32 = 0xab7a_f56a;
+pub const LEGACY_STORAGE_PW_SET_HASH: u32 = 0x248f_22a9;
+pub const LEGACY_STORAGE_PW_CHANGE_HASH: u32 = 0x6811_a646;
+
+pub(crate) const fn is_storage_panel_hash(hash: u32) -> bool {
+    matches!(hash, STORAGE_PANEL_HASH | LEGACY_STORAGE_PANEL_HASH)
+}
+
+pub(crate) const fn is_storage_silver_modal_hash(hash: u32) -> bool {
+    matches!(
+        hash,
+        STORAGE_SILVER_MODAL_HASH | LEGACY_STORAGE_DEPOSIT_HASH | LEGACY_STORAGE_WITHDRAW_HASH
+    )
+}
+
+pub(crate) const fn is_storage_password_modal_hash(hash: u32) -> bool {
+    matches!(
+        hash,
+        STORAGE_PASSWORD_MODAL_HASH
+            | LEGACY_STORAGE_PW_ASK_HASH
+            | LEGACY_STORAGE_PW_SET_HASH
+            | LEGACY_STORAGE_PW_CHANGE_HASH
+    )
+}
 
 pub(crate) const STORAGE_PW_INPUT: &str = "InputPassword";
 pub(crate) const STORAGE_NEW_PW_INPUT: &str = "InputNewPassword";
@@ -125,6 +162,176 @@ pub(crate) fn storage_password_modal_layout() -> LayoutDoc {
     parse_layout(STORAGE_PASSWORD_MODAL_INI, STORAGE_PASSWORD_MODAL_HASH)
 }
 
+/// Normalizes `0xd869935d` (`KUiStoreBox`), promoting `ImgMain` (`232×391`) as root.
+pub(crate) fn prepare_legacy_storage_layout(layout: &LayoutDoc) -> LayoutDoc {
+    let mut doc = layout.clone();
+    doc.hash = LEGACY_STORAGE_PANEL_HASH;
+    if let Some(img_idx) = doc
+        .sections
+        .iter()
+        .position(|s| s.name.eq_ignore_ascii_case("ImgMain"))
+    {
+        doc.sections[img_idx].parent_index = None;
+        doc.sections[img_idx].implicit_parent = false;
+        doc.root = Some(img_idx);
+    }
+    reparent_unlinked_to_root(&mut doc, "ImgMain");
+    doc
+}
+
+/// Normalizes `0x39e0499c` (Deposit) or `0x1aba112e` (Withdraw) (`KUiGetMoney`).
+pub(crate) fn prepare_legacy_storage_silver_modal_layout(
+    layout: &LayoutDoc,
+    target_hash: u32,
+) -> LayoutDoc {
+    let mut doc = layout.clone();
+    doc.hash = target_hash;
+    reparent_unlinked_to_root(&mut doc, "Main");
+    for sec in &mut doc.sections {
+        if let Some(max_len) = match &*sec.name {
+            "EditGold" => Some("6"),
+            "EditSilver" | "EditCopper" => Some("2"),
+            _ => None,
+        } {
+            sec.class = WndClass::WndEdit;
+            sec.explicit.insert("._WndType", RawValue::text("WndEdit"));
+            sec.explicit.insert("MaxLen", RawValue::text(max_len));
+        }
+    }
+    doc
+}
+
+/// Normalizes `0xab7af56a` (Ask), `0x248f22a9` (Set), or `0x6811a646` (Change) password modals.
+pub(crate) fn prepare_legacy_storage_pw_modal_layout(
+    layout: &LayoutDoc,
+    target_hash: u32,
+) -> LayoutDoc {
+    let mut doc = layout.clone();
+    doc.hash = target_hash;
+    reparent_unlinked_to_root(&mut doc, "Main");
+    for sec in &mut doc.sections {
+        if matches!(&*sec.name, "Password" | "NewPassword" | "NewPassConfirm") {
+            sec.class = WndClass::WndEdit;
+            sec.explicit.insert("._WndType", RawValue::text("WndEdit"));
+            sec.explicit.insert("Password", RawValue::text("1"));
+            sec.explicit.insert("Height", RawValue::text("14"));
+            sec.explicit.insert("MaxLen", RawValue::text("8"));
+        }
+    }
+    doc
+}
+
+/// Binds interactive widgets on all 6 legacy Storage screens and strips missing sprites.
+pub(crate) fn bind_legacy_storage_widgets(
+    screen: &mut OpenScreen,
+    sprite_exists: impl FnMut(u32) -> bool,
+) {
+    match screen.hash {
+        LEGACY_STORAGE_PANEL_HASH => {
+            if let Some(w) = screen.tree.widget_mut(screen.root) {
+                if w.class == WndClass::WndWindow {
+                    w.class = WndClass::WndImage;
+                }
+                w.flags.remove(WidgetFlags::DUMMY);
+            }
+            for hidden in ["Main", "LockPage"] {
+                if screen.tree.find(hidden) != Some(screen.root) {
+                    hide_widget(screen, hidden);
+                }
+            }
+            for btn in [
+                "BtnClose",
+                "BtnPrevPage",
+                "BtnNextPage",
+                "BtnPutMoney",
+                "BtnGetMoney",
+                "BtnLock",
+                "BtnPassword",
+            ] {
+                set_widget_button(screen, btn, None);
+            }
+            for disabled in ["BtnSeparate", "BtnSortOut", "BtnHelp"] {
+                set_widget_enabled(screen, disabled, false);
+            }
+            strip_missing_sprites(screen, sprite_exists);
+        }
+        LEGACY_STORAGE_DEPOSIT_HASH | LEGACY_STORAGE_WITHDRAW_HASH => {
+            if let Some(w) = screen.tree.widget_mut(screen.root) {
+                if w.class == WndClass::WndWindow {
+                    w.class = WndClass::WndImage;
+                }
+                w.flags.remove(WidgetFlags::DUMMY);
+            }
+            set_widget_edit(screen, "EditGold", "6", false, None);
+            set_widget_edit(screen, "EditSilver", "2", false, None);
+            set_widget_edit(screen, "EditCopper", "2", false, None);
+            for btn in ["OkBtn", "CancelBtn"] {
+                set_widget_button(screen, btn, None);
+            }
+            strip_missing_sprites(screen, sprite_exists);
+        }
+        LEGACY_STORAGE_PW_ASK_HASH | LEGACY_STORAGE_PW_SET_HASH | LEGACY_STORAGE_PW_CHANGE_HASH => {
+            if let Some(w) = screen.tree.widget_mut(screen.root) {
+                if w.class == WndClass::WndWindow {
+                    w.class = WndClass::WndImage;
+                }
+                w.flags.remove(WidgetFlags::DUMMY);
+            }
+            for field in ["Password", "NewPassword", "NewPassConfirm"] {
+                set_widget_edit(screen, field, "8", true, Some(14));
+            }
+            for btn in [
+                "Confirm",
+                "Cancel",
+                "Close",
+                "ForceUnlock",
+                "CancelForceUnlock",
+            ] {
+                set_widget_button(screen, btn, None);
+            }
+            strip_missing_sprites(screen, sprite_exists);
+        }
+        _ => {}
+    }
+}
+
+/// Syncs dynamic labels and mutually exclusive buttons on legacy Storage screens.
+pub(crate) fn sync_legacy_storage_widgets(shell: &mut DawnUiShell, view: &StoragePanelView) {
+    let force_pending = view.is_force_unlock_pending();
+    for screen in shell.screens_mut() {
+        match screen.hash {
+            LEGACY_STORAGE_PANEL_HASH => {
+                set_text_prop(
+                    screen,
+                    "TxtPageIndex",
+                    &format!("{}/{}", view.active_page + 1, view.unlocked_pages),
+                );
+                let d = split_copper(view.storage_silver);
+                set_text_prop(screen, "TxtGold", &d.gold.to_string());
+                set_text_prop(screen, "TxtSilver", &d.silver.to_string());
+                set_text_prop(screen, "TxtCopper", &d.copper.to_string());
+                set_widget_enabled(screen, "BtnPrevPage", view.active_page > 0);
+                set_widget_enabled(
+                    screen,
+                    "BtnNextPage",
+                    view.active_page.saturating_add(1) < view.unlocked_pages,
+                );
+                set_widget_enabled(screen, "BtnPutMoney", view.is_open);
+                set_widget_enabled(screen, "BtnGetMoney", view.is_open);
+                set_widget_enabled(screen, "BtnLock", view.is_open);
+                set_widget_enabled(screen, "BtnPassword", view.is_open);
+            }
+            LEGACY_STORAGE_PW_CHANGE_HASH => {
+                set_widget_visible(screen, "ForceUnlock", !force_pending);
+                set_widget_enabled(screen, "ForceUnlock", !force_pending);
+                set_widget_visible(screen, "CancelForceUnlock", force_pending);
+                set_widget_enabled(screen, "CancelForceUnlock", force_pending);
+            }
+            _ => {}
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SilverModalMode {
     Deposit,
@@ -175,6 +382,7 @@ pub(crate) enum StorageClickOutcome {
     OpenSilverModal(SilverModalMode),
     ConfirmSilverTransfer,
     CancelSilverModal,
+    OpenLockModal,
     OpenPasswordModal,
     SubmitSetPassword,
     SubmitChangePassword,
@@ -597,13 +805,133 @@ fn draw_button_list(part: &mut DrawList, widget: WidgetId, buttons: &[StorageBut
     }
 }
 
+fn draw_legacy_storage_grid(
+    part: &mut DrawList,
+    screen: &OpenScreen,
+    panel_clip: RectI,
+    view: &StoragePanelView,
+    ui: &StorageUiState,
+    catalog: Option<&ItemCatalog>,
+    sprite_exists: &mut impl FnMut(u32) -> bool,
+) {
+    let Some(grid_id) = screen.tree.find("ItemBox") else {
+        return;
+    };
+    let Some(grid_w) = screen.tree.widget(grid_id) else {
+        return;
+    };
+    if grid_w.flags.contains(WidgetFlags::HIDDEN) {
+        return;
+    }
+    let grid_rect = grid_w.absolute;
+    for entry in &view.page_items {
+        if entry.x >= STORAGE_GRID_WIDTH || entry.page_y >= STORAGE_GRID_HEIGHT {
+            continue;
+        }
+        let (rect, scissor) = legacy_grid_cell_rect(
+            grid_rect,
+            panel_clip,
+            STORAGE_GRID_WIDTH,
+            STORAGE_GRID_HEIGHT,
+            entry.x,
+            entry.page_y,
+        );
+        if scissor.is_empty() {
+            continue;
+        }
+        let sprite = resolve_item_icon_sprite(catalog, entry.item.key, &mut *sprite_exists);
+        if sprite != SpriteKey::SOLID {
+            part.items.push(DrawItem::Quad(UiQuad {
+                widget: grid_id,
+                key: sprite,
+                dst: rect,
+                tint: [255, 255, 255, 255],
+                scissor,
+                stretch: true,
+                src: None,
+            }));
+            part.stats.quads += 1;
+        } else {
+            append_solid_box(
+                part,
+                grid_id,
+                rect,
+                [42, 56, 78, 220],
+                [136, 164, 202, 255],
+                scissor,
+            );
+            let label = format!("#{}", entry.item.id);
+            push_text(
+                part,
+                grid_id,
+                Arc::from(label.as_str()),
+                [236, 240, 248],
+                rect,
+                scissor,
+            );
+        }
+        if ui.selected_storage_item == Some(entry.item.id) {
+            append_solid_box(
+                part,
+                grid_id,
+                rect,
+                [0, 0, 0, 0],
+                [255, 220, 120, 255],
+                scissor,
+            );
+        }
+    }
+}
+
 pub(crate) fn draw_storage_overlay(
     screen: &OpenScreen,
     part: &mut DrawList,
     viewport: (i32, i32),
     view: &StoragePanelView,
     ui: &StorageUiState,
+    catalog: Option<&ItemCatalog>,
+    mut sprite_exists: impl FnMut(u32) -> bool,
 ) {
+    if screen.hash == LEGACY_STORAGE_PANEL_HASH {
+        let Some((root, panel_clip)) = panel_clip_rect(screen, viewport) else {
+            return;
+        };
+        draw_legacy_storage_grid(
+            part,
+            screen,
+            panel_clip,
+            view,
+            ui,
+            catalog,
+            &mut sprite_exists,
+        );
+        let status_text = ui
+            .status_banner
+            .as_deref()
+            .or_else(|| view.last_feedback.as_ref().map(|fb| fb.text.as_str()));
+        if let Some(text) = status_text {
+            let (rect, scissor) = clipped_rect(
+                root,
+                panel_clip,
+                8,
+                (root.height - 20).max(4),
+                (root.width - 16).max(1),
+                16,
+            );
+            if !scissor.is_empty() {
+                let color = if ui.status_banner.is_some()
+                    || view.last_feedback.as_ref().is_some_and(|fb| !fb.succeeded)
+                {
+                    [255, 148, 148]
+                } else {
+                    [172, 236, 172]
+                };
+                push_text(part, screen.root, Arc::from(text), color, rect, scissor);
+            }
+        }
+        return;
+    }
+
     let Some((root, panel_clip)) = prepend_panel_background(
         screen,
         part,
@@ -732,6 +1060,36 @@ pub(crate) fn draw_silver_modal_overlay(
     view: &StoragePanelView,
     ui: &StorageUiState,
 ) {
+    if matches!(
+        screen.hash,
+        LEGACY_STORAGE_DEPOSIT_HASH | LEGACY_STORAGE_WITHDRAW_HASH
+    ) {
+        let Some((root, panel_clip)) = panel_clip_rect(screen, viewport) else {
+            return;
+        };
+        if let Some(err) = ui.modal_status_banner.as_deref() {
+            let (rect, scissor) = clipped_rect(
+                root,
+                panel_clip,
+                4,
+                (root.height - 16).max(2),
+                (root.width - 8).max(1),
+                14,
+            );
+            if !scissor.is_empty() {
+                push_text(
+                    part,
+                    screen.root,
+                    Arc::from(err),
+                    [255, 148, 148],
+                    rect,
+                    scissor,
+                );
+            }
+        }
+        return;
+    }
+
     let Some((root, panel_clip)) = prepend_panel_background(
         screen,
         part,
@@ -812,6 +1170,40 @@ pub(crate) fn draw_password_modal_overlay(
     view: &StoragePanelView,
     ui: &StorageUiState,
 ) {
+    if matches!(
+        screen.hash,
+        LEGACY_STORAGE_PW_ASK_HASH | LEGACY_STORAGE_PW_SET_HASH | LEGACY_STORAGE_PW_CHANGE_HASH
+    ) {
+        let Some((root, panel_clip)) = panel_clip_rect(screen, viewport) else {
+            return;
+        };
+        let msg = ui
+            .modal_status_banner
+            .as_deref()
+            .or_else(|| view.last_feedback.as_ref().map(|fb| fb.text.as_str()));
+        if let Some(text) = msg {
+            let (rect, scissor) = clipped_rect(
+                root,
+                panel_clip,
+                4,
+                (root.height - 16).max(2),
+                (root.width - 8).max(1),
+                14,
+            );
+            if !scissor.is_empty() {
+                let color = if ui.modal_status_banner.is_some()
+                    || view.last_feedback.as_ref().is_some_and(|fb| !fb.succeeded)
+                {
+                    [255, 148, 148]
+                } else {
+                    [172, 236, 172]
+                };
+                push_text(part, screen.root, Arc::from(text), color, rect, scissor);
+            }
+        }
+        return;
+    }
+
     let Some((root, panel_clip)) = prepend_panel_and_edit_backgrounds(
         screen,
         part,
@@ -867,20 +1259,37 @@ pub(crate) fn draw_password_modal_overlay(
     }
 }
 
-fn topmost_screen_with_hash(shell: &DawnUiShell, cursor: PointI, hash: u32) -> Option<&OpenScreen> {
+fn topmost_screen_matching(
+    shell: &DawnUiShell,
+    cursor: PointI,
+    pred: impl Fn(u32) -> bool,
+) -> Option<&OpenScreen> {
     for screen in shell.screens().iter().rev() {
         if !shell.accepts_input(screen.id) {
             break;
         }
         if screen.tree.hit_test(cursor).is_some() {
-            return (screen.hash == hash).then_some(screen);
+            return pred(screen.hash).then_some(screen);
         }
     }
     None
 }
 
 pub(crate) fn storage_cell_at(shell: &DawnUiShell, cursor: PointI) -> Option<(u8, u8)> {
-    let screen = topmost_screen_with_hash(shell, cursor, STORAGE_PANEL_HASH)?;
+    let screen = topmost_screen_matching(shell, cursor, is_storage_panel_hash)?;
+    if screen.hash == LEGACY_STORAGE_PANEL_HASH {
+        let grid_id = screen.tree.find("ItemBox")?;
+        let grid_w = screen.tree.widget(grid_id)?;
+        if grid_w.flags.contains(WidgetFlags::HIDDEN) {
+            return None;
+        }
+        return legacy_grid_cell_at(
+            grid_w.absolute,
+            STORAGE_GRID_WIDTH,
+            STORAGE_GRID_HEIGHT,
+            cursor,
+        );
+    }
     let (root, panel_clip) = panel_clip_rect(screen, shell.viewport())?;
     for gy in 0..STORAGE_GRID_HEIGHT {
         for gx in 0..STORAGE_GRID_WIDTH {
@@ -904,12 +1313,32 @@ pub(crate) fn handle_storage_click(
         .screens()
         .iter()
         .rev()
-        .find(|s| s.hash == STORAGE_SILVER_MODAL_HASH)
+        .find(|s| is_storage_silver_modal_hash(s.hash))
     {
         if shell.accepts_input(modal.id) {
             let (root, panel_clip) = panel_clip_rect(modal, viewport)?;
             if !panel_clip.contains(cursor) {
                 return None;
+            }
+            if matches!(
+                modal.hash,
+                LEGACY_STORAGE_DEPOSIT_HASH | LEGACY_STORAGE_WITHDRAW_HASH
+            ) {
+                if ["EditGold", "EditSilver", "EditCopper"]
+                    .iter()
+                    .any(|name| widget_hit(modal, name, cursor))
+                {
+                    return None;
+                }
+                if widget_hit(modal, "CancelBtn", cursor) {
+                    return Some(StorageClickOutcome::CancelSilverModal);
+                }
+                if widget_hit(modal, "OkBtn", cursor) {
+                    ui.silver_draft_copper =
+                        parse_gold_silver_coin_edits(modal, "EditGold", "EditSilver", "EditCopper");
+                    return Some(StorageClickOutcome::ConfirmSilverTransfer);
+                }
+                return Some(StorageClickOutcome::Consumed);
             }
             let max_amount = match ui.silver_modal_mode {
                 Some(SilverModalMode::Deposit) => view
@@ -957,31 +1386,165 @@ pub(crate) fn handle_storage_click(
         .screens()
         .iter()
         .rev()
-        .find(|s| s.hash == STORAGE_PASSWORD_MODAL_HASH)
+        .find(|s| is_storage_password_modal_hash(s.hash))
     {
         if shell.accepts_input(modal.id) {
             let (root, panel_clip) = panel_clip_rect(modal, viewport)?;
             if !panel_clip.contains(cursor) {
                 return None;
             }
-            for btn in password_modal_buttons(root, panel_clip, view) {
-                if btn.scissor.contains(cursor) {
-                    if !btn.enabled {
-                        return Some(StorageClickOutcome::Consumed);
+            match modal.hash {
+                LEGACY_STORAGE_PW_ASK_HASH => {
+                    if widget_hit(modal, "Password", cursor) {
+                        return None;
                     }
-                    if let StorageButtonKind::Outcome(outcome) = btn.kind {
-                        return Some(outcome);
+                    if widget_hit(modal, "Cancel", cursor) || widget_hit(modal, "Close", cursor) {
+                        return Some(StorageClickOutcome::CancelPasswordModal);
                     }
+                    if widget_hit(modal, "Confirm", cursor) {
+                        return Some(if view.is_locked() {
+                            StorageClickOutcome::SubmitUnlock
+                        } else {
+                            StorageClickOutcome::SubmitLock
+                        });
+                    }
+                    return Some(StorageClickOutcome::Consumed);
+                }
+                LEGACY_STORAGE_PW_SET_HASH => {
+                    if ["NewPassword", "NewPassConfirm"]
+                        .iter()
+                        .any(|name| widget_hit(modal, name, cursor))
+                    {
+                        return None;
+                    }
+                    if widget_hit(modal, "Cancel", cursor) || widget_hit(modal, "Close", cursor) {
+                        return Some(StorageClickOutcome::CancelPasswordModal);
+                    }
+                    if widget_hit(modal, "Confirm", cursor) {
+                        let new_pw = modal
+                            .tree
+                            .find("NewPassword")
+                            .map(|id| modal.edit_value(id))
+                            .unwrap_or_default();
+                        let confirm = modal
+                            .tree
+                            .find("NewPassConfirm")
+                            .map(|id| modal.edit_value(id))
+                            .unwrap_or_default();
+                        if new_pw != confirm {
+                            ui.modal_status_banner =
+                                Some("New password confirmation does not match".to_owned());
+                            return Some(StorageClickOutcome::Consumed);
+                        }
+                        return Some(StorageClickOutcome::SubmitSetPassword);
+                    }
+                    return Some(StorageClickOutcome::Consumed);
+                }
+                LEGACY_STORAGE_PW_CHANGE_HASH => {
+                    if ["Password", "NewPassword", "NewPassConfirm"]
+                        .iter()
+                        .any(|name| widget_hit(modal, name, cursor))
+                    {
+                        return None;
+                    }
+                    if widget_hit(modal, "Cancel", cursor) || widget_hit(modal, "Close", cursor) {
+                        return Some(StorageClickOutcome::CancelPasswordModal);
+                    }
+                    if !view.is_force_unlock_pending() && widget_hit(modal, "ForceUnlock", cursor) {
+                        return Some(StorageClickOutcome::SubmitPrepareForceUnlock(true));
+                    }
+                    if view.is_force_unlock_pending()
+                        && widget_hit(modal, "CancelForceUnlock", cursor)
+                    {
+                        return Some(StorageClickOutcome::SubmitPrepareForceUnlock(false));
+                    }
+                    if widget_hit(modal, "Confirm", cursor) {
+                        let new_pw = modal
+                            .tree
+                            .find("NewPassword")
+                            .map(|id| modal.edit_value(id))
+                            .unwrap_or_default();
+                        let confirm = modal
+                            .tree
+                            .find("NewPassConfirm")
+                            .map(|id| modal.edit_value(id))
+                            .unwrap_or_default();
+                        if new_pw.is_empty() && confirm.is_empty() {
+                            return Some(StorageClickOutcome::SubmitClearPassword);
+                        }
+                        if new_pw != confirm {
+                            ui.modal_status_banner =
+                                Some("New password confirmation does not match".to_owned());
+                            return Some(StorageClickOutcome::Consumed);
+                        }
+                        return Some(StorageClickOutcome::SubmitChangePassword);
+                    }
+                    return Some(StorageClickOutcome::Consumed);
+                }
+                _ => {
+                    for btn in password_modal_buttons(root, panel_clip, view) {
+                        if btn.scissor.contains(cursor) {
+                            if !btn.enabled {
+                                return Some(StorageClickOutcome::Consumed);
+                            }
+                            if let StorageButtonKind::Outcome(outcome) = btn.kind {
+                                return Some(outcome);
+                            }
+                        }
+                    }
+                    return Some(StorageClickOutcome::Consumed);
                 }
             }
-            return Some(StorageClickOutcome::Consumed);
         }
     }
 
-    let screen = topmost_screen_with_hash(shell, cursor, STORAGE_PANEL_HASH)?;
+    let screen = topmost_screen_matching(shell, cursor, is_storage_panel_hash)?;
     let (root, panel_clip) = panel_clip_rect(screen, viewport)?;
     if !panel_clip.contains(cursor) {
         return None;
+    }
+
+    if screen.hash == LEGACY_STORAGE_PANEL_HASH {
+        if widget_hit(screen, "BtnClose", cursor) {
+            return Some(StorageClickOutcome::ClosePanel);
+        }
+        if widget_hit(screen, "BtnPrevPage", cursor) && view.active_page > 0 {
+            return Some(StorageClickOutcome::SelectPage(
+                view.active_page.saturating_sub(1),
+            ));
+        }
+        if widget_hit(screen, "BtnNextPage", cursor)
+            && view.active_page.saturating_add(1) < view.unlocked_pages
+        {
+            return Some(StorageClickOutcome::SelectPage(
+                view.active_page.saturating_add(1),
+            ));
+        }
+        if view.is_open && widget_hit(screen, "BtnPutMoney", cursor) {
+            return Some(StorageClickOutcome::OpenSilverModal(
+                SilverModalMode::Deposit,
+            ));
+        }
+        if view.is_open && widget_hit(screen, "BtnGetMoney", cursor) {
+            return Some(StorageClickOutcome::OpenSilverModal(
+                SilverModalMode::Withdraw,
+            ));
+        }
+        if view.is_open && widget_hit(screen, "BtnLock", cursor) {
+            return Some(StorageClickOutcome::OpenLockModal);
+        }
+        if view.is_open && widget_hit(screen, "BtnPassword", cursor) {
+            return Some(StorageClickOutcome::OpenPasswordModal);
+        }
+        if let Some((gx, gy)) = storage_cell_at(shell, cursor) {
+            let found = view
+                .page_items
+                .iter()
+                .find(|entry| entry.x == gx && entry.page_y == gy);
+            ui.selected_storage_item = found.map(|entry| entry.item.id);
+            return Some(StorageClickOutcome::Consumed);
+        }
+        return Some(StorageClickOutcome::Consumed);
     }
 
     for btn in storage_panel_buttons(root, panel_clip, view, ui) {
@@ -1012,21 +1575,54 @@ pub(crate) fn read_password_modal_inputs(shell: &DawnUiShell) -> (String, String
         .screens()
         .iter()
         .rev()
-        .find(|s| s.hash == STORAGE_PASSWORD_MODAL_HASH)
+        .find(|s| is_storage_password_modal_hash(s.hash))
     else {
         return (String::new(), String::new());
     };
-    let pw = modal
-        .tree
-        .find(STORAGE_PW_INPUT)
-        .map(|id| modal.edit_value(id))
-        .unwrap_or_default();
-    let new_pw = modal
-        .tree
-        .find(STORAGE_NEW_PW_INPUT)
-        .map(|id| modal.edit_value(id))
-        .unwrap_or_default();
-    (pw, new_pw)
+    match modal.hash {
+        LEGACY_STORAGE_PW_ASK_HASH => {
+            let pw = modal
+                .tree
+                .find("Password")
+                .map(|id| modal.edit_value(id))
+                .unwrap_or_default();
+            (pw, String::new())
+        }
+        LEGACY_STORAGE_PW_SET_HASH => {
+            let new_pw = modal
+                .tree
+                .find("NewPassword")
+                .map(|id| modal.edit_value(id))
+                .unwrap_or_default();
+            (new_pw, String::new())
+        }
+        LEGACY_STORAGE_PW_CHANGE_HASH => {
+            let pw = modal
+                .tree
+                .find("Password")
+                .map(|id| modal.edit_value(id))
+                .unwrap_or_default();
+            let new_pw = modal
+                .tree
+                .find("NewPassword")
+                .map(|id| modal.edit_value(id))
+                .unwrap_or_default();
+            (pw, new_pw)
+        }
+        _ => {
+            let pw = modal
+                .tree
+                .find(STORAGE_PW_INPUT)
+                .map(|id| modal.edit_value(id))
+                .unwrap_or_default();
+            let new_pw = modal
+                .tree
+                .find(STORAGE_NEW_PW_INPUT)
+                .map(|id| modal.edit_value(id))
+                .unwrap_or_default();
+            (pw, new_pw)
+        }
+    }
 }
 
 pub(crate) fn clear_password_modal_inputs(shell: &mut DawnUiShell) {
@@ -1034,13 +1630,33 @@ pub(crate) fn clear_password_modal_inputs(shell: &mut DawnUiShell) {
         .screens_mut()
         .iter_mut()
         .rev()
-        .find(|s| s.hash == STORAGE_PASSWORD_MODAL_HASH)
+        .find(|s| is_storage_password_modal_hash(s.hash))
     {
-        if let Some(id) = modal.tree.find(STORAGE_PW_INPUT) {
-            modal.clear_edit(id);
+        for field in [
+            STORAGE_PW_INPUT,
+            STORAGE_NEW_PW_INPUT,
+            "Password",
+            "NewPassword",
+            "NewPassConfirm",
+        ] {
+            if let Some(id) = modal.tree.find(field) {
+                modal.clear_edit(id);
+            }
         }
-        if let Some(id) = modal.tree.find(STORAGE_NEW_PW_INPUT) {
-            modal.clear_edit(id);
+    }
+}
+
+pub(crate) fn clear_silver_modal_inputs(shell: &mut DawnUiShell) {
+    if let Some(modal) = shell
+        .screens_mut()
+        .iter_mut()
+        .rev()
+        .find(|s| is_storage_silver_modal_hash(s.hash))
+    {
+        for field in ["EditGold", "EditSilver", "EditCopper"] {
+            if let Some(id) = modal.tree.find(field) {
+                modal.clear_edit(id);
+            }
         }
     }
 }

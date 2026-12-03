@@ -89,7 +89,20 @@ pub use chat::LEGACY_CHAT_PANEL_HASH;
 pub use guild::LEGACY_GUILD_PANEL_HASH;
 pub use party::{LEGACY_PARTY_HUD_HASH, LEGACY_PARTY_PANEL_HASH};
 pub use quest_log::LEGACY_F11_QUEST_FRAME_HASH;
+pub use shop::{
+    LEGACY_SHOP_BUY_MODAL_HASH, LEGACY_SHOP_PANEL_HASH, LEGACY_SHOP_REPAIR_MODAL_HASH,
+    LEGACY_SHOP_SELL_MODAL_HASH,
+};
 pub use skill_screen::{LEGACY_F5_FRAME_HASH, LEGACY_QUICKBAR_HASH};
+pub use stall::{
+    LEGACY_STALL_BUY_CONFIRM_HASH, LEGACY_STALL_BUY_PANEL_HASH, LEGACY_STALL_MANAGE_PANEL_HASH,
+    LEGACY_STALL_PRICE_MODAL_HASH,
+};
+pub use storage::{
+    LEGACY_STORAGE_DEPOSIT_HASH, LEGACY_STORAGE_PANEL_HASH, LEGACY_STORAGE_PW_ASK_HASH,
+    LEGACY_STORAGE_PW_CHANGE_HASH, LEGACY_STORAGE_PW_SET_HASH, LEGACY_STORAGE_WITHDRAW_HASH,
+};
+pub use trade::{LEGACY_TRADE_INVITE_HASH, LEGACY_TRADE_PANEL_HASH};
 use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::PhysicalKey;
 
@@ -325,8 +338,70 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
     }
     for extra in [LEGACY_F4_LOCK_OP_HASH, LEGACY_PROMPT_HASH] {
         if let Some(doc) = load_optional_layout(archives, extra) {
+            if extra == LEGACY_PROMPT_HASH {
+                docs.push(trade::prepare_legacy_trade_invite_layout(&doc));
+            }
             docs.push(doc);
         }
+    }
+    if let Some(trade_doc) = load_optional_layout(archives, trade::LEGACY_TRADE_PANEL_HASH) {
+        docs.push(trade::prepare_legacy_trade_layout(&trade_doc));
+    }
+    if let Some(stall_manage) =
+        load_optional_layout(archives, stall::LEGACY_STALL_MANAGE_PANEL_HASH)
+    {
+        docs.push(stall::prepare_legacy_stall_manage_layout(&stall_manage));
+    }
+    if let Some(stall_buy) = load_optional_layout(archives, stall::LEGACY_STALL_BUY_PANEL_HASH) {
+        docs.push(stall::prepare_legacy_stall_buy_layout(&stall_buy));
+    }
+    if let Some(stall_price) = load_optional_layout(archives, stall::LEGACY_STALL_PRICE_MODAL_HASH)
+    {
+        docs.push(stall::prepare_legacy_stall_price_modal_layout(&stall_price));
+    }
+    if let Some(stall_confirm) =
+        load_optional_layout(archives, stall::LEGACY_STALL_BUY_CONFIRM_HASH)
+    {
+        docs.push(stall::prepare_legacy_stall_buy_confirm_layout(
+            &stall_confirm,
+        ));
+    }
+    if let Some(storage_doc) = load_optional_layout(archives, storage::LEGACY_STORAGE_PANEL_HASH) {
+        docs.push(storage::prepare_legacy_storage_layout(&storage_doc));
+    }
+    for silver_hash in [
+        storage::LEGACY_STORAGE_DEPOSIT_HASH,
+        storage::LEGACY_STORAGE_WITHDRAW_HASH,
+    ] {
+        if let Some(doc) = load_optional_layout(archives, silver_hash) {
+            docs.push(storage::prepare_legacy_storage_silver_modal_layout(
+                &doc,
+                silver_hash,
+            ));
+        }
+    }
+    for pw_hash in [
+        storage::LEGACY_STORAGE_PW_ASK_HASH,
+        storage::LEGACY_STORAGE_PW_SET_HASH,
+        storage::LEGACY_STORAGE_PW_CHANGE_HASH,
+    ] {
+        if let Some(doc) = load_optional_layout(archives, pw_hash) {
+            docs.push(storage::prepare_legacy_storage_pw_modal_layout(
+                &doc, pw_hash,
+            ));
+        }
+    }
+    if let Some(shop_doc) = load_optional_layout(archives, shop::LEGACY_SHOP_PANEL_HASH) {
+        docs.push(shop::prepare_legacy_shop_layout(&shop_doc));
+    }
+    if let Some(shop_buy) = load_optional_layout(archives, shop::LEGACY_SHOP_BUY_MODAL_HASH) {
+        docs.push(shop::prepare_legacy_shop_buy_modal_layout(&shop_buy));
+    }
+    if let Some(shop_sell) = load_optional_layout(archives, shop::LEGACY_SHOP_SELL_MODAL_HASH) {
+        docs.push(shop::prepare_legacy_shop_sell_modal_layout(&shop_sell));
+    }
+    if let Some(shop_repair) = load_optional_layout(archives, shop::LEGACY_SHOP_REPAIR_MODAL_HASH) {
+        docs.push(shop::prepare_legacy_shop_repair_modal_layout(&shop_repair));
     }
     if let Some(qb) = load_optional_layout(archives, skill_screen::LEGACY_QUICKBAR_HASH) {
         docs.push(skill_screen::prepare_legacy_quickbar_layout(&qb));
@@ -441,6 +516,37 @@ fn bind_legacy_world_screen(
     chat::bind_legacy_chat_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     party::bind_legacy_party_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     guild::bind_legacy_guild_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
+    trade::bind_legacy_trade_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
+    stall::bind_legacy_stall_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
+    storage::bind_legacy_storage_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
+    shop::bind_legacy_shop_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
+}
+
+fn open_preferred_world_screen(
+    shell: &mut DawnUiShell,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    legacy_hash: u32,
+    fallback_hash: u32,
+    modal: bool,
+) -> Option<u32> {
+    let hash = if shell.loader().by_hash(legacy_hash).is_some() {
+        legacy_hash
+    } else {
+        fallback_hash
+    };
+    let opened = if modal {
+        shell.open_modal(hash)
+    } else {
+        shell.open(hash)
+    };
+    if opened {
+        if let Some(screen) = shell.screens_mut().iter_mut().find(|s| s.hash == hash) {
+            bind_legacy_world_screen(screen, pak_source);
+        }
+        Some(hash)
+    } else {
+        None
+    }
 }
 
 fn ensure_persistent_hud_open(
@@ -1103,21 +1209,37 @@ impl ScreenHost {
             .shell
             .screens()
             .iter()
-            .any(|s| s.hash == stall::STALL_MANAGE_PANEL_HASH);
+            .any(|s| stall::is_stall_manage_hash(s.hash));
         if is_open {
+            let _ = close_screen_by_hash(&mut self.shell, stall::LEGACY_STALL_MANAGE_PANEL_HASH);
             let _ = close_screen_by_hash(&mut self.shell, stall::STALL_MANAGE_PANEL_HASH);
             world.session.stall_close_manage();
             world.stall_ui.mark_price_target_item_id = None;
             world.stall_ui.mark_price_draft_copper = 0;
+            world.stall_ui.price_modal_edits_synced = None;
             world.stall_ui.status_banner = None;
             true
         } else {
             world.session.stall_open_manage();
-            let opened = self.shell.open(stall::STALL_MANAGE_PANEL_HASH);
+            let opened = open_preferred_world_screen(
+                &mut self.shell,
+                self.pak_source.as_ref(),
+                stall::LEGACY_STALL_MANAGE_PANEL_HASH,
+                stall::STALL_MANAGE_PANEL_HASH,
+                false,
+            )
+            .is_some();
             let view = world.session.seller_stall_view();
             world.stall_ui.banner_draft = view.banner.clone();
             world.stall_ui.status_banner = None;
             stall::sync_manage_banner_edit(&mut self.shell, &view, &mut world.stall_ui);
+            let buyer_view = world.session.buyer_stall_view();
+            stall::sync_legacy_stall_widgets(
+                &mut self.shell,
+                &view,
+                &buyer_view,
+                &mut world.stall_ui,
+            );
             opened
         }
     }
@@ -1387,7 +1509,13 @@ impl ScreenHost {
                                             .map_or(1, std::num::NonZeroU16::get),
                                     });
                                     world.shop_ui.modal_status_banner = None;
-                                    let _ = self.shell.open_modal(shop::SHOP_SELL_MODAL_HASH);
+                                    let _ = open_preferred_world_screen(
+                                        &mut self.shell,
+                                        self.pak_source.as_ref(),
+                                        shop::LEGACY_SHOP_SELL_MODAL_HASH,
+                                        shop::SHOP_SELL_MODAL_HASH,
+                                        true,
+                                    );
                                 }
                                 shop::ShopMode::Repair => {
                                     world.shop_ui.pending_repair = Some(shop::PendingShopRepair {
@@ -1399,7 +1527,13 @@ impl ScreenHost {
                                         mode: ShopRepairMode::Normal,
                                     });
                                     world.shop_ui.modal_status_banner = None;
-                                    let _ = self.shell.open_modal(shop::SHOP_REPAIR_MODAL_HASH);
+                                    let _ = open_preferred_world_screen(
+                                        &mut self.shell,
+                                        self.pak_source.as_ref(),
+                                        shop::LEGACY_SHOP_REPAIR_MODAL_HASH,
+                                        shop::SHOP_REPAIR_MODAL_HASH,
+                                        true,
+                                    );
                                 }
                                 shop::ShopMode::Buy => {}
                             }
@@ -1409,6 +1543,37 @@ impl ScreenHost {
                             redraw: true,
                             ..ShellResult::default()
                         };
+                    }
+                } else if !world.session.storage_panel_view().is_open
+                    && self
+                        .shell
+                        .screens()
+                        .iter()
+                        .any(|s| s.hash == trade::LEGACY_TRADE_PANEL_HASH)
+                {
+                    let trade_view = world.session.trade_view();
+                    if matches!(trade_view.stage, TradeStage::Active { .. })
+                        && !trade_view.self_locked
+                    {
+                        if let Some((bx, by)) = f4_bag_cell_at(&self.shell, self.last_cursor) {
+                            let res = if !self.game_transport.is_connected() {
+                                Err(TradeError::Disconnected)
+                            } else {
+                                offer_specific_bag_cell_to_trade(&mut world.session, bx, by)
+                            };
+                            match res {
+                                Ok(()) => world.trade_ui.status_banner = None,
+                                Err(err) => {
+                                    world.trade_ui.status_banner =
+                                        Some(trade::format_trade_error(err));
+                                }
+                            }
+                            return ShellResult {
+                                consumed: true,
+                                redraw: true,
+                                ..ShellResult::default()
+                            };
+                        }
                     }
                 }
             }
@@ -1462,6 +1627,31 @@ impl ScreenHost {
                 is_repeat: false
             }
         );
+        if is_fresh_enter {
+            if let Some(world) = self.world.as_mut() {
+                let trade_view = world.session.trade_view();
+                if let Some(trade::TradeAction::SetSilver(amount)) =
+                    trade::handle_trade_enter_key(&self.shell, &trade_view, &mut world.trade_ui)
+                {
+                    if !self.game_transport.is_connected() {
+                        world.trade_ui.status_banner =
+                            Some(trade::format_trade_error(TradeError::Disconnected));
+                    } else {
+                        match world.session.trade_set_silver(amount) {
+                            Ok(_) => world.trade_ui.status_banner = None,
+                            Err(err) => {
+                                world.trade_ui.status_banner = Some(trade::format_trade_error(err));
+                            }
+                        }
+                    }
+                    return ShellResult {
+                        consumed: true,
+                        redraw: true,
+                        ..ShellResult::default()
+                    };
+                }
+            }
+        }
         let mut result = if let Some(world) = self.world.as_mut() {
             let mut shell_result = world.controller.handle_input(
                 &mut self.shell,
@@ -2393,27 +2583,30 @@ impl ScreenHost {
             {
                 world.guild_ui = guild::GuildUiState::default();
             }
-            if result.closed == Some(trade::TRADE_PANEL_HASH) {
+            if result.closed.is_some_and(trade::is_trade_panel_hash) {
+                let closed_hash = result.closed.unwrap();
                 if self.game_transport.is_connected() {
                     let _ = world.session.trade_cancel();
                     world.trade_ui = trade::TradeUiState::default();
                 } else {
                     world.trade_ui = trade::TradeUiState::default();
-                    world.trade_ui.dismissed_screen_hash = Some(trade::TRADE_PANEL_HASH);
+                    world.trade_ui.dismissed_screen_hash = Some(closed_hash);
                 }
             }
-            if result.closed == Some(trade::TRADE_INVITE_HASH) {
+            if result.closed.is_some_and(trade::is_trade_invite_hash) {
+                let closed_hash = result.closed.unwrap();
                 if self.game_transport.is_connected() {
                     let _ = world.session.reply_trade(false);
                     world.trade_ui = trade::TradeUiState::default();
                 } else {
                     world.trade_ui = trade::TradeUiState::default();
-                    world.trade_ui.dismissed_screen_hash = Some(trade::TRADE_INVITE_HASH);
+                    world.trade_ui.dismissed_screen_hash = Some(closed_hash);
                 }
             }
-            if result.closed == Some(stall::STALL_PRICE_MODAL_HASH) {
+            if result.closed.is_some_and(stall::is_stall_price_modal_hash) {
                 world.stall_ui.mark_price_target_item_id = None;
                 world.stall_ui.mark_price_draft_copper = 0;
+                world.stall_ui.price_modal_edits_synced = None;
                 world.stall_ui.status_banner = None;
             }
             if result.closed == Some(skill_screen::F5_INFO_HASH) {
@@ -2423,48 +2616,56 @@ impl ScreenHost {
                 let _ = close_screen_by_hash(&mut self.shell, skill_screen::F5_INFO_HASH);
                 world.skill_ui.info_target = None;
             }
-            if result.closed == Some(stall::STALL_BUY_CONFIRM_MODAL_HASH) {
+            if result.closed.is_some_and(stall::is_stall_buy_confirm_hash) {
                 world.stall_ui.buy_confirm_item_id = None;
                 world.stall_ui.buy_confirm_price_copper = 0;
                 world.stall_ui.status_banner = None;
             }
-            if result.closed == Some(stall::STALL_BUY_PANEL_HASH) {
+            if result.closed.is_some_and(stall::is_stall_buy_hash) {
+                let _ = close_screen_by_hash(&mut self.shell, stall::LEGACY_STALL_BUY_CONFIRM_HASH);
                 let _ = close_screen_by_hash(&mut self.shell, stall::STALL_BUY_CONFIRM_MODAL_HASH);
                 world.session.stall_close_buyer();
                 world.stall_ui.buy_confirm_item_id = None;
                 world.stall_ui.buy_confirm_price_copper = 0;
                 world.stall_ui.status_banner = None;
             }
-            if result.closed == Some(stall::STALL_MANAGE_PANEL_HASH) {
+            if result.closed.is_some_and(stall::is_stall_manage_hash) {
+                let _ = close_screen_by_hash(&mut self.shell, stall::LEGACY_STALL_PRICE_MODAL_HASH);
                 let _ = close_screen_by_hash(&mut self.shell, stall::STALL_PRICE_MODAL_HASH);
                 world.session.stall_close_manage();
                 world.stall_ui.mark_price_target_item_id = None;
                 world.stall_ui.mark_price_draft_copper = 0;
+                world.stall_ui.price_modal_edits_synced = None;
                 world.stall_ui.status_banner = None;
             }
-            if result.closed == Some(storage::STORAGE_SILVER_MODAL_HASH) {
+            if result
+                .closed
+                .is_some_and(storage::is_storage_silver_modal_hash)
+            {
                 world.storage_ui.silver_modal_mode = None;
                 world.storage_ui.silver_draft_copper = 0;
                 world.storage_ui.modal_status_banner = None;
             }
-            if result.closed == Some(storage::STORAGE_PASSWORD_MODAL_HASH) {
+            if result
+                .closed
+                .is_some_and(storage::is_storage_password_modal_hash)
+            {
                 world.storage_ui.modal_status_banner = None;
             }
-            if result.closed == Some(storage::STORAGE_PANEL_HASH) {
-                let _ = close_screen_by_hash(&mut self.shell, storage::STORAGE_SILVER_MODAL_HASH);
-                let _ = close_screen_by_hash(&mut self.shell, storage::STORAGE_PASSWORD_MODAL_HASH);
+            if result.closed.is_some_and(storage::is_storage_panel_hash) {
+                close_all_storage_modals(&mut self.shell);
                 world.session.close_storage_local();
                 world.storage_ui.reset_closed();
             }
-            if result.closed == Some(shop::SHOP_BUY_MODAL_HASH) {
+            if result.closed.is_some_and(shop::is_shop_buy_modal_hash) {
                 world.shop_ui.pending_buy = None;
                 world.shop_ui.modal_status_banner = None;
             }
-            if result.closed == Some(shop::SHOP_SELL_MODAL_HASH) {
+            if result.closed.is_some_and(shop::is_shop_sell_modal_hash) {
                 world.shop_ui.pending_sell = None;
                 world.shop_ui.modal_status_banner = None;
             }
-            if result.closed == Some(shop::SHOP_REPAIR_MODAL_HASH) {
+            if result.closed.is_some_and(shop::is_shop_repair_modal_hash) {
                 world.shop_ui.pending_repair = None;
                 world.shop_ui.modal_status_banner = None;
             }
@@ -2481,7 +2682,7 @@ impl ScreenHost {
                 let _ =
                     item_protection::close_f4_protection_ui(&mut self.shell, &mut world.protect_ui);
             }
-            if result.closed == Some(shop::SHOP_PANEL_HASH)
+            if result.closed.is_some_and(shop::is_shop_panel_hash)
                 || (result.closed.is_some_and(is_f4_primary_hash)
                     && world.session.merchant_shop_view().is_open)
             {
@@ -2538,12 +2739,12 @@ impl ScreenHost {
             if matches!(
                 event,
                 InputEvent::WindowFocusChanged(false) | InputEvent::MouseDown { .. }
-            ) || result.closed == Some(storage::STORAGE_PANEL_HASH)
+            ) || result.closed.is_some_and(storage::is_storage_panel_hash)
                 || !self
                     .shell
                     .screens()
                     .iter()
-                    .any(|screen| screen.hash == storage::STORAGE_PANEL_HASH)
+                    .any(|screen| storage::is_storage_panel_hash(screen.hash))
             {
                 world.storage_ui.pending_drag = None;
             }
@@ -2662,6 +2863,25 @@ impl ScreenHost {
                                             }
                                         }
                                     }
+                                    stall::StallClickOutcome::SetBannerAndOpenStall(banner) => {
+                                        if !self.game_transport.is_connected() {
+                                            world.stall_ui.status_banner = Some(
+                                                stall::format_stall_error(StallError::Disconnected),
+                                            );
+                                        } else {
+                                            match world
+                                                .session
+                                                .stall_set_banner(&banner)
+                                                .and_then(|_| world.session.stall_open())
+                                            {
+                                                Ok(_) => world.stall_ui.status_banner = None,
+                                                Err(err) => {
+                                                    world.stall_ui.status_banner =
+                                                        Some(stall::format_stall_error(err));
+                                                }
+                                            }
+                                        }
+                                    }
                                     stall::StallClickOutcome::OpenPriceModal {
                                         item_id,
                                         price_copper,
@@ -2672,10 +2892,15 @@ impl ScreenHost {
                                             world.stall_ui.mark_price_target_item_id =
                                                 Some(item_id);
                                             world.stall_ui.mark_price_draft_copper = price_copper;
+                                            world.stall_ui.price_modal_edits_synced = None;
                                             world.stall_ui.status_banner = None;
-                                            let _ = self
-                                                .shell
-                                                .open_modal(stall::STALL_PRICE_MODAL_HASH);
+                                            let _ = open_preferred_world_screen(
+                                                &mut self.shell,
+                                                self.pak_source.as_ref(),
+                                                stall::LEGACY_STALL_PRICE_MODAL_HASH,
+                                                stall::STALL_PRICE_MODAL_HASH,
+                                                true,
+                                            );
                                         }
                                     }
                                     stall::StallClickOutcome::ConfirmMarkPrice {
@@ -2694,7 +2919,12 @@ impl ScreenHost {
                                                 Ok(_) => {
                                                     world.stall_ui.mark_price_target_item_id = None;
                                                     world.stall_ui.mark_price_draft_copper = 0;
+                                                    world.stall_ui.price_modal_edits_synced = None;
                                                     world.stall_ui.status_banner = None;
+                                                    let _ = close_screen_by_hash(
+                                                        &mut self.shell,
+                                                        stall::LEGACY_STALL_PRICE_MODAL_HASH,
+                                                    );
                                                     let _ = close_screen_by_hash(
                                                         &mut self.shell,
                                                         stall::STALL_PRICE_MODAL_HASH,
@@ -2710,7 +2940,12 @@ impl ScreenHost {
                                     stall::StallClickOutcome::CancelPriceModal => {
                                         world.stall_ui.mark_price_target_item_id = None;
                                         world.stall_ui.mark_price_draft_copper = 0;
+                                        world.stall_ui.price_modal_edits_synced = None;
                                         world.stall_ui.status_banner = None;
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            stall::LEGACY_STALL_PRICE_MODAL_HASH,
+                                        );
                                         let _ = close_screen_by_hash(
                                             &mut self.shell,
                                             stall::STALL_PRICE_MODAL_HASH,
@@ -2749,7 +2984,15 @@ impl ScreenHost {
                                     stall::StallClickOutcome::CloseManagePanel => {
                                         let _ = close_screen_by_hash(
                                             &mut self.shell,
+                                            stall::LEGACY_STALL_PRICE_MODAL_HASH,
+                                        );
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
                                             stall::STALL_PRICE_MODAL_HASH,
+                                        );
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            stall::LEGACY_STALL_MANAGE_PANEL_HASH,
                                         );
                                         let _ = close_screen_by_hash(
                                             &mut self.shell,
@@ -2758,6 +3001,7 @@ impl ScreenHost {
                                         world.session.stall_close_manage();
                                         world.stall_ui.mark_price_target_item_id = None;
                                         world.stall_ui.mark_price_draft_copper = 0;
+                                        world.stall_ui.price_modal_edits_synced = None;
                                         world.stall_ui.status_banner = None;
                                     }
                                     stall::StallClickOutcome::OpenBuyConfirm {
@@ -2767,9 +3011,13 @@ impl ScreenHost {
                                         world.stall_ui.buy_confirm_item_id = Some(item_id);
                                         world.stall_ui.buy_confirm_price_copper = price_copper;
                                         world.stall_ui.status_banner = None;
-                                        let _ = self
-                                            .shell
-                                            .open_modal(stall::STALL_BUY_CONFIRM_MODAL_HASH);
+                                        let _ = open_preferred_world_screen(
+                                            &mut self.shell,
+                                            self.pak_source.as_ref(),
+                                            stall::LEGACY_STALL_BUY_CONFIRM_HASH,
+                                            stall::STALL_BUY_CONFIRM_MODAL_HASH,
+                                            true,
+                                        );
                                     }
                                     stall::StallClickOutcome::ConfirmBuy { item_id } => {
                                         if !self.game_transport.is_connected() {
@@ -2782,6 +3030,10 @@ impl ScreenHost {
                                                     world.stall_ui.buy_confirm_item_id = None;
                                                     world.stall_ui.buy_confirm_price_copper = 0;
                                                     world.stall_ui.status_banner = None;
+                                                    let _ = close_screen_by_hash(
+                                                        &mut self.shell,
+                                                        stall::LEGACY_STALL_BUY_CONFIRM_HASH,
+                                                    );
                                                     let _ = close_screen_by_hash(
                                                         &mut self.shell,
                                                         stall::STALL_BUY_CONFIRM_MODAL_HASH,
@@ -2800,13 +3052,25 @@ impl ScreenHost {
                                         world.stall_ui.status_banner = None;
                                         let _ = close_screen_by_hash(
                                             &mut self.shell,
+                                            stall::LEGACY_STALL_BUY_CONFIRM_HASH,
+                                        );
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
                                             stall::STALL_BUY_CONFIRM_MODAL_HASH,
                                         );
                                     }
                                     stall::StallClickOutcome::CloseBuyPanel => {
                                         let _ = close_screen_by_hash(
                                             &mut self.shell,
+                                            stall::LEGACY_STALL_BUY_CONFIRM_HASH,
+                                        );
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
                                             stall::STALL_BUY_CONFIRM_MODAL_HASH,
+                                        );
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            stall::LEGACY_STALL_BUY_PANEL_HASH,
                                         );
                                         let _ = close_screen_by_hash(
                                             &mut self.shell,
@@ -2857,13 +3121,10 @@ impl ScreenHost {
                                         }
                                     }
                                     storage::StorageClickOutcome::ClosePanel => {
+                                        close_all_storage_modals(&mut self.shell);
                                         let _ = close_screen_by_hash(
                                             &mut self.shell,
-                                            storage::STORAGE_SILVER_MODAL_HASH,
-                                        );
-                                        let _ = close_screen_by_hash(
-                                            &mut self.shell,
-                                            storage::STORAGE_PASSWORD_MODAL_HASH,
+                                            storage::LEGACY_STORAGE_PANEL_HASH,
                                         );
                                         let _ = close_screen_by_hash(
                                             &mut self.shell,
@@ -2882,9 +3143,22 @@ impl ScreenHost {
                                         world.storage_ui.silver_modal_mode = Some(mode);
                                         world.storage_ui.silver_draft_copper = 0;
                                         world.storage_ui.modal_status_banner = None;
-                                        let _ = self
-                                            .shell
-                                            .open_modal(storage::STORAGE_SILVER_MODAL_HASH);
+                                        let legacy_hash = match mode {
+                                            storage::SilverModalMode::Deposit => {
+                                                storage::LEGACY_STORAGE_DEPOSIT_HASH
+                                            }
+                                            storage::SilverModalMode::Withdraw => {
+                                                storage::LEGACY_STORAGE_WITHDRAW_HASH
+                                            }
+                                        };
+                                        let _ = open_preferred_world_screen(
+                                            &mut self.shell,
+                                            self.pak_source.as_ref(),
+                                            legacy_hash,
+                                            storage::STORAGE_SILVER_MODAL_HASH,
+                                            true,
+                                        );
+                                        storage::clear_silver_modal_inputs(&mut self.shell);
                                     }
                                     storage::StorageClickOutcome::ConfirmSilverTransfer => {
                                         let (src_room, dst_room) =
@@ -2910,9 +3184,8 @@ impl ScreenHost {
                                                     world.storage_ui.silver_draft_copper = 0;
                                                     world.storage_ui.modal_status_banner = None;
                                                     world.storage_ui.status_banner = None;
-                                                    let _ = close_screen_by_hash(
+                                                    close_all_storage_silver_modals(
                                                         &mut self.shell,
-                                                        storage::STORAGE_SILVER_MODAL_HASH,
                                                     );
                                                 }
                                                 Err(err) => {
@@ -2926,17 +3199,45 @@ impl ScreenHost {
                                         world.storage_ui.silver_modal_mode = None;
                                         world.storage_ui.silver_draft_copper = 0;
                                         world.storage_ui.modal_status_banner = None;
-                                        let _ = close_screen_by_hash(
+                                        close_all_storage_silver_modals(&mut self.shell);
+                                    }
+                                    storage::StorageClickOutcome::OpenLockModal => {
+                                        world.storage_ui.modal_status_banner = None;
+                                        let storage_view = world.session.storage_panel_view();
+                                        let legacy_hash = if !storage_view.has_password() {
+                                            storage::LEGACY_STORAGE_PW_SET_HASH
+                                        } else {
+                                            storage::LEGACY_STORAGE_PW_ASK_HASH
+                                        };
+                                        let _ = open_preferred_world_screen(
                                             &mut self.shell,
-                                            storage::STORAGE_SILVER_MODAL_HASH,
+                                            self.pak_source.as_ref(),
+                                            legacy_hash,
+                                            storage::STORAGE_PASSWORD_MODAL_HASH,
+                                            true,
                                         );
+                                        storage::clear_password_modal_inputs(&mut self.shell);
                                     }
                                     storage::StorageClickOutcome::OpenPasswordModal => {
                                         world.storage_ui.modal_status_banner = None;
-                                        let _ = self
-                                            .shell
-                                            .open_modal(storage::STORAGE_PASSWORD_MODAL_HASH);
+                                        let storage_view = world.session.storage_panel_view();
+                                        let legacy_hash = if !storage_view.has_password() {
+                                            storage::LEGACY_STORAGE_PW_SET_HASH
+                                        } else {
+                                            storage::LEGACY_STORAGE_PW_CHANGE_HASH
+                                        };
+                                        let _ = open_preferred_world_screen(
+                                            &mut self.shell,
+                                            self.pak_source.as_ref(),
+                                            legacy_hash,
+                                            storage::STORAGE_PASSWORD_MODAL_HASH,
+                                            true,
+                                        );
                                         storage::clear_password_modal_inputs(&mut self.shell);
+                                        storage::sync_legacy_storage_widgets(
+                                            &mut self.shell,
+                                            &storage_view,
+                                        );
                                     }
                                     storage::StorageClickOutcome::SubmitSetPassword => {
                                         let (pw, _) =
@@ -3113,10 +3414,7 @@ impl ScreenHost {
                                     }
                                     storage::StorageClickOutcome::CancelPasswordModal => {
                                         world.storage_ui.modal_status_banner = None;
-                                        let _ = close_screen_by_hash(
-                                            &mut self.shell,
-                                            storage::STORAGE_PASSWORD_MODAL_HASH,
-                                        );
+                                        close_all_storage_password_modals(&mut self.shell);
                                     }
                                     storage::StorageClickOutcome::StoreSelectedBagItem => {
                                         if let Some(item_id) = world.storage_ui.selected_bag_item {
@@ -3218,9 +3516,13 @@ impl ScreenHost {
                                                         count: SHOP_MIN_BUY_COUNT,
                                                     });
                                                 world.shop_ui.modal_status_banner = None;
-                                                let _ = self
-                                                    .shell
-                                                    .open_modal(shop::SHOP_BUY_MODAL_HASH);
+                                                let _ = open_preferred_world_screen(
+                                                    &mut self.shell,
+                                                    self.pak_source.as_ref(),
+                                                    shop::LEGACY_SHOP_BUY_MODAL_HASH,
+                                                    shop::SHOP_BUY_MODAL_HASH,
+                                                    true,
+                                                );
                                             }
                                         }
                                     }
@@ -3241,6 +3543,10 @@ impl ScreenHost {
                                                     world.shop_ui.status_banner = None;
                                                     let _ = close_screen_by_hash(
                                                         &mut self.shell,
+                                                        shop::LEGACY_SHOP_BUY_MODAL_HASH,
+                                                    );
+                                                    let _ = close_screen_by_hash(
+                                                        &mut self.shell,
                                                         shop::SHOP_BUY_MODAL_HASH,
                                                     );
                                                 }
@@ -3254,6 +3560,10 @@ impl ScreenHost {
                                     shop::ShopClickOutcome::CancelBuyModal => {
                                         world.shop_ui.pending_buy = None;
                                         world.shop_ui.modal_status_banner = None;
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            shop::LEGACY_SHOP_BUY_MODAL_HASH,
+                                        );
                                         let _ = close_screen_by_hash(
                                             &mut self.shell,
                                             shop::SHOP_BUY_MODAL_HASH,
@@ -3273,6 +3583,10 @@ impl ScreenHost {
                                                     world.shop_ui.status_banner = None;
                                                     let _ = close_screen_by_hash(
                                                         &mut self.shell,
+                                                        shop::LEGACY_SHOP_SELL_MODAL_HASH,
+                                                    );
+                                                    let _ = close_screen_by_hash(
+                                                        &mut self.shell,
                                                         shop::SHOP_SELL_MODAL_HASH,
                                                     );
                                                 }
@@ -3286,6 +3600,10 @@ impl ScreenHost {
                                     shop::ShopClickOutcome::CancelSellModal => {
                                         world.shop_ui.pending_sell = None;
                                         world.shop_ui.modal_status_banner = None;
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            shop::LEGACY_SHOP_SELL_MODAL_HASH,
+                                        );
                                         let _ = close_screen_by_hash(
                                             &mut self.shell,
                                             shop::SHOP_SELL_MODAL_HASH,
@@ -3345,6 +3663,10 @@ impl ScreenHost {
                                                     world.shop_ui.status_banner = None;
                                                     let _ = close_screen_by_hash(
                                                         &mut self.shell,
+                                                        shop::LEGACY_SHOP_REPAIR_MODAL_HASH,
+                                                    );
+                                                    let _ = close_screen_by_hash(
+                                                        &mut self.shell,
                                                         shop::SHOP_REPAIR_MODAL_HASH,
                                                     );
                                                 }
@@ -3358,6 +3680,10 @@ impl ScreenHost {
                                     shop::ShopClickOutcome::CancelRepairModal => {
                                         world.shop_ui.pending_repair = None;
                                         world.shop_ui.modal_status_banner = None;
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            shop::LEGACY_SHOP_REPAIR_MODAL_HASH,
+                                        );
                                         let _ = close_screen_by_hash(
                                             &mut self.shell,
                                             shop::SHOP_REPAIR_MODAL_HASH,
@@ -3533,6 +3859,13 @@ impl ScreenHost {
                                                         .session
                                                         .trade_set_silver(amount)
                                                         .map(|_| ()),
+                                                    trade::TradeAction::SetSilverThenLock(
+                                                        amount,
+                                                    ) => world
+                                                        .session
+                                                        .trade_set_silver(amount)
+                                                        .and_then(|_| world.session.trade_lock())
+                                                        .map(|_| ()),
                                                     trade::TradeAction::Lock => {
                                                         world.session.trade_lock().map(|_| ())
                                                     }
@@ -3548,6 +3881,7 @@ impl ScreenHost {
                                                         world.trade_ui.status_banner = None;
                                                         sync_trade_panels_inner(
                                                             &mut self.shell,
+                                                            self.pak_source.as_ref(),
                                                             world,
                                                             true,
                                                         );
@@ -4827,10 +5161,15 @@ impl ScreenHost {
                 let _ = close_screen_by_hash(&mut self.shell, skill_screen::F5_INFO_HASH);
                 world.skill_ui.info_target = None;
             }
-            sync_trade_panels_inner(&mut self.shell, world, trade_connected);
-            sync_stall_panels_inner(&mut self.shell, world);
-            sync_storage_panels_inner(&mut self.shell, world);
-            sync_shop_panels_inner(&mut self.shell, world);
+            sync_trade_panels_inner(
+                &mut self.shell,
+                self.pak_source.as_ref(),
+                world,
+                trade_connected,
+            );
+            sync_stall_panels_inner(&mut self.shell, self.pak_source.as_ref(), world);
+            sync_storage_panels_inner(&mut self.shell, self.pak_source.as_ref(), world);
+            sync_shop_panels_inner(&mut self.shell, self.pak_source.as_ref(), world);
             item_protection::sync_f4_protection_modal(
                 &mut self.shell,
                 &mut world.protect_ui,
@@ -4853,13 +5192,10 @@ impl ScreenHost {
                         || guild::is_guild_panel_hash(screen.hash)
                         || is_f3_screen_hash(screen.hash)
                         || is_f4_screen_hash(screen.hash)
-                        || matches!(
-                            screen.hash,
-                            stall::STALL_MANAGE_PANEL_HASH
-                                | stall::STALL_BUY_PANEL_HASH
-                                | storage::STORAGE_PANEL_HASH
-                                | shop::SHOP_PANEL_HASH
-                        )
+                        || stall::is_stall_manage_hash(screen.hash)
+                        || stall::is_stall_buy_hash(screen.hash)
+                        || storage::is_storage_panel_hash(screen.hash)
+                        || shop::is_shop_panel_hash(screen.hash)
                 });
             if let Some(hud) = self
                 .shell
@@ -4928,13 +5264,10 @@ impl ScreenHost {
                 guild::is_guild_panel_hash(screen.hash)
                     || is_f3_screen_hash(screen.hash)
                     || is_f4_screen_hash(screen.hash)
-                    || matches!(
-                        screen.hash,
-                        stall::STALL_MANAGE_PANEL_HASH
-                            | stall::STALL_BUY_PANEL_HASH
-                            | storage::STORAGE_PANEL_HASH
-                            | shop::SHOP_PANEL_HASH
-                    )
+                    || stall::is_stall_manage_hash(screen.hash)
+                    || stall::is_stall_buy_hash(screen.hash)
+                    || storage::is_storage_panel_hash(screen.hash)
+                    || shop::is_shop_panel_hash(screen.hash)
             }) {
                 None
             } else {
@@ -4953,22 +5286,22 @@ impl ScreenHost {
                 .shell
                 .screens()
                 .iter()
-                .any(|s| s.hash == trade::TRADE_PANEL_HASH || s.hash == trade::TRADE_INVITE_HASH)
+                .any(|s| trade::is_trade_panel_hash(s.hash) || trade::is_trade_invite_hash(s.hash))
                 .then(|| world.session.trade_view());
             let has_stall_manage = self
                 .shell
                 .screens()
                 .iter()
-                .any(|s| s.hash == stall::STALL_MANAGE_PANEL_HASH);
+                .any(|s| stall::is_stall_manage_hash(s.hash));
             let seller_stall_view = has_stall_manage.then(|| world.session.seller_stall_view());
             let storage_view = self
                 .shell
                 .screens()
                 .iter()
                 .any(|s| {
-                    s.hash == storage::STORAGE_PANEL_HASH
-                        || s.hash == storage::STORAGE_SILVER_MODAL_HASH
-                        || s.hash == storage::STORAGE_PASSWORD_MODAL_HASH
+                    storage::is_storage_panel_hash(s.hash)
+                        || storage::is_storage_silver_modal_hash(s.hash)
+                        || storage::is_storage_password_modal_hash(s.hash)
                 })
                 .then(|| world.session.storage_panel_view());
             let shop_view = self
@@ -4976,10 +5309,10 @@ impl ScreenHost {
                 .screens()
                 .iter()
                 .any(|s| {
-                    s.hash == shop::SHOP_PANEL_HASH
-                        || s.hash == shop::SHOP_BUY_MODAL_HASH
-                        || s.hash == shop::SHOP_SELL_MODAL_HASH
-                        || s.hash == shop::SHOP_REPAIR_MODAL_HASH
+                    shop::is_shop_panel_hash(s.hash)
+                        || shop::is_shop_buy_modal_hash(s.hash)
+                        || shop::is_shop_sell_modal_hash(s.hash)
+                        || shop::is_shop_repair_modal_hash(s.hash)
                 })
                 .then(|| world.session.merchant_shop_view());
             let sort_modal_open = self
@@ -5117,7 +5450,7 @@ impl ScreenHost {
                                 &world.guild_ui,
                             );
                         }
-                    } else if screen.hash == trade::TRADE_PANEL_HASH {
+                    } else if trade::is_trade_panel_hash(screen.hash) {
                         if let Some(trade_view) = trade_view.as_ref() {
                             trade::draw_trade_overlay(
                                 screen,
@@ -5125,9 +5458,11 @@ impl ScreenHost {
                                 viewport,
                                 trade_view,
                                 &world.trade_ui,
+                                world.session.item_catalog(),
+                                |hash| sprite_exists_in_pak(self.pak_source.as_ref(), hash),
                             );
                         }
-                    } else if screen.hash == trade::TRADE_INVITE_HASH {
+                    } else if trade::is_trade_invite_hash(screen.hash) {
                         if let Some(trade_view) = trade_view.as_ref() {
                             trade::draw_trade_invite_overlay(
                                 screen,
@@ -5137,7 +5472,7 @@ impl ScreenHost {
                                 &world.trade_ui,
                             );
                         }
-                    } else if screen.hash == stall::STALL_MANAGE_PANEL_HASH {
+                    } else if stall::is_stall_manage_hash(screen.hash) {
                         if let Some(seller_view) = seller_stall_view.as_ref() {
                             stall::draw_stall_manage_overlay(
                                 screen,
@@ -5145,31 +5480,35 @@ impl ScreenHost {
                                 viewport,
                                 seller_view,
                                 &world.stall_ui,
+                                world.session.item_catalog(),
+                                |hash| sprite_exists_in_pak(self.pak_source.as_ref(), hash),
                             );
                         }
-                    } else if screen.hash == stall::STALL_PRICE_MODAL_HASH {
+                    } else if stall::is_stall_price_modal_hash(screen.hash) {
                         stall::draw_stall_price_modal_overlay(
                             screen,
                             part,
                             viewport,
                             &world.stall_ui,
                         );
-                    } else if screen.hash == stall::STALL_BUY_PANEL_HASH {
+                    } else if stall::is_stall_buy_hash(screen.hash) {
                         stall::draw_stall_buy_overlay(
                             screen,
                             part,
                             viewport,
                             &buyer_stall_view,
                             &world.stall_ui,
+                            world.session.item_catalog(),
+                            |hash| sprite_exists_in_pak(self.pak_source.as_ref(), hash),
                         );
-                    } else if screen.hash == stall::STALL_BUY_CONFIRM_MODAL_HASH {
+                    } else if stall::is_stall_buy_confirm_hash(screen.hash) {
                         stall::draw_stall_buy_confirm_overlay(
                             screen,
                             part,
                             viewport,
                             &world.stall_ui,
                         );
-                    } else if screen.hash == storage::STORAGE_PANEL_HASH {
+                    } else if storage::is_storage_panel_hash(screen.hash) {
                         if let Some(storage_view) = storage_view.as_ref() {
                             storage::draw_storage_overlay(
                                 screen,
@@ -5177,9 +5516,11 @@ impl ScreenHost {
                                 viewport,
                                 storage_view,
                                 &world.storage_ui,
+                                world.session.item_catalog(),
+                                |hash| sprite_exists_in_pak(self.pak_source.as_ref(), hash),
                             );
                         }
-                    } else if screen.hash == storage::STORAGE_SILVER_MODAL_HASH {
+                    } else if storage::is_storage_silver_modal_hash(screen.hash) {
                         if let Some(storage_view) = storage_view.as_ref() {
                             storage::draw_silver_modal_overlay(
                                 screen,
@@ -5189,7 +5530,7 @@ impl ScreenHost {
                                 &world.storage_ui,
                             );
                         }
-                    } else if screen.hash == storage::STORAGE_PASSWORD_MODAL_HASH {
+                    } else if storage::is_storage_password_modal_hash(screen.hash) {
                         if let Some(storage_view) = storage_view.as_ref() {
                             storage::draw_password_modal_overlay(
                                 screen,
@@ -5199,7 +5540,7 @@ impl ScreenHost {
                                 &world.storage_ui,
                             );
                         }
-                    } else if screen.hash == shop::SHOP_PANEL_HASH {
+                    } else if shop::is_shop_panel_hash(screen.hash) {
                         if let Some(shop_view) = shop_view.as_ref() {
                             shop::draw_shop_overlay(
                                 screen,
@@ -5207,9 +5548,11 @@ impl ScreenHost {
                                 viewport,
                                 shop_view,
                                 &world.shop_ui,
+                                world.session.item_catalog(),
+                                |hash| sprite_exists_in_pak(self.pak_source.as_ref(), hash),
                             );
                         }
-                    } else if screen.hash == shop::SHOP_BUY_MODAL_HASH {
+                    } else if shop::is_shop_buy_modal_hash(screen.hash) {
                         if let Some(shop_view) = shop_view.as_ref() {
                             shop::draw_buy_modal_overlay(
                                 screen,
@@ -5219,9 +5562,9 @@ impl ScreenHost {
                                 &world.shop_ui,
                             );
                         }
-                    } else if screen.hash == shop::SHOP_SELL_MODAL_HASH {
+                    } else if shop::is_shop_sell_modal_hash(screen.hash) {
                         shop::draw_sell_modal_overlay(screen, part, viewport, &world.shop_ui);
-                    } else if screen.hash == shop::SHOP_REPAIR_MODAL_HASH {
+                    } else if shop::is_shop_repair_modal_hash(screen.hash) {
                         shop::draw_repair_modal_overlay(screen, part, viewport, &world.shop_ui);
                     } else {
                         self.draw_common_screen_overlay(screen, part, viewport);
@@ -5667,7 +6010,12 @@ fn close_screen_by_hash(shell: &mut DawnUiShell, hash: u32) -> bool {
     closed
 }
 
-fn sync_trade_panels_inner(shell: &mut DawnUiShell, world: &mut WorldItems, is_connected: bool) {
+fn sync_trade_panels_inner(
+    shell: &mut DawnUiShell,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    world: &mut WorldItems,
+    is_connected: bool,
+) {
     if is_connected {
         world.trade_ui.dismissed_screen_hash = None;
     }
@@ -5675,41 +6023,92 @@ fn sync_trade_panels_inner(shell: &mut DawnUiShell, world: &mut WorldItems, is_c
     let has_invite = shell
         .screens()
         .iter()
-        .any(|s| s.hash == trade::TRADE_INVITE_HASH);
+        .any(|s| trade::is_trade_invite_hash(s.hash));
     let has_panel = shell
         .screens()
         .iter()
-        .any(|s| s.hash == trade::TRADE_PANEL_HASH);
+        .any(|s| trade::is_trade_panel_hash(s.hash));
+    let preferred_invite_hash = if shell
+        .loader()
+        .by_hash(trade::LEGACY_TRADE_INVITE_HASH)
+        .is_some()
+    {
+        trade::LEGACY_TRADE_INVITE_HASH
+    } else {
+        trade::TRADE_INVITE_HASH
+    };
+    let preferred_panel_hash = if shell
+        .loader()
+        .by_hash(trade::LEGACY_TRADE_PANEL_HASH)
+        .is_some()
+    {
+        trade::LEGACY_TRADE_PANEL_HASH
+    } else {
+        trade::TRADE_PANEL_HASH
+    };
     match view.stage {
         TradeStage::InvitePrompt { .. } => {
             if has_panel {
+                let _ = close_screen_by_hash(shell, trade::LEGACY_TRADE_PANEL_HASH);
                 let _ = close_screen_by_hash(shell, trade::TRADE_PANEL_HASH);
             }
-            if world.trade_ui.dismissed_screen_hash == Some(trade::TRADE_PANEL_HASH) {
+            if world
+                .trade_ui
+                .dismissed_screen_hash
+                .is_some_and(trade::is_trade_panel_hash)
+            {
                 world.trade_ui.dismissed_screen_hash = None;
             }
-            if !has_invite && world.trade_ui.dismissed_screen_hash != Some(trade::TRADE_INVITE_HASH)
+            if !has_invite
+                && !world
+                    .trade_ui
+                    .dismissed_screen_hash
+                    .is_some_and(trade::is_trade_invite_hash)
             {
-                let _ = shell.open(trade::TRADE_INVITE_HASH);
+                let _ = open_preferred_world_screen(
+                    shell,
+                    pak_source,
+                    preferred_invite_hash,
+                    trade::TRADE_INVITE_HASH,
+                    false,
+                );
             }
         }
         TradeStage::Active { .. } => {
             if has_invite {
+                let _ = close_screen_by_hash(shell, trade::LEGACY_TRADE_INVITE_HASH);
                 let _ = close_screen_by_hash(shell, trade::TRADE_INVITE_HASH);
             }
-            if world.trade_ui.dismissed_screen_hash == Some(trade::TRADE_INVITE_HASH) {
+            if world
+                .trade_ui
+                .dismissed_screen_hash
+                .is_some_and(trade::is_trade_invite_hash)
+            {
                 world.trade_ui.dismissed_screen_hash = None;
             }
-            if !has_panel && world.trade_ui.dismissed_screen_hash != Some(trade::TRADE_PANEL_HASH) {
-                let _ = shell.open(trade::TRADE_PANEL_HASH);
+            if !has_panel
+                && !world
+                    .trade_ui
+                    .dismissed_screen_hash
+                    .is_some_and(trade::is_trade_panel_hash)
+            {
+                let _ = open_preferred_world_screen(
+                    shell,
+                    pak_source,
+                    preferred_panel_hash,
+                    trade::TRADE_PANEL_HASH,
+                    false,
+                );
             }
             world.trade_ui.sync_from_view(&view);
         }
         TradeStage::Idle | TradeStage::InviteSent { .. } => {
             if has_invite {
+                let _ = close_screen_by_hash(shell, trade::LEGACY_TRADE_INVITE_HASH);
                 let _ = close_screen_by_hash(shell, trade::TRADE_INVITE_HASH);
             }
             if has_panel {
+                let _ = close_screen_by_hash(shell, trade::LEGACY_TRADE_PANEL_HASH);
                 let _ = close_screen_by_hash(shell, trade::TRADE_PANEL_HASH);
             }
             if has_invite || has_panel || world.trade_ui.dismissed_screen_hash.is_some() {
@@ -5717,19 +6116,40 @@ fn sync_trade_panels_inner(shell: &mut DawnUiShell, world: &mut WorldItems, is_c
             }
         }
     }
+    let self_name = world
+        .session
+        .sim
+        .world
+        .local_player
+        .and_then(|key| world.session.sim.world.get(key))
+        .map(|entity| entity.name.as_str())
+        .unwrap_or("");
+    for screen in shell.screens_mut() {
+        if screen.hash == trade::LEGACY_TRADE_PANEL_HASH
+            || screen.hash == trade::LEGACY_TRADE_INVITE_HASH
+        {
+            trade::sync_legacy_trade_widgets(screen, &view, &mut world.trade_ui, self_name);
+        }
+    }
 }
 
-fn sync_stall_panels_inner(shell: &mut DawnUiShell, world: &mut WorldItems) {
+fn sync_stall_panels_inner(
+    shell: &mut DawnUiShell,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    world: &mut WorldItems,
+) {
     let seller_view = world.session.seller_stall_view();
     if seller_view.stage == SellerStallStage::Stalling
         && shell
             .screens()
             .iter()
-            .any(|s| s.hash == stall::STALL_PRICE_MODAL_HASH)
+            .any(|s| stall::is_stall_price_modal_hash(s.hash))
     {
+        let _ = close_screen_by_hash(shell, stall::LEGACY_STALL_PRICE_MODAL_HASH);
         let _ = close_screen_by_hash(shell, stall::STALL_PRICE_MODAL_HASH);
         world.stall_ui.mark_price_target_item_id = None;
         world.stall_ui.mark_price_draft_copper = 0;
+        world.stall_ui.price_modal_edits_synced = None;
     }
     stall::sync_manage_banner_edit(shell, &seller_view, &mut world.stall_ui);
 
@@ -5737,30 +6157,82 @@ fn sync_stall_panels_inner(shell: &mut DawnUiShell, world: &mut WorldItems) {
     let has_buy_panel = shell
         .screens()
         .iter()
-        .any(|s| s.hash == stall::STALL_BUY_PANEL_HASH);
+        .any(|s| stall::is_stall_buy_hash(s.hash));
     let has_buy_confirm = shell
         .screens()
         .iter()
-        .any(|s| s.hash == stall::STALL_BUY_CONFIRM_MODAL_HASH);
+        .any(|s| stall::is_stall_buy_confirm_hash(s.hash));
 
     match buyer_view.stage {
         BuyerStallStage::Browsing { .. } | BuyerStallStage::Buying { .. } => {
             if !has_buy_panel {
-                let _ = shell.open(stall::STALL_BUY_PANEL_HASH);
+                let _ = open_preferred_world_screen(
+                    shell,
+                    pak_source,
+                    stall::LEGACY_STALL_BUY_PANEL_HASH,
+                    stall::STALL_BUY_PANEL_HASH,
+                    false,
+                );
             }
         }
         BuyerStallStage::Idle => {
             if has_buy_confirm {
+                let _ = close_screen_by_hash(shell, stall::LEGACY_STALL_BUY_CONFIRM_HASH);
                 let _ = close_screen_by_hash(shell, stall::STALL_BUY_CONFIRM_MODAL_HASH);
                 world.stall_ui.buy_confirm_item_id = None;
                 world.stall_ui.buy_confirm_price_copper = 0;
             }
             if has_buy_panel {
+                let _ = close_screen_by_hash(shell, stall::LEGACY_STALL_BUY_PANEL_HASH);
                 let _ = close_screen_by_hash(shell, stall::STALL_BUY_PANEL_HASH);
             }
         }
         BuyerStallStage::Fetching { .. } => {}
     }
+    stall::sync_legacy_stall_widgets(shell, &seller_view, &buyer_view, &mut world.stall_ui);
+}
+
+fn offer_specific_bag_cell_to_trade(
+    session: &mut GameSession,
+    bag_x: u8,
+    bag_y: u8,
+) -> Result<(), TradeError> {
+    let view = session.trade_view();
+    let inv = session.inventory().ok_or(TradeError::ItemsNotConfigured)?;
+    let bag = inv
+        .room_view(ROOM_BAG)
+        .ok_or(TradeError::ItemsNotConfigured)?;
+    let idx = usize::from(bag_y) * usize::from(bag.width) + usize::from(bag_x);
+    let placed = bag
+        .cells
+        .get(idx)
+        .and_then(|c| c.as_ref())
+        .ok_or(TradeError::ItemNotFound)?;
+    if view.self_items.iter().any(|e| e.item.id == placed.item.id) {
+        return Err(TradeError::ItemAlreadyOffered);
+    }
+    let trade_room = inv
+        .room_view(ROOM_TRADE_SELF)
+        .ok_or(TradeError::ItemsNotConfigured)?;
+    let mut free_cell = None;
+    'outer: for y in 0..TRADE_GRID_HEIGHT {
+        for x in 0..TRADE_GRID_WIDTH {
+            let room_free = trade_room
+                .cells
+                .get(usize::from(y) * usize::from(trade_room.width) + usize::from(x))
+                .copied()
+                .flatten()
+                .is_none();
+            let offer_free = !view.self_items.iter().any(|e| e.x == x && e.y == y);
+            if room_free && offer_free {
+                free_cell = Some((x, y));
+                break 'outer;
+            }
+        }
+    }
+    let (dst_x, dst_y) = free_cell.ok_or(TradeError::SlotOccupied)?;
+    session.trade_put_item(bag_x, bag_y, dst_x, dst_y)?;
+    Ok(())
 }
 
 fn offer_bag_item_to_trade(session: &mut GameSession) -> Result<(), TradeError> {
@@ -5808,6 +6280,24 @@ fn offer_bag_item_to_trade(session: &mut GameSession) -> Result<(), TradeError> 
     Ok(())
 }
 
+fn close_all_storage_silver_modals(shell: &mut DawnUiShell) {
+    let _ = close_screen_by_hash(shell, storage::LEGACY_STORAGE_DEPOSIT_HASH);
+    let _ = close_screen_by_hash(shell, storage::LEGACY_STORAGE_WITHDRAW_HASH);
+    let _ = close_screen_by_hash(shell, storage::STORAGE_SILVER_MODAL_HASH);
+}
+
+fn close_all_storage_password_modals(shell: &mut DawnUiShell) {
+    let _ = close_screen_by_hash(shell, storage::LEGACY_STORAGE_PW_ASK_HASH);
+    let _ = close_screen_by_hash(shell, storage::LEGACY_STORAGE_PW_SET_HASH);
+    let _ = close_screen_by_hash(shell, storage::LEGACY_STORAGE_PW_CHANGE_HASH);
+    let _ = close_screen_by_hash(shell, storage::STORAGE_PASSWORD_MODAL_HASH);
+}
+
+fn close_all_storage_modals(shell: &mut DawnUiShell) {
+    close_all_storage_silver_modals(shell);
+    close_all_storage_password_modals(shell);
+}
+
 fn execute_storage_drag_move(
     connected: bool,
     world: &mut WorldItems,
@@ -5838,7 +6328,11 @@ fn execute_storage_drag_move(
     }
 }
 
-fn sync_storage_panels_inner(shell: &mut DawnUiShell, world: &mut WorldItems) {
+fn sync_storage_panels_inner(
+    shell: &mut DawnUiShell,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    world: &mut WorldItems,
+) {
     let view = world.session.storage_panel_view();
     if view.is_open && !world.storage_ui.prev_is_open {
         if !shell.screens().iter().any(|s| is_f4_primary_hash(s.hash)) {
@@ -5856,23 +6350,34 @@ fn sync_storage_panels_inner(shell: &mut DawnUiShell, world: &mut WorldItems) {
         if !shell
             .screens()
             .iter()
-            .any(|s| s.hash == storage::STORAGE_PANEL_HASH)
+            .any(|s| storage::is_storage_panel_hash(s.hash))
         {
-            let _ = shell.open(storage::STORAGE_PANEL_HASH);
+            let _ = open_preferred_world_screen(
+                shell,
+                pak_source,
+                storage::LEGACY_STORAGE_PANEL_HASH,
+                storage::STORAGE_PANEL_HASH,
+                false,
+            );
         }
     } else if !view.is_open && world.storage_ui.prev_is_open {
-        let _ = close_screen_by_hash(shell, storage::STORAGE_SILVER_MODAL_HASH);
-        let _ = close_screen_by_hash(shell, storage::STORAGE_PASSWORD_MODAL_HASH);
+        close_all_storage_modals(shell);
+        let _ = close_screen_by_hash(shell, storage::LEGACY_STORAGE_PANEL_HASH);
         let _ = close_screen_by_hash(shell, storage::STORAGE_PANEL_HASH);
         world.storage_ui.reset_closed();
     }
     world.storage_ui.prev_is_open = view.is_open;
+    storage::sync_legacy_storage_widgets(shell, &view);
 }
 
 fn close_shop_with_f4(shell: &mut DawnUiShell, world: &mut WorldItems) {
+    let _ = close_screen_by_hash(shell, shop::LEGACY_SHOP_BUY_MODAL_HASH);
     let _ = close_screen_by_hash(shell, shop::SHOP_BUY_MODAL_HASH);
+    let _ = close_screen_by_hash(shell, shop::LEGACY_SHOP_SELL_MODAL_HASH);
     let _ = close_screen_by_hash(shell, shop::SHOP_SELL_MODAL_HASH);
+    let _ = close_screen_by_hash(shell, shop::LEGACY_SHOP_REPAIR_MODAL_HASH);
     let _ = close_screen_by_hash(shell, shop::SHOP_REPAIR_MODAL_HASH);
+    let _ = close_screen_by_hash(shell, shop::LEGACY_SHOP_PANEL_HASH);
     let _ = close_screen_by_hash(shell, shop::SHOP_PANEL_HASH);
     if !world.session.storage_panel_view().is_open {
         let _ = close_screen_by_hash(shell, LEGACY_F4_EXT_BAG_HASH);
@@ -5886,7 +6391,11 @@ fn close_shop_with_f4(shell: &mut DawnUiShell, world: &mut WorldItems) {
     world.shop_ui.reset_closed();
 }
 
-fn sync_shop_panels_inner(shell: &mut DawnUiShell, world: &mut WorldItems) {
+fn sync_shop_panels_inner(
+    shell: &mut DawnUiShell,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    world: &mut WorldItems,
+) {
     let view = world.session.merchant_shop_view();
     let shop_key = view.is_open.then_some((view.shop_id, view.price_rate));
     if view.is_open && !world.shop_ui.prev_is_open {
@@ -5905,13 +6414,22 @@ fn sync_shop_panels_inner(shell: &mut DawnUiShell, world: &mut WorldItems) {
         if !shell
             .screens()
             .iter()
-            .any(|s| s.hash == shop::SHOP_PANEL_HASH)
+            .any(|s| shop::is_shop_panel_hash(s.hash))
         {
-            let _ = shell.open(shop::SHOP_PANEL_HASH);
+            let _ = open_preferred_world_screen(
+                shell,
+                pak_source,
+                shop::LEGACY_SHOP_PANEL_HASH,
+                shop::SHOP_PANEL_HASH,
+                false,
+            );
         }
     } else if view.is_open && world.shop_ui.prev_shop_key != shop_key {
+        let _ = close_screen_by_hash(shell, shop::LEGACY_SHOP_BUY_MODAL_HASH);
         let _ = close_screen_by_hash(shell, shop::SHOP_BUY_MODAL_HASH);
+        let _ = close_screen_by_hash(shell, shop::LEGACY_SHOP_SELL_MODAL_HASH);
         let _ = close_screen_by_hash(shell, shop::SHOP_SELL_MODAL_HASH);
+        let _ = close_screen_by_hash(shell, shop::LEGACY_SHOP_REPAIR_MODAL_HASH);
         let _ = close_screen_by_hash(shell, shop::SHOP_REPAIR_MODAL_HASH);
         world.shop_ui.clear_modals();
         world.shop_ui.status_banner = None;
@@ -5920,4 +6438,5 @@ fn sync_shop_panels_inner(shell: &mut DawnUiShell, world: &mut WorldItems) {
     }
     world.shop_ui.prev_is_open = view.is_open;
     world.shop_ui.prev_shop_key = shop_key;
+    shop::sync_legacy_shop_widgets(shell, &view, &mut world.shop_ui);
 }
