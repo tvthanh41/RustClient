@@ -21,7 +21,7 @@
 | [TASK-15-11-02](Task-15-11-02.md) | Return to sign-in when the Bishop link is lost on role select | [x] Completed | [TASK-15-11-01](Task-15-11-01.md) |
 | [TASK-15-11-03](Task-15-11-03.md) | Keep sign-in locked while the role list is loading | [x] Completed | [TASK-15-11-02](Task-15-11-02.md) |
 | [TASK-15-12-01](Task-15-12-01.md) | Implement 2021 GameServer async transport (`GameServerTransport`) | [x] Completed | [TASK-15-11](Task-15-11.md) |
-| [TASK-15-12-02](Task-15-12-02.md) | Wire GameServer world handoff, packet pump, and `main.rs` bootstrap | [x] Completed (remediation open: Task-15-12-03) | [TASK-15-12-01](Task-15-12-01.md), [TASK-15-11-03](Task-15-11-03.md) |
+| [TASK-15-12-02](Task-15-12-02.md) | Wire GameServer world handoff, packet pump, and `main.rs` bootstrap | [x] Completed | [TASK-15-12-01](Task-15-12-01.md), [TASK-15-11-03](Task-15-11-03.md) |
 | [TASK-15-13](Task-15-13.md) | Create a role through the verified Bishop request | [x] Completed | [TASK-15-12-02](Task-15-12-02.md) |
 | [TASK-15-14-01](Task-15-14-01.md) | Add `SettingsSink`, `LiveSettingsSink`, and `OptionsScreen` model | [x] Completed | [TASK-15-13](Task-15-13.md) |
 | [TASK-15-14-02](Task-15-14-02.md) | Wire system menu Options/Exit into `ScreenHost` and `main.rs` | [x] Completed | [TASK-15-14-01](Task-15-14-01.md) |
