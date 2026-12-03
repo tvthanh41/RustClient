@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 75 | 74 | 0 | 1 |
+| 81 | 74 | 0 | 7 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -81,3 +81,9 @@
 | [TASK-15-24-04](Task-15-24-04.md) | Skin Minimap, Regional/World Map, and F11 Quest Log with legacy ui.pak layouts | [x] Completed | [TASK-15-24-01](Task-15-24-01.md) |
 | [TASK-15-24-05](Task-15-24-05.md) | Skin Multichannel Chat, Party HUD/Manage, and Guild panels with legacy ui.pak layouts | [x] Completed | [TASK-15-24-01](Task-15-24-01.md) |
 | [TASK-15-24-06](Task-15-24-06.md) | Skin Trade, Stall, Storage, and Merchant Shop panels with legacy ui.pak layouts and item icons | [x] Completed | [TASK-15-24-01](Task-15-24-01.md), [TASK-15-24-03](Task-15-24-03.md) |
+| [TASK-15-24-07](Task-15-24-07.md) | Update F4-Shop and F4-Storage seam assertions in pak_skin_atlas_tests for legacy economy panels | [ ] Planned | [TASK-15-24-06](Task-15-24-06.md) |
+| [TASK-15-24-08](Task-15-24-08.md) | Reparent 0xd869935d Storage children onto ImgMain and promote untyped text widgets | [ ] Planned | [TASK-15-24-07](Task-15-24-07.md) |
+| [TASK-15-24-09](Task-15-24-09.md) | Promote untyped text/disabled-button widgets on Trade, Stall, and Shop and clear Trade double frame | [ ] Planned | [TASK-15-24-08](Task-15-24-08.md) |
+| [TASK-15-24-10](Task-15-24-10.md) | Sync legacy economy modals on open and fix modal idle button frames and placeholder widgets | [ ] Planned | [TASK-15-24-09](Task-15-24-09.md) |
+| [TASK-15-24-11](Task-15-24-11.md) | Remove silent if-skips in economy_legacy_skin_tests and add legacy edit, F4-to-Trade, and F4-sort-confirm tests | [ ] Planned | [TASK-15-24-10](Task-15-24-10.md) |
+| [TASK-15-24-12](Task-15-24-12.md) | Preserve height overrides across reflow and check hidden ancestors in economy widget helpers | [ ] Planned | [TASK-15-24-11](Task-15-24-11.md) |

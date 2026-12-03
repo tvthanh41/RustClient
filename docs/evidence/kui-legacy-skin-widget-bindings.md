@@ -737,3 +737,22 @@ objdump -d -M intel --start-address=0x00691044 --stop-address=0x006910d0 "$env:T
 1. Open all 14 archives present in `D:\Games\Volam\Client-2021-Offline-Original\EoPiVIP.ini` (`shiina.pak`..`music.pak`), decode each of the 51 layout hashes and 23 `SCR-05` route hashes (via raw copy or NRV2B), parse GBK INI sections, and verify every `._WndType` against `crates/jx2-ui/src/widgets/registry.rs` (`0` unknown).
 2. Hash every raw GBK `Image=` and non-`Image=` `.spr`/`.jpg` path with `jx2_vfs::hash_bytes` and check membership against both the 14 `EoPiVIP` PAKs and `PakSpriteSource::PAK_NAMES` (`5` PAKs).
 3. Extract `KUi*` member classes and `LoadScheme` widget lookups from `z_unpacked.exe` (`SHA-256 = 83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`) using MSVC COL/RTTI vtables (`vtable - 4 -> COL -> +12 TypeDescriptor -> +8 name`) and `push <rdata_str>` xrefs.
+
+
+---
+
+## Addendum 2026-12-03 — Economy Legacy INI Implicit-Parent, Untyped Widget, and Frame=255 Evidence
+
+Observed directly from `D:\Games\Volam\Client-2021-Offline-Original\data\{shiina,update_c,ui}.pak` and `uimage.pak` (confidence: **observed**):
+
+1. **`0xd869935d` (`储物箱.ini`, `ui.pak`):** `[ImgMain]` (`1,55,232×391`) is the visible panel root; `[Main]` has only `Top=0` (no `Width`/`Height`). Only `[TxtPageIndex]` declares `._Parent=ImgMain`; all other sections (`ImgBack`, `ImgDitu0..5`, `_New_2_`, `TxtTitle`, `ItemBox`, `BtnClose`, `BtnPrevPage`, `BtnNextPage`, `BtnPutMoney`, `BtnGetMoney`, `BtnLock`, `BtnPassword`, `TxtGold`, `TxtSilver`, `TxtCopper`, `TxtMoneyLabel`, `LockPage`, `BtnHelp`, `ImgGold`, `ImgSliver`, `ImgCopper`, `BtnSeparate`, `BtnSortOut`) omit `._Parent`, so DawnUI's parser (`jx2_ui::layout::ini::resolve_parents`) attaches them to `[Main]` (`implicit_parent = true`). Hiding `[Main]` before moving `[Main]`-parented children to `ImgMain` hides the entire subtree. Additionally, `TxtTitle`, `TxtGold`, `TxtSilver`, and `TxtCopper` omit `._WndType=WndText`.
+2. **`0x69104ac6` (`玩家间交易.ini`, `update_c.pak`):**
+   - `[Main]` (`Width=281, Height=411`) references `z中面版底图.spr` (`0xdd819758`, decompressed SPR header `292×388`, 1 frame), while `[ImgBack]` (`0,0,0×0`) references `j交易面版_底图.spr` (`0xa9c93b30`, decompressed SPR header `284×409`, 1 frame — the complete standalone trade frame). Drawing `[Main]`'s sprite causes a `292×388` border to protrude 11 px past `ImgBack`.
+   - `TxtTitle`, `SelfName`, `OtherName`, `OtherLevel`, `OtherMoneyGold`, `OtherMoneySilver`, `OtherMoneyCoin`, and `InfoText` omit `._WndType=WndText`. `TxtOtherCarryLabel`/`TxtOtherCarry`/`TxtSelfCarryLabel`/`TxtSelfCarry` carry placeholder text (`"hghhhhhhhhh"` / `"0"` at `Left=290`).
+3. **Untyped text & disabled buttons on Stall and Shop (`ui.pak`):**
+   - `0x6b461df4`: `TxtHeader` omits `._WndType=WndText`; `BtnViewMessage` (`Frame=255`, `Up=0`, `$Label=Lời nhắn`) and `BtnHelp` omit `._WndType`.
+   - `0x7bc72b99`: `TxtHeader` and `txtSellAdv` omit `._WndType=WndText`; `BtnLeftMessage` (`Frame=198`, `Up=0`, `$Label=Tin`) and `BtnHelp` omit `._WndType`.
+   - `0x8bffef9a`: `WndTitle` omits `._WndType=WndText`; `JudgeBtn` omits `._WndType`.
+4. **Modal buttons with `Frame=255`/`202` and no `Up=` key (`shiina.pak`/`ui.pak`), plus placeholder labels:**
+   - `0x6c932e86` (`FirstBtn`/`SecondBtn`: `Frame=202`, no `Up=`, no `$Label`), `0x39e0499c`/`0x1aba112e` (`OkBtn`/`CancelBtn`: `Frame=255`, no `Up=`), `0xab7af56a`/`0x248f22a9`/`0x6811a646` (`Confirm`/`Cancel`/`ForceUnlock`/`CancelForceUnlock`: `Frame=255`, no `Up=`), `0xf1f23506` (`BtnOK`/`BtnCancel`: `Frame=255`, no `Up=`). In DawnUI (`frame_for_state` + `PakSpriteSource::frame`), missing `Up` falls back to `Frame`, clamping `255`/`202` to the last (hover/pressed) sprite frame.
+   - `0xa64f06af` has `[TxtCountLabel]` (`$Text=Chän:`), `[TxtTotalWeight]` (`$Text=NÆng`), and `[ImgWeight]`; `0xcbdbe826` has `[TxtTotalWeight]` (`$Text=NÆng`) and `[ImgWeight]`; `0xd0f94be0` has `[TxtTotalWeight]` (`$Text=9999`) and `[ImgWeight]`.
