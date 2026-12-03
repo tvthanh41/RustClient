@@ -4557,10 +4557,30 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
                 .any(|t| t.widget == main_title_id && !t.text.is_empty()),
             "MainTitle must emit a non-empty text command in NotInGuild"
         );
+        for placeholder in [
+            "Tab0/TxtTongMemberObj_1",
+            "Tab0/TxtTongMemberObj_2",
+            "Tab1/TextGXD",
+            "Tab1/BtnUpdateTitleName",
+        ] {
+            let ph_id = guild_screen
+                .tree
+                .find(placeholder)
+                .unwrap_or_else(|| panic!("{placeholder} missing on 0xf428b83a"));
+            assert!(
+                guild_screen
+                    .tree
+                    .widget(ph_id)
+                    .unwrap()
+                    .flags
+                    .contains(WidgetFlags::HIDDEN),
+                "{placeholder} must have WidgetFlags::HIDDEN"
+            );
+        }
         for forbidden in ["Chờ xử lý 1", "Chờ xử lý 2", "Độ cống hiến cá nhân:"]
         {
             assert!(
-                !guild_draw.texts().any(|t| t.text.as_ref() == forbidden),
+                !guild_draw.texts().any(|t| t.text.contains(forbidden)),
                 "Guild Tab0 must hide static placeholder {forbidden:?}"
             );
         }
@@ -4609,7 +4629,7 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
         for forbidden in ["Chờ xử lý 1", "Chờ xử lý 2", "Độ cống hiến cá nhân:"]
         {
             assert!(
-                !guild_draw.texts().any(|t| t.text.as_ref() == forbidden),
+                !guild_draw.texts().any(|t| t.text.contains(forbidden)),
                 "Guild Tab1 must hide static placeholder {forbidden:?}"
             );
         }
@@ -4727,7 +4747,7 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
         for forbidden in ["Chờ xử lý 1", "Chờ xử lý 2", "Độ cống hiến cá nhân:"]
         {
             assert!(
-                !guild_draw.texts().any(|t| t.text.as_ref() == forbidden),
+                !guild_draw.texts().any(|t| t.text.contains(forbidden)),
                 "Guild MemberSummary must hide static placeholder {forbidden:?}"
             );
         }

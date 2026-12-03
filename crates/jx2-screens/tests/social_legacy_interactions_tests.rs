@@ -230,6 +230,62 @@ fn legacy_party_hud_hides_immediately_on_panel_open_without_tick() {
             "0x0fd376e4 overlay must emit 0 sprites after opening Guild without tick()"
         );
     }
+
+    // Case 3: Direct public ScreenHost::toggle_guild_panel() and open_stall_manage() without tick().
+    let hud_is_hidden = |host: &jx2_screens::host::ScreenHost| -> bool {
+        let hud = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_PARTY_HUD_HASH)
+            .expect("legacy Party HUD 0x0fd376e4 mounted");
+        hud.tree
+            .widget(hud.root)
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN)
+    };
+    assert!(
+        h.host.toggle_guild_panel(),
+        "toggle_guild_panel closes Guild"
+    );
+    assert!(
+        !hud_is_hidden(&h.host),
+        "0x0fd376e4 must flip back to visible immediately after toggle_guild_panel() closes Guild"
+    );
+    assert!(
+        h.host.toggle_guild_panel(),
+        "toggle_guild_panel opens Guild"
+    );
+    assert!(
+        hud_is_hidden(&h.host),
+        "0x0fd376e4 must flip to HIDDEN immediately after toggle_guild_panel() opens Guild"
+    );
+    assert!(
+        h.host.toggle_guild_panel(),
+        "toggle_guild_panel closes Guild again"
+    );
+    assert!(
+        !hud_is_hidden(&h.host),
+        "0x0fd376e4 must flip back to visible immediately after toggle_guild_panel() closes Guild"
+    );
+
+    assert!(
+        h.host.open_stall_manage(),
+        "open_stall_manage opens Stall Manage"
+    );
+    assert!(
+        hud_is_hidden(&h.host),
+        "0x0fd376e4 must flip to HIDDEN immediately after open_stall_manage() opens Stall Manage"
+    );
+    assert!(
+        h.host.open_stall_manage(),
+        "open_stall_manage closes Stall Manage"
+    );
+    assert!(
+        !hud_is_hidden(&h.host),
+        "0x0fd376e4 must flip back to visible immediately after open_stall_manage() closes Stall Manage"
+    );
 }
 
 #[test]

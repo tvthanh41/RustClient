@@ -1224,7 +1224,7 @@ impl ScreenHost {
             .screens()
             .iter()
             .any(|s| stall::is_stall_manage_hash(s.hash));
-        if is_open {
+        let changed = if is_open {
             let _ = close_screen_by_hash(&mut self.shell, stall::LEGACY_STALL_MANAGE_PANEL_HASH);
             let _ = close_screen_by_hash(&mut self.shell, stall::STALL_MANAGE_PANEL_HASH);
             world.session.stall_close_manage();
@@ -1255,7 +1255,9 @@ impl ScreenHost {
                 &mut world.stall_ui,
             );
             opened
-        }
+        };
+        self.sync_legacy_party_hud_visibility();
+        changed
     }
 
     pub fn inspect_stalling_entity(&mut self, seller_dw_id: u32) -> Result<(), StallError> {
@@ -1287,12 +1289,16 @@ impl ScreenHost {
             return false;
         }
         let mut result = ShellResult::default();
-        toggle_guild_panel_inner(
+        let toggled = toggle_guild_panel_inner(
             &mut self.shell,
             self.pak_source.as_ref(),
             world,
             &mut result,
-        )
+        );
+        if toggled {
+            self.sync_legacy_party_hud_visibility();
+        }
+        toggled
     }
 
     pub fn world_session_mut(&mut self) -> Option<&mut GameSession> {
