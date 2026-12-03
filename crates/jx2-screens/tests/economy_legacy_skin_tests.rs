@@ -50,8 +50,8 @@ use jx2_screens::login::LEGACY_LOGIN_HASH;
 use jx2_screens::role_select::LEGACY_ROLE_SELECT_HASH;
 use jx2_ui::layout::WndClass;
 use jx2_ui::render::{
-    FontMetrics, PakSpriteSource, SpriteKey, SpriteSource, UiRenderer, UiSpriteAtlas,
-    DEFAULT_ATLAS_SIZE,
+    build_draw_list, FontMetrics, PakSpriteSource, SpriteKey, SpriteSource, UiRenderer,
+    UiSpriteAtlas, DEFAULT_ATLAS_SIZE,
 };
 use jx2_ui::tree::WidgetFlags;
 use jx2_ui::{LEGACY_F4_INVENTORY_HASH, LEGACY_PROMPT_HASH};
@@ -817,6 +817,70 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
             keys.contains(&real_item_sprite),
             "Legacy Trade grid must emit real .spr item icon"
         );
+        let main_rect = screen.tree.widget(screen.root).unwrap().absolute;
+        assert_eq!(
+            (main_rect.width, main_rect.height),
+            (281, 411),
+            "Trade Main must retain clickable 281x411 bounds after clearing backdrop Image"
+        );
+        let trade_draw = build_draw_list(&screen.tree);
+        assert!(
+            !trade_draw
+                .quads()
+                .any(|q| q.widget == screen.root && q.key != SpriteKey::SOLID),
+            "Trade Main must emit no backdrop sprite quad"
+        );
+        assert!(
+            !draw.quads().any(|q| q.key.hash == 0xdd81_9758),
+            "Trade Main protruding backdrop 0xdd819758 must not appear in host draw_list"
+        );
+        let img_back = screen.tree.find("ImgBack").expect("ImgBack");
+        assert!(
+            draw.quads()
+                .any(|q| q.widget == img_back && q.key.hash == 0xa9c9_3b30),
+            "Trade ImgBack must emit its backdrop sprite quad (0xa9c93b30)"
+        );
+        assert!(
+            screen.tree.hit_test(main_rect.center()).is_some(),
+            "Trade panel must remain hit-testable after clearing Main Image"
+        );
+        for (widget_name, expected) in [
+            ("SelfName", "ThanhLong"),
+            ("OtherName", "PartnerHero"),
+            ("OtherLevel", "Lv.60"),
+            ("OtherMoneyGold", "0"),
+        ] {
+            let id = screen.tree.find(widget_name).expect(widget_name);
+            assert!(
+                draw.texts()
+                    .any(|t| t.widget == id && t.text.as_ref() == expected),
+                "Trade must emit {widget_name} text {expected:?}"
+            );
+        }
+        let trade_title = screen.tree.find("TxtTitle").expect("TxtTitle");
+        assert!(
+            draw.texts()
+                .any(|t| t.widget == trade_title && !t.text.trim().is_empty()),
+            "Trade must emit non-empty TxtTitle text"
+        );
+        for hidden in [
+            "TxtOtherCarryLabel",
+            "TxtOtherCarry",
+            "TxtSelfCarryLabel",
+            "TxtSelfCarry",
+        ] {
+            if let Some(id) = screen.tree.find(hidden) {
+                assert!(
+                    screen
+                        .tree
+                        .widget(id)
+                        .unwrap()
+                        .flags
+                        .contains(WidgetFlags::HIDDEN),
+                    "Trade placeholder {hidden} must be hidden"
+                );
+            }
+        }
         if let Some(ctx) = &gpu {
             let (_loaded, missing) = render_host_to_png(
                 ctx,
@@ -937,6 +1001,18 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
         assert!(
             keys.contains(&real_item_sprite),
             "Stall Manage must emit real .spr item icon"
+        );
+        let header_id = screen.tree.find("TxtHeader").expect("TxtHeader");
+        assert!(
+            draw.texts()
+                .any(|t| t.widget == header_id && !t.text.trim().is_empty()),
+            "Seller Stall must emit non-empty TxtHeader text"
+        );
+        let view_msg_id = screen.tree.find("BtnViewMessage").expect("BtnViewMessage");
+        assert!(
+            draw.quads()
+                .any(|q| q.widget == view_msg_id && q.key != SpriteKey::SOLID && q.key.frame == 0),
+            "Seller Stall BtnViewMessage must emit a non-SOLID quad with key.frame == 0"
         );
         if let Some(ctx) = &gpu {
             let (_loaded, missing) = render_host_to_png(
@@ -1067,11 +1143,35 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
         "Buyer stall must open LEGACY_STALL_BUY_PANEL_HASH (0x7bc72b99)"
     );
     {
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_STALL_BUY_PANEL_HASH)
+            .unwrap();
         let draw = host.draw_list(now_ms, &metrics);
         let keys = host.collect_active_sprite_keys(&draw);
         assert!(
             keys.contains(&real_item_sprite),
             "Buyer Stall must emit real .spr item icon"
+        );
+        let header_id = screen.tree.find("TxtHeader").expect("TxtHeader");
+        assert!(
+            draw.texts()
+                .any(|t| t.widget == header_id && !t.text.trim().is_empty()),
+            "Buyer Stall must emit non-empty TxtHeader text"
+        );
+        let adv_id = screen.tree.find("txtSellAdv").expect("txtSellAdv");
+        assert!(
+            draw.texts()
+                .any(|t| t.widget == adv_id && t.text.as_ref() == "Best Gear"),
+            "Buyer Stall must emit txtSellAdv text \"Best Gear\""
+        );
+        let left_msg_id = screen.tree.find("BtnLeftMessage").expect("BtnLeftMessage");
+        assert!(
+            draw.quads()
+                .any(|q| q.widget == left_msg_id && q.key != SpriteKey::SOLID && q.key.frame == 0),
+            "Buyer Stall BtnLeftMessage must emit a non-SOLID quad with key.frame == 0"
         );
         if let Some(ctx) = &gpu {
             let (_loaded, missing) = render_host_to_png(
@@ -1409,11 +1509,29 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
         "Merchant shop must open LEGACY_SHOP_PANEL_HASH (0x8bffef9a)"
     );
     {
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_SHOP_PANEL_HASH)
+            .unwrap();
         let draw = host.draw_list(now_ms, &metrics);
         let keys = host.collect_active_sprite_keys(&draw);
         assert!(
             keys.iter().filter(|&&k| k != SpriteKey::SOLID).count() >= 2,
             "Legacy Merchant Shop must emit non-SOLID .spr frame and item icons"
+        );
+        let title_id = screen.tree.find("WndTitle").expect("WndTitle");
+        assert!(
+            draw.texts()
+                .any(|t| t.widget == title_id && !t.text.trim().is_empty()),
+            "Shop must emit non-empty WndTitle text"
+        );
+        let judge_id = screen.tree.find("JudgeBtn").expect("JudgeBtn");
+        assert!(
+            draw.quads()
+                .any(|q| q.widget == judge_id && q.key != SpriteKey::SOLID && q.key.frame == 0),
+            "Shop JudgeBtn must emit a non-SOLID quad with key.frame == 0"
         );
         if let Some(ctx) = &gpu {
             let (_loaded, missing) = render_host_to_png(

@@ -188,6 +188,9 @@ pub(crate) fn prepare_legacy_stall_manage_layout(layout: &LayoutDoc) -> LayoutDo
             sec.class = WndClass::WndEdit;
             sec.explicit.insert("._WndType", RawValue::text("WndEdit"));
             sec.explicit.insert("MaxLen", RawValue::text("31"));
+        } else if matches!(&*sec.name, "TxtHeader") {
+            sec.class = WndClass::WndText;
+            sec.explicit.insert("._WndType", RawValue::text("WndText"));
         }
     }
     doc
@@ -198,6 +201,12 @@ pub(crate) fn prepare_legacy_stall_buy_layout(layout: &LayoutDoc) -> LayoutDoc {
     let mut doc = layout.clone();
     doc.hash = LEGACY_STALL_BUY_PANEL_HASH;
     reparent_unlinked_to_root(&mut doc, "Main");
+    for sec in &mut doc.sections {
+        if matches!(&*sec.name, "TxtHeader" | "txtSellAdv") {
+            sec.class = WndClass::WndText;
+            sec.explicit.insert("._WndType", RawValue::text("WndText"));
+        }
+    }
     doc
 }
 
@@ -266,8 +275,10 @@ pub(crate) fn bind_legacy_stall_widgets(
             ] {
                 set_widget_button(screen, btn, None);
             }
-            set_widget_enabled(screen, "BtnViewMessage", false);
-            set_widget_enabled(screen, "BtnHelp", false);
+            for btn in ["BtnViewMessage", "BtnHelp"] {
+                set_widget_button(screen, btn, None);
+                set_widget_enabled(screen, btn, false);
+            }
             set_widget_visible(screen, "BtnCancelStall", false);
             set_widget_enabled(screen, "BtnCancelStall", false);
             strip_missing_sprites(screen, sprite_exists);
@@ -282,8 +293,10 @@ pub(crate) fn bind_legacy_stall_widgets(
             for btn in ["BtnBuyIn", "BtnCancel", "BtnClose"] {
                 set_widget_button(screen, btn, None);
             }
-            set_widget_enabled(screen, "BtnLeftMessage", false);
-            set_widget_enabled(screen, "BtnHelp", false);
+            for btn in ["BtnLeftMessage", "BtnHelp"] {
+                set_widget_button(screen, btn, None);
+                set_widget_enabled(screen, btn, false);
+            }
             strip_missing_sprites(screen, sprite_exists);
         }
         LEGACY_STALL_PRICE_MODAL_HASH => {

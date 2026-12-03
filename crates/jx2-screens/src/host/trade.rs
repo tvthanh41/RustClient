@@ -301,6 +301,19 @@ pub(crate) fn prepare_legacy_trade_layout(layout: &LayoutDoc) -> LayoutDoc {
             sec.class = WndClass::WndEdit;
             sec.explicit.insert("._WndType", RawValue::text("WndEdit"));
             sec.explicit.insert("MaxLen", RawValue::text(max_len));
+        } else if matches!(
+            &*sec.name,
+            "TxtTitle"
+                | "SelfName"
+                | "OtherName"
+                | "OtherLevel"
+                | "OtherMoneyGold"
+                | "OtherMoneySilver"
+                | "OtherMoneyCoin"
+                | "InfoText"
+        ) {
+            sec.class = WndClass::WndText;
+            sec.explicit.insert("._WndType", RawValue::text("WndText"));
         }
     }
     doc
@@ -326,6 +339,7 @@ pub(crate) fn bind_legacy_trade_widgets(
                 w.class = WndClass::WndImage;
             }
             w.flags.remove(WidgetFlags::DUMMY);
+            w.props.insert("Image", RawValue::text(""));
         }
         for dup in ["Main_01", "Main_02", "Main_03"] {
             if screen.tree.find(dup) != Some(screen.root) {
@@ -338,6 +352,14 @@ pub(crate) fn bind_legacy_trade_widgets(
         set_widget_edit(screen, "SelfMoneySilver", "2", false, None);
         set_widget_edit(screen, "SelfMoneyCoin", "2", false, None);
         for hidden in LEGACY_TRADE_HIDDEN_YINPIAO {
+            hide_widget(screen, hidden);
+        }
+        for hidden in [
+            "TxtOtherCarryLabel",
+            "TxtOtherCarry",
+            "TxtSelfCarryLabel",
+            "TxtSelfCarry",
+        ] {
             hide_widget(screen, hidden);
         }
         for btn in ["OkBtn", "TradeBtn", "CancelBtn", "BtnClose"] {

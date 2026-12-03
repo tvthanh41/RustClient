@@ -162,6 +162,12 @@ pub(crate) fn prepare_legacy_shop_layout(layout: &LayoutDoc) -> LayoutDoc {
     let mut doc = layout.clone();
     doc.hash = LEGACY_SHOP_PANEL_HASH;
     reparent_unlinked_to_root(&mut doc, "Main");
+    for sec in &mut doc.sections {
+        if matches!(&*sec.name, "WndTitle") {
+            sec.class = WndClass::WndText;
+            sec.explicit.insert("._WndType", RawValue::text("WndText"));
+        }
+    }
     doc
 }
 
@@ -236,8 +242,10 @@ pub(crate) fn bind_legacy_shop_widgets(
             ] {
                 set_widget_button(screen, btn, None);
             }
-            set_widget_enabled(screen, "JudgeBtn", false);
-            set_widget_enabled(screen, "BtnHelp", false);
+            for btn in ["JudgeBtn", "BtnHelp"] {
+                set_widget_button(screen, btn, None);
+                set_widget_enabled(screen, btn, false);
+            }
             strip_missing_sprites(screen, sprite_exists);
         }
         LEGACY_SHOP_BUY_MODAL_HASH => {
