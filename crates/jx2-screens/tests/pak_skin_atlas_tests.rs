@@ -3996,8 +3996,47 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
         &mut now_ms,
         &metrics,
     );
-    // Channel tab click & BtnPinDao cycle.
+    // Channel tab click -> World (channel_id 2) send, then BtnPinDao cycles back to Nearby (channel_id 1).
+    while c2s_rx.try_recv().is_ok() {}
     click_draw_text(&mut host, "World", &mut now_ms, &metrics);
+    click_widget(
+        &mut host,
+        LEGACY_CHAT_PANEL_HASH,
+        "InputEdit",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "WorldPing", &mut now_ms, &metrics);
+    click_widget(
+        &mut host,
+        LEGACY_CHAT_PANEL_HASH,
+        "BtnSendMessage",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        wait_for_c2s(&mut host, &c2s_rx, &mut now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::ExtendChat(C2sExtendChat::ChannelSay {
+                channel_id: 2,
+                message,
+                ..
+            }) if message == "WorldPing"
+        ))
+        .is_some(),
+        "Clicking World channel tab and sending must emit ChannelSay with channel_id 2"
+    );
+    if host.shell().has_focused_edit() {
+        now_ms += 10;
+        let _ = host.handle_input(
+            &InputEvent::KeyDown {
+                code: AppKeyCode::Escape,
+                is_repeat: false,
+            },
+            now_ms,
+            &metrics,
+        );
+    }
     click_widget(
         &mut host,
         LEGACY_CHAT_PANEL_HASH,
@@ -4117,10 +4156,14 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
     assert!(
         wait_for_c2s(&mut host, &c2s_rx, &mut now_ms, |pkt| matches!(
             pkt,
-            ClientPacket::ExtendChat(C2sExtendChat::ChannelSay { message, .. }) if message == "Hello JX2"
+            ClientPacket::ExtendChat(C2sExtendChat::ChannelSay {
+                channel_id: 1,
+                message,
+                ..
+            }) if message == "Hello JX2"
         ))
         .is_some(),
-        "BtnSendMessage must send draft Hello JX2"
+        "BtnPinDao cycle + BtnSendMessage must send draft Hello JX2 on channel_id 1"
     );
     // Ensure InputEdit is blurred so hotkeys work.
     if host.shell().has_focused_edit() {
@@ -4656,22 +4699,55 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
             !draw.texts().any(|t| t.text.as_ref() == "999/999"),
             "Static 999/999 placeholder must be cleared"
         );
-        // Edit backdrops must appear AFTER Tab0/Main sprite (not spliced behind index 0).
-        let tab0_main_id = guild_screen.tree.find("Tab0/Main").unwrap();
+        // Edit backdrops must appear AFTER Tab0/Main sprite (0xaadd2e61), scoped to Guild rects.
+        let notice_rect = guild_screen.tree.widget(notice_id).unwrap().absolute;
         let tab0_main_pos = draw
             .items
             .iter()
-            .position(|item| matches!(item, jx2_ui::DrawItem::Quad(q) if q.widget == tab0_main_id))
-            .expect("Tab0/Main quad");
+            .position(|item| {
+                matches!(
+                    item,
+                    jx2_ui::DrawItem::Quad(q) if q.key == SpriteKey::new(0xaadd_2e61, 0)
+                )
+            })
+            .expect("Tab0/Main sprite quad 0xaadd2e61");
         let notice_bg_pos = draw
             .items
             .iter()
-            .position(|item| matches!(item, jx2_ui::DrawItem::Quad(q) if q.widget == notice_id))
-            .expect("Tab0/MsgBox backdrop quad");
+            .enumerate()
+            .skip(tab0_main_pos + 1)
+            .find_map(|(idx, item)| {
+                matches!(
+                    item,
+                    jx2_ui::DrawItem::Quad(q)
+                        if q.key == SpriteKey::SOLID && q.dst == notice_rect
+                )
+                .then_some(idx)
+            })
+            .expect("Tab0/MsgBox backdrop quad after Tab0/Main");
         assert!(
             notice_bg_pos > tab0_main_pos,
             "Tab0/MsgBox backdrop ({notice_bg_pos}) must render after Tab0/Main ({tab0_main_pos})"
         );
+        if let Some(notice_text_pos) = draw
+            .items
+            .iter()
+            .enumerate()
+            .skip(tab0_main_pos + 1)
+            .find_map(|(idx, item)| {
+                matches!(
+                    item,
+                    jx2_ui::DrawItem::Text(t)
+                        if t.widget == notice_id && !t.rect.intersect(&notice_rect).is_empty()
+                )
+                .then_some(idx)
+            })
+        {
+            assert!(
+                notice_bg_pos < notice_text_pos,
+                "Tab0/MsgBox backdrop ({notice_bg_pos}) must render before notice text ({notice_text_pos})"
+            );
+        }
 
         let keys = host.collect_active_sprite_keys(&draw);
         assert!(

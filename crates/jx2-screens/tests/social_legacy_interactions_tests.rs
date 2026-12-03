@@ -2,12 +2,15 @@
 mod economy_legacy_common;
 
 use economy_legacy_common::{
-    click_widget, click_widget_no_tick, enter_legacy_economy_world, legacy_data_dir, press_key,
-    LOCAL_DW_ID, PARTNER_DW_ID,
+    click_widget, click_widget_no_tick, enter_legacy_economy_world, feed_world_s2c,
+    legacy_data_dir, press_key, type_ascii, wait_for_c2s, LOCAL_DW_ID, PARTNER_DW_ID,
 };
 use jx2_app::input::InputEvent;
 use jx2_app::keycodes::KeyCode as AppKeyCode;
-use jx2_protocol::{ProtocolDispatcher, S2cTeamSync, ServerPacket};
+use jx2_protocol::{
+    C2sExtendChat, C2sNewTongHandler, ClientPacket, ProtocolDispatcher, S2cChatChannel,
+    S2cTeamSync, ServerPacket,
+};
 use jx2_screens::host::{
     LEGACY_CHAT_PANEL_HASH, LEGACY_GUILD_PANEL_HASH, LEGACY_PARTY_HUD_HASH, LEGACY_PARTY_PANEL_HASH,
 };
@@ -380,4 +383,250 @@ fn legacy_party_non_leader_loot_radios_are_disabled() {
             "BtnGoodsShare CHECKED state must not change in Closed state"
         );
     }
+}
+
+fn guild_sync(
+    npc_id: u32,
+    tong_figure: u32,
+    tong_name_id: u32,
+    tong_flag: u8,
+    tong_name: &str,
+    tong_title: &str,
+) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(78);
+    buf.push(0x65);
+    buf.extend_from_slice(&npc_id.to_le_bytes());
+    buf.extend_from_slice(&tong_figure.to_le_bytes());
+    buf.extend_from_slice(&tong_name_id.to_le_bytes());
+    buf.push(tong_flag);
+    fixed_cstr(&mut buf, tong_name, 32);
+    fixed_cstr(&mut buf, tong_title, 32);
+    buf
+}
+
+#[test]
+fn legacy_chat_recall_ring_and_enter_to_send() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping legacy social test: data dir not found");
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+
+    feed_world_s2c(
+        &mut h.host,
+        &ServerPacket::ChatChannel(S2cChatChannel::NotifyChannelId {
+            channel_name: "Nearby".to_string(),
+            channel_id: 1,
+            cost: 0,
+            flag: 0,
+        }),
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    while h.c2s_rx.try_recv().is_ok() {}
+
+    // Send two messages using Enter to focus and Enter to send (advancing past the 1s send cooldown).
+    for msg in ["First line", "Second line"] {
+        h.now_ms = h.now_ms.saturating_add(1200);
+        press_key(&mut h.host, AppKeyCode::Enter, &mut h.now_ms, &metrics);
+        assert!(
+            h.host.shell().has_focused_edit(),
+            "Enter must focus legacy Chat InputEdit"
+        );
+        type_ascii(&mut h.host, msg, &mut h.now_ms, &metrics);
+        press_key(&mut h.host, AppKeyCode::Enter, &mut h.now_ms, &metrics);
+        assert!(
+            wait_for_c2s(&mut h.host, &h.c2s_rx, &mut h.now_ms, |pkt| matches!(
+                pkt,
+                ClientPacket::ExtendChat(C2sExtendChat::ChannelSay {
+                    channel_id: 1,
+                    message,
+                    ..
+                }) if message == msg
+            ))
+            .is_some(),
+            "Enter-to-send must emit ChannelSay({msg:?})"
+        );
+    }
+
+    // Refocus InputEdit and step through the recall ring with ArrowUp / ArrowDown.
+    press_key(&mut h.host, AppKeyCode::Enter, &mut h.now_ms, &metrics);
+    assert!(h.host.shell().has_focused_edit());
+
+    let read_input = |host: &jx2_screens::host::ScreenHost| -> String {
+        let chat = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_CHAT_PANEL_HASH)
+            .expect("legacy Chat 0x181bce67");
+        let id = chat.tree.find("InputEdit").expect("InputEdit");
+        chat.edit_value(id).to_string()
+    };
+
+    press_key(&mut h.host, AppKeyCode::ArrowUp, &mut h.now_ms, &metrics);
+    assert_eq!(read_input(&h.host), "Second line");
+
+    press_key(&mut h.host, AppKeyCode::ArrowUp, &mut h.now_ms, &metrics);
+    assert_eq!(read_input(&h.host), "First line");
+
+    press_key(&mut h.host, AppKeyCode::ArrowDown, &mut h.now_ms, &metrics);
+    assert_eq!(read_input(&h.host), "Second line");
+
+    while h.c2s_rx.try_recv().is_ok() {}
+    h.now_ms = h.now_ms.saturating_add(1200);
+    press_key(&mut h.host, AppKeyCode::Enter, &mut h.now_ms, &metrics);
+    assert!(
+        wait_for_c2s(&mut h.host, &h.c2s_rx, &mut h.now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::ExtendChat(C2sExtendChat::ChannelSay {
+                channel_id: 1,
+                message,
+                ..
+            }) if message == "Second line"
+        ))
+        .is_some(),
+        "Enter after recall must re-send recalled message"
+    );
+}
+
+#[test]
+fn legacy_chat_btn_bang_pai_and_btn_zu_dui_toggle_panels() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping legacy social test: data dir not found");
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+
+    assert!(
+        !h.host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_GUILD_PANEL_HASH),
+        "Guild panel must start closed"
+    );
+    click_widget(
+        &mut h.host,
+        LEGACY_CHAT_PANEL_HASH,
+        "BtnBangPai",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(
+        h.host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_GUILD_PANEL_HASH),
+        "First BtnBangPai click must open LEGACY_GUILD_PANEL_HASH"
+    );
+    click_widget(
+        &mut h.host,
+        LEGACY_CHAT_PANEL_HASH,
+        "BtnBangPai",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(
+        !h.host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_GUILD_PANEL_HASH),
+        "Second BtnBangPai click must close LEGACY_GUILD_PANEL_HASH"
+    );
+
+    assert!(
+        !h.host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_PARTY_PANEL_HASH),
+        "Party panel must start closed"
+    );
+    click_widget(
+        &mut h.host,
+        LEGACY_CHAT_PANEL_HASH,
+        "BtnZuDui",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(
+        h.host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_PARTY_PANEL_HASH),
+        "First BtnZuDui click must open LEGACY_PARTY_PANEL_HASH"
+    );
+    click_widget(
+        &mut h.host,
+        LEGACY_CHAT_PANEL_HASH,
+        "BtnZuDui",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(
+        !h.host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_PARTY_PANEL_HASH),
+        "Second BtnZuDui click must close LEGACY_PARTY_PANEL_HASH"
+    );
+}
+
+#[test]
+fn legacy_guild_btn_tong_exit_emits_leave_guild_in_member_summary() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping legacy social test: data dir not found");
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+
+    {
+        let session = h.host.world_session_mut().unwrap();
+        let pkt = guild_sync(LOCAL_DW_ID, 1, 0x1234_5678, 1, "ThienDiaHoi", "BangChu");
+        assert!(session.feed_network_frame(&pkt));
+        let _ = session.drain_outbound_packets();
+    }
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+
+    click_widget(
+        &mut h.host,
+        LEGACY_CHAT_PANEL_HASH,
+        "BtnBangPai",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(
+        h.host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_GUILD_PANEL_HASH),
+        "BtnBangPai must open legacy Guild panel"
+    );
+    while h.c2s_rx.try_recv().is_ok() {}
+
+    click_widget(
+        &mut h.host,
+        LEGACY_GUILD_PANEL_HASH,
+        "Tab0/BtnTongExit",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(
+        wait_for_c2s(&mut h.host, &h.c2s_rx, &mut h.now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::NewTongHandler(C2sNewTongHandler::LeaveGuild)
+        ))
+        .is_some(),
+        "Tab0/BtnTongExit in MemberSummary must emit LeaveGuild (C2S 0x48)"
+    );
 }
