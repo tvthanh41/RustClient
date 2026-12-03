@@ -166,16 +166,36 @@ pub(crate) fn storage_password_modal_layout() -> LayoutDoc {
 pub(crate) fn prepare_legacy_storage_layout(layout: &LayoutDoc) -> LayoutDoc {
     let mut doc = layout.clone();
     doc.hash = LEGACY_STORAGE_PANEL_HASH;
-    if let Some(img_idx) = doc
+    let img_idx = doc
         .sections
         .iter()
-        .position(|s| s.name.eq_ignore_ascii_case("ImgMain"))
-    {
+        .position(|s| s.name.eq_ignore_ascii_case("ImgMain"));
+    let main_idx = doc
+        .sections
+        .iter()
+        .position(|s| s.name.eq_ignore_ascii_case("Main"));
+    if let Some(img_idx) = img_idx {
         doc.sections[img_idx].parent_index = None;
         doc.sections[img_idx].implicit_parent = false;
         doc.root = Some(img_idx);
+        for (idx, sec) in doc.sections.iter_mut().enumerate() {
+            if idx != img_idx && (sec.parent_index.is_none() || sec.parent_index == main_idx) {
+                sec.parent_index = Some(img_idx);
+                sec.implicit_parent = false;
+            }
+        }
+    } else {
+        reparent_unlinked_to_root(&mut doc, "ImgMain");
     }
-    reparent_unlinked_to_root(&mut doc, "ImgMain");
+    for sec in &mut doc.sections {
+        if matches!(
+            &*sec.name,
+            "TxtTitle" | "TxtGold" | "TxtSilver" | "TxtCopper"
+        ) {
+            sec.class = WndClass::WndText;
+            sec.explicit.insert("._WndType", RawValue::text("WndText"));
+        }
+    }
     doc
 }
 

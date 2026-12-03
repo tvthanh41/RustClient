@@ -1139,6 +1139,52 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
             keys.contains(&real_item_sprite),
             "Storage must emit real .spr item icon"
         );
+        let storage_screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_STORAGE_PANEL_HASH)
+            .expect("Storage screen must be open");
+        for name in [
+            "ImgBack",
+            "BtnClose",
+            "BtnPutMoney",
+            "BtnGetMoney",
+            "BtnLock",
+            "BtnPassword",
+            "ImgGold",
+        ] {
+            let id = storage_screen
+                .tree
+                .find(name)
+                .unwrap_or_else(|| panic!("Storage widget {name} missing"));
+            assert!(
+                draw.quads()
+                    .any(|q| q.widget == id && q.key != SpriteKey::SOLID),
+                "Storage must emit a non-SOLID quad for {name}"
+            );
+        }
+        let page_id = storage_screen
+            .tree
+            .find("TxtPageIndex")
+            .expect("TxtPageIndex");
+        assert!(
+            draw.texts()
+                .any(|t| t.widget == page_id && t.text.as_ref() == "1/2"),
+            "Storage must emit TxtPageIndex text \"1/2\""
+        );
+        let gold_id = storage_screen.tree.find("TxtGold").expect("TxtGold");
+        assert!(
+            draw.texts()
+                .any(|t| t.widget == gold_id && t.text.as_ref() == "5"),
+            "Storage must emit TxtGold text \"5\" for 50_000 copper"
+        );
+        let title_id = storage_screen.tree.find("TxtTitle").expect("TxtTitle");
+        assert!(
+            draw.texts()
+                .any(|t| t.widget == title_id && !t.text.trim().is_empty()),
+            "Storage must emit non-empty TxtTitle text"
+        );
         if let Some(ctx) = &gpu {
             let (_loaded, missing) = render_host_to_png(
                 ctx,
