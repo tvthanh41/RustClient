@@ -2931,6 +2931,31 @@ fn legacy_scr06_07_08_bindings_interactions_and_screenshot_gate() {
                 .contains(WidgetFlags::HIDDEN),
             "0xa1b1d57c must be visible initially"
         );
+        let cfg_flag = minimap
+            .tree
+            .arena()
+            .iter()
+            .find(|w| w.name.as_ref() == "BtnFlag")
+            .expect("0xa1b1d57c exact-case BtnFlag section");
+        assert!(
+            cfg_flag.flags.contains(WidgetFlags::HIDDEN),
+            "0xa1b1d57c exact-case BtnFlag config section must be HIDDEN"
+        );
+        let toolbar_flag = minimap
+            .tree
+            .arena()
+            .iter()
+            .find(|w| w.name.as_ref() == "btnFlag")
+            .expect("0xa1b1d57c exact-case btnFlag toolbar button");
+        assert!(
+            !toolbar_flag.flags.contains(WidgetFlags::HIDDEN),
+            "0xa1b1d57c exact-case btnFlag toolbar button must remain visible"
+        );
+        let minimap_draw = build_draw_list_at(&minimap.tree, now_ms);
+        assert!(
+            !minimap_draw.quads().any(|q| q.key.hash == 0xc937_1d0d),
+            "0xa1b1d57c must not emit stray BtnFlag sprite 0xc9371d0d"
+        );
         let draw = host.draw_list(now_ms, &metrics);
         assert!(
             draw.quads().any(|q| q.widget == minimap_draw_tag),
@@ -3033,6 +3058,31 @@ fn legacy_scr06_07_08_bindings_interactions_and_screenshot_gate() {
             .iter()
             .find(|s| s.hash == LEGACY_REGIONAL_MAP_HASH)
             .unwrap();
+        let cfg_flag = regional
+            .tree
+            .arena()
+            .iter()
+            .find(|w| w.name.as_ref() == "BtnFlag")
+            .expect("0x7d4f1e51 exact-case BtnFlag section");
+        assert!(
+            cfg_flag.flags.contains(WidgetFlags::HIDDEN),
+            "0x7d4f1e51 exact-case BtnFlag config section must be HIDDEN"
+        );
+        let toolbar_flag = regional
+            .tree
+            .arena()
+            .iter()
+            .find(|w| w.name.as_ref() == "btnFlag")
+            .expect("0x7d4f1e51 exact-case btnFlag toolbar button");
+        assert!(
+            !toolbar_flag.flags.contains(WidgetFlags::HIDDEN),
+            "0x7d4f1e51 exact-case btnFlag toolbar button must remain visible"
+        );
+        let regional_draw = build_draw_list_at(&regional.tree, now_ms);
+        assert!(
+            !regional_draw.quads().any(|q| q.key.hash == 0xc937_1d0d),
+            "0x7d4f1e51 must not emit stray BtnFlag sprite 0xc9371d0d"
+        );
         let rect = regional
             .tree
             .widget(regional.tree.find("MapRect").expect("MapRect"))

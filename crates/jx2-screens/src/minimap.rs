@@ -57,6 +57,22 @@ pub(crate) fn hide_widget(screen: &mut OpenScreen, name: &str) {
     }
 }
 
+pub(crate) fn hide_exact_case_widgets(screen: &mut OpenScreen, exact_name: &str) {
+    let ids: Vec<WidgetId> = screen
+        .tree
+        .arena()
+        .iter()
+        .filter(|w| w.name.as_ref() == exact_name)
+        .map(|w| w.id)
+        .collect();
+    for id in ids {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.flags.insert(WidgetFlags::HIDDEN);
+            w.flags.remove(WidgetFlags::INTERACTIVE);
+        }
+    }
+}
+
 pub(crate) fn strip_missing_sprites(
     screen: &mut OpenScreen,
     mut sprite_exists: impl FnMut(u32) -> bool,
@@ -103,9 +119,10 @@ pub(crate) fn bind_legacy_minimap_widgets(
     }
     set_widget_button(screen, "btnLargeMap", Some(SCRIPT_MINIMAP_LARGE));
     set_widget_button(screen, "btnWorldMap", Some(SCRIPT_WORLD_MAP_OPEN));
-    for btn in ["btnFlag", "btnDesPos", "btnPandMap", "BtnFlag"] {
+    for btn in ["btnFlag", "btnDesPos", "btnPandMap"] {
         set_widget_button(screen, btn, None);
     }
+    hide_exact_case_widgets(screen, "BtnFlag");
     for hidden in ["ImgPosBar", "ImgHideBtnBar", "btnExpandMap", "Arrow"] {
         hide_widget(screen, hidden);
     }

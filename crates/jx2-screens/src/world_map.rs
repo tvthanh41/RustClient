@@ -5,8 +5,8 @@ use jx2_ui::{
 };
 
 use crate::minimap::{
-    hide_widget, reparent_unlinked_to_root, set_widget_button, strip_missing_sprites,
-    SCRIPT_WORLD_MAP_OPEN,
+    hide_exact_case_widgets, hide_widget, reparent_unlinked_to_root, set_widget_button,
+    strip_missing_sprites, SCRIPT_WORLD_MAP_OPEN,
 };
 
 pub const LEGACY_REGIONAL_MAP_HASH: u32 = 0x7d4f_1e51;
@@ -96,10 +96,10 @@ pub(crate) fn bind_legacy_regional_map_widgets(
         "btnFlag",
         "btnDesPos",
         "btnPandMap",
-        "BtnFlag",
     ] {
         set_widget_button(screen, btn, None);
     }
+    hide_exact_case_widgets(screen, "BtnFlag");
     for hidden in [
         "ImgPosBar",
         "ImgHideBtnBar",
