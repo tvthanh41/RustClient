@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 83 | 79 | 0 | 4 |
+| 83 | 80 | 0 | 3 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -85,7 +85,7 @@
 | [TASK-15-24-08](Task-15-24-08.md) | Reparent 0xd869935d Storage children onto ImgMain and promote untyped text widgets | [x] Completed | [TASK-15-24-07](Task-15-24-07.md) |
 | [TASK-15-24-09](Task-15-24-09.md) | Promote untyped text/disabled-button widgets on Trade, Stall, and Shop and clear Trade double frame | [x] Completed | [TASK-15-24-08](Task-15-24-08.md) |
 | [TASK-15-24-10](Task-15-24-10.md) | Sync legacy economy modals on open and fix modal idle button frames and placeholder widgets | [x] Completed | [TASK-15-24-09](Task-15-24-09.md) |
-| [TASK-15-24-11](Task-15-24-11.md) | Remove silent if-skips in economy_legacy_skin_tests and add legacy edit, F4-to-Trade, and F4-sort-confirm tests | [x] Completed (remediation open: Task-15-24-13, Task-15-24-14) | [TASK-15-24-10](Task-15-24-10.md) |
+| [TASK-15-24-11](Task-15-24-11.md) | Remove silent if-skips in economy_legacy_skin_tests and add legacy edit, F4-to-Trade, and F4-sort-confirm tests | [x] Completed (remediation open: Task-15-24-14) | [TASK-15-24-10](Task-15-24-10.md) |
 | [TASK-15-24-12](Task-15-24-12.md) | Preserve height overrides across reflow and check hidden ancestors in economy widget helpers | [ ] Planned | [TASK-15-24-11](Task-15-24-11.md) |
-| [TASK-15-24-13](Task-15-24-13.md) | Scope Shop ItemBox and legacy skin draw-list assertions to the owning screen/rect | [ ] Planned | [TASK-15-24-11](Task-15-24-11.md) |
+| [TASK-15-24-13](Task-15-24-13.md) | Scope Shop ItemBox and legacy skin draw-list assertions to the owning screen/rect | [x] Completed | [TASK-15-24-11](Task-15-24-11.md) |
 | [TASK-15-24-14](Task-15-24-14.md) | Assert Trade Invite decline packet in legacy F4 sort coexistence test | [ ] Planned | [TASK-15-24-11](Task-15-24-11.md) |

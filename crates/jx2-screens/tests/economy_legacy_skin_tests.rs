@@ -391,7 +391,8 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
         );
         let img_back = screen.tree.find("ImgBack").expect("ImgBack");
         assert!(
-            draw.quads()
+            trade_draw
+                .quads()
                 .any(|q| q.widget == img_back && q.key.hash == 0xa9c9_3b30),
             "Trade ImgBack must emit its backdrop sprite quad (0xa9c93b30)"
         );
@@ -407,14 +408,16 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
         ] {
             let id = screen.tree.find(widget_name).expect(widget_name);
             assert!(
-                draw.texts()
+                trade_draw
+                    .texts()
                     .any(|t| t.widget == id && t.text.as_ref() == expected),
                 "Trade must emit {widget_name} text {expected:?}"
             );
         }
         let trade_title = screen.tree.find("TxtTitle").expect("TxtTitle");
         assert!(
-            draw.texts()
+            trade_draw
+                .texts()
                 .any(|t| t.widget == trade_title && !t.text.trim().is_empty()),
             "Trade must emit non-empty TxtTitle text"
         );
@@ -556,15 +559,18 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
             keys.contains(&real_item_sprite),
             "Stall Manage must emit real .spr item icon"
         );
+        let stall_draw = build_draw_list(&screen.tree);
         let header_id = screen.tree.find("TxtHeader").expect("TxtHeader");
         assert!(
-            draw.texts()
+            stall_draw
+                .texts()
                 .any(|t| t.widget == header_id && !t.text.trim().is_empty()),
             "Seller Stall must emit non-empty TxtHeader text"
         );
         let view_msg_id = screen.tree.find("BtnViewMessage").expect("BtnViewMessage");
         assert!(
-            draw.quads()
+            stall_draw
+                .quads()
                 .any(|q| q.widget == view_msg_id && q.key != SpriteKey::SOLID && q.key.frame == 0),
             "Seller Stall BtnViewMessage must emit a non-SOLID quad with key.frame == 0"
         );
@@ -728,21 +734,25 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
             keys.contains(&real_item_sprite),
             "Buyer Stall must emit real .spr item icon"
         );
+        let buyer_stall_draw = build_draw_list(&screen.tree);
         let header_id = screen.tree.find("TxtHeader").expect("TxtHeader");
         assert!(
-            draw.texts()
+            buyer_stall_draw
+                .texts()
                 .any(|t| t.widget == header_id && !t.text.trim().is_empty()),
             "Buyer Stall must emit non-empty TxtHeader text"
         );
         let adv_id = screen.tree.find("txtSellAdv").expect("txtSellAdv");
         assert!(
-            draw.texts()
+            buyer_stall_draw
+                .texts()
                 .any(|t| t.widget == adv_id && t.text.as_ref() == "Best Gear"),
             "Buyer Stall must emit txtSellAdv text \"Best Gear\""
         );
         let left_msg_id = screen.tree.find("BtnLeftMessage").expect("BtnLeftMessage");
         assert!(
-            draw.quads()
+            buyer_stall_draw
+                .quads()
                 .any(|q| q.widget == left_msg_id && q.key != SpriteKey::SOLID && q.key.frame == 0),
             "Buyer Stall BtnLeftMessage must emit a non-SOLID quad with key.frame == 0"
         );
@@ -851,6 +861,7 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
             .iter()
             .find(|s| s.hash == LEGACY_STORAGE_PANEL_HASH)
             .expect("Storage screen must be open");
+        let storage_draw = build_draw_list(&storage_screen.tree);
         for name in [
             "ImgBack",
             "BtnClose",
@@ -865,7 +876,8 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
                 .find(name)
                 .unwrap_or_else(|| panic!("Storage widget {name} missing"));
             assert!(
-                draw.quads()
+                storage_draw
+                    .quads()
                     .any(|q| q.widget == id && q.key != SpriteKey::SOLID),
                 "Storage must emit a non-SOLID quad for {name}"
             );
@@ -875,19 +887,22 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
             .find("TxtPageIndex")
             .expect("TxtPageIndex");
         assert!(
-            draw.texts()
+            storage_draw
+                .texts()
                 .any(|t| t.widget == page_id && t.text.as_ref() == "1/2"),
             "Storage must emit TxtPageIndex text \"1/2\""
         );
         let gold_id = storage_screen.tree.find("TxtGold").expect("TxtGold");
         assert!(
-            draw.texts()
+            storage_draw
+                .texts()
                 .any(|t| t.widget == gold_id && t.text.as_ref() == "5"),
             "Storage must emit TxtGold text \"5\" for 50_000 copper"
         );
         let title_id = storage_screen.tree.find("TxtTitle").expect("TxtTitle");
         assert!(
-            draw.texts()
+            storage_draw
+                .texts()
                 .any(|t| t.widget == title_id && !t.text.trim().is_empty()),
             "Storage must emit non-empty TxtTitle text"
         );
@@ -1137,22 +1152,29 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
             .unwrap();
         let draw = host.draw_list(now_ms, &metrics);
         let item_box_id = screen.tree.find("ItemBox").expect("Shop ItemBox");
+        let item_box_rect = screen.tree.widget(item_box_id).unwrap().absolute;
         assert!(
             draw.items.iter().any(|item| matches!(
                 item,
-                DrawItem::Quad(q) if q.widget == item_box_id && q.key != SpriteKey::SOLID
+                DrawItem::Quad(q)
+                    if q.widget == item_box_id
+                        && q.key != SpriteKey::SOLID
+                        && item_box_rect.contains(q.dst.center())
             )),
-            "Legacy Merchant Shop ItemBox must emit at least one non-SOLID .spr quad"
+            "Legacy Merchant Shop ItemBox must emit at least one non-SOLID .spr quad inside ItemBox bounds"
         );
+        let shop_draw = build_draw_list(&screen.tree);
         let title_id = screen.tree.find("WndTitle").expect("WndTitle");
         assert!(
-            draw.texts()
+            shop_draw
+                .texts()
                 .any(|t| t.widget == title_id && !t.text.trim().is_empty()),
             "Shop must emit non-empty WndTitle text"
         );
         let judge_id = screen.tree.find("JudgeBtn").expect("JudgeBtn");
         assert!(
-            draw.quads()
+            shop_draw
+                .quads()
                 .any(|q| q.widget == judge_id && q.key != SpriteKey::SOLID && q.key.frame == 0),
             "Shop JudgeBtn must emit a non-SOLID quad with key.frame == 0"
         );
