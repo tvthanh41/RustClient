@@ -78,7 +78,7 @@
 | [TASK-15-24-01](Task-15-24-01.md) | Wire archive-backed UI layouts and images into ScreenHost | [x] Completed | [TASK-15-24](Task-15-24.md), [TASK-15-23-03](Task-15-23-03.md) |
 | [TASK-15-24-02](Task-15-24-02.md) | Skin Login, Role Select, Create Role, System Menu, and Options with legacy ui.pak layouts | [x] Completed | [TASK-15-24-01](Task-15-24-01.md) |
 | [TASK-15-24-03](Task-15-24-03.md) | Skin F3 Equipment, F4 Inventory, F5 Skills, and QuickBar with legacy ui.pak layouts and .spr icons | [x] Completed | [TASK-15-24-01](Task-15-24-01.md) |
-| [TASK-15-24-04](Task-15-24-04.md) | Skin Minimap, Regional/World Map, and F11 Quest Log with legacy ui.pak layouts | [x] Completed (remediation open: Task-15-24-15..18) | [TASK-15-24-01](Task-15-24-01.md) |
+| [TASK-15-24-04](Task-15-24-04.md) | Skin Minimap, Regional/World Map, and F11 Quest Log with legacy ui.pak layouts | [x] Completed | [TASK-15-24-01](Task-15-24-01.md) |
 | [TASK-15-24-05](Task-15-24-05.md) | Skin Multichannel Chat, Party HUD/Manage, and Guild panels with legacy ui.pak layouts | [x] Completed (remediation open: Task-15-24-19..23) | [TASK-15-24-01](Task-15-24-01.md) |
 | [TASK-15-24-06](Task-15-24-06.md) | Skin Trade, Stall, Storage, and Merchant Shop panels with legacy ui.pak layouts and item icons | [x] Completed | [TASK-15-24-01](Task-15-24-01.md), [TASK-15-24-03](Task-15-24-03.md) |
 | [TASK-15-24-07](Task-15-24-07.md) | Update F4-Shop and F4-Storage seam assertions in pak_skin_atlas_tests for legacy economy panels | [x] Completed | [TASK-15-24-06](Task-15-24-06.md) |
