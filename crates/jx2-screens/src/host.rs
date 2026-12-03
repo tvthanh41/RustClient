@@ -582,6 +582,20 @@ fn ensure_quickbar_open(
     }
 }
 
+fn should_hide_party_hud(shell: &DawnUiShell, has_members: bool) -> bool {
+    !has_members
+        || shell.screens().iter().any(|screen| {
+            party::is_party_panel_hash(screen.hash)
+                || guild::is_guild_panel_hash(screen.hash)
+                || is_f3_screen_hash(screen.hash)
+                || is_f4_screen_hash(screen.hash)
+                || stall::is_stall_manage_hash(screen.hash)
+                || stall::is_stall_buy_hash(screen.hash)
+                || storage::is_storage_panel_hash(screen.hash)
+                || shop::is_shop_panel_hash(screen.hash)
+        })
+}
+
 fn has_legacy_minimap_ui(shell: &DawnUiShell) -> bool {
     shell.screens().iter().any(|s| {
         s.hash == crate::minimap::LEGACY_MINIMAP_HASH
@@ -1365,7 +1379,9 @@ impl ScreenHost {
         now_ms: u32,
         metrics: &dyn TextMetrics,
     ) -> ShellResult {
-        self.handle_input_inner(event, now_ms, metrics, None)
+        let result = self.handle_input_inner(event, now_ms, metrics, None);
+        self.sync_legacy_party_hud_visibility();
+        result
     }
 
     pub fn handle_input_with_equip_requirements(
@@ -1375,7 +1391,27 @@ impl ScreenHost {
         metrics: &dyn TextMetrics,
         equip_requirements: EquipRequirements,
     ) -> ShellResult {
-        self.handle_input_inner(event, now_ms, metrics, Some(equip_requirements))
+        let result = self.handle_input_inner(event, now_ms, metrics, Some(equip_requirements));
+        self.sync_legacy_party_hud_visibility();
+        result
+    }
+
+    fn sync_legacy_party_hud_visibility(&mut self) {
+        let Some(world) = self.world.as_ref() else {
+            return;
+        };
+        let hide_party_hud =
+            should_hide_party_hud(&self.shell, !world.session.party_hud_members().is_empty());
+        if let Some(hud) = self
+            .shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == party::LEGACY_PARTY_HUD_HASH)
+        {
+            if let Some(root) = hud.tree.widget_mut(hud.root) {
+                root.flags.set(WidgetFlags::HIDDEN, hide_party_hud);
+            }
+        }
     }
 
     fn handle_input_inner(
@@ -5219,27 +5255,7 @@ impl ScreenHost {
             );
             let party_view = world.session.party_view();
             party::sync_legacy_party_widgets(&mut self.shell, &party_view);
-            let hide_party_hud = world.session.party_hud_members().is_empty()
-                || self.shell.screens().iter().any(|screen| {
-                    party::is_party_panel_hash(screen.hash)
-                        || guild::is_guild_panel_hash(screen.hash)
-                        || is_f3_screen_hash(screen.hash)
-                        || is_f4_screen_hash(screen.hash)
-                        || stall::is_stall_manage_hash(screen.hash)
-                        || stall::is_stall_buy_hash(screen.hash)
-                        || storage::is_storage_panel_hash(screen.hash)
-                        || shop::is_shop_panel_hash(screen.hash)
-                });
-            if let Some(hud) = self
-                .shell
-                .screens_mut()
-                .iter_mut()
-                .find(|s| s.hash == party::LEGACY_PARTY_HUD_HASH)
-            {
-                if let Some(root) = hud.tree.widget_mut(hud.root) {
-                    root.flags.set(WidgetFlags::HIDDEN, hide_party_hud);
-                }
-            }
+            self.sync_legacy_party_hud_visibility();
         }
     }
 
@@ -5281,6 +5297,7 @@ impl ScreenHost {
             let quest_view = world.session.quest_log_view();
             let chat_view = world.session.chat_view();
             let party_hud_members = world.session.party_hud_members();
+            let hide_party_hud = should_hide_party_hud(&self.shell, !party_hud_members.is_empty());
             let has_legacy_party_hud = self
                 .shell
                 .screens()
@@ -5293,18 +5310,8 @@ impl ScreenHost {
                 .any(|screen| party::is_party_panel_hash(screen.hash))
             {
                 Some(world.session.party_view())
-            } else if self.shell.screens().iter().any(|screen| {
-                guild::is_guild_panel_hash(screen.hash)
-                    || is_f3_screen_hash(screen.hash)
-                    || is_f4_screen_hash(screen.hash)
-                    || stall::is_stall_manage_hash(screen.hash)
-                    || stall::is_stall_buy_hash(screen.hash)
-                    || storage::is_storage_panel_hash(screen.hash)
-                    || shop::is_shop_panel_hash(screen.hash)
-            }) {
-                None
             } else {
-                if !has_legacy_party_hud {
+                if !hide_party_hud && !has_legacy_party_hud {
                     list.extend(party::draw_party_hud(viewport, &party_hud_members));
                 }
                 None
@@ -5457,12 +5464,14 @@ impl ScreenHost {
                             metrics,
                         );
                     } else if screen.hash == party::LEGACY_PARTY_HUD_HASH {
-                        party::draw_legacy_party_hud_overlay(
-                            screen,
-                            part,
-                            viewport,
-                            &party_hud_members,
-                        );
+                        if !hide_party_hud {
+                            party::draw_legacy_party_hud_overlay(
+                                screen,
+                                part,
+                                viewport,
+                                &party_hud_members,
+                            );
+                        }
                     } else if party::is_party_panel_hash(screen.hash) {
                         if let Some(party_view) = party_view.as_ref() {
                             party::draw_party_overlay(

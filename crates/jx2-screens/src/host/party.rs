@@ -253,12 +253,19 @@ pub(crate) fn sync_legacy_party_widgets(shell: &mut DawnUiShell, view: &PartyPan
     if let Some(id) = screen.tree.find("BtnRejectBuildTeam") {
         screen.set_button_checked(id, view.reject_invites);
     }
+    crate::host::trade::set_widget_enabled(
+        screen,
+        "BtnRejectBuildTeam",
+        view.role != PartyRoleState::Unavailable,
+    );
+    let is_leader = view.role == PartyRoleState::Leader;
     for (name, mode) in [
         ("BtnGoodsIndividual", 0u8),
         ("BtnGoodsLeader", 1u8),
         ("BtnGoodsInOrder", 2u8),
         ("BtnGoodsShare", 3u8),
     ] {
+        crate::host::trade::set_widget_enabled(screen, name, is_leader);
         if let Some(id) = screen.tree.find(name) {
             screen.set_button_checked(id, view.loot_mode == mode);
         }
@@ -1591,15 +1598,7 @@ pub(crate) fn draw_party_overlay(
 }
 
 fn legacy_widget_hits(screen: &OpenScreen, panel_clip: RectI, name: &str, cursor: PointI) -> bool {
-    let Some(id) = screen.tree.find(name) else {
-        return false;
-    };
-    let Some(w) = screen.tree.widget(id) else {
-        return false;
-    };
-    !w.flags.contains(WidgetFlags::HIDDEN)
-        && !w.flags.contains(WidgetFlags::DISABLED)
-        && w.absolute.intersect(&panel_clip).contains(cursor)
+    panel_clip.contains(cursor) && crate::host::trade::widget_hit(screen, name, cursor)
 }
 
 fn handle_legacy_party_click(
