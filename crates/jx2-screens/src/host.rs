@@ -1516,6 +1516,12 @@ impl ScreenHost {
                                         shop::SHOP_SELL_MODAL_HASH,
                                         true,
                                     );
+                                    let shop_view = world.session.merchant_shop_view();
+                                    shop::sync_legacy_shop_widgets(
+                                        &mut self.shell,
+                                        &shop_view,
+                                        &mut world.shop_ui,
+                                    );
                                 }
                                 shop::ShopMode::Repair => {
                                     world.shop_ui.pending_repair = Some(shop::PendingShopRepair {
@@ -1533,6 +1539,12 @@ impl ScreenHost {
                                         shop::LEGACY_SHOP_REPAIR_MODAL_HASH,
                                         shop::SHOP_REPAIR_MODAL_HASH,
                                         true,
+                                    );
+                                    let shop_view = world.session.merchant_shop_view();
+                                    shop::sync_legacy_shop_widgets(
+                                        &mut self.shell,
+                                        &shop_view,
+                                        &mut world.shop_ui,
                                     );
                                 }
                                 shop::ShopMode::Buy => {}
@@ -2901,6 +2913,14 @@ impl ScreenHost {
                                                 stall::STALL_PRICE_MODAL_HASH,
                                                 true,
                                             );
+                                            let seller_view = world.session.seller_stall_view();
+                                            let buyer_view = world.session.buyer_stall_view();
+                                            stall::sync_legacy_stall_widgets(
+                                                &mut self.shell,
+                                                &seller_view,
+                                                &buyer_view,
+                                                &mut world.stall_ui,
+                                            );
                                         }
                                     }
                                     stall::StallClickOutcome::ConfirmMarkPrice {
@@ -3017,6 +3037,14 @@ impl ScreenHost {
                                             stall::LEGACY_STALL_BUY_CONFIRM_HASH,
                                             stall::STALL_BUY_CONFIRM_MODAL_HASH,
                                             true,
+                                        );
+                                        let seller_view = world.session.seller_stall_view();
+                                        let buyer_view = world.session.buyer_stall_view();
+                                        stall::sync_legacy_stall_widgets(
+                                            &mut self.shell,
+                                            &seller_view,
+                                            &buyer_view,
+                                            &mut world.stall_ui,
                                         );
                                     }
                                     stall::StallClickOutcome::ConfirmBuy { item_id } => {
@@ -3522,6 +3550,11 @@ impl ScreenHost {
                                                     shop::LEGACY_SHOP_BUY_MODAL_HASH,
                                                     shop::SHOP_BUY_MODAL_HASH,
                                                     true,
+                                                );
+                                                shop::sync_legacy_shop_widgets(
+                                                    &mut self.shell,
+                                                    &view,
+                                                    &mut world.shop_ui,
                                                 );
                                             }
                                         }

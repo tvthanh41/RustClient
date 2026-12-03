@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use crate::host::trade::{
-    ensure_text_height, legacy_grid_cell_at, legacy_grid_cell_rect, parse_gold_silver_coin_edits,
-    resolve_item_icon_sprite, set_edit_text, set_text_prop, set_widget_edit, set_widget_enabled,
-    set_widget_visible, widget_hit,
+    ensure_button_idle_frame, ensure_text_height, legacy_grid_cell_at, legacy_grid_cell_rect,
+    parse_gold_silver_coin_edits, resolve_item_icon_sprite, set_edit_text, set_text_prop,
+    set_widget_edit, set_widget_enabled, set_widget_visible, widget_hit,
 };
 use crate::minimap::{
     hide_widget, reparent_unlinked_to_root, set_widget_button, strip_missing_sprites,
@@ -322,6 +322,7 @@ pub(crate) fn bind_legacy_stall_widgets(
             set_widget_edit(screen, "TxtCoin", "2", false, Some(14));
             for btn in ["BtnOK", "BtnCancel"] {
                 set_widget_button(screen, btn, None);
+                ensure_button_idle_frame(screen, btn);
             }
             strip_missing_sprites(screen, sprite_exists);
         }
@@ -332,7 +333,15 @@ pub(crate) fn bind_legacy_stall_widgets(
                 }
                 w.flags.remove(WidgetFlags::DUMMY);
             }
-            for hidden in ["TxtTotalPrice", "EditCount", "BtnIncrease", "BtnDecrease"] {
+            for hidden in [
+                "TxtTotalPrice",
+                "EditCount",
+                "BtnIncrease",
+                "BtnDecrease",
+                "TxtCountLabel",
+                "TxtTotalWeight",
+                "ImgWeight",
+            ] {
                 hide_widget(screen, hidden);
             }
             for field in ["TxtGold", "TxtSilver", "TxtCoin"] {
@@ -340,6 +349,7 @@ pub(crate) fn bind_legacy_stall_widgets(
             }
             for btn in ["BtnOK", "BtnCancel"] {
                 set_widget_button(screen, btn, None);
+                ensure_button_idle_frame(screen, btn);
             }
             strip_missing_sprites(screen, sprite_exists);
         }

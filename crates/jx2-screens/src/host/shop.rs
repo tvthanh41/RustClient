@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
 use crate::host::trade::{
-    ensure_text_height, legacy_grid_cell_at, legacy_grid_cell_rect, resolve_item_icon_sprite,
-    set_edit_text, set_text_prop, set_widget_edit, set_widget_enabled, widget_hit,
+    ensure_button_idle_frame, ensure_text_height, legacy_grid_cell_at, legacy_grid_cell_rect,
+    resolve_item_icon_sprite, set_edit_text, set_text_prop, set_widget_edit, set_widget_enabled,
+    widget_hit,
 };
 use crate::minimap::{
     hide_widget, reparent_unlinked_to_root, set_widget_button, strip_missing_sprites,
@@ -259,10 +260,14 @@ pub(crate) fn bind_legacy_shop_widgets(
             for field in ["TxtGold", "TxtSilver", "TxtCoin"] {
                 ensure_text_height(screen, field, 14);
             }
-            hide_widget(screen, "TxtMoneySY");
-            hide_widget(screen, "ImgMoneySY");
+            for hidden in ["TxtMoneySY", "ImgMoneySY", "TxtTotalWeight", "ImgWeight"] {
+                hide_widget(screen, hidden);
+            }
             for btn in ["BtnIncrease", "BtnDecrease", "BtnOK", "BtnCancel"] {
                 set_widget_button(screen, btn, None);
+            }
+            for btn in ["BtnOK", "BtnCancel"] {
+                ensure_button_idle_frame(screen, btn);
             }
             strip_missing_sprites(screen, sprite_exists);
         }
@@ -273,7 +278,9 @@ pub(crate) fn bind_legacy_shop_widgets(
                 }
                 w.flags.remove(WidgetFlags::DUMMY);
             }
-            hide_widget(screen, "TxtTotalPrice");
+            for hidden in ["TxtTotalPrice", "TxtTotalWeight", "ImgWeight"] {
+                hide_widget(screen, hidden);
+            }
             set_widget_enabled(screen, "BtnIncrease", false);
             set_widget_enabled(screen, "BtnDecrease", false);
             for field in ["TxtGold", "TxtSilver", "TxtCoin"] {
@@ -281,6 +288,7 @@ pub(crate) fn bind_legacy_shop_widgets(
             }
             for btn in ["BtnOK", "BtnCancel"] {
                 set_widget_button(screen, btn, None);
+                ensure_button_idle_frame(screen, btn);
             }
             strip_missing_sprites(screen, sprite_exists);
         }
@@ -293,6 +301,7 @@ pub(crate) fn bind_legacy_shop_widgets(
             }
             for btn in ["BtnOK", "BtnCancel"] {
                 set_widget_button(screen, btn, None);
+                ensure_button_idle_frame(screen, btn);
             }
             strip_missing_sprites(screen, sprite_exists);
         }

@@ -164,6 +164,17 @@ pub(crate) fn set_widget_enabled(screen: &mut OpenScreen, name: &str, enabled: b
     }
 }
 
+pub(crate) fn ensure_button_idle_frame(screen: &mut OpenScreen, name: &str) {
+    let Some(id) = screen.tree.find(name) else {
+        return;
+    };
+    if let Some(w) = screen.tree.widget_mut(id) {
+        if w.props.get_i32("Up").is_none() {
+            w.props.insert("Up", RawValue::text("0"));
+        }
+    }
+}
+
 pub(crate) fn set_widget_edit(
     screen: &mut OpenScreen,
     name: &str,
@@ -377,9 +388,17 @@ pub(crate) fn bind_legacy_trade_widgets(
         hide_widget(screen, "NpcPic");
         hide_widget(screen, "ImgHead");
         set_widget_button(screen, "FirstBtn", None);
+        ensure_button_idle_frame(screen, "FirstBtn");
         set_widget_button(screen, "SecondBtn", None);
-        set_text_prop(screen, "FirstBtn", "Accept");
-        set_text_prop(screen, "SecondBtn", "Decline");
+        ensure_button_idle_frame(screen, "SecondBtn");
+        for (btn, label) in [("FirstBtn", "Accept"), ("SecondBtn", "Decline")] {
+            set_text_prop(screen, btn, label);
+            if let Some(id) = screen.tree.find(btn) {
+                if let Some(w) = screen.tree.widget_mut(id) {
+                    w.props.insert("$Label", RawValue::text(label));
+                }
+            }
+        }
         strip_missing_sprites(screen, sprite_exists);
     }
 }

@@ -381,7 +381,13 @@ fn feed_world_s2c(host: &mut ScreenHost, packet: &ServerPacket) {
     );
 }
 
-fn click_point(host: &mut ScreenHost, x: i32, y: i32, now_ms: &mut u32, metrics: &FontMetrics) {
+fn click_point_no_tick(
+    host: &mut ScreenHost,
+    x: i32,
+    y: i32,
+    now_ms: &mut u32,
+    metrics: &FontMetrics,
+) {
     let logical = (x as f32, y as f32);
     *now_ms += 16;
     let _ = host.handle_input(
@@ -401,10 +407,9 @@ fn click_point(host: &mut ScreenHost, x: i32, y: i32, now_ms: &mut u32, metrics:
         *now_ms,
         metrics,
     );
-    host.tick(*now_ms);
 }
 
-fn click_widget(
+fn click_widget_no_tick(
     host: &mut ScreenHost,
     hash: u32,
     name: &str,
@@ -423,7 +428,65 @@ fn click_widget(
         .find(name)
         .unwrap_or_else(|| panic!("widget {name} missing on 0x{hash:08x}"));
     let pt = screen.tree.widget(id).unwrap().absolute.center();
-    click_point(host, pt.x, pt.y, now_ms, metrics);
+    click_point_no_tick(host, pt.x, pt.y, now_ms, metrics);
+}
+
+fn click_widget(
+    host: &mut ScreenHost,
+    hash: u32,
+    name: &str,
+    now_ms: &mut u32,
+    metrics: &FontMetrics,
+) {
+    click_widget_no_tick(host, hash, name, now_ms, metrics);
+    host.tick(*now_ms);
+}
+
+fn assert_idle_buttons(host: &ScreenHost, hash: u32, buttons: &[&str]) {
+    let screen = host
+        .shell()
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| s.hash == hash)
+        .unwrap_or_else(|| panic!("screen 0x{hash:08x} not open"));
+    let draw = build_draw_list(&screen.tree);
+    for &name in buttons {
+        let id = screen
+            .tree
+            .find(name)
+            .unwrap_or_else(|| panic!("button {name} missing on 0x{hash:08x}"));
+        assert!(
+            draw.quads()
+                .any(|q| q.widget == id && q.key != SpriteKey::SOLID && q.key.frame == 0),
+            "idle button {name} on 0x{hash:08x} must emit non-SOLID quad with key.frame == 0"
+        );
+    }
+}
+
+fn assert_hidden_no_draw_items(host: &ScreenHost, hash: u32, names: &[&str]) {
+    let screen = host
+        .shell()
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| s.hash == hash)
+        .unwrap_or_else(|| panic!("screen 0x{hash:08x} not open"));
+    let draw = build_draw_list(&screen.tree);
+    for &name in names {
+        let id = screen
+            .tree
+            .find(name)
+            .unwrap_or_else(|| panic!("placeholder {name} missing on 0x{hash:08x}"));
+        assert!(
+            !draw.quads().any(|q| q.widget == id),
+            "hidden placeholder {name} on 0x{hash:08x} must emit zero quads"
+        );
+        assert!(
+            !draw.texts().any(|t| t.widget == id),
+            "hidden placeholder {name} on 0x{hash:08x} must emit zero text items"
+        );
+    }
 }
 
 fn type_ascii(host: &mut ScreenHost, text: &str, now_ms: &mut u32, metrics: &FontMetrics) {
@@ -757,7 +820,18 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
                     .contains(WidgetFlags::HIDDEN));
             }
         }
+        let invite_draw = build_draw_list(&invite.tree);
+        for (btn, label) in [("FirstBtn", "Accept"), ("SecondBtn", "Decline")] {
+            let id = invite.tree.find(btn).expect(btn);
+            assert!(
+                invite_draw
+                    .texts()
+                    .any(|t| t.widget == id && t.text.as_ref() == label),
+                "Trade invite {btn} must emit label {label:?}"
+            );
+        }
     }
+    assert_idle_buttons(&host, LEGACY_TRADE_INVITE_HASH, &["FirstBtn", "SecondBtn"]);
 
     // Accept invite -> server opens trade panel (0x69104ac6).
     while c2s_rx.try_recv().is_ok() {}
@@ -1030,8 +1104,9 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
         }
     }
 
-    // Open price modal via BtnMarkPrice -> verify WndEdit height>=14 -> SmartEsc closes modal first.
-    click_widget(
+    // Open price modal via BtnMarkPrice -> verify immediate sync (before any extra tick),
+    // WndEdit height>=14, idle button frames -> SmartEsc closes modal first.
+    click_widget_no_tick(
         &mut host,
         LEGACY_STALL_MANAGE_PANEL_HASH,
         "BtnMarkPrice",
@@ -1052,13 +1127,31 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
             .iter()
             .find(|s| s.hash == LEGACY_STALL_PRICE_MODAL_HASH)
             .unwrap();
-        for name in ["TxtGold", "TxtSilver", "TxtCoin"] {
+        let modal_draw = build_draw_list(&modal.tree);
+        let txt_name = modal.tree.find("TxtName").expect("TxtName");
+        assert!(
+            modal_draw
+                .texts()
+                .any(|t| t.widget == txt_name && t.text.as_ref() == "Item #6001"),
+            "Stall Price modal must sync TxtName immediately on open without extra tick"
+        );
+        for (name, expected) in [("TxtGold", "1"), ("TxtSilver", "23"), ("TxtCoin", "45")] {
             let id = modal.tree.find(name).expect(name);
             let w = modal.tree.widget(id).unwrap();
             assert_eq!(w.class, WndClass::WndEdit);
             assert!(w.absolute.height >= 14, "{name} height must be >= 14");
+            assert_eq!(
+                modal.edit_value(id),
+                expected,
+                "Stall Price modal {name} must reflect live price immediately on open"
+            );
         }
     }
+    assert_idle_buttons(
+        &host,
+        LEGACY_STALL_PRICE_MODAL_HASH,
+        &["BtnOK", "BtnCancel"],
+    );
     press_key(&mut host, AppKeyCode::Escape, &mut now_ms, &metrics);
     assert!(!host
         .shell()
@@ -1185,7 +1278,7 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
             assert_eq!(missing, 0, "21_stall_buy.png had {missing} missing quads");
         }
     }
-    click_widget(
+    click_widget_no_tick(
         &mut host,
         LEGACY_STALL_BUY_PANEL_HASH,
         "BtnBuyIn",
@@ -1198,6 +1291,39 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
             .iter()
             .any(|s| s.hash == LEGACY_STALL_BUY_CONFIRM_HASH),
         "BtnBuyIn must open LEGACY_STALL_BUY_CONFIRM_HASH (0xa64f06af)"
+    );
+    {
+        let modal = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_STALL_BUY_CONFIRM_HASH)
+            .unwrap();
+        let modal_draw = build_draw_list(&modal.tree);
+        for (name, expected) in [
+            ("TxtName", "Item #6101"),
+            ("TxtGold", "1"),
+            ("TxtSilver", "50"),
+            ("TxtCoin", "0"),
+        ] {
+            let id = modal.tree.find(name).expect(name);
+            assert!(
+                modal_draw
+                    .texts()
+                    .any(|t| t.widget == id && t.text.as_ref() == expected),
+                "Stall Buy Confirm {name} must emit {expected:?} immediately on open"
+            );
+        }
+    }
+    assert_idle_buttons(
+        &host,
+        LEGACY_STALL_BUY_CONFIRM_HASH,
+        &["BtnOK", "BtnCancel"],
+    );
+    assert_hidden_no_draw_items(
+        &host,
+        LEGACY_STALL_BUY_CONFIRM_HASH,
+        &["TxtCountLabel", "TxtTotalWeight", "ImgWeight"],
     );
     press_key(&mut host, AppKeyCode::Escape, &mut now_ms, &metrics);
     assert!(!host
@@ -1323,6 +1449,7 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
             assert_eq!(modal.tree.widget(id).unwrap().class, WndClass::WndEdit);
         }
     }
+    assert_idle_buttons(&host, LEGACY_STORAGE_DEPOSIT_HASH, &["OkBtn", "CancelBtn"]);
     press_key(&mut host, AppKeyCode::Escape, &mut now_ms, &metrics);
     assert!(!host
         .shell()
@@ -1342,6 +1469,7 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
         .screens()
         .iter()
         .any(|s| s.hash == LEGACY_STORAGE_WITHDRAW_HASH));
+    assert_idle_buttons(&host, LEGACY_STORAGE_WITHDRAW_HASH, &["OkBtn", "CancelBtn"]);
     press_key(&mut host, AppKeyCode::Escape, &mut now_ms, &metrics);
     assert!(!host
         .shell()
@@ -1376,6 +1504,7 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
             assert!(w.absolute.height >= 14);
         }
     }
+    assert_idle_buttons(&host, LEGACY_STORAGE_PW_SET_HASH, &["Confirm", "Cancel"]);
     press_key(&mut host, AppKeyCode::Escape, &mut now_ms, &metrics);
 
     // With password set (box_state 0x000A = page2 + has_password):
@@ -1402,6 +1531,7 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
         .screens()
         .iter()
         .any(|s| s.hash == LEGACY_STORAGE_PW_ASK_HASH));
+    assert_idle_buttons(&host, LEGACY_STORAGE_PW_ASK_HASH, &["Confirm", "Cancel"]);
     press_key(&mut host, AppKeyCode::Escape, &mut now_ms, &metrics);
 
     click_widget(
@@ -1438,6 +1568,11 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
             .flags
             .contains(WidgetFlags::HIDDEN));
     }
+    assert_idle_buttons(
+        &host,
+        LEGACY_STORAGE_PW_CHANGE_HASH,
+        &["Confirm", "Cancel", "ForceUnlock"],
+    );
     // Force unlock pending (bit 0x0800): ForceUnlock hidden, CancelForceUnlock visible.
     feed_world_s2c(
         &mut host,
@@ -1471,6 +1606,11 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
             .flags
             .contains(WidgetFlags::HIDDEN));
     }
+    assert_idle_buttons(
+        &host,
+        LEGACY_STORAGE_PW_CHANGE_HASH,
+        &["Confirm", "Cancel", "CancelForceUnlock"],
+    );
     press_key(&mut host, AppKeyCode::Escape, &mut now_ms, &metrics);
     press_key(&mut host, AppKeyCode::Escape, &mut now_ms, &metrics);
     assert!(!host
@@ -1546,7 +1686,7 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
         }
     }
 
-    // Click first shop cell in ItemBox -> Buy Modal (0xcbdbe826)
+    // Click first shop cell in ItemBox -> Buy Modal (0xcbdbe826) without extra tick
     {
         let screen = host
             .shell()
@@ -1559,7 +1699,7 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
             .widget(screen.tree.find("ItemBox").unwrap())
             .unwrap()
             .absolute;
-        click_point(&mut host, grid.x + 12, grid.y + 12, &mut now_ms, &metrics);
+        click_point_no_tick(&mut host, grid.x + 12, grid.y + 12, &mut now_ms, &metrics);
     }
     if host
         .shell()
@@ -1567,14 +1707,54 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
         .iter()
         .any(|s| s.hash == LEGACY_SHOP_BUY_MODAL_HASH)
     {
-        let modal = host
-            .shell()
-            .screens()
-            .iter()
-            .find(|s| s.hash == LEGACY_SHOP_BUY_MODAL_HASH)
-            .unwrap();
-        let edit = modal.tree.find("EditCount").expect("EditCount");
-        assert_eq!(modal.tree.widget(edit).unwrap().class, WndClass::WndEdit);
+        {
+            let modal = host
+                .shell()
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_SHOP_BUY_MODAL_HASH)
+                .unwrap();
+            let edit = modal.tree.find("EditCount").expect("EditCount");
+            assert_eq!(modal.tree.widget(edit).unwrap().class, WndClass::WndEdit);
+            assert_eq!(
+                modal.edit_value(edit),
+                "1",
+                "Shop Buy modal EditCount must sync to 1 immediately on open"
+            );
+            let modal_draw = build_draw_list(&modal.tree);
+            let txt_name = modal.tree.find("TxtName").expect("TxtName");
+            let name_text = modal_draw
+                .texts()
+                .find(|t| t.widget == txt_name)
+                .expect("Shop Buy modal TxtName must emit text")
+                .text
+                .as_ref();
+            assert!(
+                !name_text.trim().is_empty()
+                    && name_text != "Tên vật phẩm:"
+                    && name_text != "hhhhhhhhh",
+                "Shop Buy modal TxtName must reflect live item name, got {name_text:?}"
+            );
+            for field in ["TxtGold", "TxtSilver", "TxtCoin"] {
+                let id = modal.tree.find(field).expect(field);
+                let val = modal_draw
+                    .texts()
+                    .find(|t| t.widget == id)
+                    .unwrap_or_else(|| panic!("Shop Buy modal {field} must emit text"))
+                    .text
+                    .as_ref();
+                assert!(
+                    val != "99999" && val.parse::<u32>().is_ok(),
+                    "Shop Buy modal {field} must reflect live price, got {val:?}"
+                );
+            }
+        }
+        assert_idle_buttons(&host, LEGACY_SHOP_BUY_MODAL_HASH, &["BtnOK", "BtnCancel"]);
+        assert_hidden_no_draw_items(
+            &host,
+            LEGACY_SHOP_BUY_MODAL_HASH,
+            &["TxtTotalWeight", "ImgWeight"],
+        );
         press_key(&mut host, AppKeyCode::Escape, &mut now_ms, &metrics);
         assert!(!host
             .shell()
@@ -1583,7 +1763,7 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
             .any(|s| s.hash == LEGACY_SHOP_BUY_MODAL_HASH));
     }
 
-    // SellBtn + click F4 bag (0,0) -> Sell Modal (0xd0f94be0)
+    // SellBtn + click F4 bag (0,0) -> Sell Modal (0xd0f94be0) without extra tick
     click_widget(
         &mut host,
         LEGACY_SHOP_PANEL_HASH,
@@ -1599,12 +1779,67 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
     {
         if let Some(box_id) = f4.tree.find("ItemBox") {
             let rect = f4.tree.widget(box_id).unwrap().absolute;
-            click_point(&mut host, rect.x + 12, rect.y + 12, &mut now_ms, &metrics);
+            click_point_no_tick(&mut host, rect.x + 12, rect.y + 12, &mut now_ms, &metrics);
             assert!(host
                 .shell()
                 .screens()
                 .iter()
                 .any(|s| s.hash == LEGACY_SHOP_SELL_MODAL_HASH));
+            let expected_sell_count = host
+                .world_session_mut()
+                .unwrap()
+                .inventory()
+                .and_then(|inv| inv.room_view(ROOM_BAG))
+                .and_then(|room| {
+                    room.cells
+                        .first()
+                        .and_then(|cell| cell.as_ref())
+                        .and_then(|placed| placed.item.quantity())
+                })
+                .map_or(1, std::num::NonZeroU16::get)
+                .to_string();
+            {
+                let modal = host
+                    .shell()
+                    .screens()
+                    .iter()
+                    .find(|s| s.hash == LEGACY_SHOP_SELL_MODAL_HASH)
+                    .unwrap();
+                let modal_draw = build_draw_list(&modal.tree);
+                let txt_name = modal.tree.find("TxtName").expect("TxtName");
+                let name_text = modal_draw
+                    .texts()
+                    .find(|t| t.widget == txt_name)
+                    .expect("Shop Sell modal TxtName must emit text")
+                    .text
+                    .as_ref();
+                assert!(
+                    !name_text.trim().is_empty()
+                        && name_text != "Tên vật phẩm:"
+                        && name_text != "hhhhhhhhh",
+                    "Shop Sell modal TxtName must reflect live item name, got {name_text:?}"
+                );
+                for (field, expected) in [
+                    ("EditCount", expected_sell_count.as_str()),
+                    ("TxtGold", "0"),
+                    ("TxtSilver", "0"),
+                    ("TxtCoin", "0"),
+                ] {
+                    let id = modal.tree.find(field).expect(field);
+                    assert!(
+                        modal_draw
+                            .texts()
+                            .any(|t| t.widget == id && t.text.as_ref() == expected),
+                        "Shop Sell modal {field} must emit {expected:?} immediately on open"
+                    );
+                }
+            }
+            assert_idle_buttons(&host, LEGACY_SHOP_SELL_MODAL_HASH, &["BtnOK", "BtnCancel"]);
+            assert_hidden_no_draw_items(
+                &host,
+                LEGACY_SHOP_SELL_MODAL_HASH,
+                &["TxtTotalWeight", "ImgWeight"],
+            );
             press_key(&mut host, AppKeyCode::Escape, &mut now_ms, &metrics);
             assert!(!host
                 .shell()
@@ -1614,7 +1849,7 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
         }
     }
 
-    // RepairBtn + click F4 bag (0,0) -> Repair Modal (0xf1f23506)
+    // RepairBtn + click F4 bag (0,0) -> Repair Modal (0xf1f23506) without extra tick
     click_widget(
         &mut host,
         LEGACY_SHOP_PANEL_HASH,
@@ -1630,12 +1865,48 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
     {
         if let Some(box_id) = f4.tree.find("ItemBox") {
             let rect = f4.tree.widget(box_id).unwrap().absolute;
-            click_point(&mut host, rect.x + 12, rect.y + 12, &mut now_ms, &metrics);
+            click_point_no_tick(&mut host, rect.x + 12, rect.y + 12, &mut now_ms, &metrics);
             assert!(host
                 .shell()
                 .screens()
                 .iter()
                 .any(|s| s.hash == LEGACY_SHOP_REPAIR_MODAL_HASH));
+            {
+                let modal = host
+                    .shell()
+                    .screens()
+                    .iter()
+                    .find(|s| s.hash == LEGACY_SHOP_REPAIR_MODAL_HASH)
+                    .unwrap();
+                let modal_draw = build_draw_list(&modal.tree);
+                let txt_name = modal.tree.find("TxtName").expect("TxtName");
+                let name_text = modal_draw
+                    .texts()
+                    .find(|t| t.widget == txt_name)
+                    .expect("Shop Repair modal TxtName must emit text")
+                    .text
+                    .as_ref();
+                assert!(
+                    !name_text.trim().is_empty()
+                        && name_text != "Tên vật phẩm:"
+                        && name_text != "hhhhhhhhh",
+                    "Shop Repair modal TxtName must reflect live item name, got {name_text:?}"
+                );
+                for field in ["TxtPriceGold", "TxtPriceSilver", "TxtPriceCopper"] {
+                    let id = modal.tree.find(field).expect(field);
+                    assert!(
+                        modal_draw
+                            .texts()
+                            .any(|t| t.widget == id && t.text.as_ref() == "0"),
+                        "Shop Repair modal {field} must emit \"0\" immediately on open"
+                    );
+                }
+            }
+            assert_idle_buttons(
+                &host,
+                LEGACY_SHOP_REPAIR_MODAL_HASH,
+                &["BtnOK", "BtnCancel"],
+            );
             press_key(&mut host, AppKeyCode::Escape, &mut now_ms, &metrics);
             assert!(!host
                 .shell()

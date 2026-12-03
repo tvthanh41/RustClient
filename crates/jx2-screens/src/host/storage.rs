@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use crate::host::trade::{
-    legacy_grid_cell_at, legacy_grid_cell_rect, parse_gold_silver_coin_edits,
-    resolve_item_icon_sprite, set_text_prop, set_widget_edit, set_widget_enabled,
-    set_widget_visible, widget_hit,
+    ensure_button_idle_frame, legacy_grid_cell_at, legacy_grid_cell_rect,
+    parse_gold_silver_coin_edits, resolve_item_icon_sprite, set_text_prop, set_widget_edit,
+    set_widget_enabled, set_widget_visible, widget_hit,
 };
 use crate::minimap::{
     hide_widget, reparent_unlinked_to_root, set_widget_button, strip_missing_sprites,
@@ -287,6 +287,7 @@ pub(crate) fn bind_legacy_storage_widgets(
             set_widget_edit(screen, "EditCopper", "2", false, None);
             for btn in ["OkBtn", "CancelBtn"] {
                 set_widget_button(screen, btn, None);
+                ensure_button_idle_frame(screen, btn);
             }
             strip_missing_sprites(screen, sprite_exists);
         }
@@ -308,6 +309,9 @@ pub(crate) fn bind_legacy_storage_widgets(
                 "CancelForceUnlock",
             ] {
                 set_widget_button(screen, btn, None);
+            }
+            for btn in ["Confirm", "Cancel", "ForceUnlock", "CancelForceUnlock"] {
+                ensure_button_idle_frame(screen, btn);
             }
             strip_missing_sprites(screen, sprite_exists);
         }
