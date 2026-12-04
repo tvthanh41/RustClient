@@ -969,6 +969,71 @@ fn return_to_login_on_disconnect(shell: &mut DawnUiShell, login: &mut LoginState
     sync_login_background(shell);
 }
 
+const LEGACY_LOGIN_SHELL_HASHES: [u32; 7] = [
+    LEGACY_LOGIN_BG_HASH,
+    LEGACY_LOGIN_HASH,
+    LEGACY_REALM_SELECT_HASH,
+    LEGACY_ROLE_SELECT_HASH,
+    LEGACY_CREATE_ROLE_HASH,
+    LEGACY_SYSTEM_MENU_HASH,
+    LEGACY_OPTIONS_HASH,
+];
+
+fn build_login_shell(
+    viewport: (i32, i32),
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    login_screen: &LoginScreen,
+    allow_synthetic_fallback: bool,
+) -> Result<DawnUiShell, UiError> {
+    let viewport = (viewport.0.max(1), viewport.1.max(1));
+    if let Some(source) = pak_source {
+        match LayoutLoader::from_archive_hashes(
+            &LEGACY_LOGIN_SHELL_HASHES,
+            source.borrow().archives(),
+        ) {
+            Ok(loader) => {
+                let mut shell =
+                    DawnUiShell::new(loader, viewport, Box::new(MemoryClipboard::default()));
+                shell.set_sprite_dimensions(Box::new(source.clone()));
+                let _ = shell.open_full(LEGACY_LOGIN_BG_HASH, false, false);
+                let _ = shell.open_full(LEGACY_LOGIN_HASH, false, false);
+                for screen in shell.screens_mut() {
+                    bind_legacy_screen_widgets(screen);
+                    if screen.hash == LEGACY_LOGIN_HASH {
+                        login_screen.sync_widgets(screen);
+                    }
+                }
+                sync_login_background(&mut shell);
+                return Ok(shell);
+            }
+            Err(err) if !allow_synthetic_fallback => return Err(err),
+            Err(_) => {}
+        }
+    }
+
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(vec![
+            system_menu_layout(),
+            options_layout(),
+            login_layout(),
+            role_select_layout(),
+            create_role_layout(),
+        ]),
+        viewport,
+        Box::new(MemoryClipboard::default()),
+    );
+    let _ = shell.open_full(LOGIN_SCREEN_HASH, false, false);
+    if let Some(screen) = shell
+        .screens_mut()
+        .iter_mut()
+        .find(|s| s.hash == LOGIN_SCREEN_HASH)
+    {
+        login_screen.sync_widgets(screen);
+    }
+    sync_login_background(&mut shell);
+    Ok(shell)
+}
+
 #[derive(Clone)]
 pub struct WorldBootstrap {
     pub vfs: Arc<Vfs>,
@@ -1020,26 +1085,9 @@ impl ScreenHost {
         config_path: Option<PathBuf>,
     ) -> std::io::Result<Self> {
         let (w, h) = (viewport.0.max(1), viewport.1.max(1));
-        let mut shell = DawnUiShell::new(
-            LayoutLoader::from_docs(vec![
-                system_menu_layout(),
-                options_layout(),
-                login_layout(),
-                role_select_layout(),
-                create_role_layout(),
-            ]),
-            (w as i32, h as i32),
-            Box::new(MemoryClipboard::default()),
-        );
-        let _ = shell.open_full(LOGIN_SCREEN_HASH, false, false);
         let login_screen = LoginScreen::new(realms, config_path);
-        if let Some(screen) = shell
-            .screens_mut()
-            .iter_mut()
-            .find(|s| s.hash == LOGIN_SCREEN_HASH)
-        {
-            login_screen.sync_widgets(screen);
-        }
+        let shell = build_login_shell((w as i32, h as i32), None, &login_screen, true)
+            .expect("synthetic login shell cannot fail");
         let bishop = BishopSession::new()?;
         let mut host = Self::new(viewport, shell);
         host.login = Some(LoginState {
@@ -1057,33 +1105,9 @@ impl ScreenHost {
         config_path: Option<PathBuf>,
         source: Rc<RefCell<PakSpriteSource>>,
     ) -> Result<Self, UiError> {
-        const LEGACY_HASHES: [u32; 7] = [
-            LEGACY_LOGIN_BG_HASH,
-            LEGACY_LOGIN_HASH,
-            LEGACY_REALM_SELECT_HASH,
-            LEGACY_ROLE_SELECT_HASH,
-            LEGACY_CREATE_ROLE_HASH,
-            LEGACY_SYSTEM_MENU_HASH,
-            LEGACY_OPTIONS_HASH,
-        ];
         let (w, h) = (viewport.0.max(1), viewport.1.max(1));
-        let loader = LayoutLoader::from_archive_hashes(&LEGACY_HASHES, source.borrow().archives())?;
-        let mut shell = DawnUiShell::new(
-            loader,
-            (w as i32, h as i32),
-            Box::new(MemoryClipboard::default()),
-        );
-        shell.set_sprite_dimensions(Box::new(source.clone()));
-        let _ = shell.open_full(LEGACY_LOGIN_BG_HASH, false, false);
-        let _ = shell.open_full(LEGACY_LOGIN_HASH, false, false);
         let login_screen = LoginScreen::new(realms, config_path);
-        for screen in shell.screens_mut() {
-            bind_legacy_screen_widgets(screen);
-            if screen.hash == LEGACY_LOGIN_HASH {
-                login_screen.sync_widgets(screen);
-            }
-        }
-        sync_login_background(&mut shell);
+        let shell = build_login_shell((w as i32, h as i32), Some(&source), &login_screen, false)?;
         let bishop = BishopSession::new()?;
         let mut host = Self::new(viewport, shell);
         host.pak_source = Some(source);
@@ -1151,6 +1175,26 @@ impl ScreenHost {
         self.game_transport.disconnect();
         if let Some(login) = self.login.as_mut() {
             login.bishop.disconnect();
+        }
+    }
+
+    fn return_to_login_from_world(&mut self) {
+        self.disconnect_active_sessions();
+        self.world = None;
+        self.legacy_f5_assets = None;
+        self.options.discard();
+        let viewport = self.shell.viewport();
+        let pak_source = self.pak_source.as_ref();
+        if let Some(login) = self.login.as_mut() {
+            login.role_select.on_enter_failed("");
+            login.role_select.on_create_failed("");
+            login.role_select.set_roles(Vec::new());
+            login.pending_enter_info = None;
+            login.screen.on_auth_failed("");
+            if let Ok(shell) = build_login_shell(viewport, pak_source, &login.screen, true) {
+                self.shell = shell;
+            }
+            sync_login_background(&mut self.shell);
         }
     }
 
@@ -4926,16 +4970,20 @@ impl ScreenHost {
                     self.exit_requested = true;
                 }
                 SCRIPT_EXIT_TO_SEL_GAME => {
-                    if let Some(id) = self
-                        .shell
-                        .screens()
-                        .iter()
-                        .find(|s| is_system_menu_hash(s.hash))
-                        .map(|s| s.id)
-                    {
-                        result.closed = self.shell.close(id);
+                    if self.login.is_some() {
+                        self.return_to_login_from_world();
+                    } else {
+                        if let Some(id) = self
+                            .shell
+                            .screens()
+                            .iter()
+                            .find(|s| is_system_menu_hash(s.hash))
+                            .map(|s| s.id)
+                        {
+                            result.closed = self.shell.close(id);
+                        }
+                        self.disconnect_active_sessions();
                     }
-                    self.disconnect_active_sessions();
                 }
                 SCRIPT_CLOSE_SYSTEM_MENU => {
                     if let Some(id) = self

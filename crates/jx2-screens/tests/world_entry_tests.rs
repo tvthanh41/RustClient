@@ -18,9 +18,10 @@ use jx2_protocol::bishop::{
 use jx2_protocol::game_login::{GAME_LOGIN_BODY_SIZE, GAME_LOGIN_OPCODE};
 use jx2_protocol::{ClientPacket, ProtocolDispatcher, S2cQuickBarSync, S2cSyncWorld, ServerPacket};
 use jx2_screens::bishop_session::RealmEntry;
-use jx2_screens::host::{startup_fonts, ScreenHost, WorldBootstrap};
-use jx2_screens::login::LOGIN_SCREEN_HASH;
-use jx2_screens::role_select::ROLE_SELECT_HASH;
+use jx2_screens::host::{open_legacy_sprite_source, startup_fonts, ScreenHost, WorldBootstrap};
+use jx2_screens::login::{LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH, LOGIN_SCREEN_HASH};
+use jx2_screens::options::LEGACY_SYSTEM_MENU_HASH;
+use jx2_screens::role_select::{LEGACY_ROLE_SELECT_HASH, ROLE_SELECT_HASH};
 use jx2_ui::layout::RawValue;
 use jx2_ui::render::FontMetrics;
 use jx2_ui::tree::WidgetFlags;
@@ -610,4 +611,285 @@ fn only_the_selected_role_enters_when_the_game_peer_is_ready() {
         .expect("game peer task completed");
     assert_eq!(got_1, expected_1);
     assert_eq!(got_2, expected_2);
+}
+
+fn click_widget_on_screen(
+    host: &mut ScreenHost,
+    screen_hash: u32,
+    name: &str,
+    now_ms: &mut u32,
+    metrics: &FontMetrics<'_>,
+) {
+    let (cx, cy) = {
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == screen_hash)
+            .unwrap_or_else(|| panic!("screen {screen_hash:#x} not open"));
+        let id = screen
+            .tree
+            .find(name)
+            .unwrap_or_else(|| panic!("widget {name} not found on {screen_hash:#x}"));
+        let rect = screen
+            .tree
+            .widget(id)
+            .unwrap_or_else(|| panic!("widget node {name} missing"))
+            .absolute;
+        (
+            f64::from(rect.x + rect.width / 2),
+            f64::from(rect.y + rect.height / 2),
+        )
+    };
+    *now_ms = now_ms.saturating_add(16);
+    click_at(host, cx, cy, *now_ms, metrics);
+}
+
+#[test]
+fn exit_to_sel_game_tears_down_world_and_returns_to_login() {
+    let rt = build_runtime();
+
+    let game_listener = rt
+        .block_on(TcpListener::bind("127.0.0.1:0"))
+        .expect("bind game listener");
+    let live_game_port = game_listener.local_addr().expect("game addr").port();
+
+    let bishop_listener = rt
+        .block_on(TcpListener::bind("127.0.0.1:0"))
+        .expect("bind bishop listener");
+    let bishop_addr: SocketAddr = bishop_listener.local_addr().expect("bishop addr");
+
+    rt.spawn(async move {
+        let (mut stream, _) = bishop_listener.accept().await.expect("accept bishop");
+        send_bishop_handshake(&mut stream)
+            .await
+            .expect("bishop handshake");
+        let mut framer = PacketFramer::new(FramerMode::WithIdentify4);
+        let login_payload = read_next_c2s_frame(&mut stream, &mut framer)
+            .await
+            .expect("login request");
+        let _ = BishopLoginRequest::decode(&login_payload).expect("valid login");
+
+        let verify = build_verify_result(BISHOP_LOGIN_SUCCESS, "thanh");
+        let verify_frame =
+            encode_frame(FramerMode::Standard4, None, &verify).expect("encode verify");
+        stream.write_all(&verify_frame).await.expect("write verify");
+
+        let role_body = build_role_list_body(&[HERO_A.name]);
+        let role_frame =
+            encode_frame(FramerMode::Standard4, None, &role_body).expect("encode role list");
+        stream
+            .write_all(&role_frame)
+            .await
+            .expect("write role list");
+        stream.flush().await.expect("flush role list");
+
+        while let Some(payload) = read_next_c2s_frame(&mut stream, &mut framer).await {
+            if payload.first().copied() == Some(BISHOP_OPCODE_ENTER_GAME) {
+                let info = build_enter_game_info_body(HERO_A, live_game_port);
+                let info_frame =
+                    encode_frame(FramerMode::Standard4, None, &info).expect("encode enter info");
+                stream
+                    .write_all(&info_frame)
+                    .await
+                    .expect("write enter info");
+                stream.flush().await.expect("flush enter info");
+            }
+        }
+    });
+
+    let game_peer_handle = rt.spawn(async move {
+        let (stream, _) = game_listener.accept().await.expect("accept game client");
+        let (read_half, write_half) = stream.into_split();
+        let mut peer_reader = FramedReader::new(read_half, FramerMode::WithIdentify4, 65535);
+        let mut peer_writer = FramedWriter::new(write_half, FramerMode::Standard);
+
+        let handshake = build_account_begin(TEST_SEND_KEY, TEST_RECV_KEY);
+        peer_writer
+            .write_packet(BytesMut::from(&handshake[..]))
+            .await
+            .expect("send game handshake");
+        peer_writer.set_framer_mode(FramerMode::Standard4);
+
+        let login_frame = peer_reader.read_packet().await.expect("read login frame");
+        assert_eq!(login_frame.len(), GAME_LOGIN_BODY_SIZE);
+        assert_eq!(login_frame[0], GAME_LOGIN_OPCODE);
+
+        let mut dispatcher = ProtocolDispatcher::new();
+        let sync_world = ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 200,
+            region_id: 0x0003_0004,
+            weather: 0,
+            reserved: [0u8; 4],
+        });
+        let sync_bytes = dispatcher
+            .encode_s2c(&sync_world)
+            .expect("encode S2cSyncWorld");
+        peer_writer
+            .write_packet(BytesMut::from(&sync_bytes[..]))
+            .await
+            .expect("send S2cSyncWorld");
+
+        let eof = peer_reader.read_packet().await;
+        assert!(
+            matches!(eof, Err(TransportError::ConnectionReset)),
+            "expected EOF (ConnectionReset) after ExitToSelGame, got {eof:?}"
+        );
+    });
+
+    let fonts = startup_fonts().expect("startup fonts");
+    let metrics = FontMetrics::new(&fonts);
+    let data_dir = Path::new(REAL_CLIENT_DIR).join("data");
+    let source = open_legacy_sprite_source(&data_dir)
+        .expect("open legacy sprite source")
+        .expect("legacy PAKs present");
+    let realms = vec![RealmEntry {
+        id: "r1".to_string(),
+        name: "TEST REALM".to_string(),
+        addr: bishop_addr,
+    }];
+    let mut host = ScreenHost::with_login_and_paks((800, 600), realms, None, source)
+        .expect("with_login_and_paks");
+    host.set_world_bootstrap(WorldBootstrap {
+        vfs: item_vfs(),
+        tables: None,
+    });
+
+    let mut now_ms = 10u32;
+    click_widget_on_screen(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Account",
+        &mut now_ms,
+        &metrics,
+    );
+    now_ms += 16;
+    type_text(&mut host, "thanh", now_ms, &metrics);
+    now_ms += 100;
+    click_widget_on_screen(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Password",
+        &mut now_ms,
+        &metrics,
+    );
+    now_ms += 16;
+    type_text(&mut host, "secret123", now_ms, &metrics);
+    now_ms += 150;
+    click_widget_on_screen(&mut host, LEGACY_LOGIN_HASH, "Login", &mut now_ms, &metrics);
+
+    let role_deadline = Instant::now() + Duration::from_secs(5);
+    while !has_screen(&host, LEGACY_ROLE_SELECT_HASH) {
+        now_ms = now_ms.saturating_add(16);
+        host.tick(now_ms);
+        assert!(
+            Instant::now() < role_deadline,
+            "timed out waiting for LEGACY_ROLE_SELECT_HASH"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    click_widget_on_screen(
+        &mut host,
+        LEGACY_ROLE_SELECT_HASH,
+        "Player0",
+        &mut now_ms,
+        &metrics,
+    );
+    click_widget_on_screen(
+        &mut host,
+        LEGACY_ROLE_SELECT_HASH,
+        "Ok",
+        &mut now_ms,
+        &metrics,
+    );
+
+    let enter_deadline = Instant::now() + Duration::from_secs(15);
+    while host.world_session_mut().is_none() {
+        now_ms = now_ms.saturating_add(16);
+        host.tick(now_ms);
+        assert!(
+            Instant::now() < enter_deadline,
+            "timed out waiting for world entry (game_peer_finished={})",
+            game_peer_handle.is_finished()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    now_ms = now_ms.saturating_add(16);
+    let esc_res = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::Escape,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(esc_res.opened, Some(LEGACY_SYSTEM_MENU_HASH));
+    assert!(has_screen(&host, LEGACY_SYSTEM_MENU_HASH));
+
+    click_widget_on_screen(
+        &mut host,
+        LEGACY_SYSTEM_MENU_HASH,
+        "ExitToSelGame",
+        &mut now_ms,
+        &metrics,
+    );
+
+    rt.block_on(game_peer_handle)
+        .expect("game peer observed EOF");
+
+    assert!(host.world_session_mut().is_none());
+    assert!(!host.exit_requested());
+    assert!(has_screen(&host, LEGACY_LOGIN_HASH));
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .all(|s| s.hash == LEGACY_LOGIN_BG_HASH || s.hash == LEGACY_LOGIN_HASH),
+        "expected only login screens after ExitToSelGame, got {:?}",
+        host.shell()
+            .screens()
+            .iter()
+            .map(|s| format!("{:#x}", s.hash))
+            .collect::<Vec<_>>()
+    );
+
+    let before_account = {
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_LOGIN_HASH)
+            .expect("LEGACY_LOGIN_HASH open");
+        let id = screen.tree.find("Account").expect("Account widget");
+        match screen.tree.widget(id).and_then(|w| w.props.get("$Text")) {
+            Some(RawValue::Text(s)) => s.to_string(),
+            _ => String::new(),
+        }
+    };
+    click_widget_on_screen(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Account",
+        &mut now_ms,
+        &metrics,
+    );
+    now_ms = now_ms.saturating_add(16);
+    type_text(&mut host, "a", now_ms, &metrics);
+    let after_account = {
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_LOGIN_HASH)
+            .expect("LEGACY_LOGIN_HASH open");
+        let id = screen.tree.find("Account").expect("Account widget");
+        match screen.tree.widget(id).and_then(|w| w.props.get("$Text")) {
+            Some(RawValue::Text(s)) => s.to_string(),
+            _ => String::new(),
+        }
+    };
+    assert!(!host.exit_requested());
+    assert_ne!(after_account, before_account);
 }
