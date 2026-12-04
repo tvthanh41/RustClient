@@ -7,6 +7,7 @@ pub mod game_loop;
 pub mod game_session;
 pub mod input;
 pub mod keycodes;
+pub mod npc_dialog;
 pub mod shop;
 pub mod stall;
 pub mod storage;
@@ -22,6 +23,10 @@ pub use game_session::{
     CombatInputOutcome, GameSession, ItemProtectionError, ItemProtectionOp, ItemProtectionOutcome,
     ItemProtectionRequest, ItemSessionSetupError, LocalCharacterDamage, LocalStatAllocationState,
     MAX_VISUAL_FRAME_DELTA_MS,
+};
+pub use npc_dialog::{
+    is_within_npc_talk_range, ActiveNpcDialogView, CommonInputView, CountDownDialogView,
+    NpcDialogState, SayReplyMode, NPC_TALK_RANGE_MPS,
 };
 pub use shop::{
     scale_shop_silver_price, MerchantShopItemView, MerchantShopState, MerchantShopView, ShopError,

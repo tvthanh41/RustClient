@@ -25,14 +25,15 @@ use jx2_nav::{
     MoveEmitRequest, MovementCommandEmitter, NavError, ReconcileKind, VisualPositionReconciler,
 };
 use jx2_protocol::{
-    encode_item_lock_password_slot, C2sBoxOperation, C2sExchangeMoney, C2sItemLockOp,
-    C2sNewTongHandler, C2sNotifyEnvelope, C2sPlayerAddProperty, C2sPlayerBuyCmd, C2sPlayerMoveItem,
-    C2sRepairItem, C2sSellItem, C2sSeparateItem, C2sStallBuy, C2sStallMarkPrice,
-    C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall, C2sTeamCmd, C2sTradeApplyStart,
-    C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart,
-    C2sTradeStateChange, C2sUseItem, ClientPacket, ItemGridCoord, S2cItemCountSync,
-    S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync, S2cNewTongHandler,
-    S2cOpenUiSync, S2cQuickBarSync, S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
+    encode_item_lock_password_slot, C2sBoxOperation, C2sCommonInputNumber, C2sCommonInputString,
+    C2sExchangeMoney, C2sItemLockOp, C2sNewTongHandler, C2sNotifyEnvelope, C2sNpcCommandSync,
+    C2sPlayerAddProperty, C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sRepairItem, C2sSellItem,
+    C2sSeparateItem, C2sStallBuy, C2sStallMarkPrice, C2sStallSetSellAdv, C2sStallSetSellState,
+    C2sStallViewStall, C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem,
+    C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange, C2sUseItem,
+    ClientPacket, ItemGridCoord, PlayerShowChatDialogView, S2cItemCountSync, S2cItemDurabilitySync,
+    S2cItemMoved, S2cItemRemove, S2cItemSync, S2cNewTongHandler, S2cOpenUiSync, S2cQuickBarSync,
+    S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
 };
 use jx2_render::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
 pub use jx2_world::LocalStatAllocationState;
@@ -43,6 +44,10 @@ use jx2_world::{
 };
 
 use crate::game_loop::{GameLoop, StepInfo};
+use crate::npc_dialog::{
+    is_within_npc_talk_range, ActiveNpcDialogView, CommonInputView, CountDownDialogView,
+    NpcDialogState,
+};
 use crate::shop::{MerchantShopState, MerchantShopView, ShopError, ShopRepairMode};
 use crate::stall::{
     BuyerStallState, BuyerStallView, SellerStallState, SellerStallView, StallError,
@@ -248,6 +253,9 @@ pub struct GameSession {
     storage_owner_dw_id: Option<u32>,
     shop_catalog: Option<ShopCatalog>,
     shop: MerchantShopState,
+    pending_talk_npc_id: Option<u32>,
+    npc_dialog: NpcDialogState,
+    common_input: Option<CommonInputView>,
     session_clock_ms: u64,
     session_clock_sub_ms_ns: u32,
     outbound_packets: Vec<ClientPacket>,
@@ -289,6 +297,9 @@ impl GameSession {
             storage_owner_dw_id: None,
             shop_catalog: None,
             shop: MerchantShopState::default(),
+            pending_talk_npc_id: None,
+            npc_dialog: NpcDialogState::default(),
+            common_input: None,
             session_clock_ms: 0,
             session_clock_sub_ms_ns: 0,
             outbound_packets: Vec::new(),
@@ -1087,6 +1098,224 @@ impl GameSession {
         Ok(pkt)
     }
 
+    /// Initiates dialogue with a non-hostile/dialog NPC (`C2S 0x23 cmd = 4`, `< 1024` MPS).
+    ///
+    /// Returns `Ok(true)` if `C2S 0x23` was queued immediately, or `Ok(false)` if auto-approach
+    /// toward the NPC was started (`pending_talk_npc_id` armed until Euclidean distance `< 1024` MPS).
+    pub fn request_talk_to_npc(&mut self, npc_dw_id: u32) -> Result<bool, String> {
+        let local_key = self
+            .sim
+            .world
+            .local_player
+            .ok_or_else(|| "local player is not connected".to_owned())?;
+        let local_entity = self
+            .sim
+            .world
+            .get(local_key)
+            .ok_or_else(|| "local player entity not found".to_owned())?;
+        if matches!(local_entity.doing, NpcDoing::Death | NpcDoing::Corpse) {
+            return Err("local player cannot talk while dead".to_owned());
+        }
+        let local_pos = local_entity.mps_pos();
+        let local_move_blocked = local_entity.doing.blocks_client_move()
+            || local_entity.immobilize_root
+            || (local_entity.attr_c2 & 1) != 0;
+
+        let target_key = self
+            .sim
+            .world
+            .get_by_dw_id(npc_dw_id)
+            .ok_or_else(|| format!("target NPC {npc_dw_id} not found"))?;
+        if target_key == local_key {
+            return Err("cannot talk to local player".to_owned());
+        }
+        let target_entity = self
+            .sim
+            .world
+            .get(target_key)
+            .ok_or_else(|| format!("target NPC {npc_dw_id} not found"))?;
+        if matches!(target_entity.doing, NpcDoing::Death | NpcDoing::Corpse) {
+            return Err(format!("target NPC {npc_dw_id} is dead"));
+        }
+        if matches!(
+            target_entity.kind,
+            NpcKind::Player | NpcKind::Monster | NpcKind::MonsterLow
+        ) {
+            return Err(format!(
+                "target entity {npc_dw_id} is not a dialog NPC ({:?})",
+                target_entity.kind
+            ));
+        }
+        let relation_ctx = RelationContext {
+            viewer_peace: Some(false),
+            target_peace: Some(false),
+            team_shortcut: None,
+        };
+        let relation =
+            self.sim
+                .world
+                .evaluate_relation(Some(local_key), Some(target_key), &relation_ctx);
+        if matches!(relation, RelationOutcome::Raw(RelationRaw(0x8))) {
+            return Err(format!("target NPC {npc_dw_id} is hostile"));
+        }
+        let target_pos = target_entity.mps_pos();
+
+        if is_within_npc_talk_range((local_pos.x, local_pos.y), (target_pos.x, target_pos.y)) {
+            self.pending_talk_npc_id = None;
+            if self.auto_move.is_active() {
+                self.cancel_automove();
+            }
+            self.outbound_packets
+                .push(ClientPacket::NpcCommandSync(C2sNpcCommandSync::talk(
+                    npc_dw_id,
+                )));
+            self.npc_dialog.set_last_talk_npc_id(Some(npc_dw_id));
+            return Ok(true);
+        }
+
+        if local_move_blocked {
+            return Err("local player movement is currently blocked".to_owned());
+        }
+
+        let started = if self.sim.world.obstacle_grid.is_some() {
+            self.request_automove_internal((target_pos.x, target_pos.y), false)
+                .map_err(|err| err.to_string())?
+        } else {
+            self.issue_move_command((target_pos.x, target_pos.y), false)
+        };
+        if !started {
+            return Err("failed to start auto-approach toward target NPC".to_owned());
+        }
+        self.pending_talk_npc_id = Some(npc_dw_id);
+        Ok(false)
+    }
+
+    /// Returns the NPC `dw_id` currently being auto-approached for dialogue, if any.
+    #[must_use]
+    pub fn pending_talk_npc_id(&self) -> Option<u32> {
+        self.pending_talk_npc_id
+    }
+
+    /// Read-only view of the active NPC `Say` or `Talk` dialogue.
+    #[must_use]
+    pub fn npc_dialog_view(&self) -> Option<ActiveNpcDialogView> {
+        self.npc_dialog.view()
+    }
+
+    /// Read-only view of an active `S2C 0x7c` countdown choice prompt (`KUiCountDown`).
+    #[must_use]
+    pub fn countdown_dialog_view(&self) -> Option<&CountDownDialogView> {
+        self.npc_dialog.countdown_view()
+    }
+
+    /// Opens a client-side extended `Say` dialogue (`is_ext = 1`, emits `C2S 0x65` on confirm).
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_extended_say_dialog(
+        &mut self,
+        speaker_npc_id: Option<u32>,
+        portrait_spr: Option<String>,
+        param1: u32,
+        param2: u32,
+        param3: u32,
+        question: impl Into<String>,
+        options: Vec<String>,
+    ) {
+        self.npc_dialog.open_say_extended(
+            speaker_npc_id,
+            portrait_spr,
+            param1,
+            param2,
+            param3,
+            question.into(),
+            options,
+        );
+    }
+
+    /// Moves the highlighted option index in an active `Say` dialogue (`VK_UP` / `VK_DOWN`).
+    pub fn npc_dialog_move_selection(&mut self, delta: isize) -> Option<usize> {
+        self.npc_dialog.move_selection(delta)
+    }
+
+    /// Confirms option `index` in an active `Say` dialogue, queuing and returning `C2S 0x55/0x01` or `C2S 0x65`.
+    pub fn npc_dialog_confirm_option(&mut self, index: usize) -> Option<ClientPacket> {
+        let pkt = self.npc_dialog.confirm_option(index)?;
+        self.outbound_packets.push(pkt.clone());
+        Some(pkt)
+    }
+
+    /// Advances an active `Talk` dialogue by one page or closes silently on the final page (0 packets).
+    pub fn npc_dialog_advance_talk(&mut self) -> bool {
+        self.npc_dialog.advance_talk()
+    }
+
+    /// Closes active NPC dialogue locally without emitting any C2S packet (`0x0070c290`).
+    pub fn close_npc_dialog_local(&mut self) {
+        self.npc_dialog.close_local();
+    }
+
+    /// Read-only view of an active `S2C 0x6c` string/number input prompt (`KUiGetString`).
+    #[must_use]
+    pub fn common_input_view(&self) -> Option<&CommonInputView> {
+        self.common_input.as_ref()
+    }
+
+    /// Validates and submits a string answer (`C2S 0x4c`) for an active `StringPrompt`.
+    pub fn submit_common_input_string(
+        &mut self,
+        text: &str,
+    ) -> Result<C2sCommonInputString, String> {
+        let Some(CommonInputView::StringPrompt {
+            min_len,
+            max_len,
+            callback_id,
+            ..
+        }) = self.common_input.as_ref()
+        else {
+            return Err("no active string input prompt".to_owned());
+        };
+        let encoded_len = jx2_data::utf8_to_tcvn3(text).len();
+        if encoded_len < *min_len
+            || encoded_len > *max_len
+            || encoded_len > C2sCommonInputString::MAX_TEXT_BYTES
+        {
+            return Err(format!(
+                "input length {encoded_len} out of bounds [{min_len}, {max_len}]"
+            ));
+        }
+        let pkt = C2sCommonInputString::new(*callback_id, text);
+        self.common_input = None;
+        self.outbound_packets
+            .push(ClientPacket::CommonInputString(pkt.clone()));
+        Ok(pkt)
+    }
+
+    /// Clamps `value` to `[min_val, max_val]` and submits a numeric answer (`C2S 0x4d`).
+    pub fn submit_common_input_number(
+        &mut self,
+        value: i32,
+    ) -> Result<C2sCommonInputNumber, String> {
+        let Some(CommonInputView::NumberPrompt {
+            min_val,
+            max_val,
+            callback_id,
+            ..
+        }) = self.common_input.as_ref()
+        else {
+            return Err("no active number input prompt".to_owned());
+        };
+        let clamped = value.clamp(*min_val, *max_val);
+        let pkt = C2sCommonInputNumber::new(*callback_id, clamped);
+        self.common_input = None;
+        self.outbound_packets
+            .push(ClientPacket::CommonInputNumber(pkt));
+        Ok(pkt)
+    }
+
+    /// Cancels an active `KUiGetString` input prompt locally with 0 C2S packets (`0x0072db50`).
+    pub fn cancel_common_input_local(&mut self) {
+        self.common_input = None;
+    }
+
     /// Read-only F11 quest-log snapshot.
     #[must_use]
     pub fn quest_log_view(&self) -> jx2_quest::QuestLogView {
@@ -1500,9 +1729,10 @@ impl GameSession {
         true
     }
 
-    /// Cancels active same-map auto-movement and clears pending waypoint/stuck tracking state.
+    /// Cancels active same-map auto-movement and clears pending waypoint/stuck/talk tracking state.
     pub fn cancel_automove(&mut self) {
         self.auto_move.cancel();
+        self.pending_talk_npc_id = None;
         self.pending_waypoint_sync = None;
         self.last_automove_pos = None;
         self.automove_stuck_ticks = 0;
@@ -1511,6 +1741,7 @@ impl GameSession {
     /// Resets both auto-movement state, [`MovementCommandEmitter`] debounce/target history,
     /// and tracked [`VisualPositionReconciler`] offsets.
     pub fn reset_movement_state(&mut self) {
+        self.pending_talk_npc_id = None;
         self.cancel_automove();
         self.cmd_emitter.reset();
         self.reconciler.clear_all();
@@ -1664,6 +1895,7 @@ impl GameSession {
     /// events.
     pub fn feed_network_frame(&mut self, frame: &[u8]) -> bool {
         let prev_local_dw_id = self.local_player_dw_id();
+        let prev_local_dead = self.is_local_player_dead();
         let prev_local_stall_state = self.local_player_stall_state();
         let watched_seller_id = self.buyer_stall.watched_seller_dw_id();
         let prev_watched_seller_stall_state =
@@ -1731,6 +1963,9 @@ impl GameSession {
                 self.sim.apply_decoded_server_packet(&packet)
             }
             ServerPacket::SyncWorld(_) => {
+                self.pending_talk_npc_id = None;
+                self.npc_dialog.clear_all();
+                self.common_input = None;
                 self.clear_buyer_stall_room();
                 self.buyer_stall.reset();
                 self.seller_stall.on_local_stall_state_changed(0);
@@ -1740,6 +1975,37 @@ impl GameSession {
                 self.clear_storage_packets();
                 self.clear_shop_packets();
                 self.sim.apply_decoded_server_packet(&packet)
+            }
+            ServerPacket::PlayerShowChat(p) => match p.as_dialog_view() {
+                Some(PlayerShowChatDialogView::Talk { pages, .. }) => {
+                    self.npc_dialog.open_talk(pages);
+                    true
+                }
+                Some(PlayerShowChatDialogView::Say {
+                    dialog_param,
+                    question,
+                    options,
+                    ..
+                }) => {
+                    let speaker_npc_id = self.npc_dialog.last_talk_npc_id();
+                    self.npc_dialog.open_say_standard(
+                        speaker_npc_id,
+                        None,
+                        dialog_param,
+                        question,
+                        options,
+                    );
+                    true
+                }
+                None => self.sim.apply_decoded_server_packet(&packet),
+            },
+            ServerPacket::CountDownDialog(p) => {
+                self.npc_dialog.on_countdown_dialog(p);
+                true
+            }
+            ServerPacket::CommonInputPrompt(p) => {
+                self.common_input = Some(CommonInputView::from_packet(p));
+                true
             }
             ServerPacket::SyncTaskValue(p) => {
                 self.quest.set_task_value(p.task_id, p.value);
@@ -1992,6 +2258,9 @@ impl GameSession {
         if let Some(prev_dw_id) = prev_local_dw_id {
             if after_local_dw_id != Some(prev_dw_id) {
                 self.reset_session_combat_state();
+                self.pending_talk_npc_id = None;
+                self.npc_dialog.clear_all();
+                self.common_input = None;
                 self.quest.clear();
                 self.chat.clear();
                 self.party.reset();
@@ -2083,6 +2352,11 @@ impl GameSession {
                     self.clear_buyer_stall_room();
                 }
             }
+        }
+        if !prev_local_dead && self.is_local_player_dead() {
+            self.pending_talk_npc_id = None;
+            self.npc_dialog.clear_all();
+            self.common_input = None;
         }
         self.sync_reconciler_events();
         applied
@@ -2866,6 +3140,14 @@ impl GameSession {
             .map(|entity| entity.stall_state)
     }
 
+    fn is_local_player_dead(&self) -> bool {
+        self.sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+            .is_some_and(|entity| matches!(entity.doing, NpcDoing::Death | NpcDoing::Corpse))
+    }
+
     fn is_local_player_trade_busy(&self) -> bool {
         let Some(entity) = self
             .sim
@@ -2944,6 +3226,8 @@ impl GameSession {
             return false;
         }
 
+        self.pending_talk_npc_id = None;
+        self.npc_dialog.close_local();
         if self.auto_move.is_active() {
             self.cancel_automove();
         }
@@ -2968,6 +3252,14 @@ impl GameSession {
 
     /// Plans and starts same-map A* auto-movement to `dest_mps` for the local player.
     pub fn request_automove(&mut self, dest_mps: (i32, i32)) -> Result<bool, NavError> {
+        self.request_automove_internal(dest_mps, true)
+    }
+
+    fn request_automove_internal(
+        &mut self,
+        dest_mps: (i32, i32),
+        cancel_pending_talk: bool,
+    ) -> Result<bool, NavError> {
         let Some((_, cur_mps, _, doing, immobilize_root, attr_c2)) =
             self.local_player_move_snapshot()
         else {
@@ -2986,6 +3278,10 @@ impl GameSession {
         self.auto_move
             .start_to_mps(grid, &mut self.astar, (cur_mps.x, cur_mps.y), dest_mps)?;
 
+        if cancel_pending_talk {
+            self.pending_talk_npc_id = None;
+        }
+        self.npc_dialog.close_local();
         self.pending_waypoint_sync = None;
         self.last_automove_pos = Some((cur_mps.x, cur_mps.y));
         self.automove_stuck_ticks = 0;
@@ -3046,7 +3342,9 @@ impl GameSession {
         self.sync_reconciler_events();
         for _ in 0..step.ticks {
             self.sim.step_ticks(1);
-            self.drive_automove_tick();
+            if !self.check_pending_talk_arrival() {
+                self.drive_automove_tick();
+            }
         }
         let frame_dt_ms = (step.frame_delta.as_secs_f32() * 1000.0).min(MAX_VISUAL_FRAME_DELTA_MS);
         self.reconciler.advance(frame_dt_ms);
@@ -3131,12 +3429,14 @@ impl GameSession {
                 self.pending_waypoint_sync = None;
                 self.storage.close_local();
                 self.shop.close_local();
+                self.npc_dialog.close_local();
                 self.apply_local_move(key, run_mode, target_mps);
                 true
             }
             Err(MoveBlockReason::Debounced) if defer_on_debounce => {
                 self.storage.close_local();
                 self.shop.close_local();
+                self.npc_dialog.close_local();
                 self.apply_local_move(key, run_mode, target_mps);
                 self.pending_waypoint_sync = Some(target_mps);
                 true
@@ -3149,6 +3449,7 @@ impl GameSession {
         match self.auto_move.advance_if_arrived(cur_mps, stuck_ticks) {
             AutoMoveAction::MoveTo(wx, wy) => self.issue_move_command((wx, wy), true),
             AutoMoveAction::Arrived | AutoMoveAction::Cancelled => {
+                self.pending_talk_npc_id = None;
                 self.pending_waypoint_sync = None;
                 self.last_automove_pos = None;
                 self.automove_stuck_ticks = 0;
@@ -3156,6 +3457,57 @@ impl GameSession {
             }
             AutoMoveAction::Idle | AutoMoveAction::Continue => false,
         }
+    }
+
+    /// Checks whether an active auto-approach for `pending_talk_npc_id` has entered `< 1024` MPS.
+    /// Returns `true` when `C2S 0x23 cmd = 4` was emitted and auto-move was stopped.
+    fn check_pending_talk_arrival(&mut self) -> bool {
+        let Some(npc_dw_id) = self.pending_talk_npc_id else {
+            return false;
+        };
+        let Some(local_key) = self.sim.world.local_player else {
+            self.pending_talk_npc_id = None;
+            return false;
+        };
+        let Some(local_entity) = self.sim.world.get(local_key) else {
+            self.pending_talk_npc_id = None;
+            return false;
+        };
+        if matches!(local_entity.doing, NpcDoing::Death | NpcDoing::Corpse) {
+            self.pending_talk_npc_id = None;
+            return false;
+        }
+        let local_pos = local_entity.mps_pos();
+
+        let Some(target_key) = self.sim.world.get_by_dw_id(npc_dw_id) else {
+            self.pending_talk_npc_id = None;
+            return false;
+        };
+        let Some(target_entity) = self.sim.world.get(target_key) else {
+            self.pending_talk_npc_id = None;
+            return false;
+        };
+        if matches!(target_entity.doing, NpcDoing::Death | NpcDoing::Corpse) {
+            self.pending_talk_npc_id = None;
+            return false;
+        }
+        let target_pos = target_entity.mps_pos();
+
+        if !is_within_npc_talk_range((local_pos.x, local_pos.y), (target_pos.x, target_pos.y)) {
+            return false;
+        }
+
+        self.pending_talk_npc_id = None;
+        if self.auto_move.is_active() {
+            self.cancel_automove();
+        }
+        let _ = self.sim.world.send_command(local_key, NpcCommand::Stand);
+        self.outbound_packets
+            .push(ClientPacket::NpcCommandSync(C2sNpcCommandSync::talk(
+                npc_dw_id,
+            )));
+        self.npc_dialog.set_last_talk_npc_id(Some(npc_dw_id));
+        true
     }
 
     fn drive_automove_tick(&mut self) {
