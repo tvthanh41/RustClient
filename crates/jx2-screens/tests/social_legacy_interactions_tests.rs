@@ -9,11 +9,12 @@ use jx2_app::input::InputEvent;
 use jx2_app::keycodes::KeyCode as AppKeyCode;
 use jx2_protocol::{
     C2sExtendChat, C2sNewTongHandler, ClientPacket, ProtocolDispatcher, S2cChatChannel,
-    S2cTeamSync, ServerPacket,
+    S2cTeamSync, S2cTradeStartSync, ServerPacket,
 };
 use jx2_screens::host::{
     LEGACY_CHAT_PANEL_HASH, LEGACY_F11_QUEST_FRAME_HASH, LEGACY_F5_FRAME_HASH,
     LEGACY_GUILD_PANEL_HASH, LEGACY_PARTY_HUD_HASH, LEGACY_PARTY_PANEL_HASH,
+    LEGACY_TRADE_PANEL_HASH, LEGACY_WORLD_MAP_HASH,
 };
 use jx2_screens::options::LEGACY_SYSTEM_MENU_HASH;
 use jx2_ui::render::{build_draw_list_at, FontMetrics, SpriteKey};
@@ -780,4 +781,107 @@ fn legacy_player_bar_shortcuts_toggle_f3_f4_f5_f11_and_system_menu() {
             "{disabled_btn} must have no Script bound"
         );
     }
+}
+
+#[test]
+fn legacy_party_hud_hides_for_trade_f5_f11_and_world_map() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping legacy social test: data dir not found");
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+
+    let pkt = party_snapshot(
+        LOCAL_DW_ID,
+        0,
+        &[
+            (LOCAL_DW_ID, 2, "ThanhLong"),
+            (PARTNER_DW_ID, 3, "KiemKhach"),
+        ],
+    );
+    {
+        let session = h.host.world_session_mut().unwrap();
+        assert!(session.feed_network_frame(&pkt));
+        let _ = session.drain_outbound_packets();
+    }
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+
+    let has_screen = |host: &jx2_screens::host::ScreenHost, hash: u32| -> bool {
+        host.shell().screens().iter().any(|s| s.hash == hash)
+    };
+    let hud_is_hidden = |host: &jx2_screens::host::ScreenHost| -> bool {
+        let hud = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_PARTY_HUD_HASH)
+            .expect("legacy Party HUD 0x0fd376e4 mounted");
+        hud.tree
+            .widget(hud.root)
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN)
+    };
+
+    assert!(
+        !hud_is_hidden(&h.host),
+        "0x0fd376e4 must start visible when party roster is non-empty"
+    );
+
+    for (key, target_hash, label) in [
+        (AppKeyCode::F5, LEGACY_F5_FRAME_HASH, "F5 Skills"),
+        (
+            AppKeyCode::F11,
+            LEGACY_F11_QUEST_FRAME_HASH,
+            "F11 Quest Log",
+        ),
+        (AppKeyCode::KeyG, LEGACY_WORLD_MAP_HASH, "World Map"),
+    ] {
+        press_key(&mut h.host, key, &mut h.now_ms, &metrics);
+        assert!(
+            has_screen(&h.host, target_hash),
+            "{label} ({target_hash:#010x}) must open"
+        );
+        assert!(
+            hud_is_hidden(&h.host),
+            "0x0fd376e4 must be HIDDEN while {label} is open"
+        );
+
+        press_key(&mut h.host, key, &mut h.now_ms, &metrics);
+        assert!(
+            !has_screen(&h.host, target_hash),
+            "{label} ({target_hash:#010x}) must close"
+        );
+        assert!(
+            !hud_is_hidden(&h.host),
+            "0x0fd376e4 must be visible again after closing {label}"
+        );
+    }
+
+    feed_world_s2c(
+        &mut h.host,
+        &ServerPacket::TradeStartSync(S2cTradeStartSync::new(60, PARTNER_DW_ID)),
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert!(
+        has_screen(&h.host, LEGACY_TRADE_PANEL_HASH),
+        "Trade panel ({LEGACY_TRADE_PANEL_HASH:#010x}) must open on S2C 0x36"
+    );
+    assert!(
+        hud_is_hidden(&h.host),
+        "0x0fd376e4 must be HIDDEN while Trade is open"
+    );
+
+    press_key(&mut h.host, AppKeyCode::Escape, &mut h.now_ms, &metrics);
+    assert!(
+        !has_screen(&h.host, LEGACY_TRADE_PANEL_HASH),
+        "Esc must close Trade panel"
+    );
+    assert!(
+        !hud_is_hidden(&h.host),
+        "0x0fd376e4 must be visible again after closing Trade"
+    );
 }

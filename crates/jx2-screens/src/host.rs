@@ -593,6 +593,10 @@ fn should_hide_party_hud(shell: &DawnUiShell, has_members: bool) -> bool {
                 || stall::is_stall_buy_hash(screen.hash)
                 || storage::is_storage_panel_hash(screen.hash)
                 || shop::is_shop_panel_hash(screen.hash)
+                || trade::is_trade_panel_hash(screen.hash)
+                || skill_screen::is_f5_skills_hash(screen.hash)
+                || quest_log::is_quest_log_hash(screen.hash)
+                || screen.hash == crate::world_map::LEGACY_WORLD_MAP_HASH
         })
 }
 
