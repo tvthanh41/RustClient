@@ -9,6 +9,7 @@ pub mod bishop;
 pub mod chat;
 pub mod codec;
 pub mod combat;
+pub mod dialog;
 pub mod dispatcher;
 pub mod error;
 pub mod game_login;
@@ -40,6 +41,10 @@ pub use codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWrit
 pub use combat::{
     C2sPkCommand, C2sSetQuickBar, CombatStatusPayload, MissileSyncPhase, S2cCombatFeedback,
     S2cCombatStatus, S2cMissileRemove, S2cMissileSync, S2cPlayerPkSync, S2cSkillModifierRecord,
+};
+pub use dialog::{
+    C2sCommonInputNumber, C2sCommonInputString, PlayerShowChatDialogView, S2cCommonInputPrompt,
+    S2cCountDownDialog,
 };
 pub use dispatcher::{ClientPacket, DispatchStats, ProtocolDispatcher, ServerPacket};
 pub use error::ProtocolError;

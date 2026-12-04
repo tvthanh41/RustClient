@@ -4,12 +4,12 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 17 | 5 | 0 | 12 |
+| 17 | 6 | 0 | 11 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
 | [TASK-16-01](Task-16-01.md) | Establish NPC talk, `Say`/`Talk` S2C, `KUiMsgSel`/`KUiGetString`, and F5 `U-4` contracts *(RE)* | `[RE — Neon High]` | [x] Completed | — |
-| [TASK-16-01-01](Task-16-01-01.md) | Add NPC talk, `S2C 0x28`/`0x6c`/`0x7c` (`KUiCountDown`), and `C2S 0x4c`/`0x4d` codecs in `jx2-protocol` | `[Complexity: Medium]` (`Hydrogen`) | [ ] Planned | [TASK-16-01](Task-16-01.md) |
+| [TASK-16-01-01](Task-16-01-01.md) | Add NPC talk, `S2C 0x28`/`0x6c`/`0x7c` (`KUiCountDown`), and `C2S 0x4c`/`0x4d` codecs in `jx2-protocol` | `[Complexity: Medium]` (`Hydrogen`) | [x] Completed | [TASK-16-01](Task-16-01.md) |
 | [TASK-16-01-02](Task-16-01-02.md) | Wire NPC talk range/auto-approach (`< 1024` MPS) and dialogue/input state in `GameSession` | `[Complexity: High]` (`Neon`) | [ ] Planned | [TASK-16-01-01](Task-16-01-01.md) |
 | [TASK-16-01-03](Task-16-01-03.md) | Mount `KUiMsgSel`, `KUiInformation2`, and `KUiGetString` panels and world NPC click in `ScreenHost` | `[Complexity: Medium]` (`Hydrogen`) | [ ] Planned | [TASK-16-01-02](Task-16-01-02.md) |
 | [TASK-16-02](Task-16-02.md) | Resolve merchant `U-3` pricing/coin/repair/tax formulas and `U-4` `KUiEquipShop` scope *(RE)* | `[RE — Neon High]` | [x] Completed | — |

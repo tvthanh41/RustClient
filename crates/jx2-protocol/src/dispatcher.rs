@@ -9,6 +9,9 @@ use crate::combat::{
     C2sPkCommand, C2sSetQuickBar, S2cCombatFeedback, S2cCombatStatus, S2cMissileRemove,
     S2cMissileSync, S2cPlayerPkSync, S2cSkillModifierRecord,
 };
+use crate::dialog::{
+    C2sCommonInputNumber, C2sCommonInputString, S2cCommonInputPrompt, S2cCountDownDialog,
+};
 use crate::error::ProtocolError;
 use crate::item::{
     C2sBoxOperation, C2sExchangeMoney, C2sItemLockOp, C2sPlayerBuyCmd, C2sPlayerMoveItem,
@@ -114,6 +117,8 @@ pub enum ServerPacket {
     CombatFeedback(S2cCombatFeedback),
     SyncTaskValue(S2cSyncTaskValue),
     GTaskStateSync(S2cGTaskStateSync),
+    CommonInputPrompt(Box<S2cCommonInputPrompt>),
+    CountDownDialog(S2cCountDownDialog),
     /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
     RawUnknown {
         opcode: u8,
@@ -178,6 +183,8 @@ impl ServerPacket {
             Self::CombatFeedback(p) => p.opcode(),
             Self::SyncTaskValue(p) => p.opcode(),
             Self::GTaskStateSync(p) => p.opcode(),
+            Self::CommonInputPrompt(p) => p.opcode(),
+            Self::CountDownDialog(p) => p.opcode(),
             Self::RawUnknown { opcode, .. } => *opcode,
         }
     }
@@ -251,6 +258,8 @@ impl EncodePacket for ServerPacket {
             Self::CombatFeedback(p) => p.encode(writer),
             Self::SyncTaskValue(p) => p.encode(writer),
             Self::GTaskStateSync(p) => p.encode(writer),
+            Self::CommonInputPrompt(p) => p.encode(writer),
+            Self::CountDownDialog(p) => p.encode(writer),
             Self::RawUnknown { opcode, payload } => {
                 writer.write_u8(*opcode);
                 writer.write_bytes(payload);
@@ -290,6 +299,8 @@ pub enum ClientPacket {
     ExtendChat(C2sExtendChat),
     TongChatSend(C2sTongChatSend),
     NewTongHandler(C2sNewTongHandler),
+    CommonInputString(C2sCommonInputString),
+    CommonInputNumber(C2sCommonInputNumber),
     /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
     RawUnknown {
         opcode: u8,
@@ -328,6 +339,8 @@ impl ClientPacket {
             Self::ExtendChat(p) => p.opcode(),
             Self::TongChatSend(p) => p.opcode(),
             Self::NewTongHandler(p) => p.opcode(),
+            Self::CommonInputString(p) => p.opcode(),
+            Self::CommonInputNumber(p) => p.opcode(),
             Self::RawUnknown { opcode, .. } => *opcode,
         }
     }
@@ -363,6 +376,8 @@ impl EncodePacket for ClientPacket {
             Self::ExtendChat(p) => p.encode(writer),
             Self::TongChatSend(p) => p.encode(writer),
             Self::NewTongHandler(p) => p.encode(writer),
+            Self::CommonInputString(p) => p.encode(writer),
+            Self::CommonInputNumber(p) => p.encode(writer),
             Self::RawUnknown { opcode, payload } => {
                 writer.write_u8(*opcode);
                 writer.write_bytes(payload);
@@ -585,6 +600,11 @@ impl ProtocolDispatcher {
             Ok(S2cOpcode::SyncTaskValue) => {
                 S2cSyncTaskValue::decode(&mut reader).map(ServerPacket::SyncTaskValue)
             }
+            Ok(S2cOpcode::CommonInputPrompt) => S2cCommonInputPrompt::decode(&mut reader)
+                .map(|p| ServerPacket::CommonInputPrompt(Box::new(p))),
+            Ok(S2cOpcode::CountDownDialog) => {
+                S2cCountDownDialog::decode(&mut reader).map(ServerPacket::CountDownDialog)
+            }
             Ok(_) => {
                 // Opcode đã đăng ký trong bảng S2cOpcode nhưng chưa có parser cụ thể
                 self.stats.unknown_s2c_opcodes += 1;
@@ -738,6 +758,12 @@ impl ProtocolDispatcher {
                 ) =>
             {
                 C2sNewTongHandler::decode(&mut reader).map(ClientPacket::NewTongHandler)
+            }
+            Ok(C2sOpcode::CommonInputString) => {
+                C2sCommonInputString::decode(&mut reader).map(ClientPacket::CommonInputString)
+            }
+            Ok(C2sOpcode::CommonInputNumber) => {
+                C2sCommonInputNumber::decode(&mut reader).map(ClientPacket::CommonInputNumber)
             }
             Ok(_) => {
                 self.stats.unknown_c2s_opcodes += 1;

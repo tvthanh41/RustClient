@@ -290,6 +290,12 @@ impl C2sNpcCommandSync {
         }
     }
 
+    /// Builds an NPC talk interaction command (`cmd = 4`, `18` bytes). Legacy anchor: `0x00507938`.
+    #[must_use]
+    pub const fn talk(npc_dw_id: u32) -> Self {
+        Self::new(NpcCommandKind::Target, npc_dw_id as i32, 0, 0, 0, 0)
+    }
+
     /// Builds the queued attack form of the existing NPC command packet. Legacy anchor: `0x005078d0`.
     #[must_use]
     pub const fn attack(

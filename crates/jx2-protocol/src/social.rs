@@ -892,6 +892,13 @@ impl C2sNotifyBig {
             param2,
         }
     }
+
+    /// Builds a standard NPC `Say` option selection reply (`sub = 0x01`, `10` bytes).
+    /// Legacy anchor: `0x004bf259`.
+    #[must_use]
+    pub const fn say_select(select_index: u32, dialog_param: u32) -> Self {
+        Self::new(0x01, select_index, dialog_param)
+    }
 }
 
 impl GamePacket for C2sNotifyBig {

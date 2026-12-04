@@ -293,9 +293,10 @@ impl C2sOpcode {
                 min_size: 6,
                 max_size: 65536,
             },
-            Self::CommonInputString => PacketLengthSpec::VariableU16AtOffset1 {
-                min_size: 3,
-                max_size: 256,
+            // z_unpacked.exe 0x0050ba50 & SO2GameSvrD 0x0066a4b0: u32 wLength = 10 + len_with_nul
+            Self::CommonInputString => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 12,
+                max_size: 267,
             },
             Self::CommonInputNumber => PacketLengthSpec::Fixed(9),
             Self::LingShiCompose => PacketLengthSpec::Fixed(41),
@@ -591,6 +592,7 @@ pub enum S2cOpcode {
     DynChannelSync = 0x67,
     NpcSitSync = 0x68,
     NpcRideSync = 0x69,
+    CommonInputPrompt = 0x6c,
     NpcMinSync = 0x6d,
     SkillModifierSync = 0x6e,
     // TASK-11-04-02: corrected from unverified PlayerExp/Life/Mana names; sizes from
@@ -601,6 +603,7 @@ pub enum S2cOpcode {
     Unverified0x73 = 0x73,
     Unverified0x74 = 0x74,
     MissileRemove = 0x75,
+    CountDownDialog = 0x7c,
     NpcMedSync = 0x7e,
     CombatStatusWithParam = 0x81,
     CombatStatusWithTail = 0x82,
@@ -727,6 +730,8 @@ impl S2cOpcode {
             },
             Self::NpcSitSync => PacketLengthSpec::Fixed(10),
             Self::NpcRideSync => PacketLengthSpec::Fixed(10),
+            // z_unpacked.exe 0x008f773c / 0x004ed070
+            Self::CommonInputPrompt => PacketLengthSpec::Fixed(78),
             Self::NpcMinSync => PacketLengthSpec::Fixed(9),
             Self::SkillModifierSync => PacketLengthSpec::Fixed(14),
             // TASK-11-04-02: 0x70 fixed 13 (size VA 0x008F774C; handler 0x004eab70 reads +0x01/+0x05/+0x09).
@@ -748,6 +753,11 @@ impl S2cOpcode {
                 max_size: 4096,
             },
             Self::MissileRemove => PacketLengthSpec::Fixed(5),
+            // z_unpacked.exe 0x008f777c / 0x004e4090 -> 0x004bef70 (KUiCountDown)
+            Self::CountDownDialog => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 12,
+                max_size: 4096,
+            },
             Self::NpcMedSync => PacketLengthSpec::Fixed(21),
             Self::CombatStatusWithParam => PacketLengthSpec::Fixed(11),
             Self::CombatStatusWithTail => PacketLengthSpec::Fixed(41),
@@ -815,6 +825,7 @@ impl S2cOpcode {
             Self::DynChannelSync => "S2C_DynChannelSync",
             Self::NpcSitSync => "S2C_NpcSitSync",
             Self::NpcRideSync => "S2C_NpcRideSync",
+            Self::CommonInputPrompt => "S2C_CommonInputPrompt",
             Self::NpcMinSync => "S2C_NpcMinSync",
             Self::SkillModifierSync => "S2C_SkillModifierSync",
             Self::Unverified0x70 => "S2C_Unverified0x70",
@@ -823,6 +834,7 @@ impl S2cOpcode {
             Self::Unverified0x73 => "S2C_Unverified0x73",
             Self::Unverified0x74 => "S2C_Unverified0x74",
             Self::MissileRemove => "S2C_MissileRemove",
+            Self::CountDownDialog => "S2C_CountDownDialog",
             Self::NpcMedSync => "S2C_NpcMedSync",
             Self::CombatStatusWithParam => "S2C_CombatStatusWithParam",
             Self::CombatStatusWithTail => "S2C_CombatStatusWithTail",
@@ -894,6 +906,7 @@ impl TryFrom<u8> for S2cOpcode {
             0x67 => Ok(Self::DynChannelSync),
             0x68 => Ok(Self::NpcSitSync),
             0x69 => Ok(Self::NpcRideSync),
+            0x6c => Ok(Self::CommonInputPrompt),
             0x6d => Ok(Self::NpcMinSync),
             0x6e => Ok(Self::SkillModifierSync),
             0x70 => Ok(Self::Unverified0x70),
@@ -902,6 +915,7 @@ impl TryFrom<u8> for S2cOpcode {
             0x73 => Ok(Self::Unverified0x73),
             0x74 => Ok(Self::Unverified0x74),
             0x75 => Ok(Self::MissileRemove),
+            0x7c => Ok(Self::CountDownDialog),
             0x7e => Ok(Self::NpcMedSync),
             0x81 => Ok(Self::CombatStatusWithParam),
             0x82 => Ok(Self::CombatStatusWithTail),
