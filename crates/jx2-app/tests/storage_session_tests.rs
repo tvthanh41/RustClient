@@ -3,9 +3,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use jx2_app::{
-    GameSession, StorageBoxRequest, StorageError, BOX_STATE_HAS_PASSWORD,
-    BOX_STATE_LOCK_FEATURE_ENABLED, BOX_STATE_LOCK_SLOT_1, STORAGE_DEFAULT_PAGES,
-    STORAGE_MAX_PAGES, STORAGE_MIN_PAGES,
+    ActiveNpcDialogView, GameSession, StorageBoxRequest, StorageError, StoreBoxFlags,
+    BOX_STATE_HAS_PASSWORD, BOX_STATE_LOCK_FEATURE_ENABLED, BOX_STATE_LOCK_SLOT_1,
+    STORAGE_DEFAULT_PAGES, STORAGE_MAX_PAGES, STORAGE_MIN_PAGES,
 };
 use jx2_item::{
     default_profile_rooms, EquipRequirements, EquipmentSlot, InventoryLocation, ItemKey,
@@ -14,10 +14,10 @@ use jx2_item::{
 use jx2_nav::{MapRegionRect, ObstacleGrid};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
-    box_password_md5_hex, C2sBoxOperation, C2sExchangeMoney, C2sPlayerMoveItem, C2sSeparateItem,
-    ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cExchangeMoney, S2cItemCountSync,
-    S2cItemMoveRejected, S2cItemMoved, S2cItemSync, S2cStorageSilverSync, S2cSyncWorld,
-    ServerPacket,
+    box_password_md5_hex, C2sBoxOperation, C2sExchangeMoney, C2sNotifyBig, C2sNotifyEnvelope,
+    C2sPlayerMoveItem, C2sSeparateItem, ClientPacket, ItemGridCoord, ProtocolDispatcher,
+    S2cExchangeMoney, S2cItemCountSync, S2cItemMoveRejected, S2cItemMoved, S2cItemSync,
+    S2cPlayerShowChat, S2cStorageSilverSync, S2cSyncWorld, ServerPacket,
 };
 use jx2_render::{IsometricCamera, RegionCoord, WorldMpsCoord};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
@@ -716,4 +716,155 @@ fn movement_map_change_and_local_close_clear_storage_open_state() {
             C2sBoxOperation::query()
         ))]
     );
+}
+
+#[test]
+fn npc_say_to_open_store_box_handoff_closes_dialog_and_opens_storage() {
+    let mut session = new_configured_session();
+    bind_local_player(&mut session, 1001, "Alice", 50_000, 10_000);
+    let _ = session.drain_outbound_packets();
+
+    feed_s2c(
+        &mut session,
+        &ServerPacket::PlayerShowChat(S2cPlayerShowChat {
+            msg_type: 1,
+            color: 0x1122_3344,
+            flag1: 0,
+            flag2: 2,
+            reserved: 0,
+            msg: "Warehouse|Open box|Leave".to_owned(),
+        }),
+    );
+    assert!(matches!(
+        session.npc_dialog_view(),
+        Some(ActiveNpcDialogView::Say { .. })
+    ));
+
+    let reply = session
+        .npc_dialog_confirm_option(0)
+        .expect("confirming option 0 must emit C2S 0x55/0x01");
+    assert_eq!(
+        reply,
+        ClientPacket::Notify(C2sNotifyEnvelope::Big(C2sNotifyBig::say_select(
+            0,
+            0x1122_3344
+        )))
+    );
+
+    // Also verify S2C 0x32/0x0e closes an active NPC dialog locally when it arrives.
+    feed_s2c(
+        &mut session,
+        &ServerPacket::PlayerShowChat(S2cPlayerShowChat {
+            msg_type: 1,
+            color: 0x1122_3344,
+            flag1: 0,
+            flag2: 2,
+            reserved: 0,
+            msg: "Warehouse|Open box|Leave".to_owned(),
+        }),
+    );
+    assert!(session.npc_dialog_view().is_some());
+
+    feed_raw_s2c(&mut session, &raw_open_store_box(0));
+    assert!(session.npc_dialog_view().is_none());
+    assert!(session.storage_panel_view().is_open);
+}
+
+#[test]
+fn all_seven_store_box_flags_decode_on_open_and_box_operation_sync() {
+    let mut session = new_configured_session();
+    bind_local_player(&mut session, 1001, "Alice", 50_000, 10_000);
+    let _ = session.drain_outbound_packets();
+
+    let all_bits = StoreBoxFlags::BOX_LOCKED
+        | StoreBoxFlags::EQUIP_LOCKED
+        | StoreBoxFlags::PASSWORD_SET
+        | StoreBoxFlags::PASSWORD_PENDING
+        | StoreBoxFlags::GOLD_LOCKED
+        | StoreBoxFlags::LOCK_L2
+        | StoreBoxFlags::LOCK_L3;
+
+    feed_raw_s2c(&mut session, &raw_open_store_box(all_bits));
+    let open_flags = session.storage_panel_view().flags;
+    assert_eq!(open_flags.bits(), all_bits);
+    assert!(open_flags.is_box_locked());
+    assert!(open_flags.is_equip_locked());
+    assert!(open_flags.is_password_set());
+    assert!(open_flags.is_password_pending());
+    assert!(open_flags.is_gold_locked());
+    assert!(open_flags.is_lock_l2());
+    assert!(open_flags.is_lock_l3());
+
+    for (bit, check) in [
+        (
+            StoreBoxFlags::BOX_LOCKED,
+            StoreBoxFlags::is_box_locked as fn(StoreBoxFlags) -> bool,
+        ),
+        (StoreBoxFlags::EQUIP_LOCKED, StoreBoxFlags::is_equip_locked),
+        (StoreBoxFlags::PASSWORD_SET, StoreBoxFlags::is_password_set),
+        (
+            StoreBoxFlags::PASSWORD_PENDING,
+            StoreBoxFlags::is_password_pending,
+        ),
+        (StoreBoxFlags::GOLD_LOCKED, StoreBoxFlags::is_gold_locked),
+        (StoreBoxFlags::LOCK_L2, StoreBoxFlags::is_lock_l2),
+        (StoreBoxFlags::LOCK_L3, StoreBoxFlags::is_lock_l3),
+    ] {
+        feed_raw_s2c(&mut session, &raw_box_operation_sync(0, bit, 0));
+        let flags = session.storage_panel_view().flags;
+        assert_eq!(flags.bits(), bit);
+        assert!(check(flags));
+    }
+}
+
+#[test]
+fn gold_locked_and_box_locked_block_silver_withdrawal_while_allowing_unlock() {
+    let mut session = new_configured_session();
+    bind_local_player(&mut session, 1001, "Alice", 50_000, 20_000);
+    let _ = session.drain_outbound_packets();
+
+    feed_raw_s2c(
+        &mut session,
+        &raw_open_store_box(StoreBoxFlags::GOLD_LOCKED | StoreBoxFlags::PASSWORD_SET),
+    );
+    let gold_view = session.storage_panel_view();
+    assert!(gold_view.has_password());
+    assert!(gold_view.is_locked());
+    assert!(!gold_view.flags.is_password_pending());
+    assert_eq!(
+        session.storage_exchange_silver(ROOM_STORAGE, ROOM_BAG, 1_000),
+        Err(StorageError::SilverWithdrawLocked)
+    );
+    assert!(session
+        .storage_exchange_silver(ROOM_BAG, ROOM_STORAGE, 1_000)
+        .is_ok());
+    let unlock = session
+        .storage_box_operation(StorageBoxRequest::Unlock {
+            password: "abc123",
+            unlock_mask: 1,
+        })
+        .expect("unlock C2S 0x3c must remain allowed when GOLD_LOCKED");
+    assert_eq!(unlock.op_code, C2sBoxOperation::OP_UNLOCK);
+    let _ = session.drain_outbound_packets();
+
+    feed_raw_s2c(
+        &mut session,
+        &raw_box_operation_sync(
+            5,
+            StoreBoxFlags::BOX_LOCKED | StoreBoxFlags::PASSWORD_SET,
+            0,
+        ),
+    );
+    assert_eq!(
+        session.storage_exchange_silver(ROOM_STORAGE, ROOM_BAG, 1_000),
+        Err(StorageError::SilverWithdrawLocked)
+    );
+
+    feed_raw_s2c(
+        &mut session,
+        &raw_box_operation_sync(5, StoreBoxFlags::PASSWORD_SET, 0),
+    );
+    assert!(session
+        .storage_exchange_silver(ROOM_STORAGE, ROOM_BAG, 1_000)
+        .is_ok());
 }

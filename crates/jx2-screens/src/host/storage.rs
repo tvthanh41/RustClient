@@ -9,7 +9,8 @@ use crate::minimap::{
     hide_widget, reparent_unlinked_to_root, set_widget_button, strip_missing_sprites,
 };
 use jx2_app::{
-    StorageBoxRequest, StorageError, StoragePanelView, STORAGE_GRID_HEIGHT, STORAGE_GRID_WIDTH,
+    StorageBoxRequest, StorageError, StoragePanelView, StoreBoxFlags, STORAGE_GRID_HEIGHT,
+    STORAGE_GRID_WIDTH,
 };
 use jx2_item::{
     split_copper, EquipRequirements, InventoryLocation, ItemCatalog, MAX_SILVER_COPPER, ROOM_BAG,
@@ -341,9 +342,20 @@ pub(crate) fn sync_legacy_storage_widgets(shell: &mut DawnUiShell, view: &Storag
                     view.active_page.saturating_add(1) < view.unlocked_pages,
                 );
                 set_widget_enabled(screen, "BtnPutMoney", view.is_open);
-                set_widget_enabled(screen, "BtnGetMoney", view.is_open);
+                set_widget_enabled(
+                    screen,
+                    "BtnGetMoney",
+                    view.is_open && !view.flags.is_gold_locked() && !view.flags.is_box_locked(),
+                );
                 set_widget_enabled(screen, "BtnLock", view.is_open);
                 set_widget_enabled(screen, "BtnPassword", view.is_open);
+                set_text_prop(
+                    screen,
+                    "TxtLock",
+                    format_store_box_flags_status(view.flags)
+                        .as_deref()
+                        .unwrap_or(""),
+                );
             }
             LEGACY_STORAGE_PW_CHANGE_HASH => {
                 set_widget_visible(screen, "ForceUnlock", !force_pending);
@@ -452,9 +464,29 @@ pub(crate) fn format_storage_error(err: StorageError) -> String {
         StorageError::InvalidSplit => "Cannot split item stack".to_owned(),
         StorageError::InvalidSilverRooms => "Invalid silver transfer rooms".to_owned(),
         StorageError::InvalidSilverAmount => "Silver amount exceeds available or cap".to_owned(),
+        StorageError::SilverWithdrawLocked => {
+            "Storage is locked: cannot withdraw silver".to_owned()
+        }
         StorageError::InvalidPassword => "Password must be 3..=8 characters".to_owned(),
         StorageError::InvalidOpCode => "Unsupported storage operation".to_owned(),
     }
+}
+
+pub(crate) fn format_store_box_flags_status(flags: StoreBoxFlags) -> Option<String> {
+    let mut parts = Vec::new();
+    if flags.is_box_locked() {
+        parts.push("Locked");
+    }
+    if flags.is_gold_locked() {
+        parts.push("Gold Locked");
+    }
+    if flags.is_equip_locked() {
+        parts.push("Equip Locked");
+    }
+    if flags.is_password_pending() {
+        parts.push("Password Reset Pending");
+    }
+    (!parts.is_empty()).then(|| parts.join(", "))
 }
 
 fn clipped_rect(root: RectI, panel_clip: RectI, x: i32, y: i32, w: i32, h: i32) -> (RectI, RectI) {
@@ -573,7 +605,7 @@ fn storage_panel_buttons(
         StorageButtonKind::Outcome(StorageClickOutcome::OpenSilverModal(
             SilverModalMode::Withdraw,
         )),
-        view.is_open,
+        view.is_open && !view.flags.is_gold_locked() && !view.flags.is_box_locked(),
     );
     push_button(
         &mut out,
@@ -933,6 +965,32 @@ pub(crate) fn draw_storage_overlay(
             .status_banner
             .as_deref()
             .or_else(|| view.last_feedback.as_ref().map(|fb| fb.text.as_str()));
+        if screen.tree.find("TxtLock").is_none() {
+            if let Some(flags_status) = format_store_box_flags_status(view.flags) {
+                let flags_y = if status_text.is_some() {
+                    (root.height - 38).max(4)
+                } else {
+                    (root.height - 20).max(4)
+                };
+                let (flags_rect, flags_clip) =
+                    clipped_rect(root, panel_clip, 8, flags_y, (root.width - 16).max(1), 16);
+                if !flags_clip.is_empty() {
+                    let color = if view.flags.is_box_locked() || view.flags.is_gold_locked() {
+                        [255, 164, 148]
+                    } else {
+                        [236, 212, 148]
+                    };
+                    push_text(
+                        part,
+                        screen.root,
+                        Arc::from(flags_status.as_str()),
+                        color,
+                        flags_rect,
+                        flags_clip,
+                    );
+                }
+            }
+        }
         if let Some(text) = status_text {
             let (rect, scissor) = clipped_rect(
                 root,
@@ -990,6 +1048,25 @@ pub(crate) fn draw_storage_overlay(
             page_rect,
             page_clip,
         );
+    }
+
+    if let Some(flags_status) = format_store_box_flags_status(view.flags) {
+        let (flags_rect, flags_clip) = clipped_rect(root, panel_clip, 120, 8, 176, 20);
+        if !flags_clip.is_empty() {
+            let color = if view.flags.is_box_locked() || view.flags.is_gold_locked() {
+                [255, 164, 148]
+            } else {
+                [236, 212, 148]
+            };
+            push_text(
+                part,
+                screen.root,
+                Arc::from(flags_status.as_str()),
+                color,
+                flags_rect,
+                flags_clip,
+            );
+        }
     }
 
     for gy in 0..STORAGE_GRID_HEIGHT {
@@ -1549,7 +1626,11 @@ pub(crate) fn handle_storage_click(
                 SilverModalMode::Deposit,
             ));
         }
-        if view.is_open && widget_hit(screen, "BtnGetMoney", cursor) {
+        if view.is_open
+            && !view.flags.is_gold_locked()
+            && !view.flags.is_box_locked()
+            && widget_hit(screen, "BtnGetMoney", cursor)
+        {
             return Some(StorageClickOutcome::OpenSilverModal(
                 SilverModalMode::Withdraw,
             ));

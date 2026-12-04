@@ -2270,6 +2270,7 @@ impl GameSession {
             }
             ServerPacket::IdentifyItemSync(_) => true,
             ServerPacket::OpenStoreBoxSync(p) => {
+                self.close_npc_dialog_local();
                 self.shop.close_local();
                 self.equip_shop.close_local();
                 self.storage.on_open_store_box(p.box_state);

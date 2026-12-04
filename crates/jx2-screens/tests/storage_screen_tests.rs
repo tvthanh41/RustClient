@@ -1,3 +1,6 @@
+#[allow(dead_code)]
+mod economy_legacy_common;
+
 use std::net::SocketAddr;
 
 #[path = "support/panel_backdrop.rs"]
@@ -10,6 +13,7 @@ use std::time::{Duration, Instant};
 use bytes::BytesMut;
 use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
+use jx2_app::StoreBoxFlags;
 use jx2_item::{ROOM_BAG, ROOM_STORAGE};
 use jx2_net::build_account_begin;
 use jx2_net::codec::framer::{encode_frame, PacketFramer};
@@ -23,12 +27,16 @@ use jx2_protocol::bishop::{
 use jx2_protocol::game_login::{GAME_LOGIN_BODY_SIZE, GAME_LOGIN_OPCODE};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
-    C2sBoxOperation, C2sExchangeMoney, C2sPlayerMoveItem, ClientPacket, ItemGridCoord,
-    ProtocolDispatcher, S2cBoxOperationSync, S2cExchangeMoney, S2cItemSync, S2cOpenStoreBoxSync,
-    S2cSyncWorld, ServerPacket,
+    C2sBoxOperation, C2sExchangeMoney, C2sNotifyBig, C2sNotifyEnvelope, C2sPlayerMoveItem,
+    ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cBoxOperationSync, S2cExchangeMoney,
+    S2cItemSync, S2cOpenStoreBoxSync, S2cPlayerShowChat, S2cSyncWorld, ServerPacket,
 };
 use jx2_screens::bishop_session::RealmEntry;
-use jx2_screens::host::{startup_fonts, ScreenHost, WorldBootstrap};
+use jx2_screens::host::{
+    startup_fonts, ScreenHost, WorldBootstrap, LEGACY_STORAGE_PANEL_HASH,
+    LEGACY_STORAGE_PW_ASK_HASH,
+};
+use jx2_screens::npc_dialog_panel::NPC_MSG_SEL_HASH;
 use jx2_screens::role_select::ROLE_SELECT_HASH;
 use jx2_ui::render::FontMetrics;
 use jx2_ui::widgets::FixedMetrics;
@@ -970,5 +978,266 @@ fn storage_screen_end_to_end_over_loopback_tcp() {
     assert!(
         h.c2s_rx.try_recv().is_err(),
         "closing KUiStoreBox via Esc must not emit any C2S packet"
+    );
+}
+
+#[test]
+fn npc_say_handoff_and_store_box_flags_gate_silver_withdrawal() {
+    let mut h = ConnectedWorldHarness::spawn();
+    let metrics = FixedMetrics { per_char: 8 };
+
+    h.send_s2c_and_wait(&player_normal_sync_packet(101, 50_000, 20_000), |s| {
+        s.sim.world.local_player.is_some()
+    });
+    std::thread::sleep(Duration::from_millis(30));
+    while h.c2s_rx.try_recv().is_ok() {}
+
+    // 1. NPC Say -> C2S 0x55/0x01 -> S2C 0x32/0x0e closes KUiMsgSel and opens KUiStoreBox + F4.
+    h.send_s2c_and_wait(
+        &ServerPacket::PlayerShowChat(S2cPlayerShowChat {
+            msg_type: 1,
+            color: 0x0001_0001,
+            flag1: 0,
+            flag2: 1,
+            reserved: 0,
+            msg: "Warehouse|Open box|Leave".to_owned(),
+        }),
+        |s| s.npc_dialog_view().is_some(),
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert!(screen_hashes(&h.host).contains(&NPC_MSG_SEL_HASH));
+
+    click_text_button(&mut h.host, "Open box", h.now_ms, &metrics);
+    assert_eq!(
+        h.recv_c2s_packet(),
+        ClientPacket::Notify(C2sNotifyEnvelope::Big(C2sNotifyBig::say_select(
+            0,
+            0x0001_0001
+        )))
+    );
+
+    // Re-seed Say dialog so we also verify S2C 0x32/0x0e itself closes KUiMsgSel on arrival.
+    h.send_s2c_and_wait(
+        &ServerPacket::PlayerShowChat(S2cPlayerShowChat {
+            msg_type: 1,
+            color: 0x0001_0001,
+            flag1: 0,
+            flag2: 1,
+            reserved: 0,
+            msg: "Warehouse|Open box|Leave".to_owned(),
+        }),
+        |s| s.npc_dialog_view().is_some(),
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert!(screen_hashes(&h.host).contains(&NPC_MSG_SEL_HASH));
+
+    let all_bits = StoreBoxFlags::BOX_LOCKED
+        | StoreBoxFlags::EQUIP_LOCKED
+        | StoreBoxFlags::PASSWORD_SET
+        | StoreBoxFlags::PASSWORD_PENDING
+        | StoreBoxFlags::GOLD_LOCKED
+        | StoreBoxFlags::LOCK_L2
+        | StoreBoxFlags::LOCK_L3;
+    h.send_s2c_and_wait(
+        &ServerPacket::OpenStoreBoxSync(S2cOpenStoreBoxSync {
+            box_state: all_bits,
+        }),
+        |s| s.storage_panel_view().is_open && s.npc_dialog_view().is_none(),
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    let hashes = screen_hashes(&h.host);
+    assert!(!hashes.contains(&NPC_MSG_SEL_HASH));
+    assert!(hashes.contains(&STORAGE_PANEL_HASH));
+    assert!(hashes.contains(&F4_INVENTORY_HASH));
+
+    let open_flags = h
+        .host
+        .world_session_mut()
+        .unwrap()
+        .storage_panel_view()
+        .flags;
+    assert_eq!(open_flags.bits(), all_bits);
+    assert!(open_flags.is_box_locked());
+    assert!(open_flags.is_equip_locked());
+    assert!(open_flags.is_password_set());
+    assert!(open_flags.is_password_pending());
+    assert!(open_flags.is_gold_locked());
+    assert!(open_flags.is_lock_l2());
+    assert!(open_flags.is_lock_l3());
+
+    let all_dl = h.host.draw_list(h.now_ms, &metrics);
+    let flags_cmd = all_dl
+        .texts()
+        .find(|t| t.text.as_ref() == "Locked, Gold Locked, Equip Locked, Password Reset Pending")
+        .expect("expected all StoreBoxFlags status labels in KUiStoreBox");
+    let close_cmd = all_dl
+        .texts()
+        .find(|t| t.text.as_ref() == "X")
+        .expect("expected Close button X in KUiStoreBox");
+    assert!(
+        flags_cmd.rect.x + flags_cmd.rect.width <= close_cmd.rect.x - 6,
+        "flags status rect {:?} must stay left of Close button X rect {:?}",
+        flags_cmd.rect,
+        close_cmd.rect
+    );
+
+    // 2. GOLD_LOCKED | PASSWORD_SET (0x0014) labels UNLOCK/(LOCKED), disables WITHDRAW,
+    //    and allows C2S 0x3c unlock without mislabeling PASSWORD_PENDING (0x0008).
+    h.send_s2c_and_wait(
+        &ServerPacket::BoxOperationSync(S2cBoxOperationSync {
+            op_code: 4,
+            box_state: StoreBoxFlags::GOLD_LOCKED | StoreBoxFlags::PASSWORD_SET,
+            result_code: 0,
+        }),
+        |s| {
+            let v = s.storage_panel_view();
+            v.flags.is_gold_locked()
+                && !v.flags.is_box_locked()
+                && !v.flags.is_password_pending()
+                && v.has_password()
+                && v.is_locked()
+        },
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    let gold_texts = draw_texts(&h.host, h.now_ms, &metrics);
+    assert!(
+        gold_texts.iter().any(|t| t == "Gold Locked"),
+        "expected Gold Locked status without Password Reset Pending, got {gold_texts:?}"
+    );
+    assert!(
+        gold_texts.iter().any(|t| t == "Page 1/2 (LOCKED)"),
+        "expected (LOCKED) page tag for GOLD_LOCKED, got {gold_texts:?}"
+    );
+    assert!(
+        gold_texts.iter().any(|t| t == "UNLOCK"),
+        "expected UNLOCK button label for GOLD_LOCKED, got {gold_texts:?}"
+    );
+    assert_eq!(
+        find_text_color(&h.host, "WITHDRAW", h.now_ms, &metrics),
+        [128, 132, 140],
+        "WITHDRAW button must be disabled when GOLD_LOCKED"
+    );
+
+    click_text_button(&mut h.host, "WITHDRAW", h.now_ms, &metrics);
+    h.now_ms += 16;
+    assert!(!screen_hashes(&h.host).contains(&STORAGE_SILVER_MODAL_HASH));
+
+    click_text_button(&mut h.host, "PASSWORD", h.now_ms, &metrics);
+    h.now_ms += 16;
+    assert!(screen_hashes(&h.host).contains(&STORAGE_PASSWORD_MODAL_HASH));
+    click_panel(&mut h.host, 360, 166, h.now_ms, &metrics);
+    h.now_ms += 16;
+    type_ascii_chars(&mut h.host, "abc123", &mut h.now_ms, &metrics);
+    click_text_button(&mut h.host, "UNLOCK BOX", h.now_ms, &metrics);
+    assert_eq!(
+        h.recv_c2s_packet(),
+        ClientPacket::BoxOperation(Box::new(
+            C2sBoxOperation::unlock("abc123", 3).expect("valid unlock")
+        ))
+    );
+
+    // 3. Clearing GOLD_LOCKED via S2C 0x4b re-enables WITHDRAW button.
+    h.send_s2c_and_wait(
+        &ServerPacket::BoxOperationSync(S2cBoxOperationSync {
+            op_code: 5,
+            box_state: StoreBoxFlags::PASSWORD_SET,
+            result_code: 0,
+        }),
+        |s| !s.storage_panel_view().flags.is_gold_locked(),
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert_eq!(
+        find_text_color(&h.host, "WITHDRAW", h.now_ms, &metrics),
+        [242, 242, 246],
+        "WITHDRAW button must re-enable after GOLD_LOCKED clears"
+    );
+}
+
+#[test]
+fn legacy_store_box_renders_flags_status_and_unlocks_gold_lock() {
+    let Some(data_dir) = economy_legacy_common::legacy_data_dir() else {
+        return;
+    };
+    let mut h = economy_legacy_common::enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+
+    economy_legacy_common::feed_world_s2c(
+        &mut h.host,
+        &ServerPacket::OpenStoreBoxSync(S2cOpenStoreBoxSync {
+            box_state: StoreBoxFlags::GOLD_LOCKED | StoreBoxFlags::PASSWORD_SET,
+        }),
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+
+    let legacy_screen = h
+        .host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_STORAGE_PANEL_HASH)
+        .expect("LEGACY_STORAGE_PANEL_HASH must open");
+    assert!(
+        legacy_screen.tree.find("TxtLock").is_none(),
+        "production 0xd869935d skin omits TxtLock"
+    );
+
+    let dl = h.host.draw_list(h.now_ms, &metrics);
+    let legacy_texts: Vec<String> = dl.texts().map(|t| t.text.to_string()).collect();
+    assert!(
+        legacy_texts.iter().any(|t| t == "Gold Locked"),
+        "legacy KUiStoreBox overlay must draw StoreBoxFlags status when TxtLock is absent, got {legacy_texts:?}"
+    );
+
+    // Clicking BtnLock with GOLD_LOCKED | PASSWORD_SET opens LEGACY_STORAGE_PW_ASK_HASH
+    // and Confirm must emit C2S 0x3c OP_UNLOCK (SubmitUnlock), not SubmitLock.
+    economy_legacy_common::click_widget(
+        &mut h.host,
+        LEGACY_STORAGE_PANEL_HASH,
+        "BtnLock",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(
+        h.host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_STORAGE_PW_ASK_HASH),
+        "BtnLock must open LEGACY_STORAGE_PW_ASK_HASH when PASSWORD_SET is active"
+    );
+
+    economy_legacy_common::click_widget(
+        &mut h.host,
+        LEGACY_STORAGE_PW_ASK_HASH,
+        "Password",
+        &mut h.now_ms,
+        &metrics,
+    );
+    type_text(&mut h.host, "123123", h.now_ms, &metrics);
+    h.now_ms += 16;
+    economy_legacy_common::click_widget(
+        &mut h.host,
+        LEGACY_STORAGE_PW_ASK_HASH,
+        "Confirm",
+        &mut h.now_ms,
+        &metrics,
+    );
+    let pkt = economy_legacy_common::wait_for_c2s(
+        &mut h.host,
+        &h.c2s_rx,
+        &mut h.now_ms,
+        |p| matches!(p, ClientPacket::BoxOperation(op) if op.op_code != C2sBoxOperation::OP_QUERY),
+    );
+    assert_eq!(
+        pkt,
+        Some(ClientPacket::BoxOperation(Box::new(
+            C2sBoxOperation::unlock("123123", 3).expect("valid unlock")
+        )))
     );
 }

@@ -37,6 +37,83 @@ pub const BOX_STATE_LOCK_SLOT_2: u32 = 0x0400;
 /// `box_state` bit 11: force-unlock preparation pending (`SO2GameSvrD 0x0076c990`).
 pub const BOX_STATE_FORCE_UNLOCK_PENDING: u32 = 0x0800;
 
+/// Typed `box_state: u32` lock bitflags (`SO2GameSvrD 0x0076d3dc..0x0076d538`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StoreBoxFlags {
+    raw: u32,
+}
+
+impl StoreBoxFlags {
+    pub const BOX_LOCKED: u32 = 0x0001;
+    pub const EQUIP_LOCKED: u32 = 0x0002;
+    pub const PASSWORD_SET: u32 = 0x0004;
+    pub const PASSWORD_PENDING: u32 = 0x0008;
+    pub const GOLD_LOCKED: u32 = 0x0010;
+    pub const LOCK_L2: u32 = 0x0200;
+    pub const LOCK_L3: u32 = 0x0400;
+
+    #[must_use]
+    pub const fn from_box_state(raw: u32) -> Self {
+        Self { raw }
+    }
+
+    #[must_use]
+    pub const fn bits(self) -> u32 {
+        self.raw
+    }
+
+    #[must_use]
+    pub const fn is_box_locked(self) -> bool {
+        (self.raw & Self::BOX_LOCKED) != 0
+    }
+
+    #[must_use]
+    pub const fn is_equip_locked(self) -> bool {
+        (self.raw & Self::EQUIP_LOCKED) != 0
+    }
+
+    #[must_use]
+    pub const fn is_password_set(self) -> bool {
+        (self.raw & Self::PASSWORD_SET) != 0
+    }
+
+    #[must_use]
+    pub const fn is_password_pending(self) -> bool {
+        (self.raw & Self::PASSWORD_PENDING) != 0
+    }
+
+    #[must_use]
+    pub const fn is_gold_locked(self) -> bool {
+        (self.raw & Self::GOLD_LOCKED) != 0
+    }
+
+    #[must_use]
+    pub const fn is_lock_l2(self) -> bool {
+        (self.raw & Self::LOCK_L2) != 0
+    }
+
+    #[must_use]
+    pub const fn is_lock_l3(self) -> bool {
+        (self.raw & Self::LOCK_L3) != 0
+    }
+
+    #[must_use]
+    pub const fn has_password(self) -> bool {
+        self.is_password_set() || self.is_password_pending()
+    }
+
+    #[must_use]
+    pub const fn is_locked(self) -> bool {
+        self.is_box_locked() || self.is_gold_locked() || self.is_lock_l2() || self.is_lock_l3()
+    }
+}
+
+impl From<u32> for StoreBoxFlags {
+    fn from(raw: u32) -> Self {
+        Self::from_box_state(raw)
+    }
+}
+
 /// Client-side pre-send rejection reasons for storage actions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum StorageError {
@@ -58,6 +135,8 @@ pub enum StorageError {
     InvalidSilverRooms,
     #[error("silver exchange amount out of bounds")]
     InvalidSilverAmount,
+    #[error("storage box or gold lock prevents silver withdrawal")]
+    SilverWithdrawLocked,
     #[error("storage password must be 3..=8 bytes")]
     InvalidPassword,
     #[error("invalid storage box operation code")]
@@ -146,6 +225,7 @@ pub struct StorageItemEntry {
 pub struct StoragePanelView {
     pub is_open: bool,
     pub box_state: u32,
+    pub flags: StoreBoxFlags,
     pub unlocked_pages: u8,
     pub active_page: u8,
     pub bag_silver: i32,
@@ -159,6 +239,7 @@ impl Default for StoragePanelView {
         Self {
             is_open: false,
             box_state: 0,
+            flags: StoreBoxFlags::default(),
             unlocked_pages: STORAGE_DEFAULT_PAGES,
             active_page: 0,
             bag_silver: 0,
@@ -182,7 +263,7 @@ impl StoragePanelView {
 
     #[must_use]
     pub const fn has_password(&self) -> bool {
-        (self.box_state & BOX_STATE_HAS_PASSWORD) != 0
+        StoreBoxFlags::from_box_state(self.box_state).has_password()
     }
 
     #[must_use]
@@ -202,9 +283,7 @@ impl StoragePanelView {
 
     #[must_use]
     pub const fn is_locked(&self) -> bool {
-        (self.box_state
-            & (BOX_STATE_ACTIVE_LOCK_GATE | BOX_STATE_LOCK_SLOT_1 | BOX_STATE_LOCK_SLOT_2))
-            != 0
+        StoreBoxFlags::from_box_state(self.box_state).is_locked()
     }
 }
 
@@ -331,6 +410,12 @@ impl StorageSessionState {
         amount: i32,
     ) -> Result<C2sExchangeMoney, StorageError> {
         self.validate_open()?;
+        let flags = StoreBoxFlags::from_box_state(self.box_state);
+        if (src_room, dst_room) == (ROOM_STORAGE, ROOM_BAG)
+            && (flags.is_box_locked() || flags.is_gold_locked())
+        {
+            return Err(StorageError::SilverWithdrawLocked);
+        }
         if amount <= 0 {
             return Err(StorageError::InvalidSilverAmount);
         }
@@ -380,6 +465,7 @@ impl StorageSessionState {
         StoragePanelView {
             is_open: self.is_open,
             box_state: self.box_state,
+            flags: StoreBoxFlags::from_box_state(self.box_state),
             unlocked_pages: self.unlocked_pages,
             active_page: self.active_page,
             bag_silver: silver.bag_silver(),
