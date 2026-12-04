@@ -27,8 +27,13 @@ A task review never creates a review report file.
 Read only: the task document, its diff/commits, the code and tests it
 touched, and the evidence files the task cites.
 
-1. **Done-when truth:** every box in the task's `Done when` is actually
-   satisfied — re-run or inspect, do not trust the ticks.
+1. **Done-when truth & test policy:** every box in the task's `Done when`
+   is actually satisfied — inspect the code, diff, and recorded test
+   results rather than trusting ticks blindly. **Do not re-run the full
+   test suite during review:** the task must have already run and passed
+   the test suite before entering review. Verify those recorded results
+   (and only run a targeted test if a specific suspect behavior requires
+   spot-checking).
 2. **Binary fidelity:** the changed behavior matches the cited evidence
    (VA ranges, widths, ordering). Spot-check at least one claim against
    the evidence file or the binary.
