@@ -291,3 +291,34 @@ $s = 'D:\Games\Volam\Dev2021\GameServer2021\SO2GameSvrD_unpacked.bin'
 & $obj -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x00e38000 --stop-address=0x00e380b1 $s  # Lua OpenBox -> SetState(0x800, 1) + S2C 0x32/0x0e
 & $obj -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x004e1e32 --stop-address=0x004e1ef8 $s  # ClearDialogState clearing 0x800 & 0x100
 ```
+
+## Addendum (2026-12-04) — FEAT-16 live binary & PAK resolution of `U-1..U-4`
+
+Verified against `z_unpacked.exe` (`SHA-256 83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`), `SO2GameSvrD_unpacked.bin` (`SHA-256 ca9fb6ec6fd71f004840f4d5ca6d68518dc3796bb737e5621044ad6c3a9ae224`), `ui.pak` (`SHA-256 be00f3ec6cd1674b59cb5860e2f3169358ef3ae92d48e407a7fa7438d9f7444e`), `shiina.pak` (`SHA-256 d7b30c79486689b0d2fe1b668b5d41124a241e1261b6d0db5107e8896eaaff8b`), and `settings_c.pak` (`SHA-256 883907ad39fb1133243a46839918ecd45fc488a8a5f0bac619b0e94b5fa61d23`):
+
+1. **`U-1` (`m_nRepositoryCount` S2C sync — Negative-Result Protocol §6, Observed):** `SetStoreBoxPageCount` (`SO2GameSvrD` `0x0145c548`, `file_off = 0x105c548`) has `0` RIP-relative `lea` xrefs in `.text` (`0x00400000..0x01450000`) and `0` pointer hits in `.data.rel.ro` across both raw qword and RIP-displacement scans. `KUiExtendBox` (`vt 0x00893cec`) loads `\ui\第三版\扩展箱子.ini`, while `StorageSessionState::unlocked_pages` safely retains its `2..=10` clamp until a live server script exercises repository expansion.
+2. **`U-2` (`box_state` bitfield at `[storebox+0x4cf4]` — Observed):** `SO2GameSvrD` `0x0076d3dc..0x0076d538` formats `"[Box] L%01d%01d%01d E%01d S%01d P%01d G%01d"` (`0x013eb898`):
+   - `L1 = (box_state & 0x0001) != 0` (box locked), `L2 = (box_state & 0x0200) != 0` (secondary lock), `L3 = (box_state & 0x0400) != 0` (tertiary lock),
+   - `E = (box_state & 0x0002) != 0` (equipment lock), `S = (box_state & 0x0004) != 0` (password configured), `P = (box_state & 0x0008) != 0` (password reset/change pending), `G = (box_state & 0x0010) != 0` (gold/silver lock).
+   - `0x0076d5d2 -> 0x0064e984` emits 10-byte `S2C 0x4b` (`[0x4b, op_code:u8, box_state:u32 LE, result_code:u32 LE]`).
+3. **`U-3` (Merchant `GetSellPrice`, tax `TxtCess`, coin override, and `RepairItem` — Observed):**
+   - `SO2GameSvrD` `KItem::GetSellPrice` (`0x0074f180..0x0074f232`) + `KItem::GetBaseSellPrice` (`0x0074dda2..0x0074df35`): if `[item+0x4d8] > 0` (coin item), returns coin override with `tax = 0`; if `[item+0x62c] != 0` (unsellable), returns `0`; otherwise scales `[item+0x4d0]` (`base_price`) by `cur_durability / max_durability` (when `max_durability > 0`), divides by `2` when `([item+0x624] & 1) == 0` (else `1`), computes `tax = trunc((cess_permille_u16 / 1000.0) * base_sell_price)` (`[player+0x90be4]`, `1000.0` IEEE-754 double at `0x013e9a48`), and returns `base_sell_price.saturating_sub(tax)`.
+   - `SO2GameSvrD` `KPlayer::RepairItem` (`0x004de98e..0x004ded40`): rejects undamaged items (`cur_dur >= max_dur`), deducts silver / repair reagent (`[player+0x87138..0x8713c]`), restores `[item+0x96] = [item+0x8a]`, and emits `S2C 0x44` (`ItemDurabilitySync`, `0x0064e132`).
+4. **`U-4` (`KUiEquipShop` token/exchange shop — Observed):**
+   - Client class `KUiEquipShop`: RTTI `0x008fcafc`, vtable `0x0088d95c`, singleton `ds:0x00baf624`, `OpenWindow` `0x006652a0`, `LoadScheme` `0x00665240`, `UpdateData` `0x006653b0` (`GetGameData(0xb3, shop_id, &out)` @ `0x00665418`), `WndProc` `0x00664be0`. Loads **`\ui\第三版\黑店.ini`** (`g_FileNameHash = 0x6d508f6f` in `ui.pak`, `off=583771, usz=7043`).
+   - Server trigger: `script\equip_shop\equip_shop_head.lua:89,93` calls `SendScript2Client(format("Open([[EquipShop]], %d, [[%s]]);", nShopId, szTitle))`. `SO2GameSvrD` `0x006505a6..0x00650655` emits **`S2C 0x7a`** (`DoScript`, `g_nProtocolSize[0x7a] = -1` at `0x008f7774`, client handler `0x004e3fa0 -> CoreDataChanged(0x7c, buf+5, wLength-4)` -> Lua `Open` `0x0064ba26 -> 0x006652a0`): `[0x7a, wLength:u32 LE (= script_len + 4), script_bytes...]`.
+   - Client VFS catalogs (`0x0044e355..0x0044f1b2`, strings `0x00863fc0..0x00864130`): `\settings\item\equip_shop\equip_shop.txt` (`0xdac15156`: `ID`, `Remark`, `Good_0..Good_1000`), `\settings\item\equip_shop\equip_shop_goods.txt` (`0x8a31ed02`: `ID`, `Title`, `AwrdItem`, `NeedSex`, `NeedBody`, `NeedRoute`, `AwardTimes`, `ExchangeMode`, `TimeLimitHours`), and `\settings\item\equip_shop\equip_shop_exchange.txt` (`0x2bdf6c67`: `ID`, `Type`, `Title`, `BaguaFlag`, `BangdingFlag`, `BatchNum`, `LimitTaskValue_0..1`, `CostTaskValue_0`, `LimitDesc`, `CostItem_0..4`, `CostVMoney_0..2`) — all verified in `shiina.pak`, `settings_c.pak`, `settings.pak`, and `update_c.pak`.
+   - Purchase / exchange wire packet (`OperationRequest(0xb2)` @ `0x0041c4f8 -> 0x0050ccf0..0x0050cdd6`, server `NotifyBig` sub `3` @ `0x00664225`): 10-byte **`C2S 0x55` (`C2sNotifyBig` `sub_opcode = 0x03`)** with `param1 = ((shop_id & 0x1fff) << 20) | (good_id & 0x001f_ffff)` and `param2 = ((u32::from(count) & 0xffff) << 16) | (u32::from(exchange_id) & 0xffff)`.
+
+```powershell
+$obj = 'C:\msys64\ucrt64\bin\objdump.EXE'
+$c = 'C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe'
+$s = 'D:\Games\Volam\Dev2021\GameServer2021\SO2GameSvrD_unpacked.bin'
+& $obj -d -M intel --start-address=0x004e3fa0 --stop-address=0x004e3fcd $c  # S2C 0x7a DoScript handler
+& $obj -d -M intel --start-address=0x0064ba26 --stop-address=0x0064baba $c  # Lua Open([[EquipShop]], shop_id, title)
+& $obj -d -M intel --start-address=0x006652a0 --stop-address=0x00665450 $c  # KUiEquipShop::OpenWindow & UpdateData (0xb3)
+& $obj -d -M intel --start-address=0x0050ccf0 --stop-address=0x0050cdd6 $c  # EquipShop buy -> C2S 0x55 sub 0x03
+& $obj -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x006505a6 --stop-address=0x00650658 $s  # S2C 0x7a emitter
+& $obj -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x0074f180 --stop-address=0x0074f232 $s  # KItem::GetSellPrice & tax
+& $obj -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x004de98e --stop-address=0x004ded40 $s  # KPlayer::RepairItem
+```

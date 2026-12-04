@@ -321,3 +321,11 @@ objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-addre
 ## Addendum (2026-12-03 — U-4 ownership re-homed to FEAT-16)
 
 `TASK-15-22-07` was re-homed to `FEAT-16` as [`TASK-16-05`](../tasks/FEAT-16/Task-16-05.md). `U-4` is now owned by `TASK-16-05` and FEAT-16 dialogue (`TASK-16-01`).
+
+## Addendum (2026-12-04) — FEAT-16 live server & binary resolution of `U-4` (`learnskill`)
+
+Verified against `D:\Games\Volam\Dev2021\GameServer2021\script\global\技能树操作.lua:70-134`, `SO2GameSvrD_unpacked.bin` (`0x00664ddb..0x00664e22`, `0x00664141 -> 0x0073de40`), and `z_unpacked.exe` (`0x004bf259`):
+
+1. **Request (`C2S 0x26` sub `0x07` — Observed):** Clicking a learnable/upgradeable F5 skill node emits 6-byte `C2sNotify { sub_opcode: 0x07, param: skill_id as u32 }` (`0x0050a870`), invoking `learnskill(id)` in `script\global\技能树操作.lua:70`.
+2. **Server validation & confirmation prompt (`S2C 0x28` `action_type = 1` — Observed):** If prerequisites fail, `learnskill(id)` emits `Talk(1, "", reason)` (`S2C 0x28` `msg_type = 0` -> `KUiInformation2`). When eligible, lines `100–116` compute EXP/silver cost, cache the pending skill in player temp state, and call `Say(prompt, 2, "§ång ý/yeslearn", "Bá qua/no")`, emitting `S2C 0x28` with `msg_type = 1`, `color = dialog_param`, `flag2 = 2`, and `"<prompt>|§ång ý|Bá qua\0"` -> `KUiMsgSel` (`[KUiMsgSel+0x1058] = 0`).
+3. **Accept / Decline reply (`C2S 0x55` sub `0x01` — Observed):** Selecting row `0` ("Đồng ý") or `1` ("Bỏ qua") in `KUiMsgSel` emits 10-byte **`C2sNotifyBig { sub_opcode: 0x01, param1: select_index, param2: dialog_param }`** (`0x004bf259`, **not** `C2S 0x65`). Row `0` runs `yeslearn()` (`ModifyExp` / `Pay` / `LearnSkill` or `LevelUpSkill` -> authoritative `S2C 0x32/0x03` learned-skill sync); row `1` runs `no()` with zero local mutation. Full byte trace in [`npc-dialogue-and-input-contract.md`](npc-dialogue-and-input-contract.md) §4.

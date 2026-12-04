@@ -50,7 +50,11 @@ replace the Binary line with the artifact path, size, and hash.
 
 | Evidence file | Subject | Used by |
 | :--- | :--- | :--- |
-| [bag-and-skill-screen-actions.md](bag-and-skill-screen-actions.md) | F4 item movement and protection, F5 metadata, route layout, and learning | TASK-15-22 through TASK-15-22-06, TASK-16-05 |
+| [bag-and-skill-screen-actions.md](bag-and-skill-screen-actions.md) | F4 item movement and protection, F5 metadata, route layout, and `learnskill` (`C2S 0x26/0x07` -> `S2C 0x28` -> `C2S 0x55/0x01`) | TASK-15-22 through TASK-15-22-06, TASK-16-01, TASK-16-05 |
+| [npc-dialogue-and-input-contract.md](npc-dialogue-and-input-contract.md) | NPC talk (`C2S 0x23` `cmd=4`, `<1024` MPS), `S2C 0x28`/`0x7c`/`0x6c`, `KUiMsgSel`/`KUiInformation2`/`KUiGetString`, and `C2S 0x55/0x01`, `0x65`, `0x4c`, `0x4d` | TASK-16-01 through TASK-16-01-03, TASK-16-05, TASK-16-06-02 |
+| [quest-log-screen-contract.md](quest-log-screen-contract.md) | F11 quest log activation, `S2C 0x50`/`0x33`/`0x51`/`0x98`, `KPlayerTask` families, and read-only projection | TASK-15-15 through TASK-15-15-03, TASK-16-04 through TASK-16-04-03 |
+| [quest-markers-and-crossmap-seam.md](quest-markers-and-crossmap-seam.md) | Quest TSV catalogs, `IsTaskFinished`, `KUiTaskCancel` (`C2S 0x26/0x33`), `C2S 0x4a`, `client_trigger.txt` (`!`/`?` SFX `906`/`907`), and `WorldPathInfo.txt` `WayOutNPC`/`WayOutScroll` | TASK-16-04 through TASK-16-04-03, TASK-16-06 through TASK-16-06-02 |
+| [storage-merchant-screen-contract.md](storage-merchant-screen-contract.md) | `KUiStoreBox` (`box_state` bitflags), `KUiShop` (`GetSellPrice`/tax/repair), `KUiEquipShop` (`S2C 0x7a`, `C2S 0x55/0x03`), and FEAT-16 NPC coordination | TASK-15-19 through TASK-15-19-05, TASK-16-02 through TASK-16-03-01 |
 | [bishop-screen-session-seam.md](bishop-screen-session-seam.md) | Authentication and character screen transport boundaries | TASK-15-09 through TASK-15-11, TASK-15-12-01, TASK-15-12-02, TASK-15-13 |
 | [character-equip-and-stat-actions.md](character-equip-and-stat-actions.md) | Live equipment eligibility (`CanEquip`, `U-1`) and F3 stat-point allocation (`C2S 0x28` / `S2C 0x34`) | TASK-15-21 |
 | [feat15-visual-review-findings.md](feat15-visual-review-findings.md) | FEAT-15 headless render visual audit, overlaps, clipping, font, and skinning gaps | TASK-15-23-01 through TASK-15-23-03, TASK-15-24 through TASK-15-24-06 |

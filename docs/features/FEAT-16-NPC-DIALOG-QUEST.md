@@ -1,135 +1,27 @@
-# FEAT-16: Tương Tác NPC, Hội Thoại & Hệ Thống Nhiệm Vụ (Quests)
-## NPC Dialogue Trees, Merchant Shops, Warehouse Storage & Quest Tracker
+# FEAT-16 — NPC Dialogs, Merchant & Token Shops, Storage Seam, Quests, and Cross-Map Navigation
 
-> **Metadata:**
-> - **Mã tính năng:** `FEAT-16`
-> - **Mức độ ưu tiên:** `P2 (Game Systems - Nội dung cốt truyện)`
-> - **Độ phức tạp:** `6/10`
-> - **Tổng số session ước tính:** `4 sessions (~20 giờ)`
-> - **Module gốc Kingsoft:** `z.exe` (`KUiNpcDialog`, `KUiShop`, `KUiStoreBox`, `KTask`)
-> - **Crate đích trong Rust:** `crates/jx2-quest`
+| Field | Value |
+| --- | --- |
+| Feature | FEAT-16 |
+| Priority | P1, core PvE progression and world interaction |
+| Complexity | 8/10 |
+| Legacy estimate | About 34 hours across twelve implementation slices (plus five completed RE contracts). See the FEAT-16 task index. |
+| Legacy components | `KUiMsgSel`, `KUiInformation2`, `KUiGetString`, `KUiEquipShop`, `KUiTaskNote`, `KUiTaskCancel`, `KGTaskClient`, `KClientTrigger`, and `KAutoMove` cross-map `WayOut*` |
+| Target crates | `jx2-protocol`, `jx2-quest`, `jx2-item`, `jx2-nav`, `jx2-world`, `jx2-app`, `jx2-screens` |
 
----
+## Scope
 
-## 1. Tổng Quan Cấp Cao (High-Level Overview)
+- **NPC talk initiation, branching `Say`, sequential `Talk`, and common input modals.** Initiate NPC interaction via Euclidean range check (`< 1024` MPS / `32` cells) with automatic A* approach when out of range, emitting the 18-byte `C2S 0x23` (`cmd_kind = 4` / `Target`, `param_x = npc_dw_id`). Render server `Talk` pages (`S2C 0x28` `msg_type = 0`) through `KUiInformation2` (`\ui\第三版\提示.ini`, `0x6c932e86`), standard `Say` menus (`S2C 0x28` `msg_type = 1` -> `C2S 0x55` sub `0x01`) and extended `Say` menus (`S2C 0x7c` -> `C2S 0x65`) through `KUiMsgSel` (`\ui\第三版\滚动选择界面.ini`, `0xd7a95ff2` with `update_c.pak` override and `Up`/`Down`/`Enter` navigation), and string/number prompts (`S2C 0x6c` -> `C2S 0x4c` / `C2S 0x4d`, fixing `CommonInputString` `VariableU32AtOffset1` framing) through `KUiGetString` (`\ui\第三版\输入字串界面.ini`, `0x951c85d8`). [Dialogue & input evidence](../evidence/npc-dialogue-and-input-contract.md)
+- **Merchant `KUiShop` pricing helpers and `KUiEquipShop` token/exchange shops.** Coordinate dialogue-to-shop transitions (`S2C 0x32/0x00` closing `KUiMsgSel` locally), add `KItem::GetSellPrice` durability/coin/unsellable/tax (`TxtCess` permille) and `RepairItem` preview quotes on top of FEAT-15's shipped `KUiShop`, and implement `KUiEquipShop` (`\ui\第三版\黑店.ini`, `0x6d508f6f`) backed by VFS `equip_shop*.txt` catalogs (`0xdac15156`, `0x8a31ed02`, `0x2bdf6c67`), `S2C 0x7a` (`DoScript` `Open([[EquipShop]], shop_id, title)`), and 10-byte `C2S 0x55` sub `0x03` exchange requests. [Storage & merchant evidence](../evidence/storage-merchant-screen-contract.md)
+- **Warehouse `KUiStoreBox` dialogue seam and decoded `box_state` bitflags.** Coordinate NPC keeper dialogue handoff (`S2C 0x32/0x0e` closing `KUiMsgSel` locally), decode all seven `box_state` lock/password flags (`0x0001`, `0x0002`, `0x0004`, `0x0008`, `0x0010`, `0x0200`, `0x0400`) on `S2C 0x32/0x0e` and `S2C 0x4b`, and preserve the safe `2..=10` `unlocked_pages` clamp documented under `U-1`. [Storage & merchant evidence](../evidence/storage-merchant-screen-contract.md)
+- **Quest catalogs, live progress, quest abandon, and overhead NPC quest markers.** Load all eight verified quest and GTask TSV tables (`MainEventDesc.txt`, `SubEventDesc.txt`, `F11_left.txt`, `F11_right.txt`, `gtask_main.txt`, `gtask_string.txt`, `gtask_cond.txt`, `gtask_prize.txt`), evaluate `KGTaskClient::IsTaskFinished` (`nSave[3008 + q / 32]` bitmask), decode typed `S2C 0x51` / `S2C 0x98` kill/collect progress counters, wire `KUiTaskCancel` (`\ui\第三版\cancel_task.ini`, `0x425c3f5d` -> `C2S 0x26` sub `0x33`), `C2S 0x4a` (`RandomTaskCallBack`), and F11 `<a=...>` coordinate click-to-move, and project overhead `!` (SFX `906`) / `?` (SFX `907`) markers onto world NPCs from `\settings\npcres\client_trigger.txt` (`0x54cb5a21`). [Quest log evidence](../evidence/quest-log-screen-contract.md) · [Quest markers & cross-map evidence](../evidence/quest-markers-and-crossmap-seam.md)
+- **F5 skill learning confirmation flow (`U-4`).** Complete the F5 route-tree `LearnSkill` loop (`C2S 0x26` sub `0x07` -> server `learnskill(id)` `S2C 0x28` `Say`/`Talk` prompt -> `KUiMsgSel` `C2S 0x55` sub `0x01` accept/decline -> authoritative `S2C 0x32/0x03` skill-level sync) without optimistic client mutation. [Bag & skill evidence](../evidence/bag-and-skill-screen-actions.md)
+- **Cross-map `WayOutNPC` and `WayOutScroll` navigation (`U-12-2`).** Parse `\settings\WorldPathInfo.txt` (`0xa3b366c9`) and `\settings\WorldPathLimits.txt` (`0xb575267a`) in `jx2-nav`, compute shortest multi-map routes Filtered by faction/level/money/task constraints, and execute `WayOutTrap` walks, `WayOutNPC` `Say` option auto-selection (matching `0x00506d70` substring interception before `KUiMsgSel`), and `WayOutScroll` item dispatch across `S2C 0x22` map transitions. [Auto-move evidence](../evidence/automove-astar-and-crossmap-pathfinder.md) · [Quest markers & cross-map evidence](../evidence/quest-markers-and-crossmap-seam.md)
 
-Toàn bộ mạch cốt truyện, hoạt động kinh tế cơ bản và chuỗi nhiệm vụ trong Võ Lâm Truyền Kỳ 2 vận hành thông qua các NPC (Non-Player Characters) phân bố khắp các thành thị và bản đồ dã ngoại:
+## Rust integration
 
-1. **Quy Trình Tương Tác NPC (NPC Interaction Flow):**
-   - Khi người chơi click chuột trái vào một NPC (ví dụ: Chưởng quầy Dược Điếm), client kiểm tra cự ly: Nếu ở quá xa, tự động chạy tới cự ly nói chuyện (< 200 pixels) và gửi gói tin `c2s_talktonpc(npc_id)`.
-   - Server thực thi kịch bản Lua tương ứng và gửi về gói tin `s2c_npcdialog` gồm: Chân dung NPC (Avatar SPR ID), tên NPC, đoạn văn bản lời thoại tiếng Việt và danh sách các lựa chọn (Options).
-2. **Cửa Sổ Hội Thoại Phân Nhánh (`KUiNpcDialog`):**
-   - Hiển thị ảnh chân dung NPC bên trái, khung chữ lời thoại bên phải, và danh sách các câu trả lời đánh số `1.`, `2.`, `3.`...
-   - Người chơi có thể bấm chuột vào lựa chọn hoặc bấm phím số tương ứng trên bàn phím để gửi gói tin `c2s_selectdialoganswer(index)` lên server.
-3. **Các Dịch Vụ NPC Đặc Thù (NPC Special Services):**
-   - **Cửa hàng mua bán (`KUiShop`):** Dược điếm bán máu/mana, Tạp hóa bán thổ địa phù, Thợ rèn bán vũ khí sơ cấp. Hỗ trợ mua nhanh (chuột phải mua 1 cái, Shift + chuột phải mua theo số lượng) và bán đồ từ túi vào tiệm lấy bạc.
-   - **Thương khố cất đồ (`KUiStoreBox`):** Rương chứa đồ công cộng, hỗ trợ đặt mật khẩu bảo vệ, cất giữ tiền vạn và trang bị quý hiếm.
-   - **Thợ rèn sửa chữa & Cường hóa:** Sửa độ bền trang bị và đập đá nâng cấp trang bị.
-   - **Xa phu truyền tống:** Chọn điểm đến thành thị khác và trừ tiền cước xe.
-4. **Hệ Thống Theo Dõi Nhiệm Vụ (`KTask` / Quest System):**
-   - Nhiệm vụ cốt truyện, nhiệm vụ môn phái, nhiệm vụ hàng ngày (Sư môn, Dã tẩu).
-   - Biểu tượng trạng thái nhiệm vụ lơ lửng trên đầu NPC:
-     - Dấu chấm than vàng `!`: Có nhiệm vụ mới để nhận.
-     - Dấu hỏi xám `?`: Nhiệm vụ đang tiến hành chưa xong (ví dụ: mới đánh được `3/10` con quái).
-     - Dấu hỏi vàng `?`: Nhiệm vụ đã hoàn thành, có thể trả để nhận thưởng.
+Build directly on FEAT-15's shipped `KUiShop`, `KUiStoreBox`, `KUiTaskNote`, and `F5` skill panels rather than duplicating screen controllers. Keep wire codecs in `jx2-protocol`, pure catalog/quest/marker evaluators in `jx2-quest`, token-shop/sell/repair pricing in `jx2-item` and `jx2-app`, cross-map graph planning in `jx2-nav`, session orchestration in `GameSession`, and `ui.pak`/`update_c.pak` widget binding in `jx2-screens`. All mutations remain strictly server-authoritative: closing `KUiMsgSel` on `Esc` or movement never fabricates cancel packets, and skill/shop/quest state updates only when confirmed S2C frames arrive.
 
----
+## Implementation plan
 
-## 2. Đánh Giá Mức Độ Quan Trọng & Chiến Lược Đa Nền Tảng
-
-- **Mức độ quan trọng: P2 (Nội dung).** Cung cấp các tiện ích sống còn như mua bình máu, cất đồ và trải nghiệm cốt truyện nhiệm vụ.
-- **Chiến lược hiện đại hóa bằng Rust:**
-  - Crate `jx2-quest` xử lý an toàn luồng hội thoại phân nhánh: Tự động đóng cửa sổ nếu người chơi chạy ra xa NPC mà không để sót trạng thái treo (Dangling dialog).
-  - Tích hợp chặt chẽ với `jx2-screens` và `jx2-item`.
-
----
-
-## 3. Danh Sách Tính Năng Nhỏ (Sub-Features Breakdown)
-
-1. **SUB-16.1: Bộ Xử Lý Cây Hội Thoại NPC (`NpcDialogueController`)**
-   - Tiếp nhận gói tin `s2c_npcdialog`, phân tích danh sách câu trả lời.
-   - Bắt phím số tắt `1`..`9` để chọn nhanh câu trả lời.
-2. **SUB-16.2: Giao Diện & Logic Cửa Hàng Thương Nhân (`MerchantShop`)**
-   - Nạp danh mục hàng hóa bày bán của NPC từ server.
-   - Tính toán giá tiền, kiểm tra túi đồ có đủ tiền và còn ô trống hay không.
-3. **SUB-16.3: Rương Chứa Đồ Thương Khố (`WarehouseStorage`)**
-   - Đồng bộ lưới ô chứa đồ của kho cá nhân với server.
-   - Giao diện nhập mật khẩu mở khóa rương an toàn.
-4. **SUB-16.4: Bộ Quản Lý & Theo Dõi Nhiệm Vụ (`QuestTracker`)**
-   - Lưu trữ danh sách nhiệm vụ đang làm và mục tiêu (Số lượng quái đã tiêu diệt, vật phẩm cần tìm).
-   - Cập nhật icon nhiệm vụ `!` hoặc `?` trên đầu NPC trong tầng đồ họa.
-
----
-
-## 4. Kế Hoạch Phân Rã Nhiệm Vụ 5 Tiếng (Session Task Decomposition)
-
-### TASK-16-01: Cài đặt Bộ Điều Khiển Hội Thoại NpcDialogueController
-- **Thời lượng ước tính:** `4.5 giờ`
-- **Mức độ ưu tiên:** `P2`
-- **Mục tiêu phiên:** Tạo crate `jx2-quest`, viết struct `DialogueSession` quản lý đoạn hội thoại hiện tại, ảnh chân dung và danh sách câu trả lời.
-- **Tài liệu tham chiếu:** Gói tin `s2c_npcdialog` trong `jx2-protocol` và `Ui/ui32/npcdialog.ini`.
-- **Đầu vào:** Gói tin hội thoại mẫu từ NPC Dược Điếm.
-- **Đầu ra:** File `crates/jx2-quest/src/dialogue.rs`.
-- **Tiêu chuẩn hoàn thành (DoD):**
-  - [ ] Hiển thị đúng chân dung NPC và nội dung lời thoại tiếng Việt.
-  - [ ] Chọn câu trả lời gửi đúng gói tin `c2s_selectdialoganswer` lên server.
-  - [ ] Bấm phím Esc hoặc phím số tương ứng kích hoạt đúng lựa chọn.
-- **Lệnh kiểm thử:**
-  ```powershell
-  cargo test -p jx2-quest --test dialogue_tests
-  ```
-
----
-
-### TASK-16-02: Cài đặt Giao diện & Giao thức Cửa hàng Thương nhân (MerchantShop)
-- **Thời lượng ước tính:** `5.0 giờ`
-- **Mức độ ưu tiên:** `P2`
-- **Mục tiêu phiên:** Xây dựng cửa sổ mua bán thuốc và tạp hóa `KUiShop`, hỗ trợ mua hàng bằng chuột phải và bán đồ từ túi F4.
-- **Tài liệu tham chiếu:** `Ui/ui32/shop.ini`.
-- **Đầu vào:** Danh sách hàng hóa từ gói tin `s2c_openshop`.
-- **Đầu ra:** File `crates/jx2-quest/src/shop.rs`.
-- **Tiêu chuẩn hoàn thành (DoD):**
-  - [ ] Hiển thị danh mục hàng hóa cùng giá bạc tương ứng.
-  - [ ] Nhấp chuột phải vào món đồ trong tiệm mua thành công và trừ tiền chính xác.
-  - [ ] Kéo món đồ từ túi thả vào tiệm mở popup xác nhận bán đồ.
-- **Lệnh kiểm thử:**
-  ```powershell
-  cargo run -p jx2-quest --example shop_demo
-  ```
-
----
-
-### TASK-16-03: Cài đặt Thương Khố Cất Đồ (WarehouseStorage) & Mật khẩu
-- **Thời lượng ước tính:** `5.0 giờ`
-- **Mức độ ưu tiên:** `P2`
-- **Mục tiêu phiên:** Hoàn thiện cửa sổ rương chứa đồ thương khố, hỗ trợ chuyển đồ qua lại giữa túi F4 và hòm đồ, cùng cơ chế gửi/rút bạc.
-- **Tài liệu tham chiếu:** `Ui/ui32/storebox.ini`.
-- **Đầu vào:** Dữ liệu kho đồ từ server.
-- **Đầu ra:** File `crates/jx2-quest/src/warehouse.rs`.
-- **Tiêu chuẩn hoàn thành (DoD):**
-  - [ ] Kéo thả đồ từ túi F4 sang kho và ngược lại hoạt động trơn tru.
-  - [ ] Hộp nhập số lượng tiền gửi/rút cập nhật đúng số dư.
-  - [ ] Giao diện khóa rương bằng mã pin an toàn.
-- **Lệnh kiểm thử:**
-  ```powershell
-  cargo run -p jx2-quest --example warehouse_demo
-  ```
-
----
-
-### TASK-16-04: Cài đặt Bộ Theo Dõi Nhiệm Vụ QuestTracker & Icon trên đầu NPC
-- **Thời lượng ước tính:** `5.0 giờ`
-- **Mức độ ưu tiên:** `P2`
-- **Mục tiêu phiên:** Xây dựng bộ theo dõi nhiệm vụ F11, hiển thị biểu tượng `!` và `?` trên đầu NPC và đóng gói crate `jx2-quest`.
-- **Tài liệu tham chiếu:** Bảng nhiệm vụ `settings/task.txt`.
-- **Đầu vào:** Gói tin cập nhật nhiệm vụ từ server.
-- **Đầu ra:** File `crates/jx2-quest/src/tracker.rs` và `crates/jx2-quest/src/lib.rs`.
-- **Tiêu chuẩn hoàn thành (DoD):**
-  - [ ] Bảng F11 liệt kê đúng tên nhiệm vụ, mô tả và mục tiêu cần hoàn thành.
-  - [ ] NPC có nhiệm vụ hiển thị đúng dấu `!` vàng xoay lấp lánh trên đầu.
-  - [ ] Xuất bản bản build alpha của crate `jx2-quest`.
-- **Lệnh kiểm thử:**
-  ```powershell
-  cargo test -p jx2-quest
-  ```
-
+The [FEAT-16 task index](../tasks/FEAT-16/INDEX.md) lists all 17 tasks (5 completed RE contracts and 12 sequenced implementation tasks for `Hydrogen` and `Neon`), dependencies, and verification gates.
