@@ -13,6 +13,8 @@
 | F-04 | Medium | `crates/jx2-screens/src/host.rs` (`should_hide_party_hud` omits Trade, F5 Skills, F11 Quest Log, and World Map); `docs/evidence/kui-legacy-skin-widget-bindings.md` (`0x69104ac6`, `0xc6f24499`, `0x30cd8627`, `0xbeade0c7` vs `0x0fd376e4`); `crates/jx2-screens/src/host/trade.rs` (`TRADE_PANEL_HASH` `140,56,520x380` vs Party HUD `16,44,216x140`) | TASK-15-24-27 |
 | F-05 | Doc/comment-only | `docs/tasks/FEAT-15/Task-15-19-01.md:3` and `Task-15-19-02.md:3` retained `- **Status:** [ ] Planned` despite `[x] Completed` in `INDEX.md` and completed `Done when` logs | Fixed in-review |
 
+**Closure (2026-12-04):** Findings F-01 (`TASK-15-12-03`), F-02 (`TASK-15-24-25`), F-03 (`TASK-15-24-26`), and F-04 (`TASK-15-24-27`) are completed and review-passed; FEAT-15 is cleared for merge to `main`.
+
 ## Notes
 
 - **Audit Pass 1 (Coverage):** All 13 priority screen groups (`SCR-01`..`SCR-13`) and their legacy `ui.pak`/`shiina.pak`/`update_c.pak` layouts, `.spr`/`.jpg` rendering, and fallback headless tests are implemented and verified across `TASK-15-01`..`TASK-15-24-24`. The former `TASK-15-22-07` (F5 skill learning confirmation) has been re-homed to `FEAT-16` as [TASK-16-05](../tasks/FEAT-16/Task-16-05.md) (blocked on `TASK-16-01` and `U-4` in `docs/evidence/bag-and-skill-screen-actions.md`), leaving `F-01`..`F-04` as the only open items on `FEAT-15`.
