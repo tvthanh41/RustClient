@@ -9,7 +9,7 @@
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
 | [TASK-16-01](Task-16-01.md) | Establish NPC talk, `Say`/`Talk` S2C, `KUiMsgSel`/`KUiGetString`, and F5 `U-4` contracts *(RE)* | `[RE — Neon High]` | [x] Completed | — |
-| [TASK-16-01-01](Task-16-01-01.md) | Add NPC talk, `S2C 0x28`/`0x7c`/`0x6c` dialogue, and `C2S 0x4c`/`0x4d` codecs in `jx2-protocol` | `[Complexity: Medium]` (`Hydrogen`) | [ ] Planned | [TASK-16-01](Task-16-01.md) |
+| [TASK-16-01-01](Task-16-01-01.md) | Add NPC talk, `S2C 0x28`/`0x6c`/`0x7c` (`KUiCountDown`), and `C2S 0x4c`/`0x4d` codecs in `jx2-protocol` | `[Complexity: Medium]` (`Hydrogen`) | [ ] Planned | [TASK-16-01](Task-16-01.md) |
 | [TASK-16-01-02](Task-16-01-02.md) | Wire NPC talk range/auto-approach (`< 1024` MPS) and dialogue/input state in `GameSession` | `[Complexity: High]` (`Neon`) | [ ] Planned | [TASK-16-01-01](Task-16-01-01.md) |
 | [TASK-16-01-03](Task-16-01-03.md) | Mount `KUiMsgSel`, `KUiInformation2`, and `KUiGetString` panels and world NPC click in `ScreenHost` | `[Complexity: Medium]` (`Hydrogen`) | [ ] Planned | [TASK-16-01-02](Task-16-01-02.md) |
 | [TASK-16-02](Task-16-02.md) | Resolve merchant `U-3` pricing/coin/repair/tax formulas and `U-4` `KUiEquipShop` scope *(RE)* | `[RE — Neon High]` | [x] Completed | — |
@@ -22,6 +22,6 @@
 | [TASK-16-04-02](Task-16-04-02.md) | Wire typed `S2C 0x51`/`0x98`, `KUiTaskCancel` (`C2S 0x26/0x33`), `C2S 0x4a`, and F11 action links | `[Complexity: High]` (`Neon`) | [ ] Planned | [TASK-16-04-01](Task-16-04-01.md), [TASK-16-01-03](Task-16-01-03.md) |
 | [TASK-16-04-03](Task-16-04-03.md) | Project overhead NPC quest markers (`!` SFX `906` / `?` SFX `907`) in `jx2-world`, `GameSession`, and `ScreenHost` | `[Complexity: Medium]` (`Hydrogen`) | [ ] Planned | [TASK-16-04-02](Task-16-04-02.md) |
 | [TASK-16-05](Task-16-05.md) | Wire F5 skill-learning request (`C2S 0x26/0x07`) and `KUiMsgSel` confirmation (`C2S 0x55/0x01`) | `[Complexity: Medium]` (`Hydrogen`) | [ ] Planned | [TASK-16-01-03](Task-16-01-03.md) |
-| [TASK-16-06](Task-16-06.md) | Resolve `WorldPathInfo.txt` / `WorldPathLimits.txt` schemas and `WayOutNPC` / `WayOutScroll` rules (`U-12-2`) *(RE)* | `[RE — Neon High]` | [x] Completed | [TASK-16-01](Task-16-01.md) |
+| [TASK-16-06](Task-16-06.md) | Resolve `\settings\PathFinder\WorldPathInfo.txt` / `WorldPathLimits.txt` schemas and `WayOutNPC` / `WayOutScroll` rules (`U-12-2`) *(RE)* | `[RE — Neon High]` | [x] Completed | [TASK-16-01](Task-16-01.md) |
 | [TASK-16-06-01](Task-16-06-01.md) | Add `WorldPathGraph` parser, limit filter, and cross-map route planner in `jx2-nav` | `[Complexity: High]` (`Neon`) | [ ] Planned | [TASK-16-06](Task-16-06.md) |
 | [TASK-16-06-02](Task-16-06-02.md) | Wire cross-map `WayOutNPC` `Say` interceptor (`0x00506d70`) and `WayOutScroll` execution in `GameSession` & `ScreenHost` | `[Complexity: High]` (`Neon`) | [ ] Planned | [TASK-16-06-01](Task-16-06-01.md), [TASK-16-04-02](Task-16-04-02.md), [TASK-16-05](Task-16-05.md) |

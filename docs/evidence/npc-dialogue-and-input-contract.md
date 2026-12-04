@@ -111,3 +111,15 @@ Get-FileHash -Algorithm SHA256 $z, $s, `
 & $obj -d -M intel --start-address=0x0070beb0 --stop-address=0x0070c8f0 $z  # KUiMsgSel WndProc, LoadScheme, Show
 & $obj -d -M intel --start-address=0x0072da30 --stop-address=0x0072e050 $z  # KUiGetString OnOk, OnCancel, LoadScheme
 ```
+
+
+## Addendum (2026-12-04 — RE Review Corrections)
+
+1. **`S2C 0x7c` is `KUiCountDown` (`CDC 0x7e`), NOT `S2cExtNpcSay` / `KUiMsgSel` (`is_ext = 1`) (`observed`):**
+   - `z_unpacked.exe` `0x004e4090 -> 0x004bef70` reads `u16` at `+0x05`, `u32` at `+0x07`, and pipe-separated text (`question|opt0|opt1|opt2`, max 3 options, `mov [ebp-0x8], 3` at `0x004bef89`) starting at **`+0x0b`** (11-byte header, NOT `+0x12`), and fires **`CoreDataChanged(0x7e, out, [pkt+0x07])`** (`0x004bf1a3`).
+   - UiShell switch table `0x00635d84` routes `CDC(0x7e)` -> `0x006349e3` -> `0x006565c0` -> constructor `0x00655f40` (vtable `0x0088c7a4`, RTTI `.?AVKUiCountDown@@`, singleton `ds:0x00bac5b0`).
+   - `KUiMsgSel::Show(..., is_ext = 1)` (`CDC 0x1f -> 0x00633318 -> 0x0070c890`) is triggered by `0x00579ebf..0x00579f3a` (`push 1; call 0x4bebe0`), which builds a client-side synthetic `S2C 0x28` (`action_type = 1`) backed by local callback table `[player+0x8808]` (`0x0054db60`, clicked via `OperationRequest(0x9b)` -> `0x004bf1e0(..., 1)` -> `0x0054dc00`). `C2S 0x65` (`PlayerSelectResult`, `0x0050cc20`) is emitted via `0x004f6000..0x004f6028`, not from `S2C 0x7c`.
+2. **`S2C 0x28` `action_type == 0` (`Talk`) header offsets (`0x004be849..0x004be85a`, `0x004bea06`, `observed`):**
+   - `+0x06..+0x0a`: `u32` (copied to `[page+0x484]`), **`+0x0a`: `u8 b_str_id`** (NOT `+0x0c`), **`+0x0b`: `u8 page_count`**, **`+0x0c`: `u8 b_callback_flag`** (sets `[page+0x482] = 1` when `== 1`), `+0x0e..`: pipe-separated pages.
+3. **`F5` `learnskill` authoritative skill sync opcode (§4, `observed`):**
+   - `LearnSkill(id)` / `LevelUpSkill(id)` sync learned skill levels via **`S2C 0x32` subtype `0x03`** (`Fixed(6)`, `0x004e7c16`; see [`combat-learned-skill-sync.md`](combat-learned-skill-sync.md) Addendum), **NOT `S2C 0x40`**.

@@ -322,3 +322,16 @@ $s = 'D:\Games\Volam\Dev2021\GameServer2021\SO2GameSvrD_unpacked.bin'
 & $obj -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x0074f180 --stop-address=0x0074f232 $s  # KItem::GetSellPrice & tax
 & $obj -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x004de98e --stop-address=0x004ded40 $s  # KPlayer::RepairItem
 ```
+
+
+## Addendum (2026-12-04 — RE Review Corrections)
+
+1. **`C2S 0x55` sub `0x03` (`EquipShop` buy) bit-packing widths (`SO2GameSvrD` `0x00664225..0x00664269`, `observed`):**
+   - Server unpacks: `shop_id = param1 >> 20` (**12 bits**, `0x000..=0x0fff`), `good_id = param1 & 0x000f_ffff` (**20 bits**, `0x00000..=0x000f_ffff`), `exchange_id = param2 & 0xffff`, `count = param2 >> 16`.
+   - The previous addendum's `(shop_id & 0x1fff) << 20 | (good_id & 0x001f_ffff)` overlapped bit 20 and overflowed bit 32; Rust encoders must pack `param1 = ((shop_id & 0x0fff) << 20) | (good_id & 0x000f_ffff)` (and reject `shop_id > 0x0fff`, `good_id == 0 || good_id > 0x000f_ffff`, or `exchange_id == 0`). Note client `0x0050cd38`/`0x0050cd4f` checks `<= 0x1fff` / `<= 0x1fffff` before `shl edx, 0x14; or edx, good_id`.
+2. **`KItem::GetSellPrice` (`0x0074f180`) & `KItem::GetBaseSellPrice` (`0x0074dda2..0x0074df44`) semantics (`observed`):**
+   - `coin_override` (`[item+0x4d8] > 0`) is checked **first** in `GetSellPrice` (`0x0074f198`) before calling `GetBaseSellPrice`.
+   - Inside `GetBaseSellPrice`: `[rbp-0x14]` starts as `[item+0x4d0]` (`base_price`). If `BYTE [item+0x62c] != 0` (`0x0074de3d..0x0074de46`), it jumps to `0x0074df36` and returns **full `base_price`** (bypassing durability scaling and `/ 2` division), **NOT `0`**.
+   - Actual unsellable gating lives in `KBuySell::Sell` (`0x006fda1c..0x006fda45`) via `KItem::CanOperate(item, 1, 0, 0)` (`0x0074df46` -> jump table `0x013e81f0[1] = 0x0074dfa9`, checking item restriction bitflags such as `0x10` / `0x20000`).
+   - When `[item+0x62c] == 0` and template `max_dur` (`[rbp-0x7c]`) `<= 0`, `0x0074def2` sets price to `0`; when `max_dur > 0`, `0x0074de64..0x0074def0` applies overflow-safe durability scaling (`if base_price / 5 > max_dur { (base_price / max_dur) * cur_dur } else { (base_price * cur_dur) / max_dur }`) before dividing by `1` (if `([item+0x624] & 1) != 0`) or `2`.
+3. **`KUiExtendBox` INI note (`U-1`, `observed`):** `z_unpacked.exe` references `"扩展箱子.ini"` (`0x00893d40`), whose `\ui\第三版\扩展箱子.ini` hash (`0x80590a1c`) is absent from `ui.pak` / `update_c.pak` (further confirming `KUiExtendBox` is unused in this client build).

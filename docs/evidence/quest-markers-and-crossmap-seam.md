@@ -106,3 +106,14 @@ $z   = 'C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe'
 & $obj -d -M intel --start-address=0x00616650 --stop-address=0x006178a5 $z  # WorldPathInfo.txt & WorldPathLimits.txt
 & $obj -d -M intel --start-address=0x0073ca30 --stop-address=0x0073cd80 $z  # KUiTaskCancel (cancel_task.ini)
 ```
+
+
+## Addendum (2026-12-04 — RE Review Corrections & Refinements)
+
+1. **`\settings\gtask\gtask_prize.txt` actual `g_FileNameHash` (`observed`):** **`0x5661e694`** (`update_c.pak` `off=523684524, usz=29150`, `shiina.pak`, `settings_c.pak`, `settings.pak`), superseding `0x53d7bd2a` in §1.
+2. **Additional shipped GTask table `\settings\gtask\gtask_condition.txt` (`observed`):** `g_FileNameHash = 0x0f584165` (`settings_c.pak`, `48,180` B, `667` lines; `z_unpacked.exe` string VA `0x008740bc`), header: `Condition_ID\tType\tValue_1\tValue_2\tValue_3\tValue_4\tValue_5\tValue_6\tRemark`. (`gtask_string.txt` and `gtask_cond.txt` do not exist in any PAK or binary.)
+3. **Server `C2S 0x26` sub `0x33` dispatch (`KUiTaskCancel`, `observed`):** `SO2GameSvrD` jump table `0x013ab0c0[0x33]` -> **`0x0066716c`** executes `\script\global\c2s_execute_func.lua` (`0x013aafb8`) function `main` (`0x013aafdc`) with `param = (task_id << 16) | 0x2a`, which invokes `tGtNpcMain:cancel_main(nTaskID)` (`c2s_execute_func.lua:263-264`).
+4. **`WorldPathInfo.txt` / `WorldPathLimits.txt` & `0x00506d70` refinements (§4, `observed`):**
+   - `WorldPathInfo.txt` (`\settings\PathFinder\WorldPathInfo.txt`, `0xa4c9dd8c`) is a **TSV** with columns `SourceMapId`, `SourceMapString`, `TargetMapId`, `TargetMapString`, `Type` (`1..=5`), `SourceScriptFile`, `ScrollType` (`G;D;P`, e.g. `1;5;1` for `Type 5`), `NpcName_0..3`, `Position_0..3` (`x;y`), `SelIndexs_0..10` (`;`-delimited 1-based option chains).
+   - `WorldPathLimits.txt` (`\settings\PathFinder\WorldPathLimits.txt`, `0x98c656ee`) is a **TSV** with columns `ScriptFiles`, `TargetMapIds`, `TargetMapString`, `Limit_0`, `Limit_1`, where each `Limit_k` is `<max_level>;<copper_cost>` (e.g. `14;0`, `99;300`, or `14;-1` meaning blocked at `level <= 14`).
+   - `KPlayerAutoMove::OnNpcSay` (`0x00506d70..0x00506e37`) checks `[this+0x3e7c] != 0`, matches `dialog_param == [step+0x0c]` (`0x00506d95`), rejects identical repeat `Say` text via `strcmp(say_text, [this+0x3e8c]) == 0` (`0x00506dac`), and selects 0-based `SelIndexs[sub_idx] - 1` via `OperationRequest(0x15, dialog_param, idx)` (`C2S 0x55` sub `0x01`).
