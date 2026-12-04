@@ -11,6 +11,7 @@ use crate::combat::{
 };
 use crate::dialog::{
     C2sCommonInputNumber, C2sCommonInputString, S2cCommonInputPrompt, S2cCountDownDialog,
+    S2cDoScript,
 };
 use crate::error::ProtocolError;
 use crate::item::{
@@ -118,6 +119,7 @@ pub enum ServerPacket {
     SyncTaskValue(S2cSyncTaskValue),
     GTaskStateSync(S2cGTaskStateSync),
     CommonInputPrompt(Box<S2cCommonInputPrompt>),
+    DoScript(S2cDoScript),
     CountDownDialog(S2cCountDownDialog),
     /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
     RawUnknown {
@@ -184,6 +186,7 @@ impl ServerPacket {
             Self::SyncTaskValue(p) => p.opcode(),
             Self::GTaskStateSync(p) => p.opcode(),
             Self::CommonInputPrompt(p) => p.opcode(),
+            Self::DoScript(p) => p.opcode(),
             Self::CountDownDialog(p) => p.opcode(),
             Self::RawUnknown { opcode, .. } => *opcode,
         }
@@ -259,6 +262,7 @@ impl EncodePacket for ServerPacket {
             Self::SyncTaskValue(p) => p.encode(writer),
             Self::GTaskStateSync(p) => p.encode(writer),
             Self::CommonInputPrompt(p) => p.encode(writer),
+            Self::DoScript(p) => p.encode(writer),
             Self::CountDownDialog(p) => p.encode(writer),
             Self::RawUnknown { opcode, payload } => {
                 writer.write_u8(*opcode);
@@ -602,6 +606,7 @@ impl ProtocolDispatcher {
             }
             Ok(S2cOpcode::CommonInputPrompt) => S2cCommonInputPrompt::decode(&mut reader)
                 .map(|p| ServerPacket::CommonInputPrompt(Box::new(p))),
+            Ok(S2cOpcode::DoScript) => S2cDoScript::decode(&mut reader).map(ServerPacket::DoScript),
             Ok(S2cOpcode::CountDownDialog) => {
                 S2cCountDownDialog::decode(&mut reader).map(ServerPacket::CountDownDialog)
             }

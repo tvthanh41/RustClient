@@ -403,3 +403,65 @@ impl DecodePacket for C2sCommonInputNumber {
         Ok(Self { callback_id, value })
     }
 }
+
+/// Server-to-client script command (`S2C_DoScript`, Opcode `0x7a`).
+///
+/// Verified in `z_unpacked.exe` (`0x008f7774` / `0x004e3fa0`) and `SO2GameSvrD` (`0x006505a6`):
+/// - `+0x00`: `u8 opcode = 0x7a`
+/// - `+0x01..+0x05`: `u32 wLength` (`total_len - 1`, i.e. `script_bytes_with_nul.len() + 4`)
+/// - `+0x05..`: NUL-terminated TCVN3 script string
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S2cDoScript {
+    pub script: String,
+}
+
+impl S2cDoScript {
+    pub const OPCODE: u8 = S2cOpcode::DoScript as u8;
+    pub const HEADER_SIZE: usize = 5;
+    pub const MIN_PACKET_SIZE: usize = 6;
+    pub const MAX_PACKET_SIZE: usize = 4096;
+
+    #[must_use]
+    pub fn new(script: impl Into<String>) -> Self {
+        Self {
+            script: script.into(),
+        }
+    }
+}
+
+impl GamePacket for S2cDoScript {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cDoScript {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        let mut script_bytes = jx2_data::utf8_to_tcvn3(&self.script);
+        script_bytes.push(0);
+
+        let total_len = Self::HEADER_SIZE + script_bytes.len();
+        writer.write_s2c_variable_u32_header(
+            Self::OPCODE,
+            total_len,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
+        writer.write_bytes(&script_bytes);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cDoScript {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let total_len = read_s2c_variable_u32_header(
+            reader,
+            Self::OPCODE,
+            Self::MIN_PACKET_SIZE,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
+        let script_len = total_len - Self::HEADER_SIZE;
+        let script = reader.read_fixed_tcvn3_str(script_len)?;
+        Ok(Self { script })
+    }
+}

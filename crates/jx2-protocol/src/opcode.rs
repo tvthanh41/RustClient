@@ -603,6 +603,7 @@ pub enum S2cOpcode {
     Unverified0x73 = 0x73,
     Unverified0x74 = 0x74,
     MissileRemove = 0x75,
+    DoScript = 0x7a,
     CountDownDialog = 0x7c,
     NpcMedSync = 0x7e,
     CombatStatusWithParam = 0x81,
@@ -753,6 +754,11 @@ impl S2cOpcode {
                 max_size: 4096,
             },
             Self::MissileRemove => PacketLengthSpec::Fixed(5),
+            // z_unpacked.exe 0x008f7774 / 0x004e3fa0 (S2C_DoScript)
+            Self::DoScript => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 6,
+                max_size: 4096,
+            },
             // z_unpacked.exe 0x008f777c / 0x004e4090 -> 0x004bef70 (KUiCountDown)
             Self::CountDownDialog => PacketLengthSpec::VariableU32AtOffset1 {
                 min_size: 12,
@@ -834,6 +840,7 @@ impl S2cOpcode {
             Self::Unverified0x73 => "S2C_Unverified0x73",
             Self::Unverified0x74 => "S2C_Unverified0x74",
             Self::MissileRemove => "S2C_MissileRemove",
+            Self::DoScript => "S2C_DoScript",
             Self::CountDownDialog => "S2C_CountDownDialog",
             Self::NpcMedSync => "S2C_NpcMedSync",
             Self::CombatStatusWithParam => "S2C_CombatStatusWithParam",
@@ -915,6 +922,7 @@ impl TryFrom<u8> for S2cOpcode {
             0x73 => Ok(Self::Unverified0x73),
             0x74 => Ok(Self::Unverified0x74),
             0x75 => Ok(Self::MissileRemove),
+            0x7a => Ok(Self::DoScript),
             0x7c => Ok(Self::CountDownDialog),
             0x7e => Ok(Self::NpcMedSync),
             0x81 => Ok(Self::CombatStatusWithParam),

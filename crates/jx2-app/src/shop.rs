@@ -1,5 +1,8 @@
-use jx2_item::{ItemCatalog, ShopCatalog, ShopGoodsEntry};
-use jx2_protocol::{C2sPlayerBuyCmd, C2sRepairItem};
+use jx2_item::{
+    EquipShopCatalog, EquipShopExchange, EquipShopGood, EquipShopItemSpec, EquipShopVMoneyCost,
+    ItemCatalog, ShopCatalog, ShopGoodsEntry,
+};
+use jx2_protocol::{C2sNotifyBig, C2sPlayerBuyCmd, C2sRepairItem};
 
 /// Default merchant price scaling percentage (`100` = `100%`, `KBuySell::OpenSale` `0x64`).
 pub const SHOP_DEFAULT_PRICE_RATE: u16 = 100;
@@ -444,5 +447,406 @@ fn page_count_for(total_items: usize, page_size: usize) -> usize {
         0
     } else {
         total_items.div_ceil(page_size)
+    }
+}
+
+/// Default page capacity for paginated `KUiEquipShop` views.
+pub const EQUIP_SHOP_DEFAULT_PAGE_SIZE: usize = 8;
+
+/// Parses ONLY `Open([[EquipShop]], <shop_id>, [[<title>]])` (plus `"..."` and `'...'` variants)
+/// from `S2C 0x7a` (`DoScript`). Unrecognized or malformed scripts return `None` and stay inert.
+///
+/// See `docs/evidence/storage-merchant-screen-contract.md` Addendum (2026-12-04).
+#[must_use]
+pub fn parse_equip_shop_open_script(script: &str) -> Option<(u32, String)> {
+    let trimmed = script.trim();
+    let trimmed = trimmed.strip_suffix(';').unwrap_or(trimmed).trim();
+    if trimmed.len() < 6 {
+        return None;
+    }
+    let open_prefix = trimmed.get(..4)?;
+    if !open_prefix.eq_ignore_ascii_case("open") {
+        return None;
+    }
+    let rest = trimmed[4..].trim_start();
+    let inner = rest.strip_prefix('(')?.strip_suffix(')')?;
+    let args = parse_lua_call_args(inner)?;
+    if args.len() < 2 || args.len() > 3 {
+        return None;
+    }
+    let (screen_name, is_quoted_name) = &args[0];
+    if !is_quoted_name || !screen_name.eq_ignore_ascii_case("EquipShop") {
+        return None;
+    }
+    let (shop_id_str, is_quoted_id) = &args[1];
+    if *is_quoted_id {
+        return None;
+    }
+    let shop_id = shop_id_str.parse::<u32>().ok()?;
+    if shop_id > C2sNotifyBig::EQUIP_SHOP_MAX_SHOP_ID {
+        return None;
+    }
+    let title = if let Some((t, is_quoted_title)) = args.get(2) {
+        if !is_quoted_title {
+            return None;
+        }
+        t.clone()
+    } else {
+        String::new()
+    };
+    Some((shop_id, title))
+}
+
+fn parse_lua_call_args(input: &str) -> Option<Vec<(String, bool)>> {
+    let bytes = input.as_bytes();
+    let mut pos = 0;
+    let mut out = Vec::new();
+    loop {
+        while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+        if pos >= bytes.len() {
+            return if out.is_empty() { Some(out) } else { None };
+        }
+        let (val, quoted) = if input[pos..].starts_with("[[") {
+            pos += 2;
+            let end_rel = input[pos..].find("]]")?;
+            let text = input[pos..pos + end_rel].to_owned();
+            pos += end_rel + 2;
+            (text, true)
+        } else if bytes[pos] == b'"' || bytes[pos] == b'\'' {
+            let quote = bytes[pos];
+            pos += 1;
+            let start = pos;
+            while pos < bytes.len() && bytes[pos] != quote {
+                pos += 1;
+            }
+            if pos >= bytes.len() {
+                return None;
+            }
+            let text = input[start..pos].to_owned();
+            pos += 1;
+            (text, true)
+        } else {
+            let start = pos;
+            while pos < bytes.len() && bytes[pos] != b',' && !bytes[pos].is_ascii_whitespace() {
+                if matches!(bytes[pos], b'(' | b')' | b';') {
+                    return None;
+                }
+                pos += 1;
+            }
+            let text = input[start..pos].to_owned();
+            if text.is_empty() {
+                return None;
+            }
+            (text, false)
+        };
+        out.push((val, quoted));
+        while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+        if pos >= bytes.len() {
+            return Some(out);
+        }
+        if bytes[pos] != b',' {
+            return None;
+        }
+        pos += 1;
+    }
+}
+
+/// Read-only exchange option projected for `KUiEquipShop`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EquipShopExchangeView {
+    pub exchange_id: u16,
+    pub title: String,
+    pub limit_desc: String,
+    pub batch_num: u16,
+    pub cost_items: Vec<EquipShopItemSpec>,
+    pub cost_vmoneys: Vec<EquipShopVMoneyCost>,
+    pub cost_task_value: Option<String>,
+    pub requirement_summary: String,
+}
+
+impl EquipShopExchangeView {
+    fn from_exchange(ex: &EquipShopExchange, item_catalog: Option<&ItemCatalog>) -> Self {
+        let mut parts = Vec::new();
+        for item in &ex.cost_items {
+            let name = item_catalog
+                .and_then(|cat| cat.get(item.item_key()))
+                .map(|tpl| tpl.name().to_owned())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| format!("({},{},{})", item.genre, item.detail, item.particular));
+            parts.push(format!("{name} x{}", item.count));
+        }
+        for vm in &ex.cost_vmoneys {
+            parts.push(format!("VMoney#{} x{}", vm.money_type, vm.amount));
+        }
+        if let Some(task_cost) = ex.cost_task_value.as_deref().filter(|s| !s.is_empty()) {
+            parts.push(format!("Task({task_cost})"));
+        }
+        if !ex.limit_desc.is_empty() {
+            parts.push(ex.limit_desc.clone());
+        }
+        let requirement_summary = if parts.is_empty() {
+            ex.title.clone()
+        } else {
+            parts.join(" + ")
+        };
+        Self {
+            exchange_id: ex.id,
+            title: ex.title.clone(),
+            limit_desc: ex.limit_desc.clone(),
+            batch_num: ex.batch_num,
+            cost_items: ex.cost_items.clone(),
+            cost_vmoneys: ex.cost_vmoneys.clone(),
+            cost_task_value: ex.cost_task_value.clone(),
+            requirement_summary,
+        }
+    }
+}
+
+/// Read-only goods row projected for `KUiEquipShop`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EquipShopGoodView {
+    pub good_id: u32,
+    pub title: String,
+    pub award_item: Option<EquipShopItemSpec>,
+    pub time_limit_hours: u32,
+    pub exchanges: Vec<EquipShopExchangeView>,
+}
+
+impl EquipShopGoodView {
+    fn from_good(
+        good: &EquipShopGood,
+        catalog: &EquipShopCatalog,
+        item_catalog: Option<&ItemCatalog>,
+    ) -> Self {
+        let exchanges = catalog
+            .good_exchanges(good.id)
+            .into_iter()
+            .map(|ex| EquipShopExchangeView::from_exchange(ex, item_catalog))
+            .collect();
+        let title = if !good.title.is_empty() {
+            good.title.clone()
+        } else if let Some(tpl) = good
+            .award_item
+            .and_then(|spec| item_catalog.and_then(|cat| cat.get(spec.item_key())))
+        {
+            tpl.name().to_owned()
+        } else {
+            format!("Good #{}", good.id)
+        };
+        Self {
+            good_id: good.id,
+            title,
+            award_item: good.award_item,
+            time_limit_hours: good.time_limit_hours,
+            exchanges,
+        }
+    }
+}
+
+/// Read-only snapshot consumed by `KUiEquipShop` (`0x6d508f6f`) and tests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EquipShopView {
+    pub is_open: bool,
+    pub shop_id: u32,
+    pub title: String,
+    pub page: usize,
+    pub page_count: usize,
+    pub page_size: usize,
+    pub page_goods: Vec<EquipShopGoodView>,
+    pub all_goods: Vec<EquipShopGoodView>,
+}
+
+impl Default for EquipShopView {
+    fn default() -> Self {
+        Self {
+            is_open: false,
+            shop_id: 0,
+            title: String::new(),
+            page: 0,
+            page_count: 0,
+            page_size: EQUIP_SHOP_DEFAULT_PAGE_SIZE,
+            page_goods: Vec::new(),
+            all_goods: Vec::new(),
+        }
+    }
+}
+
+/// Domain state for `KUiEquipShop` (`S2C 0x7a DoScript` -> `C2S 0x55/0x03`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EquipShopState {
+    is_open: bool,
+    pub shop_id: u32,
+    pub title: String,
+    pub page: usize,
+    page_size: usize,
+}
+
+impl Default for EquipShopState {
+    fn default() -> Self {
+        Self {
+            is_open: false,
+            shop_id: 0,
+            title: String::new(),
+            page: 0,
+            page_size: EQUIP_SHOP_DEFAULT_PAGE_SIZE,
+        }
+    }
+}
+
+impl EquipShopState {
+    #[must_use]
+    pub const fn is_open(&self) -> bool {
+        self.is_open
+    }
+
+    #[must_use]
+    pub const fn shop_id(&self) -> u32 {
+        self.shop_id
+    }
+
+    #[must_use]
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    #[must_use]
+    pub const fn page(&self) -> usize {
+        self.page
+    }
+
+    #[must_use]
+    pub const fn page_size(&self) -> usize {
+        self.page_size
+    }
+
+    pub fn open(&mut self, shop_id: u32, title: String) {
+        self.is_open = true;
+        self.shop_id = shop_id;
+        self.title = title;
+        self.page = 0;
+    }
+
+    pub fn close_local(&mut self) {
+        self.is_open = false;
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn set_page_size(&mut self, page_size: usize) -> bool {
+        if page_size == 0 {
+            return false;
+        }
+        self.page_size = page_size;
+        self.page = 0;
+        true
+    }
+
+    pub fn set_page(&mut self, page: usize, total_items: usize) -> bool {
+        let page_count = page_count_for(total_items, self.page_size);
+        if page_count == 0 {
+            if page == 0 {
+                self.page = 0;
+                return true;
+            }
+            return false;
+        }
+        if page < page_count {
+            self.page = page;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn validate_exchange(
+        &self,
+        catalog: Option<&EquipShopCatalog>,
+        good_id: u32,
+        exchange_id: u16,
+        count: u16,
+    ) -> Result<C2sNotifyBig, ShopError> {
+        if !self.is_open {
+            return Err(ShopError::NotOpen);
+        }
+        if count == 0 {
+            return Err(ShopError::InvalidCount);
+        }
+        if let Some(cat) = catalog {
+            let shop_def = cat.shop(self.shop_id).ok_or(ShopError::ItemNotFound)?;
+            if !shop_def.good_ids.contains(&good_id) {
+                return Err(ShopError::ItemNotFound);
+            }
+            let good = cat.good(good_id).ok_or(ShopError::ItemNotFound)?;
+            if !good.exchange_mode_ids.contains(&exchange_id) {
+                return Err(ShopError::ItemNotFound);
+            }
+        }
+        C2sNotifyBig::equip_shop_exchange(self.shop_id, good_id, exchange_id, count)
+            .map_err(|_| ShopError::ItemNotFound)
+    }
+
+    #[must_use]
+    pub fn project_view(
+        &self,
+        catalog: Option<&EquipShopCatalog>,
+        item_catalog: Option<&ItemCatalog>,
+    ) -> EquipShopView {
+        if !self.is_open {
+            return EquipShopView {
+                is_open: false,
+                shop_id: self.shop_id,
+                title: self.title.clone(),
+                page: 0,
+                page_count: 0,
+                page_size: self.page_size,
+                page_goods: Vec::new(),
+                all_goods: Vec::new(),
+            };
+        }
+        let all_goods: Vec<EquipShopGoodView> = catalog
+            .map(|cat| {
+                cat.shop_goods(self.shop_id)
+                    .into_iter()
+                    .map(|good| EquipShopGoodView::from_good(good, cat, item_catalog))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let page_count = page_count_for(all_goods.len(), self.page_size);
+        let page = if page_count == 0 {
+            0
+        } else {
+            self.page.min(page_count - 1)
+        };
+        let page_goods = if page_count == 0 {
+            Vec::new()
+        } else {
+            let start = page * self.page_size;
+            let end = (start + self.page_size).min(all_goods.len());
+            all_goods[start..end].to_vec()
+        };
+        let title = if !self.title.is_empty() {
+            self.title.clone()
+        } else {
+            catalog
+                .and_then(|cat| cat.shop(self.shop_id))
+                .map(|s| s.remark.clone())
+                .unwrap_or_default()
+        };
+        EquipShopView {
+            is_open: true,
+            shop_id: self.shop_id,
+            title,
+            page,
+            page_count,
+            page_size: self.page_size,
+            page_goods,
+            all_goods,
+        }
     }
 }

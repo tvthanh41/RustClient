@@ -1,5 +1,6 @@
 mod attributes;
 mod catalog;
+mod equip_shop;
 mod equipment;
 mod inventory;
 mod shop_catalog;
@@ -10,6 +11,11 @@ pub use attributes::{
     ItemDurability, ResolvedItemAffix, ResolvedItemAttributes, WeaponEnhancementRow,
 };
 pub use catalog::{ItemCatalog, ItemCatalogError, ItemKey, ItemTemplate};
+pub use equip_shop::{
+    EquipShopCatalog, EquipShopCatalogError, EquipShopDef, EquipShopExchange, EquipShopGood,
+    EquipShopItemSpec, EquipShopVMoneyCost, EQUIP_SHOP_EXCHANGE_TAB_PATH,
+    EQUIP_SHOP_GOODS_TAB_PATH, EQUIP_SHOP_TAB_PATH,
+};
 pub use equipment::{
     default_slot, evaluate_equip_requirements, evaluate_equip_requirements_detailed, route_to_camp,
     route_to_faction, slot_accepts_item, EquipEligibilityContext, EquipRejectionReason,

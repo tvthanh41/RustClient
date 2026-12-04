@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 17 | 9 | 0 | 8 |
+| 17 | 10 | 0 | 7 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -14,7 +14,7 @@
 | [TASK-16-01-03](Task-16-01-03.md) | Mount `KUiMsgSel`, `KUiInformation2`, and `KUiGetString` panels and world NPC click in `ScreenHost` | `[Complexity: Medium]` (`Hydrogen`) | [x] Completed | [TASK-16-01-02](Task-16-01-02.md) |
 | [TASK-16-02](Task-16-02.md) | Resolve merchant `U-3` pricing/coin/repair/tax formulas and `U-4` `KUiEquipShop` scope *(RE)* | `[RE — Neon High]` | [x] Completed | — |
 | [TASK-16-02-01](Task-16-02-01.md) | Add `GetSellPrice`/tax/repair estimators and NPC-to-`KUiShop` dialogue handoff | `[Complexity: Medium]` (`Hydrogen`) | [x] Completed | [TASK-16-02](Task-16-02.md), [TASK-16-01-03](Task-16-01-03.md) |
-| [TASK-16-02-02](Task-16-02-02.md) | Implement `S2C 0x7a` `DoScript`, `equip_shop*.txt` catalogs, and `KUiEquipShop` (`C2S 0x55/0x03`) | `[Complexity: High]` (`Neon`) | [ ] Planned | [TASK-16-02-01](Task-16-02-01.md) |
+| [TASK-16-02-02](Task-16-02-02.md) | Implement `S2C 0x7a` `DoScript`, `equip_shop*.txt` catalogs, and `KUiEquipShop` (`C2S 0x55/0x03`) | `[Complexity: High]` (`Neon`) | [x] Completed | [TASK-16-02-01](Task-16-02-01.md) |
 | [TASK-16-03](Task-16-03.md) | Resolve storage `U-1` `m_nRepositoryCount` sync and `U-2` `box_state` lock masks *(RE)* | `[RE — Neon High]` | [x] Completed | — |
 | [TASK-16-03-01](Task-16-03-01.md) | Decode `box_state` lock bitflags and wire NPC-to-`KUiStoreBox` dialogue handoff | `[Complexity: Medium]` (`Hydrogen`) | [ ] Planned | [TASK-16-03](Task-16-03.md), [TASK-16-02-01](Task-16-02-01.md) |
 | [TASK-16-04](Task-16-04.md) | Resolve quest catalogs (`U-2, U-3, U-6`) and overhead NPC quest marker (`client_trigger.txt`) contracts *(RE)* | `[RE — Neon High]` | [x] Completed | — |

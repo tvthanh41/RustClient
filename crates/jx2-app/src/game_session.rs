@@ -14,11 +14,12 @@ use jx2_combat::{validate_cast, CastDecision, CastRejection, CastSnapshot, CastT
 use jx2_item::{
     evaluate_equip_requirements_detailed, slot_accepts_item, ConfirmedInventoryChange,
     EquipEligibilityContext, EquipRejectionReason, EquipRequestDecision, EquipRequirements,
-    EquipSkillLookup, EquipmentSlot, EquipmentView, InventoryError, InventoryLocation,
-    InventoryState, ItemCatalog, ItemCatalogError, ItemInstance, ItemKey, MijiSkillInfo,
-    PlacementTarget, RawItemDetails, RoomSpec, ShopCatalog, ShopCatalogError, SilverLedger,
-    MAX_SILVER_COPPER, ROOM_BAG, ROOM_EQUIP, ROOM_HAND, ROOM_STALL_BUY, ROOM_STALL_SELL,
-    ROOM_STORAGE, ROOM_SWAP_SCRATCH, ROOM_TRADE_PARTNER, ROOM_TRADE_SELF,
+    EquipShopCatalog, EquipShopCatalogError, EquipSkillLookup, EquipmentSlot, EquipmentView,
+    InventoryError, InventoryLocation, InventoryState, ItemCatalog, ItemCatalogError, ItemInstance,
+    ItemKey, MijiSkillInfo, PlacementTarget, RawItemDetails, RoomSpec, ShopCatalog,
+    ShopCatalogError, SilverLedger, MAX_SILVER_COPPER, ROOM_BAG, ROOM_EQUIP, ROOM_HAND,
+    ROOM_STALL_BUY, ROOM_STALL_SELL, ROOM_STORAGE, ROOM_SWAP_SCRATCH, ROOM_TRADE_PARTNER,
+    ROOM_TRADE_SELF,
 };
 use jx2_nav::{
     has_direct_los, AStarPathfinder, AutoMoveAction, AutoMoveController, MoveBlockReason,
@@ -26,14 +27,14 @@ use jx2_nav::{
 };
 use jx2_protocol::{
     encode_item_lock_password_slot, C2sBoxOperation, C2sCommonInputNumber, C2sCommonInputString,
-    C2sExchangeMoney, C2sItemLockOp, C2sNewTongHandler, C2sNotifyEnvelope, C2sNpcCommandSync,
-    C2sPlayerAddProperty, C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sRepairItem, C2sSellItem,
-    C2sSeparateItem, C2sStallBuy, C2sStallMarkPrice, C2sStallSetSellAdv, C2sStallSetSellState,
-    C2sStallViewStall, C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem,
-    C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange, C2sUseItem,
-    ClientPacket, ItemGridCoord, PlayerShowChatDialogView, S2cItemCountSync, S2cItemDurabilitySync,
-    S2cItemMoved, S2cItemRemove, S2cItemSync, S2cNewTongHandler, S2cOpenUiSync, S2cQuickBarSync,
-    S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
+    C2sExchangeMoney, C2sItemLockOp, C2sNewTongHandler, C2sNotifyBig, C2sNotifyEnvelope,
+    C2sNpcCommandSync, C2sPlayerAddProperty, C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sRepairItem,
+    C2sSellItem, C2sSeparateItem, C2sStallBuy, C2sStallMarkPrice, C2sStallSetSellAdv,
+    C2sStallSetSellState, C2sStallViewStall, C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd,
+    C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange,
+    C2sUseItem, ClientPacket, ItemGridCoord, PlayerShowChatDialogView, S2cItemCountSync,
+    S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync, S2cNewTongHandler,
+    S2cOpenUiSync, S2cQuickBarSync, S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
 };
 use jx2_render::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
 pub use jx2_world::LocalStatAllocationState;
@@ -49,8 +50,8 @@ use crate::npc_dialog::{
     NpcDialogState,
 };
 use crate::shop::{
-    can_repair_item, estimate_sell_price, MerchantShopState, MerchantShopView, SellQuote,
-    ShopError, ShopRepairMode,
+    can_repair_item, estimate_sell_price, parse_equip_shop_open_script, EquipShopState,
+    EquipShopView, MerchantShopState, MerchantShopView, SellQuote, ShopError, ShopRepairMode,
 };
 use crate::stall::{
     BuyerStallState, BuyerStallView, SellerStallState, SellerStallView, StallError,
@@ -107,6 +108,8 @@ pub enum ItemSessionSetupError {
     Catalog(#[from] ItemCatalogError),
     #[error(transparent)]
     ShopCatalog(#[from] ShopCatalogError),
+    #[error(transparent)]
+    EquipShopCatalog(#[from] EquipShopCatalogError),
     #[error(transparent)]
     Inventory(#[from] InventoryError),
 }
@@ -256,6 +259,8 @@ pub struct GameSession {
     storage_owner_dw_id: Option<u32>,
     shop_catalog: Option<ShopCatalog>,
     shop: MerchantShopState,
+    equip_shop_catalog: Option<EquipShopCatalog>,
+    equip_shop: EquipShopState,
     pending_talk_npc_id: Option<u32>,
     npc_dialog: NpcDialogState,
     common_input: Option<CommonInputView>,
@@ -300,6 +305,8 @@ impl GameSession {
             storage_owner_dw_id: None,
             shop_catalog: None,
             shop: MerchantShopState::default(),
+            equip_shop_catalog: None,
+            equip_shop: EquipShopState::default(),
             pending_talk_npc_id: None,
             npc_dialog: NpcDialogState::default(),
             common_input: None,
@@ -323,6 +330,7 @@ impl GameSession {
     ) -> Result<(), ItemSessionSetupError> {
         let catalog = ItemCatalog::from_vfs(vfs)?;
         let shop_catalog = ShopCatalog::from_vfs_optional(vfs)?;
+        let equip_shop_catalog = EquipShopCatalog::from_vfs_optional(vfs)?;
         let inventory = InventoryState::new(rooms)?;
         let owner_dw_id = self
             .sim
@@ -346,6 +354,7 @@ impl GameSession {
         });
         self.item_session_epoch = self.item_session_epoch.wrapping_add(1);
         self.shop_catalog = shop_catalog;
+        self.equip_shop_catalog = equip_shop_catalog;
         self.clear_queued_item_packets();
         Ok(())
     }
@@ -359,6 +368,17 @@ impl GameSession {
     #[must_use]
     pub fn shop_catalog(&self) -> Option<&ShopCatalog> {
         self.shop_catalog.as_ref()
+    }
+
+    /// Installs or replaces the `KUiEquipShop` catalog (`equip_shop*.txt`).
+    pub fn configure_equip_shop_catalog(&mut self, catalog: EquipShopCatalog) {
+        self.equip_shop_catalog = Some(catalog);
+    }
+
+    /// Returns the loaded `KUiEquipShop` catalog when configured.
+    #[must_use]
+    pub fn equip_shop_catalog(&self) -> Option<&EquipShopCatalog> {
+        self.equip_shop_catalog.as_ref()
     }
 
     /// Returns the confirmed inventory state when items have been configured.
@@ -1021,6 +1041,53 @@ impl GameSession {
     /// Closes `KUiShop` locally with no C2S close packet (`z_unpacked.exe 0x006fa940`).
     pub fn close_shop_local(&mut self) {
         self.shop.close_local();
+    }
+
+    /// Read-only projection of `KUiEquipShop` (`S2C 0x7a DoScript` -> `C2S 0x55/0x03`).
+    #[must_use]
+    pub fn equip_shop_view(&self) -> EquipShopView {
+        self.equip_shop
+            .project_view(self.equip_shop_catalog.as_ref(), self.item_catalog())
+    }
+
+    /// Closes `KUiEquipShop` locally with no C2S close packet.
+    pub fn close_equip_shop_local(&mut self) {
+        self.equip_shop.close_local();
+    }
+
+    /// Switches active `KUiEquipShop` page (`0 <= page < page_count`).
+    pub fn set_equip_shop_page(&mut self, page: usize) -> bool {
+        let total_items = self
+            .equip_shop_catalog
+            .as_ref()
+            .map_or(0, |cat| cat.shop_goods(self.equip_shop.shop_id()).len());
+        self.equip_shop.set_page(page, total_items)
+    }
+
+    /// Updates `KUiEquipShop` page capacity (`page_size > 0`) and resets to page 0.
+    pub fn set_equip_shop_page_size(&mut self, page_size: usize) -> bool {
+        self.equip_shop.set_page_size(page_size)
+    }
+
+    /// Validates and queues a 10-byte `C2S 0x55` sub `0x03` (`EquipShop` exchange) packet.
+    pub fn equip_shop_exchange(
+        &mut self,
+        good_id: u32,
+        exchange_id: u16,
+        count: u16,
+    ) -> Result<C2sNotifyBig, ShopError> {
+        if self.local_player_dw_id().is_none() {
+            return Err(ShopError::Disconnected);
+        }
+        let pkt = self.equip_shop.validate_exchange(
+            self.equip_shop_catalog.as_ref(),
+            good_id,
+            exchange_id,
+            count,
+        )?;
+        self.outbound_packets
+            .push(ClientPacket::Notify(C2sNotifyEnvelope::Big(pkt)));
+        Ok(pkt)
     }
 
     /// Switches active merchant shop page (`0 <= page < page_count`).
@@ -2025,6 +2092,7 @@ impl GameSession {
                 self.buyer_stall.reset();
                 self.storage.close_local();
                 self.shop.close_local();
+                self.equip_shop.close_local();
                 self.clear_stall_packets();
                 self.clear_storage_packets();
                 self.clear_shop_packets();
@@ -2040,6 +2108,7 @@ impl GameSession {
                 self.seller_stall.on_local_stall_state_changed(0);
                 self.storage.close_local();
                 self.shop.close_local();
+                self.equip_shop.close_local();
                 self.clear_stall_packets();
                 self.clear_storage_packets();
                 self.clear_shop_packets();
@@ -2068,6 +2137,17 @@ impl GameSession {
                 }
                 None => self.sim.apply_decoded_server_packet(&packet),
             },
+            ServerPacket::DoScript(p) => {
+                if let Some((shop_id, title)) = parse_equip_shop_open_script(&p.script) {
+                    self.npc_dialog.clear_all();
+                    self.shop.close_local();
+                    self.storage.close_local();
+                    self.equip_shop.open(shop_id, title);
+                    true
+                } else {
+                    false
+                }
+            }
             ServerPacket::CountDownDialog(p) => {
                 self.npc_dialog.on_countdown_dialog(p);
                 true
@@ -2183,6 +2263,7 @@ impl GameSession {
                 if valid_shop {
                     self.close_npc_dialog_local();
                     self.storage.close_local();
+                    self.equip_shop.close_local();
                     self.shop.on_open_sale(p.shop_id, p.price_rate);
                 }
                 true
@@ -2190,6 +2271,7 @@ impl GameSession {
             ServerPacket::IdentifyItemSync(_) => true,
             ServerPacket::OpenStoreBoxSync(p) => {
                 self.shop.close_local();
+                self.equip_shop.close_local();
                 self.storage.on_open_store_box(p.box_state);
                 true
             }
@@ -2344,11 +2426,13 @@ impl GameSession {
                     self.storage.reset();
                     self.storage_owner_dw_id = None;
                     self.shop.reset();
+                    self.equip_shop.reset();
                 } else {
                     self.seller_stall.on_local_stall_state_changed(0);
                     self.clear_buyer_stall_room();
                     self.storage.close_local();
                     self.shop.close_local();
+                    self.equip_shop.close_local();
                 }
                 self.buyer_stall.reset();
                 self.clear_stall_packets();
@@ -2362,6 +2446,7 @@ impl GameSession {
             if after_local_dw_id == Some(p.player_id) {
                 self.silver.set_initial(p.bag_silver, p.storage_silver);
                 self.shop.close_local();
+                self.equip_shop.close_local();
                 if self.storage_owner_dw_id != Some(p.player_id) {
                     self.storage.reset();
                     self.storage_owner_dw_id = Some(p.player_id);
@@ -3499,6 +3584,7 @@ impl GameSession {
                 self.pending_waypoint_sync = None;
                 self.storage.close_local();
                 self.shop.close_local();
+                self.equip_shop.close_local();
                 self.npc_dialog.close_local();
                 self.apply_local_move(key, run_mode, target_mps);
                 true
@@ -3506,6 +3592,7 @@ impl GameSession {
             Err(MoveBlockReason::Debounced) if defer_on_debounce => {
                 self.storage.close_local();
                 self.shop.close_local();
+                self.equip_shop.close_local();
                 self.npc_dialog.close_local();
                 self.apply_local_move(key, run_mode, target_mps);
                 self.pending_waypoint_sync = Some(target_mps);

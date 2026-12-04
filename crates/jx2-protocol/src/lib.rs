@@ -44,7 +44,7 @@ pub use combat::{
 };
 pub use dialog::{
     C2sCommonInputNumber, C2sCommonInputString, PlayerShowChatDialogView, S2cCommonInputPrompt,
-    S2cCountDownDialog,
+    S2cCountDownDialog, S2cDoScript,
 };
 pub use dispatcher::{ClientPacket, DispatchStats, ProtocolDispatcher, ServerPacket};
 pub use error::ProtocolError;

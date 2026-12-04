@@ -899,6 +899,43 @@ impl C2sNotifyBig {
     pub const fn say_select(select_index: u32, dialog_param: u32) -> Self {
         Self::new(0x01, select_index, dialog_param)
     }
+
+    /// Maximum 12-bit `shop_id` accepted by `C2S 0x55` sub `0x03` (`SO2GameSvrD 0x00664225`).
+    pub const EQUIP_SHOP_MAX_SHOP_ID: u32 = 0x0fff;
+    /// Maximum 20-bit `good_id` accepted by `C2S 0x55` sub `0x03` (`SO2GameSvrD 0x00664225`).
+    pub const EQUIP_SHOP_MAX_GOOD_ID: u32 = 0x000f_ffff;
+    /// Sub-opcode for `KUiEquipShop` token exchange purchase (`C2S 0x55` sub `0x03`).
+    pub const SUB_EQUIP_SHOP_EXCHANGE: u8 = 0x03;
+
+    /// Builds a validated `KUiEquipShop` exchange request (`C2S 0x55` sub `0x03`, `10` bytes).
+    ///
+    /// See `docs/evidence/storage-merchant-screen-contract.md` Addenda (2026-12-04):
+    /// `0x0050ccf0` / `SO2GameSvrD 0x00664225..0x00664269`.
+    pub const fn equip_shop_exchange(
+        shop_id: u32,
+        good_id: u32,
+        exchange_id: u16,
+        count: u16,
+    ) -> Result<Self, ProtocolError> {
+        if shop_id > Self::EQUIP_SHOP_MAX_SHOP_ID {
+            return Err(ProtocolError::InvalidField(
+                "equip_shop_exchange shop_id exceeds 12-bit max (0x0fff)",
+            ));
+        }
+        if good_id == 0 || good_id > Self::EQUIP_SHOP_MAX_GOOD_ID {
+            return Err(ProtocolError::InvalidField(
+                "equip_shop_exchange good_id must be in 1..=0x000fffff",
+            ));
+        }
+        if exchange_id == 0 {
+            return Err(ProtocolError::InvalidField(
+                "equip_shop_exchange exchange_id must be non-zero",
+            ));
+        }
+        let param1 = ((shop_id & 0x0fff) << 20) | (good_id & 0x000f_ffff);
+        let param2 = ((count as u32) << 16) | (exchange_id as u32);
+        Ok(Self::new(Self::SUB_EQUIP_SHOP_EXCHANGE, param1, param2))
+    }
 }
 
 impl GamePacket for C2sNotifyBig {

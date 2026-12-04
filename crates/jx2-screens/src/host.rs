@@ -16,6 +16,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::bishop_session::{BishopEvent, BishopSession, RealmEntry};
+use crate::equip_shop_panel;
 use crate::game_transport::{GameServerTransport, GameTransportEvent};
 use crate::login::{
     bind_legacy_login_bg_widgets, bind_legacy_login_widgets, bind_legacy_realm_select_widgets,
@@ -293,6 +294,7 @@ pub fn world_item_layouts() -> Vec<LayoutDoc> {
         npc_dialog_panel::npc_msg_sel_layout(),
         npc_dialog_panel::npc_talk_info_layout(),
         npc_dialog_panel::get_string_layout(),
+        equip_shop_panel::equip_shop_panel_layout(),
     ]
 }
 
@@ -311,6 +313,7 @@ struct WorldItems {
     stall_ui: stall::StallUiState,
     storage_ui: storage::StorageUiState,
     shop_ui: shop::ShopUiState,
+    equip_shop_ui: equip_shop_panel::EquipShopUiState,
     protect_ui: item_protection::F4ProtectionUiState,
     last_common_input_prompt: Option<CommonInputView>,
     last_tick_ms: Option<u32>,
@@ -410,6 +413,13 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
     }
     if let Some(shop_doc) = load_optional_layout(archives, shop::LEGACY_SHOP_PANEL_HASH) {
         docs.push(shop::prepare_legacy_shop_layout(&shop_doc));
+    }
+    if let Some(equip_shop_doc) =
+        load_optional_layout(archives, equip_shop_panel::LEGACY_EQUIP_SHOP_HASH)
+    {
+        docs.push(equip_shop_panel::prepare_legacy_equip_shop_layout(
+            &equip_shop_doc,
+        ));
     }
     if let Some(shop_buy) = load_optional_layout(archives, shop::LEGACY_SHOP_BUY_MODAL_HASH) {
         docs.push(shop::prepare_legacy_shop_buy_modal_layout(&shop_buy));
@@ -537,6 +547,9 @@ fn bind_legacy_world_screen(
     stall::bind_legacy_stall_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     storage::bind_legacy_storage_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     shop::bind_legacy_shop_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
+    equip_shop_panel::bind_legacy_equip_shop_widgets(screen, |hash| {
+        sprite_exists_in_pak(pak_source, hash)
+    });
     npc_dialog_panel::bind_legacy_npc_dialog_widgets(screen, |hash| {
         sprite_exists_in_pak(pak_source, hash)
     });
@@ -1252,6 +1265,7 @@ impl ScreenHost {
             stall_ui: stall::StallUiState::default(),
             storage_ui: storage::StorageUiState::default(),
             shop_ui: shop::ShopUiState::default(),
+            equip_shop_ui: equip_shop_panel::EquipShopUiState::default(),
             protect_ui,
             last_common_input_prompt: None,
             last_tick_ms: None,
@@ -2977,6 +2991,15 @@ impl ScreenHost {
             {
                 close_shop_with_f4(&mut self.shell, world);
             }
+            if result
+                .closed
+                .is_some_and(equip_shop_panel::is_equip_shop_hash)
+            {
+                world.session.close_equip_shop_local();
+                world.equip_shop_ui.reset_selection();
+                world.equip_shop_ui.prev_is_open = false;
+                world.equip_shop_ui.prev_shop_id = None;
+            }
             if let InputEvent::MouseWheel { delta_y, .. } = event {
                 if skill_screen::handle_f5_scroll(
                     &self.shell,
@@ -3768,6 +3791,78 @@ impl ScreenHost {
                                         }
                                     }
                                 }
+                                result.consumed = true;
+                                result.redraw = true;
+                            } else if let Some(outcome) = {
+                                let es_view = world.session.equip_shop_view();
+                                equip_shop_panel::handle_equip_shop_click(
+                                    &self.shell,
+                                    &es_view,
+                                    self.last_cursor,
+                                    &mut world.equip_shop_ui,
+                                )
+                            } {
+                                match outcome {
+                                    equip_shop_panel::EquipShopClickOutcome::Consumed
+                                    | equip_shop_panel::EquipShopClickOutcome::SelectGood(_)
+                                    | equip_shop_panel::EquipShopClickOutcome::SelectExchange(_) => {
+                                    }
+                                    equip_shop_panel::EquipShopClickOutcome::ClosePanel => {
+                                        world.session.close_equip_shop_local();
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            equip_shop_panel::LEGACY_EQUIP_SHOP_HASH,
+                                        );
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            equip_shop_panel::EQUIP_SHOP_PANEL_HASH,
+                                        );
+                                        world.equip_shop_ui.reset_selection();
+                                        world.equip_shop_ui.prev_is_open = false;
+                                        world.equip_shop_ui.prev_shop_id = None;
+                                    }
+                                    equip_shop_panel::EquipShopClickOutcome::PrevPage => {
+                                        let cur = world.session.equip_shop_view().page;
+                                        if cur > 0 {
+                                            let _ = world.session.set_equip_shop_page(cur - 1);
+                                            world.equip_shop_ui.reset_selection();
+                                        }
+                                    }
+                                    equip_shop_panel::EquipShopClickOutcome::NextPage => {
+                                        let view = world.session.equip_shop_view();
+                                        if view.page + 1 < view.page_count {
+                                            let _ =
+                                                world.session.set_equip_shop_page(view.page + 1);
+                                            world.equip_shop_ui.reset_selection();
+                                        }
+                                    }
+                                    equip_shop_panel::EquipShopClickOutcome::Exchange {
+                                        good_id,
+                                        exchange_id,
+                                        count,
+                                    } => {
+                                        match world.session.equip_shop_exchange(
+                                            good_id,
+                                            exchange_id,
+                                            count,
+                                        ) {
+                                            Ok(_) => {
+                                                world.equip_shop_ui.status_banner = None;
+                                            }
+                                            Err(err) => {
+                                                world.equip_shop_ui.status_banner = Some(
+                                                    equip_shop_panel::format_equip_shop_error(err),
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                                let view = world.session.equip_shop_view();
+                                equip_shop_panel::sync_equip_shop_widgets(
+                                    &mut self.shell,
+                                    &view,
+                                    &mut world.equip_shop_ui,
+                                );
                                 result.consumed = true;
                                 result.redraw = true;
                             } else if let Some(outcome) = {
@@ -5681,6 +5776,7 @@ impl ScreenHost {
             sync_stall_panels_inner(&mut self.shell, self.pak_source.as_ref(), world);
             sync_storage_panels_inner(&mut self.shell, self.pak_source.as_ref(), world);
             sync_shop_panels_inner(&mut self.shell, self.pak_source.as_ref(), world);
+            sync_equip_shop_panel_inner(&mut self.shell, self.pak_source.as_ref(), world);
             sync_npc_dialog_panels_inner(&mut self.shell, self.pak_source.as_ref(), world, now_ms);
             item_protection::sync_f4_protection_modal(
                 &mut self.shell,
@@ -5798,6 +5894,12 @@ impl ScreenHost {
                         || shop::is_shop_repair_modal_hash(s.hash)
                 })
                 .then(|| world.session.merchant_shop_view());
+            let equip_shop_view = self
+                .shell
+                .screens()
+                .iter()
+                .any(|s| equip_shop_panel::is_equip_shop_hash(s.hash))
+                .then(|| world.session.equip_shop_view());
             let sort_modal_open = self
                 .shell
                 .screens()
@@ -6052,6 +6154,16 @@ impl ScreenHost {
                         shop::draw_sell_modal_overlay(screen, part, viewport, &world.shop_ui);
                     } else if shop::is_shop_repair_modal_hash(screen.hash) {
                         shop::draw_repair_modal_overlay(screen, part, viewport, &world.shop_ui);
+                    } else if equip_shop_panel::is_equip_shop_hash(screen.hash) {
+                        if let Some(view) = equip_shop_view.as_ref() {
+                            equip_shop_panel::draw_equip_shop_overlay(
+                                screen,
+                                part,
+                                viewport,
+                                view,
+                                &world.equip_shop_ui,
+                            );
+                        }
                     } else if npc_dialog_panel::is_npc_msg_sel_hash(screen.hash) {
                         if let Some(view) = npc_dialog_view.as_ref() {
                             npc_dialog_panel::draw_msg_sel_overlay(screen, part, viewport, view);
@@ -6933,6 +7045,40 @@ fn sync_shop_panels_inner(
     world.shop_ui.prev_is_open = view.is_open;
     world.shop_ui.prev_shop_key = shop_key;
     shop::sync_legacy_shop_widgets(shell, &view, &mut world.shop_ui);
+}
+
+fn sync_equip_shop_panel_inner(
+    shell: &mut DawnUiShell,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    world: &mut WorldItems,
+) {
+    let view = world.session.equip_shop_view();
+    let shop_key = view.is_open.then_some(view.shop_id);
+    if view.is_open && !world.equip_shop_ui.prev_is_open {
+        world.equip_shop_ui.reset_selection();
+        if !shell
+            .screens()
+            .iter()
+            .any(|s| equip_shop_panel::is_equip_shop_hash(s.hash))
+        {
+            let _ = open_preferred_world_screen(
+                shell,
+                pak_source,
+                equip_shop_panel::LEGACY_EQUIP_SHOP_HASH,
+                equip_shop_panel::EQUIP_SHOP_PANEL_HASH,
+                false,
+            );
+        }
+    } else if view.is_open && world.equip_shop_ui.prev_shop_id != shop_key {
+        world.equip_shop_ui.reset_selection();
+    } else if !view.is_open && world.equip_shop_ui.prev_is_open {
+        let _ = close_screen_by_hash(shell, equip_shop_panel::LEGACY_EQUIP_SHOP_HASH);
+        let _ = close_screen_by_hash(shell, equip_shop_panel::EQUIP_SHOP_PANEL_HASH);
+        world.equip_shop_ui.reset_selection();
+    }
+    world.equip_shop_ui.prev_is_open = view.is_open;
+    world.equip_shop_ui.prev_shop_id = shop_key;
+    equip_shop_panel::sync_equip_shop_widgets(shell, &view, &mut world.equip_shop_ui);
 }
 
 fn submit_get_string_input(shell: &mut DawnUiShell, world: &mut WorldItems) -> bool {
