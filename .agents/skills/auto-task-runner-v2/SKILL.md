@@ -1,0 +1,144 @@
+---
+name: auto-task-runner-v2
+description: Autonomously executes a module's tasks and sub-tasks using `gemini-web-bridge` MCP tasks for Implementation and Bug Fixes (Medium -> Hydrogen, High -> Neon, escalating Hydrogen -> Neon -> Carbon on HIGH/CRITICAL review issues) and `swarm` Neon - High workers for Requirement Clarification and Code Review. Optimizes token usage with compact `@Gemini Local Workspace` prompts and strict output schemas. Trigger when the user asks to complete or run tasks for a specific item or module using v2 / MCP executors.
+---
+
+# Autonomous Task Runner v2 (MCP Executor + Swarm Reviewer Protocol)
+
+When the user requests to complete the tasks and sub-tasks of a target item or module (e.g., `11-07`) with `auto-task-runner-v2`, act strictly as the **Coordinator**. Do not write implementation code or perform deep code reviews directly in the main conversation thread. Instead:
+- **Implement & Fix steps (Executors):** Submit tasks to the **`gemini-web-bridge`** MCP server (`submit_task` + `get_task_status`).
+- **Clarification & Code Review steps:** Orchestrate with **`swarm`** (`Neon - High`), keeping the exact same protocol as `auto-task-runner`.
+
+> **Important:** Do **NOT** use `invoke_subagent` for this skill. Always use `gemini-web-bridge` for Executors and `swarm` for Clarification/Review.
+
+## Phase 0: Dual-Backend Init & Model Verification (MANDATORY)
+
+Before running any sub-task, run the following startup sequence:
+
+1. **Verify `gemini-web-bridge` MCP (Executors):**
+   - Call `bridge_status` (server: `gemini-web-bridge`). If `bridge.connected` is `false` or `available_slots < 1`, **STOP immediately** and report to the user.
+   - Call `list_models` (server: `gemini-web-bridge`) to inspect `available_models` and resolve:
+     - **Hydrogen:** exact match for `Hydrogen` (e.g., `4 Hydrogen`)
+     - **Neon:** exact match for `Neon` (e.g., `4 Neon`)
+     - **Carbon (optional):** exact match for `Carbon` (e.g., `4 Carbon`) if present in `available_models`; if absent, record `Carbon = unavailable (fallback: Neon)`.
+   - **Strict Fail-Safe:** If `Hydrogen` or `Neon` cannot be unambiguously matched in `available_models`, **STOP** and ask the user which exact model names to use. Never guess or omit `model`.
+
+2. **Verify `swarm` (Clarifier & Reviewer):**
+   - Call `swarm(action="title", title="Auto Task Runner v2: <item>")`.
+   - Call `swarm(action="models", all=true)` and resolve **Neon - High** (exact match for Neon High).
+   - If `Neon - High` cannot be unambiguously matched, **STOP** and ask the user.
+
+3. **Summary & Git Branch Safety Check:**
+   - Print a 1-line summary of the verified mappings (e.g., `MCP Executors: Medium=<Hydrogen>, High=<Neon>, Escalation=<Carbon|Neon> | Swarm Reviewer/Clarifier: <Neon - High>`).
+   - Run `git branch --show-current`. Never commit directly on `main` (per `AGENTS.md`). If currently on `main`, **STOP** and ask the user whether to create/switch to a feature branch (e.g., `feat/FEAT-XX-<feature-name>`) before running any tasks.
+
+## Task Discovery & Execution Hygiene
+
+1. **Task Discovery:**
+   - Locate and read the task documents for the requested item (e.g., `docs/tasks/FEAT-XX/INDEX.md` and the owning `Task-XX-YY*.md` files).
+   - Identify all pending sub-tasks (unfinished rows in `INDEX.md` and/or incomplete `[ ]` items in the task document).
+   - Process them sequentially, one sub-task at a time, using counter `<n>` (`1, 2, 3...`).
+2. **Swarm Hygiene (Clarifier & Reviewer):**
+   - Always pass `workspace: "inherit"`, never pass `fork`, and use valid names (`clarify-<n>`, `review-<n>-<i>`).
+   - Immediately `swarm(action="kill", name=...)` as soon as the worker's reply is processed.
+3. **MCP Polling & Approval Hygiene (`gemini-web-bridge`):**
+   - Always submit with `wait: false`, `strict_model: true`, and `close_tab_on_complete: true` (to avoid leaving stale Chrome tabs open).
+   - Poll `get_task_status(task_id=..., since_revision=..., wait_ms=25000)`, updating `since_revision` to `next_revision` after each poll until `status` is `"completed"` or `"failed"`.
+   - If `phase` becomes `"awaiting_approval"`, **pause polling**, show `pending_approval` to the user, and ask before calling `respond_to_approval`.
+   - If `status` is `"failed"`, report `error` / `error_code` to the user and **STOP** (do not silently mark complete).
+
+## Model Routing by Declared Complexity
+
+Every task document declares its complexity in its header (`- **Complexity:** ...`). Read that field and assign the MCP executor model directly:
+
+| Declared `Complexity` field | Assigned MCP Executor Model |
+| :--- | :--- |
+| `[Complexity: Medium]` | `<Hydrogen>` |
+| `[Complexity: High]` | `<Neon>` |
+| Contains `do not assign to Hydrogen` (e.g., `[RE — Neon High]`) | `<Neon>` |
+
+- **Fail-Safe:** If a sub-task has no `Complexity` field, or its value matches none of the rows above, **STOP** and ask the user which model to assign. Never guess complexity yourself.
+
+## MCP Prompt & Output Contract (Token-Optimized)
+
+Every `submit_task` prompt (for both Step 1 Implement and Step 4 Fix) **MUST** follow these rules:
+1. **Mandatory Prefix & Project Folder:** Always start the prompt with `@Gemini Local Workspace` and explicitly state the project folder `D:\Games\Volam\RustClient`.
+2. **Token Optimization:** Keep the prompt concise. Pass only:
+   - Sub-task ID, title, and concise scope
+   - Exact file paths (owning task file, relevant source files, and `docs/02_TASK_EXECUTION_FRAMEWORK.md` if present) so the workspace agent reads them directly instead of pasting large file contents
+   - Acceptance criteria (or exact section reference) and verification commands to run
+   - For post-clarification or fix runs: only the clarification answers or itemized review bugs + modified file paths
+3. **Required Output Format:** End every `submit_task` prompt with this exact output requirement so the Coordinator can parse `final_result` deterministically:
+
+```text
+End your final response with this exact structured block:
+STATUS: COMPLETED | NEEDS_CLARIFICATION | FAILED
+MODIFIED_FILES:
+- <relative path from D:\Games\Volam\RustClient, or "None">
+VERIFICATION:
+- <command run>: <PASS | FAIL> (<short 1-line summary>)
+QUESTIONS:
+- <question 1 (only if STATUS: NEEDS_CLARIFICATION, otherwise "None")>
+NOTES: <1-2 line summary or "None">
+```
+
+## Sub-Task Execution Loop
+
+For each pending sub-task `<n>`, execute the following state machine:
+
+### Step 1: Implementation (MCP Executor)
+- **Model Routing:** Use the MCP model resolved from the task's declared `Complexity` (`<Hydrogen>` or `<Neon>`).
+- **Action:** Call `submit_task` on `gemini-web-bridge` with:
+  - `model`: `<assigned MCP model>`
+  - `wait`: `false`
+  - `close_tab_on_complete`: `true`
+  - `prompt`:
+    > `@Gemini Local Workspace In project folder D:\Games\Volam\RustClient, implement sub-task <ID>: <title>. Read <task_file_path> (and docs/02_TASK_EXECUTION_FRAMEWORK.md if present). Relevant files: <paths>. Acceptance criteria: <concise ACs>. Run relevant build/test/lint checks. If any requirement is ambiguous or missing, stop without guessing and return STATUS: NEEDS_CLARIFICATION with your questions. Otherwise complete the changes and return STATUS: COMPLETED.` + Required Output Format block.
+- **Poll:** Poll `get_task_status` until `completed` or `failed`, then parse `final_result`.
+
+### Step 2: Requirement Clarification (`swarm` `Neon - High`) — *Conditional*
+- **Trigger:** MCP executor returns `STATUS: NEEDS_CLARIFICATION`.
+- **Action:** Spawn `swarm(action="add", name="clarify-<n>", model=<Neon - High>, workspace="inherit", brief=...)`.
+- **Brief Payload:** The executor's specific questions + file paths to the relevant feature spec, evidence files, or architecture docs.
+- **Instruction to Clarifier:** Read-only (do **not** edit files). Answer the questions concisely based strictly on the project specifications and reply to `@coordinator`. If the specifications cannot answer a question, say so explicitly instead of guessing.
+- **Cleanup & Resume:** Call `swarm(action="kill", name="clarify-<n>")`. If any question remains unanswerable from the specifications, **STOP** and ask the user. Otherwise submit a fresh MCP `submit_task` (same `<assigned MCP model>`) starting with `@Gemini Local Workspace In project folder D:\Games\Volam\RustClient, ...` containing the original sub-task context plus Neon's answers, and poll until completion.
+
+### Step 3: Code Review (`swarm` `Neon - High`)
+- **Trigger:** MCP executor (or fix task) returns `STATUS: COMPLETED`. Track review iteration `<i>` starting at `1`.
+- **Action:** Spawn `swarm(action="add", name="review-<n>-<i>", model=<Neon - High>, workspace="inherit", brief=...)`.
+- **Brief Payload:** Sub-task acceptance criteria, `MODIFIED_FILES` from the executor, `VERIFICATION` output, and pointer to `docs/03_REVIEW_PROCESS.md` & `docs/ENGINEERING_QUALITY_GATE.md` (if present in the repo).
+- **Instruction to Reviewer:** Read-only (do **not** modify source files). Inspect `git diff` and the modified files for bugs, edge cases, missing callers/wiring, and adherence to acceptance criteria. Reply to `@coordinator` with strictly `STATUS: APPROVED` or `STATUS: CHANGES_REQUESTED`. When returning `STATUS: CHANGES_REQUESTED`, include `MAX_SEVERITY: CRITICAL | HIGH | MEDIUM | LOW` and an itemized list of issues/bugs with each item tagged by severity (`[CRITICAL]`, `[HIGH]`, `[MEDIUM]`, or `[LOW]`).
+- **Cleanup:** Once the verdict is received, call `swarm(action="kill", name="review-<n>-<i>")`.
+
+### Step 4: Bug Fix Loop (MCP Executor <-> `swarm` `Neon - High` reviewer)
+- **Trigger:** Reviewer returns `STATUS: CHANGES_REQUESTED`.
+- **Model Escalation Rules:**
+  - If `MAX_SEVERITY` is `LOW` or `MEDIUM`: keep the sub-task's current MCP executor model (`<Hydrogen>` stays `<Hydrogen>`, `<Neon>` stays `<Neon>`).
+  - If `MAX_SEVERITY` is `HIGH` or `CRITICAL`:
+    - If current MCP executor model is `<Hydrogen>`: escalate immediately to `<Neon>` for this fix iteration and all remaining fix iterations on this sub-task.
+    - If current MCP executor model is `<Neon>`: escalate immediately to `<Carbon>` if `Carbon` was resolved in Phase 0; if `Carbon` is unavailable, keep using `<Neon>`.
+- **Guardrail:** Enforce a strict limit of **3 fix iterations** (`<i> = 1..3`) per sub-task. If the sub-task still receives `STATUS: CHANGES_REQUESTED` after the 3rd fix attempt's review, **halt execution immediately** and report the unresolved issues to the user for manual intervention.
+- **Action:** Call `submit_task` on `gemini-web-bridge` with:
+  - `model`: `<fix MCP model>`
+  - `wait`: `false`
+  - `close_tab_on_complete`: `true`
+  - `prompt`:
+    > `@Gemini Local Workspace In project folder D:\Games\Volam\RustClient, fix the review issues for sub-task <ID>: <title>. Acceptance criteria: <concise ACs>. Modified files: <paths>. Review issues to fix: <itemized bug list>. Apply the fixes, re-run verification checks, and return STATUS: COMPLETED.` + Required Output Format block.
+- **Poll & Re-Review:** Poll `get_task_status` until completion, parse `final_result`, and loop back to **Step 3** (`<i> + 1`).
+
+### Step 5: Update Task Tracking (Coordinator)
+- **Trigger:** Reviewer returns `STATUS: APPROVED`.
+- **Action:**
+  - Mark completed checklist items `[ ]` -> `[x]` in the task file (if applicable).
+  - If the sub-task is tracked in `docs/tasks/FEAT-XX/INDEX.md` and `docs/tasks/MASTER_TASK_INDEX.md`, update its status row and aggregate counts per repository rules.
+
+### Step 6: Commit Changes & Advance (Coordinator)
+- **Trigger:** Step 5 is complete (review passed and task tracking updated).
+- **Action:**
+  1. Verify the current branch is **not** `main` (`git branch --show-current`).
+  2. Inspect `git status --short` and stage **only** the files modified/created for this sub-task plus the updated task/index files (`git add <paths>` — avoid blindly staging unrelated dirty files).
+  3. Commit using Conventional Commits in English:
+     - `git commit -m "feat(FEAT-XX): <concise sub-task summary>"` (or `fix(FEAT-XX): ...` for bug-fix tasks).
+  4. Never run `git push` or `git merge` into `main` without explicit user consent.
+  5. Output a concise 1–2 line progress update in the main thread naming the commit short SHA and exact models used (e.g., `✓ Completed <sub-task> (<short-sha>) [Executor: <mcp-model> | Reviewer: <swarm-model>]`).
+  6. Proceed immediately to the next pending sub-task until the entire requested item is finished, then present a final completion summary to the user.
