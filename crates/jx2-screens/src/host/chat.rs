@@ -27,6 +27,11 @@ pub(crate) const SCRIPT_CHAT_TOGGLE_PARTY: &str = "ChatToggleParty()";
 pub(crate) const SCRIPT_CHAT_SCROLL_UP: &str = "ChatScrollUp()";
 pub(crate) const SCRIPT_CHAT_SCROLL_DOWN: &str = "ChatScrollDown()";
 pub(crate) const SCRIPT_CHAT_SCROLL_BOTTOM: &str = "ChatScrollBottom()";
+pub(crate) const SCRIPT_CHAT_TOGGLE_F3: &str = "ChatToggleF3()";
+pub(crate) const SCRIPT_CHAT_TOGGLE_F4: &str = "ChatToggleF4()";
+pub(crate) const SCRIPT_CHAT_TOGGLE_F5: &str = "ChatToggleF5()";
+pub(crate) const SCRIPT_CHAT_TOGGLE_F11: &str = "ChatToggleF11()";
+pub(crate) const SCRIPT_CHAT_OPEN_SYSTEM_MENU: &str = "ChatOpenSystemMenu()";
 
 const LEGACY_TAB_BUTTON_SPR_HASH: u32 = 0xbd14_e7de;
 
@@ -179,22 +184,28 @@ pub(crate) fn bind_legacy_chat_widgets(
     set_widget_button(screen, "ChatRoom_Up", Some(SCRIPT_CHAT_SCROLL_UP));
     set_widget_button(screen, "ChatRoom_Down", Some(SCRIPT_CHAT_SCROLL_DOWN));
     set_widget_button(screen, "ChatRoom_Bottom", Some(SCRIPT_CHAT_SCROLL_BOTTOM));
+    set_widget_button(screen, "BtnRoleInfo", Some(SCRIPT_CHAT_TOGGLE_F3));
+    set_widget_button(screen, "BtnDaoJu", Some(SCRIPT_CHAT_TOGGLE_F4));
+    set_widget_button(screen, "BtnSkill", Some(SCRIPT_CHAT_TOGGLE_F5));
+    set_widget_button(screen, "BtnRenWu", Some(SCRIPT_CHAT_TOGGLE_F11));
+    set_widget_button(screen, "BtnXiTong", Some(SCRIPT_CHAT_OPEN_SYSTEM_MENU));
     for btn in [
         "SizeBtn",
         "ChatRoom_Scroll_Btn",
         "BtnBiaoQing",
         "BtnZhiTiDongZhuo",
-        "BtnRoleInfo",
-        "BtnDaoJu",
-        "BtnMeridian",
-        "BtnSkill",
-        "BtnRenWu",
-        "BtnHaoYou",
-        "BtnXiTong",
         "BtnFightMode_Normal",
         "BtnMotionState_Run",
     ] {
         set_widget_button(screen, btn, None);
+    }
+    for btn in ["BtnHaoYou", "BtnMeridian"] {
+        set_widget_button(screen, btn, None);
+        if let Some(id) = screen.tree.find(btn) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.insert(WidgetFlags::DISABLED);
+            }
+        }
     }
     for hidden in [
         "TabButton",

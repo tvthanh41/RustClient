@@ -12,10 +12,13 @@ use jx2_protocol::{
     S2cTeamSync, ServerPacket,
 };
 use jx2_screens::host::{
-    LEGACY_CHAT_PANEL_HASH, LEGACY_GUILD_PANEL_HASH, LEGACY_PARTY_HUD_HASH, LEGACY_PARTY_PANEL_HASH,
+    LEGACY_CHAT_PANEL_HASH, LEGACY_F11_QUEST_FRAME_HASH, LEGACY_F5_FRAME_HASH,
+    LEGACY_GUILD_PANEL_HASH, LEGACY_PARTY_HUD_HASH, LEGACY_PARTY_PANEL_HASH,
 };
+use jx2_screens::options::LEGACY_SYSTEM_MENU_HASH;
 use jx2_ui::render::{build_draw_list_at, FontMetrics, SpriteKey};
 use jx2_ui::tree::WidgetFlags;
+use jx2_ui::{LEGACY_F3_FRAME_HASH, LEGACY_F4_INVENTORY_HASH};
 
 const LEGACY_HUD_FLAG_SPR_HASH: u32 = 0x21e0_5fac;
 const LEGACY_HUD_IMAGE_BACK_SPR_HASH: u32 = 0x7aa8_b025;
@@ -685,4 +688,96 @@ fn legacy_guild_btn_tong_exit_emits_leave_guild_in_member_summary() {
         .is_some(),
         "Tab0/BtnTongExit in MemberSummary must emit LeaveGuild (C2S 0x48)"
     );
+}
+
+#[test]
+fn legacy_player_bar_shortcuts_toggle_f3_f4_f5_f11_and_system_menu() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping legacy social test: data dir not found");
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+
+    let has_screen = |host: &jx2_screens::host::ScreenHost, hash: u32| {
+        host.shell().screens().iter().any(|s| s.hash == hash)
+    };
+
+    for (btn, target_hash, label) in [
+        ("BtnRoleInfo", LEGACY_F3_FRAME_HASH, "F3"),
+        ("BtnDaoJu", LEGACY_F4_INVENTORY_HASH, "F4"),
+        ("BtnSkill", LEGACY_F5_FRAME_HASH, "F5"),
+        ("BtnRenWu", LEGACY_F11_QUEST_FRAME_HASH, "F11"),
+    ] {
+        assert!(
+            !has_screen(&h.host, target_hash),
+            "{label} must start closed"
+        );
+        click_widget(
+            &mut h.host,
+            LEGACY_CHAT_PANEL_HASH,
+            btn,
+            &mut h.now_ms,
+            &metrics,
+        );
+        assert!(
+            has_screen(&h.host, target_hash),
+            "First {btn} click must open {label} ({target_hash:#010x})"
+        );
+        click_widget(
+            &mut h.host,
+            LEGACY_CHAT_PANEL_HASH,
+            btn,
+            &mut h.now_ms,
+            &metrics,
+        );
+        assert!(
+            !has_screen(&h.host, target_hash),
+            "Second {btn} click must close {label} ({target_hash:#010x})"
+        );
+    }
+
+    assert!(
+        !has_screen(&h.host, LEGACY_SYSTEM_MENU_HASH),
+        "System Menu must start closed"
+    );
+    click_widget(
+        &mut h.host,
+        LEGACY_CHAT_PANEL_HASH,
+        "BtnXiTong",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(
+        has_screen(&h.host, LEGACY_SYSTEM_MENU_HASH),
+        "BtnXiTong click must open LEGACY_SYSTEM_MENU_HASH"
+    );
+    press_key(&mut h.host, AppKeyCode::Escape, &mut h.now_ms, &metrics);
+    assert!(
+        !has_screen(&h.host, LEGACY_SYSTEM_MENU_HASH),
+        "Esc must close LEGACY_SYSTEM_MENU_HASH"
+    );
+
+    let chat_screen = h
+        .host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_CHAT_PANEL_HASH)
+        .expect("LEGACY_CHAT_PANEL_HASH mounted");
+    for disabled_btn in ["BtnHaoYou", "BtnMeridian"] {
+        let id = chat_screen
+            .tree
+            .find(disabled_btn)
+            .unwrap_or_else(|| panic!("{disabled_btn} missing on LEGACY_CHAT_PANEL_HASH"));
+        let w = chat_screen.tree.widget(id).unwrap();
+        assert!(
+            w.flags.contains(WidgetFlags::DISABLED),
+            "{disabled_btn} must remain DISABLED"
+        );
+        assert!(
+            w.props.get("Script").is_none(),
+            "{disabled_btn} must have no Script bound"
+        );
+    }
 }

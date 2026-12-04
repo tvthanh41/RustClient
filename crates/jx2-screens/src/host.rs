@@ -4452,6 +4452,11 @@ impl ScreenHost {
                     | chat::SCRIPT_CHAT_SCROLL_UP
                     | chat::SCRIPT_CHAT_SCROLL_DOWN
                     | chat::SCRIPT_CHAT_SCROLL_BOTTOM
+                    | chat::SCRIPT_CHAT_TOGGLE_F3
+                    | chat::SCRIPT_CHAT_TOGGLE_F4
+                    | chat::SCRIPT_CHAT_TOGGLE_F5
+                    | chat::SCRIPT_CHAT_TOGGLE_F11
+                    | chat::SCRIPT_CHAT_OPEN_SYSTEM_MENU
                     | party::SCRIPT_PARTY_CLOSE
                     | guild::SCRIPT_GUILD_CLOSE
                     | guild::SCRIPT_GUILD_TAB_0
@@ -4852,6 +4857,122 @@ impl ScreenHost {
                 }
                 chat::SCRIPT_CHAT_SCROLL_BOTTOM => {
                     world.chat_ui.scroll_offset = 0;
+                }
+                chat::SCRIPT_CHAT_TOGGLE_F3 => {
+                    let f3_hash = if self.shell.loader().by_hash(LEGACY_F3_FRAME_HASH).is_some() {
+                        LEGACY_F3_FRAME_HASH
+                    } else {
+                        F3_EQUIPMENT_HASH
+                    };
+                    toggle_normal_screen(&mut self.shell, f3_hash, result);
+                    if result.opened == Some(f3_hash) {
+                        if let Some(screen) = self
+                            .shell
+                            .screens_mut()
+                            .iter_mut()
+                            .find(|s| s.hash == f3_hash)
+                        {
+                            bind_legacy_world_screen(screen, self.pak_source.as_ref());
+                        }
+                    }
+                }
+                chat::SCRIPT_CHAT_TOGGLE_F4 => {
+                    let f4_hash = if self
+                        .shell
+                        .loader()
+                        .by_hash(LEGACY_F4_INVENTORY_HASH)
+                        .is_some()
+                    {
+                        LEGACY_F4_INVENTORY_HASH
+                    } else {
+                        F4_INVENTORY_HASH
+                    };
+                    toggle_normal_screen(&mut self.shell, f4_hash, result);
+                    if result.opened == Some(f4_hash) {
+                        if let Some(screen) = self
+                            .shell
+                            .screens_mut()
+                            .iter_mut()
+                            .find(|s| s.hash == f4_hash)
+                        {
+                            bind_legacy_world_screen(screen, self.pak_source.as_ref());
+                        }
+                    }
+                }
+                chat::SCRIPT_CHAT_TOGGLE_F5 => {
+                    sync_legacy_f5_route_layout(
+                        &mut self.shell,
+                        world,
+                        self.legacy_f5_assets.as_ref(),
+                        self.pak_source.as_ref(),
+                    );
+                    let f5_hash = if self
+                        .shell
+                        .loader()
+                        .by_hash(skill_screen::LEGACY_F5_FRAME_HASH)
+                        .is_some()
+                    {
+                        skill_screen::LEGACY_F5_FRAME_HASH
+                    } else {
+                        skill_screen::F5_SKILLS_HASH
+                    };
+                    toggle_normal_screen(&mut self.shell, f5_hash, result);
+                    if result.opened == Some(f5_hash) {
+                        if let Some(screen) = self
+                            .shell
+                            .screens_mut()
+                            .iter_mut()
+                            .find(|s| s.hash == f5_hash)
+                        {
+                            bind_legacy_world_screen(screen, self.pak_source.as_ref());
+                        }
+                    }
+                }
+                chat::SCRIPT_CHAT_TOGGLE_F11 => {
+                    let quest_hash = if self
+                        .shell
+                        .loader()
+                        .by_hash(quest_log::LEGACY_F11_QUEST_FRAME_HASH)
+                        .is_some()
+                    {
+                        quest_log::LEGACY_F11_QUEST_FRAME_HASH
+                    } else {
+                        quest_log::F11_QUEST_LOG_HASH
+                    };
+                    toggle_normal_screen(&mut self.shell, quest_hash, result);
+                    if result.opened == Some(quest_hash) {
+                        if let Some(screen) = self
+                            .shell
+                            .screens_mut()
+                            .iter_mut()
+                            .find(|s| s.hash == quest_hash)
+                        {
+                            bind_legacy_world_screen(screen, self.pak_source.as_ref());
+                        }
+                    }
+                }
+                chat::SCRIPT_CHAT_OPEN_SYSTEM_MENU => {
+                    let system_menu_hash = if self
+                        .shell
+                        .loader()
+                        .by_hash(LEGACY_SYSTEM_MENU_HASH)
+                        .is_some()
+                    {
+                        LEGACY_SYSTEM_MENU_HASH
+                    } else {
+                        SYSTEM_MENU_HASH
+                    };
+                    if !self.shell.has_modal() && self.shell.open_modal(system_menu_hash) {
+                        if let Some(screen) = self
+                            .shell
+                            .screens_mut()
+                            .iter_mut()
+                            .find(|s| s.hash == system_menu_hash)
+                        {
+                            bind_legacy_screen_widgets(screen);
+                        }
+                        result.opened = Some(system_menu_hash);
+                    }
                 }
                 _ => {}
             }
