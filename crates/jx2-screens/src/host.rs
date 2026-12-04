@@ -7,7 +7,7 @@ mod shop;
 mod skill_screen;
 mod stall;
 mod storage;
-mod trade;
+pub(crate) mod trade;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -25,6 +25,7 @@ use crate::login::{
     SCRIPT_REALM_CONFIRM, SCRIPT_REALM_NEXT, SCRIPT_REALM_PREV, SCRIPT_TOGGLE_MINI_KEYBOARD,
     SCRIPT_TOGGLE_REMEMBER,
 };
+use crate::npc_dialog_panel;
 use crate::options::{
     bind_legacy_options_widgets, bind_legacy_system_menu_widgets, is_options_hash,
     is_system_menu_hash, options_layout, OptionsScreen, SettingsSink, LEGACY_OPTIONS_HASH,
@@ -45,10 +46,10 @@ use jx2_app::config::WindowMode;
 use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::{
-    BuyerStallStage, CombatAction, CombatInputRouter, GameSession, ItemSessionSetupError,
-    SellerStallStage, ShopError, ShopRepairMode, ShortcutProfile, StallError, StorageBoxRequest,
-    StorageError, TradeError, TradeStage, SCREEN_ID_PARTY, SHOP_MIN_BUY_COUNT, STORAGE_GRID_HEIGHT,
-    TRADE_GRID_HEIGHT, TRADE_GRID_WIDTH,
+    ActiveNpcDialogView, BuyerStallStage, CombatAction, CombatInputRouter, CommonInputView,
+    GameSession, ItemSessionSetupError, SellerStallStage, ShopError, ShopRepairMode,
+    ShortcutProfile, StallError, StorageBoxRequest, StorageError, TradeError, TradeStage,
+    SCREEN_ID_PARTY, SHOP_MIN_BUY_COUNT, STORAGE_GRID_HEIGHT, TRADE_GRID_HEIGHT, TRADE_GRID_WIDTH,
 };
 use jx2_item::{
     default_profile_rooms, EquipRequirements, EquipmentSlot, InventoryLocation,
@@ -56,7 +57,7 @@ use jx2_item::{
 };
 use jx2_protocol::bishop::BishopEnterGameInfo;
 use jx2_protocol::ProtocolDispatcher;
-use jx2_render::IsometricCamera;
+use jx2_render::{IsometricCamera, WorldMpsCoord};
 use jx2_social::{ChatSendError, ChatSendRequest};
 use jx2_text::{
     font::{AsfAlphaMode, AsfFont, FontSet},
@@ -81,7 +82,10 @@ use jx2_ui::{
     SCRIPT_F4_SORT, SCRIPT_F4_SORT_CANCEL, SCRIPT_F4_SORT_CONFIRM, SCRIPT_F4_STALL,
 };
 use jx2_vfs::{PakArchive, Vfs};
-use jx2_world::{SkillTable, WorldSimulation, COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES};
+use jx2_world::{
+    NpcDoing, NpcKind, RelationContext, RelationOutcome, RelationRaw, SkillTable, WorldSimulation,
+    COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES,
+};
 
 pub use crate::minimap::LEGACY_MINIMAP_HASH;
 pub use crate::world_map::{LEGACY_REGIONAL_MAP_HASH, LEGACY_WORLD_MAP_HASH};
@@ -286,6 +290,9 @@ pub fn world_item_layouts() -> Vec<LayoutDoc> {
         shop::shop_buy_modal_layout(),
         shop::shop_sell_modal_layout(),
         shop::shop_repair_modal_layout(),
+        npc_dialog_panel::npc_msg_sel_layout(),
+        npc_dialog_panel::npc_talk_info_layout(),
+        npc_dialog_panel::get_string_layout(),
     ]
 }
 
@@ -305,6 +312,7 @@ struct WorldItems {
     storage_ui: storage::StorageUiState,
     shop_ui: shop::ShopUiState,
     protect_ui: item_protection::F4ProtectionUiState,
+    last_common_input_prompt: Option<CommonInputView>,
     last_tick_ms: Option<u32>,
     world_map: crate::world_map::WorldMapOverlay,
 }
@@ -340,9 +348,18 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
         if let Some(doc) = load_optional_layout(archives, extra) {
             if extra == LEGACY_PROMPT_HASH {
                 docs.push(trade::prepare_legacy_trade_invite_layout(&doc));
+                docs.push(npc_dialog_panel::prepare_legacy_npc_talk_layout(&doc));
             }
             docs.push(doc);
         }
+    }
+    if let Some(msg_sel) = load_optional_layout(archives, npc_dialog_panel::LEGACY_NPC_MSG_SEL_HASH)
+    {
+        docs.push(npc_dialog_panel::prepare_legacy_msg_sel_layout(&msg_sel));
+    }
+    if let Some(get_str) = load_optional_layout(archives, npc_dialog_panel::LEGACY_GET_STRING_HASH)
+    {
+        docs.push(npc_dialog_panel::prepare_legacy_get_string_layout(&get_str));
     }
     if let Some(trade_doc) = load_optional_layout(archives, trade::LEGACY_TRADE_PANEL_HASH) {
         docs.push(trade::prepare_legacy_trade_layout(&trade_doc));
@@ -520,6 +537,9 @@ fn bind_legacy_world_screen(
     stall::bind_legacy_stall_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     storage::bind_legacy_storage_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     shop::bind_legacy_shop_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
+    npc_dialog_panel::bind_legacy_npc_dialog_widgets(screen, |hash| {
+        sprite_exists_in_pak(pak_source, hash)
+    });
 }
 
 fn open_preferred_world_screen(
@@ -1233,6 +1253,7 @@ impl ScreenHost {
             storage_ui: storage::StorageUiState::default(),
             shop_ui: shop::ShopUiState::default(),
             protect_ui,
+            last_common_input_prompt: None,
             last_tick_ms: None,
             world_map: crate::world_map::WorldMapOverlay::default(),
         });
@@ -1722,6 +1743,12 @@ impl ScreenHost {
         } else {
             [None, None]
         };
+        let get_string_was_open_with_preedit =
+            self.world.is_some() && npc_dialog_panel::has_active_get_string_preedit(&self.shell);
+        let get_string_edit_id = self
+            .world
+            .as_ref()
+            .and_then(|_| npc_dialog_panel::get_string_edit_id(&self.shell).map(|(_, id)| id));
         let is_fresh_enter = matches!(
             event,
             InputEvent::KeyDown {
@@ -1729,6 +1756,80 @@ impl ScreenHost {
                 is_repeat: false
             }
         );
+        if let Some(world) = self.world.as_mut() {
+            if !self.shell.has_modal() && !self.shell.has_focused_edit() {
+                match world.session.npc_dialog_view() {
+                    Some(ActiveNpcDialogView::Say { selected_index, .. }) => match event {
+                        InputEvent::KeyDown {
+                            code: KeyCode::ArrowUp,
+                            ..
+                        } => {
+                            let _ = world.session.npc_dialog_move_selection(-1);
+                            return ShellResult {
+                                consumed: true,
+                                redraw: true,
+                                ..ShellResult::default()
+                            };
+                        }
+                        InputEvent::KeyDown {
+                            code: KeyCode::ArrowDown,
+                            ..
+                        } => {
+                            let _ = world.session.npc_dialog_move_selection(1);
+                            return ShellResult {
+                                consumed: true,
+                                redraw: true,
+                                ..ShellResult::default()
+                            };
+                        }
+                        _ if is_fresh_enter => {
+                            let _ = world.session.npc_dialog_confirm_option(selected_index);
+                            let _ = close_screen_by_hash(
+                                &mut self.shell,
+                                npc_dialog_panel::LEGACY_NPC_MSG_SEL_HASH,
+                            );
+                            let _ = close_screen_by_hash(
+                                &mut self.shell,
+                                npc_dialog_panel::NPC_MSG_SEL_HASH,
+                            );
+                            return ShellResult {
+                                consumed: true,
+                                redraw: true,
+                                ..ShellResult::default()
+                            };
+                        }
+                        _ => {}
+                    },
+                    Some(ActiveNpcDialogView::Talk { .. }) if is_fresh_enter => {
+                        if world.session.npc_dialog_advance_talk() {
+                            let dialog_view = world.session.npc_dialog_view();
+                            let input_view = world.session.common_input_view().cloned();
+                            npc_dialog_panel::sync_npc_dialog_widgets(
+                                &mut self.shell,
+                                dialog_view.as_ref(),
+                                input_view.as_ref(),
+                                |hash| sprite_exists_in_pak(self.pak_source.as_ref(), hash),
+                            );
+                        } else {
+                            let _ = close_screen_by_hash(
+                                &mut self.shell,
+                                npc_dialog_panel::LEGACY_NPC_TALK_INFO_HASH,
+                            );
+                            let _ = close_screen_by_hash(
+                                &mut self.shell,
+                                npc_dialog_panel::NPC_TALK_INFO_HASH,
+                            );
+                        }
+                        return ShellResult {
+                            consumed: true,
+                            redraw: true,
+                            ..ShellResult::default()
+                        };
+                    }
+                    _ => {}
+                }
+            }
+        }
         if is_fresh_enter {
             if let Some(world) = self.world.as_mut() {
                 let trade_view = world.session.trade_view();
@@ -1755,6 +1856,7 @@ impl ScreenHost {
             }
         }
         let mut result = if let Some(world) = self.world.as_mut() {
+            sync_world_camera_to_local_player(world);
             let mut shell_result = world.controller.handle_input(
                 &mut self.shell,
                 &mut world.session,
@@ -1774,6 +1876,7 @@ impl ScreenHost {
                     action,
                     UiAction::TextCommitted { widget, .. }
                         if protect_edit_ids.contains(&Some(*widget))
+                            || get_string_edit_id == Some(*widget)
                 )
             });
             match world.controller.take_stat_action() {
@@ -2383,6 +2486,68 @@ impl ScreenHost {
                 )
             {
                 result.closed = Some(item_protection::F4_PROTECTION_MODAL_HASH);
+                result.consumed = true;
+                result.redraw = true;
+            }
+            if fresh_escape
+                && !get_string_was_open_with_preedit
+                && (result
+                    .closed
+                    .is_some_and(npc_dialog_panel::is_get_string_hash)
+                    || self
+                        .shell
+                        .screens()
+                        .last()
+                        .is_some_and(|s| npc_dialog_panel::is_get_string_hash(s.hash)))
+            {
+                world.session.cancel_common_input_local();
+                world.last_common_input_prompt = None;
+                let _ =
+                    close_screen_by_hash(&mut self.shell, npc_dialog_panel::LEGACY_GET_STRING_HASH);
+                let _ = close_screen_by_hash(&mut self.shell, npc_dialog_panel::GET_STRING_HASH);
+                result.consumed = true;
+                result.redraw = true;
+            }
+            if fresh_escape
+                && (result.closed.is_some_and(|h| {
+                    npc_dialog_panel::is_npc_msg_sel_hash(h)
+                        || npc_dialog_panel::is_npc_talk_info_hash(h)
+                }) || (!result.consumed
+                    && !self.shell.has_modal()
+                    && !self.shell.has_focused_edit()
+                    && world.session.npc_dialog_view().is_some()))
+            {
+                world.session.close_npc_dialog_local();
+                if close_screen_by_hash(&mut self.shell, npc_dialog_panel::LEGACY_NPC_MSG_SEL_HASH)
+                {
+                    result.closed = Some(npc_dialog_panel::LEGACY_NPC_MSG_SEL_HASH);
+                } else if close_screen_by_hash(&mut self.shell, npc_dialog_panel::NPC_MSG_SEL_HASH)
+                {
+                    result.closed = Some(npc_dialog_panel::NPC_MSG_SEL_HASH);
+                }
+                if close_screen_by_hash(
+                    &mut self.shell,
+                    npc_dialog_panel::LEGACY_NPC_TALK_INFO_HASH,
+                ) {
+                    result.closed = Some(npc_dialog_panel::LEGACY_NPC_TALK_INFO_HASH);
+                } else if close_screen_by_hash(
+                    &mut self.shell,
+                    npc_dialog_panel::NPC_TALK_INFO_HASH,
+                ) {
+                    result.closed = Some(npc_dialog_panel::NPC_TALK_INFO_HASH);
+                }
+                result.consumed = true;
+                result.redraw = true;
+            }
+            if is_fresh_enter
+                && !get_string_was_open_with_preedit
+                && self
+                    .shell
+                    .screens()
+                    .last()
+                    .is_some_and(|s| npc_dialog_panel::is_get_string_hash(s.hash))
+                && submit_get_string_input(&mut self.shell, world)
+            {
                 result.consumed = true;
                 result.redraw = true;
             }
@@ -4190,6 +4355,64 @@ impl ScreenHost {
                             result.redraw = true;
                         }
                     }
+                    if !self.shell.has_modal() {
+                        match world.session.npc_dialog_view() {
+                            Some(ActiveNpcDialogView::Say { options, .. }) => {
+                                if let Some(idx) = npc_dialog_panel::hit_msg_sel_row(
+                                    &self.shell,
+                                    pointer,
+                                    options.len(),
+                                ) {
+                                    let _ = world.session.npc_dialog_confirm_option(idx);
+                                    let _ = close_screen_by_hash(
+                                        &mut self.shell,
+                                        npc_dialog_panel::LEGACY_NPC_MSG_SEL_HASH,
+                                    );
+                                    let _ = close_screen_by_hash(
+                                        &mut self.shell,
+                                        npc_dialog_panel::NPC_MSG_SEL_HASH,
+                                    );
+                                    result.consumed = true;
+                                    result.redraw = true;
+                                }
+                            }
+                            Some(ActiveNpcDialogView::Talk { .. })
+                                if npc_dialog_panel::hit_talk_info_panel(&self.shell, pointer) =>
+                            {
+                                if world.session.npc_dialog_advance_talk() {
+                                    let dialog_view = world.session.npc_dialog_view();
+                                    let input_view = world.session.common_input_view().cloned();
+                                    npc_dialog_panel::sync_npc_dialog_widgets(
+                                        &mut self.shell,
+                                        dialog_view.as_ref(),
+                                        input_view.as_ref(),
+                                        |hash| sprite_exists_in_pak(self.pak_source.as_ref(), hash),
+                                    );
+                                } else {
+                                    let _ = close_screen_by_hash(
+                                        &mut self.shell,
+                                        npc_dialog_panel::LEGACY_NPC_TALK_INFO_HASH,
+                                    );
+                                    let _ = close_screen_by_hash(
+                                        &mut self.shell,
+                                        npc_dialog_panel::NPC_TALK_INFO_HASH,
+                                    );
+                                }
+                                result.consumed = true;
+                                result.redraw = true;
+                            }
+                            _ => {}
+                        }
+                    }
+                    if !result.consumed
+                        && !had_modal
+                        && !self.shell.has_modal()
+                        && !self.shell.is_input_consumed_at(pointer)
+                        && try_click_world_npc(world, pointer)
+                    {
+                        result.consumed = true;
+                        result.redraw = true;
+                    }
                 }
                 InputEvent::MouseUp {
                     button: MouseButton::Left,
@@ -4467,6 +4690,8 @@ impl ScreenHost {
                     | guild::SCRIPT_GUILD_TAB_1
                     | guild::SCRIPT_GUILD_TAB_2
                     | guild::SCRIPT_GUILD_TAB_3
+                    | npc_dialog_panel::SCRIPT_GET_STRING_OK
+                    | npc_dialog_panel::SCRIPT_GET_STRING_CANCEL
             )
         };
         let tokens: Vec<String> = result
@@ -4978,6 +5203,19 @@ impl ScreenHost {
                         result.opened = Some(system_menu_hash);
                     }
                 }
+                npc_dialog_panel::SCRIPT_GET_STRING_OK => {
+                    let _ = submit_get_string_input(&mut self.shell, world);
+                }
+                npc_dialog_panel::SCRIPT_GET_STRING_CANCEL => {
+                    world.session.cancel_common_input_local();
+                    world.last_common_input_prompt = None;
+                    let _ = close_screen_by_hash(
+                        &mut self.shell,
+                        npc_dialog_panel::LEGACY_GET_STRING_HASH,
+                    );
+                    let _ =
+                        close_screen_by_hash(&mut self.shell, npc_dialog_panel::GET_STRING_HASH);
+                }
                 _ => {}
             }
         }
@@ -5397,6 +5635,7 @@ impl ScreenHost {
 
         let trade_connected = self.game_transport.is_connected();
         if let Some(world) = self.world.as_mut() {
+            sync_world_camera_to_local_player(world);
             sync_legacy_f5_route_layout(
                 &mut self.shell,
                 world,
@@ -5418,6 +5657,7 @@ impl ScreenHost {
             sync_stall_panels_inner(&mut self.shell, self.pak_source.as_ref(), world);
             sync_storage_panels_inner(&mut self.shell, self.pak_source.as_ref(), world);
             sync_shop_panels_inner(&mut self.shell, self.pak_source.as_ref(), world);
+            sync_npc_dialog_panels_inner(&mut self.shell, self.pak_source.as_ref(), world, now_ms);
             item_protection::sync_f4_protection_modal(
                 &mut self.shell,
                 &mut world.protect_ui,
@@ -5543,6 +5783,7 @@ impl ScreenHost {
                 s.hash == item_protection::F4_PROTECTION_MODAL_HASH
                     || s.hash == LEGACY_F4_LOCK_OP_HASH
             });
+            let npc_dialog_view = world.session.npc_dialog_view();
             let shell_list = world.controller.draw_list_with_screen_overlay(
                 &self.shell,
                 &world.session,
@@ -5787,6 +6028,14 @@ impl ScreenHost {
                         shop::draw_sell_modal_overlay(screen, part, viewport, &world.shop_ui);
                     } else if shop::is_shop_repair_modal_hash(screen.hash) {
                         shop::draw_repair_modal_overlay(screen, part, viewport, &world.shop_ui);
+                    } else if npc_dialog_panel::is_npc_msg_sel_hash(screen.hash) {
+                        if let Some(view) = npc_dialog_view.as_ref() {
+                            npc_dialog_panel::draw_msg_sel_overlay(screen, part, viewport, view);
+                        }
+                    } else if npc_dialog_panel::is_npc_talk_info_hash(screen.hash) {
+                        npc_dialog_panel::draw_talk_info_overlay(screen, part, viewport);
+                    } else if npc_dialog_panel::is_get_string_hash(screen.hash) {
+                        npc_dialog_panel::draw_get_string_overlay(screen, part, viewport);
                     } else {
                         self.draw_common_screen_overlay(screen, part, viewport);
                     }
@@ -6660,4 +6909,178 @@ fn sync_shop_panels_inner(
     world.shop_ui.prev_is_open = view.is_open;
     world.shop_ui.prev_shop_key = shop_key;
     shop::sync_legacy_shop_widgets(shell, &view, &mut world.shop_ui);
+}
+
+fn submit_get_string_input(shell: &mut DawnUiShell, world: &mut WorldItems) -> bool {
+    let Some((screen_idx, edit_id)) = npc_dialog_panel::get_string_edit_id(shell) else {
+        return false;
+    };
+    let raw_text = shell.screens()[screen_idx].edit_value(edit_id).to_owned();
+    let ok = match world.session.common_input_view() {
+        Some(CommonInputView::StringPrompt { .. }) => {
+            world.session.submit_common_input_string(&raw_text).is_ok()
+        }
+        Some(CommonInputView::NumberPrompt { .. }) => raw_text
+            .trim()
+            .parse::<i32>()
+            .ok()
+            .is_some_and(|val| world.session.submit_common_input_number(val).is_ok()),
+        None => false,
+    };
+    if ok {
+        world.last_common_input_prompt = None;
+        let _ = close_screen_by_hash(shell, npc_dialog_panel::LEGACY_GET_STRING_HASH);
+        let _ = close_screen_by_hash(shell, npc_dialog_panel::GET_STRING_HASH);
+    }
+    ok
+}
+
+fn sync_world_camera_to_local_player(world: &mut WorldItems) {
+    if let Some(local_key) = world.session.sim.world.local_player {
+        if let Some(local) = world.session.sim.world.get(local_key) {
+            let pos = local.mps_pos();
+            world.camera.look_at(pos.x, pos.y, None);
+            world.camera.focus_z = local.map_z;
+        }
+    }
+}
+
+fn try_click_world_npc(world: &mut WorldItems, pointer: PointI) -> bool {
+    sync_world_camera_to_local_player(world);
+    let local_key = world.session.sim.world.local_player;
+    let relation_ctx = RelationContext {
+        viewer_peace: Some(false),
+        target_peace: Some(false),
+        team_shortcut: None,
+    };
+    let mut best: Option<(u32, f32)> = None;
+    for (key, entity) in world.session.sim.world.active_entities() {
+        if Some(key) == local_key
+            || matches!(entity.doing, NpcDoing::Death | NpcDoing::Corpse)
+            || matches!(
+                entity.kind,
+                NpcKind::Player | NpcKind::Monster | NpcKind::MonsterLow
+            )
+        {
+            continue;
+        }
+        let relation =
+            world
+                .session
+                .sim
+                .world
+                .evaluate_relation(local_key, Some(key), &relation_ctx);
+        if matches!(relation, RelationOutcome::Raw(RelationRaw(0x8))) {
+            continue;
+        }
+        let pos = entity.mps_pos();
+        let screen = world
+            .camera
+            .world_to_screen(WorldMpsCoord::new(pos.x, pos.y, entity.map_z));
+        let dx = (pointer.x as f32 - screen.x).abs();
+        let dy = pointer.y as f32 - screen.y;
+        if dx <= 28.0 && (-72.0..=16.0).contains(&dy) {
+            let dist_sq = dx * dx + (dy + 28.0) * (dy + 28.0);
+            if best.is_none_or(|(_, best_d)| dist_sq < best_d) {
+                best = Some((entity.dw_id, dist_sq));
+            }
+        }
+    }
+    let Some((npc_dw_id, _)) = best else {
+        return false;
+    };
+    world.session.request_talk_to_npc(npc_dw_id).is_ok()
+}
+
+fn sync_npc_dialog_panels_inner(
+    shell: &mut DawnUiShell,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    world: &mut WorldItems,
+    now_ms: u32,
+) {
+    let dialog_view = world.session.npc_dialog_view();
+    let input_view = world.session.common_input_view().cloned();
+
+    if matches!(dialog_view, Some(ActiveNpcDialogView::Say { .. })) {
+        let _ = close_screen_by_hash(shell, npc_dialog_panel::LEGACY_NPC_TALK_INFO_HASH);
+        let _ = close_screen_by_hash(shell, npc_dialog_panel::NPC_TALK_INFO_HASH);
+        if !shell
+            .screens()
+            .iter()
+            .any(|s| npc_dialog_panel::is_npc_msg_sel_hash(s.hash))
+        {
+            let _ = open_preferred_world_screen(
+                shell,
+                pak_source,
+                npc_dialog_panel::LEGACY_NPC_MSG_SEL_HASH,
+                npc_dialog_panel::NPC_MSG_SEL_HASH,
+                false,
+            );
+        }
+    } else if matches!(dialog_view, Some(ActiveNpcDialogView::Talk { .. })) {
+        let _ = close_screen_by_hash(shell, npc_dialog_panel::LEGACY_NPC_MSG_SEL_HASH);
+        let _ = close_screen_by_hash(shell, npc_dialog_panel::NPC_MSG_SEL_HASH);
+        if !shell
+            .screens()
+            .iter()
+            .any(|s| npc_dialog_panel::is_npc_talk_info_hash(s.hash))
+        {
+            let _ = open_preferred_world_screen(
+                shell,
+                pak_source,
+                npc_dialog_panel::LEGACY_NPC_TALK_INFO_HASH,
+                npc_dialog_panel::NPC_TALK_INFO_HASH,
+                false,
+            );
+        }
+    } else {
+        let _ = close_screen_by_hash(shell, npc_dialog_panel::LEGACY_NPC_MSG_SEL_HASH);
+        let _ = close_screen_by_hash(shell, npc_dialog_panel::NPC_MSG_SEL_HASH);
+        let _ = close_screen_by_hash(shell, npc_dialog_panel::LEGACY_NPC_TALK_INFO_HASH);
+        let _ = close_screen_by_hash(shell, npc_dialog_panel::NPC_TALK_INFO_HASH);
+    }
+
+    if let Some(view) = input_view.as_ref() {
+        let was_open = shell
+            .screens()
+            .iter()
+            .any(|s| npc_dialog_panel::is_get_string_hash(s.hash));
+        let opened = if !was_open {
+            open_preferred_world_screen(
+                shell,
+                pak_source,
+                npc_dialog_panel::LEGACY_GET_STRING_HASH,
+                npc_dialog_panel::GET_STRING_HASH,
+                true,
+            )
+            .is_some()
+        } else {
+            false
+        };
+        let prompt_changed = opened || world.last_common_input_prompt.as_ref() != Some(view);
+        if prompt_changed {
+            if let Some((idx, id)) = npc_dialog_panel::get_string_edit_id(shell) {
+                let max_len = npc_dialog_panel::get_string_max_len(view);
+                let screen = &mut shell.screens_mut()[idx];
+                if let Some(w) = screen.tree.widget_mut(id) {
+                    w.props
+                        .insert("MaxLen", RawValue::text(max_len.to_string()));
+                }
+                screen.clear_edit(id);
+                let _ = screen.focus_edit(id, now_ms);
+            }
+        }
+        world.last_common_input_prompt = Some(view.clone());
+    } else {
+        let _ = close_screen_by_hash(shell, npc_dialog_panel::LEGACY_GET_STRING_HASH);
+        let _ = close_screen_by_hash(shell, npc_dialog_panel::GET_STRING_HASH);
+        world.last_common_input_prompt = None;
+    }
+
+    npc_dialog_panel::sync_npc_dialog_widgets(
+        shell,
+        dialog_view.as_ref(),
+        input_view.as_ref(),
+        |hash| sprite_exists_in_pak(pak_source, hash),
+    );
 }
