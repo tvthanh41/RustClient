@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use bytes::BytesMut;
 use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
-use jx2_item::ROOM_BAG;
+use jx2_item::{split_copper, ROOM_BAG};
 use jx2_net::build_account_begin;
 use jx2_net::codec::framer::{encode_frame, PacketFramer};
 use jx2_net::transport::{FramedReader, FramedWriter};
@@ -25,10 +25,11 @@ use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
     C2sPlayerBuyCmd, C2sRepairItem, C2sSellItem, ClientPacket, ItemGridCoord, ProtocolDispatcher,
     S2cBagSilverSync, S2cItemRemove, S2cItemSync, S2cOpenSaleSync, S2cOpenStoreBoxSync,
-    S2cSyncWorld, ServerPacket,
+    S2cPlayerShowChat, S2cSyncWorld, ServerPacket,
 };
 use jx2_screens::bishop_session::RealmEntry;
 use jx2_screens::host::{startup_fonts, ScreenHost, WorldBootstrap};
+use jx2_screens::npc_dialog_panel::NPC_MSG_SEL_HASH;
 use jx2_screens::role_select::ROLE_SELECT_HASH;
 use jx2_ui::render::FontMetrics;
 use jx2_ui::widgets::FixedMetrics;
@@ -671,24 +672,24 @@ fn shop_screen_end_to_end_over_loopback_tcp() {
     );
     assert!(!screen_hashes(&h.host).contains(&SHOP_BUY_MODAL_HASH));
 
-    // Feed S2C 0x31 + S2C 0x32/0x02 and verify Bag + Silver update.
+    // Feed S2C 0x31 (damaged item 50/100 for Repair test) + S2C 0x32/0x02 and verify Bag + Silver update.
     let bought_item_id = 0x5555_0001;
-    h.send_s2c_and_wait(
-        &ServerPacket::ItemSync(Box::new(S2cItemSync::new(
-            bought_item_id,
-            1,
-            0,
-            1,
-            1,
-            0,
-            ItemGridCoord::new(ROOM_BAG, 0, 0),
-        ))),
-        |s| {
-            s.inventory()
-                .and_then(|inv| inv.item(bought_item_id))
-                .is_some()
-        },
+    let mut bought_sync = S2cItemSync::new(
+        bought_item_id,
+        1,
+        0,
+        1,
+        1,
+        0,
+        ItemGridCoord::new(ROOM_BAG, 0, 0),
     );
+    bought_sync.cur_durability = 50;
+    bought_sync.max_durability = 100;
+    h.send_s2c_and_wait(&ServerPacket::ItemSync(Box::new(bought_sync)), |s| {
+        s.inventory()
+            .and_then(|inv| inv.item(bought_item_id))
+            .is_some()
+    });
     h.send_s2c_and_wait(
         &ServerPacket::BagSilverSync(S2cBagSilverSync {
             new_bag_silver: 49_760,
@@ -891,4 +892,131 @@ fn shop_screen_end_to_end_over_loopback_tcp() {
     assert!(!transition_hashes.contains(&SHOP_PANEL_HASH));
     assert!(transition_hashes.contains(&STORAGE_PANEL_HASH));
     assert!(transition_hashes.contains(&F4_INVENTORY_HASH));
+}
+
+#[test]
+fn shop_screen_npc_say_handoff_sell_quote_and_undamaged_repair_guard() {
+    let mut h = ConnectedWorldHarness::spawn();
+    let metrics = FixedMetrics { per_char: 8 };
+
+    h.send_s2c_and_wait(&player_normal_sync_packet(101, 50_000, 20_000), |s| {
+        s.sim.world.local_player.is_some()
+    });
+    std::thread::sleep(Duration::from_millis(30));
+    while h.c2s_rx.try_recv().is_ok() {}
+
+    // 1. NPC Say dialog (KUiMsgSel) -> S2C 0x32/0x00 closes NPC dialog and opens KUiShop + F4.
+    h.send_s2c_and_wait(
+        &ServerPacket::PlayerShowChat(S2cPlayerShowChat {
+            msg_type: 1,
+            color: 0x0001_0001,
+            flag1: 0,
+            flag2: 1,
+            reserved: 0,
+            msg: "Welcome!|Open Shop|Leave".to_owned(),
+        }),
+        |s| s.npc_dialog_view().is_some(),
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert!(h
+        .host
+        .world_session_mut()
+        .unwrap()
+        .npc_dialog_view()
+        .is_some());
+    assert!(screen_hashes(&h.host).contains(&NPC_MSG_SEL_HASH));
+
+    h.send_s2c_and_wait(
+        &ServerPacket::OpenSaleSync(S2cOpenSaleSync {
+            shop_id: 0,
+            price_rate: 100,
+        }),
+        |s| s.merchant_shop_view().is_open && s.npc_dialog_view().is_none(),
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    let hashes = screen_hashes(&h.host);
+    assert!(!hashes.contains(&NPC_MSG_SEL_HASH));
+    assert!(hashes.contains(&SHOP_PANEL_HASH));
+    assert!(hashes.contains(&F4_INVENTORY_HASH));
+
+    // 2. Sell modal displays net_copper and tax breakdown when cess_permille > 0.
+    let (equip_key, equip_base) = {
+        let session = h.host.world_session_mut().unwrap();
+        session.set_shop_cess_permille(50);
+        assert_eq!(session.merchant_shop_view().cess_permille, 50);
+        (0u16..170)
+            .filter_map(|shop_id| session.shop_catalog()?.shop_items(shop_id))
+            .flatten()
+            .find_map(|entry| {
+                let key = entry.item_key();
+                if key.genre != 0 {
+                    return None;
+                }
+                let price = session.item_catalog()?.get(key)?.price()?;
+                let price_u32 = u32::try_from(price).ok()?;
+                (price_u32 >= 1000).then_some((key, price_u32))
+            })
+            .expect("catalog must contain a genre=0 item with base_price >= 1000")
+    };
+
+    let undamaged_id = 0x5555_0002;
+    let mut undamaged_sync = S2cItemSync::new(
+        undamaged_id,
+        equip_key.genre,
+        equip_key.detail,
+        equip_key.particular,
+        1,
+        0,
+        ItemGridCoord::new(ROOM_BAG, 0, 0),
+    );
+    undamaged_sync.cur_durability = 100;
+    undamaged_sync.max_durability = 100;
+    h.send_s2c_and_wait(&ServerPacket::ItemSync(Box::new(undamaged_sync)), |s| {
+        s.inventory()
+            .and_then(|inv| inv.item(undamaged_id))
+            .is_some()
+    });
+    let expected_quote =
+        jx2_app::estimate_sell_price(equip_base, 0, false, false, false, 100, 100, 50);
+    assert!(expected_quote.net_copper > 0);
+    assert!(expected_quote.tax_copper > 0);
+    let net_d = split_copper(i32::try_from(expected_quote.net_copper).unwrap());
+    let tax_d = split_copper(i32::try_from(expected_quote.tax_copper).unwrap());
+    let expected_receive_text = format!(
+        "Receive: {}g {}s {}c (Tax: {}g {}s {}c)",
+        net_d.gold, net_d.silver, net_d.copper, tax_d.gold, tax_d.silver, tax_d.copper
+    );
+
+    click_text_button(&mut h.host, "SELL", h.now_ms, &metrics);
+    h.now_ms += 16;
+    click_panel(&mut h.host, 47, 89, h.now_ms, &metrics);
+    h.now_ms += 16;
+    assert!(screen_hashes(&h.host).contains(&SHOP_SELL_MODAL_HASH));
+    let sell_texts = draw_texts(&h.host, h.now_ms, &metrics);
+    assert!(
+        sell_texts.iter().any(|t| t == &expected_receive_text),
+        "sell modal must display exact quote '{expected_receive_text}', got {sell_texts:?}"
+    );
+    press_escape(&mut h.host, h.now_ms, &metrics);
+    h.now_ms += 16;
+
+    // 3. Undamaged item (100/100) in Repair mode rejects before sending C2S 0x26.
+    click_text_button(&mut h.host, "REPAIR", h.now_ms, &metrics);
+    h.now_ms += 16;
+    click_panel(&mut h.host, 47, 89, h.now_ms, &metrics);
+    h.now_ms += 16;
+    assert!(screen_hashes(&h.host).contains(&SHOP_REPAIR_MODAL_HASH));
+    click_text_button(&mut h.host, "CONFIRM REPAIR", h.now_ms, &metrics);
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert!(
+        h.c2s_rx.try_recv().is_err(),
+        "undamaged item must not emit C2S 0x26"
+    );
+    assert!(screen_hashes(&h.host).contains(&SHOP_REPAIR_MODAL_HASH));
+    assert!(draw_texts(&h.host, h.now_ms, &metrics)
+        .iter()
+        .any(|t| t.contains("Item does not need repair")));
 }

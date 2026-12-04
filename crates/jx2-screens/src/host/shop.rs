@@ -9,7 +9,7 @@ use crate::minimap::{
     hide_widget, reparent_unlinked_to_root, set_widget_button, strip_missing_sprites,
 };
 use jx2_app::{
-    MerchantShopView, ShopError, ShopRepairMode, SHOP_MAX_BUY_COUNT, SHOP_MIN_BUY_COUNT,
+    MerchantShopView, SellQuote, ShopError, ShopRepairMode, SHOP_MAX_BUY_COUNT, SHOP_MIN_BUY_COUNT,
 };
 use jx2_item::{split_copper, ItemCatalog, ItemKey};
 use jx2_ui::render::append_solid_box;
@@ -323,7 +323,11 @@ pub(crate) fn sync_legacy_shop_widgets(
                     "TxtPageIndex",
                     &format!("{}/{}", view.active_page + 1, view.page_count.max(1)),
                 );
-                set_text_prop(screen, "TxtCess", &format!("{}%", view.price_rate));
+                set_text_prop(
+                    screen,
+                    "TxtCess",
+                    &format!("{:.1}%", f64::from(view.cess_permille) / 10.0),
+                );
                 set_widget_enabled(screen, "PrePageBtn", view.active_page > 0);
                 set_widget_enabled(
                     screen,
@@ -357,9 +361,11 @@ pub(crate) fn sync_legacy_shop_widgets(
                 if let Some(sell) = ui.pending_sell.as_ref() {
                     set_text_prop(screen, "TxtName", &sell.name);
                     set_text_prop(screen, "EditCount", &sell.stack_count.to_string());
-                    set_text_prop(screen, "TxtGold", "0");
-                    set_text_prop(screen, "TxtSilver", "0");
-                    set_text_prop(screen, "TxtCoin", "0");
+                    let net_i32 = i32::try_from(sell.quote.net_copper).unwrap_or(i32::MAX);
+                    let d = split_copper(net_i32);
+                    set_text_prop(screen, "TxtGold", &d.gold.to_string());
+                    set_text_prop(screen, "TxtSilver", &d.silver.to_string());
+                    set_text_prop(screen, "TxtCoin", &d.copper.to_string());
                 }
             }
             LEGACY_SHOP_REPAIR_MODAL_HASH => {
@@ -396,6 +402,7 @@ pub(crate) struct PendingShopSell {
     pub item_id: u32,
     pub name: String,
     pub stack_count: u16,
+    pub quote: SellQuote,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -483,6 +490,7 @@ pub(crate) fn format_shop_error(err: ShopError) -> String {
         ShopError::InvalidCount => "Buy quantity must be 1..=1000".to_owned(),
         ShopError::ItemNotFound => "Item not found in shop or bag".to_owned(),
         ShopError::ItemNotSellable => "Item must be in Bag to sell".to_owned(),
+        ShopError::ItemNotRepairable => "Item does not need repair".to_owned(),
         ShopError::InvalidLocation => "Invalid repair slot".to_owned(),
         ShopError::CoinCurrencyUnsupported => "Coin items unavailable (U-3)".to_owned(),
         ShopError::InsufficientSilver => "Insufficient bag silver".to_owned(),
@@ -1133,7 +1141,29 @@ pub(crate) fn draw_sell_modal_overlay(
                 item_clip,
             );
         }
-        let (warn_rect, warn_clip) = clipped_rect(root, panel_clip, 14, 60, 292, 18);
+        let (quote_rect, quote_clip) = clipped_rect(root, panel_clip, 14, 58, 292, 18);
+        if !quote_clip.is_empty() {
+            let net_i32 = i32::try_from(sell.quote.net_copper).unwrap_or(i32::MAX);
+            let quote_label = if sell.quote.tax_copper > 0 {
+                let tax_i32 = i32::try_from(sell.quote.tax_copper).unwrap_or(i32::MAX);
+                format!(
+                    "Receive: {} (Tax: {})",
+                    format_copper(net_i32),
+                    format_copper(tax_i32)
+                )
+            } else {
+                format!("Receive: {}", format_copper(net_i32))
+            };
+            push_text(
+                part,
+                screen.root,
+                Arc::from(quote_label.as_str()),
+                [236, 220, 152],
+                quote_rect,
+                quote_clip,
+            );
+        }
+        let (warn_rect, warn_clip) = clipped_rect(root, panel_clip, 14, 76, 292, 18);
         if !warn_clip.is_empty() {
             push_text(
                 part,
@@ -1565,6 +1595,7 @@ mod tests {
             is_open: true,
             shop_id: 1,
             price_rate: 100,
+            cess_permille: 0,
             active_page: 0,
             page_count: 1,
             page_size: 12,
@@ -1641,5 +1672,46 @@ mod tests {
             buy_ui.status_banner.as_deref(),
             Some("Coin items unavailable (U-3)")
         );
+    }
+
+    #[test]
+    fn sync_legacy_shop_widgets_populates_txt_cess_from_cess_permille() {
+        let legacy_shop = parse_layout(
+            b"[Main]\n._WndType=WndWindow\nLeft=0\nTop=0\nWidth=320\nHeight=240\n\
+              \n[TxtPageIndex]\n._WndType=WndText\n._Parent=Main\nLeft=0\nTop=0\nWidth=60\nHeight=16\n\
+              \n[TxtCess]\n._WndType=WndText\n._Parent=Main\nLeft=0\nTop=20\nWidth=60\nHeight=16\n",
+            LEGACY_SHOP_PANEL_HASH,
+        );
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![legacy_shop]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(LEGACY_SHOP_PANEL_HASH));
+
+        let read_txt_cess = |s: &DawnUiShell| -> Option<String> {
+            let screen = s
+                .screens()
+                .iter()
+                .find(|sc| sc.hash == LEGACY_SHOP_PANEL_HASH)?;
+            let id = screen.tree.find("TxtCess")?;
+            match screen.tree.widget(id)?.props.get("$Text") {
+                Some(RawValue::Text(text)) => Some(text.to_string()),
+                _ => None,
+            }
+        };
+
+        let mut ui = ShopUiState::default();
+        let mut view = MerchantShopView {
+            is_open: true,
+            cess_permille: 0,
+            ..MerchantShopView::default()
+        };
+        sync_legacy_shop_widgets(&mut shell, &view, &mut ui);
+        assert_eq!(read_txt_cess(&shell).as_deref(), Some("0.0%"));
+
+        view.cess_permille = 50;
+        sync_legacy_shop_widgets(&mut shell, &view, &mut ui);
+        assert_eq!(read_txt_cess(&shell).as_deref(), Some("5.0%"));
     }
 }

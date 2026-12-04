@@ -1316,6 +1316,16 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
         })
         .map_or(1, std::num::NonZeroU16::get)
         .to_string();
+    let expected_sell_quote = host
+        .world_session_mut()
+        .unwrap()
+        .shop_sell_quote(5001)
+        .expect("sell quote for bag item 5001");
+    let expected_sell_denom =
+        jx2_item::split_copper(i32::try_from(expected_sell_quote.net_copper).unwrap_or(i32::MAX));
+    let expected_gold = expected_sell_denom.gold.to_string();
+    let expected_silver = expected_sell_denom.silver.to_string();
+    let expected_coin = expected_sell_denom.copper.to_string();
     {
         let modal = host
             .shell()
@@ -1339,9 +1349,9 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
         );
         for (field, expected) in [
             ("EditCount", expected_sell_count.as_str()),
-            ("TxtGold", "0"),
-            ("TxtSilver", "0"),
-            ("TxtCoin", "0"),
+            ("TxtGold", expected_gold.as_str()),
+            ("TxtSilver", expected_silver.as_str()),
+            ("TxtCoin", expected_coin.as_str()),
         ] {
             let id = modal.tree.find(field).expect(field);
             assert!(

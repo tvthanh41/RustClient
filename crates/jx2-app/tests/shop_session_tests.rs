@@ -2,7 +2,10 @@ use std::num::NonZeroU16;
 use std::path::Path;
 use std::sync::Arc;
 
-use jx2_app::{scale_shop_silver_price, GameSession, ShopError, ShopRepairMode};
+use jx2_app::{
+    can_repair_item, estimate_sell_price, scale_shop_silver_price, GameSession, SellQuote,
+    ShopError, ShopRepairMode,
+};
 use jx2_item::{
     default_profile_rooms, EquipmentSlot, ItemKey, ShopCatalog, EQUIP_SLOT_COUNT, ROOM_BAG,
     ROOM_EQUIP, ROOM_STORAGE,
@@ -11,8 +14,8 @@ use jx2_nav::{MapRegionRect, ObstacleGrid};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
     C2sPlayerBuyCmd, C2sRepairItem, C2sSellItem, ClientPacket, ItemGridCoord, ProtocolDispatcher,
-    S2cBagSilverSync, S2cItemDurabilitySync, S2cItemRemove, S2cItemSync, S2cSyncWorld,
-    ServerPacket,
+    S2cBagSilverSync, S2cItemDurabilitySync, S2cItemRemove, S2cItemSync, S2cPlayerShowChat,
+    S2cSyncWorld, ServerPacket,
 };
 use jx2_render::{IsometricCamera, RegionCoord, WorldMpsCoord};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
@@ -504,4 +507,226 @@ fn movement_map_change_storage_open_and_local_close_clear_shop_open_state() {
     );
     let pkt = session.shop_sell(8001).expect("sell stackable bag item");
     assert_eq!(pkt.item_id, 8001);
+}
+
+#[test]
+fn estimate_sell_price_and_shop_sell_quote_match_server_formula() {
+    // 1. Damaged silver item with cess_permille = 50 (5.0%):
+    //    scaled = (1000 * 50) / 100 = 500; base_sell = 500 / 2 = 250;
+    //    tax = trunc(0.05 * 250) = 12; net = 238.
+    assert_eq!(
+        estimate_sell_price(1000, 0, false, false, false, 50, 100, 50),
+        SellQuote {
+            gross_copper: 250,
+            tax_copper: 12,
+            net_copper: 238,
+            is_coin_override: false,
+            sellable: true,
+        }
+    );
+
+    // Overflow-safe path (base_price / 5 > max_dur):
+    // base_price = 100_000, max_dur = 100, cur_dur = 37 => (100_000 / 100) * 37 = 37_000;
+    // / 2 = 18_500; cess = 50 => tax = 925; net = 17_575.
+    assert_eq!(
+        estimate_sell_price(100_000, 0, false, false, false, 37, 100, 50),
+        SellQuote {
+            gross_copper: 18_500,
+            tax_copper: 925,
+            net_copper: 17_575,
+            is_coin_override: false,
+            sellable: true,
+        }
+    );
+
+    // full_refund_flag skips `/ 2`, skip_durability_and_half skips durability + `/ 2`, max_dur == 0 yields 0.
+    assert_eq!(
+        estimate_sell_price(1000, 0, false, false, true, 50, 100, 0).gross_copper,
+        500
+    );
+    assert_eq!(
+        estimate_sell_price(1000, 0, false, true, false, 0, 0, 0).gross_copper,
+        1000
+    );
+    assert_eq!(
+        estimate_sell_price(1000, 0, false, false, false, 0, 0, 0).gross_copper,
+        0
+    );
+
+    // 2. Coin-override item bypasses GetBaseSellPrice and has tax = 0.
+    assert_eq!(
+        estimate_sell_price(1000, 25, false, false, false, 10, 100, 50),
+        SellQuote {
+            gross_copper: 25,
+            tax_copper: 0,
+            net_copper: 25,
+            is_coin_override: true,
+            sellable: true,
+        }
+    );
+
+    // 3. Unsellable item (!CanOperate(1)) returns sellable: false and 0s.
+    assert_eq!(
+        estimate_sell_price(1000, 25, true, false, false, 100, 100, 50),
+        SellQuote {
+            gross_copper: 0,
+            tax_copper: 0,
+            net_copper: 0,
+            is_coin_override: false,
+            sellable: false,
+        }
+    );
+
+    // 4. GameSession::shop_sell_quote & set_shop_cess_permille:
+    let mut session = new_configured_session();
+    bind_local_player(&mut session, 1001, "QuoteTester", 50_000);
+    assert_eq!(session.shop_sell_quote(9999), None);
+
+    let (equip_key, equip_base) = (0u16..170)
+        .filter_map(|shop_id| session.shop_catalog()?.shop_items(shop_id))
+        .flatten()
+        .find_map(|entry| {
+            let key = entry.item_key();
+            if key.genre != 0 {
+                return None;
+            }
+            let price = session.item_catalog()?.get(key)?.price()?;
+            let price_u32 = u32::try_from(price).ok()?;
+            (price_u32 >= 1000).then_some((key, price_u32))
+        })
+        .expect("catalog must contain a genre=0 item with base_price >= 1000");
+
+    feed_s2c(
+        &mut session,
+        &item_sync(9001, equip_key, ROOM_BAG, 0, 0, 50, 100),
+    );
+    feed_s2c(
+        &mut session,
+        &item_sync(9002, equip_key, ROOM_EQUIP, 0, 0, 50, 100),
+    );
+    session.set_shop_cess_permille(50);
+    assert_eq!(session.merchant_shop_view().cess_permille, 50);
+    let equip_quote = session
+        .shop_sell_quote(9001)
+        .expect("bag equipment must yield a sell quote");
+    assert!(equip_quote.sellable);
+    assert!(equip_quote.net_copper > 0);
+    assert!(equip_quote.tax_copper > 0);
+    assert_eq!(
+        equip_quote,
+        estimate_sell_price(equip_base, 0, false, false, false, 50, 100, 50)
+    );
+    assert_eq!(
+        session.shop_sell_quote(9002),
+        Some(SellQuote {
+            gross_copper: 0,
+            tax_copper: 0,
+            net_copper: 0,
+            is_coin_override: false,
+            sellable: false,
+        })
+    );
+
+    // 5. Non-equipment (genre != 0) skips durability scaling + `/ 2` and multiplies by stack count.
+    let (stack_key, stack_base) = (0u16..170)
+        .filter_map(|shop_id| session.shop_catalog()?.shop_items(shop_id))
+        .flatten()
+        .filter_map(|entry| {
+            let key = entry.item_key();
+            if key.genre == 0 {
+                return None;
+            }
+            let tpl = session.item_catalog()?.get(key)?;
+            let price_u32 = u32::try_from(tpl.price()?).ok()?;
+            let fits_stack = tpl.stack_cap().is_none_or(|cap| cap >= 3);
+            (price_u32 >= 20 && fits_stack).then_some((key, price_u32))
+        })
+        .max_by_key(|&(_, price)| price)
+        .expect("catalog must contain a genre!=0 stackable item with base_price >= 20");
+
+    let stack_count: u16 = 3;
+    feed_s2c(
+        &mut session,
+        &item_sync(9003, stack_key, ROOM_BAG, 1, 0, stack_count, 999),
+    );
+    let per_unit = estimate_sell_price(stack_base, 0, false, true, false, stack_count, 999, 50);
+    let stack_quote = session
+        .shop_sell_quote(9003)
+        .expect("stackable bag item must yield a sell quote");
+    assert!(stack_quote.sellable);
+    assert!(stack_quote.net_copper > 0);
+    assert!(stack_quote.tax_copper > 0);
+    assert_eq!(
+        stack_quote,
+        SellQuote {
+            gross_copper: per_unit.gross_copper.saturating_mul(u32::from(stack_count)),
+            tax_copper: per_unit.tax_copper.saturating_mul(u32::from(stack_count)),
+            net_copper: per_unit.net_copper.saturating_mul(u32::from(stack_count)),
+            is_coin_override: false,
+            sellable: true,
+        }
+    );
+}
+
+#[test]
+fn npc_say_open_sale_handoff_closes_npc_dialog_locally_and_repair_rejects_undamaged() {
+    let mut session = new_configured_session();
+    bind_local_player(&mut session, 1001, "HandoffTester", 50_000);
+
+    // 1. Open NPC Say dialog, select option 0 (emits C2S 0x55/0x01), then receive S2C 0x32/0x00.
+    let say_pkt = S2cPlayerShowChat {
+        msg_type: 1,
+        color: 7,
+        flag1: 0,
+        flag2: 1,
+        reserved: 0,
+        msg: "Welcome!|Open Shop|Leave".to_owned(),
+    };
+    feed_s2c(&mut session, &ServerPacket::PlayerShowChat(say_pkt));
+    assert!(session.npc_dialog_view().is_some());
+
+    let reply_pkt = session
+        .npc_dialog_confirm_option(0)
+        .expect("option 0 must emit C2S 0x55/0x01");
+    assert!(matches!(reply_pkt, ClientPacket::Notify(_)));
+    let _ = session.drain_outbound_packets();
+
+    feed_raw_s2c(&mut session, &raw_open_sale_sync(0, 100));
+    assert!(session.npc_dialog_view().is_none());
+    assert!(session.merchant_shop_view().is_open);
+
+    // Also verify S2C 0x32/0x00 closes an actively open Say dialog locally.
+    let say_pkt2 = S2cPlayerShowChat {
+        msg_type: 1,
+        color: 7,
+        flag1: 0,
+        flag2: 1,
+        reserved: 0,
+        msg: "Welcome again!|Open Shop|Leave".to_owned(),
+    };
+    feed_s2c(&mut session, &ServerPacket::PlayerShowChat(say_pkt2));
+    assert!(session.npc_dialog_view().is_some());
+    feed_raw_s2c(&mut session, &raw_open_sale_sync(0, 100));
+    assert!(session.npc_dialog_view().is_none());
+    assert!(session.merchant_shop_view().is_open);
+
+    // 2. can_repair_item + GameSession::shop_repair reject undamaged items before sending C2S 0x26.
+    assert!(can_repair_item(50, 100));
+    assert!(!can_repair_item(100, 100));
+    assert!(!can_repair_item(0, 0));
+
+    let equip_key = ItemKey {
+        genre: 0,
+        detail: 0,
+        particular: 1,
+    };
+    feed_s2c(
+        &mut session,
+        &item_sync(9101, equip_key, ROOM_BAG, 0, 0, 100, 100),
+    );
+    assert_eq!(
+        session.shop_repair(ROOM_BAG, 0, 0, ShopRepairMode::Normal),
+        Err(ShopError::ItemNotRepairable)
+    );
+    assert!(session.drain_outbound_packets().is_empty());
 }

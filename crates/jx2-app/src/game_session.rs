@@ -48,7 +48,10 @@ use crate::npc_dialog::{
     is_within_npc_talk_range, ActiveNpcDialogView, CommonInputView, CountDownDialogView,
     NpcDialogState,
 };
-use crate::shop::{MerchantShopState, MerchantShopView, ShopError, ShopRepairMode};
+use crate::shop::{
+    can_repair_item, estimate_sell_price, MerchantShopState, MerchantShopView, SellQuote,
+    ShopError, ShopRepairMode,
+};
 use crate::stall::{
     BuyerStallState, BuyerStallView, SellerStallState, SellerStallView, StallError,
 };
@@ -1035,6 +1038,61 @@ impl GameSession {
         self.shop.set_page_size(page_size)
     }
 
+    /// Sets the active shop tax rate (`TxtCess`) in permille (e.g. `50` = `5.0%`).
+    pub fn set_shop_cess_permille(&mut self, cess_permille: u16) {
+        self.shop.set_cess_permille(cess_permille);
+    }
+
+    /// Estimates the silver payout and tax breakdown for selling bag item `item_id`.
+    #[must_use]
+    pub fn shop_sell_quote(&self, item_id: u32) -> Option<SellQuote> {
+        let session = self.items.as_ref()?;
+        let placed = session.inventory.item(item_id)?;
+        if placed.location.room != ROOM_BAG {
+            return Some(SellQuote {
+                gross_copper: 0,
+                tax_copper: 0,
+                net_copper: 0,
+                is_coin_override: false,
+                sellable: false,
+            });
+        }
+        let base_price = self
+            .item_catalog()
+            .and_then(|cat| cat.get(placed.item.key))
+            .and_then(|tpl| tpl.price())
+            .map_or(0, |p| u32::try_from(p.max(0)).unwrap_or(0));
+        let (cur_dur, max_dur) = placed.item.details.as_ref().map_or((0, 0), |d| {
+            (
+                u16::from_le_bytes([d.fields[0x1c], d.fields[0x1d]]),
+                u16::from_le_bytes([d.fields[0x1a], d.fields[0x1b]]),
+            )
+        });
+        let skip_durability_and_half = placed.item.key.genre != 0;
+        let mut quote = estimate_sell_price(
+            base_price,
+            0,
+            false,
+            skip_durability_and_half,
+            false,
+            cur_dur,
+            max_dur,
+            self.shop.cess_permille(),
+        );
+        if skip_durability_and_half {
+            let stack_count = u32::from(
+                placed
+                    .item
+                    .quantity()
+                    .map_or_else(|| cur_dur.max(1), NonZeroU16::get),
+            );
+            quote.gross_copper = quote.gross_copper.saturating_mul(stack_count);
+            quote.tax_copper = quote.tax_copper.saturating_mul(stack_count);
+            quote.net_copper = quote.net_copper.saturating_mul(stack_count);
+        }
+        Some(quote)
+    }
+
     /// Buys `count` (`1..=1000`) of shop slot `buy_idx` (`C2S 0x27`), enforcing `is_open`, `U-3` `coin == 0`, and scaled silver pre-check.
     pub fn shop_buy(&mut self, buy_idx: u8, count: u16) -> Result<C2sPlayerBuyCmd, ShopError> {
         if self.local_player_dw_id().is_none() {
@@ -1091,8 +1149,19 @@ impl GameSession {
             return Err(ShopError::InvalidLocation);
         }
         let idx = usize::from(y) * usize::from(view.width) + usize::from(x);
-        if !view.cells.get(idx).is_some_and(Option::is_some) {
-            return Err(ShopError::ItemNotFound);
+        let placed = view
+            .cells
+            .get(idx)
+            .and_then(|cell| cell.as_ref())
+            .ok_or(ShopError::ItemNotFound)?;
+        let (cur_dur, max_dur) = placed.item.details.as_ref().map_or((0, 0), |d| {
+            (
+                u16::from_le_bytes([d.fields[0x1c], d.fields[0x1d]]),
+                u16::from_le_bytes([d.fields[0x1a], d.fields[0x1b]]),
+            )
+        });
+        if !can_repair_item(cur_dur, max_dur) {
+            return Err(ShopError::ItemNotRepairable);
         }
         self.outbound_packets.push(ClientPacket::RepairItem(pkt));
         Ok(pkt)
@@ -2112,6 +2181,7 @@ impl GameSession {
                     .as_ref()
                     .is_none_or(|catalog| usize::from(p.shop_id) < catalog.shop_count());
                 if valid_shop {
+                    self.close_npc_dialog_local();
                     self.storage.close_local();
                     self.shop.on_open_sale(p.shop_id, p.price_rate);
                 }

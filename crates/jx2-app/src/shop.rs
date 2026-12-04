@@ -20,6 +20,83 @@ pub fn scale_shop_silver_price(base_price_copper: u32, price_rate: u16) -> u32 {
     u32::try_from(scaled).unwrap_or(u32::MAX)
 }
 
+/// Estimated silver payout and tax breakdown for selling one bag item (`SO2GameSvrD 0x0074f180`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SellQuote {
+    pub gross_copper: u32,
+    pub tax_copper: u32,
+    pub net_copper: u32,
+    pub is_coin_override: bool,
+    pub sellable: bool,
+}
+
+/// Estimates sell payout and `TxtCess` permille tax (`SO2GameSvrD 0x0074dda2` + `0x0074f180` + `0x006fda1c`).
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn estimate_sell_price(
+    base_price: u32,
+    coin_override: u32,
+    unsellable: bool,
+    skip_durability_and_half: bool,
+    full_refund_flag: bool,
+    cur_dur: u16,
+    max_dur: u16,
+    cess_permille: u16,
+) -> SellQuote {
+    if unsellable {
+        return SellQuote {
+            gross_copper: 0,
+            tax_copper: 0,
+            net_copper: 0,
+            is_coin_override: false,
+            sellable: false,
+        };
+    }
+    if coin_override > 0 {
+        return SellQuote {
+            gross_copper: coin_override,
+            tax_copper: 0,
+            net_copper: coin_override,
+            is_coin_override: true,
+            sellable: true,
+        };
+    }
+    let base_sell = if skip_durability_and_half {
+        base_price
+    } else if max_dur == 0 {
+        0
+    } else {
+        let max_d = u32::from(max_dur);
+        let cur_d = u32::from(cur_dur);
+        let scaled = if base_price / 5 > max_d {
+            (base_price / max_d).saturating_mul(cur_d)
+        } else {
+            u32::try_from((u64::from(base_price) * u64::from(cur_d)) / u64::from(max_d))
+                .unwrap_or(u32::MAX)
+        };
+        if full_refund_flag {
+            scaled
+        } else {
+            scaled / 2
+        }
+    };
+    let tax_copper = ((f64::from(cess_permille) / 1000.0) * f64::from(base_sell)).trunc() as u32;
+    let net_copper = base_sell.saturating_sub(tax_copper);
+    SellQuote {
+        gross_copper: base_sell,
+        tax_copper,
+        net_copper,
+        is_coin_override: false,
+        sellable: true,
+    }
+}
+
+/// Returns `true` when an item has positive max durability and is damaged (`0x004de98e`).
+#[must_use]
+pub const fn can_repair_item(cur_dur: u16, max_dur: u16) -> bool {
+    max_dur > 0 && cur_dur < max_dur
+}
+
 /// Repair modes mapped to `C2S 0x26` subcommands `0x0c / 0x10 / 0x11 / 0x12` (`SO2GameSvrD 0x0066556d`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShopRepairMode {
@@ -60,6 +137,8 @@ pub enum ShopError {
     ItemNotFound,
     #[error("item must be in Bag (room 2) to sell")]
     ItemNotSellable,
+    #[error("item is undamaged or cannot be repaired")]
+    ItemNotRepairable,
     #[error("invalid repair room or coordinate")]
     InvalidLocation,
     #[error("coin-currency shop items are guarded until coin item (g,d,p) is resolved (U-3)")]
@@ -128,6 +207,7 @@ pub struct MerchantShopView {
     pub is_open: bool,
     pub shop_id: u16,
     pub price_rate: u16,
+    pub cess_permille: u16,
     pub active_page: usize,
     pub page_count: usize,
     pub page_size: usize,
@@ -142,6 +222,7 @@ impl Default for MerchantShopView {
             is_open: false,
             shop_id: 0,
             price_rate: SHOP_DEFAULT_PRICE_RATE,
+            cess_permille: 0,
             active_page: 0,
             page_count: 0,
             page_size: SHOP_DEFAULT_PAGE_SIZE,
@@ -165,6 +246,7 @@ pub struct MerchantShopState {
     is_open: bool,
     shop_id: u16,
     price_rate: u16,
+    cess_permille: u16,
     active_page: usize,
     page_size: usize,
 }
@@ -175,6 +257,7 @@ impl Default for MerchantShopState {
             is_open: false,
             shop_id: 0,
             price_rate: SHOP_DEFAULT_PRICE_RATE,
+            cess_permille: 0,
             active_page: 0,
             page_size: SHOP_DEFAULT_PAGE_SIZE,
         }
@@ -195,6 +278,15 @@ impl MerchantShopState {
     #[must_use]
     pub const fn price_rate(&self) -> u16 {
         self.price_rate
+    }
+
+    #[must_use]
+    pub const fn cess_permille(&self) -> u16 {
+        self.cess_permille
+    }
+
+    pub fn set_cess_permille(&mut self, cess_permille: u16) {
+        self.cess_permille = cess_permille;
     }
 
     #[must_use]
@@ -296,6 +388,7 @@ impl MerchantShopState {
                 is_open: false,
                 shop_id: self.shop_id,
                 price_rate: self.price_rate,
+                cess_permille: self.cess_permille,
                 active_page: 0,
                 page_count: 0,
                 page_size: self.page_size,
@@ -335,6 +428,7 @@ impl MerchantShopState {
             is_open: true,
             shop_id: self.shop_id,
             price_rate: self.price_rate,
+            cess_permille: self.cess_permille,
             active_page,
             page_count,
             page_size: self.page_size,

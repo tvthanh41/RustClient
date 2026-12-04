@@ -1611,6 +1611,27 @@ impl ScreenHost {
                                 .unwrap_or_else(|| format!("#{}", placed.item.id));
                             match world.shop_ui.mode {
                                 shop::ShopMode::Sell => {
+                                    let quote = world
+                                        .session
+                                        .shop_sell_quote(placed.item.id)
+                                        .unwrap_or(jx2_app::SellQuote {
+                                            gross_copper: 0,
+                                            tax_copper: 0,
+                                            net_copper: 0,
+                                            is_coin_override: false,
+                                            sellable: false,
+                                        });
+                                    if !quote.sellable {
+                                        world.shop_ui.status_banner = Some(
+                                            shop::format_shop_error(ShopError::ItemNotSellable),
+                                        );
+                                        return ShellResult {
+                                            consumed: true,
+                                            redraw: true,
+                                            ..ShellResult::default()
+                                        };
+                                    }
+                                    world.shop_ui.status_banner = None;
                                     world.shop_ui.pending_sell = Some(shop::PendingShopSell {
                                         item_id: placed.item.id,
                                         name,
@@ -1618,6 +1639,7 @@ impl ScreenHost {
                                             .item
                                             .quantity()
                                             .map_or(1, std::num::NonZeroU16::get),
+                                        quote,
                                     });
                                     world.shop_ui.modal_status_banner = None;
                                     let _ = open_preferred_world_screen(
@@ -3861,6 +3883,8 @@ impl ScreenHost {
                                         if let Some(sell) = world.shop_ui.pending_sell.clone() {
                                             let res = if !self.game_transport.is_connected() {
                                                 Err(ShopError::Disconnected)
+                                            } else if !sell.quote.sellable {
+                                                Err(ShopError::ItemNotSellable)
                                             } else {
                                                 world.session.shop_sell(sell.item_id).map(|_| ())
                                             };
