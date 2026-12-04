@@ -43,7 +43,7 @@ Before running any sub-task, run the following startup sequence:
    - Immediately `swarm(action="kill", name=...)` as soon as the worker's reply is processed.
 3. **MCP Polling & Approval Hygiene (`gemini-web-bridge`):**
    - Always submit with `wait: false`, `strict_model: true`, and `close_tab_on_complete: true` (to avoid leaving stale Chrome tabs open).
-   - Poll `get_task_status(task_id=..., since_revision=..., wait_ms=25000)`, updating `since_revision` to `next_revision` after each poll until `status` is `"completed"` or `"failed"`.
+   - Poll `get_task_status(task_id=..., since_revision=..., wait_ms=30000)`, updating `since_revision` to `next_revision` after each poll until `status` is `"completed"` or `"failed"`.
    - If `phase` becomes `"awaiting_approval"`, **pause polling**, show `pending_approval` to the user, and ask before calling `respond_to_approval`.
    - If `status` is `"failed"`, report `error` / `error_code` to the user and **STOP** (do not silently mark complete).
 
@@ -106,8 +106,8 @@ For each pending sub-task `<n>`, execute the following state machine:
 ### Step 3: Code Review (`swarm` `Neon - High`)
 - **Trigger:** MCP executor (or fix task) returns `STATUS: COMPLETED`. Track review iteration `<i>` starting at `1`.
 - **Action:** Spawn `swarm(action="add", name="review-<n>-<i>", model=<Neon - High>, workspace="inherit", brief=...)`.
-- **Brief Payload:** Sub-task acceptance criteria, `MODIFIED_FILES` from the executor, `VERIFICATION` output, and pointer to `docs/03_REVIEW_PROCESS.md` & `docs/ENGINEERING_QUALITY_GATE.md` (if present in the repo).
-- **Instruction to Reviewer:** Read-only (do **not** modify source files). Inspect `git diff` and the modified files for bugs, edge cases, missing callers/wiring, and adherence to acceptance criteria. Reply to `@coordinator` with strictly `STATUS: APPROVED` or `STATUS: CHANGES_REQUESTED`. When returning `STATUS: CHANGES_REQUESTED`, include `MAX_SEVERITY: CRITICAL | HIGH | MEDIUM | LOW` and an itemized list of issues/bugs with each item tagged by severity (`[CRITICAL]`, `[HIGH]`, `[MEDIUM]`, or `[LOW]`).
+- **Brief Payload:** `<task_file_path>`, sub-task acceptance criteria, `MODIFIED_FILES` from the executor, `VERIFICATION` output, and pointer to `docs/03_REVIEW_PROCESS.md` & `docs/ENGINEERING_QUALITY_GATE.md` (if present in the repo).
+- **Instruction to Reviewer:** Read-only (do **not** modify source files). Inspect `git diff` and the modified files for bugs, edge cases, missing callers/wiring, and adherence to acceptance criteria. Also confirm the `Log` section of the task doc (`<task_file_path>`) is updated and accurate. Reply to `@coordinator` with strictly `STATUS: APPROVED` or `STATUS: CHANGES_REQUESTED`. When returning `STATUS: CHANGES_REQUESTED`, include `MAX_SEVERITY: CRITICAL | HIGH | MEDIUM | LOW` and an itemized list of issues/bugs with each item tagged by severity (`[CRITICAL]`, `[HIGH]`, `[MEDIUM]`, or `[LOW]`).
 - **Cleanup:** Once the verdict is received, call `swarm(action="kill", name="review-<n>-<i>")`.
 
 ### Step 4: Bug Fix Loop (MCP Executor <-> `swarm` `Neon - High` reviewer)
