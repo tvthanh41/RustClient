@@ -3684,6 +3684,10 @@ impl GameSession {
                 ClientPacket::PlayerBuyCmd(_)
                     | ClientPacket::SellItem(_)
                     | ClientPacket::RepairItem(_)
+                    | ClientPacket::Notify(C2sNotifyEnvelope::Big(C2sNotifyBig {
+                        sub_opcode: C2sNotifyBig::SUB_EQUIP_SHOP_EXCHANGE,
+                        ..
+                    }))
             )
         });
     }

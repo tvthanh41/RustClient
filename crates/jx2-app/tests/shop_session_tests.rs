@@ -13,9 +13,9 @@ use jx2_item::{
 use jx2_nav::{MapRegionRect, ObstacleGrid};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
-    C2sPlayerBuyCmd, C2sRepairItem, C2sSellItem, ClientPacket, ItemGridCoord, ProtocolDispatcher,
-    S2cBagSilverSync, S2cItemDurabilitySync, S2cItemRemove, S2cItemSync, S2cPlayerShowChat,
-    S2cSyncWorld, ServerPacket,
+    C2sNotifyBig, C2sNotifyEnvelope, C2sPlayerBuyCmd, C2sRepairItem, C2sSellItem, ClientPacket,
+    ItemGridCoord, ProtocolDispatcher, S2cBagSilverSync, S2cDoScript, S2cItemDurabilitySync,
+    S2cItemRemove, S2cItemSessionReset, S2cItemSync, S2cPlayerShowChat, S2cSyncWorld, ServerPacket,
 };
 use jx2_render::{IsometricCamera, RegionCoord, WorldMpsCoord};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
@@ -729,4 +729,119 @@ fn npc_say_open_sale_handoff_closes_npc_dialog_locally_and_repair_rejects_undama
         Err(ShopError::ItemNotRepairable)
     );
     assert!(session.drain_outbound_packets().is_empty());
+}
+
+#[test]
+fn sync_world_and_role_switch_purge_queued_equip_shop_exchange_packets() {
+    let mut session = new_configured_session();
+    bind_local_player(&mut session, 1001, "EquipShopTester", 50_000);
+
+    let queue_say_and_equip_exchange = |session: &mut GameSession| {
+        let say_pkt = S2cPlayerShowChat {
+            msg_type: 1,
+            color: 7,
+            flag1: 0,
+            flag2: 1,
+            reserved: 0,
+            msg: "Token Merchant|Open|Leave".to_owned(),
+        };
+        feed_s2c(session, &ServerPacket::PlayerShowChat(say_pkt));
+        let say_reply = session
+            .npc_dialog_confirm_option(0)
+            .expect("NPC Say option 0 must queue C2S 0x55/0x01");
+        assert!(matches!(
+            say_reply,
+            ClientPacket::Notify(C2sNotifyEnvelope::Big(C2sNotifyBig {
+                sub_opcode: 0x01,
+                ..
+            }))
+        ));
+
+        feed_s2c(
+            session,
+            &ServerPacket::DoScript(S2cDoScript::new("Open([[EquipShop]], 3, [[Shop]]);")),
+        );
+        let view = session.equip_shop_view();
+        assert!(view.is_open);
+        assert_eq!(view.shop_id, 3);
+        let first_good = view
+            .all_goods
+            .first()
+            .expect("equip shop 3 must have at least one good");
+        let first_ex = first_good
+            .exchanges
+            .first()
+            .expect("first good must have at least one exchange mode");
+        session
+            .equip_shop_exchange(first_good.good_id, first_ex.exchange_id, 1)
+            .expect("equip_shop_exchange must queue C2S 0x55/0x03");
+    };
+
+    let assert_purged_only_equip_shop = |outbound: &[ClientPacket]| {
+        let has_equip_exchange = outbound.iter().any(|pkt| {
+            matches!(
+                pkt,
+                ClientPacket::Notify(C2sNotifyEnvelope::Big(C2sNotifyBig {
+                    sub_opcode: C2sNotifyBig::SUB_EQUIP_SHOP_EXCHANGE,
+                    ..
+                }))
+            )
+        });
+        assert!(
+            !has_equip_exchange,
+            "queued C2S 0x55/0x03 packet must be purged: {outbound:?}"
+        );
+        let has_say_reply = outbound.iter().any(|pkt| {
+            matches!(
+                pkt,
+                ClientPacket::Notify(C2sNotifyEnvelope::Big(C2sNotifyBig {
+                    sub_opcode: 0x01,
+                    ..
+                }))
+            )
+        });
+        assert!(
+            has_say_reply,
+            "unrelated C2S 0x55/0x01 Say reply must be preserved: {outbound:?}"
+        );
+    };
+
+    // 1. SyncWorld (S2C 0x22) closes KUiEquipShop and purges C2S 0x55/0x03 while preserving 0x55/0x01.
+    queue_say_and_equip_exchange(&mut session);
+    let center = RegionCoord::new(3, 3);
+    feed_s2c(
+        &mut session,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 2,
+            region_id: center.region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    assert!(!session.equip_shop_view().is_open);
+    let after_sync_world = session.drain_outbound_packets();
+    assert_purged_only_equip_shop(&after_sync_world);
+
+    // 2. Re-bind player 1001 after SyncWorld, then role switch (PlayerNormalSync with new player_id)
+    //    closes KUiEquipShop and purges C2S 0x55/0x03 while preserving C2S 0x55/0x01.
+    feed_s2c(
+        &mut session,
+        &player_normal_packet(1001, "EquipShopTester", 50_000),
+    );
+    let _ = session.drain_outbound_packets();
+    queue_say_and_equip_exchange(&mut session);
+    feed_s2c(&mut session, &player_normal_packet(1002, "AltRole", 25_000));
+    assert!(!session.equip_shop_view().is_open);
+    let after_role_switch = session.drain_outbound_packets();
+    assert_purged_only_equip_shop(&after_role_switch);
+
+    // 3. ItemSessionReset (S2C 0x32/0x20) closes KUiEquipShop and purges C2S 0x55/0x03 while preserving 0x55/0x01.
+    queue_say_and_equip_exchange(&mut session);
+    feed_s2c(
+        &mut session,
+        &ServerPacket::ItemSessionReset(S2cItemSessionReset { raw_value: 0 }),
+    );
+    assert!(!session.equip_shop_view().is_open);
+    let after_item_reset = session.drain_outbound_packets();
+    assert_purged_only_equip_shop(&after_item_reset);
 }
