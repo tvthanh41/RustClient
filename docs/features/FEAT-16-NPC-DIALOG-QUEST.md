@@ -24,4 +24,4 @@ Build directly on FEAT-15's shipped `KUiShop`, `KUiStoreBox`, `KUiTaskNote`, and
 
 ## Implementation plan
 
-The [FEAT-16 task index](../tasks/FEAT-16/INDEX.md) lists all 17 tasks (5 completed RE contracts and 12 sequenced implementation tasks for `Hydrogen` and `Neon`), dependencies, and verification gates.
+The [FEAT-16 task index](../tasks/FEAT-16/INDEX.md) lists all FEAT-16 tasks (RE contracts, sequenced implementation slices, and review remediations), dependencies, and verification gates.
