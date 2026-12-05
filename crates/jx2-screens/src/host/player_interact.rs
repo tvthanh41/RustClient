@@ -6,7 +6,7 @@ use jx2_social::{PartyActionRequest, PartyRoleState};
 use jx2_ui::render::append_solid_box;
 use jx2_ui::{DrawItem, DrawList, PointI, RectI, SpriteKey, UiQuad, UiTextCmd, WidgetId};
 use jx2_world::{
-    build_overhead_with_offset, EntityVisibility, NpcDoing, NpcKind, VisibilityOutcome, WorldState,
+    build_overhead_with_offset, EntityVisibility, NpcDoing, NpcKind, VisibilityOutcome,
 };
 
 pub const PLAYER_SOCIAL_MENU_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 10);
@@ -103,10 +103,11 @@ pub(crate) fn pick_world_stall_banner(
 /// Picks a live, visible, non-local `NpcKind::Player` using a `24x56` px body hit rect (`0x00676760`).
 #[must_use]
 pub(crate) fn pick_world_other_player(
-    world: &WorldState,
+    session: &GameSession,
     camera: &IsometricCamera,
     cursor: PointI,
 ) -> Option<(u32, String, bool)> {
+    let world = &session.sim.world;
     let local_key = world.local_player;
     let mut best: Option<(u32, String, bool, i64)> = None;
     for (key, entity) in world.active_entities() {
@@ -123,7 +124,22 @@ pub(crate) fn pick_world_other_player(
             continue;
         }
         let pos = entity.mps_pos();
-        let screen = camera.world_to_screen(WorldMpsCoord::new(pos.x, pos.y, entity.map_z));
+        let offset = session.reconciler.offset(entity.dw_id);
+        let dx = if offset.0.is_finite() {
+            offset.0.round() as i32
+        } else {
+            0
+        };
+        let dy = if offset.1.is_finite() {
+            offset.1.round() as i32
+        } else {
+            0
+        };
+        let screen = camera.world_to_screen(WorldMpsCoord::new(
+            pos.x.saturating_add(dx),
+            pos.y.saturating_add(dy),
+            entity.map_z,
+        ));
         let cx = screen.x.round() as i32;
         let cy = screen.y.round() as i32;
         let rect = RectI::new(

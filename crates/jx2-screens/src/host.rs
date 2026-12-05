@@ -5153,7 +5153,7 @@ impl ScreenHost {
                     {
                         sync_world_camera_to_local_player(world);
                         let stalling_body = player_interact::pick_world_other_player(
-                            &world.session.sim.world,
+                            &world.session,
                             &world.camera,
                             pointer,
                         )
@@ -5187,7 +5187,7 @@ impl ScreenHost {
                         sync_world_camera_to_local_player(world);
                         if let Some((target_dw_id, target_name, can_inspect_stall)) =
                             player_interact::pick_world_other_player(
-                                &world.session.sim.world,
+                                &world.session,
                                 &world.camera,
                                 pointer,
                             )
@@ -6748,16 +6748,12 @@ impl ScreenHost {
                         );
                     } else if screen.hash == party::LEGACY_PARTY_HUD_HASH {
                         if !hide_party_hud {
-                            let hover_cursor = (!self.shell.has_modal()
-                                && !self.shell.is_input_consumed_at(self.last_cursor))
-                            .then_some(self.last_cursor);
                             party::draw_legacy_party_hud_overlay(
                                 screen,
                                 part,
                                 viewport,
                                 &party_hud_members,
                                 local_dw_id,
-                                hover_cursor,
                             );
                         }
                     } else if party::is_party_panel_hash(screen.hash) {
@@ -6920,6 +6916,16 @@ impl ScreenHost {
                 },
             );
             list.extend(shell_list);
+            if !hide_party_hud {
+                party::draw_party_hud_tooltip_overlay(
+                    &self.shell,
+                    &mut list,
+                    viewport,
+                    &party_hud_members,
+                    local_dw_id,
+                    self.last_cursor,
+                );
+            }
             if let Some(news) = world.session.news_marquee_view() {
                 chat::draw_news_marquee(&mut list, viewport, &news);
             }

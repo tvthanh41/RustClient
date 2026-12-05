@@ -12,8 +12,8 @@ use jx2_screens::host::{
 };
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{
-    parse_layout, DawnUiShell, DrawList, LayoutLoader, RectI, SpriteKey, UiQuad, UiTextCmd,
-    WidgetFlags,
+    parse_layout, DawnUiShell, DrawItem, DrawList, LayoutLoader, RectI, SpriteKey, UiQuad,
+    UiTextCmd, WidgetFlags, WidgetId,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{EntityKey, NpcKind, RegionCoord, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
@@ -590,4 +590,175 @@ fn party_hud_hover_tooltip_left_click_whisper_and_ctrl_click_select() {
         .unwrap()
         .drain_outbound_packets()
         .is_empty());
+}
+
+fn item_widget(item: &DrawItem) -> WidgetId {
+    match item {
+        DrawItem::Quad(q) => q.widget,
+        DrawItem::Text(t) => t.widget,
+    }
+}
+
+#[test]
+fn party_hud_tooltip_draws_topmost_after_later_panels() {
+    let vfs = item_vfs();
+    let mut host = host_with_party_hud(&vfs);
+    let metrics = FixedMetrics { per_char: 8 };
+    bind_local_player(&mut host, 1001, "LocalSelf");
+
+    let _leader_key = spawn_aoi_player(&mut host, 1003, "LeaderName", 75);
+    feed_party_snapshot(
+        &mut host,
+        1003,
+        &[
+            (1001, true, 2, "LocalSelf"),
+            (1002, true, 8, "MemberTwo"),
+            (1003, true, 14, "LeaderName"),
+        ],
+    );
+    host.tick(16);
+
+    // Open Chat after LEGACY_PARTY_HUD_HASH so a non-modal panel appears later in shell.screens().
+    let enter_res = host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::Enter,
+            is_repeat: false,
+        },
+        18,
+        &metrics,
+    );
+    assert!(enter_res.consumed);
+    let chat_widget_ids: Vec<WidgetId> = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == CHAT_PANEL_HASH || s.hash == LEGACY_CHAT_PANEL_HASH)
+        .expect("Chat panel must be open after LEGACY_PARTY_HUD_HASH")
+        .tree
+        .arena()
+        .iter()
+        .map(|w| w.id)
+        .collect();
+
+    let slot0_pt = (25.0_f32, 54.0_f32);
+    let hover_res = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: slot0_pt,
+            physical: (f64::from(slot0_pt.0), f64::from(slot0_pt.1)),
+        },
+        20,
+        &metrics,
+    );
+    assert!(hover_res.redraw);
+
+    let dl = host.draw_list(20, &metrics);
+    let max_chat_idx = dl
+        .items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| chat_widget_ids.contains(&item_widget(item)))
+        .map(|(idx, _)| idx)
+        .max()
+        .expect("later Chat panel must emit draw items");
+    let tooltip_indices: Vec<usize> = dl
+        .items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item_widget(item) == PARTY_HUD_TOOLTIP_DRAW_TAG)
+        .map(|(idx, _)| idx)
+        .collect();
+    assert!(
+        !tooltip_indices.is_empty(),
+        "PARTY_HUD_TOOLTIP_DRAW_TAG must emit draw items when hovering unobstructed slot"
+    );
+    assert!(
+        tooltip_indices.iter().all(|&idx| idx > max_chat_idx),
+        "PARTY_HUD_TOOLTIP_DRAW_TAG items ({tooltip_indices:?}) must all appear after later panel items (max_chat_idx={max_chat_idx})"
+    );
+}
+
+#[test]
+fn party_hud_tooltip_suppressed_when_occluded_by_overlapping_non_modal_panel() {
+    const OCCLUDING_PANEL_HASH: u32 = 0x4A58_9901;
+    const OCCLUDING_PANEL_INI: &[u8] = b"\
+[Main]\n\
+._WndType=WndWindow\n\
+Left=0\n\
+Top=30\n\
+Width=120\n\
+Height=40\n";
+
+    let vfs = item_vfs();
+    let mut docs = world_item_layouts();
+    docs.push(parse_layout(LEGACY_PARTY_HUD_INI, LEGACY_PARTY_HUD_HASH));
+    docs.push(parse_layout(OCCLUDING_PANEL_INI, OCCLUDING_PANEL_HASH));
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+    let session = GameSession::new(sim);
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(docs),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(shell.open_full(LEGACY_PARTY_HUD_HASH, false, false));
+    assert!(shell.open_full(OCCLUDING_PANEL_HASH, false, false));
+    let mut host = ScreenHost::new(VIEWPORT, shell);
+    host.attach_world_items(session, &vfs, None)
+        .expect("attach_world_items should succeed");
+    let metrics = FixedMetrics { per_char: 8 };
+    bind_local_player(&mut host, 1001, "LocalSelf");
+
+    let _leader_key = spawn_aoi_player(&mut host, 1003, "LeaderName", 75);
+    feed_party_snapshot(
+        &mut host,
+        1003,
+        &[
+            (1001, true, 2, "LocalSelf"),
+            (1002, true, 8, "MemberTwo"),
+            (1003, true, 14, "LeaderName"),
+        ],
+    );
+    host.tick(16);
+
+    // Slot 0 (5, 42, 97, 26) is covered by OCCLUDING_PANEL_HASH (0, 30, 120, 40) -> no tooltip.
+    let occluded_pt = (25.0_f32, 54.0_f32);
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: occluded_pt,
+            physical: (f64::from(occluded_pt.0), f64::from(occluded_pt.1)),
+        },
+        20,
+        &metrics,
+    );
+    let occluded_dl = host.draw_list(20, &metrics);
+    assert_eq!(
+        occluded_dl
+            .items
+            .iter()
+            .filter(|item| item_widget(item) == PARTY_HUD_TOOLTIP_DRAW_TAG)
+            .count(),
+        0,
+        "tooltip must not pop through an occluding non-modal panel covering slot 0"
+    );
+
+    // Slot 1 (5, 74, 97, 26) sits below y=70 -> unobstructed and shows MemberTwo tooltip.
+    let clear_pt = (25.0_f32, 86.0_f32);
+    let hover_clear = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: clear_pt,
+            physical: (f64::from(clear_pt.0), f64::from(clear_pt.1)),
+        },
+        24,
+        &metrics,
+    );
+    assert!(hover_clear.redraw);
+    let clear_dl = host.draw_list(24, &metrics);
+    let tip_texts: Vec<&str> = clear_dl
+        .texts()
+        .filter(|t| t.widget == PARTY_HUD_TOOLTIP_DRAW_TAG)
+        .map(|t| t.text.as_ref())
+        .collect();
+    assert!(
+        tip_texts.contains(&"MemberTwo"),
+        "unobstructed slot 1 must still show tooltip; got {tip_texts:?}"
+    );
 }

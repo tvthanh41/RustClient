@@ -1169,6 +1169,25 @@ pub(crate) fn hit_party_hud_member(
     None
 }
 
+/// Draws the hovered `KUiTeamOverview` `[MateTips]` tooltip topmost when `cursor` hits a teammate slot.
+pub(crate) fn draw_party_hud_tooltip_overlay(
+    shell: &DawnUiShell,
+    list: &mut DrawList,
+    viewport: (i32, i32),
+    members: &[PartyMemberView],
+    local_dw_id: Option<u32>,
+    cursor: PointI,
+) {
+    if shell.has_modal() {
+        return;
+    }
+    let Some(member) = hit_party_hud_member(shell, members, local_dw_id, cursor) else {
+        return;
+    };
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    draw_party_hud_tooltip(list, viewport_rect, cursor, &member);
+}
+
 /// Draws the legacy `0x0fd376e4` (`KUiTeamOverview`) Party HUD overlay from `party_hud_members()`.
 pub(crate) fn draw_legacy_party_hud_overlay(
     screen: &OpenScreen,
@@ -1176,14 +1195,12 @@ pub(crate) fn draw_legacy_party_hud_overlay(
     viewport: (i32, i32),
     members: &[PartyMemberView],
     local_dw_id: Option<u32>,
-    hover_cursor: Option<PointI>,
 ) {
     let ordered = ordered_party_hud_members(members, local_dw_id);
     if ordered.is_empty() {
         return;
     }
-    let Some((root_abs, viewport_rect, panel_clip)) = legacy_hud_panel_clip(screen, viewport)
-    else {
+    let Some((root_abs, _, panel_clip)) = legacy_hud_panel_clip(screen, viewport) else {
         return;
     };
 
@@ -1202,15 +1219,10 @@ pub(crate) fn draw_legacy_party_hud_overlay(
         })
         .unwrap_or_else(|| RectI::new(0, 2, 25, 25));
 
-    let mut hovered_member: Option<&PartyMemberView> = None;
-
     for (idx, member) in ordered.into_iter().enumerate() {
         let slot = idx + 1;
         let role_rect = legacy_hud_role_rect(screen, root_abs, idx);
         let role_clip = role_rect.intersect(&panel_clip);
-        if hover_cursor.is_some_and(|cursor| role_clip.contains(cursor)) {
-            hovered_member = Some(member);
-        }
         if !role_clip.is_empty() {
             if let Some(hash) = back_hash {
                 part.items.push(DrawItem::Quad(UiQuad {
@@ -1349,10 +1361,6 @@ pub(crate) fn draw_legacy_party_hud_overlay(
                 );
             }
         }
-    }
-
-    if let (Some(cursor), Some(member)) = (hover_cursor, hovered_member) {
-        draw_party_hud_tooltip(part, viewport_rect, cursor, member);
     }
 }
 

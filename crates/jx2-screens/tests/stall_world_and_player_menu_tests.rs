@@ -7,6 +7,7 @@ use bytes::BytesMut;
 use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::{BuyerStallStage, GameSession};
 use jx2_item::{ItemKey, ROOM_STALL_BUY};
+use jx2_nav::ReconcileEvent;
 use jx2_net::build_account_begin;
 use jx2_net::codec::framer::{encode_frame, PacketFramer};
 use jx2_net::transport::{FramedReader, FramedWriter};
@@ -26,15 +27,18 @@ use jx2_protocol::{
 use jx2_render::{IsometricCamera, WorldMpsCoord};
 use jx2_screens::bishop_session::RealmEntry;
 use jx2_screens::host::{
-    startup_fonts, ScreenHost, WorldBootstrap, LEGACY_CHAT_PANEL_HASH, PLAYER_SOCIAL_MENU_DRAW_TAG,
+    startup_fonts, world_item_layouts, ScreenHost, WorldBootstrap, LEGACY_CHAT_PANEL_HASH,
+    PLAYER_SOCIAL_MENU_DRAW_TAG,
 };
 use jx2_screens::role_select::ROLE_SELECT_HASH;
 use jx2_social::PartyRoleState;
 use jx2_ui::render::FontMetrics;
-use jx2_ui::widgets::FixedMetrics;
+use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
+use jx2_ui::{DawnUiShell, LayoutLoader};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
-    build_overhead_with_offset, NpcKind, StallBannerHitBox, NPC_FIXTURE_ARCHIVE_PRECEDENCE,
+    build_overhead_with_offset, NpcKind, RegionCoord, StallBannerHitBox, WorldSimulation,
+    NPC_FIXTURE_ARCHIVE_PRECEDENCE,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -1073,4 +1077,92 @@ fn left_click_stalling_player_body_inspects_stall_and_non_stalling_body_does_not
     h.now_ms += 16;
     h.host.tick(h.now_ms);
     assert!(screen_hashes(&h.host).contains(&STALL_BUY_PANEL_HASH));
+}
+
+#[test]
+fn pick_world_other_player_follows_reconciler_offset() {
+    let vfs = item_vfs();
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+    let session = GameSession::new(sim);
+    let shell = DawnUiShell::new(
+        LayoutLoader::from_docs(world_item_layouts()),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    let mut host = ScreenHost::new(VIEWPORT, shell);
+    host.attach_world_items(session, &vfs, None)
+        .expect("attach_world_items");
+    let metrics = FixedMetrics { per_char: 8 };
+
+    let sync_world = encode_s2c(&ServerPacket::SyncWorld(S2cSyncWorld {
+        subworld_id: 1,
+        region_id: RegionCoord::new(0, 0).region_id(),
+        weather: 0,
+        reserved: [0; 4],
+    }));
+    let local_sync = encode_s2c(&player_normal_sync_packet(101, HERO_A_NAME, 0));
+    {
+        let session = host.world_session_mut().expect("world session");
+        assert!(session.feed_network_frame(&sync_world));
+        assert!(session.feed_network_frame(&local_sync));
+        let _ = session.drain_outbound_packets();
+    }
+
+    spawn_remote_player_offset(&mut host, 202, "DriftedSeller", 2, 0);
+    let stall_sync = encode_s2c(&min_sync_stall(202, 1));
+    {
+        let session = host.world_session_mut().expect("world session");
+        assert!(session.feed_network_frame(&stall_sync));
+        let _ = session.drain_outbound_packets();
+    }
+
+    let (unshifted_x, unshifted_y) = remote_player_screen_point(&mut host, 202);
+    let shifted_pt = {
+        let camera = synced_camera(&mut host);
+        let session = host.world_session_mut().expect("world session");
+        session
+            .reconciler
+            .apply_event(ReconcileEvent::smooth_drift(202, (0, 0), (-192, -192)));
+        let offset = session.reconciler.offset(202);
+        let key = session.sim.world.get_by_dw_id(202).expect("remote key");
+        let entity = session.sim.world.get(key).expect("remote entity");
+        let pos = entity.mps_pos();
+        let screen = camera.world_to_screen(WorldMpsCoord::new(
+            pos.x.saturating_add(offset.0.round() as i32),
+            pos.y.saturating_add(offset.1.round() as i32),
+            entity.map_z,
+        ));
+        (f64::from(screen.x), f64::from(screen.y - 20.0))
+    };
+
+    // Clicking the unshifted authoritative position must miss once visual drift is active.
+    let miss_menu = ctrl_right_click_at(&mut host, unshifted_x, unshifted_y, 20, &metrics);
+    assert!(!miss_menu.consumed);
+    assert!(menu_labels(&host, 20, &metrics).is_empty());
+
+    let miss_body = left_click_at(
+        &mut host,
+        unshifted_x.round() as i32,
+        unshifted_y.round() as i32,
+        30,
+        &metrics,
+    );
+    assert!(!miss_body.consumed);
+
+    // Clicking the reconciler-offset position hits both Ctrl+RightClick menu and LeftClick body pick.
+    let hit_menu = ctrl_right_click_at(&mut host, shifted_pt.0, shifted_pt.1, 40, &metrics);
+    assert!(hit_menu.consumed);
+    let labels = menu_labels(&host, 40, &metrics);
+    assert!(labels.iter().any(|l| l == "Mật"), "got {labels:?}");
+    assert!(labels.iter().any(|l| l == "Xem sạp"), "got {labels:?}");
+    assert!(press_escape(&mut host, 50, &metrics).consumed);
+
+    let hit_body = left_click_at(
+        &mut host,
+        shifted_pt.0.round() as i32,
+        shifted_pt.1.round() as i32,
+        60,
+        &metrics,
+    );
+    assert!(hit_body.consumed);
 }
