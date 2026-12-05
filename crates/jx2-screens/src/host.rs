@@ -2,6 +2,7 @@ mod chat;
 mod guild;
 mod item_protection;
 mod party;
+mod player_interact;
 mod quest_log;
 mod shop;
 mod skill_screen;
@@ -98,6 +99,7 @@ pub use crate::world_map::{LEGACY_REGIONAL_MAP_HASH, LEGACY_WORLD_MAP_HASH};
 pub use chat::{ITEM_LINK_TOOLTIP_DRAW_TAG, LEGACY_CHAT_PANEL_HASH, NEWS_MARQUEE_DRAW_TAG};
 pub use guild::LEGACY_GUILD_PANEL_HASH;
 pub use party::{LEGACY_PARTY_HUD_HASH, LEGACY_PARTY_PANEL_HASH, PARTY_HUD_TOOLTIP_DRAW_TAG};
+pub use player_interact::PLAYER_SOCIAL_MENU_DRAW_TAG;
 pub use quest_log::{
     compose_legacy_quest_log_layout, prepare_legacy_task_cancel_layout,
     LEGACY_F11_QUEST_FRAME_HASH, LEGACY_F11_QUEST_PAGE_HASH, LEGACY_TASK_CANCEL_HASH,
@@ -328,6 +330,7 @@ struct WorldItems {
     last_tick_ms: Option<u32>,
     world_map: crate::world_map::WorldMapOverlay,
     world_map_hotspots: Vec<crate::world_map::WorldMapHotspot>,
+    pub(crate) player_menu: Option<player_interact::PlayerSocialMenuState>,
 }
 
 #[derive(Clone)]
@@ -1394,6 +1397,7 @@ impl ScreenHost {
             last_tick_ms: None,
             world_map: crate::world_map::WorldMapOverlay::default(),
             world_map_hotspots,
+            player_menu: None,
         });
         Ok(())
     }
@@ -1731,6 +1735,12 @@ impl ScreenHost {
             if let Some(world) = self.world.as_mut() {
                 if self.shell.has_modal() {
                     world.skill_ui.pending_drag = None;
+                } else if world.player_menu.take().is_some() {
+                    return ShellResult {
+                        consumed: true,
+                        redraw: true,
+                        ..ShellResult::default()
+                    };
                 } else if let Some(pending) = world.skill_ui.pending_drag.take() {
                     if let Some(screen) = self
                         .shell
@@ -1766,6 +1776,65 @@ impl ScreenHost {
             }
         ) && !self.shell.has_modal()
         {
+            let menu_click = self.world.as_mut().and_then(|world| {
+                world.player_menu.take().map(|menu| {
+                    player_interact::hit_player_social_menu(
+                        &menu,
+                        self.shell.viewport(),
+                        self.last_cursor,
+                    )
+                })
+            });
+            if let Some(maybe_action) = menu_click {
+                if let Some(action) = maybe_action {
+                    match action {
+                        player_interact::PlayerSocialAction::Whisper(name) => {
+                            let _ = prefill_chat_input(
+                                &mut self.shell,
+                                self.pak_source.as_ref(),
+                                now_ms,
+                                &format!("/{name} "),
+                            );
+                        }
+                        player_interact::PlayerSocialAction::Party(req) => {
+                            if let Some(world) = self.world.as_mut() {
+                                if !self.game_transport.is_connected() {
+                                    world.party_ui.status_banner = Some(party::format_party_error(
+                                        jx2_social::PartyActionError::Disconnected,
+                                    ));
+                                } else {
+                                    match world.session.request_party_action(req) {
+                                        Ok(_) => world.party_ui.status_banner = None,
+                                        Err(err) => {
+                                            world.party_ui.status_banner =
+                                                Some(party::format_party_error(err));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        player_interact::PlayerSocialAction::InviteTrade(target_dw_id) => {
+                            let trade_res = self.request_trade_with_target(target_dw_id);
+                            if let Some(world) = self.world.as_mut() {
+                                world.party_ui.status_banner =
+                                    trade_res.err().map(trade::format_trade_error);
+                            }
+                        }
+                        player_interact::PlayerSocialAction::InspectStall(seller_dw_id) => {
+                            let inspect_res = self.inspect_stalling_entity(seller_dw_id);
+                            if let Some(world) = self.world.as_mut() {
+                                world.party_ui.status_banner =
+                                    inspect_res.err().map(stall::format_stall_error);
+                            }
+                        }
+                    }
+                }
+                return ShellResult {
+                    consumed: true,
+                    redraw: true,
+                    ..ShellResult::default()
+                };
+            }
             if let Some(world) = self.world.as_mut() {
                 if let Some(tab) = chat::hit_filter_tab(&self.shell, self.last_cursor, metrics) {
                     world.chat_ui.active_item_link_tooltip = None;
@@ -5010,10 +5079,55 @@ impl ScreenHost {
                         && !had_modal
                         && !self.shell.has_modal()
                         && !self.shell.is_input_consumed_at(pointer)
-                        && try_click_world_npc(world, pointer)
                     {
-                        result.consumed = true;
-                        result.redraw = true;
+                        sync_world_camera_to_local_player(world);
+                        if let Some(seller_dw_id) = player_interact::pick_world_stall_banner(
+                            &world.session,
+                            &world.camera,
+                            pointer,
+                        ) {
+                            pending_stall_inspect = Some(seller_dw_id);
+                            result.consumed = true;
+                            result.redraw = true;
+                        } else if try_click_world_npc(world, pointer) {
+                            result.consumed = true;
+                            result.redraw = true;
+                        }
+                    }
+                }
+                InputEvent::MouseDown {
+                    button: MouseButton::Right,
+                    logical,
+                } => {
+                    let pointer = PointI::from(*logical);
+                    if modifiers.control
+                        && !self.shell.has_modal()
+                        && !self.shell.is_input_consumed_at(pointer)
+                    {
+                        sync_world_camera_to_local_player(world);
+                        if let Some((target_dw_id, target_name, can_inspect_stall)) =
+                            player_interact::pick_world_other_player(
+                                &world.session.sim.world,
+                                &world.camera,
+                                pointer,
+                            )
+                        {
+                            let party_role = world.session.party_view().role;
+                            world.player_menu = Some(player_interact::PlayerSocialMenuState {
+                                target_dw_id,
+                                target_name,
+                                anchor: self.last_cursor,
+                                can_inspect_stall,
+                                party_action: player_interact::party_action_for_target(
+                                    party_role,
+                                    target_dw_id,
+                                ),
+                            });
+                            result.consumed = true;
+                            result.redraw = true;
+                        } else if world.player_menu.take().is_some() {
+                            result.redraw = true;
+                        }
                     }
                 }
                 InputEvent::MouseUp {
@@ -6276,6 +6390,16 @@ impl ScreenHost {
         let trade_connected = self.game_transport.is_connected();
         if let Some(world) = self.world.as_mut() {
             sync_world_camera_to_local_player(world);
+            if world.player_menu.as_ref().is_some_and(|menu| {
+                world
+                    .session
+                    .sim
+                    .world
+                    .get_by_dw_id(menu.target_dw_id)
+                    .is_none()
+            }) {
+                world.player_menu = None;
+            }
             sync_legacy_f5_route_layout(
                 &mut self.shell,
                 world,
@@ -6718,6 +6842,11 @@ impl ScreenHost {
             }
             if let Some((anchor, title, lines)) = world.chat_ui.active_item_link_tooltip.as_ref() {
                 chat::draw_item_link_tooltip(&mut list, viewport, *anchor, title, lines, metrics);
+            }
+            if !self.shell.has_modal() {
+                if let Some(menu) = world.player_menu.as_ref() {
+                    player_interact::draw_player_social_menu(&mut list, viewport, menu);
+                }
             }
             list
         } else if let Some(login) = self.login.as_ref() {

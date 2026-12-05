@@ -46,7 +46,7 @@ pub use movement::{
 pub use nameplate::{
     build_overhead, build_overhead_with_offset, ChatBubbleDescriptor, HealthBarDescriptor,
     NameplateDescriptor, OverheadDisplayOptions, OverheadOverlayDescriptor, OverheadTextKind,
-    OverheadTextLine, QuestMarkerDescriptor, CHAT_BUBBLE_LINE_STEP_PX,
+    OverheadTextLine, QuestMarkerDescriptor, StallBannerHitBox, CHAT_BUBBLE_LINE_STEP_PX,
     CHAT_BUBBLE_MAX_CHARS_PER_LINE, CHAT_BUBBLE_Z_GAP, HP_BAR_BOSS_HEIGHT, HP_BAR_BOSS_WIDTH,
     HP_BAR_BOSS_Z_ADVANCE, HP_BAR_NORMAL_HEIGHT, HP_BAR_NORMAL_WIDTH, HP_BAR_NORMAL_Z_ADVANCE,
     NAMEPLATE_TAIL_Z_ADVANCE, OVERHEAD_FONT_SIZE_PX, OVERHEAD_LINE_Z_STEP, POST_HP_DRAWN_Z_GAP,
