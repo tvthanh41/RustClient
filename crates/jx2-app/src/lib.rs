@@ -1,5 +1,6 @@
 //! jx2-app: Application Windowing, Game Loop, and Input for JX2 Client.
 
+pub mod automation;
 pub mod combat_input;
 pub mod config;
 pub mod error;
@@ -16,6 +17,7 @@ pub mod timer;
 pub mod trade;
 pub mod window;
 
+pub use automation::{AutomationConfig, AutomationOutcome, MIN_POTION_COOLDOWN_MS};
 pub use combat_input::{
     CombatAction, CombatInputRouter, ShortcutProfile, SkillShortcutBindings, SCREEN_ID_PARTY,
     SKILL_SHORTCUT_SLOTS,

@@ -47,6 +47,7 @@ use jx2_world::{
     WorldEntity, WorldSimulation, MAX_TEAM_MEMBERS, NPC_FLAG_TEAM_CREATE_BLOCKED,
 };
 
+use crate::automation::{AutomationConfig, AutomationOutcome, MIN_POTION_COOLDOWN_MS};
 use crate::game_loop::{GameLoop, StepInfo};
 use crate::news_and_sysmsg::{
     strip_color_tags, NewsMarqueeState, NewsMarqueeView, StringResourceTable,
@@ -305,6 +306,9 @@ pub struct GameSession {
     pending_waypoint_sync: Option<(i32, i32)>,
     last_automove_pos: Option<(i32, i32)>,
     automove_stuck_ticks: u32,
+    automation_cfg: AutomationConfig,
+    last_auto_potion_ms: Option<u64>,
+    last_automation_outcome: AutomationOutcome,
 }
 
 impl GameSession {
@@ -359,6 +363,9 @@ impl GameSession {
             pending_waypoint_sync: None,
             last_automove_pos: None,
             automove_stuck_ticks: 0,
+            automation_cfg: AutomationConfig::default(),
+            last_auto_potion_ms: None,
+            last_automation_outcome: AutomationOutcome::default(),
         }
     }
 
@@ -678,10 +685,189 @@ impl GameSession {
         true
     }
 
-    /// Advances the monotonic session clock used by trade cooldowns (`dt_ms` milliseconds).
+    /// Advances the monotonic session clock (`dt_ms` ms) for trade cooldowns, the news marquee, and opt-in automation.
     pub fn advance_clock_ms(&mut self, dt_ms: u64) {
         self.session_clock_ms = self.session_clock_ms.saturating_add(dt_ms);
         self.news_marquee.tick(self.session_clock_ms);
+        self.step_automation();
+    }
+
+    /// Returns the current opt-in QoL automation configuration.
+    #[must_use]
+    pub fn automation_config(&self) -> &AutomationConfig {
+        &self.automation_cfg
+    }
+
+    /// Returns mutable access to the opt-in QoL automation configuration.
+    pub fn automation_config_mut(&mut self) -> &mut AutomationConfig {
+        &mut self.automation_cfg
+    }
+
+    /// Takes and clears the latest automation outcome recorded by `step_automation`.
+    #[must_use]
+    pub fn take_automation_outcome(&mut self) -> AutomationOutcome {
+        std::mem::take(&mut self.last_automation_outcome)
+    }
+
+    /// Requests picking up the nearest ground object (`0x00641170 -> 0x0040bb63 -> 0x005900ef`, `C2S 0x26/0x03`).
+    ///
+    /// Fails closed with zero outbound packets until `S2C 0x2c..0x2f` `KObj` state is implemented.
+    /// See `docs/evidence/client-automation-and-pickup-seam.md` §2, §5 (`U-18-3`).
+    pub fn request_pick_nearest_obj(&mut self) -> bool {
+        // TODO(FEAT-18-05): blocked on U-18-3 S2C 0x2c..0x2f KObj sync
+        false
+    }
+
+    fn step_automation(&mut self) {
+        if !self.automation_cfg.enabled
+            || self.is_local_player_dead()
+            || self.local_player_stall_state().is_some_and(|s| s != 0)
+            || self.seller_stall.is_stalling()
+            || matches!(self.trade.stage(), TradeStage::Active { .. })
+            || self.is_bag_sort_active()
+        {
+            return;
+        }
+
+        // TODO(FEAT-18-05): blocked on U-18-2 S2C 0x32/0x33 local mana projection
+        let cooldown_ms = self
+            .automation_cfg
+            .potion_cooldown_ms
+            .max(MIN_POTION_COOLDOWN_MS);
+        let cooldown_ready = self
+            .last_auto_potion_ms
+            .is_none_or(|prev| self.session_clock_ms.saturating_sub(prev) >= cooldown_ms);
+        let local_life_pct = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+            .map(|entity| entity.life_percent);
+        if self.automation_cfg.hp_threshold_pct > 0
+            && cooldown_ready
+            && local_life_pct.is_some_and(|hp| hp < self.automation_cfg.hp_threshold_pct)
+        {
+            if let Some(item_id) = self.find_auto_hp_potion_item_id() {
+                if self.request_use_bag_item(item_id) {
+                    self.last_auto_potion_ms = Some(self.session_clock_ms);
+                    self.last_automation_outcome.used_potion_item_id = Some(item_id);
+                }
+            }
+        }
+
+        if self.automation_cfg.auto_target_hostile && self.automation_cfg.auto_target_radius_mps > 0
+        {
+            if let Some((local_key, local_pos)) = self
+                .sim
+                .world
+                .local_player
+                .and_then(|key| self.sim.world.get(key).map(|ent| (key, ent.mps_pos())))
+            {
+                let radius = i64::from(self.automation_cfg.auto_target_radius_mps);
+                let max_dist_sq = radius.saturating_mul(radius);
+                let needs_target = match self
+                    .sim
+                    .world
+                    .selected_entity()
+                    .and_then(|key| self.sim.world.get(key))
+                {
+                    None => true,
+                    Some(ent) => {
+                        if matches!(ent.doing, NpcDoing::Death | NpcDoing::Corpse) {
+                            true
+                        } else {
+                            let pos = ent.mps_pos();
+                            let dx = i64::from(pos.x) - i64::from(local_pos.x);
+                            let dy = i64::from(pos.y) - i64::from(local_pos.y);
+                            dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy))
+                                > max_dist_sq
+                        }
+                    }
+                };
+                if needs_target {
+                    let relation_ctx = RelationContext {
+                        viewer_peace: Some(false),
+                        target_peace: Some(false),
+                        team_shortcut: None,
+                    };
+                    let best_dw_id = self
+                        .sim
+                        .world
+                        .active_entities()
+                        .into_iter()
+                        .filter(|&(key, ent)| {
+                            key != local_key
+                                && matches!(ent.kind, NpcKind::Monster | NpcKind::MonsterLow)
+                                && !matches!(ent.doing, NpcDoing::Death | NpcDoing::Corpse)
+                        })
+                        .filter_map(|(key, ent)| {
+                            let pos = ent.mps_pos();
+                            let dx = i64::from(pos.x) - i64::from(local_pos.x);
+                            let dy = i64::from(pos.y) - i64::from(local_pos.y);
+                            let dist_sq =
+                                dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy));
+                            if dist_sq > max_dist_sq {
+                                return None;
+                            }
+                            let relation = self.sim.world.evaluate_relation(
+                                Some(local_key),
+                                Some(key),
+                                &relation_ctx,
+                            );
+                            (relation == RelationOutcome::Raw(RelationRaw(0x8)))
+                                .then_some((dist_sq, ent.dw_id))
+                        })
+                        .min()
+                        .map(|(_, dw_id)| dw_id);
+
+                    if let Some(best_dw_id) = best_dw_id {
+                        if self.sim.world.select_entity_by_dw_id(best_dw_id) {
+                            self.last_automation_outcome.selected_target_dw_id = Some(best_dw_id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn find_auto_hp_potion_item_id(&self) -> Option<u32> {
+        let session = self.items.as_ref()?;
+        if let Some(entry) = self.quickbar.get(
+            self.automation_cfg.hp_quickbar_page,
+            self.automation_cfg.hp_quickbar_slot,
+        ) {
+            if entry.entry_type == 5 {
+                if let Ok(item_id) = u32::try_from(entry.entry_id) {
+                    if session.inventory.item(item_id).is_some_and(|placed| {
+                        placed.location.room == ROOM_BAG
+                            && placed.item.key.genre == 1
+                            && placed.item.key.detail == 0
+                            && placed
+                                .item
+                                .details
+                                .as_ref()
+                                .is_none_or(|d| (d.fields[0x04] & 0x80) == 0)
+                    }) {
+                        return Some(item_id);
+                    }
+                }
+            }
+        }
+        let bag = session.inventory.room_view(ROOM_BAG)?;
+        bag.cells
+            .into_iter()
+            .flatten()
+            .filter(|placed| {
+                placed.item.key.genre == 1
+                    && placed.item.key.detail == 0
+                    && placed
+                        .item
+                        .details
+                        .as_ref()
+                        .is_none_or(|d| (d.fields[0x04] & 0x80) == 0)
+            })
+            .min_by_key(|placed| (placed.location.y, placed.location.x, placed.item.id))
+            .map(|placed| placed.item.id)
     }
 
     /// Returns the authoritative copper-denominated silver ledger (Bag Room `2` & Storage Room `3`).
