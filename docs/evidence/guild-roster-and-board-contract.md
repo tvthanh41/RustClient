@@ -102,3 +102,15 @@ Resolves `party-guild-screen-contract.md` Guild `U-3` boards and `U-4` bulk even
 - Local guild identity (`tong_name`, `tong_title`, `tong_name_id`, `tong_figure`, `tong_flag`) remains exclusively on local `WorldEntity` (`jx2-world`).
 - `jx2-protocol` extends `S2cTongBaseInfo`, `S2cNewTongHandler` (`MemberList`, `RuleText`, `PostNoticeText`, `RelayListReady`, `MemberLiveness`, `AllEvents`), and `C2sNewTongHandler` (`QueryMemberList`, `QueryRule`, `QueryNotice`, `FetchRelayList`, `QueryAllEvents`).
 - `GuildStore` (`jx2-social`) owns the rank-keyed roster cache, `rule_text`, `notice_text`, `personal_liveness`, and 20-entry `recent_events`; `GameSession` automatically emits `C2S 0x48 sub 0x06` when `RelayListReady` arrives; `jx2-screens` renders the Member Roster, Rule/Notice boards, and Event Log tabs inside `KUiTongManageMain`.
+
+
+---
+
+## Addendum (2026-12-05): `0xf428b83a` Tab Ownership & `0xc568dd1f[TextGXD]` Correction
+
+- **Correction to §5 line 95 (`ui.pak` verified, see `kui-legacy-skin-widget-bindings.md:350-364`):**
+  - `BtnTongMainPad_0` -> `0x1dd8769d` (`KUiTongMemberTreePad`): hosts `TreeMember`, `MsgBox` (Notice), `BtnUpdateMsg` (PostNotice), `BtnTongKick`, `BtnTongExit` (Leave), `TxtTongMemberCount`.
+  - `BtnTongMainPad_1` -> `0xc568dd1f` (`KUiTongMemberListPad`): hosts `ListMember`, `BtnName`, `BtnLevel`, `BtnTitle`, `BtnFaction`, `Filter_listFilter`, `BtnOnLine`, `BtnRefresh`, `TxtTongMemberCount`, `txtTongLevel`, `txtTongCash`, `txtLiveness`.
+  - `BtnTongMainPad_2` -> `0x311672b3` (`KUiTongManagePad`): hosts `MsgBox` (Rule), `BtnUpdateMsg` (UpdateRule), `BtnUpdateLimit`, `TxtTongManageLimit_0..11`.
+  - `BtnTongMainPad_3` -> `0x8ab9408f` (`UiTongTotem`): hosts `TotemView`, `MsgList`, `BtnChangeTotem`, `BtnShop`.
+- **Correction to §5 line 96:** `0xc568dd1f[TextGXD]` has dangling `._Parent=AttributePad` and static `$PrefixText="Độ cống hiến cá nhân:"` (`$Text="0"`) and is **not** a sort button (it remains hidden in Rust). `KUiTongMemberListPad::Initialize` (`0x0077ab80..0x0077ad50`) column buttons are `BtnName`, `BtnLevel`, `BtnTitle`, and `BtnFaction`.

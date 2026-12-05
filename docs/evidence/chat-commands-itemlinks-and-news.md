@@ -114,3 +114,11 @@ Resolves `chat-screen-contract.md` `U-7-3`:
 - `jx2-social` owns pure input prefix parsing (`parse_chat_input`), per-`ChatChannelKind` `SendMsgInterval` rate-limiting, 5-tab `ChatTabFilter`, and the 10-slot recent-whisper ring.
 - `jx2-app` (`GameSession`) owns `\settings\string_resource.txt` lookup (`StringResourceTable`), routes `S2C 0x42` and `S2C 0x28(msg_type = 1 | 9)` into `ChatStore`, routes `S2C 0x28(msg_type = 2..=4)` into `NewsMarqueeState`, and writes `ChatBubbleState` onto the matching `WorldEntity` on `Nearby` chat arrival.
 - `jx2-screens` wires `ScreenHost` Enter/Tab/`Ctrl+Click`, `<item=g,d,p>` link insertion/preview against `ItemCatalog`, `KUiNewsMessage` top marquee rendering, and world-canvas `ChatBubbleDescriptor` rendering.
+
+
+---
+
+## Addendum (2026-12-05): `S2C 0x28` `msg_type == 1` Correction & `flag1 != 0` Wire Truncation
+
+- **Correction to §5 line 89 & §7:** Disassembly of `z_unpacked.exe` `0x004e5390..0x004e547c` (jump table `0x004e5458`) confirms `[pkt + 0x05] == 1` (`0x004e53d0 -> push 0; call 0x4bebe0`) is **NPC `Say`** (`KUiMsgSel`, `CDC 0x1f`, matching `docs/evidence/npc-dialogue-and-input-contract.md` §3 and `S2cPlayerShowChat::as_dialog_view()`), **NOT** system chat. Server-originated system chat lines over `S2C 0x28` use **`msg_type == 9`** (`SO2GameSvrD` `KPlayerChat::SendSystemInfo`, `0x00652292`, `crates/jx2-protocol/src/social.rs:15`).
+- **Rust codec note for `flag1 != 0` (`S2cPlayerShowChat::decode`):** `S2cPlayerShowChat::decode` (`crates/jx2-protocol/src/social.rs`) trims a single trailing `0x00` byte before `tcvn3_to_utf8`, so a 4-byte LE `u32` ID `< 0x0100_0000` (e.g. `[0x07, 0x00, 0x00, 0x00]`) survives as 3 bytes after `utf8_to_tcvn3(&p.msg)`. Consumers decoding `flag1 != 0` must zero-pad the surviving `1..=4` bytes into `[0u8; 4]` before `u32::from_le_bytes`.

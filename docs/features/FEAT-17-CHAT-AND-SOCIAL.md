@@ -22,7 +22,7 @@
    - Slash/prefix input routing (`KUiPlayerBar::OnSend`, `0x00676f30`): `/TargetName msg` whispers (`C2S 0x71 sub 0x07`), `&Alias msg` channel routing (`0x00673310`, plus `#` Team and `!` Guild convenience prefixes), GM channel `?`/`[gm]` guard (`0x00677151`), and the 10-slot recent-whisper target ring (`+0x5150`).
    - Legacy `0x181bce67` (`消息集合面板_右.ini`) 5-tab filtering (`Tổng hợp`, `Mật`, `Hệ thống`, `Môn phái`, `Bang phái`), legacy RGB channel colors, per-channel `SendMsgInterval` rate limits (`Nearby 3s`, `Team 1s`, `World/Faction/Tong/Union 10s`, `GM 15s`, `City` read-only), and `Ctrl + LeftClick` on sender names to prefill `/SenderName ` (`0x0066b3a4 -> 0x00675880`).
    - Client rich-text item links (`<item=g,d,p>[Name]</item>`, `0x0089ac18`, `0x0074598a`): `Ctrl + LeftClick` on an item in F4/F3 inserts its template tag into chat input; clicking `<item=g,d,p>` in the chat log displays its `ItemCatalog` tooltip.
-   - Localized system message lookup from `\settings\string_resource.txt` (`0xd9b99a00`, `0x00457b40`) for `S2C 0x42` (`S2cSystemMessageId`) and `S2C 0x28` (`msg_type == 1 | 9`), plus top-of-screen scrolling news marquee (`KUiNewsMessage`, `0xffdaff4f`, `0x00671ab0`) driven by `S2C 0x28` `msg_type == 2..=4` (`0x004bff10 -> CDC 0x29`).
+   - Localized system message lookup from `\settings\string_resource.txt` (`0xd9b99a00`, `0x00457b40`) for `S2C 0x42` (`S2cSystemMessageId`) and `S2C 0x28` (`msg_type == 9`, while `0` Talk and `1` Say remain NPC dialog), plus top-of-screen scrolling news marquee (`KUiNewsMessage`, `0xffdaff4f`, `0x00671ab0`) driven by `S2C 0x28` `msg_type == 2..=4` (`0x004bff10 -> CDC 0x29`).
    - Overhead chat bubbles (`KNpcRes::PaintChatBubble`, `0x004f91c0`) above AOI speakers on `Nearby` (`[Gần]`) chat arrival (`0x006308a2`), suppressing the normal nameplate stack until the bubble expires.
 
 2. **Party HUD Vitals (`S2C 0x39` Sub `11` / `0x4eb094[12]`) & Teammate Interactions:**
@@ -31,7 +31,7 @@
 
 3. **Guild (`Bang Hội`) Member Roster, Rule/Notice Boards, `BaseInfo` Metrics, and Bulk Event Log:**
    - Complete `S2C 0x62` (`CTongRetProcessor`, `0x005a1fb0`) decoding for `sub 0x28` (`BaseInfo` numeric fields including `txtTongCash` and `txtLiveness`), `sub 0x05` (`95`-byte member roster pages across ranks `1..=6`), `sub 0x06` (guild rule text), `sub 0x07` (guild notice/post text), `sub 0x08` (two-step `S3Relay` list ready -> automatic `C2S 0x48 sub 0x06` pull), `sub 0x32` (`MemberLiveness`), and `sub 0x34` (`20 x 260`-byte bulk event log via `C2S 0x48 sub 0x1d`), paired with `C2S 0x48` read queries (`0x03`, `0x04`, `0x05`, `0x06`, `0x1d`).
-   - Wire `KUiTongManageMain` (`0xf428b83a`) + `KUiTongMemberListPad` (`0xc568dd1f`) tabs: Member Roster list with column sorting (`BtnName`, `BtnLevel`, `BtnTitle`, `TextGXD`), online-only filter (`BtnOnLine`), 60-second `BtnRefresh` guard, click-to-whisper, read/edit Rule & Notice boards, and 20-entry Event History tab.
+   - Wire `KUiTongManageMain` (`0xf428b83a`) + `KUiTongMemberListPad` (`0xc568dd1f`) tabs: Member Roster list with column sorting (`BtnName`, `BtnLevel`, `BtnTitle`, `BtnFaction` / Contribution), online-only filter (`BtnOnLine`), 60-second `BtnRefresh` guard, click-to-whisper, read/edit Rule & Notice boards, and 20-entry Event History tab.
 
 4. **World Stall Banner Hit-Testing & Player Target Social Menu:**
    - Expose projected screen bounds for `StallBanner` in `jx2-world/src/nameplate.rs` (`KNpcRes::PaintStall`, `0x004f98d0`) so `LeftClick` on a stalling player or their golden overhead stall sign in the world canvas dispatches `ScreenHost::inspect_stalling_entity` (`C2S 0x44`, `0x006767a0..0x00676890 -> 0x0040bc57`) and opens `KUiStall`.
@@ -42,7 +42,7 @@
 ## 2. Architecture & Single-Source-of-Truth Invariants
 
 1. **Zero Duplicate Entity State:**
-   - Local and remote guild identity (`tong_name`, `tong_title`, `tong_name_id`, `tong_figure`, `tong_flag`) and stall state/banner (`stall_state`, `stall_banner`) live exclusively on `WorldEntity` in `crates/jx2-world`.
+   - Local and remote guild identity (`tong_name`, `tong_title`, `tong_name_id`, `tong_figure`, `tong_flag`) and stall state/banner (`stall_state`, `secondary_name` via `entity_stall_banner`) live exclusively on `WorldEntity` in `crates/jx2-world`.
    - Party membership, leader ID, loot mode, `(map_id, pos_x, pos_y)`, and `(blood_step, mana_step)` live exclusively on `WorldState.local_team` (`LocalTeamState` / `TeamSlot`), projected read-only into `PartyPanelView`.
 2. **Server-Authoritative Economy & Social Mutations:**
    - Outbound chat, party, guild, trade, and stall actions never optimistically mutate delivered chat history, roster membership, guild boards, inventory rooms, or `SilverLedger` balances before the corresponding `S2C` frame arrives.
