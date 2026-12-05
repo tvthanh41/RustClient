@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 10 | 7 | 0 | 3 |
+| 10 | 8 | 0 | 2 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -15,6 +15,6 @@
 | [TASK-17-05](Task-17-05.md) | Decode and project party vitals and level in `S2C 0x39` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | — |
 | [TASK-17-06](Task-17-06.md) | Render `KUiTeamOverview` vitals bars, tooltips, and HUD clicks | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-17-03](Task-17-03.md), [TASK-17-04](Task-17-04.md), [TASK-17-05](Task-17-05.md) |
 | [TASK-17-07](Task-17-07.md) | Add guild roster, rule/notice board, and bulk event codecs | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | — |
-| [TASK-17-08](Task-17-08.md) | Wire `GuildStore` roster, rule/notice boards, and two-step relay pull | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Pending | [TASK-17-01](Task-17-01.md), [TASK-17-07](Task-17-07.md) |
+| [TASK-17-08](Task-17-08.md) | Wire `GuildStore` roster, rule/notice boards, and two-step relay pull | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-17-01](Task-17-01.md), [TASK-17-07](Task-17-07.md) |
 | [TASK-17-09](Task-17-09.md) | Wire `KUiTongManageMain` member list, rule/notice boards, and event tabs | `[Complexity: High]` (`Hydrogen - High`) | `[ ]` Pending | [TASK-17-03](Task-17-03.md), [TASK-17-06](Task-17-06.md), [TASK-17-08](Task-17-08.md) |
 | [TASK-17-10](Task-17-10.md) | Wire world stall-banner hit-testing and player social menu | `[Complexity: High]` (`Hydrogen - High`) | `[ ]` Pending | [TASK-17-03](Task-17-03.md), [TASK-17-04](Task-17-04.md), [TASK-17-06](Task-17-06.md), [TASK-17-09](Task-17-09.md) |

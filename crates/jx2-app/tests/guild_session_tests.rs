@@ -413,6 +413,7 @@ fn guild_view_reads_identity_from_world_entity_and_telemetry_from_store() {
             cash,
             recent_events,
             last_notice,
+            ..
         } => {
             assert_eq!(tong_name, local_entity.tong_name);
             assert_eq!(tong_title, local_entity.tong_title);

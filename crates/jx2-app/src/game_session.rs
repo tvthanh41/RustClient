@@ -2225,16 +2225,22 @@ impl GameSession {
             population: self.guild.population(),
             rank: self.guild.rank(),
             cash: self.guild.cash(),
+            personal_liveness: self.guild.personal_liveness(),
+            rule_text: self.guild.rule_text().to_string(),
+            notice_text: self.guild.notice_text().to_string(),
+            members: self.guild.members(),
+            online_member_count: self.guild.online_member_count(),
             recent_events: self.guild.recent_events().iter().cloned().collect(),
             last_notice,
         }
     }
 
-    /// Validates a guild action against local membership/input guards and queues `C2S 0x48`.
-    pub fn request_guild_action(
+    /// Validates a guild action at `now_ms` (enforcing the 60s refresh cooldown) and queues `C2S 0x48`.
+    pub fn request_guild_action_at(
         &mut self,
         req: jx2_social::GuildActionRequest,
-    ) -> Result<C2sNewTongHandler, jx2_social::GuildActionError> {
+        now_ms: u64,
+    ) -> Result<Vec<C2sNewTongHandler>, jx2_social::GuildActionError> {
         if let jx2_social::GuildActionRequest::Unsupported { label } = req {
             return Err(jx2_social::GuildActionError::Unsupported(label));
         }
@@ -2247,10 +2253,61 @@ impl GameSession {
             return Err(jx2_social::GuildActionError::Disconnected);
         };
         let in_guild = !entity.tong_name.is_empty() || entity.tong_name_id.unwrap_or(0) != 0;
-        let pkt = jx2_social::validate_guild_action(in_guild, req)?;
-        self.outbound_packets
-            .push(ClientPacket::NewTongHandler(pkt.clone()));
-        Ok(pkt)
+        let is_roster_refresh = matches!(req, jx2_social::GuildActionRequest::QueryRosterAllRanks);
+        let packets = jx2_social::validate_guild_action_packets(in_guild, req)?;
+        if is_roster_refresh {
+            self.guild.check_and_mark_refresh(now_ms)?;
+        }
+        for pkt in &packets {
+            self.outbound_packets
+                .push(ClientPacket::NewTongHandler(pkt.clone()));
+        }
+        Ok(packets)
+    }
+
+    /// Validates a guild action against local membership/input guards and queues `C2S 0x48`.
+    pub fn request_guild_action(
+        &mut self,
+        req: jx2_social::GuildActionRequest,
+    ) -> Result<C2sNewTongHandler, jx2_social::GuildActionError> {
+        let packets = self.request_guild_action_at(req, self.session_clock_ms)?;
+        packets
+            .into_iter()
+            .next()
+            .ok_or(jx2_social::GuildActionError::Unsupported("EmptyAction"))
+    }
+
+    /// Emits initial guild sync queries without consuming the manual `BtnRefresh` cooldown.
+    pub fn request_initial_guild_sync(&mut self) -> Vec<C2sNewTongHandler> {
+        let Some(entity) = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+        else {
+            return Vec::new();
+        };
+        let in_guild = !entity.tong_name.is_empty() || entity.tong_name_id.unwrap_or(0) != 0;
+        if !in_guild {
+            return Vec::new();
+        }
+        let mut packets = Vec::with_capacity(10);
+        packets.push(C2sNewTongHandler::RefreshBaseInfo);
+        for rank_kind in 1..=6 {
+            packets.push(C2sNewTongHandler::QueryMemberList {
+                rank_kind,
+                start_index: 0,
+                count: 30,
+            });
+        }
+        packets.push(C2sNewTongHandler::QueryRule);
+        packets.push(C2sNewTongHandler::QueryNotice);
+        packets.push(C2sNewTongHandler::QueryAllEvents);
+        for pkt in &packets {
+            self.outbound_packets
+                .push(ClientPacket::NewTongHandler(pkt.clone()));
+        }
+        packets
     }
 
     /// Returns `(level, experience)` for the bound local player from `S2C 0x23`.
@@ -2727,14 +2784,20 @@ impl GameSession {
             }
             ServerPacket::NewTongHandler(ref p) => {
                 self.chat.apply_tong_handler(p);
-                if self
+                let local_name = self.local_player_name().map(str::to_owned);
+                let in_guild = self
                     .sim
                     .world
                     .local_player
                     .and_then(|k| self.sim.world.get(k))
-                    .is_some()
-                {
-                    match self.guild.apply_telemetry_or_notice(p) {
+                    .map(|entity| {
+                        !entity.tong_name.is_empty() || entity.tong_name_id.unwrap_or(0) != 0
+                    });
+                if let Some(in_guild) = in_guild {
+                    match self
+                        .guild
+                        .apply_telemetry_or_notice(p, local_name.as_deref())
+                    {
                         jx2_social::GuildMembershipEffect::ApplyBaseInfo => {
                             if let S2cNewTongHandler::BaseInfo(info) = p {
                                 self.sim.world.apply_local_tong_base_info(
@@ -2749,6 +2812,18 @@ impl GameSession {
                             self.sim.world.clear_local_tong_identity();
                         }
                         jx2_social::GuildMembershipEffect::None => {}
+                    }
+                    if in_guild {
+                        if let S2cNewTongHandler::RelayListReady { list_kind, list_id } = p {
+                            if matches!(*list_kind, 1..=6 | 8 | 9) {
+                                self.outbound_packets.push(ClientPacket::NewTongHandler(
+                                    C2sNewTongHandler::FetchRelayList {
+                                        list_kind: *list_kind,
+                                        list_id: *list_id,
+                                    },
+                                ));
+                            }
+                        }
                     }
                 }
                 true

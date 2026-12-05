@@ -11,9 +11,11 @@ pub use grammar::{
 };
 
 pub use guild::{
-    validate_guild_action, GuildActionError, GuildActionRequest, GuildEventEntry,
+    filter_and_sort_members, validate_guild_action, validate_guild_action_packets,
+    GuildActionError, GuildActionRequest, GuildEventEntry, GuildMemberSortKey, GuildMemberView,
     GuildMembershipEffect, GuildNotice, GuildNoticeKind, GuildPanelView, GuildStore,
-    MAX_GUILD_MEMBER_NAME_TCVN3_BYTES, MAX_GUILD_TEXT_TCVN3_BYTES, MAX_RECENT_GUILD_EVENTS,
+    GUILD_REFRESH_COOLDOWN_MS, MAX_GUILD_MEMBER_NAME_TCVN3_BYTES, MAX_GUILD_TEXT_TCVN3_BYTES,
+    MAX_RECENT_GUILD_EVENTS,
 };
 
 pub use party::{

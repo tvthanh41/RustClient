@@ -421,6 +421,10 @@ pub(crate) fn format_guild_error(err: GuildActionError) -> String {
         GuildActionError::NotInGuild => "Not currently in a guild".to_owned(),
         GuildActionError::EmptyInput => "Input cannot be empty".to_owned(),
         GuildActionError::InputTooLong => "Input exceeds maximum guild text length".to_owned(),
+        GuildActionError::RefreshCooldown { retry_after_ms } => {
+            let secs = retry_after_ms.div_ceil(1000).max(1);
+            format!("Please wait {secs}s before refreshing the guild roster")
+        }
         GuildActionError::Unsupported(label) => format!("Unsupported action: {label}"),
     }
 }
@@ -731,6 +735,7 @@ fn draw_legacy_guild_overlay(
             cash,
             recent_events,
             last_notice,
+            ..
         } => {
             let (name_rect, name_clip) = clipped_rect(root_rect, panel_clip, 180, 8, 240, 18);
             if !name_clip.is_empty() {
@@ -956,6 +961,7 @@ pub(crate) fn draw_guild_overlay(
             cash,
             recent_events,
             last_notice,
+            ..
         } => {
             let (name_rect, name_clip) =
                 clipped_rect(root.absolute, panel_clip, 120, HEADER_Y_OFFSET, 250, 20);
