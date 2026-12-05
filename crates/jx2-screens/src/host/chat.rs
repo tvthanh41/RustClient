@@ -337,6 +337,9 @@ impl ChatUiState {
             }
             ChatSendError::SelfWhisper => "SEND FAILED: CANNOT WHISPER SELF".to_string(),
             ChatSendError::InvalidTarget => "SEND FAILED: INVALID TARGET".to_string(),
+            ChatSendError::GmPrefixRequired => "SEND FAILED: GM REQUIRES ? OR [GM]".to_string(),
+            ChatSendError::GmPrefixForbidden => "SEND FAILED: ?GM ONLY ON GM CHANNEL".to_string(),
+            ChatSendError::ChannelReadOnly => "SEND FAILED: CHANNEL IS READ-ONLY".to_string(),
         }
     }
 }
@@ -936,6 +939,7 @@ mod tests {
                     text: format!("msg-{idx}"),
                 })
                 .collect(),
+            recent_whispers: Vec::new(),
         };
         let ui = ChatUiState {
             scroll_offset: offset,

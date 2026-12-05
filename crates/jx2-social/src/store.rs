@@ -23,12 +23,14 @@ pub const DEFAULT_MAX_HISTORY: usize = 200;
 pub const DEFAULT_SEND_INTERVAL_MS: u32 = 1000;
 
 const TARGET_MAX_BYTES: usize = 31;
+const MAX_RECENT_WHISPERS: usize = 10;
 
 /// Authoritative owner of subscribed chat channels, delivered history, and send validation.
 #[derive(Debug, Clone)]
 pub struct ChatStore {
     channels: BTreeMap<u32, ChatChannelInfo>,
     messages: VecDeque<DeliveredChatMessage>,
+    recent_whispers: VecDeque<String>,
     next_seq: u64,
     last_sent_ms: HashMap<u32, u32>,
     local_player_name: Option<String>,
@@ -39,6 +41,7 @@ impl Default for ChatStore {
         Self {
             channels: BTreeMap::new(),
             messages: VecDeque::new(),
+            recent_whispers: VecDeque::new(),
             next_seq: 1,
             last_sent_ms: HashMap::new(),
             local_player_name: None,
@@ -57,6 +60,11 @@ impl ChatStore {
         DEFAULT_SEND_INTERVAL_MS
     }
 
+    #[must_use]
+    pub fn channel_kind(&self, channel_id: u32) -> Option<ChatChannelKind> {
+        self.channels.get(&channel_id).map(|c| c.kind)
+    }
+
     pub fn set_local_player_name(&mut self, name: Option<String>) {
         self.local_player_name = name;
     }
@@ -69,6 +77,7 @@ impl ChatStore {
     pub fn clear(&mut self) {
         self.channels.clear();
         self.messages.clear();
+        self.recent_whispers.clear();
         self.last_sent_ms.clear();
         self.local_player_name = None;
     }
@@ -78,6 +87,7 @@ impl ChatStore {
         ChatPanelView {
             channels: self.channels.values().cloned().collect(),
             messages: self.messages.iter().cloned().collect(),
+            recent_whispers: self.recent_whispers.iter().cloned().collect(),
         }
     }
 
@@ -122,6 +132,7 @@ impl ChatStore {
                 self.push_message(source, message.clone());
             }
             S2cChatChannel::Whisper { sender, message } => {
+                self.record_recent_whisper(sender);
                 self.push_message(
                     ChatMessageSource::Whisper {
                         source: sender.clone(),
@@ -150,6 +161,7 @@ impl ChatStore {
                 target,
                 message,
             } => {
+                self.record_recent_whisper(target);
                 // Status mapping per z_unpacked.exe 0x005e59ae.
                 let mapped_status = match status {
                     2 => 1,
@@ -258,6 +270,7 @@ impl ChatStore {
                     .get(channel_id)
                     .ok_or(ChatSendError::ChannelNotSubscribed)?
                     .clone();
+                validate_channel_policy(entry.kind, text)?;
                 let encoded = jx2_data::utf8_to_tcvn3(text);
                 let (max_bytes, packet) = if *channel_id == TONG_CHANNEL_ID {
                     (
@@ -289,7 +302,11 @@ impl ChatStore {
                 if encoded.len() > max_bytes {
                     return Err(ChatSendError::MessageTooLong { max_bytes });
                 }
-                self.check_rate_limit(*channel_id, now_ms)?;
+                let interval_ms = entry
+                    .kind
+                    .send_interval_ms()
+                    .ok_or(ChatSendError::ChannelReadOnly)?;
+                self.check_rate_limit(*channel_id, now_ms, interval_ms)?;
                 self.last_sent_ms.insert(*channel_id, now_ms);
                 Ok(packet)
             }
@@ -313,8 +330,9 @@ impl ChatStore {
                         max_bytes: STANDARD_MAX_BYTES,
                     });
                 }
-                self.check_rate_limit(WHISPER_CHANNEL_SENTINEL, now_ms)?;
+                self.check_rate_limit(WHISPER_CHANNEL_SENTINEL, now_ms, DEFAULT_SEND_INTERVAL_MS)?;
                 self.last_sent_ms.insert(WHISPER_CHANNEL_SENTINEL, now_ms);
+                self.record_recent_whisper(trimmed_target);
                 Ok(ClientPacket::ExtendChat(C2sExtendChat::Whisper {
                     target: trimmed_target.to_string(),
                     message: text.clone(),
@@ -323,16 +341,35 @@ impl ChatStore {
         }
     }
 
-    fn check_rate_limit(&self, key: u32, now_ms: u32) -> Result<(), ChatSendError> {
+    fn check_rate_limit(
+        &self,
+        key: u32,
+        now_ms: u32,
+        interval_ms: u32,
+    ) -> Result<(), ChatSendError> {
         if let Some(&prev_ms) = self.last_sent_ms.get(&key) {
             let elapsed = now_ms.wrapping_sub(prev_ms);
-            if elapsed < DEFAULT_SEND_INTERVAL_MS {
+            if elapsed < interval_ms {
                 return Err(ChatSendError::RateLimited {
-                    retry_after_ms: DEFAULT_SEND_INTERVAL_MS - elapsed,
+                    retry_after_ms: interval_ms - elapsed,
                 });
             }
         }
         Ok(())
+    }
+
+    fn record_recent_whisper(&mut self, name: &str) {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let lower = trimmed.to_lowercase();
+        self.recent_whispers
+            .retain(|existing| existing.to_lowercase() != lower);
+        self.recent_whispers.push_front(trimmed.to_string());
+        while self.recent_whispers.len() > MAX_RECENT_WHISPERS {
+            self.recent_whispers.pop_back();
+        }
     }
 
     fn push_message(&mut self, source: ChatMessageSource, text: String) {
@@ -350,6 +387,34 @@ impl ChatStore {
     }
 }
 
+fn validate_channel_policy(kind: ChatChannelKind, text: &str) -> Result<(), ChatSendError> {
+    let trimmed = text.trim_start();
+    match kind {
+        ChatChannelKind::City => Err(ChatSendError::ChannelReadOnly),
+        ChatChannelKind::Gm => {
+            let has_prefix = trimmed.starts_with('?')
+                || trimmed
+                    .get(..4)
+                    .is_some_and(|p| p.eq_ignore_ascii_case("[gm]"));
+            if has_prefix {
+                Ok(())
+            } else {
+                Err(ChatSendError::GmPrefixRequired)
+            }
+        }
+        _ => {
+            if trimmed
+                .get(..3)
+                .is_some_and(|p| p.eq_ignore_ascii_case("?gm"))
+            {
+                Err(ChatSendError::GmPrefixForbidden)
+            } else {
+                Ok(())
+            }
+        }
+    }
+}
+
 fn classify_channel(channel_id: u32, name: &str, cost: u8) -> ChatChannelKind {
     if channel_id == TONG_CHANNEL_ID || name == "Bang hội" {
         ChatChannelKind::Tong
@@ -361,8 +426,12 @@ fn classify_channel(channel_id: u32, name: &str, cost: u8) -> ChatChannelKind {
         ChatChannelKind::Team
     } else if name.starts_with("Faction#") {
         ChatChannelKind::Faction
-    } else if name == "Cận" {
+    } else if matches!(name, "Cận" | "Gần") {
         ChatChannelKind::Nearby
+    } else if name == "Thế giới" {
+        ChatChannelKind::World
+    } else if name == "Thành" {
+        ChatChannelKind::City
     } else if name.starts_with("TongUnion#") {
         ChatChannelKind::TongUnion
     } else {

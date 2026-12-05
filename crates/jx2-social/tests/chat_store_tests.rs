@@ -82,7 +82,7 @@ fn channel_registration_classification_and_removal() {
             },
             ChatChannelInfo {
                 channel_id: 14,
-                kind: ChatChannelKind::Other,
+                kind: ChatChannelKind::World,
                 name: "Thế giới".to_string(),
                 cost: 1,
                 flag: 0,
@@ -347,7 +347,7 @@ fn prepare_send_encodes_all_routes_and_never_mutates_history() {
                 channel_id: 7,
                 text: max_dyn_msg,
             },
-            2000,
+            3000,
         )
         .expect("4085 B dyn channel payload must succeed");
     let mut writer = PacketWriter::new();
@@ -532,7 +532,7 @@ fn prepare_send_rejects_invalid_empty_unsubscribed_too_long_self_and_rate_limite
             1400,
         ),
         Err(ChatSendError::RateLimited {
-            retry_after_ms: 600
+            retry_after_ms: 2600
         })
     );
     // Different channel is unaffected by channel 1's cooldown.
@@ -564,7 +564,7 @@ fn prepare_send_rejects_invalid_empty_unsubscribed_too_long_self_and_rate_limite
                 channel_id: 1,
                 text: "Second".to_string(),
             },
-            2000,
+            4000,
         )
         .is_ok());
 
@@ -577,7 +577,7 @@ fn prepare_send_rejects_invalid_empty_unsubscribed_too_long_self_and_rate_limite
 #[test]
 fn rate_limit_handles_zero_and_u32_wraparound() {
     let mut store = ChatStore::new();
-    store.apply_chat_channel(&notify_channel("Cận", 1, 0, 0));
+    store.apply_chat_channel(&notify_channel("Tổ", 1, 0, 0));
 
     // Sending at now_ms == 0 still enforces cooldown and clears once interval elapses.
     assert!(store

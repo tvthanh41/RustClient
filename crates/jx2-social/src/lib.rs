@@ -1,9 +1,14 @@
 //! Authoritative social state owner (FEAT-17): chat ([`ChatStore`], [`ChatPanelView`]), transient party prompts/views ([`PartySocialState`], [`PartyPanelView`]), and guild telemetry/notices/actions ([`GuildStore`], [`GuildPanelView`]).
 
+mod grammar;
 mod guild;
 mod party;
 mod store;
 mod view;
+
+pub use grammar::{
+    format_item_link, parse_chat_input, parse_chat_rich_spans, ChatRichSpan, ChatTabFilter,
+};
 
 pub use guild::{
     validate_guild_action, GuildActionError, GuildActionRequest, GuildEventEntry,
