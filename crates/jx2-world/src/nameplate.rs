@@ -5,7 +5,7 @@
 
 use jx2_render::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
 
-use crate::entity::{EntityKey, NpcKind};
+use crate::entity::{EntityKey, NpcKind, NpcQuestMarker};
 use crate::fsm::NpcDoing;
 use crate::overhead_color::{
     resolve_hp_bar_colors, HpBarColors, NameColorPalette, STALL_TEXT_COLOR_ARGB,
@@ -31,6 +31,7 @@ pub const NAMEPLATE_TAIL_Z_ADVANCE: i32 = 15;
 pub const STALL_BANNER_Z_GAP: i32 = 5;
 pub const STALL_TEXT_Z_GAP: i32 = 8;
 pub const STALL_TAIL_Z_ADVANCE: i32 = 15;
+pub const QUEST_MARKER_Z_GAP: i32 = 12;
 
 /// Client display toggles mirroring `0x004f7680` option-bit checks (`0x004947f0`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +97,16 @@ pub struct HealthBarDescriptor {
     pub colors: HpBarColors,
 }
 
+/// CPU descriptor for an overhead NPC quest marker (`!` SFX 906 / `?` SFX 907) above the nameplate.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct QuestMarkerDescriptor {
+    pub marker: NpcQuestMarker,
+    pub sfx_id: u16,
+    pub sfx_path: &'static str,
+    pub z_offset: i32,
+    pub screen: ScreenCoord,
+}
+
 /// Complete CPU overhead descriptor for one entity.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OverheadOverlayDescriptor {
@@ -105,7 +116,11 @@ pub struct OverheadOverlayDescriptor {
     pub health_bar: Option<HealthBarDescriptor>,
     /// Ordered bottom-to-top (`PrimaryName` -> `Kind13Master` -> `Tong` -> `CustomTitle` -> `StallBanner`).
     pub lines: Vec<OverheadTextLine>,
+    /// Overhead quest marker (`!` SFX 906 / `?` SFX 907) projected above the nameplate.
+    pub quest_marker: Option<QuestMarkerDescriptor>,
 }
+
+pub type NameplateDescriptor = OverheadOverlayDescriptor;
 
 /// Builds the CPU overhead health-bar and text-stack descriptor for `target_key`
 /// (`0x004f7680..0x004faf47`).
@@ -313,10 +328,29 @@ pub fn build_overhead_with_offset(
                 screen: project(z_cursor),
             });
         }
-        let _ = z_cursor + STALL_TAIL_Z_ADVANCE;
+        z_cursor += STALL_TAIL_Z_ADVANCE;
     }
 
-    if health_bar.is_none() && lines.is_empty() {
+    let quest_marker_eligible = is_alive
+        && !is_player
+        && !matches!(entity.kind, NpcKind::Monster | NpcKind::MonsterLow)
+        && Some(target_key) != world.local_player;
+    let quest_marker = if quest_marker_eligible {
+        entity.quest_marker.map(|marker| {
+            z_cursor += QUEST_MARKER_Z_GAP;
+            QuestMarkerDescriptor {
+                marker,
+                sfx_id: marker.sfx_id(),
+                sfx_path: marker.sfx_path(),
+                z_offset: z_cursor,
+                screen: project(z_cursor),
+            }
+        })
+    } else {
+        None
+    };
+
+    if health_bar.is_none() && lines.is_empty() && quest_marker.is_none() {
         None
     } else {
         Some(OverheadOverlayDescriptor {
@@ -325,6 +359,7 @@ pub fn build_overhead_with_offset(
             anchor,
             health_bar,
             lines,
+            quest_marker,
         })
     }
 }

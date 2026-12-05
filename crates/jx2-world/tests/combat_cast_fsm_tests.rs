@@ -84,6 +84,7 @@ fn create_cast_world() -> (WorldState, EntityKey) {
         overhead_feedback: Default::default(),
         effective_damage: Default::default(),
         stat_sync: Default::default(),
+        quest_marker: None,
     };
     let key = world.spawn_entity(entity).expect("spawn caster");
     world.local_player = Some(key);

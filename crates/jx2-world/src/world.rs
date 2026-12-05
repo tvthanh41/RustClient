@@ -10,7 +10,9 @@ use jx2_render::coords::{
 };
 use jx2_vfs::VirtualFileSystem;
 
-use crate::entity::{EntityEquipment, EntityKey, NpcKind, PlayerNormalSyncMirror, WorldEntity};
+use crate::entity::{
+    EntityEquipment, EntityKey, NpcKind, NpcQuestMarker, PlayerNormalSyncMirror, WorldEntity,
+};
 use crate::error::WorldError;
 use crate::fsm::{NpcCommand, NpcDoing};
 use crate::movement::{move_multi_step_with_avoidance, move_one_step};
@@ -417,6 +419,7 @@ impl WorldState {
             overhead_feedback: Default::default(),
             effective_damage: Default::default(),
             stat_sync: Default::default(),
+            quest_marker: None,
         };
 
         self.spawn_entity(entity)
@@ -1125,6 +1128,23 @@ impl WorldState {
     /// Returns the total count of entities in the world arena.
     pub fn entity_count(&self) -> usize {
         self.entities.len()
+    }
+
+    /// Recomputes overhead quest markers on all live NPCs using `lookup(npc_name)`,
+    /// clearing markers for the local player, dead/corpse entities, players, monsters,
+    /// and unnamed entities.
+    pub fn sync_npc_quest_markers(&mut self, lookup: impl Fn(&str) -> Option<NpcQuestMarker>) {
+        let local_player = self.local_player;
+        for (key, entity) in &mut self.entities {
+            let excluded = Some(key) == local_player
+                || matches!(entity.doing, NpcDoing::Death | NpcDoing::Corpse)
+                || matches!(
+                    entity.kind,
+                    NpcKind::Player | NpcKind::Monster | NpcKind::MonsterLow
+                )
+                || entity.name.trim().is_empty();
+            entity.quest_marker = if excluded { None } else { lookup(&entity.name) };
+        }
     }
 
     /// Returns the transient lifetime in simulation ticks assigned by the `0x40`

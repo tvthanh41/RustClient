@@ -75,18 +75,22 @@ use jx2_ui::{
     is_f4_primary_hash, is_f4_screen_hash, item_screen_layouts, load_layout_from_pak, parse_layout,
     prepare_legacy_f4_layout, DawnUiShell, DrawItem, DrawList, ItemScreenController,
     ItemScreenInput, LayoutDoc, LayoutLoader, OpenScreen, PointI, RectI, ShellResult,
-    StatAllocationAction, UiAction, UiError, UiEvent, UiTextCmd, WidgetFlags, DRAG_THRESHOLD,
-    F3_EQUIPMENT_HASH, F4_INVENTORY_HASH, LEGACY_F3_EQUIP_HASH, LEGACY_F3_FRAME_HASH,
-    LEGACY_F4_EXT_BAG_HASH, LEGACY_F4_INVENTORY_HASH, LEGACY_F4_LOCK_OP_HASH, LEGACY_PROMPT_HASH,
-    SCRIPT_F3_CLOSE, SCRIPT_F4_CLOSE, SCRIPT_F4_EXT_CLOSE, SCRIPT_F4_EX_BAG, SCRIPT_F4_LOCK,
-    SCRIPT_F4_LOCK_OP_CLOSE, SCRIPT_F4_LOCK_OP_UNLOCK, SCRIPT_F4_OPEN_F3, SCRIPT_F4_PASSWORD,
-    SCRIPT_F4_SORT, SCRIPT_F4_SORT_CANCEL, SCRIPT_F4_SORT_CONFIRM, SCRIPT_F4_STALL,
+    StatAllocationAction, UiAction, UiError, UiEvent, UiQuad, UiTextCmd, WidgetFlags, WidgetId,
+    DRAG_THRESHOLD, F3_EQUIPMENT_HASH, F4_INVENTORY_HASH, LEGACY_F3_EQUIP_HASH,
+    LEGACY_F3_FRAME_HASH, LEGACY_F4_EXT_BAG_HASH, LEGACY_F4_INVENTORY_HASH, LEGACY_F4_LOCK_OP_HASH,
+    LEGACY_PROMPT_HASH, SCRIPT_F3_CLOSE, SCRIPT_F4_CLOSE, SCRIPT_F4_EXT_CLOSE, SCRIPT_F4_EX_BAG,
+    SCRIPT_F4_LOCK, SCRIPT_F4_LOCK_OP_CLOSE, SCRIPT_F4_LOCK_OP_UNLOCK, SCRIPT_F4_OPEN_F3,
+    SCRIPT_F4_PASSWORD, SCRIPT_F4_SORT, SCRIPT_F4_SORT_CANCEL, SCRIPT_F4_SORT_CONFIRM,
+    SCRIPT_F4_STALL,
 };
 use jx2_vfs::{PakArchive, Vfs};
 use jx2_world::{
-    NpcDoing, NpcKind, RelationContext, RelationOutcome, RelationRaw, SkillTable, WorldSimulation,
-    COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES,
+    build_overhead_with_offset, NpcDoing, NpcKind, NpcQuestMarker, RelationContext,
+    RelationOutcome, RelationRaw, SkillTable, WorldSimulation, COMMON_MOVEMENT_SKILL_HASH,
+    SKILL_BRANCH_HASHES,
 };
+
+pub const QUEST_MARKER_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 5);
 
 pub use crate::minimap::LEGACY_MINIMAP_HASH;
 pub use crate::world_map::{LEGACY_REGIONAL_MAP_HASH, LEGACY_WORLD_MAP_HASH};
@@ -5884,11 +5888,11 @@ impl ScreenHost {
         if let Some(world) = self.world.as_ref() {
             let viewport = self.shell.viewport();
             let has_legacy_minimap = has_legacy_minimap_ui(&self.shell);
-            let mut list = if has_legacy_minimap {
-                DrawList::default()
-            } else {
-                crate::minimap::draw_minimap(&world.session, viewport)
-            };
+            let mut list = DrawList::default();
+            draw_world_quest_markers(&mut list, world, viewport);
+            if !has_legacy_minimap {
+                list.extend(crate::minimap::draw_minimap(&world.session, viewport));
+            }
             let has_legacy_quickbar = self
                 .shell
                 .screens()
@@ -7196,6 +7200,69 @@ fn sync_world_camera_to_local_player(world: &mut WorldItems) {
             world.camera.look_at(pos.x, pos.y, None);
             world.camera.focus_z = local.map_z;
         }
+    }
+}
+
+fn draw_world_quest_markers(list: &mut DrawList, world: &WorldItems, viewport: (i32, i32)) {
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let mut camera = world.camera.clone();
+    if let Some(local_key) = world.session.sim.world.local_player {
+        if let Some(local) = world.session.sim.world.get(local_key) {
+            let pos = local.mps_pos();
+            camera.look_at(pos.x, pos.y, None);
+            camera.focus_z = local.map_z;
+        }
+    }
+    for (key, entity) in world.session.sim.world.active_entities() {
+        let offset = world.session.reconciler.offset(entity.dw_id);
+        let Some(overlay) = build_overhead_with_offset(
+            &world.session.sim.world,
+            key,
+            &camera,
+            &world.session.sim.palette,
+            &world.session.sim.overhead_options,
+            offset,
+        ) else {
+            continue;
+        };
+        let Some(qm) = overlay.quest_marker else {
+            continue;
+        };
+        let cx = qm.screen.x.round() as i32;
+        let cy = qm.screen.y.round() as i32;
+        let rect = RectI::new(cx - 9, cy - 18, 18, 18);
+        let scissor = rect.intersect(&viewport_rect);
+        if scissor.is_empty() {
+            continue;
+        }
+        let (label, badge_tint, text_color) = match qm.marker {
+            NpcQuestMarker::Accept => ("!", [224, 176, 36, 228], [255, 248, 160]),
+            NpcQuestMarker::TurnIn => ("?", [242, 148, 28, 236], [255, 236, 96]),
+        };
+        list.items.push(DrawItem::Quad(UiQuad {
+            widget: QUEST_MARKER_DRAW_TAG,
+            key: SpriteKey::SOLID,
+            dst: scissor,
+            tint: badge_tint,
+            scissor,
+            stretch: true,
+            src: None,
+        }));
+        list.stats.quads += 1;
+        list.items.push(DrawItem::Text(UiTextCmd {
+            widget: QUEST_MARKER_DRAW_TAG,
+            text: Arc::from(label),
+            font: 14,
+            color: text_color,
+            border: Some([28, 20, 8]),
+            rect,
+            h_align: 1,
+            v_align: 1,
+            multiline: false,
+            row_space: 0,
+            scissor,
+        }));
+        list.stats.texts += 1;
     }
 }
 

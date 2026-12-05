@@ -230,6 +230,37 @@ pub struct LinkedEntityRef {
     pub key: Option<EntityKey>,
 }
 
+/// Overhead quest state marker attached to dialogue/quest NPCs (`0x0045c6c7..0x0045c7f8`).
+/// See `docs/evidence/quest-markers-and-crossmap-seam.md` §3.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NpcQuestMarker {
+    Accept,
+    TurnIn,
+}
+
+impl NpcQuestMarker {
+    pub const ACCEPT_SFX_ID: u16 = 906;
+    pub const TURN_IN_SFX_ID: u16 = 907;
+    pub const ACCEPT_SFX_PATH: &'static str = r"\Image\effect\sfx\其他\接任务状态.3e";
+    pub const TURN_IN_SFX_PATH: &'static str = r"\Image\effect\sfx\其他\完成任务状态.3e";
+
+    #[must_use]
+    pub const fn sfx_id(self) -> u16 {
+        match self {
+            Self::Accept => Self::ACCEPT_SFX_ID,
+            Self::TurnIn => Self::TURN_IN_SFX_ID,
+        }
+    }
+
+    #[must_use]
+    pub const fn sfx_path(self) -> &'static str {
+        match self {
+            Self::Accept => Self::ACCEPT_SFX_PATH,
+            Self::TurnIn => Self::TURN_IN_SFX_PATH,
+        }
+    }
+}
+
 /// Server-effective damage bounds (`KNpc+0x36c..+0x378`, `S2C 0x34` tags `0x24..=0x2b`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct EffectiveDamageSync {
@@ -418,6 +449,8 @@ pub struct WorldEntity {
     pub effective_damage: EffectiveDamageSync,
     /// Server-confirmed base/effective stats, unspent points, and equip modifiers (`S2C 0x23` + `S2C 0x34`).
     pub stat_sync: CharacterStatSync,
+    /// Overhead NPC quest marker (`!` SFX 906 / `?` SFX 907) evaluated from `client_trigger.txt`.
+    pub quest_marker: Option<NpcQuestMarker>,
 }
 
 impl WorldEntity {
@@ -606,6 +639,7 @@ impl WorldEntity {
                 self.knockback_speed = 0;
                 self.cur_frame = 0;
                 self.last_attack_target = None;
+                self.quest_marker = None;
                 let resolved = self.resolve_command_duration(self.doing, frames);
                 self.total_frames = resolved.frames.max(1);
             }
@@ -615,6 +649,7 @@ impl WorldEntity {
                 self.knockback_speed = 0;
                 self.cur_frame = 0;
                 self.last_attack_target = None;
+                self.quest_marker = None;
                 let resolved = self.resolve_command_duration(self.doing, frames);
                 self.total_frames = resolved.frames;
             }

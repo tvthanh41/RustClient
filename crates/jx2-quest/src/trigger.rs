@@ -82,13 +82,14 @@ impl ClientTriggerTable {
             if npc_name.is_empty() {
                 continue;
             }
+            let npc_key = npc_name.to_lowercase();
             let event_type = match doc.get_int_by_name(row, "EventType") {
                 Some(0) => NpcQuestMarker::Accept,
                 Some(1) => NpcQuestMarker::TurnIn,
                 _ => continue,
             };
             let rule = ClientTriggerRule {
-                npc_name: npc_name.clone(),
+                npc_name,
                 level: doc.get_int_default(row, "Level", 0),
                 reputation: doc.get_int_default(row, "Reputation", 0),
                 exp: doc.get_i64_by_name(row, "Exp").unwrap_or(0),
@@ -109,7 +110,7 @@ impl ClientTriggerTable {
                 ],
                 event_type,
             };
-            table.rules_by_npc.entry(npc_name).or_default().push(rule);
+            table.rules_by_npc.entry(npc_key).or_default().push(rule);
             table.rule_count += 1;
         }
         table
@@ -127,7 +128,7 @@ impl ClientTriggerTable {
 
     #[must_use]
     pub fn rules_for_npc(&self, npc_name: &str) -> &[ClientTriggerRule] {
-        let key = normalize_npc_name(npc_name);
+        let key = normalize_npc_name(npc_name).to_lowercase();
         self.rules_by_npc
             .get(&key)
             .map(Vec::as_slice)

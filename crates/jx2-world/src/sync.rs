@@ -417,7 +417,15 @@ impl WorldSyncHandler {
                     entity.stat_sync.equip_level_reduction = value as i16;
                 }
                 0x50 => entity.relation_byte_210 = Some(((value as i16) >> 8) as i8),
-                0x51 => entity.kind = NpcKind::from_raw(i32::from(value as i16)),
+                0x51 => {
+                    entity.kind = NpcKind::from_raw(i32::from(value as i16));
+                    if matches!(
+                        entity.kind,
+                        NpcKind::Player | NpcKind::Monster | NpcKind::MonsterLow
+                    ) {
+                        entity.quest_marker = None;
+                    }
+                }
                 0x52 => {
                     entity.relation_mode_211 = Some((value & 0x0f) as i8);
                     entity.relation_submode_212 = Some(((value >> 4) & 0x0f) as i8);
@@ -571,6 +579,7 @@ impl WorldSyncHandler {
                 effective: initial_stats_from_player_sync(p),
                 ..Default::default()
             },
+            quest_marker: None,
         };
         // Apply state flags word (bit 0x1 overrides sex byte).
         apply_player_state_flags(&mut entity, p.state_flags);
@@ -769,6 +778,15 @@ impl WorldSyncHandler {
                     );
                 }
             }
+        }
+
+        if matches!(entity.doing, NpcDoing::Death | NpcDoing::Corpse)
+            || matches!(
+                entity.kind,
+                NpcKind::Player | NpcKind::Monster | NpcKind::MonsterLow
+            )
+        {
+            entity.quest_marker = None;
         }
 
         // Owner-list back-patch for Player kind (only fills unresolved master keys).
@@ -1389,6 +1407,7 @@ impl WorldSyncHandler {
             if let Some(entity) = world.get_mut(key) {
                 apply_cmd8_death_cast(entity);
                 entity.dir = previous_dir;
+                entity.quest_marker = None;
             }
             world.local_statuses.apply_death_preservation(current_tick);
         }
@@ -1525,6 +1544,7 @@ impl WorldSyncHandler {
             overhead_feedback: Default::default(),
             effective_damage: EffectiveDamageSync::default(),
             stat_sync: CharacterStatSync::default(),
+            quest_marker: None,
         };
 
         match world.spawn_entity(entity) {

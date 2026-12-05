@@ -30,7 +30,8 @@ pub use action_duration::{
 };
 pub use entity::{
     ActiveCastState, CharacterStatSync, EffectiveDamageSync, EntityEquipment, EntityKey,
-    FiveElementSeries, LinkedEntityRef, NpcKind, NpcTemplate, PlayerNormalSyncMirror, WorldEntity,
+    FiveElementSeries, LinkedEntityRef, NpcKind, NpcQuestMarker, NpcTemplate,
+    PlayerNormalSyncMirror, WorldEntity,
 };
 pub use error::{NpcResourceKind, NpcVisualError, PlayerPartKind, PlayerVisualError, WorldError};
 pub use fsm::{can_change_doing, NpcCommand, NpcDoing, DEFAULT_UNLINKED_ACTION_FRAMES};
@@ -43,12 +44,12 @@ pub use movement::{
     MoveStepResult, MultiStepMoveResult, DIR64_COS_Q10, DIR64_SIN_Q10, MAX_STEP_SPEED_MPS,
 };
 pub use nameplate::{
-    build_overhead, build_overhead_with_offset, HealthBarDescriptor, OverheadDisplayOptions,
-    OverheadOverlayDescriptor, OverheadTextKind, OverheadTextLine, HP_BAR_BOSS_HEIGHT,
-    HP_BAR_BOSS_WIDTH, HP_BAR_BOSS_Z_ADVANCE, HP_BAR_NORMAL_HEIGHT, HP_BAR_NORMAL_WIDTH,
-    HP_BAR_NORMAL_Z_ADVANCE, NAMEPLATE_TAIL_Z_ADVANCE, OVERHEAD_FONT_SIZE_PX, OVERHEAD_LINE_Z_STEP,
-    POST_HP_DRAWN_Z_GAP, POST_HP_SKIPPED_Z_GAP, STALL_BANNER_Z_GAP, STALL_TAIL_Z_ADVANCE,
-    STALL_TEXT_Z_GAP,
+    build_overhead, build_overhead_with_offset, HealthBarDescriptor, NameplateDescriptor,
+    OverheadDisplayOptions, OverheadOverlayDescriptor, OverheadTextKind, OverheadTextLine,
+    QuestMarkerDescriptor, HP_BAR_BOSS_HEIGHT, HP_BAR_BOSS_WIDTH, HP_BAR_BOSS_Z_ADVANCE,
+    HP_BAR_NORMAL_HEIGHT, HP_BAR_NORMAL_WIDTH, HP_BAR_NORMAL_Z_ADVANCE, NAMEPLATE_TAIL_Z_ADVANCE,
+    OVERHEAD_FONT_SIZE_PX, OVERHEAD_LINE_Z_STEP, POST_HP_DRAWN_Z_GAP, POST_HP_SKIPPED_Z_GAP,
+    QUEST_MARKER_Z_GAP, STALL_BANNER_Z_GAP, STALL_TAIL_Z_ADVANCE, STALL_TEXT_Z_GAP,
 };
 pub use overhead_color::{
     resolve_hp_bar_colors, HpBarColors, NameColorPalette, CHARACTER_NAME_COLOR_INI_PATH,

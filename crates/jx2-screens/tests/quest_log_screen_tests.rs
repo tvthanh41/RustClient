@@ -7,14 +7,14 @@ use jx2_app::GameSession;
 use jx2_protocol::npc::{NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, S2cSyncWorld};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
-    C2sNotify, C2sNotifyEnvelope, ClientPacket, ProtocolDispatcher, S2cTaskProgressPacked,
-    S2cTaskProgressText, ServerPacket,
+    C2sNotify, C2sNotifyEnvelope, ClientPacket, ProtocolDispatcher, S2cSyncTaskValue,
+    S2cTaskProgressPacked, S2cTaskProgressText, ServerPacket,
 };
 use jx2_quest::MainEventDef;
 use jx2_screens::host::{
     compose_legacy_quest_log_layout, open_legacy_sprite_source, prepare_legacy_task_cancel_layout,
     world_item_layouts, ScreenHost, LEGACY_F11_QUEST_FRAME_HASH, LEGACY_F11_QUEST_PAGE_HASH,
-    LEGACY_TASK_CANCEL_HASH,
+    LEGACY_TASK_CANCEL_HASH, QUEST_MARKER_DRAW_TAG,
 };
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{load_layout_from_pak, DawnUiShell, LayoutLoader};
@@ -799,4 +799,91 @@ fn legacy_pak_f11_and_task_cancel_0x425c3f5d_format_info_and_release_drag() {
             C2sNotify::cancel_gtask(902)
         ))]
     );
+}
+
+#[test]
+fn screen_host_draws_and_clears_overhead_npc_quest_markers() {
+    let vfs = item_vfs();
+    let mut host = world_host(&vfs, make_shell());
+    bind_local_player(&mut host);
+
+    feed_s2c(
+        &mut host,
+        &ServerPacket::NpcNormalSync(Box::new(S2cNpcNormalSync {
+            id: 2001,
+            position: PackedNpcPosition {
+                mps_x: 64,
+                mps_y: 64,
+                life_percent: 100,
+                dir: 0,
+                flag_bit30: false,
+            },
+            npc_setting_idx: 1,
+            kind: 6,
+            series: 0,
+            equipment: NpcNormalEquipRaw::default(),
+            state_flags: 0,
+            state_byte: 0,
+            stats_3d_41: [0; 5],
+            camp: 2,
+            command_params: [0; 5],
+            aux_flags_57_5d: [0; 7],
+            linked_npc_ids: [0; 5],
+            master_id: 0,
+            tong_banner_raw: 0,
+            tong_name_id: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_figure: 0,
+            tong_flag: 0,
+            mount_aura_byte_c3: 0,
+            mount_aura_flag_c4: 0,
+            mount_aura_word_c5: 0,
+            aux_c7: 0,
+            secondary_name: String::new(),
+            stall_name: String::new(),
+            title: String::new(),
+            name: "Dã Tẩu".to_string(),
+        })),
+    );
+
+    let metrics = FixedMetrics { per_char: 7 };
+    let marker_labels = |h: &ScreenHost| -> Vec<String> {
+        h.draw_list(0, &metrics)
+            .texts()
+            .filter(|cmd| cmd.widget == QUEST_MARKER_DRAW_TAG)
+            .map(|cmd| cmd.text.to_string())
+            .collect()
+    };
+
+    assert!(marker_labels(&host).is_empty());
+
+    feed_s2c(
+        &mut host,
+        &ServerPacket::SyncTaskValue(S2cSyncTaskValue {
+            task_id: 1,
+            value: 100,
+        }),
+    );
+    assert_eq!(marker_labels(&host), vec!["!".to_string()]);
+
+    feed_s2c(
+        &mut host,
+        &ServerPacket::SyncTaskValue(S2cSyncTaskValue {
+            task_id: 1,
+            value: 6,
+        }),
+    );
+    assert_eq!(marker_labels(&host), vec!["?".to_string()]);
+
+    feed_s2c(
+        &mut host,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 2,
+            region_id: RegionCoord::new(0, 0).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    assert!(marker_labels(&host).is_empty());
 }

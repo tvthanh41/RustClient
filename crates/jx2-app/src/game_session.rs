@@ -249,6 +249,7 @@ pub struct GameSession {
     quest: jx2_quest::QuestStore,
     // TODO(FEAT-16-04): load MainEventDesc.txt / SubEventDesc.txt rows (U-2).
     quest_catalog: jx2_quest::QuestCatalog,
+    client_triggers: jx2_quest::ClientTriggerTable,
     chat: jx2_social::ChatStore,
     party: jx2_social::PartySocialState,
     guild: jx2_social::GuildStore,
@@ -295,6 +296,7 @@ impl GameSession {
             item_session_epoch: 0,
             quest: jx2_quest::QuestStore::default(),
             quest_catalog: jx2_quest::QuestCatalog::default(),
+            client_triggers: jx2_quest::ClientTriggerTable::default(),
             chat: jx2_social::ChatStore::default(),
             party: jx2_social::PartySocialState::default(),
             guild: jx2_social::GuildStore::default(),
@@ -1453,19 +1455,82 @@ impl GameSession {
         self.common_input = None;
     }
 
-    /// Loads quest catalogs (`F11_left`, `F11_right`, `gtask_*`, `MainEventDesc`, etc.) from VFS.
+    /// Loads quest catalogs (`F11_left`, `F11_right`, `gtask_*`, `MainEventDesc`, etc.)
+    /// and `ClientTriggerTable` (`\settings\npcres\client_trigger.txt`) from VFS.
     pub fn attach_quest_catalog_from_vfs(
         &mut self,
         vfs: &jx2_vfs::Vfs,
     ) -> Result<(), jx2_quest::QuestCatalogError> {
         self.quest_catalog = jx2_quest::QuestCatalog::from_vfs(vfs)?;
+        self.client_triggers = jx2_quest::ClientTriggerTable::from_vfs(vfs)?;
+        self.sync_npc_quest_markers();
         Ok(())
+    }
+
+    /// Installs a pre-parsed `ClientTriggerTable` and recomputes world NPC quest markers.
+    pub fn attach_client_triggers(&mut self, table: jx2_quest::ClientTriggerTable) {
+        self.client_triggers = table;
+        self.sync_npc_quest_markers();
+    }
+
+    #[must_use]
+    pub fn client_triggers(&self) -> &jx2_quest::ClientTriggerTable {
+        &self.client_triggers
+    }
+
+    /// Projects local player thresholds consumed by `client_trigger.txt` evaluation.
+    #[must_use]
+    pub fn player_trigger_context(&self) -> jx2_quest::PlayerTriggerContext {
+        let Some(local) = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+        else {
+            return jx2_quest::PlayerTriggerContext::default();
+        };
+        let reputation = self
+            .sim
+            .world
+            .local_equip_context()
+            .and_then(|ctx| ctx.faction_reputation)
+            .unwrap_or(0);
+        jx2_quest::PlayerTriggerContext {
+            level: i32::from(local.level),
+            reputation,
+            exp: i64::try_from(local.player_normal_sync_mirror.experience).unwrap_or(i64::MAX),
+            money: i64::from(self.silver.bag_silver().max(0)),
+        }
+    }
+
+    /// Recomputes overhead quest markers on world NPCs from `ClientTriggerTable` + `QuestStore`.
+    pub fn sync_npc_quest_markers(&mut self) {
+        if self.client_triggers.is_empty() || self.sim.world.local_player.is_none() {
+            self.sim.world.sync_npc_quest_markers(|_| None);
+            return;
+        }
+        let player_ctx = self.player_trigger_context();
+        let triggers = &self.client_triggers;
+        let quest = &self.quest;
+        self.sim.world.sync_npc_quest_markers(|npc_name| {
+            triggers
+                .evaluate_npc(npc_name, quest, &player_ctx)
+                .map(|marker| match marker {
+                    jx2_quest::NpcQuestMarker::Accept => jx2_world::NpcQuestMarker::Accept,
+                    jx2_quest::NpcQuestMarker::TurnIn => jx2_world::NpcQuestMarker::TurnIn,
+                })
+        });
     }
 
     /// Read-only F11 quest-log snapshot.
     #[must_use]
     pub fn quest_log_view(&self) -> jx2_quest::QuestLogView {
         self.quest.project(&self.quest_catalog)
+    }
+
+    #[must_use]
+    pub fn quest_store(&self) -> &jx2_quest::QuestStore {
+        &self.quest
     }
 
     pub fn quest_catalog_mut(&mut self) -> &mut jx2_quest::QuestCatalog {
@@ -2637,6 +2702,23 @@ impl GameSession {
             self.pending_talk_npc_id = None;
             self.npc_dialog.clear_all();
             self.common_input = None;
+        }
+        if matches!(
+            &packet,
+            ServerPacket::SyncWorld(_)
+                | ServerPacket::SyncTaskValue(_)
+                | ServerPacket::GTaskStateSync(_)
+                | ServerPacket::PlayerNormalSync(_)
+                | ServerPacket::NpcNormalSync(_)
+                | ServerPacket::NpcSyncWithoutPos(_)
+                | ServerPacket::NpcDeathSync(_)
+                | ServerPacket::NpcCommandSync(_)
+                | ServerPacket::NpcTagValueSync(_)
+                | ServerPacket::BagSilverSync(_)
+                | ServerPacket::ExchangeMoney(_)
+                | ServerPacket::PlayerAttrSync(_)
+        ) {
+            self.sync_npc_quest_markers();
         }
         self.sync_reconciler_events();
         applied

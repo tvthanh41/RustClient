@@ -1,20 +1,22 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use std::time::{Duration, Instant};
+
 use jx2_app::GameSession;
 use jx2_protocol::npc::{NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
     C2sNotify, C2sNotifyEnvelope, C2sRandomTaskCallBack, ClientPacket, ProtocolDispatcher,
-    S2cSyncWorld, S2cTaskProgressPacked, S2cTaskProgressText, ServerPacket,
+    S2cSyncTaskValue, S2cSyncWorld, S2cTaskProgressPacked, S2cTaskProgressText, ServerPacket,
 };
 use jx2_quest::{
-    MainEventDef, QuestActionPoint, QuestEntryView, QuestFamily, QuestStatus, QuestStepProgress,
-    QuestTargetProgress,
+    ClientTriggerTable, MainEventDef, QuestActionPoint, QuestEntryView, QuestFamily, QuestStatus,
+    QuestStepProgress, QuestTargetProgress,
 };
-use jx2_render::RegionCoord;
+use jx2_render::{IsometricCamera, RegionCoord};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
-use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+use jx2_world::{NpcQuestMarker, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 
@@ -52,7 +54,7 @@ fn feed_s2c(session: &mut GameSession, pkt: &ServerPacket) {
     );
 }
 
-fn bind_local_player(session: &mut GameSession, player_id: u32) {
+fn sync_world(session: &mut GameSession) {
     feed_s2c(
         session,
         &ServerPacket::SyncWorld(S2cSyncWorld {
@@ -62,6 +64,9 @@ fn bind_local_player(session: &mut GameSession, player_id: u32) {
             reserved: [0; 4],
         }),
     );
+}
+
+fn sync_local_player(session: &mut GameSession, player_id: u32) {
     feed_s2c(
         session,
         &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
@@ -109,6 +114,11 @@ fn bind_local_player(session: &mut GameSession, player_id: u32) {
             tong_name_id: 0,
         })),
     );
+}
+
+fn bind_local_player(session: &mut GameSession, player_id: u32) {
+    sync_world(session);
+    sync_local_player(session, player_id);
 }
 
 #[test]
@@ -522,4 +532,184 @@ fn vietnamese_unicode_action_point_matches_case_insensitively() {
     assert!(!immediate_vn);
     assert_eq!(session.pending_talk_npc_id(), Some(2002));
     assert!(!session.drain_outbound_packets().is_empty());
+}
+
+#[test]
+fn client_trigger_overhead_markers_drive_accept_turn_in_and_completion_end_to_end() {
+    let vfs = real_quest_vfs();
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation::new");
+    let mut session = GameSession::new(sim);
+    session
+        .attach_quest_catalog_from_vfs(&vfs)
+        .expect("attach_quest_catalog_from_vfs must load client_trigger.txt");
+    assert!(!session.client_triggers().is_empty());
+
+    bind_local_player(&mut session, 1001);
+    spawn_named_npc(&mut session, 2001, "Dã Tẩu", (64, 64), 6);
+    spawn_named_npc(&mut session, 2002, "dã tẩu", (96, 64), 6);
+    spawn_named_npc(&mut session, 2003, "Dã Tẩu", (128, 64), 4);
+    spawn_named_npc(&mut session, 2004, "Dã Tẩu", (160, 64), 5);
+
+    let cam = IsometricCamera::with_focus(0, 0, 1280, 720);
+    let mut now = Instant::now();
+    let dt = Duration::from_millis(16);
+
+    // Initially TaskID 1 == 0 -> no marker.
+    let frame0 = session.update_simulated(dt, now, &cam);
+    assert!(frame0.overlays.iter().all(|ov| ov.quest_marker.is_none()));
+
+    // S2C 0x50 TaskID 1 = 100 -> Accept (!) SFX 906 on both Dialoger casing variants only.
+    feed_s2c(
+        &mut session,
+        &ServerPacket::SyncTaskValue(S2cSyncTaskValue {
+            task_id: 1,
+            value: 100,
+        }),
+    );
+    now += dt;
+    let frame1 = session.update_simulated(dt, now, &cam);
+    for id in [2001, 2002] {
+        let ov = frame1
+            .overlays
+            .iter()
+            .find(|o| o.entity_id == id)
+            .expect("dialoger overlay");
+        let qm = ov.quest_marker.expect("Accept marker");
+        assert_eq!(qm.marker, NpcQuestMarker::Accept);
+        assert_eq!(qm.sfx_id, 906);
+        assert_eq!(qm.sfx_path, r"\Image\effect\sfx\其他\接任务状态.3e");
+    }
+    for excluded in [1001, 2003, 2004] {
+        let ov = frame1
+            .overlays
+            .iter()
+            .find(|o| o.entity_id == excluded)
+            .expect("excluded entity overlay");
+        assert_eq!(ov.quest_marker, None);
+    }
+
+    // S2C 0x50 TaskID 1 = 6 -> TurnIn (?) SFX 907.
+    feed_s2c(
+        &mut session,
+        &ServerPacket::SyncTaskValue(S2cSyncTaskValue {
+            task_id: 1,
+            value: 6,
+        }),
+    );
+    now += dt;
+    let frame2 = session.update_simulated(dt, now, &cam);
+    let qm2 = frame2
+        .overlays
+        .iter()
+        .find(|o| o.entity_id == 2001)
+        .unwrap()
+        .quest_marker
+        .expect("TurnIn marker");
+    assert_eq!(qm2.marker, NpcQuestMarker::TurnIn);
+    assert_eq!(qm2.sfx_id, 907);
+    assert_eq!(qm2.sfx_path, r"\Image\effect\sfx\其他\完成任务状态.3e");
+
+    // Synthetic overlapping rules: TurnIn overrides Accept, and is_gtask_finished (nSave[3008] bit 0)
+    // clears the marker immediately on S2C 0x50.
+    let triggers = ClientTriggerTable::parse_bytes(
+        b"NpcName\tLevel\tReputation\tExp\tMoney\tTaskID1\tTaskValue1\tTaskID2\tTaskValue2\tTaskID3\tTaskValue3\tEventType\tDesc\r\n\
+          D\xc3\xa3 T\xe1\xba\xa9u\t1\t0\t0\t0\t3008\t0\t-1\t-1\t-1\t-1\t0\taccept\r\n\
+          D\xc3\xa3 T\xe1\xba\xa9u\t1\t0\t0\t0\t3008\t0\t20\t2\t-1\t-1\t1\tturnin\r\n",
+    );
+    session.attach_client_triggers(triggers);
+    assert_eq!(
+        session
+            .sim
+            .world
+            .get(session.sim.world.get_by_dw_id(2001).unwrap())
+            .unwrap()
+            .quest_marker,
+        Some(NpcQuestMarker::Accept)
+    );
+
+    feed_s2c(
+        &mut session,
+        &ServerPacket::SyncTaskValue(S2cSyncTaskValue {
+            task_id: 20,
+            value: 2,
+        }),
+    );
+    assert_eq!(
+        session
+            .sim
+            .world
+            .get(session.sim.world.get_by_dw_id(2001).unwrap())
+            .unwrap()
+            .quest_marker,
+        Some(NpcQuestMarker::TurnIn)
+    );
+
+    feed_s2c(
+        &mut session,
+        &ServerPacket::SyncTaskValue(S2cSyncTaskValue {
+            task_id: 3008,
+            value: 1,
+        }),
+    );
+    assert!(session.quest_store().is_gtask_finished(1));
+    now += dt;
+    let frame3 = session.update_simulated(dt, now, &cam);
+    assert_eq!(
+        frame3
+            .overlays
+            .iter()
+            .find(|o| o.entity_id == 2001)
+            .unwrap()
+            .quest_marker,
+        None,
+        "completing quest (is_gtask_finished == true) must clear marker immediately"
+    );
+}
+
+#[test]
+fn sync_npc_quest_markers_requires_bound_local_player() {
+    let sim = WorldSimulation::new(real_vfs()).expect("WorldSimulation::new");
+    let mut session = GameSession::new(sim);
+    let triggers = ClientTriggerTable::parse_bytes(
+        b"NpcName\tLevel\tReputation\tExp\tMoney\tTaskID1\tTaskValue1\tTaskID2\tTaskValue2\tTaskID3\tTaskValue3\tEventType\tDesc\r\n\
+          D\xc3\xa3 T\xe1\xba\xa9u\t0\t0\t0\t0\t-1\t-1\t-1\t-1\t-1\t-1\t0\taccept\r\n",
+    );
+    session.attach_client_triggers(triggers);
+    sync_world(&mut session);
+    spawn_named_npc(&mut session, 2001, "Dã Tẩu", (64, 64), 6);
+    assert!(session.sim.world.local_player.is_none());
+    assert_eq!(
+        session
+            .sim
+            .world
+            .get(session.sim.world.get_by_dw_id(2001).unwrap())
+            .unwrap()
+            .quest_marker,
+        None,
+        "must not project markers against PlayerTriggerContext::default() before local_player binds"
+    );
+
+    sync_local_player(&mut session, 1001);
+    assert_eq!(
+        session
+            .sim
+            .world
+            .get(session.sim.world.get_by_dw_id(2001).unwrap())
+            .unwrap()
+            .quest_marker,
+        Some(NpcQuestMarker::Accept)
+    );
+
+    // Clearing markers if local_player is detached while NPC remains in world.
+    session.sim.world.local_player = None;
+    session.sync_npc_quest_markers();
+    assert_eq!(
+        session
+            .sim
+            .world
+            .get(session.sim.world.get_by_dw_id(2001).unwrap())
+            .unwrap()
+            .quest_marker,
+        None
+    );
 }

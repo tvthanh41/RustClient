@@ -80,6 +80,7 @@ fn spawn_test_entity(world: &mut WorldState, dw_id: u32, is_local: bool) -> Enti
         overhead_feedback: Default::default(),
         effective_damage: EffectiveDamageSync::default(),
         stat_sync: Default::default(),
+        quest_marker: None,
     };
     let key = world.spawn_entity(entity).expect("spawn test entity");
     if is_local {
