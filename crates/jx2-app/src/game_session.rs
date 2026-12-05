@@ -22,8 +22,9 @@ use jx2_item::{
     ROOM_TRADE_SELF,
 };
 use jx2_nav::{
-    has_direct_los, AStarPathfinder, AutoMoveAction, AutoMoveController, MoveBlockReason,
-    MoveEmitRequest, MovementCommandEmitter, NavError, ReconcileKind, VisualPositionReconciler,
+    has_direct_los, AStarPathfinder, AutoMoveAction, AutoMoveController, CrossMapAdvance,
+    MoveBlockReason, MoveEmitRequest, MovementCommandEmitter, NavError, PlayerTravelContext,
+    ReconcileKind, VisualPositionReconciler, WorldPathEdgeKind, WorldPathGraph,
 };
 use jx2_protocol::{
     encode_item_lock_password_slot, C2sBoxOperation, C2sCommonInputNumber, C2sCommonInputString,
@@ -218,6 +219,28 @@ struct ActiveBagSort {
     in_flight: Option<PendingSortStep>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingWayOutSelChain {
+    expected_dialog_param: Option<u32>,
+    sel_chain: Vec<u32>,
+    sub_idx: usize,
+    last_say_text: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingWayOutNpc {
+    npc_name: String,
+    npc_mps: (i32, i32),
+    expected_dialog_param: Option<u32>,
+    sel_chain: Vec<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PendingCrossMapResume {
+    NextHop { map_id: u16 },
+    FinalWalk { map_id: u16, dest_mps: (i32, i32) },
+}
+
 struct ItemSession {
     catalog: ItemCatalog,
     inventory: InventoryState,
@@ -247,9 +270,13 @@ pub struct GameSession {
     items: Option<ItemSession>,
     item_session_epoch: u64,
     quest: jx2_quest::QuestStore,
-    // TODO(FEAT-16-04): load MainEventDesc.txt / SubEventDesc.txt rows (U-2).
     quest_catalog: jx2_quest::QuestCatalog,
     client_triggers: jx2_quest::ClientTriggerTable,
+    world_path: WorldPathGraph,
+    pending_wayout_sel_chain: Option<PendingWayOutSelChain>,
+    pending_wayout_npc: Option<PendingWayOutNpc>,
+    pending_cross_map_resume: Option<PendingCrossMapResume>,
+    cross_map_owner_dw_id: Option<u32>,
     chat: jx2_social::ChatStore,
     party: jx2_social::PartySocialState,
     guild: jx2_social::GuildStore,
@@ -297,6 +324,11 @@ impl GameSession {
             quest: jx2_quest::QuestStore::default(),
             quest_catalog: jx2_quest::QuestCatalog::default(),
             client_triggers: jx2_quest::ClientTriggerTable::default(),
+            world_path: WorldPathGraph::default(),
+            pending_wayout_sel_chain: None,
+            pending_wayout_npc: None,
+            pending_cross_map_resume: None,
+            cross_map_owner_dw_id: None,
             chat: jx2_social::ChatStore::default(),
             party: jx2_social::PartySocialState::default(),
             guild: jx2_social::GuildStore::default(),
@@ -1301,7 +1333,7 @@ impl GameSession {
 
         if is_within_npc_talk_range((local_pos.x, local_pos.y), (target_pos.x, target_pos.y)) {
             self.pending_talk_npc_id = None;
-            if self.auto_move.is_active() {
+            if self.auto_move.is_active() || self.has_active_cross_map_plan() {
                 self.cancel_automove();
             }
             self.outbound_packets
@@ -1316,6 +1348,10 @@ impl GameSession {
             return Err("local player movement is currently blocked".to_owned());
         }
 
+        if self.has_active_cross_map_plan() {
+            self.clear_cross_map_state();
+            self.auto_move.clear_cross_map_plan();
+        }
         let started = if self.sim.world.obstacle_grid.is_some() {
             self.request_automove_internal((target_pos.x, target_pos.y), false)
                 .map_err(|err| err.to_string())?
@@ -1598,9 +1634,122 @@ impl GameSession {
         pkt
     }
 
-    /// Resolves a same-map `<ActionPoint=NpcName,action>` target and starts A* auto-move.
+    /// Loads `\settings\PathFinder\WorldPathInfo.txt` and `WorldPathLimits.txt` from VFS.
+    pub fn attach_world_path_from_vfs(
+        &mut self,
+        vfs: &jx2_vfs::Vfs,
+    ) -> Result<(), jx2_data::DataError> {
+        self.world_path = WorldPathGraph::from_vfs(vfs)?;
+        Ok(())
+    }
+
+    /// Installs a pre-parsed [`WorldPathGraph`] for cross-map route planning.
+    pub fn attach_world_path(&mut self, graph: WorldPathGraph) {
+        self.world_path = graph;
+    }
+
+    /// Returns the loaded [`WorldPathGraph`].
+    #[must_use]
+    pub fn world_path(&self) -> &WorldPathGraph {
+        &self.world_path
+    }
+
+    /// Returns `true` while a cross-map route plan, `WayOutNPC` approach/Say chain, or
+    /// post-`SyncWorld` continuation is active.
+    #[must_use]
+    pub fn has_active_cross_map_plan(&self) -> bool {
+        self.auto_move.cross_map_plan().is_some()
+            || self.pending_wayout_sel_chain.is_some()
+            || self.pending_wayout_npc.is_some()
+            || self.pending_cross_map_resume.is_some()
+    }
+
+    /// Plans and executes same-map or cross-map auto-movement to `(dest_map_id, dest_mps)`.
     ///
-    /// Cross-map targets (`map_id != current_map_id`) are deferred to `TODO(FEAT-16-06-02)`.
+    /// Delegates to same-map movement when `dest_map_id == current_map_id`; otherwise computes a
+    /// `WorldPathGraph::plan_route` hop chain (`Trap`, `Npc`/`FactionNpc`, `Scroll`, `Rapid`) and
+    /// launches hop 0 (`docs/evidence/quest-markers-and-crossmap-seam.md` §4).
+    pub fn start_cross_map_auto_move(
+        &mut self,
+        dest_map_id: u16,
+        dest_mps: (i32, i32),
+    ) -> Result<(), String> {
+        self.start_cross_map_auto_move_opt(dest_map_id, Some(dest_mps))
+    }
+
+    /// Plans and executes cross-map travel to `dest_map_id` without a final same-map walk on arrival.
+    pub fn start_cross_map_auto_move_to_map(&mut self, dest_map_id: u16) -> Result<(), String> {
+        self.start_cross_map_auto_move_opt(dest_map_id, None)
+    }
+
+    fn start_cross_map_auto_move_opt(
+        &mut self,
+        dest_map_id: u16,
+        dest_mps: Option<(i32, i32)>,
+    ) -> Result<(), String> {
+        let local_key = self
+            .sim
+            .world
+            .local_player
+            .ok_or_else(|| "local player is not connected".to_owned())?;
+        let local_entity = self
+            .sim
+            .world
+            .get(local_key)
+            .ok_or_else(|| "local player entity not found".to_owned())?;
+        if local_entity.doing.blocks_client_move()
+            || local_entity.immobilize_root
+            || (local_entity.attr_c2 & 1) != 0
+        {
+            return Err("local player movement is currently blocked".to_owned());
+        }
+        let local_dw_id = local_entity.dw_id;
+        let current_map_id = u16::try_from(self.sim.world.subworld.subworld_id)
+            .map_err(|_| "current map ID out of u16 range".to_owned())?;
+
+        if dest_map_id == current_map_id {
+            self.clear_cross_map_state();
+            self.auto_move.clear_cross_map_plan();
+            let Some(dest_mps) = dest_mps else {
+                return Ok(());
+            };
+            let started = if self.sim.world.obstacle_grid.is_some() {
+                self.request_automove(dest_mps)
+                    .map_err(|err| err.to_string())?
+            } else {
+                self.issue_move_command(dest_mps, false)
+            };
+            return if started {
+                Ok(())
+            } else {
+                Err("failed to start same-map auto-move".to_owned())
+            };
+        }
+
+        let ctx = self.build_player_travel_context();
+        let hops = self
+            .world_path
+            .plan_route(current_map_id, dest_map_id, &ctx)
+            .ok_or_else(|| {
+                format!("no eligible cross-map route from map {current_map_id} to {dest_map_id}")
+            })?;
+        if hops.is_empty() {
+            return Err(format!(
+                "empty cross-map route from map {current_map_id} to {dest_map_id}"
+            ));
+        }
+
+        self.cancel_automove();
+        self.cross_map_owner_dw_id = Some(local_dw_id);
+        self.auto_move.start_cross_map_plan(hops, dest_mps);
+        if let Err(err) = self.begin_active_cross_map_hop() {
+            self.cancel_automove();
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    /// Resolves a same-map or cross-map `<ActionPoint=NpcName,action>` target and starts auto-move.
     pub fn navigate_to_quest_action_point(
         &mut self,
         point: &jx2_quest::QuestActionPoint,
@@ -1621,6 +1770,22 @@ impl GameSession {
             .ok_or_else(|| "local player entity not found".to_owned())?
             .mps_pos();
 
+        let (action_kind, explicit_target) = parse_action_point_target(&point.action);
+        if let Some(target) = explicit_target {
+            if u32::from(target.map_id) != self.sim.world.subworld.subworld_id {
+                let dest_mps = target.mps.or_else(|| {
+                    self.world_path
+                        .find_npc_location_by(|name| {
+                            jx2_quest::normalize_npc_name(name).to_lowercase() == target_name
+                        })
+                        .filter(|&(map_id, _)| map_id == target.map_id)
+                        .map(|(_, cell)| world_path_cell_to_mps(cell))
+                });
+                self.start_cross_map_auto_move_opt(target.map_id, dest_mps)?;
+                return Ok(false);
+            }
+        }
+
         let matched = self
             .sim
             .world
@@ -1640,14 +1805,21 @@ impl GameSession {
             .map(|(_, entity)| (entity.dw_id, entity.kind, entity.mps_pos()));
 
         let Some((npc_dw_id, npc_kind, target_pos)) = matched else {
-            // TODO(FEAT-16-06-02): Resolve cross-map action points via WorldPathInfo/WayOutNPC.
+            if let Some((dest_map_id, cell)) = self.world_path.find_npc_location_by(|name| {
+                jx2_quest::normalize_npc_name(name).to_lowercase() == target_name
+            }) {
+                if u32::from(dest_map_id) != self.sim.world.subworld.subworld_id {
+                    self.start_cross_map_auto_move(dest_map_id, world_path_cell_to_mps(cell))?;
+                    return Ok(false);
+                }
+            }
             return Err(format!(
                 "quest action point '{}' is not on current map {}",
                 point.npc_name, self.sim.world.subworld.subworld_id
             ));
         };
 
-        if point.action.eq_ignore_ascii_case("talk")
+        if action_kind.eq_ignore_ascii_case("talk")
             && !matches!(
                 npc_kind,
                 NpcKind::Player | NpcKind::Monster | NpcKind::MonsterLow
@@ -1660,6 +1832,9 @@ impl GameSession {
             self.request_automove((target_pos.x, target_pos.y))
                 .map_err(|err| err.to_string())
         } else {
+            if self.auto_move.is_active() || self.has_active_cross_map_plan() {
+                self.cancel_automove();
+            }
             Ok(self.issue_move_command((target_pos.x, target_pos.y), false))
         }
     }
@@ -2067,10 +2242,25 @@ impl GameSession {
         true
     }
 
-    /// Cancels active same-map auto-movement and clears pending waypoint/stuck/talk tracking state.
+    /// Cancels active auto-movement (same-map and cross-map) and clears pending tracking state.
     pub fn cancel_automove(&mut self) {
         self.auto_move.cancel();
         self.pending_talk_npc_id = None;
+        self.clear_cross_map_state();
+        self.pending_waypoint_sync = None;
+        self.last_automove_pos = None;
+        self.automove_stuck_ticks = 0;
+    }
+
+    fn clear_cross_map_state(&mut self) {
+        self.pending_wayout_sel_chain = None;
+        self.pending_wayout_npc = None;
+        self.pending_cross_map_resume = None;
+        self.cross_map_owner_dw_id = None;
+    }
+
+    fn stop_same_map_leg_preserving_cross_map(&mut self) {
+        self.auto_move.stop_same_map_leg();
         self.pending_waypoint_sync = None;
         self.last_automove_pos = None;
         self.automove_stuck_ticks = 0;
@@ -2301,8 +2491,15 @@ impl GameSession {
                 self.reset_item_session();
                 self.sim.apply_decoded_server_packet(&packet)
             }
-            ServerPacket::SyncWorld(_) => {
+            ServerPacket::SyncWorld(p) => {
+                let new_map_id = u16::try_from(p.subworld_id).ok();
                 self.pending_talk_npc_id = None;
+                self.pending_wayout_sel_chain = None;
+                self.pending_wayout_npc = None;
+                self.pending_waypoint_sync = None;
+                self.last_automove_pos = None;
+                self.automove_stuck_ticks = 0;
+                self.cmd_emitter.reset();
                 self.npc_dialog.clear_all();
                 self.common_input = None;
                 self.clear_buyer_stall_room();
@@ -2314,7 +2511,31 @@ impl GameSession {
                 self.clear_stall_packets();
                 self.clear_storage_packets();
                 self.clear_shop_packets();
-                self.sim.apply_decoded_server_packet(&packet)
+                let ok = self.sim.apply_decoded_server_packet(&packet);
+                match new_map_id.and_then(|id| self.auto_move.advance_cross_map_on_map_change(id)) {
+                    Some(CrossMapAdvance::NextHop) => {
+                        self.pending_cross_map_resume =
+                            new_map_id.map(|map_id| PendingCrossMapResume::NextHop { map_id });
+                    }
+                    Some(CrossMapAdvance::ArrivedFinalMap { dest_mps }) => {
+                        if let Some(dest_mps) = dest_mps {
+                            self.pending_cross_map_resume = new_map_id.map(|map_id| {
+                                PendingCrossMapResume::FinalWalk { map_id, dest_mps }
+                            });
+                        } else {
+                            self.pending_cross_map_resume = None;
+                            self.cross_map_owner_dw_id = None;
+                        }
+                    }
+                    Some(CrossMapAdvance::UnexpectedMap) | None => {
+                        self.pending_cross_map_resume = None;
+                        self.cross_map_owner_dw_id = None;
+                        if self.auto_move.is_active() || self.auto_move.cross_map_plan().is_some() {
+                            self.auto_move.cancel();
+                        }
+                    }
+                }
+                ok
             }
             ServerPacket::PlayerShowChat(p) => match p.as_dialog_view() {
                 Some(PlayerShowChatDialogView::Talk { pages, .. }) => {
@@ -2327,14 +2548,16 @@ impl GameSession {
                     options,
                     ..
                 }) => {
-                    let speaker_npc_id = self.npc_dialog.last_talk_npc_id();
-                    self.npc_dialog.open_say_standard(
-                        speaker_npc_id,
-                        None,
-                        dialog_param,
-                        question,
-                        options,
-                    );
+                    if !self.try_intercept_wayout_say(dialog_param, &question, &options) {
+                        let speaker_npc_id = self.npc_dialog.last_talk_npc_id();
+                        self.npc_dialog.open_say_standard(
+                            speaker_npc_id,
+                            None,
+                            dialog_param,
+                            question,
+                            options,
+                        );
+                    }
                     true
                 }
                 None => self.sim.apply_decoded_server_packet(&packet),
@@ -2640,6 +2863,7 @@ impl GameSession {
                 self.trade.reset();
                 self.clear_trade_rooms();
                 if after_local_dw_id.is_some() {
+                    self.cancel_automove();
                     self.seller_stall.reset();
                     self.clear_stall_rooms();
                     self.storage.reset();
@@ -2695,6 +2919,16 @@ impl GameSession {
                 } else if !p.name.is_empty() {
                     self.chat.set_local_player_name(Some(p.name.clone()));
                 }
+                if self.pending_cross_map_resume.is_some() {
+                    if self
+                        .cross_map_owner_dw_id
+                        .is_some_and(|owner| after_local_dw_id != Some(owner))
+                    {
+                        self.cancel_automove();
+                    } else {
+                        self.try_resume_cross_map_after_sync();
+                    }
+                }
             }
         }
         let after_local_stall_state = self.local_player_stall_state();
@@ -2728,7 +2962,7 @@ impl GameSession {
             }
         }
         if !prev_local_dead && self.is_local_player_dead() {
-            self.pending_talk_npc_id = None;
+            self.cancel_automove();
             self.npc_dialog.clear_all();
             self.common_input = None;
         }
@@ -3619,7 +3853,7 @@ impl GameSession {
 
         self.pending_talk_npc_id = None;
         self.npc_dialog.close_local();
-        if self.auto_move.is_active() {
+        if self.auto_move.is_active() || self.has_active_cross_map_plan() {
             self.cancel_automove();
         }
         self.pending_waypoint_sync = None;
@@ -3643,7 +3877,12 @@ impl GameSession {
 
     /// Plans and starts same-map A* auto-movement to `dest_mps` for the local player.
     pub fn request_automove(&mut self, dest_mps: (i32, i32)) -> Result<bool, NavError> {
-        self.request_automove_internal(dest_mps, true)
+        let started = self.request_automove_internal(dest_mps, true)?;
+        if started && self.has_active_cross_map_plan() {
+            self.clear_cross_map_state();
+            self.auto_move.clear_cross_map_plan();
+        }
+        Ok(started)
     }
 
     fn request_automove_internal(
@@ -3733,7 +3972,7 @@ impl GameSession {
         self.sync_reconciler_events();
         for _ in 0..step.ticks {
             self.sim.step_ticks(1);
-            if !self.check_pending_talk_arrival() {
+            if !self.check_pending_wayout_npc_arrival() && !self.check_pending_talk_arrival() {
                 self.drive_automove_tick();
             }
         }
@@ -3841,8 +4080,17 @@ impl GameSession {
     fn dispatch_automove_step(&mut self, cur_mps: (i32, i32), stuck_ticks: u32) -> bool {
         match self.auto_move.advance_if_arrived(cur_mps, stuck_ticks) {
             AutoMoveAction::MoveTo(wx, wy) => self.issue_move_command((wx, wy), true),
-            AutoMoveAction::Arrived | AutoMoveAction::Cancelled => {
+            AutoMoveAction::Arrived => {
                 self.pending_talk_npc_id = None;
+                self.pending_waypoint_sync = None;
+                self.last_automove_pos = None;
+                self.automove_stuck_ticks = 0;
+                let _ = self.check_pending_wayout_npc_arrival();
+                false
+            }
+            AutoMoveAction::Cancelled => {
+                self.pending_talk_npc_id = None;
+                self.clear_cross_map_state();
                 self.pending_waypoint_sync = None;
                 self.last_automove_pos = None;
                 self.automove_stuck_ticks = 0;
@@ -3850,6 +4098,384 @@ impl GameSession {
             }
             AutoMoveAction::Idle | AutoMoveAction::Continue => false,
         }
+    }
+
+    fn build_player_travel_context(&self) -> PlayerTravelContext {
+        let local = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key));
+        let (level, faction) = local.map_or((1, 0), |e| (e.level, e.current_camp));
+        PlayerTravelContext {
+            level,
+            faction,
+            silver: u64::try_from(self.silver.bag_silver().max(0)).unwrap_or(0),
+            available_scrolls: self.available_bag_scrolls(),
+            allow_paid: true,
+            allow_rapid: false,
+        }
+    }
+
+    fn available_bag_scrolls(&self) -> Vec<(u16, u16, u16)> {
+        let Some(session) = self.items.as_ref() else {
+            return Vec::new();
+        };
+        let Some(bag) = session.inventory.room_view(ROOM_BAG) else {
+            return Vec::new();
+        };
+        let mut scrolls = Vec::new();
+        for placed in bag.cells.into_iter().flatten() {
+            let disabled = placed
+                .item
+                .details
+                .as_ref()
+                .is_some_and(|d| (d.fields[0x04] & 0x80) != 0);
+            if disabled {
+                continue;
+            }
+            let key = placed.item.key;
+            let gdp = (u16::from(key.genre), u16::from(key.detail), key.particular);
+            if !scrolls.contains(&gdp) {
+                scrolls.push(gdp);
+            }
+        }
+        scrolls
+    }
+
+    fn use_bag_scroll_by_gdp(&mut self, scroll_gdp: (u16, u16, u16)) -> Result<(), String> {
+        if self.is_bag_sort_active() {
+            return Err("cannot use travel scroll while bag sort is active".to_owned());
+        }
+        let Some(session) = self.items.as_ref() else {
+            return Err("items are not configured".to_owned());
+        };
+        if session.pending_move.is_some() {
+            return Err("cannot use travel scroll while an item move is pending".to_owned());
+        }
+        let Some(bag) = session.inventory.room_view(ROOM_BAG) else {
+            return Err("bag room is unavailable".to_owned());
+        };
+        let coord = bag.cells.into_iter().flatten().find_map(|placed| {
+            let disabled = placed
+                .item
+                .details
+                .as_ref()
+                .is_some_and(|d| (d.fields[0x04] & 0x80) != 0);
+            if disabled || placed.location.x >= bag.width || placed.location.y >= bag.height {
+                return None;
+            }
+            let key = placed.item.key;
+            ((u16::from(key.genre), u16::from(key.detail), key.particular) == scroll_gdp)
+                .then_some((placed.location.x, placed.location.y))
+        });
+        let Some((x, y)) = coord else {
+            return Err(format!(
+                "travel scroll ({};{};{}) not found in bag",
+                scroll_gdp.0, scroll_gdp.1, scroll_gdp.2
+            ));
+        };
+        let pkt = C2sUseItem::new(ROOM_BAG, x, y).map_err(|e| e.to_string())?;
+        self.outbound_packets.push(ClientPacket::UseItem(pkt));
+        Ok(())
+    }
+
+    fn start_cross_map_leg_walk(&mut self, target_mps: (i32, i32)) -> Result<(), String> {
+        if self.sim.world.obstacle_grid.is_some() {
+            self.request_automove_internal(target_mps, true)
+                .map_err(|err| err.to_string())?;
+            Ok(())
+        } else if self.issue_move_command(target_mps, false) {
+            Ok(())
+        } else {
+            Err("failed to issue move command for cross-map leg".to_owned())
+        }
+    }
+
+    fn find_dialog_npc_near(
+        &self,
+        normalized_lower_name: &str,
+        anchor_mps: (i32, i32),
+    ) -> Option<(u32, (i32, i32))> {
+        let local_key = self.sim.world.local_player?;
+        let relation_ctx = RelationContext {
+            viewer_peace: Some(false),
+            target_peace: Some(false),
+            team_shortcut: None,
+        };
+        self.sim
+            .world
+            .active_entities()
+            .into_iter()
+            .filter(|(key, entity)| {
+                *key != local_key
+                    && !matches!(entity.doing, NpcDoing::Death | NpcDoing::Corpse)
+                    && !matches!(
+                        entity.kind,
+                        NpcKind::Player | NpcKind::Monster | NpcKind::MonsterLow
+                    )
+                    && jx2_quest::normalize_npc_name(&entity.name).to_lowercase()
+                        == normalized_lower_name
+                    && !matches!(
+                        self.sim.world.evaluate_relation(
+                            Some(local_key),
+                            Some(*key),
+                            &relation_ctx
+                        ),
+                        RelationOutcome::Raw(RelationRaw(0x8))
+                    )
+            })
+            .min_by_key(|(_, entity)| {
+                let p = entity.mps_pos();
+                let dx = i64::from(p.x - anchor_mps.0);
+                let dy = i64::from(p.y - anchor_mps.1);
+                dx * dx + dy * dy
+            })
+            .map(|(_, entity)| {
+                let p = entity.mps_pos();
+                (entity.dw_id, (p.x, p.y))
+            })
+    }
+
+    fn begin_active_cross_map_hop(&mut self) -> Result<(), String> {
+        let current_map_id = u16::try_from(self.sim.world.subworld.subworld_id)
+            .map_err(|_| "current map ID out of u16 range".to_owned())?;
+        let hop = self
+            .auto_move
+            .active_cross_map_hop(current_map_id)
+            .cloned()
+            .ok_or_else(|| format!("no active cross-map hop for map {current_map_id}"))?;
+        let local_entity = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+            .ok_or_else(|| "local player is not connected".to_owned())?;
+        let local_pos = local_entity.mps_pos();
+        let faction = local_entity.current_camp;
+
+        self.pending_wayout_sel_chain = None;
+        self.pending_wayout_npc = None;
+
+        match hop.kind {
+            WorldPathEdgeKind::Trap { src_cell, .. } => {
+                let target_mps = world_path_cell_to_mps(src_cell);
+                self.start_cross_map_leg_walk(target_mps)
+            }
+            WorldPathEdgeKind::Npc {
+                ref npc_positions,
+                ref source_script_file,
+                ..
+            }
+            | WorldPathEdgeKind::FactionNpc {
+                ref npc_positions,
+                ref source_script_file,
+                ..
+            } => {
+                let sel_chain = hop
+                    .kind
+                    .sel_chain_for_faction(faction)
+                    .ok_or_else(|| format!("no WayOutNPC selection chain for faction {faction}"))?
+                    .to_vec();
+                let (npc_name, npc_cell) = npc_positions
+                    .iter()
+                    .min_by_key(|(_, cell)| {
+                        let mps = world_path_cell_to_mps(*cell);
+                        i64::from(mps.0 - local_pos.x).abs() + i64::from(mps.1 - local_pos.y).abs()
+                    })
+                    .cloned()
+                    .ok_or_else(|| "WayOutNPC hop has no NPC positions".to_owned())?;
+                let expected_dialog_param = (!source_script_file.trim().is_empty())
+                    .then(|| jx2_vfs::hash_file_name(source_script_file.trim()));
+                let npc_mps = world_path_cell_to_mps(npc_cell);
+                let normalized_name = jx2_quest::normalize_npc_name(&npc_name).to_lowercase();
+
+                if let Some((npc_dw_id, live_pos)) =
+                    self.find_dialog_npc_near(&normalized_name, npc_mps)
+                {
+                    if is_within_npc_talk_range((local_pos.x, local_pos.y), live_pos) {
+                        self.stop_same_map_leg_preserving_cross_map();
+                        self.outbound_packets.push(ClientPacket::NpcCommandSync(
+                            C2sNpcCommandSync::talk(npc_dw_id),
+                        ));
+                        self.npc_dialog.set_last_talk_npc_id(Some(npc_dw_id));
+                        self.pending_wayout_sel_chain = Some(PendingWayOutSelChain {
+                            expected_dialog_param,
+                            sel_chain,
+                            sub_idx: 0,
+                            last_say_text: None,
+                        });
+                        return Ok(());
+                    }
+                    self.pending_wayout_npc = Some(PendingWayOutNpc {
+                        npc_name,
+                        npc_mps: live_pos,
+                        expected_dialog_param,
+                        sel_chain,
+                    });
+                    return self.start_cross_map_leg_walk(live_pos);
+                }
+
+                self.pending_wayout_npc = Some(PendingWayOutNpc {
+                    npc_name,
+                    npc_mps,
+                    expected_dialog_param,
+                    sel_chain,
+                });
+                self.start_cross_map_leg_walk(npc_mps)
+            }
+            WorldPathEdgeKind::Scroll { scroll_gdp } => {
+                self.stop_same_map_leg_preserving_cross_map();
+                self.use_bag_scroll_by_gdp(scroll_gdp)
+            }
+            WorldPathEdgeKind::Rapid {
+                src_cell,
+                sel_chain,
+            } => {
+                let target_mps = world_path_cell_to_mps(src_cell);
+                self.pending_wayout_sel_chain = Some(PendingWayOutSelChain {
+                    expected_dialog_param: None,
+                    sel_chain,
+                    sub_idx: 0,
+                    last_say_text: None,
+                });
+                self.start_cross_map_leg_walk(target_mps)
+            }
+        }
+    }
+
+    fn try_resume_cross_map_after_sync(&mut self) {
+        let Some(resume) = self.pending_cross_map_resume.take() else {
+            return;
+        };
+        let current_map_id = self.sim.world.subworld.subworld_id;
+        match resume {
+            PendingCrossMapResume::NextHop { map_id } => {
+                if current_map_id != u32::from(map_id) || self.begin_active_cross_map_hop().is_err()
+                {
+                    self.cancel_automove();
+                }
+            }
+            PendingCrossMapResume::FinalWalk { map_id, dest_mps } => {
+                self.cross_map_owner_dw_id = None;
+                if current_map_id != u32::from(map_id) {
+                    self.cancel_automove();
+                    return;
+                }
+                if self.start_cross_map_leg_walk(dest_mps).is_err() {
+                    self.cancel_automove();
+                }
+            }
+        }
+    }
+
+    /// Intercepts `S2C 0x28` (`msg_type == 1`, `Say`) for active `WayOutNPC` hops (`0x00506d70`).
+    ///
+    /// Returns `true` only when `dialog_param`, repeat-text guard (`0x00506dac`), and 1-based
+    /// `SelIndexs[sub_idx]` (`sel - 1` at `0x00506dea`) all validate; otherwise cancels the
+    /// active `CrossMapPlan` and returns `false` so `NpcDialogState`/`KUiMsgSel` opens normally.
+    fn try_intercept_wayout_say(
+        &mut self,
+        dialog_param: u32,
+        question: &str,
+        options: &[String],
+    ) -> bool {
+        if self.pending_wayout_sel_chain.is_none() {
+            return false;
+        }
+        if self.auto_move.cross_map_plan().is_none() {
+            self.pending_wayout_sel_chain = None;
+            return false;
+        }
+
+        let say_text = format!("{question}|{}", options.join("|"));
+        let validated_index = {
+            let chain = self
+                .pending_wayout_sel_chain
+                .as_ref()
+                .expect("checked above");
+            let param_matches = chain
+                .expected_dialog_param
+                .is_none_or(|expected| expected == dialog_param);
+            let is_repeat = chain.last_say_text.as_deref() == Some(say_text.as_str());
+            let sel_0based = chain
+                .sel_chain
+                .get(chain.sub_idx)
+                .copied()
+                .filter(|&sel| sel > 0)
+                .map(|sel| (sel - 1) as usize)
+                .filter(|&idx| idx < options.len());
+            if param_matches && !is_repeat {
+                sel_0based
+            } else {
+                None
+            }
+        };
+
+        let Some(select_index) = validated_index else {
+            self.cancel_automove();
+            return false;
+        };
+
+        if let Some(chain) = self.pending_wayout_sel_chain.as_mut() {
+            chain.last_say_text = Some(say_text);
+            chain.sub_idx += 1;
+        }
+        let pkt = ClientPacket::Notify(C2sNotifyEnvelope::Big(C2sNotifyBig::say_select(
+            select_index as u32,
+            dialog_param,
+        )));
+        self.outbound_packets.push(pkt);
+        true
+    }
+
+    fn check_pending_wayout_npc_arrival(&mut self) -> bool {
+        let Some((npc_name, npc_mps)) = self
+            .pending_wayout_npc
+            .as_ref()
+            .map(|p| (p.npc_name.clone(), p.npc_mps))
+        else {
+            return false;
+        };
+        let Some(local_key) = self.sim.world.local_player else {
+            return false;
+        };
+        let Some(local_entity) = self.sim.world.get(local_key) else {
+            self.cancel_automove();
+            return false;
+        };
+        if matches!(local_entity.doing, NpcDoing::Death | NpcDoing::Corpse) {
+            self.cancel_automove();
+            return false;
+        }
+        let local_pos = local_entity.mps_pos();
+        let normalized_name = jx2_quest::normalize_npc_name(&npc_name).to_lowercase();
+        let Some((npc_dw_id, live_pos)) = self.find_dialog_npc_near(&normalized_name, npc_mps)
+        else {
+            return false;
+        };
+        if !is_within_npc_talk_range((local_pos.x, local_pos.y), live_pos) {
+            return false;
+        }
+
+        let pending = self
+            .pending_wayout_npc
+            .take()
+            .expect("pending_wayout_npc checked above");
+        self.stop_same_map_leg_preserving_cross_map();
+        let _ = self.sim.world.send_command(local_key, NpcCommand::Stand);
+        self.outbound_packets
+            .push(ClientPacket::NpcCommandSync(C2sNpcCommandSync::talk(
+                npc_dw_id,
+            )));
+        self.npc_dialog.set_last_talk_npc_id(Some(npc_dw_id));
+        self.pending_wayout_sel_chain = Some(PendingWayOutSelChain {
+            expected_dialog_param: pending.expected_dialog_param,
+            sel_chain: pending.sel_chain,
+            sub_idx: 0,
+            last_say_text: None,
+        });
+        true
     }
 
     /// Checks whether an active auto-approach for `pending_talk_npc_id` has entered `< 1024` MPS.
@@ -4066,6 +4692,9 @@ impl GameSession {
     pub fn request_cast(&mut self, skill_id: u16, target: CastTarget) -> CastDecision {
         let decision = self.check_cast(skill_id, target);
         if let CastDecision::Admitted(admitted) = decision {
+            if self.auto_move.is_active() || self.has_active_cross_map_plan() {
+                self.cancel_automove();
+            }
             let wire_target = match admitted.target {
                 CastTarget::Entity(id) => WireAttackTarget::EntityId(id),
                 CastTarget::GroundMps { x, y } => WireAttackTarget::GroundMps { x, y },
@@ -4282,6 +4911,37 @@ impl GameSession {
             }
         }
     }
+}
+
+#[inline]
+fn world_path_cell_to_mps(cell: (i32, i32)) -> (i32, i32) {
+    // Legacy `WorldPathFinder` (`z_unpacked.exe 0x005fc813 / 0x005fc839`): `cell << 5`.
+    (cell.0.saturating_mul(32), cell.1.saturating_mul(32))
+}
+
+struct ActionPointExplicitTarget {
+    map_id: u16,
+    mps: Option<(i32, i32)>,
+}
+
+fn parse_action_point_target(action: &str) -> (&str, Option<ActionPointExplicitTarget>) {
+    let mut parts = action.split(',').map(str::trim);
+    let kind = parts.next().unwrap_or("");
+    let Some(map_id) = parts
+        .next()
+        .and_then(|tok| tok.parse::<u16>().ok())
+        .filter(|&id| id > 0)
+    else {
+        return (kind, None);
+    };
+    let mps = match (
+        parts.next().and_then(|tok| tok.parse::<i32>().ok()),
+        parts.next().and_then(|tok| tok.parse::<i32>().ok()),
+    ) {
+        (Some(x), Some(y)) => Some((x, y)),
+        _ => None,
+    };
+    (kind, Some(ActionPointExplicitTarget { map_id, mps }))
 }
 
 struct WorldEquipSkillLookup<'a> {

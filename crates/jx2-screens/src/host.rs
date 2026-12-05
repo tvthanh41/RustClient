@@ -326,6 +326,7 @@ struct WorldItems {
     last_common_input_prompt: Option<CommonInputView>,
     last_tick_ms: Option<u32>,
     world_map: crate::world_map::WorldMapOverlay,
+    world_map_hotspots: Vec<crate::world_map::WorldMapHotspot>,
 }
 
 #[derive(Clone)]
@@ -1257,6 +1258,12 @@ impl ScreenHost {
     ) -> Result<(), ItemSessionSetupError> {
         session.configure_items(vfs, &default_profile_rooms(), &item_equipment_slots())?;
         let _ = session.attach_quest_catalog_from_vfs(vfs);
+        let _ = session.attach_world_path_from_vfs(vfs);
+        let world_map_hotspots = vfs
+            .read_file(r"\settings\map_links.ini")
+            .ok()
+            .map(|bytes| crate::world_map::parse_world_map_links_ini(&bytes))
+            .unwrap_or_default();
         let (w, h) = self.shell.viewport();
         let camera = IsometricCamera::new(w.max(1) as u32, h.max(1) as u32);
         let controller = ItemScreenController::new(ROOM_BAG);
@@ -1285,6 +1292,7 @@ impl ScreenHost {
             last_common_input_prompt: None,
             last_tick_ms: None,
             world_map: crate::world_map::WorldMapOverlay::default(),
+            world_map_hotspots,
         });
         Ok(())
     }
@@ -4554,12 +4562,63 @@ impl ScreenHost {
                                     panel, mps_min, mps_max,
                                 ) {
                                     if let Some(dest) = proj.screen_to_mps(pointer) {
-                                        if matches!(world.session.request_automove(dest), Ok(true))
-                                        {
-                                            world.world_map.set_last_dest(Some(dest));
+                                        if let Ok(current_map_id) = u16::try_from(
+                                            world.session.sim.world.subworld.subworld_id,
+                                        ) {
+                                            if world
+                                                .session
+                                                .start_cross_map_auto_move(current_map_id, dest)
+                                                .is_ok()
+                                            {
+                                                world
+                                                    .world_map
+                                                    .set_last_dest(Some((current_map_id, dest)));
+                                            }
+                                        } else if matches!(
+                                            world.session.request_automove(dest),
+                                            Ok(true)
+                                        ) {
+                                            world.world_map.set_last_dest(None);
                                         }
                                     }
                                 }
+                            }
+                            result.consumed = true;
+                            result.redraw = true;
+                        }
+                    }
+                    if !self.shell.has_modal() && result.actions.is_empty() {
+                        let legacy_world_target = self
+                            .shell
+                            .screens()
+                            .iter()
+                            .rev()
+                            .take_while(|s| self.shell.accepts_input(s.id))
+                            .find(|s| s.tree.hit_test(pointer).is_some())
+                            .filter(|s| s.hash == crate::world_map::LEGACY_WORLD_MAP_HASH)
+                            .and_then(|s| {
+                                crate::world_map::hit_legacy_world_map_entry(
+                                    s,
+                                    &world.world_map_hotspots,
+                                    pointer,
+                                )
+                                .map(|target_map_id| (s.id, target_map_id))
+                            });
+                        if let Some((screen_id, target_map_id)) = legacy_world_target {
+                            if let Some(screen) = self
+                                .shell
+                                .screens_mut()
+                                .iter_mut()
+                                .find(|screen| screen.id == screen_id)
+                            {
+                                screen.tree.cancel_drag_and_capture();
+                            }
+                            if u32::from(target_map_id)
+                                != world.session.sim.world.subworld.subworld_id
+                            {
+                                let _ = world
+                                    .session
+                                    .start_cross_map_auto_move_to_map(target_map_id);
                             }
                             result.consumed = true;
                             result.redraw = true;
@@ -4799,6 +4858,22 @@ impl ScreenHost {
             if let Some(world) = self.world.as_mut() {
                 if world.world_map.is_open() {
                     world.world_map.set_open(false);
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+            }
+        }
+
+        if fresh_escape
+            && !result.consumed
+            && !had_focused_edit
+            && !self.shell.has_modal()
+            && !self.shell.has_focused_edit()
+            && stack_effectively_empty
+        {
+            if let Some(world) = self.world.as_mut() {
+                if world.session.has_active_cross_map_plan() {
+                    world.session.cancel_automove();
                     result.consumed = true;
                     result.redraw = true;
                 }

@@ -194,7 +194,7 @@ pub(crate) fn legacy_regional_map_rect(screen: &OpenScreen, viewport: (i32, i32)
 #[derive(Debug, Default)]
 pub(crate) struct WorldMapOverlay {
     open: bool,
-    last_dest_mps: Option<(i32, i32)>,
+    last_dest_mps: Option<(u16, (i32, i32))>,
 }
 
 impl WorldMapOverlay {
@@ -210,7 +210,7 @@ impl WorldMapOverlay {
         self.open = !self.open;
     }
 
-    pub(crate) fn set_last_dest(&mut self, dest: Option<(i32, i32)>) {
+    pub(crate) fn set_last_dest(&mut self, dest: Option<(u16, (i32, i32))>) {
         self.last_dest_mps = dest;
     }
 
@@ -248,14 +248,16 @@ impl WorldMapOverlay {
             }
         }
 
-        if let Some((dx, dy)) = self.last_dest_mps {
-            if let Some(point) = proj.mps_to_screen((dx as f32, dy as f32)) {
-                push_quad(
-                    list,
-                    RectI::new(point.x - 2, point.y - 2, 5, 5),
-                    panel,
-                    DEST_TINT,
-                );
+        if let Some((dest_map_id, (dx, dy))) = self.last_dest_mps {
+            if u32::from(dest_map_id) == session.sim.world.subworld.subworld_id {
+                if let Some(point) = proj.mps_to_screen((dx as f32, dy as f32)) {
+                    push_quad(
+                        list,
+                        RectI::new(point.x - 2, point.y - 2, 5, 5),
+                        panel,
+                        DEST_TINT,
+                    );
+                }
             }
         }
     }
@@ -274,6 +276,129 @@ impl WorldMapOverlay {
         self.draw_markers(session, panel, &mut list);
         list
     }
+}
+
+/// Clickable world-map hotspot from `\settings\map_links.ini` `[0]` (`z_unpacked.exe 0x897014..0x897047`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WorldMapHotspot {
+    pub rect: RectI,
+    pub target_map_id: u16,
+}
+
+/// Parses `[0]` world-map clickable hotspots (`<n>_pos`, `<n>_size`, `<n>_target`) from `\settings\map_links.ini`.
+pub(crate) fn parse_world_map_links_ini(bytes: &[u8]) -> Vec<WorldMapHotspot> {
+    #[derive(Default)]
+    struct PartialHotspot {
+        pos: Option<(i32, i32)>,
+        size: Option<(i32, i32)>,
+        target: Option<u16>,
+    }
+
+    let mut in_world_section = false;
+    let mut order: Vec<String> = Vec::new();
+    let mut entries: std::collections::HashMap<String, PartialHotspot> =
+        std::collections::HashMap::new();
+
+    for raw_line in bytes.split(|&b| b == b'\n') {
+        let line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
+        let Ok(text) = std::str::from_utf8(line) else {
+            continue;
+        };
+        let trimmed = text.trim();
+        if trimmed.is_empty() || trimmed.starts_with(';') || trimmed.starts_with('#') {
+            continue;
+        }
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_world_section = trimmed[1..trimmed.len() - 1].trim() == "0";
+            continue;
+        }
+        if !in_world_section {
+            continue;
+        }
+        let Some((raw_key, raw_val)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let key = raw_key.trim();
+        let val = raw_val.trim();
+        let Some((prefix, suffix)) = key.rsplit_once('_') else {
+            continue;
+        };
+        let prefix = prefix.trim();
+        if prefix.is_empty() {
+            continue;
+        }
+        let entry = entries.entry(prefix.to_owned()).or_insert_with(|| {
+            order.push(prefix.to_owned());
+            PartialHotspot::default()
+        });
+        if suffix.eq_ignore_ascii_case("pos") {
+            if let Some((xs, ys)) = val.split_once(',') {
+                if let (Ok(x), Ok(y)) = (xs.trim().parse::<i32>(), ys.trim().parse::<i32>()) {
+                    entry.pos = Some((x, y));
+                }
+            }
+        } else if suffix.eq_ignore_ascii_case("size") {
+            if let Some((ws, hs)) = val.split_once(',') {
+                if let (Ok(w), Ok(h)) = (ws.trim().parse::<i32>(), hs.trim().parse::<i32>()) {
+                    entry.size = Some((w, h));
+                }
+            }
+        } else if suffix.eq_ignore_ascii_case("target") {
+            if let Ok(target) = val.parse::<u16>() {
+                if target > 0 {
+                    entry.target = Some(target);
+                }
+            }
+        }
+    }
+
+    order
+        .into_iter()
+        .filter_map(|prefix| {
+            let p = entries.get(&prefix)?;
+            let (x, y) = p.pos?;
+            let (w, h) = p.size?;
+            let target_map_id = p.target?;
+            (w > 0 && h > 0).then_some(WorldMapHotspot {
+                rect: RectI::new(x, y, w, h),
+                target_map_id,
+            })
+        })
+        .collect()
+}
+
+/// Hit-tests `\settings\map_links.ini` `[0]` hotspots on an open legacy `0xbeade0c7` World Map screen.
+pub(crate) fn hit_legacy_world_map_entry(
+    screen: &OpenScreen,
+    hotspots: &[WorldMapHotspot],
+    pointer: PointI,
+) -> Option<u16> {
+    if screen.hash != LEGACY_WORLD_MAP_HASH {
+        return None;
+    }
+    let root = screen.tree.widget(screen.root)?;
+    if root.flags.contains(WidgetFlags::HIDDEN) || !root.absolute.contains(pointer) {
+        return None;
+    }
+    let hit_button = screen
+        .tree
+        .hit_test(pointer)
+        .and_then(|wid| screen.tree.widget(wid))
+        .is_some_and(|w| {
+            matches!(
+                w.class,
+                WndClass::WndButton | WndClass::WndLabeledBtn | WndClass::WndLabeledButton
+            )
+        });
+    if hit_button {
+        return None;
+    }
+
+    let local = PointI::new(pointer.x - root.absolute.x, pointer.y - root.absolute.y);
+    hotspots
+        .iter()
+        .find(|h| h.rect.contains(local))
+        .map(|h| h.target_map_id)
 }
 
 pub(crate) fn draw_legacy_regional_map_overlay(
@@ -329,5 +454,35 @@ mod tests {
             Some(PointI::new(50, 25))
         );
         assert_eq!(proj.mps_to_screen((2048.0, 256.0)), None);
+    }
+
+    #[test]
+    fn parses_world_map_links_ini_section_zero_only() {
+        let raw = b"[0]\r\n\
+            ;Comment\r\n\
+            1_pos=170,66\r\n\
+            1_size=76,19\r\n\
+            1_target=506\r\n\
+            2_pos=367,21\r\n\
+            2_size=79,21\r\n\
+            2_target=600\r\n\
+            [100]\r\n\
+            1_pos=10,10\r\n\
+            1_size=20,20\r\n\
+            1_target=999\r\n";
+        let hotspots = parse_world_map_links_ini(raw);
+        assert_eq!(
+            hotspots,
+            vec![
+                WorldMapHotspot {
+                    rect: RectI::new(170, 66, 76, 19),
+                    target_map_id: 506,
+                },
+                WorldMapHotspot {
+                    rect: RectI::new(367, 21, 79, 21),
+                    target_map_id: 600,
+                },
+            ]
+        );
     }
 }

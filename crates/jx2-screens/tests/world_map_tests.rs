@@ -4,11 +4,11 @@ use std::sync::Arc;
 use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::GameSession;
-use jx2_nav::{MapRegionRect, ObstacleGrid};
-use jx2_protocol::npc::C2sNpcImmedCommandSync;
+use jx2_nav::{AutoMoveState, MapRegionRect, ObstacleGrid, WorldPathGraph};
+use jx2_protocol::npc::{C2sNpcImmedCommandSync, S2cSyncWorld};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{ClientPacket, ProtocolDispatcher, ServerPacket};
-use jx2_screens::host::{world_item_layouts, ScreenHost};
+use jx2_screens::host::{world_item_layouts, ScreenHost, LEGACY_WORLD_MAP_HASH};
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{
     parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, LayoutLoader, PointI, RectI,
@@ -443,4 +443,232 @@ fn minimap_map_control_yields_to_overlapping_shell_window() {
     assert!(left_button(&mut host, ElementState::Pressed, 2, &metrics).consumed);
     left_button(&mut host, ElementState::Released, 3, &metrics);
     assert_map_state(&host.draw_list(3, &metrics), false);
+}
+
+#[test]
+fn legacy_world_map_click_starts_cross_map_plan_cancels_drag_and_esc_cancels() {
+    let metrics = FixedMetrics { per_char: 7 };
+    let vfs = item_vfs();
+    // Real `\settings\map_links.ini` `[0]` entry 1: `1_pos=170,66`, `1_size=76,19`, `1_target=506`.
+    let links_bytes = vfs
+        .read_file(r"\settings\map_links.ini")
+        .expect("real client \\settings\\map_links.ini must exist");
+    let links_text = String::from_utf8_lossy(&links_bytes);
+    assert!(
+        links_text.contains("1_pos=170,66") && links_text.contains("1_target=506"),
+        "expected real map_links.ini [0] entry 1 (170,66 -> map 506)"
+    );
+    let target_map_id: u16 = 506;
+    let (marker_x, marker_y) = (170 + 76 / 2, 66 + 19 / 2);
+
+    let world_map_window = parse_layout(
+        b"[WorldMap]\n._WndType=WndImage\nLeft=0\nTop=0\nWidth=800\nHeight=600\nMoveable=1\n",
+        LEGACY_WORLD_MAP_HASH,
+    );
+    let mut host = world_host_with_window(&vfs, Some(world_map_window));
+
+    feed_s2c(
+        &mut host,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 100,
+            region_id: RegionCoord::new(0, 0).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    player_normal(&mut host, 1001, 128, 128);
+    install_obstacle_grid(&mut host);
+
+    let graph_tsv = format!(
+        "SourceMapId\tTargetMapId\tType\tSourceScriptFile\tPosition_0\n\
+         100\t{target_map_id}\t3\t\\script\\trap\\100_{target_map_id}.lua\t20;10\n"
+    );
+    let graph = WorldPathGraph::parse(&graph_tsv, None).expect("parse fixture graph");
+    host.world_session_mut().unwrap().attach_world_path(graph);
+
+    let initial_rect = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_WORLD_MAP_HASH)
+        .and_then(|s| s.tree.widget(s.root).map(|w| w.absolute))
+        .expect("LEGACY_WORLD_MAP_HASH must be open");
+    let click_x = (initial_rect.x + marker_x) as f32;
+    let click_y = (initial_rect.y + marker_y) as f32;
+
+    // Click map marker on open LEGACY_WORLD_MAP_HASH (`0xbeade0c7`).
+    let click = host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Left,
+            logical: (click_x, click_y),
+        },
+        1,
+        &metrics,
+    );
+    assert!(click.consumed);
+    assert!(click.redraw);
+
+    // Drag and mouse capture on the moveable WorldMap root must be cancelled on marker click.
+    {
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_WORLD_MAP_HASH)
+            .expect("LEGACY_WORLD_MAP_HASH stays open after marker click");
+        assert_eq!(screen.tree.captured(), None);
+        assert_eq!(screen.tree.pressed(), None);
+    }
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (f64::from(click_x + 40.0), f64::from(click_y + 30.0)),
+            logical: (click_x + 40.0, click_y + 30.0),
+        },
+        2,
+        &metrics,
+    );
+    let after_move_rect = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_WORLD_MAP_HASH)
+        .and_then(|s| s.tree.widget(s.root).map(|w| w.absolute))
+        .expect("LEGACY_WORLD_MAP_HASH still open");
+    assert_eq!(
+        after_move_rect, initial_rect,
+        "marker click must cancel root drag so subsequent cursor movement does not drag the window"
+    );
+
+    let session = host.world_session_mut().unwrap();
+    assert!(session.has_active_cross_map_plan());
+    assert_eq!(
+        session.auto_move.cross_map_plan().unwrap().final_dest_mps,
+        None
+    );
+    assert!(session
+        .drain_outbound_packets()
+        .iter()
+        .any(|p| matches!(p, ClientPacket::NpcImmedCommandSync(_))));
+
+    // First Esc closes LEGACY_WORLD_MAP_HASH; second Esc cancels active CrossMapPlan before System Menu.
+    let esc_close_map = host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::Escape,
+            is_repeat: false,
+        },
+        3,
+        &metrics,
+    );
+    assert!(esc_close_map.consumed);
+    assert_eq!(esc_close_map.closed, Some(LEGACY_WORLD_MAP_HASH));
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .has_active_cross_map_plan());
+
+    let esc_cancel = host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::Escape,
+            is_repeat: false,
+        },
+        4,
+        &metrics,
+    );
+    assert!(esc_cancel.consumed);
+    assert_eq!(esc_cancel.opened, None);
+    assert!(!host
+        .world_session_mut()
+        .unwrap()
+        .has_active_cross_map_plan());
+    assert!(host.shell().screens().is_empty());
+
+    // Re-open LEGACY_WORLD_MAP_HASH, click the map marker again, and verify map-only arrival
+    // completes cleanly on target_map_id without issuing a bogus walk to (0, 0).
+    let reopen = host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::KeyG,
+            is_repeat: false,
+        },
+        5,
+        &metrics,
+    );
+    assert_eq!(reopen.opened, Some(LEGACY_WORLD_MAP_HASH));
+    let click_again = host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Left,
+            logical: (click_x, click_y),
+        },
+        6,
+        &metrics,
+    );
+    assert!(click_again.consumed);
+    let _ = host.world_session_mut().unwrap().drain_outbound_packets();
+
+    feed_s2c(
+        &mut host,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: u32::from(target_map_id),
+            region_id: RegionCoord::new(0, 0).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    install_obstacle_grid(&mut host);
+    feed_s2c(
+        &mut host,
+        &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+            player_id: 1001,
+            sex: u8::from(RoleSex::Male),
+            figure: 1,
+            level: 40,
+            camp: 1,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 0,
+            stat_17: 0,
+            stat_19: 0,
+            stat_1b: 0,
+            stat_1d: 0,
+            field_1f: 100,
+            life: 100,
+            field_27: 0,
+            mana: 0,
+            field_2f: 0,
+            attr_11_raw: 0,
+            field_33: 0,
+            map_x: 640,
+            map_y: 640,
+            state_flags: 0x0001,
+            bag_silver: 0,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "Player1001".to_owned(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        })),
+    );
+    let session = host.world_session_mut().unwrap();
+    assert!(!session.has_active_cross_map_plan());
+    assert_eq!(session.auto_move.state(), AutoMoveState::Idle);
+    assert!(
+        session
+            .drain_outbound_packets()
+            .iter()
+            .all(|p| !matches!(p, ClientPacket::NpcImmedCommandSync(_))),
+        "LEGACY_WORLD_MAP_HASH map-only arrival must not emit a bogus walk to (0, 0)"
+    );
 }

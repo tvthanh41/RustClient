@@ -446,7 +446,7 @@ fn automove_controller_tracks_and_advances_cross_map_plan() {
     let leg_dest_mps = cell_to_mps_center(bounds.left, bounds.top, CellCoord::new(10, 10));
 
     let mut ctrl = AutoMoveController::new();
-    ctrl.set_cross_map_plan(CrossMapPlan::new(hops, (51200, 102400)));
+    ctrl.set_cross_map_plan(CrossMapPlan::new(hops, Some((51200, 102400))));
 
     let hop0 = ctrl
         .active_cross_map_hop(100)
@@ -495,7 +495,7 @@ fn automove_controller_tracks_and_advances_cross_map_plan() {
     assert_eq!(
         ctrl.advance_cross_map_on_map_change(300),
         Some(CrossMapAdvance::ArrivedFinalMap {
-            dest_mps: (51200, 102400)
+            dest_mps: Some((51200, 102400))
         })
     );
     assert_eq!(ctrl.state(), AutoMoveState::Idle);
@@ -508,7 +508,7 @@ fn automove_controller_tracks_and_advances_cross_map_plan() {
 
     // Unexpected map transition cancels active plan and active same-map leg immediately.
     let hops_again = graph.plan_route(100, 300, &ctx).unwrap();
-    ctrl.start_cross_map_plan(hops_again, (1000, 2000));
+    ctrl.start_cross_map_plan(hops_again, Some((1000, 2000)));
     ctrl.start_to_mps(&grid, &mut pathfinder, start_mps, leg_dest_mps)
         .expect("start same-map leg before unexpected map");
     assert_eq!(
@@ -519,4 +519,14 @@ fn automove_controller_tracks_and_advances_cross_map_plan() {
     assert_eq!(ctrl.state(), AutoMoveState::Cancelled);
     assert!(ctrl.current_target_mps().is_none());
     assert!(ctrl.remaining_waypoints().is_empty());
+
+    // Map-only plan (no final MPS coordinate) arrives with `dest_mps: None`.
+    let hops_map_only = graph.plan_route(100, 200, &ctx).unwrap();
+    ctrl.start_cross_map_plan(hops_map_only, None);
+    assert_eq!(
+        ctrl.advance_cross_map_on_map_change(200),
+        Some(CrossMapAdvance::ArrivedFinalMap { dest_mps: None })
+    );
+    assert_eq!(ctrl.state(), AutoMoveState::Idle);
+    assert!(ctrl.cross_map_plan().is_none());
 }

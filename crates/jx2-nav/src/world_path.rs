@@ -172,7 +172,7 @@ pub struct WorldPathHop {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CrossMapPlan {
     pub hops: VecDeque<WorldPathHop>,
-    pub final_dest_mps: (i32, i32),
+    pub final_dest_mps: Option<(i32, i32)>,
 }
 
 /// Result of advancing a [`CrossMapPlan`] upon receiving a map transition (`S2C 0x22`).
@@ -181,14 +181,17 @@ pub enum CrossMapAdvance {
     /// Popped the completed hop; another hop remains for `new_map_id`.
     NextHop,
     /// Popped the final hop; player is now on the destination map.
-    ArrivedFinalMap { dest_mps: (i32, i32) },
+    ArrivedFinalMap { dest_mps: Option<(i32, i32)> },
     /// `new_map_id` did not match the expected next hop destination.
     UnexpectedMap,
 }
 
 impl CrossMapPlan {
-    /// Creates a new cross-map plan from a hop sequence and final destination MPS coordinate.
-    pub fn new(hops: impl Into<VecDeque<WorldPathHop>>, final_dest_mps: (i32, i32)) -> Self {
+    /// Creates a new cross-map plan from a hop sequence and optional final destination MPS coordinate.
+    pub fn new(
+        hops: impl Into<VecDeque<WorldPathHop>>,
+        final_dest_mps: Option<(i32, i32)>,
+    ) -> Self {
         Self {
             hops: hops.into(),
             final_dest_mps,
@@ -309,6 +312,33 @@ impl WorldPathGraph {
     /// Returns the number of `(script_hash, target_map_id)` limit entries loaded.
     pub fn limit_entry_count(&self) -> usize {
         self.limits.len()
+    }
+
+    /// Locates the deterministic `(source_map_id, cell)` of the first `Npc` / `FactionNpc`
+    /// edge whose NPC name satisfies `predicate`.
+    pub fn find_npc_location_by(
+        &self,
+        mut predicate: impl FnMut(&str) -> bool,
+    ) -> Option<(u16, (i32, i32))> {
+        let mut best: Option<(u16, (i32, i32))> = None;
+        for (&map_id, edges) in &self.edges_by_source {
+            for edge in edges {
+                let positions = match &edge.kind {
+                    WorldPathEdgeKind::Npc { npc_positions, .. }
+                    | WorldPathEdgeKind::FactionNpc { npc_positions, .. } => npc_positions,
+                    _ => continue,
+                };
+                for (npc_name, cell) in positions {
+                    if predicate(npc_name) {
+                        let candidate = (map_id, *cell);
+                        if best.is_none_or(|prev| candidate < prev) {
+                            best = Some(candidate);
+                        }
+                    }
+                }
+            }
+        }
+        best
     }
 
     /// Evaluates `WorldPathLimits` for `(script_file, target_map_id)` at `player_level`.

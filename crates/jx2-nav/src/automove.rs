@@ -162,11 +162,11 @@ impl AutoMoveController {
         self.cross_map_plan = Some(plan);
     }
 
-    /// Starts tracking a cross-map plan from a hop sequence and final destination MPS.
+    /// Starts tracking a cross-map plan from a hop sequence and optional final destination MPS.
     pub fn start_cross_map_plan(
         &mut self,
         hops: impl Into<VecDeque<WorldPathHop>>,
-        final_dest_mps: (i32, i32),
+        final_dest_mps: Option<(i32, i32)>,
     ) {
         self.cross_map_plan = Some(CrossMapPlan::new(hops, final_dest_mps));
     }
@@ -222,6 +222,12 @@ impl AutoMoveController {
     /// Clears the active [`CrossMapPlan`] without altering same-map waypoint state.
     pub fn clear_cross_map_plan(&mut self) {
         self.cross_map_plan = None;
+    }
+
+    /// Stops the active same-map A* leg without clearing any active [`CrossMapPlan`].
+    pub fn stop_same_map_leg(&mut self) {
+        self.clear_same_map_leg();
+        self.state = AutoMoveState::Idle;
     }
 
     /// Advances waypoint progress for `current_mps` and returns the next tick action.
@@ -304,7 +310,7 @@ mod tests {
         let mut ctrl = AutoMoveController::new();
         ctrl.start_cross_map_plan(
             vec![sample_hop(100, 200), sample_hop(200, 300)],
-            (51200, 102400),
+            Some((51200, 102400)),
         );
         ctrl.cells = vec![CellCoord::new(1, 2), CellCoord::new(3, 4)];
         ctrl.mps_waypoints = vec![(100, 200), (300, 400)];
@@ -332,7 +338,7 @@ mod tests {
         assert_eq!(
             ctrl.advance_cross_map_on_map_change(300),
             Some(CrossMapAdvance::ArrivedFinalMap {
-                dest_mps: (51200, 102400)
+                dest_mps: Some((51200, 102400))
             })
         );
         assert_eq!(ctrl.state, AutoMoveState::Idle);

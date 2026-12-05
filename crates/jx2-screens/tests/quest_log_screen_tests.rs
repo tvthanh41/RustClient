@@ -4,6 +4,7 @@ use std::sync::Arc;
 use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::GameSession;
+use jx2_nav::{MapRegionRect, ObstacleGrid, WorldPathGraph};
 use jx2_protocol::npc::{NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, S2cSyncWorld};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
@@ -886,4 +887,147 @@ fn screen_host_draws_and_clears_overhead_npc_quest_markers() {
         }),
     );
     assert!(marker_labels(&host).is_empty());
+}
+
+#[test]
+fn f11_cross_map_action_point_click_starts_cross_map_auto_move() {
+    let vfs = item_vfs();
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut host = world_host(&vfs, make_shell());
+    feed_s2c(
+        &mut host,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 100,
+            region_id: RegionCoord::new(0, 0).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    {
+        let session = host.world_session_mut().unwrap();
+        let mut grid = ObstacleGrid::with_bounds(MapRegionRect::new(0, 0, 2, 2));
+        for ry in 0..=2 {
+            for rx in 0..=2 {
+                grid.insert_raw_region(RegionCoord::new(rx, ry), [[0u8; 32]; 16]);
+            }
+        }
+        session.sim.world.obstacle_grid = Some(grid);
+        let graph = WorldPathGraph::parse(
+            "SourceMapId\tTargetMapId\tType\tSourceScriptFile\tPosition_0\n\
+             100\t200\t3\t\\script\\trap\\100_200.lua\t10;10\n",
+            None,
+        )
+        .expect("parse fixture graph");
+        session.attach_world_path(graph);
+    }
+    feed_s2c(
+        &mut host,
+        &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+            player_id: 1001,
+            sex: u8::from(RoleSex::Male),
+            figure: 1,
+            level: 42,
+            camp: 2,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 0,
+            stat_17: 0,
+            stat_19: 0,
+            stat_1b: 0,
+            stat_1d: 0,
+            field_1f: 0,
+            life: 100,
+            field_27: 0,
+            mana: 0,
+            field_2f: 0,
+            attr_11_raw: 0,
+            field_33: 0,
+            map_x: 64,
+            map_y: 64,
+            state_flags: 0x0001,
+            bag_silver: 0,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "Hero".to_string(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        })),
+    );
+    {
+        let session = host.world_session_mut().unwrap();
+        session.quest_catalog_mut().parse_gtask_main_bytes(
+            b"Task_Name\tTask_ID\tCancel_Task\r\n\
+              Comment\tComment\t\r\n\
+              CrossMap Quest\t910\t-1\r\n",
+        );
+        session.quest_catalog_mut().parse_f11_right_bytes(
+            b"Task_ID\tMotherID\tTask_Target\tTask_Describe\r\n\
+              910\t0\tVisit <ActionPoint=Bianjing Elder,talk,200,512,512>Bianjing Elder</ActionPoint>\tTravel to Bianjing.\r\n",
+        );
+        assert!(session.feed_network_frame(&[0x33, 0x18, 0, 0, 1, 0, 0x8e, 0x03, 0, 0]));
+        let _ = session.drain_outbound_packets();
+    }
+
+    assert_eq!(
+        host.handle_input(&key_down(KeyCode::F11, false), 10, &metrics)
+            .opened,
+        Some(F11_QUEST_LOG_HASH)
+    );
+    let draw_open = host.draw_list(10, &metrics);
+    let row_pos = draw_open
+        .texts()
+        .find(|t| t.text.as_ref() == "CrossMap Quest - ACTIVE")
+        .expect("CrossMap Quest row must be drawn")
+        .rect
+        .center();
+    host.handle_input(
+        &mouse_down((row_pos.x as f32, row_pos.y as f32)),
+        20,
+        &metrics,
+    );
+
+    let draw_detail = host.draw_list(20, &metrics);
+    let go_btn = draw_detail
+        .texts()
+        .find(|t| t.text.as_ref() == "GO TO: Bianjing Elder")
+        .expect("ActionPoint link button must be drawn")
+        .rect
+        .center();
+    let click_res = host.handle_input(
+        &mouse_down((go_btn.x as f32, go_btn.y as f32)),
+        30,
+        &metrics,
+    );
+    assert!(click_res.consumed);
+    let session = host.world_session_mut().unwrap();
+    assert!(
+        session.has_active_cross_map_plan(),
+        "F11 cross-map ActionPoint click must activate CrossMapPlan"
+    );
+    assert_eq!(
+        session
+            .auto_move
+            .cross_map_plan()
+            .unwrap()
+            .expected_next_map_id(),
+        Some(200)
+    );
+    assert!(
+        !session.drain_outbound_packets().is_empty(),
+        "cross-map ActionPoint click must queue hop-0 movement"
+    );
 }
