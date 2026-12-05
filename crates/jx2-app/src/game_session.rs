@@ -35,8 +35,8 @@ use jx2_protocol::{
     C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem,
     C2sTradeReplyStart, C2sTradeStateChange, C2sUseItem, ClientPacket, ItemGridCoord,
     PlayerShowChatDialogView, S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove,
-    S2cItemSync, S2cNewTongHandler, S2cOpenUiSync, S2cQuickBarSync, S2cTaskProgressPacked,
-    S2cTaskProgressText, S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
+    S2cItemSync, S2cNewTongHandler, S2cOpenUiSync, S2cPlayerShowChat, S2cQuickBarSync,
+    S2cTaskProgressPacked, S2cTaskProgressText, S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
 };
 use jx2_render::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
 pub use jx2_world::LocalStatAllocationState;
@@ -47,6 +47,9 @@ use jx2_world::{
 };
 
 use crate::game_loop::{GameLoop, StepInfo};
+use crate::news_and_sysmsg::{
+    strip_color_tags, NewsMarqueeState, NewsMarqueeView, StringResourceTable,
+};
 use crate::npc_dialog::{
     is_within_npc_talk_range, ActiveNpcDialogView, CommonInputView, CountDownDialogView,
     NpcDialogState,
@@ -278,6 +281,8 @@ pub struct GameSession {
     pending_cross_map_resume: Option<PendingCrossMapResume>,
     cross_map_owner_dw_id: Option<u32>,
     chat: jx2_social::ChatStore,
+    string_resources: StringResourceTable,
+    news_marquee: NewsMarqueeState,
     party: jx2_social::PartySocialState,
     guild: jx2_social::GuildStore,
     silver: SilverLedger,
@@ -330,6 +335,8 @@ impl GameSession {
             pending_cross_map_resume: None,
             cross_map_owner_dw_id: None,
             chat: jx2_social::ChatStore::default(),
+            string_resources: StringResourceTable::default(),
+            news_marquee: NewsMarqueeState::default(),
             party: jx2_social::PartySocialState::default(),
             guild: jx2_social::GuildStore::default(),
             silver: SilverLedger::default(),
@@ -390,6 +397,7 @@ impl GameSession {
         self.item_session_epoch = self.item_session_epoch.wrapping_add(1);
         self.shop_catalog = shop_catalog;
         self.equip_shop_catalog = equip_shop_catalog;
+        self.string_resources = StringResourceTable::from_vfs_optional(vfs);
         self.clear_queued_item_packets();
         Ok(())
     }
@@ -635,6 +643,7 @@ impl GameSession {
     /// Advances the monotonic session clock used by trade cooldowns (`dt_ms` milliseconds).
     pub fn advance_clock_ms(&mut self, dt_ms: u64) {
         self.session_clock_ms = self.session_clock_ms.saturating_add(dt_ms);
+        self.news_marquee.tick(self.session_clock_ms);
     }
 
     /// Returns the authoritative copper-denominated silver ledger (Bag Room `2` & Storage Room `3`).
@@ -1845,6 +1854,17 @@ impl GameSession {
         self.chat.view()
     }
 
+    /// Replaces the loaded `\settings\string_resource.txt` lookup table.
+    pub fn set_string_resources(&mut self, table: StringResourceTable) {
+        self.string_resources = table;
+    }
+
+    /// Read-only top-banner news marquee view at the current session clock.
+    #[must_use]
+    pub fn news_marquee_view(&self) -> Option<NewsMarqueeView> {
+        self.news_marquee.view(self.session_clock_ms)
+    }
+
     /// Validates a chat send request and queues the outbound packet without mutating history.
     pub fn request_chat_send(
         &mut self,
@@ -2560,7 +2580,21 @@ impl GameSession {
                     }
                     true
                 }
-                None => self.sim.apply_decoded_server_packet(&packet),
+                None => match p.msg_type {
+                    9 => {
+                        if let Some(clean) = resolve_show_chat_text(&self.string_resources, p) {
+                            self.chat.push_system_message(clean);
+                        }
+                        true
+                    }
+                    2..=4 => {
+                        if let Some(clean) = resolve_show_chat_text(&self.string_resources, p) {
+                            self.news_marquee.push(clean, self.session_clock_ms);
+                        }
+                        true
+                    }
+                    _ => self.sim.apply_decoded_server_packet(&packet),
+                },
             },
             ServerPacket::DoScript(p) => {
                 if let Some((shop_id, title)) = parse_equip_shop_open_script(&p.script) {
@@ -2762,6 +2796,11 @@ impl GameSession {
             }
             ServerPacket::SystemMessageId(p) => {
                 self.trade.on_system_message(p.msg_id);
+                if let Some(raw) = self.string_resources.get(p.msg_id) {
+                    if !raw.contains("%s") && !raw.contains("%d") {
+                        self.chat.push_system_message(strip_color_tags(raw));
+                    }
+                }
                 true
             }
             // L3 + U-3 (`0x004e868c..0x004e89bd`): S2C 0x32/0x2b updates protection flags and retries.
@@ -2857,6 +2896,7 @@ impl GameSession {
                 self.common_input = None;
                 self.quest.clear();
                 self.chat.clear();
+                self.news_marquee.reset();
                 self.party.reset();
                 self.guild.reset();
                 self.silver.reset();
@@ -4961,4 +5001,29 @@ impl EquipSkillLookup for WorldEquipSkillLookup<'_> {
             level: self.local_skills.base_level(skill_id).unwrap_or(0),
         })
     }
+}
+
+fn resolve_show_chat_text(table: &StringResourceTable, p: &S2cPlayerShowChat) -> Option<String> {
+    let raw_text = if p.flag1 != 0 {
+        let raw = jx2_data::utf8_to_tcvn3(&p.msg);
+        if raw.is_empty() {
+            return None;
+        }
+        let mut buf = [0u8; 4];
+        let n = raw.len().min(4);
+        buf[..n].copy_from_slice(&raw[..n]);
+        let id = u32::from_le_bytes(buf);
+        u16::try_from(id)
+            .ok()
+            .and_then(|k| table.get(k))?
+            .to_owned()
+    } else if p.reserved > 0 {
+        let bytes = jx2_data::utf8_to_tcvn3(&p.msg);
+        let len = (p.reserved as usize).min(510).min(bytes.len());
+        let decoded = jx2_data::tcvn3_to_utf8(&bytes[..len]);
+        decoded.split('\0').next().unwrap_or_default().to_owned()
+    } else {
+        p.msg.split('\0').next().unwrap_or_default().to_owned()
+    };
+    Some(strip_color_tags(&raw_text))
 }

@@ -7,6 +7,7 @@ pub mod game_loop;
 pub mod game_session;
 pub mod input;
 pub mod keycodes;
+pub mod news_and_sysmsg;
 pub mod npc_dialog;
 pub mod shop;
 pub mod stall;
@@ -23,6 +24,9 @@ pub use game_session::{
     CombatInputOutcome, GameSession, ItemProtectionError, ItemProtectionOp, ItemProtectionOutcome,
     ItemProtectionRequest, ItemSessionSetupError, LocalCharacterDamage, LocalStatAllocationState,
     MAX_VISUAL_FRAME_DELTA_MS,
+};
+pub use news_and_sysmsg::{
+    strip_color_tags, NewsMarqueeState, NewsMarqueeView, StringResourceTable,
 };
 pub use npc_dialog::{
     is_within_npc_talk_range, ActiveNpcDialogView, CommonInputView, CountDownDialogView,

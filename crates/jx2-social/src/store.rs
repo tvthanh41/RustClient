@@ -82,6 +82,14 @@ impl ChatStore {
         self.local_player_name = None;
     }
 
+    pub fn push_system_message(&mut self, text: impl Into<String>) {
+        let cleaned = text.into().replace('\0', "");
+        if cleaned.trim().is_empty() {
+            return;
+        }
+        self.push_message(ChatMessageSource::System, cleaned);
+    }
+
     #[must_use]
     pub fn view(&self) -> ChatPanelView {
         ChatPanelView {
