@@ -753,7 +753,7 @@ fn test_7_world_npc_click_at_nonzero_mps_centers_camera_and_skips_hostile_non_mo
 fn test_8_non_exclusive_mounting_preserves_f4_f5_and_topmost_panel_occludes_msg_sel_click() {
     let vfs = real_vfs();
     let metrics = FixedMetrics { per_char: 7 };
-    // Position F4 so that when reopened above KUiMsgSel it directly overlaps Select rows.
+    // Position F4 so it overlaps KUiMsgSel's Select rows; WL_TOPMOST keeps KUiMsgSel above F4.
     let mut docs = world_item_layouts();
     for doc in &mut docs {
         if doc.hash == F4_INVENTORY_HASH {
@@ -822,11 +822,33 @@ fn test_8_non_exclusive_mounting_preserves_f4_f5_and_topmost_panel_occludes_msg_
         .iter()
         .any(|s| s.hash == NPC_MSG_SEL_HASH));
 
-    // Close and reopen F4 so F4 sits above KUiMsgSel and overlaps KUiMsgSel's Select list;
-    // clicking inside the overlapped row must NOT click through and confirm an option.
+    // Close and reopen F4: WL_TOPMOST = 2 keeps KUiMsgSel above reopened WL_NORMAL panels
+    // without closing F4 or F5.
     let _ = host.handle_input(&key_down(KeyCode::F4, false), 40, &metrics);
     let _ = host.handle_input(&key_down(KeyCode::F4, false), 50, &metrics);
-    let overlap = {
+    assert!(host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == F4_INVENTORY_HASH));
+    assert!(host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == F5_SKILLS_HASH));
+    assert!(host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == NPC_MSG_SEL_HASH));
+    assert_eq!(
+        host.shell().screens().last().map(|s| s.hash),
+        Some(NPC_MSG_SEL_HASH),
+        "WL_TOPMOST KUiMsgSel must remain topmost above reopened F4/F5"
+    );
+
+    // Modal KUiGetString (S2C 0x6c) mounts above KUiMsgSel and occludes clicks on KUiMsgSel's Select rows.
+    let select_rect = {
         let msg_sel = host
             .shell()
             .screens()
@@ -834,24 +856,28 @@ fn test_8_non_exclusive_mounting_preserves_f4_f5_and_topmost_panel_occludes_msg_
             .find(|s| s.hash == NPC_MSG_SEL_HASH)
             .expect("KUiMsgSel must remain open");
         let sel_id = npc_dialog_panel::msg_sel_list_id(msg_sel).unwrap();
-        let select_rect = msg_sel.tree.widget(sel_id).unwrap().absolute;
-        let f4 = host
-            .shell()
-            .screens()
-            .iter()
-            .find(|s| s.hash == F4_INVENTORY_HASH)
-            .expect("F4 must be open above KUiMsgSel");
-        let f4_rect = f4.tree.widget(f4.root).unwrap().absolute;
-        select_rect.intersect(&f4_rect)
+        msg_sel.tree.widget(sel_id).unwrap().absolute
     };
-    assert!(
-        !overlap.is_empty(),
-        "F4 must overlap KUiMsgSel Select rect in this occlusion test"
+    feed_s2c(
+        &mut host,
+        &ServerPacket::CommonInputPrompt(Box::new(S2cCommonInputPrompt::new(
+            0,
+            0x2233_4455,
+            "Modal Occlusion",
+            1,
+            16,
+        ))),
+    );
+    host.tick(60);
+    assert_eq!(
+        host.shell().screens().last().map(|s| s.hash),
+        Some(npc_dialog_panel::GET_STRING_HASH),
+        "modal KUiGetString must mount above KUiMsgSel"
     );
 
     let _ = host.handle_input(
-        &mouse_down((overlap.x as f32 + 10.0, overlap.y as f32 + 10.0)),
-        60,
+        &mouse_down((select_rect.x as f32 + 10.0, select_rect.y as f32 + 10.0)),
+        70,
         &metrics,
     );
     assert!(
@@ -859,7 +885,7 @@ fn test_8_non_exclusive_mounting_preserves_f4_f5_and_topmost_panel_occludes_msg_
             .unwrap()
             .npc_dialog_view()
             .is_some(),
-        "overlapping topmost F4 panel must occlude KUiMsgSel row click"
+        "modal KUiGetString above KUiMsgSel must occlude KUiMsgSel row click"
     );
     assert!(
         host.world_session_mut()
@@ -868,6 +894,30 @@ fn test_8_non_exclusive_mounting_preserves_f4_f5_and_topmost_panel_occludes_msg_
             .is_empty(),
         "occluded KUiMsgSel click must emit 0 C2S packets"
     );
+
+    // Pressing Esc closes modal KUiGetString locally without closing KUiMsgSel.
+    let esc_res = host.handle_input(&key_down(KeyCode::Escape, false), 80, &metrics);
+    assert!(esc_res.consumed);
+    assert!(!host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| npc_dialog_panel::is_get_string_hash(s.hash)));
+    assert_eq!(
+        host.shell().screens().last().map(|s| s.hash),
+        Some(NPC_MSG_SEL_HASH),
+        "closing KUiGetString via Esc must leave KUiMsgSel open and topmost"
+    );
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .npc_dialog_view()
+        .is_some());
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .drain_outbound_packets()
+        .is_empty());
 
     // Mounting KUiInformation2 (Talk) also preserves open F4/F5 panels.
     feed_s2c(
@@ -881,7 +931,7 @@ fn test_8_non_exclusive_mounting_preserves_f4_f5_and_topmost_panel_occludes_msg_
             msg: "Non-exclusive talk notice".to_owned(),
         }),
     );
-    host.tick(70);
+    host.tick(90);
     assert!(host
         .shell()
         .screens()
