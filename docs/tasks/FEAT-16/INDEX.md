@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 17 | 15 | 0 | 2 |
+| 17 | 16 | 0 | 1 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -21,7 +21,7 @@
 | [TASK-16-04-01](Task-16-04-01.md) | Load quest/GTask TSV catalogs, `client_trigger.txt`, and `IsTaskFinished` in `jx2-quest` | `[Complexity: High]` (`Neon`) | [x] Completed | [TASK-16-04](Task-16-04.md) |
 | [TASK-16-04-02](Task-16-04-02.md) | Wire typed `S2C 0x51`/`0x98`, `KUiTaskCancel` (`C2S 0x26/0x33`), `C2S 0x4a`, and F11 action links | `[Complexity: High]` (`Neon`) | [x] Completed | [TASK-16-04-01](Task-16-04-01.md), [TASK-16-01-03](Task-16-01-03.md) |
 | [TASK-16-04-03](Task-16-04-03.md) | Project overhead NPC quest markers (`!` SFX `906` / `?` SFX `907`) in `jx2-world`, `GameSession`, and `ScreenHost` | `[Complexity: Medium]` (`Hydrogen`) | [x] Completed | [TASK-16-04-02](Task-16-04-02.md) |
-| [TASK-16-05](Task-16-05.md) | Wire F5 skill-learning request (`C2S 0x26/0x07`) and `KUiMsgSel` confirmation (`C2S 0x55/0x01`) | `[Complexity: Medium]` (`Hydrogen`) | [ ] Planned | [TASK-16-01-03](Task-16-01-03.md) |
+| [TASK-16-05](Task-16-05.md) | Wire F5 skill-learning request (`C2S 0x26/0x07`) and `KUiMsgSel` confirmation (`C2S 0x55/0x01`) | `[Complexity: Medium]` (`Hydrogen`) | [x] Completed | [TASK-16-01-03](Task-16-01-03.md) |
 | [TASK-16-06](Task-16-06.md) | Resolve `\settings\PathFinder\WorldPathInfo.txt` / `WorldPathLimits.txt` schemas and `WayOutNPC` / `WayOutScroll` rules (`U-12-2`) *(RE)* | `[RE — Neon High]` | [x] Completed | [TASK-16-01](Task-16-01.md) |
 | [TASK-16-06-01](Task-16-06-01.md) | Add `WorldPathGraph` parser, limit filter, and cross-map route planner in `jx2-nav` | `[Complexity: High]` (`Neon`) | [x] Completed | [TASK-16-06](Task-16-06.md) |
 | [TASK-16-06-02](Task-16-06-02.md) | Wire cross-map `WayOutNPC` `Say` interceptor (`0x00506d70`) and `WayOutScroll` execution in `GameSession` & `ScreenHost` | `[Complexity: High]` (`Neon`) | [ ] Planned | [TASK-16-06-01](Task-16-06-01.md), [TASK-16-04-02](Task-16-04-02.md), [TASK-16-05](Task-16-05.md) |

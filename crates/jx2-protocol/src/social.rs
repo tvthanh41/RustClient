@@ -830,12 +830,20 @@ pub struct C2sNotify {
 impl C2sNotify {
     pub const OPCODE: u8 = C2sOpcode::Notify as u8;
     pub const PACKET_SIZE: usize = 6;
+    pub const SUB_LEARN_SKILL: u8 = 0x07;
     pub const SUB_CANCEL_GTASK: u8 = 0x33;
     pub const CANCEL_GTASK_FUNC_ID: u32 = 0x002a;
 
     #[inline]
     pub const fn new(sub_opcode: u8, param: u32) -> Self {
         Self { sub_opcode, param }
+    }
+
+    /// Requests learning or leveling up `skill_id` from the F5 skill tree (`0x0050aab0`, `SO2GameSvrD 0x006650ca`).
+    #[must_use]
+    #[inline]
+    pub const fn learn_skill(skill_id: u16) -> Self {
+        Self::new(Self::SUB_LEARN_SKILL, skill_id as u32)
     }
 
     /// Abandons an active GTask (`KUiTaskCancel`, `0x0073ca30 -> 0x0050bd80`, `SO2GameSvrD 0x0066716c`).
@@ -1043,5 +1051,24 @@ impl DecodePacket for C2sNotifyEnvelope {
         } else {
             Err(ProtocolError::UnknownC2sOpcode(op))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn c2s_notify_learn_skill_encodes_exact_wire_bytes() {
+        let pkt = C2sNotify::learn_skill(0x012b);
+        let mut writer = PacketWriter::new();
+        pkt.encode(&mut writer).expect("encode learn_skill");
+        let bytes = writer.freeze();
+        assert_eq!(bytes.as_ref(), &[0x26, 0x07, 0x2b, 0x01, 0x00, 0x00]);
+
+        let mut reader = PacketReader::new(&bytes);
+        let decoded = C2sNotify::decode(&mut reader).expect("decode learn_skill");
+        assert_eq!(decoded, pkt);
+        assert!(reader.is_empty());
     }
 }

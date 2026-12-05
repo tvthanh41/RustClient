@@ -39,6 +39,30 @@ pub const fn is_get_string_hash(hash: u32) -> bool {
     matches!(hash, GET_STRING_HASH | LEGACY_GET_STRING_HASH)
 }
 
+/// Keeps an open `KUiMsgSel` (`WL_TOPMOST`, non-exclusive) above normal non-modal screens like F5
+/// while never jumping above an open modal screen.
+pub fn ensure_msg_sel_topmost(shell: &mut DawnUiShell) {
+    if shell.has_modal() {
+        return;
+    }
+    let Some(msg_sel_hash) = shell
+        .screens()
+        .iter()
+        .find(|s| is_npc_msg_sel_hash(s.hash))
+        .map(|s| s.hash)
+    else {
+        return;
+    };
+    if shell
+        .screens()
+        .last()
+        .is_some_and(|s| s.hash == msg_sel_hash)
+    {
+        return;
+    }
+    let _ = shell.open(msg_sel_hash);
+}
+
 const NPC_MSG_SEL_INI: &[u8] = b"\
 [Main]\n\
 ._WndType=WndWindow\n\

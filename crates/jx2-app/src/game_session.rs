@@ -1537,6 +1537,35 @@ impl GameSession {
         &mut self.quest_catalog
     }
 
+    /// Validates `skill_id > 0` and active F5 route membership, then queues `C2S 0x26/0x07`
+    /// without mutating local skill levels, EXP, or silver (`0x0050aab0`).
+    pub fn request_learn_skill(&mut self, skill_id: u16) -> Result<C2sNotify, String> {
+        if skill_id == 0 {
+            return Err("invalid skill_id 0".to_owned());
+        }
+        let local = self
+            .sim
+            .world
+            .local_equip_context()
+            .ok_or_else(|| "local player is not connected".to_owned())?;
+        let branch_ids = self
+            .sim
+            .world
+            .skills
+            .branch_skill_ids(local.route)
+            .ok_or_else(|| format!("no F5 skill tree loaded for route {}", local.route))?;
+        if !branch_ids.contains(&skill_id) {
+            return Err(format!(
+                "skill {skill_id} does not belong to active F5 route {}",
+                local.route
+            ));
+        }
+        let pkt = C2sNotify::learn_skill(skill_id);
+        self.outbound_packets
+            .push(ClientPacket::Notify(C2sNotifyEnvelope::Standard(pkt)));
+        Ok(pkt)
+    }
+
     /// Validates `can_cancel` and queues 6-byte `C2S 0x26` sub `0x33` (`KUiTaskCancel`, `0x0050bd80`).
     pub fn request_cancel_quest(&mut self, task_id: u16) -> Result<C2sNotify, String> {
         if task_id == 0 {

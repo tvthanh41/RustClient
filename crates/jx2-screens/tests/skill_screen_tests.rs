@@ -6,8 +6,12 @@ use jx2_app::keycodes::KeyCode;
 use jx2_app::GameSession;
 use jx2_protocol::npc::S2cSyncWorld;
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
-use jx2_protocol::{C2sSetQuickBar, ClientPacket, ProtocolDispatcher, ServerPacket};
+use jx2_protocol::{
+    C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, C2sSetQuickBar, ClientPacket, ProtocolDispatcher,
+    S2cPlayerShowChat, ServerPacket,
+};
 use jx2_screens::host::{world_item_layouts, ScreenHost};
+use jx2_screens::npc_dialog_panel::{NPC_MSG_SEL_HASH, NPC_TALK_INFO_HASH};
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{DawnUiShell, DrawItem, LayoutLoader, RectI, SpriteKey};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
@@ -822,4 +826,389 @@ fn legacy_f5_info_guards_against_empty_learning_details() {
         .screens()
         .iter()
         .any(|s| s.hash == F5_INFO_HASH));
+}
+
+#[test]
+fn f5_learn_skill_confirm_roundtrip_updates_only_after_s2c_sync() {
+    let vfs = skill_metadata_vfs();
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut dispatcher = ProtocolDispatcher::new();
+    let mut host = world_host(&vfs, make_shell());
+    bind_local_player_with_route(&mut host, 2);
+    let _ = drain_packets(&mut host);
+
+    {
+        let session = host.world_session_mut().unwrap();
+        assert!(session.request_learn_skill(0).is_err());
+        assert!(session.request_learn_skill(9999).is_err());
+        assert!(session.drain_outbound_packets().is_empty());
+    }
+
+    let open_res = host.handle_input(&key_down(KeyCode::F5, false), 10, &metrics);
+    assert_eq!(open_res.opened, Some(F5_SKILLS_HASH));
+
+    // Row 0 in route 2 is skill 21 (Hỗn Nguyên Nhất Khí Công, unlearned LV 0).
+    // Learn '+' button rect: x = 342 + 232 - 72 = 502..526, y = 132..156.
+    let learn_down = host.handle_input(&mouse_down((514.0, 144.0)), 20, &metrics);
+    assert!(learn_down.consumed);
+    assert!(learn_down.redraw);
+    let _ = host.handle_input(&mouse_up((514.0, 144.0)), 25, &metrics);
+
+    let packets = drain_packets(&mut host);
+    assert_eq!(
+        packets,
+        vec![ClientPacket::Notify(C2sNotifyEnvelope::Standard(
+            C2sNotify::learn_skill(21)
+        ))]
+    );
+    let encoded = dispatcher
+        .encode_c2s(&packets[0])
+        .expect("C2sNotify::learn_skill must encode cleanly");
+    assert_eq!(encoded.as_ref(), &[0x26, 0x07, 21, 0, 0, 0]);
+    assert_eq!(
+        host.world_session_mut()
+            .unwrap()
+            .sim
+            .world
+            .local_skills
+            .base_level(21),
+        None,
+        "clicking F5 Learn must NOT optimistically increment local skill level"
+    );
+
+    // Server sends S2C 0x28 msg_type = 1 (learnskill Say confirmation prompt).
+    feed_s2c(
+        &mut host,
+        &ServerPacket::PlayerShowChat(S2cPlayerShowChat {
+            msg_type: 1,
+            color: 0x0011_2233,
+            flag1: 0,
+            flag2: 2,
+            reserved: 0,
+            msg: "Learn?|Đồng ý|Bỏ qua".to_owned(),
+        }),
+    );
+    host.tick(30);
+
+    let open_hashes: Vec<u32> = host.shell().screens().iter().map(|s| s.hash).collect();
+    assert_eq!(
+        open_hashes,
+        vec![F5_SKILLS_HASH, NPC_MSG_SEL_HASH],
+        "KUiMsgSel (WL_TOPMOST) must mount above F5 without closing F5"
+    );
+    let dialog_draw = host.draw_list(30, &metrics);
+    let f5_idx = dialog_draw
+        .items
+        .iter()
+        .position(|i| matches!(i, DrawItem::Text(t) if t.text.starts_with("Hỗn Nguyên Nhất Khí Công LV 0")))
+        .expect("F5 skill row must render underneath KUiMsgSel");
+    let msg_sel_idx = dialog_draw
+        .items
+        .iter()
+        .position(|i| matches!(i, DrawItem::Text(t) if t.text.as_ref() == "Đồng ý"))
+        .expect("KUiMsgSel row 0 must render");
+    assert!(
+        f5_idx < msg_sel_idx,
+        "KUiMsgSel must render above F5 in draw order"
+    );
+
+    // Click row 0 ("Đồng ý") in KUiMsgSel -> must emit 10-byte C2S 0x55/0x01 (NOT 0x65).
+    let select_rect = {
+        let msg_sel = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == NPC_MSG_SEL_HASH)
+            .expect("KUiMsgSel must be open");
+        let sel_id = msg_sel.tree.find("Select").expect("Select widget");
+        msg_sel.tree.widget(sel_id).unwrap().absolute
+    };
+    let confirm_click = host.handle_input(
+        &mouse_down((select_rect.x as f32 + 20.0, select_rect.y as f32 + 6.0)),
+        40,
+        &metrics,
+    );
+    assert!(confirm_click.consumed);
+    let _ = host.handle_input(
+        &mouse_up((select_rect.x as f32 + 20.0, select_rect.y as f32 + 6.0)),
+        45,
+        &metrics,
+    );
+
+    let confirm_packets = drain_packets(&mut host);
+    assert_eq!(
+        confirm_packets,
+        vec![ClientPacket::Notify(C2sNotifyEnvelope::Big(
+            C2sNotifyBig::say_select(0, 0x0011_2233)
+        ))]
+    );
+    let confirm_bytes = dispatcher
+        .encode_c2s(&confirm_packets[0])
+        .expect("C2sNotifyBig must encode cleanly");
+    assert_eq!(
+        confirm_bytes.as_ref(),
+        &[0x55, 0x01, 0, 0, 0, 0, 0x33, 0x22, 0x11, 0x00]
+    );
+    assert_eq!(
+        host.world_session_mut()
+            .unwrap()
+            .sim
+            .world
+            .local_skills
+            .base_level(21),
+        None,
+        "confirming KUiMsgSel must NOT optimistically mutate local skill level before S2C 0x32/0x03"
+    );
+
+    // Authoritative S2C 0x32/0x03 arrives -> F5 immediately displays LV 1.
+    feed_learned_skill_raw(&mut host, 21, 1);
+    assert_eq!(
+        host.world_session_mut()
+            .unwrap()
+            .sim
+            .world
+            .local_skills
+            .base_level(21),
+        Some(1)
+    );
+    let synced_draw = host.draw_list(50, &metrics);
+    assert!(
+        synced_draw
+            .texts()
+            .any(|t| t.text.starts_with("Hỗn Nguyên Nhất Khí Công LV 1")),
+        "F5 must refresh immediately on S2C 0x32/0x03"
+    );
+
+    // Movable legacy F5 frame: clicking Learn cancels drag/capture, emits C2S 0x26/0x07,
+    // and keeps KUiMsgSel above legacy F5 without closing F5.
+    let legacy_f5 = jx2_ui::parse_layout(
+        b"[MainHead]\n._WndType=WndImage\nLeft=10\nTop=20\nWidth=460\nHeight=391\nMoveable=1\n\
+          [SkillBox_0]\n._WndType=WndObjectBox\n._Parent=MainHead\nLeft=20\nTop=40\nWidth=36\nHeight=36\nSkillId=21\n",
+        jx2_screens::host::LEGACY_F5_FRAME_HASH,
+    );
+    let mut legacy_docs = world_item_layouts();
+    legacy_docs.push(legacy_f5);
+    let mut legacy_shell = DawnUiShell::new(
+        LayoutLoader::from_docs(legacy_docs),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(legacy_shell.open(jx2_screens::host::LEGACY_F5_FRAME_HASH));
+    let mut legacy_host = world_host(&vfs, legacy_shell);
+    bind_local_player_with_route(&mut legacy_host, 2);
+    let _ = drain_packets(&mut legacy_host);
+
+    // Fallback learn button on SkillBox_0 (abs 30,60,36,36) sits at top-right corner (52..66, 60..74).
+    let legacy_click = legacy_host.handle_input(&mouse_down((58.0, 66.0)), 10, &metrics);
+    assert!(legacy_click.consumed);
+    {
+        let f5_screen = legacy_host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == jx2_screens::host::LEGACY_F5_FRAME_HASH)
+            .expect("legacy F5 open");
+        assert!(
+            !f5_screen.tree.is_dragging(),
+            "clicking Learn on movable legacy F5 must cancel window drag"
+        );
+        assert_eq!(
+            f5_screen.tree.captured(),
+            None,
+            "clicking Learn on movable legacy F5 must clear capture"
+        );
+    }
+    assert_eq!(
+        drain_packets(&mut legacy_host),
+        vec![ClientPacket::Notify(C2sNotifyEnvelope::Standard(
+            C2sNotify::learn_skill(21)
+        ))]
+    );
+
+    feed_s2c(
+        &mut legacy_host,
+        &ServerPacket::PlayerShowChat(S2cPlayerShowChat {
+            msg_type: 1,
+            color: 0x0077_8899,
+            flag1: 0,
+            flag2: 2,
+            reserved: 0,
+            msg: "Upgrade?|Đồng ý|Bỏ qua".to_owned(),
+        }),
+    );
+    legacy_host.tick(20);
+    // Clicking outside KUiMsgSel onto legacy F5 must still keep KUiMsgSel WL_TOPMOST above F5.
+    let _ = legacy_host.handle_input(&mouse_down((20.0, 30.0)), 30, &metrics);
+    let legacy_hashes: Vec<u32> = legacy_host
+        .shell()
+        .screens()
+        .iter()
+        .map(|s| s.hash)
+        .collect();
+    assert_eq!(
+        legacy_hashes,
+        vec![jx2_screens::host::LEGACY_F5_FRAME_HASH, NPC_MSG_SEL_HASH]
+    );
+}
+
+#[test]
+fn f5_learn_skill_decline_and_talk_rejection_leave_state_unchanged() {
+    let vfs = skill_metadata_vfs();
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut dispatcher = ProtocolDispatcher::new();
+    let mut host = world_host(&vfs, make_shell());
+    bind_local_player_with_route(&mut host, 2);
+    feed_learned_skill_raw(&mut host, 26, 2);
+    let _ = drain_packets(&mut host);
+
+    let open_res = host.handle_input(&key_down(KeyCode::F5, false), 10, &metrics);
+    assert_eq!(open_res.opened, Some(F5_SKILLS_HASH));
+
+    // Route 2 row 3 is skill 26 (Kim Chung Tráo LV 2): y = 132 + 3 * 24 + 12 = 216.0.
+    let _ = host.handle_input(&mouse_down((514.0, 216.0)), 20, &metrics);
+    let _ = host.handle_input(&mouse_up((514.0, 216.0)), 25, &metrics);
+    assert_eq!(
+        drain_packets(&mut host),
+        vec![ClientPacket::Notify(C2sNotifyEnvelope::Standard(
+            C2sNotify::learn_skill(26)
+        ))]
+    );
+
+    feed_s2c(
+        &mut host,
+        &ServerPacket::PlayerShowChat(S2cPlayerShowChat {
+            msg_type: 1,
+            color: 0x0044_5566,
+            flag1: 0,
+            flag2: 2,
+            reserved: 0,
+            msg: "Upgrade?|Đồng ý|Bỏ qua".to_owned(),
+        }),
+    );
+    host.tick(30);
+
+    // Click row 1 ("Bỏ qua") in KUiMsgSel -> C2S 0x55/0x01 with select_index = 1.
+    let select_rect = {
+        let msg_sel = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == NPC_MSG_SEL_HASH)
+            .expect("KUiMsgSel must be open");
+        let sel_id = msg_sel.tree.find("Select").expect("Select widget");
+        msg_sel.tree.widget(sel_id).unwrap().absolute
+    };
+    let decline_click = host.handle_input(
+        &mouse_down((select_rect.x as f32 + 20.0, select_rect.y as f32 + 24.0)),
+        40,
+        &metrics,
+    );
+    assert!(decline_click.consumed);
+    let _ = host.handle_input(
+        &mouse_up((select_rect.x as f32 + 20.0, select_rect.y as f32 + 24.0)),
+        45,
+        &metrics,
+    );
+
+    let decline_packets = drain_packets(&mut host);
+    assert_eq!(
+        decline_packets,
+        vec![ClientPacket::Notify(C2sNotifyEnvelope::Big(
+            C2sNotifyBig::say_select(1, 0x0044_5566)
+        ))]
+    );
+    let decline_bytes = dispatcher
+        .encode_c2s(&decline_packets[0])
+        .expect("C2sNotifyBig must encode cleanly");
+    assert_eq!(
+        decline_bytes.as_ref(),
+        &[0x55, 0x01, 1, 0, 0, 0, 0x66, 0x55, 0x44, 0x00]
+    );
+    assert_eq!(
+        host.world_session_mut()
+            .unwrap()
+            .sim
+            .world
+            .local_skills
+            .base_level(26),
+        Some(2),
+        "declining KUiMsgSel must leave skill level untouched"
+    );
+
+    // Retry Learn on skill 26 and receive S2C 0x28 msg_type = 0 (Talk failure reason -> KUiInformation2).
+    let _ = host.handle_input(&mouse_down((514.0, 216.0)), 50, &metrics);
+    let _ = host.handle_input(&mouse_up((514.0, 216.0)), 55, &metrics);
+    let _ = drain_packets(&mut host);
+
+    feed_s2c(
+        &mut host,
+        &ServerPacket::PlayerShowChat(S2cPlayerShowChat {
+            msg_type: 0,
+            color: 0,
+            flag1: 0,
+            flag2: 1,
+            reserved: 0,
+            msg: "Chưa đủ điểm kinh nghiệm!".to_owned(),
+        }),
+    );
+    host.tick(60);
+
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == NPC_TALK_INFO_HASH),
+        "Talk failure notice must open KUiInformation2"
+    );
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == F5_SKILLS_HASH),
+        "F5 must stay open beneath KUiInformation2"
+    );
+    let talk_draw = host.draw_list(60, &metrics);
+    assert!(
+        talk_draw
+            .texts()
+            .any(|t| t.text.as_ref().contains("Chưa đủ điểm kinh nghiệm!")),
+        "KUiInformation2 must display the Talk failure reason"
+    );
+
+    // Dismiss KUiInformation2 silently (0 C2S packets) and verify skill level unchanged.
+    let info_rect = {
+        let s = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == NPC_TALK_INFO_HASH)
+            .unwrap();
+        s.tree.widget(s.root).unwrap().absolute
+    };
+    let _ = host.handle_input(
+        &mouse_down((info_rect.x as f32 + 20.0, info_rect.y as f32 + 20.0)),
+        70,
+        &metrics,
+    );
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == NPC_TALK_INFO_HASH),
+        "clicking KUiInformation2 must close it"
+    );
+    assert!(
+        drain_packets(&mut host).is_empty(),
+        "closing KUiInformation2 must emit 0 C2S packets"
+    );
+    assert_eq!(
+        host.world_session_mut()
+            .unwrap()
+            .sim
+            .world
+            .local_skills
+            .base_level(26),
+        Some(2)
+    );
 }

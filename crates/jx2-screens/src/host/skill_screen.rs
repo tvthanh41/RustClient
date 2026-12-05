@@ -363,11 +363,22 @@ pub(crate) struct SkillUiState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SkillRow {
     pub skill_id: u16,
+    pub learned_level: u16,
     pub rect: RectI,
     pub scissor: RectI,
     pub label_rect: RectI,
+    pub learn_rect: Option<RectI>,
     pub info_rect: Option<RectI>,
     pub label: String,
+}
+
+fn is_skill_in_active_route(session: &GameSession, skill_id: u16) -> bool {
+    session
+        .sim
+        .world
+        .local_equip_context()
+        .and_then(|local| session.sim.world.skills.branch_skill_ids(local.route))
+        .is_some_and(|ids| ids.contains(&skill_id))
 }
 
 fn listed_skills(session: &GameSession) -> Vec<(u16, u16)> {
@@ -440,24 +451,24 @@ pub(crate) fn visible_rows(
                 .skills
                 .learning_details(skill_id)
                 .is_some();
-            let (label_rect, info_rect) = if has_details {
-                (
-                    RectI::new(rect.x, rect.y, rect.width - 48, rect.height),
-                    Some(RectI::new(
-                        rect.x + rect.width - 44,
-                        rect.y,
-                        44,
-                        rect.height,
-                    )),
-                )
+            let learn_rect = is_skill_in_active_route(session, skill_id)
+                .then(|| RectI::new(rect.x + rect.width - 72, rect.y, 24, rect.height));
+            let info_rect =
+                has_details.then(|| RectI::new(rect.x + rect.width - 44, rect.y, 44, rect.height));
+            let label_rect = if learn_rect.is_some() {
+                RectI::new(rect.x, rect.y, rect.width - 76, rect.height)
+            } else if info_rect.is_some() {
+                RectI::new(rect.x, rect.y, rect.width - 48, rect.height)
             } else {
-                (rect, None)
+                rect
             };
             Some(SkillRow {
                 skill_id,
+                learned_level: base_level,
                 rect,
                 scissor,
                 label_rect,
+                learn_rect,
                 info_rect,
                 label,
             })
@@ -564,6 +575,53 @@ fn legacy_f5_skill_boxes(
         .collect()
 }
 
+fn legacy_f5_learn_boxes(
+    screen: &OpenScreen,
+    viewport_rect: RectI,
+    session: &GameSession,
+) -> Vec<(WidgetId, u16, RectI, RectI, u16)> {
+    let tmpl = screen
+        .tree
+        .find("LearnSkillBtn")
+        .and_then(|id| screen.tree.widget(id))
+        .map(|w| w.local);
+    screen
+        .tree
+        .arena()
+        .iter()
+        .filter_map(|w| {
+            if !w.name.starts_with("SkillBox_") || w.flags.contains(WidgetFlags::HIDDEN) {
+                return None;
+            }
+            let skill_id = w
+                .props
+                .get_i32("SkillId")
+                .and_then(|v| u16::try_from(v).ok())
+                .filter(|&id| id > 0)?;
+            if !is_skill_in_active_route(session, skill_id) {
+                return None;
+            }
+            let btn_rect = match tmpl {
+                Some(t) if t.width > 0 && t.height > 0 => {
+                    RectI::new(w.absolute.x + t.x, w.absolute.y + t.y, t.width, t.height)
+                }
+                _ => RectI::new(w.absolute.x + w.absolute.width - 14, w.absolute.y, 14, 14),
+            };
+            let scissor = btn_rect.intersect(&w.clip).intersect(&viewport_rect);
+            if scissor.is_empty() {
+                return None;
+            }
+            let level = session
+                .sim
+                .world
+                .local_skills
+                .base_level(skill_id)
+                .unwrap_or(0);
+            Some((w.id, skill_id, btn_rect, scissor, level))
+        })
+        .collect()
+}
+
 fn hit_f5_row(
     shell: &DawnUiShell,
     session: &GameSession,
@@ -624,6 +682,44 @@ pub(crate) fn hit_f5_skill_row(
         .base_level(row.skill_id)
         .is_some()
         .then_some((id, row.skill_id))
+}
+
+pub(crate) fn hit_f5_learn(
+    shell: &DawnUiShell,
+    session: &GameSession,
+    cursor: PointI,
+    scroll_offset: usize,
+) -> Option<(ScreenId, u16)> {
+    let top_screen = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|screen| screen.tree.hit_test(cursor).is_some())?;
+    if !shell.accepts_input(top_screen.id) {
+        return None;
+    }
+    if top_screen.hash == LEGACY_F5_FRAME_HASH {
+        let viewport = shell.viewport();
+        let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+        return legacy_f5_learn_boxes(top_screen, viewport_rect, session)
+            .into_iter()
+            .find(|(_, _, _, scissor, _)| scissor.contains(cursor))
+            .map(|(_, skill_id, _, _, _)| (top_screen.id, skill_id));
+    }
+    if top_screen.hash != F5_SKILLS_HASH {
+        return None;
+    }
+    let root = top_screen.tree.widget(top_screen.root)?;
+    if root.flags.contains(WidgetFlags::HIDDEN) {
+        return None;
+    }
+    visible_rows(root.absolute, shell.viewport(), session, scroll_offset)
+        .into_iter()
+        .find(|row| {
+            row.learn_rect
+                .is_some_and(|r| r.intersect(&row.scissor).contains(cursor))
+        })
+        .map(|row| (top_screen.id, row.skill_id))
 }
 
 pub(crate) fn hit_f5_info(
@@ -735,6 +831,29 @@ pub(crate) fn draw_f5_overlay(
                 part.stats.texts += 1;
             }
         }
+        for (wid, _, rect, scissor, level) in legacy_f5_learn_boxes(screen, viewport_rect, session)
+        {
+            let (fill, border) = if level > 0 {
+                ([48, 86, 62, 235], [120, 196, 145, 255])
+            } else {
+                ([44, 54, 74, 235], [120, 140, 175, 255])
+            };
+            append_solid_box(part, wid, rect, fill, border, scissor);
+            part.items.push(DrawItem::Text(UiTextCmd {
+                widget: wid,
+                text: Arc::from("+"),
+                font: 11,
+                color: [240, 244, 250],
+                border: Some([0, 0, 0]),
+                rect,
+                h_align: 1,
+                v_align: 1,
+                multiline: false,
+                row_space: 0,
+                scissor,
+            }));
+            part.stats.texts += 1;
+        }
         return;
     }
 
@@ -780,6 +899,32 @@ pub(crate) fn draw_f5_overlay(
             scissor: row.label_rect.intersect(&row.scissor),
         }));
         part.stats.texts += 1;
+
+        if let Some(learn_rect) = row.learn_rect {
+            let learn_scissor = learn_rect.intersect(&row.scissor);
+            if !learn_scissor.is_empty() {
+                let (fill, border) = if row.learned_level > 0 {
+                    ([48, 86, 62, 235], [120, 196, 145, 255])
+                } else {
+                    ([44, 54, 74, 235], [120, 140, 175, 255])
+                };
+                append_solid_box(part, screen.root, learn_rect, fill, border, learn_scissor);
+                part.items.push(DrawItem::Text(UiTextCmd {
+                    widget: screen.root,
+                    text: Arc::from("+"),
+                    font: 12,
+                    color: [240, 244, 250],
+                    border: None,
+                    rect: learn_rect,
+                    h_align: 1,
+                    v_align: 1,
+                    multiline: false,
+                    row_space: 0,
+                    scissor: learn_scissor,
+                }));
+                part.stats.texts += 1;
+            }
+        }
 
         if let Some(info_rect) = row.info_rect {
             let info_scissor = info_rect.intersect(&row.scissor);

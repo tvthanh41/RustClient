@@ -1484,6 +1484,7 @@ impl ScreenHost {
         metrics: &dyn TextMetrics,
     ) -> ShellResult {
         let result = self.handle_input_inner(event, now_ms, metrics, None);
+        npc_dialog_panel::ensure_msg_sel_topmost(&mut self.shell);
         self.sync_legacy_party_hud_visibility();
         result
     }
@@ -1496,6 +1497,7 @@ impl ScreenHost {
         equip_requirements: EquipRequirements,
     ) -> ShellResult {
         let result = self.handle_input_inner(event, now_ms, metrics, Some(equip_requirements));
+        npc_dialog_panel::ensure_msg_sel_topmost(&mut self.shell);
         self.sync_legacy_party_hud_visibility();
         result
     }
@@ -3104,6 +3106,25 @@ impl ScreenHost {
                         return result;
                     }
                     if let Some(local_dw_id) = skill_screen::local_player_dw_id(&world.session) {
+                        if let Some((f5_screen_id, skill_id)) = skill_screen::hit_f5_learn(
+                            &self.shell,
+                            &world.session,
+                            self.last_cursor,
+                            world.skill_ui.scroll_offset,
+                        ) {
+                            if let Some(screen) = self
+                                .shell
+                                .screens_mut()
+                                .iter_mut()
+                                .find(|screen| screen.id == f5_screen_id)
+                            {
+                                screen.tree.cancel_drag_and_capture();
+                            }
+                            let _ = world.session.request_learn_skill(skill_id);
+                            result.consumed = true;
+                            result.redraw = true;
+                            return result;
+                        }
                         if let Some((f5_screen_id, skill_id)) = skill_screen::hit_f5_info(
                             &self.shell,
                             &world.session,
@@ -7337,6 +7358,8 @@ fn sync_npc_dialog_panels_inner(
                 npc_dialog_panel::NPC_MSG_SEL_HASH,
                 false,
             );
+        } else {
+            npc_dialog_panel::ensure_msg_sel_topmost(shell);
         }
     } else if matches!(dialog_view, Some(ActiveNpcDialogView::Talk { .. })) {
         let _ = close_screen_by_hash(shell, npc_dialog_panel::LEGACY_NPC_MSG_SEL_HASH);
