@@ -4,12 +4,12 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 8 | 1 | 0 | 7 |
+| 8 | 2 | 0 | 6 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
 | [TASK-18-01](Task-18-01.md) | Create `jx2-script` crate and sandboxed `ScriptVm` with VFS `Include` and no-op `Import` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | — |
-| [TASK-18-02](Task-18-02.md) | Implement Lua 4.0 syntax normalizer and global stdlib shims in `jx2-script` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-18-01](Task-18-01.md) |
+| [TASK-18-02](Task-18-02.md) | Implement Lua 4.0 syntax normalizer and global stdlib shims in `jx2-script` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-18-01](Task-18-01.md) |
 | [TASK-18-03](Task-18-03.md) | Implement `ShortcutKey`, `ShortcutRegistry`, `TranslateEx`, and `[ScriptAuto]` INI codec | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-18-02](Task-18-02.md) |
 | [TASK-18-04](Task-18-04.md) | Implement `ScriptHostCommand` and `ShortcutRuntime` Lua `0x008fbce8` bindings | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-18-03](Task-18-03.md) |
 | [TASK-18-05](Task-18-05.md) | Add opt-in QoL `AutomationConfig`, `step_automation`, and gated `PickNearest` seam in `jx2-app` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | — |

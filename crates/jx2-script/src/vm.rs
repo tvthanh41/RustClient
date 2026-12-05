@@ -54,6 +54,8 @@ impl ScriptVm {
         })?;
         globals.set("Import", import_fn)?;
 
+        crate::compat::install_lua4_globals(&lua)?;
+
         Ok(Self {
             lua,
             memory_limit_bytes: memory_bytes,
@@ -71,10 +73,11 @@ impl ScriptVm {
     /// Execute raw script bytes directly without UTF-8 re-encoding so TCVN3/GBK bytes (`0x80..=0xFF`)
     /// are preserved verbatim.
     pub fn exec_chunk(&self, name: &str, raw_bytes: &[u8]) -> Result<(), ScriptError> {
+        let normalized = crate::compat::normalize_lua4_bytes(raw_bytes)?;
         self.prepare_run();
         let _hook_guard = HookGuard(&self.lua);
         self.lua
-            .load(raw_bytes)
+            .load(normalized.as_slice())
             .set_name(name)
             .exec()
             .map_err(|err| self.map_lua_error(err))
@@ -86,6 +89,7 @@ impl ScriptVm {
             path: path.to_string(),
             source,
         })?;
+        let normalized = crate::compat::normalize_lua4_bytes(&bytes)?;
 
         self.prepare_run();
         let _hook_guard = HookGuard(&self.lua);
@@ -109,13 +113,15 @@ impl ScriptVm {
                         source,
                     })
                 })?;
-                lua.load(nested_bytes.as_slice())
+                let normalized_nested = crate::compat::normalize_lua4_bytes(&nested_bytes)
+                    .map_err(wrap_script_error)?;
+                lua.load(normalized_nested.as_slice())
                     .set_name(&include_path)
                     .exec()
             })?;
 
             self.lua.globals().set("Include", include_fn)?;
-            self.lua.load(bytes.as_slice()).set_name(path).exec()
+            self.lua.load(normalized.as_slice()).set_name(path).exec()
         });
 
         let _ = self.lua.globals().set("Include", Value::Nil);
