@@ -12,11 +12,14 @@ use jx2_item::EquipShopCatalog;
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
     C2sNotifyBig, C2sNotifyEnvelope, ClientPacket, EncodePacket, PacketWriter, ProtocolDispatcher,
-    S2cDoScript, S2cOpcode, S2cPlayerShowChat, S2cSyncWorld, ServerPacket,
+    S2cDoScript, S2cOpcode, S2cPlayerShowChat, S2cSyncWorld, S2cTeamSync, ServerPacket,
 };
 use jx2_screens::equip_shop_panel::{self, EQUIP_SHOP_PANEL_HASH, LEGACY_EQUIP_SHOP_HASH};
-use jx2_screens::host::{open_legacy_sprite_source, world_item_layouts, ScreenHost};
+use jx2_screens::host::{
+    open_legacy_sprite_source, world_item_layouts, ScreenHost, LEGACY_PARTY_HUD_HASH,
+};
 use jx2_screens::npc_dialog_panel::is_npc_msg_sel_hash;
+use jx2_ui::tree::WidgetFlags;
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{load_layout_from_pak, DawnUiShell, LayoutLoader};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
@@ -499,4 +502,159 @@ fn synthetic_equip_shop_pagination_and_close_button() {
         .unwrap()
         .drain_outbound_packets()
         .is_empty());
+}
+
+fn party_snapshot_s2c(leader_dw_id: u32, members: &[(u32, u8, &str)]) -> Vec<u8> {
+    let mut body = Vec::new();
+    body.extend_from_slice(&leader_dw_id.to_le_bytes());
+    body.extend_from_slice(&(members.len() as u32).to_le_bytes());
+    body.push(0); // loot_mode = Individual
+    for idx in 0..8 {
+        let id = members.get(idx).map_or(0, |m| m.0);
+        body.extend_from_slice(&id.to_le_bytes());
+    }
+    for idx in 0..8 {
+        body.push(u8::from(idx < members.len()));
+    }
+    for idx in 0..8 {
+        body.push(u8::from(idx < members.len()));
+    }
+    for idx in 0..8 {
+        body.push(u8::from(idx < members.len()));
+    }
+    for idx in 0..8 {
+        let route = members.get(idx).map_or(0, |m| m.1);
+        body.push(route);
+    }
+    for (_, _, name) in members {
+        let mut slot = [0u8; 21];
+        let bytes = name.as_bytes();
+        let copy_len = bytes.len().min(slot.len() - 1);
+        slot[..copy_len].copy_from_slice(&bytes[..copy_len]);
+        body.extend_from_slice(&slot);
+    }
+    encode_s2c(&ServerPacket::TeamSync(S2cTeamSync::new(5, body)))
+}
+
+fn party_hud_is_hidden(host: &ScreenHost) -> bool {
+    let hud = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_PARTY_HUD_HASH)
+        .expect("legacy Party HUD 0x0fd376e4 must be mounted");
+    hud.tree
+        .widget(hud.root)
+        .expect("Party HUD root widget")
+        .flags
+        .contains(WidgetFlags::HIDDEN)
+}
+
+#[test]
+fn equip_shop_hides_and_restores_legacy_party_hud() {
+    let vfs = real_vfs(false);
+    let data_dir = Path::new(REAL_CLIENT_DIR).join("data");
+    let source = open_legacy_sprite_source(&data_dir)
+        .expect("open_legacy_sprite_source")
+        .expect("legacy PAKs present");
+    let mut docs = world_item_layouts();
+    {
+        let borrowed = source.borrow();
+        let archives = borrowed.archives();
+        let equip_pak = archives
+            .iter()
+            .find(|p| p.contains_hash(LEGACY_EQUIP_SHOP_HASH))
+            .expect("0x6d508f6f (\\ui\\第三版\\黑店.ini) must exist in ui.pak");
+        let equip_doc =
+            load_layout_from_pak(equip_pak, LEGACY_EQUIP_SHOP_HASH).expect("load 0x6d508f6f");
+        docs.push(equip_shop_panel::prepare_legacy_equip_shop_layout(
+            &equip_doc,
+        ));
+
+        let party_pak = archives
+            .iter()
+            .find(|p| p.contains_hash(LEGACY_PARTY_HUD_HASH))
+            .expect("0x0fd376e4 (Party HUD) must exist in ui.pak");
+        let party_doc =
+            load_layout_from_pak(party_pak, LEGACY_PARTY_HUD_HASH).expect("load 0x0fd376e4");
+        docs.push(party_doc);
+    }
+
+    let mut loader = LayoutLoader::from_docs(docs);
+    loader.set_exact_width_overrides(true);
+    let mut shell = DawnUiShell::new(
+        loader,
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    shell.set_sprite_dimensions(Box::new(source));
+    assert!(
+        shell.open_full(LEGACY_PARTY_HUD_HASH, false, false),
+        "LEGACY_PARTY_HUD_HASH 0x0fd376e4 must mount"
+    );
+
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+    let session = GameSession::new(sim);
+    let mut host = ScreenHost::new(VIEWPORT, shell);
+    host.attach_world_items(session, &vfs, None)
+        .expect("attach_world_items should succeed");
+    bind_local_player(&mut host);
+
+    let metrics = FixedMetrics { per_char: 8 };
+    let snapshot = party_snapshot_s2c(
+        LOCAL_PLAYER_ID,
+        &[(LOCAL_PLAYER_ID, 2, "Hero"), (2002, 3, "Ally")],
+    );
+    {
+        let session = host.world_session_mut().unwrap();
+        assert!(session.feed_network_frame(&snapshot));
+        let _ = session.drain_outbound_packets();
+    }
+    host.tick(100);
+
+    assert!(
+        !party_hud_is_hidden(&host),
+        "Party HUD 0x0fd376e4 must be visible with active party members before KUiEquipShop opens"
+    );
+
+    let open_shop = ServerPacket::DoScript(S2cDoScript::new("Open([[EquipShop]], 3, [[Shop]])"));
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&encode_s2c(&open_shop)));
+    host.tick(120);
+
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_EQUIP_SHOP_HASH),
+        "KUiEquipShop 0x6d508f6f must mount after S2C 0x7a"
+    );
+    assert!(
+        party_hud_is_hidden(&host),
+        "Party HUD 0x0fd376e4 must become WidgetFlags::HIDDEN while KUiEquipShop is open"
+    );
+
+    let _ = host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::Escape,
+            is_repeat: false,
+        },
+        140,
+        &metrics,
+    );
+
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| equip_shop_panel::is_equip_shop_hash(s.hash)),
+        "Escape must close KUiEquipShop"
+    );
+    assert!(
+        !party_hud_is_hidden(&host),
+        "Party HUD 0x0fd376e4 must become visible again when Escape closes KUiEquipShop"
+    );
 }
