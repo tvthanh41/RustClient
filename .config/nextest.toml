@@ -1,0 +1,29 @@
+# Serialize headless wgpu GPU tests to avoid driver contention (see docs/tasks/FEAT-20/Task-20-01.md)
+# while running all CPU test suites in parallel.
+[test-groups.gpu-headless]
+max-threads = 1
+
+# economy_legacy_interactions_tests has a 15s wall-clock world_deadline while each unoptimized
+# debug catalog load takes ~12s; cap to 2 threads so it stays comfortably under the deadline.
+[test-groups.economy-deadline]
+max-threads = 2
+
+# Limit other heavy full-session jx2-screens tests to 8 threads to avoid 16-way disk/CPU thrashing.
+[test-groups.heavy-screens]
+max-threads = 8
+
+[[profile.default.overrides]]
+filter = """
+  (package(jx2-render) & (binary(atlas_tests) | binary(bianjing_perf_test) | binary(map_render_integration) | binary(scene_pipeline_tests) | binary(terrain_tests) | binary(text_render_tests)))
+| (package(jx2-screens) & (binary(economy_legacy_skin_tests) | binary(pak_skin_atlas_tests)))
+| (package(jx2-ui) & (binary(button_tests) | binary(render_f3_f4_f5_demo) | binary(render_real_tests)))
+"""
+test-group = "gpu-headless"
+
+[[profile.default.overrides]]
+filter = "package(jx2-screens) & binary(economy_legacy_interactions_tests)"
+test-group = "economy-deadline"
+
+[[profile.default.overrides]]
+filter = "package(jx2-screens) & kind(test) & !(binary(economy_legacy_skin_tests) | binary(pak_skin_atlas_tests) | binary(economy_legacy_interactions_tests))"
+test-group = "heavy-screens"

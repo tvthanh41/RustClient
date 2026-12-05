@@ -52,7 +52,8 @@ tasks:
    runs scoped tests only
    ([`ENGINEERING_QUALITY_GATE.md`](ENGINEERING_QUALITY_GATE.md) §8),
    feature review is the owner of the **full workspace gate**. Run
-   `cargo test --workspace`,
+   `cargo nextest run --workspace` + `cargo test --workspace --doc`
+   (fallback: `cargo test --workspace`),
    `cargo clippy --workspace --all-targets -- -D warnings`, and
    `cargo fmt --all -- --check` once here to catch cross-crate or
    cross-task regressions. Verify `INDEX.md` statuses and counts match
