@@ -1,6 +1,9 @@
-use crate::codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
+use crate::codec::{
+    read_s2c_variable_u32_header, DecodePacket, EncodePacket, GamePacket, PacketReader,
+    PacketWriter,
+};
 use crate::error::ProtocolError;
-use crate::opcode::S2cOpcode;
+use crate::opcode::{C2sOpcode, S2cOpcode};
 use crate::player::S2cPlayerAttr2Sync;
 
 /// `S2C_SyncTaskValue` (`0x50`, 9 B): one `KPlayerTask.nSave[task_id]` write (client `0x004ebe00`).
@@ -71,5 +74,202 @@ impl EncodePacket for S2cGTaskStateSync {
         writer.write_u16_le(self.state_flag);
         writer.write_u32_le(self.slot_id);
         Ok(())
+    }
+}
+
+/// `S2C 0x51` (`0x004eb470`): variable-length text progress notice (`msg_id == 0x21` -> `"%s %d/%d"`).
+///
+/// Layout: `[0x51, wLength:u32 LE, msg_id:u16 LE, text_tcvn3_nul...]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S2cTaskProgressText {
+    pub msg_id: u16,
+    pub text: String,
+}
+
+impl S2cTaskProgressText {
+    pub const OPCODE: u8 = S2cOpcode::TaskProgressText as u8;
+    pub const HEADER_SIZE: usize = 7;
+    pub const MAX_PACKET_SIZE: usize = 4096;
+    pub const QUEST_PROGRESS_MSG_ID: u16 = 0x0021;
+
+    #[inline]
+    pub fn new(msg_id: u16, text: impl Into<String>) -> Self {
+        Self {
+            msg_id,
+            text: text.into(),
+        }
+    }
+}
+
+impl GamePacket for S2cTaskProgressText {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cTaskProgressText {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        let mut text_bytes = jx2_data::utf8_to_tcvn3(&self.text);
+        text_bytes.push(0);
+        let total_len = Self::HEADER_SIZE + text_bytes.len();
+        writer.write_s2c_variable_u32_header(
+            Self::OPCODE,
+            total_len,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
+        writer.write_u16_le(self.msg_id);
+        writer.write_bytes(&text_bytes);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cTaskProgressText {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let total_len = read_s2c_variable_u32_header(
+            reader,
+            Self::OPCODE,
+            Self::HEADER_SIZE,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
+        let msg_id = reader.read_u16_le()?;
+        let text_len = total_len - Self::HEADER_SIZE;
+        let text = if text_len > 0 {
+            let raw = reader.read_bytes(text_len)?;
+            let trimmed = raw.split(|&b| b == 0).next().unwrap_or(raw);
+            jx2_data::tcvn3_to_utf8(trimmed)
+        } else {
+            String::new()
+        };
+        Ok(Self { msg_id, text })
+    }
+}
+
+/// `S2C 0x98` (`0x004eb560`): variable-length packed quest progress (`msg_id == 0x21`).
+///
+/// Layout: `[0x98, wLength:u32 LE, msg_id:u16 LE, cur_val:u16 LE, max_val:u16 LE, target_name_tcvn3_nul...]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S2cTaskProgressPacked {
+    pub msg_id: u16,
+    pub cur_val: u16,
+    pub max_val: u16,
+    pub target_name: String,
+}
+
+impl S2cTaskProgressPacked {
+    pub const OPCODE: u8 = S2cOpcode::TaskProgressPacked as u8;
+    pub const HEADER_SIZE: usize = 11;
+    pub const MAX_PACKET_SIZE: usize = 4096;
+    pub const QUEST_PROGRESS_MSG_ID: u16 = 0x0021;
+
+    #[inline]
+    pub fn new(msg_id: u16, cur_val: u16, max_val: u16, target_name: impl Into<String>) -> Self {
+        Self {
+            msg_id,
+            cur_val,
+            max_val,
+            target_name: target_name.into(),
+        }
+    }
+}
+
+impl GamePacket for S2cTaskProgressPacked {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cTaskProgressPacked {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        let mut name_bytes = jx2_data::utf8_to_tcvn3(&self.target_name);
+        name_bytes.push(0);
+        let total_len = Self::HEADER_SIZE + name_bytes.len();
+        writer.write_s2c_variable_u32_header(
+            Self::OPCODE,
+            total_len,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
+        writer.write_u16_le(self.msg_id);
+        writer.write_u16_le(self.cur_val);
+        writer.write_u16_le(self.max_val);
+        writer.write_bytes(&name_bytes);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cTaskProgressPacked {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let total_len = read_s2c_variable_u32_header(
+            reader,
+            Self::OPCODE,
+            Self::HEADER_SIZE,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
+        let msg_id = reader.read_u16_le()?;
+        let cur_val = reader.read_u16_le()?;
+        let max_val = reader.read_u16_le()?;
+        let name_len = total_len - Self::HEADER_SIZE;
+        let target_name = if name_len > 0 {
+            let raw = reader.read_bytes(name_len)?;
+            let trimmed = raw.split(|&b| b == 0).next().unwrap_or(raw);
+            jx2_data::tcvn3_to_utf8(trimmed)
+        } else {
+            String::new()
+        };
+        Ok(Self {
+            msg_id,
+            cur_val,
+            max_val,
+            target_name,
+        })
+    }
+}
+
+/// `C2S_RandomTaskCallBack` (`0x4a`, Fixed 9 B, client `0x0041a295`, server `0x0066a3c6`).
+///
+/// Layout: `[0x4a, task_id:u32 LE, param1:u32 LE]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct C2sRandomTaskCallBack {
+    pub task_id: u32,
+    pub param1: u32,
+}
+
+impl C2sRandomTaskCallBack {
+    pub const OPCODE: u8 = C2sOpcode::RandomTaskCallBack as u8;
+    pub const PACKET_SIZE: usize = 9;
+
+    #[must_use]
+    #[inline]
+    pub const fn new(task_id: u32, param1: u32) -> Self {
+        Self { task_id, param1 }
+    }
+}
+
+impl GamePacket for C2sRandomTaskCallBack {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sRandomTaskCallBack {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.task_id);
+        writer.write_u32_le(self.param1);
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sRandomTaskCallBack {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownC2sOpcode(op));
+        }
+        let task_id = reader.read_u32_le()?;
+        let param1 = reader.read_u32_le()?;
+        Ok(Self { task_id, param1 })
     }
 }

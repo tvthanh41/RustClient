@@ -35,7 +35,10 @@ use crate::opcode::{validate_c2s_frame, validate_s2c_frame, C2sOpcode, S2cOpcode
 use crate::player::{
     C2sPlayerAddProperty, S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerNormalSync,
 };
-use crate::quest::{S2cGTaskStateSync, S2cSyncTaskValue};
+use crate::quest::{
+    C2sRandomTaskCallBack, S2cGTaskStateSync, S2cSyncTaskValue, S2cTaskProgressPacked,
+    S2cTaskProgressText,
+};
 use crate::social::{
     C2sNotifyEnvelope, C2sPlayerSelectResult, C2sTeamCmd, S2cPlayerShowChat, S2cTeamSync,
 };
@@ -118,6 +121,8 @@ pub enum ServerPacket {
     CombatFeedback(S2cCombatFeedback),
     SyncTaskValue(S2cSyncTaskValue),
     GTaskStateSync(S2cGTaskStateSync),
+    TaskProgressText(S2cTaskProgressText),
+    TaskProgressPacked(S2cTaskProgressPacked),
     CommonInputPrompt(Box<S2cCommonInputPrompt>),
     DoScript(S2cDoScript),
     CountDownDialog(S2cCountDownDialog),
@@ -185,6 +190,8 @@ impl ServerPacket {
             Self::CombatFeedback(p) => p.opcode(),
             Self::SyncTaskValue(p) => p.opcode(),
             Self::GTaskStateSync(p) => p.opcode(),
+            Self::TaskProgressText(p) => p.opcode(),
+            Self::TaskProgressPacked(p) => p.opcode(),
             Self::CommonInputPrompt(p) => p.opcode(),
             Self::DoScript(p) => p.opcode(),
             Self::CountDownDialog(p) => p.opcode(),
@@ -261,6 +268,8 @@ impl EncodePacket for ServerPacket {
             Self::CombatFeedback(p) => p.encode(writer),
             Self::SyncTaskValue(p) => p.encode(writer),
             Self::GTaskStateSync(p) => p.encode(writer),
+            Self::TaskProgressText(p) => p.encode(writer),
+            Self::TaskProgressPacked(p) => p.encode(writer),
             Self::CommonInputPrompt(p) => p.encode(writer),
             Self::DoScript(p) => p.encode(writer),
             Self::CountDownDialog(p) => p.encode(writer),
@@ -305,6 +314,7 @@ pub enum ClientPacket {
     NewTongHandler(C2sNewTongHandler),
     CommonInputString(C2sCommonInputString),
     CommonInputNumber(C2sCommonInputNumber),
+    RandomTaskCallBack(C2sRandomTaskCallBack),
     /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
     RawUnknown {
         opcode: u8,
@@ -345,6 +355,7 @@ impl ClientPacket {
             Self::NewTongHandler(p) => p.opcode(),
             Self::CommonInputString(p) => p.opcode(),
             Self::CommonInputNumber(p) => p.opcode(),
+            Self::RandomTaskCallBack(p) => p.opcode(),
             Self::RawUnknown { opcode, .. } => *opcode,
         }
     }
@@ -382,6 +393,7 @@ impl EncodePacket for ClientPacket {
             Self::NewTongHandler(p) => p.encode(writer),
             Self::CommonInputString(p) => p.encode(writer),
             Self::CommonInputNumber(p) => p.encode(writer),
+            Self::RandomTaskCallBack(p) => p.encode(writer),
             Self::RawUnknown { opcode, payload } => {
                 writer.write_u8(*opcode);
                 writer.write_bytes(payload);
@@ -604,6 +616,12 @@ impl ProtocolDispatcher {
             Ok(S2cOpcode::SyncTaskValue) => {
                 S2cSyncTaskValue::decode(&mut reader).map(ServerPacket::SyncTaskValue)
             }
+            Ok(S2cOpcode::TaskProgressText) => {
+                S2cTaskProgressText::decode(&mut reader).map(ServerPacket::TaskProgressText)
+            }
+            Ok(S2cOpcode::TaskProgressPacked) => {
+                S2cTaskProgressPacked::decode(&mut reader).map(ServerPacket::TaskProgressPacked)
+            }
             Ok(S2cOpcode::CommonInputPrompt) => S2cCommonInputPrompt::decode(&mut reader)
                 .map(|p| ServerPacket::CommonInputPrompt(Box::new(p))),
             Ok(S2cOpcode::DoScript) => S2cDoScript::decode(&mut reader).map(ServerPacket::DoScript),
@@ -769,6 +787,9 @@ impl ProtocolDispatcher {
             }
             Ok(C2sOpcode::CommonInputNumber) => {
                 C2sCommonInputNumber::decode(&mut reader).map(ClientPacket::CommonInputNumber)
+            }
+            Ok(C2sOpcode::RandomTaskCallBack) => {
+                C2sRandomTaskCallBack::decode(&mut reader).map(ClientPacket::RandomTaskCallBack)
             }
             Ok(_) => {
                 self.stats.unknown_c2s_opcodes += 1;

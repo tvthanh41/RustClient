@@ -80,7 +80,10 @@ pub use player::{
     AntiAddictionState, C2sPlayerAddProperty, RoleSex, S2cPlayerAttr2Sync, S2cPlayerAttrSync,
     S2cPlayerNormalSync,
 };
-pub use quest::{S2cGTaskStateSync, S2cSyncTaskValue};
+pub use quest::{
+    C2sRandomTaskCallBack, S2cGTaskStateSync, S2cSyncTaskValue, S2cTaskProgressPacked,
+    S2cTaskProgressText,
+};
 pub use social::{
     C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, C2sPlayerSelectResult, C2sTeamCmd,
     S2cPlayerShowChat, S2cTeamMemberPos, S2cTeamSnapshotMember, S2cTeamSync, S2cTeamSyncEvent,

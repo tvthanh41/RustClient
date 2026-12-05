@@ -1,6 +1,7 @@
 use jx2_protocol::{
-    validate_s2c_frame, ProtocolDispatcher, ProtocolError, S2cGTaskStateSync, S2cOpcode,
-    S2cSyncTaskValue, ServerPacket,
+    validate_c2s_frame, validate_s2c_frame, C2sNotify, C2sNotifyEnvelope, C2sRandomTaskCallBack,
+    ClientPacket, ProtocolDispatcher, ProtocolError, S2cGTaskStateSync, S2cOpcode,
+    S2cSyncTaskValue, S2cTaskProgressPacked, S2cTaskProgressText, ServerPacket,
 };
 
 #[test]
@@ -59,7 +60,7 @@ fn gtask_state_sync_splits_packed_fields() {
 }
 
 #[test]
-fn task_progress_frames_validate_and_stay_raw() {
+fn task_progress_frames_decode_typed_and_round_trip() {
     let mut dispatcher = ProtocolDispatcher::new();
 
     let mut frame_51 = Vec::new();
@@ -70,10 +71,16 @@ fn task_progress_frames_validate_and_stay_raw() {
     frame_51.extend_from_slice(tail_51);
 
     assert_eq!(validate_s2c_frame(&frame_51), Ok(total_51));
-    assert!(matches!(
-        dispatcher.decode_s2c(&frame_51),
-        Ok(ServerPacket::RawUnknown { opcode: 0x51, .. })
-    ));
+    let pkt_51 = dispatcher.decode_s2c(&frame_51).expect("decode 0x51");
+    assert_eq!(
+        pkt_51,
+        ServerPacket::TaskProgressText(S2cTaskProgressText {
+            msg_id: 0x0021,
+            text: "wolf 1/5".to_string(),
+        })
+    );
+    let reencoded_51 = dispatcher.encode_s2c(&pkt_51).expect("encode 0x51");
+    assert_eq!(reencoded_51.as_ref(), frame_51.as_slice());
 
     let mut frame_98 = Vec::new();
     let tail_98: &[u8] = b"\x21\x00\x01\x00\x05\x00wolf\0";
@@ -83,8 +90,50 @@ fn task_progress_frames_validate_and_stay_raw() {
     frame_98.extend_from_slice(tail_98);
 
     assert_eq!(validate_s2c_frame(&frame_98), Ok(total_98));
-    assert!(matches!(
-        dispatcher.decode_s2c(&frame_98),
-        Ok(ServerPacket::RawUnknown { opcode: 0x98, .. })
-    ));
+    let pkt_98 = dispatcher.decode_s2c(&frame_98).expect("decode 0x98");
+    assert_eq!(
+        pkt_98,
+        ServerPacket::TaskProgressPacked(S2cTaskProgressPacked {
+            msg_id: 0x0021,
+            cur_val: 1,
+            max_val: 5,
+            target_name: "wolf".to_string(),
+        })
+    );
+    let reencoded_98 = dispatcher.encode_s2c(&pkt_98).expect("encode 0x98");
+    assert_eq!(reencoded_98.as_ref(), frame_98.as_slice());
+}
+
+#[test]
+fn cancel_gtask_encodes_six_byte_notify_sub_0x33() {
+    let mut dispatcher = ProtocolDispatcher::new();
+    let notify = C2sNotify::cancel_gtask(0x0102);
+    assert_eq!(notify.sub_opcode, 0x33);
+    assert_eq!(notify.param, (0x0102u32 << 16) | 0x002a);
+
+    let pkt = ClientPacket::Notify(C2sNotifyEnvelope::Standard(notify));
+    let encoded = dispatcher.encode_c2s(&pkt).expect("encode C2S 0x26/0x33");
+    assert_eq!(encoded.as_ref(), &[0x26, 0x33, 0x2a, 0x00, 0x02, 0x01]);
+    assert_eq!(validate_c2s_frame(&encoded), Ok(6));
+
+    let decoded = dispatcher
+        .decode_c2s(&encoded)
+        .expect("decode C2S 0x26/0x33");
+    assert_eq!(decoded, pkt);
+}
+
+#[test]
+fn random_task_callback_round_trips_nine_bytes() {
+    let mut dispatcher = ProtocolDispatcher::new();
+    let frame = [0x4a, 0x78, 0x56, 0x34, 0x12, 0x09, 0x00, 0x00, 0x00];
+    assert_eq!(validate_c2s_frame(&frame), Ok(9));
+
+    let decoded = dispatcher.decode_c2s(&frame).expect("decode C2S 0x4a");
+    assert_eq!(
+        decoded,
+        ClientPacket::RandomTaskCallBack(C2sRandomTaskCallBack::new(0x1234_5678, 9))
+    );
+
+    let encoded = dispatcher.encode_c2s(&decoded).expect("encode C2S 0x4a");
+    assert_eq!(encoded.as_ref(), &frame);
 }

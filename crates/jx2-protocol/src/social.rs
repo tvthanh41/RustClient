@@ -830,10 +830,22 @@ pub struct C2sNotify {
 impl C2sNotify {
     pub const OPCODE: u8 = C2sOpcode::Notify as u8;
     pub const PACKET_SIZE: usize = 6;
+    pub const SUB_CANCEL_GTASK: u8 = 0x33;
+    pub const CANCEL_GTASK_FUNC_ID: u32 = 0x002a;
 
     #[inline]
     pub const fn new(sub_opcode: u8, param: u32) -> Self {
         Self { sub_opcode, param }
+    }
+
+    /// Abandons an active GTask (`KUiTaskCancel`, `0x0073ca30 -> 0x0050bd80`, `SO2GameSvrD 0x0066716c`).
+    #[must_use]
+    #[inline]
+    pub const fn cancel_gtask(task_id: u16) -> Self {
+        Self::new(
+            Self::SUB_CANCEL_GTASK,
+            ((task_id as u32) << 16) | Self::CANCEL_GTASK_FUNC_ID,
+        )
     }
 }
 

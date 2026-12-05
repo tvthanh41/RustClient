@@ -1,7 +1,9 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::catalog::QuestCatalog;
-use crate::view::{QuestEntryView, QuestFamily, QuestLogView, QuestStatus, QuestStepProgress};
+use crate::view::{
+    QuestEntryView, QuestFamily, QuestLogView, QuestStatus, QuestStepProgress, QuestTargetProgress,
+};
 
 // See docs/evidence/quest-log-screen-contract.md §4 and quest-markers-and-crossmap-seam.md §1.
 const TASK_VALUE_SLOTS: u32 = 0x1_0000;
@@ -17,10 +19,19 @@ const GTASK_SLOT_MAX: u32 = 1023;
 const GTASK_FINISHED_MAX_ID: u16 = 0x4d8;
 const GTASK_FINISHED_BASE_SLOT: u16 = 3008;
 
+#[derive(Debug, Clone)]
+struct LiveProgressEntry {
+    progress: QuestTargetProgress,
+    seq: u64,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct QuestStore {
     task_values: BTreeMap<u16, i32>,
-    gtask_active: BTreeSet<(u16, u16)>,
+    /// Active `(category, slot_id)` -> monotonic sequence number when activated.
+    gtask_active: BTreeMap<(u16, u16), u64>,
+    live_progress: BTreeMap<u32, LiveProgressEntry>,
+    next_seq: u64,
 }
 
 impl QuestStore {
@@ -47,10 +58,79 @@ impl QuestStore {
         }
         let key = (category, slot_id as u16);
         if state_flag != 0 {
-            self.gtask_active.insert(key);
+            self.gtask_active.entry(key).or_insert_with(|| {
+                self.next_seq = self.next_seq.saturating_add(1);
+                self.next_seq
+            });
         } else {
             self.gtask_active.remove(&key);
+            if self.gtask_active.is_empty() {
+                self.live_progress.clear();
+            }
         }
+    }
+
+    /// Prunes live progress entries that no longer match any currently active GTask.
+    pub fn prune_unmatched_progress(&mut self, catalog: &QuestCatalog) {
+        self.live_progress.retain(|_, entry| {
+            self.gtask_active
+                .iter()
+                .any(|(&(_, slot), &activated_seq)| {
+                    entry.seq > activated_seq
+                        && gtask_matches_progress(catalog, slot, &entry.progress.label)
+                })
+        });
+    }
+
+    #[must_use]
+    pub fn is_gtask_active(&self, task_id: u16) -> bool {
+        self.gtask_active.keys().any(|&(_, slot)| slot == task_id)
+    }
+
+    /// Updates live kill/collect progress from `S2C 0x98` or parsed `S2C 0x51` (`msg_id == 0x21`).
+    pub fn update_target_progress(&mut self, label: &str, current: u16, target: u16) -> bool {
+        let trimmed = label.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let clamped_current = if target > 0 {
+            current.min(target)
+        } else {
+            current
+        };
+        let completed = target > 0 && clamped_current >= target;
+        let normalized = trimmed.to_lowercase();
+        let hash = jx2_vfs::hash_bytes(normalized.as_bytes());
+        self.next_seq = self.next_seq.saturating_add(1);
+        self.live_progress.insert(
+            hash,
+            LiveProgressEntry {
+                progress: QuestTargetProgress {
+                    label: trimmed.to_string(),
+                    current: clamped_current,
+                    target,
+                    completed,
+                },
+                seq: self.next_seq,
+            },
+        );
+        true
+    }
+
+    /// Parses `"<target> <cur>/<max>"` from `S2C 0x51` (`msg_id == 0x21`, `0x004eb470`).
+    pub fn update_progress_text(&mut self, text: &str) -> bool {
+        let trimmed = text.trim();
+        let Some((label, ratio)) = trimmed.rsplit_once(char::is_whitespace) else {
+            return false;
+        };
+        let Some((cur_str, max_str)) = ratio.split_once('/') else {
+            return false;
+        };
+        let (Ok(cur), Ok(max)) = (cur_str.trim().parse::<u16>(), max_str.trim().parse::<u16>())
+        else {
+            return false;
+        };
+        self.update_target_progress(label, cur, max)
     }
 
     /// Tests GTask completion bitmask in `nSave[3008..=3047]` (`0x005475f0..0x0054769d`).
@@ -73,6 +153,8 @@ impl QuestStore {
     pub fn clear(&mut self) {
         self.task_values.clear();
         self.gtask_active.clear();
+        self.live_progress.clear();
+        self.next_seq = 0;
     }
 
     #[must_use]
@@ -86,7 +168,7 @@ impl QuestStore {
     }
 
     fn push_gtask_entries(&self, catalog: &QuestCatalog, entries: &mut Vec<QuestEntryView>) {
-        for &(cat, slot) in &self.gtask_active {
+        for (&(cat, slot), &activated_seq) in &self.gtask_active {
             let main = catalog.gtask_main(slot);
             let title = main
                 .filter(|m| !m.name.is_empty())
@@ -99,6 +181,22 @@ impl QuestStore {
                 .f11_right(slot)
                 .and_then(|detail| detail.action_points.first().cloned());
             let can_cancel = main.is_some_and(|m| m.can_cancel);
+            let live_progress: Vec<QuestTargetProgress> = self
+                .live_progress
+                .values()
+                .filter(|entry| {
+                    entry.seq > activated_seq
+                        && gtask_matches_progress(catalog, slot, &entry.progress.label)
+                })
+                .map(|entry| entry.progress.clone())
+                .collect();
+            let status = if live_progress.is_empty() {
+                QuestStatus::Active
+            } else if live_progress.iter().all(|p| p.completed) {
+                QuestStatus::Completed
+            } else {
+                QuestStatus::InProgress
+            };
             entries.push(QuestEntryView {
                 family: QuestFamily::GTask,
                 quest_id: (u32::from(cat) << 10) | u32::from(slot),
@@ -109,8 +207,8 @@ impl QuestStore {
                 prize_text,
                 action_point,
                 can_cancel,
-                live_progress: Vec::new(),
-                status: QuestStatus::Active,
+                live_progress,
+                status,
                 step: None,
             });
         }
@@ -226,4 +324,48 @@ impl QuestStore {
             emitted += 1;
         }
     }
+}
+
+fn gtask_matches_progress(catalog: &QuestCatalog, task_id: u16, label: &str) -> bool {
+    let needle = label.trim().to_lowercase();
+    if needle.is_empty() {
+        return false;
+    }
+    let contains_needle = |haystack: &str| {
+        let trimmed = haystack.trim();
+        !trimmed.is_empty() && trimmed.to_lowercase().contains(&needle)
+    };
+    if let Some(main) = catalog.gtask_main(task_id) {
+        for cond_id in &main.finish_conditions {
+            if let Some(cond) = catalog.gtask_condition(*cond_id) {
+                let target_indices: &[usize] = if cond.kind.eq_ignore_ascii_case("Killer") {
+                    &[0, 5]
+                } else if cond.kind.eq_ignore_ascii_case("Item") {
+                    &[4, 5]
+                } else {
+                    &[5]
+                };
+                if target_indices
+                    .iter()
+                    .any(|&idx| contains_needle(&cond.values[idx]))
+                {
+                    return true;
+                }
+            }
+        }
+        if contains_needle(&main.name) {
+            return true;
+        }
+    }
+    if let Some(detail) = catalog.f11_right(task_id) {
+        if contains_needle(&detail.target) || contains_needle(&detail.description) {
+            return true;
+        }
+    }
+    if let Some(dialog) = catalog.gtask_dialog(task_id) {
+        if contains_needle(&dialog.description) {
+            return true;
+        }
+    }
+    false
 }

@@ -697,13 +697,15 @@ impl S2cOpcode {
             Self::CombatStatusShort => PacketLengthSpec::Fixed(7),
             // g_nProtocolSize[0x50] = 9 (VA 0x008f76cc); handler 0x004ebe00.
             Self::SyncTaskValue => PacketLengthSpec::Fixed(9),
-            // Variable (g_nProtocolSize = -1); msg_id 0x21 progress handlers 0x004eb470 / 0x004eb560. Typed decoding: TODO(FEAT-16-04).
-            Self::TaskProgressText | Self::TaskProgressPacked => {
-                PacketLengthSpec::VariableU32AtOffset1 {
-                    min_size: 7,
-                    max_size: 4096,
-                }
-            }
+            // Variable (g_nProtocolSize = -1); msg_id 0x21 progress handlers 0x004eb470 / 0x004eb560.
+            Self::TaskProgressText => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 7,
+                max_size: 4096,
+            },
+            Self::TaskProgressPacked => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 11,
+                max_size: 4096,
+            },
             // Verified in z_unpacked.exe g_nProtocolSize[0x55] = 25 (VA 0x008F76E0); handler 0x4ec6b0.
             // TODO(FEAT-11-04A): Audit 0x55 S2C semantics and rename from NotifyBig.
             Self::NotifyBig => PacketLengthSpec::Fixed(25),

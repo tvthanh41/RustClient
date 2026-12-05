@@ -1,20 +1,26 @@
 use std::sync::Arc;
 
-use crate::minimap::{hide_widget, set_widget_button, strip_missing_sprites};
-use jx2_quest::{QuestEntryView, QuestFamily, QuestLogView, QuestStatus};
+use crate::minimap::{
+    hide_widget, reparent_unlinked_to_root, set_widget_button, strip_missing_sprites,
+};
+use jx2_quest::{QuestActionPoint, QuestEntryView, QuestFamily, QuestLogView, QuestStatus};
 use jx2_ui::render::append_solid_box;
 use jx2_ui::{
-    parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RectI, UiTextCmd,
-    WidgetFlags, WidgetId, WndClass,
+    parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RawValue, RectI,
+    ScreenId, UiTextCmd, WidgetFlags, WidgetId, WndClass,
 };
 
 pub(crate) const F11_QUEST_LOG_HASH: u32 = 0x4A58_350B;
 pub const LEGACY_F11_QUEST_FRAME_HASH: u32 = 0x30cd_8627;
-pub(crate) const LEGACY_F11_QUEST_PAGE_HASH: u32 = 0x617a_4d01;
+pub const LEGACY_F11_QUEST_PAGE_HASH: u32 = 0x617a_4d01;
+/// Legacy `KUiTaskCancel` (`\ui\第三版\cancel_task.ini`, `ui.pak`).
+pub const LEGACY_TASK_CANCEL_HASH: u32 = 0x425c_3f5d;
 
 pub(crate) const SCRIPT_QUEST_CLOSE: &str = "QuestLogClose()";
 pub(crate) const SCRIPT_QUEST_SCROLL_UP: &str = "QuestLogScrollUp()";
 pub(crate) const SCRIPT_QUEST_SCROLL_DOWN: &str = "QuestLogScrollDown()";
+pub(crate) const SCRIPT_QUEST_CANCEL_CONFIRM: &str = "QuestCancelConfirm()";
+pub(crate) const SCRIPT_QUEST_CANCEL_DISMISS: &str = "QuestCancelDismiss()";
 
 pub(crate) const fn is_quest_log_hash(hash: u32) -> bool {
     matches!(hash, F11_QUEST_LOG_HASH | LEGACY_F11_QUEST_FRAME_HASH)
@@ -24,6 +30,53 @@ const MAX_VISIBLE_ROWS: usize = 10;
 const LIST_ROW_HEIGHT: i32 = 28;
 const DETAIL_TITLE_HEIGHT: i32 = 28;
 const DETAIL_ROW_HEIGHT: i32 = 20;
+const DETAIL_MULTILINE_HEIGHT: i32 = 26;
+const DETAIL_BUTTON_HEIGHT: i32 = 24;
+
+const TASK_CANCEL_MODAL_INI: &[u8] = b"\
+[Main]\n\
+._WndType=WndWindow\n\
+Left=240\n\
+Top=210\n\
+Width=320\n\
+Height=140\n\
+\n\
+[Info]\n\
+._WndType=WndText\n\
+._Parent=Main\n\
+Left=16\n\
+Top=16\n\
+Width=288\n\
+Height=48\n\
+Font=12\n\
+Color=255,255,255\n\
+$Text=ABANDON QUEST [%s]?\n\
+\n\
+[BtnConfirm]\n\
+._WndType=WndLabeledBtn\n\
+._Parent=Main\n\
+Left=36\n\
+Top=88\n\
+Width=104\n\
+Height=28\n\
+Font=12\n\
+Color=255,255,255\n\
+OverColor=255,216,128\n\
+$Label=CONFIRM\n\
+Script=QuestCancelConfirm()\n\
+\n\
+[BtnCancel]\n\
+._WndType=WndLabeledBtn\n\
+._Parent=Main\n\
+Left=180\n\
+Top=88\n\
+Width=104\n\
+Height=28\n\
+Font=12\n\
+Color=255,255,255\n\
+OverColor=255,216,128\n\
+$Label=CANCEL\n\
+Script=QuestCancelDismiss()\n";
 
 const LIST_X_OFFSET: i32 = 12;
 const LIST_Y_OFFSET: i32 = 36;
@@ -56,6 +109,74 @@ pub(crate) fn quest_log_layout() -> LayoutDoc {
     parse_layout(F11_QUEST_LOG_INI, F11_QUEST_LOG_HASH)
 }
 
+/// Builds the fallback `KUiTaskCancel` confirmation modal layout (`0x425c3f5d`).
+pub(crate) fn task_cancel_modal_layout() -> LayoutDoc {
+    parse_layout(TASK_CANCEL_MODAL_INI, LEGACY_TASK_CANCEL_HASH)
+}
+
+/// Normalizes legacy `KUiTaskCancel` (`0x425c3f5d`, `\ui\第三版\cancel_task.ini`) for PAK skinning.
+pub fn prepare_legacy_task_cancel_layout(layout: &LayoutDoc) -> LayoutDoc {
+    let mut doc = layout.clone();
+    doc.hash = LEGACY_TASK_CANCEL_HASH;
+    reparent_unlinked_to_root(&mut doc, "Main");
+    for sec in &mut doc.sections {
+        if sec.name.eq_ignore_ascii_case("Info") {
+            sec.class = WndClass::WndText;
+            sec.explicit.insert("._WndType", RawValue::text("WndText"));
+        }
+    }
+    doc
+}
+
+fn format_task_cancel_prompt(template: Option<&str>, task_title: Option<&str>) -> String {
+    let title = task_title
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("QUEST");
+    if let Some(tpl) = template.map(str::trim).filter(|s| !s.is_empty()) {
+        if tpl.contains("%s") {
+            return tpl.replacen("%s", title, 1);
+        }
+        if task_title.is_some() {
+            return format!("{tpl} [{title}]");
+        }
+        return tpl.to_string();
+    }
+    format!("ABANDON QUEST [{title}]?")
+}
+
+/// Binds `Info`, `BtnConfirm`, and `BtnCancel` on `KUiTaskCancel` (`0x425c3f5d`).
+/// Formats `[Info]` `$Text` with the quest title (`z_unpacked.exe` `0x0073cc1e..0x0073cc89`).
+pub(crate) fn bind_legacy_task_cancel_widgets(
+    screen: &mut OpenScreen,
+    task_title: Option<&str>,
+    sprite_exists: impl FnMut(u32) -> bool,
+) {
+    if screen.hash != LEGACY_TASK_CANCEL_HASH {
+        return;
+    }
+    if let Some(root) = screen.tree.widget_mut(screen.root) {
+        if root.class == WndClass::WndWindow
+            && root.props.get_bytes("Image").is_some_and(|b| !b.is_empty())
+        {
+            root.class = WndClass::WndImage;
+            root.flags.remove(WidgetFlags::DUMMY);
+        }
+    }
+    if let Some(info_id) = screen.tree.find("Info") {
+        if let Some(w) = screen.tree.widget_mut(info_id) {
+            w.class = WndClass::WndText;
+            w.flags.remove(WidgetFlags::DUMMY);
+            let existing = w.props.get_text("$Text");
+            let formatted = format_task_cancel_prompt(existing.as_deref(), task_title);
+            w.props.insert("$Text", RawValue::text(formatted));
+        }
+    }
+    set_widget_button(screen, "BtnConfirm", Some(SCRIPT_QUEST_CANCEL_CONFIRM));
+    set_widget_button(screen, "BtnCancel", Some(SCRIPT_QUEST_CANCEL_DISMISS));
+    strip_missing_sprites(screen, sprite_exists);
+}
+
 fn find_section_ci(doc: &LayoutDoc, name: &str) -> Option<usize> {
     doc.sections
         .iter()
@@ -63,7 +184,7 @@ fn find_section_ci(doc: &LayoutDoc, name: &str) -> Option<usize> {
 }
 
 /// Composes the legacy F11 quest log frame (`0x30cd8627`) with its embedded page (`0x617a4d01`).
-pub(crate) fn compose_legacy_quest_log_layout(frame: &LayoutDoc, page: &LayoutDoc) -> LayoutDoc {
+pub fn compose_legacy_quest_log_layout(frame: &LayoutDoc, page: &LayoutDoc) -> LayoutDoc {
     let mut doc = frame.clone();
     doc.hash = LEGACY_F11_QUEST_FRAME_HASH;
     let Some(img_main) = find_section_ci(&doc, "ImgMain").or(doc.root) else {
@@ -174,6 +295,13 @@ pub(crate) fn bind_legacy_quest_log_widgets(
 pub(crate) struct QuestLogUiState {
     pub scroll_offset: usize,
     pub selected: Option<(QuestFamily, u32)>,
+    pub pending_cancel_task_id: Option<u16>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum QuestDetailAction {
+    NavigateActionPoint(QuestActionPoint),
+    OpenCancelModal(u16),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -489,12 +617,113 @@ pub(crate) fn draw_quest_log_overlay(
         return;
     };
 
-    let mut detail_lines: Vec<(String, [u8; 3])> = Vec::with_capacity(4);
-    detail_lines.push((entry.title.clone(), [240, 240, 240]));
-    detail_lines.push((
+    let layout = build_detail_layout(entry, detail_area, root.absolute, viewport_rect);
+    for line in layout.lines {
+        if !line.scissor.is_empty() {
+            push_text(
+                part,
+                screen.root,
+                Arc::from(line.text.as_str()),
+                line.color,
+                line.rect,
+                line.scissor,
+                line.multiline,
+            );
+        }
+    }
+    if let Some((rect, scissor, label, _)) = layout.action_point_button {
+        if !scissor.is_empty() {
+            append_solid_box(
+                part,
+                screen.root,
+                rect,
+                [34, 62, 92, 235],
+                [110, 210, 255, 255],
+                scissor,
+            );
+            push_text(
+                part,
+                screen.root,
+                Arc::from(label.as_str()),
+                [130, 225, 255],
+                rect,
+                scissor,
+                false,
+            );
+        }
+    }
+    if let Some((rect, scissor, _)) = layout.cancel_button {
+        if !scissor.is_empty() {
+            append_solid_box(
+                part,
+                screen.root,
+                rect,
+                [96, 36, 36, 235],
+                [220, 120, 120, 255],
+                scissor,
+            );
+            push_text(
+                part,
+                screen.root,
+                Arc::from("CANCEL QUEST"),
+                [255, 220, 220],
+                rect,
+                scissor,
+                false,
+            );
+        }
+    }
+}
+
+struct DetailLine {
+    text: String,
+    color: [u8; 3],
+    rect: RectI,
+    scissor: RectI,
+    multiline: bool,
+}
+
+struct DetailLayout {
+    lines: Vec<DetailLine>,
+    action_point_button: Option<(RectI, RectI, String, QuestActionPoint)>,
+    cancel_button: Option<(RectI, RectI, u16)>,
+}
+
+fn build_detail_layout(
+    entry: &QuestEntryView,
+    detail_area: RectI,
+    root_abs: RectI,
+    viewport_rect: RectI,
+) -> DetailLayout {
+    let mut lines = Vec::with_capacity(8);
+    let mut y = detail_area.y;
+    let clip_bounds = detail_area.intersect(&root_abs).intersect(&viewport_rect);
+    let clip = |r: RectI| r.intersect(&clip_bounds);
+
+    let mut push_line = |text: String, color: [u8; 3], height: i32, multiline: bool| {
+        let rect = RectI::new(detail_area.x, y, detail_area.width, height);
+        y += height;
+        lines.push(DetailLine {
+            text,
+            color,
+            rect,
+            scissor: clip(rect),
+            multiline,
+        });
+    };
+
+    push_line(
+        entry.title.clone(),
+        [240, 240, 240],
+        DETAIL_TITLE_HEIGHT,
+        true,
+    );
+    push_line(
         format!("STATUS: {}", status_label(entry.status)),
         [240, 240, 240],
-    ));
+        DETAIL_ROW_HEIGHT,
+        false,
+    );
     if let Some(step) = entry.step {
         // Legacy <color=yellow> highlight for the active step; see docs/evidence/quest-log-screen-contract.md §4.
         let step_color = if entry.status == QuestStatus::InProgress {
@@ -502,33 +731,157 @@ pub(crate) fn draw_quest_log_overlay(
         } else {
             [240, 240, 240]
         };
-        detail_lines.push((format!("STEP {}/{}", step.current, step.finish), step_color));
+        push_line(
+            format!("STEP {}/{}", step.current, step.finish),
+            step_color,
+            DETAIL_ROW_HEIGHT,
+            false,
+        );
     }
-    detail_lines.push((format!("ID: {}", entry.quest_id), [240, 240, 240]));
-
-    let mut y = detail_area.y;
-    for (line_idx, (text, color)) in detail_lines.into_iter().enumerate() {
-        let is_title = line_idx == 0;
-        let height = if is_title {
-            DETAIL_TITLE_HEIGHT
+    if !entry.description.is_empty() {
+        push_line(
+            entry.description.clone(),
+            [220, 224, 232],
+            DETAIL_MULTILINE_HEIGHT,
+            true,
+        );
+    }
+    if !entry.hint.is_empty() {
+        push_line(
+            format!("HINT: {}", entry.hint),
+            [200, 220, 255],
+            DETAIL_MULTILINE_HEIGHT,
+            true,
+        );
+    }
+    if !entry.prize_text.is_empty() {
+        push_line(
+            format!("PRIZE: {}", entry.prize_text),
+            [255, 216, 128],
+            DETAIL_ROW_HEIGHT,
+            false,
+        );
+    }
+    for prog in &entry.live_progress {
+        let color = if prog.completed {
+            [120, 255, 120]
         } else {
-            DETAIL_ROW_HEIGHT
+            [255, 255, 0]
         };
-        let rect = RectI::new(detail_area.x, y, detail_area.width, height);
-        y += height;
-        let scissor = rect.intersect(&root.absolute).intersect(&viewport_rect);
-        if !scissor.is_empty() {
-            push_text(
-                part,
-                screen.root,
-                Arc::from(text.as_str()),
-                color,
-                rect,
-                scissor,
-                is_title,
-            );
+        push_line(
+            format!("{} ({}/{})", prog.label, prog.current, prog.target),
+            color,
+            DETAIL_ROW_HEIGHT,
+            false,
+        );
+    }
+
+    push_line(
+        format!("ID: {}", entry.quest_id),
+        [240, 240, 240],
+        DETAIL_ROW_HEIGHT,
+        false,
+    );
+    drop(push_line);
+
+    let action_point_button = entry.action_point.as_ref().map(|ap| {
+        let rect = RectI::new(detail_area.x, y, detail_area.width, DETAIL_BUTTON_HEIGHT);
+        y += DETAIL_BUTTON_HEIGHT + 4;
+        (
+            rect,
+            clip(rect),
+            format!("GO TO: {}", ap.display_text),
+            ap.clone(),
+        )
+    });
+
+    let cancel_button = if entry.family == QuestFamily::GTask && entry.can_cancel {
+        let task_id = (entry.quest_id & 0x3ff) as u16;
+        let rect = RectI::new(detail_area.x, y, detail_area.width, DETAIL_BUTTON_HEIGHT);
+        Some((rect, clip(rect), task_id))
+    } else {
+        None
+    };
+
+    DetailLayout {
+        lines,
+        action_point_button,
+        cancel_button,
+    }
+}
+
+/// Draws the backdrop for `KUiTaskCancel` (`0x425c3f5d`) when no legacy sprite image is present.
+pub(crate) fn draw_task_cancel_modal_overlay(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    viewport: (i32, i32),
+) {
+    let Some(root) = screen.tree.widget(screen.root) else {
+        return;
+    };
+    if root.flags.contains(WidgetFlags::HIDDEN) {
+        return;
+    }
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let has_legacy_image = root.props.get_bytes("Image").is_some_and(|b| !b.is_empty());
+    let panel_clip = root
+        .absolute
+        .intersect(&root.clip)
+        .intersect(&viewport_rect);
+    if !has_legacy_image && !panel_clip.is_empty() {
+        let mut bg = DrawList::default();
+        append_solid_box(
+            &mut bg,
+            screen.root,
+            root.absolute,
+            [24, 20, 28, 236],
+            [180, 120, 120, 255],
+            panel_clip,
+        );
+        part.items.splice(0..0, bg.items);
+        part.stats.quads += bg.stats.quads;
+    }
+}
+
+/// Hit-tests interactive ActionPoint link and Cancel Quest button in the selected detail pane.
+pub(crate) fn hit_quest_detail_action(
+    shell: &DawnUiShell,
+    view: &QuestLogView,
+    ui: &QuestLogUiState,
+    cursor: PointI,
+) -> Option<(ScreenId, QuestDetailAction)> {
+    let screen = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|screen| screen.tree.hit_test(cursor).is_some())?;
+    if !is_quest_log_hash(screen.hash) || !shell.accepts_input(screen.id) {
+        return None;
+    }
+    let root = screen.tree.widget(screen.root)?;
+    if root.flags.contains(WidgetFlags::HIDDEN) {
+        return None;
+    }
+    let (sel_family, sel_id) = ui.selected?;
+    let entry = view
+        .entries
+        .iter()
+        .find(|e| e.family == sel_family && e.quest_id == sel_id)?;
+    let (_, detail_area) = quest_log_areas(screen, root.absolute);
+    let viewport = shell.viewport();
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let layout = build_detail_layout(entry, detail_area, root.absolute, viewport_rect);
+    if let Some((_, scissor, _, ap)) = layout.action_point_button {
+        if scissor.contains(cursor) {
+            return Some((screen.id, QuestDetailAction::NavigateActionPoint(ap)));
         }
     }
+    if let Some((_, scissor, task_id)) = layout.cancel_button {
+        if scissor.contains(cursor) {
+            return Some((screen.id, QuestDetailAction::OpenCancelModal(task_id)));
+        }
+    }
+    None
 }
 
 /// Returns `(QuestFamily, quest_id)` if `cursor` hits a visible entry row on the top-most F11 panel.
@@ -667,5 +1020,88 @@ mod tests {
         assert_eq!(offset, 1);
         step_scroll(&mut offset, 10, max_rows, false, 1);
         assert_eq!(offset, 0);
+    }
+
+    #[test]
+    fn detail_layout_clips_lines_and_buttons_to_detail_area() {
+        let entry = QuestEntryView {
+            family: QuestFamily::GTask,
+            quest_id: 2,
+            task_value_id: None,
+            title: "Long Quest".to_string(),
+            description: "Description text".to_string(),
+            hint: "Hint text".to_string(),
+            prize_text: "Exp 5000".to_string(),
+            action_point: Some(QuestActionPoint {
+                npc_name: "Elder".to_string(),
+                action: "talk".to_string(),
+                display_text: "Elder".to_string(),
+            }),
+            can_cancel: true,
+            live_progress: (0..10)
+                .map(|idx| jx2_quest::QuestTargetProgress {
+                    label: format!("Target {idx}"),
+                    current: 1,
+                    target: 5,
+                    completed: false,
+                })
+                .collect(),
+            status: QuestStatus::InProgress,
+            step: None,
+        };
+        let root_abs = RectI::new(100, 50, 500, 420);
+        let detail_area = RectI::new(320, 90, 240, 272);
+        let viewport = RectI::new(0, 0, 800, 600);
+        let detail_bottom = detail_area.y + detail_area.height;
+
+        let layout = build_detail_layout(&entry, detail_area, root_abs, viewport);
+        for line in &layout.lines {
+            if !line.scissor.is_empty() {
+                assert!(
+                    line.scissor.y + line.scissor.height <= detail_bottom,
+                    "line {:?} overflowed detail_area bottom ({detail_bottom}): {:?}",
+                    line.text,
+                    line.scissor
+                );
+            }
+        }
+        assert!(
+            layout
+                .lines
+                .iter()
+                .any(|line| line.scissor.is_empty() && line.rect.y >= detail_bottom),
+            "overflowing lines past detail_area bottom must be clipped empty"
+        );
+        if let Some((_, scissor, _, _)) = layout.action_point_button {
+            assert!(
+                scissor.is_empty(),
+                "action button below detail_area must be clipped empty: {scissor:?}"
+            );
+        }
+        if let Some((_, scissor, _)) = layout.cancel_button {
+            assert!(
+                scissor.is_empty(),
+                "cancel button below detail_area must be clipped empty: {scissor:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn format_task_cancel_prompt_replaces_placeholder() {
+        assert_eq!(
+            format_task_cancel_prompt(
+                Some("Xác định hủy bỏ nhiệm vụ [%s] chứ?"),
+                Some("Thu thập nguyên liệu chế dược"),
+            ),
+            "Xác định hủy bỏ nhiệm vụ [Thu thập nguyên liệu chế dược] chứ?"
+        );
+        assert_eq!(
+            format_task_cancel_prompt(Some("ABANDON QUEST [%s]?"), Some("Wolf Hunt")),
+            "ABANDON QUEST [Wolf Hunt]?"
+        );
+        assert_eq!(
+            format_task_cancel_prompt(Some("Xác định hủy bỏ nhiệm vụ [%s] chứ?"), None),
+            "Xác định hủy bỏ nhiệm vụ [QUEST] chứ?"
+        );
     }
 }

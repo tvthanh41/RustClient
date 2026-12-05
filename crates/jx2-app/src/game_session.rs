@@ -27,14 +27,15 @@ use jx2_nav::{
 };
 use jx2_protocol::{
     encode_item_lock_password_slot, C2sBoxOperation, C2sCommonInputNumber, C2sCommonInputString,
-    C2sExchangeMoney, C2sItemLockOp, C2sNewTongHandler, C2sNotifyBig, C2sNotifyEnvelope,
-    C2sNpcCommandSync, C2sPlayerAddProperty, C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sRepairItem,
-    C2sSellItem, C2sSeparateItem, C2sStallBuy, C2sStallMarkPrice, C2sStallSetSellAdv,
-    C2sStallSetSellState, C2sStallViewStall, C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd,
-    C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange,
-    C2sUseItem, ClientPacket, ItemGridCoord, PlayerShowChatDialogView, S2cItemCountSync,
-    S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync, S2cNewTongHandler,
-    S2cOpenUiSync, S2cQuickBarSync, S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
+    C2sExchangeMoney, C2sItemLockOp, C2sNewTongHandler, C2sNotify, C2sNotifyBig, C2sNotifyEnvelope,
+    C2sNpcCommandSync, C2sPlayerAddProperty, C2sPlayerBuyCmd, C2sPlayerMoveItem,
+    C2sRandomTaskCallBack, C2sRepairItem, C2sSellItem, C2sSeparateItem, C2sStallBuy,
+    C2sStallMarkPrice, C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall, C2sTeamCmd,
+    C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem,
+    C2sTradeReplyStart, C2sTradeStateChange, C2sUseItem, ClientPacket, ItemGridCoord,
+    PlayerShowChatDialogView, S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove,
+    S2cItemSync, S2cNewTongHandler, S2cOpenUiSync, S2cQuickBarSync, S2cTaskProgressPacked,
+    S2cTaskProgressText, S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
 };
 use jx2_render::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
 pub use jx2_world::LocalStatAllocationState;
@@ -1452,6 +1453,15 @@ impl GameSession {
         self.common_input = None;
     }
 
+    /// Loads quest catalogs (`F11_left`, `F11_right`, `gtask_*`, `MainEventDesc`, etc.) from VFS.
+    pub fn attach_quest_catalog_from_vfs(
+        &mut self,
+        vfs: &jx2_vfs::Vfs,
+    ) -> Result<(), jx2_quest::QuestCatalogError> {
+        self.quest_catalog = jx2_quest::QuestCatalog::from_vfs(vfs)?;
+        Ok(())
+    }
+
     /// Read-only F11 quest-log snapshot.
     #[must_use]
     pub fn quest_log_view(&self) -> jx2_quest::QuestLogView {
@@ -1460,6 +1470,104 @@ impl GameSession {
 
     pub fn quest_catalog_mut(&mut self) -> &mut jx2_quest::QuestCatalog {
         &mut self.quest_catalog
+    }
+
+    /// Validates `can_cancel` and queues 6-byte `C2S 0x26` sub `0x33` (`KUiTaskCancel`, `0x0050bd80`).
+    pub fn request_cancel_quest(&mut self, task_id: u16) -> Result<C2sNotify, String> {
+        if task_id == 0 {
+            return Err("invalid quest task_id 0".to_owned());
+        }
+        if !self.quest.is_gtask_active(task_id) {
+            return Err(format!("quest {task_id} is not active"));
+        }
+        let Some(main) = self.quest_catalog.gtask_main(task_id) else {
+            return Err(format!("quest {task_id} not found in gtask catalog"));
+        };
+        if !main.can_cancel {
+            return Err(format!("quest {task_id} cannot be canceled"));
+        }
+        let pkt = C2sNotify::cancel_gtask(task_id);
+        self.outbound_packets
+            .push(ClientPacket::Notify(C2sNotifyEnvelope::Standard(pkt)));
+        Ok(pkt)
+    }
+
+    /// Queues 9-byte `C2S 0x4a` (`RandomTaskCallBack`, `0x0041a295`).
+    pub fn request_random_task_callback(
+        &mut self,
+        task_id: u32,
+        param1: u32,
+    ) -> C2sRandomTaskCallBack {
+        let pkt = C2sRandomTaskCallBack::new(task_id, param1);
+        self.outbound_packets
+            .push(ClientPacket::RandomTaskCallBack(pkt));
+        pkt
+    }
+
+    /// Resolves a same-map `<ActionPoint=NpcName,action>` target and starts A* auto-move.
+    ///
+    /// Cross-map targets (`map_id != current_map_id`) are deferred to `TODO(FEAT-16-06-02)`.
+    pub fn navigate_to_quest_action_point(
+        &mut self,
+        point: &jx2_quest::QuestActionPoint,
+    ) -> Result<bool, String> {
+        let target_name = jx2_quest::normalize_npc_name(&point.npc_name).to_lowercase();
+        if target_name.is_empty() {
+            return Err("quest action point has empty NPC name".to_owned());
+        }
+        let local_key = self
+            .sim
+            .world
+            .local_player
+            .ok_or_else(|| "local player is not connected".to_owned())?;
+        let local_pos = self
+            .sim
+            .world
+            .get(local_key)
+            .ok_or_else(|| "local player entity not found".to_owned())?
+            .mps_pos();
+
+        let matched = self
+            .sim
+            .world
+            .active_entities()
+            .into_iter()
+            .filter(|(key, entity)| {
+                *key != local_key
+                    && !matches!(entity.doing, NpcDoing::Death | NpcDoing::Corpse)
+                    && jx2_quest::normalize_npc_name(&entity.name).to_lowercase() == target_name
+            })
+            .min_by_key(|(_, entity)| {
+                let p = entity.mps_pos();
+                let dx = i64::from(p.x - local_pos.x);
+                let dy = i64::from(p.y - local_pos.y);
+                dx * dx + dy * dy
+            })
+            .map(|(_, entity)| (entity.dw_id, entity.kind, entity.mps_pos()));
+
+        let Some((npc_dw_id, npc_kind, target_pos)) = matched else {
+            // TODO(FEAT-16-06-02): Resolve cross-map action points via WorldPathInfo/WayOutNPC.
+            return Err(format!(
+                "quest action point '{}' is not on current map {}",
+                point.npc_name, self.sim.world.subworld.subworld_id
+            ));
+        };
+
+        if point.action.eq_ignore_ascii_case("talk")
+            && !matches!(
+                npc_kind,
+                NpcKind::Player | NpcKind::Monster | NpcKind::MonsterLow
+            )
+        {
+            return self.request_talk_to_npc(npc_dw_id);
+        }
+
+        if self.sim.world.obstacle_grid.is_some() {
+            self.request_automove((target_pos.x, target_pos.y))
+                .map_err(|err| err.to_string())
+        } else {
+            Ok(self.issue_move_command((target_pos.x, target_pos.y), false))
+        }
     }
 
     /// Read-only chat panel snapshot (subscribed channels and delivered history).
@@ -2163,6 +2271,22 @@ impl GameSession {
             ServerPacket::GTaskStateSync(p) => {
                 self.quest
                     .set_gtask_state(p.category, p.slot_id, p.state_flag);
+                if p.state_flag == 0 {
+                    self.quest.prune_unmatched_progress(&self.quest_catalog);
+                }
+                true
+            }
+            ServerPacket::TaskProgressText(p) => {
+                if p.msg_id == S2cTaskProgressText::QUEST_PROGRESS_MSG_ID {
+                    self.quest.update_progress_text(&p.text);
+                }
+                true
+            }
+            ServerPacket::TaskProgressPacked(p) => {
+                if p.msg_id == S2cTaskProgressPacked::QUEST_PROGRESS_MSG_ID {
+                    self.quest
+                        .update_target_progress(&p.target_name, p.cur_val, p.max_val);
+                }
                 true
             }
             ServerPacket::ChatChannel(p) => {

@@ -93,7 +93,10 @@ pub use crate::world_map::{LEGACY_REGIONAL_MAP_HASH, LEGACY_WORLD_MAP_HASH};
 pub use chat::LEGACY_CHAT_PANEL_HASH;
 pub use guild::LEGACY_GUILD_PANEL_HASH;
 pub use party::{LEGACY_PARTY_HUD_HASH, LEGACY_PARTY_PANEL_HASH};
-pub use quest_log::LEGACY_F11_QUEST_FRAME_HASH;
+pub use quest_log::{
+    compose_legacy_quest_log_layout, prepare_legacy_task_cancel_layout,
+    LEGACY_F11_QUEST_FRAME_HASH, LEGACY_F11_QUEST_PAGE_HASH, LEGACY_TASK_CANCEL_HASH,
+};
 pub use shop::{
     LEGACY_SHOP_BUY_MODAL_HASH, LEGACY_SHOP_PANEL_HASH, LEGACY_SHOP_REPAIR_MODAL_HASH,
     LEGACY_SHOP_SELL_MODAL_HASH,
@@ -275,6 +278,7 @@ pub fn world_item_layouts() -> Vec<LayoutDoc> {
         skill_screen::skill_layout(),
         skill_screen::skill_info_layout(),
         quest_log::quest_log_layout(),
+        quest_log::task_cancel_modal_layout(),
         chat::chat_panel_layout(),
         party::party_panel_layout(),
         guild::guild_panel_layout(),
@@ -455,6 +459,9 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
     ) {
         docs.push(quest_log::compose_legacy_quest_log_layout(&qframe, &qpage));
     }
+    if let Some(qcancel) = load_optional_layout(archives, quest_log::LEGACY_TASK_CANCEL_HASH) {
+        docs.push(quest_log::prepare_legacy_task_cancel_layout(&qcancel));
+    }
     if let (Some(chat_pad), Some(player_bar)) = (
         load_optional_layout(archives, chat::LEGACY_CHAT_PANEL_HASH),
         load_optional_layout(archives, chat::LEGACY_PLAYER_BAR_HASH),
@@ -540,6 +547,9 @@ fn bind_legacy_world_screen(
         sprite_exists_in_pak(pak_source, hash)
     });
     quest_log::bind_legacy_quest_log_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
+    quest_log::bind_legacy_task_cancel_widgets(screen, None, |hash| {
+        sprite_exists_in_pak(pak_source, hash)
+    });
     chat::bind_legacy_chat_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     party::bind_legacy_party_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     guild::bind_legacy_guild_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
@@ -1242,6 +1252,7 @@ impl ScreenHost {
         tables: Option<ItemAttributeTables>,
     ) -> Result<(), ItemSessionSetupError> {
         session.configure_items(vfs, &default_profile_rooms(), &item_equipment_slots())?;
+        let _ = session.attach_quest_catalog_from_vfs(vfs);
         let (w, h) = self.shell.viewport();
         let camera = IsometricCamera::new(w.max(1) as u32, h.max(1) as u32);
         let controller = ItemScreenController::new(ROOM_BAG);
@@ -2841,6 +2852,8 @@ impl ScreenHost {
                 || result.opened.is_some_and(quest_log::is_quest_log_hash)
             {
                 world.quest_ui = quest_log::QuestLogUiState::default();
+            } else if result.closed == Some(quest_log::LEGACY_TASK_CANCEL_HASH) {
+                world.quest_ui.pending_cancel_task_id = None;
             }
             if !result.consumed
                 && !self.shell.has_modal()
@@ -3135,6 +3148,59 @@ impl ScreenHost {
                             world.quest_ui.selected = Some(selected);
                             result.consumed = true;
                             result.redraw = true;
+                        } else if let Some((quest_screen_id, action)) =
+                            quest_log::hit_quest_detail_action(
+                                &self.shell,
+                                &quest_view,
+                                &world.quest_ui,
+                                self.last_cursor,
+                            )
+                        {
+                            if let Some(screen) = self
+                                .shell
+                                .screens_mut()
+                                .iter_mut()
+                                .find(|screen| screen.id == quest_screen_id)
+                            {
+                                screen.tree.cancel_drag_and_capture();
+                            }
+                            match action {
+                                quest_log::QuestDetailAction::NavigateActionPoint(point) => {
+                                    let _ = world.session.navigate_to_quest_action_point(&point);
+                                    result.consumed = true;
+                                    result.redraw = true;
+                                }
+                                quest_log::QuestDetailAction::OpenCancelModal(task_id) => {
+                                    if !self.shell.has_modal()
+                                        && self.shell.open_modal(quest_log::LEGACY_TASK_CANCEL_HASH)
+                                    {
+                                        let quest_title = quest_view
+                                            .entries
+                                            .iter()
+                                            .find(|e| {
+                                                e.family == jx2_quest::QuestFamily::GTask
+                                                    && (e.quest_id & 0x3ff) as u16 == task_id
+                                            })
+                                            .map(|e| e.title.as_str());
+                                        if let Some(screen) =
+                                            self.shell.screens_mut().iter_mut().rev().find(|s| {
+                                                s.hash == quest_log::LEGACY_TASK_CANCEL_HASH
+                                            })
+                                        {
+                                            let pak_source = self.pak_source.as_ref();
+                                            quest_log::bind_legacy_task_cancel_widgets(
+                                                screen,
+                                                quest_title,
+                                                |hash| sprite_exists_in_pak(pak_source, hash),
+                                            );
+                                        }
+                                        world.quest_ui.pending_cancel_task_id = Some(task_id);
+                                        result.opened = Some(quest_log::LEGACY_TASK_CANCEL_HASH);
+                                        result.consumed = true;
+                                        result.redraw = true;
+                                    }
+                                }
+                            }
                         } else {
                             let chat_view = world.session.chat_view();
                             if let Some(channel_id) = chat::hit_channel_tab(
@@ -4791,6 +4857,8 @@ impl ScreenHost {
                     | quest_log::SCRIPT_QUEST_CLOSE
                     | quest_log::SCRIPT_QUEST_SCROLL_UP
                     | quest_log::SCRIPT_QUEST_SCROLL_DOWN
+                    | quest_log::SCRIPT_QUEST_CANCEL_CONFIRM
+                    | quest_log::SCRIPT_QUEST_CANCEL_DISMISS
                     | chat::SCRIPT_CHAT_SEND
                     | chat::SCRIPT_CHAT_CYCLE_CHANNEL
                     | chat::SCRIPT_CHAT_TOGGLE_GUILD
@@ -5065,6 +5133,20 @@ impl ScreenHost {
                         &mut world.quest_ui.scroll_offset,
                         true,
                     );
+                }
+                quest_log::SCRIPT_QUEST_CANCEL_CONFIRM => {
+                    if close_screen_by_hash(&mut self.shell, quest_log::LEGACY_TASK_CANCEL_HASH) {
+                        result.closed = Some(quest_log::LEGACY_TASK_CANCEL_HASH);
+                    }
+                    if let Some(task_id) = world.quest_ui.pending_cancel_task_id.take() {
+                        let _ = world.session.request_cancel_quest(task_id);
+                    }
+                }
+                quest_log::SCRIPT_QUEST_CANCEL_DISMISS => {
+                    if close_screen_by_hash(&mut self.shell, quest_log::LEGACY_TASK_CANCEL_HASH) {
+                        result.closed = Some(quest_log::LEGACY_TASK_CANCEL_HASH);
+                    }
+                    world.quest_ui.pending_cancel_task_id = None;
                 }
                 chat::SCRIPT_CHAT_SEND => {
                     if let Some((screen_idx, edit_id)) = find_chat_edit(&self.shell) {
@@ -6000,6 +6082,8 @@ impl ScreenHost {
                             &quest_view,
                             &world.quest_ui,
                         );
+                    } else if screen.hash == quest_log::LEGACY_TASK_CANCEL_HASH {
+                        quest_log::draw_task_cancel_modal_overlay(screen, part, viewport);
                     } else if chat::is_chat_panel_hash(screen.hash) {
                         chat::draw_chat_overlay(
                             screen,
