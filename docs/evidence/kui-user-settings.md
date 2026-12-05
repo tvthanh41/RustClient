@@ -22,3 +22,8 @@ Get-Content $file | ForEach-Object {
 ~~~
 
 **U-1** — Mapping legacy option indices to settings requires a reader/writer trace or controlled before/after observations. [TASK-15-14-01](../tasks/FEAT-15/Task-15-14-01.md) / [TASK-15-14-02](../tasks/FEAT-15/Task-15-14-02.md) own the compatibility decision. Their first scope uses named Rust options.
+
+## Addendum (2026-12-05)
+
+- Root `D:\Games\Volam\Client-2021-Offline-Original\config.ini` (609 bytes, SHA-256 `8be4db426114b7de67bc134be8baa1d388002a0e7edb5672044ecdd49113e577`) contains only `[Server]`, `[Client]`, and `[Represent]` and stores no shortcut bindings.
+- Per-character custom `KShortcutKeyCentre` bindings are persisted in `UserData\<role_dir>\UiConfig.ini` under `[ScriptAuto]` (`Version=5`, `0=AddCommand(...)`, ...); see [shortcut-key-centre-and-esc.md](shortcut-key-centre-and-esc.md) §3 (used by [TASK-18-02](../tasks/FEAT-18/Task-18-02.md) and [TASK-18-04](../tasks/FEAT-18/Task-18-04.md)).
