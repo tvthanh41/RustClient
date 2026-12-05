@@ -4,7 +4,7 @@
 - **Date:** 2026-12-05
 - **Confidence:** observed for multi-encoding binary scans, `PickNearest` -> `C2S 0x26/0x03` disassembly, and current Rust crate APIs; derived for server-protocol anti-bot risk rules and FEAT-18 task reconciliation.
 - **Reproduce:** Python multi-encoding byte scan (ASCII + UTF-16LE + GBK + TCVN3) + `objdump -p` across `z_unpacked.exe` and all 28 binaries in `Client-2021-Offline-Original`; `C:\msys64\ucrt64\bin\objdump.EXE -d -M intel --start-address=0x00641170 --stop-address=0x00641198` and `--start-address=0x0040bb63 --stop-address=0x0040bc25` and `--start-address=0x0059001a --stop-address=0x00590160 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`.
-- **Used by:** [TASK-18-03](../tasks/FEAT-18/Task-18-03.md), [TASK-18-05](../tasks/FEAT-18/Task-18-05.md)
+- **Used by:** [TASK-18-05](../tasks/FEAT-18/Task-18-05.md), [TASK-18-08](../tasks/FEAT-18/Task-18-08.md)
 
 ## 1. Legacy Client Automation Census Across All 29 Binaries (Q5)
 
@@ -47,5 +47,13 @@ Unlike continuous auto-loot, single-press nearest-item pickup **is** built into 
 
 ## 5. Open Unknowns
 
-- **U-18-2** — Ongoing local player MP (`cur_mana` / `max_mana`) attribute IDs in `S2C_PlayerAttrSync` (`0x32`) and `S2C_PlayerAttr2Sync` (`0x33`) are not yet projected onto `WorldState` (`game_session.rs` `TODO(FEAT-13-05-MANA)`). Owned by [TASK-18-03](../tasks/FEAT-18/Task-18-03.md) as an explicit guard: do not synthesize MP% or send MP-potion `C2S 0x26/0x02` packets until `0x32`/`0x33` mana sync is wired.
-- **U-18-3** — Ground object spawn/state/removal decoders (`S2C 0x2c..0x2f` `ObjAddSync`..`ObjRemove`) and `WorldState` `KObj` storage (`sizeof(KObj) == 0x7e8` at `0x0040bbf9`) are unimplemented (`TODO(FEAT-12-OBJECTS-MISSILES)`). Owned by [TASK-18-03](../tasks/FEAT-18/Task-18-03.md) / [TASK-18-05](../tasks/FEAT-18/Task-18-05.md) as a hard protocol-safety guard: `request_pick_nearest_obj()` must return `false` and emit zero `C2S 0x26/0x03` packets until authoritative `KObj` state exists.
+- **U-18-2** — Ongoing local player MP (`cur_mana` / `max_mana`) attribute IDs in `S2C_PlayerAttrSync` (`0x32`) and `S2C_PlayerAttr2Sync` (`0x33`) are not yet projected onto `WorldState` (`game_session.rs` `TODO(FEAT-13-05-MANA)`). Owned by [TASK-18-05](../tasks/FEAT-18/Task-18-05.md) as an explicit guard: do not synthesize MP% or send MP-potion `C2S 0x26/0x02` packets until `0x32`/`0x33` mana sync is wired.
+- **U-18-3** — Ground object spawn/state/removal decoders (`S2C 0x2c..0x2f` `ObjAddSync`..`ObjRemove`) and `WorldState` `KObj` storage (`sizeof(KObj) == 0x7e8` at `0x0040bbf9`) are unimplemented (`TODO(FEAT-12-OBJECTS-MISSILES)`). Owned by [TASK-18-05](../tasks/FEAT-18/Task-18-05.md) / [TASK-18-08](../tasks/FEAT-18/Task-18-08.md) as a hard protocol-safety guard: `request_pick_nearest_obj()` must return `false` and emit zero `C2S 0x26/0x03` packets until authoritative `KObj` state exists.
+
+## Addendum (2026-12-05)
+
+- **Verified Rust API details for `TASK-18-05` (`jx2-app` / `jx2-world`):**
+  1. `QuickBarState` (`crates/jx2-combat/src/quickbar.rs`) uses **0-based pages `0..=3`** (`QUICKBAR_PAGES = 4`, page `0` = main bar `1..8`, pages `2`/`3` = Shift/Ctrl bars), and `GameSession::handle_quickbar_sync` (`game_session.rs:3487-3506`) stores bag/equip items with **`entry_type == 5`** and `entry_id = item_id as i32`.
+  2. `GameSession::local_player_stall_state(&self)` returns `Option<u8>`, and `GameSession::is_local_player_trade_busy(&self)` (`game_session.rs:3972`) checks only stall/death, **not** an active trade window; active trade suppression must explicitly check `matches!(self.trade.stage(), TradeStage::Active { .. })` (`crates/jx2-app/src/trade.rs:22`).
+  3. `WorldState` selects entities via `WorldState::select_entity_by_dw_id(&mut self, dw_id: u32) -> bool` (`crates/jx2-world/src/world.rs:676`); there is no `set_selected_entity` method.
+- **Task decomposition update:** FEAT-18's initial 5-task split was divided into 8 smaller atomic tasks (`TASK-18-01` through `TASK-18-08`) so every task is executable by Hydrogen Medium or Hydrogen High in one pass: VM sandbox (`18-01`), Lua 4.0 compat (`18-02`), pure-Rust `ShortcutRegistry`/`[ScriptAuto]` (`18-03`), `ShortcutRuntime` Lua bindings (`18-04`), `jx2-app` automation (`18-05`), `jx2-screens` `script_bridge` (`18-06`), `ScreenHost` hotkey/`RunScript`/Esc wiring (`18-07`), and `/command`/`PickNearest`/`/auto` integration (`18-08`).

@@ -26,4 +26,4 @@ Get-Content $file | ForEach-Object {
 ## Addendum (2026-12-05)
 
 - Root `D:\Games\Volam\Client-2021-Offline-Original\config.ini` (609 bytes, SHA-256 `8be4db426114b7de67bc134be8baa1d388002a0e7edb5672044ecdd49113e577`) contains only `[Server]`, `[Client]`, and `[Represent]` and stores no shortcut bindings.
-- Per-character custom `KShortcutKeyCentre` bindings are persisted in `UserData\<role_dir>\UiConfig.ini` under `[ScriptAuto]` (`Version=5`, `0=AddCommand(...)`, ...); see [shortcut-key-centre-and-esc.md](shortcut-key-centre-and-esc.md) §3 (used by [TASK-18-02](../tasks/FEAT-18/Task-18-02.md) and [TASK-18-04](../tasks/FEAT-18/Task-18-04.md)).
+- Per-character custom `KShortcutKeyCentre` bindings are persisted in `UserData\<role_dir>\UiConfig.ini` under `[ScriptAuto]` (`Version=5`, `0=AddCommand(...)`, ...); see [shortcut-key-centre-and-esc.md](shortcut-key-centre-and-esc.md) §3 (used by [TASK-18-03](../tasks/FEAT-18/Task-18-03.md), [TASK-18-04](../tasks/FEAT-18/Task-18-04.md), and [TASK-18-07](../tasks/FEAT-18/Task-18-07.md)).

@@ -4,7 +4,7 @@
 - **Date:** 2026-12-05
 - **Confidence:** observed for PE exports/imports, `.rdata` version strings, `TLua_Funcs` tables, `.lua` string xrefs, `Import`/`Include` disassembly, and extracted PAK script hashes/contents; derived for the Lua 4.0-to-Lua 5.4 compatibility surface in `mlua`.
 - **Reproduce:** REA MCP `open_binary` + `inspect_native_exports` + `inspect_pe_imports` + `inspect_with_objdump`, and `C:\msys64\ucrt64\bin\objdump.EXE -d -M intel --start-address=0x00427730 --stop-address=0x004278a0 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (Ghidra cold-start on the 19.6 MB `z_unpacked.exe` exceeded the 120s MCP stdio bridge deadline, so VA disassembly and table scans were executed via `objdump` and exact PE section offset mapping `file_offset = VA - 0x00400000`).
-- **Used by:** [TASK-18-01](../tasks/FEAT-18/Task-18-01.md), [TASK-18-02](../tasks/FEAT-18/Task-18-02.md), [TASK-18-04](../tasks/FEAT-18/Task-18-04.md)
+- **Used by:** [TASK-18-01](../tasks/FEAT-18/Task-18-01.md), [TASK-18-02](../tasks/FEAT-18/Task-18-02.md), [TASK-18-04](../tasks/FEAT-18/Task-18-04.md), [TASK-18-06](../tasks/FEAT-18/Task-18-06.md)
 
 ## 1. `LuaLibDll.dll` Version and Export Surface (Q1)
 
@@ -55,4 +55,9 @@
 
 ## 4. Open Unknowns
 
-- **U-18-1** — Non-startup library scripts in `update_c.pak` (`\script\class\ktabfile.lua` `0xf1cf9674`, `\script\lib\globalfunctions.lua` `0xa853f065`, only referenced behind the skipped `Import("\\script\\ui\\uimanage.lua")`) use Lua 4.0 `%upvalue` read syntax and tag methods (`newtag`/`settagmethod`). Owned by [TASK-18-01](../tasks/FEAT-18/Task-18-01.md) as an explicit out-of-scope STOP guard: if a future client subsystem requires executing `%upvalue` or tag-method scripts directly, stop and add a dedicated Lua 4.0 upvalue/tag-method transpiler or C Lua 4.0 VM task rather than guessing semantics.
+- **U-18-1** — Non-startup library scripts in `update_c.pak` (`\script\class\ktabfile.lua` `0xf1cf9674`, `\script\lib\globalfunctions.lua` `0xa853f065`, only referenced behind the skipped `Import("\\script\\ui\\uimanage.lua")`) use Lua 4.0 `%upvalue` read syntax and tag methods (`newtag`/`settagmethod`). Owned by [TASK-18-02](../tasks/FEAT-18/Task-18-02.md) as an explicit out-of-scope STOP guard: if a future client subsystem requires executing `%upvalue` or tag-method scripts directly, stop and add a dedicated Lua 4.0 upvalue/tag-method transpiler or C Lua 4.0 VM task rather than guessing semantics.
+
+## Addendum (2026-12-05)
+
+- **Raw-byte string preservation under `mlua` (`lua54`):** Because `\Ui\autoexec.lua` and `UiConfig.ini` contain single-byte TCVN3 string literals (`0x80..=0xFF`, e.g. `"Gióp ®ì"`, `"Tæ"`), `ScriptVm` must normalize ASCII Lua 4.0 syntax and then pass raw single-byte slices (`&[u8]`) to `mlua::Lua::load` rather than UTF-8-encoded Latin-1 strings (which would expand `0x80..=0xFF` into 2-byte UTF-8 sequences and corrupt TCVN3 `strlen`/`strfind`/alias matching).
+- **Additional `0x008fbce8` C functions invoked by `UiConfig.ini` `[ScriptAuto]`:** Full dump of the 111-entry table (`0x008fbce8..0x008fc060`) confirms indices `47: ShowWindow` (`0x006413e0`), `51: SetChatFontSize` (`0x006437e0`), `52: SetChannelTextColor` (`0x00643810`), `53: SetMeTextColor` (`0x00643870`), `54: SetFriendTextColor` (`0x006438c0`), `55: SetStrangerTextColor` (`0x00643910`), `65: GetCurrentChannelName` (`0x00642740`), `66: GetRecentPlayerName` (`0x006427e0`), and `78: SetEmote` (`0x00642840`). All 9 must be registered on `ShortcutRuntime` ([TASK-18-04](../tasks/FEAT-18/Task-18-04.md)) so real `UiConfig.ini` `[ScriptAuto]` profiles execute without `nil` global errors.
