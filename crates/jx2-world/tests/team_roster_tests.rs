@@ -8,7 +8,7 @@ use jx2_protocol::social::S2cTeamSync;
 use jx2_protocol::{EncodePacket, PacketWriter};
 use jx2_world::{
     LocalTeamState, NpcTemplateTable, RelationContext, RelationOutcome, RelationRaw,
-    TeamMembership, TeamRosterAuthority, WorldState, WorldSyncHandler,
+    TeamMembership, TeamRosterAuthority, WorldState, WorldSyncHandler, MAX_TEAM_VITAL_STEP,
     NPC_FLAG_TEAM_CREATE_BLOCKED, NPC_FLAG_TEAM_LEADER_BIT, NPC_FLAG_TEAM_SNAPSHOT_BIT,
     RELATION_RAW_PLAYER_CAMP_ZERO, TEAM_MEMBER_EVENT_PAYLOAD_LEN, TEAM_SNAPSHOT_FIXED_PAYLOAD_LEN,
     TEAM_SNAPSHOT_NAME_STRIDE,
@@ -178,6 +178,8 @@ fn sub2_create_team_guards_local_name_and_flags() {
         assert_eq!(slots[0].camp, 2);
         assert_eq!(slots[0].attr, 75);
         assert_eq!(slots[0].route, 0);
+        assert_eq!(slots[0].blood_step, MAX_TEAM_VITAL_STEP);
+        assert_eq!(slots[0].mana_step, MAX_TEAM_VITAL_STEP);
     } else {
         panic!("expected Owned local_team_state");
     }
@@ -189,6 +191,12 @@ fn sub2_create_team_guards_local_name_and_flags() {
         &S2cTeamSync::new(0, team_add_payload(ID_B, true, 3, 68, 14, "Hiệp Khách")),
     );
     sync.handle_packet(&mut world, &pkt_add_b, 7);
+    if let LocalTeamState::Owned { slots, .. } = world.local_team_state() {
+        assert_eq!(slots[7].blood_step, MAX_TEAM_VITAL_STEP);
+        assert_eq!(slots[7].mana_step, MAX_TEAM_VITAL_STEP);
+    } else {
+        panic!("expected Owned local_team_state");
+    }
 
     let pkt_loot = decode_wire(&mut dispatcher, &S2cTeamSync::new(12, vec![2]));
     sync.handle_packet(&mut world, &pkt_loot, 8);
@@ -234,6 +242,8 @@ fn sub2_create_team_guards_local_name_and_flags() {
     } = world.local_team_state()
     {
         assert_eq!(*loot_mode, 2);
+        assert_eq!(slots[0].blood_step, 7);
+        assert_eq!(slots[0].mana_step, 15);
         assert_eq!(slots[0].map_id, 150);
         assert_eq!(slots[0].pos_x, 1024);
         assert_eq!(slots[0].pos_y, 2048);
@@ -244,6 +254,8 @@ fn sub2_create_team_guards_local_name_and_flags() {
         assert_eq!(slots[7].camp, 4);
         assert_eq!(slots[7].attr, 82);
         assert_eq!(slots[7].route, 15);
+        assert_eq!(slots[7].blood_step, 1);
+        assert_eq!(slots[7].mana_step, 1);
         assert_eq!(slots[7].map_id, 250);
         assert_eq!(slots[7].pos_x, 1100);
         assert_eq!(slots[7].pos_y, 2200);
@@ -283,9 +295,11 @@ fn sub2_create_team_guards_local_name_and_flags() {
         0
     );
     if let LocalTeamState::Owned { slots, .. } = world.local_team_state() {
-        assert!(slots
-            .iter()
-            .all(|s| !s.occupied && s.name.is_empty() && s.map_id == 0));
+        assert!(slots.iter().all(|s| !s.occupied
+            && s.name.is_empty()
+            && s.blood_step == 0
+            && s.mana_step == 0
+            && s.map_id == 0));
     } else {
         panic!("expected Owned local_team_state");
     }
@@ -340,11 +354,15 @@ fn sub5_snapshot_populates_rich_roster_and_preserves_get_relation() {
         assert_eq!(slots[0].name, "Minh Giáo");
         assert!(slots[0].online);
         assert_eq!(slots[0].route, 10);
+        assert_eq!(slots[0].blood_step, MAX_TEAM_VITAL_STEP);
+        assert_eq!(slots[0].mana_step, MAX_TEAM_VITAL_STEP);
         assert_eq!(slots[1].name, "Thiếu Lâm");
         assert!(!slots[1].online);
         assert_eq!(slots[1].camp, 2);
         assert_eq!(slots[1].attr, 85);
         assert_eq!(slots[1].route, 12);
+        assert_eq!(slots[1].blood_step, MAX_TEAM_VITAL_STEP);
+        assert_eq!(slots[1].mana_step, MAX_TEAM_VITAL_STEP);
     } else {
         panic!("expected Owned local_team_state");
     }

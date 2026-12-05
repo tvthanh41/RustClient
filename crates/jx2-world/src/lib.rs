@@ -100,7 +100,7 @@ pub use sync::{
 };
 pub use team::{
     CounterpartLookup, LocalTeamOwnerContext, LocalTeamState, PlayerCounterpart, TeamMembership,
-    TeamRosterAuthority, TeamSlot, TeamSyncApplyResult, MAX_TEAM_MEMBERS,
+    TeamRosterAuthority, TeamSlot, TeamSyncApplyResult, MAX_TEAM_MEMBERS, MAX_TEAM_VITAL_STEP,
     NPC_FLAG_TEAM_CREATE_BLOCKED, NPC_FLAG_TEAM_LEADER_BIT, NPC_FLAG_TEAM_SNAPSHOT_BIT,
     TEAM_MEMBER_EVENT_PAYLOAD_LEN, TEAM_SNAPSHOT_FIXED_PAYLOAD_LEN, TEAM_SNAPSHOT_NAME_STRIDE,
 };

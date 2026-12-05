@@ -311,16 +311,16 @@ fn s2c_team_sync_all_14_subtypes_decode_exact_wire_bytes() {
         );
     }
 
-    // 11: MemberPosSync (`4 + 11*2 = 26` B payload, skipping `+0x0e` per `U-1`)
+    // 11: MemberPosSync (`4 + 11*2 = 26` B payload)
     let mut p11 = Vec::new();
     p11.extend_from_slice(&2u32.to_le_bytes());
     p11.extend_from_slice(&1001u32.to_le_bytes());
-    p11.push(0xAA); // skipped U-1 byte
+    p11.push(0xAA); // blood_step=10, mana_step=10
     p11.extend_from_slice(&100u16.to_le_bytes());
     p11.extend_from_slice(&1600u16.to_le_bytes());
     p11.extend_from_slice(&3200u16.to_le_bytes());
     p11.extend_from_slice(&1002u32.to_le_bytes());
-    p11.push(0x55); // skipped U-1 byte
+    p11.push(0x55); // blood_step=5, mana_step=5
     p11.extend_from_slice(&200u16.to_le_bytes());
     p11.extend_from_slice(&1920u16.to_le_bytes());
     p11.extend_from_slice(&3520u16.to_le_bytes());
@@ -332,12 +332,16 @@ fn s2c_team_sync_all_14_subtypes_decode_exact_wire_bytes() {
             entries: vec![
                 S2cTeamMemberPos {
                     dw_id: 1001,
+                    blood_step: 10,
+                    mana_step: 10,
                     map_id: 100,
                     pos_x: 1600,
                     pos_y: 3200,
                 },
                 S2cTeamMemberPos {
                     dw_id: 1002,
+                    blood_step: 5,
+                    mana_step: 5,
                     map_id: 200,
                     pos_x: 1920,
                     pos_y: 3520,

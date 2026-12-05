@@ -345,10 +345,12 @@ pub struct S2cTeamSnapshotMember {
     pub name: String,
 }
 
-/// Decoded member position entry from an `S2C 0x39 sub 11` (`MemberPosSync`) packet.
+/// Decoded member position and vitals entry from an `S2C 0x39 sub 11` (`MemberPosSync`) packet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct S2cTeamMemberPos {
     pub dw_id: u32,
+    pub blood_step: u8,
+    pub mana_step: u8,
     pub map_id: u16,
     pub pos_x: u16,
     pub pos_y: u16,
@@ -604,13 +606,16 @@ impl S2cTeamSync {
                 let mut entries = Vec::with_capacity(count);
                 for _ in 0..count {
                     let dw_id = reader.read_u32_le()?;
-                    // `+0x0e` byte is skipped unread by client `0x004b0da0` (`U-1`).
-                    let _unk = reader.read_u8()?;
+                    let packed = reader.read_u8()?;
+                    let blood_step = packed >> 4;
+                    let mana_step = packed & 0x0f;
                     let map_id = reader.read_u16_le()?;
                     let pos_x = reader.read_u16_le()?;
                     let pos_y = reader.read_u16_le()?;
                     entries.push(S2cTeamMemberPos {
                         dw_id,
+                        blood_step,
+                        mana_step,
                         map_id,
                         pos_x,
                         pos_y,

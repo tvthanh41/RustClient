@@ -1991,13 +1991,14 @@ impl GameSession {
                     .enumerate()
                     .filter(|(_, slot)| slot.dw_id != 0)
                     .map(|(slot_idx, slot)| {
-                        let name = if !slot.name.is_empty() {
-                            slot.name.clone()
-                        } else if let Some(aoi_name) = self
+                        let aoi_entity = self
                             .sim
                             .world
                             .get_by_dw_id(slot.dw_id)
-                            .and_then(|key| self.sim.world.get(key))
+                            .and_then(|key| self.sim.world.get(key));
+                        let name = if !slot.name.is_empty() {
+                            slot.name.clone()
+                        } else if let Some(aoi_name) = aoi_entity
                             .map(|entity| entity.name.as_str())
                             .filter(|name| !name.is_empty())
                         {
@@ -2005,6 +2006,10 @@ impl GameSession {
                         } else {
                             format!("#{}", slot.dw_id)
                         };
+                        let level = aoi_entity
+                            .map(|e| e.level)
+                            .filter(|&lv| lv > 0)
+                            .map(|lv| lv.min(u16::from(u8::MAX)) as u8);
                         jx2_social::PartyMemberView {
                             slot: slot_idx,
                             dw_id: slot.dw_id,
@@ -2014,6 +2019,9 @@ impl GameSession {
                             camp: slot.camp,
                             attr: slot.attr,
                             route: slot.route,
+                            blood_step: slot.blood_step,
+                            mana_step: slot.mana_step,
+                            level,
                             map_id: slot.map_id,
                             pos_x: slot.pos_x,
                             pos_y: slot.pos_y,

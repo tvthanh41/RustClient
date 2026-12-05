@@ -14,6 +14,8 @@ use crate::pk::LocalPkRelationView;
 
 /// Fixed 8-slot capacity scanned linearly by `0x004b0d20` (`roster+0xf8..+0x118`).
 pub const MAX_TEAM_MEMBERS: usize = 8;
+/// Maximum packed 4-bit HP/mana step (`0..=15`) carried by `S2C 0x39 sub 11` (`0x004bfe20`).
+pub const MAX_TEAM_VITAL_STEP: u8 = 15;
 /// Payload bytes before the counted 21-byte name tail in `0x39` subtype `5` (`+0x06..+0x4f`).
 pub const TEAM_SNAPSHOT_FIXED_PAYLOAD_LEN: usize = 73;
 /// Per-member name-slot stride in `0x39` subtype `5` (`+0x4f + 21 * i`).
@@ -64,6 +66,8 @@ pub struct TeamSlot {
     pub camp: u8,
     pub attr: u8,
     pub route: u8,
+    pub blood_step: u8,
+    pub mana_step: u8,
     pub map_id: u16,
     pub pos_x: u16,
     pub pos_y: u16,
@@ -275,6 +279,8 @@ impl LocalTeamState {
                     slot.camp = camp;
                     slot.attr = attr;
                     slot.route = route;
+                    slot.blood_step = MAX_TEAM_VITAL_STEP;
+                    slot.mana_step = MAX_TEAM_VITAL_STEP;
                     slot.map_id = 0;
                     slot.pos_x = 0;
                     slot.pos_y = 0;
@@ -342,6 +348,8 @@ impl LocalTeamState {
                             camp: owner.camp,
                             attr: owner.attr,
                             route: owner.route,
+                            blood_step: MAX_TEAM_VITAL_STEP,
+                            mana_step: MAX_TEAM_VITAL_STEP,
                             map_id: 0,
                             pos_x: 0,
                             pos_y: 0,
@@ -384,6 +392,10 @@ impl LocalTeamState {
                     slot.camp = member.camp;
                     slot.attr = member.attr;
                     slot.route = member.route;
+                    if slot.dw_id != 0 {
+                        slot.blood_step = MAX_TEAM_VITAL_STEP;
+                        slot.mana_step = MAX_TEAM_VITAL_STEP;
+                    }
                 }
 
                 let owner_flag_2000 = match *authority {
@@ -437,7 +449,7 @@ impl LocalTeamState {
                     TeamSyncApplyResult::default()
                 }
             }
-            // Subtype 11 (VA 0x004eae84 -> 0x004b0da0): periodic member map/coordinate updates.
+            // Subtype 11 (VA 0x004eae84 -> 0x004b0da0, 0x004bfe20): periodic member vitals/map/coordinate updates.
             S2cTeamSyncEvent::MemberPosSync { entries } => {
                 if *authority != TeamRosterAuthority::Authoritative || !*active {
                     return TeamSyncApplyResult::default();
@@ -448,6 +460,8 @@ impl LocalTeamState {
                     }
                     for slot in slots.iter_mut() {
                         if slot.dw_id == entry.dw_id {
+                            slot.blood_step = entry.blood_step.min(MAX_TEAM_VITAL_STEP);
+                            slot.mana_step = entry.mana_step.min(MAX_TEAM_VITAL_STEP);
                             slot.map_id = entry.map_id;
                             slot.pos_x = entry.pos_x;
                             slot.pos_y = entry.pos_y;
