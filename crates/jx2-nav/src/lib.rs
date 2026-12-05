@@ -9,6 +9,7 @@ pub mod obstacle;
 pub mod reconciler;
 pub mod smoother;
 pub mod trig;
+pub mod world_path;
 
 pub use astar::{AStarConfig, AStarPathfinder, CellCoord, PathResult};
 pub use automove::{
@@ -31,3 +32,8 @@ pub use smoother::{
     cell_to_mps_center, dda_line_of_sight, mps_to_grid_cell, smooth_path_los, LOS_LOOKAHEAD_STEPS,
 };
 pub use trig::{dir64_cos_q10, dir64_from_delta, dir64_sin_q10, DIR64_COS_Q10, DIR64_SIN_Q10};
+pub use world_path::{
+    CrossMapAdvance, CrossMapPlan, PathLimitDecision, PathLimitTier, PlayerTravelContext,
+    WorldPathEdge, WorldPathEdgeKind, WorldPathGraph, WorldPathHop, WORLD_PATH_INFO_PATH,
+    WORLD_PATH_LIMITS_PATH,
+};

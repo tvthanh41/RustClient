@@ -8,8 +8,9 @@ description = "Obstacle grid, local avoidance, A* pathfinding, and position reco
 
 [dependencies]
 thiserror = "2.0"
+jx2-data = { path = "../jx2-data" }
 jx2-protocol = { path = "../jx2-protocol" }
 jx2-render = { path = "../jx2-render" }
+jx2-vfs = { path = "../jx2-vfs" }
 
 [dev-dependencies]
-jx2-vfs = { path = "../jx2-vfs" }

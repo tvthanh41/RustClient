@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 17 | 12 | 0 | 5 |
+| 17 | 13 | 0 | 4 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -23,5 +23,5 @@
 | [TASK-16-04-03](Task-16-04-03.md) | Project overhead NPC quest markers (`!` SFX `906` / `?` SFX `907`) in `jx2-world`, `GameSession`, and `ScreenHost` | `[Complexity: Medium]` (`Hydrogen`) | [ ] Planned | [TASK-16-04-02](Task-16-04-02.md) |
 | [TASK-16-05](Task-16-05.md) | Wire F5 skill-learning request (`C2S 0x26/0x07`) and `KUiMsgSel` confirmation (`C2S 0x55/0x01`) | `[Complexity: Medium]` (`Hydrogen`) | [ ] Planned | [TASK-16-01-03](Task-16-01-03.md) |
 | [TASK-16-06](Task-16-06.md) | Resolve `\settings\PathFinder\WorldPathInfo.txt` / `WorldPathLimits.txt` schemas and `WayOutNPC` / `WayOutScroll` rules (`U-12-2`) *(RE)* | `[RE — Neon High]` | [x] Completed | [TASK-16-01](Task-16-01.md) |
-| [TASK-16-06-01](Task-16-06-01.md) | Add `WorldPathGraph` parser, limit filter, and cross-map route planner in `jx2-nav` | `[Complexity: High]` (`Neon`) | [ ] Planned | [TASK-16-06](Task-16-06.md) |
+| [TASK-16-06-01](Task-16-06-01.md) | Add `WorldPathGraph` parser, limit filter, and cross-map route planner in `jx2-nav` | `[Complexity: High]` (`Neon`) | [x] Completed | [TASK-16-06](Task-16-06.md) |
 | [TASK-16-06-02](Task-16-06-02.md) | Wire cross-map `WayOutNPC` `Say` interceptor (`0x00506d70`) and `WayOutScroll` execution in `GameSession` & `ScreenHost` | `[Complexity: High]` (`Neon`) | [ ] Planned | [TASK-16-06-01](Task-16-06-01.md), [TASK-16-04-02](Task-16-04-02.md), [TASK-16-05](Task-16-05.md) |
