@@ -326,3 +326,13 @@ $s = 'C:\Users\Thanh\AppData\Local\Temp\SO2GameSvrD_unpacked_noshdr.bin'
 & $obj -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x00541980 --stop-address=0x005439a0 $s  # Server KPlayerTrade & DoTrade
 & $obj -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x00df5a48 --stop-address=0x00df6c00 $s  # Server Stall C2S 0x41..0x45 handlers
 ```
+
+
+---
+
+## Addendum (2026-12-05 — FEAT-17 Resolution of Trade `U-2` and Stall `U-4`)
+
+Resolved in [chat-commands-itemlinks-and-news.md](chat-commands-itemlinks-and-news.md) §4 (`TASK-17-02`) and [party-hud-and-world-social-interaction.md](party-hud-and-world-social-interaction.md) §3 (`TASK-17-10`):
+
+- **Trade `U-2` resolved (`\settings\string_resource.txt`, `0xd9b99a00` in `shiina.pak`, `0x00457b40`):** Extracted exact Vietnamese strings for `S2C 0x42` trade IDs `7` (`"Giao dịch thành công!"`), `10` (`"Bạn hủy bỏ giao dịch!"`), `11` (`"Đối phương hủy bỏ giao dịch!"`), `12..=15` (weight/bag-space errors), and `27` (`"%s này không thể giao dịch"`).
+- **Stall `U-4` resolved (`0x006767a0..0x00676890`, `0x0040c390[29] -> 0x0040bc57 -> 0x0050f120 -> 0x0050b940`):** Verified world `LeftClick` hit-testing on stalling player bodies and overhead stall banners (`KNpcRes::PaintStall` `0x004f98d0`) dispatching `C2S 0x44` (`C2sStallViewStall`), plus `KUiInteractiveBar` (`0x00674c40`) player social actions (`Whisper`, `Invite/Apply Party`, `Invite Trade`, `Inspect Stall`).

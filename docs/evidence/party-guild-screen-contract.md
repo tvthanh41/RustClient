@@ -316,3 +316,14 @@ objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-addre
 objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x838245 --stop-address=0x83829e "$env:TEMP\SO2GameSvrD_unpacked_noshdr.bin"
 objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x83f882 --stop-address=0x83f8d8 "$env:TEMP\SO2GameSvrD_unpacked_noshdr.bin"
 ```
+
+
+---
+
+## Addendum (2026-12-05 — FEAT-17 Resolution of Party `U-1` and Guild `U-2`, `U-3`, `U-4`)
+
+Resolved in [party-hud-and-world-social-interaction.md](party-hud-and-world-social-interaction.md) (`TASK-17-05`, `TASK-17-06`) and [guild-roster-and-board-contract.md](guild-roster-and-board-contract.md) (`TASK-17-07`..`TASK-17-09`):
+
+- **Party `U-1` resolved (`0x004eae84 -> 0x004b0da0 + 0x004bfe20 -> CDC 0x4e`):** Byte `+0x04` (`pkt + 0x0e + i * 11`) of each 11-byte entry in `S2C 0x39 sub 11` (`0x4eb094[12]`) carries packed 4-bit vitals (`blood_step = byte >> 4`, `mana_step = byte & 0x0f`, `0..=15`), rendered by `KUiTeamOverview` (`0x0fd376e4`, `0x0067d0b0`) as `fill_w = (step * 58) / 15` alongside teammate level, route tooltip, `LeftClick` whisper prefill, and `Ctrl+Click` target selection.
+- **Guild `U-2` resolved (`0x005a5760..0x005a5906 -> 0x006d2620`):** Mapped all numeric fields of `S2C 0x62 sub 0x28` (`BaseInfo`), including `+0x4e` (`population`), `+0x5f` (`tong_level`), `+0x63` (`cash` -> `txtTongCash`), and `+0x67` (`personal_liveness` -> `txtLiveness`).
+- **Guild `U-3` & `U-4` resolved (`0x005a39a0..0x005a5350`, `0xc568dd1f`):** Verified `C2S 0x48` read queries (`0x03` 12-B roster page, `0x04` rule, `0x05` post, `0x06` 11-B relay pull, `0x1d` all events) and `S2C 0x62` responses (`0x05` 95-B member entries, `0x06` rule text, `0x07` notice text, `0x08` relay ready, `0x32` liveness, `0x34` `20 x 260` B event history).

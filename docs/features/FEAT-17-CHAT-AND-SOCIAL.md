@@ -1,137 +1,55 @@
-# FEAT-17: Kênh Chat, Bang Hội, Tổ Đội & Giao Dịch / Bày Bán (Social)
-## Multi-Channel Chat Pipeline, Party System, Guild (Tong) & 1-on-1 Secure Trading
+# FEAT-17: Chat Channels, Parties, Guilds & World Trading/Stall Interactions
 
-> **Metadata:**
-> - **Mã tính năng:** `FEAT-17`
-> - **Mức độ ưu tiên:** `P2 (Game Systems - Kết nối cộng đồng)`
-> - **Độ phức tạp:** `6/10`
-> - **Tổng số session ước tính:** `4 sessions (~20 giờ)`
-> - **Module gốc Kingsoft:** `z.exe` (`KUiChat`, `KTeam`, `KTong`, `KUiTrade`, `KUiStall`)
-> - **Crate đích trong Rust:** `crates/jx2-social`
-
----
-
-## 1. Tổng Quan Cấp Cao (High-Level Overview)
-
-Tính năng tương tác cộng đồng là yếu tố giữ chân người chơi lâu dài trong Võ Lâm Truyền Kỳ 2:
-
-1. **Hệ Thống Chat Đa Kênh (Multi-Channel Chat System):**
-   - **Kênh Lân cận (Nearby):** Mọi người chơi đứng trong cùng màn hình đều đọc được.
-   - **Kênh Đội ngũ (Team):** Chỉ các thành viên trong cùng tổ đội mới đọc được.
-   - **Kênh Môn phái (Faction):** Toàn bộ đệ tử cùng môn phái (Thiếu Lâm, Võ Đang...) trao đổi với nhau.
-   - **Kênh Bang hội (Guild):** Dành riêng cho anh em trong cùng Bang.
-   - **Kênh Thế giới (World):** Phát thanh toàn server (có giới hạn cấp độ hoặc tiêu hao đạo cụ).
-   - **Kênh Mật (Whisper):** Trò chuyện riêng tư 1-1 giữa 2 người chơi.
-   - **Thông báo Hệ thống (System Broadcast):** Chữ chạy ngang màn hình màu đỏ/vàng khi có người chơi đập đồ thành công +15 hoặc Boss thế giới xuất hiện.
-   - Hỗ trợ gửi kèm liên kết vật phẩm (`Item Link`) trong câu chat để người khác bấm vào xem thông số.
-2. **Hệ Thống Tổ Đội (Party / Team Management):**
-   - Mời vào đội, chấp nhận, từ chối, rời đội, trục xuất thành viên, nhường chức Đội trưởng.
-   - Khung tổ đội trên màn hình (HUD Team List): Hiển thị thanh máu, mana, cấp độ và môn phái của từng đồng đội.
-   - Cơ chế chia sẻ điểm kinh nghiệm (EXP Share) khi các thành viên đứng trong cùng phạm vi bản đồ.
-3. **Hệ Thống Bang Hội (Guild / Tong Engine):**
-   - Danh sách thành viên Bang, chức danh (Bang chủ, Phó bang chủ, Trưởng lão, Đường chủ, Bang chúng).
-   - Bảng cáo thị Bang hội (Notice Board), điểm cống hiến bang, và quản lý tham gia Công Thành Chiến.
-4. **Hệ Thống Giao Dịch & Bày Bán Hàng Rong (Trading & Stalls):**
-   - **Giao dịch an toàn 1-1 (`KUiTrade`):** Quy trình 2 bước:
-     1. Bước Đặt đồ & Tiền $\rightarrow$ Bấm nút "Khóa" (Lock): Sau khi khóa, không ai được phép sửa đổi vật phẩm nữa.
-     2. Bước Xác nhận $\rightarrow$ Cả 2 bên cùng bấm "Giao dịch" (Confirm) thì hệ thống mới hoán đổi tài sản.
-   - **Bày bán hàng rong (`KUiStall`):** Đặt biển hiệu cửa hàng lơ lửng trên đầu nhân vật tại các khu chợ sầm uất (như Biện Kinh, Tương Dương), thiết lập giá bán từng món đồ và tự động giao dịch khi người khác mua.
+| Field | Value |
+| :--- | :--- |
+| **Feature ID** | `FEAT-17` |
+| **Phase** | Phase 4 — Core Gameplay Systems |
+| **Complexity** | Medium / High (decomposed into 10 Hydrogen-ready tasks) |
+| **Owning / Modified Crates** | `crates/jx2-social`, `crates/jx2-protocol`, `crates/jx2-world`, `crates/jx2-app`, `crates/jx2-screens` |
+| **Depends On** | `FEAT-04` (Networking & Protocol), `FEAT-11` (World Entities & Nameplates), `FEAT-14` (Inventory & Item Templates), `FEAT-15` (Legacy UI Host & Baseline Social Panels), `FEAT-16` (NPC Dialog & `S2C 0x28` Framing) |
+| **Task Index** | [`docs/tasks/FEAT-17/INDEX.md`](../tasks/FEAT-17/INDEX.md) |
+| **Evidence** | [`chat-commands-itemlinks-and-news.md`](../evidence/chat-commands-itemlinks-and-news.md), [`party-hud-and-world-social-interaction.md`](../evidence/party-hud-and-world-social-interaction.md), [`guild-roster-and-board-contract.md`](../evidence/guild-roster-and-board-contract.md), [`chat-screen-contract.md`](../evidence/chat-screen-contract.md), [`party-guild-screen-contract.md`](../evidence/party-guild-screen-contract.md), [`trade-stall-screen-contract.md`](../evidence/trade-stall-screen-contract.md), [`overhead-nameplate-and-stall-draw.md`](../evidence/overhead-nameplate-and-stall-draw.md) |
 
 ---
 
-## 2. Đánh Giá Mức Độ Quan Trọng & Chiến Lược Đa Nền Tảng
+## 1. Overview & FEAT-15 Baseline
 
-- **Mức độ quan trọng: P2 (Xã hội).** Kết nối người chơi, tạo dựng tình huynh đệ và dòng chảy giao thương kinh tế.
-- **Chiến lược an toàn bằng Rust:**
-  - Quy trình giao dịch (Trade Transaction) trong Rust được mô hình hóa thành một máy trạng thái bất biến (`State Machine` có bảo vệ kiểu): Không bao giờ có kịch bản bị tráo đồ hay mất tiền trong quá trình giao dịch.
+`FEAT-15` established the foundational `crates/jx2-social` crate (`ChatStore`, `PartySocialState`, `GuildStore`), `GameSession` trade/stall state machines (`TradeSessionState`, `SellerStallState`, `BuyerStallState`), and baseline UI panels (`KUiMsgCentrePad` + `KUiPlayerBar`, `KUiTeamManage`, `KUiTeamOverview`, `KUiTongManageMain` summary, `KUiTrade`, `KUiStallManage`, `KUiStall`).
 
----
+`FEAT-17` completes the end-to-end multiplayer social and economy gameplay loop by closing every deferred binary contract (`U-1..U-7`) and wiring all remaining runtime producers and UI/world interaction seams across four pillars:
 
-## 3. Danh Sách Tính Năng Nhỏ (Sub-Features Breakdown)
+1. **Multichannel Chat Grammar, Item Links, System Strings, News Marquee, and Overhead Bubbles:**
+   - Slash/prefix input routing (`KUiPlayerBar::OnSend`, `0x00676f30`): `/TargetName msg` whispers (`C2S 0x71 sub 0x07`), `&Alias msg` channel routing (`0x00673310`, plus `#` Team and `!` Guild convenience prefixes), GM channel `?`/`[gm]` guard (`0x00677151`), and the 10-slot recent-whisper target ring (`+0x5150`).
+   - Legacy `0x181bce67` (`消息集合面板_右.ini`) 5-tab filtering (`Tổng hợp`, `Mật`, `Hệ thống`, `Môn phái`, `Bang phái`), legacy RGB channel colors, per-channel `SendMsgInterval` rate limits (`Nearby 3s`, `Team 1s`, `World/Faction/Tong/Union 10s`, `GM 15s`, `City` read-only), and `Ctrl + LeftClick` on sender names to prefill `/SenderName ` (`0x0066b3a4 -> 0x00675880`).
+   - Client rich-text item links (`<item=g,d,p>[Name]</item>`, `0x0089ac18`, `0x0074598a`): `Ctrl + LeftClick` on an item in F4/F3 inserts its template tag into chat input; clicking `<item=g,d,p>` in the chat log displays its `ItemCatalog` tooltip.
+   - Localized system message lookup from `\settings\string_resource.txt` (`0xd9b99a00`, `0x00457b40`) for `S2C 0x42` (`S2cSystemMessageId`) and `S2C 0x28` (`msg_type == 1 | 9`), plus top-of-screen scrolling news marquee (`KUiNewsMessage`, `0xffdaff4f`, `0x00671ab0`) driven by `S2C 0x28` `msg_type == 2..=4` (`0x004bff10 -> CDC 0x29`).
+   - Overhead chat bubbles (`KNpcRes::PaintChatBubble`, `0x004f91c0`) above AOI speakers on `Nearby` (`[Gần]`) chat arrival (`0x006308a2`), suppressing the normal nameplate stack until the bubble expires.
 
-1. **SUB-17.1: Bộ Xử Lý Kênh Chat & Siêu Liên Kết (`ChatPipeline`)**
-   - Phân luồng tin nhắn theo kênh, lưu trữ lịch sử 100 tin nhắn gần nhất.
-   - Nhấp chuột vào tên người chat để tự động điền lệnh chat mật `/tên`.
-2. **SUB-17.2: Quản Lý Tổ Đội & Đồng Đội HUD (`TeamManager & HUD`)**
-   - Đồng bộ danh sách tối đa 8 thành viên trong đội.
-   - Cập nhật liên tục thanh máu đồng đội trên giao diện chính.
-3. **SUB-17.3: Quản Lý Bang Hội & Bảng Cáo Thị (`TongManager`)**
-   - Hiển thị danh sách thành viên online/offline, cấp độ, vị trí bản đồ hiện tại.
-4. **SUB-17.4: Giao Dịch An Toàn 2 Bước & Bày Bán Chợ Đen (`Trade & Stall`)**
-   - Máy trạng thái giao dịch: `Idle` $\rightarrow$ `Negotiating` $\rightarrow$ `Locked` $\rightarrow$ `Confirmed`.
-   - Hiển thị biển hiệu sạp hàng rong trên đầu nhân vật.
+2. **Party HUD Vitals (`S2C 0x39` Sub `11` / `0x4eb094[12]`) & Teammate Interactions:**
+   - Unpack byte `+0x0e` of each 11-byte entry in `S2C 0x39 sub 11` (`0x004eae84 -> 0x004bfe20 -> CDC 0x4e`) into 4-bit `blood_step` (`byte >> 4`, `0..=15`) and `mana_step` (`byte & 0x0f`, `0..=15`) alongside `(map_id, pos_x, pos_y)`.
+   - Render `KUiTeamOverview` (`0x0fd376e4`, `0x0067cce0..0x0067d570`) Blood (`58x5`) and Mana (`58x2`) bars (`fill_w = (step * 58) / 15`), teammate level badge, `[MateTips]` tooltip, `LeftClick` whisper prefill (`/Name `), and `Ctrl + LeftClick` AOI target selection (`0x0040c5b6`).
 
----
+3. **Guild (`Bang Hội`) Member Roster, Rule/Notice Boards, `BaseInfo` Metrics, and Bulk Event Log:**
+   - Complete `S2C 0x62` (`CTongRetProcessor`, `0x005a1fb0`) decoding for `sub 0x28` (`BaseInfo` numeric fields including `txtTongCash` and `txtLiveness`), `sub 0x05` (`95`-byte member roster pages across ranks `1..=6`), `sub 0x06` (guild rule text), `sub 0x07` (guild notice/post text), `sub 0x08` (two-step `S3Relay` list ready -> automatic `C2S 0x48 sub 0x06` pull), `sub 0x32` (`MemberLiveness`), and `sub 0x34` (`20 x 260`-byte bulk event log via `C2S 0x48 sub 0x1d`), paired with `C2S 0x48` read queries (`0x03`, `0x04`, `0x05`, `0x06`, `0x1d`).
+   - Wire `KUiTongManageMain` (`0xf428b83a`) + `KUiTongMemberListPad` (`0xc568dd1f`) tabs: Member Roster list with column sorting (`BtnName`, `BtnLevel`, `BtnTitle`, `TextGXD`), online-only filter (`BtnOnLine`), 60-second `BtnRefresh` guard, click-to-whisper, read/edit Rule & Notice boards, and 20-entry Event History tab.
 
-## 4. Kế Hoạch Phân Rã Nhiệm Vụ 5 Tiếng (Session Task Decomposition)
-
-### TASK-17-01: Cài đặt Bộ Xử lý Kênh Chat ChatPipeline & Lọc Tin Nhắn
-- **Thời lượng ước tính:** `4.5 giờ`
-- **Mức độ ưu tiên:** `P2`
-- **Mục tiêu phiên:** Tạo crate `jx2-social`, xây dựng struct `ChatManager` phân loại tin nhắn theo 6 kênh chat chính và lưu bộ đệm lịch sử.
-- **Tài liệu tham chiếu:** Gói tin `c2s_sendchat`, `s2c_recvchat` trong `jx2-protocol`.
-- **Đầu vào:** Gói tin chat từ server.
-- **Đầu ra:** File `crates/jx2-social/src/chat/manager.rs`, `crates/jx2-social/src/chat/channel.rs`.
-- **Tiêu chuẩn hoàn thành (DoD):**
-  - [ ] Phân loại chính xác tin nhắn thuộc kênh nào và định dạng màu sắc tương ứng.
-  - [ ] Hỗ trợ lệnh tắt gõ nhanh: `/tên` (chat mật), `#nội dung` (chat đội), `!nội dung` (chat bang).
-  - [ ] Unit test với 200 tin nhắn liên tiếp ở các kênh khác nhau.
-- **Lệnh kiểm thử:**
-  ```powershell
-  cargo test -p jx2-social --test chat_tests
-  ```
+4. **World Stall Banner Hit-Testing & Player Target Social Menu:**
+   - Expose projected screen bounds for `StallBanner` in `jx2-world/src/nameplate.rs` (`KNpcRes::PaintStall`, `0x004f98d0`) so `LeftClick` on a stalling player or their golden overhead stall sign in the world canvas dispatches `ScreenHost::inspect_stalling_entity` (`C2S 0x44`, `0x006767a0..0x00676890 -> 0x0040bc57`) and opens `KUiStall`.
+   - Provide a `Ctrl + RightClick` player social context menu (`KUiInteractiveBar` / `KUiInteractiveBox`, `0x00674c40`) on AOI players with `Whisper`, `Invite Party` / `Apply Party`, `Invite Trade`, and `Inspect Stall` (enabled when `stall_state != 0`).
 
 ---
 
-### TASK-17-02: Cài đặt Hệ thống Quản lý Tổ Đội TeamManager & HUD Đồng Đội
-- **Thời lượng ước tính:** `5.0 giờ`
-- **Mức độ ưu tiên:** `P2`
-- **Mục tiêu phiên:** Quản lý danh sách thành viên trong đội ngũ, hiển thị thanh máu/mana của đồng đội lên góc trái màn hình.
-- **Tài liệu tham chiếu:** Lớp `KTeam` trong `z.exe`.
-- **Đầu vào:** Gói tin cập nhật tổ đội từ GameServer.
-- **Đầu ra:** File `crates/jx2-social/src/team/manager.rs`, `crates/jx2-social/src/team/hud.rs`.
-- **Tiêu chuẩn hoàn thành (DoD):**
-  - [ ] Hiển thị chính xác tên, môn phái, thanh HP của tối đa 8 thành viên trong đội.
-  - [ ] Nhấp chuột phải vào tên đồng đội trong HUD để chọn mục tiêu hỗ trợ (bơm máu, buff hào quang).
-  - [ ] Xử lý sự kiện đồng đội rời đội hoặc bị kích.
-- **Lệnh kiểm thử:**
-  ```powershell
-  cargo run -p jx2-social --example team_hud_demo
-  ```
+## 2. Architecture & Single-Source-of-Truth Invariants
 
----
-
-### TASK-17-03: Cài đặt Máy Trạng Thái Giao Dịch 1-1 An Toàn (Secure Trade Engine)
-- **Thời lượng ước tính:** `5.0 giờ`
-- **Mức độ ưu tiên:** `P2`
-- **Mục tiêu phiên:** Xây dựng quy trình giao dịch 2 bên có trạng thái Khóa và Xác nhận, chống mọi hành vi sửa đổi dữ liệu sau khi khóa.
-- **Tài liệu tham chiếu:** Giao thức giao dịch trong `jx2-protocol` và `Ui/ui32/trade.ini`.
-- **Đầu vào:** Thao tác người chơi trên giao diện giao dịch.
-- **Đầu ra:** File `crates/jx2-social/src/trade/engine.rs`, `crates/jx2-social/src/trade/fsm.rs`.
-- **Tiêu chuẩn hoàn thành (DoD):**
-  - [ ] Khi một bên nhấn "Khóa", ô đồ của bên đó chuyển sang trạng thái bất biến (không thể thêm/bớt đồ).
-  - [ ] Nếu một bên hủy giao dịch, toàn bộ vật phẩm được trả về túi đồ nguyên vẹn.
-  - [ ] Unit test mô phỏng kịch bản giao dịch thành công và kịch bản hủy giữa chừng.
-- **Lệnh kiểm thử:**
-  ```powershell
-  cargo test -p jx2-social --test trade_tests
-  ```
-
----
-
-### TASK-17-04: Cài đặt Hệ thống Bày Bán Hàng Rong (Stall) & Hoàn thiện Social
-- **Thời lượng ước tính:** `5.0 giờ`
-- **Mức độ ưu tiên:** `P2`
-- **Mục tiêu phiên:** Cho phép người chơi mở sạp hàng rong, đặt tên sạp, niêm yết giá bán từng món đồ và đóng gói crate `jx2-social`.
-- **Tài liệu tham chiếu:** `Ui/ui32/stall.ini`.
-- **Đầu vào:** Vật phẩm người chơi chọn bày bán và giá tiền.
-- **Đầu ra:** File `crates/jx2-social/src/stall/stall_manager.rs` và `crates/jx2-social/src/lib.rs`.
-- **Tiêu chuẩn hoàn thành (DoD):**
-  - [ ] Hiển thị biển hiệu sạp hàng có viền vàng nổi bật trên đầu nhân vật.
-  - [ ] Người chơi khác click vào sạp mở ra danh sách hàng hóa và có thể mua đồ trực tiếp.
-  - [ ] Xuất bản bản build alpha của crate `jx2-social`.
-- **Lệnh kiểm thử:**
-  ```powershell
-  cargo test -p jx2-social
-  ```
-
+1. **Zero Duplicate Entity State:**
+   - Local and remote guild identity (`tong_name`, `tong_title`, `tong_name_id`, `tong_figure`, `tong_flag`) and stall state/banner (`stall_state`, `stall_banner`) live exclusively on `WorldEntity` in `crates/jx2-world`.
+   - Party membership, leader ID, loot mode, `(map_id, pos_x, pos_y)`, and `(blood_step, mana_step)` live exclusively on `WorldState.local_team` (`LocalTeamState` / `TeamSlot`), projected read-only into `PartyPanelView`.
+2. **Server-Authoritative Economy & Social Mutations:**
+   - Outbound chat, party, guild, trade, and stall actions never optimistically mutate delivered chat history, roster membership, guild boards, inventory rooms, or `SilverLedger` balances before the corresponding `S2C` frame arrives.
+   - Server-confirmed NO-OP guild stubs (`C2S 0x48` subs `0x11` dismiss, `0x16`/`0x17` city resource transfer) remain disabled (`GuildActionError::Unsupported`) and emit zero packets.
+3. **Crate Layering:**
+   - `jx2-protocol`: pure wire codecs (`EncodePacket` / `DecodePacket`) and TCVN3 <-> UTF-8 string conversion.
+   - `jx2-world`: `TeamSlot` vitals, `WorldEntity` transient `ChatBubbleState`, and `OverheadOverlayDescriptor` (`ChatBubbleDescriptor` + `StallBanner` hit rect).
+   - `jx2-social`: pure state stores (`ChatStore`, `PartySocialState`, `GuildStore`), prefix parser, tab filters, per-channel rate limits, and roster sorting/filtering.
+   - `jx2-app`: `GameSession` packet orchestration (`StringResourceTable`, `NewsMarqueeState`, two-step guild relay pull, nearby bubble trigger).
+   - `jx2-screens`: `ScreenHost` input routing, legacy/synthetic widget rendering, item-link preview tooltip, news marquee overlay, overhead bubble draw, stall banner hit-test, and player social popup.

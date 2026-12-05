@@ -328,3 +328,14 @@ objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-addre
 objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x832bc2 --stop-address=0x832cf0 "$env:TEMP\SO2GameSvrD_unpacked_noshdr.bin"
 objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x46603e --stop-address=0x4660f8 "$env:TEMP\SO2GameSvrD_unpacked_noshdr.bin"
 ```
+
+
+---
+
+## Addendum (2026-12-05 — FEAT-17 Resolution of `U-1`, `U-5`, `U-7`, Item Links, and News Marquee)
+
+Resolved in [chat-commands-itemlinks-and-news.md](chat-commands-itemlinks-and-news.md) (`TASK-17-01`..`TASK-17-04`):
+
+- **`U-1` resolved (`0x181bce67` in `shiina.pak`, `22,289` B):** Extracted all 5 `[ChatTab]` definitions (`Tổng hợp`, `Mật`, `Hệ thống`, `Môn phái`, `Bang phái`) and all 45 `[Channels]` sections with exact `ShortName*` aliases, `TextColor`/`TextBorderColor`, and `SendMsgInterval` (`Nearby` `3_000` ms, `Team` `1_000` ms, `World`/`Faction`/`Tong`/`TongUnion` `10_000` ms, `GM` `15_000` ms, `City` `1_000_000_000` ms disabled).
+- **`U-5` resolved (`0x00676f30..0x0067744b`, `0x0066b3a4`, `0x00741d30`):** Traced `/TargetName msg` (`C2S 0x71 sub 0x07`), `&Alias msg` (`0x00673310`), GM channel `?`/`[gm]` guard (`0x00677151`), 10-slot recent-whisper ring (`[this + 0x5150]`), `Ctrl+Click` sender whisper prefill (`0x0066b3a4 -> 0x00675880`), and `<item=g,d,p>...</item>` client rich-text item links (`0x0089ac18`, `0x0074598a`).
+- **`U-7` & News Marquee resolved (`0x00457b40`, `0x004e5390 -> 0x004bff10 -> CDC 0x29`):** Extracted `\settings\string_resource.txt` (`0xd9b99a00` in `shiina.pak`, rows `1..=106`) and verified `S2C 0x28` `msg_type == 2..=4` feeding `KUiNewsMessage` (`0xffdaff4f`, `0x00671ab0`), plus Nearby chat overhead bubbles (`0x006308a2 -> 0x004f91c0`).

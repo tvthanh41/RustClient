@@ -130,3 +130,11 @@ Invoked by `CoreDrawGameObj` (`0x004efc87..0x004efe39`; see [entity-visibility-r
 - **`U-7-3` (`FEAT-17`):** Overhead chat bubble (`0x004f91c0`, suppresses nameplate + adds `height += 45` when active); no chat producer exists in `FEAT-11`.
 - **`U-7-4` (`TASK-11-06-09`):** Doing-specific Z animation offsets (`0x004f78e2..0x004f7a3d` for `doing` `0xd..0x10`, `0x14`) and pet custom overhead caption (`0x004fa8b3..0x004faa56`, `KNpc+0x33e4`).
 - **`U-7-5` (`TASK-11-06-09`):** Optional protocol field renames (`S2cPlayerNormalSync`/`S2cNpcNormalSync` `stall_name`/`secondary_name`/`title`) deferred to avoid churn across existing codec/test suites; wire offsets remain byte-identical.
+
+
+---
+
+## Addendum (2026-12-05 — FEAT-17 Resolution of `U-7-3` Overhead Chat Bubble & Stall Banner Hit-Box)
+
+- **`U-7-3` resolved (`0x006308a2` -> `KNpcRes::PaintChatBubble` `0x004f91c0..0x004f9335`):** Nearby channel (`ChatChannelKind::Nearby`) arrivals write bubble text and `spawn_tick` onto the speaker's `KNpcRes` (`+0x2030..+0x213c`). While active (`current_tick - spawn_tick < bubble_seconds * 20`), `0x004f7b80` calls `0x004f91c0` (font `12`, box width `(max_line_chars + 6) * 12`, height `13 * line_count + 6`, Z advance `+15`) and suppresses the normal nameplate stack. Full details in [chat-commands-itemlinks-and-news.md](chat-commands-itemlinks-and-news.md) §6 (`TASK-17-04`).
+- **Stall banner click hit-box (`0x004f98d0`, `0x0067681e..0x0067687c`):** World `LeftClick` hit-tests the projected `StallBanner` overhead region (`height + 8`, golden `0x0ffcc662`) to trigger `C2S 0x44` (`C2sStallViewStall`). Full details in [party-hud-and-world-social-interaction.md](party-hud-and-world-social-interaction.md) §3 (`TASK-17-10`).
