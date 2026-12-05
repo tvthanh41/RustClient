@@ -2356,6 +2356,15 @@ pub fn f4_bag_cell_at(shell: &DawnUiShell, cursor: PointI) -> Option<(u8, u8)> {
     Some((x as u8, y as u8))
 }
 
+/// Returns the equipment slot under `cursor` on the topmost visible F3 equipment screen.
+pub fn f3_equip_slot_at(shell: &DawnUiShell, cursor: PointI) -> Option<EquipmentSlot> {
+    let screen = topmost_item_screen(shell, cursor)?;
+    if !is_f3_screen_hash(screen.hash) {
+        return None;
+    }
+    equipment_slot_at(&screen.tree, cursor)
+}
+
 fn append_f3_exp_labels(screen: &OpenScreen, part: &mut DrawList, session: &GameSession) {
     let exp_info = session.local_experience();
     let cur_value = exp_info
@@ -2705,5 +2714,48 @@ mod tests {
         assert_eq!(f4_bag_cell_at(&shell, PointI::new(122, 178)), Some((0, 0)));
         // Extension bag ItemBox cell (0, 6) at (362+10, 134+10) = (372, 144)
         assert_eq!(f4_bag_cell_at(&shell, PointI::new(372, 144)), Some((0, 6)));
+    }
+
+    #[test]
+    fn shared_f3_equip_slot_at_returns_slot_and_respects_overlap() {
+        let [f3, mut f4] = item_screen_layouts(&[EquipmentSlot::new(2), EquipmentSlot::new(5)]);
+        let f4_root = f4.root.expect("F4 root section");
+        f4.sections[f4_root]
+            .explicit
+            .insert("Left", RawValue::text("200"));
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![f3, f4]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(F3_EQUIPMENT_HASH));
+        let slot2_center = {
+            let f3_screen = shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == F3_EQUIPMENT_HASH)
+                .expect("F3 open");
+            let id = f3_screen.tree.find("EquipSlot2").expect("EquipSlot2");
+            f3_screen.tree.widget(id).unwrap().absolute.center()
+        };
+        assert_eq!(
+            f3_equip_slot_at(&shell, slot2_center),
+            Some(EquipmentSlot::new(2))
+        );
+        assert_eq!(f3_equip_slot_at(&shell, PointI::new(10, 10)), None);
+
+        assert!(shell.open(F4_INVENTORY_HASH));
+        let f4_root_rect = shell
+            .screens()
+            .iter()
+            .find(|s| s.hash == F4_INVENTORY_HASH)
+            .and_then(|s| s.tree.widget(s.root))
+            .expect("F4 open")
+            .absolute;
+        assert!(
+            f4_root_rect.contains(slot2_center),
+            "F4 must overlap EquipSlot2 center to verify occlusion"
+        );
+        assert_eq!(f3_equip_slot_at(&shell, slot2_center), None);
     }
 }

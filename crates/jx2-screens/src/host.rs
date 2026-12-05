@@ -59,7 +59,7 @@ use jx2_item::{
 use jx2_protocol::bishop::BishopEnterGameInfo;
 use jx2_protocol::ProtocolDispatcher;
 use jx2_render::{IsometricCamera, WorldMpsCoord};
-use jx2_social::{ChatSendError, ChatSendRequest};
+use jx2_social::ChatSendError;
 use jx2_text::{
     font::{AsfAlphaMode, AsfFont, FontSet},
     TextError,
@@ -71,12 +71,12 @@ use jx2_ui::render::{
 use jx2_ui::widgets::{MemoryClipboard, TextMetrics};
 use jx2_ui::{
     bind_legacy_f3_widgets, bind_legacy_f4_lock_op_widgets, bind_legacy_f4_sort_prompt,
-    bind_legacy_f4_widgets, compose_legacy_f3_layout, f4_bag_cell_at, is_f3_screen_hash,
-    is_f4_primary_hash, is_f4_screen_hash, item_screen_layouts, load_layout_from_pak, parse_layout,
-    prepare_legacy_f4_layout, DawnUiShell, DrawItem, DrawList, ItemScreenController,
-    ItemScreenInput, LayoutDoc, LayoutLoader, OpenScreen, PointI, RectI, ShellResult,
-    StatAllocationAction, UiAction, UiError, UiEvent, UiQuad, UiTextCmd, WidgetFlags, WidgetId,
-    DRAG_THRESHOLD, F3_EQUIPMENT_HASH, F4_INVENTORY_HASH, LEGACY_F3_EQUIP_HASH,
+    bind_legacy_f4_widgets, compose_legacy_f3_layout, f3_equip_slot_at, f4_bag_cell_at,
+    is_f3_screen_hash, is_f4_primary_hash, is_f4_screen_hash, item_screen_layouts,
+    load_layout_from_pak, parse_layout, prepare_legacy_f4_layout, DawnUiShell, DrawItem, DrawList,
+    ItemScreenController, ItemScreenInput, LayoutDoc, LayoutLoader, OpenScreen, PointI, RectI,
+    ShellResult, StatAllocationAction, UiAction, UiError, UiEvent, UiQuad, UiTextCmd, WidgetFlags,
+    WidgetId, DRAG_THRESHOLD, F3_EQUIPMENT_HASH, F4_INVENTORY_HASH, LEGACY_F3_EQUIP_HASH,
     LEGACY_F3_FRAME_HASH, LEGACY_F4_EXT_BAG_HASH, LEGACY_F4_INVENTORY_HASH, LEGACY_F4_LOCK_OP_HASH,
     LEGACY_PROMPT_HASH, SCRIPT_F3_CLOSE, SCRIPT_F4_CLOSE, SCRIPT_F4_EXT_CLOSE, SCRIPT_F4_EX_BAG,
     SCRIPT_F4_LOCK, SCRIPT_F4_LOCK_OP_CLOSE, SCRIPT_F4_LOCK_OP_UNLOCK, SCRIPT_F4_OPEN_F3,
@@ -94,7 +94,7 @@ pub const QUEST_MARKER_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 5);
 
 pub use crate::minimap::LEGACY_MINIMAP_HASH;
 pub use crate::world_map::{LEGACY_REGIONAL_MAP_HASH, LEGACY_WORLD_MAP_HASH};
-pub use chat::LEGACY_CHAT_PANEL_HASH;
+pub use chat::{ITEM_LINK_TOOLTIP_DRAW_TAG, LEGACY_CHAT_PANEL_HASH, NEWS_MARQUEE_DRAW_TAG};
 pub use guild::LEGACY_GUILD_PANEL_HASH;
 pub use party::{LEGACY_PARTY_HUD_HASH, LEGACY_PARTY_PANEL_HASH};
 pub use quest_log::{
@@ -825,6 +825,14 @@ fn is_chat_edit_composing(shell: &DawnUiShell) -> bool {
     })
 }
 
+fn blur_other_screen_edits(shell: &mut DawnUiShell, keep_idx: usize) {
+    for (i, screen) in shell.screens_mut().iter_mut().enumerate() {
+        if i != keep_idx {
+            let _ = screen.blur_edit();
+        }
+    }
+}
+
 fn focus_chat_edit(
     shell: &mut DawnUiShell,
     pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
@@ -834,7 +842,85 @@ fn focus_chat_edit(
     let Some((idx, id)) = find_chat_edit(shell) else {
         return false;
     };
+    blur_other_screen_edits(shell, idx);
     shell.screens_mut()[idx].focus_edit(id, now_ms)
+}
+
+pub(crate) fn prefill_chat_input(
+    shell: &mut DawnUiShell,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    now_ms: u32,
+    prefix: &str,
+) -> bool {
+    ensure_chat_panel_open(shell, pak_source);
+    let Some((idx, id)) = find_chat_edit(shell) else {
+        return false;
+    };
+    blur_other_screen_edits(shell, idx);
+    let screen = &mut shell.screens_mut()[idx];
+    let _ = screen.focus_edit(id, now_ms);
+    screen.set_edit_text(id, prefix);
+    screen.edits().focused() == Some(id)
+}
+
+fn append_chat_input_link(
+    shell: &mut DawnUiShell,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    now_ms: u32,
+    link: &str,
+) -> bool {
+    ensure_chat_panel_open(shell, pak_source);
+    let Some((idx, id)) = find_chat_edit(shell) else {
+        return false;
+    };
+    let mut updated = shell.screens()[idx].edit_value(id);
+    updated.push_str(link);
+    blur_other_screen_edits(shell, idx);
+    let screen = &mut shell.screens_mut()[idx];
+    let _ = screen.focus_edit(id, now_ms);
+    screen.set_edit_text(id, &updated);
+    screen.edits().focused() == Some(id)
+}
+
+fn submit_chat_text(
+    shell: &mut DawnUiShell,
+    world: &mut WorldItems,
+    is_connected: bool,
+    screen_idx: usize,
+    edit_id: WidgetId,
+    raw_text: String,
+    now_ms: u32,
+) {
+    if raw_text.trim().is_empty() {
+        world.chat_ui.status_banner = None;
+        world.chat_ui.recall_cursor = None;
+        let _ = shell.screens_mut()[screen_idx].blur_edit();
+        return;
+    }
+    let send_result = if !is_connected {
+        Err(ChatSendError::Disconnected)
+    } else {
+        let chat_view = world.session.chat_view();
+        let active_channel_id = world
+            .chat_ui
+            .resolved_channel(&chat_view)
+            .map(|c| c.channel_id);
+        jx2_social::parse_chat_input(&raw_text, &chat_view.channels, active_channel_id)
+            .and_then(|req| world.session.request_chat_send(&req, now_ms))
+    };
+    match send_result {
+        Ok(()) => {
+            world.chat_ui.push_recall(raw_text);
+            world.chat_ui.status_banner = None;
+            let screen = &mut shell.screens_mut()[screen_idx];
+            screen.clear_edit(edit_id);
+            let _ = screen.blur_edit();
+        }
+        Err(err) => {
+            world.chat_ui.status_banner = Some(chat::ChatUiState::format_error(err));
+            shell.screens_mut()[screen_idx].set_edit_text(edit_id, &raw_text);
+        }
+    }
 }
 
 fn toggle_normal_screen(shell: &mut DawnUiShell, hash: u32, result: &mut ShellResult) {
@@ -1631,6 +1717,63 @@ impl ScreenHost {
         ) && !self.shell.has_modal()
         {
             if let Some(world) = self.world.as_mut() {
+                if let Some(tab) = chat::hit_filter_tab(&self.shell, self.last_cursor, metrics) {
+                    world.chat_ui.active_item_link_tooltip = None;
+                    world.chat_ui.active_tab = tab;
+                    world.chat_ui.scroll_offset = 0;
+                    return ShellResult {
+                        consumed: true,
+                        redraw: true,
+                        ..ShellResult::default()
+                    };
+                }
+                if modifiers.control {
+                    let linked_placed =
+                        if let Some((bx, by)) = f4_bag_cell_at(&self.shell, self.last_cursor) {
+                            let room_id = world.controller.primary_room();
+                            world.session.inventory().and_then(|inv| {
+                                inv.room_view(room_id).and_then(|room| {
+                                    let idx =
+                                        usize::from(by) * usize::from(room.width) + usize::from(bx);
+                                    room.cells.get(idx).and_then(|cell| (*cell).cloned())
+                                })
+                            })
+                        } else if let Some(slot) = f3_equip_slot_at(&self.shell, self.last_cursor) {
+                            world
+                                .session
+                                .equipment_view()
+                                .and_then(|eq| eq.equipped(slot).cloned())
+                        } else {
+                            None
+                        };
+                    if let Some(placed) = linked_placed {
+                        let key = placed.item.key;
+                        let name = world
+                            .session
+                            .item_catalog()
+                            .and_then(|cat| cat.get(key))
+                            .map(|tpl| tpl.name().to_owned())
+                            .unwrap_or_else(|| format!("#{}", placed.item.id));
+                        let link = jx2_social::format_item_link(
+                            u16::from(key.genre),
+                            u16::from(key.detail),
+                            key.particular,
+                            &name,
+                        );
+                        world.chat_ui.active_item_link_tooltip = None;
+                        let _ = append_chat_input_link(
+                            &mut self.shell,
+                            self.pak_source.as_ref(),
+                            now_ms,
+                            &link,
+                        );
+                        return ShellResult {
+                            consumed: true,
+                            redraw: true,
+                            ..ShellResult::default()
+                        };
+                    }
+                }
                 if world.session.merchant_shop_view().is_open
                     && world.shop_ui.mode != shop::ShopMode::Buy
                 {
@@ -2660,42 +2803,15 @@ impl ScreenHost {
                             !matches!(action, UiAction::TextCommitted { widget, .. } if *widget == edit_id)
                         });
                         if let Some(raw_text) = committed_text {
-                            if raw_text.trim().is_empty() {
-                                world.chat_ui.status_banner = None;
-                                world.chat_ui.recall_cursor = None;
-                                let _ = self.shell.screens_mut()[screen_idx].blur_edit();
-                            } else {
-                                let send_result = if !self.game_transport.is_connected() {
-                                    Err(ChatSendError::Disconnected)
-                                } else {
-                                    let chat_view = world.session.chat_view();
-                                    match world.chat_ui.resolved_channel(&chat_view) {
-                                        Some(channel) => {
-                                            let req = ChatSendRequest::Channel {
-                                                channel_id: channel.channel_id,
-                                                text: raw_text.clone(),
-                                            };
-                                            world.session.request_chat_send(&req, now_ms)
-                                        }
-                                        None => Err(ChatSendError::ChannelNotSubscribed),
-                                    }
-                                };
-                                match send_result {
-                                    Ok(()) => {
-                                        world.chat_ui.push_recall(raw_text);
-                                        world.chat_ui.status_banner = None;
-                                        let screen = &mut self.shell.screens_mut()[screen_idx];
-                                        screen.clear_edit(edit_id);
-                                        let _ = screen.blur_edit();
-                                    }
-                                    Err(err) => {
-                                        world.chat_ui.status_banner =
-                                            Some(chat::ChatUiState::format_error(err));
-                                        self.shell.screens_mut()[screen_idx]
-                                            .set_edit_text(edit_id, &raw_text);
-                                    }
-                                }
-                            }
+                            submit_chat_text(
+                                &mut self.shell,
+                                world,
+                                self.game_transport.is_connected(),
+                                screen_idx,
+                                edit_id,
+                                raw_text,
+                                now_ms,
+                            );
                             result.consumed = true;
                             result.redraw = true;
                         }
@@ -3054,6 +3170,7 @@ impl ScreenHost {
                         if chat::handle_chat_scroll(
                             &self.shell,
                             &chat_view,
+                            world.chat_ui.active_tab,
                             self.last_cursor,
                             *delta_y,
                             &mut world.chat_ui.scroll_offset,
@@ -3066,6 +3183,9 @@ impl ScreenHost {
                 }
             }
 
+            if matches!(event, InputEvent::WindowFocusChanged(false)) {
+                world.chat_ui.active_item_link_tooltip = None;
+            }
             if matches!(event, InputEvent::WindowFocusChanged(false))
                 || result.closed.is_some_and(skill_screen::is_f5_skills_hash)
                 || !self
@@ -3096,6 +3216,9 @@ impl ScreenHost {
                 } => {
                     world.skill_ui.pending_drag = None;
                     world.storage_ui.pending_drag = None;
+                    if world.chat_ui.active_item_link_tooltip.take().is_some() {
+                        result.redraw = true;
+                    }
                     let pointer = PointI::from(*logical);
                     let has_legacy_minimap = has_legacy_minimap_ui(&self.shell);
                     let over_map_button = !has_legacy_minimap
@@ -3237,6 +3360,20 @@ impl ScreenHost {
                             }
                         } else {
                             let chat_view = world.session.chat_view();
+                            let chat_msg_hit = chat::hit_chat_message_interaction(
+                                &self.shell,
+                                &chat_view,
+                                world.chat_ui.active_tab,
+                                world.chat_ui.scroll_offset,
+                                world.chat_ui.status_banner.is_some(),
+                                self.last_cursor,
+                                metrics,
+                            )
+                            .filter(|hit| {
+                                matches!(hit, chat::ChatLogHit::ItemLink { .. })
+                                    || (modifiers.control
+                                        && matches!(hit, chat::ChatLogHit::Sender(_)))
+                            });
                             if let Some(channel_id) = chat::hit_channel_tab(
                                 &self.shell,
                                 &chat_view,
@@ -3247,6 +3384,35 @@ impl ScreenHost {
                                 world.chat_ui.status_banner = None;
                                 result.consumed = true;
                                 result.redraw = true;
+                            } else if let Some(hit) = chat_msg_hit {
+                                match hit {
+                                    chat::ChatLogHit::ItemLink {
+                                        genre,
+                                        detail,
+                                        particular,
+                                    } => {
+                                        if let Some((title, lines)) = world
+                                            .session
+                                            .format_item_template_tooltip(genre, detail, particular)
+                                        {
+                                            world.chat_ui.active_item_link_tooltip =
+                                                Some((self.last_cursor, title, lines));
+                                        }
+                                        result.consumed = true;
+                                        result.redraw = true;
+                                    }
+                                    chat::ChatLogHit::Sender(sender) => {
+                                        if prefill_chat_input(
+                                            &mut self.shell,
+                                            self.pak_source.as_ref(),
+                                            now_ms,
+                                            &format!("/{sender} "),
+                                        ) {
+                                            result.consumed = true;
+                                            result.redraw = true;
+                                        }
+                                    }
+                                }
                             } else if let Some(outcome) = {
                                 let seller_view = world.session.seller_stall_view();
                                 let buyer_view = world.session.buyer_stall_view();
@@ -5254,42 +5420,15 @@ impl ScreenHost {
                         let raw_text = self.shell.screens()[screen_idx]
                             .edit_value(edit_id)
                             .to_owned();
-                        if raw_text.trim().is_empty() {
-                            world.chat_ui.status_banner = None;
-                            world.chat_ui.recall_cursor = None;
-                            let _ = self.shell.screens_mut()[screen_idx].blur_edit();
-                        } else {
-                            let send_result = if !self.game_transport.is_connected() {
-                                Err(ChatSendError::Disconnected)
-                            } else {
-                                let chat_view = world.session.chat_view();
-                                match world.chat_ui.resolved_channel(&chat_view) {
-                                    Some(channel) => {
-                                        let req = ChatSendRequest::Channel {
-                                            channel_id: channel.channel_id,
-                                            text: raw_text.clone(),
-                                        };
-                                        world.session.request_chat_send(&req, now_ms)
-                                    }
-                                    None => Err(ChatSendError::ChannelNotSubscribed),
-                                }
-                            };
-                            match send_result {
-                                Ok(()) => {
-                                    world.chat_ui.push_recall(raw_text);
-                                    world.chat_ui.status_banner = None;
-                                    let screen = &mut self.shell.screens_mut()[screen_idx];
-                                    screen.clear_edit(edit_id);
-                                    let _ = screen.blur_edit();
-                                }
-                                Err(err) => {
-                                    world.chat_ui.status_banner =
-                                        Some(chat::ChatUiState::format_error(err));
-                                    self.shell.screens_mut()[screen_idx]
-                                        .set_edit_text(edit_id, &raw_text);
-                                }
-                            }
-                        }
+                        submit_chat_text(
+                            &mut self.shell,
+                            world,
+                            self.game_transport.is_connected(),
+                            screen_idx,
+                            edit_id,
+                            raw_text,
+                            now_ms,
+                        );
                     }
                 }
                 chat::SCRIPT_CHAT_CYCLE_CHANNEL => {
@@ -5376,7 +5515,9 @@ impl ScreenHost {
                 chat::SCRIPT_CHAT_SCROLL_UP => {
                     let chat_view = world.session.chat_view();
                     let limit = chat::visible_line_limit(world.chat_ui.status_banner.is_some());
-                    let max_scroll = chat_view.messages.len().saturating_sub(limit);
+                    let filtered_len =
+                        chat::filtered_message_count(&chat_view, world.chat_ui.active_tab);
+                    let max_scroll = filtered_len.saturating_sub(limit);
                     world.chat_ui.scroll_offset = world
                         .chat_ui
                         .scroll_offset
@@ -6363,6 +6504,12 @@ impl ScreenHost {
                 },
             );
             list.extend(shell_list);
+            if let Some(news) = world.session.news_marquee_view() {
+                chat::draw_news_marquee(&mut list, viewport, &news);
+            }
+            if let Some((anchor, title, lines)) = world.chat_ui.active_item_link_tooltip.as_ref() {
+                chat::draw_item_link_tooltip(&mut list, viewport, *anchor, title, lines, metrics);
+            }
             list
         } else if let Some(login) = self.login.as_ref() {
             let viewport = self.shell.viewport();
@@ -7503,4 +7650,66 @@ fn sync_npc_dialog_panels_inner(
         input_view.as_ref(),
         |hash| sprite_exists_in_pak(pak_source, hash),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jx2_ui::widgets::MemoryClipboard;
+    use jx2_ui::{parse_layout, LayoutLoader};
+
+    #[test]
+    fn chat_input_helpers_blur_edits_on_other_screens() {
+        let other_hash = 0x4A58_9999;
+        let other_doc = parse_layout(
+            b"[Main]\n._WndType=WndWindow\nLeft=10\nTop=10\nWidth=200\nHeight=100\n\
+              [OtherEdit]\n._WndType=WndEdit\n._Parent=Main\nLeft=10\nTop=10\nWidth=150\nHeight=20\n",
+            other_hash,
+        );
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![other_doc, chat::chat_panel_layout()]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(other_hash));
+        assert!(shell.open(chat::CHAT_PANEL_HASH));
+
+        let other_edit = shell
+            .screens()
+            .iter()
+            .find(|s| s.hash == other_hash)
+            .and_then(|s| s.tree.find("OtherEdit"))
+            .expect("OtherEdit");
+
+        // Focus other screen's edit, then prefill_chat_input must blur it.
+        assert!(shell.screens_mut()[0].focus_edit(other_edit, 10));
+        assert!(prefill_chat_input(&mut shell, None, 20, "/Alice "));
+        assert_eq!(shell.screens()[0].edits().focused(), None);
+        assert_eq!(
+            shell
+                .screens()
+                .iter()
+                .filter(|s| s.edits().focused().is_some())
+                .count(),
+            1
+        );
+
+        // Re-focus other screen's edit, then append_chat_input_link must blur it.
+        assert!(shell.screens_mut()[0].focus_edit(other_edit, 30));
+        assert!(append_chat_input_link(
+            &mut shell,
+            None,
+            40,
+            "<item=0,0,1>[Sword]</item>",
+        ));
+        assert_eq!(shell.screens()[0].edits().focused(), None);
+        assert_eq!(
+            shell
+                .screens()
+                .iter()
+                .filter(|s| s.edits().focused().is_some())
+                .count(),
+            1
+        );
+    }
 }

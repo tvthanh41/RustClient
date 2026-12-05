@@ -522,6 +522,43 @@ impl GameSession {
         self.items.as_ref().map(|items| &items.catalog)
     }
 
+    /// Formats a template-only item preview tooltip `(title, lines)` for chat `<item=g,d,p>` links.
+    #[must_use]
+    pub fn format_item_template_tooltip(
+        &self,
+        genre: u16,
+        detail: u16,
+        particular: u16,
+    ) -> Option<(String, Vec<String>)> {
+        let key = ItemKey {
+            genre: u8::try_from(genre).ok()?,
+            detail: u8::try_from(detail).ok()?,
+            particular,
+        };
+        let tpl = self.items.as_ref()?.catalog.get(key)?;
+        let mut lines = Vec::new();
+        lines.push(format!("Template: {genre},{detail},{particular}"));
+        if let Some(level) = tpl.required_level().filter(|&lvl| lvl > 0) {
+            lines.push(format!("Required Level: {level}"));
+        }
+        if let Some((min, max)) = tpl.outer_damage().filter(|&(a, b)| a != 0 || b != 0) {
+            lines.push(format!("Outer Attack: {min} - {max}"));
+        }
+        if let Some((min, max)) = tpl.inner_damage().filter(|&(a, b)| a != 0 || b != 0) {
+            lines.push(format!("Inner Attack: {min} - {max}"));
+        }
+        if let Some(durability) = tpl.durability().filter(|&d| d > 0) {
+            lines.push(format!("Durability: {durability}/{durability}"));
+        }
+        if let Some(weight) = tpl.weight().filter(|&w| w > 0) {
+            lines.push(format!("Weight: {weight}"));
+        }
+        if let Some(price) = tpl.price().filter(|&p| p > 0) {
+            lines.push(format!("Price: {price}"));
+        }
+        Some((tpl.name().to_owned(), lines))
+    }
+
     /// Returns a read-only equipment view over the configured inventory and slots.
     #[must_use]
     pub fn equipment_view(&self) -> Option<jx2_item::EquipmentView<'_, '_>> {

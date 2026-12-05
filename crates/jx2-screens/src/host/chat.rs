@@ -4,10 +4,16 @@ use std::sync::Arc;
 use crate::minimap::{
     hide_widget, reparent_unlinked_to_root, set_widget_button, strip_missing_sprites,
 };
+use jx2_app::NewsMarqueeView;
 use jx2_social::{
-    ChatChannelInfo, ChatMessageSource, ChatPanelView, ChatSendError, DeliveredChatMessage,
+    parse_chat_rich_spans, ChatChannelInfo, ChatChannelKind, ChatMessageSource, ChatPanelView,
+    ChatRichSpan, ChatSendError, ChatTabFilter, DeliveredChatMessage, GM_CHANNEL_ID,
+    TONG_CHANNEL_ID,
 };
 use jx2_ui::render::append_solid_box;
+use jx2_ui::widgets::tooltip::{
+    measure_tooltip_size, place_tooltip, TOOLTIP_PADDING_X, TOOLTIP_PADDING_Y,
+};
 use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{
     parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RawValue, RectI,
@@ -33,7 +39,19 @@ pub(crate) const SCRIPT_CHAT_TOGGLE_F5: &str = "ChatToggleF5()";
 pub(crate) const SCRIPT_CHAT_TOGGLE_F11: &str = "ChatToggleF11()";
 pub(crate) const SCRIPT_CHAT_OPEN_SYSTEM_MENU: &str = "ChatOpenSystemMenu()";
 
+pub const NEWS_MARQUEE_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 6);
+pub const ITEM_LINK_TOOLTIP_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 7);
+
 const LEGACY_TAB_BUTTON_SPR_HASH: u32 = 0xbd14_e7de;
+const FILTER_TAB_Y_ABOVE: i32 = 20;
+const FILTER_TAB_HEIGHT: i32 = 18;
+const FILTER_TAB_GAP: i32 = 3;
+const ITEM_LINK_COLOR: [u8; 3] = [255, 215, 64];
+const NEWS_MARQUEE_WIDTH: i32 = 400;
+const NEWS_MARQUEE_HEIGHT: i32 = 16;
+const NEWS_MARQUEE_TOP: i32 = 38;
+const NEWS_MARQUEE_COLOR: [u8; 3] = [166, 255, 202];
+const NEWS_MARQUEE_SHADOW: [u8; 3] = [0, 0, 0];
 
 pub(crate) const fn is_chat_panel_hash(hash: u32) -> bool {
     matches!(hash, CHAT_PANEL_HASH | LEGACY_CHAT_PANEL_HASH)
@@ -82,7 +100,7 @@ Width=272\n\
 Height=20\n\
 Font=12\n\
 Color=255,255,255\n\
-MaxLen=128\n\
+MaxLen=255\n\
 $Text=\n";
 
 /// Builds the layout document for the persistent world chat panel.
@@ -173,7 +191,7 @@ pub(crate) fn bind_legacy_chat_widgets(
             w.flags.remove(WidgetFlags::DUMMY);
             w.props.insert("Font", RawValue::text("12"));
             w.props.insert("Color", RawValue::text("255,255,255"));
-            w.props.insert("MaxLen", RawValue::text("128"));
+            w.props.insert("MaxLen", RawValue::text("255"));
         }
         screen.clear_edit(id);
     }
@@ -236,14 +254,16 @@ pub(crate) fn bind_legacy_chat_widgets(
     strip_missing_sprites(screen, sprite_exists);
 }
 
-/// UI-local state for the chat panel (active channel selection, scrollback, recall ring, error banner).
+/// UI-local state for the chat panel (active channel, filter tab, scrollback, recall ring, error banner, item-link tooltip).
 #[derive(Debug, Default)]
 pub(crate) struct ChatUiState {
     pub active_channel_id: Option<u32>,
+    pub active_tab: ChatTabFilter,
     pub scroll_offset: usize,
     pub recall: VecDeque<String>,
     pub recall_cursor: Option<usize>,
     pub status_banner: Option<String>,
+    pub active_item_link_tooltip: Option<(PointI, String, Vec<String>)>,
 }
 
 impl ChatUiState {
@@ -332,9 +352,10 @@ impl ChatUiState {
             ChatSendError::MessageTooLong { max_bytes } => {
                 format!("SEND FAILED: MESSAGE TOO LONG (MAX {max_bytes}B)")
             }
-            ChatSendError::RateLimited { retry_after_ms } => {
-                format!("SEND FAILED: RATE LIMITED ({retry_after_ms}MS)")
-            }
+            ChatSendError::RateLimited { retry_after_ms } => format!(
+                "Không thể gửi tin liên tục, hãy đợi {} giây thử lại",
+                retry_after_ms.div_ceil(1_000).max(1)
+            ),
             ChatSendError::SelfWhisper => "SEND FAILED: CANNOT WHISPER SELF".to_string(),
             ChatSendError::InvalidTarget => "SEND FAILED: INVALID TARGET".to_string(),
             ChatSendError::GmPrefixRequired => "SEND FAILED: GM REQUIRES ? OR [GM]".to_string(),
@@ -437,9 +458,100 @@ fn push_text(
     part.stats.texts += 1;
 }
 
-fn format_message_line(view: &ChatPanelView, msg: &DeliveredChatMessage) -> (String, [u8; 3]) {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ChatLogHit {
+    ItemLink {
+        genre: u16,
+        detail: u16,
+        particular: u16,
+    },
+    Sender(String),
+}
+
+struct FilterTabRect {
+    tab: ChatTabFilter,
+    label: &'static str,
+    rect: RectI,
+    scissor: RectI,
+}
+
+fn filter_tab_rects(
+    is_legacy: bool,
+    root: RectI,
+    viewport: (i32, i32),
+    metrics: &dyn TextMetrics,
+) -> Vec<FilterTabRect> {
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let mut x = if is_legacy { root.x + 14 } else { root.x + 4 };
+    let y = root.y - FILTER_TAB_Y_ABOVE;
+    let mut tabs = Vec::with_capacity(ChatTabFilter::ALL.len());
+    for tab in ChatTabFilter::ALL {
+        let label = tab.label();
+        let width = (metrics.advance(label, 12) + 8).clamp(34, 84);
+        let rect = RectI::new(x, y, width, FILTER_TAB_HEIGHT);
+        let scissor = rect.intersect(&viewport_rect);
+        if !scissor.is_empty() {
+            tabs.push(FilterTabRect {
+                tab,
+                label,
+                rect,
+                scissor,
+            });
+        }
+        x += width + FILTER_TAB_GAP;
+    }
+    tabs
+}
+
+fn chat_log_bounds(is_legacy: bool, root: RectI) -> (i32, i32, i32) {
+    if is_legacy {
+        (root.x + 24, root.y + 4, 272)
+    } else {
+        (root.x + 8, root.y + LOG_Y_OFFSET, root.width - 16)
+    }
+}
+
+pub(crate) fn filtered_message_count(view: &ChatPanelView, active_tab: ChatTabFilter) -> usize {
+    view.messages
+        .iter()
+        .filter(|msg| active_tab.matches(msg, &view.channels))
+        .count()
+}
+
+fn visible_filtered_messages<'a>(
+    view: &'a ChatPanelView,
+    active_tab: ChatTabFilter,
+    scroll_offset: usize,
+    has_banner: bool,
+) -> Vec<&'a DeliveredChatMessage> {
+    let filtered: Vec<&'a DeliveredChatMessage> = view
+        .messages
+        .iter()
+        .filter(|msg| active_tab.matches(msg, &view.channels))
+        .collect();
+    let visible_limit = visible_line_limit(has_banner);
+    let total = filtered.len();
+    let max_scroll = total.saturating_sub(visible_limit);
+    let clamped_scroll = scroll_offset.min(max_scroll);
+    let end = total.saturating_sub(clamped_scroll);
+    let start = end.saturating_sub(visible_limit);
+    filtered[start..end].to_vec()
+}
+
+fn message_sender(msg: &DeliveredChatMessage) -> Option<&str> {
     match &msg.source {
-        ChatMessageSource::System => (format!("[SYSTEM] {}", msg.text), [255, 224, 128]),
+        ChatMessageSource::Channel { sender, .. } if !sender.is_empty() => Some(sender.as_str()),
+        ChatMessageSource::Whisper { source, .. } if !source.is_empty() => Some(source.as_str()),
+        _ => None,
+    }
+}
+
+fn format_message_prefix_and_color(
+    view: &ChatPanelView,
+    msg: &DeliveredChatMessage,
+) -> (String, [u8; 3]) {
+    match &msg.source {
+        ChatMessageSource::System => ("[SYSTEM] ".to_string(), [255, 224, 128]),
         ChatMessageSource::Whisper {
             source,
             sender,
@@ -447,40 +559,144 @@ fn format_message_line(view: &ChatPanelView, msg: &DeliveredChatMessage) -> (Str
         } => {
             let color = if *status == 2 {
                 [220, 120, 120]
+            } else if sender.is_empty() || sender != source {
+                [255, 226, 168]
             } else {
-                [255, 168, 232]
+                [252, 151, 255]
             };
-            let line = if sender.is_empty() {
-                format!("[TO {source}] {}", msg.text)
+            let prefix = if sender.is_empty() {
+                format!("[TO {source}] ")
             } else {
-                format!("[WHISPER {source}] {sender}: {}", msg.text)
+                format!("[WHISPER {source}] {sender}: ")
             };
-            (line, color)
+            (prefix, color)
         }
         ChatMessageSource::Channel {
             channel_id,
             sender,
             succeeded,
         } => {
-            let channel_name = view
-                .channels
-                .iter()
-                .find(|c| c.channel_id == *channel_id)
+            let channel = view.channels.iter().find(|c| c.channel_id == *channel_id);
+            let channel_name = channel
                 .map(|c| c.name.as_str())
-                .unwrap_or("CH");
-            let color = if *succeeded {
-                [236, 240, 244]
-            } else {
+                .unwrap_or(match *channel_id {
+                    TONG_CHANNEL_ID => "Bang hội",
+                    GM_CHANNEL_ID => "GM",
+                    _ => "CH",
+                });
+            let color = if !*succeeded {
                 [220, 120, 120]
-            };
-            let line = if sender.is_empty() {
-                format!("[{channel_name}] {}", msg.text)
             } else {
-                format!("[{channel_name}] {sender}: {}", msg.text)
+                let kind = channel.map(|c| c.kind).unwrap_or(match *channel_id {
+                    TONG_CHANNEL_ID => ChatChannelKind::Tong,
+                    GM_CHANNEL_ID => ChatChannelKind::Gm,
+                    _ => ChatChannelKind::Other,
+                });
+                kind.rgb_color()
             };
-            (line, color)
+            let prefix = if sender.is_empty() {
+                format!("[{channel_name}] ")
+            } else {
+                format!("[{channel_name}] {sender}: ")
+            };
+            (prefix, color)
         }
     }
+}
+
+struct MessageSegment {
+    text: String,
+    color: [u8; 3],
+    rect: RectI,
+    link: Option<(u16, u16, u16)>,
+}
+
+fn layout_message_segments(
+    view: &ChatPanelView,
+    msg: &DeliveredChatMessage,
+    row_rect: RectI,
+    metrics: &dyn TextMetrics,
+) -> (bool, Vec<MessageSegment>) {
+    let (prefix, base_color) = format_message_prefix_and_color(view, msg);
+    let spans = parse_chat_rich_spans(&msg.text);
+    let has_item_link = spans
+        .iter()
+        .any(|span| matches!(span, ChatRichSpan::ItemLink { .. }));
+
+    if !has_item_link {
+        let full = format!("{prefix}{}", msg.text);
+        return (
+            false,
+            vec![MessageSegment {
+                text: full,
+                color: base_color,
+                rect: row_rect,
+                link: None,
+            }],
+        );
+    }
+
+    struct RawSegment {
+        text: String,
+        color: [u8; 3],
+        link: Option<(u16, u16, u16)>,
+    }
+
+    let mut raw_segments: Vec<RawSegment> = Vec::with_capacity(spans.len() + 1);
+    raw_segments.push(RawSegment {
+        text: prefix,
+        color: base_color,
+        link: None,
+    });
+    for span in spans {
+        match span {
+            ChatRichSpan::Text(t) => raw_segments.push(RawSegment {
+                text: t,
+                color: base_color,
+                link: None,
+            }),
+            ChatRichSpan::ItemLink {
+                genre,
+                detail,
+                particular,
+                label,
+            } => {
+                let display = if label.starts_with('[') && label.ends_with(']') {
+                    label
+                } else {
+                    format!("[{label}]")
+                };
+                raw_segments.push(RawSegment {
+                    text: display,
+                    color: ITEM_LINK_COLOR,
+                    link: Some((genre, detail, particular)),
+                });
+            }
+        }
+    }
+
+    let row_right = row_rect.x + row_rect.width;
+    let mut x = row_rect.x;
+    let mut out = Vec::with_capacity(raw_segments.len());
+    for RawSegment { text, color, link } in raw_segments {
+        if text.is_empty() {
+            continue;
+        }
+        let remaining = row_right - x;
+        if remaining <= 0 {
+            break;
+        }
+        let advance = metrics.advance(&text, 12).max(1);
+        let seg_rect = RectI::new(x, row_rect.y, advance.min(remaining), row_rect.height);
+        out.push(MessageSegment {
+            text,
+            color,
+            rect: seg_rect,
+            link,
+        });
+        x += advance;
+    }
+    (true, out)
 }
 
 /// Draws the chat panel backdrop, input frame, channel tabs, delivered log, selector chip, and error banner.
@@ -572,6 +788,24 @@ pub(crate) fn draw_chat_overlay(
     part.items.splice(0..0, bg.items);
     part.stats.quads += bg.stats.quads;
 
+    for ftab in filter_tab_rects(is_legacy, root.absolute, viewport, metrics) {
+        let is_active = ui.active_tab == ftab.tab;
+        let (fill, border, text_color) = if is_active {
+            ([56, 72, 98, 235], [140, 168, 210, 255], [255, 255, 255])
+        } else {
+            ([24, 30, 42, 220], [82, 92, 112, 255], [200, 208, 220])
+        };
+        append_solid_box(part, screen.root, ftab.rect, fill, border, ftab.scissor);
+        push_text(
+            part,
+            screen.root,
+            Arc::from(ftab.label),
+            text_color,
+            ftab.rect,
+            ftab.scissor,
+        );
+    }
+
     let active_id = ui.resolved_channel(view).map(|c| c.channel_id);
     for tab in channel_tab_rects(is_legacy, root.absolute, viewport, view, metrics) {
         let is_active = active_id == Some(tab.channel.channel_id);
@@ -609,42 +843,39 @@ pub(crate) fn draw_chat_overlay(
         );
     }
 
-    let visible_limit = visible_line_limit(ui.status_banner.is_some());
-    let total = view.messages.len();
-    let max_scroll = total.saturating_sub(visible_limit);
-    let clamped_scroll = ui.scroll_offset.min(max_scroll);
-    let end = total.saturating_sub(clamped_scroll);
-    let start = end.saturating_sub(visible_limit);
-
-    let (log_x, log_y, log_w) = if is_legacy {
-        (root.absolute.x + 24, root.absolute.y + 4, 272)
-    } else {
-        (
-            root.absolute.x + 8,
-            root.absolute.y + LOG_Y_OFFSET,
-            root.absolute.width - 16,
-        )
-    };
-    for (row_idx, msg) in view.messages[start..end].iter().enumerate() {
-        let rect = RectI::new(
+    let visible_messages = visible_filtered_messages(
+        view,
+        ui.active_tab,
+        ui.scroll_offset,
+        ui.status_banner.is_some(),
+    );
+    let (log_x, log_y, log_w) = chat_log_bounds(is_legacy, root.absolute);
+    for (row_idx, msg) in visible_messages.iter().enumerate() {
+        let row_rect = RectI::new(
             log_x,
             log_y + (row_idx as i32) * LINE_HEIGHT,
             log_w,
             LINE_HEIGHT,
         );
-        let scissor = rect.intersect(&panel_clip);
-        if scissor.is_empty() {
+        let row_clip = row_rect.intersect(&panel_clip);
+        if row_clip.is_empty() {
             continue;
         }
-        let (line, color) = format_message_line(view, msg);
-        push_text(
-            part,
-            screen.root,
-            Arc::from(line.as_str()),
-            color,
-            rect,
-            scissor,
-        );
+        let (_, segments) = layout_message_segments(view, msg, row_rect, metrics);
+        for seg in segments {
+            let scissor = seg.rect.intersect(&row_clip);
+            if scissor.is_empty() {
+                continue;
+            }
+            push_text(
+                part,
+                screen.root,
+                Arc::from(seg.text.as_str()),
+                seg.color,
+                seg.rect,
+                scissor,
+            );
+        }
     }
 
     if let Some(banner) = ui.status_banner.as_deref() {
@@ -886,10 +1117,188 @@ fn apply_scroll_delta(
     true
 }
 
+/// Returns `Some(tab)` when `cursor` hits one of the 5 filter-tab chips above the top-most unblocked chat panel.
+pub(crate) fn hit_filter_tab(
+    shell: &DawnUiShell,
+    cursor: PointI,
+    metrics: &dyn TextMetrics,
+) -> Option<ChatTabFilter> {
+    let screen = unblocked_chat_screen(shell, cursor)?;
+    let root = screen.tree.widget(screen.root)?;
+    filter_tab_rects(
+        screen.hash == LEGACY_CHAT_PANEL_HASH,
+        root.absolute,
+        shell.viewport(),
+        metrics,
+    )
+    .into_iter()
+    .find(|tab| tab.scissor.contains(cursor))
+    .map(|tab| tab.tab)
+}
+
+/// Hit-tests visible chat rows for `<item=g,d,p>` link spans first, falling back to non-empty row sender.
+pub(crate) fn hit_chat_message_interaction(
+    shell: &DawnUiShell,
+    view: &ChatPanelView,
+    active_tab: ChatTabFilter,
+    scroll_offset: usize,
+    has_banner: bool,
+    cursor: PointI,
+    metrics: &dyn TextMetrics,
+) -> Option<ChatLogHit> {
+    let screen = unblocked_chat_screen(shell, cursor)?;
+    let root = screen.tree.widget(screen.root)?;
+    let viewport = shell.viewport();
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let panel_clip = root
+        .absolute
+        .intersect(&root.clip)
+        .intersect(&viewport_rect);
+    if !panel_clip.contains(cursor) {
+        return None;
+    }
+
+    let is_legacy = screen.hash == LEGACY_CHAT_PANEL_HASH;
+    let (log_x, log_y, log_w) = chat_log_bounds(is_legacy, root.absolute);
+    let visible = visible_filtered_messages(view, active_tab, scroll_offset, has_banner);
+    for (row_idx, msg) in visible.iter().enumerate() {
+        let row_rect = RectI::new(
+            log_x,
+            log_y + (row_idx as i32) * LINE_HEIGHT,
+            log_w,
+            LINE_HEIGHT,
+        );
+        let row_clip = row_rect.intersect(&panel_clip);
+        if !row_clip.contains(cursor) {
+            continue;
+        }
+        let (_, segments) = layout_message_segments(view, msg, row_rect, metrics);
+        for seg in segments {
+            if let Some((genre, detail, particular)) = seg.link {
+                if seg.rect.intersect(&row_clip).contains(cursor) {
+                    return Some(ChatLogHit::ItemLink {
+                        genre,
+                        detail,
+                        particular,
+                    });
+                }
+            }
+        }
+        return message_sender(msg).map(|sender| ChatLogHit::Sender(sender.to_owned()));
+    }
+    None
+}
+
+/// Draws the top-of-screen `KUiNewsMessage` system marquee (`400x16` centered, `Top = 38`).
+pub(crate) fn draw_news_marquee(part: &mut DrawList, viewport: (i32, i32), news: &NewsMarqueeView) {
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let width = NEWS_MARQUEE_WIDTH.min(viewport_rect.width);
+    let left = ((viewport_rect.width - width) / 2).max(0);
+    let rect = RectI::new(left, NEWS_MARQUEE_TOP, width, NEWS_MARQUEE_HEIGHT);
+    let scissor = rect.intersect(&viewport_rect);
+    if scissor.is_empty() {
+        return;
+    }
+    append_solid_box(
+        part,
+        NEWS_MARQUEE_DRAW_TAG,
+        rect,
+        [0, 0, 0, 128],
+        [64, 96, 76, 180],
+        scissor,
+    );
+    let text_rect = if news.text.chars().count() > 50 {
+        let shift = (news.scroll_char_offset as i32).saturating_mul(4);
+        RectI::new(rect.x + 4 - shift, rect.y, rect.width + shift, rect.height)
+    } else {
+        rect
+    };
+    let h_align = if news.text.chars().count() > 50 { 0 } else { 1 };
+    part.items.push(DrawItem::Text(UiTextCmd {
+        widget: NEWS_MARQUEE_DRAW_TAG,
+        text: Arc::from(news.text.as_str()),
+        font: 14,
+        color: NEWS_MARQUEE_COLOR,
+        border: Some(NEWS_MARQUEE_SHADOW),
+        rect: text_rect,
+        h_align,
+        v_align: 1,
+        multiline: false,
+        row_space: 0,
+        scissor,
+    }));
+    part.stats.texts += 1;
+}
+
+/// Draws the clicked `<item=g,d,p>` template preview tooltip anchored near `anchor`.
+pub(crate) fn draw_item_link_tooltip(
+    part: &mut DrawList,
+    viewport: (i32, i32),
+    anchor: PointI,
+    title: &str,
+    lines: &[String],
+    metrics: &dyn TextMetrics,
+) {
+    const TOOLTIP_FONT: u16 = 12;
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let mut all_lines = Vec::with_capacity(lines.len() + 1);
+    all_lines.push(title);
+    for line in lines {
+        all_lines.push(line.as_str());
+    }
+    let joined = all_lines.join("\n");
+    let raw_size = measure_tooltip_size(&joined, TOOLTIP_FONT, metrics);
+    let clamped_size = (
+        raw_size.0.min(viewport_rect.width).max(1),
+        raw_size.1.min(viewport_rect.height).max(1),
+    );
+    let rect = place_tooltip(anchor, clamped_size, viewport_rect);
+    let scissor = rect.intersect(&viewport_rect);
+    if scissor.is_empty() {
+        return;
+    }
+    append_solid_box(
+        part,
+        ITEM_LINK_TOOLTIP_DRAW_TAG,
+        rect,
+        [18, 20, 28, 235],
+        [180, 156, 72, 255],
+        scissor,
+    );
+    let line_height = i32::from(TOOLTIP_FONT);
+    let text_w = (rect.width - TOOLTIP_PADDING_X * 2).max(0);
+    for (row_idx, text) in all_lines.iter().enumerate() {
+        let row_rect = RectI::new(
+            rect.x + TOOLTIP_PADDING_X,
+            rect.y + TOOLTIP_PADDING_Y + (row_idx as i32) * line_height,
+            text_w,
+            line_height,
+        );
+        let row_clip = row_rect.intersect(&scissor);
+        if row_clip.is_empty() {
+            continue;
+        }
+        let color = if row_idx == 0 {
+            ITEM_LINK_COLOR
+        } else {
+            [230, 234, 240]
+        };
+        push_text(
+            part,
+            ITEM_LINK_TOOLTIP_DRAW_TAG,
+            Arc::from(*text),
+            color,
+            row_rect,
+            row_clip,
+        );
+    }
+}
+
 /// Applies mouse-wheel scrollback when the chat panel is the top hit-tested unblocked target.
 pub(crate) fn handle_chat_scroll(
     shell: &DawnUiShell,
     view: &ChatPanelView,
+    active_tab: ChatTabFilter,
     cursor: PointI,
     delta_y: f32,
     scroll_offset: &mut usize,
@@ -898,7 +1307,8 @@ pub(crate) fn handle_chat_scroll(
     if !is_chat_scroll_target(shell, cursor) {
         return false;
     }
-    apply_scroll_delta(scroll_offset, view.messages.len(), delta_y, has_banner)
+    let total = filtered_message_count(view, active_tab);
+    apply_scroll_delta(scroll_offset, total, delta_y, has_banner)
 }
 
 #[cfg(test)]
@@ -958,5 +1368,60 @@ mod tests {
         let drawn: Vec<&str> = draw.texts().map(|t| t.text.as_ref()).collect();
         assert!(drawn.iter().any(|t| t.contains("msg-0")));
         assert!(!drawn.iter().any(|t| t.contains("msg-5")));
+    }
+
+    #[test]
+    fn message_sender_uses_peer_source_for_outgoing_whisper() {
+        let outgoing = DeliveredChatMessage {
+            seq: 1,
+            source: ChatMessageSource::Whisper {
+                source: "Alice".to_string(),
+                sender: "LocalHero".to_string(),
+                status: 0,
+            },
+            text: "hi".to_string(),
+        };
+        assert_eq!(message_sender(&outgoing), Some("Alice"));
+
+        let outgoing_empty_local = DeliveredChatMessage {
+            seq: 2,
+            source: ChatMessageSource::Whisper {
+                source: "Bob".to_string(),
+                sender: String::new(),
+                status: 0,
+            },
+            text: "hey".to_string(),
+        };
+        assert_eq!(message_sender(&outgoing_empty_local), Some("Bob"));
+    }
+
+    #[test]
+    fn format_message_prefix_and_color_falls_back_for_tong_and_gm_channels() {
+        let view = ChatPanelView::default();
+        let tong_msg = DeliveredChatMessage {
+            seq: 1,
+            source: ChatMessageSource::Channel {
+                channel_id: TONG_CHANNEL_ID,
+                sender: "Chief".to_string(),
+                succeeded: true,
+            },
+            text: "rally".to_string(),
+        };
+        let (tong_prefix, tong_color) = format_message_prefix_and_color(&view, &tong_msg);
+        assert_eq!(tong_prefix, "[Bang hội] Chief: ");
+        assert_eq!(tong_color, ChatChannelKind::Tong.rgb_color());
+
+        let gm_msg = DeliveredChatMessage {
+            seq: 2,
+            source: ChatMessageSource::Channel {
+                channel_id: GM_CHANNEL_ID,
+                sender: "Admin".to_string(),
+                succeeded: true,
+            },
+            text: "notice".to_string(),
+        };
+        let (gm_prefix, gm_color) = format_message_prefix_and_color(&view, &gm_msg);
+        assert_eq!(gm_prefix, "[GM] Admin: ");
+        assert_eq!(gm_color, ChatChannelKind::Gm.rgb_color());
     }
 }
