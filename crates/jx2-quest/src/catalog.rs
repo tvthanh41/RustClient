@@ -1,0 +1,829 @@
+use std::collections::BTreeMap;
+
+use jx2_data::{load_tab_bytes_from_vfs, tcvn3_to_utf8, DataError, TabDocument};
+use jx2_vfs::Vfs;
+
+use crate::view::QuestActionPoint;
+
+// See docs/evidence/quest-markers-and-crossmap-seam.md §1 and Addendum (2026-12-04).
+pub const MAIN_EVENT_DESC_PATH: &str = r"\ui\Common\task\MainEventDesc.txt";
+pub const SUB_EVENT_DESC_PATH: &str = r"\ui\Common\task\SubEventDesc.txt";
+pub const F11_LEFT_PATH: &str = r"\ui\Common\task\F11_left.txt";
+pub const F11_RIGHT_PATH: &str = r"\ui\Common\task\F11_right.txt";
+pub const GTASK_MAIN_PATH: &str = r"\settings\gtask\gtask_main.txt";
+pub const GTASK_DIALOG_PATH: &str = r"\settings\gtask\gtask_dialog.txt";
+pub const GTASK_CONDITION_PATH: &str = r"\settings\gtask\gtask_condition.txt";
+pub const GTASK_PRIZE_PATH: &str = r"\settings\gtask\gtask_prize.txt";
+pub const TASKID_STATUS_PATH: &str = r"\settings\player\taskid_status.txt";
+pub const TASK_INFO_PATH: &str = r"\settings\task\task_info.txt";
+
+#[derive(Debug, thiserror::Error)]
+pub enum QuestCatalogError {
+    #[error("cannot load quest catalog table {path}: {source}")]
+    Table {
+        path: &'static str,
+        #[source]
+        source: DataError,
+    },
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MainEventDef {
+    pub title: String,
+    pub finish_step: i32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SubEventEntry {
+    pub sub_task_id: u32,
+    pub event_id: u16,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct F11CategoryNode {
+    pub id: u32,
+    pub name: String,
+    pub mother_id: u32,
+    pub children: String,
+    pub value: String,
+    pub remark: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct F11TaskDetail {
+    pub task_id: u16,
+    pub mother_id: u32,
+    pub target: String,
+    pub description: String,
+    pub prize_id: String,
+    pub level: i32,
+    pub top: i32,
+    pub value2: String,
+    pub remark: String,
+    pub action_points: Vec<QuestActionPoint>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GTaskMainEntry {
+    pub task_id: u16,
+    pub name: String,
+    pub task_flag: i32,
+    pub from_npc: String,
+    pub to_npc: String,
+    pub ex_conditions: Vec<u32>,
+    pub finish_conditions: Vec<u32>,
+    pub task_actions: Vec<u32>,
+    pub task_prizes: Vec<u32>,
+    pub can_cancel: bool,
+    pub skip_task: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GTaskDialogEntry {
+    pub task_id: u16,
+    pub get_talk: Vec<String>,
+    pub finish_talk: Vec<String>,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GTaskConditionEntry {
+    pub condition_id: u32,
+    pub kind: String,
+    pub values: [String; 6],
+    pub remark: String,
+}
+
+impl GTaskConditionEntry {
+    #[must_use]
+    pub fn summary(&self) -> String {
+        if !self.values[5].is_empty() {
+            return self.values[5].clone();
+        }
+        match self.kind.as_str() {
+            "Item" => {
+                if !self.values[4].is_empty() {
+                    if !self.values[3].is_empty() {
+                        return format!("{} x{}", self.values[4], self.values[3]);
+                    }
+                    return self.values[4].clone();
+                }
+            }
+            "Lv" if !self.values[0].is_empty() => {
+                return format!("Lv >= {}", self.values[0]);
+            }
+            "Money" if !self.values[0].is_empty() => {
+                return format!("Money >= {}", self.values[0]);
+            }
+            "Killer" if !self.values[0].is_empty() => {
+                if !self.values[1].is_empty() {
+                    return format!("{} x{}", self.values[0], self.values[1]);
+                }
+                return self.values[0].clone();
+            }
+            _ => {}
+        }
+        let non_empty: Vec<&str> = self
+            .values
+            .iter()
+            .map(String::as_str)
+            .filter(|s| !s.is_empty())
+            .collect();
+        if non_empty.is_empty() {
+            self.kind.clone()
+        } else {
+            format!("{}: {}", self.kind, non_empty.join(", "))
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GTaskPrizeEntry {
+    pub prize_id: u32,
+    pub kind: String,
+    pub values: [String; 6],
+    pub remark: String,
+}
+
+impl GTaskPrizeEntry {
+    #[must_use]
+    pub fn summary(&self) -> String {
+        match self.kind.as_str() {
+            "Exp" if !self.values[0].is_empty() => format!("Exp {}", self.values[0]),
+            "Money" if !self.values[0].is_empty() => format!("Money {}", self.values[0]),
+            "Item" => {
+                if !self.values[1].is_empty() {
+                    self.values[1].clone()
+                } else if !self.values[0].is_empty() {
+                    format!("Item {}", self.values[0])
+                } else {
+                    self.kind.clone()
+                }
+            }
+            _ => {
+                let non_empty: Vec<&str> = self
+                    .values
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if non_empty.is_empty() {
+                    self.kind.clone()
+                } else {
+                    format!("{}: {}", self.kind, non_empty.join(", "))
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskIdStatusEntry {
+    pub task_id: u16,
+    pub recycle_version: i32,
+    pub access_code: i32,
+    pub client_modify: i32,
+    pub clear_flag: i32,
+    pub belong_system: String,
+    pub remark: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskInfoEntry {
+    pub index: u32,
+    pub level: i32,
+    pub task_id: u16,
+    pub task_value: i32,
+    pub task_info: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct QuestCatalog {
+    pub(crate) main_events: BTreeMap<u16, MainEventDef>,
+    main_event_descs: BTreeMap<u16, String>,
+    pub(crate) sub_events: BTreeMap<u32, SubEventEntry>,
+    f11_left: BTreeMap<u32, F11CategoryNode>,
+    f11_right: BTreeMap<u16, F11TaskDetail>,
+    gtask_main: BTreeMap<u16, GTaskMainEntry>,
+    gtask_dialog: BTreeMap<u16, GTaskDialogEntry>,
+    gtask_condition: BTreeMap<u32, GTaskConditionEntry>,
+    gtask_prize: BTreeMap<u32, GTaskPrizeEntry>,
+    task_id_status: BTreeMap<u16, TaskIdStatusEntry>,
+    task_infos: Vec<TaskInfoEntry>,
+}
+
+impl QuestCatalog {
+    pub fn from_vfs(vfs: &Vfs) -> Result<Self, QuestCatalogError> {
+        let mut catalog = Self::default();
+        if let Some(bytes) = load_optional_tab(vfs, MAIN_EVENT_DESC_PATH)? {
+            catalog.parse_main_event_desc_bytes(&bytes);
+        }
+        if let Some(bytes) = load_optional_tab(vfs, SUB_EVENT_DESC_PATH)? {
+            catalog.parse_sub_event_desc_bytes(&bytes);
+        }
+        if let Some(bytes) = load_optional_tab(vfs, F11_LEFT_PATH)? {
+            catalog.parse_f11_left_bytes(&bytes);
+        }
+        if let Some(bytes) = load_optional_tab(vfs, F11_RIGHT_PATH)? {
+            catalog.parse_f11_right_bytes(&bytes);
+        }
+        if let Some(bytes) = load_optional_tab(vfs, GTASK_MAIN_PATH)? {
+            catalog.parse_gtask_main_bytes(&bytes);
+        }
+        if let Some(bytes) = load_optional_tab(vfs, GTASK_DIALOG_PATH)? {
+            catalog.parse_gtask_dialog_bytes(&bytes);
+        }
+        if let Some(bytes) = load_optional_tab(vfs, GTASK_CONDITION_PATH)? {
+            catalog.parse_gtask_condition_bytes(&bytes);
+        }
+        if let Some(bytes) = load_optional_tab(vfs, GTASK_PRIZE_PATH)? {
+            catalog.parse_gtask_prize_bytes(&bytes);
+        }
+        if let Some(bytes) = load_optional_tab(vfs, TASKID_STATUS_PATH)? {
+            catalog.parse_taskid_status_bytes(&bytes);
+        }
+        if let Some(bytes) = load_optional_tab(vfs, TASK_INFO_PATH)? {
+            catalog.parse_task_info_bytes(&bytes);
+        }
+        Ok(catalog)
+    }
+
+    pub fn insert_main_event(&mut self, event_id: u16, def: MainEventDef) {
+        self.main_events.insert(event_id, def);
+    }
+
+    pub fn insert_main_event_desc(&mut self, event_id: u16, description: String) {
+        self.main_event_descs.insert(event_id, description);
+    }
+
+    pub fn insert_sub_event(&mut self, expanded_id: u32, title: String) {
+        self.sub_events.insert(
+            expanded_id,
+            SubEventEntry {
+                sub_task_id: expanded_id,
+                event_id: 0,
+                description: title,
+            },
+        );
+    }
+
+    pub fn parse_main_event_desc_bytes(&mut self, bytes: &[u8]) {
+        let Ok(doc) = parse_tcvn3_tab(bytes) else {
+            return;
+        };
+        for row in 0..doc.row_count() {
+            let Some(event_id) = doc
+                .get_int_by_name(row, "EventID")
+                .and_then(|v| u16::try_from(v).ok())
+            else {
+                continue;
+            };
+            let title = trimmed_cell(&doc, row, "EventName");
+            let desc = trimmed_cell(&doc, row, "EventDesc");
+            self.main_events
+                .entry(event_id)
+                .and_modify(|e| {
+                    if !title.is_empty() {
+                        e.title.clone_from(&title);
+                    }
+                })
+                .or_insert(MainEventDef {
+                    title,
+                    finish_step: 0,
+                });
+            if !desc.is_empty() {
+                self.main_event_descs.insert(event_id, desc);
+            }
+        }
+    }
+
+    pub fn parse_sub_event_desc_bytes(&mut self, bytes: &[u8]) {
+        let Ok(doc) = parse_tcvn3_tab(bytes) else {
+            return;
+        };
+        for row in 0..doc.row_count() {
+            let Some(sub_task_id) = doc
+                .get_int_by_name(row, "SubTask")
+                .and_then(|v| u32::try_from(v).ok())
+            else {
+                continue;
+            };
+            let event_id = doc
+                .get_int_by_name(row, "EventID")
+                .and_then(|v| u16::try_from(v).ok())
+                .unwrap_or(0);
+            let description = trimmed_cell(&doc, row, "TaskDesc");
+            self.sub_events.insert(
+                sub_task_id,
+                SubEventEntry {
+                    sub_task_id,
+                    event_id,
+                    description,
+                },
+            );
+        }
+    }
+
+    pub fn parse_f11_left_bytes(&mut self, bytes: &[u8]) {
+        let Ok(doc) = parse_tcvn3_tab(bytes) else {
+            return;
+        };
+        for row in 0..doc.row_count() {
+            let Some(id) = doc
+                .get_int_by_name(row, "ID")
+                .and_then(|v| u32::try_from(v).ok())
+            else {
+                continue;
+            };
+            let mother_id = doc
+                .get_int_by_name(row, "Mother")
+                .and_then(|v| u32::try_from(v).ok())
+                .unwrap_or(0);
+            self.f11_left.insert(
+                id,
+                F11CategoryNode {
+                    id,
+                    name: trimmed_cell(&doc, row, "Name"),
+                    mother_id,
+                    children: trimmed_cell(&doc, row, "Children"),
+                    value: trimmed_cell(&doc, row, "Value"),
+                    remark: trimmed_cell(&doc, row, "Remark"),
+                },
+            );
+        }
+    }
+
+    pub fn parse_f11_right_bytes(&mut self, bytes: &[u8]) {
+        let Ok(doc) = parse_tcvn3_tab(bytes) else {
+            return;
+        };
+        for row in 0..doc.row_count() {
+            let Some(task_id) = doc
+                .get_int_by_name(row, "Task_ID")
+                .and_then(|v| u16::try_from(v).ok())
+            else {
+                continue;
+            };
+            let target = trimmed_cell(&doc, row, "Task_Target");
+            let description = trimmed_cell(&doc, row, "Task_Describe");
+            let mut action_points = parse_action_points(&target);
+            if action_points.is_empty() {
+                action_points = parse_action_points(&description);
+            }
+            self.f11_right.insert(
+                task_id,
+                F11TaskDetail {
+                    task_id,
+                    mother_id: doc
+                        .get_int_by_name(row, "MotherID")
+                        .and_then(|v| u32::try_from(v).ok())
+                        .unwrap_or(0),
+                    target,
+                    description,
+                    prize_id: trimmed_cell(&doc, row, "Prize_ID"),
+                    level: doc.get_int_default(row, "Level", 0),
+                    top: doc.get_int_default(row, "Top", 0),
+                    value2: trimmed_cell(&doc, row, "Value2"),
+                    remark: trimmed_cell(&doc, row, "Remark"),
+                    action_points,
+                },
+            );
+        }
+    }
+
+    pub fn parse_gtask_main_bytes(&mut self, bytes: &[u8]) {
+        let Ok(doc) = parse_tcvn3_tab(bytes) else {
+            return;
+        };
+        for row in 0..doc.row_count() {
+            // Comment row 2 in shipped gtask_main.txt has non-numeric Task_ID and is skipped cleanly.
+            let Some(task_id) = doc
+                .get_int_by_name(row, "Task_ID")
+                .and_then(|v| u16::try_from(v).ok())
+            else {
+                continue;
+            };
+            let entry = GTaskMainEntry {
+                task_id,
+                name: trimmed_cell(&doc, row, "Task_Name"),
+                task_flag: doc.get_int_default(row, "Task_Flag", 0),
+                from_npc: trimmed_cell(&doc, row, "From_NPC"),
+                to_npc: trimmed_cell(&doc, row, "To_NPC"),
+                ex_conditions: parse_id_list(&trimmed_cell(&doc, row, "Ex_Condition")),
+                finish_conditions: parse_id_list(&trimmed_cell(&doc, row, "Finish_Condition")),
+                task_actions: parse_id_list(&trimmed_cell(&doc, row, "Task_Action")),
+                task_prizes: parse_id_list(&trimmed_cell(&doc, row, "Task_Prize")),
+                can_cancel: doc
+                    .get_int_by_name(row, "Cancel_Task")
+                    .is_some_and(|cost| cost >= 0),
+                skip_task: trimmed_cell(&doc, row, "Skip_Task"),
+            };
+            self.gtask_main.insert(task_id, entry);
+        }
+    }
+
+    pub fn parse_gtask_dialog_bytes(&mut self, bytes: &[u8]) {
+        let Ok(doc) = parse_tcvn3_tab(bytes) else {
+            return;
+        };
+        let dialog_cols: Vec<usize> = (0..doc.col_count())
+            .filter(|&c| {
+                doc.column_name(c)
+                    .is_some_and(|name| name.starts_with("dialog_") && name != "dialog_diff")
+            })
+            .collect();
+        for row in 0..doc.row_count() {
+            let Some(task_id) = doc
+                .get_int_by_name(row, "Task_ID")
+                .and_then(|v| u16::try_from(v).ok())
+            else {
+                continue;
+            };
+            let diff = trimmed_cell(&doc, row, "dialog_diff");
+            let desc_col = trimmed_cell(&doc, row, "Description");
+            let lines: Vec<String> = dialog_cols
+                .iter()
+                .filter_map(|&c| doc.get_str(row, c).map(str::trim))
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+                .collect();
+
+            let entry = self
+                .gtask_dialog
+                .entry(task_id)
+                .or_insert_with(|| GTaskDialogEntry {
+                    task_id,
+                    ..Default::default()
+                });
+            if !desc_col.is_empty() {
+                entry.description = desc_col;
+            }
+            if diff.eq_ignore_ascii_case("get_talk") {
+                entry.get_talk.extend(lines);
+            } else if diff.eq_ignore_ascii_case("finish_talk") {
+                entry.finish_talk.extend(lines);
+            } else if diff.eq_ignore_ascii_case("description") && !lines.is_empty() {
+                entry.description = lines.join("\n");
+            } else if entry.get_talk.is_empty() && !lines.is_empty() {
+                entry.get_talk.extend(lines);
+            }
+        }
+    }
+
+    pub fn parse_gtask_condition_bytes(&mut self, bytes: &[u8]) {
+        let Ok(doc) = parse_tcvn3_tab(bytes) else {
+            return;
+        };
+        for row in 0..doc.row_count() {
+            let Some(condition_id) = doc
+                .get_int_by_name(row, "Condition_ID")
+                .and_then(|v| u32::try_from(v).ok())
+            else {
+                continue;
+            };
+            self.gtask_condition.insert(
+                condition_id,
+                GTaskConditionEntry {
+                    condition_id,
+                    kind: trimmed_cell(&doc, row, "Type"),
+                    values: [
+                        trimmed_cell(&doc, row, "Value_1"),
+                        trimmed_cell(&doc, row, "Value_2"),
+                        trimmed_cell(&doc, row, "Value_3"),
+                        trimmed_cell(&doc, row, "Value_4"),
+                        trimmed_cell(&doc, row, "Value_5"),
+                        trimmed_cell(&doc, row, "Value_6"),
+                    ],
+                    remark: trimmed_cell(&doc, row, "Remark"),
+                },
+            );
+        }
+    }
+
+    pub fn parse_gtask_prize_bytes(&mut self, bytes: &[u8]) {
+        let Ok(doc) = parse_tcvn3_tab(bytes) else {
+            return;
+        };
+        for row in 0..doc.row_count() {
+            let Some(prize_id) = doc
+                .get_int_by_name(row, "Prize_ID")
+                .and_then(|v| u32::try_from(v).ok())
+            else {
+                continue;
+            };
+            self.gtask_prize.insert(
+                prize_id,
+                GTaskPrizeEntry {
+                    prize_id,
+                    kind: trimmed_cell(&doc, row, "Type"),
+                    values: [
+                        trimmed_cell(&doc, row, "Value_1"),
+                        trimmed_cell(&doc, row, "Value_2"),
+                        trimmed_cell(&doc, row, "Value_3"),
+                        trimmed_cell(&doc, row, "Value_4"),
+                        trimmed_cell(&doc, row, "Value_5"),
+                        trimmed_cell(&doc, row, "Value_6"),
+                    ],
+                    remark: trimmed_cell(&doc, row, "Remark"),
+                },
+            );
+        }
+    }
+
+    pub fn parse_taskid_status_bytes(&mut self, bytes: &[u8]) {
+        let Ok(doc) = parse_tcvn3_tab(bytes) else {
+            return;
+        };
+        for row in 0..doc.row_count() {
+            let Some(task_id) = doc
+                .get_int_by_name(row, "TaskId")
+                .and_then(|v| u16::try_from(v).ok())
+            else {
+                continue;
+            };
+            self.task_id_status.insert(
+                task_id,
+                TaskIdStatusEntry {
+                    task_id,
+                    recycle_version: doc.get_int_default(row, "RecycleVersion", 0),
+                    access_code: doc.get_int_default(row, "AccessCode", 0),
+                    client_modify: doc.get_int_default(row, "ClientModify", 0),
+                    clear_flag: doc.get_int_default(row, "ClearFlag", 0),
+                    belong_system: trimmed_cell(&doc, row, "_belong_system"),
+                    remark: trimmed_cell(&doc, row, "_remark"),
+                },
+            );
+        }
+    }
+
+    pub fn parse_task_info_bytes(&mut self, bytes: &[u8]) {
+        let Ok(doc) = parse_tcvn3_tab(bytes) else {
+            return;
+        };
+        for row in 0..doc.row_count() {
+            let Some(index) = doc
+                .get_int_by_name(row, "Index")
+                .and_then(|v| u32::try_from(v).ok())
+            else {
+                continue;
+            };
+            let Some(task_id) = doc
+                .get_int_by_name(row, "TaskID")
+                .and_then(|v| u16::try_from(v).ok())
+            else {
+                continue;
+            };
+            self.task_infos.push(TaskInfoEntry {
+                index,
+                level: doc.get_int_default(row, "Level", 0),
+                task_id,
+                task_value: doc.get_int_default(row, "TaskValue", 0),
+                task_info: trimmed_cell(&doc, row, "TaskInfo"),
+            });
+        }
+    }
+
+    #[must_use]
+    pub fn main_event(&self, event_id: u16) -> Option<&MainEventDef> {
+        self.main_events.get(&event_id)
+    }
+
+    #[must_use]
+    pub fn main_event_desc(&self, event_id: u16) -> Option<&str> {
+        self.main_event_descs.get(&event_id).map(String::as_str)
+    }
+
+    #[must_use]
+    pub fn main_event_count(&self) -> usize {
+        self.main_events.len()
+    }
+
+    #[must_use]
+    pub fn sub_event(&self, expanded_id: u32) -> Option<&SubEventEntry> {
+        self.sub_events.get(&expanded_id)
+    }
+
+    #[must_use]
+    pub fn sub_event_count(&self) -> usize {
+        self.sub_events.len()
+    }
+
+    #[must_use]
+    pub fn f11_left(&self, id: u32) -> Option<&F11CategoryNode> {
+        self.f11_left.get(&id)
+    }
+
+    #[must_use]
+    pub fn f11_left_count(&self) -> usize {
+        self.f11_left.len()
+    }
+
+    #[must_use]
+    pub fn f11_right(&self, task_id: u16) -> Option<&F11TaskDetail> {
+        self.f11_right.get(&task_id)
+    }
+
+    #[must_use]
+    pub fn f11_right_count(&self) -> usize {
+        self.f11_right.len()
+    }
+
+    #[must_use]
+    pub fn gtask_main(&self, task_id: u16) -> Option<&GTaskMainEntry> {
+        self.gtask_main.get(&task_id)
+    }
+
+    #[must_use]
+    pub fn gtask_main_count(&self) -> usize {
+        self.gtask_main.len()
+    }
+
+    #[must_use]
+    pub fn gtask_dialog(&self, task_id: u16) -> Option<&GTaskDialogEntry> {
+        self.gtask_dialog.get(&task_id)
+    }
+
+    #[must_use]
+    pub fn gtask_dialog_count(&self) -> usize {
+        self.gtask_dialog.len()
+    }
+
+    #[must_use]
+    pub fn gtask_condition(&self, condition_id: u32) -> Option<&GTaskConditionEntry> {
+        self.gtask_condition.get(&condition_id)
+    }
+
+    #[must_use]
+    pub fn gtask_condition_count(&self) -> usize {
+        self.gtask_condition.len()
+    }
+
+    #[must_use]
+    pub fn gtask_prize(&self, prize_id: u32) -> Option<&GTaskPrizeEntry> {
+        self.gtask_prize.get(&prize_id)
+    }
+
+    #[must_use]
+    pub fn gtask_prize_count(&self) -> usize {
+        self.gtask_prize.len()
+    }
+
+    #[must_use]
+    pub fn task_id_status(&self, task_id: u16) -> Option<&TaskIdStatusEntry> {
+        self.task_id_status.get(&task_id)
+    }
+
+    #[must_use]
+    pub fn task_id_status_count(&self) -> usize {
+        self.task_id_status.len()
+    }
+
+    #[must_use]
+    pub fn task_infos(&self) -> &[TaskInfoEntry] {
+        &self.task_infos
+    }
+
+    #[must_use]
+    pub fn task_info(&self, task_id: u16, task_value: i32) -> Option<&TaskInfoEntry> {
+        self.task_infos
+            .iter()
+            .find(|entry| entry.task_id == task_id && entry.task_value == task_value)
+    }
+
+    #[must_use]
+    pub fn gtask_description(&self, task_id: u16) -> String {
+        if let Some(dialog) = self.gtask_dialog.get(&task_id) {
+            if !dialog.description.is_empty() {
+                return dialog.description.clone();
+            }
+        }
+        if let Some(detail) = self.f11_right.get(&task_id) {
+            if !detail.description.is_empty() {
+                return detail.description.clone();
+            }
+        }
+        if let Some(dialog) = self.gtask_dialog.get(&task_id) {
+            if let Some(first) = dialog.get_talk.first() {
+                return first.clone();
+            }
+        }
+        String::new()
+    }
+
+    #[must_use]
+    pub fn gtask_condition_summary(&self, task_id: u16) -> String {
+        let Some(main) = self.gtask_main.get(&task_id) else {
+            return String::new();
+        };
+        let parts: Vec<String> = main
+            .finish_conditions
+            .iter()
+            .filter_map(|id| self.gtask_condition.get(id))
+            .map(GTaskConditionEntry::summary)
+            .filter(|s| !s.is_empty())
+            .collect();
+        parts.join("; ")
+    }
+
+    #[must_use]
+    pub fn gtask_hint(&self, task_id: u16) -> String {
+        if let Some(detail) = self.f11_right.get(&task_id) {
+            if !detail.target.is_empty() {
+                return detail.target.clone();
+            }
+        }
+        self.gtask_condition_summary(task_id)
+    }
+
+    #[must_use]
+    pub fn gtask_prize_summary(&self, task_id: u16) -> String {
+        let Some(main) = self.gtask_main.get(&task_id) else {
+            return String::new();
+        };
+        let parts: Vec<String> = main
+            .task_prizes
+            .iter()
+            .filter_map(|id| self.gtask_prize.get(id))
+            .map(GTaskPrizeEntry::summary)
+            .filter(|s| !s.is_empty())
+            .collect();
+        parts.join("; ")
+    }
+}
+
+/// Parses `<ActionPoint=NpcName,talk>DisplayText</ActionPoint>` links from F11 quest text.
+#[must_use]
+pub fn parse_action_points(text: &str) -> Vec<QuestActionPoint> {
+    const OPEN_TAG: &str = "<ActionPoint=";
+    const CLOSE_TAG: &str = "</ActionPoint>";
+
+    let mut points = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(OPEN_TAG) {
+        let after_open = &rest[start + OPEN_TAG.len()..];
+        let Some(gt_idx) = after_open.find('>') else {
+            break;
+        };
+        let header = &after_open[..gt_idx];
+        let after_gt = &after_open[gt_idx + 1..];
+        let Some(close_idx) = after_gt.find(CLOSE_TAG) else {
+            break;
+        };
+        let display_text = after_gt[..close_idx].trim();
+        let (npc_name, action) = match header.split_once(',') {
+            Some((npc, act)) => (npc.trim(), act.trim()),
+            None => (header.trim(), "talk"),
+        };
+        if !npc_name.is_empty() {
+            points.push(QuestActionPoint {
+                npc_name: npc_name.to_string(),
+                action: if action.is_empty() {
+                    "talk".to_string()
+                } else {
+                    action.to_string()
+                },
+                display_text: if display_text.is_empty() {
+                    npc_name.to_string()
+                } else {
+                    display_text.to_string()
+                },
+            });
+        }
+        rest = &after_gt[close_idx + CLOSE_TAG.len()..];
+    }
+    points
+}
+
+fn load_optional_tab(vfs: &Vfs, path: &'static str) -> Result<Option<Vec<u8>>, QuestCatalogError> {
+    match load_tab_bytes_from_vfs(vfs, path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(DataError::FileNotFound(_)) => Ok(None),
+        Err(source) => Err(QuestCatalogError::Table { path, source }),
+    }
+}
+
+fn decode_tcvn3_or_utf8(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(utf8) => utf8.to_string(),
+        Err(_) => tcvn3_to_utf8(bytes),
+    }
+}
+
+fn parse_tcvn3_tab(bytes: &[u8]) -> Result<TabDocument, DataError> {
+    let text = decode_tcvn3_or_utf8(bytes);
+    TabDocument::parse(&text)
+}
+
+fn trimmed_cell(doc: &TabDocument, row: usize, col: &str) -> String {
+    doc.get_str_by_name(row, col)
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn parse_id_list(raw: &str) -> Vec<u32> {
+    raw.split(['&', ';', ','])
+        .filter_map(|part| part.trim().parse::<u32>().ok())
+        .collect()
+}

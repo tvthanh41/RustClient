@@ -3,6 +3,30 @@ use jx2_quest::{
     QuestStore,
 };
 
+fn base_entry(
+    family: QuestFamily,
+    quest_id: u32,
+    task_value_id: Option<u16>,
+    title: &str,
+    status: QuestStatus,
+    step: Option<QuestStepProgress>,
+) -> QuestEntryView {
+    QuestEntryView {
+        family,
+        quest_id,
+        task_value_id,
+        title: title.to_string(),
+        description: String::new(),
+        hint: String::new(),
+        prize_text: String::new(),
+        action_point: None,
+        can_cancel: false,
+        live_progress: Vec::new(),
+        status,
+        step,
+    }
+}
+
 #[test]
 fn task_values_ignore_out_of_range_and_zero_clears() {
     let mut store = QuestStore::default();
@@ -50,17 +74,17 @@ fn main_event_requires_catalog_and_skips_excluded_range() {
     let view = store.project(&catalog);
     assert_eq!(
         view.entries,
-        vec![QuestEntryView {
-            family: QuestFamily::MainEvent,
-            quest_id: 7,
-            task_value_id: Some(7),
-            title: "MAIN 7".to_string(),
-            status: QuestStatus::InProgress,
-            step: Some(QuestStepProgress {
+        vec![base_entry(
+            QuestFamily::MainEvent,
+            7,
+            Some(7),
+            "MAIN 7",
+            QuestStatus::InProgress,
+            Some(QuestStepProgress {
                 current: 1,
                 finish: 3,
             }),
-        }]
+        )]
     );
 
     store.set_task_value(7, 3);
@@ -89,22 +113,22 @@ fn sub_event_unpacks_two_bit_slots() {
     assert_eq!(
         view.entries,
         vec![
-            QuestEntryView {
-                family: QuestFamily::SubEvent,
-                quest_id: 0x803,
-                task_value_id: Some(0x803),
-                title: "SUB 803".to_string(),
-                status: QuestStatus::Active,
-                step: None,
-            },
-            QuestEntryView {
-                family: QuestFamily::SubEvent,
-                quest_id: 0x812,
-                task_value_id: Some(0x803),
-                title: "SUB 812".to_string(),
-                status: QuestStatus::Active,
-                step: None,
-            },
+            base_entry(
+                QuestFamily::SubEvent,
+                0x803,
+                Some(0x803),
+                "SUB 803",
+                QuestStatus::Active,
+                None,
+            ),
+            base_entry(
+                QuestFamily::SubEvent,
+                0x812,
+                Some(0x803),
+                "SUB 812",
+                QuestStatus::Active,
+                None,
+            ),
         ]
     );
 }
@@ -121,14 +145,14 @@ fn repeatable_respects_capacity() {
     let view = store.project(&catalog);
     assert_eq!(
         view.entries,
-        vec![QuestEntryView {
-            family: QuestFamily::Repeatable,
-            quest_id: 337,
-            task_value_id: Some(337),
-            title: "REPEATABLE 1".to_string(),
-            status: QuestStatus::Active,
-            step: None,
-        }]
+        vec![base_entry(
+            QuestFamily::Repeatable,
+            337,
+            Some(337),
+            "REPEATABLE 1",
+            QuestStatus::Active,
+            None,
+        )]
     );
 
     store.set_task_value(337, 0);
@@ -138,22 +162,22 @@ fn repeatable_respects_capacity() {
     assert_eq!(
         view.entries,
         vec![
-            QuestEntryView {
-                family: QuestFamily::Repeatable,
-                quest_id: 341,
-                task_value_id: Some(341),
-                title: "REPEATABLE 2".to_string(),
-                status: QuestStatus::Active,
-                step: None,
-            },
-            QuestEntryView {
-                family: QuestFamily::Repeatable,
-                quest_id: 345,
-                task_value_id: Some(345),
-                title: "REPEATABLE 3".to_string(),
-                status: QuestStatus::Active,
-                step: None,
-            },
+            base_entry(
+                QuestFamily::Repeatable,
+                341,
+                Some(341),
+                "REPEATABLE 2",
+                QuestStatus::Active,
+                None,
+            ),
+            base_entry(
+                QuestFamily::Repeatable,
+                345,
+                Some(345),
+                "REPEATABLE 3",
+                QuestStatus::Active,
+                None,
+            ),
         ]
     );
 }
@@ -170,14 +194,14 @@ fn gtask_state_toggles_and_bounds() {
     let view = store.project(&catalog);
     assert_eq!(
         view.entries,
-        vec![QuestEntryView {
-            family: QuestFamily::GTask,
-            quest_id: 2053,
-            task_value_id: None,
-            title: "TASK 2-5".to_string(),
-            status: QuestStatus::Active,
-            step: None,
-        }]
+        vec![base_entry(
+            QuestFamily::GTask,
+            2053,
+            None,
+            "TASK 2-5",
+            QuestStatus::Active,
+            None,
+        )]
     );
 
     store.set_gtask_state(2, 5, 0);
