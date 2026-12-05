@@ -9,6 +9,10 @@ const CHAT_RESERVED_SENTINEL: u32 = 0xffff_ffff;
 const CHAR_NAME_LEN: usize = 32;
 const DYN_CHANNEL_NAME_LEN: usize = 256;
 const TONG_EVENT_MSG_LEN: usize = 256;
+const TONG_MEMBER_ENTRY_LEN: usize = 95;
+const TONG_EVENT_ENTRY_LEN: usize = 4 + TONG_EVENT_MSG_LEN;
+const TONG_ALL_EVENTS_MAX_COUNT: usize = 20;
+const TONG_ALL_EVENTS_LEN: usize = 10 + TONG_ALL_EVENTS_MAX_COUNT * TONG_EVENT_ENTRY_LEN;
 const TONG_CHAT_MAX_MSG_LEN: usize = 64;
 const TONG_CHAT_MAX_SUB_CHANNEL: u32 = 6;
 
@@ -530,25 +534,114 @@ impl DecodePacket for S2cDynChannelSync {
 /// Payload for `S2cNewTongHandler::BaseInfo` (`0x62` sub `0x28`, 107 B).
 ///
 /// Boxed inside `S2cNewTongHandler` so `ServerPacket` stays `<= 64` bytes on the stack.
+/// See `docs/evidence/guild-roster-and-board-contract.md` §1.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct S2cTongBaseInfo {
     pub tong_name: String,
     pub duty_title: String,
     pub tong_flag: u8,
     pub tong_figure: u32,
-    // 8 DWORDs [+0x46, +0x4a, +0x4e, +0x53, +0x5b, +0x5f, +0x63, +0x67] pending U-2.
     pub raw_metrics: [u32; 8],
+}
+
+impl S2cTongBaseInfo {
+    #[inline]
+    pub const fn role_slot_index(&self) -> u32 {
+        self.raw_metrics[0]
+    }
+
+    #[inline]
+    pub const fn member_right_flags(&self) -> u32 {
+        self.raw_metrics[1]
+    }
+
+    #[inline]
+    pub const fn population(&self) -> u32 {
+        self.raw_metrics[2]
+    }
+
+    #[inline]
+    pub const fn duty_rank(&self) -> u32 {
+        self.raw_metrics[3]
+    }
+
+    #[inline]
+    pub const fn manage_status_flags(&self) -> u32 {
+        self.raw_metrics[4]
+    }
+
+    #[inline]
+    pub const fn level(&self) -> u32 {
+        self.raw_metrics[5]
+    }
+
+    #[inline]
+    pub const fn cash(&self) -> u32 {
+        self.raw_metrics[6]
+    }
+
+    #[inline]
+    pub const fn personal_liveness(&self) -> u32 {
+        self.raw_metrics[7]
+    }
+}
+
+/// One member entry in `S2cNewTongHandler::MemberList` (`0x62` sub `0x05`, 95 B stride).
+///
+/// See `docs/evidence/guild-roster-and-board-contract.md` §3.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S2cTongMemberEntry {
+    pub name: String,
+    pub title: String,
+    pub sex_or_route: u8,
+    pub online: bool,
+    pub level: u8,
+    pub join_time: u32,
+    pub weekly_liveness: u32,
+    pub contribution: u32,
+    pub salary_or_score: u32,
+    pub reserved: [u8; 8],
+    pub last_logout_or_id: u32,
+}
+
+/// One event entry in `S2cNewTongHandler::AllEvents` (`0x62` sub `0x34`, 260 B stride).
+///
+/// See `docs/evidence/guild-roster-and-board-contract.md` §4.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S2cTongEventEntry {
+    pub timestamp_or_id: u32,
+    pub message: String,
 }
 
 /// Server-to-client tong handler opcode (`S2C_NewTongHandler`, `0x62`).
 ///
-/// See `docs/evidence/chat-screen-contract.md` §4.2 and
-/// `docs/evidence/party-guild-screen-contract.md` §3.3–§3.4.
+/// See `docs/evidence/chat-screen-contract.md` §4.2,
+/// `docs/evidence/party-guild-screen-contract.md` §3.3–§3.4, and
+/// `docs/evidence/guild-roster-and-board-contract.md` §1–§4.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum S2cNewTongHandler {
     ErrorNotice {
         op_code: u8,
         err_code: u16,
+    },
+    MemberList {
+        rank_kind: u8,
+        header_meta: [u8; 9],
+        members: Vec<S2cTongMemberEntry>,
+    },
+    RuleText {
+        metadata: [u8; 5],
+        text: String,
+    },
+    PostNoticeText {
+        header: [u8; 7],
+        has_post: bool,
+        post_meta: [u8; 4],
+        text: String,
+    },
+    RelayListReady {
+        list_kind: u8,
+        list_id: u32,
     },
     KickAck {
         member_name: String,
@@ -577,6 +670,13 @@ pub enum S2cNewTongHandler {
     Cash {
         cash: u32,
     },
+    MemberLiveness {
+        member_name: String,
+        liveness: u32,
+    },
+    AllEvents {
+        entries: Vec<S2cTongEventEntry>,
+    },
     NewEvent {
         timestamp_or_id: u32,
         message: String,
@@ -590,6 +690,10 @@ pub enum S2cNewTongHandler {
 impl S2cNewTongHandler {
     pub const OPCODE: u8 = S2cOpcode::NewTongHandler as u8;
     pub const ERROR_NOTICE_SUB: u8 = 0x01;
+    pub const MEMBER_LIST_SUB: u8 = 0x05;
+    pub const RULE_TEXT_SUB: u8 = 0x06;
+    pub const POST_NOTICE_TEXT_SUB: u8 = 0x07;
+    pub const RELAY_LIST_READY_SUB: u8 = 0x08;
     pub const KICK_ACK_SUB: u8 = 0x0b;
     pub const LEAVE_ACK_SUB: u8 = 0x0c;
     pub const KICKED_NOTICE_SUB: u8 = 0x0f;
@@ -603,6 +707,8 @@ impl S2cNewTongHandler {
     pub const POPULATION_SUB: u8 = 0x2e;
     pub const RANK_SUB: u8 = 0x2f;
     pub const CASH_SUB: u8 = 0x31;
+    pub const MEMBER_LIVENESS_SUB: u8 = 0x32;
+    pub const ALL_EVENTS_SUB: u8 = 0x34;
     pub const NEW_EVENT_SUB: u8 = 0x35;
     pub const MIN_SIZE: usize = 6;
     pub const MAX_SIZE: usize = 8192;
@@ -623,6 +729,99 @@ impl EncodePacket for S2cNewTongHandler {
                 writer.write_u8(Self::ERROR_NOTICE_SUB);
                 writer.write_u8(*op_code);
                 writer.write_u16_le(*err_code);
+            }
+            Self::MemberList {
+                rank_kind,
+                header_meta,
+                members,
+            } => {
+                let total_len = members
+                    .len()
+                    .checked_mul(TONG_MEMBER_ENTRY_LEN)
+                    .and_then(|n| n.checked_add(18))
+                    .ok_or(ProtocolError::PacketTooLarge {
+                        actual: usize::MAX,
+                        max: Self::MAX_SIZE,
+                    })?;
+                let count =
+                    u16::try_from(members.len()).map_err(|_| ProtocolError::PacketTooLarge {
+                        actual: total_len,
+                        max: Self::MAX_SIZE,
+                    })?;
+                writer.write_s2c_variable_u32_header(
+                    Self::OPCODE,
+                    total_len,
+                    Some(Self::MAX_SIZE),
+                )?;
+                writer.write_u8(Self::MEMBER_LIST_SUB);
+                writer.write_u8(*rank_kind);
+                writer.write_fixed_array(*header_meta);
+                writer.write_u16_le(count);
+                for member in members {
+                    writer.write_fixed_tcvn3_str(&member.name, CHAR_NAME_LEN);
+                    writer.write_fixed_tcvn3_str(&member.title, CHAR_NAME_LEN);
+                    writer.write_u8(member.sex_or_route);
+                    writer.write_u8(u8::from(member.online));
+                    writer.write_u8(member.level);
+                    writer.write_u32_le(member.join_time);
+                    writer.write_u32_le(member.weekly_liveness);
+                    writer.write_u32_le(member.contribution);
+                    writer.write_u32_le(member.salary_or_score);
+                    writer.write_fixed_array(member.reserved);
+                    writer.write_u32_le(member.last_logout_or_id);
+                }
+            }
+            Self::RuleText { metadata, text } => {
+                let text_bytes = jx2_data::utf8_to_tcvn3(text);
+                let len_plus_5 = text_bytes
+                    .len()
+                    .checked_add(5)
+                    .and_then(|n| u16::try_from(n).ok())
+                    .ok_or(ProtocolError::PacketTooLarge {
+                        actual: 13 + text_bytes.len(),
+                        max: Self::MAX_SIZE,
+                    })?;
+                writer.write_s2c_variable_u32_header(
+                    Self::OPCODE,
+                    13 + text_bytes.len(),
+                    Some(Self::MAX_SIZE),
+                )?;
+                writer.write_u8(Self::RULE_TEXT_SUB);
+                writer.write_u16_le(len_plus_5);
+                writer.write_fixed_array(*metadata);
+                writer.write_bytes(&text_bytes);
+            }
+            Self::PostNoticeText {
+                header,
+                has_post,
+                post_meta,
+                text,
+            } => {
+                if !*has_post {
+                    writer.write_s2c_variable_u32_header(Self::OPCODE, 14, Some(Self::MAX_SIZE))?;
+                    writer.write_u8(Self::POST_NOTICE_TEXT_SUB);
+                    writer.write_fixed_array(*header);
+                    writer.write_u8(0);
+                } else {
+                    let text_bytes = encode_u8_tcvn3(text)?;
+                    writer.write_s2c_variable_u32_header(
+                        Self::OPCODE,
+                        19 + text_bytes.len(),
+                        Some(Self::MAX_SIZE),
+                    )?;
+                    writer.write_u8(Self::POST_NOTICE_TEXT_SUB);
+                    writer.write_fixed_array(*header);
+                    writer.write_u8(1);
+                    writer.write_fixed_array(*post_meta);
+                    writer.write_u8(text_bytes.len() as u8);
+                    writer.write_bytes(&text_bytes);
+                }
+            }
+            Self::RelayListReady { list_kind, list_id } => {
+                writer.write_s2c_variable_u32_header(Self::OPCODE, 11, Some(Self::MAX_SIZE))?;
+                writer.write_u8(Self::RELAY_LIST_READY_SUB);
+                writer.write_u8(*list_kind);
+                writer.write_u32_le(*list_id);
             }
             Self::KickAck { member_name } => {
                 writer.write_s2c_variable_u32_header(Self::OPCODE, 38, Some(Self::MAX_SIZE))?;
@@ -716,6 +915,37 @@ impl EncodePacket for S2cNewTongHandler {
             Self::Cash { cash } => {
                 encode_u32_sub(writer, Self::OPCODE, Self::CASH_SUB, *cash, Self::MAX_SIZE)?
             }
+            Self::MemberLiveness {
+                member_name,
+                liveness,
+            } => {
+                writer.write_s2c_variable_u32_header(Self::OPCODE, 42, Some(Self::MAX_SIZE))?;
+                writer.write_u8(Self::MEMBER_LIVENESS_SUB);
+                writer.write_fixed_tcvn3_str(member_name, CHAR_NAME_LEN);
+                writer.write_u32_le(*liveness);
+            }
+            Self::AllEvents { entries } => {
+                if entries.len() > TONG_ALL_EVENTS_MAX_COUNT {
+                    return Err(ProtocolError::InvalidField(
+                        "S2cNewTongHandler::AllEvents entries count exceeds 20",
+                    ));
+                }
+                writer.write_s2c_variable_u32_header(
+                    Self::OPCODE,
+                    TONG_ALL_EVENTS_LEN,
+                    Some(Self::MAX_SIZE),
+                )?;
+                writer.write_u8(Self::ALL_EVENTS_SUB);
+                writer.write_u32_le(entries.len() as u32);
+                for entry in entries {
+                    writer.write_u32_le(entry.timestamp_or_id);
+                    writer.write_fixed_tcvn3_str(&entry.message, TONG_EVENT_MSG_LEN);
+                }
+                const ZERO_EVENT_SLOT: [u8; TONG_EVENT_ENTRY_LEN] = [0u8; TONG_EVENT_ENTRY_LEN];
+                for _ in entries.len()..TONG_ALL_EVENTS_MAX_COUNT {
+                    writer.write_bytes(&ZERO_EVENT_SLOT);
+                }
+            }
             Self::NewEvent {
                 timestamp_or_id,
                 message,
@@ -754,6 +984,86 @@ impl DecodePacket for S2cNewTongHandler {
                 Ok(Self::ErrorNotice {
                     op_code: reader.read_u8()?,
                     err_code: reader.read_u16_le()?,
+                })
+            }
+            Self::MEMBER_LIST_SUB => {
+                check_min_len(Self::OPCODE, 18, total_len)?;
+                let rank_kind = reader.read_u8()?;
+                let header_meta = reader.read_fixed_array::<9>()?;
+                let count = reader.read_u16_le()? as usize;
+                let expected_len = count
+                    .checked_mul(TONG_MEMBER_ENTRY_LEN)
+                    .and_then(|n| n.checked_add(18))
+                    .ok_or(ProtocolError::PacketTooLarge {
+                        actual: usize::MAX,
+                        max: Self::MAX_SIZE,
+                    })?;
+                check_exact_len(Self::OPCODE, expected_len, total_len)?;
+                let mut members = Vec::with_capacity(count);
+                for _ in 0..count {
+                    members.push(S2cTongMemberEntry {
+                        name: reader.read_fixed_tcvn3_str(CHAR_NAME_LEN)?,
+                        title: reader.read_fixed_tcvn3_str(CHAR_NAME_LEN)?,
+                        sex_or_route: reader.read_u8()?,
+                        online: reader.read_u8()? != 0,
+                        level: reader.read_u8()?,
+                        join_time: reader.read_u32_le()?,
+                        weekly_liveness: reader.read_u32_le()?,
+                        contribution: reader.read_u32_le()?,
+                        salary_or_score: reader.read_u32_le()?,
+                        reserved: reader.read_fixed_array::<8>()?,
+                        last_logout_or_id: reader.read_u32_le()?,
+                    });
+                }
+                Ok(Self::MemberList {
+                    rank_kind,
+                    header_meta,
+                    members,
+                })
+            }
+            Self::RULE_TEXT_SUB => {
+                check_min_len(Self::OPCODE, 13, total_len)?;
+                let len_plus_5 = reader.read_u16_le()?;
+                if len_plus_5 < 5 {
+                    return Err(ProtocolError::InvalidField(
+                        "S2cNewTongHandler::RuleText len_plus_5 must be >= 5",
+                    ));
+                }
+                let text_len = (len_plus_5 - 5) as usize;
+                let metadata = reader.read_fixed_array::<5>()?;
+                check_exact_len(Self::OPCODE, 13 + text_len, total_len)?;
+                let text = reader.read_variable_tcvn3_str(text_len)?;
+                Ok(Self::RuleText { metadata, text })
+            }
+            Self::POST_NOTICE_TEXT_SUB => {
+                check_min_len(Self::OPCODE, 14, total_len)?;
+                let header = reader.read_fixed_array::<7>()?;
+                let has_post = reader.read_u8()? != 0;
+                if !has_post {
+                    check_exact_len(Self::OPCODE, 14, total_len)?;
+                    Ok(Self::PostNoticeText {
+                        header,
+                        has_post: false,
+                        post_meta: [0; 4],
+                        text: String::new(),
+                    })
+                } else {
+                    check_min_len(Self::OPCODE, 19, total_len)?;
+                    let post_meta = reader.read_fixed_array::<4>()?;
+                    let text = read_u8_tcvn3(reader, Self::OPCODE, 19, total_len)?;
+                    Ok(Self::PostNoticeText {
+                        header,
+                        has_post: true,
+                        post_meta,
+                        text,
+                    })
+                }
+            }
+            Self::RELAY_LIST_READY_SUB => {
+                check_exact_len(Self::OPCODE, 11, total_len)?;
+                Ok(Self::RelayListReady {
+                    list_kind: reader.read_u8()?,
+                    list_id: reader.read_u32_le()?,
                 })
             }
             Self::KICK_ACK_SUB => {
@@ -842,6 +1152,27 @@ impl DecodePacket for S2cNewTongHandler {
                 Ok(Self::Cash {
                     cash: reader.read_u32_le()?,
                 })
+            }
+            Self::MEMBER_LIVENESS_SUB => {
+                check_exact_len(Self::OPCODE, 42, total_len)?;
+                Ok(Self::MemberLiveness {
+                    member_name: reader.read_fixed_tcvn3_str(CHAR_NAME_LEN)?,
+                    liveness: reader.read_u32_le()?,
+                })
+            }
+            Self::ALL_EVENTS_SUB => {
+                check_exact_len(Self::OPCODE, TONG_ALL_EVENTS_LEN, total_len)?;
+                let count = (reader.read_u32_le()? as usize).min(TONG_ALL_EVENTS_MAX_COUNT);
+                let mut entries = Vec::with_capacity(count);
+                for _ in 0..count {
+                    entries.push(S2cTongEventEntry {
+                        timestamp_or_id: reader.read_u32_le()?,
+                        message: reader.read_fixed_tcvn3_str(TONG_EVENT_MSG_LEN)?,
+                    });
+                }
+                let unused_bytes = (TONG_ALL_EVENTS_MAX_COUNT - count) * TONG_EVENT_ENTRY_LEN;
+                reader.read_bytes(unused_bytes)?;
+                Ok(Self::AllEvents { entries })
             }
             Self::NEW_EVENT_SUB => {
                 check_exact_len(Self::OPCODE, 266, total_len)?;
@@ -1116,26 +1447,50 @@ impl DecodePacket for C2sTongChatSend {
     }
 }
 
-/// Client-to-server guild handler actions (`C2S_NewTongHandler`, `0x48`).
+/// Client-to-server guild handler actions and read queries (`C2S_NewTongHandler`, `0x48`).
 ///
-/// Covers the 5 verified Slice G3 guild actions alongside `C2sTongChatSend` (`0x12`).
-/// See `docs/evidence/party-guild-screen-contract.md` §3.4.
+/// Covers guild actions and read queries alongside `C2sTongChatSend` (`0x12`).
+/// See `docs/evidence/party-guild-screen-contract.md` §3.4 and
+/// `docs/evidence/guild-roster-and-board-contract.md` §2.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum C2sNewTongHandler {
-    KickMember { member_name: String },
+    QueryMemberList {
+        rank_kind: u8,
+        start_index: u16,
+        count: u16,
+    },
+    QueryRule,
+    QueryNotice,
+    FetchRelayList {
+        list_kind: u8,
+        list_id: u32,
+    },
+    KickMember {
+        member_name: String,
+    },
     LeaveGuild,
-    UpdateRule { text: String },
-    PostNotice { text: String },
+    UpdateRule {
+        text: String,
+    },
+    PostNotice {
+        text: String,
+    },
     RefreshBaseInfo,
+    QueryAllEvents,
 }
 
 impl C2sNewTongHandler {
     pub const OPCODE: u8 = C2sOpcode::NewTongHandler as u8;
+    pub const QUERY_MEMBER_LIST_SUB: u8 = 0x03;
+    pub const QUERY_RULE_SUB: u8 = 0x04;
+    pub const QUERY_NOTICE_SUB: u8 = 0x05;
+    pub const FETCH_RELAY_LIST_SUB: u8 = 0x06;
     pub const KICK_MEMBER_SUB: u8 = 0x09;
     pub const LEAVE_GUILD_SUB: u8 = 0x0a;
     pub const UPDATE_RULE_SUB: u8 = 0x0d;
     pub const POST_NOTICE_SUB: u8 = 0x0e;
     pub const REFRESH_BASE_INFO_SUB: u8 = 0x1b;
+    pub const QUERY_ALL_EVENTS_SUB: u8 = 0x1d;
     pub const MIN_SIZE: usize = 6;
     pub const MAX_SIZE: usize = 65536;
 }
@@ -1150,6 +1505,32 @@ impl GamePacket for C2sNewTongHandler {
 impl EncodePacket for C2sNewTongHandler {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
         match self {
+            Self::QueryMemberList {
+                rank_kind,
+                start_index,
+                count,
+            } => {
+                writer.write_s2c_variable_u32_header(Self::OPCODE, 12, Some(Self::MAX_SIZE))?;
+                writer.write_u8(Self::QUERY_MEMBER_LIST_SUB);
+                writer.write_u8(*rank_kind);
+                writer.write_u8(0);
+                writer.write_u16_le(*start_index);
+                writer.write_u16_le(*count);
+                Ok(())
+            }
+            Self::QueryRule => {
+                encode_empty_sub(writer, Self::OPCODE, Self::QUERY_RULE_SUB, Self::MAX_SIZE)
+            }
+            Self::QueryNotice => {
+                encode_empty_sub(writer, Self::OPCODE, Self::QUERY_NOTICE_SUB, Self::MAX_SIZE)
+            }
+            Self::FetchRelayList { list_kind, list_id } => {
+                writer.write_s2c_variable_u32_header(Self::OPCODE, 11, Some(Self::MAX_SIZE))?;
+                writer.write_u8(Self::FETCH_RELAY_LIST_SUB);
+                writer.write_u8(*list_kind);
+                writer.write_u32_le(*list_id);
+                Ok(())
+            }
             Self::KickMember { member_name } => {
                 writer.write_s2c_variable_u32_header(Self::OPCODE, 38, Some(Self::MAX_SIZE))?;
                 writer.write_u8(Self::KICK_MEMBER_SUB);
@@ -1179,6 +1560,12 @@ impl EncodePacket for C2sNewTongHandler {
                 Self::REFRESH_BASE_INFO_SUB,
                 Self::MAX_SIZE,
             ),
+            Self::QueryAllEvents => encode_empty_sub(
+                writer,
+                Self::OPCODE,
+                Self::QUERY_ALL_EVENTS_SUB,
+                Self::MAX_SIZE,
+            ),
         }
     }
 }
@@ -1189,6 +1576,33 @@ impl DecodePacket for C2sNewTongHandler {
             read_c2s_variable_u32_header(reader, Self::OPCODE, Self::MIN_SIZE, Self::MAX_SIZE)?;
         let sub_cmd = reader.read_u8()?;
         match sub_cmd {
+            Self::QUERY_MEMBER_LIST_SUB => {
+                check_exact_len(Self::OPCODE, 12, total_len)?;
+                let rank_kind = reader.read_u8()?;
+                let _reserved = reader.read_u8()?;
+                let start_index = reader.read_u16_le()?;
+                let count = reader.read_u16_le()?;
+                Ok(Self::QueryMemberList {
+                    rank_kind,
+                    start_index,
+                    count,
+                })
+            }
+            Self::QUERY_RULE_SUB => {
+                check_exact_len(Self::OPCODE, 6, total_len)?;
+                Ok(Self::QueryRule)
+            }
+            Self::QUERY_NOTICE_SUB => {
+                check_exact_len(Self::OPCODE, 6, total_len)?;
+                Ok(Self::QueryNotice)
+            }
+            Self::FETCH_RELAY_LIST_SUB => {
+                check_exact_len(Self::OPCODE, 11, total_len)?;
+                Ok(Self::FetchRelayList {
+                    list_kind: reader.read_u8()?,
+                    list_id: reader.read_u32_le()?,
+                })
+            }
             Self::KICK_MEMBER_SUB => {
                 check_exact_len(Self::OPCODE, 38, total_len)?;
                 Ok(Self::KickMember {
@@ -1214,6 +1628,10 @@ impl DecodePacket for C2sNewTongHandler {
             Self::REFRESH_BASE_INFO_SUB => {
                 check_exact_len(Self::OPCODE, 6, total_len)?;
                 Ok(Self::RefreshBaseInfo)
+            }
+            Self::QUERY_ALL_EVENTS_SUB => {
+                check_exact_len(Self::OPCODE, 6, total_len)?;
+                Ok(Self::QueryAllEvents)
             }
             invalid => Err(ProtocolError::InvalidSubOpcode {
                 opcode: Self::OPCODE,

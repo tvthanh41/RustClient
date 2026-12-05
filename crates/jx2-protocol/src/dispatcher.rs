@@ -772,11 +772,16 @@ impl ProtocolDispatcher {
                 if matches!(
                     raw.get(5).copied(),
                     Some(
-                        C2sNewTongHandler::KICK_MEMBER_SUB
+                        C2sNewTongHandler::QUERY_MEMBER_LIST_SUB
+                            | C2sNewTongHandler::QUERY_RULE_SUB
+                            | C2sNewTongHandler::QUERY_NOTICE_SUB
+                            | C2sNewTongHandler::FETCH_RELAY_LIST_SUB
+                            | C2sNewTongHandler::KICK_MEMBER_SUB
                             | C2sNewTongHandler::LEAVE_GUILD_SUB
                             | C2sNewTongHandler::UPDATE_RULE_SUB
                             | C2sNewTongHandler::POST_NOTICE_SUB
                             | C2sNewTongHandler::REFRESH_BASE_INFO_SUB
+                            | C2sNewTongHandler::QUERY_ALL_EVENTS_SUB
                     )
                 ) =>
             {

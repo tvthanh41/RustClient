@@ -215,9 +215,14 @@ impl GuildStore {
                     GuildMembershipEffect::None
                 }
             }
-            S2cNewTongHandler::ChatArrival { .. } | S2cNewTongHandler::UnknownSub { .. } => {
-                GuildMembershipEffect::None
-            }
+            S2cNewTongHandler::ChatArrival { .. }
+            | S2cNewTongHandler::MemberList { .. }
+            | S2cNewTongHandler::RuleText { .. }
+            | S2cNewTongHandler::PostNoticeText { .. }
+            | S2cNewTongHandler::RelayListReady { .. }
+            | S2cNewTongHandler::MemberLiveness { .. }
+            | S2cNewTongHandler::AllEvents { .. }
+            | S2cNewTongHandler::UnknownSub { .. } => GuildMembershipEffect::None,
         }
     }
 
