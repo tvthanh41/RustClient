@@ -17,7 +17,7 @@ use jx2_protocol::bishop::{
     BISHOP_ROLE_LIST_HEADER_SIZE, BISHOP_ROLE_NAME_SIZE,
 };
 use jx2_protocol::game_login::{GAME_LOGIN_BODY_SIZE, GAME_LOGIN_OPCODE};
-use jx2_protocol::npc::NpcMinFlags;
+use jx2_protocol::npc::{NpcCommandKind, NpcMinFlags};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
     C2sTradeCmd, ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemSync, S2cNpcMinSync,
@@ -955,4 +955,122 @@ fn ctrl_right_click_solo_player_party_action_emits_apply_join() {
         }
         other => panic!("expected C2sTeamCmd ApplyJoin (C2S 0x2a), got {other:?}"),
     }
+}
+
+#[test]
+fn left_click_stalling_player_body_inspects_stall_and_non_stalling_body_does_not() {
+    let mut h = ConnectedWorldHarness::spawn();
+    h.bind_hero();
+    let metrics = FixedMetrics { per_char: 8 };
+
+    // 1. Non-stalling remote player body (stall_state == 0) emits zero C2S 0x44 packets
+    //    and does not swallow clicking an NPC behind them.
+    spawn_remote_player_offset(&mut h.host, 303, "Bystander", 0, 2);
+    let (px_303, py_303) = remote_player_screen_point(&mut h.host, 303);
+    let miss_res = left_click_at(
+        &mut h.host,
+        px_303.round() as i32,
+        py_303.round() as i32,
+        h.now_ms,
+        &metrics,
+    );
+    assert!(!miss_res.consumed);
+    h.assert_no_c2s_packet();
+
+    {
+        let session = h.host.world_session_mut().expect("world session");
+        let local_key = session.sim.world.local_player.expect("local player");
+        let mut npc = session
+            .sim
+            .world
+            .get(local_key)
+            .expect("local entity")
+            .clone();
+        npc.dw_id = 404;
+        npc.kind = NpcKind::Dialoger;
+        npc.name = "VendorNpc".to_owned();
+        npc.spatial.cell_y = npc.spatial.cell_y.saturating_add(2);
+        session.sim.world.spawn_entity(npc).expect("spawn npc");
+    }
+    h.now_ms += 16;
+    let npc_res = left_click_at(
+        &mut h.host,
+        px_303.round() as i32,
+        py_303.round() as i32,
+        h.now_ms,
+        &metrics,
+    );
+    assert!(
+        npc_res.consumed,
+        "NPC behind non-stalling player must stay clickable"
+    );
+    match h.recv_c2s_packet() {
+        ClientPacket::NpcCommandSync(pkt) => {
+            assert_eq!(pkt.cmd_kind, NpcCommandKind::Target);
+            assert_eq!(pkt.param_x, 404);
+        }
+        other => panic!("expected C2sNpcCommandSync talk (C2S 0x23), got {other:?}"),
+    }
+    h.assert_no_c2s_packet();
+
+    // 2. Stalling remote player body with empty secondary_name (stall_banner_hit == None)
+    //    emits C2S 0x44 with zero movement packets and opens KUiStall on reply.
+    spawn_remote_player_offset(&mut h.host, 202, "SellerBody", 2, 0);
+    h.send_s2c_and_wait(&min_sync_stall(202, 1), |s| {
+        s.sim.world.entity_stall_state(202) == Some(1)
+    });
+    {
+        let camera = synced_camera(&mut h.host);
+        let session = h.host.world_session_mut().expect("world session");
+        let key = session
+            .sim
+            .world
+            .get_by_dw_id(202)
+            .expect("stalling player key");
+        let offset = session.reconciler.offset(202);
+        let overlay = build_overhead_with_offset(
+            &session.sim.world,
+            key,
+            &camera,
+            &session.sim.palette,
+            &session.sim.overhead_options,
+            offset,
+        )
+        .expect("overhead overlay");
+        assert!(
+            overlay.stall_banner_hit.is_none(),
+            "empty secondary_name must yield stall_banner_hit == None"
+        );
+    }
+
+    let (px_202, py_202) = remote_player_screen_point(&mut h.host, 202);
+    h.now_ms += 16;
+    let body_res = left_click_at(
+        &mut h.host,
+        px_202.round() as i32,
+        py_202.round() as i32,
+        h.now_ms,
+        &metrics,
+    );
+    assert!(
+        body_res.consumed,
+        "stalling player body LeftClick must be consumed"
+    );
+
+    match h.recv_c2s_packet() {
+        ClientPacket::StallViewStall(pkt) => assert_eq!(pkt.seller_dw_id, 202),
+        other => panic!("expected C2sStallViewStall (C2S 0x44), got {other:?}"),
+    }
+    h.assert_no_c2s_packet();
+
+    h.send_s2c_and_wait(&item_sync(9002, 77, ROOM_STALL_BUY, 0, 0, 15_000), |s| {
+        s.buyer_stall_view().items.len() == 1
+    });
+    h.send_s2c_and_wait(
+        &ServerPacket::OpenUiSync(S2cOpenUiSync::new(S2cOpenUiSync::UI_ID_STALL, 1)),
+        |s| matches!(s.buyer_stall_view().stage, BuyerStallStage::Browsing { .. }),
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert!(screen_hashes(&h.host).contains(&STALL_BUY_PANEL_HASH));
 }

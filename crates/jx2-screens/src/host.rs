@@ -5152,11 +5152,20 @@ impl ScreenHost {
                         && !self.shell.is_input_consumed_at(pointer)
                     {
                         sync_world_camera_to_local_player(world);
-                        if let Some(seller_dw_id) = player_interact::pick_world_stall_banner(
-                            &world.session,
+                        let stalling_body = player_interact::pick_world_other_player(
+                            &world.session.sim.world,
                             &world.camera,
                             pointer,
-                        ) {
+                        )
+                        .filter(|(_, _, can_inspect_stall)| *can_inspect_stall)
+                        .map(|(seller_dw_id, _, _)| seller_dw_id);
+                        if let Some(seller_dw_id) = stalling_body.or_else(|| {
+                            player_interact::pick_world_stall_banner(
+                                &world.session,
+                                &world.camera,
+                                pointer,
+                            )
+                        }) {
                             pending_stall_inspect = Some(seller_dw_id);
                             result.consumed = true;
                             result.redraw = true;
