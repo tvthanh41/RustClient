@@ -204,7 +204,7 @@ pub fn build_overhead_with_offset(
             | NpcKind::Kind13
             | NpcKind::Kind14
     );
-    let is_selected = options.selected_target == Some(target_key);
+    let is_selected = options.selected_target.or(world.selected_entity()) == Some(target_key);
     let clamped_life = entity.life_percent.min(100);
 
     let mut z_cursor: i32 = 0;

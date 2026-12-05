@@ -97,7 +97,7 @@ pub use crate::minimap::LEGACY_MINIMAP_HASH;
 pub use crate::world_map::{LEGACY_REGIONAL_MAP_HASH, LEGACY_WORLD_MAP_HASH};
 pub use chat::{ITEM_LINK_TOOLTIP_DRAW_TAG, LEGACY_CHAT_PANEL_HASH, NEWS_MARQUEE_DRAW_TAG};
 pub use guild::LEGACY_GUILD_PANEL_HASH;
-pub use party::{LEGACY_PARTY_HUD_HASH, LEGACY_PARTY_PANEL_HASH};
+pub use party::{LEGACY_PARTY_HUD_HASH, LEGACY_PARTY_PANEL_HASH, PARTY_HUD_TOOLTIP_DRAW_TAG};
 pub use quest_log::{
     compose_legacy_quest_log_layout, prepare_legacy_task_cancel_layout,
     LEGACY_F11_QUEST_FRAME_HASH, LEGACY_F11_QUEST_PAGE_HASH, LEGACY_TASK_CANCEL_HASH,
@@ -1602,8 +1602,11 @@ impl ScreenHost {
         let Some(world) = self.world.as_ref() else {
             return;
         };
-        let hide_party_hud =
-            should_hide_party_hud(&self.shell, !world.session.party_hud_members().is_empty());
+        let has_members = party::has_legacy_party_hud_members(
+            &world.session.party_hud_members(),
+            skill_screen::local_player_dw_id(&world.session),
+        );
+        let hide_party_hud = should_hide_party_hud(&self.shell, has_members);
         if let Some(hud) = self
             .shell
             .screens_mut()
@@ -1644,6 +1647,7 @@ impl ScreenHost {
             };
         }
 
+        let prev_cursor = self.last_cursor;
         if let InputEvent::MouseMove { logical, .. }
         | InputEvent::MouseDown { logical, .. }
         | InputEvent::MouseUp { logical, .. } = event
@@ -4841,6 +4845,30 @@ impl ScreenHost {
                             _ => {}
                         }
                     }
+                    if !result.consumed && !had_modal && !self.shell.has_modal() {
+                        let party_hud_members = world.session.party_hud_members();
+                        let local_dw_id = skill_screen::local_player_dw_id(&world.session);
+                        if let Some(member) = party::hit_party_hud_member(
+                            &self.shell,
+                            &party_hud_members,
+                            local_dw_id,
+                            pointer,
+                        ) {
+                            if modifiers.control {
+                                let _ =
+                                    world.session.sim.world.select_entity_by_dw_id(member.dw_id);
+                            } else {
+                                let _ = prefill_chat_input(
+                                    &mut self.shell,
+                                    self.pak_source.as_ref(),
+                                    now_ms,
+                                    &format!("/{} ", member.name),
+                                );
+                            }
+                            result.consumed = true;
+                            result.redraw = true;
+                        }
+                    }
                     if !result.consumed
                         && !had_modal
                         && !self.shell.has_modal()
@@ -4963,6 +4991,27 @@ impl ScreenHost {
                                 result.redraw = true;
                             }
                         }
+                    }
+                }
+                InputEvent::MouseMove { .. } if !self.shell.has_modal() => {
+                    let party_hud_members = world.session.party_hud_members();
+                    let local_dw_id = skill_screen::local_player_dw_id(&world.session);
+                    if party::hit_party_hud_member(
+                        &self.shell,
+                        &party_hud_members,
+                        local_dw_id,
+                        prev_cursor,
+                    )
+                    .is_some()
+                        || party::hit_party_hud_member(
+                            &self.shell,
+                            &party_hud_members,
+                            local_dw_id,
+                            self.last_cursor,
+                        )
+                        .is_some()
+                    {
+                        result.redraw = true;
                     }
                 }
                 _ => {}
@@ -6161,12 +6210,18 @@ impl ScreenHost {
             let quest_view = world.session.quest_log_view();
             let chat_view = world.session.chat_view();
             let party_hud_members = world.session.party_hud_members();
-            let hide_party_hud = should_hide_party_hud(&self.shell, !party_hud_members.is_empty());
+            let local_dw_id = skill_screen::local_player_dw_id(&world.session);
             let has_legacy_party_hud = self
                 .shell
                 .screens()
                 .iter()
                 .any(|s| s.hash == party::LEGACY_PARTY_HUD_HASH);
+            let has_party_hud_members = if has_legacy_party_hud {
+                party::has_legacy_party_hud_members(&party_hud_members, local_dw_id)
+            } else {
+                !party_hud_members.is_empty()
+            };
+            let hide_party_hud = should_hide_party_hud(&self.shell, has_party_hud_members);
             let party_view = if self
                 .shell
                 .screens()
@@ -6338,11 +6393,16 @@ impl ScreenHost {
                         );
                     } else if screen.hash == party::LEGACY_PARTY_HUD_HASH {
                         if !hide_party_hud {
+                            let hover_cursor = (!self.shell.has_modal()
+                                && !self.shell.is_input_consumed_at(self.last_cursor))
+                            .then_some(self.last_cursor);
                             party::draw_legacy_party_hud_overlay(
                                 screen,
                                 part,
                                 viewport,
                                 &party_hud_members,
+                                local_dw_id,
+                                hover_cursor,
                             );
                         }
                     } else if party::is_party_panel_hash(screen.hash) {

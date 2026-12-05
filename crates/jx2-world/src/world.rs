@@ -135,6 +135,7 @@ pub struct WorldState {
     pub skills: SkillTable,
     pub subworld: KSubWorld,
     pub local_player: Option<EntityKey>,
+    selected_entity: Option<EntityKey>,
     local_counterpart: Option<PlayerCounterpart>,
     verified_absent_counterparts: HashSet<EntityKey>,
     local_team: LocalTeamState,
@@ -170,6 +171,7 @@ impl WorldState {
             skills: SkillTable::empty(),
             subworld: KSubWorld::new(0),
             local_player: None,
+            selected_entity: None,
             local_counterpart: None,
             verified_absent_counterparts: HashSet::new(),
             local_team: LocalTeamState::Unowned,
@@ -566,6 +568,7 @@ impl WorldState {
         self.by_dw_id.clear();
         self.verified_absent_counterparts.clear();
         self.local_player = None;
+        self.selected_entity = None;
         self.local_counterpart = None;
         self.obstacle_grid = None;
         self.cast_release_events.clear();
@@ -660,6 +663,25 @@ impl WorldState {
     /// Looks up the generational `EntityKey` corresponding to a server `dw_id`.
     pub fn get_by_dw_id(&self, dw_id: u32) -> Option<EntityKey> {
         self.by_dw_id.get(&dw_id).copied()
+    }
+
+    /// Returns the currently selected world entity key, if any.
+    #[must_use]
+    pub fn selected_entity(&self) -> Option<EntityKey> {
+        self.selected_entity
+    }
+
+    /// Selects a live AOI entity by server `dw_id` (`0x0040c640..0x0040c665`),
+    /// returning `false` without clearing the existing selection when missing.
+    pub fn select_entity_by_dw_id(&mut self, dw_id: u32) -> bool {
+        let Some(key) = self
+            .get_by_dw_id(dw_id)
+            .filter(|&k| self.entities.contains_key(k))
+        else {
+            return false;
+        };
+        self.selected_entity = Some(key);
+        true
     }
 
     /// Returns all live entities currently linked inside the active 3x3 region window,
@@ -797,6 +819,7 @@ impl WorldState {
     /// `local_statuses`/`cooldowns` ownership on identity replacement or teardown).
     pub fn unbind_local_player_counterpart(&mut self, clear_team: bool) {
         self.local_player = None;
+        self.selected_entity = None;
         self.local_counterpart = None;
         if clear_team {
             self.local_team = LocalTeamState::Unowned;
@@ -1237,6 +1260,9 @@ impl WorldState {
         if Some(key) == self.local_player {
             self.local_player = None;
             self.reconcile_local_skills_owner(None);
+        }
+        if Some(key) == self.selected_entity {
+            self.selected_entity = None;
         }
         if self
             .local_counterpart
@@ -1777,4 +1803,147 @@ fn strip_item_link_tags(input: &str) -> String {
     }
     out.push_str(&input[cursor..]);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nameplate::{build_overhead, OverheadDisplayOptions};
+    use crate::overhead_color::NameColorPalette;
+    use jx2_render::coords::IsometricCamera;
+
+    fn test_entity(dw_id: u32, kind: NpcKind) -> WorldEntity {
+        WorldEntity {
+            key: EntityKey::default(),
+            dw_id,
+            template_id: 1,
+            level: 10,
+            sex: 0,
+            figure: 0,
+            kind,
+            series: Default::default(),
+            camp: 1,
+            current_camp: 1,
+            name: format!("Entity{dw_id}"),
+            title: String::new(),
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_figure: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            secondary_name: String::new(),
+            stall_state: 0,
+            custom_text_title_enabled: false,
+            npc_res_type: String::new(),
+            walk_speed: 8,
+            run_speed: 12,
+            jump_speed: 20,
+            life_percent: 100,
+            equipment: EntityEquipment::default(),
+            dir: 0,
+            knockback_speed: 0,
+            map_z: 0,
+            stature_offset: 0,
+            doing: NpcDoing::Stand,
+            cur_frame: 0,
+            total_frames: 0,
+            action_durations: Default::default(),
+            duration_fallbacks: 0,
+            target_mps: None,
+            spatial: mps_to_map(WorldMpsCoord::new_2d(3 * 512, 3 * 1024)),
+            region_slot: None,
+            last_active_tick: None,
+            entity_flags: 0,
+            hidden_by_state_flag: false,
+            attr_c1: 0,
+            attr_c2: 0,
+            misc_flags_f0: 0,
+            duration_ticks: 0,
+            min_flags: Default::default(),
+            subworld_index: 0,
+            mode_val: 0,
+            doing_hint: 0,
+            hint_value: 0,
+            aux_33dc: 0,
+            initial_command_id: 0,
+            initial_command_params: [0; 5],
+            last_skill_id: 0,
+            last_skill_level: 0,
+            last_attack_target: None,
+            player_normal_sync_mirror: PlayerNormalSyncMirror::default(),
+            master: Default::default(),
+            linked: Default::default(),
+            custom_camp: Some(0),
+            relation_byte_210: None,
+            relation_mode_211: None,
+            relation_submode_212: None,
+            tong_name_id: None,
+            local_path_finder: Default::default(),
+            run_mode: false,
+            immobilize_root: false,
+            allow_high_speed: false,
+            active_cast: None,
+            overhead_feedback: Default::default(),
+            effective_damage: Default::default(),
+            stat_sync: Default::default(),
+            quest_marker: None,
+            chat_bubble: None,
+        }
+    }
+
+    #[test]
+    fn world_selection_tracks_aoi_lifecycle_and_nameplate_fallback() {
+        let mut world = WorldState::new(NpcTemplateTable::empty());
+        world.sync_world(100, 0x0003_0003, 0);
+
+        let local_key = world
+            .spawn_entity(test_entity(1001, NpcKind::Player))
+            .unwrap();
+        assert!(world.bind_local_player_counterpart(local_key, 1001));
+        let mob_key = world
+            .spawn_entity(test_entity(2002, NpcKind::CombatNpc))
+            .unwrap();
+        let other_key = world
+            .spawn_entity(test_entity(3003, NpcKind::Player))
+            .unwrap();
+
+        assert_eq!(world.selected_entity(), None);
+        assert!(!world.select_entity_by_dw_id(9999));
+        assert_eq!(world.selected_entity(), None);
+
+        assert!(world.select_entity_by_dw_id(2002));
+        assert_eq!(world.selected_entity(), Some(mob_key));
+
+        // Missing dw_id must preserve the current selection.
+        assert!(!world.select_entity_by_dw_id(9999));
+        assert_eq!(world.selected_entity(), Some(mob_key));
+
+        // build_overhead uses world.selected_entity() when options.selected_target is None.
+        let cam = IsometricCamera::new(800, 600);
+        let palette = NameColorPalette::default();
+        let opts = OverheadDisplayOptions {
+            show_all_life: false,
+            show_all_name: false,
+            selected_target: None,
+            ..OverheadDisplayOptions::default()
+        };
+        let selected_ov = build_overhead(&world, mob_key, &cam, &palette, &opts)
+            .expect("selected combat npc should draw HP bar via world.selected_entity()");
+        assert!(selected_ov.health_bar.is_some());
+
+        // Removing a different entity preserves selection; removing selected clears it.
+        assert!(world.remove_entity(other_key).is_some());
+        assert_eq!(world.selected_entity(), Some(mob_key));
+        assert!(world.remove_entity(mob_key).is_some());
+        assert_eq!(world.selected_entity(), None);
+
+        // sync_world clears selection.
+        let again_key = world
+            .spawn_entity(test_entity(2002, NpcKind::CombatNpc))
+            .unwrap();
+        assert!(world.select_entity_by_dw_id(2002));
+        assert_eq!(world.selected_entity(), Some(again_key));
+        world.sync_world(101, 0x0003_0003, 0);
+        assert_eq!(world.selected_entity(), None);
+    }
 }

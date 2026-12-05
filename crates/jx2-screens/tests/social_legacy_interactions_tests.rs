@@ -81,7 +81,7 @@ fn legacy_party_hud_hides_immediately_on_panel_open_without_tick() {
     let metrics = FontMetrics::new(&h.fonts);
 
     let pkt = party_snapshot(
-        LOCAL_DW_ID,
+        PARTNER_DW_ID,
         0,
         &[
             (LOCAL_DW_ID, 2, "ThanhLong"),
@@ -793,7 +793,7 @@ fn legacy_party_hud_hides_for_trade_f5_f11_and_world_map() {
     let metrics = FontMetrics::new(&h.fonts);
 
     let pkt = party_snapshot(
-        LOCAL_DW_ID,
+        PARTNER_DW_ID,
         0,
         &[
             (LOCAL_DW_ID, 2, "ThanhLong"),

@@ -4205,9 +4205,16 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
     }
     assert!(!host.shell().has_focused_edit());
 
-    // 2. SCR-12 Party HUD (0x0fd376e4): seed 2-member party roster via subcmd 5 snapshot
+    // 2. SCR-12 Party HUD (0x0fd376e4): seed 3-member party roster with remote leader (1002)
     {
-        let pkt = scr09_12_party_snapshot(1001, &[(1001, 2, "ThanhLong"), (1002, 3, "KiemKhach")]);
+        let pkt = scr09_12_party_snapshot(
+            1002,
+            &[
+                (1001, 2, "ThanhLong"),
+                (1002, 3, "KiemKhach"),
+                (1003, 2, "VoDang"),
+            ],
+        );
         let session = host.world_session_mut().unwrap();
         assert!(session.feed_network_frame(&pkt));
         let _ = session.drain_outbound_packets();
@@ -4244,7 +4251,11 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
                 && keys.contains(&SpriteKey::new(0xf83c_c0f0, 0)),
             "legacy Party HUD must emit ImgList route sprites; got keys={keys:?}"
         );
-        assert!(draw.texts().any(|t| t.text.as_ref() == "ThanhLong"));
+        assert!(
+            draw.texts().any(|t| t.text.as_ref() == "KiemKhach")
+                && !draw.texts().any(|t| t.text.as_ref() == "ThanhLong"),
+            "legacy Party HUD must render remote teammates and exclude local self"
+        );
         assert!(
             !draw.texts().any(|t| t.text.as_ref() == "ddddddddddd"),
             "legacy Party HUD must clear Name4 INI placeholder text"
@@ -4266,6 +4277,8 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
     //    row selection, action buttons, and Invite/Apply Accept/Decline prompts + last_notice.
     {
         let session = host.world_session_mut().unwrap();
+        let pkt = scr09_12_party_snapshot(1001, &[(1001, 2, "ThanhLong"), (1002, 3, "KiemKhach")]);
+        assert!(session.feed_network_frame(&pkt));
         let local_key = session.sim.world.local_player.expect("local player");
         let mut nearby = session.sim.world.get(local_key).unwrap().clone();
         nearby.dw_id = 2002;
