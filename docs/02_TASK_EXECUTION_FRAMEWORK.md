@@ -33,10 +33,19 @@ FEAT-XX (feature)  ->  TASK-XX-YY (task)  ->  TASK-XX-YY-ZZ (remediation sub-tas
    open unknown — stop and report. Guessing is the one unforgivable error.
 3. **Honor `Do NOT touch`.** Those files and behaviors belong to other
    tasks, even if they look wrong. Note them in your report instead.
-4. **Gates before done.** A task is done only when every box in its
-   `Done when` is true, with the verification commands run fresh
-   (`cargo test`, `cargo clippy -- -D warnings`, `cargo fmt --check`)
-   and their results recorded in the task's `Log` (one line).
+4. **Gates before done (scoped verification).** A task is done only when
+   every box in its `Done when` is true, with **scoped** verification
+   commands run fresh on the affected crates, modules, and test targets
+   only (unit tests `--lib`, affected `--test <target>` suites including
+   sibling targets covering touched modules, affected downstream
+   `cargo check`/`--test` when a public API changes, scoped `cargo clippy`,
+   and `cargo fmt -p <crate> -- --check` — exact rules in
+   [`ENGINEERING_QUALITY_GATE.md`](ENGINEERING_QUALITY_GATE.md) §8). Do
+   **not** run `cargo test --workspace` or
+   `cargo clippy --workspace --all-targets` on routine per-task runs
+   (even if an older task doc still lists them); full workspace
+   verification runs at the feature review / pre-merge gate. Record the
+   commands and pass counts in the task's `Log` (one line).
 5. **One task, then stop.** After finishing a task, stop and ask for user
    approval before starting the next one (AGENTS.md Step 5). Never merge
    anything yourself.

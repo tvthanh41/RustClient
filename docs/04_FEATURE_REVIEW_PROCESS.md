@@ -48,9 +48,16 @@ tasks:
 4. **Binary fidelity at feature level:** the feature's behavior, taken as a
    whole, still matches the evidence — including interactions no single
    task owned (ordering, precedence, lifecycle).
-5. **Status truth:** `INDEX.md` statuses and counts match reality (code
-   merged, tests green); evidence files cited by tasks exist and match
-   their headers (binary hash, VA ranges).
+5. **Status truth & full workspace gate:** because per-task execution
+   runs scoped tests only
+   ([`ENGINEERING_QUALITY_GATE.md`](ENGINEERING_QUALITY_GATE.md) §8),
+   feature review is the owner of the **full workspace gate**. Run
+   `cargo test --workspace`,
+   `cargo clippy --workspace --all-targets -- -D warnings`, and
+   `cargo fmt --all -- --check` once here to catch cross-crate or
+   cross-task regressions. Verify `INDEX.md` statuses and counts match
+   reality, and evidence files cited by tasks exist and match their
+   headers (binary hash, VA ranges).
 
 ## 4. Outputs
 
@@ -90,10 +97,11 @@ A feature review produces exactly three kinds of output:
 - A feature is **not complete** while any `P0` or `P1` remediation task
   from its feature review is open.
 - Remediation tasks are themselves checked by **task reviews**
-  ([`03_REVIEW_PROCESS.md`](03_REVIEW_PROCESS.md)) — not by another feature
-  review. When the last remediation task completes, append one dated line
-  to the review record's triage section marking the finding closed; do not
-  rewrite the record.
+  ([`03_REVIEW_PROCESS.md`](03_REVIEW_PROCESS.md)) with scoped tests —
+  not by another full feature review. When the last remediation task
+  completes, run the full workspace gate once more to confirm green
+  status and append one dated line to the review record's triage section
+  marking the finding closed; do not rewrite the record.
 - The merge itself happens only at the AGENTS.md Step 6 gate, with the
   user's explicit consent.
 

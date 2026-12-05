@@ -98,12 +98,24 @@ an **intentionally exposed public library API** (explicitly marked
 
 ---
 
-## 8. Definition of "DONE" (Replacing "Green Tests")
+## 8. Definition of "DONE" & Scoped Verification Policy (Replacing Full-Suite Per-Task Runs)
+
+> **Policy updated `2026-12-05`:** Running `cargo test --workspace` and `cargo clippy --workspace --all-targets` on every task dominates development time as the workspace grows (240+ test suites). Verification is therefore **tiered** by scope; this section is the single normative home of the testing policy and supersedes older task checklists that list `--workspace` commands for routine tasks.
+
+### 8.1 Tiered Verification Scope
+
+| Stage | Required Verification | Forbidden / Deferred |
+| :--- | :--- | :--- |
+| **Per-Task (Implement / Remediate)** | Run **only** tests and lints for the affected crates, modules, and test cases: <br/>1. Unit tests (`cargo test -p <crate> --lib`) for each modified crate (or targeted module filter when `--lib` contains unrelated slow tests).<br/>2. Every affected integration test target (`cargo test -p <crate> --test <target>`): the task's primary test target **plus** any sibling test target covering a modified module/symbol.<br/>3. If a shared public API, struct, enum, or trait changed: `cargo check -p <dependent>` on affected downstream crates plus their affected `--test <target>` suites.<br/>4. Scoped lint & format: `cargo clippy -p <crate> --lib --test <target>... -- -D warnings` (add `--bins` only if a binary source was touched) and `cargo fmt -p <crate> -- --check` for each modified crate. | Do **not** run `cargo test --workspace` or `cargo clippy --workspace --all-targets` on routine per-task iterations unless the ticket explicitly touches workspace-wide infrastructure (`Cargo.toml`, shared test harness, or cross-cutting refactors). |
+| **Task Review** (`03_REVIEW_PROCESS.md`) | Audit the worker's recorded scoped verification output and confirm **scope completeness** (no modified module, sibling test target, or downstream public-API consumer was omitted). Run a targeted test (`cargo test -p <crate> --test <target> <filter>`) only to spot-check a suspect behavior or an omitted target. | Never run `cargo test --workspace` during single-task review. |
+| **Feature Review / Pre-Merge** (`04_FEATURE_REVIEW_PROCESS.md`, `AGENTS.md` Step 6) | Run the **full workspace gate** once before merging to `main` (and once more after feature-review P0/P1 remediations close):<br/>- `cargo test --workspace`<br/>- `cargo clippy --workspace --all-targets -- -D warnings`<br/>- `cargo fmt --all -- --check` | — |
+
+### 8.2 Per-Task Completion Checklist
 
 A task is considered complete only when **all** of the following hold true:
 
-- [ ] `cargo clippy -p <crate> --all-targets -- -D warnings` is clean; `cargo fmt -p <crate> -- --check` is clean for the crate within scope.
-- [ ] `cargo test --workspace` passes 100%.
+- [ ] Scoped lint & format are clean for every modified crate and tested target (`cargo clippy -p <crate> --lib --test <target>... -- -D warnings`, `cargo fmt -p <crate> -- --check`, plus `cargo check -p <dependent>` if a public API changed).
+- [ ] All affected unit tests (`--lib`) and affected integration test targets (`--test <target>`) — including sibling targets covering touched modules and affected downstream targets — pass 100%.
 - [ ] All 5 DoD questions (§2) are answered with concrete evidence through the task document's `Done when` checklist.
 - [ ] Wiring proof (§6): every new API/field names its production caller and seam test.
 - [ ] Every AC references a **specific test name** verifying it (not just "verified").

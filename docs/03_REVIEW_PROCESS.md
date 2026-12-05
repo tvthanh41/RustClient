@@ -27,13 +27,19 @@ A task review never creates a review report file.
 Read only: the task document, its diff/commits, the code and tests it
 touched, and the evidence files the task cites.
 
-1. **Done-when truth & test policy:** every box in the task's `Done when`
-   is actually satisfied — inspect the code, diff, and recorded test
-   results rather than trusting ticks blindly. **Do not re-run the full
-   test suite during review:** the task must have already run and passed
-   the test suite before entering review. Verify those recorded results
-   (and only run a targeted test if a specific suspect behavior requires
-   spot-checking).
+1. **Done-when truth & scoped test policy:** every box in the task's
+   `Done when` is actually satisfied — inspect the code, diff, and
+   recorded verification results rather than trusting ticks blindly.
+   Verify **scope completeness** per
+   [`ENGINEERING_QUALITY_GATE.md`](ENGINEERING_QUALITY_GATE.md) §8:
+   every modified crate/module, every sibling test target exercising a
+   touched module/symbol, and any downstream crate affected by a public
+   API change was tested and linted. **Do not run
+   `cargo test --workspace` during task review:** the task must have
+   already run and passed its affected-scope tests before entering
+   review; only run a targeted test
+   (`cargo test -p <crate> --test <target> <filter>`) if a specific
+   suspect behavior or an omitted affected target requires spot-checking.
 2. **Binary fidelity:** the changed behavior matches the cited evidence
    (VA ranges, widths, ordering). Spot-check at least one claim against
    the evidence file or the binary.

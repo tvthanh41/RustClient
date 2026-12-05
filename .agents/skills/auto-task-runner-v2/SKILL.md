@@ -66,7 +66,7 @@ Every `submit_task` prompt (for both Step 1 Implement and Step 4 Fix) **MUST** f
 2. **Token Optimization:** Keep the prompt concise. Pass only:
    - Sub-task ID, title, and concise scope
    - Exact file paths (owning task file, relevant source files, and `docs/02_TASK_EXECUTION_FRAMEWORK.md` if present) so the workspace agent reads them directly instead of pasting large file contents
-   - Acceptance criteria (or exact section reference) and verification commands to run
+   - Acceptance criteria (or exact section reference) and **scoped** verification commands to run (only affected crates' `--lib`, affected `--test <target>` suites including sibling targets covering touched modules and affected downstream crates on public API changes, scoped `cargo clippy`, and `cargo fmt -p <crate> -- --check` — per `docs/ENGINEERING_QUALITY_GATE.md` §8; never `cargo test --workspace` or `cargo clippy --workspace --all-targets` on routine sub-tasks)
    - For post-clarification or fix runs: only the clarification answers or itemized review bugs + modified file paths
 3. **Required Output Format:** End every `submit_task` prompt with this exact output requirement so the Coordinator can parse `final_result` deterministically:
 
@@ -93,7 +93,7 @@ For each pending sub-task `<n>`, execute the following state machine:
   - `wait`: `false`
   - `close_tab_on_complete`: `true`
   - `prompt`:
-    > `@Gemini Local Workspace In project folder D:\Games\Volam\RustClient, implement sub-task <ID>: <title>. Read <task_file_path> (and docs/02_TASK_EXECUTION_FRAMEWORK.md if present). Relevant files: <paths>. Acceptance criteria: <concise ACs>. Run relevant build/test/lint checks. If any requirement is ambiguous or missing, stop without guessing and return STATUS: NEEDS_CLARIFICATION with your questions. Otherwise complete the changes and return STATUS: COMPLETED.` + Required Output Format block.
+    > `@Gemini Local Workspace In project folder D:\Games\Volam\RustClient, implement sub-task <ID>: <title>. Read <task_file_path> (and docs/02_TASK_EXECUTION_FRAMEWORK.md if present). Relevant files: <paths>. Acceptance criteria: <concise ACs>. Run scoped verification only (affected crate --lib, affected --test <target> suites covering modified modules/seams, scoped cargo clippy, and cargo fmt -p <crate> -- --check per docs/ENGINEERING_QUALITY_GATE.md §8; do NOT run cargo test --workspace or cargo clippy --workspace --all-targets). If any requirement is ambiguous or missing, stop without guessing and return STATUS: NEEDS_CLARIFICATION with your questions. Otherwise complete the changes and return STATUS: COMPLETED.` + Required Output Format block.
 - **Poll:** Poll `get_task_status` until `completed` or `failed`, then parse `final_result`.
 
 ### Step 2: Requirement Clarification (`swarm` `Neon - High`) — *Conditional*
@@ -107,7 +107,7 @@ For each pending sub-task `<n>`, execute the following state machine:
 - **Trigger:** MCP executor (or fix task) returns `STATUS: COMPLETED`. Track review iteration `<i>` starting at `1`.
 - **Action:** Spawn `swarm(action="add", name="review-<n>-<i>", model=<Neon - High>, workspace="inherit", brief=...)`.
 - **Brief Payload:** `<task_file_path>`, sub-task acceptance criteria, `MODIFIED_FILES` from the executor, `VERIFICATION` output, and pointer to `docs/03_REVIEW_PROCESS.md` & `docs/ENGINEERING_QUALITY_GATE.md` (if present in the repo).
-- **Instruction to Reviewer:** Read-only (do **not** modify source files). Inspect `git diff` and the modified files for bugs, edge cases, missing callers/wiring, and adherence to acceptance criteria. Also confirm the `Log` section of the task doc (`<task_file_path>`) is updated and accurate. Reply to `@coordinator` with strictly `STATUS: APPROVED` or `STATUS: CHANGES_REQUESTED`. When returning `STATUS: CHANGES_REQUESTED`, include `MAX_SEVERITY: CRITICAL | HIGH | MEDIUM | LOW` and an itemized list of issues/bugs with each item tagged by severity (`[CRITICAL]`, `[HIGH]`, `[MEDIUM]`, or `[LOW]`).
+- **Instruction to Reviewer:** Read-only (do **not** modify source files). Inspect `git diff` and the modified files for bugs, edge cases, missing callers/wiring, adherence to acceptance criteria, and **verification scope completeness** (confirm every modified module, sibling test target, and downstream public-API consumer was tested; do **not** run `cargo test --workspace`). Also confirm the `Log` section of the task doc (`<task_file_path>`) is updated and accurate. Reply to `@coordinator` with strictly `STATUS: APPROVED` or `STATUS: CHANGES_REQUESTED`. When returning `STATUS: CHANGES_REQUESTED`, include `MAX_SEVERITY: CRITICAL | HIGH | MEDIUM | LOW` and an itemized list of issues/bugs with each item tagged by severity (`[CRITICAL]`, `[HIGH]`, `[MEDIUM]`, or `[LOW]`).
 - **Cleanup:** Once the verdict is received, call `swarm(action="kill", name="review-<n>-<i>")`.
 
 ### Step 4: Bug Fix Loop (MCP Executor <-> `swarm` `Neon - High` reviewer)
@@ -123,7 +123,7 @@ For each pending sub-task `<n>`, execute the following state machine:
   - `wait`: `false`
   - `close_tab_on_complete`: `true`
   - `prompt`:
-    > `@Gemini Local Workspace In project folder D:\Games\Volam\RustClient, fix the review issues for sub-task <ID>: <title>. Acceptance criteria: <concise ACs>. Modified files: <paths>. Review issues to fix: <itemized bug list>. Apply the fixes, re-run verification checks, and return STATUS: COMPLETED.` + Required Output Format block.
+    > `@Gemini Local Workspace In project folder D:\Games\Volam\RustClient, fix the review issues for sub-task <ID>: <title>. Acceptance criteria: <concise ACs>. Modified files: <paths>. Review issues to fix: <itemized bug list>. Apply the fixes, re-run scoped verification checks on the affected crates/modules/test targets only (no cargo test --workspace), and return STATUS: COMPLETED.` + Required Output Format block.
 - **Poll & Re-Review:** Poll `get_task_status` until completion, parse `final_result`, and loop back to **Step 3** (`<i> + 1`).
 
 ### Step 5: Update Task Tracking (Coordinator)

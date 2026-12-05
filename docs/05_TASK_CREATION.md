@@ -102,9 +102,8 @@ Expect: <n passed, 0 failed — or the exact observable result>
 ## Done when
 - [ ] <Observable outcome 1, with concrete values>
 - [ ] Test `<test_name>` passes (production caller: `<caller -> callee>`)
-- [ ] `cargo test --workspace` exit 0
-- [ ] `cargo clippy --workspace --all-targets -- -D warnings` exit 0
-- [ ] `cargo fmt --check` exit 0
+- [ ] Scoped tests pass: `cargo test -p <crate> --lib` and `cargo test -p <crate> --test <affected_target>...` (list every affected target, including sibling targets covering touched modules and downstream targets if a public API changed)
+- [ ] Scoped lint & format clean: `cargo clippy -p <crate> --lib --test <affected_target>... -- -D warnings` (plus `cargo check -p <dependent>` if a public API changed) and `cargo fmt -p <crate> -- --check`
 - [ ] Sweep: `<symbol>` in `crates/` returns only <allowed hits>
 - [ ] No field/state is written but never read (or it is anchored `TODO(FEAT-XX-YY-ZZ)` + owned `U-n`)
 
@@ -119,6 +118,15 @@ Expect: <n passed, 0 failed — or the exact observable result>
 - **A Step that adds or edits tests names its exact target test file**
   (rule 2.7): the existing subject file, or a new one when the size rule
   applies — never just "the tests".
+- **Name the exact affected test targets in `Done when`**
+  ([`ENGINEERING_QUALITY_GATE.md`](ENGINEERING_QUALITY_GATE.md) §8): list
+  the task's primary test target, any sibling test target whose
+  production module the task modifies, and any downstream affected
+  crate/target if a public API changes. Do **not** put
+  `cargo test --workspace` or `cargo clippy --workspace --all-targets`
+  in routine task tickets — full workspace verification runs at Feature
+  Review (`04_FEATURE_REVIEW_PROCESS.md`), except for tickets that
+  explicitly modify workspace-wide infrastructure.
 - **Anchor by symbol name**, not line number. Line numbers rot; symbols
   are what the worker can search for. A `~line N` hint is allowed but
   never as the only anchor.
