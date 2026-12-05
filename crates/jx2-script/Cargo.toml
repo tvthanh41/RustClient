@@ -1,0 +1,13 @@
+[package]
+name = "jx2-script"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Lua 4.0-compatible sandboxed scripting VM and KShortcutKeyCentre bindings for JX2 Client"
+
+[dependencies]
+mlua = { version = "0.10", features = ["lua54", "vendored"] }
+thiserror = "2.0"
+tracing = "0.1"
+jx2-vfs = { path = "../jx2-vfs" }
