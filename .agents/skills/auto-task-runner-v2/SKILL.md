@@ -68,6 +68,7 @@ Every `submit_task` prompt (for both Step 1 Implement and Step 4 Fix) **MUST** f
    - Exact file paths (owning task file, relevant source files, and `docs/02_TASK_EXECUTION_FRAMEWORK.md` if present) so the workspace agent reads them directly instead of pasting large file contents
    - Acceptance criteria (or exact section reference) and **scoped** verification commands to run (only affected crates' `--lib`, affected `--test <target>` suites including sibling targets covering touched modules and affected downstream crates on public API changes, scoped `cargo clippy`, and `cargo fmt -p <crate> -- --check` — per `docs/ENGINEERING_QUALITY_GATE.md` §8; never `cargo test --workspace` or `cargo clippy --workspace --all-targets` on routine sub-tasks)
    - For post-clarification or fix runs: only the clarification answers or itemized review bugs + modified file paths
+   - The `<reference_docs>` sentence built per **Additional Reference Docs** below (paths + one-line descriptions only, never pasted contents)
 3. **Required Output Format:** End every `submit_task` prompt with this exact output requirement so the Coordinator can parse `final_result` deterministically:
 
 ```text
@@ -82,6 +83,21 @@ QUESTIONS:
 NOTES: <1-2 line summary or "None">
 ```
 
+### Additional Reference Docs (Task-Type Routing)
+
+Before Step 1 of each sub-task, classify the sub-task from its task document (title, `Goal`, `Steps`, tags such as `[RE — Neon High]`, and its `Done when` checklist) and select **only** the matching docs from the table below. Compute the selection once per sub-task and reuse it for the Step 1 prompt, the post-clarification resubmission (Step 2), and every Step 4 fix prompt.
+
+| Doc | Include when the sub-task... | Description to place in the prompt (verbatim) |
+| :--- | :--- | :--- |
+| `docs/ENGINEERING_QUALITY_GATE.md` | changes production code or tests (default for every implementation/fix run that touches code) | `Definition of Done (5 questions), wiring proof, invariant scanning, single source of truth, forbidden fake-test patterns, seam bugs, and §8 scoped verification policy.` |
+| `docs/REVERSE_ENGINEERING_WORKFLOW.md` | requires reverse engineering of legacy binaries/packets/data files, or creates/amends a `docs/evidence/` file from binary analysis (RE tag, mentions `z_unpacked.exe`, `Shiina.dll`, `Engine.dll`, Ghidra, Frida, offsets, etc.) | `Mandatory RE protocol: binary inventory, canonical z_unpacked.exe, packing-evidence rules, multi-encoding (ASCII/UTF-16LE/GBK) scans, and the negative-result rule (never conclude "does not exist" without it).` |
+| `docs/03_REVIEW_PROCESS.md` | is itself a review/audit of another completed task's output | `How to review one task's output: what to check, finding triage, no standalone review documents, and how to log the pass or the opened remediation tasks.` |
+| `docs/04_FEATURE_REVIEW_PROCESS.md` | is a whole-feature review/audit (e.g., pre-merge feature audit) | `How to audit a whole feature: required inputs, audit passes, the feature review record output, and closure before the merge decision.` |
+| `docs/05_TASK_CREATION.md` | creates, splits, or allocates task documents (e.g., turning review findings into `Task-XX-YY-ZZ.md` remediation sub-tasks) | `The single task-document template, decomposition rules, and the INDEX updates required after creating tasks.` |
+
+- **Prompt format:** render the selection as one sentence substituted for `<reference_docs>`: `Additional reference docs (read only the sections you need): <path> — <description>; <path> — <description>.`
+- **Selection rules:** never include a doc whose condition does not match (per `AGENTS.md`, reading process docs written for other roles is a defect). Review and task-creation sub-tasks usually combine `03`/`04` with `05`. If no doc matches, omit `<reference_docs>` entirely.
+
 ## Sub-Task Execution Loop
 
 For each pending sub-task `<n>`, execute the following state machine:
@@ -93,7 +109,7 @@ For each pending sub-task `<n>`, execute the following state machine:
   - `wait`: `false`
   - `close_tab_on_complete`: `true`
   - `prompt`:
-    > `@Gemini Local Workspace In project folder D:\Games\Volam\RustClient, implement sub-task <ID>: <title>. Read <task_file_path> (and docs/02_TASK_EXECUTION_FRAMEWORK.md if present). Relevant files: <paths>. Acceptance criteria: <concise ACs>. Run scoped verification only (affected crate --lib, affected --test <target> suites covering modified modules/seams, scoped cargo clippy, and cargo fmt -p <crate> -- --check per docs/ENGINEERING_QUALITY_GATE.md §8; do NOT run cargo test --workspace or cargo clippy --workspace --all-targets). If any requirement is ambiguous or missing, stop without guessing and return STATUS: NEEDS_CLARIFICATION with your questions. Otherwise complete the changes and return STATUS: COMPLETED.` + Required Output Format block.
+    > `@Gemini Local Workspace In project folder D:\Games\Volam\RustClient, implement sub-task <ID>: <title>. Read <task_file_path> (and docs/02_TASK_EXECUTION_FRAMEWORK.md if present). Relevant files: <paths>. Acceptance criteria: <concise ACs>. <reference_docs> Run scoped verification only (affected crate --lib, affected --test <target> suites covering modified modules/seams, scoped cargo clippy, and cargo fmt -p <crate> -- --check per docs/ENGINEERING_QUALITY_GATE.md §8; do NOT run cargo test --workspace or cargo clippy --workspace --all-targets). If any requirement is ambiguous or missing, stop without guessing and return STATUS: NEEDS_CLARIFICATION with your questions. Otherwise complete the changes and return STATUS: COMPLETED.` + Required Output Format block.
 - **Poll:** Poll `get_task_status` until `completed` or `failed`, then parse `final_result`.
 
 ### Step 2: Requirement Clarification (`swarm` `Neon - High`) — *Conditional*
@@ -101,7 +117,7 @@ For each pending sub-task `<n>`, execute the following state machine:
 - **Action:** Spawn `swarm(action="add", name="clarify-<n>", model=<Neon - High>, workspace="inherit", brief=...)`.
 - **Brief Payload:** The executor's specific questions + file paths to the relevant feature spec, evidence files, or architecture docs.
 - **Instruction to Clarifier:** Read-only (do **not** edit files). Answer the questions concisely based strictly on the project specifications and reply to `@coordinator`. If the specifications cannot answer a question, say so explicitly instead of guessing.
-- **Cleanup & Resume:** Call `swarm(action="kill", name="clarify-<n>")`. If any question remains unanswerable from the specifications, **STOP** and ask the user. Otherwise submit a fresh MCP `submit_task` (same `<assigned MCP model>`) starting with `@Gemini Local Workspace In project folder D:\Games\Volam\RustClient, ...` containing the original sub-task context plus Neon's answers, and poll until completion.
+- **Cleanup & Resume:** Call `swarm(action="kill", name="clarify-<n>")`. If any question remains unanswerable from the specifications, **STOP** and ask the user. Otherwise submit a fresh MCP `submit_task` (same `<assigned MCP model>`) starting with `@Gemini Local Workspace In project folder D:\Games\Volam\RustClient, ...` containing the original sub-task context (including the same `<reference_docs>` sentence) plus Neon's answers, and poll until completion.
 
 ### Step 3: Code Review (`swarm` `Neon - High`)
 - **Trigger:** MCP executor (or fix task) returns `STATUS: COMPLETED`. Track review iteration `<i>` starting at `1`.
@@ -123,7 +139,7 @@ For each pending sub-task `<n>`, execute the following state machine:
   - `wait`: `false`
   - `close_tab_on_complete`: `true`
   - `prompt`:
-    > `@Gemini Local Workspace In project folder D:\Games\Volam\RustClient, fix the review issues for sub-task <ID>: <title>. Acceptance criteria: <concise ACs>. Modified files: <paths>. Review issues to fix: <itemized bug list>. Apply the fixes, re-run scoped verification checks on the affected crates/modules/test targets only (no cargo test --workspace), and return STATUS: COMPLETED.` + Required Output Format block.
+    > `@Gemini Local Workspace In project folder D:\Games\Volam\RustClient, fix the review issues for sub-task <ID>: <title>. Acceptance criteria: <concise ACs>. Modified files: <paths>. Review issues to fix: <itemized bug list>. <reference_docs> Apply the fixes, re-run scoped verification checks on the affected crates/modules/test targets only (no cargo test --workspace), and return STATUS: COMPLETED.` + Required Output Format block.
 - **Poll & Re-Review:** Poll `get_task_status` until completion, parse `final_result`, and loop back to **Step 3** (`<i> + 1`).
 
 ### Step 5: Update Task Tracking (Coordinator)
