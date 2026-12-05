@@ -3,7 +3,10 @@ use std::sync::Arc;
 use crate::minimap::{
     hide_widget, reparent_unlinked_to_root, set_widget_button, strip_missing_sprites,
 };
-use jx2_social::{GuildActionError, GuildActionRequest, GuildNoticeKind, GuildPanelView};
+use jx2_social::{
+    filter_and_sort_members, GuildActionError, GuildActionRequest, GuildMemberSortKey,
+    GuildMemberView, GuildNoticeKind, GuildPanelView,
+};
 use jx2_ui::render::append_solid_box;
 use jx2_ui::{
     parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RawValue, RectI,
@@ -55,14 +58,33 @@ pub(crate) fn guild_notice_input_name(hash: u32) -> &'static str {
     }
 }
 
-const MAX_VISIBLE_EVENTS: usize = 4;
+const MAX_OVERVIEW_EVENTS: usize = 2;
+const MAX_EVENT_TAB_ROWS: usize = 20;
 const ROW_HEIGHT: i32 = 16;
+const COMPACT_ROW_HEIGHT: i32 = 14;
+const EVENT_TAB_ROW_HEIGHT: i32 = 12;
 
-const HEADER_Y_OFFSET: i32 = 8;
-const IDENTITY_Y_OFFSET: i32 = 32;
-const TELEMETRY_Y_OFFSET: i32 = 50;
-const EVENTS_HDR_Y_OFFSET: i32 = 70;
-const EVENTS_Y_OFFSET: i32 = 86;
+const HEADER_Y_OFFSET: i32 = 6;
+const TAB_BAR_Y_OFFSET: i32 = 28;
+const TAB_BAR_HEIGHT: i32 = 18;
+const IDENTITY_Y_OFFSET: i32 = 48;
+const TELEMETRY_Y_OFFSET: i32 = 64;
+const BOARD_RULE_Y_OFFSET: i32 = 80;
+const BOARD_NOTICE_Y_OFFSET: i32 = 95;
+const EVENTS_HDR_Y_OFFSET: i32 = 111;
+const EVENTS_Y_OFFSET: i32 = 126;
+
+const ROSTER_TOOLBAR_Y_OFFSET: i32 = 50;
+const ROSTER_HEADER_Y_OFFSET: i32 = 74;
+const ROSTER_LIST_Y_OFFSET: i32 = 98;
+const ROSTER_VISIBLE_ROWS: usize = 12;
+
+const EVENTS_TAB_TOOLBAR_Y_OFFSET: i32 = 50;
+const EVENTS_TAB_LIST_Y_OFFSET: i32 = 74;
+
+const ONLINE_COLOR: [u8; 3] = [246, 246, 246];
+const OFFLINE_COLOR: [u8; 3] = [140, 140, 140];
+const ACTIVE_TAB_COLOR: [u8; 3] = [255, 243, 1];
 
 const KICK_ROW_Y_OFFSET: i32 = 156;
 const RULE_ROW_Y_OFFSET: i32 = 182;
@@ -145,12 +167,11 @@ fn find_section_ci(doc: &LayoutDoc, name: &str) -> Option<usize> {
         .position(|s| s.name.eq_ignore_ascii_case(name))
 }
 
-const LEGACY_UNSUPPORTED_GUILD_BUTTONS: [(&str, &str); 14] = [
+const LEGACY_UNSUPPORTED_GUILD_BUTTONS: [(&str, &str); 13] = [
     ("Tab0/BtnTongAgent", "Appoint"),
     ("Tab0/BtnTongDemise", "Demise"),
     ("Tab0/BtnTongMemberRemove", "Dismiss"),
     ("Tab1/BtnTongTitle", "Title"),
-    ("Tab1/BtnOnLine", "OnlineFilter"),
     ("Tab1/BtnOperation", "Operation"),
     ("Tab2/BtnUpdateLimit", "Permissions"),
     ("Tab3/BtnChangeTotem", "Totem"),
@@ -277,9 +298,20 @@ pub(crate) fn bind_legacy_guild_widgets(
         "Tab0/BtnTongKick",
         "Tab0/BtnTongExit",
         "Tab1/BtnRefresh",
+        "Tab1/BtnName",
+        "Tab1/BtnLevel",
+        "Tab1/BtnTitle",
+        "Tab1/BtnFaction",
         "Tab2/BtnUpdateMsg",
     ] {
         set_widget_button(screen, btn, None);
+    }
+    set_widget_button(screen, "Tab1/BtnOnLine", None);
+    if let Some(id) = screen.tree.find("Tab1/BtnOnLine") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.props.insert("CheckBox", RawValue::text("1"));
+        }
+        screen.set_button_checked(id, false);
     }
     for (btn, _) in LEGACY_UNSUPPORTED_GUILD_BUTTONS {
         set_widget_button(screen, btn, None);
@@ -297,7 +329,13 @@ pub(crate) fn bind_legacy_guild_widgets(
     ] {
         hide_widget(screen, placeholder);
     }
-    for text_name in ["Tab0/TxtTongMemberCount", "Tab1/TxtTongMemberCount"] {
+    for text_name in [
+        "Tab0/TxtTongMemberCount",
+        "Tab1/TxtTongMemberCount",
+        "Tab1/txtTongLevel",
+        "Tab1/txtTongCash",
+        "Tab1/txtLiveness",
+    ] {
         if let Some(id) = screen.tree.find(text_name) {
             if let Some(w) = screen.tree.widget_mut(id) {
                 w.props.insert("$Text", RawValue::text(""));
@@ -307,11 +345,47 @@ pub(crate) fn bind_legacy_guild_widgets(
     strip_missing_sprites(screen, sprite_exists);
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum GuildMainTab {
+    #[default]
+    Overview,
+    Members,
+    Manage,
+    Events,
+}
+
+impl GuildMainTab {
+    pub(crate) fn from_index(idx: usize) -> Self {
+        match idx {
+            0 => Self::Overview,
+            1 => Self::Members,
+            2 => Self::Manage,
+            _ => Self::Events,
+        }
+    }
+
+    pub(crate) const fn as_index(self) -> usize {
+        match self {
+            Self::Overview => 0,
+            Self::Members => 1,
+            Self::Manage => 2,
+            Self::Events => 3,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum GuildClickOutcome {
+    Consumed,
+    Action(GuildActionRequest),
+    WhisperMember(String),
+}
+
 /// Synchronizes visibility, focus, and draft text of the guild edit widgets and legacy tabs.
 pub(crate) fn sync_guild_edit_visibility(
     shell: &mut DawnUiShell,
     in_guild: bool,
-    active_tab: usize,
+    active_tab: GuildMainTab,
 ) {
     let Some(screen) = shell
         .screens_mut()
@@ -327,7 +401,7 @@ pub(crate) fn sync_guild_edit_visibility(
                 w.flags.set(WidgetFlags::HIDDEN, in_guild);
             }
         }
-        let clamped_tab = active_tab.min(3);
+        let clamped_tab = active_tab.as_index();
         for idx in 0..4 {
             if let Some(id) = screen.tree.find(&format!("Tab{idx}/Main")) {
                 if let Some(w) = screen.tree.widget_mut(id) {
@@ -339,9 +413,15 @@ pub(crate) fn sync_guild_edit_visibility(
             }
         }
         let edits = [
-            (LEGACY_GUILD_KICK_INPUT, clamped_tab == 0),
-            (LEGACY_GUILD_NOTICE_INPUT, clamped_tab == 0),
-            (LEGACY_GUILD_RULE_INPUT, clamped_tab == 2),
+            (
+                LEGACY_GUILD_KICK_INPUT,
+                active_tab == GuildMainTab::Overview,
+            ),
+            (
+                LEGACY_GUILD_NOTICE_INPUT,
+                active_tab == GuildMainTab::Overview,
+            ),
+            (LEGACY_GUILD_RULE_INPUT, active_tab == GuildMainTab::Manage),
         ];
         for (name, tab_visible) in edits {
             let Some(id) = screen.tree.find(name) else {
@@ -376,6 +456,8 @@ pub(crate) fn sync_guild_edit_visibility(
         return;
     }
 
+    let edits_visible =
+        in_guild && matches!(active_tab, GuildMainTab::Overview | GuildMainTab::Manage);
     for name in [GUILD_KICK_INPUT, GUILD_RULE_INPUT, GUILD_NOTICE_INPUT] {
         let Some(id) = screen.tree.find(name) else {
             continue;
@@ -385,21 +467,86 @@ pub(crate) fn sync_guild_edit_visibility(
                 let _ = screen.blur_edit();
             }
             screen.clear_edit(id);
+        } else if !edits_visible && screen.edits().focused() == Some(id) {
+            let _ = screen.blur_edit();
         }
         if let Some(widget) = screen.tree.widget_mut(id) {
-            widget.flags.set(WidgetFlags::HIDDEN, !in_guild);
+            widget.flags.set(WidgetFlags::HIDDEN, !edits_visible);
         }
     }
 }
 
-#[derive(Debug, Default)]
+/// Synchronizes `Tab1/BtnOnLine` checked state with `GuildUiState::online_only`.
+pub(crate) fn sync_legacy_online_checkbox(shell: &mut DawnUiShell, online_only: bool) {
+    let Some(screen) = shell
+        .screens_mut()
+        .iter_mut()
+        .find(|s| s.hash == LEGACY_GUILD_PANEL_HASH)
+    else {
+        return;
+    };
+    if let Some(id) = screen.tree.find("Tab1/BtnOnLine") {
+        screen.set_button_checked(id, online_only);
+    }
+}
+
+#[derive(Debug)]
 pub(crate) struct GuildUiState {
-    pub active_tab: usize,
+    pub active_tab: GuildMainTab,
+    pub sort_key: GuildMemberSortKey,
+    pub sort_ascending: bool,
+    pub online_only: bool,
+    pub roster_scroll: usize,
+    pub event_scroll: usize,
+    pub initial_sync_sent: bool,
     pub status_banner: Option<String>,
 }
 
+impl Default for GuildUiState {
+    fn default() -> Self {
+        Self {
+            active_tab: GuildMainTab::Overview,
+            sort_key: GuildMemberSortKey::Name,
+            sort_ascending: true,
+            online_only: false,
+            roster_scroll: 0,
+            event_scroll: 0,
+            initial_sync_sent: false,
+            status_banner: None,
+        }
+    }
+}
+
+impl GuildUiState {
+    pub(crate) fn reset_panel_state(&mut self) {
+        let initial_sync_sent = self.initial_sync_sent;
+        *self = Self {
+            initial_sync_sent,
+            ..Self::default()
+        };
+    }
+
+    pub(crate) fn toggle_sort(&mut self, key: GuildMemberSortKey) {
+        if self.sort_key == key {
+            self.sort_ascending = !self.sort_ascending;
+        } else {
+            self.sort_key = key;
+            self.sort_ascending =
+                matches!(key, GuildMemberSortKey::Name | GuildMemberSortKey::Title);
+        }
+        self.roster_scroll = 0;
+    }
+}
+
 enum GuildButtonTarget {
-    Refresh,
+    SelectTab(GuildMainTab),
+    RefreshBase,
+    RefreshRoster,
+    RefreshEvents,
+    ToggleOnline,
+    SortBy(GuildMemberSortKey),
+    EventScrollUp,
+    EventScrollDown,
     Leave,
     Kick,
     UpdateRule,
@@ -412,6 +559,7 @@ struct GuildButton {
     target: GuildButtonTarget,
     rect: RectI,
     scissor: RectI,
+    highlighted: bool,
 }
 
 /// Formats a client-side guild action error into a user-visible status banner.
@@ -421,9 +569,8 @@ pub(crate) fn format_guild_error(err: GuildActionError) -> String {
         GuildActionError::NotInGuild => "Not currently in a guild".to_owned(),
         GuildActionError::EmptyInput => "Input cannot be empty".to_owned(),
         GuildActionError::InputTooLong => "Input exceeds maximum guild text length".to_owned(),
-        GuildActionError::RefreshCooldown { retry_after_ms } => {
-            let secs = retry_after_ms.div_ceil(1000).max(1);
-            format!("Please wait {secs}s before refreshing the guild roster")
+        GuildActionError::RefreshCooldown { .. } => {
+            "Không thể làm mới nhiều lần, xin đợi 1 phút!".to_owned()
         }
         GuildActionError::Unsupported(label) => format!("Unsupported action: {label}"),
     }
@@ -466,6 +613,7 @@ fn push_button(
     geom: (i32, i32, i32, i32),
     label: &'static str,
     target: GuildButtonTarget,
+    highlighted: bool,
 ) {
     let (rect, scissor) = clipped_rect(root, panel_clip, geom.0, geom.1, geom.2, geom.3);
     if !scissor.is_empty() {
@@ -474,103 +622,425 @@ fn push_button(
             target,
             rect,
             scissor,
+            highlighted,
         });
     }
 }
 
-fn guild_buttons(root: RectI, panel_clip: RectI, view: &GuildPanelView) -> Vec<GuildButton> {
-    let mut buttons = Vec::new();
-    push_button(
-        &mut buttons,
-        root,
-        panel_clip,
-        (378, HEADER_Y_OFFSET, 90, 20),
-        "Refresh",
-        GuildButtonTarget::Refresh,
-    );
+fn format_member_count(online: usize, population: Option<u32>, members_empty: bool) -> String {
+    if members_empty {
+        format_opt(population)
+    } else {
+        format!("{online}/{}", format_opt(population))
+    }
+}
 
-    match view {
-        GuildPanelView::NotInGuild { .. } => {
-            push_button(
-                &mut buttons,
-                root,
-                panel_clip,
-                (198, BTN_ROW1_Y_OFFSET, 86, BTN_HEIGHT),
-                "Create",
-                GuildButtonTarget::Disabled("Create"),
-            );
+fn format_member_row(member: &GuildMemberView) -> String {
+    let title = if member.title.is_empty() {
+        "-"
+    } else {
+        member.title.as_str()
+    };
+    format!(
+        "{} | Lv.{} | {} | {}",
+        member.name, member.level, title, member.contribution
+    )
+}
+
+fn format_board_line(prefix: &str, text: &str) -> String {
+    let body = if text.is_empty() { "-" } else { text };
+    format!("{prefix}: {body}")
+}
+
+fn legacy_list_member_rect(screen: &OpenScreen, root_rect: RectI) -> RectI {
+    screen
+        .tree
+        .find("Tab1/ListMember")
+        .and_then(|id| screen.tree.widget(id))
+        .map(|w| w.absolute)
+        .filter(|r| r.width > 0 && r.height > 0)
+        .unwrap_or_else(|| RectI::new(root_rect.x + 13, root_rect.y + 87, 555, 240))
+}
+
+fn legacy_roster_rows(
+    screen: &OpenScreen,
+    root_rect: RectI,
+    panel_clip: RectI,
+    members: &[GuildMemberView],
+    ui: &GuildUiState,
+) -> (RectI, Vec<(RectI, RectI, GuildMemberView)>) {
+    let list_rect = legacy_list_member_rect(screen, root_rect);
+    let visible_rows = (list_rect.height / ROW_HEIGHT).max(1) as usize;
+    let sorted = filter_and_sort_members(members, ui.online_only, ui.sort_key, ui.sort_ascending);
+    let max_scroll = sorted.len().saturating_sub(visible_rows);
+    let start = ui.roster_scroll.min(max_scroll);
+    let mut rows = Vec::new();
+    for (row_idx, member) in sorted
+        .into_iter()
+        .skip(start)
+        .take(visible_rows)
+        .enumerate()
+    {
+        let rect = RectI::new(
+            list_rect.x + 4,
+            list_rect.y + (row_idx as i32) * ROW_HEIGHT,
+            (list_rect.width - 8).max(1),
+            ROW_HEIGHT,
+        );
+        let scissor = rect.intersect(&list_rect).intersect(&panel_clip);
+        if !scissor.is_empty() {
+            rows.push((rect, scissor, member));
         }
-        GuildPanelView::MemberSummary { .. } => {
+    }
+    (list_rect, rows)
+}
+
+fn synthetic_roster_rows(
+    root: RectI,
+    panel_clip: RectI,
+    members: &[GuildMemberView],
+    ui: &GuildUiState,
+) -> Vec<(RectI, RectI, GuildMemberView)> {
+    let sorted = filter_and_sort_members(members, ui.online_only, ui.sort_key, ui.sort_ascending);
+    let max_scroll = sorted.len().saturating_sub(ROSTER_VISIBLE_ROWS);
+    let start = ui.roster_scroll.min(max_scroll);
+    let mut rows = Vec::new();
+    for (row_idx, member) in sorted
+        .into_iter()
+        .skip(start)
+        .take(ROSTER_VISIBLE_ROWS)
+        .enumerate()
+    {
+        let (rect, scissor) = clipped_rect(
+            root,
+            panel_clip,
+            12,
+            ROSTER_LIST_Y_OFFSET + (row_idx as i32) * ROW_HEIGHT,
+            456,
+            ROW_HEIGHT,
+        );
+        if !scissor.is_empty() {
+            rows.push((rect, scissor, member));
+        }
+    }
+    rows
+}
+
+fn legacy_tab3_buttons(root: RectI, panel_clip: RectI, in_guild: bool) -> Vec<GuildButton> {
+    let mut buttons = Vec::new();
+    if in_guild {
+        push_button(
+            &mut buttons,
+            root,
+            panel_clip,
+            (16, 62, 136, 20),
+            "Làm mới nhật ký",
+            GuildButtonTarget::RefreshEvents,
+            false,
+        );
+        push_button(
+            &mut buttons,
+            root,
+            panel_clip,
+            (470, 62, 44, 20),
+            "Up",
+            GuildButtonTarget::EventScrollUp,
+            false,
+        );
+        push_button(
+            &mut buttons,
+            root,
+            panel_clip,
+            (520, 62, 46, 20),
+            "Down",
+            GuildButtonTarget::EventScrollDown,
+            false,
+        );
+    }
+    buttons
+}
+
+fn draw_button_box(part: &mut DrawList, root_widget: WidgetId, btn: &GuildButton) {
+    let is_disabled = matches!(btn.target, GuildButtonTarget::Disabled(_));
+    let (fill, border, text_color) = if is_disabled {
+        ([26, 30, 38, 200], [64, 70, 82, 220], [130, 138, 150])
+    } else if btn.highlighted {
+        ([46, 56, 74, 240], [200, 186, 96, 255], ACTIVE_TAB_COLOR)
+    } else {
+        ([32, 42, 58, 230], [100, 114, 136, 255], [236, 240, 244])
+    };
+    append_solid_box(part, root_widget, btn.rect, fill, border, btn.scissor);
+    push_text(
+        part,
+        root_widget,
+        Arc::from(btn.label),
+        text_color,
+        btn.rect,
+        btn.scissor,
+    );
+}
+
+fn guild_buttons(
+    root: RectI,
+    panel_clip: RectI,
+    view: &GuildPanelView,
+    ui: &GuildUiState,
+) -> Vec<GuildButton> {
+    let mut buttons = Vec::new();
+    for (x, w, tab, label) in [
+        (12, 108, GuildMainTab::Overview, "Tổng quan"),
+        (126, 108, GuildMainTab::Members, "Thành viên"),
+        (240, 108, GuildMainTab::Manage, "Quản lý"),
+        (354, 114, GuildMainTab::Events, "Nhật ký"),
+    ] {
+        push_button(
+            &mut buttons,
+            root,
+            panel_clip,
+            (x, TAB_BAR_Y_OFFSET, w, TAB_BAR_HEIGHT),
+            label,
+            GuildButtonTarget::SelectTab(tab),
+            ui.active_tab == tab,
+        );
+    }
+
+    let in_guild = matches!(view, GuildPanelView::MemberSummary { .. });
+    match ui.active_tab {
+        GuildMainTab::Overview => {
             push_button(
                 &mut buttons,
                 root,
                 panel_clip,
-                (
-                    ROW_BTN_X_OFFSET,
-                    KICK_ROW_Y_OFFSET,
-                    ROW_BTN_WIDTH,
-                    BTN_HEIGHT,
-                ),
-                "Kick",
-                GuildButtonTarget::Kick,
+                (378, HEADER_Y_OFFSET, 90, 20),
+                "Refresh",
+                GuildButtonTarget::RefreshBase,
+                false,
             );
-            push_button(
-                &mut buttons,
-                root,
-                panel_clip,
-                (
-                    ROW_BTN_X_OFFSET,
-                    RULE_ROW_Y_OFFSET,
-                    ROW_BTN_WIDTH,
-                    BTN_HEIGHT,
-                ),
-                "Update Rule",
-                GuildButtonTarget::UpdateRule,
-            );
-            push_button(
-                &mut buttons,
-                root,
-                panel_clip,
-                (
-                    ROW_BTN_X_OFFSET,
-                    NOTICE_ROW_Y_OFFSET,
-                    ROW_BTN_WIDTH,
-                    BTN_HEIGHT,
-                ),
-                "Post Notice",
-                GuildButtonTarget::PostNotice,
-            );
-            push_button(
-                &mut buttons,
-                root,
-                panel_clip,
-                (12, BTN_ROW1_Y_OFFSET, 88, BTN_HEIGHT),
-                "Leave",
-                GuildButtonTarget::Leave,
-            );
-            for (x, label) in [
-                (106, "Dismiss"),
-                (198, "Create"),
-                (290, "Appoint"),
-                (382, "Treasury"),
-            ] {
+            if !in_guild {
                 push_button(
                     &mut buttons,
                     root,
                     panel_clip,
-                    (x, BTN_ROW1_Y_OFFSET, 86, BTN_HEIGHT),
-                    label,
-                    GuildButtonTarget::Disabled(label),
+                    (198, BTN_ROW1_Y_OFFSET, 86, BTN_HEIGHT),
+                    "Create",
+                    GuildButtonTarget::Disabled("Create"),
+                    false,
+                );
+            } else {
+                push_button(
+                    &mut buttons,
+                    root,
+                    panel_clip,
+                    (
+                        ROW_BTN_X_OFFSET,
+                        KICK_ROW_Y_OFFSET,
+                        ROW_BTN_WIDTH,
+                        BTN_HEIGHT,
+                    ),
+                    "Kick",
+                    GuildButtonTarget::Kick,
+                    false,
+                );
+                push_button(
+                    &mut buttons,
+                    root,
+                    panel_clip,
+                    (
+                        ROW_BTN_X_OFFSET,
+                        RULE_ROW_Y_OFFSET,
+                        ROW_BTN_WIDTH,
+                        BTN_HEIGHT,
+                    ),
+                    "Update Rule",
+                    GuildButtonTarget::UpdateRule,
+                    false,
+                );
+                push_button(
+                    &mut buttons,
+                    root,
+                    panel_clip,
+                    (
+                        ROW_BTN_X_OFFSET,
+                        NOTICE_ROW_Y_OFFSET,
+                        ROW_BTN_WIDTH,
+                        BTN_HEIGHT,
+                    ),
+                    "Post Notice",
+                    GuildButtonTarget::PostNotice,
+                    false,
+                );
+                push_button(
+                    &mut buttons,
+                    root,
+                    panel_clip,
+                    (12, BTN_ROW1_Y_OFFSET, 88, BTN_HEIGHT),
+                    "Leave",
+                    GuildButtonTarget::Leave,
+                    false,
+                );
+                for (x, label) in [
+                    (106, "Dismiss"),
+                    (198, "Create"),
+                    (290, "Appoint"),
+                    (382, "Treasury"),
+                ] {
+                    push_button(
+                        &mut buttons,
+                        root,
+                        panel_clip,
+                        (x, BTN_ROW1_Y_OFFSET, 86, BTN_HEIGHT),
+                        label,
+                        GuildButtonTarget::Disabled(label),
+                        false,
+                    );
+                }
+                for (x, label) in [(12, "Totem"), (136, "MemberList"), (260, "EventHistory")] {
+                    push_button(
+                        &mut buttons,
+                        root,
+                        panel_clip,
+                        (x, BTN_ROW2_Y_OFFSET, 118, BTN_HEIGHT),
+                        label,
+                        GuildButtonTarget::Disabled(label),
+                        false,
+                    );
+                }
+            }
+        }
+        GuildMainTab::Members => {
+            push_button(
+                &mut buttons,
+                root,
+                panel_clip,
+                (378, HEADER_Y_OFFSET, 90, 20),
+                "Refresh",
+                GuildButtonTarget::RefreshRoster,
+                false,
+            );
+            if in_guild {
+                push_button(
+                    &mut buttons,
+                    root,
+                    panel_clip,
+                    (12, ROSTER_TOOLBAR_Y_OFFSET, 112, 20),
+                    if ui.online_only {
+                        "[x] Online"
+                    } else {
+                        "[ ] Online"
+                    },
+                    GuildButtonTarget::ToggleOnline,
+                    ui.online_only,
+                );
+                for (x, w, label, key) in [
+                    (12, 152, "Name", GuildMemberSortKey::Name),
+                    (168, 64, "Level", GuildMemberSortKey::Level),
+                    (236, 128, "Title", GuildMemberSortKey::Title),
+                    (368, 100, "Contribution", GuildMemberSortKey::Contribution),
+                ] {
+                    push_button(
+                        &mut buttons,
+                        root,
+                        panel_clip,
+                        (x, ROSTER_HEADER_Y_OFFSET, w, 20),
+                        label,
+                        GuildButtonTarget::SortBy(key),
+                        ui.sort_key == key,
+                    );
+                }
+            }
+        }
+        GuildMainTab::Manage => {
+            push_button(
+                &mut buttons,
+                root,
+                panel_clip,
+                (378, HEADER_Y_OFFSET, 90, 20),
+                "Refresh",
+                GuildButtonTarget::RefreshBase,
+                false,
+            );
+            if in_guild {
+                push_button(
+                    &mut buttons,
+                    root,
+                    panel_clip,
+                    (
+                        ROW_BTN_X_OFFSET,
+                        KICK_ROW_Y_OFFSET,
+                        ROW_BTN_WIDTH,
+                        BTN_HEIGHT,
+                    ),
+                    "Kick",
+                    GuildButtonTarget::Kick,
+                    false,
+                );
+                push_button(
+                    &mut buttons,
+                    root,
+                    panel_clip,
+                    (
+                        ROW_BTN_X_OFFSET,
+                        RULE_ROW_Y_OFFSET,
+                        ROW_BTN_WIDTH,
+                        BTN_HEIGHT,
+                    ),
+                    "Update Rule",
+                    GuildButtonTarget::UpdateRule,
+                    false,
+                );
+                push_button(
+                    &mut buttons,
+                    root,
+                    panel_clip,
+                    (
+                        ROW_BTN_X_OFFSET,
+                        NOTICE_ROW_Y_OFFSET,
+                        ROW_BTN_WIDTH,
+                        BTN_HEIGHT,
+                    ),
+                    "Post Notice",
+                    GuildButtonTarget::PostNotice,
+                    false,
+                );
+                push_button(
+                    &mut buttons,
+                    root,
+                    panel_clip,
+                    (12, BTN_ROW1_Y_OFFSET, 88, BTN_HEIGHT),
+                    "Leave",
+                    GuildButtonTarget::Leave,
+                    false,
                 );
             }
-            for (x, label) in [(12, "Totem"), (136, "MemberList"), (260, "EventHistory")] {
+        }
+        GuildMainTab::Events => {
+            if in_guild {
                 push_button(
                     &mut buttons,
                     root,
                     panel_clip,
-                    (x, BTN_ROW2_Y_OFFSET, 118, BTN_HEIGHT),
-                    label,
-                    GuildButtonTarget::Disabled(label),
+                    (12, EVENTS_TAB_TOOLBAR_Y_OFFSET, 148, 20),
+                    "Làm mới nhật ký",
+                    GuildButtonTarget::RefreshEvents,
+                    false,
+                );
+                push_button(
+                    &mut buttons,
+                    root,
+                    panel_clip,
+                    (364, EVENTS_TAB_TOOLBAR_Y_OFFSET, 48, 20),
+                    "Up",
+                    GuildButtonTarget::EventScrollUp,
+                    false,
+                );
+                push_button(
+                    &mut buttons,
+                    root,
+                    panel_clip,
+                    (418, EVENTS_TAB_TOOLBAR_Y_OFFSET, 50, 20),
+                    "Down",
+                    GuildButtonTarget::EventScrollDown,
+                    false,
                 );
             }
         }
@@ -677,34 +1147,37 @@ fn draw_legacy_guild_overlay(
     view: &GuildPanelView,
     ui: &GuildUiState,
 ) {
-    let tab = ui.active_tab.min(3);
     if matches!(view, GuildPanelView::MemberSummary { .. }) {
-        if tab == 0 {
-            insert_legacy_edit_backdrop(
-                part,
-                screen,
-                LEGACY_GUILD_KICK_INPUT,
-                284,
-                root_rect,
-                panel_clip,
-            );
-            insert_legacy_edit_backdrop(
-                part,
-                screen,
-                LEGACY_GUILD_NOTICE_INPUT,
-                327,
-                root_rect,
-                panel_clip,
-            );
-        } else if tab == 2 {
-            insert_legacy_edit_backdrop(
-                part,
-                screen,
-                LEGACY_GUILD_RULE_INPUT,
-                301,
-                root_rect,
-                panel_clip,
-            );
+        match ui.active_tab {
+            GuildMainTab::Overview => {
+                insert_legacy_edit_backdrop(
+                    part,
+                    screen,
+                    LEGACY_GUILD_KICK_INPUT,
+                    284,
+                    root_rect,
+                    panel_clip,
+                );
+                insert_legacy_edit_backdrop(
+                    part,
+                    screen,
+                    LEGACY_GUILD_NOTICE_INPUT,
+                    327,
+                    root_rect,
+                    panel_clip,
+                );
+            }
+            GuildMainTab::Manage => {
+                insert_legacy_edit_backdrop(
+                    part,
+                    screen,
+                    LEGACY_GUILD_RULE_INPUT,
+                    301,
+                    root_rect,
+                    panel_clip,
+                );
+            }
+            GuildMainTab::Members | GuildMainTab::Events => {}
         }
     }
 
@@ -733,9 +1206,13 @@ fn draw_legacy_guild_overlay(
             population,
             rank,
             cash,
+            personal_liveness,
+            rule_text,
+            notice_text,
+            members,
+            online_member_count,
             recent_events,
             last_notice,
-            ..
         } => {
             let (name_rect, name_clip) = clipped_rect(root_rect, panel_clip, 180, 8, 240, 18);
             if !name_clip.is_empty() {
@@ -749,80 +1226,219 @@ fn draw_legacy_guild_overlay(
                     name_clip,
                 );
             }
-            if tab == 0 {
-                let summary = format!(
-                    "Title: {tong_title} | Fig: {tong_figure} Flag: {tong_flag} | Lv: {} Pop: {} Rank: {} Cash: {}",
-                    format_opt(*level),
-                    format_opt(*population),
-                    format_opt(*rank),
-                    format_opt(*cash)
-                );
-                let (rect, scissor) = clipped_rect(root_rect, panel_clip, 16, 88, 550, 18);
-                if !scissor.is_empty() {
-                    push_text(
+            let member_count =
+                format_member_count(*online_member_count, *population, members.is_empty());
+            match ui.active_tab {
+                GuildMainTab::Overview => {
+                    let summary = format!(
+                        "Title: {tong_title} | Fig: {tong_figure} Flag: {tong_flag} | Lv: {} Pop: {} Rank: {} Cash: {} | Liveness: {}",
+                        format_opt(*level),
+                        format_opt(*population),
+                        format_opt(*rank),
+                        format_opt(*cash),
+                        format_opt(*personal_liveness),
+                    );
+                    let (rect, scissor) = clipped_rect(root_rect, panel_clip, 16, 88, 550, 18);
+                    if !scissor.is_empty() {
+                        push_text(
+                            part,
+                            screen.root,
+                            Arc::from(summary.as_str()),
+                            [220, 232, 240],
+                            rect,
+                            scissor,
+                        );
+                    }
+                    for (y, line) in [
+                        (108, format_board_line("Rule", rule_text)),
+                        (126, format_board_line("Notice", notice_text)),
+                    ] {
+                        let (board_rect, board_clip) =
+                            clipped_rect(root_rect, panel_clip, 16, y, 550, ROW_HEIGHT);
+                        if !board_clip.is_empty() {
+                            push_text(
+                                part,
+                                screen.root,
+                                Arc::from(line.as_str()),
+                                [236, 228, 196],
+                                board_rect,
+                                board_clip,
+                            );
+                        }
+                    }
+                    let skip = recent_events.len().saturating_sub(5);
+                    for (idx, ev) in recent_events.iter().skip(skip).enumerate() {
+                        let (ev_rect, ev_clip) = clipped_rect(
+                            root_rect,
+                            panel_clip,
+                            16,
+                            146 + (idx as i32) * ROW_HEIGHT,
+                            550,
+                            ROW_HEIGHT,
+                        );
+                        if !ev_clip.is_empty() {
+                            let line = format!("[{}] {}", ev.timestamp_or_id, ev.message);
+                            push_text(
+                                part,
+                                screen.root,
+                                Arc::from(line.as_str()),
+                                [228, 234, 242],
+                                ev_rect,
+                                ev_clip,
+                            );
+                        }
+                    }
+                    if let Some(kick_rect) = screen
+                        .tree
+                        .find(LEGACY_GUILD_KICK_INPUT)
+                        .and_then(|id| screen.tree.widget(id))
+                        .map(|w| w.absolute)
+                    {
+                        let lbl_rect = RectI::new(kick_rect.x - 42, kick_rect.y + 1, 38, 16);
+                        let lbl_clip = lbl_rect.intersect(&panel_clip);
+                        if !lbl_clip.is_empty() {
+                            push_text(
+                                part,
+                                screen.root,
+                                Arc::from("Kick:"),
+                                [200, 208, 220],
+                                lbl_rect,
+                                lbl_clip,
+                            );
+                        }
+                    }
+                    draw_widget_value(
                         part,
-                        screen.root,
-                        Arc::from(summary.as_str()),
-                        [220, 232, 240],
-                        rect,
-                        scissor,
-                    );
-                }
-                let skip = recent_events.len().saturating_sub(6);
-                for (idx, ev) in recent_events.iter().skip(skip).enumerate() {
-                    let (ev_rect, ev_clip) = clipped_rect(
-                        root_rect,
+                        screen,
                         panel_clip,
-                        16,
-                        112 + (idx as i32) * ROW_HEIGHT,
-                        550,
-                        ROW_HEIGHT,
+                        "Tab0/TxtTongMemberCount",
+                        &member_count,
                     );
-                    if !ev_clip.is_empty() {
-                        let line = format!("[{}] {}", ev.timestamp_or_id, ev.message);
+                }
+                GuildMainTab::Members => {
+                    let (list_rect, rows) =
+                        legacy_roster_rows(screen, root_rect, panel_clip, members, ui);
+                    if rows.is_empty() {
+                        let empty_rect = RectI::new(
+                            list_rect.x + 6,
+                            list_rect.y + 4,
+                            (list_rect.width - 12).max(1),
+                            ROW_HEIGHT,
+                        );
+                        let empty_clip = empty_rect.intersect(&list_rect).intersect(&panel_clip);
+                        if !empty_clip.is_empty() {
+                            push_text(
+                                part,
+                                screen.root,
+                                Arc::from("No guild members loaded"),
+                                [170, 180, 196],
+                                empty_rect,
+                                empty_clip,
+                            );
+                        }
+                    } else {
+                        for (rect, scissor, member) in rows {
+                            let color = if member.online {
+                                ONLINE_COLOR
+                            } else {
+                                OFFLINE_COLOR
+                            };
+                            let line = format_member_row(&member);
+                            push_text(
+                                part,
+                                screen.root,
+                                Arc::from(line.as_str()),
+                                color,
+                                rect,
+                                scissor,
+                            );
+                        }
+                    }
+                    for (name, val) in [
+                        ("Tab1/txtTongLevel", format_opt(*level)),
+                        ("Tab1/txtTongCash", format!("Cash: {}", format_opt(*cash))),
+                        (
+                            "Tab1/txtLiveness",
+                            format!("Liveness: {}", format_opt(*personal_liveness)),
+                        ),
+                        ("Tab1/TxtTongMemberCount", member_count),
+                    ] {
+                        draw_widget_value(part, screen, panel_clip, name, &val);
+                    }
+                }
+                GuildMainTab::Manage => {
+                    let rule_line = format_board_line("Rule", rule_text);
+                    let (rect, scissor) = clipped_rect(root_rect, panel_clip, 16, 88, 550, 18);
+                    if !scissor.is_empty() {
                         push_text(
                             part,
                             screen.root,
-                            Arc::from(line.as_str()),
-                            [228, 234, 242],
-                            ev_rect,
-                            ev_clip,
+                            Arc::from(rule_line.as_str()),
+                            [236, 228, 196],
+                            rect,
+                            scissor,
                         );
                     }
                 }
-                if let Some(kick_rect) = screen
-                    .tree
-                    .find(LEGACY_GUILD_KICK_INPUT)
-                    .and_then(|id| screen.tree.widget(id))
-                    .map(|w| w.absolute)
-                {
-                    let lbl_rect = RectI::new(kick_rect.x - 42, kick_rect.y + 1, 38, 16);
-                    let lbl_clip = lbl_rect.intersect(&panel_clip);
-                    if !lbl_clip.is_empty() {
-                        push_text(
+                GuildMainTab::Events => {
+                    for btn in legacy_tab3_buttons(root_rect, panel_clip, true) {
+                        draw_button_box(part, screen.root, &btn);
+                    }
+                    let (box_rect, box_clip) =
+                        clipped_rect(root_rect, panel_clip, 12, 86, 560, 286);
+                    if !box_clip.is_empty() {
+                        append_solid_box(
                             part,
                             screen.root,
-                            Arc::from("Kick:"),
-                            [200, 208, 220],
-                            lbl_rect,
-                            lbl_clip,
+                            box_rect,
+                            [16, 20, 28, 220],
+                            [90, 102, 124, 255],
+                            box_clip,
                         );
                     }
-                }
-                draw_widget_value(
-                    part,
-                    screen,
-                    panel_clip,
-                    "Tab0/TxtTongMemberCount",
-                    &format_opt(*population),
-                );
-            } else if tab == 1 {
-                for (name, val) in [
-                    ("Tab1/txtTongLevel", format_opt(*level)),
-                    ("Tab1/txtTongCash", format!("Cash: {}", format_opt(*cash))),
-                    ("Tab1/TxtTongMemberCount", format_opt(*population)),
-                ] {
-                    draw_widget_value(part, screen, panel_clip, name, &val);
+                    if recent_events.is_empty() {
+                        let (rect, scissor) =
+                            clipped_rect(root_rect, panel_clip, 18, 92, 548, ROW_HEIGHT);
+                        if !scissor.is_empty() {
+                            push_text(
+                                part,
+                                screen.root,
+                                Arc::from("No recent guild events"),
+                                [170, 180, 196],
+                                rect,
+                                scissor,
+                            );
+                        }
+                    } else {
+                        let max_scroll = recent_events.len().saturating_sub(MAX_EVENT_TAB_ROWS);
+                        let start = ui.event_scroll.min(max_scroll);
+                        for (idx, ev) in recent_events
+                            .iter()
+                            .skip(start)
+                            .take(MAX_EVENT_TAB_ROWS)
+                            .enumerate()
+                        {
+                            let (ev_rect, ev_clip) = clipped_rect(
+                                root_rect,
+                                panel_clip,
+                                18,
+                                90 + (idx as i32) * COMPACT_ROW_HEIGHT,
+                                548,
+                                COMPACT_ROW_HEIGHT,
+                            );
+                            if !ev_clip.is_empty() {
+                                let line = format!("[{}] {}", ev.timestamp_or_id, ev.message);
+                                push_text(
+                                    part,
+                                    screen.root,
+                                    Arc::from(line.as_str()),
+                                    [228, 234, 242],
+                                    ev_rect,
+                                    ev_clip,
+                                );
+                            }
+                        }
+                    }
                 }
             }
             last_notice.as_ref()
@@ -870,7 +1486,7 @@ fn draw_legacy_guild_overlay(
     }
 }
 
-/// Draws the Guild overview panel backdrop, identity/telemetry fields, events, controls, and feedback.
+/// Draws the Guild panel backdrop, tabs, identity/telemetry fields, roster/boards/events, controls, and feedback.
 pub(crate) fn draw_guild_overlay(
     screen: &OpenScreen,
     part: &mut DrawList,
@@ -899,6 +1515,8 @@ pub(crate) fn draw_guild_overlay(
         return;
     }
 
+    let show_edits = matches!(view, GuildPanelView::MemberSummary { .. })
+        && matches!(ui.active_tab, GuildMainTab::Overview | GuildMainTab::Manage);
     let mut bg = DrawList::default();
     append_solid_box(
         &mut bg,
@@ -908,7 +1526,7 @@ pub(crate) fn draw_guild_overlay(
         [120, 130, 150, 255],
         panel_clip,
     );
-    if matches!(view, GuildPanelView::MemberSummary { .. }) {
+    if show_edits {
         for (name, y) in [
             (GUILD_KICK_INPUT, KICK_ROW_Y_OFFSET + 1),
             (GUILD_RULE_INPUT, RULE_ROW_Y_OFFSET + 1),
@@ -936,7 +1554,7 @@ pub(crate) fn draw_guild_overlay(
 
     let last_notice = match view {
         GuildPanelView::NotInGuild { last_notice } => {
-            let (rect, scissor) = clipped_rect(root.absolute, panel_clip, 12, 52, 456, 20);
+            let (rect, scissor) = clipped_rect(root.absolute, panel_clip, 12, 56, 456, 20);
             if !scissor.is_empty() {
                 push_text(
                     part,
@@ -959,9 +1577,13 @@ pub(crate) fn draw_guild_overlay(
             population,
             rank,
             cash,
+            personal_liveness,
+            rule_text,
+            notice_text,
+            members,
+            online_member_count,
             recent_events,
             last_notice,
-            ..
         } => {
             let (name_rect, name_clip) =
                 clipped_rect(root.absolute, panel_clip, 120, HEADER_Y_OFFSET, 250, 20);
@@ -977,151 +1599,347 @@ pub(crate) fn draw_guild_overlay(
                 );
             }
 
-            let (title_rect, title_clip) = clipped_rect(
-                root.absolute,
-                panel_clip,
-                12,
-                IDENTITY_Y_OFFSET,
-                224,
-                ROW_HEIGHT,
-            );
-            if !title_clip.is_empty() {
-                let text = format!("Title: {tong_title}");
-                push_text(
-                    part,
-                    screen.root,
-                    Arc::from(text.as_str()),
-                    [220, 228, 240],
-                    title_rect,
-                    title_clip,
-                );
-            }
-
-            let (fig_rect, fig_clip) = clipped_rect(
-                root.absolute,
-                panel_clip,
-                244,
-                IDENTITY_Y_OFFSET,
-                224,
-                ROW_HEIGHT,
-            );
-            if !fig_clip.is_empty() {
-                let text = format!("Figure: {tong_figure}  Flag: {tong_flag}");
-                push_text(
-                    part,
-                    screen.root,
-                    Arc::from(text.as_str()),
-                    [200, 220, 245],
-                    fig_rect,
-                    fig_clip,
-                );
-            }
-
-            for (x, w, text) in [
-                (12, 108, format!("Level: {}", format_opt(*level))),
-                (124, 112, format!("Pop: {}", format_opt(*population))),
-                (244, 100, format!("Rank: {}", format_opt(*rank))),
-                (348, 120, format!("Cash: {}", format_opt(*cash))),
-            ] {
-                let (rect, scissor) = clipped_rect(
-                    root.absolute,
-                    panel_clip,
-                    x,
-                    TELEMETRY_Y_OFFSET,
-                    w,
-                    ROW_HEIGHT,
-                );
-                if !scissor.is_empty() {
-                    push_text(
-                        part,
-                        screen.root,
-                        Arc::from(text.as_str()),
-                        [220, 232, 240],
-                        rect,
-                        scissor,
-                    );
-                }
-            }
-
-            let (ev_hdr_rect, ev_hdr_clip) = clipped_rect(
-                root.absolute,
-                panel_clip,
-                12,
-                EVENTS_HDR_Y_OFFSET,
-                456,
-                ROW_HEIGHT,
-            );
-            if !ev_hdr_clip.is_empty() {
-                push_text(
-                    part,
-                    screen.root,
-                    Arc::from("RECENT EVENTS"),
-                    [255, 216, 128],
-                    ev_hdr_rect,
-                    ev_hdr_clip,
-                );
-            }
-
-            if recent_events.is_empty() {
-                let (rect, scissor) = clipped_rect(
-                    root.absolute,
-                    panel_clip,
-                    12,
-                    EVENTS_Y_OFFSET,
-                    456,
-                    ROW_HEIGHT,
-                );
-                if !scissor.is_empty() {
-                    push_text(
-                        part,
-                        screen.root,
-                        Arc::from("No recent guild events"),
-                        [170, 180, 196],
-                        rect,
-                        scissor,
-                    );
-                }
-            } else {
-                let skip = recent_events.len().saturating_sub(MAX_VISIBLE_EVENTS);
-                for (row_idx, ev) in recent_events.iter().skip(skip).enumerate() {
-                    let (rect, scissor) = clipped_rect(
+            match ui.active_tab {
+                GuildMainTab::Overview => {
+                    let (title_rect, title_clip) = clipped_rect(
                         root.absolute,
                         panel_clip,
                         12,
-                        EVENTS_Y_OFFSET + (row_idx as i32) * ROW_HEIGHT,
-                        456,
-                        ROW_HEIGHT,
+                        IDENTITY_Y_OFFSET,
+                        224,
+                        COMPACT_ROW_HEIGHT,
                     );
-                    if !scissor.is_empty() {
-                        let line = format!("[{}] {}", ev.timestamp_or_id, ev.message);
+                    if !title_clip.is_empty() {
+                        let text = format!("Title: {tong_title}");
                         push_text(
                             part,
                             screen.root,
-                            Arc::from(line.as_str()),
-                            [228, 234, 242],
-                            rect,
-                            scissor,
+                            Arc::from(text.as_str()),
+                            [220, 228, 240],
+                            title_rect,
+                            title_clip,
                         );
                     }
-                }
-            }
 
-            for (y, label) in [
-                (KICK_ROW_Y_OFFSET, "Kick:"),
-                (RULE_ROW_Y_OFFSET, "Rule:"),
-                (NOTICE_ROW_Y_OFFSET, "Notice:"),
-            ] {
-                let (rect, scissor) =
-                    clipped_rect(root.absolute, panel_clip, 12, y, 68, BTN_HEIGHT);
-                if !scissor.is_empty() {
-                    push_text(
-                        part,
-                        screen.root,
-                        Arc::from(label),
-                        [200, 208, 220],
-                        rect,
-                        scissor,
+                    let (fig_rect, fig_clip) = clipped_rect(
+                        root.absolute,
+                        panel_clip,
+                        244,
+                        IDENTITY_Y_OFFSET,
+                        224,
+                        COMPACT_ROW_HEIGHT,
                     );
+                    if !fig_clip.is_empty() {
+                        let text = format!("Figure: {tong_figure}  Flag: {tong_flag}");
+                        push_text(
+                            part,
+                            screen.root,
+                            Arc::from(text.as_str()),
+                            [200, 220, 245],
+                            fig_rect,
+                            fig_clip,
+                        );
+                    }
+
+                    for (x, w, text) in [
+                        (12, 74, format!("Level: {}", format_opt(*level))),
+                        (88, 86, format!("Pop: {}", format_opt(*population))),
+                        (176, 70, format!("Rank: {}", format_opt(*rank))),
+                        (248, 108, format!("Cash: {}", format_opt(*cash))),
+                        (
+                            360,
+                            110,
+                            format!("Liveness: {}", format_opt(*personal_liveness)),
+                        ),
+                    ] {
+                        let (rect, scissor) = clipped_rect(
+                            root.absolute,
+                            panel_clip,
+                            x,
+                            TELEMETRY_Y_OFFSET,
+                            w,
+                            COMPACT_ROW_HEIGHT,
+                        );
+                        if !scissor.is_empty() {
+                            push_text(
+                                part,
+                                screen.root,
+                                Arc::from(text.as_str()),
+                                [220, 232, 240],
+                                rect,
+                                scissor,
+                            );
+                        }
+                    }
+
+                    for (y, line) in [
+                        (BOARD_RULE_Y_OFFSET, format_board_line("Rule", rule_text)),
+                        (
+                            BOARD_NOTICE_Y_OFFSET,
+                            format_board_line("Notice", notice_text),
+                        ),
+                    ] {
+                        let (rect, scissor) =
+                            clipped_rect(root.absolute, panel_clip, 12, y, 456, COMPACT_ROW_HEIGHT);
+                        if !scissor.is_empty() {
+                            push_text(
+                                part,
+                                screen.root,
+                                Arc::from(line.as_str()),
+                                [236, 228, 196],
+                                rect,
+                                scissor,
+                            );
+                        }
+                    }
+
+                    let (ev_hdr_rect, ev_hdr_clip) = clipped_rect(
+                        root.absolute,
+                        panel_clip,
+                        12,
+                        EVENTS_HDR_Y_OFFSET,
+                        456,
+                        COMPACT_ROW_HEIGHT,
+                    );
+                    if !ev_hdr_clip.is_empty() {
+                        push_text(
+                            part,
+                            screen.root,
+                            Arc::from("RECENT EVENTS"),
+                            [255, 216, 128],
+                            ev_hdr_rect,
+                            ev_hdr_clip,
+                        );
+                    }
+
+                    if recent_events.is_empty() {
+                        let (rect, scissor) = clipped_rect(
+                            root.absolute,
+                            panel_clip,
+                            12,
+                            EVENTS_Y_OFFSET,
+                            456,
+                            COMPACT_ROW_HEIGHT,
+                        );
+                        if !scissor.is_empty() {
+                            push_text(
+                                part,
+                                screen.root,
+                                Arc::from("No recent guild events"),
+                                [170, 180, 196],
+                                rect,
+                                scissor,
+                            );
+                        }
+                    } else {
+                        let skip = recent_events.len().saturating_sub(MAX_OVERVIEW_EVENTS);
+                        for (row_idx, ev) in recent_events.iter().skip(skip).enumerate() {
+                            let (rect, scissor) = clipped_rect(
+                                root.absolute,
+                                panel_clip,
+                                12,
+                                EVENTS_Y_OFFSET + (row_idx as i32) * COMPACT_ROW_HEIGHT,
+                                456,
+                                COMPACT_ROW_HEIGHT,
+                            );
+                            if !scissor.is_empty() {
+                                let line = format!("[{}] {}", ev.timestamp_or_id, ev.message);
+                                push_text(
+                                    part,
+                                    screen.root,
+                                    Arc::from(line.as_str()),
+                                    [228, 234, 242],
+                                    rect,
+                                    scissor,
+                                );
+                            }
+                        }
+                    }
+
+                    for (y, label) in [
+                        (KICK_ROW_Y_OFFSET, "Kick:"),
+                        (RULE_ROW_Y_OFFSET, "Rule:"),
+                        (NOTICE_ROW_Y_OFFSET, "Notice:"),
+                    ] {
+                        let (rect, scissor) =
+                            clipped_rect(root.absolute, panel_clip, 12, y, 68, BTN_HEIGHT);
+                        if !scissor.is_empty() {
+                            push_text(
+                                part,
+                                screen.root,
+                                Arc::from(label),
+                                [200, 208, 220],
+                                rect,
+                                scissor,
+                            );
+                        }
+                    }
+                }
+                GuildMainTab::Members => {
+                    let count_str =
+                        format_member_count(*online_member_count, *population, members.is_empty());
+                    let summary = format!(
+                        "Members: {count_str} | Lv:{} Cash:{} Live:{}",
+                        format_opt(*level),
+                        format_opt(*cash),
+                        format_opt(*personal_liveness),
+                    );
+                    let (sum_rect, sum_clip) = clipped_rect(
+                        root.absolute,
+                        panel_clip,
+                        130,
+                        ROSTER_TOOLBAR_Y_OFFSET + 2,
+                        338,
+                        ROW_HEIGHT,
+                    );
+                    if !sum_clip.is_empty() {
+                        push_text(
+                            part,
+                            screen.root,
+                            Arc::from(summary.as_str()),
+                            [220, 232, 240],
+                            sum_rect,
+                            sum_clip,
+                        );
+                    }
+                    let rows = synthetic_roster_rows(root.absolute, panel_clip, members, ui);
+                    if rows.is_empty() {
+                        let (rect, scissor) = clipped_rect(
+                            root.absolute,
+                            panel_clip,
+                            12,
+                            ROSTER_LIST_Y_OFFSET,
+                            456,
+                            ROW_HEIGHT,
+                        );
+                        if !scissor.is_empty() {
+                            push_text(
+                                part,
+                                screen.root,
+                                Arc::from("No guild members loaded"),
+                                [170, 180, 196],
+                                rect,
+                                scissor,
+                            );
+                        }
+                    } else {
+                        for (rect, scissor, member) in rows {
+                            let color = if member.online {
+                                ONLINE_COLOR
+                            } else {
+                                OFFLINE_COLOR
+                            };
+                            let line = format_member_row(&member);
+                            push_text(
+                                part,
+                                screen.root,
+                                Arc::from(line.as_str()),
+                                color,
+                                rect,
+                                scissor,
+                            );
+                        }
+                    }
+                }
+                GuildMainTab::Manage => {
+                    let (hdr_rect, hdr_clip) =
+                        clipped_rect(root.absolute, panel_clip, 12, 54, 456, ROW_HEIGHT);
+                    if !hdr_clip.is_empty() {
+                        push_text(
+                            part,
+                            screen.root,
+                            Arc::from("GUILD BOARDS"),
+                            [255, 216, 128],
+                            hdr_rect,
+                            hdr_clip,
+                        );
+                    }
+                    for (y, line) in [
+                        (76, format_board_line("Rule", rule_text)),
+                        (100, format_board_line("Notice", notice_text)),
+                    ] {
+                        let (rect, scissor) =
+                            clipped_rect(root.absolute, panel_clip, 12, y, 456, ROW_HEIGHT);
+                        if !scissor.is_empty() {
+                            push_text(
+                                part,
+                                screen.root,
+                                Arc::from(line.as_str()),
+                                [236, 228, 196],
+                                rect,
+                                scissor,
+                            );
+                        }
+                    }
+                    for (y, label) in [
+                        (KICK_ROW_Y_OFFSET, "Kick:"),
+                        (RULE_ROW_Y_OFFSET, "Rule:"),
+                        (NOTICE_ROW_Y_OFFSET, "Notice:"),
+                    ] {
+                        let (rect, scissor) =
+                            clipped_rect(root.absolute, panel_clip, 12, y, 68, BTN_HEIGHT);
+                        if !scissor.is_empty() {
+                            push_text(
+                                part,
+                                screen.root,
+                                Arc::from(label),
+                                [200, 208, 220],
+                                rect,
+                                scissor,
+                            );
+                        }
+                    }
+                }
+                GuildMainTab::Events => {
+                    if recent_events.is_empty() {
+                        let (rect, scissor) = clipped_rect(
+                            root.absolute,
+                            panel_clip,
+                            12,
+                            EVENTS_TAB_LIST_Y_OFFSET,
+                            456,
+                            ROW_HEIGHT,
+                        );
+                        if !scissor.is_empty() {
+                            push_text(
+                                part,
+                                screen.root,
+                                Arc::from("No recent guild events"),
+                                [170, 180, 196],
+                                rect,
+                                scissor,
+                            );
+                        }
+                    } else {
+                        let max_scroll = recent_events.len().saturating_sub(MAX_EVENT_TAB_ROWS);
+                        let start = ui.event_scroll.min(max_scroll);
+                        for (row_idx, ev) in recent_events
+                            .iter()
+                            .skip(start)
+                            .take(MAX_EVENT_TAB_ROWS)
+                            .enumerate()
+                        {
+                            let (rect, scissor) = clipped_rect(
+                                root.absolute,
+                                panel_clip,
+                                12,
+                                EVENTS_TAB_LIST_Y_OFFSET + (row_idx as i32) * EVENT_TAB_ROW_HEIGHT,
+                                456,
+                                EVENT_TAB_ROW_HEIGHT,
+                            );
+                            if !scissor.is_empty() {
+                                let line = format!("[{}] {}", ev.timestamp_or_id, ev.message);
+                                push_text(
+                                    part,
+                                    screen.root,
+                                    Arc::from(line.as_str()),
+                                    [228, 234, 242],
+                                    rect,
+                                    scissor,
+                                );
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1129,40 +1947,29 @@ pub(crate) fn draw_guild_overlay(
         }
     };
 
-    for btn in guild_buttons(root.absolute, panel_clip, view) {
-        let is_disabled = matches!(btn.target, GuildButtonTarget::Disabled(_));
-        let (fill, border, text_color) = if is_disabled {
-            ([26, 30, 38, 200], [64, 70, 82, 220], [130, 138, 150])
-        } else {
-            ([32, 42, 58, 230], [100, 114, 136, 255], [236, 240, 244])
-        };
-        append_solid_box(part, screen.root, btn.rect, fill, border, btn.scissor);
-        push_text(
-            part,
-            screen.root,
-            Arc::from(btn.label),
-            text_color,
-            btn.rect,
-            btn.scissor,
-        );
+    for btn in guild_buttons(root.absolute, panel_clip, view, ui) {
+        draw_button_box(part, screen.root, &btn);
     }
 
-    if let Some(notice) = last_notice {
-        let (rect, scissor) = clipped_rect(root.absolute, panel_clip, 12, NOTICE_Y_OFFSET, 456, 18);
-        if !scissor.is_empty() {
-            let color = match notice.kind {
-                GuildNoticeKind::Error => [255, 140, 120],
-                GuildNoticeKind::Ack => [160, 236, 176],
-                GuildNoticeKind::MembershipCleared => [255, 224, 128],
-            };
-            push_text(
-                part,
-                screen.root,
-                Arc::from(notice.text.as_str()),
-                color,
-                rect,
-                scissor,
-            );
+    if ui.active_tab != GuildMainTab::Events {
+        if let Some(notice) = last_notice {
+            let (rect, scissor) =
+                clipped_rect(root.absolute, panel_clip, 12, NOTICE_Y_OFFSET, 456, 18);
+            if !scissor.is_empty() {
+                let color = match notice.kind {
+                    GuildNoticeKind::Error => [255, 140, 120],
+                    GuildNoticeKind::Ack => [160, 236, 176],
+                    GuildNoticeKind::MembershipCleared => [255, 224, 128],
+                };
+                push_text(
+                    part,
+                    screen.root,
+                    Arc::from(notice.text.as_str()),
+                    color,
+                    rect,
+                    scissor,
+                );
+            }
         }
     }
 
@@ -1231,48 +2038,123 @@ fn legacy_guild_widget_hits(
 
 fn handle_legacy_guild_click(
     screen: &OpenScreen,
+    root_rect: RectI,
     panel_clip: RectI,
     view: &GuildPanelView,
     cursor: PointI,
-) -> Option<GuildActionRequest> {
+    ui: &mut GuildUiState,
+) -> Option<GuildClickOutcome> {
     if legacy_guild_widget_hits(screen, panel_clip, "Tab1/BtnRefresh", cursor, true) {
-        return Some(GuildActionRequest::RefreshBaseInfo);
+        let req = match view {
+            GuildPanelView::MemberSummary { .. } => GuildActionRequest::QueryRosterAllRanks,
+            GuildPanelView::NotInGuild { .. } => GuildActionRequest::RefreshBaseInfo,
+        };
+        return Some(GuildClickOutcome::Action(req));
     }
-    if !matches!(view, GuildPanelView::MemberSummary { .. }) {
+    let GuildPanelView::MemberSummary {
+        members,
+        recent_events,
+        ..
+    } = view
+    else {
         return None;
+    };
+
+    if ui.active_tab == GuildMainTab::Members {
+        if legacy_guild_widget_hits(screen, panel_clip, "Tab1/BtnOnLine", cursor, true) {
+            ui.online_only = !ui.online_only;
+            ui.roster_scroll = 0;
+            return Some(GuildClickOutcome::Consumed);
+        }
+        for (btn_name, sort_key) in [
+            ("Tab1/BtnName", GuildMemberSortKey::Name),
+            ("Tab1/BtnLevel", GuildMemberSortKey::Level),
+            ("Tab1/BtnTitle", GuildMemberSortKey::Title),
+            ("Tab1/BtnFaction", GuildMemberSortKey::Contribution),
+        ] {
+            if legacy_guild_widget_hits(screen, panel_clip, btn_name, cursor, true) {
+                ui.toggle_sort(sort_key);
+                return Some(GuildClickOutcome::Consumed);
+            }
+        }
+        if let Some(id) = screen.tree.find("Tab1/Filter_listFilter") {
+            if is_legacy_widget_visible(screen, id) {
+                if let Some(w) = screen.tree.widget(id) {
+                    let header_rect = RectI::new(w.absolute.x, w.absolute.y, w.absolute.width, 20);
+                    if header_rect.intersect(&panel_clip).contains(cursor) {
+                        ui.toggle_sort(GuildMemberSortKey::Contribution);
+                        return Some(GuildClickOutcome::Consumed);
+                    }
+                }
+            }
+        }
+        let (_, rows) = legacy_roster_rows(screen, root_rect, panel_clip, members, ui);
+        if let Some((_, _, member)) = rows
+            .into_iter()
+            .find(|(_, scissor, _)| scissor.contains(cursor))
+        {
+            return Some(GuildClickOutcome::WhisperMember(member.name));
+        }
     }
+
+    if ui.active_tab == GuildMainTab::Events {
+        if let Some(btn) = legacy_tab3_buttons(root_rect, panel_clip, true)
+            .into_iter()
+            .find(|b| b.scissor.contains(cursor))
+        {
+            return match btn.target {
+                GuildButtonTarget::RefreshEvents => Some(GuildClickOutcome::Action(
+                    GuildActionRequest::QueryAllEvents,
+                )),
+                GuildButtonTarget::EventScrollUp => {
+                    ui.event_scroll = ui.event_scroll.saturating_sub(1);
+                    Some(GuildClickOutcome::Consumed)
+                }
+                GuildButtonTarget::EventScrollDown => {
+                    let max_scroll = recent_events.len().saturating_sub(MAX_EVENT_TAB_ROWS);
+                    ui.event_scroll = ui.event_scroll.saturating_add(1).min(max_scroll);
+                    Some(GuildClickOutcome::Consumed)
+                }
+                _ => None,
+            };
+        }
+    }
+
     if legacy_guild_widget_hits(screen, panel_clip, "Tab0/BtnTongKick", cursor, true) {
-        return Some(GuildActionRequest::KickMember {
+        return Some(GuildClickOutcome::Action(GuildActionRequest::KickMember {
             member_name: read_trimmed_edit(screen, LEGACY_GUILD_KICK_INPUT),
-        });
+        }));
     }
     if legacy_guild_widget_hits(screen, panel_clip, "Tab0/BtnUpdateMsg", cursor, true) {
-        return Some(GuildActionRequest::PostNotice {
+        return Some(GuildClickOutcome::Action(GuildActionRequest::PostNotice {
             text: read_trimmed_edit(screen, LEGACY_GUILD_NOTICE_INPUT),
-        });
+        }));
     }
     if legacy_guild_widget_hits(screen, panel_clip, "Tab0/BtnTongExit", cursor, true) {
-        return Some(GuildActionRequest::LeaveGuild);
+        return Some(GuildClickOutcome::Action(GuildActionRequest::LeaveGuild));
     }
     if legacy_guild_widget_hits(screen, panel_clip, "Tab2/BtnUpdateMsg", cursor, true) {
-        return Some(GuildActionRequest::UpdateRule {
+        return Some(GuildClickOutcome::Action(GuildActionRequest::UpdateRule {
             text: read_trimmed_edit(screen, LEGACY_GUILD_RULE_INPUT),
-        });
+        }));
     }
     for (name, label) in LEGACY_UNSUPPORTED_GUILD_BUTTONS {
         if legacy_guild_widget_hits(screen, panel_clip, name, cursor, false) {
-            return Some(GuildActionRequest::Unsupported { label });
+            return Some(GuildClickOutcome::Action(GuildActionRequest::Unsupported {
+                label,
+            }));
         }
     }
     None
 }
 
-/// Handles a left mouse click on the top-most unblocked Guild panel, returning the requested action.
+/// Handles a left mouse click on the top-most unblocked Guild panel.
 pub(crate) fn handle_guild_click(
     shell: &DawnUiShell,
     view: &GuildPanelView,
     cursor: PointI,
-) -> Option<GuildActionRequest> {
+    ui: &mut GuildUiState,
+) -> Option<GuildClickOutcome> {
     if shell.has_modal() {
         return None;
     }
@@ -1300,26 +2182,164 @@ pub(crate) fn handle_guild_click(
     }
 
     if screen.hash == LEGACY_GUILD_PANEL_HASH {
-        return handle_legacy_guild_click(screen, panel_clip, view, cursor);
+        return handle_legacy_guild_click(screen, root.absolute, panel_clip, view, cursor, ui);
     }
 
-    let btn = guild_buttons(root.absolute, panel_clip, view)
+    if let Some(btn) = guild_buttons(root.absolute, panel_clip, view, ui)
         .into_iter()
-        .find(|b| b.scissor.contains(cursor))?;
+        .find(|b| b.scissor.contains(cursor))
+    {
+        return match btn.target {
+            GuildButtonTarget::SelectTab(tab) => {
+                ui.active_tab = tab;
+                ui.status_banner = None;
+                Some(GuildClickOutcome::Consumed)
+            }
+            GuildButtonTarget::ToggleOnline => {
+                ui.online_only = !ui.online_only;
+                ui.roster_scroll = 0;
+                Some(GuildClickOutcome::Consumed)
+            }
+            GuildButtonTarget::SortBy(key) => {
+                ui.toggle_sort(key);
+                Some(GuildClickOutcome::Consumed)
+            }
+            GuildButtonTarget::EventScrollUp => {
+                ui.event_scroll = ui.event_scroll.saturating_sub(1);
+                Some(GuildClickOutcome::Consumed)
+            }
+            GuildButtonTarget::EventScrollDown => {
+                let total = match view {
+                    GuildPanelView::MemberSummary { recent_events, .. } => recent_events.len(),
+                    GuildPanelView::NotInGuild { .. } => 0,
+                };
+                let max_scroll = total.saturating_sub(MAX_EVENT_TAB_ROWS);
+                ui.event_scroll = ui.event_scroll.saturating_add(1).min(max_scroll);
+                Some(GuildClickOutcome::Consumed)
+            }
+            GuildButtonTarget::RefreshBase => Some(GuildClickOutcome::Action(
+                GuildActionRequest::RefreshBaseInfo,
+            )),
+            GuildButtonTarget::RefreshRoster => {
+                let req = match view {
+                    GuildPanelView::MemberSummary { .. } => GuildActionRequest::QueryRosterAllRanks,
+                    GuildPanelView::NotInGuild { .. } => GuildActionRequest::RefreshBaseInfo,
+                };
+                Some(GuildClickOutcome::Action(req))
+            }
+            GuildButtonTarget::RefreshEvents => Some(GuildClickOutcome::Action(
+                GuildActionRequest::QueryAllEvents,
+            )),
+            GuildButtonTarget::Leave => {
+                Some(GuildClickOutcome::Action(GuildActionRequest::LeaveGuild))
+            }
+            GuildButtonTarget::Kick => {
+                Some(GuildClickOutcome::Action(GuildActionRequest::KickMember {
+                    member_name: read_trimmed_edit(screen, GUILD_KICK_INPUT),
+                }))
+            }
+            GuildButtonTarget::UpdateRule => {
+                Some(GuildClickOutcome::Action(GuildActionRequest::UpdateRule {
+                    text: read_trimmed_edit(screen, GUILD_RULE_INPUT),
+                }))
+            }
+            GuildButtonTarget::PostNotice => {
+                Some(GuildClickOutcome::Action(GuildActionRequest::PostNotice {
+                    text: read_trimmed_edit(screen, GUILD_NOTICE_INPUT),
+                }))
+            }
+            GuildButtonTarget::Disabled(label) => {
+                Some(GuildClickOutcome::Action(GuildActionRequest::Unsupported {
+                    label,
+                }))
+            }
+        };
+    }
 
-    let req = match btn.target {
-        GuildButtonTarget::Refresh => GuildActionRequest::RefreshBaseInfo,
-        GuildButtonTarget::Leave => GuildActionRequest::LeaveGuild,
-        GuildButtonTarget::Kick => GuildActionRequest::KickMember {
-            member_name: read_trimmed_edit(screen, GUILD_KICK_INPUT),
-        },
-        GuildButtonTarget::UpdateRule => GuildActionRequest::UpdateRule {
-            text: read_trimmed_edit(screen, GUILD_RULE_INPUT),
-        },
-        GuildButtonTarget::PostNotice => GuildActionRequest::PostNotice {
-            text: read_trimmed_edit(screen, GUILD_NOTICE_INPUT),
-        },
-        GuildButtonTarget::Disabled(label) => GuildActionRequest::Unsupported { label },
+    if ui.active_tab == GuildMainTab::Members {
+        if let GuildPanelView::MemberSummary { members, .. } = view {
+            let rows = synthetic_roster_rows(root.absolute, panel_clip, members, ui);
+            if let Some((_, _, member)) = rows
+                .into_iter()
+                .find(|(_, scissor, _)| scissor.contains(cursor))
+            {
+                return Some(GuildClickOutcome::WhisperMember(member.name));
+            }
+        }
+    }
+
+    None
+}
+
+/// Applies mouse-wheel scrollback on the Members or Events tab when the Guild panel is topmost.
+pub(crate) fn handle_guild_scroll(
+    shell: &DawnUiShell,
+    view: &GuildPanelView,
+    cursor: PointI,
+    delta_y: f32,
+    ui: &mut GuildUiState,
+) -> bool {
+    if shell.has_modal() || delta_y == 0.0 {
+        return false;
+    }
+    let Some(screen) = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|screen| screen.tree.hit_test(cursor).is_some())
+    else {
+        return false;
     };
-    Some(req)
+    if !is_guild_panel_hash(screen.hash) || !shell.accepts_input(screen.id) {
+        return false;
+    }
+    let Some(root) = screen.tree.widget(screen.root) else {
+        return false;
+    };
+    if root.flags.contains(WidgetFlags::HIDDEN) {
+        return false;
+    }
+    let GuildPanelView::MemberSummary {
+        members,
+        recent_events,
+        ..
+    } = view
+    else {
+        return false;
+    };
+    let steps = delta_y.round() as i32;
+    if steps == 0 {
+        return false;
+    }
+    match ui.active_tab {
+        GuildMainTab::Members => {
+            let visible = if screen.hash == LEGACY_GUILD_PANEL_HASH {
+                (legacy_list_member_rect(screen, root.absolute).height / ROW_HEIGHT).max(1) as usize
+            } else {
+                ROSTER_VISIBLE_ROWS
+            };
+            let total =
+                filter_and_sort_members(members, ui.online_only, ui.sort_key, ui.sort_ascending)
+                    .len();
+            let max_scroll = total.saturating_sub(visible);
+            let prev = ui.roster_scroll.min(max_scroll);
+            ui.roster_scroll = if steps > 0 {
+                prev.saturating_sub(steps as usize)
+            } else {
+                prev.saturating_add((-steps) as usize).min(max_scroll)
+            };
+            ui.roster_scroll != prev
+        }
+        GuildMainTab::Events => {
+            let max_scroll = recent_events.len().saturating_sub(MAX_EVENT_TAB_ROWS);
+            let prev = ui.event_scroll.min(max_scroll);
+            ui.event_scroll = if steps > 0 {
+                prev.saturating_sub(steps as usize)
+            } else {
+                prev.saturating_add((-steps) as usize).min(max_scroll)
+            };
+            ui.event_scroll != prev
+        }
+        GuildMainTab::Overview | GuildMainTab::Manage => false,
+    }
 }
