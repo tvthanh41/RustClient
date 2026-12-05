@@ -599,3 +599,72 @@ fn item_link_format_and_rich_span_parser_round_trip_and_fallback() {
         vec![ChatRichSpan::Text("start <item=1,2,3>unclosed".to_string())]
     );
 }
+
+#[test]
+fn multi_word_ampersand_aliases_and_channel_names_route_without_body_corruption() {
+    let channels = sample_channels();
+
+    assert_eq!(
+        parse_chat_input("&Thế giới Xin chào", &channels, Some(1)),
+        Ok(ChatSendRequest::Channel {
+            channel_id: 3,
+            text: "Xin chào".to_string(),
+        })
+    );
+    assert_eq!(
+        parse_chat_input("&Hệ thống ?help", &channels, Some(1)),
+        Ok(ChatSendRequest::Channel {
+            channel_id: GM_CHANNEL_ID,
+            text: "?help".to_string(),
+        })
+    );
+    assert_eq!(
+        parse_chat_input("&Đồng ý Tập hợp", &channels, Some(1)),
+        Ok(ChatSendRequest::Channel {
+            channel_id: TONG_CHANNEL_ID,
+            text: "Tập hợp".to_string(),
+        })
+    );
+    assert_eq!(
+        parse_chat_input("&Bang hội Tập hợp", &channels, Some(1)),
+        Ok(ChatSendRequest::Channel {
+            channel_id: TONG_CHANNEL_ID,
+            text: "Tập hợp".to_string(),
+        })
+    );
+    assert_eq!(
+        parse_chat_input("&Bang Tập hợp", &channels, Some(1)),
+        Ok(ChatSendRequest::Channel {
+            channel_id: TONG_CHANNEL_ID,
+            text: "Tập hợp".to_string(),
+        })
+    );
+    assert_eq!(
+        parse_chat_input("&Bang hội   ", &channels, Some(1)),
+        Err(ChatSendError::EmptyMessage)
+    );
+    assert_eq!(
+        parse_chat_input("&Bang hội", &channels, Some(1)),
+        Err(ChatSendError::EmptyMessage)
+    );
+    assert_eq!(
+        parse_chat_input("&Bang hội\t", &channels, Some(1)),
+        Err(ChatSendError::EmptyMessage)
+    );
+    assert_eq!(
+        parse_chat_input("&Thế giới", &channels, Some(1)),
+        Err(ChatSendError::EmptyMessage)
+    );
+    assert_eq!(
+        parse_chat_input("&Hệ thống", &channels, Some(1)),
+        Err(ChatSendError::EmptyMessage)
+    );
+    assert_eq!(
+        parse_chat_input("&Đồng ý", &channels, Some(1)),
+        Err(ChatSendError::EmptyMessage)
+    );
+    assert_eq!(
+        parse_chat_input("&Bang hội hi", &[], None),
+        Err(ChatSendError::ChannelNotSubscribed)
+    );
+}

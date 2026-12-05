@@ -202,14 +202,9 @@ pub fn parse_chat_input(
     }
 
     if let Some(rest) = raw.strip_prefix('&') {
-        let Some((alias, body)) = rest.split_once(' ') else {
-            return Err(ChatSendError::EmptyMessage);
+        let Some((channel, body)) = split_alias_channel_and_body(rest, channels)? else {
+            return Err(ChatSendError::ChannelNotSubscribed);
         };
-        if body.trim().is_empty() {
-            return Err(ChatSendError::EmptyMessage);
-        }
-        let channel =
-            resolve_alias_channel(alias, channels).ok_or(ChatSendError::ChannelNotSubscribed)?;
         return Ok(ChatSendRequest::Channel {
             channel_id: channel.channel_id,
             text: body.to_string(),
@@ -256,6 +251,39 @@ fn parse_shortcut_channel(
         channel_id: channel.channel_id,
         text: body.to_string(),
     })
+}
+
+fn split_alias_channel_and_body<'a>(
+    rest: &'a str,
+    channels: &'a [ChatChannelInfo],
+) -> Result<Option<(&'a ChatChannelInfo, &'a str)>, ChatSendError> {
+    let Some((_, first_tail)) = rest.split_once(' ') else {
+        return Err(ChatSendError::EmptyMessage);
+    };
+
+    let trimmed = rest.trim_end();
+    if !trimmed.is_empty() && resolve_alias_channel(trimmed, channels).is_some() {
+        return Err(ChatSendError::EmptyMessage);
+    }
+
+    for (space_idx, _) in rest.rmatch_indices(' ') {
+        let alias = &rest[..space_idx];
+        if alias.is_empty() {
+            continue;
+        }
+        if let Some(channel) = resolve_alias_channel(alias, channels) {
+            let body = &rest[space_idx + 1..];
+            if body.trim().is_empty() {
+                return Err(ChatSendError::EmptyMessage);
+            }
+            return Ok(Some((channel, body)));
+        }
+    }
+
+    if first_tail.trim().is_empty() {
+        return Err(ChatSendError::EmptyMessage);
+    }
+    Ok(None)
 }
 
 fn resolve_alias_channel<'a>(
