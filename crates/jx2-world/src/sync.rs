@@ -580,6 +580,7 @@ impl WorldSyncHandler {
                 ..Default::default()
             },
             quest_marker: None,
+            chat_bubble: None,
         };
         // Apply state flags word (bit 0x1 overrides sex byte).
         apply_player_state_flags(&mut entity, p.state_flags);
@@ -1545,6 +1546,7 @@ impl WorldSyncHandler {
             effective_damage: EffectiveDamageSync::default(),
             stat_sync: CharacterStatSync::default(),
             quest_marker: None,
+            chat_bubble: None,
         };
 
         match world.spawn_entity(entity) {

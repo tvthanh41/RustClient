@@ -95,6 +95,7 @@ fn create_test_entity(
         effective_damage: Default::default(),
         stat_sync: Default::default(),
         quest_marker: None,
+        chat_bubble: None,
     }
 }
 

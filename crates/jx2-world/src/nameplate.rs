@@ -32,6 +32,9 @@ pub const STALL_BANNER_Z_GAP: i32 = 5;
 pub const STALL_TEXT_Z_GAP: i32 = 8;
 pub const STALL_TAIL_Z_ADVANCE: i32 = 15;
 pub const QUEST_MARKER_Z_GAP: i32 = 12;
+pub const CHAT_BUBBLE_MAX_CHARS_PER_LINE: usize = 20;
+pub const CHAT_BUBBLE_LINE_STEP_PX: u32 = 13;
+pub const CHAT_BUBBLE_Z_GAP: i32 = 15;
 
 /// Client display toggles mirroring `0x004f7680` option-bit checks (`0x004947f0`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,6 +110,16 @@ pub struct QuestMarkerDescriptor {
     pub screen: ScreenCoord,
 }
 
+/// CPU descriptor for an overhead chat bubble (`KNpcRes::PaintChatBubble`, `0x004f91c0`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatBubbleDescriptor {
+    pub lines: Vec<String>,
+    pub screen: ScreenCoord,
+    pub z_offset: i32,
+    pub width_px: u32,
+    pub height_px: u32,
+}
+
 /// Complete CPU overhead descriptor for one entity.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OverheadOverlayDescriptor {
@@ -118,6 +131,8 @@ pub struct OverheadOverlayDescriptor {
     pub lines: Vec<OverheadTextLine>,
     /// Overhead quest marker (`!` SFX 906 / `?` SFX 907) projected above the nameplate.
     pub quest_marker: Option<QuestMarkerDescriptor>,
+    /// Transient overhead chat bubble projected above the HP bar while active.
+    pub chat_bubble: Option<ChatBubbleDescriptor>,
 }
 
 pub type NameplateDescriptor = OverheadOverlayDescriptor;
@@ -230,9 +245,35 @@ pub fn build_overhead_with_offset(
         POST_HP_SKIPPED_Z_GAP
     };
 
-    // Nameplate stack (`0x004f7b93..0x004f7c84` -> `0x004f9d30`).
+    // Chat bubble (`0x004f7b6a..0x004f7b93` -> `0x004f91c0`).
+    let chat_bubble = entity
+        .chat_bubble
+        .as_ref()
+        .filter(|b| world.current_tick.saturating_sub(b.spawn_tick) < u64::from(b.duration_ticks))
+        .and_then(|b| {
+            let lines = wrap_chat_bubble_lines(&b.text);
+            if lines.is_empty() || lines.iter().all(String::is_empty) {
+                return None;
+            }
+            let max_line_chars = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+            let width_px = (max_line_chars as u32 + 6) * u32::from(OVERHEAD_FONT_SIZE_PX);
+            let height_px = CHAT_BUBBLE_LINE_STEP_PX * (lines.len() as u32) + 6;
+            z_cursor += CHAT_BUBBLE_Z_GAP;
+            let bubble_z = z_cursor;
+            z_cursor += height_px as i32;
+            Some(ChatBubbleDescriptor {
+                lines,
+                screen: project(bubble_z),
+                z_offset: bubble_z,
+                width_px,
+                height_px,
+            })
+        });
+
+    // Nameplate stack (`0x004f7b93..0x004f7c84` -> `0x004f9d30`), suppressed while chat bubble is active.
     let mut lines = Vec::new();
-    let draw_nameplate = (is_alive || is_player)
+    let draw_nameplate = chat_bubble.is_none()
+        && (is_alive || is_player)
         && ((is_player && (options.show_player_name || options.show_all_name))
             || (!is_player && options.show_all_name)
             || is_selected);
@@ -350,7 +391,7 @@ pub fn build_overhead_with_offset(
         None
     };
 
-    if health_bar.is_none() && lines.is_empty() && quest_marker.is_none() {
+    if health_bar.is_none() && lines.is_empty() && quest_marker.is_none() && chat_bubble.is_none() {
         None
     } else {
         Some(OverheadOverlayDescriptor {
@@ -360,6 +401,39 @@ pub fn build_overhead_with_offset(
             health_bar,
             lines,
             quest_marker,
+            chat_bubble,
         })
     }
+}
+
+fn wrap_chat_bubble_lines(text: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    let mut count = 0usize;
+    for ch in text.chars() {
+        if ch == '\r' {
+            continue;
+        }
+        if ch == '\n' {
+            lines.push(std::mem::take(&mut current));
+            count = 0;
+            if lines.len() == 4 {
+                return lines;
+            }
+            continue;
+        }
+        current.push(ch);
+        count += 1;
+        if count == CHAT_BUBBLE_MAX_CHARS_PER_LINE {
+            lines.push(std::mem::take(&mut current));
+            count = 0;
+            if lines.len() == 4 {
+                return lines;
+            }
+        }
+    }
+    if !current.is_empty() && lines.len() < 4 {
+        lines.push(current);
+    }
+    lines
 }

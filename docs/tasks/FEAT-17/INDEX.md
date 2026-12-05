@@ -4,14 +4,14 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 10 | 3 | 0 | 7 |
+| 10 | 4 | 0 | 6 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
 | [TASK-17-01](Task-17-01.md) | Implement chat prefix grammar, channel cooldowns, and tab filters | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | — |
 | [TASK-17-02](Task-17-02.md) | Wire `string_resource.txt` system messages and `S2C 0x28` news marquee | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-17-01](Task-17-01.md) |
 | [TASK-17-03](Task-17-03.md) | Wire chat tabs, whisper UX, item links, and news marquee UI | `[Complexity: High]` (`Hydrogen - High`) | `[x]` Completed | [TASK-17-01](Task-17-01.md), [TASK-17-02](Task-17-02.md) |
-| [TASK-17-04](Task-17-04.md) | Implement Nearby overhead chat bubbles | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Pending | [TASK-17-01](Task-17-01.md), [TASK-17-03](Task-17-03.md) |
+| [TASK-17-04](Task-17-04.md) | Implement Nearby overhead chat bubbles | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-17-01](Task-17-01.md), [TASK-17-03](Task-17-03.md) |
 | [TASK-17-05](Task-17-05.md) | Decode and project party vitals and level in `S2C 0x39` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Pending | — |
 | [TASK-17-06](Task-17-06.md) | Render `KUiTeamOverview` vitals bars, tooltips, and HUD clicks | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Pending | [TASK-17-03](Task-17-03.md), [TASK-17-04](Task-17-04.md), [TASK-17-05](Task-17-05.md) |
 | [TASK-17-07](Task-17-07.md) | Add guild roster, rule/notice board, and bulk event codecs | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Pending | — |

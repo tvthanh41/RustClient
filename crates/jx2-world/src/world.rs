@@ -11,7 +11,8 @@ use jx2_render::coords::{
 use jx2_vfs::VirtualFileSystem;
 
 use crate::entity::{
-    EntityEquipment, EntityKey, NpcKind, NpcQuestMarker, PlayerNormalSyncMirror, WorldEntity,
+    EntityChatBubble, EntityEquipment, EntityKey, NpcKind, NpcQuestMarker, PlayerNormalSyncMirror,
+    WorldEntity, DEFAULT_CHAT_BUBBLE_TICKS,
 };
 use crate::error::WorldError;
 use crate::fsm::{NpcCommand, NpcDoing};
@@ -420,6 +421,7 @@ impl WorldState {
             effective_damage: Default::default(),
             stat_sync: Default::default(),
             quest_marker: None,
+            chat_bubble: None,
         };
 
         self.spawn_entity(entity)
@@ -1147,6 +1149,36 @@ impl WorldState {
         }
     }
 
+    /// Attaches a transient overhead chat bubble (`DEFAULT_CHAT_BUBBLE_TICKS`) to the matching
+    /// live player entity by name, stripping `<item=g,d,p>label</item>` tags to `label`.
+    pub fn set_player_chat_bubble_by_name(
+        &mut self,
+        sender_name: &str,
+        text: String,
+        current_tick: u64,
+    ) -> bool {
+        if sender_name.is_empty() {
+            return false;
+        }
+        let clean = strip_item_link_tags(&text);
+        if clean.is_empty() {
+            return false;
+        }
+        let Some(entity) = self.entities.values_mut().find(|e| {
+            e.kind == NpcKind::Player
+                && !matches!(e.doing, NpcDoing::Death | NpcDoing::Corpse)
+                && e.name == sender_name
+        }) else {
+            return false;
+        };
+        entity.chat_bubble = Some(EntityChatBubble {
+            text: clean,
+            spawn_tick: current_tick,
+            duration_ticks: DEFAULT_CHAT_BUBBLE_TICKS,
+        });
+        true
+    }
+
     /// Returns the transient lifetime in simulation ticks assigned by the `0x40`
     /// `S2C_NpcSyncWithoutPos` handler (`duration_s * 18`, `KNpc+0x38e0`).
     ///
@@ -1699,6 +1731,50 @@ impl WorldState {
             return;
         }
         entity.last_active_tick = Some(loop_rate);
+        if let Some(bubble) = &entity.chat_bubble {
+            if loop_rate.saturating_sub(bubble.spawn_tick) >= u64::from(bubble.duration_ticks) {
+                entity.chat_bubble = None;
+            }
+        }
         let _ = self.step_entity_fsm(key);
     }
+}
+
+fn strip_item_link_tags(input: &str) -> String {
+    const OPEN: &str = "<item=";
+    const CLOSE: &str = "</item>";
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0;
+    while let Some(rel) = input[cursor..].find(OPEN) {
+        let tag_start = cursor + rel;
+        let header_start = tag_start + OPEN.len();
+        if let Some(rel_gt) = input[header_start..].find('>') {
+            let header = &input[header_start..header_start + rel_gt];
+            let label_start = header_start + rel_gt + 1;
+            let mut parts = header.split(',');
+            let valid_triple = parts
+                .next()
+                .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+                && parts
+                    .next()
+                    .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+                && parts
+                    .next()
+                    .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+                && parts.next().is_none();
+            if valid_triple {
+                if let Some(rel_close) = input[label_start..].find(CLOSE) {
+                    let close_start = label_start + rel_close;
+                    out.push_str(&input[cursor..tag_start]);
+                    out.push_str(&input[label_start..close_start]);
+                    cursor = close_start + CLOSE.len();
+                    continue;
+                }
+            }
+        }
+        out.push_str(&input[cursor..header_start]);
+        cursor = header_start;
+    }
+    out.push_str(&input[cursor..]);
+    out
 }

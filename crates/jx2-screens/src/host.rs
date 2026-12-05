@@ -91,6 +91,7 @@ use jx2_world::{
 };
 
 pub const QUEST_MARKER_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 5);
+pub const CHAT_BUBBLE_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 8);
 
 pub use crate::minimap::LEGACY_MINIMAP_HASH;
 pub use crate::world_map::{LEGACY_REGIONAL_MAP_HASH, LEGACY_WORLD_MAP_HASH};
@@ -6127,7 +6128,7 @@ impl ScreenHost {
             let viewport = self.shell.viewport();
             let has_legacy_minimap = has_legacy_minimap_ui(&self.shell);
             let mut list = DrawList::default();
-            draw_world_quest_markers(&mut list, world, viewport);
+            draw_world_overhead_overlays(&mut list, world, viewport);
             if !has_legacy_minimap {
                 list.extend(crate::minimap::draw_minimap(&world.session, viewport));
             }
@@ -7447,7 +7448,7 @@ fn sync_world_camera_to_local_player(world: &mut WorldItems) {
     }
 }
 
-fn draw_world_quest_markers(list: &mut DrawList, world: &WorldItems, viewport: (i32, i32)) {
+fn draw_world_overhead_overlays(list: &mut DrawList, world: &WorldItems, viewport: (i32, i32)) {
     let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
     let mut camera = world.camera.clone();
     if let Some(local_key) = world.session.sim.world.local_player {
@@ -7469,44 +7470,82 @@ fn draw_world_quest_markers(list: &mut DrawList, world: &WorldItems, viewport: (
         ) else {
             continue;
         };
-        let Some(qm) = overlay.quest_marker else {
-            continue;
-        };
-        let cx = qm.screen.x.round() as i32;
-        let cy = qm.screen.y.round() as i32;
-        let rect = RectI::new(cx - 9, cy - 18, 18, 18);
-        let scissor = rect.intersect(&viewport_rect);
-        if scissor.is_empty() {
-            continue;
+        if let Some(qm) = overlay.quest_marker {
+            let cx = qm.screen.x.round() as i32;
+            let cy = qm.screen.y.round() as i32;
+            let rect = RectI::new(cx - 9, cy - 18, 18, 18);
+            let scissor = rect.intersect(&viewport_rect);
+            if !scissor.is_empty() {
+                let (label, badge_tint, text_color) = match qm.marker {
+                    NpcQuestMarker::Accept => ("!", [224, 176, 36, 228], [255, 248, 160]),
+                    NpcQuestMarker::TurnIn => ("?", [242, 148, 28, 236], [255, 236, 96]),
+                };
+                list.items.push(DrawItem::Quad(UiQuad {
+                    widget: QUEST_MARKER_DRAW_TAG,
+                    key: SpriteKey::SOLID,
+                    dst: scissor,
+                    tint: badge_tint,
+                    scissor,
+                    stretch: true,
+                    src: None,
+                }));
+                list.stats.quads += 1;
+                list.items.push(DrawItem::Text(UiTextCmd {
+                    widget: QUEST_MARKER_DRAW_TAG,
+                    text: Arc::from(label),
+                    font: 14,
+                    color: text_color,
+                    border: Some([28, 20, 8]),
+                    rect,
+                    h_align: 1,
+                    v_align: 1,
+                    multiline: false,
+                    row_space: 0,
+                    scissor,
+                }));
+                list.stats.texts += 1;
+            }
         }
-        let (label, badge_tint, text_color) = match qm.marker {
-            NpcQuestMarker::Accept => ("!", [224, 176, 36, 228], [255, 248, 160]),
-            NpcQuestMarker::TurnIn => ("?", [242, 148, 28, 236], [255, 236, 96]),
-        };
-        list.items.push(DrawItem::Quad(UiQuad {
-            widget: QUEST_MARKER_DRAW_TAG,
-            key: SpriteKey::SOLID,
-            dst: scissor,
-            tint: badge_tint,
-            scissor,
-            stretch: true,
-            src: None,
-        }));
-        list.stats.quads += 1;
-        list.items.push(DrawItem::Text(UiTextCmd {
-            widget: QUEST_MARKER_DRAW_TAG,
-            text: Arc::from(label),
-            font: 14,
-            color: text_color,
-            border: Some([28, 20, 8]),
-            rect,
-            h_align: 1,
-            v_align: 1,
-            multiline: false,
-            row_space: 0,
-            scissor,
-        }));
-        list.stats.texts += 1;
+        if let Some(bubble) = overlay.chat_bubble {
+            let cx = bubble.screen.x.round() as i32;
+            let cy = bubble.screen.y.round() as i32;
+            let w = bubble.width_px as i32;
+            let h = bubble.height_px as i32;
+            let rect = RectI::new(cx - w / 2, cy - h, w, h);
+            let scissor = rect.intersect(&viewport_rect);
+            if !scissor.is_empty() {
+                append_solid_box(
+                    list,
+                    CHAT_BUBBLE_DRAW_TAG,
+                    rect,
+                    [12, 16, 20, 190],
+                    [96, 108, 128, 220],
+                    scissor,
+                );
+                for (row_idx, line) in bubble.lines.iter().enumerate() {
+                    let row_rect =
+                        RectI::new(rect.x, rect.y + 3 + (row_idx as i32) * 13, rect.width, 13);
+                    let row_clip = row_rect.intersect(&scissor);
+                    if row_clip.is_empty() {
+                        continue;
+                    }
+                    list.items.push(DrawItem::Text(UiTextCmd {
+                        widget: CHAT_BUBBLE_DRAW_TAG,
+                        text: Arc::from(line.as_str()),
+                        font: 12,
+                        color: [255, 255, 255],
+                        border: None,
+                        rect: row_rect,
+                        h_align: 1,
+                        v_align: 1,
+                        multiline: false,
+                        row_space: 0,
+                        scissor: row_clip,
+                    }));
+                    list.stats.texts += 1;
+                }
+            }
+        }
     }
 }
 
@@ -7711,5 +7750,177 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn draw_list_emits_chat_bubble_primitives_on_nearby_message() {
+        use jx2_protocol::npc::{
+            NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, S2cSyncWorld,
+        };
+        use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
+        use jx2_protocol::{S2cChatChannel, ServerPacket};
+        use jx2_render::RegionCoord;
+        use jx2_ui::widgets::FixedMetrics;
+        use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+        use jx2_world::NPC_FIXTURE_ARCHIVE_PRECEDENCE;
+
+        let client_path = Path::new(r"D:\Games\Volam\Client-2021-Offline-Original");
+        assert!(client_path.exists(), "real client folder missing");
+        let data_dir = client_path.join("data");
+        let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+        for pak_name in ["update_c.pak"]
+            .into_iter()
+            .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+        {
+            let archive = PakArchive::open(data_dir.join(pak_name)).expect("open pak");
+            vfs.add_package(archive);
+        }
+        let vfs = Arc::new(vfs);
+
+        let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation");
+        let session = GameSession::new(sim);
+        let shell = DawnUiShell::new(
+            LayoutLoader::from_docs(world_item_layouts()),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let mut host = ScreenHost::new((800, 600), shell);
+        host.attach_world_items(session, &vfs, None)
+            .expect("attach_world_items");
+
+        let mut dispatcher = ProtocolDispatcher::new();
+        let mut feed = |h: &mut ScreenHost, pkt: &ServerPacket| {
+            let bytes = dispatcher.encode_s2c(pkt).expect("encode").to_vec();
+            assert!(h.world_session_mut().unwrap().feed_network_frame(&bytes));
+        };
+
+        feed(
+            &mut host,
+            &ServerPacket::SyncWorld(S2cSyncWorld {
+                subworld_id: 1,
+                region_id: RegionCoord::new(0, 0).region_id(),
+                weather: 0,
+                reserved: [0; 4],
+            }),
+        );
+        feed(
+            &mut host,
+            &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+                player_id: 1001,
+                sex: u8::from(RoleSex::Male),
+                figure: 1,
+                level: 42,
+                camp: 2,
+                raw_0b: 0,
+                aux_0c: 0,
+                exp_low: 0,
+                exp_high: 0,
+                stat_15: 0,
+                stat_17: 0,
+                stat_19: 0,
+                stat_1b: 0,
+                stat_1d: 0,
+                field_1f: 100,
+                life: 100,
+                field_27: 0,
+                mana: 0,
+                field_2f: 0,
+                attr_11_raw: 0,
+                field_33: 0,
+                map_x: 0,
+                map_y: 0,
+                state_flags: 0x0001,
+                bag_silver: 0,
+                storage_silver: 0,
+                tong_name: String::new(),
+                tong_title: String::new(),
+                tong_field: 0,
+                tong_flag: 0,
+                stall_name: String::new(),
+                name: "Hero".to_string(),
+                secondary_name: String::new(),
+                feature_flags: 0,
+                player_word_ee: 0,
+                anti_addiction: AntiAddictionState::default(),
+                stat_f9: 0,
+                stat_fd: 0,
+                stat_101: 0,
+                stat_105: 0,
+                stat_109: 0,
+                tong_name_id: 0,
+            })),
+        );
+        feed(
+            &mut host,
+            &ServerPacket::NpcNormalSync(Box::new(S2cNpcNormalSync {
+                id: 2002,
+                position: PackedNpcPosition {
+                    mps_x: 32,
+                    mps_y: 32,
+                    life_percent: 100,
+                    dir: 0,
+                    flag_bit30: false,
+                },
+                npc_setting_idx: 1,
+                kind: NpcKind::Player.to_raw() as u8,
+                series: 0,
+                equipment: NpcNormalEquipRaw::default(),
+                state_flags: 0,
+                state_byte: 0,
+                stats_3d_41: [0; 5],
+                camp: 1,
+                command_params: [0; 5],
+                aux_flags_57_5d: [0; 7],
+                linked_npc_ids: [0; 5],
+                master_id: 0,
+                tong_banner_raw: 0,
+                tong_name_id: 0,
+                tong_name: String::new(),
+                tong_title: String::new(),
+                tong_figure: 0,
+                tong_flag: 0,
+                mount_aura_byte_c3: 0,
+                mount_aura_flag_c4: 0,
+                mount_aura_word_c5: 0,
+                aux_c7: 0,
+                secondary_name: String::new(),
+                stall_name: String::new(),
+                title: String::new(),
+                name: "Lệnh Hồ Xung".to_string(),
+            })),
+        );
+        feed(
+            &mut host,
+            &ServerPacket::ChatChannel(S2cChatChannel::NotifyChannelId {
+                channel_name: "Cận".to_string(),
+                channel_id: 1,
+                cost: 0,
+                flag: 0,
+            }),
+        );
+        feed(
+            &mut host,
+            &ServerPacket::ChatChannel(S2cChatChannel::ChannelMessage {
+                sender: "Lệnh Hồ Xung".to_string(),
+                channel_id: 1,
+                message: "Chào mọi người".to_string(),
+            }),
+        );
+
+        let metrics = FixedMetrics { per_char: 7 };
+        let list = host.draw_list(0, &metrics);
+        let bubble_quads = list
+            .quads()
+            .filter(|q| q.widget == CHAT_BUBBLE_DRAW_TAG)
+            .count();
+        let bubble_texts: Vec<_> = list
+            .texts()
+            .filter(|t| t.widget == CHAT_BUBBLE_DRAW_TAG)
+            .collect();
+        assert_eq!(bubble_quads, 5, "1 backdrop + 4 border quads expected");
+        assert_eq!(bubble_texts.len(), 1);
+        assert_eq!(bubble_texts[0].text.as_ref(), "Chào mọi người");
+        assert_eq!(bubble_texts[0].font, 12);
+        assert_eq!(bubble_texts[0].color, [255, 255, 255]);
     }
 }

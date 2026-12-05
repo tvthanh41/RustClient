@@ -24,8 +24,8 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 15 | 15 | 0 | 0 | [`docs/tasks/FEAT-14/INDEX.md`](FEAT-14/INDEX.md) |
 | **FEAT-15** | KUi UI Screens | 96 | 96 | 0 | 0 | [`docs/tasks/FEAT-15/INDEX.md`](FEAT-15/INDEX.md) |
 | **FEAT-16** | NPC Dialogs, Merchant Shops & Quests | 20 | 20 | 0 | 0 | [`docs/tasks/FEAT-16/INDEX.md`](FEAT-16/INDEX.md) |
-| **FEAT-17** | Chat Channels, Guilds, Parties & Trading | 10 | 3 | 0 | 7 | [`docs/tasks/FEAT-17/INDEX.md`](FEAT-17/INDEX.md) |
+| **FEAT-17** | Chat Channels, Guilds, Parties & Trading | 10 | 4 | 0 | 6 | [`docs/tasks/FEAT-17/INDEX.md`](FEAT-17/INDEX.md) |
 | **FEAT-18** | Lua Scripting VM & SmartEsc Hotkeys | 4 | 0 | 0 | 4 | `docs/tasks/FEAT-18/INDEX.md` (Pending initialization) |
 | **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 3 | 0 | 0 | 3 | `docs/tasks/FEAT-19/INDEX.md` (Pending initialization) |
 | **FEAT-20** | Integration Bug Fixes & Infrastructure | 1 | 0 | 1 | 0 | [`docs/tasks/FEAT-20/INDEX.md`](FEAT-20/INDEX.md) |
-| **TOTAL** | **20 Major Subsystems** | **393** | **378** | **1** | **14** | |
+| **TOTAL** | **20 Major Subsystems** | **393** | **379** | **1** | **13** | |

@@ -283,6 +283,17 @@ pub struct CharacterStatSync {
     pub internal_injury: i32, // GetData(1)+0x34 (0x00733900)
 }
 
+/// Default lifetime in 18 TPS ticks for an overhead chat bubble (`5s * 18 TPS`, `0x004f9202`).
+pub const DEFAULT_CHAT_BUBBLE_TICKS: u32 = 90;
+
+/// Transient overhead chat bubble attached to a live player entity on `Nearby` chat arrival.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntityChatBubble {
+    pub text: String,
+    pub spawn_tick: u64,
+    pub duration_ticks: u32,
+}
+
 /// Client-side simulation state of a world entity (NPC, Player, Monster, Dialoger, etc.).
 #[derive(Debug, Clone)]
 pub struct WorldEntity {
@@ -451,6 +462,8 @@ pub struct WorldEntity {
     pub stat_sync: CharacterStatSync,
     /// Overhead NPC quest marker (`!` SFX 906 / `?` SFX 907) evaluated from `client_trigger.txt`.
     pub quest_marker: Option<NpcQuestMarker>,
+    /// Transient overhead chat bubble from `Nearby` chat arrival (`0x004f91c0`).
+    pub chat_bubble: Option<EntityChatBubble>,
 }
 
 impl WorldEntity {

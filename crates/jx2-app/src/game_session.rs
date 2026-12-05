@@ -34,9 +34,10 @@ use jx2_protocol::{
     C2sStallMarkPrice, C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall, C2sTeamCmd,
     C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem,
     C2sTradeReplyStart, C2sTradeStateChange, C2sUseItem, ClientPacket, ItemGridCoord,
-    PlayerShowChatDialogView, S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove,
-    S2cItemSync, S2cNewTongHandler, S2cOpenUiSync, S2cPlayerShowChat, S2cQuickBarSync,
-    S2cTaskProgressPacked, S2cTaskProgressText, S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
+    PlayerShowChatDialogView, S2cChatChannel, S2cItemCountSync, S2cItemDurabilitySync,
+    S2cItemMoved, S2cItemRemove, S2cItemSync, S2cNewTongHandler, S2cOpenUiSync, S2cPlayerShowChat,
+    S2cQuickBarSync, S2cTaskProgressPacked, S2cTaskProgressText, S2cTeamSyncEvent, ServerPacket,
+    WireAttackTarget,
 };
 use jx2_render::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
 pub use jx2_world::LocalStatAllocationState;
@@ -2678,7 +2679,38 @@ impl GameSession {
                 true
             }
             ServerPacket::ChatChannel(p) => {
+                let local_name = self.local_player_name().map(str::to_owned);
                 self.chat.apply_chat_channel(p);
+                let bubble_target = match p {
+                    S2cChatChannel::ChannelMessage {
+                        sender,
+                        channel_id,
+                        message,
+                    } if self.chat.channel_kind(*channel_id)
+                        == Some(jx2_social::ChatChannelKind::Nearby) =>
+                    {
+                        Some((sender.as_str(), message.clone()))
+                    }
+                    S2cChatChannel::ChannelReceipt {
+                        status,
+                        channel_id,
+                        message,
+                    } if *status != 1
+                        && self.chat.channel_kind(*channel_id)
+                            == Some(jx2_social::ChatChannelKind::Nearby) =>
+                    {
+                        local_name.as_deref().map(|name| (name, message.clone()))
+                    }
+                    _ => None,
+                };
+                if let Some((sender_name, message)) = bubble_target {
+                    let current_tick = self.sim.world.current_tick;
+                    let _ = self.sim.world.set_player_chat_bubble_by_name(
+                        sender_name,
+                        message,
+                        current_tick,
+                    );
+                }
                 true
             }
             ServerPacket::DynChannelSync(p) => {

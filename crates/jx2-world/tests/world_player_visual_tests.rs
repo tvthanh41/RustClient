@@ -264,6 +264,7 @@ fn player_entity() -> WorldEntity {
         effective_damage: Default::default(),
         stat_sync: Default::default(),
         quest_marker: None,
+        chat_bubble: None,
     }
 }
 

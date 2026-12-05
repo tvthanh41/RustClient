@@ -78,6 +78,7 @@ fn create_entity(dw_id: u32, spatial: MapCellCoord, walk_speed: u16) -> WorldEnt
         effective_damage: Default::default(),
         stat_sync: Default::default(),
         quest_marker: None,
+        chat_bubble: None,
     }
 }
 
