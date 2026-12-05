@@ -886,6 +886,66 @@ fn append_chat_input_link(
     screen.edits().focused() == Some(id)
 }
 
+fn clear_untouched_cycled_whisper_prefix(shell: &mut DawnUiShell, chat_ui: &mut chat::ChatUiState) {
+    if let Some(prev_prefix) = chat_ui.last_cycled_whisper_prefix.take() {
+        if let Some((screen_idx, edit_id)) = find_chat_edit(shell) {
+            if shell.screens()[screen_idx].edit_value(edit_id) == prev_prefix {
+                shell.screens_mut()[screen_idx].clear_edit(edit_id);
+            }
+        }
+    }
+}
+
+// Legacy KUiPlayerBar::InputNameMsg (0x00675880) replaces any leading `/<OldName> ` while keeping the draft body.
+fn format_cycled_whisper_input(
+    existing: &str,
+    prev_cycled_prefix: Option<&str>,
+    new_prefix: &str,
+) -> String {
+    let body = if let Some(rest) = prev_cycled_prefix.and_then(|p| existing.strip_prefix(p)) {
+        rest
+    } else if let Some(rest) = existing.strip_prefix('/') {
+        rest.split_once(' ').map_or("", |(_, body)| body)
+    } else {
+        existing
+    };
+    let mut out = String::with_capacity(new_prefix.len() + body.len());
+    out.push_str(new_prefix);
+    out.push_str(body);
+    out
+}
+
+fn apply_chat_cycle(
+    shell: &mut DawnUiShell,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    world: &mut WorldItems,
+    delta: isize,
+    now_ms: u32,
+) -> bool {
+    let chat_view = world.session.chat_view();
+    let Some(target) = world.chat_ui.cycle_channel(&chat_view, delta) else {
+        return false;
+    };
+    match target {
+        chat::ChatCycleTarget::Whisper(peer) => {
+            let prefix = format!("/{peer} ");
+            let prev_prefix = world.chat_ui.last_cycled_whisper_prefix.take();
+            let existing = find_chat_edit(shell)
+                .map(|(screen_idx, edit_id)| shell.screens()[screen_idx].edit_value(edit_id))
+                .unwrap_or_default();
+            let updated = format_cycled_whisper_input(&existing, prev_prefix.as_deref(), &prefix);
+            world.chat_ui.last_cycled_whisper_prefix = Some(prefix);
+            world.chat_ui.status_banner = None;
+            let _ = prefill_chat_input(shell, pak_source, now_ms, &updated);
+        }
+        chat::ChatCycleTarget::Channel(_) => {
+            world.chat_ui.status_banner = None;
+            clear_untouched_cycled_whisper_prefix(shell, &mut world.chat_ui);
+        }
+    }
+    true
+}
+
 fn submit_chat_text(
     shell: &mut DawnUiShell,
     world: &mut WorldItems,
@@ -916,6 +976,8 @@ fn submit_chat_text(
         Ok(()) => {
             world.chat_ui.push_recall(raw_text);
             world.chat_ui.status_banner = None;
+            world.chat_ui.cycle_whisper_index = None;
+            world.chat_ui.last_cycled_whisper_prefix = None;
             let screen = &mut shell.screens_mut()[screen_idx];
             screen.clear_edit(edit_id);
             let _ = screen.blur_edit();
@@ -2943,9 +3005,13 @@ impl ScreenHost {
                     {
                         let delta = if *code == KeyCode::ArrowUp { -1 } else { 1 };
                         if modifiers.control {
-                            let chat_view = world.session.chat_view();
-                            if world.chat_ui.cycle_channel(&chat_view, delta) {
-                                world.chat_ui.status_banner = None;
+                            if apply_chat_cycle(
+                                &mut self.shell,
+                                self.pak_source.as_ref(),
+                                world,
+                                delta,
+                                now_ms,
+                            ) {
                                 result.consumed = true;
                                 result.redraw = true;
                             }
@@ -3538,6 +3604,11 @@ impl ScreenHost {
                                 metrics,
                             ) {
                                 world.chat_ui.active_channel_id = Some(channel_id);
+                                world.chat_ui.cycle_whisper_index = None;
+                                clear_untouched_cycled_whisper_prefix(
+                                    &mut self.shell,
+                                    &mut world.chat_ui,
+                                );
                                 world.chat_ui.status_banner = None;
                                 result.consumed = true;
                                 result.redraw = true;
@@ -5734,10 +5805,13 @@ impl ScreenHost {
                     }
                 }
                 chat::SCRIPT_CHAT_CYCLE_CHANNEL => {
-                    let chat_view = world.session.chat_view();
-                    if world.chat_ui.cycle_channel(&chat_view, 1) {
-                        world.chat_ui.status_banner = None;
-                    }
+                    let _ = apply_chat_cycle(
+                        &mut self.shell,
+                        self.pak_source.as_ref(),
+                        world,
+                        1,
+                        now_ms,
+                    );
                 }
                 chat::SCRIPT_CHAT_TOGGLE_GUILD => {
                     let _ = toggle_guild_panel_inner(
@@ -8259,5 +8333,56 @@ mod tests {
         assert_eq!(bubble_texts[0].text.as_ref(), "Chào mọi người");
         assert_eq!(bubble_texts[0].font, 12);
         assert_eq!(bubble_texts[0].color, [255, 255, 255]);
+    }
+
+    #[test]
+    fn format_cycled_whisper_input_preserves_draft_body_across_switches() {
+        assert_eq!(format_cycled_whisper_input("", None, "/Alice "), "/Alice ");
+        assert_eq!(
+            format_cycled_whisper_input("hello party", None, "/Alice "),
+            "/Alice hello party"
+        );
+        assert_eq!(
+            format_cycled_whisper_input("/Alice ", Some("/Alice "), "/Bob "),
+            "/Bob "
+        );
+        assert_eq!(
+            format_cycled_whisper_input("/Alice hello", Some("/Alice "), "/Bob "),
+            "/Bob hello"
+        );
+        assert_eq!(
+            format_cycled_whisper_input("/Alice hello", None, "/Bob "),
+            "/Bob hello"
+        );
+        assert_eq!(
+            format_cycled_whisper_input("/Alice", None, "/Bob "),
+            "/Bob "
+        );
+    }
+
+    #[test]
+    fn clear_untouched_cycled_whisper_prefix_only_clears_exact_match() {
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![chat::chat_panel_layout()]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(chat::CHAT_PANEL_HASH));
+        let (idx, edit_id) = find_chat_edit(&shell).expect("chat edit");
+
+        let mut chat_ui = chat::ChatUiState {
+            last_cycled_whisper_prefix: Some("/Alice ".to_string()),
+            ..Default::default()
+        };
+        shell.screens_mut()[idx].set_edit_text(edit_id, "/Alice ");
+        clear_untouched_cycled_whisper_prefix(&mut shell, &mut chat_ui);
+        assert_eq!(shell.screens()[idx].edit_value(edit_id), "");
+        assert_eq!(chat_ui.last_cycled_whisper_prefix, None);
+
+        chat_ui.last_cycled_whisper_prefix = Some("/Alice ".to_string());
+        shell.screens_mut()[idx].set_edit_text(edit_id, "/Alice hello");
+        clear_untouched_cycled_whisper_prefix(&mut shell, &mut chat_ui);
+        assert_eq!(shell.screens()[idx].edit_value(edit_id), "/Alice hello");
+        assert_eq!(chat_ui.last_cycled_whisper_prefix, None);
     }
 }

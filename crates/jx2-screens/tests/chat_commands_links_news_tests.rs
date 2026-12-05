@@ -736,3 +736,388 @@ fn filter_tab_click_does_not_raise_overlapping_screen_behind_chat() {
         .texts()
         .any(|t| t.text.contains("team-line-overlap")));
 }
+
+fn ctrl_arrow(host: &mut ScreenHost, arrow: WinitKeyCode, now_ms: &mut u32, metrics: &FontMetrics) {
+    *now_ms += 10;
+    let _ = host.handle_keyboard_input(
+        PhysicalKey::Code(WinitKeyCode::ControlLeft),
+        ElementState::Pressed,
+        false,
+        None,
+        *now_ms,
+        metrics,
+    );
+    *now_ms += 5;
+    let _ = host.handle_keyboard_input(
+        PhysicalKey::Code(arrow),
+        ElementState::Pressed,
+        false,
+        None,
+        *now_ms,
+        metrics,
+    );
+    *now_ms += 5;
+    let _ = host.handle_keyboard_input(
+        PhysicalKey::Code(arrow),
+        ElementState::Released,
+        false,
+        None,
+        *now_ms,
+        metrics,
+    );
+    *now_ms += 5;
+    let _ = host.handle_keyboard_input(
+        PhysicalKey::Code(WinitKeyCode::ControlLeft),
+        ElementState::Released,
+        false,
+        None,
+        *now_ms,
+        metrics,
+    );
+    host.tick(*now_ms);
+}
+
+#[test]
+fn cycle_channel_includes_recent_whispers_and_prefills_slash_prefix() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping channel-cycle whisper test: data dir not found");
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+
+    feed_world_s2c(
+        &mut h.host,
+        &ServerPacket::ChatChannel(S2cChatChannel::NotifyChannelId {
+            channel_name: "Gần".to_string(),
+            channel_id: 1,
+            cost: 0,
+            flag: 0,
+        }),
+    );
+    feed_world_s2c(
+        &mut h.host,
+        &ServerPacket::ChatChannel(S2cChatChannel::NotifyChannelId {
+            channel_name: "Tổ".to_string(),
+            channel_id: 2,
+            cost: 0,
+            flag: 0,
+        }),
+    );
+    feed_world_s2c(
+        &mut h.host,
+        &ServerPacket::ChatChannel(S2cChatChannel::Whisper {
+            sender: "Alice".to_string(),
+            message: "ping".to_string(),
+        }),
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    while h.c2s_rx.try_recv().is_ok() {}
+
+    assert_eq!(
+        h.host
+            .world_session_mut()
+            .unwrap()
+            .chat_view()
+            .recent_whispers,
+        vec!["Alice".to_string()]
+    );
+
+    // BtnPinDao cycles channel 1 -> channel 2 -> whisper "Alice" (prefills "/Alice ").
+    click_widget(
+        &mut h.host,
+        LEGACY_CHAT_PANEL_HASH,
+        "BtnPinDao",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert_eq!(read_chat_input(&h.host), "");
+
+    click_widget(
+        &mut h.host,
+        LEGACY_CHAT_PANEL_HASH,
+        "BtnPinDao",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(h.host.shell().has_focused_edit());
+    assert_eq!(read_chat_input(&h.host), "/Alice ");
+
+    // Cycling past the whisper wraps back to channel 1 and clears untouched "/Alice ".
+    click_widget(
+        &mut h.host,
+        LEGACY_CHAT_PANEL_HASH,
+        "BtnPinDao",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert_eq!(read_chat_input(&h.host), "");
+
+    // Ctrl+ArrowDown cycles channel 1 -> channel 2 -> "/Alice "; user-edited text stays intact on wrap.
+    press_key(&mut h.host, AppKeyCode::Enter, &mut h.now_ms, &metrics);
+    ctrl_arrow(
+        &mut h.host,
+        WinitKeyCode::ArrowDown,
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert_eq!(read_chat_input(&h.host), "");
+
+    ctrl_arrow(
+        &mut h.host,
+        WinitKeyCode::ArrowDown,
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert_eq!(read_chat_input(&h.host), "/Alice ");
+
+    commit_text(&mut h.host, "hello", &mut h.now_ms, &metrics);
+    assert_eq!(read_chat_input(&h.host), "/Alice hello");
+
+    ctrl_arrow(
+        &mut h.host,
+        WinitKeyCode::ArrowDown,
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert_eq!(read_chat_input(&h.host), "/Alice hello");
+
+    // Ctrl+ArrowUp wraps backward from channel 1 directly to "Alice" while preserving draft body.
+    ctrl_arrow(&mut h.host, WinitKeyCode::ArrowUp, &mut h.now_ms, &metrics);
+    assert_eq!(read_chat_input(&h.host), "/Alice hello");
+
+    // Sending "/Alice hello" dispatches whisper and clears input + whisper cycle cursor.
+    h.now_ms = h.now_ms.saturating_add(1_500);
+    press_key(&mut h.host, AppKeyCode::Enter, &mut h.now_ms, &metrics);
+    assert!(
+        wait_for_c2s(&mut h.host, &h.c2s_rx, &mut h.now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::ExtendChat(C2sExtendChat::Whisper { target, message })
+                if target == "Alice" && message == "hello"
+        ))
+        .is_some(),
+        "Preserved whisper draft must still send as Whisper to Alice"
+    );
+    assert_eq!(read_chat_input(&h.host), "");
+
+    // Untouched backward wrap prefills "/Alice ", and ArrowDown clears it on return to channel 1.
+    press_key(&mut h.host, AppKeyCode::Enter, &mut h.now_ms, &metrics);
+    ctrl_arrow(&mut h.host, WinitKeyCode::ArrowUp, &mut h.now_ms, &metrics);
+    assert_eq!(read_chat_input(&h.host), "/Alice ");
+    ctrl_arrow(
+        &mut h.host,
+        WinitKeyCode::ArrowDown,
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert_eq!(read_chat_input(&h.host), "");
+
+    // Verify active channel really wrapped back to channel 1.
+    h.now_ms = h.now_ms.saturating_add(3_500);
+    commit_text(&mut h.host, "back on nearby", &mut h.now_ms, &metrics);
+    press_key(&mut h.host, AppKeyCode::Enter, &mut h.now_ms, &metrics);
+    assert!(
+        wait_for_c2s(&mut h.host, &h.c2s_rx, &mut h.now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::ExtendChat(C2sExtendChat::ChannelSay {
+                channel_id: 1,
+                message,
+                ..
+            }) if message == "back on nearby"
+        ))
+        .is_some(),
+        "Wrapping past recent_whispers must return active channel to channel 1"
+    );
+
+    // Channel-tab click clears untouched auto-prefilled "/Alice " so next message routes to clicked channel.
+    press_key(&mut h.host, AppKeyCode::Enter, &mut h.now_ms, &metrics);
+    ctrl_arrow(&mut h.host, WinitKeyCode::ArrowUp, &mut h.now_ms, &metrics);
+    assert_eq!(read_chat_input(&h.host), "/Alice ");
+    let tab_pt = first_channel_tab_center(&h.host);
+    click_point_no_tick(&mut h.host, tab_pt.0, tab_pt.1, &mut h.now_ms, &metrics);
+    h.host.tick(h.now_ms);
+    assert_eq!(
+        read_chat_input(&h.host),
+        "",
+        "Clicking a channel tab must clear an untouched auto-prefilled whisper prefix"
+    );
+    h.now_ms = h.now_ms.saturating_add(3_500);
+    if !h.host.shell().has_focused_edit() {
+        press_key(&mut h.host, AppKeyCode::Enter, &mut h.now_ms, &metrics);
+    }
+    commit_text(&mut h.host, "tab routed", &mut h.now_ms, &metrics);
+    press_key(&mut h.host, AppKeyCode::Enter, &mut h.now_ms, &metrics);
+    assert!(
+        wait_for_c2s(&mut h.host, &h.c2s_rx, &mut h.now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::ExtendChat(C2sExtendChat::ChannelSay {
+                channel_id: 1,
+                message,
+                ..
+            }) if message == "tab routed"
+        ))
+        .is_some(),
+        "Message after clicking channel tab must route to channel 1, not whisper Alice"
+    );
+}
+
+fn first_channel_tab_center(host: &ScreenHost) -> (i32, i32) {
+    let chat = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_CHAT_PANEL_HASH)
+        .expect("legacy Chat 0x181bce67 mounted");
+    let root = chat.tree.widget(chat.root).expect("chat root").absolute;
+    (root.x + 14 + 16, root.y + 150 + 9)
+}
+
+#[test]
+fn cycle_channel_preserves_draft_on_whisper_switches_and_handles_whispers_only() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping whisper-cycle draft test: data dir not found");
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+
+    // Whispers-only (no subscribed channels): single whisper selects "/Alice " once and repeat is a no-op.
+    feed_world_s2c(
+        &mut h.host,
+        &ServerPacket::ChatChannel(S2cChatChannel::Whisper {
+            sender: "Alice".to_string(),
+            message: "ping".to_string(),
+        }),
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    while h.c2s_rx.try_recv().is_ok() {}
+
+    click_widget(
+        &mut h.host,
+        LEGACY_CHAT_PANEL_HASH,
+        "BtnPinDao",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert_eq!(read_chat_input(&h.host), "/Alice ");
+
+    commit_text(&mut h.host, "solo", &mut h.now_ms, &metrics);
+    assert_eq!(read_chat_input(&h.host), "/Alice solo");
+
+    // Repeating cycle on a lone whisper must not overwrite user-typed draft.
+    click_widget(
+        &mut h.host,
+        LEGACY_CHAT_PANEL_HASH,
+        "BtnPinDao",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert_eq!(read_chat_input(&h.host), "/Alice solo");
+
+    // Add second whisper ("Bob"): recent_whispers == ["Bob", "Alice"].
+    feed_world_s2c(
+        &mut h.host,
+        &ServerPacket::ChatChannel(S2cChatChannel::Whisper {
+            sender: "Bob".to_string(),
+            message: "pong".to_string(),
+        }),
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert_eq!(
+        h.host
+            .world_session_mut()
+            .unwrap()
+            .chat_view()
+            .recent_whispers,
+        vec!["Bob".to_string(), "Alice".to_string()]
+    );
+
+    // Send current whisper to reset edit and cycle cursor; sending to Alice moves Alice to front: ["Alice", "Bob"].
+    h.now_ms = h.now_ms.saturating_add(1_500);
+    if !h.host.shell().has_focused_edit() {
+        press_key(&mut h.host, AppKeyCode::Enter, &mut h.now_ms, &metrics);
+    }
+    press_key(&mut h.host, AppKeyCode::Enter, &mut h.now_ms, &metrics);
+    assert!(
+        wait_for_c2s(&mut h.host, &h.c2s_rx, &mut h.now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::ExtendChat(C2sExtendChat::Whisper { target, message })
+                if target == "Alice" && message == "solo"
+        ))
+        .is_some()
+    );
+    assert_eq!(read_chat_input(&h.host), "");
+    assert_eq!(
+        h.host
+            .world_session_mut()
+            .unwrap()
+            .chat_view()
+            .recent_whispers,
+        vec!["Alice".to_string(), "Bob".to_string()]
+    );
+
+    // Still whispers-only with 2 entries: first forward cycle must select index 0 ("Alice"), then index 1 ("Bob").
+    click_widget(
+        &mut h.host,
+        LEGACY_CHAT_PANEL_HASH,
+        "BtnPinDao",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert_eq!(read_chat_input(&h.host), "/Alice ");
+    click_widget(
+        &mut h.host,
+        LEGACY_CHAT_PANEL_HASH,
+        "BtnPinDao",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert_eq!(read_chat_input(&h.host), "/Bob ");
+
+    // Subscribe channel 1 and click its tab: untouched "/Bob " must clear.
+    feed_world_s2c(
+        &mut h.host,
+        &ServerPacket::ChatChannel(S2cChatChannel::NotifyChannelId {
+            channel_name: "Gần".to_string(),
+            channel_id: 1,
+            cost: 0,
+            flag: 0,
+        }),
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    let tab_pt = first_channel_tab_center(&h.host);
+    click_point_no_tick(&mut h.host, tab_pt.0, tab_pt.1, &mut h.now_ms, &metrics);
+    h.host.tick(h.now_ms);
+    assert_eq!(read_chat_input(&h.host), "");
+
+    // Channel -> Whisper preserves plain draft body.
+    if !h.host.shell().has_focused_edit() {
+        press_key(&mut h.host, AppKeyCode::Enter, &mut h.now_ms, &metrics);
+    }
+    commit_text(&mut h.host, "hello world", &mut h.now_ms, &metrics);
+    ctrl_arrow(
+        &mut h.host,
+        WinitKeyCode::ArrowDown,
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert_eq!(read_chat_input(&h.host), "/Alice hello world");
+
+    // Whisper -> Whisper swaps leading "/Alice " to "/Bob " while preserving "hello world".
+    ctrl_arrow(
+        &mut h.host,
+        WinitKeyCode::ArrowDown,
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert_eq!(read_chat_input(&h.host), "/Bob hello world");
+
+    // Channel-tab click preserves user-typed draft (does not wipe "/Bob hello world").
+    click_point_no_tick(&mut h.host, tab_pt.0, tab_pt.1, &mut h.now_ms, &metrics);
+    h.host.tick(h.now_ms);
+    assert_eq!(read_chat_input(&h.host), "/Bob hello world");
+}

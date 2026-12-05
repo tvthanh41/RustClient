@@ -264,6 +264,14 @@ pub(crate) struct ChatUiState {
     pub recall_cursor: Option<usize>,
     pub status_banner: Option<String>,
     pub active_item_link_tooltip: Option<(PointI, String, Vec<String>)>,
+    pub(crate) cycle_whisper_index: Option<usize>,
+    pub(crate) last_cycled_whisper_prefix: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ChatCycleTarget {
+    Channel(u32),
+    Whisper(String),
 }
 
 impl ChatUiState {
@@ -320,27 +328,59 @@ impl ChatUiState {
             .or_else(|| view.channels.first())
     }
 
-    /// Cycles the active channel selection by `delta`; returns `true` if selection changed.
-    pub(crate) fn cycle_channel(&mut self, view: &ChatPanelView, delta: isize) -> bool {
-        let len = view.channels.len();
-        if len == 0 {
-            let had = self.active_channel_id.is_some();
+    /// Cycles across `[0 .. channels + recent_whispers)` by `delta` (`KUiPlayerBar::SwitchChannel`).
+    pub(crate) fn cycle_channel(
+        &mut self,
+        view: &ChatPanelView,
+        delta: isize,
+    ) -> Option<ChatCycleTarget> {
+        let total = view.channels.len() + view.recent_whispers.len();
+        if total == 0 {
             self.active_channel_id = None;
-            return had;
+            self.cycle_whisper_index = None;
+            self.last_cycled_whisper_prefix = None;
+            return None;
         }
-        let current_idx = self
-            .resolved_channel(view)
-            .and_then(|active| {
-                view.channels
-                    .iter()
-                    .position(|ch| ch.channel_id == active.channel_id)
-            })
-            .unwrap_or(0);
-        let next_idx = (current_idx as isize + delta).rem_euclid(len as isize) as usize;
-        let next_id = view.channels[next_idx].channel_id;
-        let changed = self.active_channel_id != Some(next_id);
-        self.active_channel_id = Some(next_id);
-        changed
+        let next_idx = if view.channels.is_empty() {
+            match self.cycle_whisper_index {
+                Some(w) if w < view.recent_whispers.len() => {
+                    (w as isize + delta).rem_euclid(total as isize) as usize
+                }
+                _ => {
+                    if delta >= 0 {
+                        0
+                    } else {
+                        total - 1
+                    }
+                }
+            }
+        } else {
+            let current_idx = match self.cycle_whisper_index {
+                Some(w) if w < view.recent_whispers.len() => view.channels.len() + w,
+                _ => self
+                    .resolved_channel(view)
+                    .and_then(|active| {
+                        view.channels
+                            .iter()
+                            .position(|ch| ch.channel_id == active.channel_id)
+                    })
+                    .unwrap_or(0),
+            };
+            (current_idx as isize + delta).rem_euclid(total as isize) as usize
+        };
+        if next_idx < view.channels.len() {
+            let next_id = view.channels[next_idx].channel_id;
+            let changed =
+                self.cycle_whisper_index.is_some() || self.active_channel_id != Some(next_id);
+            self.cycle_whisper_index = None;
+            self.active_channel_id = Some(next_id);
+            changed.then_some(ChatCycleTarget::Channel(next_id))
+        } else {
+            let widx = next_idx - view.channels.len();
+            let changed = self.cycle_whisper_index != Some(widx);
+            self.cycle_whisper_index = Some(widx);
+            changed.then(|| ChatCycleTarget::Whisper(view.recent_whispers[widx].clone()))
+        }
     }
 
     /// Formats a local send failure into a short transient banner string.
@@ -1423,5 +1463,59 @@ mod tests {
         let (gm_prefix, gm_color) = format_message_prefix_and_color(&view, &gm_msg);
         assert_eq!(gm_prefix, "[GM] Admin: ");
         assert_eq!(gm_color, ChatChannelKind::Gm.rgb_color());
+    }
+
+    #[test]
+    fn cycle_channel_whispers_only_starts_at_first_forward_and_last_backward() {
+        let view = ChatPanelView {
+            channels: Vec::new(),
+            messages: Vec::new(),
+            recent_whispers: vec!["Alice".to_string(), "Bob".to_string()],
+        };
+
+        let mut forward = ChatUiState::default();
+        assert_eq!(
+            forward.cycle_channel(&view, 1),
+            Some(ChatCycleTarget::Whisper("Alice".to_string()))
+        );
+        assert_eq!(
+            forward.cycle_channel(&view, 1),
+            Some(ChatCycleTarget::Whisper("Bob".to_string()))
+        );
+        assert_eq!(
+            forward.cycle_channel(&view, 1),
+            Some(ChatCycleTarget::Whisper("Alice".to_string()))
+        );
+
+        let mut backward = ChatUiState::default();
+        assert_eq!(
+            backward.cycle_channel(&view, -1),
+            Some(ChatCycleTarget::Whisper("Bob".to_string()))
+        );
+        assert_eq!(
+            backward.cycle_channel(&view, -1),
+            Some(ChatCycleTarget::Whisper("Alice".to_string()))
+        );
+        assert_eq!(
+            backward.cycle_channel(&view, -1),
+            Some(ChatCycleTarget::Whisper("Bob".to_string()))
+        );
+    }
+
+    #[test]
+    fn cycle_channel_single_whisper_only_returns_none_on_repeat() {
+        let view = ChatPanelView {
+            channels: Vec::new(),
+            messages: Vec::new(),
+            recent_whispers: vec!["Alice".to_string()],
+        };
+
+        let mut ui = ChatUiState::default();
+        assert_eq!(
+            ui.cycle_channel(&view, 1),
+            Some(ChatCycleTarget::Whisper("Alice".to_string()))
+        );
+        assert_eq!(ui.cycle_channel(&view, 1), None);
+        assert_eq!(ui.cycle_channel(&view, -1), None);
     }
 }

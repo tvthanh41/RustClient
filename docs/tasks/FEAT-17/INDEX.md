@@ -4,13 +4,13 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 14 | 11 | 0 | 3 |
+| 14 | 12 | 0 | 2 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
 | [TASK-17-01](Task-17-01.md) | Implement chat prefix grammar, channel cooldowns, and tab filters | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | — |
 | [TASK-17-02](Task-17-02.md) | Wire `string_resource.txt` system messages and `S2C 0x28` news marquee | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-17-01](Task-17-01.md) |
-| [TASK-17-03](Task-17-03.md) | Wire chat tabs, whisper UX, item links, and news marquee UI | `[Complexity: High]` (`Hydrogen - High`) | `[x]` Completed (remediation open: Task-17-03-01) | [TASK-17-01](Task-17-01.md), [TASK-17-02](Task-17-02.md) |
+| [TASK-17-03](Task-17-03.md) | Wire chat tabs, whisper UX, item links, and news marquee UI | `[Complexity: High]` (`Hydrogen - High`) | `[x]` Completed | [TASK-17-01](Task-17-01.md), [TASK-17-02](Task-17-02.md) |
 | [TASK-17-04](Task-17-04.md) | Implement Nearby overhead chat bubbles | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-17-01](Task-17-01.md), [TASK-17-03](Task-17-03.md) |
 | [TASK-17-05](Task-17-05.md) | Decode and project party vitals and level in `S2C 0x39` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | — |
 | [TASK-17-06](Task-17-06.md) | Render `KUiTeamOverview` vitals bars, tooltips, and HUD clicks | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed (remediation open: Task-17-06-01) | [TASK-17-03](Task-17-03.md), [TASK-17-04](Task-17-04.md), [TASK-17-05](Task-17-05.md) |
@@ -19,6 +19,6 @@
 | [TASK-17-09](Task-17-09.md) | Wire `KUiTongManageMain` member list, rule/notice boards, and event tabs | `[Complexity: High]` (`Hydrogen - High`) | `[x]` Completed | [TASK-17-03](Task-17-03.md), [TASK-17-06](Task-17-06.md), [TASK-17-08](Task-17-08.md) |
 | [TASK-17-10](Task-17-10.md) | Wire world stall-banner hit-testing and player social menu | `[Complexity: High]` (`Hydrogen - High`) | `[x]` Completed (remediation open: Task-17-10-01, Task-17-06-01) | [TASK-17-03](Task-17-03.md), [TASK-17-04](Task-17-04.md), [TASK-17-06](Task-17-06.md), [TASK-17-09](Task-17-09.md) |
 | [TASK-17-01-01](Task-17-01-01.md) | Support multi-word `&Alias` channel names and aliases in `parse_chat_input` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-17-01](Task-17-01.md) |
-| [TASK-17-03-01](Task-17-03-01.md) | Wire `ChatPanelView::recent_whispers` into `SwitchChannel` cycling | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-17-03](Task-17-03.md) |
+| [TASK-17-03-01](Task-17-03-01.md) | Wire `ChatPanelView::recent_whispers` into `SwitchChannel` cycling | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-17-03](Task-17-03.md) |
 | [TASK-17-10-01](Task-17-10-01.md) | Inspect stalling players on world `LeftClick` character-body hits | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-17-03-01](Task-17-03-01.md) |
 | [TASK-17-06-01](Task-17-06-01.md) | Render Party HUD tooltip topmost and align player body picking with reconciler offset | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-17-10-01](Task-17-10-01.md) |
