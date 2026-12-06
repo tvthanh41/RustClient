@@ -76,10 +76,11 @@ impl PakSpriteSource {
     pub fn from_data_dir(data_dir: &Path) -> Result<Self, SpriteError> {
         let mut paks = Vec::new();
         for name in Self::PAK_NAMES {
-            let path = data_dir.join(name);
-            if !path.exists() {
+            let Some(path) =
+                jx2_vfs::resolve_case_insensitive_child(data_dir, name).filter(|p| p.is_file())
+            else {
                 continue;
-            }
+            };
             paks.push(Self::open_archive(&path)?);
         }
         Ok(Self::new(paks))

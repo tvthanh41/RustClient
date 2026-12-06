@@ -104,7 +104,7 @@ impl FontSet {
     ///
     /// Trả [`TextError::AssetSource`] nếu không mở được `font.pak`.
     pub fn load_from_dir(data_dir: &Path, mode: AsfAlphaMode) -> Result<Self, TextError> {
-        let path = data_dir.join("font.pak");
+        let path = jx2_vfs::resolve_or_default_child(data_dir, "font.pak");
         let archive = PakArchive::open(&path).map_err(|err| TextError::AssetSource {
             message: format!("{}: {err}", path.display()),
         })?;

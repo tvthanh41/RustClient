@@ -32,7 +32,8 @@ pub const DEFAULT_DEBOUNCE: Duration = Duration::from_secs(1);
 /// Đường dẫn tuyệt đối của `audio.ini` trong thư mục game `root`.
 #[must_use]
 pub fn config_path(root: &Path) -> PathBuf {
-    root.join("UserData").join("audio.ini")
+    let user_dir = jx2_vfs::resolve_or_default_child(root, "UserData");
+    jx2_vfs::resolve_or_default_child(&user_dir, "audio.ini")
 }
 
 /// Phân tích nội dung `audio.ini`; **khoan dung**: thiếu khoá/giá trị lạ ⇒ dùng mặc định.

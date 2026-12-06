@@ -28,5 +28,8 @@ pub use pak::{
     PakArchive, PakEntry, PakHeader, PakStorage, MAGIC_EOPI, MAGIC_KAPK, MAGIC_PACK,
     PAK_HEADER_SIZE, PAK_INDEX_ENTRY_SIZE,
 };
-pub use vfs::{FindFileMode, VfsConfig, VirtualFileSystem};
+pub use vfs::{
+    resolve_case_insensitive_child, resolve_case_insensitive_rel_path, resolve_or_default_child,
+    resolve_package_ini, FindFileMode, VfsConfig, VirtualFileSystem, PACKAGE_INI_CANDIDATES,
+};
 pub type Vfs = VirtualFileSystem;

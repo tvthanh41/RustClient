@@ -4,11 +4,11 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 7 | 0 | 0 | 7 |
+| 7 | 1 | 0 | 6 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
-| [TASK-19-01](Task-19-01.md) | Add cross-platform case-insensitive path resolution in `jx2-vfs` and fix PAK/`UserData` casing | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | — |
+| [TASK-19-01](Task-19-01.md) | Add cross-platform case-insensitive path resolution in `jx2-vfs` and fix PAK/`UserData` casing | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | — |
 | [TASK-19-02](Task-19-02.md) | Add `InstallRoot` resolver and `connectings.ini` realm loader in `jx2-screens` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-19-01](Task-19-01.md) |
 | [TASK-19-03](Task-19-03.md) | Wire `InstallRoot`, `load_login_realms`, and `host.rs` case-insensitive PAK/test portability in `jx2-screens` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-19-02](Task-19-02.md) |
 | [TASK-19-04](Task-19-04.md) | Configure `jx2-client` binary, release `windows_subsystem`, and file-backed diagnostics/panic hook in `jx2-screens` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-19-03](Task-19-03.md) |

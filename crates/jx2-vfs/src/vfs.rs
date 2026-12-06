@@ -71,8 +71,10 @@ impl VirtualFileSystem {
             find_mode: config.find_mode,
         };
 
-        let ini_path = vfs.root_dir.join(&config.package_ini_name);
-        if ini_path.is_file() {
+        if let Some(ini_path) =
+            resolve_case_insensitive_rel_path(&vfs.root_dir, &config.package_ini_name)
+                .filter(|p| p.is_file())
+        {
             vfs.load_package_ini(&ini_path)?;
         }
 
@@ -98,25 +100,31 @@ impl VirtualFileSystem {
         let content = fs::read_to_string(ini_path)?;
         let (data_dir_rel, pak_files) = parse_package_ini_content(&content);
 
-        let data_dir = if data_dir_rel.is_empty() {
+        let data_dir = if data_dir_rel.trim().is_empty() {
             self.root_dir.clone()
         } else {
-            let clean_rel = data_dir_rel.trim_start_matches(['/', '\\']);
-            self.root_dir.join(clean_rel)
+            let Some(resolved) = resolve_case_insensitive_rel_path(&self.root_dir, &data_dir_rel)
+                .filter(|p| p.is_dir())
+            else {
+                return Ok(());
+            };
+            resolved
         };
 
         for pak_name in pak_files {
-            let pak_full_path = data_dir.join(&pak_name);
-            if pak_full_path.is_file() {
-                match PakArchive::open(&pak_full_path) {
-                    Ok(archive) => self.packages.push(archive),
-                    Err(e) => {
-                        eprintln!(
-                            "[VFS Warning] Không thể mở gói PAK '{}': {:?}",
-                            pak_full_path.display(),
-                            e
-                        );
-                    }
+            let Some(pak_full_path) =
+                resolve_case_insensitive_rel_path(&data_dir, &pak_name).filter(|p| p.is_file())
+            else {
+                continue;
+            };
+            match PakArchive::open(&pak_full_path) {
+                Ok(archive) => self.packages.push(archive),
+                Err(e) => {
+                    eprintln!(
+                        "[VFS Warning] Không thể mở gói PAK '{}': {:?}",
+                        pak_full_path.display(),
+                        e
+                    );
                 }
             }
         }
@@ -324,54 +332,63 @@ impl VirtualFileSystem {
         if clean_path.is_empty() {
             return None;
         }
+        resolve_case_insensitive_rel_path(&self.root_dir, clean_path).filter(|p| p.is_file())
+    }
+}
 
-        // 1. Thử đường dẫn trực tiếp (rất nhanh trên Windows)
-        let direct_path = self.root_dir.join(clean_path);
-        if direct_path.is_file() {
-            return Some(direct_path);
-        }
+pub const PACKAGE_INI_CANDIDATES: [&str; 3] = ["EopiVip.ini", "EoPiVIP.ini", "package.ini"];
 
-        // 2. Thử chuẩn hóa đường dẫn theo từng phần cho Linux/macOS
-        let mut current = self.root_dir.clone();
-        for segment in clean_path.split(['/', '\\']) {
-            if segment.is_empty() || segment == "." {
-                continue;
+/// Resolves a single child entry under `dir` matching `name` ASCII-case-insensitively,
+/// preferring an exact-case match and returning the true on-disk entry casing.
+/// See docs/evidence/client-startup-and-install-layout.md §3.
+pub fn resolve_case_insensitive_child(dir: &Path, name: &str) -> Option<PathBuf> {
+    let entries = fs::read_dir(dir).ok()?;
+    let mut ci_match = None;
+    for entry in entries.flatten() {
+        if let Ok(entry_name) = entry.file_name().into_string() {
+            if entry_name == name {
+                return Some(entry.path());
             }
-            if segment == ".." {
-                current.pop();
-                continue;
+            if ci_match.is_none() && entry_name.eq_ignore_ascii_case(name) {
+                ci_match = Some(entry.path());
             }
-
-            let direct_seg = current.join(segment);
-            if direct_seg.exists() {
-                current = direct_seg;
-                continue;
-            }
-
-            // Tra cứu case-insensitive trong thư mục hiện tại
-            let entries = fs::read_dir(&current).ok()?;
-            let mut found = false;
-            for entry in entries.flatten() {
-                if let Ok(name) = entry.file_name().into_string() {
-                    if name.eq_ignore_ascii_case(segment) {
-                        current = entry.path();
-                        found = true;
-                        break;
-                    }
-                }
-            }
-
-            if !found {
-                return None;
-            }
-        }
-
-        if current.is_file() {
-            Some(current)
-        } else {
-            None
         }
     }
+    ci_match
+}
+
+/// Resolves an existing case-insensitive child (preserving on-disk casing) or falls back to `dir.join(canonical_name)` for writes.
+pub fn resolve_or_default_child(dir: &Path, canonical_name: &str) -> PathBuf {
+    resolve_case_insensitive_child(dir, canonical_name).unwrap_or_else(|| dir.join(canonical_name))
+}
+
+/// Resolves a relative path containing `/` or `\` separators segment-by-segment case-insensitively.
+pub fn resolve_case_insensitive_rel_path(base: &Path, rel: &str) -> Option<PathBuf> {
+    let mut current = base.to_path_buf();
+    for segment in rel.trim().split(['/', '\\']) {
+        if segment.is_empty() || segment == "." {
+            continue;
+        }
+        if segment == ".." {
+            current.pop();
+            continue;
+        }
+        current = resolve_case_insensitive_child(&current, segment)?;
+    }
+    Some(current)
+}
+
+/// Resolves the highest-precedence package INI in `root_dir`, returning `(full_path, actual_on_disk_filename)`.
+pub fn resolve_package_ini(root_dir: &Path) -> Option<(PathBuf, String)> {
+    for candidate in PACKAGE_INI_CANDIDATES {
+        if let Some(path) =
+            resolve_case_insensitive_child(root_dir, candidate).filter(|p| p.is_file())
+        {
+            let actual = path.file_name()?.to_str()?.to_string();
+            return Some((path, actual));
+        }
+    }
+    None
 }
 
 /// Phân tích nội dung tệp `package.ini`.
