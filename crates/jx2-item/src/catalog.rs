@@ -81,6 +81,7 @@ pub struct ItemTemplate {
     pearl_special_64: Option<u16>,
     pearl_type_60: Option<i32>,
     restores_life: bool,
+    restores_mana: bool,
 }
 
 impl ItemTemplate {
@@ -180,6 +181,14 @@ impl ItemTemplate {
     #[must_use]
     pub fn restores_life(&self) -> bool {
         self.restores_life
+    }
+
+    /// True when a `(genre=1, detail=0)` consumable carries a mana-restore attribute
+    /// in `usable.txt` cols `7, 9, 11, 13` (0-based).
+    /// See `docs/evidence/client-automation-and-pickup-seam.md` Addendum (2026-12-06).
+    #[must_use]
+    pub fn restores_mana(&self) -> bool {
+        self.restores_mana
     }
 }
 
@@ -361,6 +370,17 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
                 })
             });
 
+        let restores_mana = genre == 1
+            && detail == 0
+            && [7usize, 9, 11, 13].into_iter().any(|idx| {
+                cols.get(idx).is_some_and(|cell| {
+                    let attr = std::str::from_utf8(cell).unwrap_or("").trim();
+                    attr.eq_ignore_ascii_case("state_neili_restore_per8f")
+                        || attr.eq_ignore_ascii_case("state_neili_per_per8f")
+                        || attr.eq_ignore_ascii_case("imme_mana_percent_add")
+                })
+            });
+
         templates.insert(
             key,
             ItemTemplate {
@@ -383,6 +403,7 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
                 pearl_special_64,
                 pearl_type_60,
                 restores_life,
+                restores_mana,
             },
         );
     }

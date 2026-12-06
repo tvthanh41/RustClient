@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 18 | 6 | 0 | 12 |
+| 18 | 7 | 0 | 11 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -14,7 +14,7 @@
 | [TASK-21-04](Task-21-04.md) | Add `ObjDataKindTable` (`\settings\obj\objdata.txt`) and `GroundObjectTable` (`S2C 0x2c..=0x2f`) in `jx2-world` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-21-01](Task-21-01.md) |
 | [TASK-21-05](Task-21-05.md) | Wire `LocalVitalSync` (`0x23`/`0x34`) and authoritative `LocalPkState` (`0x3A`, removing `TODO(FEAT-13-PK)`) in `jx2-world` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-21-04](Task-21-04.md) |
 | [TASK-21-06](Task-21-06.md) | Resolve diffuse TGA `texture_hash` and `resolved_texture_path` in `NpcVisualCache`, `player_visual`, and `WorldRenderBridge` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-21-03](Task-21-03.md) |
-| [TASK-21-07](Task-21-07.md) | Wire ground-object pickup (`request_pick_obj`/`request_pick_nearest_obj`, `C2S 0x26/0x03`) and local mana projection (`check_cast` + auto-MP) in `jx2-app` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-21-05](Task-21-05.md) |
+| [TASK-21-07](Task-21-07.md) | Wire ground-object pickup (`request_pick_obj`/`request_pick_nearest_obj`, `C2S 0x26/0x03`) and local mana projection (`check_cast` + auto-MP) in `jx2-app` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-21-05](Task-21-05.md) |
 | [TASK-21-08](Task-21-08.md) | Wire out-of-range targeted attack chase (`PendingChaseAttack`, removing `TODO(FEAT-13-17-CHASE)`) in `jx2-app` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-21-07](Task-21-07.md) |
 | [TASK-21-09](Task-21-09.md) | Share single `AudioEngine` (`SharedAudioEngine`), add `WorldAudioDirector`, and expose `DawnUiShell` `SfxSink` hook | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-21-02](Task-21-02.md) |
 | [TASK-21-10](Task-21-10.md) | Wire `WorldAudioDirector` into `main.rs` and `ScreenHost` (Title/Map BGM, UI/Game/Missile SFX, per-frame `audio.update`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-21-08](Task-21-08.md), [TASK-21-09](Task-21-09.md) |

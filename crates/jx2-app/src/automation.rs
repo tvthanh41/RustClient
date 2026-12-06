@@ -13,6 +13,12 @@ pub struct AutomationConfig {
     pub hp_quickbar_page: u8,
     /// 0-based `QuickBarState` column (`0..=7`).
     pub hp_quickbar_slot: u8,
+    /// `0` = disabled; `1..=99` triggers when local mana percentage `< mp_threshold_pct`.
+    pub mp_threshold_pct: u8,
+    /// 0-based `QuickBarState` page (`0..=3`, where `0` is main bar `1..8`).
+    pub mp_quickbar_page: u8,
+    /// 0-based `QuickBarState` column (`0..=7`).
+    pub mp_quickbar_slot: u8,
     /// Clamped to `>= MIN_POTION_COOLDOWN_MS` (`500 ms`).
     pub potion_cooldown_ms: u64,
     /// Client-local `selected_entity` selection only (`0` packets).
@@ -27,6 +33,9 @@ impl Default for AutomationConfig {
             hp_threshold_pct: 0,
             hp_quickbar_page: 0,
             hp_quickbar_slot: 0,
+            mp_threshold_pct: 0,
+            mp_quickbar_page: 0,
+            mp_quickbar_slot: 0,
             potion_cooldown_ms: MIN_POTION_COOLDOWN_MS,
             auto_target_hostile: false,
             auto_target_radius_mps: 800,

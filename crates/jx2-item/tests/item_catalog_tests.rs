@@ -421,7 +421,7 @@ fn usable_txt_classifies_hp_vs_mp_and_antidote_medicines() {
 
     let catalog = ItemCatalog::from_vfs(&vfs).expect("load real item catalog");
 
-    for particular in [1u16, 12] {
+    for particular in [1u16, 12, 32] {
         let tmpl = catalog
             .get(ItemKey {
                 genre: 1,
@@ -432,6 +432,32 @@ fn usable_txt_classifies_hp_vs_mp_and_antidote_medicines() {
         assert!(
             tmpl.restores_life(),
             "(1, 0, {particular}) ({}) should restore life",
+            tmpl.name()
+        );
+    }
+    assert!(
+        !catalog
+            .get(ItemKey {
+                genre: 1,
+                detail: 0,
+                particular: 1,
+            })
+            .expect("missing HP medicine (1, 0, 1)")
+            .restores_mana(),
+        "(1, 0, 1) must not restore mana"
+    );
+
+    for particular in [7u16, 12, 32] {
+        let tmpl = catalog
+            .get(ItemKey {
+                genre: 1,
+                detail: 0,
+                particular,
+            })
+            .unwrap_or_else(|| panic!("missing MP medicine (1, 0, {particular})"));
+        assert!(
+            tmpl.restores_mana(),
+            "(1, 0, {particular}) ({}) should restore mana",
             tmpl.name()
         );
     }
@@ -447,6 +473,21 @@ fn usable_txt_classifies_hp_vs_mp_and_antidote_medicines() {
         assert!(
             !tmpl.restores_life(),
             "(1, 0, {particular}) ({}) must not restore life",
+            tmpl.name()
+        );
+    }
+
+    for particular in [17u16, 27] {
+        let tmpl = catalog
+            .get(ItemKey {
+                genre: 1,
+                detail: 0,
+                particular,
+            })
+            .unwrap_or_else(|| panic!("missing non-MP medicine (1, 0, {particular})"));
+        assert!(
+            !tmpl.restores_mana(),
+            "(1, 0, {particular}) ({}) must not restore mana",
             tmpl.name()
         );
     }

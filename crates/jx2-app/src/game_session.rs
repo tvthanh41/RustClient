@@ -298,6 +298,7 @@ pub struct GameSession {
     equip_shop_catalog: Option<EquipShopCatalog>,
     equip_shop: EquipShopState,
     pending_talk_npc_id: Option<u32>,
+    pending_pickup_obj_id: Option<u32>,
     npc_dialog: NpcDialogState,
     common_input: Option<CommonInputView>,
     session_clock_ms: u64,
@@ -355,6 +356,7 @@ impl GameSession {
             equip_shop_catalog: None,
             equip_shop: EquipShopState::default(),
             pending_talk_npc_id: None,
+            pending_pickup_obj_id: None,
             npc_dialog: NpcDialogState::default(),
             common_input: None,
             session_clock_ms: 0,
@@ -709,13 +711,73 @@ impl GameSession {
         std::mem::take(&mut self.last_automation_outcome)
     }
 
-    /// Requests picking up the nearest ground object (`0x00641170 -> 0x0040bb63 -> 0x005900ef`, `C2S 0x26/0x03`).
+    /// Returns the local player's authoritative absolute vitals (`S2C 0x23` + `S2C 0x34` tags `0x10..=0x19`).
+    #[must_use]
+    pub fn local_vitals(&self) -> Option<jx2_world::LocalVitalSync> {
+        self.sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+            .map(|entity| entity.vital_sync)
+    }
+
+    /// Returns the local player's authoritative `(mana, max_mana)` when both have been synced.
+    #[must_use]
+    pub fn local_mana_values(&self) -> Option<(i32, i32)> {
+        let vitals = self.local_vitals()?;
+        Some((vitals.mana?, vitals.max_mana?))
+    }
+
+    /// Returns the ground object ID currently queued for approach-then-pickup, if any.
+    #[must_use]
+    pub fn pending_pickup_obj_id(&self) -> Option<u32> {
+        self.pending_pickup_obj_id
+    }
+
+    /// Requests picking up ground object `obj_id` (`0x00590000..0x0059015e`, `C2S 0x26/0x03`).
+    pub fn request_pick_obj(&mut self, obj_id: u32) -> bool {
+        if self.sim.world.local_player.is_none()
+            || self.is_local_player_dead()
+            || self.sim.world.ground_objects.get(obj_id).is_none()
+        {
+            return false;
+        }
+        self.pending_talk_npc_id = None;
+        if self.auto_move.is_active() || self.has_active_cross_map_plan() {
+            self.cancel_automove();
+        }
+        self.pending_pickup_obj_id = Some(obj_id);
+        let _ = self.check_pending_obj_pickup();
+        true
+    }
+
+    /// Requests picking up the nearest pickable ground object (`0x00641170 -> 0x0040bb63 -> 0x005900ef`, `C2S 0x26/0x03`).
     ///
-    /// Fails closed with zero outbound packets until `S2C 0x2c..0x2f` `KObj` state is implemented.
-    /// See `docs/evidence/client-automation-and-pickup-seam.md` §2, §5 (`U-18-3`).
+    /// Queries `GroundObjectTable::find_nearest_pickable` (`0x00510d8f`) and delegates to [`Self::request_pick_obj`].
     pub fn request_pick_nearest_obj(&mut self) -> bool {
-        // TODO(FEAT-18-05): blocked on U-18-3 S2C 0x2c..0x2f KObj sync
-        false
+        let Some(local_mps) = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+            .filter(|ent| !matches!(ent.doing, NpcDoing::Death | NpcDoing::Corpse))
+            .map(|ent| {
+                let pos = ent.mps_pos();
+                (pos.x, pos.y)
+            })
+        else {
+            return false;
+        };
+        let Some(obj_id) = self
+            .sim
+            .world
+            .ground_objects
+            .find_nearest_pickable(local_mps, i32::from(u16::MAX))
+            .map(|obj| obj.obj_id)
+        else {
+            return false;
+        };
+        self.request_pick_obj(obj_id)
     }
 
     fn step_automation(&mut self) {
@@ -729,12 +791,11 @@ impl GameSession {
             return;
         }
 
-        // TODO(FEAT-18-05): blocked on U-18-2 S2C 0x32/0x33 local mana projection
         let cooldown_ms = self
             .automation_cfg
             .potion_cooldown_ms
             .max(MIN_POTION_COOLDOWN_MS);
-        let cooldown_ready = self
+        let mut cooldown_ready = self
             .last_auto_potion_ms
             .is_none_or(|prev| self.session_clock_ms.saturating_sub(prev) >= cooldown_ms);
         let local_life_pct = self
@@ -751,6 +812,25 @@ impl GameSession {
                 if self.request_use_bag_item(item_id) {
                     self.last_auto_potion_ms = Some(self.session_clock_ms);
                     self.last_automation_outcome.used_potion_item_id = Some(item_id);
+                    cooldown_ready = false;
+                }
+            }
+        }
+
+        if self.automation_cfg.mp_threshold_pct > 0 && cooldown_ready {
+            let below_mp_threshold = self
+                .local_mana_values()
+                .filter(|&(_, max_mana)| max_mana > 0)
+                .is_some_and(|(mana, max_mana)| {
+                    let mp_pct = (i64::from(mana.max(0)) * 100) / i64::from(max_mana);
+                    mp_pct < i64::from(self.automation_cfg.mp_threshold_pct)
+                });
+            if below_mp_threshold {
+                if let Some(item_id) = self.find_auto_mp_potion_item_id() {
+                    if self.request_use_bag_item(item_id) {
+                        self.last_auto_potion_ms = Some(self.session_clock_ms);
+                        self.last_automation_outcome.used_potion_item_id = Some(item_id);
+                    }
                 }
             }
         }
@@ -867,6 +947,47 @@ impl GameSession {
             .into_iter()
             .flatten()
             .filter(|placed| Self::is_auto_hp_potion(placed, &session.catalog))
+            .min_by_key(|placed| (placed.location.y, placed.location.x, placed.item.id))
+            .map(|placed| placed.item.id)
+    }
+
+    fn is_auto_mp_potion(placed: &jx2_item::PlacedItem, catalog: &jx2_item::ItemCatalog) -> bool {
+        placed.location.room == ROOM_BAG
+            && placed.item.key.genre == 1
+            && placed.item.key.detail == 0
+            && placed
+                .item
+                .details
+                .as_ref()
+                .is_none_or(|d| (d.fields[0x04] & 0x80) == 0)
+            && catalog
+                .get(placed.item.key)
+                .is_some_and(jx2_item::ItemTemplate::restores_mana)
+    }
+
+    fn find_auto_mp_potion_item_id(&self) -> Option<u32> {
+        let session = self.items.as_ref()?;
+        if let Some(entry) = self.quickbar.get(
+            self.automation_cfg.mp_quickbar_page,
+            self.automation_cfg.mp_quickbar_slot,
+        ) {
+            if entry.entry_type == 5 {
+                if let Ok(item_id) = u32::try_from(entry.entry_id) {
+                    if session
+                        .inventory
+                        .item(item_id)
+                        .is_some_and(|placed| Self::is_auto_mp_potion(placed, &session.catalog))
+                    {
+                        return Some(item_id);
+                    }
+                }
+            }
+        }
+        let bag = session.inventory.room_view(ROOM_BAG)?;
+        bag.cells
+            .into_iter()
+            .flatten()
+            .filter(|placed| Self::is_auto_mp_potion(placed, &session.catalog))
             .min_by_key(|placed| (placed.location.y, placed.location.x, placed.item.id))
             .map(|placed| placed.item.id)
     }
@@ -1567,6 +1688,7 @@ impl GameSession {
 
         if is_within_npc_talk_range((local_pos.x, local_pos.y), (target_pos.x, target_pos.y)) {
             self.pending_talk_npc_id = None;
+            self.pending_pickup_obj_id = None;
             if self.auto_move.is_active() || self.has_active_cross_map_plan() {
                 self.cancel_automove();
             }
@@ -1595,6 +1717,7 @@ impl GameSession {
         if !started {
             return Err("failed to start auto-approach toward target NPC".to_owned());
         }
+        self.pending_pickup_obj_id = None;
         self.pending_talk_npc_id = Some(npc_dw_id);
         Ok(false)
     }
@@ -2580,6 +2703,7 @@ impl GameSession {
     /// and tracked [`VisualPositionReconciler`] offsets.
     pub fn reset_movement_state(&mut self) {
         self.pending_talk_npc_id = None;
+        self.pending_pickup_obj_id = None;
         self.cancel_automove();
         self.cmd_emitter.reset();
         self.reconciler.clear_all();
@@ -2590,6 +2714,7 @@ impl GameSession {
         self.quickbar.clear_all();
         self.skill_shortcuts.clear_all();
         self.selected_skill = None;
+        self.pending_pickup_obj_id = None;
     }
 
     /// Selects a learned skill by ID if its learned level is valid (`0x0048abf0`).
@@ -2801,9 +2926,16 @@ impl GameSession {
                 self.reset_item_session();
                 self.sim.apply_decoded_server_packet(&packet)
             }
+            ServerPacket::ObjRemove(p) => {
+                if self.pending_pickup_obj_id == Some(p.obj_id) {
+                    self.pending_pickup_obj_id = None;
+                }
+                self.sim.apply_decoded_server_packet(&packet)
+            }
             ServerPacket::SyncWorld(p) => {
                 let new_map_id = u16::try_from(p.subworld_id).ok();
                 self.pending_talk_npc_id = None;
+                self.pending_pickup_obj_id = None;
                 self.pending_wayout_sel_chain = None;
                 self.pending_wayout_npc = None;
                 self.pending_waypoint_sync = None;
@@ -3341,6 +3473,7 @@ impl GameSession {
             }
         }
         if !prev_local_dead && self.is_local_player_dead() {
+            self.pending_pickup_obj_id = None;
             self.cancel_automove();
             self.npc_dialog.clear_all();
             self.common_input = None;
@@ -4235,6 +4368,7 @@ impl GameSession {
         }
 
         self.pending_talk_npc_id = None;
+        self.pending_pickup_obj_id = None;
         self.npc_dialog.close_local();
         if self.auto_move.is_active() || self.has_active_cross_map_plan() {
             self.cancel_automove();
@@ -4294,6 +4428,7 @@ impl GameSession {
         if cancel_pending_talk {
             self.pending_talk_npc_id = None;
         }
+        self.pending_pickup_obj_id = None;
         self.npc_dialog.close_local();
         self.pending_waypoint_sync = None;
         self.last_automove_pos = Some((cur_mps.x, cur_mps.y));
@@ -4355,7 +4490,10 @@ impl GameSession {
         self.sync_reconciler_events();
         for _ in 0..step.ticks {
             self.sim.step_ticks(1);
-            if !self.check_pending_wayout_npc_arrival() && !self.check_pending_talk_arrival() {
+            if !self.check_pending_wayout_npc_arrival()
+                && !self.check_pending_talk_arrival()
+                && !self.check_pending_obj_pickup()
+            {
                 self.drive_automove_tick();
             }
         }
@@ -4912,6 +5050,49 @@ impl GameSession {
         true
     }
 
+    /// Checks whether a pending ground-object pickup is within `<= 200` MPS (`0x00590083..0x0059015e`).
+    /// Emits `C2S 0x26/0x03` and clears `pending_pickup_obj_id` when in range, otherwise approaches.
+    fn check_pending_obj_pickup(&mut self) -> bool {
+        const PICK_OBJ_RANGE_MPS: i32 = 200;
+
+        let Some(obj_id) = self.pending_pickup_obj_id else {
+            return false;
+        };
+        let Some(local_entity) = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+        else {
+            self.pending_pickup_obj_id = None;
+            return false;
+        };
+        if matches!(local_entity.doing, NpcDoing::Death | NpcDoing::Corpse) {
+            self.pending_pickup_obj_id = None;
+            return false;
+        }
+        let local_pos = local_entity.mps_pos();
+
+        let Some(obj) = self.sim.world.ground_objects.get(obj_id) else {
+            self.pending_pickup_obj_id = None;
+            return false;
+        };
+        let obj_pos = (obj.mps_x, obj.mps_y);
+
+        let dx = f64::from(obj_pos.0) - f64::from(local_pos.x);
+        let dy = f64::from(obj_pos.1) - f64::from(local_pos.y);
+        let dist = (dx * dx + dy * dy).sqrt() as i32;
+        if dist <= PICK_OBJ_RANGE_MPS {
+            self.pending_pickup_obj_id = None;
+            self.outbound_packets
+                .push(ClientPacket::Notify(C2sNotifyEnvelope::pick_obj(obj_id)));
+            true
+        } else {
+            let _ = self.issue_move_command(obj_pos, false);
+            true
+        }
+    }
+
     fn drive_automove_tick(&mut self) {
         let Some(cur_mps) = self
             .sim
@@ -5052,8 +5233,7 @@ impl GameSession {
             target,
             actor_mps: (actor_pos.x, actor_pos.y),
             actor_alive,
-            // TODO(FEAT-13-05-MANA): populate from local player absolute MP once FEAT-14 tracks it.
-            actor_mana: None,
+            actor_mana: self.local_mana_values().map(|(m, _)| m),
             target_mps,
             target_alive,
             relation_allows_attack,
