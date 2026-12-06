@@ -65,6 +65,15 @@ impl Default for VirtualFileSystem {
 impl VirtualFileSystem {
     /// Khởi tạo VFS từ cấu hình và tự động nạp `package.ini`.
     pub fn init(config: VfsConfig) -> Result<Self, VfsError> {
+        Self::init_with_mode(config, false)
+    }
+
+    /// Initializes VFS like [`Self::init`], returning `Err` if any listed existing PAK fails to open.
+    pub fn init_strict(config: VfsConfig) -> Result<Self, VfsError> {
+        Self::init_with_mode(config, true)
+    }
+
+    fn init_with_mode(config: VfsConfig, strict: bool) -> Result<Self, VfsError> {
         let mut vfs = Self {
             root_dir: config.root_dir.clone(),
             packages: Vec::new(),
@@ -75,7 +84,11 @@ impl VirtualFileSystem {
             resolve_case_insensitive_rel_path(&vfs.root_dir, &config.package_ini_name)
                 .filter(|p| p.is_file())
         {
-            vfs.load_package_ini(&ini_path)?;
+            if strict {
+                vfs.load_package_ini_strict(&ini_path)?;
+            } else {
+                vfs.load_package_ini(&ini_path)?;
+            }
         }
 
         Ok(vfs)
@@ -97,6 +110,19 @@ impl VirtualFileSystem {
 
     /// Đọc và nạp danh sách các file PAK từ `package.ini`.
     pub fn load_package_ini<P: AsRef<Path>>(&mut self, ini_path: P) -> Result<(), VfsError> {
+        self.load_package_ini_with_mode(ini_path.as_ref(), false)
+    }
+
+    /// Loads PAK archives listed in `ini_path`, returning `Err` if any existing listed PAK fails to open.
+    pub fn load_package_ini_strict<P: AsRef<Path>>(&mut self, ini_path: P) -> Result<(), VfsError> {
+        self.load_package_ini_with_mode(ini_path.as_ref(), true)
+    }
+
+    fn load_package_ini_with_mode(
+        &mut self,
+        ini_path: &Path,
+        strict: bool,
+    ) -> Result<(), VfsError> {
         let content = fs::read_to_string(ini_path)?;
         let (data_dir_rel, pak_files) = parse_package_ini_content(&content);
 
@@ -119,6 +145,7 @@ impl VirtualFileSystem {
             };
             match PakArchive::open(&pak_full_path) {
                 Ok(archive) => self.packages.push(archive),
+                Err(e) if strict => return Err(e),
                 Err(e) => {
                     eprintln!(
                         "[VFS Warning] Không thể mở gói PAK '{}': {:?}",

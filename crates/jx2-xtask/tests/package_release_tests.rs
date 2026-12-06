@@ -2,7 +2,7 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use jx2_vfs::{hash_virtual_path, MAGIC_PACK, PAK_HEADER_SIZE};
+use jx2_vfs::{hash_virtual_path, VfsError, MAGIC_PACK, PAK_HEADER_SIZE};
 use jx2_xtask::{
     install_side_by_side, package_release, sha256_hex, verify_client_install,
     MAX_RELEASE_BINARY_BYTES,
@@ -203,5 +203,40 @@ fn install_side_by_side_never_overwrites_legacy_z_exe() {
         fs::read(&legacy_z).expect("read sentinel z.exe"),
         sentinel,
         "legacy z.exe must remain untouched"
+    );
+}
+
+#[test]
+fn verify_client_install_rejects_corrupt_listed_pak() {
+    let tmp = TempDir::new("verify_corrupt_pak");
+    let client_dir = tmp.path();
+
+    fs::write(
+        client_dir.join("EopiVip.ini"),
+        "[Package]\r\nPath=\\data\r\n0=font.pak\r\n1=ui.pak\r\n2=maps.pak\r\n",
+    )
+    .expect("write EopiVip.ini");
+    write_minimal_pak(
+        &client_dir.join("data").join("font.pak"),
+        "\\font\\a.fnt",
+        b"font",
+    );
+    write_minimal_pak(
+        &client_dir.join("data").join("ui.pak"),
+        "\\ui\\login.ini",
+        b"ui",
+    );
+    let corrupt_bytes = b"NOT_A_VALID_PAK_HEADER";
+    fs::write(client_dir.join("data").join("maps.pak"), corrupt_bytes)
+        .expect("write corrupt maps.pak");
+
+    let err = verify_client_install(client_dir)
+        .expect_err("corrupt listed maps.pak must cause verify_client_install to fail");
+    let expected_vfs_err = VfsError::HeaderTooSmall(corrupt_bytes.len()).to_string();
+    assert!(
+        err.contains("failed to initialize VFS")
+            && err.contains("EopiVip.ini")
+            && err.contains(&expected_vfs_err),
+        "expected VFS strict-init error with '{expected_vfs_err}', got: {err}"
     );
 }

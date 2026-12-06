@@ -223,7 +223,7 @@ pub fn verify_client_install(client_dir: &Path) -> Result<InstallVerifyReport, S
         )
     })?;
 
-    let vfs = VirtualFileSystem::init(VfsConfig {
+    let vfs = VirtualFileSystem::init_strict(VfsConfig {
         root_dir: client_dir.to_path_buf(),
         package_ini_name: package_ini_name.clone(),
         find_mode: FindFileMode::PakFirst,
