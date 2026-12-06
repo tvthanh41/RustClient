@@ -246,6 +246,13 @@ enum PendingCrossMapResume {
     FinalWalk { map_id: u16, dest_mps: (i32, i32) },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PendingChaseAttack {
+    target_dw_id: u32,
+    skill_id: u16,
+    range_mps: i32,
+}
+
 struct ItemSession {
     catalog: ItemCatalog,
     inventory: InventoryState,
@@ -299,6 +306,7 @@ pub struct GameSession {
     equip_shop: EquipShopState,
     pending_talk_npc_id: Option<u32>,
     pending_pickup_obj_id: Option<u32>,
+    pending_chase_attack: Option<PendingChaseAttack>,
     npc_dialog: NpcDialogState,
     common_input: Option<CommonInputView>,
     session_clock_ms: u64,
@@ -357,6 +365,7 @@ impl GameSession {
             equip_shop: EquipShopState::default(),
             pending_talk_npc_id: None,
             pending_pickup_obj_id: None,
+            pending_chase_attack: None,
             npc_dialog: NpcDialogState::default(),
             common_input: None,
             session_clock_ms: 0,
@@ -743,6 +752,7 @@ impl GameSession {
             return false;
         }
         self.pending_talk_npc_id = None;
+        self.pending_chase_attack = None;
         if self.auto_move.is_active() || self.has_active_cross_map_plan() {
             self.cancel_automove();
         }
@@ -1689,6 +1699,7 @@ impl GameSession {
         if is_within_npc_talk_range((local_pos.x, local_pos.y), (target_pos.x, target_pos.y)) {
             self.pending_talk_npc_id = None;
             self.pending_pickup_obj_id = None;
+            self.pending_chase_attack = None;
             if self.auto_move.is_active() || self.has_active_cross_map_plan() {
                 self.cancel_automove();
             }
@@ -1718,6 +1729,7 @@ impl GameSession {
             return Err("failed to start auto-approach toward target NPC".to_owned());
         }
         self.pending_pickup_obj_id = None;
+        self.pending_chase_attack = None;
         self.pending_talk_npc_id = Some(npc_dw_id);
         Ok(false)
     }
@@ -2068,12 +2080,14 @@ impl GameSession {
             self.clear_cross_map_state();
             self.auto_move.clear_cross_map_plan();
             let Some(dest_mps) = dest_mps else {
+                self.pending_chase_attack = None;
                 return Ok(());
             };
             let started = if self.sim.world.obstacle_grid.is_some() {
                 self.request_automove(dest_mps)
                     .map_err(|err| err.to_string())?
             } else {
+                self.pending_chase_attack = None;
                 self.issue_move_command(dest_mps, false)
             };
             return if started {
@@ -2097,6 +2111,7 @@ impl GameSession {
         }
 
         self.cancel_automove();
+        self.pending_chase_attack = None;
         self.cross_map_owner_dw_id = Some(local_dw_id);
         self.auto_move.start_cross_map_plan(hops, dest_mps);
         if let Err(err) = self.begin_active_cross_map_hop() {
@@ -2189,6 +2204,7 @@ impl GameSession {
             self.request_automove((target_pos.x, target_pos.y))
                 .map_err(|err| err.to_string())
         } else {
+            self.pending_chase_attack = None;
             if self.auto_move.is_active() || self.has_active_cross_map_plan() {
                 self.cancel_automove();
             }
@@ -2704,6 +2720,7 @@ impl GameSession {
     pub fn reset_movement_state(&mut self) {
         self.pending_talk_npc_id = None;
         self.pending_pickup_obj_id = None;
+        self.pending_chase_attack = None;
         self.cancel_automove();
         self.cmd_emitter.reset();
         self.reconciler.clear_all();
@@ -2715,6 +2732,7 @@ impl GameSession {
         self.skill_shortcuts.clear_all();
         self.selected_skill = None;
         self.pending_pickup_obj_id = None;
+        self.pending_chase_attack = None;
     }
 
     /// Selects a learned skill by ID if its learned level is valid (`0x0048abf0`).
@@ -2771,9 +2789,10 @@ impl GameSession {
                 let Some((skill_id, _)) = self.selected_skill else {
                     return CombatInputOutcome::None;
                 };
-                let decision = if let Some(dw_id) = cursor_target_dw_id {
-                    self.request_cast(skill_id, CastTarget::Entity(dw_id))
+                if let Some(target_dw_id) = cursor_target_dw_id {
+                    self.cast_targeted_or_chase(skill_id, target_dw_id)
                 } else {
+                    self.pending_chase_attack = None;
                     let actor_z = self
                         .sim
                         .world
@@ -2782,20 +2801,28 @@ impl GameSession {
                         .map_or(0, |actor| actor.map_z);
                     let world =
                         camera.screen_to_world(ScreenCoord::new(logical.0, logical.1), actor_z);
-                    self.request_cast(
+                    let decision = self.request_cast(
                         skill_id,
                         CastTarget::GroundMps {
                             x: world.x,
                             y: world.y,
                         },
-                    )
-                };
-                // TODO(FEAT-13-17-CHASE): Handle right-click out-of-range chase-then-recheck.
-                CombatInputOutcome::Cast(decision)
+                    );
+                    CombatInputOutcome::Cast(decision)
+                }
             }
-            crate::CombatAction::MouseAction { logical } => CombatInputOutcome::Moved(
-                self.request_click_move(camera, ScreenCoord::new(logical.0, logical.1)),
-            ),
+            crate::CombatAction::MouseAction { logical } => {
+                if let Some(target_dw_id) = cursor_target_dw_id {
+                    let Some((skill_id, _)) = self.selected_skill else {
+                        return CombatInputOutcome::None;
+                    };
+                    self.cast_targeted_or_chase(skill_id, target_dw_id)
+                } else {
+                    CombatInputOutcome::Moved(
+                        self.request_click_move(camera, ScreenCoord::new(logical.0, logical.1)),
+                    )
+                }
+            }
             crate::CombatAction::ShortcutUseItem(slot) => {
                 CombatInputOutcome::QuickBarTriggered(slot)
             }
@@ -2932,10 +2959,29 @@ impl GameSession {
                 }
                 self.sim.apply_decoded_server_packet(&packet)
             }
+            ServerPacket::NpcRemoveSync(p) => {
+                if self
+                    .pending_chase_attack
+                    .is_some_and(|chase| chase.target_dw_id == p.id)
+                {
+                    self.pending_chase_attack = None;
+                }
+                self.sim.apply_decoded_server_packet(&packet)
+            }
+            ServerPacket::NpcDeathSync(p) => {
+                if self
+                    .pending_chase_attack
+                    .is_some_and(|chase| chase.target_dw_id == p.id)
+                {
+                    self.pending_chase_attack = None;
+                }
+                self.sim.apply_decoded_server_packet(&packet)
+            }
             ServerPacket::SyncWorld(p) => {
                 let new_map_id = u16::try_from(p.subworld_id).ok();
                 self.pending_talk_npc_id = None;
                 self.pending_pickup_obj_id = None;
+                self.pending_chase_attack = None;
                 self.pending_wayout_sel_chain = None;
                 self.pending_wayout_npc = None;
                 self.pending_waypoint_sync = None;
@@ -3474,6 +3520,7 @@ impl GameSession {
         }
         if !prev_local_dead && self.is_local_player_dead() {
             self.pending_pickup_obj_id = None;
+            self.pending_chase_attack = None;
             self.cancel_automove();
             self.npc_dialog.clear_all();
             self.common_input = None;
@@ -4369,6 +4416,7 @@ impl GameSession {
 
         self.pending_talk_npc_id = None;
         self.pending_pickup_obj_id = None;
+        self.pending_chase_attack = None;
         self.npc_dialog.close_local();
         if self.auto_move.is_active() || self.has_active_cross_map_plan() {
             self.cancel_automove();
@@ -4429,6 +4477,7 @@ impl GameSession {
             self.pending_talk_npc_id = None;
         }
         self.pending_pickup_obj_id = None;
+        self.pending_chase_attack = None;
         self.npc_dialog.close_local();
         self.pending_waypoint_sync = None;
         self.last_automove_pos = Some((cur_mps.x, cur_mps.y));
@@ -4493,6 +4542,7 @@ impl GameSession {
             if !self.check_pending_wayout_npc_arrival()
                 && !self.check_pending_talk_arrival()
                 && !self.check_pending_obj_pickup()
+                && !self.check_pending_chase_attack()
             {
                 self.drive_automove_tick();
             }
@@ -5093,6 +5143,76 @@ impl GameSession {
         }
     }
 
+    fn cast_targeted_or_chase(&mut self, skill_id: u16, target_dw_id: u32) -> CombatInputOutcome {
+        let decision = self.request_cast(skill_id, CastTarget::Entity(target_dw_id));
+        if let CastDecision::Rejected(CastRejection::OutOfRange { max_range_mps, .. }) = decision {
+            self.pending_talk_npc_id = None;
+            self.pending_pickup_obj_id = None;
+            if self.auto_move.is_active() || self.has_active_cross_map_plan() {
+                self.cancel_automove();
+            }
+            self.pending_chase_attack = Some(PendingChaseAttack {
+                target_dw_id,
+                skill_id,
+                range_mps: max_range_mps.max(50),
+            });
+            let _ = self.check_pending_chase_attack();
+            return CombatInputOutcome::Moved(true);
+        }
+        self.pending_chase_attack = None;
+        CombatInputOutcome::Cast(decision)
+    }
+
+    // See docs/evidence/kobj-mana-pk-runtime-sync.md (§3, 0x00590163..0x005903b1).
+    fn check_pending_chase_attack(&mut self) -> bool {
+        let Some(chase) = self.pending_chase_attack else {
+            return false;
+        };
+        let Some(local_key) = self.sim.world.local_player else {
+            self.pending_chase_attack = None;
+            return false;
+        };
+        let Some(local_entity) = self.sim.world.get(local_key) else {
+            self.pending_chase_attack = None;
+            return false;
+        };
+        if matches!(local_entity.doing, NpcDoing::Death | NpcDoing::Corpse) {
+            self.pending_chase_attack = None;
+            return false;
+        }
+        let local_pos = local_entity.mps_pos();
+
+        let Some(target_key) = self.sim.world.get_by_dw_id(chase.target_dw_id) else {
+            self.pending_chase_attack = None;
+            return false;
+        };
+        let Some(target_entity) = self.sim.world.get(target_key) else {
+            self.pending_chase_attack = None;
+            return false;
+        };
+        if matches!(target_entity.doing, NpcDoing::Death | NpcDoing::Corpse) {
+            self.pending_chase_attack = None;
+            return false;
+        }
+        let target_pos = target_entity.mps_pos();
+
+        let dx = i64::from(local_pos.x) - i64::from(target_pos.x);
+        let dy = i64::from(local_pos.y) - i64::from(target_pos.y);
+        let dist_sq = dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy));
+        let range = i64::from(chase.range_mps);
+        let range_sq = range.saturating_mul(range);
+
+        if dist_sq > range_sq {
+            let _ = self.issue_move_command((target_pos.x, target_pos.y), false);
+            true
+        } else {
+            self.pending_chase_attack = None;
+            let _ = self.sim.world.send_command(local_key, NpcCommand::Stand);
+            let _ = self.request_cast(chase.skill_id, CastTarget::Entity(chase.target_dw_id));
+            true
+        }
+    }
+
     fn drive_automove_tick(&mut self) {
         let Some(cur_mps) = self
             .sim
@@ -5255,6 +5375,7 @@ impl GameSession {
     pub fn request_cast(&mut self, skill_id: u16, target: CastTarget) -> CastDecision {
         let decision = self.check_cast(skill_id, target);
         if let CastDecision::Admitted(admitted) = decision {
+            self.pending_chase_attack = None;
             if self.auto_move.is_active() || self.has_active_cross_map_plan() {
                 self.cancel_automove();
             }
