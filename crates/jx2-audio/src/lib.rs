@@ -55,14 +55,17 @@ pub use backend::{
     gain_to_decibels, instant_tween, AudioBackend, KiraAudio, MusicOptions, SfxParams,
     SfxVoiceState, MUSIC_SLOTS,
 };
-pub use bank::{parse_sound_list, BankStats, PreloadReport, SoundBank, SoundClip, SoundListEntry};
+pub use bank::{
+    parse_sound_list, BankStats, PreloadReport, SoundBank, SoundClip, SoundListEntry,
+    SoundListTable,
+};
 pub use bgm::MusicPlayer;
 pub use config::ConfigStore;
 pub use decode::probe::WavProbe;
 pub use decode::{decode_bytes, inspect_header, AudioInfo, DecodedAudio};
 pub use error::AudioError;
 pub use fade::{Crossfade, Fade, DEFAULT_CROSSFADE};
-pub use map_music::{MusicEntry, MusicTable, MUSIC_LIST_PATH};
+pub use map_music::{MusicEntry, MusicTable, TitleMusicConfig, MUSIC_LIST_PATH};
 pub use mixer::{
     gain_to_ds_volume, slider_to_gain, Bus, Mixer, MixerConfig, BUS_COUNT, DEFAULT_RAMP,
 };
@@ -293,6 +296,28 @@ impl AudioEngine {
         )
     }
 
+    /// Play BGM from VFS using raw path bytes (preserving GBK encoding).
+    pub fn play_music_raw(&mut self, raw_path: &[u8], looping: bool) -> Result<(), AudioError> {
+        self.music
+            .play_from_vfs_raw(&self.vfs, self.backend.as_mut(), raw_path, looping)
+    }
+
+    /// Crossfade to a BGM track from VFS using raw path bytes (preserving GBK encoding).
+    pub fn crossfade_music_raw(
+        &mut self,
+        raw_path: &[u8],
+        duration: std::time::Duration,
+    ) -> Result<(), AudioError> {
+        self.music
+            .crossfade_to_raw(&self.vfs, self.backend.as_mut(), raw_path, true, duration)
+    }
+
+    /// Hash `g_FileNameHash` of the currently loaded/playing BGM track, if any.
+    #[must_use]
+    pub fn current_music_hash(&self) -> Option<u32> {
+        self.music.current_track_hash()
+    }
+
     /// Dừng nhạc nền.
     pub fn stop_music(&mut self) {
         self.music.stop(self.backend.as_mut());
@@ -332,6 +357,7 @@ impl AudioEngine {
         self.apply_mixer_gains();
         self.music.update(self.backend.as_mut(), dt);
         self.backend.tick();
+        self.sfx.update(self.backend.as_mut());
         if let Some(store) = self.config_store.as_mut() {
             let _ = store.update(dt);
         }
@@ -515,25 +541,24 @@ impl AudioEngine {
     /// # Lỗi
     /// Như [`AudioEngine::music_table`] và [`AudioEngine::play_music`].
     pub fn play_music_for_map(&mut self, map_id: u32) -> Result<Option<String>, AudioError> {
-        let path = {
+        let (raw_path, display_path, hash) = {
             let table = self.music_table()?;
             match table.music_for_map(map_id) {
-                Some(entry) => entry.path.clone(),
+                Some(entry) => (entry.raw_path.clone(), entry.path.clone(), entry.hash),
                 None => return Ok(None),
             }
         };
-        let normalized = jx2_vfs::normalize_virtual_path(&path);
 
-        if self.music.current_path() == Some(normalized.as_str()) && self.is_music_playing() {
-            return Ok(Some(normalized));
+        if self.is_music_playing() && self.music.current_track_hash() == Some(hash) {
+            return Ok(Some(display_path));
         }
 
         if self.is_music_playing() {
-            self.crossfade_music(&normalized, DEFAULT_CROSSFADE)?;
+            self.crossfade_music_raw(&raw_path, DEFAULT_CROSSFADE)?;
         } else {
-            self.play_music(&normalized)?;
+            self.play_music_raw(&raw_path, true)?;
         }
-        Ok(Some(normalized))
+        Ok(Some(display_path))
     }
 
     /// Nạp trước một danh sách tên hiệu ứng.

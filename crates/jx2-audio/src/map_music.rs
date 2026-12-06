@@ -15,11 +15,11 @@
 //! **Hash phải tính trên byte gốc** vì tên tệp có thể là GBK (giống `sound_list.txt`) và đường dẫn
 //! trong `[LIST]` **không có** dấu `\` đầu — phải thêm vào trước khi băm để khớp PAK.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use jx2_vfs::{hash_bytes, VfsError, VirtualFileSystem};
 
-use crate::error::AudioError;
+use crate::{bgm::normalize_raw_path, error::AudioError};
 
 /// Đường dẫn ảo của bảng nhạc nền.
 pub const MUSIC_LIST_PATH: &str = r"\settings\music_list.ini";
@@ -170,6 +170,87 @@ impl MusicTable {
     }
 }
 
+/// Raw GBK path for `\ui\杂烩.ini` (`0x7a1db3e6`, `z_unpacked.exe:0x0065867f`).
+const TITLE_MUSIC_INI_RAW_PATH: &[u8] = b"\\ui\\\xd4\xd3\xbb\xe2.ini";
+
+/// Title/login/character-select BGM list parsed from `[JustLaunched]` in `\ui\杂烩.ini`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TitleMusicConfig {
+    tracks: Vec<Vec<u8>>,
+}
+
+impl TitleMusicConfig {
+    /// Parse raw INI bytes for `[JustLaunched]` `TitleMusicCount` and `TitleMusic_%d` entries.
+    #[must_use]
+    pub fn parse(bytes: &[u8]) -> Self {
+        let mut in_just_launched = false;
+        let mut declared_count: Option<usize> = None;
+        let mut entries: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
+
+        for raw_line in bytes.split(|&b| b == b'\n') {
+            let line = trim_ascii(raw_line);
+            if line.is_empty() || line[0] == b';' || line[0] == b'#' {
+                continue;
+            }
+            if line[0] == b'[' && line.ends_with(b"]") {
+                let sec = String::from_utf8_lossy(&line[1..line.len() - 1]);
+                in_just_launched = sec.trim().eq_ignore_ascii_case("JustLaunched");
+                continue;
+            }
+            if !in_just_launched {
+                continue;
+            }
+            let Some(eq) = line.iter().position(|&b| b == b'=') else {
+                continue;
+            };
+            let key = String::from_utf8_lossy(trim_ascii(&line[..eq]))
+                .trim()
+                .to_ascii_lowercase();
+            let value = trim_ascii(&line[eq + 1..]);
+
+            if key == "titlemusiccount" {
+                if let Some(count) = std::str::from_utf8(value)
+                    .ok()
+                    .and_then(|s| s.trim().parse::<usize>().ok())
+                {
+                    declared_count = Some(count);
+                }
+            } else if let Some(idx) = key
+                .strip_prefix("titlemusic_")
+                .and_then(|rest| rest.trim().parse::<usize>().ok())
+            {
+                if !value.is_empty() {
+                    entries.insert(idx, normalize_raw_path(value));
+                }
+            }
+        }
+
+        let tracks = match declared_count {
+            Some(count) => (0..count).filter_map(|i| entries.remove(&i)).collect(),
+            None => entries.into_values().collect(),
+        };
+        Self { tracks }
+    }
+
+    /// Load `\ui\杂烩.ini` from VFS using raw GBK bytes (`0x7a1db3e6`).
+    pub fn load_from_vfs(vfs: &VirtualFileSystem) -> Result<Self, AudioError> {
+        let hash = hash_bytes(TITLE_MUSIC_INI_RAW_PATH);
+        match vfs.read_file_by_hash(hash) {
+            Ok(bytes) => Ok(Self::parse(&bytes)),
+            Err(VfsError::FileNotFound(_)) => Err(AudioError::NotFound {
+                path: String::from_utf8_lossy(TITLE_MUSIC_INI_RAW_PATH).into_owned(),
+            }),
+            Err(other) => Err(AudioError::Vfs(other)),
+        }
+    }
+
+    /// Normalized raw GBK track paths configured under `[JustLaunched]`.
+    #[must_use]
+    pub fn tracks(&self) -> &[Vec<u8>] {
+        &self.tracks
+    }
+}
+
 fn trim_ascii(mut bytes: &[u8]) -> &[u8] {
     while let [first, rest @ ..] = bytes {
         if first.is_ascii_whitespace() {
@@ -186,16 +267,6 @@ fn trim_ascii(mut bytes: &[u8]) -> &[u8] {
         }
     }
     bytes
-}
-
-/// Thêm `\` đầu nếu thiếu (giữ nguyên byte để băm đúng GBK).
-fn normalize_raw_path(value: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(value.len() + 1);
-    if !value.starts_with(b"\\") && !value.starts_with(b"/") {
-        out.push(b'\\');
-    }
-    out.extend_from_slice(value);
-    out
 }
 
 #[cfg(test)]

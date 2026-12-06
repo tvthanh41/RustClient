@@ -114,3 +114,10 @@
   - Stall banner hit-testing is `pick_world_stall_banner` (`crates/jx2-screens/src/host/player_interact.rs:61`), which reads `StallBannerHitBox` from `jx2_world::build_overhead_with_offset` (`crates/jx2-world/src/nameplate.rs:392`).
   - `DrawList` uses `jx2_ui::render::draw_list::append_solid_box` and `DrawItem::Quad` / `DrawItem::Text` with `draw_list.stats` increments.
   - Synthetic `WidgetId::new(u32::MAX, N)` tags `0..=10` are already allocated in `host.rs`; new overhead tags must start at `11+`.
+
+
+## Addendum (2026-12-06 — Title Music INI Path Correction)
+
+- **Confidence:** `observed` (`z_unpacked.exe` at `0x0065867f`, `ui.pak`, and `jx2_vfs::hash_bytes`)
+- **Correction to §2.1 (`L77`):** The `[JustLaunched]` INI file at hash `0x7a1d_b3e6` (`ui.pak` offset `287955`, `1,808` B) is **`\ui\杂烩.ini`** (`b"\\ui\\\xd4\xd3\xbb\xe2.ini"`), NOT `\ui\ui3\提示.ini` (`jx2_vfs::hash_bytes` of `\ui\ui3\提示.ini` is `0x8df7_bf5a`, absent from client PAKs).
+- `z_unpacked.exe` at `0x0065867f` passes VA `0x0088a6f0` (`\ui\杂烩.ini`) directly to `ds:0x85f198` (`Shiina.dll!g_OpenIniFile`) and reads `[JustLaunched]` `TitleMusicCount` / `TitleMusic_%d`. `TitleMusicConfig::load_from_vfs` must hash `b"\\ui\\\xd4\xd3\xbb\xe2.ini"` directly (`0x7a1d_b3e6`).

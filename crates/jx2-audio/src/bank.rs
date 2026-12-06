@@ -162,6 +162,57 @@ pub fn parse_sound_list(bytes: &[u8]) -> Vec<SoundListEntry> {
     out
 }
 
+/// Lookup table for `[Ui]` (`0..=15`) and `[Game]` (`0..=13`) entries in `\settings\sound_list.txt`.
+///
+/// Stores raw GBK path bytes verbatim so callers can pass them straight to
+/// [`crate::AudioEngine::play_sfx_raw`] without lossy UTF-8 conversion.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SoundListTable {
+    ui: HashMap<u32, Vec<u8>>,
+    game: HashMap<u32, Vec<u8>>,
+}
+
+impl SoundListTable {
+    /// Parse `\settings\sound_list.txt` bytes into `[Ui]` and `[Game]` index tables.
+    #[must_use]
+    pub fn parse(bytes: &[u8]) -> Self {
+        let mut ui = HashMap::new();
+        let mut game = HashMap::new();
+        for entry in parse_sound_list(bytes) {
+            if entry.section.eq_ignore_ascii_case("Ui") {
+                ui.insert(entry.index, entry.raw_name);
+            } else if entry.section.eq_ignore_ascii_case("Game") {
+                game.insert(entry.index, entry.raw_name);
+            }
+        }
+        Self { ui, game }
+    }
+
+    /// Load and parse `\settings\sound_list.txt` from VFS.
+    pub fn load_from_vfs(vfs: &VirtualFileSystem) -> Result<Self, AudioError> {
+        let path = crate::sfx::SOUND_LIST_PATH;
+        match vfs.read(path) {
+            Ok(bytes) => Ok(Self::parse(&bytes)),
+            Err(VfsError::FileNotFound(_)) => Err(AudioError::NotFound {
+                path: path.to_string(),
+            }),
+            Err(other) => Err(AudioError::Vfs(other)),
+        }
+    }
+
+    /// Resolve a raw GBK SFX path from `[Ui]` (indices `0..=15`).
+    #[must_use]
+    pub fn ui_raw(&self, index: u32) -> Option<&[u8]> {
+        self.ui.get(&index).map(Vec::as_slice)
+    }
+
+    /// Resolve a raw GBK SFX path from `[Game]` (indices `0..=13`).
+    #[must_use]
+    pub fn game_raw(&self, index: u32) -> Option<&[u8]> {
+        self.game.get(&index).map(Vec::as_slice)
+    }
+}
+
 fn trim_ascii(mut bytes: &[u8]) -> &[u8] {
     while let [first, rest @ ..] = bytes {
         if first.is_ascii_whitespace() {

@@ -25,6 +25,7 @@ pub struct MusicPlayer {
     active_slot: usize,
     fade_from_slot: usize,
     current_path: Option<String>,
+    current_hash: Option<u32>,
     looping: bool,
     crossfade: Option<Crossfade>,
 }
@@ -44,6 +45,7 @@ impl MusicPlayer {
             active_slot: 0,
             fade_from_slot: 0,
             current_path: None,
+            current_hash: None,
             looping: true,
             crossfade: None,
         }
@@ -65,6 +67,12 @@ impl MusicPlayer {
     #[must_use]
     pub fn current_path(&self) -> Option<&str> {
         self.current_path.as_deref()
+    }
+
+    /// Hash `g_FileNameHash` of the currently loaded/playing track, if any.
+    #[must_use]
+    pub fn current_track_hash(&self) -> Option<u32> {
+        self.current_hash
     }
 
     /// Cờ lặp đang áp dụng cho bài hiện tại.
@@ -99,6 +107,26 @@ impl MusicPlayer {
         decode::decode_bytes(bytes, &normalize_virtual_path(virtual_path))
     }
 
+    /// Load and decode audio from VFS using raw path bytes (preserving GBK encoding).
+    pub fn load_from_vfs_raw(
+        vfs: &VirtualFileSystem,
+        raw_path: &[u8],
+    ) -> Result<DecodedAudio, AudioError> {
+        let norm = normalize_raw_path(raw_path);
+        let label = String::from_utf8_lossy(&norm);
+        let hash = jx2_vfs::hash_bytes(&norm);
+        let bytes = match vfs.read_file_by_hash(hash) {
+            Ok(bytes) => bytes,
+            Err(VfsError::FileNotFound(_)) => {
+                return Err(AudioError::NotFound {
+                    path: label.into_owned(),
+                });
+            }
+            Err(other) => return Err(AudioError::Vfs(other)),
+        };
+        decode::decode_bytes(bytes, &label)
+    }
+
     /// Nạp và phát nhạc nền từ VFS (chuyển ngay, không crossfade).
     ///
     /// # Lỗi
@@ -110,9 +138,24 @@ impl MusicPlayer {
         virtual_path: &str,
         looping: bool,
     ) -> Result<(), AudioError> {
-        let audio = Self::load_from_vfs(vfs, virtual_path)?;
+        let normalized = normalize_virtual_path(virtual_path);
+        self.play_from_vfs_raw(vfs, backend, normalized.as_bytes(), looping)
+    }
+
+    /// Load and immediately play BGM from VFS using raw path bytes (preserving GBK encoding).
+    pub fn play_from_vfs_raw(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        backend: &mut dyn AudioBackend,
+        raw_path: &[u8],
+        looping: bool,
+    ) -> Result<(), AudioError> {
+        let norm = normalize_raw_path(raw_path);
+        let hash = jx2_vfs::hash_bytes(&norm);
+        let audio = Self::load_from_vfs_raw(vfs, &norm)?;
         self.play_decoded(backend, audio, looping)?;
-        self.current_path = Some(normalize_virtual_path(virtual_path));
+        self.current_hash = Some(hash);
+        self.current_path = Some(String::from_utf8_lossy(&norm).into_owned());
         Ok(())
     }
 
@@ -153,9 +196,25 @@ impl MusicPlayer {
         looping: bool,
         duration: Duration,
     ) -> Result<(), AudioError> {
-        let audio = Self::load_from_vfs(vfs, virtual_path)?;
+        let normalized = normalize_virtual_path(virtual_path);
+        self.crossfade_to_raw(vfs, backend, normalized.as_bytes(), looping, duration)
+    }
+
+    /// Crossfade to a track loaded from VFS using raw path bytes (preserving GBK encoding).
+    pub fn crossfade_to_raw(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        backend: &mut dyn AudioBackend,
+        raw_path: &[u8],
+        looping: bool,
+        duration: Duration,
+    ) -> Result<(), AudioError> {
+        let norm = normalize_raw_path(raw_path);
+        let hash = jx2_vfs::hash_bytes(&norm);
+        let audio = Self::load_from_vfs_raw(vfs, &norm)?;
         self.crossfade_decoded(backend, audio, looping, duration)?;
-        self.current_path = Some(normalize_virtual_path(virtual_path));
+        self.current_hash = Some(hash);
+        self.current_path = Some(String::from_utf8_lossy(&norm).into_owned());
         Ok(())
     }
 
@@ -256,6 +315,7 @@ impl MusicPlayer {
     /// Xoá trạng thái đường dẫn (dùng khi test hoặc khi dừng hẳn).
     pub fn clear_state(&mut self) {
         self.current_path = None;
+        self.current_hash = None;
     }
 
     fn apply_gains(&self, backend: &mut dyn AudioBackend) {
@@ -268,6 +328,16 @@ impl MusicPlayer {
             None => backend.set_music_slot_gain(self.active_slot, self.volume),
         }
     }
+}
+
+/// Prepend a leading `\` to raw VFS path bytes when absent so `hash_bytes` matches PAK entries.
+pub(crate) fn normalize_raw_path(raw: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(raw.len() + 1);
+    if !raw.starts_with(b"\\") && !raw.starts_with(b"/") {
+        out.push(b'\\');
+    }
+    out.extend_from_slice(raw);
+    out
 }
 
 #[cfg(test)]
@@ -374,5 +444,18 @@ mod tests {
         assert!(!player.is_crossfading());
         assert_eq!(player.active_slot(), 1);
         let _ = DEFAULT_CROSSFADE;
+    }
+
+    #[test]
+    fn clear_state_clears_hash_and_path() {
+        let mut player = MusicPlayer::new();
+        player.current_hash = Some(0x1234_5678);
+        player.current_path = Some(r"\music\a.mp3".to_string());
+        assert_eq!(player.current_track_hash(), Some(0x1234_5678));
+        assert_eq!(player.current_path(), Some(r"\music\a.mp3"));
+
+        player.clear_state();
+        assert_eq!(player.current_track_hash(), None);
+        assert_eq!(player.current_path(), None);
     }
 }
