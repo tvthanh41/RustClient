@@ -288,9 +288,48 @@ impl ScriptAutoSection {
     }
 }
 
-/// Extract `[ScriptAuto]` `Version` and ordered numbered statements from `UiConfig.ini` text,
-/// along with optional `[ShortcutSet]` `Version` (`min_version`, default `1`).
-pub fn parse_script_auto_ini(ini_text: &str) -> ScriptAutoSection {
+/// Raw-byte `[ScriptAuto]` and `[ShortcutSet]` section parsed from legacy TCVN3 `UiConfig.ini` (`0x006445b0`).
+/// Preserves single-byte `0x80..=0xFF` literals verbatim for `mlua::Lua::load(&[u8])`.
+/// See `docs/evidence/shortcut-key-centre-and-esc.md` Addendum (2026-12-06).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptAutoBytesSection {
+    pub version: Option<i32>,
+    pub min_version: i32,
+    pub statements: Vec<Vec<u8>>,
+}
+
+impl Default for ScriptAutoBytesSection {
+    fn default() -> Self {
+        Self {
+            version: None,
+            min_version: 1,
+            statements: Vec::new(),
+        }
+    }
+}
+
+impl ScriptAutoBytesSection {
+    pub fn version(&self) -> Option<i32> {
+        self.version
+    }
+
+    pub fn min_version(&self) -> i32 {
+        self.min_version
+    }
+
+    pub fn statements(&self) -> &[Vec<u8>] {
+        &self.statements
+    }
+
+    /// Returns `true` when `[ScriptAuto].Version >= [ShortcutSet].Version` (`0x00644639`).
+    pub fn is_applicable(&self) -> bool {
+        self.version.unwrap_or(0) >= self.min_version
+    }
+}
+
+/// Extract `[ScriptAuto]` `Version` and ordered numbered raw-byte Lua statements from
+/// `UiConfig.ini` bytes, along with optional `[ShortcutSet]` `Version` (`min_version`, default `1`).
+pub fn parse_script_auto_ini_bytes(raw: &[u8]) -> ScriptAutoBytesSection {
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Section {
         Other,
@@ -301,48 +340,62 @@ pub fn parse_script_auto_ini(ini_text: &str) -> ScriptAutoSection {
     let mut current = Section::Other;
     let mut version: Option<i32> = None;
     let mut min_version: i32 = 1;
-    let mut numbered: BTreeMap<usize, String> = BTreeMap::new();
+    let mut numbered: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
 
-    for raw_line in ini_text.trim_start_matches('\u{FEFF}').lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with(';') || line.starts_with('#') {
+    let mut bytes = raw;
+    while let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        bytes = rest;
+    }
+
+    for raw_line in bytes.split(|&b| b == b'\n') {
+        let line = trim_ascii_bytes(raw_line);
+        if line.is_empty() || line.starts_with(b";") || line.starts_with(b"#") {
             continue;
         }
-        if let Some(sec_name) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            let sec = sec_name.trim();
-            current = if sec.eq_ignore_ascii_case("ScriptAuto") {
+        if let Some(sec_name) = line.strip_prefix(b"[").and_then(|s| s.strip_suffix(b"]")) {
+            let sec = trim_ascii_bytes(sec_name);
+            current = if sec.eq_ignore_ascii_case(b"ScriptAuto") {
                 Section::ScriptAuto
-            } else if sec.eq_ignore_ascii_case("ShortcutSet") {
+            } else if sec.eq_ignore_ascii_case(b"ShortcutSet") {
                 Section::ShortcutSet
             } else {
                 Section::Other
             };
             continue;
         }
-        let Some((raw_key, raw_val)) = line.split_once('=') else {
+        let Some(eq_idx) = line.iter().position(|&b| b == b'=') else {
             continue;
         };
-        let key = raw_key.trim();
-        let val = raw_val.trim();
+        let key = trim_ascii_bytes(&line[..eq_idx]);
+        let val = trim_ascii_bytes(&line[eq_idx + 1..]);
 
         match current {
             Section::ScriptAuto => {
-                if key.eq_ignore_ascii_case("Version") {
-                    if let Ok(v) = val.parse::<i32>() {
+                if key.eq_ignore_ascii_case(b"Version") {
+                    if let Some(v) = std::str::from_utf8(val)
+                        .ok()
+                        .and_then(|s| s.parse::<i32>().ok())
+                    {
                         version = Some(v);
                     }
                 } else if !key.is_empty()
-                    && key.bytes().all(|b| b.is_ascii_digit())
+                    && key.iter().all(|b| b.is_ascii_digit())
                     && !val.is_empty()
                 {
-                    if let Ok(idx) = key.parse::<usize>() {
-                        numbered.insert(idx, val.to_owned());
+                    if let Some(idx) = std::str::from_utf8(key)
+                        .ok()
+                        .and_then(|s| s.parse::<usize>().ok())
+                    {
+                        numbered.insert(idx, val.to_vec());
                     }
                 }
             }
             Section::ShortcutSet => {
-                if key.eq_ignore_ascii_case("Version") {
-                    if let Ok(v) = val.parse::<i32>() {
+                if key.eq_ignore_ascii_case(b"Version") {
+                    if let Some(v) = std::str::from_utf8(val)
+                        .ok()
+                        .and_then(|s| s.parse::<i32>().ok())
+                    {
                         min_version = v;
                     }
                 }
@@ -351,10 +404,28 @@ pub fn parse_script_auto_ini(ini_text: &str) -> ScriptAutoSection {
         }
     }
 
-    ScriptAutoSection {
+    ScriptAutoBytesSection {
         version,
         min_version,
         statements: numbered.into_values().collect(),
+    }
+}
+
+/// Extract `[ScriptAuto]` `Version` and ordered numbered statements from `UiConfig.ini` text,
+/// along with optional `[ShortcutSet]` `Version` (`min_version`, default `1`).
+pub fn parse_script_auto_ini(ini_text: &str) -> ScriptAutoSection {
+    let raw = parse_script_auto_ini_bytes(ini_text.as_bytes());
+    ScriptAutoSection {
+        version: raw.version,
+        min_version: raw.min_version,
+        statements: raw
+            .statements
+            .into_iter()
+            .map(|stmt| {
+                String::from_utf8(stmt)
+                    .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
+            })
+            .collect(),
     }
 }
 
@@ -588,6 +659,40 @@ impl ShortcutRegistry {
 
         out
     }
+
+    /// Serialize commands, aliases, and non-empty phrases into raw-byte `[ScriptAuto]` INI
+    /// (`Version=5`), mapping `U+0080..=U+00FF` codepoints back to single bytes.
+    pub fn to_script_auto_ini_bytes(&self) -> Vec<u8> {
+        let text = self.to_script_auto_ini();
+        let mut out = Vec::with_capacity(text.len());
+        let mut utf8_buf = [0u8; 4];
+        for ch in text.chars() {
+            if let Ok(byte) = u8::try_from(ch as u32) {
+                out.push(byte);
+            } else {
+                out.extend_from_slice(ch.encode_utf8(&mut utf8_buf).as_bytes());
+            }
+        }
+        out
+    }
+}
+
+fn trim_ascii_bytes(mut bytes: &[u8]) -> &[u8] {
+    while let Some((&first, rest)) = bytes.split_first() {
+        if first.is_ascii_whitespace() {
+            bytes = rest;
+        } else {
+            break;
+        }
+    }
+    while let Some((&last, rest)) = bytes.split_last() {
+        if last.is_ascii_whitespace() {
+            bytes = rest;
+        } else {
+            break;
+        }
+    }
+    bytes
 }
 
 fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> String {

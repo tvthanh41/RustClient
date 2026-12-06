@@ -215,6 +215,39 @@ Version=5
 }
 
 #[test]
+fn apply_script_auto_ini_bytes_preserves_tcvn3_byte_length_and_round_trips() {
+    let mut rt = ShortcutRuntime::new().expect("runtime init");
+    let raw_ini = b"[ScriptAuto]\r\nVersion=5\r\n0=SetPhrase(0, \"\xB5\xE9\")\r\n1=assert(strlen(\"\xB5\xE9\") == 2)\r\n2=AddCommand(\"\", \"Gi\xF3p \xAE\xEC\", \"Open([[help]])\")\r\n";
+
+    assert!(rt
+        .apply_script_auto_ini_bytes(raw_ini)
+        .expect("raw TCVN3 [ScriptAuto] should execute without UTF-8 expansion"));
+    assert_eq!(rt.registry().phrase(0), Some("\u{00B5}\u{00E9}"));
+
+    let exported = rt.export_script_auto_ini_bytes();
+    assert!(exported
+        .windows(b"SetPhrase(0, \"\xB5\xE9\")".len())
+        .any(|w| w == b"SetPhrase(0, \"\xB5\xE9\")"));
+    assert!(exported
+        .windows(b"AddCommand(\"\", \"Gi\xF3p \xAE\xEC\", \"Open([[help]])\")".len())
+        .any(|w| w == b"AddCommand(\"\", \"Gi\xF3p \xAE\xEC\", \"Open([[help]])\")"));
+
+    let mut fresh = ShortcutRuntime::new().expect("fresh runtime init");
+    assert!(fresh
+        .apply_script_auto_ini_bytes(&exported)
+        .expect("exported raw bytes should round-trip"));
+    assert_eq!(fresh.registry().phrase(0), Some("\u{00B5}\u{00E9}"));
+    assert_eq!(
+        fresh
+            .exec_slash_command("Gi\u{00F3}p \u{00AE}\u{00EC}")
+            .unwrap(),
+        Some(vec![ScriptHostCommand::OpenWindow {
+            target: "help".to_owned(),
+        }])
+    );
+}
+
+#[test]
 fn real_client_autoexec_and_uiconfig_smoke_test_when_present() {
     let client_dir = Path::new(r"D:\Games\Volam\Client-2021-Offline-Original");
     if !client_dir.join("data").is_dir() {
@@ -280,9 +313,8 @@ fn real_client_autoexec_and_uiconfig_smoke_test_when_present() {
 
     if let Some(ini_path) = ui_config_path {
         let raw_bytes = fs::read(&ini_path).expect("read real UiConfig.ini");
-        let ini_text: String = raw_bytes.iter().map(|&b| b as char).collect();
         assert!(
-            rt.apply_script_auto_ini(&ini_text)
+            rt.apply_script_auto_ini_bytes(&raw_bytes)
                 .expect("real [ScriptAuto] should execute with zero Lua errors"),
             "expected [ScriptAuto] to apply for {}",
             ini_path.display()

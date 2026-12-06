@@ -1,6 +1,7 @@
 use jx2_script::{
-    parse_script_auto_ini, CommandSetting, FunctionAlias, ScriptAutoSection, ScriptVm, ShortcutKey,
-    ShortcutRegistry, MAX_COMMAND_NAME_BYTES, MAX_COMMAND_SCRIPT_BYTES,
+    parse_script_auto_ini, parse_script_auto_ini_bytes, CommandSetting, FunctionAlias,
+    ScriptAutoBytesSection, ScriptAutoSection, ScriptVm, ShortcutKey, ShortcutRegistry,
+    MAX_COMMAND_NAME_BYTES, MAX_COMMAND_SCRIPT_BYTES,
 };
 
 #[test]
@@ -301,4 +302,20 @@ fn script_auto_ini_strips_leading_utf8_bom() {
         parsed.statements(),
         &["AddCommand(\"ESC\", \"\", \"Open([[system]])\")".to_owned()]
     );
+}
+
+#[test]
+fn parse_script_auto_ini_bytes_preserves_raw_non_utf8_tcvn3_bytes() {
+    let raw_ini = b"\xEF\xBB\xBF[ScriptAuto]\r\nVersion=5\r\n0=AddCommand(\"\", \"Gi\xF3p \xAE\xEC\", \"Open([[help]])\")\r\n";
+
+    let parsed: ScriptAutoBytesSection = parse_script_auto_ini_bytes(raw_ini);
+    assert_eq!(parsed.version(), Some(5));
+    assert_eq!(parsed.min_version(), 1);
+    assert!(parsed.is_applicable());
+
+    let expected_stmt = b"AddCommand(\"\", \"Gi\xF3p \xAE\xEC\", \"Open([[help]])\")";
+    assert_eq!(parsed.statements(), &[expected_stmt.to_vec()]);
+    assert_eq!(parsed.statements()[0][18], 0xF3);
+    assert_eq!(parsed.statements()[0][21], 0xAE);
+    assert_eq!(parsed.statements()[0][22], 0xEC);
 }
