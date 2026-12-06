@@ -122,7 +122,7 @@ impl ScreenApp {
             (host, Some(source), load_runtime_fonts(None)?)
         } else {
             let font_dir = install_root.font_dir();
-            let pak_dir = font_dir.clone().or_else(|| install_root.legacy_pak_dir());
+            let pak_dir = resolve_legacy_sprite_dir(install_root, font_dir.as_deref());
             let candidate_source = match pak_dir.as_deref() {
                 Some(dir) => open_legacy_sprite_source(dir)?,
                 None => None,
@@ -256,6 +256,15 @@ impl ActiveWindow {
         self.active_sprite_keys = keys;
         Ok(())
     }
+}
+
+fn resolve_legacy_sprite_dir(
+    install_root: &InstallRoot,
+    font_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    install_root
+        .legacy_pak_dir()
+        .or_else(|| font_dir.map(Path::to_path_buf))
 }
 
 fn load_world_bootstrap(install_root: &InstallRoot) -> Option<WorldBootstrap> {
@@ -621,5 +630,27 @@ mod tests {
             .expect("read appended jx2-client.log");
         let lines: Vec<_> = content.lines().collect();
         assert_eq!(lines, vec!["first line", "second line"]);
+    }
+
+    #[test]
+    fn resolve_legacy_sprite_dir_prefers_data_ui_pak_over_root_font_pak() {
+        let temp_root = TempDirGuard::new("prefer_data_ui_pak");
+        let data_dir = temp_root.path.join("data");
+        fs::create_dir_all(&data_dir).expect("create data dir");
+        fs::write(temp_root.path.join("font.pak"), b"font").expect("write root font.pak");
+        fs::write(data_dir.join("ui.pak"), b"ui").expect("write data/ui.pak");
+
+        let install_root = InstallRoot::resolve(
+            Some(temp_root.path.clone()),
+            None,
+            None,
+            temp_root.path.clone(),
+        );
+        let font_dir = install_root.font_dir();
+        assert_eq!(font_dir.as_deref(), Some(temp_root.path.as_path()));
+        assert_eq!(
+            resolve_legacy_sprite_dir(&install_root, font_dir.as_deref()),
+            Some(temp_root.path.join("data"))
+        );
     }
 }

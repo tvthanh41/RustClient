@@ -281,6 +281,10 @@ pub fn install_side_by_side(
     client_dir: &Path,
     target: &str,
 ) -> Result<PathBuf, String> {
+    if target.trim().is_empty() {
+        return Err("target triple must not be empty".to_string());
+    }
+
     if !client_dir.is_dir() {
         return Err(format!(
             "client directory '{}' does not exist or is not a directory",

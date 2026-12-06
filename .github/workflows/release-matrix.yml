@@ -59,7 +59,7 @@ jobs:
           cargo test -p jx2-screens --bin jx2-client
           cargo test -p jx2-vfs --test case_insensitive_path_tests
           cargo test -p jx2-screens --test install_root_tests --test client_bootstrap_tests
-          cargo test -p jx2-xtask --test package_release_tests
+          cargo test -p jx2-xtask --bin jx2-xtask --test package_release_tests
 
       - name: Build release jx2-client
         run: cargo build --release -p jx2-screens --bin jx2-client --target ${{ matrix.target }}

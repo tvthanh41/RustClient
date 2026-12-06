@@ -194,6 +194,13 @@ fn install_side_by_side_never_overwrites_legacy_z_exe() {
     let new_bytes = b"NEW-RUST-JX2-CLIENT-BYTES";
     fs::write(&new_bin, new_bytes).expect("write new client binary");
 
+    let empty_target_err = install_side_by_side(&new_bin, &client_dir, "   ")
+        .expect_err("whitespace target must be rejected");
+    assert!(
+        empty_target_err.contains("target"),
+        "expected error mentioning target, got: {empty_target_err}"
+    );
+
     let dest = install_side_by_side(&new_bin, &client_dir, "x86_64-pc-windows-msvc")
         .expect("side-by-side install should succeed");
 
