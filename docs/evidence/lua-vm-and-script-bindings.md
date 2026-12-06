@@ -61,3 +61,7 @@
 
 - **Raw-byte string preservation under `mlua` (`lua54`):** Because `\Ui\autoexec.lua` and `UiConfig.ini` contain single-byte TCVN3 string literals (`0x80..=0xFF`, e.g. `"Gióp ®ì"`, `"Tæ"`), `ScriptVm` must normalize ASCII Lua 4.0 syntax and then pass raw single-byte slices (`&[u8]`) to `mlua::Lua::load` rather than UTF-8-encoded Latin-1 strings (which would expand `0x80..=0xFF` into 2-byte UTF-8 sequences and corrupt TCVN3 `strlen`/`strfind`/alias matching).
 - **Additional `0x008fbce8` C functions invoked by `UiConfig.ini` `[ScriptAuto]`:** Full dump of the 111-entry table (`0x008fbce8..0x008fc060`) confirms indices `47: ShowWindow` (`0x006413e0`), `51: SetChatFontSize` (`0x006437e0`), `52: SetChannelTextColor` (`0x00643810`), `53: SetMeTextColor` (`0x00643870`), `54: SetFriendTextColor` (`0x006438c0`), `55: SetStrangerTextColor` (`0x00643910`), `65: GetCurrentChannelName` (`0x00642740`), `66: GetRecentPlayerName` (`0x006427e0`), and `78: SetEmote` (`0x00642840`). All 9 must be registered on `ShortcutRuntime` ([TASK-18-04](../tasks/FEAT-18/Task-18-04.md)) so real `UiConfig.ini` `[ScriptAuto]` profiles execute without `nil` global errors.
+
+## Addendum (2026-12-06)
+
+- **Path correction for `package.ini` (§3.2):** The verified `package.ini` (`254` B, SHA-256 `98f4fe4aa56e55a601529c5ded3d18b6259567150192d3d4a0dca5f5e780ad04`) resides at `D:\Games\Volam\Client-2021-Offline-Original\package.ini` (client root, not `data\package.ini`).
