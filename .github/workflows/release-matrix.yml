@@ -1,0 +1,96 @@
+name: Cross-Platform Release Matrix
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build-and-package:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bin_ext: ".exe"
+            run_tests: true
+          - os: windows-latest
+            target: i686-pc-windows-msvc
+            bin_ext: ".exe"
+            run_tests: false
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            bin_ext: ""
+            run_tests: true
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            bin_ext: ""
+            run_tests: true
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            bin_ext: ""
+            run_tests: false
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install Linux system and Vulkan test dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config libx11-dev libwayland-dev libxkbcommon-dev mesa-vulkan-drivers
+
+      - name: Run native host tests
+        if: matrix.run_tests
+        shell: bash
+        run: |
+          cargo test --workspace --lib
+          cargo test -p jx2-screens --bin jx2-client
+          cargo test -p jx2-vfs --test case_insensitive_path_tests
+          cargo test -p jx2-screens --test install_root_tests --test client_bootstrap_tests
+          cargo test -p jx2-xtask --test package_release_tests
+
+      - name: Build release jx2-client
+        run: cargo build --release -p jx2-screens --bin jx2-client --target ${{ matrix.target }}
+
+      - name: Audit Linux ELF and shared-library linkage
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          bin="target/${{ matrix.target }}/release/jx2-client"
+          file "$bin"
+          ldd_out="$(ldd "$bin")"
+          printf '%s\n' "$ldd_out"
+          ! printf '%s\n' "$ldd_out" | grep -qi "not found"
+
+      - name: Audit macOS Mach-O linkage
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          bin="target/${{ matrix.target }}/release/jx2-client"
+          file "$bin"
+          otool -L "$bin"
+
+      - name: Stage release bundle with jx2-xtask
+        shell: bash
+        run: |
+          bin="target/${{ matrix.target }}/release/jx2-client${{ matrix.bin_ext }}"
+          cargo run -p jx2-xtask -- package --target "${{ matrix.target }}" --bin-path "$bin" --out-dir dist
+
+      - name: Upload staged release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jx2-client-${{ matrix.target }}
+          path: dist/${{ matrix.target }}/
+          if-no-files-found: error
