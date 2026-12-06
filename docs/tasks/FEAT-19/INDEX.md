@@ -4,13 +4,13 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 7 | 2 | 0 | 5 |
+| 7 | 3 | 0 | 4 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
 | [TASK-19-01](Task-19-01.md) | Add cross-platform case-insensitive path resolution in `jx2-vfs` and fix PAK/`UserData` casing | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | — |
 | [TASK-19-02](Task-19-02.md) | Add `InstallRoot` resolver and `connectings.ini` realm loader in `jx2-screens` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-19-01](Task-19-01.md) |
-| [TASK-19-03](Task-19-03.md) | Wire `InstallRoot`, `load_login_realms`, and `host.rs` case-insensitive PAK/test portability in `jx2-screens` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-19-02](Task-19-02.md) |
+| [TASK-19-03](Task-19-03.md) | Wire `InstallRoot`, `load_login_realms`, and `host.rs` case-insensitive PAK/test portability in `jx2-screens` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-19-02](Task-19-02.md) |
 | [TASK-19-04](Task-19-04.md) | Configure `jx2-client` binary, release `windows_subsystem`, and file-backed diagnostics/panic hook in `jx2-screens` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-19-03](Task-19-03.md) |
 | [TASK-19-05](Task-19-05.md) | Configure cross-platform `winit` Linux backends, `.cargo/config.toml` targets, and verify Windows x64/x86 release builds | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-19-04](Task-19-04.md) |
 | [TASK-19-06](Task-19-06.md) | Create cross-platform `jx2-xtask` release packager and non-destructive client-install verifier | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-19-05](Task-19-05.md) |

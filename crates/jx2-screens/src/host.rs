@@ -1122,7 +1122,7 @@ pub fn open_legacy_sprite_source(
 ) -> Result<Option<Rc<RefCell<PakSpriteSource>>>, SpriteError> {
     let paths: Vec<PathBuf> = LEGACY_CLIENT_PAKS
         .iter()
-        .map(|name| data_dir.join(name))
+        .filter_map(|name| jx2_vfs::resolve_case_insensitive_child(data_dir, name))
         .filter(|path| path.is_file())
         .collect();
     if paths.is_empty() {
@@ -8930,15 +8930,20 @@ mod tests {
         use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
         use jx2_world::NPC_FIXTURE_ARCHIVE_PRECEDENCE;
 
-        let client_path = Path::new(r"D:\Games\Volam\Client-2021-Offline-Original");
-        assert!(client_path.exists(), "real client folder missing");
-        let data_dir = client_path.join("data");
-        let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+        let client_path = std::env::var_os("JX2_CLIENT_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original"));
+        if !client_path.is_dir() {
+            return;
+        }
+        let data_dir = jx2_vfs::resolve_or_default_child(&client_path, "data");
+        let mut vfs = VirtualFileSystem::new(&client_path, FindFileMode::PakFirst);
         for pak_name in ["update_c.pak"]
             .into_iter()
             .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
         {
-            let archive = PakArchive::open(data_dir.join(pak_name)).expect("open pak");
+            let pak_path = jx2_vfs::resolve_or_default_child(&data_dir, pak_name);
+            let archive = PakArchive::open(pak_path).expect("open pak");
             vfs.add_package(archive);
         }
         let vfs = Arc::new(vfs);

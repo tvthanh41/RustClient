@@ -1,6 +1,5 @@
 use std::cell::RefCell;
 use std::error::Error;
-use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -11,10 +10,10 @@ use jx2_app::window::AppWindow;
 use jx2_audio::AudioEngine;
 use jx2_item::ItemAttributeTables;
 use jx2_render::{GraphicsContext, RenderConfig};
-use jx2_screens::bishop_session::RealmEntry;
 use jx2_screens::host::{
     load_runtime_fonts, open_legacy_sprite_source, ScreenHost, WorldBootstrap,
 };
+use jx2_screens::install_root::{load_login_realms, InstallRoot};
 use jx2_screens::options::LiveSettingsSink;
 use jx2_text::font::FontSet;
 use jx2_ui::render::{
@@ -49,11 +48,11 @@ struct ActiveWindow {
     surface_size: (u32, u32),
 }
 
-#[derive(Default)]
 struct ScreenApp {
     state: Option<ActiveWindow>,
     fatal_error: Option<Box<dyn Error>>,
     preview: Option<ArchivePreview>,
+    install_root: InstallRoot,
 }
 
 struct ArchivePreview {
@@ -87,18 +86,25 @@ impl ArchivePreview {
 }
 
 impl ScreenApp {
+    fn new(preview: Option<ArchivePreview>, install_root: InstallRoot) -> Self {
+        Self {
+            state: None,
+            fatal_error: None,
+            preview,
+            install_root,
+        }
+    }
+
     fn init_window(
         event_loop: &ActiveEventLoop,
         preview: Option<&ArchivePreview>,
+        install_root: &InstallRoot,
     ) -> Result<ActiveWindow, Box<dyn Error>> {
-        let config_path = PathBuf::from("config.ini");
+        let config_path = install_root.config_ini_path();
         let mut config = AppConfig::from_file_or_default(&config_path);
-        config.title = if preview.is_some() {
-            "Archive Layout Preview"
-        } else {
-            "Screen Workspace"
+        if preview.is_some() {
+            config.title = "Archive Layout Preview".into();
         }
-        .into();
         let window = Rc::new(RefCell::new(AppWindow::create(event_loop, config.clone())?));
         let (size, raw_window) = {
             let win = window.borrow();
@@ -113,14 +119,20 @@ impl ScreenApp {
                 ScreenHost::with_archived_layout(dims, Rc::clone(&source), preview.layout_hash)?;
             (host, Some(source), load_runtime_fonts(None)?)
         } else {
-            let font_dir = resolve_client_data_dir();
-            let pak_dir = font_dir.clone().or_else(resolve_legacy_pak_dir);
+            let font_dir = install_root.font_dir();
+            let pak_dir = font_dir.clone().or_else(|| install_root.legacy_pak_dir());
             let candidate_source = match pak_dir.as_deref() {
                 Some(dir) => open_legacy_sprite_source(dir)?,
                 None => None,
             };
-            let (host, sprite_source) =
-                Self::init_login(dims, config, config_path, &window, candidate_source)?;
+            let (host, sprite_source) = Self::init_login(
+                dims,
+                config,
+                config_path,
+                &window,
+                candidate_source,
+                install_root,
+            )?;
             (
                 host,
                 sprite_source,
@@ -163,17 +175,11 @@ impl ScreenApp {
         config_path: PathBuf,
         window: &Rc<RefCell<AppWindow>>,
         sprite_source: Option<SharedPakSource>,
+        install_root: &InstallRoot,
     ) -> Result<(ScreenHost, Option<SharedPakSource>), Box<dyn Error>> {
-        let config_root = PathBuf::from(".");
-        let addr: SocketAddr = std::env::var("BISHOP_ADDR")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], 32489)));
-        let realms = vec![RealmEntry {
-            id: "local".to_string(),
-            name: "LOCAL REALM".to_string(),
-            addr,
-        }];
+        let config_root = install_root.root_dir();
+        let env_bishop = std::env::var("BISHOP_ADDR").ok();
+        let realms = load_login_realms(install_root, &config, env_bishop.as_deref());
         let (mut host, active_source) = match sprite_source {
             Some(source) => match ScreenHost::with_login_and_paks(
                 dims,
@@ -193,19 +199,18 @@ impl ScreenApp {
                 None,
             ),
         };
-        let world_bootstrap = load_world_bootstrap();
+        let world_bootstrap = load_world_bootstrap(install_root);
         let audio_vfs = world_bootstrap
             .as_ref()
             .map(|b| Arc::clone(&b.vfs))
-            .unwrap_or_else(|| Arc::new(Vfs::new(&config_root, FindFileMode::DiskFirst)));
+            .unwrap_or_else(|| Arc::new(Vfs::new(config_root, FindFileMode::DiskFirst)));
         if let Some(bootstrap) = world_bootstrap {
             host.set_world_bootstrap(bootstrap);
         }
         let audio = AudioEngine::new(Arc::clone(&audio_vfs))
             .or_else(|_| AudioEngine::mock(Arc::clone(&audio_vfs)))?
-            .with_config_root(&config_root)?;
-        let shortcut_ini_path = config_root.join("UserData").join("shortcuts.ini");
-        host.set_shortcut_ini_path(shortcut_ini_path);
+            .with_config_root(config_root)?;
+        host.set_shortcut_ini_path(install_root.shortcuts_ini_path());
         let win_ref = Rc::clone(window);
         host.set_settings_sink(Box::new(LiveSettingsSink::new(
             config,
@@ -251,56 +256,8 @@ impl ActiveWindow {
     }
 }
 
-fn client_data_candidates() -> impl Iterator<Item = PathBuf> {
-    [
-        std::env::var_os("JX2_DATA_DIR").map(PathBuf::from),
-        std::env::var_os("JX2_CLIENT_DIR").map(PathBuf::from),
-        Some(PathBuf::from("data")),
-        Some(PathBuf::from(".")),
-    ]
-    .into_iter()
-    .flatten()
-}
-
-fn resolve_client_data_dir() -> Option<PathBuf> {
-    client_data_candidates()
-        .flat_map(|dir| [dir.join("data"), dir])
-        // Let the loader report inaccessible archives alongside malformed ones.
-        .find(|dir| dir.join("font.pak").try_exists().unwrap_or(true))
-}
-
-fn resolve_legacy_pak_dir() -> Option<PathBuf> {
-    client_data_candidates()
-        .flat_map(|dir| [dir.join("data"), dir])
-        .find(|dir| dir.join("shiina.pak").is_file() || dir.join("ui.pak").is_file())
-}
-
-const WORLD_PACKAGE_INI_NAMES: [&str; 3] = ["EopiVip.ini", "EoPiVIP.ini", "package.ini"];
-
-fn resolve_world_package_ini<I: IntoIterator<Item = PathBuf>>(
-    candidates: I,
-) -> Option<(PathBuf, String)> {
-    for candidate in candidates {
-        let parent = candidate.parent().map(|parent| {
-            if parent.as_os_str().is_empty() {
-                PathBuf::from(".")
-            } else {
-                parent.to_path_buf()
-            }
-        });
-        for root in [Some(candidate), parent].into_iter().flatten() {
-            for ini_name in WORLD_PACKAGE_INI_NAMES {
-                if root.join(ini_name).is_file() {
-                    return Some((root, ini_name.to_string()));
-                }
-            }
-        }
-    }
-    None
-}
-
-fn load_world_bootstrap() -> Option<WorldBootstrap> {
-    let (root_dir, package_ini_name) = resolve_world_package_ini(client_data_candidates())?;
+fn load_world_bootstrap(install_root: &InstallRoot) -> Option<WorldBootstrap> {
+    let (root_dir, package_ini_name) = install_root.package_ini()?;
     let vfs = Vfs::init(VfsConfig {
         root_dir,
         package_ini_name,
@@ -321,7 +278,7 @@ impl ApplicationHandler for ScreenApp {
         if self.state.is_some() {
             return;
         }
-        match Self::init_window(event_loop, self.preview.as_ref()) {
+        match Self::init_window(event_loop, self.preview.as_ref(), &self.install_root) {
             Ok(active) => self.state = Some(active),
             Err(err) => {
                 self.fatal_error = Some(err);
@@ -450,10 +407,10 @@ impl ApplicationHandler for ScreenApp {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let event_loop = EventLoop::new()?;
-    let mut app = ScreenApp {
-        preview: ArchivePreview::from_args()?,
-        ..ScreenApp::default()
-    };
+    let mut app = ScreenApp::new(
+        ArchivePreview::from_args()?,
+        InstallRoot::from_process_env(),
+    );
     event_loop.run_app(&mut app)?;
     if let Some(err) = app.fatal_error {
         return Err(err);
@@ -490,51 +447,61 @@ mod tests {
     }
 
     #[test]
-    fn resolve_world_package_ini_accepts_data_dir_parent_and_prefers_eopivip() {
+    fn install_root_package_ini_accepts_data_dir_parent_and_prefers_eopivip() {
         let temp_root = TempDirGuard::new("prefer_eopivip");
         let data_dir = temp_root.path.join("data");
         fs::create_dir_all(&data_dir).expect("create data dir");
         fs::write(temp_root.path.join("package.ini"), "[Package]\n").expect("write package.ini");
         fs::write(temp_root.path.join("EopiVip.ini"), "[Package]\n").expect("write EopiVip.ini");
 
-        let resolved = resolve_world_package_ini([data_dir]);
+        let install_root = InstallRoot::resolve(None, Some(data_dir), None, temp_root.path.clone());
         assert_eq!(
-            resolved,
+            install_root.package_ini(),
             Some((temp_root.path.clone(), "EopiVip.ini".to_string()))
         );
     }
 
     #[test]
-    fn resolve_world_package_ini_falls_back_to_package_ini_when_eopivip_absent() {
+    fn install_root_package_ini_falls_back_to_package_ini_when_eopivip_absent() {
         let temp_root = TempDirGuard::new("fallback_package_ini");
         fs::write(temp_root.path.join("package.ini"), "[Package]\n").expect("write package.ini");
 
+        let install_root = InstallRoot::resolve(
+            Some(temp_root.path.clone()),
+            None,
+            None,
+            temp_root.path.clone(),
+        );
         assert_eq!(
-            resolve_world_package_ini([temp_root.path.clone()]),
+            install_root.package_ini(),
             Some((temp_root.path.clone(), "package.ini".to_string()))
         );
 
         let empty_dir = TempDirGuard::new("empty_dir");
-        assert_eq!(resolve_world_package_ini([empty_dir.path.clone()]), None);
+        let empty_install = InstallRoot::resolve(
+            Some(empty_dir.path.clone()),
+            None,
+            None,
+            empty_dir.path.clone(),
+        );
+        assert_eq!(empty_install.package_ini(), None);
     }
 
     #[test]
     fn load_world_bootstrap_from_real_client_mounts_shiina_and_settings_when_present() {
-        let data_dir = PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original\data");
-        if !data_dir.is_dir() {
+        let client_dir = std::env::var_os("JX2_CLIENT_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original"));
+        if !client_dir.is_dir() {
             return;
         }
 
-        let (root_dir, package_ini_name) =
-            resolve_world_package_ini([data_dir]).expect("resolve real client package ini");
-        let vfs = Vfs::init(VfsConfig {
-            root_dir,
-            package_ini_name,
-            find_mode: FindFileMode::PakFirst,
-        })
-        .expect("initialize VFS from real client");
+        let install_root = InstallRoot::resolve(Some(client_dir), None, None, PathBuf::from("."));
+        let bootstrap = load_world_bootstrap(&install_root)
+            .expect("initialize world bootstrap from real client");
 
-        let names: Vec<String> = vfs
+        let names: Vec<String> = bootstrap
+            .vfs
             .package_names()
             .into_iter()
             .map(|name| name.to_ascii_lowercase())
@@ -547,6 +514,6 @@ mod tests {
             names.iter().any(|name| name == "settings.pak"),
             "expected settings.pak in mounted packages, got {names:?}"
         );
-        assert!(ItemAttributeTables::from_vfs(&vfs).is_ok());
+        assert!(bootstrap.tables.is_some());
     }
 }
