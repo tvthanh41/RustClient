@@ -2,6 +2,7 @@ pub mod bishop_session;
 pub mod equip_shop_panel;
 pub mod game_transport;
 pub mod host;
+pub mod install_root;
 pub mod login;
 mod minimap;
 pub mod npc_dialog_panel;
