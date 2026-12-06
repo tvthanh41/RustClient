@@ -310,6 +310,31 @@ pub struct ValidatedNpcModel {
     pub model: Model3D,
     pub resolved: NormalNpcResolvedRes,
     pub manifest: NpcFixtureManifest,
+    pub resolved_texture: Option<(u32, String)>,
+}
+
+/// Resolves the first existing diffuse TGA virtual path referenced by `material` relative to `mtl_path`.
+pub(crate) fn resolve_diffuse_texture_from_mtl(
+    vfs: &VirtualFileSystem,
+    mtl_path: &str,
+    material: &MaterialFile,
+) -> Option<(u32, String)> {
+    for subset in &material.subsets {
+        for stage in &subset.stages {
+            if !stage.map_type.is_empty()
+                && !stage.map_type.to_ascii_uppercase().contains("DIFFUSE")
+            {
+                continue;
+            }
+            for candidate in jx2_render::candidate_texture_virtual_paths(mtl_path, stage) {
+                let hash = hash_gbk_path(&candidate);
+                if vfs.read_file_by_hash(hash).is_ok() || vfs.read_file(&candidate).is_ok() {
+                    return Some((hash, candidate));
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Shares immutable parsed mesh/material/animation resources by exact
@@ -583,7 +608,9 @@ fn assemble_validated_model(
 ) -> Result<ValidatedNpcModel, WorldError> {
     validate_geometry_finite(display_type, &mesh)?;
 
+    let resolved_texture = resolve_diffuse_texture_from_mtl(vfs, &resolved.mtl_path, &material);
     let mut model = Model3D::new(mesh, Some(material), Some(anim_set));
+    model.texture_hash = resolved_texture.as_ref().map(|(h, _)| *h);
     model.speed_percent = resolved.speed_percent as f32;
     model.set_clip(&resolved.clip_name);
     let available = model.anim_set.as_ref().map(|a| a.clip_count()).unwrap_or(0);
@@ -640,6 +667,7 @@ fn assemble_validated_model(
         model,
         resolved: resolved.clone(),
         manifest,
+        resolved_texture,
     })
 }
 

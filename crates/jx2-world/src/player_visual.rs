@@ -221,6 +221,8 @@ pub struct PlayerVisualModel {
     pub equipment_note: PlayerEquipmentNote,
     /// Mount composition and the rider anchor actually in effect.
     pub mount: PlayerMountComposition,
+    /// Resolved `(hash_gbk_path, virtual_path)` diffuse TGA entries across all loaded parts.
+    pub resolved_textures: Vec<(u32, String)>,
 }
 
 /// Builds a player paperdoll on the CPU from real VFS assets.
@@ -300,37 +302,50 @@ pub fn build_player_visual(
 
     let mut paperdoll = PaperdollCharacter::new();
     let mut mount_composition = PlayerMountComposition::unmounted();
+    let mut resolved_textures = Vec::new();
     paperdoll.speed_percent = resolved.speed_percent as f32;
 
     if let Some(part) = &resolved.head {
-        paperdoll.head = Some(load_player_part(
+        let (model, tex) = load_player_part(
             vfs,
             body_name,
             PlayerPartKind::Head,
             part,
             body_ani.clone(),
             Some(&body_clip),
-        )?);
+        )?;
+        if let Some(tex) = tex {
+            resolved_textures.push(tex);
+        }
+        paperdoll.head = Some(model);
     }
     if let Some(part) = &resolved.body {
-        paperdoll.body = Some(load_player_part(
+        let (model, tex) = load_player_part(
             vfs,
             body_name,
             PlayerPartKind::Body,
             part,
             body_ani.clone(),
             Some(&body_clip),
-        )?);
+        )?;
+        if let Some(tex) = tex {
+            resolved_textures.push(tex);
+        }
+        paperdoll.body = Some(model);
     }
     if let Some(part) = &resolved.leg {
-        paperdoll.leg = Some(load_player_part(
+        let (model, tex) = load_player_part(
             vfs,
             body_name,
             PlayerPartKind::Leg,
             part,
             body_ani,
             Some(&body_clip),
-        )?);
+        )?;
+        if let Some(tex) = tex {
+            resolved_textures.push(tex);
+        }
+        paperdoll.leg = Some(model);
     }
     if let Some(part) = &resolved.mount {
         let mount_path = resolved.mount_ani_path.as_deref().ok_or_else(|| {
@@ -343,7 +358,7 @@ pub fn build_player_visual(
         let mount_ani = load_animation(vfs, body_name, PlayerPartKind::Mount, mount_path)?;
         require_usable_clip(body_name, PlayerPartKind::Mount, &mount_ani, &mount_clip)?;
         let mount_ani = Some(mount_ani);
-        let mount_model = load_player_part(
+        let (mount_model, tex) = load_player_part(
             vfs,
             body_name,
             PlayerPartKind::Mount,
@@ -351,6 +366,9 @@ pub fn build_player_visual(
             mount_ani,
             Some(&mount_clip),
         )?;
+        if let Some(tex) = tex {
+            resolved_textures.push(tex);
+        }
         let rider_socket = mount_rider_socket(&mount_model.mesh);
         mount_composition = PlayerMountComposition {
             mount_mesh_path: part.mesh_path.clone(),
@@ -371,24 +389,26 @@ pub fn build_player_visual(
         paperdoll.mount = Some(mount_model);
     }
     if let Some(part) = &resolved.left_weapon {
-        paperdoll.left_weapon = Some(load_player_part(
-            vfs,
-            body_name,
-            PlayerPartKind::LeftWeapon,
-            part,
-            None,
-            None,
-        )?);
+        let (model, tex) =
+            load_player_part(vfs, body_name, PlayerPartKind::LeftWeapon, part, None, None)?;
+        if let Some(tex) = tex {
+            resolved_textures.push(tex);
+        }
+        paperdoll.left_weapon = Some(model);
     }
     if let Some(part) = &resolved.right_weapon {
-        paperdoll.right_weapon = Some(load_player_part(
+        let (model, tex) = load_player_part(
             vfs,
             body_name,
             PlayerPartKind::RightWeapon,
             part,
             None,
             None,
-        )?);
+        )?;
+        if let Some(tex) = tex {
+            resolved_textures.push(tex);
+        }
+        paperdoll.right_weapon = Some(model);
     }
 
     // Establishes rider/hand socket transforms without advancing playback.
@@ -401,6 +421,7 @@ pub fn build_player_visual(
         selection,
         equipment_note,
         mount: mount_composition,
+        resolved_textures,
     })
 }
 
@@ -587,7 +608,7 @@ fn load_player_part(
     mesh_ref: &PartMeshRef,
     anim_set: Option<Arc<AnimationSetFile>>,
     clip: Option<&str>,
-) -> Result<Model3D, WorldError> {
+) -> Result<(Model3D, Option<(u32, String)>), WorldError> {
     let mesh_bytes = read_vfs_gbk(vfs, &mesh_ref.mesh_path)
         .map_err(|e| missing(body_type, part, &mesh_ref.mesh_path, e))?;
     let mesh = Arc::new(
@@ -620,7 +641,13 @@ fn load_player_part(
             .map_err(|e| corrupt(body_type, part, &mesh_ref.mtl_path, e))?,
     );
 
+    let resolved_tex = crate::visual_resources::resolve_diffuse_texture_from_mtl(
+        vfs,
+        &mesh_ref.mtl_path,
+        &material,
+    );
     let mut model = Model3D::new(mesh, Some(material), anim_set);
+    model.texture_hash = resolved_tex.as_ref().map(|(h, _)| *h);
     if let Some(clip) = clip {
         model.set_clip(clip);
         // Timing is enforced by `require_usable_clip` before any part is built:
@@ -637,7 +664,7 @@ fn load_player_part(
             .into());
         }
     }
-    Ok(model)
+    Ok((model, resolved_tex))
 }
 
 fn missing(

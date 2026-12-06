@@ -194,6 +194,7 @@ pub struct WorldRenderBridge {
     visuals: HashMap<EntityKey, EntityVisualInstance>,
     failures: HashMap<EntityKey, FailedVisualEntry>,
     presented_missile_phases: HashMap<MissileKey, MissilePhase>,
+    resolved_texture_paths: HashMap<u32, String>,
     load_attempts_total: u64,
 }
 
@@ -214,6 +215,7 @@ impl WorldRenderBridge {
             visuals: HashMap::new(),
             failures: HashMap::new(),
             presented_missile_phases: HashMap::new(),
+            resolved_texture_paths: HashMap::new(),
             load_attempts_total: 0,
         }
     }
@@ -252,6 +254,12 @@ impl WorldRenderBridge {
     #[must_use]
     pub fn load_attempts_total(&self) -> u64 {
         self.load_attempts_total
+    }
+
+    /// Returns the resolved diffuse TGA VFS path for a `hash_gbk_path` key, if known.
+    #[must_use]
+    pub fn resolved_texture_path(&self, hash: u32) -> Option<&str> {
+        self.resolved_texture_paths.get(&hash).map(String::as_str)
     }
 
     /// Reconciles cached visuals and bounded failure records against active entities in `world`.
@@ -351,15 +359,18 @@ impl WorldRenderBridge {
                         .map(|entry| entry.scale)
                         .map(|scale| sanitize_scale_pct(scale, DEFAULT_PLAYER_SCALE_PCT))
                         .unwrap_or(DEFAULT_PLAYER_SCALE_PCT);
-                    EntityVisualInstance {
-                        request_key: request_key.clone(),
-                        model: EntityVisualModel::PlayerPaperdoll {
-                            paperdoll: built.paperdoll,
-                            mount: built.mount,
-                            equipment_note: built.equipment_note,
+                    (
+                        EntityVisualInstance {
+                            request_key: request_key.clone(),
+                            model: EntityVisualModel::PlayerPaperdoll {
+                                paperdoll: built.paperdoll,
+                                mount: built.mount,
+                                equipment_note: built.equipment_note,
+                            },
+                            scale_pct,
                         },
-                        scale_pct,
-                    }
+                        built.resolved_textures,
+                    )
                 }),
                 VisualRequestKey::NormalNpc {
                     display_type,
@@ -370,21 +381,28 @@ impl WorldRenderBridge {
                     .map(|validated| {
                         let scale_pct =
                             sanitize_scale_pct(validated.resolved.scale, DEFAULT_NPC_SCALE_PCT);
-                        EntityVisualInstance {
-                            request_key: request_key.clone(),
-                            model: EntityVisualModel::NormalNpc {
-                                model: validated.model,
-                                mesh_path: validated.resolved.mesh_path,
-                                mtl_path: validated.resolved.mtl_path,
-                                ani_path: validated.resolved.ani_path,
+                        let textures = validated.resolved_texture.into_iter().collect();
+                        (
+                            EntityVisualInstance {
+                                request_key: request_key.clone(),
+                                model: EntityVisualModel::NormalNpc {
+                                    model: validated.model,
+                                    mesh_path: validated.resolved.mesh_path,
+                                    mtl_path: validated.resolved.mtl_path,
+                                    ani_path: validated.resolved.ani_path,
+                                },
+                                scale_pct,
                             },
-                            scale_pct,
-                        }
+                            textures,
+                        )
                     }),
             };
 
             match load_result {
-                Ok(instance) => {
+                Ok((instance, textures)) => {
+                    for (hash, path) in textures {
+                        self.resolved_texture_paths.entry(hash).or_insert(path);
+                    }
                     self.visuals.insert(key, instance);
                     self.failures.remove(&key);
                 }
@@ -672,6 +690,9 @@ impl WorldRenderBridge {
                             action,
                         };
                         if let Ok(built) = build_player_visual(&self.vfs, &self.registry, &req) {
+                            for (hash, path) in built.resolved_textures {
+                                self.resolved_texture_paths.entry(hash).or_insert(path);
+                            }
                             if let Some(clip) = built
                                 .paperdoll
                                 .body
@@ -697,6 +718,9 @@ impl WorldRenderBridge {
                             &display_type,
                             action,
                         ) {
+                            if let Some((hash, path)) = validated.resolved_texture {
+                                self.resolved_texture_paths.entry(hash).or_insert(path);
+                            }
                             if let Some(clip) = validated.model.get_active_clip() {
                                 if let Some(meta) = clip_metadata_from_clip(
                                     action,

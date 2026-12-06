@@ -190,6 +190,12 @@ impl WorldSimulation {
         self.sync.drain_outbound_requests()
     }
 
+    /// Returns the resolved diffuse TGA VFS path for a `hash_gbk_path` key, if known.
+    #[must_use]
+    pub fn resolved_texture_path(&self, hash: u32) -> Option<&str> {
+        self.render_bridge.resolved_texture_path(hash)
+    }
+
     /// Advances visual playback once by `frame_dt_ms`, then collects a non-advancing `RenderFrame`.
     /// Does not step simulation or increment `loop_rate`.
     pub fn render_snapshot(&mut self, camera: &IsometricCamera, frame_dt_ms: f32) -> RenderFrame {
