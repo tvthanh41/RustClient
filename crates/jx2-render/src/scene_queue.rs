@@ -67,6 +67,8 @@ pub struct SceneMeshItem {
     pub pose: SkeletalPose,
     /// Material properties and texture stages.
     pub material: Option<Arc<MaterialFile>>,
+    /// Resolved diffuse texture VFS path hash, if available.
+    pub texture_hash: Option<u32>,
     /// Model-to-world transformation matrix.
     pub world_transform: [[f32; 4]; 4],
     /// Alpha blending mode.
@@ -191,6 +193,12 @@ impl SceneQueue {
         self.items.is_empty()
     }
 
+    /// Returns true if the queued items are currently in sorted draw order.
+    #[inline]
+    pub fn is_sorted(&self) -> bool {
+        self.is_sorted
+    }
+
     /// Pushes a generic scene item into the queue.
     pub fn push(&mut self, layer: SceneLayer, sort_key: f64, entity_id: u64, item: SceneItem) {
         let insert_order = self.next_insert_order;
@@ -241,6 +249,35 @@ impl SceneQueue {
         blend_mode: BlendMode,
         tint: [f32; 4],
     ) {
+        self.push_mesh_textured(
+            layer,
+            sort_key,
+            entity_id,
+            mesh,
+            pose,
+            material,
+            None,
+            world_transform,
+            blend_mode,
+            tint,
+        );
+    }
+
+    /// Queues a 3D Mesh for rendering with explicit pose, transform, and optional diffuse texture hash.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_mesh_textured(
+        &mut self,
+        layer: SceneLayer,
+        sort_key: f64,
+        entity_id: u64,
+        mesh: Arc<MeshFile>,
+        pose: SkeletalPose,
+        material: Option<Arc<MaterialFile>>,
+        texture_hash: Option<u32>,
+        world_transform: [[f32; 4]; 4],
+        blend_mode: BlendMode,
+        tint: [f32; 4],
+    ) {
         self.push(
             layer,
             sort_key,
@@ -249,6 +286,7 @@ impl SceneQueue {
                 mesh,
                 pose,
                 material,
+                texture_hash,
                 world_transform,
                 blend_mode,
                 tint,
@@ -267,13 +305,14 @@ impl SceneQueue {
         tint: [f32; 4],
     ) {
         let pose = model.evaluate_pose();
-        self.push_mesh(
+        self.push_mesh_textured(
             layer,
             sort_key,
             entity_id,
             Arc::clone(&model.mesh),
             pose,
             model.material.clone(),
+            model.texture_hash,
             model.world_transform,
             blend_mode,
             tint,

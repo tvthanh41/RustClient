@@ -4,13 +4,13 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 18 | 2 | 0 | 16 |
+| 18 | 3 | 0 | 15 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
 | [TASK-21-01](Task-21-01.md) | Decode `S2C 0x2c..=0x2f` ground object (`KObj`) sync packets and add `C2sNotify::pick_obj` in `jx2-protocol` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | — |
 | [TASK-21-02](Task-21-02.md) | Add raw-byte GBK BGM playback, `SoundListTable`, `TitleMusicConfig`, and SFX voice cleanup in `jx2-audio` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | — |
-| [TASK-21-03](Task-21-03.md) | Add `texture_hash` on `Model3D`/`SceneMeshItem`, `EntityRenderPipeline::render_scene_queue`, `clear_color_target`, and `sync_region_textures_to_atlas` in `jx2-render` | `[Complexity: High]` (`Hydrogen - High`) | `[ ]` Planned | — |
+| [TASK-21-03](Task-21-03.md) | Add `texture_hash` on `Model3D`/`SceneMeshItem`, `EntityRenderPipeline::render_scene_queue`, `clear_color_target`, and `sync_region_textures_to_atlas` in `jx2-render` | `[Complexity: High]` (`Hydrogen - High`) | `[x]` Completed | — |
 | [TASK-21-04](Task-21-04.md) | Add `ObjDataKindTable` (`\settings\obj\objdata.txt`) and `GroundObjectTable` (`S2C 0x2c..=0x2f`) in `jx2-world` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-21-01](Task-21-01.md) |
 | [TASK-21-05](Task-21-05.md) | Wire `LocalVitalSync` (`0x23`/`0x34`) and authoritative `LocalPkState` (`0x3A`, removing `TODO(FEAT-13-PK)`) in `jx2-world` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-21-04](Task-21-04.md) |
 | [TASK-21-06](Task-21-06.md) | Resolve diffuse TGA `texture_hash` and `resolved_texture_path` in `NpcVisualCache`, `player_visual`, and `WorldRenderBridge` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-21-03](Task-21-03.md) |

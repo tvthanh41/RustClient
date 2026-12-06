@@ -14,6 +14,157 @@ use crate::spr::SprFile;
 use crate::terrain::{CameraUniform, TerrainBatchBuilder, TerrainRenderer, TimeAmbientTable};
 use jx2_vfs::VirtualFileSystem;
 
+/// Clears a color render target view to `clear_color`.
+pub fn clear_color_target(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    target_view: &wgpu::TextureView,
+    clear_color: wgpu::Color,
+) {
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("jx2_clear_color_target_encoder"),
+    });
+    {
+        let _rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("jx2_clear_color_target_pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(clear_color),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+    }
+    queue.submit(std::iter::once(encoder.finish()));
+}
+
+/// Synchronizes and uploads all ground tiles and ground/buildin objects from active regions
+/// into the GPU texture atlas.
+pub fn sync_region_textures_to_atlas(
+    grid: &ActiveRegionGrid,
+    vfs: &VirtualFileSystem,
+    atlas: &mut TerrainTextureAtlas,
+    queue: &wgpu::Queue,
+) -> usize {
+    sync_region_textures_to_atlas_opt(grid, vfs, atlas, Some(queue))
+}
+
+fn sync_region_textures_to_atlas_opt(
+    grid: &ActiveRegionGrid,
+    vfs: &VirtualFileSystem,
+    atlas: &mut TerrainTextureAtlas,
+    queue: Option<&wgpu::Queue>,
+) -> usize {
+    let fallback_rgba = TerrainTextureAtlas::generate_fallback_tile_rgba(64, 64, 0);
+
+    struct PendingItem {
+        key: TileAtlasKey,
+        path_bytes: Vec<u8>,
+        frame_index: u16,
+        is_ground: bool,
+    }
+
+    let mut seen = std::collections::HashSet::new();
+    let mut pending = Vec::new();
+
+    for region in grid.active_regions() {
+        if region.is_empty {
+            continue;
+        }
+
+        for tile in &region.ground_tiles {
+            let key = TileAtlasKey::from_path_bytes(&tile.spr_path_bytes, tile.frame_index);
+            if !atlas.packer().contains(&key) && seen.insert(key) {
+                pending.push(PendingItem {
+                    key,
+                    path_bytes: tile.spr_path_bytes.clone(),
+                    frame_index: tile.frame_index,
+                    is_ground: true,
+                });
+            }
+        }
+
+        for obj in &region.ground_objects {
+            let key = TileAtlasKey::from_path_bytes(&obj.spr_path_bytes, obj.frame_index);
+            if !atlas.packer().contains(&key) && seen.insert(key) {
+                pending.push(PendingItem {
+                    key,
+                    path_bytes: obj.spr_path_bytes.clone(),
+                    frame_index: obj.frame_index,
+                    is_ground: false,
+                });
+            }
+        }
+
+        for obj in &region.buildin_objects {
+            let key = TileAtlasKey::from_path_bytes(&obj.spr_path_bytes, obj.frame_index);
+            if !atlas.packer().contains(&key) && seen.insert(key) {
+                pending.push(PendingItem {
+                    key,
+                    path_bytes: obj.spr_path_bytes.clone(),
+                    frame_index: obj.frame_index,
+                    is_ground: false,
+                });
+            }
+        }
+    }
+
+    if pending.is_empty() {
+        return 0;
+    }
+
+    use rayon::prelude::*;
+    let mut decoded_items: Vec<_> = pending
+        .into_par_iter()
+        .map(|item| {
+            let hash = jx2_vfs::hash_bytes(&item.path_bytes);
+            if let Ok(data) = vfs.read_file_by_hash(hash) {
+                if let Ok(spr) = SprFile::parse(&data) {
+                    let frame_idx =
+                        (item.frame_index as usize).min(spr.frame_count().saturating_sub(1));
+                    if let Ok(decoded) = spr.decode_frame(frame_idx) {
+                        if decoded.width > 0 && decoded.height > 0 && !decoded.rgba.is_empty() {
+                            return (
+                                item.key,
+                                decoded.width as u32,
+                                decoded.height as u32,
+                                Some(decoded.rgba),
+                            );
+                        }
+                    }
+                }
+            }
+            if item.is_ground {
+                (item.key, 64, 64, None)
+            } else {
+                (item.key, 0, 0, None)
+            }
+        })
+        .collect();
+
+    decoded_items.sort_by_key(|a| std::cmp::Reverse(a.2));
+
+    let mut uploaded_count = 0;
+    for (key, w, h, rgba) in decoded_items {
+        if let Some(buf) = rgba {
+            if atlas.upload_tile(queue, key, w, h, &buf).is_ok() {
+                uploaded_count += 1;
+            }
+        } else if w > 0 && h > 0 && atlas.upload_tile(queue, key, w, h, &fallback_rgba).is_ok() {
+            uploaded_count += 1;
+        }
+    }
+
+    uploaded_count
+}
+
 /// Central facade for an active 2.5D isometric world map scene.
 pub struct WorldMapScene {
     /// Active 3x3 region grid manager.
@@ -108,117 +259,12 @@ impl WorldMapScene {
         vfs: &VirtualFileSystem,
         queue: Option<&wgpu::Queue>,
     ) -> Result<usize, RenderError> {
-        let fallback_rgba = TerrainTextureAtlas::generate_fallback_tile_rgba(64, 64, 0);
-
-        // 1. Collect all unique unallocated tiles from active regions
-        struct PendingItem {
-            key: TileAtlasKey,
-            path_bytes: Vec<u8>,
-            frame_index: u16,
-            is_ground: bool,
-        }
-
-        let mut seen = std::collections::HashSet::new();
-        let mut pending = Vec::new();
-
-        for region in self.grid.active_regions() {
-            if region.is_empty {
-                continue;
-            }
-
-            for tile in &region.ground_tiles {
-                let key = TileAtlasKey::from_path_bytes(&tile.spr_path_bytes, tile.frame_index);
-                if !self.atlas.packer().contains(&key) && seen.insert(key) {
-                    pending.push(PendingItem {
-                        key,
-                        path_bytes: tile.spr_path_bytes.clone(),
-                        frame_index: tile.frame_index,
-                        is_ground: true,
-                    });
-                }
-            }
-
-            for obj in &region.ground_objects {
-                let key = TileAtlasKey::from_path_bytes(&obj.spr_path_bytes, obj.frame_index);
-                if !self.atlas.packer().contains(&key) && seen.insert(key) {
-                    pending.push(PendingItem {
-                        key,
-                        path_bytes: obj.spr_path_bytes.clone(),
-                        frame_index: obj.frame_index,
-                        is_ground: false,
-                    });
-                }
-            }
-
-            for obj in &region.buildin_objects {
-                let key = TileAtlasKey::from_path_bytes(&obj.spr_path_bytes, obj.frame_index);
-                if !self.atlas.packer().contains(&key) && seen.insert(key) {
-                    pending.push(PendingItem {
-                        key,
-                        path_bytes: obj.spr_path_bytes.clone(),
-                        frame_index: obj.frame_index,
-                        is_ground: false,
-                    });
-                }
-            }
-        }
-
-        if pending.is_empty() {
-            return Ok(0);
-        }
-
-        // 2. Decode all pending sprites in parallel across all CPU cores with Rayon
-        use rayon::prelude::*;
-        let mut decoded_items: Vec<_> = pending
-            .into_par_iter()
-            .map(|item| {
-                let hash = jx2_vfs::hash_bytes(&item.path_bytes);
-                if let Ok(data) = vfs.read_file_by_hash(hash) {
-                    if let Ok(spr) = SprFile::parse(&data) {
-                        let frame_idx =
-                            (item.frame_index as usize).min(spr.frame_count().saturating_sub(1));
-                        if let Ok(decoded) = spr.decode_frame(frame_idx) {
-                            if decoded.width > 0 && decoded.height > 0 && !decoded.rgba.is_empty() {
-                                return (
-                                    item.key,
-                                    decoded.width as u32,
-                                    decoded.height as u32,
-                                    Some(decoded.rgba),
-                                );
-                            }
-                        }
-                    }
-                }
-                if item.is_ground {
-                    (item.key, 64, 64, None)
-                } else {
-                    (item.key, 0, 0, None)
-                }
-            })
-            .collect();
-
-        // 3. Sort by height descending (First-Fit Decreasing Height) for optimal shelf bin-packing
-        decoded_items.sort_by_key(|a| std::cmp::Reverse(a.2));
-
-        // 4. Upload to Texture Atlas
-        let mut uploaded_count = 0;
-        for (key, w, h, rgba) in decoded_items {
-            if let Some(buf) = rgba {
-                if self.atlas.upload_tile(queue, key, w, h, &buf).is_ok() {
-                    uploaded_count += 1;
-                }
-            } else if w > 0
-                && h > 0
-                && self
-                    .atlas
-                    .upload_tile(queue, key, w, h, &fallback_rgba)
-                    .is_ok()
-            {
-                uploaded_count += 1;
-            }
-        }
-
-        Ok(uploaded_count)
+        Ok(sync_region_textures_to_atlas_opt(
+            &self.grid,
+            vfs,
+            &mut self.atlas,
+            queue,
+        ))
     }
 
     /// Picks a screen coordinate and queries terrain walkable state.

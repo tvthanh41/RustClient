@@ -73,6 +73,8 @@ pub struct Model3D {
     pub mesh: Arc<MeshFile>,
     /// Material properties and texture stages.
     pub material: Option<Arc<MaterialFile>>,
+    /// Resolved diffuse texture VFS path hash, if available.
+    pub texture_hash: Option<u32>,
     /// Animation set file containing animation clips.
     pub anim_set: Option<Arc<AnimationSetFile>>,
     /// Currently playing animation clip name.
@@ -102,6 +104,7 @@ impl Model3D {
         Self {
             mesh,
             material,
+            texture_hash: None,
             anim_set,
             active_clip: None,
             elapsed_ms: 0.0,
@@ -111,6 +114,12 @@ impl Model3D {
             world_transform: MAT4_IDENTITY,
             bone_map: vec![None; bone_count],
         }
+    }
+
+    /// Sets the resolved diffuse texture VFS path hash on this model.
+    pub fn with_texture_hash(mut self, hash: Option<u32>) -> Self {
+        self.texture_hash = hash;
+        self
     }
 
     /// Sets the active animation clip by name and precomputes bone mapping in O(B).

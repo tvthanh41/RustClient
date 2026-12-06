@@ -15,7 +15,7 @@ use wgpu::util::DeviceExt;
 use crate::fx::BladeRibbonVertex;
 use crate::mesh::MeshVertex;
 use crate::model::{Model3D, SkeletalPose, MAT4_IDENTITY};
-use crate::scene_queue::BlendMode;
+use crate::scene_queue::{BlendMode, SceneItem, SceneLayer, SceneQueue};
 use crate::spr_anim::SpriteQuad;
 
 /// WGSL shader source for 2D batched sprite quads.
@@ -731,74 +731,13 @@ impl EntityRenderPipeline {
         }
 
         // Optional 3D BladeTrail ribbon draw
-        if !trail_vertices.is_empty() {
-            let gpu_trail_verts: Vec<GpuSkinnedVertex> = trail_vertices
-                .iter()
-                .map(|tv| GpuSkinnedVertex {
-                    pos: tv.position,
-                    normal: [0.0, 0.0, 1.0],
-                    uv: tv.uv,
-                    bone_indices: [0; 4],
-                    bone_weights: [0.0; 4], // static unskinned world-space ribbon
-                })
-                .collect();
-            let trail_indices_u32: Vec<u32> = (0..gpu_trail_verts.len() as u32).collect();
-
-            let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("jx2_trail_vb"),
-                contents: bytemuck::cast_slice(&gpu_trail_verts),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-            let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("jx2_trail_ib"),
-                contents: bytemuck::cast_slice(&trail_indices_u32),
-                usage: wgpu::BufferUsages::INDEX,
-            });
-
-            let model_uniform = ModelUniforms {
-                world_transform: MAT4_IDENTITY,
-                tint_color: [0.4, 0.85, 1.0, 0.85], // glowing sword aura tint
-            };
-            let bone_uniform = BonePaletteUniform::default();
-
-            let model_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("jx2_trail_model_buf"),
-                contents: bytemuck::bytes_of(&model_uniform),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
-            let bone_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("jx2_trail_bone_buf"),
-                contents: bytemuck::bytes_of(&bone_uniform),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
-
-            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("jx2_trail_bg"),
-                layout: &self.model_bind_group_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: model_buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: bone_buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::TextureView(&tex_cache.fallback_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: wgpu::BindingResource::Sampler(&tex_cache.sampler),
-                    },
-                ],
-            });
-
+        if let Some((vertex_buffer, index_buffer, index_count, bind_group)) =
+            self.prepare_trail_draw(device, tex_cache, trail_vertices)
+        {
             prepared.push(PreparedDraw {
                 vertex_buffer,
                 index_buffer,
-                index_count: trail_indices_u32.len() as u32,
+                index_count,
                 bind_group,
                 blend_mode: BlendMode::Additive,
             });
@@ -851,6 +790,386 @@ impl EntityRenderPipeline {
         }
 
         queue.submit(std::iter::once(encoder.finish()));
+    }
+
+    /// Executes a GPU render pass drawing all sorted `SceneQueue` meshes/sprites and an optional
+    /// 3D weapon `BladeTrail` ribbon over an already-rendered color target (`LoadOp::Load`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_scene_queue(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target_view: &wgpu::TextureView,
+        depth_view: Option<&wgpu::TextureView>,
+        viewport_size: (u32, u32),
+        scene_uniforms: &SkinnedSceneUniforms,
+        tex_cache: &EntityTextureCache,
+        scene: &SceneQueue,
+        trail_vertices: &[BladeRibbonVertex],
+    ) {
+        if scene.is_empty() && trail_vertices.is_empty() {
+            return;
+        }
+
+        let items = scene.items();
+        let sorted_indices: Vec<usize> = if scene.is_sorted() {
+            (0..items.len()).collect()
+        } else {
+            let mut indices: Vec<usize> = (0..items.len()).collect();
+            indices.sort_by(|&a, &b| items[a].cmp(&items[b]));
+            indices
+        };
+
+        let scene_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("jx2_scene_queue_skinned_uniform_buf"),
+            contents: bytemuck::bytes_of(scene_uniforms),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+
+        let scene_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("jx2_scene_queue_skinned_bg"),
+            layout: &self.scene_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: scene_buffer.as_entire_binding(),
+            }],
+        });
+
+        let sprite_camera = crate::terrain::CameraUniform {
+            viewport_size: [viewport_size.0.max(1) as f32, viewport_size.1.max(1) as f32],
+            _padding: [0.0, 0.0],
+            ambient_rgba: [1.0, 1.0, 1.0, 1.0],
+        };
+        let sprite_camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("jx2_scene_queue_sprite_camera_buf"),
+            contents: bytemuck::bytes_of(&sprite_camera),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+
+        const SPRITE_QUAD_INDICES: [u32; 6] = [0, 1, 2, 0, 2, 3];
+        let sprite_index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("jx2_scene_queue_sprite_ib"),
+            contents: bytemuck::cast_slice(&SPRITE_QUAD_INDICES),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+
+        enum PreparedSceneDraw {
+            Skinned {
+                vertex_buffer: wgpu::Buffer,
+                index_buffer: wgpu::Buffer,
+                index_count: u32,
+                bind_group: wgpu::BindGroup,
+                blend_mode: BlendMode,
+            },
+            Sprite {
+                vertex_buffer: wgpu::Buffer,
+                bind_group: wgpu::BindGroup,
+                blend_mode: BlendMode,
+            },
+        }
+
+        let mut prepared = Vec::with_capacity(items.len() + 1);
+
+        for &idx in &sorted_indices {
+            let sort_item = &items[idx];
+            match &sort_item.item {
+                SceneItem::Mesh(m) => {
+                    if m.mesh.vertices.is_empty() || m.mesh.indices.is_empty() {
+                        continue;
+                    }
+
+                    let gpu_vertices: Vec<GpuSkinnedVertex> = m
+                        .mesh
+                        .vertices
+                        .iter()
+                        .map(GpuSkinnedVertex::from_mesh_vertex)
+                        .collect();
+
+                    let vertex_buffer =
+                        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("jx2_scene_mesh_vb"),
+                            contents: bytemuck::cast_slice(&gpu_vertices),
+                            usage: wgpu::BufferUsages::VERTEX,
+                        });
+                    let index_buffer =
+                        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("jx2_scene_mesh_ib"),
+                            contents: bytemuck::cast_slice(&m.mesh.indices),
+                            usage: wgpu::BufferUsages::INDEX,
+                        });
+
+                    let model_uniform = ModelUniforms {
+                        world_transform: m.world_transform,
+                        tint_color: m.tint,
+                    };
+                    let bone_uniform = BonePaletteUniform::from_pose(&m.pose);
+
+                    let model_buffer =
+                        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("jx2_scene_mesh_model_buf"),
+                            contents: bytemuck::bytes_of(&model_uniform),
+                            usage: wgpu::BufferUsages::UNIFORM,
+                        });
+                    let bone_buffer =
+                        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("jx2_scene_mesh_bone_buf"),
+                            contents: bytemuck::bytes_of(&bone_uniform),
+                            usage: wgpu::BufferUsages::UNIFORM,
+                        });
+
+                    let tex_view = m
+                        .texture_hash
+                        .and_then(|h| tex_cache.get_view(h))
+                        .unwrap_or(&tex_cache.fallback_view);
+
+                    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("jx2_scene_mesh_bg"),
+                        layout: &self.model_bind_group_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: model_buffer.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: bone_buffer.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: wgpu::BindingResource::TextureView(tex_view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 3,
+                                resource: wgpu::BindingResource::Sampler(&tex_cache.sampler),
+                            },
+                        ],
+                    });
+
+                    prepared.push(PreparedSceneDraw::Skinned {
+                        vertex_buffer,
+                        index_buffer,
+                        index_count: m.mesh.indices.len() as u32,
+                        bind_group,
+                        blend_mode: m.blend_mode,
+                    });
+                }
+                SceneItem::Sprite(s) => {
+                    let quad_verts = GpuSpriteVertex::from_sprite_quad(&s.quad);
+                    let vertex_buffer =
+                        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("jx2_scene_sprite_vb"),
+                            contents: bytemuck::cast_slice(&quad_verts),
+                            usage: wgpu::BufferUsages::VERTEX,
+                        });
+
+                    let tex_view = u32::try_from(s.texture_id)
+                        .ok()
+                        .filter(|&h| h != 0)
+                        .and_then(|h| tex_cache.get_view(h))
+                        .unwrap_or(&tex_cache.fallback_view);
+
+                    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("jx2_scene_sprite_bg"),
+                        layout: &self.sprite_bind_group_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: sprite_camera_buffer.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::TextureView(tex_view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: wgpu::BindingResource::Sampler(&tex_cache.sampler),
+                            },
+                        ],
+                    });
+
+                    // sprite.wgsl outputs z = 0.0; disable depth writes on Ground sprites so 3D meshes are not occluded (see docs/evidence/live-world-render-and-tick-seam.md).
+                    let blend_mode = if depth_view.is_some()
+                        && sort_item.layer == SceneLayer::Ground
+                        && matches!(s.blend_mode, BlendMode::Opaque | BlendMode::AlphaTest)
+                    {
+                        BlendMode::AlphaBlend
+                    } else {
+                        s.blend_mode
+                    };
+
+                    prepared.push(PreparedSceneDraw::Sprite {
+                        vertex_buffer,
+                        bind_group,
+                        blend_mode,
+                    });
+                }
+            }
+        }
+
+        if let Some((vertex_buffer, index_buffer, index_count, bind_group)) =
+            self.prepare_trail_draw(device, tex_cache, trail_vertices)
+        {
+            prepared.push(PreparedSceneDraw::Skinned {
+                vertex_buffer,
+                index_buffer,
+                index_count,
+                bind_group,
+                blend_mode: BlendMode::Additive,
+            });
+        }
+
+        if prepared.is_empty() {
+            return;
+        }
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("jx2_scene_queue_render_encoder"),
+        });
+
+        {
+            let depth_stencil_attachment =
+                depth_view.map(|dv| wgpu::RenderPassDepthStencilAttachment {
+                    view: dv,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                });
+
+            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("jx2_scene_queue_render_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+
+            for draw in &prepared {
+                match draw {
+                    PreparedSceneDraw::Skinned {
+                        vertex_buffer,
+                        index_buffer,
+                        index_count,
+                        bind_group,
+                        blend_mode,
+                    } => {
+                        rpass.set_pipeline(self.get_skinned_pipeline(*blend_mode));
+                        rpass.set_bind_group(0, &scene_bind_group, &[]);
+                        rpass.set_bind_group(1, bind_group, &[]);
+                        rpass.set_vertex_buffer(0, vertex_buffer.slice(..));
+                        rpass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                        rpass.draw_indexed(0..*index_count, 0, 0..1);
+                    }
+                    PreparedSceneDraw::Sprite {
+                        vertex_buffer,
+                        bind_group,
+                        blend_mode,
+                    } => {
+                        rpass.set_pipeline(self.get_sprite_pipeline(*blend_mode));
+                        rpass.set_bind_group(0, bind_group, &[]);
+                        rpass.set_vertex_buffer(0, vertex_buffer.slice(..));
+                        rpass.set_index_buffer(
+                            sprite_index_buffer.slice(..),
+                            wgpu::IndexFormat::Uint32,
+                        );
+                        rpass.draw_indexed(0..6, 0, 0..1);
+                    }
+                }
+            }
+        }
+
+        queue.submit(std::iter::once(encoder.finish()));
+    }
+
+    fn prepare_trail_draw(
+        &self,
+        device: &wgpu::Device,
+        tex_cache: &EntityTextureCache,
+        trail_vertices: &[BladeRibbonVertex],
+    ) -> Option<(wgpu::Buffer, wgpu::Buffer, u32, wgpu::BindGroup)> {
+        if trail_vertices.is_empty() {
+            return None;
+        }
+
+        let gpu_trail_verts: Vec<GpuSkinnedVertex> = trail_vertices
+            .iter()
+            .map(|tv| GpuSkinnedVertex {
+                pos: tv.position,
+                normal: [0.0, 0.0, 1.0],
+                uv: tv.uv,
+                bone_indices: [0; 4],
+                bone_weights: [0.0; 4],
+            })
+            .collect();
+        let trail_indices_u32: Vec<u32> = (0..gpu_trail_verts.len() as u32).collect();
+
+        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("jx2_trail_vb"),
+            contents: bytemuck::cast_slice(&gpu_trail_verts),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("jx2_trail_ib"),
+            contents: bytemuck::cast_slice(&trail_indices_u32),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+
+        let model_uniform = ModelUniforms {
+            world_transform: MAT4_IDENTITY,
+            tint_color: [0.4, 0.85, 1.0, 0.85],
+        };
+        let bone_uniform = BonePaletteUniform::default();
+
+        let model_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("jx2_trail_model_buf"),
+            contents: bytemuck::bytes_of(&model_uniform),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let bone_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("jx2_trail_bone_buf"),
+            contents: bytemuck::bytes_of(&bone_uniform),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("jx2_trail_bg"),
+            layout: &self.model_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: model_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: bone_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&tex_cache.fallback_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&tex_cache.sampler),
+                },
+            ],
+        });
+
+        Some((
+            vertex_buffer,
+            index_buffer,
+            trail_indices_u32.len() as u32,
+            bind_group,
+        ))
     }
 }
 
