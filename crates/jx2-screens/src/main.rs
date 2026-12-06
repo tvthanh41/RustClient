@@ -1,6 +1,8 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::cell::RefCell;
 use std::error::Error;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -66,7 +68,7 @@ impl ArchivePreview {
         let Some(flag) = args.next() else {
             return Ok(None);
         };
-        let usage = "Usage: jx2-screens --preview-ui <virtual-layout-path> <highest-priority.pak> [more.pak ...]";
+        let usage = "Usage: jx2-client --preview-ui <virtual-layout-path> <highest-priority.pak> [more.pak ...]";
         if flag != "--preview-ui" {
             return Err(usage.into());
         }
@@ -405,14 +407,89 @@ impl ApplicationHandler for ScreenApp {
     }
 }
 
-fn main() -> Result<(), Box<dyn Error>> {
+fn parse_rust_log_level(raw: Option<&str>) -> tracing::level_filters::LevelFilter {
+    use tracing::level_filters::LevelFilter;
+    match raw
+        .map(str::trim)
+        .unwrap_or("info")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "trace" => LevelFilter::TRACE,
+        "debug" => LevelFilter::DEBUG,
+        "info" => LevelFilter::INFO,
+        "warn" | "warning" => LevelFilter::WARN,
+        "error" => LevelFilter::ERROR,
+        "off" => LevelFilter::OFF,
+        _ => LevelFilter::INFO,
+    }
+}
+
+fn append_log_line(logs_dir: &Path, line: &str) {
+    use std::io::Write;
+    if std::fs::create_dir_all(logs_dir).is_err() {
+        return;
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(logs_dir.join("jx2-client.log"))
+    {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+fn init_diagnostics(logs_dir: &Path) {
+    let level = parse_rust_log_level(std::env::var("RUST_LOG").ok().as_deref());
+    if cfg!(debug_assertions) {
+        let _ = tracing_subscriber::fmt()
+            .with_max_level(level)
+            .with_writer(std::io::stderr)
+            .try_init();
+    } else if std::fs::create_dir_all(logs_dir).is_ok() {
+        if let Ok(file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(logs_dir.join("jx2-client.log"))
+        {
+            let _ = tracing_subscriber::fmt()
+                .with_max_level(level)
+                .with_ansi(false)
+                .with_writer(std::sync::Mutex::new(file))
+                .try_init();
+        }
+    }
+
+    let hook_logs_dir = logs_dir.to_path_buf();
+    std::panic::set_hook(Box::new(move |info| {
+        let msg = format!("PANIC: {info}");
+        append_log_line(&hook_logs_dir, &msg);
+        if cfg!(debug_assertions) {
+            eprintln!("{msg}");
+        }
+    }));
+}
+
+fn run(preview: Option<ArchivePreview>, install_root: InstallRoot) -> Result<(), Box<dyn Error>> {
     let event_loop = EventLoop::new()?;
-    let mut app = ScreenApp::new(
-        ArchivePreview::from_args()?,
-        InstallRoot::from_process_env(),
-    );
+    let mut app = ScreenApp::new(preview, install_root);
     event_loop.run_app(&mut app)?;
     if let Some(err) = app.fatal_error {
+        return Err(err);
+    }
+    Ok(())
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    // Parse CLI flags before creating logs/ or opening a display event loop.
+    let preview = ArchivePreview::from_args()?;
+    let install_root = InstallRoot::from_process_env();
+    let logs_dir = install_root.logs_dir();
+    init_diagnostics(&logs_dir);
+
+    if let Err(err) = run(preview, install_root) {
+        tracing::error!("Fatal error: {err}");
+        append_log_line(&logs_dir, &format!("FATAL: {err}"));
         return Err(err);
     }
     Ok(())
@@ -515,5 +592,34 @@ mod tests {
             "expected settings.pak in mounted packages, got {names:?}"
         );
         assert!(bootstrap.tables.is_some());
+    }
+
+    #[test]
+    fn parse_rust_log_level_maps_known_levels_and_defaults_to_info() {
+        use tracing::level_filters::LevelFilter;
+
+        assert_eq!(parse_rust_log_level(None), LevelFilter::INFO);
+        assert_eq!(parse_rust_log_level(Some("trace")), LevelFilter::TRACE);
+        assert_eq!(parse_rust_log_level(Some("DEBUG")), LevelFilter::DEBUG);
+        assert_eq!(parse_rust_log_level(Some(" info ")), LevelFilter::INFO);
+        assert_eq!(parse_rust_log_level(Some("warn")), LevelFilter::WARN);
+        assert_eq!(parse_rust_log_level(Some("WARNING")), LevelFilter::WARN);
+        assert_eq!(parse_rust_log_level(Some("error")), LevelFilter::ERROR);
+        assert_eq!(parse_rust_log_level(Some("off")), LevelFilter::OFF);
+        assert_eq!(parse_rust_log_level(Some("invalid")), LevelFilter::INFO);
+    }
+
+    #[test]
+    fn append_log_line_creates_dir_and_appends_lines() {
+        let temp_root = TempDirGuard::new("append_log_line");
+        let logs_dir = temp_root.path.join("logs");
+
+        append_log_line(&logs_dir, "first line");
+        append_log_line(&logs_dir, "second line");
+
+        let content = fs::read_to_string(logs_dir.join("jx2-client.log"))
+            .expect("read appended jx2-client.log");
+        let lines: Vec<_> = content.lines().collect();
+        assert_eq!(lines, vec!["first line", "second line"]);
     }
 }

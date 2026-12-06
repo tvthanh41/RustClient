@@ -76,3 +76,25 @@ fn open_legacy_sprite_source_matches_mixed_case_paks() {
         "expected None when no legacy PAKs are present"
     );
 }
+
+#[test]
+fn jx2_client_binary_rejects_unknown_cli_flag_cleanly() {
+    let temp = TempDirGuard::new("unknown_cli_flag");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_jx2-client"))
+        .current_dir(temp.path())
+        .env("JX2_CLIENT_DIR", temp.path())
+        .arg("--invalid-flag")
+        .output()
+        .expect("run jx2-client with invalid flag");
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("jx2-client"),
+        "expected stderr to mention jx2-client, got: {stderr}"
+    );
+    assert!(
+        !temp.path().join("logs").exists(),
+        "expected logs directory not to be created on CLI parse failure"
+    );
+}
