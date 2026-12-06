@@ -337,6 +337,8 @@ struct WorldItems {
     world_map_hotspots: Vec<crate::world_map::WorldMapHotspot>,
     pub(crate) player_menu: Option<player_interact::PlayerSocialMenuState>,
     shortcuts: ShortcutRuntime,
+    shortcuts_modified: bool,
+    initial_shortcut_bytes: Option<Vec<u8>>,
     last_automation_outcome: Option<AutomationOutcome>,
 }
 
@@ -1300,6 +1302,7 @@ pub struct ScreenHost {
     settings: Option<Box<dyn SettingsSink>>,
     pak_source: Option<Rc<RefCell<PakSpriteSource>>>,
     legacy_f5_assets: Option<LegacyF5Assets>,
+    shortcut_ini_path: Option<PathBuf>,
     exit_requested: bool,
 }
 
@@ -1321,6 +1324,7 @@ impl ScreenHost {
             settings: None,
             pak_source: None,
             legacy_f5_assets: None,
+            shortcut_ini_path: None,
             exit_requested: false,
         }
     }
@@ -1418,6 +1422,22 @@ impl ScreenHost {
     }
 
     pub fn disconnect_active_sessions(&mut self) {
+        if let (Some(path), Some(world)) = (self.shortcut_ini_path.as_deref(), self.world.as_ref())
+        {
+            let changed = world.shortcuts_modified
+                || world.initial_shortcut_bytes.as_deref().is_some_and(|init| {
+                    world.shortcuts.export_script_auto_ini_bytes().as_slice() != init
+                });
+            if changed || path.exists() {
+                if let Err(err) = self.save_shortcut_ini() {
+                    tracing::warn!(
+                        error = %err,
+                        path = %path.display(),
+                        "failed to save shortcut INI on disconnect"
+                    );
+                }
+            }
+        }
         self.game_transport.disconnect();
         if let Some(world) = self.world.as_mut() {
             world.guild_ui.initial_sync_sent = false;
@@ -1465,7 +1485,32 @@ impl ScreenHost {
         let camera = IsometricCamera::new(w.max(1) as u32, h.max(1) as u32);
         let controller = ItemScreenController::new(ROOM_BAG);
         let router = CombatInputRouter::new(ShortcutProfile::new());
-        let shortcuts = init_world_shortcuts(vfs);
+        let mut shortcuts = init_world_shortcuts(vfs);
+        if let Some(path) = self.shortcut_ini_path.as_deref() {
+            match std::fs::read(path) {
+                Ok(raw_bytes) => {
+                    if let Err(err) = shortcuts.apply_script_auto_ini_bytes(&raw_bytes) {
+                        tracing::warn!(
+                            error = %err,
+                            path = %path.display(),
+                            "failed to apply shortcut INI overrides"
+                        );
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => {
+                    tracing::warn!(
+                        error = %err,
+                        path = %path.display(),
+                        "failed to read shortcut INI"
+                    );
+                }
+            }
+        }
+        let initial_shortcut_bytes = self
+            .shortcut_ini_path
+            .is_some()
+            .then(|| shortcuts.export_script_auto_ini_bytes());
         let protect_ui = item_protection::F4ProtectionUiState::for_session(
             &session,
             skill_screen::local_player_dw_id(&session),
@@ -1493,6 +1538,8 @@ impl ScreenHost {
             world_map_hotspots,
             player_menu: None,
             shortcuts,
+            shortcuts_modified: false,
+            initial_shortcut_bytes,
             last_automation_outcome: None,
         });
         Ok(())
@@ -1510,17 +1557,67 @@ impl ScreenHost {
             .map(|world| &world.session.sim.overhead_options)
     }
 
-    pub fn apply_shortcut_ini(&mut self, ini_text: &str) -> Result<bool, ScriptError> {
+    pub fn set_shortcut_ini_path(&mut self, path: PathBuf) {
+        self.shortcut_ini_path = Some(path);
+    }
+
+    pub fn apply_shortcut_ini_bytes(&mut self, raw_bytes: &[u8]) -> Result<bool, ScriptError> {
         let Some(world) = self.world.as_mut() else {
             return Ok(false);
         };
-        world.shortcuts.apply_script_auto_ini(ini_text)
+        let applied = world.shortcuts.apply_script_auto_ini_bytes(raw_bytes)?;
+        if applied {
+            world.shortcuts_modified = true;
+        }
+        Ok(applied)
+    }
+
+    pub fn apply_shortcut_ini(&mut self, ini_text: &str) -> Result<bool, ScriptError> {
+        self.apply_shortcut_ini_bytes(ini_text.as_bytes())
     }
 
     pub fn export_shortcut_ini(&self) -> Option<String> {
         self.world
             .as_ref()
             .map(|world| world.shortcuts.export_script_auto_ini())
+    }
+
+    pub fn export_shortcut_ini_bytes(&self) -> Option<Vec<u8>> {
+        self.world
+            .as_ref()
+            .map(|world| world.shortcuts.export_script_auto_ini_bytes())
+    }
+
+    /// Persist `[ScriptAuto]` atomically (`.tmp` + rename), preserving non-`[ScriptAuto]` sections verbatim.
+    pub fn save_shortcut_ini(&self) -> std::io::Result<bool> {
+        let Some(path) = self.shortcut_ini_path.as_deref() else {
+            return Ok(false);
+        };
+        let Some(script_auto_bytes) = self.export_shortcut_ini_bytes() else {
+            return Ok(false);
+        };
+        let payload = match std::fs::read(path) {
+            Ok(existing) => merge_script_auto_section(&existing, &script_auto_bytes),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => script_auto_bytes,
+            Err(err) => return Err(err),
+        };
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)?;
+            }
+        }
+        let mut tmp_os = path.as_os_str().to_os_string();
+        tmp_os.push(".tmp");
+        let tmp_path = PathBuf::from(tmp_os);
+        if let Err(err) = std::fs::write(&tmp_path, &payload) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(err);
+        }
+        if let Err(err) = std::fs::rename(&tmp_path, path) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(err);
+        }
+        Ok(true)
     }
 
     pub fn request_trade_with_target(&mut self, target_dw_id: u32) -> Result<(), TradeError> {
@@ -8583,6 +8680,75 @@ fn sync_npc_dialog_panels_inner(
         input_view.as_ref(),
         |hash| sprite_exists_in_pak(pak_source, hash),
     );
+}
+
+fn merge_script_auto_section(existing: &[u8], script_auto_bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(existing.len() + script_auto_bytes.len());
+    let mut in_script_auto = false;
+    let mut replaced = false;
+
+    for raw_line in existing.split_inclusive(|&b| b == b'\n') {
+        if let Some(sec_name) = parse_ini_section_header(raw_line) {
+            if sec_name.eq_ignore_ascii_case(b"ScriptAuto") {
+                in_script_auto = true;
+                if !replaced {
+                    out.extend_from_slice(script_auto_bytes);
+                    replaced = true;
+                }
+                continue;
+            }
+            if in_script_auto {
+                in_script_auto = false;
+                if !out.is_empty() && !out.ends_with(b"\n\n") && !out.ends_with(b"\r\n\r\n") {
+                    out.push(b'\n');
+                }
+            }
+            out.extend_from_slice(raw_line);
+        } else if !in_script_auto {
+            out.extend_from_slice(raw_line);
+        }
+    }
+
+    if !replaced {
+        if !out.is_empty() {
+            if !out.ends_with(b"\n") {
+                out.push(b'\n');
+            }
+            if !out.ends_with(b"\n\n") && !out.ends_with(b"\r\n\r\n") {
+                out.push(b'\n');
+            }
+        }
+        out.extend_from_slice(script_auto_bytes);
+    }
+
+    out
+}
+
+fn parse_ini_section_header(line: &[u8]) -> Option<&[u8]> {
+    let mut trimmed = trim_ascii_bytes(line);
+    while let Some(rest) = trimmed.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        trimmed = trim_ascii_bytes(rest);
+    }
+    let inner = trimmed.strip_prefix(b"[")?.strip_suffix(b"]")?;
+    Some(trim_ascii_bytes(inner))
+}
+
+fn trim_ascii_bytes(mut bytes: &[u8]) -> &[u8] {
+    while let Some((&first, rest)) = bytes.split_first() {
+        if first.is_ascii_whitespace() {
+            bytes = rest;
+        } else {
+            break;
+        }
+    }
+    while let Some((&last, rest)) = bytes.split_last() {
+        if last.is_ascii_whitespace() {
+            bytes = rest;
+        } else {
+            break;
+        }
+    }
+    bytes
 }
 
 #[cfg(test)]

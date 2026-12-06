@@ -521,3 +521,141 @@ fn apply_and_export_shortcut_ini_round_trip_f12_rebind() {
     assert_eq!(open_b.opened, Some(F4_INVENTORY_HASH));
     assert!(screen_hashes(&host_b).contains(&F4_INVENTORY_HASH));
 }
+
+struct TempDirGuard {
+    path: std::path::PathBuf,
+}
+
+impl TempDirGuard {
+    fn new(prefix: &str) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("{prefix}_{}_{}", std::process::id(), id));
+        std::fs::create_dir_all(&dir).expect("create temp test dir");
+        Self { path: dir }
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+#[test]
+fn attach_world_items_loads_raw_tcvn3_shortcut_ini_path_and_preserves_other_sections_on_save() {
+    let vfs = item_vfs();
+    let metrics = FixedMetrics { per_char: 8 };
+    let temp = TempDirGuard::new("jx2_shortcut_ini_seam");
+    let ini_path = temp.path.join("UiConfig.ini");
+
+    let initial_bytes: &[u8] = b"[Main]\nKeep=1\n\n[ScriptAuto]\nVersion=5\n0=AddCommand(\"F12\", \"\", \"Open([[items]])\")\n1=AddCommand(\"\", \"Gi\xF3p \xAE\xEC\", \"Open([[help]])\")\n\n[Player]\nRawLabel=T\xE6\xA9\n";
+    std::fs::write(&ini_path, initial_bytes).expect("write temp UiConfig.ini");
+
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+    let session = GameSession::new(sim);
+    let shell = DawnUiShell::new(
+        LayoutLoader::from_docs(world_item_layouts()),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    let mut host = ScreenHost::new(VIEWPORT, shell);
+    host.set_shortcut_ini_path(ini_path.clone());
+    host.attach_world_items(session, &vfs, None)
+        .expect("attach_world_items should succeed");
+
+    let open = press_key(&mut host, KeyCode::F12, 10, &metrics);
+    assert!(open.consumed);
+    assert_eq!(open.opened, Some(F4_INVENTORY_HASH));
+    assert!(screen_hashes(&host).contains(&F4_INVENTORY_HASH));
+
+    assert!(host
+        .save_shortcut_ini()
+        .expect("save_shortcut_ini must succeed"));
+
+    let mut tmp_os = ini_path.as_os_str().to_os_string();
+    tmp_os.push(".tmp");
+    assert!(
+        !std::path::Path::new(&tmp_os).exists(),
+        "atomic save must not leave .tmp file behind"
+    );
+
+    let saved = std::fs::read(&ini_path).expect("read saved UiConfig.ini");
+    assert!(
+        saved.windows(13).any(|w| w == b"[Main]\nKeep=1"),
+        "non-[ScriptAuto] [Main] section must be preserved verbatim"
+    );
+    assert!(
+        saved
+            .windows(b"[Player]\nRawLabel=T\xE6\xA9".len())
+            .any(|w| w == b"[Player]\nRawLabel=T\xE6\xA9"),
+        "non-UTF-8 bytes in trailing [Player] section must be preserved verbatim"
+    );
+    assert!(
+        saved
+            .windows(b"Gi\xF3p \xAE\xEC".len())
+            .any(|w| w == b"Gi\xF3p \xAE\xEC"),
+        "raw TCVN3 bytes inside [ScriptAuto] must round-trip without UTF-8 doubling"
+    );
+    assert!(
+        saved
+            .windows(b"[ScriptAuto]".len())
+            .any(|w| w == b"[ScriptAuto]")
+            && saved.windows(b"F12".len()).any(|w| w == b"F12")
+            && saved
+                .windows(b"Open([[items]])".len())
+                .any(|w| w == b"Open([[items]])")
+    );
+}
+
+#[test]
+fn disconnect_active_sessions_saves_only_when_existing_or_modified() {
+    let vfs = item_vfs();
+    let temp = TempDirGuard::new("jx2_shortcut_disconnect");
+    let nested_dir = temp.path.join("UserData");
+    let unmodified_path = nested_dir.join("shortcuts.ini");
+
+    // When shortcut_ini_path points to a non-existent file and nothing was modified,
+    // disconnect_active_sessions must not create an empty/default file.
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+    let session = GameSession::new(sim);
+    let shell = DawnUiShell::new(
+        LayoutLoader::from_docs(world_item_layouts()),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    let mut host_unmodified = ScreenHost::new(VIEWPORT, shell);
+    host_unmodified.set_shortcut_ini_path(unmodified_path.clone());
+    host_unmodified
+        .attach_world_items(session, &vfs, None)
+        .expect("attach_world_items");
+    host_unmodified.disconnect_active_sessions();
+    assert!(
+        !unmodified_path.exists(),
+        "unmodified host should not create shortcuts.ini on disconnect"
+    );
+
+    // When shortcuts are explicitly modified, disconnect_active_sessions creates parent dirs and saves.
+    let sim2 = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+    let session2 = GameSession::new(sim2);
+    let shell2 = DawnUiShell::new(
+        LayoutLoader::from_docs(world_item_layouts()),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    let mut host_modified = ScreenHost::new(VIEWPORT, shell2);
+    host_modified.set_shortcut_ini_path(unmodified_path.clone());
+    host_modified
+        .attach_world_items(session2, &vfs, None)
+        .expect("attach_world_items");
+    assert!(host_modified
+        .apply_shortcut_ini_bytes(
+            b"[ScriptAuto]\nVersion=5\n0=AddCommand(\"F12\", \"\", \"Open([[items]])\")\n"
+        )
+        .expect("apply_shortcut_ini_bytes"));
+    host_modified.disconnect_active_sessions();
+    let saved =
+        std::fs::read(&unmodified_path).expect("modified shortcuts must save on disconnect");
+    assert!(saved.windows(b"F12".len()).any(|w| w == b"F12"));
+}

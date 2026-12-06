@@ -204,6 +204,8 @@ impl ScreenApp {
         let audio = AudioEngine::new(Arc::clone(&audio_vfs))
             .or_else(|_| AudioEngine::mock(Arc::clone(&audio_vfs)))?
             .with_config_root(&config_root)?;
+        let shortcut_ini_path = config_root.join("UserData").join("shortcuts.ini");
+        host.set_shortcut_ini_path(shortcut_ini_path);
         let win_ref = Rc::clone(window);
         host.set_settings_sink(Box::new(LiveSettingsSink::new(
             config,
