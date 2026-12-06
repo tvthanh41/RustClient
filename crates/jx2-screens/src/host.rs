@@ -65,7 +65,7 @@ use jx2_protocol::bishop::BishopEnterGameInfo;
 use jx2_protocol::ProtocolDispatcher;
 use jx2_render::{IsometricCamera, WorldMpsCoord};
 use jx2_script::{ScriptError, ScriptHostCommand, ShortcutRuntime};
-use jx2_social::{ChatSendError, ChatTabFilter};
+use jx2_social::{ChatSendError, ChatSendRequest, ChatTabFilter};
 use jx2_text::{
     font::{AsfAlphaMode, AsfFont, FontSet},
     TextError,
@@ -963,6 +963,17 @@ fn apply_chat_cycle(
         }
     }
     true
+}
+
+fn decode_shortcut_phrase(raw: &str) -> std::borrow::Cow<'_, str> {
+    if raw.is_ascii()
+        || !raw.chars().all(|ch| (ch as u32) <= 0xFF)
+        || raw.chars().all(|ch| jx2_text::char_to_tcvn3(ch).is_some())
+    {
+        return std::borrow::Cow::Borrowed(raw);
+    }
+    let raw_bytes: Vec<u8> = raw.chars().map(|ch| ch as u8).collect();
+    std::borrow::Cow::Owned(jx2_text::tcvn3_to_utf8(&raw_bytes).into_owned())
 }
 
 fn submit_chat_text(
@@ -5980,7 +5991,42 @@ impl ScreenHost {
                     tracing::debug!("SwitchPrivateMsgMode() no-op");
                 }
                 ScriptHostCommand::SayPhrase(idx) => {
-                    tracing::debug!(idx, "SayPhrase() no-op");
+                    let is_connected = self.game_transport.is_connected();
+                    if let Some(world) = self.world.as_mut() {
+                        if let Some(text) = world
+                            .shortcuts
+                            .registry()
+                            .phrase(usize::from(idx))
+                            .map(decode_shortcut_phrase)
+                            .filter(|s| !s.trim().is_empty())
+                            .map(std::borrow::Cow::into_owned)
+                        {
+                            let send_result = if !is_connected {
+                                Err(ChatSendError::Disconnected)
+                            } else {
+                                let chat_view = world.session.chat_view();
+                                world
+                                    .chat_ui
+                                    .resolved_channel(&chat_view)
+                                    .map(|c| c.channel_id)
+                                    .ok_or(ChatSendError::ChannelNotSubscribed)
+                                    .and_then(|channel_id| {
+                                        world.session.request_chat_send(
+                                            &ChatSendRequest::Channel { channel_id, text },
+                                            now_ms,
+                                        )
+                                    })
+                            };
+                            match send_result {
+                                Ok(()) => world.chat_ui.status_banner = None,
+                                Err(err) => {
+                                    world.chat_ui.status_banner =
+                                        Some(chat::ChatUiState::format_error(err));
+                                }
+                            }
+                            result.redraw = true;
+                        }
+                    }
                 }
                 ScriptHostCommand::SayEmote {
                     target,

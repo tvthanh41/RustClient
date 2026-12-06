@@ -370,6 +370,16 @@ impl ApplicationHandler for ScreenApp {
                 }
                 let now_ms = elapsed_ms(active.started_at);
                 active.host.tick(now_ms);
+                if let Some(outcome) = active.host.take_last_automation_outcome() {
+                    tracing::debug!(
+                        used_potion = ?outcome.used_potion_item_id,
+                        selected_target = ?outcome.selected_target_dw_id,
+                        "automation QoL tick outcome"
+                    );
+                    if outcome.selected_target_dw_id.is_some() {
+                        active.window.borrow().request_redraw();
+                    }
+                }
                 let metrics = FontMetrics::new(&active.fonts);
                 let draw_list = active.host.draw_list(now_ms, &metrics);
                 if let Err(err) = active.sync_sprite_atlas(&draw_list) {

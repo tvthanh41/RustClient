@@ -25,10 +25,12 @@ use jx2_screens::host::{
 };
 use jx2_social::{PartyRoleState, GM_CHANNEL_ID};
 use jx2_ui::render::FontMetrics;
-use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
+use jx2_ui::widgets::{FixedMetrics, MemoryClipboard, TextMetrics};
 use jx2_ui::{DawnUiShell, LayoutLoader, ShellResult};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{NpcKind, RegionCoord, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+use winit::event::ElementState;
+use winit::keyboard::{KeyCode as WinitKeyCode, PhysicalKey};
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 const VIEWPORT: (u32, u32) = (1024, 768);
@@ -884,5 +886,169 @@ fn offline_social_action_aliases_suppress_packets_and_set_disconnected_banners()
     assert!(
         outbound.is_empty(),
         "offline `/trade PartnerHero` must emit 0 packets: {outbound:?}"
+    );
+}
+
+fn press_alt_digit(
+    host: &mut ScreenHost,
+    digit: WinitKeyCode,
+    now_ms: &mut u32,
+    metrics: &dyn TextMetrics,
+) -> ShellResult {
+    *now_ms += 10;
+    let _ = host.handle_keyboard_input(
+        PhysicalKey::Code(WinitKeyCode::AltLeft),
+        ElementState::Pressed,
+        false,
+        None,
+        *now_ms,
+        metrics,
+    );
+    *now_ms += 5;
+    let res = host.handle_keyboard_input(
+        PhysicalKey::Code(digit),
+        ElementState::Pressed,
+        false,
+        None,
+        *now_ms,
+        metrics,
+    );
+    *now_ms += 5;
+    let _ = host.handle_keyboard_input(
+        PhysicalKey::Code(digit),
+        ElementState::Released,
+        false,
+        None,
+        *now_ms,
+        metrics,
+    );
+    *now_ms += 5;
+    let _ = host.handle_keyboard_input(
+        PhysicalKey::Code(WinitKeyCode::AltLeft),
+        ElementState::Released,
+        false,
+        None,
+        *now_ms,
+        metrics,
+    );
+    res
+}
+
+#[test]
+fn alt_digit_say_phrase_dispatches_registered_phrase_and_skips_empty_slot() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping SayPhrase seam test: data dir not found");
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+
+    let ini_bytes: &[u8] = b"[ScriptAuto]\nVersion=5\n0=SetPhrase(0, \"Theo toi!\")\n1=SetPhrase(2, \"Gi\xF3p \xAE\xEC\")\n2=AddCommand(\"Alt + 1\", \"\", \"SayPhrase(0)\")\n3=AddCommand(\"Alt + 2\", \"\", \"SayPhrase(1)\")\n4=AddCommand(\"Alt + 3\", \"\", \"SayPhrase(2)\")\n";
+    assert!(
+        h.host
+            .apply_shortcut_ini_bytes(ini_bytes)
+            .expect("apply [ScriptAuto] phrases"),
+        "[ScriptAuto] with SayPhrase bindings must apply"
+    );
+
+    feed_world_s2c(
+        &mut h.host,
+        &ServerPacket::ChatChannel(S2cChatChannel::NotifyChannelId {
+            channel_name: "Nearby".to_owned(),
+            channel_id: 1,
+            cost: 0,
+            flag: 0,
+        }),
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    while h.c2s_rx.try_recv().is_ok() {}
+
+    // 1. Alt + 1 dispatches registered ASCII phrase to active Nearby channel (channel_id = 1).
+    let res_1 = press_alt_digit(&mut h.host, WinitKeyCode::Digit1, &mut h.now_ms, &metrics);
+    assert!(res_1.consumed, "Alt + 1 must be consumed by SayPhrase(0)");
+    assert!(
+        wait_for_c2s(&mut h.host, &h.c2s_rx, &mut h.now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::ExtendChat(C2sExtendChat::ChannelSay {
+                channel_id: 1,
+                message,
+                ..
+            }) if message == "Theo toi!"
+        ))
+        .is_some(),
+        "Alt + 1 must emit C2sExtendChat::ChannelSay with `Theo toi!` on channel_id=1"
+    );
+
+    // 2. Alt + 2 targets empty slot 1 -> no-op with 0 ExtendChat packets.
+    let res_2 = press_alt_digit(&mut h.host, WinitKeyCode::Digit2, &mut h.now_ms, &metrics);
+    assert!(res_2.consumed, "Alt + 2 binding must still be consumed");
+    assert_no_c2s_matching(
+        &mut h.host,
+        &h.c2s_rx,
+        &mut h.now_ms,
+        |pkt| matches!(pkt, ClientPacket::ExtendChat(_)),
+        "Alt + 2 on empty phrase slot 1 must emit 0 ExtendChat packets",
+    );
+
+    // 3. Alt + 3 transcodes raw TCVN3 phrase bytes to UTF-8 on active channel.
+    h.now_ms += 5_000;
+    let res_3 = press_alt_digit(&mut h.host, WinitKeyCode::Digit3, &mut h.now_ms, &metrics);
+    assert!(res_3.consumed, "Alt + 3 must be consumed by SayPhrase(2)");
+    assert!(
+        wait_for_c2s(&mut h.host, &h.c2s_rx, &mut h.now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::ExtendChat(C2sExtendChat::ChannelSay {
+                channel_id: 1,
+                message,
+                ..
+            }) if message == "Giúp đỡ"
+        ))
+        .is_some(),
+        "Alt + 3 must transcode TCVN3 phrase to UTF-8 `Giúp đỡ`"
+    );
+}
+
+#[test]
+fn offline_alt_digit_say_phrase_sets_disconnected_banner_and_emits_zero_packets() {
+    let vfs = item_vfs();
+    let mut host = world_host(&vfs);
+    let metrics = FixedMetrics { per_char: 8 };
+    let mut now_ms = 10u32;
+
+    // Open the modern chat panel (Enter opens and focuses chat input; Escape blurs it).
+    let open_chat = press_key(&mut host, KeyCode::Enter, now_ms, &metrics);
+    assert!(open_chat.consumed);
+    assert!(host.shell().has_focused_edit());
+    now_ms += 10;
+    let blur_chat = press_key(&mut host, KeyCode::Escape, now_ms, &metrics);
+    assert!(blur_chat.consumed);
+    assert!(!host.shell().has_focused_edit());
+    assert!(host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == CHAT_PANEL_HASH));
+
+    let ini = "[ScriptAuto]\nVersion=5\n0=SetPhrase(0, \"Theo toi!\")\n1=AddCommand(\"Alt + 1\", \"\", \"SayPhrase(0)\")\n";
+    assert!(
+        host.apply_shortcut_ini(ini)
+            .expect("apply [ScriptAuto] phrase"),
+        "[ScriptAuto] with SayPhrase binding must apply"
+    );
+
+    let res = press_alt_digit(&mut host, WinitKeyCode::Digit1, &mut now_ms, &metrics);
+    assert!(res.consumed, "Alt + 1 must be consumed");
+    assert!(res.redraw, "disconnected SayPhrase must request redraw");
+    let dl = host.draw_list(now_ms, &metrics);
+    assert!(
+        dl.texts()
+            .any(|t| t.text.as_ref() == "SEND FAILED: NOT CONNECTED"),
+        "offline SayPhrase must set disconnected chat status banner"
+    );
+    let outbound = host.world_session_mut().unwrap().drain_outbound_packets();
+    assert!(
+        outbound.is_empty(),
+        "offline SayPhrase must emit 0 packets: {outbound:?}"
     );
 }
