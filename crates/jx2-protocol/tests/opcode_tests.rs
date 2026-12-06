@@ -699,7 +699,7 @@ fn object_missile_frames_are_tracked_not_misdecoded() {
     assert_eq!(S2cOpcode::MissileSync.name(), "S2C_MissileSync");
     assert_eq!(S2cOpcode::ObjAddSync.name(), "S2C_ObjAddSync");
     assert_eq!(S2cOpcode::ObjSyncState.name(), "S2C_ObjSyncState");
-    assert_eq!(S2cOpcode::ObjSyncTrap.name(), "S2C_ObjSyncTrap");
+    assert_eq!(S2cOpcode::ObjSyncData.name(), "S2C_ObjSyncData");
     assert_eq!(S2cOpcode::ObjRemove.name(), "S2C_ObjRemove");
 
     assert_eq!(
@@ -718,7 +718,7 @@ fn object_missile_frames_are_tracked_not_misdecoded() {
         PacketLengthSpec::Fixed(6)
     );
     assert_eq!(
-        S2cOpcode::ObjSyncTrap.length_spec(),
+        S2cOpcode::ObjSyncData.length_spec(),
         PacketLengthSpec::VariableU32AtOffset1 {
             min_size: 33,
             max_size: 2048
@@ -760,37 +760,37 @@ fn object_missile_frames_are_tracked_not_misdecoded() {
         ServerPacket::MissileSync(_)
     ));
 
-    // 0x2c ObjAddSync (40B variable, u32 w_len = 39 at +0x01) -> RawUnknown
+    // 0x2c ObjAddSync (40B variable, u32 w_len = 39 at +0x01) -> ObjAddSync
     let mut obj_add = vec![0x2cu8; 40];
     obj_add[1..5].copy_from_slice(&39u32.to_le_bytes());
     assert!(matches!(
         dispatcher.decode_s2c(&obj_add).unwrap(),
-        ServerPacket::RawUnknown { opcode: 0x2c, .. }
+        ServerPacket::ObjAddSync(_)
     ));
 
-    // 0x2d ObjSyncState (6B) -> RawUnknown
+    // 0x2d ObjSyncState (6B) -> ObjSyncState
     let obj_state = vec![0x2du8; 6];
     assert!(matches!(
         dispatcher.decode_s2c(&obj_state).unwrap(),
-        ServerPacket::RawUnknown { opcode: 0x2d, .. }
+        ServerPacket::ObjSyncState(_)
     ));
 
-    // 0x2e ObjSyncTrap (40B variable, u32 w_len = 39 at +0x01) -> RawUnknown
-    let mut obj_trap = vec![0x2eu8; 40];
-    obj_trap[1..5].copy_from_slice(&39u32.to_le_bytes());
+    // 0x2e ObjSyncData (40B variable, u32 w_len = 39 at +0x01) -> ObjSyncData
+    let mut obj_data = vec![0x2eu8; 40];
+    obj_data[1..5].copy_from_slice(&39u32.to_le_bytes());
     assert!(matches!(
-        dispatcher.decode_s2c(&obj_trap).unwrap(),
-        ServerPacket::RawUnknown { opcode: 0x2e, .. }
+        dispatcher.decode_s2c(&obj_data).unwrap(),
+        ServerPacket::ObjSyncData(_)
     ));
 
-    // 0x2f ObjRemove (6B) -> RawUnknown
+    // 0x2f ObjRemove (6B) -> ObjRemove
     let obj_remove = vec![0x2fu8; 6];
     assert!(matches!(
         dispatcher.decode_s2c(&obj_remove).unwrap(),
-        ServerPacket::RawUnknown { opcode: 0x2f, .. }
+        ServerPacket::ObjRemove(_)
     ));
 
-    assert_eq!(dispatcher.stats().unknown_s2c_opcodes, 4);
+    assert_eq!(dispatcher.stats().unknown_s2c_opcodes, 0);
     assert_eq!(dispatcher.stats().error_count, 0);
 }
 

@@ -93,30 +93,30 @@ fn missile_dispatcher_checks_phase_size_and_wire_id() {
         })
     );
 
-    // Regression: 0x2c..=0x2f still return RawUnknown
+    // 0x2c..=0x2f dispatch to typed ground object packets
     let mut obj_add = vec![0x2cu8; 40];
     obj_add[1..5].copy_from_slice(&39u32.to_le_bytes());
     assert!(matches!(
         dispatcher.decode_s2c(&obj_add).unwrap(),
-        ServerPacket::RawUnknown { opcode: 0x2c, .. }
+        ServerPacket::ObjAddSync(_)
     ));
 
     let obj_state = vec![0x2du8; 6];
     assert!(matches!(
         dispatcher.decode_s2c(&obj_state).unwrap(),
-        ServerPacket::RawUnknown { opcode: 0x2d, .. }
+        ServerPacket::ObjSyncState(_)
     ));
 
-    let mut obj_trap = vec![0x2eu8; 40];
-    obj_trap[1..5].copy_from_slice(&39u32.to_le_bytes());
+    let mut obj_data = vec![0x2eu8; 40];
+    obj_data[1..5].copy_from_slice(&39u32.to_le_bytes());
     assert!(matches!(
-        dispatcher.decode_s2c(&obj_trap).unwrap(),
-        ServerPacket::RawUnknown { opcode: 0x2e, .. }
+        dispatcher.decode_s2c(&obj_data).unwrap(),
+        ServerPacket::ObjSyncData(_)
     ));
 
     let obj_remove = vec![0x2fu8; 6];
     assert!(matches!(
         dispatcher.decode_s2c(&obj_remove).unwrap(),
-        ServerPacket::RawUnknown { opcode: 0x2f, .. }
+        ServerPacket::ObjRemove(_)
     ));
 }

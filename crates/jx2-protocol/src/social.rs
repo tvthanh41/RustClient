@@ -835,6 +835,7 @@ pub struct C2sNotify {
 impl C2sNotify {
     pub const OPCODE: u8 = C2sOpcode::Notify as u8;
     pub const PACKET_SIZE: usize = 6;
+    pub const SUB_PICK_OBJ: u8 = 0x03;
     pub const SUB_LEARN_SKILL: u8 = 0x07;
     pub const SUB_CANCEL_GTASK: u8 = 0x33;
     pub const CANCEL_GTASK_FUNC_ID: u32 = 0x002a;
@@ -842,6 +843,13 @@ impl C2sNotify {
     #[inline]
     pub const fn new(sub_opcode: u8, param: u32) -> Self {
         Self { sub_opcode, param }
+    }
+
+    /// Requests picking up a ground `KObj` (`C2S 0x26` sub `0x03`, `0x005900ef..0x0059015b`).
+    #[must_use]
+    #[inline]
+    pub const fn pick_obj(obj_id: u32) -> Self {
+        Self::new(Self::SUB_PICK_OBJ, obj_id)
     }
 
     /// Requests learning or leveling up `skill_id` from the F5 skill tree (`0x0050aab0`, `SO2GameSvrD 0x006650ca`).
@@ -1013,6 +1021,13 @@ impl C2sNotifyEnvelope {
     #[inline]
     pub const fn big(sub_opcode: u8, param1: u32, param2: u32) -> Self {
         Self::Big(C2sNotifyBig::new(sub_opcode, param1, param2))
+    }
+
+    /// Builds a ground object pickup notification (`C2S 0x26` sub `0x03`).
+    #[must_use]
+    #[inline]
+    pub const fn pick_obj(obj_id: u32) -> Self {
+        Self::standard(C2sNotify::SUB_PICK_OBJ, obj_id)
     }
 
     #[inline]

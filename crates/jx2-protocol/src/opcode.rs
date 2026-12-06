@@ -545,12 +545,10 @@ pub enum S2cOpcode {
     PlayerShowChat = 0x28,
     NpcRemoveSync = 0x29,
     NpcDeathSync = 0x2a,
-    // TODO(FEAT-12-OBJECTS-MISSILES): Object and missile S2C opcodes (0x2b..=0x2f) verified from
-    // z_unpacked.exe g_nProtocolSize (VA 0x008F7638..0x008F7648); codecs deferred to FEAT-12.
     MissileSync = 0x2b,
     ObjAddSync = 0x2c,
     ObjSyncState = 0x2d,
-    ObjSyncTrap = 0x2e,
+    ObjSyncData = 0x2e,
     ObjRemove = 0x2f,
     ItemSync = 0x31,
     PlayerAttrSyncShort = 0x32,
@@ -640,14 +638,13 @@ impl S2cOpcode {
             // 0x29 framed as 9B in both z_unpacked.exe (VA 0x008F7630) and SO2GameSvrD (VA 0x006403fe).
             Self::NpcRemoveSync => PacketLengthSpec::Fixed(9),
             Self::NpcDeathSync => PacketLengthSpec::Fixed(9),
-            // TODO(FEAT-12-OBJECTS-MISSILES): Framing verified from z_unpacked.exe (VA 0x008F7638..0x008F7648).
             Self::MissileSync => PacketLengthSpec::Fixed(21),
             Self::ObjAddSync => PacketLengthSpec::VariableU32AtOffset1 {
                 min_size: 33,
                 max_size: 2048,
             },
             Self::ObjSyncState => PacketLengthSpec::Fixed(6),
-            Self::ObjSyncTrap => PacketLengthSpec::VariableU32AtOffset1 {
+            Self::ObjSyncData => PacketLengthSpec::VariableU32AtOffset1 {
                 min_size: 33,
                 max_size: 2048,
             },
@@ -792,7 +789,7 @@ impl S2cOpcode {
             Self::MissileSync => "S2C_MissileSync",
             Self::ObjAddSync => "S2C_ObjAddSync",
             Self::ObjSyncState => "S2C_ObjSyncState",
-            Self::ObjSyncTrap => "S2C_ObjSyncTrap",
+            Self::ObjSyncData => "S2C_ObjSyncData",
             Self::ObjRemove => "S2C_ObjRemove",
             Self::ItemSync => "S2C_ItemSync",
             Self::PlayerAttrSyncShort => "S2C_PlayerAttrSyncShort",
@@ -874,7 +871,7 @@ impl TryFrom<u8> for S2cOpcode {
             0x2b => Ok(Self::MissileSync),
             0x2c => Ok(Self::ObjAddSync),
             0x2d => Ok(Self::ObjSyncState),
-            0x2e => Ok(Self::ObjSyncTrap),
+            0x2e => Ok(Self::ObjSyncData),
             0x2f => Ok(Self::ObjRemove),
             0x31 => Ok(Self::ItemSync),
             0x32 => Ok(Self::PlayerAttrSyncShort),

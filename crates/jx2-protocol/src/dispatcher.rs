@@ -31,6 +31,7 @@ use crate::npc::{
     S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync,
     S2cNpcSyncWithoutPos, S2cNpcTagValueSync, S2cNpcTongSync, S2cSyncWorld,
 };
+use crate::obj::{S2cObjAddSync, S2cObjRemove, S2cObjSyncData, S2cObjSyncState};
 use crate::opcode::{validate_c2s_frame, validate_s2c_frame, C2sOpcode, S2cOpcode};
 use crate::player::{
     C2sPlayerAddProperty, S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerNormalSync,
@@ -117,6 +118,10 @@ pub enum ServerPacket {
     NpcTongSync(S2cNpcTongSync),
     MissileSync(S2cMissileSync),
     MissileRemove(S2cMissileRemove),
+    ObjAddSync(Box<S2cObjAddSync>),
+    ObjSyncState(S2cObjSyncState),
+    ObjSyncData(Box<S2cObjSyncData>),
+    ObjRemove(S2cObjRemove),
     CombatStatus(S2cCombatStatus),
     CombatFeedback(S2cCombatFeedback),
     SyncTaskValue(S2cSyncTaskValue),
@@ -186,6 +191,10 @@ impl ServerPacket {
             Self::NpcTongSync(p) => p.opcode(),
             Self::MissileSync(p) => p.opcode(),
             Self::MissileRemove(p) => p.opcode(),
+            Self::ObjAddSync(p) => p.opcode(),
+            Self::ObjSyncState(p) => p.opcode(),
+            Self::ObjSyncData(p) => p.opcode(),
+            Self::ObjRemove(p) => p.opcode(),
             Self::CombatStatus(p) => p.opcode(),
             Self::CombatFeedback(p) => p.opcode(),
             Self::SyncTaskValue(p) => p.opcode(),
@@ -264,6 +273,10 @@ impl EncodePacket for ServerPacket {
             Self::NpcTongSync(p) => p.encode(writer),
             Self::MissileSync(p) => p.encode(writer),
             Self::MissileRemove(p) => p.encode(writer),
+            Self::ObjAddSync(p) => p.encode(writer),
+            Self::ObjSyncState(p) => p.encode(writer),
+            Self::ObjSyncData(p) => p.encode(writer),
+            Self::ObjRemove(p) => p.encode(writer),
             Self::CombatStatus(p) => p.encode(writer),
             Self::CombatFeedback(p) => p.encode(writer),
             Self::SyncTaskValue(p) => p.encode(writer),
@@ -542,18 +555,17 @@ impl ProtocolDispatcher {
                 | S2cOpcode::CombatFeedbackPopup
                 | S2cOpcode::CombatFeedbackExp,
             ) => S2cCombatFeedback::decode(&mut reader).map(ServerPacket::CombatFeedback),
-            // TODO(FEAT-12-OBJECTS-MISSILES): Object parsers deferred to FEAT-12.
-            Ok(
-                S2cOpcode::ObjAddSync
-                | S2cOpcode::ObjSyncState
-                | S2cOpcode::ObjSyncTrap
-                | S2cOpcode::ObjRemove,
-            ) => {
-                self.stats.unknown_s2c_opcodes += 1;
-                Ok(ServerPacket::RawUnknown {
-                    opcode: opcode_byte,
-                    payload: Bytes::copy_from_slice(&raw[1..total_frame_len]),
-                })
+            Ok(S2cOpcode::ObjAddSync) => {
+                S2cObjAddSync::decode(&mut reader).map(|p| ServerPacket::ObjAddSync(Box::new(p)))
+            }
+            Ok(S2cOpcode::ObjSyncState) => {
+                S2cObjSyncState::decode(&mut reader).map(ServerPacket::ObjSyncState)
+            }
+            Ok(S2cOpcode::ObjSyncData) => {
+                S2cObjSyncData::decode(&mut reader).map(|p| ServerPacket::ObjSyncData(Box::new(p)))
+            }
+            Ok(S2cOpcode::ObjRemove) => {
+                S2cObjRemove::decode(&mut reader).map(ServerPacket::ObjRemove)
             }
             Ok(S2cOpcode::ItemSync) => {
                 S2cItemSync::decode(&mut reader).map(|p| ServerPacket::ItemSync(Box::new(p)))

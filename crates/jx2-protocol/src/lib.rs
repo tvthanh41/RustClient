@@ -15,6 +15,7 @@ pub mod error;
 pub mod game_login;
 pub mod item;
 pub mod npc;
+pub mod obj;
 pub mod opcode;
 pub mod player;
 pub mod quest;
@@ -72,6 +73,7 @@ pub use npc::{
     S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync,
     S2cNpcSyncWithoutPos, S2cNpcTagValueSync, S2cNpcTongSync, S2cSyncWorld, WireAttackTarget,
 };
+pub use obj::{S2cObjAddSync, S2cObjRemove, S2cObjSyncData, S2cObjSyncPayload, S2cObjSyncState};
 pub use opcode::{
     inspect_c2s_frame_len, inspect_s2c_frame_len, validate_c2s_frame, validate_s2c_frame,
     C2sOpcode, PacketLengthSpec, S2cOpcode,
