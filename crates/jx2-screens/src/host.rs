@@ -1949,42 +1949,15 @@ impl ScreenHost {
                 is_repeat: false
             }
         );
-        if fresh_escape && !self.shell.has_focused_edit() {
-            if let Some(world) = self.world.as_mut() {
-                if self.shell.has_modal() {
-                    world.skill_ui.pending_drag = None;
-                } else if world.player_menu.take().is_some() {
-                    return ShellResult {
-                        consumed: true,
-                        redraw: true,
-                        ..ShellResult::default()
-                    };
-                } else if let Some(pending) = world.skill_ui.pending_drag.take() {
-                    if let Some(screen) = self
-                        .shell
-                        .screens_mut()
-                        .iter_mut()
-                        .find(|screen| screen.id == pending.screen_id)
-                    {
-                        screen.tree.cancel_drag_and_capture();
-                    }
-                    return ShellResult {
-                        consumed: true,
-                        redraw: true,
-                        ..ShellResult::default()
-                    };
-                } else if world.session.merchant_shop_view().is_open
-                    && world.shop_ui.mode != shop::ShopMode::Buy
-                {
-                    world.shop_ui.mode = shop::ShopMode::Buy;
-                    world.shop_ui.status_banner = None;
-                    return ShellResult {
-                        consumed: true,
-                        redraw: true,
-                        ..ShellResult::default()
-                    };
-                }
-            }
+        if fresh_escape
+            && !self.shell.has_focused_edit()
+            && self.dismiss_world_transient_escape_state()
+        {
+            return ShellResult {
+                consumed: true,
+                redraw: true,
+                ..ShellResult::default()
+            };
         }
         if matches!(
             event,
@@ -3004,7 +2977,7 @@ impl ScreenHost {
         let mut pending_toggle_stall_manage = false;
         let mut pending_chat_script_cmds: Vec<ScriptHostCommand> = Vec::new();
         self.handle_world_ui_scripts(&mut result, now_ms, &mut pending_toggle_stall_manage);
-        if let Some(world) = self.world.as_mut() {
+        if self.world.is_some() {
             if fresh_escape
                 && !protect_modal_was_open_with_preedit
                 && result.closed != Some(item_protection::F4_PROTECTION_MODAL_HASH)
@@ -3013,33 +2986,33 @@ impl ScreenHost {
                     .screens()
                     .last()
                     .is_some_and(|s| s.hash == item_protection::F4_PROTECTION_MODAL_HASH)
-                && item_protection::close_f4_protection_modal(
-                    &mut self.shell,
-                    &mut world.protect_ui,
-                )
+                && self.world.as_mut().is_some_and(|world| {
+                    item_protection::close_f4_protection_modal(
+                        &mut self.shell,
+                        &mut world.protect_ui,
+                    )
+                })
             {
                 result.closed = Some(item_protection::F4_PROTECTION_MODAL_HASH);
                 result.consumed = true;
                 result.redraw = true;
             }
-            if fresh_escape
-                && !get_string_was_open_with_preedit
-                && (result
+            if fresh_escape && !get_string_was_open_with_preedit {
+                let get_string_hash = result
                     .closed
-                    .is_some_and(npc_dialog_panel::is_get_string_hash)
-                    || self
-                        .shell
-                        .screens()
-                        .last()
-                        .is_some_and(|s| npc_dialog_panel::is_get_string_hash(s.hash)))
-            {
-                world.session.cancel_common_input_local();
-                world.last_common_input_prompt = None;
-                let _ =
-                    close_screen_by_hash(&mut self.shell, npc_dialog_panel::LEGACY_GET_STRING_HASH);
-                let _ = close_screen_by_hash(&mut self.shell, npc_dialog_panel::GET_STRING_HASH);
-                result.consumed = true;
-                result.redraw = true;
+                    .filter(|&h| npc_dialog_panel::is_get_string_hash(h))
+                    .or_else(|| {
+                        self.shell
+                            .screens()
+                            .last()
+                            .map(|s| s.hash)
+                            .filter(|&h| npc_dialog_panel::is_get_string_hash(h))
+                    });
+                if let Some(hash) = get_string_hash {
+                    self.reconcile_closed_world_screen(hash);
+                    result.consumed = true;
+                    result.redraw = true;
+                }
             }
             if fresh_escape
                 && (result.closed.is_some_and(|h| {
@@ -3048,26 +3021,13 @@ impl ScreenHost {
                 }) || (!result.consumed
                     && !self.shell.has_modal()
                     && !self.shell.has_focused_edit()
-                    && world.session.npc_dialog_view().is_some()))
+                    && self
+                        .world
+                        .as_ref()
+                        .is_some_and(|world| world.session.npc_dialog_view().is_some())))
             {
-                world.session.close_npc_dialog_local();
-                if close_screen_by_hash(&mut self.shell, npc_dialog_panel::LEGACY_NPC_MSG_SEL_HASH)
-                {
-                    result.closed = Some(npc_dialog_panel::LEGACY_NPC_MSG_SEL_HASH);
-                } else if close_screen_by_hash(&mut self.shell, npc_dialog_panel::NPC_MSG_SEL_HASH)
-                {
-                    result.closed = Some(npc_dialog_panel::NPC_MSG_SEL_HASH);
-                }
-                if close_screen_by_hash(
-                    &mut self.shell,
-                    npc_dialog_panel::LEGACY_NPC_TALK_INFO_HASH,
-                ) {
-                    result.closed = Some(npc_dialog_panel::LEGACY_NPC_TALK_INFO_HASH);
-                } else if close_screen_by_hash(
-                    &mut self.shell,
-                    npc_dialog_panel::NPC_TALK_INFO_HASH,
-                ) {
-                    result.closed = Some(npc_dialog_panel::NPC_TALK_INFO_HASH);
+                if let Some(closed) = self.dismiss_npc_dialog_escape_state() {
+                    result.closed = Some(closed);
                 }
                 result.consumed = true;
                 result.redraw = true;
@@ -3079,7 +3039,10 @@ impl ScreenHost {
                     .screens()
                     .last()
                     .is_some_and(|s| npc_dialog_panel::is_get_string_hash(s.hash))
-                && submit_get_string_input(&mut self.shell, world)
+                && self
+                    .world
+                    .as_mut()
+                    .is_some_and(|world| submit_get_string_input(&mut self.shell, world))
             {
                 result.consumed = true;
                 result.redraw = true;
@@ -3110,9 +3073,10 @@ impl ScreenHost {
                 }
             }
             if result.closed == Some(crate::world_map::LEGACY_REGIONAL_MAP_HASH) {
-                world.world_map.set_open(false);
-                sync_legacy_minimap_visibility(&mut self.shell);
+                self.reconcile_closed_world_screen(crate::world_map::LEGACY_REGIONAL_MAP_HASH);
             }
+        }
+        if let Some(world) = self.world.as_mut() {
             if !had_modal && chat_edit_was_focused && !chat_edit_was_composing {
                 if is_fresh_enter {
                     if let Some((screen_idx, edit_id)) = find_chat_edit(&self.shell) {
@@ -5485,15 +5449,114 @@ impl ScreenHost {
         self.sync_options_widgets();
     }
 
+    fn dismiss_world_transient_escape_state(&mut self) -> bool {
+        let Some(world) = self.world.as_mut() else {
+            return false;
+        };
+        if self.shell.has_modal() {
+            world.skill_ui.pending_drag = None;
+            return false;
+        }
+        if world.player_menu.take().is_some() {
+            return true;
+        }
+        if let Some(pending) = world.skill_ui.pending_drag.take() {
+            if let Some(screen) = self
+                .shell
+                .screens_mut()
+                .iter_mut()
+                .find(|screen| screen.id == pending.screen_id)
+            {
+                screen.tree.cancel_drag_and_capture();
+            }
+            return true;
+        }
+        if world.session.merchant_shop_view().is_open && world.shop_ui.mode != shop::ShopMode::Buy {
+            world.shop_ui.mode = shop::ShopMode::Buy;
+            world.shop_ui.status_banner = None;
+            return true;
+        }
+        false
+    }
+
+    fn dismiss_npc_dialog_escape_state(&mut self) -> Option<u32> {
+        let world = self.world.as_mut()?;
+        world.session.close_npc_dialog_local();
+        let mut closed = None;
+        if close_screen_by_hash(&mut self.shell, npc_dialog_panel::LEGACY_NPC_MSG_SEL_HASH) {
+            closed = Some(npc_dialog_panel::LEGACY_NPC_MSG_SEL_HASH);
+        } else if close_screen_by_hash(&mut self.shell, npc_dialog_panel::NPC_MSG_SEL_HASH) {
+            closed = Some(npc_dialog_panel::NPC_MSG_SEL_HASH);
+        }
+        if close_screen_by_hash(&mut self.shell, npc_dialog_panel::LEGACY_NPC_TALK_INFO_HASH) {
+            closed = Some(npc_dialog_panel::LEGACY_NPC_TALK_INFO_HASH);
+        } else if close_screen_by_hash(&mut self.shell, npc_dialog_panel::NPC_TALK_INFO_HASH) {
+            closed = Some(npc_dialog_panel::NPC_TALK_INFO_HASH);
+        }
+        closed
+    }
+
+    fn reconcile_closed_world_screen(&mut self, closed_hash: u32) {
+        if self.world.is_none() {
+            return;
+        }
+        if closed_hash == item_protection::F4_PROTECTION_MODAL_HASH {
+            if let Some(world) = self.world.as_mut() {
+                let _ = item_protection::close_f4_protection_modal(
+                    &mut self.shell,
+                    &mut world.protect_ui,
+                );
+            }
+        } else if npc_dialog_panel::is_get_string_hash(closed_hash) {
+            if let Some(world) = self.world.as_mut() {
+                world.session.cancel_common_input_local();
+                world.last_common_input_prompt = None;
+            }
+            let _ = close_screen_by_hash(&mut self.shell, npc_dialog_panel::LEGACY_GET_STRING_HASH);
+            let _ = close_screen_by_hash(&mut self.shell, npc_dialog_panel::GET_STRING_HASH);
+        } else if npc_dialog_panel::is_npc_msg_sel_hash(closed_hash)
+            || npc_dialog_panel::is_npc_talk_info_hash(closed_hash)
+        {
+            let _ = self.dismiss_npc_dialog_escape_state();
+        } else if closed_hash == LEGACY_F4_INVENTORY_HASH {
+            let _ = close_screen_by_hash(&mut self.shell, LEGACY_F4_EXT_BAG_HASH);
+        } else if skill_screen::is_f5_skills_hash(closed_hash) {
+            let _ = close_screen_by_hash(&mut self.shell, skill_screen::F5_INFO_HASH);
+            if let Some(world) = self.world.as_mut() {
+                world.skill_ui.info_target = None;
+                world.skill_ui.scroll_offset = 0;
+            }
+        } else if closed_hash == crate::world_map::LEGACY_REGIONAL_MAP_HASH {
+            if let Some(world) = self.world.as_mut() {
+                world.world_map.set_open(false);
+            }
+            sync_legacy_minimap_visibility(&mut self.shell);
+        }
+    }
+
     fn trigger_system_escape(&mut self, result: &mut ShellResult, include_shell_smart_esc: bool) {
         if include_shell_smart_esc {
+            if !self.shell.has_focused_edit() && self.dismiss_world_transient_escape_state() {
+                result.consumed = true;
+                result.redraw = true;
+                return;
+            }
             if let Some(hash) = self.shell.smart_esc() {
                 result.closed = Some(hash);
-                if hash == crate::world_map::LEGACY_REGIONAL_MAP_HASH {
-                    if let Some(world) = self.world.as_mut() {
-                        world.world_map.set_open(false);
-                    }
-                    sync_legacy_minimap_visibility(&mut self.shell);
+                self.reconcile_closed_world_screen(hash);
+                result.consumed = true;
+                result.redraw = true;
+                return;
+            }
+            if !self.shell.has_modal()
+                && !self.shell.has_focused_edit()
+                && self
+                    .world
+                    .as_ref()
+                    .is_some_and(|world| world.session.npc_dialog_view().is_some())
+            {
+                if let Some(closed) = self.dismiss_npc_dialog_escape_state() {
+                    result.closed = Some(closed);
                 }
                 result.consumed = true;
                 result.redraw = true;
@@ -5511,11 +5574,8 @@ impl ScreenHost {
                 {
                     let closed = self.shell.close(id);
                     result.closed = closed;
-                    if closed == Some(crate::world_map::LEGACY_REGIONAL_MAP_HASH) {
-                        if let Some(world) = self.world.as_mut() {
-                            world.world_map.set_open(false);
-                        }
-                        sync_legacy_minimap_visibility(&mut self.shell);
+                    if let Some(hash) = closed {
+                        self.reconcile_closed_world_screen(hash);
                     }
                     result.consumed = true;
                     result.redraw = true;

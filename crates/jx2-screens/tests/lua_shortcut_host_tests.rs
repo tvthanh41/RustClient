@@ -7,15 +7,20 @@ use jx2_app::GameSession;
 use jx2_nav::{MapRegionRect, ObstacleGrid, WorldPathGraph};
 use jx2_protocol::npc::S2cSyncWorld;
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
-use jx2_protocol::{ProtocolDispatcher, ServerPacket};
-use jx2_screens::host::{world_item_layouts, ScreenHost};
+use jx2_protocol::{ProtocolDispatcher, S2cPlayerShowChat, ServerPacket};
+use jx2_render::{IsometricCamera, WorldMpsCoord};
+use jx2_screens::host::{world_item_layouts, ScreenHost, PLAYER_SOCIAL_MENU_DRAW_TAG};
+use jx2_screens::npc_dialog_panel::NPC_MSG_SEL_HASH;
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{
     parse_layout, DawnUiShell, DrawItem, LayoutDoc, LayoutLoader, ShellResult, WidgetId,
     F3_EQUIPMENT_HASH, F4_INVENTORY_HASH,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
-use jx2_world::{RegionCoord, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+use jx2_world::{NpcKind, RegionCoord, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+use winit::dpi::PhysicalPosition;
+use winit::event::{DeviceId, ElementState, MouseButton as WinitMouseButton, WindowEvent};
+use winit::keyboard::{KeyCode as WinitKeyCode, PhysicalKey};
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 const VIEWPORT: (u32, u32) = (1024, 768);
@@ -658,4 +663,219 @@ fn disconnect_active_sessions_saves_only_when_existing_or_modified() {
     let saved =
         std::fs::read(&unmodified_path).expect("modified shortcuts must save on disconnect");
     assert!(saved.windows(b"F12".len()).any(|w| w == b"F12"));
+}
+
+#[test]
+fn lua_open_system_dismisses_npc_dialog_and_player_menu_without_desync() {
+    let vfs = item_vfs();
+    let mut host = world_host(&vfs);
+    let metrics = FixedMetrics { per_char: 8 };
+
+    feed_s2c(
+        &mut host,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 100,
+            region_id: RegionCoord::new(0, 0).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    feed_s2c(
+        &mut host,
+        &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+            player_id: 1001,
+            sex: u8::from(RoleSex::Male),
+            figure: 1,
+            level: 40,
+            camp: 1,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 0,
+            stat_17: 0,
+            stat_19: 0,
+            stat_1b: 0,
+            stat_1d: 0,
+            field_1f: 100,
+            life: 100,
+            field_27: 0,
+            mana: 0,
+            field_2f: 0,
+            attr_11_raw: 0,
+            field_33: 0,
+            map_x: 128,
+            map_y: 128,
+            state_flags: 0x0001,
+            bag_silver: 0,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "Player1001".to_owned(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        })),
+    );
+
+    // Spawn a nearby remote player so Ctrl+RightClick opens `player_menu`.
+    {
+        let session = host.world_session_mut().expect("world session");
+        let local_key = session.sim.world.local_player.expect("local player");
+        let mut remote = session
+            .sim
+            .world
+            .get(local_key)
+            .expect("local entity")
+            .clone();
+        remote.dw_id = 2002;
+        remote.kind = NpcKind::Player;
+        remote.name = "RemoteHero".to_owned();
+        remote.spatial.cell_x = remote.spatial.cell_x.saturating_add(2);
+        session
+            .sim
+            .world
+            .spawn_entity(remote)
+            .expect("spawn remote player");
+    }
+
+    let ini = "[ScriptAuto]\nVersion=5\n0=AddCommand(\"F10\", \"\", \"Open([[system]])\")\n";
+    assert!(host.apply_shortcut_ini(ini).expect("apply INI"));
+
+    // 1. Open an NPC `Say` dialog and press F10 (`Open([[system]])`).
+    feed_s2c(
+        &mut host,
+        &ServerPacket::PlayerShowChat(S2cPlayerShowChat {
+            msg_type: 1,
+            color: 0x0001_0001,
+            flag1: 0,
+            flag2: 2,
+            reserved: 0,
+            msg: "Greetings, hero!|Open Shop|Leave".to_owned(),
+        }),
+    );
+    host.tick(10);
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .npc_dialog_view()
+        .is_some());
+    assert!(screen_hashes(&host).contains(&NPC_MSG_SEL_HASH));
+
+    let f10_npc = press_key(&mut host, KeyCode::F10, 20, &metrics);
+    assert!(f10_npc.consumed);
+    assert_eq!(f10_npc.closed, Some(NPC_MSG_SEL_HASH));
+    assert_eq!(f10_npc.opened, None);
+    assert!(!screen_hashes(&host).contains(&NPC_MSG_SEL_HASH));
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .npc_dialog_view()
+        .is_none());
+    assert!(!screen_hashes(&host).contains(&SYSTEM_MENU_HASH));
+
+    // A subsequent tick must not re-open the NPC dialog (no shell/session desync).
+    host.tick(30);
+    assert!(!screen_hashes(&host).contains(&NPC_MSG_SEL_HASH));
+
+    // 2. Open `player_menu` via Ctrl+RightClick on the remote player, then press F10.
+    let (px, py) = {
+        let session = host.world_session_mut().expect("world session");
+        let mut camera = IsometricCamera::new(VIEWPORT.0, VIEWPORT.1);
+        let local_key = session.sim.world.local_player.expect("local player");
+        let local = session.sim.world.get(local_key).expect("local entity");
+        let local_pos = local.mps_pos();
+        camera.look_at(local_pos.x, local_pos.y, None);
+        camera.focus_z = local.map_z;
+        let remote_key = session
+            .sim
+            .world
+            .get_by_dw_id(2002)
+            .expect("remote player key");
+        let remote = session.sim.world.get(remote_key).expect("remote entity");
+        let pos = remote.mps_pos();
+        let screen = camera.world_to_screen(WorldMpsCoord::new(pos.x, pos.y, remote.map_z));
+        (f64::from(screen.x), f64::from(screen.y - 20.0))
+    };
+
+    let device_id = DeviceId::dummy();
+    let _ = host.handle_keyboard_input(
+        PhysicalKey::Code(WinitKeyCode::ControlLeft),
+        ElementState::Pressed,
+        false,
+        None,
+        40,
+        &metrics,
+    );
+    let _ = host.handle_window_event(
+        &WindowEvent::CursorMoved {
+            device_id,
+            position: PhysicalPosition::new(px, py),
+        },
+        41,
+        &metrics,
+    );
+    let right_click = host.handle_window_event(
+        &WindowEvent::MouseInput {
+            device_id,
+            state: ElementState::Pressed,
+            button: WinitMouseButton::Right,
+        },
+        42,
+        &metrics,
+    );
+    assert!(right_click.consumed);
+    let _ = host.handle_window_event(
+        &WindowEvent::MouseInput {
+            device_id,
+            state: ElementState::Released,
+            button: WinitMouseButton::Right,
+        },
+        43,
+        &metrics,
+    );
+    let _ = host.handle_keyboard_input(
+        PhysicalKey::Code(WinitKeyCode::ControlLeft),
+        ElementState::Released,
+        false,
+        None,
+        44,
+        &metrics,
+    );
+
+    let has_menu = |host: &ScreenHost, now_ms: u32| {
+        host.draw_list(now_ms, &metrics)
+            .texts()
+            .any(|t| t.widget == PLAYER_SOCIAL_MENU_DRAW_TAG)
+    };
+    assert!(
+        has_menu(&host, 50),
+        "Ctrl+RightClick on remote player must open player_menu"
+    );
+
+    let f10_menu = press_key(&mut host, KeyCode::F10, 60, &metrics);
+    assert!(f10_menu.consumed);
+    assert_eq!(f10_menu.opened, None);
+    assert!(
+        !has_menu(&host, 60),
+        "F10 Open([[system]]) must dismiss player_menu first"
+    );
+    assert!(!screen_hashes(&host).contains(&SYSTEM_MENU_HASH));
+
+    // 3. Subsequent F10 opens SYSTEM_MENU_HASH once transient state is cleared.
+    let f10_sys = press_key(&mut host, KeyCode::F10, 70, &metrics);
+    assert!(f10_sys.consumed);
+    assert_eq!(f10_sys.opened, Some(SYSTEM_MENU_HASH));
+    assert!(host.shell().has_modal());
+    assert!(screen_hashes(&host).contains(&SYSTEM_MENU_HASH));
 }
