@@ -830,6 +830,20 @@ impl GameSession {
         }
     }
 
+    fn is_auto_hp_potion(placed: &jx2_item::PlacedItem, catalog: &jx2_item::ItemCatalog) -> bool {
+        placed.location.room == ROOM_BAG
+            && placed.item.key.genre == 1
+            && placed.item.key.detail == 0
+            && placed
+                .item
+                .details
+                .as_ref()
+                .is_none_or(|d| (d.fields[0x04] & 0x80) == 0)
+            && catalog
+                .get(placed.item.key)
+                .is_some_and(jx2_item::ItemTemplate::restores_life)
+    }
+
     fn find_auto_hp_potion_item_id(&self) -> Option<u32> {
         let session = self.items.as_ref()?;
         if let Some(entry) = self.quickbar.get(
@@ -838,16 +852,11 @@ impl GameSession {
         ) {
             if entry.entry_type == 5 {
                 if let Ok(item_id) = u32::try_from(entry.entry_id) {
-                    if session.inventory.item(item_id).is_some_and(|placed| {
-                        placed.location.room == ROOM_BAG
-                            && placed.item.key.genre == 1
-                            && placed.item.key.detail == 0
-                            && placed
-                                .item
-                                .details
-                                .as_ref()
-                                .is_none_or(|d| (d.fields[0x04] & 0x80) == 0)
-                    }) {
+                    if session
+                        .inventory
+                        .item(item_id)
+                        .is_some_and(|placed| Self::is_auto_hp_potion(placed, &session.catalog))
+                    {
                         return Some(item_id);
                     }
                 }
@@ -857,15 +866,7 @@ impl GameSession {
         bag.cells
             .into_iter()
             .flatten()
-            .filter(|placed| {
-                placed.item.key.genre == 1
-                    && placed.item.key.detail == 0
-                    && placed
-                        .item
-                        .details
-                        .as_ref()
-                        .is_none_or(|d| (d.fields[0x04] & 0x80) == 0)
-            })
+            .filter(|placed| Self::is_auto_hp_potion(placed, &session.catalog))
             .min_by_key(|placed| (placed.location.y, placed.location.x, placed.item.id))
             .map(|placed| placed.item.id)
     }

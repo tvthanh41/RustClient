@@ -80,6 +80,7 @@ pub struct ItemTemplate {
     pearl_group_5c: Option<i32>,
     pearl_special_64: Option<u16>,
     pearl_type_60: Option<i32>,
+    restores_life: bool,
 }
 
 impl ItemTemplate {
@@ -171,6 +172,14 @@ impl ItemTemplate {
     #[must_use]
     pub fn pearl_type_60(&self) -> Option<i32> {
         self.pearl_type_60
+    }
+
+    /// True when a `(genre=1, detail=0)` consumable carries a life-restore attribute
+    /// in `usable.txt` cols `7, 9, 11, 13` (0-based).
+    /// See `docs/evidence/client-automation-and-pickup-seam.md` Addendum (2026-12-06).
+    #[must_use]
+    pub fn restores_life(&self) -> bool {
+        self.restores_life
     }
 }
 
@@ -341,6 +350,17 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
             _ => {}
         }
 
+        let restores_life = genre == 1
+            && detail == 0
+            && [7usize, 9, 11, 13].into_iter().any(|idx| {
+                cols.get(idx).is_some_and(|cell| {
+                    let attr = std::str::from_utf8(cell).unwrap_or("").trim();
+                    attr.eq_ignore_ascii_case("state_life_restore_per8f")
+                        || attr.eq_ignore_ascii_case("state_life_per_per8f")
+                        || attr.eq_ignore_ascii_case("imme_life_percent_add")
+                })
+            });
+
         templates.insert(
             key,
             ItemTemplate {
@@ -362,6 +382,7 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
                 pearl_group_5c,
                 pearl_special_64,
                 pearl_type_60,
+                restores_life,
             },
         );
     }

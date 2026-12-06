@@ -493,6 +493,66 @@ fn hp_potion_skips_disabled_quickbar_and_earlier_bag_items() {
 }
 
 #[test]
+fn auto_hp_skips_mp_potion_and_antidote_on_quickbar_and_bag() {
+    let mut session = setup_session();
+    set_local_life_and_stall(&mut session, 30, 0);
+
+    let mp_key = ItemKey {
+        genre: 1,
+        detail: 0,
+        particular: 7,
+    };
+    let antidote_key = ItemKey {
+        genre: 1,
+        detail: 0,
+        particular: 27,
+    };
+    let hp_key = ItemKey {
+        genre: 1,
+        detail: 0,
+        particular: 1,
+    };
+
+    // Place MP potion (1, 0, 7) on QuickBar (0, 0) + bag (0, 0) and antidote (1, 0, 27) at bag (1, 0).
+    add_bag_item(&mut session, 801, mp_key, 0, 0);
+    add_bag_item(&mut session, 802, antidote_key, 1, 0);
+    feed_s2c(
+        &mut session,
+        &ServerPacket::QuickBarSync(S2cQuickBarSync::new(pack_quickbar_slot(0, 0, 5, 0), 801)),
+    );
+    let _ = session.drain_outbound_packets();
+
+    {
+        let cfg = session.automation_config_mut();
+        cfg.enabled = true;
+        cfg.hp_threshold_pct = 50;
+        cfg.hp_quickbar_page = 0;
+        cfg.hp_quickbar_slot = 0;
+    }
+
+    // Without any life-restoring potion in bag, emits 0 packets.
+    session.advance_clock_ms(MIN_POTION_COOLDOWN_MS);
+    assert!(session.drain_outbound_packets().is_empty());
+    assert!(session.take_automation_outcome().is_empty());
+
+    // Add real HP potion (1, 0, 1) at bag (2, 0); QuickBar MP potion and bag MP/antidote are skipped.
+    add_bag_item(&mut session, 803, hp_key, 2, 0);
+    let _ = session.drain_outbound_packets();
+
+    session.advance_clock_ms(MIN_POTION_COOLDOWN_MS);
+    assert_eq!(
+        session.drain_outbound_packets(),
+        vec![ClientPacket::UseItem(
+            C2sUseItem::new(ROOM_BAG, 2, 0).expect("valid UseItem")
+        )]
+    );
+    assert_eq!(
+        session.take_automation_outcome().used_potion_item_id,
+        Some(803)
+    );
+}
+
+#[test]
 fn request_pick_nearest_obj_fails_closed_with_zero_packets() {
     let mut session = setup_session();
     session.automation_config_mut().enabled = true;

@@ -403,3 +403,51 @@ fn selected_profile_loads_all_29_t1_tables() {
     let lower_catalog = ItemCatalog::from_vfs(&lower_vfs).expect("load settings+settings_c");
     assert_eq!(lower_catalog.len(), 23_085);
 }
+
+#[test]
+fn usable_txt_classifies_hp_vs_mp_and_antidote_medicines() {
+    let client_root = std::path::Path::new(r"D:\Games\Volam\Client-2021-Offline-Original");
+    assert!(
+        client_root.exists(),
+        "real client folder missing: {}",
+        client_root.display()
+    );
+
+    let mut vfs = Vfs::new(client_root, FindFileMode::PakFirst);
+    vfs.load_package(client_root.join("data").join("update_c.pak"))
+        .expect("load update_c.pak");
+    vfs.load_package(client_root.join("data").join("settings_c.pak"))
+        .expect("load settings_c.pak");
+
+    let catalog = ItemCatalog::from_vfs(&vfs).expect("load real item catalog");
+
+    for particular in [1u16, 12] {
+        let tmpl = catalog
+            .get(ItemKey {
+                genre: 1,
+                detail: 0,
+                particular,
+            })
+            .unwrap_or_else(|| panic!("missing HP medicine (1, 0, {particular})"));
+        assert!(
+            tmpl.restores_life(),
+            "(1, 0, {particular}) ({}) should restore life",
+            tmpl.name()
+        );
+    }
+
+    for particular in [7u16, 17, 27] {
+        let tmpl = catalog
+            .get(ItemKey {
+                genre: 1,
+                detail: 0,
+                particular,
+            })
+            .unwrap_or_else(|| panic!("missing non-HP medicine (1, 0, {particular})"));
+        assert!(
+            !tmpl.restores_life(),
+            "(1, 0, {particular}) ({}) must not restore life",
+            tmpl.name()
+        );
+    }
+}
