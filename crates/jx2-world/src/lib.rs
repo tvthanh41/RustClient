@@ -4,6 +4,7 @@ pub mod error;
 pub mod fsm;
 pub mod movement;
 pub mod nameplate;
+pub mod obj;
 pub mod overhead_color;
 pub mod pk;
 pub mod player_effect;
@@ -53,6 +54,7 @@ pub use nameplate::{
     POST_HP_SKIPPED_Z_GAP, QUEST_MARKER_Z_GAP, STALL_BANNER_Z_GAP, STALL_TAIL_Z_ADVANCE,
     STALL_TEXT_Z_GAP,
 };
+pub use obj::{GroundObject, GroundObjectTable, ObjDataKindTable, OBJ_DATA_TABLE_PATH};
 pub use overhead_color::{
     resolve_hp_bar_colors, HpBarColors, NameColorPalette, CHARACTER_NAME_COLOR_INI_PATH,
     HP_BAR_EMPTY_ARGB, HP_BAR_GREEN_ARGB, HP_BAR_PLAYER_MODE2_ARGB, HP_BAR_PLAYER_MODE3_ARGB,

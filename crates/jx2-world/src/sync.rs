@@ -287,6 +287,12 @@ impl WorldSyncHandler {
             ServerPacket::MissileRemove(p) => {
                 world.missiles.apply_s2c_remove(p.missile_id);
             }
+            ServerPacket::ObjAddSync(p) => world.ground_objects.apply_add(&p.0),
+            ServerPacket::ObjSyncState(p) => world.ground_objects.apply_state(p),
+            ServerPacket::ObjSyncData(p) => world.ground_objects.apply_refresh(&p.0),
+            ServerPacket::ObjRemove(p) => {
+                world.ground_objects.remove(p.obj_id);
+            }
             ServerPacket::CombatStatus(msg) if world.local_player.is_some() => {
                 world.local_statuses.apply_update(msg, current_tick);
             }

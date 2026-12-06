@@ -136,3 +136,18 @@ Earlier FEAT-13/FEAT-18 notes looked for mana inside `S2C 0x32` (`0x004e7850`) a
   - `LocalPkState` (`crates/jx2-world/src/pk.rs:34`) is an `enum` (`Unowned | Owned { .. }`); `LocalEquipContext.pk_mode` (`crates/jx2-world/src/world.rs:74`) has type `Option<u8>`, and `TODO(FEAT-13-PK)` appears in both `world.rs:907` and `pk.rs:9`.
   - `GameSession::request_cast` returns `CastDecision` (`Admitted | Rejected(CastRejection)`); `CastRejection::OutOfRange { distance_mps, max_range_mps }`.
   - `AutomationConfig` (`crates/jx2-app/src/automation.rs:8`) and `ItemTemplate` (`crates/jx2-item/src/catalog.rs:83`) currently only support HP potions (`restores_life`); MP potions (`usable.txt` cols `7, 9, 11, 13`, see `client-automation-and-pickup-seam.md` Addendum 2026-12-06) use `state_neili_restore_per8f` / `state_neili_per_per8f`.
+
+## Addendum (2026-12-06, Correction): `KObjData` VFS Path Is `\settings\object.txt` (Not `\settings\obj\objdata.txt`)
+
+- **Used by:** TASK-21-04
+- **Confidence:** `observed` (direct x86 disassembly + section dump of `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` and real-asset verification against `Client-2021-Offline-Original\data\settings_c.pak`)
+- **Reproduce:**
+  - `C:\msys64\ucrt64\bin\objdump.exe -d -M intel --start-address=0x004f2235 --stop-address=0x004f2244 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`
+  - `C:\msys64\ucrt64\bin\objdump.exe -s --start-address=0x008754c0 --stop-address=0x008754e0 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`
+  - `C:\msys64\ucrt64\bin\objdump.exe -d -M intel --start-address=0x005f4755 --stop-address=0x005f4773 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`
+- **Correction to previous Addendum (2026-12-06):**
+  - `KObjSet::Init` (`0x004f2235..0x004f223f`) calls `KObjData::Load` (`0x005f4430`) on `g_ObjData` (`0xb80db4`) with `VA 0x008754c8 = "\settings\object.txt"`, **not** `\settings\obj\objdata.txt`.
+  - In `Client-2021-Offline-Original`:
+    - `\settings\object.txt` (`hash_file_name = 0xae71ff87`) is present in `data\settings_c.pak` and contains real `Item` (`kind == 2`) and `RandSound` (`kind == 5`) entries.
+    - `\settings\obj\objdata.txt` (`hash_file_name = 0x40344f1a`) is absent from all shipped PAK archives.
+  - `KObjData::Load` (`0x005f4769 -> 0x005f48b0`) inserts parsed rows via `std::map::insert`, keeping the first entry when duplicate `data_id` keys occur rather than overwriting.

@@ -17,6 +17,7 @@ use crate::entity::{
 use crate::error::WorldError;
 use crate::fsm::{NpcCommand, NpcDoing};
 use crate::movement::{move_multi_step_with_avoidance, move_one_step};
+use crate::obj::{GroundObjectTable, ObjDataKindTable};
 use crate::pk::{LocalPkRelationView, LocalPkState};
 use crate::player_effect::{LocalPlayerEffectState, PlayerSleepTransition};
 use crate::region::KRegion;
@@ -149,6 +150,7 @@ pub struct WorldState {
     pub skill_mutex: jx2_combat::SkillMutexTable,
     pub missile_table: jx2_combat::MissileTable,
     pub missiles: jx2_combat::MissileEngine,
+    pub ground_objects: GroundObjectTable,
     // Image-global table VA 0x00a64e8c: full-image query/update refs 0x00493a19/0x004ed4c4.
     // NPC removal resets entity input (0x00494682 -> 0x0048eec5), not this shared table.
     // Keep pairs across removal/0x22; Task 46 records the static lifecycle evidence and limits.
@@ -185,6 +187,7 @@ impl WorldState {
             skill_mutex: jx2_combat::SkillMutexTable::default(),
             missile_table: jx2_combat::MissileTable::empty(),
             missiles: jx2_combat::MissileEngine::new(),
+            ground_objects: GroundObjectTable::new(),
             custom_camps: CustomCampTable::new(),
             obstacle_grid: None,
             current_tick: 0,
@@ -226,6 +229,9 @@ impl WorldState {
         world.skill_mutex = skill_mutex;
         world.missile_table = missile_table;
         world.status_titles = status_titles;
+        world
+            .ground_objects
+            .set_kind_table(ObjDataKindTable::load_from_vfs(vfs));
         Ok(world)
     }
 
@@ -574,6 +580,7 @@ impl WorldState {
         self.cast_release_events.clear();
         self.pending_missile_spawns.clear();
         self.missiles.clear();
+        self.ground_objects.clear();
         self.subworld.reset(subworld_id, weather);
 
         let center = RegionCoord::from_region_id(region_id);
