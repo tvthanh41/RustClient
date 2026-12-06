@@ -44,6 +44,10 @@ use crate::role_select::{
     SCRIPT_ROLE_SCROLL_DOWN, SCRIPT_ROLE_SCROLL_UP, SCRIPT_ROLE_SELECT_CANCEL, SCRIPT_ROLE_SLOT_0,
     SCRIPT_ROLE_SLOT_1, SCRIPT_ROLE_SLOT_2,
 };
+use crate::script_bridge::{
+    classify_open_target, classify_switch_target, init_world_shortcuts, key_event_to_shortcut,
+    OpenTarget, SwitchTarget,
+};
 use jx2_app::config::WindowMode;
 use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};
 use jx2_app::keycodes::KeyCode;
@@ -51,7 +55,7 @@ use jx2_app::{
     ActiveNpcDialogView, BuyerStallStage, CombatAction, CombatInputRouter, CommonInputView,
     GameSession, ItemSessionSetupError, SellerStallStage, ShopError, ShopRepairMode,
     ShortcutProfile, StallError, StorageBoxRequest, StorageError, TradeError, TradeStage,
-    SCREEN_ID_PARTY, SHOP_MIN_BUY_COUNT, STORAGE_GRID_HEIGHT, TRADE_GRID_HEIGHT, TRADE_GRID_WIDTH,
+    SHOP_MIN_BUY_COUNT, STORAGE_GRID_HEIGHT, TRADE_GRID_HEIGHT, TRADE_GRID_WIDTH,
 };
 use jx2_item::{
     default_profile_rooms, EquipRequirements, EquipmentSlot, InventoryLocation,
@@ -60,7 +64,8 @@ use jx2_item::{
 use jx2_protocol::bishop::BishopEnterGameInfo;
 use jx2_protocol::ProtocolDispatcher;
 use jx2_render::{IsometricCamera, WorldMpsCoord};
-use jx2_social::ChatSendError;
+use jx2_script::{ScriptError, ScriptHostCommand, ShortcutRuntime};
+use jx2_social::{ChatSendError, ChatTabFilter};
 use jx2_text::{
     font::{AsfAlphaMode, AsfFont, FontSet},
     TextError,
@@ -86,9 +91,9 @@ use jx2_ui::{
 };
 use jx2_vfs::{PakArchive, Vfs};
 use jx2_world::{
-    build_overhead_with_offset, NpcDoing, NpcKind, NpcQuestMarker, RelationContext,
-    RelationOutcome, RelationRaw, SkillTable, WorldSimulation, COMMON_MOVEMENT_SKILL_HASH,
-    SKILL_BRANCH_HASHES,
+    build_overhead_with_offset, NpcDoing, NpcKind, NpcQuestMarker, OverheadDisplayOptions,
+    RelationContext, RelationOutcome, RelationRaw, SkillTable, WorldSimulation,
+    COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES,
 };
 
 pub const QUEST_MARKER_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 5);
@@ -331,6 +336,17 @@ struct WorldItems {
     world_map: crate::world_map::WorldMapOverlay,
     world_map_hotspots: Vec<crate::world_map::WorldMapHotspot>,
     pub(crate) player_menu: Option<player_interact::PlayerSocialMenuState>,
+    shortcuts: ShortcutRuntime,
+}
+
+fn is_persistent_world_hud(hash: u32) -> bool {
+    chat::is_chat_panel_hash(hash)
+        || matches!(
+            hash,
+            skill_screen::LEGACY_QUICKBAR_HASH
+                | crate::minimap::LEGACY_MINIMAP_HASH
+                | party::LEGACY_PARTY_HUD_HASH
+        )
 }
 
 #[derive(Clone)]
@@ -1433,7 +1449,8 @@ impl ScreenHost {
         let (w, h) = self.shell.viewport();
         let camera = IsometricCamera::new(w.max(1) as u32, h.max(1) as u32);
         let controller = ItemScreenController::new(ROOM_BAG);
-        let router = CombatInputRouter::new(ShortcutProfile::sampled_default());
+        let router = CombatInputRouter::new(ShortcutProfile::new());
+        let shortcuts = init_world_shortcuts(vfs);
         let protect_ui = item_protection::F4ProtectionUiState::for_session(
             &session,
             skill_screen::local_player_dw_id(&session),
@@ -1460,8 +1477,28 @@ impl ScreenHost {
             world_map: crate::world_map::WorldMapOverlay::default(),
             world_map_hotspots,
             player_menu: None,
+            shortcuts,
         });
         Ok(())
+    }
+
+    pub fn overhead_display_options(&self) -> Option<&OverheadDisplayOptions> {
+        self.world
+            .as_ref()
+            .map(|world| &world.session.sim.overhead_options)
+    }
+
+    pub fn apply_shortcut_ini(&mut self, ini_text: &str) -> Result<bool, ScriptError> {
+        let Some(world) = self.world.as_mut() else {
+            return Ok(false);
+        };
+        world.shortcuts.apply_script_auto_ini(ini_text)
+    }
+
+    pub fn export_shortcut_ini(&self) -> Option<String> {
+        self.world
+            .as_ref()
+            .map(|world| world.shortcuts.export_script_auto_ini())
     }
 
     pub fn request_trade_with_target(&mut self, target_dw_id: u32) -> Result<(), TradeError> {
@@ -2107,17 +2144,7 @@ impl ScreenHost {
                 }
             }
         }
-        let stack_effectively_empty = self.shell.screens().is_empty()
-            || (self.world.is_some()
-                && self.shell.screens().iter().all(|s| {
-                    chat::is_chat_panel_hash(s.hash)
-                        || matches!(
-                            s.hash,
-                            skill_screen::LEGACY_QUICKBAR_HASH
-                                | crate::minimap::LEGACY_MINIMAP_HASH
-                                | party::LEGACY_PARTY_HUD_HASH
-                        )
-                }));
+        let stack_effectively_empty = self.is_stack_effectively_empty();
         let had_modal = self.shell.has_modal();
         let had_focused_edit = self.shell.has_focused_edit();
         let chat_edit_was_focused = self.world.is_some() && is_chat_edit_focused(&self.shell);
@@ -2942,15 +2969,11 @@ impl ScreenHost {
                 && !stack_effectively_empty
                 && !had_focused_edit
                 && !self.shell.has_focused_edit()
-                && self.shell.screens().last().is_some_and(|s| {
-                    chat::is_chat_panel_hash(s.hash)
-                        || matches!(
-                            s.hash,
-                            skill_screen::LEGACY_QUICKBAR_HASH
-                                | crate::minimap::LEGACY_MINIMAP_HASH
-                                | party::LEGACY_PARTY_HUD_HASH
-                        )
-                })
+                && self
+                    .shell
+                    .screens()
+                    .last()
+                    .is_some_and(|s| is_persistent_world_hud(s.hash))
             {
                 if let Some(id) = self
                     .shell
@@ -3027,142 +3050,49 @@ impl ScreenHost {
                         }
                     }
                 }
-            } else if is_fresh_enter
-                && !result.consumed
-                && !had_modal
-                && !had_focused_edit
-                && !self.shell.has_modal()
-                && !self.shell.has_focused_edit()
-                && focus_chat_edit(&mut self.shell, self.pak_source.as_ref(), now_ms)
-            {
-                result.consumed = true;
-                result.redraw = true;
             }
-            if !result.consumed
-                && !self.shell.has_modal()
-                && !self.shell.has_focused_edit()
-                && matches!(
-                    event,
-                    InputEvent::KeyDown {
-                        code: KeyCode::Tab,
-                        is_repeat: false
-                    }
-                )
+        }
+
+        if self.world.is_some()
+            && !result.consumed
+            && !had_modal
+            && !had_focused_edit
+            && !self.shell.has_modal()
+            && !self.shell.has_focused_edit()
+        {
+            if let InputEvent::KeyDown {
+                code,
+                is_repeat: false,
+            } = event
             {
-                if self
-                    .shell
-                    .loader()
-                    .by_hash(crate::world_map::LEGACY_REGIONAL_MAP_HASH)
-                    .is_some()
-                {
-                    if !close_legacy_regional_map(&mut self.shell, world, &mut result) {
-                        open_legacy_regional_map(
-                            &mut self.shell,
-                            world,
-                            self.pak_source.as_ref(),
-                            &mut result,
-                        );
-                    }
-                } else {
-                    world.world_map.toggle();
-                }
-                result.consumed = true;
-                result.redraw = true;
-            }
-            if !result.consumed
-                && !self.shell.has_modal()
-                && !self.shell.has_focused_edit()
-                && matches!(
-                    event,
-                    InputEvent::KeyDown {
-                        code: KeyCode::KeyG,
-                        is_repeat: false
-                    }
-                )
-                && self
-                    .shell
-                    .loader()
-                    .by_hash(crate::world_map::LEGACY_WORLD_MAP_HASH)
-                    .is_some()
-            {
-                if close_screen_by_hash(&mut self.shell, crate::world_map::LEGACY_WORLD_MAP_HASH) {
-                    result.closed = Some(crate::world_map::LEGACY_WORLD_MAP_HASH);
-                } else {
-                    open_legacy_world_map(&mut self.shell, self.pak_source.as_ref(), &mut result);
-                }
-                result.consumed = true;
-                result.redraw = true;
-            }
-            // DawnUiShell::handle_with returns consumed=false for F5 while a modal is open.
-            if !result.consumed
-                && !self.shell.has_modal()
-                && matches!(
-                    world.router.route(event, modifiers, false),
-                    Some(CombatAction::OpenScreen(5))
-                )
-            {
-                sync_legacy_f5_route_layout(
-                    &mut self.shell,
-                    world,
-                    self.legacy_f5_assets.as_ref(),
-                    self.pak_source.as_ref(),
-                );
-                let f5_hash = if self
-                    .shell
-                    .loader()
-                    .by_hash(skill_screen::LEGACY_F5_FRAME_HASH)
-                    .is_some()
-                {
-                    skill_screen::LEGACY_F5_FRAME_HASH
-                } else {
-                    skill_screen::F5_SKILLS_HASH
-                };
-                toggle_normal_screen(&mut self.shell, f5_hash, &mut result);
-                if result.opened == Some(f5_hash) {
-                    if let Some(screen) = self
-                        .shell
-                        .screens_mut()
-                        .iter_mut()
-                        .find(|s| s.hash == f5_hash)
-                    {
-                        bind_legacy_world_screen(screen, self.pak_source.as_ref());
+                if *code != KeyCode::Escape {
+                    if let Some(sk) = key_event_to_shortcut(*code, modifiers) {
+                        let cmds = match self.world.as_mut().unwrap().shortcuts.trigger_key(sk) {
+                            Ok(cmds) => cmds,
+                            Err(err) => {
+                                tracing::warn!(
+                                    error = %err,
+                                    key = ?code,
+                                    "shortcut Lua execution failed"
+                                );
+                                Vec::new()
+                            }
+                        };
+                        if !cmds.is_empty() {
+                            result.consumed = true;
+                            result.redraw = true;
+                            self.apply_script_commands(cmds, &mut result, now_ms);
+                        }
                     }
                 }
             }
+        }
+
+        if let Some(world) = self.world.as_mut() {
             if result.closed.is_some_and(skill_screen::is_f5_skills_hash)
                 || result.opened.is_some_and(skill_screen::is_f5_skills_hash)
             {
                 world.skill_ui.scroll_offset = 0;
-            }
-            if !result.consumed
-                && !self.shell.has_modal()
-                && !self.shell.has_focused_edit()
-                && matches!(
-                    world.router.route(event, modifiers, false),
-                    Some(CombatAction::OpenScreen(11))
-                )
-            {
-                let quest_hash = if self
-                    .shell
-                    .loader()
-                    .by_hash(quest_log::LEGACY_F11_QUEST_FRAME_HASH)
-                    .is_some()
-                {
-                    quest_log::LEGACY_F11_QUEST_FRAME_HASH
-                } else {
-                    quest_log::F11_QUEST_LOG_HASH
-                };
-                toggle_normal_screen(&mut self.shell, quest_hash, &mut result);
-                if result.opened == Some(quest_hash) {
-                    if let Some(screen) = self
-                        .shell
-                        .screens_mut()
-                        .iter_mut()
-                        .find(|s| s.hash == quest_hash)
-                    {
-                        bind_legacy_world_screen(screen, self.pak_source.as_ref());
-                    }
-                }
             }
             if result.closed.is_some_and(quest_log::is_quest_log_hash)
                 || result.opened.is_some_and(quest_log::is_quest_log_hash)
@@ -3171,46 +3101,14 @@ impl ScreenHost {
             } else if result.closed == Some(quest_log::LEGACY_TASK_CANCEL_HASH) {
                 world.quest_ui.pending_cancel_task_id = None;
             }
-            if !result.consumed
-                && !self.shell.has_modal()
-                && !self.shell.has_focused_edit()
-                && matches!(
-                    world.router.route(event, modifiers, false),
-                    Some(CombatAction::OpenScreen(SCREEN_ID_PARTY))
-                )
-            {
-                let party_hash = if self
-                    .shell
-                    .loader()
-                    .by_hash(party::LEGACY_PARTY_PANEL_HASH)
-                    .is_some()
-                {
-                    party::LEGACY_PARTY_PANEL_HASH
-                } else {
-                    party::PARTY_PANEL_HASH
-                };
-                toggle_normal_screen(&mut self.shell, party_hash, &mut result);
-                if let Some(opened_hash) = result.opened {
-                    if opened_hash == party::LEGACY_PARTY_PANEL_HASH {
-                        if let Some(screen) = self
-                            .shell
-                            .screens_mut()
-                            .iter_mut()
-                            .find(|s| s.hash == opened_hash)
-                        {
-                            bind_legacy_world_screen(screen, self.pak_source.as_ref());
-                        }
-                        let party_view = world.session.party_view();
-                        party::sync_legacy_party_widgets(&mut self.shell, &party_view);
-                    }
-                }
-            }
             if result.closed.is_some_and(party::is_party_panel_hash)
                 || result.opened.is_some_and(party::is_party_panel_hash)
             {
                 world.party_ui = party::PartyUiState::default();
             }
             if !result.consumed
+                && !had_modal
+                && !had_focused_edit
                 && !self.shell.has_modal()
                 && !self.shell.has_focused_edit()
                 && modifiers.alt
@@ -5392,49 +5290,150 @@ impl ScreenHost {
 
         self.handle_system_and_options_actions(&mut result);
 
+        if self.world.is_some() {
+            let pending_scripts = std::mem::take(&mut result.scripts);
+            let _ = self.shell.drain_scripts();
+            for script in pending_scripts {
+                let cmds = match self
+                    .world
+                    .as_mut()
+                    .map(|world| world.shortcuts.exec_script(&script))
+                {
+                    Some(Ok(cmds)) => cmds,
+                    Some(Err(err)) => {
+                        tracing::warn!(
+                            error = %err,
+                            script = %script,
+                            "widget RunScript Lua execution failed"
+                        );
+                        Vec::new()
+                    }
+                    None => break,
+                };
+                if !cmds.is_empty() {
+                    result.consumed = true;
+                    result.redraw = true;
+                    self.apply_script_commands(cmds, &mut result, now_ms);
+                }
+            }
+        } else {
+            let _ = self.shell.drain_scripts();
+        }
+
         if fresh_escape
             && !result.consumed
             && !had_focused_edit
             && !self.shell.has_modal()
             && !self.shell.has_focused_edit()
             && stack_effectively_empty
-            && self
+        {
+            self.trigger_system_escape(&mut result, false);
+        }
+        result
+    }
+
+    fn is_stack_effectively_empty(&self) -> bool {
+        self.shell.screens().is_empty()
+            || (self.world.is_some()
+                && self
+                    .shell
+                    .screens()
+                    .iter()
+                    .all(|s| is_persistent_world_hud(s.hash)))
+    }
+
+    fn open_options_modal(&mut self, result: &mut ShellResult) {
+        self.options.open_from(self.settings.as_deref());
+        let options_hash = self.active_hash(LEGACY_OPTIONS_HASH, OPTIONS_SCREEN_HASH);
+        if self.shell.open_modal(options_hash) {
+            if let Some(screen) = self
                 .shell
-                .loader()
-                .by_hash(crate::world_map::LEGACY_REGIONAL_MAP_HASH)
-                .is_none()
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == options_hash)
+            {
+                bind_legacy_screen_widgets(screen);
+            }
+            result.opened = Some(options_hash);
+            result.consumed = true;
+            result.redraw = true;
+        }
+        self.sync_options_widgets();
+    }
+
+    fn trigger_system_escape(&mut self, result: &mut ShellResult, include_shell_smart_esc: bool) {
+        if include_shell_smart_esc {
+            if let Some(hash) = self.shell.smart_esc() {
+                result.closed = Some(hash);
+                if hash == crate::world_map::LEGACY_REGIONAL_MAP_HASH {
+                    if let Some(world) = self.world.as_mut() {
+                        world.world_map.set_open(false);
+                    }
+                    sync_legacy_minimap_visibility(&mut self.shell);
+                }
+                result.consumed = true;
+                result.redraw = true;
+                return;
+            }
+            if !self.is_stack_effectively_empty() && !self.shell.has_focused_edit() {
+                if let Some(id) = self
+                    .shell
+                    .screens()
+                    .iter()
+                    .rev()
+                    .take_while(|s| self.shell.accepts_input(s.id))
+                    .find(|s| s.closable)
+                    .map(|s| s.id)
+                {
+                    let closed = self.shell.close(id);
+                    result.closed = closed;
+                    if closed == Some(crate::world_map::LEGACY_REGIONAL_MAP_HASH) {
+                        if let Some(world) = self.world.as_mut() {
+                            world.world_map.set_open(false);
+                        }
+                        sync_legacy_minimap_visibility(&mut self.shell);
+                    }
+                    result.consumed = true;
+                    result.redraw = true;
+                    return;
+                }
+            }
+        }
+
+        if self.shell.has_modal()
+            || self.shell.has_focused_edit()
+            || !self.is_stack_effectively_empty()
+        {
+            return;
+        }
+
+        if self
+            .shell
+            .loader()
+            .by_hash(crate::world_map::LEGACY_REGIONAL_MAP_HASH)
+            .is_none()
         {
             if let Some(world) = self.world.as_mut() {
                 if world.world_map.is_open() {
                     world.world_map.set_open(false);
                     result.consumed = true;
                     result.redraw = true;
+                    return;
                 }
             }
         }
 
-        if fresh_escape
-            && !result.consumed
-            && !had_focused_edit
-            && !self.shell.has_modal()
-            && !self.shell.has_focused_edit()
-            && stack_effectively_empty
-        {
-            if let Some(world) = self.world.as_mut() {
-                if world.session.has_active_cross_map_plan() {
-                    world.session.cancel_automove();
-                    result.consumed = true;
-                    result.redraw = true;
-                }
+        if let Some(world) = self.world.as_mut() {
+            if world.session.has_active_cross_map_plan() {
+                world.session.cancel_automove();
+                result.consumed = true;
+                result.redraw = true;
+                return;
             }
         }
 
         let system_menu_hash = self.active_hash(LEGACY_SYSTEM_MENU_HASH, SYSTEM_MENU_HASH);
-        if fresh_escape
-            && stack_effectively_empty
-            && !result.consumed
-            && self.shell.open_modal(system_menu_hash)
-        {
+        if self.shell.open_modal(system_menu_hash) {
             if let Some(screen) = self
                 .shell
                 .screens_mut()
@@ -5447,7 +5446,373 @@ impl ScreenHost {
             result.consumed = true;
             result.redraw = true;
         }
-        result
+    }
+
+    pub(crate) fn apply_script_commands(
+        &mut self,
+        cmds: Vec<ScriptHostCommand>,
+        result: &mut ShellResult,
+        now_ms: u32,
+    ) {
+        for cmd in cmds {
+            match cmd {
+                ScriptHostCommand::OpenWindow { target } => match classify_open_target(&target) {
+                    OpenTarget::System => {
+                        self.trigger_system_escape(result, true);
+                    }
+                    OpenTarget::Options => {
+                        self.open_options_modal(result);
+                    }
+                    OpenTarget::StatusF3 => {
+                        let f3_hash = self.active_hash(LEGACY_F3_FRAME_HASH, F3_EQUIPMENT_HASH);
+                        toggle_normal_screen(&mut self.shell, f3_hash, result);
+                        if result.opened == Some(f3_hash) {
+                            if let Some(screen) = self
+                                .shell
+                                .screens_mut()
+                                .iter_mut()
+                                .find(|s| s.hash == f3_hash)
+                            {
+                                bind_legacy_world_screen(screen, self.pak_source.as_ref());
+                            }
+                        }
+                    }
+                    OpenTarget::ItemsF4 => {
+                        let f4_hash = self.active_hash(LEGACY_F4_INVENTORY_HASH, F4_INVENTORY_HASH);
+                        toggle_normal_screen(&mut self.shell, f4_hash, result);
+                        if result.opened == Some(f4_hash) {
+                            if let Some(screen) = self
+                                .shell
+                                .screens_mut()
+                                .iter_mut()
+                                .find(|s| s.hash == f4_hash)
+                            {
+                                bind_legacy_world_screen(screen, self.pak_source.as_ref());
+                            }
+                        } else if result.closed == Some(LEGACY_F4_INVENTORY_HASH) {
+                            let _ = close_screen_by_hash(&mut self.shell, LEGACY_F4_EXT_BAG_HASH);
+                        }
+                    }
+                    OpenTarget::SkillsF5 => {
+                        let f5_hash = self.active_hash(
+                            skill_screen::LEGACY_F5_FRAME_HASH,
+                            skill_screen::F5_SKILLS_HASH,
+                        );
+                        if let Some(world) = self.world.as_mut() {
+                            sync_legacy_f5_route_layout(
+                                &mut self.shell,
+                                world,
+                                self.legacy_f5_assets.as_ref(),
+                                self.pak_source.as_ref(),
+                            );
+                            toggle_normal_screen(&mut self.shell, f5_hash, result);
+                            if result.opened == Some(f5_hash) {
+                                if let Some(screen) = self
+                                    .shell
+                                    .screens_mut()
+                                    .iter_mut()
+                                    .find(|s| s.hash == f5_hash)
+                                {
+                                    bind_legacy_world_screen(screen, self.pak_source.as_ref());
+                                }
+                                world.skill_ui.scroll_offset = 0;
+                            } else if result.closed == Some(f5_hash) {
+                                world.skill_ui.scroll_offset = 0;
+                                let _ = close_screen_by_hash(
+                                    &mut self.shell,
+                                    skill_screen::F5_INFO_HASH,
+                                );
+                                world.skill_ui.info_target = None;
+                            }
+                        }
+                    }
+                    OpenTarget::TaskNoteF11 => {
+                        let quest_hash = self.active_hash(
+                            quest_log::LEGACY_F11_QUEST_FRAME_HASH,
+                            quest_log::F11_QUEST_LOG_HASH,
+                        );
+                        if let Some(world) = self.world.as_mut() {
+                            toggle_normal_screen(&mut self.shell, quest_hash, result);
+                            if result.opened == Some(quest_hash) {
+                                if let Some(screen) = self
+                                    .shell
+                                    .screens_mut()
+                                    .iter_mut()
+                                    .find(|s| s.hash == quest_hash)
+                                {
+                                    bind_legacy_world_screen(screen, self.pak_source.as_ref());
+                                }
+                                world.quest_ui = quest_log::QuestLogUiState::default();
+                            } else if result.closed == Some(quest_hash) {
+                                world.quest_ui = quest_log::QuestLogUiState::default();
+                            }
+                        }
+                    }
+                    OpenTarget::TeamParty => {
+                        let party_hash = self
+                            .active_hash(party::LEGACY_PARTY_PANEL_HASH, party::PARTY_PANEL_HASH);
+                        if let Some(world) = self.world.as_mut() {
+                            toggle_normal_screen(&mut self.shell, party_hash, result);
+                            if result.opened == Some(party::LEGACY_PARTY_PANEL_HASH) {
+                                if let Some(screen) = self
+                                    .shell
+                                    .screens_mut()
+                                    .iter_mut()
+                                    .find(|s| s.hash == party::LEGACY_PARTY_PANEL_HASH)
+                                {
+                                    bind_legacy_world_screen(screen, self.pak_source.as_ref());
+                                }
+                                let party_view = world.session.party_view();
+                                party::sync_legacy_party_widgets(&mut self.shell, &party_view);
+                            }
+                            if result.opened == Some(party_hash)
+                                || result.closed == Some(party_hash)
+                            {
+                                world.party_ui = party::PartyUiState::default();
+                            }
+                        }
+                    }
+                    OpenTarget::GuildManager => {
+                        if let Some(world) = self.world.as_mut() {
+                            let _ = toggle_guild_panel_inner(
+                                &mut self.shell,
+                                self.pak_source.as_ref(),
+                                world,
+                                result,
+                            );
+                            if result.opened.is_some_and(guild::is_guild_panel_hash) {
+                                maybe_trigger_initial_guild_sync(
+                                    world,
+                                    self.game_transport.is_connected(),
+                                );
+                            }
+                        }
+                    }
+                    OpenTarget::WorldMap => {
+                        if self
+                            .shell
+                            .loader()
+                            .by_hash(crate::world_map::LEGACY_WORLD_MAP_HASH)
+                            .is_some()
+                        {
+                            if close_screen_by_hash(
+                                &mut self.shell,
+                                crate::world_map::LEGACY_WORLD_MAP_HASH,
+                            ) {
+                                result.closed = Some(crate::world_map::LEGACY_WORLD_MAP_HASH);
+                            } else {
+                                open_legacy_world_map(
+                                    &mut self.shell,
+                                    self.pak_source.as_ref(),
+                                    result,
+                                );
+                            }
+                            result.consumed = true;
+                            result.redraw = true;
+                        }
+                    }
+                    OpenTarget::RegionalMap => {
+                        if let Some(world) = self.world.as_mut() {
+                            if self
+                                .shell
+                                .loader()
+                                .by_hash(crate::world_map::LEGACY_REGIONAL_MAP_HASH)
+                                .is_some()
+                            {
+                                if !close_legacy_regional_map(&mut self.shell, world, result) {
+                                    open_legacy_regional_map(
+                                        &mut self.shell,
+                                        world,
+                                        self.pak_source.as_ref(),
+                                        result,
+                                    );
+                                }
+                            } else {
+                                world.world_map.toggle();
+                            }
+                            result.consumed = true;
+                            result.redraw = true;
+                        }
+                    }
+                    OpenTarget::NoopStub | OpenTarget::Unsupported => {
+                        tracing::debug!(target = %target, "ignored Open() target");
+                    }
+                },
+                ScriptHostCommand::FocusCommandLine => {
+                    if focus_chat_edit(&mut self.shell, self.pak_source.as_ref(), now_ms) {
+                        result.consumed = true;
+                        result.redraw = true;
+                    }
+                }
+                ScriptHostCommand::SwitchToggle { target, .. } => {
+                    if let Some(world) = self.world.as_mut() {
+                        match classify_switch_target(&target) {
+                            SwitchTarget::Run => {
+                                let _ = world.session.toggle_run_mode();
+                                result.redraw = true;
+                            }
+                            SwitchTarget::TradeAutoReject => {
+                                let next = !world.session.trade_auto_reject();
+                                world.session.set_trade_auto_reject(next);
+                                result.redraw = true;
+                            }
+                            SwitchTarget::ShowPlayerName => {
+                                world.session.sim.overhead_options.show_player_name =
+                                    !world.session.sim.overhead_options.show_player_name;
+                                result.redraw = true;
+                            }
+                            SwitchTarget::ShowPlayerLife => {
+                                world.session.sim.overhead_options.show_player_life =
+                                    !world.session.sim.overhead_options.show_player_life;
+                                result.redraw = true;
+                            }
+                            SwitchTarget::Unsupported => {
+                                tracing::debug!(target = %target, "unsupported Switch() target");
+                            }
+                        }
+                    }
+                }
+                ScriptHostCommand::ShortcutSkill(slot) => {
+                    if let Some(world) = self.world.as_mut() {
+                        let _ = world.session.handle_combat_action(
+                            CombatAction::ShortcutSkill(slot),
+                            &world.camera,
+                            None,
+                            None,
+                        );
+                    }
+                }
+                ScriptHostCommand::DirectShortcutSkill(slot) => {
+                    if let Some(world) = self.world.as_mut() {
+                        let _ = world.session.handle_combat_action(
+                            CombatAction::DirectShortcutSkill(slot),
+                            &world.camera,
+                            None,
+                            None,
+                        );
+                    }
+                }
+                ScriptHostCommand::ShortcutUseItem(slot) => {
+                    if let Some(world) = self.world.as_mut() {
+                        let _ = world.session.handle_combat_action(
+                            CombatAction::ShortcutUseItem(slot),
+                            &world.camera,
+                            None,
+                            None,
+                        );
+                    }
+                }
+                ScriptHostCommand::ShortcutUseItemByPage { slot, page } => {
+                    if let Some(world) = self.world.as_mut() {
+                        let _ = world.session.handle_combat_action(
+                            CombatAction::ShortcutUseItemByPage { slot, page },
+                            &world.camera,
+                            None,
+                            None,
+                        );
+                    }
+                }
+                ScriptHostCommand::TravelChatTab(delta) => {
+                    if let Some(world) = self.world.as_mut() {
+                        let tabs = ChatTabFilter::ALL;
+                        let idx = tabs
+                            .iter()
+                            .position(|&tab| tab == world.chat_ui.active_tab)
+                            .unwrap_or(0);
+                        let next_idx = if delta == 0 {
+                            (idx + 1) % tabs.len()
+                        } else {
+                            (idx + tabs.len() - 1) % tabs.len()
+                        };
+                        world.chat_ui.active_tab = tabs[next_idx];
+                        world.chat_ui.scroll_offset = 0;
+                        result.redraw = true;
+                    }
+                }
+                ScriptHostCommand::TravelChannel(delta) => {
+                    if let Some(world) = self.world.as_mut() {
+                        let step = if delta == 0 { 1 } else { -1 };
+                        if apply_chat_cycle(
+                            &mut self.shell,
+                            self.pak_source.as_ref(),
+                            world,
+                            step,
+                            now_ms,
+                        ) {
+                            result.redraw = true;
+                        }
+                    }
+                }
+                ScriptHostCommand::ClearMessage => {
+                    if let Some(world) = self.world.as_mut() {
+                        world.chat_ui.status_banner = None;
+                        world.chat_ui.scroll_offset = 0;
+                        result.redraw = true;
+                    }
+                }
+                ScriptHostCommand::ExitGame => {
+                    self.disconnect_active_sessions();
+                    self.exit_requested = true;
+                }
+                ScriptHostCommand::ExitToLogin => {
+                    self.return_to_login_from_world();
+                }
+                ScriptHostCommand::PickNearest => {
+                    // TODO(FEAT-18-08): Wire PickNearest into GameSession loot pickup.
+                    tracing::debug!("PickNearest() placeholder");
+                }
+                ScriptHostCommand::SocialAction { fn_name, target } => {
+                    // TODO(FEAT-18-08): Wire SocialAction commands into party/trade session calls.
+                    tracing::debug!(fn_name = %fn_name, ?target, "SocialAction placeholder");
+                }
+                ScriptHostCommand::ZoomIn => {
+                    tracing::debug!("Zoom(in) no-op");
+                }
+                ScriptHostCommand::ZoomOut => {
+                    tracing::debug!("Zoom(out) no-op");
+                }
+                ScriptHostCommand::MoveTo { dir64, mode } => {
+                    tracing::debug!(dir64, mode, "MoveTo() no-op");
+                }
+                ScriptHostCommand::TurnTo(dir) => {
+                    tracing::debug!(dir, "TurnTo() no-op");
+                }
+                ScriptHostCommand::SwitchScreen => {
+                    tracing::debug!("SwitchScreen() no-op");
+                }
+                ScriptHostCommand::SetFullWindow(full) => {
+                    tracing::debug!(full, "SetFullWindow() no-op");
+                }
+                ScriptHostCommand::WeaponEffectActive => {
+                    tracing::debug!("WeaponEffectActive() no-op");
+                }
+                ScriptHostCommand::PrintScreen => {
+                    tracing::debug!("PrintScreen() no-op");
+                }
+                ScriptHostCommand::HoldCursor => {
+                    tracing::debug!("HoldCursor() no-op");
+                }
+                ScriptHostCommand::SwitchPrivateMsgMode => {
+                    tracing::debug!("SwitchPrivateMsgMode() no-op");
+                }
+                ScriptHostCommand::SayPhrase(idx) => {
+                    tracing::debug!(idx, "SayPhrase() no-op");
+                }
+                ScriptHostCommand::SayEmote {
+                    target,
+                    channel,
+                    emote_id,
+                } => {
+                    tracing::debug!(target = %target, channel = %channel, emote_id, "SayEmote() no-op");
+                }
+                ScriptHostCommand::MouseAction(kind) => {
+                    tracing::debug!(?kind, "MouseAction() no-op");
+                }
+                ScriptHostCommand::Set3D(enabled) => {
+                    tracing::debug!(enabled, "Set3D() no-op");
+                }
+            }
+        }
     }
 
     fn sync_options_widgets(&mut self) {
@@ -6055,7 +6420,6 @@ impl ScreenHost {
     }
 
     fn handle_system_and_options_actions(&mut self, result: &mut ShellResult) {
-        let _ = self.shell.drain_scripts();
         if result.closed.is_some_and(is_options_hash) {
             self.options.discard();
         }
@@ -6110,20 +6474,7 @@ impl ScreenHost {
         for token in tokens {
             match token.as_str() {
                 SCRIPT_OPEN_OPTIONS => {
-                    self.options.open_from(self.settings.as_deref());
-                    let options_hash = self.active_hash(LEGACY_OPTIONS_HASH, OPTIONS_SCREEN_HASH);
-                    if self.shell.open_modal(options_hash) {
-                        if let Some(screen) = self
-                            .shell
-                            .screens_mut()
-                            .iter_mut()
-                            .find(|s| s.hash == options_hash)
-                        {
-                            bind_legacy_screen_widgets(screen);
-                        }
-                        result.opened = Some(options_hash);
-                    }
-                    self.sync_options_widgets();
+                    self.open_options_modal(result);
                 }
                 SCRIPT_OPT_MODE_WINDOWED => {
                     self.options.set_mode(WindowMode::Windowed);

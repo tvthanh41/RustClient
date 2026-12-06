@@ -1,0 +1,523 @@
+use std::path::Path;
+use std::sync::{Arc, OnceLock};
+
+use jx2_app::input::{InputEvent, MouseButton};
+use jx2_app::keycodes::KeyCode;
+use jx2_app::GameSession;
+use jx2_nav::{MapRegionRect, ObstacleGrid, WorldPathGraph};
+use jx2_protocol::npc::S2cSyncWorld;
+use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
+use jx2_protocol::{ProtocolDispatcher, ServerPacket};
+use jx2_screens::host::{world_item_layouts, ScreenHost};
+use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
+use jx2_ui::{
+    parse_layout, DawnUiShell, DrawItem, LayoutDoc, LayoutLoader, ShellResult, WidgetId,
+    F3_EQUIPMENT_HASH, F4_INVENTORY_HASH,
+};
+use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+use jx2_world::{RegionCoord, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+
+const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
+const VIEWPORT: (u32, u32) = (1024, 768);
+const SYSTEM_MENU_HASH: u32 = 0x4A58_3502;
+const F5_SKILLS_HASH: u32 = 0x4A58_3505;
+const F11_QUEST_LOG_HASH: u32 = 0x4A58_350B;
+const PARTY_PANEL_HASH: u32 = 0x4A58_350D;
+const WORLD_MAP_WIDGET: WidgetId = WidgetId::new(u32::MAX, 2);
+const CUSTOM_SCRIPT_PANEL_HASH: u32 = 0x4A58_9918;
+
+fn item_vfs() -> Arc<VirtualFileSystem> {
+    static CACHED_VFS: OnceLock<Arc<VirtualFileSystem>> = OnceLock::new();
+    Arc::clone(CACHED_VFS.get_or_init(|| {
+        let client_path = Path::new(REAL_CLIENT_DIR);
+        assert!(
+            client_path.exists(),
+            "real client folder missing: {REAL_CLIENT_DIR}"
+        );
+        let data_dir = client_path.join("data");
+        let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+        for pak_name in ["update_c.pak"]
+            .into_iter()
+            .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+        {
+            let pak_path = data_dir.join(pak_name);
+            assert!(
+                pak_path.exists(),
+                "required pak missing: {}",
+                pak_path.display()
+            );
+            let archive = PakArchive::open(&pak_path)
+                .unwrap_or_else(|e| panic!("cannot open {pak_name}: {e}"));
+            vfs.add_package(archive);
+        }
+        Arc::new(vfs)
+    }))
+}
+
+fn world_host_with_extra(vfs: &Arc<VirtualFileSystem>, extra: Option<LayoutDoc>) -> ScreenHost {
+    let sim = WorldSimulation::new(Arc::clone(vfs)).expect("WorldSimulation must initialize");
+    let session = GameSession::new(sim);
+    let mut layouts = world_item_layouts();
+    let extra_hash = extra.as_ref().map(|doc| doc.hash);
+    layouts.extend(extra);
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(layouts),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    if let Some(hash) = extra_hash {
+        assert!(shell.open(hash));
+    }
+    let mut host = ScreenHost::new(VIEWPORT, shell);
+    host.attach_world_items(session, vfs, None)
+        .expect("attach_world_items should succeed");
+    host
+}
+
+fn world_host(vfs: &Arc<VirtualFileSystem>) -> ScreenHost {
+    world_host_with_extra(vfs, None)
+}
+
+fn screen_hashes(host: &ScreenHost) -> Vec<u32> {
+    host.shell().screens().iter().map(|s| s.hash).collect()
+}
+
+fn press_key(
+    host: &mut ScreenHost,
+    code: KeyCode,
+    now_ms: u32,
+    metrics: &FixedMetrics,
+) -> ShellResult {
+    host.handle_input(
+        &InputEvent::KeyDown {
+            code,
+            is_repeat: false,
+        },
+        now_ms,
+        metrics,
+    )
+}
+
+fn click_at(
+    host: &mut ScreenHost,
+    x: f32,
+    y: f32,
+    now_ms: u32,
+    metrics: &FixedMetrics,
+) -> ShellResult {
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (f64::from(x), f64::from(y)),
+            logical: (x, y),
+        },
+        now_ms,
+        metrics,
+    );
+    let _ = host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Left,
+            logical: (x, y),
+        },
+        now_ms + 1,
+        metrics,
+    );
+    host.handle_input(
+        &InputEvent::MouseUp {
+            button: MouseButton::Left,
+            logical: (x, y),
+        },
+        now_ms + 2,
+        metrics,
+    )
+}
+
+fn world_map_overlay_visible(host: &ScreenHost, now_ms: u32, metrics: &FixedMetrics) -> bool {
+    host.draw_list(now_ms, metrics).items.iter().any(|item| {
+        matches!(
+            item,
+            DrawItem::Quad(q) if q.widget == WORLD_MAP_WIDGET
+        )
+    })
+}
+
+fn feed_s2c(host: &mut ScreenHost, packet: &ServerPacket) {
+    let mut dispatcher = ProtocolDispatcher::new();
+    let bytes = dispatcher
+        .encode_s2c(packet)
+        .expect("S2C packet must encode cleanly")
+        .to_vec();
+    let session = host
+        .world_session_mut()
+        .expect("world session must be attached");
+    assert!(
+        session.feed_network_frame(&bytes),
+        "S2C packet must apply cleanly"
+    );
+}
+
+#[test]
+fn world_hotkeys_toggle_screens_display_flags_and_respect_focused_edit() {
+    let vfs = item_vfs();
+    let mut host = world_host(&vfs);
+    let metrics = FixedMetrics { per_char: 8 };
+    let mut now = 10u32;
+
+    for (code, expected_hash) in [
+        (KeyCode::F3, F3_EQUIPMENT_HASH),
+        (KeyCode::F4, F4_INVENTORY_HASH),
+        (KeyCode::F5, F5_SKILLS_HASH),
+        (KeyCode::F11, F11_QUEST_LOG_HASH),
+        (KeyCode::KeyP, PARTY_PANEL_HASH),
+    ] {
+        let open = press_key(&mut host, code, now, &metrics);
+        now += 10;
+        assert!(open.consumed, "{code:?} open should be consumed");
+        assert_eq!(open.opened, Some(expected_hash));
+        assert!(screen_hashes(&host).contains(&expected_hash));
+
+        let close = press_key(&mut host, code, now, &metrics);
+        now += 10;
+        assert!(close.consumed, "{code:?} close should be consumed");
+        assert_eq!(close.closed, Some(expected_hash));
+        assert!(!screen_hashes(&host).contains(&expected_hash));
+    }
+
+    assert!(!world_map_overlay_visible(&host, now, &metrics));
+    let tab_open = press_key(&mut host, KeyCode::Tab, now, &metrics);
+    now += 10;
+    assert!(tab_open.consumed);
+    assert!(world_map_overlay_visible(&host, now, &metrics));
+
+    let tab_close = press_key(&mut host, KeyCode::Tab, now, &metrics);
+    now += 10;
+    assert!(tab_close.consumed);
+    assert!(!world_map_overlay_visible(&host, now, &metrics));
+
+    let opts = host
+        .overhead_display_options()
+        .expect("world overhead options must exist");
+    assert!(opts.show_player_name);
+    assert!(opts.show_player_life);
+
+    let f7 = press_key(&mut host, KeyCode::F7, now, &metrics);
+    now += 10;
+    assert!(f7.consumed);
+    assert!(!host.overhead_display_options().unwrap().show_player_name);
+    assert!(
+        !host
+            .world_session_mut()
+            .unwrap()
+            .sim
+            .overhead_options
+            .show_player_name
+    );
+
+    let f8 = press_key(&mut host, KeyCode::F8, now, &metrics);
+    now += 10;
+    assert!(f8.consumed);
+    assert!(!host.overhead_display_options().unwrap().show_player_life);
+    assert!(
+        !host
+            .world_session_mut()
+            .unwrap()
+            .sim
+            .overhead_options
+            .show_player_life
+    );
+
+    // Mutating `sim.overhead_options` directly is observed by `overhead_display_options()` and toggled by F7/F8.
+    host.world_session_mut()
+        .unwrap()
+        .sim
+        .overhead_options
+        .show_player_name = true;
+    assert!(host.overhead_display_options().unwrap().show_player_name);
+    let f7_again = press_key(&mut host, KeyCode::F7, now, &metrics);
+    now += 10;
+    assert!(f7_again.consumed);
+    assert!(
+        !host
+            .world_session_mut()
+            .unwrap()
+            .sim
+            .overhead_options
+            .show_player_name
+    );
+    assert!(!host.overhead_display_options().unwrap().show_player_name);
+
+    // Focus the chat input edit via Enter (`Focus([[commandline]])`), then verify F3/P are blocked.
+    let enter = press_key(&mut host, KeyCode::Enter, now, &metrics);
+    now += 10;
+    assert!(enter.consumed);
+    assert!(host.shell().has_focused_edit());
+
+    let blocked_f3 = press_key(&mut host, KeyCode::F3, now, &metrics);
+    now += 10;
+    assert_eq!(blocked_f3.opened, None);
+    assert!(!screen_hashes(&host).contains(&F3_EQUIPMENT_HASH));
+
+    let blocked_p = press_key(&mut host, KeyCode::KeyP, now, &metrics);
+    assert_eq!(blocked_p.opened, None);
+    assert!(!screen_hashes(&host).contains(&PARTY_PANEL_HASH));
+}
+
+#[test]
+fn rebound_f10_open_system_runs_exact_smart_esc_sequence() {
+    let vfs = item_vfs();
+    let mut host = world_host(&vfs);
+    let metrics = FixedMetrics { per_char: 8 };
+
+    feed_s2c(
+        &mut host,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 100,
+            region_id: RegionCoord::new(0, 0).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    feed_s2c(
+        &mut host,
+        &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+            player_id: 1001,
+            sex: u8::from(RoleSex::Male),
+            figure: 1,
+            level: 40,
+            camp: 1,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 0,
+            stat_17: 0,
+            stat_19: 0,
+            stat_1b: 0,
+            stat_1d: 0,
+            field_1f: 100,
+            life: 100,
+            field_27: 0,
+            mana: 0,
+            field_2f: 0,
+            attr_11_raw: 0,
+            field_33: 0,
+            map_x: 128,
+            map_y: 128,
+            state_flags: 0x0001,
+            bag_silver: 0,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "Player1001".to_owned(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        })),
+    );
+    let session = host.world_session_mut().unwrap();
+    let mut grid = ObstacleGrid::with_bounds(MapRegionRect::new(0, 0, 3, 0));
+    for rx in 0..=3 {
+        grid.insert_raw_region(RegionCoord::new(rx, 0), [[0u8; 32]; 16]);
+    }
+    session.sim.world.obstacle_grid = Some(grid);
+    let graph = WorldPathGraph::parse(
+        "SourceMapId\tTargetMapId\tType\tSourceScriptFile\tPosition_0\n\
+         100\t506\t3\t\\script\\trap\\100_506.lua\t20;10\n",
+        None,
+    )
+    .expect("fixture world path graph");
+    session.attach_world_path(graph);
+    session
+        .start_cross_map_auto_move_to_map(506)
+        .expect("cross-map automove should start");
+    assert!(session.has_active_cross_map_plan());
+
+    // Open WorldMap overlay and F3 panel before rebinding F10 to Open([[system]]).
+    let tab = press_key(&mut host, KeyCode::Tab, 10, &metrics);
+    assert!(tab.consumed);
+    assert!(world_map_overlay_visible(&host, 10, &metrics));
+
+    let f3 = press_key(&mut host, KeyCode::F3, 20, &metrics);
+    assert_eq!(f3.opened, Some(F3_EQUIPMENT_HASH));
+    assert!(screen_hashes(&host).contains(&F3_EQUIPMENT_HASH));
+
+    let ini = "[ScriptAuto]\nVersion=5\n0=AddCommand(\"F10\", \"\", \"Open([[system]])\")\n";
+    assert!(host.apply_shortcut_ini(ini).expect("apply INI"));
+
+    // Step 1: F10 runs SmartEsc to close top panel (F3) only.
+    let step1 = press_key(&mut host, KeyCode::F10, 30, &metrics);
+    assert!(step1.consumed);
+    assert_eq!(step1.closed, Some(F3_EQUIPMENT_HASH));
+    assert_eq!(step1.opened, None);
+    assert!(!screen_hashes(&host).contains(&F3_EQUIPMENT_HASH));
+    assert!(world_map_overlay_visible(&host, 30, &metrics));
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .has_active_cross_map_plan());
+    assert!(!screen_hashes(&host).contains(&SYSTEM_MENU_HASH));
+
+    // Step 2: F10 closes WorldMap overlay only.
+    let step2 = press_key(&mut host, KeyCode::F10, 40, &metrics);
+    assert!(step2.consumed);
+    assert_eq!(step2.opened, None);
+    assert!(!world_map_overlay_visible(&host, 40, &metrics));
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .has_active_cross_map_plan());
+    assert!(!screen_hashes(&host).contains(&SYSTEM_MENU_HASH));
+
+    // Step 3: F10 cancels active cross-map automove only.
+    let step3 = press_key(&mut host, KeyCode::F10, 50, &metrics);
+    assert!(step3.consumed);
+    assert_eq!(step3.opened, None);
+    assert!(!host
+        .world_session_mut()
+        .unwrap()
+        .has_active_cross_map_plan());
+    assert!(!screen_hashes(&host).contains(&SYSTEM_MENU_HASH));
+
+    // Step 4: F10 opens SystemMenu modal.
+    let step4 = press_key(&mut host, KeyCode::F10, 60, &metrics);
+    assert!(step4.consumed);
+    assert_eq!(step4.opened, Some(SYSTEM_MENU_HASH));
+    assert!(host.shell().has_modal());
+    assert!(screen_hashes(&host).contains(&SYSTEM_MENU_HASH));
+
+    // While a modal is open, world hotkeys (e.g. F3 and rebound F10) must not fire.
+    let blocked_f3 = press_key(&mut host, KeyCode::F3, 70, &metrics);
+    assert_eq!(blocked_f3.opened, None);
+    assert_eq!(blocked_f3.closed, None);
+    assert!(!screen_hashes(&host).contains(&F3_EQUIPMENT_HASH));
+    assert!(host.shell().has_modal());
+    assert!(screen_hashes(&host).contains(&SYSTEM_MENU_HASH));
+
+    let blocked_f10 = press_key(&mut host, KeyCode::F10, 80, &metrics);
+    assert_eq!(blocked_f10.opened, None);
+    assert_eq!(blocked_f10.closed, None);
+    assert!(host.shell().has_modal());
+    assert!(screen_hashes(&host).contains(&SYSTEM_MENU_HASH));
+}
+
+#[test]
+fn widget_run_script_executes_unhandled_lua_and_preserves_builtin_tokens() {
+    let vfs = item_vfs();
+    // `jx2_ui::script_action::parse_script` routes bare `Open(...)` to `UiAction::OpenScreen`,
+    // so `do Open([[status]]) end` exercises the `UiAction::RunScript -> ShortcutRuntime::exec_script` seam.
+    let custom_doc = parse_layout(
+        b"[Main]\n\
+          ._WndType=WndWindow\n\
+          Left=0\n\
+          Top=0\n\
+          Width=140\n\
+          Height=126\n\
+          \n\
+          [BtnLuaF3]\n\
+          ._WndType=WndButton\n\
+          ._Parent=Main\n\
+          Left=10\n\
+          Top=10\n\
+          Width=110\n\
+          Height=24\n\
+          Script=do Open([[status]]) end\n\
+          \n\
+          [BtnBuiltinCloseF3]\n\
+          ._WndType=WndButton\n\
+          ._Parent=Main\n\
+          Left=10\n\
+          Top=46\n\
+          Width=110\n\
+          Height=24\n\
+          Script=ItemF3Close()\n\
+          \n\
+          [BtnLuaSwitch]\n\
+          ._WndType=WndButton\n\
+          ._Parent=Main\n\
+          Left=10\n\
+          Top=82\n\
+          Width=110\n\
+          Height=24\n\
+          Script=Switch([[showplayername]])\n",
+        CUSTOM_SCRIPT_PANEL_HASH,
+    );
+    let mut host = world_host_with_extra(&vfs, Some(custom_doc));
+    let metrics = FixedMetrics { per_char: 8 };
+
+    assert!(!screen_hashes(&host).contains(&F3_EQUIPMENT_HASH));
+    assert!(host.overhead_display_options().unwrap().show_player_name);
+
+    // Unhandled Lua script button opens F3 via ShortcutRuntime::exec_script.
+    let lua_res = click_at(&mut host, 60.0, 22.0, 10, &metrics);
+    assert!(lua_res.consumed);
+    assert_eq!(lua_res.opened, Some(F3_EQUIPMENT_HASH));
+    assert!(lua_res.scripts.is_empty());
+    assert!(host.drain_scripts().is_empty());
+    assert!(screen_hashes(&host).contains(&F3_EQUIPMENT_HASH));
+
+    // Built-in internal token button still closes F3 via handle_world_ui_scripts without Lua errors.
+    let builtin_res = click_at(&mut host, 60.0, 58.0, 30, &metrics);
+    assert!(builtin_res.consumed);
+    assert_eq!(builtin_res.closed, Some(F3_EQUIPMENT_HASH));
+    assert!(builtin_res.scripts.is_empty());
+    assert!(host.drain_scripts().is_empty());
+    assert!(!screen_hashes(&host).contains(&F3_EQUIPMENT_HASH));
+
+    // Second unhandled Lua script button toggles overhead display via ShortcutRuntime::exec_script.
+    let switch_res = click_at(&mut host, 60.0, 94.0, 50, &metrics);
+    assert!(switch_res.consumed);
+    assert!(switch_res.scripts.is_empty());
+    assert!(host.drain_scripts().is_empty());
+    assert!(!host.overhead_display_options().unwrap().show_player_name);
+}
+
+#[test]
+fn apply_and_export_shortcut_ini_round_trip_f12_rebind() {
+    let vfs = item_vfs();
+    let metrics = FixedMetrics { per_char: 8 };
+
+    let mut host_a = world_host(&vfs);
+    let before = press_key(&mut host_a, KeyCode::F12, 10, &metrics);
+    assert!(!before.consumed);
+    assert_eq!(before.opened, None);
+    assert!(!screen_hashes(&host_a).contains(&F4_INVENTORY_HASH));
+
+    let ini = "[ScriptAuto]\nVersion=5\n0=AddCommand(\"F12\", \"\", \"Open([[items]])\")\n";
+    assert!(host_a.apply_shortcut_ini(ini).expect("apply INI on host_a"));
+
+    let open_a = press_key(&mut host_a, KeyCode::F12, 20, &metrics);
+    assert!(open_a.consumed);
+    assert_eq!(open_a.opened, Some(F4_INVENTORY_HASH));
+    assert!(screen_hashes(&host_a).contains(&F4_INVENTORY_HASH));
+
+    let exported = host_a
+        .export_shortcut_ini()
+        .expect("export_shortcut_ini should return Some when world is attached");
+    assert!(exported.contains("[ScriptAuto]"));
+    assert!(exported.contains("Version=5"));
+    assert!(exported.contains("F12"));
+    assert!(exported.contains("Open([[items]])"));
+
+    let mut host_b = world_host(&vfs);
+    let before_b = press_key(&mut host_b, KeyCode::F12, 10, &metrics);
+    assert!(!before_b.consumed);
+    assert!(!screen_hashes(&host_b).contains(&F4_INVENTORY_HASH));
+
+    assert!(host_b
+        .apply_shortcut_ini(&exported)
+        .expect("apply exported INI on host_b"));
+
+    let open_b = press_key(&mut host_b, KeyCode::F12, 20, &metrics);
+    assert!(open_b.consumed);
+    assert_eq!(open_b.opened, Some(F4_INVENTORY_HASH));
+    assert!(screen_hashes(&host_b).contains(&F4_INVENTORY_HASH));
+}

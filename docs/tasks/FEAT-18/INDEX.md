@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 8 | 6 | 0 | 2 |
+| 8 | 7 | 0 | 1 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -14,5 +14,5 @@
 | [TASK-18-04](Task-18-04.md) | Implement `ScriptHostCommand` and `ShortcutRuntime` Lua `0x008fbce8` bindings | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-18-03](Task-18-03.md) |
 | [TASK-18-05](Task-18-05.md) | Add opt-in QoL `AutomationConfig`, `step_automation`, and gated `PickNearest` seam in `jx2-app` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | — |
 | [TASK-18-06](Task-18-06.md) | Create `script_bridge` key translator, default `\Ui\autoexec.lua` fallback, and command mapper in `jx2-screens` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-18-04](Task-18-04.md) |
-| [TASK-18-07](Task-18-07.md) | Wire `ShortcutRuntime`, unhandled `RunScript` execution, `Open("system")` Esc bridge, and `[ScriptAuto]` INI into `ScreenHost` | `[Complexity: High]` (`Hydrogen - High`) | `[ ]` Planned | [TASK-18-06](Task-18-06.md) |
+| [TASK-18-07](Task-18-07.md) | Wire `ShortcutRuntime`, unhandled `RunScript` execution, `Open("system")` Esc bridge, and `[ScriptAuto]` INI into `ScreenHost` | `[Complexity: High]` (`Hydrogen - High`) | `[x]` Completed | [TASK-18-06](Task-18-06.md) |
 | [TASK-18-08](Task-18-08.md) | Wire `/command` alias dispatch, `Space -> PickNearest`, `/auto` toggles, and `AutomationOutcome` into `ScreenHost` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-18-05](Task-18-05.md), [TASK-18-07](Task-18-07.md) |
