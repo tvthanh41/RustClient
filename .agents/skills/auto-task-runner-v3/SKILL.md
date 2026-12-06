@@ -1,6 +1,6 @@
 ---
 name: auto-task-runner-v3
-description: Autonomously executes a module's tasks and sub-tasks using isolated Swarm workers pinned to exact models. Each task's declared `Complexity` field selects the worker model (Medium -> Hydrogen - High, High -> Neon - High, "do not assign to Hydrogen" -> Neon - High); Neon - High also performs requirement clarification and code review, with immediate escalation from Hydrogen - High to Neon - High on medium/high/critical review findings. Guarantees exact model routing and minimizes token consumption. Trigger when the user asks to complete or run tasks for a specific item or module using v3 / `auto-task-runner-v3`.
+description: Autonomously executes a module's tasks and sub-tasks using isolated Swarm workers pinned to exact models. Each task's declared `Complexity` field selects the worker model (Medium -> Neon - Medium, High -> Neon - High, "do not assign to Hydrogen" -> Neon - High); Neon - High also performs requirement clarification and code review, with immediate escalation from Neon - Medium to Neon - High on medium/high/critical review findings. Guarantees exact model routing and minimizes token consumption. Trigger when the user asks to complete or run tasks for a specific item or module using v3 / `auto-task-runner-v3`.
 ---
 
 # Autonomous Task Runner v3 (Swarm Exact-Model Protocol)
@@ -19,8 +19,8 @@ Before spawning any worker, run the following startup sequence:
 
 | Logical Role | Target Model | Responsibilities |
 | :--- | :--- | :--- |
-| **Neon - High** | Exact match for Neon (High) | Step 1 (High-complexity Implementation + tasks marked "do not assign to Hydrogen"), Step 2 (Clarification), Step 3 (Code Review), Step 4 (Fixes for Neon-assigned tasks, plus immediate escalation from Hydrogen - High on any `MEDIUM`/`HIGH`/`CRITICAL` review issue or repeated `LOW` failure) |
-| **Hydrogen - High** | Exact match for Hydrogen (High) | Step 1 (Medium-complexity Implementation), Step 4 (`LOW`-severity Fixes for Medium-complexity tasks, until escalated) |
+| **Neon - High** | Exact match for Neon (High) | Step 1 (High-complexity Implementation + tasks marked "do not assign to Hydrogen"), Step 2 (Clarification), Step 3 (Code Review), Step 4 (Fixes for Neon - High tasks, plus immediate escalation from Neon - Medium on any `MEDIUM`/`HIGH`/`CRITICAL` review issue or repeated `LOW` failure) |
+| **Neon - Medium** | Exact match for Neon (Medium) | Step 1 (Medium-complexity Implementation), Step 4 (`LOW`-severity Fixes for Medium-complexity tasks, until escalated) |
 
 4. **Strict Model Fail-Safe:**
    - If **either** of the 2 target models/thinking levels cannot be unambiguously matched in the `swarm(action="models", all=true)` output, **STOP immediately**.
@@ -57,7 +57,7 @@ Every task document declares its complexity in its header (`- **Complexity:** ..
 
 | Declared `Complexity` field | Assigned worker model |
 | :--- | :--- |
-| `[Complexity: Medium]` | `<Hydrogen - High>` |
+| `[Complexity: Medium]` | `<Neon - Medium>` |
 | `[Complexity: High]` | `<Neon - High>` |
 | Contains `do not assign to Hydrogen` (e.g., `[RE — Neon High] *(Evidence / binary RE only; do not assign to Hydrogen)*`) | `<Neon - High>` |
 
@@ -92,11 +92,11 @@ For each pending sub-task `<n>`, execute the following state machine:
 ### Step 4: Bug Fix Loop (assigned worker model <-> `Neon - High` reviewer)
 - **Trigger:** Reviewer returns `STATUS: CHANGES_REQUESTED`.
 - **Fix Model:** By default, fixes use the sub-task's assigned worker model:
-  - `Neon - High` tasks (High-complexity and "do not assign to Hydrogen"): always fixed by `<Neon - High>` (never reassigned to Hydrogen; no escalation applies).
-  - `Hydrogen - High` tasks (Medium-complexity): fixed by `<Hydrogen - High>` unless escalated per the rules below.
-- **Escalation Rules (`Hydrogen - High` tasks only):**
-  - **Immediate Severity Escalation:** If a review of `<Hydrogen - High>` work produces **any** finding with severity `MEDIUM`, `HIGH`, or `CRITICAL` (`MAX_SEVERITY` is `MEDIUM`, `HIGH`, or `CRITICAL`), immediately switch bug fixing to `<Neon - High>` on that fix iteration (including `<i> = 1`) — do **not** wait for `<Hydrogen - High>` to attempt and fail the first fix. Once escalated, keep `<Neon - High>` for all remaining fix iterations on that sub-task.
-  - **Repeated-Failure Escalation:** If `<Hydrogen - High>` only receives `LOW`-severity findings and fails review twice on the same sub-task, automatically escalate the 3rd fix attempt (`<i> = 3`) to `<Neon - High>`.
+  - `Neon - High` tasks (High-complexity and "do not assign to Hydrogen"): always fixed by `<Neon - High>` (never reassigned to `<Neon - Medium>`; no escalation applies).
+  - `Neon - Medium` tasks (Medium-complexity): fixed by `<Neon - Medium>` unless escalated per the rules below.
+- **Escalation Rules (`Neon - Medium` tasks only):**
+  - **Immediate Severity Escalation:** If a review of `<Neon - Medium>` work produces **any** finding with severity `MEDIUM`, `HIGH`, or `CRITICAL` (`MAX_SEVERITY` is `MEDIUM`, `HIGH`, or `CRITICAL`), immediately switch bug fixing to `<Neon - High>` on that fix iteration (including `<i> = 1`) — do **not** wait for `<Neon - Medium>` to attempt and fail the first fix. Once escalated, keep `<Neon - High>` for all remaining fix iterations on that sub-task.
+  - **Repeated-Failure Escalation:** If `<Neon - Medium>` only receives `LOW`-severity findings and fails review twice on the same sub-task, automatically escalate the 3rd fix attempt (`<i> = 3`) to `<Neon - High>`.
 - **Guardrail:** Enforce a strict limit of **3 fix iterations** (`<i> = 1..3`) per sub-task. If the sub-task still receives `STATUS: CHANGES_REQUESTED` after the 3rd fix attempt's review, **halt execution immediately** and report the unresolved issues to the user for manual intervention.
 - **Action:** Spawn `swarm(action="add", name="fix-<n>-<i>", model=<fix model>, workspace="inherit", brief=...)` with the sub-task acceptance criteria, modified file paths, and the reviewer's itemized bug list. Instruct it to apply fixes, re-run **scoped** verification checks on the affected crates/modules/test targets only (no `cargo test --workspace`), and reply to `@coordinator` with `STATUS: COMPLETED`.
 - **Cleanup & Re-Review:** Once it replies, call `swarm(action="kill", name="fix-<n>-<i>")` and loop back to **Step 3** (`<i> + 1`).
