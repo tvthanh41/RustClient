@@ -50,7 +50,7 @@ Schedule FEAT-20 work after all other features are complete. A fix needed to mee
 
 | Task | Mã | Triệu chứng | Loại | Trạng thái |
 | :--- | :--- | :--- | :--- | :--- |
-| [`Task-20-01.md`](Task-20-01.md) | `B-01` | `cargo test --workspace` thỉnh thoảng thoát `0xC0000409` ở `jx2-render --test terrain_tests`; test in `ok` rồi mới chết | `lỗi môi trường (driver AMD OpenGL, teardown wgpu)` | `[~] Nghiên cứu xong — chờ fix` |
+| [`Task-20-01.md`](Task-20-01.md) | `B-01` | `cargo test --workspace` thỉnh thoảng thoát `0xC0000409` ở `jx2-render --test terrain_tests`; test in `ok` rồi mới chết | `lỗi môi trường (driver AMD OpenGL, teardown wgpu)` | `[x] Completed` |
 
 ---
 

@@ -4,8 +4,8 @@
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 1 | 0 | 1 | 0 |
+| 1 | 1 | 0 | 0 |
 
 | Task | Title | Status |
 | :--- | :--- | :--- |
-| [TASK-20-01](Task-20-01.md) | Intermittent terrain test teardown crash | [~] In progress |
+| [TASK-20-01](Task-20-01.md) | Intermittent terrain test teardown crash | [x] Completed |

@@ -202,7 +202,13 @@ impl GraphicsContext {
         let width = width.max(1);
         let height = height.max(1);
 
-        let instance = wgpu::Instance::default();
+        // Exclude GL by default in headless mode to prevent AMD atio6axx.dll teardown crashes (see docs/evidence/wgpu-headless-teardown-amd-gl.md).
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: headless_backends(wgpu::Backends::from_env()),
+            flags: wgpu::InstanceFlags::from_env_or_default(),
+            backend_options: wgpu::BackendOptions::from_env_or_default(),
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
 
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
@@ -409,6 +415,12 @@ impl GraphicsContext {
     }
 }
 
+/// Selects headless wgpu backends, excluding GL unless `WGPU_BACKEND` overrides it.
+#[inline]
+fn headless_backends(env_backends: Option<wgpu::Backends>) -> wgpu::Backends {
+    env_backends.unwrap_or(wgpu::Backends::PRIMARY)
+}
+
 /// Helper function to trim ASCII whitespace from byte slices.
 #[inline]
 fn trim_bytes(mut bytes: &[u8]) -> &[u8] {
@@ -471,6 +483,18 @@ mod tests {
             .expect("Khởi tạo headless GraphicsContext thất bại");
 
         assert_eq!(ctx.viewport_size, (800, 600));
+        let info = ctx.adapter.get_info();
+        eprintln!(
+            "headless adapter: name={:?} backend={:?} device_type={:?} driver={:?} driver_info={:?}",
+            info.name, info.backend, info.device_type, info.driver, info.driver_info
+        );
+        if std::env::var_os("WGPU_BACKEND").is_none() {
+            assert_ne!(
+                info.backend,
+                wgpu::Backend::Gl,
+                "Headless default backends must exclude GL"
+            );
+        }
         assert!(ctx.surface.is_none());
         assert!(ctx.offscreen_target.is_some());
         assert!(ctx.offscreen_view.is_some());
@@ -495,5 +519,21 @@ mod tests {
         // Test clear again after resize
         ctx.clear_frame(wgpu::Color::BLACK)
             .expect("Clear frame after resize thất bại");
+    }
+
+    #[test]
+    fn test_headless_backends_default_excludes_gl_and_respects_override() {
+        let default_backends = headless_backends(None);
+        assert_eq!(default_backends, wgpu::Backends::PRIMARY);
+        assert!(!default_backends.contains(wgpu::Backends::GL));
+
+        assert_eq!(
+            headless_backends(Some(wgpu::Backends::GL)),
+            wgpu::Backends::GL
+        );
+        assert_eq!(
+            headless_backends(Some(wgpu::Backends::VULKAN)),
+            wgpu::Backends::VULKAN
+        );
     }
 }
