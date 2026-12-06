@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 7 | 5 | 0 | 2 |
+| 7 | 6 | 0 | 1 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -13,5 +13,5 @@
 | [TASK-19-03](Task-19-03.md) | Wire `InstallRoot`, `load_login_realms`, and `host.rs` case-insensitive PAK/test portability in `jx2-screens` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-19-02](Task-19-02.md) |
 | [TASK-19-04](Task-19-04.md) | Configure `jx2-client` binary, release `windows_subsystem`, and file-backed diagnostics/panic hook in `jx2-screens` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-19-03](Task-19-03.md) |
 | [TASK-19-05](Task-19-05.md) | Configure cross-platform `winit` Linux backends, `.cargo/config.toml` targets, and verify Windows x64/x86 release builds | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-19-04](Task-19-04.md) |
-| [TASK-19-06](Task-19-06.md) | Create cross-platform `jx2-xtask` release packager and non-destructive client-install verifier | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-19-05](Task-19-05.md) |
+| [TASK-19-06](Task-19-06.md) | Create cross-platform `jx2-xtask` release packager and non-destructive client-install verifier | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-19-05](Task-19-05.md) |
 | [TASK-19-07](Task-19-07.md) | Add GitHub Actions cross-platform build, verification, and packaging CI matrix | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-19-06](Task-19-06.md) |

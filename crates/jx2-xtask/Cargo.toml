@@ -1,0 +1,10 @@
+[package]
+name = "jx2-xtask"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Cross-platform release packaging and client-install integrity verifier"
+
+[dependencies]
+jx2-vfs = { path = "../jx2-vfs" }
