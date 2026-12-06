@@ -46,16 +46,16 @@ use crate::role_select::{
 };
 use crate::script_bridge::{
     classify_open_target, classify_switch_target, init_world_shortcuts, key_event_to_shortcut,
-    OpenTarget, SwitchTarget,
+    try_handle_slash_or_auto_command, OpenTarget, SlashCommandOutcome, SwitchTarget,
 };
 use jx2_app::config::WindowMode;
 use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::{
-    ActiveNpcDialogView, BuyerStallStage, CombatAction, CombatInputRouter, CommonInputView,
-    GameSession, ItemSessionSetupError, SellerStallStage, ShopError, ShopRepairMode,
-    ShortcutProfile, StallError, StorageBoxRequest, StorageError, TradeError, TradeStage,
-    SHOP_MIN_BUY_COUNT, STORAGE_GRID_HEIGHT, TRADE_GRID_HEIGHT, TRADE_GRID_WIDTH,
+    ActiveNpcDialogView, AutomationOutcome, BuyerStallStage, CombatAction, CombatInputRouter,
+    CommonInputView, GameSession, ItemSessionSetupError, SellerStallStage, ShopError,
+    ShopRepairMode, ShortcutProfile, StallError, StorageBoxRequest, StorageError, TradeError,
+    TradeStage, SHOP_MIN_BUY_COUNT, STORAGE_GRID_HEIGHT, TRADE_GRID_HEIGHT, TRADE_GRID_WIDTH,
 };
 use jx2_item::{
     default_profile_rooms, EquipRequirements, EquipmentSlot, InventoryLocation,
@@ -337,6 +337,7 @@ struct WorldItems {
     world_map_hotspots: Vec<crate::world_map::WorldMapHotspot>,
     pub(crate) player_menu: Option<player_interact::PlayerSocialMenuState>,
     shortcuts: ShortcutRuntime,
+    last_automation_outcome: Option<AutomationOutcome>,
 }
 
 fn is_persistent_world_hud(hash: u32) -> bool {
@@ -970,12 +971,25 @@ fn submit_chat_text(
     edit_id: WidgetId,
     raw_text: String,
     now_ms: u32,
-) {
+) -> Vec<ScriptHostCommand> {
     if raw_text.trim().is_empty() {
         world.chat_ui.status_banner = None;
         world.chat_ui.recall_cursor = None;
         let _ = shell.screens_mut()[screen_idx].blur_edit();
-        return;
+        return Vec::new();
+    }
+    match try_handle_slash_or_auto_command(&raw_text, &mut world.shortcuts, &mut world.session) {
+        SlashCommandOutcome::Handled { commands, banner } => {
+            world.chat_ui.push_recall(raw_text);
+            world.chat_ui.status_banner = banner;
+            world.chat_ui.cycle_whisper_index = None;
+            world.chat_ui.last_cycled_whisper_prefix = None;
+            let screen = &mut shell.screens_mut()[screen_idx];
+            screen.clear_edit(edit_id);
+            let _ = screen.blur_edit();
+            return commands;
+        }
+        SlashCommandOutcome::FallthroughToChat => {}
     }
     let send_result = if !is_connected {
         Err(ChatSendError::Disconnected)
@@ -1003,6 +1017,7 @@ fn submit_chat_text(
             shell.screens_mut()[screen_idx].set_edit_text(edit_id, &raw_text);
         }
     }
+    Vec::new()
 }
 
 fn toggle_normal_screen(shell: &mut DawnUiShell, hash: u32, result: &mut ShellResult) {
@@ -1478,8 +1493,15 @@ impl ScreenHost {
             world_map_hotspots,
             player_menu: None,
             shortcuts,
+            last_automation_outcome: None,
         });
         Ok(())
+    }
+
+    pub fn take_last_automation_outcome(&mut self) -> Option<AutomationOutcome> {
+        self.world
+            .as_mut()
+            .and_then(|world| world.last_automation_outcome.take())
     }
 
     pub fn overhead_display_options(&self) -> Option<&OverheadDisplayOptions> {
@@ -2883,6 +2905,7 @@ impl ScreenHost {
         let mut pending_trade_invite: Option<u32> = None;
         let mut pending_stall_inspect: Option<u32> = None;
         let mut pending_toggle_stall_manage = false;
+        let mut pending_chat_script_cmds: Vec<ScriptHostCommand> = Vec::new();
         self.handle_world_ui_scripts(&mut result, now_ms, &mut pending_toggle_stall_manage);
         if let Some(world) = self.world.as_mut() {
             if fresh_escape
@@ -3007,7 +3030,7 @@ impl ScreenHost {
                             !matches!(action, UiAction::TextCommitted { widget, .. } if *widget == edit_id)
                         });
                         if let Some(raw_text) = committed_text {
-                            submit_chat_text(
+                            pending_chat_script_cmds = submit_chat_text(
                                 &mut self.shell,
                                 world,
                                 self.game_transport.is_connected(),
@@ -3051,6 +3074,10 @@ impl ScreenHost {
                     }
                 }
             }
+        }
+
+        if !pending_chat_script_cmds.is_empty() {
+            self.apply_script_commands(pending_chat_script_cmds, &mut result, now_ms);
         }
 
         if self.world.is_some()
@@ -5758,12 +5785,12 @@ impl ScreenHost {
                     self.return_to_login_from_world();
                 }
                 ScriptHostCommand::PickNearest => {
-                    // TODO(FEAT-18-08): Wire PickNearest into GameSession loot pickup.
-                    tracing::debug!("PickNearest() placeholder");
+                    if let Some(world) = self.world.as_mut() {
+                        let _ = world.session.request_pick_nearest_obj();
+                    }
                 }
                 ScriptHostCommand::SocialAction { fn_name, target } => {
-                    // TODO(FEAT-18-08): Wire SocialAction commands into party/trade session calls.
-                    tracing::debug!(fn_name = %fn_name, ?target, "SocialAction placeholder");
+                    self.apply_social_action(&fn_name, target.as_deref(), result);
                 }
                 ScriptHostCommand::ZoomIn => {
                     tracing::debug!("Zoom(in) no-op");
@@ -5813,6 +5840,88 @@ impl ScreenHost {
                 }
             }
         }
+    }
+
+    fn apply_social_action(
+        &mut self,
+        fn_name: &str,
+        target: Option<&str>,
+        result: &mut ShellResult,
+    ) {
+        let connected = self.game_transport.is_connected();
+        let target_dw_id = {
+            let Some(world) = self.world.as_mut() else {
+                return;
+            };
+            target.and_then(|name| {
+                world
+                    .session
+                    .sim
+                    .world
+                    .active_entities()
+                    .into_iter()
+                    .find_map(|(_, ent)| {
+                        (ent.kind == NpcKind::Player && ent.name.eq_ignore_ascii_case(name))
+                            .then_some(ent.dw_id)
+                    })
+            })
+        };
+
+        if fn_name == "Trade" {
+            if !connected {
+                if let Some(world) = self.world.as_mut() {
+                    world.trade_ui.status_banner =
+                        Some(trade::format_trade_error(TradeError::Disconnected));
+                    result.redraw = true;
+                }
+                return;
+            }
+            if let Some(dw_id) = target_dw_id {
+                let _ = self.request_trade_with_target(dw_id);
+            } else if let Some(world) = self.world.as_mut() {
+                world.trade_ui.status_banner =
+                    Some(trade::format_trade_error(TradeError::InvalidTarget));
+            }
+            result.redraw = true;
+            return;
+        }
+
+        let Some(world) = self.world.as_mut() else {
+            return;
+        };
+        let party_req = match fn_name {
+            "CreateTeam" => Some(jx2_social::PartyActionRequest::CreateTeam),
+            "InviteTeam" => target_dw_id
+                .map(|target_dw_id| jx2_social::PartyActionRequest::InvitePlayer { target_dw_id }),
+            "JoinTeam" => target_dw_id
+                .map(|leader_dw_id| jx2_social::PartyActionRequest::ApplyJoin { leader_dw_id }),
+            _ => {
+                tracing::debug!(fn_name = %fn_name, ?target, "unsupported SocialAction");
+                return;
+            }
+        };
+
+        if !connected {
+            world.party_ui.status_banner = Some(party::format_party_error(
+                jx2_social::PartyActionError::Disconnected,
+            ));
+            result.redraw = true;
+            return;
+        }
+        match party_req {
+            Some(req) => match world.session.request_party_action(req) {
+                Ok(_) => world.party_ui.status_banner = None,
+                Err(err) => {
+                    world.party_ui.status_banner = Some(party::format_party_error(err));
+                }
+            },
+            None => {
+                world.party_ui.status_banner = Some(party::format_party_error(
+                    jx2_social::PartyActionError::InvalidTarget,
+                ));
+            }
+        }
+        result.redraw = true;
     }
 
     fn sync_options_widgets(&mut self) {
@@ -5913,6 +6022,7 @@ impl ScreenHost {
         result.consumed = true;
         result.redraw = true;
 
+        let mut pending_script_cmds: Vec<ScriptHostCommand> = Vec::new();
         for token in tokens {
             match token.as_str() {
                 SCRIPT_F3_CLOSE => {
@@ -6167,7 +6277,7 @@ impl ScreenHost {
                         let raw_text = self.shell.screens()[screen_idx]
                             .edit_value(edit_id)
                             .to_owned();
-                        submit_chat_text(
+                        pending_script_cmds.extend(submit_chat_text(
                             &mut self.shell,
                             world,
                             self.game_transport.is_connected(),
@@ -6175,7 +6285,7 @@ impl ScreenHost {
                             edit_id,
                             raw_text,
                             now_ms,
-                        );
+                        ));
                     }
                 }
                 chat::SCRIPT_CHAT_CYCLE_CHANNEL => {
@@ -6417,6 +6527,9 @@ impl ScreenHost {
                 _ => {}
             }
         }
+        if !pending_script_cmds.is_empty() {
+            self.apply_script_commands(pending_script_cmds, result, now_ms);
+        }
     }
 
     fn handle_system_and_options_actions(&mut self, result: &mut ShellResult) {
@@ -6556,6 +6669,10 @@ impl ScreenHost {
                 None => 0,
             };
             world.session.advance_clock_ms(dt_ms);
+            let outcome = world.session.take_automation_outcome();
+            if !outcome.is_empty() {
+                world.last_automation_outcome = Some(outcome);
+            }
         }
         if let Some(login) = self.login.as_mut() {
             let events = login.bishop.poll();

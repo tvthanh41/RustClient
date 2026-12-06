@@ -1,6 +1,7 @@
 use jx2_app::input::Modifiers;
 use jx2_app::keycodes::KeyCode;
-use jx2_script::{ShortcutKey, ShortcutRuntime};
+use jx2_app::{AutomationConfig, GameSession};
+use jx2_script::{ScriptHostCommand, ShortcutKey, ShortcutRuntime};
 use jx2_vfs::Vfs;
 
 /// Embedded fallback for `\Ui\autoexec.lua` when the VFS archive omits or fails to load it.
@@ -331,6 +332,97 @@ pub fn classify_switch_target(target: &str) -> SwitchTarget {
         .iter()
         .find(|&&(name, _)| name.eq_ignore_ascii_case(target))
         .map_or(SwitchTarget::Unsupported, |&(_, variant)| variant)
+}
+
+/// Result of evaluating a submitted chat line against local `/auto` and `KShortcutKeyCentre` commands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SlashCommandOutcome {
+    /// Local command handled (`commands` should be applied to `ScreenHost`; `banner` sets `chat_ui.status_banner`).
+    Handled {
+        commands: Vec<ScriptHostCommand>,
+        banner: Option<String>,
+    },
+    /// Not a local command or alias — fall through to `/Target message` whisper parsing.
+    FallthroughToChat,
+}
+
+const AUTO_USAGE_BANNER: &str = "Usage: /auto hp <0..99> | /auto target on|off | /auto off";
+const AUTO_MP_UNAVAILABLE_BANNER: &str = "Auto MP unavailable (blocked on U-18-2 mana sync)";
+
+fn handle_auto_command(parts: &[&str], cfg: &mut AutomationConfig) -> String {
+    match parts {
+        [_, sub] if sub.eq_ignore_ascii_case("off") => {
+            cfg.enabled = false;
+            cfg.hp_threshold_pct = 0;
+            cfg.auto_target_hostile = false;
+            "Auto QoL disabled".to_owned()
+        }
+        [_, sub, val] if sub.eq_ignore_ascii_case("hp") => match val.parse::<u8>() {
+            Ok(n) if n <= 99 => {
+                cfg.hp_threshold_pct = n;
+                cfg.enabled = cfg.hp_threshold_pct > 0 || cfg.auto_target_hostile;
+                if n == 0 {
+                    "Auto HP disabled".to_owned()
+                } else {
+                    format!("Auto HP set to {n}%")
+                }
+            }
+            _ => AUTO_USAGE_BANNER.to_owned(),
+        },
+        [_, sub, val] if sub.eq_ignore_ascii_case("target") => {
+            if val.eq_ignore_ascii_case("on") {
+                cfg.auto_target_hostile = true;
+                cfg.enabled = cfg.hp_threshold_pct > 0 || cfg.auto_target_hostile;
+                "Auto target enabled".to_owned()
+            } else if val.eq_ignore_ascii_case("off") {
+                cfg.auto_target_hostile = false;
+                cfg.enabled = cfg.hp_threshold_pct > 0 || cfg.auto_target_hostile;
+                "Auto target disabled".to_owned()
+            } else {
+                AUTO_USAGE_BANNER.to_owned()
+            }
+        }
+        [_, sub, ..] if sub.eq_ignore_ascii_case("mp") => AUTO_MP_UNAVAILABLE_BANNER.to_owned(),
+        _ => AUTO_USAGE_BANNER.to_owned(),
+    }
+}
+
+/// Evaluates leading `/` chat input (`0x0075afc0 -> 0x00647020`) before whisper parsing.
+/// Handles local `/auto` QoL commands and `ShortcutRuntime::exec_slash_command`.
+pub fn try_handle_slash_or_auto_command(
+    raw_text: &str,
+    shortcuts: &mut ShortcutRuntime,
+    session: &mut GameSession,
+) -> SlashCommandOutcome {
+    let trimmed = raw_text.trim();
+    if !trimmed.starts_with('/') {
+        return SlashCommandOutcome::FallthroughToChat;
+    }
+
+    let after_slash = trimmed[1..].trim();
+    let parts: Vec<&str> = after_slash.split_ascii_whitespace().collect();
+    if parts
+        .first()
+        .is_some_and(|p| p.eq_ignore_ascii_case("auto"))
+    {
+        let banner = handle_auto_command(&parts, session.automation_config_mut());
+        return SlashCommandOutcome::Handled {
+            commands: Vec::new(),
+            banner: Some(banner),
+        };
+    }
+
+    match shortcuts.exec_slash_command(after_slash) {
+        Ok(Some(commands)) => SlashCommandOutcome::Handled {
+            commands,
+            banner: None,
+        },
+        Ok(None) => SlashCommandOutcome::FallthroughToChat,
+        Err(err) => SlashCommandOutcome::Handled {
+            commands: Vec::new(),
+            banner: Some(format!("Script error: {err}")),
+        },
+    }
 }
 
 /// Initializes a world `ShortcutRuntime` from `\Ui\autoexec.lua` in `vfs`,

@@ -1,11 +1,46 @@
+use std::path::Path;
+use std::sync::{Arc, OnceLock};
+
 use jx2_app::input::Modifiers;
 use jx2_app::keycodes::KeyCode;
+use jx2_app::GameSession;
 use jx2_screens::script_bridge::{
     classify_open_target, classify_switch_target, init_world_shortcuts, key_event_to_shortcut,
-    OpenTarget, SwitchTarget,
+    try_handle_slash_or_auto_command, OpenTarget, SlashCommandOutcome, SwitchTarget,
 };
 use jx2_script::{ScriptHostCommand, ShortcutKey, ShortcutRegistry};
-use jx2_vfs::Vfs;
+use jx2_vfs::{FindFileMode, PakArchive, Vfs, VirtualFileSystem};
+use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+
+const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
+
+fn item_vfs() -> Arc<VirtualFileSystem> {
+    static CACHED_VFS: OnceLock<Arc<VirtualFileSystem>> = OnceLock::new();
+    Arc::clone(CACHED_VFS.get_or_init(|| {
+        let client_path = Path::new(REAL_CLIENT_DIR);
+        assert!(
+            client_path.exists(),
+            "real client folder missing: {REAL_CLIENT_DIR}"
+        );
+        let data_dir = client_path.join("data");
+        let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+        for pak_name in ["update_c.pak"]
+            .into_iter()
+            .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+        {
+            let pak_path = data_dir.join(pak_name);
+            assert!(
+                pak_path.exists(),
+                "required pak missing: {}",
+                pak_path.display()
+            );
+            let archive = PakArchive::open(&pak_path)
+                .unwrap_or_else(|e| panic!("cannot open {pak_name}: {e}"));
+            vfs.add_package(archive);
+        }
+        Arc::new(vfs)
+    }))
+}
 
 fn mods(shift: bool, control: bool, alt: bool, super_key: bool) -> Modifiers {
     Modifiers {
@@ -252,4 +287,94 @@ fn classify_open_and_switch_targets_cover_all_variants_case_insensitively() {
     assert_eq!(classify_switch_target("sit"), SwitchTarget::Unsupported);
     assert_eq!(classify_switch_target("horse"), SwitchTarget::Unsupported);
     assert_eq!(classify_switch_target("pk"), SwitchTarget::Unsupported);
+}
+
+#[test]
+fn try_handle_slash_or_auto_command_covers_auto_aliases_and_fallthrough() {
+    let vfs = item_vfs();
+    let mut shortcuts = init_world_shortcuts(&vfs);
+    let sim = WorldSimulation::new(vfs).expect("WorldSimulation must initialize");
+    let mut session = GameSession::new(sim);
+
+    assert_eq!(
+        try_handle_slash_or_auto_command("hello world", &mut shortcuts, &mut session),
+        SlashCommandOutcome::FallthroughToChat
+    );
+    assert_eq!(
+        try_handle_slash_or_auto_command("/Alice xin chao", &mut shortcuts, &mut session),
+        SlashCommandOutcome::FallthroughToChat
+    );
+
+    assert_eq!(
+        try_handle_slash_or_auto_command(" /team ", &mut shortcuts, &mut session),
+        SlashCommandOutcome::Handled {
+            commands: vec![ScriptHostCommand::OpenWindow {
+                target: "team".to_owned(),
+            }],
+            banner: None,
+        }
+    );
+
+    assert_eq!(
+        try_handle_slash_or_auto_command("/auto hp 50", &mut shortcuts, &mut session),
+        SlashCommandOutcome::Handled {
+            commands: Vec::new(),
+            banner: Some("Auto HP set to 50%".to_owned()),
+        }
+    );
+    assert!(session.automation_config().enabled);
+    assert_eq!(session.automation_config().hp_threshold_pct, 50);
+
+    assert_eq!(
+        try_handle_slash_or_auto_command("/auto target on", &mut shortcuts, &mut session),
+        SlashCommandOutcome::Handled {
+            commands: Vec::new(),
+            banner: Some("Auto target enabled".to_owned()),
+        }
+    );
+    assert!(session.automation_config().auto_target_hostile);
+
+    assert_eq!(
+        try_handle_slash_or_auto_command("/auto hp 0", &mut shortcuts, &mut session),
+        SlashCommandOutcome::Handled {
+            commands: Vec::new(),
+            banner: Some("Auto HP disabled".to_owned()),
+        }
+    );
+    assert!(session.automation_config().enabled);
+    assert_eq!(session.automation_config().hp_threshold_pct, 0);
+
+    assert_eq!(
+        try_handle_slash_or_auto_command("/auto target off", &mut shortcuts, &mut session),
+        SlashCommandOutcome::Handled {
+            commands: Vec::new(),
+            banner: Some("Auto target disabled".to_owned()),
+        }
+    );
+    assert!(!session.automation_config().enabled);
+
+    assert_eq!(
+        try_handle_slash_or_auto_command("/auto mp 50", &mut shortcuts, &mut session),
+        SlashCommandOutcome::Handled {
+            commands: Vec::new(),
+            banner: Some("Auto MP unavailable (blocked on U-18-2 mana sync)".to_owned()),
+        }
+    );
+    assert!(!session.automation_config().enabled);
+
+    assert_eq!(
+        try_handle_slash_or_auto_command("/auto hp 100", &mut shortcuts, &mut session),
+        SlashCommandOutcome::Handled {
+            commands: Vec::new(),
+            banner: Some("Usage: /auto hp <0..99> | /auto target on|off | /auto off".to_owned()),
+        }
+    );
+
+    assert_eq!(
+        try_handle_slash_or_auto_command("/auto off", &mut shortcuts, &mut session),
+        SlashCommandOutcome::Handled {
+            commands: Vec::new(),
+            banner: Some("Auto QoL disabled".to_owned()),
+        }
+    );
 }
