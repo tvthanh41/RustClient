@@ -25,3 +25,6 @@ jx2-vfs = { path = "../jx2-vfs" }
 tracing-subscriber = "0.3"
 jx2-ui = { path = "../jx2-ui" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita"] }
+

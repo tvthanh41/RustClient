@@ -26,6 +26,6 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-16** | NPC Dialogs, Merchant Shops & Quests | 20 | 20 | 0 | 0 | [`docs/tasks/FEAT-16/INDEX.md`](FEAT-16/INDEX.md) |
 | **FEAT-17** | Chat Channels, Guilds, Parties & Trading | 14 | 14 | 0 | 0 | [`docs/tasks/FEAT-17/INDEX.md`](FEAT-17/INDEX.md) |
 | **FEAT-18** | Lua Scripting VM & SmartEsc Hotkeys | 15 | 15 | 0 | 0 | [`docs/tasks/FEAT-18/INDEX.md`](FEAT-18/INDEX.md) |
-| **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 7 | 4 | 0 | 3 | [`docs/tasks/FEAT-19/INDEX.md`](FEAT-19/INDEX.md) |
+| **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 7 | 5 | 0 | 2 | [`docs/tasks/FEAT-19/INDEX.md`](FEAT-19/INDEX.md) |
 | **FEAT-20** | Integration Bug Fixes & Infrastructure | 1 | 0 | 1 | 0 | [`docs/tasks/FEAT-20/INDEX.md`](FEAT-20/INDEX.md) |
-| **TOTAL** | **20 Major Subsystems** | **412** | **408** | **1** | **3** | |
+| **TOTAL** | **20 Major Subsystems** | **412** | **409** | **1** | **2** | |
