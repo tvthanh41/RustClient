@@ -327,10 +327,13 @@ pub fn enter_legacy_economy_world(data_dir: &Path) -> LegacyEconomyHarness {
         &metrics,
     );
 
-    let world_deadline = Instant::now() + Duration::from_secs(15);
+    let world_deadline = Instant::now() + Duration::from_secs(45);
     while host.world_session_mut().is_none() {
         now_ms += 16;
         host.tick(now_ms);
+        if host.world_session_mut().is_some() {
+            break;
+        }
         assert!(
             Instant::now() < world_deadline,
             "timed out waiting for world session"

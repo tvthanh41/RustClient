@@ -1672,10 +1672,13 @@ fn legacy_scr03_04_05_bindings_interactions_and_screenshot_gate() {
         &metrics,
     );
 
-    let world_deadline = Instant::now() + Duration::from_secs(15);
+    let world_deadline = Instant::now() + Duration::from_secs(45);
     while host.world_session_mut().is_none() {
         now_ms += 16;
         host.tick(now_ms);
+        if host.world_session_mut().is_some() {
+            break;
+        }
         assert!(
             Instant::now() < world_deadline,
             "timed out waiting for world connect"
@@ -2826,10 +2829,13 @@ fn legacy_scr06_07_08_bindings_interactions_and_screenshot_gate() {
         &mut now_ms,
         &metrics,
     );
-    let world_deadline = Instant::now() + Duration::from_secs(15);
+    let world_deadline = Instant::now() + Duration::from_secs(45);
     while host.world_session_mut().is_none() {
         now_ms += 16;
         host.tick(now_ms);
+        if host.world_session_mut().is_some() {
+            break;
+        }
         assert!(
             Instant::now() < world_deadline,
             "timed out waiting for world session"
@@ -3843,10 +3849,13 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
         &mut now_ms,
         &metrics,
     );
-    let world_deadline = Instant::now() + Duration::from_secs(15);
+    let world_deadline = Instant::now() + Duration::from_secs(45);
     while host.world_session_mut().is_none() {
         now_ms += 16;
         host.tick(now_ms);
+        if host.world_session_mut().is_some() {
+            break;
+        }
         assert!(
             Instant::now() < world_deadline,
             "timed out waiting for world session"

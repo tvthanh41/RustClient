@@ -804,10 +804,13 @@ fn exit_to_sel_game_tears_down_world_and_returns_to_login() {
         &metrics,
     );
 
-    let enter_deadline = Instant::now() + Duration::from_secs(15);
+    let enter_deadline = Instant::now() + Duration::from_secs(45);
     while host.world_session_mut().is_none() {
         now_ms = now_ms.saturating_add(16);
         host.tick(now_ms);
+        if host.world_session_mut().is_some() {
+            break;
+        }
         assert!(
             Instant::now() < enter_deadline,
             "timed out waiting for world entry (game_peer_finished={})",

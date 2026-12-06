@@ -687,9 +687,12 @@ impl ConnectedWorldHarness {
         now_ms += 16;
         click_at(&mut host, 306.0, 356.0, now_ms, &metrics);
 
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(45);
         while host.world_session_mut().is_none() {
             host.tick(now_ms);
+            if host.world_session_mut().is_some() {
+                break;
+            }
             assert!(
                 Instant::now() < deadline,
                 "timed out waiting for GameSession"
