@@ -283,6 +283,18 @@ pub struct CharacterStatSync {
     pub internal_injury: i32, // GetData(1)+0x34 (0x00733900)
 }
 
+/// Authoritative local absolute vitals from `S2C 0x23` + `S2C 0x34` tags `0x10..=0x19`.
+/// See `docs/evidence/kobj-mana-pk-runtime-sync.md` §2.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LocalVitalSync {
+    pub life: Option<i32>,
+    pub max_life: Option<i32>,
+    pub mana: Option<i32>,
+    pub max_mana: Option<i32>,
+    pub stamina: Option<i16>,
+    pub max_stamina: Option<i16>,
+}
+
 /// Default lifetime in 18 TPS ticks for an overhead chat bubble (`5s * 18 TPS`, `0x004f9202`).
 pub const DEFAULT_CHAT_BUBBLE_TICKS: u32 = 90;
 
@@ -460,6 +472,8 @@ pub struct WorldEntity {
     pub effective_damage: EffectiveDamageSync,
     /// Server-confirmed base/effective stats, unspent points, and equip modifiers (`S2C 0x23` + `S2C 0x34`).
     pub stat_sync: CharacterStatSync,
+    /// Authoritative local absolute vitals (`S2C 0x23` + `S2C 0x34` tags `0x10..=0x19`).
+    pub vital_sync: LocalVitalSync,
     /// Overhead NPC quest marker (`!` SFX 906 / `?` SFX 907) evaluated from `client_trigger.txt`.
     pub quest_marker: Option<NpcQuestMarker>,
     /// Transient overhead chat bubble from `Nearby` chat arrival (`0x004f91c0`).

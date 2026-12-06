@@ -23,7 +23,8 @@ use jx2_render::coords::{mps_to_map, WorldMpsCoord};
 
 use crate::entity::{
     ActiveCastState, CharacterStatSync, EffectiveDamageSync, EntityEquipment, EntityKey,
-    FiveElementSeries, LinkedEntityRef, NpcKind, PlayerNormalSyncMirror, WorldEntity,
+    FiveElementSeries, LinkedEntityRef, LocalVitalSync, NpcKind, PlayerNormalSyncMirror,
+    WorldEntity,
 };
 use crate::error::WorldError;
 use crate::fsm::{NpcCommand, NpcDoing};
@@ -387,7 +388,7 @@ impl WorldSyncHandler {
 
     /// `0x34` `S2C_NpcTagValueSync` (`VA 0x004eab50 -> 0x005087b0`): updates `KNpc+0x210`,
     /// `KNpc+0x108` (`kind`), `KNpc+0x211`/`+0x212`, `KNpc+0x36c..+0x378` (`effective_damage`),
-    /// and stat/equip tags `0x1a`, `0x2f..=0x38`, `0x48`, `0x4f`.
+    /// local vitals `0x10..=0x19`, and stat/equip tags `0x1a`, `0x2f..=0x38`, `0x48`, `0x4f`.
     fn on_npc_tag_value_sync(&mut self, world: &mut WorldState, p: &S2cNpcTagValueSync) {
         let Some(key) = world.get_by_dw_id(p.npc_id) else {
             return;
@@ -396,8 +397,35 @@ impl WorldSyncHandler {
         let Some(entity) = world.get_mut(key) else {
             return;
         };
+        let mut life_changed = false;
         for &(tag, value) in &p.pairs {
             match tag {
+                0x10 if is_local => {
+                    merge_hi16(&mut entity.vital_sync.max_life, value);
+                    life_changed = true;
+                }
+                0x11 if is_local => {
+                    merge_lo16(&mut entity.vital_sync.max_life, value);
+                    life_changed = true;
+                }
+                0x12 if is_local => {
+                    merge_hi16(&mut entity.vital_sync.life, value);
+                    life_changed = true;
+                }
+                0x13 if is_local => {
+                    merge_lo16(&mut entity.vital_sync.life, value);
+                    life_changed = true;
+                }
+                0x14 if is_local => merge_hi16(&mut entity.vital_sync.max_mana, value),
+                0x15 if is_local => merge_lo16(&mut entity.vital_sync.max_mana, value),
+                0x16 if is_local => merge_hi16(&mut entity.vital_sync.mana, value),
+                0x17 if is_local => merge_lo16(&mut entity.vital_sync.mana, value),
+                0x18 if is_local => {
+                    entity.vital_sync.max_stamina = Some(value as i16);
+                }
+                0x19 if is_local => {
+                    entity.vital_sync.stamina = Some(value as i16);
+                }
                 0x1a if is_local => {
                     entity.stat_sync.unspent_stat_points = Some(i32::from(value as i16));
                 }
@@ -439,6 +467,17 @@ impl WorldSyncHandler {
                 _ => {}
             }
         }
+        if life_changed {
+            if let (Some(life), Some(max_life)) =
+                (entity.vital_sync.life, entity.vital_sync.max_life)
+            {
+                if max_life > 0 {
+                    entity.life_percent = ((u64::from(life.max(0) as u32) * 100)
+                        / u64::from(max_life as u32))
+                    .min(100) as u8;
+                }
+            }
+        }
     }
 
     /// `0x65` `S2C_NpcTongSync` (`VA 0x004eb930`): updates `KNpc+0x264` (`tong_name_id`),
@@ -475,6 +514,7 @@ impl WorldSyncHandler {
                 Some(entity) if entity.dw_id == p.player_id => {
                     apply_player_fields(entity, p);
                     world.bind_local_player_counterpart(key, p.player_id);
+                    world.set_local_pk_value(p.player_id, p.aux_0c as i8);
                     self.stats.updated += 1;
                     self.apply_login_position(world, key, p);
                     return;
@@ -492,6 +532,7 @@ impl WorldSyncHandler {
             // A remote player entity may already exist from `0x24`; bind it and refresh the
             // singleton `Player` fields instead of spawning a duplicate.
             if world.bind_local_player_counterpart(key, p.player_id) {
+                world.set_local_pk_value(p.player_id, p.aux_0c as i8);
                 if let Some(entity) = world.get_mut(key) {
                     apply_player_fields(entity, p);
                 }
@@ -585,6 +626,7 @@ impl WorldSyncHandler {
                 effective: initial_stats_from_player_sync(p),
                 ..Default::default()
             },
+            vital_sync: vital_sync_from_player_sync(p),
             quest_marker: None,
             chat_bubble: None,
         };
@@ -594,6 +636,7 @@ impl WorldSyncHandler {
         match world.spawn_entity(entity) {
             Ok(key) => {
                 world.bind_local_player_counterpart(key, p.player_id);
+                world.set_local_pk_value(p.player_id, p.aux_0c as i8);
                 self.stats.spawned += 1;
                 self.apply_login_position(world, key, p);
             }
@@ -1551,6 +1594,7 @@ impl WorldSyncHandler {
             overhead_feedback: Default::default(),
             effective_damage: EffectiveDamageSync::default(),
             stat_sync: CharacterStatSync::default(),
+            vital_sync: LocalVitalSync::default(),
             quest_marker: None,
             chat_bubble: None,
         };
@@ -1669,6 +1713,21 @@ fn apply_player_fields(entity: &mut WorldEntity, p: &S2cPlayerNormalSync) {
     let initial_stats = initial_stats_from_player_sync(p);
     entity.stat_sync.confirmed_base = initial_stats;
     entity.stat_sync.effective = initial_stats;
+    apply_player_vital_sync(&mut entity.vital_sync, p);
+}
+
+fn vital_sync_from_player_sync(p: &S2cPlayerNormalSync) -> LocalVitalSync {
+    let mut vital = LocalVitalSync::default();
+    apply_player_vital_sync(&mut vital, p);
+    vital
+}
+
+fn apply_player_vital_sync(vital: &mut LocalVitalSync, p: &S2cPlayerNormalSync) {
+    vital.life = Some(p.life as i32);
+    vital.max_life = Some(p.field_1f as i32);
+    vital.mana = Some(p.mana as i32);
+    vital.max_mana = Some(p.field_27 as i32);
+    vital.stamina = Some(p.attr_11_raw as i16);
 }
 
 fn initial_stats_from_player_sync(p: &S2cPlayerNormalSync) -> [i32; 5] {

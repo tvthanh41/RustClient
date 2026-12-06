@@ -428,6 +428,7 @@ impl WorldState {
             overhead_feedback: Default::default(),
             effective_damage: Default::default(),
             stat_sync: Default::default(),
+            vital_sync: Default::default(),
             quest_marker: None,
             chat_bubble: None,
         };
@@ -911,8 +912,7 @@ impl WorldState {
             figure: entity.figure,
             route: entity.camp,
             allowed_weapon_mask: entity.stat_sync.allowed_weapon_mask,
-            // TODO(FEAT-13-PK): wire authoritative KPlayer+0x5da0 PK mode once synced.
-            pk_mode: None,
+            pk_mode: self.local_pk.normal_pk_mode(),
             // U-1, U-2, U-4: unobserved upstream writers deferred to server validation.
             slot_lock_mask: None,
             faction_reputation: None,
@@ -995,6 +995,17 @@ impl WorldState {
             return;
         }
         self.local_pk.apply_sync(cp.dw_id, sub_cmd, payload);
+    }
+
+    /// Sets local `KPlayerPK` PK value (`0x23 aux_0c`, `0x0053cdc0`) for the verified owner.
+    pub fn set_local_pk_value(&mut self, expected_owner_dw_id: u32, raw: i8) {
+        self.local_pk.set_pk_value(expected_owner_dw_id, raw);
+    }
+
+    /// Read-only view of local player PK state (`normal_pk_mode`, `normal_pk_submode`, `pk_value`).
+    #[must_use]
+    pub fn local_pk_state(&self) -> &LocalPkState {
+        &self.local_pk
     }
 
     /// Returns verified counterpart provenance for `key` (consumed by relation rows 3–5, 8,
@@ -1893,6 +1904,7 @@ mod tests {
             overhead_feedback: Default::default(),
             effective_damage: Default::default(),
             stat_sync: Default::default(),
+            vital_sync: Default::default(),
             quest_marker: None,
             chat_bubble: None,
         }

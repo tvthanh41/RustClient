@@ -144,7 +144,7 @@ fn projections_are_none_before_player_normal_sync_and_populate_after() {
             figure: 2,
             route: 18,
             allowed_weapon_mask: 0,
-            pk_mode: None,
+            pk_mode: Some(0),
             slot_lock_mask: None,
             faction_reputation: None,
             task_6b3_state: None,

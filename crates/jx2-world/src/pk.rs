@@ -5,8 +5,9 @@
 //!   zeroes `+0x8`, `+0xc`, and `+0x3c`.
 //! - Dispatcher `0x004eb0d0` (`S2C 0x3A`): sub-cmd `3` (`0x0053c960`) updates `+0x8`/`+0xc`;
 //!   sub-cmd `4` (`0x0053cd40`) clears `+0x8`/`+0xc` via `0x0053c960(0,0,0)` then sets `+0x3c`.
-//! - Sub-cmds `1`/`2`/`5` (`0x0053c070`/`0x0053c520`/`0x0053cdc0`) do not modify Row-9 fields
-//!   (`TODO(FEAT-13-PK)`: primary/secondary PK mode and PK value UI/early-kind-13 consumers).
+//! - Sub-cmd `1` (`0x0053c070`) updates `normal_pk_mode`/`normal_pk_submode`; sub-cmd `5`
+//!   (`0x0053cdc0`) and `0x23 aux_0c` update clamped `pk_value` (`0..=10`), without modifying Row-9 fields.
+//! - Sub-cmd `2` (`0x0053c520`) does not modify Row-9 fields or normal PK mode/value.
 
 /// Authority status of [`LocalPkState`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +41,9 @@ pub enum LocalPkState {
         enmity_state: u32,
         enmity_target_id: u32,
         exercise_active: bool,
+        normal_pk_mode: u8,
+        normal_pk_submode: u8,
+        pk_value: u8,
     },
 }
 
@@ -53,6 +57,9 @@ impl LocalPkState {
             enmity_state: 0,
             enmity_target_id: 0,
             exercise_active: false,
+            normal_pk_mode: 0,
+            normal_pk_submode: 0,
+            pk_value: 0,
         }
     }
 
@@ -61,6 +68,46 @@ impl LocalPkState {
         match self {
             Self::Unowned => None,
             Self::Owned { owner_dw_id, .. } => Some(*owner_dw_id),
+        }
+    }
+
+    #[must_use]
+    pub fn normal_pk_mode(&self) -> Option<u8> {
+        match self {
+            Self::Unowned => None,
+            Self::Owned { normal_pk_mode, .. } => Some(*normal_pk_mode),
+        }
+    }
+
+    #[must_use]
+    pub fn normal_pk_submode(&self) -> Option<u8> {
+        match self {
+            Self::Unowned => None,
+            Self::Owned {
+                normal_pk_submode, ..
+            } => Some(*normal_pk_submode),
+        }
+    }
+
+    #[must_use]
+    pub fn pk_value(&self) -> Option<u8> {
+        match self {
+            Self::Unowned => None,
+            Self::Owned { pk_value, .. } => Some(*pk_value),
+        }
+    }
+
+    /// Sets PK value (`0x0053cdc0`), clamped to `0..=10`, when owned by `expected_owner_dw_id`.
+    pub fn set_pk_value(&mut self, expected_owner_dw_id: u32, raw: i8) {
+        if let Self::Owned {
+            owner_dw_id,
+            pk_value,
+            ..
+        } = self
+        {
+            if *owner_dw_id == expected_owner_dw_id {
+                *pk_value = raw.clamp(0, 10) as u8;
+            }
         }
     }
 
@@ -74,6 +121,7 @@ impl LocalPkState {
                 enmity_state,
                 enmity_target_id,
                 exercise_active,
+                ..
             } if *owner_dw_id == expected_owner_dw_id => LocalPkRelationView::Authoritative {
                 enmity_state: *enmity_state,
                 enmity_target_id: *enmity_target_id,
@@ -102,6 +150,9 @@ impl LocalPkState {
             enmity_state,
             enmity_target_id,
             exercise_active,
+            normal_pk_mode,
+            normal_pk_submode,
+            pk_value,
         } = self
         else {
             return;
@@ -111,6 +162,14 @@ impl LocalPkState {
         }
 
         match sub_cmd {
+            // Sub-cmd 1 (VA 0x004eb12d -> 0x0053c070): update normal PK mode and submode.
+            1 => {
+                let Some(&byte) = payload.first() else {
+                    return;
+                };
+                *normal_pk_mode = byte & 0x0f;
+                *normal_pk_submode = byte >> 4;
+            }
             // Sub-cmd 3 (VA 0x004eb158 -> 0x0053c960): update enmity state (+0x8) and target (+0xc).
             3 => {
                 if payload.len() < 5 {
@@ -148,7 +207,14 @@ impl LocalPkState {
                 *exercise_active = payload[0] != 0;
                 *authority = PkStateAuthority::Authoritative;
             }
-            // Sub-cmds 1/2/5 and out-of-range do not modify Row-9 fields.
+            // Sub-cmd 5 (VA 0x004eb1b0 -> 0x0053cdc0): set PK value clamped to 0..=10.
+            5 => {
+                let Some(&raw) = payload.first() else {
+                    return;
+                };
+                *pk_value = (raw as i8).clamp(0, 10) as u8;
+            }
+            // Sub-cmd 2 and out-of-range do not modify tracked PK fields.
             _ => {}
         }
     }

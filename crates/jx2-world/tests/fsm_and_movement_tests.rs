@@ -94,6 +94,7 @@ fn create_test_entity(
         overhead_feedback: Default::default(),
         effective_damage: Default::default(),
         stat_sync: Default::default(),
+        vital_sync: Default::default(),
         quest_marker: None,
         chat_bubble: None,
     }

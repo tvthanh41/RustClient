@@ -31,8 +31,8 @@ pub use action_duration::{
 };
 pub use entity::{
     ActiveCastState, CharacterStatSync, EffectiveDamageSync, EntityChatBubble, EntityEquipment,
-    EntityKey, FiveElementSeries, LinkedEntityRef, NpcKind, NpcQuestMarker, NpcTemplate,
-    PlayerNormalSyncMirror, WorldEntity, DEFAULT_CHAT_BUBBLE_TICKS,
+    EntityKey, FiveElementSeries, LinkedEntityRef, LocalVitalSync, NpcKind, NpcQuestMarker,
+    NpcTemplate, PlayerNormalSyncMirror, WorldEntity, DEFAULT_CHAT_BUBBLE_TICKS,
 };
 pub use error::{NpcResourceKind, NpcVisualError, PlayerPartKind, PlayerVisualError, WorldError};
 pub use fsm::{can_change_doing, NpcCommand, NpcDoing, DEFAULT_UNLINKED_ACTION_FRAMES};
