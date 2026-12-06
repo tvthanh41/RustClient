@@ -79,9 +79,9 @@ flowchart TB
 
 ---
 
-## 2. Master Feature Catalog (20 Major Features)
+## 2. Master Feature Catalog (21 Major Features)
 
-Below is the catalog of 20 major features spanning the extensive legacy codebase developed by Kingsoft over more than a decade for Swordsman Online 2 (Võ Lâm Truyền Kỳ 2). Priorities follow software engineering best practices:
+Below is the catalog of 21 major features spanning the extensive legacy codebase developed by Kingsoft over more than a decade for Swordsman Online 2 (Võ Lâm Truyền Kỳ 2). Priorities follow software engineering best practices:
 - **P0 (Critical Infrastructure):** Data loading, window lifecycle, networking; without these, the client cannot start or connect.
 - **P1 (Core Gameplay & Engine):** Movement, map rendering, character sprites, protocols, combat, inventory.
 - **P2 (Game Systems & Content):** Detailed UI screens, NPC dialogs, audio, chat, guilds.
@@ -109,6 +109,7 @@ Below is the catalog of 20 major features spanning the extensive legacy codebase
 | **FEAT-18** | Lua Scripting VM & Shortcut Dispatcher | `lualibdll.dll`, `KKeyCentre` | **P2** | 7/10 | 4 sessions (20h) | [FEAT-18-LUA-AND-AUTOMATION.md](features/FEAT-18-LUA-AND-AUTOMATION.md) |
 | **FEAT-19** | Cross-Platform Linux/macOS & Packaging | `Cargo.toml`, Cross-toolchain | **P3** | 6/10 | 3 sessions (15h) | [FEAT-19-CROSS-PLATFORM-PACKAGING.md](features/FEAT-19-CROSS-PLATFORM-PACKAGING.md) |
 | **FEAT-20** | Integration Bug Fixes & Infrastructure Reliability | Internal Rust Quality Gate | **P1** | 7/10 | Ongoing | [FEAT-20-INTEGRATION-BUG-FIXES.md](features/FEAT-20-INTEGRATION-BUG-FIXES.md) |
+| **FEAT-21** | Live World Runtime Integration (Playable Client Assembly) | `z.exe` (`KSubWorldSet`/`KScenePlaceC`), `represent3.dll`, `sound.dll` | **P1** | 8/10 | 6 sessions (30h) | [FEAT-21-LIVE-WORLD-RUNTIME-INTEGRATION.md](features/FEAT-21-LIVE-WORLD-RUNTIME-INTEGRATION.md) |
 
 ---
 

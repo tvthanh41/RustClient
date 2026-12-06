@@ -421,3 +421,9 @@ The client and server hashes match the preceding addendum. Use its disassembly c
      - **Sub-cmd `4` (`0x004eb184 -> 0x0053cd40`, 1 caller: `0x004eb1a9`):** reads `active = payload[0]` (`+0x06`) and `value = u32::from_le_bytes(payload[1..5])` (`+0x07..+0x0b`). Unconditionally calls `0x0053c960(0, 0, 0)` first (zeroing `[+0x8]` and `[+0xc]`), then sets `[+0x3c] = if active != 0 { 1 } else { 0 }` and `[+0x40] = if active != 0 { value } else { 0 }`.
    - Sub-cmd `1` (`0x0053c070`, primary/secondary PK mode `+0x0`/`+0x4`), sub-cmd `2` (`0x0053c520`, spar-invite popup, no state write), sub-cmd `5` (`0x0053cdc0`, PK value `+0x64`), per-tick `0x00489dde -> 0x0053c050 -> 0x0053cc50` (decrements countdown `[+0x10]` only), and C2S command senders (`0x0053c250`, `0x0053c4c0`, `0x0053c640`) never modify `[+0x8]`, `[+0xc]`, or `[+0x3c]`.
    - This closes `U-50-1` (for Row 9) and `U-50-2` (for rows 10–12) on the canonical client binary.
+
+## Addendum (2026-12-06): Local PK Mode `CanEquip` Consumer (`TODO(FEAT-13-PK)`)
+
+- **Used by:** TASK-21-04
+- **Superseding detail:** [`docs/evidence/kobj-mana-pk-runtime-sync.md`](kobj-mana-pk-runtime-sync.md) §4 (`z_unpacked.exe`, `SHA-256 = 83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`).
+- **Observed (`0x004fe9de..0x004fea15` -> `0x0053c4b0`):** `KItemList::CanEquip` reads `[player + 0x5da0 + 0x0]` via `KPlayerPK::GetNormalPKState` (`0x0053c4b0`) and rejects equipping PK-gated items whenever `normal_pk_mode != 0`. `S2C 0x3A` sub-cmd `1` (`0x004eb12d -> 0x0053c070`) writes `normal_pk_mode = payload[0] & 0x0f` (`+0x0`) and `normal_pk_submode = payload[0] >> 4` (`+0x4`); sub-cmd `5` (`0x004eb1b0 -> 0x0053cdc0`) and `S2C 0x23 +0x0c` (`0x004e2dc1 -> 0x0053cdc0`) write `pk_value` (`+0x64`, clamped `0..=10`). Wiring these fields in `LocalPkState` supplies `LocalEquipContext.pk_mode` at `crates/jx2-world/src/world.rs:907`.
