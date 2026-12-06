@@ -334,3 +334,35 @@ fn raw_single_byte_tcvn3_literals_preserve_exact_bytes_and_vfs_include_normalize
     let norm_comment = normalize_lua4_bytes(raw_comment).expect("comment bytes must pass");
     assert_eq!(norm_comment, raw_comment);
 }
+
+#[test]
+fn tinsert_and_tremove_keep_explicit_n_field_in_sync_with_getn() {
+    let vm = ScriptVm::new().expect("default VM should initialize");
+    vm.exec_chunk(
+        "tinsert_tremove_explicit_n",
+        br#"
+            local t = { n = 0 }
+            tinsert(t, "a")
+            tinsert(t, 1, "z")
+            assert(getn(t) == 2 and t[1] == "z" and t[2] == "a")
+            assert(tremove(t, 1) == "z" and getn(t) == 1 and t[1] == "a")
+            assert(tremove(t) == "a" and getn(t) == 0)
+            assert(tremove(t) == nil and getn(t) == 0)
+
+            -- Explicit nil value in 3-arg tinsert must shift rather than append the position.
+            local t_nil = { n = 2, "x", "y" }
+            tinsert(t_nil, 1, nil)
+            assert(getn(t_nil) == 3 and t_nil[1] == nil and t_nil[2] == "x" and t_nil[3] == "y")
+
+            -- Out-of-bounds tremove on explicit-n tables must return nil without mutating t or t.n.
+            assert(tremove(t_nil, 0) == nil and tremove(t_nil, 4) == nil)
+            assert(getn(t_nil) == 3 and t_nil[2] == "x" and t_nil[3] == "y")
+
+            -- Tables without .n preserve Lua 5.4 table.insert(t, pos, nil) behavior.
+            local plain = { "p", "q" }
+            tinsert(plain, 1, nil)
+            assert(plain[1] == nil and plain[2] == "p" and plain[3] == "q")
+        "#,
+    )
+    .expect("tinsert/tremove should keep explicit t.n in sync with getn(t)");
+}

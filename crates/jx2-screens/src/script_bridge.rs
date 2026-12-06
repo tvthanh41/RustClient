@@ -399,7 +399,8 @@ pub fn try_handle_slash_or_auto_command(
         return SlashCommandOutcome::FallthroughToChat;
     }
 
-    let after_slash = trimmed[1..].trim();
+    let normalized = trimmed[1..].replace('\u{3000}', " ");
+    let after_slash = normalized.trim();
     let parts: Vec<&str> = after_slash.split_ascii_whitespace().collect();
     if parts
         .first()

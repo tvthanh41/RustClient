@@ -377,4 +377,14 @@ fn try_handle_slash_or_auto_command_covers_auto_aliases_and_fallthrough() {
             banner: Some("Auto QoL disabled".to_owned()),
         }
     );
+
+    assert_eq!(
+        try_handle_slash_or_auto_command("/auto\u{3000}hp\u{3000}40", &mut shortcuts, &mut session),
+        SlashCommandOutcome::Handled {
+            commands: Vec::new(),
+            banner: Some("Auto HP set to 40%".to_owned()),
+        }
+    );
+    assert!(session.automation_config().enabled);
+    assert_eq!(session.automation_config().hp_threshold_pct, 40);
 }

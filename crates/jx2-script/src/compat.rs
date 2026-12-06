@@ -11,8 +11,54 @@ getn = function(t)
     end
     return #t
 end
-tinsert = table.insert
-tremove = table.remove
+tinsert = function(t, ...)
+    local argc = select('#', ...)
+    if type(t.n) == "number" then
+        local n = t.n
+        if argc == 1 then
+            local val = ...
+            n = n + 1
+            t[n] = val
+            t.n = n
+            return
+        elseif argc == 2 then
+            local pos, val = ...
+            for i = n, pos, -1 do
+                t[i + 1] = t[i]
+            end
+            t[pos] = val
+            t.n = n + 1
+            return
+        end
+    end
+    return table.insert(t, ...)
+end
+tremove = function(t, pos)
+    if type(t.n) == "number" then
+        local n = t.n
+        if n <= 0 then
+            return nil
+        end
+        local idx = pos
+        if idx == nil then
+            idx = n
+        end
+        if idx < 1 or idx > n then
+            return nil
+        end
+        local removed = t[idx]
+        for i = idx, n - 1 do
+            t[i] = t[i + 1]
+        end
+        t[n] = nil
+        t.n = n - 1
+        return removed
+    end
+    if pos == nil then
+        return table.remove(t)
+    end
+    return table.remove(t, pos)
+end
 sort = table.sort
 
 strfind = string.find

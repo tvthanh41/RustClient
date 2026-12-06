@@ -4,12 +4,12 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 15 | 14 | 0 | 1 |
+| 15 | 15 | 0 | 0 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
 | [TASK-18-01](Task-18-01.md) | Create `jx2-script` crate and sandboxed `ScriptVm` with VFS `Include` and no-op `Import` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | — |
-| [TASK-18-02](Task-18-02.md) | Implement Lua 4.0 syntax normalizer and global stdlib shims in `jx2-script` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed (remediation open: Task-18-02-01) | [TASK-18-01](Task-18-01.md) |
+| [TASK-18-02](Task-18-02.md) | Implement Lua 4.0 syntax normalizer and global stdlib shims in `jx2-script` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-18-01](Task-18-01.md) |
 | [TASK-18-03](Task-18-03.md) | Implement `ShortcutKey`, `ShortcutRegistry`, `TranslateEx`, and `[ScriptAuto]` INI codec | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-18-02](Task-18-02.md) |
 | [TASK-18-04](Task-18-04.md) | Implement `ScriptHostCommand` and `ShortcutRuntime` Lua `0x008fbce8` bindings | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-18-03](Task-18-03.md) |
 | [TASK-18-05](Task-18-05.md) | Add opt-in QoL `AutomationConfig`, `step_automation`, and gated `PickNearest` seam in `jx2-app` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | — |
@@ -22,4 +22,4 @@
 | [TASK-18-07-01](Task-18-07-01.md) | Wire `[ScriptAuto]` INI loading and saving into `ScreenHost` and `jx2-screens/src/main.rs` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-18-03-01](Task-18-03-01.md) |
 | [TASK-18-07-02](Task-18-07-02.md) | Unify world Escape dismissal in `ScreenHost::trigger_system_escape` for Lua `Open("system")` | `[Complexity: High]` (`Hydrogen - High`) | `[x]` Completed | [TASK-18-07-01](Task-18-07-01.md) |
 | [TASK-18-08-02](Task-18-08-02.md) | Wire `SayPhrase` chat dispatch and eliminate orphaned `last_automation_outcome` state in `ScreenHost` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-18-07-02](Task-18-07-02.md), [TASK-18-08-01](Task-18-08-01.md) |
-| [TASK-18-02-01](Task-18-02-01.md) | Batch Low fidelity fixes — Lua 4.0 `tinsert`/`tremove` `t.n` sync and `/auto` full-width space normalization | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | — |
+| [TASK-18-02-01](Task-18-02-01.md) | Batch Low fidelity fixes — Lua 4.0 `tinsert`/`tremove` `t.n` sync and `/auto` full-width space normalization | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | — |
