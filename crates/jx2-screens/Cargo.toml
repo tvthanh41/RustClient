@@ -15,12 +15,14 @@ jx2-net = { path = "../jx2-net" }
 jx2-protocol = { path = "../jx2-protocol" }
 jx2-quest = { path = "../jx2-quest" }
 jx2-render = { path = "../jx2-render" }
+jx2-script = { path = "../jx2-script" }
 jx2-social = { path = "../jx2-social" }
 jx2-text = { path = "../jx2-text" }
 jx2-ui = { path = "../jx2-ui" }
 jx2-vfs = { path = "../jx2-vfs" }
 jx2-world = { path = "../jx2-world" }
 tokio = { version = "1.41", features = ["macros", "net", "rt", "rt-multi-thread", "sync", "time", "io-util"] }
+tracing = "0.1"
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 wgpu = "30.0.1"
 

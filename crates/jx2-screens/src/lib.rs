@@ -7,4 +7,5 @@ mod minimap;
 pub mod npc_dialog_panel;
 pub mod options;
 pub mod role_select;
+pub mod script_bridge;
 mod world_map;

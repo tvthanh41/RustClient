@@ -1,0 +1,255 @@
+use jx2_app::input::Modifiers;
+use jx2_app::keycodes::KeyCode;
+use jx2_screens::script_bridge::{
+    classify_open_target, classify_switch_target, init_world_shortcuts, key_event_to_shortcut,
+    OpenTarget, SwitchTarget,
+};
+use jx2_script::{ScriptHostCommand, ShortcutKey, ShortcutRegistry};
+use jx2_vfs::Vfs;
+
+fn mods(shift: bool, control: bool, alt: bool, super_key: bool) -> Modifiers {
+    Modifiers {
+        shift,
+        control,
+        alt,
+        super_key,
+    }
+}
+
+fn trigger(
+    rt: &mut jx2_script::ShortcutRuntime,
+    code: KeyCode,
+    modifiers: Modifiers,
+) -> Vec<ScriptHostCommand> {
+    let key = key_event_to_shortcut(code, modifiers)
+        .unwrap_or_else(|| panic!("expected shortcut key for {code:?}"));
+    rt.trigger_key(key)
+        .unwrap_or_else(|err| panic!("trigger_key failed for {code:?}: {err}"))
+}
+
+#[test]
+fn key_event_to_shortcut_matches_registry_parse_key_and_rejects_modifiers_and_super() {
+    let plain = Modifiers::default();
+    let cases: &[(KeyCode, Modifiers, &str)] = &[
+        (KeyCode::Escape, plain, "ESC"),
+        (KeyCode::F3, plain, "F3"),
+        (KeyCode::F4, plain, "F4"),
+        (KeyCode::F5, plain, "F5"),
+        (KeyCode::F11, plain, "F11"),
+        (KeyCode::KeyP, plain, "P"),
+        (KeyCode::KeyG, plain, "G"),
+        (KeyCode::Space, plain, "Space"),
+        (KeyCode::Tab, plain, "Tab"),
+        (KeyCode::Enter, plain, "Enter"),
+        (KeyCode::NumpadEnter, plain, "Enter"),
+        (KeyCode::Num1, mods(true, false, false, false), "Shift + 1"),
+        (KeyCode::Period, mods(false, true, false, false), "Ctrl + ."),
+        (KeyCode::KeyX, mods(false, false, true, false), "Alt + X"),
+        (
+            KeyCode::Backquote,
+            mods(true, false, false, false),
+            "Shift + `",
+        ),
+        (
+            KeyCode::NumpadAdd,
+            mods(false, true, false, false),
+            "Ctrl + Num+",
+        ),
+    ];
+
+    for &(code, m, spec) in cases {
+        let parsed = ShortcutRegistry::parse_key(spec)
+            .unwrap_or_else(|| panic!("parse_key failed for {spec}"));
+        assert_eq!(
+            key_event_to_shortcut(code, m),
+            Some(parsed),
+            "mismatch for {code:?} + {m:?} ({spec})"
+        );
+    }
+
+    for modifier_only in [
+        KeyCode::ShiftLeft,
+        KeyCode::ShiftRight,
+        KeyCode::ControlLeft,
+        KeyCode::ControlRight,
+        KeyCode::AltLeft,
+        KeyCode::AltRight,
+        KeyCode::SuperLeft,
+        KeyCode::SuperRight,
+    ] {
+        assert_eq!(key_event_to_shortcut(modifier_only, plain), None);
+    }
+
+    assert_eq!(
+        key_event_to_shortcut(KeyCode::KeyP, mods(false, false, false, true)),
+        None
+    );
+    assert_eq!(key_event_to_shortcut(KeyCode::BracketLeft, plain), None);
+    assert_eq!(key_event_to_shortcut(KeyCode::Other(0), plain), None);
+}
+
+#[test]
+fn init_world_shortcuts_falls_back_to_default_autoexec_on_empty_vfs() {
+    let mut rt = init_world_shortcuts(&Vfs::default());
+    let plain = Modifiers::default();
+    let shift = mods(true, false, false, false);
+    let ctrl = mods(false, true, false, false);
+    let alt = mods(false, false, true, false);
+
+    assert_eq!(
+        trigger(&mut rt, KeyCode::F3, plain),
+        vec![ScriptHostCommand::OpenWindow {
+            target: "status".to_owned()
+        }]
+    );
+    assert_eq!(
+        trigger(&mut rt, KeyCode::F4, plain),
+        vec![ScriptHostCommand::OpenWindow {
+            target: "items".to_owned()
+        }]
+    );
+    assert_eq!(
+        trigger(&mut rt, KeyCode::F5, plain),
+        vec![ScriptHostCommand::OpenWindow {
+            target: "skills".to_owned()
+        }]
+    );
+    assert_eq!(
+        trigger(&mut rt, KeyCode::F11, plain),
+        vec![ScriptHostCommand::OpenWindow {
+            target: "tasknote".to_owned()
+        }]
+    );
+    assert_eq!(
+        trigger(&mut rt, KeyCode::KeyP, plain),
+        vec![ScriptHostCommand::OpenWindow {
+            target: "team".to_owned()
+        }]
+    );
+    assert_eq!(
+        trigger(&mut rt, KeyCode::KeyG, plain),
+        vec![ScriptHostCommand::OpenWindow {
+            target: "WorldMap".to_owned()
+        }]
+    );
+    assert_eq!(
+        trigger(&mut rt, KeyCode::Tab, plain),
+        vec![ScriptHostCommand::OpenWindow {
+            target: "map".to_owned()
+        }]
+    );
+    assert_eq!(
+        trigger(&mut rt, KeyCode::Space, plain),
+        vec![ScriptHostCommand::PickNearest]
+    );
+    assert_eq!(
+        trigger(&mut rt, KeyCode::KeyQ, plain),
+        vec![ScriptHostCommand::ShortcutSkill(0)]
+    );
+    assert_eq!(
+        trigger(&mut rt, KeyCode::Num1, plain),
+        vec![ScriptHostCommand::ShortcutUseItem(0)]
+    );
+    assert_eq!(
+        trigger(&mut rt, KeyCode::Num1, shift),
+        vec![ScriptHostCommand::ShortcutUseItemByPage { slot: 0, page: 2 }]
+    );
+    assert_eq!(
+        trigger(&mut rt, KeyCode::Num1, ctrl),
+        vec![ScriptHostCommand::ShortcutUseItemByPage { slot: 0, page: 3 }]
+    );
+    assert_eq!(
+        trigger(&mut rt, KeyCode::Escape, plain),
+        vec![ScriptHostCommand::OpenWindow {
+            target: "system".to_owned()
+        }]
+    );
+    assert_eq!(
+        trigger(&mut rt, KeyCode::KeyX, alt),
+        vec![ScriptHostCommand::ExitGame]
+    );
+    assert_eq!(
+        trigger(&mut rt, KeyCode::KeyQ, alt),
+        vec![ScriptHostCommand::ExitToLogin]
+    );
+    assert_eq!(
+        trigger(&mut rt, KeyCode::Period, ctrl),
+        vec![ScriptHostCommand::TravelChatTab(0)]
+    );
+    assert_eq!(
+        trigger(&mut rt, KeyCode::Comma, ctrl),
+        vec![ScriptHostCommand::TravelChatTab(1)]
+    );
+
+    assert!(trigger(&mut rt, KeyCode::F10, plain).is_empty());
+    assert!(trigger(&mut rt, KeyCode::F12, plain).is_empty());
+    assert_eq!(
+        rt.trigger_key(ShortcutKey::parse("F10").unwrap()).unwrap(),
+        Vec::<ScriptHostCommand>::new()
+    );
+
+    assert_eq!(
+        rt.exec_slash_command("Help").unwrap(),
+        Some(vec![ScriptHostCommand::OpenWindow {
+            target: "help".to_owned()
+        }])
+    );
+    assert_eq!(
+        rt.exec_slash_command("dw").unwrap(),
+        Some(vec![ScriptHostCommand::OpenWindow {
+            target: "team".to_owned()
+        }])
+    );
+    assert_eq!(
+        rt.exec_slash_command("yq Alice").unwrap(),
+        Some(vec![ScriptHostCommand::SocialAction {
+            fn_name: "InviteTeam".to_owned(),
+            target: Some("Alice".to_owned())
+        }])
+    );
+    assert_eq!(
+        rt.exec_slash_command("3d").unwrap(),
+        Some(vec![ScriptHostCommand::Set3D(true)])
+    );
+}
+
+#[test]
+fn classify_open_and_switch_targets_cover_all_variants_case_insensitively() {
+    assert_eq!(classify_open_target("system"), OpenTarget::System);
+    assert_eq!(classify_open_target("SYSTEM"), OpenTarget::System);
+    assert_eq!(classify_open_target("Options"), OpenTarget::Options);
+    assert_eq!(classify_open_target("STATUS"), OpenTarget::StatusF3);
+    assert_eq!(classify_open_target("Items"), OpenTarget::ItemsF4);
+    assert_eq!(classify_open_target("skills"), OpenTarget::SkillsF5);
+    assert_eq!(classify_open_target("TaskNote"), OpenTarget::TaskNoteF11);
+    assert_eq!(classify_open_target("TEAM"), OpenTarget::TeamParty);
+    assert_eq!(
+        classify_open_target("TongManager"),
+        OpenTarget::GuildManager
+    );
+    assert_eq!(classify_open_target("worldmap"), OpenTarget::WorldMap);
+    assert_eq!(classify_open_target("SceneMap"), OpenTarget::RegionalMap);
+    assert_eq!(classify_open_target("MAP"), OpenTarget::RegionalMap);
+    assert_eq!(classify_open_target("Fairy"), OpenTarget::NoopStub);
+    assert_eq!(classify_open_target("neigua"), OpenTarget::NoopStub);
+    assert_eq!(classify_open_target("NEIGUA"), OpenTarget::NoopStub);
+    assert_eq!(classify_open_target("topscore"), OpenTarget::Unsupported);
+    assert_eq!(classify_open_target(""), OpenTarget::Unsupported);
+
+    assert_eq!(classify_switch_target("Run"), SwitchTarget::Run);
+    assert_eq!(
+        classify_switch_target("TRADE"),
+        SwitchTarget::TradeAutoReject
+    );
+    assert_eq!(
+        classify_switch_target("ShowPlayerName"),
+        SwitchTarget::ShowPlayerName
+    );
+    assert_eq!(
+        classify_switch_target("showplayerlife"),
+        SwitchTarget::ShowPlayerLife
+    );
+    assert_eq!(classify_switch_target("sit"), SwitchTarget::Unsupported);
+    assert_eq!(classify_switch_target("horse"), SwitchTarget::Unsupported);
+    assert_eq!(classify_switch_target("pk"), SwitchTarget::Unsupported);
+}
