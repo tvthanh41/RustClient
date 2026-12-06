@@ -37,10 +37,10 @@ does the review, ticks `Done when`, updates `INDEX.md`/`MASTER_TASK_INDEX.md`, a
 | `{{SCOPE}}` | 1–2 lines: what changes and where (copy/condense the task's `Goal`) | Task doc `Goal` |
 | `{{EVIDENCE_FILES}}` | `docs/evidence/<file>.md §…` exactly as listed in the task's `Evidence:` line, or `None` | Task doc header |
 | `{{RELEVANT_FILES}}` | Production + test files the task's Steps name (paths only) | Task doc `Steps` / `Files` |
-| `{{ACCEPTANCE_CRITERIA}}` | Usually `every box in the task's "Done when" section`; add 1–3 key concrete values if useful | Task doc `Done when` |
-| `{{VERIFICATION_COMMANDS}}` | The scoped commands from `Done when` (crate `--lib`, each `--test <target>`, scoped clippy, `cargo fmt -p`) | Task doc `Done when` |
+| `{{VERIFICATION_COMMANDS}}` | Bullet list (`- \`cmd\``) of scoped commands & sweep checks from `Done when` (crate `--lib`, each `--test <target>`, scoped clippy, `cargo fmt -p`, downstream `cargo check`, grep sweeps) | Task doc `Done when` |
 | `{{REFERENCE_DOCS}}` | The reference-doc sentence built per the skill's **Additional Reference Docs** table (see below), or delete the line | `auto-task-runner-v2/SKILL.md` |
 | `{{DATE}}` | Today, `YYYY-MM-DD` (for the Log line) | — |
+| `{{MODEL_NAME}}` | Exact MCP model name assigned to this run (e.g. `4 Hydrogen`, `4 Neon`) | Phase 0 model resolution |
 | `{{CLARIFICATIONS}}` | Template A rerun only: numbered Q→A pairs from the clarifier | Clarifier reply |
 | `{{REVIEW_ISSUES}}` | Template B only: itemized issues with `[SEVERITY]` tags, verbatim from the reviewer | Reviewer reply |
 | `{{MODIFIED_FILES}}` | Template B only: `MODIFIED_FILES` from the previous executor run | Previous `final_result` |
@@ -59,44 +59,47 @@ does the review, ticks `Done when`, updates `INDEX.md`/`MASTER_TASK_INDEX.md`, a
 ## Template A — Implement
 
 ```text
-@Gemini Local Workspace In project folder D:\Games\Volam\RustClient, implement sub-task {{TASK_ID}}: {{TASK_TITLE}}.
+@Gemini Local Workspace
 
-CONTEXT (you will not get this from anywhere else):
-- Rust rebuild of the legacy Kingsoft "Vo Lam Truyen Ky 2" (JX2) game client; Cargo workspace under crates/.
-- Work on branch {{BRANCH}} (already checked out). Never switch branches, never work on main.
+TARGET:
+- Project: D:\Games\Volam\RustClient (pass `workspace_path: "D:\\Games\\Volam\\RustClient"` on every tool call)
+- Branch: `{{BRANCH}}` (verify via `git branch --show-current`; never switch branches or touch `main`)
+- Task: {{TASK_ID}} — {{TASK_TITLE}}
+
+CONTEXT:
+- Rust rebuild of the legacy Kingsoft "Vo Lam Truyen Ky 2" (JX2) game client; Cargo workspace under `crates/`.
 - Scope: {{SCOPE}}
 
-READ FIRST:
-1. {{TASK_FILE}} — the ticket. It is the spec: follow its Steps literally and in order.
-2. docs/02_TASK_EXECUTION_FRAMEWORK.md §2 — worker rules.
-3. Evidence the ticket relies on (read only the cited sections): {{EVIDENCE_FILES}}
-Relevant files: {{RELEVANT_FILES}}
+READ FIRST (batch reads in parallel):
+1. `{{TASK_FILE}}` — authoritative spec; follow its Steps literally and in order.
+2. Evidence (read ONLY the cited sections): {{EVIDENCE_FILES}}
+3. Relevant files: {{RELEVANT_FILES}}
 {{REFERENCE_DOCS}}
 
 [OPTIONAL: CLARIFICATIONS — keep only when rerunning after NEEDS_CLARIFICATION]
-Clarifications already answered from the project specifications (treat as part of the ticket):
+CLARIFICATIONS (answered from project specs — treat as part of the ticket):
 {{CLARIFICATIONS}}
 [/OPTIONAL]
 
 [OPTIONAL: RE — keep only for tasks that need binary verification]
-Reverse engineering: use the REA MCP server ("rea"). Canonical binary: C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe (19,681,280 bytes, SHA-256 83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e) — never another copy. `open_binary`, verify SHA-256 via `binary_session`, prefer instant tools (`inspect_with_objdump`, `search_strings`, `read_bytes`, `execute_rizin_command`), then Ghidra-backed `analyze_function` / `procedure_pseudo_code` / `xrefs` (never cancel an in-flight Ghidra call). Cite VA + SHA-256. New findings go into docs/evidence/ as a dated "## Addendum ({{DATE}})" on the cited evidence file — never inside the task document, never rewriting original text.
+REVERSE ENGINEERING:
+- Use the REA MCP server ("rea"). Canonical binary: `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (19,681,280 bytes, SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`) — never another copy.
+- `open_binary`, verify SHA-256 via `binary_session`, prefer instant tools (`inspect_with_objdump`, `search_strings`, `read_bytes`, `execute_rizin_command`), then Ghidra-backed `analyze_function` / `procedure_pseudo_code` / `xrefs` (never cancel an in-flight Ghidra call).
+- Cite VA + SHA-256. Append new findings as a dated `## Addendum ({{DATE}})` on the cited `docs/evidence/` file — never inside the task doc, never rewriting original text.
 [/OPTIONAL]
 
-WORKER RULES (mandatory, these replace the project's agent rules file you cannot see):
-1. Execute the ticket, only the ticket. Do not invent semantics, refactor untouched code, or change wire/struct layouts outside the spec. Honor the ticket's "Do NOT touch" list.
-2. STOP conditions: if any STOP condition in the ticket triggers, a literal snippet does not match the code at its anchor symbol, the ticket depends on an unfinished task, or a needed behavior is an open unknown (U-n) or ambiguous — stop without guessing and return STATUS: NEEDS_CLARIFICATION with precise questions. Guessing is the one unforgivable error.
-3. Definition of Done (answer with evidence, not prose): every new pub fn/field has a real production caller (not only tests); tests sit at the seam they claim to cover and assert observable values (no assertion that would still pass if the implementation were deleted); no field/state is written but never read; doc comments match behavior.
-4. Fixing an identifier/key/wiring bug: state the invariant, search the whole repo for every instance (use `git grep -n` or PowerShell `Select-String`; `rg` may be unavailable), and fix all of them.
-5. Single source of truth: never store the same data in two places synced by hand.
-6. Code comments explain only the *why*, one line by default; cite legacy quirks as `// See docs/evidence/<file>.md`; no task narratives (`// Added in Task-…`), no commented-out code; deferred work only as `// TODO({{FEATURE_ID}}-YY[-ZZ])` with a tracked task. Update or delete nearby comments your change makes wrong. All comments and docs in English.
-7. Tests for a subject go in that subject's test file; if it already exceeds ~1,500 lines, use the new file the ticket names.
-8. Scoped verification only — run, fresh, every command the ticket's "Done when" lists:
+EXECUTION RULES (mandatory — these replace the project's agent rules file you cannot see):
+1. Run autonomously to completion — do not pause for confirmation unless a STOP condition triggers.
+2. Execute ONLY this ticket. Honor its "Do NOT touch" list. Never invent semantics, refactor untouched code, or alter wire/struct layouts outside the spec.
+3. STOP & return `STATUS: NEEDS_CLARIFICATION` with precise questions (never guess) if: any ticket STOP condition triggers, an anchor snippet doesn't match the code, a dependency task is unfinished, or behavior depends on an open unknown (`U-n`) or ambiguity.
+4. Quality bar: every new `pub fn`/field has a real production caller (not only tests); no write-only state; no duplicate synced state (single source of truth); seam tests assert real observable values (no assertion that would still pass if the implementation were deleted) and go in the subject's test file (or the new file the ticket names if it exceeds ~1,500 lines); English comments explain *why* only (1 line default; cite legacy quirks as `// See docs/evidence/<file>.md`; no task narratives or commented-out code; deferred work only as `// TODO({{FEATURE_ID}}-YY[-ZZ])` with a tracked task; update/delete nearby comments your change makes wrong).
+5. Windows shell & invariant sweep: use PowerShell `;` (not `&&`) and `git grep -n` or `Select-String` (`rg` may be unavailable). When fixing an identifier/key/wiring bug, state the invariant, search the whole repo, and fix every instance.
+6. Scoped verification (satisfy every box in `{{TASK_FILE}}`'s "Done when" section; run fresh after final edits; NEVER run `--workspace` or `--all-targets`):
 {{VERIFICATION_COMMANDS}}
-   Also add `cargo check -p <dependent>` (and its affected --test targets) if you changed a public API. Do NOT run `cargo test --workspace` or `cargo clippy --workspace --all-targets`.
-9. Acceptance criteria: {{ACCEPTANCE_CRITERIA}}
-10. Bookkeeping: append exactly one line to the ticket's "## Log" section: `- {{DATE}}: <your model name> — <what you did; tests N passed; clippy/fmt clean>` (max 5 Log lines; no commit hash, the Coordinator commits). Do NOT tick "Done when" boxes, do NOT edit any INDEX.md or MASTER_TASK_INDEX.md, do NOT edit docs/tasks/FEAT-*/RE-FINDINGS.md, and do NOT run git add/commit/push/checkout/merge.
-
-If any requirement is ambiguous or missing, stop and return STATUS: NEEDS_CLARIFICATION. Otherwise complete the changes and return STATUS: COMPLETED.
+   - Add `cargo check -p <dependent>` (and affected `--test` targets) if you changed a public API.
+7. Bookkeeping: append exactly 1 line to `## Log` in `{{TASK_FILE}}`:
+   `- {{DATE}}: {{MODEL_NAME}} — <what you did; tests N passed; clippy/fmt clean>` (max 5 Log lines; no commit hash, the Coordinator commits).
+   Do NOT tick "Done when" boxes, edit `INDEX.md`/`MASTER_TASK_INDEX.md`/`docs/tasks/FEAT-*/RE-FINDINGS.md`, or run `git add/commit/push/checkout/merge`.
 
 End your final response with this exact structured block:
 STATUS: COMPLETED | NEEDS_CLARIFICATION | FAILED
@@ -114,27 +117,34 @@ NOTES: <1-2 line summary, including any "Do NOT touch" issues you noticed but le
 ## Template B — Fix review issues
 
 ```text
-@Gemini Local Workspace In project folder D:\Games\Volam\RustClient, fix the review issues for sub-task {{TASK_ID}}: {{TASK_TITLE}} (fix iteration {{FIX_ITERATION}} of 3).
+@Gemini Local Workspace
 
-CONTEXT (you will not get this from anywhere else):
-- Rust rebuild of the legacy Kingsoft "Vo Lam Truyen Ky 2" (JX2) game client; Cargo workspace under crates/.
-- Work on branch {{BRANCH}} (already checked out). The previous implementation is uncommitted in the working tree; inspect it with `git diff` and `git status`.
-- Ticket (the spec): {{TASK_FILE}}. Evidence it relies on: {{EVIDENCE_FILES}}
-- Files modified by the previous run: {{MODIFIED_FILES}}
+TARGET:
+- Project: D:\Games\Volam\RustClient (pass `workspace_path: "D:\\Games\\Volam\\RustClient"` on every tool call)
+- Branch: `{{BRANCH}}` (verify via `git branch --show-current`; never switch branches or touch `main`)
+- Task: Fix review issues for {{TASK_ID}} — {{TASK_TITLE}} (fix iteration {{FIX_ITERATION}} of 3)
+
+CONTEXT:
+- Rust rebuild of the legacy Kingsoft "Vo Lam Truyen Ky 2" (JX2) game client; Cargo workspace under `crates/`.
+- Previous implementation is uncommitted in the working tree; inspect it with `git diff` and `git status`.
+- Ticket (spec): `{{TASK_FILE}}` | Evidence: {{EVIDENCE_FILES}}
+- Files modified by previous run: {{MODIFIED_FILES}}
 {{REFERENCE_DOCS}}
 
 REVIEW ISSUES TO FIX (all of them, highest severity first):
 {{REVIEW_ISSUES}}
 
-RULES (mandatory):
-1. Fix exactly the listed issues within the ticket's scope; honor its "Do NOT touch" list and STOP conditions. If an issue contradicts the ticket or its evidence, or cannot be fixed without guessing, do not fix it — return STATUS: NEEDS_CLARIFICATION and explain.
-2. For each issue that is an identifier/key/wiring/invariant bug: state the invariant, search the whole repo (`git grep -n` or `Select-String`; `rg` may be unavailable), and fix every instance, not only the reported line.
-3. Tests must assert observable values at the seam the issue lives on; a fixed bug needs a test that fails without the fix. Never weaken or delete an existing assertion to make it pass.
-4. Code comments: *why* only, one line, English; update or delete comments your fix makes wrong; deferred work only as `// TODO({{FEATURE_ID}}-YY[-ZZ])`.
-5. Re-run scoped verification only, fresh:
+EXECUTION RULES (mandatory):
+1. Run autonomously to completion — do not pause for confirmation unless a STOP condition triggers.
+2. Fix ONLY the listed issues within the ticket's scope; honor its "Do NOT touch" list and STOP conditions. If an issue contradicts the ticket/evidence or requires guessing, do not fix it — return `STATUS: NEEDS_CLARIFICATION` and explain.
+3. Windows shell & invariant sweep: use PowerShell `;` (not `&&`) and `git grep -n` or `Select-String` (`rg` may be unavailable). For any identifier/key/wiring/invariant bug, state the invariant, search the whole repo, and fix every instance — not only the reported line.
+4. Tests & comments: assert observable values at the seam the issue lives on; every fixed bug needs a test that fails without the fix (never weaken or delete an existing assertion to make it pass). English comments explain *why* only (1 line; update/delete comments your fix makes wrong; deferred work only as `// TODO({{FEATURE_ID}}-YY[-ZZ])`).
+5. Scoped verification (re-run fresh after final edits; NEVER run `--workspace` or `--all-targets`):
 {{VERIFICATION_COMMANDS}}
-   plus any sibling/downstream target touched by the fixes (`cargo check -p <dependent>` if a public API changed). Do NOT run `cargo test --workspace` or `cargo clippy --workspace --all-targets`.
-6. Bookkeeping: append one line to the ticket's "## Log": `- {{DATE}}: <your model name> — fix iteration {{FIX_ITERATION}}: <issues fixed>; tests N passed` (if the Log already has 5 lines, replace the oldest of your own lines instead). Do NOT tick "Done when" boxes, edit any INDEX.md, or run git add/commit/push/checkout/merge.
+   - Add any sibling/downstream target touched by the fixes (`cargo check -p <dependent>` if a public API changed).
+6. Bookkeeping: append 1 line to `## Log` in `{{TASK_FILE}}`:
+   `- {{DATE}}: {{MODEL_NAME}} — fix iteration {{FIX_ITERATION}}: <issues fixed>; tests N passed` (if Log already has 5 lines, replace the oldest of your own lines instead).
+   Do NOT tick "Done when" boxes, edit `INDEX.md`/`MASTER_TASK_INDEX.md`/`docs/tasks/FEAT-*/RE-FINDINGS.md`, or run `git add/commit/push/checkout/merge`.
 
 End your final response with this exact structured block:
 STATUS: COMPLETED | NEEDS_CLARIFICATION | FAILED
