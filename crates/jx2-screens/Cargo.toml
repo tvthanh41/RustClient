@@ -15,6 +15,7 @@ bytes = "1"
 jx2-app = { path = "../jx2-app" }
 jx2-audio = { path = "../jx2-audio" }
 jx2-item = { path = "../jx2-item" }
+jx2-nav = { path = "../jx2-nav" }
 jx2-net = { path = "../jx2-net" }
 jx2-protocol = { path = "../jx2-protocol" }
 jx2-quest = { path = "../jx2-quest" }
@@ -33,7 +34,6 @@ wgpu = "30.0.1"
 
 [dev-dependencies]
 jx2-combat = { path = "../jx2-combat" }
-jx2-nav = { path = "../jx2-nav" }
 png = "0.17"
 
 [target.'cfg(target_os = "linux")'.dependencies]

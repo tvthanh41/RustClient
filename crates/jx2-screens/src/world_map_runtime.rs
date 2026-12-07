@@ -1,0 +1,291 @@
+//! Headless runtime map loader, active region streamer, obstacle grid sync, and camera bounds clamping.
+//!
+//! Keeps `wgpu` out of this module so headless simulation and seam tests run without a GPU device.
+//! See `docs/evidence/live-world-render-and-tick-seam.md` (§3.1, §3.2, Addendum 2026-12-06).
+
+use jx2_nav::ObstacleGrid;
+use jx2_render::camera_controller::CameraController;
+use jx2_render::coords::{mps_to_map, IsometricCamera, RegionCoord, WorldMpsCoord};
+use jx2_render::map_data::MapList;
+use jx2_render::region_grid::ActiveRegionGrid;
+use jx2_vfs::VirtualFileSystem;
+use jx2_world::WorldState;
+
+const MAP_LIST_VFS_PATH: &str = r"\maps\map_list.ini";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FailedMapLoad {
+    MissingVfs(u32),
+    VfsFailure(u32),
+}
+
+#[derive(Debug, Default)]
+pub struct WorldMapRuntime {
+    map_list: Option<MapList>,
+    map_list_attempted: bool,
+    active_map_id: Option<u32>,
+    region_grid: Option<ActiveRegionGrid>,
+    last_region_coord: Option<RegionCoord>,
+    failed_region_coord: Option<RegionCoord>,
+    camera_controller: CameraController,
+    map_generation: u64,
+    failed_map_load: Option<FailedMapLoad>,
+}
+
+impl WorldMapRuntime {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn load_map_if_changed(
+        &mut self,
+        vfs: Option<&VirtualFileSystem>,
+        map_id: u32,
+        center_mps: WorldMpsCoord,
+        world: &mut WorldState,
+    ) -> bool {
+        if self.active_map_id == Some(map_id)
+            && self.region_grid.is_some()
+            && world.obstacle_grid.is_some()
+        {
+            return false;
+        }
+
+        let Some(vfs) = vfs else {
+            self.reset_active_map(world);
+            if self.failed_map_load != Some(FailedMapLoad::MissingVfs(map_id)) {
+                tracing::warn!(
+                    map_id,
+                    "WorldMapRuntime: VFS unavailable; running without map/obstacle grid"
+                );
+                self.failed_map_load = Some(FailedMapLoad::MissingVfs(map_id));
+            }
+            return false;
+        };
+
+        if self.active_map_id == Some(map_id) {
+            if let Some(grid) = self.region_grid.as_mut() {
+                if let Err(err) = grid.update_focus(vfs, center_mps) {
+                    self.reset_active_map(world);
+                    if self.failed_map_load != Some(FailedMapLoad::VfsFailure(map_id)) {
+                        tracing::warn!(
+                            map_id,
+                            %err,
+                            "WorldMapRuntime: failed to stream initial regions"
+                        );
+                        self.failed_map_load = Some(FailedMapLoad::VfsFailure(map_id));
+                    }
+                    return false;
+                }
+
+                let obstacle_grid = ObstacleGrid::from_active_region_grid(grid);
+                world.set_obstacle_grid(Some(obstacle_grid));
+                self.last_region_coord = Some(mps_to_map(center_mps).region);
+                self.failed_region_coord = None;
+                self.failed_map_load = None;
+                self.map_generation = self.map_generation.wrapping_add(1);
+                return true;
+            }
+        }
+
+        if self.failed_map_load == Some(FailedMapLoad::VfsFailure(map_id)) {
+            return false;
+        }
+
+        if !self.map_list_attempted {
+            self.map_list_attempted = true;
+            match vfs.read_file(MAP_LIST_VFS_PATH) {
+                Ok(raw) => match MapList::parse(&raw) {
+                    Ok(list) => self.map_list = Some(list),
+                    Err(err) => {
+                        tracing::warn!(
+                            path = MAP_LIST_VFS_PATH,
+                            %err,
+                            "WorldMapRuntime: failed to parse map_list.ini"
+                        );
+                    }
+                },
+                Err(err) => {
+                    tracing::warn!(
+                        path = MAP_LIST_VFS_PATH,
+                        %err,
+                        "WorldMapRuntime: failed to read map_list.ini"
+                    );
+                }
+            }
+        }
+
+        let Some(entry) = self.map_list.as_ref().and_then(|list| list.get(map_id)) else {
+            self.reset_active_map(world);
+            if self.failed_map_load != Some(FailedMapLoad::VfsFailure(map_id)) {
+                tracing::warn!(
+                    map_id,
+                    "WorldMapRuntime: map_id missing from map_list.ini; running without obstacle grid"
+                );
+                self.failed_map_load = Some(FailedMapLoad::VfsFailure(map_id));
+            }
+            return false;
+        };
+
+        let mut grid = match ActiveRegionGrid::open_map(vfs, entry) {
+            Ok(grid) => grid,
+            Err(err) => {
+                self.reset_active_map(world);
+                if self.failed_map_load != Some(FailedMapLoad::VfsFailure(map_id)) {
+                    tracing::warn!(
+                        map_id,
+                        %err,
+                        "WorldMapRuntime: failed to open map .wor descriptor"
+                    );
+                    self.failed_map_load = Some(FailedMapLoad::VfsFailure(map_id));
+                }
+                return false;
+            }
+        };
+
+        let radius = if grid.wor().region_width() > 3 || grid.wor().region_height() > 3 {
+            3
+        } else {
+            1
+        };
+        grid.set_streaming_radius(radius);
+
+        if let Err(err) = grid.update_focus(vfs, center_mps) {
+            self.reset_active_map(world);
+            if self.failed_map_load != Some(FailedMapLoad::VfsFailure(map_id)) {
+                tracing::warn!(
+                    map_id,
+                    %err,
+                    "WorldMapRuntime: failed to stream initial regions"
+                );
+                self.failed_map_load = Some(FailedMapLoad::VfsFailure(map_id));
+            }
+            return false;
+        }
+
+        let obstacle_grid = ObstacleGrid::from_active_region_grid(&grid);
+        world.set_obstacle_grid(Some(obstacle_grid));
+
+        self.active_map_id = Some(map_id);
+        self.last_region_coord = Some(mps_to_map(center_mps).region);
+        self.failed_region_coord = None;
+        self.region_grid = Some(grid);
+        self.failed_map_load = None;
+        self.map_generation = self.map_generation.wrapping_add(1);
+        true
+    }
+
+    pub fn update_focus_regions(
+        &mut self,
+        vfs: Option<&VirtualFileSystem>,
+        player_mps: WorldMpsCoord,
+        world: &mut WorldState,
+    ) -> bool {
+        let (Some(vfs), Some(grid)) = (vfs, self.region_grid.as_mut()) else {
+            return false;
+        };
+
+        let current_region = mps_to_map(player_mps).region;
+        if self.last_region_coord == Some(current_region)
+            || self.failed_region_coord == Some(current_region)
+        {
+            return false;
+        }
+
+        match grid.update_focus(vfs, player_mps) {
+            Ok(diff) => {
+                self.last_region_coord = Some(current_region);
+                self.failed_region_coord = None;
+                let changed = !diff.entered.is_empty() || !diff.exited.is_empty();
+                if changed || world.obstacle_grid.is_none() {
+                    let obstacle_grid = ObstacleGrid::from_active_region_grid(grid);
+                    world.set_obstacle_grid(Some(obstacle_grid));
+                }
+                if changed {
+                    self.map_generation = self.map_generation.wrapping_add(1);
+                }
+                changed
+            }
+            Err(err) => {
+                self.failed_region_coord = Some(current_region);
+                tracing::warn!(
+                    rx = current_region.rx,
+                    ry = current_region.ry,
+                    %err,
+                    "WorldMapRuntime: failed to update focus regions"
+                );
+                false
+            }
+        }
+    }
+
+    pub fn sync_camera(
+        &mut self,
+        camera: &mut IsometricCamera,
+        focus_mps: (f32, f32),
+        focus_z: i32,
+    ) {
+        let target = WorldMpsCoord::new(
+            focus_mps.0.round() as i32,
+            focus_mps.1.round() as i32,
+            focus_z,
+        );
+        self.camera_controller.set_follow_target(target);
+
+        let clamped = if let Some(grid) = self.region_grid.as_ref() {
+            CameraController::clamp_to_wor_bounds(target, grid.wor())
+        } else {
+            target
+        };
+
+        camera.look_at(clamped.x, clamped.y, None);
+        camera.focus_z = focus_z;
+    }
+
+    #[inline]
+    pub const fn active_map_id(&self) -> Option<u32> {
+        self.active_map_id
+    }
+
+    #[inline]
+    pub fn region_grid(&self) -> Option<&ActiveRegionGrid> {
+        self.region_grid.as_ref()
+    }
+
+    #[inline]
+    pub const fn map_generation(&self) -> u64 {
+        self.map_generation
+    }
+
+    #[inline]
+    pub fn camera_controller_mut(&mut self) -> &mut CameraController {
+        &mut self.camera_controller
+    }
+
+    pub fn clear(&mut self) {
+        let had_active_map = self.active_map_id.is_some() || self.region_grid.is_some();
+        self.map_list = None;
+        self.map_list_attempted = false;
+        self.active_map_id = None;
+        self.region_grid = None;
+        self.last_region_coord = None;
+        self.failed_region_coord = None;
+        self.failed_map_load = None;
+        self.camera_controller = CameraController::default();
+        if had_active_map {
+            self.map_generation = self.map_generation.wrapping_add(1);
+        }
+    }
+
+    fn reset_active_map(&mut self, world: &mut WorldState) {
+        let had_active_map = self.active_map_id.is_some() || self.region_grid.is_some();
+        self.active_map_id = None;
+        self.region_grid = None;
+        self.last_region_coord = None;
+        self.failed_region_coord = None;
+        world.set_obstacle_grid(None);
+        if had_active_map {
+            self.map_generation = self.map_generation.wrapping_add(1);
+        }
+    }
+}
