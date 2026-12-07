@@ -1,0 +1,497 @@
+use std::sync::Arc;
+
+use jx2_app::GameSession;
+use jx2_render::{IsometricCamera, WorldMpsCoord};
+use jx2_ui::render::append_solid_box;
+use jx2_ui::{DrawItem, DrawList, RectI, SpriteKey, UiQuad, UiTextCmd, WidgetId};
+use jx2_world::{
+    build_overhead_with_offset, CombatFeedbackDescriptor, NpcQuestMarker,
+    OverheadOverlayDescriptor, OverheadTextKind, RenderFrame,
+};
+
+use crate::world_picking::WorldHoverTarget;
+
+pub const QUEST_MARKER_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 5);
+pub const CHAT_BUBBLE_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 8);
+pub const HP_BAR_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 11);
+pub const NAMEPLATE_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 12);
+pub const STALL_BANNER_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 13);
+pub const COMBAT_FEEDBACK_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 14);
+pub const GROUND_OBJECT_LABEL_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 15);
+pub const HOVER_SELECT_RING_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 16);
+
+const GROUND_MONEY_COLOR: [u8; 3] = [245, 205, 80];
+const GROUND_ITEM_COLOR: [u8; 3] = [255, 240, 170];
+const GROUND_OTHER_COLOR: [u8; 3] = [220, 220, 220];
+
+const STALL_BANNER_BG: [u8; 4] = [48, 34, 12, 224];
+const STALL_BANNER_BORDER: [u8; 4] = [218, 174, 68, 240];
+
+/// Emits world overhead overlays (ground object labels, hover/selection rings,
+/// HP bars, name/tong/title lines, stall banners, quest markers, chat bubbles,
+/// and floating combat feedback) into `draw_list` before 2D HUD screens.
+pub fn emit_world_overhead_overlays(
+    draw_list: &mut DrawList,
+    viewport: (i32, i32),
+    camera: &IsometricCamera,
+    session: &GameSession,
+    frame: Option<&RenderFrame>,
+    hovered: Option<WorldHoverTarget>,
+) {
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+
+    emit_ground_object_labels(draw_list, viewport_rect, camera, session, hovered);
+
+    let fallback_overlays: Vec<OverheadOverlayDescriptor>;
+    let overlays: &[OverheadOverlayDescriptor] = match frame {
+        Some(render_frame) => &render_frame.overlays,
+        None => {
+            let mut built: Vec<OverheadOverlayDescriptor> = session
+                .sim
+                .world
+                .active_entities()
+                .into_iter()
+                .filter_map(|(key, entity)| {
+                    let offset = session.reconciler.offset(entity.dw_id);
+                    build_overhead_with_offset(
+                        &session.sim.world,
+                        key,
+                        camera,
+                        &session.sim.palette,
+                        &session.sim.overhead_options,
+                        offset,
+                    )
+                })
+                .collect();
+            built.sort_by_key(|o| o.entity_id);
+            fallback_overlays = built;
+            &fallback_overlays
+        }
+    };
+
+    let selected_dw_id = session
+        .sim
+        .overhead_options
+        .selected_target
+        .or_else(|| session.sim.world.selected_entity())
+        .and_then(|key| session.sim.world.get(key))
+        .map(|entity| entity.dw_id);
+
+    for overlay in overlays {
+        emit_entity_overlay(
+            draw_list,
+            viewport_rect,
+            camera,
+            session,
+            overlay,
+            hovered,
+            selected_dw_id,
+        );
+    }
+
+    if let Some(render_frame) = frame {
+        for feedback in &render_frame.combat_feedback {
+            emit_combat_feedback(draw_list, viewport_rect, camera, feedback);
+        }
+    }
+}
+
+fn emit_ground_object_labels(
+    draw_list: &mut DrawList,
+    viewport_rect: RectI,
+    camera: &IsometricCamera,
+    session: &GameSession,
+    hovered: Option<WorldHoverTarget>,
+) {
+    let mut objects: Vec<_> = session.sim.world.ground_objects.iter().collect();
+    objects.sort_by_key(|obj| obj.obj_id);
+
+    for obj in objects {
+        let label = if !obj.name.is_empty() {
+            obj.name.as_str()
+        } else if obj.kind == 3 {
+            "Money"
+        } else if obj.kind == 2 {
+            "Item"
+        } else {
+            continue;
+        };
+
+        let screen = camera.world_to_screen(WorldMpsCoord::new(obj.mps_x, obj.mps_y, 0));
+        let cx = screen.x.round() as i32;
+        let cy = screen.y.round() as i32;
+        let width = (label.chars().count().max(4) as i32 * 7) + 12;
+        let height = 16;
+        let rect = RectI::new(cx - width / 2, cy - height - 4, width, height);
+        let scissor = rect.intersect(&viewport_rect);
+        if scissor.is_empty() {
+            continue;
+        }
+
+        let is_hovered = hovered == Some(WorldHoverTarget::GroundObject(obj.obj_id));
+        let base_color = match obj.kind {
+            3 => GROUND_MONEY_COLOR,
+            2 => GROUND_ITEM_COLOR,
+            _ => GROUND_OTHER_COLOR,
+        };
+        let text_color = if is_hovered {
+            brighten_rgb(base_color, 40)
+        } else {
+            base_color
+        };
+        let (bg_tint, border_tint) = if is_hovered {
+            ([36, 30, 14, 215], [255, 224, 112, 240])
+        } else {
+            ([12, 14, 18, 168], [96, 88, 60, 180])
+        };
+
+        append_solid_box(
+            draw_list,
+            GROUND_OBJECT_LABEL_DRAW_TAG,
+            rect,
+            bg_tint,
+            border_tint,
+            scissor,
+        );
+        draw_list.items.push(DrawItem::Text(UiTextCmd {
+            widget: GROUND_OBJECT_LABEL_DRAW_TAG,
+            text: Arc::from(label),
+            font: 12,
+            color: text_color,
+            border: Some([12, 10, 6]),
+            rect,
+            h_align: 1,
+            v_align: 1,
+            multiline: false,
+            row_space: 0,
+            scissor,
+        }));
+        draw_list.stats.texts += 1;
+    }
+}
+
+fn emit_entity_overlay(
+    draw_list: &mut DrawList,
+    viewport_rect: RectI,
+    camera: &IsometricCamera,
+    session: &GameSession,
+    overlay: &OverheadOverlayDescriptor,
+    hovered: Option<WorldHoverTarget>,
+    selected_dw_id: Option<u32>,
+) {
+    let is_hovered = hovered == Some(WorldHoverTarget::Entity(overlay.entity_id));
+    let is_selected = selected_dw_id == Some(overlay.entity_id);
+    if is_hovered || is_selected {
+        let foot_z = session
+            .sim
+            .world
+            .get_by_dw_id(overlay.entity_id)
+            .and_then(|key| session.sim.world.get(key))
+            .map_or(overlay.base_world.z, |entity| entity.map_z);
+        let foot_screen = camera.world_to_screen(WorldMpsCoord::new(
+            overlay.base_world.x,
+            overlay.base_world.y,
+            foot_z,
+        ));
+        let fx = foot_screen.x.round() as i32;
+        let fy = foot_screen.y.round() as i32;
+        let ring_rect = RectI::new(fx - 18, fy - 5, 36, 10);
+        let ring_clip = ring_rect.intersect(&viewport_rect);
+        if !ring_clip.is_empty() {
+            let (bg, border) = if is_selected {
+                ([255, 224, 96, 48], [255, 224, 96, 196])
+            } else {
+                ([220, 240, 255, 36], [220, 240, 255, 168])
+            };
+            append_solid_box(
+                draw_list,
+                HOVER_SELECT_RING_DRAW_TAG,
+                ring_rect,
+                bg,
+                border,
+                ring_clip,
+            );
+        }
+    }
+
+    if let Some(hp) = overlay.health_bar {
+        let w = hp.width as i32;
+        let h = hp.height as i32;
+        let cx = hp.screen.x.round() as i32;
+        let cy = hp.screen.y.round() as i32;
+        let bg_rect = RectI::new(cx - w / 2 - 1, cy - h - 1, w + 2, h + 2);
+        let scissor = bg_rect.intersect(&viewport_rect);
+        if !scissor.is_empty() {
+            append_solid_box(
+                draw_list,
+                HP_BAR_DRAW_TAG,
+                bg_rect,
+                unpack_rgba(hp.colors.empty_argb),
+                [16, 16, 20, 220],
+                scissor,
+            );
+            let fill_w = (hp.fill_width as i32).min(w);
+            if fill_w > 0 {
+                let fill_rect = RectI::new(cx - w / 2, cy - h, fill_w, h);
+                let fill_clip = fill_rect.intersect(&viewport_rect);
+                if !fill_clip.is_empty() {
+                    draw_list.items.push(DrawItem::Quad(UiQuad {
+                        widget: HP_BAR_DRAW_TAG,
+                        key: SpriteKey::SOLID,
+                        dst: fill_rect,
+                        tint: unpack_rgba(hp.colors.fill_argb),
+                        scissor: fill_clip,
+                        stretch: true,
+                        src: None,
+                    }));
+                    draw_list.stats.quads += 1;
+                }
+            }
+        }
+    }
+
+    for line in &overlay.lines {
+        if line.text.is_empty() {
+            continue;
+        }
+        let rgb = unpack_rgb(line.color_argb);
+        match line.kind {
+            OverheadTextKind::StallBanner => {
+                // Share exact geometry with `StallBannerHitBox` (`pick_world_stall_banner`).
+                let rect = if let Some(hb) = overlay.stall_banner_hit {
+                    RectI::new(hb.left, hb.top, hb.right - hb.left, hb.bottom - hb.top)
+                } else {
+                    let width = (line.text.chars().count().max(4) as i32 * 7) + 16;
+                    let height = 18;
+                    let cx = line.screen.x.round() as i32;
+                    let cy = line.screen.y.round() as i32;
+                    RectI::new(cx - width / 2, cy - height / 2, width, height)
+                };
+                let scissor = rect.intersect(&viewport_rect);
+                if !scissor.is_empty() {
+                    append_solid_box(
+                        draw_list,
+                        STALL_BANNER_DRAW_TAG,
+                        rect,
+                        STALL_BANNER_BG,
+                        STALL_BANNER_BORDER,
+                        scissor,
+                    );
+                    draw_list.items.push(DrawItem::Text(UiTextCmd {
+                        widget: STALL_BANNER_DRAW_TAG,
+                        text: Arc::from(line.text.as_str()),
+                        font: line.font_size,
+                        color: rgb,
+                        border: Some([20, 14, 4]),
+                        rect,
+                        h_align: 1,
+                        v_align: 1,
+                        multiline: false,
+                        row_space: 0,
+                        scissor,
+                    }));
+                    draw_list.stats.texts += 1;
+                }
+            }
+            OverheadTextKind::PrimaryName
+            | OverheadTextKind::Kind13Master
+            | OverheadTextKind::Tong
+            | OverheadTextKind::CustomTitle => {
+                let est_w =
+                    ((line.text.chars().count().max(4) as i32) * i32::from(line.font_size)).max(48);
+                let est_h = i32::from(line.font_size) + 4;
+                let cx = line.screen.x.round() as i32;
+                let cy = line.screen.y.round() as i32;
+                let rect = RectI::new(cx - est_w / 2, cy - est_h, est_w, est_h);
+                let scissor = rect.intersect(&viewport_rect);
+                if !scissor.is_empty() {
+                    draw_list.items.push(DrawItem::Text(UiTextCmd {
+                        widget: NAMEPLATE_DRAW_TAG,
+                        text: Arc::from(line.text.as_str()),
+                        font: line.font_size,
+                        color: rgb,
+                        border: Some([12, 12, 12]),
+                        rect,
+                        h_align: 1,
+                        v_align: 1,
+                        multiline: false,
+                        row_space: 0,
+                        scissor,
+                    }));
+                    draw_list.stats.texts += 1;
+                }
+            }
+        }
+    }
+
+    if let Some(qm) = overlay.quest_marker {
+        let cx = qm.screen.x.round() as i32;
+        let cy = qm.screen.y.round() as i32;
+        let rect = RectI::new(cx - 9, cy - 18, 18, 18);
+        let scissor = rect.intersect(&viewport_rect);
+        if !scissor.is_empty() {
+            let (label, badge_tint, text_color) = match qm.marker {
+                NpcQuestMarker::Accept => ("!", [224, 176, 36, 228], [255, 248, 160]),
+                NpcQuestMarker::TurnIn => ("?", [242, 148, 28, 236], [255, 236, 96]),
+            };
+            draw_list.items.push(DrawItem::Quad(UiQuad {
+                widget: QUEST_MARKER_DRAW_TAG,
+                key: SpriteKey::SOLID,
+                dst: scissor,
+                tint: badge_tint,
+                scissor,
+                stretch: true,
+                src: None,
+            }));
+            draw_list.stats.quads += 1;
+            draw_list.items.push(DrawItem::Text(UiTextCmd {
+                widget: QUEST_MARKER_DRAW_TAG,
+                text: Arc::from(label),
+                font: 14,
+                color: text_color,
+                border: Some([28, 20, 8]),
+                rect,
+                h_align: 1,
+                v_align: 1,
+                multiline: false,
+                row_space: 0,
+                scissor,
+            }));
+            draw_list.stats.texts += 1;
+        }
+    }
+
+    if let Some(bubble) = &overlay.chat_bubble {
+        let cx = bubble.screen.x.round() as i32;
+        let cy = bubble.screen.y.round() as i32;
+        let w = bubble.width_px as i32;
+        let h = bubble.height_px as i32;
+        let rect = RectI::new(cx - w / 2, cy - h, w, h);
+        let scissor = rect.intersect(&viewport_rect);
+        if !scissor.is_empty() {
+            append_solid_box(
+                draw_list,
+                CHAT_BUBBLE_DRAW_TAG,
+                rect,
+                [12, 16, 20, 190],
+                [96, 108, 128, 220],
+                scissor,
+            );
+            for (row_idx, line) in bubble.lines.iter().enumerate() {
+                let row_rect =
+                    RectI::new(rect.x, rect.y + 3 + (row_idx as i32) * 13, rect.width, 13);
+                let row_clip = row_rect.intersect(&scissor);
+                if row_clip.is_empty() {
+                    continue;
+                }
+                draw_list.items.push(DrawItem::Text(UiTextCmd {
+                    widget: CHAT_BUBBLE_DRAW_TAG,
+                    text: Arc::from(line.as_str()),
+                    font: 12,
+                    color: [255, 255, 255],
+                    border: None,
+                    rect: row_rect,
+                    h_align: 1,
+                    v_align: 1,
+                    multiline: false,
+                    row_space: 0,
+                    scissor: row_clip,
+                }));
+                draw_list.stats.texts += 1;
+            }
+        }
+    }
+}
+
+fn emit_combat_feedback(
+    draw_list: &mut DrawList,
+    viewport_rect: RectI,
+    camera: &IsometricCamera,
+    feedback: &CombatFeedbackDescriptor,
+) {
+    let base_screen = camera.world_to_screen(WorldMpsCoord::new(
+        feedback.world_mps.0,
+        feedback.world_mps.1,
+        0,
+    ));
+    let lifetime = feedback_lifetime_ticks(feedback.kind);
+    let elapsed = lifetime.saturating_sub(feedback.remaining_ticks).max(0);
+    let rise_px = 48 + (elapsed.min(lifetime) * 32) / lifetime.max(1);
+
+    let (text, color, font) = format_combat_feedback(feedback.kind, feedback.amount);
+    let width = ((text.chars().count().max(3) as i32) * i32::from(font)).max(40);
+    let height = i32::from(font) + 4;
+    let cx = (base_screen.x.round() as i32).saturating_add(feedback.horizontal_offset);
+    let cy = (base_screen.y.round() as i32).saturating_sub(rise_px);
+    let rect = RectI::new(cx - width / 2, cy - height / 2, width, height);
+    let scissor = rect.intersect(&viewport_rect);
+    if scissor.is_empty() {
+        return;
+    }
+
+    draw_list.items.push(DrawItem::Text(UiTextCmd {
+        widget: COMBAT_FEEDBACK_DRAW_TAG,
+        text: Arc::from(text.as_str()),
+        font,
+        color,
+        border: Some([16, 12, 8]),
+        rect,
+        h_align: 1,
+        v_align: 1,
+        multiline: false,
+        row_space: 0,
+        scissor,
+    }));
+    draw_list.stats.texts += 1;
+}
+
+fn feedback_lifetime_ticks(kind: u8) -> i32 {
+    match kind {
+        0 => 8,
+        1 => 28,
+        2 => 8,
+        3 => 7,
+        4 => 28,
+        _ => 54,
+    }
+}
+
+fn format_combat_feedback(kind: u8, amount: i32) -> (String, [u8; 3], u16) {
+    match kind {
+        0 => (format!("-{amount}"), [255, 64, 64], 14),
+        1 => (format!("+{amount}"), [80, 240, 96], 14),
+        2 => (format!("-{amount}"), [248, 248, 248], 14),
+        3 => (format!("{amount}!"), [255, 224, 64], 16),
+        4 => (format!("+{amount}"), [96, 184, 255], 14),
+        5 => (format!("EXP +{amount}"), [255, 212, 72], 14),
+        _ if amount == 0 => ("MISS".to_string(), [220, 220, 220], 13),
+        _ => (format!("{amount}"), [220, 220, 220], 13),
+    }
+}
+
+fn unpack_rgb(argb: u32) -> [u8; 3] {
+    [
+        ((argb >> 16) & 0xFF) as u8,
+        ((argb >> 8) & 0xFF) as u8,
+        (argb & 0xFF) as u8,
+    ]
+}
+
+fn unpack_rgba(argb: u32) -> [u8; 4] {
+    let a = ((argb >> 24) & 0xFF) as u8;
+    let alpha = if a == 0 { 255 } else { a };
+    [
+        ((argb >> 16) & 0xFF) as u8,
+        ((argb >> 8) & 0xFF) as u8,
+        (argb & 0xFF) as u8,
+        alpha,
+    ]
+}
+
+fn brighten_rgb(rgb: [u8; 3], delta: u8) -> [u8; 3] {
+    [
+        rgb[0].saturating_add(delta),
+        rgb[1].saturating_add(delta),
+        rgb[2].saturating_add(delta),
+    ]
+}

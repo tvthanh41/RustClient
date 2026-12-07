@@ -52,6 +52,7 @@ use crate::script_bridge::{
     try_handle_slash_or_auto_command, OpenTarget, SlashCommandOutcome, SwitchTarget,
 };
 use crate::world_map_runtime::WorldMapRuntime;
+use crate::world_overlays;
 use crate::world_picking::{self, WorldHoverTarget};
 use jx2_app::config::WindowMode;
 use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};
@@ -87,7 +88,7 @@ use jx2_ui::{
     is_f3_screen_hash, is_f4_primary_hash, is_f4_screen_hash, item_screen_layouts,
     load_layout_from_pak, parse_layout, prepare_legacy_f4_layout, DawnUiShell, DrawItem, DrawList,
     ItemScreenController, ItemScreenInput, LayoutDoc, LayoutLoader, OpenScreen, PointI, RectI,
-    ShellResult, StatAllocationAction, UiAction, UiError, UiEvent, UiQuad, UiTextCmd, WidgetFlags,
+    ShellResult, StatAllocationAction, UiAction, UiError, UiEvent, UiTextCmd, WidgetFlags,
     WidgetId, DRAG_THRESHOLD, F3_EQUIPMENT_HASH, F4_INVENTORY_HASH, LEGACY_F3_EQUIP_HASH,
     LEGACY_F3_FRAME_HASH, LEGACY_F4_EXT_BAG_HASH, LEGACY_F4_INVENTORY_HASH, LEGACY_F4_LOCK_OP_HASH,
     LEGACY_PROMPT_HASH, SCRIPT_F3_CLOSE, SCRIPT_F4_CLOSE, SCRIPT_F4_EXT_CLOSE, SCRIPT_F4_EX_BAG,
@@ -97,14 +98,13 @@ use jx2_ui::{
 };
 use jx2_vfs::{PakArchive, Vfs};
 use jx2_world::{
-    build_overhead_with_offset, EntityVisibility, NpcDoing, NpcKind, NpcQuestMarker,
-    OverheadDisplayOptions, OverheadOverlayDescriptor, RelationContext, RelationOutcome,
-    RelationRaw, RenderFrame, SkillTable, VisibilityOutcome, WorldSimulation,
-    COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES,
+    build_overhead_with_offset, EntityVisibility, NpcDoing, NpcKind, OverheadDisplayOptions,
+    OverheadOverlayDescriptor, RelationContext, RelationOutcome, RelationRaw, RenderFrame,
+    SkillTable, VisibilityOutcome, WorldSimulation, COMMON_MOVEMENT_SKILL_HASH,
+    SKILL_BRANCH_HASHES,
 };
 
-pub const QUEST_MARKER_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 5);
-pub const CHAT_BUBBLE_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 8);
+pub use crate::world_overlays::{CHAT_BUBBLE_DRAW_TAG, QUEST_MARKER_DRAW_TAG};
 
 pub use crate::minimap::LEGACY_MINIMAP_HASH;
 pub use crate::world_map::{LEGACY_REGIONAL_MAP_HASH, LEGACY_WORLD_MAP_HASH};
@@ -9104,7 +9104,18 @@ fn rebuild_world_overlays(
 }
 
 fn draw_world_overhead_overlays(list: &mut DrawList, world: &WorldItems, viewport: (i32, i32)) {
-    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    if let Some(frame) = world.last_render_frame.as_ref() {
+        world_overlays::emit_world_overhead_overlays(
+            list,
+            viewport,
+            &world.camera,
+            &world.session,
+            Some(frame),
+            world.hovered_world_target,
+        );
+        return;
+    }
+
     let mut camera = world.camera.clone();
     if let Some(local_key) = world.session.sim.world.local_player {
         if let Some(local) = world.session.sim.world.get(local_key) {
@@ -9113,95 +9124,14 @@ fn draw_world_overhead_overlays(list: &mut DrawList, world: &WorldItems, viewpor
             camera.focus_z = local.map_z;
         }
     }
-    for (key, entity) in world.session.sim.world.active_entities() {
-        let offset = world.session.reconciler.offset(entity.dw_id);
-        let Some(overlay) = build_overhead_with_offset(
-            &world.session.sim.world,
-            key,
-            &camera,
-            &world.session.sim.palette,
-            &world.session.sim.overhead_options,
-            offset,
-        ) else {
-            continue;
-        };
-        if let Some(qm) = overlay.quest_marker {
-            let cx = qm.screen.x.round() as i32;
-            let cy = qm.screen.y.round() as i32;
-            let rect = RectI::new(cx - 9, cy - 18, 18, 18);
-            let scissor = rect.intersect(&viewport_rect);
-            if !scissor.is_empty() {
-                let (label, badge_tint, text_color) = match qm.marker {
-                    NpcQuestMarker::Accept => ("!", [224, 176, 36, 228], [255, 248, 160]),
-                    NpcQuestMarker::TurnIn => ("?", [242, 148, 28, 236], [255, 236, 96]),
-                };
-                list.items.push(DrawItem::Quad(UiQuad {
-                    widget: QUEST_MARKER_DRAW_TAG,
-                    key: SpriteKey::SOLID,
-                    dst: scissor,
-                    tint: badge_tint,
-                    scissor,
-                    stretch: true,
-                    src: None,
-                }));
-                list.stats.quads += 1;
-                list.items.push(DrawItem::Text(UiTextCmd {
-                    widget: QUEST_MARKER_DRAW_TAG,
-                    text: Arc::from(label),
-                    font: 14,
-                    color: text_color,
-                    border: Some([28, 20, 8]),
-                    rect,
-                    h_align: 1,
-                    v_align: 1,
-                    multiline: false,
-                    row_space: 0,
-                    scissor,
-                }));
-                list.stats.texts += 1;
-            }
-        }
-        if let Some(bubble) = overlay.chat_bubble {
-            let cx = bubble.screen.x.round() as i32;
-            let cy = bubble.screen.y.round() as i32;
-            let w = bubble.width_px as i32;
-            let h = bubble.height_px as i32;
-            let rect = RectI::new(cx - w / 2, cy - h, w, h);
-            let scissor = rect.intersect(&viewport_rect);
-            if !scissor.is_empty() {
-                append_solid_box(
-                    list,
-                    CHAT_BUBBLE_DRAW_TAG,
-                    rect,
-                    [12, 16, 20, 190],
-                    [96, 108, 128, 220],
-                    scissor,
-                );
-                for (row_idx, line) in bubble.lines.iter().enumerate() {
-                    let row_rect =
-                        RectI::new(rect.x, rect.y + 3 + (row_idx as i32) * 13, rect.width, 13);
-                    let row_clip = row_rect.intersect(&scissor);
-                    if row_clip.is_empty() {
-                        continue;
-                    }
-                    list.items.push(DrawItem::Text(UiTextCmd {
-                        widget: CHAT_BUBBLE_DRAW_TAG,
-                        text: Arc::from(line.as_str()),
-                        font: 12,
-                        color: [255, 255, 255],
-                        border: None,
-                        rect: row_rect,
-                        h_align: 1,
-                        v_align: 1,
-                        multiline: false,
-                        row_space: 0,
-                        scissor: row_clip,
-                    }));
-                    list.stats.texts += 1;
-                }
-            }
-        }
-    }
+    world_overlays::emit_world_overhead_overlays(
+        list,
+        viewport,
+        &camera,
+        &world.session,
+        None,
+        world.hovered_world_target,
+    );
 }
 
 fn is_world_entity_hostile(session: &GameSession, dw_id: u32) -> bool {

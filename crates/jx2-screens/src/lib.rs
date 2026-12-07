@@ -12,9 +12,11 @@ pub mod role_select;
 pub mod script_bridge;
 mod world_map;
 pub mod world_map_runtime;
+pub mod world_overlays;
 pub mod world_picking;
 
 pub use audio_director::WorldAudioDirector;
 pub use options::SharedAudioEngine;
 pub use world_map_runtime::WorldMapRuntime;
+pub use world_overlays::emit_world_overhead_overlays;
 pub use world_picking::{pick_ground_object, pick_world_entity, WorldHoverTarget};
