@@ -148,7 +148,7 @@ pub fn calculate_isometric_sort_key_mps(mps: WorldMpsCoord) -> f64 {
 ///
 /// Collects all visual scene elements (2D sprites, 3D meshes, shadows, paperdoll parts),
 /// sorts them according to layer and isometric depth, and provides ordered draw iterations.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct SceneQueue {
     items: Vec<SceneSortItem>,
     next_insert_order: u64,

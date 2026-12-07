@@ -1,9 +1,11 @@
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use jx2_combat::MissilePhase;
 use jx2_render::{
     clear_color_target, BlendMode, GraphicsContext, IsometricCamera, MeshFile, MeshSubset,
-    MeshVertex, Model3D, RenderConfig, SceneLayer, MAT4_IDENTITY,
+    MeshVertex, Model3D, RenderConfig, SceneLayer, EFFECT_3E_MAGIC_3DE, MAT4_IDENTITY, SPR_MAGIC,
 };
 use jx2_screens::host::{startup_fonts, ScreenHost};
 use jx2_screens::{WorldGpuRenderer, WorldRenderInputs};
@@ -12,7 +14,9 @@ use jx2_ui::render::{
 };
 use jx2_ui::{DrawList, RectI, WidgetId};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
-use jx2_world::{RenderFrame, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+use jx2_world::{
+    MissileRenderDescriptor, RenderFrame, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE,
+};
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 const CLEAR_COLOR: wgpu::Color = wgpu::Color {
@@ -493,4 +497,308 @@ fn headless_login_and_preview_preserve_clear_pass() {
             && ui_px[3] == 255,
         "Preview UI pixel (180, 160) must match preview color {preview_color:?}, got {ui_px:?}"
     );
+}
+
+fn build_solid_4x4_spr(rgb: [u8; 3]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&SPR_MAGIC);
+    out.extend_from_slice(&4u16.to_le_bytes()); // width
+    out.extend_from_slice(&4u16.to_le_bytes()); // height
+    out.extend_from_slice(&0u16.to_le_bytes()); // center_x
+    out.extend_from_slice(&0u16.to_le_bytes()); // center_y
+    out.extend_from_slice(&1u16.to_le_bytes()); // frame_count
+    out.extend_from_slice(&256u16.to_le_bytes()); // color_count
+    out.extend_from_slice(&1u16.to_le_bytes()); // directions
+    out.extend_from_slice(&1u16.to_le_bytes()); // interval
+    out.extend_from_slice(&[0u8; 12]); // reserved
+
+    let mut palette = vec![0u8; 256 * 3];
+    palette[3] = rgb[0];
+    palette[4] = rgb[1];
+    palette[5] = rgb[2];
+    out.extend_from_slice(&palette);
+
+    let mut frame_bytes = Vec::new();
+    frame_bytes.extend_from_slice(&4u16.to_le_bytes()); // fw
+    frame_bytes.extend_from_slice(&4u16.to_le_bytes()); // fh
+    frame_bytes.extend_from_slice(&0i16.to_le_bytes()); // ox
+    frame_bytes.extend_from_slice(&0i16.to_le_bytes()); // oy
+    for _ in 0..4 {
+        frame_bytes.extend_from_slice(&[4, 255, 1, 1, 1, 1]);
+    }
+
+    out.extend_from_slice(&0u32.to_le_bytes()); // SPROFFS offset
+    out.extend_from_slice(&(frame_bytes.len() as u32).to_le_bytes()); // SPROFFS length
+    out.extend_from_slice(&frame_bytes);
+    out
+}
+
+fn build_single_billboard_3e(spr_path: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(EFFECT_3E_MAGIC_3DE);
+    out.extend_from_slice(&0u32.to_le_bytes()); // version
+    out.extend_from_slice(&1u32.to_le_bytes()); // num_emitters
+    out.extend_from_slice(&1000u32.to_le_bytes()); // duration_ms
+    out.extend_from_slice(&18.0f32.to_le_bytes()); // frame_rate
+    out.extend_from_slice(&[0u8; 12]); // header padding to 32 bytes
+
+    let mut emitter = vec![0u8; 440];
+    emitter[0] = 6; // billboard/sprite emitter
+    emitter[4..9].copy_from_slice(b"flare");
+    emitter[0x44..0x44 + spr_path.len()].copy_from_slice(spr_path);
+    out.extend_from_slice(&emitter);
+
+    // 6 empty keyframe track counts
+    out.extend_from_slice(&[0u8; 24]);
+    out
+}
+
+#[test]
+fn headless_active_missile_renders_between_clear_and_ui() {
+    let ctx = GraphicsContext::new_headless(128, 128, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let (target_tex, target_view) = create_offscreen_target(&ctx, 128, 128);
+
+    let vfs = base_client_vfs();
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+
+    // Focus camera at (500, 500) with zoom 5500 (scale = 1.0); MPS (500, 420, 0) projects to (64, 64).
+    let mut camera = IsometricCamera::new(128, 128);
+    camera.look_at(500, 500, Some(5500));
+
+    let mut frame = RenderFrame::default();
+    frame.missiles.push(MissileRenderDescriptor {
+        def_id: 42,
+        phase: MissilePhase::Fly,
+        world_mps: (500, 420),
+        height: 0,
+        dir: 0,
+        sfx_raw: Vec::new(),
+    });
+
+    let inputs = WorldRenderInputs {
+        map_generation: 0,
+        camera: &camera,
+        region_grid: None,
+        render_frame: Some(&frame),
+        vfs: Some(&vfs),
+        sim: &sim,
+        local_pos_mps: Some((500.0, 420.0)),
+        local_attacking: false,
+    };
+
+    let mut world_renderer = WorldGpuRenderer::new(&ctx, (128, 128));
+    world_renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs, 100);
+
+    // Smaller UI panel centered inside the 24x24 missile rect [52..76, 52..76].
+    let atlas = UiSpriteAtlas::new(DEFAULT_ATLAS_SIZE);
+    let fonts = startup_fonts().expect("startup fonts must load");
+    let mut ui_renderer = UiRenderer::new(
+        ctx.device(),
+        ctx.queue(),
+        ctx.texture_format,
+        &atlas,
+        &fonts,
+        (128, 128),
+    )
+    .expect("UiRenderer initialization failed");
+
+    let ui_color = [20u8, 80, 230, 255];
+    let mut draw_list = DrawList::default();
+    append_solid_box(
+        &mut draw_list,
+        WidgetId::new(10, 0),
+        RectI::new(60, 60, 12, 12),
+        ui_color,
+        ui_color,
+        RectI::new(0, 0, 128, 128),
+    );
+    let stats = ui_renderer.draw(
+        ctx.device(),
+        ctx.queue(),
+        &target_view,
+        &draw_list,
+        &atlas,
+        None,
+    );
+    assert!(
+        stats.quads_drawn > 0,
+        "UI panel must draw at least one quad"
+    );
+
+    let pixels = readback_rgba8(&ctx, &target_tex, 128, 128);
+    let expected_clear = [
+        (CLEAR_COLOR.r * 255.0).round() as u8,
+        (CLEAR_COLOR.g * 255.0).round() as u8,
+        (CLEAR_COLOR.b * 255.0).round() as u8,
+        255u8,
+    ];
+
+    // Background outside missile rect remains CLEAR_COLOR.
+    for (x, y) in [(4, 4), (120, 120)] {
+        let bg = pixel_at(&pixels, 128, x, y);
+        assert!(
+            bg[0].abs_diff(expected_clear[0]) <= 2
+                && bg[1].abs_diff(expected_clear[1]) <= 2
+                && bg[2].abs_diff(expected_clear[2]) <= 2
+                && bg[3] == 255,
+            "background pixel ({x}, {y}) must match CLEAR_COLOR {expected_clear:?}, got {bg:?}"
+        );
+    }
+
+    // Missile projection outside the smaller UI panel has bright non-clear Fly additive color.
+    for (x, y) in [(55, 55), (73, 73)] {
+        let px = pixel_at(&pixels, 128, x, y);
+        assert!(
+            px[0] >= 170 && px[1] >= 140 && px[2] <= 100 && px[3] == 255,
+            "missile pixel ({x}, {y}) outside UI rect must show golden Fly color, got {px:?}"
+        );
+    }
+
+    // UI panel overwrites the missile pixels beneath it.
+    let ui_px = pixel_at(&pixels, 128, 66, 66);
+    assert!(
+        ui_px[0].abs_diff(ui_color[0]) <= 2
+            && ui_px[1].abs_diff(ui_color[1]) <= 2
+            && ui_px[2].abs_diff(ui_color[2]) <= 2
+            && ui_px[3] == 255,
+        "UI pixel (66, 66) must match UI panel color {ui_color:?}, got {ui_px:?}"
+    );
+
+    // Empty-missile frame with empty scene remains CLEAR_COLOR everywhere.
+    let empty_frame = RenderFrame::default();
+    let empty_inputs = WorldRenderInputs {
+        map_generation: 0,
+        camera: &camera,
+        region_grid: None,
+        render_frame: Some(&empty_frame),
+        vfs: Some(&vfs),
+        sim: &sim,
+        local_pos_mps: Some((500.0, 420.0)),
+        local_attacking: false,
+    };
+    world_renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &empty_inputs, 132);
+
+    let empty_pixels = readback_rgba8(&ctx, &target_tex, 128, 128);
+    for (x, y) in [(4, 4), (55, 55), (64, 64), (73, 73)] {
+        let px = pixel_at(&empty_pixels, 128, x, y);
+        assert!(
+            px[0].abs_diff(expected_clear[0]) <= 2
+                && px[1].abs_diff(expected_clear[1]) <= 2
+                && px[2].abs_diff(expected_clear[2]) <= 2
+                && px[3] == 255,
+            "empty-missile pixel ({x}, {y}) must remain CLEAR_COLOR {expected_clear:?}, got {px:?}"
+        );
+    }
+}
+
+#[test]
+fn headless_missile_spr_and_3e_textures_render_and_missing_falls_back() {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let temp_dir = std::env::temp_dir().join(format!(
+        "jx2_missile_gpu_test_{}_{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(temp_dir.join("spr/missile")).expect("create spr dir");
+    std::fs::create_dir_all(temp_dir.join("effect/missile")).expect("create effect dir");
+
+    std::fs::write(
+        temp_dir.join("spr/missile/cyan.spr"),
+        build_solid_4x4_spr([0, 240, 240]),
+    )
+    .expect("write cyan.spr");
+    std::fs::write(
+        temp_dir.join("spr/missile/magenta.spr"),
+        build_solid_4x4_spr([240, 0, 240]),
+    )
+    .expect("write magenta.spr");
+    std::fs::write(
+        temp_dir.join("effect/missile/bolt.3e"),
+        build_single_billboard_3e(br"\spr\missile\magenta.spr"),
+    )
+    .expect("write bolt.3e");
+
+    let disk_vfs = Arc::new(VirtualFileSystem::new(&temp_dir, FindFileMode::DiskFirst));
+    let sim = WorldSimulation::new(base_client_vfs()).expect("WorldSimulation must initialize");
+
+    let ctx = GraphicsContext::new_headless(192, 128, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let (target_tex, target_view) = create_offscreen_target(&ctx, 192, 128);
+
+    // Camera center is (96, 64) for MPS (500, 420, 0) at zoom 5500 (scale = 1.0).
+    let mut camera = IsometricCamera::new(192, 128);
+    camera.look_at(500, 500, Some(5500));
+
+    let mut frame = RenderFrame::default();
+    // Direct .spr at left (screen x = 48, y = 64)
+    frame.missiles.push(MissileRenderDescriptor {
+        def_id: 1,
+        phase: MissilePhase::Fly,
+        world_mps: (452, 420),
+        height: 0,
+        dir: 0,
+        sfx_raw: br"\spr\missile\cyan.spr".to_vec(),
+    });
+    // .3e referencing magenta.spr at center (screen x = 96, y = 64)
+    frame.missiles.push(MissileRenderDescriptor {
+        def_id: 2,
+        phase: MissilePhase::Fly,
+        world_mps: (500, 420),
+        height: 0,
+        dir: 0,
+        sfx_raw: br"\effect\missile\bolt.3e".to_vec(),
+    });
+    // Missing asset in Collision phase at right (screen x = 144, y = 64)
+    frame.missiles.push(MissileRenderDescriptor {
+        def_id: 3,
+        phase: MissilePhase::Collision,
+        world_mps: (548, 420),
+        height: 0,
+        dir: 0,
+        sfx_raw: br"\effect\missile\missing.3e".to_vec(),
+    });
+
+    let inputs = WorldRenderInputs {
+        map_generation: 0,
+        camera: &camera,
+        region_grid: None,
+        render_frame: Some(&frame),
+        vfs: Some(&disk_vfs),
+        sim: &sim,
+        local_pos_mps: Some((500.0, 420.0)),
+        local_attacking: false,
+    };
+
+    let mut world_renderer = WorldGpuRenderer::new(&ctx, (192, 128));
+    // Render twice to exercise cached texture + missing_textures fast paths as well.
+    world_renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs, 100);
+    world_renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs, 116);
+
+    let pixels = readback_rgba8(&ctx, &target_tex, 192, 128);
+
+    let cyan_px = pixel_at(&pixels, 192, 48, 64);
+    assert!(
+        cyan_px[0] <= 25 && cyan_px[1] >= 220 && cyan_px[2] >= 220 && cyan_px[3] == 255,
+        "direct .spr missile at (48, 64) must render cyan texture, got {cyan_px:?}"
+    );
+
+    let magenta_px = pixel_at(&pixels, 192, 96, 64);
+    assert!(
+        magenta_px[0] >= 220 && magenta_px[1] <= 30 && magenta_px[2] >= 220 && magenta_px[3] == 255,
+        ".3e missile at (96, 64) must render magenta texture from emitter spr_path, got {magenta_px:?}"
+    );
+
+    let collision_px = pixel_at(&pixels, 192, 144, 64);
+    assert!(
+        collision_px[0] >= 180
+            && collision_px[1] >= 60
+            && collision_px[1] <= 140
+            && collision_px[2] <= 80
+            && collision_px[3] == 255,
+        "missing .3e Collision missile at (144, 64) must render red-orange fallback, got {collision_px:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
 }

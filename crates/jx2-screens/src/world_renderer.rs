@@ -4,20 +4,27 @@
 //! `Depth24Plus` depth buffer, and `BladeTrail` without duplicating `ActiveRegionGrid` or
 //! `IsometricCamera` (see `docs/evidence/live-world-render-and-tick-seam.md`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
+use jx2_combat::MissilePhase;
 use jx2_render::{
-    clear_color_target, decode_tga, read_vfs_gbk, sync_region_textures_to_atlas, BladeTrail,
-    BladeTrailConfig, CameraUniform, EntityRenderPipeline, EntityTextureCache, GraphicsContext,
-    SceneItem, SkinnedSceneUniforms, TerrainBatchBuilder, TerrainRenderer, TerrainTextureAtlas,
-    TimeAmbientTable,
+    calculate_isometric_sort_key, clear_color_target, decode_gbk_text, decode_tga, hash_gbk_path,
+    read_vfs_gbk, sync_region_textures_to_atlas, BladeTrail, BladeTrailConfig, BlendMode,
+    CameraUniform, Effect3eFile, EntityRenderPipeline, EntityTextureCache, GraphicsContext,
+    SceneItem, SceneLayer, SceneQueue, SkinnedSceneUniforms, SprFile, SpriteQuad,
+    TerrainBatchBuilder, TerrainRenderer, TerrainTextureAtlas, TimeAmbientTable, WorldMpsCoord,
 };
+use jx2_vfs::VirtualFileSystem;
+use jx2_world::MissileRenderDescriptor;
 
 use crate::host::WorldRenderInputs;
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
 const ISOMETRIC_DEPTH_RANGE: f32 = 50000.0;
 const MAX_TERRAIN_ATLAS_DIM: u32 = 8192;
+const MIN_MISSILE_SPRITE_DIM_PX: f32 = 24.0;
+// Offset above 32-bit entity dw_ids so additive missiles sort after entities at equal depth.
+const MISSILE_ENTITY_ID_BASE: u64 = 1 << 40;
 
 fn create_depth_target(
     device: &wgpu::Device,
@@ -55,6 +62,8 @@ pub struct WorldGpuRenderer {
     blade_trail: BladeTrail,
     uploaded_map_generation: u64,
     missing_textures: HashSet<u32>,
+    missile_tex_dims: HashMap<u32, (f32, f32)>,
+    missile_3e_spr_hashes: HashMap<u32, u32>,
 }
 
 impl WorldGpuRenderer {
@@ -92,6 +101,8 @@ impl WorldGpuRenderer {
             blade_trail,
             uploaded_map_generation: 0,
             missing_textures: HashSet::new(),
+            missile_tex_dims: HashMap::new(),
+            missile_3e_spr_hashes: HashMap::new(),
         }
     }
 
@@ -226,6 +237,17 @@ impl WorldGpuRenderer {
                 diffuse_color: [0.65, 0.65, 0.65, 1.0],
             };
 
+            let merged_scene_storage;
+            let scene_to_render = if frame.missiles.is_empty() {
+                &frame.scene
+            } else {
+                let mut merged = frame.scene.clone();
+                self.append_missile_sprites(ctx, inputs, &frame.missiles, &mut merged);
+                merged.sort();
+                merged_scene_storage = merged;
+                &merged_scene_storage
+            };
+
             self.entity_pipeline.render_scene_queue(
                 ctx.device(),
                 ctx.queue(),
@@ -234,9 +256,219 @@ impl WorldGpuRenderer {
                 self.viewport,
                 &scene_uniforms,
                 &self.tex_cache,
-                &frame.scene,
+                scene_to_render,
                 &trail_verts,
             );
         }
+    }
+
+    fn append_missile_sprites(
+        &mut self,
+        ctx: &GraphicsContext,
+        inputs: &WorldRenderInputs<'_>,
+        missiles: &[MissileRenderDescriptor],
+        scene: &mut SceneQueue,
+    ) {
+        let zoom_scale = inputs.camera.zoom_scale().max(0.01);
+        for missile in missiles {
+            let Some(fallback_color) = missile_phase_fallback_color(missile.phase) else {
+                continue;
+            };
+            let resolved = inputs
+                .vfs
+                .and_then(|vfs| self.resolve_missile_texture(ctx, vfs, &missile.sfx_raw));
+            let ((sprite_w, sprite_h), color, texture_id) = match resolved {
+                Some((tex_hash, dims)) => (dims, [1.0, 1.0, 1.0, 1.0], u64::from(tex_hash)),
+                None => ((0.0, 0.0), fallback_color, 0),
+            };
+
+            let screen = inputs.camera.world_to_screen(WorldMpsCoord::new(
+                missile.world_mps.0,
+                missile.world_mps.1,
+                missile.height,
+            ));
+            let w = sprite_w.max(MIN_MISSILE_SPRITE_DIM_PX) * zoom_scale;
+            let h = sprite_h.max(MIN_MISSILE_SPRITE_DIM_PX) * zoom_scale;
+            let half_w = w * 0.5;
+            let half_h = h * 0.5;
+
+            let quad = SpriteQuad {
+                x0: screen.x - half_w,
+                y0: screen.y - half_h,
+                x1: screen.x + half_w,
+                y1: screen.y + half_h,
+                u0: 0.0,
+                v0: 0.0,
+                u1: 1.0,
+                v1: 1.0,
+                color,
+            };
+            let sort_key = calculate_isometric_sort_key(
+                f64::from(missile.world_mps.1),
+                f64::from(missile.height),
+            );
+            scene.push_sprite(
+                SceneLayer::WorldEntity,
+                sort_key,
+                MISSILE_ENTITY_ID_BASE | u64::from(missile.def_id),
+                quad,
+                BlendMode::Additive,
+                texture_id,
+            );
+        }
+    }
+
+    fn resolve_missile_texture(
+        &mut self,
+        ctx: &GraphicsContext,
+        vfs: &VirtualFileSystem,
+        sfx_raw: &[u8],
+    ) -> Option<(u32, (f32, f32))> {
+        if sfx_raw.is_empty() {
+            return None;
+        }
+
+        if raw_ends_with_ascii_ci(sfx_raw, b".spr") {
+            let tex_hash = jx2_vfs::hash_bytes(sfx_raw);
+            if tex_hash == 0 {
+                return None;
+            }
+            if self.tex_cache.get_view(tex_hash).is_some() {
+                let dims = self
+                    .missile_tex_dims
+                    .get(&tex_hash)
+                    .copied()
+                    .unwrap_or((0.0, 0.0));
+                return Some((tex_hash, dims));
+            }
+            if self.missing_textures.contains(&tex_hash) {
+                return None;
+            }
+            let uploaded = read_raw_vfs_bytes(vfs, sfx_raw, tex_hash)
+                .and_then(|bytes| self.upload_spr_frame0(ctx, tex_hash, &bytes));
+            if let Some(dims) = uploaded {
+                return Some((tex_hash, dims));
+            }
+            self.missing_textures.insert(tex_hash);
+            return None;
+        }
+
+        if raw_ends_with_ascii_ci(sfx_raw, b".3e") {
+            let raw_hash = jx2_vfs::hash_bytes(sfx_raw);
+            if let Some(&tex_hash) = self.missile_3e_spr_hashes.get(&raw_hash) {
+                if tex_hash != 0 && self.tex_cache.get_view(tex_hash).is_some() {
+                    let dims = self
+                        .missile_tex_dims
+                        .get(&tex_hash)
+                        .copied()
+                        .unwrap_or((0.0, 0.0));
+                    return Some((tex_hash, dims));
+                }
+            }
+            if self.missing_textures.contains(&raw_hash) {
+                return None;
+            }
+
+            let spr_path = read_raw_vfs_bytes(vfs, sfx_raw, raw_hash)
+                .and_then(|bytes| Effect3eFile::parse(&bytes).ok())
+                .and_then(|effect| {
+                    effect
+                        .emitters
+                        .into_iter()
+                        .find_map(|emitter| emitter.spr_path.filter(|p| !p.is_empty()))
+                });
+            let Some(spr_path) = spr_path else {
+                self.missing_textures.insert(raw_hash);
+                return None;
+            };
+
+            let tex_hash = hash_gbk_path(&spr_path);
+            if tex_hash == 0 {
+                self.missing_textures.insert(raw_hash);
+                return None;
+            }
+            if self.tex_cache.get_view(tex_hash).is_some() {
+                self.missile_3e_spr_hashes.insert(raw_hash, tex_hash);
+                let dims = self
+                    .missile_tex_dims
+                    .get(&tex_hash)
+                    .copied()
+                    .unwrap_or((0.0, 0.0));
+                return Some((tex_hash, dims));
+            }
+            if self.missing_textures.contains(&tex_hash) {
+                self.missing_textures.insert(raw_hash);
+                return None;
+            }
+
+            let uploaded = read_vfs_gbk(vfs, &spr_path)
+                .ok()
+                .and_then(|bytes| self.upload_spr_frame0(ctx, tex_hash, &bytes));
+            if let Some(dims) = uploaded {
+                self.missile_3e_spr_hashes.insert(raw_hash, tex_hash);
+                return Some((tex_hash, dims));
+            }
+            self.missing_textures.insert(tex_hash);
+            self.missing_textures.insert(raw_hash);
+            return None;
+        }
+
+        self.missing_textures.insert(jx2_vfs::hash_bytes(sfx_raw));
+        None
+    }
+
+    fn upload_spr_frame0(
+        &mut self,
+        ctx: &GraphicsContext,
+        tex_hash: u32,
+        spr_bytes: &[u8],
+    ) -> Option<(f32, f32)> {
+        let spr = SprFile::parse(spr_bytes).ok()?;
+        let frame0 = spr.decode_frame(0).ok()?;
+        if frame0.width == 0 || frame0.height == 0 || frame0.rgba.is_empty() {
+            return None;
+        }
+        self.tex_cache.upload_rgba8(
+            ctx.device(),
+            ctx.queue(),
+            tex_hash,
+            u32::from(frame0.width),
+            u32::from(frame0.height),
+            &frame0.rgba,
+        );
+        let dims = (f32::from(frame0.width), f32::from(frame0.height));
+        self.missile_tex_dims.insert(tex_hash, dims);
+        Some(dims)
+    }
+}
+
+#[inline]
+fn raw_ends_with_ascii_ci(raw: &[u8], suffix: &[u8]) -> bool {
+    raw.len() >= suffix.len() && raw[raw.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+}
+
+fn read_raw_vfs_bytes(vfs: &VirtualFileSystem, raw: &[u8], direct_hash: u32) -> Option<Vec<u8>> {
+    if let Ok(bytes) = vfs.read_file_by_hash(direct_hash) {
+        return Some(bytes);
+    }
+    if !raw.starts_with(b"\\") && !raw.starts_with(b"/") {
+        let mut prefixed = Vec::with_capacity(raw.len() + 1);
+        prefixed.push(b'\\');
+        prefixed.extend_from_slice(raw);
+        if let Ok(bytes) = vfs.read_file_by_hash(jx2_vfs::hash_bytes(&prefixed)) {
+            return Some(bytes);
+        }
+    }
+    let decoded = decode_gbk_text(raw);
+    read_vfs_gbk(vfs, &decoded).ok()
+}
+
+#[inline]
+fn missile_phase_fallback_color(phase: MissilePhase) -> Option<[f32; 4]> {
+    match phase {
+        MissilePhase::Wait => None,
+        MissilePhase::Fly => Some([1.0, 0.85, 0.25, 0.9]),
+        MissilePhase::Collision => Some([1.0, 0.35, 0.15, 0.95]),
+        MissilePhase::Vanish => Some([0.7, 0.9, 1.0, 0.6]),
     }
 }
