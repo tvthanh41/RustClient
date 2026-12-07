@@ -42,6 +42,8 @@ pub(crate) const SCRIPT_ROLE_BODY_0: &str = "RoleBody0()";
 pub(crate) const SCRIPT_ROLE_BODY_1: &str = "RoleBody1()";
 pub(crate) const SCRIPT_ROLE_BODY_2: &str = "RoleBody2()";
 pub(crate) const SCRIPT_ROLE_BODY_3: &str = "RoleBody3()";
+pub(crate) const SCRIPT_ROLE_TURN_LEFT: &str = "RoleTurnLeft()";
+pub(crate) const SCRIPT_ROLE_TURN_RIGHT: &str = "RoleTurnRight()";
 
 const ROW_OFFSET_X: i32 = 16;
 const ROW_OFFSET_Y: i32 = 44;
@@ -254,6 +256,11 @@ impl RoleSelectScreen {
 
     pub fn selected_name(&self) -> Option<&str> {
         self.selected_name.as_deref()
+    }
+
+    pub fn selected_role(&self) -> Option<&BishopRoleEntry> {
+        let name = self.selected_name.as_deref()?;
+        self.roles.iter().find(|r| r.name_str() == Some(name))
     }
 
     pub fn is_pending_enter(&self) -> bool {
@@ -521,9 +528,7 @@ impl RoleSelectScreen {
             }
         }
         let selected_pending_delete = self
-            .selected_name
-            .as_deref()
-            .and_then(|name| self.roles.iter().find(|r| r.name_str() == Some(name)))
+            .selected_role()
             .is_some_and(BishopRoleEntry::is_pending_delete);
         if let Some(id) = screen.tree.find("SelDeleteRoleTip") {
             if let Some(widget) = screen.tree.widget_mut(id) {
@@ -821,6 +826,18 @@ pub(crate) fn bind_legacy_role_select_widgets(screen: &mut OpenScreen) {
     );
     bind_legacy_widget(screen, "Del", WndClass::WndButton, Some(SCRIPT_ROLE_DELETE));
     bind_legacy_widget(screen, "Transfer", WndClass::WndButton, None);
+    bind_legacy_widget(
+        screen,
+        "btnTurnLeft",
+        WndClass::WndButton,
+        Some(SCRIPT_ROLE_TURN_LEFT),
+    );
+    bind_legacy_widget(
+        screen,
+        "btnTurnRight",
+        WndClass::WndButton,
+        Some(SCRIPT_ROLE_TURN_RIGHT),
+    );
     for hidden_name in ["ImgHover", "ImgSelected", "PicFrame", "SelDeleteRoleTip"] {
         hide_legacy_widget(screen, hidden_name);
     }
@@ -853,6 +870,8 @@ pub(crate) fn bind_legacy_create_role_widgets(screen: &mut OpenScreen) {
         ("ManStrong", SCRIPT_ROLE_BODY_1),
         ("WomanSexy", SCRIPT_ROLE_BODY_2),
         ("WomanAmoretto", SCRIPT_ROLE_BODY_3),
+        ("btnTurnLeft", SCRIPT_ROLE_TURN_LEFT),
+        ("btnTurnRight", SCRIPT_ROLE_TURN_RIGHT),
     ] {
         bind_legacy_widget(screen, name, WndClass::WndButton, Some(script));
     }

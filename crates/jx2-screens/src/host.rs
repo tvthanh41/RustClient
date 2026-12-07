@@ -44,6 +44,9 @@ use crate::options::{
     SCRIPT_OPT_CANCEL, SCRIPT_OPT_MODE_BORDERLESS, SCRIPT_OPT_MODE_WINDOWED, SCRIPT_OPT_VOL_DEC,
     SCRIPT_OPT_VOL_INC,
 };
+use crate::role_preview::{
+    RolePreviewState, RolePreviewTarget, DEFAULT_PREVIEW_TURN_STEP_RAD, DEFAULT_PREVIEW_YAW_RAD,
+};
 use crate::role_select::{
     bind_legacy_create_role_widgets, bind_legacy_role_select_widgets, create_role_layout,
     has_legacy_sprite, is_create_role_hash, is_role_select_hash, panel_clip_rect,
@@ -52,7 +55,7 @@ use crate::role_select::{
     SCRIPT_ROLE_BODY_1, SCRIPT_ROLE_BODY_2, SCRIPT_ROLE_BODY_3, SCRIPT_ROLE_CREATE_BACK,
     SCRIPT_ROLE_CREATE_OPEN, SCRIPT_ROLE_CREATE_SUBMIT, SCRIPT_ROLE_DELETE, SCRIPT_ROLE_ENTER,
     SCRIPT_ROLE_SCROLL_DOWN, SCRIPT_ROLE_SCROLL_UP, SCRIPT_ROLE_SELECT_CANCEL, SCRIPT_ROLE_SLOT_0,
-    SCRIPT_ROLE_SLOT_1, SCRIPT_ROLE_SLOT_2,
+    SCRIPT_ROLE_SLOT_1, SCRIPT_ROLE_SLOT_2, SCRIPT_ROLE_TURN_LEFT, SCRIPT_ROLE_TURN_RIGHT,
 };
 use crate::script_bridge::{
     classify_open_target, classify_switch_target, init_world_shortcuts, key_event_to_shortcut,
@@ -88,6 +91,7 @@ use jx2_ui::layout::RawValue;
 use jx2_ui::render::{
     append_solid_box, collect_sprite_keys, PakSpriteSource, SpriteError, SpriteKey,
 };
+use jx2_ui::tree::WidgetState;
 use jx2_ui::widgets::{MemoryClipboard, TextMetrics};
 use jx2_ui::{
     bind_legacy_f3_widgets, bind_legacy_f4_lock_op_widgets, bind_legacy_f4_sort_prompt,
@@ -844,6 +848,7 @@ fn sync_legacy_f5_route_layout(
 struct LoginState {
     screen: LoginScreen,
     role_select: RoleSelectScreen,
+    role_preview: RolePreviewState,
     bishop: BishopSession,
     connect_info: ConnectInfoModal,
     active_login_bg: String,
@@ -1216,6 +1221,7 @@ fn open_connect_info(shell: &mut DawnUiShell, login: &mut LoginState) -> Option<
         }
     }
     sync_login_background(shell, Some(&mut login.active_login_bg));
+    sync_role_preview_target(shell, login);
     Some(LEGACY_CONNECT_INFO_HASH)
 }
 
@@ -1323,6 +1329,7 @@ fn restore_connect_return_target(
         }
     }
     sync_login_background(shell, Some(&mut login.active_login_bg));
+    sync_role_preview_target(shell, login);
     opened
 }
 
@@ -1418,6 +1425,138 @@ fn is_screen_widget_visible(screen: &OpenScreen, name: &str) -> bool {
         .is_some_and(|w| !w.flags.contains(WidgetFlags::HIDDEN))
 }
 
+const ROLE_PREVIEW_CLICK_TURN_RAD: f32 = 0.15;
+const LEGACY_PREVIEW_BASE_WIDTH: f32 = 256.0;
+const LEGACY_PREVIEW_BASE_HEIGHT: f32 = 384.0;
+const LEGACY_BASE_VIEWPORT_W: f32 = 800.0;
+const LEGACY_BASE_VIEWPORT_H: f32 = 600.0;
+const LEGACY_DEFAULT_MODEL_POS_X: f32 = 365.0;
+const LEGACY_DEFAULT_MODEL_POS_Y: f32 = 240.0;
+
+fn is_screen_root_hidden(screen: &OpenScreen) -> bool {
+    screen
+        .tree
+        .widget(screen.root)
+        .is_some_and(|w| w.flags.contains(WidgetFlags::HIDDEN))
+}
+
+fn is_widget_pressed(screen: &OpenScreen, name: &str) -> bool {
+    screen
+        .tree
+        .find(name)
+        .and_then(|id| screen.tree.widget(id))
+        .is_some_and(|w| {
+            !w.is_hidden()
+                && !w.flags.contains(WidgetFlags::DISABLED)
+                && w.state == WidgetState::Pressed
+        })
+}
+
+fn active_preview_screen(shell: &DawnUiShell) -> Option<(&OpenScreen, bool)> {
+    let blocked = shell.screens().iter().any(|s| {
+        s.hash == LEGACY_CONNECT_INFO_HASH
+            || ((is_realm_select_hash(s.hash) || is_login_hash(s.hash))
+                && !is_screen_root_hidden(s))
+    });
+    if blocked {
+        return None;
+    }
+    if let Some(screen) = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| is_create_role_hash(s.hash) && !is_screen_root_hidden(s))
+    {
+        return Some((screen, true));
+    }
+    if let Some(screen) = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| is_role_select_hash(s.hash) && !is_screen_root_hidden(s))
+    {
+        return Some((screen, false));
+    }
+    None
+}
+
+fn sync_role_preview_target(shell: &DawnUiShell, login: &mut LoginState) {
+    let next_target = match active_preview_screen(shell) {
+        Some((_, true)) => Some(RolePreviewTarget::CreateRole {
+            body_type: login.role_select.body_type(),
+        }),
+        Some((_, false)) => {
+            login
+                .role_select
+                .selected_role()
+                .map(|role| RolePreviewTarget::RoleSelect {
+                    body_type: role.body_type(),
+                    head_res_id: role.head_res_id(),
+                    body_res_id: role.body_res_id(),
+                    leg_res_id: role.leg_res_id(),
+                    coat_head_res_id: role.coat_head_res_id(),
+                    coat_body_res_id: role.coat_body_res_id(),
+                    coat_leg_res_id: role.coat_leg_res_id(),
+                    show_coat: true,
+                })
+        }
+        None => None,
+    };
+    if login.role_preview.target != next_target {
+        login.role_preview.target = next_target;
+        login.role_preview.yaw_rad = DEFAULT_PREVIEW_YAW_RAD;
+        login.role_preview.anim_time_s = 0.0;
+    }
+}
+
+fn compute_role_preview_viewport(screen: &OpenScreen, viewport: (i32, i32)) -> [f32; 4] {
+    let vw = viewport.0.max(1) as f32;
+    let vh = viewport.1.max(1) as f32;
+    let scale = (vh / LEGACY_BASE_VIEWPORT_H).clamp(0.5, 2.5);
+    let default_w = LEGACY_PREVIEW_BASE_WIDTH * scale;
+    let default_h = LEGACY_PREVIEW_BASE_HEIGHT * scale;
+
+    if let Some(widget) = screen
+        .tree
+        .find("ModelPos")
+        .and_then(|id| screen.tree.widget(id))
+    {
+        // Legacy `[ModelPos]` has no `._Parent` and stores screen-space coordinates directly;
+        // reparenting top-level sections under `SelRole` (`Top=166`) offsets `absolute.y`.
+        // See `docs/evidence/role-select-wire-and-3d-preview.md` §4 & Addendum §4.
+        let rect = if widget.props.get_text("._Parent").is_some() {
+            widget.absolute
+        } else {
+            widget.local
+        };
+        if rect.width > 0 && rect.height > 0 {
+            return [
+                rect.x as f32,
+                rect.y as f32,
+                rect.width as f32,
+                rect.height as f32,
+            ];
+        }
+        let cx = rect.x as f32;
+        let cy = rect.y as f32;
+        return [
+            cx - default_w * 0.5,
+            cy - default_h * 0.5,
+            default_w,
+            default_h,
+        ];
+    }
+
+    let cx = vw * (LEGACY_DEFAULT_MODEL_POS_X / LEGACY_BASE_VIEWPORT_W);
+    let cy = vh * (LEGACY_DEFAULT_MODEL_POS_Y / LEGACY_BASE_VIEWPORT_H);
+    [
+        cx - default_w * 0.5,
+        cy - default_h * 0.5,
+        default_w,
+        default_h,
+    ]
+}
+
 fn handle_connect_info_cancel(
     shell: &mut DawnUiShell,
     login: &mut LoginState,
@@ -1483,6 +1622,7 @@ fn handle_realm_confirm(
         login.screen.prefill_and_focus(screen, now_ms);
     }
     sync_login_background(shell, Some(&mut login.active_login_bg));
+    sync_role_preview_target(shell, login);
     (closed, opened)
 }
 
@@ -1559,6 +1699,7 @@ fn return_to_login_on_disconnect(
         login.screen.prefill_and_focus(screen, now_ms);
     }
     sync_login_background(shell, Some(&mut login.active_login_bg));
+    sync_role_preview_target(shell, login);
     if let Some(audio) = audio {
         audio.enter_title_screen();
     }
@@ -1718,6 +1859,7 @@ impl ScreenHost {
         host.login = Some(LoginState {
             screen: login_screen,
             role_select: RoleSelectScreen::new(),
+            role_preview: RolePreviewState::new(),
             bishop,
             connect_info: ConnectInfoModal::default(),
             active_login_bg: "Login5".to_string(),
@@ -1756,6 +1898,7 @@ impl ScreenHost {
         host.login = Some(LoginState {
             screen: login_screen,
             role_select: RoleSelectScreen::new(),
+            role_preview: RolePreviewState::new(),
             bishop,
             connect_info: ConnectInfoModal::new(info_strings),
             active_login_bg: "Login5".to_string(),
@@ -1902,6 +2045,7 @@ impl ScreenHost {
                 }
             }
             sync_login_background(&mut self.shell, Some(&mut login.active_login_bg));
+            sync_role_preview_target(&self.shell, login);
         }
         if let Some(audio) = self.audio.as_mut() {
             audio.enter_title_screen();
@@ -1951,6 +2095,7 @@ impl ScreenHost {
             login.screen.sync_realm_select_widgets(screen);
         }
         sync_login_background(&mut self.shell, Some(&mut login.active_login_bg));
+        sync_role_preview_target(&self.shell, login);
         (closed, opened)
     }
 
@@ -3323,6 +3468,7 @@ impl ScreenHost {
                 let mut role_slot: Option<usize> = None;
                 let mut role_scroll: isize = 0;
                 let mut role_body: Option<usize> = None;
+                let mut role_turn_steps: i32 = 0;
                 let mut role_select_cancel = false;
                 let mut connect_info_confirm = false;
                 let mut connect_info_cancel = false;
@@ -3371,6 +3517,12 @@ impl ScreenHost {
                         UiAction::RunScript(s) if s == SCRIPT_ROLE_BODY_1 => role_body = Some(1),
                         UiAction::RunScript(s) if s == SCRIPT_ROLE_BODY_2 => role_body = Some(2),
                         UiAction::RunScript(s) if s == SCRIPT_ROLE_BODY_3 => role_body = Some(3),
+                        UiAction::RunScript(s) if s == SCRIPT_ROLE_TURN_LEFT => {
+                            role_turn_steps += 1;
+                        }
+                        UiAction::RunScript(s) if s == SCRIPT_ROLE_TURN_RIGHT => {
+                            role_turn_steps -= 1;
+                        }
                         UiAction::RunScript(s) if s == SCRIPT_CONNECT_INFO_CONFIRM => {
                             connect_info_confirm = true;
                         }
@@ -3418,6 +3570,8 @@ impl ScreenHost {
                             | SCRIPT_ROLE_BODY_1
                             | SCRIPT_ROLE_BODY_2
                             | SCRIPT_ROLE_BODY_3
+                            | SCRIPT_ROLE_TURN_LEFT
+                            | SCRIPT_ROLE_TURN_RIGHT
                             | SCRIPT_CONNECT_INFO_CONFIRM
                             | SCRIPT_CONNECT_INFO_CANCEL
                     )
@@ -3872,6 +4026,21 @@ impl ScreenHost {
                     {
                         login.role_select.sync_widgets(screen);
                     }
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+
+                sync_role_preview_target(&self.shell, login);
+                if role_turn_steps > 0 {
+                    login
+                        .role_preview
+                        .turn_left(ROLE_PREVIEW_CLICK_TURN_RAD * (role_turn_steps as f32));
+                    result.consumed = true;
+                    result.redraw = true;
+                } else if role_turn_steps < 0 {
+                    login
+                        .role_preview
+                        .turn_right(ROLE_PREVIEW_CLICK_TURN_RAD * ((-role_turn_steps) as f32));
                     result.consumed = true;
                     result.redraw = true;
                 }
@@ -8326,6 +8495,25 @@ impl ScreenHost {
             }
         }
 
+        if self.world.is_none() {
+            if let Some(login) = self.login.as_mut() {
+                sync_role_preview_target(&self.shell, login);
+                if login.role_preview.target.is_some() {
+                    login
+                        .role_preview
+                        .advance((audio_fallback_dt_ms as f32) / 1000.0);
+                    if let Some((screen, _)) = active_preview_screen(&self.shell) {
+                        if is_widget_pressed(screen, "btnTurnLeft") {
+                            login.role_preview.turn_left(DEFAULT_PREVIEW_TURN_STEP_RAD);
+                        }
+                        if is_widget_pressed(screen, "btnTurnRight") {
+                            login.role_preview.turn_right(DEFAULT_PREVIEW_TURN_STEP_RAD);
+                        }
+                    }
+                }
+            }
+        }
+
         let trade_connected = self.game_transport.is_connected();
         let active_vfs = self.active_world_vfs().cloned();
         if let Some(world) = self.world.as_mut() {
@@ -8991,6 +9179,52 @@ impl ScreenHost {
                     self.draw_common_screen_overlay(screen, part, viewport);
                 })
         }
+    }
+
+    #[must_use]
+    pub fn role_preview_inputs(&self) -> Option<(&RolePreviewState, &VirtualFileSystem, [f32; 4])> {
+        if self.world.is_some() {
+            return None;
+        }
+        let login = self.login.as_ref()?;
+        let vfs = self.active_world_vfs()?.as_ref();
+        let (screen, is_create) = active_preview_screen(&self.shell)?;
+        if !is_create && login.role_select.selected_role().is_none() {
+            return None;
+        }
+        login.role_preview.target.as_ref()?;
+        let viewport_rect = compute_role_preview_viewport(screen, self.shell.viewport());
+        Some((&login.role_preview, vfs, viewport_rect))
+    }
+
+    pub fn draw_login_layers(
+        &self,
+        now_ms: u32,
+        metrics: &dyn TextMetrics,
+    ) -> (DrawList, DrawList) {
+        let mut bg = DrawList::default();
+        let viewport = self.shell.viewport();
+        let fg = self
+            .shell
+            .draw_list_with_overlays(now_ms, metrics, |screen, part| {
+                if let Some(login) = self.login.as_ref() {
+                    if is_role_select_hash(screen.hash) {
+                        login.role_select.draw_overlay(screen, part, viewport);
+                    } else if is_create_role_hash(screen.hash) {
+                        login
+                            .role_select
+                            .draw_create_overlay(screen, part, viewport);
+                    } else {
+                        self.draw_common_screen_overlay(screen, part, viewport);
+                    }
+                } else {
+                    self.draw_common_screen_overlay(screen, part, viewport);
+                }
+                if screen.hash == LEGACY_LOGIN_BG_HASH {
+                    bg.extend(std::mem::take(part));
+                }
+            });
+        (bg, fg)
     }
 
     pub fn collect_active_sprite_keys(&self, draw_list: &DrawList) -> Vec<SpriteKey> {

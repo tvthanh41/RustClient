@@ -1,6 +1,6 @@
 # TASK-22-11C: Wire `ScreenHost` bg/fg `DrawList` split, `btnTurnLeft`/`btnTurnRight`, and `main.rs` 3-layer 3D preview compositing
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Severity:** `CRITICAL`
 - **Complexity:** `[Complexity: High]`
 - **Origin:** Planned (FEAT-22, Live Audit Track 3 `T3-03`)
@@ -50,11 +50,11 @@ Expect: all tests pass, 0 failed.
 - `C2S 0x22` Delete Role (owned by `TASK-22-13`)
 
 ## Done when
-- [ ] `ScreenHost::draw_login_layers` & `role_preview_inputs` feed `main.rs` 3-layer compositing (`bg -> 3D -> fg`), and `btnTurnLeft`/`btnTurnRight` rotate the model
-- [ ] 3-layer composite & turn-button tests pass in `role_preview_tests` (production caller: `main.rs` `WindowEvent::RedrawRequested` -> `RolePreviewRenderer::render_to_view`)
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --lib --test role_preview_tests --test role_select_data_tests --test world_gpu_composite_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --bin jx2-client --test role_preview_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
-- [ ] No field/state is written but never read
+- [x] `ScreenHost::draw_login_layers` & `role_preview_inputs` feed `main.rs` 3-layer compositing (`bg -> 3D -> fg`), and `btnTurnLeft`/`btnTurnRight` rotate the model
+- [x] 3-layer composite & turn-button tests pass in `role_preview_tests` (production caller: `main.rs` `WindowEvent::RedrawRequested` -> `RolePreviewRenderer::render_to_view`)
+- [x] Scoped tests pass: `cargo test -p jx2-screens --lib --test role_preview_tests --test role_select_data_tests --test world_gpu_composite_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --bin jx2-client --test role_preview_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
+- [x] No field/state is written but never read
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-07: Completed and approved (ScreenHost bg/fg draw_login_layers split, btnTurnLeft/btnTurnRight click+hold rotation, main.rs 3-pass bg->3D->fg compositing; scoped tests/clippy/fmt green).

@@ -17,6 +17,7 @@ use jx2_screens::host::{
 };
 use jx2_screens::install_root::{load_login_catalog, InstallRoot};
 use jx2_screens::options::LiveSettingsSink;
+use jx2_screens::role_preview::RolePreviewRenderer;
 use jx2_screens::WorldGpuRenderer;
 use jx2_text::font::FontSet;
 use jx2_ui::render::{
@@ -45,11 +46,17 @@ struct ActiveWindow {
     fonts: FontSet,
     renderer: UiRenderer,
     world_renderer: Option<WorldGpuRenderer>,
+    role_preview_renderer: Option<RolePreviewRenderer>,
     host: ScreenHost,
     sprite_source: Option<SharedPakSource>,
     active_sprite_keys: Vec<SpriteKey>,
     started_at: Instant,
     surface_size: (u32, u32),
+}
+
+enum FrameDrawLists {
+    Single(DrawList),
+    LoginPreview { bg: DrawList, fg: DrawList },
 }
 
 struct ScreenApp {
@@ -172,6 +179,7 @@ impl ScreenApp {
             fonts,
             renderer,
             world_renderer,
+            role_preview_renderer: None,
             host,
             sprite_source,
             active_sprite_keys: Vec::new(),
@@ -238,11 +246,16 @@ impl ScreenApp {
 }
 
 impl ActiveWindow {
-    fn sync_sprite_atlas(&mut self, draw_list: &DrawList) -> Result<(), String> {
+    fn sync_sprite_atlas(&mut self, draw_lists: &[&DrawList]) -> Result<(), String> {
         let Some(source) = self.sprite_source.as_ref() else {
             return Ok(());
         };
-        let keys = self.host.collect_active_sprite_keys(draw_list);
+        let mut keys = Vec::new();
+        for draw_list in draw_lists {
+            keys.extend(self.host.collect_active_sprite_keys(draw_list));
+        }
+        keys.sort_unstable();
+        keys.dedup();
         if keys == self.active_sprite_keys {
             return Ok(());
         }
@@ -342,6 +355,13 @@ impl ApplicationHandler for ScreenApp {
                 if let Some(world_renderer) = active.world_renderer.as_mut() {
                     world_renderer.resize(active.context.device(), new_size.width, new_size.height);
                 }
+                if let Some(role_preview_renderer) = active.role_preview_renderer.as_mut() {
+                    role_preview_renderer.resize(
+                        active.context.device(),
+                        new_size.width,
+                        new_size.height,
+                    );
+                }
                 let now_ms = elapsed_ms(active.started_at);
                 let metrics = FontMetrics::new(&active.fonts);
                 let _ = active.host.handle_window_event(&event, now_ms, &metrics);
@@ -364,12 +384,26 @@ impl ApplicationHandler for ScreenApp {
                     }
                 }
                 let metrics = FontMetrics::new(&active.fonts);
-                let draw_list = active.host.draw_list(now_ms, &metrics);
-                if let Err(err) = active.sync_sprite_atlas(&draw_list) {
-                    self.fatal_error = Some(err.into());
-                    event_loop.exit();
-                    return;
-                }
+                let is_world =
+                    active.world_renderer.is_some() && active.host.world_render_inputs().is_some();
+                let is_role_preview = !is_world && active.host.role_preview_inputs().is_some();
+                let frame_lists = if is_role_preview {
+                    let (bg, fg) = active.host.draw_login_layers(now_ms, &metrics);
+                    if let Err(err) = active.sync_sprite_atlas(&[&bg, &fg]) {
+                        self.fatal_error = Some(err.into());
+                        event_loop.exit();
+                        return;
+                    }
+                    FrameDrawLists::LoginPreview { bg, fg }
+                } else {
+                    let draw_list = active.host.draw_list(now_ms, &metrics);
+                    if let Err(err) = active.sync_sprite_atlas(&[&draw_list]) {
+                        self.fatal_error = Some(err.into());
+                        event_loop.exit();
+                        return;
+                    }
+                    FrameDrawLists::Single(draw_list)
+                };
 
                 let Some(surface) = active.context.surface.as_ref() else {
                     return;
@@ -380,37 +414,86 @@ impl ApplicationHandler for ScreenApp {
                         let view = frame
                             .texture
                             .create_view(&wgpu::TextureViewDescriptor::default());
-                        if let (Some(world_renderer), Some(inputs)) = (
-                            active.world_renderer.as_mut(),
-                            active.host.world_render_inputs(),
-                        ) {
-                            world_renderer.render_world(
-                                &active.context,
-                                &view,
-                                CLEAR_COLOR,
-                                &inputs,
-                                now_ms,
-                            );
-                            let _ = active.renderer.draw(
-                                active.context.device(),
-                                active.context.queue(),
-                                &view,
-                                &draw_list,
-                                &active.atlas,
-                                None,
-                            );
-                        } else {
-                            if let Some(world_renderer) = active.world_renderer.as_mut() {
-                                world_renderer.clear_map_cache();
+                        match frame_lists {
+                            FrameDrawLists::LoginPreview { bg, fg } => {
+                                if let Some(world_renderer) = active.world_renderer.as_mut() {
+                                    world_renderer.clear_map_cache();
+                                }
+                                let _ = active.renderer.draw(
+                                    active.context.device(),
+                                    active.context.queue(),
+                                    &view,
+                                    &bg,
+                                    &active.atlas,
+                                    Some(CLEAR_COLOR),
+                                );
+                                if let Some((preview_state, vfs, viewport_rect)) =
+                                    active.host.role_preview_inputs()
+                                {
+                                    let preview_renderer =
+                                        active.role_preview_renderer.get_or_insert_with(|| {
+                                            RolePreviewRenderer::new(
+                                                active.context.device(),
+                                                active.context.queue(),
+                                                active.context.texture_format,
+                                                active.surface_size,
+                                                vfs,
+                                            )
+                                        });
+                                    preview_renderer.render_to_view(
+                                        active.context.device(),
+                                        active.context.queue(),
+                                        &view,
+                                        active.surface_size,
+                                        viewport_rect,
+                                        None,
+                                        vfs,
+                                        preview_state,
+                                    );
+                                }
+                                let _ = active.renderer.draw(
+                                    active.context.device(),
+                                    active.context.queue(),
+                                    &view,
+                                    &fg,
+                                    &active.atlas,
+                                    None,
+                                );
                             }
-                            let _ = active.renderer.draw(
-                                active.context.device(),
-                                active.context.queue(),
-                                &view,
-                                &draw_list,
-                                &active.atlas,
-                                Some(CLEAR_COLOR),
-                            );
+                            FrameDrawLists::Single(draw_list) => {
+                                if let (Some(world_renderer), Some(inputs)) = (
+                                    active.world_renderer.as_mut(),
+                                    active.host.world_render_inputs(),
+                                ) {
+                                    world_renderer.render_world(
+                                        &active.context,
+                                        &view,
+                                        CLEAR_COLOR,
+                                        &inputs,
+                                        now_ms,
+                                    );
+                                    let _ = active.renderer.draw(
+                                        active.context.device(),
+                                        active.context.queue(),
+                                        &view,
+                                        &draw_list,
+                                        &active.atlas,
+                                        None,
+                                    );
+                                } else {
+                                    if let Some(world_renderer) = active.world_renderer.as_mut() {
+                                        world_renderer.clear_map_cache();
+                                    }
+                                    let _ = active.renderer.draw(
+                                        active.context.device(),
+                                        active.context.queue(),
+                                        &view,
+                                        &draw_list,
+                                        &active.atlas,
+                                        Some(CLEAR_COLOR),
+                                    );
+                                }
+                            }
                         }
                         active.context.queue().present(frame);
                     }
