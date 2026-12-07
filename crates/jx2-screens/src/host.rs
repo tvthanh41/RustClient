@@ -52,6 +52,7 @@ use crate::script_bridge::{
     try_handle_slash_or_auto_command, OpenTarget, SlashCommandOutcome, SwitchTarget,
 };
 use crate::world_map_runtime::WorldMapRuntime;
+use crate::world_picking::{self, WorldHoverTarget};
 use jx2_app::config::WindowMode;
 use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};
 use jx2_app::keycodes::KeyCode;
@@ -68,7 +69,7 @@ use jx2_item::{
 };
 use jx2_protocol::bishop::BishopEnterGameInfo;
 use jx2_protocol::ProtocolDispatcher;
-use jx2_render::{IsometricCamera, WorldMpsCoord};
+use jx2_render::{IsometricCamera, ScreenCoord, WorldMpsCoord};
 use jx2_script::{ScriptError, ScriptHostCommand, ShortcutRuntime};
 use jx2_social::{ChatSendError, ChatSendRequest, ChatTabFilter};
 use jx2_text::{
@@ -96,9 +97,10 @@ use jx2_ui::{
 };
 use jx2_vfs::{PakArchive, Vfs};
 use jx2_world::{
-    build_overhead_with_offset, NpcDoing, NpcKind, NpcQuestMarker, OverheadDisplayOptions,
-    OverheadOverlayDescriptor, RelationContext, RelationOutcome, RelationRaw, RenderFrame,
-    SkillTable, WorldSimulation, COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES,
+    build_overhead_with_offset, EntityVisibility, NpcDoing, NpcKind, NpcQuestMarker,
+    OverheadDisplayOptions, OverheadOverlayDescriptor, RelationContext, RelationOutcome,
+    RelationRaw, RenderFrame, SkillTable, VisibilityOutcome, WorldSimulation,
+    COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES,
 };
 
 pub const QUEST_MARKER_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 5);
@@ -349,6 +351,9 @@ struct WorldItems {
     shortcuts_modified: bool,
     initial_shortcut_bytes: Option<Vec<u8>>,
     last_automation_outcome: Option<AutomationOutcome>,
+    left_world_move_held: bool,
+    last_hold_move_ms: u32,
+    hovered_world_target: Option<WorldHoverTarget>,
 }
 
 fn is_persistent_world_hud(hash: u32) -> bool {
@@ -1621,6 +1626,9 @@ impl ScreenHost {
             shortcuts_modified: false,
             initial_shortcut_bytes,
             last_automation_outcome: None,
+            left_world_move_held: false,
+            last_hold_move_ms: 0,
+            hovered_world_target: None,
         });
         Ok(())
     }
@@ -1862,6 +1870,13 @@ impl ScreenHost {
     }
 
     #[must_use]
+    pub fn hovered_world_target(&self) -> Option<WorldHoverTarget> {
+        self.world
+            .as_ref()
+            .and_then(|world| world.hovered_world_target)
+    }
+
+    #[must_use]
     pub fn world_map_runtime(&self) -> Option<&WorldMapRuntime> {
         self.world.as_ref().map(|world| &world.map_runtime)
     }
@@ -2083,6 +2098,17 @@ impl ScreenHost {
                 button: MouseButton::Left,
                 ..
             }
+        ) {
+            if let Some(world) = self.world.as_mut() {
+                world.left_world_move_held = false;
+            }
+        }
+        if matches!(
+            event,
+            InputEvent::MouseDown {
+                button: MouseButton::Left,
+                ..
+            }
         ) && !self.shell.has_modal()
         {
             let menu_click = self.world.as_mut().and_then(|world| {
@@ -2095,6 +2121,9 @@ impl ScreenHost {
                 })
             });
             if let Some(maybe_action) = menu_click {
+                if let Some(world) = self.world.as_mut() {
+                    world.hovered_world_target = None;
+                }
                 if let Some(action) = maybe_action {
                     match action {
                         player_interact::PlayerSocialAction::Whisper(name) => {
@@ -2146,6 +2175,7 @@ impl ScreenHost {
             }
             if let Some(world) = self.world.as_mut() {
                 if let Some(tab) = chat::hit_filter_tab(&self.shell, self.last_cursor, metrics) {
+                    world.hovered_world_target = None;
                     world.chat_ui.active_item_link_tooltip = None;
                     world.chat_ui.active_tab = tab;
                     world.chat_ui.scroll_offset = 0;
@@ -2188,6 +2218,7 @@ impl ScreenHost {
                             key.particular,
                             &name,
                         );
+                        world.hovered_world_target = None;
                         world.chat_ui.active_item_link_tooltip = None;
                         let _ = append_chat_input_link(
                             &mut self.shell,
@@ -2206,6 +2237,7 @@ impl ScreenHost {
                     && world.shop_ui.mode != shop::ShopMode::Buy
                 {
                     if let Some((bx, by)) = f4_bag_cell_at(&self.shell, self.last_cursor) {
+                        world.hovered_world_target = None;
                         let placed = world.session.inventory().and_then(|inv| {
                             inv.room_view(ROOM_BAG).and_then(|room| {
                                 let idx =
@@ -2314,6 +2346,7 @@ impl ScreenHost {
                         && !trade_view.self_locked
                     {
                         if let Some((bx, by)) = f4_bag_cell_at(&self.shell, self.last_cursor) {
+                            world.hovered_world_target = None;
                             let res = if !self.game_transport.is_connected() {
                                 Err(TradeError::Disconnected)
                             } else {
@@ -3516,6 +3549,8 @@ impl ScreenHost {
 
             if matches!(event, InputEvent::WindowFocusChanged(false)) {
                 world.chat_ui.active_item_link_tooltip = None;
+                world.left_world_move_held = false;
+                world.hovered_world_target = None;
             }
             if matches!(event, InputEvent::WindowFocusChanged(false))
                 || result.closed.is_some_and(skill_screen::is_f5_skills_hash)
@@ -3545,6 +3580,7 @@ impl ScreenHost {
                     button: MouseButton::Left,
                     logical,
                 } => {
+                    world.left_world_move_held = false;
                     world.skill_ui.pending_drag = None;
                     world.storage_ui.pending_drag = None;
                     if world.chat_ui.active_item_link_tooltip.take().is_some() {
@@ -3564,6 +3600,7 @@ impl ScreenHost {
                         && !self.shell.is_input_consumed_at(pointer)
                     {
                         world.world_map.toggle();
+                        world.hovered_world_target = None;
                         result.consumed = true;
                         result.redraw = true;
                         return result;
@@ -3583,6 +3620,7 @@ impl ScreenHost {
                             {
                                 screen.tree.cancel_drag_and_capture();
                             }
+                            world.hovered_world_target = None;
                             let _ = world.session.request_learn_skill(skill_id);
                             result.consumed = true;
                             result.redraw = true;
@@ -3603,6 +3641,7 @@ impl ScreenHost {
                                 screen.tree.cancel_drag_and_capture();
                             }
                             if self.shell.open_full(skill_screen::F5_INFO_HASH, true, true) {
+                                world.hovered_world_target = None;
                                 world.skill_ui.info_target = Some((local_dw_id, skill_id));
                                 result.opened = Some(skill_screen::F5_INFO_HASH);
                                 result.consumed = true;
@@ -5263,7 +5302,9 @@ impl ScreenHost {
                     }
                     if !result.consumed
                         && !had_modal
+                        && !over_map_button
                         && !self.shell.has_modal()
+                        && !world.world_map.is_open()
                         && !self.shell.is_input_consumed_at(pointer)
                     {
                         sync_world_camera_to_local_player(world);
@@ -5284,11 +5325,56 @@ impl ScreenHost {
                             pending_stall_inspect = Some(seller_dw_id);
                             result.consumed = true;
                             result.redraw = true;
-                        } else if try_click_world_npc(world, pointer) {
-                            if let Some(audio) = self.audio.as_ref() {
-                                audio.play_ui_sfx(8);
+                        } else if let Some(dw_id) =
+                            world_picking::pick_world_entity(&world.session, &world.camera, pointer)
+                        {
+                            let is_hostile = is_world_entity_hostile(&world.session, dw_id);
+                            let is_friendly_npc =
+                                !is_hostile && is_world_entity_dialog_npc(&world.session, dw_id);
+                            if is_hostile {
+                                let _ = world.session.sim.world.select_entity_by_dw_id(dw_id);
+                                if let Some(audio) = self.audio.as_ref() {
+                                    audio.play_ui_sfx(8);
+                                }
+                                let _ = world.session.handle_combat_action(
+                                    CombatAction::MouseAction { logical: *logical },
+                                    &world.camera,
+                                    Some(dw_id),
+                                    None,
+                                );
+                                result.consumed = true;
+                                result.redraw = true;
+                            } else if is_friendly_npc
+                                && world.session.request_talk_to_npc(dw_id).is_ok()
+                            {
+                                if let Some(audio) = self.audio.as_ref() {
+                                    audio.play_ui_sfx(8);
+                                }
+                                result.consumed = true;
+                                result.redraw = true;
+                            } else {
+                                let _ = world.session.sim.world.select_entity_by_dw_id(dw_id);
+                                result.redraw = true;
                             }
+                        } else if let Some(obj_id) = world_picking::pick_ground_object(
+                            &world.session,
+                            &world.camera,
+                            pointer,
+                        ) {
+                            let _ = world.session.request_pick_obj(obj_id);
                             result.consumed = true;
+                            result.redraw = true;
+                        } else {
+                            if world.session.sim.world.local_player.is_some() {
+                                world.left_world_move_held = true;
+                                world.last_hold_move_ms = now_ms;
+                            }
+                            let _ = world.session.handle_combat_action(
+                                CombatAction::MouseAction { logical: *logical },
+                                &world.camera,
+                                None,
+                                None,
+                            );
                             result.redraw = true;
                         }
                     }
@@ -5332,6 +5418,7 @@ impl ScreenHost {
                     button: MouseButton::Left,
                     ..
                 } => {
+                    world.left_world_move_held = false;
                     if let Some(drag) = world.storage_ui.pending_drag.take() {
                         let dragged = (self.last_cursor.x - drag.origin.x).abs() >= DRAG_THRESHOLD
                             || (self.last_cursor.y - drag.origin.y).abs() >= DRAG_THRESHOLD;
@@ -5450,25 +5537,65 @@ impl ScreenHost {
                         }
                     }
                 }
-                InputEvent::MouseMove { .. } if !self.shell.has_modal() => {
-                    let party_hud_members = world.session.party_hud_members();
-                    let local_dw_id = skill_screen::local_player_dw_id(&world.session);
-                    if party::hit_party_hud_member(
-                        &self.shell,
-                        &party_hud_members,
-                        local_dw_id,
-                        prev_cursor,
-                    )
-                    .is_some()
-                        || party::hit_party_hud_member(
+                InputEvent::MouseMove { logical, .. } => {
+                    if !self.shell.has_modal() {
+                        let party_hud_members = world.session.party_hud_members();
+                        let local_dw_id = skill_screen::local_player_dw_id(&world.session);
+                        if party::hit_party_hud_member(
                             &self.shell,
                             &party_hud_members,
                             local_dw_id,
-                            self.last_cursor,
+                            prev_cursor,
                         )
                         .is_some()
-                    {
-                        result.redraw = true;
+                            || party::hit_party_hud_member(
+                                &self.shell,
+                                &party_hud_members,
+                                local_dw_id,
+                                self.last_cursor,
+                            )
+                            .is_some()
+                        {
+                            result.redraw = true;
+                        }
+                        let pointer = PointI::from(*logical);
+                        let world_unblocked =
+                            !world.world_map.is_open() && !self.shell.is_input_consumed_at(pointer);
+                        let next_hover = if world_unblocked {
+                            sync_world_camera_to_local_player(world);
+                            world_picking::pick_world_entity(&world.session, &world.camera, pointer)
+                                .map(WorldHoverTarget::Entity)
+                                .or_else(|| {
+                                    world_picking::pick_ground_object(
+                                        &world.session,
+                                        &world.camera,
+                                        pointer,
+                                    )
+                                    .map(WorldHoverTarget::GroundObject)
+                                })
+                        } else {
+                            None
+                        };
+                        if world.hovered_world_target != next_hover {
+                            world.hovered_world_target = next_hover;
+                            result.redraw = true;
+                        }
+                        if world.left_world_move_held
+                            && world_unblocked
+                            && now_ms.saturating_sub(world.last_hold_move_ms) >= 100
+                        {
+                            world.last_hold_move_ms = now_ms;
+                            let _ = world.session.request_click_move(
+                                &world.camera,
+                                ScreenCoord::new(logical.0, logical.1),
+                            );
+                            result.redraw = true;
+                        }
+                    } else {
+                        if world.hovered_world_target.take().is_some() {
+                            result.redraw = true;
+                        }
+                        world.left_world_move_held = false;
                     }
                 }
                 _ => {}
@@ -5477,6 +5604,10 @@ impl ScreenHost {
             if self.shell.has_modal() {
                 world.skill_ui.pending_drag = None;
                 world.storage_ui.pending_drag = None;
+            }
+            if self.shell.has_modal() || world.world_map.is_open() {
+                world.left_world_move_held = false;
+                world.hovered_world_target = None;
             }
             guild::sync_legacy_online_checkbox(&mut self.shell, world.guild_ui.online_only);
         }
@@ -5556,6 +5687,12 @@ impl ScreenHost {
             && stack_effectively_empty
         {
             self.trigger_system_escape(&mut result, false);
+        }
+        if let Some(world) = self.world.as_mut() {
+            if self.shell.has_modal() || world.world_map.is_open() {
+                world.left_world_move_held = false;
+                world.hovered_world_target = None;
+            }
         }
         result
     }
@@ -7423,6 +7560,32 @@ impl ScreenHost {
                 &world.session,
                 skill_screen::local_player_dw_id(&world.session),
             );
+            if self.shell.has_modal() || world.world_map.is_open() {
+                world.left_world_move_held = false;
+                world.hovered_world_target = None;
+            } else if let Some(hover) = world.hovered_world_target {
+                let stale = match hover {
+                    WorldHoverTarget::Entity(dw_id) => world
+                        .session
+                        .sim
+                        .world
+                        .get_by_dw_id(dw_id)
+                        .is_none_or(|key| {
+                            world.session.sim.world.get(key).is_none_or(|ent| {
+                                matches!(ent.doing, NpcDoing::Death | NpcDoing::Corpse)
+                            }) || !matches!(
+                                world.session.sim.world.evaluate_visibility(key),
+                                VisibilityOutcome::Decided(EntityVisibility { model: true, .. })
+                            )
+                        }),
+                    WorldHoverTarget::GroundObject(obj_id) => {
+                        world.session.sim.world.ground_objects.get(obj_id).is_none()
+                    }
+                };
+                if stale {
+                    world.hovered_world_target = None;
+                }
+            }
             let in_guild = matches!(
                 world.session.guild_view(),
                 jx2_social::GuildPanelView::MemberSummary { .. }
@@ -8971,51 +9134,36 @@ fn draw_world_overhead_overlays(list: &mut DrawList, world: &WorldItems, viewpor
     }
 }
 
-fn try_click_world_npc(world: &mut WorldItems, pointer: PointI) -> bool {
-    sync_world_camera_to_local_player(world);
-    let local_key = world.session.sim.world.local_player;
+fn is_world_entity_hostile(session: &GameSession, dw_id: u32) -> bool {
+    let local_key = session.sim.world.local_player;
+    let Some(target_key) = session.sim.world.get_by_dw_id(dw_id) else {
+        return false;
+    };
     let relation_ctx = RelationContext {
         viewer_peace: Some(false),
         target_peace: Some(false),
         team_shortcut: None,
     };
-    let mut best: Option<(u32, f32)> = None;
-    for (key, entity) in world.session.sim.world.active_entities() {
-        if Some(key) == local_key
-            || matches!(entity.doing, NpcDoing::Death | NpcDoing::Corpse)
-            || matches!(
-                entity.kind,
-                NpcKind::Player | NpcKind::Monster | NpcKind::MonsterLow
-            )
-        {
-            continue;
-        }
-        let relation =
-            world
-                .session
-                .sim
-                .world
-                .evaluate_relation(local_key, Some(key), &relation_ctx);
-        if matches!(relation, RelationOutcome::Raw(RelationRaw(0x8))) {
-            continue;
-        }
-        let pos = entity.mps_pos();
-        let screen = world
-            .camera
-            .world_to_screen(WorldMpsCoord::new(pos.x, pos.y, entity.map_z));
-        let dx = (pointer.x as f32 - screen.x).abs();
-        let dy = pointer.y as f32 - screen.y;
-        if dx <= 28.0 && (-72.0..=16.0).contains(&dy) {
-            let dist_sq = dx * dx + (dy + 28.0) * (dy + 28.0);
-            if best.is_none_or(|(_, best_d)| dist_sq < best_d) {
-                best = Some((entity.dw_id, dist_sq));
-            }
-        }
-    }
-    let Some((npc_dw_id, _)) = best else {
+    matches!(
+        session
+            .sim
+            .world
+            .evaluate_relation(local_key, Some(target_key), &relation_ctx),
+        RelationOutcome::Raw(RelationRaw(0x8))
+    )
+}
+
+fn is_world_entity_dialog_npc(session: &GameSession, dw_id: u32) -> bool {
+    let Some(target_key) = session.sim.world.get_by_dw_id(dw_id) else {
         return false;
     };
-    world.session.request_talk_to_npc(npc_dw_id).is_ok()
+    let Some(entity) = session.sim.world.get(target_key) else {
+        return false;
+    };
+    !matches!(
+        entity.kind,
+        NpcKind::Player | NpcKind::Monster | NpcKind::MonsterLow
+    )
 }
 
 fn sync_npc_dialog_panels_inner(
