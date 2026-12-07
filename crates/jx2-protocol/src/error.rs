@@ -1,7 +1,7 @@
 use thiserror::Error;
 
 /// Các loại lỗi trong tầng giao thức mạng (Protocol Layer)
-#[derive(Debug, Error, PartialEq, Eq)]
+#[derive(Debug, Clone, Error, PartialEq, Eq)]
 pub enum ProtocolError {
     #[error("packet buffer is empty")]
     EmptyPacket,

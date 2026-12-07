@@ -32,7 +32,9 @@ use crate::npc::{
     S2cNpcSyncWithoutPos, S2cNpcTagValueSync, S2cNpcTongSync, S2cSyncWorld,
 };
 use crate::obj::{S2cObjAddSync, S2cObjRemove, S2cObjSyncData, S2cObjSyncState};
-use crate::opcode::{validate_c2s_frame, validate_s2c_frame, C2sOpcode, S2cOpcode};
+use crate::opcode::{
+    s2c_protocol_size, validate_c2s_frame, validate_s2c_frame, C2sOpcode, S2cOpcode,
+};
 use crate::player::{
     C2sPlayerAddProperty, S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerNormalSync,
 };
@@ -855,5 +857,90 @@ impl ProtocolDispatcher {
         self.stats.total_c2s_packets += 1;
         self.stats.total_c2s_bytes += bytes.len() as u64;
         Ok(bytes)
+    }
+}
+
+/// Result of splitting a stripped `Standard4` GameServer S2C TCP frame into subpackets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S2cBurstSplit<'a> {
+    pub packets: Vec<&'a [u8]>,
+    pub unconsumed_offset: usize,
+    pub error: Option<ProtocolError>,
+}
+
+/// Splits a stripped `Standard4` GameServer S2C TCP frame into individual subpackets
+/// using `G_N_S2C_PROTOCOL_SIZE` (`z_unpacked.exe VA 0x00622d40..0x00622e80`).
+/// See `docs/evidence/gameserver-s2c-demux-and-handshake.md`.
+pub fn split_s2c_tcp_frame(frame: &[u8]) -> S2cBurstSplit<'_> {
+    let mut packets = Vec::new();
+    let mut offset = 0usize;
+    let mut error = None;
+
+    while offset < frame.len() {
+        let opcode = frame[offset];
+        let remaining = frame.len() - offset;
+        let Some(size) = s2c_protocol_size(opcode) else {
+            error = Some(ProtocolError::UnknownS2cOpcode(opcode));
+            break;
+        };
+
+        let len = if size > 0 {
+            size as usize
+        } else if size == -1 {
+            if remaining < 5 {
+                error = Some(ProtocolError::UnexpectedEof {
+                    expected: 5,
+                    actual: remaining,
+                });
+                break;
+            }
+            let w_len = u32::from_le_bytes([
+                frame[offset + 1],
+                frame[offset + 2],
+                frame[offset + 3],
+                frame[offset + 4],
+            ]) as usize;
+            let Some(total_len) = w_len.checked_add(1) else {
+                error = Some(ProtocolError::PacketTooLarge {
+                    actual: usize::MAX,
+                    max: remaining,
+                });
+                break;
+            };
+            if total_len < 5 {
+                error = Some(ProtocolError::LengthMismatch {
+                    opcode,
+                    expected: 5,
+                    actual: total_len,
+                });
+                break;
+            }
+            total_len
+        } else {
+            error = Some(ProtocolError::UnknownS2cOpcode(opcode));
+            break;
+        };
+
+        if len > remaining {
+            error = Some(ProtocolError::UnexpectedEof {
+                expected: len,
+                actual: remaining,
+            });
+            break;
+        }
+
+        packets.push(&frame[offset..offset + len]);
+        offset += len;
+
+        // `z_unpacked.exe VA 0x00622e22` / `0x00622e26`: `0x3c` and `0x8a` terminate the burst loop cleanly.
+        if opcode == 0x3c || opcode == 0x8a {
+            break;
+        }
+    }
+
+    S2cBurstSplit {
+        packets,
+        unconsumed_offset: offset,
+        error,
     }
 }

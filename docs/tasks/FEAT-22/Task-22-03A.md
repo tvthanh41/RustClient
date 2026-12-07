@@ -1,6 +1,6 @@
 # TASK-22-03A: Add multi-packet S2C burst splitter (`split_s2c_tcp_frame`) and `enter_world.pcap` frame fixtures
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Severity:** `CRITICAL`
 - **Complexity:** `[Complexity: Medium]`
 - **Origin:** Planned (FEAT-22, Live Audit Track 1 `T1-01`)
@@ -69,11 +69,11 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-app/`, `crates/jx2-screens/` (owned by `TASK-22-04A`/`22-04B`)
 
 ## Done when
-- [ ] `split_s2c_tcp_frame` demuxes Frame #1 (`41` pkts / `6,464` B), Frame #2 (`1` pkt / `1` B), and Frame #3 (`55` pkts / `626` B) with `0` unconsumed bytes and `error == None`
-- [ ] `s2c_burst_demux_tests` passes (production caller: `GameSession::feed_tcp_frame` wired in `TASK-22-04A`)
-- [ ] Scoped tests pass: `cargo test -p jx2-protocol --lib` and `cargo test -p jx2-protocol --test s2c_burst_demux_tests --test dispatcher_integration_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-protocol --lib --test s2c_burst_demux_tests --test dispatcher_integration_tests -- -D warnings` and `cargo fmt -p jx2-protocol -- --check`
-- [ ] No field/state is written but never read
+- [x] `split_s2c_tcp_frame` demuxes Frame #1 (`41` pkts / `6,464` B), Frame #2 (`1` pkt / `1` B), and Frame #3 (`55` pkts / `626` B) with `0` unconsumed bytes and `error == None`
+- [x] `s2c_burst_demux_tests` passes (production caller: `GameSession::feed_tcp_frame` wired in `TASK-22-04A`)
+- [x] Scoped tests pass: `cargo test -p jx2-protocol --lib` and `cargo test -p jx2-protocol --test s2c_burst_demux_tests --test dispatcher_integration_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-protocol --lib --test s2c_burst_demux_tests --test dispatcher_integration_tests -- -D warnings` and `cargo fmt -p jx2-protocol -- --check`
+- [x] No field/state is written but never read
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-07: Completed and approved (scoped tests/clippy/fmt green; variable-length uses 4B LE u32 per evidence §1).

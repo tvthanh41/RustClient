@@ -47,7 +47,10 @@ pub use dialog::{
     C2sCommonInputNumber, C2sCommonInputString, PlayerShowChatDialogView, S2cCommonInputPrompt,
     S2cCountDownDialog, S2cDoScript,
 };
-pub use dispatcher::{ClientPacket, DispatchStats, ProtocolDispatcher, ServerPacket};
+pub use dispatcher::{
+    split_s2c_tcp_frame, ClientPacket, DispatchStats, ProtocolDispatcher, S2cBurstSplit,
+    ServerPacket,
+};
 pub use error::ProtocolError;
 pub use game_login::{
     GameServerLoginRequest, GAME_LOGIN_BODY_SIZE, GAME_LOGIN_MAC_SIZE, GAME_LOGIN_OFFSET_MAC,
