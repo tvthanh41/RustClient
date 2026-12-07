@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 34 | 5 | 0 | 29 |
+| 34 | 6 | 0 | 28 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -13,7 +13,7 @@
 | [TASK-22-03A](Task-22-03A.md) | `CRITICAL` | Add multi-packet S2C burst splitter (`split_s2c_tcp_frame`) and `enter_world.pcap` frame fixtures | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-01](Task-22-01.md), [TASK-22-02](Task-22-02.md) |
 | [TASK-22-03B](Task-22-03B.md) | `CRITICAL` | Add `SyncEnd` (`0x21`/`0x22`) & `SyncTime` (`0x20`) codecs and fix `jx2-net` `0xe6 -> 0x20` 9-byte pong | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-03A](Task-22-03A.md) |
 | [TASK-22-04A](Task-22-04A.md) | `CRITICAL` | Add `GameSession::feed_tcp_frame`, `SyncEnd`/`SyncTime` state, and `push_system_message` in `jx2-app` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-03B](Task-22-03B.md) |
-| [TASK-22-04B](Task-22-04B.md) | `CRITICAL` | Wire `feed_tcp_frame`, 3-second `C2S 0x20` keepalive, and disconnect logging in `jx2-screens` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-04A](Task-22-04A.md) |
+| [TASK-22-04B](Task-22-04B.md) | `CRITICAL` | Wire `feed_tcp_frame`, 3-second `C2S 0x20` keepalive, and disconnect logging in `jx2-screens` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-04A](Task-22-04A.md) |
 | [TASK-22-05](Task-22-05.md) | `CRITICAL` | Fix `S2cSyncWorld` `(0, 0)` map-load and camera fallback race in `WorldMapRuntime` and `ScreenHost` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-04B](Task-22-04B.md) |
 | [TASK-22-06](Task-22-06.md) | `HIGH` | Open `KUiSelServer` (`0x2a89b2eb`) first on legacy startup and fix ServerSelect/Login/RoleSelect navigation | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-05](Task-22-05.md) |
 | [TASK-22-07A](Task-22-07A.md) | `HIGH` | Implement standalone `KUiConnectInfo` (`0x83a1ad7d`) model, `InfoStringTable`, and `[Message]` overlay | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-06](Task-22-06.md) |

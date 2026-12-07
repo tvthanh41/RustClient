@@ -3,7 +3,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use bytes::BytesMut;
-use jx2_net::transport::{FramedReader, FramedWriter};
+use jx2_net::transport::{FramedReader, FramedWriter, TransportError};
 use jx2_net::FramerMode;
 use jx2_protocol::bishop::BishopEnterGameInfo;
 use jx2_protocol::game_login::GameServerLoginRequest;
@@ -23,7 +23,7 @@ const SYNC_WORLD_OPCODE: u8 = 0x22;
 pub enum GameTransportEvent {
     Connected {
         attempt_id: u64,
-        first_sync_world: Vec<u8>,
+        initial_frame: Vec<u8>,
     },
     Frame {
         attempt_id: u64,
@@ -35,6 +35,7 @@ pub enum GameTransportEvent {
     },
     Disconnected {
         attempt_id: u64,
+        reason: String,
     },
 }
 
@@ -108,7 +109,7 @@ impl GameServerTransport {
                 GameTransportEvent::Connected { attempt_id, .. }
                 | GameTransportEvent::Frame { attempt_id, .. }
                 | GameTransportEvent::Failed { attempt_id, .. }
-                | GameTransportEvent::Disconnected { attempt_id } => *attempt_id,
+                | GameTransportEvent::Disconnected { attempt_id, .. } => *attempt_id,
             };
             if attempt_id != self.active_attempt {
                 continue;
@@ -190,14 +191,14 @@ async fn run_game_connection(
     if tx
         .send(GameTransportEvent::Connected {
             attempt_id,
-            first_sync_world: first,
+            initial_frame: first,
         })
         .is_err()
     {
         return;
     }
 
-    loop {
+    let reason = loop {
         tokio::select! {
             read_res = reader.read_packet() => {
                 match read_res {
@@ -206,26 +207,27 @@ async fn run_game_connection(
                             attempt_id,
                             payload: frame.to_vec(),
                         }).is_err() {
-                            break;
+                            break "event channel closed".to_string();
                         }
                     }
-                    Err(_) => break,
+                    Err(TransportError::ConnectionReset) => break "EOF".to_string(),
+                    Err(err) => break err.to_string(),
                 }
             }
             maybe_out = out_rx.recv() => {
                 match maybe_out {
                     Some(payload) => {
-                        if writer.write_packet(BytesMut::from(&payload[..])).await.is_err() {
-                            break;
+                        if let Err(err) = writer.write_packet(BytesMut::from(&payload[..])).await {
+                            break format!("write failed: {err}");
                         }
                     }
-                    None => break,
+                    None => break "outbound channel closed".to_string(),
                 }
             }
         }
-    }
+    };
 
-    let _ = tx.send(GameTransportEvent::Disconnected { attempt_id });
+    let _ = tx.send(GameTransportEvent::Disconnected { attempt_id, reason });
 }
 
 async fn perform_handshake(

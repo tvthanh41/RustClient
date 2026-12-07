@@ -1,6 +1,6 @@
 # TASK-22-04B: Wire `feed_tcp_frame`, 3-second `C2S 0x20` keepalive, and disconnect logging in `jx2-screens`
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Severity:** `CRITICAL`
 - **Complexity:** `[Complexity: Medium]`
 - **Origin:** Planned (FEAT-22, Live Audit Track 1 `T1-01`, `T1-04`, `T1-05`)
@@ -50,12 +50,12 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-app/src/game_session.rs` (completed in `TASK-22-04A`)
 
 ## Done when
-- [ ] `ScreenHost` demuxes `initial_frame` and `Frame` via `feed_tcp_frame`, sends exactly 1 `C2S 0x22` on `SyncEnd`, sends `C2S 0x20` every `3_000` ms, and pushes disconnect system message
-- [ ] `live_burst_handshake_tests` passes (production caller: `ScreenHost::tick` -> `GameSession::feed_tcp_frame` & `GameTransport::send_frame`)
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --lib --test live_burst_handshake_tests --test game_transport_tests --test world_tick_and_map_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test live_burst_handshake_tests --test game_transport_tests --test world_tick_and_map_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
-- [ ] Sweep: `git grep -n "first_sync_world" crates/` returns 0 hits
-- [ ] No field/state is written but never read
+- [x] `ScreenHost` demuxes `initial_frame` and `Frame` via `feed_tcp_frame`, sends exactly 1 `C2S 0x22` on `SyncEnd`, sends `C2S 0x20` every `3_000` ms, and pushes disconnect system message
+- [x] `live_burst_handshake_tests` passes (production caller: `ScreenHost::tick` -> `GameSession::feed_tcp_frame` & `GameTransport::send_frame`)
+- [x] Scoped tests pass: `cargo test -p jx2-screens --lib --test live_burst_handshake_tests --test game_transport_tests --test world_tick_and_map_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test live_burst_handshake_tests --test game_transport_tests --test world_tick_and_map_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
+- [x] Sweep: `git grep -n "first_sync_world" crates/` returns 0 hits
+- [x] No field/state is written but never read
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-07: Completed and approved (scoped tests/clippy/fmt green).

@@ -652,7 +652,7 @@ async fn read_next_c2s_frame(stream: &mut TcpStream, framer: &mut PacketFramer) 
 
 fn spawn_mock_game_server(
     rt: &Runtime,
-    first_sync_world: Vec<u8>,
+    initial_frame: Vec<u8>,
     extra_s2c_frames: Vec<Vec<u8>>,
 ) -> (SocketAddr, mpsc::Receiver<ClientPacket>) {
     let listener = rt
@@ -686,7 +686,7 @@ fn spawn_mock_game_server(
         assert_eq!(login_frame[0], GAME_LOGIN_OPCODE);
 
         if writer
-            .write_packet(BytesMut::from(&first_sync_world[..]))
+            .write_packet(BytesMut::from(&initial_frame[..]))
             .await
             .is_err()
         {

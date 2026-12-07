@@ -69,7 +69,7 @@ use jx2_item::{
     ItemAttributeTables, EQUIP_SLOT_COUNT, ROOM_BAG, ROOM_STORAGE, ROOM_TRADE_SELF,
 };
 use jx2_protocol::bishop::BishopEnterGameInfo;
-use jx2_protocol::ProtocolDispatcher;
+use jx2_protocol::{ClientPacket, ProtocolDispatcher};
 use jx2_render::{ActiveRegionGrid, IsometricCamera, ScreenCoord, WorldMpsCoord};
 use jx2_script::{ScriptError, ScriptHostCommand, ShortcutRuntime};
 use jx2_social::{ChatSendError, ChatSendRequest, ChatTabFilter};
@@ -341,6 +341,7 @@ struct WorldItems {
     protect_ui: item_protection::F4ProtectionUiState,
     last_common_input_prompt: Option<CommonInputView>,
     last_tick_ms: Option<u32>,
+    last_ping_sent_ms: Option<u32>,
     map_runtime: WorldMapRuntime,
     last_render_frame: Option<RenderFrame>,
     sim_clock_base: Instant,
@@ -358,6 +359,7 @@ struct WorldItems {
 }
 
 const LEFT_HOLD_MOVE_DEBOUNCE_MS: u32 = 100;
+const KEEPALIVE_INTERVAL_MS: u32 = 3_000;
 
 fn try_reissue_left_hold_move(
     shell: &DawnUiShell,
@@ -1654,6 +1656,7 @@ impl ScreenHost {
             protect_ui,
             last_common_input_prompt: None,
             last_tick_ms: None,
+            last_ping_sent_ms: None,
             map_runtime: WorldMapRuntime::new(),
             last_render_frame: None,
             sim_clock_base: Instant::now(),
@@ -7434,9 +7437,7 @@ impl ScreenHost {
                         }
                     }
                 }
-                GameTransportEvent::Connected {
-                    first_sync_world, ..
-                } => {
+                GameTransportEvent::Connected { initial_frame, .. } => {
                     let Some((vfs, tables)) = self
                         .world_bootstrap
                         .as_ref()
@@ -7521,7 +7522,7 @@ impl ScreenHost {
                     ensure_chat_panel_open(&mut self.shell, self.pak_source.as_ref());
                     ensure_quickbar_open(&mut self.shell, self.pak_source.as_ref());
                     if let Some(world) = self.world.as_mut() {
-                        let _ = world.session.feed_network_frame(&first_sync_world);
+                        let _ = world.session.feed_tcp_frame(&initial_frame);
                         sync_legacy_f5_route_layout(
                             &mut self.shell,
                             world,
@@ -7535,7 +7536,7 @@ impl ScreenHost {
                 }
                 GameTransportEvent::Frame { payload, .. } => {
                     if let Some(world) = self.world.as_mut() {
-                        let _ = world.session.feed_network_frame(&payload);
+                        let _ = world.session.feed_tcp_frame(&payload);
                         sync_legacy_f5_route_layout(
                             &mut self.shell,
                             world,
@@ -7544,9 +7545,14 @@ impl ScreenHost {
                         );
                     }
                 }
-                GameTransportEvent::Disconnected { .. } => {
+                GameTransportEvent::Disconnected { reason, .. } => {
+                    tracing::warn!(%reason, "GameServer disconnected");
                     if let Some(world) = self.world.as_mut() {
                         world.guild_ui.initial_sync_sent = false;
+                        world.last_ping_sent_ms = None;
+                        world
+                            .session
+                            .push_system_message(format!("Disconnected: {reason}"));
                     }
                 }
             }
@@ -7748,6 +7754,28 @@ impl ScreenHost {
                     for packet in world.session.drain_outbound_packets() {
                         if let Ok(bytes) = self.protocol_dispatcher.encode_c2s(&packet) {
                             let _ = self.game_transport.send_frame(bytes.to_vec());
+                        }
+                    }
+                    // Keepalive fires 3s after SyncEnd (`z_unpacked.exe` 0x0048a038).
+                    // See `docs/evidence/gameserver-s2c-demux-and-handshake.md` §4.
+                    if world.session.sync_end_received() {
+                        match world.last_ping_sent_ms {
+                            None => {
+                                world.last_ping_sent_ms = Some(now_ms);
+                            }
+                            Some(last) if now_ms.saturating_sub(last) >= KEEPALIVE_INTERVAL_MS => {
+                                if let Ok(bytes) =
+                                    self.protocol_dispatcher
+                                        .encode_c2s(&ClientPacket::SyncTime {
+                                            client_tick: now_ms,
+                                        })
+                                {
+                                    if self.game_transport.send_frame(bytes.to_vec()) {
+                                        world.last_ping_sent_ms = Some(now_ms);
+                                    }
+                                }
+                            }
+                            Some(_) => {}
                         }
                     }
                 }

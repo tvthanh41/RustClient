@@ -244,10 +244,10 @@ fn valid_handshake_pumps_bidirectional_fifo_and_disconnect_closes_peer() {
     match &events[0] {
         GameTransportEvent::Connected {
             attempt_id: id,
-            first_sync_world,
+            initial_frame,
         } => {
             assert_eq!(*id, attempt_id);
-            assert_eq!(first_sync_world, &sync_world);
+            assert_eq!(initial_frame, &sync_world);
         }
         other => panic!("expected Connected first, got {other:?}"),
     }
