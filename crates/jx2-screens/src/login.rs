@@ -11,7 +11,7 @@ use jx2_ui::{
     parse_layout, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RectI, UiQuad, WidgetId,
 };
 
-use crate::bishop_session::RealmEntry;
+use crate::bishop_session::{RealmCatalog, RealmEntry};
 use crate::role_select::{has_legacy_sprite, prepend_panel_and_edit_backgrounds};
 
 pub const LOGIN_SCREEN_HASH: u32 = 0x4A58_3507;
@@ -153,6 +153,7 @@ pub enum SubmitAttempt {
 
 /// Realm selection and sign-in state paired with the DawnUI login screen.
 pub struct LoginScreen {
+    catalog: RealmCatalog,
     realms: Vec<RealmEntry>,
     selected: usize,
     pending: bool,
@@ -209,6 +210,11 @@ impl LoginScreen {
     }
 
     pub fn new(realms: Vec<RealmEntry>, config_path: Option<PathBuf>) -> Self {
+        Self::with_catalog(RealmCatalog::from_flat(realms), config_path)
+    }
+
+    pub fn with_catalog(catalog: RealmCatalog, config_path: Option<PathBuf>) -> Self {
+        let realms = catalog.all_realms();
         let mut remember_account = false;
         let selected = config_path
             .as_ref()
@@ -223,6 +229,7 @@ impl LoginScreen {
             })
             .unwrap_or(0);
         Self {
+            catalog,
             realms,
             selected,
             pending: false,
@@ -231,6 +238,10 @@ impl LoginScreen {
             status: String::new(),
             config_path,
         }
+    }
+
+    pub fn catalog(&self) -> &RealmCatalog {
+        &self.catalog
     }
 
     pub fn toggle_remember(&mut self) {
@@ -313,11 +324,12 @@ impl LoginScreen {
     }
 
     pub fn sync_realm_select_widgets(&self, screen: &mut OpenScreen) {
-        let region_name = if self.realms.is_empty() {
-            "NO REALMS"
-        } else {
-            "Cụm máy chủ"
-        };
+        let region_name = self
+            .catalog
+            .regions
+            .first()
+            .map(|r| r.name.as_str())
+            .unwrap_or("NO REALMS");
         if let Some(id) = screen.tree.find("SelRegionText") {
             if let Some(widget) = screen.tree.widget_mut(id) {
                 widget.props.insert("$Text", RawValue::text(region_name));

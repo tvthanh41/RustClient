@@ -18,6 +18,7 @@ pub mod world_picking;
 pub mod world_renderer;
 
 pub use audio_director::WorldAudioDirector;
+pub use bishop_session::{RealmCatalog, RealmRegion, TopServerEntry};
 pub use host::WorldRenderInputs;
 pub use options::SharedAudioEngine;
 pub use world_map_runtime::WorldMapRuntime;

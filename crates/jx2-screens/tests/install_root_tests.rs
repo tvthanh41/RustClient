@@ -5,9 +5,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use jx2_app::config::AppConfig;
 use jx2_screens::bishop_session::RealmEntry;
+use jx2_screens::host::ScreenHost;
 use jx2_screens::install_root::{
-    game_serv_port, load_login_realms, parse_connectings_ini, InstallRoot, DEFAULT_GAME_SERV_PORT,
+    game_serv_port, load_login_catalog, load_login_realms, parse_connectings_catalog,
+    parse_connectings_ini, InstallRoot, DEFAULT_GAME_SERV_PORT,
 };
+use jx2_screens::{RealmCatalog, RealmRegion, TopServerEntry};
+use jx2_text::{utf8_to_tcvn3, TcvnEncodeMode};
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -354,5 +358,226 @@ fn load_login_realms_reads_disk_connectings_honors_bishop_addr_and_localhost_fal
             name: "LOCAL REALM".to_string(),
             addr: SocketAddr::from(([127, 0, 0, 1], DEFAULT_GAME_SERV_PORT)),
         }]
+    );
+}
+
+#[test]
+fn parse_connectings_catalog_decodes_tcvn3_ignores_top_region_and_resolves_top_servers() {
+    let raw_text = "\
+[List]
+TopRegionCount=1
+TopRegion_0=<color=green>Jx2 Shiina<color>
+RegionCount=2
+Region_0=<color=yellow>Cụm Miền Bắc<color>
+Region_1=Cụm Miền Nam
+
+[Region_0]
+Count=3
+0_Title=Bạch Hổ
+0_Address=192.168.45.130
+0_GroupName=1
+2_Title=<color=green>Thanh Long</color>
+2_Address=10.0.0.2:40002
+
+[Region_1]
+Count=1
+0_Title=Phục Hổ
+0_Address=10.0.1.1
+
+[TopRegion_0]
+Count=1
+0_Title=Ignored TopRegion Server
+0_Server=0,0
+0_Address=10.9.9.9
+
+[TopServers]
+Count=4
+0_Title=<color=green>Máy Chủ Nổi Bật
+0_Server=0,2
+1_Server=1,0
+2_Title=Dangling Region
+2_Server=9,0
+3_Title=Dangling Server
+3_Server=0,99
+";
+    let tcvn3_bytes = utf8_to_tcvn3(raw_text, TcvnEncodeMode::Strict).expect("encode TCVN3");
+    assert!(
+        std::str::from_utf8(&tcvn3_bytes).is_err(),
+        "test fixture must contain non-UTF-8 TCVN3 bytes"
+    );
+
+    let catalog = parse_connectings_catalog(&tcvn3_bytes, 32489);
+
+    assert_eq!(catalog.regions.len(), 2);
+    assert_eq!(
+        catalog.regions[0],
+        RealmRegion {
+            index: 0,
+            name: "Cụm Miền Bắc".to_string(),
+            servers: vec![
+                RealmEntry {
+                    id: "region_0_0".to_string(),
+                    name: "Bạch Hổ".to_string(),
+                    addr: "192.168.45.130:32489".parse().unwrap(),
+                },
+                RealmEntry {
+                    id: "region_0_2".to_string(),
+                    name: "Thanh Long".to_string(),
+                    addr: "10.0.0.2:40002".parse().unwrap(),
+                },
+            ],
+        }
+    );
+    assert_eq!(
+        catalog.regions[1],
+        RealmRegion {
+            index: 1,
+            name: "Cụm Miền Nam".to_string(),
+            servers: vec![RealmEntry {
+                id: "region_1_0".to_string(),
+                name: "Phục Hổ".to_string(),
+                addr: "10.0.1.1:32489".parse().unwrap(),
+            }],
+        }
+    );
+
+    // `[TopRegion_0]` is ignored and dangling `[TopServers]` refs (9,0 and 0,99) are dropped.
+    assert_eq!(
+        catalog.top_servers,
+        vec![
+            TopServerEntry {
+                region_index: 0,
+                server_index: 1,
+                entry: RealmEntry {
+                    id: "region_0_2".to_string(),
+                    name: "Máy Chủ Nổi Bật".to_string(),
+                    addr: "10.0.0.2:40002".parse().unwrap(),
+                },
+            },
+            TopServerEntry {
+                region_index: 1,
+                server_index: 0,
+                entry: RealmEntry {
+                    id: "region_1_0".to_string(),
+                    name: "Phục Hổ".to_string(),
+                    addr: "10.0.1.1:32489".parse().unwrap(),
+                },
+            },
+        ]
+    );
+}
+
+#[test]
+fn realm_catalog_from_flat_wraps_single_default_region_and_round_trips() {
+    let empty = RealmCatalog::from_flat(Vec::new());
+    assert!(empty.regions.is_empty());
+    assert!(empty.top_servers.is_empty());
+    assert!(empty.all_realms().is_empty());
+
+    let realms = vec![
+        RealmEntry {
+            id: "r0".to_string(),
+            name: "Alpha".to_string(),
+            addr: "127.0.0.1:32489".parse().unwrap(),
+        },
+        RealmEntry {
+            id: "r1".to_string(),
+            name: "Beta".to_string(),
+            addr: "127.0.0.1:32490".parse().unwrap(),
+        },
+    ];
+    let catalog = RealmCatalog::from_flat(realms.clone());
+    assert_eq!(catalog.regions.len(), 1);
+    assert_eq!(catalog.regions[0].index, 0);
+    assert_eq!(catalog.regions[0].name, RealmCatalog::DEFAULT_REGION_NAME);
+    assert!(catalog.top_servers.is_empty());
+    assert_eq!(catalog.all_realms(), realms);
+}
+
+#[test]
+fn load_login_catalog_handles_tcvn3_disk_file_bishop_override_and_fallback() {
+    let temp = TempDirGuard::new("load_catalog");
+    let root = temp.path().join("client");
+    let settings = root.join("settings");
+    fs::create_dir_all(&settings).unwrap();
+
+    let raw_ini = "\
+[List]
+RegionCount=1
+Region_0=Jx2 Việt Nam
+
+[Region_0]
+Count=2
+0_Title=Bạch Hổ
+0_Address=192.168.45.130
+1_Title=Thanh Long
+1_Address=10.0.0.2
+
+[TopServers]
+Count=1
+0_Title=<color=green>Localhost (Offline)
+0_Server=0,0
+";
+    let tcvn3_bytes = utf8_to_tcvn3(raw_ini, TcvnEncodeMode::Strict).expect("encode TCVN3");
+    fs::write(settings.join("connectings.ini"), tcvn3_bytes).unwrap();
+
+    let config = AppConfig::parse_ini_str("[Server]\nGameServPort=33333\n");
+    let install = InstallRoot::resolve(Some(root), None, None, temp.path().to_path_buf());
+
+    // 1) Disk TCVN3 file loads regions and top servers using GameServPort.
+    let disk_catalog = load_login_catalog(&install, &config, None);
+    assert_eq!(disk_catalog.regions.len(), 1);
+    assert_eq!(disk_catalog.regions[0].name, "Jx2 Việt Nam");
+    assert_eq!(disk_catalog.regions[0].servers.len(), 2);
+    assert_eq!(disk_catalog.regions[0].servers[0].name, "Bạch Hổ");
+    assert_eq!(
+        disk_catalog.regions[0].servers[0].addr,
+        "192.168.45.130:33333".parse::<SocketAddr>().unwrap()
+    );
+    assert_eq!(disk_catalog.top_servers.len(), 1);
+    assert_eq!(
+        disk_catalog.top_servers[0].entry.name,
+        "Localhost (Offline)"
+    );
+
+    // Wiring check: ScreenHost::with_login_catalog stores and exposes the loaded catalog.
+    let host = ScreenHost::with_login_catalog((800, 600), disk_catalog.clone(), None)
+        .expect("construct ScreenHost with catalog");
+    assert_eq!(host.login_catalog(), Some(&disk_catalog));
+
+    // 2) Valid BISHOP_ADDR prepends `env`, deduplicates matching disk addr, and keeps top_servers valid.
+    let env_catalog = load_login_catalog(&install, &config, Some("192.168.45.130:33333"));
+    assert_eq!(
+        env_catalog.all_realms(),
+        vec![
+            RealmEntry {
+                id: "env".to_string(),
+                name: "LOCAL REALM".to_string(),
+                addr: "192.168.45.130:33333".parse().unwrap(),
+            },
+            RealmEntry {
+                id: "region_0_1".to_string(),
+                name: "Thanh Long".to_string(),
+                addr: "10.0.0.2:33333".parse().unwrap(),
+            },
+        ]
+    );
+    assert_eq!(env_catalog.top_servers.len(), 1);
+    assert_eq!(env_catalog.top_servers[0].region_index, 0);
+    assert_eq!(env_catalog.top_servers[0].server_index, 0);
+
+    // 3) Missing connectings.ini falls back to localhost in a single default region.
+    let empty_root = temp.path().join("empty_catalog");
+    fs::create_dir_all(&empty_root).unwrap();
+    let empty_install =
+        InstallRoot::resolve(Some(empty_root), None, None, temp.path().to_path_buf());
+    let fallback = load_login_catalog(&empty_install, &AppConfig::default(), Some("invalid"));
+    assert_eq!(
+        fallback,
+        RealmCatalog::from_flat(vec![RealmEntry {
+            id: "local".to_string(),
+            name: "LOCAL REALM".to_string(),
+            addr: SocketAddr::from(([127, 0, 0, 1], DEFAULT_GAME_SERV_PORT)),
+        }])
     );
 }

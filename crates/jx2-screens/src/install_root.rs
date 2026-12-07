@@ -9,7 +9,7 @@ use jx2_vfs::{
     resolve_package_ini,
 };
 
-use crate::bishop_session::RealmEntry;
+use crate::bishop_session::{RealmCatalog, RealmEntry, RealmRegion, TopServerEntry};
 
 pub const DEFAULT_GAME_SERV_PORT: u16 = 32489;
 
@@ -253,6 +253,323 @@ pub fn parse_connectings_ini(content: &str, default_port: u16) -> Vec<RealmEntry
         });
     }
     realms
+}
+
+fn decode_connectings_bytes(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.strip_prefix('\u{feff}').unwrap_or(text).to_string(),
+        Err(_) => jx2_text::tcvn3_to_utf8(bytes).into_owned(),
+    }
+}
+
+fn parse_socket_addr(raw_addr: &str, default_port: u16) -> Option<SocketAddr> {
+    if let Ok(sock) = raw_addr.parse::<SocketAddr>() {
+        Some(sock)
+    } else if let Ok(ip) = raw_addr.parse::<IpAddr>() {
+        Some(SocketAddr::new(ip, default_port))
+    } else {
+        None
+    }
+}
+
+/// Parses `settings/connectings.ini` raw bytes into a [`RealmCatalog`].
+///
+/// Decodes valid UTF-8 directly and falls back to `jx2_text::tcvn3_to_utf8` for TCVN3 bytes
+/// (never `String::from_utf8_lossy`). Explicitly ignores `[TopRegion_*]` and drops dangling
+/// `[TopServers]` references. See `docs/evidence/login-server-select-and-connect-info.md` §3 & Addendum §5.
+pub fn parse_connectings_catalog(bytes: &[u8], default_port: u16) -> RealmCatalog {
+    enum Section {
+        Ignored,
+        List,
+        Region(usize),
+        TopServers,
+    }
+
+    #[derive(Default)]
+    struct RawServerEntry {
+        title: Option<String>,
+        address: Option<String>,
+    }
+
+    #[derive(Default)]
+    struct RawTopServer {
+        title: Option<String>,
+        target: Option<(usize, usize)>,
+    }
+
+    let content = decode_connectings_bytes(bytes);
+    let mut section = Section::Ignored;
+    let mut region_names: BTreeMap<usize, String> = BTreeMap::new();
+    let mut region_entries: BTreeMap<usize, BTreeMap<usize, RawServerEntry>> = BTreeMap::new();
+    let mut top_entries: BTreeMap<usize, RawTopServer> = BTreeMap::new();
+
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with(';') || trimmed.starts_with('#') {
+            continue;
+        }
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            let name = trimmed[1..trimmed.len() - 1].trim();
+            section = if name.eq_ignore_ascii_case("list") {
+                Section::List
+            } else if name.eq_ignore_ascii_case("topservers") {
+                Section::TopServers
+            } else if name
+                .get(..7)
+                .is_some_and(|p| p.eq_ignore_ascii_case("region_"))
+            {
+                name[7..]
+                    .parse::<usize>()
+                    .map(Section::Region)
+                    .unwrap_or(Section::Ignored)
+            } else {
+                Section::Ignored
+            };
+            continue;
+        }
+        let Some((raw_key, raw_val)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let key = raw_key.trim();
+        let val = raw_val.trim();
+
+        match section {
+            Section::Ignored => {}
+            Section::List => {
+                if key
+                    .get(..7)
+                    .is_some_and(|p| p.eq_ignore_ascii_case("region_"))
+                {
+                    if let Ok(region_idx) = key[7..].parse::<usize>() {
+                        let cleaned = strip_color_tags(val);
+                        if !cleaned.is_empty() {
+                            region_names.insert(region_idx, cleaned);
+                        }
+                    }
+                }
+            }
+            Section::Region(region_idx) => {
+                let Some((idx_str, field)) = key.split_once('_') else {
+                    continue;
+                };
+                let Ok(item_idx) = idx_str.parse::<usize>() else {
+                    continue;
+                };
+                let slot = region_entries
+                    .entry(region_idx)
+                    .or_default()
+                    .entry(item_idx)
+                    .or_default();
+                if field.eq_ignore_ascii_case("title") {
+                    slot.title = Some(val.to_string());
+                } else if field.eq_ignore_ascii_case("address") {
+                    slot.address = Some(val.to_string());
+                }
+            }
+            Section::TopServers => {
+                let Some((idx_str, field)) = key.split_once('_') else {
+                    continue;
+                };
+                let Ok(top_idx) = idx_str.parse::<usize>() else {
+                    continue;
+                };
+                let slot = top_entries.entry(top_idx).or_default();
+                if field.eq_ignore_ascii_case("title") {
+                    slot.title = Some(val.to_string());
+                } else if field.eq_ignore_ascii_case("server") {
+                    if let Some((r_str, s_str)) = val.split_once(',') {
+                        if let (Ok(r_idx), Ok(s_idx)) =
+                            (r_str.trim().parse::<usize>(), s_str.trim().parse::<usize>())
+                        {
+                            slot.target = Some((r_idx, s_idx));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let total_regions = region_entries.len();
+    let mut regions = Vec::new();
+    let mut ini_region_to_pos: BTreeMap<usize, (usize, BTreeMap<usize, usize>)> = BTreeMap::new();
+
+    for (region_idx, items) in region_entries {
+        let mut servers = Vec::new();
+        let mut ini_item_to_pos = BTreeMap::new();
+
+        for (item_idx, raw) in items {
+            let Some(raw_addr) = raw
+                .address
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let Some(addr) = parse_socket_addr(&raw_addr, default_port) else {
+                continue;
+            };
+            let cleaned = raw
+                .title
+                .as_deref()
+                .map(strip_color_tags)
+                .unwrap_or_default();
+            let name = if cleaned.is_empty() {
+                raw_addr
+            } else {
+                cleaned
+            };
+            let server_pos = servers.len();
+            ini_item_to_pos.insert(item_idx, server_pos);
+            servers.push(RealmEntry {
+                id: format!("region_{region_idx}_{item_idx}"),
+                name,
+                addr,
+            });
+        }
+
+        if servers.is_empty() {
+            continue;
+        }
+        let region_name = region_names.get(&region_idx).cloned().unwrap_or_else(|| {
+            if region_names.is_empty() && total_regions == 1 {
+                RealmCatalog::DEFAULT_REGION_NAME.to_string()
+            } else {
+                format!("Region {region_idx}")
+            }
+        });
+        let region_pos = regions.len();
+        ini_region_to_pos.insert(region_idx, (region_pos, ini_item_to_pos));
+        regions.push(RealmRegion {
+            index: region_idx,
+            name: region_name,
+            servers,
+        });
+    }
+
+    let mut top_servers = Vec::new();
+    for raw in top_entries.into_values() {
+        let Some((ini_region_idx, ini_server_idx)) = raw.target else {
+            continue;
+        };
+        let Some((region_pos, item_map)) = ini_region_to_pos.get(&ini_region_idx) else {
+            continue;
+        };
+        let Some(&server_pos) = item_map.get(&ini_server_idx) else {
+            continue;
+        };
+        let mut entry = regions[*region_pos].servers[server_pos].clone();
+        if let Some(cleaned) = raw
+            .title
+            .as_deref()
+            .map(strip_color_tags)
+            .filter(|s| !s.is_empty())
+        {
+            entry.name = cleaned;
+        }
+        top_servers.push(TopServerEntry {
+            region_index: *region_pos,
+            server_index: server_pos,
+            entry,
+        });
+    }
+
+    RealmCatalog {
+        regions,
+        top_servers,
+    }
+}
+
+/// Loads `settings/connectings.ini` raw bytes into a [`RealmCatalog`], applying `BISHOP_ADDR`
+/// override and localhost fallback identically to [`load_login_realms`].
+pub fn load_login_catalog(
+    install_root: &InstallRoot,
+    config: &AppConfig,
+    env_bishop_addr: Option<&str>,
+) -> RealmCatalog {
+    let default_port = game_serv_port(config);
+    let mut catalog = install_root
+        .connectings_ini_path()
+        .and_then(|path| fs::read(path).ok())
+        .map(|bytes| parse_connectings_catalog(&bytes, default_port))
+        .unwrap_or_default();
+
+    let env_entry = env_bishop_addr
+        .and_then(|s| s.trim().parse::<SocketAddr>().ok())
+        .map(|addr| RealmEntry {
+            id: "env".to_string(),
+            name: "LOCAL REALM".to_string(),
+            addr,
+        });
+
+    let mut seen_addrs = HashSet::new();
+    if let Some(ref entry) = env_entry {
+        seen_addrs.insert(entry.addr);
+    }
+
+    for region in &mut catalog.regions {
+        region.servers.retain(|s| seen_addrs.insert(s.addr));
+    }
+    catalog.regions.retain(|region| !region.servers.is_empty());
+
+    if let Some(entry) = env_entry {
+        if let Some(first) = catalog.regions.first_mut() {
+            first.servers.insert(0, entry);
+        } else {
+            catalog.regions.push(RealmRegion {
+                index: 0,
+                name: RealmCatalog::DEFAULT_REGION_NAME.to_string(),
+                servers: vec![entry],
+            });
+        }
+    }
+
+    if !catalog.top_servers.is_empty() {
+        let mut resolved_tops = Vec::with_capacity(catalog.top_servers.len());
+        for top in catalog.top_servers {
+            let located = catalog
+                .regions
+                .iter()
+                .enumerate()
+                .find_map(|(r_pos, region)| {
+                    region
+                        .servers
+                        .iter()
+                        .position(|s| s.id == top.entry.id)
+                        .map(|s_pos| (r_pos, s_pos))
+                })
+                .or_else(|| {
+                    catalog
+                        .regions
+                        .iter()
+                        .enumerate()
+                        .find_map(|(r_pos, region)| {
+                            region
+                                .servers
+                                .iter()
+                                .position(|s| s.addr == top.entry.addr)
+                                .map(|s_pos| (r_pos, s_pos))
+                        })
+                });
+            if let Some((region_index, server_index)) = located {
+                resolved_tops.push(TopServerEntry {
+                    region_index,
+                    server_index,
+                    entry: top.entry,
+                });
+            }
+        }
+        catalog.top_servers = resolved_tops;
+    }
+
+    if catalog.regions.is_empty() {
+        return RealmCatalog::from_flat(vec![RealmEntry {
+            id: "local".to_string(),
+            name: "LOCAL REALM".to_string(),
+            addr: SocketAddr::from(([127, 0, 0, 1], default_port)),
+        }]);
+    }
+
+    catalog
 }
 
 pub fn load_login_realms(

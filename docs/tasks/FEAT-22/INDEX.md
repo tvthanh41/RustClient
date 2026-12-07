@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 34 | 10 | 0 | 24 |
+| 34 | 11 | 0 | 23 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -18,7 +18,7 @@
 | [TASK-22-06](Task-22-06.md) | `HIGH` | Open `KUiSelServer` (`0x2a89b2eb`) first on legacy startup and fix ServerSelect/Login/RoleSelect navigation | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-05](Task-22-05.md) |
 | [TASK-22-07A](Task-22-07A.md) | `HIGH` | Implement standalone `KUiConnectInfo` (`0x83a1ad7d`) model, `InfoStringTable`, and `[Message]` overlay | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-06](Task-22-06.md) |
 | [TASK-22-07B](Task-22-07B.md) | `HIGH` | Wire `KUiConnectInfo` (`0x83a1ad7d`) across `bishop_session`, `login`, and `ScreenHost` | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-07A](Task-22-07A.md) |
-| [TASK-22-08A](Task-22-08A.md) | `MEDIUM` | Parse `connectings.ini` `[List]` regions and `[TopServers]` into `RealmCatalog` and wire `main.rs` startup | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-07B](Task-22-07B.md) |
+| [TASK-22-08A](Task-22-08A.md) | `MEDIUM` | Parse `connectings.ini` `[List]` regions and `[TopServers]` into `RealmCatalog` and wire `main.rs` startup | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-07B](Task-22-07B.md) |
 | [TASK-22-08B](Task-22-08B.md) | `MEDIUM` | Wire multi-region filtering, multi-column `NewList`/`RegionList` grid, and double-click confirm in `KUiSelServer` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-08A](Task-22-08A.md) |
 | [TASK-22-09](Task-22-09.md) | `MEDIUM` | Persist `Remember` account, auto-focus Login edits, and wire `Tab`/`Enter`/`Esc` keyboard navigation | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-08B](Task-22-08B.md) |
 | [TASK-22-10](Task-22-10.md) | `HIGH` | Decode full 88-byte `BishopRoleEntry`, populate `SelPlayer` role cards, auto-select slot 0, and pass `body_type` in `C2S 0x21` | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-09](Task-22-09.md) |

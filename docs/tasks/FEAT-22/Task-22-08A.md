@@ -1,6 +1,6 @@
 # TASK-22-08A: Parse `connectings.ini` `[List]` regions and `[TopServers]` into `RealmCatalog` and wire `main.rs` startup
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Severity:** `MEDIUM`
 - **Complexity:** `[Complexity: Medium]`
 - **Origin:** Planned (FEAT-22, Live Audit Track 2 `T2-03`)
@@ -50,11 +50,11 @@ Expect: all tests pass, 0 failed.
 - `pak_skin_atlas_tests.rs` (updated in `TASK-22-08B` if needed)
 
 ## Done when
-- [ ] `parse_connectings_catalog` decodes TCVN3 `[List]` regions and `[TopServers]` from raw bytes and `main.rs::init_login` calls `load_login_catalog` -> `with_login_catalog_and_paks`
-- [ ] `install_root_tests` passes (production caller: `main.rs::init_login` -> `load_login_catalog` -> `parse_connectings_catalog`)
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --lib --test install_root_tests --test login_flow_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --bin jx2-client --test install_root_tests --test login_flow_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
-- [ ] No field/state is written but never read
+- [x] `parse_connectings_catalog` decodes TCVN3 `[List]` regions and `[TopServers]` from raw bytes and `main.rs::init_login` calls `load_login_catalog` -> `with_login_catalog_and_paks`
+- [x] `install_root_tests` passes (production caller: `main.rs::init_login` -> `load_login_catalog` -> `parse_connectings_catalog`)
+- [x] Scoped tests pass: `cargo test -p jx2-screens --lib --test install_root_tests --test login_flow_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --bin jx2-client --test install_root_tests --test login_flow_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
+- [x] No field/state is written but never read
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-07: Completed and approved (RealmCatalog + TCVN3-safe parse_connectings_catalog/load_login_catalog wired into ScreenHost & main.rs; scoped tests/clippy/fmt green).

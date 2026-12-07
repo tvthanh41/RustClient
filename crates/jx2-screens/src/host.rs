@@ -18,7 +18,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::audio_director::WorldAudioDirector;
-use crate::bishop_session::{auth_error_info_string_id, BishopEvent, BishopSession, RealmEntry};
+use crate::bishop_session::{
+    auth_error_info_string_id, BishopEvent, BishopSession, RealmCatalog, RealmEntry,
+};
 use crate::connect_info::{
     bind_legacy_connect_info_widgets, ConnectInfoModal, ConnectInfoStage, ConnectReturnTarget,
     InfoStringTable, LEGACY_CONNECT_INFO_HASH, SCRIPT_CONNECT_INFO_CANCEL,
@@ -1594,8 +1596,16 @@ impl ScreenHost {
         realms: Vec<RealmEntry>,
         config_path: Option<PathBuf>,
     ) -> std::io::Result<Self> {
+        Self::with_login_catalog(viewport, RealmCatalog::from_flat(realms), config_path)
+    }
+
+    pub fn with_login_catalog(
+        viewport: (u32, u32),
+        catalog: RealmCatalog,
+        config_path: Option<PathBuf>,
+    ) -> std::io::Result<Self> {
         let (w, h) = (viewport.0.max(1), viewport.1.max(1));
-        let login_screen = LoginScreen::new(realms, config_path);
+        let login_screen = LoginScreen::with_catalog(catalog, config_path);
         let shell = build_login_shell((w as i32, h as i32), None, &login_screen, true)
             .expect("synthetic login shell cannot fail");
         let bishop = BishopSession::new()?;
@@ -1617,8 +1627,22 @@ impl ScreenHost {
         config_path: Option<PathBuf>,
         source: Rc<RefCell<PakSpriteSource>>,
     ) -> Result<Self, UiError> {
+        Self::with_login_catalog_and_paks(
+            viewport,
+            RealmCatalog::from_flat(realms),
+            config_path,
+            source,
+        )
+    }
+
+    pub fn with_login_catalog_and_paks(
+        viewport: (u32, u32),
+        catalog: RealmCatalog,
+        config_path: Option<PathBuf>,
+        source: Rc<RefCell<PakSpriteSource>>,
+    ) -> Result<Self, UiError> {
         let (w, h) = (viewport.0.max(1), viewport.1.max(1));
-        let login_screen = LoginScreen::new(realms, config_path);
+        let login_screen = LoginScreen::with_catalog(catalog, config_path);
         let shell = build_login_shell((w as i32, h as i32), Some(&source), &login_screen, false)?;
         let bishop = BishopSession::new()?;
         let info_strings = InfoStringTable::from_archives(source.borrow().archives());
@@ -1637,6 +1661,10 @@ impl ScreenHost {
             host.login.as_mut().map(|l| &mut l.active_login_bg),
         );
         Ok(host)
+    }
+
+    pub fn login_catalog(&self) -> Option<&RealmCatalog> {
+        self.login.as_ref().map(|login| login.screen.catalog())
     }
 
     pub fn with_archived_layout(

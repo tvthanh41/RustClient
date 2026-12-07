@@ -15,7 +15,7 @@ use jx2_render::{GraphicsContext, RenderConfig};
 use jx2_screens::host::{
     load_runtime_fonts, open_legacy_sprite_source, ScreenHost, WorldBootstrap,
 };
-use jx2_screens::install_root::{load_login_realms, InstallRoot};
+use jx2_screens::install_root::{load_login_catalog, InstallRoot};
 use jx2_screens::options::LiveSettingsSink;
 use jx2_screens::WorldGpuRenderer;
 use jx2_text::font::FontSet;
@@ -190,23 +190,23 @@ impl ScreenApp {
     ) -> Result<(ScreenHost, Option<SharedPakSource>), Box<dyn Error>> {
         let config_root = install_root.root_dir();
         let env_bishop = std::env::var("BISHOP_ADDR").ok();
-        let realms = load_login_realms(install_root, &config, env_bishop.as_deref());
+        let catalog = load_login_catalog(install_root, &config, env_bishop.as_deref());
         let (mut host, active_source) = match sprite_source {
-            Some(source) => match ScreenHost::with_login_and_paks(
+            Some(source) => match ScreenHost::with_login_catalog_and_paks(
                 dims,
-                realms.clone(),
+                catalog.clone(),
                 Some(config_path.clone()),
                 Rc::clone(&source),
             ) {
                 Ok(host) => (host, Some(source)),
                 Err(UiError::EntryNotFound { .. }) => (
-                    ScreenHost::with_login(dims, realms, Some(config_path.clone()))?,
+                    ScreenHost::with_login_catalog(dims, catalog, Some(config_path.clone()))?,
                     None,
                 ),
                 Err(err) => return Err(Box::new(err)),
             },
             None => (
-                ScreenHost::with_login(dims, realms, Some(config_path.clone()))?,
+                ScreenHost::with_login_catalog(dims, catalog, Some(config_path.clone()))?,
                 None,
             ),
         };

@@ -30,6 +30,56 @@ pub struct RealmEntry {
     pub addr: SocketAddr,
 }
 
+/// A named server region parsed from `settings/connectings.ini` (`[List]` + `[Region_<i>]`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RealmRegion {
+    pub index: usize,
+    pub name: String,
+    pub servers: Vec<RealmEntry>,
+}
+
+/// A recommended server entry from `[TopServers]` resolved against `RealmCatalog::regions`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TopServerEntry {
+    pub region_index: usize,
+    pub server_index: usize,
+    pub entry: RealmEntry,
+}
+
+/// Hierarchical realm catalog containing regions and resolved `[TopServers]` entries.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RealmCatalog {
+    pub regions: Vec<RealmRegion>,
+    pub top_servers: Vec<TopServerEntry>,
+}
+
+impl RealmCatalog {
+    pub const DEFAULT_REGION_NAME: &'static str = "Cụm máy chủ";
+
+    /// Wraps a flat realm list in a single default region for backward compatibility.
+    pub fn from_flat(realms: Vec<RealmEntry>) -> Self {
+        if realms.is_empty() {
+            return Self::default();
+        }
+        Self {
+            regions: vec![RealmRegion {
+                index: 0,
+                name: Self::DEFAULT_REGION_NAME.to_string(),
+                servers: realms,
+            }],
+            top_servers: Vec::new(),
+        }
+    }
+
+    /// Returns all realms across all regions in catalog order.
+    pub fn all_realms(&self) -> Vec<RealmEntry> {
+        self.regions
+            .iter()
+            .flat_map(|region| region.servers.iter().cloned())
+            .collect()
+    }
+}
+
 /// Asynchronous pre-game events emitted by [`BishopSession`].
 #[derive(Debug)]
 #[allow(clippy::large_enum_variant)]
