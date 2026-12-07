@@ -151,3 +151,17 @@ Earlier FEAT-13/FEAT-18 notes looked for mana inside `S2C 0x32` (`0x004e7850`) a
     - `\settings\object.txt` (`hash_file_name = 0xae71ff87`) is present in `data\settings_c.pak` and contains real `Item` (`kind == 2`) and `RandSound` (`kind == 5`) entries.
     - `\settings\obj\objdata.txt` (`hash_file_name = 0x40344f1a`) is absent from all shipped PAK archives.
   - `KObjData::Load` (`0x005f4769 -> 0x005f48b0`) inserts parsed rows via `std::map::insert`, keeping the first entry when duplicate `data_id` keys occur rather than overwriting.
+
+
+## Addendum (2026-12-07): `KObjSet::SearchObjAt` (`0x004f30c0`) Selectable Kind Filter
+
+- **Used by:** TASK-21-13-01
+- **Confidence:** `observed` (direct x86 disassembly of `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`, `SHA-256 = 83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`)
+- **Reproduce:**
+  - `C:\msys64\ucrt64\bin\objdump.exe -d -M intel --start-address=0x0040e8e0 --stop-address=0x0040e9b3 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (`FindSelectObj`)
+  - `C:\msys64\ucrt64\bin\objdump.exe -d -M intel --start-address=0x0050fe10 --stop-address=0x0050fe5c C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (`0x0050fe10 -> 0x004f30c0`)
+  - `C:\msys64\ucrt64\bin\objdump.exe -d -M intel --start-address=0x004f30c0 --stop-address=0x004f3200 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (`KObjSet::SearchObjAt`)
+- **Finding:**
+  - `KCoreShell::FindSelectObj` (`0x0040e8e0`, called by `Mouse_Action` at `0x00642e55`) delegates via `0x0050fe10` (radius `0x28`) to `KObjSet::SearchObjAt` (`0x004f30c0`).
+  - Before hit-testing screen/world bounds, `0x004f317e..0x004f31f5` requires `m_nRegionIdx >= 0` (`[obj + 0x18] >= 0`) and filters `m_nKind` (`[obj + 0x08]`) strictly to **`{1 (Box), 2 (Item), 3 (Money), 7 (Door), 9 (Prop)}`**.
+  - All non-interactive kinds (`0 = MapObj` / provisional `0x2d` stubs, `4 = LoopSound`, `5 = RandSound`, `6 = Light`, `8 = Trap`, `10 = Obst`) are skipped (`jmp 0x4f3152`) and must never be returned by cursor picking or accepted as pickup targets.
