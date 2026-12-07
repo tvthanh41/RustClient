@@ -15,7 +15,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
+use crate::audio_director::WorldAudioDirector;
 use crate::bishop_session::{BishopEvent, BishopSession, RealmEntry};
 use crate::equip_shop_panel;
 use crate::game_transport::{GameServerTransport, GameTransportEvent};
@@ -30,9 +32,10 @@ use crate::login::{
 use crate::npc_dialog_panel;
 use crate::options::{
     bind_legacy_options_widgets, bind_legacy_system_menu_widgets, is_options_hash,
-    is_system_menu_hash, options_layout, OptionsScreen, SettingsSink, LEGACY_OPTIONS_HASH,
-    LEGACY_SYSTEM_MENU_HASH, OPTIONS_SCREEN_HASH, SCRIPT_OPT_APPLY, SCRIPT_OPT_CANCEL,
-    SCRIPT_OPT_MODE_BORDERLESS, SCRIPT_OPT_MODE_WINDOWED, SCRIPT_OPT_VOL_DEC, SCRIPT_OPT_VOL_INC,
+    is_system_menu_hash, options_layout, OptionsScreen, SettingsSink, SharedAudioEngine,
+    LEGACY_OPTIONS_HASH, LEGACY_SYSTEM_MENU_HASH, OPTIONS_SCREEN_HASH, SCRIPT_OPT_APPLY,
+    SCRIPT_OPT_CANCEL, SCRIPT_OPT_MODE_BORDERLESS, SCRIPT_OPT_MODE_WINDOWED, SCRIPT_OPT_VOL_DEC,
+    SCRIPT_OPT_VOL_INC,
 };
 use crate::role_select::{
     bind_legacy_create_role_widgets, bind_legacy_role_select_widgets, create_role_layout,
@@ -52,10 +55,11 @@ use jx2_app::config::WindowMode;
 use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::{
-    ActiveNpcDialogView, AutomationOutcome, BuyerStallStage, CombatAction, CombatInputRouter,
-    CommonInputView, GameSession, ItemSessionSetupError, SellerStallStage, ShopError,
-    ShopRepairMode, ShortcutProfile, StallError, StorageBoxRequest, StorageError, TradeError,
-    TradeStage, SHOP_MIN_BUY_COUNT, STORAGE_GRID_HEIGHT, TRADE_GRID_HEIGHT, TRADE_GRID_WIDTH,
+    ActiveNpcDialogView, AutomationOutcome, BuyerStallStage, CombatAction, CombatInputOutcome,
+    CombatInputRouter, CommonInputView, GameSession, ItemSessionSetupError, SellerStallStage,
+    ShopError, ShopRepairMode, ShortcutProfile, StallError, StorageBoxRequest, StorageError,
+    TradeError, TradeStage, SHOP_MIN_BUY_COUNT, STORAGE_GRID_HEIGHT, TRADE_GRID_HEIGHT,
+    TRADE_GRID_WIDTH,
 };
 use jx2_item::{
     default_profile_rooms, EquipRequirements, EquipmentSlot, InventoryLocation,
@@ -596,6 +600,7 @@ fn bind_legacy_world_screen(
 fn open_preferred_world_screen(
     shell: &mut DawnUiShell,
     pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    audio: Option<&WorldAudioDirector>,
     legacy_hash: u32,
     fallback_hash: u32,
     modal: bool,
@@ -613,6 +618,9 @@ fn open_preferred_world_screen(
     if opened {
         if let Some(screen) = shell.screens_mut().iter_mut().find(|s| s.hash == hash) {
             bind_legacy_world_screen(screen, pak_source);
+        }
+        if let Some(audio) = audio {
+            audio.play_ui_sfx(1);
         }
         Some(hash)
     } else {
@@ -1185,7 +1193,12 @@ fn sync_login_background(shell: &mut DawnUiShell) {
     }
 }
 
-fn return_to_login_on_disconnect(shell: &mut DawnUiShell, login: &mut LoginState, message: &str) {
+fn return_to_login_on_disconnect(
+    shell: &mut DawnUiShell,
+    login: &mut LoginState,
+    audio: Option<&mut WorldAudioDirector>,
+    message: &str,
+) {
     login.role_select.on_enter_failed("");
     login.role_select.on_create_failed("");
     login.role_select.set_roles(Vec::new());
@@ -1226,6 +1239,9 @@ fn return_to_login_on_disconnect(shell: &mut DawnUiShell, login: &mut LoginState
         login.screen.sync_widgets(screen);
     }
     sync_login_background(shell);
+    if let Some(audio) = audio {
+        audio.enter_title_screen();
+    }
 }
 
 const LEGACY_LOGIN_SHELL_HASHES: [u32; 7] = [
@@ -1311,6 +1327,8 @@ pub struct ScreenHost {
     login: Option<LoginState>,
     options: OptionsScreen,
     settings: Option<Box<dyn SettingsSink>>,
+    audio: Option<WorldAudioDirector>,
+    last_audio_tick_ms: Option<u32>,
     pak_source: Option<Rc<RefCell<PakSpriteSource>>>,
     legacy_f5_assets: Option<LegacyF5Assets>,
     shortcut_ini_path: Option<PathBuf>,
@@ -1333,6 +1351,8 @@ impl ScreenHost {
             login: None,
             options: OptionsScreen::default(),
             settings: None,
+            audio: None,
+            last_audio_tick_ms: None,
             pak_source: None,
             legacy_f5_assets: None,
             shortcut_ini_path: None,
@@ -1428,6 +1448,24 @@ impl ScreenHost {
         self.settings = Some(sink);
     }
 
+    pub fn set_audio_engine(&mut self, audio: SharedAudioEngine, vfs: Option<&Arc<Vfs>>) {
+        let mut director = WorldAudioDirector::new(audio, vfs);
+        self.shell.set_sfx_sink(director.ui_sfx_sink());
+        if self.world.is_none() {
+            director.enter_title_screen();
+        }
+        self.audio = Some(director);
+    }
+
+    #[must_use]
+    pub fn audio_director(&self) -> Option<&WorldAudioDirector> {
+        self.audio.as_ref()
+    }
+
+    pub fn audio_director_mut(&mut self) -> Option<&mut WorldAudioDirector> {
+        self.audio.as_mut()
+    }
+
     pub fn exit_requested(&self) -> bool {
         self.exit_requested
     }
@@ -1458,7 +1496,7 @@ impl ScreenHost {
         }
     }
 
-    fn return_to_login_from_world(&mut self) {
+    pub fn return_to_login_from_world(&mut self) {
         self.disconnect_active_sessions();
         self.world = None;
         self.legacy_f5_assets = None;
@@ -1473,8 +1511,14 @@ impl ScreenHost {
             login.screen.on_auth_failed("");
             if let Ok(shell) = build_login_shell(viewport, pak_source, &login.screen, true) {
                 self.shell = shell;
+                if let Some(audio) = self.audio.as_ref() {
+                    self.shell.set_sfx_sink(audio.ui_sfx_sink());
+                }
             }
             sync_login_background(&mut self.shell);
+        }
+        if let Some(audio) = self.audio.as_mut() {
+            audio.enter_title_screen();
         }
     }
 
@@ -1678,6 +1722,7 @@ impl ScreenHost {
             let opened = open_preferred_world_screen(
                 &mut self.shell,
                 self.pak_source.as_ref(),
+                self.audio.as_ref(),
                 stall::LEGACY_STALL_MANAGE_PANEL_HASH,
                 stall::STALL_MANAGE_PANEL_HASH,
                 false,
@@ -1859,6 +1904,11 @@ impl ScreenHost {
         let result = self.handle_input_inner(event, now_ms, metrics, None);
         npc_dialog_panel::ensure_msg_sel_topmost(&mut self.shell);
         self.sync_legacy_party_hud_visibility();
+        if result.opened.is_some() {
+            if let Some(audio) = self.audio.as_ref() {
+                audio.play_ui_sfx(1);
+            }
+        }
         result
     }
 
@@ -1872,6 +1922,11 @@ impl ScreenHost {
         let result = self.handle_input_inner(event, now_ms, metrics, Some(equip_requirements));
         npc_dialog_panel::ensure_msg_sel_topmost(&mut self.shell);
         self.sync_legacy_party_hud_visibility();
+        if result.opened.is_some() {
+            if let Some(audio) = self.audio.as_ref() {
+                audio.play_ui_sfx(1);
+            }
+        }
         result
     }
 
@@ -2149,6 +2204,7 @@ impl ScreenHost {
                                     let _ = open_preferred_world_screen(
                                         &mut self.shell,
                                         self.pak_source.as_ref(),
+                                        self.audio.as_ref(),
                                         shop::LEGACY_SHOP_SELL_MODAL_HASH,
                                         shop::SHOP_SELL_MODAL_HASH,
                                         true,
@@ -2173,6 +2229,7 @@ impl ScreenHost {
                                     let _ = open_preferred_world_screen(
                                         &mut self.shell,
                                         self.pak_source.as_ref(),
+                                        self.audio.as_ref(),
                                         shop::LEGACY_SHOP_REPAIR_MODAL_HASH,
                                         shop::SHOP_REPAIR_MODAL_HASH,
                                         true,
@@ -2789,7 +2846,7 @@ impl ScreenHost {
 
                 if role_select_cancel {
                     login.bishop.disconnect();
-                    return_to_login_on_disconnect(&mut self.shell, login, "");
+                    return_to_login_on_disconnect(&mut self.shell, login, self.audio.as_mut(), "");
                     result.consumed = true;
                     result.redraw = true;
                 }
@@ -2928,6 +2985,7 @@ impl ScreenHost {
                                     return_to_login_on_disconnect(
                                         &mut self.shell,
                                         login,
+                                        self.audio.as_mut(),
                                         &err.to_string(),
                                     );
                                 }
@@ -2963,6 +3021,7 @@ impl ScreenHost {
                                 return_to_login_on_disconnect(
                                     &mut self.shell,
                                     login,
+                                    self.audio.as_mut(),
                                     &err.to_string(),
                                 );
                             }
@@ -3700,6 +3759,7 @@ impl ScreenHost {
                                             let _ = open_preferred_world_screen(
                                                 &mut self.shell,
                                                 self.pak_source.as_ref(),
+                                                self.audio.as_ref(),
                                                 stall::LEGACY_STALL_PRICE_MODAL_HASH,
                                                 stall::STALL_PRICE_MODAL_HASH,
                                                 true,
@@ -3825,6 +3885,7 @@ impl ScreenHost {
                                         let _ = open_preferred_world_screen(
                                             &mut self.shell,
                                             self.pak_source.as_ref(),
+                                            self.audio.as_ref(),
                                             stall::LEGACY_STALL_BUY_CONFIRM_HASH,
                                             stall::STALL_BUY_CONFIRM_MODAL_HASH,
                                             true,
@@ -3973,6 +4034,7 @@ impl ScreenHost {
                                         let _ = open_preferred_world_screen(
                                             &mut self.shell,
                                             self.pak_source.as_ref(),
+                                            self.audio.as_ref(),
                                             legacy_hash,
                                             storage::STORAGE_SILVER_MODAL_HASH,
                                             true,
@@ -4031,6 +4093,7 @@ impl ScreenHost {
                                         let _ = open_preferred_world_screen(
                                             &mut self.shell,
                                             self.pak_source.as_ref(),
+                                            self.audio.as_ref(),
                                             legacy_hash,
                                             storage::STORAGE_PASSWORD_MODAL_HASH,
                                             true,
@@ -4048,6 +4111,7 @@ impl ScreenHost {
                                         let _ = open_preferred_world_screen(
                                             &mut self.shell,
                                             self.pak_source.as_ref(),
+                                            self.audio.as_ref(),
                                             legacy_hash,
                                             storage::STORAGE_PASSWORD_MODAL_HASH,
                                             true,
@@ -4410,6 +4474,7 @@ impl ScreenHost {
                                                 let _ = open_preferred_world_screen(
                                                     &mut self.shell,
                                                     self.pak_source.as_ref(),
+                                                    self.audio.as_ref(),
                                                     shop::LEGACY_SHOP_BUY_MODAL_HASH,
                                                     shop::SHOP_BUY_MODAL_HASH,
                                                     true,
@@ -4786,6 +4851,7 @@ impl ScreenHost {
                                                         sync_trade_panels_inner(
                                                             &mut self.shell,
                                                             self.pak_source.as_ref(),
+                                                            self.audio.as_ref(),
                                                             world,
                                                             true,
                                                         );
@@ -5167,6 +5233,9 @@ impl ScreenHost {
                             result.consumed = true;
                             result.redraw = true;
                         } else if try_click_world_npc(world, pointer) {
+                            if let Some(audio) = self.audio.as_ref() {
+                                audio.play_ui_sfx(8);
+                            }
                             result.consumed = true;
                             result.redraw = true;
                         }
@@ -5228,12 +5297,16 @@ impl ScreenHost {
                                     y: storage_view.active_page * STORAGE_GRID_HEIGHT + gy,
                                 };
                                 if target != drag.source {
-                                    execute_storage_drag_move(
+                                    if execute_storage_drag_move(
                                         self.game_transport.is_connected(),
                                         world,
                                         drag,
                                         target,
-                                    );
+                                    ) {
+                                        if let Some(audio) = self.audio.as_ref() {
+                                            audio.play_ui_sfx(3);
+                                        }
+                                    }
                                     result.consumed = true;
                                     result.redraw = true;
                                 }
@@ -5246,12 +5319,16 @@ impl ScreenHost {
                                         x: bx,
                                         y: by,
                                     };
-                                    execute_storage_drag_move(
+                                    if execute_storage_drag_move(
                                         self.game_transport.is_connected(),
                                         world,
                                         drag,
                                         target,
-                                    );
+                                    ) {
+                                        if let Some(audio) = self.audio.as_ref() {
+                                            audio.play_ui_sfx(3);
+                                        }
+                                    }
                                     result.consumed = true;
                                     result.redraw = true;
                                 }
@@ -5889,22 +5966,32 @@ impl ScreenHost {
                 }
                 ScriptHostCommand::ShortcutUseItem(slot) => {
                     if let Some(world) = self.world.as_mut() {
-                        let _ = world.session.handle_combat_action(
+                        let outcome = world.session.handle_combat_action(
                             CombatAction::ShortcutUseItem(slot),
                             &world.camera,
                             None,
                             None,
                         );
+                        if should_play_quickbar_sfx(outcome) {
+                            if let Some(audio) = self.audio.as_ref() {
+                                audio.play_game_sfx(13);
+                            }
+                        }
                     }
                 }
                 ScriptHostCommand::ShortcutUseItemByPage { slot, page } => {
                     if let Some(world) = self.world.as_mut() {
-                        let _ = world.session.handle_combat_action(
+                        let outcome = world.session.handle_combat_action(
                             CombatAction::ShortcutUseItemByPage { slot, page },
                             &world.camera,
                             None,
                             None,
                         );
+                        if should_play_quickbar_sfx(outcome) {
+                            if let Some(audio) = self.audio.as_ref() {
+                                audio.play_game_sfx(13);
+                            }
+                        }
                     }
                 }
                 ScriptHostCommand::TravelChatTab(delta) => {
@@ -6950,7 +7037,12 @@ impl ScreenHost {
                             if login.bishop.has_live_link() {
                                 login.role_select.on_create_failed(&message);
                             } else {
-                                return_to_login_on_disconnect(&mut self.shell, login, &message);
+                                return_to_login_on_disconnect(
+                                    &mut self.shell,
+                                    login,
+                                    self.audio.as_mut(),
+                                    &message,
+                                );
                             }
                         }
                         BishopEvent::EnterGameInfo { info, .. } => {
@@ -6969,7 +7061,12 @@ impl ScreenHost {
                             if login.bishop.has_live_link() {
                                 login.role_select.on_enter_failed(&message);
                             } else {
-                                return_to_login_on_disconnect(&mut self.shell, login, &message);
+                                return_to_login_on_disconnect(
+                                    &mut self.shell,
+                                    login,
+                                    self.audio.as_mut(),
+                                    &message,
+                                );
                             }
                         }
                     }
@@ -7095,6 +7192,9 @@ impl ScreenHost {
                     if let Some(source) = self.pak_source.as_ref() {
                         world_shell.set_sprite_dimensions(Box::new(Rc::clone(source)));
                     }
+                    if let Some(audio) = self.audio.as_ref() {
+                        world_shell.set_sfx_sink(audio.ui_sfx_sink());
+                    }
                     self.shell = world_shell;
                     self.legacy_f5_assets = legacy_f5_assets;
                     ensure_chat_panel_open(&mut self.shell, self.pak_source.as_ref());
@@ -7169,14 +7269,41 @@ impl ScreenHost {
             sync_trade_panels_inner(
                 &mut self.shell,
                 self.pak_source.as_ref(),
+                self.audio.as_ref(),
                 world,
                 trade_connected,
             );
-            sync_stall_panels_inner(&mut self.shell, self.pak_source.as_ref(), world);
-            sync_storage_panels_inner(&mut self.shell, self.pak_source.as_ref(), world);
-            sync_shop_panels_inner(&mut self.shell, self.pak_source.as_ref(), world);
-            sync_equip_shop_panel_inner(&mut self.shell, self.pak_source.as_ref(), world);
-            sync_npc_dialog_panels_inner(&mut self.shell, self.pak_source.as_ref(), world, now_ms);
+            sync_stall_panels_inner(
+                &mut self.shell,
+                self.pak_source.as_ref(),
+                self.audio.as_ref(),
+                world,
+            );
+            sync_storage_panels_inner(
+                &mut self.shell,
+                self.pak_source.as_ref(),
+                self.audio.as_ref(),
+                world,
+            );
+            sync_shop_panels_inner(
+                &mut self.shell,
+                self.pak_source.as_ref(),
+                self.audio.as_ref(),
+                world,
+            );
+            sync_equip_shop_panel_inner(
+                &mut self.shell,
+                self.pak_source.as_ref(),
+                self.audio.as_ref(),
+                world,
+            );
+            sync_npc_dialog_panels_inner(
+                &mut self.shell,
+                self.pak_source.as_ref(),
+                self.audio.as_ref(),
+                world,
+                now_ms,
+            );
             item_protection::sync_f4_protection_modal(
                 &mut self.shell,
                 &mut world.protect_ui,
@@ -7195,6 +7322,19 @@ impl ScreenHost {
             let party_view = world.session.party_view();
             party::sync_legacy_party_widgets(&mut self.shell, &party_view);
             self.sync_legacy_party_hud_visibility();
+        }
+        let audio_dt_ms = match self.last_audio_tick_ms.replace(now_ms) {
+            Some(prev) => now_ms.saturating_sub(prev),
+            None => 0,
+        };
+        if let Some(director) = self.audio.as_ref() {
+            let listener_mps = self.world.as_ref().and_then(|world| {
+                let local_key = world.session.sim.world.local_player?;
+                let local = world.session.sim.world.get(local_key)?;
+                let pos = local.mps_pos();
+                Some((pos.x as f32, pos.y as f32))
+            });
+            director.tick(Duration::from_millis(u64::from(audio_dt_ms)), listener_mps);
         }
     }
 
@@ -8049,6 +8189,7 @@ fn close_screen_by_hash(shell: &mut DawnUiShell, hash: u32) -> bool {
 fn sync_trade_panels_inner(
     shell: &mut DawnUiShell,
     pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    audio: Option<&WorldAudioDirector>,
     world: &mut WorldItems,
     is_connected: bool,
 ) {
@@ -8104,6 +8245,7 @@ fn sync_trade_panels_inner(
                 let _ = open_preferred_world_screen(
                     shell,
                     pak_source,
+                    audio,
                     preferred_invite_hash,
                     trade::TRADE_INVITE_HASH,
                     false,
@@ -8131,6 +8273,7 @@ fn sync_trade_panels_inner(
                 let _ = open_preferred_world_screen(
                     shell,
                     pak_source,
+                    audio,
                     preferred_panel_hash,
                     trade::TRADE_PANEL_HASH,
                     false,
@@ -8172,6 +8315,7 @@ fn sync_trade_panels_inner(
 fn sync_stall_panels_inner(
     shell: &mut DawnUiShell,
     pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    audio: Option<&WorldAudioDirector>,
     world: &mut WorldItems,
 ) {
     let seller_view = world.session.seller_stall_view();
@@ -8205,6 +8349,7 @@ fn sync_stall_panels_inner(
                 let _ = open_preferred_world_screen(
                     shell,
                     pak_source,
+                    audio,
                     stall::LEGACY_STALL_BUY_PANEL_HASH,
                     stall::STALL_BUY_PANEL_HASH,
                     false,
@@ -8334,12 +8479,16 @@ fn close_all_storage_modals(shell: &mut DawnUiShell) {
     close_all_storage_password_modals(shell);
 }
 
+fn should_play_quickbar_sfx(outcome: CombatInputOutcome) -> bool {
+    matches!(outcome, CombatInputOutcome::QuickBarTriggered(_))
+}
+
 fn execute_storage_drag_move(
     connected: bool,
     world: &mut WorldItems,
     drag: storage::PendingStorageDrag,
     target: InventoryLocation,
-) {
+) -> bool {
     let res = if !connected {
         Err(StorageError::Disconnected)
     } else {
@@ -8357,9 +8506,11 @@ fn execute_storage_drag_move(
                 world.storage_ui.selected_storage_item = None;
             }
             world.storage_ui.status_banner = None;
+            true
         }
         Err(err) => {
             world.storage_ui.status_banner = Some(storage::format_storage_error(err));
+            false
         }
     }
 }
@@ -8367,10 +8518,14 @@ fn execute_storage_drag_move(
 fn sync_storage_panels_inner(
     shell: &mut DawnUiShell,
     pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    audio: Option<&WorldAudioDirector>,
     world: &mut WorldItems,
 ) {
     let view = world.session.storage_panel_view();
     if view.is_open && !world.storage_ui.prev_is_open {
+        if let Some(audio) = audio {
+            audio.play_game_sfx(11);
+        }
         if !shell.screens().iter().any(|s| is_f4_primary_hash(s.hash)) {
             let f4_hash = if shell.loader().by_hash(LEGACY_F4_INVENTORY_HASH).is_some() {
                 LEGACY_F4_INVENTORY_HASH
@@ -8391,12 +8546,16 @@ fn sync_storage_panels_inner(
             let _ = open_preferred_world_screen(
                 shell,
                 pak_source,
+                None,
                 storage::LEGACY_STORAGE_PANEL_HASH,
                 storage::STORAGE_PANEL_HASH,
                 false,
             );
         }
     } else if !view.is_open && world.storage_ui.prev_is_open {
+        if let Some(audio) = audio {
+            audio.play_game_sfx(12);
+        }
         close_all_storage_modals(shell);
         let _ = close_screen_by_hash(shell, storage::LEGACY_STORAGE_PANEL_HASH);
         let _ = close_screen_by_hash(shell, storage::STORAGE_PANEL_HASH);
@@ -8430,6 +8589,7 @@ fn close_shop_with_f4(shell: &mut DawnUiShell, world: &mut WorldItems) {
 fn sync_shop_panels_inner(
     shell: &mut DawnUiShell,
     pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    audio: Option<&WorldAudioDirector>,
     world: &mut WorldItems,
 ) {
     let view = world.session.merchant_shop_view();
@@ -8455,6 +8615,7 @@ fn sync_shop_panels_inner(
             let _ = open_preferred_world_screen(
                 shell,
                 pak_source,
+                audio,
                 shop::LEGACY_SHOP_PANEL_HASH,
                 shop::SHOP_PANEL_HASH,
                 false,
@@ -8480,6 +8641,7 @@ fn sync_shop_panels_inner(
 fn sync_equip_shop_panel_inner(
     shell: &mut DawnUiShell,
     pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    audio: Option<&WorldAudioDirector>,
     world: &mut WorldItems,
 ) {
     let view = world.session.equip_shop_view();
@@ -8494,6 +8656,7 @@ fn sync_equip_shop_panel_inner(
             let _ = open_preferred_world_screen(
                 shell,
                 pak_source,
+                audio,
                 equip_shop_panel::LEGACY_EQUIP_SHOP_HASH,
                 equip_shop_panel::EQUIP_SHOP_PANEL_HASH,
                 false,
@@ -8696,6 +8859,7 @@ fn try_click_world_npc(world: &mut WorldItems, pointer: PointI) -> bool {
 fn sync_npc_dialog_panels_inner(
     shell: &mut DawnUiShell,
     pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    audio: Option<&WorldAudioDirector>,
     world: &mut WorldItems,
     now_ms: u32,
 ) {
@@ -8713,6 +8877,7 @@ fn sync_npc_dialog_panels_inner(
             let _ = open_preferred_world_screen(
                 shell,
                 pak_source,
+                audio,
                 npc_dialog_panel::LEGACY_NPC_MSG_SEL_HASH,
                 npc_dialog_panel::NPC_MSG_SEL_HASH,
                 false,
@@ -8731,6 +8896,7 @@ fn sync_npc_dialog_panels_inner(
             let _ = open_preferred_world_screen(
                 shell,
                 pak_source,
+                audio,
                 npc_dialog_panel::LEGACY_NPC_TALK_INFO_HASH,
                 npc_dialog_panel::NPC_TALK_INFO_HASH,
                 false,
@@ -8752,6 +8918,7 @@ fn sync_npc_dialog_panels_inner(
             open_preferred_world_screen(
                 shell,
                 pak_source,
+                audio,
                 npc_dialog_panel::LEGACY_GET_STRING_HASH,
                 npc_dialog_panel::GET_STRING_HASH,
                 true,
@@ -9144,5 +9311,29 @@ mod tests {
         clear_untouched_cycled_whisper_prefix(&mut shell, &mut chat_ui);
         assert_eq!(shell.screens()[idx].edit_value(edit_id), "/Alice hello");
         assert_eq!(chat_ui.last_cycled_whisper_prefix, None);
+    }
+
+    #[test]
+    fn quickbar_sfx_gates_only_on_quick_bar_triggered() {
+        assert!(should_play_quickbar_sfx(
+            CombatInputOutcome::QuickBarTriggered(0)
+        ));
+        assert!(should_play_quickbar_sfx(
+            CombatInputOutcome::QuickBarTriggered(7)
+        ));
+        assert!(!should_play_quickbar_sfx(CombatInputOutcome::None));
+        assert!(!should_play_quickbar_sfx(
+            CombatInputOutcome::SelectedSkill(1, 1)
+        ));
+        assert!(!should_play_quickbar_sfx(
+            CombatInputOutcome::BoundShortcut {
+                slot: 0,
+                skill_id: 1,
+            }
+        ));
+        assert!(!should_play_quickbar_sfx(CombatInputOutcome::Moved(true)));
+        assert!(!should_play_quickbar_sfx(
+            CombatInputOutcome::ScreenRequested(5)
+        ));
     }
 }

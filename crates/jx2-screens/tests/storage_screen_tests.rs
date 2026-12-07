@@ -1,19 +1,24 @@
 #[allow(dead_code)]
 mod economy_legacy_common;
 
+use std::cell::RefCell;
+use std::fs;
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 #[path = "support/panel_backdrop.rs"]
 mod panel_backdrop;
 use panel_backdrop::{assert_panel_backdrop, assert_solid_backdrop_before};
-use std::path::Path;
-use std::sync::{mpsc, Arc, OnceLock};
-use std::time::{Duration, Instant};
 
 use bytes::BytesMut;
 use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::StoreBoxFlags;
+use jx2_audio::AudioEngine;
 use jx2_item::{ROOM_BAG, ROOM_STORAGE};
 use jx2_net::build_account_begin;
 use jx2_net::codec::framer::{encode_frame, PacketFramer};
@@ -29,7 +34,7 @@ use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
     C2sBoxOperation, C2sExchangeMoney, C2sNotifyBig, C2sNotifyEnvelope, C2sPlayerMoveItem,
     ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cBoxOperationSync, S2cExchangeMoney,
-    S2cItemSync, S2cOpenStoreBoxSync, S2cPlayerShowChat, S2cSyncWorld, ServerPacket,
+    S2cItemMoved, S2cItemSync, S2cOpenStoreBoxSync, S2cPlayerShowChat, S2cSyncWorld, ServerPacket,
 };
 use jx2_screens::bishop_session::RealmEntry;
 use jx2_screens::host::{
@@ -41,7 +46,7 @@ use jx2_screens::role_select::ROLE_SELECT_HASH;
 use jx2_ui::render::FontMetrics;
 use jx2_ui::widgets::FixedMetrics;
 use jx2_ui::F4_INVENTORY_HASH;
-use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+use jx2_vfs::{hash_bytes, FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::NPC_FIXTURE_ARCHIVE_PRECEDENCE;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -1240,4 +1245,312 @@ fn legacy_store_box_renders_flags_status_and_unlocks_gold_lock() {
             C2sBoxOperation::unlock("123123", 3).expect("valid unlock")
         )))
     );
+}
+
+struct AudioTempDir(PathBuf);
+
+impl AudioTempDir {
+    fn new(tag: &str) -> Self {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "jx2_storage_audio_{tag}_{}_{}",
+            std::process::id(),
+            n
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        Self(dir)
+    }
+}
+
+impl Drop for AudioTempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn tiny_storage_wav(sample_rate: u32, num_samples: u32) -> Vec<u8> {
+    let data_size = num_samples * 2;
+    let riff_size = 36 + data_size;
+    let mut wav = Vec::with_capacity((44 + data_size) as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&riff_size.to_le_bytes());
+    wav.extend_from_slice(b"WAVE");
+    wav.extend_from_slice(b"fmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&sample_rate.to_le_bytes());
+    wav.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_size.to_le_bytes());
+    wav.resize((44 + data_size) as usize, 0);
+    wav
+}
+
+fn setup_storage_audio_fixture(
+    tag: &str,
+) -> (
+    AudioTempDir,
+    Arc<VirtualFileSystem>,
+    Rc<RefCell<AudioEngine>>,
+) {
+    let tmp = AudioTempDir::new(tag);
+    let sfx_wav = tiny_storage_wav(48_000, 8);
+    let pak_path = tmp.0.join("storage_audio.pak");
+    let mut entries = vec![
+        (
+            hash_bytes(b"\\settings\\sound_list.txt"),
+            b"[Ui]\n1=\\Sound\\sound_i014.wav\n2=\\Sound\\sound_i002.wav\n3=\\Sound\\sound_i012.wav\n\n[Game]\n11=\\Sound\\sound_i023.wav\n12=\\Sound\\sound_i024.wav\n"
+                .to_vec(),
+        ),
+        (hash_bytes(b"\\Sound\\sound_i014.wav"), sfx_wav.clone()),
+        (hash_bytes(b"\\Sound\\sound_i002.wav"), sfx_wav.clone()),
+        (hash_bytes(b"\\Sound\\sound_i012.wav"), sfx_wav.clone()),
+        (hash_bytes(b"\\Sound\\sound_i023.wav"), sfx_wav.clone()),
+        (hash_bytes(b"\\Sound\\sound_i024.wav"), sfx_wav),
+    ];
+    entries.sort_by_key(|(hash, _)| *hash);
+    let data_offset = 32u32;
+    let mut data_buf = Vec::new();
+    let mut index_entries = Vec::with_capacity(entries.len());
+    for (hash, payload) in entries {
+        let offset = data_offset + data_buf.len() as u32;
+        let len = payload.len() as u32;
+        data_buf.extend_from_slice(&payload);
+        index_entries.push((hash, offset, len));
+    }
+    let index_offset = data_offset + data_buf.len() as u32;
+    let mut pak = Vec::with_capacity(index_offset as usize + index_entries.len() * 16);
+    pak.extend_from_slice(b"PACK");
+    pak.extend_from_slice(&(index_entries.len() as u32).to_le_bytes());
+    pak.extend_from_slice(&index_offset.to_le_bytes());
+    pak.extend_from_slice(&data_offset.to_le_bytes());
+    pak.extend_from_slice(&0u32.to_le_bytes());
+    pak.resize(32, 0);
+    pak.extend_from_slice(&data_buf);
+    for (hash, offset, len) in index_entries {
+        pak.extend_from_slice(&hash.to_le_bytes());
+        pak.extend_from_slice(&offset.to_le_bytes());
+        pak.extend_from_slice(&len.to_le_bytes());
+        pak.extend_from_slice(&len.to_le_bytes());
+    }
+    fs::write(&pak_path, pak).expect("write storage_audio.pak");
+
+    let mut vfs = VirtualFileSystem::new(&tmp.0, FindFileMode::PakFirst);
+    vfs.load_package(&pak_path).expect("load storage_audio.pak");
+    let vfs = Arc::new(vfs);
+    let engine = AudioEngine::mock(Arc::clone(&vfs))
+        .expect("mock audio engine")
+        .with_config_root(&tmp.0)
+        .expect("audio config root");
+    (tmp, vfs, Rc::new(RefCell::new(engine)))
+}
+
+fn drag_between(
+    host: &mut ScreenHost,
+    from: (f32, f32),
+    to: (f32, f32),
+    now_ms: &mut u32,
+    metrics: &FixedMetrics,
+) {
+    let _ = host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Left,
+            logical: from,
+        },
+        *now_ms,
+        metrics,
+    );
+    *now_ms += 10;
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: to,
+            physical: (f64::from(to.0), f64::from(to.1)),
+        },
+        *now_ms,
+        metrics,
+    );
+    *now_ms += 10;
+    let _ = host.handle_input(
+        &InputEvent::MouseUp {
+            button: MouseButton::Left,
+            logical: to,
+        },
+        *now_ms,
+        metrics,
+    );
+}
+
+fn drain_audio_voices(host: &mut ScreenHost, audio: &Rc<RefCell<AudioEngine>>, now_ms: &mut u32) {
+    for _ in 0..64 {
+        *now_ms += 16;
+        host.tick(*now_ms);
+    }
+    assert_eq!(audio.borrow().sfx().active_voices(), 0);
+}
+
+#[test]
+fn storage_drag_sfx_gates_on_move_success() {
+    let (_tmp, audio_vfs, audio) = setup_storage_audio_fixture("drag_gate");
+    let mut h = ConnectedWorldHarness::spawn();
+    h.host.set_audio_engine(Rc::clone(&audio), Some(&audio_vfs));
+    let metrics = FixedMetrics { per_char: 8 };
+
+    h.send_s2c_and_wait(&player_normal_sync_packet(101, 50_000, 20_000), |s| {
+        s.sim.world.local_player.is_some()
+    });
+    std::thread::sleep(Duration::from_millis(30));
+    while h.c2s_rx.try_recv().is_ok() {}
+
+    h.send_s2c_and_wait(
+        &ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            8001,
+            0,
+            0,
+            101,
+            1,
+            0,
+            ItemGridCoord::new(ROOM_BAG, 0, 0),
+        ))),
+        |s| s.inventory().and_then(|inv| inv.item(8001)).is_some(),
+    );
+    h.send_s2c_and_wait(
+        &ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            9001,
+            0,
+            0,
+            201,
+            1,
+            0,
+            ItemGridCoord::new(ROOM_STORAGE, 0, 0),
+        ))),
+        |s| s.inventory().and_then(|inv| inv.item(9001)).is_some(),
+    );
+    h.send_s2c_and_wait(
+        &ServerPacket::OpenStoreBoxSync(S2cOpenStoreBoxSync { box_state: 0x0002 }),
+        |s| s.storage_panel_view().is_open,
+    );
+    drain_audio_voices(&mut h.host, &audio, &mut h.now_ms);
+
+    let bag_cell_0_0 = (47.0f32, 89.0f32);
+    let bag_cell_1_0 = (70.0f32, 89.0f32);
+    let storage_cell_0_0 = {
+        let (x, y) = find_text_center(&h.host, "#9001", h.now_ms, &metrics);
+        (x as f32, y as f32)
+    };
+    let storage_cell_1_0 = (300.0f32, storage_cell_0_0.1);
+
+    // 1. Successful Bag -> empty Storage cell triggers [Ui] 3 SFX.
+    drag_between(
+        &mut h.host,
+        bag_cell_0_0,
+        storage_cell_1_0,
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(
+        audio.borrow_mut().is_sfx_playing("\\Sound\\sound_i012.wav"),
+        "successful Bag -> Storage drag must play [Ui] 3 SFX"
+    );
+    assert_eq!(
+        h.recv_c2s_packet(),
+        ClientPacket::PlayerMoveItem(C2sPlayerMoveItem {
+            from: ItemGridCoord::new(ROOM_BAG, 0, 0),
+            to: ItemGridCoord::new(ROOM_STORAGE, 1, 0),
+        })
+    );
+    drain_audio_voices(&mut h.host, &audio, &mut h.now_ms);
+
+    // 2. While pending_move is still in flight (connected), a second drag fails with
+    //    StorageError::InvalidMove and must NOT trigger [Ui] 3 SFX.
+    drag_between(
+        &mut h.host,
+        storage_cell_0_0,
+        bag_cell_1_0,
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(
+        !audio.borrow_mut().is_sfx_playing("\\Sound\\sound_i012.wav"),
+        "failed drag while move is pending must not play [Ui] 3 SFX"
+    );
+    assert_eq!(audio.borrow().sfx().active_voices(), 0);
+    assert!(h.c2s_rx.try_recv().is_err());
+
+    h.send_s2c_and_wait(
+        &ServerPacket::ItemMoved(S2cItemMoved {
+            item_id: 8001,
+            coord: ItemGridCoord::new(ROOM_STORAGE, 1, 0),
+        }),
+        |s| {
+            s.inventory()
+                .and_then(|inv| inv.item(8001))
+                .is_some_and(|p| p.location.room == ROOM_STORAGE && p.location.x == 1)
+        },
+    );
+    drain_audio_voices(&mut h.host, &audio, &mut h.now_ms);
+
+    // 3. Successful Storage -> empty Bag cell triggers [Ui] 3 SFX.
+    drag_between(
+        &mut h.host,
+        storage_cell_0_0,
+        bag_cell_1_0,
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(
+        audio.borrow_mut().is_sfx_playing("\\Sound\\sound_i012.wav"),
+        "successful Storage -> Bag drag must play [Ui] 3 SFX"
+    );
+    assert_eq!(
+        h.recv_c2s_packet(),
+        ClientPacket::PlayerMoveItem(C2sPlayerMoveItem {
+            from: ItemGridCoord::new(ROOM_STORAGE, 0, 0),
+            to: ItemGridCoord::new(ROOM_BAG, 1, 0),
+        })
+    );
+    h.send_s2c_and_wait(
+        &ServerPacket::ItemMoved(S2cItemMoved {
+            item_id: 9001,
+            coord: ItemGridCoord::new(ROOM_BAG, 1, 0),
+        }),
+        |s| {
+            s.inventory()
+                .and_then(|inv| inv.item(9001))
+                .is_some_and(|p| p.location.room == ROOM_BAG && p.location.x == 1)
+        },
+    );
+    drain_audio_voices(&mut h.host, &audio, &mut h.now_ms);
+
+    // 4. Disconnected drags in both directions (Bag -> Storage and Storage -> Bag) must NOT play [Ui] 3 SFX.
+    h.host.disconnect_active_sessions();
+    drag_between(
+        &mut h.host,
+        bag_cell_1_0,
+        storage_cell_0_0,
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(
+        !audio.borrow_mut().is_sfx_playing("\\Sound\\sound_i012.wav"),
+        "disconnected Bag -> Storage drag must not play [Ui] 3 SFX"
+    );
+    assert_eq!(audio.borrow().sfx().active_voices(), 0);
+
+    drag_between(
+        &mut h.host,
+        storage_cell_1_0,
+        bag_cell_0_0,
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(
+        !audio.borrow_mut().is_sfx_playing("\\Sound\\sound_i012.wav"),
+        "disconnected Storage -> Bag drag must not play [Ui] 3 SFX"
+    );
+    assert_eq!(audio.borrow().sfx().active_voices(), 0);
 }
