@@ -1,6 +1,6 @@
 # TASK-22-11B: Implement `RolePreviewRenderer` (`role_resource.ini` config, 3-part & single-mesh loader, offscreen/viewport pass)
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Severity:** `CRITICAL`
 - **Complexity:** `[Complexity: High]`
 - **Origin:** Planned (FEAT-22, Live Audit Track 3 `T3-03`)
@@ -50,11 +50,11 @@ Expect: all tests pass, 0 failed.
 - `ScreenHost` / `main.rs` compositing (owned by `TASK-22-11C`)
 
 ## Done when
-- [ ] `RolePreviewRenderer` parses `role_resource.ini`, loads 3-part `RoleSelect` & single-mesh `CreateRole` models, animates looping idle, and renders into any target view/viewport
-- [ ] `role_preview_tests` passes (production caller: `main.rs` render loop wired in `TASK-22-11C`)
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --lib --test role_preview_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test role_preview_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
-- [ ] No field/state is written but never read
+- [x] `RolePreviewRenderer` parses `role_resource.ini`, loads 3-part `RoleSelect` & single-mesh `CreateRole` models, animates looping idle, and renders into any target view/viewport
+- [x] `role_preview_tests` passes (production caller: `main.rs` render loop wired in `TASK-22-11C`)
+- [x] Scoped tests pass: `cargo test -p jx2-screens --lib --test role_preview_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test role_preview_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
+- [x] No field/state is written but never read
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-07: Completed and approved (RoleResourceConfig GBK parser, 3-part RoleSelect & single-mesh CreateRole RolePreviewRenderer, headless wgpu + real VFS tests; fixed viewport clamping, body_type fallback, BOM/ActionNormal parse, and anim_time finiteness on review).
