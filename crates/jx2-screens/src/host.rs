@@ -70,7 +70,7 @@ use jx2_item::{
 };
 use jx2_protocol::bishop::BishopEnterGameInfo;
 use jx2_protocol::ProtocolDispatcher;
-use jx2_render::{IsometricCamera, ScreenCoord, WorldMpsCoord};
+use jx2_render::{ActiveRegionGrid, IsometricCamera, ScreenCoord, WorldMpsCoord};
 use jx2_script::{ScriptError, ScriptHostCommand, ShortcutRuntime};
 use jx2_social::{ChatSendError, ChatSendRequest, ChatTabFilter};
 use jx2_text::{
@@ -96,7 +96,7 @@ use jx2_ui::{
     SCRIPT_F4_PASSWORD, SCRIPT_F4_SORT, SCRIPT_F4_SORT_CANCEL, SCRIPT_F4_SORT_CONFIRM,
     SCRIPT_F4_STALL,
 };
-use jx2_vfs::{PakArchive, Vfs};
+use jx2_vfs::{PakArchive, Vfs, VirtualFileSystem};
 use jx2_world::{
     build_overhead_with_offset, EntityVisibility, NpcDoing, NpcKind, OverheadDisplayOptions,
     OverheadOverlayDescriptor, RelationContext, RelationOutcome, RelationRaw, RenderFrame,
@@ -1326,6 +1326,18 @@ pub struct WorldBootstrap {
     pub tables: Option<ItemAttributeTables>,
 }
 
+/// Read-only snapshot of live world state borrowed by `WorldGpuRenderer`.
+pub struct WorldRenderInputs<'a> {
+    pub map_generation: u64,
+    pub camera: &'a IsometricCamera,
+    pub region_grid: Option<&'a ActiveRegionGrid>,
+    pub render_frame: Option<&'a RenderFrame>,
+    pub vfs: Option<&'a Arc<VirtualFileSystem>>,
+    pub sim: &'a WorldSimulation,
+    pub local_pos_mps: Option<(f32, f32)>,
+    pub local_attacking: bool,
+}
+
 pub struct ScreenHost {
     shell: DawnUiShell,
     input: InputPipeline,
@@ -1887,6 +1899,39 @@ impl ScreenHost {
         self.world
             .as_ref()
             .and_then(|world| world.last_render_frame.as_ref())
+    }
+
+    #[must_use]
+    pub fn world_render_inputs(&self) -> Option<WorldRenderInputs<'_>> {
+        let world = self.world.as_ref()?;
+        let local_attacking = world
+            .session
+            .sim
+            .world
+            .local_player
+            .and_then(|key| world.session.sim.world.get(key))
+            .is_some_and(|entity| {
+                matches!(
+                    entity.doing,
+                    NpcDoing::Attack
+                        | NpcDoing::Cast
+                        | NpcDoing::SpecialSkill
+                        | NpcDoing::RunAttack
+                        | NpcDoing::ManyAttack
+                        | NpcDoing::JumpAttack
+                        | NpcDoing::RunAttackMagic
+                )
+            });
+        Some(WorldRenderInputs {
+            map_generation: world.map_runtime.map_generation(),
+            camera: &world.camera,
+            region_grid: world.map_runtime.region_grid(),
+            render_frame: world.last_render_frame.as_ref(),
+            vfs: self.active_world_vfs(),
+            sim: &world.session.sim,
+            local_pos_mps: local_player_visual_mps(&world.session),
+            local_attacking,
+        })
     }
 
     pub fn handle_window_event(
@@ -9645,5 +9690,140 @@ mod tests {
         assert!(!should_play_quickbar_sfx(
             CombatInputOutcome::ScreenRequested(5)
         ));
+    }
+
+    #[test]
+    fn world_render_inputs_reflects_world_presence_and_attack_state() {
+        use jx2_protocol::npc::S2cSyncWorld;
+        use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
+        use jx2_protocol::ServerPacket;
+        use jx2_render::RegionCoord;
+        use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+        use jx2_world::NPC_FIXTURE_ARCHIVE_PRECEDENCE;
+
+        let shell = DawnUiShell::new(
+            LayoutLoader::from_docs(world_item_layouts()),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let mut host = ScreenHost::new((800, 600), shell);
+        assert!(!host.is_in_world());
+        assert!(host.world_render_inputs().is_none());
+
+        let client_path = std::env::var_os("JX2_CLIENT_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original"));
+        if !client_path.is_dir() {
+            return;
+        }
+        let data_dir = jx2_vfs::resolve_or_default_child(&client_path, "data");
+        let mut vfs = VirtualFileSystem::new(&client_path, FindFileMode::PakFirst);
+        for pak_name in ["update_c.pak"]
+            .into_iter()
+            .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+        {
+            let pak_path = jx2_vfs::resolve_or_default_child(&data_dir, pak_name);
+            let archive = PakArchive::open(pak_path).expect("open pak");
+            vfs.add_package(archive);
+        }
+        let vfs = Arc::new(vfs);
+
+        let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation");
+        let session = GameSession::new(sim);
+        host.attach_world_items(session, &vfs, None)
+            .expect("attach_world_items");
+        host.set_world_vfs(Arc::clone(&vfs));
+
+        let mut dispatcher = ProtocolDispatcher::new();
+        let mut feed = |h: &mut ScreenHost, pkt: &ServerPacket| {
+            let bytes = dispatcher.encode_s2c(pkt).expect("encode").to_vec();
+            assert!(h.world_session_mut().unwrap().feed_network_frame(&bytes));
+        };
+        feed(
+            &mut host,
+            &ServerPacket::SyncWorld(S2cSyncWorld {
+                subworld_id: 1,
+                region_id: RegionCoord::new(0, 0).region_id(),
+                weather: 0,
+                reserved: [0; 4],
+            }),
+        );
+        feed(
+            &mut host,
+            &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+                player_id: 2001,
+                sex: u8::from(RoleSex::Male),
+                figure: 1,
+                level: 10,
+                camp: 2,
+                raw_0b: 0,
+                aux_0c: 0,
+                exp_low: 0,
+                exp_high: 0,
+                stat_15: 0,
+                stat_17: 0,
+                stat_19: 0,
+                stat_1b: 0,
+                stat_1d: 0,
+                field_1f: 100,
+                life: 100,
+                field_27: 0,
+                mana: 0,
+                field_2f: 0,
+                attr_11_raw: 0,
+                field_33: 0,
+                map_x: 0,
+                map_y: 0,
+                state_flags: 0x0001,
+                bag_silver: 0,
+                storage_silver: 0,
+                tong_name: String::new(),
+                tong_title: String::new(),
+                tong_field: 0,
+                tong_flag: 0,
+                stall_name: String::new(),
+                name: "Tester".to_string(),
+                secondary_name: String::new(),
+                feature_flags: 0,
+                player_word_ee: 0,
+                anti_addiction: AntiAddictionState::default(),
+                stat_f9: 0,
+                stat_fd: 0,
+                stat_101: 0,
+                stat_105: 0,
+                stat_109: 0,
+                tong_name_id: 0,
+            })),
+        );
+
+        assert!(host.is_in_world());
+        {
+            let inputs = host.world_render_inputs().expect("world_render_inputs");
+            assert!(inputs.vfs.is_some());
+            assert!(inputs.local_pos_mps.is_some());
+            assert!(!inputs.local_attacking);
+            assert_eq!(inputs.camera.viewport_width, 800);
+            assert_eq!(inputs.camera.viewport_height, 600);
+        }
+
+        let local_key = host
+            .world_session()
+            .unwrap()
+            .sim
+            .world
+            .local_player
+            .expect("local player");
+        host.world_session_mut()
+            .unwrap()
+            .sim
+            .world
+            .get_mut(local_key)
+            .unwrap()
+            .doing = NpcDoing::Attack;
+        assert!(
+            host.world_render_inputs()
+                .expect("world_render_inputs")
+                .local_attacking
+        );
     }
 }
