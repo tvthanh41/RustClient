@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 18 | 17 | 0 | 1 |
+| 18 | 18 | 0 | 0 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -25,4 +25,4 @@
 | [TASK-21-15](Task-21-15.md) | Render full world overhead overlays (HP bars, nameplates, stall banners, combat feedback, ground object labels) in `jx2-screens` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-21-14](Task-21-14.md) |
 | [TASK-21-16](Task-21-16.md) | Add `ScreenHost::world_render_inputs`, build `WorldGpuRenderer`, and add headless GPU composite tests in `jx2-screens` | `[Complexity: High]` (`Hydrogen - High`) | `[x]` Completed | [TASK-21-15](Task-21-15.md) |
 | [TASK-21-17](Task-21-17.md) | Wire `WorldGpuRenderer` World-before-UI composite pass into `main.rs` and verify Login/Preview clear preservation | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-21-16](Task-21-16.md) |
-| [TASK-21-18](Task-21-18.md) | Add full scripted playable-loop end-to-end verification suite in `jx2-screens` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-21-17](Task-21-17.md) |
+| [TASK-21-18](Task-21-18.md) | Add full scripted playable-loop end-to-end verification suite in `jx2-screens` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-21-17](Task-21-17.md) |
