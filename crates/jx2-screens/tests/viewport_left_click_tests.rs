@@ -536,9 +536,18 @@ fn empty_ground_click_and_left_hold_move_reissue_until_mouse_up() {
         .drain_outbound_packets()
         .is_empty());
 
-    // Advance simulation clock so move cmd_emitter loop_rate advances, then MouseMove after >= 100ms re-issues C2S 0x24.
-    host.tick(220);
-    host.tick(280);
+    // Advance simulation clock within debounce (< 100ms after 100) so cmd_emitter loop_rate
+    // advances without tick() emitting C2S 0x24.
+    host.tick(190);
+    assert!(
+        host.world_session_mut()
+            .unwrap()
+            .drain_outbound_packets()
+            .is_empty(),
+        "tick within 100ms debounce must not emit C2S 0x24"
+    );
+
+    // MouseMove at >= 100ms after last_hold_move_ms (280 - 100 = 180ms) directly emits C2S 0x24.
     let _ = host.handle_input(&mouse_move((540.0, 380.0)), 280, &metrics);
     let outbound_hold = host.world_session_mut().unwrap().drain_outbound_packets();
     assert!(
@@ -953,4 +962,110 @@ fn pick_ground_object_ignores_non_selectable_kinds_and_falls_through_to_move() {
             "left-clicking selectable kind {kind} must emit pick_obj({obj_id}), got {outbound:?}"
         );
     }
+}
+
+#[test]
+fn left_hold_with_stationary_cursor_continues_moving_on_tick_until_released_or_blocked() {
+    let panel = b"[Main]\n._WndType=WndWindow\nLeft=40\nTop=40\nWidth=160\nHeight=120\n\n\
+                  [Btn]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=10\nTop=10\nWidth=100\nHeight=30\n$Label=OK\n";
+    let mut host = world_host(Some(panel));
+    let metrics = FixedMetrics { per_char: 7 };
+    let hold_cursor = (520.0_f32, 360.0_f32);
+
+    // 1. Pressing Left on walkable ground sets left_world_move_held and emits initial C2S 0x24.
+    let _ = host.handle_input(&left_down(hold_cursor), 100, &metrics);
+    let initial = host.world_session_mut().unwrap().drain_outbound_packets();
+    let initial_target = match initial.as_slice() {
+        [ClientPacket::NpcImmedCommandSync(cmd)] => (cmd.param_x, cmd.param_y),
+        other => panic!("initial left-down on ground must emit C2S 0x24, got {other:?}"),
+    };
+
+    // Within 100ms debounce, tick must NOT re-issue C2S 0x24.
+    host.tick(160);
+    assert!(
+        host.world_session_mut()
+            .unwrap()
+            .drain_outbound_packets()
+            .is_empty(),
+        "tick within 100ms debounce must not re-issue C2S 0x24"
+    );
+
+    // 2. Advancing tick past 100ms with ZERO MouseMove events re-issues C2S 0x24 toward
+    // the updated world projection of last_cursor as the player advances.
+    host.tick(220);
+    let tick_outbound_1 = host.world_session_mut().unwrap().drain_outbound_packets();
+    let tick_target_1 = match tick_outbound_1.as_slice() {
+        [ClientPacket::NpcImmedCommandSync(cmd)] => (cmd.param_x, cmd.param_y),
+        other => panic!("stationary left-hold tick >= 100ms must emit C2S 0x24, got {other:?}"),
+    };
+    assert_ne!(
+        tick_target_1, initial_target,
+        "re-issued C2S 0x24 target must track the player's advancing camera projection"
+    );
+
+    // A second tick cycle past another 100ms with zero MouseMove continues steering.
+    host.tick(280);
+    host.tick(340);
+    let tick_outbound_2 = host.world_session_mut().unwrap().drain_outbound_packets();
+    assert!(
+        matches!(
+            tick_outbound_2.as_slice(),
+            [ClientPacket::NpcImmedCommandSync(
+                C2sNpcImmedCommandSync { .. }
+            )]
+        ),
+        "subsequent stationary left-hold tick >= 100ms must continue emitting C2S 0x24, got {tick_outbound_2:?}"
+    );
+
+    // 3a. Moving last_cursor over a UI panel stops tick from emitting C2S 0x24.
+    let _ = host.handle_input(&mouse_move((90.0, 65.0)), 350, &metrics);
+    let _ = host.world_session_mut().unwrap().drain_outbound_packets();
+    host.tick(470);
+    host.tick(590);
+    assert!(
+        host.world_session_mut()
+            .unwrap()
+            .drain_outbound_packets()
+            .is_empty(),
+        "tick must not emit C2S 0x24 while last_cursor is over a UI panel"
+    );
+
+    // 3b. Releasing Left (MouseUp Left) stops tick from emitting C2S 0x24.
+    let _ = host.handle_input(&left_up((90.0, 65.0)), 600, &metrics);
+    let _ = host.handle_input(&left_down(hold_cursor), 610, &metrics);
+    let _ = host.world_session_mut().unwrap().drain_outbound_packets();
+    let _ = host.handle_input(&left_up(hold_cursor), 620, &metrics);
+    host.tick(750);
+    host.tick(870);
+    assert!(
+        host.world_session_mut()
+            .unwrap()
+            .drain_outbound_packets()
+            .is_empty(),
+        "tick must not emit C2S 0x24 after MouseUp Left"
+    );
+
+    // 3c. Opening a modal stops tick from emitting C2S 0x24.
+    let _ = host.handle_input(&left_down(hold_cursor), 900, &metrics);
+    let _ = host.world_session_mut().unwrap().drain_outbound_packets();
+    feed_s2c(
+        &mut host,
+        &ServerPacket::CommonInputPrompt(Box::new(S2cCommonInputPrompt::new(
+            0,
+            0x2233_4455,
+            "Block Hold Modal",
+            1,
+            16,
+        ))),
+    );
+    host.tick(1050);
+    host.tick(1170);
+    assert!(host.shell().has_modal());
+    assert!(
+        host.world_session_mut()
+            .unwrap()
+            .drain_outbound_packets()
+            .is_empty(),
+        "tick must not emit C2S 0x24 while a modal is open"
+    );
 }

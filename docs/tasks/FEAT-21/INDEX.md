@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 24 | 21 | 0 | 3 |
+| 24 | 22 | 0 | 2 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -20,7 +20,7 @@
 | [TASK-21-10](Task-21-10.md) | Wire `WorldAudioDirector` into `main.rs` and `ScreenHost` (Title/Map BGM, UI/Game/Missile SFX, per-frame `audio.update`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-21-08](Task-21-08.md), [TASK-21-09](Task-21-09.md) |
 | [TASK-21-11](Task-21-11.md) | Promote `jx2-nav` dependency and add headless `WorldMapRuntime` (`MapList`, `ActiveRegionGrid`, `ObstacleGrid`, `CameraController`) in `jx2-screens` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-21-06](Task-21-06.md), [TASK-21-09](Task-21-09.md) |
 | [TASK-21-12](Task-21-12.md) | Wire 18 TPS `GameSession::update_simulated`, `WorldMapRuntime`, camera follow, and map BGM into `ScreenHost::tick` | `[Complexity: High]` (`Hydrogen - High`) | `[x]` Completed | [TASK-21-10](Task-21-10.md), [TASK-21-11](Task-21-11.md) |
-| [TASK-21-13](Task-21-13.md) | Add `world_picking` module and wire world viewport Left-click/Left-hold arbitration & hover tracking in `ScreenHost` | `[Complexity: High]` (`Hydrogen - High`) | `[x]` Completed (remediation open: `TASK-21-13-02`) | [TASK-21-12](Task-21-12.md) |
+| [TASK-21-13](Task-21-13.md) | Add `world_picking` module and wire world viewport Left-click/Left-hold arbitration & hover tracking in `ScreenHost` | `[Complexity: High]` (`Hydrogen - High`) | `[x]` Completed | [TASK-21-12](Task-21-12.md) |
 | [TASK-21-14](Task-21-14.md) | Wire normal Right-click (`MouseForce1`) skill casting and `MouseWheel`/`ZoomIn`/`ZoomOut` camera zoom in `ScreenHost` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-21-13](Task-21-13.md) |
 | [TASK-21-15](Task-21-15.md) | Render full world overhead overlays (HP bars, nameplates, stall banners, combat feedback, ground object labels) in `jx2-screens` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-21-14](Task-21-14.md) |
 | [TASK-21-16](Task-21-16.md) | Add `ScreenHost::world_render_inputs`, build `WorldGpuRenderer`, and add headless GPU composite tests in `jx2-screens` | `[Complexity: High]` (`Hydrogen - High`) | `[x]` Completed (remediation open: `TASK-21-16-01`, `TASK-21-16-02`) | [TASK-21-15](Task-21-15.md) |
@@ -29,6 +29,6 @@
 | [TASK-21-15-01](Task-21-15-01.md) | Add `is_world_overlay_widget` and scope pre-FEAT-21 UI tests against world nameplates and penetrable HUD click-through | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-21-15](Task-21-15.md) |
 | [TASK-21-12-01](Task-21-12-01.md) | Preserve unclamped wall-clock delta for `GameSession::update_simulated` in `ScreenHost::tick` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-21-12](Task-21-12.md) |
 | [TASK-21-13-01](Task-21-13-01.md) | Enforce legacy `KObjSet::SearchObjAt` selectable kind filter (`1\|2\|3\|7\|9`) in `GroundObject`, `request_pick_obj`, and `pick_ground_object` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-21-13](Task-21-13.md) |
-| [TASK-21-13-02](Task-21-13-02.md) | Continue left-hold ground movement during `ScreenHost::tick` when cursor is stationary | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-21-12-01](Task-21-12-01.md), [TASK-21-13-01](Task-21-13-01.md) |
+| [TASK-21-13-02](Task-21-13-02.md) | Continue left-hold ground movement during `ScreenHost::tick` when cursor is stationary | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-21-12-01](Task-21-12-01.md), [TASK-21-13-01](Task-21-13-01.md) |
 | [TASK-21-16-01](Task-21-16-01.md) | Render active `RenderFrame.missiles` sprites/billboards in `WorldGpuRenderer` | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-21-16](Task-21-16.md) |
 | [TASK-21-16-02](Task-21-16-02.md) | Reset `TerrainTextureAtlas` on map transitions and `clear_map_cache` in `WorldGpuRenderer` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-21-16-01](Task-21-16-01.md) |

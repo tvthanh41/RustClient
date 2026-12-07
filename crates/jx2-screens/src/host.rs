@@ -357,6 +357,32 @@ struct WorldItems {
     hovered_world_target: Option<WorldHoverTarget>,
 }
 
+const LEFT_HOLD_MOVE_DEBOUNCE_MS: u32 = 100;
+
+fn try_reissue_left_hold_move(
+    shell: &DawnUiShell,
+    world: &mut WorldItems,
+    cursor: PointI,
+    screen_coord: ScreenCoord,
+    now_ms: u32,
+) -> bool {
+    if world.left_world_move_held
+        && !shell.has_modal()
+        && !world.world_map.is_open()
+        && world.player_menu.is_none()
+        && !shell.is_input_consumed_at(cursor)
+        && now_ms.saturating_sub(world.last_hold_move_ms) >= LEFT_HOLD_MOVE_DEBOUNCE_MS
+    {
+        world.last_hold_move_ms = now_ms;
+        let _ = world
+            .session
+            .request_click_move(&world.camera, screen_coord);
+        true
+    } else {
+        false
+    }
+}
+
 fn is_persistent_world_hud(hash: u32) -> bool {
     chat::is_chat_panel_hash(hash)
         || matches!(
@@ -5675,15 +5701,13 @@ impl ScreenHost {
                             world.hovered_world_target = next_hover;
                             result.redraw = true;
                         }
-                        if world.left_world_move_held
-                            && world_unblocked
-                            && now_ms.saturating_sub(world.last_hold_move_ms) >= 100
-                        {
-                            world.last_hold_move_ms = now_ms;
-                            let _ = world.session.request_click_move(
-                                &world.camera,
-                                ScreenCoord::new(logical.0, logical.1),
-                            );
+                        if try_reissue_left_hold_move(
+                            &self.shell,
+                            world,
+                            pointer,
+                            ScreenCoord::new(logical.0, logical.1),
+                            now_ms,
+                        ) {
                             result.redraw = true;
                         }
                     } else {
@@ -7699,6 +7723,13 @@ impl ScreenHost {
                     world.hovered_world_target = None;
                 }
             }
+            let _ = try_reissue_left_hold_move(
+                &self.shell,
+                world,
+                self.last_cursor,
+                ScreenCoord::new(self.last_cursor.x as f32, self.last_cursor.y as f32),
+                now_ms,
+            );
             let in_guild = matches!(
                 world.session.guild_view(),
                 jx2_social::GuildPanelView::MemberSummary { .. }
