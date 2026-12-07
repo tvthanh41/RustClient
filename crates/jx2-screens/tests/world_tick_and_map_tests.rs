@@ -1276,3 +1276,186 @@ fn set_world_vfs_clears_map_runtime_and_last_render_frame_and_reloads_on_next_ti
         BarrierResult::Clear
     );
 }
+
+#[test]
+fn sync_world_without_local_player_loads_center_region_and_clamps_camera_to_wor() {
+    let mut host = world_host_with_synthetic_map(None);
+
+    let custom_pak = build_synthetic_pak(&[
+        (
+            br"\maps\map_list.ini",
+            b"[List]\r\n200=bianjing_test\r\n200_name=BianJing\r\n".to_vec(),
+        ),
+        (
+            br"\maps\bianjing_test.wor",
+            b"[MAIN]\r\nrect=67,77,105,100\r\nIsInDoor=0\r\n".to_vec(),
+        ),
+        (
+            br"\maps\bianjing_test\v_088\073_Region_C.dat",
+            build_region_c_bytes(&[(3, 4, 1)]),
+        ),
+    ]);
+    let mut custom_vfs = VirtualFileSystem::new(".", FindFileMode::PakFirst);
+    custom_vfs.add_package(custom_pak);
+    host.set_world_vfs(Arc::new(custom_vfs));
+
+    feed_s2c(
+        &mut host,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 200,
+            region_id: 0x0058_0049,
+            weather: 0,
+            reserved: [0u8; 4],
+        }),
+    );
+
+    host.tick(100);
+
+    let runtime = host.world_map_runtime().expect("map runtime");
+    assert_eq!(runtime.active_map_id(), Some(200));
+    let region_grid = runtime.region_grid().expect("region grid loaded");
+    assert!(
+        region_grid
+            .active_coords()
+            .contains(&RegionCoord::new(73, 88)),
+        "expected region (73, 88) in active_coords, got {:?}",
+        region_grid.active_coords()
+    );
+    assert!(
+        !region_grid
+            .active_coords()
+            .contains(&RegionCoord::new(0, 0)),
+        "region (0, 0) must not be active for rect=67,77,105,100"
+    );
+
+    let obstacle_grid = host
+        .world_session()
+        .expect("session")
+        .sim
+        .world
+        .obstacle_grid
+        .as_ref()
+        .expect("ObstacleGrid populated from SyncWorld center_region");
+    assert_eq!(
+        obstacle_grid.get_cell_barrier(RegionCoord::new(73, 88), 3, 4),
+        BarrierResult::Blocked(ObstacleKind::Normal)
+    );
+
+    let cam = host.world_camera().expect("world camera");
+    let min_x = 67 * 512;
+    let max_x = (105 + 1) * 512 - 1;
+    let min_y = 77 * 1024;
+    let max_y = (100 + 1) * 1024 - 1;
+    assert!(
+        (min_x..=max_x).contains(&cam.focus_x) && (min_y..=max_y).contains(&cam.focus_y),
+        "camera focus ({}, {}) must fall inside rect=67,77,105,100 ({min_x}..={max_x}, {min_y}..={max_y})",
+        cam.focus_x,
+        cam.focus_y
+    );
+    assert_eq!(cam.focus_x, 73 * 512 + 256);
+    assert_eq!(cam.focus_y, 88 * 1024 + 512);
+}
+
+fn bianjing_offset_rect_vfs() -> Arc<VirtualFileSystem> {
+    let custom_pak = build_synthetic_pak(&[
+        (
+            br"\maps\map_list.ini",
+            b"[List]\r\n200=bianjing_test\r\n200_name=BianJing\r\n".to_vec(),
+        ),
+        (
+            br"\maps\bianjing_test.wor",
+            b"[MAIN]\r\nrect=67,77,105,100\r\nIsInDoor=0\r\n".to_vec(),
+        ),
+        (
+            br"\maps\bianjing_test\v_077\067_Region_C.dat",
+            build_region_c_bytes(&[(1, 2, 1)]),
+        ),
+    ]);
+    let mut custom_vfs = VirtualFileSystem::new(".", FindFileMode::PakFirst);
+    custom_vfs.add_package(custom_pak);
+    Arc::new(custom_vfs)
+}
+
+#[test]
+fn sync_world_out_of_bounds_region_zero_clamps_active_regions_and_camera_to_wor() {
+    let mut host = world_host_with_synthetic_map(None);
+    host.set_world_vfs(bianjing_offset_rect_vfs());
+
+    feed_s2c(&mut host, &sync_world_packet(200));
+
+    host.tick(100);
+
+    let runtime = host.world_map_runtime().expect("map runtime");
+    assert_eq!(runtime.active_map_id(), Some(200));
+    let region_grid = runtime.region_grid().expect("region grid loaded");
+    assert_eq!(region_grid.center_region(), Some(RegionCoord::new(67, 77)));
+    assert!(
+        region_grid
+            .active_coords()
+            .contains(&RegionCoord::new(67, 77)),
+        "expected clamped corner region (67, 77) in active_coords, got {:?}",
+        region_grid.active_coords()
+    );
+    assert!(!region_grid
+        .active_coords()
+        .contains(&RegionCoord::new(0, 0)));
+
+    let obstacle_grid = host
+        .world_session()
+        .expect("session")
+        .sim
+        .world
+        .obstacle_grid
+        .as_ref()
+        .expect("ObstacleGrid populated from clamped region (67, 77)");
+    assert_eq!(
+        obstacle_grid.get_cell_barrier(RegionCoord::new(67, 77), 1, 2),
+        BarrierResult::Blocked(ObstacleKind::Normal)
+    );
+
+    let cam = host.world_camera().expect("world camera");
+    assert_eq!(cam.focus_x, 67 * 512);
+    assert_eq!(cam.focus_y, 77 * 1024);
+}
+
+#[test]
+fn tick_without_local_player_or_center_region_uses_wor_center_camera_fallback() {
+    let mut host = world_host_with_synthetic_map(None);
+    host.set_world_vfs(bianjing_offset_rect_vfs());
+
+    {
+        let world = &mut host.world_session_mut().expect("session").sim.world;
+        world.subworld.reset(200, 0);
+        assert!(world.local_player.is_none());
+        assert!(world.subworld.center_region.is_none());
+    }
+
+    host.tick(100);
+
+    let runtime = host.world_map_runtime().expect("map runtime");
+    assert_eq!(runtime.active_map_id(), Some(200));
+    let region_grid = runtime.region_grid().expect("region grid loaded");
+    assert_eq!(region_grid.center_region(), Some(RegionCoord::new(67, 77)));
+    assert!(region_grid
+        .active_coords()
+        .contains(&RegionCoord::new(67, 77)));
+
+    let obstacle_grid = host
+        .world_session()
+        .expect("session")
+        .sim
+        .world
+        .obstacle_grid
+        .as_ref()
+        .expect("ObstacleGrid populated via clamped initial_mps fallback");
+    assert_eq!(
+        obstacle_grid.get_cell_barrier(RegionCoord::new(67, 77), 1, 2),
+        BarrierResult::Blocked(ObstacleKind::Normal)
+    );
+
+    let cam = host.world_camera().expect("world camera");
+    let expected_center_x = ((67 + 105) / 2) * 512 + 256;
+    let expected_center_y = ((77 + 100) / 2) * 1024 + 512;
+    assert_eq!(cam.focus_x, expected_center_x);
+    assert_eq!(cam.focus_y, expected_center_y);
+}

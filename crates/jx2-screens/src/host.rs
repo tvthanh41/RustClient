@@ -7574,12 +7574,18 @@ impl ScreenHost {
                 if world.map_runtime.active_map_id() != Some(subworld_id)
                     || world.session.sim.world.obstacle_grid.is_none()
                 {
-                    let local_mps = local_player_mps(&world.session)
-                        .unwrap_or_else(|| WorldMpsCoord::new_2d(0, 0));
+                    let initial_mps =
+                        local_player_mps(&world.session)
+                            .or_else(|| {
+                                world.session.sim.world.subworld.center_region.map(|r| {
+                                    WorldMpsCoord::new_2d(r.rx * 512 + 256, r.ry * 1024 + 512)
+                                })
+                            })
+                            .unwrap_or_else(|| WorldMpsCoord::new_2d(0, 0));
                     let _ = world.map_runtime.load_map_if_changed(
                         vfs_ref,
                         subworld_id,
-                        local_mps,
+                        initial_mps,
                         &mut world.session.sim.world,
                     );
                     world.last_render_frame = None;
@@ -9162,6 +9168,22 @@ fn local_player_visual_mps(session: &GameSession) -> Option<(f32, f32)> {
 
 fn sync_world_camera_to_local_player(world: &mut WorldItems) {
     let Some(local_key) = world.session.sim.world.local_player else {
+        let fallback = world.map_runtime.region_grid().map(|grid| {
+            if let Some(r) = world.session.sim.world.subworld.center_region {
+                ((r.rx * 512 + 256) as f32, (r.ry * 1024 + 512) as f32)
+            } else {
+                let wor = grid.wor();
+                (
+                    (((wor.rect_left + wor.rect_right) / 2) * 512 + 256) as f32,
+                    (((wor.rect_top + wor.rect_bottom) / 2) * 1024 + 512) as f32,
+                )
+            }
+        });
+        if let Some(fallback) = fallback {
+            world
+                .map_runtime
+                .sync_camera(&mut world.camera, fallback, 0);
+        }
         return;
     };
     let Some((dw_id, pos, local_z)) = world

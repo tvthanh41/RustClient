@@ -6,7 +6,7 @@
 use jx2_nav::ObstacleGrid;
 use jx2_render::camera_controller::CameraController;
 use jx2_render::coords::{mps_to_map, IsometricCamera, RegionCoord, WorldMpsCoord};
-use jx2_render::map_data::MapList;
+use jx2_render::map_data::{MapList, WorFile};
 use jx2_render::region_grid::ActiveRegionGrid;
 use jx2_vfs::VirtualFileSystem;
 use jx2_world::WorldState;
@@ -65,7 +65,8 @@ impl WorldMapRuntime {
 
         if self.active_map_id == Some(map_id) {
             if let Some(grid) = self.region_grid.as_mut() {
-                if let Err(err) = grid.update_focus(vfs, center_mps) {
+                let clamped = clamp_mps_to_wor(grid.wor(), center_mps);
+                if let Err(err) = grid.update_focus(vfs, clamped) {
                     self.reset_active_map(world);
                     if self.failed_map_load != Some(FailedMapLoad::VfsFailure(map_id)) {
                         tracing::warn!(
@@ -80,7 +81,7 @@ impl WorldMapRuntime {
 
                 let obstacle_grid = ObstacleGrid::from_active_region_grid(grid);
                 world.set_obstacle_grid(Some(obstacle_grid));
-                self.last_region_coord = Some(mps_to_map(center_mps).region);
+                self.last_region_coord = Some(mps_to_map(clamped).region);
                 self.failed_region_coord = None;
                 self.failed_map_load = None;
                 self.map_generation = self.map_generation.wrapping_add(1);
@@ -150,7 +151,8 @@ impl WorldMapRuntime {
         };
         grid.set_streaming_radius(radius);
 
-        if let Err(err) = grid.update_focus(vfs, center_mps) {
+        let clamped = clamp_mps_to_wor(grid.wor(), center_mps);
+        if let Err(err) = grid.update_focus(vfs, clamped) {
             self.reset_active_map(world);
             if self.failed_map_load != Some(FailedMapLoad::VfsFailure(map_id)) {
                 tracing::warn!(
@@ -167,7 +169,7 @@ impl WorldMapRuntime {
         world.set_obstacle_grid(Some(obstacle_grid));
 
         self.active_map_id = Some(map_id);
-        self.last_region_coord = Some(mps_to_map(center_mps).region);
+        self.last_region_coord = Some(mps_to_map(clamped).region);
         self.failed_region_coord = None;
         self.region_grid = Some(grid);
         self.failed_map_load = None;
@@ -185,14 +187,15 @@ impl WorldMapRuntime {
             return false;
         };
 
-        let current_region = mps_to_map(player_mps).region;
+        let clamped = clamp_mps_to_wor(grid.wor(), player_mps);
+        let current_region = mps_to_map(clamped).region;
         if self.last_region_coord == Some(current_region)
             || self.failed_region_coord == Some(current_region)
         {
             return false;
         }
 
-        match grid.update_focus(vfs, player_mps) {
+        match grid.update_focus(vfs, clamped) {
             Ok(diff) => {
                 self.last_region_coord = Some(current_region);
                 self.failed_region_coord = None;
@@ -233,7 +236,7 @@ impl WorldMapRuntime {
         self.camera_controller.set_follow_target(target);
 
         let clamped = if let Some(grid) = self.region_grid.as_ref() {
-            CameraController::clamp_to_wor_bounds(target, grid.wor())
+            clamp_mps_to_wor(grid.wor(), target)
         } else {
             target
         };
@@ -288,4 +291,8 @@ impl WorldMapRuntime {
             self.map_generation = self.map_generation.wrapping_add(1);
         }
     }
+}
+
+fn clamp_mps_to_wor(wor: &WorFile, mps: WorldMpsCoord) -> WorldMpsCoord {
+    CameraController::clamp_to_wor_bounds(mps, wor)
 }

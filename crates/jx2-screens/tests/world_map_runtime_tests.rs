@@ -511,3 +511,242 @@ fn update_focus_regions_skips_obstacle_rebuild_when_window_unchanged_unless_miss
         BarrierResult::Blocked(ObstacleKind::Normal)
     );
 }
+
+fn large_map_bounds_vfs() -> VirtualFileSystem {
+    let pak = build_synthetic_pak(&[
+        (
+            br"\maps\map_list.ini",
+            b"[List]\r\n200=test_large\r\n200_name=Large\r\n".to_vec(),
+        ),
+        (
+            br"\maps\test_large.wor",
+            b"[MAIN]\r\nrect=10,10,20,20\r\nIsInDoor=0\r\n".to_vec(),
+        ),
+        (
+            br"\maps\test_large\v_010\010_Region_C.dat",
+            build_region_c_bytes(&[(2, 3, 1)]),
+        ),
+        (
+            br"\maps\test_large\v_020\020_Region_C.dat",
+            build_region_c_bytes(&[(4, 5, 3)]),
+        ),
+    ]);
+    let mut vfs = VirtualFileSystem::new(".", FindFileMode::PakFirst);
+    vfs.add_package(pak);
+    vfs
+}
+
+#[test]
+fn load_map_if_changed_clamps_out_of_bounds_mps_to_wor_rect() {
+    let vfs = large_map_bounds_vfs();
+    let mut world = empty_world();
+    let mut runtime = WorldMapRuntime::new();
+
+    assert!(runtime.load_map_if_changed(Some(&vfs), 200, WorldMpsCoord::new_2d(0, 0), &mut world));
+    assert_eq!(runtime.active_map_id(), Some(200));
+    assert_eq!(runtime.map_generation(), 1);
+    let region_grid = runtime.region_grid().expect("large grid loaded");
+    assert_eq!(region_grid.center_region(), Some(RegionCoord::new(10, 10)));
+    assert!(region_grid
+        .active_coords()
+        .contains(&RegionCoord::new(10, 10)));
+    assert!(!region_grid
+        .active_coords()
+        .contains(&RegionCoord::new(0, 0)));
+    assert_eq!(
+        world
+            .obstacle_grid
+            .as_ref()
+            .expect("obstacle grid populated from clamped region")
+            .get_cell_barrier(RegionCoord::new(10, 10), 2, 3),
+        BarrierResult::Blocked(ObstacleKind::Normal)
+    );
+
+    // Probe that last_region_coord stored the clamped (10, 10) rather than raw (0, 0):
+    // update_focus_regions at (10, 10) must short-circuit before touching obstacle_grid.
+    world.set_obstacle_grid(None);
+    assert!(!runtime.update_focus_regions(
+        Some(&vfs),
+        WorldMpsCoord::new_2d(10 * 512 + 64, 10 * 1024 + 64),
+        &mut world
+    ));
+    assert_eq!(runtime.map_generation(), 1);
+    assert!(
+        world.obstacle_grid.is_none(),
+        "last_region_coord must match clamped (10, 10) and short-circuit update_focus_regions"
+    );
+
+    let mut high_world = empty_world();
+    let mut high_runtime = WorldMapRuntime::new();
+    assert!(high_runtime.load_map_if_changed(
+        Some(&vfs),
+        200,
+        WorldMpsCoord::new_2d(50 * 512, 50 * 1024),
+        &mut high_world
+    ));
+    let high_grid = high_runtime.region_grid().expect("high grid loaded");
+    assert_eq!(high_grid.center_region(), Some(RegionCoord::new(20, 20)));
+    assert!(high_grid
+        .active_coords()
+        .contains(&RegionCoord::new(20, 20)));
+    assert_eq!(
+        high_world
+            .obstacle_grid
+            .as_ref()
+            .expect("obstacle grid populated from high-clamped region")
+            .get_cell_barrier(RegionCoord::new(20, 20), 4, 5),
+        BarrierResult::Blocked(ObstacleKind::Jump)
+    );
+}
+
+#[test]
+fn same_map_obstacle_grid_reload_clamps_out_of_bounds_mps_to_wor_rect() {
+    let vfs = large_map_bounds_vfs();
+    let mut world = empty_world();
+    let mut runtime = WorldMapRuntime::new();
+
+    let mid_mps = WorldMpsCoord::new_2d(15 * 512 + 64, 15 * 1024 + 64);
+    assert!(runtime.load_map_if_changed(Some(&vfs), 200, mid_mps, &mut world));
+    let gen_after_mid = runtime.map_generation();
+    assert!(!world
+        .obstacle_grid
+        .as_ref()
+        .expect("mid obstacle grid")
+        .has_region(RegionCoord::new(10, 10)));
+
+    world.set_obstacle_grid(None);
+    assert!(runtime.load_map_if_changed(Some(&vfs), 200, WorldMpsCoord::new_2d(0, 0), &mut world));
+    assert_eq!(runtime.map_generation(), gen_after_mid + 1);
+    let region_grid = runtime.region_grid().expect("grid still loaded");
+    assert_eq!(region_grid.center_region(), Some(RegionCoord::new(10, 10)));
+    assert!(region_grid
+        .active_coords()
+        .contains(&RegionCoord::new(10, 10)));
+    assert!(!region_grid
+        .active_coords()
+        .contains(&RegionCoord::new(0, 0)));
+    assert_eq!(
+        world
+            .obstacle_grid
+            .as_ref()
+            .expect("reloaded obstacle grid")
+            .get_cell_barrier(RegionCoord::new(10, 10), 2, 3),
+        BarrierResult::Blocked(ObstacleKind::Normal)
+    );
+
+    // Probe that same-map reload updated last_region_coord to clamped (10, 10).
+    world.set_obstacle_grid(None);
+    assert!(!runtime.update_focus_regions(
+        Some(&vfs),
+        WorldMpsCoord::new_2d(10 * 512 + 64, 10 * 1024 + 64),
+        &mut world
+    ));
+    assert_eq!(runtime.map_generation(), gen_after_mid + 1);
+    assert!(
+        world.obstacle_grid.is_none(),
+        "same-map reload must store clamped last_region_coord (10, 10)"
+    );
+
+    assert!(runtime.load_map_if_changed(
+        Some(&vfs),
+        200,
+        WorldMpsCoord::new_2d(50 * 512, 50 * 1024),
+        &mut world
+    ));
+    assert_eq!(runtime.map_generation(), gen_after_mid + 2);
+    assert_eq!(
+        runtime.region_grid().expect("grid").center_region(),
+        Some(RegionCoord::new(20, 20))
+    );
+    assert_eq!(
+        world
+            .obstacle_grid
+            .as_ref()
+            .expect("high-clamped obstacle grid")
+            .get_cell_barrier(RegionCoord::new(20, 20), 4, 5),
+        BarrierResult::Blocked(ObstacleKind::Jump)
+    );
+}
+
+#[test]
+fn update_focus_regions_clamps_out_of_bounds_mps_before_last_region_comparison() {
+    let vfs = large_map_bounds_vfs();
+    let mut world = empty_world();
+    let mut runtime = WorldMapRuntime::new();
+
+    let mid_mps = WorldMpsCoord::new_2d(15 * 512 + 64, 15 * 1024 + 64);
+    assert!(runtime.load_map_if_changed(Some(&vfs), 200, mid_mps, &mut world));
+    let gen_after_load = runtime.map_generation();
+
+    assert!(runtime.update_focus_regions(Some(&vfs), WorldMpsCoord::new_2d(0, 0), &mut world));
+    assert_eq!(runtime.map_generation(), gen_after_load + 1);
+    let region_grid = runtime.region_grid().expect("grid loaded");
+    assert_eq!(region_grid.center_region(), Some(RegionCoord::new(10, 10)));
+    assert!(region_grid
+        .active_coords()
+        .contains(&RegionCoord::new(10, 10)));
+    assert_eq!(
+        world
+            .obstacle_grid
+            .as_ref()
+            .expect("clamped obstacle grid")
+            .get_cell_barrier(RegionCoord::new(10, 10), 2, 3),
+        BarrierResult::Blocked(ObstacleKind::Normal)
+    );
+
+    // Repeated out-of-bounds focus updates on the same side must clamp to (10, 10)
+    // and return false without bumping map_generation.
+    for oob in [
+        WorldMpsCoord::new_2d(0, 0),
+        WorldMpsCoord::new_2d(2 * 512, 3 * 1024),
+        WorldMpsCoord::new_2d(-500, -500),
+    ] {
+        assert!(!runtime.update_focus_regions(Some(&vfs), oob, &mut world));
+        assert_eq!(runtime.map_generation(), gen_after_load + 1);
+        assert_eq!(
+            runtime.region_grid().expect("grid").center_region(),
+            Some(RegionCoord::new(10, 10))
+        );
+    }
+
+    // Confirm clamping happens before last_region_coord comparison: a different out-of-bounds
+    // coord still short-circuits before rebuilding a cleared obstacle_grid.
+    world.set_obstacle_grid(None);
+    assert!(!runtime.update_focus_regions(
+        Some(&vfs),
+        WorldMpsCoord::new_2d(2 * 512, 3 * 1024),
+        &mut world
+    ));
+    assert_eq!(runtime.map_generation(), gen_after_load + 1);
+    assert!(
+        world.obstacle_grid.is_none(),
+        "out-of-bounds update_focus_regions must short-circuit on clamped last_region_coord"
+    );
+
+    // Beyond-max transition clamps to (20, 20), and subsequent beyond-max calls are no-ops.
+    assert!(runtime.update_focus_regions(
+        Some(&vfs),
+        WorldMpsCoord::new_2d(50 * 512, 50 * 1024),
+        &mut world
+    ));
+    assert_eq!(runtime.map_generation(), gen_after_load + 2);
+    assert_eq!(
+        runtime.region_grid().expect("grid").center_region(),
+        Some(RegionCoord::new(20, 20))
+    );
+    assert_eq!(
+        world
+            .obstacle_grid
+            .as_ref()
+            .expect("high-clamped obstacle grid")
+            .get_cell_barrier(RegionCoord::new(20, 20), 4, 5),
+        BarrierResult::Blocked(ObstacleKind::Jump)
+    );
+
+    assert!(!runtime.update_focus_regions(
+        Some(&vfs),
+        WorldMpsCoord::new_2d(60 * 512, 70 * 1024),
+        &mut world
+    ));
+    assert_eq!(runtime.map_generation(), gen_after_load + 2);
+}
