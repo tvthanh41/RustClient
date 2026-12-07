@@ -1,6 +1,6 @@
 # TASK-22-08B: Wire multi-region filtering, multi-column `NewList`/`RegionList` grid, and double-click confirm in `KUiSelServer`
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Severity:** `MEDIUM`
 - **Complexity:** `[Complexity: Medium]`
 - **Origin:** Planned (FEAT-22, Live Audit Track 2 `T2-03`)
@@ -50,11 +50,11 @@ Expect: all tests pass, 0 failed.
 - Keyboard `Tab`/`Enter`/`Esc` ergonomics (owned by `TASK-22-09`)
 
 ## Done when
-- [ ] `RegionList`, `ServerList`, and `NewList` share one multi-column `grid_cell_rect` helper, region selection filters `ServerList`, and double-click on `ServerList`/`NewList` opens `KUiLogin`
-- [ ] `realm_select_catalog_tests` passes (production caller: `ScreenHost::handle_input_inner` & `draw_list` -> `LoginScreen::select_realm_at` / `draw_realm_select_overlay`)
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --lib --test realm_select_catalog_tests --test login_flow_tests --test login_tests --test pak_skin_atlas_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test realm_select_catalog_tests --test login_flow_tests --test login_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
-- [ ] No field/state is written but never read
+- [x] `RegionList`, `ServerList`, and `NewList` share one multi-column `grid_cell_rect` helper, region selection filters `ServerList`, and double-click on `ServerList`/`NewList` opens `KUiLogin`
+- [x] `realm_select_catalog_tests` passes (production caller: `ScreenHost::handle_input_inner` & `draw_list` -> `LoginScreen::select_realm_at` / `draw_realm_select_overlay`)
+- [x] Scoped tests pass: `cargo test -p jx2-screens --lib --test realm_select_catalog_tests --test login_flow_tests --test login_tests --test pak_skin_atlas_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test realm_select_catalog_tests --test login_flow_tests --test login_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
+- [x] No field/state is written but never read
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-07: Completed and approved (shared grid_cell_rect, multi-region filtering, NewList/ServerList double-click confirm; fixed stale last_realm_click resets & region-keyed click target on review; scoped tests/clippy/fmt green).

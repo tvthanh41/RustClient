@@ -3,15 +3,15 @@ use std::path::PathBuf;
 use jx2_app::config::AppConfig;
 use jx2_ui::layout::{RawValue, WndClass};
 use jx2_ui::render::append_list_rows;
-use jx2_ui::tree::WidgetFlags;
+use jx2_ui::tree::{Widget, WidgetFlags};
 use jx2_ui::widgets::image::image_spec;
 use jx2_ui::widgets::is_interactive_class;
-use jx2_ui::widgets::list::{list_spec, ListModel};
+use jx2_ui::widgets::list::{list_spec, ListRow};
 use jx2_ui::{
     parse_layout, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RectI, UiQuad, WidgetId,
 };
 
-use crate::bishop_session::{RealmCatalog, RealmEntry};
+use crate::bishop_session::{RealmCatalog, RealmEntry, RealmRegion};
 use crate::role_select::{has_legacy_sprite, prepend_panel_and_edit_backgrounds};
 
 pub const LOGIN_SCREEN_HASH: u32 = 0x4A58_3507;
@@ -144,6 +144,21 @@ pub(crate) fn login_layout() -> LayoutDoc {
     parse_layout(LOGIN_INI, LOGIN_SCREEN_HASH)
 }
 
+pub const DOUBLE_CLICK_MS: u32 = 450;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RealmClickOutcome {
+    None,
+    Selected,
+    DoubleClickedConfirm,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RealmClickTarget {
+    Server(usize, usize),
+    NewServer(usize),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubmitAttempt {
     Ready(RealmEntry, String, String),
@@ -154,8 +169,9 @@ pub enum SubmitAttempt {
 /// Realm selection and sign-in state paired with the DawnUI login screen.
 pub struct LoginScreen {
     catalog: RealmCatalog,
-    realms: Vec<RealmEntry>,
-    selected: usize,
+    selected_region: usize,
+    selected_server: usize,
+    last_realm_click: Option<(RealmClickTarget, u32)>,
     pending: bool,
     remember_account: bool,
     mini_keyboard: bool,
@@ -174,8 +190,12 @@ impl LoginScreen {
             return;
         }
         if screen.hash == LEGACY_LOGIN_HASH {
-            let items: Vec<String> = self.realms.iter().map(|r| r.name.clone()).collect();
-            let selected = (!items.is_empty()).then_some(self.selected);
+            let items: Vec<String> = self
+                .active_servers()
+                .iter()
+                .map(|r| r.name.clone())
+                .collect();
+            let selected = (!items.is_empty()).then_some(self.selected_server);
             draw_legacy_list(screen, part, "LastSelList", &items, selected, true);
             return;
         }
@@ -196,17 +216,33 @@ impl LoginScreen {
         if screen.hash != LEGACY_REALM_SELECT_HASH || is_effectively_hidden(screen, screen.root) {
             return;
         }
-        let regions = if self.realms.is_empty() {
-            Vec::new()
-        } else {
-            vec!["Cụm máy chủ".to_string()]
-        };
-        let region_sel = (!regions.is_empty()).then_some(0);
+        let regions: Vec<String> = self
+            .catalog
+            .regions
+            .iter()
+            .map(|r| r.name.clone())
+            .collect();
+        let region_sel = (!regions.is_empty()).then_some(self.selected_region);
         draw_legacy_list(screen, part, "RegionList", &regions, region_sel, false);
 
-        let items: Vec<String> = self.realms.iter().map(|r| r.name.clone()).collect();
-        let selected = (!items.is_empty()).then_some(self.selected);
-        draw_legacy_list(screen, part, "ServerList", &items, selected, true);
+        let servers: Vec<String> = self
+            .active_servers()
+            .iter()
+            .map(|r| r.name.clone())
+            .collect();
+        let server_sel = (!servers.is_empty()).then_some(self.selected_server);
+        draw_legacy_list(screen, part, "ServerList", &servers, server_sel, true);
+
+        let top_servers: Vec<String> = self
+            .catalog
+            .top_servers
+            .iter()
+            .map(|t| t.entry.name.clone())
+            .collect();
+        let top_sel = self.catalog.top_servers.iter().position(|t| {
+            t.region_index == self.selected_region && t.server_index == self.selected_server
+        });
+        draw_legacy_list(screen, part, "NewList", &top_servers, top_sel, false);
     }
 
     pub fn new(realms: Vec<RealmEntry>, config_path: Option<PathBuf>) -> Self {
@@ -214,9 +250,8 @@ impl LoginScreen {
     }
 
     pub fn with_catalog(catalog: RealmCatalog, config_path: Option<PathBuf>) -> Self {
-        let realms = catalog.all_realms();
         let mut remember_account = false;
-        let selected = config_path
+        let last_realm_id = config_path
             .as_ref()
             .filter(|p| p.exists())
             .and_then(|path| {
@@ -224,14 +259,32 @@ impl LoginScreen {
                 remember_account = cfg
                     .get_extra_value("login", "remember_account")
                     .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-                let last_id = cfg.get_extra_value("login", "last_realm_id")?;
-                realms.iter().position(|r| r.id == last_id)
+                cfg.get_extra_value("login", "last_realm_id")
+                    .map(str::to_string)
+            });
+        let (selected_region, selected_server) = last_realm_id
+            .as_deref()
+            .and_then(|last_id| {
+                catalog.regions.iter().enumerate().find_map(|(r_idx, reg)| {
+                    reg.servers
+                        .iter()
+                        .position(|s| s.id == last_id)
+                        .map(|s_idx| (r_idx, s_idx))
+                })
             })
-            .unwrap_or(0);
+            .unwrap_or_else(|| {
+                catalog
+                    .regions
+                    .iter()
+                    .position(|r| !r.servers.is_empty())
+                    .map(|r_idx| (r_idx, 0))
+                    .unwrap_or((0, 0))
+            });
         Self {
             catalog,
-            realms,
-            selected,
+            selected_region,
+            selected_server,
+            last_realm_click: None,
             pending: false,
             remember_account,
             mini_keyboard: false,
@@ -242,6 +295,28 @@ impl LoginScreen {
 
     pub fn catalog(&self) -> &RealmCatalog {
         &self.catalog
+    }
+
+    pub fn selected_region_index(&self) -> usize {
+        self.selected_region
+    }
+
+    pub fn selected_server_index(&self) -> usize {
+        self.selected_server
+    }
+
+    pub fn selected_realm(&self) -> Option<&RealmEntry> {
+        self.active_servers().get(self.selected_server)
+    }
+
+    fn active_region(&self) -> Option<&RealmRegion> {
+        self.catalog.regions.get(self.selected_region)
+    }
+
+    fn active_servers(&self) -> &[RealmEntry] {
+        self.active_region()
+            .map(|r| r.servers.as_slice())
+            .unwrap_or(&[])
     }
 
     pub fn toggle_remember(&mut self) {
@@ -257,43 +332,92 @@ impl LoginScreen {
         };
     }
 
-    pub fn select_realm_at(&mut self, screen: &OpenScreen, pos: PointI) -> bool {
-        if self.pending || self.realms.is_empty() {
-            return false;
+    pub fn select_realm_at(
+        &mut self,
+        screen: &OpenScreen,
+        pos: PointI,
+        now_ms: u32,
+    ) -> RealmClickOutcome {
+        if self.pending {
+            self.last_realm_click = None;
+            return RealmClickOutcome::None;
         }
-        let list_name = match screen.hash {
-            LEGACY_LOGIN_HASH => "LastSelList",
-            LEGACY_REALM_SELECT_HASH => "ServerList",
-            _ => return false,
-        };
-        let Some(list_id) = screen.tree.find(list_name) else {
-            return false;
-        };
-        let Some(widget) = screen.tree.widget(list_id) else {
-            return false;
-        };
-        if is_effectively_hidden(screen, list_id) || !widget.absolute.contains(pos) {
-            return false;
-        }
-        let Some(spec) = list_spec(widget) else {
-            return false;
-        };
-        let items: Vec<String> = self.realms.iter().map(|r| r.name.clone()).collect();
-        let mut model = ListModel::new(spec, items, widget.absolute.height);
-        model.select(self.selected);
-        for row in model.visible_rows(widget.absolute) {
-            if row.rect.contains(pos) && row.index < self.realms.len() {
-                self.selected = row.index;
-                return true;
+        match screen.hash {
+            LEGACY_LOGIN_HASH => {
+                self.last_realm_click = None;
+                let count = self.active_servers().len();
+                if let Some(index) = hit_test_legacy_list(screen, "LastSelList", count, pos) {
+                    self.selected_server = index;
+                    RealmClickOutcome::Selected
+                } else {
+                    RealmClickOutcome::None
+                }
+            }
+            LEGACY_REALM_SELECT_HASH => {
+                if let Some(region_idx) =
+                    hit_test_legacy_list(screen, "RegionList", self.catalog.regions.len(), pos)
+                {
+                    self.selected_region = region_idx;
+                    self.selected_server = 0;
+                    self.last_realm_click = None;
+                    return RealmClickOutcome::Selected;
+                }
+                if let Some(server_idx) =
+                    hit_test_legacy_list(screen, "ServerList", self.active_servers().len(), pos)
+                {
+                    self.selected_server = server_idx;
+                    return self.record_confirmable_click(
+                        RealmClickTarget::Server(self.selected_region, server_idx),
+                        now_ms,
+                    );
+                }
+                if let Some(top_idx) =
+                    hit_test_legacy_list(screen, "NewList", self.catalog.top_servers.len(), pos)
+                {
+                    if let Some(top) = self.catalog.top_servers.get(top_idx) {
+                        let valid = self
+                            .catalog
+                            .regions
+                            .get(top.region_index)
+                            .is_some_and(|r| top.server_index < r.servers.len());
+                        if valid {
+                            self.selected_region = top.region_index;
+                            self.selected_server = top.server_index;
+                            return self.record_confirmable_click(
+                                RealmClickTarget::NewServer(top_idx),
+                                now_ms,
+                            );
+                        }
+                    }
+                }
+                self.last_realm_click = None;
+                RealmClickOutcome::None
+            }
+            _ => {
+                self.last_realm_click = None;
+                RealmClickOutcome::None
             }
         }
-        false
+    }
+
+    fn record_confirmable_click(
+        &mut self,
+        target: RealmClickTarget,
+        now_ms: u32,
+    ) -> RealmClickOutcome {
+        if let Some((prev_target, prev_ms)) = self.last_realm_click {
+            if prev_target == target && now_ms.wrapping_sub(prev_ms) <= DOUBLE_CLICK_MS {
+                self.last_realm_click = None;
+                return RealmClickOutcome::DoubleClickedConfirm;
+            }
+        }
+        self.last_realm_click = Some((target, now_ms));
+        RealmClickOutcome::Selected
     }
 
     pub fn sync_widgets(&self, screen: &mut OpenScreen) {
         let realm_name = self
-            .realms
-            .get(self.selected)
+            .selected_realm()
             .map(|r| r.name.as_str())
             .unwrap_or("NO REALMS");
         if let Some(id) = screen.tree.find("RealmLabel") {
@@ -325,9 +449,7 @@ impl LoginScreen {
 
     pub fn sync_realm_select_widgets(&self, screen: &mut OpenScreen) {
         let region_name = self
-            .catalog
-            .regions
-            .first()
+            .active_region()
             .map(|r| r.name.as_str())
             .unwrap_or("NO REALMS");
         if let Some(id) = screen.tree.find("SelRegionText") {
@@ -338,14 +460,16 @@ impl LoginScreen {
     }
 
     pub fn step_realm(&mut self, delta: isize) {
-        if !self.pending && !self.realms.is_empty() {
-            let len = self.realms.len() as isize;
-            self.selected = (self.selected as isize + delta).rem_euclid(len) as usize;
+        self.last_realm_click = None;
+        let servers_len = self.active_servers().len();
+        if !self.pending && servers_len > 0 {
+            let len = servers_len as isize;
+            self.selected_server = (self.selected_server as isize + delta).rem_euclid(len) as usize;
         }
     }
 
     pub fn try_submit_attempt(&mut self, screen: &mut OpenScreen) -> SubmitAttempt {
-        if self.pending || self.realms.is_empty() {
+        if self.pending || self.selected_realm().is_none() {
             return SubmitAttempt::Ignored;
         }
 
@@ -373,7 +497,9 @@ impl LoginScreen {
             return SubmitAttempt::EmptyCredentials;
         }
 
-        let realm = self.realms[self.selected].clone();
+        let Some(realm) = self.selected_realm().cloned() else {
+            return SubmitAttempt::Ignored;
+        };
         if let Some(path) = self.config_path.as_ref() {
             let mut cfg = AppConfig::from_file_or_default(path);
             cfg.set_extra_value("login", "last_realm_id", &realm.id);
@@ -402,6 +528,7 @@ impl LoginScreen {
 
     pub fn on_auth_failed(&mut self, message: &str) {
         self.pending = false;
+        self.last_realm_click = None;
         self.status = message.to_string();
     }
 
@@ -436,6 +563,75 @@ fn is_effectively_hidden(screen: &OpenScreen, id: WidgetId) -> bool {
     false
 }
 
+/// Shared cell rectangle calculation for both drawing and hit-testing multi-column lists.
+pub fn grid_cell_rect(
+    bounds: RectI,
+    index: usize,
+    total: usize,
+    num_cols: usize,
+    column_first: bool,
+    row_height: i32,
+) -> RectI {
+    let cols = num_cols.max(1);
+    let row_h = row_height.max(1);
+    let col_w = (bounds.width / cols as i32).max(1);
+    let (col, row) = if column_first {
+        let rows_per_col = total.div_ceil(cols).max(1);
+        (index / rows_per_col, index % rows_per_col)
+    } else {
+        (index % cols, index / cols)
+    };
+    RectI::new(
+        bounds.x + (col as i32) * col_w,
+        bounds.y + (row as i32) * row_h,
+        col_w,
+        row_h,
+    )
+}
+
+fn grid_layout_props(widget: &Widget) -> (usize, bool) {
+    let num_cols = widget
+        .props
+        .get_i32("NumColumn")
+        .map(|v| v.max(1) as usize)
+        .unwrap_or(1);
+    let column_first = widget.props.get_bool("ColumnFirst").unwrap_or(false);
+    (num_cols, column_first)
+}
+
+fn hit_test_legacy_list(
+    screen: &OpenScreen,
+    list_name: &str,
+    item_count: usize,
+    pos: PointI,
+) -> Option<usize> {
+    if item_count == 0 {
+        return None;
+    }
+    let list_id = screen.tree.find(list_name)?;
+    let widget = screen.tree.widget(list_id)?;
+    if is_effectively_hidden(screen, list_id)
+        || widget.absolute.is_empty()
+        || !widget.absolute.contains(pos)
+    {
+        return None;
+    }
+    let spec = list_spec(widget)?;
+    let rect = widget.absolute;
+    let row_height = spec.row_height().max(1);
+    let (num_cols, column_first) = grid_layout_props(widget);
+    for index in 0..item_count {
+        let cell = grid_cell_rect(rect, index, item_count, num_cols, column_first, row_height);
+        if cell.x >= rect.x + rect.width || cell.y >= rect.y + rect.height {
+            continue;
+        }
+        if cell.contains(pos) {
+            return Some(index);
+        }
+    }
+    None
+}
+
 fn draw_legacy_list(
     screen: &OpenScreen,
     part: &mut DrawList,
@@ -458,14 +654,33 @@ fn draw_legacy_list(
     };
     let font = spec.font;
     let rect = widget.absolute;
+    let row_height = spec.row_height().max(1);
+    let (num_cols, column_first) = grid_layout_props(widget);
     let indent = widget.props.get_i32("ItemTextInent").unwrap_or(0).max(0);
-    let mut model = ListModel::new(spec, items.to_vec(), rect.height);
-    if let Some(sel) = selected {
-        if !model.is_empty() {
-            model.select(sel);
+    let mut rows = Vec::with_capacity(items.len());
+    for (index, text) in items.iter().enumerate() {
+        let cell = grid_cell_rect(rect, index, items.len(), num_cols, column_first, row_height);
+        if cell.x >= rect.x + rect.width || cell.y >= rect.y + rect.height {
+            continue;
         }
+        let is_selected = selected == Some(index);
+        rows.push(ListRow {
+            index,
+            text: text.clone(),
+            rect: cell,
+            color: if is_selected {
+                spec.sel_color
+            } else {
+                spec.color
+            },
+            border: if is_selected {
+                spec.sel_border.or(spec.border)
+            } else {
+                spec.border
+            },
+            background: if is_selected { spec.sel_item_bg } else { None },
+        });
     }
-    let rows = model.visible_rows(rect);
     if draw_sel_ring {
         if let Some(sel_spec) = screen
             .tree
@@ -473,7 +688,7 @@ fn draw_legacy_list(
             .and_then(|id| screen.tree.widget(id))
             .and_then(image_spec)
         {
-            for row in rows.iter().filter(|r| model.selected == Some(r.index)) {
+            for row in rows.iter().filter(|r| selected == Some(r.index)) {
                 let ring_dst = RectI::new(row.rect.x, row.rect.y, row.rect.width, 25);
                 part.items.push(DrawItem::Quad(UiQuad {
                     widget: list_id,

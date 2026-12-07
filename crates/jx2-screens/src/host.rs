@@ -31,10 +31,10 @@ use crate::game_transport::{GameServerTransport, GameTransportEvent};
 use crate::login::{
     bind_legacy_login_bg_widgets, bind_legacy_login_widgets, bind_legacy_realm_select_widgets,
     is_login_hash, is_realm_select_hash, login_layout, select_legacy_login_bg, LoginScreen,
-    SubmitAttempt, LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH,
-    LOGIN_SCREEN_HASH, SCRIPT_LOGIN_CANCEL, SCRIPT_LOGIN_SUBMIT, SCRIPT_OPEN_REALM_SELECT,
-    SCRIPT_REALM_CANCEL, SCRIPT_REALM_CONFIRM, SCRIPT_REALM_NEXT, SCRIPT_REALM_PREV,
-    SCRIPT_TOGGLE_MINI_KEYBOARD, SCRIPT_TOGGLE_REMEMBER,
+    RealmClickOutcome, SubmitAttempt, LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH,
+    LEGACY_REALM_SELECT_HASH, LOGIN_SCREEN_HASH, SCRIPT_LOGIN_CANCEL, SCRIPT_LOGIN_SUBMIT,
+    SCRIPT_OPEN_REALM_SELECT, SCRIPT_REALM_CANCEL, SCRIPT_REALM_CONFIRM, SCRIPT_REALM_NEXT,
+    SCRIPT_REALM_PREV, SCRIPT_TOGGLE_MINI_KEYBOARD, SCRIPT_TOGGLE_REMEMBER,
 };
 use crate::npc_dialog_panel;
 use crate::options::{
@@ -3083,25 +3083,41 @@ impl ScreenHost {
                         ..
                     }
                 ) {
-                    let clicked_list_realm = self
+                    let realm_click = self
                         .shell
                         .screens()
                         .iter()
                         .rev()
                         .find(|s| self.shell.accepts_input(s.id))
-                        .is_some_and(|screen| {
-                            login.screen.select_realm_at(screen, self.last_cursor)
-                        });
-                    if clicked_list_realm {
-                        for screen in self.shell.screens_mut() {
-                            if is_login_hash(screen.hash) {
-                                login.screen.sync_widgets(screen);
-                            } else if is_realm_select_hash(screen.hash) {
-                                login.screen.sync_realm_select_widgets(screen);
+                        .map(|screen| {
+                            login
+                                .screen
+                                .select_realm_at(screen, self.last_cursor, now_ms)
+                        })
+                        .unwrap_or(RealmClickOutcome::None);
+                    match realm_click {
+                        RealmClickOutcome::None => {}
+                        RealmClickOutcome::Selected => {
+                            for screen in self.shell.screens_mut() {
+                                if is_login_hash(screen.hash) {
+                                    login.screen.sync_widgets(screen);
+                                } else if is_realm_select_hash(screen.hash) {
+                                    login.screen.sync_realm_select_widgets(screen);
+                                }
                             }
+                            result.consumed = true;
+                            result.redraw = true;
                         }
-                        result.consumed = true;
-                        result.redraw = true;
+                        RealmClickOutcome::DoubleClickedConfirm => {
+                            for screen in self.shell.screens_mut() {
+                                if is_login_hash(screen.hash) {
+                                    login.screen.sync_widgets(screen);
+                                } else if is_realm_select_hash(screen.hash) {
+                                    login.screen.sync_realm_select_widgets(screen);
+                                }
+                            }
+                            realm_confirm = true;
+                        }
                     }
                 }
 
