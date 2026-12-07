@@ -474,17 +474,66 @@ fn test_dispatcher_unknown_opcodes_handling() {
 fn test_dispatcher_accepts_missing_c2s_opcode_with_runtime_size() {
     let mut dispatcher = ProtocolDispatcher::new();
 
-    // 0x20 chưa có enum nhưng bảng runtime ghi 5 byte: phải qua validate và trả RawUnknown.
-    let raw = vec![0x20u8, 1, 2, 3, 4];
+    // 0x5d is in G_N_PROTOCOL_SIZE as 1 byte without a C2sOpcode variant: must validate and return RawUnknown.
+    let raw = vec![0x5du8];
     match dispatcher.decode_c2s(&raw).unwrap() {
         ClientPacket::RawUnknown { opcode, payload } => {
-            assert_eq!(opcode, 0x20);
-            assert_eq!(payload, Bytes::from_static(&[1, 2, 3, 4]));
+            assert_eq!(opcode, 0x5d);
+            assert!(payload.is_empty());
         }
         other => panic!("Expected RawUnknown packet, got {other:?}"),
     }
     assert_eq!(dispatcher.stats().unknown_c2s_opcodes, 1);
     assert_eq!(dispatcher.stats().error_count, 0);
+}
+
+#[test]
+fn test_dispatcher_roundtrip_sync_time_and_sync_end() {
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    let s2c_sync_time = ServerPacket::SyncTime {
+        client_tick: 0x1122_3344,
+        server_tick: 0x5566_7788,
+    };
+    assert_eq!(s2c_sync_time.opcode(), 0x20);
+    let s2c_sync_time_bytes = dispatcher.encode_s2c(&s2c_sync_time).unwrap();
+    assert_eq!(
+        &s2c_sync_time_bytes[..],
+        &[0x20, 0x44, 0x33, 0x22, 0x11, 0x88, 0x77, 0x66, 0x55]
+    );
+    assert_eq!(
+        dispatcher.decode_s2c(&s2c_sync_time_bytes).unwrap(),
+        s2c_sync_time
+    );
+
+    let s2c_sync_end = ServerPacket::SyncEnd;
+    assert_eq!(s2c_sync_end.opcode(), 0x21);
+    let s2c_sync_end_bytes = dispatcher.encode_s2c(&s2c_sync_end).unwrap();
+    assert_eq!(&s2c_sync_end_bytes[..], &[0x21]);
+    assert_eq!(
+        dispatcher.decode_s2c(&s2c_sync_end_bytes).unwrap(),
+        s2c_sync_end
+    );
+
+    let c2s_sync_time = ClientPacket::SyncTime {
+        client_tick: 0xAABB_CCDD,
+    };
+    assert_eq!(c2s_sync_time.opcode(), 0x20);
+    let c2s_sync_time_bytes = dispatcher.encode_c2s(&c2s_sync_time).unwrap();
+    assert_eq!(&c2s_sync_time_bytes[..], &[0x20, 0xDD, 0xCC, 0xBB, 0xAA]);
+    assert_eq!(
+        dispatcher.decode_c2s(&c2s_sync_time_bytes).unwrap(),
+        c2s_sync_time
+    );
+
+    let c2s_sync_end = ClientPacket::SyncEnd;
+    assert_eq!(c2s_sync_end.opcode(), 0x22);
+    let c2s_sync_end_bytes = dispatcher.encode_c2s(&c2s_sync_end).unwrap();
+    assert_eq!(&c2s_sync_end_bytes[..], &[0x22]);
+    assert_eq!(
+        dispatcher.decode_c2s(&c2s_sync_end_bytes).unwrap(),
+        c2s_sync_end
+    );
 }
 
 #[test]

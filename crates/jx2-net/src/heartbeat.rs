@@ -25,8 +25,9 @@ pub const JX2_PING_PAYLOAD_SIZE: usize = 5;
 /// JX2 client-to-server time synchronization / keepalive ping opcode (0x20).
 pub const JX2_PING_OPCODE_SYNCTIME: u8 = 0x20;
 
-/// JX2 server-to-client ping response opcode (0xE6).
-pub const JX2_PONG_OPCODE_RESPONSE: u8 = 0xe6;
+/// JX2 server-to-client `S2C_SyncTime` pong response opcode (0x20, 9 bytes:
+/// `[0x20, u32 client_tick, u32 server_tick]`).
+pub const JX2_PONG_OPCODE_RESPONSE: u8 = 0x20;
 
 /// 5-byte JX2 wire keepalive ping packet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

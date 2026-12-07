@@ -1,6 +1,6 @@
 # TASK-22-03B: Add `SyncEnd` (`0x21`/`0x22`) & `SyncTime` (`0x20`) codecs and fix `jx2-net` `0xe6 -> 0x20` 9-byte pong
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Severity:** `CRITICAL`
 - **Complexity:** `[Complexity: Medium]`
 - **Origin:** Planned (FEAT-22, Live Audit Track 1 `T1-04`, `T1-05`)
@@ -54,12 +54,12 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-app/`, `crates/jx2-screens/` (owned by `TASK-22-04A`/`22-04B`)
 
 ## Done when
-- [ ] `SyncEnd` (`0x21`/`0x22`) and `SyncTime` (`0x20`) decode/encode round-trip cleanly in `jx2-protocol`
-- [ ] `jx2-net` recognizes 9-byte `0x20` pongs in both `heartbeat.rs` and `session.rs` (production caller: `NetworkSession::process_inbound`)
-- [ ] Scoped tests pass: `cargo test -p jx2-protocol --lib --test opcode_tests --test dispatcher_integration_tests --test s2c_burst_demux_tests`; `cargo test -p jx2-world --test tick_tests`; `cargo test -p jx2-net --lib --test handshake_tests --test session_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-protocol -p jx2-net --lib --tests -- -D warnings`; `cargo check -p jx2-world -p jx2-app`; `cargo fmt -p jx2-protocol -p jx2-net -p jx2-world -- --check`
-- [ ] Sweep: `git grep -n "0xe6" crates/jx2-net/src/heartbeat.rs crates/jx2-net/src/session.rs crates/jx2-protocol/src/` returns 0 hits
-- [ ] No field/state is written but never read
+- [x] `SyncEnd` (`0x21`/`0x22`) and `SyncTime` (`0x20`) decode/encode round-trip cleanly in `jx2-protocol`
+- [x] `jx2-net` recognizes 9-byte `0x20` pongs in both `heartbeat.rs` and `session.rs` (production caller: `NetworkSession::process_inbound`)
+- [x] Scoped tests pass: `cargo test -p jx2-protocol --lib --test opcode_tests --test dispatcher_integration_tests --test s2c_burst_demux_tests`; `cargo test -p jx2-world --test tick_tests`; `cargo test -p jx2-net --lib --test handshake_tests --test session_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-protocol -p jx2-net --lib --tests -- -D warnings`; `cargo check -p jx2-world -p jx2-app`; `cargo fmt -p jx2-protocol -p jx2-net -p jx2-world -- --check`
+- [x] Sweep: `git grep -n "0xe6" crates/jx2-net/src/heartbeat.rs crates/jx2-net/src/session.rs crates/jx2-protocol/src/` returns 0 hits
+- [x] No field/state is written but never read
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-07: Completed and approved (scoped tests/clippy/fmt green).

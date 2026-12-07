@@ -151,6 +151,8 @@ fn c2s_spec_for_opcode(opcode: u8) -> Option<PacketLengthSpec> {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum C2sOpcode {
+    SyncTime = 0x20,
+    SyncEnd = 0x22,
     NpcCommandSync = 0x23,
     NpcImmedCommandSync = 0x24,
     PlayerMoveItem = 0x25,
@@ -229,6 +231,8 @@ impl C2sOpcode {
     /// Lấy đặc tả độ dài gói tin C2S
     pub const fn length_spec(self) -> PacketLengthSpec {
         match self {
+            Self::SyncTime => PacketLengthSpec::Fixed(5),
+            Self::SyncEnd => PacketLengthSpec::Fixed(1),
             Self::NpcCommandSync => PacketLengthSpec::VariableU16AtOffset1 {
                 min_size: 18,
                 max_size: 26,
@@ -362,6 +366,8 @@ impl C2sOpcode {
     /// Tên đại diện của Opcode C2S
     pub const fn name(self) -> &'static str {
         match self {
+            Self::SyncTime => "C2S_SyncTime",
+            Self::SyncEnd => "C2S_SyncEnd",
             Self::NpcCommandSync => "C2S_NpcCommandSync",
             Self::NpcImmedCommandSync => "C2S_NpcImmedCommandSync",
             Self::PlayerMoveItem => "C2S_PlayerMoveItem",
@@ -443,6 +449,8 @@ impl TryFrom<u8> for C2sOpcode {
 
     fn try_from(val: u8) -> Result<Self, Self::Error> {
         match val {
+            0x20 => Ok(Self::SyncTime),
+            0x22 => Ok(Self::SyncEnd),
             0x23 => Ok(Self::NpcCommandSync),
             0x24 => Ok(Self::NpcImmedCommandSync),
             0x25 => Ok(Self::PlayerMoveItem),
@@ -575,8 +583,8 @@ pub enum S2cOpcode {
     // Verified in `SO2GameSvrD_unpacked.bin` (`0x00487eb6..0x00487f84`) & `z_unpacked.exe`
     // (`0x004e28e0 -> 0x00489aa0`): `0x20` is `S2C_SyncTime` RTT tick response (Fixed 9 bytes), not login.
     SyncTime = 0x20,
-    // TODO(FEAT-11-04A): Audit s2c_syncend handler (`0x21`, VA 0x004e2980), table size = 1 byte.
-    PlayerStateSync = 0x21,
+    // See docs/evidence/gameserver-s2c-demux-and-handshake.md (§4).
+    SyncEnd = 0x21,
     SyncWorld = 0x22,
     PlayerNormalSync = 0x23,
     NpcNormalSync = 0x24,
@@ -656,9 +664,9 @@ impl S2cOpcode {
     /// Lấy đặc tả độ dài gói tin S2C
     pub const fn length_spec(self) -> PacketLengthSpec {
         match self {
-            // Verified `0x20` (`S2C_SyncTime`) = 9B RTT tick echo; `PlayerStateSync` (`0x21`) = 1B.
+            // Verified `0x20` (`S2C_SyncTime`) = 9B RTT tick echo; `0x21` (`S2C_SyncEnd`) = 1B.
             Self::SyncTime => PacketLengthSpec::Fixed(9),
-            Self::PlayerStateSync => PacketLengthSpec::Fixed(1),
+            Self::SyncEnd => PacketLengthSpec::Fixed(1),
             Self::SyncWorld => PacketLengthSpec::Fixed(14),
             Self::PlayerNormalSync => PacketLengthSpec::Fixed(273),
             Self::NpcNormalSync => PacketLengthSpec::VariableU32AtOffset1 {
@@ -824,7 +832,7 @@ impl S2cOpcode {
     pub const fn name(self) -> &'static str {
         match self {
             Self::SyncTime => "S2C_SyncTime",
-            Self::PlayerStateSync => "S2C_PlayerStateSync",
+            Self::SyncEnd => "S2C_SyncEnd",
             Self::SyncWorld => "S2C_SyncWorld",
             Self::PlayerNormalSync => "S2C_PlayerNormalSync",
             Self::NpcNormalSync => "S2C_NpcNormalSync",
@@ -905,7 +913,7 @@ impl TryFrom<u8> for S2cOpcode {
     fn try_from(val: u8) -> Result<Self, Self::Error> {
         match val {
             0x20 => Ok(Self::SyncTime),
-            0x21 => Ok(Self::PlayerStateSync),
+            0x21 => Ok(Self::SyncEnd),
             0x22 => Ok(Self::SyncWorld),
             0x23 => Ok(Self::PlayerNormalSync),
             0x24 => Ok(Self::NpcNormalSync),

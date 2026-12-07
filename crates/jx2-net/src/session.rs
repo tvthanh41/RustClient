@@ -249,12 +249,10 @@ impl NetworkSession {
                                 if let Ok(mut tr) = reader_tracker.lock() {
                                     tr.record_activity(now);
 
-                                    // Only the real 5-byte JX2 ping/pong frames are
-                                    // interpreted as heartbeat replies; the legacy
-                                    // 12-byte payload has no opcode and must never be
-                                    // inferred from arbitrary gameplay traffic.
-                                    if packet.len() == 5
-                                        && (packet[0] == 0xe6 || packet[0] == 0x20)
+                                    // Only the 9-byte JX2 `S2C_SyncTime` (`0x20`) frame is
+                                    // interpreted as a heartbeat reply: `[0x20, u32 client_tick, u32 server_tick]`.
+                                    if packet.len() == 9
+                                        && packet[0] == crate::heartbeat::JX2_PONG_OPCODE_RESPONSE
                                     {
                                         let tick = u32::from_le_bytes([
                                             packet[1], packet[2], packet[3], packet[4],

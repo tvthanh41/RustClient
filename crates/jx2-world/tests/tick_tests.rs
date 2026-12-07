@@ -602,7 +602,7 @@ fn unknown_and_malformed_frames_return_false_without_mutating_world() {
     assert!(!sim.feed_network_frame(&[0xFF, 0x01, 0x02]));
     assert_eq!(sim.dispatcher.stats().error_count, errors_before + 2);
 
-    assert!(!sim.feed_network_frame(&[0x21]));
+    assert!(!sim.feed_network_frame(&[0x78]));
     assert_eq!(
         sim.dispatcher.stats().unknown_s2c_opcodes,
         unknown_before + 1

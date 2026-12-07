@@ -29,10 +29,12 @@ fn test_unknown_c2s_and_s2c_opcodes() {
         C2sOpcode::try_from(0x00),
         Err(ProtocolError::UnknownC2sOpcode(0x00))
     );
+    assert_eq!(C2sOpcode::try_from(0x20), Ok(C2sOpcode::SyncTime));
     assert_eq!(
-        C2sOpcode::try_from(0x22),
-        Err(ProtocolError::UnknownC2sOpcode(0x22))
+        C2sOpcode::try_from(0x21),
+        Err(ProtocolError::UnknownC2sOpcode(0x21))
     );
+    assert_eq!(C2sOpcode::try_from(0x22), Ok(C2sOpcode::SyncEnd));
     assert_eq!(
         C2sOpcode::try_from(0x2f),
         Err(ProtocolError::UnknownC2sOpcode(0x2f))
@@ -126,7 +128,7 @@ fn test_variable_c2s_npc_command_sync_validation() {
 
 #[test]
 fn test_fixed_size_s2c_validation() {
-    // S2C_SyncTime = 0x20 (9B), S2C_PlayerStateSync / SyncEnd = 0x21 (1B)
+    // S2C_SyncTime = 0x20 (9B), S2C_SyncEnd = 0x21 (1B)
     assert_eq!(validate_s2c_frame(&[0x20u8; 9]), Ok(9));
     assert_eq!(validate_s2c_frame(&[0x21u8; 1]), Ok(1));
 
@@ -291,13 +293,19 @@ fn test_opcode_specs() {
     );
 
     assert_eq!(
+        C2sOpcode::SyncTime.length_spec(),
+        PacketLengthSpec::Fixed(5)
+    );
+    assert_eq!(C2sOpcode::SyncTime.name(), "C2S_SyncTime");
+    assert_eq!(C2sOpcode::SyncEnd.length_spec(), PacketLengthSpec::Fixed(1));
+    assert_eq!(C2sOpcode::SyncEnd.name(), "C2S_SyncEnd");
+
+    assert_eq!(
         S2cOpcode::SyncTime.length_spec(),
         PacketLengthSpec::Fixed(9)
     );
-    assert_eq!(
-        S2cOpcode::PlayerStateSync.length_spec(),
-        PacketLengthSpec::Fixed(1)
-    );
+    assert_eq!(S2cOpcode::SyncEnd.length_spec(), PacketLengthSpec::Fixed(1));
+    assert_eq!(S2cOpcode::SyncEnd.name(), "S2C_SyncEnd");
     assert_eq!(
         S2cOpcode::SyncWorld.length_spec(),
         PacketLengthSpec::Fixed(14)

@@ -71,6 +71,11 @@ pub struct DispatchStats {
 /// để đảm bảo kích thước của `ServerPacket` trên stack luôn <= 64 bytes.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ServerPacket {
+    SyncTime {
+        client_tick: u32,
+        server_tick: u32,
+    },
+    SyncEnd,
     SyncWorld(S2cSyncWorld),
     PlayerNormalSync(Box<S2cPlayerNormalSync>),
     PlayerAttrSync(S2cPlayerAttrSync),
@@ -144,6 +149,8 @@ impl ServerPacket {
     /// Lấy mã Opcode của gói tin S2C
     pub fn opcode(&self) -> u8 {
         match self {
+            Self::SyncTime { .. } => S2cOpcode::SyncTime as u8,
+            Self::SyncEnd => S2cOpcode::SyncEnd as u8,
             Self::SyncWorld(p) => p.opcode(),
             Self::PlayerNormalSync(p) => p.opcode(),
             Self::PlayerAttrSync(p) => p.opcode(),
@@ -214,6 +221,19 @@ impl ServerPacket {
 impl EncodePacket for ServerPacket {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
         match self {
+            Self::SyncTime {
+                client_tick,
+                server_tick,
+            } => {
+                writer.write_u8(S2cOpcode::SyncTime as u8);
+                writer.write_u32_le(*client_tick);
+                writer.write_u32_le(*server_tick);
+                Ok(())
+            }
+            Self::SyncEnd => {
+                writer.write_u8(S2cOpcode::SyncEnd as u8);
+                Ok(())
+            }
             Self::SyncWorld(p) => p.encode(writer),
             Self::PlayerNormalSync(p) => p.encode(writer),
             Self::PlayerAttrSync(p) => p.encode(writer),
@@ -300,6 +320,10 @@ impl EncodePacket for ServerPacket {
 /// Enum đại diện cho toàn bộ các gói tin Client gửi lên Server (C2S)
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClientPacket {
+    SyncTime {
+        client_tick: u32,
+    },
+    SyncEnd,
     PlayerAddProperty(C2sPlayerAddProperty),
     NpcCommandSync(C2sNpcCommandSync),
     NpcImmedCommandSync(C2sNpcImmedCommandSync),
@@ -341,6 +365,8 @@ impl ClientPacket {
     /// Lấy mã Opcode của gói tin C2S
     pub fn opcode(&self) -> u8 {
         match self {
+            Self::SyncTime { .. } => C2sOpcode::SyncTime as u8,
+            Self::SyncEnd => C2sOpcode::SyncEnd as u8,
             Self::PlayerAddProperty(p) => p.opcode(),
             Self::NpcCommandSync(p) => p.opcode(),
             Self::NpcImmedCommandSync(p) => p.opcode(),
@@ -379,6 +405,15 @@ impl ClientPacket {
 impl EncodePacket for ClientPacket {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
         match self {
+            Self::SyncTime { client_tick } => {
+                writer.write_u8(C2sOpcode::SyncTime as u8);
+                writer.write_u32_le(*client_tick);
+                Ok(())
+            }
+            Self::SyncEnd => {
+                writer.write_u8(C2sOpcode::SyncEnd as u8);
+                Ok(())
+            }
             Self::PlayerAddProperty(p) => p.encode(writer),
             Self::NpcCommandSync(p) => p.encode(writer),
             Self::NpcImmedCommandSync(p) => p.encode(writer),
@@ -464,6 +499,19 @@ impl ProtocolDispatcher {
         let opcode_byte = raw[0];
 
         let result = match S2cOpcode::try_from(opcode_byte) {
+            Ok(S2cOpcode::SyncTime) => {
+                let _opcode = reader.read_u8()?;
+                let client_tick = reader.read_u32_le()?;
+                let server_tick = reader.read_u32_le()?;
+                Ok(ServerPacket::SyncTime {
+                    client_tick,
+                    server_tick,
+                })
+            }
+            Ok(S2cOpcode::SyncEnd) => {
+                let _opcode = reader.read_u8()?;
+                Ok(ServerPacket::SyncEnd)
+            }
             Ok(S2cOpcode::SyncWorld) => {
                 S2cSyncWorld::decode(&mut reader).map(ServerPacket::SyncWorld)
             }
@@ -692,6 +740,15 @@ impl ProtocolDispatcher {
         let opcode_byte = raw[0];
 
         let result = match C2sOpcode::try_from(opcode_byte) {
+            Ok(C2sOpcode::SyncTime) => {
+                let _opcode = reader.read_u8()?;
+                let client_tick = reader.read_u32_le()?;
+                Ok(ClientPacket::SyncTime { client_tick })
+            }
+            Ok(C2sOpcode::SyncEnd) => {
+                let _opcode = reader.read_u8()?;
+                Ok(ClientPacket::SyncEnd)
+            }
             Ok(C2sOpcode::PlayerAddProperty) => {
                 C2sPlayerAddProperty::decode(&mut reader).map(ClientPacket::PlayerAddProperty)
             }
