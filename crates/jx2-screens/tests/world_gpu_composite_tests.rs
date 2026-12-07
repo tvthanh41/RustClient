@@ -2,12 +2,14 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use jx2_render::{
-    BlendMode, GraphicsContext, IsometricCamera, MeshFile, MeshSubset, MeshVertex, Model3D,
-    RenderConfig, SceneLayer, MAT4_IDENTITY,
+    clear_color_target, BlendMode, GraphicsContext, IsometricCamera, MeshFile, MeshSubset,
+    MeshVertex, Model3D, RenderConfig, SceneLayer, MAT4_IDENTITY,
 };
-use jx2_screens::host::startup_fonts;
+use jx2_screens::host::{startup_fonts, ScreenHost};
 use jx2_screens::{WorldGpuRenderer, WorldRenderInputs};
-use jx2_ui::render::{append_solid_box, UiRenderer, UiSpriteAtlas, DEFAULT_ATLAS_SIZE};
+use jx2_ui::render::{
+    append_solid_box, FontMetrics, UiRenderer, UiSpriteAtlas, DEFAULT_ATLAS_SIZE,
+};
 use jx2_ui::{DrawList, RectI, WidgetId};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{RenderFrame, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
@@ -380,4 +382,115 @@ fn headless_world_renderer_resize_and_teardown_are_safe() {
 
     world_renderer.clear_map_cache();
     drop(world_renderer);
+}
+
+#[test]
+fn headless_login_and_preview_preserve_clear_pass() {
+    let (width, height) = (800, 600);
+    let ctx = GraphicsContext::new_headless(width, height, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let (target_tex, target_view) = create_offscreen_target(&ctx, width, height);
+
+    let atlas = UiSpriteAtlas::new(64);
+    let fonts = startup_fonts().expect("startup fonts must load");
+    let mut ui_renderer = UiRenderer::new(
+        ctx.device(),
+        ctx.queue(),
+        ctx.texture_format,
+        &atlas,
+        &fonts,
+        (width, height),
+    )
+    .expect("UiRenderer initialization failed");
+
+    let expected_clear = [
+        (CLEAR_COLOR.r * 255.0).round() as u8,
+        (CLEAR_COLOR.g * 255.0).round() as u8,
+        (CLEAR_COLOR.b * 255.0).round() as u8,
+        255u8,
+    ];
+    let sentinel = wgpu::Color {
+        r: 0.9,
+        g: 0.1,
+        b: 0.8,
+        a: 1.0,
+    };
+
+    // Login screen: world_render_inputs() is None and UiRenderer clears to CLEAR_COLOR without WorldGpuRenderer.
+    clear_color_target(ctx.device(), ctx.queue(), &target_view, sentinel);
+    let login_host = ScreenHost::with_login((width, height), Vec::new(), None)
+        .expect("Login ScreenHost initialization failed");
+    assert!(
+        login_host.world_render_inputs().is_none(),
+        "Login screen must not emit WorldRenderInputs"
+    );
+    let metrics = FontMetrics::new(&fonts);
+    let login_draw_list = login_host.draw_list(0, &metrics);
+    let login_stats = ui_renderer.draw(
+        ctx.device(),
+        ctx.queue(),
+        &target_view,
+        &login_draw_list,
+        &atlas,
+        Some(CLEAR_COLOR),
+    );
+    assert!(
+        login_stats.quads_drawn > 0,
+        "Login DrawList must render at least one quad"
+    );
+    let login_pixels = readback_rgba8(&ctx, &target_tex, width, height);
+    for (x, y) in [(4, 4), (width - 5, height - 5)] {
+        let px = pixel_at(&login_pixels, width, x, y);
+        assert!(
+            px[0].abs_diff(expected_clear[0]) <= 2
+                && px[1].abs_diff(expected_clear[1]) <= 2
+                && px[2].abs_diff(expected_clear[2]) <= 2
+                && px[3] == 255,
+            "Login non-UI pixel ({x}, {y}) must match CLEAR_COLOR {expected_clear:?}, got {px:?}"
+        );
+    }
+
+    // Preview-UI pass: partial DrawList rendered with Some(CLEAR_COLOR) and no WorldGpuRenderer.
+    clear_color_target(ctx.device(), ctx.queue(), &target_view, sentinel);
+    let preview_color = [40u8, 180, 220, 255];
+    let mut preview_draw_list = DrawList::default();
+    append_solid_box(
+        &mut preview_draw_list,
+        WidgetId::new(2, 0),
+        RectI::new(100, 100, 160, 120),
+        preview_color,
+        preview_color,
+        RectI::new(0, 0, width as i32, height as i32),
+    );
+    let preview_stats = ui_renderer.draw(
+        ctx.device(),
+        ctx.queue(),
+        &target_view,
+        &preview_draw_list,
+        &atlas,
+        Some(CLEAR_COLOR),
+    );
+    assert!(
+        preview_stats.quads_drawn > 0,
+        "Preview DrawList must render at least one quad"
+    );
+    let preview_pixels = readback_rgba8(&ctx, &target_tex, width, height);
+    for (x, y) in [(4, 4), (width - 5, height - 5)] {
+        let px = pixel_at(&preview_pixels, width, x, y);
+        assert!(
+            px[0].abs_diff(expected_clear[0]) <= 2
+                && px[1].abs_diff(expected_clear[1]) <= 2
+                && px[2].abs_diff(expected_clear[2]) <= 2
+                && px[3] == 255,
+            "Preview non-UI pixel ({x}, {y}) must match CLEAR_COLOR {expected_clear:?}, got {px:?}"
+        );
+    }
+    let ui_px = pixel_at(&preview_pixels, width, 180, 160);
+    assert!(
+        ui_px[0].abs_diff(preview_color[0]) <= 2
+            && ui_px[1].abs_diff(preview_color[1]) <= 2
+            && ui_px[2].abs_diff(preview_color[2]) <= 2
+            && ui_px[3] == 255,
+        "Preview UI pixel (180, 160) must match preview color {preview_color:?}, got {ui_px:?}"
+    );
 }

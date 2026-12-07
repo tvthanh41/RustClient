@@ -17,6 +17,7 @@ use jx2_screens::host::{
 };
 use jx2_screens::install_root::{load_login_realms, InstallRoot};
 use jx2_screens::options::LiveSettingsSink;
+use jx2_screens::WorldGpuRenderer;
 use jx2_text::font::FontSet;
 use jx2_ui::render::{
     FontMetrics, PakSpriteSource, SpriteKey, UiRenderer, UiSpriteAtlas, DEFAULT_ATLAS_SIZE,
@@ -43,6 +44,7 @@ struct ActiveWindow {
     atlas: UiSpriteAtlas,
     fonts: FontSet,
     renderer: UiRenderer,
+    world_renderer: Option<WorldGpuRenderer>,
     host: ScreenHost,
     sprite_source: Option<SharedPakSource>,
     active_sprite_keys: Vec<SpriteKey>,
@@ -155,6 +157,12 @@ impl ScreenApp {
             &fonts,
             dims,
         )?;
+        let surface_size = (size.width, size.height);
+        let world_renderer = if preview.is_some() {
+            None
+        } else {
+            Some(WorldGpuRenderer::new(&context, surface_size))
+        };
         window.borrow().request_redraw();
 
         Ok(ActiveWindow {
@@ -163,11 +171,12 @@ impl ScreenApp {
             atlas,
             fonts,
             renderer,
+            world_renderer,
             host,
             sprite_source,
             active_sprite_keys: Vec::new(),
             started_at: Instant::now(),
-            surface_size: (size.width, size.height),
+            surface_size,
         })
     }
 
@@ -330,6 +339,9 @@ impl ApplicationHandler for ScreenApp {
                     new_size.width,
                     new_size.height,
                 );
+                if let Some(world_renderer) = active.world_renderer.as_mut() {
+                    world_renderer.resize(active.context.device(), new_size.width, new_size.height);
+                }
                 let now_ms = elapsed_ms(active.started_at);
                 let metrics = FontMetrics::new(&active.fonts);
                 let _ = active.host.handle_window_event(&event, now_ms, &metrics);
@@ -368,14 +380,38 @@ impl ApplicationHandler for ScreenApp {
                         let view = frame
                             .texture
                             .create_view(&wgpu::TextureViewDescriptor::default());
-                        let _ = active.renderer.draw(
-                            active.context.device(),
-                            active.context.queue(),
-                            &view,
-                            &draw_list,
-                            &active.atlas,
-                            Some(CLEAR_COLOR),
-                        );
+                        if let (Some(world_renderer), Some(inputs)) = (
+                            active.world_renderer.as_mut(),
+                            active.host.world_render_inputs(),
+                        ) {
+                            world_renderer.render_world(
+                                &active.context,
+                                &view,
+                                CLEAR_COLOR,
+                                &inputs,
+                                now_ms,
+                            );
+                            let _ = active.renderer.draw(
+                                active.context.device(),
+                                active.context.queue(),
+                                &view,
+                                &draw_list,
+                                &active.atlas,
+                                None,
+                            );
+                        } else {
+                            if let Some(world_renderer) = active.world_renderer.as_mut() {
+                                world_renderer.clear_map_cache();
+                            }
+                            let _ = active.renderer.draw(
+                                active.context.device(),
+                                active.context.queue(),
+                                &view,
+                                &draw_list,
+                                &active.atlas,
+                                Some(CLEAR_COLOR),
+                            );
+                        }
                         active.context.queue().present(frame);
                     }
                     wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
