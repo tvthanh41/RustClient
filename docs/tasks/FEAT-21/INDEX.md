@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 18 | 13 | 0 | 5 |
+| 18 | 14 | 0 | 4 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -21,7 +21,7 @@
 | [TASK-21-11](Task-21-11.md) | Promote `jx2-nav` dependency and add headless `WorldMapRuntime` (`MapList`, `ActiveRegionGrid`, `ObstacleGrid`, `CameraController`) in `jx2-screens` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-21-06](Task-21-06.md), [TASK-21-09](Task-21-09.md) |
 | [TASK-21-12](Task-21-12.md) | Wire 18 TPS `GameSession::update_simulated`, `WorldMapRuntime`, camera follow, and map BGM into `ScreenHost::tick` | `[Complexity: High]` (`Hydrogen - High`) | `[x]` Completed | [TASK-21-10](Task-21-10.md), [TASK-21-11](Task-21-11.md) |
 | [TASK-21-13](Task-21-13.md) | Add `world_picking` module and wire world viewport Left-click/Left-hold arbitration & hover tracking in `ScreenHost` | `[Complexity: High]` (`Hydrogen - High`) | `[x]` Completed | [TASK-21-12](Task-21-12.md) |
-| [TASK-21-14](Task-21-14.md) | Wire normal Right-click (`MouseForce1`) skill casting and `MouseWheel`/`ZoomIn`/`ZoomOut` camera zoom in `ScreenHost` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-21-13](Task-21-13.md) |
+| [TASK-21-14](Task-21-14.md) | Wire normal Right-click (`MouseForce1`) skill casting and `MouseWheel`/`ZoomIn`/`ZoomOut` camera zoom in `ScreenHost` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-21-13](Task-21-13.md) |
 | [TASK-21-15](Task-21-15.md) | Render full world overhead overlays (HP bars, nameplates, stall banners, combat feedback, ground object labels) in `jx2-screens` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-21-14](Task-21-14.md) |
 | [TASK-21-16](Task-21-16.md) | Add `ScreenHost::world_render_inputs`, build `WorldGpuRenderer`, and add headless GPU composite tests in `jx2-screens` | `[Complexity: High]` (`Hydrogen - High`) | `[ ]` Planned | [TASK-21-15](Task-21-15.md) |
 | [TASK-21-17](Task-21-17.md) | Wire `WorldGpuRenderer` World-before-UI composite pass into `main.rs` and verify Login/Preview clear preservation | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-21-16](Task-21-16.md) |

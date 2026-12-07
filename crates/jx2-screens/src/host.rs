@@ -135,6 +135,7 @@ use winit::keyboard::PhysicalKey;
 
 pub const STARTUP_HASH: u32 = 0x4A58_3501;
 pub(crate) const SYSTEM_MENU_HASH: u32 = 0x4A58_3502;
+const WORLD_CAMERA_ZOOM_STEP: i32 = 500;
 const F4_SORT_CONFIRM_MODAL_HASH: u32 = 0x4A58_3525;
 const F4_SORT_BTN_GEOM: (i32, i32, i32, i32) = (16, 342, 56, 20);
 const F4_SORT_CONFIRM_BTN_GEOM: (i32, i32, i32, i32) = (14, 84, 128, 26);
@@ -3541,6 +3542,30 @@ impl ScreenHost {
                             ) {
                                 result.consumed = true;
                                 result.redraw = true;
+                            } else if !result.consumed
+                                && !had_modal
+                                && !self.shell.has_modal()
+                                && !world.world_map.is_open()
+                                && world.player_menu.is_none()
+                                && !self.shell.is_input_consumed_at(self.last_cursor)
+                            {
+                                let prev_zoom = world.camera.zoom;
+                                if *delta_y > 0.0 {
+                                    world
+                                        .map_runtime
+                                        .camera_controller_mut()
+                                        .zoom_in(&mut world.camera, WORLD_CAMERA_ZOOM_STEP);
+                                    result.consumed = true;
+                                } else if *delta_y < 0.0 {
+                                    world
+                                        .map_runtime
+                                        .camera_controller_mut()
+                                        .zoom_out(&mut world.camera, WORLD_CAMERA_ZOOM_STEP);
+                                    result.consumed = true;
+                                }
+                                if world.camera.zoom != prev_zoom {
+                                    result.redraw = true;
+                                }
                             }
                         }
                     }
@@ -5383,33 +5408,58 @@ impl ScreenHost {
                     button: MouseButton::Right,
                     logical,
                 } => {
+                    world.left_world_move_held = false;
                     let pointer = PointI::from(*logical);
-                    if modifiers.control
+                    if !result.consumed
+                        && !had_modal
                         && !self.shell.has_modal()
+                        && !world.world_map.is_open()
                         && !self.shell.is_input_consumed_at(pointer)
                     {
                         sync_world_camera_to_local_player(world);
-                        if let Some((target_dw_id, target_name, can_inspect_stall)) =
-                            player_interact::pick_world_other_player(
+                        if modifiers.control {
+                            if let Some((target_dw_id, target_name, can_inspect_stall)) =
+                                player_interact::pick_world_other_player(
+                                    &world.session,
+                                    &world.camera,
+                                    pointer,
+                                )
+                            {
+                                let party_role = world.session.party_view().role;
+                                world.player_menu = Some(player_interact::PlayerSocialMenuState {
+                                    target_dw_id,
+                                    target_name,
+                                    anchor: self.last_cursor,
+                                    can_inspect_stall,
+                                    party_action: player_interact::party_action_for_target(
+                                        party_role,
+                                        target_dw_id,
+                                    ),
+                                });
+                                result.consumed = true;
+                                result.redraw = true;
+                            } else if world.player_menu.take().is_some() {
+                                result.redraw = true;
+                            }
+                        } else if world.player_menu.take().is_some() {
+                            result.consumed = true;
+                            result.redraw = true;
+                        } else {
+                            let picked = world_picking::pick_world_entity(
                                 &world.session,
                                 &world.camera,
                                 pointer,
-                            )
-                        {
-                            let party_role = world.session.party_view().role;
-                            world.player_menu = Some(player_interact::PlayerSocialMenuState {
-                                target_dw_id,
-                                target_name,
-                                anchor: self.last_cursor,
-                                can_inspect_stall,
-                                party_action: player_interact::party_action_for_target(
-                                    party_role,
-                                    target_dw_id,
-                                ),
-                            });
+                            );
+                            if let Some(dw_id) = picked {
+                                let _ = world.session.sim.world.select_entity_by_dw_id(dw_id);
+                            }
+                            let _ = world.session.handle_combat_action(
+                                CombatAction::MouseForce1 { logical: *logical },
+                                &world.camera,
+                                picked,
+                                None,
+                            );
                             result.consumed = true;
-                            result.redraw = true;
-                        } else if world.player_menu.take().is_some() {
                             result.redraw = true;
                         }
                     }
@@ -6237,10 +6287,30 @@ impl ScreenHost {
                     self.apply_social_action(&fn_name, target.as_deref(), result);
                 }
                 ScriptHostCommand::ZoomIn => {
-                    tracing::debug!("Zoom(in) no-op");
+                    if let Some(world) = self.world.as_mut() {
+                        let prev_zoom = world.camera.zoom;
+                        world
+                            .map_runtime
+                            .camera_controller_mut()
+                            .zoom_in(&mut world.camera, WORLD_CAMERA_ZOOM_STEP);
+                        result.consumed = true;
+                        if world.camera.zoom != prev_zoom {
+                            result.redraw = true;
+                        }
+                    }
                 }
                 ScriptHostCommand::ZoomOut => {
-                    tracing::debug!("Zoom(out) no-op");
+                    if let Some(world) = self.world.as_mut() {
+                        let prev_zoom = world.camera.zoom;
+                        world
+                            .map_runtime
+                            .camera_controller_mut()
+                            .zoom_out(&mut world.camera, WORLD_CAMERA_ZOOM_STEP);
+                        result.consumed = true;
+                        if world.camera.zoom != prev_zoom {
+                            result.redraw = true;
+                        }
+                    }
                 }
                 ScriptHostCommand::MoveTo { dir64, mode } => {
                     tracing::debug!(dir64, mode, "MoveTo() no-op");
