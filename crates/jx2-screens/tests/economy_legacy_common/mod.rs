@@ -34,7 +34,7 @@ use jx2_screens::host::{
     load_runtime_fonts, open_legacy_sprite_source as open_shared_legacy_sprite_source, ScreenHost,
     WorldBootstrap,
 };
-use jx2_screens::login::LEGACY_LOGIN_HASH;
+use jx2_screens::login::{LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH};
 use jx2_screens::role_select::LEGACY_ROLE_SELECT_HASH;
 use jx2_text::font::FontSet;
 use jx2_ui::render::{FontMetrics, PakSpriteSource, SpriteKey, SpriteSource};
@@ -279,6 +279,13 @@ pub fn enter_legacy_economy_world(data_dir: &Path) -> LegacyEconomyHarness {
         tables: None,
     });
 
+    click_widget(
+        &mut host,
+        LEGACY_REALM_SELECT_HASH,
+        "Login",
+        &mut now_ms,
+        &metrics,
+    );
     click_widget(
         &mut host,
         LEGACY_LOGIN_HASH,

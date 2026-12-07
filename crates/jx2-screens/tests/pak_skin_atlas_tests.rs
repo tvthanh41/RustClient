@@ -756,6 +756,14 @@ fn legacy_scr01_02_10_bindings_interactions_and_screenshot_gate() {
         tables: None,
     });
 
+    click_widget(
+        &mut host_roles,
+        LEGACY_REALM_SELECT_HASH,
+        "Login",
+        &mut now_ms,
+        &metrics,
+    );
+
     // 1. Login screen (0x7676fac8 + 0x46ef3b3b[Login5]): SRD hidden, Password alphanumeric, LastSelList populated.
     assert_eq!(visible_bg_sections(&host_roles), vec!["Login5"]);
     {
@@ -1073,6 +1081,13 @@ fn legacy_scr01_02_10_bindings_interactions_and_screenshot_gate() {
         source.clone(),
     )
     .expect("create login host");
+    click_widget(
+        &mut host_create,
+        LEGACY_REALM_SELECT_HASH,
+        "Login",
+        &mut now_ms,
+        &metrics,
+    );
     click_widget(
         &mut host_create,
         LEGACY_LOGIN_HASH,
@@ -1623,7 +1638,14 @@ fn legacy_scr03_04_05_bindings_interactions_and_screenshot_gate() {
         tables: None,
     });
 
-    // Login -> Role Select -> Enter Game -> World Connected.
+    // Server Select -> Login -> Role Select -> Enter Game -> World Connected.
+    click_widget(
+        &mut host,
+        LEGACY_REALM_SELECT_HASH,
+        "Login",
+        &mut now_ms,
+        &metrics,
+    );
     click_widget(
         &mut host,
         LEGACY_LOGIN_HASH,
@@ -2784,6 +2806,13 @@ fn legacy_scr06_07_08_bindings_interactions_and_screenshot_gate() {
 
     click_widget(
         &mut host,
+        LEGACY_REALM_SELECT_HASH,
+        "Login",
+        &mut now_ms,
+        &metrics,
+    );
+    click_widget(
+        &mut host,
         LEGACY_LOGIN_HASH,
         "Account",
         &mut now_ms,
@@ -3802,6 +3831,13 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
         tables: None,
     });
 
+    click_widget(
+        &mut host,
+        LEGACY_REALM_SELECT_HASH,
+        "Login",
+        &mut now_ms,
+        &metrics,
+    );
     click_widget(
         &mut host,
         LEGACY_LOGIN_HASH,

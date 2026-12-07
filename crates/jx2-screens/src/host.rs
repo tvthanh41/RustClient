@@ -1191,7 +1191,6 @@ fn bind_legacy_screen_widgets(screen: &mut OpenScreen) {
 }
 
 fn sync_login_background(shell: &mut DawnUiShell) {
-    let has_realm_select = shell.screens().iter().any(|s| is_realm_select_hash(s.hash));
     let has_create_role = shell.screens().iter().any(|s| is_create_role_hash(s.hash));
 
     let active_bg = shell
@@ -1220,10 +1219,6 @@ fn sync_login_background(shell: &mut DawnUiShell) {
     for screen in shell.screens_mut() {
         if screen.hash == LEGACY_LOGIN_BG_HASH {
             select_legacy_login_bg(screen, &active_bg);
-        } else if is_login_hash(screen.hash) {
-            if let Some(root) = screen.tree.widget_mut(screen.root) {
-                root.flags.set(WidgetFlags::HIDDEN, has_realm_select);
-            }
         } else if is_role_select_hash(screen.hash) {
             if let Some(root) = screen.tree.widget_mut(screen.root) {
                 root.flags.set(WidgetFlags::HIDDEN, has_create_role);
@@ -1310,11 +1305,11 @@ fn build_login_shell(
                     DawnUiShell::new(loader, viewport, Box::new(MemoryClipboard::default()));
                 shell.set_sprite_dimensions(Box::new(source.clone()));
                 let _ = shell.open_full(LEGACY_LOGIN_BG_HASH, false, false);
-                let _ = shell.open_full(LEGACY_LOGIN_HASH, false, false);
+                let _ = shell.open_full(LEGACY_REALM_SELECT_HASH, false, false);
                 for screen in shell.screens_mut() {
                     bind_legacy_screen_widgets(screen);
-                    if screen.hash == LEGACY_LOGIN_HASH {
-                        login_screen.sync_widgets(screen);
+                    if screen.hash == LEGACY_REALM_SELECT_HASH {
+                        login_screen.sync_realm_select_widgets(screen);
                     }
                 }
                 sync_login_background(&mut shell);
@@ -1587,6 +1582,51 @@ impl ScreenHost {
         if let Some(audio) = self.audio.as_mut() {
             audio.enter_title_screen();
         }
+    }
+
+    fn return_to_realm_select(&mut self) -> (Option<u32>, Option<u32>) {
+        let Some(login) = self.login.as_mut() else {
+            return (None, None);
+        };
+        if self
+            .shell
+            .loader()
+            .by_hash(LEGACY_REALM_SELECT_HASH)
+            .is_none()
+        {
+            return (None, None);
+        }
+        let closed = self
+            .shell
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_LOGIN_HASH)
+            .map(|s| s.id)
+            .and_then(|id| self.shell.close(id));
+        login.bishop.disconnect();
+        login.screen.on_auth_failed("");
+        let opened = if !self
+            .shell
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_REALM_SELECT_HASH)
+            && self.shell.open_full(LEGACY_REALM_SELECT_HASH, false, false)
+        {
+            Some(LEGACY_REALM_SELECT_HASH)
+        } else {
+            None
+        };
+        if let Some(screen) = self
+            .shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == LEGACY_REALM_SELECT_HASH)
+        {
+            bind_legacy_screen_widgets(screen);
+            login.screen.sync_realm_select_widgets(screen);
+        }
+        sync_login_background(&mut self.shell);
+        (closed, opened)
     }
 
     pub fn attach_world_items(
@@ -2665,6 +2705,7 @@ impl ScreenHost {
             );
             result.scripts.retain(|s| s != CLOSE_STARTUP_SCRIPT);
 
+            let mut should_return_to_realm_select = false;
             if let Some(login) = self.login.as_mut() {
                 let is_enter = matches!(
                     event,
@@ -2692,11 +2733,10 @@ impl ScreenHost {
 
                 let mut realm_delta = 0isize;
                 let mut submit = false;
-                let mut login_cancel = false;
                 let mut toggle_remember = false;
                 let mut toggle_mini_keyboard = false;
-                let mut open_realm_select = false;
-                let mut close_realm_select = false;
+                let mut realm_confirm = false;
+                let mut realm_cancel = false;
                 let mut role_enter = false;
                 let mut role_create_open = false;
                 let mut role_create_back = false;
@@ -2711,20 +2751,22 @@ impl ScreenHost {
                         UiAction::RunScript(s) if s == SCRIPT_REALM_PREV => realm_delta -= 1,
                         UiAction::RunScript(s) if s == SCRIPT_REALM_NEXT => realm_delta += 1,
                         UiAction::RunScript(s) if s == SCRIPT_LOGIN_SUBMIT => submit = true,
-                        UiAction::RunScript(s) if s == SCRIPT_LOGIN_CANCEL => login_cancel = true,
+                        UiAction::RunScript(s)
+                            if s == SCRIPT_LOGIN_CANCEL || s == SCRIPT_OPEN_REALM_SELECT =>
+                        {
+                            should_return_to_realm_select = true;
+                        }
                         UiAction::RunScript(s) if s == SCRIPT_TOGGLE_REMEMBER => {
                             toggle_remember = true;
                         }
                         UiAction::RunScript(s) if s == SCRIPT_TOGGLE_MINI_KEYBOARD => {
                             toggle_mini_keyboard = true;
                         }
-                        UiAction::RunScript(s) if s == SCRIPT_OPEN_REALM_SELECT => {
-                            open_realm_select = true;
+                        UiAction::RunScript(s) if s == SCRIPT_REALM_CONFIRM => {
+                            realm_confirm = true;
                         }
-                        UiAction::RunScript(s)
-                            if s == SCRIPT_REALM_CONFIRM || s == SCRIPT_REALM_CANCEL =>
-                        {
-                            close_realm_select = true;
+                        UiAction::RunScript(s) if s == SCRIPT_REALM_CANCEL => {
+                            realm_cancel = true;
                         }
                         UiAction::RunScript(s) if s == SCRIPT_ROLE_ENTER => role_enter = true,
                         UiAction::RunScript(s) if s == SCRIPT_ROLE_CREATE_OPEN => {
@@ -2800,10 +2842,7 @@ impl ScreenHost {
                     _ => true,
                 });
                 result.scripts.retain(|s| !is_login_or_role_script(s));
-                if result
-                    .closed
-                    .is_some_and(|h| is_realm_select_hash(h) || is_create_role_hash(h))
-                {
+                if result.closed.is_some_and(is_create_role_hash) {
                     sync_login_background(&mut self.shell);
                 }
 
@@ -2877,30 +2916,7 @@ impl ScreenHost {
                     result.redraw = true;
                 }
 
-                if open_realm_select
-                    && self
-                        .shell
-                        .loader()
-                        .by_hash(LEGACY_REALM_SELECT_HASH)
-                        .is_some()
-                    && self.shell.open_modal(LEGACY_REALM_SELECT_HASH)
-                {
-                    if let Some(screen) = self
-                        .shell
-                        .screens_mut()
-                        .iter_mut()
-                        .find(|s| s.hash == LEGACY_REALM_SELECT_HASH)
-                    {
-                        bind_legacy_screen_widgets(screen);
-                        login.screen.sync_realm_select_widgets(screen);
-                    }
-                    sync_login_background(&mut self.shell);
-                    result.opened = Some(LEGACY_REALM_SELECT_HASH);
-                    result.consumed = true;
-                    result.redraw = true;
-                }
-
-                if close_realm_select {
+                if realm_confirm {
                     if let Some(id) = self
                         .shell
                         .screens()
@@ -2910,12 +2926,19 @@ impl ScreenHost {
                     {
                         result.closed = self.shell.close(id);
                     }
+                    if !self.shell.screens().iter().any(|s| is_login_hash(s.hash))
+                        && self.shell.loader().by_hash(LEGACY_LOGIN_HASH).is_some()
+                        && self.shell.open_full(LEGACY_LOGIN_HASH, false, false)
+                    {
+                        result.opened = Some(LEGACY_LOGIN_HASH);
+                    }
                     if let Some(screen) = self
                         .shell
                         .screens_mut()
                         .iter_mut()
                         .find(|s| is_login_hash(s.hash))
                     {
+                        bind_legacy_screen_widgets(screen);
                         login.screen.sync_widgets(screen);
                     }
                     sync_login_background(&mut self.shell);
@@ -2923,7 +2946,7 @@ impl ScreenHost {
                     result.redraw = true;
                 }
 
-                if login_cancel {
+                if realm_cancel {
                     self.exit_requested = true;
                     result.consumed = true;
                     result.redraw = true;
@@ -3198,6 +3221,17 @@ impl ScreenHost {
                     result.consumed = true;
                     result.redraw = true;
                 }
+            }
+            if should_return_to_realm_select {
+                let (closed, opened) = self.return_to_realm_select();
+                if closed.is_some() {
+                    result.closed = closed;
+                }
+                if opened.is_some() {
+                    result.opened = opened;
+                }
+                result.consumed = true;
+                result.redraw = true;
             }
             result
         };

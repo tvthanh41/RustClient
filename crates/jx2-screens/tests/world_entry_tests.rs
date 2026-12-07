@@ -19,7 +19,9 @@ use jx2_protocol::game_login::{GAME_LOGIN_BODY_SIZE, GAME_LOGIN_OPCODE};
 use jx2_protocol::{ClientPacket, ProtocolDispatcher, S2cQuickBarSync, S2cSyncWorld, ServerPacket};
 use jx2_screens::bishop_session::RealmEntry;
 use jx2_screens::host::{open_legacy_sprite_source, startup_fonts, ScreenHost, WorldBootstrap};
-use jx2_screens::login::{LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH, LOGIN_SCREEN_HASH};
+use jx2_screens::login::{
+    LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH, LOGIN_SCREEN_HASH,
+};
 use jx2_screens::options::LEGACY_SYSTEM_MENU_HASH;
 use jx2_screens::role_select::{LEGACY_ROLE_SELECT_HASH, ROLE_SELECT_HASH};
 use jx2_ui::layout::RawValue;
@@ -758,6 +760,13 @@ fn exit_to_sel_game_tears_down_world_and_returns_to_login() {
     let mut now_ms = 10u32;
     click_widget_on_screen(
         &mut host,
+        LEGACY_REALM_SELECT_HASH,
+        "Login",
+        &mut now_ms,
+        &metrics,
+    );
+    click_widget_on_screen(
+        &mut host,
         LEGACY_LOGIN_HASH,
         "Account",
         &mut now_ms,
@@ -844,19 +853,28 @@ fn exit_to_sel_game_tears_down_world_and_returns_to_login() {
 
     assert!(host.world_session_mut().is_none());
     assert!(!host.exit_requested());
-    assert!(has_screen(&host, LEGACY_LOGIN_HASH));
+    assert!(has_screen(&host, LEGACY_REALM_SELECT_HASH));
     assert!(
         host.shell()
             .screens()
             .iter()
-            .all(|s| s.hash == LEGACY_LOGIN_BG_HASH || s.hash == LEGACY_LOGIN_HASH),
-        "expected only login screens after ExitToSelGame, got {:?}",
+            .all(|s| s.hash == LEGACY_LOGIN_BG_HASH || s.hash == LEGACY_REALM_SELECT_HASH),
+        "expected only realm-select screens after ExitToSelGame, got {:?}",
         host.shell()
             .screens()
             .iter()
             .map(|s| format!("{:#x}", s.hash))
             .collect::<Vec<_>>()
     );
+
+    click_widget_on_screen(
+        &mut host,
+        LEGACY_REALM_SELECT_HASH,
+        "Login",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(has_screen(&host, LEGACY_LOGIN_HASH));
 
     let before_account = {
         let screen = host
