@@ -594,4 +594,60 @@ fn real_settings_c_pak_loads_object_txt_item_and_rand_sound_kinds() {
     let sound_obj = world.ground_objects.get(778).expect("real RandSound added");
     assert_eq!(sound_obj.kind, 5);
     assert!(!sound_obj.is_pickable());
+    assert!(!sound_obj.is_selectable());
+}
+
+#[test]
+fn ground_object_is_selectable_matches_search_obj_at_kinds() {
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+    let mut sync = WorldSyncHandler::new();
+
+    for kind in 0u8..=10 {
+        let data_id = 500 + i32::from(kind);
+        let obj_id = 900 + u32::from(kind);
+        world.ground_objects.register_data_kind(data_id, kind);
+        deliver(
+            &mut world,
+            &mut sync,
+            ServerPacket::ObjAddSync(Box::new(S2cObjAddSync(make_payload(
+                obj_id,
+                data_id,
+                1000 + i32::from(kind) * 10,
+                1000,
+                0,
+                0,
+                b"KindProbe",
+            )))),
+            u64::from(kind) + 1,
+        );
+        let obj = world
+            .ground_objects
+            .get(obj_id)
+            .expect("probe object must exist");
+        let expected_selectable = matches!(kind, 1 | 2 | 3 | 7 | 9);
+        assert_eq!(
+            obj.is_selectable(),
+            expected_selectable,
+            "kind {kind} selectable mismatch"
+        );
+        assert_eq!(
+            obj.is_pickable(),
+            matches!(kind, 2 | 3),
+            "kind {kind} pickable mismatch"
+        );
+    }
+
+    // Provisional S2C 0x2d stub (kind = 0) is also non-selectable.
+    deliver(
+        &mut world,
+        &mut sync,
+        ServerPacket::ObjSyncState(S2cObjSyncState {
+            state: 1,
+            obj_id: 999,
+        }),
+        20,
+    );
+    let stub = world.ground_objects.get(999).expect("stub must exist");
+    assert_eq!(stub.kind, 0);
+    assert!(!stub.is_selectable());
 }

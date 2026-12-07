@@ -79,6 +79,9 @@ pub fn pick_ground_object(
     let mut best: Option<(u32, f32)> = None;
 
     for obj in session.sim.world.ground_objects.iter() {
+        if !obj.is_selectable() {
+            continue;
+        }
         let s = camera.world_to_screen(WorldMpsCoord::new(obj.mps_x, obj.mps_y, 0));
         let dx = pointer.x as f32 - s.x;
         let dy = pointer.y as f32 - s.y;

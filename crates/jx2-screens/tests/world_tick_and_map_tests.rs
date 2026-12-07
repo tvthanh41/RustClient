@@ -826,13 +826,30 @@ fn connected_tick_flushes_outbound_packets_after_tick_and_return_to_login_resets
         .build()
         .expect("tokio runtime");
 
+    let base_vfs = base_client_vfs();
+    let item_data_id = {
+        let raw = base_vfs
+            .read_file(jx2_world::OBJ_DATA_TABLE_PATH)
+            .expect(r"\settings\object.txt must exist in base_client_vfs");
+        raw.split(|&b| b == b'\n')
+            .skip(1)
+            .find_map(|line| {
+                let line = line.strip_suffix(b"\r").unwrap_or(line);
+                let mut cols = line.split(|&b| b == b'\t');
+                let col0 = cols.next()?.trim_ascii();
+                let col1 = cols.next()?.trim_ascii();
+                (!col0.is_empty() && col1 == b"Item").then(|| hash_bytes(col0) as i32)
+            })
+            .expect(r"\settings\object.txt must contain at least one Item row")
+    };
+
     let first_sync = encode_s2c(&sync_world_packet(100));
     let player_sync = encode_s2c(&player_normal_packet(LOCAL_PLAYER_ID, 64, 64));
     let ground_obj = encode_s2c(&ServerPacket::ObjAddSync(Box::new(S2cObjAddSync(
         S2cObjSyncPayload {
             dir: 0,
             obj_id: 4242,
-            data_id: 1,
+            data_id: item_data_id,
             map_x: 320,
             map_y: 64,
             param1: 0,
@@ -861,7 +878,7 @@ fn connected_tick_flushes_outbound_packets_after_tick_and_return_to_login_resets
     let mut host = ScreenHost::with_login(VIEWPORT, realms, None).expect("login host");
     host.set_audio_engine(Rc::clone(&audio), Some(&audio_vfs));
     host.set_world_bootstrap(WorldBootstrap {
-        vfs: base_client_vfs(),
+        vfs: base_vfs,
         tables: None,
     });
     host.set_world_vfs(synthetic_map_vfs());
@@ -959,6 +976,17 @@ fn connected_tick_flushes_outbound_packets_after_tick_and_return_to_login_resets
     // outbound packets during update_simulated and flushes them to game_transport in the SAME tick.
     {
         let session = host.world_session_mut().unwrap();
+        assert_eq!(
+            session
+                .sim
+                .world
+                .ground_objects
+                .get(4242)
+                .expect("obj 4242 synced")
+                .kind,
+            2,
+            "obj 4242 must resolve to Item (kind == 2) from \\settings\\object.txt"
+        );
         assert!(session.request_pick_obj(4242));
         let _ = session.drain_outbound_packets();
         // Move local player within 200 MPS of obj 4242 so the very next 18 TPS tick inside

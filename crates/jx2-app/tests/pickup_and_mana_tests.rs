@@ -11,7 +11,8 @@ use jx2_protocol::npc::{
 use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
 use jx2_protocol::{
     C2sNotifyEnvelope, C2sUseItem, ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemSync,
-    S2cObjAddSync, S2cObjRemove, S2cObjSyncPayload, S2cQuickBarSync, S2cSyncWorld, ServerPacket,
+    S2cObjAddSync, S2cObjRemove, S2cObjSyncPayload, S2cObjSyncState, S2cQuickBarSync, S2cSyncWorld,
+    ServerPacket,
 };
 use jx2_render::{IsometricCamera, RegionCoord, WorldMpsCoord};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
@@ -631,4 +632,83 @@ fn auto_mp_triggers_only_when_opted_in_and_below_threshold_respecting_shared_coo
         session.take_automation_outcome().used_potion_item_id,
         Some(903)
     );
+}
+
+#[test]
+fn request_pick_obj_enforces_selectable_kinds() {
+    let mut session = setup_session(100, 100);
+    let rand_sound_data_id = 1005;
+    session
+        .sim
+        .world
+        .ground_objects
+        .register_data_kind(rand_sound_data_id, 5);
+
+    // Non-selectable MapObj (kind = 0), RandSound (kind = 5), and provisional 0x2d stub (kind = 0).
+    feed_s2c(
+        &mut session,
+        &obj_add_packet(300, MAP_OBJ_DATA_ID, LOCAL_MPS.0 + 40, LOCAL_MPS.1),
+    );
+    feed_s2c(
+        &mut session,
+        &obj_add_packet(305, rand_sound_data_id, LOCAL_MPS.0 + 50, LOCAL_MPS.1),
+    );
+    feed_s2c(
+        &mut session,
+        &ServerPacket::ObjSyncState(S2cObjSyncState {
+            state: 1,
+            obj_id: 309,
+        }),
+    );
+
+    for non_selectable_id in [300, 305, 309] {
+        assert!(
+            !session.request_pick_obj(non_selectable_id),
+            "non-selectable obj {non_selectable_id} must be rejected"
+        );
+        assert_eq!(session.pending_pickup_obj_id(), None);
+        assert!(session.drain_outbound_packets().is_empty());
+    }
+
+    // Rejecting a non-selectable object must not cancel an existing pending pickup.
+    feed_s2c(
+        &mut session,
+        &obj_add_packet(399, ITEM_DATA_ID, LOCAL_MPS.0 + 450, LOCAL_MPS.1),
+    );
+    assert!(session.request_pick_obj(399));
+    assert_eq!(session.pending_pickup_obj_id(), Some(399));
+    let _ = session.drain_outbound_packets();
+
+    assert!(!session.request_pick_obj(300));
+    assert_eq!(session.pending_pickup_obj_id(), Some(399));
+    assert!(session.drain_outbound_packets().is_empty());
+
+    // Selectable kinds {1 (Box), 2 (Item), 3 (Money), 7 (Door), 9 (Prop)} must succeed.
+    for (idx, kind) in [1u8, 2, 3, 7, 9].into_iter().enumerate() {
+        let data_id = 2000 + i32::from(kind);
+        let obj_id = 400 + idx as u32;
+        session
+            .sim
+            .world
+            .ground_objects
+            .register_data_kind(data_id, kind);
+        feed_s2c(
+            &mut session,
+            &obj_add_packet(
+                obj_id,
+                data_id,
+                LOCAL_MPS.0 + 60 + idx as i32 * 5,
+                LOCAL_MPS.1,
+            ),
+        );
+        assert!(
+            session.request_pick_obj(obj_id),
+            "selectable kind {kind} (obj {obj_id}) must succeed"
+        );
+        assert_eq!(session.pending_pickup_obj_id(), None);
+        assert_eq!(
+            session.drain_outbound_packets(),
+            vec![ClientPacket::Notify(C2sNotifyEnvelope::pick_obj(obj_id))]
+        );
+    }
 }

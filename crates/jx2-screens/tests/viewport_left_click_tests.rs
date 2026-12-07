@@ -209,13 +209,26 @@ fn spawn_npc(host: &mut ScreenHost, dw_id: u32, kind: u8, camp: u8, name: &str, 
     );
 }
 
-fn spawn_ground_obj(host: &mut ScreenHost, obj_id: u32, mps: (i32, i32)) {
+fn spawn_ground_obj_with_kind(
+    host: &mut ScreenHost,
+    obj_id: u32,
+    data_id: i32,
+    kind: u8,
+    mps: (i32, i32),
+    raw_name: &[u8],
+) {
+    host.world_session_mut()
+        .unwrap()
+        .sim
+        .world
+        .ground_objects
+        .register_data_kind(data_id, kind);
     feed_s2c(
         host,
         &ServerPacket::ObjAddSync(Box::new(S2cObjAddSync(S2cObjSyncPayload {
             dir: 0,
             obj_id,
-            data_id: 1,
+            data_id,
             map_x: mps.0,
             map_y: mps.1,
             param1: 0,
@@ -224,9 +237,13 @@ fn spawn_ground_obj(host: &mut ScreenHost, obj_id: u32, mps: (i32, i32)) {
             color_or_flag: 0,
             sound_flag: false,
             have_name: true,
-            raw_name: b"SilverDrop".to_vec(),
+            raw_name: raw_name.to_vec(),
         }))),
     );
+}
+
+fn spawn_ground_obj(host: &mut ScreenHost, obj_id: u32, mps: (i32, i32)) {
+    spawn_ground_obj_with_kind(host, obj_id, 1, 3, mps, b"SilverDrop");
 }
 
 fn camera_at_local() -> IsometricCamera {
@@ -848,4 +865,92 @@ fn concealed_friendly_npc_is_not_picked_and_entering_concealment_clears_hover() 
             .any(|p| matches!(p, ClientPacket::NpcImmedCommandSync(_))),
         "left-clicking over concealed NPC should fall through to ground move, got {outbound:?}"
     );
+}
+
+#[test]
+fn pick_ground_object_ignores_non_selectable_kinds_and_falls_through_to_move() {
+    let mut host = world_host(None);
+    let metrics = FixedMetrics { per_char: 7 };
+    let cam = camera_at_local();
+
+    // Non-selectable kinds: MapObj (0), RandSound (5), Trap (8).
+    let non_selectable = [
+        (8000u32, 9000i32, 0u8, (LOCAL_MPS.0 + 70, LOCAL_MPS.1)),
+        (8005u32, 9005i32, 5u8, (LOCAL_MPS.0 + 110, LOCAL_MPS.1 + 30)),
+        (8008u32, 9008i32, 8u8, (LOCAL_MPS.0 - 90, LOCAL_MPS.1 + 40)),
+    ];
+    for (idx, &(obj_id, data_id, kind, mps)) in non_selectable.iter().enumerate() {
+        spawn_ground_obj_with_kind(&mut host, obj_id, data_id, kind, mps, b"DecorObj");
+        let pt = cam.world_to_screen(WorldMpsCoord::new(mps.0, mps.1, 0));
+        let ptr_i = PointI::new(pt.x.round() as i32, pt.y.round() as i32);
+        let ptr_f = (pt.x, pt.y);
+
+        assert_eq!(
+            pick_ground_object(host.world_session().unwrap(), &cam, ptr_i),
+            None,
+            "non-selectable kind {kind} must not be picked"
+        );
+        let t = 100 + (idx as u32) * 200;
+        host.world_session_mut().unwrap().sim.loop_rate += 10;
+        let _ = host.handle_input(&mouse_move(ptr_f), t, &metrics);
+        assert_eq!(
+            host.hovered_world_target(),
+            None,
+            "non-selectable kind {kind} must not set hovered_world_target"
+        );
+
+        let _ = host.handle_input(&left_down(ptr_f), t + 10, &metrics);
+        let _ = host.handle_input(&left_up(ptr_f), t + 20, &metrics);
+        let outbound = host.world_session_mut().unwrap().drain_outbound_packets();
+        assert!(
+            !outbound
+                .iter()
+                .any(|p| *p == ClientPacket::Notify(C2sNotifyEnvelope::pick_obj(obj_id))),
+            "left-clicking non-selectable kind {kind} must not emit pick_obj, got {outbound:?}"
+        );
+        assert!(
+            outbound
+                .iter()
+                .any(|p| matches!(p, ClientPacket::NpcImmedCommandSync(_))),
+            "left-clicking non-selectable kind {kind} must fall through to C2S 0x24 ground move, got {outbound:?}"
+        );
+    }
+
+    // Selectable kinds: Box (1), Item (2), Money (3), Door (7), Prop (9).
+    let selectable = [
+        (8101u32, 9101i32, 1u8, (LOCAL_MPS.0 + 40, LOCAL_MPS.1 - 60)),
+        (8102u32, 9102i32, 2u8, (LOCAL_MPS.0 - 40, LOCAL_MPS.1 - 60)),
+        (8103u32, 9103i32, 3u8, (LOCAL_MPS.0 + 40, LOCAL_MPS.1 + 70)),
+        (8107u32, 9107i32, 7u8, (LOCAL_MPS.0 - 40, LOCAL_MPS.1 + 70)),
+        (8109u32, 9109i32, 9u8, (LOCAL_MPS.0 + 120, LOCAL_MPS.1 - 20)),
+    ];
+    for (idx, &(obj_id, data_id, kind, mps)) in selectable.iter().enumerate() {
+        spawn_ground_obj_with_kind(&mut host, obj_id, data_id, kind, mps, b"InteractiveObj");
+        let pt = cam.world_to_screen(WorldMpsCoord::new(mps.0, mps.1, 0));
+        let ptr_i = PointI::new(pt.x.round() as i32, pt.y.round() as i32);
+        let ptr_f = (pt.x, pt.y);
+
+        assert_eq!(
+            pick_ground_object(host.world_session().unwrap(), &cam, ptr_i),
+            Some(obj_id),
+            "selectable kind {kind} must be picked"
+        );
+        let t = 300 + (idx as u32) * 30;
+        let _ = host.handle_input(&mouse_move(ptr_f), t, &metrics);
+        assert_eq!(
+            host.hovered_world_target(),
+            Some(WorldHoverTarget::GroundObject(obj_id)),
+            "selectable kind {kind} must set hovered_world_target"
+        );
+
+        let _ = host.handle_input(&left_down(ptr_f), t + 10, &metrics);
+        let _ = host.handle_input(&left_up(ptr_f), t + 20, &metrics);
+        let outbound = host.world_session_mut().unwrap().drain_outbound_packets();
+        assert!(
+            outbound
+                .iter()
+                .any(|p| *p == ClientPacket::Notify(C2sNotifyEnvelope::pick_obj(obj_id))),
+            "left-clicking selectable kind {kind} must emit pick_obj({obj_id}), got {outbound:?}"
+        );
+    }
 }

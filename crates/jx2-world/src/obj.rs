@@ -139,6 +139,14 @@ impl GroundObject {
     pub fn is_pickable(&self) -> bool {
         self.kind == 2 || self.kind == 3
     }
+
+    /// Returns `true` for interactive ground objects matched by `KObjSet::SearchObjAt`
+    /// (`0x004f3196..0x004f31f5`: `Box=1`, `Item=2`, `Money=3`, `Door=7`, `Prop=9`).
+    /// See `docs/evidence/kobj-mana-pk-runtime-sync.md` Addendum (2026-12-07).
+    #[must_use]
+    pub const fn is_selectable(&self) -> bool {
+        matches!(self.kind, 1 | 2 | 3 | 7 | 9)
+    }
 }
 
 /// Authoritative table of active ground objects in the current subworld (`KObjSet`).

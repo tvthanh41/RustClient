@@ -747,7 +747,12 @@ impl GameSession {
     pub fn request_pick_obj(&mut self, obj_id: u32) -> bool {
         if self.sim.world.local_player.is_none()
             || self.is_local_player_dead()
-            || self.sim.world.ground_objects.get(obj_id).is_none()
+            || !self
+                .sim
+                .world
+                .ground_objects
+                .get(obj_id)
+                .is_some_and(jx2_world::GroundObject::is_selectable)
         {
             return false;
         }
