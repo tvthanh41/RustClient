@@ -1,6 +1,6 @@
 # TASK-22-07A: Implement standalone `KUiConnectInfo` (`0x83a1ad7d`) model, `InfoStringTable`, and `[Message]` overlay
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Severity:** `HIGH`
 - **Complexity:** `[Complexity: Medium]`
 - **Origin:** Planned (FEAT-22, Live Audit Track 2 `T2-02`)
@@ -59,11 +59,11 @@ Expect: all unit tests pass, 0 failed.
 - `ConfirmDeleteRole` stage / `DelRole*` interactive flow (owned by `TASK-22-13`)
 
 ## Done when
-- [ ] `connect_info.rs` compiles with `InfoStringTable`, `ConnectInfoModal`, `bind_legacy_connect_info_widgets` (hiding `ActiveCountUrl`), and `Pos`/`Size` CSV `draw_overlay`
-- [ ] Unit tests in `connect_info::tests` pass (production caller: `ScreenHost` wired in `TASK-22-07B`)
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --lib connect_info`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
-- [ ] No field/state is written but never read
+- [x] `connect_info.rs` compiles with `InfoStringTable`, `ConnectInfoModal`, `bind_legacy_connect_info_widgets` (hiding `ActiveCountUrl`), and `Pos`/`Size` CSV `draw_overlay`
+- [x] Unit tests in `connect_info::tests` pass (production caller: `ScreenHost` wired in `TASK-22-07B`)
+- [x] Scoped tests pass: `cargo test -p jx2-screens --lib connect_info`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
+- [x] No field/state is written but never read
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-07: Completed and approved (scoped tests/clippy/fmt green).

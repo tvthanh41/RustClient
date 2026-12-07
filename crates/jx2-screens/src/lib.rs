@@ -1,5 +1,6 @@
 pub mod audio_director;
 pub mod bishop_session;
+pub mod connect_info;
 pub mod equip_shop_panel;
 pub mod game_transport;
 pub mod host;
