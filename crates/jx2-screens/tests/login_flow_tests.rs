@@ -12,6 +12,7 @@ use jx2_protocol::bishop::{
     BISHOP_ROLE_LIST_HEADER_SIZE, BISHOP_ROLE_NAME_SIZE,
 };
 use jx2_screens::bishop_session::RealmEntry;
+use jx2_screens::connect_info::LEGACY_CONNECT_INFO_HASH;
 use jx2_screens::host::{open_legacy_sprite_source, startup_fonts, ScreenHost};
 use jx2_screens::login::{LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH};
 use jx2_screens::role_select::LEGACY_ROLE_SELECT_HASH;
@@ -326,8 +327,8 @@ fn legacy_startup_and_sel_server_login_cancel_navigation_are_mutually_exclusive(
     assert!(has_screen(&host, LEGACY_LOGIN_HASH));
     assert!(!host.shell().has_modal());
 
-    // 3. Clicking btnBackSvrSel or Cancel on KUiLogin disconnects Bishop, resets pending,
-    //    closes 0x7676fac8, and re-opens 0x2a89b2eb non-modal.
+    // 3. Submitting login opens KUiConnectInfo; cancelling it disconnects Bishop and
+    //    restores KUiLogin, then clicking btnBackSvrSel or Cancel returns to KUiSelServer.
     for back_button in ["btnBackSvrSel", "Cancel"] {
         assert!(
             !login_button_disabled(&host),
@@ -351,6 +352,10 @@ fn legacy_startup_and_sel_server_login_cancel_navigation_are_mutually_exclusive(
         type_ascii(&mut host, "secret123", &mut now_ms, &metrics);
         click_widget(&mut host, LEGACY_LOGIN_HASH, "Login", &mut now_ms, &metrics);
         assert!(
+            has_screen(&host, LEGACY_CONNECT_INFO_HASH),
+            "KUiConnectInfo should open while auth is pending ({back_button})"
+        );
+        assert!(
             login_button_disabled(&host),
             "Login button should be disabled while auth is pending ({back_button})"
         );
@@ -358,6 +363,27 @@ fn legacy_startup_and_sel_server_login_cancel_navigation_are_mutually_exclusive(
         login_rx
             .recv_timeout(Duration::from_secs(3))
             .expect("mock bishop should receive login request");
+
+        let cancel_connect_res = click_widget(
+            &mut host,
+            LEGACY_CONNECT_INFO_HASH,
+            "CancelBtn",
+            &mut now_ms,
+            &metrics,
+        );
+        assert_eq!(cancel_connect_res.closed, Some(LEGACY_CONNECT_INFO_HASH));
+        assert!(!has_screen(&host, LEGACY_CONNECT_INFO_HASH));
+        assert!(has_screen(&host, LEGACY_LOGIN_HASH));
+        assert!(!host.shell().has_modal());
+
+        eof_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("bishop connection must disconnect when cancelling KUiConnectInfo");
+
+        assert!(
+            !login_button_disabled(&host),
+            "Login button must not be stuck disabled after cancelling KUiConnectInfo"
+        );
 
         let back_res = click_widget(
             &mut host,
@@ -376,11 +402,7 @@ fn legacy_startup_and_sel_server_login_cancel_navigation_are_mutually_exclusive(
             "{back_button} on KUiLogin must return to KUiSelServer, not exit"
         );
 
-        eof_rx
-            .recv_timeout(Duration::from_secs(3))
-            .expect("bishop connection must disconnect when returning to KUiSelServer");
-
-        // Re-enter KUiLogin and confirm pending was cleared so Login is enabled.
+        // Re-enter KUiLogin and confirm pending remains cleared so Login is enabled.
         let reopen_res = click_widget(
             &mut host,
             LEGACY_REALM_SELECT_HASH,

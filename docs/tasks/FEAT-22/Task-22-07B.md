@@ -1,6 +1,6 @@
 # TASK-22-07B: Wire `KUiConnectInfo` (`0x83a1ad7d`) across `bishop_session`, `login`, and `ScreenHost`
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Severity:** `HIGH`
 - **Complexity:** `[Complexity: High]`
 - **Origin:** Planned (FEAT-22, Live Audit Track 2 `T2-02`)
@@ -55,11 +55,11 @@ Expect: all tests pass, 0 failed.
 - `ConfirmDeleteRole` stage (owned by `TASK-22-13`)
 
 ## Done when
-- [ ] All 9 transitions including all 3 enter-world failure paths route through `KUiConnectInfo` without `Init` background crop or softlock
-- [ ] `connect_info_modal_tests` passes (production caller: `ScreenHost::handle_input_inner` & `ScreenHost::tick` -> `ConnectInfoModal`)
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --lib --test connect_info_modal_tests --test login_tests --test login_flow_tests --test role_screen_tests --test role_creation_tests --test world_entry_tests --test economy_legacy_interactions_tests --test economy_legacy_skin_tests --test pak_skin_atlas_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test connect_info_modal_tests --test login_tests --test login_flow_tests --test role_screen_tests --test role_creation_tests --test world_entry_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
-- [ ] No field/state is written but never read
+- [x] All 9 transitions including all 3 enter-world failure paths route through `KUiConnectInfo` without `Init` background crop or softlock
+- [x] `connect_info_modal_tests` passes (production caller: `ScreenHost::handle_input_inner` & `ScreenHost::tick` -> `ConnectInfoModal`)
+- [x] Scoped tests pass: `cargo test -p jx2-screens --lib --test connect_info_modal_tests --test login_tests --test login_flow_tests --test role_screen_tests --test role_creation_tests --test world_entry_tests --test economy_legacy_interactions_tests --test economy_legacy_skin_tests --test pak_skin_atlas_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test connect_info_modal_tests --test login_tests --test login_flow_tests --test role_screen_tests --test role_creation_tests --test world_entry_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
+- [x] No field/state is written but never read
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-07: Completed and approved (scoped tests/clippy/fmt green; added hidden-edit blur behind KUiConnectInfo modal on review).

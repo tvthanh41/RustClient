@@ -144,6 +144,13 @@ pub(crate) fn login_layout() -> LayoutDoc {
     parse_layout(LOGIN_INI, LOGIN_SCREEN_HASH)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SubmitAttempt {
+    Ready(RealmEntry, String, String),
+    EmptyCredentials,
+    Ignored,
+}
+
 /// Realm selection and sign-in state paired with the DawnUI login screen.
 pub struct LoginScreen {
     realms: Vec<RealmEntry>,
@@ -325,12 +332,9 @@ impl LoginScreen {
         }
     }
 
-    pub fn try_prepare_submit(
-        &mut self,
-        screen: &mut OpenScreen,
-    ) -> Option<(RealmEntry, String, String)> {
+    pub fn try_submit_attempt(&mut self, screen: &mut OpenScreen) -> SubmitAttempt {
         if self.pending || self.realms.is_empty() {
-            return None;
+            return SubmitAttempt::Ignored;
         }
 
         let account_id = screen
@@ -354,7 +358,7 @@ impl LoginScreen {
 
         if account.trim().is_empty() || password.is_empty() {
             self.status = "ENTER ACCOUNT AND PASSWORD".into();
-            return None;
+            return SubmitAttempt::EmptyCredentials;
         }
 
         let realm = self.realms[self.selected].clone();
@@ -371,7 +375,17 @@ impl LoginScreen {
 
         self.pending = true;
         self.status = "SIGNING IN...".into();
-        Some((realm, account, password))
+        SubmitAttempt::Ready(realm, account, password)
+    }
+
+    pub fn try_prepare_submit(
+        &mut self,
+        screen: &mut OpenScreen,
+    ) -> Option<(RealmEntry, String, String)> {
+        match self.try_submit_attempt(screen) {
+            SubmitAttempt::Ready(realm, account, password) => Some((realm, account, password)),
+            SubmitAttempt::EmptyCredentials | SubmitAttempt::Ignored => None,
+        }
     }
 
     pub fn on_auth_failed(&mut self, message: &str) {

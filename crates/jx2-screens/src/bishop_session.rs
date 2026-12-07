@@ -41,6 +41,7 @@ pub enum BishopEvent {
     AuthFailed {
         attempt_id: u64,
         message: String,
+        result_code: Option<u32>,
     },
     RoleList {
         attempt_id: u64,
@@ -79,6 +80,26 @@ enum LinkSlot {
 enum BishopRequestError {
     Decode(String),
     Transport(String),
+}
+
+struct AuthFailure {
+    message: String,
+    result_code: Option<u32>,
+}
+
+/// Maps a Bishop verify result code (masked with `0xFF00_FFFF` per `z_unpacked.exe`
+/// `KLoginLogic::ProcessAccountLoginResponse`) to its `\ui\Setting.ini` `[InfoString]` ID.
+/// See `docs/evidence/login-server-select-and-connect-info.md` Addendum §4.
+pub fn auth_error_info_string_id(result_code: Option<u32>) -> u32 {
+    match result_code.map(|code| code & 0xFF00_FFFF) {
+        Some(0x03) => 5,
+        Some(0x04 | 0x0f) => 6,
+        Some(0x0a) => 14,
+        Some(0x0b) => 30,
+        Some(0x14) => 12,
+        None => 2,
+        Some(_) => 42,
+    }
 }
 
 /// Non-blocking Bishop authentication and role-entry session backed by a dedicated Tokio runtime.
@@ -129,6 +150,7 @@ impl BishopSession {
                 let _ = self.tx.send(BishopEvent::AuthFailed {
                     attempt_id,
                     message: err.to_string(),
+                    result_code: None,
                 });
                 return attempt_id;
             }
@@ -182,12 +204,13 @@ impl BishopSession {
                                 let _ = tx.send(BishopEvent::AuthFailed {
                                     attempt_id,
                                     message,
+                                    result_code: None,
                                 });
                             }
                         }
                     }
                 }
-                Err(message) => {
+                Err(failure) => {
                     let should_notify = {
                         let mut guard = lock_slot(&link_slot);
                         if matches!(*guard, LinkSlot::Closed) {
@@ -200,7 +223,8 @@ impl BishopSession {
                     if should_notify {
                         let _ = tx.send(BishopEvent::AuthFailed {
                             attempt_id,
-                            message,
+                            message: failure.message,
+                            result_code: failure.result_code,
                         });
                     }
                 }
@@ -405,18 +429,22 @@ fn close_link_slot(link_slot: &Mutex<LinkSlot>) -> bool {
 async fn authenticate(
     addr: SocketAddr,
     req: BishopLoginRequest,
-) -> Result<(BishopLink, BishopVerifyResult), String> {
+) -> Result<(BishopLink, BishopVerifyResult), AuthFailure> {
+    let transport_err = |message: String| AuthFailure {
+        message,
+        result_code: None,
+    };
     let stream = tokio::time::timeout(BISHOP_RESPONSE_TIMEOUT, TcpStream::connect(addr))
         .await
-        .map_err(|_| format!("timed out connecting to Bishop {addr}"))?
-        .map_err(|err| format!("failed to connect to Bishop {addr}: {err}"))?;
+        .map_err(|_| transport_err(format!("timed out connecting to Bishop {addr}")))?
+        .map_err(|err| transport_err(format!("failed to connect to Bishop {addr}: {err}")))?;
     let (read_half, write_half) = stream.into_split();
 
     let mut reader = FramedReader::new(read_half, FramerMode::Standard, BISHOP_FRAME_MAX_SIZE);
     let keys = tokio::time::timeout(BISHOP_RESPONSE_TIMEOUT, reader.read_handshake())
         .await
-        .map_err(|_| "Bishop handshake timed out".to_string())?
-        .map_err(|err| format!("Bishop handshake failed: {err}"))?;
+        .map_err(|_| transport_err("Bishop handshake timed out".to_string()))?
+        .map_err(|err| transport_err(format!("Bishop handshake failed: {err}")))?;
     reader.set_framer_mode(FramerMode::Standard4);
 
     let mut writer = FramedWriter::new(write_half, FramerMode::WithIdentify4);
@@ -425,17 +453,20 @@ async fn authenticate(
     writer
         .write_packet(BytesMut::from(&req.encode()[..]))
         .await
-        .map_err(|err| format!("failed to send Bishop login: {err}"))?;
+        .map_err(|err| transport_err(format!("failed to send Bishop login: {err}")))?;
 
     let frame = tokio::time::timeout(BISHOP_RESPONSE_TIMEOUT, reader.read_packet())
         .await
-        .map_err(|_| "Bishop authentication timed out".to_string())?
-        .map_err(|err| format!("failed to read Bishop verify result: {err}"))?;
+        .map_err(|_| transport_err("Bishop authentication timed out".to_string()))?
+        .map_err(|err| transport_err(format!("failed to read Bishop verify result: {err}")))?;
 
     let result = BishopVerifyResult::decode(&frame)
-        .map_err(|err| format!("invalid Bishop verify result: {err}"))?;
+        .map_err(|err| transport_err(format!("invalid Bishop verify result: {err}")))?;
     if !result.is_success() {
-        return Err(describe_verify_failure(result.result_code));
+        return Err(AuthFailure {
+            message: describe_verify_failure(result.result_code),
+            result_code: Some(result.result_code),
+        });
     }
 
     Ok((BishopLink { reader, writer }, result))

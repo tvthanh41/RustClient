@@ -1,0 +1,914 @@
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use jx2_net::build_account_begin;
+use jx2_net::codec::framer::{encode_frame, PacketFramer};
+use jx2_net::FramerMode;
+use jx2_protocol::bishop::{
+    BishopLoginRequest, BISHOP_LOGIN_BODY_LENGTH, BISHOP_LOGIN_ERR_ACCOUNT,
+    BISHOP_LOGIN_ERR_ACCOUNT_STATE, BISHOP_LOGIN_ERR_BISHOP_VERSION,
+    BISHOP_LOGIN_ERR_GAME_VERSION_UNKNOWN, BISHOP_LOGIN_PACKET_SIZE, BISHOP_LOGIN_SUCCESS,
+    BISHOP_OPCODE_ENTER_GAME, BISHOP_OPCODE_LOGIN, BISHOP_OPCODE_ROLE_LIST, BISHOP_ROLE_ENTRY_SIZE,
+    BISHOP_ROLE_LIST_HEADER_SIZE, BISHOP_ROLE_NAME_SIZE,
+};
+use jx2_screens::bishop_session::{auth_error_info_string_id, RealmEntry};
+use jx2_screens::connect_info::{
+    LEGACY_CONNECT_INFO_HASH, SCRIPT_CONNECT_INFO_CANCEL, SCRIPT_CONNECT_INFO_CONFIRM,
+};
+use jx2_screens::host::{open_legacy_sprite_source, startup_fonts, ScreenHost};
+use jx2_screens::login::{LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH};
+use jx2_screens::role_select::LEGACY_ROLE_SELECT_HASH;
+use jx2_ui::render::FontMetrics;
+use jx2_ui::tree::WidgetFlags;
+use jx2_ui::{ShellResult, UiAction};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::runtime::{Builder, Runtime};
+use winit::dpi::PhysicalPosition;
+use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+use winit::keyboard::{KeyCode as WinitKeyCode, PhysicalKey};
+
+const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
+const BG_SECTIONS: [&str; 7] = [
+    "Init", "Login", "Login2", "Login3", "Login4", "Login5", "Login6",
+];
+
+fn legacy_data_dir() -> Option<PathBuf> {
+    let dir = Path::new(REAL_CLIENT_DIR).join("data");
+    dir.is_dir().then_some(dir)
+}
+
+fn has_screen(host: &ScreenHost, hash: u32) -> bool {
+    host.shell().screens().iter().any(|s| s.hash == hash)
+}
+
+fn is_root_hidden(host: &ScreenHost, hash: u32) -> bool {
+    let screen = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == hash)
+        .unwrap_or_else(|| panic!("screen {hash:#x} not open"));
+    screen
+        .tree
+        .widget(screen.root)
+        .expect("root widget")
+        .flags
+        .contains(WidgetFlags::HIDDEN)
+}
+
+fn is_widget_hidden(host: &ScreenHost, hash: u32, widget_name: &str) -> bool {
+    let screen = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == hash)
+        .unwrap_or_else(|| panic!("screen {hash:#x} not open"));
+    let id = screen
+        .tree
+        .find(widget_name)
+        .unwrap_or_else(|| panic!("widget {widget_name} missing on {hash:#x}"));
+    screen
+        .tree
+        .widget(id)
+        .expect("widget node")
+        .flags
+        .contains(WidgetFlags::HIDDEN)
+}
+
+fn visible_bg_sections(host: &ScreenHost) -> Vec<&'static str> {
+    let bg = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_LOGIN_BG_HASH)
+        .expect("LEGACY_LOGIN_BG_HASH must be open");
+    BG_SECTIONS
+        .iter()
+        .copied()
+        .filter(|name| {
+            bg.tree
+                .find(name)
+                .and_then(|id| bg.tree.widget(id))
+                .is_some_and(|w| !w.flags.contains(WidgetFlags::HIDDEN))
+        })
+        .collect()
+}
+
+fn edit_text_on(host: &ScreenHost, hash: u32, widget_name: &str) -> String {
+    let screen = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == hash)
+        .unwrap_or_else(|| panic!("screen {hash:#x} not open"));
+    let id = screen
+        .tree
+        .find(widget_name)
+        .unwrap_or_else(|| panic!("widget {widget_name} missing on {hash:#x}"));
+    screen.edit_value(id)
+}
+
+fn press_enter(host: &mut ScreenHost, now_ms: &mut u32, metrics: &FontMetrics<'_>) -> ShellResult {
+    *now_ms = now_ms.saturating_add(16);
+    let res = host.handle_keyboard_input(
+        PhysicalKey::Code(WinitKeyCode::Enter),
+        ElementState::Pressed,
+        false,
+        Some("\r"),
+        *now_ms,
+        metrics,
+    );
+    let _ = host.handle_keyboard_input(
+        PhysicalKey::Code(WinitKeyCode::Enter),
+        ElementState::Released,
+        false,
+        None,
+        *now_ms,
+        metrics,
+    );
+    res
+}
+
+fn draw_texts(host: &ScreenHost, now_ms: u32, metrics: &FontMetrics<'_>) -> Vec<String> {
+    host.draw_list(now_ms, metrics)
+        .texts()
+        .map(|cmd| cmd.text.to_string())
+        .collect()
+}
+
+fn click_at(
+    host: &mut ScreenHost,
+    x: f64,
+    y: f64,
+    now_ms: u32,
+    metrics: &FontMetrics<'_>,
+) -> (ShellResult, ShellResult) {
+    let device_id = DeviceId::dummy();
+    let _ = host.handle_window_event(
+        &WindowEvent::CursorMoved {
+            device_id,
+            position: PhysicalPosition::new(x, y),
+        },
+        now_ms,
+        metrics,
+    );
+    let press = host.handle_window_event(
+        &WindowEvent::MouseInput {
+            device_id,
+            state: ElementState::Pressed,
+            button: MouseButton::Left,
+        },
+        now_ms,
+        metrics,
+    );
+    let release = host.handle_window_event(
+        &WindowEvent::MouseInput {
+            device_id,
+            state: ElementState::Released,
+            button: MouseButton::Left,
+        },
+        now_ms,
+        metrics,
+    );
+    (press, release)
+}
+
+fn click_widget(
+    host: &mut ScreenHost,
+    screen_hash: u32,
+    widget_name: &str,
+    now_ms: &mut u32,
+    metrics: &FontMetrics<'_>,
+) -> ShellResult {
+    let rect = {
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == screen_hash)
+            .unwrap_or_else(|| panic!("screen {screen_hash:#x} not open"));
+        let id = screen
+            .tree
+            .find(widget_name)
+            .unwrap_or_else(|| panic!("widget {widget_name} missing on {screen_hash:#x}"));
+        screen
+            .tree
+            .widget(id)
+            .unwrap_or_else(|| panic!("widget {widget_name} node missing"))
+            .absolute
+    };
+    *now_ms = now_ms.saturating_add(16);
+    let (_, release) = click_at(
+        host,
+        rect.x as f64 + (rect.width.max(2) as f64) * 0.5,
+        rect.y as f64 + (rect.height.max(2) as f64) * 0.5,
+        *now_ms,
+        metrics,
+    );
+    release
+}
+
+fn assert_connect_info_scripts_stripped(result: &ShellResult) {
+    assert!(
+        !result
+            .scripts
+            .iter()
+            .any(|s| s == SCRIPT_CONNECT_INFO_CONFIRM || s == SCRIPT_CONNECT_INFO_CANCEL),
+        "connect_info script leaked into ShellResult::scripts: {:?}",
+        result.scripts
+    );
+    assert!(
+        !result.actions.iter().any(|a| matches!(
+            a,
+            UiAction::RunScript(s)
+                if s == SCRIPT_CONNECT_INFO_CONFIRM || s == SCRIPT_CONNECT_INFO_CANCEL
+        )),
+        "connect_info script leaked into ShellResult::actions: {:?}",
+        result.actions
+    );
+}
+
+fn physical_key_for_ascii(ch: char) -> PhysicalKey {
+    let code = match ch {
+        'a' => WinitKeyCode::KeyA,
+        'c' => WinitKeyCode::KeyC,
+        'e' => WinitKeyCode::KeyE,
+        'h' => WinitKeyCode::KeyH,
+        'n' => WinitKeyCode::KeyN,
+        'r' => WinitKeyCode::KeyR,
+        's' => WinitKeyCode::KeyS,
+        't' => WinitKeyCode::KeyT,
+        '1' => WinitKeyCode::Digit1,
+        '2' => WinitKeyCode::Digit2,
+        '3' => WinitKeyCode::Digit3,
+        _ => return PhysicalKey::Unidentified(winit::keyboard::NativeKeyCode::Unidentified),
+    };
+    PhysicalKey::Code(code)
+}
+
+fn type_ascii(host: &mut ScreenHost, text: &str, now_ms: &mut u32, metrics: &FontMetrics<'_>) {
+    for ch in text.chars() {
+        *now_ms = now_ms.saturating_add(16);
+        let mut buf = [0u8; 4];
+        let s = ch.encode_utf8(&mut buf);
+        let key = physical_key_for_ascii(ch);
+        let _ = host.handle_keyboard_input(
+            key,
+            ElementState::Pressed,
+            false,
+            Some(s),
+            *now_ms,
+            metrics,
+        );
+        let _ =
+            host.handle_keyboard_input(key, ElementState::Released, false, None, *now_ms, metrics);
+    }
+}
+
+async fn send_bishop_handshake(stream: &mut TcpStream) -> std::io::Result<()> {
+    let handshake = build_account_begin(0x1122_3344, 0x5566_7788);
+    let frame = encode_frame(FramerMode::Standard, None, &handshake).expect("encode handshake");
+    stream.write_all(&frame).await?;
+    stream.flush().await
+}
+
+async fn read_next_c2s_frame(stream: &mut TcpStream, framer: &mut PacketFramer) -> Option<Vec<u8>> {
+    let mut buf = [0u8; 1024];
+    loop {
+        if let Some(frame) = framer.poll_next().expect("valid frame") {
+            return Some(frame.payload.to_vec());
+        }
+        let n = stream.read(&mut buf).await.ok()?;
+        if n == 0 {
+            return None;
+        }
+        framer.feed(&buf[..n]);
+    }
+}
+
+fn build_verify_result(result_code: u32, account: &str) -> [u8; BISHOP_LOGIN_PACKET_SIZE] {
+    let mut bytes = [0u8; BISHOP_LOGIN_PACKET_SIZE];
+    bytes[0] = BISHOP_OPCODE_LOGIN;
+    bytes[1..3].copy_from_slice(&BISHOP_LOGIN_BODY_LENGTH.to_le_bytes());
+    bytes[3..7].copy_from_slice(&result_code.to_le_bytes());
+    let acct_bytes = account.as_bytes();
+    let len = acct_bytes.len().min(32);
+    bytes[7..7 + len].copy_from_slice(&acct_bytes[..len]);
+    bytes[0x6B..0x6F].copy_from_slice(&309u32.to_le_bytes());
+    bytes[0x6F..0x73].copy_from_slice(&2u32.to_le_bytes());
+    bytes
+}
+
+fn build_role_list_packet(names: &[&str]) -> Vec<u8> {
+    let mut bytes = vec![0u8; BISHOP_ROLE_LIST_HEADER_SIZE + names.len() * BISHOP_ROLE_ENTRY_SIZE];
+    bytes[0] = BISHOP_OPCODE_ROLE_LIST;
+    bytes[0x0A] = names.len() as u8;
+    for (idx, name) in names.iter().enumerate() {
+        let base = BISHOP_ROLE_LIST_HEADER_SIZE + idx * BISHOP_ROLE_ENTRY_SIZE;
+        let raw = name.as_bytes();
+        let len = raw.len().min(BISHOP_ROLE_NAME_SIZE);
+        bytes[base..base + len].copy_from_slice(&raw[..len]);
+    }
+    bytes
+}
+
+fn build_enter_game_info_body(role_name: &str, game_port: u16) -> [u8; 59] {
+    let mut body = [0u8; 59];
+    body[0] = BISHOP_OPCODE_ENTER_GAME;
+    let bytes = role_name.as_bytes();
+    let len = bytes.len().min(32);
+    body[1..1 + len].copy_from_slice(&bytes[..len]);
+    body[33..37].copy_from_slice(&1u32.to_le_bytes());
+    body[37..41].copy_from_slice(&8u32.to_le_bytes());
+    body[41..45].copy_from_slice(&0x7D98_3643u32.to_le_bytes());
+    body[45..51].copy_from_slice(&[0x00, 0x0C, 0x29, 0x35, 0xD5, 0x37]);
+    body[53..57].copy_from_slice(&[127, 0, 0, 1]);
+    body[57..59].copy_from_slice(&game_port.to_le_bytes());
+    body
+}
+
+fn spawn_reject_then_stall_bishop(
+    rt: &Runtime,
+    reject_code: u32,
+) -> (SocketAddr, mpsc::Receiver<()>, mpsc::Receiver<()>) {
+    let (stall_req_tx, stall_req_rx) = mpsc::channel();
+    let (stall_eof_tx, stall_eof_rx) = mpsc::channel();
+    let addr = rt.block_on(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local_addr");
+        tokio::spawn(async move {
+            // Connection 1: reject with `reject_code`.
+            if let Ok((mut stream, _)) = listener.accept().await {
+                if send_bishop_handshake(&mut stream).await.is_ok() {
+                    let mut framer = PacketFramer::new(FramerMode::WithIdentify4);
+                    if let Some(payload) = read_next_c2s_frame(&mut stream, &mut framer).await {
+                        let _ = BishopLoginRequest::decode(&payload).expect("valid login");
+                        let verify = build_verify_result(reject_code, "tester");
+                        let frame =
+                            encode_frame(FramerMode::Standard4, None, &verify).expect("verify");
+                        let _ = stream.write_all(&frame).await;
+                        let _ = stream.flush().await;
+                    }
+                }
+            }
+            // Connection 2: stall until client cancels and closes socket.
+            if let Ok((mut stream, _)) = listener.accept().await {
+                if send_bishop_handshake(&mut stream).await.is_ok() {
+                    let mut framer = PacketFramer::new(FramerMode::WithIdentify4);
+                    if let Some(payload) = read_next_c2s_frame(&mut stream, &mut framer).await {
+                        let _ = BishopLoginRequest::decode(&payload).expect("valid login");
+                        let _ = stall_req_tx.send(());
+                        let mut buf = [0u8; 64];
+                        loop {
+                            match stream.read(&mut buf).await {
+                                Ok(0) | Err(_) => {
+                                    let _ = stall_eof_tx.send(());
+                                    break;
+                                }
+                                Ok(_) => {}
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        addr
+    });
+    (addr, stall_req_rx, stall_eof_rx)
+}
+
+fn spawn_enter_world_bishop(
+    rt: &Runtime,
+    roles: Vec<&'static str>,
+) -> (SocketAddr, mpsc::Sender<()>) {
+    let (release_enter_tx, release_enter_rx) = mpsc::channel();
+    let addr = rt.block_on(async move {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local_addr");
+        tokio::spawn(async move {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            if send_bishop_handshake(&mut stream).await.is_err() {
+                return;
+            }
+            let mut framer = PacketFramer::new(FramerMode::WithIdentify4);
+            let Some(login_payload) = read_next_c2s_frame(&mut stream, &mut framer).await else {
+                return;
+            };
+            let _ = BishopLoginRequest::decode(&login_payload).expect("valid login");
+            let verify = build_verify_result(BISHOP_LOGIN_SUCCESS, "tester");
+            let verify_frame = encode_frame(FramerMode::Standard4, None, &verify).expect("verify");
+            let _ = stream.write_all(&verify_frame).await;
+            let role_list = build_role_list_packet(&roles);
+            let role_frame = encode_frame(FramerMode::Standard4, None, &role_list).expect("roles");
+            let _ = stream.write_all(&role_frame).await;
+            let _ = stream.flush().await;
+
+            if let Some(payload) = read_next_c2s_frame(&mut stream, &mut framer).await {
+                if payload.first().copied() == Some(BISHOP_OPCODE_ENTER_GAME) {
+                    let _ = release_enter_rx.recv_timeout(Duration::from_secs(5));
+                    let info = build_enter_game_info_body("ThanhLong", 6666);
+                    let frame =
+                        encode_frame(FramerMode::Standard4, None, &info).expect("enter info");
+                    let _ = stream.write_all(&frame).await;
+                    let _ = stream.flush().await;
+                }
+            }
+            let mut buf = [0u8; 64];
+            while matches!(stream.read(&mut buf).await, Ok(n) if n > 0) {}
+        });
+        addr
+    });
+    (addr, release_enter_tx)
+}
+
+#[test]
+fn auth_error_info_string_id_maps_wire_and_masked_codes() {
+    assert_eq!(auth_error_info_string_id(Some(0x03)), 5);
+    assert_eq!(
+        auth_error_info_string_id(Some(BISHOP_LOGIN_ERR_ACCOUNT_STATE)),
+        5
+    );
+    assert_eq!(auth_error_info_string_id(Some(0x04)), 6);
+    assert_eq!(auth_error_info_string_id(Some(BISHOP_LOGIN_ERR_ACCOUNT)), 6);
+    assert_eq!(auth_error_info_string_id(Some(0x0f)), 6);
+    assert_eq!(auth_error_info_string_id(Some(0x0a)), 14);
+    assert_eq!(
+        auth_error_info_string_id(Some(BISHOP_LOGIN_ERR_BISHOP_VERSION)),
+        14
+    );
+    assert_eq!(auth_error_info_string_id(Some(0x0b)), 30);
+    assert_eq!(auth_error_info_string_id(Some(0x14)), 12);
+    assert_eq!(
+        auth_error_info_string_id(Some(BISHOP_LOGIN_ERR_GAME_VERSION_UNKNOWN)),
+        12
+    );
+    assert_eq!(auth_error_info_string_id(None), 2);
+    assert_eq!(auth_error_info_string_id(Some(0x50099)), 42);
+}
+
+#[test]
+fn empty_credentials_auth_failed_and_cancel_route_through_connect_info_preserving_login_bg() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("skipping: legacy client data dir not found at {REAL_CLIENT_DIR}");
+        return;
+    };
+    let source = open_legacy_sprite_source(&data_dir)
+        .expect("open_legacy_sprite_source")
+        .expect("legacy PAKs present");
+    let fonts = startup_fonts().expect("startup_fonts");
+    let metrics = FontMetrics::new(&fonts);
+
+    let rt = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let (bishop_addr, stall_req_rx, stall_eof_rx) =
+        spawn_reject_then_stall_bishop(&rt, BISHOP_LOGIN_ERR_ACCOUNT_STATE);
+    let realms = vec![RealmEntry {
+        id: "r1".to_string(),
+        name: "TestRealm 1".to_string(),
+        addr: bishop_addr,
+    }];
+
+    let mut host = ScreenHost::with_login_and_paks((800, 600), realms, None, source)
+        .expect("with_login_and_paks");
+    let mut now_ms = 100u32;
+
+    // Move from KUiSelServer -> KUiLogin (LoginBg = Login5).
+    click_widget(
+        &mut host,
+        LEGACY_REALM_SELECT_HASH,
+        "Login",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(has_screen(&host, LEGACY_LOGIN_HASH));
+    assert_eq!(visible_bg_sections(&host), vec!["Login5"]);
+
+    // 1. Empty login credentials -> KUiConnectInfo with InfoString[15] + ConfirmBtn, LoginBg != Init.
+    let empty_res = click_widget(&mut host, LEGACY_LOGIN_HASH, "Login", &mut now_ms, &metrics);
+    assert_eq!(empty_res.opened, Some(LEGACY_CONNECT_INFO_HASH));
+    assert!(has_screen(&host, LEGACY_CONNECT_INFO_HASH));
+    assert!(is_root_hidden(&host, LEGACY_LOGIN_HASH));
+    assert!(!is_widget_hidden(
+        &host,
+        LEGACY_CONNECT_INFO_HASH,
+        "ConfirmBtn"
+    ));
+    assert!(is_widget_hidden(
+        &host,
+        LEGACY_CONNECT_INFO_HASH,
+        "CancelBtn"
+    ));
+    assert_eq!(visible_bg_sections(&host), vec!["Login5"]);
+    assert!(!visible_bg_sections(&host).contains(&"Init"));
+    let texts = draw_texts(&host, now_ms, &metrics);
+    assert!(
+        texts.iter().any(|t| t == "Xin nhập tài khoản và mật mã!"),
+        "expected InfoString[15] in draw_list, got: {texts:?}"
+    );
+
+    // Clicking ConfirmBtn closes 0x83a1ad7d and restores KUiLogin.
+    let confirm_res = click_widget(
+        &mut host,
+        LEGACY_CONNECT_INFO_HASH,
+        "ConfirmBtn",
+        &mut now_ms,
+        &metrics,
+    );
+    assert_connect_info_scripts_stripped(&confirm_res);
+    assert_eq!(confirm_res.closed, Some(LEGACY_CONNECT_INFO_HASH));
+    assert!(!has_screen(&host, LEGACY_CONNECT_INFO_HASH));
+    assert!(has_screen(&host, LEGACY_LOGIN_HASH));
+    assert!(!is_root_hidden(&host, LEGACY_LOGIN_HASH));
+    assert_eq!(visible_bg_sections(&host), vec!["Login5"]);
+
+    // 2. AuthFailed(Some(0x50003)) -> InfoString[5] + ConfirmBtn, LoginBg preserved.
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Account",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "tester", &mut now_ms, &metrics);
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Password",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "secret123", &mut now_ms, &metrics);
+    let submit_res = click_widget(&mut host, LEGACY_LOGIN_HASH, "Login", &mut now_ms, &metrics);
+    assert_eq!(submit_res.opened, Some(LEGACY_CONNECT_INFO_HASH));
+    assert!(has_screen(&host, LEGACY_CONNECT_INFO_HASH));
+    assert!(is_widget_hidden(
+        &host,
+        LEGACY_CONNECT_INFO_HASH,
+        "ConfirmBtn"
+    ));
+    assert!(!is_widget_hidden(
+        &host,
+        LEGACY_CONNECT_INFO_HASH,
+        "CancelBtn"
+    ));
+    assert_eq!(visible_bg_sections(&host), vec!["Login5"]);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while is_widget_hidden(&host, LEGACY_CONNECT_INFO_HASH, "ConfirmBtn") {
+        now_ms = now_ms.saturating_add(16);
+        host.tick(now_ms);
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for AuthFailed ConfirmBtn"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(is_widget_hidden(
+        &host,
+        LEGACY_CONNECT_INFO_HASH,
+        "CancelBtn"
+    ));
+    assert_eq!(visible_bg_sections(&host), vec!["Login5"]);
+    assert!(!visible_bg_sections(&host).contains(&"Init"));
+    let auth_fail_texts = draw_texts(&host, now_ms, &metrics);
+    assert!(
+        auth_fail_texts
+            .iter()
+            .any(|t| t == "Lỗi nhập tài khoản hoặc mật mã!"),
+        "expected InfoString[5] in draw_list, got: {auth_fail_texts:?}"
+    );
+
+    let dismiss_auth_res = click_widget(
+        &mut host,
+        LEGACY_CONNECT_INFO_HASH,
+        "ConfirmBtn",
+        &mut now_ms,
+        &metrics,
+    );
+    assert_connect_info_scripts_stripped(&dismiss_auth_res);
+    assert!(!has_screen(&host, LEGACY_CONNECT_INFO_HASH));
+    assert!(!is_root_hidden(&host, LEGACY_LOGIN_HASH));
+
+    // 3. CancelBtn during ConnectingAccount disconnects Bishop and returns to KUiLogin.
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Password",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "secret123", &mut now_ms, &metrics);
+    click_widget(&mut host, LEGACY_LOGIN_HASH, "Login", &mut now_ms, &metrics);
+    assert!(has_screen(&host, LEGACY_CONNECT_INFO_HASH));
+    assert!(!is_widget_hidden(
+        &host,
+        LEGACY_CONNECT_INFO_HASH,
+        "CancelBtn"
+    ));
+    assert_eq!(visible_bg_sections(&host), vec!["Login5"]);
+    let connecting_texts = draw_texts(&host, now_ms, &metrics);
+    assert!(
+        connecting_texts
+            .iter()
+            .any(|t| t == "Đang liên kết server!..."),
+        "expected InfoString[1] while connecting, got: {connecting_texts:?}"
+    );
+
+    stall_req_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("stalling bishop received login request");
+
+    let cancel_res = click_widget(
+        &mut host,
+        LEGACY_CONNECT_INFO_HASH,
+        "CancelBtn",
+        &mut now_ms,
+        &metrics,
+    );
+    assert_connect_info_scripts_stripped(&cancel_res);
+    assert_eq!(cancel_res.closed, Some(LEGACY_CONNECT_INFO_HASH));
+    assert!(!has_screen(&host, LEGACY_CONNECT_INFO_HASH));
+    assert!(has_screen(&host, LEGACY_LOGIN_HASH));
+    assert!(!is_root_hidden(&host, LEGACY_LOGIN_HASH));
+    assert_eq!(visible_bg_sections(&host), vec!["Login5"]);
+
+    stall_eof_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("CancelBtn must disconnect Bishop socket");
+}
+
+#[test]
+fn enter_game_without_world_bootstrap_shows_error_confirm_and_restores_role_select() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("skipping: legacy client data dir not found at {REAL_CLIENT_DIR}");
+        return;
+    };
+    let source = open_legacy_sprite_source(&data_dir)
+        .expect("open_legacy_sprite_source")
+        .expect("legacy PAKs present");
+    let fonts = startup_fonts().expect("startup_fonts");
+    let metrics = FontMetrics::new(&fonts);
+
+    let rt = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let (bishop_addr, release_enter_tx) = spawn_enter_world_bishop(&rt, vec!["ThanhLong"]);
+    let realms = vec![RealmEntry {
+        id: "r1".to_string(),
+        name: "TestRealm 1".to_string(),
+        addr: bishop_addr,
+    }];
+
+    // Intentionally omit `set_world_bootstrap` so EnterGameInfo hits `world_bootstrap == None`.
+    let mut host = ScreenHost::with_login_and_paks((800, 600), realms, None, source)
+        .expect("with_login_and_paks");
+    let mut now_ms = 100u32;
+
+    click_widget(
+        &mut host,
+        LEGACY_REALM_SELECT_HASH,
+        "Login",
+        &mut now_ms,
+        &metrics,
+    );
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Account",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "tester", &mut now_ms, &metrics);
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Password",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "secret123", &mut now_ms, &metrics);
+    click_widget(&mut host, LEGACY_LOGIN_HASH, "Login", &mut now_ms, &metrics);
+
+    let role_deadline = Instant::now() + Duration::from_secs(5);
+    while !has_screen(&host, LEGACY_ROLE_SELECT_HASH) {
+        now_ms = now_ms.saturating_add(16);
+        host.tick(now_ms);
+        assert!(
+            Instant::now() < role_deadline,
+            "timed out waiting for KUiSelPlayer"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!has_screen(&host, LEGACY_CONNECT_INFO_HASH));
+    assert_eq!(visible_bg_sections(&host), vec!["Login3"]);
+
+    // Click Ok on KUiSelPlayer -> EnteringWorld (InfoString[11], NO buttons, LoginBg = Login3).
+    click_widget(
+        &mut host,
+        LEGACY_ROLE_SELECT_HASH,
+        "Player0",
+        &mut now_ms,
+        &metrics,
+    );
+    let enter_res = click_widget(
+        &mut host,
+        LEGACY_ROLE_SELECT_HASH,
+        "Ok",
+        &mut now_ms,
+        &metrics,
+    );
+    assert_eq!(enter_res.opened, Some(LEGACY_CONNECT_INFO_HASH));
+    assert!(has_screen(&host, LEGACY_CONNECT_INFO_HASH));
+    assert!(is_root_hidden(&host, LEGACY_ROLE_SELECT_HASH));
+    assert!(is_widget_hidden(
+        &host,
+        LEGACY_CONNECT_INFO_HASH,
+        "ConfirmBtn"
+    ));
+    assert!(is_widget_hidden(
+        &host,
+        LEGACY_CONNECT_INFO_HASH,
+        "CancelBtn"
+    ));
+    assert_eq!(visible_bg_sections(&host), vec!["Login3"]);
+    assert!(!visible_bg_sections(&host).contains(&"Init"));
+    let entering_texts = draw_texts(&host, now_ms, &metrics);
+    assert!(
+        entering_texts
+            .iter()
+            .any(|t| t == "Đang đăng nhập vào trò chơi..."),
+        "expected InfoString[11] while entering world, got: {entering_texts:?}"
+    );
+
+    // Release EnterGameInfo from Bishop -> with world_bootstrap == None, modal MUST transition
+    // to Error { return_to: RoleSelect } with ConfirmBtn visible (no softlock).
+    release_enter_tx
+        .send(())
+        .expect("release EnterGameInfo response");
+    let err_deadline = Instant::now() + Duration::from_secs(5);
+    while is_widget_hidden(&host, LEGACY_CONNECT_INFO_HASH, "ConfirmBtn") {
+        now_ms = now_ms.saturating_add(16);
+        host.tick(now_ms);
+        assert!(
+            Instant::now() < err_deadline,
+            "softlock: ConfirmBtn never appeared after EnterGameInfo with world_bootstrap == None"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(is_widget_hidden(
+        &host,
+        LEGACY_CONNECT_INFO_HASH,
+        "CancelBtn"
+    ));
+    assert_eq!(visible_bg_sections(&host), vec!["Login3"]);
+    assert!(!visible_bg_sections(&host).contains(&"Init"));
+
+    // Clicking ConfirmBtn closes modal and restores KUiSelPlayer cleanly.
+    let confirm_res = click_widget(
+        &mut host,
+        LEGACY_CONNECT_INFO_HASH,
+        "ConfirmBtn",
+        &mut now_ms,
+        &metrics,
+    );
+    assert_connect_info_scripts_stripped(&confirm_res);
+    assert_eq!(confirm_res.closed, Some(LEGACY_CONNECT_INFO_HASH));
+    assert!(!has_screen(&host, LEGACY_CONNECT_INFO_HASH));
+    assert!(has_screen(&host, LEGACY_ROLE_SELECT_HASH));
+    assert!(!is_root_hidden(&host, LEGACY_ROLE_SELECT_HASH));
+    assert_eq!(visible_bg_sections(&host), vec!["Login3"]);
+
+    host.disconnect_active_sessions();
+}
+
+#[test]
+fn enter_submit_blurs_hidden_login_edit_so_input_cannot_bleed_behind_connect_info() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("skipping: legacy client data dir not found at {REAL_CLIENT_DIR}");
+        return;
+    };
+    let source = open_legacy_sprite_source(&data_dir)
+        .expect("open_legacy_sprite_source")
+        .expect("legacy PAKs present");
+    let fonts = startup_fonts().expect("startup_fonts");
+    let metrics = FontMetrics::new(&fonts);
+
+    let rt = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let (bishop_addr, stall_req_rx, _stall_eof_rx) =
+        spawn_reject_then_stall_bishop(&rt, BISHOP_LOGIN_ERR_ACCOUNT_STATE);
+    let realms = vec![RealmEntry {
+        id: "r1".to_string(),
+        name: "TestRealm 1".to_string(),
+        addr: bishop_addr,
+    }];
+
+    let mut host = ScreenHost::with_login_and_paks((800, 600), realms, None, source)
+        .expect("with_login_and_paks");
+    let mut now_ms = 100u32;
+
+    click_widget(
+        &mut host,
+        LEGACY_REALM_SELECT_HASH,
+        "Login",
+        &mut now_ms,
+        &metrics,
+    );
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Account",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "tester", &mut now_ms, &metrics);
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Password",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "secret123", &mut now_ms, &metrics);
+    assert!(host.shell().has_focused_edit());
+
+    let submit_res = press_enter(&mut host, &mut now_ms, &metrics);
+    assert_eq!(submit_res.opened, Some(LEGACY_CONNECT_INFO_HASH));
+    assert!(has_screen(&host, LEGACY_CONNECT_INFO_HASH));
+    assert!(is_root_hidden(&host, LEGACY_LOGIN_HASH));
+    assert!(
+        !host.shell().has_focused_edit(),
+        "hidden KUiLogin edit must lose focus when KUiConnectInfo opens"
+    );
+
+    // Keystrokes and Enter while ConnectingAccount is open must not mutate hidden Password or re-submit.
+    type_ascii(&mut host, "secret123", &mut now_ms, &metrics);
+    let _ = press_enter(&mut host, &mut now_ms, &metrics);
+    assert_eq!(edit_text_on(&host, LEGACY_LOGIN_HASH, "Password"), "");
+    assert_eq!(edit_text_on(&host, LEGACY_LOGIN_HASH, "Account"), "tester");
+    assert!(is_widget_hidden(
+        &host,
+        LEGACY_CONNECT_INFO_HASH,
+        "ConfirmBtn"
+    ));
+    assert!(!is_widget_hidden(
+        &host,
+        LEGACY_CONNECT_INFO_HASH,
+        "CancelBtn"
+    ));
+
+    // Wait for AuthFailed (InfoString[5] + ConfirmBtn).
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while is_widget_hidden(&host, LEGACY_CONNECT_INFO_HASH, "ConfirmBtn") {
+        now_ms = now_ms.saturating_add(16);
+        host.tick(now_ms);
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for AuthFailed ConfirmBtn"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // Typing and pressing Enter while Error modal is open must not overwrite InfoString[5] or re-submit.
+    type_ascii(&mut host, "secret123", &mut now_ms, &metrics);
+    let _ = press_enter(&mut host, &mut now_ms, &metrics);
+    assert_eq!(edit_text_on(&host, LEGACY_LOGIN_HASH, "Password"), "");
+    assert!(!is_widget_hidden(
+        &host,
+        LEGACY_CONNECT_INFO_HASH,
+        "ConfirmBtn"
+    ));
+    assert!(is_widget_hidden(
+        &host,
+        LEGACY_CONNECT_INFO_HASH,
+        "CancelBtn"
+    ));
+    let texts = draw_texts(&host, now_ms, &metrics);
+    assert!(
+        texts.iter().any(|t| t == "Lỗi nhập tài khoản hoặc mật mã!"),
+        "expected InfoString[5] to remain intact, got: {texts:?}"
+    );
+    assert!(
+        !texts.iter().any(|t| t == "Xin nhập tài khoản và mật mã!"),
+        "hidden Password Enter must not overwrite InfoString[5] with InfoString[15]: {texts:?}"
+    );
+    assert!(
+        stall_req_rx.try_recv().is_err(),
+        "Enter behind modal must not submit a second Bishop login request"
+    );
+
+    host.disconnect_active_sessions();
+}

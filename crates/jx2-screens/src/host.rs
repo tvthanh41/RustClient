@@ -18,16 +18,21 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::audio_director::WorldAudioDirector;
-use crate::bishop_session::{BishopEvent, BishopSession, RealmEntry};
+use crate::bishop_session::{auth_error_info_string_id, BishopEvent, BishopSession, RealmEntry};
+use crate::connect_info::{
+    bind_legacy_connect_info_widgets, ConnectInfoModal, ConnectInfoStage, ConnectReturnTarget,
+    InfoStringTable, LEGACY_CONNECT_INFO_HASH, SCRIPT_CONNECT_INFO_CANCEL,
+    SCRIPT_CONNECT_INFO_CONFIRM,
+};
 use crate::equip_shop_panel;
 use crate::game_transport::{GameServerTransport, GameTransportEvent};
 use crate::login::{
     bind_legacy_login_bg_widgets, bind_legacy_login_widgets, bind_legacy_realm_select_widgets,
     is_login_hash, is_realm_select_hash, login_layout, select_legacy_login_bg, LoginScreen,
-    LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH, LOGIN_SCREEN_HASH,
-    SCRIPT_LOGIN_CANCEL, SCRIPT_LOGIN_SUBMIT, SCRIPT_OPEN_REALM_SELECT, SCRIPT_REALM_CANCEL,
-    SCRIPT_REALM_CONFIRM, SCRIPT_REALM_NEXT, SCRIPT_REALM_PREV, SCRIPT_TOGGLE_MINI_KEYBOARD,
-    SCRIPT_TOGGLE_REMEMBER,
+    SubmitAttempt, LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH,
+    LOGIN_SCREEN_HASH, SCRIPT_LOGIN_CANCEL, SCRIPT_LOGIN_SUBMIT, SCRIPT_OPEN_REALM_SELECT,
+    SCRIPT_REALM_CANCEL, SCRIPT_REALM_CONFIRM, SCRIPT_REALM_NEXT, SCRIPT_REALM_PREV,
+    SCRIPT_TOGGLE_MINI_KEYBOARD, SCRIPT_TOGGLE_REMEMBER,
 };
 use crate::npc_dialog_panel;
 use crate::options::{
@@ -838,6 +843,8 @@ struct LoginState {
     screen: LoginScreen,
     role_select: RoleSelectScreen,
     bishop: BishopSession,
+    connect_info: ConnectInfoModal,
+    active_login_bg: String,
     pending_enter_info: Option<BishopEnterGameInfo>,
 }
 
@@ -1186,43 +1193,215 @@ fn bind_legacy_screen_widgets(screen: &mut OpenScreen) {
     bind_legacy_realm_select_widgets(screen);
     bind_legacy_role_select_widgets(screen);
     bind_legacy_create_role_widgets(screen);
+    bind_legacy_connect_info_widgets(screen, &ConnectInfoStage::Hidden);
     bind_legacy_system_menu_widgets(screen);
     bind_legacy_options_widgets(screen);
 }
 
-fn sync_login_background(shell: &mut DawnUiShell) {
-    let has_create_role = shell.screens().iter().any(|s| is_create_role_hash(s.hash));
+fn has_legacy_connect_info(shell: &DawnUiShell) -> bool {
+    shell.loader().by_hash(LEGACY_CONNECT_INFO_HASH).is_some()
+}
 
-    let active_bg = shell
+fn open_connect_info(shell: &mut DawnUiShell, login: &mut LoginState) -> Option<u32> {
+    if !shell.open_full(LEGACY_CONNECT_INFO_HASH, true, false) {
+        return None;
+    }
+    for screen in shell.screens_mut() {
+        if screen.hash == LEGACY_CONNECT_INFO_HASH {
+            bind_legacy_connect_info_widgets(screen, login.connect_info.stage());
+        } else {
+            let _ = screen.blur_edit();
+        }
+    }
+    sync_login_background(shell, Some(&mut login.active_login_bg));
+    Some(LEGACY_CONNECT_INFO_HASH)
+}
+
+fn open_connect_info_progress(
+    shell: &mut DawnUiShell,
+    login: &mut LoginState,
+    stage: ConnectInfoStage,
+) -> Option<u32> {
+    if !has_legacy_connect_info(shell) {
+        return None;
+    }
+    login.connect_info.show_progress(stage);
+    open_connect_info(shell, login)
+}
+
+fn open_connect_info_error(
+    shell: &mut DawnUiShell,
+    login: &mut LoginState,
+    message: impl Into<String>,
+    return_to: ConnectReturnTarget,
+) -> Option<u32> {
+    if !has_legacy_connect_info(shell) {
+        return None;
+    }
+    login.connect_info.show_error(message, return_to);
+    open_connect_info(shell, login)
+}
+
+fn close_connect_info(shell: &mut DawnUiShell, login: &mut LoginState) -> Option<u32> {
+    login.connect_info.hide();
+    shell
         .screens()
         .iter()
-        .rev()
-        .filter(|s| s.hash != LEGACY_LOGIN_BG_HASH)
-        .find_map(|s| {
-            let from_prop = s
-                .tree
-                .root()
-                .and_then(|id| s.tree.widget(id))
-                .and_then(|w| w.props.get_text("LoginBg"))
-                .filter(|v| !v.trim().is_empty())
-                .map(|v| v.to_string());
-            from_prop.or_else(|| match s.hash {
-                LEGACY_CREATE_ROLE_HASH => Some("Login4".to_string()),
-                LEGACY_ROLE_SELECT_HASH => Some("Login3".to_string()),
-                LEGACY_REALM_SELECT_HASH => Some("Login2".to_string()),
-                LEGACY_LOGIN_HASH => Some("Login5".to_string()),
-                _ => None,
+        .find(|s| s.hash == LEGACY_CONNECT_INFO_HASH)
+        .map(|s| s.id)
+        .and_then(|id| shell.close(id))
+}
+
+fn restore_connect_return_target(
+    shell: &mut DawnUiShell,
+    login: &mut LoginState,
+    target: ConnectReturnTarget,
+) -> Option<u32> {
+    let mut opened = None;
+    match target {
+        ConnectReturnTarget::Login => {
+            let login_hash = if shell.loader().by_hash(LEGACY_LOGIN_HASH).is_some() {
+                LEGACY_LOGIN_HASH
+            } else {
+                LOGIN_SCREEN_HASH
+            };
+            if !shell.screens().iter().any(|s| is_login_hash(s.hash))
+                && shell.open_full(login_hash, false, false)
+            {
+                opened = Some(login_hash);
+                if let Some(screen) = shell
+                    .screens_mut()
+                    .iter_mut()
+                    .find(|s| s.hash == login_hash)
+                {
+                    bind_legacy_screen_widgets(screen);
+                }
+            }
+            if let Some(screen) = shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| is_login_hash(s.hash))
+            {
+                login.screen.sync_widgets(screen);
+            }
+        }
+        ConnectReturnTarget::RoleSelect => {
+            for hash in [CREATE_ROLE_HASH, LEGACY_CREATE_ROLE_HASH] {
+                if let Some(id) = shell
+                    .screens()
+                    .iter()
+                    .find(|s| s.hash == hash)
+                    .map(|s| s.id)
+                {
+                    let _ = shell.close(id);
+                }
+            }
+            let role_hash = if shell.loader().by_hash(LEGACY_ROLE_SELECT_HASH).is_some() {
+                LEGACY_ROLE_SELECT_HASH
+            } else {
+                ROLE_SELECT_HASH
+            };
+            if !shell.screens().iter().any(|s| is_role_select_hash(s.hash))
+                && shell.open_full(role_hash, false, false)
+            {
+                opened = Some(role_hash);
+                if let Some(screen) = shell.screens_mut().iter_mut().find(|s| s.hash == role_hash) {
+                    bind_legacy_screen_widgets(screen);
+                }
+            }
+            if let Some(screen) = shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| is_role_select_hash(s.hash))
+            {
+                login.role_select.sync_widgets(screen);
+            }
+        }
+    }
+    sync_login_background(shell, Some(&mut login.active_login_bg));
+    opened
+}
+
+fn sync_login_background(shell: &mut DawnUiShell, active_login_bg: Option<&mut String>) {
+    let has_create_role = shell.screens().iter().any(|s| is_create_role_hash(s.hash));
+    let has_connect_info = shell
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_CONNECT_INFO_HASH);
+
+    for screen in shell.screens_mut() {
+        if is_role_select_hash(screen.hash) {
+            let hide = has_create_role || has_connect_info;
+            if let Some(root) = screen.tree.widget_mut(screen.root) {
+                root.flags.set(WidgetFlags::HIDDEN, hide);
+            }
+            if hide {
+                let _ = screen.blur_edit();
+            }
+        } else if is_login_hash(screen.hash) || is_create_role_hash(screen.hash) {
+            if let Some(root) = screen.tree.widget_mut(screen.root) {
+                root.flags.set(WidgetFlags::HIDDEN, has_connect_info);
+            }
+            if has_connect_info {
+                let _ = screen.blur_edit();
+            }
+        }
+    }
+
+    let detected_bg = if has_connect_info {
+        None
+    } else {
+        shell
+            .screens()
+            .iter()
+            .rev()
+            .filter(|s| s.hash != LEGACY_LOGIN_BG_HASH && s.hash != LEGACY_CONNECT_INFO_HASH)
+            .find_map(|s| {
+                let root = s.tree.root().and_then(|id| s.tree.widget(id));
+                if root.is_some_and(|w| w.flags.contains(WidgetFlags::HIDDEN)) {
+                    return None;
+                }
+                let from_prop = root
+                    .and_then(|w| w.props.get_text("LoginBg"))
+                    .filter(|v| !v.trim().is_empty())
+                    .map(|v| v.to_string());
+                from_prop.or_else(|| match s.hash {
+                    LEGACY_CREATE_ROLE_HASH => Some("Login4".to_string()),
+                    LEGACY_ROLE_SELECT_HASH => Some("Login3".to_string()),
+                    LEGACY_REALM_SELECT_HASH => Some("Login2".to_string()),
+                    LEGACY_LOGIN_HASH => Some("Login5".to_string()),
+                    _ => None,
+                })
             })
-        })
-        .unwrap_or_else(|| "Init".to_string());
+    };
+
+    // Preserve the last non-connect-info LoginBg while KUiConnectInfo is open so
+    // KUiLoginBackGround never falls back to the 800x400 `[Init]` section.
+    // See `docs/evidence/login-server-select-and-connect-info.md` §2.
+    let active_bg = match (detected_bg, active_login_bg) {
+        (Some(bg), Some(saved)) => {
+            *saved = bg.clone();
+            bg
+        }
+        (Some(bg), None) => bg,
+        (None, Some(saved)) => {
+            if saved.is_empty() || saved.eq_ignore_ascii_case("Init") {
+                *saved = "Login5".to_string();
+            }
+            saved.clone()
+        }
+        (None, None) => {
+            if has_connect_info {
+                "Login5".to_string()
+            } else {
+                "Init".to_string()
+            }
+        }
+    };
 
     for screen in shell.screens_mut() {
         if screen.hash == LEGACY_LOGIN_BG_HASH {
             select_legacy_login_bg(screen, &active_bg);
-        } else if is_role_select_hash(screen.hash) {
-            if let Some(root) = screen.tree.widget_mut(screen.root) {
-                root.flags.set(WidgetFlags::HIDDEN, has_create_role);
-            }
         }
     }
 }
@@ -1233,6 +1412,7 @@ fn return_to_login_on_disconnect(
     audio: Option<&mut WorldAudioDirector>,
     message: &str,
 ) {
+    let _ = close_connect_info(shell, login);
     login.role_select.on_enter_failed("");
     login.role_select.on_create_failed("");
     login.role_select.set_roles(Vec::new());
@@ -1272,18 +1452,19 @@ fn return_to_login_on_disconnect(
         bind_legacy_screen_widgets(screen);
         login.screen.sync_widgets(screen);
     }
-    sync_login_background(shell);
+    sync_login_background(shell, Some(&mut login.active_login_bg));
     if let Some(audio) = audio {
         audio.enter_title_screen();
     }
 }
 
-const LEGACY_LOGIN_SHELL_HASHES: [u32; 7] = [
+const LEGACY_LOGIN_SHELL_HASHES: [u32; 8] = [
     LEGACY_LOGIN_BG_HASH,
     LEGACY_LOGIN_HASH,
     LEGACY_REALM_SELECT_HASH,
     LEGACY_ROLE_SELECT_HASH,
     LEGACY_CREATE_ROLE_HASH,
+    LEGACY_CONNECT_INFO_HASH,
     LEGACY_SYSTEM_MENU_HASH,
     LEGACY_OPTIONS_HASH,
 ];
@@ -1312,7 +1493,7 @@ fn build_login_shell(
                         login_screen.sync_realm_select_widgets(screen);
                     }
                 }
-                sync_login_background(&mut shell);
+                sync_login_background(&mut shell, None);
                 return Ok(shell);
             }
             Err(err) if !allow_synthetic_fallback => return Err(err),
@@ -1339,7 +1520,7 @@ fn build_login_shell(
     {
         login_screen.sync_widgets(screen);
     }
-    sync_login_background(&mut shell);
+    sync_login_background(&mut shell, None);
     Ok(shell)
 }
 
@@ -1423,6 +1604,8 @@ impl ScreenHost {
             screen: login_screen,
             role_select: RoleSelectScreen::new(),
             bishop,
+            connect_info: ConnectInfoModal::default(),
+            active_login_bg: "Login5".to_string(),
             pending_enter_info: None,
         });
         Ok(host)
@@ -1438,14 +1621,21 @@ impl ScreenHost {
         let login_screen = LoginScreen::new(realms, config_path);
         let shell = build_login_shell((w as i32, h as i32), Some(&source), &login_screen, false)?;
         let bishop = BishopSession::new()?;
+        let info_strings = InfoStringTable::from_archives(source.borrow().archives());
         let mut host = Self::new(viewport, shell);
         host.pak_source = Some(source);
         host.login = Some(LoginState {
             screen: login_screen,
             role_select: RoleSelectScreen::new(),
             bishop,
+            connect_info: ConnectInfoModal::new(info_strings),
+            active_login_bg: "Login5".to_string(),
             pending_enter_info: None,
         });
+        sync_login_background(
+            &mut host.shell,
+            host.login.as_mut().map(|l| &mut l.active_login_bg),
+        );
         Ok(host)
     }
 
@@ -1566,6 +1756,7 @@ impl ScreenHost {
         let viewport = self.shell.viewport();
         let pak_source = self.pak_source.as_ref();
         if let Some(login) = self.login.as_mut() {
+            login.connect_info.hide();
             login.role_select.on_enter_failed("");
             login.role_select.on_create_failed("");
             login.role_select.set_roles(Vec::new());
@@ -1577,7 +1768,7 @@ impl ScreenHost {
                     self.shell.set_sfx_sink(audio.ui_sfx_sink());
                 }
             }
-            sync_login_background(&mut self.shell);
+            sync_login_background(&mut self.shell, Some(&mut login.active_login_bg));
         }
         if let Some(audio) = self.audio.as_mut() {
             audio.enter_title_screen();
@@ -1596,6 +1787,7 @@ impl ScreenHost {
         {
             return (None, None);
         }
+        let _ = close_connect_info(&mut self.shell, login);
         let closed = self
             .shell
             .screens()
@@ -1625,7 +1817,7 @@ impl ScreenHost {
             bind_legacy_screen_widgets(screen);
             login.screen.sync_realm_select_widgets(screen);
         }
-        sync_login_background(&mut self.shell);
+        sync_login_background(&mut self.shell, Some(&mut login.active_login_bg));
         (closed, opened)
     }
 
@@ -2746,6 +2938,8 @@ impl ScreenHost {
                 let mut role_scroll: isize = 0;
                 let mut role_body: Option<usize> = None;
                 let mut role_select_cancel = false;
+                let mut connect_info_confirm = false;
+                let mut connect_info_cancel = false;
                 for action in &result.actions {
                     match action {
                         UiAction::RunScript(s) if s == SCRIPT_REALM_PREV => realm_delta -= 1,
@@ -2791,6 +2985,12 @@ impl ScreenHost {
                         UiAction::RunScript(s) if s == SCRIPT_ROLE_BODY_1 => role_body = Some(1),
                         UiAction::RunScript(s) if s == SCRIPT_ROLE_BODY_2 => role_body = Some(2),
                         UiAction::RunScript(s) if s == SCRIPT_ROLE_BODY_3 => role_body = Some(3),
+                        UiAction::RunScript(s) if s == SCRIPT_CONNECT_INFO_CONFIRM => {
+                            connect_info_confirm = true;
+                        }
+                        UiAction::RunScript(s) if s == SCRIPT_CONNECT_INFO_CANCEL => {
+                            connect_info_cancel = true;
+                        }
                         UiAction::TextCommitted { widget, .. }
                             if is_enter && Some(*widget) == password_id =>
                         {
@@ -2832,6 +3032,8 @@ impl ScreenHost {
                             | SCRIPT_ROLE_BODY_1
                             | SCRIPT_ROLE_BODY_2
                             | SCRIPT_ROLE_BODY_3
+                            | SCRIPT_CONNECT_INFO_CONFIRM
+                            | SCRIPT_CONNECT_INFO_CANCEL
                     )
                 };
                 result.actions.retain(|action| match action {
@@ -2843,7 +3045,7 @@ impl ScreenHost {
                 });
                 result.scripts.retain(|s| !is_login_or_role_script(s));
                 if result.closed.is_some_and(is_create_role_hash) {
-                    sync_login_background(&mut self.shell);
+                    sync_login_background(&mut self.shell, Some(&mut login.active_login_bg));
                 }
 
                 if matches!(
@@ -2941,7 +3143,7 @@ impl ScreenHost {
                         bind_legacy_screen_widgets(screen);
                         login.screen.sync_widgets(screen);
                     }
-                    sync_login_background(&mut self.shell);
+                    sync_login_background(&mut self.shell, Some(&mut login.active_login_bg));
                     result.consumed = true;
                     result.redraw = true;
                 }
@@ -2953,18 +3155,82 @@ impl ScreenHost {
                 }
 
                 if submit {
-                    let prepared = self
+                    let attempt = self
                         .shell
                         .screens_mut()
                         .iter_mut()
                         .find(|s| is_login_hash(s.hash))
-                        .and_then(|screen| {
-                            let prep = login.screen.try_prepare_submit(screen);
+                        .map(|screen| {
+                            let attempt = login.screen.try_submit_attempt(screen);
                             login.screen.sync_widgets(screen);
-                            prep
-                        });
-                    if let Some((realm, account, password)) = prepared {
-                        login.bishop.submit_login(realm.addr, account, password);
+                            attempt
+                        })
+                        .unwrap_or(SubmitAttempt::Ignored);
+                    match attempt {
+                        SubmitAttempt::Ready(realm, account, password) => {
+                            login.bishop.submit_login(realm.addr, account, password);
+                            if let Some(opened) = open_connect_info_progress(
+                                &mut self.shell,
+                                login,
+                                ConnectInfoStage::ConnectingAccount,
+                            ) {
+                                result.opened = Some(opened);
+                            }
+                        }
+                        SubmitAttempt::EmptyCredentials => {
+                            let msg = login.connect_info.strings().get(15).to_string();
+                            if let Some(opened) = open_connect_info_error(
+                                &mut self.shell,
+                                login,
+                                msg,
+                                ConnectReturnTarget::Login,
+                            ) {
+                                result.opened = Some(opened);
+                            }
+                        }
+                        SubmitAttempt::Ignored => {}
+                    }
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+
+                if connect_info_cancel {
+                    let return_to_role_select =
+                        matches!(login.connect_info.stage(), ConnectInfoStage::CreatingRole);
+                    login.bishop.disconnect();
+                    login.screen.on_auth_failed("");
+                    if return_to_role_select {
+                        login.role_select.on_create_failed("");
+                    }
+                    if let Some(closed) = close_connect_info(&mut self.shell, login) {
+                        result.closed = Some(closed);
+                    }
+                    let target = if return_to_role_select {
+                        ConnectReturnTarget::RoleSelect
+                    } else {
+                        ConnectReturnTarget::Login
+                    };
+                    if let Some(opened) =
+                        restore_connect_return_target(&mut self.shell, login, target)
+                    {
+                        result.opened = Some(opened);
+                    }
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+
+                if connect_info_confirm {
+                    let target = match login.connect_info.stage() {
+                        ConnectInfoStage::Error { return_to, .. } => *return_to,
+                        _ => ConnectReturnTarget::Login,
+                    };
+                    if let Some(closed) = close_connect_info(&mut self.shell, login) {
+                        result.closed = Some(closed);
+                    }
+                    if let Some(opened) =
+                        restore_connect_return_target(&mut self.shell, login, target)
+                    {
+                        result.opened = Some(opened);
                     }
                     result.consumed = true;
                     result.redraw = true;
@@ -3121,7 +3387,7 @@ impl ScreenHost {
                         {
                             login.role_select.sync_widgets(screen);
                         }
-                        sync_login_background(&mut self.shell);
+                        sync_login_background(&mut self.shell, Some(&mut login.active_login_bg));
                         result.opened = Some(create_hash);
                     }
                     result.consumed = true;
@@ -3139,7 +3405,10 @@ impl ScreenHost {
                         {
                             let closed = self.shell.close(create_id);
                             result.closed = closed;
-                            sync_login_background(&mut self.shell);
+                            sync_login_background(
+                                &mut self.shell,
+                                Some(&mut login.active_login_bg),
+                            );
                         }
                     }
                     result.consumed = true;
@@ -3161,16 +3430,36 @@ impl ScreenHost {
                         });
                     if let Some(raw_name) = entered_name {
                         if let Ok(valid_name) = login.role_select.try_begin_create(&raw_name) {
-                            if let Err(err) = login.bishop.request_create_role(valid_name) {
-                                if login.bishop.has_live_link() {
-                                    login.role_select.on_create_failed(&err.to_string());
-                                } else {
-                                    return_to_login_on_disconnect(
+                            match login.bishop.request_create_role(valid_name) {
+                                Ok(_) => {
+                                    if let Some(opened) = open_connect_info_progress(
                                         &mut self.shell,
                                         login,
-                                        self.audio.as_mut(),
-                                        &err.to_string(),
-                                    );
+                                        ConnectInfoStage::CreatingRole,
+                                    ) {
+                                        result.opened = Some(opened);
+                                    }
+                                }
+                                Err(err) => {
+                                    if login.bishop.has_live_link() {
+                                        login.role_select.on_create_failed(&err.to_string());
+                                        let msg = login.connect_info.strings().get(7).to_string();
+                                        if let Some(opened) = open_connect_info_error(
+                                            &mut self.shell,
+                                            login,
+                                            msg,
+                                            ConnectReturnTarget::RoleSelect,
+                                        ) {
+                                            result.opened = Some(opened);
+                                        }
+                                    } else {
+                                        return_to_login_on_disconnect(
+                                            &mut self.shell,
+                                            login,
+                                            self.audio.as_mut(),
+                                            &err.to_string(),
+                                        );
+                                    }
                                 }
                             }
                         }
@@ -3197,16 +3486,36 @@ impl ScreenHost {
 
                 if role_enter {
                     if let Some(name) = login.role_select.try_begin_enter() {
-                        if let Err(err) = login.bishop.request_enter_game(name) {
-                            if login.bishop.has_live_link() {
-                                login.role_select.on_enter_failed(&err.to_string());
-                            } else {
-                                return_to_login_on_disconnect(
+                        match login.bishop.request_enter_game(name) {
+                            Ok(_) => {
+                                if let Some(opened) = open_connect_info_progress(
                                     &mut self.shell,
                                     login,
-                                    self.audio.as_mut(),
-                                    &err.to_string(),
-                                );
+                                    ConnectInfoStage::EnteringWorld,
+                                ) {
+                                    result.opened = Some(opened);
+                                }
+                            }
+                            Err(err) => {
+                                if login.bishop.has_live_link() {
+                                    login.role_select.on_enter_failed(&err.to_string());
+                                    let msg = login.connect_info.strings().get(2).to_string();
+                                    if let Some(opened) = open_connect_info_error(
+                                        &mut self.shell,
+                                        login,
+                                        msg,
+                                        ConnectReturnTarget::RoleSelect,
+                                    ) {
+                                        result.opened = Some(opened);
+                                    }
+                                } else {
+                                    return_to_login_on_disconnect(
+                                        &mut self.shell,
+                                        login,
+                                        self.audio.as_mut(),
+                                        &err.to_string(),
+                                    );
+                                }
                             }
                         }
                     }
@@ -5788,7 +6097,10 @@ impl ScreenHost {
             .closed
             .is_some_and(|h| is_create_role_hash(h) || is_realm_select_hash(h))
         {
-            sync_login_background(&mut self.shell);
+            sync_login_background(
+                &mut self.shell,
+                self.login.as_mut().map(|l| &mut l.active_login_bg),
+            );
         }
 
         if let Some(opt_screen) = self
@@ -7327,14 +7639,32 @@ impl ScreenHost {
             if !events.is_empty() {
                 for event in events {
                     match event {
-                        BishopEvent::AuthFailed { message, .. } => {
+                        BishopEvent::AuthFailed {
+                            message,
+                            result_code,
+                            ..
+                        } => {
                             login.screen.on_auth_failed(&message);
+                            let info_id = auth_error_info_string_id(result_code);
+                            let modal_msg = login.connect_info.strings().get(info_id).to_string();
+                            let _ = open_connect_info_error(
+                                &mut self.shell,
+                                login,
+                                modal_msg,
+                                ConnectReturnTarget::Login,
+                            );
                         }
                         BishopEvent::AuthVerified { .. } => {
                             login.screen.on_auth_verified();
+                            let _ = open_connect_info_progress(
+                                &mut self.shell,
+                                login,
+                                ConnectInfoStage::FetchingRoles,
+                            );
                         }
                         BishopEvent::RoleList { roles, .. } => {
                             login.role_select.set_roles(roles);
+                            let _ = close_connect_info(&mut self.shell, login);
                             for hash in [
                                 LOGIN_SCREEN_HASH,
                                 LEGACY_LOGIN_HASH,
@@ -7376,10 +7706,14 @@ impl ScreenHost {
                                     bind_legacy_screen_widgets(screen);
                                 }
                             }
-                            sync_login_background(&mut self.shell);
+                            sync_login_background(
+                                &mut self.shell,
+                                Some(&mut login.active_login_bg),
+                            );
                         }
                         BishopEvent::RoleCreated { name, .. } => {
                             login.role_select.on_role_created(&name);
+                            let _ = close_connect_info(&mut self.shell, login);
                             if let Some(create_id) = self
                                 .shell
                                 .screens()
@@ -7389,11 +7723,21 @@ impl ScreenHost {
                             {
                                 let _ = self.shell.close(create_id);
                             }
-                            sync_login_background(&mut self.shell);
+                            sync_login_background(
+                                &mut self.shell,
+                                Some(&mut login.active_login_bg),
+                            );
                         }
                         BishopEvent::RoleCreateFailed { message, .. } => {
                             if login.bishop.has_live_link() {
                                 login.role_select.on_create_failed(&message);
+                                let modal_msg = login.connect_info.strings().get(7).to_string();
+                                let _ = open_connect_info_error(
+                                    &mut self.shell,
+                                    login,
+                                    modal_msg,
+                                    ConnectReturnTarget::RoleSelect,
+                                );
                             } else {
                                 return_to_login_on_disconnect(
                                     &mut self.shell,
@@ -7409,15 +7753,36 @@ impl ScreenHost {
                                 login
                                     .role_select
                                     .on_enter_failed("WORLD DATA NOT CONFIGURED");
+                                let modal_msg = login.connect_info.strings().get(2).to_string();
+                                let _ = open_connect_info_error(
+                                    &mut self.shell,
+                                    login,
+                                    modal_msg,
+                                    ConnectReturnTarget::RoleSelect,
+                                );
                             } else if let Err(err) =
                                 self.game_transport.connect(login.bishop.runtime(), &info)
                             {
                                 login.role_select.on_enter_failed(&err.to_string());
+                                let modal_msg = login.connect_info.strings().get(2).to_string();
+                                let _ = open_connect_info_error(
+                                    &mut self.shell,
+                                    login,
+                                    modal_msg,
+                                    ConnectReturnTarget::RoleSelect,
+                                );
                             }
                         }
                         BishopEvent::EnterGameFailed { message, .. } => {
                             if login.bishop.has_live_link() {
                                 login.role_select.on_enter_failed(&message);
+                                let modal_msg = login.connect_info.strings().get(4).to_string();
+                                let _ = open_connect_info_error(
+                                    &mut self.shell,
+                                    login,
+                                    modal_msg,
+                                    ConnectReturnTarget::RoleSelect,
+                                );
                             } else {
                                 return_to_login_on_disconnect(
                                     &mut self.shell,
@@ -7461,6 +7826,13 @@ impl ScreenHost {
                 GameTransportEvent::Failed { message, .. } => {
                     if let Some(login) = self.login.as_mut() {
                         login.role_select.on_enter_failed(&message);
+                        let modal_msg = login.connect_info.strings().get(2).to_string();
+                        let _ = open_connect_info_error(
+                            &mut self.shell,
+                            login,
+                            modal_msg,
+                            ConnectReturnTarget::RoleSelect,
+                        );
                         if let Some(screen) = self
                             .shell
                             .screens_mut()
@@ -7482,6 +7854,13 @@ impl ScreenHost {
                             login
                                 .role_select
                                 .on_enter_failed("WORLD DATA NOT CONFIGURED");
+                            let modal_msg = login.connect_info.strings().get(2).to_string();
+                            let _ = open_connect_info_error(
+                                &mut self.shell,
+                                login,
+                                modal_msg,
+                                ConnectReturnTarget::RoleSelect,
+                            );
                             if let Some(screen) = self
                                 .shell
                                 .screens_mut()
@@ -7509,6 +7888,13 @@ impl ScreenHost {
                             login
                                 .role_select
                                 .on_enter_failed(&format!("WORLD INIT FAILED: {err}"));
+                            let modal_msg = login.connect_info.strings().get(4).to_string();
+                            let _ = open_connect_info_error(
+                                &mut self.shell,
+                                login,
+                                modal_msg,
+                                ConnectReturnTarget::RoleSelect,
+                            );
                             if let Some(screen) = self
                                 .shell
                                 .screens_mut()
@@ -7565,6 +7951,7 @@ impl ScreenHost {
                         );
                     }
                     if let Some(login) = self.login.as_mut() {
+                        login.connect_info.hide();
                         login.bishop.disconnect();
                     }
                 }
@@ -8292,6 +8679,10 @@ impl ScreenHost {
         } else if is_realm_select_hash(screen.hash) {
             if let Some(login) = &self.login {
                 login.screen.draw_realm_select_overlay(screen, part);
+            }
+        } else if screen.hash == LEGACY_CONNECT_INFO_HASH {
+            if let Some(login) = &self.login {
+                login.connect_info.draw_overlay(screen, part);
             }
         } else if is_options_hash(screen.hash) {
             self.options.draw_overlay(screen, part, viewport);

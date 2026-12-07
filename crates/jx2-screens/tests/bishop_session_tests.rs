@@ -151,14 +151,16 @@ fn bishop_session_handles_rejection_stale_attempts_and_success() {
 
     let mut session = BishopSession::new().expect("create BishopSession");
 
-    // 1. Rejected login (0x50003) emits AuthFailed with matching attempt_id.
+    // 1. Rejected login (0x50003) emits AuthFailed with matching attempt_id and result_code.
     let attempt_reject = session.submit_login(reject_addr, "alice".into(), "wrong".into());
     match poll_until_event(&mut session, Duration::from_secs(3)) {
         BishopEvent::AuthFailed {
             attempt_id,
             message,
+            result_code,
         } => {
             assert_eq!(attempt_id, attempt_reject);
+            assert_eq!(result_code, Some(BISHOP_LOGIN_ERR_ACCOUNT_STATE));
             assert!(
                 message.contains("50003"),
                 "expected 0x50003 in failure message, got: {message}"
