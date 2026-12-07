@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::audio_director::WorldAudioDirector;
 use crate::bishop_session::{BishopEvent, BishopSession, RealmEntry};
@@ -51,6 +51,7 @@ use crate::script_bridge::{
     classify_open_target, classify_switch_target, init_world_shortcuts, key_event_to_shortcut,
     try_handle_slash_or_auto_command, OpenTarget, SlashCommandOutcome, SwitchTarget,
 };
+use crate::world_map_runtime::WorldMapRuntime;
 use jx2_app::config::WindowMode;
 use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};
 use jx2_app::keycodes::KeyCode;
@@ -96,8 +97,8 @@ use jx2_ui::{
 use jx2_vfs::{PakArchive, Vfs};
 use jx2_world::{
     build_overhead_with_offset, NpcDoing, NpcKind, NpcQuestMarker, OverheadDisplayOptions,
-    RelationContext, RelationOutcome, RelationRaw, SkillTable, WorldSimulation,
-    COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES,
+    OverheadOverlayDescriptor, RelationContext, RelationOutcome, RelationRaw, RenderFrame,
+    SkillTable, WorldSimulation, COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES,
 };
 
 pub const QUEST_MARKER_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 5);
@@ -337,6 +338,10 @@ struct WorldItems {
     protect_ui: item_protection::F4ProtectionUiState,
     last_common_input_prompt: Option<CommonInputView>,
     last_tick_ms: Option<u32>,
+    map_runtime: WorldMapRuntime,
+    last_render_frame: Option<RenderFrame>,
+    sim_clock_base: Instant,
+    sim_elapsed_ms: u64,
     world_map: crate::world_map::WorldMapOverlay,
     world_map_hotspots: Vec<crate::world_map::WorldMapHotspot>,
     pub(crate) player_menu: Option<player_interact::PlayerSocialMenuState>,
@@ -1321,6 +1326,7 @@ pub struct ScreenHost {
     last_cursor: PointI,
     world: Option<WorldItems>,
     world_bootstrap: Option<WorldBootstrap>,
+    world_vfs_override: Option<Arc<Vfs>>,
     // Drop transport before login so TCP tasks abort before BishopSession's Runtime shuts down.
     game_transport: GameServerTransport,
     protocol_dispatcher: ProtocolDispatcher,
@@ -1346,6 +1352,7 @@ impl ScreenHost {
             last_cursor: PointI::new(0, 0),
             world: None,
             world_bootstrap: None,
+            world_vfs_override: None,
             game_transport: GameServerTransport::new(),
             protocol_dispatcher: ProtocolDispatcher::new(),
             login: None,
@@ -1442,6 +1449,20 @@ impl ScreenHost {
 
     pub fn set_world_bootstrap(&mut self, bootstrap: WorldBootstrap) {
         self.world_bootstrap = Some(bootstrap);
+    }
+
+    pub fn set_world_vfs(&mut self, vfs: Arc<Vfs>) {
+        self.world_vfs_override = Some(vfs);
+        if let Some(world) = self.world.as_mut() {
+            world.map_runtime.clear();
+            world.last_render_frame = None;
+        }
+    }
+
+    fn active_world_vfs(&self) -> Option<&Arc<Vfs>> {
+        self.world_vfs_override
+            .as_ref()
+            .or_else(|| self.world_bootstrap.as_ref().map(|b| &b.vfs))
     }
 
     pub fn set_settings_sink(&mut self, sink: Box<dyn SettingsSink>) {
@@ -1589,6 +1610,10 @@ impl ScreenHost {
             protect_ui,
             last_common_input_prompt: None,
             last_tick_ms: None,
+            map_runtime: WorldMapRuntime::new(),
+            last_render_frame: None,
+            sim_clock_base: Instant::now(),
+            sim_elapsed_ms: 0,
             world_map: crate::world_map::WorldMapOverlay::default(),
             world_map_hotspots,
             player_menu: None,
@@ -1817,8 +1842,35 @@ impl ScreenHost {
         true
     }
 
+    #[must_use]
+    pub fn is_in_world(&self) -> bool {
+        self.world.is_some()
+    }
+
+    #[must_use]
+    pub fn world_session(&self) -> Option<&GameSession> {
+        self.world.as_ref().map(|world| &world.session)
+    }
+
     pub fn world_session_mut(&mut self) -> Option<&mut GameSession> {
         self.world.as_mut().map(|world| &mut world.session)
+    }
+
+    #[must_use]
+    pub fn world_camera(&self) -> Option<&IsometricCamera> {
+        self.world.as_ref().map(|world| &world.camera)
+    }
+
+    #[must_use]
+    pub fn world_map_runtime(&self) -> Option<&WorldMapRuntime> {
+        self.world.as_ref().map(|world| &world.map_runtime)
+    }
+
+    #[must_use]
+    pub fn last_render_frame(&self) -> Option<&RenderFrame> {
+        self.world
+            .as_ref()
+            .and_then(|world| world.last_render_frame.as_ref())
     }
 
     pub fn handle_window_event(
@@ -6953,17 +7005,10 @@ impl ScreenHost {
 
     pub fn tick(&mut self, now_ms: u32) {
         let _ = self.shell.tick(now_ms);
-        if let Some(world) = self.world.as_mut() {
-            let dt_ms = match world.last_tick_ms.replace(now_ms) {
-                Some(prev) => u64::from(now_ms.saturating_sub(prev)),
-                None => 0,
-            };
-            world.session.advance_clock_ms(dt_ms);
-            let outcome = world.session.take_automation_outcome();
-            if !outcome.is_empty() {
-                world.last_automation_outcome = Some(outcome);
-            }
-        }
+        let audio_fallback_dt_ms = match self.last_audio_tick_ms.replace(now_ms) {
+            Some(prev) => now_ms.saturating_sub(prev),
+            None => 0,
+        };
         if let Some(login) = self.login.as_mut() {
             let events = login.bishop.poll();
             if !events.is_empty() {
@@ -7231,19 +7276,87 @@ impl ScreenHost {
             }
         }
 
-        if self.game_transport.is_connected() {
-            if let Some(world) = self.world.as_mut() {
-                for packet in world.session.drain_outbound_packets() {
-                    if let Ok(bytes) = self.protocol_dispatcher.encode_c2s(&packet) {
-                        let _ = self.game_transport.send_frame(bytes.to_vec());
+        let trade_connected = self.game_transport.is_connected();
+        let active_vfs = self.active_world_vfs().cloned();
+        if let Some(world) = self.world.as_mut() {
+            let dt_ms = world
+                .last_tick_ms
+                .map_or(0, |prev| now_ms.saturating_sub(prev));
+            world.last_tick_ms = Some(now_ms);
+            let clamped_dt_ms = dt_ms.min(250);
+            let clamped_dt = Duration::from_millis(u64::from(clamped_dt_ms));
+
+            let vfs_ref = active_vfs.as_deref();
+            let subworld_id = world.session.sim.world.subworld.subworld_id;
+            if subworld_id != 0 {
+                if world.map_runtime.active_map_id() != Some(subworld_id)
+                    || world.session.sim.world.obstacle_grid.is_none()
+                {
+                    let local_mps = local_player_mps(&world.session)
+                        .unwrap_or_else(|| WorldMpsCoord::new_2d(0, 0));
+                    let _ = world.map_runtime.load_map_if_changed(
+                        vfs_ref,
+                        subworld_id,
+                        local_mps,
+                        &mut world.session.sim.world,
+                    );
+                    world.last_render_frame = None;
+                }
+                if let Some(audio) = self.audio.as_mut() {
+                    if audio.active_map_id() != Some(subworld_id) {
+                        audio.on_map_changed(subworld_id);
                     }
                 }
             }
-        }
 
-        let trade_connected = self.game_transport.is_connected();
-        if let Some(world) = self.world.as_mut() {
+            world.session.sync_reconciler_events();
             sync_world_camera_to_local_player(world);
+            let pre_tick_camera_focus = (
+                world.camera.focus_x,
+                world.camera.focus_y,
+                world.camera.focus_z,
+            );
+
+            world.sim_elapsed_ms = world
+                .sim_elapsed_ms
+                .saturating_add(u64::from(clamped_dt_ms));
+            let sim_now = world.sim_clock_base + Duration::from_millis(world.sim_elapsed_ms);
+            let mut frame = world
+                .session
+                .update_simulated(clamped_dt, sim_now, &world.camera);
+            if let Some(audio) = self.audio.as_ref() {
+                audio.play_missile_events(&frame.missile_audio_events);
+            }
+
+            let outcome = world.session.take_automation_outcome();
+            if !outcome.is_empty() {
+                world.last_automation_outcome = Some(outcome);
+            }
+
+            sync_world_camera_to_local_player(world);
+            let post_tick_camera_focus = (
+                world.camera.focus_x,
+                world.camera.focus_y,
+                world.camera.focus_z,
+            );
+            if post_tick_camera_focus != pre_tick_camera_focus {
+                frame.overlays = rebuild_world_overlays(&world.session, &world.camera);
+            }
+            world.last_render_frame = Some(frame);
+
+            if let Some(local_mps) = local_player_mps(&world.session) {
+                let _ = world.map_runtime.update_focus_regions(
+                    vfs_ref,
+                    local_mps,
+                    &mut world.session.sim.world,
+                );
+            }
+
+            if let Some(director) = self.audio.as_ref() {
+                let listener_mps = local_player_visual_mps(&world.session);
+                director.tick(clamped_dt, listener_mps);
+            }
+
             if world.player_menu.as_ref().is_some_and(|menu| {
                 world
                     .session
@@ -7322,19 +7435,18 @@ impl ScreenHost {
             let party_view = world.session.party_view();
             party::sync_legacy_party_widgets(&mut self.shell, &party_view);
             self.sync_legacy_party_hud_visibility();
-        }
-        let audio_dt_ms = match self.last_audio_tick_ms.replace(now_ms) {
-            Some(prev) => now_ms.saturating_sub(prev),
-            None => 0,
-        };
-        if let Some(director) = self.audio.as_ref() {
-            let listener_mps = self.world.as_ref().and_then(|world| {
-                let local_key = world.session.sim.world.local_player?;
-                let local = world.session.sim.world.get(local_key)?;
-                let pos = local.mps_pos();
-                Some((pos.x as f32, pos.y as f32))
-            });
-            director.tick(Duration::from_millis(u64::from(audio_dt_ms)), listener_mps);
+
+            if self.game_transport.is_connected() {
+                if let Some(world) = self.world.as_mut() {
+                    for packet in world.session.drain_outbound_packets() {
+                        if let Ok(bytes) = self.protocol_dispatcher.encode_c2s(&packet) {
+                            let _ = self.game_transport.send_frame(bytes.to_vec());
+                        }
+                    }
+                }
+            }
+        } else if let Some(director) = self.audio.as_ref() {
+            director.tick(Duration::from_millis(u64::from(audio_fallback_dt_ms)), None);
         }
     }
 
@@ -8698,14 +8810,64 @@ fn submit_get_string_input(shell: &mut DawnUiShell, world: &mut WorldItems) -> b
     ok
 }
 
+fn local_player_mps(session: &GameSession) -> Option<WorldMpsCoord> {
+    let key = session.sim.world.local_player?;
+    let entity = session.sim.world.get(key)?;
+    Some(entity.mps_pos())
+}
+
+fn local_player_visual_mps(session: &GameSession) -> Option<(f32, f32)> {
+    let key = session.sim.world.local_player?;
+    let entity = session.sim.world.get(key)?;
+    session.visual_entity_mps(entity.dw_id).or_else(|| {
+        let pos = entity.mps_pos();
+        Some((pos.x as f32, pos.y as f32))
+    })
+}
+
 fn sync_world_camera_to_local_player(world: &mut WorldItems) {
-    if let Some(local_key) = world.session.sim.world.local_player {
-        if let Some(local) = world.session.sim.world.get(local_key) {
-            let pos = local.mps_pos();
-            world.camera.look_at(pos.x, pos.y, None);
-            world.camera.focus_z = local.map_z;
-        }
-    }
+    let Some(local_key) = world.session.sim.world.local_player else {
+        return;
+    };
+    let Some((dw_id, pos, local_z)) = world
+        .session
+        .sim
+        .world
+        .get(local_key)
+        .map(|local| (local.dw_id, local.mps_pos(), local.map_z))
+    else {
+        return;
+    };
+    let visual_mps = world
+        .session
+        .visual_entity_mps(dw_id)
+        .unwrap_or((pos.x as f32, pos.y as f32));
+    world
+        .map_runtime
+        .sync_camera(&mut world.camera, visual_mps, local_z);
+}
+
+fn rebuild_world_overlays(
+    session: &GameSession,
+    camera: &IsometricCamera,
+) -> Vec<OverheadOverlayDescriptor> {
+    session
+        .sim
+        .world
+        .active_entities()
+        .into_iter()
+        .filter_map(|(key, entity)| {
+            let offset = session.reconciler.offset(entity.dw_id);
+            build_overhead_with_offset(
+                &session.sim.world,
+                key,
+                camera,
+                &session.sim.palette,
+                &session.sim.overhead_options,
+                offset,
+            )
+        })
+        .collect()
 }
 
 fn draw_world_overhead_overlays(list: &mut DrawList, world: &WorldItems, viewport: (i32, i32)) {
