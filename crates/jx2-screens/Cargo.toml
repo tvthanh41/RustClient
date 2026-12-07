@@ -32,6 +32,7 @@ winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 wgpu = "30.0.1"
 
 [dev-dependencies]
+jx2-combat = { path = "../jx2-combat" }
 jx2-nav = { path = "../jx2-nav" }
 png = "0.17"
 

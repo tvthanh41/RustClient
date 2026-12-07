@@ -182,9 +182,14 @@ fn options_apply_once_and_cancel_discards_draft() {
     let config = AppConfig::from_file(&config_path).expect("load config.ini");
     let recorded: Rc<RefCell<Vec<WindowMode>>> = Rc::new(RefCell::new(Vec::new()));
     let recorded_cb = Rc::clone(&recorded);
-    let sink = LiveSettingsSink::new(config, config_path.clone(), audio, move |mode| {
-        recorded_cb.borrow_mut().push(mode);
-    });
+    let sink = LiveSettingsSink::new(
+        config,
+        config_path.clone(),
+        Rc::new(RefCell::new(audio)),
+        move |mode| {
+            recorded_cb.borrow_mut().push(mode);
+        },
+    );
 
     let mut host = ScreenHost::new(VIEWPORT, startup_shell(VIEWPORT));
     host.set_settings_sink(Box::new(sink));
@@ -406,9 +411,14 @@ fn world_mode_system_menu_opens_options_and_exits() {
     let config = AppConfig::from_file(&config_path).expect("load config.ini");
     let recorded: Rc<RefCell<Vec<WindowMode>>> = Rc::new(RefCell::new(Vec::new()));
     let recorded_cb = Rc::clone(&recorded);
-    let sink = LiveSettingsSink::new(config, config_path.clone(), audio, move |mode| {
-        recorded_cb.borrow_mut().push(mode);
-    });
+    let sink = LiveSettingsSink::new(
+        config,
+        config_path.clone(),
+        Rc::new(RefCell::new(audio)),
+        move |mode| {
+            recorded_cb.borrow_mut().push(mode);
+        },
+    );
 
     let shell = DawnUiShell::new(
         LayoutLoader::from_docs(world_item_layouts()),

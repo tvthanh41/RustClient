@@ -185,6 +185,7 @@ pub struct DawnUiShell {
     tooltips: TooltipManager<(ScreenId, WidgetId)>,
     tooltip_visible: bool,
     clipboard: Box<dyn ClipboardSink>,
+    sfx: Box<dyn crate::audio::SfxSink>,
     scripts: VecDeque<String>,
     viewport: (i32, i32),
     cursor: CursorKind,
@@ -219,6 +220,7 @@ impl DawnUiShell {
             tooltips: TooltipManager::default(),
             tooltip_visible: false,
             clipboard,
+            sfx: Box::new(crate::audio::NoopSfx),
             scripts: VecDeque::new(),
             viewport,
             cursor: CursorKind::Arrow,
@@ -227,6 +229,11 @@ impl DawnUiShell {
             last_now_ms: 0,
             frames: 0,
         }
+    }
+
+    /// Attach a UI sound-effect sink for button hover/click events.
+    pub fn set_sfx_sink(&mut self, sink: Box<dyn crate::audio::SfxSink>) {
+        self.sfx = sink;
     }
 
     /// Gắn nguồn tra kích thước canvas `.spr` (khớp `GetImageParam` của bản gốc).
@@ -640,7 +647,7 @@ impl DawnUiShell {
                 screen.tree.dispatch(event);
                 screen
                     .buttons
-                    .handle(&mut screen.tree, event, now_ms, &mut crate::audio::NoopSfx);
+                    .handle(&mut screen.tree, event, now_ms, &mut *self.sfx);
                 screen.scrolls.cancel_drag();
                 if let Some(action) = screen.edits.blur(&mut screen.tree) {
                     result.actions.push(action);
@@ -741,12 +748,10 @@ impl DawnUiShell {
             let click_blocked_by_edit = edit_focused
                 && matches!(event, UiEvent::MouseDown { .. } | UiEvent::MouseUp { .. });
             if !click_blocked_by_edit {
-                let buttons = screen.buttons.handle(
-                    &mut screen.tree,
-                    event,
-                    now_ms,
-                    &mut crate::audio::NoopSfx,
-                );
+                let buttons =
+                    screen
+                        .buttons
+                        .handle(&mut screen.tree, event, now_ms, &mut *self.sfx);
                 result.redraw |= buttons.redraw;
                 result.actions.extend(buttons.actions);
             }
@@ -834,7 +839,7 @@ impl DawnUiShell {
         for screen in &mut self.screens {
             let ticked = screen
                 .buttons
-                .tick(&mut screen.tree, now_ms, &mut crate::audio::NoopSfx);
+                .tick(&mut screen.tree, now_ms, &mut *self.sfx);
             if ticked.redraw || ticked.clicked.is_some() {
                 result.redraw = true;
             }
@@ -1276,5 +1281,54 @@ mod tests {
         let moved = shell.move_to_top(1);
         assert_eq!(moved, 2);
         assert_eq!(order(&shell), vec![0xC3, 0xB2, 0xA1]);
+    }
+
+    #[test]
+    fn set_sfx_sink_routes_button_hover_and_click() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        use crate::audio::{RecordingSfx, SfxName, SfxSink};
+
+        struct SharedRecordingSfx(Rc<RefCell<RecordingSfx>>);
+        impl SfxSink for SharedRecordingSfx {
+            fn play(&mut self, name: &SfxName) {
+                self.0.borrow_mut().play(name);
+            }
+        }
+
+        let layout = crate::parse_layout(
+            b"[Main]\nLeft=0\nTop=0\nWidth=200\nHeight=120\n\
+              [OkBtn]\n._WndType=WndButton\n._Parent=Main\nLeft=10\nTop=10\nWidth=80\nHeight=30\n",
+            0x5150,
+        );
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![layout]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let recorded = Rc::new(RefCell::new(RecordingSfx::default()));
+        shell.set_sfx_sink(Box::new(SharedRecordingSfx(Rc::clone(&recorded))));
+        assert!(shell.open(0x5150));
+
+        let pos = PointI::new(30, 20);
+        shell.handle(&UiEvent::MouseMove { pos }, 10);
+        shell.handle(
+            &UiEvent::MouseDown {
+                pos,
+                button: MouseButton::Left,
+            },
+            20,
+        );
+        shell.handle(
+            &UiEvent::MouseUp {
+                pos,
+                button: MouseButton::Left,
+            },
+            30,
+        );
+
+        assert_eq!(recorded.borrow().hovers(), 1);
+        assert_eq!(recorded.borrow().clicks(), 1);
     }
 }

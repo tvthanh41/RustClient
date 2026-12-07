@@ -209,15 +209,17 @@ impl ScreenApp {
         if let Some(bootstrap) = world_bootstrap {
             host.set_world_bootstrap(bootstrap);
         }
-        let audio = AudioEngine::new(Arc::clone(&audio_vfs))
-            .or_else(|_| AudioEngine::mock(Arc::clone(&audio_vfs)))?
-            .with_config_root(config_root)?;
+        let audio = Rc::new(RefCell::new(
+            AudioEngine::new(Arc::clone(&audio_vfs))
+                .or_else(|_| AudioEngine::mock(Arc::clone(&audio_vfs)))?
+                .with_config_root(config_root)?,
+        ));
         host.set_shortcut_ini_path(install_root.shortcuts_ini_path());
         let win_ref = Rc::clone(window);
         host.set_settings_sink(Box::new(LiveSettingsSink::new(
             config,
             config_path,
-            audio,
+            Rc::clone(&audio),
             move |mode| win_ref.borrow_mut().set_fullscreen(mode),
         )));
 

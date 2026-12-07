@@ -170,11 +170,14 @@ pub trait SettingsSink {
     fn apply_and_save(&mut self, mode: WindowMode, master_volume: u8) -> Result<(), String>;
 }
 
+/// Single shared `AudioEngine` owned across `LiveSettingsSink` and `WorldAudioDirector`.
+pub type SharedAudioEngine = std::rc::Rc<std::cell::RefCell<AudioEngine>>;
+
 /// Live [`SettingsSink`] backed by `config.ini`, `AudioEngine`, and a window-mode callback.
 pub struct LiveSettingsSink<F: FnMut(WindowMode)> {
     config: AppConfig,
     config_path: PathBuf,
-    audio: AudioEngine,
+    audio: SharedAudioEngine,
     apply_window: F,
 }
 
@@ -182,7 +185,7 @@ impl<F: FnMut(WindowMode)> LiveSettingsSink<F> {
     pub fn new(
         config: AppConfig,
         config_path: PathBuf,
-        audio: AudioEngine,
+        audio: SharedAudioEngine,
         apply_window: F,
     ) -> Self {
         Self {
@@ -200,12 +203,12 @@ impl<F: FnMut(WindowMode)> SettingsSink for LiveSettingsSink<F> {
     }
 
     fn master_volume(&self) -> u8 {
-        self.audio.volume(Bus::Master)
+        self.audio.borrow().volume(Bus::Master)
     }
 
     fn apply_and_save(&mut self, mode: WindowMode, master_volume: u8) -> Result<(), String> {
         let prev_mode = self.config.mode;
-        let prev_vol = self.audio.volume(Bus::Master);
+        let prev_vol = self.audio.borrow().volume(Bus::Master);
         let vol = master_volume.min(100);
 
         // Refresh from disk before mutating so unrelated INI sections (e.g. [login]) survive.
@@ -218,24 +221,30 @@ impl<F: FnMut(WindowMode)> SettingsSink for LiveSettingsSink<F> {
 
         (self.apply_window)(mode);
         self.config.mode = mode;
-        self.audio.set_volume(Bus::Master, vol);
-        // Complete the 40ms mixer ramp without advancing past the 1s debounce flush.
-        self.audio.update(DEFAULT_RAMP);
+        {
+            let mut audio = self.audio.borrow_mut();
+            audio.set_volume(Bus::Master, vol);
+            // Complete the 40ms mixer ramp without advancing past the 1s debounce flush.
+            audio.update(DEFAULT_RAMP);
+        }
 
         if let Err(e) = self.config.save_to_file(&self.config_path) {
             (self.apply_window)(prev_mode);
             self.config = prev_config;
-            self.audio.set_volume(Bus::Master, prev_vol);
-            self.audio.update(DEFAULT_RAMP);
+            let mut audio = self.audio.borrow_mut();
+            audio.set_volume(Bus::Master, prev_vol);
+            audio.update(DEFAULT_RAMP);
             return Err(format!("SAVE FAILED: {e}"));
         }
 
-        if let Err(e) = self.audio.save_config() {
+        let audio_save = self.audio.borrow_mut().save_config();
+        if let Err(e) = audio_save {
             self.config = prev_config;
             let _ = self.config.save_to_file(&self.config_path);
             (self.apply_window)(prev_mode);
-            self.audio.set_volume(Bus::Master, prev_vol);
-            self.audio.update(DEFAULT_RAMP);
+            let mut audio = self.audio.borrow_mut();
+            audio.set_volume(Bus::Master, prev_vol);
+            audio.update(DEFAULT_RAMP);
             return Err(format!("SAVE FAILED: {e}"));
         }
 

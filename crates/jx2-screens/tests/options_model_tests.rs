@@ -72,9 +72,14 @@ fn live_sink_applies_persists_and_preserves_login_section() {
     let config = AppConfig::from_file(&config_path).expect("load config.ini");
     let recorded: Rc<RefCell<Vec<WindowMode>>> = Rc::new(RefCell::new(Vec::new()));
     let recorded_cb = Rc::clone(&recorded);
-    let mut sink = LiveSettingsSink::new(config, config_path.clone(), audio, move |mode| {
-        recorded_cb.borrow_mut().push(mode);
-    });
+    let mut sink = LiveSettingsSink::new(
+        config,
+        config_path.clone(),
+        Rc::new(RefCell::new(audio)),
+        move |mode| {
+            recorded_cb.borrow_mut().push(mode);
+        },
+    );
 
     // Simulate LoginScreen writing [login] to disk after startup.
     fs::write(
@@ -118,9 +123,14 @@ fn live_sink_rolls_back_on_config_write_failure() {
 
     let recorded: Rc<RefCell<Vec<WindowMode>>> = Rc::new(RefCell::new(Vec::new()));
     let recorded_cb = Rc::clone(&recorded);
-    let mut sink = LiveSettingsSink::new(AppConfig::default(), bad_config_path, audio, move |m| {
-        recorded_cb.borrow_mut().push(m);
-    });
+    let mut sink = LiveSettingsSink::new(
+        AppConfig::default(),
+        bad_config_path,
+        Rc::new(RefCell::new(audio)),
+        move |m| {
+            recorded_cb.borrow_mut().push(m);
+        },
+    );
 
     let err = sink
         .apply_and_save(WindowMode::Borderless, 30)
@@ -152,9 +162,14 @@ fn live_sink_rolls_back_memory_and_disk_on_audio_write_failure() {
     let config = AppConfig::from_file(&config_path).expect("load config.ini");
     let recorded: Rc<RefCell<Vec<WindowMode>>> = Rc::new(RefCell::new(Vec::new()));
     let recorded_cb = Rc::clone(&recorded);
-    let mut sink = LiveSettingsSink::new(config, config_path.clone(), audio, move |mode| {
-        recorded_cb.borrow_mut().push(mode);
-    });
+    let mut sink = LiveSettingsSink::new(
+        config,
+        config_path.clone(),
+        Rc::new(RefCell::new(audio)),
+        move |mode| {
+            recorded_cb.borrow_mut().push(mode);
+        },
+    );
 
     let err = sink
         .apply_and_save(WindowMode::Borderless, 30)
