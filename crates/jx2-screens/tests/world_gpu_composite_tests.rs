@@ -4,8 +4,10 @@ use std::sync::{Arc, OnceLock};
 
 use jx2_combat::MissilePhase;
 use jx2_render::{
-    clear_color_target, BlendMode, GraphicsContext, IsometricCamera, MeshFile, MeshSubset,
-    MeshVertex, Model3D, RenderConfig, SceneLayer, EFFECT_3E_MAGIC_3DE, MAT4_IDENTITY, SPR_MAGIC,
+    clear_color_target, ActiveRegionGrid, BlendMode, GraphicsContext, GroundTileRef,
+    IsometricCamera, MeshFile, MeshSubset, MeshVertex, Model3D, RegionCoord, RegionData,
+    RenderConfig, SceneLayer, WorFile, WorldMpsCoord, EFFECT_3E_MAGIC_3DE, MAT4_IDENTITY,
+    SPR_MAGIC,
 };
 use jx2_screens::host::{startup_fonts, ScreenHost};
 use jx2_screens::{WorldGpuRenderer, WorldRenderInputs};
@@ -13,7 +15,10 @@ use jx2_ui::render::{
     append_solid_box, FontMetrics, UiRenderer, UiSpriteAtlas, DEFAULT_ATLAS_SIZE,
 };
 use jx2_ui::{DrawList, RectI, WidgetId};
-use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+use jx2_vfs::{
+    hash_bytes, FindFileMode, PakArchive, VirtualFileSystem, FLAG_TYPE_NONE, MAGIC_PACK,
+    PAK_HEADER_SIZE,
+};
 use jx2_world::{
     MissileRenderDescriptor, RenderFrame, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE,
 };
@@ -801,4 +806,218 @@ fn headless_missile_spr_and_3e_textures_render_and_missing_falls_back() {
     );
 
     let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+fn build_solid_spr(width: u16, height: u16, rgb: [u8; 3]) -> Vec<u8> {
+    assert!(width <= 255, "single RLE run supports width <= 255");
+    let mut out = Vec::new();
+    out.extend_from_slice(&SPR_MAGIC);
+    out.extend_from_slice(&width.to_le_bytes());
+    out.extend_from_slice(&height.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // center_x
+    out.extend_from_slice(&0u16.to_le_bytes()); // center_y
+    out.extend_from_slice(&1u16.to_le_bytes()); // frame_count
+    out.extend_from_slice(&256u16.to_le_bytes()); // color_count
+    out.extend_from_slice(&1u16.to_le_bytes()); // directions
+    out.extend_from_slice(&1u16.to_le_bytes()); // interval
+    out.extend_from_slice(&[0u8; 12]); // reserved
+
+    let mut palette = vec![0u8; 256 * 3];
+    palette[3] = rgb[0];
+    palette[4] = rgb[1];
+    palette[5] = rgb[2];
+    out.extend_from_slice(&palette);
+
+    let mut frame_bytes = Vec::new();
+    frame_bytes.extend_from_slice(&width.to_le_bytes());
+    frame_bytes.extend_from_slice(&height.to_le_bytes());
+    frame_bytes.extend_from_slice(&0i16.to_le_bytes());
+    frame_bytes.extend_from_slice(&0i16.to_le_bytes());
+    for _ in 0..height {
+        frame_bytes.push(width as u8);
+        frame_bytes.push(255);
+        frame_bytes.extend(std::iter::repeat_n(1u8, width as usize));
+    }
+
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&(frame_bytes.len() as u32).to_le_bytes());
+    out.extend_from_slice(&frame_bytes);
+    out
+}
+
+fn build_in_memory_pak(files: &[(&[u8], Vec<u8>)]) -> PakArchive {
+    let mut entries: Vec<(u32, u32, u32)> = Vec::with_capacity(files.len());
+    let mut data_section = Vec::new();
+    for (path, payload) in files {
+        let offset = (PAK_HEADER_SIZE + data_section.len()) as u32;
+        let len = payload.len() as u32;
+        entries.push((hash_bytes(path), offset, len));
+        data_section.extend_from_slice(payload);
+    }
+    entries.sort_by_key(|e| e.0);
+
+    let index_offset = (PAK_HEADER_SIZE + data_section.len()) as u32;
+    let mut pak = Vec::with_capacity(index_offset as usize + entries.len() * 16);
+    pak.extend_from_slice(&MAGIC_PACK.to_le_bytes());
+    pak.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+    pak.extend_from_slice(&index_offset.to_le_bytes());
+    pak.extend_from_slice(&(PAK_HEADER_SIZE as u32).to_le_bytes());
+    pak.extend_from_slice(&0u32.to_le_bytes());
+    pak.extend_from_slice(&[0u8; 12]);
+    pak.extend_from_slice(&data_section);
+    for (hash, offset, len) in entries {
+        pak.extend_from_slice(&hash.to_le_bytes());
+        pak.extend_from_slice(&offset.to_le_bytes());
+        pak.extend_from_slice(&len.to_le_bytes());
+        pak.extend_from_slice(&(len | FLAG_TYPE_NONE).to_le_bytes());
+    }
+    PakArchive::from_bytes(pak).expect("synthetic in-memory PAK must parse")
+}
+
+fn build_single_tile_grid(
+    map_id: u32,
+    tile_path: &[u8],
+    vfs: &VirtualFileSystem,
+) -> ActiveRegionGrid {
+    let wor = WorFile {
+        rect_left: 0,
+        rect_top: 0,
+        rect_right: 0,
+        rect_bottom: 0,
+        is_indoor: false,
+        ambient_color: [255, 255, 255, 255],
+        wind_speed: [0.0, 0.0, 0.0],
+    };
+    let mut grid = ActiveRegionGrid::with_wor(map_id, b"test_map".to_vec(), wor);
+    let coord = RegionCoord::new(0, 0);
+    let mut region = RegionData::empty(coord);
+    region.is_empty = false;
+    region.ground_tiles.push(GroundTileRef {
+        tile_x: 0,
+        tile_y: 0,
+        frame_index: 0,
+        spr_path_bytes: tile_path.to_vec(),
+    });
+    grid.insert_region_for_testing(region);
+    grid.update_focus(vfs, WorldMpsCoord::new(32, 32, 0))
+        .expect("update_focus must activate synthetic region (0, 0)");
+    grid
+}
+
+#[test]
+fn headless_map_switch_and_clear_map_cache_reset_terrain_atlas() {
+    let tile_a_path = br"\maps\test\tile_a.spr";
+    let tile_b_path = br"\maps\test\tile_b.spr";
+    let pak = build_in_memory_pak(&[
+        (tile_a_path, build_solid_spr(64, 64, [240, 40, 20])),
+        (tile_b_path, build_solid_spr(64, 64, [20, 100, 240])),
+    ]);
+    let mut mem_vfs = VirtualFileSystem::new(".", FindFileMode::PakFirst);
+    mem_vfs.add_package(pak);
+    let mem_vfs = Arc::new(mem_vfs);
+
+    let grid_100 = build_single_tile_grid(100, tile_a_path, &mem_vfs);
+    let grid_200 = build_single_tile_grid(200, tile_b_path, &mem_vfs);
+
+    let sim = WorldSimulation::new(base_client_vfs()).expect("WorldSimulation must initialize");
+    let ctx = GraphicsContext::new_headless(128, 128, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let (target_tex, target_view) = create_offscreen_target(&ctx, 128, 128);
+
+    // Camera center (64, 64) maps to MPS (0, 0, 0); the 64x64 tile at (0, 0) covers [64..128, 64..128].
+    let mut camera = IsometricCamera::new(128, 128);
+    camera.look_at(0, 80, Some(5500));
+
+    let mut world_renderer = WorldGpuRenderer::new(&ctx, (128, 128));
+    assert_eq!(world_renderer.terrain_atlas_allocations(), 0);
+
+    // 1. Render Map 100 -> atlas allocates tile A and readback shows tile A's red-orange color.
+    let inputs_100 = WorldRenderInputs {
+        map_generation: 1,
+        camera: &camera,
+        region_grid: Some(&grid_100),
+        render_frame: None,
+        vfs: Some(&mem_vfs),
+        sim: &sim,
+        local_pos_mps: None,
+        local_attacking: false,
+    };
+    world_renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs_100, 100);
+    assert_eq!(
+        world_renderer.terrain_atlas_allocations(),
+        1,
+        "Map 100 must allocate exactly tile A in the terrain atlas"
+    );
+    let pixels_100 = readback_rgba8(&ctx, &target_tex, 128, 128);
+    let px_a = pixel_at(&pixels_100, 128, 96, 96);
+    assert!(
+        px_a[0] >= 220 && px_a[1] <= 60 && px_a[2] <= 40 && px_a[3] == 255,
+        "Map 100 tile A pixel at (96, 96) must show red-orange color, got {px_a:?}"
+    );
+
+    // 2. Render Map 200 (even with the same map_generation) -> evicts Map 100's tile A and renders tile B.
+    let inputs_200 = WorldRenderInputs {
+        map_generation: 1,
+        camera: &camera,
+        region_grid: Some(&grid_200),
+        render_frame: None,
+        vfs: Some(&mem_vfs),
+        sim: &sim,
+        local_pos_mps: None,
+        local_attacking: false,
+    };
+    world_renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs_200, 116);
+    assert_eq!(
+        world_renderer.terrain_atlas_allocations(),
+        1,
+        "switching to Map 200 must evict Map 100's stale tile and keep only Map 200's tile B"
+    );
+    let pixels_200 = readback_rgba8(&ctx, &target_tex, 128, 128);
+    let px_b = pixel_at(&pixels_200, 128, 96, 96);
+    assert!(
+        px_b[0] <= 40 && px_b[1] >= 80 && px_b[1] <= 120 && px_b[2] >= 220 && px_b[3] == 255,
+        "Map 200 tile B pixel at (96, 96) must show blue color, got {px_b:?}"
+    );
+
+    // 3. clear_map_cache() must reset terrain atlas allocations to 0 and stay idempotent when empty.
+    world_renderer.clear_map_cache();
+    assert_eq!(
+        world_renderer.terrain_atlas_allocations(),
+        0,
+        "clear_map_cache() must clear TerrainTextureAtlas allocations"
+    );
+    world_renderer.clear_map_cache();
+    assert_eq!(
+        world_renderer.terrain_atlas_allocations(),
+        0,
+        "repeated clear_map_cache() on an empty atlas must remain a safe no-op"
+    );
+
+    // 4. Re-rendering Map 200 with map_generation: 0 proves uploaded_map_id was reset to None.
+    let inputs_200_reenter = WorldRenderInputs {
+        map_generation: 0,
+        camera: &camera,
+        region_grid: Some(&grid_200),
+        render_frame: None,
+        vfs: Some(&mem_vfs),
+        sim: &sim,
+        local_pos_mps: None,
+        local_attacking: false,
+    };
+    world_renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs_200_reenter, 132);
+    assert_eq!(
+        world_renderer.terrain_atlas_allocations(),
+        1,
+        "re-entering Map 200 with map_generation 0 after clear_map_cache() must re-upload tile B"
+    );
+    let pixels_200_reenter = readback_rgba8(&ctx, &target_tex, 128, 128);
+    let px_b_reenter = pixel_at(&pixels_200_reenter, 128, 96, 96);
+    assert!(
+        px_b_reenter[0] <= 40
+            && px_b_reenter[1] >= 80
+            && px_b_reenter[1] <= 120
+            && px_b_reenter[2] >= 220
+            && px_b_reenter[3] == 255,
+        "re-entered Map 200 tile B pixel at (96, 96) must show blue color, got {px_b_reenter:?}"
+    );
 }

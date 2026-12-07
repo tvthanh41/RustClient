@@ -60,6 +60,7 @@ pub struct WorldGpuRenderer {
     depth_view: wgpu::TextureView,
     viewport: (u32, u32),
     blade_trail: BladeTrail,
+    uploaded_map_id: Option<u32>,
     uploaded_map_generation: u64,
     missing_textures: HashSet<u32>,
     missile_tex_dims: HashMap<u32, (f32, f32)>,
@@ -99,6 +100,7 @@ impl WorldGpuRenderer {
             depth_view,
             viewport: (width, height),
             blade_trail,
+            uploaded_map_id: None,
             uploaded_map_generation: 0,
             missing_textures: HashSet::new(),
             missile_tex_dims: HashMap::new(),
@@ -111,6 +113,11 @@ impl WorldGpuRenderer {
         self.viewport
     }
 
+    #[must_use]
+    pub fn terrain_atlas_allocations(&self) -> usize {
+        self.atlas.packer().allocation_count()
+    }
+
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
         if width == 0 || height == 0 {
             return;
@@ -121,7 +128,16 @@ impl WorldGpuRenderer {
         self.viewport = (width, height);
     }
 
+    fn clear_terrain_atlas_if_nonempty(&mut self) {
+        // Skip zero-filling the up to 256 MiB CPU atlas backing buffer when already empty.
+        if self.atlas.packer().allocation_count() > 0 {
+            self.atlas.clear();
+        }
+    }
+
     pub fn clear_map_cache(&mut self) {
+        self.clear_terrain_atlas_if_nonempty();
+        self.uploaded_map_id = None;
         self.uploaded_map_generation = 0;
         self.missing_textures.clear();
         self.blade_trail.clear();
@@ -142,7 +158,12 @@ impl WorldGpuRenderer {
             .map(|grid| TimeAmbientTable::default().sample_ambient_color(12.0, grid.wor()));
 
         if let (Some(grid), Some(vfs)) = (inputs.region_grid, inputs.vfs) {
-            if self.uploaded_map_generation != inputs.map_generation {
+            let map_changed = self.uploaded_map_id != Some(grid.map_id());
+            if map_changed {
+                self.clear_terrain_atlas_if_nonempty();
+                self.uploaded_map_id = Some(grid.map_id());
+            }
+            if map_changed || self.uploaded_map_generation != inputs.map_generation {
                 let _ = sync_region_textures_to_atlas(grid, vfs, &mut self.atlas, ctx.queue());
                 self.uploaded_map_generation = inputs.map_generation;
             }
