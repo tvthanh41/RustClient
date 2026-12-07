@@ -4,12 +4,12 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 34 | 1 | 0 | 33 |
+| 34 | 2 | 0 | 32 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
 | [TASK-22-01](Task-22-01.md) | `CRITICAL` | Align `jx2-protocol` S2C size table to all 141 `z_unpacked.exe` opcodes (`0x20..=0xac`) and fix 8 mismatched lengths | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | — |
-| [TASK-22-02](Task-22-02.md) | `CRITICAL` | Remove spurious `w_len != 272` rejection in `S2cPlayerNormalSync::decode` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-01](Task-22-01.md) |
+| [TASK-22-02](Task-22-02.md) | `CRITICAL` | Remove spurious `w_len != 272` rejection in `S2cPlayerNormalSync::decode` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-01](Task-22-01.md) |
 | [TASK-22-03A](Task-22-03A.md) | `CRITICAL` | Add multi-packet S2C burst splitter (`split_s2c_tcp_frame`) and `enter_world.pcap` frame fixtures | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-01](Task-22-01.md), [TASK-22-02](Task-22-02.md) |
 | [TASK-22-03B](Task-22-03B.md) | `CRITICAL` | Add `SyncEnd` (`0x21`/`0x22`) & `SyncTime` (`0x20`) codecs and fix `jx2-net` `0xe6 -> 0x20` 9-byte pong | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-03A](Task-22-03A.md) |
 | [TASK-22-04A](Task-22-04A.md) | `CRITICAL` | Add `GameSession::feed_tcp_frame`, `SyncEnd`/`SyncTime` state, and `push_system_message` in `jx2-app` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-03B](Task-22-03B.md) |

@@ -240,6 +240,11 @@ pub struct S2cPlayerNormalSync {
     pub tong_name_id: u32,
 }
 
+impl S2cPlayerNormalSync {
+    /// Fixed wire size of `S2C 0x23` (`PLAYER_NORMAL_SYNC`, `z_unpacked.exe 0x008f758c`).
+    pub const PACKET_SIZE: usize = 273;
+}
+
 impl GamePacket for S2cPlayerNormalSync {
     #[inline]
     fn opcode(&self) -> u8 {
@@ -312,6 +317,20 @@ impl EncodePacket for S2cPlayerNormalSync {
 
 impl DecodePacket for S2cPlayerNormalSync {
     fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let total = reader.remaining();
+        if total < Self::PACKET_SIZE {
+            return Err(ProtocolError::UnexpectedEof {
+                expected: Self::PACKET_SIZE,
+                actual: total,
+            });
+        }
+        if total > Self::PACKET_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: 0x23,
+                expected: Self::PACKET_SIZE,
+                actual: total,
+            });
+        }
         let opcode = reader.read_u8()?;
         if opcode != 0x23 {
             return Err(ProtocolError::LengthMismatch {
@@ -320,14 +339,8 @@ impl DecodePacket for S2cPlayerNormalSync {
                 actual: opcode as usize,
             });
         }
-        let w_len = reader.read_u16_le()?;
-        if w_len != 272 {
-            return Err(ProtocolError::LengthMismatch {
-                opcode,
-                expected: 272,
-                actual: w_len as usize,
-            });
-        }
+        // Live SO2GameSvrD sends 0 or non-272; fixed 273B packet (docs/evidence/gameserver-s2c-demux-and-handshake.md §3).
+        let _w_len = reader.read_u16_le()?;
         let player_id = reader.read_u32_le()?;
         // Identity header: three distinct bytes; no series byte exists on the wire.
         let sex = reader.read_u8()?;

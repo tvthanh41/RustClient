@@ -957,3 +957,51 @@ fn player_normal_sync_exp_split_offsets() {
     decoded.encode(&mut writer2).unwrap();
     assert_eq!(writer2.freeze(), bytes);
 }
+
+#[test]
+fn player_normal_sync_accepts_zero_w_len_and_checks_fixed_273_bytes() {
+    assert_eq!(S2cPlayerNormalSync::PACKET_SIZE, 273);
+
+    let mut raw = vec![0u8; S2cPlayerNormalSync::PACKET_SIZE];
+    raw[0] = 0x23;
+    raw[1..3].copy_from_slice(&0u16.to_le_bytes());
+    raw[0x03..0x07].copy_from_slice(&0x0000_B52Eu32.to_le_bytes());
+    raw[0x35..0x39].copy_from_slice(&37_813i32.to_le_bytes());
+    raw[0x39..0x3d].copy_from_slice(&90_639i32.to_le_bytes());
+    raw[0xac..0xac + 7].copy_from_slice(b"testabc");
+
+    let mut reader = PacketReader::new(&raw);
+    let pkt = S2cPlayerNormalSync::decode(&mut reader).unwrap();
+    assert!(reader.is_empty());
+    assert_eq!(pkt.player_id, 0x0000_B52E);
+    assert_eq!(pkt.map_x, 37_813);
+    assert_eq!(pkt.map_y, 90_639);
+    assert_eq!(pkt.name, "testabc");
+
+    // Non-272 live capture w_len (0x748b = 29835) also decodes cleanly.
+    raw[1..3].copy_from_slice(&[0x8b, 0x74]);
+    let mut reader_live = PacketReader::new(&raw);
+    let pkt_live = S2cPlayerNormalSync::decode(&mut reader_live).unwrap();
+    assert_eq!(pkt_live.player_id, 0x0000_B52E);
+
+    let mut short_reader = PacketReader::new(&raw[..272]);
+    assert_eq!(
+        S2cPlayerNormalSync::decode(&mut short_reader),
+        Err(ProtocolError::UnexpectedEof {
+            expected: 273,
+            actual: 272,
+        })
+    );
+
+    let mut long = raw.clone();
+    long.push(0xFF);
+    let mut long_reader = PacketReader::new(&long);
+    assert_eq!(
+        S2cPlayerNormalSync::decode(&mut long_reader),
+        Err(ProtocolError::LengthMismatch {
+            opcode: 0x23,
+            expected: 273,
+            actual: 274,
+        })
+    );
+}
