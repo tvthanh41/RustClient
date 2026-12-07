@@ -1,4 +1,4 @@
-use jx2_protocol::opcode::G_N_PROTOCOL_SIZE;
+use jx2_protocol::opcode::{s2c_spec_for_opcode, G_N_PROTOCOL_SIZE};
 use jx2_protocol::{
     inspect_c2s_frame_len, inspect_s2c_frame_len, validate_c2s_frame, validate_s2c_frame,
     C2sOpcode, PacketLengthSpec, ProtocolDispatcher, ProtocolError, S2cOpcode, ServerPacket,
@@ -154,9 +154,13 @@ fn test_fixed_size_s2c_validation() {
     assert_eq!(validate_s2c_frame(&[0x72u8; 9]), Ok(9));
     assert_eq!(validate_s2c_frame(&[0x73u8; 9]), Ok(9));
 
-    // S2C_PingResponse = 0xe6, fixed 5 bytes
-    let valid_ping = vec![0xe6u8; 5];
-    assert_eq!(validate_s2c_frame(&valid_ping), Ok(5));
+    // 0xe6 is outside the valid S2C range (0x20..=0xac) and must be rejected.
+    assert!(S2cOpcode::try_from(0xe6).is_err());
+    assert!(s2c_spec_for_opcode(0xe6).is_none());
+    assert_eq!(
+        validate_s2c_frame(&[0xe6u8; 5]),
+        Err(ProtocolError::UnknownS2cOpcode(0xe6))
+    );
 }
 
 #[test]
@@ -455,10 +459,8 @@ fn test_opcode_specs() {
             max_size: 4096
         }
     );
-    assert_eq!(
-        S2cOpcode::PingResponse.length_spec(),
-        PacketLengthSpec::Fixed(5)
-    );
+    assert!(S2cOpcode::try_from(0xe6).is_err());
+    assert!(s2c_spec_for_opcode(0xe6).is_none());
     assert_eq!(C2sOpcode::CleanEnhance2Room as u8, 0x31);
     assert_eq!(
         C2sOpcode::CleanEnhance2Room.length_spec(),

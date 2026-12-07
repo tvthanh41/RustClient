@@ -452,13 +452,13 @@ fn test_dispatcher_dispatch_all_c2s_types() {
 fn test_dispatcher_unknown_opcodes_handling() {
     let mut dispatcher = ProtocolDispatcher::new();
 
-    // S2C PingResponse = 0xe6, fixed 5 bytes
-    let raw_ping = vec![0xe6u8, 0x01, 0x02, 0x03, 0x04];
-    let decoded = dispatcher.decode_s2c(&raw_ping).unwrap();
+    // In-range unparsed S2C opcode 0x30 (fixed 7 bytes in G_N_S2C_PROTOCOL_SIZE)
+    let raw_unparsed = [0x30u8, 1, 2, 3, 4, 5, 6];
+    let decoded = dispatcher.decode_s2c(&raw_unparsed).unwrap();
     match decoded {
         ServerPacket::RawUnknown { opcode, payload } => {
-            assert_eq!(opcode, 0xe6);
-            assert_eq!(payload, Bytes::from_static(&[0x01, 0x02, 0x03, 0x04]));
+            assert_eq!(opcode, 0x30);
+            assert_eq!(payload, Bytes::from_static(&[1, 2, 3, 4, 5, 6]));
         }
         _ => panic!("Expected RawUnknown packet"),
     }

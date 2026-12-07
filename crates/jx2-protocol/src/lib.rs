@@ -75,8 +75,9 @@ pub use npc::{
 };
 pub use obj::{S2cObjAddSync, S2cObjRemove, S2cObjSyncData, S2cObjSyncPayload, S2cObjSyncState};
 pub use opcode::{
-    inspect_c2s_frame_len, inspect_s2c_frame_len, validate_c2s_frame, validate_s2c_frame,
-    C2sOpcode, PacketLengthSpec, S2cOpcode,
+    inspect_c2s_frame_len, inspect_s2c_frame_len, s2c_protocol_size, s2c_spec_for_opcode,
+    validate_c2s_frame, validate_s2c_frame, C2sOpcode, PacketLengthSpec, S2cOpcode,
+    G_N_S2C_PROTOCOL_SIZE,
 };
 pub use player::{
     AntiAddictionState, C2sPlayerAddProperty, RoleSex, S2cPlayerAttr2Sync, S2cPlayerAttrSync,

@@ -527,6 +527,47 @@ impl From<C2sOpcode> for u8 {
     }
 }
 
+/// Authoritative 141-entry S2C size table from `z_unpacked.exe` (`VA 0x008f760c..0x008f783f`,
+/// `0x008f758c + opcode * 4`) covering opcodes `0x20..=0xac`.
+/// `-1` denotes variable-length `u32` at `+0x01` (`total_len = wLength + 1`).
+/// See `docs/evidence/gameserver-s2c-demux-and-handshake.md` (§2).
+pub const G_N_S2C_PROTOCOL_SIZE: [i32; 141] = [
+    9, 1, 14, 273, -1, 17, -1, 23, -1, 9, 9, 21, -1, 6, -1, 6, // 0x20..=0x2f
+    7, -1, 6, 10, -1, 10, 10, 10, 9, -1, -1, 7, 23, -1, -1, -1, // 0x30..=0x3f
+    25, 2, 3, 21, 9, 6, 5, 2, 5, 3591, 7, 10, 6, 7, 6, 15, // 0x40..=0x4f
+    9, -1, 6, 11, 9, 25, 1, 21, 77, 37, -1, -1, 45, 135, -1, 7, // 0x50..=0x5f
+    5, -1, -1, -1, -1, 78, 135, -1, 2, 5, 5, 11, 78, 9, 14, -1, // 0x60..=0x6f
+    13, -1, 9, 9, -1, 5, 4, -1, 1, 96, -1, 1, -1, 9, 21, -1, // 0x70..=0x7f
+    -1, 11, 41, -1, -1, 7, 7, 65, 13, 9, 10, 45, -1, 13, 11, 262, // 0x80..=0x8f
+    6, 5, 1028, 61, 721, 134, 58, 1, -1, -1, -1, -1, -1, 41, 721, 45, // 0x90..=0x9f
+    449, 449, 41, -1, 29, -1, -1, -1, 5, 5, 5, 9, 101, // 0xa0..=0xac
+];
+
+/// Looks up the raw S2C protocol size for `opcode` in `0x20..=0xac`.
+#[inline]
+pub fn s2c_protocol_size(opcode: u8) -> Option<i32> {
+    if opcode < 0x20 {
+        return None;
+    }
+    G_N_S2C_PROTOCOL_SIZE.get((opcode - 0x20) as usize).copied()
+}
+
+/// Resolves the [`PacketLengthSpec`] for an S2C opcode, preferring [`S2cOpcode::length_spec`]
+/// for known variants before falling back to [`G_N_S2C_PROTOCOL_SIZE`].
+pub fn s2c_spec_for_opcode(opcode: u8) -> Option<PacketLengthSpec> {
+    if let Ok(known) = S2cOpcode::try_from(opcode) {
+        return Some(known.length_spec());
+    }
+    match s2c_protocol_size(opcode)? {
+        -1 => Some(PacketLengthSpec::VariableU32AtOffset1 {
+            min_size: 5,
+            max_size: 65536,
+        }),
+        sz if sz > 0 => Some(PacketLengthSpec::Fixed(sz as usize)),
+        _ => None,
+    }
+}
+
 /// Bảng các mã Opcode Server-To-Client (S2C) cốt lõi của phiên bản 2021
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -580,7 +621,7 @@ pub enum S2cOpcode {
     NotifyBig = 0x55,
     StallAdvSync = 0x59,
     StallRestoreSync = 0x5b,
-    NpcWalkSync = 0x60,
+    SyncFrame = 0x60,
     NpcRunSync = 0x61,
     NewTongHandler = 0x62,
     NpcStandSync = 0x63,
@@ -609,7 +650,6 @@ pub enum S2cOpcode {
     CustomCampPairSync = 0x88,
     NpcCustomCampSync = 0x89,
     TaskProgressPacked = 0x98,
-    PingResponse = 0xe6,
 }
 
 impl S2cOpcode {
@@ -680,7 +720,7 @@ impl S2cOpcode {
                 max_size: 4096,
             },
             Self::NpcSyncWithoutPos => PacketLengthSpec::Fixed(25),
-            Self::PlayerFactionSync => PacketLengthSpec::Fixed(6),
+            Self::PlayerFactionSync => PacketLengthSpec::Fixed(2),
             Self::SystemMessageId => PacketLengthSpec::Fixed(3),
             Self::IdentifyItemSync => PacketLengthSpec::Fixed(21),
             Self::ItemDurabilitySync => PacketLengthSpec::Fixed(9),
@@ -711,25 +751,34 @@ impl S2cOpcode {
                 min_size: 41,
                 max_size: 321,
             },
-            Self::NpcWalkSync => PacketLengthSpec::Fixed(14),
-            Self::NpcRunSync => PacketLengthSpec::Fixed(14),
+            Self::SyncFrame => PacketLengthSpec::Fixed(5),
+            Self::NpcRunSync => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 5,
+                max_size: 65536,
+            },
             // g_nProtocolSize[0x62] = -1 (0x008f7714); KTongHandler 0x00481be0; max_size >= 8192 for S2C 0x62 sub 0x34 (5,210 B).
             Self::NewTongHandler => PacketLengthSpec::VariableU32AtOffset1 {
                 min_size: 6,
                 max_size: 8192,
             },
-            Self::NpcStandSync => PacketLengthSpec::Fixed(10),
-            Self::NpcAttackSync => PacketLengthSpec::Fixed(18),
+            Self::NpcStandSync => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 5,
+                max_size: 65536,
+            },
+            Self::NpcAttackSync => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 5,
+                max_size: 65536,
+            },
             // Verified z_unpacked.exe g_nProtocolSize[0x65] = 0x4e (78B, VA 0x008f7720), handler 0x004eb930.
             Self::NpcTongSync => PacketLengthSpec::Fixed(78),
-            Self::NpcHurtSync => PacketLengthSpec::Fixed(10),
+            Self::NpcHurtSync => PacketLengthSpec::Fixed(135),
             // g_nProtocolSize[0x67] = -1 (0x008f7728); handler 0x005e67a0.
             Self::DynChannelSync => PacketLengthSpec::VariableU32AtOffset1 {
                 min_size: 9,
                 max_size: 4096,
             },
-            Self::NpcSitSync => PacketLengthSpec::Fixed(10),
-            Self::NpcRideSync => PacketLengthSpec::Fixed(10),
+            Self::NpcSitSync => PacketLengthSpec::Fixed(2),
+            Self::NpcRideSync => PacketLengthSpec::Fixed(5),
             // z_unpacked.exe 0x008f773c / 0x004ed070
             Self::CommonInputPrompt => PacketLengthSpec::Fixed(78),
             Self::NpcMinSync => PacketLengthSpec::Fixed(9),
@@ -768,7 +817,6 @@ impl S2cOpcode {
             Self::CombatStatusWithTail => PacketLengthSpec::Fixed(41),
             Self::CustomCampPairSync => PacketLengthSpec::Fixed(13),
             Self::NpcCustomCampSync => PacketLengthSpec::Fixed(9),
-            Self::PingResponse => PacketLengthSpec::Fixed(5),
         }
     }
 
@@ -820,7 +868,7 @@ impl S2cOpcode {
             Self::NotifyBig => "S2C_NotifyBig",
             Self::StallAdvSync => "S2C_StallAdvSync",
             Self::StallRestoreSync => "S2C_StallRestoreSync",
-            Self::NpcWalkSync => "S2C_NpcWalkSync",
+            Self::SyncFrame => "S2C_SyncFrame",
             Self::NpcRunSync => "S2C_NpcRunSync",
             Self::NewTongHandler => "S2C_NewTongHandler",
             Self::NpcStandSync => "S2C_NpcStandSync",
@@ -847,7 +895,6 @@ impl S2cOpcode {
             Self::CustomCampPairSync => "S2C_CustomCampPairSync",
             Self::NpcCustomCampSync => "S2C_NpcCustomCampSync",
             Self::TaskProgressPacked => "S2C_TaskProgressPacked",
-            Self::PingResponse => "S2C_PingResponse",
         }
     }
 }
@@ -902,7 +949,7 @@ impl TryFrom<u8> for S2cOpcode {
             0x55 => Ok(Self::NotifyBig),
             0x59 => Ok(Self::StallAdvSync),
             0x5b => Ok(Self::StallRestoreSync),
-            0x60 => Ok(Self::NpcWalkSync),
+            0x60 => Ok(Self::SyncFrame),
             0x61 => Ok(Self::NpcRunSync),
             0x62 => Ok(Self::NewTongHandler),
             0x63 => Ok(Self::NpcStandSync),
@@ -929,7 +976,6 @@ impl TryFrom<u8> for S2cOpcode {
             0x88 => Ok(Self::CustomCampPairSync),
             0x89 => Ok(Self::NpcCustomCampSync),
             0x98 => Ok(Self::TaskProgressPacked),
-            0xe6 => Ok(Self::PingResponse),
             other => Err(ProtocolError::UnknownS2cOpcode(other)),
         }
     }
@@ -954,13 +1000,13 @@ pub fn validate_c2s_frame(raw: &[u8]) -> Result<usize, ProtocolError> {
     validate_exact_packet_frame(raw[0], spec, raw)
 }
 
-/// Kiểm tra tính hợp lệ và trả về kích thước kỳ vọng của gói tin S2C độc lập
+/// Validates a standalone S2C packet frame and returns its expected length.
 pub fn validate_s2c_frame(raw: &[u8]) -> Result<usize, ProtocolError> {
     if raw.is_empty() {
         return Err(ProtocolError::EmptyPacket);
     }
-    let opcode = S2cOpcode::try_from(raw[0])?;
-    validate_exact_packet_frame(raw[0], opcode.length_spec(), raw)
+    let spec = s2c_spec_for_opcode(raw[0]).ok_or(ProtocolError::UnknownS2cOpcode(raw[0]))?;
+    validate_exact_packet_frame(raw[0], spec, raw)
 }
 
 /// Trích xuất kích thước gói tin C2S từ luồng buffer (có thể chứa nhiều byte hơn 1 gói)
@@ -972,13 +1018,13 @@ pub fn inspect_c2s_frame_len(raw: &[u8]) -> Result<usize, ProtocolError> {
     inspect_packet_frame_len(raw[0], spec, raw)
 }
 
-/// Trích xuất kích thước gói tin S2C từ luồng buffer (có thể chứa nhiều byte hơn 1 gói)
+/// Inspects the expected length of an S2C packet at the start of `raw`.
 pub fn inspect_s2c_frame_len(raw: &[u8]) -> Result<usize, ProtocolError> {
     if raw.is_empty() {
         return Err(ProtocolError::EmptyPacket);
     }
-    let opcode = S2cOpcode::try_from(raw[0])?;
-    inspect_packet_frame_len(raw[0], opcode.length_spec(), raw)
+    let spec = s2c_spec_for_opcode(raw[0]).ok_or(ProtocolError::UnknownS2cOpcode(raw[0]))?;
+    inspect_packet_frame_len(raw[0], spec, raw)
 }
 
 fn parse_variable_frame_len(
