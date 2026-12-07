@@ -569,7 +569,7 @@ fn dt_2000ms_spike_clamps_to_250ms_cleanly() {
     host.tick(1000);
     assert_eq!(host.world_session().unwrap().sim.loop_rate, 0);
 
-    // 2000ms frame spike must clamp to 250ms (<= 4 simulation ticks at 18 TPS, never 36).
+    // 2000ms frame spike advances wall-clock timers accurately while GameLoop caps 18 TPS steps at 5.
     host.tick(3000);
 
     let session = host.world_session().unwrap();
@@ -579,14 +579,14 @@ fn dt_2000ms_spike_clamps_to_250ms_cleanly() {
             .expect("marquee still active")
             .remaining_ms;
     assert_eq!(
-        elapsed_clock_ms, 250,
-        "dt = 2000ms spike must clamp session_clock_ms advance to 250ms"
+        elapsed_clock_ms, 2000,
+        "dt = 2000ms spike must advance wall-clock session_clock_ms by full 2000ms"
     );
     assert_eq!(
-        session.sim.loop_rate, 4,
-        "clamped 250ms delta at 18 TPS must step exactly 4 ticks"
+        session.sim.loop_rate, 5,
+        "2000ms delta at 18 TPS must cap at DEFAULT_MAX_TICKS_PER_FRAME (5 ticks)"
     );
-    assert_eq!(session.game_loop.total_ticks(), 4);
+    assert_eq!(session.game_loop.total_ticks(), 5);
     assert!(host.last_render_frame().is_some());
 }
 

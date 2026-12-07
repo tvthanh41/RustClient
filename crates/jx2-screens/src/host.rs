@@ -7535,8 +7535,8 @@ impl ScreenHost {
                 .last_tick_ms
                 .map_or(0, |prev| now_ms.saturating_sub(prev));
             world.last_tick_ms = Some(now_ms);
-            let clamped_dt_ms = dt_ms.min(250);
-            let clamped_dt = Duration::from_millis(u64::from(clamped_dt_ms));
+            let raw_dt = Duration::from_millis(u64::from(dt_ms));
+            let clamped_dt = Duration::from_millis(u64::from(dt_ms.min(250)));
 
             let vfs_ref = active_vfs.as_deref();
             let subworld_id = world.session.sim.world.subworld.subworld_id;
@@ -7569,13 +7569,11 @@ impl ScreenHost {
                 world.camera.focus_z,
             );
 
-            world.sim_elapsed_ms = world
-                .sim_elapsed_ms
-                .saturating_add(u64::from(clamped_dt_ms));
+            world.sim_elapsed_ms = world.sim_elapsed_ms.saturating_add(u64::from(dt_ms));
             let sim_now = world.sim_clock_base + Duration::from_millis(world.sim_elapsed_ms);
             let mut frame = world
                 .session
-                .update_simulated(clamped_dt, sim_now, &world.camera);
+                .update_simulated(raw_dt, sim_now, &world.camera);
             if let Some(audio) = self.audio.as_ref() {
                 audio.play_missile_events(&frame.missile_audio_events);
             }
