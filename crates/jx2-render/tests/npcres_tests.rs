@@ -3,8 +3,9 @@
 use std::path::Path;
 
 use jx2_render::{
-    CharacterBodyType, CharacterTypeEntry, LogicalAction, NormalNpcEntry, NpcResRegistry,
-    PartMeshRef, PlayerEquipmentQuery, WeaponEntry,
+    build_preview_view_proj, build_preview_world_transform, CharacterBodyType, CharacterTypeEntry,
+    LogicalAction, NormalNpcEntry, NpcResRegistry, PartMeshRef, PlayerEquipmentQuery,
+    PlayerPartKind, WeaponEntry,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 
@@ -359,6 +360,16 @@ fn test_real_client_npcres_registry_load_and_lookup() {
     assert!(vfs.contains_hash(jx2_render::hash_gbk_path(&head.mesh_path)));
     assert!(vfs.contains_hash(jx2_render::hash_gbk_path(&head.mtl_path)));
 
+    let head_row0 = registry
+        .resolve_player_part_by_row(0, PlayerPartKind::Head, 0)
+        .expect("Row 0 head mesh");
+    assert_eq!(head_row0.mesh_path, r"\image\player\m2_hd_mod001.mesh");
+    assert_eq!(head_row0.mtl_path, r"\image\player\m2_hd_mod001a.mtl");
+    assert_eq!(
+        registry.resolve_player_part_by_row(0, PlayerPartKind::Head, 0xFFFF),
+        None
+    );
+
     let body = player.body.expect("Body mesh");
     assert_eq!(body.mesh_path, r"\image\player\m2_bd_mod001.mesh");
     assert_eq!(body.mtl_path, r"\image\player\m2_bd_mod001a.mtl");
@@ -545,4 +556,120 @@ fn test_duplicate_rows_preserve_first_row_across_npcres_tables() {
             "m2_hd_mod001a.mtl".to_string()
         ))
     );
+}
+
+#[test]
+fn test_resolve_player_part_by_row() {
+    let mut registry = NpcResRegistry::new_empty();
+
+    let head_tab = jx2_data::TabDocument::parse(
+        "装备显示类型\t模型\t贴图\n\
+         标准男头部000\tm2_hd_mod001.mesh\tm2_hd_mod001a.mtl\n\
+         标准男头部001\tm2_hd_mod002.mesh\tm2_hd_mod002a.mtl\n",
+    )
+    .expect("parse head table");
+    registry.parse_part_table("标准男主角头部.txt", &head_tab);
+
+    let body_tab = jx2_data::TabDocument::parse(
+        "装备显示类型\t模型\t贴图\n\
+         性感女躯干000\tf1_bd_mod001.mesh\tf1_bd_mod001a.mtl\n",
+    )
+    .expect("parse body table");
+    registry.parse_part_table("性感女主角躯体.txt", &body_tab);
+
+    let leg_tab = jx2_data::TabDocument::parse(
+        "装备显示类型\t模型\t贴图\n\
+         娇小女下身000\tf2_le_mod001.mesh\tf2_le_mod001a.mtl\n",
+    )
+    .expect("parse leg table");
+    registry.parse_part_table("娇小女主角下身.txt", &leg_tab);
+
+    assert_eq!(
+        registry.resolve_player_part_by_row(0, PlayerPartKind::Head, 0),
+        Some(PartMeshRef {
+            mesh_path: r"\image\player\m2_hd_mod001.mesh".into(),
+            mtl_path: r"\image\player\m2_hd_mod001a.mtl".into(),
+        })
+    );
+    assert_eq!(
+        registry.resolve_player_part_by_row(0, PlayerPartKind::Head, 1),
+        Some(PartMeshRef {
+            mesh_path: r"\image\player\m2_hd_mod002.mesh".into(),
+            mtl_path: r"\image\player\m2_hd_mod002a.mtl".into(),
+        })
+    );
+    assert_eq!(
+        registry.resolve_player_part_by_row(2, PlayerPartKind::Body, 0),
+        Some(PartMeshRef {
+            mesh_path: r"\image\player\f1_bd_mod001.mesh".into(),
+            mtl_path: r"\image\player\f1_bd_mod001a.mtl".into(),
+        })
+    );
+    assert_eq!(
+        registry.resolve_player_part_by_row(3, PlayerPartKind::Leg, 0),
+        Some(PartMeshRef {
+            mesh_path: r"\image\player\f2_le_mod001.mesh".into(),
+            mtl_path: r"\image\player\f2_le_mod001a.mtl".into(),
+        })
+    );
+
+    // 0xFFFF sentinel, out-of-bounds row, and invalid body_type all resolve to None.
+    assert_eq!(
+        registry.resolve_player_part_by_row(0, PlayerPartKind::Head, 0xFFFF),
+        None
+    );
+    assert_eq!(
+        registry.resolve_player_part_by_row(0, PlayerPartKind::Head, 99),
+        None
+    );
+    assert_eq!(
+        registry.resolve_player_part_by_row(4, PlayerPartKind::Head, 0),
+        None
+    );
+}
+
+#[test]
+fn test_preview_camera_and_world_transform_wgsl_column_major() {
+    fn mul_mat4_vec4_col_major(m: &[[f32; 4]; 4], v: [f32; 4]) -> [f32; 4] {
+        [
+            m[0][0] * v[0] + m[1][0] * v[1] + m[2][0] * v[2] + m[3][0] * v[3],
+            m[0][1] * v[0] + m[1][1] * v[1] + m[2][1] * v[2] + m[3][1] * v[3],
+            m[0][2] * v[0] + m[1][2] * v[1] + m[2][2] * v[2] + m[3][2] * v[3],
+            m[0][3] * v[0] + m[1][3] * v[1] + m[2][3] * v[2] + m[3][3] * v[3],
+        ]
+    }
+
+    let vp = build_preview_view_proj(
+        [0.0, 200.0, -400.0],
+        [0.0, 130.0, 0.0],
+        1.0,
+        45f32.to_radians(),
+        10.0,
+        5000.0,
+    );
+
+    let clip = mul_mat4_vec4_col_major(&vp, [0.0, 130.0, 0.0, 1.0]);
+    assert!(clip[3] > 0.0, "clip.w must be positive, got {}", clip[3]);
+    let ndc_x = clip[0] / clip[3];
+    let ndc_y = clip[1] / clip[3];
+    let ndc_z = clip[2] / clip[3];
+    assert!(ndc_x.abs() < 1e-5, "expected ndc_x ~= 0.0, got {ndc_x}");
+    assert!(ndc_y.abs() < 1e-5, "expected ndc_y ~= 0.0, got {ndc_y}");
+    assert!(
+        (0.0..1.0).contains(&ndc_z),
+        "expected ndc_z in [0, 1), got {ndc_z}"
+    );
+
+    // Point to the right (+X) and above (+Y) target should project to positive NDC X and Y.
+    let clip_right_up = mul_mat4_vec4_col_major(&vp, [20.0, 150.0, 0.0, 1.0]);
+    assert!(clip_right_up[0] / clip_right_up[3] > 0.0);
+    assert!(clip_right_up[1] / clip_right_up[3] > 0.0);
+
+    // World transform: yaw = PI flips X and Z, applies uniform scale and Y translation.
+    let world = build_preview_world_transform(std::f32::consts::PI, 1.9, 12.5);
+    let transformed = mul_mat4_vec4_col_major(&world, [1.0, 10.0, 2.0, 1.0]);
+    assert!((transformed[0] - (-1.9)).abs() < 1e-4);
+    assert!((transformed[1] - (19.0 + 12.5)).abs() < 1e-4);
+    assert!((transformed[2] - (-3.8)).abs() < 1e-4);
+    assert!((transformed[3] - 1.0).abs() < 1e-5);
 }

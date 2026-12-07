@@ -128,6 +128,27 @@ impl LogicalAction {
     }
 }
 
+/// Player equipment part slot for row-indexed NpcRes lookup (`KUiSelPlayer::GetPartModelPath`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PlayerPartKind {
+    /// Head slot (`主角头部.txt`).
+    Head,
+    /// Body/armor slot (`主角躯体.txt`).
+    Body,
+    /// Leg/pants slot (`主角下身.txt`).
+    Leg,
+}
+
+impl PlayerPartKind {
+    fn table_suffix(self) -> &'static str {
+        match self {
+            Self::Head => "主角头部.txt",
+            Self::Body => "主角躯体.txt",
+            Self::Leg => "主角下身.txt",
+        }
+    }
+}
+
 /// Reference to a 3D Mesh and its associated Material file in VFS.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PartMeshRef {
@@ -272,6 +293,8 @@ pub struct NpcResRegistry {
     pub basic_actions: HashMap<String, String>,
     /// Equipment part tables: key = `(table_filename, equip_name)`, value = `(mesh, mtl)`.
     pub equipment_parts: HashMap<(String, String), (String, String)>,
+    /// Row-ordered equipment part tables: key = `table_filename`, index = 0-based `TabDocument` row (`KTabFile` row `part_id + 2`), value = `(mesh, mtl)`.
+    pub equipment_part_rows: HashMap<String, Vec<(String, String)>>,
     /// `武器图形类型表.txt`: key = `Weapon`.
     pub weapons: HashMap<String, WeaponEntry>,
     /// `无坐骑行为关联表.txt`: key = `(weapon_type, action_name)`, value = `action_ani_name`.
@@ -419,6 +442,49 @@ impl NpcResRegistry {
             scale: char_entry.scale,
             height: char_entry.height,
             speed_percent,
+        })
+    }
+
+    /// Resolves a player equipment part by 0-based `NpcRes` data row index (`KTabFile` row `row_id + 2`).
+    ///
+    /// See `docs/evidence/role-select-wire-and-3d-preview.md` (Addendum §3).
+    pub fn resolve_player_part_by_row(
+        &self,
+        body_type: u8,
+        part_kind: PlayerPartKind,
+        row_id: u16,
+    ) -> Option<PartMeshRef> {
+        if row_id == 0xFFFF {
+            return None;
+        }
+
+        let (prefix, display_type) = match body_type {
+            0 => ("标准男", "标准男主角"),
+            1 => ("魁梧男", "魁梧男主角"),
+            2 => ("性感女", "性感女主角"),
+            3 => ("娇小女", "娇小女主角"),
+            _ => return None,
+        };
+
+        let table_name = format!("{prefix}{}", part_kind.table_suffix());
+        let (mesh, mtl) = self
+            .equipment_part_rows
+            .get(&table_name)?
+            .get(row_id as usize)?;
+        if mesh.is_empty() {
+            return None;
+        }
+
+        let base_dir = self
+            .character_types
+            .get(display_type)
+            .map(|e| e.base_dir.trim_end_matches(['\\', '/']))
+            .filter(|s| !s.is_empty())
+            .unwrap_or(r"\image\player");
+
+        Some(PartMeshRef {
+            mesh_path: format!(r"{}\{}", base_dir, mesh.trim_start_matches('\\')),
+            mtl_path: format!(r"{}\{}", base_dir, mtl.trim_start_matches('\\')),
         })
     }
 
@@ -1036,15 +1102,20 @@ impl NpcResRegistry {
         let col_mesh = tab.find_column("模型");
         let col_mtl = tab.find_column("贴图");
 
+        let mut rows = Vec::with_capacity(tab.row_count());
         for row in 0..tab.row_count() {
-            if let (Some(disp), Some(mesh), Some(mtl)) = (
+            let raw_mesh = col_mesh.and_then(|c| tab.get_str(row, c));
+            let raw_mtl = col_mtl.and_then(|c| tab.get_str(row, c));
+            let mesh = raw_mesh.unwrap_or("").trim().to_string();
+            let mtl = raw_mtl.unwrap_or("").trim().to_string();
+            rows.push((mesh.clone(), mtl.clone()));
+
+            if let (Some(disp), Some(_), Some(_)) = (
                 col_disp.and_then(|c| tab.get_str(row, c)),
-                col_mesh.and_then(|c| tab.get_str(row, c)),
-                col_mtl.and_then(|c| tab.get_str(row, c)),
+                raw_mesh,
+                raw_mtl,
             ) {
                 let disp = disp.trim().to_string();
-                let mesh = mesh.trim().to_string();
-                let mtl = mtl.trim().to_string();
                 if !disp.is_empty() {
                     self.equipment_parts
                         .entry((table_name.to_string(), disp))
@@ -1052,6 +1123,8 @@ impl NpcResRegistry {
                 }
             }
         }
+        self.equipment_part_rows
+            .insert(table_name.to_string(), rows);
     }
 
     /// Parses `武器图形类型表.txt` into `weapons`.

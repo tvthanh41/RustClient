@@ -39,9 +39,9 @@ pub use coords::{
     Z_ELEVATION_SHIFT,
 };
 pub use entity_pipeline::{
-    BonePaletteUniform, EntityRenderPipeline, EntityTextureCache, GpuSkinnedVertex,
-    GpuSpriteVertex, ModelUniforms, SkinnedSceneUniforms, MAX_BONES_PER_PALETTE,
-    SKINNED_MESH_SHADER_WGSL, SPRITE_SHADER_WGSL,
+    build_preview_view_proj, build_preview_world_transform, BonePaletteUniform,
+    EntityRenderPipeline, EntityTextureCache, GpuSkinnedVertex, GpuSpriteVertex, ModelUniforms,
+    SkinnedSceneUniforms, MAX_BONES_PER_PALETTE, SKINNED_MESH_SHADER_WGSL, SPRITE_SHADER_WGSL,
 };
 pub use error::RenderError;
 pub use fx::{
@@ -69,7 +69,7 @@ pub use model::{
 pub use npcres::{
     decode_gbk_text, hash_gbk_path, read_vfs_gbk, CharacterBodyType, CharacterTypeEntry,
     LogicalAction, NormalNpcEntry, NormalNpcResolvedRes, NpcResRegistry, PartMeshRef,
-    PlayerEquipmentQuery, PlayerPaperdollResolvedRes, WeaponEntry,
+    PlayerEquipmentQuery, PlayerPaperdollResolvedRes, PlayerPartKind, WeaponEntry,
 };
 pub use region_grid::{ActiveRegionGrid, RegionUpdateDiff, DEFAULT_GRID_CACHE_CAPACITY};
 pub use scene::{clear_color_target, sync_region_textures_to_atlas, WorldMapScene};

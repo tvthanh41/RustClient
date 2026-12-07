@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 34 | 14 | 0 | 20 |
+| 34 | 15 | 0 | 19 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -22,7 +22,7 @@
 | [TASK-22-08B](Task-22-08B.md) | `MEDIUM` | Wire multi-region filtering, multi-column `NewList`/`RegionList` grid, and double-click confirm in `KUiSelServer` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-08A](Task-22-08A.md) |
 | [TASK-22-09](Task-22-09.md) | `MEDIUM` | Persist `Remember` account, auto-focus Login edits, and wire `Tab`/`Enter`/`Esc` keyboard navigation | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-08B](Task-22-08B.md) |
 | [TASK-22-10](Task-22-10.md) | `HIGH` | Decode full 88-byte `BishopRoleEntry`, populate `SelPlayer` role cards, auto-select slot 0, and pass `body_type` in `C2S 0x21` | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-09](Task-22-09.md) |
-| [TASK-22-11A](Task-22-11A.md) | `CRITICAL` | Add row-indexed `NpcResRegistry` lookup, viewport-scoped `EntityRenderPipeline`, and WGSL preview camera math | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-10](Task-22-10.md) |
+| [TASK-22-11A](Task-22-11A.md) | `CRITICAL` | Add row-indexed `NpcResRegistry` lookup, viewport-scoped `EntityRenderPipeline`, and WGSL preview camera math | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-10](Task-22-10.md) |
 | [TASK-22-11B](Task-22-11B.md) | `CRITICAL` | Implement `RolePreviewRenderer` (`role_resource.ini` config, 3-part & single-mesh loader, offscreen/viewport pass) | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-11A](Task-22-11A.md) |
 | [TASK-22-11C](Task-22-11C.md) | `CRITICAL` | Wire `ScreenHost` bg/fg `DrawList` split, `btnTurnLeft`/`btnTurnRight`, and `main.rs` 3-layer 3D preview compositing | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-11B](Task-22-11B.md) |
 | [TASK-22-12](Task-22-12.md) | `MEDIUM` | Restrict `$PrefixText` prepending in `jx2-ui` `WndText` to `WndPrefixText` (fixes jammed `"Têncbtest"`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | — |

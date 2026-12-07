@@ -1,6 +1,6 @@
 # TASK-22-11A: Add row-indexed `NpcResRegistry` lookup, viewport-scoped `EntityRenderPipeline`, and WGSL preview camera math
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Severity:** `CRITICAL`
 - **Complexity:** `[Complexity: Medium]`
 - **Origin:** Planned (FEAT-22, Live Audit Track 3 `T3-03`)
@@ -45,11 +45,11 @@ Expect: all tests pass, 0 failed.
 - Existing `NpcResRegistry::equipment_parts` name-based lookup (keep intact)
 
 ## Done when
-- [ ] `NpcResRegistry::resolve_player_part_by_row` maps `0xFFFF -> None` and `row_id -> 0-based data row`, `render_models_in_viewport` supports viewport/scissor/clear, and column-major WGSL preview math is unit-tested
-- [ ] `npcres_tests` passes (production caller: `RolePreviewRenderer` in `TASK-22-11B`)
-- [ ] Scoped tests pass: `cargo test -p jx2-render --lib --test npcres_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-render --lib --test npcres_tests -- -D warnings` and `cargo fmt -p jx2-render -- --check`
-- [ ] No field/state is written but never read
+- [x] `NpcResRegistry::resolve_player_part_by_row` maps `0xFFFF -> None` and `row_id -> 0-based data row`, `render_models_in_viewport` supports viewport/scissor/clear, and column-major WGSL preview math is unit-tested
+- [x] `npcres_tests` passes (production caller: `RolePreviewRenderer` in `TASK-22-11B`)
+- [x] Scoped tests pass: `cargo test -p jx2-render --lib --test npcres_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-render --lib --test npcres_tests -- -D warnings` and `cargo fmt -p jx2-render -- --check`
+- [x] No field/state is written but never read
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-07: Completed and approved (NpcResRegistry::resolve_player_part_by_row, EntityRenderPipeline::render_models_in_viewport, column-major WGSL preview camera/world math; scoped tests/clippy/fmt green).

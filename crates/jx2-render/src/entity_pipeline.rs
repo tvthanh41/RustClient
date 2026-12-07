@@ -594,7 +594,68 @@ impl EntityRenderPipeline {
         models: &[(&Model3D, Option<u32>, [f32; 4])],
         trail_vertices: &[BladeRibbonVertex],
     ) {
-        if models.is_empty() && trail_vertices.is_empty() {
+        self.render_models_inner(
+            device,
+            queue,
+            target_view,
+            depth_view,
+            scene_uniforms,
+            tex_cache,
+            models,
+            trail_vertices,
+            None,
+            None,
+            None,
+        );
+    }
+
+    /// Executes a GPU render pass drawing 3D hardware-skinned models scoped to an optional
+    /// viewport (`[x, y, w, h]`), scissor rect (`[x, y, w, h]`), and color clear value.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_models_in_viewport(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target_view: &wgpu::TextureView,
+        depth_view: Option<&wgpu::TextureView>,
+        scene_uniforms: &SkinnedSceneUniforms,
+        tex_cache: &EntityTextureCache,
+        models: &[(&Model3D, Option<u32>, [f32; 4])],
+        viewport: Option<[f32; 4]>,
+        scissor: Option<[u32; 4]>,
+        clear_color: Option<wgpu::Color>,
+    ) {
+        self.render_models_inner(
+            device,
+            queue,
+            target_view,
+            depth_view,
+            scene_uniforms,
+            tex_cache,
+            models,
+            &[],
+            viewport,
+            scissor,
+            clear_color,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_models_inner(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target_view: &wgpu::TextureView,
+        depth_view: Option<&wgpu::TextureView>,
+        scene_uniforms: &SkinnedSceneUniforms,
+        tex_cache: &EntityTextureCache,
+        models: &[(&Model3D, Option<u32>, [f32; 4])],
+        trail_vertices: &[BladeRibbonVertex],
+        viewport: Option<[f32; 4]>,
+        scissor: Option<[u32; 4]>,
+        clear_color: Option<wgpu::Color>,
+    ) {
+        if models.is_empty() && trail_vertices.is_empty() && clear_color.is_none() {
             return;
         }
 
@@ -743,7 +804,7 @@ impl EntityRenderPipeline {
             });
         }
 
-        if prepared.is_empty() {
+        if prepared.is_empty() && clear_color.is_none() {
             return;
         }
 
@@ -762,6 +823,11 @@ impl EntityRenderPipeline {
                     stencil_ops: None,
                 });
 
+            let color_load = match clear_color {
+                Some(color) => wgpu::LoadOp::Clear(color),
+                None => wgpu::LoadOp::Load,
+            };
+
             let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("jx2_entity_render_pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -769,7 +835,7 @@ impl EntityRenderPipeline {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load, // preserve terrain rendered underneath!
+                        load: color_load,
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -779,13 +845,24 @@ impl EntityRenderPipeline {
                 multiview_mask: None,
             });
 
-            for draw in &prepared {
-                rpass.set_pipeline(self.get_skinned_pipeline(draw.blend_mode));
-                rpass.set_bind_group(0, &scene_bind_group, &[]);
-                rpass.set_bind_group(1, &draw.bind_group, &[]);
-                rpass.set_vertex_buffer(0, draw.vertex_buffer.slice(..));
-                rpass.set_index_buffer(draw.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                rpass.draw_indexed(0..draw.index_count, 0, 0..1);
+            let degenerate_rect = viewport.is_some_and(|[_, _, w, h]| w <= 0.0 || h <= 0.0)
+                || scissor.is_some_and(|[_, _, w, h]| w == 0 || h == 0);
+            if !degenerate_rect {
+                if let Some([x, y, w, h]) = viewport {
+                    rpass.set_viewport(x, y, w, h, 0.0, 1.0);
+                }
+                if let Some([x, y, w, h]) = scissor {
+                    rpass.set_scissor_rect(x, y, w, h);
+                }
+
+                for draw in &prepared {
+                    rpass.set_pipeline(self.get_skinned_pipeline(draw.blend_mode));
+                    rpass.set_bind_group(0, &scene_bind_group, &[]);
+                    rpass.set_bind_group(1, &draw.bind_group, &[]);
+                    rpass.set_vertex_buffer(0, draw.vertex_buffer.slice(..));
+                    rpass.set_index_buffer(draw.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                    rpass.draw_indexed(0..draw.index_count, 0, 0..1);
+                }
             }
         }
 
@@ -1171,6 +1248,95 @@ impl EntityRenderPipeline {
             bind_group,
         ))
     }
+}
+
+/// Builds a left-handed perspective View-Projection matrix (`z` in `[0, 1]` for `wgpu`)
+/// in WGSL column-major layout (`m[col][row]`), matching `skinned_mesh.wgsl`.
+pub fn build_preview_view_proj(
+    eye: [f32; 3],
+    target: [f32; 3],
+    aspect: f32,
+    fov_y_rad: f32,
+    near: f32,
+    far: f32,
+) -> [[f32; 4]; 4] {
+    fn sub3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+        [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+    }
+    fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
+        a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    }
+    fn cross3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    }
+    fn norm3(v: [f32; 3]) -> [f32; 3] {
+        let len = dot3(v, v).sqrt();
+        if len > 1e-6 {
+            [v[0] / len, v[1] / len, v[2] / len]
+        } else {
+            [0.0, 0.0, 1.0]
+        }
+    }
+
+    let z_axis = norm3(sub3(target, eye));
+    let raw_x = cross3([0.0, 1.0, 0.0], z_axis);
+    let x_axis = if dot3(raw_x, raw_x) > 1e-12 {
+        norm3(raw_x)
+    } else {
+        norm3(cross3([0.0, 0.0, 1.0], z_axis))
+    };
+    let y_axis = cross3(z_axis, x_axis);
+
+    let view: [[f32; 4]; 4] = [
+        [x_axis[0], y_axis[0], z_axis[0], 0.0],
+        [x_axis[1], y_axis[1], z_axis[1], 0.0],
+        [x_axis[2], y_axis[2], z_axis[2], 0.0],
+        [
+            -dot3(x_axis, eye),
+            -dot3(y_axis, eye),
+            -dot3(z_axis, eye),
+            1.0,
+        ],
+    ];
+
+    let y_scale = 1.0 / (fov_y_rad * 0.5).tan().max(1e-6);
+    let x_scale = y_scale / aspect.max(1e-6);
+    let depth_span = (far - near).max(1e-6);
+    let zf_zn = far / depth_span;
+
+    let proj: [[f32; 4]; 4] = [
+        [x_scale, 0.0, 0.0, 0.0],
+        [0.0, y_scale, 0.0, 0.0],
+        [0.0, 0.0, zf_zn, 1.0],
+        [0.0, 0.0, -near * zf_zn, 0.0],
+    ];
+
+    let mut out = [[0.0f32; 4]; 4];
+    for col in 0..4 {
+        for row in 0..4 {
+            out[col][row] = proj[0][row] * view[col][0]
+                + proj[1][row] * view[col][1]
+                + proj[2][row] * view[col][2]
+                + proj[3][row] * view[col][3];
+        }
+    }
+    out
+}
+
+/// Builds a column-major model-to-world matrix (`T_y(offset_y) * R_y(yaw_rad) * S(scale)`)
+/// matching `skinned_mesh.wgsl` (`model_uniforms.world_transform * pos`).
+pub fn build_preview_world_transform(yaw_rad: f32, scale: f32, offset_y: f32) -> [[f32; 4]; 4] {
+    let (sin_y, cos_y) = yaw_rad.sin_cos();
+    [
+        [scale * cos_y, 0.0, -scale * sin_y, 0.0],
+        [0.0, scale, 0.0, 0.0],
+        [scale * sin_y, 0.0, scale * cos_y, 0.0],
+        [0.0, offset_y, 0.0, 1.0],
+    ]
 }
 
 /// GPU 2D Texture Cache for 3D Entity `.tga` textures.
