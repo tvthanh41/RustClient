@@ -1,6 +1,6 @@
 # TASK-22-04A: Add `GameSession::feed_tcp_frame`, `SyncEnd`/`SyncTime` state, and `push_system_message` in `jx2-app`
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Severity:** `CRITICAL`
 - **Complexity:** `[Complexity: Medium]`
 - **Origin:** Planned (FEAT-22, Live Audit Track 1 `T1-01`, `T1-04`, `T1-05`)
@@ -60,11 +60,11 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-protocol/` (completed in `TASK-22-03A`/`22-03B`)
 
 ## Done when
-- [ ] `GameSession::feed_tcp_frame` demuxes `enter_world_frame1.bin` (`41` pkts, `7` items) and `enter_world_frame2.bin` (queues exactly 1 `ClientPacket::SyncEnd`)
-- [ ] `session_burst_handshake_tests` passes (production caller: `ScreenHost::tick` wired in `TASK-22-04B`)
-- [ ] Scoped tests pass: `cargo test -p jx2-app --lib --test session_burst_handshake_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-app --lib --test session_burst_handshake_tests -- -D warnings` and `cargo fmt -p jx2-app -- --check`
-- [ ] No field/state is written but never read
+- [x] `GameSession::feed_tcp_frame` demuxes `enter_world_frame1.bin` (`41` pkts, `7` items) and `enter_world_frame2.bin` (queues exactly 1 `ClientPacket::SyncEnd`)
+- [x] `session_burst_handshake_tests` passes (production caller: `ScreenHost::tick` wired in `TASK-22-04B`)
+- [x] Scoped tests pass: `cargo test -p jx2-app --lib --test session_burst_handshake_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-app --lib --test session_burst_handshake_tests -- -D warnings` and `cargo fmt -p jx2-app -- --check`
+- [x] No field/state is written but never read
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-07: Completed and approved (scoped tests/clippy/fmt green).

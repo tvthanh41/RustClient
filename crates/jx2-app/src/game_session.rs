@@ -268,6 +268,17 @@ struct ItemSession {
     last_item_protection_outcome: Option<ItemProtectionOutcome>,
 }
 
+/// Summary returned by [`GameSession::feed_tcp_frame`] after splitting and dispatching
+/// a stripped `Standard4` GameServer S2C TCP frame.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TcpFrameSummary {
+    pub packets_split: usize,
+    pub packets_handled: usize,
+    pub packets_failed: usize,
+    pub saw_sync_end: bool,
+    pub unconsumed_bytes: usize,
+}
+
 /// Public client composition root pairing [`GameLoop`] with [`WorldSimulation`].
 pub struct GameSession {
     pub game_loop: GameLoop,
@@ -318,6 +329,8 @@ pub struct GameSession {
     automation_cfg: AutomationConfig,
     last_auto_potion_ms: Option<u64>,
     last_automation_outcome: AutomationOutcome,
+    sync_end_received: bool,
+    last_sync_time_tick: Option<u32>,
 }
 
 impl GameSession {
@@ -377,6 +390,8 @@ impl GameSession {
             automation_cfg: AutomationConfig::default(),
             last_auto_potion_ms: None,
             last_automation_outcome: AutomationOutcome::default(),
+            sync_end_received: false,
+            last_sync_time_tick: None,
         }
     }
 
@@ -2223,6 +2238,23 @@ impl GameSession {
         self.chat.view()
     }
 
+    /// Appends a client-originated system notice to the chat log (visible via [`Self::chat_view`]).
+    pub fn push_system_message(&mut self, text: impl Into<String>) {
+        self.chat.push_system_message(text);
+    }
+
+    /// Returns whether `S2C 0x21` (`SyncEnd`) has been received in this session.
+    #[must_use]
+    pub fn sync_end_received(&self) -> bool {
+        self.sync_end_received
+    }
+
+    /// Returns the most recently echoed `client_tick` from `S2C 0x20` (`SyncTime`), if any.
+    #[must_use]
+    pub fn last_sync_time_tick(&self) -> Option<u32> {
+        self.last_sync_time_tick
+    }
+
     /// Replaces the loaded `\settings\string_resource.txt` lookup table.
     pub fn set_string_resources(&mut self, table: StringResourceTable) {
         self.string_resources = table;
@@ -2883,12 +2915,60 @@ impl GameSession {
         )
     }
 
+    /// Splits a stripped `Standard4` GameServer S2C TCP burst frame into subpackets and feeds
+    /// each subpacket through [`Self::feed_network_frame`].
+    /// See `docs/evidence/gameserver-s2c-demux-and-handshake.md`.
+    pub fn feed_tcp_frame(&mut self, frame: &[u8]) -> TcpFrameSummary {
+        let split = jx2_protocol::split_s2c_tcp_frame(frame);
+        let unconsumed_bytes = frame.len().saturating_sub(split.unconsumed_offset);
+        if let Some(err) = split.error {
+            tracing::warn!(
+                unconsumed = unconsumed_bytes,
+                error = ?err,
+                "S2C TCP burst split error"
+            );
+        }
+
+        let mut summary = TcpFrameSummary {
+            packets_split: split.packets.len(),
+            unconsumed_bytes,
+            ..TcpFrameSummary::default()
+        };
+
+        for pkt in split.packets {
+            if pkt.first() == Some(&0x21) {
+                summary.saw_sync_end = true;
+            }
+            match self.feed_network_frame_inner(pkt) {
+                Ok(_) => summary.packets_handled += 1,
+                Err(err) => {
+                    summary.packets_failed += 1;
+                    tracing::warn!(
+                        opcode = pkt.first().copied(),
+                        len = pkt.len(),
+                        error = ?err,
+                        "S2C subpacket decode error"
+                    );
+                }
+            }
+        }
+
+        summary
+    }
+
     /// Decodes one S2C frame, routes QuickBar, quest (`SyncTaskValue`, `GTaskStateSync`), chat
     /// (`ChatChannel`, `DynChannelSync`, `NewTongHandler`), and configured item updates, forwards
     /// world packets to `WorldSimulation::apply_decoded_server_packet`, resets combat, item,
     /// quest, and chat session state on role transitions, and applies visual position reconciliation
     /// events.
     pub fn feed_network_frame(&mut self, frame: &[u8]) -> bool {
+        self.feed_network_frame_inner(frame).unwrap_or(false)
+    }
+
+    fn feed_network_frame_inner(
+        &mut self,
+        frame: &[u8],
+    ) -> Result<bool, jx2_protocol::ProtocolError> {
         let prev_local_dw_id = self.local_player_dw_id();
         let prev_local_dead = self.is_local_player_dead();
         let prev_local_stall_state = self.local_player_stall_state();
@@ -2897,13 +2977,23 @@ impl GameSession {
             watched_seller_id.and_then(|id| self.sim.world.entity_stall_state(id));
         let packet = match self.sim.dispatcher.decode_s2c(frame) {
             Ok(packet) => packet,
-            Err(_) => {
+            Err(err) => {
                 self.sync_reconciler_events();
-                return false;
+                return Err(err);
             }
         };
 
         let applied = match &packet {
+            ServerPacket::SyncEnd => {
+                // Single owner of C2S 0x22 handshake reply (docs/evidence/gameserver-s2c-demux-and-handshake.md §4).
+                self.sync_end_received = true;
+                self.outbound_packets.push(ClientPacket::SyncEnd);
+                true
+            }
+            ServerPacket::SyncTime { client_tick, .. } => {
+                self.last_sync_time_tick = Some(*client_tick);
+                true
+            }
             ServerPacket::QuickBarSync(p) => {
                 self.handle_quickbar_sync(*p);
                 true
@@ -3548,7 +3638,7 @@ impl GameSession {
             self.sync_npc_quest_markers();
         }
         self.sync_reconciler_events();
-        applied
+        Ok(applied)
     }
 
     /// Queues a validated item move intent without changing confirmed placement (0x00663dce).

@@ -25,7 +25,7 @@ pub use combat_input::{
 pub use game_session::{
     CombatInputOutcome, GameSession, ItemProtectionError, ItemProtectionOp, ItemProtectionOutcome,
     ItemProtectionRequest, ItemSessionSetupError, LocalCharacterDamage, LocalStatAllocationState,
-    MAX_VISUAL_FRAME_DELTA_MS,
+    TcpFrameSummary, MAX_VISUAL_FRAME_DELTA_MS,
 };
 pub use news_and_sysmsg::{
     strip_color_tags, NewsMarqueeState, NewsMarqueeView, StringResourceTable,
