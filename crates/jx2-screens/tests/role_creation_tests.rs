@@ -144,25 +144,27 @@ fn spawn_create_role_peer(
         stream.write_all(&reject_frame).await.expect("write reject");
         stream.flush().await.expect("flush reject");
 
-        // 2nd C2S 0x21 on same stream -> confirm with result = 1
-        let create_2 = read_next_c2s_frame(&mut stream, &mut framer)
-            .await
-            .expect("second create request");
-        assert_eq!(create_2[0], BISHOP_OPCODE_CREATE_ROLE);
-        let _ = create_tx.send(create_2);
-        let confirm = build_create_role_result_body(1);
-        let confirm_frame =
-            encode_frame(FramerMode::Standard4, None, &confirm).expect("encode create confirm");
-        stream
-            .write_all(&confirm_frame)
-            .await
-            .expect("write confirm");
-        stream.flush().await.expect("flush confirm");
-
-        // C2S 0x23 on same stream -> record entered role name
-        if let Some(enter_payload) = read_next_c2s_frame(&mut stream, &mut framer).await {
-            let role_name = decode_enter_role_name(&enter_payload);
-            let _ = enter_tx.send(role_name);
+        // Subsequent C2S 0x21 confirm with result = 1; C2S 0x23 records entered role name.
+        while let Some(payload) = read_next_c2s_frame(&mut stream, &mut framer).await {
+            match payload.first().copied() {
+                Some(BISHOP_OPCODE_CREATE_ROLE) => {
+                    let _ = create_tx.send(payload);
+                    let confirm = build_create_role_result_body(1);
+                    let confirm_frame = encode_frame(FramerMode::Standard4, None, &confirm)
+                        .expect("encode create confirm");
+                    stream
+                        .write_all(&confirm_frame)
+                        .await
+                        .expect("write confirm");
+                    stream.flush().await.expect("flush confirm");
+                }
+                Some(BISHOP_OPCODE_ENTER_GAME) => {
+                    let role_name = decode_enter_role_name(&payload);
+                    let _ = enter_tx.send(role_name);
+                    break;
+                }
+                _ => {}
+            }
         }
     });
     (addr, create_rx, enter_rx)
@@ -401,7 +403,7 @@ fn creation_keeps_the_list_server_owned() {
         .expect("expected first C2S 0x21");
     assert_eq!(
         wire_1,
-        vec![0x21, 0x03, 0x00, 0x00, b'h', b'e', b'r', b'o', b'_', b'n', b'e', b'w', 0x00]
+        vec![0x21, 0x00, 0x00, 0x00, b'h', b'e', b'r', b'o', b'_', b'n', b'e', b'w', 0x00]
     );
 
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -472,7 +474,10 @@ fn creation_keeps_the_list_server_owned() {
         now_ms = now_ms.saturating_add(16);
     }
 
-    assert!(is_widget_disabled(&host, ROLE_SELECT_HASH, "OpenCreateBtn"));
+    assert!(
+        !is_widget_disabled(&host, ROLE_SELECT_HASH, "OpenCreateBtn"),
+        "OpenCreateBtn must stay enabled with 1 role (< 3)"
+    );
     let draw_after_confirm = host.draw_list(now_ms, &metrics);
     assert!(
         draw_after_confirm
@@ -482,8 +487,46 @@ fn creation_keeps_the_list_server_owned() {
         "confirmed role must be rendered in RoleSelectScreen"
     );
 
-    // Click EnterBtn -> sends C2S 0x23 naming "hero_new".
-    let _ = click_at(&mut host, 306.0, 356.0, now_ms + 10, &metrics);
+    // 4. Create 2nd and 3rd roles -> OpenCreateBtn stays enabled after 2, disables only after 3.
+    for (name, expect_disabled_after) in [("hero_2", false), ("hero_3", true)] {
+        let (_, open_rel) = click_at(&mut host, 478.0, 356.0, now_ms + 10, &metrics);
+        assert_create_scripts_stripped(&mut host, &open_rel);
+        assert!(has_screen(&host, CREATE_ROLE_HASH));
+        let _ = click_at(&mut host, 400.0, 205.0, now_ms + 20, &metrics);
+        type_text(&mut host, name, now_ms + 30, &metrics);
+        let (_, submit_rel) = click_at(&mut host, 306.0, 254.0, now_ms + 40, &metrics);
+        assert_create_scripts_stripped(&mut host, &submit_rel);
+
+        let wire = create_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("expected C2S 0x21 for additional role");
+        assert_eq!(wire[0], BISHOP_OPCODE_CREATE_ROLE);
+        assert_eq!(wire[1], 0x00);
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        now_ms += 50;
+        loop {
+            host.tick(now_ms);
+            if !has_screen(&host, CREATE_ROLE_HASH) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for CREATE_ROLE_HASH to close after creating {name}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+            now_ms = now_ms.saturating_add(16);
+        }
+        assert_eq!(
+            is_widget_disabled(&host, ROLE_SELECT_HASH, "OpenCreateBtn"),
+            expect_disabled_after,
+            "OpenCreateBtn disabled state mismatch after creating {name}"
+        );
+    }
+
+    // Select row 0 ("hero_new") and click EnterBtn -> sends C2S 0x23 naming "hero_new".
+    let _ = click_at(&mut host, 316.0, 196.0, now_ms + 10, &metrics);
+    let _ = click_at(&mut host, 306.0, 356.0, now_ms + 20, &metrics);
     let entered = enter_rx
         .recv_timeout(Duration::from_secs(3))
         .expect("expected C2S 0x23 after role creation");

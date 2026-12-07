@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use jx2_protocol::bishop::{
-    BishopCreateRoleRequest, BishopRoleEntry, BISHOP_MAX_ROLES, BISHOP_ROLE_ENTRY_SIZE,
+    route_name, BishopCreateRoleRequest, BishopRoleEntry, BISHOP_MAX_ROLES, BISHOP_ROLE_ENTRY_SIZE,
     BISHOP_ROLE_NAME_SIZE,
 };
 use jx2_ui::layout::{RawValue, WndClass};
@@ -51,7 +51,36 @@ const ROW_STEP_X: i32 = 168;
 const ROW_STEP_Y: i32 = 26;
 const ROWS_PER_COLUMN: usize = 6;
 const ROW_COLUMNS: usize = 2;
+const ROLE_PAGE_SIZE: usize = 3;
+const MAX_CREATE_ROLES: usize = 3;
 const _: () = assert!(ROWS_PER_COLUMN * ROW_COLUMNS >= BISHOP_MAX_ROLES);
+
+/// Formats a UNIX timestamp (seconds) as deterministic UTC `YYYY-M-D HH:MM`, or `""` when `0`.
+pub fn format_role_timestamp(unix_secs: u32) -> String {
+    if unix_secs == 0 {
+        return String::new();
+    }
+    let secs = i64::from(unix_secs);
+    let days = secs.div_euclid(86_400);
+    let sec_of_day = secs.rem_euclid(86_400);
+    let hour = sec_of_day / 3_600;
+    let minute = (sec_of_day % 3_600) / 60;
+
+    // Howard Hinnant's civil-from-days algorithm (UTC, proleptic Gregorian).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut year = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    if month <= 2 {
+        year += 1;
+    }
+    format!("{year}-{month}-{day} {hour:02}:{minute:02}")
+}
 
 const ROLE_SELECT_INI: &[u8] = b"\
 [Main]\n\
@@ -236,7 +265,15 @@ impl RoleSelectScreen {
     }
 
     pub fn can_open_create(&self) -> bool {
-        self.roles.is_empty() && !self.pending_enter && !self.pending_create
+        self.roles.len() < MAX_CREATE_ROLES && !self.pending_enter && !self.pending_create
+    }
+
+    pub fn body_type(&self) -> u8 {
+        self.body_type as u8
+    }
+
+    pub fn scroll_offset(&self) -> usize {
+        self.scroll_offset
     }
 
     pub fn status(&self) -> &str {
@@ -250,14 +287,17 @@ impl RoleSelectScreen {
     pub fn set_roles(&mut self, roles: Vec<BishopRoleEntry>) {
         self.roles = roles;
         self.scroll_offset = 0;
-        if let Some(selected) = self.selected_name.as_deref() {
-            let still_present = self
-                .roles
+        let still_present = self.selected_name.as_deref().is_some_and(|selected| {
+            self.roles
                 .iter()
-                .any(|role| role.name_str() == Some(selected));
-            if !still_present {
-                self.selected_name = None;
-            }
+                .any(|role| role.name_str() == Some(selected))
+        });
+        if !still_present {
+            self.selected_name = self
+                .roles
+                .first()
+                .and_then(|role| role.name_str())
+                .map(str::to_string);
         }
     }
 
@@ -275,14 +315,15 @@ impl RoleSelectScreen {
         true
     }
 
-    pub fn scroll(&mut self, delta: isize) {
-        if self.roles.len() <= 3 {
+    pub fn scroll(&mut self, delta_pages: isize) {
+        if self.roles.len() <= ROLE_PAGE_SIZE {
             self.scroll_offset = 0;
             return;
         }
-        let max_offset = self.roles.len() - 3;
+        let max_offset = ((self.roles.len().saturating_sub(1)) / ROLE_PAGE_SIZE) * ROLE_PAGE_SIZE;
+        let step = delta_pages.saturating_mul(ROLE_PAGE_SIZE as isize);
         self.scroll_offset =
-            (self.scroll_offset as isize + delta).clamp(0, max_offset as isize) as usize;
+            (self.scroll_offset as isize + step).clamp(0, max_offset as isize) as usize;
     }
 
     pub fn set_body_type(&mut self, body_type: usize) {
@@ -348,10 +389,10 @@ impl RoleSelectScreen {
     }
 
     pub fn try_begin_create(&mut self, name: &str) -> Result<String, String> {
-        if !self.roles.is_empty() || self.pending_enter || self.pending_create {
+        if self.roles.len() >= MAX_CREATE_ROLES || self.pending_enter || self.pending_create {
             return Err(self.create_status.clone());
         }
-        if let Err(err) = BishopCreateRoleRequest::new(name) {
+        if let Err(err) = BishopCreateRoleRequest::with_params(name, [self.body_type(), 0, 0]) {
             let msg = err.to_string();
             self.create_status = msg.clone();
             return Err(msg);
@@ -373,9 +414,12 @@ impl RoleSelectScreen {
         let bytes = name.as_bytes();
         let len = bytes.len().min(BISHOP_ROLE_NAME_SIZE - 1);
         entry_name[..len].copy_from_slice(&bytes[..len]);
+        let mut raw = [0u8; BISHOP_ROLE_ENTRY_SIZE];
+        raw[..BISHOP_ROLE_NAME_SIZE].copy_from_slice(&entry_name);
+        raw[0x20] = self.body_type();
         self.roles.push(BishopRoleEntry {
             name: entry_name,
-            raw: [0u8; BISHOP_ROLE_ENTRY_SIZE],
+            raw,
         });
         self.selected_name = Some(name.to_string());
     }
@@ -390,19 +434,18 @@ impl RoleSelectScreen {
                 }
             }
         }
+        let enter_disabled =
+            self.roles.is_empty() || self.selected_name.is_none() || self.pending_enter;
         for name in ["EnterBtn", "Ok"] {
             if let Some(id) = screen.tree.find(name) {
                 if let Some(widget) = screen.tree.widget_mut(id) {
-                    widget.flags.set(WidgetFlags::DISABLED, self.pending_enter);
+                    widget.flags.set(WidgetFlags::DISABLED, enter_disabled);
                 }
             }
         }
         if let Some(id) = screen.tree.find("Del") {
             if let Some(widget) = screen.tree.widget_mut(id) {
-                widget.flags.set(
-                    WidgetFlags::DISABLED,
-                    self.roles.is_empty() || self.selected_name.is_none() || self.pending_enter,
-                );
+                widget.flags.set(WidgetFlags::DISABLED, enter_disabled);
             }
         }
         for name in ["OpenCreateBtn", "New"] {
@@ -410,13 +453,23 @@ impl RoleSelectScreen {
                 if let Some(widget) = screen.tree.widget_mut(id) {
                     widget.flags.set(
                         WidgetFlags::DISABLED,
-                        !self.roles.is_empty() || self.pending_enter || self.pending_create,
+                        self.roles.len() >= MAX_CREATE_ROLES
+                            || self.pending_enter
+                            || self.pending_create,
                     );
                 }
             }
         }
+        let hide_scroll = self.roles.len() <= ROLE_PAGE_SIZE;
+        for name in ["ScrollUp", "ScrollDown"] {
+            if let Some(id) = screen.tree.find(name) {
+                if let Some(widget) = screen.tree.widget_mut(id) {
+                    widget.flags.set(WidgetFlags::HIDDEN, hide_scroll);
+                }
+            }
+        }
         let mut selected_slot: Option<usize> = None;
-        for slot in 0..3 {
+        for slot in 0..ROLE_PAGE_SIZE {
             let role = self.roles.get(self.scroll_offset + slot);
             let name_text = role.and_then(|r| r.name_str()).unwrap_or("");
             let is_selected = role
@@ -427,6 +480,12 @@ impl RoleSelectScreen {
             }
             if let Some(id) = screen.tree.find(&format!("RoleIndex{slot}")) {
                 screen.set_button_checked(id, is_selected);
+                if let Some(widget) = screen.tree.widget_mut(id) {
+                    widget.props.insert(
+                        "$Label",
+                        RawValue::text((self.scroll_offset + slot + 1).to_string()),
+                    );
+                }
             }
             if let Some(id) = screen.tree.find(&format!("Name{slot}")) {
                 if let Some(widget) = screen.tree.widget_mut(id) {
@@ -434,20 +493,43 @@ impl RoleSelectScreen {
                     widget.flags.set(WidgetFlags::HIDDEN, role.is_none());
                 }
             }
-            for prefix in ["Level", "LoginOrDeleteTime"] {
-                if let Some(id) = screen.tree.find(&format!("{prefix}{slot}")) {
-                    if let Some(widget) = screen.tree.widget_mut(id) {
-                        if role.is_none() {
-                            widget.props.insert("$Text", RawValue::text(""));
-                        }
-                        widget.flags.set(WidgetFlags::HIDDEN, role.is_none());
-                    }
+            if let Some(id) = screen.tree.find(&format!("Level{slot}")) {
+                if let Some(widget) = screen.tree.widget_mut(id) {
+                    let level_text = role
+                        .map(|r| format!("{}\ncấp {}", route_name(r.route()), r.level()))
+                        .unwrap_or_default();
+                    widget.props.insert("$Text", RawValue::text(level_text));
+                    widget.flags.set(WidgetFlags::HIDDEN, role.is_none());
+                }
+            }
+            if let Some(id) = screen.tree.find(&format!("LoginOrDeleteTime{slot}")) {
+                if let Some(widget) = screen.tree.widget_mut(id) {
+                    let time_text = role
+                        .map(|r| format_role_timestamp(r.last_login_time()))
+                        .unwrap_or_default();
+                    widget.props.insert("$Text", RawValue::text(time_text));
+                    widget.flags.set(WidgetFlags::HIDDEN, role.is_none());
                 }
             }
             if let Some(id) = screen.tree.find(&format!("Freeze{slot}")) {
                 if let Some(widget) = screen.tree.widget_mut(id) {
-                    widget.flags.set(WidgetFlags::HIDDEN, true);
+                    widget.flags.set(
+                        WidgetFlags::HIDDEN,
+                        !role.is_some_and(BishopRoleEntry::is_frozen),
+                    );
                 }
+            }
+        }
+        let selected_pending_delete = self
+            .selected_name
+            .as_deref()
+            .and_then(|name| self.roles.iter().find(|r| r.name_str() == Some(name)))
+            .is_some_and(BishopRoleEntry::is_pending_delete);
+        if let Some(id) = screen.tree.find("SelDeleteRoleTip") {
+            if let Some(widget) = screen.tree.widget_mut(id) {
+                widget
+                    .flags
+                    .set(WidgetFlags::HIDDEN, !selected_pending_delete);
             }
         }
         if let Some(sel_id) = screen.tree.find("ImgSelected") {

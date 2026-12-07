@@ -434,9 +434,10 @@ fn role_select_requests_only_the_selected_role() {
     let fonts = startup_fonts().expect("startup_fonts");
     let metrics = FontMetrics::new(&fonts);
 
-    // 1. Empty role list (count = 0): transitions to ROLE_SELECT_HASH; clicking EnterBtn emits 0 C2S 0x23 packets.
+    // 1. Empty role list (count = 0): transitions to ROLE_SELECT_HASH; EnterBtn is disabled and clicking it emits 0 C2S 0x23 packets.
     let (empty_addr, empty_enter_rx) = spawn_role_peer(&peer_rt, vec![], EnterReply::ObserveOnly);
     let mut empty_host = login_to_role_select(empty_addr, &metrics);
+    assert!(is_enter_disabled(&empty_host));
     let (press, release) = click_at(&mut empty_host, 306.0, 356.0, 100, &metrics);
     assert_role_enter_stripped(&mut empty_host, &press);
     assert_role_enter_stripped(&mut empty_host, &release);
@@ -446,11 +447,22 @@ fn role_select_requests_only_the_selected_role() {
             .is_err(),
         "empty role list must emit 0 C2S 0x23 packets"
     );
-    assert!(!is_enter_disabled(&empty_host));
+    assert!(is_enter_disabled(&empty_host));
+
+    // 1b. Non-empty role list auto-selects slot 0 ("hero_a"): clicking EnterBtn immediately sends C2S 0x23 for "hero_a".
+    let (auto_addr, auto_enter_rx) =
+        spawn_role_peer(&peer_rt, vec!["hero_a", "hero_b"], EnterReply::ObserveOnly);
+    let mut auto_host = login_to_role_select(auto_addr, &metrics);
+    assert!(!is_enter_disabled(&auto_host));
+    let _ = click_at(&mut auto_host, 306.0, 356.0, 105, &metrics);
+    let auto_entered = auto_enter_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("auto-selected slot 0 must send C2S 0x23 on EnterBtn");
+    assert_eq!(auto_entered, "hero_a");
 
     // 2 & 3. Two roles ("hero_a", "hero_b") with peer closing stream (EOF) on enter:
-    //        clicking EnterBtn before selecting emits 0 packets;
-    //        clicking row 1 ("hero_b") then EnterBtn sends C2S 0x23 naming "hero_b";
+    //        slot 0 ("hero_a") is auto-selected and EnterBtn is enabled;
+    //        clicking row 1 ("hero_b") overrides selection and EnterBtn sends C2S 0x23 naming "hero_b";
     //        peer EOF closes ROLE_SELECT_HASH and reopens LOGIN_SCREEN_HASH with DISCONNECTED status.
     let (eof_addr, eof_enter_rx) =
         spawn_role_peer(&peer_rt, vec!["hero_a", "hero_b"], EnterReply::CloseEof);
@@ -479,14 +491,7 @@ fn role_select_requests_only_the_selected_role() {
         .items
         .iter()
         .any(|item| matches!(item, DrawItem::Text(cmd) if cmd.text.as_ref() == "hero_b")));
-
-    let _ = click_at(&mut eof_host, 306.0, 356.0, 110, &metrics);
-    assert!(
-        eof_enter_rx
-            .recv_timeout(Duration::from_millis(120))
-            .is_err(),
-        "clicking EnterBtn before selecting a role must emit 0 C2S 0x23 packets"
-    );
+    assert!(!is_enter_disabled(&eof_host));
 
     // Click row 1 ("hero_b") at root (220, 140) + row 1 offset (16, 70) -> center (316, 222).
     let (sel_press, _) = click_at(&mut eof_host, 316.0, 222.0, 120, &metrics);
@@ -575,6 +580,7 @@ fn fresh_role_list_clears_invalidated_selection_and_pending_blocks_selection() {
 
     let mut screen = RoleSelectScreen::new();
     screen.set_roles(vec![role_entry(b"hero_a"), role_entry(b"hero_b")]);
+    assert_eq!(screen.selected_name(), Some("hero_a"));
     assert!(screen.select_at(root, PointI::new(250, 220)));
     assert_eq!(screen.selected_name(), Some("hero_b"));
 
@@ -582,12 +588,19 @@ fn fresh_role_list_clears_invalidated_selection_and_pending_blocks_selection() {
     screen.set_roles(vec![role_entry(b"hero_b"), role_entry(b"hero_c")]);
     assert_eq!(screen.selected_name(), Some("hero_b"));
 
-    // Fresh list dropping hero_b clears selection so enter emits nothing.
+    // Fresh list dropping hero_b auto-selects slot 0 ("hero_a").
     screen.set_roles(vec![role_entry(b"hero_a"), role_entry(b"hero_c")]);
-    assert_eq!(screen.selected_name(), None);
-    assert_eq!(screen.try_begin_enter(), None);
+    assert_eq!(screen.selected_name(), Some("hero_a"));
 
-    // Selecting row 0 and beginning enter blocks further selection changes until failure.
+    // Empty list clears selection so enter emits nothing.
+    let mut empty_screen = RoleSelectScreen::new();
+    empty_screen.set_roles(vec![role_entry(b"hero_a")]);
+    assert_eq!(empty_screen.selected_name(), Some("hero_a"));
+    empty_screen.set_roles(Vec::new());
+    assert_eq!(empty_screen.selected_name(), None);
+    assert_eq!(empty_screen.try_begin_enter(), None);
+
+    // Beginning enter on slot 0 blocks further selection changes until failure.
     assert!(screen.select_at(root, PointI::new(250, 190)));
     assert_eq!(screen.try_begin_enter().as_deref(), Some("hero_a"));
     assert!(!screen.select_at(root, PointI::new(250, 220)));

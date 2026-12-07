@@ -484,6 +484,79 @@ impl BishopEnterGameInfo {
     }
 }
 
+/// Role flags bitmask: role is frozen (`Freeze0..2` shown; blocks enter).
+/// See `docs/evidence/role-select-wire-and-3d-preview.md` §1.
+pub const BISHOP_ROLE_FLAG_FROZEN: u8 = 0x01;
+
+/// Role flags bitmask: role is pending deletion (`SelDeleteRoleTip` shown).
+/// See `docs/evidence/role-select-wire-and-3d-preview.md` §1.
+pub const BISHOP_ROLE_FLAG_PENDING_DELETE: u8 = 0x04;
+
+/// Vietnamese route display names (`g_RouteNames[0..=32]`, `z_unpacked.exe 0x0096a2a8`).
+/// See `docs/evidence/role-select-wire-and-3d-preview.md` §1.
+pub const ROUTE_NAMES_VI: [&str; 33] = [
+    "Vô môn phái",
+    "Thiếu Lâm",
+    "Thiếu Lâm Đao",
+    "Thiếu Lâm Trượng",
+    "Thiếu Lâm Quyền",
+    "Đường Môn",
+    "Đường Môn Châm",
+    "Nga My",
+    "Nga Mi Kiếm",
+    "Nga Mi Đàn",
+    "Cái Bang",
+    "Cái Bang Quyền",
+    "Cái Bang Bổng",
+    "Võ Đang",
+    "Võ Đang Kiếm",
+    "Võ Đang Bút",
+    "Dương Môn",
+    "Dương Gia Thương",
+    "Dương Gia Cung",
+    "Ngũ Độc",
+    "Ngũ Độc Tà Hiệp",
+    "Ngũ Độc Cổ Sư",
+    "Côn Lôn",
+    "Côn Lôn",
+    "Minh giáo",
+    "Thánh Chiến",
+    "Trận Binh",
+    "Huyết Nhân",
+    "Thúy Yên",
+    "Vũ Tiên",
+    "Linh Nữ",
+    "Nhậm Hiệp",
+    "Kiếm Tôn",
+];
+
+const ROUTE_TO_FACTION: [u8; 33] = [
+    0, 1, 1, 1, 1, 5, 5, 3, 3, 3, 4, 4, 4, 2, 2, 2, 6, 6, 6, 7, 7, 7, 8, 8, 9, 9, 9, 9, 10, 10, 10,
+    5, 8,
+];
+
+/// Returns the Vietnamese route name for `route` (`0..=32`), defaulting to `"Vô môn phái"`.
+#[must_use]
+pub const fn route_name(route: u8) -> &'static str {
+    let idx = route as usize;
+    if idx < ROUTE_NAMES_VI.len() {
+        ROUTE_NAMES_VI[idx]
+    } else {
+        ROUTE_NAMES_VI[0]
+    }
+}
+
+/// Maps a route id (`0..=32`) to its faction id (`0..=10`, `z_unpacked.exe 0x008fc978`).
+#[must_use]
+pub const fn route_to_faction(route: u8) -> u8 {
+    let idx = route as usize;
+    if idx < ROUTE_TO_FACTION.len() {
+        ROUTE_TO_FACTION[idx]
+    } else {
+        0
+    }
+}
+
 /// Một nhân vật trong `S2C` role list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BishopRoleEntry {
@@ -502,6 +575,104 @@ impl BishopRoleEntry {
             .position(|&b| b == 0)
             .unwrap_or(BISHOP_ROLE_NAME_SIZE);
         std::str::from_utf8(&self.name[..end]).ok()
+    }
+
+    /// Derived sex (`1` = male for body types `0`/`1`, `2` = female for `2`/`3`), matching `RoleSex`.
+    #[must_use]
+    pub const fn sex(&self) -> u8 {
+        match self.raw[0x20] {
+            2 | 3 => 2,
+            _ => 1,
+        }
+    }
+
+    /// Body type (`0`=ManNormal, `1`=ManStrong, `2`=WomanSexy, `3`=WomanAmoretto) at `+0x20`.
+    #[must_use]
+    pub const fn body_type(&self) -> u8 {
+        self.raw[0x20]
+    }
+
+    /// Character level (`u8`) at `+0x21`.
+    #[must_use]
+    pub const fn level(&self) -> u8 {
+        self.raw[0x21]
+    }
+
+    /// Route id (`0..=32`) at `+0x22`.
+    #[must_use]
+    pub const fn route(&self) -> u8 {
+        self.raw[0x22]
+    }
+
+    /// Raw status flags byte at `+0x23`.
+    #[must_use]
+    pub const fn flags(&self) -> u8 {
+        self.raw[0x23]
+    }
+
+    /// Whether the role is frozen (`flags & 0x01 != 0`).
+    #[must_use]
+    pub const fn is_frozen(&self) -> bool {
+        (self.flags() & BISHOP_ROLE_FLAG_FROZEN) != 0
+    }
+
+    /// Whether the role is pending deletion (`flags & 0x04 != 0`).
+    #[must_use]
+    pub const fn is_pending_delete(&self) -> bool {
+        (self.flags() & BISHOP_ROLE_FLAG_PENDING_DELETE) != 0
+    }
+
+    /// Base head part row index (`u16` LE) at `+0x24..+0x26`.
+    #[must_use]
+    pub const fn head_res_id(&self) -> u16 {
+        u16::from_le_bytes([self.raw[0x24], self.raw[0x25]])
+    }
+
+    /// Base body/armor part row index (`u16` LE) at `+0x26..+0x28`.
+    #[must_use]
+    pub const fn body_res_id(&self) -> u16 {
+        u16::from_le_bytes([self.raw[0x26], self.raw[0x27]])
+    }
+
+    /// Base leg/pants part row index (`u16` LE) at `+0x28..+0x2A`.
+    #[must_use]
+    pub const fn leg_res_id(&self) -> u16 {
+        u16::from_le_bytes([self.raw[0x28], self.raw[0x29]])
+    }
+
+    /// Outerwear head part row index (`u16` LE) at `+0x2A..+0x2C`.
+    #[must_use]
+    pub const fn coat_head_res_id(&self) -> u16 {
+        u16::from_le_bytes([self.raw[0x2A], self.raw[0x2B]])
+    }
+
+    /// Outerwear body part row index (`u16` LE) at `+0x2C..+0x2E`.
+    #[must_use]
+    pub const fn coat_body_res_id(&self) -> u16 {
+        u16::from_le_bytes([self.raw[0x2C], self.raw[0x2D]])
+    }
+
+    /// Outerwear leg part row index (`u16` LE) at `+0x2E..+0x30`.
+    #[must_use]
+    pub const fn coat_leg_res_id(&self) -> u16 {
+        u16::from_le_bytes([self.raw[0x2E], self.raw[0x2F]])
+    }
+
+    /// Extra/weapon part row index (`u16` LE) at `+0x30..+0x32`.
+    #[must_use]
+    pub const fn weapon_res_id(&self) -> u16 {
+        u16::from_le_bytes([self.raw[0x30], self.raw[0x31]])
+    }
+
+    /// Last login or scheduled delete UNIX timestamp (`u32` LE seconds) at `+0x54..+0x58`.
+    #[must_use]
+    pub const fn last_login_time(&self) -> u32 {
+        u32::from_le_bytes([
+            self.raw[0x54],
+            self.raw[0x55],
+            self.raw[0x56],
+            self.raw[0x57],
+        ])
     }
 }
 
@@ -690,5 +861,72 @@ mod tests {
         assert_eq!(info.token, 0x7D98_3643);
         assert_eq!(info.game_ip, [192, 168, 45, 130]);
         assert_eq!(info.game_port, 6666);
+    }
+
+    #[test]
+    fn role_entry_decodes_all_88_byte_wire_fields() {
+        let mut body = vec![0u8; BISHOP_ROLE_LIST_HEADER_SIZE + BISHOP_ROLE_ENTRY_SIZE];
+        body[0] = BISHOP_OPCODE_ROLE_LIST;
+        body[0x0A] = 1;
+        let base = BISHOP_ROLE_LIST_HEADER_SIZE;
+        body[base..base + 6].copy_from_slice(b"cbtest");
+        body[base + 0x20] = 2; // WomanSexy
+        body[base + 0x21] = 89; // level
+        body[base + 0x22] = 14; // Võ Đang Kiếm
+        body[base + 0x23] = BISHOP_ROLE_FLAG_FROZEN | BISHOP_ROLE_FLAG_PENDING_DELETE;
+        body[base + 0x24..base + 0x26].copy_from_slice(&101u16.to_le_bytes());
+        body[base + 0x26..base + 0x28].copy_from_slice(&102u16.to_le_bytes());
+        body[base + 0x28..base + 0x2A].copy_from_slice(&103u16.to_le_bytes());
+        body[base + 0x2A..base + 0x2C].copy_from_slice(&201u16.to_le_bytes());
+        body[base + 0x2C..base + 0x2E].copy_from_slice(&202u16.to_le_bytes());
+        body[base + 0x2E..base + 0x30].copy_from_slice(&203u16.to_le_bytes());
+        body[base + 0x30..base + 0x32].copy_from_slice(&301u16.to_le_bytes());
+        body[base + 0x54..base + 0x58].copy_from_slice(&1_709_164_800u32.to_le_bytes());
+
+        let list = BishopRoleList::decode(&body).unwrap();
+        assert_eq!(list.roles.len(), 1);
+        let entry = &list.roles[0];
+        assert_eq!(entry.name_str(), Some("cbtest"));
+        assert_eq!(entry.body_type(), 2);
+        assert_eq!(entry.sex(), 2);
+        assert_eq!(entry.level(), 89);
+        assert_eq!(entry.route(), 14);
+        assert_eq!(entry.flags(), 0x05);
+        assert!(entry.is_frozen());
+        assert!(entry.is_pending_delete());
+        assert_eq!(entry.head_res_id(), 101);
+        assert_eq!(entry.body_res_id(), 102);
+        assert_eq!(entry.leg_res_id(), 103);
+        assert_eq!(entry.coat_head_res_id(), 201);
+        assert_eq!(entry.coat_body_res_id(), 202);
+        assert_eq!(entry.coat_leg_res_id(), 203);
+        assert_eq!(entry.weapon_res_id(), 301);
+        assert_eq!(entry.last_login_time(), 1_709_164_800);
+    }
+
+    #[test]
+    fn route_tables_match_legacy_evidence() {
+        assert_eq!(ROUTE_NAMES_VI.len(), 33);
+        assert_eq!(route_name(0), "Vô môn phái");
+        assert_eq!(route_name(2), "Thiếu Lâm Đao");
+        assert_eq!(route_name(14), "Võ Đang Kiếm");
+        assert_eq!(route_name(31), "Nhậm Hiệp");
+        assert_eq!(route_name(32), "Kiếm Tôn");
+        assert_eq!(route_name(99), "Vô môn phái");
+
+        assert_eq!(route_to_faction(0), 0);
+        assert_eq!(route_to_faction(1), 1);
+        assert_eq!(route_to_faction(5), 5);
+        assert_eq!(route_to_faction(7), 3);
+        assert_eq!(route_to_faction(10), 4);
+        assert_eq!(route_to_faction(13), 2);
+        assert_eq!(route_to_faction(16), 6);
+        assert_eq!(route_to_faction(19), 7);
+        assert_eq!(route_to_faction(22), 8);
+        assert_eq!(route_to_faction(24), 9);
+        assert_eq!(route_to_faction(28), 10);
+        assert_eq!(route_to_faction(31), 5);
+        assert_eq!(route_to_faction(32), 8);
+        assert_eq!(route_to_faction(33), 0);
     }
 }

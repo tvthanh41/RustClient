@@ -3772,7 +3772,8 @@ impl ScreenHost {
                         });
                     if let Some(raw_name) = entered_name {
                         if let Ok(valid_name) = login.role_select.try_begin_create(&raw_name) {
-                            match login.bishop.request_create_role(valid_name) {
+                            let body_type = login.role_select.body_type();
+                            match login.bishop.request_create_role(valid_name, body_type) {
                                 Ok(_) => {
                                     if let Some(opened) = open_connect_info_progress(
                                         &mut self.shell,

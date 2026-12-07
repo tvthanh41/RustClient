@@ -314,8 +314,12 @@ impl BishopSession {
     }
 
     /// Sends `C2S 0x21` (`BishopCreateRoleRequest`) on the live authenticated Bishop stream.
-    pub fn request_create_role(&mut self, name: String) -> Result<u64, ProtocolError> {
-        let req = BishopCreateRoleRequest::new(&name)?;
+    pub fn request_create_role(
+        &mut self,
+        name: String,
+        body_type: u8,
+    ) -> Result<u64, ProtocolError> {
+        let req = BishopCreateRoleRequest::with_params(&name, [body_type, 0, 0])?;
         let (link_slot, mut link) = self.take_active_link()?;
 
         let attempt_id = self.active_attempt;
