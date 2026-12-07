@@ -24,12 +24,10 @@ use jx2_render::{hash_gbk_path, WorldMpsCoord};
 use jx2_screens::host::{world_item_layouts, ScreenHost};
 use jx2_screens::options::{LiveSettingsSink, SettingsSink};
 use jx2_screens::world_overlays::{
-    CHAT_BUBBLE_DRAW_TAG, COMBAT_FEEDBACK_DRAW_TAG, GROUND_OBJECT_LABEL_DRAW_TAG,
-    HOVER_SELECT_RING_DRAW_TAG, HP_BAR_DRAW_TAG, NAMEPLATE_DRAW_TAG, QUEST_MARKER_DRAW_TAG,
-    STALL_BANNER_DRAW_TAG,
+    COMBAT_FEEDBACK_DRAW_TAG, GROUND_OBJECT_LABEL_DRAW_TAG, HP_BAR_DRAW_TAG, NAMEPLATE_DRAW_TAG,
 };
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
-use jx2_ui::{parse_layout, DawnUiShell, DrawItem, LayoutLoader, WidgetId};
+use jx2_ui::{parse_layout, DawnUiShell, DrawItem, LayoutLoader};
 use jx2_vfs::{
     hash_bytes, FindFileMode, PakArchive, VirtualFileSystem, MAGIC_PACK, PAK_HEADER_SIZE,
 };
@@ -465,20 +463,6 @@ fn right_down(pos: (f32, f32)) -> InputEvent {
         button: MouseButton::Right,
         logical: pos,
     }
-}
-
-fn is_world_overlay_tag(widget: WidgetId) -> bool {
-    matches!(
-        widget,
-        QUEST_MARKER_DRAW_TAG
-            | CHAT_BUBBLE_DRAW_TAG
-            | HP_BAR_DRAW_TAG
-            | NAMEPLATE_DRAW_TAG
-            | STALL_BANNER_DRAW_TAG
-            | COMBAT_FEEDBACK_DRAW_TAG
-            | GROUND_OBJECT_LABEL_DRAW_TAG
-            | HOVER_SELECT_RING_DRAW_TAG
-    )
 }
 
 fn local_mps(host: &ScreenHost) -> (i32, i32) {
@@ -1147,7 +1131,7 @@ fn full_playable_runtime_loop_e2e_synthetic_vfs_and_mock_audio() {
             DrawItem::Quad(q) => q.widget,
             DrawItem::Text(t) => t.widget,
         };
-        if is_world_overlay_tag(widget) {
+        if jx2_screens::is_world_overlay_widget(widget) {
             max_overlay_idx = Some(idx);
         } else if min_hud_idx.is_none() {
             min_hud_idx = Some(idx);

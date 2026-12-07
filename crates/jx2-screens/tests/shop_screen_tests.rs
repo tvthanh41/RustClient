@@ -117,7 +117,7 @@ fn find_text_center(
     let dl = host.draw_list(now_ms, metrics);
     let cmd = dl
         .texts()
-        .find(|t| t.text.as_ref() == exact_text)
+        .find(|t| !jx2_screens::is_world_overlay_widget(t.widget) && t.text.as_ref() == exact_text)
         .unwrap_or_else(|| panic!("expected text {exact_text:?} in draw_list"));
     let center = cmd.rect.center();
     (center.x, center.y)

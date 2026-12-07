@@ -311,7 +311,9 @@ fn solid_quads(dl: &DrawList, tint: [u8; 4]) -> Vec<&UiQuad> {
 }
 
 fn texts_matching<'a>(dl: &'a DrawList, text: &str) -> Vec<&'a UiTextCmd> {
-    dl.texts().filter(|t| t.text.as_ref() == text).collect()
+    dl.texts()
+        .filter(|t| !jx2_screens::is_world_overlay_widget(t.widget) && t.text.as_ref() == text)
+        .collect()
 }
 
 fn chat_edit_value(host: &ScreenHost) -> Option<String> {

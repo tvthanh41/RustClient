@@ -3762,7 +3762,7 @@ fn click_draw_text(
     let draw = host.draw_list(*now_ms, metrics);
     let pt = draw
         .texts()
-        .find(|t| t.text.as_ref() == label)
+        .find(|t| !jx2_screens::is_world_overlay_widget(t.widget) && t.text.as_ref() == label)
         .unwrap_or_else(|| panic!("missing text button {label:?}"))
         .rect
         .center();
@@ -4261,8 +4261,13 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
             "legacy Party HUD must emit ImgList route sprites; got keys={keys:?}"
         );
         assert!(
-            draw.texts().any(|t| t.text.as_ref() == "KiemKhach")
-                && !draw.texts().any(|t| t.text.as_ref() == "ThanhLong"),
+            draw.texts()
+                .any(|t| !jx2_screens::is_world_overlay_widget(t.widget)
+                    && t.text.as_ref() == "KiemKhach")
+                && !draw.texts().any(|t| {
+                    !jx2_screens::is_world_overlay_widget(t.widget)
+                        && t.text.as_ref() == "ThanhLong"
+                }),
             "legacy Party HUD must render remote teammates and exclude local self"
         );
         assert!(

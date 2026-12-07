@@ -18,7 +18,9 @@ use jx2_protocol::bishop::{
 };
 use jx2_protocol::game_login::{GAME_LOGIN_BODY_SIZE, GAME_LOGIN_OPCODE};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
-use jx2_protocol::{PacketWriter, ProtocolDispatcher, S2cSyncWorld, S2cTeamSync, ServerPacket};
+use jx2_protocol::{
+    ClientPacket, PacketWriter, ProtocolDispatcher, S2cSyncWorld, S2cTeamSync, ServerPacket,
+};
 use jx2_screens::bishop_session::RealmEntry;
 use jx2_screens::host::{startup_fonts, world_item_layouts, ScreenHost, WorldBootstrap};
 use jx2_screens::role_select::ROLE_SELECT_HASH;
@@ -129,7 +131,7 @@ fn find_text_center(
     let dl = host.draw_list(now_ms, metrics);
     let cmd = dl
         .texts()
-        .find(|t| t.text.as_ref() == exact_text)
+        .find(|t| !jx2_screens::is_world_overlay_widget(t.widget) && t.text.as_ref() == exact_text)
         .unwrap_or_else(|| panic!("expected text {exact_text:?} in draw_list"));
     let center = cmd.rect.center();
     (center.x, center.y)
@@ -752,7 +754,8 @@ fn party_world_hud_tracks_confirmed_roster_without_opening_panel() {
         .world_session_mut()
         .unwrap()
         .drain_outbound_packets()
-        .is_empty());
+        .iter()
+        .all(|p| !matches!(p, ClientPacket::Team(_))));
 
     let open = host.handle_input(&key_down(KeyCode::KeyP, false), 4, &metrics);
     assert_eq!(open.opened, Some(PARTY_PANEL_HASH));

@@ -20,7 +20,7 @@ use jx2_screens::world_overlays::{
 };
 use jx2_screens::WorldHoverTarget;
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
-use jx2_ui::{parse_layout, DawnUiShell, DrawItem, LayoutLoader, RectI, WidgetId};
+use jx2_ui::{parse_layout, DawnUiShell, DrawItem, LayoutLoader, RectI};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
     build_overhead_with_offset, NpcKind, NpcQuestMarker, RegionCoord, WorldSimulation,
@@ -246,20 +246,6 @@ fn mouse_move(pos: (f32, f32)) -> InputEvent {
         logical: pos,
         physical: (f64::from(pos.0), f64::from(pos.1)),
     }
-}
-
-fn is_overhead_tag(widget: WidgetId) -> bool {
-    matches!(
-        widget,
-        QUEST_MARKER_DRAW_TAG
-            | CHAT_BUBBLE_DRAW_TAG
-            | HP_BAR_DRAW_TAG
-            | NAMEPLATE_DRAW_TAG
-            | STALL_BANNER_DRAW_TAG
-            | COMBAT_FEEDBACK_DRAW_TAG
-            | GROUND_OBJECT_LABEL_DRAW_TAG
-            | HOVER_SELECT_RING_DRAW_TAG
-    )
 }
 
 #[test]
@@ -642,7 +628,7 @@ Color=255,255,255
             DrawItem::Quad(q) => q.widget,
             DrawItem::Text(t) => t.widget,
         };
-        if is_overhead_tag(widget) {
+        if jx2_screens::is_world_overlay_widget(widget) {
             max_overhead_idx = Some(idx);
         } else if min_hud_idx.is_none() {
             min_hud_idx = Some(idx);

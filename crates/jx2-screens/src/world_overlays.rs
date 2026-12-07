@@ -20,6 +20,22 @@ pub const COMBAT_FEEDBACK_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 14);
 pub const GROUND_OBJECT_LABEL_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 15);
 pub const HOVER_SELECT_RING_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 16);
 
+/// Returns `true` when `widget` is a synthetic world-overhead tag emitted ahead of 2D HUD panels.
+#[must_use]
+pub const fn is_world_overlay_widget(widget: WidgetId) -> bool {
+    matches!(
+        widget,
+        QUEST_MARKER_DRAW_TAG
+            | CHAT_BUBBLE_DRAW_TAG
+            | HP_BAR_DRAW_TAG
+            | NAMEPLATE_DRAW_TAG
+            | STALL_BANNER_DRAW_TAG
+            | COMBAT_FEEDBACK_DRAW_TAG
+            | GROUND_OBJECT_LABEL_DRAW_TAG
+            | HOVER_SELECT_RING_DRAW_TAG
+    )
+}
+
 const GROUND_MONEY_COLOR: [u8; 3] = [245, 205, 80];
 const GROUND_ITEM_COLOR: [u8; 3] = [255, 240, 170];
 const GROUND_OTHER_COLOR: [u8; 3] = [220, 220, 220];
@@ -494,4 +510,49 @@ fn brighten_rgb(rgb: [u8; 3], delta: u8) -> [u8; 3] {
         rgb[1].saturating_add(delta),
         rgb[2].saturating_add(delta),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_world_overlay_widget_classifies_overlay_hud_and_normal_tags() {
+        let overlay_tags = [
+            QUEST_MARKER_DRAW_TAG,
+            CHAT_BUBBLE_DRAW_TAG,
+            HP_BAR_DRAW_TAG,
+            NAMEPLATE_DRAW_TAG,
+            STALL_BANNER_DRAW_TAG,
+            COMBAT_FEEDBACK_DRAW_TAG,
+            GROUND_OBJECT_LABEL_DRAW_TAG,
+            HOVER_SELECT_RING_DRAW_TAG,
+        ];
+        for tag in overlay_tags {
+            assert!(
+                is_world_overlay_widget(tag),
+                "expected overlay tag {tag:?} to match"
+            );
+        }
+
+        for hud_slot in [0, 2, 3, 4, 6, 7, 9, 10] {
+            let tag = WidgetId::new(u32::MAX, hud_slot);
+            assert!(
+                !is_world_overlay_widget(tag),
+                "expected 2D HUD tag {tag:?} not to match"
+            );
+        }
+
+        for normal in [
+            WidgetId::new(0, 0),
+            WidgetId::new(0, 5),
+            WidgetId::new(0x1234_5678, 11),
+            WidgetId::new(u32::MAX - 1, 16),
+        ] {
+            assert!(
+                !is_world_overlay_widget(normal),
+                "expected normal widget {normal:?} not to match"
+            );
+        }
+    }
 }
