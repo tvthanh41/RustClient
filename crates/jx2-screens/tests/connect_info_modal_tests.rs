@@ -882,9 +882,8 @@ fn enter_submit_blurs_hidden_login_edit_so_input_cannot_bleed_behind_connect_inf
         std::thread::sleep(Duration::from_millis(10));
     }
 
-    // Typing and pressing Enter while Error modal is open must not overwrite InfoString[5] or re-submit.
+    // Typing while Error modal is open must not bleed into hidden Password or overwrite InfoString[5].
     type_ascii(&mut host, "secret123", &mut now_ms, &metrics);
-    let _ = press_enter(&mut host, &mut now_ms, &metrics);
     assert_eq!(edit_text_on(&host, LEGACY_LOGIN_HASH, "Password"), "");
     assert!(!is_widget_hidden(
         &host,
@@ -903,11 +902,20 @@ fn enter_submit_blurs_hidden_login_edit_so_input_cannot_bleed_behind_connect_inf
     );
     assert!(
         !texts.iter().any(|t| t == "Xin nhập tài khoản và mật mã!"),
-        "hidden Password Enter must not overwrite InfoString[5] with InfoString[15]: {texts:?}"
+        "hidden Password input must not overwrite InfoString[5] with InfoString[15]: {texts:?}"
     );
+
+    // Pressing Enter while Error modal has ConfirmBtn visible confirms the modal and returns to
+    // KUiLogin without falling through to submit a second Bishop login request.
+    let confirm_res = press_enter(&mut host, &mut now_ms, &metrics);
+    assert_eq!(confirm_res.closed, Some(LEGACY_CONNECT_INFO_HASH));
+    assert!(!has_screen(&host, LEGACY_CONNECT_INFO_HASH));
+    assert!(has_screen(&host, LEGACY_LOGIN_HASH));
+    assert!(!is_root_hidden(&host, LEGACY_LOGIN_HASH));
+    assert_eq!(edit_text_on(&host, LEGACY_LOGIN_HASH, "Password"), "");
     assert!(
         stall_req_rx.try_recv().is_err(),
-        "Enter behind modal must not submit a second Bishop login request"
+        "Enter on ConfirmBtn must not submit a second Bishop login request"
     );
 
     host.disconnect_active_sessions();

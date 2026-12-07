@@ -1258,6 +1258,7 @@ fn restore_connect_return_target(
     shell: &mut DawnUiShell,
     login: &mut LoginState,
     target: ConnectReturnTarget,
+    now_ms: u32,
 ) -> Option<u32> {
     let mut opened = None;
     match target {
@@ -1285,6 +1286,7 @@ fn restore_connect_return_target(
                 .find(|s| is_login_hash(s.hash))
             {
                 login.screen.sync_widgets(screen);
+                login.screen.prefill_and_focus(screen, now_ms);
             }
         }
         ConnectReturnTarget::RoleSelect => {
@@ -1408,11 +1410,112 @@ fn sync_login_background(shell: &mut DawnUiShell, active_login_bg: Option<&mut S
     }
 }
 
+fn is_screen_widget_visible(screen: &OpenScreen, name: &str) -> bool {
+    screen
+        .tree
+        .find(name)
+        .and_then(|id| screen.tree.widget(id))
+        .is_some_and(|w| !w.flags.contains(WidgetFlags::HIDDEN))
+}
+
+fn handle_connect_info_cancel(
+    shell: &mut DawnUiShell,
+    login: &mut LoginState,
+    now_ms: u32,
+) -> (Option<u32>, Option<u32>) {
+    let return_to_role_select =
+        matches!(login.connect_info.stage(), ConnectInfoStage::CreatingRole);
+    login.bishop.disconnect();
+    login.screen.on_auth_failed("");
+    if return_to_role_select {
+        login.role_select.on_create_failed("");
+    }
+    let closed = close_connect_info(shell, login);
+    let target = if return_to_role_select {
+        ConnectReturnTarget::RoleSelect
+    } else {
+        ConnectReturnTarget::Login
+    };
+    let opened = restore_connect_return_target(shell, login, target, now_ms);
+    (closed, opened)
+}
+
+fn handle_connect_info_confirm(
+    shell: &mut DawnUiShell,
+    login: &mut LoginState,
+    now_ms: u32,
+) -> (Option<u32>, Option<u32>) {
+    let target = match login.connect_info.stage() {
+        ConnectInfoStage::Error { return_to, .. } => *return_to,
+        _ => ConnectReturnTarget::Login,
+    };
+    let closed = close_connect_info(shell, login);
+    let opened = restore_connect_return_target(shell, login, target, now_ms);
+    (closed, opened)
+}
+
+fn handle_realm_confirm(
+    shell: &mut DawnUiShell,
+    login: &mut LoginState,
+    now_ms: u32,
+) -> (Option<u32>, Option<u32>) {
+    let closed = shell
+        .screens()
+        .iter()
+        .find(|s| is_realm_select_hash(s.hash))
+        .map(|s| s.id)
+        .and_then(|id| shell.close(id));
+    let opened = if !shell.screens().iter().any(|s| is_login_hash(s.hash))
+        && shell.loader().by_hash(LEGACY_LOGIN_HASH).is_some()
+        && shell.open_full(LEGACY_LOGIN_HASH, false, false)
+    {
+        Some(LEGACY_LOGIN_HASH)
+    } else {
+        None
+    };
+    if let Some(screen) = shell
+        .screens_mut()
+        .iter_mut()
+        .find(|s| is_login_hash(s.hash))
+    {
+        bind_legacy_screen_widgets(screen);
+        login.screen.sync_widgets(screen);
+        login.screen.prefill_and_focus(screen, now_ms);
+    }
+    sync_login_background(shell, Some(&mut login.active_login_bg));
+    (closed, opened)
+}
+
+fn handle_login_submit(shell: &mut DawnUiShell, login: &mut LoginState) -> Option<u32> {
+    let attempt = shell
+        .screens_mut()
+        .iter_mut()
+        .find(|s| is_login_hash(s.hash))
+        .map(|screen| {
+            let attempt = login.screen.try_submit_attempt(screen);
+            login.screen.sync_widgets(screen);
+            attempt
+        })
+        .unwrap_or(SubmitAttempt::Ignored);
+    match attempt {
+        SubmitAttempt::Ready(realm, account, password) => {
+            login.bishop.submit_login(realm.addr, account, password);
+            open_connect_info_progress(shell, login, ConnectInfoStage::ConnectingAccount)
+        }
+        SubmitAttempt::EmptyCredentials => {
+            let msg = login.connect_info.strings().get(15).to_string();
+            open_connect_info_error(shell, login, msg, ConnectReturnTarget::Login)
+        }
+        SubmitAttempt::Ignored => None,
+    }
+}
+
 fn return_to_login_on_disconnect(
     shell: &mut DawnUiShell,
     login: &mut LoginState,
     audio: Option<&mut WorldAudioDirector>,
     message: &str,
+    now_ms: u32,
 ) {
     let _ = close_connect_info(shell, login);
     login.role_select.on_enter_failed("");
@@ -1453,6 +1556,7 @@ fn return_to_login_on_disconnect(
     {
         bind_legacy_screen_widgets(screen);
         login.screen.sync_widgets(screen);
+        login.screen.prefill_and_focus(screen, now_ms);
     }
     sync_login_background(shell, Some(&mut login.active_login_bg));
     if let Some(audio) = audio {
@@ -1521,6 +1625,7 @@ fn build_login_shell(
         .find(|s| s.hash == LOGIN_SCREEN_HASH)
     {
         login_screen.sync_widgets(screen);
+        login_screen.prefill_and_focus(screen, 0);
     }
     sync_login_background(&mut shell, None);
     Ok(shell)
@@ -1847,6 +1952,256 @@ impl ScreenHost {
         }
         sync_login_background(&mut self.shell, Some(&mut login.active_login_bg));
         (closed, opened)
+    }
+
+    fn handle_pre_game_keyboard_shortcut(
+        &mut self,
+        event: &InputEvent,
+        now_ms: u32,
+    ) -> Option<ShellResult> {
+        let InputEvent::KeyDown { code, is_repeat } = event else {
+            return None;
+        };
+        self.login.as_ref()?;
+        if let Some(connect_screen) = self
+            .shell
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_CONNECT_INFO_HASH)
+        {
+            let confirm_visible = is_screen_widget_visible(connect_screen, "ConfirmBtn");
+            let cancel_visible = is_screen_widget_visible(connect_screen, "CancelBtn");
+            match code {
+                KeyCode::Enter | KeyCode::NumpadEnter => {
+                    if *is_repeat {
+                        return Some(ShellResult {
+                            consumed: true,
+                            ..ShellResult::default()
+                        });
+                    }
+                    let mut result = ShellResult {
+                        consumed: true,
+                        ..ShellResult::default()
+                    };
+                    if confirm_visible {
+                        let login = self.login.as_mut().unwrap();
+                        let (closed, opened) =
+                            handle_connect_info_confirm(&mut self.shell, login, now_ms);
+                        result.closed = closed;
+                        result.opened = opened;
+                        result.redraw = true;
+                    }
+                    return Some(result);
+                }
+                KeyCode::Escape => {
+                    if *is_repeat {
+                        return Some(ShellResult {
+                            consumed: true,
+                            ..ShellResult::default()
+                        });
+                    }
+                    let mut result = ShellResult {
+                        consumed: true,
+                        ..ShellResult::default()
+                    };
+                    if cancel_visible {
+                        let login = self.login.as_mut().unwrap();
+                        let (closed, opened) =
+                            handle_connect_info_cancel(&mut self.shell, login, now_ms);
+                        result.closed = closed;
+                        result.opened = opened;
+                        result.redraw = true;
+                    } else if confirm_visible {
+                        let login = self.login.as_mut().unwrap();
+                        let (closed, opened) =
+                            handle_connect_info_confirm(&mut self.shell, login, now_ms);
+                        result.closed = closed;
+                        result.opened = opened;
+                        result.redraw = true;
+                    }
+                    return Some(result);
+                }
+                KeyCode::Tab | KeyCode::ArrowUp | KeyCode::ArrowDown => {
+                    return Some(ShellResult {
+                        consumed: true,
+                        ..ShellResult::default()
+                    });
+                }
+                _ => return None,
+            }
+        }
+
+        let top_hash = self
+            .shell
+            .screens()
+            .iter()
+            .rev()
+            .find(|s| {
+                self.shell.accepts_input(s.id)
+                    && s.tree
+                        .widget(s.root)
+                        .is_some_and(|root| !root.flags.contains(WidgetFlags::HIDDEN))
+            })
+            .map(|s| s.hash)?;
+
+        if is_login_hash(top_hash) {
+            match code {
+                KeyCode::Tab => {
+                    if *is_repeat {
+                        return Some(ShellResult {
+                            consumed: true,
+                            ..ShellResult::default()
+                        });
+                    }
+                    if let Some(screen) = self
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| s.hash == top_hash)
+                    {
+                        let account_id = screen
+                            .tree
+                            .find("AccountEdit")
+                            .or_else(|| screen.tree.find("Account"));
+                        let password_id = screen
+                            .tree
+                            .find("PasswordEdit")
+                            .or_else(|| screen.tree.find("Password"));
+                        let focused = screen.edits().focused();
+                        let target = if focused.is_some() && focused == account_id {
+                            password_id.or(account_id)
+                        } else {
+                            account_id.or(password_id)
+                        };
+                        if let Some(id) = target {
+                            let _ = screen.blur_edit();
+                            let _ = screen.focus_edit(id, now_ms);
+                        }
+                    }
+                    return Some(ShellResult {
+                        consumed: true,
+                        redraw: true,
+                        ..ShellResult::default()
+                    });
+                }
+                KeyCode::Enter | KeyCode::NumpadEnter if !self.shell.has_active_ime_preedit() => {
+                    if *is_repeat {
+                        return Some(ShellResult {
+                            consumed: true,
+                            ..ShellResult::default()
+                        });
+                    }
+                    let advance_to_password = self
+                        .shell
+                        .screens()
+                        .iter()
+                        .find(|s| s.hash == top_hash)
+                        .and_then(|screen| {
+                            let account_id = screen
+                                .tree
+                                .find("AccountEdit")
+                                .or_else(|| screen.tree.find("Account"))?;
+                            let password_id = screen
+                                .tree
+                                .find("PasswordEdit")
+                                .or_else(|| screen.tree.find("Password"))?;
+                            (screen.edits().focused() == Some(account_id)).then_some(password_id)
+                        });
+                    if let Some(password_id) = advance_to_password {
+                        if let Some(screen) = self
+                            .shell
+                            .screens_mut()
+                            .iter_mut()
+                            .find(|s| s.hash == top_hash)
+                        {
+                            let _ = screen.blur_edit();
+                            let _ = screen.focus_edit(password_id, now_ms);
+                        }
+                        return Some(ShellResult {
+                            consumed: true,
+                            redraw: true,
+                            ..ShellResult::default()
+                        });
+                    }
+                    let login = self.login.as_mut().unwrap();
+                    let opened = handle_login_submit(&mut self.shell, login);
+                    return Some(ShellResult {
+                        consumed: true,
+                        redraw: true,
+                        opened,
+                        ..ShellResult::default()
+                    });
+                }
+                KeyCode::Escape
+                    if top_hash == LEGACY_LOGIN_HASH && !self.shell.has_active_ime_preedit() =>
+                {
+                    if *is_repeat {
+                        return Some(ShellResult {
+                            consumed: true,
+                            ..ShellResult::default()
+                        });
+                    }
+                    let (closed, opened) = self.return_to_realm_select();
+                    return Some(ShellResult {
+                        consumed: true,
+                        redraw: true,
+                        closed,
+                        opened,
+                        ..ShellResult::default()
+                    });
+                }
+                _ => return None,
+            }
+        }
+
+        if is_realm_select_hash(top_hash) {
+            match code {
+                KeyCode::ArrowUp | KeyCode::ArrowDown => {
+                    if *is_repeat {
+                        return Some(ShellResult {
+                            consumed: true,
+                            ..ShellResult::default()
+                        });
+                    }
+                    let delta = if *code == KeyCode::ArrowUp { -1 } else { 1 };
+                    let login = self.login.as_mut().unwrap();
+                    login.screen.step_realm(delta);
+                    if let Some(screen) = self
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| is_realm_select_hash(s.hash))
+                    {
+                        login.screen.sync_realm_select_widgets(screen);
+                    }
+                    return Some(ShellResult {
+                        consumed: true,
+                        redraw: true,
+                        ..ShellResult::default()
+                    });
+                }
+                KeyCode::Enter | KeyCode::NumpadEnter => {
+                    if *is_repeat {
+                        return Some(ShellResult {
+                            consumed: true,
+                            ..ShellResult::default()
+                        });
+                    }
+                    let login = self.login.as_mut().unwrap();
+                    let (closed, opened) = handle_realm_confirm(&mut self.shell, login, now_ms);
+                    return Some(ShellResult {
+                        consumed: true,
+                        redraw: true,
+                        closed,
+                        opened,
+                        ..ShellResult::default()
+                    });
+                }
+                _ => return None,
+            }
+        }
+
+        None
     }
 
     pub fn attach_world_items(
@@ -2898,6 +3253,9 @@ impl ScreenHost {
             }
             shell_result
         } else {
+            if let Some(early_result) = self.handle_pre_game_keyboard_shortcut(event, now_ms) {
+                return early_result;
+            }
             let Some(ui_event) =
                 UiEvent::from_input_with_modifiers(event, self.last_cursor, modifiers)
             else {
@@ -2931,7 +3289,7 @@ impl ScreenHost {
                     event,
                     InputEvent::KeyDown {
                         code: KeyCode::Enter | KeyCode::NumpadEnter,
-                        ..
+                        is_repeat: false,
                     }
                 );
                 let password_id = self
@@ -3163,31 +3521,13 @@ impl ScreenHost {
                 }
 
                 if realm_confirm {
-                    if let Some(id) = self
-                        .shell
-                        .screens()
-                        .iter()
-                        .find(|s| is_realm_select_hash(s.hash))
-                        .map(|s| s.id)
-                    {
-                        result.closed = self.shell.close(id);
+                    let (closed, opened) = handle_realm_confirm(&mut self.shell, login, now_ms);
+                    if closed.is_some() {
+                        result.closed = closed;
                     }
-                    if !self.shell.screens().iter().any(|s| is_login_hash(s.hash))
-                        && self.shell.loader().by_hash(LEGACY_LOGIN_HASH).is_some()
-                        && self.shell.open_full(LEGACY_LOGIN_HASH, false, false)
-                    {
-                        result.opened = Some(LEGACY_LOGIN_HASH);
+                    if opened.is_some() {
+                        result.opened = opened;
                     }
-                    if let Some(screen) = self
-                        .shell
-                        .screens_mut()
-                        .iter_mut()
-                        .find(|s| is_login_hash(s.hash))
-                    {
-                        bind_legacy_screen_widgets(screen);
-                        login.screen.sync_widgets(screen);
-                    }
-                    sync_login_background(&mut self.shell, Some(&mut login.active_login_bg));
                     result.consumed = true;
                     result.redraw = true;
                 }
@@ -3199,82 +3539,34 @@ impl ScreenHost {
                 }
 
                 if submit {
-                    let attempt = self
-                        .shell
-                        .screens_mut()
-                        .iter_mut()
-                        .find(|s| is_login_hash(s.hash))
-                        .map(|screen| {
-                            let attempt = login.screen.try_submit_attempt(screen);
-                            login.screen.sync_widgets(screen);
-                            attempt
-                        })
-                        .unwrap_or(SubmitAttempt::Ignored);
-                    match attempt {
-                        SubmitAttempt::Ready(realm, account, password) => {
-                            login.bishop.submit_login(realm.addr, account, password);
-                            if let Some(opened) = open_connect_info_progress(
-                                &mut self.shell,
-                                login,
-                                ConnectInfoStage::ConnectingAccount,
-                            ) {
-                                result.opened = Some(opened);
-                            }
-                        }
-                        SubmitAttempt::EmptyCredentials => {
-                            let msg = login.connect_info.strings().get(15).to_string();
-                            if let Some(opened) = open_connect_info_error(
-                                &mut self.shell,
-                                login,
-                                msg,
-                                ConnectReturnTarget::Login,
-                            ) {
-                                result.opened = Some(opened);
-                            }
-                        }
-                        SubmitAttempt::Ignored => {}
+                    if let Some(opened) = handle_login_submit(&mut self.shell, login) {
+                        result.opened = Some(opened);
                     }
                     result.consumed = true;
                     result.redraw = true;
                 }
 
                 if connect_info_cancel {
-                    let return_to_role_select =
-                        matches!(login.connect_info.stage(), ConnectInfoStage::CreatingRole);
-                    login.bishop.disconnect();
-                    login.screen.on_auth_failed("");
-                    if return_to_role_select {
-                        login.role_select.on_create_failed("");
+                    let (closed, opened) =
+                        handle_connect_info_cancel(&mut self.shell, login, now_ms);
+                    if closed.is_some() {
+                        result.closed = closed;
                     }
-                    if let Some(closed) = close_connect_info(&mut self.shell, login) {
-                        result.closed = Some(closed);
-                    }
-                    let target = if return_to_role_select {
-                        ConnectReturnTarget::RoleSelect
-                    } else {
-                        ConnectReturnTarget::Login
-                    };
-                    if let Some(opened) =
-                        restore_connect_return_target(&mut self.shell, login, target)
-                    {
-                        result.opened = Some(opened);
+                    if opened.is_some() {
+                        result.opened = opened;
                     }
                     result.consumed = true;
                     result.redraw = true;
                 }
 
                 if connect_info_confirm {
-                    let target = match login.connect_info.stage() {
-                        ConnectInfoStage::Error { return_to, .. } => *return_to,
-                        _ => ConnectReturnTarget::Login,
-                    };
-                    if let Some(closed) = close_connect_info(&mut self.shell, login) {
-                        result.closed = Some(closed);
+                    let (closed, opened) =
+                        handle_connect_info_confirm(&mut self.shell, login, now_ms);
+                    if closed.is_some() {
+                        result.closed = closed;
                     }
-                    if let Some(opened) =
-                        restore_connect_return_target(&mut self.shell, login, target)
-                    {
-                        result.opened = Some(opened);
+                    if opened.is_some() {
+                        result.opened = opened;
                     }
                     result.consumed = true;
                     result.redraw = true;
@@ -3339,7 +3631,13 @@ impl ScreenHost {
 
                 if role_select_cancel {
                     login.bishop.disconnect();
-                    return_to_login_on_disconnect(&mut self.shell, login, self.audio.as_mut(), "");
+                    return_to_login_on_disconnect(
+                        &mut self.shell,
+                        login,
+                        self.audio.as_mut(),
+                        "",
+                        now_ms,
+                    );
                     result.consumed = true;
                     result.redraw = true;
                 }
@@ -3502,6 +3800,7 @@ impl ScreenHost {
                                             login,
                                             self.audio.as_mut(),
                                             &err.to_string(),
+                                            now_ms,
                                         );
                                     }
                                 }
@@ -3558,6 +3857,7 @@ impl ScreenHost {
                                         login,
                                         self.audio.as_mut(),
                                         &err.to_string(),
+                                        now_ms,
                                     );
                                 }
                             }
@@ -7788,6 +8088,7 @@ impl ScreenHost {
                                     login,
                                     self.audio.as_mut(),
                                     &message,
+                                    now_ms,
                                 );
                             }
                         }
@@ -7833,6 +8134,7 @@ impl ScreenHost {
                                     login,
                                     self.audio.as_mut(),
                                     &message,
+                                    now_ms,
                                 );
                             }
                         }

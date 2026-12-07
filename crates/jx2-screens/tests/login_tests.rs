@@ -447,7 +447,8 @@ fn keyboard_input_seam_types_text_and_ignores_modified_or_control_chars() {
         16,
         &metrics,
     );
-    // Control chars like carriage return must not be inserted into the edit box.
+    // Control chars like carriage return must not be inserted into the edit box;
+    // Enter on AccountEdit advances focus to PasswordEdit.
     let _ = host.handle_keyboard_input(
         PhysicalKey::Code(WinitKeyCode::Enter),
         ElementState::Pressed,
@@ -455,6 +456,15 @@ fn keyboard_input_seam_types_text_and_ignores_modified_or_control_chars() {
         Some("\r"),
         17,
         &metrics,
+    );
+    assert_eq!(
+        host.shell().screens().last().unwrap().edits().focused(),
+        Some(widget_id(&host, "PasswordEdit"))
+    );
+    let _ = click_at(&mut host, 400.0, 241.0, 17, &metrics);
+    assert_eq!(
+        host.shell().screens().last().unwrap().edits().focused(),
+        Some(widget_id(&host, "AccountEdit"))
     );
     // Ctrl+A selects all instead of inserting text.
     let _ = host.handle_keyboard_input(

@@ -174,6 +174,7 @@ pub struct LoginScreen {
     last_realm_click: Option<(RealmClickTarget, u32)>,
     pending: bool,
     remember_account: bool,
+    saved_account: Option<String>,
     mini_keyboard: bool,
     status: String,
     config_path: Option<PathBuf>,
@@ -251,14 +252,26 @@ impl LoginScreen {
 
     pub fn with_catalog(catalog: RealmCatalog, config_path: Option<PathBuf>) -> Self {
         let mut remember_account = false;
+        let mut saved_account = None;
         let last_realm_id = config_path
             .as_ref()
             .filter(|p| p.exists())
             .and_then(|path| {
                 let cfg = AppConfig::from_file_or_default(path);
-                remember_account = cfg
-                    .get_extra_value("login", "remember_account")
-                    .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+                let remember_raw = cfg.get_extra_value("login", "remember_account");
+                remember_account =
+                    remember_raw.is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+                let account_val = cfg
+                    .get_extra_value("login", "account")
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_string);
+                if remember_account || (remember_raw.is_none() && account_val.is_some()) {
+                    saved_account = account_val;
+                    if saved_account.is_some() {
+                        remember_account = true;
+                    }
+                }
                 cfg.get_extra_value("login", "last_realm_id")
                     .map(str::to_string)
             });
@@ -287,6 +300,7 @@ impl LoginScreen {
             last_realm_click: None,
             pending: false,
             remember_account,
+            saved_account,
             mini_keyboard: false,
             status: String::new(),
             config_path,
@@ -447,6 +461,32 @@ impl LoginScreen {
         }
     }
 
+    pub fn prefill_and_focus(&self, screen: &mut OpenScreen, now_ms: u32) {
+        let account_id = screen
+            .tree
+            .find("AccountEdit")
+            .or_else(|| screen.tree.find("Account"));
+        let password_id = screen
+            .tree
+            .find("PasswordEdit")
+            .or_else(|| screen.tree.find("Password"));
+        let Some(acc_id) = account_id else {
+            return;
+        };
+        if let Some(saved) = self.saved_account.as_deref().filter(|s| !s.is_empty()) {
+            if screen.edit_value(acc_id).is_empty() {
+                screen.set_edit_text(acc_id, saved);
+            }
+        }
+        let target = if !screen.edit_value(acc_id).is_empty() {
+            password_id.unwrap_or(acc_id)
+        } else {
+            acc_id
+        };
+        let _ = screen.blur_edit();
+        let _ = screen.focus_edit(target, now_ms);
+    }
+
     pub fn sync_realm_select_widgets(&self, screen: &mut OpenScreen) {
         let region_name = self
             .active_region()
@@ -500,6 +540,11 @@ impl LoginScreen {
         let Some(realm) = self.selected_realm().cloned() else {
             return SubmitAttempt::Ignored;
         };
+        self.saved_account = if self.remember_account {
+            Some(account.clone())
+        } else {
+            None
+        };
         if let Some(path) = self.config_path.as_ref() {
             let mut cfg = AppConfig::from_file_or_default(path);
             cfg.set_extra_value("login", "last_realm_id", &realm.id);
@@ -507,6 +552,11 @@ impl LoginScreen {
                 "login",
                 "remember_account",
                 if self.remember_account { "1" } else { "0" },
+            );
+            cfg.set_extra_value(
+                "login",
+                "account",
+                self.saved_account.as_deref().unwrap_or(""),
             );
             let _ = cfg.save_to_file(path);
         }
