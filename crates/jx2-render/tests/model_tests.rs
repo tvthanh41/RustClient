@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use jx2_render::{
-    AnimationClip, AnimationSetFile, AnimationTrackData, MeshBone, MeshFile, MeshSocket,
+    mat4_mul, AnimationClip, AnimationSetFile, AnimationTrackData, MeshBone, MeshFile, MeshSocket,
     MeshSubset, MeshVertex, Model3D, PaperdollCharacter, SkeletalTrack, VertexMorphTrack,
     MAT4_IDENTITY,
 };
@@ -194,6 +194,98 @@ fn test_synthetic_paperdoll_and_socket_attachment() {
 
     let render_models = character.get_render_models();
     assert_eq!(render_models.len(), 2);
+}
+
+#[test]
+fn unmapped_child_follows_mapped_parent() {
+    let mesh = Arc::new(make_synthetic_mesh(2, false));
+    let mut anim_set = make_synthetic_anim_set(1, 1, 100.0);
+    let mut parent_anim = MAT4_IDENTITY;
+    parent_anim[3][0] = 10.0;
+    if let AnimationTrackData::Skeletal(ref mut skel) = anim_set.clips[0].track {
+        skel.matrices[0] = parent_anim;
+    }
+
+    let mut model = Model3D::new(mesh.clone(), None, Some(Arc::new(anim_set)));
+    assert!(model.set_clip("stand"));
+
+    let pose = model.evaluate_pose();
+    let child = &mesh.bones[1];
+    let expected_child = mat4_mul(
+        &child.offset_matrix,
+        &mat4_mul(&child.base_transform, &parent_anim),
+    );
+
+    assert_ne!(pose.bone_palette[1], MAT4_IDENTITY);
+    assert_eq!(pose.bone_palette[1], expected_child);
+}
+
+#[test]
+fn unmapped_grandchild_chain_follows_nearest_animated_ancestor() {
+    let mesh = Arc::new(make_synthetic_mesh(3, false));
+    let mut anim_set = make_synthetic_anim_set(1, 1, 100.0);
+    let mut root_anim = MAT4_IDENTITY;
+    root_anim[3][0] = 10.0;
+    root_anim[3][1] = 5.0;
+    if let AnimationTrackData::Skeletal(ref mut skel) = anim_set.clips[0].track {
+        skel.matrices[0] = root_anim;
+    }
+
+    let mut model = Model3D::new(mesh.clone(), None, Some(Arc::new(anim_set)));
+    assert!(model.set_clip("stand"));
+
+    let pose = model.evaluate_pose();
+    let child = &mesh.bones[1];
+    let grandchild = &mesh.bones[2];
+    let child_anim = mat4_mul(&child.base_transform, &root_anim);
+    let grandchild_anim = mat4_mul(&grandchild.base_transform, &child_anim);
+    let expected_child = mat4_mul(&child.offset_matrix, &child_anim);
+    let expected_grandchild = mat4_mul(&grandchild.offset_matrix, &grandchild_anim);
+
+    assert_eq!(pose.bone_palette[1], expected_child);
+    assert_ne!(pose.bone_palette[2], MAT4_IDENTITY);
+    assert_eq!(pose.bone_palette[2], expected_grandchild);
+}
+
+#[test]
+fn unmapped_root_chain_stays_identity() {
+    let mut mesh = make_synthetic_mesh(2, false);
+    // Use realistic local base_transform vs. model-space offset_matrix so offset * base != identity.
+    mesh.bones[0].base_transform[3][0] = 5.0;
+    mesh.bones[0].offset_matrix[3][0] = -5.0;
+    mesh.bones[1].base_transform[3][0] = 10.0;
+    mesh.bones[1].offset_matrix[3][0] = -15.0;
+
+    let mut anim_set = make_synthetic_anim_set(1, 1, 100.0);
+    if let AnimationTrackData::Skeletal(ref mut skel) = anim_set.clips[0].track {
+        skel.bone_names[0] = "OtherBone".to_string();
+    }
+
+    let mut model = Model3D::new(Arc::new(mesh), None, Some(Arc::new(anim_set)));
+    assert!(model.set_clip("stand"));
+
+    let pose = model.evaluate_pose();
+    assert_eq!(pose.bone_palette[0], MAT4_IDENTITY);
+    assert_eq!(pose.bone_palette[1], MAT4_IDENTITY);
+}
+
+#[test]
+fn cyclic_parent_indices_do_not_hang() {
+    let mut mesh = make_synthetic_mesh(2, false);
+    mesh.bones[0].parent_index = Some(1);
+    mesh.bones[1].parent_index = Some(0);
+
+    let mut anim_set = make_synthetic_anim_set(1, 1, 100.0);
+    if let AnimationTrackData::Skeletal(ref mut skel) = anim_set.clips[0].track {
+        skel.bone_names[0] = "OtherBone".to_string();
+    }
+
+    let mut model = Model3D::new(Arc::new(mesh), None, Some(Arc::new(anim_set)));
+    assert!(model.set_clip("stand"));
+
+    let pose = model.evaluate_pose();
+    assert_eq!(pose.bone_palette[0], MAT4_IDENTITY);
+    assert_eq!(pose.bone_palette[1], MAT4_IDENTITY);
 }
 
 // ---------------------------------------------------------------------------

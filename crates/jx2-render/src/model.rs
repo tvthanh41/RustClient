@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use crate::animation::{AnimationClip, AnimationSetFile};
+use crate::animation::{AnimationClip, AnimationSetFile, SkeletalTrack};
 use crate::material::MaterialFile;
 use crate::mesh::MeshFile;
 
@@ -91,6 +91,14 @@ pub struct Model3D {
     pub world_transform: [[f32; 4]; 4],
     /// Pre-bound bone map: maps `mesh.bones[i]` -> `clip.bone_names` index for O(1) pose evaluation.
     bone_map: Vec<Option<usize>>,
+}
+
+#[derive(Clone, Copy)]
+enum BoneAnimState {
+    Unvisited,
+    Visiting,
+    /// `Some(model-space animated matrix)`, or `None` when the whole parent chain is unmapped.
+    Resolved(Option<[[f32; 4]; 4]>),
 }
 
 impl Model3D {
@@ -230,48 +238,71 @@ impl Model3D {
         };
         let t = frame_f.fract();
 
-        // 1. Evaluate final skinning bone matrices
-        let mut bone_palette = Vec::with_capacity(bone_count);
-        for (i, bone) in self.mesh.bones.iter().enumerate() {
-            let anim_m = if let Some(Some(track_idx)) = self.bone_map.get(i) {
+        // 1. Resolve model-space animated matrices for all bones (including unmapped children).
+        // See docs/evidence/role-select-wire-and-3d-preview.md
+        fn resolve_bone(
+            model: &Model3D,
+            skel: &SkeletalTrack,
+            frame: (usize, usize, f32),
+            states: &mut [BoneAnimState],
+            i: usize,
+        ) -> Option<[[f32; 4]; 4]> {
+            match states[i] {
+                BoneAnimState::Resolved(res) => return res,
+                BoneAnimState::Visiting => return None,
+                BoneAnimState::Unvisited => {}
+            }
+            states[i] = BoneAnimState::Visiting;
+
+            let bone = &model.mesh.bones[i];
+            let result = if let Some(Some(track_idx)) = model.bone_map.get(i) {
+                let (frame_a, frame_b, t) = frame;
                 let m_a = skel
                     .get_bone_matrix(*track_idx, frame_a)
                     .unwrap_or(bone.base_transform);
                 let m_b = skel
                     .get_bone_matrix(*track_idx, frame_b)
                     .unwrap_or(bone.base_transform);
-                mat4_lerp(&m_a, &m_b, t)
+                Some(mat4_lerp(&m_a, &m_b, t))
+            } else if let Some(parent_idx) = bone.parent_index {
+                if parent_idx < model.mesh.bones.len() {
+                    resolve_bone(model, skel, frame, states, parent_idx)
+                        .map(|parent_anim_m| mat4_mul(&bone.base_transform, &parent_anim_m))
+                } else {
+                    None
+                }
             } else {
-                bone.base_transform
+                None
             };
 
+            states[i] = BoneAnimState::Resolved(result);
+            result
+        }
+
+        let mut states = vec![BoneAnimState::Unvisited; bone_count];
+        let frame = (frame_a, frame_b, t);
+        let resolved: Vec<Option<[[f32; 4]; 4]>> = (0..bone_count)
+            .map(|i| resolve_bone(self, skel, frame, &mut states, i))
+            .collect();
+
+        // 2. Evaluate final skinning bone matrices
+        let mut bone_palette = Vec::with_capacity(bone_count);
+        for (i, bone) in self.mesh.bones.iter().enumerate() {
             // M_final = M_offset * M_anim
-            let final_m = mat4_mul(&bone.offset_matrix, &anim_m);
+            let final_m = match resolved[i] {
+                Some(anim_m) => mat4_mul(&bone.offset_matrix, &anim_m),
+                None => MAT4_IDENTITY,
+            };
             bone_palette.push(final_m);
         }
 
-        // 2. Evaluate socket model-space matrices
+        // 3. Evaluate socket model-space matrices
         let mut socket_matrices = Vec::with_capacity(socket_count);
         for socket in &self.mesh.sockets {
-            let parent_anim_m = if let Some(parent_idx) = socket.parent_bone_index {
-                if let Some(Some(track_idx)) = self.bone_map.get(parent_idx) {
-                    let m_a = skel
-                        .get_bone_matrix(*track_idx, frame_a)
-                        .unwrap_or(MAT4_IDENTITY);
-                    let m_b = skel
-                        .get_bone_matrix(*track_idx, frame_b)
-                        .unwrap_or(MAT4_IDENTITY);
-                    mat4_lerp(&m_a, &m_b, t)
-                } else {
-                    self.mesh
-                        .bones
-                        .get(parent_idx)
-                        .map(|b| b.base_transform)
-                        .unwrap_or(MAT4_IDENTITY)
-                }
-            } else {
-                MAT4_IDENTITY
-            };
+            let parent_anim_m = socket
+                .parent_bone_index
+                .and_then(|idx| resolved.get(idx).copied().flatten())
+                .unwrap_or(MAT4_IDENTITY);
 
             // M_socket = M_local_socket * M_parent_anim
             let socket_m = mat4_mul(&socket.local_matrix, &parent_anim_m);
