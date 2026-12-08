@@ -286,10 +286,7 @@ fn gather_mask_splice_index(screen: &OpenScreen, part: &DrawList) -> usize {
     };
     part.items
         .iter()
-        .position(|item| match item {
-            DrawItem::Quad(q) => q.widget == txt_id,
-            DrawItem::Text(t) => t.widget == txt_id,
-        })
+        .position(|item| item.widget() == txt_id)
         .unwrap_or(part.items.len())
 }
 

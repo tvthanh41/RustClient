@@ -235,10 +235,7 @@ fn fill_ratio(cur: i32, max: i32) -> f32 {
 }
 
 fn bar_mask_splice_index(screen: &OpenScreen, part: &DrawList) -> usize {
-    let item_widget = |item: &DrawItem| match item {
-        DrawItem::Quad(q) => q.widget,
-        DrawItem::Text(t) => t.widget,
-    };
+    let item_widget = |item: &DrawItem| item.widget();
 
     let after_main = part
         .items

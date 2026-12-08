@@ -1104,10 +1104,7 @@ pub(crate) fn draw_stall_manage_overlay(
     let edit_id = screen.tree.find(STALL_BANNER_INPUT);
     if stalling {
         if let Some(id) = edit_id {
-            part.items.retain(|item| match item {
-                DrawItem::Quad(q) => q.widget != id,
-                DrawItem::Text(t) => t.widget != id,
-            });
+            part.items.retain(|item| item.widget() != id);
         }
     }
 

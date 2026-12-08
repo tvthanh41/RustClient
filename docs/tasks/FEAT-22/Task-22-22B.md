@@ -1,6 +1,6 @@
 # TASK-22-22B: Wire F3 3D paperdoll preview (`SelfImage`/`RoleImg`) via `UiRenderer` external offscreen texture and coat toggle
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Severity:** `MEDIUM`
 - **Complexity:** `[Complexity: High]`
 - **Origin:** Planned (FEAT-22, Live Audit Track 5 `T5-05`)
@@ -49,11 +49,11 @@ Expect: all tests pass, 0 failed.
 - Login-screen 3-layer compositing (completed in `TASK-22-11C`)
 
 ## Done when
-- [ ] `UiRenderer` supports `ExternalTextureId` / `DrawItem::ExternalQuad` with unchanged `draw` signature, F3 renders offscreen 3D paperdoll with `Bntzouzuang`/`Bntyouzuang`/`CheckButton`, and overlapping F4/modals occlude it
-- [ ] `f3_paperdoll_tests` passes (production caller: `main.rs` -> `RolePreviewRenderer::render_to_view` + `UiRenderer::set_external_texture`)
-- [ ] Scoped tests pass: `cargo test -p jx2-ui --lib --test draw_list_tests --test render_real_tests`; `cargo test -p jx2-screens --lib --test f3_paperdoll_tests --test f3_secondary_tabs_tests --test world_gpu_composite_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-ui --lib --test draw_list_tests --test render_real_tests -- -D warnings`; `cargo clippy -p jx2-screens --lib --bin jx2-client --test f3_paperdoll_tests -- -D warnings`; `cargo fmt -p jx2-ui -p jx2-screens -- --check`
-- [ ] No field/state is written but never read
+- [x] `UiRenderer` supports `ExternalTextureId` / `DrawItem::ExternalQuad` with unchanged `draw` signature, F3 renders offscreen 3D paperdoll with `Bntzouzuang`/`Bntyouzuang`/`CheckButton`, and overlapping F4/modals occlude it
+- [x] `f3_paperdoll_tests` passes (production caller: `main.rs` -> `RolePreviewRenderer::render_to_view` + `UiRenderer::set_external_texture`)
+- [x] Scoped tests pass: `cargo test -p jx2-ui --lib --test draw_list_tests --test render_real_tests`; `cargo test -p jx2-screens --lib --test f3_paperdoll_tests --test f3_secondary_tabs_tests --test world_gpu_composite_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-ui --lib --test draw_list_tests --test render_real_tests -- -D warnings`; `cargo clippy -p jx2-screens --lib --bin jx2-client --test f3_paperdoll_tests -- -D warnings`; `cargo fmt -p jx2-ui -p jx2-screens -- --check`
+- [x] No field/state is written but never read
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-08: Added `ExternalTextureId`/`DrawItem::ExternalQuad` to `UiRenderer`, wired F3 3D paperdoll offscreen rendering, rotation (`Bntzouzuang`/`Bntyouzuang`), and coat toggle (`CheckButton`) with `f3_paperdoll_tests.rs`; scoped tests, clippy, fmt, and Neon-High review approved.

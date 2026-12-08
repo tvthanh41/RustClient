@@ -120,6 +120,13 @@ pub struct UiTextCmd {
     pub scissor: RectI,
 }
 
+/// Identifier for an externally rendered texture bound into [`super::renderer::UiRenderer`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ExternalTextureId(pub u32);
+
+/// Reserved external texture slot for the F3 3D character paperdoll preview.
+pub const F3_PAPERDOLL_TEXTURE_ID: ExternalTextureId = ExternalTextureId(1);
+
 /// Một mục trong draw list, giữ đúng thứ tự vẽ.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DrawItem {
@@ -127,6 +134,27 @@ pub enum DrawItem {
     Quad(UiQuad),
     /// Lệnh chữ.
     Text(UiTextCmd),
+    /// Quad sampling an externally rendered GPU texture bound in [`super::renderer::UiRenderer`].
+    ExternalQuad {
+        widget: WidgetId,
+        texture: ExternalTextureId,
+        dst: RectI,
+        uv: [f32; 4],
+        tint: [u8; 4],
+        scissor: RectI,
+    },
+}
+
+impl DrawItem {
+    /// Returns the owning widget ID for this draw item.
+    #[must_use]
+    pub const fn widget(&self) -> WidgetId {
+        match self {
+            DrawItem::Quad(quad) => quad.widget,
+            DrawItem::Text(text) => text.widget,
+            DrawItem::ExternalQuad { widget, .. } => *widget,
+        }
+    }
 }
 
 /// Thống kê một lượt dựng draw list.
@@ -170,7 +198,7 @@ impl DrawList {
     pub fn quads(&self) -> impl Iterator<Item = &UiQuad> {
         self.items.iter().filter_map(|item| match item {
             DrawItem::Quad(quad) => Some(quad),
-            DrawItem::Text(_) => None,
+            DrawItem::Text(_) | DrawItem::ExternalQuad { .. } => None,
         })
     }
 
@@ -178,7 +206,7 @@ impl DrawList {
     pub fn texts(&self) -> impl Iterator<Item = &UiTextCmd> {
         self.items.iter().filter_map(|item| match item {
             DrawItem::Text(text) => Some(text),
-            DrawItem::Quad(_) => None,
+            DrawItem::Quad(_) | DrawItem::ExternalQuad { .. } => None,
         })
     }
 

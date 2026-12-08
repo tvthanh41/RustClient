@@ -10,8 +10,11 @@ pub use atlas::{AtlasEntry, UiSpriteAtlas, DEFAULT_ATLAS_SIZE};
 pub use draw_list::{
     append_edit_overlay, append_list_rows, append_matrix_cells, append_scroll_thumb,
     append_solid_box, append_tooltip, build_draw_list, build_draw_list_at, collect_sprite_keys,
-    DrawItem, DrawList, DrawStats, SpriteKey, UiQuad, UiTextCmd,
+    DrawItem, DrawList, DrawStats, ExternalTextureId, SpriteKey, UiQuad, UiTextCmd,
+    F3_PAPERDOLL_TEXTURE_ID,
 };
 pub use metrics::FontMetrics;
-pub use renderer::{quad_destination, Batch, PreparedDraw, RenderStats, UiRenderer, UiVertex};
+pub use renderer::{
+    quad_destination, Batch, BatchSource, PreparedDraw, RenderStats, UiRenderer, UiVertex,
+};
 pub use sprites::{PakSpriteSource, SpriteDimensions, SpriteError, SpriteSource};

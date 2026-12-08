@@ -23,7 +23,7 @@ use jx2_text::font::FontSet;
 use jx2_ui::render::{
     FontMetrics, PakSpriteSource, SpriteKey, UiRenderer, UiSpriteAtlas, DEFAULT_ATLAS_SIZE,
 };
-use jx2_ui::{DrawList, UiError};
+use jx2_ui::{DrawList, UiError, F3_PAPERDOLL_TEXTURE_ID};
 use jx2_vfs::{hash_virtual_path, FindFileMode, Vfs, VfsConfig};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
@@ -39,6 +39,11 @@ const CLEAR_COLOR: wgpu::Color = wgpu::Color {
 
 type SharedPakSource = Rc<RefCell<PakSpriteSource>>;
 
+struct F3PaperdollTarget {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+}
+
 struct ActiveWindow {
     window: Rc<RefCell<AppWindow>>,
     context: GraphicsContext,
@@ -47,6 +52,8 @@ struct ActiveWindow {
     renderer: UiRenderer,
     world_renderer: Option<WorldGpuRenderer>,
     role_preview_renderer: Option<RolePreviewRenderer>,
+    f3_paperdoll_renderer: Option<RolePreviewRenderer>,
+    f3_paperdoll_target: Option<F3PaperdollTarget>,
     host: ScreenHost,
     sprite_source: Option<SharedPakSource>,
     active_sprite_keys: Vec<SpriteKey>,
@@ -180,6 +187,8 @@ impl ScreenApp {
             renderer,
             world_renderer,
             role_preview_renderer: None,
+            f3_paperdoll_renderer: None,
+            f3_paperdoll_target: None,
             host,
             sprite_source,
             active_sprite_keys: Vec::new(),
@@ -280,6 +289,69 @@ impl ActiveWindow {
         }
         self.active_sprite_keys = keys;
         Ok(())
+    }
+
+    fn update_f3_paperdoll(&mut self) {
+        if let Some((preview_state, vfs, (w, h))) = self.host.f3_paperdoll_inputs() {
+            let size = (w.max(1), h.max(1));
+            let recreate = self.f3_paperdoll_target.as_ref().is_none_or(|t| {
+                let extent = t.texture.size();
+                extent.width != size.0 || extent.height != size.1
+            });
+            if recreate {
+                let texture = self
+                    .context
+                    .device()
+                    .create_texture(&wgpu::TextureDescriptor {
+                        label: Some("jx2_f3_paperdoll_offscreen"),
+                        size: wgpu::Extent3d {
+                            width: size.0,
+                            height: size.1,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                            | wgpu::TextureUsages::TEXTURE_BINDING,
+                        view_formats: &[],
+                    });
+                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                self.renderer.set_external_texture(
+                    self.context.device(),
+                    F3_PAPERDOLL_TEXTURE_ID,
+                    &view,
+                );
+                self.f3_paperdoll_target = Some(F3PaperdollTarget { texture, view });
+            }
+            let target = self
+                .f3_paperdoll_target
+                .as_ref()
+                .expect("f3 paperdoll target initialized");
+            let preview_renderer = self.f3_paperdoll_renderer.get_or_insert_with(|| {
+                RolePreviewRenderer::new(
+                    self.context.device(),
+                    self.context.queue(),
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    size,
+                    vfs,
+                )
+            });
+            preview_renderer.render_to_view(
+                self.context.device(),
+                self.context.queue(),
+                &target.view,
+                size,
+                [0.0, 0.0, size.0 as f32, size.1 as f32],
+                Some(wgpu::Color::TRANSPARENT),
+                vfs,
+                preview_state,
+            );
+        } else if self.f3_paperdoll_target.take().is_some() {
+            self.renderer
+                .remove_external_texture(F3_PAPERDOLL_TEXTURE_ID);
+        }
     }
 }
 
@@ -414,6 +486,7 @@ impl ApplicationHandler for ScreenApp {
                         let view = frame
                             .texture
                             .create_view(&wgpu::TextureViewDescriptor::default());
+                        active.update_f3_paperdoll();
                         match frame_lists {
                             FrameDrawLists::LoginPreview { bg, fg } => {
                                 if let Some(world_renderer) = active.world_renderer.as_mut() {

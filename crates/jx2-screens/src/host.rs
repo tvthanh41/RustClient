@@ -98,8 +98,8 @@ use jx2_ui::tree::WidgetState;
 use jx2_ui::widgets::{MemoryClipboard, TextMetrics};
 use jx2_ui::{
     bind_legacy_f3_widgets, bind_legacy_f4_lock_op_widgets, bind_legacy_f4_sort_prompt,
-    bind_legacy_f4_widgets, compose_legacy_f3_layout, f3_equip_slot_at, f4_bag_cell_at,
-    is_f3_screen_hash, is_f4_primary_hash, is_f4_screen_hash, item_screen_layouts,
+    bind_legacy_f4_widgets, compose_legacy_f3_layout, f3_equip_slot_at, f3_paperdoll_rect,
+    f4_bag_cell_at, is_f3_screen_hash, is_f4_primary_hash, is_f4_screen_hash, item_screen_layouts,
     load_layout_from_pak, parse_layout, prepare_legacy_f4_layout, DawnUiShell, DrawItem, DrawList,
     ItemScreenController, ItemScreenInput, LayoutDoc, LayoutLoader, OpenScreen, PointI, RectI,
     ScreenLayer, ShellResult, StatAllocationAction, UiAction, UiError, UiEvent, UiTextCmd,
@@ -108,7 +108,8 @@ use jx2_ui::{
     LEGACY_F3_TAB2_PET_HASH, LEGACY_F3_TAB3_MASTER_PRENTICE_HASH, LEGACY_F3_TAB4_MARRIAGE_HASH,
     LEGACY_F4_EXT_BAG_HASH, LEGACY_F4_INVENTORY_HASH, LEGACY_F4_LOCK_OP_HASH, LEGACY_PROMPT_HASH,
     SCRIPT_F3_CLOSE, SCRIPT_F3_TAB_0, SCRIPT_F3_TAB_1, SCRIPT_F3_TAB_2, SCRIPT_F3_TAB_3,
-    SCRIPT_F3_TAB_4, SCRIPT_F4_CLOSE, SCRIPT_F4_EXT_CLOSE, SCRIPT_F4_EX_BAG, SCRIPT_F4_LOCK,
+    SCRIPT_F3_TAB_4, SCRIPT_F3_TOGGLE_COAT, SCRIPT_F3_TURN_LEFT, SCRIPT_F3_TURN_RIGHT,
+    SCRIPT_F4_CLOSE, SCRIPT_F4_EXT_CLOSE, SCRIPT_F4_EX_BAG, SCRIPT_F4_LOCK,
     SCRIPT_F4_LOCK_OP_CLOSE, SCRIPT_F4_LOCK_OP_UNLOCK, SCRIPT_F4_OPEN_F3, SCRIPT_F4_PASSWORD,
     SCRIPT_F4_SORT, SCRIPT_F4_SORT_CANCEL, SCRIPT_F4_SORT_CONFIRM, SCRIPT_F4_STALL,
 };
@@ -391,6 +392,8 @@ struct WorldItems {
     last_hold_move_ms: u32,
     hovered_world_target: Option<WorldHoverTarget>,
     interactive_bar_expanded: bool,
+    f3_preview: RolePreviewState,
+    show_coat: bool,
 }
 
 fn selected_other_player(world: &WorldItems) -> Option<&jx2_world::WorldEntity> {
@@ -2695,6 +2698,8 @@ impl ScreenHost {
             last_hold_move_ms: 0,
             hovered_world_target: None,
             interactive_bar_expanded: true,
+            f3_preview: RolePreviewState::new(),
+            show_coat: true,
         });
         Ok(())
     }
@@ -3070,6 +3075,7 @@ impl ScreenHost {
         let result = self.handle_input_inner(event, now_ms, metrics, None);
         npc_dialog_panel::ensure_msg_sel_topmost(&mut self.shell);
         self.sync_legacy_party_hud_visibility();
+        self.sync_f3_preview_state();
         if result.opened.is_some() {
             if let Some(audio) = self.audio.as_ref() {
                 audio.play_ui_sfx(1);
@@ -3088,12 +3094,105 @@ impl ScreenHost {
         let result = self.handle_input_inner(event, now_ms, metrics, Some(equip_requirements));
         npc_dialog_panel::ensure_msg_sel_topmost(&mut self.shell);
         self.sync_legacy_party_hud_visibility();
+        self.sync_f3_preview_state();
         if result.opened.is_some() {
             if let Some(audio) = self.audio.as_ref() {
                 audio.play_ui_sfx(1);
             }
         }
         result
+    }
+
+    fn sync_f3_preview_state(&mut self) {
+        let Some(world) = self.world.as_mut() else {
+            return;
+        };
+        let show_coat = world.show_coat;
+        let active_tab = world.controller.active_f3_tab();
+        let f3_visible_tab0 = if active_tab == 0 {
+            if let Some(screen) = self
+                .shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == LEGACY_F3_FRAME_HASH && !is_screen_root_hidden(s))
+            {
+                if let Some(id) = screen.tree.find("CheckButton") {
+                    screen.set_button_checked(id, show_coat);
+                }
+                f3_paperdoll_rect(&screen.tree).is_some()
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+
+        if !f3_visible_tab0 {
+            world.f3_preview.target = None;
+            return;
+        }
+
+        let cached_role = self
+            .login
+            .as_ref()
+            .and_then(|login| login.role_select.selected_role());
+        let local_entity = world
+            .session
+            .sim
+            .world
+            .local_player
+            .and_then(|key| world.session.sim.world.get(key));
+        let body_type = if let Some(ent) = local_entity {
+            if ent.figure <= 3 {
+                ent.figure
+            } else if ent.sex == 2 {
+                2
+            } else {
+                0
+            }
+        } else if let Some(role) = cached_role {
+            role.body_type()
+        } else {
+            0
+        };
+        let (
+            head_res_id,
+            body_res_id,
+            leg_res_id,
+            coat_head_res_id,
+            coat_body_res_id,
+            coat_leg_res_id,
+        ) = cached_role
+            .map(|role| {
+                (
+                    role.head_res_id(),
+                    role.body_res_id(),
+                    role.leg_res_id(),
+                    role.coat_head_res_id(),
+                    role.coat_body_res_id(),
+                    role.coat_leg_res_id(),
+                )
+            })
+            .unwrap_or((0, 0, 0, 0, 0, 0));
+
+        let next_target = RolePreviewTarget::RoleSelect {
+            body_type,
+            head_res_id,
+            body_res_id,
+            leg_res_id,
+            coat_head_res_id,
+            coat_body_res_id,
+            coat_leg_res_id,
+            show_coat,
+        };
+        let was_inactive = world.f3_preview.target.is_none();
+        if world.f3_preview.target.as_ref() != Some(&next_target) {
+            world.f3_preview.target = Some(next_target);
+            if was_inactive {
+                world.f3_preview.yaw_rad = DEFAULT_PREVIEW_YAW_RAD;
+                world.f3_preview.anim_time_s = 0.0;
+            }
+        }
     }
 
     fn sync_legacy_party_hud_visibility(&mut self) {
@@ -7781,6 +7880,9 @@ impl ScreenHost {
                     | SCRIPT_F3_TAB_2
                     | SCRIPT_F3_TAB_3
                     | SCRIPT_F3_TAB_4
+                    | SCRIPT_F3_TURN_LEFT
+                    | SCRIPT_F3_TURN_RIGHT
+                    | SCRIPT_F3_TOGGLE_COAT
                     | SCRIPT_F4_CLOSE
                     | SCRIPT_F4_EXT_CLOSE
                     | SCRIPT_F4_OPEN_F3
@@ -7878,6 +7980,15 @@ impl ScreenHost {
                     {
                         world.controller.set_f3_tab(screen, tab);
                     }
+                }
+                SCRIPT_F3_TURN_LEFT => {
+                    world.f3_preview.turn_left(ROLE_PREVIEW_CLICK_TURN_RAD);
+                }
+                SCRIPT_F3_TURN_RIGHT => {
+                    world.f3_preview.turn_right(ROLE_PREVIEW_CLICK_TURN_RAD);
+                }
+                SCRIPT_F3_TOGGLE_COAT => {
+                    world.show_coat = !world.show_coat;
                 }
                 SCRIPT_F4_CLOSE => {
                     let _ = close_screen_by_hash(&mut self.shell, LEGACY_F4_EXT_BAG_HASH);
@@ -9233,7 +9344,11 @@ impl ScreenHost {
                     world_huds::sync_system_status_hud(screen, realm_name);
                 }
             }
+            if world.f3_preview.target.is_some() {
+                world.f3_preview.advance((dt_ms as f32) / 1000.0);
+            }
             self.sync_legacy_party_hud_visibility();
+            self.sync_f3_preview_state();
 
             if self.game_transport.is_connected() {
                 if let Some(world) = self.world.as_mut() {
@@ -9761,6 +9876,30 @@ impl ScreenHost {
         login.role_preview.target.as_ref()?;
         let viewport_rect = compute_role_preview_viewport(screen, self.shell.viewport());
         Some((&login.role_preview, vfs, viewport_rect))
+    }
+
+    #[must_use]
+    pub fn f3_paperdoll_inputs(
+        &self,
+    ) -> Option<(&RolePreviewState, &VirtualFileSystem, (u32, u32))> {
+        let world = self.world.as_ref()?;
+        if world.controller.active_f3_tab() != 0 {
+            return None;
+        }
+        let vfs = self.active_world_vfs()?.as_ref();
+        let screen = self
+            .shell
+            .screens()
+            .iter()
+            .rev()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH && !is_screen_root_hidden(s))?;
+        let (_, dst, _) = f3_paperdoll_rect(&screen.tree)?;
+        world.f3_preview.target.as_ref()?;
+        Some((
+            &world.f3_preview,
+            vfs,
+            (dst.width as u32, dst.height as u32),
+        ))
     }
 
     pub fn draw_login_layers(

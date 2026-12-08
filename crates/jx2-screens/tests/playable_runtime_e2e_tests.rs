@@ -27,7 +27,7 @@ use jx2_screens::world_overlays::{
     COMBAT_FEEDBACK_DRAW_TAG, GROUND_OBJECT_LABEL_DRAW_TAG, HP_BAR_DRAW_TAG, NAMEPLATE_DRAW_TAG,
 };
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
-use jx2_ui::{parse_layout, DawnUiShell, DrawItem, LayoutLoader};
+use jx2_ui::{parse_layout, DawnUiShell, LayoutLoader};
 use jx2_vfs::{
     hash_bytes, FindFileMode, PakArchive, VirtualFileSystem, MAGIC_PACK, PAK_HEADER_SIZE,
 };
@@ -1127,10 +1127,7 @@ fn full_playable_runtime_loop_e2e_synthetic_vfs_and_mock_audio() {
     let mut max_overlay_idx: Option<usize> = None;
     let mut min_hud_idx: Option<usize> = None;
     for (idx, item) in draw_list.items.iter().enumerate() {
-        let widget = match item {
-            DrawItem::Quad(q) => q.widget,
-            DrawItem::Text(t) => t.widget,
-        };
+        let widget = item.widget();
         if jx2_screens::is_world_overlay_widget(widget) {
             max_overlay_idx = Some(idx);
         } else if min_hud_idx.is_none() {

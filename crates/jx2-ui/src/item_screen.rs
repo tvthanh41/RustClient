@@ -18,7 +18,7 @@ use crate::event::{Modifiers, UiEvent};
 use crate::geometry::{PointI, RectI};
 use crate::layout::{ini::parse_layout, LayoutDoc, RawValue, WndClass};
 use crate::render::draw_list::{
-    append_solid_box, DrawItem, DrawList, SpriteKey, UiQuad, UiTextCmd,
+    append_solid_box, DrawItem, DrawList, SpriteKey, UiQuad, UiTextCmd, F3_PAPERDOLL_TEXTURE_ID,
 };
 use crate::shell::{modal::ScreenId, DawnUiShell, OpenScreen, ShellResult};
 use crate::tree::{UiTree, WidgetFlags, WidgetId};
@@ -60,6 +60,9 @@ pub const SCRIPT_F3_TAB_1: &str = "__jx2_f3_tab_1";
 pub const SCRIPT_F3_TAB_2: &str = "__jx2_f3_tab_2";
 pub const SCRIPT_F3_TAB_3: &str = "__jx2_f3_tab_3";
 pub const SCRIPT_F3_TAB_4: &str = "__jx2_f3_tab_4";
+pub const SCRIPT_F3_TURN_LEFT: &str = "__jx2_f3_turn_left";
+pub const SCRIPT_F3_TURN_RIGHT: &str = "__jx2_f3_turn_right";
+pub const SCRIPT_F3_TOGGLE_COAT: &str = "__jx2_f3_toggle_coat";
 const SCRIPT_F3_TABS: [&str; 5] = [
     SCRIPT_F3_TAB_0,
     SCRIPT_F3_TAB_1,
@@ -453,12 +456,30 @@ pub fn bind_legacy_f3_widgets(screen: &mut OpenScreen, mut sprite_exists: impl F
     for name in ["LevelUpBtn", "LevelUpFairBtn", "btnLeftPearl"] {
         set_widget_class_and_script(screen, name, WndClass::WndLabeledBtn, None);
     }
-    for name in [
+    set_widget_class_and_script(
+        screen,
         "Bntzouzuang",
+        WndClass::WndButton,
+        Some(SCRIPT_F3_TURN_LEFT),
+    );
+    set_widget_class_and_script(
+        screen,
         "Bntyouzuang",
+        WndClass::WndButton,
+        Some(SCRIPT_F3_TURN_RIGHT),
+    );
+    set_widget_class_and_script(
+        screen,
+        "CheckButton",
+        WndClass::WndButton,
+        Some(SCRIPT_F3_TOGGLE_COAT),
+    );
+    if let Some(id) = screen.tree.find("CheckButton") {
+        screen.set_button_checked(id, true);
+    }
+    for name in [
         "BtnForceUnlock",
         "BtnItemUnlocking",
-        "CheckButton",
         "BtnAttribPointModifyOK",
         "BtnAttribPointModifyCancel",
     ] {
@@ -1472,6 +1493,7 @@ impl ItemScreenController {
             if self.active_f3_tab != 0 {
                 return;
             }
+            splice_f3_paperdoll_quad(screen, part);
             append_f3_exp_labels(screen, part, session);
             append_f3_elements(screen, part);
             self.append_f3_legacy_text_attrs(screen, part, session, metrics);
@@ -2249,6 +2271,71 @@ fn item_sprite_key(template: Option<&ItemTemplate>) -> SpriteKey {
         .filter(|path| !path.is_empty())
         .map(|path| SpriteKey::from_path_bytes(path, 0))
         .unwrap_or(SpriteKey::SOLID)
+}
+
+/// Returns `(widget_id, dst_rect, scissor_rect)` for the legacy F3 3D paperdoll viewport
+/// (`RoleImg`, falling back to `SelfImage`) when Tab 0 `[Main]` is visible.
+#[must_use]
+pub fn f3_paperdoll_rect(tree: &UiTree) -> Option<(WidgetId, RectI, RectI)> {
+    if let Some(main_id) = tree.find("Main") {
+        if tree
+            .widget(main_id)
+            .is_some_and(|w| w.flags.contains(WidgetFlags::HIDDEN))
+        {
+            return None;
+        }
+    }
+    for name in ["RoleImg", "SelfImage"] {
+        let Some(id) = tree.find(name) else {
+            continue;
+        };
+        let Some(w) = tree.widget(id) else {
+            continue;
+        };
+        if w.absolute.width <= 0 || w.absolute.height <= 0 {
+            continue;
+        }
+        let scissor = w.absolute.intersect(&w.clip);
+        if scissor.is_empty() {
+            continue;
+        }
+        return Some((id, w.absolute, scissor));
+    }
+    None
+}
+
+fn splice_f3_paperdoll_quad(screen: &OpenScreen, part: &mut DrawList) {
+    let Some((widget, dst, scissor)) = f3_paperdoll_rect(&screen.tree) else {
+        return;
+    };
+    let insert_at = screen
+        .tree
+        .find("Main")
+        .and_then(|main_id| {
+            part.items
+                .iter()
+                .rposition(|item| item.widget() == main_id)
+                .map(|idx| idx + 1)
+        })
+        .or_else(|| {
+            part.items
+                .iter()
+                .rposition(|item| item.widget() == screen.root)
+                .map(|idx| idx + 1)
+        })
+        .unwrap_or(0);
+    part.items.insert(
+        insert_at,
+        DrawItem::ExternalQuad {
+            widget,
+            texture: F3_PAPERDOLL_TEXTURE_ID,
+            dst,
+            uv: [0.0, 0.0, 1.0, 1.0],
+            tint: [255, 255, 255, 255],
+            scissor,
+        },
+    );
+    part.stats.quads += 1;
 }
 
 fn has_legacy_image(screen: &OpenScreen) -> bool {

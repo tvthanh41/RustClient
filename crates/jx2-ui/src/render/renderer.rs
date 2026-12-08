@@ -30,7 +30,7 @@ use jx2_text::{
 
 use crate::geometry::RectI;
 use crate::render::atlas::{AtlasEntry, UiSpriteAtlas};
-use crate::render::draw_list::{DrawItem, DrawList, UiTextCmd};
+use crate::render::draw_list::{DrawItem, DrawList, ExternalTextureId, UiTextCmd};
 
 /// Một vertex của UI (sprite hoặc glyph).
 #[repr(C)]
@@ -102,11 +102,19 @@ pub struct RenderStats {
     pub vertices: usize,
 }
 
+/// Texture source bound at group 1 for a [`Batch`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BatchSource {
+    SpriteAtlas,
+    GlyphAtlas,
+    External(ExternalTextureId),
+}
+
 /// Một batch vẽ: dãy vertex liên tiếp cùng texture + vùng cắt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Batch {
-    /// `true` = vẽ bằng atlas glyph, `false` = atlas sprite.
-    pub glyph: bool,
+    /// Texture bind group source for this batch.
+    pub source: BatchSource,
     /// Vùng cắt (pixel).
     pub scissor: RectI,
     /// Vertex bắt đầu.
@@ -131,9 +139,12 @@ pub struct UiRenderer {
     pipeline: wgpu::RenderPipeline,
     uniform_buffer: wgpu::Buffer,
     uniform_bind_group: wgpu::BindGroup,
+    texture_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
     sprite_texture: wgpu::Texture,
     sprite_bind_group: wgpu::BindGroup,
     glyph_bind_group: wgpu::BindGroup,
+    external_bind_groups: HashMap<ExternalTextureId, wgpu::BindGroup>,
     glyph_atlas: GlyphAtlas,
     fonts: FontSet,
     vertex_buffer: wgpu::Buffer,
@@ -310,9 +321,12 @@ impl UiRenderer {
             pipeline,
             uniform_buffer,
             uniform_bind_group,
+            texture_layout,
+            sampler,
             sprite_texture,
             sprite_bind_group,
             glyph_bind_group,
+            external_bind_groups: HashMap::new(),
             glyph_atlas,
             fonts: fonts.clone(),
             vertex_buffer,
@@ -371,6 +385,28 @@ impl UiRenderer {
     pub fn update_sprite_atlas(&self, queue: &wgpu::Queue, atlas: &UiSpriteAtlas) {
         assert_eq!(atlas.size(), self.sprite_texture.width());
         write_sprite_pixels(queue, &self.sprite_texture, atlas);
+    }
+
+    /// Binds an externally rendered `Rgba8Unorm` texture view under `id` for `DrawItem::ExternalQuad`.
+    pub fn set_external_texture(
+        &mut self,
+        device: &wgpu::Device,
+        id: ExternalTextureId,
+        view: &wgpu::TextureView,
+    ) {
+        let bind_group = make_texture_view_bind_group(
+            device,
+            &self.texture_layout,
+            &self.sampler,
+            view,
+            "jx2_ui_external_bg",
+        );
+        self.external_bind_groups.insert(id, bind_group);
+    }
+
+    /// Removes the external texture binding for `id`.
+    pub fn remove_external_texture(&mut self, id: ExternalTextureId) {
+        self.external_bind_groups.remove(&id);
     }
 
     /// Sinh vertex cho một lệnh chữ (có cache layout).
@@ -478,7 +514,13 @@ impl UiRenderer {
                     let start = prepared.vertices.len() as u32;
                     push_sprite_quad(&mut prepared.vertices, dst, uv, quad.tint);
                     let end = prepared.vertices.len() as u32;
-                    extend_batch(&mut prepared.batches, false, scissor, start, end);
+                    extend_batch(
+                        &mut prepared.batches,
+                        BatchSource::SpriteAtlas,
+                        scissor,
+                        start,
+                        end,
+                    );
                     prepared.stats.quads_drawn += 1;
                 }
                 DrawItem::Text(cmd) => {
@@ -494,7 +536,42 @@ impl UiRenderer {
                         continue;
                     }
                     prepared.stats.texts_drawn += 1;
-                    extend_batch(&mut prepared.batches, true, scissor, start, end);
+                    extend_batch(
+                        &mut prepared.batches,
+                        BatchSource::GlyphAtlas,
+                        scissor,
+                        start,
+                        end,
+                    );
+                }
+                DrawItem::ExternalQuad {
+                    texture,
+                    dst,
+                    uv,
+                    tint,
+                    scissor,
+                    ..
+                } => {
+                    if !self.external_bind_groups.contains_key(texture) {
+                        prepared.stats.quads_missing += 1;
+                        continue;
+                    }
+                    let scissor = clamp_scissor(*scissor, self.resolution);
+                    if scissor.is_empty() || dst.is_empty() {
+                        prepared.stats.quads_missing += 1;
+                        continue;
+                    }
+                    let start = prepared.vertices.len() as u32;
+                    push_sprite_quad(&mut prepared.vertices, *dst, *uv, *tint);
+                    let end = prepared.vertices.len() as u32;
+                    extend_batch(
+                        &mut prepared.batches,
+                        BatchSource::External(*texture),
+                        scissor,
+                        start,
+                        end,
+                    );
+                    prepared.stats.quads_drawn += 1;
                 }
             }
         }
@@ -588,16 +665,23 @@ impl UiRenderer {
             pass.set_bind_group(0, &self.uniform_bind_group, &[]);
             pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
 
-            let mut current_glyph: Option<bool> = None;
+            let mut current_source: Option<BatchSource> = None;
             for batch in &batches {
-                if current_glyph != Some(batch.glyph) {
-                    let bind_group = if batch.glyph {
-                        &self.glyph_bind_group
-                    } else {
-                        &self.sprite_bind_group
+                if current_source != Some(batch.source) {
+                    let bind_group = match batch.source {
+                        BatchSource::SpriteAtlas => &self.sprite_bind_group,
+                        BatchSource::GlyphAtlas => &self.glyph_bind_group,
+                        BatchSource::External(id) => match self.external_bind_groups.get(&id) {
+                            Some(bg) => bg,
+                            None => {
+                                stats.quads_missing +=
+                                    ((batch.end - batch.start) / 6).max(1) as usize;
+                                continue;
+                            }
+                        },
                     };
                     pass.set_bind_group(1, bind_group, &[]);
-                    current_glyph = Some(batch.glyph);
+                    current_source = Some(batch.source);
                 }
                 let scissor = batch.scissor;
                 pass.set_scissor_rect(
@@ -624,13 +708,23 @@ fn make_texture_bind_group(
     label: &str,
 ) -> wgpu::BindGroup {
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    make_texture_view_bind_group(device, layout, sampler, &view, label)
+}
+
+fn make_texture_view_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    view: &wgpu::TextureView,
+    label: &str,
+) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some(label),
         layout,
         entries: &[
             wgpu::BindGroupEntry {
                 binding: 0,
-                resource: wgpu::BindingResource::TextureView(&view),
+                resource: wgpu::BindingResource::TextureView(view),
             },
             wgpu::BindGroupEntry {
                 binding: 1,
@@ -754,18 +848,24 @@ fn sub_uv(full: [f32; 4], src: RectI, sprite_w: u32, sprite_h: u32) -> [f32; 4] 
     [u0, v0, u1, v1]
 }
 
-fn extend_batch(batches: &mut Vec<Batch>, glyph: bool, scissor: RectI, start: u32, end: u32) {
+fn extend_batch(
+    batches: &mut Vec<Batch>,
+    source: BatchSource,
+    scissor: RectI,
+    start: u32,
+    end: u32,
+) {
     if end <= start {
         return;
     }
     if let Some(last) = batches.last_mut() {
-        if last.glyph == glyph && last.scissor == scissor && last.end == start {
+        if last.source == source && last.scissor == scissor && last.end == start {
             last.end = end;
             return;
         }
     }
     batches.push(Batch {
-        glyph,
+        source,
         scissor,
         start,
         end,

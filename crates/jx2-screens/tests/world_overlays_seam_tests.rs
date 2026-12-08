@@ -20,7 +20,7 @@ use jx2_screens::world_overlays::{
 };
 use jx2_screens::WorldHoverTarget;
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
-use jx2_ui::{parse_layout, DawnUiShell, DrawItem, LayoutLoader, RectI};
+use jx2_ui::{parse_layout, DawnUiShell, LayoutLoader, RectI};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
     build_overhead_with_offset, NpcKind, NpcQuestMarker, RegionCoord, WorldSimulation,
@@ -624,10 +624,7 @@ Color=255,255,255
     let mut max_overhead_idx: Option<usize> = None;
     let mut min_hud_idx: Option<usize> = None;
     for (idx, item) in list.items.iter().enumerate() {
-        let widget = match item {
-            DrawItem::Quad(q) => q.widget,
-            DrawItem::Text(t) => t.widget,
-        };
+        let widget = item.widget();
         if jx2_screens::is_world_overlay_widget(widget) {
             max_overhead_idx = Some(idx);
         } else if min_hud_idx.is_none() {

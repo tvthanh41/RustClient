@@ -595,10 +595,7 @@ fn party_hud_hover_tooltip_left_click_whisper_and_ctrl_click_select() {
 }
 
 fn item_widget(item: &DrawItem) -> WidgetId {
-    match item {
-        DrawItem::Quad(q) => q.widget,
-        DrawItem::Text(t) => t.widget,
-    }
+    item.widget()
 }
 
 #[test]

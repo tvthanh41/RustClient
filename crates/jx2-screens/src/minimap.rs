@@ -176,10 +176,7 @@ pub(crate) fn compute_minimap_radar_crop(
 }
 
 pub(crate) fn radar_splice_index(screen: &OpenScreen, part: &DrawList) -> usize {
-    let item_widget = |item: &DrawItem| match item {
-        DrawItem::Quad(q) => q.widget,
-        DrawItem::Text(t) => t.widget,
-    };
+    let item_widget = |item: &DrawItem| item.widget();
     let matches_any = |wid: WidgetId, targets: &[Option<WidgetId>]| {
         targets.iter().flatten().any(|&target| target == wid)
     };

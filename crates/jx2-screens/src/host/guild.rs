@@ -1100,12 +1100,7 @@ fn insert_legacy_edit_backdrop(
     }
     let edit_id = screen.tree.find(name);
     let insert_at = edit_id
-        .and_then(|id| {
-            part.items.iter().position(|item| match item {
-                DrawItem::Quad(q) => q.widget == id,
-                DrawItem::Text(t) => t.widget == id,
-            })
-        })
+        .and_then(|id| part.items.iter().position(|item| item.widget() == id))
         .unwrap_or(part.items.len());
     let added_quads = bg.stats.quads;
     part.items.splice(insert_at..insert_at, bg.items);
@@ -1540,13 +1535,8 @@ pub(crate) fn draw_guild_overlay(
             screen.tree.find(GUILD_RULE_INPUT),
             screen.tree.find(GUILD_NOTICE_INPUT),
         ];
-        part.items.retain(|item| {
-            let widget = match item {
-                DrawItem::Quad(q) => q.widget,
-                DrawItem::Text(t) => t.widget,
-            };
-            !edit_ids.contains(&Some(widget))
-        });
+        part.items
+            .retain(|item| !edit_ids.contains(&Some(item.widget())));
     }
     // DawnUiShell emits widget text and caret overlays before calling screen overlays, so prepend.
     part.items.splice(0..0, bg.items);
