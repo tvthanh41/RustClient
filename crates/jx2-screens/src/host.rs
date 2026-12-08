@@ -10,6 +10,7 @@ mod skill_screen;
 mod stall;
 mod storage;
 pub(crate) mod trade;
+mod world_huds;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -154,6 +155,12 @@ pub use storage::{
 pub use trade::{LEGACY_TRADE_INVITE_HASH, LEGACY_TRADE_PANEL_HASH};
 use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::PhysicalKey;
+pub use world_huds::{
+    bind_legacy_gather_progress_widgets, bind_legacy_system_status_widgets,
+    draw_gather_progress_overlay, prepare_legacy_gather_progress_layout,
+    prepare_legacy_system_status_layout, sync_system_status_hud, LEGACY_GATHER_PROGRESS_HASH,
+    LEGACY_SYSTEM_STATUS_HASH,
+};
 
 pub const STARTUP_HASH: u32 = 0x4A58_3501;
 pub(crate) const SYSTEM_MENU_HASH: u32 = 0x4A58_3502;
@@ -416,6 +423,8 @@ fn is_persistent_world_hud(hash: u32) -> bool {
                 | crate::minimap::LEGACY_MINIMAP_HASH
                 | party::LEGACY_PARTY_HUD_HASH
                 | role_status_hud::LEGACY_ROLE_STATUS_HASH
+                | world_huds::LEGACY_SYSTEM_STATUS_HASH
+                | world_huds::LEGACY_GATHER_PROGRESS_HASH
         )
 }
 
@@ -580,6 +589,18 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
         role_status_hud::prepare_legacy_role_status_layout(&mut role_status);
         docs.push(role_status);
     }
+    if let Some(mut system_status) =
+        load_optional_layout(archives, world_huds::LEGACY_SYSTEM_STATUS_HASH)
+    {
+        world_huds::prepare_legacy_system_status_layout(&mut system_status);
+        docs.push(system_status);
+    }
+    if let Some(mut gather_progress) =
+        load_optional_layout(archives, world_huds::LEGACY_GATHER_PROGRESS_HASH)
+    {
+        world_huds::prepare_legacy_gather_progress_layout(&mut gather_progress);
+        docs.push(gather_progress);
+    }
     if let (Some(gframe), Some(gt0), Some(gt1), Some(gt2), Some(gt3)) = (
         load_optional_layout(archives, guild::LEGACY_GUILD_PANEL_HASH),
         load_optional_layout(archives, guild::LEGACY_GUILD_TAB_HASHES[0]),
@@ -660,6 +681,8 @@ fn bind_legacy_world_screen(
     chat::bind_legacy_chat_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     party::bind_legacy_party_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     role_status_hud::bind_legacy_role_status_widgets(screen);
+    world_huds::bind_legacy_system_status_widgets(screen);
+    world_huds::bind_legacy_gather_progress_widgets(screen);
     guild::bind_legacy_guild_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     trade::bind_legacy_trade_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     stall::bind_legacy_stall_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
@@ -728,6 +751,8 @@ fn ensure_quickbar_open(
     ensure_persistent_hud_open(shell, pak_source, crate::minimap::LEGACY_MINIMAP_HASH);
     ensure_persistent_hud_open(shell, pak_source, party::LEGACY_PARTY_HUD_HASH);
     ensure_persistent_hud_open(shell, pak_source, role_status_hud::LEGACY_ROLE_STATUS_HASH);
+    ensure_persistent_hud_open(shell, pak_source, world_huds::LEGACY_SYSTEM_STATUS_HASH);
+    ensure_persistent_hud_open(shell, pak_source, world_huds::LEGACY_GATHER_PROGRESS_HASH);
     if let Some(hud) = shell
         .screens_mut()
         .iter_mut()
@@ -1234,6 +1259,8 @@ fn bind_legacy_screen_widgets(screen: &mut OpenScreen) {
     bind_legacy_system_menu_widgets(screen);
     bind_legacy_options_widgets(screen);
     role_status_hud::bind_legacy_role_status_widgets(screen);
+    world_huds::bind_legacy_system_status_widgets(screen);
+    world_huds::bind_legacy_gather_progress_widgets(screen);
     skill_screen::bind_legacy_skill_bar_widgets(screen);
 }
 
@@ -9034,6 +9061,11 @@ impl ScreenHost {
             // TODO(FEAT-22-14B): replace with server-synced game clock
             let shichen_idx = ((world.sim_elapsed_ms / 120_000) % 12) as usize;
             let shichen = shichen_names[shichen_idx].as_str();
+            let realm_name = self
+                .login
+                .as_ref()
+                .and_then(|login| login.screen.selected_realm())
+                .map(|realm| realm.name.as_str());
             for screen in self.shell.screens_mut() {
                 if screen.hash == crate::minimap::LEGACY_MINIMAP_HASH {
                     crate::minimap::sync_minimap_widgets(
@@ -9049,6 +9081,8 @@ impl ScreenHost {
                     );
                 } else if screen.hash == role_status_hud::LEGACY_ROLE_STATUS_HASH {
                     role_status_hud::sync_role_status_hud(screen, &world.session);
+                } else if screen.hash == world_huds::LEGACY_SYSTEM_STATUS_HASH {
+                    world_huds::sync_system_status_hud(screen, realm_name);
                 }
             }
             self.sync_legacy_party_hud_visibility();

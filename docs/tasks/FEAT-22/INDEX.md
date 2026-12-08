@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 34 | 24 | 0 | 10 |
+| 34 | 25 | 0 | 9 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -32,7 +32,7 @@
 | [TASK-22-15A](Task-22-15A.md) | `HIGH` | Load, normalize, open, and bind top-left persistent player HUD `KUiRoleStatus` (`0x96211aae`) vitals & bars | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-14B](Task-22-14B.md) |
 | [TASK-22-15B](Task-22-15B.md) | `HIGH` | Bind `RenderFrame::local_statuses` buff/debuff icons and timers on `KUiRoleStatus` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-15A](Task-22-15A.md) |
 | [TASK-22-16](Task-22-16.md) | `HIGH` | Load, open, and bind read-only active skill display on `KUiSkillBar` (`0xbf32c1af`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-15B](Task-22-15B.md) |
-| [TASK-22-17A](Task-22-17A.md) | `MEDIUM` | Load and open `KUiSystemStatus` (`0x3c92c2b5`) and `KUiGatherProgress` (`0xcef6b2cb`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-16](Task-22-16.md) |
+| [TASK-22-17A](Task-22-17A.md) | `MEDIUM` | Load and open `KUiSystemStatus` (`0x3c92c2b5`) and `KUiGatherProgress` (`0xcef6b2cb`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-16](Task-22-16.md) |
 | [TASK-22-17B](Task-22-17B.md) | `MEDIUM` | Load, normalize, open, and wire `KUiInteractiveBar` (`0xf9a4d907`) existing target-action handlers | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-17A](Task-22-17A.md) |
 | [TASK-22-18](Task-22-18.md) | `MEDIUM` | Recover from `TerrainTextureAtlas` `AtlasFull` by clearing and re-uploading all active region tiles | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | — |
 | [TASK-22-19](Task-22-19.md) | `HIGH` | Add `ScreenLayer` (`Hud` strictly below `{Normal, Modal}`) to `DawnUiShell` so persistent HUDs never occlude F3/F4/F5/F11 | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-17B](Task-22-17B.md) |

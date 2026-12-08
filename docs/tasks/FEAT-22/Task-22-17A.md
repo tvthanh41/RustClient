@@ -1,6 +1,6 @@
 # TASK-22-17A: Load and open `KUiSystemStatus` (`0x3c92c2b5`) and `KUiGatherProgress` (`0xcef6b2cb`)
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Severity:** `MEDIUM`
 - **Complexity:** `[Complexity: Medium]`
 - **Origin:** Planned (FEAT-22, Live Audit Track 4 `T4-06`)
@@ -45,11 +45,11 @@ Expect: all tests pass, 0 failed.
 - `ScreenLayer::Hud` (owned by `TASK-22-19`)
 
 ## Done when
-- [ ] `KUiSystemStatus` (`0x3c92c2b5`) opens top-right with `txtGameTitle` bound and `KUiGatherProgress` (`0xcef6b2cb`) stays hidden with tested overlay helper
-- [ ] `world_huds_tests` passes (production caller: `ScreenHost::ensure_persistent_hud_open` & `tick`)
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --lib --test world_huds_tests --test pak_skin_atlas_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test world_huds_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
-- [ ] No field/state is written but never read
+- [x] `KUiSystemStatus` (`0x3c92c2b5`) opens top-right with `txtGameTitle` bound and `KUiGatherProgress` (`0xcef6b2cb`) stays hidden with tested overlay helper
+- [x] `world_huds_tests` passes (production caller: `ScreenHost::ensure_persistent_hud_open` & `tick`)
+- [x] Scoped tests pass: `cargo test -p jx2-screens --lib --test world_huds_tests --test pak_skin_atlas_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test world_huds_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
+- [x] No field/state is written but never read
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-08: Completed and approved (loaded and opened KUiSystemStatus 0x3c92c2b5 with txtGameTitle bound and KUiGatherProgress 0xcef6b2cb hidden-by-default with draw_gather_progress_overlay; 47 scoped tests + clippy + fmt green).
