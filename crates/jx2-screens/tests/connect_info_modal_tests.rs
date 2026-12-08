@@ -10,8 +10,9 @@ use jx2_protocol::bishop::{
     BishopLoginRequest, BISHOP_LOGIN_BODY_LENGTH, BISHOP_LOGIN_ERR_ACCOUNT,
     BISHOP_LOGIN_ERR_ACCOUNT_STATE, BISHOP_LOGIN_ERR_BISHOP_VERSION,
     BISHOP_LOGIN_ERR_GAME_VERSION_UNKNOWN, BISHOP_LOGIN_PACKET_SIZE, BISHOP_LOGIN_SUCCESS,
-    BISHOP_OPCODE_ENTER_GAME, BISHOP_OPCODE_LOGIN, BISHOP_OPCODE_ROLE_LIST, BISHOP_ROLE_ENTRY_SIZE,
-    BISHOP_ROLE_LIST_HEADER_SIZE, BISHOP_ROLE_NAME_SIZE,
+    BISHOP_OPCODE_CREATE_ROLE, BISHOP_OPCODE_ENTER_GAME, BISHOP_OPCODE_LOGIN,
+    BISHOP_OPCODE_ROLE_LIST, BISHOP_ROLE_ENTRY_SIZE, BISHOP_ROLE_LIST_HEADER_SIZE,
+    BISHOP_ROLE_NAME_SIZE,
 };
 use jx2_screens::bishop_session::{auth_error_info_string_id, RealmEntry};
 use jx2_screens::connect_info::{
@@ -19,7 +20,7 @@ use jx2_screens::connect_info::{
 };
 use jx2_screens::host::{open_legacy_sprite_source, startup_fonts, ScreenHost};
 use jx2_screens::login::{LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH};
-use jx2_screens::role_select::LEGACY_ROLE_SELECT_HASH;
+use jx2_screens::role_select::{LEGACY_CREATE_ROLE_HASH, LEGACY_ROLE_SELECT_HASH};
 use jx2_ui::render::FontMetrics;
 use jx2_ui::tree::WidgetFlags;
 use jx2_ui::{ShellResult, UiAction};
@@ -57,6 +58,25 @@ fn is_root_hidden(host: &ScreenHost, hash: u32) -> bool {
         .expect("root widget")
         .flags
         .contains(WidgetFlags::HIDDEN)
+}
+
+fn is_widget_disabled(host: &ScreenHost, hash: u32, widget_name: &str) -> bool {
+    let screen = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == hash)
+        .unwrap_or_else(|| panic!("screen {hash:#x} not open"));
+    let id = screen
+        .tree
+        .find(widget_name)
+        .unwrap_or_else(|| panic!("widget {widget_name} missing on {hash:#x}"));
+    screen
+        .tree
+        .widget(id)
+        .expect("widget node")
+        .flags
+        .contains(WidgetFlags::DISABLED)
 }
 
 fn is_widget_hidden(host: &ScreenHost, hash: u32, widget_name: &str) -> bool {
@@ -917,6 +937,271 @@ fn enter_submit_blurs_hidden_login_edit_so_input_cannot_bleed_behind_connect_inf
         stall_req_rx.try_recv().is_err(),
         "Enter on ConfirmBtn must not submit a second Bishop login request"
     );
+
+    host.disconnect_active_sessions();
+}
+
+fn spawn_create_role_stall_then_relogin_bishop(
+    rt: &Runtime,
+) -> (
+    SocketAddr,
+    mpsc::Receiver<()>,
+    mpsc::Receiver<()>,
+    mpsc::Receiver<()>,
+) {
+    let (create_req_tx, create_req_rx) = mpsc::channel();
+    let (create_eof_tx, create_eof_rx) = mpsc::channel();
+    let (relogin_req_tx, relogin_req_rx) = mpsc::channel();
+    let addr = rt.block_on(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local_addr");
+        tokio::spawn(async move {
+            // Connection 1: authenticate, send empty role list, then stall on CreateRole until EOF.
+            if let Ok((mut stream, _)) = listener.accept().await {
+                if send_bishop_handshake(&mut stream).await.is_ok() {
+                    let mut framer = PacketFramer::new(FramerMode::WithIdentify4);
+                    if let Some(payload) = read_next_c2s_frame(&mut stream, &mut framer).await {
+                        let _ = BishopLoginRequest::decode(&payload).expect("valid login 1");
+                        let verify = build_verify_result(BISHOP_LOGIN_SUCCESS, "tester");
+                        let verify_frame =
+                            encode_frame(FramerMode::Standard4, None, &verify).expect("verify");
+                        let _ = stream.write_all(&verify_frame).await;
+                        let role_list = build_role_list_packet(&[]);
+                        let role_frame =
+                            encode_frame(FramerMode::Standard4, None, &role_list).expect("roles");
+                        let _ = stream.write_all(&role_frame).await;
+                        let _ = stream.flush().await;
+
+                        if let Some(create_payload) =
+                            read_next_c2s_frame(&mut stream, &mut framer).await
+                        {
+                            assert_eq!(create_payload[0], BISHOP_OPCODE_CREATE_ROLE);
+                            let _ = create_req_tx.send(());
+                            let mut buf = [0u8; 64];
+                            loop {
+                                match stream.read(&mut buf).await {
+                                    Ok(0) | Err(_) => {
+                                        let _ = create_eof_tx.send(());
+                                        break;
+                                    }
+                                    Ok(_) => {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Connection 2: accept a fresh login after cancel and return role list cleanly.
+            if let Ok((mut stream, _)) = listener.accept().await {
+                if send_bishop_handshake(&mut stream).await.is_ok() {
+                    let mut framer = PacketFramer::new(FramerMode::WithIdentify4);
+                    if let Some(payload) = read_next_c2s_frame(&mut stream, &mut framer).await {
+                        let _ = BishopLoginRequest::decode(&payload).expect("valid login 2");
+                        let _ = relogin_req_tx.send(());
+                        let verify = build_verify_result(BISHOP_LOGIN_SUCCESS, "tester");
+                        let verify_frame =
+                            encode_frame(FramerMode::Standard4, None, &verify).expect("verify 2");
+                        let _ = stream.write_all(&verify_frame).await;
+                        let role_list = build_role_list_packet(&["ThanhLong"]);
+                        let role_frame =
+                            encode_frame(FramerMode::Standard4, None, &role_list).expect("roles 2");
+                        let _ = stream.write_all(&role_frame).await;
+                        let _ = stream.flush().await;
+                        let mut buf = [0u8; 64];
+                        while matches!(stream.read(&mut buf).await, Ok(n) if n > 0) {}
+                    }
+                }
+            }
+        });
+        addr
+    });
+    (addr, create_req_rx, create_eof_rx, relogin_req_rx)
+}
+
+#[test]
+fn creating_role_cancel_disconnects_bishop_and_returns_to_login() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("skipping: legacy client data dir not found at {REAL_CLIENT_DIR}");
+        return;
+    };
+    let source = open_legacy_sprite_source(&data_dir)
+        .expect("open_legacy_sprite_source")
+        .expect("legacy PAKs present");
+    let fonts = startup_fonts().expect("startup_fonts");
+    let metrics = FontMetrics::new(&fonts);
+
+    let rt = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let (bishop_addr, create_req_rx, create_eof_rx, relogin_req_rx) =
+        spawn_create_role_stall_then_relogin_bishop(&rt);
+    let realms = vec![RealmEntry {
+        id: "r1".to_string(),
+        name: "TestRealm 1".to_string(),
+        addr: bishop_addr,
+    }];
+
+    let mut host = ScreenHost::with_login_and_paks((800, 600), realms, None, source)
+        .expect("with_login_and_paks");
+    let mut now_ms = 100u32;
+
+    // 1. Legacy startup -> KUiLogin -> authenticate -> KUiSelPlayer.
+    click_widget(
+        &mut host,
+        LEGACY_REALM_SELECT_HASH,
+        "Login",
+        &mut now_ms,
+        &metrics,
+    );
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Account",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "tester", &mut now_ms, &metrics);
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Password",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "secret123", &mut now_ms, &metrics);
+    click_widget(&mut host, LEGACY_LOGIN_HASH, "Login", &mut now_ms, &metrics);
+
+    let role_deadline = Instant::now() + Duration::from_secs(5);
+    while !has_screen(&host, LEGACY_ROLE_SELECT_HASH) {
+        now_ms = now_ms.saturating_add(16);
+        host.tick(now_ms);
+        assert!(
+            Instant::now() < role_deadline,
+            "timed out waiting for KUiSelPlayer"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!has_screen(&host, LEGACY_LOGIN_HASH));
+
+    // 2. Open KUiNewPlayer, enter role name, submit -> KUiConnectInfo(CreatingRole).
+    let open_create = click_widget(
+        &mut host,
+        LEGACY_ROLE_SELECT_HASH,
+        "New",
+        &mut now_ms,
+        &metrics,
+    );
+    assert_eq!(open_create.opened, Some(LEGACY_CREATE_ROLE_HASH));
+    assert!(has_screen(&host, LEGACY_CREATE_ROLE_HASH));
+
+    click_widget(
+        &mut host,
+        LEGACY_CREATE_ROLE_HASH,
+        "ManStrong",
+        &mut now_ms,
+        &metrics,
+    );
+    click_widget(
+        &mut host,
+        LEGACY_CREATE_ROLE_HASH,
+        "Name",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "testchar1", &mut now_ms, &metrics);
+    let submit_create = click_widget(
+        &mut host,
+        LEGACY_CREATE_ROLE_HASH,
+        "OK",
+        &mut now_ms,
+        &metrics,
+    );
+    assert_eq!(submit_create.opened, Some(LEGACY_CONNECT_INFO_HASH));
+    assert!(has_screen(&host, LEGACY_CONNECT_INFO_HASH));
+    assert!(is_widget_hidden(
+        &host,
+        LEGACY_CONNECT_INFO_HASH,
+        "ConfirmBtn"
+    ));
+    assert!(!is_widget_hidden(
+        &host,
+        LEGACY_CONNECT_INFO_HASH,
+        "CancelBtn"
+    ));
+    let creating_texts = draw_texts(&host, now_ms, &metrics);
+    assert!(
+        creating_texts
+            .iter()
+            .any(|t| t == "Đang tạo nhân vật, xin đợi..."),
+        "expected InfoString[8] while creating role, got: {creating_texts:?}"
+    );
+
+    create_req_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("stalling bishop received CreateRole request");
+
+    // 3. CancelBtn during CreatingRole disconnects Bishop, closes connect/create/role screens,
+    //    and returns to an enabled KUiLogin.
+    let cancel_res = click_widget(
+        &mut host,
+        LEGACY_CONNECT_INFO_HASH,
+        "CancelBtn",
+        &mut now_ms,
+        &metrics,
+    );
+    assert_connect_info_scripts_stripped(&cancel_res);
+    assert_eq!(cancel_res.closed, Some(LEGACY_CONNECT_INFO_HASH));
+    assert!(!has_screen(&host, LEGACY_CONNECT_INFO_HASH));
+    assert!(!has_screen(&host, LEGACY_CREATE_ROLE_HASH));
+    assert!(!has_screen(&host, LEGACY_ROLE_SELECT_HASH));
+    assert!(has_screen(&host, LEGACY_LOGIN_HASH));
+    assert!(!is_root_hidden(&host, LEGACY_LOGIN_HASH));
+    assert!(
+        !is_widget_disabled(&host, LEGACY_LOGIN_HASH, "Login"),
+        "KUiLogin Login button must be enabled after cancelling CreatingRole"
+    );
+
+    create_eof_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("CancelBtn during CreatingRole must disconnect Bishop socket");
+
+    // 4. Re-submitting login from KUiLogin works cleanly and reaches KUiSelPlayer again.
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Account",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "tester", &mut now_ms, &metrics);
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Password",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "secret123", &mut now_ms, &metrics);
+    let relogin_res = click_widget(&mut host, LEGACY_LOGIN_HASH, "Login", &mut now_ms, &metrics);
+    assert_eq!(relogin_res.opened, Some(LEGACY_CONNECT_INFO_HASH));
+
+    relogin_req_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("fresh Bishop login request after cancel");
+
+    let relogin_deadline = Instant::now() + Duration::from_secs(5);
+    while !has_screen(&host, LEGACY_ROLE_SELECT_HASH) {
+        now_ms = now_ms.saturating_add(16);
+        host.tick(now_ms);
+        assert!(
+            Instant::now() < relogin_deadline,
+            "timed out waiting for KUiSelPlayer after re-login"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
 
     host.disconnect_active_sessions();
 }

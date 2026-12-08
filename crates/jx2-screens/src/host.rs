@@ -1710,23 +1710,31 @@ fn handle_connect_info_cancel(
     login: &mut LoginState,
     now_ms: u32,
 ) -> (Option<u32>, Option<u32>) {
-    let return_to_role_select =
-        matches!(login.connect_info.stage(), ConnectInfoStage::CreatingRole);
     login.bishop.disconnect();
-    if !return_to_role_select {
-        login.authenticated_account = None;
-    }
+    login.authenticated_account = None;
+    login.role_select.on_create_failed("");
+    login.role_select.on_enter_failed("");
+    login.role_select.on_delete_failed("");
+    login.role_select.set_roles(Vec::new());
+    login.pending_enter_info = None;
     login.screen.on_auth_failed("");
-    if return_to_role_select {
-        login.role_select.on_create_failed("");
+    for hash in [
+        CREATE_ROLE_HASH,
+        LEGACY_CREATE_ROLE_HASH,
+        ROLE_SELECT_HASH,
+        LEGACY_ROLE_SELECT_HASH,
+    ] {
+        if let Some(id) = shell
+            .screens()
+            .iter()
+            .find(|s| s.hash == hash)
+            .map(|s| s.id)
+        {
+            let _ = shell.close(id);
+        }
     }
     let closed = close_connect_info(shell, login);
-    let target = if return_to_role_select {
-        ConnectReturnTarget::RoleSelect
-    } else {
-        ConnectReturnTarget::Login
-    };
-    let opened = restore_connect_return_target(shell, login, target, now_ms);
+    let opened = restore_connect_return_target(shell, login, ConnectReturnTarget::Login, now_ms);
     (closed, opened)
 }
 

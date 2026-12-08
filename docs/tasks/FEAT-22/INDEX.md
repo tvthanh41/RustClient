@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 38 | 34 | 0 | 4 |
+| 38 | 35 | 0 | 3 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -17,7 +17,7 @@
 | [TASK-22-05](Task-22-05.md) | `CRITICAL` | Fix `S2cSyncWorld` `(0, 0)` map-load and camera fallback race in `WorldMapRuntime` and `ScreenHost` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-04B](Task-22-04B.md) |
 | [TASK-22-06](Task-22-06.md) | `HIGH` | Open `KUiSelServer` (`0x2a89b2eb`) first on legacy startup and fix ServerSelect/Login/RoleSelect navigation | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed (remediation open: Task-22-06-01) | [TASK-22-05](Task-22-05.md) |
 | [TASK-22-07A](Task-22-07A.md) | `HIGH` | Implement standalone `KUiConnectInfo` (`0x83a1ad7d`) model, `InfoStringTable`, and `[Message]` overlay | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-06](Task-22-06.md) |
-| [TASK-22-07B](Task-22-07B.md) | `HIGH` | Wire `KUiConnectInfo` (`0x83a1ad7d`) across `bishop_session`, `login`, and `ScreenHost` | `[Complexity: High]` (`Neon - High`) | `[x]` Completed (remediation open: Task-22-07-01) | [TASK-22-07A](Task-22-07A.md) |
+| [TASK-22-07B](Task-22-07B.md) | `HIGH` | Wire `KUiConnectInfo` (`0x83a1ad7d`) across `bishop_session`, `login`, and `ScreenHost` | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-07A](Task-22-07A.md) |
 | [TASK-22-08A](Task-22-08A.md) | `MEDIUM` | Parse `connectings.ini` `[List]` regions and `[TopServers]` into `RealmCatalog` and wire `main.rs` startup | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-07B](Task-22-07B.md) |
 | [TASK-22-08B](Task-22-08B.md) | `MEDIUM` | Wire multi-region filtering, multi-column `NewList`/`RegionList` grid, and double-click confirm in `KUiSelServer` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-08A](Task-22-08A.md) |
 | [TASK-22-09](Task-22-09.md) | `MEDIUM` | Persist `Remember` account, auto-focus Login edits, and wire `Tab`/`Enter`/`Esc` keyboard navigation | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed (remediation open: Task-22-09-01) | [TASK-22-08B](Task-22-08B.md) |
@@ -42,7 +42,7 @@
 | [TASK-22-21B](Task-22-21B.md) | `MEDIUM` | Render Quickbar `entry_type == 5` item/potion `.spr` icons and stack counts in `host/skill_screen.rs` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-16](Task-22-16.md) |
 | [TASK-22-22A](Task-22-22A.md) | `MEDIUM` | Load and wire F3 secondary tabs (`BtnInfoPad_0..4` -> `0xc75537f6`, `0x8c1b9a5e`, `0xe88e6ea9`, `0x7da8d02b`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-20B](Task-22-20B.md) |
 | [TASK-22-22B](Task-22-22B.md) | `MEDIUM` | Wire F3 3D paperdoll preview (`SelfImage`/`RoleImg`) via `UiRenderer` external offscreen texture and coat toggle | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-11C](Task-22-11C.md), [TASK-22-22A](Task-22-22A.md) |
-| [TASK-22-07-01](Task-22-07-01.md) | `HIGH` | Return to `KUiLogin` and clear role state when cancelling `KUiConnectInfo` during `CreatingRole` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-07B](Task-22-07B.md), [TASK-22-13](Task-22-13.md) |
+| [TASK-22-07-01](Task-22-07-01.md) | `HIGH` | Return to `KUiLogin` and clear role state when cancelling `KUiConnectInfo` during `CreatingRole` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-07B](Task-22-07B.md), [TASK-22-13](Task-22-13.md) |
 | [TASK-22-10-01](Task-22-10-01.md) | `HIGH` | Block frozen roles (`flags & 0x01`) from entering world and show `InfoString[41]` error | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-07-01](Task-22-07-01.md) |
 | [TASK-22-06-01](Task-22-06-01.md) | `MEDIUM` | Route legacy `KUiSelPlayer` `Cancel` (`role_select_cancel`) to `KUiSelServer` (`0x2a89b2eb`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-10-01](Task-22-10-01.md) |
 | [TASK-22-09-01](Task-22-09-01.md) | `LOW` | Wire `Escape` key on `KUiSelServer` to request exit matching `Cancel` (`0x00660d40`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-06-01](Task-22-06-01.md) |
