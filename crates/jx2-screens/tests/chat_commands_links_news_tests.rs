@@ -660,9 +660,10 @@ fn filter_tab_click_does_not_raise_overlapping_screen_behind_chat() {
     h.now_ms += 16;
     h.host.tick(h.now_ms);
 
-    // Open F3, then raise chat above F3 by clicking the unobstructed right side of WndMain.
+    // Open F3, then click the unobstructed right side of WndMain:
+    // Chat is in ScreenLayer::Hud and must remain strictly below F3.
     press_key(&mut h.host, AppKeyCode::F3, &mut h.now_ms, &metrics);
-    let chat_raise_pt = {
+    let chat_click_pt = {
         let chat = h
             .host
             .shell()
@@ -679,8 +680,8 @@ fn filter_tab_click_does_not_raise_overlapping_screen_behind_chat() {
     };
     click_point_no_tick(
         &mut h.host,
-        chat_raise_pt.0,
-        chat_raise_pt.1,
+        chat_click_pt.0,
+        chat_click_pt.1,
         &mut h.now_ms,
         &metrics,
     );
@@ -693,8 +694,8 @@ fn filter_tab_click_does_not_raise_overlapping_screen_behind_chat() {
             .expect("screen open")
     };
     assert!(
-        z_order(&h.host, LEGACY_CHAT_PANEL_HASH) > z_order(&h.host, LEGACY_F3_FRAME_HASH),
-        "Chat must be above F3 before clicking filter tab"
+        z_order(&h.host, LEGACY_CHAT_PANEL_HASH) < z_order(&h.host, LEGACY_F3_FRAME_HASH),
+        "Chat HUD must remain strictly below F3 after clicking unobstructed WndMain"
     );
 
     let dl = h.host.draw_list(h.now_ms, &metrics);
@@ -705,7 +706,7 @@ fn filter_tab_click_does_not_raise_overlapping_screen_behind_chat() {
         .rect;
     let tab_pt = whisper_tab_rect.center();
 
-    // Confirm F3 actually overlaps the filter tab point behind chat.
+    // Confirm F3 actually overlaps the filter tab point above chat.
     let f3_hits_tab = h
         .host
         .shell()
@@ -718,21 +719,96 @@ fn filter_tab_click_does_not_raise_overlapping_screen_behind_chat() {
         .is_some();
     assert!(
         f3_hits_tab,
-        "Legacy F3 must overlap Mật filter tab point ({}, {}) to test click-through",
+        "Legacy F3 must overlap Mật filter tab point ({}, {}) to verify occlusion",
         tab_pt.x, tab_pt.y
     );
 
+    // Clicking the overlapped Mật filter tab is blocked by F3; chat filter must stay unchanged.
     click_point_no_tick(&mut h.host, tab_pt.x, tab_pt.y, &mut h.now_ms, &metrics);
 
     assert!(
-        z_order(&h.host, LEGACY_CHAT_PANEL_HASH) > z_order(&h.host, LEGACY_F3_FRAME_HASH),
-        "Clicking a chat filter tab must not raise overlapping F3 behind chat"
+        z_order(&h.host, LEGACY_CHAT_PANEL_HASH) < z_order(&h.host, LEGACY_F3_FRAME_HASH),
+        "F3 must remain above Chat after clicking the overlapped area"
     );
     let dl_after = h.host.draw_list(h.now_ms, &metrics);
+    assert!(
+        dl_after
+            .texts()
+            .any(|t| t.text.contains("team-line-overlap")),
+        "Overlapped click must be blocked by F3 instead of switching Chat to Mật filter"
+    );
     assert!(dl_after
         .texts()
         .any(|t| t.text.contains("whisper-line-overlap")));
-    assert!(!dl_after
+
+    // Clicking an unobstructed area on the Chat+PlayerBar HUD still interacts without raising Chat over F3.
+    let btn_dao_ju_pt = {
+        let chat = h
+            .host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_CHAT_PANEL_HASH)
+            .expect("legacy chat open");
+        let id = chat.tree.find("BtnDaoJu").expect("BtnDaoJu");
+        chat.tree
+            .widget(id)
+            .expect("BtnDaoJu widget")
+            .absolute
+            .center()
+    };
+    let f3_hits_btn = h
+        .host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+        .expect("F3 open")
+        .tree
+        .hit_test(btn_dao_ju_pt)
+        .is_some();
+    assert!(
+        !f3_hits_btn,
+        "BtnDaoJu ({}, {}) must be unobstructed by F3",
+        btn_dao_ju_pt.x, btn_dao_ju_pt.y
+    );
+    click_point_no_tick(
+        &mut h.host,
+        btn_dao_ju_pt.x,
+        btn_dao_ju_pt.y,
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(
+        h.host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_F4_INVENTORY_HASH),
+        "Clicking unobstructed BtnDaoJu on Chat+PlayerBar must still open F4"
+    );
+    assert!(
+        z_order(&h.host, LEGACY_CHAT_PANEL_HASH) < z_order(&h.host, LEGACY_F3_FRAME_HASH),
+        "Interacting with unobstructed Chat must never raise Chat above F3"
+    );
+    assert!(
+        z_order(&h.host, LEGACY_CHAT_PANEL_HASH) < z_order(&h.host, LEGACY_F4_INVENTORY_HASH),
+        "Interacting with unobstructed Chat must never raise Chat above F4"
+    );
+
+    // Close F3 so the Mật filter tab is now unobstructed while F4 remains open; clicking Mật
+    // must switch the filter without raising Chat above F4.
+    press_key(&mut h.host, AppKeyCode::F3, &mut h.now_ms, &metrics);
+    click_point_no_tick(&mut h.host, tab_pt.x, tab_pt.y, &mut h.now_ms, &metrics);
+    assert!(
+        z_order(&h.host, LEGACY_CHAT_PANEL_HASH) < z_order(&h.host, LEGACY_F4_INVENTORY_HASH),
+        "Clicking an unobstructed chat filter tab must never raise Chat above F4"
+    );
+    let dl_filtered = h.host.draw_list(h.now_ms, &metrics);
+    assert!(dl_filtered
+        .texts()
+        .any(|t| t.text.contains("whisper-line-overlap")));
+    assert!(!dl_filtered
         .texts()
         .any(|t| t.text.contains("team-line-overlap")));
 }

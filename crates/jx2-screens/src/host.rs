@@ -102,13 +102,13 @@ use jx2_ui::{
     is_f3_screen_hash, is_f4_primary_hash, is_f4_screen_hash, item_screen_layouts,
     load_layout_from_pak, parse_layout, prepare_legacy_f4_layout, DawnUiShell, DrawItem, DrawList,
     ItemScreenController, ItemScreenInput, LayoutDoc, LayoutLoader, OpenScreen, PointI, RectI,
-    ShellResult, StatAllocationAction, UiAction, UiError, UiEvent, UiTextCmd, WidgetFlags,
-    WidgetId, DRAG_THRESHOLD, F3_EQUIPMENT_HASH, F4_INVENTORY_HASH, LEGACY_F3_EQUIP_HASH,
-    LEGACY_F3_FRAME_HASH, LEGACY_F4_EXT_BAG_HASH, LEGACY_F4_INVENTORY_HASH, LEGACY_F4_LOCK_OP_HASH,
-    LEGACY_PROMPT_HASH, SCRIPT_F3_CLOSE, SCRIPT_F4_CLOSE, SCRIPT_F4_EXT_CLOSE, SCRIPT_F4_EX_BAG,
-    SCRIPT_F4_LOCK, SCRIPT_F4_LOCK_OP_CLOSE, SCRIPT_F4_LOCK_OP_UNLOCK, SCRIPT_F4_OPEN_F3,
-    SCRIPT_F4_PASSWORD, SCRIPT_F4_SORT, SCRIPT_F4_SORT_CANCEL, SCRIPT_F4_SORT_CONFIRM,
-    SCRIPT_F4_STALL,
+    ScreenLayer, ShellResult, StatAllocationAction, UiAction, UiError, UiEvent, UiTextCmd,
+    WidgetFlags, WidgetId, DRAG_THRESHOLD, F3_EQUIPMENT_HASH, F4_INVENTORY_HASH,
+    LEGACY_F3_EQUIP_HASH, LEGACY_F3_FRAME_HASH, LEGACY_F4_EXT_BAG_HASH, LEGACY_F4_INVENTORY_HASH,
+    LEGACY_F4_LOCK_OP_HASH, LEGACY_PROMPT_HASH, SCRIPT_F3_CLOSE, SCRIPT_F4_CLOSE,
+    SCRIPT_F4_EXT_CLOSE, SCRIPT_F4_EX_BAG, SCRIPT_F4_LOCK, SCRIPT_F4_LOCK_OP_CLOSE,
+    SCRIPT_F4_LOCK_OP_UNLOCK, SCRIPT_F4_OPEN_F3, SCRIPT_F4_PASSWORD, SCRIPT_F4_SORT,
+    SCRIPT_F4_SORT_CANCEL, SCRIPT_F4_SORT_CONFIRM, SCRIPT_F4_STALL,
 };
 use jx2_vfs::{PakArchive, Vfs, VirtualFileSystem};
 use jx2_world::{
@@ -756,7 +756,9 @@ fn ensure_persistent_hud_open(
     if shell.loader().by_hash(hash).is_none() {
         return;
     }
-    if !shell.screens().iter().any(|s| s.hash == hash) && shell.open_full(hash, false, false) {
+    if !shell.screens().iter().any(|s| s.hash == hash)
+        && shell.open_in_layer(hash, ScreenLayer::Hud, false).is_ok()
+    {
         if let Some(screen) = shell.screens_mut().iter_mut().find(|s| s.hash == hash) {
             bind_legacy_world_screen(screen, pak_source);
         }
@@ -948,7 +950,9 @@ fn ensure_chat_panel_open(
         .screens()
         .iter()
         .any(|screen| screen.hash == target_hash)
-        && shell.open_full(target_hash, false, false)
+        && shell
+            .open_in_layer(target_hash, ScreenLayer::Hud, false)
+            .is_ok()
         && target_hash == chat::LEGACY_CHAT_PANEL_HASH
     {
         if let Some(screen) = shell

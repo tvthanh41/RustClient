@@ -542,7 +542,7 @@ fn enter_focuses_chat_input_and_ignores_repeat() {
         vec![CHAT_PANEL_HASH, SYSTEM_MENU_HASH]
     );
 
-    // Close system menu, open F4, click chat panel so pinned chat moves above F4, then Esc closes F4.
+    // Close system menu, open F4, click chat panel (HUD stays below F4), then Esc closes F4.
     let esc_3 = host.handle_input(&key_down(KeyCode::Escape, false), 50, &metrics);
     assert_eq!(esc_3.closed, Some(SYSTEM_MENU_HASH));
 
@@ -571,7 +571,7 @@ fn enter_focuses_chat_input_and_ignores_repeat() {
     );
     assert_eq!(
         screen_hashes(&host),
-        vec![F4_INVENTORY_HASH, CHAT_PANEL_HASH]
+        vec![CHAT_PANEL_HASH, F4_INVENTORY_HASH]
     );
 
     let esc_4 = host.handle_input(&key_down(KeyCode::Escape, false), 80, &metrics);

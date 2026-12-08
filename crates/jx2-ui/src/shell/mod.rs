@@ -36,6 +36,7 @@ pub mod modal;
 
 use std::collections::VecDeque;
 
+use crate::error::UiError;
 use crate::event::{MouseButton, UiAction, UiEvent};
 use crate::geometry::{PointI, RectI};
 use crate::interaction::ButtonInteraction;
@@ -60,6 +61,21 @@ use modal::ScreenId;
 /// với [`crate::render::FontMetrics`] để caret/tooltip đo bằng font ASF thật.
 pub const DEFAULT_CHAR_WIDTH: i32 = 7;
 
+/// Stacking layer for an open screen in [`DawnUiShell`].
+///
+/// `Hud` screens are strictly partitioned at the front prefix of `screens`,
+/// always below all `Normal` and `Modal` screens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScreenLayer {
+    /// Persistent world HUD layer, strictly below all `Normal` and `Modal` screens.
+    Hud,
+    /// Standard interactive window layer.
+    #[default]
+    Normal,
+    /// Modal barrier layer blocking input to all screens below it.
+    Modal,
+}
+
 /// Một màn hình đã dựng cây, kèm **trạng thái tương tác riêng của nó**.
 ///
 /// `WidgetId` chỉ duy nhất trong một cây, nên hover/press/capture/focus/kéo **phải**
@@ -74,6 +90,8 @@ pub struct OpenScreen {
     pub hash: u32,
     /// Cây widget.
     pub tree: UiTree,
+    /// Stacking layer; invariant: `modal == (layer == ScreenLayer::Modal)`.
+    pub layer: ScreenLayer,
     /// Đang là modal (chặn input của mọi màn hình bên dưới).
     pub modal: bool,
     /// Cho phép `Esc` đóng.
@@ -432,43 +450,83 @@ impl DawnUiShell {
         self.open_full(hash, true, true)
     }
 
-    /// Mở màn hình với cờ modal/closable.
+    /// Opens a screen in the requested [`ScreenLayer`] without duplicating its hash.
     ///
-    /// `// BẤT BIẾN Z-ORDER 1: mỗi OpenScreen trong self.screens có hash DUY NHẤT`
-    /// `// (kể cả khác cờ modal) — không bao giờ có 2 bản sao của cùng một layout.`
-    ///
-    /// Mở trùng ⇒ **nâng bản đang có**, không tạo bản sao (Task-10-10 §4.2):
-    /// - `modal = true`: nâng cờ `modal` và đưa lên **đỉnh ngăn xếp** (modal phải là
-    ///   rào chắn trên cùng).
-    /// - `modal = false`: đây là yêu cầu "hiện màn hình này" ⇒ nếu bản đang có bị kẹt
-    ///   **dưới** rào chắn modal (ví dụ bấm nút trên modal để mở lại cửa sổ trợ giúp),
-    ///   đưa nó lên trên rào chắn để người dùng thấy; ngược lại chỉ bring-to-front
-    ///   trong phân đoạn của nó.
-    pub fn open_full(&mut self, hash: u32, modal: bool, closable: bool) -> bool {
-        let Some(doc) = self.loader.by_hash(hash).cloned() else {
-            return false;
-        };
+    /// Z-Order Partitioning Invariant:
+    /// - `ScreenLayer::Hud` screens stay strictly in the front prefix before the first
+    ///   non-`Hud` screen.
+    /// - `ScreenLayer::Normal` and `ScreenLayer::Modal` preserve Z-Order Invariants 2 & 3.
+    pub fn open_in_layer(
+        &mut self,
+        hash: u32,
+        layer: ScreenLayer,
+        closable: bool,
+    ) -> Result<(), UiError> {
+        let doc = self
+            .loader
+            .by_hash(hash)
+            .cloned()
+            .ok_or(UiError::EntryNotFound { hash })?;
         if let Some(index) = self.screens.iter().position(|screen| screen.hash == hash) {
-            if modal {
-                self.screens[index].modal = true;
-                let screen = self.screens.remove(index);
-                self.screens.push(screen);
-            } else {
-                let floor = self.input_floor();
-                if index < floor {
-                    // Bị chặn dưới modal ⇒ người dùng vừa yêu cầu hiện nó.
+            let current_layer = self.screens[index].layer;
+            match layer {
+                ScreenLayer::Modal => {
+                    self.screens[index].layer = ScreenLayer::Modal;
+                    self.screens[index].modal = true;
+                    self.screens[index].closable = closable;
                     let screen = self.screens.remove(index);
                     self.screens.push(screen);
-                } else {
-                    self.move_to_top(index);
+                }
+                ScreenLayer::Normal => {
+                    // Never downgrade an already-open Modal via Normal re-open (Z-Order Invariant 3).
+                    if current_layer == ScreenLayer::Hud {
+                        self.screens[index].layer = ScreenLayer::Normal;
+                        self.screens[index].modal = false;
+                        self.screens[index].closable = closable;
+                        let screen = self.screens.remove(index);
+                        self.screens.push(screen);
+                    } else {
+                        if current_layer == ScreenLayer::Normal {
+                            self.screens[index].closable = closable;
+                        }
+                        let floor = self.input_floor();
+                        if index < floor {
+                            let screen = self.screens.remove(index);
+                            self.screens.push(screen);
+                        } else {
+                            self.move_to_top(index);
+                        }
+                    }
+                }
+                ScreenLayer::Hud => {
+                    self.screens[index].layer = ScreenLayer::Hud;
+                    self.screens[index].modal = false;
+                    self.screens[index].closable = closable;
+                    if current_layer == ScreenLayer::Hud {
+                        self.move_to_top(index);
+                    } else {
+                        let screen = self.screens.remove(index);
+                        let insert_at = self.first_non_hud_index();
+                        self.screens.insert(insert_at, screen);
+                    }
                 }
             }
             self.refresh_cursor();
-            return true;
+            return Ok(());
         }
-        self.push_doc(&doc, modal, closable);
+        self.push_doc(&doc, layer, closable)?;
         self.refresh_cursor();
-        true
+        Ok(())
+    }
+
+    /// Opens a screen with modal/closable flags by delegating to [`Self::open_in_layer`].
+    pub fn open_full(&mut self, hash: u32, modal: bool, closable: bool) -> bool {
+        let layer = if modal {
+            ScreenLayer::Modal
+        } else {
+            ScreenLayer::Normal
+        };
+        self.open_in_layer(hash, layer, closable).is_ok()
     }
 
     /// Rebuilds an already-open screen in place from the current layout in [`Self::loader`],
@@ -533,9 +591,14 @@ impl DawnUiShell {
         Some((tree, root))
     }
 
-    fn push_doc(&mut self, doc: &LayoutDoc, modal: bool, closable: bool) {
+    fn push_doc(
+        &mut self,
+        doc: &LayoutDoc,
+        layer: ScreenLayer,
+        closable: bool,
+    ) -> Result<(), UiError> {
         let Some((tree, root)) = self.build_tree_from_doc(doc) else {
-            return;
+            return Err(UiError::EmptyLayout { hash: doc.hash });
         };
 
         // Tự gắn các thanh cuộn tìm thấy trong màn hình (tường minh + tổ hợp).
@@ -544,21 +607,33 @@ impl DawnUiShell {
 
         let id = ScreenId(self.next_screen_id);
         self.next_screen_id += 1;
-        self.screens.push(OpenScreen {
+        let open = OpenScreen {
             id,
             root,
             hash: doc.hash,
             tree,
-            modal,
+            layer,
+            modal: layer == ScreenLayer::Modal,
             closable,
             buttons: ButtonInteraction::new(),
             edits: EditInteraction::new(),
             scrolls,
             caret_visible: false,
-        });
+        };
+        let index = match layer {
+            ScreenLayer::Hud => {
+                let insert_at = self.first_non_hud_index();
+                self.screens.insert(insert_at, open);
+                insert_at
+            }
+            ScreenLayer::Normal | ScreenLayer::Modal => {
+                self.screens.push(open);
+                self.screens.len() - 1
+            }
+        };
         // Đặt `<bar>_Btn` vào rãnh ngay trên CPU (không chờ tới lần vẽ đầu).
-        let index = self.screens.len() - 1;
         self.sync_screen_scrolls(index, false);
+        Ok(())
     }
 
     /// Đóng màn hình trên cùng (bất kể `closable` — dùng cho nút Close).
@@ -993,34 +1068,48 @@ impl DawnUiShell {
             .unwrap_or(0)
     }
 
-    /// Đưa màn hình `index` lên đỉnh **phân đoạn** của nó.
-    ///
-    /// `// BẤT BIẾN Z-ORDER 2: màn hình non-modal không bao giờ vượt lên trên một`
-    /// `// màn hình modal ĐẦU TIÊN nằm phía trên nó.` Trần là modal gần nhất phía trên;
-    /// nếu không có thì là cuối ngăn xếp. Nhờ vậy `[A,B,M1,M2]` + `move_to_top(A)`
-    /// cho `[B,A,M1,M2]` (không chèn `A` vào giữa `M1` và `M2` như bản cũ dùng
-    /// `rposition(modal)`), còn `[M,A,B]` + `move_to_top(A)` cho `[M,B,A]`.
-    ///
-    /// Trả chỉ số **mới** của màn hình đó. Modal giữ nguyên thứ tự trong nhóm modal.
-    fn move_to_top(&mut self, index: usize) -> usize {
-        // BẤT BIẾN Z-ORDER 3: màn hình modal là rào chắn cố định, không tự nhảy vượt lên
-        // trên các màn hình non-modal (như cửa sổ Help) đã mở hợp lệ phía trên nó.
-        if self.screens.get(index).is_none_or(|screen| screen.modal) {
-            return index;
-        }
-        let ceiling = self.screens[index + 1..]
+    fn first_non_hud_index(&self) -> usize {
+        self.screens
             .iter()
-            .position(|screen| screen.modal)
-            .map(|relative| index + 1 + relative)
-            .unwrap_or(self.screens.len());
-        if index + 1 >= ceiling {
-            // Đã ở đỉnh phân đoạn (hoặc chính là modal chặn).
+            .position(|screen| screen.layer != ScreenLayer::Hud)
+            .unwrap_or(self.screens.len())
+    }
+
+    /// Moves screen `index` to the top of its z-order segment, preserving:
+    /// - `Hud` screens never cross the first non-`Hud` screen.
+    /// - Z-Order Invariant 2: `Normal` screens never cross the first `Modal` above them.
+    /// - Z-Order Invariant 3: `Modal` screens stay fixed relative to non-modals above them.
+    fn move_to_top(&mut self, index: usize) -> usize {
+        let Some(layer) = self.screens.get(index).map(|screen| screen.layer) else {
             return index;
+        };
+        match layer {
+            ScreenLayer::Modal => index,
+            ScreenLayer::Hud => {
+                let ceiling = self.first_non_hud_index();
+                if index + 1 >= ceiling {
+                    return index;
+                }
+                let screen = self.screens.remove(index);
+                let insert_at = ceiling - 1;
+                self.screens.insert(insert_at, screen);
+                insert_at
+            }
+            ScreenLayer::Normal => {
+                let ceiling = self.screens[index + 1..]
+                    .iter()
+                    .position(|screen| screen.layer == ScreenLayer::Modal)
+                    .map(|relative| index + 1 + relative)
+                    .unwrap_or(self.screens.len());
+                if index + 1 >= ceiling {
+                    return index;
+                }
+                let screen = self.screens.remove(index);
+                let insert_at = ceiling - 1;
+                self.screens.insert(insert_at, screen);
+                insert_at
+            }
         }
-        let screen = self.screens.remove(index);
-        let insert_at = ceiling - 1;
-        self.screens.insert(insert_at, screen);
-        insert_at
     }
 
     /// Màn hình đang kéo (cửa sổ hoặc thumb cuộn).
@@ -1281,6 +1370,57 @@ mod tests {
         let moved = shell.move_to_top(1);
         assert_eq!(moved, 2);
         assert_eq!(order(&shell), vec![0xC3, 0xB2, 0xA1]);
+    }
+
+    #[test]
+    fn hud_layer_stays_strictly_below_normal_and_modal() {
+        let mut shell = shell_with(&[0x01, 0x02, 0xA1, 0xC3]);
+        assert!(shell.open(0xA1));
+        assert!(shell.open_modal(0xC3));
+        assert!(shell.open_in_layer(0x01, ScreenLayer::Hud, false).is_ok());
+        assert!(shell.open_in_layer(0x02, ScreenLayer::Hud, false).is_ok());
+        assert_eq!(order(&shell), vec![0x01, 0x02, 0xA1, 0xC3]);
+        assert_eq!(shell.screens()[0].layer, ScreenLayer::Hud);
+        assert!(!shell.screens()[0].modal);
+        assert_eq!(shell.screens()[2].layer, ScreenLayer::Normal);
+        assert!(!shell.screens()[2].modal);
+        assert_eq!(shell.screens()[3].layer, ScreenLayer::Modal);
+        assert!(shell.screens()[3].modal);
+
+        assert_eq!(shell.move_to_top(0), 1);
+        assert_eq!(order(&shell), vec![0x02, 0x01, 0xA1, 0xC3]);
+        assert_eq!(shell.move_to_top(1), 1);
+        assert_eq!(order(&shell), vec![0x02, 0x01, 0xA1, 0xC3]);
+    }
+
+    #[test]
+    fn open_in_layer_relocates_without_duplicating_and_errors_on_missing() {
+        let mut shell = shell_with(&[0x01, 0x02, 0xA1]);
+        assert!(matches!(
+            shell.open_in_layer(0xDEAD_BEEF, ScreenLayer::Hud, false),
+            Err(UiError::EntryNotFound { hash: 0xDEAD_BEEF })
+        ));
+        assert!(shell.open_in_layer(0x01, ScreenLayer::Hud, false).is_ok());
+        assert!(shell.open_in_layer(0x02, ScreenLayer::Hud, false).is_ok());
+        assert!(shell.open(0xA1));
+        assert_eq!(order(&shell), vec![0x01, 0x02, 0xA1]);
+
+        // Re-opening a HUD relocates it within the HUD prefix, still below Normal.
+        assert!(shell.open_in_layer(0x01, ScreenLayer::Hud, false).is_ok());
+        assert_eq!(order(&shell), vec![0x02, 0x01, 0xA1]);
+
+        // Promoting HUD -> Normal moves it above the HUD prefix.
+        assert!(shell.open_in_layer(0x02, ScreenLayer::Normal, true).is_ok());
+        assert_eq!(order(&shell), vec![0x01, 0xA1, 0x02]);
+        assert_eq!(shell.screens()[2].layer, ScreenLayer::Normal);
+        assert!(shell.screens()[2].closable);
+
+        // Moving Normal -> Hud relocates it strictly into the HUD prefix.
+        assert!(shell.open_in_layer(0x02, ScreenLayer::Hud, false).is_ok());
+        assert_eq!(order(&shell), vec![0x01, 0x02, 0xA1]);
+        assert_eq!(shell.screens()[1].layer, ScreenLayer::Hud);
+        assert!(!shell.screens()[1].modal);
+        assert!(!shell.screens()[1].closable);
     }
 
     #[test]

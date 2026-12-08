@@ -158,7 +158,7 @@ pub use render::{
 pub use script_action::{parse_script, ScriptAction};
 pub use shell::{
     cursor::CursorKind, loader::LayoutLoader, modal::ScreenId, DawnUiShell, OpenScreen,
-    ShellResult, DEFAULT_CHAR_WIDTH,
+    ScreenLayer, ShellResult, DEFAULT_CHAR_WIDTH,
 };
 pub use tree::{ReparentFrame, UiTree, Widget, WidgetArena, WidgetFlags, WidgetId, WidgetState};
 pub use widgets::{
