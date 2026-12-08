@@ -1,6 +1,6 @@
 use crate::catalog::{parse_c_atoi, parse_i32_pair_bytes};
 use crate::{ItemInstance, ItemTemplate};
-use jx2_data::{load_tab_from_vfs, DataError, TabDocument};
+use jx2_data::{load_tab_bytes_from_vfs, load_tab_from_vfs, tcvn3_to_utf8, DataError, TabDocument};
 use jx2_vfs::Vfs;
 use std::collections::HashMap;
 
@@ -10,6 +10,10 @@ const LEGACY_ENHANCE_CAP: u8 = 15;
 const SUB_EFFECT_COUNT: usize = 3;
 const SUB_EFFECT_COL_BASE: usize = 8;
 const SUB_EFFECT_COL_STRIDE: usize = 4;
+const DESC_TEMPLATE_COL: usize = 20;
+const DESC_TEMPLATE_COL_54: usize = 44;
+const UPDATE_C_ATTRIBUTE_COLS: usize = 54;
+const DESC_TEMPLATE_HEADER: &str = "Miêu tả";
 const MIN_FULL_ATTRIBUTE_COLS: usize = 30;
 
 /// Errors returned when loading or validating item attribute tables.
@@ -51,6 +55,7 @@ struct ItemAttributeEntry {
     min_lv: i32,
     max_lv: i32,
     is_fixed: bool,
+    desc_template: Option<String>,
 }
 
 /// Loaded item attribute and weapon enhancement tables.
@@ -63,8 +68,8 @@ pub struct ItemAttributeTables {
 impl ItemAttributeTables {
     /// Loads item attribute and weapon enhancement tables from the selected VFS (0x0052be72, 0x00560e90).
     pub fn from_vfs(vfs: &Vfs) -> Result<Self, ItemAttributeTableError> {
-        let item_attr_doc =
-            load_tab_from_vfs(vfs, ITEM_ATTRIBUTE_TABLE_PATH).map_err(|source| {
+        let item_attr_bytes =
+            load_tab_bytes_from_vfs(vfs, ITEM_ATTRIBUTE_TABLE_PATH).map_err(|source| {
                 ItemAttributeTableError::Table {
                     path: ITEM_ATTRIBUTE_TABLE_PATH,
                     source,
@@ -77,7 +82,7 @@ impl ItemAttributeTables {
             }
         })?;
 
-        let item_attributes = parse_item_attribute_table(&item_attr_doc)?;
+        let item_attributes = parse_item_attribute_table_bytes(&item_attr_bytes)?;
         let weapon_enhance = parse_weapon_enhance_table(&weapon_doc)?;
         Ok(Self {
             item_attributes,
@@ -95,19 +100,59 @@ impl ItemAttributeTables {
     }
 }
 
-fn parse_item_attribute_table(
-    doc: &TabDocument,
+fn parse_item_attribute_table_bytes(
+    bytes: &[u8],
 ) -> Result<HashMap<u16, ItemAttributeEntry>, ItemAttributeTableError> {
-    let id_col = require_column(doc, ITEM_ATTRIBUTE_TABLE_PATH, "ID")?;
-    let (level_range_col, is_fixed_col) = if doc.col_count() >= MIN_FULL_ATTRIBUTE_COLS {
-        (Some(doc.col_count() - 2), Some(doc.col_count() - 1))
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    let mut lines = bytes
+        .split(|&b| b == b'\n')
+        .map(|raw| raw.strip_suffix(b"\r").unwrap_or(raw))
+        .filter(|line| !line.is_empty());
+
+    let Some(header_line) = lines.next() else {
+        return Err(ItemAttributeTableError::Schema {
+            path: ITEM_ATTRIBUTE_TABLE_PATH,
+            row: None,
+            column: "ID",
+            reason: "missing column".into(),
+        });
+    };
+
+    let header_cols: Vec<&[u8]> = header_line.split(|&b| b == b'\t').collect();
+    let col_count = header_cols.len();
+    let id_col = header_cols
+        .iter()
+        .position(|col| col.trim_ascii() == b"ID")
+        .ok_or_else(|| ItemAttributeTableError::Schema {
+            path: ITEM_ATTRIBUTE_TABLE_PATH,
+            row: None,
+            column: "ID",
+            reason: "missing column".into(),
+        })?;
+
+    // Header-name lookup is the single source of truth (col 20 in settings.pak/shiina.pak, col 44 in 54-col update_c.pak).
+    let desc_template_col = header_cols
+        .iter()
+        .position(|col| tcvn3_to_utf8(col).trim() == DESC_TEMPLATE_HEADER)
+        .unwrap_or(if col_count == UPDATE_C_ATTRIBUTE_COLS {
+            DESC_TEMPLATE_COL_54
+        } else {
+            DESC_TEMPLATE_COL
+        });
+
+    let (level_range_col, is_fixed_col) = if col_count >= MIN_FULL_ATTRIBUTE_COLS {
+        (Some(col_count - 2), Some(col_count - 1))
     } else {
         (None, None)
     };
-    let mut entries = HashMap::with_capacity(doc.row_count());
+    let mut entries = HashMap::new();
 
-    for row_idx in 0..doc.row_count() {
-        let Some(id_raw) = doc.get_str(row_idx, id_col).map(str::trim) else {
+    for line in lines {
+        let cols: Vec<&[u8]> = line.split(|&b| b == b'\t').collect();
+        let Some(id_raw) = cols
+            .get(id_col)
+            .and_then(|b| std::str::from_utf8(b.trim_ascii()).ok())
+        else {
             continue;
         };
         if id_raw.is_empty() {
@@ -121,8 +166,8 @@ fn parse_item_attribute_table(
         };
 
         let (raw_min, raw_max) = level_range_col
-            .and_then(|col| doc.get_str(row_idx, col))
-            .and_then(|s| parse_i32_pair_bytes(s.as_bytes()))
+            .and_then(|col| cols.get(col))
+            .and_then(|b| parse_i32_pair_bytes(b))
             .unwrap_or((0, 0));
         // Clamp matches z_unpacked.exe 0x0052c156..0x0052c1b3.
         let min_lv = if (1..=7).contains(&raw_min) {
@@ -132,31 +177,34 @@ fn parse_item_attribute_table(
         };
         let max_lv = raw_max.clamp(7, 100);
         let is_fixed = is_fixed_col
-            .and_then(|col| doc.get_str(row_idx, col))
-            .map(|s| parse_c_atoi(s.as_bytes()))
+            .and_then(|col| cols.get(col))
+            .map(|b| parse_c_atoi(b))
             .is_some_and(|v| v != 0);
 
         let sub_effects = std::array::from_fn(|k| {
             let base_col = SUB_EFFECT_COL_BASE + k * SUB_EFFECT_COL_STRIDE;
-            let key = doc.get_str(row_idx, base_col + 2)?.trim();
-            if key.is_empty() {
+            let key_bytes = cols.get(base_col + 2)?.trim_ascii();
+            if key_bytes.is_empty() {
                 return None;
             }
-            let trigger = doc
-                .get_str(row_idx, base_col + 1)
-                .map(|s| parse_c_atoi(s.as_bytes()))
-                .unwrap_or(0);
-            let (base, step) = doc
-                .get_str(row_idx, base_col + 3)
-                .and_then(|s| parse_i32_pair_bytes(s.as_bytes()))
+            let key = String::from_utf8_lossy(key_bytes).into_owned();
+            let trigger = cols.get(base_col + 1).map(|b| parse_c_atoi(b)).unwrap_or(0);
+            let (base, step) = cols
+                .get(base_col + 3)
+                .and_then(|b| parse_i32_pair_bytes(b))
                 .unwrap_or((0, 0));
             Some(ItemAttributeSubEffect {
                 trigger,
-                key: key.to_string(),
+                key,
                 base,
                 step,
             })
         });
+
+        let desc_template = cols
+            .get(desc_template_col)
+            .map(|b| tcvn3_to_utf8(b).trim().to_string())
+            .filter(|s| !s.is_empty());
 
         // First-wins matches legacy std::map insertion at 0x0052c02a.
         entries.entry(id).or_insert(ItemAttributeEntry {
@@ -164,6 +212,7 @@ fn parse_item_attribute_table(
             min_lv,
             max_lv,
             is_fixed,
+            desc_template,
         });
     }
 
@@ -322,6 +371,25 @@ pub struct ResolvedItemAffix {
     pub state: ItemAffixState,
 }
 
+/// One localized affix line resolved from an `item_attribute.txt` slot (`0x00430080..0x00431580`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormattedItemAffix {
+    pub text: String,
+    pub state: ItemAffixState,
+}
+
+/// Substitutes `/1`, `/2`, `/3` in an `item_attribute.txt` `Miêu tả` template; a missing value leaves its placeholder untouched.
+#[must_use]
+pub fn format_attribute_template(template: &str, values: &[i32]) -> String {
+    let mut out = template.to_string();
+    for (idx, tag) in ["/1", "/2", "/3"].into_iter().enumerate() {
+        if let Some(&val) = values.get(idx) {
+            out = out.replace(tag, &val.to_string());
+        }
+    }
+    out.trim().to_string()
+}
+
 /// Resolved equipped damage contribution for a weapon item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EquippedDamage {
@@ -339,6 +407,8 @@ pub struct ResolvedItemAttributes {
     pub durability: ItemDurability,
     pub enhancement_level: Option<u8>,
     pub affixes: Vec<ResolvedItemAffix>,
+    // TODO(FEAT-22-25B): consumed by jx2-ui build_item_tooltip_lines.
+    pub formatted_affixes: Vec<FormattedItemAffix>,
     pub equipped_damage: EquippedDamage,
 }
 
@@ -485,6 +555,7 @@ pub fn resolve_item_attributes(
             durability: ItemDurability::Unknown,
             enhancement_level: None,
             affixes: Vec::new(),
+            formatted_affixes: Vec::new(),
             equipped_damage: if context.equipped {
                 EquippedDamage::Unknown
             } else {
@@ -524,6 +595,7 @@ pub fn resolve_item_attributes(
     };
 
     let mut affixes = Vec::new();
+    let mut formatted_affixes = Vec::new();
     if identified {
         for i in 0..3 {
             let raw_id = read_u16_le(fields, 0x09 + i * 2);
@@ -542,6 +614,9 @@ pub fn resolve_item_attributes(
             let magic_value_seed = u32::from(raw_lv & 0x7ff);
             let mut rng = ShiinaRng::new(magic_value_seed);
 
+            let mut slot_values = Vec::new();
+            let mut slot_states = Vec::new();
+            let mut slot_fallbacks = Vec::new();
             for sub in entry.sub_effects.iter().flatten() {
                 let value =
                     compute_affix_value(sub, entry.min_lv, entry.is_fixed, magic_level, &mut rng);
@@ -551,6 +626,34 @@ pub fn resolve_item_attributes(
                     value,
                     state,
                 });
+                slot_values.push(value);
+                slot_states.push(state);
+                slot_fallbacks.push((&sub.key, value, state));
+            }
+
+            if !slot_values.is_empty() {
+                if let Some(tpl) = entry.desc_template.as_deref() {
+                    let state = if slot_states.iter().all(|&s| s == ItemAffixState::Active) {
+                        ItemAffixState::Active
+                    } else if slot_states.contains(&ItemAffixState::Inactive) {
+                        ItemAffixState::Inactive
+                    } else {
+                        ItemAffixState::Unknown
+                    };
+                    formatted_affixes.push(FormattedItemAffix {
+                        text: format_attribute_template(tpl, &slot_values),
+                        state,
+                    });
+                } else {
+                    for (key, val, state) in slot_fallbacks {
+                        let text = if val < 0 {
+                            format!("{key}: {val}")
+                        } else {
+                            format!("{key}: +{val}")
+                        };
+                        formatted_affixes.push(FormattedItemAffix { text, state });
+                    }
+                }
             }
         }
     }
@@ -581,6 +684,7 @@ pub fn resolve_item_attributes(
         durability,
         enhancement_level,
         affixes,
+        formatted_affixes,
         equipped_damage,
     }
 }

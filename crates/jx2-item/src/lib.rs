@@ -6,9 +6,10 @@ mod inventory;
 mod shop_catalog;
 
 pub use attributes::{
-    calc_weapon_enhanced_damage, resolve_item_attributes, DurabilityCondition, EquippedDamage,
-    ItemAffixState, ItemAttributeContext, ItemAttributeTableError, ItemAttributeTables,
-    ItemDurability, ResolvedItemAffix, ResolvedItemAttributes, WeaponEnhancementRow,
+    calc_weapon_enhanced_damage, format_attribute_template, resolve_item_attributes,
+    DurabilityCondition, EquippedDamage, FormattedItemAffix, ItemAffixState, ItemAttributeContext,
+    ItemAttributeTableError, ItemAttributeTables, ItemDurability, ResolvedItemAffix,
+    ResolvedItemAttributes, WeaponEnhancementRow,
 };
 pub use catalog::{ItemCatalog, ItemCatalogError, ItemKey, ItemTemplate};
 pub use equip_shop::{

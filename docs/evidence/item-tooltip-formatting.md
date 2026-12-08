@@ -66,3 +66,17 @@
 3. **Requirement colour:** `build_item_tooltip_lines` has no `GameSession` argument, so met/unmet requirement colours (`white`/`red`) cannot be evaluated; requirements render neutral `[220, 220, 220]`. Owner: `TASK-22-25B`.
 4. **Second English formatter:** `format_item_template_tooltip` in `crates/jx2-app/src/game_session.rs` (chat `<item=g,d,p>` links) still emits English labels (`Required Level:`, `Durability:`, `Price:`). Out of scope for `TASK-22-25B`; tracked as `// TODO(FEAT-22-25B-CHAT)` only if a task is later allocated.
 5. **Struct names:** the affix type is `ResolvedItemAffix` (`attributes.rs`), not `ResolvedAffix`.
+
+---
+
+## Addendum (2026-12-08) — Per-Pak `item_attribute.txt` Template Column (`Miêu tả`)
+
+- **Used by:** [TASK-22-25-01](../tasks/FEAT-22/Task-22-25-01.md)
+- **Confidence:** `observed` (direct inspection of `D:\Games\Volam\Client-2021-Offline` `.pak` archives, cross-checked against [docs/evidence/item-attributes-and-durability.md](./item-attributes-and-durability.md))
+
+1. **Template column index varies by pak layout:**
+   - `settings.pak` (`30` columns): header `Miêu tả ` (TCVN3) is at `col[20]` (`3,179/3,179` non-empty).
+   - `shiina.pak` (`64` columns): header `Miêu tả ` (TCVN3) is at `col[20]` (`3,740/3,740` non-empty).
+   - `update_c.pak` (`54` columns, mounted by `package.ini`): `col[20]` is `Xác suất thuộc tính 4` (`0/3,740` non-empty); header `Miêu tả ` (TCVN3) is at **`col[44]`** (`3,740/3,740` non-empty).
+2. **Parser rule:** Detect the template column by matching the TCVN3-decoded, trimmed header name `"Miêu tả"` as the single source of truth; use positional fallback (`44` for 54-column tables, `20` otherwise) only for synthetic headers that omit `"Miêu tả"`.
+3. **Row `ID=4` (`state_defend_neili_suck`):** real template in both `update_c.pak` (`col[44]`) and `shiina.pak` (`col[20]`) is `"Hút nội miễn dịch"` (contains no `/1` placeholder). Rows with `/1` include `ID=1` (`"Thể lực +/1"`) and `ID=6` (`"Tỷ lệ sát thương tuyệt đối /1%"`).

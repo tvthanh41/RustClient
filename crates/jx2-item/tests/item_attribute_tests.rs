@@ -1,8 +1,8 @@
 use jx2_item::{
-    calc_weapon_enhanced_damage, resolve_item_attributes, DurabilityCondition, EquippedDamage,
-    ItemAffixState, ItemAttributeContext, ItemAttributeTableError, ItemAttributeTables,
-    ItemCatalog, ItemDurability, ItemInstance, ItemKey, RawItemDetails, ResolvedItemAffix,
-    ResolvedItemAttributes, WeaponEnhancementRow,
+    calc_weapon_enhanced_damage, format_attribute_template, resolve_item_attributes,
+    DurabilityCondition, EquippedDamage, FormattedItemAffix, ItemAffixState, ItemAttributeContext,
+    ItemAttributeTableError, ItemAttributeTables, ItemCatalog, ItemDurability, ItemInstance,
+    ItemKey, RawItemDetails, ResolvedItemAffix, ResolvedItemAttributes, WeaponEnhancementRow,
 };
 use jx2_vfs::{FindFileMode, Vfs};
 use std::fmt::Write as _;
@@ -217,11 +217,65 @@ fn selected_update_c_resolves_real_affixes_and_weapons() {
         }]
     );
     assert_eq!(
+        resolved_dual.formatted_affixes,
+        vec![FormattedItemAffix {
+            text: "Hút nội miễn dịch".to_string(),
+            state: ItemAffixState::Active,
+        }]
+    );
+    assert_eq!(
         resolved_dual.equipped_damage,
         EquippedDamage::Active {
             outer: (20, 31),
             inner: (19, 28),
         }
+    );
+
+    // Real 54-col rows with `/1` placeholders: ID=1 ("Thể lực +/1") and ID=6 ("Tỷ lệ sát thương tuyệt đối /1%").
+    let placeholder_item = ItemInstance::new(
+        4,
+        dual_key,
+        None,
+        None,
+        Some(make_raw_details(
+            [(1, 7, 0), (6, 7, 0), (0, 0, 0)],
+            0x1,
+            0,
+            40,
+            40,
+        )),
+    )
+    .expect("placeholder affix item");
+    let resolved_placeholder = resolve_item_attributes(
+        &tables,
+        Some(dual_template),
+        &placeholder_item,
+        ItemAttributeContext {
+            equipped: true,
+            trigger_active: None,
+        },
+    );
+    assert_eq!(resolved_placeholder.affixes.len(), 2);
+    assert_eq!(
+        resolved_placeholder.affixes[0].name,
+        "state_stamina_max_point_add"
+    );
+    assert_eq!(resolved_placeholder.affixes[1].name, "state_balance_damage");
+    assert_eq!(
+        resolved_placeholder.formatted_affixes,
+        vec![
+            FormattedItemAffix {
+                text: format!("Thể lực +{}", resolved_placeholder.affixes[0].value),
+                state: ItemAffixState::Active,
+            },
+            FormattedItemAffix {
+                text: format!(
+                    "Tỷ lệ sát thương tuyệt đối {}%",
+                    resolved_placeholder.affixes[1].value
+                ),
+                state: ItemAffixState::Active,
+            },
+        ]
     );
 
     // Unidentified item suppresses both enhancement_level and affixes.
@@ -250,6 +304,7 @@ fn selected_update_c_resolves_real_affixes_and_weapons() {
     );
     assert_eq!(resolved_unid.enhancement_level, None);
     assert!(resolved_unid.affixes.is_empty());
+    assert!(resolved_unid.formatted_affixes.is_empty());
     assert_eq!(
         resolved_unid.equipped_damage,
         EquippedDamage::Active {
@@ -484,6 +539,16 @@ fn enhanced_item_matches_verified_fixture() {
                     state: ItemAffixState::Unknown,
                 },
             ],
+            formatted_affixes: vec![
+                FormattedItemAffix {
+                    text: "damage_percent: +20".to_string(),
+                    state: ItemAffixState::Active,
+                },
+                FormattedItemAffix {
+                    text: "attack_speed: +16".to_string(),
+                    state: ItemAffixState::Unknown,
+                },
+            ],
             equipped_damage: EquippedDamage::Active {
                 outer: (10, 20),
                 inner: (9, 17),
@@ -634,6 +699,7 @@ fn missing_details_remain_unknown() {
             durability: ItemDurability::Unknown,
             enhancement_level: None,
             affixes: Vec::new(),
+            formatted_affixes: Vec::new(),
             equipped_damage: EquippedDamage::Unknown,
         }
     );
@@ -652,6 +718,7 @@ fn missing_details_remain_unknown() {
             durability: ItemDurability::Unknown,
             enhancement_level: None,
             affixes: Vec::new(),
+            formatted_affixes: Vec::new(),
             equipped_damage: EquippedDamage::Disabled,
         }
     );
@@ -844,6 +911,7 @@ fn affix_gating_clamping_and_54_col_layout() {
     );
     assert_eq!(resolved_unid.enhancement_level, None);
     assert!(resolved_unid.affixes.is_empty());
+    assert!(resolved_unid.formatted_affixes.is_empty());
     assert_eq!(
         resolved_unid.equipped_damage,
         EquippedDamage::Active {
@@ -871,4 +939,467 @@ fn affix_gating_clamping_and_54_col_layout() {
         },
     );
     assert_eq!(resolved_no_dmg.equipped_damage, EquippedDamage::Unknown);
+}
+
+fn build_item_attribute_row_bytes(
+    col_count: usize,
+    id: u16,
+    sub0: Option<(i32, &str, &str)>,
+    sub1: Option<(i32, &str, &str)>,
+    template_utf8: Option<&str>,
+    min_lv: &str,
+    is_fixed: i32,
+) -> Vec<u8> {
+    let mut cols: Vec<Vec<u8>> = vec![Vec::new(); col_count];
+    cols[0] = id.to_string().into_bytes();
+    for (k, sub) in [sub0, sub1].into_iter().enumerate() {
+        if let Some((trigger, key, curve)) = sub {
+            let base = 8 + k * 4;
+            cols[base] = b"10".to_vec();
+            cols[base + 1] = trigger.to_string().into_bytes();
+            cols[base + 2] = key.as_bytes().to_vec();
+            cols[base + 3] = curve.as_bytes().to_vec();
+        }
+    }
+    if let Some(tpl) = template_utf8 {
+        cols[20] = jx2_data::utf8_to_tcvn3(tpl);
+    }
+    cols[col_count - 2] = min_lv.as_bytes().to_vec();
+    cols[col_count - 1] = is_fixed.to_string().into_bytes();
+
+    let mut line = Vec::new();
+    for (idx, col) in cols.into_iter().enumerate() {
+        if idx > 0 {
+            line.push(b'\t');
+        }
+        line.extend_from_slice(&col);
+    }
+    line.extend_from_slice(b"\r\n");
+    line
+}
+
+#[test]
+fn template_substitutes_slot_values() {
+    let dir = TempDirGuard::new("jx2_attr_template_subst");
+    let item_dir = dir.path.join("settings").join("item");
+    let enhance_dir = item_dir.join("enhance");
+    std::fs::create_dir_all(&enhance_dir).expect("create enhance dir");
+
+    let mut attr_bytes = build_item_attribute_header(30).into_bytes();
+    // ID 10: fixed passive, lv 1 with curve 1200;0 => (1200 / 10) = 120.
+    attr_bytes.extend_from_slice(&build_item_attribute_row_bytes(
+        30,
+        10,
+        Some((0, "state_life_max_point_add", "1200;0")),
+        None,
+        Some("Sinh lực /1"),
+        "1;7",
+        1,
+    ));
+    // ID 11: two sub-effects (passive + triggered), values 25 and 40.
+    attr_bytes.extend_from_slice(&build_item_attribute_row_bytes(
+        30,
+        11,
+        Some((0, "sub_a", "250;0")),
+        Some((1, "sub_b", "400;0")),
+        Some("Nội lực +/1, tốc độ +/2%"),
+        "1;7",
+        1,
+    ));
+    std::fs::write(item_dir.join("item_attribute.txt"), attr_bytes).expect("write item_attribute");
+    std::fs::write(
+        enhance_dir.join("weapon_enhance.txt"),
+        build_weapon_enhance_tsv(),
+    )
+    .expect("write weapon_enhance");
+
+    let vfs = Vfs::new(&dir.path, FindFileMode::DiskFirst);
+    let tables = ItemAttributeTables::from_vfs(&vfs).expect("load attribute tables");
+
+    let item = ItemInstance::new(
+        1,
+        ItemKey {
+            genre: 0,
+            detail: 0,
+            particular: 1,
+        },
+        None,
+        None,
+        Some(make_raw_details(
+            [(10, 1, 0), (11, 1, 0), (0, 0, 0)],
+            0x1,
+            0,
+            40,
+            40,
+        )),
+    )
+    .expect("item");
+
+    // Trigger active -> both slots Active.
+    let active = resolve_item_attributes(
+        &tables,
+        None,
+        &item,
+        ItemAttributeContext {
+            equipped: true,
+            trigger_active: Some(true),
+        },
+    );
+    assert_eq!(
+        active.formatted_affixes,
+        vec![
+            FormattedItemAffix {
+                text: "Sinh lực 120".to_string(),
+                state: ItemAffixState::Active,
+            },
+            FormattedItemAffix {
+                text: "Nội lực +25, tốc độ +40%".to_string(),
+                state: ItemAffixState::Active,
+            },
+        ]
+    );
+
+    // Trigger unknown -> passive slot Active, mixed (Active + Unknown) slot Unknown.
+    let unknown = resolve_item_attributes(
+        &tables,
+        None,
+        &item,
+        ItemAttributeContext {
+            equipped: true,
+            trigger_active: None,
+        },
+    );
+    assert_eq!(unknown.formatted_affixes[0].state, ItemAffixState::Active);
+    assert_eq!(unknown.formatted_affixes[1].state, ItemAffixState::Unknown);
+
+    // Trigger inactive -> passive slot Active, mixed (Active + Inactive) slot Inactive.
+    let inactive = resolve_item_attributes(
+        &tables,
+        None,
+        &item,
+        ItemAttributeContext {
+            equipped: true,
+            trigger_active: Some(false),
+        },
+    );
+    assert_eq!(inactive.formatted_affixes[0].state, ItemAffixState::Active);
+    assert_eq!(
+        inactive.formatted_affixes[1].state,
+        ItemAffixState::Inactive
+    );
+}
+
+#[test]
+fn missing_template_falls_back_to_key_value_line() {
+    let dir = TempDirGuard::new("jx2_attr_missing_template");
+    let item_dir = dir.path.join("settings").join("item");
+    let enhance_dir = item_dir.join("enhance");
+    std::fs::create_dir_all(&enhance_dir).expect("create enhance dir");
+
+    let mut attr_bytes = build_item_attribute_header(30).into_bytes();
+    attr_bytes.extend_from_slice(&build_item_attribute_row_bytes(
+        30,
+        20,
+        Some((0, "state_stamina_max_point_add", "500;0")),
+        Some((1, "state_attack_speed", "150;0")),
+        None,
+        "1;7",
+        1,
+    ));
+    std::fs::write(item_dir.join("item_attribute.txt"), attr_bytes).expect("write item_attribute");
+    std::fs::write(
+        enhance_dir.join("weapon_enhance.txt"),
+        build_weapon_enhance_tsv(),
+    )
+    .expect("write weapon_enhance");
+
+    let vfs = Vfs::new(&dir.path, FindFileMode::DiskFirst);
+    let tables = ItemAttributeTables::from_vfs(&vfs).expect("load attribute tables");
+
+    let item = ItemInstance::new(
+        1,
+        ItemKey {
+            genre: 0,
+            detail: 0,
+            particular: 1,
+        },
+        None,
+        None,
+        Some(make_raw_details(
+            [(20, 1, 0), (0, 0, 0), (0, 0, 0)],
+            0x1,
+            0,
+            40,
+            40,
+        )),
+    )
+    .expect("item");
+
+    let resolved = resolve_item_attributes(
+        &tables,
+        None,
+        &item,
+        ItemAttributeContext {
+            equipped: true,
+            trigger_active: Some(false),
+        },
+    );
+    assert_eq!(
+        resolved.formatted_affixes,
+        vec![
+            FormattedItemAffix {
+                text: "state_stamina_max_point_add: +50".to_string(),
+                state: ItemAffixState::Active,
+            },
+            FormattedItemAffix {
+                text: "state_attack_speed: +15".to_string(),
+                state: ItemAffixState::Inactive,
+            },
+        ]
+    );
+}
+
+#[test]
+fn format_attribute_template_leaves_unfilled_placeholders() {
+    assert_eq!(
+        format_attribute_template("  Sát thương /1 đến /2 (+/3%)  ", &[12]),
+        "Sát thương 12 đến /2 (+/3%)"
+    );
+    assert_eq!(
+        format_attribute_template("Tỷ lệ /1% / /2%", &[30, 50]),
+        "Tỷ lệ 30% / 50%"
+    );
+    assert_eq!(
+        format_attribute_template("Kháng /1, /2, /3", &[]),
+        "Kháng /1, /2, /3"
+    );
+}
+
+#[test]
+fn template_54col_reads_mieu_ta_at_col_44_and_ignores_col_20() {
+    let build_header_with_mieu_ta = |col_count: usize, mieu_ta_col: Option<usize>| -> Vec<u8> {
+        let mut cols: Vec<Vec<u8>> = (0..col_count)
+            .map(|i| format!("Col{i}").into_bytes())
+            .collect();
+        cols[0] = b"ID".to_vec();
+        if let Some(idx) = mieu_ta_col {
+            // Trailing space matches the real TCVN3 header "Miêu tả " in update_c.pak/shiina.pak.
+            cols[idx] = jx2_data::utf8_to_tcvn3("Miêu tả ");
+        }
+        let mut line = Vec::new();
+        for (idx, col) in cols.into_iter().enumerate() {
+            if idx > 0 {
+                line.push(b'\t');
+            }
+            line.extend_from_slice(&col);
+        }
+        line.extend_from_slice(b"\r\n");
+        line
+    };
+
+    let build_row_with_template_col = |col_count: usize,
+                                       id: u16,
+                                       key: &str,
+                                       curve: &str,
+                                       decoy_col_20: &str,
+                                       template_col: usize,
+                                       template_utf8: &str|
+     -> Vec<u8> {
+        let mut cols: Vec<Vec<u8>> = vec![Vec::new(); col_count];
+        cols[0] = id.to_string().into_bytes();
+        cols[8] = b"10".to_vec();
+        cols[9] = b"0".to_vec();
+        cols[10] = key.as_bytes().to_vec();
+        cols[11] = curve.as_bytes().to_vec();
+        cols[20] = jx2_data::utf8_to_tcvn3(decoy_col_20);
+        cols[template_col] = jx2_data::utf8_to_tcvn3(template_utf8);
+        cols[col_count - 2] = b"1;7".to_vec();
+        cols[col_count - 1] = b"1".to_vec();
+
+        let mut line = Vec::new();
+        for (idx, col) in cols.into_iter().enumerate() {
+            if idx > 0 {
+                line.push(b'\t');
+            }
+            line.extend_from_slice(&col);
+        }
+        line.extend_from_slice(b"\r\n");
+        line
+    };
+
+    let make_item = |id: u16| {
+        ItemInstance::new(
+            1,
+            ItemKey {
+                genre: 0,
+                detail: 0,
+                particular: 1,
+            },
+            None,
+            None,
+            Some(make_raw_details(
+                [(id, 1, 0), (0, 0, 0), (0, 0, 0)],
+                0x1,
+                0,
+                40,
+                40,
+            )),
+        )
+        .expect("item")
+    };
+
+    // 1. 54-col table with TCVN3 "Miêu tả " header at col 44 ignores decoy text at col 20.
+    let dir_header = TempDirGuard::new("jx2_attr_54col_header");
+    let item_dir = dir_header.path.join("settings").join("item");
+    let enhance_dir = item_dir.join("enhance");
+    std::fs::create_dir_all(&enhance_dir).expect("create enhance dir");
+    let mut attr_bytes = build_header_with_mieu_ta(54, Some(44));
+    attr_bytes.extend_from_slice(&build_row_with_template_col(
+        54,
+        1,
+        "state_stamina_max_point_add",
+        "880;0",
+        "Sai cột 20 /1",
+        44,
+        "Thể lực +/1",
+    ));
+    std::fs::write(item_dir.join("item_attribute.txt"), attr_bytes).expect("write item_attribute");
+    std::fs::write(
+        enhance_dir.join("weapon_enhance.txt"),
+        build_weapon_enhance_tsv(),
+    )
+    .expect("write weapon_enhance");
+    let vfs = Vfs::new(&dir_header.path, FindFileMode::DiskFirst);
+    let tables = ItemAttributeTables::from_vfs(&vfs).expect("load 54-col header table");
+    let resolved = resolve_item_attributes(
+        &tables,
+        None,
+        &make_item(1),
+        ItemAttributeContext {
+            equipped: true,
+            trigger_active: None,
+        },
+    );
+    assert_eq!(
+        resolved.formatted_affixes,
+        vec![FormattedItemAffix {
+            text: "Thể lực +88".to_string(),
+            state: ItemAffixState::Active,
+        }]
+    );
+
+    // 2. 54-col table without "Miêu tả" header falls back positionally to col 44.
+    let dir_fallback = TempDirGuard::new("jx2_attr_54col_fallback");
+    let item_dir = dir_fallback.path.join("settings").join("item");
+    let enhance_dir = item_dir.join("enhance");
+    std::fs::create_dir_all(&enhance_dir).expect("create enhance dir");
+    let mut attr_bytes = build_header_with_mieu_ta(54, None);
+    attr_bytes.extend_from_slice(&build_row_with_template_col(
+        54,
+        6,
+        "state_balance_damage",
+        "150;0",
+        "Sai cột 20 /1",
+        44,
+        "Tỷ lệ sát thương tuyệt đối /1%",
+    ));
+    std::fs::write(item_dir.join("item_attribute.txt"), attr_bytes).expect("write item_attribute");
+    std::fs::write(
+        enhance_dir.join("weapon_enhance.txt"),
+        build_weapon_enhance_tsv(),
+    )
+    .expect("write weapon_enhance");
+    let vfs = Vfs::new(&dir_fallback.path, FindFileMode::DiskFirst);
+    let tables = ItemAttributeTables::from_vfs(&vfs).expect("load 54-col fallback table");
+    let resolved = resolve_item_attributes(
+        &tables,
+        None,
+        &make_item(6),
+        ItemAttributeContext {
+            equipped: true,
+            trigger_active: None,
+        },
+    );
+    assert_eq!(
+        resolved.formatted_affixes,
+        vec![FormattedItemAffix {
+            text: "Tỷ lệ sát thương tuyệt đối 15%".to_string(),
+            state: ItemAffixState::Active,
+        }]
+    );
+
+    // 3. Header-name detection overrides positional default when "Miêu tả" is at a custom index.
+    let dir_custom = TempDirGuard::new("jx2_attr_custom_header_col");
+    let item_dir = dir_custom.path.join("settings").join("item");
+    let enhance_dir = item_dir.join("enhance");
+    std::fs::create_dir_all(&enhance_dir).expect("create enhance dir");
+    let mut attr_bytes = build_header_with_mieu_ta(30, Some(25));
+    attr_bytes.extend_from_slice(&build_row_with_template_col(
+        30,
+        7,
+        "state_life_max_point_add",
+        "320;0",
+        "Sai cột 20 /1",
+        25,
+        "Sinh lực +/1",
+    ));
+    std::fs::write(item_dir.join("item_attribute.txt"), attr_bytes).expect("write item_attribute");
+    std::fs::write(
+        enhance_dir.join("weapon_enhance.txt"),
+        build_weapon_enhance_tsv(),
+    )
+    .expect("write weapon_enhance");
+    let vfs = Vfs::new(&dir_custom.path, FindFileMode::DiskFirst);
+    let tables = ItemAttributeTables::from_vfs(&vfs).expect("load custom-col table");
+    let resolved = resolve_item_attributes(
+        &tables,
+        None,
+        &make_item(7),
+        ItemAttributeContext {
+            equipped: true,
+            trigger_active: None,
+        },
+    );
+    assert_eq!(
+        resolved.formatted_affixes,
+        vec![FormattedItemAffix {
+            text: "Sinh lực +32".to_string(),
+            state: ItemAffixState::Active,
+        }]
+    );
+}
+
+#[test]
+fn item_attribute_schema_rejects_empty_and_missing_id() {
+    for (suffix, content) in [
+        ("empty", ""),
+        ("bom_only", "\u{feff}\r\n\r\n"),
+        ("missing_id", "Name\tDesc\r\n1\tfoo\r\n"),
+    ] {
+        let dir = TempDirGuard::new(&format!("jx2_attr_schema_{suffix}"));
+        let item_dir = dir.path.join("settings").join("item");
+        let enhance_dir = item_dir.join("enhance");
+        std::fs::create_dir_all(&enhance_dir).expect("create enhance dir");
+        std::fs::write(item_dir.join("item_attribute.txt"), content)
+            .expect("write item_attribute.txt");
+        std::fs::write(
+            enhance_dir.join("weapon_enhance.txt"),
+            "EnhanceNum\tOutEnhance\tInterEnhance\r\n1\t1\t1\r\n",
+        )
+        .expect("write weapon_enhance.txt");
+
+        let vfs = Vfs::new(&dir.path, FindFileMode::DiskFirst);
+        let err = ItemAttributeTables::from_vfs(&vfs).expect_err("expected Schema error");
+        assert!(
+            matches!(
+                err,
+                ItemAttributeTableError::Schema {
+                    row: None,
+                    column: "ID",
+                    ..
+                }
+            ),
+            "case {suffix}: unexpected error {err:?}"
+        );
+    }
 }
