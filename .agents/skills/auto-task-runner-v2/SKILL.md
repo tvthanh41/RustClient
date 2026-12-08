@@ -1,6 +1,6 @@
 ---
 name: auto-task-runner-v2
-description: Autonomously executes a module's tasks and sub-tasks using `gemini-web-bridge` MCP tasks for Implementation and Bug Fixes (Medium -> Hydrogen, High -> Neon, escalating Hydrogen -> Neon -> Carbon on HIGH/CRITICAL review issues) and `swarm` Neon - High workers for Requirement Clarification and Code Review. Executor prompts are generated from the single template `.agents/prompts/mcp-task-implementation-template.md` with a strict structured output block. Trigger when the user asks to complete or run tasks for a specific item or module using v2 / MCP executors.
+description: Autonomously executes a module's tasks and sub-tasks using `gemini-web-bridge` MCP tasks for Implementation and Bug Fixes (every MCP task runs on Neon, regardless of complexity or review severity) and `swarm` Neon - High workers for Requirement Clarification and Code Review. Executor prompts are generated from the single template `.agents/prompts/mcp-task-implementation-template.md` with a strict structured output block. Trigger when the user asks to complete or run tasks for a specific item or module using v2 / MCP executors.
 ---
 
 # Autonomous Task Runner v2 (MCP Executor + Swarm Reviewer Protocol)
@@ -17,11 +17,8 @@ Before running any sub-task, run the following startup sequence:
 
 1. **Verify `gemini-web-bridge` MCP (Executors):**
    - Call `bridge_status` (server: `gemini-web-bridge`). If `bridge.connected` is `false` or `available_slots < 1`, **STOP immediately** and report to the user.
-   - Call `list_models` (server: `gemini-web-bridge`) to inspect `available_models` and resolve:
-     - **Hydrogen:** exact match for `Hydrogen` (e.g., `4 Hydrogen`)
-     - **Neon:** exact match for `Neon` (e.g., `4 Neon`)
-     - **Carbon (optional):** exact match for `Carbon` (e.g., `4 Carbon`) if present in `available_models`; if absent, record `Carbon = unavailable (fallback: Neon)`.
-   - **Strict Fail-Safe:** If `Hydrogen` or `Neon` cannot be unambiguously matched in `available_models`, **STOP** and ask the user which exact model names to use. Never guess or omit `model`.
+   - Call `list_models` (server: `gemini-web-bridge`) to inspect `available_models` and resolve **Neon:** exact match for `Neon` (e.g., `4 Neon`). Neon is the only MCP executor model; never use Hydrogen or Carbon.
+   - **Strict Fail-Safe:** If `Neon` cannot be unambiguously matched in `available_models`, **STOP** and ask the user which exact model name to use. Never guess, substitute another model, or omit `model`.
 
 2. **Verify `swarm` (Clarifier & Reviewer):**
    - Call `swarm(action="title", title="Auto Task Runner v2: <item>")`.
@@ -32,7 +29,7 @@ Before running any sub-task, run the following startup sequence:
    - Read [`.agents/prompts/mcp-task-implementation-template.md`](../../prompts/mcp-task-implementation-template.md) once. If the file is missing or lacks **Template A — Implement** / **Template B — Fix review issues**, **STOP** and report to the user.
 
 4. **Summary & Git Branch Safety Check:**
-   - Print a 1-line summary of the verified mappings (e.g., `MCP Executors: Medium=<Hydrogen>, High=<Neon>, Escalation=<Carbon|Neon> | Swarm Reviewer/Clarifier: <Neon - High>`).
+   - Print a 1-line summary of the verified mappings (e.g., `MCP Executor: <Neon> | Swarm Reviewer/Clarifier: <Neon - High>`).
    - Run `git branch --show-current`. Never commit directly on `main` (per `AGENTS.md`). If currently on `main`, **STOP** and ask the user whether to create/switch to a feature branch (e.g., `feat/FEAT-XX-<feature-name>`) before running any tasks.
 
 ## Task Discovery & Execution Hygiene
@@ -50,17 +47,9 @@ Before running any sub-task, run the following startup sequence:
    - If `phase` becomes `"awaiting_approval"`, **pause polling**, show `pending_approval` to the user, and ask before calling `respond_to_approval`.
    - If `status` is `"failed"`, report `error` / `error_code` to the user and **STOP** (do not silently mark complete).
 
-## Model Routing by Declared Complexity
+## Model Routing
 
-Every task document declares its complexity in its header (`- **Complexity:** ...`). Read that field and assign the MCP executor model directly:
-
-| Declared `Complexity` field | Assigned MCP Executor Model |
-| :--- | :--- |
-| `[Complexity: Medium]` | `<Hydrogen>` |
-| `[Complexity: High]` | `<Neon>` |
-| Contains `do not assign to Hydrogen` (e.g., `[RE — Neon High]`) | `<Neon>` |
-
-- **Fail-Safe:** If a sub-task has no `Complexity` field, or its value matches none of the rows above, **STOP** and ask the user which model to assign. Never guess complexity yourself.
+Every MCP executor task (Step 1 Implement, Step 2 resubmission, Step 4 Fix) runs on `<Neon>`. The task document's declared `Complexity` field does not change the model, and there is no model escalation. Never submit an MCP task with Hydrogen or Carbon.
 
 ## MCP Prompt Template (Single Source)
 
@@ -104,9 +93,9 @@ Before Step 1 of each sub-task, classify the sub-task from its task document (ti
 For each pending sub-task `<n>`, execute the following state machine:
 
 ### Step 1: Implementation (MCP Executor)
-- **Model Routing:** Use the MCP model resolved from the task's declared `Complexity` (`<Hydrogen>` or `<Neon>`).
+- **Model Routing:** Always `<Neon>`.
 - **Action:** Call `submit_task` on `gemini-web-bridge` with:
-  - `model`: `<assigned MCP model>`
+  - `model`: `<Neon>`
   - `wait`: `false`
   - `strict_model`: `true`
   - `close_tab_on_complete`: `true`
@@ -118,7 +107,7 @@ For each pending sub-task `<n>`, execute the following state machine:
 - **Action:** Spawn `swarm(action="add", name="clarify-<n>", model=<Neon - High>, workspace="inherit", brief=...)`.
 - **Brief Payload:** The executor's specific questions + file paths to the relevant feature spec, evidence files, or architecture docs.
 - **Instruction to Clarifier:** Read-only (do **not** edit files). Answer the questions concisely based strictly on the project specifications and reply to `@coordinator`. If the specifications cannot answer a question, say so explicitly instead of guessing.
-- **Cleanup & Resume:** Call `swarm(action="kill", name="clarify-<n>")`. If any question remains unanswerable from the specifications, **STOP** and ask the user. Otherwise submit a fresh MCP `submit_task` (same `<assigned MCP model>` and the same `wait` / `strict_model` / `close_tab_on_complete` values) whose `prompt` is **Template A — Implement** filled exactly as in Step 1 (same `{{REFERENCE_DOCS}}`), with the `CLARIFICATIONS` block kept and filled with Neon's Q→A pairs, and poll until completion.
+- **Cleanup & Resume:** Call `swarm(action="kill", name="clarify-<n>")`. If any question remains unanswerable from the specifications, **STOP** and ask the user. Otherwise submit a fresh MCP `submit_task` (same `<Neon>` model and the same `wait` / `strict_model` / `close_tab_on_complete` values) whose `prompt` is **Template A — Implement** filled exactly as in Step 1 (same `{{REFERENCE_DOCS}}`), with the `CLARIFICATIONS` block kept and filled with Neon's Q→A pairs, and poll until completion.
 
 ### Step 3: Code Review (`swarm` `Neon - High`)
 - **Trigger:** MCP executor (or fix task) returns `STATUS: COMPLETED`. Track review iteration `<i>` starting at `1`.
@@ -129,14 +118,10 @@ For each pending sub-task `<n>`, execute the following state machine:
 
 ### Step 4: Bug Fix Loop (MCP Executor <-> `swarm` `Neon - High` reviewer)
 - **Trigger:** Reviewer returns `STATUS: CHANGES_REQUESTED`.
-- **Model Escalation Rules:**
-  - If `MAX_SEVERITY` is `LOW` or `MEDIUM`: keep the sub-task's current MCP executor model (`<Hydrogen>` stays `<Hydrogen>`, `<Neon>` stays `<Neon>`).
-  - If `MAX_SEVERITY` is `HIGH` or `CRITICAL`:
-    - If current MCP executor model is `<Hydrogen>`: escalate immediately to `<Neon>` for this fix iteration and all remaining fix iterations on this sub-task.
-    - If current MCP executor model is `<Neon>`: escalate immediately to `<Carbon>` if `Carbon` was resolved in Phase 0; if `Carbon` is unavailable, keep using `<Neon>`.
+- **Model:** Always `<Neon>`, for every fix iteration and every `MAX_SEVERITY` (no escalation).
 - **Guardrail:** Enforce a strict limit of **3 fix iterations** (`<i> = 1..3`) per sub-task. If the sub-task still receives `STATUS: CHANGES_REQUESTED` after the 3rd fix attempt's review, **halt execution immediately** and report the unresolved issues to the user for manual intervention.
 - **Action:** Call `submit_task` on `gemini-web-bridge` with:
-  - `model`: `<fix MCP model>`
+  - `model`: `<Neon>`
   - `wait`: `false`
   - `strict_model`: `true`
   - `close_tab_on_complete`: `true`
