@@ -24,7 +24,7 @@ use crate::bishop_session::{
 use crate::connect_info::{
     bind_legacy_connect_info_widgets, ConnectInfoModal, ConnectInfoStage, ConnectReturnTarget,
     InfoStringTable, LEGACY_CONNECT_INFO_HASH, SCRIPT_CONNECT_INFO_CANCEL,
-    SCRIPT_CONNECT_INFO_CONFIRM,
+    SCRIPT_CONNECT_INFO_CANCEL_DEL_ROLE, SCRIPT_CONNECT_INFO_CONFIRM, SCRIPT_CONNECT_INFO_DEL_ROLE,
 };
 use crate::equip_shop_panel;
 use crate::game_transport::{GameServerTransport, GameTransportEvent};
@@ -850,6 +850,7 @@ struct LoginState {
     role_select: RoleSelectScreen,
     role_preview: RolePreviewState,
     bishop: BishopSession,
+    authenticated_account: Option<String>,
     connect_info: ConnectInfoModal,
     active_login_bg: String,
     pending_enter_info: Option<BishopEnterGameInfo>,
@@ -1213,9 +1214,19 @@ fn open_connect_info(shell: &mut DawnUiShell, login: &mut LoginState) -> Option<
     if !shell.open_full(LEGACY_CONNECT_INFO_HASH, true, false) {
         return None;
     }
+    let is_confirm_delete = matches!(
+        login.connect_info.stage(),
+        ConnectInfoStage::ConfirmDeleteRole { .. }
+    );
     for screen in shell.screens_mut() {
         if screen.hash == LEGACY_CONNECT_INFO_HASH {
             bind_legacy_connect_info_widgets(screen, login.connect_info.stage());
+            if !is_confirm_delete {
+                let _ = screen.blur_edit();
+                if let Some(pw_id) = screen.tree.find("Password") {
+                    screen.clear_edit(pw_id);
+                }
+            }
         } else {
             let _ = screen.blur_edit();
         }
@@ -1223,6 +1234,32 @@ fn open_connect_info(shell: &mut DawnUiShell, login: &mut LoginState) -> Option<
     sync_login_background(shell, Some(&mut login.active_login_bg));
     sync_role_preview_target(shell, login);
     Some(LEGACY_CONNECT_INFO_HASH)
+}
+
+fn open_connect_info_confirm_delete(
+    shell: &mut DawnUiShell,
+    login: &mut LoginState,
+    role_name: String,
+    now_ms: u32,
+) -> Option<u32> {
+    if !has_legacy_connect_info(shell) {
+        return None;
+    }
+    login
+        .connect_info
+        .show_progress(ConnectInfoStage::ConfirmDeleteRole { role_name });
+    let opened = open_connect_info(shell, login)?;
+    if let Some(screen) = shell
+        .screens_mut()
+        .iter_mut()
+        .find(|s| s.hash == LEGACY_CONNECT_INFO_HASH)
+    {
+        if let Some(pw_id) = screen.tree.find("Password") {
+            screen.clear_edit(pw_id);
+            let _ = screen.focus_edit(pw_id, now_ms);
+        }
+    }
+    Some(opened)
 }
 
 fn open_connect_info_progress(
@@ -1252,6 +1289,16 @@ fn open_connect_info_error(
 
 fn close_connect_info(shell: &mut DawnUiShell, login: &mut LoginState) -> Option<u32> {
     login.connect_info.hide();
+    if let Some(screen) = shell
+        .screens_mut()
+        .iter_mut()
+        .find(|s| s.hash == LEGACY_CONNECT_INFO_HASH)
+    {
+        if let Some(pw_id) = screen.tree.find("Password") {
+            screen.clear_edit(pw_id);
+        }
+        let _ = screen.blur_edit();
+    }
     shell
         .screens()
         .iter()
@@ -1326,6 +1373,9 @@ fn restore_connect_return_target(
             {
                 login.role_select.sync_widgets(screen);
             }
+        }
+        ConnectReturnTarget::ConfirmDeleteRole { role_name } => {
+            return open_connect_info_confirm_delete(shell, login, role_name, now_ms);
         }
     }
     sync_login_background(shell, Some(&mut login.active_login_bg));
@@ -1565,6 +1615,9 @@ fn handle_connect_info_cancel(
     let return_to_role_select =
         matches!(login.connect_info.stage(), ConnectInfoStage::CreatingRole);
     login.bishop.disconnect();
+    if !return_to_role_select {
+        login.authenticated_account = None;
+    }
     login.screen.on_auth_failed("");
     if return_to_role_select {
         login.role_select.on_create_failed("");
@@ -1585,11 +1638,96 @@ fn handle_connect_info_confirm(
     now_ms: u32,
 ) -> (Option<u32>, Option<u32>) {
     let target = match login.connect_info.stage() {
-        ConnectInfoStage::Error { return_to, .. } => *return_to,
+        ConnectInfoStage::Error { return_to, .. } => return_to.clone(),
         _ => ConnectReturnTarget::Login,
     };
+    if let ConnectReturnTarget::ConfirmDeleteRole { role_name } = target {
+        let opened = open_connect_info_confirm_delete(shell, login, role_name, now_ms);
+        return (None, opened);
+    }
     let closed = close_connect_info(shell, login);
     let opened = restore_connect_return_target(shell, login, target, now_ms);
+    (closed, opened)
+}
+
+fn handle_connect_info_del_role(
+    shell: &mut DawnUiShell,
+    login: &mut LoginState,
+    audio: Option<&mut WorldAudioDirector>,
+    now_ms: u32,
+) -> (Option<u32>, Option<u32>) {
+    let ConnectInfoStage::ConfirmDeleteRole { role_name } = login.connect_info.stage().clone()
+    else {
+        return (None, None);
+    };
+    let mut password = shell
+        .screens_mut()
+        .iter_mut()
+        .find(|s| s.hash == LEGACY_CONNECT_INFO_HASH)
+        .and_then(|screen| {
+            let id = screen.tree.find("Password")?;
+            let value = screen.edit_value(id);
+            screen.clear_edit(id);
+            let _ = screen.blur_edit();
+            Some(value)
+        })
+        .unwrap_or_default();
+
+    if password.is_empty() {
+        let msg = login.connect_info.strings().get(15).to_string();
+        let opened = open_connect_info_error(
+            shell,
+            login,
+            msg,
+            ConnectReturnTarget::ConfirmDeleteRole { role_name },
+        );
+        return (None, opened);
+    }
+
+    let account = login.authenticated_account.clone().unwrap_or_default();
+    let send_res = login.bishop.delete_role(&account, &password, &role_name);
+    password.clear();
+
+    match send_res {
+        Ok(_) => {
+            login.role_select.begin_delete(&role_name);
+            let opened = open_connect_info_progress(
+                shell,
+                login,
+                ConnectInfoStage::DeletingRole { role_name },
+            );
+            if let Some(screen) = shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| is_role_select_hash(s.hash))
+            {
+                login.role_select.sync_widgets(screen);
+            }
+            (None, opened)
+        }
+        Err(err) => {
+            if login.bishop.has_live_link() {
+                login.role_select.on_delete_failed(&err.to_string());
+                let msg = login.connect_info.strings().get(20).to_string();
+                let opened =
+                    open_connect_info_error(shell, login, msg, ConnectReturnTarget::RoleSelect);
+                (None, opened)
+            } else {
+                return_to_login_on_disconnect(shell, login, audio, &err.to_string(), now_ms);
+                (Some(LEGACY_CONNECT_INFO_HASH), None)
+            }
+        }
+    }
+}
+
+fn handle_connect_info_cancel_del_role(
+    shell: &mut DawnUiShell,
+    login: &mut LoginState,
+    now_ms: u32,
+) -> (Option<u32>, Option<u32>) {
+    let closed = close_connect_info(shell, login);
+    let opened =
+        restore_connect_return_target(shell, login, ConnectReturnTarget::RoleSelect, now_ms);
     (closed, opened)
 }
 
@@ -1639,6 +1777,7 @@ fn handle_login_submit(shell: &mut DawnUiShell, login: &mut LoginState) -> Optio
         .unwrap_or(SubmitAttempt::Ignored);
     match attempt {
         SubmitAttempt::Ready(realm, account, password) => {
+            login.authenticated_account = Some(account.clone());
             login.bishop.submit_login(realm.addr, account, password);
             open_connect_info_progress(shell, login, ConnectInfoStage::ConnectingAccount)
         }
@@ -1658,8 +1797,10 @@ fn return_to_login_on_disconnect(
     now_ms: u32,
 ) {
     let _ = close_connect_info(shell, login);
+    login.authenticated_account = None;
     login.role_select.on_enter_failed("");
     login.role_select.on_create_failed("");
+    login.role_select.on_delete_failed("");
     login.role_select.set_roles(Vec::new());
     login.pending_enter_info = None;
     login
@@ -1861,6 +2002,7 @@ impl ScreenHost {
             role_select: RoleSelectScreen::new(),
             role_preview: RolePreviewState::new(),
             bishop,
+            authenticated_account: None,
             connect_info: ConnectInfoModal::default(),
             active_login_bg: "Login5".to_string(),
             pending_enter_info: None,
@@ -1900,6 +2042,7 @@ impl ScreenHost {
             role_select: RoleSelectScreen::new(),
             role_preview: RolePreviewState::new(),
             bishop,
+            authenticated_account: None,
             connect_info: ConnectInfoModal::new(info_strings),
             active_login_bg: "Login5".to_string(),
             pending_enter_info: None,
@@ -2116,6 +2259,8 @@ impl ScreenHost {
         {
             let confirm_visible = is_screen_widget_visible(connect_screen, "ConfirmBtn");
             let cancel_visible = is_screen_widget_visible(connect_screen, "CancelBtn");
+            let del_role_visible = is_screen_widget_visible(connect_screen, "DelRole");
+            let cancel_del_role_visible = is_screen_widget_visible(connect_screen, "CancelDelRole");
             match code {
                 KeyCode::Enter | KeyCode::NumpadEnter => {
                     if *is_repeat {
@@ -2124,11 +2269,25 @@ impl ScreenHost {
                             ..ShellResult::default()
                         });
                     }
+                    if del_role_visible && self.shell.has_active_ime_preedit() {
+                        return None;
+                    }
                     let mut result = ShellResult {
                         consumed: true,
                         ..ShellResult::default()
                     };
-                    if confirm_visible {
+                    if del_role_visible {
+                        let login = self.login.as_mut().unwrap();
+                        let (closed, opened) = handle_connect_info_del_role(
+                            &mut self.shell,
+                            login,
+                            self.audio.as_mut(),
+                            now_ms,
+                        );
+                        result.closed = closed;
+                        result.opened = opened;
+                        result.redraw = true;
+                    } else if confirm_visible {
                         let login = self.login.as_mut().unwrap();
                         let (closed, opened) =
                             handle_connect_info_confirm(&mut self.shell, login, now_ms);
@@ -2149,7 +2308,14 @@ impl ScreenHost {
                         consumed: true,
                         ..ShellResult::default()
                     };
-                    if cancel_visible {
+                    if cancel_del_role_visible {
+                        let login = self.login.as_mut().unwrap();
+                        let (closed, opened) =
+                            handle_connect_info_cancel_del_role(&mut self.shell, login, now_ms);
+                        result.closed = closed;
+                        result.opened = opened;
+                        result.redraw = true;
+                    } else if cancel_visible {
                         let login = self.login.as_mut().unwrap();
                         let (closed, opened) =
                             handle_connect_info_cancel(&mut self.shell, login, now_ms);
@@ -3453,6 +3619,12 @@ impl ScreenHost {
                     .iter()
                     .find(|s| is_create_role_hash(s.hash))
                     .and_then(|s| s.tree.find("RoleNameEdit").or_else(|| s.tree.find("Name")));
+                let connect_info_password_id = self
+                    .shell
+                    .screens()
+                    .iter()
+                    .find(|s| s.hash == LEGACY_CONNECT_INFO_HASH)
+                    .and_then(|s| s.tree.find("Password"));
 
                 let mut realm_delta = 0isize;
                 let mut submit = false;
@@ -3472,6 +3644,8 @@ impl ScreenHost {
                 let mut role_select_cancel = false;
                 let mut connect_info_confirm = false;
                 let mut connect_info_cancel = false;
+                let mut connect_info_del_role = false;
+                let mut connect_info_cancel_del_role = false;
                 for action in &result.actions {
                     match action {
                         UiAction::RunScript(s) if s == SCRIPT_REALM_PREV => realm_delta -= 1,
@@ -3529,6 +3703,12 @@ impl ScreenHost {
                         UiAction::RunScript(s) if s == SCRIPT_CONNECT_INFO_CANCEL => {
                             connect_info_cancel = true;
                         }
+                        UiAction::RunScript(s) if s == SCRIPT_CONNECT_INFO_DEL_ROLE => {
+                            connect_info_del_role = true;
+                        }
+                        UiAction::RunScript(s) if s == SCRIPT_CONNECT_INFO_CANCEL_DEL_ROLE => {
+                            connect_info_cancel_del_role = true;
+                        }
                         UiAction::TextCommitted { widget, .. }
                             if is_enter && Some(*widget) == password_id =>
                         {
@@ -3574,12 +3754,16 @@ impl ScreenHost {
                             | SCRIPT_ROLE_TURN_RIGHT
                             | SCRIPT_CONNECT_INFO_CONFIRM
                             | SCRIPT_CONNECT_INFO_CANCEL
+                            | SCRIPT_CONNECT_INFO_DEL_ROLE
+                            | SCRIPT_CONNECT_INFO_CANCEL_DEL_ROLE
                     )
                 };
                 result.actions.retain(|action| match action {
                     UiAction::RunScript(s) => !is_login_or_role_script(s),
                     UiAction::TextCommitted { widget, .. } => {
-                        Some(*widget) != password_id && Some(*widget) != role_name_id
+                        Some(*widget) != password_id
+                            && Some(*widget) != role_name_id
+                            && Some(*widget) != connect_info_password_id
                     }
                     _ => true,
                 });
@@ -3726,6 +3910,36 @@ impl ScreenHost {
                     result.redraw = true;
                 }
 
+                if connect_info_del_role {
+                    let (closed, opened) = handle_connect_info_del_role(
+                        &mut self.shell,
+                        login,
+                        self.audio.as_mut(),
+                        now_ms,
+                    );
+                    if closed.is_some() {
+                        result.closed = closed;
+                    }
+                    if opened.is_some() {
+                        result.opened = opened;
+                    }
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+
+                if connect_info_cancel_del_role {
+                    let (closed, opened) =
+                        handle_connect_info_cancel_del_role(&mut self.shell, login, now_ms);
+                    if closed.is_some() {
+                        result.closed = closed;
+                    }
+                    if opened.is_some() {
+                        result.opened = opened;
+                    }
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+
                 if let Some(slot) = role_slot {
                     if login.role_select.select_slot(slot) {
                         if let Some(screen) = self
@@ -3770,7 +3984,16 @@ impl ScreenHost {
                 }
 
                 if role_delete {
-                    login.role_select.on_delete_requested();
+                    if let Some(role_name) = login.role_select.selected_deletable_role() {
+                        if let Some(opened) = open_connect_info_confirm_delete(
+                            &mut self.shell,
+                            login,
+                            role_name,
+                            now_ms,
+                        ) {
+                            result.opened = Some(opened);
+                        }
+                    }
                     if let Some(screen) = self
                         .shell
                         .screens_mut()
@@ -8158,6 +8381,7 @@ impl ScreenHost {
                             result_code,
                             ..
                         } => {
+                            login.authenticated_account = None;
                             login.screen.on_auth_failed(&message);
                             let info_id = auth_error_info_string_id(result_code);
                             let modal_msg = login.connect_info.strings().get(info_id).to_string();
@@ -8168,7 +8392,10 @@ impl ScreenHost {
                                 ConnectReturnTarget::Login,
                             );
                         }
-                        BishopEvent::AuthVerified { .. } => {
+                        BishopEvent::AuthVerified { result, .. } => {
+                            if let Some(acct) = result.account_str().filter(|s| !s.is_empty()) {
+                                login.authenticated_account = Some(acct.to_string());
+                            }
                             login.screen.on_auth_verified();
                             let _ = open_connect_info_progress(
                                 &mut self.shell,
@@ -8258,6 +8485,47 @@ impl ScreenHost {
                                     login,
                                     self.audio.as_mut(),
                                     &message,
+                                    now_ms,
+                                );
+                            }
+                        }
+                        BishopEvent::RoleDeleted { role_name, .. } => {
+                            let target = if role_name.is_empty() {
+                                login
+                                    .connect_info
+                                    .pending_delete_role_name()
+                                    .map(str::to_string)
+                                    .unwrap_or_default()
+                            } else {
+                                role_name
+                            };
+                            login.role_select.on_role_deleted(&target);
+                            let _ = close_connect_info(&mut self.shell, login);
+                            let _ = restore_connect_return_target(
+                                &mut self.shell,
+                                login,
+                                ConnectReturnTarget::RoleSelect,
+                                now_ms,
+                            );
+                        }
+                        BishopEvent::RoleDeleteFailed { error_code, .. } => {
+                            if login.bishop.has_live_link() {
+                                let info_id = if error_code == 2 { 31 } else { 20 };
+                                let modal_msg =
+                                    login.connect_info.strings().get(info_id).to_string();
+                                login.role_select.on_delete_failed(&modal_msg);
+                                let _ = open_connect_info_error(
+                                    &mut self.shell,
+                                    login,
+                                    modal_msg,
+                                    ConnectReturnTarget::RoleSelect,
+                                );
+                            } else {
+                                return_to_login_on_disconnect(
+                                    &mut self.shell,
+                                    login,
+                                    self.audio.as_mut(),
+                                    "Bishop delete role connection lost",
                                     now_ms,
                                 );
                             }

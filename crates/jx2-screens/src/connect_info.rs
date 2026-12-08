@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use jx2_text::tcvn3_to_utf8;
-use jx2_ui::layout::WndClass;
+use jx2_ui::layout::{RawValue, WndClass};
 use jx2_ui::tree::WidgetFlags;
 use jx2_ui::{DrawItem, DrawList, OpenScreen, RectI, UiTextCmd};
 use jx2_vfs::PakArchive;
@@ -13,6 +13,8 @@ pub const LEGACY_CONNECT_INFO_HASH: u32 = 0x83a1_ad7d;
 pub const LEGACY_UI_SETTING_INI_HASH: u32 = 0x6fca_a162;
 pub const SCRIPT_CONNECT_INFO_CONFIRM: &str = "__jx2_connect_info_confirm";
 pub const SCRIPT_CONNECT_INFO_CANCEL: &str = "__jx2_connect_info_cancel";
+pub const SCRIPT_CONNECT_INFO_DEL_ROLE: &str = "__jx2_connect_info_del_role";
+pub const SCRIPT_CONNECT_INFO_CANCEL_DEL_ROLE: &str = "__jx2_connect_info_cancel_del_role";
 
 const DEFAULT_MESSAGE_RECT: RectI = RectI::new(234, 293, 338, 18);
 const DEFAULT_MESSAGE_FONT: u16 = 14;
@@ -53,11 +55,6 @@ const FALLBACK_INFO_STRINGS: &[(u32, &str)] = &[
 ];
 
 const ALWAYS_HIDDEN_WIDGETS: &[&str] = &[
-    "DelRoleBgImg",
-    "DelRole",
-    "CancelDelRole",
-    "Password",
-    "RoleName",
     "ActiveCountUrl",
     "BtnUnlock",
     "BtnActive",
@@ -134,10 +131,11 @@ impl InfoStringTable {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectReturnTarget {
     Login,
     RoleSelect,
+    ConfirmDeleteRole { role_name: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,6 +145,12 @@ pub enum ConnectInfoStage {
     FetchingRoles,
     CreatingRole,
     EnteringWorld,
+    ConfirmDeleteRole {
+        role_name: String,
+    },
+    DeletingRole {
+        role_name: String,
+    },
     Error {
         message: String,
         return_to: ConnectReturnTarget,
@@ -204,6 +208,14 @@ impl ConnectInfoModal {
         matches!(self.stage, ConnectInfoStage::Error { .. })
     }
 
+    pub fn pending_delete_role_name(&self) -> Option<&str> {
+        match &self.stage {
+            ConnectInfoStage::ConfirmDeleteRole { role_name }
+            | ConnectInfoStage::DeletingRole { role_name } => Some(role_name.as_str()),
+            _ => None,
+        }
+    }
+
     pub fn active_message(&self) -> &str {
         match &self.stage {
             ConnectInfoStage::Hidden => "",
@@ -211,6 +223,8 @@ impl ConnectInfoModal {
             ConnectInfoStage::FetchingRoles => self.strings.get(10),
             ConnectInfoStage::CreatingRole => self.strings.get(8),
             ConnectInfoStage::EnteringWorld => self.strings.get(11),
+            ConnectInfoStage::ConfirmDeleteRole { .. } => self.strings.get(13),
+            ConnectInfoStage::DeletingRole { .. } => self.strings.get(9),
             ConnectInfoStage::Error { message, .. } => message.as_str(),
         }
     }
@@ -335,23 +349,73 @@ pub fn bind_legacy_connect_info_widgets(screen: &mut OpenScreen, stage: &Connect
         WndClass::WndButton,
         Some(SCRIPT_CONNECT_INFO_CANCEL),
     );
+    bind_legacy_widget(screen, "DelRoleBgImg", WndClass::WndImage, None);
+    bind_legacy_widget(
+        screen,
+        "DelRole",
+        WndClass::WndButton,
+        Some(SCRIPT_CONNECT_INFO_DEL_ROLE),
+    );
+    bind_legacy_widget(
+        screen,
+        "CancelDelRole",
+        WndClass::WndButton,
+        Some(SCRIPT_CONNECT_INFO_CANCEL_DEL_ROLE),
+    );
+    bind_legacy_widget(screen, "Password", WndClass::WndEdit, None);
+    if let Some(id) = screen.tree.find("Password") {
+        if let Some(widget) = screen.tree.widget_mut(id) {
+            widget.props.insert("Password", RawValue::text("1"));
+            widget.props.insert("Type", RawValue::text("0"));
+        }
+    }
+    bind_legacy_widget(screen, "RoleName", WndClass::WndText, None);
+
+    let confirm_delete_role = match stage {
+        ConnectInfoStage::ConfirmDeleteRole { role_name } => Some(role_name.as_str()),
+        _ => None,
+    };
+    let show_delete_confirm = confirm_delete_role.is_some();
+    set_legacy_widget_visible(screen, "DelRoleBgImg", show_delete_confirm, false);
+    set_legacy_widget_visible(screen, "DelRole", show_delete_confirm, true);
+    set_legacy_widget_visible(screen, "CancelDelRole", show_delete_confirm, true);
+    set_legacy_widget_visible(screen, "Password", show_delete_confirm, true);
+    set_legacy_widget_visible(screen, "RoleName", show_delete_confirm, false);
+    if let Some(id) = screen.tree.find("RoleName") {
+        if let Some(widget) = screen.tree.widget_mut(id) {
+            widget.props.insert(
+                "$Text",
+                RawValue::text(confirm_delete_role.unwrap_or_default()),
+            );
+        }
+    }
 
     let (show_confirm, show_cancel) = match stage {
         ConnectInfoStage::ConnectingAccount
         | ConnectInfoStage::FetchingRoles
         | ConnectInfoStage::CreatingRole => (false, true),
-        ConnectInfoStage::EnteringWorld | ConnectInfoStage::Hidden => (false, false),
+        ConnectInfoStage::EnteringWorld
+        | ConnectInfoStage::ConfirmDeleteRole { .. }
+        | ConnectInfoStage::DeletingRole { .. }
+        | ConnectInfoStage::Hidden => (false, false),
         ConnectInfoStage::Error { .. } => (true, false),
     };
-    set_legacy_button_visible(screen, "ConfirmBtn", show_confirm);
-    set_legacy_button_visible(screen, "CancelBtn", show_cancel);
+    set_legacy_widget_visible(screen, "ConfirmBtn", show_confirm, true);
+    set_legacy_widget_visible(screen, "CancelBtn", show_cancel, true);
 }
 
-fn set_legacy_button_visible(screen: &mut OpenScreen, name: &str, visible: bool) {
+fn set_legacy_widget_visible(
+    screen: &mut OpenScreen,
+    name: &str,
+    visible: bool,
+    interactive: bool,
+) {
     if let Some(id) = screen.tree.find(name) {
         if let Some(widget) = screen.tree.widget_mut(id) {
             widget.flags.set(WidgetFlags::HIDDEN, !visible);
-            widget.flags.set(WidgetFlags::INTERACTIVE, visible);
+            widget
+                .flags
+                .set(WidgetFlags::INTERACTIVE, visible && interactive);
         }
     }
 }
@@ -610,6 +674,78 @@ Height=20\n";
         );
         assert!(!is_hidden(screen, "ConfirmBtn"));
         assert!(is_hidden(screen, "CancelBtn"));
+
+        bind_legacy_connect_info_widgets(
+            screen,
+            &ConnectInfoStage::ConfirmDeleteRole {
+                role_name: "ThanhLong".into(),
+            },
+        );
+        for shown_name in [
+            "DelRoleBgImg",
+            "DelRole",
+            "CancelDelRole",
+            "Password",
+            "RoleName",
+        ] {
+            assert!(
+                !is_hidden(screen, shown_name),
+                "{shown_name} must be visible in ConfirmDeleteRole"
+            );
+        }
+        assert!(is_hidden(screen, "ConfirmBtn"));
+        assert!(is_hidden(screen, "CancelBtn"));
+        assert_eq!(
+            screen
+                .tree
+                .widget(screen.tree.find("RoleName").unwrap())
+                .unwrap()
+                .props
+                .get_text("$Text")
+                .as_deref(),
+            Some("ThanhLong")
+        );
+        assert_eq!(
+            screen
+                .tree
+                .widget(screen.tree.find("DelRole").unwrap())
+                .unwrap()
+                .props
+                .get_text("Script")
+                .as_deref(),
+            Some(SCRIPT_CONNECT_INFO_DEL_ROLE)
+        );
+        assert_eq!(
+            screen
+                .tree
+                .widget(screen.tree.find("CancelDelRole").unwrap())
+                .unwrap()
+                .props
+                .get_text("Script")
+                .as_deref(),
+            Some(SCRIPT_CONNECT_INFO_CANCEL_DEL_ROLE)
+        );
+
+        bind_legacy_connect_info_widgets(
+            screen,
+            &ConnectInfoStage::DeletingRole {
+                role_name: "ThanhLong".into(),
+            },
+        );
+        for hidden_name in [
+            "DelRoleBgImg",
+            "DelRole",
+            "CancelDelRole",
+            "Password",
+            "RoleName",
+            "ConfirmBtn",
+            "CancelBtn",
+        ] {
+            assert!(
+                is_hidden(screen, hidden_name),
+                "{hidden_name} must be hidden in DeletingRole"
+            );
+        }
     }
 
     #[test]

@@ -35,6 +35,7 @@ use jx2_protocol::{
 use jx2_quest::MainEventDef;
 use jx2_render::{GraphicsContext, RenderConfig};
 use jx2_screens::bishop_session::RealmEntry;
+use jx2_screens::connect_info::LEGACY_CONNECT_INFO_HASH;
 use jx2_screens::host::{
     load_runtime_fonts, open_legacy_sprite_source as open_shared_legacy_sprite_source,
     startup_fonts, ScreenHost, WorldBootstrap, LEGACY_CHAT_PANEL_HASH, LEGACY_F11_QUEST_FRAME_HASH,
@@ -1060,6 +1061,17 @@ fn legacy_scr01_02_10_bindings_interactions_and_screenshot_gate() {
     assert!(
         del_res.scripts.is_empty(),
         "SCRIPT_ROLE_DELETE must be drained"
+    );
+    let cancel_del_res = click_widget(
+        &mut host_roles,
+        LEGACY_CONNECT_INFO_HASH,
+        "CancelDelRole",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        cancel_del_res.scripts.is_empty(),
+        "SCRIPT_CONNECT_INFO_CANCEL_DEL_ROLE must be drained"
     );
     click_widget(
         &mut host_roles,

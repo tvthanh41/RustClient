@@ -7,9 +7,10 @@ use bytes::BytesMut;
 use jx2_net::transport::{FramedReader, FramedWriter};
 use jx2_net::FramerMode;
 use jx2_protocol::bishop::{
-    BishopCreateRoleRequest, BishopCreateRoleResult, BishopEnterGameInfo, BishopEnterGameRequest,
-    BishopLoginRequest, BishopRoleEntry, BishopRoleList, BishopVerifyResult,
-    BISHOP_LOGIN_ERR_ACCOUNT, BISHOP_LOGIN_ERR_ACCOUNT_NOT_FOUND, BISHOP_LOGIN_ERR_ACCOUNT_STATE,
+    BishopCreateRoleRequest, BishopCreateRoleResult, BishopDeleteRoleRequest,
+    BishopDeleteRoleResult, BishopEnterGameInfo, BishopEnterGameRequest, BishopLoginRequest,
+    BishopRoleEntry, BishopRoleList, BishopVerifyResult, BISHOP_LOGIN_ERR_ACCOUNT,
+    BISHOP_LOGIN_ERR_ACCOUNT_NOT_FOUND, BISHOP_LOGIN_ERR_ACCOUNT_STATE,
     BISHOP_LOGIN_ERR_BISHOP_VERSION, BISHOP_LOGIN_ERR_BLACKLIST,
     BISHOP_LOGIN_ERR_GAME_VERSION_UNKNOWN,
 };
@@ -104,6 +105,14 @@ pub enum BishopEvent {
     RoleCreateFailed {
         attempt_id: u64,
         message: String,
+    },
+    RoleDeleted {
+        attempt_id: u64,
+        role_name: String,
+    },
+    RoleDeleteFailed {
+        attempt_id: u64,
+        error_code: u8,
     },
     EnterGameInfo {
         attempt_id: u64,
@@ -365,6 +374,60 @@ impl BishopSession {
         Ok(attempt_id)
     }
 
+    /// Sends `C2S 0x22` (`BishopDeleteRoleRequest`) on the live authenticated Bishop stream.
+    pub fn delete_role(
+        &mut self,
+        account: &str,
+        password: &str,
+        role_name: &str,
+    ) -> Result<u64, ProtocolError> {
+        let req = BishopDeleteRoleRequest::new(account, password, role_name)?;
+        let (link_slot, mut link) = self.take_active_link()?;
+
+        let attempt_id = self.active_attempt;
+        let role_name = role_name.to_string();
+        let tx = self.tx.clone();
+        let task = self.runtime.spawn(async move {
+            match request_delete(&mut link, req).await {
+                Ok(result) => {
+                    if restore_active_link(&link_slot, link) {
+                        let event = if result.succeeded {
+                            BishopEvent::RoleDeleted {
+                                attempt_id,
+                                role_name,
+                            }
+                        } else {
+                            BishopEvent::RoleDeleteFailed {
+                                attempt_id,
+                                error_code: result.error_code,
+                            }
+                        };
+                        let _ = tx.send(event);
+                    }
+                }
+                Err(BishopRequestError::Decode(_)) => {
+                    if restore_active_link(&link_slot, link) {
+                        let _ = tx.send(BishopEvent::RoleDeleteFailed {
+                            attempt_id,
+                            error_code: 0,
+                        });
+                    }
+                }
+                Err(BishopRequestError::Transport(_)) => {
+                    if close_link_slot(&link_slot) {
+                        let _ = tx.send(BishopEvent::RoleDeleteFailed {
+                            attempt_id,
+                            error_code: 0,
+                        });
+                    }
+                }
+            }
+        });
+
+        self.active_task = Some(task);
+        Ok(attempt_id)
+    }
+
     /// Sends `C2S 0x23` (`BishopEnterGameRequest`) on the live authenticated Bishop stream.
     pub fn request_enter_game(&mut self, role_name: String) -> Result<u64, ProtocolError> {
         let req = BishopEnterGameRequest::new(&role_name)?;
@@ -412,6 +475,8 @@ impl BishopSession {
                 | BishopEvent::RoleList { attempt_id, .. }
                 | BishopEvent::RoleCreated { attempt_id, .. }
                 | BishopEvent::RoleCreateFailed { attempt_id, .. }
+                | BishopEvent::RoleDeleted { attempt_id, .. }
+                | BishopEvent::RoleDeleteFailed { attempt_id, .. }
                 | BishopEvent::EnterGameInfo { attempt_id, .. }
                 | BishopEvent::EnterGameFailed { attempt_id, .. } => *attempt_id,
             };
@@ -565,6 +630,37 @@ async fn request_create(
 
     BishopCreateRoleResult::decode(&frame).map_err(|err| {
         BishopRequestError::Decode(format!("invalid Bishop create role result: {err}"))
+    })
+}
+
+async fn request_delete(
+    link: &mut BishopLink,
+    req: BishopDeleteRoleRequest,
+) -> Result<BishopDeleteRoleResult, BishopRequestError> {
+    tokio::time::timeout(
+        BISHOP_RESPONSE_TIMEOUT,
+        link.writer
+            .write_packet(BytesMut::from(&req.encode_body()[..])),
+    )
+    .await
+    .map_err(|_| BishopRequestError::Transport("Bishop delete role send timed out".to_string()))?
+    .map_err(|err| {
+        BishopRequestError::Transport(format!("failed to send Bishop delete role: {err}"))
+    })?;
+
+    let frame = tokio::time::timeout(BISHOP_RESPONSE_TIMEOUT, link.reader.read_packet())
+        .await
+        .map_err(|_| {
+            BishopRequestError::Transport("Bishop delete role response timed out".to_string())
+        })?
+        .map_err(|err| {
+            BishopRequestError::Transport(format!(
+                "failed to read Bishop delete role result: {err}"
+            ))
+        })?;
+
+    BishopDeleteRoleResult::decode(&frame).map_err(|err| {
+        BishopRequestError::Decode(format!("invalid Bishop delete role result: {err}"))
     })
 }
 

@@ -240,6 +240,7 @@ pub struct RoleSelectScreen {
     scroll_offset: usize,
     body_type: usize,
     pending_enter: bool,
+    pending_delete: bool,
     status: String,
     pending_create: bool,
     create_status: String,
@@ -271,8 +272,15 @@ impl RoleSelectScreen {
         self.pending_create
     }
 
+    pub fn is_pending_delete(&self) -> bool {
+        self.pending_delete
+    }
+
     pub fn can_open_create(&self) -> bool {
-        self.roles.len() < MAX_CREATE_ROLES && !self.pending_enter && !self.pending_create
+        self.roles.len() < MAX_CREATE_ROLES
+            && !self.pending_enter
+            && !self.pending_create
+            && !self.pending_delete
     }
 
     pub fn body_type(&self) -> u8 {
@@ -309,7 +317,7 @@ impl RoleSelectScreen {
     }
 
     pub fn select_slot(&mut self, slot: usize) -> bool {
-        if self.pending_enter {
+        if self.pending_enter || self.pending_delete {
             return false;
         }
         let Some(role) = self.roles.get(self.scroll_offset + slot) else {
@@ -337,12 +345,60 @@ impl RoleSelectScreen {
         self.body_type = body_type.min(3);
     }
 
-    pub fn on_delete_requested(&mut self) {
-        self.status = "DELETE ROLE NOT SUPPORTED".into();
+    pub fn selected_deletable_role(&self) -> Option<String> {
+        if self.pending_enter || self.pending_create || self.pending_delete {
+            return None;
+        }
+        let selected = self.selected_name.as_deref()?;
+        self.roles
+            .iter()
+            .any(|role| role.name_str() == Some(selected))
+            .then(|| selected.to_string())
+    }
+
+    pub fn begin_delete(&mut self, role_name: &str) -> bool {
+        if self.pending_enter || self.pending_create || self.pending_delete {
+            return false;
+        }
+        if !self
+            .roles
+            .iter()
+            .any(|role| role.name_str() == Some(role_name))
+        {
+            return false;
+        }
+        self.pending_delete = true;
+        self.status = "DELETING ROLE...".into();
+        true
+    }
+
+    pub fn on_role_deleted(&mut self, role_name: &str) -> bool {
+        self.pending_delete = false;
+        self.status.clear();
+        let Some(pos) = self
+            .roles
+            .iter()
+            .position(|role| role.name_str() == Some(role_name))
+        else {
+            return false;
+        };
+        self.roles.remove(pos);
+        self.scroll_offset = 0;
+        self.selected_name = self
+            .roles
+            .first()
+            .and_then(|role| role.name_str())
+            .map(str::to_string);
+        true
+    }
+
+    pub fn on_delete_failed(&mut self, message: &str) {
+        self.pending_delete = false;
+        self.status = message.to_string();
     }
 
     pub fn select_at(&mut self, root_rect: RectI, pos: PointI) -> bool {
-        if self.pending_enter {
+        if self.pending_enter || self.pending_delete {
             return false;
         }
         for (role, rect) in self
@@ -362,7 +418,7 @@ impl RoleSelectScreen {
     }
 
     pub fn try_begin_enter(&mut self) -> Option<String> {
-        if self.pending_enter || self.roles.is_empty() {
+        if self.pending_enter || self.pending_delete || self.roles.is_empty() {
             return None;
         }
         let selected = self.selected_name.as_deref()?;
@@ -396,7 +452,11 @@ impl RoleSelectScreen {
     }
 
     pub fn try_begin_create(&mut self, name: &str) -> Result<String, String> {
-        if self.roles.len() >= MAX_CREATE_ROLES || self.pending_enter || self.pending_create {
+        if self.roles.len() >= MAX_CREATE_ROLES
+            || self.pending_enter
+            || self.pending_create
+            || self.pending_delete
+        {
             return Err(self.create_status.clone());
         }
         if let Err(err) = BishopCreateRoleRequest::with_params(name, [self.body_type(), 0, 0]) {
@@ -441,8 +501,10 @@ impl RoleSelectScreen {
                 }
             }
         }
-        let enter_disabled =
-            self.roles.is_empty() || self.selected_name.is_none() || self.pending_enter;
+        let enter_disabled = self.roles.is_empty()
+            || self.selected_name.is_none()
+            || self.pending_enter
+            || self.pending_delete;
         for name in ["EnterBtn", "Ok"] {
             if let Some(id) = screen.tree.find(name) {
                 if let Some(widget) = screen.tree.widget_mut(id) {
@@ -462,7 +524,8 @@ impl RoleSelectScreen {
                         WidgetFlags::DISABLED,
                         self.roles.len() >= MAX_CREATE_ROLES
                             || self.pending_enter
-                            || self.pending_create,
+                            || self.pending_create
+                            || self.pending_delete,
                     );
                 }
             }

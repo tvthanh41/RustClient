@@ -69,6 +69,14 @@ pub const BISHOP_CREATE_ROLE_RESULT_SIZE: usize = 39;
 /// `C2S` delete role.
 pub const BISHOP_OPCODE_DELETE_ROLE: u8 = 0x22;
 
+/// Fixed body size of `C2S 0x22` delete-role request (`0x81` bytes).
+/// See `docs/evidence/role-select-wire-and-3d-preview.md` Addendum §1.
+pub const BISHOP_DELETE_ROLE_BODY_SIZE: usize = 129;
+
+/// Fixed body size of `S2C 0x22` delete-role result (`0x27` bytes).
+/// See `docs/evidence/role-select-wire-and-3d-preview.md` Addendum §2.
+pub const BISHOP_DELETE_ROLE_RESULT_SIZE: usize = 39;
+
 /// `C2S` enter game / select role.
 pub const BISHOP_OPCODE_ENTER_GAME: u8 = 0x23;
 
@@ -400,6 +408,105 @@ impl BishopCreateRoleResult {
     /// `true` nếu server trả result = 1.
     pub const fn is_success(&self) -> bool {
         self.result == 1
+    }
+}
+
+/// `C2S 0x22` delete-role request body (129 bytes, uppercase MD5 password).
+/// See `docs/evidence/role-select-wire-and-3d-preview.md` Addendum §1.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BishopDeleteRoleRequest {
+    pub account: [u8; 32],
+    pub password_md5: [u8; 64],
+    pub role_name: [u8; 32],
+}
+
+impl BishopDeleteRoleRequest {
+    pub fn new(account: &str, password: &str, role_name: &str) -> Result<Self, ProtocolError> {
+        let account_bytes = account.as_bytes();
+        if account_bytes.is_empty() || account_bytes.len() > 31 || account_bytes.contains(&0) {
+            return Err(ProtocolError::InvalidField("delete role account"));
+        }
+        let role_bytes = role_name.as_bytes();
+        if role_bytes.is_empty() || role_bytes.len() > 31 || role_bytes.contains(&0) {
+            return Err(ProtocolError::InvalidField("delete role name"));
+        }
+        let mut account_buf = [0u8; 32];
+        account_buf[..account_bytes.len()].copy_from_slice(account_bytes);
+
+        let mut password_md5 = [0u8; 64];
+        if !password.is_empty() {
+            let digest = md5_upper_hex(password);
+            password_md5[..digest.len()].copy_from_slice(digest.as_bytes());
+        }
+
+        let mut role_buf = [0u8; 32];
+        role_buf[..role_bytes.len()].copy_from_slice(role_bytes);
+
+        Ok(Self {
+            account: account_buf,
+            password_md5,
+            role_name: role_buf,
+        })
+    }
+
+    pub fn encode_body(&self) -> [u8; BISHOP_DELETE_ROLE_BODY_SIZE] {
+        let mut body = [0u8; BISHOP_DELETE_ROLE_BODY_SIZE];
+        body[0x00] = BISHOP_OPCODE_DELETE_ROLE;
+        body[0x01..0x21].copy_from_slice(&self.account);
+        body[0x21..0x61].copy_from_slice(&self.password_md5);
+        body[0x61..0x81].copy_from_slice(&self.role_name);
+        body
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtocolError> {
+        if bytes.len() < BISHOP_DELETE_ROLE_BODY_SIZE {
+            return Err(ProtocolError::UnexpectedEof {
+                expected: BISHOP_DELETE_ROLE_BODY_SIZE,
+                actual: bytes.len(),
+            });
+        }
+        if bytes[0] != BISHOP_OPCODE_DELETE_ROLE {
+            return Err(ProtocolError::InvalidField("bishop delete role opcode"));
+        }
+        let mut account = [0u8; 32];
+        account.copy_from_slice(&bytes[0x01..0x21]);
+        let mut password_md5 = [0u8; 64];
+        password_md5.copy_from_slice(&bytes[0x21..0x61]);
+        let mut role_name = [0u8; 32];
+        role_name.copy_from_slice(&bytes[0x61..0x81]);
+        Ok(Self {
+            account,
+            password_md5,
+            role_name,
+        })
+    }
+}
+
+/// `S2C 0x22` delete-role result body (39 bytes).
+/// See `docs/evidence/role-select-wire-and-3d-preview.md` Addendum §2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BishopDeleteRoleResult {
+    pub succeeded: bool,
+    pub error_code: u8,
+}
+
+impl BishopDeleteRoleResult {
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtocolError> {
+        if bytes.len() < BISHOP_DELETE_ROLE_RESULT_SIZE {
+            return Err(ProtocolError::UnexpectedEof {
+                expected: BISHOP_DELETE_ROLE_RESULT_SIZE,
+                actual: bytes.len(),
+            });
+        }
+        if bytes[0] != BISHOP_OPCODE_DELETE_ROLE {
+            return Err(ProtocolError::InvalidField(
+                "bishop delete role result opcode",
+            ));
+        }
+        Ok(Self {
+            succeeded: bytes[0x25] != 0,
+            error_code: bytes[0x26],
+        })
     }
 }
 
@@ -928,5 +1035,69 @@ mod tests {
         assert_eq!(route_to_faction(31), 5);
         assert_eq!(route_to_faction(32), 8);
         assert_eq!(route_to_faction(33), 0);
+    }
+
+    #[test]
+    fn delete_role_request_encodes_129_byte_wire_layout_and_roundtrips() {
+        let req = BishopDeleteRoleRequest::new("tester", "secret123", "ThanhLong").unwrap();
+        let body = req.encode_body();
+        assert_eq!(body.len(), BISHOP_DELETE_ROLE_BODY_SIZE);
+        assert_eq!(body[0x00], BISHOP_OPCODE_DELETE_ROLE);
+        assert_eq!(&body[0x01..0x07], b"tester");
+        assert!(body[0x07..0x21].iter().all(|&b| b == 0));
+
+        let expected_md5 = md5_upper_hex("secret123");
+        assert_eq!(expected_md5.len(), 32);
+        assert_eq!(&body[0x21..0x41], expected_md5.as_bytes());
+        assert!(body[0x41..0x61].iter().all(|&b| b == 0));
+
+        assert_eq!(&body[0x61..0x6A], b"ThanhLong");
+        assert!(body[0x6A..0x81].iter().all(|&b| b == 0));
+
+        assert_eq!(BishopDeleteRoleRequest::decode(&body).unwrap(), req);
+
+        let empty_pw = BishopDeleteRoleRequest::new("tester", "", "ThanhLong").unwrap();
+        let empty_body = empty_pw.encode_body();
+        assert!(empty_body[0x21..0x61].iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn delete_role_request_rejects_invalid_fields() {
+        assert!(BishopDeleteRoleRequest::new("", "pw", "role").is_err());
+        assert!(BishopDeleteRoleRequest::new(&"a".repeat(32), "pw", "role").is_err());
+        assert!(BishopDeleteRoleRequest::new("acct", "pw", "").is_err());
+        assert!(BishopDeleteRoleRequest::new("acct", "pw", &"r".repeat(32)).is_err());
+    }
+
+    #[test]
+    fn delete_role_result_decodes_39_byte_body() {
+        let mut ok_body = [0u8; BISHOP_DELETE_ROLE_RESULT_SIZE];
+        ok_body[0] = BISHOP_OPCODE_DELETE_ROLE;
+        ok_body[0x25] = 1;
+        ok_body[0x26] = 0;
+        let ok = BishopDeleteRoleResult::decode(&ok_body).unwrap();
+        assert!(ok.succeeded);
+        assert_eq!(ok.error_code, 0);
+
+        let mut locked_body = [0u8; BISHOP_DELETE_ROLE_RESULT_SIZE];
+        locked_body[0] = BISHOP_OPCODE_DELETE_ROLE;
+        locked_body[0x25] = 0;
+        locked_body[0x26] = 2;
+        let locked = BishopDeleteRoleResult::decode(&locked_body).unwrap();
+        assert!(!locked.succeeded);
+        assert_eq!(locked.error_code, 2);
+
+        let mut bad_pw_body = [0u8; BISHOP_DELETE_ROLE_RESULT_SIZE];
+        bad_pw_body[0] = BISHOP_OPCODE_DELETE_ROLE;
+        bad_pw_body[0x25] = 0;
+        bad_pw_body[0x26] = 1;
+        let bad_pw = BishopDeleteRoleResult::decode(&bad_pw_body).unwrap();
+        assert!(!bad_pw.succeeded);
+        assert_eq!(bad_pw.error_code, 1);
+
+        assert!(BishopDeleteRoleResult::decode(&ok_body[..38]).is_err());
+        let mut wrong_op = ok_body;
+        wrong_op[0] = 0x21;
+        assert!(BishopDeleteRoleResult::decode(&wrong_op).is_err());
     }
 }
