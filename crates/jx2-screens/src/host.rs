@@ -4414,7 +4414,24 @@ impl ScreenHost {
                 }
 
                 if role_enter {
-                    if let Some(name) = login.role_select.try_begin_enter() {
+                    let selected_frozen = !login.role_select.is_pending_enter()
+                        && !login.role_select.is_pending_delete()
+                        && login
+                            .role_select
+                            .selected_role()
+                            .is_some_and(|role| role.is_frozen());
+                    if selected_frozen {
+                        let _ = login.role_select.try_begin_enter();
+                        let msg = login.connect_info.strings().get(41).to_string();
+                        if let Some(opened) = open_connect_info_error(
+                            &mut self.shell,
+                            login,
+                            msg,
+                            ConnectReturnTarget::RoleSelect,
+                        ) {
+                            result.opened = Some(opened);
+                        }
+                    } else if let Some(name) = login.role_select.try_begin_enter() {
                         match login.bishop.request_enter_game(name) {
                             Ok(_) => {
                                 if let Some(opened) = open_connect_info_progress(

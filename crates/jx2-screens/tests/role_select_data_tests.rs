@@ -1,4 +1,5 @@
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -9,18 +10,25 @@ use jx2_protocol::{
     route_name, route_to_faction, BishopLoginRequest, BishopRoleEntry, BishopRoleList,
     BISHOP_CREATE_ROLE_RESULT_SIZE, BISHOP_LOGIN_BODY_LENGTH, BISHOP_LOGIN_PACKET_SIZE,
     BISHOP_LOGIN_SUCCESS, BISHOP_OPCODE_CREATE_ROLE, BISHOP_OPCODE_CREATE_ROLE_RESULT,
-    BISHOP_OPCODE_LOGIN, BISHOP_OPCODE_ROLE_LIST, BISHOP_ROLE_ENTRY_SIZE, BISHOP_ROLE_FLAG_FROZEN,
-    BISHOP_ROLE_FLAG_PENDING_DELETE, BISHOP_ROLE_LIST_HEADER_SIZE, BISHOP_ROLE_NAME_SIZE,
-    ROUTE_NAMES_VI,
+    BISHOP_OPCODE_ENTER_GAME, BISHOP_OPCODE_LOGIN, BISHOP_OPCODE_ROLE_LIST, BISHOP_ROLE_ENTRY_SIZE,
+    BISHOP_ROLE_FLAG_FROZEN, BISHOP_ROLE_FLAG_PENDING_DELETE, BISHOP_ROLE_LIST_HEADER_SIZE,
+    BISHOP_ROLE_NAME_SIZE, ROUTE_NAMES_VI,
 };
-use jx2_screens::bishop_session::{BishopEvent, BishopSession};
+use jx2_screens::bishop_session::{BishopEvent, BishopSession, RealmEntry};
+use jx2_screens::connect_info::{InfoStringTable, LEGACY_CONNECT_INFO_HASH};
+use jx2_screens::host::{open_legacy_sprite_source, startup_fonts, ScreenHost};
+use jx2_screens::login::{LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH};
 use jx2_screens::role_select::{format_role_timestamp, RoleSelectScreen, LEGACY_ROLE_SELECT_HASH};
+use jx2_ui::render::FontMetrics;
 use jx2_ui::tree::WidgetFlags;
 use jx2_ui::widgets::MemoryClipboard;
-use jx2_ui::{parse_layout, DawnUiShell, LayoutLoader};
+use jx2_ui::{parse_layout, DawnUiShell, LayoutLoader, ShellResult};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::{Builder, Runtime};
+use winit::dpi::PhysicalPosition;
+use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+use winit::keyboard::{KeyCode as WinitKeyCode, PhysicalKey};
 
 const SEL_PLAYER_TEST_INI: &[u8] = b"\
 [SelRole]\n\
@@ -664,4 +672,373 @@ fn create_role_wire_packet_carries_selected_body_type() {
         }
         assert!(created, "timed out waiting for RoleCreated for {name}");
     }
+}
+
+#[test]
+fn frozen_role_cannot_begin_enter_while_normal_role_can() {
+    let body = encode_role_list(&[
+        RoleFixture {
+            name: "FrozenHero",
+            body_type: 0,
+            level: 60,
+            route: 14,
+            flags: BISHOP_ROLE_FLAG_FROZEN,
+            head_res: 0,
+            body_res: 0,
+            leg_res: 0,
+            coat_head: 0,
+            coat_body: 0,
+            coat_leg: 0,
+            weapon_res: 0,
+            last_login_time: 0,
+        },
+        RoleFixture {
+            name: "NormalHero",
+            body_type: 1,
+            level: 50,
+            route: 2,
+            flags: 0,
+            head_res: 0,
+            body_res: 0,
+            leg_res: 0,
+            coat_head: 0,
+            coat_body: 0,
+            coat_leg: 0,
+            weapon_res: 0,
+            last_login_time: 0,
+        },
+    ]);
+    let roles = BishopRoleList::decode(&body).unwrap().roles;
+
+    let mut role_select = RoleSelectScreen::new();
+    role_select.set_roles(roles);
+    assert_eq!(role_select.selected_name(), Some("FrozenHero"));
+    assert_eq!(role_select.try_begin_enter(), None);
+    assert!(!role_select.is_pending_enter());
+    assert_eq!(role_select.status(), "ROLE IS FROZEN");
+
+    assert!(role_select.select_slot(1));
+    assert_eq!(role_select.selected_name(), Some("NormalHero"));
+    assert_eq!(
+        role_select.try_begin_enter(),
+        Some("NormalHero".to_string())
+    );
+    assert!(role_select.is_pending_enter());
+
+    assert_eq!(
+        InfoStringTable::default().get(41),
+        "Nhân vật này hiện đang bị đóng băng!"
+    );
+}
+
+const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
+
+fn legacy_data_dir() -> Option<PathBuf> {
+    let dir = Path::new(REAL_CLIENT_DIR).join("data");
+    dir.is_dir().then_some(dir)
+}
+
+fn host_has_screen(host: &ScreenHost, hash: u32) -> bool {
+    host.shell().screens().iter().any(|s| s.hash == hash)
+}
+
+fn host_is_root_hidden(host: &ScreenHost, hash: u32) -> bool {
+    let screen = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == hash)
+        .unwrap_or_else(|| panic!("screen {hash:#x} not open"));
+    screen
+        .tree
+        .widget(screen.root)
+        .expect("root widget")
+        .flags
+        .contains(WidgetFlags::HIDDEN)
+}
+
+fn host_is_widget_hidden(host: &ScreenHost, hash: u32, widget_name: &str) -> bool {
+    let screen = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == hash)
+        .unwrap_or_else(|| panic!("screen {hash:#x} not open"));
+    let id = screen
+        .tree
+        .find(widget_name)
+        .unwrap_or_else(|| panic!("widget {widget_name} missing on {hash:#x}"));
+    screen
+        .tree
+        .widget(id)
+        .expect("widget node")
+        .flags
+        .contains(WidgetFlags::HIDDEN)
+}
+
+fn host_click_widget(
+    host: &mut ScreenHost,
+    screen_hash: u32,
+    widget_name: &str,
+    now_ms: &mut u32,
+    metrics: &FontMetrics<'_>,
+) -> ShellResult {
+    let rect = {
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == screen_hash)
+            .unwrap_or_else(|| panic!("screen {screen_hash:#x} not open"));
+        let id = screen
+            .tree
+            .find(widget_name)
+            .unwrap_or_else(|| panic!("widget {widget_name} missing on {screen_hash:#x}"));
+        screen
+            .tree
+            .widget(id)
+            .unwrap_or_else(|| panic!("widget {widget_name} node missing"))
+            .absolute
+    };
+    *now_ms = now_ms.saturating_add(16);
+    let device_id = DeviceId::dummy();
+    let x = rect.x as f64 + (rect.width.max(2) as f64) * 0.5;
+    let y = rect.y as f64 + (rect.height.max(2) as f64) * 0.5;
+    let _ = host.handle_window_event(
+        &WindowEvent::CursorMoved {
+            device_id,
+            position: PhysicalPosition::new(x, y),
+        },
+        *now_ms,
+        metrics,
+    );
+    let _ = host.handle_window_event(
+        &WindowEvent::MouseInput {
+            device_id,
+            state: ElementState::Pressed,
+            button: MouseButton::Left,
+        },
+        *now_ms,
+        metrics,
+    );
+    host.handle_window_event(
+        &WindowEvent::MouseInput {
+            device_id,
+            state: ElementState::Released,
+            button: MouseButton::Left,
+        },
+        *now_ms,
+        metrics,
+    )
+}
+
+fn host_type_ascii(host: &mut ScreenHost, text: &str, now_ms: &mut u32, metrics: &FontMetrics<'_>) {
+    for ch in text.chars() {
+        *now_ms = now_ms.saturating_add(16);
+        let mut buf = [0u8; 4];
+        let s = ch.encode_utf8(&mut buf);
+        let key = match ch {
+            'a' => PhysicalKey::Code(WinitKeyCode::KeyA),
+            'c' => PhysicalKey::Code(WinitKeyCode::KeyC),
+            'e' => PhysicalKey::Code(WinitKeyCode::KeyE),
+            'p' => PhysicalKey::Code(WinitKeyCode::KeyP),
+            'r' => PhysicalKey::Code(WinitKeyCode::KeyR),
+            's' => PhysicalKey::Code(WinitKeyCode::KeyS),
+            't' => PhysicalKey::Code(WinitKeyCode::KeyT),
+            '1' => PhysicalKey::Code(WinitKeyCode::Digit1),
+            '2' => PhysicalKey::Code(WinitKeyCode::Digit2),
+            '3' => PhysicalKey::Code(WinitKeyCode::Digit3),
+            _ => PhysicalKey::Unidentified(winit::keyboard::NativeKeyCode::Unidentified),
+        };
+        let _ = host.handle_keyboard_input(
+            key,
+            ElementState::Pressed,
+            false,
+            Some(s),
+            *now_ms,
+            metrics,
+        );
+        let _ =
+            host.handle_keyboard_input(key, ElementState::Released, false, None, *now_ms, metrics);
+    }
+}
+
+fn spawn_frozen_role_bishop(rt: &Runtime) -> (SocketAddr, mpsc::Receiver<Vec<u8>>) {
+    let (enter_tx, enter_rx) = mpsc::channel::<Vec<u8>>();
+    let listener = rt
+        .block_on(TcpListener::bind("127.0.0.1:0"))
+        .expect("bind listener");
+    let addr = listener.local_addr().expect("listener addr");
+    rt.spawn(async move {
+        let Ok((mut stream, _)) = listener.accept().await else {
+            return;
+        };
+        let handshake = build_account_begin(0x1122_3344, 0x5566_7788);
+        let hs_frame = encode_frame(FramerMode::Standard, None, &handshake).unwrap();
+        if stream.write_all(&hs_frame).await.is_err() {
+            return;
+        }
+        let _ = stream.flush().await;
+
+        let mut framer = PacketFramer::new(FramerMode::WithIdentify4);
+        let Some(login_payload) = read_next_c2s_frame(&mut stream, &mut framer).await else {
+            return;
+        };
+        let _ = BishopLoginRequest::decode(&login_payload).expect("valid login");
+
+        let verify = build_verify_result(BISHOP_LOGIN_SUCCESS, "tester");
+        let _ = stream
+            .write_all(&encode_frame(FramerMode::Standard4, None, &verify).unwrap())
+            .await;
+
+        let roles_body = encode_role_list(&[RoleFixture {
+            name: "FrozenHero",
+            body_type: 0,
+            level: 60,
+            route: 14,
+            flags: BISHOP_ROLE_FLAG_FROZEN,
+            head_res: 0,
+            body_res: 0,
+            leg_res: 0,
+            coat_head: 0,
+            coat_body: 0,
+            coat_leg: 0,
+            weapon_res: 0,
+            last_login_time: 0,
+        }]);
+        let _ = stream
+            .write_all(&encode_frame(FramerMode::Standard4, None, &roles_body).unwrap())
+            .await;
+        let _ = stream.flush().await;
+
+        while let Some(payload) = read_next_c2s_frame(&mut stream, &mut framer).await {
+            if payload.first().copied() == Some(BISHOP_OPCODE_ENTER_GAME) {
+                let _ = enter_tx.send(payload);
+            }
+        }
+    });
+    (addr, enter_rx)
+}
+
+#[test]
+fn frozen_role_enter_opens_connect_info_41_and_sends_zero_c2s_0x23() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("skipping: legacy client data dir not found at {REAL_CLIENT_DIR}");
+        return;
+    };
+    let source = open_legacy_sprite_source(&data_dir)
+        .expect("open_legacy_sprite_source")
+        .expect("legacy PAKs present");
+    let expected_info_41 = InfoStringTable::from_archives(source.borrow().archives())
+        .get(41)
+        .to_string();
+    assert!(
+        !expected_info_41.is_empty() && expected_info_41 != "...",
+        "InfoString[41] must resolve to a real message, got {expected_info_41:?}"
+    );
+
+    let fonts = startup_fonts().expect("startup_fonts");
+    let metrics = FontMetrics::new(&fonts);
+
+    let rt = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let (bishop_addr, enter_rx) = spawn_frozen_role_bishop(&rt);
+    let realms = vec![RealmEntry {
+        id: "r1".to_string(),
+        name: "TestRealm 1".to_string(),
+        addr: bishop_addr,
+    }];
+
+    let mut host = ScreenHost::with_login_and_paks((800, 600), realms, None, source)
+        .expect("with_login_and_paks");
+    let mut now_ms = 100u32;
+
+    host_click_widget(
+        &mut host,
+        LEGACY_REALM_SELECT_HASH,
+        "Login",
+        &mut now_ms,
+        &metrics,
+    );
+    host_click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Account",
+        &mut now_ms,
+        &metrics,
+    );
+    host_type_ascii(&mut host, "tester", &mut now_ms, &metrics);
+    host_click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Password",
+        &mut now_ms,
+        &metrics,
+    );
+    host_type_ascii(&mut host, "pass123", &mut now_ms, &metrics);
+    host_click_widget(&mut host, LEGACY_LOGIN_HASH, "Login", &mut now_ms, &metrics);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !host_has_screen(&host, LEGACY_ROLE_SELECT_HASH) {
+        now_ms = now_ms.saturating_add(16);
+        host.tick(now_ms);
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for KUiSelPlayer"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let enter_res = host_click_widget(
+        &mut host,
+        LEGACY_ROLE_SELECT_HASH,
+        "Ok",
+        &mut now_ms,
+        &metrics,
+    );
+    assert_eq!(enter_res.opened, Some(LEGACY_CONNECT_INFO_HASH));
+    assert!(host_has_screen(&host, LEGACY_CONNECT_INFO_HASH));
+    assert!(host_is_root_hidden(&host, LEGACY_ROLE_SELECT_HASH));
+    assert!(!host_is_widget_hidden(
+        &host,
+        LEGACY_CONNECT_INFO_HASH,
+        "ConfirmBtn"
+    ));
+    assert!(host_is_widget_hidden(
+        &host,
+        LEGACY_CONNECT_INFO_HASH,
+        "CancelBtn"
+    ));
+
+    let texts: Vec<String> = host
+        .draw_list(now_ms, &metrics)
+        .texts()
+        .map(|cmd| cmd.text.to_string())
+        .collect();
+    assert!(
+        texts.iter().any(|t| t == &expected_info_41),
+        "expected InfoString[41] ({expected_info_41:?}) in draw_list texts: {texts:?}"
+    );
+
+    assert!(
+        enter_rx.recv_timeout(Duration::from_millis(150)).is_err(),
+        "frozen role must not emit any C2S 0x23 frame"
+    );
+
+    let confirm_res = host_click_widget(
+        &mut host,
+        LEGACY_CONNECT_INFO_HASH,
+        "ConfirmBtn",
+        &mut now_ms,
+        &metrics,
+    );
+    assert_eq!(confirm_res.closed, Some(LEGACY_CONNECT_INFO_HASH));
+    assert!(!host_has_screen(&host, LEGACY_CONNECT_INFO_HASH));
+    assert!(host_has_screen(&host, LEGACY_ROLE_SELECT_HASH));
+    assert!(!host_is_root_hidden(&host, LEGACY_ROLE_SELECT_HASH));
+
+    host.disconnect_active_sessions();
 }

@@ -422,12 +422,16 @@ impl RoleSelectScreen {
             return None;
         }
         let selected = self.selected_name.as_deref()?;
-        if !self
+        let Some(role) = self
             .roles
             .iter()
-            .any(|role| role.name_str() == Some(selected))
-        {
+            .find(|role| role.name_str() == Some(selected))
+        else {
             self.selected_name = None;
+            return None;
+        };
+        if role.is_frozen() {
+            self.status = "ROLE IS FROZEN".into();
             return None;
         }
         let name = selected.to_string();

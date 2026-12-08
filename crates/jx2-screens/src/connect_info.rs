@@ -51,6 +51,7 @@ const FALLBACK_INFO_STRINGS: &[(u32, &str)] = &[
     (20, "Mật mã không đúng!"),
     (30, "Tài khoản đã bị khóa!"),
     (31, "Không thể xóa nhân vật này!"),
+    (41, "Nhân vật này hiện đang bị đóng băng!"),
     (42, "Đăng nhập thất bại, xin liên hệ nhà phân phối!"),
 ];
 
