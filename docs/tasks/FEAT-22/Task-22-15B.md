@@ -1,6 +1,6 @@
 # TASK-22-15B: Bind `RenderFrame::local_statuses` buff/debuff icons and timers on `KUiRoleStatus`
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Severity:** `HIGH`
 - **Complexity:** `[Complexity: Medium]`
 - **Origin:** Planned (FEAT-22, Live Audit Track 4 `T4-04`)
@@ -45,11 +45,11 @@ Expect: all tests pass, 0 failed.
 - `ScreenLayer::Hud` (owned by `TASK-22-19`)
 
 ## Done when
-- [ ] Active `local_statuses` render up to 20 icons (`0..=153` -> `StatusPic{id}`, `154..=163` -> `CustomStatePic`) and `z_unpacked.exe`-exact timer strings at `slot_pos + StatusPicOffset`
-- [ ] Buff icon & timer tests pass in `role_status_hud_tests` (production caller: `ScreenHost::draw_list` -> `draw_legacy_role_status_overlay`)
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --lib --test role_status_hud_tests --test pak_skin_atlas_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test role_status_hud_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
-- [ ] No field/state is written but never read
+- [x] Active `local_statuses` render up to 20 icons (`0..=153` -> `StatusPic{id}`, `154..=163` -> `CustomStatePic`) and `z_unpacked.exe`-exact timer strings at `slot_pos + StatusPicOffset`
+- [x] Buff icon & timer tests pass in `role_status_hud_tests` (production caller: `ScreenHost::draw_list` -> `draw_legacy_role_status_overlay`)
+- [x] Scoped tests pass: `cargo test -p jx2-screens --lib --test role_status_hud_tests --test pak_skin_atlas_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test role_status_hud_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
+- [x] No field/state is written but never read
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-08: Completed and approved (bound RenderFrame::local_statuses up to 20 buff/debuff icons and z_unpacked.exe-exact timers on KUiRoleStatus; 48 scoped tests + clippy + fmt green).

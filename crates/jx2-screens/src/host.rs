@@ -132,7 +132,7 @@ pub use quest_log::{
     LEGACY_F11_QUEST_FRAME_HASH, LEGACY_F11_QUEST_PAGE_HASH, LEGACY_TASK_CANCEL_HASH,
 };
 pub use role_status_hud::{
-    bind_legacy_role_status_widgets, draw_legacy_role_status_overlay,
+    bind_legacy_role_status_widgets, draw_legacy_role_status_overlay, format_status_remaining_time,
     prepare_legacy_role_status_layout, sync_role_status_hud, LEGACY_ROLE_STATUS_HASH,
 };
 pub use shop::{
@@ -9333,10 +9333,18 @@ impl ScreenHost {
                             );
                         }
                     } else if screen.hash == role_status_hud::LEGACY_ROLE_STATUS_HASH {
+                        let local_statuses = world
+                            .last_render_frame
+                            .as_ref()
+                            .map(|frame| frame.local_statuses.as_slice())
+                            .unwrap_or(&[]);
                         role_status_hud::draw_legacy_role_status_overlay(
                             screen,
                             &world.session,
+                            local_statuses,
                             part,
+                            viewport,
+                            |hash| sprite_exists_in_pak(self.pak_source.as_ref(), hash),
                         );
                     } else if party::is_party_panel_hash(screen.hash) {
                         if let Some(party_view) = party_view.as_ref() {

@@ -17,11 +17,15 @@ use jx2_protocol::bishop::{
     BISHOP_ROLE_LIST_HEADER_SIZE, BISHOP_ROLE_NAME_SIZE,
 };
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
-use jx2_protocol::{ProtocolDispatcher, S2cNpcTagValueSync, S2cSyncWorld, ServerPacket};
+use jx2_protocol::{
+    CombatStatusPayload, ProtocolDispatcher, S2cCombatStatus, S2cNpcTagValueSync, S2cSyncWorld,
+    ServerPacket,
+};
 use jx2_screens::bishop_session::RealmEntry;
 use jx2_screens::host::{
-    bind_legacy_role_status_widgets, open_legacy_sprite_source, prepare_legacy_role_status_layout,
-    world_item_layouts, ScreenHost, WorldBootstrap, LEGACY_ROLE_STATUS_HASH,
+    bind_legacy_role_status_widgets, format_status_remaining_time, open_legacy_sprite_source,
+    prepare_legacy_role_status_layout, world_item_layouts, ScreenHost, WorldBootstrap,
+    LEGACY_ROLE_STATUS_HASH,
 };
 use jx2_screens::login::{LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH};
 use jx2_screens::role_select::LEGACY_ROLE_SELECT_HASH;
@@ -228,6 +232,15 @@ Top=50\r\n\
 Width=24\r\n\
 Height=24\r\n\
 Image=\\spr\\ui\\buff0.spr\r\n\
+\r\n\
+[StatusPic1]\r\n\
+._WndType=WndImage\r\n\
+._Parent=Main\r\n\
+Left=36\r\n\
+Top=50\r\n\
+Width=20\r\n\
+Height=20\r\n\
+Image=\\spr\\ui\\buff1.spr\r\n\
 \r\n\
 [StatusPic209]\r\n\
 ._WndType=WndImage\r\n\
@@ -1058,4 +1071,184 @@ fn real_client_world_entry_opens_normalizes_and_renders_role_status_hud() {
             "missing sprite key in atlas: {key:?}"
         );
     }
+}
+
+#[test]
+fn format_status_remaining_time_matches_legacy_rules() {
+    assert_eq!(format_status_remaining_time(-1), "N/A");
+    assert_eq!(format_status_remaining_time(7200), " 2h");
+    assert_eq!(format_status_remaining_time(900), " 15m");
+    assert_eq!(format_status_remaining_time(195), "3:15");
+    assert_eq!(format_status_remaining_time(5), "0:05");
+    assert_eq!(format_status_remaining_time(600), "10:00");
+    assert_eq!(format_status_remaining_time(0), "0:00");
+}
+
+#[test]
+fn role_status_local_statuses_render_icons_and_timers() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping world simulation test: data dir not found");
+        return;
+    };
+    let mut doc = parse_layout(SYNTHETIC_ROLE_STATUS_INI, LEGACY_ROLE_STATUS_HASH);
+    prepare_legacy_role_status_layout(&mut doc);
+
+    let mut docs = world_item_layouts();
+    docs.push(doc);
+
+    let vfs = world_vfs_from_data_dir(&data_dir);
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation");
+    let session = GameSession::new(sim);
+
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(docs),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(shell.open_full(LEGACY_ROLE_STATUS_HASH, false, false));
+    {
+        let screen = shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == LEGACY_ROLE_STATUS_HASH)
+            .expect("open role status");
+        bind_legacy_role_status_widgets(screen);
+    }
+
+    let mut host = ScreenHost::new(VIEWPORT, shell);
+    host.attach_world_items(session, &vfs, None)
+        .expect("attach world items");
+
+    feed_vitals(
+        &mut host,
+        TestVitals {
+            level: 50,
+            exp: 1000,
+            hp: (1000, 1000),
+            mp: (400, 400),
+            sta: (100, 100),
+        },
+    );
+    host.tick(100);
+
+    let (root_abs, slot0_local, slot1_local, slot0_id, slot1_id, timer_id) = {
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_ROLE_STATUS_HASH)
+            .unwrap();
+        let root_abs = screen.tree.widget(screen.root).unwrap().absolute;
+        let slot0_id = screen.tree.find("StatusPic0").unwrap();
+        let slot1_id = screen.tree.find("StatusPic1").unwrap();
+        let timer_id = screen.tree.find("txtStatusLeftTime").unwrap();
+        (
+            root_abs,
+            screen.tree.widget(slot0_id).unwrap().local,
+            screen.tree.widget(slot1_id).unwrap().local,
+            slot0_id,
+            slot1_id,
+            timer_id,
+        )
+    };
+
+    let buff0_key = SpriteKey::from_path(r"\spr\ui\buff0.spr", 0);
+    let custom0_key = SpriteKey::from_path(r"\spr\ui\custom0.spr", 0);
+    let metrics = FixedMetrics { per_char: 7 };
+
+    // Empty local_statuses emits 0 buff quads and 0 timer texts.
+    let empty_draw = host.draw_list(100, &metrics);
+    assert!(
+        !empty_draw.quads().any(|q| q.widget == slot0_id
+            || q.widget == slot1_id
+            || q.key == buff0_key
+            || q.key == custom0_key),
+        "empty local_statuses must emit 0 buff quads"
+    );
+    assert!(
+        !empty_draw
+            .items
+            .iter()
+            .any(|item| matches!(item, DrawItem::Text(t) if t.widget == timer_id)),
+        "empty local_statuses must emit 0 buff timer texts"
+    );
+
+    // Feed status_id = 0 (195s -> "3:15") and status_id = 154 (permanent -> "N/A").
+    feed_s2c(
+        &mut host,
+        &ServerPacket::CombatStatus(S2cCombatStatus {
+            status_id: 0,
+            active: true,
+            duration_ticks: 195 * 18,
+            payload: CombatStatusPayload::None,
+        }),
+    );
+    feed_s2c(
+        &mut host,
+        &ServerPacket::CombatStatus(S2cCombatStatus {
+            status_id: 154,
+            active: true,
+            duration_ticks: -1,
+            payload: CombatStatusPayload::None,
+        }),
+    );
+    host.tick(100);
+
+    let draw = host.draw_list(100, &metrics);
+    let expected_icon0 = RectI::new(
+        root_abs.x + slot0_local.x + 290,
+        root_abs.y + slot0_local.y - 48,
+        slot0_local.width,
+        slot0_local.height,
+    );
+    let expected_icon1 = RectI::new(
+        root_abs.x + slot1_local.x + 290,
+        root_abs.y + slot1_local.y - 48,
+        slot1_local.width,
+        slot1_local.height,
+    );
+
+    let q0 = draw
+        .quads()
+        .find(|q| q.key == buff0_key)
+        .expect("status_id=0 buff icon quad");
+    assert_eq!(q0.widget, slot0_id);
+    assert_eq!(q0.dst, expected_icon0);
+
+    let q1 = draw
+        .quads()
+        .find(|q| q.key == custom0_key)
+        .expect("status_id=154 custom buff icon quad");
+    assert_eq!(q1.widget, slot1_id);
+    assert_eq!(q1.dst, expected_icon1);
+
+    let timer_cmds: Vec<_> = draw
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            DrawItem::Text(t) if t.widget == timer_id => Some(t),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(timer_cmds.len(), 2, "expected 2 buff timer labels");
+
+    assert_eq!(timer_cmds[0].text.as_ref(), "3:15");
+    assert_eq!(timer_cmds[0].rect.x, expected_icon0.x - 1);
+    assert_eq!(
+        timer_cmds[0].rect.y,
+        expected_icon0.y + expected_icon0.height + 8
+    );
+    assert_eq!(timer_cmds[0].font, 12);
+    assert_eq!(timer_cmds[0].color, [255, 255, 255]);
+    assert_eq!(timer_cmds[0].border, Some([9, 9, 9]));
+
+    assert_eq!(timer_cmds[1].text.as_ref(), "N/A");
+    assert_eq!(timer_cmds[1].rect.x, expected_icon1.x - 1);
+    assert_eq!(
+        timer_cmds[1].rect.y,
+        expected_icon1.y + expected_icon1.height + 8
+    );
+    assert_eq!(timer_cmds[1].font, 12);
+    assert_eq!(timer_cmds[1].color, [255, 255, 255]);
+    assert_eq!(timer_cmds[1].border, Some([9, 9, 9]));
 }

@@ -4,9 +4,10 @@ use std::sync::Arc;
 use crate::minimap::{hide_widget, splice_draw_list};
 use jx2_app::GameSession;
 use jx2_ui::{
-    DrawItem, DrawList, LayoutDoc, OpenScreen, RawValue, RectI, SpriteKey, UiQuad, WidgetFlags,
-    WidgetId, WndClass,
+    DrawItem, DrawList, LayoutDoc, OpenScreen, RawValue, RectI, SpriteKey, UiQuad, UiTextCmd,
+    WidgetFlags, WidgetId, WndClass,
 };
+use jx2_world::LocalStatusDescriptor;
 
 pub const LEGACY_ROLE_STATUS_HASH: u32 = 0x9621_1aae;
 
@@ -25,6 +26,30 @@ const HIDDEN_SECTIONS: [&str; 9] = [
 ];
 
 const VITAL_TEXT_WIDGETS: [&str; 4] = ["LifeTxt", "ManaTxt", "StaminaTxt", "ExpTxt"];
+const MAX_STATUS_SLOTS: usize = 20;
+const MAX_DIRECT_STATUS_ID: u16 = 153;
+const CUSTOM_STATUS_ID_MIN: u16 = 154;
+const CUSTOM_STATUS_ID_MAX: u16 = 163;
+const MAX_CUSTOM_STATE_IMAGES: usize = 8;
+const DEFAULT_STATUS_OFFSET: (i32, i32) = (290, -48);
+const DEFAULT_STATUS_ICON_SIZE: i32 = 20;
+
+// See docs/evidence/minimap-radar-and-world-hud-assembly.md Addendum §3.
+#[must_use]
+pub fn format_status_remaining_time(sec: i32) -> String {
+    if sec < 0 {
+        return "N/A".to_owned();
+    }
+    let hours = sec / 3600;
+    if hours > 0 {
+        return format!(" {hours}h");
+    }
+    let mins = (sec % 3600) / 60;
+    if mins > 10 {
+        return format!(" {mins}m");
+    }
+    format!("{mins}:{:02}", sec % 60)
+}
 
 // See docs/evidence/minimap-radar-and-world-hud-assembly.md Addendum §3.
 pub fn prepare_legacy_role_status_layout(doc: &mut LayoutDoc) {
@@ -241,21 +266,81 @@ fn bar_mask_splice_index(screen: &OpenScreen, part: &DrawList) -> usize {
     }
 }
 
+fn status_pic_offset(screen: &OpenScreen) -> (i32, i32) {
+    let Some(id) = screen.tree.find("StatusPicOffset") else {
+        return DEFAULT_STATUS_OFFSET;
+    };
+    let Some(widget) = screen.tree.widget(id) else {
+        return DEFAULT_STATUS_OFFSET;
+    };
+    (
+        widget.props.get_i32("X").unwrap_or(DEFAULT_STATUS_OFFSET.0),
+        widget.props.get_i32("Y").unwrap_or(DEFAULT_STATUS_OFFSET.1),
+    )
+}
+
+fn status_slot_rect(screen: &OpenScreen, slot_index: usize) -> Option<(WidgetId, RectI)> {
+    let name = format!("StatusPic{slot_index}");
+    let id = screen.tree.find(&name)?;
+    let widget = screen.tree.widget(id)?;
+    let width = if widget.local.width > 0 {
+        widget.local.width
+    } else {
+        DEFAULT_STATUS_ICON_SIZE
+    };
+    let height = if widget.local.height > 0 {
+        widget.local.height
+    } else {
+        DEFAULT_STATUS_ICON_SIZE
+    };
+    Some((
+        id,
+        RectI::new(widget.local.x, widget.local.y, width, height),
+    ))
+}
+
+fn resolve_status_sprite_key(screen: &OpenScreen, status_id: u16) -> Option<SpriteKey> {
+    if status_id <= MAX_DIRECT_STATUS_ID {
+        let name = format!("StatusPic{status_id}");
+        let id = screen.tree.find(&name)?;
+        let path = screen.tree.widget(id)?.props.get_bytes("Image")?;
+        return (!path.is_empty()).then(|| SpriteKey::from_path_bytes(path, 0));
+    }
+    if (CUSTOM_STATUS_ID_MIN..=CUSTOM_STATUS_ID_MAX).contains(&status_id) {
+        let id = screen.tree.find("CustomStatePic")?;
+        let widget = screen.tree.widget(id)?;
+        let mut images = Vec::with_capacity(MAX_CUSTOM_STATE_IMAGES);
+        for idx in 0..MAX_CUSTOM_STATE_IMAGES {
+            let key = format!("Image_{idx}");
+            if let Some(path) = widget.props.get_bytes(&key).filter(|p| !p.is_empty()) {
+                images.push(path);
+            }
+        }
+        let custom_idx = usize::from(status_id - CUSTOM_STATUS_ID_MIN);
+        let path = images.get(custom_idx).or_else(|| images.first()).copied()?;
+        return Some(SpriteKey::from_path_bytes(path, 0));
+    }
+    None
+}
+
 pub fn draw_legacy_role_status_overlay(
     screen: &OpenScreen,
     session: &GameSession,
+    local_statuses: &[LocalStatusDescriptor],
     part: &mut DrawList,
+    viewport: (i32, i32),
+    mut sprite_exists: impl FnMut(u32) -> bool,
 ) {
     if screen.hash != LEGACY_ROLE_STATUS_HASH {
         return;
     }
-    if screen
-        .tree
-        .widget(screen.root)
-        .is_some_and(|w| w.flags.contains(WidgetFlags::HIDDEN))
-    {
+    let Some(root) = screen.tree.widget(screen.root) else {
+        return;
+    };
+    if root.flags.contains(WidgetFlags::HIDDEN) {
         return;
     }
+    let root_origin = (root.absolute.x, root.absolute.y);
 
     let vitals = session.local_vitals().unwrap_or_default();
     let bars = [
@@ -321,5 +406,80 @@ pub fn draw_legacy_role_status_overlay(
     if !overlay.is_empty() {
         let splice_idx = bar_mask_splice_index(screen, part);
         splice_draw_list(part, splice_idx, overlay);
+    }
+
+    if local_statuses.is_empty() {
+        return;
+    }
+
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let offset = status_pic_offset(screen);
+    let timer_widget = screen.tree.find("txtStatusLeftTime").unwrap_or(screen.root);
+
+    for (slot_idx, status) in local_statuses.iter().take(MAX_STATUS_SLOTS).enumerate() {
+        let Some(sprite_key) = resolve_status_sprite_key(screen, status.status_id) else {
+            continue;
+        };
+        let Some((slot_widget, slot_rect)) = status_slot_rect(screen, slot_idx) else {
+            continue;
+        };
+        let icon_rect = RectI::new(
+            root_origin
+                .0
+                .saturating_add(slot_rect.x)
+                .saturating_add(offset.0),
+            root_origin
+                .1
+                .saturating_add(slot_rect.y)
+                .saturating_add(offset.1),
+            slot_rect.width,
+            slot_rect.height,
+        );
+        let icon_scissor = icon_rect.intersect(&viewport_rect);
+        if !icon_scissor.is_empty() && sprite_exists(sprite_key.hash) {
+            part.items.push(DrawItem::Quad(UiQuad {
+                widget: slot_widget,
+                key: sprite_key,
+                dst: icon_rect,
+                tint: [255, 255, 255, 255],
+                scissor: icon_scissor,
+                stretch: true,
+                src: None,
+            }));
+            part.stats.quads += 1;
+        }
+
+        let timer_rect = RectI::new(
+            icon_rect.x.saturating_sub(1),
+            icon_rect
+                .y
+                .saturating_add(icon_rect.height)
+                .saturating_add(8),
+            icon_rect.width.saturating_add(2).max(22),
+            14,
+        );
+        let timer_scissor = RectI::new(
+            timer_rect.x.saturating_sub(8),
+            timer_rect.y,
+            timer_rect.width.saturating_add(16),
+            timer_rect.height.saturating_add(2),
+        )
+        .intersect(&viewport_rect);
+        if !timer_scissor.is_empty() {
+            part.items.push(DrawItem::Text(UiTextCmd {
+                widget: timer_widget,
+                text: Arc::from(format_status_remaining_time(status.remaining_seconds)),
+                font: 12,
+                color: [255, 255, 255],
+                border: Some([9, 9, 9]),
+                rect: timer_rect,
+                h_align: 1,
+                v_align: 0,
+                multiline: false,
+                row_space: 0,
+                scissor: timer_scissor,
+            }));
+            part.stats.texts += 1;
+        }
     }
 }
