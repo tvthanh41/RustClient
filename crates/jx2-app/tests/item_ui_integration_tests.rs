@@ -555,7 +555,8 @@ fn inventory_hover_and_drop_use_the_rendered_cell() {
         .texts()
         .find(|t| t.text.as_ref() == "Unknown item")
         .expect("tooltip title text must be drawn at 600 ms");
-    assert_eq!(title_cmd.color, [238, 224, 196]);
+    // Unidentified item (bit_flags == 0) uses BAttr title colour; see docs/evidence/item-tooltip-formatting.md.
+    assert_eq!(title_cmd.color, [72, 141, 255]);
     assert_eq!(title_cmd.scissor, expected_box);
 
     h.dispatch(
@@ -708,17 +709,15 @@ fn f3_draw_reads_confirmed_equipment() {
         .find(|t| t.text.starts_with("[+3] "))
         .expect("enhanced title line must render");
     assert_eq!(title.color, [238, 224, 196]);
-    assert!(tip_list
-        .texts()
-        .any(|t| t.text.as_ref() == "Durability 35/40"));
-    assert!(tip_list.texts().any(|t| t.text.starts_with("Price: ")));
+    assert!(tip_list.texts().any(|t| t.text.as_ref() == "Độ bền: 35/40"));
+    assert!(tip_list.texts().any(|t| t.text.starts_with("Giá: ")));
     let active_affix = tip_list
         .texts()
         .find(|t| t.color == [130, 214, 165])
         .expect("equipped item must render an active affix line");
     assert!(
-        active_affix.text.contains(": +") || active_affix.text.contains(": "),
-        "active affix line should format name and value: {}",
+        !active_affix.text.is_empty() && !active_affix.text.contains("state_"),
+        "active affix line should use localized template without raw state_* key: {}",
         active_affix.text
     );
 

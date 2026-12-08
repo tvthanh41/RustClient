@@ -27,6 +27,7 @@ pub use game_session::{
     ItemProtectionRequest, ItemSessionSetupError, LocalCharacterDamage, LocalPlayerIdentity,
     LocalStatAllocationState, TcpFrameSummary, MAX_VISUAL_FRAME_DELTA_MS,
 };
+pub use jx2_protocol::{route_name, ROUTE_NAMES_VI};
 pub use news_and_sysmsg::{
     strip_color_tags, NewsMarqueeState, NewsMarqueeView, StringResourceTable,
 };

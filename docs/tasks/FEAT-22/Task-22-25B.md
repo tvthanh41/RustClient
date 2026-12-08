@@ -1,6 +1,6 @@
 # TASK-22-25B: Render localized Vietnamese equipment tooltips in `jx2-ui`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, Live Client Playtest Remediation — item tooltips, UI layer)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 1.5h — stop and re-plan before exceeding 2.5h
@@ -104,11 +104,12 @@ Expect: all pass, 0 failed.
 - `crates/jx2-screens/tests/item_screens_tests.rs` (1,957 lines; no tooltip assertions).
 
 ## Done when
-- [ ] A fixture `[+15] …` item renders `"Độ bền: 199/200"`, `"Ngoại phòng: +25"`, `"Nội phòng: +17"`, `"Yêu cầu cấp: 79"`, `"Giá: 4 vàng"`, with no `"state_"` substring.
-- [ ] Tests `format_vietnamese_price_cases`, `split_affix_rich_text_splits_enter_and_colors` pass (production caller: `ItemScreenController::draw_list -> build_item_tooltip_lines`, exercised by `item_ui_integration_tests`).
-- [ ] Scoped tests pass: `cargo test -p jx2-ui --lib --test item_tooltip_tests --test tooltip_tests --test item_screen_geometry_tests`; `cargo test -p jx2-app --test item_ui_integration_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-ui --lib --test item_tooltip_tests --test tooltip_tests --test item_screen_geometry_tests -- -D warnings`; `cargo clippy -p jx2-app --test item_ui_integration_tests -- -D warnings`; `cargo check -p jx2-screens`; `cargo fmt -p jx2-ui -p jx2-app -- --check`
-- [ ] Sweep: `git grep -n "TODO(FEAT-22-25B)" -- crates` returns 0 hits; `git grep -n "Durability {" -- crates/jx2-ui/src` returns 0 hits.
-- [ ] No field/state is written but never read.
+- [x] A fixture `[+15] …` item renders `"Độ bền: 199/200"`, `"Ngoại phòng: +25"`, `"Nội phòng: +17"`, `"Yêu cầu cấp: 79"`, `"Giá: 4 vàng"`, with no `"state_"` substring.
+- [x] Tests `format_vietnamese_price_cases`, `split_affix_rich_text_splits_enter_and_colors` pass (production caller: `ItemScreenController::draw_list -> build_item_tooltip_lines`, exercised by `item_ui_integration_tests`).
+- [x] Scoped tests pass: `cargo test -p jx2-ui --lib --test item_tooltip_tests --test tooltip_tests --test item_screen_geometry_tests`; `cargo test -p jx2-app --test item_ui_integration_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-ui --lib --test item_tooltip_tests --test tooltip_tests --test item_screen_geometry_tests -- -D warnings`; `cargo clippy -p jx2-app --test item_ui_integration_tests -- -D warnings`; `cargo check -p jx2-screens`; `cargo fmt -p jx2-ui -p jx2-app -- --check`
+- [x] Sweep: `git grep -n "TODO(FEAT-22-25B)" -- crates` returns 0 hits; `git grep -n "Durability {" -- crates/jx2-ui/src` returns 0 hits.
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-08: 4 Neon — Re-exported `route_name`/`ROUTE_NAMES_VI` in `jx2-app`, added `format_vietnamese_price`/`split_affix_rich_text`, localized `build_item_tooltip_lines` (title `BAttr` when unidentified, defense/damage, `Độ bền`, requirements, rich-text affixes, flavor, `vàng/bạc/đồng` price), removed `TODO(FEAT-22-25B)` anchors, and added unit/integration tests; 170 passed (160 `jx2-ui` + 10 `jx2-app`), clippy/fmt/check clean.

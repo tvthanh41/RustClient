@@ -127,7 +127,6 @@ impl ItemTemplate {
         self.inner_damage
     }
 
-    // TODO(FEAT-22-25B): consumed by `build_item_tooltip_lines` in `jx2-ui`.
     /// Armor `(outer, inner)` defense from `col[8]` (`cap.txt`, `cloth.txt`, `shoe.txt` only).
     /// See `docs/evidence/item-tooltip-formatting.md`.
     #[must_use]
@@ -135,7 +134,6 @@ impl ItemTemplate {
         self.defense
     }
 
-    // TODO(FEAT-22-25B): consumed by `build_item_tooltip_lines` in `jx2-ui`.
     /// Flavor text (`Thuyết minh`) from `col[20]`, TCVN3-decoded.
     /// See `docs/evidence/item-tooltip-formatting.md`.
     #[must_use]

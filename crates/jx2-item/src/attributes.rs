@@ -407,7 +407,6 @@ pub struct ResolvedItemAttributes {
     pub durability: ItemDurability,
     pub enhancement_level: Option<u8>,
     pub affixes: Vec<ResolvedItemAffix>,
-    // TODO(FEAT-22-25B): consumed by jx2-ui build_item_tooltip_lines.
     pub formatted_affixes: Vec<FormattedItemAffix>,
     pub equipped_damage: EquippedDamage,
 }

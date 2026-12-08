@@ -2431,6 +2431,55 @@ fn raw_enhancement_level(item: &ItemInstance) -> Option<u8> {
     (identified && enhance > 0).then_some(enhance)
 }
 
+/// `10_000` copper = 1 vàng, `100` = 1 bạc (`jx2_item::split_copper`); e.g. `12_345` -> `Giá: 1 vàng 23 bạc 45 đồng`.
+#[must_use]
+pub fn format_vietnamese_price(copper: i32) -> String {
+    let d = jx2_item::split_copper(copper);
+    let mut parts = Vec::new();
+    if d.gold > 0 {
+        parts.push(format!("{} vàng", d.gold));
+    }
+    if d.silver > 0 {
+        parts.push(format!("{} bạc", d.silver));
+    }
+    if d.copper > 0 || parts.is_empty() {
+        parts.push(format!("{} đồng", d.copper));
+    }
+    format!("Giá: {}", parts.join(" "))
+}
+
+/// Splits a rich-text affix on `<enter>`; each non-empty row takes its first span's colour, else `fallback`.
+#[must_use]
+pub fn split_affix_rich_text(text: &str, fallback: [u8; 3]) -> Vec<(String, [u8; 3])> {
+    use jx2_text::rich_text::{Rgba8, RichText, TextContext};
+    let ctx = TextContext {
+        default_color: Rgba8::rgb(fallback[0], fallback[1], fallback[2]),
+        ..Default::default()
+    };
+    let rich = RichText::parse(text, &ctx);
+    let mut rows: Vec<(String, [u8; 3])> = vec![(String::new(), fallback)];
+    let mut row_has_color = false;
+    for span in &rich.spans {
+        for (i, piece) in span.text.split('\n').enumerate() {
+            if i > 0 {
+                rows.push((String::new(), fallback));
+                row_has_color = false;
+            }
+            if piece.trim().is_empty() {
+                continue;
+            }
+            let row = rows.last_mut().expect("rows is never empty");
+            if !row_has_color {
+                row.1 = [span.style.color.r, span.style.color.g, span.style.color.b];
+                row_has_color = true;
+            }
+            row.0.push_str(piece);
+        }
+    }
+    rows.retain(|(t, _)| !t.trim().is_empty());
+    rows
+}
+
 fn build_item_tooltip_lines(
     placed: &PlacedItem,
     template: Option<&ItemTemplate>,
@@ -2460,12 +2509,51 @@ fn build_item_tooltip_lines(
         Some(level) => format!("[+{level}] {base_name}"),
         None => base_name.to_string(),
     };
+    // See docs/evidence/item-tooltip-formatting.md (U-22-25-1: BAttr when unidentified).
+    let unidentified = placed
+        .item
+        .details
+        .as_ref()
+        .is_some_and(|d| (d.fields[0x15] & 0x1) == 0);
+    let title_color = if unidentified {
+        [72, 141, 255]
+    } else {
+        [238, 224, 196]
+    };
     let mut lines = vec![TooltipLine {
         text: title,
-        color: [238, 224, 196],
+        color: title_color,
     }];
 
     if let Some(resolved) = resolved {
+        if let Some(tmpl) = template {
+            if let Some((outer, inner)) = tmpl.defense() {
+                if outer > 0 {
+                    lines.push(TooltipLine {
+                        text: format!("Ngoại phòng: +{outer}"),
+                        color: [220, 220, 220],
+                    });
+                }
+                if inner > 0 {
+                    lines.push(TooltipLine {
+                        text: format!("Nội phòng: +{inner}"),
+                        color: [220, 220, 220],
+                    });
+                }
+            }
+            if let Some((min, max)) = tmpl.outer_damage().filter(|&(_, max)| max > 0) {
+                lines.push(TooltipLine {
+                    text: format!("Ngoại công: {min}-{max}"),
+                    color: [220, 220, 220],
+                });
+            }
+            if let Some((min, max)) = tmpl.inner_damage().filter(|&(_, max)| max > 0) {
+                lines.push(TooltipLine {
+                    text: format!("Nội công: {min}-{max}"),
+                    color: [220, 220, 220],
+                });
+            }
+        }
         if let ItemDurability::Known {
             current,
             maximum,
@@ -2478,25 +2566,56 @@ fn build_item_tooltip_lines(
                 [220, 220, 220]
             };
             lines.push(TooltipLine {
-                text: format!("Durability {current}/{maximum}"),
+                text: format!("Độ bền: {current}/{maximum}"),
                 color,
             });
         }
-        for affix in resolved.affixes {
-            let color = match affix.state {
+        if let Some(tmpl) = template {
+            if let Some(lv) = tmpl.required_level().filter(|&lv| lv > 0) {
+                lines.push(TooltipLine {
+                    text: format!("Yêu cầu cấp: {lv}"),
+                    color: [220, 220, 220],
+                });
+            }
+            match tmpl.required_sex() {
+                Some(1) => lines.push(TooltipLine {
+                    text: "Yêu cầu giới tính: Nam".to_string(),
+                    color: [220, 220, 220],
+                }),
+                Some(2) => lines.push(TooltipLine {
+                    text: "Yêu cầu giới tính: Nữ".to_string(),
+                    color: [220, 220, 220],
+                }),
+                _ => {}
+            }
+            if let Some(r) = tmpl.required_route().filter(|&r| r > 0) {
+                lines.push(TooltipLine {
+                    text: format!("Yêu cầu lưu phái: {}", jx2_app::route_name(r as u8)),
+                    color: [220, 220, 220],
+                });
+            }
+        }
+        for affix in resolved.formatted_affixes {
+            let fallback = match affix.state {
                 ItemAffixState::Active => [130, 214, 165],
                 ItemAffixState::Inactive | ItemAffixState::Unknown => [156, 161, 170],
             };
-            let text = if affix.value >= 0 {
-                format!("{}: +{}", affix.name, affix.value)
-            } else {
-                format!("{}: {}", affix.name, affix.value)
-            };
-            lines.push(TooltipLine { text, color });
+            for (text, color) in split_affix_rich_text(&affix.text, fallback) {
+                lines.push(TooltipLine { text, color });
+            }
+        }
+        if let Some(desc) = template
+            .and_then(ItemTemplate::description)
+            .filter(|d| !d.is_empty())
+        {
+            lines.push(TooltipLine {
+                text: desc.to_string(),
+                color: [210, 200, 170],
+            });
         }
         if let Some(price) = template.and_then(ItemTemplate::price).filter(|&p| p > 0) {
             lines.push(TooltipLine {
-                text: format!("Price: {price}"),
+                text: format_vietnamese_price(price),
                 color: [220, 200, 140],
             });
         }
@@ -3291,5 +3410,121 @@ mod tests {
             "F4 must overlap EquipSlot2 center to verify occlusion"
         );
         assert_eq!(f3_equip_slot_at(&shell, slot2_center), None);
+    }
+
+    #[test]
+    fn build_item_tooltip_lines_renders_vietnamese_equipment_fixture() {
+        use jx2_item::{ItemCatalog, ItemKey, RawItemDetails};
+        use jx2_vfs::{FindFileMode, VirtualFileSystem};
+
+        let tmp =
+            std::env::temp_dir().join(format!("jx2_ui_tooltip_fixture_{}", std::process::id()));
+        let item_dir = tmp.join("settings").join("item");
+        let enhance_dir = item_dir.join("enhance");
+        std::fs::create_dir_all(&enhance_dir).expect("create temp enhance dir");
+
+        let mut header: Vec<&str> = vec!["Col"; 30];
+        header[1] = "ID";
+        header[20] = "Mi\u{00ea}u t\u{00b6}";
+        let mut row: Vec<&str> = vec!["0"; 30];
+        row[1] = "1";
+        row[9] = "0";
+        row[10] = "state_stamina_max_point_add";
+        row[11] = "50;10";
+        row[20] = "The luc +/1";
+        row[28] = "1;10";
+        row[29] = "1";
+        let attr_tsv = format!("{}\n{}\n", header.join("\t"), row.join("\t"));
+        std::fs::write(item_dir.join("item_attribute.txt"), attr_tsv.as_bytes())
+            .expect("write item_attribute.txt");
+        std::fs::write(
+            enhance_dir.join("weapon_enhance.txt"),
+            b"EnhanceNum\tOutEnhance\tInterEnhance\n1\t5\t5\n",
+        )
+        .expect("write weapon_enhance.txt");
+
+        let vfs = VirtualFileSystem::new(&tmp, FindFileMode::DiskFirst);
+        let tables = ItemAttributeTables::from_vfs(&vfs).expect("load fixture tables");
+        let _ = std::fs::remove_dir_all(&tmp);
+
+        let mut cap_cols: Vec<&str> = vec![""; 28];
+        cap_cols[0] = "Chien Cuong Than Du Can";
+        cap_cols[1] = "0";
+        cap_cols[2] = "103";
+        cap_cols[3] = "30157";
+        cap_cols[5] = "40000";
+        cap_cols[7] = "200";
+        cap_cols[8] = "25;17";
+        cap_cols[14] = "79";
+        cap_cols[15] = "1";
+        cap_cols[20] = "Flavor text";
+        cap_cols[27] = "2";
+        let cap_tsv = format!("{}\n{}\n", vec!["Col"; 28].join("\t"), cap_cols.join("\t"));
+        let mut catalog = ItemCatalog::default();
+        catalog.parse_table_bytes(cap_tsv.as_bytes());
+        let key = ItemKey {
+            genre: 0,
+            detail: 103,
+            particular: 30157,
+        };
+        let template = catalog.get(key).expect("cap template");
+
+        let mut fields = [0u8; 81];
+        fields[0x09..0x0b].copy_from_slice(&1u16.to_le_bytes()); // magic_id[0] = 1
+        fields[0x0f..0x11].copy_from_slice(&(5u16 << 11).to_le_bytes()); // magic_level[0] = 5
+        fields[0x15] = 0x1; // identified
+        fields[0x19] = 15; // +15 enhancement
+        fields[0x1a..0x1c].copy_from_slice(&200u16.to_le_bytes());
+        fields[0x1c..0x1e].copy_from_slice(&199u16.to_le_bytes());
+        let item = ItemInstance::new(
+            1,
+            key,
+            None,
+            None,
+            Some(RawItemDetails {
+                fields,
+                custom_tail: Vec::new(),
+            }),
+        )
+        .expect("item instance");
+        let placed = PlacedItem {
+            item,
+            location: InventoryLocation {
+                room: ROOM_EQUIP,
+                x: 0,
+                y: 0,
+            },
+        };
+
+        let lines = build_item_tooltip_lines(&placed, Some(template), Some(&tables), true);
+        let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(lines[0].text, "[+15] Chien Cuong Than Du Can");
+        assert_eq!(lines[0].color, [238, 224, 196]);
+        assert!(texts.contains(&"Ngoại phòng: +25"));
+        assert!(texts.contains(&"Nội phòng: +17"));
+        assert!(texts.contains(&"Độ bền: 199/200"));
+        assert!(texts.contains(&"Yêu cầu cấp: 79"));
+        assert!(texts.contains(&"Yêu cầu giới tính: Nam"));
+        assert!(texts.contains(&format!("Yêu cầu lưu phái: {}", jx2_app::route_name(2)).as_str()));
+        assert!(texts.contains(&"Flavor text"));
+        assert!(texts.contains(&"Giá: 4 vàng"));
+        assert!(
+            texts.iter().all(|t| !t.contains("state_")),
+            "tooltip must not expose raw state_* key: {texts:?}"
+        );
+        assert!(lines
+            .iter()
+            .any(|l| l.text.starts_with("The luc +") && l.color == [130, 214, 165]));
+
+        // Unidentified item uses BAttr title colour and hides affixes; broken durability is red.
+        let mut unid = placed.clone();
+        let unid_fields = &mut unid.item.details.as_mut().unwrap().fields;
+        unid_fields[0x15] = 0x0;
+        unid_fields[0x1c..0x1e].copy_from_slice(&0u16.to_le_bytes());
+        let unid_lines = build_item_tooltip_lines(&unid, Some(template), Some(&tables), false);
+        assert_eq!(unid_lines[0].color, [72, 141, 255]);
+        assert!(unid_lines
+            .iter()
+            .any(|l| l.text == "Độ bền: 0/200" && l.color == [235, 90, 90]));
     }
 }
