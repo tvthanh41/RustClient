@@ -62,6 +62,7 @@ fn real_vfs_and_legacy_f3_host() -> ScreenHost {
     let legacy_f3 = compose_legacy_f3_layout(
         &load_doc(LEGACY_F3_FRAME_HASH),
         &load_doc(LEGACY_F3_EQUIP_HASH),
+        [None; 4],
     );
 
     let mut docs = world_item_layouts();

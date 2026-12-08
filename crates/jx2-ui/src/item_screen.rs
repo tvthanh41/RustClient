@@ -37,6 +37,14 @@ pub const F4_INVENTORY_HASH: u32 = 0x4a58_3204;
 pub const LEGACY_F3_FRAME_HASH: u32 = 0x7a35_dec6;
 /// Legacy F3 equipment/attributes tab (`\ui\第三版\主界面-玩家信息分页-属性装备.ini`).
 pub const LEGACY_F3_EQUIP_HASH: u32 = 0x3c65_2479;
+/// Legacy F3 base info tab (`\ui\第三版\主界面-玩家信息分页-基本.ini`).
+pub const LEGACY_F3_TAB1_BASE_INFO_HASH: u32 = 0xc755_37f6;
+/// Legacy F3 pet tab (`\ui\第三版\主界面-玩家信息分页-宠物.ini`).
+pub const LEGACY_F3_TAB2_PET_HASH: u32 = 0x8c1b_9a5e;
+/// Legacy F3 master/prentice tab (`\ui\第三版\主界面-玩家信息分页-师徒.ini`).
+pub const LEGACY_F3_TAB3_MASTER_PRENTICE_HASH: u32 = 0xe88e_6ea9;
+/// Legacy F3 marriage tab (`\ui\第三版\主界面-玩家信息分页-婚姻.ini`).
+pub const LEGACY_F3_TAB4_MARRIAGE_HASH: u32 = 0x7da8_d02b;
 /// Legacy F4 primary inventory (`\ui\第三版\主界面-物品栏.ini`).
 pub const LEGACY_F4_INVENTORY_HASH: u32 = 0x4b75_93bb;
 /// Legacy F4 extension bag (`\ui\第三版\主界面-物品栏-扩展.ini`).
@@ -47,6 +55,18 @@ pub const LEGACY_F4_LOCK_OP_HASH: u32 = 0xb080_9fc5;
 pub const LEGACY_PROMPT_HASH: u32 = 0x6c93_2e86;
 
 pub const SCRIPT_F3_CLOSE: &str = "ItemF3Close()";
+pub const SCRIPT_F3_TAB_0: &str = "__jx2_f3_tab_0";
+pub const SCRIPT_F3_TAB_1: &str = "__jx2_f3_tab_1";
+pub const SCRIPT_F3_TAB_2: &str = "__jx2_f3_tab_2";
+pub const SCRIPT_F3_TAB_3: &str = "__jx2_f3_tab_3";
+pub const SCRIPT_F3_TAB_4: &str = "__jx2_f3_tab_4";
+const SCRIPT_F3_TABS: [&str; 5] = [
+    SCRIPT_F3_TAB_0,
+    SCRIPT_F3_TAB_1,
+    SCRIPT_F3_TAB_2,
+    SCRIPT_F3_TAB_3,
+    SCRIPT_F3_TAB_4,
+];
 pub const SCRIPT_F4_CLOSE: &str = "ItemF4Close()";
 pub const SCRIPT_F4_OPEN_F3: &str = "ItemF4OpenF3()";
 pub const SCRIPT_F4_EX_BAG: &str = "ItemF4ExBag()";
@@ -176,8 +196,13 @@ fn reparent_unlinked_in_doc(doc: &mut LayoutDoc, root_idx: usize) {
     }
 }
 
-/// Composes legacy F3 frame (`0x7a35dec6`) with equipment/attribute pad (`0x3c652479`).
-pub fn compose_legacy_f3_layout(frame: &LayoutDoc, equip: &LayoutDoc) -> LayoutDoc {
+/// Composes legacy F3 frame (`0x7a35dec6`) with equipment/attribute pad (`0x3c652479`)
+/// and optional secondary tab layouts (`TabPage_1..TabPage_4`).
+pub fn compose_legacy_f3_layout(
+    frame: &LayoutDoc,
+    equip: &LayoutDoc,
+    tab_docs: [Option<&LayoutDoc>; 4],
+) -> LayoutDoc {
     let mut doc = frame.clone();
     doc.hash = LEGACY_F3_FRAME_HASH;
     let Some(frame_head) = find_section_ci(&doc, "MainHead").or(doc.root) else {
@@ -239,6 +264,69 @@ pub fn compose_legacy_f3_layout(frame: &LayoutDoc, equip: &LayoutDoc) -> LayoutD
             cloned.parent_index = equip_main_local.map(|p| offset + p);
         }
         doc.sections.push(cloned);
+    }
+
+    let frame_head_name = doc.sections[frame_head].name.clone();
+    for (slot, maybe_tab) in tab_docs.into_iter().enumerate() {
+        let Some(tab_doc) = maybe_tab else {
+            continue;
+        };
+        let tab_idx = slot + 1;
+        let tab_offset = doc.sections.len();
+        let tab_main_local = find_section_ci(tab_doc, "Main").or(tab_doc.root);
+        let page_name = format!("TabPage_{tab_idx}");
+        let child_prefix = format!("TabPage_{tab_idx}_");
+
+        for (i, sec) in tab_doc.sections.iter().enumerate() {
+            let mut cloned = sec.clone();
+            if Some(i) == tab_main_local {
+                cloned.name = page_name.clone().into();
+                cloned.parent = Some(frame_head_name.clone());
+                cloned.parent_index = Some(frame_head);
+                cloned.implicit_parent = false;
+                cloned
+                    .explicit
+                    .insert("._Parent", RawValue::text(frame_head_name.as_ref()));
+                cloned.explicit.insert("Hide", RawValue::text("1"));
+                if let Some(resolved) = cloned.resolved.as_mut() {
+                    resolved.insert("._Parent", RawValue::text(frame_head_name.as_ref()));
+                    resolved.insert("Hide", RawValue::text("1"));
+                }
+            } else {
+                cloned.name = format!("{child_prefix}{}", cloned.name).into();
+                let (new_parent_name, new_parent_idx) = if cloned.parent_index == tab_main_local
+                    || cloned
+                        .parent
+                        .as_deref()
+                        .is_some_and(|p| p.eq_ignore_ascii_case("Main"))
+                {
+                    (
+                        page_name.clone(),
+                        tab_main_local.map(|p| tab_offset + p).or(Some(frame_head)),
+                    )
+                } else if let Some(parent_idx) = cloned.parent_index {
+                    (
+                        format!("{child_prefix}{}", tab_doc.sections[parent_idx].name),
+                        Some(tab_offset + parent_idx),
+                    )
+                } else {
+                    (
+                        page_name.clone(),
+                        tab_main_local.map(|p| tab_offset + p).or(Some(frame_head)),
+                    )
+                };
+                cloned.parent = Some(new_parent_name.clone().into());
+                cloned.parent_index = new_parent_idx;
+                cloned.implicit_parent = false;
+                cloned
+                    .explicit
+                    .insert("._Parent", RawValue::text(new_parent_name.clone()));
+                if let Some(resolved) = cloned.resolved.as_mut() {
+                    resolved.insert("._Parent", RawValue::text(new_parent_name));
+                }
+            }
+            doc.sections.push(cloned);
+        }
     }
 
     doc.root = Some(frame_head);
@@ -327,6 +415,18 @@ pub fn bind_legacy_f3_widgets(screen: &mut OpenScreen, mut sprite_exists: impl F
             }
         }
     }
+    for tab_idx in 1..=4 {
+        let name = format!("TabPage_{tab_idx}");
+        if let Some(id) = screen.tree.find(&name) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                if w.class == WndClass::WndWindow && w.image_path().is_some_and(|p| !p.is_empty()) {
+                    w.class = WndClass::WndImage;
+                }
+                w.flags.remove(WidgetFlags::DUMMY);
+                w.flags.insert(WidgetFlags::HIDDEN);
+            }
+        }
+    }
 
     set_widget_class_and_script(
         screen,
@@ -337,19 +437,18 @@ pub fn bind_legacy_f3_widgets(screen: &mut OpenScreen, mut sprite_exists: impl F
     set_widget_class_and_script(screen, "BtnHelp", WndClass::WndButton, None);
     disable_widget_by_name(screen, "BtnHelp");
 
-    for i in 0..=5 {
+    for (i, script) in SCRIPT_F3_TABS.iter().enumerate() {
         let name = format!("BtnInfoPad_{i}");
-        set_widget_class_and_script(screen, &name, WndClass::WndLabeledBtn, None);
-        if i == 0 {
-            if let Some(id) = screen.tree.find(&name) {
-                screen.set_button_checked(id, true);
+        set_widget_class_and_script(screen, &name, WndClass::WndLabeledBtn, Some(script));
+        if let Some(id) = screen.tree.find(&name) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.remove(WidgetFlags::DISABLED);
             }
-        } else if i == 5 {
-            hide_widget_by_name(screen, &name);
-        } else {
-            disable_widget_by_name(screen, &name);
+            screen.set_button_checked(id, i == 0);
         }
     }
+    set_widget_class_and_script(screen, "BtnInfoPad_5", WndClass::WndLabeledBtn, None);
+    hide_widget_by_name(screen, "BtnInfoPad_5");
 
     for name in ["LevelUpBtn", "LevelUpFairBtn", "btnLeftPearl"] {
         set_widget_class_and_script(screen, name, WndClass::WndLabeledBtn, None);
@@ -808,6 +907,7 @@ const FALLBACK_ITEM_MARKER_TINT: [u8; 4] = [208, 176, 96, 255];
 #[derive(Debug)]
 pub struct ItemScreenController {
     primary_room: u8,
+    active_f3_tab: u8,
     tooltips: TooltipManager<(ScreenId, InventoryLocation, u32)>,
     active_press: Option<PendingPress>,
     last_cursor: Option<PointI>,
@@ -821,12 +921,66 @@ impl ItemScreenController {
     pub fn new(primary_room: u8) -> Self {
         Self {
             primary_room,
+            active_f3_tab: 0,
             tooltips: TooltipManager::default(),
             active_press: None,
             last_cursor: None,
             stat_draft: StatAllocationDraft::default(),
             pending_stat_action: StatAllocationAction::None,
             shift_bulk_input: String::new(),
+        }
+    }
+
+    /// Returns the currently active legacy F3 tab index (`0..=4`).
+    pub fn active_f3_tab(&self) -> u8 {
+        self.active_f3_tab
+    }
+
+    /// Switches the active legacy F3 tab (`0..=4`), toggling `BtnInfoPad_0..4` check states
+    /// and Tab 0 vs `TabPage_1..4` visibility.
+    pub fn set_f3_tab(&mut self, screen: &mut OpenScreen, tab: u8) {
+        let tab = tab.min(4);
+        self.active_f3_tab = tab;
+        if tab != 0 {
+            self.stat_draft.shift_bulk_stat = None;
+            self.shift_bulk_input.clear();
+        }
+        if screen.hash != LEGACY_F3_FRAME_HASH {
+            return;
+        }
+        for (i, script) in SCRIPT_F3_TABS.iter().enumerate() {
+            let name = format!("BtnInfoPad_{i}");
+            set_widget_class_and_script(screen, &name, WndClass::WndLabeledBtn, Some(script));
+            if let Some(id) = screen.tree.find(&name) {
+                if let Some(w) = screen.tree.widget_mut(id) {
+                    w.flags.remove(WidgetFlags::DISABLED);
+                }
+                screen.set_button_checked(id, i as u8 == tab);
+            }
+        }
+        let show_tab0 = tab == 0;
+        for name in ["Main", "AttributePad"] {
+            if let Some(id) = screen.tree.find(name) {
+                if let Some(w) = screen.tree.widget_mut(id) {
+                    w.flags.set(WidgetFlags::HIDDEN, !show_tab0);
+                }
+            }
+        }
+        for idx in (0..=12).chain(17..=28) {
+            let name = format!("Obj_{idx}");
+            if let Some(id) = screen.tree.find(&name) {
+                if let Some(w) = screen.tree.widget_mut(id) {
+                    w.flags.set(WidgetFlags::HIDDEN, !show_tab0);
+                }
+            }
+        }
+        for idx in 1..=4u8 {
+            let name = format!("TabPage_{idx}");
+            if let Some(id) = screen.tree.find(&name) {
+                if let Some(w) = screen.tree.widget_mut(id) {
+                    w.flags.set(WidgetFlags::HIDDEN, idx != tab);
+                }
+            }
         }
     }
 
@@ -1045,6 +1199,9 @@ impl ItemScreenController {
                         _ => unreachable!(),
                     };
                     if shell.open(hash) {
+                        if hash == LEGACY_F3_FRAME_HASH {
+                            self.active_f3_tab = 0;
+                        }
                         result.opened = Some(hash);
                         result.redraw = true;
                         result.consumed = true;
@@ -1311,8 +1468,12 @@ impl ItemScreenController {
     ) {
         prepend_item_panel_background(screen, part);
         if has_legacy_image(screen) {
+            append_f3_identity(screen, part, session);
+            if self.active_f3_tab != 0 {
+                return;
+            }
             append_f3_exp_labels(screen, part, session);
-            append_f3_identity_and_elements(screen, part, session);
+            append_f3_elements(screen, part);
             self.append_f3_legacy_text_attrs(screen, part, session, metrics);
         }
         let Some(equip) = session.equipment_view() else {
@@ -2683,11 +2844,7 @@ fn append_f3_exp_labels(screen: &OpenScreen, part: &mut DrawList, session: &Game
     }
 }
 
-fn append_f3_identity_and_elements(
-    screen: &OpenScreen,
-    part: &mut DrawList,
-    session: &GameSession,
-) {
+fn append_f3_identity(screen: &OpenScreen, part: &mut DrawList, session: &GameSession) {
     let identity = session.local_player_identity();
     let player_name = identity
         .as_ref()
@@ -2703,7 +2860,9 @@ fn append_f3_identity_and_elements(
     .to_string();
     push_f3_widget_text(screen, part, "WndSubTitle", player_name, [255, 255, 255]);
     push_f3_widget_text(screen, part, "WndLabel", sex_label, [255, 255, 255]);
+}
 
+fn append_f3_elements(screen: &OpenScreen, part: &mut DrawList) {
     // TODO(FEAT-22-20A): wire S2C 0x34 5-element tags once decoded
     for idx in 0..5 {
         let defend_name = format!("txtElementDefend_{idx}");
@@ -2898,7 +3057,7 @@ mod tests {
               [TxtNextLevelExp]\n._WndType=WndText\nLeft=18\nTop=406\nWidth=255\nHeight=14\n$PrefixText=Next:\n",
             LEGACY_F3_EQUIP_HASH,
         );
-        let composed = compose_legacy_f3_layout(&frame, &equip);
+        let composed = compose_legacy_f3_layout(&frame, &equip, [None; 4]);
         let loader = LayoutLoader::from_docs(vec![composed]);
         let mut shell = DawnUiShell::new(loader, (1024, 768), Box::new(MemoryClipboard::default()));
         assert!(shell.open(LEGACY_F3_FRAME_HASH));

@@ -1,6 +1,6 @@
 # TASK-22-22A: Load and wire F3 secondary tabs (`BtnInfoPad_0..4` -> `0xc75537f6`, `0x8c1b9a5e`, `0xe88e6ea9`, `0x7da8d02b`)
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Severity:** `MEDIUM`
 - **Complexity:** `[Complexity: Medium]`
 - **Origin:** Planned (FEAT-22, Live Audit Track 5 `T5-09`)
@@ -51,11 +51,11 @@ Expect: all tests pass, 0 failed.
 - F3 3D paperdoll preview & `UiRenderer` external textures (owned by `TASK-22-22B`)
 
 ## Done when
-- [ ] All 4 verified secondary F3 tab INIs compose under `TabPage_1..4` without `[Main]` collisions, and clicking `BtnInfoPad_0..4` toggles active tab cleanly
-- [ ] `f3_secondary_tabs_tests` passes (production caller: `ScreenHost::handle_input_inner` -> `ItemScreenController::set_f3_tab`)
-- [ ] Scoped tests pass: `cargo test -p jx2-ui --lib`; `cargo test -p jx2-screens --lib --test f3_secondary_tabs_tests --test f3_character_sheet_tests --test pak_skin_atlas_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-ui --lib -- -D warnings`; `cargo clippy -p jx2-screens --lib --test f3_secondary_tabs_tests -- -D warnings`; `cargo fmt -p jx2-ui -p jx2-screens -- --check`
-- [ ] No field/state is written but never read
+- [x] All 4 verified secondary F3 tab INIs compose under `TabPage_1..4` without `[Main]` collisions, and clicking `BtnInfoPad_0..4` toggles active tab cleanly
+- [x] `f3_secondary_tabs_tests` passes (production caller: `ScreenHost::handle_input_inner` -> `ItemScreenController::set_f3_tab`)
+- [x] Scoped tests pass: `cargo test -p jx2-ui --lib`; `cargo test -p jx2-screens --lib --test f3_secondary_tabs_tests --test f3_character_sheet_tests --test pak_skin_atlas_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-ui --lib -- -D warnings`; `cargo clippy -p jx2-screens --lib --test f3_secondary_tabs_tests -- -D warnings`; `cargo fmt -p jx2-ui -p jx2-screens -- --check`
+- [x] No field/state is written but never read
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-08: Composed F3 secondary tab INIs (`0xc75537f6`, `0x8c1b9a5e`, `0xe88e6ea9`, `0x7da8d02b`) into `TabPage_1..4` and wired `BtnInfoPad_0..4` switching via `set_f3_tab` + `f3_secondary_tabs_tests.rs`; scoped tests, clippy, fmt, and Neon-High review approved.

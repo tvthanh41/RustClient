@@ -104,11 +104,13 @@ use jx2_ui::{
     ItemScreenController, ItemScreenInput, LayoutDoc, LayoutLoader, OpenScreen, PointI, RectI,
     ScreenLayer, ShellResult, StatAllocationAction, UiAction, UiError, UiEvent, UiTextCmd,
     WidgetFlags, WidgetId, DRAG_THRESHOLD, F3_EQUIPMENT_HASH, F4_INVENTORY_HASH,
-    LEGACY_F3_EQUIP_HASH, LEGACY_F3_FRAME_HASH, LEGACY_F4_EXT_BAG_HASH, LEGACY_F4_INVENTORY_HASH,
-    LEGACY_F4_LOCK_OP_HASH, LEGACY_PROMPT_HASH, SCRIPT_F3_CLOSE, SCRIPT_F4_CLOSE,
-    SCRIPT_F4_EXT_CLOSE, SCRIPT_F4_EX_BAG, SCRIPT_F4_LOCK, SCRIPT_F4_LOCK_OP_CLOSE,
-    SCRIPT_F4_LOCK_OP_UNLOCK, SCRIPT_F4_OPEN_F3, SCRIPT_F4_PASSWORD, SCRIPT_F4_SORT,
-    SCRIPT_F4_SORT_CANCEL, SCRIPT_F4_SORT_CONFIRM, SCRIPT_F4_STALL,
+    LEGACY_F3_EQUIP_HASH, LEGACY_F3_FRAME_HASH, LEGACY_F3_TAB1_BASE_INFO_HASH,
+    LEGACY_F3_TAB2_PET_HASH, LEGACY_F3_TAB3_MASTER_PRENTICE_HASH, LEGACY_F3_TAB4_MARRIAGE_HASH,
+    LEGACY_F4_EXT_BAG_HASH, LEGACY_F4_INVENTORY_HASH, LEGACY_F4_LOCK_OP_HASH, LEGACY_PROMPT_HASH,
+    SCRIPT_F3_CLOSE, SCRIPT_F3_TAB_0, SCRIPT_F3_TAB_1, SCRIPT_F3_TAB_2, SCRIPT_F3_TAB_3,
+    SCRIPT_F3_TAB_4, SCRIPT_F4_CLOSE, SCRIPT_F4_EXT_CLOSE, SCRIPT_F4_EX_BAG, SCRIPT_F4_LOCK,
+    SCRIPT_F4_LOCK_OP_CLOSE, SCRIPT_F4_LOCK_OP_UNLOCK, SCRIPT_F4_OPEN_F3, SCRIPT_F4_PASSWORD,
+    SCRIPT_F4_SORT, SCRIPT_F4_SORT_CANCEL, SCRIPT_F4_SORT_CONFIRM, SCRIPT_F4_STALL,
 };
 use jx2_vfs::{PakArchive, Vfs, VirtualFileSystem};
 use jx2_world::{
@@ -461,7 +463,15 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
         load_optional_layout(archives, LEGACY_F3_FRAME_HASH),
         load_optional_layout(archives, LEGACY_F3_EQUIP_HASH),
     ) {
-        docs.push(compose_legacy_f3_layout(&frame, &equip));
+        let tab1 = load_optional_layout(archives, LEGACY_F3_TAB1_BASE_INFO_HASH);
+        let tab2 = load_optional_layout(archives, LEGACY_F3_TAB2_PET_HASH);
+        let tab3 = load_optional_layout(archives, LEGACY_F3_TAB3_MASTER_PRENTICE_HASH);
+        let tab4 = load_optional_layout(archives, LEGACY_F3_TAB4_MARRIAGE_HASH);
+        docs.push(compose_legacy_f3_layout(
+            &frame,
+            &equip,
+            [tab1.as_ref(), tab2.as_ref(), tab3.as_ref(), tab4.as_ref()],
+        ));
     }
     if let Some(f4) = load_optional_layout(archives, LEGACY_F4_INVENTORY_HASH) {
         docs.push(prepare_legacy_f4_layout(&f4));
@@ -3648,6 +3658,9 @@ impl ScreenHost {
                     .find(|s| s.hash == opened_hash)
                 {
                     bind_legacy_world_screen(screen, self.pak_source.as_ref());
+                    if opened_hash == LEGACY_F3_FRAME_HASH {
+                        world.controller.set_f3_tab(screen, 0);
+                    }
                 }
             }
             shell_result
@@ -7234,6 +7247,11 @@ impl ScreenHost {
                                 .find(|s| s.hash == f3_hash)
                             {
                                 bind_legacy_world_screen(screen, self.pak_source.as_ref());
+                                if f3_hash == LEGACY_F3_FRAME_HASH {
+                                    if let Some(world) = self.world.as_mut() {
+                                        world.controller.set_f3_tab(screen, 0);
+                                    }
+                                }
                             }
                         }
                     }
@@ -7758,6 +7776,11 @@ impl ScreenHost {
             matches!(
                 s,
                 SCRIPT_F3_CLOSE
+                    | SCRIPT_F3_TAB_0
+                    | SCRIPT_F3_TAB_1
+                    | SCRIPT_F3_TAB_2
+                    | SCRIPT_F3_TAB_3
+                    | SCRIPT_F3_TAB_4
                     | SCRIPT_F4_CLOSE
                     | SCRIPT_F4_EXT_CLOSE
                     | SCRIPT_F4_OPEN_F3
@@ -7838,6 +7861,24 @@ impl ScreenHost {
                         result.closed = Some(F3_EQUIPMENT_HASH);
                     }
                 }
+                SCRIPT_F3_TAB_0 | SCRIPT_F3_TAB_1 | SCRIPT_F3_TAB_2 | SCRIPT_F3_TAB_3
+                | SCRIPT_F3_TAB_4 => {
+                    let tab = match token.as_str() {
+                        SCRIPT_F3_TAB_0 => 0,
+                        SCRIPT_F3_TAB_1 => 1,
+                        SCRIPT_F3_TAB_2 => 2,
+                        SCRIPT_F3_TAB_3 => 3,
+                        _ => 4,
+                    };
+                    if let Some(screen) = self
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+                    {
+                        world.controller.set_f3_tab(screen, tab);
+                    }
+                }
                 SCRIPT_F4_CLOSE => {
                     let _ = close_screen_by_hash(&mut self.shell, LEGACY_F4_EXT_BAG_HASH);
                     if close_screen_by_hash(&mut self.shell, LEGACY_F4_INVENTORY_HASH) {
@@ -7866,6 +7907,9 @@ impl ScreenHost {
                             .find(|s| s.hash == f3_hash)
                         {
                             bind_legacy_world_screen(screen, self.pak_source.as_ref());
+                            if f3_hash == LEGACY_F3_FRAME_HASH {
+                                world.controller.set_f3_tab(screen, 0);
+                            }
                         }
                     }
                 }
@@ -8216,6 +8260,9 @@ impl ScreenHost {
                             .find(|s| s.hash == f3_hash)
                         {
                             bind_legacy_world_screen(screen, self.pak_source.as_ref());
+                            if f3_hash == LEGACY_F3_FRAME_HASH {
+                                world.controller.set_f3_tab(screen, 0);
+                            }
                         }
                     }
                 }

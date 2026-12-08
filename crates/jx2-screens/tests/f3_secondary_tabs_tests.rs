@@ -1,0 +1,431 @@
+use std::path::Path;
+use std::sync::Arc;
+
+use jx2_app::input::{InputEvent, MouseButton};
+use jx2_app::keycodes::KeyCode;
+use jx2_app::GameSession;
+use jx2_screens::host::{world_item_layouts, ScreenHost};
+use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
+use jx2_ui::{
+    compose_legacy_f3_layout, load_layout_from_pak, DawnUiShell, LayoutLoader, WidgetFlags,
+    LEGACY_F3_EQUIP_HASH, LEGACY_F3_FRAME_HASH, LEGACY_F3_TAB1_BASE_INFO_HASH,
+    LEGACY_F3_TAB2_PET_HASH, LEGACY_F3_TAB3_MASTER_PRENTICE_HASH, LEGACY_F3_TAB4_MARRIAGE_HASH,
+};
+use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+
+const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
+const VIEWPORT: (u32, u32) = (800, 600);
+
+fn open_ui_paks() -> Vec<PakArchive> {
+    let data_dir = Path::new(REAL_CLIENT_DIR).join("data");
+    assert!(
+        data_dir.exists(),
+        "real client data folder missing: {}",
+        data_dir.display()
+    );
+    ["shiina.pak", "ui.pak"]
+        .iter()
+        .filter_map(|name| PakArchive::open(data_dir.join(name)).ok())
+        .collect()
+}
+
+fn load_pak_layout(ui_paks: &[PakArchive], hash: u32) -> jx2_ui::LayoutDoc {
+    let doc = ui_paks
+        .iter()
+        .find(|pak| pak.contains_hash(hash))
+        .and_then(|pak| load_layout_from_pak(pak, hash).ok())
+        .unwrap_or_else(|| panic!("missing legacy layout 0x{hash:08x} in shiina.pak / ui.pak"));
+    assert!(
+        !doc.sections.is_empty(),
+        "legacy layout 0x{hash:08x} parsed with 0 sections"
+    );
+    doc
+}
+
+fn legacy_f3_tabs_host() -> ScreenHost {
+    let client_path = Path::new(REAL_CLIENT_DIR);
+    let data_dir = client_path.join("data");
+
+    let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+    for pak_name in ["update_c.pak"]
+        .into_iter()
+        .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+    {
+        let pak_path = data_dir.join(pak_name);
+        let archive =
+            PakArchive::open(&pak_path).unwrap_or_else(|e| panic!("cannot open {pak_name}: {e}"));
+        vfs.add_package(archive);
+    }
+    let vfs = Arc::new(vfs);
+
+    let ui_paks = open_ui_paks();
+    let frame = load_pak_layout(&ui_paks, LEGACY_F3_FRAME_HASH);
+    let equip = load_pak_layout(&ui_paks, LEGACY_F3_EQUIP_HASH);
+    let tab1 = load_pak_layout(&ui_paks, LEGACY_F3_TAB1_BASE_INFO_HASH);
+    let tab2 = load_pak_layout(&ui_paks, LEGACY_F3_TAB2_PET_HASH);
+    let tab3 = load_pak_layout(&ui_paks, LEGACY_F3_TAB3_MASTER_PRENTICE_HASH);
+    let tab4 = load_pak_layout(&ui_paks, LEGACY_F3_TAB4_MARRIAGE_HASH);
+
+    let legacy_f3 = compose_legacy_f3_layout(
+        &frame,
+        &equip,
+        [Some(&tab1), Some(&tab2), Some(&tab3), Some(&tab4)],
+    );
+
+    let mut docs = world_item_layouts();
+    docs.push(legacy_f3);
+
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+    let session = GameSession::new(sim);
+    let shell = DawnUiShell::new(
+        LayoutLoader::from_docs(docs),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    let mut host = ScreenHost::new(VIEWPORT, shell);
+    host.attach_world_items(session, &vfs, None)
+        .expect("attach_world_items should succeed");
+    host
+}
+
+fn click_f3_widget(host: &mut ScreenHost, widget_name: &str, now_ms: &mut u32) {
+    let metrics = FixedMetrics { per_char: 7 };
+    let center = {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .expect("legacy F3 must be open");
+        let id = f3
+            .tree
+            .find(widget_name)
+            .unwrap_or_else(|| panic!("missing F3 widget {widget_name}"));
+        f3.tree.widget(id).unwrap().absolute.center()
+    };
+    let logical = (center.x as f32, center.y as f32);
+    let physical = (f64::from(center.x), f64::from(center.y));
+    *now_ms += 10;
+    host.handle_input(
+        &InputEvent::MouseMove { physical, logical },
+        *now_ms,
+        &metrics,
+    );
+    *now_ms += 10;
+    host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Left,
+            logical,
+        },
+        *now_ms,
+        &metrics,
+    );
+    *now_ms += 10;
+    host.handle_input(
+        &InputEvent::MouseUp {
+            button: MouseButton::Left,
+            logical,
+        },
+        *now_ms,
+        &metrics,
+    );
+}
+
+#[test]
+fn f3_defaults_to_tab_0_with_all_four_secondary_tabs_composed_without_main_collision() {
+    let mut host = legacy_f3_tabs_host();
+    let metrics = FixedMetrics { per_char: 7 };
+    let res = host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::F3,
+            is_repeat: false,
+        },
+        100,
+        &metrics,
+    );
+    assert_eq!(res.opened, Some(LEGACY_F3_FRAME_HASH));
+
+    let f3 = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+        .expect("legacy F3 must be open");
+
+    assert_eq!(f3.tree.roots().len(), 1, "F3 must have a single frame root");
+    let main_head = f3.tree.find("MainHead").expect("MainHead must exist");
+    assert_eq!(f3.root, main_head);
+
+    let main_count = f3
+        .tree
+        .arena()
+        .iter()
+        .filter(|w| w.name.eq_ignore_ascii_case("Main"))
+        .count();
+    assert_eq!(
+        main_count, 1,
+        "secondary tabs must not introduce colliding [Main] widgets"
+    );
+
+    let main_id = f3.tree.find("Main").expect("Tab 0 Main must exist");
+    assert_eq!(f3.tree.widget(main_id).unwrap().parent, Some(main_head));
+    assert!(
+        !f3.tree
+            .widget(main_id)
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN),
+        "Tab 0 Main must be visible by default"
+    );
+    let attr_id = f3
+        .tree
+        .find("AttributePad")
+        .expect("AttributePad must exist");
+    assert!(
+        !f3.tree
+            .widget(attr_id)
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN),
+        "AttributePad must be visible by default"
+    );
+
+    for i in 0..=4 {
+        let name = format!("BtnInfoPad_{i}");
+        let id = f3
+            .tree
+            .find(&name)
+            .unwrap_or_else(|| panic!("missing {name}"));
+        let flags = f3.tree.widget(id).unwrap().flags;
+        assert!(
+            !flags.contains(WidgetFlags::DISABLED),
+            "{name} must be enabled"
+        );
+        assert_eq!(
+            flags.contains(WidgetFlags::CHECKED),
+            i == 0,
+            "{name} CHECKED mismatch on default Tab 0"
+        );
+    }
+
+    for tab in 1..=4 {
+        let page_name = format!("TabPage_{tab}");
+        let page_id = f3
+            .tree
+            .find(&page_name)
+            .unwrap_or_else(|| panic!("missing {page_name}"));
+        let page = f3.tree.widget(page_id).unwrap();
+        assert_eq!(
+            page.parent,
+            Some(main_head),
+            "{page_name} must be parented to MainHead"
+        );
+        assert!(
+            page.flags.contains(WidgetFlags::HIDDEN),
+            "{page_name} must be hidden by default"
+        );
+        let child_prefix = format!("TabPage_{tab}_");
+        let prefixed_children = f3
+            .tree
+            .arena()
+            .iter()
+            .filter(|w| w.name.starts_with(&child_prefix))
+            .count();
+        assert!(
+            prefixed_children > 0,
+            "{page_name} must contain prefixed child widgets"
+        );
+    }
+}
+
+#[test]
+fn clicking_btn_info_pad_switches_tabs_and_restores_tab_0() {
+    let mut host = legacy_f3_tabs_host();
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut now_ms = 100;
+    let res = host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::F3,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(res.opened, Some(LEGACY_F3_FRAME_HASH));
+
+    let tab0_draw = host.draw_list(now_ms, &metrics);
+    assert!(
+        tab0_draw.texts().any(|t| t.text.contains("Sinh lực")),
+        "Tab 0 must render [TextAttrs] rows"
+    );
+
+    for target_tab in 1..=4u8 {
+        click_f3_widget(&mut host, &format!("BtnInfoPad_{target_tab}"), &mut now_ms);
+
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .expect("legacy F3 must remain open");
+
+        for i in 0..=4u8 {
+            let id = f3.tree.find(&format!("BtnInfoPad_{i}")).unwrap();
+            assert_eq!(
+                f3.tree
+                    .widget(id)
+                    .unwrap()
+                    .flags
+                    .contains(WidgetFlags::CHECKED),
+                i == target_tab,
+                "BtnInfoPad_{i} CHECKED mismatch on tab {target_tab}"
+            );
+        }
+
+        for tab0_widget in ["Main", "AttributePad", "Obj_0"] {
+            let id = f3.tree.find(tab0_widget).unwrap();
+            assert!(
+                f3.tree
+                    .widget(id)
+                    .unwrap()
+                    .flags
+                    .contains(WidgetFlags::HIDDEN),
+                "{tab0_widget} must be hidden on tab {target_tab}"
+            );
+        }
+
+        for page in 1..=4u8 {
+            let id = f3.tree.find(&format!("TabPage_{page}")).unwrap();
+            assert_eq!(
+                f3.tree
+                    .widget(id)
+                    .unwrap()
+                    .flags
+                    .contains(WidgetFlags::HIDDEN),
+                page != target_tab,
+                "TabPage_{page} HIDDEN mismatch on tab {target_tab}"
+            );
+        }
+
+        let draw = host.draw_list(now_ms, &metrics);
+        assert!(
+            !draw.texts().any(|t| t.text.contains("Sinh lực")),
+            "[TextAttrs] must be skipped on tab {target_tab}"
+        );
+    }
+
+    // Restore Tab 0.
+    click_f3_widget(&mut host, "BtnInfoPad_0", &mut now_ms);
+    {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .expect("legacy F3 must remain open");
+        for i in 0..=4u8 {
+            let id = f3.tree.find(&format!("BtnInfoPad_{i}")).unwrap();
+            assert_eq!(
+                f3.tree
+                    .widget(id)
+                    .unwrap()
+                    .flags
+                    .contains(WidgetFlags::CHECKED),
+                i == 0,
+                "BtnInfoPad_{i} CHECKED mismatch after restoring Tab 0"
+            );
+        }
+        for tab0_widget in ["Main", "AttributePad", "Obj_0"] {
+            let id = f3.tree.find(tab0_widget).unwrap();
+            assert!(
+                !f3.tree
+                    .widget(id)
+                    .unwrap()
+                    .flags
+                    .contains(WidgetFlags::HIDDEN),
+                "{tab0_widget} must be visible after restoring Tab 0"
+            );
+        }
+        for page in 1..=4u8 {
+            let id = f3.tree.find(&format!("TabPage_{page}")).unwrap();
+            assert!(
+                f3.tree
+                    .widget(id)
+                    .unwrap()
+                    .flags
+                    .contains(WidgetFlags::HIDDEN),
+                "TabPage_{page} must be hidden after restoring Tab 0"
+            );
+        }
+    }
+    let restored_draw = host.draw_list(now_ms, &metrics);
+    assert!(
+        restored_draw.texts().any(|t| t.text.contains("Sinh lực")),
+        "[TextAttrs] must render again after restoring Tab 0"
+    );
+}
+
+#[test]
+fn closing_and_reopening_f3_resets_to_tab_0() {
+    let mut host = legacy_f3_tabs_host();
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut now_ms = 100;
+    host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::F3,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    click_f3_widget(&mut host, "BtnInfoPad_2", &mut now_ms);
+    click_f3_widget(&mut host, "BtnClose", &mut now_ms);
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_F3_FRAME_HASH),
+        "BtnClose must close F3"
+    );
+
+    now_ms += 10;
+    let reopened = host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::F3,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(reopened.opened, Some(LEGACY_F3_FRAME_HASH));
+
+    let f3 = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+        .expect("reopened F3 must be open");
+    assert!(
+        f3.tree
+            .widget(f3.tree.find("BtnInfoPad_0").unwrap())
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::CHECKED),
+        "reopened F3 must check BtnInfoPad_0"
+    );
+    assert!(
+        f3.tree
+            .widget(f3.tree.find("TabPage_2").unwrap())
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN),
+        "reopened F3 must hide TabPage_2"
+    );
+    let draw = host.draw_list(now_ms, &metrics);
+    assert!(
+        draw.texts().any(|t| t.text.contains("Sinh lực")),
+        "reopened F3 must render Tab 0 [TextAttrs]"
+    );
+}
