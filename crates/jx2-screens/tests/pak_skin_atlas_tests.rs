@@ -3962,7 +3962,7 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
     host.tick(now_ms);
 
     // 1. SCR-09 Multichannel Chat (0x181bce67 + 0x0c294e41):
-    //    - Verify WndMain sits at y=530 below ChatRoom_List (354..474) and tabs/[GUILD] (504..523)
+    //    - Verify WndMain sits at y=530 below ChatRoom_List (354..474) and channel tabs (504..523)
     //    - Verify channels, messages, scroll clamping (6 lines without banner), draft retention on Enter refocus, and send
     {
         let chat = host
@@ -4579,18 +4579,10 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
     host.tick(now_ms);
 
     // 4a. SCR-12 Guild NotInGuild gating: member-only buttons emit 0 packets; Tab1/BtnRefresh works.
-    let guild_chip_pt = {
-        let draw = host.draw_list(now_ms, &metrics);
-        let chip = draw
-            .texts()
-            .find(|t| t.text.as_ref() == "[GUILD]")
-            .expect("[GUILD] chip on legacy Chat");
-        (chip.rect.center().x, chip.rect.center().y)
-    };
-    let _ = click_point(
+    click_widget(
         &mut host,
-        guild_chip_pt.0,
-        guild_chip_pt.1,
+        LEGACY_CHAT_PANEL_HASH,
+        "BtnBangPai",
         &mut now_ms,
         &metrics,
     );
@@ -4601,7 +4593,7 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
             .screens()
             .iter()
             .any(|s| s.hash == LEGACY_GUILD_PANEL_HASH),
-        "Clicking [GUILD] chip must open legacy Guild 0xf428b83a"
+        "Clicking BtnBangPai must open legacy Guild 0xf428b83a"
     );
     {
         let hud = host
@@ -4744,10 +4736,10 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
         assert!(session.feed_network_frame(&scr09_12_guild_0x62(0x31, &12345u32.to_le_bytes())));
         let _ = session.drain_outbound_packets();
     }
-    let _ = click_point(
+    click_widget(
         &mut host,
-        guild_chip_pt.0,
-        guild_chip_pt.1,
+        LEGACY_CHAT_PANEL_HASH,
+        "BtnBangPai",
         &mut now_ms,
         &metrics,
     );

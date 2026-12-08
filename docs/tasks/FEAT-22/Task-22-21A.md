@@ -1,13 +1,13 @@
 # TASK-22-21A: Gate legacy Chat `[GUILD]` chip and relocate `[TabButtons]` inside Chat root above `channel_tab_rects`
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Severity:** `MEDIUM`
 - **Complexity:** `[Complexity: Medium]`
 - **Origin:** Planned (FEAT-22, Live Audit Track 5 `T5-06`, `T5-07`)
 - **Branch:** `feat/FEAT-22-live-client-playability-remediation`
 - **Estimate:** 1h — stop and re-plan before exceeding 2h
 - **Depends on:** `TASK-22-20A` (must be Completed — sequences shared edits to `pak_skin_atlas_tests.rs`)
-- **Evidence:** [docs/evidence/f3-attribute-pad-and-hud-zorder.md](../../evidence/f3-attribute-pad-and-hud-zorder.md) — §3 (Chat `[GUILD]` chip & `[TabButtons]` `StartX=15, StartY=120, XOffset=55`)
+- **Evidence:** [docs/evidence/f3-attribute-pad-and-hud-zorder.md](../../evidence/f3-attribute-pad-and-hud-zorder.md) — §5 (Chat `[GUILD]` chip & `[TabButtons]` `StartX=15, StartY=120, XOffset=55`)
 
 ## Goal
 Hide the synthetic `[GUILD]` chip on `LEGACY_CHAT_PANEL_HASH` (where `BtnBangPai` already toggles Guild), relocate legacy `filter_tab_rects` to `(root.x + 15 + idx * 55, root.y + 120, 52, 19)` cleanly above existing `channel_tab_rects` (`root.y + 150`), and update `pak_skin_atlas_tests.rs:4534-4557`.
@@ -38,11 +38,11 @@ Expect: all tests pass, 0 failed.
 - `channel_tab_rects` at `root.y + 150` (preserve intact)
 
 ## Done when
-- [ ] Legacy Chat hides `[GUILD]` chip, places `filter_tab_rects` at `(root.x + 15 + idx * 55, root.y + 120, 52, 19)` above `channel_tab_rects`, and synthetic Chat `[GUILD]` tests remain green
-- [ ] `chat_legacy_layout_tests` passes (production caller: `ScreenHost::draw_list` & `hit_filter_tab` -> `filter_tab_rects` / `guild_toggle_chip_rect`)
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --lib --test chat_legacy_layout_tests --test chat_commands_links_news_tests --test guild_screen_tests --test screen_layout_geometry_tests --test pak_skin_atlas_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test chat_legacy_layout_tests --test guild_screen_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
-- [ ] No field/state is written but never read
+- [x] Legacy Chat hides `[GUILD]` chip, places `filter_tab_rects` at `(root.x + 15 + idx * 55, root.y + 120, 52, 19)` above `channel_tab_rects`, and synthetic Chat `[GUILD]` tests remain green
+- [x] `chat_legacy_layout_tests` passes (production caller: `ScreenHost::draw_list` & `hit_filter_tab` -> `filter_tab_rects` / `guild_toggle_chip_rect`)
+- [x] Scoped tests pass: `cargo test -p jx2-screens --lib --test chat_legacy_layout_tests --test chat_commands_links_news_tests --test guild_screen_tests --test screen_layout_geometry_tests --test pak_skin_atlas_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test chat_legacy_layout_tests --test guild_screen_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
+- [x] No field/state is written but never read
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-08: Gated legacy Chat `[GUILD]` chip, relocated legacy `filter_tab_rects` (`y+120..139`) and `status_banner` (`y+100..116`), added `chat_legacy_layout_tests.rs`, updated `pak_skin_atlas_tests.rs`; scoped tests, clippy, fmt, and Neon-High review approved.

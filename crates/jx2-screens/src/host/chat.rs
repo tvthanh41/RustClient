@@ -43,6 +43,11 @@ pub const NEWS_MARQUEE_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 6);
 pub const ITEM_LINK_TOOLTIP_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 7);
 
 const LEGACY_TAB_BUTTON_SPR_HASH: u32 = 0xbd14_e7de;
+const LEGACY_FILTER_TAB_START_X: i32 = 15;
+const LEGACY_FILTER_TAB_START_Y: i32 = 120;
+const LEGACY_FILTER_TAB_X_OFFSET: i32 = 55;
+const LEGACY_FILTER_TAB_WIDTH: i32 = 52;
+const LEGACY_FILTER_TAB_HEIGHT: i32 = 19;
 const FILTER_TAB_Y_ABOVE: i32 = 20;
 const FILTER_TAB_HEIGHT: i32 = 18;
 const FILTER_TAB_GAP: i32 = 3;
@@ -74,6 +79,7 @@ const GUILD_CHIP_WIDTH: i32 = 64;
 const GUILD_CHIP_RIGHT_MARGIN: i32 = 8;
 const LOG_Y_OFFSET: i32 = 30;
 const BANNER_Y_OFFSET: i32 = 112;
+const LEGACY_BANNER_Y_OFFSET: i32 = 100;
 const CHIP_X_OFFSET: i32 = 8;
 const CHIP_Y_OFFSET: i32 = 132;
 const CHIP_WIDTH: i32 = 66;
@@ -522,9 +528,30 @@ fn filter_tab_rects(
     metrics: &dyn TextMetrics,
 ) -> Vec<FilterTabRect> {
     let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
-    let mut x = if is_legacy { root.x + 14 } else { root.x + 4 };
-    let y = root.y - FILTER_TAB_Y_ABOVE;
     let mut tabs = Vec::with_capacity(ChatTabFilter::ALL.len());
+    if is_legacy {
+        // See docs/evidence/f3-attribute-pad-and-hud-zorder.md §5 ([TabButtons] StartX=15, StartY=120, XOffset=55).
+        for (idx, tab) in ChatTabFilter::ALL.into_iter().enumerate() {
+            let rect = RectI::new(
+                root.x + LEGACY_FILTER_TAB_START_X + (idx as i32) * LEGACY_FILTER_TAB_X_OFFSET,
+                root.y + LEGACY_FILTER_TAB_START_Y,
+                LEGACY_FILTER_TAB_WIDTH,
+                LEGACY_FILTER_TAB_HEIGHT,
+            );
+            let scissor = rect.intersect(&root).intersect(&viewport_rect);
+            if !scissor.is_empty() {
+                tabs.push(FilterTabRect {
+                    tab,
+                    label: tab.label(),
+                    rect,
+                    scissor,
+                });
+            }
+        }
+        return tabs;
+    }
+    let mut x = root.x + 4;
+    let y = root.y - FILTER_TAB_Y_ABOVE;
     for tab in ChatTabFilter::ALL {
         let label = tab.label();
         let width = (metrics.advance(label, 12) + 8).clamp(34, 84);
@@ -830,12 +857,30 @@ pub(crate) fn draw_chat_overlay(
 
     for ftab in filter_tab_rects(is_legacy, root.absolute, viewport, metrics) {
         let is_active = ui.active_tab == ftab.tab;
-        let (fill, border, text_color) = if is_active {
-            ([56, 72, 98, 235], [140, 168, 210, 255], [255, 255, 255])
+        let text_color = if is_active {
+            [255, 255, 255]
         } else {
-            ([24, 30, 42, 220], [82, 92, 112, 255], [200, 208, 220])
+            [200, 208, 220]
         };
-        append_solid_box(part, screen.root, ftab.rect, fill, border, ftab.scissor);
+        if is_legacy {
+            part.items.push(DrawItem::Quad(UiQuad {
+                widget: screen.root,
+                key: SpriteKey::new(LEGACY_TAB_BUTTON_SPR_HASH, u16::from(is_active)),
+                dst: ftab.rect,
+                src: None,
+                stretch: false,
+                tint: [255, 255, 255, 255],
+                scissor: ftab.scissor,
+            }));
+            part.stats.quads += 1;
+        } else {
+            let (fill, border) = if is_active {
+                ([56, 72, 98, 235], [140, 168, 210, 255])
+            } else {
+                ([24, 30, 42, 220], [82, 92, 112, 255])
+            };
+            append_solid_box(part, screen.root, ftab.rect, fill, border, ftab.scissor);
+        }
         push_text(
             part,
             screen.root,
@@ -922,7 +967,7 @@ pub(crate) fn draw_chat_overlay(
         let banner_rect = if is_legacy {
             RectI::new(
                 root.absolute.x + 20,
-                root.absolute.y + 124,
+                root.absolute.y + LEGACY_BANNER_Y_OFFSET,
                 280,
                 LINE_HEIGHT,
             )
@@ -1042,17 +1087,16 @@ fn guild_toggle_chip_rect(
     root: RectI,
     viewport: (i32, i32),
 ) -> Option<(RectI, RectI)> {
+    if is_legacy {
+        return None;
+    }
     let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
-    let rect = if is_legacy {
-        RectI::new(root.x + 249, root.y + 150, GUILD_CHIP_WIDTH, 19)
-    } else {
-        RectI::new(
-            root.x + root.width - GUILD_CHIP_RIGHT_MARGIN - GUILD_CHIP_WIDTH,
-            root.y + TAB_BAR_Y_OFFSET,
-            GUILD_CHIP_WIDTH,
-            TAB_BAR_HEIGHT,
-        )
-    };
+    let rect = RectI::new(
+        root.x + root.width - GUILD_CHIP_RIGHT_MARGIN - GUILD_CHIP_WIDTH,
+        root.y + TAB_BAR_Y_OFFSET,
+        GUILD_CHIP_WIDTH,
+        TAB_BAR_HEIGHT,
+    );
     let scissor = rect.intersect(&root).intersect(&viewport_rect);
     (!scissor.is_empty()).then_some((rect, scissor))
 }
@@ -1157,7 +1201,7 @@ fn apply_scroll_delta(
     true
 }
 
-/// Returns `Some(tab)` when `cursor` hits one of the 5 filter-tab chips above the top-most unblocked chat panel.
+/// Returns `Some(tab)` when `cursor` hits one of the 5 filter tabs on the top-most unblocked chat panel.
 pub(crate) fn hit_filter_tab(
     shell: &DawnUiShell,
     cursor: PointI,

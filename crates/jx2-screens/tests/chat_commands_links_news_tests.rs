@@ -706,7 +706,7 @@ fn filter_tab_click_does_not_raise_overlapping_screen_behind_chat() {
         .rect;
     let tab_pt = whisper_tab_rect.center();
 
-    // Confirm F3 actually overlaps the filter tab point above chat.
+    // Confirm F3 overlaps the Mật filter tab point inside the legacy chat panel.
     let f3_hits_tab = h
         .host
         .shell()
