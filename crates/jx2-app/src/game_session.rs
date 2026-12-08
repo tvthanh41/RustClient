@@ -4523,7 +4523,7 @@ impl GameSession {
     ///
     /// Checks blocking gates before cancelling active [`AutoMoveController`], switches between
     /// direct movement and A* auto-movement via [`has_direct_los`], applies local prediction, and
-    /// queues `C2S 0x24` (`NpcImmedCommandSync`) when permitted.
+    /// queues `C2S 0x23` (`NpcCommandSync`) when permitted.
     pub fn request_click_move(&mut self, camera: &IsometricCamera, screen: ScreenCoord) -> bool {
         let Some((spatial, cur_mps, map_z, doing, immobilize_root, attr_c2)) =
             self.local_player_move_snapshot()
@@ -4739,9 +4739,8 @@ impl GameSession {
         };
         let run_mode = entity.run_mode;
         let req = MoveEmitRequest {
-            npc_id: entity.dw_id,
             target_mps,
-            running: run_mode,
+            subworld_id: (self.sim.world.subworld.subworld_id & 0xFFFF) as i32,
             loop_rate: self.sim.loop_rate,
             doing_blocked: entity.doing.blocks_client_move(),
             immobilized: entity.immobilize_root || (entity.attr_c2 & 1) != 0,
@@ -4751,7 +4750,7 @@ impl GameSession {
         match self.cmd_emitter.try_emit_move_to(req) {
             Ok(pkt) => {
                 self.outbound_packets
-                    .push(ClientPacket::NpcImmedCommandSync(pkt));
+                    .push(ClientPacket::NpcCommandSync(pkt));
                 self.pending_waypoint_sync = None;
                 self.storage.close_local();
                 self.shop.close_local();

@@ -5,7 +5,7 @@ use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::GameSession;
 use jx2_nav::{AutoMoveState, MapRegionRect, ObstacleGrid, WorldPathGraph};
-use jx2_protocol::npc::{C2sNpcImmedCommandSync, S2cSyncWorld};
+use jx2_protocol::npc::{C2sNpcCommandSync, S2cSyncWorld};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{ClientPacket, ProtocolDispatcher, ServerPacket};
 use jx2_screens::host::{world_item_layouts, ScreenHost, LEGACY_WORLD_MAP_HASH};
@@ -298,7 +298,7 @@ fn tab_map_projects_click_to_automove() {
     assert_eq!(packets.len(), 1);
     assert!(matches!(
         packets[0],
-        ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync { .. })
+        ClientPacket::NpcCommandSync(C2sNpcCommandSync { .. })
     ));
 
     let list_dest = host.draw_list(7, &metrics);
@@ -548,7 +548,7 @@ fn legacy_world_map_click_starts_cross_map_plan_cancels_drag_and_esc_cancels() {
     assert!(session
         .drain_outbound_packets()
         .iter()
-        .any(|p| matches!(p, ClientPacket::NpcImmedCommandSync(_))));
+        .any(|p| matches!(p, ClientPacket::NpcCommandSync(_))));
 
     // First Esc closes LEGACY_WORLD_MAP_HASH; second Esc cancels active CrossMapPlan before System Menu.
     let esc_close_map = host.handle_input(
@@ -668,7 +668,7 @@ fn legacy_world_map_click_starts_cross_map_plan_cancels_drag_and_esc_cancels() {
         session
             .drain_outbound_packets()
             .iter()
-            .all(|p| !matches!(p, ClientPacket::NpcImmedCommandSync(_))),
+            .all(|p| !matches!(p, ClientPacket::NpcCommandSync(_))),
         "LEGACY_WORLD_MAP_HASH map-only arrival must not emit a bogus walk to (0, 0)"
     );
 }

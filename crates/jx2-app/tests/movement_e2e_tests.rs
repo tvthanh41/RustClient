@@ -2,7 +2,7 @@
 //!
 //! Verifies:
 //! 1. Screen click -> triangle `ObstacleGrid` -> A* + DDA LOS -> `AutoMoveController` ->
-//!    18-byte `C2S 0x24` + 2-tick debounce.
+//!    18-byte `C2S 0x23` + 2-tick debounce.
 //! 2. 18 TPS `LocalPathFinder` dynamic monster avoidance.
 //! 3. Inbound `S2C 0x25` `SmoothDrift` (`<= 400` MPS) exponential visual decay in `RenderFrame`.
 //! 4. Inbound `S2C 0x25` `HardSnap` (`> 400` MPS and `flag_bit30 == true`) and `S2C 0x22` `ClearAll`.
@@ -313,18 +313,20 @@ fn click_triangle_obstacle_astar_c2s_wire_and_two_tick_debounce() {
     let move_pkt = packets
         .iter()
         .find_map(|pkt| match pkt {
-            ClientPacket::NpcImmedCommandSync(cmd) => Some(cmd.clone()),
+            ClientPacket::NpcCommandSync(cmd) if cmd.cmd_kind == NpcCommandKind::MoveTo => {
+                Some(cmd.clone())
+            }
             _ => None,
         })
-        .expect("click must queue C2S 0x24 NpcImmedCommandSync");
+        .expect("click must queue C2S 0x23 NpcCommandSync");
     assert_eq!(move_pkt.cmd_kind, NpcCommandKind::MoveTo);
 
     let mut c2s_encoder = ProtocolDispatcher::new();
     let wire = c2s_encoder
-        .encode_c2s(&ClientPacket::NpcImmedCommandSync(move_pkt))
-        .expect("C2S 0x24 must encode cleanly");
-    assert_eq!(wire.len(), 18, "C2S 0x24 wire length must be 18 bytes");
-    assert_eq!(wire[0], 0x24, "C2S opcode must be 0x24");
+        .encode_c2s(&ClientPacket::NpcCommandSync(move_pkt))
+        .expect("C2S 0x23 must encode cleanly");
+    assert_eq!(wire.len(), 18, "C2S 0x23 wire length must be 18 bytes");
+    assert_eq!(wire[0], 0x23, "C2S opcode must be 0x23");
 
     // Advance ticks until AutoMoveController arrives around the barrier.
     for _ in 0..80 {

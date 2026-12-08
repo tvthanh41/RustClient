@@ -12,8 +12,7 @@ use jx2_combat::{CastDecision, CastTarget};
 use jx2_item::{default_profile_rooms, EquipmentSlot, ItemKey, EQUIP_SLOT_COUNT, ROOM_BAG};
 use jx2_nav::{AutoMoveState, MapRegionRect, ObstacleGrid, WorldPathGraph};
 use jx2_protocol::npc::{
-    C2sNpcCommandSync, C2sNpcImmedCommandSync, NpcNormalEquipRaw, PackedNpcPosition,
-    S2cNpcNormalSync,
+    C2sNpcCommandSync, NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync,
 };
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
@@ -249,10 +248,9 @@ fn scenario_1_trap_hop_sync_world_resumes_final_destination_astar_walk() {
 
     let hop0_packets = session.drain_outbound_packets();
     assert!(
-        hop0_packets.iter().any(|p| matches!(
-            p,
-            ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync { .. })
-        )),
+        hop0_packets
+            .iter()
+            .any(|p| matches!(p, ClientPacket::NpcCommandSync(C2sNpcCommandSync { .. }))),
         "Trap hop must emit A* move command toward src_cell (10, 10)"
     );
 
@@ -269,10 +267,9 @@ fn scenario_1_trap_hop_sync_world_resumes_final_destination_astar_walk() {
     );
     let final_packets = session.drain_outbound_packets();
     assert!(
-        final_packets.iter().any(|p| matches!(
-            p,
-            ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync { .. })
-        )),
+        final_packets
+            .iter()
+            .any(|p| matches!(p, ClientPacket::NpcCommandSync(C2sNpcCommandSync { .. }))),
         "arrival on map 200 must emit A* move toward final_dest_mps (640, 640)"
     );
 
@@ -291,7 +288,7 @@ fn scenario_1_trap_hop_sync_world_resumes_final_destination_astar_walk() {
         session
             .drain_outbound_packets()
             .iter()
-            .all(|p| !matches!(p, ClientPacket::NpcImmedCommandSync(_))),
+            .all(|p| !matches!(p, ClientPacket::NpcCommandSync(_))),
         "unexpected map transition must cancel CrossMapPlan and emit no resume movement"
     );
 }
@@ -383,7 +380,7 @@ fn scenario_2_wayout_npc_two_step_sel_chain_intercepts_say_and_resumes_after_syn
         session
             .drain_outbound_packets()
             .iter()
-            .any(|p| matches!(p, ClientPacket::NpcImmedCommandSync(_))),
+            .any(|p| matches!(p, ClientPacket::NpcCommandSync(_))),
         "must resume final destination A* walk after S2C 0x22 to map 300"
     );
 }
@@ -549,7 +546,7 @@ fn scenario_4_wayout_scroll_uses_bag_scroll_item_1_5_1() {
     assert!(session
         .drain_outbound_packets()
         .iter()
-        .any(|p| matches!(p, ClientPacket::NpcImmedCommandSync(_))));
+        .any(|p| matches!(p, ClientPacket::NpcCommandSync(_))));
 }
 
 #[test]
@@ -670,7 +667,7 @@ fn scenario_6_map_only_cross_map_arrival_completes_without_bogus_origin_walk() {
             session
                 .drain_outbound_packets()
                 .iter()
-                .all(|p| !matches!(p, ClientPacket::NpcImmedCommandSync(_))),
+                .all(|p| !matches!(p, ClientPacket::NpcCommandSync(_))),
             "map-only arrival must not emit a bogus walk to (0, 0)"
         );
     }
@@ -702,7 +699,7 @@ fn scenario_6_map_only_cross_map_arrival_completes_without_bogus_origin_walk() {
             session
                 .drain_outbound_packets()
                 .iter()
-                .all(|p| !matches!(p, ClientPacket::NpcImmedCommandSync(_))),
+                .all(|p| !matches!(p, ClientPacket::NpcCommandSync(_))),
             "map-only F11 QuestActionPoint arrival must not emit a bogus walk to (0, 0)"
         );
     }
@@ -739,7 +736,7 @@ fn scenario_7_same_map_no_grid_fallback_and_out_of_range_sync_world_clear_cross_
         assert!(session
             .drain_outbound_packets()
             .iter()
-            .any(|p| matches!(p, ClientPacket::NpcImmedCommandSync(_))));
+            .any(|p| matches!(p, ClientPacket::NpcCommandSync(_))));
 
         feed_s2c(
             &mut session,

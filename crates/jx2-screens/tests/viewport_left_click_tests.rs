@@ -5,8 +5,8 @@ use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::GameSession;
 use jx2_protocol::npc::{
-    C2sNpcCommandSync, C2sNpcImmedCommandSync, NpcCommandKind, NpcMinFlags, NpcNormalEquipRaw,
-    PackedNpcPosition, S2cNpcMinSync, S2cNpcNormalSync,
+    C2sNpcCommandSync, NpcCommandKind, NpcMinFlags, NpcNormalEquipRaw, PackedNpcPosition,
+    S2cNpcMinSync, S2cNpcNormalSync,
 };
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
@@ -413,10 +413,18 @@ fn friendly_npc_click_emits_talk_in_range_and_approach_when_far() {
         .unwrap()
         .drain_outbound_packets();
     assert!(
-        outbound
-            .iter()
-            .any(|p| matches!(p, ClientPacket::NpcImmedCommandSync(_))),
-        "far NPC click must emit approach move, got {outbound:?}"
+        outbound.iter().any(|p| matches!(
+            p,
+            ClientPacket::NpcCommandSync(cmd) if cmd.cmd_kind == NpcCommandKind::MoveTo
+        )),
+        "far NPC click must emit approach MoveTo, got {outbound:?}"
+    );
+    assert!(
+        !outbound.iter().any(|p| matches!(
+            p,
+            ClientPacket::NpcCommandSync(cmd) if cmd.cmd_kind == NpcCommandKind::Target
+        )),
+        "far NPC click must not emit immediate Target (talk), got {outbound:?}"
     );
 }
 
@@ -453,7 +461,7 @@ fn ground_object_click_emits_pick_obj_in_range_and_approach_when_far() {
     assert!(
         outbound
             .iter()
-            .any(|p| matches!(p, ClientPacket::NpcImmedCommandSync(_))),
+            .any(|p| matches!(p, ClientPacket::NpcCommandSync(_))),
         "far KObj click must emit approach move, got {outbound:?}"
     );
 }
@@ -487,7 +495,7 @@ fn hostile_mob_click_selects_and_attacks_in_range_or_chases_out_of_range() {
         "in-range hostile mob click must emit Attack command, got {outbound:?}"
     );
 
-    // Out-of-range hostile mob -> selects target and emits chase move (C2S 0x24).
+    // Out-of-range hostile mob -> selects target and emits chase move (C2S 0x23).
     let mut far_host = world_host(None);
     let far_mps = (LOCAL_MPS.0 + 280, LOCAL_MPS.1 + 120);
     spawn_npc(&mut far_host, 3102, 0, 2, "FarMob", far_mps);
@@ -501,10 +509,18 @@ fn hostile_mob_click_selects_and_attacks_in_range_or_chases_out_of_range() {
         .unwrap()
         .drain_outbound_packets();
     assert!(
-        outbound_far
-            .iter()
-            .any(|p| matches!(p, ClientPacket::NpcImmedCommandSync(_))),
-        "out-of-range hostile mob click must emit chase move, got {outbound_far:?}"
+        outbound_far.iter().any(|p| matches!(
+            p,
+            ClientPacket::NpcCommandSync(cmd) if cmd.cmd_kind == NpcCommandKind::MoveTo
+        )),
+        "out-of-range hostile mob click must emit chase MoveTo, got {outbound_far:?}"
+    );
+    assert!(
+        !outbound_far.iter().any(|p| matches!(
+            p,
+            ClientPacket::NpcCommandSync(cmd) if cmd.cmd_kind == NpcCommandKind::Attack
+        )),
+        "out-of-range hostile mob click must not emit immediate Attack, got {outbound_far:?}"
     );
 }
 
@@ -513,18 +529,16 @@ fn empty_ground_click_and_left_hold_move_reissue_until_mouse_up() {
     let mut host = world_host(None);
     let metrics = FixedMetrics { per_char: 7 };
 
-    // Initial Left-click on empty ground emits C2S 0x24.
+    // Initial Left-click on empty ground emits C2S 0x23.
     let res = host.handle_input(&left_down((480.0, 340.0)), 100, &metrics);
     assert!(res.redraw);
     let outbound = host.world_session_mut().unwrap().drain_outbound_packets();
     assert!(
         matches!(
             outbound.as_slice(),
-            [ClientPacket::NpcImmedCommandSync(
-                C2sNpcImmedCommandSync { .. }
-            )]
+            [ClientPacket::NpcCommandSync(C2sNpcCommandSync { .. })]
         ),
-        "empty ground click must emit C2S 0x24, got {outbound:?}"
+        "empty ground click must emit C2S 0x23, got {outbound:?}"
     );
 
     // MouseMove within 100ms debounce (< 100ms) does NOT re-issue move even after a tick.
@@ -537,27 +551,25 @@ fn empty_ground_click_and_left_hold_move_reissue_until_mouse_up() {
         .is_empty());
 
     // Advance simulation clock within debounce (< 100ms after 100) so cmd_emitter loop_rate
-    // advances without tick() emitting C2S 0x24.
+    // advances without tick() emitting C2S 0x23.
     host.tick(190);
     assert!(
         host.world_session_mut()
             .unwrap()
             .drain_outbound_packets()
             .is_empty(),
-        "tick within 100ms debounce must not emit C2S 0x24"
+        "tick within 100ms debounce must not emit C2S 0x23"
     );
 
-    // MouseMove at >= 100ms after last_hold_move_ms (280 - 100 = 180ms) directly emits C2S 0x24.
+    // MouseMove at >= 100ms after last_hold_move_ms (280 - 100 = 180ms) directly emits C2S 0x23.
     let _ = host.handle_input(&mouse_move((540.0, 380.0)), 280, &metrics);
     let outbound_hold = host.world_session_mut().unwrap().drain_outbound_packets();
     assert!(
         matches!(
             outbound_hold.as_slice(),
-            [ClientPacket::NpcImmedCommandSync(
-                C2sNpcImmedCommandSync { .. }
-            )]
+            [ClientPacket::NpcCommandSync(C2sNpcCommandSync { .. })]
         ),
-        "left-hold MouseMove after 100ms must re-issue C2S 0x24, got {outbound_hold:?}"
+        "left-hold MouseMove after 100ms must re-issue C2S 0x23, got {outbound_hold:?}"
     );
 
     // MouseUp Left clears left_world_move_held; subsequent MouseMove emits nothing.
@@ -869,10 +881,11 @@ fn concealed_friendly_npc_is_not_picked_and_entering_concealment_clears_hover() 
         "left-clicking concealed friendly NPC must not emit talk, got {outbound:?}"
     );
     assert!(
-        outbound
-            .iter()
-            .any(|p| matches!(p, ClientPacket::NpcImmedCommandSync(_))),
-        "left-clicking over concealed NPC should fall through to ground move, got {outbound:?}"
+        outbound.iter().any(|p| matches!(
+            p,
+            ClientPacket::NpcCommandSync(cmd) if cmd.cmd_kind == NpcCommandKind::MoveTo
+        )),
+        "left-clicking over concealed NPC should fall through to ground MoveTo, got {outbound:?}"
     );
 }
 
@@ -920,8 +933,8 @@ fn pick_ground_object_ignores_non_selectable_kinds_and_falls_through_to_move() {
         assert!(
             outbound
                 .iter()
-                .any(|p| matches!(p, ClientPacket::NpcImmedCommandSync(_))),
-            "left-clicking non-selectable kind {kind} must fall through to C2S 0x24 ground move, got {outbound:?}"
+                .any(|p| matches!(p, ClientPacket::NpcCommandSync(_))),
+            "left-clicking non-selectable kind {kind} must fall through to C2S 0x23 ground move, got {outbound:?}"
         );
     }
 
@@ -972,35 +985,35 @@ fn left_hold_with_stationary_cursor_continues_moving_on_tick_until_released_or_b
     let metrics = FixedMetrics { per_char: 7 };
     let hold_cursor = (520.0_f32, 360.0_f32);
 
-    // 1. Pressing Left on walkable ground sets left_world_move_held and emits initial C2S 0x24.
+    // 1. Pressing Left on walkable ground sets left_world_move_held and emits initial C2S 0x23.
     let _ = host.handle_input(&left_down(hold_cursor), 100, &metrics);
     let initial = host.world_session_mut().unwrap().drain_outbound_packets();
     let initial_target = match initial.as_slice() {
-        [ClientPacket::NpcImmedCommandSync(cmd)] => (cmd.param_x, cmd.param_y),
-        other => panic!("initial left-down on ground must emit C2S 0x24, got {other:?}"),
+        [ClientPacket::NpcCommandSync(cmd)] => (cmd.param_x, cmd.param_y),
+        other => panic!("initial left-down on ground must emit C2S 0x23, got {other:?}"),
     };
 
-    // Within 100ms debounce, tick must NOT re-issue C2S 0x24.
+    // Within 100ms debounce, tick must NOT re-issue C2S 0x23.
     host.tick(160);
     assert!(
         host.world_session_mut()
             .unwrap()
             .drain_outbound_packets()
             .is_empty(),
-        "tick within 100ms debounce must not re-issue C2S 0x24"
+        "tick within 100ms debounce must not re-issue C2S 0x23"
     );
 
-    // 2. Advancing tick past 100ms with ZERO MouseMove events re-issues C2S 0x24 toward
+    // 2. Advancing tick past 100ms with ZERO MouseMove events re-issues C2S 0x23 toward
     // the updated world projection of last_cursor as the player advances.
     host.tick(220);
     let tick_outbound_1 = host.world_session_mut().unwrap().drain_outbound_packets();
     let tick_target_1 = match tick_outbound_1.as_slice() {
-        [ClientPacket::NpcImmedCommandSync(cmd)] => (cmd.param_x, cmd.param_y),
-        other => panic!("stationary left-hold tick >= 100ms must emit C2S 0x24, got {other:?}"),
+        [ClientPacket::NpcCommandSync(cmd)] => (cmd.param_x, cmd.param_y),
+        other => panic!("stationary left-hold tick >= 100ms must emit C2S 0x23, got {other:?}"),
     };
     assert_ne!(
         tick_target_1, initial_target,
-        "re-issued C2S 0x24 target must track the player's advancing camera projection"
+        "re-issued C2S 0x23 target must track the player's advancing camera projection"
     );
 
     // A second tick cycle past another 100ms with zero MouseMove continues steering.
@@ -1010,14 +1023,14 @@ fn left_hold_with_stationary_cursor_continues_moving_on_tick_until_released_or_b
     assert!(
         matches!(
             tick_outbound_2.as_slice(),
-            [ClientPacket::NpcImmedCommandSync(
-                C2sNpcImmedCommandSync { .. }
+            [ClientPacket::NpcCommandSync(
+                C2sNpcCommandSync { .. }
             )]
         ),
-        "subsequent stationary left-hold tick >= 100ms must continue emitting C2S 0x24, got {tick_outbound_2:?}"
+        "subsequent stationary left-hold tick >= 100ms must continue emitting C2S 0x23, got {tick_outbound_2:?}"
     );
 
-    // 3a. Moving last_cursor over a UI panel stops tick from emitting C2S 0x24.
+    // 3a. Moving last_cursor over a UI panel stops tick from emitting C2S 0x23.
     let _ = host.handle_input(&mouse_move((90.0, 65.0)), 350, &metrics);
     let _ = host.world_session_mut().unwrap().drain_outbound_packets();
     host.tick(470);
@@ -1027,10 +1040,10 @@ fn left_hold_with_stationary_cursor_continues_moving_on_tick_until_released_or_b
             .unwrap()
             .drain_outbound_packets()
             .is_empty(),
-        "tick must not emit C2S 0x24 while last_cursor is over a UI panel"
+        "tick must not emit C2S 0x23 while last_cursor is over a UI panel"
     );
 
-    // 3b. Releasing Left (MouseUp Left) stops tick from emitting C2S 0x24.
+    // 3b. Releasing Left (MouseUp Left) stops tick from emitting C2S 0x23.
     let _ = host.handle_input(&left_up((90.0, 65.0)), 600, &metrics);
     let _ = host.handle_input(&left_down(hold_cursor), 610, &metrics);
     let _ = host.world_session_mut().unwrap().drain_outbound_packets();
@@ -1042,10 +1055,10 @@ fn left_hold_with_stationary_cursor_continues_moving_on_tick_until_released_or_b
             .unwrap()
             .drain_outbound_packets()
             .is_empty(),
-        "tick must not emit C2S 0x24 after MouseUp Left"
+        "tick must not emit C2S 0x23 after MouseUp Left"
     );
 
-    // 3c. Opening a modal stops tick from emitting C2S 0x24.
+    // 3c. Opening a modal stops tick from emitting C2S 0x23.
     let _ = host.handle_input(&left_down(hold_cursor), 900, &metrics);
     let _ = host.world_session_mut().unwrap().drain_outbound_packets();
     feed_s2c(
@@ -1066,6 +1079,6 @@ fn left_hold_with_stationary_cursor_continues_moving_on_tick_until_released_or_b
             .unwrap()
             .drain_outbound_packets()
             .is_empty(),
-        "tick must not emit C2S 0x24 while a modal is open"
+        "tick must not emit C2S 0x23 while a modal is open"
     );
 }

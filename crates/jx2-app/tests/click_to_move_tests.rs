@@ -1,5 +1,5 @@
 //! `TASK-12-04-03`: Integration tests for click-to-move, walk/run toggle,
-//! blocking gates, 2-tick debounce, A* `AutoMoveController`, and outbound `C2S 0x24`
+//! blocking gates, 2-tick debounce, A* `AutoMoveController`, and outbound `C2S 0x23`
 //! packets in `jx2_app::GameSession`.
 
 use std::path::Path;
@@ -183,14 +183,13 @@ fn direct_screen_click_predicts_walk_and_queues_move_to() {
     let packets = session.drain_outbound_packets();
     assert_eq!(packets.len(), 1);
     match &packets[0] {
-        ClientPacket::NpcImmedCommandSync(pkt) => {
-            assert_eq!(pkt.npc_id, LOCAL_PLAYER_ID);
+        ClientPacket::NpcCommandSync(pkt) => {
             assert_eq!(pkt.cmd_kind, NpcCommandKind::MoveTo);
             assert!((pkt.param_x - target.0).abs() <= 1);
             assert!((pkt.param_y - target.1).abs() <= 1);
-            assert_eq!(pkt.param_z, 0);
+            assert_eq!(pkt.param_z, 100);
         }
-        other => panic!("expected NpcImmedCommandSync, got {other:?}"),
+        other => panic!("expected NpcCommandSync, got {other:?}"),
     }
 
     assert!(
@@ -230,11 +229,11 @@ fn walk_run_toggle_updates_active_doing_and_next_packet() {
     let packets = session.drain_outbound_packets();
     assert_eq!(packets.len(), 1);
     match &packets[0] {
-        ClientPacket::NpcImmedCommandSync(pkt) => {
+        ClientPacket::NpcCommandSync(pkt) => {
             assert_eq!(pkt.cmd_kind, NpcCommandKind::MoveTo);
-            assert_eq!(pkt.param_z, 1);
+            assert_eq!(pkt.param_z, 100);
         }
-        other => panic!("expected NpcImmedCommandSync, got {other:?}"),
+        other => panic!("expected NpcCommandSync, got {other:?}"),
     }
 }
 
@@ -349,7 +348,7 @@ fn blocked_los_starts_astar_automove_and_manual_click_cancels_it() {
     assert_eq!(session.auto_move.state(), AutoMoveState::Arrived);
     assert!(
         emitted_move_packets.len() >= 2,
-        "multi-waypoint auto-move must emit multiple C2S 0x24 packets, got {}",
+        "multi-waypoint auto-move must emit multiple C2S 0x23 packets, got {}",
         emitted_move_packets.len()
     );
     let end_pos = local_player_mps(&session);
@@ -379,12 +378,12 @@ fn blocked_los_starts_astar_automove_and_manual_click_cancels_it() {
     let redirect_packets = session.drain_outbound_packets();
     assert_eq!(redirect_packets.len(), 1);
     match &redirect_packets[0] {
-        ClientPacket::NpcImmedCommandSync(pkt) => {
+        ClientPacket::NpcCommandSync(pkt) => {
             assert_eq!(pkt.cmd_kind, NpcCommandKind::MoveTo);
             assert!((pkt.param_x - redirect_target.0).abs() <= 1);
             assert!((pkt.param_y - redirect_target.1).abs() <= 1);
         }
-        other => panic!("expected NpcImmedCommandSync, got {other:?}"),
+        other => panic!("expected NpcCommandSync, got {other:?}"),
     }
 }
 
@@ -413,18 +412,18 @@ fn deferred_debounce_waypoint_flushes_at_tick_two_and_direct_cancel_clears_stale
         "debounced waypoint transition at tick 1 must defer packet emission"
     );
 
-    // Tick 2: drive_automove_tick flushes the deferred C2S 0x24 packet.
+    // Tick 2: drive_automove_tick flushes the deferred C2S 0x23 packet.
     session.update_simulated(TICK_STEP, base + TICK_STEP * 2, &camera);
     let flushed = session.drain_outbound_packets();
     assert_eq!(
         flushed.len(),
         1,
-        "tick 2 must flush the deferred waypoint C2S 0x24 packet"
+        "tick 2 must flush the deferred waypoint C2S 0x23 packet"
     );
     assert!(matches!(
         &flushed[0],
-        ClientPacket::NpcImmedCommandSync(pkt)
-            if pkt.npc_id == LOCAL_PLAYER_ID && pkt.cmd_kind == NpcCommandKind::MoveTo
+        ClientPacket::NpcCommandSync(pkt)
+            if pkt.cmd_kind == NpcCommandKind::MoveTo && pkt.param_z == 100
     ));
 
     // Direct session.auto_move.cancel() before tick 2 must prevent a stale deferred flush.
@@ -511,8 +510,8 @@ fn drain_outbound_packets_combines_world_npc_request_and_move_command() {
     ));
     assert!(matches!(
         &packets[1],
-        ClientPacket::NpcImmedCommandSync(pkt)
-            if pkt.npc_id == LOCAL_PLAYER_ID && pkt.cmd_kind == NpcCommandKind::MoveTo
+        ClientPacket::NpcCommandSync(pkt)
+            if pkt.cmd_kind == NpcCommandKind::MoveTo && pkt.param_z == 100
     ));
     assert!(session.drain_outbound_packets().is_empty());
 }

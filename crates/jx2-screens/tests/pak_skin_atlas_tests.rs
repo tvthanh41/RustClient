@@ -3205,15 +3205,15 @@ fn legacy_scr06_07_08_bindings_interactions_and_screenshot_gate() {
     assert!(
         !arrow_queued
             .iter()
-            .any(|pkt| matches!(pkt, ClientPacket::NpcImmedCommandSync(_))),
-        "Clicking 0x7d4f1e51[btnArrowUp] must not queue C2sNpcImmedCommandSync automove"
+            .any(|pkt| matches!(pkt, ClientPacket::NpcCommandSync(_))),
+        "Clicking 0x7d4f1e51[btnArrowUp] must not queue C2sNpcCommandSync automove"
     );
     now_ms += 16;
     host.tick(now_ms);
     while let Ok(pkt) = c2s_rx.try_recv() {
         assert!(
-            !matches!(pkt, ClientPacket::NpcImmedCommandSync(_)),
-            "Clicking 0x7d4f1e51[btnArrowUp] must not emit C2sNpcImmedCommandSync automove"
+            !matches!(pkt, ClientPacket::NpcCommandSync(_)),
+            "Clicking 0x7d4f1e51[btnArrowUp] must not emit C2sNpcCommandSync automove"
         );
     }
     click_point(
@@ -3226,10 +3226,10 @@ fn legacy_scr06_07_08_bindings_interactions_and_screenshot_gate() {
     assert!(
         wait_for_c2s(&mut host, &c2s_rx, &mut now_ms, |pkt| matches!(
             pkt,
-            ClientPacket::NpcImmedCommandSync(_)
+            ClientPacket::NpcCommandSync(_)
         ))
         .is_some(),
-        "Clicking MapRect on legacy Regional Map must emit C2sNpcImmedCommandSync"
+        "Clicking MapRect on legacy Regional Map must emit C2sNpcCommandSync"
     );
     {
         let draw = host.draw_list(now_ms, &metrics);

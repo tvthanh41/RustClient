@@ -275,8 +275,8 @@ fn pick_obj_at_450_mps_approaches_via_c2s_0x24_then_emits_pick_obj_at_200_mps() 
     assert!(
         initial_pkts
             .iter()
-            .any(|p| matches!(p, ClientPacket::NpcImmedCommandSync(_))),
-        "expected C2S 0x24 approach move command, got {initial_pkts:?}"
+            .any(|p| matches!(p, ClientPacket::NpcCommandSync(_))),
+        "expected C2S 0x23 approach move command, got {initial_pkts:?}"
     );
     assert!(
         !initial_pkts

@@ -4,7 +4,9 @@ use std::sync::{Arc, OnceLock};
 use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::GameSession;
-use jx2_protocol::npc::{NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, WireAttackTarget};
+use jx2_protocol::npc::{
+    NpcCommandKind, NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, WireAttackTarget,
+};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{ClientPacket, ProtocolDispatcher, S2cSyncWorld, ServerPacket};
 use jx2_render::{IsometricCamera, ScreenCoord, WorldMpsCoord, MAX_ZOOM, MIN_ZOOM};
@@ -327,7 +329,7 @@ fn right_click_on_hostile_target_casts_in_range_or_chases_out_of_range() {
     assert_eq!(attack.skill_id, SKILL_NORMAL_ATTACK);
     assert_eq!(attack.target, WireAttackTarget::EntityId(3201));
 
-    // Out-of-range hostile mob -> selects target and emits chase move (C2S 0x24).
+    // Out-of-range hostile mob -> selects target and emits chase move (C2S 0x23).
     let mut far_host = world_host(None);
     let far_mps = (LOCAL_MPS.0 + 280, LOCAL_MPS.1 + 120);
     spawn_npc(&mut far_host, 3202, 0, 2, "FarMob", far_mps);
@@ -342,10 +344,18 @@ fn right_click_on_hostile_target_casts_in_range_or_chases_out_of_range() {
         .unwrap()
         .drain_outbound_packets();
     assert!(
-        outbound_far
-            .iter()
-            .any(|p| matches!(p, ClientPacket::NpcImmedCommandSync(_))),
-        "out-of-range hostile right-click must emit chase move, got {outbound_far:?}"
+        outbound_far.iter().any(|p| matches!(
+            p,
+            ClientPacket::NpcCommandSync(cmd) if cmd.cmd_kind == NpcCommandKind::MoveTo
+        )),
+        "out-of-range hostile right-click must emit chase MoveTo, got {outbound_far:?}"
+    );
+    assert!(
+        !outbound_far.iter().any(|p| matches!(
+            p,
+            ClientPacket::NpcCommandSync(cmd) if cmd.cmd_kind == NpcCommandKind::Attack
+        )),
+        "out-of-range hostile right-click must not emit immediate Attack, got {outbound_far:?}"
     );
 }
 

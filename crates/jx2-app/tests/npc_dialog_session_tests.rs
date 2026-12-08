@@ -273,8 +273,8 @@ fn scenario_2_out_of_range_auto_approaches_and_emits_0x23_once_on_arrival() {
     assert!(
         initial
             .iter()
-            .all(|pkt| !matches!(pkt, ClientPacket::NpcCommandSync(_))),
-        "must not emit C2S 0x23 while >= 1024 MPS away"
+            .all(|pkt| !matches!(pkt, ClientPacket::NpcCommandSync(cmd) if cmd.cmd_kind == NpcCommandKind::Target)),
+        "must not emit C2S 0x23 talk while >= 1024 MPS away"
     );
 
     let base = Instant::now();
@@ -283,7 +283,8 @@ fn scenario_2_out_of_range_auto_approaches_and_emits_0x23_once_on_arrival() {
         now += TICK_STEP;
         session.update_simulated(TICK_STEP, now, &camera);
         for pkt in session.drain_outbound_packets() {
-            if matches!(pkt, ClientPacket::NpcCommandSync(_)) {
+            if matches!(pkt, ClientPacket::NpcCommandSync(ref cmd) if cmd.cmd_kind == NpcCommandKind::Target)
+            {
                 talk_packets.push(pkt);
             }
         }
@@ -651,7 +652,7 @@ fn scenario_7_local_close_manual_move_sync_world_and_death_emit_zero_dialog_pack
     assert_eq!(session.npc_dialog_view(), None);
     assert!(session.drain_outbound_packets().is_empty());
 
-    // 7b: Manual movement closes active Say dialog locally with 0 dialog C2S packets (only C2S 0x24 move).
+    // 7b: Manual movement closes active Say dialog locally with 0 dialog C2S packets (only C2S 0x23 move).
     assert!(feed_session_packet(
         &mut session,
         &ServerPacket::PlayerShowChat(say_pkt.clone())
@@ -663,7 +664,7 @@ fn scenario_7_local_close_manual_move_sync_world_and_death_emit_zero_dialog_pack
     assert_eq!(session.npc_dialog_view(), None);
     let move_pkts = session.drain_outbound_packets();
     assert_eq!(move_pkts.len(), 1);
-    assert!(matches!(move_pkts[0], ClientPacket::NpcImmedCommandSync(_)));
+    assert!(matches!(move_pkts[0], ClientPacket::NpcCommandSync(_)));
 
     // 7c: SyncWorld (0x22) clears npc_dialog and common_input with 0 C2S bytes.
     assert!(feed_session_packet(

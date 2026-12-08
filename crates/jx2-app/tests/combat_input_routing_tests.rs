@@ -351,8 +351,8 @@ fn ordinary_shortcut_selects_and_right_click_uses_selected_skill() {
     assert!(
         packets
             .iter()
-            .any(|p| matches!(p, ClientPacket::NpcImmedCommandSync(_))),
-        "LButton click-to-move must emit NpcImmedCommandSync"
+            .any(|p| matches!(p, ClientPacket::NpcCommandSync(_))),
+        "LButton click-to-move must emit NpcCommandSync"
     );
 
     let key_f5 = InputEvent::KeyDown {

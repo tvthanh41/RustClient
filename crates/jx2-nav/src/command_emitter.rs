@@ -1,7 +1,7 @@
 //! Client movement command emission (`KNpc::SendClientCommand`, `VA 0x0049d170..0x0049eb6d`
-//! -> `C2S 0x24` `VA 0x00507a00`).
+//! -> `C2S 0x23` `VA 0x005078d0`).
 
-use jx2_protocol::{C2sNpcImmedCommandSync, NpcCommandKind};
+use jx2_protocol::{C2sNpcCommandSync, NpcCommandKind};
 
 /// Minimum simulation-tick interval between consecutive outbound movement commands
 /// (`KNpc+0x3914` at `VA 0x0049d226` / `0x004eed00`).
@@ -26,9 +26,9 @@ pub enum MoveBlockReason {
 /// Snapshot of local-player state evaluated by [`MovementCommandEmitter::try_emit_move_to`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MoveEmitRequest {
-    pub npc_id: u32,
     pub target_mps: (i32, i32),
-    pub running: bool,
+    /// Current map ID; masked to `u16` on the wire (`SO2GameSvrD 0x00663cab`).
+    pub subworld_id: i32,
     pub loop_rate: u64,
     /// `true` when the entity's `NpcDoing` blocks voluntary movement (`NpcDoing::blocks_client_move`).
     pub doing_blocked: bool,
@@ -38,7 +38,7 @@ pub struct MoveEmitRequest {
     pub is_moving: bool,
 }
 
-/// Stateful client `MoveTo` (`C2S 0x24`) emitter enforcing 2-tick debounce and duplicate-target suppression.
+/// Stateful client `MoveTo` (`C2S 0x23`) emitter enforcing 2-tick debounce and duplicate-target suppression.
 #[derive(Debug, Clone, Default)]
 pub struct MovementCommandEmitter {
     last_sent_tick: Option<u64>,
@@ -84,11 +84,11 @@ impl MovementCommandEmitter {
     }
 
     /// Evaluates `req` against doing-state, immobilization, 2-tick debounce, and duplicate-target guards,
-    /// returning a [`C2sNpcImmedCommandSync`] (`0x24`, `MoveTo`) packet when emission is permitted.
+    /// returning a [`C2sNpcCommandSync`] (`0x23`, `MoveTo`) packet when emission is permitted.
     pub fn try_emit_move_to(
         &mut self,
         req: MoveEmitRequest,
-    ) -> Result<C2sNpcImmedCommandSync, MoveBlockReason> {
+    ) -> Result<C2sNpcCommandSync, MoveBlockReason> {
         if req.doing_blocked {
             return Err(MoveBlockReason::BlockedDoingState);
         }
@@ -111,12 +111,13 @@ impl MovementCommandEmitter {
         self.last_sent_tick = Some(req.loop_rate);
         self.last_target_mps = Some(req.target_mps);
 
-        Ok(C2sNpcImmedCommandSync {
-            npc_id: req.npc_id,
-            cmd_kind: NpcCommandKind::MoveTo,
-            param_x: req.target_mps.0,
-            param_y: req.target_mps.1,
-            param_z: i32::from(req.running),
-        })
+        Ok(C2sNpcCommandSync::new(
+            NpcCommandKind::MoveTo,
+            req.target_mps.0,
+            req.target_mps.1,
+            req.subworld_id & 0xFFFF,
+            0,
+            0,
+        ))
     }
 }

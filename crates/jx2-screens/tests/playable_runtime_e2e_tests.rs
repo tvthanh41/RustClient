@@ -12,8 +12,8 @@ use jx2_audio::{AudioEngine, Bus};
 use jx2_nav::BarrierResult;
 use jx2_protocol::combat::S2cPlayerPkSync;
 use jx2_protocol::npc::{
-    NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, S2cNpcTagValueSync, S2cSyncWorld,
-    WireAttackTarget,
+    NpcCommandKind, NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, S2cNpcTagValueSync,
+    S2cSyncWorld, WireAttackTarget,
 };
 use jx2_protocol::obj::{S2cObjAddSync, S2cObjSyncPayload};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
@@ -753,7 +753,7 @@ fn full_playable_runtime_loop_e2e_synthetic_vfs_and_mock_audio() {
         let outbound = host.world_session_mut().unwrap().drain_outbound_packets();
         if outbound
             .iter()
-            .any(|p| matches!(p, ClientPacket::NpcImmedCommandSync(_)))
+            .any(|p| matches!(p, ClientPacket::NpcCommandSync(_)))
         {
             emitted_move_packet = true;
         }
@@ -773,7 +773,7 @@ fn full_playable_runtime_loop_e2e_synthetic_vfs_and_mock_audio() {
             break;
         }
     }
-    assert!(emitted_move_packet, "left-click ground must emit C2S 0x24");
+    assert!(emitted_move_packet, "left-click ground must emit C2S 0x23");
     assert!(
         moved_around_wall && crossed_wall_x,
         "local player must detour around obstacle wall (col {OBSTACLE_WALL_COL}, rows {OBSTACLE_WALL_ROWS:?}) and reach east side, ended at {:?}",
@@ -835,15 +835,17 @@ fn full_playable_runtime_loop_e2e_synthetic_vfs_and_mock_audio() {
 
     let initial_chase_out = host.world_session_mut().unwrap().drain_outbound_packets();
     assert!(
-        initial_chase_out
-            .iter()
-            .any(|p| matches!(p, ClientPacket::NpcImmedCommandSync(_))),
+        initial_chase_out.iter().any(|p| matches!(
+            p,
+            ClientPacket::NpcCommandSync(cmd) if cmd.cmd_kind == NpcCommandKind::MoveTo
+        )),
         "right-click on out-of-range hostile mob must initiate chase move, got {initial_chase_out:?}"
     );
     assert!(
-        !initial_chase_out
-            .iter()
-            .any(|p| matches!(p, ClientPacket::NpcCommandSync(_))),
+        !initial_chase_out.iter().any(|p| matches!(
+            p,
+            ClientPacket::NpcCommandSync(cmd) if cmd.cmd_kind == NpcCommandKind::Attack
+        )),
         "out-of-range hostile mob must not emit immediate C2S 0x23 attack before chasing, got {initial_chase_out:?}"
     );
 

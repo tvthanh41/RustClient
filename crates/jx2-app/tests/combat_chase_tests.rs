@@ -230,13 +230,13 @@ fn assert_chase_converges_and_attacks(
     assert!(
         initial_packets
             .iter()
-            .any(|p| matches!(p, ClientPacket::NpcImmedCommandSync(_))),
-        "chase start must emit immediate C2S 0x24 approach command"
+            .any(|p| matches!(p, ClientPacket::NpcCommandSync(cmd) if cmd.cmd_kind == NpcCommandKind::MoveTo)),
+        "chase start must emit C2S 0x23 MoveTo approach command"
     );
     assert!(
         !initial_packets
             .iter()
-            .any(|p| matches!(p, ClientPacket::NpcCommandSync(_))),
+            .any(|p| matches!(p, ClientPacket::NpcCommandSync(cmd) if cmd.cmd_kind == NpcCommandKind::Attack)),
         "out-of-range chase start must not emit C2S 0x23 attack yet"
     );
 
