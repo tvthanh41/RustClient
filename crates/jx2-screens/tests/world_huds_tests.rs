@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bytes::BytesMut;
-use jx2_app::GameSession;
+use jx2_app::{BuyerStallStage, GameSession};
 use jx2_net::codec::framer::{encode_frame, PacketFramer};
 use jx2_net::handshake::build_account_begin;
 use jx2_net::transport::{FramedReader, FramedWriter};
@@ -16,27 +16,38 @@ use jx2_protocol::bishop::{
     BISHOP_OPCODE_ENTER_GAME, BISHOP_OPCODE_LOGIN, BISHOP_OPCODE_ROLE_LIST, BISHOP_ROLE_ENTRY_SIZE,
     BISHOP_ROLE_LIST_HEADER_SIZE, BISHOP_ROLE_NAME_SIZE,
 };
-use jx2_protocol::{ProtocolDispatcher, S2cSyncWorld, ServerPacket};
+use jx2_protocol::npc::NpcMinFlags;
+use jx2_protocol::player::{AntiAddictionState, RoleSex};
+use jx2_protocol::{
+    C2sTradeCmd, ClientPacket, ProtocolDispatcher, S2cNpcMinSync, S2cPlayerNormalSync,
+    S2cSyncWorld, S2cTeamSync, ServerPacket, TeamSubCmd,
+};
 use jx2_screens::bishop_session::RealmEntry;
 use jx2_screens::host::{
-    bind_legacy_gather_progress_widgets, bind_legacy_system_status_widgets,
-    draw_gather_progress_overlay, open_legacy_sprite_source, prepare_legacy_gather_progress_layout,
+    bind_legacy_gather_progress_widgets, bind_legacy_interactive_bar_widgets,
+    bind_legacy_system_status_widgets, draw_gather_progress_overlay, open_legacy_sprite_source,
+    prepare_legacy_gather_progress_layout, prepare_legacy_interactive_bar_layout,
     prepare_legacy_system_status_layout, sync_system_status_hud, world_item_layouts, ScreenHost,
-    WorldBootstrap, LEGACY_GATHER_PROGRESS_HASH, LEGACY_SYSTEM_STATUS_HASH,
+    WorldBootstrap, LEGACY_CHAT_PANEL_HASH, LEGACY_GATHER_PROGRESS_HASH,
+    LEGACY_INTERACTIVE_BAR_HASH, LEGACY_SYSTEM_STATUS_HASH, SCRIPT_INTERACTIVE_EXPAND,
+    SCRIPT_INTERACTIVE_PARTY, SCRIPT_INTERACTIVE_STALL, SCRIPT_INTERACTIVE_TRADE,
+    SCRIPT_INTERACTIVE_UNEXPAND, SCRIPT_INTERACTIVE_WHISPER,
 };
 use jx2_screens::login::{LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH};
 use jx2_screens::role_select::LEGACY_ROLE_SELECT_HASH;
+use jx2_social::PartyRoleState;
 use jx2_ui::render::PakSpriteSource;
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{
-    load_layout_from_pak, parse_layout, DawnUiShell, DrawItem, DrawList, LayoutLoader, RectI,
-    SpriteKey, WidgetFlags, WndClass,
+    load_layout_from_pak, parse_layout, DawnUiShell, DrawItem, DrawList, LayoutLoader, PointI,
+    RectI, SpriteKey, UiAction, UiEvent, WidgetFlags, WndClass,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
-use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+use jx2_world::{NpcKind, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::{Builder, Runtime};
+use tokio::sync::mpsc;
 
 const VIEWPORT: (u32, u32) = (800, 600);
 
@@ -102,6 +113,145 @@ Height=16\r\n\
 Font=12\r\n\
 Color=255,255,255\r\n\
 $Text=Default\r\n";
+
+const SYNTHETIC_INTERACTIVE_BAR_INI: &[u8] = b"\
+[UiConfig]\r\n\
+Version=1\r\n\
+\r\n\
+[test]\r\n\
+Debug=1\r\n\
+\r\n\
+[WndMain]\r\n\
+._WndType=WndWindow\r\n\
+Left=100\r\n\
+Top=520\r\n\
+Width=260\r\n\
+Height=32\r\n\
+DummyWnd=1\r\n\
+AutoAglin=1\r\n\
+\r\n\
+[WndMain_01]\r\n\
+Left=212\r\n\
+Top=688\r\n\
+\r\n\
+[WndMain_02]\r\n\
+Left=340\r\n\
+Top=640\r\n\
+\r\n\
+[WndMain_03]\r\n\
+Left=660\r\n\
+Top=1000\r\n\
+\r\n\
+[BntJiaoHu]\r\n\
+._WndType=WndWindow\r\n\
+Left=0\r\n\
+Top=0\r\n\
+Width=230\r\n\
+Height=32\r\n\
+\r\n\
+[ImgEnergyProcess]\r\n\
+._WndType=WndImage\r\n\
+Left=0\r\n\
+Top=26\r\n\
+Width=230\r\n\
+Height=6\r\n\
+\r\n\
+[BtnExpand]\r\n\
+._WndType=WndButton\r\n\
+._Parent=WndMain\r\n\
+Left=237\r\n\
+Top=4\r\n\
+Width=20\r\n\
+Height=20\r\n\
+\r\n\
+[BtnUnexpand]\r\n\
+._WndType=WndButton\r\n\
+._Parent=WndMain\r\n\
+Left=237\r\n\
+Top=4\r\n\
+Width=20\r\n\
+Height=20\r\n\
+\r\n\
+[BntJiaoHu1]\r\n\
+._WndType=WndButton\r\n\
+._Parent=WndMain\r\n\
+Left=2\r\n\
+Top=4\r\n\
+Width=20\r\n\
+Height=20\r\n\
+\r\n\
+[BntJiaoHu2]\r\n\
+._WndType=WndButton\r\n\
+._Parent=WndMain\r\n\
+Left=24\r\n\
+Top=4\r\n\
+Width=20\r\n\
+Height=20\r\n\
+\r\n\
+[BntJiaoHu3]\r\n\
+._WndType=WndButton\r\n\
+._Parent=WndMain\r\n\
+Left=46\r\n\
+Top=4\r\n\
+Width=20\r\n\
+Height=20\r\n\
+\r\n\
+[BntJiaoHu4]\r\n\
+._WndType=WndButton\r\n\
+._Parent=WndMain\r\n\
+Left=68\r\n\
+Top=4\r\n\
+Width=20\r\n\
+Height=20\r\n\
+\r\n\
+[BntJiaoHu5]\r\n\
+._WndType=WndButton\r\n\
+._Parent=WndMain\r\n\
+Left=90\r\n\
+Top=4\r\n\
+Width=20\r\n\
+Height=20\r\n\
+\r\n\
+[BntJiaoHu6]\r\n\
+._WndType=WndButton\r\n\
+._Parent=WndMain\r\n\
+Left=112\r\n\
+Top=4\r\n\
+Width=20\r\n\
+Height=20\r\n\
+\r\n\
+[BntJiaoHu7]\r\n\
+._WndType=WndButton\r\n\
+._Parent=WndMain\r\n\
+Left=134\r\n\
+Top=4\r\n\
+Width=20\r\n\
+Height=20\r\n\
+\r\n\
+[BntJiaoHu8]\r\n\
+._WndType=WndButton\r\n\
+._Parent=WndMain\r\n\
+Left=156\r\n\
+Top=4\r\n\
+Width=20\r\n\
+Height=20\r\n\
+DummyWnd=1\r\n\
+\r\n\
+[BntJiaoHu9]\r\n\
+._WndType=WndButton\r\n\
+._Parent=WndMain\r\n\
+Left=178\r\n\
+Top=4\r\n\
+Width=20\r\n\
+Height=20\r\n\
+\r\n\
+[BntJiaoHu10]\r\n\
+._WndType=WndButton\r\n\
+._Parent=WndMain\r\n\
+Left=200\r\n\
+Top=4\r\n\
+Width=20\r\n\
+Height=20\r\n";
 
 fn legacy_data_dir() -> Option<PathBuf> {
     let path = std::env::var_os("JX2_TEST_DATA_DIR")
@@ -227,11 +377,19 @@ fn spawn_mock_bishop(rt: &Runtime, game_port: u16) -> SocketAddr {
     addr
 }
 
-fn spawn_mock_game_server(rt: &Runtime) -> u16 {
+fn spawn_mock_game_server(
+    rt: &Runtime,
+) -> (
+    u16,
+    mpsc::UnboundedSender<ServerPacket>,
+    mpsc::UnboundedReceiver<ClientPacket>,
+) {
     let listener = rt
         .block_on(TcpListener::bind("127.0.0.1:0"))
         .expect("bind game server");
     let port = listener.local_addr().unwrap().port();
+    let (c2s_tx, c2s_rx) = mpsc::unbounded_channel();
+    let (s2c_tx, mut s2c_rx) = mpsc::unbounded_channel::<ServerPacket>();
     rt.spawn(async move {
         let Ok((stream, _)) = listener.accept().await else {
             return;
@@ -254,9 +412,177 @@ fn spawn_mock_game_server(rt: &Runtime) -> u16 {
         });
         let bytes = dispatcher.encode_s2c(&sync_world).unwrap();
         let _ = peer_writer.write_packet(BytesMut::from(&bytes[..])).await;
-        std::future::pending::<()>().await;
+        let player_sync = ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+            player_id: 101,
+            sex: u8::from(RoleSex::Male),
+            figure: 1,
+            level: 42,
+            camp: 2,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 0,
+            stat_17: 0,
+            stat_19: 0,
+            stat_1b: 0,
+            stat_1d: 0,
+            field_1f: 0,
+            life: 100,
+            field_27: 0,
+            mana: 100,
+            field_2f: 0,
+            attr_11_raw: 0,
+            field_33: 0,
+            map_x: 0,
+            map_y: 0,
+            state_flags: 0,
+            bag_silver: 0,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "ThanhLong".to_owned(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        }));
+        let player_bytes = dispatcher.encode_s2c(&player_sync).unwrap();
+        let _ = peer_writer
+            .write_packet(BytesMut::from(&player_bytes[..]))
+            .await;
+        loop {
+            tokio::select! {
+                read_res = peer_reader.read_packet() => {
+                    match read_res {
+                        Ok(frame) => {
+                            if let Ok(pkt) = dispatcher.decode_c2s(&frame) {
+                                let _ = c2s_tx.send(pkt);
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                maybe_pkt = s2c_rx.recv() => {
+                    let Some(pkt) = maybe_pkt else {
+                        break;
+                    };
+                    let bytes = dispatcher.encode_s2c(&pkt).expect("encode S2C");
+                    if peer_writer.write_packet(BytesMut::from(&bytes[..])).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
     });
-    port
+    (port, s2c_tx, c2s_rx)
+}
+
+fn min_sync_stall(dw_id: u32, stall_state: u8) -> ServerPacket {
+    let flag2 = (stall_state & 1) << 1;
+    ServerPacket::NpcMinSync(S2cNpcMinSync {
+        id: dw_id,
+        life_percent: 100,
+        dir: 0,
+        flags: NpcMinFlags {
+            bit14: false,
+            bit15: true,
+            value3: 1,
+            flag2,
+            camp_raw: stall_state,
+            bit28: false,
+            bit29: false,
+            bit30: false,
+        },
+    })
+}
+
+fn send_s2c_and_wait(
+    host: &mut ScreenHost,
+    s2c_tx: &mpsc::UnboundedSender<ServerPacket>,
+    pkt: ServerPacket,
+    now_ms: &mut u32,
+    pred: impl Fn(&GameSession) -> bool,
+) {
+    s2c_tx.send(pkt).expect("queue S2C packet");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        *now_ms += 16;
+        host.tick(*now_ms);
+        if host.world_session().is_some_and(&pred) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for S2C state transition"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn wait_for_c2s_matching(
+    host: &mut ScreenHost,
+    c2s_rx: &mut mpsc::UnboundedReceiver<ClientPacket>,
+    now_ms: &mut u32,
+    pred: impl Fn(&ClientPacket) -> bool,
+    desc: &str,
+) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        *now_ms += 16;
+        host.tick(*now_ms);
+        while let Ok(pkt) = c2s_rx.try_recv() {
+            if pred(&pkt) {
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("timed out waiting for {desc}");
+}
+
+fn assert_no_interactive_c2s_packet(
+    host: &mut ScreenHost,
+    c2s_rx: &mut mpsc::UnboundedReceiver<ClientPacket>,
+    now_ms: &mut u32,
+    context: &str,
+) {
+    for _ in 0..3 {
+        *now_ms += 16;
+        host.tick(*now_ms);
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    while let Ok(pkt) = c2s_rx.try_recv() {
+        assert!(
+            !matches!(
+                pkt,
+                ClientPacket::Trade(_) | ClientPacket::Team(_) | ClientPacket::StallViewStall(_)
+            ),
+            "unexpected interactive C2S packet emitted for {context}: {pkt:?}"
+        );
+    }
+}
+
+fn chat_input_text(host: &ScreenHost) -> Option<String> {
+    let screen = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_CHAT_PANEL_HASH)?;
+    let id = screen
+        .tree
+        .find("ChatInputEdit")
+        .or_else(|| screen.tree.find("InputEdit"))?;
+    Some(screen.edit_value(id))
 }
 
 fn click_widget(
@@ -558,6 +884,7 @@ fn real_pak_world_entry_opens_system_status_and_hides_gather_progress() {
         for (hash, label) in [
             (LEGACY_SYSTEM_STATUS_HASH, "KUiSystemStatus"),
             (LEGACY_GATHER_PROGRESS_HASH, "KUiGatherProgress"),
+            (LEGACY_INTERACTIVE_BAR_HASH, "KUiInteractiveBar"),
         ] {
             let pak = archives
                 .iter()
@@ -577,7 +904,7 @@ fn real_pak_world_entry_opens_system_status_and_hides_gather_progress() {
         .enable_all()
         .build()
         .expect("tokio runtime");
-    let game_port = spawn_mock_game_server(&rt);
+    let (game_port, s2c_tx, mut c2s_rx) = spawn_mock_game_server(&rt);
     let bishop_addr = spawn_mock_bishop(&rt, game_port);
 
     let realms = vec![RealmEntry {
@@ -757,5 +1084,500 @@ fn real_pak_world_entry_opens_system_status_and_hides_gather_progress() {
         part.texts()
             .any(|t| t.widget == txt_id && t.text.as_ref() == "Thu thập"),
         "real TxtDiscrib must render label"
+    );
+
+    // Verify KUiInteractiveBar (0xf9a4d907) opens on world entry, toggles collapse, and dispatches Trade/Whisper.
+    let bar_screen = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_INTERACTIVE_BAR_HASH)
+        .expect("KUiInteractiveBar (0xf9a4d907) must be open on world entry");
+    assert!(
+        bar_screen.tree.find("UiConfig").is_none(),
+        "UiConfig metadata section must be stripped"
+    );
+    assert!(
+        bar_screen.tree.find("test").is_none(),
+        "test metadata section must be stripped"
+    );
+    for child_name in ["BntJiaoHu", "ImgEnergyProcess"] {
+        let child_id = bar_screen
+            .tree
+            .find(child_name)
+            .unwrap_or_else(|| panic!("{child_name} must exist in KUiInteractiveBar tree"));
+        assert_eq!(
+            bar_screen.tree.widget(child_id).unwrap().parent,
+            Some(bar_screen.root),
+            "{child_name} must be reparented to WndMain"
+        );
+    }
+    for disabled_btn in [
+        "BntJiaoHu3",
+        "BntJiaoHu5",
+        "BntJiaoHu6",
+        "BntJiaoHu9",
+        "BntJiaoHu10",
+    ] {
+        let id = bar_screen
+            .tree
+            .find(disabled_btn)
+            .unwrap_or_else(|| panic!("{disabled_btn} missing"));
+        assert!(
+            bar_screen
+                .tree
+                .widget(id)
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::DISABLED),
+            "{disabled_btn} must be marked DISABLED"
+        );
+    }
+
+    // Collapse via BtnUnexpand, then re-expand via BtnExpand.
+    click_widget(
+        &mut host,
+        LEGACY_INTERACTIVE_BAR_HASH,
+        "BtnUnexpand",
+        &mut now_ms,
+        &metrics,
+    );
+    {
+        let bar = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_INTERACTIVE_BAR_HASH)
+            .unwrap();
+        assert!(bar
+            .tree
+            .widget(bar.tree.find("BtnUnexpand").unwrap())
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN));
+        assert!(!bar
+            .tree
+            .widget(bar.tree.find("BtnExpand").unwrap())
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN));
+        assert!(bar
+            .tree
+            .widget(bar.tree.find("BntJiaoHu1").unwrap())
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN));
+    }
+    click_widget(
+        &mut host,
+        LEGACY_INTERACTIVE_BAR_HASH,
+        "BtnExpand",
+        &mut now_ms,
+        &metrics,
+    );
+    {
+        let bar = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_INTERACTIVE_BAR_HASH)
+            .unwrap();
+        assert!(!bar
+            .tree
+            .widget(bar.tree.find("BtnUnexpand").unwrap())
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN));
+        assert!(bar
+            .tree
+            .widget(bar.tree.find("BtnExpand").unwrap())
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN));
+        assert!(!bar
+            .tree
+            .widget(bar.tree.find("BntJiaoHu1").unwrap())
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN));
+    }
+
+    // Wait for local_player from S2cPlayerNormalSync and establish authoritative party leader state.
+    let local_deadline = Instant::now() + Duration::from_secs(5);
+    while host
+        .world_session()
+        .and_then(|s| s.sim.world.local_player)
+        .is_none()
+    {
+        now_ms += 16;
+        host.tick(now_ms);
+        assert!(
+            Instant::now() < local_deadline,
+            "timed out waiting for local_player"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    send_s2c_and_wait(
+        &mut host,
+        &s2c_tx,
+        ServerPacket::TeamSync(S2cTeamSync::new(2, Vec::new())),
+        &mut now_ms,
+        |s| s.party_view().role == PartyRoleState::Leader,
+    );
+    while c2s_rx.try_recv().is_ok() {}
+
+    const LOCAL_DW_ID: u32 = 101;
+    const TARGET_DW_ID: u32 = 202;
+    const MONSTER_DW_ID: u32 = 303;
+    const DIALOGER_DW_ID: u32 = 304;
+    const COMBAT_NPC_DW_ID: u32 = 305;
+    {
+        let session = host.world_session_mut().expect("world session");
+        let local_key = session.sim.world.local_player.expect("local player");
+        let base = session
+            .sim
+            .world
+            .get(local_key)
+            .expect("local entity")
+            .clone();
+        for (dw_id, kind, name) in [
+            (TARGET_DW_ID, NpcKind::Player, "KiemKhach"),
+            (MONSTER_DW_ID, NpcKind::Monster, "LangVuong"),
+            (DIALOGER_DW_ID, NpcKind::Dialoger, "ChuTiemThuoc"),
+            (COMBAT_NPC_DW_ID, NpcKind::CombatNpc, "HoVe"),
+        ] {
+            let mut ent = base.clone();
+            ent.dw_id = dw_id;
+            ent.kind = kind;
+            ent.name = name.to_owned();
+            session.sim.world.spawn_entity(ent).expect("spawn entity");
+        }
+    }
+    // Mark entities as stalling so Stall inspect would fire unless guarded by the non-local Player check.
+    for dw_id in [
+        TARGET_DW_ID,
+        MONSTER_DW_ID,
+        DIALOGER_DW_ID,
+        COMBAT_NPC_DW_ID,
+    ] {
+        send_s2c_and_wait(
+            &mut host,
+            &s2c_tx,
+            min_sync_stall(dw_id, 1),
+            &mut now_ms,
+            |s| s.sim.world.entity_stall_state(dw_id) == Some(1),
+        );
+    }
+
+    // Negative target cases: None, local_player, and non-player NPC kinds must fire no action.
+    for (label, select_dw_id) in [
+        ("selected_entity=None", None),
+        ("selected_entity=local_player", Some(LOCAL_DW_ID)),
+        ("selected_entity=NpcKind::Monster", Some(MONSTER_DW_ID)),
+        ("selected_entity=NpcKind::Dialoger", Some(DIALOGER_DW_ID)),
+        ("selected_entity=NpcKind::CombatNpc", Some(COMBAT_NPC_DW_ID)),
+    ] {
+        {
+            let session = host.world_session_mut().expect("world session");
+            match select_dw_id {
+                Some(dw_id) => assert!(session.sim.world.select_entity_by_dw_id(dw_id)),
+                None => assert!(session.sim.world.selected_entity().is_none()),
+            }
+        }
+        for btn in ["BntJiaoHu1", "BntJiaoHu2", "BntJiaoHu4", "BntJiaoHu7"] {
+            click_widget(
+                &mut host,
+                LEGACY_INTERACTIVE_BAR_HASH,
+                btn,
+                &mut now_ms,
+                &metrics,
+            );
+        }
+        assert_no_interactive_c2s_packet(&mut host, &mut c2s_rx, &mut now_ms, label);
+        assert!(
+            chat_input_text(&host).unwrap_or_default().is_empty(),
+            "whisper must not prefill chat input for {label}"
+        );
+        assert!(
+            matches!(
+                host.world_session().unwrap().buyer_stall_view().stage,
+                BuyerStallStage::Idle
+            ),
+            "stall inspect must stay Idle for {label}"
+        );
+    }
+
+    // Positive target case: non-local NpcKind::Player dispatches Whisper, Trade, Party, and Stall.
+    assert!(host
+        .world_session_mut()
+        .expect("world session")
+        .sim
+        .world
+        .select_entity_by_dw_id(TARGET_DW_ID));
+
+    click_widget(
+        &mut host,
+        LEGACY_INTERACTIVE_BAR_HASH,
+        "BntJiaoHu7",
+        &mut now_ms,
+        &metrics,
+    );
+    assert_eq!(
+        chat_input_text(&host).as_deref(),
+        Some("/KiemKhach "),
+        "clicking BntJiaoHu7 (Whisper) with a selected target must prefill chat input"
+    );
+
+    click_widget(
+        &mut host,
+        LEGACY_INTERACTIVE_BAR_HASH,
+        "BntJiaoHu1",
+        &mut now_ms,
+        &metrics,
+    );
+    wait_for_c2s_matching(
+        &mut host,
+        &mut c2s_rx,
+        &mut now_ms,
+        |pkt| {
+            matches!(
+                pkt,
+                ClientPacket::Trade(C2sTradeCmd::ApplyStart(ref req))
+                    if req.target_player_id == TARGET_DW_ID
+            )
+        },
+        "C2sTradeCmd::ApplyStart from BntJiaoHu1",
+    );
+
+    click_widget(
+        &mut host,
+        LEGACY_INTERACTIVE_BAR_HASH,
+        "BntJiaoHu2",
+        &mut now_ms,
+        &metrics,
+    );
+    wait_for_c2s_matching(
+        &mut host,
+        &mut c2s_rx,
+        &mut now_ms,
+        |pkt| {
+            matches!(
+                pkt,
+                ClientPacket::Team(ref cmd)
+                    if cmd.sub_cmd == TeamSubCmd::InviteJoin && cmd.param1 == TARGET_DW_ID as i32
+            )
+        },
+        "C2sTeamCmd::InviteJoin from BntJiaoHu2",
+    );
+
+    click_widget(
+        &mut host,
+        LEGACY_INTERACTIVE_BAR_HASH,
+        "BntJiaoHu4",
+        &mut now_ms,
+        &metrics,
+    );
+    wait_for_c2s_matching(
+        &mut host,
+        &mut c2s_rx,
+        &mut now_ms,
+        |pkt| {
+            matches!(
+                pkt,
+                ClientPacket::StallViewStall(ref req) if req.seller_dw_id == TARGET_DW_ID
+            )
+        },
+        "C2sStallViewStall from BntJiaoHu4",
+    );
+}
+
+#[test]
+fn interactive_bar_reparents_strips_metadata_preserves_variants_and_toggles_visibility() {
+    let mut doc = parse_layout(SYNTHETIC_INTERACTIVE_BAR_INI, LEGACY_INTERACTIVE_BAR_HASH);
+    prepare_legacy_interactive_bar_layout(&mut doc);
+
+    assert!(
+        !doc.sections
+            .iter()
+            .any(|s| s.name.eq_ignore_ascii_case("UiConfig") || s.name.eq_ignore_ascii_case("test")),
+        "metadata sections UiConfig and test must be stripped"
+    );
+
+    let root_idx = doc.index_of("WndMain").expect("WndMain root");
+    assert_eq!(doc.root, Some(root_idx));
+
+    for variant in ["WndMain_01", "WndMain_02", "WndMain_03"] {
+        let sec = doc
+            .sections
+            .iter()
+            .find(|s| s.name.eq_ignore_ascii_case(variant))
+            .unwrap_or_else(|| panic!("{variant} must be preserved for AutoAglin=1"));
+        assert!(
+            sec.parent.is_none(),
+            "{variant} must remain unparented for resolution_sections"
+        );
+    }
+
+    for child_name in ["BntJiaoHu", "ImgEnergyProcess"] {
+        let sec = doc
+            .sections
+            .iter()
+            .find(|s| s.name.eq_ignore_ascii_case(child_name))
+            .unwrap_or_else(|| panic!("{child_name} missing"));
+        assert_eq!(sec.parent.as_deref(), Some("WndMain"));
+        assert_eq!(sec.parent_index, Some(root_idx));
+    }
+
+    let mut loader = LayoutLoader::from_docs(vec![doc.clone()]);
+    loader.set_exact_width_overrides(true);
+    let mut shell = DawnUiShell::new(loader, (800, 600), Box::new(MemoryClipboard::default()));
+    assert!(shell.open_full(LEGACY_INTERACTIVE_BAR_HASH, false, false));
+
+    let screen = &mut shell.screens_mut()[0];
+    assert!(
+        screen
+            .tree
+            .widget(screen.root)
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::DUMMY),
+        "WndMain starts with DummyWnd=1 before binding"
+    );
+    bind_legacy_interactive_bar_widgets(screen, true);
+    let root_flags = screen.tree.widget(screen.root).unwrap().flags;
+    assert!(
+        !root_flags.contains(WidgetFlags::DUMMY) && root_flags.contains(WidgetFlags::PENETRABLE),
+        "bind_legacy_interactive_bar_widgets must convert DummyWnd -> PENETRABLE on WndMain"
+    );
+
+    let btn_unexpand = screen
+        .tree
+        .widget(screen.tree.find("BtnUnexpand").unwrap())
+        .unwrap();
+    let btn_expand = screen
+        .tree
+        .widget(screen.tree.find("BtnExpand").unwrap())
+        .unwrap();
+    assert!(!btn_unexpand.flags.contains(WidgetFlags::HIDDEN));
+    assert_eq!(
+        btn_unexpand.props.get_text("Script").as_deref(),
+        Some(SCRIPT_INTERACTIVE_UNEXPAND)
+    );
+    assert!(btn_expand.flags.contains(WidgetFlags::HIDDEN));
+    assert_eq!(
+        btn_expand.props.get_text("Script").as_deref(),
+        Some(SCRIPT_INTERACTIVE_EXPAND)
+    );
+
+    for (name, expected_script) in [
+        ("BntJiaoHu1", SCRIPT_INTERACTIVE_TRADE),
+        ("BntJiaoHu2", SCRIPT_INTERACTIVE_PARTY),
+        ("BntJiaoHu4", SCRIPT_INTERACTIVE_STALL),
+        ("BntJiaoHu7", SCRIPT_INTERACTIVE_WHISPER),
+    ] {
+        let w = screen.tree.widget(screen.tree.find(name).unwrap()).unwrap();
+        assert!(!w.flags.contains(WidgetFlags::HIDDEN));
+        assert!(!w.flags.contains(WidgetFlags::DISABLED));
+        assert!(w.flags.contains(WidgetFlags::INTERACTIVE));
+        assert_eq!(w.props.get_text("Script").as_deref(), Some(expected_script));
+    }
+
+    for name in [
+        "BntJiaoHu3",
+        "BntJiaoHu5",
+        "BntJiaoHu6",
+        "BntJiaoHu9",
+        "BntJiaoHu10",
+    ] {
+        let w = screen.tree.widget(screen.tree.find(name).unwrap()).unwrap();
+        assert!(w.flags.contains(WidgetFlags::DISABLED));
+        assert!(!w.flags.contains(WidgetFlags::INTERACTIVE));
+    }
+
+    // Exercise hit-testing on WndMain after DummyWnd -> PENETRABLE conversion.
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut now_ms = 100u32;
+    for (name, expected_script) in [
+        ("BntJiaoHu1", SCRIPT_INTERACTIVE_TRADE),
+        ("BntJiaoHu2", SCRIPT_INTERACTIVE_PARTY),
+        ("BntJiaoHu4", SCRIPT_INTERACTIVE_STALL),
+        ("BntJiaoHu7", SCRIPT_INTERACTIVE_WHISPER),
+    ] {
+        let rect = shell.screens()[0]
+            .tree
+            .widget(shell.screens()[0].tree.find(name).unwrap())
+            .unwrap()
+            .absolute;
+        let pos = PointI::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+        now_ms += 10;
+        let _ = shell.handle_with(&UiEvent::MouseMove { pos }, now_ms, &metrics);
+        now_ms += 10;
+        let _ = shell.handle_with(
+            &UiEvent::MouseDown {
+                pos,
+                button: jx2_app::input::MouseButton::Left,
+            },
+            now_ms,
+            &metrics,
+        );
+        now_ms += 10;
+        let res = shell.handle_with(
+            &UiEvent::MouseUp {
+                pos,
+                button: jx2_app::input::MouseButton::Left,
+            },
+            now_ms,
+            &metrics,
+        );
+        assert!(
+            res.actions
+                .iter()
+                .any(|a| matches!(a, UiAction::RunScript(s) if s == expected_script)),
+            "clicking {name} through DawnUiShell must emit {expected_script}, got {:?}",
+            res.actions
+        );
+    }
+
+    let screen = &mut shell.screens_mut()[0];
+    bind_legacy_interactive_bar_widgets(screen, false);
+    assert!(screen
+        .tree
+        .widget(screen.tree.find("BtnUnexpand").unwrap())
+        .unwrap()
+        .flags
+        .contains(WidgetFlags::HIDDEN));
+    assert!(!screen
+        .tree
+        .widget(screen.tree.find("BtnExpand").unwrap())
+        .unwrap()
+        .flags
+        .contains(WidgetFlags::HIDDEN));
+    for idx in 1..=10 {
+        let name = format!("BntJiaoHu{idx}");
+        let w = screen
+            .tree
+            .widget(screen.tree.find(&name).unwrap())
+            .unwrap();
+        assert!(
+            w.flags.contains(WidgetFlags::HIDDEN),
+            "{name} must be hidden when collapsed"
+        );
+    }
+
+    let mut loader_1920 = LayoutLoader::from_docs(vec![doc]);
+    loader_1920.set_exact_width_overrides(true);
+    let mut shell_1920 = DawnUiShell::new(
+        loader_1920,
+        (1920, 1080),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(shell_1920.open_full(LEGACY_INTERACTIVE_BAR_HASH, false, false));
+    let root_1920 = shell_1920.screens()[0]
+        .tree
+        .widget(shell_1920.screens()[0].root)
+        .unwrap();
+    assert_eq!(
+        root_1920.absolute.y, 1000,
+        "1920x1080 viewport must apply WndMain_03 AutoAglin override"
     );
 }

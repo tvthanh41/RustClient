@@ -1,6 +1,7 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::minimap::splice_draw_list;
+use crate::minimap::{hide_widget, set_widget_button, splice_draw_list};
 use jx2_ui::{
     DrawItem, DrawList, LayoutDoc, OpenScreen, RawValue, RectI, SpriteKey, UiQuad, UiTextCmd,
     WidgetFlags, WndClass,
@@ -8,10 +9,46 @@ use jx2_ui::{
 
 pub const LEGACY_SYSTEM_STATUS_HASH: u32 = 0x3c92_c2b5;
 pub const LEGACY_GATHER_PROGRESS_HASH: u32 = 0xcef6_b2cb;
+pub const LEGACY_INTERACTIVE_BAR_HASH: u32 = 0xf9a4_d907;
+
+pub const SCRIPT_INTERACTIVE_EXPAND: &str = "InteractiveBarExpand()";
+pub const SCRIPT_INTERACTIVE_UNEXPAND: &str = "InteractiveBarUnexpand()";
+pub const SCRIPT_INTERACTIVE_TRADE: &str = "InteractiveBarTrade()";
+pub const SCRIPT_INTERACTIVE_PARTY: &str = "InteractiveBarParty()";
+pub const SCRIPT_INTERACTIVE_STALL: &str = "InteractiveBarStall()";
+pub const SCRIPT_INTERACTIVE_WHISPER: &str = "InteractiveBarWhisper()";
 
 const DEFAULT_REALM_TITLE: &str = "VLTK2";
 const SYSTEM_STATUS_CHILD_SECTIONS: [&str; 1] = ["txtGameTitle"];
 const GATHER_PROGRESS_CHILD_SECTIONS: [&str; 2] = ["ProgressBar", "TxtDiscrib"];
+const INTERACTIVE_BAR_REPARENT_SECTIONS: [&str; 2] = ["BntJiaoHu", "ImgEnergyProcess"];
+const INTERACTIVE_BAR_STRIPPED_SECTIONS: [&str; 2] = ["UiConfig", "test"];
+const INTERACTIVE_BAR_ACTION_BUTTONS: [&str; 10] = [
+    "BntJiaoHu1",
+    "BntJiaoHu2",
+    "BntJiaoHu3",
+    "BntJiaoHu4",
+    "BntJiaoHu5",
+    "BntJiaoHu6",
+    "BntJiaoHu7",
+    "BntJiaoHu8",
+    "BntJiaoHu9",
+    "BntJiaoHu10",
+];
+const INTERACTIVE_BAR_BOUND_BUTTONS: [(&str, &str); 4] = [
+    ("BntJiaoHu1", SCRIPT_INTERACTIVE_TRADE),
+    ("BntJiaoHu2", SCRIPT_INTERACTIVE_PARTY),
+    ("BntJiaoHu4", SCRIPT_INTERACTIVE_STALL),
+    ("BntJiaoHu7", SCRIPT_INTERACTIVE_WHISPER),
+];
+// TODO(FEAT-22-17B): Friend/ViewEquip/Follow/Battlefield/Help handlers not yet in ScreenHost
+const INTERACTIVE_BAR_DISABLED_BUTTONS: [&str; 5] = [
+    "BntJiaoHu3",
+    "BntJiaoHu5",
+    "BntJiaoHu6",
+    "BntJiaoHu9",
+    "BntJiaoHu10",
+];
 
 fn find_section_ci(doc: &LayoutDoc, name: &str) -> Option<usize> {
     doc.sections
@@ -57,6 +94,81 @@ pub fn prepare_legacy_gather_progress_layout(doc: &mut LayoutDoc) {
     reparent_known_children(doc, "Main", &GATHER_PROGRESS_CHILD_SECTIONS);
 }
 
+fn relink_layout_parents(doc: &mut LayoutDoc, root_name: &str) {
+    let count = doc.sections.len();
+    let mut name_to_index: HashMap<String, usize> = HashMap::with_capacity(count);
+    for (idx, sec) in doc.sections.iter().enumerate() {
+        name_to_index
+            .entry(sec.name.to_ascii_lowercase())
+            .or_insert(idx);
+    }
+
+    for sec in &mut doc.sections {
+        sec.parent_index = None;
+        sec.implicit_parent = false;
+    }
+
+    for idx in 0..count {
+        let Some(parent_name) = doc.sections[idx].parent.as_deref() else {
+            continue;
+        };
+        if let Some(&parent_idx) = name_to_index.get(&parent_name.to_ascii_lowercase()) {
+            if parent_idx != idx {
+                doc.sections[idx].parent_index = Some(parent_idx);
+            }
+        }
+    }
+
+    for idx in 0..count {
+        let mut current = doc.sections[idx].parent_index;
+        let mut steps = 0usize;
+        while let Some(parent) = current {
+            if parent == idx || steps > count {
+                doc.sections[idx].parent_index = None;
+                break;
+            }
+            steps += 1;
+            current = doc.sections[parent].parent_index;
+        }
+    }
+
+    doc.root = find_section_ci(doc, root_name).or_else(|| {
+        doc.sections
+            .iter()
+            .position(|sec| sec.parent_index.is_none())
+    });
+}
+
+// See docs/evidence/minimap-radar-and-world-hud-assembly.md Addendum §4.
+pub fn prepare_legacy_interactive_bar_layout(doc: &mut LayoutDoc) {
+    doc.hash = LEGACY_INTERACTIVE_BAR_HASH;
+    doc.sections.retain(|sec| {
+        !INTERACTIVE_BAR_STRIPPED_SECTIONS
+            .iter()
+            .any(|name| sec.name.eq_ignore_ascii_case(name))
+    });
+    if let Some(root_idx) = find_section_ci(doc, "WndMain") {
+        let main_name = Arc::clone(&doc.sections[root_idx].name);
+        for (idx, sec) in doc.sections.iter_mut().enumerate() {
+            if idx == root_idx || sec.parent.is_some() {
+                continue;
+            }
+            if INTERACTIVE_BAR_REPARENT_SECTIONS
+                .iter()
+                .any(|name| sec.name.eq_ignore_ascii_case(name))
+            {
+                sec.parent = Some(Arc::clone(&main_name));
+                sec.explicit
+                    .insert("._Parent", RawValue::text(main_name.as_ref()));
+                if let Some(resolved) = sec.resolved.as_mut() {
+                    resolved.insert("._Parent", RawValue::text(main_name.as_ref()));
+                }
+            }
+        }
+    }
+    relink_layout_parents(doc, "WndMain");
+}
+
 pub fn bind_legacy_system_status_widgets(screen: &mut OpenScreen) {
     if screen.hash != LEGACY_SYSTEM_STATUS_HASH {
         return;
@@ -82,6 +194,74 @@ pub fn bind_legacy_gather_progress_widgets(screen: &mut OpenScreen) {
     // TODO(FEAT-22-17A): show when GameSession exposes gather/cast progress timer
     if let Some(root) = screen.tree.widget_mut(screen.root) {
         root.flags.insert(WidgetFlags::HIDDEN);
+    }
+}
+
+fn set_interactive_bar_toggle_button(
+    screen: &mut OpenScreen,
+    name: &str,
+    script: &str,
+    visible: bool,
+) {
+    set_widget_button(screen, name, Some(script));
+    if let Some(id) = screen.tree.find(name) {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.flags.set(WidgetFlags::HIDDEN, !visible);
+            w.flags.set(WidgetFlags::INTERACTIVE, visible);
+        }
+    }
+}
+
+pub fn bind_legacy_interactive_bar_widgets(screen: &mut OpenScreen, expanded: bool) {
+    if screen.hash != LEGACY_INTERACTIVE_BAR_HASH {
+        return;
+    }
+    if let Some(root) = screen.tree.widget_mut(screen.root) {
+        if root.flags.contains(WidgetFlags::DUMMY) {
+            root.flags.remove(WidgetFlags::DUMMY);
+            root.flags.insert(WidgetFlags::PENETRABLE);
+        }
+    }
+    if let Some(bar_id) = screen.tree.find("BntJiaoHu") {
+        if let Some(bar) = screen.tree.widget_mut(bar_id) {
+            if bar.flags.contains(WidgetFlags::DUMMY) {
+                bar.flags.remove(WidgetFlags::DUMMY);
+                bar.flags.insert(WidgetFlags::PENETRABLE);
+            }
+        }
+    }
+    for meta in INTERACTIVE_BAR_STRIPPED_SECTIONS {
+        hide_widget(screen, meta);
+    }
+    set_interactive_bar_toggle_button(screen, "BtnUnexpand", SCRIPT_INTERACTIVE_UNEXPAND, expanded);
+    set_interactive_bar_toggle_button(screen, "BtnExpand", SCRIPT_INTERACTIVE_EXPAND, !expanded);
+
+    for btn in INTERACTIVE_BAR_ACTION_BUTTONS {
+        if let Some(id) = screen.tree.find(btn) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.set(WidgetFlags::HIDDEN, !expanded);
+            }
+        }
+    }
+    for (btn, script) in INTERACTIVE_BAR_BOUND_BUTTONS {
+        set_widget_button(screen, btn, Some(script));
+        if let Some(id) = screen.tree.find(btn) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.remove(WidgetFlags::DISABLED);
+                w.flags.set(WidgetFlags::HIDDEN, !expanded);
+                w.flags.set(WidgetFlags::INTERACTIVE, expanded);
+            }
+        }
+    }
+    // TODO(FEAT-22-17B): Friend/ViewEquip/Follow/Battlefield/Help handlers not yet in ScreenHost
+    for btn in INTERACTIVE_BAR_DISABLED_BUTTONS {
+        if let Some(id) = screen.tree.find(btn) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.insert(WidgetFlags::DISABLED);
+                w.flags.remove(WidgetFlags::INTERACTIVE);
+                w.flags.set(WidgetFlags::HIDDEN, !expanded);
+            }
+        }
     }
 }
 

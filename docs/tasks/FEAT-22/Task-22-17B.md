@@ -1,6 +1,6 @@
 # TASK-22-17B: Load, normalize, open, and wire `KUiInteractiveBar` (`0xf9a4d907`) existing target-action handlers
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Severity:** `MEDIUM`
 - **Complexity:** `[Complexity: Medium]`
 - **Origin:** Planned (FEAT-22, Live Audit Track 4 `T4-06`)
@@ -55,11 +55,11 @@ Expect: all tests pass, 0 failed.
 - `ScreenLayer::Hud` (owned by `TASK-22-19`)
 
 ## Done when
-- [ ] `KUiInteractiveBar` (`0xf9a4d907`) opens on world entry, reparents `BntJiaoHu`/`ImgEnergyProcess`, preserves `WndMain_01..03`, toggles collapse, and dispatches Trade/Party/Stall/Whisper
-- [ ] Interactive bar tests pass in `world_huds_tests` (production caller: `ScreenHost::ensure_persistent_hud_open` & `handle_input_inner`)
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --lib --test world_huds_tests --test pak_skin_atlas_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test world_huds_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
-- [ ] No field/state is written but never read
+- [x] `KUiInteractiveBar` (`0xf9a4d907`) opens on world entry, reparents `BntJiaoHu`/`ImgEnergyProcess`, preserves `WndMain_01..03`, toggles collapse, and dispatches Trade/Party/Stall/Whisper
+- [x] Interactive bar tests pass in `world_huds_tests` (production caller: `ScreenHost::ensure_persistent_hud_open` & `handle_input_inner`)
+- [x] Scoped tests pass: `cargo test -p jx2-screens --lib --test world_huds_tests --test pak_skin_atlas_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test world_huds_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
+- [x] No field/state is written but never read
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-08: Completed and approved (loaded, normalized, opened, and wired KUiInteractiveBar 0xf9a4d907 with non-local player guard on Trade/Party/Stall/Whisper; 50 scoped tests + clippy + fmt green).

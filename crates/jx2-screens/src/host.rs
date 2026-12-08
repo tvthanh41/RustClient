@@ -156,10 +156,13 @@ pub use trade::{LEGACY_TRADE_INVITE_HASH, LEGACY_TRADE_PANEL_HASH};
 use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::PhysicalKey;
 pub use world_huds::{
-    bind_legacy_gather_progress_widgets, bind_legacy_system_status_widgets,
-    draw_gather_progress_overlay, prepare_legacy_gather_progress_layout,
+    bind_legacy_gather_progress_widgets, bind_legacy_interactive_bar_widgets,
+    bind_legacy_system_status_widgets, draw_gather_progress_overlay,
+    prepare_legacy_gather_progress_layout, prepare_legacy_interactive_bar_layout,
     prepare_legacy_system_status_layout, sync_system_status_hud, LEGACY_GATHER_PROGRESS_HASH,
-    LEGACY_SYSTEM_STATUS_HASH,
+    LEGACY_INTERACTIVE_BAR_HASH, LEGACY_SYSTEM_STATUS_HASH, SCRIPT_INTERACTIVE_EXPAND,
+    SCRIPT_INTERACTIVE_PARTY, SCRIPT_INTERACTIVE_STALL, SCRIPT_INTERACTIVE_TRADE,
+    SCRIPT_INTERACTIVE_UNEXPAND, SCRIPT_INTERACTIVE_WHISPER,
 };
 
 pub const STARTUP_HASH: u32 = 0x4A58_3501;
@@ -385,6 +388,16 @@ struct WorldItems {
     left_world_move_held: bool,
     last_hold_move_ms: u32,
     hovered_world_target: Option<WorldHoverTarget>,
+    interactive_bar_expanded: bool,
+}
+
+fn selected_other_player(world: &WorldItems) -> Option<&jx2_world::WorldEntity> {
+    let sim_world = &world.session.sim.world;
+    let key = sim_world.selected_entity()?;
+    if Some(key) == sim_world.local_player {
+        return None;
+    }
+    sim_world.get(key).filter(|ent| ent.kind == NpcKind::Player)
 }
 
 const LEFT_HOLD_MOVE_DEBOUNCE_MS: u32 = 100;
@@ -425,6 +438,7 @@ fn is_persistent_world_hud(hash: u32) -> bool {
                 | role_status_hud::LEGACY_ROLE_STATUS_HASH
                 | world_huds::LEGACY_SYSTEM_STATUS_HASH
                 | world_huds::LEGACY_GATHER_PROGRESS_HASH
+                | world_huds::LEGACY_INTERACTIVE_BAR_HASH
         )
 }
 
@@ -601,6 +615,12 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
         world_huds::prepare_legacy_gather_progress_layout(&mut gather_progress);
         docs.push(gather_progress);
     }
+    if let Some(mut interactive_bar) =
+        load_optional_layout(archives, world_huds::LEGACY_INTERACTIVE_BAR_HASH)
+    {
+        world_huds::prepare_legacy_interactive_bar_layout(&mut interactive_bar);
+        docs.push(interactive_bar);
+    }
     if let (Some(gframe), Some(gt0), Some(gt1), Some(gt2), Some(gt3)) = (
         load_optional_layout(archives, guild::LEGACY_GUILD_PANEL_HASH),
         load_optional_layout(archives, guild::LEGACY_GUILD_TAB_HASHES[0]),
@@ -683,6 +703,7 @@ fn bind_legacy_world_screen(
     role_status_hud::bind_legacy_role_status_widgets(screen);
     world_huds::bind_legacy_system_status_widgets(screen);
     world_huds::bind_legacy_gather_progress_widgets(screen);
+    world_huds::bind_legacy_interactive_bar_widgets(screen, true);
     guild::bind_legacy_guild_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     trade::bind_legacy_trade_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     stall::bind_legacy_stall_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
@@ -753,6 +774,7 @@ fn ensure_quickbar_open(
     ensure_persistent_hud_open(shell, pak_source, role_status_hud::LEGACY_ROLE_STATUS_HASH);
     ensure_persistent_hud_open(shell, pak_source, world_huds::LEGACY_SYSTEM_STATUS_HASH);
     ensure_persistent_hud_open(shell, pak_source, world_huds::LEGACY_GATHER_PROGRESS_HASH);
+    ensure_persistent_hud_open(shell, pak_source, world_huds::LEGACY_INTERACTIVE_BAR_HASH);
     if let Some(hud) = shell
         .screens_mut()
         .iter_mut()
@@ -1261,6 +1283,7 @@ fn bind_legacy_screen_widgets(screen: &mut OpenScreen) {
     role_status_hud::bind_legacy_role_status_widgets(screen);
     world_huds::bind_legacy_system_status_widgets(screen);
     world_huds::bind_legacy_gather_progress_widgets(screen);
+    world_huds::bind_legacy_interactive_bar_widgets(screen, true);
     skill_screen::bind_legacy_skill_bar_widgets(screen);
 }
 
@@ -2657,6 +2680,7 @@ impl ScreenHost {
             left_world_move_held: false,
             last_hold_move_ms: 0,
             hovered_world_target: None,
+            interactive_bar_expanded: true,
         });
         Ok(())
     }
@@ -4346,7 +4370,13 @@ impl ScreenHost {
         let mut pending_stall_inspect: Option<u32> = None;
         let mut pending_toggle_stall_manage = false;
         let mut pending_chat_script_cmds: Vec<ScriptHostCommand> = Vec::new();
-        self.handle_world_ui_scripts(&mut result, now_ms, &mut pending_toggle_stall_manage);
+        self.handle_world_ui_scripts(
+            &mut result,
+            now_ms,
+            &mut pending_toggle_stall_manage,
+            &mut pending_trade_invite,
+            &mut pending_stall_inspect,
+        );
         if self.world.is_some() {
             if fresh_escape
                 && !protect_modal_was_open_with_preedit
@@ -7714,6 +7744,8 @@ impl ScreenHost {
         result: &mut ShellResult,
         now_ms: u32,
         pending_toggle_stall_manage: &mut bool,
+        pending_trade_invite: &mut Option<u32>,
+        pending_stall_inspect: &mut Option<u32>,
     ) {
         let Some(world) = self.world.as_mut() else {
             return;
@@ -7766,6 +7798,12 @@ impl ScreenHost {
                     | guild::SCRIPT_GUILD_TAB_3
                     | npc_dialog_panel::SCRIPT_GET_STRING_OK
                     | npc_dialog_panel::SCRIPT_GET_STRING_CANCEL
+                    | world_huds::SCRIPT_INTERACTIVE_EXPAND
+                    | world_huds::SCRIPT_INTERACTIVE_UNEXPAND
+                    | world_huds::SCRIPT_INTERACTIVE_TRADE
+                    | world_huds::SCRIPT_INTERACTIVE_PARTY
+                    | world_huds::SCRIPT_INTERACTIVE_STALL
+                    | world_huds::SCRIPT_INTERACTIVE_WHISPER
             )
         };
         let tokens: Vec<String> = result
@@ -8287,6 +8325,65 @@ impl ScreenHost {
                     );
                     let _ =
                         close_screen_by_hash(&mut self.shell, npc_dialog_panel::GET_STRING_HASH);
+                }
+                world_huds::SCRIPT_INTERACTIVE_EXPAND | world_huds::SCRIPT_INTERACTIVE_UNEXPAND => {
+                    world.interactive_bar_expanded = token == world_huds::SCRIPT_INTERACTIVE_EXPAND;
+                    if let Some(screen) = self
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| s.hash == world_huds::LEGACY_INTERACTIVE_BAR_HASH)
+                    {
+                        world_huds::bind_legacy_interactive_bar_widgets(
+                            screen,
+                            world.interactive_bar_expanded,
+                        );
+                    }
+                }
+                world_huds::SCRIPT_INTERACTIVE_TRADE => {
+                    if let Some(ent) = selected_other_player(world) {
+                        *pending_trade_invite = Some(ent.dw_id);
+                    }
+                }
+                world_huds::SCRIPT_INTERACTIVE_PARTY => {
+                    if let Some(dw_id) = selected_other_player(world).map(|ent| ent.dw_id) {
+                        let party_role = world.session.party_view().role;
+                        if let Some(req) =
+                            player_interact::party_action_for_target(party_role, dw_id)
+                        {
+                            if !self.game_transport.is_connected() {
+                                world.party_ui.status_banner = Some(party::format_party_error(
+                                    jx2_social::PartyActionError::Disconnected,
+                                ));
+                            } else {
+                                match world.session.request_party_action(req) {
+                                    Ok(_) => world.party_ui.status_banner = None,
+                                    Err(err) => {
+                                        world.party_ui.status_banner =
+                                            Some(party::format_party_error(err));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                world_huds::SCRIPT_INTERACTIVE_STALL => {
+                    if let Some(ent) = selected_other_player(world) {
+                        *pending_stall_inspect = Some(ent.dw_id);
+                    }
+                }
+                world_huds::SCRIPT_INTERACTIVE_WHISPER => {
+                    if let Some(name) = selected_other_player(world)
+                        .map(|ent| ent.name.trim().to_owned())
+                        .filter(|name| !name.is_empty())
+                    {
+                        let _ = prefill_chat_input(
+                            &mut self.shell,
+                            self.pak_source.as_ref(),
+                            now_ms,
+                            &format!("/{name} "),
+                        );
+                    }
                 }
                 _ => {}
             }
