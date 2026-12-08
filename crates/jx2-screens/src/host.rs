@@ -118,7 +118,9 @@ use jx2_world::{
 
 pub use crate::world_overlays::{CHAT_BUBBLE_DRAW_TAG, QUEST_MARKER_DRAW_TAG};
 
-pub use crate::minimap::LEGACY_MINIMAP_HASH;
+pub use crate::minimap::{
+    parse_shichen_names, sync_minimap_widgets, LEGACY_MINIMAP_HASH, LEGACY_TIME_SETTING_INI_HASH,
+};
 pub use crate::world_map::{LEGACY_REGIONAL_MAP_HASH, LEGACY_WORLD_MAP_HASH};
 pub use chat::{ITEM_LINK_TOOLTIP_DRAW_TAG, LEGACY_CHAT_PANEL_HASH, NEWS_MARQUEE_DRAW_TAG};
 pub use guild::LEGACY_GUILD_PANEL_HASH;
@@ -1949,6 +1951,7 @@ pub struct ScreenHost {
     audio: Option<WorldAudioDirector>,
     last_audio_tick_ms: Option<u32>,
     pak_source: Option<Rc<RefCell<PakSpriteSource>>>,
+    shichen_names: Option<[String; 12]>,
     legacy_f5_assets: Option<LegacyF5Assets>,
     shortcut_ini_path: Option<PathBuf>,
     exit_requested: bool,
@@ -1974,6 +1977,7 @@ impl ScreenHost {
             audio: None,
             last_audio_tick_ms: None,
             pak_source: None,
+            shichen_names: None,
             legacy_f5_assets: None,
             shortcut_ini_path: None,
             exit_requested: false,
@@ -8979,6 +8983,45 @@ impl ScreenHost {
             guild::sync_legacy_online_checkbox(&mut self.shell, world.guild_ui.online_only);
             let party_view = world.session.party_view();
             party::sync_legacy_party_widgets(&mut self.shell, &party_view);
+            let shichen_names = self.shichen_names.get_or_insert_with(|| {
+                self.pak_source
+                    .as_ref()
+                    .and_then(|source| {
+                        source.borrow().archives().iter().find_map(|pak| {
+                            pak.read_file_by_hash(crate::minimap::LEGACY_TIME_SETTING_INI_HASH)
+                                .ok()
+                        })
+                    })
+                    .map(|bytes| crate::minimap::parse_shichen_names(&bytes))
+                    .unwrap_or_else(crate::minimap::default_shichen_names)
+            });
+            let map_name = world
+                .map_runtime
+                .active_map_entry()
+                .map(|entry| entry.name_utf8.as_str())
+                .unwrap_or("");
+            let player_mps = local_player_mps(&world.session);
+            let flag_mps = world
+                .world_map
+                .last_dest_mps(world.session.sim.world.subworld.subworld_id);
+            // TODO(FEAT-22-14B): replace with server-synced game clock
+            let shichen_idx = ((world.sim_elapsed_ms / 120_000) % 12) as usize;
+            let shichen = shichen_names[shichen_idx].as_str();
+            for screen in self.shell.screens_mut() {
+                if screen.hash == crate::minimap::LEGACY_MINIMAP_HASH {
+                    crate::minimap::sync_minimap_widgets(
+                        screen,
+                        map_name,
+                        player_mps,
+                        flag_mps,
+                        Some(shichen),
+                    );
+                } else if screen.hash == crate::world_map::LEGACY_REGIONAL_MAP_HASH {
+                    crate::minimap::sync_minimap_widgets(
+                        screen, map_name, player_mps, flag_mps, None,
+                    );
+                }
+            }
             self.sync_legacy_party_hud_visibility();
 
             if self.game_transport.is_connected() {

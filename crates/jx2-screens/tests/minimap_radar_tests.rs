@@ -3,21 +3,23 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::GameSession;
 use jx2_protocol::npc::S2cSyncWorld;
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{ProtocolDispatcher, ServerPacket};
 use jx2_render::{GraphicsContext, RenderConfig};
 use jx2_screens::host::{
-    load_runtime_fonts, open_legacy_sprite_source, ScreenHost, LEGACY_CLIENT_PAKS,
-    LEGACY_MINIMAP_HASH, LEGACY_REGIONAL_MAP_HASH,
+    load_runtime_fonts, open_legacy_sprite_source, parse_shichen_names, ScreenHost,
+    LEGACY_CLIENT_PAKS, LEGACY_MINIMAP_HASH, LEGACY_REGIONAL_MAP_HASH,
+    LEGACY_TIME_SETTING_INI_HASH,
 };
 use jx2_ui::render::{
     FontMetrics, PakSpriteSource, SpriteDimensions, SpriteKey, SpriteSource, UiRenderer,
     UiSpriteAtlas, DEFAULT_ATLAS_SIZE,
 };
 use jx2_ui::widgets::FixedMetrics;
-use jx2_ui::{DrawItem, DrawList, RectI, WidgetId};
+use jx2_ui::{DrawItem, DrawList, RectI, WidgetFlags, WidgetId};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem, MAGIC_PACK, PAK_HEADER_SIZE};
 use jx2_world::{RegionCoord, WorldMpsCoord, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
 
@@ -53,6 +55,15 @@ Top=41\r\n\
 Width=127\r\n\
 Height=127\r\n\
 \r\n\
+[txtSceneName]\r\n\
+._WndType=WndText\r\n\
+._Parent=wndMain\r\n\
+Left=35\r\n\
+Top=25\r\n\
+Width=110\r\n\
+Height=8\r\n\
+$Text=\r\n\
+\r\n\
 [txtScenePos]\r\n\
 ._WndType=WndText\r\n\
 ._Parent=wndMain\r\n\
@@ -69,7 +80,16 @@ Left=39\r\n\
 Top=156\r\n\
 Width=56\r\n\
 Height=8\r\n\
-$Text=-/-\r\n";
+$Text=-/-\r\n\
+\r\n\
+[txtTime]\r\n\
+._WndType=WndText\r\n\
+._Parent=wndMain\r\n\
+Left=132\r\n\
+Top=60\r\n\
+Width=12\r\n\
+Height=14\r\n\
+$Text=\r\n";
 
 const TEST_REGIONAL_MAP_LAYOUT: &[u8] = b"\
 [wndMain]\r\n\
@@ -96,6 +116,15 @@ Top=40\r\n\
 Width=252\r\n\
 Height=252\r\n\
 \r\n\
+[txtSceneName]\r\n\
+._WndType=WndText\r\n\
+._Parent=wndMain\r\n\
+Left=35\r\n\
+Top=25\r\n\
+Width=110\r\n\
+Height=8\r\n\
+$Text=\r\n\
+\r\n\
 [txtScenePos]\r\n\
 ._WndType=WndText\r\n\
 ._Parent=wndMain\r\n\
@@ -112,7 +141,16 @@ Left=161\r\n\
 Top=276\r\n\
 Width=56\r\n\
 Height=8\r\n\
-$Text=-/-\r\n";
+$Text=-/-\r\n\
+\r\n\
+[txtTime]\r\n\
+._WndType=WndText\r\n\
+._Parent=wndMain\r\n\
+Left=254\r\n\
+Top=60\r\n\
+Width=12\r\n\
+Height=14\r\n\
+$Text=stale\r\n";
 
 fn legacy_data_dir() -> Option<PathBuf> {
     let path = std::env::var_os("JX2_TEST_DATA_DIR")
@@ -389,19 +427,22 @@ fn minimap_radar_emits_edge_clamped_crop_1_16_by_1_32_scale_and_splices_before_c
         |item| matches!(item, DrawItem::Text(t) if t.widget == txt_scene_pos_id),
     )
     .expect("txtScenePos text must be emitted");
-    let flag_pos_idx = find_item_index(
-        &list_center,
-        |item| matches!(item, DrawItem::Text(t) if t.widget == txt_flag_pos_id),
-    )
-    .expect("txtFlagPos text must be emitted");
+    assert!(
+        find_item_index(
+            &list_center,
+            |item| matches!(item, DrawItem::Text(t) if t.widget == txt_flag_pos_id),
+        )
+        .is_none(),
+        "txtFlagPos must be empty when no destination is set"
+    );
 
     assert!(
         shadow_idx < radar_idx && radar_idx < local_dot_idx,
         "expected ImgShadow ({shadow_idx}) < *24.jpg ({radar_idx}) < local dot ({local_dot_idx})"
     );
     assert!(
-        local_dot_idx < scene_pos_idx && local_dot_idx < flag_pos_idx,
-        "radar + dots ({radar_idx}, {local_dot_idx}) must splice before txtScenePos ({scene_pos_idx}) and txtFlagPos ({flag_pos_idx})"
+        local_dot_idx < scene_pos_idx,
+        "radar + dots ({radar_idx}, {local_dot_idx}) must splice before txtScenePos ({scene_pos_idx})"
     );
 
     let DrawItem::Quad(center_quad) = &list_center.items[radar_idx] else {
@@ -601,11 +642,14 @@ fn regional_map_splices_full_radar_jpg_behind_markers_and_coords() {
         |item| matches!(item, DrawItem::Text(t) if t.widget == txt_scene_pos_id),
     )
     .expect("txtScenePos text must be emitted");
-    let flag_pos_idx = find_item_index(
-        &list,
-        |item| matches!(item, DrawItem::Text(t) if t.widget == txt_flag_pos_id),
-    )
-    .expect("txtFlagPos text must be emitted");
+    assert!(
+        find_item_index(
+            &list,
+            |item| matches!(item, DrawItem::Text(t) if t.widget == txt_flag_pos_id),
+        )
+        .is_none(),
+        "txtFlagPos must be empty when no destination is set"
+    );
 
     let DrawItem::Quad(radar_quad) = &list.items[radar_idx] else {
         unreachable!()
@@ -619,8 +663,8 @@ fn regional_map_splices_full_radar_jpg_behind_markers_and_coords() {
         "expected ImgShadow ({shadow_idx}) < *24.jpg ({radar_idx}) < player marker ({marker_idx})"
     );
     assert!(
-        marker_idx < scene_pos_idx && marker_idx < flag_pos_idx,
-        "regional map radar + markers must splice before txtScenePos ({scene_pos_idx}) and txtFlagPos ({flag_pos_idx})"
+        marker_idx < scene_pos_idx,
+        "regional map radar + markers must splice before txtScenePos ({scene_pos_idx})"
     );
 }
 
@@ -659,4 +703,213 @@ fn missing_maps_pak_omits_radar_jpg_quad_without_missing_sprites() {
             );
         }
     }
+}
+
+#[test]
+fn parse_shichen_names_splits_slash_and_rejects_pipe_delimiter() {
+    let expected = [
+        "Tý", "Sửu", "Dần", "Mão", "Thìn", "Tỵ", "Ngọ", "Mùi", "Thân", "Dậu", "Tuất", "Hợi",
+    ];
+
+    // Synthetic slash-delimited ASCII values with trailing `/` must parse directly.
+    let slash_ini = b"[Time]\r\nHourName=A/B/C/D/E/F/G/H/I/J/K/L/\r\n";
+    let parsed_slash = parse_shichen_names(slash_ini);
+    assert_eq!(parsed_slash[0], "A");
+    assert_eq!(parsed_slash[11], "L");
+
+    // Pipe-delimited input must NOT split on `|` and must fall back cleanly to built-in 12 shichen.
+    let pipe_ini = b"[Time]\r\nHourName=A|B|C|D|E|F|G|H|I|J|K|L|\r\n";
+    let parsed_pipe = parse_shichen_names(pipe_ini);
+    assert_eq!(parsed_pipe.each_ref().map(String::as_str), expected);
+    assert_eq!(parsed_pipe[0], "Tý");
+    assert_eq!(parsed_pipe[11], "Hợi");
+
+    // Real `\ui\common\time_setting.ini` (`0x16b2be43` in `ui.pak`) must decode all 12 Vietnamese shichen names.
+    if let Some(data_dir) = legacy_data_dir() {
+        let source = open_legacy_sprite_source(&data_dir)
+            .expect("open legacy PAKs")
+            .expect("legacy PAKs present");
+        let raw = source
+            .borrow()
+            .archives()
+            .iter()
+            .find_map(|pak| pak.read_file_by_hash(LEGACY_TIME_SETTING_INI_HASH).ok())
+            .expect("0x16b2be43 must exist in legacy PAKs");
+        let real_names = parse_shichen_names(&raw);
+        assert_eq!(real_names[0], "Tý");
+        assert_eq!(real_names[11], "Hợi");
+        assert_eq!(real_names.each_ref().map(String::as_str), expected);
+    }
+}
+
+#[test]
+fn tick_binds_minimap_and_regional_map_text_widgets_and_keeps_regional_time_hidden() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping real client test: data dir not found");
+        return;
+    };
+    let metrics = FixedMetrics { per_char: 7 };
+
+    // 1. Compact minimap (`0xa1b1d57c`): txtSceneName, txtScenePos, txtFlagPos, txtTime.
+    let minimap_source =
+        sprite_source_with_override(&data_dir, LEGACY_MINIMAP_HASH, TEST_MINIMAP_LAYOUT, true);
+    let mut minimap_host = open_radar_world_host(&data_dir, minimap_source, LEGACY_MINIMAP_HASH);
+    let mut now_ms = 100u32;
+    let mps_x = 67 * 512 + 400 * 16;
+    let mps_y = 77 * 1024 + 300 * 32;
+    enter_map(
+        &mut minimap_host,
+        200,
+        RegionCoord::new(mps_x / 512, mps_y / 1024),
+        (mps_x, mps_y),
+        &mut now_ms,
+    );
+
+    let read_widget_text = |host: &ScreenHost, hash: u32, name: &str| -> String {
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == hash)
+            .expect("screen open");
+        let id = screen.tree.find(name).expect("widget exists");
+        screen
+            .tree
+            .widget(id)
+            .unwrap()
+            .props
+            .get_text("$Text")
+            .map(|s| s.into_owned())
+            .unwrap_or_default()
+    };
+
+    assert_eq!(
+        read_widget_text(&minimap_host, LEGACY_MINIMAP_HASH, "txtSceneName"),
+        "Biện Kinh"
+    );
+    assert_eq!(
+        read_widget_text(&minimap_host, LEGACY_MINIMAP_HASH, "txtScenePos"),
+        format!("{}/{}", mps_x / 256, mps_y / 512)
+    );
+    assert_eq!(
+        read_widget_text(&minimap_host, LEGACY_MINIMAP_HASH, "txtFlagPos"),
+        ""
+    );
+    assert_eq!(
+        read_widget_text(&minimap_host, LEGACY_MINIMAP_HASH, "txtTime"),
+        "Tý"
+    );
+
+    // Advance simulated clock by 120_000 ms (1 shichen) -> "Sửu".
+    now_ms += 120_000;
+    minimap_host.tick(now_ms);
+    assert_eq!(
+        read_widget_text(&minimap_host, LEGACY_MINIMAP_HASH, "txtTime"),
+        "Sửu"
+    );
+
+    // 2. Regional map (`0x7d4f1e51`): txtSceneName, txtScenePos, txtFlagPos on click, txtTime stays hidden.
+    let regional_source = sprite_source_with_override(
+        &data_dir,
+        LEGACY_REGIONAL_MAP_HASH,
+        TEST_REGIONAL_MAP_LAYOUT,
+        true,
+    );
+    let mut regional_host =
+        open_radar_world_host(&data_dir, regional_source, LEGACY_REGIONAL_MAP_HASH);
+    let mut reg_now_ms = 100u32;
+    let reg_mps_x = 90 * 512 + 256;
+    let reg_mps_y = 93 * 1024 + 512;
+    enter_map(
+        &mut regional_host,
+        100,
+        RegionCoord::new(90, 93),
+        (reg_mps_x, reg_mps_y),
+        &mut reg_now_ms,
+    );
+
+    assert_eq!(
+        read_widget_text(&regional_host, LEGACY_REGIONAL_MAP_HASH, "txtSceneName"),
+        "Tuyền Châu"
+    );
+    assert_eq!(
+        read_widget_text(&regional_host, LEGACY_REGIONAL_MAP_HASH, "txtScenePos"),
+        format!("{}/{}", reg_mps_x / 256, reg_mps_y / 512)
+    );
+    assert_eq!(
+        read_widget_text(&regional_host, LEGACY_REGIONAL_MAP_HASH, "txtFlagPos"),
+        ""
+    );
+
+    let (map_rect, txt_time_id, txt_flag_pos_id) = {
+        let screen = regional_host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_REGIONAL_MAP_HASH)
+            .expect("0x7d4f1e51 open");
+        let txt_time_id = screen.tree.find("txtTime").expect("txtTime");
+        assert!(
+            screen
+                .tree
+                .widget(txt_time_id)
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN),
+            "txtTime must remain hidden on regional map 0x7d4f1e51"
+        );
+        let map_rect = screen
+            .tree
+            .widget(screen.tree.find("MapRect").expect("MapRect"))
+            .unwrap()
+            .absolute;
+        (
+            map_rect,
+            txt_time_id,
+            screen.tree.find("txtFlagPos").expect("txtFlagPos"),
+        )
+    };
+
+    let list_before_click = regional_host.draw_list(reg_now_ms, &metrics);
+    assert!(
+        find_item_index(
+            &list_before_click,
+            |item| matches!(item, DrawItem::Text(t) if t.widget == txt_time_id),
+        )
+        .is_none(),
+        "hidden txtTime must not emit a text draw item on 0x7d4f1e51"
+    );
+
+    // Click inside MapRect to set a destination flag and verify txtFlagPos updates on tick.
+    let click_x = map_rect.x + map_rect.width / 2;
+    let click_y = map_rect.y + map_rect.height / 2;
+    let click_res = regional_host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Left,
+            logical: (click_x as f32, click_y as f32),
+        },
+        reg_now_ms,
+        &metrics,
+    );
+    assert!(click_res.consumed);
+    reg_now_ms += 16;
+    regional_host.tick(reg_now_ms);
+
+    let flag_text = read_widget_text(&regional_host, LEGACY_REGIONAL_MAP_HASH, "txtFlagPos");
+    let (fx, fy) = flag_text
+        .split_once('/')
+        .expect("txtFlagPos must format as x/y after setting destination");
+    assert!(
+        fx.parse::<i32>().is_ok() && fy.parse::<i32>().is_ok(),
+        "txtFlagPos must contain numeric display coordinates, got {flag_text:?}"
+    );
+    let list_after_click = regional_host.draw_list(reg_now_ms, &metrics);
+    assert!(
+        find_item_index(
+            &list_after_click,
+            |item| matches!(item, DrawItem::Text(t) if t.widget == txt_flag_pos_id && t.text.as_ref() == flag_text),
+        )
+        .is_some(),
+        "txtFlagPos must be emitted with formatted destination coordinates"
+    );
 }

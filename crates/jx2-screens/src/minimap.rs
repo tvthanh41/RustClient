@@ -4,11 +4,101 @@ use jx2_ui::{
     DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RawValue, RectI, SpriteKey, UiQuad,
     UiTextCmd, WidgetFlags, WidgetId, WndClass,
 };
-use jx2_world::{EntityKey, EntityVisibility, NpcKind, VisibilityOutcome};
+use jx2_world::{EntityKey, EntityVisibility, NpcKind, VisibilityOutcome, WorldMpsCoord};
 
 pub const LEGACY_MINIMAP_HASH: u32 = 0xa1b1_d57c;
+pub const LEGACY_TIME_SETTING_INI_HASH: u32 = 0x16b2_be43;
 pub(crate) const SCRIPT_MINIMAP_LARGE: &str = "MinimapLarge()";
 pub(crate) const SCRIPT_WORLD_MAP_OPEN: &str = "WorldMapOpen()";
+
+const DEFAULT_SHICHEN_NAMES: [&str; 12] = [
+    "Tý", "Sửu", "Dần", "Mão", "Thìn", "Tỵ", "Ngọ", "Mùi", "Thân", "Dậu", "Tuất", "Hợi",
+];
+
+pub(crate) fn default_shichen_names() -> [String; 12] {
+    DEFAULT_SHICHEN_NAMES.map(str::to_owned)
+}
+
+// See docs/evidence/minimap-radar-and-world-hud-assembly.md Addendum §2.
+pub fn parse_shichen_names(bytes: &[u8]) -> [String; 12] {
+    for raw_line in bytes.split(|&b| b == b'\n') {
+        let line = trim_ascii_whitespace(raw_line);
+        if line.is_empty()
+            || line[0] == b';'
+            || line[0] == b'#'
+            || line.starts_with(b"//")
+            || (line[0] == b'[' && line[line.len() - 1] == b']')
+        {
+            continue;
+        }
+        let Some(eq_pos) = line.iter().position(|&b| b == b'=') else {
+            continue;
+        };
+        let key = trim_ascii_whitespace(&line[..eq_pos]);
+        if !key.eq_ignore_ascii_case(b"HourName") {
+            continue;
+        }
+        let val = trim_ascii_whitespace(&line[eq_pos + 1..]);
+        let decoded = jx2_text::tcvn3_to_utf8(val);
+        let trimmed = decoded.trim().trim_end_matches('/');
+        let parts: Vec<String> = trimmed
+            .split('/')
+            .map(str::trim)
+            .map(str::to_owned)
+            .collect();
+        if parts.len() == 12 && parts.iter().all(|s| !s.is_empty()) {
+            if let Ok(arr) = parts.try_into() {
+                return arr;
+            }
+        }
+    }
+    default_shichen_names()
+}
+
+fn trim_ascii_whitespace(mut bytes: &[u8]) -> &[u8] {
+    while let Some(&first) = bytes.first() {
+        if first.is_ascii_whitespace() {
+            bytes = &bytes[1..];
+        } else {
+            break;
+        }
+    }
+    while let Some(&last) = bytes.last() {
+        if last.is_ascii_whitespace() {
+            bytes = &bytes[..bytes.len() - 1];
+        } else {
+            break;
+        }
+    }
+    bytes
+}
+
+fn set_widget_text(screen: &mut OpenScreen, name: &str, text: &str) {
+    if let Some(id) = screen.tree.find(name) {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.props.insert("$Text", RawValue::text(text));
+        }
+    }
+}
+
+pub fn sync_minimap_widgets(
+    screen: &mut OpenScreen,
+    map_name: &str,
+    player_mps: Option<WorldMpsCoord>,
+    flag_mps: Option<WorldMpsCoord>,
+    shichen: Option<&str>,
+) {
+    set_widget_text(screen, "txtSceneName", map_name);
+    let scene_pos = player_mps.map(|mps| format!("{}/{}", mps.x / 256, mps.y / 512));
+    set_widget_text(screen, "txtScenePos", scene_pos.as_deref().unwrap_or("-/-"));
+    let flag_pos = flag_mps.map(|f| format!("{}/{}", f.x / 256, f.y / 512));
+    set_widget_text(screen, "txtFlagPos", flag_pos.as_deref().unwrap_or(""));
+    if let Some(shichen) = shichen {
+        set_widget_text(screen, "txtTime", shichen);
+    } else {
+        hide_widget(screen, "txtTime");
+    }
+}
 
 // See docs/evidence/minimap-radar-and-world-hud-assembly.md §2.
 const MINIMAP_PX_PER_MPS_X: f32 = 1.0 / 16.0;

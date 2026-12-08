@@ -1,6 +1,6 @@
 # TASK-22-14B: Bind minimap & regional map `txtSceneName`, `txtScenePos`, `txtFlagPos`, and `txtTime` (`time_setting.ini`)
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Severity:** `HIGH`
 - **Complexity:** `[Complexity: Medium]`
 - **Origin:** Planned (FEAT-22, Live Audit Track 4 `T4-02`, `T4-03`)
@@ -46,11 +46,11 @@ Expect: all tests pass, 0 failed.
 - `KUiRoleStatus` (owned by `TASK-22-15A`)
 
 ## Done when
-- [ ] `txtSceneName`, `txtScenePos`, `txtFlagPos`, and `txtTime` (`0x16b2be43` `/` delimiter) update live on `ScreenHost::tick`
-- [ ] `minimap_radar_tests` passes (production caller: `ScreenHost::tick` -> `sync_minimap_widgets`)
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --lib --test minimap_radar_tests --test minimap_tests --test world_map_tests --test pak_skin_atlas_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test minimap_radar_tests --test minimap_tests --test world_map_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
-- [ ] No field/state is written but never read
+- [x] `txtSceneName`, `txtScenePos`, `txtFlagPos`, and `txtTime` (`0x16b2be43` `/` delimiter) update live on `ScreenHost::tick`
+- [x] `minimap_radar_tests` passes (production caller: `ScreenHost::tick` -> `sync_minimap_widgets`)
+- [x] Scoped tests pass: `cargo test -p jx2-screens --lib --test minimap_radar_tests --test minimap_tests --test world_map_tests --test pak_skin_atlas_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test minimap_radar_tests --test minimap_tests --test world_map_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
+- [x] No field/state is written but never read
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-08: Completed and approved (parsed 0x16b2be43 TCVN3 shichen names with '/' delimiter, bound txtSceneName/txtScenePos/txtFlagPos/txtTime in ScreenHost::tick while keeping regional txtTime hidden; scoped tests + clippy + fmt green).

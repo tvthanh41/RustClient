@@ -3,6 +3,7 @@ use jx2_ui::{
     DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RectI, SpriteKey, UiQuad, WidgetFlags,
     WidgetId, WndClass,
 };
+use jx2_world::WorldMpsCoord;
 
 use crate::minimap::{
     hide_exact_case_widgets, hide_widget, radar_splice_index, reparent_unlinked_to_root,
@@ -213,6 +214,12 @@ impl WorldMapOverlay {
 
     pub(crate) fn set_last_dest(&mut self, dest: Option<(u16, (i32, i32))>) {
         self.last_dest_mps = dest;
+    }
+
+    pub(crate) fn last_dest_mps(&self, current_map_id: u32) -> Option<WorldMpsCoord> {
+        self.last_dest_mps.and_then(|(dest_map_id, (x, y))| {
+            (u32::from(dest_map_id) == current_map_id).then_some(WorldMpsCoord::new_2d(x, y))
+        })
     }
 
     pub(crate) fn panel_rect(viewport: (i32, i32)) -> RectI {
