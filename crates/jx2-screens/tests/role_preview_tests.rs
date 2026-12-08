@@ -570,7 +570,10 @@ fn test_role_preview_state_turns_and_advances() {
     state.turn_left(0.25);
     assert!((state.yaw_rad - (DEFAULT_PREVIEW_YAW_RAD + 0.25)).abs() < 1e-5);
     state.turn_right(0.5);
-    assert!((state.yaw_rad - (DEFAULT_PREVIEW_YAW_RAD - 0.25)).abs() < 1e-5);
+    assert!(
+        (state.yaw_rad - (DEFAULT_PREVIEW_YAW_RAD - 0.25).rem_euclid(std::f32::consts::TAU)).abs()
+            < 1e-5
+    );
 
     state.advance(0.16);
     state.advance(-1.0);
@@ -1643,7 +1646,7 @@ fn test_draw_login_layers_splits_bg_and_fg_and_turn_buttons_rotate_preview() {
     };
     assert!(
         (initial_yaw - DEFAULT_PREVIEW_YAW_RAD).abs() < 1e-5,
-        "initial yaw must start at PI, got {initial_yaw}"
+        "initial yaw must start at DEFAULT_PREVIEW_YAW_RAD (0.0), got {initial_yaw}"
     );
     assert_eq!(
         viewport_rect,
@@ -1806,10 +1809,10 @@ fn test_draw_login_layers_splits_bg_and_fg_and_turn_buttons_rotate_preview() {
     );
     assert!(create_turn.scripts.is_empty());
     let create_yaw_after = host.role_preview_inputs().expect("inputs").0.yaw_rad;
+    let expected_create_yaw = (create_base_yaw - 0.15).rem_euclid(std::f32::consts::TAU);
     assert!(
-        (create_yaw_after - (create_base_yaw - 0.15)).abs() < 1e-5,
-        "CreateRole btnTurnRight must subtract 0.15 rad: expected {}, got {create_yaw_after}",
-        create_base_yaw - 0.15
+        (create_yaw_after - expected_create_yaw).abs() < 1e-5,
+        "CreateRole btnTurnRight must subtract 0.15 rad: expected {expected_create_yaw}, got {create_yaw_after}"
     );
 }
 
@@ -2085,5 +2088,7 @@ fn test_real_client_role_select_draw_login_layers_and_turn_buttons() {
     );
     assert!(right_res.scripts.is_empty());
     let create_yaw_after = host.role_preview_inputs().expect("inputs").0.yaw_rad;
-    assert!((create_yaw_after - (create_yaw - 0.15)).abs() < 1e-5);
+    assert!(
+        (create_yaw_after - (create_yaw - 0.15).rem_euclid(std::f32::consts::TAU)).abs() < 1e-5
+    );
 }

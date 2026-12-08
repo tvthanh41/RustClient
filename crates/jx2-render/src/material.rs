@@ -150,7 +150,6 @@ impl MaterialSubset {
 }
 
 /// Writes `opacity` red channel into `diffuse` alpha when every diffuse alpha is `255` and dimensions match.
-// TODO(FEAT-22-24-04): called by role preview and world renderer upload paths.
 pub fn apply_opacity_mask_if_opaque(
     diffuse: &mut [u8],
     diffuse_dims: (u32, u32),

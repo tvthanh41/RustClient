@@ -8,11 +8,13 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use jx2_render::material::candidate_texture_virtual_paths;
+use jx2_render::material::{apply_opacity_mask_if_opaque, candidate_texture_virtual_paths};
+use jx2_render::tga::DecodedImage;
 use jx2_render::{
     build_preview_view_proj, build_preview_world_transform, decode_gbk_text, decode_tga,
     hash_gbk_path, read_vfs_gbk, AnimationSetFile, EntityRenderPipeline, EntityTextureCache,
-    MaterialFile, MeshFile, Model3D, NpcResRegistry, PlayerPartKind, SkinnedSceneUniforms,
+    MaterialFile, MaterialSubset, MeshFile, Model3D, NpcResRegistry, PlayerPartKind,
+    SkinnedSceneUniforms,
 };
 use jx2_vfs::VirtualFileSystem;
 
@@ -20,8 +22,8 @@ use jx2_vfs::VirtualFileSystem;
 pub const ROLE_RESOURCE_INI_PATH: &str = r"\ui\common\role_resource.ini";
 /// Precomputed Kingsoft VFS hash of `\ui\common\role_resource.ini`.
 pub const ROLE_RESOURCE_INI_HASH: u32 = 0x9080_eb56;
-/// Default initial preview yaw (PI rad, facing the preview camera at `z = -400`).
-pub const DEFAULT_PREVIEW_YAW_RAD: f32 = std::f32::consts::PI;
+/// Initial preview yaw: models face the camera at 0 rad (docs/evidence/role-select-wire-and-3d-preview.md).
+pub const DEFAULT_PREVIEW_YAW_RAD: f32 = 0.0;
 /// Default single-step turn angle used by legacy `btnTurnLeft` / `btnTurnRight`.
 pub const DEFAULT_PREVIEW_TURN_STEP_RAD: f32 = 0.05;
 
@@ -373,6 +375,13 @@ impl RolePreviewRenderer {
         &self.npc_res
     }
 
+    /// Test-only accessor for inspecting cached preview models in integration tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn cached_models(&self, target: &RolePreviewTarget) -> Option<&[Model3D]> {
+        self.cached_models.get(target).map(Vec::as_slice)
+    }
+
     /// Recreates the owned `Depth24Plus` attachment if dimensions changed.
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
         let width = width.max(1);
@@ -634,17 +643,38 @@ impl RolePreviewRenderer {
         let mesh_bytes = read_vfs_gbk(vfs, mesh_path).ok()?;
         let mesh = Arc::new(MeshFile::parse(&mesh_bytes).ok()?);
 
-        let material = read_vfs_gbk(vfs, mtl_path)
-            .ok()
-            .and_then(|bytes| MaterialFile::parse(&bytes).ok())
-            .map(Arc::new);
+        let material = match read_vfs_gbk(vfs, mtl_path) {
+            Ok(bytes) => match MaterialFile::parse(&bytes) {
+                Ok(parsed) => Some(Arc::new(parsed)),
+                Err(err) => {
+                    tracing::warn!(
+                        path = %mtl_path,
+                        error = %err,
+                        "role preview .mtl failed; using flat material"
+                    );
+                    None
+                }
+            },
+            Err(err) => {
+                tracing::warn!(
+                    path = %mtl_path,
+                    error = %err,
+                    "role preview .mtl failed; using flat material"
+                );
+                None
+            }
+        };
 
-        let tex_hash = material
+        let subset_hashes = material
             .as_deref()
-            .and_then(|mat| self.upload_material_diffuse_tga(device, queue, vfs, mtl_path, mat));
+            .map(|mat| self.upload_material_subset_textures(device, queue, vfs, mtl_path, mat))
+            .unwrap_or_default();
+        let tex_hash = subset_hashes.iter().copied().flatten().next();
 
         let anim_set = anim.map(|(set, _)| Arc::clone(set));
-        let mut model = Model3D::new(mesh, material, anim_set).with_texture_hash(tex_hash);
+        let mut model = Model3D::new(mesh, material, anim_set)
+            .with_texture_hash(tex_hash)
+            .with_subset_texture_hashes(subset_hashes);
         model.is_looping = true;
         if let Some((_, clip_name)) = anim {
             model.set_clip(clip_name);
@@ -652,56 +682,127 @@ impl RolePreviewRenderer {
         Some(model)
     }
 
-    fn upload_material_diffuse_tga(
+    fn upload_material_subset_textures(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         vfs: &VirtualFileSystem,
         mtl_path: &str,
         material: &MaterialFile,
-    ) -> Option<u32> {
-        let stage = material
+    ) -> Vec<Option<u32>> {
+        material
             .subsets
             .iter()
-            .flat_map(|subset| subset.stages.iter())
-            .find(|s| {
-                !s.texture_filename.is_empty() && s.map_type.eq_ignore_ascii_case("*MAP_DIFFUSE")
-            })
-            .or_else(|| {
-                material
-                    .subsets
-                    .iter()
-                    .flat_map(|subset| subset.stages.iter())
-                    .find(|s| !s.texture_filename.is_empty())
-            })?;
+            .map(|subset| self.upload_subset_texture(device, queue, vfs, mtl_path, subset))
+            .collect()
+    }
 
-        for candidate_path in candidate_texture_virtual_paths(mtl_path, stage) {
-            let tex_hash = hash_gbk_path(&candidate_path);
-            if self.tex_cache.get_view(tex_hash).is_some() {
-                return Some(tex_hash);
-            }
-            if self.missing_textures.contains(&tex_hash) {
-                continue;
-            }
-            let uploaded = read_vfs_gbk(vfs, &candidate_path)
-                .ok()
-                .and_then(|bytes| decode_tga(&bytes).ok())
-                .is_some_and(|img| {
-                    if img.width > 0 && img.height > 0 && !img.rgba.is_empty() {
-                        self.tex_cache.upload_rgba8(
-                            device, queue, tex_hash, img.width, img.height, &img.rgba,
-                        );
-                        true
-                    } else {
-                        false
+    fn upload_subset_texture(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        vfs: &VirtualFileSystem,
+        mtl_path: &str,
+        subset: &MaterialSubset,
+    ) -> Option<u32> {
+        let diffuse_stage = subset.stages.iter().find(|s| {
+            !s.texture_filename.is_empty()
+                && (s.map_type.is_empty()
+                    || s.map_type.to_ascii_uppercase().ends_with("MAP_DIFFUSE"))
+        })?;
+        let opacity_stage = subset.stages.iter().find(|s| {
+            !s.texture_filename.is_empty()
+                && s.map_type.to_ascii_uppercase().ends_with("MAP_OPACITY")
+        });
+
+        let diffuse_candidates = candidate_texture_virtual_paths(mtl_path, diffuse_stage);
+        let separate_opacity_candidates = opacity_stage
+            .filter(|op| {
+                !op.texture_filename
+                    .eq_ignore_ascii_case(&diffuse_stage.texture_filename)
+            })
+            .map(|op| candidate_texture_virtual_paths(mtl_path, op));
+
+        if let Some(opacity_candidates) = &separate_opacity_candidates {
+            for d_path in &diffuse_candidates {
+                for o_path in opacity_candidates {
+                    if !o_path.eq_ignore_ascii_case(d_path) {
+                        let combined_hash = hash_gbk_path(&format!("{d_path}|{o_path}"));
+                        if self.tex_cache.get_view(combined_hash).is_some() {
+                            return Some(combined_hash);
+                        }
                     }
-                });
-            if uploaded {
-                return Some(tex_hash);
+                }
             }
-            self.missing_textures.insert(tex_hash);
+        } else {
+            for d_path in &diffuse_candidates {
+                let tex_hash = hash_gbk_path(d_path);
+                if self.tex_cache.get_view(tex_hash).is_some() {
+                    return Some(tex_hash);
+                }
+            }
         }
 
+        let (diffuse_path, mut diffuse_img) = self.load_first_tga(vfs, &diffuse_candidates)?;
+        if let Some(opacity_candidates) = &separate_opacity_candidates {
+            if let Some((opacity_path, opacity_img)) = self.load_first_tga(vfs, opacity_candidates)
+            {
+                if !opacity_path.eq_ignore_ascii_case(&diffuse_path) {
+                    let combined_hash = hash_gbk_path(&format!("{diffuse_path}|{opacity_path}"));
+                    if self.tex_cache.get_view(combined_hash).is_none() {
+                        apply_opacity_mask_if_opaque(
+                            &mut diffuse_img.rgba,
+                            (diffuse_img.width, diffuse_img.height),
+                            &opacity_img.rgba,
+                            (opacity_img.width, opacity_img.height),
+                        );
+                        self.tex_cache.upload_rgba8(
+                            device,
+                            queue,
+                            combined_hash,
+                            diffuse_img.width,
+                            diffuse_img.height,
+                            &diffuse_img.rgba,
+                        );
+                    }
+                    return Some(combined_hash);
+                }
+            }
+        }
+
+        let tex_hash = hash_gbk_path(&diffuse_path);
+        if self.tex_cache.get_view(tex_hash).is_none() {
+            self.tex_cache.upload_rgba8(
+                device,
+                queue,
+                tex_hash,
+                diffuse_img.width,
+                diffuse_img.height,
+                &diffuse_img.rgba,
+            );
+        }
+        Some(tex_hash)
+    }
+
+    fn load_first_tga(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        candidates: &[String],
+    ) -> Option<(String, DecodedImage)> {
+        for candidate_path in candidates {
+            let path_hash = hash_gbk_path(candidate_path);
+            if self.missing_textures.contains(&path_hash) {
+                continue;
+            }
+            if let Some(img) = read_vfs_gbk(vfs, candidate_path)
+                .ok()
+                .and_then(|bytes| decode_tga(&bytes).ok())
+                .filter(|img| img.width > 0 && img.height > 0 && !img.rgba.is_empty())
+            {
+                return Some((candidate_path.clone(), img));
+            }
+            self.missing_textures.insert(path_hash);
+        }
         None
     }
 }
