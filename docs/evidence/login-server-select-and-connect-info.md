@@ -9,7 +9,7 @@
 - **Reproduce:**
   - `C:\msys64\ucrt64\bin\objdump.exe -d -M intel --start-address=0x006599f0 --stop-address=0x0065b2b0 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`
   - `C:\msys64\ucrt64\bin\objdump.exe -d -M intel --start-address=0x0065fe80 --stop-address=0x00662cd0 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`
-- **Used by:** [TASK-22-06](../tasks/FEAT-22/Task-22-06.md), [TASK-22-07](../tasks/FEAT-22/Task-22-07.md), [TASK-22-08](../tasks/FEAT-22/Task-22-08.md), [TASK-22-09](../tasks/FEAT-22/Task-22-09.md)
+- **Used by:** [TASK-22-06](../tasks/FEAT-22/Task-22-06.md), [TASK-22-06-01](../tasks/FEAT-22/Task-22-06-01.md), [TASK-22-07A](../tasks/FEAT-22/Task-22-07A.md), [TASK-22-07B](../tasks/FEAT-22/Task-22-07B.md), [TASK-22-07-01](../tasks/FEAT-22/Task-22-07-01.md), [TASK-22-08A](../tasks/FEAT-22/Task-22-08A.md), [TASK-22-08B](../tasks/FEAT-22/Task-22-08B.md), [TASK-22-09](../tasks/FEAT-22/Task-22-09.md), [TASK-22-09-01](../tasks/FEAT-22/Task-22-09-01.md)
 
 ---
 
@@ -160,3 +160,13 @@ Verified across `KLoginLogic::ProcessAccountLoginResponse` (`VA 0x00628f50..0x00
 
 ### 5. `settings\connectings.ini` Note
 - Real `settings\connectings.ini:13-16` contains `[List] TopRegionCount=1`, `TopRegion_0=...`, and `[TopRegion_0]`. `[TopRegion_*]` is explicitly ignored by `TASK-22-08A`.
+
+---
+
+## Addendum (2026-12-08) — `KUiConnectInfo::OnCancel` (`0x006599f0`) & `KUiSelPlayer::OnCancel` (`0x0065d5e0`) Exact Targets
+
+- **`KUiConnectInfo::OnCancel` (`z_unpacked.exe VA 0x006599f0..0x00659a34`, observed via `objdump -d -M intel`):**
+  - Reads `edi = g_LoginLogic.m_Status` (`ds:0xb95e94`), calls `g_LoginLogic::ReturnToIdle` (`0x00628ed0` at `0x659a0c`, disconnecting Bishop), closes `KUiConnectInfo` (`call [eax+0x34]`), then checks `cmp edi, 0x6` (`LOGIN_S_ROLE_LIST_READY`) at `0x659a24`.
+  - Only `m_Status == 6` jumps to `KUiSelPlayer::OpenWindow` (`0x0065fd70`); any other status — including `m_Status == 7` (`CreatingRole`) — jumps to `KUiLogin::OpenWindow` (`0x00662840`). Returning to `KUiSelPlayer` after `disconnect()` leaves the player stranded on a dead Bishop link.
+- **`KUiSelPlayer::OnCancel` (`z_unpacked.exe VA 0x0065d5e0..0x0065d5f5`, observed via `objdump -d -M intel`):**
+  - Calls `CloseWindow` (`[eax+0x34]`), calls `g_LoginLogic::ReturnToIdle` (`0x00628ed0` at `0x65d5ec`), and jumps directly to `KUiSelServer::OpenWindow` (`0x00661240` at `0x65d5f1`), never to `KUiLogin`.

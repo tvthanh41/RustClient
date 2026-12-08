@@ -8,7 +8,7 @@
 - **Reproduce:**
   - Inspect offsets `0x499d40..0x49a00c` and `0x493985` in `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`
   - Inspect `crates/jx2-ui/src/{shell/mod.rs, item_screen.rs}`, `crates/jx2-screens/src/host/{chat.rs, skill_screen.rs}`
-- **Used by:** [TASK-22-19](../tasks/FEAT-22/Task-22-19.md), [TASK-22-20](../tasks/FEAT-22/Task-22-20.md), [TASK-22-21](../tasks/FEAT-22/Task-22-21.md), [TASK-22-22](../tasks/FEAT-22/Task-22-22.md)
+- **Used by:** [TASK-22-19](../tasks/FEAT-22/Task-22-19.md), [TASK-22-20A](../tasks/FEAT-22/Task-22-20A.md), [TASK-22-20B](../tasks/FEAT-22/Task-22-20B.md), [TASK-22-21A](../tasks/FEAT-22/Task-22-21A.md), [TASK-22-21B](../tasks/FEAT-22/Task-22-21B.md), [TASK-22-22A](../tasks/FEAT-22/Task-22-22A.md), [TASK-22-22B](../tasks/FEAT-22/Task-22-22B.md), [TASK-22-22-01](../tasks/FEAT-22/Task-22-22-01.md)
 
 ---
 

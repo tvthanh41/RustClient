@@ -10,7 +10,7 @@
   - `C:\msys64\ucrt64\bin\objdump.exe -d -M intel --start-address=0x00622df0 --stop-address=0x00622e70 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`
   - `C:\msys64\ucrt64\bin\objdump.exe -d -M intel --start-address=0x0040eae0 --stop-address=0x0040eb70 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`
   - `C:\msys64\ucrt64\bin\objdump.exe -d -M intel --start-address=0x004e28e0 --stop-address=0x004e3050 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`
-- **Used by:** [TASK-22-01](../tasks/FEAT-22/Task-22-01.md), [TASK-22-02](../tasks/FEAT-22/Task-22-02.md), [TASK-22-03](../tasks/FEAT-22/Task-22-03.md), [TASK-22-04](../tasks/FEAT-22/Task-22-04.md)
+- **Used by:** [TASK-22-01](../tasks/FEAT-22/Task-22-01.md), [TASK-22-02](../tasks/FEAT-22/Task-22-02.md), [TASK-22-03A](../tasks/FEAT-22/Task-22-03A.md), [TASK-22-03B](../tasks/FEAT-22/Task-22-03B.md), [TASK-22-04A](../tasks/FEAT-22/Task-22-04A.md), [TASK-22-04B](../tasks/FEAT-22/Task-22-04B.md)
 
 ---
 

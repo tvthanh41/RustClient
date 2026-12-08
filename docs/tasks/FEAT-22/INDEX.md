@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 38 | 38 | 0 | 0 |
+| 39 | 38 | 0 | 1 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -41,8 +41,9 @@
 | [TASK-22-21A](Task-22-21A.md) | `MEDIUM` | Gate legacy Chat `[GUILD]` chip and relocate `[TabButtons]` inside Chat root above `channel_tab_rects` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-20A](Task-22-20A.md) |
 | [TASK-22-21B](Task-22-21B.md) | `MEDIUM` | Render Quickbar `entry_type == 5` item/potion `.spr` icons and stack counts in `host/skill_screen.rs` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-16](Task-22-16.md) |
 | [TASK-22-22A](Task-22-22A.md) | `MEDIUM` | Load and wire F3 secondary tabs (`BtnInfoPad_0..4` -> `0xc75537f6`, `0x8c1b9a5e`, `0xe88e6ea9`, `0x7da8d02b`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-20B](Task-22-20B.md) |
-| [TASK-22-22B](Task-22-22B.md) | `MEDIUM` | Wire F3 3D paperdoll preview (`SelfImage`/`RoleImg`) via `UiRenderer` external offscreen texture and coat toggle | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-11C](Task-22-11C.md), [TASK-22-22A](Task-22-22A.md) |
+| [TASK-22-22B](Task-22-22B.md) | `MEDIUM` | Wire F3 3D paperdoll preview (`SelfImage`/`RoleImg`) via `UiRenderer` external offscreen texture and coat toggle | `[Complexity: High]` (`Neon - High`) | `[x]` Completed (remediation open: Task-22-22-01) | [TASK-22-11C](Task-22-11C.md), [TASK-22-22A](Task-22-22A.md) |
 | [TASK-22-07-01](Task-22-07-01.md) | `HIGH` | Return to `KUiLogin` and clear role state when cancelling `KUiConnectInfo` during `CreatingRole` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-07B](Task-22-07B.md), [TASK-22-13](Task-22-13.md) |
 | [TASK-22-10-01](Task-22-10-01.md) | `HIGH` | Block frozen roles (`flags & 0x01`) from entering world and show `InfoString[41]` error | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-07-01](Task-22-07-01.md) |
 | [TASK-22-06-01](Task-22-06-01.md) | `MEDIUM` | Route legacy `KUiSelPlayer` `Cancel` (`role_select_cancel`) to `KUiSelServer` (`0x2a89b2eb`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-10-01](Task-22-10-01.md) |
 | [TASK-22-09-01](Task-22-09-01.md) | `LOW` | Wire `Escape` key on `KUiSelServer` to request exit matching `Cancel` (`0x00660d40`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-06-01](Task-22-06-01.md) |
+| [TASK-22-22-01](Task-22-22-01.md) | `HIGH` | Render and bind F3 3D paperdoll external texture in `pak_skin_atlas_tests::render_host_to_png` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-22B](Task-22-22B.md) |

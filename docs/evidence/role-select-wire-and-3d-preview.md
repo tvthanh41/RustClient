@@ -8,7 +8,7 @@
 - **Reproduce:**
   - `C:\msys64\ucrt64\bin\objdump.exe -d -M intel --start-address=0x00628440 --stop-address=0x00629a60 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`
   - `C:\msys64\ucrt64\bin\objdump.exe -d -M intel --start-address=0x0065b3b0 --stop-address=0x0065fa90 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`
-- **Used by:** [TASK-22-10](../tasks/FEAT-22/Task-22-10.md), [TASK-22-11](../tasks/FEAT-22/Task-22-11.md), [TASK-22-12](../tasks/FEAT-22/Task-22-12.md), [TASK-22-13](../tasks/FEAT-22/Task-22-13.md), [TASK-22-22](../tasks/FEAT-22/Task-22-22.md)
+- **Used by:** [TASK-22-10](../tasks/FEAT-22/Task-22-10.md), [TASK-22-10-01](../tasks/FEAT-22/Task-22-10-01.md), [TASK-22-11A](../tasks/FEAT-22/Task-22-11A.md), [TASK-22-11B](../tasks/FEAT-22/Task-22-11B.md), [TASK-22-11C](../tasks/FEAT-22/Task-22-11C.md), [TASK-22-12](../tasks/FEAT-22/Task-22-12.md), [TASK-22-13](../tasks/FEAT-22/Task-22-13.md), [TASK-22-22A](../tasks/FEAT-22/Task-22-22A.md), [TASK-22-22B](../tasks/FEAT-22/Task-22-22B.md)
 
 ---
 
@@ -116,3 +116,11 @@ Source functions: `KLogin::ProcessRoleList` (`0x00629970..0x00629a5f`, header `0
 ### 4. `0xfb1b47c4` (`KUiSelPlayer`) `[ImgBg]` & `[ModelPos]`
 - `[ImgBg]` has `;Image=` commented out in `shiina.pak`/`ui.pak` and is absent in `update_c.pak` — it is **not** an opaque full-screen blocker.
 - `[ModelPos]`: `Left=365, Top=240, EffTop=360, Scale=1.8`.
+
+---
+
+## Addendum (2026-12-08) — `KUiSelPlayer::OnEnter` Frozen-Role Guard (`0x0065d4ef`)
+
+- **`KUiSelPlayer::OnEnter` (`z_unpacked.exe VA 0x0065d4b0..0x0065d559`, observed via `objdump -d -M intel`):**
+  - Copies selected `KRoleChiefInfo` (`0x65d4ea`) and tests `BYTE PTR [esp+0x25], 0x1` (`KRoleChiefInfo+0x21` `flags & 0x01`, frozen bit) at `0x65d4ef`.
+  - When frozen (`!= 0`), skips `g_LoginLogic::SelectRole` (`0x628350` at `0x65d51b`, no `C2S 0x23` sent) and invokes `KUiConnectInfo::OpenWindow(0x29 /* 41 */, 0x3ed /* return to SelPlayer */, 0, 0)` at `0x65d4f6..0x65d548`.
