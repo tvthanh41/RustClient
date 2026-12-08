@@ -492,3 +492,277 @@ fn usable_txt_classifies_hp_vs_mp_and_antidote_medicines() {
         );
     }
 }
+
+fn load_original_client_catalog() -> ItemCatalog {
+    let client_root = std::path::Path::new(r"D:\Games\Volam\Client-2021-Offline-Original");
+    assert!(
+        client_root.exists(),
+        "real client folder missing: {}",
+        client_root.display()
+    );
+
+    let mut vfs = Vfs::new(client_root, FindFileMode::PakFirst);
+    vfs.load_package(client_root.join("data").join("update_c.pak"))
+        .expect("load update_c.pak");
+    vfs.load_package(client_root.join("data").join("settings_c.pak"))
+        .expect("load settings_c.pak");
+
+    ItemCatalog::from_vfs(&vfs).expect("load real item catalog")
+}
+
+#[test]
+fn armor_template_exposes_defense_pair() {
+    let catalog = load_original_client_catalog();
+
+    let cloth = catalog
+        .get(ItemKey {
+            genre: 0,
+            detail: 100,
+            particular: 1,
+        })
+        .expect("real cloth (0, 100, 1)");
+    let (outer, _inner) = cloth
+        .defense()
+        .expect("cloth (0, 100, 1) must expose defense pair");
+    assert!(
+        outer > 0,
+        "expected positive outer defense on cloth (0, 100, 1), got {outer}"
+    );
+
+    // Synthetic check covering all guarded armor details (100 | 101 | 103), empty col[8],
+    // and non-armor tables that must ignore col[8].
+    let mut synth = ItemCatalog::default();
+    let mut buf = Vec::new();
+    buf.extend_from_slice(b"Name\tGenre\tDetail\tParticular\r\n");
+
+    let mut cap_cols: Vec<&[u8]> = vec![b""; 21];
+    cap_cols[0] = b"GuardCap";
+    cap_cols[1] = b"0";
+    cap_cols[2] = b"103";
+    cap_cols[3] = b"10";
+    cap_cols[8] = b"25;17";
+    buf.extend_from_slice(&make_row(&cap_cols));
+
+    let mut shoe_cols: Vec<&[u8]> = vec![b""; 21];
+    shoe_cols[0] = b"GuardShoe";
+    shoe_cols[1] = b"0";
+    shoe_cols[2] = b"101";
+    shoe_cols[3] = b"10";
+    shoe_cols[8] = b"12;9";
+    buf.extend_from_slice(&make_row(&shoe_cols));
+
+    let mut empty_def_cloth: Vec<&[u8]> = vec![b""; 21];
+    empty_def_cloth[0] = b"EmptyDefCloth";
+    empty_def_cloth[1] = b"0";
+    empty_def_cloth[2] = b"100";
+    empty_def_cloth[3] = b"11";
+    buf.extend_from_slice(&make_row(&empty_def_cloth));
+
+    let mut weapon_cols: Vec<&[u8]> = vec![b""; 21];
+    weapon_cols[0] = b"WeaponNotArmor";
+    weapon_cols[1] = b"0";
+    weapon_cols[2] = b"0";
+    weapon_cols[3] = b"10";
+    weapon_cols[8] = b"99;88";
+    buf.extend_from_slice(&make_row(&weapon_cols));
+
+    let mut ring_cols: Vec<&[u8]> = vec![b""; 21];
+    ring_cols[0] = b"RingNotArmor";
+    ring_cols[1] = b"0";
+    ring_cols[2] = b"102";
+    ring_cols[3] = b"10";
+    ring_cols[8] = b"50;40";
+    buf.extend_from_slice(&make_row(&ring_cols));
+
+    synth.parse_table_bytes(&buf);
+
+    assert_eq!(
+        synth
+            .get(ItemKey {
+                genre: 0,
+                detail: 103,
+                particular: 10,
+            })
+            .expect("cap")
+            .defense(),
+        Some((25, 17))
+    );
+    assert_eq!(
+        synth
+            .get(ItemKey {
+                genre: 0,
+                detail: 101,
+                particular: 10,
+            })
+            .expect("shoe")
+            .defense(),
+        Some((12, 9))
+    );
+    assert_eq!(
+        synth
+            .get(ItemKey {
+                genre: 0,
+                detail: 100,
+                particular: 11,
+            })
+            .expect("empty defense cloth")
+            .defense(),
+        None
+    );
+    assert_eq!(
+        synth
+            .get(ItemKey {
+                genre: 0,
+                detail: 0,
+                particular: 10,
+            })
+            .expect("weapon")
+            .defense(),
+        None
+    );
+    assert_eq!(
+        synth
+            .get(ItemKey {
+                genre: 0,
+                detail: 102,
+                particular: 10,
+            })
+            .expect("ring")
+            .defense(),
+        None
+    );
+}
+
+#[test]
+fn left_pearl_template_has_no_defense() {
+    let mut catalog = ItemCatalog::default();
+    let mut buf = Vec::new();
+    buf.extend_from_slice(b"Name\tGenre\tDetail\tParticular\r\n");
+
+    let mut lp_cols: Vec<&[u8]> = vec![b""; 21];
+    lp_cols[0] = b"LeftPearl";
+    lp_cols[1] = b"0";
+    lp_cols[2] = b"122";
+    lp_cols[3] = b"1";
+    lp_cols[8] = b"7";
+    lp_cols[20] = b"IgnoredNonGuardedDesc";
+    buf.extend_from_slice(&make_row(&lp_cols));
+
+    catalog.parse_table_bytes(&buf);
+
+    let pearl = catalog
+        .get(ItemKey {
+            genre: 0,
+            detail: 0x7a,
+            particular: 1,
+        })
+        .expect("left_pearl (0, 0x7a, 1)");
+    assert_eq!(pearl.pearl_group_5c(), Some(7));
+    assert_eq!(pearl.defense(), None);
+    assert_eq!(pearl.description(), None);
+}
+
+#[test]
+fn equipment_template_exposes_description() {
+    let catalog = load_original_client_catalog();
+
+    let cap = catalog
+        .get(ItemKey {
+            genre: 0,
+            detail: 103,
+            particular: 1,
+        })
+        .expect("real cap (0, 103, 1)");
+    let desc = cap
+        .description()
+        .expect("cap (0, 103, 1) must expose non-empty description");
+    assert!(!desc.is_empty());
+    assert!(
+        !desc.contains('?'),
+        "decoded cap description must not contain '?' replacement: {desc:?}"
+    );
+
+    // Synthetic guard checks: allowed weapon/armor vs blocked tables and whitespace-only cell.
+    let mut synth = ItemCatalog::default();
+    let mut buf = Vec::new();
+    buf.extend_from_slice(b"Name\tGenre\tDetail\tParticular\r\n");
+
+    let mut weapon_cols: Vec<&[u8]> = vec![b""; 21];
+    weapon_cols[0] = b"TestBlade";
+    weapon_cols[1] = b"0";
+    weapon_cols[2] = b"2";
+    weapon_cols[3] = b"1";
+    weapon_cols[20] = b"  Sharp blade  ";
+    buf.extend_from_slice(&make_row(&weapon_cols));
+
+    let mut blank_cap_cols: Vec<&[u8]> = vec![b""; 21];
+    blank_cap_cols[0] = b"BlankDescCap";
+    blank_cap_cols[1] = b"0";
+    blank_cap_cols[2] = b"103";
+    blank_cap_cols[3] = b"2";
+    blank_cap_cols[20] = b"   ";
+    buf.extend_from_slice(&make_row(&blank_cap_cols));
+
+    let mut ring_cols: Vec<&[u8]> = vec![b""; 21];
+    ring_cols[0] = b"UnguardedRing";
+    ring_cols[1] = b"0";
+    ring_cols[2] = b"102";
+    ring_cols[3] = b"1";
+    ring_cols[20] = b"ShouldNotRead";
+    buf.extend_from_slice(&make_row(&ring_cols));
+
+    let mut usable_cols: Vec<&[u8]> = vec![b""; 21];
+    usable_cols[0] = b"UnguardedUsable";
+    usable_cols[1] = b"1";
+    usable_cols[2] = b"0";
+    usable_cols[3] = b"1";
+    usable_cols[20] = b"ShouldNotRead";
+    buf.extend_from_slice(&make_row(&usable_cols));
+
+    synth.parse_table_bytes(&buf);
+
+    assert_eq!(
+        synth
+            .get(ItemKey {
+                genre: 0,
+                detail: 2,
+                particular: 1,
+            })
+            .expect("weapon")
+            .description(),
+        Some("Sharp blade")
+    );
+    assert_eq!(
+        synth
+            .get(ItemKey {
+                genre: 0,
+                detail: 103,
+                particular: 2,
+            })
+            .expect("blank cap")
+            .description(),
+        None
+    );
+    assert_eq!(
+        synth
+            .get(ItemKey {
+                genre: 0,
+                detail: 102,
+                particular: 1,
+            })
+            .expect("ring")
+            .description(),
+        None
+    );
+    assert_eq!(
+        synth
+            .get(ItemKey {
+                genre: 1,
+                detail: 0,
+                particular: 1,
+            })
+            .expect("usable")
+            .description(),
+        None
+    );
+}

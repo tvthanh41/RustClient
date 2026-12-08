@@ -70,6 +70,8 @@ pub struct ItemTemplate {
     stack_cap: Option<u16>,
     outer_damage: Option<(i32, i32)>,
     inner_damage: Option<(i32, i32)>,
+    defense: Option<(i32, i32)>,
+    description: Option<String>,
     resource_path: Option<Vec<u8>>,
     required_sex: Option<i16>,
     required_figure: i16,
@@ -123,6 +125,22 @@ impl ItemTemplate {
     #[must_use]
     pub fn inner_damage(&self) -> Option<(i32, i32)> {
         self.inner_damage
+    }
+
+    // TODO(FEAT-22-25B): consumed by `build_item_tooltip_lines` in `jx2-ui`.
+    /// Armor `(outer, inner)` defense from `col[8]` (`cap.txt`, `cloth.txt`, `shoe.txt` only).
+    /// See `docs/evidence/item-tooltip-formatting.md`.
+    #[must_use]
+    pub fn defense(&self) -> Option<(i32, i32)> {
+        self.defense
+    }
+
+    // TODO(FEAT-22-25B): consumed by `build_item_tooltip_lines` in `jx2-ui`.
+    /// Flavor text (`Thuyết minh`) from `col[20]`, TCVN3-decoded.
+    /// See `docs/evidence/item-tooltip-formatting.md`.
+    #[must_use]
+    pub fn description(&self) -> Option<&str> {
+        self.description.as_deref()
     }
 
     #[must_use]
@@ -310,6 +328,20 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
             (None, None)
         };
 
+        // See docs/evidence/item-tooltip-formatting.md (Addendum 2 §1, U-22-25-2).
+        let defense = if genre == 0 && matches!(detail, 100 | 101 | 103) {
+            parse_optional_range(cols.get(8).copied())
+        } else {
+            None
+        };
+        let description = if genre == 0 && (detail < 15 || matches!(detail, 100 | 101 | 103)) {
+            cols.get(20)
+                .map(|c| tcvn3_to_utf8(c).trim().to_string())
+                .filter(|s| !s.is_empty())
+        } else {
+            None
+        };
+
         let resource_path = cols
             .get(18)
             .copied()
@@ -392,6 +424,8 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
                 stack_cap,
                 outer_damage,
                 inner_damage,
+                defense,
+                description,
                 resource_path,
                 required_sex,
                 required_figure,

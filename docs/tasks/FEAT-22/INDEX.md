@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 66 | 47 | 0 | 19 |
+| 66 | 48 | 0 | 18 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -55,7 +55,7 @@
 | [TASK-22-24-04](Task-22-24-04.md) | `CRITICAL` | Render all subsets and opacity in `RolePreviewRenderer`, preview yaw `0.0`, and `.mtl` warning logs | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-24-03](Task-22-24-03.md) |
 | [TASK-22-24-05](Task-22-24-05.md) | `CRITICAL` | Upload every NPC/player subset texture and opacity mask in the live world (`visual_resources`, `player_visual`, `world_renderer`) | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-24-03](Task-22-24-03.md) |
 | [TASK-22-25-01](Task-22-25-01.md) | `HIGH` | Parse `item_attribute.txt` Column 20 Vietnamese templates into `ResolvedItemAttributes::formatted_affixes` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-22-01](Task-22-22-01.md) |
-| [TASK-22-25-02](Task-22-25-02.md) | `HIGH` | Expose armor `defense()` and flavor `description()` on `ItemTemplate` with column guards (`U-22-25-2`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-25-01](Task-22-25-01.md) |
+| [TASK-22-25-02](Task-22-25-02.md) | `HIGH` | Expose armor `defense()` and flavor `description()` on `ItemTemplate` with column guards (`U-22-25-2`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-25-01](Task-22-25-01.md) |
 | [TASK-22-25B](Task-22-25B.md) | `HIGH` | Render localized Vietnamese equipment tooltips in `jx2-ui` (`Độ bền`, base stats, requirements, rich-text affixes, flavor, `vàng/bạc/đồng`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-25-01](Task-22-25-01.md), [TASK-22-25-02](Task-22-25-02.md) |
 | [TASK-22-26-01](Task-22-26-01.md) | `LOW` | Move F3 `WndSubTitle`/`WndLabel` into the header band above the `BtnInfoPad_0..4` tab row | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-25B](Task-22-25B.md) |
 | [TASK-22-26-02](Task-22-26-02.md) | `LOW` | Keep `KUiSelPlayer` `Level0..2` text to two lines above `LoginOrDeleteTime` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-22-01](Task-22-22-01.md) |
