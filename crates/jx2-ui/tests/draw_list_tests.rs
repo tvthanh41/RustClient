@@ -160,9 +160,18 @@ fn text_uses_expected_source_keys() {
 fn prefix_text_is_joined_before_main_text() {
     let tree = tree_from(
         "[Main]\nWidth=100\nHeight=100\n\
-         [Value]\n._WndType=WndText\n._Parent=Main\nWidth=80\nHeight=20\n$PrefixText=Tên: \n$Text=Kiếm\n",
+         [Value]\n._WndType=WndPrefixText\n._Parent=Main\nWidth=80\nHeight=20\n$PrefixText=Tên: \n$Text=Kiếm\n",
     );
     assert_eq!(texts(&tree), vec!["Tên: Kiếm".to_string()]);
+}
+
+#[test]
+fn wnd_text_ignores_prefix_text() {
+    let tree = tree_from(
+        "[Main]\nWidth=100\nHeight=100\n\
+         [Name0]\n._WndType=WndText\n._Parent=Main\nWidth=80\nHeight=20\n$PrefixText=Tên\n$Text=cbtest\n",
+    );
+    assert_eq!(texts(&tree), vec!["cbtest".to_string()]);
 }
 
 #[test]

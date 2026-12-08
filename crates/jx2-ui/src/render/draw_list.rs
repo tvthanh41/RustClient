@@ -17,7 +17,7 @@
 //! | `WndImage`, `WndImageBg`, `WndImageEffect`, `WndMovingImage`, `Jigsaw*` | quad sprite (`Image` + `Frame`) |
 //! | `WndWindow` | quad sprite nếu có `Image` (một số cửa sổ vẽ nền trực tiếp) |
 //! | `WndButton`, `WndLabeledBtn/Button`, `WndPureTextBtn`, `WndHelpButton` | quad sprite + nhãn chữ (`$Label`/`$Text`) |
-//! | `WndText`, `WndRichText`, `WndPrefixText`, `WndEdit` | lệnh chữ (`$Text`, có `$PrefixText` ghép trước) |
+//! | `WndText`, `WndRichText`, `WndPrefixText`, `WndEdit` | text command (`$Text`; `$PrefixText` prepended only for `WndPrefixText`) |
 //! | `WndObjectBox` | quad nền theo `BorderColor` (nếu có) |
 //! | còn lại | không vẽ trực tiếp |
 

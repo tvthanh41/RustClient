@@ -1,7 +1,7 @@
 //! Nhóm control **văn bản**: `WndText`, `WndPrefixText`, và phần chữ của nút/ô nhập.
 //!
 //! Quy tắc đọc thuộc tính (đo trên `ui.pak`, RE-FINDINGS §6.5):
-//! - `$Text` là nội dung; nút dùng `$Label`; `$PrefixText` ghép **trước** nội dung.
+//! - `$Text` is the main content; buttons use `$Label`; `$PrefixText` is prepended only for `WndPrefixText` (see `docs/evidence/role-select-wire-and-3d-preview.md`).
 //! - `$…` đã được parser giải mã và **giữ nguyên khoảng trắng** (U17).
 //! - `Font` mặc định 12; `Color` mặc định trắng; `BorderColor` tuỳ chọn.
 //! - `HAlign`: 0 trái / 1 giữa / 2 phải; `VAlign`: 0 trên / 1 giữa / 2 dưới.
@@ -79,7 +79,12 @@ pub fn text_spec(widget: &Widget) -> Option<TextSpec> {
     let key = content_key(class)?;
 
     let main = widget.props.get_text(key);
-    let prefix = widget.props.get_text("$PrefixText");
+    // Only KWndPrefixText reads `$PrefixText`; plain KWndText ignores it (see docs/evidence/role-select-wire-and-3d-preview.md).
+    let prefix = if *class == WndClass::WndPrefixText {
+        widget.props.get_text("$PrefixText")
+    } else {
+        None
+    };
     let mut text = match (prefix, main) {
         (Some(prefix), Some(main)) if !prefix.trim().is_empty() => format!("{prefix}{main}"),
         (_, Some(main)) => main.to_string(),
@@ -185,11 +190,18 @@ mod tests {
     #[test]
     fn prefix_is_joined_and_keeps_spaces() {
         let spec = text_spec(&widget(
-            WndClass::WndText,
+            WndClass::WndPrefixText,
             &[("$PrefixText", "Tên: "), ("$Text", "Kiếm")],
         ))
         .unwrap();
         assert_eq!(spec.text.as_ref(), "Tên: Kiếm");
+
+        let plain = text_spec(&widget(
+            WndClass::WndText,
+            &[("$PrefixText", "Tên"), ("$Text", "cbtest")],
+        ))
+        .unwrap();
+        assert_eq!(plain.text.as_ref(), "cbtest");
     }
 
     #[test]
