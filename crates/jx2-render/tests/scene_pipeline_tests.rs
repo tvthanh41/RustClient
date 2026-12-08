@@ -155,7 +155,7 @@ fn test_ac2_gpu_struct_memory_alignment_and_cpu_skinning() {
     assert_eq!(std::mem::size_of::<GpuSpriteVertex>(), 32);
     assert_eq!(std::mem::size_of::<GpuSkinnedVertex>(), 64);
     assert_eq!(std::mem::size_of::<SkinnedSceneUniforms>(), 112);
-    assert_eq!(std::mem::size_of::<BonePaletteUniform>(), 4096);
+    assert_eq!(std::mem::size_of::<BonePaletteUniform>(), 12288);
 
     // 2. CPU simulation of 4-bone vertex skinning:
     // M_final = sum(weight_i * M_bone_i)

@@ -5,7 +5,7 @@
 //!
 //! Supports:
 //! - Unified hardware skeletal skinning (up to 4 weighted bone influences per vertex).
-//! - 64-bone GPU Uniform palette rendering full 50-bone player characters in a single draw call.
+//! - 192-bone GPU Uniform palette rendering player and high-bone NPC meshes in a single draw call.
 //! - 4 Alpha Blending modes: `Opaque`, `AlphaTest` (alpha < 0.5 discard), `AlphaBlend`, and `Additive`.
 //! - Seamless depth testing and 2.5D Isometric projection matching `world_to_screen`.
 
@@ -24,8 +24,8 @@ pub const SPRITE_SHADER_WGSL: &str = include_str!("shaders/sprite.wgsl");
 /// WGSL shader source for hardware-skinned 3D character/NPC models.
 pub const SKINNED_MESH_SHADER_WGSL: &str = include_str!("shaders/skinned_mesh.wgsl");
 
-/// Maximum number of bones supported in a single bone palette uniform buffer.
-pub const MAX_BONES_PER_PALETTE: usize = 64;
+/// Bone palette capacity: `192 * 64 = 12_288` bytes, under the 16 KiB minimum uniform binding.
+pub const MAX_BONES_PER_PALETTE: usize = 192;
 
 /// GPU vertex format for 2D batched sprite rendering.
 #[repr(C)]
@@ -222,8 +222,8 @@ impl Default for ModelUniforms {
     }
 }
 
-/// Bone palette uniform buffer containing up to 64 4x4 bone skinning matrices
-/// passed at `@group(1) @binding(1)` (4096 bytes).
+/// Bone palette uniform buffer containing up to 192 4x4 bone skinning matrices
+/// passed at `@group(1) @binding(1)` (12288 bytes).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct BonePaletteUniform {
@@ -1497,8 +1497,8 @@ mod tests {
         assert_eq!(std::mem::size_of::<ModelUniforms>(), 80);
         assert_eq!(std::mem::size_of::<ModelUniforms>() % 16, 0);
 
-        // BonePaletteUniform: 64 * 16 floats = 1024 floats = 4096 bytes
-        assert_eq!(std::mem::size_of::<BonePaletteUniform>(), 4096);
+        // BonePaletteUniform: 192 * 16 floats = 3072 floats = 12288 bytes
+        assert_eq!(std::mem::size_of::<BonePaletteUniform>(), 12288);
         assert_eq!(std::mem::size_of::<BonePaletteUniform>() % 16, 0);
 
         // Validate bytemuck cast_slice and bytes_of operations
@@ -1552,6 +1552,18 @@ mod tests {
         assert_eq!(uniform.bones[3][3][1], 120.0);
         // Bone 15 (beyond 10) must remain identity
         assert_eq!(uniform.bones[15], MAT4_IDENTITY);
+
+        // Verify high-bone NPC poses (> 64 bones) copy up to MAX_BONES_PER_PALETTE - 1 and clamp excess.
+        let mut large_palette = vec![MAT4_IDENTITY; MAX_BONES_PER_PALETTE + 8];
+        large_palette[170][3][0] = 170.0;
+        large_palette[MAX_BONES_PER_PALETTE - 1][3][1] = 191.0;
+        let large_pose = SkeletalPose {
+            bone_palette: large_palette,
+            socket_matrices: Vec::new(),
+        };
+        let large_uniform = BonePaletteUniform::from_pose(&large_pose);
+        assert_eq!(large_uniform.bones[170][3][0], 170.0);
+        assert_eq!(large_uniform.bones[MAX_BONES_PER_PALETTE - 1][3][1], 191.0);
     }
 
     #[test]

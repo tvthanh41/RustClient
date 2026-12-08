@@ -94,6 +94,66 @@ fn test_synthetic_material_parse_success() {
 }
 
 #[test]
+fn parse_accepts_header_larger_than_remaining_bytes() {
+    let build_subset = |diffuse: [f32; 4], flags_val: u32, raw_path: &[u8]| -> Vec<u8> {
+        let mut subset_bytes = Vec::new();
+        for val in diffuse {
+            subset_bytes.extend_from_slice(&val.to_le_bytes());
+        }
+        for val in [0.2f32, 0.2, 0.2, 1.0] {
+            subset_bytes.extend_from_slice(&val.to_le_bytes());
+        }
+        for val in [0.0f32, 0.0, 0.0, 1.0] {
+            subset_bytes.extend_from_slice(&val.to_le_bytes());
+        }
+        for val in [0.0f32, 0.0, 0.0, 1.0] {
+            subset_bytes.extend_from_slice(&val.to_le_bytes());
+        }
+        subset_bytes.extend_from_slice(&16.0f32.to_le_bytes());
+        subset_bytes.extend_from_slice(&flags_val.to_le_bytes());
+        subset_bytes.extend_from_slice(&0u32.to_le_bytes()); // num_subset_ops = 0
+        subset_bytes.extend_from_slice(&1u32.to_le_bytes()); // num_stages = 1
+        subset_bytes.extend_from_slice(&1.0f32.to_le_bytes()); // blend_weight
+        let mut map_type_buf = [0u8; 20];
+        map_type_buf[..12].copy_from_slice(b"*MAP_DIFFUSE");
+        subset_bytes.extend_from_slice(&map_type_buf);
+        let mut path_buf = [0u8; 256];
+        path_buf[..raw_path.len()].copy_from_slice(raw_path);
+        subset_bytes.extend_from_slice(&path_buf);
+        subset_bytes.extend_from_slice(&0u32.to_le_bytes()); // num_stage_ops = 0
+        subset_bytes
+    };
+
+    let subset0 = build_subset(
+        [1.0, 0.5, 0.25, 1.0],
+        MaterialSubsetFlags::TWO_SIDED,
+        br"D:\Work\player\texture\coat_body.tga",
+    );
+    let subset1 = build_subset(
+        [0.8, 0.8, 0.8, 1.0],
+        MaterialSubsetFlags::ALPHA_TEST,
+        br"D:\Work\player\texture\coat_trim.tga",
+    );
+
+    // Header bytes[4..8] stores an in-memory block size (4632) larger than the serialized buffer.
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&MTL_MAGIC.to_le_bytes());
+    bytes.extend_from_slice(&4632u32.to_le_bytes());
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    bytes.extend_from_slice(&subset0);
+    bytes.extend_from_slice(&subset1);
+    assert!(bytes.len() < 4632);
+
+    let mtl = MaterialFile::parse(&bytes)
+        .expect("valid 2-subset .mtl with oversized header length must parse");
+    assert_eq!(mtl.subsets.len(), 2);
+    assert!(mtl.subsets[0].is_two_sided());
+    assert_eq!(mtl.subsets[0].stages[0].texture_filename, "coat_body.tga");
+    assert!(mtl.subsets[1].is_alpha_test());
+    assert_eq!(mtl.subsets[1].stages[0].texture_filename, "coat_trim.tga");
+}
+
+#[test]
 fn test_synthetic_animation_skeletal_and_morph() {
     let mut data = Vec::new();
     let magic = ANI_MAGIC;
@@ -218,7 +278,7 @@ fn test_error_handling_mtl_and_ani() {
         Err(RenderError::InvalidMtlHeader(_))
     ));
 
-    // Declared length exceeds buffer
+    // Fails on truncated/missing subset data (num_subsets = 1 with 0 subset bytes)
     let mut length_overflow = Vec::new();
     length_overflow.extend_from_slice(&MTL_MAGIC.to_le_bytes());
     length_overflow.extend_from_slice(&9999u32.to_le_bytes());

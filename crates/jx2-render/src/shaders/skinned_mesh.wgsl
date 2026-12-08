@@ -5,7 +5,7 @@
 //
 // Supports:
 // - Up to 4 bone influences per vertex with normalized blend weights.
-// - Uniform buffer bone palette with up to 64 4x4 transformation matrices.
+// - Uniform buffer bone palette with up to 192 4x4 transformation matrices.
 // - Directional lighting + ambient lighting + per-model tint color.
 // - Standard Opaque, AlphaTest (alpha < 0.5 discard), AlphaBlend, and Additive rendering.
 
@@ -22,7 +22,7 @@ struct ModelUniforms {
 };
 
 struct BonePalette {
-    bones: array<mat4x4<f32>, 64>,
+    bones: array<mat4x4<f32>, 192>,
 };
 
 @group(0) @binding(0)
@@ -70,22 +70,22 @@ fn vs_main(model: VertexInput) -> VertexOutput {
     if (total_weight > 0.0001) {
         // Accumulate up to 4 bone influences
         if (model.bone_weights.x > 0.0) {
-            let m0 = bone_palette.bones[model.bone_indices.x];
+            let m0 = bone_palette.bones[min(model.bone_indices.x, 191u)];
             skinned_pos += (m0 * pos4) * model.bone_weights.x;
             skinned_norm += (m0 * norm4).xyz * model.bone_weights.x;
         }
         if (model.bone_weights.y > 0.0) {
-            let m1 = bone_palette.bones[model.bone_indices.y];
+            let m1 = bone_palette.bones[min(model.bone_indices.y, 191u)];
             skinned_pos += (m1 * pos4) * model.bone_weights.y;
             skinned_norm += (m1 * norm4).xyz * model.bone_weights.y;
         }
         if (model.bone_weights.z > 0.0) {
-            let m2 = bone_palette.bones[model.bone_indices.z];
+            let m2 = bone_palette.bones[min(model.bone_indices.z, 191u)];
             skinned_pos += (m2 * pos4) * model.bone_weights.z;
             skinned_norm += (m2 * norm4).xyz * model.bone_weights.z;
         }
         if (model.bone_weights.w > 0.0) {
-            let m3 = bone_palette.bones[model.bone_indices.w];
+            let m3 = bone_palette.bones[min(model.bone_indices.w, 191u)];
             skinned_pos += (m3 * pos4) * model.bone_weights.w;
             skinned_norm += (m3 * norm4).xyz * model.bone_weights.w;
         }

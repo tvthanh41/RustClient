@@ -172,16 +172,9 @@ impl MaterialFile {
             )));
         }
 
-        let total_length = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+        // bytes[4..8] stores an in-memory block size that can exceed the serialized file length.
+        // See docs/evidence/role-select-wire-and-3d-preview.md
         let num_subsets = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
-
-        if bytes.len() < total_length {
-            return Err(RenderError::CorruptedMtl(format!(
-                "Declared length {} exceeds actual byte buffer {}",
-                total_length,
-                bytes.len()
-            )));
-        }
 
         let mut cursor = 12;
         let mut subsets = Vec::with_capacity(num_subsets);
