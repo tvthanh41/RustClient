@@ -46,6 +46,7 @@ use jx2_screens::host::{
 };
 use jx2_screens::login::{LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH};
 use jx2_screens::options::{SettingsSink, LEGACY_OPTIONS_HASH, LEGACY_SYSTEM_MENU_HASH};
+use jx2_screens::role_preview::RolePreviewRenderer;
 use jx2_screens::role_select::{LEGACY_CREATE_ROLE_HASH, LEGACY_ROLE_SELECT_HASH};
 use jx2_ui::layout::WndClass;
 use jx2_ui::render::{
@@ -54,8 +55,9 @@ use jx2_ui::render::{
 };
 use jx2_ui::tree::WidgetFlags;
 use jx2_ui::{
-    LayoutLoader, RectI, ShellResult, UiError, WidgetId, LEGACY_F3_FRAME_HASH,
-    LEGACY_F4_EXT_BAG_HASH, LEGACY_F4_INVENTORY_HASH, LEGACY_F4_LOCK_OP_HASH, LEGACY_PROMPT_HASH,
+    LayoutLoader, RectI, ShellResult, UiError, WidgetId, F3_PAPERDOLL_TEXTURE_ID,
+    LEGACY_F3_FRAME_HASH, LEGACY_F4_EXT_BAG_HASH, LEGACY_F4_INVENTORY_HASH, LEGACY_F4_LOCK_OP_HASH,
+    LEGACY_PROMPT_HASH,
 };
 use jx2_vfs::{
     hash_virtual_path, FindFileMode, PakArchive, VirtualFileSystem, MAGIC_PACK, PAK_HEADER_SIZE,
@@ -647,6 +649,47 @@ fn render_host_to_png(
         (800, 600),
     )
     .expect("create UiRenderer");
+    let _f3_paperdoll_target = if let Some((preview_state, vfs, (pw, ph))) =
+        host.f3_paperdoll_inputs()
+    {
+        let size = (pw.max(1), ph.max(1));
+        let texture = context.device().create_texture(&wgpu::TextureDescriptor {
+            label: Some("pak_skin_atlas_f3_paperdoll"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut preview_renderer = RolePreviewRenderer::new(
+            context.device(),
+            context.queue(),
+            wgpu::TextureFormat::Rgba8Unorm,
+            size,
+            vfs,
+        );
+        preview_renderer.render_to_view(
+            context.device(),
+            context.queue(),
+            &view,
+            size,
+            [0.0, 0.0, size.0 as f32, size.1 as f32],
+            Some(wgpu::Color::TRANSPARENT),
+            vfs,
+            preview_state,
+        );
+        renderer.set_external_texture(context.device(), F3_PAPERDOLL_TEXTURE_ID, &view);
+        Some((texture, view))
+    } else {
+        None
+    };
     let stats = renderer.draw(
         context.device(),
         context.queue(),
@@ -1976,6 +2019,10 @@ fn legacy_scr03_04_05_bindings_interactions_and_screenshot_gate() {
                 );
             }
         }
+        assert!(
+            host.f3_paperdoll_inputs().is_some(),
+            "legacy F3 Tab 0 must provide 3D paperdoll inputs for 07_f3_equipment.png"
+        );
         if let Some(context) = &gpu {
             let (_loaded, missing) = render_host_to_png(
                 context,
