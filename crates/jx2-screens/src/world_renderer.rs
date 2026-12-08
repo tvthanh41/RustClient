@@ -8,11 +8,12 @@ use std::collections::{HashMap, HashSet};
 
 use jx2_combat::MissilePhase;
 use jx2_render::{
-    calculate_isometric_sort_key, clear_color_target, decode_gbk_text, decode_tga, hash_gbk_path,
-    read_vfs_gbk, sync_region_textures_to_atlas, BladeTrail, BladeTrailConfig, BlendMode,
-    CameraUniform, Effect3eFile, EntityRenderPipeline, EntityTextureCache, GraphicsContext,
-    SceneItem, SceneLayer, SceneQueue, SkinnedSceneUniforms, SprFile, SpriteQuad,
-    TerrainBatchBuilder, TerrainRenderer, TerrainTextureAtlas, TimeAmbientTable, WorldMpsCoord,
+    apply_opacity_mask_if_opaque, calculate_isometric_sort_key, clear_color_target,
+    decode_gbk_text, decode_tga, hash_gbk_path, read_vfs_gbk, sync_region_textures_to_atlas,
+    BladeTrail, BladeTrailConfig, BlendMode, CameraUniform, Effect3eFile, EntityRenderPipeline,
+    EntityTextureCache, GraphicsContext, SceneItem, SceneLayer, SceneQueue, SkinnedSceneUniforms,
+    SprFile, SpriteQuad, TerrainBatchBuilder, TerrainRenderer, TerrainTextureAtlas,
+    TimeAmbientTable, WorldMpsCoord,
 };
 use jx2_vfs::VirtualFileSystem;
 use jx2_world::MissileRenderDescriptor;
@@ -192,21 +193,51 @@ impl WorldGpuRenderer {
                     let SceneItem::Mesh(mesh_item) = &entry.item else {
                         continue;
                     };
-                    let Some(hash) = mesh_item.texture_hash else {
-                        continue;
+                    let fallback = if mesh_item.subset_texture_hashes.is_empty() {
+                        mesh_item.texture_hash
+                    } else {
+                        None
                     };
-                    if self.tex_cache.get_view(hash).is_some()
-                        || self.missing_textures.contains(&hash)
+                    for hash in mesh_item
+                        .subset_texture_hashes
+                        .iter()
+                        .copied()
+                        .flatten()
+                        .chain(fallback)
                     {
-                        continue;
-                    }
-                    let uploaded = inputs
-                        .sim
-                        .resolved_texture_path(hash)
-                        .and_then(|path| read_vfs_gbk(vfs, path).ok())
-                        .and_then(|bytes| decode_tga(&bytes).ok())
-                        .is_some_and(|img| {
-                            if img.width > 0 && img.height > 0 && !img.rgba.is_empty() {
+                        if self.tex_cache.get_view(hash).is_some()
+                            || self.missing_textures.contains(&hash)
+                        {
+                            continue;
+                        }
+                        let uploaded = inputs
+                            .sim
+                            .resolved_texture_source(hash)
+                            .and_then(|(diffuse_path, opacity_path)| {
+                                let diffuse_bytes = read_vfs_gbk(vfs, diffuse_path).ok()?;
+                                let mut diffuse_img = decode_tga(&diffuse_bytes).ok()?;
+                                if diffuse_img.width == 0
+                                    || diffuse_img.height == 0
+                                    || diffuse_img.rgba.is_empty()
+                                {
+                                    return None;
+                                }
+                                if let Some(opacity_path) = opacity_path {
+                                    if let Some(opacity_img) = read_vfs_gbk(vfs, opacity_path)
+                                        .ok()
+                                        .and_then(|bytes| decode_tga(&bytes).ok())
+                                    {
+                                        apply_opacity_mask_if_opaque(
+                                            &mut diffuse_img.rgba,
+                                            (diffuse_img.width, diffuse_img.height),
+                                            &opacity_img.rgba,
+                                            (opacity_img.width, opacity_img.height),
+                                        );
+                                    }
+                                }
+                                Some(diffuse_img)
+                            })
+                            .is_some_and(|img| {
                                 self.tex_cache.upload_rgba8(
                                     ctx.device(),
                                     ctx.queue(),
@@ -216,12 +247,10 @@ impl WorldGpuRenderer {
                                     &img.rgba,
                                 );
                                 true
-                            } else {
-                                false
-                            }
-                        });
-                    if !uploaded {
-                        self.missing_textures.insert(hash);
+                            });
+                        if !uploaded {
+                            self.missing_textures.insert(hash);
+                        }
                     }
                 }
             }

@@ -304,37 +304,108 @@ impl NpcFixtureExpectation {
     }
 }
 
+/// Diffuse path plus optional separate `*MAP_OPACITY` path for one `.mtl` subset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedTextureSource {
+    pub diffuse_path: String,
+    pub opacity_path: Option<String>,
+}
+
 /// One validated CPU model with its resolved metadata and fixture manifest.
 #[derive(Debug, Clone)]
 pub struct ValidatedNpcModel {
     pub model: Model3D,
     pub resolved: NormalNpcResolvedRes,
     pub manifest: NpcFixtureManifest,
-    pub resolved_texture: Option<(u32, String)>,
+    pub resolved_textures: Vec<(u32, ResolvedTextureSource)>,
 }
 
-/// Resolves the first existing diffuse TGA virtual path referenced by `material` relative to `mtl_path`.
-pub(crate) fn resolve_diffuse_texture_from_mtl(
+fn resolve_first_existing_texture_path(
     vfs: &VirtualFileSystem,
     mtl_path: &str,
-    material: &MaterialFile,
-) -> Option<(u32, String)> {
-    for subset in &material.subsets {
-        for stage in &subset.stages {
-            if !stage.map_type.is_empty()
-                && !stage.map_type.to_ascii_uppercase().contains("DIFFUSE")
-            {
-                continue;
-            }
-            for candidate in jx2_render::candidate_texture_virtual_paths(mtl_path, stage) {
-                let hash = hash_gbk_path(&candidate);
-                if vfs.read_file_by_hash(hash).is_ok() || vfs.read_file(&candidate).is_ok() {
-                    return Some((hash, candidate));
-                }
-            }
+    stage: &jx2_render::MaterialTextureStage,
+) -> Option<String> {
+    for candidate in jx2_render::candidate_texture_virtual_paths(mtl_path, stage) {
+        let hash = hash_gbk_path(&candidate);
+        if vfs.read_file_by_hash(hash).is_ok() || vfs.read_file(&candidate).is_ok() {
+            return Some(candidate);
         }
     }
     None
+}
+
+/// One entry per `.mtl` subset in order; `None` when the subset has no diffuse stage.
+pub fn resolve_subset_textures_from_mtl(
+    vfs: &VirtualFileSystem,
+    mtl_path: &str,
+    material: &MaterialFile,
+) -> Vec<Option<ResolvedTextureSource>> {
+    material
+        .subsets
+        .iter()
+        .map(|subset| {
+            let (diffuse_stage, diffuse_path) = subset.stages.iter().find_map(|stage| {
+                if stage.texture_filename.is_empty() {
+                    return None;
+                }
+                if !stage.map_type.is_empty()
+                    && !stage.map_type.to_ascii_uppercase().ends_with("MAP_DIFFUSE")
+                {
+                    return None;
+                }
+                resolve_first_existing_texture_path(vfs, mtl_path, stage).map(|path| (stage, path))
+            })?;
+
+            // Separate opacity TGAs are merged only when they name a different file than diffuse.
+            let opacity_path = subset.stages.iter().find_map(|stage| {
+                if stage.texture_filename.is_empty()
+                    || !stage.map_type.to_ascii_uppercase().ends_with("MAP_OPACITY")
+                    || stage
+                        .texture_filename
+                        .eq_ignore_ascii_case(&diffuse_stage.texture_filename)
+                {
+                    return None;
+                }
+                resolve_first_existing_texture_path(vfs, mtl_path, stage)
+                    .filter(|path| !path.eq_ignore_ascii_case(&diffuse_path))
+            });
+
+            Some(ResolvedTextureSource {
+                diffuse_path,
+                opacity_path,
+            })
+        })
+        .collect()
+}
+
+/// Computes the cache key for one resolved texture source, matching `RolePreviewRenderer`.
+pub(crate) fn resolved_texture_source_hash(source: &ResolvedTextureSource) -> u32 {
+    match &source.opacity_path {
+        Some(opacity_path) => hash_gbk_path(&format!("{}|{opacity_path}", source.diffuse_path)),
+        None => hash_gbk_path(&source.diffuse_path),
+    }
+}
+
+/// Resolves per-subset texture hashes and `(hash, source)` registration entries.
+pub(crate) fn resolve_subset_texture_entries(
+    vfs: &VirtualFileSystem,
+    mtl_path: &str,
+    material: &MaterialFile,
+) -> (Vec<Option<u32>>, Vec<(u32, ResolvedTextureSource)>) {
+    let resolved_subsets = resolve_subset_textures_from_mtl(vfs, mtl_path, material);
+    let mut subset_hashes = Vec::with_capacity(resolved_subsets.len());
+    let mut entries = Vec::new();
+    for subset in resolved_subsets {
+        match subset {
+            Some(source) => {
+                let hash = resolved_texture_source_hash(&source);
+                subset_hashes.push(Some(hash));
+                entries.push((hash, source));
+            }
+            None => subset_hashes.push(None),
+        }
+    }
+    (subset_hashes, entries)
 }
 
 /// Shares immutable parsed mesh/material/animation resources by exact
@@ -608,9 +679,12 @@ fn assemble_validated_model(
 ) -> Result<ValidatedNpcModel, WorldError> {
     validate_geometry_finite(display_type, &mesh)?;
 
-    let resolved_texture = resolve_diffuse_texture_from_mtl(vfs, &resolved.mtl_path, &material);
-    let mut model = Model3D::new(mesh, Some(material), Some(anim_set));
-    model.texture_hash = resolved_texture.as_ref().map(|(h, _)| *h);
+    let (subset_texture_hashes, resolved_textures) =
+        resolve_subset_texture_entries(vfs, &resolved.mtl_path, &material);
+    let texture_hash = subset_texture_hashes.iter().copied().flatten().next();
+    let mut model = Model3D::new(mesh, Some(material), Some(anim_set))
+        .with_texture_hash(texture_hash)
+        .with_subset_texture_hashes(subset_texture_hashes);
     model.speed_percent = resolved.speed_percent as f32;
     model.set_clip(&resolved.clip_name);
     let available = model.anim_set.as_ref().map(|a| a.clip_count()).unwrap_or(0);
@@ -667,7 +741,7 @@ fn assemble_validated_model(
         model,
         resolved: resolved.clone(),
         manifest,
-        resolved_texture,
+        resolved_textures,
     })
 }
 

@@ -33,7 +33,7 @@ use crate::visual_action::{
     advance_model, advance_paperdoll, clip_metadata_from_clip, full_action_inventory,
     set_model_clip_if_changed,
 };
-use crate::visual_resources::{load_npc_registry, NpcVisualCache};
+use crate::visual_resources::{load_npc_registry, NpcVisualCache, ResolvedTextureSource};
 use crate::visual_transform::{
     apply_paperdoll_world_transform, entity_world_mps, entity_world_transform_with_offset,
 };
@@ -194,7 +194,7 @@ pub struct WorldRenderBridge {
     visuals: HashMap<EntityKey, EntityVisualInstance>,
     failures: HashMap<EntityKey, FailedVisualEntry>,
     presented_missile_phases: HashMap<MissileKey, MissilePhase>,
-    resolved_texture_paths: HashMap<u32, String>,
+    resolved_texture_paths: HashMap<u32, ResolvedTextureSource>,
     load_attempts_total: u64,
 }
 
@@ -259,7 +259,17 @@ impl WorldRenderBridge {
     /// Returns the resolved diffuse TGA VFS path for a `hash_gbk_path` key, if known.
     #[must_use]
     pub fn resolved_texture_path(&self, hash: u32) -> Option<&str> {
-        self.resolved_texture_paths.get(&hash).map(String::as_str)
+        self.resolved_texture_paths
+            .get(&hash)
+            .map(|source| source.diffuse_path.as_str())
+    }
+
+    /// Returns the resolved diffuse TGA VFS path and optional separate opacity mask path.
+    #[must_use]
+    pub fn resolved_texture_source(&self, hash: u32) -> Option<(&str, Option<&str>)> {
+        self.resolved_texture_paths
+            .get(&hash)
+            .map(|source| (source.diffuse_path.as_str(), source.opacity_path.as_deref()))
     }
 
     /// Reconciles cached visuals and bounded failure records against active entities in `world`.
@@ -381,7 +391,6 @@ impl WorldRenderBridge {
                     .map(|validated| {
                         let scale_pct =
                             sanitize_scale_pct(validated.resolved.scale, DEFAULT_NPC_SCALE_PCT);
-                        let textures = validated.resolved_texture.into_iter().collect();
                         (
                             EntityVisualInstance {
                                 request_key: request_key.clone(),
@@ -393,15 +402,15 @@ impl WorldRenderBridge {
                                 },
                                 scale_pct,
                             },
-                            textures,
+                            validated.resolved_textures,
                         )
                     }),
             };
 
             match load_result {
                 Ok((instance, textures)) => {
-                    for (hash, path) in textures {
-                        self.resolved_texture_paths.entry(hash).or_insert(path);
+                    for (hash, source) in textures {
+                        self.resolved_texture_paths.entry(hash).or_insert(source);
                     }
                     self.visuals.insert(key, instance);
                     self.failures.remove(&key);
@@ -690,8 +699,8 @@ impl WorldRenderBridge {
                             action,
                         };
                         if let Ok(built) = build_player_visual(&self.vfs, &self.registry, &req) {
-                            for (hash, path) in built.resolved_textures {
-                                self.resolved_texture_paths.entry(hash).or_insert(path);
+                            for (hash, source) in built.resolved_textures {
+                                self.resolved_texture_paths.entry(hash).or_insert(source);
                             }
                             if let Some(clip) = built
                                 .paperdoll
@@ -718,8 +727,8 @@ impl WorldRenderBridge {
                             &display_type,
                             action,
                         ) {
-                            if let Some((hash, path)) = validated.resolved_texture {
-                                self.resolved_texture_paths.entry(hash).or_insert(path);
+                            for (hash, source) in validated.resolved_textures {
+                                self.resolved_texture_paths.entry(hash).or_insert(source);
                             }
                             if let Some(clip) = validated.model.get_active_clip() {
                                 if let Some(meta) = clip_metadata_from_clip(

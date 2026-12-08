@@ -3,11 +3,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use jx2_combat::MissilePhase;
+use jx2_nav::VisualPositionReconciler;
 use jx2_render::{
-    clear_color_target, ActiveRegionGrid, BlendMode, GraphicsContext, GroundTileRef,
-    IsometricCamera, MeshFile, MeshSubset, MeshVertex, Model3D, RegionCoord, RegionData,
-    RenderConfig, SceneLayer, WorFile, WorldMpsCoord, EFFECT_3E_MAGIC_3DE, MAT4_IDENTITY,
-    SPR_MAGIC,
+    clear_color_target, hash_gbk_path, ActiveRegionGrid, BlendMode, GraphicsContext, GroundTileRef,
+    IsometricCamera, MaterialSubsetFlags, MeshFile, MeshSubset, MeshVertex, Model3D, RegionCoord,
+    RegionData, RenderConfig, SceneLayer, WorFile, WorldMpsCoord, ANI_EOF_SENTINEL, ANI_MAGIC,
+    EFFECT_3E_MAGIC_3DE, MAT4_IDENTITY, MESH_MAGIC, MIN_MESH_HEADER_SIZE, MTL_MAGIC, SPR_MAGIC,
 };
 use jx2_screens::host::{startup_fonts, ScreenHost};
 use jx2_screens::{WorldGpuRenderer, WorldRenderInputs};
@@ -20,7 +21,7 @@ use jx2_vfs::{
     PAK_HEADER_SIZE,
 };
 use jx2_world::{
-    MissileRenderDescriptor, RenderFrame, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE,
+    MissileRenderDescriptor, NpcKind, RenderFrame, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE,
 };
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
@@ -1019,5 +1020,486 @@ fn headless_map_switch_and_clear_map_cache_reset_terrain_atlas() {
             && px_b_reenter[2] >= 220
             && px_b_reenter[3] == 255,
         "re-entered Map 200 tile B pixel at (96, 96) must show blue color, got {px_b_reenter:?}"
+    );
+}
+
+fn build_solid_tga_rgba(width: u16, height: u16, rgba: [u8; 4]) -> Vec<u8> {
+    let mut tga = vec![0u8; 18];
+    tga[2] = 2; // uncompressed true-color
+    tga[12..14].copy_from_slice(&width.to_le_bytes());
+    tga[14..16].copy_from_slice(&height.to_le_bytes());
+    tga[16] = 32; // 32-bit BGRA
+    tga[17] = 8; // 8 alpha bits
+    for _ in 0..(usize::from(width) * usize::from(height)) {
+        tga.extend_from_slice(&[rgba[2], rgba[1], rgba[0], rgba[3]]);
+    }
+    tga
+}
+
+fn build_two_subset_world_npc_mesh() -> Vec<u8> {
+    // Two side-by-side quads centered around local origin so scale_pct=100 projects onto the 128x128 target:
+    // Subset 0 covers local X in [-60..-4], Subset 1 covers local X in [4..60].
+    let vertices: &[([f32; 3], [f32; 3], [f32; 2])] = &[
+        // Subset 0 (left half)
+        ([-60.0, -60.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0]),
+        ([-4.0, -60.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0]),
+        ([-4.0, 60.0, 0.0], [0.0, 0.0, 1.0], [1.0, 1.0]),
+        ([-60.0, 60.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0]),
+        // Subset 1 (right half)
+        ([4.0, -60.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0]),
+        ([60.0, -60.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0]),
+        ([60.0, 60.0, 0.0], [0.0, 0.0, 1.0], [1.0, 1.0]),
+        ([4.0, 60.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0]),
+    ];
+    let indices: &[u32] = &[0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7];
+    // 4 faces: faces 0..2 -> subset 0, faces 2..4 -> subset 1.
+    let subset_ids: &[u32] = &[0, 0, 1, 1];
+
+    let num_verts = vertices.len() as u32;
+    let num_faces = (indices.len() / 3) as u32;
+    let num_subsets = 2u32;
+
+    let pos_offset = MIN_MESH_HEADER_SIZE as u32;
+    let normal_offset = pos_offset + num_verts * 12;
+    let uv_offset = normal_offset + num_verts * 12;
+    let index_offset = uv_offset + num_verts * 12;
+    let subset_id_offset = index_offset + (indices.len() as u32) * 4;
+
+    let mut bytes = vec![0u8; MIN_MESH_HEADER_SIZE];
+    bytes[0x54..0x58].copy_from_slice(&MESH_MAGIC.to_le_bytes());
+    bytes[0x90..0x94].copy_from_slice(&num_verts.to_le_bytes());
+    bytes[0x94..0x98].copy_from_slice(&num_faces.to_le_bytes());
+    bytes[0x98..0x9c].copy_from_slice(&num_subsets.to_le_bytes());
+    bytes[0x9c..0xa0].copy_from_slice(&pos_offset.to_le_bytes());
+    bytes[0xa0..0xa4].copy_from_slice(&normal_offset.to_le_bytes());
+    bytes[0xa8..0xac].copy_from_slice(&uv_offset.to_le_bytes());
+    bytes[0xb4..0xb8].copy_from_slice(&index_offset.to_le_bytes());
+    bytes[0xb8..0xbc].copy_from_slice(&subset_id_offset.to_le_bytes());
+
+    for (pos, _, _) in vertices {
+        for c in pos {
+            bytes.extend_from_slice(&c.to_le_bytes());
+        }
+    }
+    for (_, norm, _) in vertices {
+        for c in norm {
+            bytes.extend_from_slice(&c.to_le_bytes());
+        }
+    }
+    for (_, _, uv) in vertices {
+        bytes.extend_from_slice(&uv[0].to_le_bytes());
+        bytes.extend_from_slice(&uv[1].to_le_bytes());
+        bytes.extend_from_slice(&0.0f32.to_le_bytes());
+    }
+    for idx in indices {
+        bytes.extend_from_slice(&idx.to_le_bytes());
+    }
+    for sid in subset_ids {
+        bytes.extend_from_slice(&sid.to_le_bytes());
+    }
+    bytes
+}
+
+fn build_multi_subset_mtl(subsets: &[(u32, &[(&str, &str)])]) -> Vec<u8> {
+    let mut subsets_bytes = Vec::new();
+    for (flags, stages) in subsets {
+        for val in [1.0f32; 4] {
+            subsets_bytes.extend_from_slice(&val.to_le_bytes());
+        }
+        for val in [1.0f32; 4] {
+            subsets_bytes.extend_from_slice(&val.to_le_bytes());
+        }
+        for val in [0.0f32, 0.0, 0.0, 1.0] {
+            subsets_bytes.extend_from_slice(&val.to_le_bytes());
+        }
+        for val in [0.0f32, 0.0, 0.0, 1.0] {
+            subsets_bytes.extend_from_slice(&val.to_le_bytes());
+        }
+        subsets_bytes.extend_from_slice(&0.0f32.to_le_bytes());
+        subsets_bytes.extend_from_slice(&flags.to_le_bytes());
+        subsets_bytes.extend_from_slice(&0u32.to_le_bytes());
+        subsets_bytes.extend_from_slice(&(stages.len() as u32).to_le_bytes());
+        for (map_type, raw_path) in *stages {
+            subsets_bytes.extend_from_slice(&1.0f32.to_le_bytes());
+            let mut mt_buf = [0u8; 20];
+            mt_buf[..map_type.len()].copy_from_slice(map_type.as_bytes());
+            subsets_bytes.extend_from_slice(&mt_buf);
+            let mut path_buf = [0u8; 256];
+            path_buf[..raw_path.len()].copy_from_slice(raw_path.as_bytes());
+            subsets_bytes.extend_from_slice(&path_buf);
+            subsets_bytes.extend_from_slice(&0u32.to_le_bytes());
+        }
+    }
+    let total_len = 12 + subsets_bytes.len() as u32;
+    let mut data = Vec::with_capacity(total_len as usize);
+    data.extend_from_slice(&MTL_MAGIC.to_le_bytes());
+    data.extend_from_slice(&total_len.to_le_bytes());
+    data.extend_from_slice(&(subsets.len() as u32).to_le_bytes());
+    data.extend_from_slice(&subsets_bytes);
+    data
+}
+
+fn build_synthetic_npc_ani(clip_name: &str) -> Vec<u8> {
+    let mut data = Vec::new();
+    data.extend_from_slice(&ANI_MAGIC.to_le_bytes());
+    data.extend_from_slice(&0u32.to_le_bytes());
+    data.extend_from_slice(&1u32.to_le_bytes());
+    data.extend_from_slice(&10u32.to_le_bytes());
+    let mut name_buf = [0u8; 30];
+    let name_gbk = jx2_text::utf8_to_gbk(clip_name).expect("encode clip name");
+    name_buf[..name_gbk.len()].copy_from_slice(&name_gbk);
+    data.extend_from_slice(&name_buf);
+    data.extend_from_slice(&1u32.to_le_bytes());
+    data.extend_from_slice(&2u32.to_le_bytes());
+    data.extend_from_slice(&100.0f32.to_le_bytes());
+    let mut bone_name = [0u8; 30];
+    bone_name[..4].copy_from_slice(b"Root");
+    data.extend_from_slice(&bone_name);
+    for _ in 0..2 {
+        for row in &MAT4_IDENTITY {
+            for val in row {
+                data.extend_from_slice(&val.to_le_bytes());
+            }
+        }
+    }
+    data.extend_from_slice(&ANI_EOF_SENTINEL.to_le_bytes());
+    data
+}
+
+fn build_gbk_pak(entries: Vec<(&str, Vec<u8>)>) -> PakArchive {
+    let mut hashed: Vec<(u32, Vec<u8>)> = entries
+        .into_iter()
+        .map(|(path, bytes)| (hash_gbk_path(path), bytes))
+        .collect();
+    hashed.sort_by_key(|(h, _)| *h);
+
+    let data_offset = PAK_HEADER_SIZE as u32;
+    let mut payload = Vec::new();
+    let mut index = Vec::with_capacity(hashed.len());
+    for (hash, bytes) in hashed {
+        let offset = data_offset + payload.len() as u32;
+        let len = bytes.len() as u32;
+        payload.extend_from_slice(&bytes);
+        index.push((hash, offset, len));
+    }
+    let index_offset = data_offset + payload.len() as u32;
+    let mut pak = Vec::with_capacity(index_offset as usize + index.len() * 16);
+    pak.extend_from_slice(&MAGIC_PACK.to_le_bytes());
+    pak.extend_from_slice(&(index.len() as u32).to_le_bytes());
+    pak.extend_from_slice(&index_offset.to_le_bytes());
+    pak.extend_from_slice(&data_offset.to_le_bytes());
+    pak.extend_from_slice(&0u32.to_le_bytes());
+    pak.extend_from_slice(&[0u8; 12]);
+    pak.extend_from_slice(&payload);
+    for (hash, offset, len) in index {
+        pak.extend_from_slice(&hash.to_le_bytes());
+        pak.extend_from_slice(&offset.to_le_bytes());
+        pak.extend_from_slice(&len.to_le_bytes());
+        pak.extend_from_slice(&(len | FLAG_TYPE_NONE).to_le_bytes());
+    }
+    PakArchive::from_bytes(pak).expect("synthetic gbk PAK must parse")
+}
+
+#[test]
+fn second_subset_is_not_flat_white() {
+    let enc = |s: &str| jx2_text::utf8_to_gbk(s).expect("encode gbk");
+    let mesh = build_two_subset_world_npc_mesh();
+    let mtl = build_multi_subset_mtl(&[
+        (
+            MaterialSubsetFlags::LIGHTING,
+            &[("*MAP_DIFFUSE", r"D:\Work\passby\029\texture\sub0_red.tga")],
+        ),
+        (
+            MaterialSubsetFlags::LIGHTING,
+            &[("*MAP_DIFFUSE", r"D:\Work\passby\029\texture\sub1_blue.tga")],
+        ),
+    ]);
+    let ani = build_synthetic_npc_ani("stand01");
+    let red_tga = build_solid_tga_rgba(4, 4, [230, 20, 20, 255]);
+    let blue_tga = build_solid_tga_rgba(4, 4, [20, 40, 230, 255]);
+
+    let npcs_txt = "Name\tKind\tNpcResType\nPlayer\t0\tSTR_G_MAN_STD\nTwoSubNpc\t0\ttwo_sub_npc\n";
+    let char_types_txt = concat!(
+        "人物显示类型\t人物类型\t资源文件路经\t阴影大小\t高度\t缩放比例\t头部\t躯体\t下身\t坐骑\t躯体基本动作\t坐骑基本动作\n",
+        "two_sub_npc\t普通\t\\image\\passby\\029\t2\t130\t100\t\t\t\t\t\t\n",
+    );
+    let normal_npcs_txt =
+        "Npc显示类型\t模型\t贴图\t动画\ntwo_sub_npc\t029.mesh\t029a.Mtl\t029a.Ani\n";
+    let basic_actions_txt = "Doing\t动画名\n普通站立\tstand01\n";
+
+    let pak = build_gbk_pak(vec![
+        (r"\settings\npcs.txt", enc(npcs_txt)),
+        (
+            r"\settings\skill\skills.txt",
+            b"SkillName\tSkillId\n".to_vec(),
+        ),
+        (
+            r"\settings\player\player_setting.ini",
+            b"[Main]\nWalk=6\nRun=12\n".to_vec(),
+        ),
+        (
+            r"\settings\npcres\character_name_color.ini",
+            b"[NPC]\nLEVEL_DIFF_1=-999,0xff00ff00\n".to_vec(),
+        ),
+        (r"\settings\npcres\人物类型.txt", enc(char_types_txt)),
+        (r"\settings\npcres\普通npc资源.txt", enc(normal_npcs_txt)),
+        (r"\settings\npcres\普通npc资源信息.txt", b"ID\n".to_vec()),
+        (r"\settings\npcres\基本动作表.txt", enc(basic_actions_txt)),
+        (r"\settings\npcres\武器图形类型表.txt", b"Weapon\n".to_vec()),
+        (
+            r"\settings\npcres\无坐骑行为关联表.txt",
+            enc("武器显示类型\n"),
+        ),
+        (
+            r"\settings\npcres\有坐骑行为关联表.txt",
+            enc("武器显示类型\n"),
+        ),
+        (r"\image\passby\029\029.mesh", mesh),
+        (r"\image\passby\029\029a.Mtl", mtl),
+        (r"\image\passby\029\029a.Ani", ani),
+        (r"\image\passby\029\texture\sub0_red.tga", red_tga),
+        (r"\image\passby\029\texture\sub1_blue.tga", blue_tga),
+    ]);
+    let mut vfs = VirtualFileSystem::new(".", FindFileMode::PakFirst);
+    vfs.add_package(pak);
+    let vfs = Arc::new(vfs);
+
+    let mut sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+    let center_region = RegionCoord::new(3, 3);
+    let npc_mps = (3 * 512 + 256, 3 * 1024 + 512);
+    sim.world.recenter_region_window(center_region);
+    let player_key = sim
+        .world
+        .spawn_from_setting_idx(
+            900,
+            (1u32 << 16) | 1,
+            Some((npc_mps.0 + 400, npc_mps.1 + 400)),
+        )
+        .expect("spawn local player");
+    {
+        let player = sim.world.get_mut(player_key).expect("player exists");
+        player.kind = NpcKind::Player;
+        player.figure = 0;
+        player.sex = 1;
+        player.npc_res_type.clear();
+    }
+    assert!(sim.world.bind_local_player_counterpart(player_key, 900));
+    sim.world
+        .spawn_from_setting_idx(901, (1u32 << 16) | 1, Some(npc_mps))
+        .expect("spawn 2-subset NPC");
+
+    let mut camera = IsometricCamera::new(128, 128);
+    // Focus camera so npc_mps projects to the center (64, 64) of the 128x128 target.
+    camera.look_at(npc_mps.0, npc_mps.1 + 80, Some(5500));
+    let reconciler = VisualPositionReconciler::new();
+    let frame = sim.render_snapshot_with_offsets(&camera, 0.0, &reconciler);
+
+    let ctx = GraphicsContext::new_headless(128, 128, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let (target_tex, target_view) = create_offscreen_target(&ctx, 128, 128);
+    let mut world_renderer = WorldGpuRenderer::new(&ctx, (128, 128));
+    let inputs = WorldRenderInputs {
+        map_generation: 0,
+        camera: &camera,
+        region_grid: None,
+        render_frame: Some(&frame),
+        vfs: Some(&vfs),
+        sim: &sim,
+        local_pos_mps: None,
+        local_attacking: false,
+    };
+    world_renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs, 100);
+
+    let pixels = readback_rgba8(&ctx, &target_tex, 128, 128);
+    let mut red_subset_pixels = 0usize;
+    let mut blue_subset_pixels = 0usize;
+    let mut right_half_non_clear_pixels = 0usize;
+    for y in 0..128u32 {
+        for x in 0..128u32 {
+            let px = pixel_at(&pixels, 128, x, y);
+            let is_clear = px[0] <= 18 && px[1] <= 26 && px[2] <= 34;
+            if is_clear {
+                continue;
+            }
+            if px[0] > px[2].saturating_add(60) {
+                red_subset_pixels += 1;
+            }
+            if x >= 64 {
+                right_half_non_clear_pixels += 1;
+                assert_ne!(
+                    [px[0], px[1], px[2]],
+                    [255, 255, 255],
+                    "subset 2 pixel at ({x}, {y}) must not be flat white"
+                );
+                if px[2] > px[0].saturating_add(60) {
+                    blue_subset_pixels += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        red_subset_pixels >= 50,
+        "subset 0 must render red-textured pixels, got {red_subset_pixels}"
+    );
+    assert!(
+        right_half_non_clear_pixels >= 50 && blue_subset_pixels >= 50,
+        "subset 1 must render blue-textured pixels (not flat white fallback): non_clear={right_half_non_clear_pixels}, blue={blue_subset_pixels}"
+    );
+}
+
+#[test]
+fn separate_opacity_tga_masks_opaque_diffuse_in_world_renderer() {
+    let enc = |s: &str| jx2_text::utf8_to_gbk(s).expect("encode gbk");
+    let mesh = build_two_subset_world_npc_mesh();
+    // Subset 0 is solid opaque red; subset 1 is bright opaque green masked by a zero-red opacity TGA.
+    let mtl = build_multi_subset_mtl(&[
+        (
+            MaterialSubsetFlags::LIGHTING,
+            &[("*MAP_DIFFUSE", r"D:\Work\passby\029\texture\sub0_red.tga")],
+        ),
+        (
+            MaterialSubsetFlags::LIGHTING | MaterialSubsetFlags::ALPHA_TEST,
+            &[
+                ("*MAP_DIFFUSE", r"D:\Work\passby\029\texture\sub1_green.tga"),
+                (
+                    "*MAP_OPACITY",
+                    r"D:\Work\passby\029\texture\sub1_zero_mask.tga",
+                ),
+            ],
+        ),
+    ]);
+    let ani = build_synthetic_npc_ani("stand01");
+    let red_tga = build_solid_tga_rgba(4, 4, [230, 20, 20, 255]);
+    let green_tga = build_solid_tga_rgba(4, 4, [20, 230, 20, 255]);
+    let zero_mask_tga = build_solid_tga_rgba(4, 4, [0, 0, 0, 255]);
+
+    let npcs_txt = "Name\tKind\tNpcResType\nPlayer\t0\tSTR_G_MAN_STD\nMaskedNpc\t0\tmasked_npc\n";
+    let char_types_txt = concat!(
+        "人物显示类型\t人物类型\t资源文件路经\t阴影大小\t高度\t缩放比例\t头部\t躯体\t下身\t坐骑\t躯体基本动作\t坐骑基本动作\n",
+        "masked_npc\t普通\t\\image\\passby\\029\t2\t130\t100\t\t\t\t\t\t\n",
+    );
+    let normal_npcs_txt =
+        "Npc显示类型\t模型\t贴图\t动画\nmasked_npc\t029.mesh\t029a.Mtl\t029a.Ani\n";
+    let basic_actions_txt = "Doing\t动画名\n普通站立\tstand01\n";
+
+    let pak = build_gbk_pak(vec![
+        (r"\settings\npcs.txt", enc(npcs_txt)),
+        (
+            r"\settings\skill\skills.txt",
+            b"SkillName\tSkillId\n".to_vec(),
+        ),
+        (
+            r"\settings\player\player_setting.ini",
+            b"[Main]\nWalk=6\nRun=12\n".to_vec(),
+        ),
+        (
+            r"\settings\npcres\character_name_color.ini",
+            b"[NPC]\nLEVEL_DIFF_1=-999,0xff00ff00\n".to_vec(),
+        ),
+        (r"\settings\npcres\人物类型.txt", enc(char_types_txt)),
+        (r"\settings\npcres\普通npc资源.txt", enc(normal_npcs_txt)),
+        (r"\settings\npcres\普通npc资源信息.txt", b"ID\n".to_vec()),
+        (r"\settings\npcres\基本动作表.txt", enc(basic_actions_txt)),
+        (r"\settings\npcres\武器图形类型表.txt", b"Weapon\n".to_vec()),
+        (
+            r"\settings\npcres\无坐骑行为关联表.txt",
+            enc("武器显示类型\n"),
+        ),
+        (
+            r"\settings\npcres\有坐骑行为关联表.txt",
+            enc("武器显示类型\n"),
+        ),
+        (r"\image\passby\029\029.mesh", mesh),
+        (r"\image\passby\029\029a.Mtl", mtl),
+        (r"\image\passby\029\029a.Ani", ani),
+        (r"\image\passby\029\texture\sub0_red.tga", red_tga),
+        (r"\image\passby\029\texture\sub1_green.tga", green_tga),
+        (
+            r"\image\passby\029\texture\sub1_zero_mask.tga",
+            zero_mask_tga,
+        ),
+    ]);
+    let mut vfs = VirtualFileSystem::new(".", FindFileMode::PakFirst);
+    vfs.add_package(pak);
+    let vfs = Arc::new(vfs);
+
+    let mut sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+    let center_region = RegionCoord::new(3, 3);
+    let npc_mps = (3 * 512 + 256, 3 * 1024 + 512);
+    sim.world.recenter_region_window(center_region);
+    let player_key = sim
+        .world
+        .spawn_from_setting_idx(
+            900,
+            (1u32 << 16) | 1,
+            Some((npc_mps.0 + 400, npc_mps.1 + 400)),
+        )
+        .expect("spawn local player");
+    {
+        let player = sim.world.get_mut(player_key).expect("player exists");
+        player.kind = NpcKind::Player;
+        player.figure = 0;
+        player.sex = 1;
+        player.npc_res_type.clear();
+    }
+    assert!(sim.world.bind_local_player_counterpart(player_key, 900));
+    sim.world
+        .spawn_from_setting_idx(902, (1u32 << 16) | 1, Some(npc_mps))
+        .expect("spawn masked NPC");
+
+    let mut camera = IsometricCamera::new(128, 128);
+    camera.look_at(npc_mps.0, npc_mps.1 + 80, Some(5500));
+    let reconciler = VisualPositionReconciler::new();
+    let frame = sim.render_snapshot_with_offsets(&camera, 0.0, &reconciler);
+
+    let ctx = GraphicsContext::new_headless(128, 128, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let (target_tex, target_view) = create_offscreen_target(&ctx, 128, 128);
+    let mut world_renderer = WorldGpuRenderer::new(&ctx, (128, 128));
+    let inputs = WorldRenderInputs {
+        map_generation: 0,
+        camera: &camera,
+        region_grid: None,
+        render_frame: Some(&frame),
+        vfs: Some(&vfs),
+        sim: &sim,
+        local_pos_mps: None,
+        local_attacking: false,
+    };
+    world_renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs, 100);
+
+    let pixels = readback_rgba8(&ctx, &target_tex, 128, 128);
+    let mut red_pixels = 0usize;
+    let mut green_pixels = 0usize;
+    let mut right_half_non_clear_pixels = 0usize;
+    for y in 0..128u32 {
+        for x in 0..128u32 {
+            let px = pixel_at(&pixels, 128, x, y);
+            let is_clear = px[0] <= 18 && px[1] <= 26 && px[2] <= 34;
+            if is_clear {
+                continue;
+            }
+            if px[0] > px[2].saturating_add(60) {
+                red_pixels += 1;
+            }
+            if px[1] > px[0].saturating_add(60) && px[1] > px[2].saturating_add(60) {
+                green_pixels += 1;
+            }
+            if x >= 64 {
+                right_half_non_clear_pixels += 1;
+            }
+        }
+    }
+    assert!(
+        red_pixels >= 50,
+        "unmasked subset 0 must still draw red pixels, got {red_pixels}"
+    );
+    assert_eq!(
+        green_pixels, 0,
+        "separate zero-alpha opacity TGA must discard subset 1 green pixels, got {green_pixels}"
+    );
+    assert_eq!(
+        right_half_non_clear_pixels, 0,
+        "masked subset 1 right half (x >= 64) must remain CLEAR_COLOR (not fallback white or opaque diffuse), got {right_half_non_clear_pixels} non-clear pixels"
     );
 }

@@ -196,6 +196,12 @@ impl WorldSimulation {
         self.render_bridge.resolved_texture_path(hash)
     }
 
+    /// Returns the resolved diffuse TGA VFS path and optional separate opacity mask path.
+    #[must_use]
+    pub fn resolved_texture_source(&self, hash: u32) -> Option<(&str, Option<&str>)> {
+        self.render_bridge.resolved_texture_source(hash)
+    }
+
     /// Advances visual playback once by `frame_dt_ms`, then collects a non-advancing `RenderFrame`.
     /// Does not step simulation or increment `loop_rate`.
     pub fn render_snapshot(&mut self, camera: &IsometricCamera, frame_dt_ms: f32) -> RenderFrame {

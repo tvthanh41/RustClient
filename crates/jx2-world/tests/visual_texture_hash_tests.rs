@@ -7,11 +7,13 @@ use std::sync::Arc;
 
 use jx2_nav::VisualPositionReconciler;
 use jx2_render::{
-    hash_gbk_path, IsometricCamera, MaterialSubsetFlags, RegionCoord, SceneItem, ANI_EOF_SENTINEL,
-    ANI_MAGIC, MESH_MAGIC, MIN_MESH_HEADER_SIZE, MTL_MAGIC,
+    hash_gbk_path, IsometricCamera, MaterialFile, MaterialSubsetFlags, RegionCoord, SceneItem,
+    ANI_EOF_SENTINEL, ANI_MAGIC, MESH_MAGIC, MIN_MESH_HEADER_SIZE, MTL_MAGIC,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem, MAGIC_PACK, PAK_HEADER_SIZE};
-use jx2_world::{NpcKind, WorldSimulation};
+use jx2_world::{
+    resolve_subset_textures_from_mtl, NpcKind, ResolvedTextureSource, WorldSimulation,
+};
 
 const ACTIVE_CENTER: RegionCoord = RegionCoord::new(3, 3);
 const PLAYER_MPS: (i32, i32) = (3 * 512 + 128, 3 * 1024 + 400);
@@ -83,51 +85,57 @@ fn build_synthetic_mesh() -> Vec<u8> {
     bytes
 }
 
-fn build_synthetic_mtl(stages: &[(&str, &str)]) -> Vec<u8> {
-    let mut subset_bytes = Vec::new();
-    // 68-byte D3D material block
-    for val in [1.0f32; 4] {
-        subset_bytes.extend_from_slice(&val.to_le_bytes());
-    }
-    for val in [1.0f32; 4] {
-        subset_bytes.extend_from_slice(&val.to_le_bytes());
-    }
-    for val in [0.0f32, 0.0, 0.0, 1.0] {
-        subset_bytes.extend_from_slice(&val.to_le_bytes());
-    }
-    for val in [0.0f32, 0.0, 0.0, 1.0] {
-        subset_bytes.extend_from_slice(&val.to_le_bytes());
-    }
-    subset_bytes.extend_from_slice(&0.0f32.to_le_bytes());
+fn build_synthetic_multi_subset_mtl(subsets: &[&[(&str, &str)]]) -> Vec<u8> {
+    let mut subsets_bytes = Vec::new();
+    for stages in subsets {
+        // 68-byte D3D material block
+        for val in [1.0f32; 4] {
+            subsets_bytes.extend_from_slice(&val.to_le_bytes());
+        }
+        for val in [1.0f32; 4] {
+            subsets_bytes.extend_from_slice(&val.to_le_bytes());
+        }
+        for val in [0.0f32, 0.0, 0.0, 1.0] {
+            subsets_bytes.extend_from_slice(&val.to_le_bytes());
+        }
+        for val in [0.0f32, 0.0, 0.0, 1.0] {
+            subsets_bytes.extend_from_slice(&val.to_le_bytes());
+        }
+        subsets_bytes.extend_from_slice(&0.0f32.to_le_bytes());
 
-    // flags + num_subset_ops
-    subset_bytes.extend_from_slice(&MaterialSubsetFlags::LIGHTING.to_le_bytes());
-    subset_bytes.extend_from_slice(&0u32.to_le_bytes());
-    // num_stages
-    subset_bytes.extend_from_slice(&(stages.len() as u32).to_le_bytes());
+        // flags + num_subset_ops
+        subsets_bytes.extend_from_slice(&MaterialSubsetFlags::LIGHTING.to_le_bytes());
+        subsets_bytes.extend_from_slice(&0u32.to_le_bytes());
+        // num_stages
+        subsets_bytes.extend_from_slice(&(stages.len() as u32).to_le_bytes());
 
-    for (map_type, raw_path) in stages {
-        subset_bytes.extend_from_slice(&1.0f32.to_le_bytes());
-        let mut map_type_buf = [0u8; 20];
-        let mt_bytes = map_type.as_bytes();
-        map_type_buf[..mt_bytes.len()].copy_from_slice(mt_bytes);
-        subset_bytes.extend_from_slice(&map_type_buf);
+        for (map_type, raw_path) in *stages {
+            subsets_bytes.extend_from_slice(&1.0f32.to_le_bytes());
+            let mut map_type_buf = [0u8; 20];
+            let mt_bytes = map_type.as_bytes();
+            map_type_buf[..mt_bytes.len()].copy_from_slice(mt_bytes);
+            subsets_bytes.extend_from_slice(&map_type_buf);
 
-        let mut path_buf = [0u8; 256];
-        let rp_bytes = raw_path.as_bytes();
-        path_buf[..rp_bytes.len()].copy_from_slice(rp_bytes);
-        subset_bytes.extend_from_slice(&path_buf);
+            let mut path_buf = [0u8; 256];
+            let rp_bytes = raw_path.as_bytes();
+            path_buf[..rp_bytes.len()].copy_from_slice(rp_bytes);
+            subsets_bytes.extend_from_slice(&path_buf);
 
-        subset_bytes.extend_from_slice(&0u32.to_le_bytes());
+            subsets_bytes.extend_from_slice(&0u32.to_le_bytes());
+        }
     }
 
-    let total_len = 12 + subset_bytes.len() as u32;
+    let total_len = 12 + subsets_bytes.len() as u32;
     let mut data = Vec::with_capacity(total_len as usize);
     data.extend_from_slice(&MTL_MAGIC.to_le_bytes());
     data.extend_from_slice(&total_len.to_le_bytes());
-    data.extend_from_slice(&1u32.to_le_bytes());
-    data.extend_from_slice(&subset_bytes);
+    data.extend_from_slice(&(subsets.len() as u32).to_le_bytes());
+    data.extend_from_slice(&subsets_bytes);
     data
+}
+
+fn build_synthetic_mtl(stages: &[(&str, &str)]) -> Vec<u8> {
+    build_synthetic_multi_subset_mtl(&[stages])
 }
 
 fn build_synthetic_ani(clip_name: &str) -> Vec<u8> {
@@ -173,8 +181,8 @@ fn build_test_vfs(include_npc_tga: bool) -> Arc<VirtualFileSystem> {
         0u8, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 0, 255, 0, 0, 255,
     ];
 
-    // Put a non-diffuse stage before the diffuse stage on the NPC material to ensure
-    // resolve_diffuse_texture_from_mtl selects the diffuse TGA rather than opacity.
+    // Put a separate opacity stage before the diffuse stage on the NPC material to ensure
+    // resolve_subset_textures_from_mtl selects diffuse as primary and keeps opacity separate.
     let npc_mtl = build_synthetic_mtl(&[
         ("*MAP_OPACITY", r"D:\Work\enemy\001\texture\npc_opacity.tga"),
         ("*MAP_DIFFUSE", r"D:\Work\enemy\001\texture\npc_diffuse.tga"),
@@ -317,12 +325,18 @@ fn normal_npc_and_player_paperdoll_resolve_diffuse_texture_hashes_and_sort_scene
     assert_eq!(items[0].entity_id, 200);
     assert!(items[1..].iter().all(|it| it.entity_id == 100));
 
-    // Verify NormalNpc diffuse texture hash and resolved path.
+    // Verify NormalNpc combined diffuse+opacity texture hash and resolved source.
     let expected_npc_tga = r"\image\enemy\001\texture\npc_diffuse.tga";
-    let expected_npc_hash = hash_gbk_path(expected_npc_tga);
+    let expected_npc_opacity_tga = r"\image\enemy\001\texture\npc_opacity.tga";
+    let expected_npc_hash =
+        hash_gbk_path(&format!("{expected_npc_tga}|{expected_npc_opacity_tga}"));
     match &items[0].item {
         SceneItem::Mesh(mesh_item) => {
             assert_eq!(mesh_item.texture_hash, Some(expected_npc_hash));
+            assert_eq!(
+                mesh_item.subset_texture_hashes,
+                vec![Some(expected_npc_hash)]
+            );
         }
         other => panic!("expected SceneItem::Mesh for NormalNpc, got {other:?}"),
     }
@@ -333,6 +347,10 @@ fn normal_npc_and_player_paperdoll_resolve_diffuse_texture_hashes_and_sort_scene
     assert_eq!(
         sim.render_bridge.resolved_texture_path(expected_npc_hash),
         Some(expected_npc_tga)
+    );
+    assert_eq!(
+        sim.resolved_texture_source(expected_npc_hash),
+        Some((expected_npc_tga, Some(expected_npc_opacity_tga)))
     );
 
     // Verify PlayerPaperdoll part diffuse texture hashes and resolved paths.
@@ -411,4 +429,203 @@ fn missing_diffuse_tga_leaves_texture_hash_none_without_failing_model_load() {
     }
     let missing_hash = hash_gbk_path(r"\image\enemy\001\texture\npc_diffuse.tga");
     assert_eq!(sim.resolved_texture_path(missing_hash), None);
+}
+
+#[test]
+fn npc_029a_resolves_one_hash_per_subset() {
+    let mesh = build_synthetic_mesh();
+    let dummy_tga = vec![
+        0u8, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 0, 255, 0, 0, 255,
+    ];
+
+    // Two-subset 029a.Mtl matching docs/evidence/npc-actions-weapons-mounts-audit.md §1 & §2.1:
+    // subset 0 has diffuse + same-file opacity; subset 1 has an empty map_type diffuse stage.
+    let mtl_029a_bytes = build_synthetic_multi_subset_mtl(&[
+        &[
+            (
+                "*MAP_DIFFUSE",
+                r"D:\Work\passby\029\texture\npc_tex029a.tga",
+            ),
+            (
+                "*MAP_OPACITY",
+                r"D:\Work\passby\029\texture\npc_tex029a.tga",
+            ),
+        ],
+        &[("", r"D:\Work\passby\029\texture\npc_tex029aw.tga")],
+    ]);
+    let ani_029a = build_synthetic_ani("stand01");
+
+    let npcs_txt = "Name\tKind\tNpcResType\nPlayer\t0\tSTR_G_MAN_STD\nPassby029\t0\tpassby_029a\n";
+    let char_types_txt = concat!(
+        "人物显示类型\t人物类型\t资源文件路经\t阴影大小\t高度\t缩放比例\t头部\t躯体\t下身\t坐骑\t躯体基本动作\t坐骑基本动作\n",
+        "passby_029a\t普通\t\\image\\passby\\029\t2\t130\t50\t\t\t\t\t\t\n",
+    );
+    let normal_npcs_txt =
+        "Npc显示类型\t模型\t贴图\t动画\npassby_029a\t029.mesh\t029a.Mtl\t029a.Ani\n";
+    let basic_actions_txt = "Doing\t动画名\n普通站立\tstand01\n";
+
+    let entries: Vec<(&str, Vec<u8>)> = vec![
+        (r"\settings\npcs.txt", encode_gbk(npcs_txt)),
+        (
+            r"\settings\skill\skills.txt",
+            b"SkillName\tSkillId\n".to_vec(),
+        ),
+        (
+            r"\settings\player\player_setting.ini",
+            b"[Main]\nWalk=6\nRun=12\n".to_vec(),
+        ),
+        (
+            r"\settings\npcres\character_name_color.ini",
+            b"[NPC]\nLEVEL_DIFF_1=-999,0xff00ff00\n".to_vec(),
+        ),
+        (r"\settings\npcres\人物类型.txt", encode_gbk(char_types_txt)),
+        (
+            r"\settings\npcres\普通npc资源.txt",
+            encode_gbk(normal_npcs_txt),
+        ),
+        (r"\settings\npcres\普通npc资源信息.txt", b"ID\n".to_vec()),
+        (
+            r"\settings\npcres\基本动作表.txt",
+            encode_gbk(basic_actions_txt),
+        ),
+        (r"\settings\npcres\武器图形类型表.txt", b"Weapon\n".to_vec()),
+        (
+            r"\settings\npcres\无坐骑行为关联表.txt",
+            encode_gbk("武器显示类型\n"),
+        ),
+        (
+            r"\settings\npcres\有坐骑行为关联表.txt",
+            encode_gbk("武器显示类型\n"),
+        ),
+        (r"\image\passby\029\029.mesh", mesh),
+        (r"\image\passby\029\029a.Mtl", mtl_029a_bytes),
+        (r"\image\passby\029\029a.Ani", ani_029a),
+        (
+            r"\image\passby\029\texture\npc_tex029a.tga",
+            dummy_tga.clone(),
+        ),
+        (
+            r"\image\passby\029\texture\npc_tex029aw.tga",
+            dummy_tga.clone(),
+        ),
+        (
+            r"\image\passby\029\texture\npc_tex029a_alpha.tga",
+            dummy_tga,
+        ),
+    ];
+
+    let pak = build_synthetic_pak(entries);
+    let mut vfs = VirtualFileSystem::new(Path::new("."), FindFileMode::PakFirst);
+    vfs.add_package(pak);
+    let vfs = Arc::new(vfs);
+
+    // Direct unit boundary check on resolve_subset_textures_from_mtl:
+    // separate opacity vs opacity-only (None) vs same-file opacity (opacity_path = None).
+    let boundary_mtl = MaterialFile::parse(&build_synthetic_multi_subset_mtl(&[
+        &[
+            (
+                "*MAP_DIFFUSE",
+                r"D:\Work\passby\029\texture\npc_tex029a.tga",
+            ),
+            (
+                "*MAP_OPACITY",
+                r"D:\Work\passby\029\texture\npc_tex029a_alpha.tga",
+            ),
+        ],
+        &[(
+            "*MAP_OPACITY",
+            r"D:\Work\passby\029\texture\npc_tex029a_alpha.tga",
+        )],
+        &[
+            (
+                "*MAP_DIFFUSE",
+                r"D:\Work\passby\029\texture\npc_tex029aw.tga",
+            ),
+            (
+                "*MAP_OPACITY",
+                r"D:\Work\passby\029\texture\npc_tex029aw.tga",
+            ),
+        ],
+    ]))
+    .expect("parse boundary mtl");
+    let resolved_boundary =
+        resolve_subset_textures_from_mtl(&vfs, r"\image\passby\029\029a.Mtl", &boundary_mtl);
+    assert_eq!(
+        resolved_boundary,
+        vec![
+            Some(ResolvedTextureSource {
+                diffuse_path: r"\image\passby\029\texture\npc_tex029a.tga".to_string(),
+                opacity_path: Some(r"\image\passby\029\texture\npc_tex029a_alpha.tga".to_string()),
+            }),
+            None,
+            Some(ResolvedTextureSource {
+                diffuse_path: r"\image\passby\029\texture\npc_tex029aw.tga".to_string(),
+                opacity_path: None,
+            }),
+        ]
+    );
+
+    // Production path: WorldSimulation -> WorldRenderBridge::reconcile_active_entities -> NpcVisualCache::load_model.
+    let mut sim = WorldSimulation::new(vfs).expect("WorldSimulation::new must succeed");
+    sim.world.recenter_region_window(ACTIVE_CENTER);
+    let player_key = sim
+        .world
+        .spawn_from_setting_idx(300, (1u32 << 16) | 1, Some(PLAYER_MPS))
+        .expect("spawn local player");
+    {
+        let player = sim.world.get_mut(player_key).expect("player exists");
+        player.kind = NpcKind::Player;
+        player.figure = 0;
+        player.sex = 1;
+        player.npc_res_type.clear();
+    }
+    assert!(sim.world.bind_local_player_counterpart(player_key, 300));
+    sim.world
+        .spawn_from_setting_idx(301, (1u32 << 16) | 1, Some(NPC_MPS))
+        .expect("spawn 029a npc");
+
+    let camera = IsometricCamera::new(1024, 768);
+    let reconciler = VisualPositionReconciler::new();
+    let frame = sim.render_snapshot_with_offsets(&camera, 0.0, &reconciler);
+
+    let npc_item = frame
+        .scene
+        .items()
+        .iter()
+        .find(|item| item.entity_id == 301)
+        .expect("029a NPC mesh must be queued");
+
+    let expected_sub0_tga = r"\image\passby\029\texture\npc_tex029a.tga";
+    let expected_sub1_tga = r"\image\passby\029\texture\npc_tex029aw.tga";
+    let expected_sub0_hash = hash_gbk_path(expected_sub0_tga);
+    let expected_sub1_hash = hash_gbk_path(expected_sub1_tga);
+    assert_ne!(expected_sub0_hash, expected_sub1_hash);
+
+    match &npc_item.item {
+        SceneItem::Mesh(mesh_item) => {
+            assert_eq!(mesh_item.texture_hash, Some(expected_sub0_hash));
+            assert_eq!(
+                mesh_item.subset_texture_hashes,
+                vec![Some(expected_sub0_hash), Some(expected_sub1_hash)]
+            );
+        }
+        other => panic!("expected SceneItem::Mesh, got {other:?}"),
+    }
+
+    assert_eq!(
+        sim.resolved_texture_path(expected_sub0_hash),
+        Some(expected_sub0_tga)
+    );
+    assert_eq!(
+        sim.resolved_texture_source(expected_sub0_hash),
+        Some((expected_sub0_tga, None))
+    );
+    assert_eq!(
+        sim.resolved_texture_path(expected_sub1_hash),
+        Some(expected_sub1_tga)
+    );
+    assert_eq!(
+        sim.resolved_texture_source(expected_sub1_hash),
+        Some((expected_sub1_tga, None))
+    );
 }

@@ -23,6 +23,7 @@ use jx2_vfs::VirtualFileSystem;
 
 use crate::entity::{EntityEquipment, WorldEntity};
 use crate::error::{PlayerPartKind, PlayerVisualError, WorldError};
+use crate::visual_resources::{resolve_subset_texture_entries, ResolvedTextureSource};
 use crate::visual_validation::{
     matrix_nonfinite_reason, mesh_nonfinite_reason, pose_nonfinite_reason, socket_nonfinite_reason,
 };
@@ -221,8 +222,8 @@ pub struct PlayerVisualModel {
     pub equipment_note: PlayerEquipmentNote,
     /// Mount composition and the rider anchor actually in effect.
     pub mount: PlayerMountComposition,
-    /// Resolved `(hash_gbk_path, virtual_path)` diffuse TGA entries across all loaded parts.
-    pub resolved_textures: Vec<(u32, String)>,
+    /// Resolved `(cache_hash, source)` per-subset texture entries across all loaded parts.
+    pub resolved_textures: Vec<(u32, ResolvedTextureSource)>,
 }
 
 /// Builds a player paperdoll on the CPU from real VFS assets.
@@ -306,7 +307,7 @@ pub fn build_player_visual(
     paperdoll.speed_percent = resolved.speed_percent as f32;
 
     if let Some(part) = &resolved.head {
-        let (model, tex) = load_player_part(
+        let (model, part_textures) = load_player_part(
             vfs,
             body_name,
             PlayerPartKind::Head,
@@ -314,13 +315,11 @@ pub fn build_player_visual(
             body_ani.clone(),
             Some(&body_clip),
         )?;
-        if let Some(tex) = tex {
-            resolved_textures.push(tex);
-        }
+        resolved_textures.extend(part_textures);
         paperdoll.head = Some(model);
     }
     if let Some(part) = &resolved.body {
-        let (model, tex) = load_player_part(
+        let (model, part_textures) = load_player_part(
             vfs,
             body_name,
             PlayerPartKind::Body,
@@ -328,13 +327,11 @@ pub fn build_player_visual(
             body_ani.clone(),
             Some(&body_clip),
         )?;
-        if let Some(tex) = tex {
-            resolved_textures.push(tex);
-        }
+        resolved_textures.extend(part_textures);
         paperdoll.body = Some(model);
     }
     if let Some(part) = &resolved.leg {
-        let (model, tex) = load_player_part(
+        let (model, part_textures) = load_player_part(
             vfs,
             body_name,
             PlayerPartKind::Leg,
@@ -342,9 +339,7 @@ pub fn build_player_visual(
             body_ani,
             Some(&body_clip),
         )?;
-        if let Some(tex) = tex {
-            resolved_textures.push(tex);
-        }
+        resolved_textures.extend(part_textures);
         paperdoll.leg = Some(model);
     }
     if let Some(part) = &resolved.mount {
@@ -358,7 +353,7 @@ pub fn build_player_visual(
         let mount_ani = load_animation(vfs, body_name, PlayerPartKind::Mount, mount_path)?;
         require_usable_clip(body_name, PlayerPartKind::Mount, &mount_ani, &mount_clip)?;
         let mount_ani = Some(mount_ani);
-        let (mount_model, tex) = load_player_part(
+        let (mount_model, part_textures) = load_player_part(
             vfs,
             body_name,
             PlayerPartKind::Mount,
@@ -366,9 +361,7 @@ pub fn build_player_visual(
             mount_ani,
             Some(&mount_clip),
         )?;
-        if let Some(tex) = tex {
-            resolved_textures.push(tex);
-        }
+        resolved_textures.extend(part_textures);
         let rider_socket = mount_rider_socket(&mount_model.mesh);
         mount_composition = PlayerMountComposition {
             mount_mesh_path: part.mesh_path.clone(),
@@ -389,15 +382,13 @@ pub fn build_player_visual(
         paperdoll.mount = Some(mount_model);
     }
     if let Some(part) = &resolved.left_weapon {
-        let (model, tex) =
+        let (model, part_textures) =
             load_player_part(vfs, body_name, PlayerPartKind::LeftWeapon, part, None, None)?;
-        if let Some(tex) = tex {
-            resolved_textures.push(tex);
-        }
+        resolved_textures.extend(part_textures);
         paperdoll.left_weapon = Some(model);
     }
     if let Some(part) = &resolved.right_weapon {
-        let (model, tex) = load_player_part(
+        let (model, part_textures) = load_player_part(
             vfs,
             body_name,
             PlayerPartKind::RightWeapon,
@@ -405,9 +396,7 @@ pub fn build_player_visual(
             None,
             None,
         )?;
-        if let Some(tex) = tex {
-            resolved_textures.push(tex);
-        }
+        resolved_textures.extend(part_textures);
         paperdoll.right_weapon = Some(model);
     }
 
@@ -608,7 +597,7 @@ fn load_player_part(
     mesh_ref: &PartMeshRef,
     anim_set: Option<Arc<AnimationSetFile>>,
     clip: Option<&str>,
-) -> Result<(Model3D, Option<(u32, String)>), WorldError> {
+) -> Result<(Model3D, Vec<(u32, ResolvedTextureSource)>), WorldError> {
     let mesh_bytes = read_vfs_gbk(vfs, &mesh_ref.mesh_path)
         .map_err(|e| missing(body_type, part, &mesh_ref.mesh_path, e))?;
     let mesh = Arc::new(
@@ -641,13 +630,12 @@ fn load_player_part(
             .map_err(|e| corrupt(body_type, part, &mesh_ref.mtl_path, e))?,
     );
 
-    let resolved_tex = crate::visual_resources::resolve_diffuse_texture_from_mtl(
-        vfs,
-        &mesh_ref.mtl_path,
-        &material,
-    );
-    let mut model = Model3D::new(mesh, Some(material), anim_set);
-    model.texture_hash = resolved_tex.as_ref().map(|(h, _)| *h);
+    let (subset_texture_hashes, resolved_textures) =
+        resolve_subset_texture_entries(vfs, &mesh_ref.mtl_path, &material);
+    let texture_hash = subset_texture_hashes.iter().copied().flatten().next();
+    let mut model = Model3D::new(mesh, Some(material), anim_set)
+        .with_texture_hash(texture_hash)
+        .with_subset_texture_hashes(subset_texture_hashes);
     if let Some(clip) = clip {
         model.set_clip(clip);
         // Timing is enforced by `require_usable_clip` before any part is built:
@@ -664,7 +652,7 @@ fn load_player_part(
             .into());
         }
     }
-    Ok((model, resolved_tex))
+    Ok((model, resolved_textures))
 }
 
 fn missing(

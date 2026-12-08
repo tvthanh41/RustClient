@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 66 | 45 | 0 | 21 |
+| 66 | 46 | 0 | 20 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -53,7 +53,7 @@
 | [TASK-22-24-02](Task-22-24-02.md) | `CRITICAL` | Animate unmapped child bones (`FL_Bone*`) through their animated parent chain in `Model3D::evaluate_pose` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-22-01](Task-22-22-01.md) |
 | [TASK-22-24-03](Task-22-24-03.md) | `CRITICAL` | Draw each material subset with its own texture and blend mode in `jx2-render` (`SceneMeshItem`, `EntityRenderPipeline`) | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-24-01](Task-22-24-01.md), [TASK-22-24-02](Task-22-24-02.md) |
 | [TASK-22-24-04](Task-22-24-04.md) | `CRITICAL` | Render all subsets and opacity in `RolePreviewRenderer`, preview yaw `0.0`, and `.mtl` warning logs | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-24-03](Task-22-24-03.md) |
-| [TASK-22-24-05](Task-22-24-05.md) | `CRITICAL` | Upload every NPC/player subset texture and opacity mask in the live world (`visual_resources`, `player_visual`, `world_renderer`) | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-24-03](Task-22-24-03.md) |
+| [TASK-22-24-05](Task-22-24-05.md) | `CRITICAL` | Upload every NPC/player subset texture and opacity mask in the live world (`visual_resources`, `player_visual`, `world_renderer`) | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-24-03](Task-22-24-03.md) |
 | [TASK-22-25-01](Task-22-25-01.md) | `HIGH` | Parse `item_attribute.txt` Column 20 Vietnamese templates into `ResolvedItemAttributes::formatted_affixes` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-22-01](Task-22-22-01.md) |
 | [TASK-22-25-02](Task-22-25-02.md) | `HIGH` | Expose armor `defense()` and flavor `description()` on `ItemTemplate` with column guards (`U-22-25-2`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-25-01](Task-22-25-01.md) |
 | [TASK-22-25B](Task-22-25B.md) | `HIGH` | Render localized Vietnamese equipment tooltips in `jx2-ui` (`Độ bền`, base stats, requirements, rich-text affixes, flavor, `vàng/bạc/đồng`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-25-01](Task-22-25-01.md), [TASK-22-25-02](Task-22-25-02.md) |
