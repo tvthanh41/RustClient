@@ -13,6 +13,15 @@ pub(crate) const F5_INFO_HASH: u32 = 0x4A58_3524;
 pub const LEGACY_F5_FRAME_HASH: u32 = 0xc6f2_4499;
 pub(crate) const LEGACY_F5_NO_ROUTE_HASH: u32 = 0xdb79_3830;
 pub const LEGACY_QUICKBAR_HASH: u32 = 0xf6ac_8088;
+pub const LEGACY_SKILL_BAR_HASH: u32 = 0xbf32_c1af;
+
+const SKILL_BAR_CHILD_SECTIONS: [&str; 5] = [
+    "ImediaRightSkill",
+    "RightUseLevelNum",
+    "ImediaLeftSkill",
+    "LeftUseLevelNum",
+    "txtCurBooks",
+];
 
 pub(crate) const SCRIPT_F5_CLOSE: &str = "SkillF5Close()";
 pub(crate) const SCRIPT_QB_PREV_PAGE: &str = "QuickBarPrevPage()";
@@ -156,6 +165,34 @@ pub(crate) fn prepare_legacy_quickbar_layout(layout: &LayoutDoc) -> LayoutDoc {
         doc.root = Some(main_idx);
     }
     doc
+}
+
+// See docs/evidence/minimap-radar-and-world-hud-assembly.md Addendum §4.
+pub fn prepare_legacy_skill_bar_layout(doc: &mut LayoutDoc) {
+    doc.hash = LEGACY_SKILL_BAR_HASH;
+    let Some(wnd_main_idx) = find_section_ci(doc, "wndMain").or(doc.root) else {
+        return;
+    };
+    let wnd_main_name = Arc::clone(&doc.sections[wnd_main_idx].name);
+    for (idx, sec) in doc.sections.iter_mut().enumerate() {
+        if idx == wnd_main_idx || sec.parent_index.is_some() {
+            continue;
+        }
+        if SKILL_BAR_CHILD_SECTIONS
+            .iter()
+            .any(|name| sec.name.eq_ignore_ascii_case(name))
+        {
+            sec.parent = Some(Arc::clone(&wnd_main_name));
+            sec.parent_index = Some(wnd_main_idx);
+            sec.implicit_parent = false;
+            sec.explicit
+                .insert("._Parent", RawValue::text(wnd_main_name.as_ref()));
+            if let Some(resolved) = sec.resolved.as_mut() {
+                resolved.insert("._Parent", RawValue::text(wnd_main_name.as_ref()));
+            }
+        }
+    }
+    doc.root = Some(wnd_main_idx);
 }
 
 fn set_widget_class_and_script(
@@ -341,6 +378,23 @@ pub(crate) fn bind_legacy_quickbar_widgets(
     }
 
     strip_missing_sprites(screen, sprite_exists);
+}
+
+// See docs/evidence/minimap-radar-and-world-hud-assembly.md Addendum §4.
+pub fn bind_legacy_skill_bar_widgets(screen: &mut OpenScreen) {
+    if screen.hash != LEGACY_SKILL_BAR_HASH {
+        return;
+    }
+    hide_widget_by_name(screen, "txtCurBooks");
+    for name in ["LeftUseLevelNum", "RightUseLevelNum"] {
+        if let Some(id) = screen.tree.find(name) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.class = WndClass::WndText;
+                w.flags.remove(WidgetFlags::DUMMY);
+                w.props.insert("$Text", RawValue::text(""));
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1242,6 +1296,105 @@ pub(crate) fn draw_legacy_quickbar_overlay(
                 }
             }
         }
+    }
+}
+
+pub fn draw_legacy_skill_bar_overlay(
+    screen: &OpenScreen,
+    session: &GameSession,
+    part: &mut DrawList,
+) {
+    if screen.hash != LEGACY_SKILL_BAR_HASH {
+        return;
+    }
+    let Some(root) = screen.tree.widget(screen.root) else {
+        return;
+    };
+    if root.flags.contains(WidgetFlags::HIDDEN) {
+        return;
+    }
+    let Some((skill_id, level)) = session.selected_skill else {
+        return;
+    };
+
+    let icon_key = session
+        .sim
+        .world
+        .skills
+        .icon_path_bytes(skill_id)
+        .filter(|path| !path.is_empty())
+        .map(|path| SpriteKey::from_path_bytes(path, 0))
+        .unwrap_or(SpriteKey::SOLID);
+
+    for slot_name in ["ImediaRightSkill", "ImediaLeftSkill"] {
+        let Some(wid) = screen.tree.find(slot_name) else {
+            continue;
+        };
+        let Some(widget) = screen.tree.widget(wid) else {
+            continue;
+        };
+        if widget.flags.contains(WidgetFlags::HIDDEN)
+            || widget.absolute.is_empty()
+            || widget.clip.is_empty()
+        {
+            continue;
+        }
+        if icon_key == SpriteKey::SOLID {
+            append_solid_box(
+                part,
+                wid,
+                widget.absolute,
+                [48, 58, 76, 210],
+                [120, 130, 150, 255],
+                widget.clip,
+            );
+        } else {
+            part.items.push(DrawItem::Quad(UiQuad {
+                widget: wid,
+                key: icon_key,
+                dst: widget.absolute,
+                tint: [255, 255, 255, 255],
+                scissor: widget.clip,
+                stretch: true,
+                src: None,
+            }));
+            part.stats.quads += 1;
+        }
+    }
+
+    let level_text: Arc<str> = Arc::from(format!("{level}"));
+    for level_name in ["RightUseLevelNum", "LeftUseLevelNum"] {
+        let Some(wid) = screen.tree.find(level_name) else {
+            continue;
+        };
+        let Some(widget) = screen.tree.widget(wid) else {
+            continue;
+        };
+        if widget.flags.contains(WidgetFlags::HIDDEN)
+            || widget.absolute.is_empty()
+            || widget.clip.is_empty()
+        {
+            continue;
+        }
+        let font = widget.props.get_i32("Font").unwrap_or(12).clamp(1, 64) as u16;
+        let color = widget.props.get_color("Color").unwrap_or([255, 255, 255]);
+        let border = widget.props.get_color("BorderColor").or(Some([0, 0, 0]));
+        let h_align = widget.props.get_i32("HAlign").unwrap_or(1).clamp(0, 2) as u8;
+        let v_align = widget.props.get_i32("VAlign").unwrap_or(1).clamp(0, 2) as u8;
+        part.items.push(DrawItem::Text(UiTextCmd {
+            widget: wid,
+            text: Arc::clone(&level_text),
+            font,
+            color,
+            border,
+            rect: widget.absolute,
+            h_align,
+            v_align,
+            multiline: false,
+            row_space: 0,
+            scissor: widget.clip,
+        }));
+        part.stats.texts += 1;
     }
 }
 

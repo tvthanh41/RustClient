@@ -139,7 +139,10 @@ pub use shop::{
     LEGACY_SHOP_BUY_MODAL_HASH, LEGACY_SHOP_PANEL_HASH, LEGACY_SHOP_REPAIR_MODAL_HASH,
     LEGACY_SHOP_SELL_MODAL_HASH,
 };
-pub use skill_screen::{LEGACY_F5_FRAME_HASH, LEGACY_QUICKBAR_HASH};
+pub use skill_screen::{
+    bind_legacy_skill_bar_widgets, draw_legacy_skill_bar_overlay, prepare_legacy_skill_bar_layout,
+    LEGACY_F5_FRAME_HASH, LEGACY_QUICKBAR_HASH, LEGACY_SKILL_BAR_HASH,
+};
 pub use stall::{
     LEGACY_STALL_BUY_CONFIRM_HASH, LEGACY_STALL_BUY_PANEL_HASH, LEGACY_STALL_MANAGE_PANEL_HASH,
     LEGACY_STALL_PRICE_MODAL_HASH,
@@ -409,6 +412,7 @@ fn is_persistent_world_hud(hash: u32) -> bool {
         || matches!(
             hash,
             skill_screen::LEGACY_QUICKBAR_HASH
+                | skill_screen::LEGACY_SKILL_BAR_HASH
                 | crate::minimap::LEGACY_MINIMAP_HASH
                 | party::LEGACY_PARTY_HUD_HASH
                 | role_status_hud::LEGACY_ROLE_STATUS_HASH
@@ -528,6 +532,11 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
     if let Some(qb) = load_optional_layout(archives, skill_screen::LEGACY_QUICKBAR_HASH) {
         docs.push(skill_screen::prepare_legacy_quickbar_layout(&qb));
     }
+    if let Some(mut skill_bar) = load_optional_layout(archives, skill_screen::LEGACY_SKILL_BAR_HASH)
+    {
+        skill_screen::prepare_legacy_skill_bar_layout(&mut skill_bar);
+        docs.push(skill_bar);
+    }
     if let Some(minimap) = load_optional_layout(archives, crate::minimap::LEGACY_MINIMAP_HASH) {
         docs.push(crate::minimap::prepare_legacy_minimap_layout(&minimap));
     }
@@ -634,6 +643,7 @@ fn bind_legacy_world_screen(
     skill_screen::bind_legacy_quickbar_widgets(screen, |hash| {
         sprite_exists_in_pak(pak_source, hash)
     });
+    skill_screen::bind_legacy_skill_bar_widgets(screen);
     crate::minimap::bind_legacy_minimap_widgets(screen, |hash| {
         sprite_exists_in_pak(pak_source, hash)
     });
@@ -714,6 +724,7 @@ fn ensure_quickbar_open(
     pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
 ) {
     ensure_persistent_hud_open(shell, pak_source, skill_screen::LEGACY_QUICKBAR_HASH);
+    ensure_persistent_hud_open(shell, pak_source, skill_screen::LEGACY_SKILL_BAR_HASH);
     ensure_persistent_hud_open(shell, pak_source, crate::minimap::LEGACY_MINIMAP_HASH);
     ensure_persistent_hud_open(shell, pak_source, party::LEGACY_PARTY_HUD_HASH);
     ensure_persistent_hud_open(shell, pak_source, role_status_hud::LEGACY_ROLE_STATUS_HASH);
@@ -1223,6 +1234,7 @@ fn bind_legacy_screen_widgets(screen: &mut OpenScreen) {
     bind_legacy_system_menu_widgets(screen);
     bind_legacy_options_widgets(screen);
     role_status_hud::bind_legacy_role_status_widgets(screen);
+    skill_screen::bind_legacy_skill_bar_widgets(screen);
 }
 
 fn has_legacy_connect_info(shell: &DawnUiShell) -> bool {
@@ -9273,6 +9285,8 @@ impl ScreenHost {
                             &world.session,
                             world.skill_ui.quickbar_page,
                         );
+                    } else if screen.hash == skill_screen::LEGACY_SKILL_BAR_HASH {
+                        skill_screen::draw_legacy_skill_bar_overlay(screen, &world.session, part);
                     } else if screen.hash == skill_screen::F5_INFO_HASH {
                         if let Some((owner_dw_id, skill_id)) = world.skill_ui.info_target {
                             if skill_screen::local_player_dw_id(&world.session) == Some(owner_dw_id)
