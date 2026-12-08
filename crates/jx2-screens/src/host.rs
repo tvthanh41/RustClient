@@ -2677,6 +2677,20 @@ impl ScreenHost {
                         ..ShellResult::default()
                     });
                 }
+                KeyCode::Escape => {
+                    if *is_repeat {
+                        return Some(ShellResult {
+                            consumed: true,
+                            ..ShellResult::default()
+                        });
+                    }
+                    self.exit_requested = true;
+                    return Some(ShellResult {
+                        consumed: true,
+                        redraw: true,
+                        ..ShellResult::default()
+                    });
+                }
                 _ => return None,
             }
         }

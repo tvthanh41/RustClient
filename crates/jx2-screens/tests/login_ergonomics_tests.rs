@@ -874,3 +874,30 @@ fn legacy_pre_game_key_repeat_is_swallowed_on_sel_server_login_and_connect_info(
         assert!(has_screen(&host, LEGACY_CONNECT_INFO_HASH));
     }
 }
+
+#[test]
+fn sel_server_escape_requests_exit_and_ignores_repeat() {
+    let Some(data_dir) = legacy_data_dir() else {
+        return;
+    };
+    let fonts = startup_fonts().expect("startup_fonts");
+    let metrics = FontMetrics::new(&fonts);
+    let source = open_legacy_sprite_source(&data_dir)
+        .expect("open_legacy_sprite_source")
+        .expect("legacy sprite source");
+    let mut host = ScreenHost::with_login_and_paks((800, 600), sample_realms(), None, source)
+        .expect("with_login_and_paks");
+    let mut now_ms = 100u32;
+
+    assert!(has_screen(&host, LEGACY_REALM_SELECT_HASH));
+    assert!(!host.exit_requested());
+
+    let repeat_esc = press_key_repeat(&mut host, WinitKeyCode::Escape, None, &mut now_ms, &metrics);
+    assert!(repeat_esc.consumed);
+    assert!(!host.exit_requested());
+
+    let fresh_esc = press_key(&mut host, WinitKeyCode::Escape, None, &mut now_ms, &metrics);
+    assert!(fresh_esc.consumed);
+    assert!(fresh_esc.redraw);
+    assert!(host.exit_requested());
+}
