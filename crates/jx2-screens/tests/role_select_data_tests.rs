@@ -19,6 +19,7 @@ use jx2_screens::connect_info::{InfoStringTable, LEGACY_CONNECT_INFO_HASH};
 use jx2_screens::host::{open_legacy_sprite_source, startup_fonts, ScreenHost};
 use jx2_screens::login::{LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH};
 use jx2_screens::role_select::{format_role_timestamp, RoleSelectScreen, LEGACY_ROLE_SELECT_HASH};
+use jx2_text::{AdvanceMode, AsfMeasurer, LayoutOptions, RichText, TextContext};
 use jx2_ui::render::FontMetrics;
 use jx2_ui::tree::WidgetFlags;
 use jx2_ui::widgets::MemoryClipboard;
@@ -863,7 +864,10 @@ fn host_type_ascii(host: &mut ScreenHost, text: &str, now_ms: &mut u32, metrics:
     }
 }
 
-fn spawn_frozen_role_bishop(rt: &Runtime) -> (SocketAddr, mpsc::Receiver<Vec<u8>>) {
+fn spawn_role_list_bishop(
+    rt: &Runtime,
+    roles_body: Vec<u8>,
+) -> (SocketAddr, mpsc::Receiver<Vec<u8>>) {
     let (enter_tx, enter_rx) = mpsc::channel::<Vec<u8>>();
     let listener = rt
         .block_on(TcpListener::bind("127.0.0.1:0"))
@@ -891,21 +895,6 @@ fn spawn_frozen_role_bishop(rt: &Runtime) -> (SocketAddr, mpsc::Receiver<Vec<u8>
             .write_all(&encode_frame(FramerMode::Standard4, None, &verify).unwrap())
             .await;
 
-        let roles_body = encode_role_list(&[RoleFixture {
-            name: "FrozenHero",
-            body_type: 0,
-            level: 60,
-            route: 14,
-            flags: BISHOP_ROLE_FLAG_FROZEN,
-            head_res: 0,
-            body_res: 0,
-            leg_res: 0,
-            coat_head: 0,
-            coat_body: 0,
-            coat_leg: 0,
-            weapon_res: 0,
-            last_login_time: 0,
-        }]);
         let _ = stream
             .write_all(&encode_frame(FramerMode::Standard4, None, &roles_body).unwrap())
             .await;
@@ -918,6 +907,25 @@ fn spawn_frozen_role_bishop(rt: &Runtime) -> (SocketAddr, mpsc::Receiver<Vec<u8>
         }
     });
     (addr, enter_rx)
+}
+
+fn spawn_frozen_role_bishop(rt: &Runtime) -> (SocketAddr, mpsc::Receiver<Vec<u8>>) {
+    let roles_body = encode_role_list(&[RoleFixture {
+        name: "FrozenHero",
+        body_type: 0,
+        level: 60,
+        route: 14,
+        flags: BISHOP_ROLE_FLAG_FROZEN,
+        head_res: 0,
+        body_res: 0,
+        leg_res: 0,
+        coat_head: 0,
+        coat_body: 0,
+        coat_leg: 0,
+        weapon_res: 0,
+        last_login_time: 0,
+    }]);
+    spawn_role_list_bishop(rt, roles_body)
 }
 
 #[test]
@@ -1039,6 +1047,186 @@ fn frozen_role_enter_opens_connect_info_41_and_sends_zero_c2s_0x23() {
     assert!(!host_has_screen(&host, LEGACY_CONNECT_INFO_HASH));
     assert!(host_has_screen(&host, LEGACY_ROLE_SELECT_HASH));
     assert!(!host_is_root_hidden(&host, LEGACY_ROLE_SELECT_HASH));
+
+    host.disconnect_active_sessions();
+}
+
+#[test]
+fn level_text_is_two_lines_above_login_time() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("skipping: legacy client data dir not found at {REAL_CLIENT_DIR}");
+        return;
+    };
+    let source = open_legacy_sprite_source(&data_dir)
+        .expect("open_legacy_sprite_source")
+        .expect("legacy PAKs present");
+    let fonts = startup_fonts().expect("startup_fonts");
+    let metrics = FontMetrics::new(&fonts);
+
+    let rt = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    assert_eq!(route_name(17), "Dương Gia Thương");
+    let roles_body = encode_role_list(&[
+        RoleFixture {
+            name: "SlotZero",
+            body_type: 0,
+            level: 50,
+            route: 14,
+            flags: 0,
+            head_res: 0,
+            body_res: 0,
+            leg_res: 0,
+            coat_head: 0,
+            coat_body: 0,
+            coat_leg: 0,
+            weapon_res: 0,
+            last_login_time: 1_709_164_800,
+        },
+        RoleFixture {
+            name: "SlotOne",
+            body_type: 0,
+            level: 90,
+            route: 17,
+            flags: 0,
+            head_res: 0,
+            body_res: 0,
+            leg_res: 0,
+            coat_head: 0,
+            coat_body: 0,
+            coat_leg: 0,
+            weapon_res: 0,
+            last_login_time: 1_709_164_800,
+        },
+    ]);
+    let (bishop_addr, _enter_rx) = spawn_role_list_bishop(&rt, roles_body);
+    let realms = vec![RealmEntry {
+        id: "r1".to_string(),
+        name: "TestRealm 1".to_string(),
+        addr: bishop_addr,
+    }];
+
+    let mut host = ScreenHost::with_login_and_paks((800, 600), realms, None, source)
+        .expect("with_login_and_paks");
+    let mut now_ms = 100u32;
+
+    host_click_widget(
+        &mut host,
+        LEGACY_REALM_SELECT_HASH,
+        "Login",
+        &mut now_ms,
+        &metrics,
+    );
+    host_click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Account",
+        &mut now_ms,
+        &metrics,
+    );
+    host_type_ascii(&mut host, "tester", &mut now_ms, &metrics);
+    host_click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Password",
+        &mut now_ms,
+        &metrics,
+    );
+    host_type_ascii(&mut host, "pass123", &mut now_ms, &metrics);
+    host_click_widget(&mut host, LEGACY_LOGIN_HASH, "Login", &mut now_ms, &metrics);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !host_has_screen(&host, LEGACY_ROLE_SELECT_HASH) {
+        now_ms = now_ms.saturating_add(16);
+        host.tick(now_ms);
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for KUiSelPlayer"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let screen = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_ROLE_SELECT_HASH)
+        .expect("KUiSelPlayer screen open");
+    for slot in 0..3 {
+        let level_id = screen
+            .tree
+            .find(&format!("Level{slot}"))
+            .expect("Level widget");
+        let login_id = screen
+            .tree
+            .find(&format!("LoginOrDeleteTime{slot}"))
+            .expect("LoginOrDeleteTime widget");
+        let level = screen.tree.widget(level_id).expect("Level node");
+        let login = screen.tree.widget(login_id).expect("Login node");
+        assert_eq!(
+            level.props.get_bool("MultiLine"),
+            Some(false),
+            "Level{slot} must disable soft word-wrap"
+        );
+        assert!(
+            level.absolute.y + level.absolute.height <= login.absolute.y,
+            "Level{slot} bottom ({}) must not extend below LoginOrDeleteTime{slot}.y ({})",
+            level.absolute.y + level.absolute.height,
+            login.absolute.y
+        );
+    }
+
+    let level1_id = screen.tree.find("Level1").expect("Level1");
+    let level1 = screen.tree.widget(level1_id).expect("Level1 node");
+    let level1_text = level1
+        .props
+        .get_text("$Text")
+        .unwrap_or_default()
+        .into_owned();
+    assert_eq!(level1_text, "Dương Gia Thương\ncấp 90");
+
+    let draw_list = host.draw_list(now_ms, &metrics);
+    let level1_cmd = draw_list
+        .texts()
+        .find(|cmd| cmd.widget == level1_id)
+        .expect("Level1 draw command");
+    assert!(
+        !level1_cmd.multiline,
+        "Level1 draw command must have MultiLine=0"
+    );
+
+    let rich = RichText::parse(&level1_text, &TextContext::default());
+    let font = AsfMeasurer::new(
+        fonts.by_height(level1_cmd.font).expect("Level1 font"),
+        AdvanceMode::InkFit,
+    );
+    let laid_out = jx2_text::layout(
+        &rich,
+        &font,
+        &LayoutOptions {
+            max_width: Some(level1.absolute.width as f32),
+            word_wrap: level1_cmd.multiline,
+            ..LayoutOptions::default()
+        },
+    );
+    assert_eq!(laid_out.lines.len(), 2);
+
+    let wrapped = jx2_text::layout(
+        &rich,
+        &font,
+        &LayoutOptions {
+            max_width: Some(level1.absolute.width as f32),
+            word_wrap: true,
+            ..LayoutOptions::default()
+        },
+    );
+    assert!(
+        wrapped.lines.len() >= 3,
+        "regression guard: soft-wrapping at width {} must overflow into 3+ lines",
+        level1.absolute.width
+    );
 
     host.disconnect_active_sessions();
 }

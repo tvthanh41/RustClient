@@ -854,6 +854,21 @@ pub(crate) fn bind_legacy_role_select_widgets(screen: &mut OpenScreen) {
             bind_legacy_widget(screen, &name, WndClass::WndText, None);
             hide_legacy_widget(screen, &name);
         }
+        // Keep Level0..2 to two lines above LoginOrDeleteTime; see docs/evidence/role-select-wire-and-3d-preview.md.
+        let level_name = format!("Level{slot}");
+        let login_name = format!("LoginOrDeleteTime{slot}");
+        if let (Some(level_id), Some(login_id)) =
+            (screen.tree.find(&level_name), screen.tree.find(&login_name))
+        {
+            let login_y = screen.tree.widget(login_id).map(|w| w.local.y);
+            if let Some(w) = screen.tree.widget_mut(level_id) {
+                w.props.insert("MultiLine", RawValue::text("0"));
+                if let Some(login_y) = login_y {
+                    let room = (login_y - w.local.y).max(1);
+                    w.local.height = w.local.height.min(room);
+                }
+            }
+        }
         hide_legacy_widget(screen, &format!("RoleTransfer{slot}"));
     }
     for name in [
@@ -908,6 +923,7 @@ pub(crate) fn bind_legacy_role_select_widgets(screen: &mut OpenScreen) {
     for hidden_name in ["ImgHover", "ImgSelected", "PicFrame", "SelDeleteRoleTip"] {
         hide_legacy_widget(screen, hidden_name);
     }
+    screen.tree.reflow();
 }
 
 pub(crate) fn bind_legacy_create_role_widgets(screen: &mut OpenScreen) {
