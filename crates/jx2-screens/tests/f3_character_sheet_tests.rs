@@ -1,12 +1,16 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use jx2_app::input::InputEvent;
+use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::{GameSession, LocalPlayerIdentity};
-use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
-use jx2_protocol::{ProtocolDispatcher, ServerPacket};
+use jx2_protocol::npc::S2cNpcTagValueSync;
+use jx2_protocol::player::{
+    AntiAddictionState, C2sPlayerAddProperty, RoleSex, S2cPlayerNormalSync,
+};
+use jx2_protocol::{ClientPacket, ProtocolDispatcher, ServerPacket};
 use jx2_screens::host::{world_item_layouts, ScreenHost};
+use jx2_ui::render::UiTextCmd;
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{
     compose_legacy_f3_layout, load_layout_from_pak, DawnUiShell, LayoutLoader,
@@ -284,5 +288,350 @@ fn legacy_f3_renders_identity_exp_five_elements_and_zero_em_dash() {
             .texts()
             .all(|cmd| !cmd.text.contains('\u{2014}')),
         "bound female F3 DrawList must contain zero \\u{{2014}} characters"
+    );
+}
+
+fn damage_tag_sync_packet(npc_id: u32, outer: (i32, i32), inner: (i32, i32)) -> ServerPacket {
+    let split = |v: i32| -> (u16, u16) {
+        let bits = v as u32;
+        ((bits >> 16) as u16, (bits & 0xffff) as u16)
+    };
+    let (omax_hi, omax_lo) = split(outer.1);
+    let (omin_hi, omin_lo) = split(outer.0);
+    let (imax_hi, imax_lo) = split(inner.1);
+    let (imin_hi, imin_lo) = split(inner.0);
+    ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+        npc_id,
+        pairs: vec![
+            (0x24, omax_hi),
+            (0x25, omax_lo),
+            (0x26, omin_hi),
+            (0x27, omin_lo),
+            (0x28, imax_hi),
+            (0x29, imax_lo),
+            (0x2a, imin_hi),
+            (0x2b, imin_lo),
+        ],
+    })
+}
+
+fn legacy_f3_text_attrs_rows(host: &ScreenHost, metrics: &FixedMetrics) -> Vec<Vec<UiTextCmd>> {
+    let screen = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+        .expect("legacy F3 screen must be open");
+    let wid = screen
+        .tree
+        .find("TextAttrs")
+        .expect("legacy F3 must contain TextAttrs");
+    let draw = host.draw_list(100, metrics);
+    let mut rows: Vec<Vec<UiTextCmd>> = Vec::new();
+    for cmd in draw.texts().filter(|cmd| cmd.widget == wid).cloned() {
+        if let Some(last) = rows.last_mut() {
+            if last[0].rect.y == cmd.rect.y {
+                last.push(cmd);
+                continue;
+            }
+        }
+        rows.push(vec![cmd]);
+    }
+    rows
+}
+
+fn click_point(host: &mut ScreenHost, x: i32, y: i32, now_ms: u32, metrics: &FixedMetrics) {
+    let logical = (x as f32, y as f32);
+    let down = host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Left,
+            logical,
+        },
+        now_ms,
+        metrics,
+    );
+    assert!(down.consumed, "click at ({x}, {y}) must be consumed");
+    let _ = host.handle_input(
+        &InputEvent::MouseUp {
+            button: MouseButton::Left,
+            logical,
+        },
+        now_ms + 1,
+        metrics,
+    );
+}
+
+#[test]
+fn legacy_f3_renders_25_vietnamese_text_attrs_rows_with_exact_geometry_and_colors() {
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut host = real_vfs_and_legacy_f3_host();
+    open_legacy_f3(&mut host, &metrics);
+
+    // Distinct wire stats [Str=11, Vit=22, Dex=33, Eng=44, Ins=55] and distinct HP/MP/damage.
+    let mut sync = match player_sync_packet("ThanhLong", u8::from(RoleSex::Male), 60, 12_345) {
+        ServerPacket::PlayerNormalSync(p) => p,
+        _ => unreachable!(),
+    };
+    sync.stat_15 = 11; // Str (wire 0)
+    sync.stat_17 = 22; // Vit (wire 1)
+    sync.stat_19 = 33; // Dex (wire 2)
+    sync.stat_1b = 44; // Eng (wire 3)
+    sync.stat_1d = 55; // Ins (wire 4)
+    sync.life = 820;
+    sync.field_1f = 1200; // max_life
+    sync.mana = 310;
+    sync.field_27 = 640; // max_mana
+    feed_s2c(&mut host, &ServerPacket::PlayerNormalSync(sync));
+    feed_s2c(
+        &mut host,
+        &damage_tag_sync_packet(LOCAL_PLAYER_ID, (110, 185), (220, 340)),
+    );
+    feed_s2c(
+        &mut host,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![(0x1a, 7)],
+        }),
+    );
+
+    let rows = legacy_f3_text_attrs_rows(&host, &metrics);
+    assert_eq!(
+        rows.len(),
+        25,
+        "legacy F3 [TextAttrs] must emit all 25 rows"
+    );
+
+    let ys: Vec<i32> = rows.iter().map(|r| r[0].rect.y).collect();
+    for i in 1..19 {
+        assert_eq!(ys[i] - ys[i - 1], 16, "row {i} must step by _YOffset=16");
+    }
+    assert_eq!(
+        ys[19] - ys[18],
+        16 + 5,
+        "row 19 must apply _YOffset + _YOffset_Add1 (16 + 5)"
+    );
+    for i in 20..24 {
+        assert_eq!(ys[i] - ys[i - 1], 16, "row {i} must step by _YOffset=16");
+    }
+    assert_eq!(
+        ys[24] - ys[23],
+        16 + 12,
+        "row 24 must apply cumulative _YOffset + _YOffset_Add2 (16 + 12)"
+    );
+
+    // Every row has prefix (PrefixColor 79,142,101) + value on the same Y.
+    for (idx, row) in rows.iter().enumerate() {
+        assert_eq!(
+            row.len(),
+            2,
+            "row {idx} must emit prefix + value text commands, got {row:?}"
+        );
+        assert_eq!(
+            row[0].color,
+            [79, 142, 101],
+            "row {idx} prefix must use PrefixColor"
+        );
+        assert!(
+            row[1].rect.x > row[0].rect.x,
+            "row {idx} value must follow prefix with single-space separation"
+        );
+    }
+
+    // Row 0: Sinh lực HP in red [239, 95, 95].
+    assert!(
+        rows[0][0].text.contains("Sinh lực"),
+        "row 0 prefix must decode Vietnamese 'Sinh lực', got {:?}",
+        rows[0][0].text
+    );
+    assert_eq!(rows[0][1].text.as_ref(), "820/1200");
+    assert_eq!(rows[0][1].color, [239, 95, 95]);
+
+    // Row 1: Nội lực MP in blue [68, 151, 232].
+    assert!(
+        rows[1][0].text.contains("Nội lực"),
+        "row 1 prefix must decode Vietnamese 'Nội lực', got {:?}",
+        rows[1][0].text
+    );
+    assert_eq!(rows[1][1].text.as_ref(), "310/640");
+    assert_eq!(rows[1][1].color, [68, 151, 232]);
+
+    // Row 2 (_txt3): Ngoại công = outer damage.
+    assert!(rows[2][0].text.contains("Ngoại công"));
+    assert_eq!(rows[2][1].text.as_ref(), "110-185");
+    assert_eq!(rows[2][1].color, [205, 205, 205]);
+
+    // Row 3 (_txt4): Nội công = inner combat damage (NOT base Energy 44!).
+    assert!(rows[3][0].text.contains("Nội công"));
+    assert_eq!(rows[3][1].text.as_ref(), "220-340");
+    assert_eq!(rows[3][1].color, [205, 205, 205]);
+
+    // Rows 4..=17 (_txt5.._txt18): ASCII "-" placeholder.
+    for (offset, row) in rows[4..=17].iter().enumerate() {
+        assert_eq!(
+            row[1].text.as_ref(),
+            "-",
+            "row {} must render '-' placeholder",
+            offset + 4
+        );
+        assert_eq!(row[1].color, [205, 205, 205]);
+    }
+
+    // Row 18 (_txt19): Tốc độ di chuyển = move_speed.
+    assert!(rows[18][0].text.contains("Tốc độ di chuyển"));
+    let expected_speed = host
+        .world_session()
+        .expect("session")
+        .local_player_identity()
+        .expect("identity")
+        .move_speed;
+    assert_eq!(rows[18][1].text.as_ref(), expected_speed.to_string());
+
+    // Rows 19..=23 (_txt20.._txt24): wire order [0=Str, 2=Dex, 3=Eng, 1=Vit, 4=Ins].
+    assert!(rows[19][0].text.contains("Sức mạnh"));
+    assert_eq!(rows[19][1].text.as_ref(), "11"); // _txt20 Sức mạnh (Str, wire 0)
+    assert!(rows[20][0].text.contains("Thân pháp"));
+    assert_eq!(rows[20][1].text.as_ref(), "33"); // _txt21 Thân pháp (Dex, wire 2)
+    assert!(rows[21][0].text.contains("Nội công"));
+    assert_eq!(rows[21][1].text.as_ref(), "44"); // _txt22 Nội công (Base Energy, wire 3)
+    assert!(rows[22][0].text.contains("Gân cốt"));
+    assert_eq!(rows[22][1].text.as_ref(), "22"); // _txt23 Gân cốt (Vit, wire 1)
+    assert!(rows[23][0].text.contains("Linh hoạt"));
+    assert_eq!(rows[23][1].text.as_ref(), "55"); // _txt24 Linh hoạt (Ins, wire 4)
+
+    // Row 24 (_txt25): Tiềm năng in PotentialPointColor [255, 206, 0] when remain > 0.
+    assert!(rows[24][0].text.contains("Tiềm năng"));
+    assert_eq!(rows[24][1].text.as_ref(), "7");
+    assert_eq!(rows[24][1].color, [255, 206, 0]);
+
+    // No synthetic English labels or invisible em-dashes leak onto legacy F3.
+    let draw = host.draw_list(100, &metrics);
+    for cmd in draw.texts() {
+        assert!(!cmd.text.contains('\u{2014}'));
+        assert!(!cmd.text.starts_with("Outer damage"));
+        assert!(!cmd.text.starts_with("Inner damage"));
+        assert!(!cmd.text.starts_with("Remain:"));
+        assert!(!cmd.text.starts_with("Str:"));
+    }
+
+    // When remain == 0, Tiềm năng uses AttributeTextClr [205, 205, 205].
+    feed_s2c(
+        &mut host,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![(0x1a, 0)],
+        }),
+    );
+    let zero_rows = legacy_f3_text_attrs_rows(&host, &metrics);
+    assert_eq!(zero_rows[24][1].text.as_ref(), "0");
+    assert_eq!(zero_rows[24][1].color, [205, 205, 205]);
+}
+
+#[test]
+fn legacy_f3_stat_row_1_click_modifies_dex_wire_index_2_not_vit() {
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut host = real_vfs_and_legacy_f3_host();
+    open_legacy_f3(&mut host, &metrics);
+
+    let mut sync = match player_sync_packet("ThanhLong", u8::from(RoleSex::Male), 60, 12_345) {
+        ServerPacket::PlayerNormalSync(p) => p,
+        _ => unreachable!(),
+    };
+    sync.stat_15 = 10; // Str (wire 0)
+    sync.stat_17 = 20; // Vit (wire 1)
+    sync.stat_19 = 30; // Dex (wire 2)
+    sync.stat_1b = 40; // Eng (wire 3)
+    sync.stat_1d = 50; // Ins (wire 4)
+    feed_s2c(&mut host, &ServerPacket::PlayerNormalSync(sync));
+    feed_s2c(
+        &mut host,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![(0x1a, 5)],
+        }),
+    );
+    let _ = host
+        .world_session_mut()
+        .expect("session")
+        .drain_outbound_packets();
+
+    let (row1_add_pt, row1_sub_pt, ok_pt) = {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .expect("legacy F3 open");
+        let add_rect = f3
+            .tree
+            .widget(f3.tree.find("AddAttrBtns").expect("AddAttrBtns"))
+            .unwrap()
+            .absolute;
+        let sub_rect = f3
+            .tree
+            .widget(f3.tree.find("DecAttrBtns").expect("DecAttrBtns"))
+            .unwrap()
+            .absolute;
+        let ok_rect = f3
+            .tree
+            .widget(
+                f3.tree
+                    .find("BtnAttribPointModifyOK")
+                    .expect("BtnAttribPointModifyOK"),
+            )
+            .unwrap()
+            .absolute;
+        let y_step = f3
+            .tree
+            .widget(f3.tree.find("TextAttrs").expect("TextAttrs"))
+            .unwrap()
+            .props
+            .get_i32("_YOffset")
+            .unwrap_or(16);
+        let row1_y = add_rect.y + y_step + add_rect.height.max(14) / 2;
+        (
+            (add_rect.x + add_rect.width.max(14) / 2, row1_y),
+            (sub_rect.x + sub_rect.width.max(14) / 2, row1_y),
+            (ok_rect.center().x, ok_rect.center().y),
+        )
+    };
+
+    // Click '+' twice on legacy row 1 (Thân pháp -> wire 2 = Dex), then '-' once -> net +1 Dex.
+    click_point(&mut host, row1_add_pt.0, row1_add_pt.1, 110, &metrics);
+    click_point(&mut host, row1_add_pt.0, row1_add_pt.1, 120, &metrics);
+    click_point(&mut host, row1_sub_pt.0, row1_sub_pt.1, 130, &metrics);
+
+    let draft_rows = legacy_f3_text_attrs_rows(&host, &metrics);
+    assert_eq!(
+        draft_rows[20][1].text.as_ref(),
+        "31",
+        "row 1 (Thân pháp, _txt21) must stage Dex from 30 -> 31"
+    );
+    assert_eq!(
+        draft_rows[22][1].text.as_ref(),
+        "20",
+        "row 3 (Gân cốt, _txt23 / Vit wire 1) must remain untouched at 20"
+    );
+    assert_eq!(draft_rows[24][1].text.as_ref(), "4");
+
+    // Confirm dispatches C2sPlayerAddProperty with add_dexterity=1 (wire 2) and add_vitality=0 (wire 1).
+    click_point(&mut host, ok_pt.0, ok_pt.1, 140, &metrics);
+    let outbound = host
+        .world_session_mut()
+        .expect("session")
+        .drain_outbound_packets();
+    assert!(
+        outbound.iter().any(|pkt| {
+            matches!(
+                pkt,
+                ClientPacket::PlayerAddProperty(C2sPlayerAddProperty {
+                    add_strength: 0,
+                    add_vitality: 0,
+                    add_dexterity: 1,
+                    add_energy: 0,
+                    add_insight: 0,
+                })
+            )
+        }),
+        "expected C2sPlayerAddProperty with add_dexterity=1 (wire 2), got {outbound:?}"
     );
 }

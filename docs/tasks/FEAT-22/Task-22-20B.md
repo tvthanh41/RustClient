@@ -1,6 +1,6 @@
 # TASK-22-20B: Render legacy Vietnamese F3 `[TextAttrs]` 25-row overlay and align `[0, 2, 3, 1, 4]` stat-row clicks
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Severity:** `HIGH`
 - **Complexity:** `[Complexity: High]`
 - **Origin:** Planned (FEAT-22, Live Audit Track 5 `T5-02`, `T5-03`)
@@ -53,11 +53,11 @@ Expect: all tests pass, 0 failed.
 - F3 secondary tabs (`BtnInfoPad_1..4`) & 3D paperdoll (owned by `TASK-22-22A`/`22-22B`)
 
 ## Done when
-- [ ] Legacy F3 renders all 25 Vietnamese `[TextAttrs]` rows with exact `z_unpacked.exe` Y offsets/colors, and `LEGACY_STAT_WIRE_ORDER` is shared by draw and `handle_f3_stat_click`
-- [ ] `f3_character_sheet_tests`, `f3_stat_allocation_tests`, `item_equipment_effects_tests`, and `pak_skin_atlas_tests` pass (production caller: `ItemScreenController::draw_f3_overlay` & `handle_f3_stat_click`)
-- [ ] Scoped tests pass: `cargo test -p jx2-ui --lib`; `cargo test -p jx2-app --test item_equipment_effects_tests`; `cargo test -p jx2-screens --lib --test f3_character_sheet_tests --test f3_stat_allocation_tests --test pak_skin_atlas_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-ui --lib -- -D warnings`; `cargo clippy -p jx2-screens --lib --test f3_character_sheet_tests --test f3_stat_allocation_tests -- -D warnings`; `cargo fmt -p jx2-ui -p jx2-screens -- --check`
-- [ ] No field/state is written but never read
+- [x] Legacy F3 renders all 25 Vietnamese `[TextAttrs]` rows with exact `z_unpacked.exe` Y offsets/colors, and `LEGACY_STAT_WIRE_ORDER` is shared by draw and `handle_f3_stat_click`
+- [x] `f3_character_sheet_tests`, `f3_stat_allocation_tests`, `item_equipment_effects_tests`, and `pak_skin_atlas_tests` pass (production caller: `ItemScreenController::draw_f3_overlay` & `handle_f3_stat_click`)
+- [x] Scoped tests pass: `cargo test -p jx2-ui --lib`; `cargo test -p jx2-app --test item_equipment_effects_tests`; `cargo test -p jx2-screens --lib --test f3_character_sheet_tests --test f3_stat_allocation_tests --test pak_skin_atlas_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-ui --lib -- -D warnings`; `cargo clippy -p jx2-screens --lib --test f3_character_sheet_tests --test f3_stat_allocation_tests -- -D warnings`; `cargo fmt -p jx2-ui -p jx2-screens -- --check`
+- [x] No field/state is written but never read
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-08: Implemented 25-row legacy Vietnamese `[TextAttrs]` F3 overlay and shared `LEGACY_STAT_WIRE_ORDER = [0, 2, 3, 1, 4]` across draw and `handle_f3_stat_click`; scoped tests, clippy, fmt, and Neon-High review approved.

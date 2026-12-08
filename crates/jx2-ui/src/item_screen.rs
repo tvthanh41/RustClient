@@ -628,6 +628,9 @@ pub const FATIGUE_LOCK_SECS: u32 = 0x4650;
 
 const STAT_COUNT: usize = 5;
 const STAT_LABELS: [&str; STAT_COUNT] = ["Str", "Vit", "Dex", "Eng", "Ins"];
+/// Legacy F3 base-stat display order mapped to wire `[Str=0, Vit=1, Dex=2, Eng=3, Ins=4]` (see `docs/evidence/f3-attribute-pad-and-hud-zorder.md`).
+const LEGACY_STAT_WIRE_ORDER: [usize; STAT_COUNT] = [0, 2, 3, 1, 4];
+const LEGACY_TEXT_ATTR_ROWS: usize = 25;
 
 /// Action emitted by [`StatAllocationDraft`] for screen host dispatch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1166,7 +1169,7 @@ impl ItemScreenController {
             if is_f4_screen_hash(screen.hash) {
                 self.draw_f4_overlay(screen, part, session);
             } else if is_f3_screen_hash(screen.hash) {
-                self.draw_f3_overlay(screen, part, session);
+                self.draw_f3_overlay(screen, part, session, metrics);
                 self.append_f3_character_stats(screen, session, part);
                 self.append_f3_stat_allocation(screen, session, part);
             }
@@ -1299,11 +1302,18 @@ impl ItemScreenController {
         }
     }
 
-    fn draw_f3_overlay(&self, screen: &OpenScreen, part: &mut DrawList, session: &GameSession) {
+    fn draw_f3_overlay(
+        &self,
+        screen: &OpenScreen,
+        part: &mut DrawList,
+        session: &GameSession,
+        metrics: &dyn TextMetrics,
+    ) {
         prepend_item_panel_background(screen, part);
-        if screen.hash == LEGACY_F3_FRAME_HASH {
+        if has_legacy_image(screen) {
             append_f3_exp_labels(screen, part, session);
             append_f3_identity_and_elements(screen, part, session);
+            self.append_f3_legacy_text_attrs(screen, part, session, metrics);
         }
         let Some(equip) = session.equipment_view() else {
             return;
@@ -1328,12 +1338,219 @@ impl ItemScreenController {
         }
     }
 
+    fn append_f3_legacy_text_attrs(
+        &self,
+        screen: &OpenScreen,
+        part: &mut DrawList,
+        session: &GameSession,
+        metrics: &dyn TextMetrics,
+    ) {
+        const HP_COLOR: [u8; 3] = [239, 95, 95];
+        const MP_COLOR: [u8; 3] = [68, 151, 232];
+        const DEFAULT_PREFIX_COLOR: [u8; 3] = [79, 142, 101];
+        const DEFAULT_ATTR_TEXT_COLOR: [u8; 3] = [205, 205, 205];
+        const DEFAULT_POTENTIAL_COLOR: [u8; 3] = [255, 206, 0];
+        const DRAFT_COLOR: [u8; 3] = [148, 224, 168];
+
+        let Some(attr_id) = screen.tree.find("AttributePad") else {
+            return;
+        };
+        let Some(attr_pad) = screen.tree.widget(attr_id) else {
+            return;
+        };
+        if attr_pad.flags.contains(WidgetFlags::HIDDEN) {
+            return;
+        }
+        let panel_clip = attr_pad.absolute.intersect(&attr_pad.clip);
+        if panel_clip.is_empty() {
+            return;
+        }
+        let Some(text_attrs_id) = screen.tree.find("TextAttrs") else {
+            return;
+        };
+        let Some(text_attrs) = screen.tree.widget(text_attrs_id) else {
+            return;
+        };
+
+        let base_left = text_attrs.absolute.x;
+        let base_top = text_attrs.absolute.y;
+        let font = text_attrs
+            .props
+            .get_i32("Font")
+            .map(|f| f.clamp(1, 200) as u16)
+            .unwrap_or(12);
+        let row_height = text_attrs.absolute.height.max(i32::from(font));
+        let row_width = text_attrs.absolute.width.max(0);
+        let y_offset = text_attrs.props.get_i32("_YOffset").unwrap_or(16);
+        let add1 = text_attrs.props.get_i32("_YOffset_Add1").unwrap_or(5);
+        let add2 = text_attrs.props.get_i32("_YOffset_Add2").unwrap_or(12);
+        let prefix_color = text_attrs
+            .props
+            .get_color("PrefixColor")
+            .unwrap_or(DEFAULT_PREFIX_COLOR);
+        let prefix_border = text_attrs.props.get_color("PrefixBorderColor");
+        let attr_text_color = attr_pad
+            .props
+            .get_color("AttributeTextClr")
+            .unwrap_or(DEFAULT_ATTR_TEXT_COLOR);
+        let potential_color = attr_pad
+            .props
+            .get_color("PotentialPointColor")
+            .unwrap_or(DEFAULT_POTENTIAL_COLOR);
+
+        let vitals = session.local_vitals();
+        let dmg = session.local_character_damage();
+        let identity = session.local_player_identity();
+        let stat_state = session.local_stat_allocation_state();
+        let drafting = self.stat_draft.draft_remain.is_some();
+
+        for i in 0..LEGACY_TEXT_ATTR_ROWS {
+            // Exact cumulative Y formula from KUiPlayerAttributePad::LoadScheme (see docs/evidence/f3-attribute-pad-and-hud-zorder.md).
+            let extra = (if i >= 19 { add1 } else { 0 }) + (if i >= 24 { add2 } else { 0 });
+            let y = base_top + (i as i32) * y_offset + extra;
+            let row_rect = RectI::new(base_left, y, row_width, row_height);
+            let row_scissor = row_rect.intersect(&panel_clip);
+            if row_scissor.is_empty() {
+                continue;
+            }
+
+            let row_num = i + 1;
+            let prefix = text_attrs
+                .props
+                .get_text(&format!("$_txt{row_num}"))
+                .or_else(|| text_attrs.props.get_text(&format!("_txt{row_num}")))
+                .map(|s| s.trim_end().to_string())
+                .unwrap_or_default();
+
+            let (value, value_color) = match i {
+                0 => {
+                    let val = match vitals.and_then(|v| Some((v.life?, v.max_life?))) {
+                        Some((hp, max_hp)) => format!("{hp}/{max_hp}"),
+                        None => "-".to_string(),
+                    };
+                    (val, HP_COLOR)
+                }
+                1 => {
+                    let val = match vitals.and_then(|v| Some((v.mana?, v.max_mana?))) {
+                        Some((mp, max_mp)) => format!("{mp}/{max_mp}"),
+                        None => "-".to_string(),
+                    };
+                    (val, MP_COLOR)
+                }
+                2 => {
+                    let val = match dmg.outer {
+                        Some((min, max)) => format!("{min}-{max}"),
+                        None => "-".to_string(),
+                    };
+                    (val, attr_text_color)
+                }
+                3 => {
+                    let val = match dmg.inner {
+                        Some((min, max)) => format!("{min}-{max}"),
+                        None => "-".to_string(),
+                    };
+                    (val, attr_text_color)
+                }
+                4..=17 => {
+                    // TODO(FEAT-22-20B): decode remaining S2C 0x34 combat stat tags
+                    ("-".to_string(), attr_text_color)
+                }
+                18 => {
+                    let val = match identity.as_ref() {
+                        Some(id) => format!("{}", id.move_speed),
+                        None => "-".to_string(),
+                    };
+                    (val, attr_text_color)
+                }
+                19..=23 => {
+                    let wire_idx = LEGACY_STAT_WIRE_ORDER[i - 19];
+                    let val = if drafting {
+                        self.stat_draft.draft_base[wire_idx].to_string()
+                    } else if let Some(s) = stat_state.as_ref() {
+                        s.effective_stats[wire_idx].to_string()
+                    } else {
+                        "-".to_string()
+                    };
+                    let color = if drafting {
+                        DRAFT_COLOR
+                    } else {
+                        attr_text_color
+                    };
+                    (val, color)
+                }
+                24 => {
+                    let remain = self
+                        .stat_draft
+                        .draft_remain
+                        .or_else(|| stat_state.as_ref().and_then(|s| s.confirmed_remain_points));
+                    let val = match remain {
+                        Some(r) => r.to_string(),
+                        None => "-".to_string(),
+                    };
+                    let color = if remain.is_some_and(|r| r > 0) {
+                        potential_color
+                    } else {
+                        attr_text_color
+                    };
+                    (val, color)
+                }
+                _ => unreachable!(),
+            };
+
+            let visible_right = row_rect.right().min(panel_clip.right());
+            let value_x = if prefix.is_empty() {
+                base_left
+            } else {
+                let prefix_advance = metrics.advance(&format!("{prefix} "), font).max(0);
+                let prefix_rect =
+                    RectI::new(base_left, y, (visible_right - base_left).max(0), row_height);
+                part.items.push(DrawItem::Text(UiTextCmd {
+                    widget: text_attrs_id,
+                    text: Arc::from(prefix),
+                    font,
+                    color: prefix_color,
+                    border: prefix_border,
+                    rect: prefix_rect,
+                    h_align: 0,
+                    v_align: 0,
+                    multiline: false,
+                    row_space: 0,
+                    scissor: row_scissor,
+                }));
+                part.stats.texts += 1;
+                base_left + prefix_advance
+            };
+
+            let value_rect = RectI::new(value_x, y, (visible_right - value_x).max(0), row_height);
+            let value_scissor = value_rect.intersect(&panel_clip);
+            if !value_scissor.is_empty() {
+                part.items.push(DrawItem::Text(UiTextCmd {
+                    widget: text_attrs_id,
+                    text: Arc::from(value),
+                    font,
+                    color: value_color,
+                    border: prefix_border,
+                    rect: value_rect,
+                    h_align: 0,
+                    v_align: 0,
+                    multiline: false,
+                    row_space: 0,
+                    scissor: value_scissor,
+                }));
+                part.stats.texts += 1;
+            }
+        }
+    }
+
     fn append_f3_character_stats(
         &self,
         screen: &OpenScreen,
         session: &GameSession,
         part: &mut DrawList,
     ) {
+        if has_legacy_image(screen) {
+            return;
+        }
         const STATS_FONT: u16 = 12;
         const STATS_COLOR: [u8; 3] = [238, 224, 196];
         const STATS_ROW_HEIGHT: i32 = 14;
@@ -1440,8 +1657,18 @@ impl ItemScreenController {
             return false;
         };
 
+        let legacy_mode = has_legacy_image(screen);
+        let to_wire_idx = |row_idx: usize| -> usize {
+            if legacy_mode {
+                LEGACY_STAT_WIRE_ORDER[row_idx]
+            } else {
+                row_idx
+            }
+        };
+
         match hit {
-            StatHit::Add(idx) => {
+            StatHit::Add(row_idx) => {
+                let idx = to_wire_idx(row_idx);
                 if modifiers.shift {
                     if let Some(state) = state.as_ref() {
                         if StatAllocationDraft::is_fatigued(state) {
@@ -1462,7 +1689,8 @@ impl ItemScreenController {
                     }
                 }
             }
-            StatHit::Sub(idx) => {
+            StatHit::Sub(row_idx) => {
+                let idx = to_wire_idx(row_idx);
                 self.stat_draft.shift_bulk_stat = None;
                 self.shift_bulk_input.clear();
                 if let Some(state) = state.as_ref() {
@@ -1511,23 +1739,25 @@ impl ItemScreenController {
         let state = session.local_stat_allocation_state();
         let drafting = self.stat_draft.draft_remain.is_some();
 
-        let remain_text = match (self.stat_draft.draft_remain, state.as_ref()) {
-            (Some(r), _) => format!("Remain: {r}"),
-            (None, Some(s)) => match s.confirmed_remain_points {
-                Some(r) => format!("Remain: {r}"),
-                None => "Remain: -".to_string(),
-            },
-            (None, None) => "Remain: -".to_string(),
-        };
-        push_stat_text(
-            part,
-            alloc_id,
-            &remain_text,
-            if drafting { DRAFT_COLOR } else { STAT_COLOR },
-            geom.header_remain,
-            0,
-            panel_clip,
-        );
+        if !legacy_mode {
+            let remain_text = match (self.stat_draft.draft_remain, state.as_ref()) {
+                (Some(r), _) => format!("Remain: {r}"),
+                (None, Some(s)) => match s.confirmed_remain_points {
+                    Some(r) => format!("Remain: {r}"),
+                    None => "Remain: -".to_string(),
+                },
+                (None, None) => "Remain: -".to_string(),
+            };
+            push_stat_text(
+                part,
+                alloc_id,
+                &remain_text,
+                if drafting { DRAFT_COLOR } else { STAT_COLOR },
+                geom.header_remain,
+                0,
+                panel_clip,
+            );
+        }
 
         if self.stat_draft.fatigue_warning {
             push_stat_text(
@@ -1558,22 +1788,24 @@ impl ItemScreenController {
             .is_some_and(StatAllocationDraft::controls_visible);
         let label_color = if drafting { DRAFT_COLOR } else { STAT_COLOR };
         for (i, label) in STAT_LABELS.iter().enumerate() {
-            let line = if drafting {
-                format!("{label}: {}", self.stat_draft.draft_base[i])
-            } else if let Some(s) = state.as_ref() {
-                format!("{label}: {}", s.effective_stats[i])
-            } else {
-                format!("{label}: -")
-            };
-            push_stat_text(
-                part,
-                alloc_id,
-                &line,
-                label_color,
-                geom.stat_labels[i],
-                0,
-                panel_clip,
-            );
+            if !legacy_mode {
+                let line = if drafting {
+                    format!("{label}: {}", self.stat_draft.draft_base[i])
+                } else if let Some(s) = state.as_ref() {
+                    format!("{label}: {}", s.effective_stats[i])
+                } else {
+                    format!("{label}: -")
+                };
+                push_stat_text(
+                    part,
+                    alloc_id,
+                    &line,
+                    label_color,
+                    geom.stat_labels[i],
+                    0,
+                    panel_clip,
+                );
+            }
 
             if controls_visible {
                 if legacy_mode {
@@ -2183,7 +2415,15 @@ impl StatAllocationGeometry {
         let btn_h = add_rect.height.max(14);
         let btn_w = add_rect.width.max(14);
         let sub_w = sub_rect.width.max(14);
-        let step = ((confirm_button.y - add_rect.y - 6) / (STAT_COUNT as i32)).clamp(btn_h + 2, 26);
+        let step = screen
+            .tree
+            .find("TextAttrs")
+            .and_then(|id| screen.tree.widget(id))
+            .and_then(|w| w.props.get_i32("_YOffset"))
+            .filter(|&y| y > 0)
+            .unwrap_or_else(|| {
+                ((confirm_button.y - add_rect.y - 6) / (STAT_COUNT as i32)).clamp(btn_h + 2, 26)
+            });
         let label_left = panel.x + 16;
         let label_right = sub_rect.x.min(add_rect.x) - 4;
         let label_w = (label_right - label_left).max(60);
@@ -2209,10 +2449,10 @@ impl StatAllocationGeometry {
             })
             .unwrap_or_else(|| RectI::new(label_left, add_rect.y - 22, 84, 16));
         let header_status = RectI::new(
-            header_remain.right() + 4,
-            header_remain.y,
-            (panel.right() - header_remain.right() - 12).max(40),
-            header_remain.height,
+            panel.x + 16,
+            confirm_button.bottom() + 4,
+            (panel.width - 28).max(40),
+            16,
         );
 
         Self {
