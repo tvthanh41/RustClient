@@ -1303,6 +1303,7 @@ impl ItemScreenController {
         prepend_item_panel_background(screen, part);
         if screen.hash == LEGACY_F3_FRAME_HASH {
             append_f3_exp_labels(screen, part, session);
+            append_f3_identity_and_elements(screen, part, session);
         }
         let Some(equip) = session.equipment_view() else {
             return;
@@ -1392,7 +1393,7 @@ impl ItemScreenController {
             }
             let text = match range {
                 Some((min, max)) => format!("{label} {min}-{max}"),
-                None => format!("{label} \u{2014}"),
+                None => format!("{label} -"),
             };
             part.items.push(DrawItem::Text(UiTextCmd {
                 widget: stats_id,
@@ -1514,9 +1515,9 @@ impl ItemScreenController {
             (Some(r), _) => format!("Remain: {r}"),
             (None, Some(s)) => match s.confirmed_remain_points {
                 Some(r) => format!("Remain: {r}"),
-                None => "Remain: \u{2014}".to_string(),
+                None => "Remain: -".to_string(),
             },
-            (None, None) => "Remain: \u{2014}".to_string(),
+            (None, None) => "Remain: -".to_string(),
         };
         push_stat_text(
             part,
@@ -1562,7 +1563,7 @@ impl ItemScreenController {
             } else if let Some(s) = state.as_ref() {
                 format!("{label}: {}", s.effective_stats[i])
             } else {
-                format!("{label}: \u{2014}")
+                format!("{label}: -")
             };
             push_stat_text(
                 part,
@@ -2365,12 +2366,63 @@ pub fn f3_equip_slot_at(shell: &DawnUiShell, cursor: PointI) -> Option<Equipment
     equipment_slot_at(&screen.tree, cursor)
 }
 
+fn push_f3_widget_text(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    widget_name: &str,
+    text: String,
+    default_color: [u8; 3],
+) {
+    let Some(wid) = screen.tree.find(widget_name) else {
+        return;
+    };
+    let Some(w) = screen.tree.widget(wid) else {
+        return;
+    };
+    let scissor = w.absolute.intersect(&w.clip);
+    if scissor.is_empty() {
+        return;
+    }
+    let color = w.props.get_color("Color").unwrap_or(default_color);
+    let border = w.props.get_color("BorderColor");
+    let font = w
+        .props
+        .get_i32("Font")
+        .map(|f| f.clamp(1, 200) as u16)
+        .unwrap_or(12);
+    let h_align = w
+        .props
+        .get_i32("HAlign")
+        .map(|v| v.clamp(0, 2) as u8)
+        .unwrap_or(0);
+    let v_align = w
+        .props
+        .get_i32("VAlign")
+        .map(|v| v.clamp(0, 2) as u8)
+        .unwrap_or(0);
+    part.items.push(DrawItem::Text(UiTextCmd {
+        widget: wid,
+        text: Arc::from(text),
+        font,
+        color,
+        border,
+        rect: w.absolute,
+        h_align,
+        v_align,
+        multiline: false,
+        row_space: 0,
+        scissor,
+    }));
+    part.stats.texts += 1;
+}
+
 fn append_f3_exp_labels(screen: &OpenScreen, part: &mut DrawList, session: &GameSession) {
     let exp_info = session.local_experience();
     let cur_value = exp_info
         .map(|(_, exp)| exp.to_string())
-        .unwrap_or_else(|| "\u{2014}".to_string());
-    let next_value = "\u{2014}".to_string();
+        .unwrap_or_else(|| "-".to_string());
+    // TODO(FEAT-22-20A): load level EXP table once evidence added
+    let next_value = "-".to_string();
     for (name, value, default_prefix, default_color) in [
         ("TxtCurLevelExp", cur_value, "Current:", [232, 223, 84]),
         ("TxtNextLevelExp", next_value, "Next:", [255, 255, 255]),
@@ -2381,47 +2433,43 @@ fn append_f3_exp_labels(screen: &OpenScreen, part: &mut DrawList, session: &Game
         let Some(w) = screen.tree.widget(wid) else {
             continue;
         };
-        let scissor = w.absolute.intersect(&w.clip);
-        if scissor.is_empty() {
-            continue;
-        }
         let prefix = w
             .props
             .get_text("$PrefixText")
             .filter(|p| !p.trim().is_empty())
             .unwrap_or(std::borrow::Cow::Borrowed(default_prefix));
         let text = format!("{prefix} {value}");
-        let color = w.props.get_color("Color").unwrap_or(default_color);
-        let border = w.props.get_color("BorderColor");
-        let font = w
-            .props
-            .get_i32("Font")
-            .map(|f| f.clamp(1, 200) as u16)
-            .unwrap_or(12);
-        let h_align = w
-            .props
-            .get_i32("HAlign")
-            .map(|v| v.clamp(0, 2) as u8)
-            .unwrap_or(0);
-        let v_align = w
-            .props
-            .get_i32("VAlign")
-            .map(|v| v.clamp(0, 2) as u8)
-            .unwrap_or(0);
-        part.items.push(DrawItem::Text(UiTextCmd {
-            widget: wid,
-            text: Arc::from(text),
-            font,
-            color,
-            border,
-            rect: w.absolute,
-            h_align,
-            v_align,
-            multiline: false,
-            row_space: 0,
-            scissor,
-        }));
-        part.stats.texts += 1;
+        push_f3_widget_text(screen, part, name, text, default_color);
+    }
+}
+
+fn append_f3_identity_and_elements(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    session: &GameSession,
+) {
+    let identity = session.local_player_identity();
+    let player_name = identity
+        .as_ref()
+        .map(|id| id.name.as_str())
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or("-")
+        .to_string();
+    let sex_label = match identity.as_ref().map(|id| id.sex) {
+        Some(1) => "Nam",
+        Some(2) => "Nữ",
+        _ => "-",
+    }
+    .to_string();
+    push_f3_widget_text(screen, part, "WndSubTitle", player_name, [255, 255, 255]);
+    push_f3_widget_text(screen, part, "WndLabel", sex_label, [255, 255, 255]);
+
+    // TODO(FEAT-22-20A): wire S2C 0x34 5-element tags once decoded
+    for idx in 0..5 {
+        let defend_name = format!("txtElementDefend_{idx}");
+        let attack_name = format!("txtElementAttack_{idx}");
+        push_f3_widget_text(screen, part, &defend_name, "0".to_string(), [255, 255, 255]);
+        push_f3_widget_text(screen, part, &attack_name, "0".to_string(), [255, 255, 255]);
     }
 }
 

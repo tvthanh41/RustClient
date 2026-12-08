@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 34 | 28 | 0 | 6 |
+| 34 | 29 | 0 | 5 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -36,7 +36,7 @@
 | [TASK-22-17B](Task-22-17B.md) | `MEDIUM` | Load, normalize, open, and wire `KUiInteractiveBar` (`0xf9a4d907`) existing target-action handlers | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-17A](Task-22-17A.md) |
 | [TASK-22-18](Task-22-18.md) | `MEDIUM` | Recover from `TerrainTextureAtlas` `AtlasFull` by clearing and re-uploading all active region tiles | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | — |
 | [TASK-22-19](Task-22-19.md) | `HIGH` | Add `ScreenLayer` (`Hud` strictly below `{Normal, Modal}`) to `DawnUiShell` so persistent HUDs never occlude F3/F4/F5/F11 | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-17B](Task-22-17B.md) |
-| [TASK-22-20A](Task-22-20A.md) | `HIGH` | Replace invisible `\u{2014}` in F3, add `GameSession::local_player_identity()`, and bind `WndSubTitle`/`WndLabel`/EXP/5-Elements | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-19](Task-22-19.md) |
+| [TASK-22-20A](Task-22-20A.md) | `HIGH` | Replace invisible `\u{2014}` in F3, add `GameSession::local_player_identity()`, and bind `WndSubTitle`/`WndLabel`/EXP/5-Elements | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-19](Task-22-19.md) |
 | [TASK-22-20B](Task-22-20B.md) | `HIGH` | Render legacy Vietnamese F3 `[TextAttrs]` 25-row overlay and align `[0, 2, 3, 1, 4]` stat-row clicks | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-20A](Task-22-20A.md) |
 | [TASK-22-21A](Task-22-21A.md) | `MEDIUM` | Gate legacy Chat `[GUILD]` chip and relocate `[TabButtons]` inside Chat root above `channel_tab_rects` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-20A](Task-22-20A.md) |
 | [TASK-22-21B](Task-22-21B.md) | `MEDIUM` | Render Quickbar `entry_type == 5` item/potion `.spr` icons and stack counts in `host/skill_screen.rs` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-16](Task-22-16.md) |

@@ -1,6 +1,6 @@
 # TASK-22-20A: Replace invisible `\u{2014}` in F3, add `GameSession::local_player_identity()`, and bind `WndSubTitle`/`WndLabel`/EXP/5-Elements
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Severity:** `HIGH`
 - **Complexity:** `[Complexity: Medium]`
 - **Origin:** Planned (FEAT-22, Live Audit Track 5 `T5-02`, `T5-03`, `T5-04`)
@@ -53,12 +53,12 @@ Expect: all tests pass, 0 failed.
 - F3 secondary tabs & 3D paperdoll (owned by `TASK-22-22A`/`22-22B`)
 
 ## Done when
-- [ ] `GameSession::local_player_identity()` exists, zero `\u{2014}` remain in `item_screen.rs`, and `WndSubTitle`/`WndLabel`/`TxtNextLevelExp`/5-Element overlays render on F3
-- [ ] `f3_character_sheet_tests`, `item_equipment_effects_tests`, `f3_stat_allocation_tests`, and `pak_skin_atlas_tests` pass (production caller: `ScreenHost::draw_list` -> `ItemScreenController::draw_list_with_screen_overlay`)
-- [ ] Scoped tests pass: `cargo test -p jx2-app --lib --test item_equipment_effects_tests`; `cargo test -p jx2-ui --lib`; `cargo test -p jx2-screens --lib --test f3_character_sheet_tests --test f3_stat_allocation_tests --test pak_skin_atlas_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-app --lib --test item_equipment_effects_tests -- -D warnings`; `cargo clippy -p jx2-ui --lib -- -D warnings`; `cargo clippy -p jx2-screens --lib --test f3_character_sheet_tests -- -D warnings`; `cargo fmt -p jx2-app -p jx2-ui -p jx2-screens -- --check`
-- [ ] Sweep: `git grep -n "2014" crates/jx2-ui/src/item_screen.rs` returns 0 hits
-- [ ] No field/state is written but never read
+- [x] `GameSession::local_player_identity()` exists, zero `\u{2014}` remain in `item_screen.rs`, and `WndSubTitle`/`WndLabel`/`TxtNextLevelExp`/5-Element overlays render on F3
+- [x] `f3_character_sheet_tests`, `item_equipment_effects_tests`, `f3_stat_allocation_tests`, and `pak_skin_atlas_tests` pass (production caller: `ScreenHost::draw_list` -> `ItemScreenController::draw_list_with_screen_overlay`)
+- [x] Scoped tests pass: `cargo test -p jx2-app --lib --test item_equipment_effects_tests`; `cargo test -p jx2-ui --lib`; `cargo test -p jx2-screens --lib --test f3_character_sheet_tests --test f3_stat_allocation_tests --test pak_skin_atlas_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-app --lib --test item_equipment_effects_tests -- -D warnings`; `cargo clippy -p jx2-ui --lib -- -D warnings`; `cargo clippy -p jx2-screens --lib --test f3_character_sheet_tests -- -D warnings`; `cargo fmt -p jx2-app -p jx2-ui -p jx2-screens -- --check`
+- [x] Sweep: `git grep -n "2014" crates/jx2-ui/src/item_screen.rs` returns 0 hits
+- [x] No field/state is written but never read
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-08: Completed and approved (added GameSession::local_player_identity, replaced all \u{2014} with '-', bound F3 WndSubTitle/WndLabel/TxtNextLevelExp/5-Element overlays; scoped tests + clippy + fmt green).

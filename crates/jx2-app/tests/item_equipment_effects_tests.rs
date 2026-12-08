@@ -375,7 +375,7 @@ fn session_reset_discards_prior_character_damage() {
     );
     assert_eq!(
         h.f3_character_stats_lines(),
-        vec!["Outer damage \u{2014}", "Inner damage \u{2014}"]
+        vec!["Outer damage -", "Inner damage -"]
     );
 
     // Close F3 via Escape and open F4: verify F4 emits zero CharacterStats text commands.

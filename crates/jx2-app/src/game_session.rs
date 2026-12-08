@@ -96,6 +96,15 @@ pub struct LocalCharacterDamage {
     pub inner: Option<(i32, i32)>,
 }
 
+/// Basic identity snapshot for the bound local player (`S2C 0x23`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalPlayerIdentity {
+    pub name: String,
+    pub sex: u8, // 1 = male ("Nam"), 2 = female ("Nữ")
+    pub level: u16,
+    pub move_speed: u8,
+}
+
 /// Outcome produced by [`GameSession::handle_combat_action`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CombatInputOutcome {
@@ -2682,6 +2691,27 @@ impl GameSession {
             .local_player
             .and_then(|key| self.sim.world.get(key))?;
         Some((entity.level, entity.player_normal_sync_mirror.experience))
+    }
+
+    /// Returns identity fields for the bound local player from `WorldEntity`.
+    #[must_use]
+    pub fn local_player_identity(&self) -> Option<LocalPlayerIdentity> {
+        let entity = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))?;
+        let speed = if entity.run_mode {
+            entity.run_speed
+        } else {
+            entity.walk_speed
+        };
+        Some(LocalPlayerIdentity {
+            name: entity.name.clone(),
+            sex: entity.sex,
+            level: entity.level,
+            move_speed: u8::try_from(speed).unwrap_or(u8::MAX),
+        })
     }
 
     /// Reads server-effective damage from the bound local player (0x00415559, 0x005096b1).
