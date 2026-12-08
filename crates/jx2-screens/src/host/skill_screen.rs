@@ -1,6 +1,8 @@
+use std::num::NonZeroU16;
 use std::sync::Arc;
 
 use jx2_app::GameSession;
+use jx2_item::ItemTemplate;
 use jx2_ui::render::append_solid_box;
 use jx2_ui::{
     parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, QuickBarHudModel,
@@ -1175,6 +1177,7 @@ pub(crate) fn draw_legacy_quickbar_overlay(
     let clipped = rects.map(|rect| rect.intersect(&viewport_rect));
     let views = session.quickbar_page_views(page);
 
+    let mut stack_counts = [None; 8];
     for view in &views {
         let Some(entry) = view.entry else {
             continue;
@@ -1196,6 +1199,23 @@ pub(crate) fn draw_legacy_quickbar_overlay(
             u16::try_from(entry.entry_id)
                 .ok()
                 .and_then(|skill_id| session.sim.world.skills.icon_path_bytes(skill_id))
+                .filter(|path| !path.is_empty())
+                .map(|path| SpriteKey::from_path_bytes(path, 0))
+                .unwrap_or(SpriteKey::SOLID)
+        } else if entry.entry_type == 5 {
+            let placed = u32::try_from(entry.entry_id)
+                .ok()
+                .and_then(|id| session.inventory()?.item(id));
+            if let Some(qty) = placed
+                .and_then(|p| p.item.quantity())
+                .map(NonZeroU16::get)
+                .filter(|&q| q > 1)
+            {
+                stack_counts[col] = Some(qty);
+            }
+            placed
+                .and_then(|p| session.item_catalog()?.get(p.item.key))
+                .and_then(ItemTemplate::resource_path)
                 .filter(|path| !path.is_empty())
                 .map(|path| SpriteKey::from_path_bytes(path, 0))
                 .unwrap_or(SpriteKey::SOLID)
@@ -1266,6 +1286,22 @@ pub(crate) fn draw_legacy_quickbar_overlay(
             scissor,
         }));
         part.stats.texts += 1;
+        if let Some(qty) = stack_counts[col] {
+            part.items.push(DrawItem::Text(UiTextCmd {
+                widget: screen.root,
+                text: Arc::from(qty.to_string()),
+                font: 11,
+                color: [255, 255, 255],
+                border: Some([0, 0, 0]),
+                rect,
+                h_align: 2,
+                v_align: 2,
+                multiline: false,
+                row_space: 0,
+                scissor,
+            }));
+            part.stats.texts += 1;
+        }
     }
 
     if let Some(page_id) = screen.tree.find("MainPageNum") {
