@@ -420,7 +420,7 @@ fn legacy_startup_and_sel_server_login_cancel_navigation_are_mutually_exclusive(
 }
 
 #[test]
-fn legacy_role_select_cancel_returns_to_login() {
+fn legacy_role_select_cancel_returns_to_sel_server() {
     let Some(data_dir) = legacy_data_dir() else {
         eprintln!("skipping: legacy client data dir not found at {REAL_CLIENT_DIR}");
         return;
@@ -486,7 +486,7 @@ fn legacy_role_select_cancel_returns_to_login() {
     assert!(!has_screen(&host, LEGACY_LOGIN_HASH));
     assert!(!has_screen(&host, LEGACY_REALM_SELECT_HASH));
 
-    click_widget(
+    let cancel_res = click_widget(
         &mut host,
         LEGACY_ROLE_SELECT_HASH,
         "Cancel",
@@ -494,8 +494,26 @@ fn legacy_role_select_cancel_returns_to_login() {
         &metrics,
     );
 
+    assert_eq!(cancel_res.closed, Some(LEGACY_ROLE_SELECT_HASH));
+    assert_eq!(cancel_res.opened, Some(LEGACY_REALM_SELECT_HASH));
     assert!(!has_screen(&host, LEGACY_ROLE_SELECT_HASH));
-    assert!(has_screen(&host, LEGACY_LOGIN_HASH));
-    assert!(!has_screen(&host, LEGACY_REALM_SELECT_HASH));
+    assert!(has_screen(&host, LEGACY_REALM_SELECT_HASH));
+    assert!(!has_screen(&host, LEGACY_LOGIN_HASH));
+    assert!(!host.shell().has_modal());
     assert!(!host.exit_requested());
+
+    let reopen_res = click_widget(
+        &mut host,
+        LEGACY_REALM_SELECT_HASH,
+        "Login",
+        &mut now_ms,
+        &metrics,
+    );
+    assert_eq!(reopen_res.closed, Some(LEGACY_REALM_SELECT_HASH));
+    assert_eq!(reopen_res.opened, Some(LEGACY_LOGIN_HASH));
+    assert!(has_screen(&host, LEGACY_LOGIN_HASH));
+    assert!(
+        !login_button_disabled(&host),
+        "Login button must not be stuck disabled after cancelling KUiSelPlayer"
+    );
 }

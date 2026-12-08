@@ -1952,6 +1952,67 @@ fn return_to_login_on_disconnect(
     }
 }
 
+fn return_to_realm_select_on_role_cancel(
+    shell: &mut DawnUiShell,
+    login: &mut LoginState,
+    audio: Option<&mut WorldAudioDirector>,
+) -> (Option<u32>, Option<u32>) {
+    let _ = close_connect_info(shell, login);
+    login.authenticated_account = None;
+    login.role_select.on_enter_failed("");
+    login.role_select.on_create_failed("");
+    login.role_select.on_delete_failed("");
+    login.role_select.set_roles(Vec::new());
+    login.pending_enter_info = None;
+    login.screen.on_auth_failed("");
+    let mut closed = None;
+    for hash in [
+        CREATE_ROLE_HASH,
+        LEGACY_CREATE_ROLE_HASH,
+        ROLE_SELECT_HASH,
+        LEGACY_ROLE_SELECT_HASH,
+        LOGIN_SCREEN_HASH,
+        LEGACY_LOGIN_HASH,
+    ] {
+        if let Some(id) = shell
+            .screens()
+            .iter()
+            .find(|s| s.hash == hash)
+            .map(|s| s.id)
+        {
+            if let Some(closed_hash) = shell.close(id) {
+                if closed_hash == LEGACY_ROLE_SELECT_HASH || closed.is_none() {
+                    closed = Some(closed_hash);
+                }
+            }
+        }
+    }
+    let opened = if !shell
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_REALM_SELECT_HASH)
+        && shell.open_full(LEGACY_REALM_SELECT_HASH, false, false)
+    {
+        Some(LEGACY_REALM_SELECT_HASH)
+    } else {
+        None
+    };
+    if let Some(screen) = shell
+        .screens_mut()
+        .iter_mut()
+        .find(|s| s.hash == LEGACY_REALM_SELECT_HASH)
+    {
+        bind_legacy_screen_widgets(screen);
+        login.screen.sync_realm_select_widgets(screen);
+    }
+    sync_login_background(shell, Some(&mut login.active_login_bg));
+    sync_role_preview_target(shell, login);
+    if let Some(audio) = audio {
+        audio.enter_title_screen();
+    }
+    (closed, opened)
+}
+
 const LEGACY_LOGIN_SHELL_HASHES: [u32; 8] = [
     LEGACY_LOGIN_BG_HASH,
     LEGACY_LOGIN_HASH,
@@ -4216,13 +4277,32 @@ impl ScreenHost {
 
                 if role_select_cancel {
                     login.bishop.disconnect();
-                    return_to_login_on_disconnect(
-                        &mut self.shell,
-                        login,
-                        self.audio.as_mut(),
-                        "",
-                        now_ms,
-                    );
+                    if self
+                        .shell
+                        .loader()
+                        .by_hash(LEGACY_REALM_SELECT_HASH)
+                        .is_some()
+                    {
+                        let (closed, opened) = return_to_realm_select_on_role_cancel(
+                            &mut self.shell,
+                            login,
+                            self.audio.as_mut(),
+                        );
+                        if closed.is_some() {
+                            result.closed = closed;
+                        }
+                        if opened.is_some() {
+                            result.opened = opened;
+                        }
+                    } else {
+                        return_to_login_on_disconnect(
+                            &mut self.shell,
+                            login,
+                            self.audio.as_mut(),
+                            "",
+                            now_ms,
+                        );
+                    }
                     result.consumed = true;
                     result.redraw = true;
                 }
