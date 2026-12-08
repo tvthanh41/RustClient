@@ -636,3 +636,82 @@ fn legacy_f3_stat_row_1_click_modifies_dex_wire_index_2_not_vit() {
         "expected C2sPlayerAddProperty with add_dexterity=1 (wire 2), got {outbound:?}"
     );
 }
+
+#[test]
+fn legacy_f3_header_widgets_do_not_overlap_tabs() {
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut host = real_vfs_and_legacy_f3_host();
+    open_legacy_f3(&mut host, &metrics);
+
+    let screen = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+        .expect("legacy F3 screen must be open");
+    let rect_of = |name: &str| {
+        let wid = screen
+            .tree
+            .find(name)
+            .unwrap_or_else(|| panic!("legacy F3 missing widget {name}"));
+        screen.tree.widget(wid).expect("widget").absolute
+    };
+
+    let head = rect_of("MainHead");
+    let expected_headers = [
+        ("WndTitle", (8, 8, 140, 16)),
+        ("WndSubTitle", (152, 8, 132, 16)),
+        ("WndLabel", (288, 8, 48, 16)),
+    ];
+    let headers: Vec<(&str, jx2_ui::RectI)> = expected_headers
+        .iter()
+        .map(|&(name, (dx, dy, w, h))| {
+            let rect = rect_of(name);
+            assert_eq!(
+                (rect.x - head.x, rect.y - head.y, rect.width, rect.height),
+                (dx, dy, w, h),
+                "{name} must sit in the F3 header band relative to MainHead"
+            );
+            (name, rect)
+        })
+        .collect();
+
+    assert!(
+        headers[2].1.width >= 36,
+        "WndLabel width must fit 'Nam'/'Nu' without clipping, got {}",
+        headers[2].1.width
+    );
+
+    for i in 0..headers.len() {
+        for j in (i + 1)..headers.len() {
+            let (name_a, rect_a) = headers[i];
+            let (name_b, rect_b) = headers[j];
+            assert!(
+                rect_a.intersect(&rect_b).is_empty(),
+                "header widgets {name_a} ({rect_a:?}) and {name_b} ({rect_b:?}) must not overlap"
+            );
+        }
+    }
+
+    for tab_idx in 0..=4 {
+        let tab_name = format!("BtnInfoPad_{tab_idx}");
+        let tab_rect = rect_of(&tab_name);
+        for &(name, rect) in &headers {
+            assert!(
+                rect.intersect(&tab_rect).is_empty(),
+                "header widget {name} ({rect:?}) must not overlap {tab_name} ({tab_rect:?})"
+            );
+        }
+    }
+
+    // Verify U-22-26-1: header band x=8..336, y=8..24 does not collide with BtnClose or BtnHelp.
+    for btn_name in ["BtnClose", "BtnHelp"] {
+        let btn_rect = rect_of(btn_name);
+        for &(name, rect) in &headers {
+            assert!(
+                rect.intersect(&btn_rect).is_empty(),
+                "header widget {name} ({rect:?}) must not overlap {btn_name} ({btn_rect:?})"
+            );
+        }
+    }
+}

@@ -199,6 +199,33 @@ fn reparent_unlinked_in_doc(doc: &mut LayoutDoc, root_idx: usize) {
     }
 }
 
+/// Header band above `BtnInfoPad_0..4` (`Top=31`); see docs/evidence/f3-attribute-pad-and-hud-zorder.md Addendum 3 §3.
+const F3_HEADER_RECTS: [(&str, i32, i32, i32, i32); 3] = [
+    ("WndTitle", 8, 8, 140, 16),
+    ("WndSubTitle", 152, 8, 132, 16),
+    ("WndLabel", 288, 8, 48, 16),
+];
+
+fn place_f3_header_widgets(doc: &mut LayoutDoc) {
+    for (name, left, top, width, height) in F3_HEADER_RECTS {
+        let Some(idx) = find_section_ci(doc, name) else {
+            continue;
+        };
+        let sec = &mut doc.sections[idx];
+        for (key, value) in [
+            ("Left", left),
+            ("Top", top),
+            ("Width", width),
+            ("Height", height),
+        ] {
+            sec.explicit.insert(key, RawValue::text(value.to_string()));
+            if let Some(resolved) = sec.resolved.as_mut() {
+                resolved.insert(key, RawValue::text(value.to_string()));
+            }
+        }
+    }
+}
+
 /// Composes legacy F3 frame (`0x7a35dec6`) with equipment/attribute pad (`0x3c652479`)
 /// and optional secondary tab layouts (`TabPage_1..TabPage_4`).
 pub fn compose_legacy_f3_layout(
@@ -212,6 +239,7 @@ pub fn compose_legacy_f3_layout(
         return doc;
     };
     reparent_unlinked_in_doc(&mut doc, frame_head);
+    place_f3_header_widgets(&mut doc);
 
     let offset = doc.sections.len();
     let equip_main_local = find_section_ci(equip, "Main").or(equip.root);
