@@ -1,4 +1,5 @@
 use jx2_app::GameSession;
+use jx2_render::map_data::WorFile;
 use jx2_ui::{
     DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RawValue, RectI, SpriteKey, UiQuad,
     UiTextCmd, WidgetFlags, WidgetId, WndClass,
@@ -9,9 +10,120 @@ pub const LEGACY_MINIMAP_HASH: u32 = 0xa1b1_d57c;
 pub(crate) const SCRIPT_MINIMAP_LARGE: &str = "MinimapLarge()";
 pub(crate) const SCRIPT_WORLD_MAP_OPEN: &str = "WorldMapOpen()";
 
-const PIXELS_PER_MPS: f32 = 1.0;
+// See docs/evidence/minimap-radar-and-world-hud-assembly.md §2.
+const MINIMAP_PX_PER_MPS_X: f32 = 1.0 / 16.0;
+const MINIMAP_PX_PER_MPS_Y: f32 = 1.0 / 32.0;
 const MINIMAP_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 0);
 const MAP_BUTTON_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 3);
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct RadarMapOverlay<'a> {
+    pub jpg_hash: Option<u32>,
+    pub jpg_size: Option<(u32, u32)>,
+    pub active_wor: Option<&'a WorFile>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RadarCrop {
+    pub src: RectI,
+    pub dst: RectI,
+}
+
+pub(crate) fn compute_minimap_radar_crop(
+    panel: RectI,
+    local_mps: (f32, f32),
+    wor: &WorFile,
+    jpg_size: (u32, u32),
+) -> Option<RadarCrop> {
+    if panel.is_empty()
+        || jpg_size.0 == 0
+        || jpg_size.1 == 0
+        || !local_mps.0.is_finite()
+        || !local_mps.1.is_finite()
+    {
+        return None;
+    }
+    let jpg_w = i32::try_from(jpg_size.0).ok()?;
+    let jpg_h = i32::try_from(jpg_size.1).ok()?;
+    let wor_min_x = f64::from(wor.rect_left) * 512.0;
+    let wor_min_y = f64::from(wor.rect_top) * 1024.0;
+    let player_px_x =
+        ((f64::from(local_mps.0) - wor_min_x) * f64::from(MINIMAP_PX_PER_MPS_X)).round();
+    let player_px_y =
+        ((f64::from(local_mps.1) - wor_min_y) * f64::from(MINIMAP_PX_PER_MPS_Y)).round();
+    if !player_px_x.is_finite()
+        || !player_px_y.is_finite()
+        || player_px_x < f64::from(i32::MIN / 2)
+        || player_px_x > f64::from(i32::MAX / 2)
+        || player_px_y < f64::from(i32::MIN / 2)
+        || player_px_y > f64::from(i32::MAX / 2)
+    {
+        return None;
+    }
+
+    let raw_src_x = (player_px_x as i32).saturating_sub(panel.width / 2);
+    let raw_src_y = (player_px_y as i32).saturating_sub(panel.height / 2);
+    let raw_src = RectI::new(raw_src_x, raw_src_y, panel.width, panel.height);
+    let jpg_bounds = RectI::new(0, 0, jpg_w, jpg_h);
+    let src = raw_src.intersect(&jpg_bounds);
+    if src.is_empty() {
+        return None;
+    }
+
+    let dx = src.x.saturating_sub(raw_src.x);
+    let dy = src.y.saturating_sub(raw_src.y);
+    let dst = RectI::new(
+        panel.x.saturating_add(dx),
+        panel.y.saturating_add(dy),
+        src.width,
+        src.height,
+    )
+    .intersect(&panel);
+    if dst.is_empty() {
+        return None;
+    }
+    Some(RadarCrop { src, dst })
+}
+
+pub(crate) fn radar_splice_index(screen: &OpenScreen, part: &DrawList) -> usize {
+    let item_widget = |item: &DrawItem| match item {
+        DrawItem::Quad(q) => q.widget,
+        DrawItem::Text(t) => t.widget,
+    };
+    let matches_any = |wid: WidgetId, targets: &[Option<WidgetId>]| {
+        targets.iter().flatten().any(|&target| target == wid)
+    };
+
+    let bg_widgets = [screen.tree.find("MapRect"), screen.tree.find("ImgShadow")];
+    let text_widgets = [
+        screen.tree.find("txtScenePos"),
+        screen.tree.find("txtFlagPos"),
+    ];
+
+    let after_bg = part
+        .items
+        .iter()
+        .rposition(|item| matches_any(item_widget(item), &bg_widgets))
+        .map(|idx| idx + 1);
+    let before_text = part
+        .items
+        .iter()
+        .position(|item| matches_any(item_widget(item), &text_widgets));
+
+    match (after_bg, before_text) {
+        (Some(bg), Some(text)) => bg.min(text),
+        (Some(bg), None) => bg,
+        (None, Some(text)) => text,
+        (None, None) => 0,
+    }
+}
+
+pub(crate) fn splice_draw_list(part: &mut DrawList, index: usize, overlay: DrawList) {
+    let idx = index.min(part.items.len());
+    part.items.splice(idx..idx, overlay.items);
+    part.stats.quads += overlay.stats.quads;
+    part.stats.texts += overlay.stats.texts;
+}
 
 pub(crate) fn reparent_unlinked_to_root(doc: &mut LayoutDoc, root_name: &str) {
     let Some(root_idx) = doc
@@ -156,6 +268,7 @@ pub(crate) fn draw_legacy_minimap_overlay(
     part: &mut DrawList,
     session: &GameSession,
     viewport: (i32, i32),
+    radar: RadarMapOverlay<'_>,
 ) {
     if screen
         .tree
@@ -167,7 +280,33 @@ pub(crate) fn draw_legacy_minimap_overlay(
     let Some(panel) = legacy_minimap_map_rect(screen, viewport) else {
         return;
     };
-    draw_minimap_entities(session, panel, part);
+
+    let mut overlay = DrawList::default();
+    if let (Some(jpg_hash), Some(jpg_size), Some(wor), Some((_, local_mps))) = (
+        radar.jpg_hash,
+        radar.jpg_size,
+        radar.active_wor,
+        minimap_player_position(session),
+    ) {
+        if let Some(crop) = compute_minimap_radar_crop(panel, local_mps, wor, jpg_size) {
+            overlay.items.push(DrawItem::Quad(UiQuad {
+                widget: MINIMAP_DRAW_TAG,
+                key: SpriteKey::new(jpg_hash, 0),
+                dst: crop.dst,
+                tint: [255, 255, 255, 255],
+                scissor: panel,
+                stretch: true,
+                src: Some(crop.src),
+            }));
+            overlay.stats.quads += 1;
+        }
+    }
+    draw_minimap_entities(session, panel, &mut overlay);
+
+    if !overlay.is_empty() {
+        let splice_idx = radar_splice_index(screen, part);
+        splice_draw_list(part, splice_idx, overlay);
+    }
 }
 
 pub(crate) fn draw_minimap(session: &GameSession, viewport: (i32, i32)) -> DrawList {
@@ -205,8 +344,8 @@ fn draw_minimap_entities(session: &GameSession, panel: RectI, list: &mut DrawLis
             continue;
         };
         let point = PointI::from((
-            center.x as f32 + (x - local_x) * PIXELS_PER_MPS,
-            center.y as f32 + (y - local_y) * PIXELS_PER_MPS,
+            center.x as f32 + (x - local_x) * MINIMAP_PX_PER_MPS_X,
+            center.y as f32 + (y - local_y) * MINIMAP_PX_PER_MPS_Y,
         ));
         if !panel.contains(point) {
             continue;

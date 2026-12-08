@@ -15,7 +15,7 @@ use jx2_render::spr::DecodedSprFrame;
 use crate::render::draw_list::SpriteKey;
 
 /// Kích thước atlas mặc định (pixel).
-pub const DEFAULT_ATLAS_SIZE: u32 = 2048;
+pub const DEFAULT_ATLAS_SIZE: u32 = 4096;
 
 /// Vùng UV + kích thước của một khung trong atlas.
 #[derive(Debug, Clone, Copy, PartialEq)]

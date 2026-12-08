@@ -205,10 +205,13 @@ fn minimap_moves_with_the_confirmed_player() {
     assert!(solid_quads_with_tint(&pre_login_list, PANEL_TINT).is_empty());
 
     // Seed region (3, 3), local player, visible monsters, hidden monster, and unknown entity.
+    // Minimap scale is 1/16 px/MPS on X and 1/32 px/MPS on Y:
+    // - 2001 at (+320, -320) MPS => (+20, -10) px -> (754, 56), quad (753, 55, 3, 3)
+    // - 2002 at (+800, 0) MPS    => (+50, 0) px   -> (784, 66), outside [684, 784)
     sync_world(&mut host);
-    player_normal(&mut host, 1001, 1664, 3200, 0x0001);
-    npc_normal(&mut host, 2001, 4, 1684, 3190);
-    npc_normal(&mut host, 2002, 4, 1714, 3200);
+    player_normal(&mut host, 1001, 1568, 3520, 0x0001);
+    npc_normal(&mut host, 2001, 4, 1888, 3200);
+    npc_normal(&mut host, 2002, 4, 2368, 3520);
     npc_normal(&mut host, 2003, 4, 1674, 3208);
     feed_s2c(
         &mut host,
@@ -248,12 +251,12 @@ fn minimap_moves_with_the_confirmed_player() {
     assert_eq!(monsters.len(), 1);
     assert_eq!(monsters[0].dst, RectI::new(753, 55, 3, 3));
 
-    // Move local player to (1674, 3200): 2001 shifts left, 2002 enters inside the panel.
+    // Move local player +160 MPS on X (+10 px) to (1728, 3520): 2001 shifts left by 10 px, 2002 enters at +40 px.
     {
         let world = &mut host.world_session_mut().unwrap().sim.world;
         let local_key = world.get_by_dw_id(1001).unwrap();
         world
-            .set_entity_mps_pos(local_key, WorldMpsCoord::new_2d(1674, 3200))
+            .set_entity_mps_pos(local_key, WorldMpsCoord::new_2d(1728, 3520))
             .unwrap();
     }
     let list2 = host.draw_list(2, &metrics);
@@ -269,12 +272,12 @@ fn minimap_moves_with_the_confirmed_player() {
     assert!(monsters2.contains(&RectI::new(743, 55, 3, 3)));
     assert!(monsters2.contains(&RectI::new(773, 65, 3, 3)));
 
-    // Move 2002 to (1723, 3200): center (783, 66) clips quad to (782, 65, 2, 3).
+    // Move 2002 to +784 MPS (+49 px) at (2512, 3520): center (783, 66) clips quad to (782, 65, 2, 3).
     {
         let world = &mut host.world_session_mut().unwrap().sim.world;
         let k2002 = world.get_by_dw_id(2002).unwrap();
         world
-            .set_entity_mps_pos(k2002, WorldMpsCoord::new_2d(1723, 3200))
+            .set_entity_mps_pos(k2002, WorldMpsCoord::new_2d(2512, 3520))
             .unwrap();
     }
     let list3 = host.draw_list(3, &metrics);

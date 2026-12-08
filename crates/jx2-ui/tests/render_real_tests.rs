@@ -60,7 +60,7 @@ fn real_sprites_decode_and_pack_into_atlas() {
     assert!(added > 0, "phải đóng gói được ít nhất 1 khung");
     assert!(
         atlas.overflow().is_empty(),
-        "atlas 2048² không được tràn với 1 cửa sổ"
+        "atlas 4096² không được tràn với 1 cửa sổ"
     );
     for key in &keys {
         if let Some(entry) = atlas.entry(*key) {

@@ -6,7 +6,7 @@
 use jx2_nav::ObstacleGrid;
 use jx2_render::camera_controller::CameraController;
 use jx2_render::coords::{mps_to_map, IsometricCamera, RegionCoord, WorldMpsCoord};
-use jx2_render::map_data::{MapList, WorFile};
+use jx2_render::map_data::{MapList, MapListEntry, WorFile};
 use jx2_render::region_grid::ActiveRegionGrid;
 use jx2_vfs::VirtualFileSystem;
 use jx2_world::WorldState;
@@ -248,6 +248,29 @@ impl WorldMapRuntime {
     #[inline]
     pub const fn active_map_id(&self) -> Option<u32> {
         self.active_map_id
+    }
+
+    #[inline]
+    pub fn active_map_entry(&self) -> Option<&MapListEntry> {
+        let map_id = self.active_map_id?;
+        self.map_list.as_ref()?.get(map_id)
+    }
+
+    #[inline]
+    pub fn active_wor(&self) -> Option<&WorFile> {
+        self.region_grid.as_ref().map(ActiveRegionGrid::wor)
+    }
+
+    pub fn minimap_jpg_hash(&self) -> Option<u32> {
+        let entry = self.active_map_entry()?;
+        if entry.folder_raw_bytes.is_empty() {
+            return None;
+        }
+        let mut path = Vec::with_capacity(14 + entry.folder_raw_bytes.len());
+        path.extend_from_slice(b"\\maps\\");
+        path.extend_from_slice(&entry.folder_raw_bytes);
+        path.extend_from_slice(b"24.jpg");
+        Some(jx2_vfs::hash_bytes(&path))
     }
 
     #[inline]

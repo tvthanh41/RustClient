@@ -1,6 +1,6 @@
 # TASK-22-14A: Bump `UiSpriteAtlas` to `4096`, load `maps.pak` `*24.jpg`, fix `1/16 x 1/32` minimap scale, and splice edge-clamped radar
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Severity:** `HIGH`
 - **Complexity:** `[Complexity: High]`
 - **Origin:** Planned (FEAT-22, Live Audit Track 4 `T4-02`, `T4-03`)
@@ -49,11 +49,11 @@ Expect: all tests pass, 0 failed.
 - `KUiRoleStatus` (`0x96211aae`) (owned by `TASK-22-15A`)
 
 ## Done when
-- [ ] `DEFAULT_ATLAS_SIZE == 4096`, `maps.pak` is loaded, minimap uses `1/16 x 1/32` scale, and edge-clamped `*24.jpg` renders spliced behind `txtScenePos`/`txtFlagPos`
-- [ ] `minimap_radar_tests` and updated `minimap_tests` pass (production caller: `ScreenHost::draw_list` -> `draw_legacy_minimap_overlay` / `draw_legacy_regional_map_overlay`)
-- [ ] Scoped tests pass: `cargo test -p jx2-ui --test render_real_tests`; `cargo test -p jx2-screens --lib --test minimap_tests --test world_map_tests --test minimap_radar_tests --test pak_skin_atlas_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-ui --test render_real_tests -- -D warnings`; `cargo clippy -p jx2-screens --lib --test minimap_tests --test world_map_tests --test minimap_radar_tests -- -D warnings`; `cargo fmt -p jx2-ui -p jx2-screens -- --check`
-- [ ] No field/state is written but never read
+- [x] `DEFAULT_ATLAS_SIZE == 4096`, `maps.pak` is loaded, minimap uses `1/16 x 1/32` scale, and edge-clamped `*24.jpg` renders spliced behind `txtScenePos`/`txtFlagPos`
+- [x] `minimap_radar_tests` and updated `minimap_tests` pass (production caller: `ScreenHost::draw_list` -> `draw_legacy_minimap_overlay` / `draw_legacy_regional_map_overlay`)
+- [x] Scoped tests pass: `cargo test -p jx2-ui --test render_real_tests`; `cargo test -p jx2-screens --lib --test minimap_tests --test world_map_tests --test minimap_radar_tests --test pak_skin_atlas_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-ui --test render_real_tests -- -D warnings`; `cargo clippy -p jx2-screens --lib --test minimap_tests --test world_map_tests --test minimap_radar_tests -- -D warnings`; `cargo fmt -p jx2-ui -p jx2-screens -- --check`
+- [x] No field/state is written but never read
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-08: Completed and approved (bumped DEFAULT_ATLAS_SIZE to 4096, added maps.pak to LEGACY_CLIENT_PAKS, switched minimap to 1/16x1/32 scale with edge-clamped *24.jpg spliced behind coords; scoped tests + clippy + fmt green).

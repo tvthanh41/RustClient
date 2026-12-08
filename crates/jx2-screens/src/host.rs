@@ -89,7 +89,8 @@ use jx2_text::{
 };
 use jx2_ui::layout::RawValue;
 use jx2_ui::render::{
-    append_solid_box, collect_sprite_keys, PakSpriteSource, SpriteError, SpriteKey,
+    append_solid_box, collect_sprite_keys, PakSpriteSource, SpriteDimensions, SpriteError,
+    SpriteKey,
 };
 use jx2_ui::tree::WidgetState;
 use jx2_ui::widgets::{MemoryClipboard, TextMetrics};
@@ -1167,10 +1168,11 @@ fn toggle_guild_panel_inner(
     false
 }
 
-pub const LEGACY_CLIENT_PAKS: [&str; 8] = [
+pub const LEGACY_CLIENT_PAKS: [&str; 9] = [
     "shiina.pak",
     "update.pak",
     "update_c.pak",
+    "maps.pak",
     "resource.pak",
     "ui.pak",
     "image.pak",
@@ -9132,6 +9134,30 @@ impl ScreenHost {
                 s.hash == item_protection::F4_PROTECTION_MODAL_HASH
                     || s.hash == LEGACY_F4_LOCK_OP_HASH
             });
+            let radar_overlay = {
+                let (jpg_hash, jpg_size) =
+                    match world.map_runtime.minimap_jpg_hash().and_then(|hash| {
+                        let source = self.pak_source.as_ref()?;
+                        let exists = source
+                            .borrow()
+                            .archives()
+                            .iter()
+                            .any(|pak| pak.contains_hash(hash));
+                        if !exists {
+                            return None;
+                        }
+                        let (w, h) = source.borrow_mut().canvas_size(hash)?;
+                        (w > 0 && h > 0).then_some((hash, (u32::from(w), u32::from(h))))
+                    }) {
+                        Some((hash, size)) => (Some(hash), Some(size)),
+                        None => (None, None),
+                    };
+                crate::minimap::RadarMapOverlay {
+                    jpg_hash,
+                    jpg_size,
+                    active_wor: world.map_runtime.active_wor(),
+                }
+            };
             let npc_dialog_view = world.session.npc_dialog_view();
             let shell_list = world.controller.draw_list_with_screen_overlay(
                 &self.shell,
@@ -9206,6 +9232,7 @@ impl ScreenHost {
                             part,
                             &world.session,
                             viewport,
+                            radar_overlay,
                         );
                     } else if screen.hash == crate::world_map::LEGACY_REGIONAL_MAP_HASH {
                         crate::world_map::draw_legacy_regional_map_overlay(
@@ -9214,6 +9241,7 @@ impl ScreenHost {
                             &world.world_map,
                             &world.session,
                             viewport,
+                            radar_overlay,
                         );
                     } else if quest_log::is_quest_log_hash(screen.hash) {
                         quest_log::draw_quest_log_overlay(

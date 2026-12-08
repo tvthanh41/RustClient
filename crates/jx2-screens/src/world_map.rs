@@ -5,8 +5,9 @@ use jx2_ui::{
 };
 
 use crate::minimap::{
-    hide_exact_case_widgets, hide_widget, reparent_unlinked_to_root, set_widget_button,
-    strip_missing_sprites, SCRIPT_WORLD_MAP_OPEN,
+    hide_exact_case_widgets, hide_widget, radar_splice_index, reparent_unlinked_to_root,
+    set_widget_button, splice_draw_list, strip_missing_sprites, RadarMapOverlay,
+    SCRIPT_WORLD_MAP_OPEN,
 };
 
 pub const LEGACY_REGIONAL_MAP_HASH: u32 = 0x7d4f_1e51;
@@ -407,11 +408,35 @@ pub(crate) fn draw_legacy_regional_map_overlay(
     overlay: &WorldMapOverlay,
     session: &GameSession,
     viewport: (i32, i32),
+    radar: RadarMapOverlay<'_>,
 ) {
     let Some(panel) = legacy_regional_map_rect(screen, viewport) else {
         return;
     };
-    overlay.draw_markers(session, panel, part);
+
+    let mut radar_overlay = DrawList::default();
+    if let (Some(jpg_hash), Some((jpg_w, jpg_h)), Some(wor)) =
+        (radar.jpg_hash, radar.jpg_size, radar.active_wor)
+    {
+        if jpg_w > 0 && jpg_h > 0 && wor.region_width() > 0 && wor.region_height() > 0 {
+            radar_overlay.items.push(DrawItem::Quad(UiQuad {
+                widget: WORLD_MAP_DRAW_TAG,
+                key: SpriteKey::new(jpg_hash, 0),
+                dst: panel,
+                tint: [255, 255, 255, 255],
+                scissor: panel,
+                stretch: true,
+                src: None,
+            }));
+            radar_overlay.stats.quads += 1;
+        }
+    }
+    overlay.draw_markers(session, panel, &mut radar_overlay);
+
+    if !radar_overlay.is_empty() {
+        let splice_idx = radar_splice_index(screen, part);
+        splice_draw_list(part, splice_idx, radar_overlay);
+    }
 }
 
 fn push_quad(list: &mut DrawList, dst: RectI, panel: RectI, tint: [u8; 4]) {

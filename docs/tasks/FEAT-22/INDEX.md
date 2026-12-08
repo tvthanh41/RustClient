@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 34 | 19 | 0 | 15 |
+| 34 | 20 | 0 | 14 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -27,7 +27,7 @@
 | [TASK-22-11C](Task-22-11C.md) | `CRITICAL` | Wire `ScreenHost` bg/fg `DrawList` split, `btnTurnLeft`/`btnTurnRight`, and `main.rs` 3-layer 3D preview compositing | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-11B](Task-22-11B.md) |
 | [TASK-22-12](Task-22-12.md) | `MEDIUM` | Restrict `$PrefixText` prepending in `jx2-ui` `WndText` to `WndPrefixText` (fixes jammed `"Têncbtest"`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | — |
 | [TASK-22-13](Task-22-13.md) | `MEDIUM` | Implement `C2S 0x22` `BishopDeleteRoleRequest` (129B MD5), `S2C 0x22` (39B), and `KUiConnectInfo` delete-confirm flow | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-11C](Task-22-11C.md) |
-| [TASK-22-14A](Task-22-14A.md) | `HIGH` | Bump `UiSpriteAtlas` to `4096`, load `maps.pak` `*24.jpg`, fix `1/16 x 1/32` minimap scale, and splice edge-clamped radar | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-13](Task-22-13.md) |
+| [TASK-22-14A](Task-22-14A.md) | `HIGH` | Bump `UiSpriteAtlas` to `4096`, load `maps.pak` `*24.jpg`, fix `1/16 x 1/32` minimap scale, and splice edge-clamped radar | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-13](Task-22-13.md) |
 | [TASK-22-14B](Task-22-14B.md) | `HIGH` | Bind minimap & regional map `txtSceneName`, `txtScenePos`, `txtFlagPos`, and `txtTime` (`time_setting.ini`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-14A](Task-22-14A.md) |
 | [TASK-22-15A](Task-22-15A.md) | `HIGH` | Load, normalize, open, and bind top-left persistent player HUD `KUiRoleStatus` (`0x96211aae`) vitals & bars | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-14B](Task-22-14B.md) |
 | [TASK-22-15B](Task-22-15B.md) | `HIGH` | Bind `RenderFrame::local_statuses` buff/debuff icons and timers on `KUiRoleStatus` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-15A](Task-22-15A.md) |
