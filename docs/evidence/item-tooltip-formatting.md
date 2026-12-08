@@ -52,3 +52,17 @@
    - Replace English `"Durability {cur}/{max}"` with `"Độ bền: {cur}/{max}"`.
    - Replace raw `"{affix.name}: +{value}"` with the formatted Column 20 Vietnamese template (falling back gracefully only if an attribute ID has an empty template).
    - Format vendor `price` (in copper) as Vietnamese gold/silver/copper (`vàng` = `price / 10_000`, `bạc` = `(price % 10_000) / 100`, `đồng` = `price % 100`, omitting zero leading components, prefixed `"Giá: "`).
+
+
+---
+
+## Addendum 2 (2026-12-08) — Catalog Column Guards & Unknowns `U-22-25-1` / `U-22-25-2`
+
+- **Used by:** [TASK-22-25-01](../tasks/FEAT-22/Task-22-25-01.md), [TASK-22-25-02](../tasks/FEAT-22/Task-22-25-02.md), [TASK-22-25B](../tasks/FEAT-22/Task-22-25B.md)
+- **Confidence:** `observed` (`crates/jx2-item/src/catalog.rs`, `attributes.rs`, `crates/jx2-ui/src/item_screen.rs`)
+
+1. **`U-22-25-2` (column guards):** in `catalog.rs` `parse_table_into`, `(genre, detail) = (0, 0x7a)` (`left_pearl.txt`) already reads `cols[8]` as `pearl_group_5c`. Armor defense `col[8]` is therefore valid only for `genre == 0 && matches!(detail, 100 | 101 | 103)` (`cloth.txt`, `shoe.txt`, `cap.txt`). `col[20]` (`Thuyết minh`) is observed only for `genre == 0 && (detail < 15 || matches!(detail, 100 | 101 | 103))`; other tables are not yet audited. Owner: `TASK-22-25-02`.
+2. **`U-22-25-1` (title colour):** the legacy quality byte `[item+0x4bc]` has no counterpart in `RawItemDetails`, `S2cItemSync`, `ItemTemplate`, or `ResolvedItemAttributes`. `TASK-22-25B` uses `BAttr` `[72, 141, 255]` when `flags & 0x1 == 0` (unidentified) and `[238, 224, 196]` otherwise. Owner: `TASK-22-25B`.
+3. **Requirement colour:** `build_item_tooltip_lines` has no `GameSession` argument, so met/unmet requirement colours (`white`/`red`) cannot be evaluated; requirements render neutral `[220, 220, 220]`. Owner: `TASK-22-25B`.
+4. **Second English formatter:** `format_item_template_tooltip` in `crates/jx2-app/src/game_session.rs` (chat `<item=g,d,p>` links) still emits English labels (`Required Level:`, `Durability:`, `Price:`). Out of scope for `TASK-22-25B`; tracked as `// TODO(FEAT-22-25B-CHAT)` only if a task is later allocated.
+5. **Struct names:** the affix type is `ResolvedItemAffix` (`attributes.rs`), not `ResolvedAffix`.

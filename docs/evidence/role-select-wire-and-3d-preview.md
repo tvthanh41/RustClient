@@ -146,3 +146,13 @@ Source functions: `KLogin::ProcessRoleList` (`0x00629970..0x00629a5f`, header `0
    - Real JX2 meshes exceed `MAX_BONES_PER_PALETTE = 64` (`entity_pipeline.rs:231`, `skinned_mesh.wgsl:25`): `f2_bd_029.Mesh` has `68` bones, `f2_hd_001.Mesh`/`f2_le_001.Mesh` have `69`, `性感女.mesh` has `110` bones with 2 weighted vertices on bone index `64`, and 5 real NPC meshes in `EopiVip.ini`'s PAK corpus reach `135..171` bones (`\image\enemy\162\162.mesh` = `171`, `077.mesh` = `151`, `090.mesh` = `142`, `173b.mesh` = `138`, `522.mesh` = `135`). Raising `MAX_BONES_PER_PALETTE` to `192` (`12,288 B < 16,384 B` wgpu guaranteed minimum) and clamping `min(bone_idx, 191u)` in `skinned_mesh.wgsl` covers 100% of player and NPC meshes.
 5. **`KUiSelPlayer` (`0xfb1b47c4`) `Level0..2` text overflow into `LoginOrDeleteTime0..2`:**
    - In `0xfb1b47c4`, `Level1` has `Top=135, Width=112, Height=30` and `LoginOrDeleteTime1` starts at `Top=161` (26px gap). Writing `"{route}\ncấp {level}"` (`role_select.rs:573`) wraps long route names (`Dương Gia Thương`) to 2 lines + `\ncấp 90` = 3 lines (~36px), colliding with `2026-11-7 19:18`. Clamping/single-line route truncation or keeping total rendered height within `Level{slot}`'s `26px` budget prevents overlap.
+
+
+---
+
+## Addendum 2 (2026-12-08) — Rust Symbol Correction
+
+- **Used by:** [TASK-22-24-02](../tasks/FEAT-22/Task-22-24-02.md)
+- **Confidence:** `observed` (`crates/jx2-render/src/model.rs`)
+
+1. Addendum (2026-12-08) §4 names `Model3D::evaluate_skeletal_pose`. The real method is `Model3D::evaluate_pose(&self) -> SkeletalPose` (`model.rs`, `~line 196`). No symbol named `evaluate_skeletal_pose` exists in `crates/`.

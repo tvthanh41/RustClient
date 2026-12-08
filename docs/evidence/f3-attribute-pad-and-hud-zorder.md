@@ -144,3 +144,26 @@ Scheme prefix: `\ui\第三版\`.
 4. **Next-level EXP (`TxtNextLevelExp`, `0x5fe400..0x5fe5d5`):** Loaded from `\settings\uplevel.txt` (`0x2803c186`, present in `shiina.pak`/`settings_c.pak`/`settings.pak`), row = `level + 1` (1-based line `level + 2`, `level in 1..=99`), `next_exp = col[3 + reborn*4] * 2_000_000_000i64 + col[2 + reborn*4]`.
 5. **Correction to Addendum §2 (`LEGACY_STAT_WIRE_ORDER`):** Wire stat order is **1:1 `[0, 1, 2, 3, 4]`** (`[Str, Dex, Eng, Vit, Ins]`), NOT `[0, 2, 3, 1, 4]` (see [character-equip-and-stat-actions.md](character-equip-and-stat-actions.md) Addendum 2026-12-08).
 6. **`_txt1` (`Sinh lực`) right-edge clipping:** `0x3c652479` defines `[AttributePad]` `Width=178` and `[TextAttrs]` `Left=18, Width=180` (`18 + 180 = 198 > 178`). Intersecting with `AttributePad.absolute` (`item_screen.rs:1547,1595,1683,1708`) cuts text width to `160px`, clipping 6-digit HP (`322499/348800`); legacy draws across the full `180px` width clamped only to F3/viewport.
+
+
+---
+
+## Addendum 3 (2026-12-08) — `S2C 0x34` EXP Bit-Shifts, Per-Term `f32` Dodge/Accuracy Accumulation & `0x7a35dec6` Header Band
+
+- **Used by:** [TASK-22-26-01](../tasks/FEAT-22/Task-22-26-01.md), [TASK-22-30-01](../tasks/FEAT-22/Task-22-30-01.md), [TASK-22-30-02](../tasks/FEAT-22/Task-22-30-02.md), [TASK-22-30-03](../tasks/FEAT-22/Task-22-30-03.md), [TASK-22-30C](../tasks/FEAT-22/Task-22-30C.md)
+- **Confidence:** `observed` (§1, §2: `objdump -d -M intel` on `C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe`, SHA-256 `83ba1862…`); `derived` (§3: layout chosen from observed Addendum (2026-12-08) rects, not read from the binary)
+- **Reproduce:** `objdump -d -M intel --start-address=0x00508bf8 --stop-address=0x00508d70 <z_unpacked.exe>` and `objdump -d -M intel --start-address=0x00516450 --stop-address=0x00516598 <z_unpacked.exe>`
+
+1. **EXP tags (`KNpc+0x38a0` low32 / `+0x38a4` high32), `value` = the tag's `u16` payload:**
+
+   | Tag | VA | Effect on the 64-bit `exp` |
+   | :--- | :--- | :--- |
+   | `0x0a` | `0x508bf8..0x508ca4` | `high32 = sign_extend_i16(value) as u32` (`or ecx,0xffff0000` when `value & 0x8000`); low32 unchanged |
+   | `0x0e` | `0x508ca9..0x508d0b` | `exp = (exp & 0xffff_ffff_0000_ffff) \| (u64::from(value) << 16)` |
+   | `0x0f` | `0x508d10..0x508d67` | `exp = (exp & 0xffff_ffff_ffff_0000) \| u64::from(value)` |
+
+2. **Dodge/Accuracy accumulation (`0x516466..0x516595`):** each of the 7 terms is `fild(input * para)` → `fdiv 100.0` (`f64` at `0x860e60`) → `fstp` to a 32-bit slot → `fadd` into the `f32` accumulator `[ebp-0x18]`; the flat bonus (`attr[0x1d0]`) is `fild` + `fadd` with no division; the result is truncated by `_ftol2` (`0x7aa370`). Term inputs in order: `reborn`, `level + 1`, `str`, `dex`, `eng`, `vit`, `ins`.
+3. **Header band choice for `0x7a35dec6`** (`MainHead` is `380x500`, see `kui-legacy-skin-widget-bindings.md` SCR-03): keep inside `x=8..336, y=8..24`, above `BtnInfoPad_0..4` (`Top=31`): `WndTitle (8, 8, 140x16)`, `WndSubTitle (152, 8, 132x16)`, `WndLabel (288, 8, 48x16)`.
+   - **U-22-26-1:** the `BtnClose`/`BtnHelp` rects of `0x7a35dec6` have not been recorded. Owner: `TASK-22-26-01` (STOP if either intersects `x=8..336, y=8..24`).
+4. **Fixtures:** only `crates/jx2-protocol/tests/fixtures/enter_world_frame{1,2,3}.bin` are checked in. `0x3f=1` (`enter_world.pcap` F17) is not, so tests must build it synthetically.
+5. **U-3 (`reborn`):** `WorldEntity` carries no `reborn`; `character-equip-and-stat-actions.md` U-3 owns it. Until resolved, `reborn = 0` with `// TODO(FEAT-15-21-U3)`.

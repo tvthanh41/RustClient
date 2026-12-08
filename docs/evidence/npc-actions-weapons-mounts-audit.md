@@ -38,3 +38,15 @@
 5. **Non-blocking observations recorded as `U-22-1` / `U-22-2`:**
    - `U-22-1`: `63` `普通npc资源.txt` entries (e.g. `maptrap1..8`, `\image\effect\sfx\其他\切换.3e`) reference `.3e` effects or empty mesh paths instead of `.mesh`.
    - `U-22-2`: `S2C 0x24` remote players (`p.kind == 5`) do not populate `entity.figure`/`entity.sex` from `S2C 0x24` in `apply_npc_normal` (`sync.rs:733-771`), defaulting to `StandardMale`.
+
+
+---
+
+## Addendum (2026-12-08) — Unknowns `U-22-3` & `U-22-4` (Normal-NPC Weapons & Mounts)
+
+- **Used by:** [TASK-22-28-03](../tasks/FEAT-22/Task-22-28-03.md), [TASK-22-28-04](../tasks/FEAT-22/Task-22-28-04.md)
+- **Confidence:** `observed` for the call shape; everything else is a recorded gap.
+
+1. **`U-22-3` (weapon lookup):** `z_unpacked.exe 0x005f04f1..0x005f0538` reads two 16-bit slot/weapon indices from the NPC record (`+0x5a4`, `+0x5a6`) and calls `0x005f0670(index, name_ptr, 1)`. That function bounds-checks `index < 0x200` and indexes a `0x1e0`-byte-stride table at `0x00b0cde8`. The source PAK table, its columns, and the rule mapping `(插槽N, 武器名称N)` to a left/right `(mesh, mtl)` pair are **not yet observed**. Not resolvable from the Rust `NpcResRegistry::weapons` (`武器图形类型表.txt`) alone.
+2. **`U-22-4` (mount lookup):** the table that resolves `坐骑` to `(mesh, mtl, ani)`, the mount clip name, and the rider attachment socket (`s_rider` / `Bone01` / root) are **not yet observed**. Only the 4 mounted NPCs and their `马上动作名` clips (`骑马空手站立/行走/奔跑`) are recorded in §2.4.
+3. **Verification plan (owner: the Architect, before `TASK-22-28-03`):** disassemble `0x005f0670..0x005f0964`, dump 3 armed rows plus the 4 mounted rows of `普通npc资源.txt`, and append the table schema and sockets here as a dated addendum.

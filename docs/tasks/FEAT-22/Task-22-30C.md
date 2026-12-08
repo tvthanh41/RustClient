@@ -1,58 +1,115 @@
-# TASK-22-30C: Wire all 25 F3 `[TextAttrs]` rows, 5-element widgets, `TxtNextLevelExp`, and fix `_txt1` right-edge clipping
+# TASK-22-30C: Bind all 25 F3 `[TextAttrs]` rows, 5-element widgets, and `TxtNextLevelExp`; fix `_txt1` clipping
 
-- **Status:** `[ ]` Planned
-- **Severity:** `HIGH`
-- **Complexity:** `[Complexity: Medium]`
-- **Origin:** Planned (FEAT-22, Live Client Playtest Remediation — F3 Character Attributes, Layer C)
-- **Branch:** `feat/FEAT-22-live-client-playability-remediation`
+- **Status:** [ ] Planned
+- **Origin:** Planned (FEAT-22, Live Client Playtest Remediation — F3 attributes, UI layer)
+- **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 1.5h — stop and re-plan before exceeding 2.5h
-- **Depends on:** `TASK-22-30A`, `TASK-22-30B` (both must be Completed)
-- **Evidence:** [docs/evidence/f3-attribute-pad-and-hud-zorder.md](../../evidence/f3-attribute-pad-and-hud-zorder.md) — Addendum 2 (2026-12-08) §§1–4, 6
+- **Depends on:** TASK-22-30-03, TASK-22-30B, TASK-22-29-04 (must be Completed; `item_screen.rs` is shared with 30B, `f3_character_sheet_tests.rs` with 26-01/30B, `pak_skin_atlas_tests.rs` with 29-03/29-04)
+- **Evidence:** [docs/evidence/f3-attribute-pad-and-hud-zorder.md](../../evidence/f3-attribute-pad-and-hud-zorder.md) — Addendum (2026-12-07) §2; Addendum 2 (2026-12-08) §§1–4, 6
 
 ## Goal
-Bind F3 `[TextAttrs]` rows `_txt5.._txt19` and `_txt25` (`Tiềm năng`), `txtElementAttack_0..4` / `txtElementDefend_0..4`, and `TxtNextLevelExp` to the live values from `TASK-22-30A`, and relax `[TextAttrs]` horizontal scissor from `AttributePad` (`178px`) to `TextAttrs.Width` (`180px`, clamped to F3/viewport) so 6-digit `Sinh lực` never clips.
+Show the live legacy values in F3 rows `_txt5.._txt19`, the 5-element widgets, and `TxtNextLevelExp`, and let rows use the full `TextAttrs` width (`180px`) so a 6-digit `Sinh lực` is not clipped by `AttributePad` (`178px`).
 
 ## STOP — report back, do not improvise, if:
-- `WorldSimulation::new` in `crates/jx2-screens/src/host.rs` does not pass the live VFS to `WorldState` when loading `gblvar_cfg.ini` and `uplevel.txt` — wire the existing `WorldBootstrap` VFS directly.
+- A snippet below does not match the code at its anchor symbol.
+- `text_attrs.clip.width` is below `180` in the real F3 (an ancestor clips children to `AttributePad`); the fix below would not widen the scissor.
+- `GameSession::local_combat_attributes` / `local_next_level_exp` is missing (TASK-22-30-03 not done).
 
 ## Pre-flight
 1. `git status` clean; on `feat/FEAT-22-live-client-playability-remediation`.
-2. Inspect `crates/jx2-ui/src/item_screen.rs` (`append_f3_legacy_text_attrs` `~line 1524-1726`, `append_f3_exp_labels` `~line 2907-2932`, `append_f3_elements` `~line 2952-2960`).
+2. `git grep -n "TODO(FEAT-22-20A)\|TODO(FEAT-22-20B)" -- crates/jx2-ui/src/item_screen.rs` returns 3 hits (`~1638, 2912, 2953`); `git grep -n "fn append_f3_elements" -- crates/jx2-ui/src/item_screen.rs` returns 1 hit.
 
 ## Steps
-### Step 1 — `crates/jx2-ui/src/item_screen.rs`, bind all 25 rows, 5-elements, `TxtNextLevelExp`, and fix `_txt1` scissor
-1. In `append_f3_legacy_text_attrs`:
-   - Read `session.local_combat_attributes()` and populate rows `4..=17` (`_txt5.._txt18`) with exact legacy formats:
-     - `4` (`Sát thương`): `"{fixed_damage}"`
-     - `5` (`Chính xác`): `"{accuracy}"`
-     - `6` (`Ngoại phòng`): `"{outer_def_pct}%+{outer_def_flat}"`
-     - `7` (`Nội phòng`): `"{inner_def_pct}%+{inner_def_flat}"`
-     - `8` (`Né tránh`): `"{dodge}"`
-     - `9..=17`: `fatal_strike`, `crit_rate`, `crit_def`, `crit_dmg_bonus`, `crit_dmg_red`, `armor_pierce`, `dmg_negation`, `cast_speed`, `attack_speed` (`"{v}"`)
-   - Row `18` (`_txt19` `Tốc độ di chuyển`): format `"{walk}/{run}"` (e.g. `"5/14"`).
-   - Row `24` (`_txt25` `Tiềm năng`): render `"0"` whenever `unspent_stat_points` is `Some(0)` (never `"-"` once `S2C 0x23` arrived).
-   - Horizontal scissor (`~line 1547, 1595, 1683, 1708`): allow each row's scissor rect to cover `[base_left, base_left + text_attrs_width]` (`180px`) intersected with the F3 screen / viewport clip instead of `AttributePad.absolute` (`178px`, which clipped to `160px`), so 6-digit `Sinh lực 322499/348800` renders unclipped.
-2. In `append_f3_elements` (`~line 2952-2960`): remove the `TODO(FEAT-22-20A)` placeholder and render `element_attack[0..5]` / `element_defend[0..5]` into `txtElementAttack_0..4` and `txtElementDefend_0..4`.
-3. In `append_f3_exp_labels` (`~line 2907-2932`): populate `TxtNextLevelExp` from `session.local_next_level_exp()` (`format!("{exp}")`, falling back to `"-"` only before `S2C 0x23`).
+### Step 1 — `crates/jx2-ui/src/item_screen.rs`, symbol `append_f3_legacy_text_attrs` (clip)
+Directly after `let Some(text_attrs) = ...;` (and after `row_width` is computed) add, and use it instead of `panel_clip` at the three clip sites (`row_scissor = row_rect.intersect(..)`, `visible_right = row_rect.right().min(..right())`, `value_scissor = value_rect.intersect(..)`):
 
-### Step 2 — `crates/jx2-screens/tests/f3_character_sheet_tests.rs`, verify all 25 rows, 5-elements, `TxtNextLevelExp`, & `_txt1` scissor
-1. Add tests asserting:
-   - After `S2C 0x23` + `S2C 0x34`, all 25 rows (`_txt1.._txt25`) render real values (including `Né tránh`, `Chính xác`, `Ngoại phòng` `"X%+Y"`, `Tốc độ di chuyển` `"5/14"`, `Tiềm năng` `"0"`), with zero `"-"` placeholders on synced players.
-   - `txtElementAttack_0..4`, `txtElementDefend_0..4`, and `TxtNextLevelExp` display live synced/table values.
-   - 6-digit `Sinh lực 322499/348800` draw item has horizontal scissor width `>= 180` (unclipped by `AttributePad`'s `160px` inner width).
+```rust
+        // Rows span the full `TextAttrs.Width` horizontally; only the vertical bound is the pad (evidence Addendum 2 §6).
+        let text_clip = RectI::new(base_left, panel_clip.y, row_width, panel_clip.height)
+            .intersect(&text_attrs.clip);
+        if text_clip.is_empty() {
+            return;
+        }
+```
+Keep `panel_clip` for the early `is_empty()` check.
 
-Run: `cargo test -p jx2-ui --lib --test item_screen_geometry_tests`; `cargo test -p jx2-screens --test f3_character_sheet_tests --test f3_secondary_tabs_tests`
-Expect: all tests pass, 0 failed.
+### Step 2 — `crates/jx2-ui/src/item_screen.rs`, symbol `append_f3_legacy_text_attrs` (rows)
+Delete `let identity = session.local_player_identity();` (it becomes unused) and add `let combat = session.local_combat_attributes();` next to `vitals`. Replace the `4..=17` and `18` arms (including the `TODO(FEAT-22-20B)` comment):
+
+```rust
+                4 => (combat.map_or_else(dash, |c| c.fixed_damage.to_string()), attr_text_color),
+                5 => (combat.map_or_else(dash, |c| c.accuracy.to_string()), attr_text_color),
+                6 => (
+                    combat.map_or_else(dash, |c| format!("{}%+{}", c.outer_def_pct, c.outer_def_flat)),
+                    attr_text_color,
+                ),
+                7 => (
+                    combat.map_or_else(dash, |c| format!("{}%+{}", c.inner_def_pct, c.inner_def_flat)),
+                    attr_text_color,
+                ),
+                8 => (combat.map_or_else(dash, |c| c.dodge.to_string()), attr_text_color),
+                9 => (combat.map_or_else(dash, |c| c.fatal_strike.to_string()), attr_text_color),
+                10 => (combat.map_or_else(dash, |c| c.crit_rate.to_string()), attr_text_color),
+                11 => (combat.map_or_else(dash, |c| c.crit_def.to_string()), attr_text_color),
+                12 => (combat.map_or_else(dash, |c| c.crit_dmg_bonus.to_string()), attr_text_color),
+                13 => (combat.map_or_else(dash, |c| c.crit_dmg_red.to_string()), attr_text_color),
+                14 => (combat.map_or_else(dash, |c| c.armor_pierce.to_string()), attr_text_color),
+                15 => (combat.map_or_else(dash, |c| c.dmg_negation.to_string()), attr_text_color),
+                16 => (combat.map_or_else(dash, |c| c.cast_speed.to_string()), attr_text_color),
+                17 => (combat.map_or_else(dash, |c| c.attack_speed.to_string()), attr_text_color),
+                18 => (
+                    combat.map_or_else(dash, |c| format!("{}/{}", c.walk_speed, c.run_speed)),
+                    attr_text_color,
+                ),
+```
+and define `let dash = || "-".to_string();` before the `for i in 0..LEGACY_TEXT_ATTR_ROWS` loop. Row `24` already prints `0` for `Some(0)` (TASK-22-30-01).
+
+### Step 3 — `crates/jx2-ui/src/item_screen.rs`, symbols `append_f3_elements`, `append_f3_exp_labels`, `draw_f3_overlay`
+Replace `append_f3_elements` (and delete its `TODO(FEAT-22-20A)`):
+
+```rust
+fn append_f3_elements(screen: &OpenScreen, part: &mut DrawList, session: &GameSession) {
+    let combat = session.local_combat_attributes();
+    for idx in 0..5 {
+        let (attack, defend) =
+            combat.map_or((0, 0), |c| (c.element_attack[idx], c.element_defend[idx]));
+        push_f3_widget_text(screen, part, &format!("txtElementDefend_{idx}"), defend.to_string(), [255, 255, 255]);
+        push_f3_widget_text(screen, part, &format!("txtElementAttack_{idx}"), attack.to_string(), [255, 255, 255]);
+    }
+}
+```
+Change the call in `draw_f3_overlay` (`~line 1498`) to `append_f3_elements(screen, part, session);`. In `append_f3_exp_labels` replace the `next_value`/`TODO(FEAT-22-20A)` lines with:
+
+```rust
+    let next_value = session
+        .local_next_level_exp()
+        .map_or_else(|| "-".to_string(), |v| v.to_string());
+```
+Delete the `// TODO(FEAT-22-30C)` anchors in `crates/jx2-app/src/game_session.rs` on the two getters.
+
+Run: `cargo check -p jx2-ui -p jx2-screens`
+Expect: compiles, 0 warnings (no unused `identity`).
+
+### Step 4 — `crates/jx2-screens/tests/f3_character_sheet_tests.rs` (638 lines)
+- `~lines 469-478` (rows `4..=17` equal `"-"`) and `~480-488` (row 18 equals `expected_speed.to_string()`): after `S2C 0x23` they now equal `"0"`/`"0%+0"` instead of `"-"`. Replace both assertions with: before any sync every row `4..=18` is `"-"`; after `S2C 0x23` + tags `0x3b=7, 0x3c=0x0100, 0x2c=0x0e05`, row 4 is `"7"`, row 9 is `"1"`, row 18 is `"5/14"`, row 6 is `"0%+0"`, row 24 is `"0"`.
+- Add `legacy_f3_binds_elements_and_next_level_exp`: tags `0x72=11`, `0x73=22` give `txtElementAttack_0 == "11"` and `txtElementDefend_0 == "22"`; `TxtNextLevelExp` text is not `"... -"` and equals `"<prefix> <local_next_level_exp()>"`.
+- Add `six_digit_hp_is_not_clipped_by_attribute_pad`: feed tags `0x10=5, 0x11=0x5280, 0x12=4, 0x13=0xEBC3` (max `348800`, life `322499`); take the two `UiTextCmd`s of widget `TextAttrs` for row 0 (`"Sinh lực"`, then `"322499/348800"`); assert `prefix.scissor.width >= 180`, `value.scissor.right() >= prefix.rect.x + 180`.
+
+### Step 5 — `crates/jx2-screens/tests/pak_skin_atlas_tests.rs` (5,127 lines; existing lines `~2005-2008` only)
+Replace `draw.texts().any(|t| t.text.contains('-'))` with `draw.texts().any(|t| t.text.contains("Tăng cấp"))` (keeping the message `"legacy F3 must display TxtNextLevelExp"`).
+
+Run: `cargo test -p jx2-ui --lib --test item_screen_geometry_tests`; `cargo test -p jx2-screens --test f3_character_sheet_tests --test f3_secondary_tabs_tests --test f3_paperdoll_tests --test pak_skin_atlas_tests`
+Expect: all pass, 0 failed.
 
 ## Do NOT touch
-- `S2C 0x34` decoding & `gblvar_cfg.ini`/`uplevel.txt` loaders (completed in `TASK-22-30A`)
-- `LEGACY_STAT_WIRE_ORDER` fix (completed in `TASK-22-30B`)
+- `S2C 0x34` decoding, `attr_tables.rs` (TASK-22-30-01/02); stat order (TASK-22-30B); header layout (TASK-22-26-01).
 
 ## Done when
-- [ ] All 25 F3 `[TextAttrs]` rows, `txtElementAttack_0..4`, `txtElementDefend_0..4`, and `TxtNextLevelExp` render live legacy-formatted values (zero stale `"-"` once `S2C 0x23` arrives)
-- [ ] 6-digit `Sinh lực` (`322499/348800`) is no longer clipped by `AttributePad`'s `160px` inner scissor
-- [ ] Scoped tests pass: `cargo test -p jx2-ui --lib --test item_screen_geometry_tests`; `cargo test -p jx2-screens --test f3_character_sheet_tests --test f3_secondary_tabs_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-ui -p jx2-screens --lib --test f3_character_sheet_tests -- -D warnings`; `cargo fmt -p jx2-ui -p jx2-screens -- --check`
-- [ ] No field/state is written but never read
+- [ ] After `S2C 0x23` + tags, rows `_txt5.._txt19` show real values (`"7"`, `"1"`, `"0%+0"`, `"5/14"`), elements show their tag values, `TxtNextLevelExp` shows `local_next_level_exp()`; before sync rows show `"-"` and elements `"0"`.
+- [ ] Test `six_digit_hp_is_not_clipped_by_attribute_pad` passes (production caller: `ScreenHost::draw_list -> ItemScreenController::draw_f3_overlay -> append_f3_legacy_text_attrs / append_f3_elements / append_f3_exp_labels`).
+- [ ] Scoped tests pass: the Step 5 commands.
+- [ ] Scoped lint & format clean: `cargo clippy -p jx2-ui --lib --test item_screen_geometry_tests -- -D warnings`; `cargo clippy -p jx2-screens --test f3_character_sheet_tests --test f3_secondary_tabs_tests --test f3_paperdoll_tests -- -D warnings`; `cargo fmt -p jx2-ui -p jx2-screens -- --check`
+- [ ] Sweep: `git grep -n "TODO(FEAT-22-20A)\|TODO(FEAT-22-20B)\|TODO(FEAT-22-30C)" -- crates` returns 0 hits.
+- [ ] No field/state is written but never read (every `LocalCombatAttributes` field is read by a row or element).
 
 ## Log (one line per work session, maximum 5)

@@ -85,3 +85,17 @@
    - Confirmed in `ServerFiles/enter_world.pcap` (all 79 C2S frames on port `6666`): every single movement packet (`frames 53..75`) is **18-byte `C2S 0x23`**: `23 11000000 02 <x:i32> <y:i32> <subworld_id:i32>`. Zero `C2S 0x24` movement frames exist.
 3. **Combat input default skill gap (`crates/jx2-app/src/game_session.rs:362, 2856, 2883`):**
    - `GameSession::selected_skill` starts as `None` and is never auto-selected when skills sync (`S2C 0x32` / login), causing both left-click hostile target (`MouseAction`) and right-click (`MouseForce1`) to return `CombatInputOutcome::None`. Auto-selecting the first active learned skill (or basic attack skill `1`) when `selected_skill.is_none()` restores immediate combat responsiveness.
+
+
+---
+
+## Addendum 2 (2026-12-08) — `0x0d` Rust Mapping Correction & Unknowns `U-22-23-1` / `U-22-23-2`
+
+- **Used by:** [TASK-22-23-01](../tasks/FEAT-22/Task-22-23-01.md), [TASK-22-23-02](../tasks/FEAT-22/Task-22-23-02.md)
+- **Confidence:** `observed` (`z_unpacked.exe` `0x0049d35b..0x0049d450` via `objdump -d -M intel`; `crates/jx2-world/src/fsm.rs`, `sync.rs`, `crates/jx2-protocol/src/npc.rs`)
+
+1. **Correction to Addendum (2026-12-08) §1:** `Doing = 0x0d` is `NpcDoing::SpecialSkill` (`fsm.rs`, `13`), not `NpcDoing::Special1` (`14`). `INITIAL_DOING_TABLE[0x0d] = 14` maps through `doing_from_command_id(0x0e)` to `NpcDoing::SpecialSkill`; `Special1` is never set by `sync.rs`.
+2. **Client gate:** `SendClientCommand` `Command 2` (`MoveTo`) at `0x0049d35b..0x0049d4a6` calls `KNpc::IsDoing` (`0x00422660`) for `7, 8, 0xd, 0x11, 0xf, 0xe, 0x10, 2, 9, 0xa, 0xb, 5, 0x15…`; any hit jumps to `0x0049d4a6` (command rejected). The legacy client therefore does **not** send `MoveTo` while `m_Doing == 0x0d`.
+3. **U-22-23-1:** how the legacy client leaves Sit (`C2S 0x24 cmd=1` stand-up first, versus staying blocked) is not yet observed. Owner: a future task; `NpcDoing::blocks_client_move` must not change until resolved. `TASK-22-23-01` does not touch `fsm.rs`.
+4. **U-22-23-2:** no `z_unpacked.exe` VA has been observed for the initial `selected_skill`. `TASK-22-23-02` applies an explicit playability policy: prefer learned skill `1`, else the first learned skill with `skill_type % 100` in `-1..=2`.
+5. **Corrections of fact for task authors:** `C2sNpcCommandSync` already encodes 18 bytes for `MoveTo` (`npc.rs` `w_length()` method; there is no `w_length` field); the map ID source is `GameSession::sim.world.subworld.subworld_id`; skill sync arrives as `ServerPacket::PlayerAttrSync` (`S2C 0x32`) through `WorldSyncHandler::handle_packet` → `local_skills.apply_learned_level`.
