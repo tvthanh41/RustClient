@@ -139,6 +139,38 @@ impl MaterialSubset {
     pub fn is_additive_blend(&self) -> bool {
         self.flags.is_additive_blend()
     }
+
+    /// `true` when any stage's `map_type` ends with `MAP_OPACITY`.
+    #[must_use]
+    pub fn has_opacity_stage(&self) -> bool {
+        self.stages
+            .iter()
+            .any(|s| s.map_type.to_ascii_uppercase().ends_with("MAP_OPACITY"))
+    }
+}
+
+/// Writes `opacity` red channel into `diffuse` alpha when every diffuse alpha is `255` and dimensions match.
+// TODO(FEAT-22-24-04): called by role preview and world renderer upload paths.
+pub fn apply_opacity_mask_if_opaque(
+    diffuse: &mut [u8],
+    diffuse_dims: (u32, u32),
+    opacity: &[u8],
+    opacity_dims: (u32, u32),
+) {
+    if diffuse_dims != opacity_dims
+        || diffuse.len() != opacity.len()
+        || diffuse.as_chunks::<4>().0.iter().any(|px| px[3] != 255)
+    {
+        return;
+    }
+    for (d, o) in diffuse
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(opacity.as_chunks::<4>().0)
+    {
+        d[3] = o[0];
+    }
 }
 
 /// Fully parsed `.mtl` material file containing one or more subsets.

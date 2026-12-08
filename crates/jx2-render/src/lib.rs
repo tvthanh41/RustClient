@@ -39,9 +39,10 @@ pub use coords::{
     Z_ELEVATION_SHIFT,
 };
 pub use entity_pipeline::{
-    build_preview_view_proj, build_preview_world_transform, BonePaletteUniform,
-    EntityRenderPipeline, EntityTextureCache, GpuSkinnedVertex, GpuSpriteVertex, ModelUniforms,
-    SkinnedSceneUniforms, MAX_BONES_PER_PALETTE, SKINNED_MESH_SHADER_WGSL, SPRITE_SHADER_WGSL,
+    build_preview_view_proj, build_preview_world_transform, resolve_subset_blend_mode,
+    BonePaletteUniform, EntityRenderPipeline, EntityTextureCache, GpuSkinnedVertex,
+    GpuSpriteVertex, ModelUniforms, SkinnedSceneUniforms, MAX_BONES_PER_PALETTE,
+    SKINNED_MESH_SHADER_WGSL, SPRITE_SHADER_WGSL,
 };
 pub use error::RenderError;
 pub use fx::{
@@ -55,9 +56,9 @@ pub use map_data::{
     MapListEntry, ObstacleKind, ObstacleShape, RegionData, TrapCell, WorFile,
 };
 pub use material::{
-    candidate_texture_virtual_paths, extract_filename, resolve_texture_virtual_path, D3dMaterial,
-    MaterialFile, MaterialSubset, MaterialSubsetFlags, MaterialTextureStage, MIN_MTL_HEADER_SIZE,
-    MTL_MAGIC,
+    apply_opacity_mask_if_opaque, candidate_texture_virtual_paths, extract_filename,
+    resolve_texture_virtual_path, D3dMaterial, MaterialFile, MaterialSubset, MaterialSubsetFlags,
+    MaterialTextureStage, MIN_MTL_HEADER_SIZE, MTL_MAGIC,
 };
 pub use mesh::{
     BoneKind, MeshBone, MeshFile, MeshSocket, MeshSubset, MeshVertex, MESH_MAGIC,

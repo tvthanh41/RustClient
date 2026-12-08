@@ -4,10 +4,12 @@ use std::path::Path;
 use std::sync::Arc;
 
 use jx2_render::{
-    calculate_isometric_sort_key, clear_color_target, BlendMode, BonePaletteUniform,
-    EntityRenderPipeline, EntityTextureCache, GpuSkinnedVertex, GpuSpriteVertex, GraphicsContext,
-    MeshFile, MeshSubset, MeshVertex, Model3D, PaperdollCharacter, RenderConfig, SceneItem,
-    SceneLayer, SceneQueue, SkinnedSceneUniforms, SpriteQuad, MAT4_IDENTITY, MAX_BONES_PER_PALETTE,
+    apply_opacity_mask_if_opaque, calculate_isometric_sort_key, clear_color_target,
+    resolve_subset_blend_mode, BlendMode, BonePaletteUniform, D3dMaterial, EntityRenderPipeline,
+    EntityTextureCache, GpuSkinnedVertex, GpuSpriteVertex, GraphicsContext, MaterialFile,
+    MaterialSubset, MaterialSubsetFlags, MaterialTextureStage, MeshFile, MeshSubset, MeshVertex,
+    Model3D, PaperdollCharacter, RenderConfig, SceneItem, SceneLayer, SceneQueue,
+    SkinnedSceneUniforms, SpriteQuad, MAT4_IDENTITY, MAX_BONES_PER_PALETTE,
     SKINNED_MESH_SHADER_WGSL, SPRITE_SHADER_WGSL,
 };
 use jx2_vfs::PakArchive;
@@ -800,5 +802,449 @@ fn test_headless_ground_opaque_sprite_does_not_occlude_mesh_behind_z_half() {
             && mesh_over_alpha_test_ground[1] <= 10
             && mesh_over_alpha_test_ground[2] <= 10,
         "Ground AlphaTest sprite must not occlude 3D mesh at z = 0.75, got {mesh_over_alpha_test_ground:?}"
+    );
+}
+
+fn push_ndc_rect_subset(
+    vertices: &mut Vec<MeshVertex>,
+    indices: &mut Vec<u32>,
+    subsets: &mut Vec<MeshSubset>,
+    material_id: u32,
+    x_range: (f32, f32),
+    y_range: (f32, f32),
+    z: f32,
+) {
+    let base = vertices.len() as u32;
+    let index_start = indices.len() as u32;
+    let (x0, x1) = x_range;
+    let (y0, y1) = y_range;
+    vertices.extend_from_slice(&[
+        MeshVertex {
+            position: [x0, y1, z],
+            normal: [0.0, 0.0, 1.0],
+            uv: [0.0, 0.0],
+            bone_indices: [0; 4],
+            bone_weights: [0.0; 4],
+        },
+        MeshVertex {
+            position: [x1, y1, z],
+            normal: [0.0, 0.0, 1.0],
+            uv: [1.0, 0.0],
+            bone_indices: [0; 4],
+            bone_weights: [0.0; 4],
+        },
+        MeshVertex {
+            position: [x1, y0, z],
+            normal: [0.0, 0.0, 1.0],
+            uv: [1.0, 1.0],
+            bone_indices: [0; 4],
+            bone_weights: [0.0; 4],
+        },
+        MeshVertex {
+            position: [x0, y0, z],
+            normal: [0.0, 0.0, 1.0],
+            uv: [0.0, 1.0],
+            bone_indices: [0; 4],
+            bone_weights: [0.0; 4],
+        },
+    ]);
+    indices.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
+    subsets.push(MeshSubset {
+        material_id,
+        index_start,
+        index_count: 6,
+    });
+}
+
+#[test]
+fn two_subset_model_draws_two_ranges_with_distinct_textures() {
+    let ctx = GraphicsContext::new_headless(128, 128, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let target_view = ctx
+        .offscreen_view
+        .as_ref()
+        .expect("headless context must own offscreen_view");
+    let depth_view = create_depth_24_plus(ctx.device(), 128, 128);
+
+    let pipeline = EntityRenderPipeline::new(
+        ctx.device(),
+        ctx.texture_format,
+        Some(wgpu::TextureFormat::Depth24Plus),
+    );
+    let mut tex_cache = EntityTextureCache::new(ctx.device(), ctx.queue());
+
+    let red_hash = 0x1001_0001;
+    let blue_hash = 0x1001_0002;
+    let red_4x4 = [255u8, 0, 0, 255].repeat(16);
+    let blue_4x4 = [0u8, 0, 255, 255].repeat(16);
+    tex_cache.upload_rgba8(ctx.device(), ctx.queue(), red_hash, 4, 4, &red_4x4);
+    tex_cache.upload_rgba8(ctx.device(), ctx.queue(), blue_hash, 4, 4, &blue_4x4);
+
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    let mut subsets = Vec::new();
+    push_ndc_rect_subset(
+        &mut vertices,
+        &mut indices,
+        &mut subsets,
+        0,
+        (-0.75, -0.05),
+        (-0.5, 0.5),
+        0.5,
+    );
+    push_ndc_rect_subset(
+        &mut vertices,
+        &mut indices,
+        &mut subsets,
+        1,
+        (0.05, 0.75),
+        (-0.5, 0.5),
+        0.5,
+    );
+    let mesh = Arc::new(MeshFile {
+        vertices,
+        indices,
+        subsets,
+        bones: Vec::new(),
+        sockets: Vec::new(),
+        max_blend_weights_per_vertex: 0,
+    });
+    let material = Arc::new(MaterialFile {
+        subsets: vec![
+            MaterialSubset {
+                material: D3dMaterial::default(),
+                flags: MaterialSubsetFlags(0),
+                stages: Vec::new(),
+            },
+            MaterialSubset {
+                material: D3dMaterial::default(),
+                flags: MaterialSubsetFlags(0),
+                stages: Vec::new(),
+            },
+        ],
+    });
+    let model = Model3D::new(mesh, Some(material), None)
+        .with_subset_texture_hashes(vec![Some(red_hash), Some(blue_hash)]);
+
+    let scene_uniforms = SkinnedSceneUniforms {
+        view_proj: MAT4_IDENTITY,
+        light_dir: [0.0, 0.0, -1.0, 0.0],
+        ambient_color: [1.0, 1.0, 1.0, 1.0],
+        diffuse_color: [0.0, 0.0, 0.0, 1.0],
+    };
+
+    // 1. Direct model viewport path (`render_models_inner`).
+    pipeline.render_models_in_viewport(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        &scene_uniforms,
+        &tex_cache,
+        &[(&model, None, [1.0, 1.0, 1.0, 1.0])],
+        None,
+        None,
+        Some(wgpu::Color::BLACK),
+    );
+    let pixels = readback_offscreen_rgba8(&ctx);
+    let left_px = pixel_at(&pixels, 128, 38, 64);
+    let right_px = pixel_at(&pixels, 128, 90, 64);
+    assert!(
+        left_px[0] >= 245 && left_px[1] <= 10 && left_px[2] <= 10,
+        "subset 0 must sample red texture in render_models_in_viewport, got {left_px:?}"
+    );
+    assert!(
+        right_px[0] <= 10 && right_px[1] <= 10 && right_px[2] >= 245,
+        "subset 1 must sample blue texture in render_models_in_viewport, got {right_px:?}"
+    );
+
+    // 2. SceneQueue path (`push_model` -> `render_scene_queue`).
+    clear_color_target(ctx.device(), ctx.queue(), target_view, wgpu::Color::BLACK);
+    let mut scene = SceneQueue::new();
+    scene.push_model(
+        SceneLayer::WorldEntity,
+        50.0,
+        1,
+        &model,
+        BlendMode::Opaque,
+        [1.0, 1.0, 1.0, 1.0],
+    );
+    let SceneItem::Mesh(queued_mesh) = &scene.items()[0].item else {
+        panic!("expected SceneItem::Mesh");
+    };
+    assert_eq!(
+        queued_mesh.subset_texture_hashes,
+        vec![Some(red_hash), Some(blue_hash)]
+    );
+
+    pipeline.render_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        (128, 128),
+        &scene_uniforms,
+        &tex_cache,
+        &scene,
+        &[],
+    );
+    let queue_pixels = readback_offscreen_rgba8(&ctx);
+    let q_left = pixel_at(&queue_pixels, 128, 38, 64);
+    let q_right = pixel_at(&queue_pixels, 128, 90, 64);
+    assert!(
+        q_left[0] >= 245 && q_left[1] <= 10 && q_left[2] <= 10,
+        "subset 0 must sample red texture in render_scene_queue, got {q_left:?}"
+    );
+    assert!(
+        q_right[0] <= 10 && q_right[1] <= 10 && q_right[2] >= 245,
+        "subset 1 must sample blue texture in render_scene_queue, got {q_right:?}"
+    );
+}
+
+#[test]
+fn opacity_mask_zero_alpha_cuts_out_pixels() {
+    // Opaque diffuse (all alpha == 255) receives opacity red channel in alpha.
+    let mut diffuse = vec![
+        200, 100, 50, 255, // pixel 0 -> cut out (opacity red = 0)
+        10, 20, 30, 255, // pixel 1 -> kept (opacity red = 220)
+    ];
+    let opacity = vec![
+        0, 255, 255, 255, // red = 0
+        220, 0, 0, 255, // red = 220
+    ];
+    apply_opacity_mask_if_opaque(&mut diffuse, (2, 1), &opacity, (2, 1));
+    assert_eq!(diffuse, vec![200, 100, 50, 0, 10, 20, 30, 220]);
+
+    // Diffuse with existing non-255 alpha is left untouched.
+    let mut with_alpha = vec![200, 100, 50, 128, 10, 20, 30, 255];
+    let original = with_alpha.clone();
+    apply_opacity_mask_if_opaque(&mut with_alpha, (2, 1), &opacity, (2, 1));
+    assert_eq!(with_alpha, original);
+
+    // Dimension or length mismatch leaves diffuse untouched.
+    let mut mismatched = vec![200, 100, 50, 255, 10, 20, 30, 255];
+    let mismatched_orig = mismatched.clone();
+    apply_opacity_mask_if_opaque(&mut mismatched, (2, 1), &opacity, (1, 2));
+    assert_eq!(mismatched, mismatched_orig);
+    apply_opacity_mask_if_opaque(&mut mismatched, (2, 1), &opacity[..4], (2, 1));
+    assert_eq!(mismatched, mismatched_orig);
+
+    // Blend mode resolution: Additive > AlphaBlend > AlphaTest/*MAP_OPACITY > Opaque.
+    let opacity_stage = MaterialTextureStage {
+        blend_weight: 1.0,
+        map_type: "*map_opacity".to_string(),
+        raw_texture_path: String::new(),
+        texture_filename: "mask.tga".to_string(),
+    };
+    let diffuse_stage = MaterialTextureStage {
+        blend_weight: 1.0,
+        map_type: "*MAP_DIFFUSE".to_string(),
+        raw_texture_path: String::new(),
+        texture_filename: "diff.tga".to_string(),
+    };
+    let opaque_sub = MaterialSubset {
+        material: D3dMaterial::default(),
+        flags: MaterialSubsetFlags(0),
+        stages: vec![diffuse_stage.clone()],
+    };
+    assert!(!opaque_sub.has_opacity_stage());
+    assert_eq!(resolve_subset_blend_mode(&opaque_sub), BlendMode::Opaque);
+
+    let opacity_sub = MaterialSubset {
+        material: D3dMaterial::default(),
+        flags: MaterialSubsetFlags(0),
+        stages: vec![diffuse_stage, opacity_stage],
+    };
+    assert!(opacity_sub.has_opacity_stage());
+    assert_eq!(
+        resolve_subset_blend_mode(&opacity_sub),
+        BlendMode::AlphaTest
+    );
+
+    let alpha_blend_sub = MaterialSubset {
+        material: D3dMaterial::default(),
+        flags: MaterialSubsetFlags(MaterialSubsetFlags::ALPHA_BLEND),
+        stages: Vec::new(),
+    };
+    assert_eq!(
+        resolve_subset_blend_mode(&alpha_blend_sub),
+        BlendMode::AlphaBlend
+    );
+
+    let additive_sub = MaterialSubset {
+        material: D3dMaterial::default(),
+        flags: MaterialSubsetFlags(
+            MaterialSubsetFlags::ADDITIVE_BLEND | MaterialSubsetFlags::ALPHA_BLEND,
+        ),
+        stages: Vec::new(),
+    };
+    assert_eq!(
+        resolve_subset_blend_mode(&additive_sub),
+        BlendMode::Additive
+    );
+}
+
+#[test]
+fn opacity_stage_subset_cuts_out_and_opaque_draws_before_transparent() {
+    let ctx = GraphicsContext::new_headless(128, 128, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let target_view = ctx
+        .offscreen_view
+        .as_ref()
+        .expect("headless context must own offscreen_view");
+    let depth_view = create_depth_24_plus(ctx.device(), 128, 128);
+
+    let pipeline = EntityRenderPipeline::new(
+        ctx.device(),
+        ctx.texture_format,
+        Some(wgpu::TextureFormat::Depth24Plus),
+    );
+    let mut tex_cache = EntityTextureCache::new(ctx.device(), ctx.queue());
+
+    let blend_green_hash = 0x2002_0001;
+    let opaque_red_hash = 0x2002_0002;
+    let cutout_white_hash = 0x2002_0003;
+
+    let blend_green_4x4 = [0u8, 255, 0, 128].repeat(16);
+    let opaque_red_4x4 = [255u8, 0, 0, 255].repeat(16);
+    let mut cutout_white_4x4 = [255u8, 255, 255, 255].repeat(16);
+    let zero_opacity_4x4 = [0u8, 0, 0, 255].repeat(16);
+    apply_opacity_mask_if_opaque(&mut cutout_white_4x4, (4, 4), &zero_opacity_4x4, (4, 4));
+
+    tex_cache.upload_rgba8(
+        ctx.device(),
+        ctx.queue(),
+        blend_green_hash,
+        4,
+        4,
+        &blend_green_4x4,
+    );
+    tex_cache.upload_rgba8(
+        ctx.device(),
+        ctx.queue(),
+        opaque_red_hash,
+        4,
+        4,
+        &opaque_red_4x4,
+    );
+    tex_cache.upload_rgba8(
+        ctx.device(),
+        ctx.queue(),
+        cutout_white_hash,
+        4,
+        4,
+        &cutout_white_4x4,
+    );
+
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    let mut subsets = Vec::new();
+    // Subset 0 (listed first): transparent green in front of subset 1.
+    push_ndc_rect_subset(
+        &mut vertices,
+        &mut indices,
+        &mut subsets,
+        0,
+        (-0.75, -0.05),
+        (-0.5, 0.5),
+        0.25,
+    );
+    // Subset 1 (listed second): opaque red behind subset 0; must sort and draw before subset 0.
+    push_ndc_rect_subset(
+        &mut vertices,
+        &mut indices,
+        &mut subsets,
+        1,
+        (-0.75, -0.05),
+        (-0.5, 0.5),
+        0.5,
+    );
+    // Subset 2: *MAP_OPACITY cutout with zero alpha; must discard fragments leaving clear color.
+    push_ndc_rect_subset(
+        &mut vertices,
+        &mut indices,
+        &mut subsets,
+        2,
+        (0.05, 0.75),
+        (-0.5, 0.5),
+        0.5,
+    );
+
+    let mesh = Arc::new(MeshFile {
+        vertices,
+        indices,
+        subsets,
+        bones: Vec::new(),
+        sockets: Vec::new(),
+        max_blend_weights_per_vertex: 0,
+    });
+    let material = Arc::new(MaterialFile {
+        subsets: vec![
+            MaterialSubset {
+                material: D3dMaterial::default(),
+                flags: MaterialSubsetFlags(MaterialSubsetFlags::ALPHA_BLEND),
+                stages: Vec::new(),
+            },
+            MaterialSubset {
+                material: D3dMaterial::default(),
+                flags: MaterialSubsetFlags(0),
+                stages: Vec::new(),
+            },
+            MaterialSubset {
+                material: D3dMaterial::default(),
+                flags: MaterialSubsetFlags(0),
+                stages: vec![MaterialTextureStage {
+                    blend_weight: 1.0,
+                    map_type: "*MAP_OPACITY".to_string(),
+                    raw_texture_path: String::new(),
+                    texture_filename: "cutout.tga".to_string(),
+                }],
+            },
+        ],
+    });
+    let model = Model3D::new(mesh, Some(material), None).with_subset_texture_hashes(vec![
+        Some(blend_green_hash),
+        Some(opaque_red_hash),
+        Some(cutout_white_hash),
+    ]);
+
+    let scene_uniforms = SkinnedSceneUniforms {
+        view_proj: MAT4_IDENTITY,
+        light_dir: [0.0, 0.0, -1.0, 0.0],
+        ambient_color: [1.0, 1.0, 1.0, 1.0],
+        diffuse_color: [0.0, 0.0, 0.0, 1.0],
+    };
+
+    pipeline.render_models_in_viewport(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        &scene_uniforms,
+        &tex_cache,
+        &[(&model, None, [1.0, 1.0, 1.0, 1.0])],
+        None,
+        None,
+        Some(wgpu::Color {
+            r: 10.0 / 255.0,
+            g: 20.0 / 255.0,
+            b: 80.0 / 255.0,
+            a: 1.0,
+        }),
+    );
+
+    let pixels = readback_offscreen_rgba8(&ctx);
+    let blended_px = pixel_at(&pixels, 128, 38, 64);
+    assert!(
+        blended_px[0] >= 100 && blended_px[1] >= 100 && blended_px[2] <= 15,
+        "opaque subset must draw before transparent subset so green blends over red, got {blended_px:?}"
+    );
+
+    let cutout_px = pixel_at(&pixels, 128, 90, 64);
+    assert!(
+        cutout_px[0].abs_diff(10) <= 2
+            && cutout_px[1].abs_diff(20) <= 2
+            && cutout_px[2].abs_diff(80) <= 2,
+        "*MAP_OPACITY subset with alpha=0 must be discarded by AlphaTest, got {cutout_px:?}"
     );
 }

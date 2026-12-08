@@ -13,7 +13,8 @@ use std::collections::HashMap;
 use wgpu::util::DeviceExt;
 
 use crate::fx::BladeRibbonVertex;
-use crate::mesh::MeshVertex;
+use crate::material::{MaterialFile, MaterialSubset, MaterialSubsetFlags};
+use crate::mesh::{MeshFile, MeshVertex};
 use crate::model::{Model3D, SkeletalPose, MAT4_IDENTITY};
 use crate::scene_queue::{BlendMode, SceneItem, SceneLayer, SceneQueue};
 use crate::spr_anim::SpriteQuad;
@@ -26,6 +27,38 @@ pub const SKINNED_MESH_SHADER_WGSL: &str = include_str!("shaders/skinned_mesh.wg
 
 /// Bone palette capacity: `192 * 64 = 12_288` bytes, under the 16 KiB minimum uniform binding.
 pub const MAX_BONES_PER_PALETTE: usize = 192;
+
+/// Picks the draw blend mode for one subset from its material stages.
+#[must_use]
+pub fn resolve_subset_blend_mode(subset: &MaterialSubset) -> BlendMode {
+    if subset.flags.0 & MaterialSubsetFlags::ADDITIVE_BLEND != 0 {
+        BlendMode::Additive
+    } else if subset.flags.0 & MaterialSubsetFlags::ALPHA_BLEND != 0 {
+        BlendMode::AlphaBlend
+    } else if subset.flags.0 & MaterialSubsetFlags::ALPHA_TEST != 0 || subset.has_opacity_stage() {
+        BlendMode::AlphaTest
+    } else {
+        BlendMode::Opaque
+    }
+}
+
+struct SubsetDraw {
+    index_start: u32,
+    index_count: u32,
+    bind_group: wgpu::BindGroup,
+    blend_mode: BlendMode,
+}
+
+struct SubsetDrawInputs<'a> {
+    mesh: &'a MeshFile,
+    material: Option<&'a MaterialFile>,
+    subset_texture_hashes: &'a [Option<u32>],
+    fallback_hash: Option<u32>,
+    fallback_blend: BlendMode,
+    model_buffer: &'a wgpu::Buffer,
+    bone_buffer: &'a wgpu::Buffer,
+    bind_group_label: &'static str,
+}
 
 /// GPU vertex format for 2D batched sprite rendering.
 #[repr(C)]
@@ -677,9 +710,7 @@ impl EntityRenderPipeline {
         struct PreparedDraw {
             vertex_buffer: wgpu::Buffer,
             index_buffer: wgpu::Buffer,
-            index_count: u32,
-            bind_group: wgpu::BindGroup,
-            blend_mode: BlendMode,
+            subsets: Vec<SubsetDraw>,
         }
 
         let mut prepared = Vec::with_capacity(models.len() + 1);
@@ -738,56 +769,28 @@ impl EntityRenderPipeline {
                 usage: wgpu::BufferUsages::UNIFORM,
             });
 
-            let tex_view = tex_hash
-                .and_then(|h| tex_cache.get_view(h))
-                .unwrap_or(&tex_cache.fallback_view);
-
-            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("jx2_model_bg"),
-                layout: &self.model_bind_group_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: model_buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: bone_buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::TextureView(tex_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: wgpu::BindingResource::Sampler(&tex_cache.sampler),
-                    },
-                ],
-            });
-
-            let blend_mode = model
-                .material
-                .as_ref()
-                .and_then(|m| m.subsets.first())
-                .map(|s| {
-                    if s.flags.is_additive_blend() {
-                        BlendMode::Additive
-                    } else if s.flags.is_alpha_blend() {
-                        BlendMode::AlphaBlend
-                    } else if s.flags.is_alpha_test() {
-                        BlendMode::AlphaTest
-                    } else {
-                        BlendMode::Opaque
-                    }
-                })
-                .unwrap_or(BlendMode::Opaque);
+            let subsets = self.build_subset_draws(
+                device,
+                tex_cache,
+                SubsetDrawInputs {
+                    mesh: &model.mesh,
+                    material: model.material.as_deref(),
+                    subset_texture_hashes: &model.subset_texture_hashes,
+                    fallback_hash: tex_hash.or(model.texture_hash),
+                    fallback_blend: BlendMode::Opaque,
+                    model_buffer: &model_buffer,
+                    bone_buffer: &bone_buffer,
+                    bind_group_label: "jx2_model_bg",
+                },
+            );
+            if subsets.is_empty() {
+                continue;
+            }
 
             prepared.push(PreparedDraw {
                 vertex_buffer,
                 index_buffer,
-                index_count: model.mesh.indices.len() as u32,
-                bind_group,
-                blend_mode,
+                subsets,
             });
         }
 
@@ -798,9 +801,12 @@ impl EntityRenderPipeline {
             prepared.push(PreparedDraw {
                 vertex_buffer,
                 index_buffer,
-                index_count,
-                bind_group,
-                blend_mode: BlendMode::Additive,
+                subsets: vec![SubsetDraw {
+                    index_start: 0,
+                    index_count,
+                    bind_group,
+                    blend_mode: BlendMode::Additive,
+                }],
             });
         }
 
@@ -856,12 +862,18 @@ impl EntityRenderPipeline {
                 }
 
                 for draw in &prepared {
-                    rpass.set_pipeline(self.get_skinned_pipeline(draw.blend_mode));
-                    rpass.set_bind_group(0, &scene_bind_group, &[]);
-                    rpass.set_bind_group(1, &draw.bind_group, &[]);
                     rpass.set_vertex_buffer(0, draw.vertex_buffer.slice(..));
                     rpass.set_index_buffer(draw.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                    rpass.draw_indexed(0..draw.index_count, 0, 0..1);
+                    for subset in &draw.subsets {
+                        rpass.set_pipeline(self.get_skinned_pipeline(subset.blend_mode));
+                        rpass.set_bind_group(0, &scene_bind_group, &[]);
+                        rpass.set_bind_group(1, &subset.bind_group, &[]);
+                        rpass.draw_indexed(
+                            subset.index_start..subset.index_start + subset.index_count,
+                            0,
+                            0..1,
+                        );
+                    }
                 }
             }
         }
@@ -934,9 +946,7 @@ impl EntityRenderPipeline {
             Skinned {
                 vertex_buffer: wgpu::Buffer,
                 index_buffer: wgpu::Buffer,
-                index_count: u32,
-                bind_group: wgpu::BindGroup,
-                blend_mode: BlendMode,
+                subsets: Vec<SubsetDraw>,
             },
             Sprite {
                 vertex_buffer: wgpu::Buffer,
@@ -994,40 +1004,28 @@ impl EntityRenderPipeline {
                             usage: wgpu::BufferUsages::UNIFORM,
                         });
 
-                    let tex_view = m
-                        .texture_hash
-                        .and_then(|h| tex_cache.get_view(h))
-                        .unwrap_or(&tex_cache.fallback_view);
-
-                    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some("jx2_scene_mesh_bg"),
-                        layout: &self.model_bind_group_layout,
-                        entries: &[
-                            wgpu::BindGroupEntry {
-                                binding: 0,
-                                resource: model_buffer.as_entire_binding(),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 1,
-                                resource: bone_buffer.as_entire_binding(),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 2,
-                                resource: wgpu::BindingResource::TextureView(tex_view),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 3,
-                                resource: wgpu::BindingResource::Sampler(&tex_cache.sampler),
-                            },
-                        ],
-                    });
+                    let subsets = self.build_subset_draws(
+                        device,
+                        tex_cache,
+                        SubsetDrawInputs {
+                            mesh: &m.mesh,
+                            material: m.material.as_deref(),
+                            subset_texture_hashes: &m.subset_texture_hashes,
+                            fallback_hash: m.texture_hash,
+                            fallback_blend: m.blend_mode,
+                            model_buffer: &model_buffer,
+                            bone_buffer: &bone_buffer,
+                            bind_group_label: "jx2_scene_mesh_bg",
+                        },
+                    );
+                    if subsets.is_empty() {
+                        continue;
+                    }
 
                     prepared.push(PreparedSceneDraw::Skinned {
                         vertex_buffer,
                         index_buffer,
-                        index_count: m.mesh.indices.len() as u32,
-                        bind_group,
-                        blend_mode: m.blend_mode,
+                        subsets,
                     });
                 }
                 SceneItem::Sprite(s) => {
@@ -1089,9 +1087,12 @@ impl EntityRenderPipeline {
             prepared.push(PreparedSceneDraw::Skinned {
                 vertex_buffer,
                 index_buffer,
-                index_count,
-                bind_group,
-                blend_mode: BlendMode::Additive,
+                subsets: vec![SubsetDraw {
+                    index_start: 0,
+                    index_count,
+                    bind_group,
+                    blend_mode: BlendMode::Additive,
+                }],
             });
         }
 
@@ -1136,16 +1137,20 @@ impl EntityRenderPipeline {
                     PreparedSceneDraw::Skinned {
                         vertex_buffer,
                         index_buffer,
-                        index_count,
-                        bind_group,
-                        blend_mode,
+                        subsets,
                     } => {
-                        rpass.set_pipeline(self.get_skinned_pipeline(*blend_mode));
-                        rpass.set_bind_group(0, &scene_bind_group, &[]);
-                        rpass.set_bind_group(1, bind_group, &[]);
                         rpass.set_vertex_buffer(0, vertex_buffer.slice(..));
                         rpass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                        rpass.draw_indexed(0..*index_count, 0, 0..1);
+                        for subset in subsets {
+                            rpass.set_pipeline(self.get_skinned_pipeline(subset.blend_mode));
+                            rpass.set_bind_group(0, &scene_bind_group, &[]);
+                            rpass.set_bind_group(1, &subset.bind_group, &[]);
+                            rpass.draw_indexed(
+                                subset.index_start..subset.index_start + subset.index_count,
+                                0,
+                                0..1,
+                            );
+                        }
                     }
                     PreparedSceneDraw::Sprite {
                         vertex_buffer,
@@ -1166,6 +1171,91 @@ impl EntityRenderPipeline {
         }
 
         queue.submit(std::iter::once(encoder.finish()));
+    }
+
+    fn build_subset_draws(
+        &self,
+        device: &wgpu::Device,
+        tex_cache: &EntityTextureCache,
+        inputs: SubsetDrawInputs<'_>,
+    ) -> Vec<SubsetDraw> {
+        let total_indices = inputs.mesh.indices.len() as u32;
+        let ranges: Vec<(u32, u32, usize)> = if inputs.mesh.subsets.is_empty() {
+            vec![(0, total_indices, 0)]
+        } else {
+            inputs
+                .mesh
+                .subsets
+                .iter()
+                .enumerate()
+                .filter_map(|(mat_idx, subset)| {
+                    if subset.index_count == 0 || subset.index_start >= total_indices {
+                        return None;
+                    }
+                    let end = subset
+                        .index_start
+                        .saturating_add(subset.index_count)
+                        .min(total_indices);
+                    let count = end - subset.index_start;
+                    (count > 0).then_some((subset.index_start, count, mat_idx))
+                })
+                .collect()
+        };
+
+        let mut subsets = Vec::with_capacity(ranges.len());
+        for (index_start, index_count, mat_idx) in ranges {
+            let tex_hash = inputs
+                .subset_texture_hashes
+                .get(mat_idx)
+                .copied()
+                .flatten()
+                .or(inputs.fallback_hash);
+            let tex_view = tex_hash
+                .and_then(|h| tex_cache.get_view(h))
+                .unwrap_or(&tex_cache.fallback_view);
+            let blend_mode = inputs
+                .material
+                .and_then(|m| m.subsets.get(mat_idx))
+                .map(resolve_subset_blend_mode)
+                .unwrap_or(inputs.fallback_blend);
+
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(inputs.bind_group_label),
+                layout: &self.model_bind_group_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: inputs.model_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: inputs.bone_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(tex_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::Sampler(&tex_cache.sampler),
+                    },
+                ],
+            });
+
+            subsets.push(SubsetDraw {
+                index_start,
+                index_count,
+                bind_group,
+                blend_mode,
+            });
+        }
+
+        // Draw opaque and alpha-tested subsets before transparent ones so depth writes settle first.
+        subsets.sort_by_key(|s| match s.blend_mode {
+            BlendMode::Opaque | BlendMode::AlphaTest => 0u8,
+            BlendMode::AlphaBlend | BlendMode::Additive => 1u8,
+        });
+        subsets
     }
 
     fn prepare_trail_draw(

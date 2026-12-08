@@ -69,6 +69,8 @@ pub struct SceneMeshItem {
     pub material: Option<Arc<MaterialFile>>,
     /// Resolved diffuse texture VFS path hash, if available.
     pub texture_hash: Option<u32>,
+    /// Per-subset resolved diffuse texture VFS path hashes (indexed by material subset).
+    pub subset_texture_hashes: Vec<Option<u32>>,
     /// Model-to-world transformation matrix.
     pub world_transform: [[f32; 4]; 4],
     /// Alpha blending mode.
@@ -287,6 +289,7 @@ impl SceneQueue {
                 pose,
                 material,
                 texture_hash,
+                subset_texture_hashes: Vec::new(),
                 world_transform,
                 blend_mode,
                 tint,
@@ -317,6 +320,13 @@ impl SceneQueue {
             blend_mode,
             tint,
         );
+        if let Some(SceneSortItem {
+            item: SceneItem::Mesh(item),
+            ..
+        }) = self.items.last_mut()
+        {
+            item.subset_texture_hashes = model.subset_texture_hashes.clone();
+        }
     }
 
     /// Queues all active parts of an assembled `PaperdollCharacter` (head, body, legs, weapons, mount).

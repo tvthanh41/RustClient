@@ -75,6 +75,8 @@ pub struct Model3D {
     pub material: Option<Arc<MaterialFile>>,
     /// Resolved diffuse texture VFS path hash, if available.
     pub texture_hash: Option<u32>,
+    /// Per-subset resolved diffuse texture VFS path hashes (indexed by material subset).
+    pub subset_texture_hashes: Vec<Option<u32>>,
     /// Animation set file containing animation clips.
     pub anim_set: Option<Arc<AnimationSetFile>>,
     /// Currently playing animation clip name.
@@ -113,6 +115,7 @@ impl Model3D {
             mesh,
             material,
             texture_hash: None,
+            subset_texture_hashes: Vec::new(),
             anim_set,
             active_clip: None,
             elapsed_ms: 0.0,
@@ -127,6 +130,13 @@ impl Model3D {
     /// Sets the resolved diffuse texture VFS path hash on this model.
     pub fn with_texture_hash(mut self, hash: Option<u32>) -> Self {
         self.texture_hash = hash;
+        self
+    }
+
+    /// Sets per-subset resolved diffuse texture VFS path hashes on this model.
+    #[must_use]
+    pub fn with_subset_texture_hashes(mut self, hashes: Vec<Option<u32>>) -> Self {
+        self.subset_texture_hashes = hashes;
         self
     }
 
