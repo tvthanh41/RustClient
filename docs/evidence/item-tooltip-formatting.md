@@ -28,3 +28,27 @@
      - **Vendor/Repair Price (`0x004b6af0..0x004b6ddb`):** shown for `price_mode` `0..=4` (buy/sell/repair/stall/currency), skipped for `5+`.
   4. **Affixes (`0x004b7890`):** magic affixes (`0..9`) use quality color; inherent/set/inlay inactive lines use `<color=gray>`; enhancement lines (`0x00560480`) use `<color=Fire>`.
 - **Reproduce:** `objdump -d -M intel` on `0x0041a92e..0x0041a9d5`, `0x004cf420..0x004cf675`, `0x004b4f80..0x004b8244`, `0x00560480..0x00560750` (`z_unpacked.exe`).
+
+---
+
+## Addendum (2026-12-08) — Localized Vietnamese Affix Templates (`item_attribute.txt` Col 20) & Equipment Catalog Fields
+
+- **Used by:** [TASK-22-25A](../tasks/FEAT-22/Task-22-25A.md), [TASK-22-25B](../tasks/FEAT-22/Task-22-25B.md)
+- **Confidence:** `observed` (direct inspection of `shiina.pak:\settings\item\{item_attribute,cap,cloth,shoe,weapon}.txt` and `z_unpacked.exe` `0x00430080..0x00431580`)
+
+1. **Magic-affix Vietnamese templates (`\settings\item\item_attribute.txt`, 64 cols, 3,741 lines):**
+   - Column `20` (header `Miêu tả `, TCVN3-encoded) holds the localized Vietnamese display string for each attribute ID, e.g.:
+     - `id=1` (`state_stamina_max_point_add`): `Thể lực +/1`
+     - `id=2` (`state_physic_damage_rebound`): `Phản đòn sát thương/1%`
+     - `id=6` (`state_balance_damage`): `Tỷ lệ sát thương tuyệt đối /1%`
+   - Placeholders formatted by `z_unpacked.exe` (`0x00430080..0x00431580`): `/1`, `/2`, `/3` substitute sub-effect `0..2` resolved integer values; `<enter>` splits into separate tooltip lines; inline `<color=...>` tags override line color (resetting with `<color>`).
+2. **Equipment table tooltip fields (`cap.txt`, `cloth.txt`, `shoe.txt`, `weapon.txt`):**
+   - `col[8]` in `cap.txt`/`cloth.txt`/`shoe.txt`: `(Ngoại; Nội) phòng` pair (e.g. `25;17` on `Chiến Cuồng Thần Du Cân` GDP `(0, 103, 30157)`).
+   - `col[9]`/`col[10]` in `weapon.txt`: outer/inner damage ranges (already parsed in `ItemTemplate`).
+   - `col[14]` (`required_level`), `col[15]` (`required_sex`: `1=Nam`, `2=Nữ`), `col[16]` (`required_figure`), `col[27]` (`required_route`, mapped via `g_RouteNames` `0..=32`): already parsed in `ItemTemplate`.
+   - `col[20]` (`Thuyết minh`, TCVN3): flavor description (e.g. `Quản tận thiên hạ bất bình sự, dĩ thiên vi cái địa vi lư .`).
+   - `col[22]`: drop/bind display tag (e.g. `Đã khóa` on bound items).
+3. **Vietnamese UI strings (`build_item_tooltip_lines`, `crates/jx2-ui/src/item_screen.rs:2434-2506`):**
+   - Replace English `"Durability {cur}/{max}"` with `"Độ bền: {cur}/{max}"`.
+   - Replace raw `"{affix.name}: +{value}"` with the formatted Column 20 Vietnamese template (falling back gracefully only if an attribute ID has an empty template).
+   - Format vendor `price` (in copper) as Vietnamese gold/silver/copper (`vàng` = `price / 10_000`, `bạc` = `(price % 10_000) / 100`, `đồng` = `price % 100`, omitting zero leading components, prefixed `"Giá: "`).

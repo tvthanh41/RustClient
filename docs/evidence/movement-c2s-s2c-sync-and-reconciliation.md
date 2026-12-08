@@ -62,3 +62,26 @@
 2. **Verified `C2S 0x23` (`0x005078d0`) & `C2S 0x24` (`0x00507a00`) wire writes:**
    - `0x0050793e..0x005079a2`: `0x23` writes `wLength = 0x19` (`25`, `26` bytes total, including `param4` at `+0x12` and `param5` at `+0x16`) iff `cmd == 3` (`Attack`); for all other commands it writes `wLength = 0x11` (`17`, `18` bytes total) and omits `param4`/`param5`.
    - `0x00507a5b..0x00507a93`: `0x24` always sends `0x12` (`18`) bytes: `+0x00 = 0x24`, `+0x01..+0x05` unwritten padding (ignored by server `0x00663d08`; holds `npc_id` in Rust `C2sNpcImmedCommandSync`), `+0x05 = cmd`, `+0x06 = param_x`, `+0x0a = param_y`, `+0x0e = param_z`.
+
+---
+
+## Addendum (2026-12-08) — Correction: `C2S 0x24 cmd=2` Is Sit/Meditate; Live Movement MUST Use `C2S 0x23 cmd=2`
+
+- **Used by:** [TASK-22-23](../tasks/FEAT-22/Task-22-23.md)
+- **Confidence:** `observed` (`SO2GameSvrD_unpacked.bin` disassembly + `ServerFiles/enter_world.pcap` live capture)
+- **Reproduce:**
+  - `objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x005ab1b0 --stop-address=0x005ab490 D:/Games/Volam/Dev2021/GameServer2021/SO2GameSvrD_unpacked.bin`
+  - Inspect `ServerFiles/enter_world.pcap` TCP frames to port `6666` (`frames 53..75`)
+
+1. **Correction to §2 (`C2S 0x24` is NOT `MoveTo`):**
+   - `SO2GameSvrD_unpacked.bin` `0x00663d08` (`C2S 0x24` handler) dispatches into `KNpc::SendImmedCommand` (`0x005ab1b0`, jump table at `0x0138760c`):
+     - `cmd == 1`: stand / unsit
+     - **`cmd == 2` (`0x005ab432` -> `0x005ba4a0` -> `SetDoing(0x0d)`)**: **Sit / Meditate (`Doing = 0x0d`), NEVER movement!**
+     - `cmd == 3/4`: toggle walk/run bit `0x100`
+     - `cmd == 5/6`: toggle ride/fight
+   - Sending `C2S 0x24 cmd=2` from `MovementCommandEmitter::try_emit_move_to` (`crates/jx2-nav/src/command_emitter.rs:114`) and `GameSession::issue_move_command` (`crates/jx2-app/src/game_session.rs:4753`) puts the character into `Doing = 0x0d` (`NpcDoing::Special1` / Sit) on the server without moving; once synced back, `NpcDoing::blocks_client_move()` (`crates/jx2-world/src/fsm.rs:157`) rejects all subsequent local clicks.
+2. **Verified live movement packet (`C2S 0x23`, 18 bytes):**
+   - `SO2GameSvrD` `0x00663bd4` (`C2S 0x23` -> `KNpc::SendCommand` `0x005aca52`) handles **`cmd == 2` (`MoveTo`)**, reading `param_x` (`i32`), `param_y` (`i32`), and `param_z & 0xFFFF` (`subworld_id`, masked at `0x00663cab`).
+   - Confirmed in `ServerFiles/enter_world.pcap` (all 79 C2S frames on port `6666`): every single movement packet (`frames 53..75`) is **18-byte `C2S 0x23`**: `23 11000000 02 <x:i32> <y:i32> <subworld_id:i32>`. Zero `C2S 0x24` movement frames exist.
+3. **Combat input default skill gap (`crates/jx2-app/src/game_session.rs:362, 2856, 2883`):**
+   - `GameSession::selected_skill` starts as `None` and is never auto-selected when skills sync (`S2C 0x32` / login), causing both left-click hostile target (`MouseAction`) and right-click (`MouseForce1`) to return `CombatInputOutcome::None`. Auto-selecting the first active learned skill (or basic attack skill `1`) when `selected_skill.is_none()` restores immediate combat responsiveness.

@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 39 | 39 | 0 | 0 |
+| 53 | 39 | 0 | 14 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -47,3 +47,17 @@
 | [TASK-22-06-01](Task-22-06-01.md) | `MEDIUM` | Route legacy `KUiSelPlayer` `Cancel` (`role_select_cancel`) to `KUiSelServer` (`0x2a89b2eb`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-10-01](Task-22-10-01.md) |
 | [TASK-22-09-01](Task-22-09-01.md) | `LOW` | Wire `Escape` key on `KUiSelServer` to request exit matching `Cancel` (`0x00660d40`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-06-01](Task-22-06-01.md) |
 | [TASK-22-22-01](Task-22-22-01.md) | `HIGH` | Render and bind F3 3D paperdoll external texture in `pak_skin_atlas_tests::render_host_to_png` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-22B](Task-22-22B.md) |
+| [TASK-22-23](Task-22-23.md) | `CRITICAL` | Switch live movement from `C2S 0x24` (Sit) to 18-byte `C2S 0x23` (`param_z = subworld_id`), allow moving out of Sit, and auto-select default skill | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-22-01](Task-22-22-01.md) |
+| [TASK-22-24A](Task-22-24A.md) | `CRITICAL` | Fix `MaterialFile::parse` bogus length check, unmapped child-bone skinning (`FL_Bone*`), and raise `MAX_BONES_PER_PALETTE` to `192` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-22-01](Task-22-22-01.md) |
+| [TASK-22-24B](Task-22-24B.md) | `CRITICAL` | Render per-subset textures & alpha/opacity blend modes in `EntityRenderPipeline`, fix preview yaw (`0.0`) & `.mtl` logging | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-24A](Task-22-24A.md) |
+| [TASK-22-25A](Task-22-25A.md) | `HIGH` | Parse `item_attribute.txt` Column 20 Vietnamese templates and equipment defense/flavor fields in `jx2-item` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-22-01](Task-22-22-01.md) |
+| [TASK-22-25B](Task-22-25B.md) | `HIGH` | Render localized Vietnamese equipment tooltips in `jx2-ui` (`Độ bền`, base stats, requirements, rich-text affixes, flavor, `vàng/bạc/đồng`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-25A](Task-22-25A.md) |
+| [TASK-22-26](Task-22-26.md) | `LOW` | Fix F3 `WndSubTitle`/`WndLabel` tab overlap and `KUiSelPlayer` `Level0..2` overflow into `LoginOrDeleteTime` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-22-01](Task-22-22-01.md) |
+| [TASK-22-27](Task-22-27.md) | `CRITICAL` | Index `\settings\npcs.txt` by 32-bit `g_FileName2Id` hash of Column 1 in `NpcTemplateTable` and update `WorldState` `S2C 0x24` spawning | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-22-01](Task-22-22-01.md) |
+| [TASK-22-28A](Task-22-28A.md) | `CRITICAL` | Fix `NpcResRegistry::parse_basic_actions` headers and add deterministic `.ani` clip fallback so `UnknownClip` never deletes NPC visuals | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-27](Task-22-27.md) |
+| [TASK-22-28B](Task-22-28B.md) | `HIGH` | Attach normal NPC weapons (`插槽1/2`, `武器名称1/2`) and mounted NPCs (`坐骑` + `马上动作名`) in `NpcResRegistry` and `WorldRenderBridge` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-24B](Task-22-24B.md), [TASK-22-28A](Task-22-28A.md) |
+| [TASK-22-29A](Task-22-29A.md) | `HIGH` | Implement runtime display mode & resolution switching (`AppWindow`, `PhysicalSize`, `Alt+Enter`/`--windowed`, `DawnUiShell::resize` clamp) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-22-01](Task-22-22-01.md) |
+| [TASK-22-29B](Task-22-29B.md) | `HIGH` | Enable `KUiOptions` resolution selector (`BtnResolution`/`BtnPopMenu`/`[Resolutions]`), `BtnDefaultMode`, and `config.ini` resolution persistence | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-29A](Task-22-29A.md) |
+| [TASK-22-30A](Task-22-30A.md) | `HIGH` | Decode remaining `S2C 0x34` combat/speed/element/EXP tags and load `gblvar_cfg.ini` & `uplevel.txt` in `jx2-world` / `jx2-app` | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-22-01](Task-22-22-01.md) |
+| [TASK-22-30B](Task-22-30B.md) | `CRITICAL` | Fix `LEGACY_STAT_WIRE_ORDER` stat scramble to 1:1 `[Str, Dex, Eng, Vit, Ins]` across F3 UI & stat allocation | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-22-01](Task-22-22-01.md) |
+| [TASK-22-30C](Task-22-30C.md) | `HIGH` | Wire all 25 F3 `[TextAttrs]` rows, 5-element widgets, `TxtNextLevelExp`, and fix `_txt1` right-edge clipping | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-30A](Task-22-30A.md), [TASK-22-30B](Task-22-30B.md) |

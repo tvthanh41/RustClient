@@ -101,3 +101,46 @@ Scheme prefix: `\ui\第三版\`.
 | `2` | `BtnInfoPad_2` | `Thú nuôi` | `KUiPlayerPetPad` | `\ui\第三版\主界面-玩家信息分页-宠物.ini` | `0x8c1b9a5e` | `0,57 390x388` |
 | `3` | `BtnInfoPad_3` | `Thông tin sư đồ` | `KUiMasterPrentice` | `\ui\第三版\主界面-玩家信息分页-师徒.ini` | `0xe88e6ea9` | `5,57 331x388` (`s师徒主界面.spr`) |
 | `4` | `BtnInfoPad_4` | `Thông tin kết hôn` | `KUiMarriageInfo` | `\ui\第三版\主界面-玩家信息分页-婚姻.ini` | `0x7da8d02b` | `5,57 326x388` (`j结婚_底图.spr`) |
+
+---
+
+## Addendum (2026-12-08) — `0x7a35dec6` `WndSubTitle` / `WndLabel` Overlap with `BtnInfoPad_1..2`
+
+- **Used by:** [TASK-22-26](../tasks/FEAT-22/Task-22-26.md)
+- **Confidence:** `observed` (live `0x7a35dec6` INI dump from `shiina.pak` + user screenshot)
+
+1. In `shiina.pak:0x7a35dec6`:
+   - `[WndTitle]` (`._Parent=MainHead`): `Left=0, Top=8, Width=340, Height=16` (`y=8..24`).
+   - `[BtnInfoPad_0..2]`: `Top=31, Height=20` (`y=31..51`), spanning `x=5..233`.
+   - `[WndSubTitle]`: `Left=90, Top=42, Width=96, Height=15` (`y=42..57`) — directly overlaps `BtnInfoPad_1` (`Tin tức`, `x=81..156, y=31..51`).
+   - `[WndLabel]`: `Left=192, Top=43, Width=12, Height=12` (`y=43..55`) — directly overlaps `BtnInfoPad_2` (`Thú nuôi`, `x=158..233, y=31..51`) and `Width=12` clips `"Nam"`/`"Nữ"`.
+2. During F3 frame normalization (`crates/jx2-ui/src/item_screen.rs`), reposition `WndSubTitle` and `WndLabel` into the non-overlapping header band above the tabs (`Top=8, Height=16`, `bottom <= 30`, with `WndLabel` `Width >= 36`) — or below the tabs without intersecting `BtnInfoPad_0..4` or `RoleImg` — while keeping `WndSubTitle` and `WndLabel` text bound for `f3_character_sheet_tests`.
+
+---
+
+## Addendum 2 (2026-12-08) — Complete 25-Row `[TextAttrs]` `S2C 0x34` Tags, Client-Side Dodge/Accuracy (`gblvar_cfg.ini`), `uplevel.txt`, 5-Elements & `_txt1` Clipping
+
+- **Used by:** [TASK-22-30A](../tasks/FEAT-22/Task-22-30A.md), [TASK-22-30B](../tasks/FEAT-22/Task-22-30B.md), [TASK-22-30C](../tasks/FEAT-22/Task-22-30C.md)
+- **Confidence:** `observed` (`z_unpacked.exe` `0x415095..0x41596c`, `0x508bf8..0x50a60c`, `0x514140..0x516600`, `0x5fe400..0x5fe5d5`, `0x733c20..0x734c14`; `SO2GameSvrD_unpacked.bin` `0x52fab2..0x533000`; `ServerFiles/enter_world.pcap`; `shiina.pak`/`update_c.pak`)
+
+1. **Missing `S2C 0x34` tags (`z_unpacked.exe 0x508bf8..0x50a4c5`, `SO2GameSvrD 0x52fab2..0x533000`):**
+   - `0x0a`/`0x0e`/`0x0f`: 64-bit current EXP (`KNpc+0x38a0/+0x38a4`).
+   - `0x1f` (`i16`): `Tốc độ đánh thường` (`_txt18`, `attr[0x2d]`; `enter_world.pcap` F3 sends `100`).
+   - `0x2c` (`u16`): `Tốc độ di chuyển` (`_txt19`, format **`%d/%d`** `walk/run` = `lo8` `attr[0x99]` / `hi8` `attr[0x9a]`; `enter_world.pcap` F3 sends `0x0e05` -> `5/14`).
+   - `0x3b` (`i16`): `Sát thương` (`_txt5`, `attr[0x90]`).
+   - `0x3c` (`i16`): `Chí mạng` (`_txt10`, hi8 signed `(v >> 8)` -> `attr[0x9f]`; `enter_world.pcap` F3 sends `0x0100` -> `1`).
+   - `0x3d` (`i16`) + `0x3e` (`i16`) + `0x3f` (`i16`): `Ngoại phòng` (`_txt7`, format `%d%%+%d`, `0x3d` hi8 signed `attr[0x9e]` + `0x3e` `attr[0x1b]`) and `Nội phòng` (`_txt8`, format `%d%%+%d`, `0x3d` lo8 unsigned `attr[0x9d]` + `0x3f` `attr[0x1a]`; `enter_world.pcap` F17 sends `0x3f=1` -> `0%+1`).
+   - `0x42` (`i16`): `Tốc độ xuất chiêu` (`_txt17`, `attr[0x92]`).
+   - `0x72, 0x74, 0x76, 0x78, 0x7a` (`i16`): 5-Element Attack (`txtElementAttack_0..4`, `attr[0x191 + 2*i]`).
+   - `0x73, 0x75, 0x77, 0x79, 0x7b` (`i16`): 5-Element Defend (`txtElementDefend_0..4`, `attr[0x192 + 2*i]`).
+   - `0x82` (`i16`): `Bạo kích` (`_txt11`, `attr[0x1ca]`); `0x83` (`i16`): `Bạo kích cộng thêm` (`_txt13`, `attr[0x1cd]`); `0x84` (`i16`): `Bạo phòng` (`_txt12`, `attr[0x1cb]`); `0x85` (`i16`): `Miễn giảm bạo kích` (`_txt14`, `attr[0x1ce]`).
+   - `0x86` (`i16`): Dodge flat bonus (`attr[0x1d0]`); `0x87` (`i16`): Accuracy flat bonus (`attr[0x1d2]`).
+   - `0x89` (`i16`): `Phá địch` (`_txt15`, `attr[0x1db]`); `0x8a` (`i16`): `Vô cụ` (`_txt16`, `attr[0x1dc]`).
+2. **Server delta-sync zero omission (`SO2GameSvrD 0x52fdc2..0x52fdfe`):** Server shadows start at `0` and omit tags whose value is `0` (including tag `0x1a` `Tiềm năng`). Legacy zero-initializes `KPlayer+0x665c = 0` and all `KNpc.attr[...] = 0`, displaying `0` (or `0%+0`) once `S2C 0x23` arrives — never `"-"`.
+3. **Client-side Dodge (`_txt9`, `0x516260`) & Accuracy (`_txt6`, `0x5165e0`):**
+   - Loaded from `\settings\datacfg\gblvar_cfg.ini` (`[GlovalVariable]`, `0x24fc8a21`, present in `update_c.pak`/`shiina.pak`/`settings_c.pak`):
+     - Dodge (`attr[0x1d8]`): `trunc_f32((reborn * 10000 + (level + 1) * 400 + str * 0 + dex * 180 + eng * 0 + vit * 20 + ins * 300) / 100.0 + dodge_bonus_1d0)` (using INI coefficients `gblvar{TransLife,Level,Strength,Desterity,Energy,Vitality,Observe}2DogePara`).
+     - Accuracy (`attr[0x1d9]`): `trunc_f32((reborn * 8500 + (level + 1) * 300 + str * 100 + dex * 100 + eng * 20 + vit * 20 + ins * 80) / 100.0 + accuracy_bonus_1d2)` (using INI coefficients `gblvar*2HitPara`).
+4. **Next-level EXP (`TxtNextLevelExp`, `0x5fe400..0x5fe5d5`):** Loaded from `\settings\uplevel.txt` (`0x2803c186`, present in `shiina.pak`/`settings_c.pak`/`settings.pak`), row = `level + 1` (1-based line `level + 2`, `level in 1..=99`), `next_exp = col[3 + reborn*4] * 2_000_000_000i64 + col[2 + reborn*4]`.
+5. **Correction to Addendum §2 (`LEGACY_STAT_WIRE_ORDER`):** Wire stat order is **1:1 `[0, 1, 2, 3, 4]`** (`[Str, Dex, Eng, Vit, Ins]`), NOT `[0, 2, 3, 1, 4]` (see [character-equip-and-stat-actions.md](character-equip-and-stat-actions.md) Addendum 2026-12-08).
+6. **`_txt1` (`Sinh lực`) right-edge clipping:** `0x3c652479` defines `[AttributePad]` `Width=178` and `[TextAttrs]` `Left=18, Width=180` (`18 + 180 = 198 > 178`). Intersecting with `AttributePad.absolute` (`item_screen.rs:1547,1595,1683,1708`) cuts text width to `160px`, clipping 6-digit HP (`322499/348800`); legacy draws across the full `180px` width clamped only to F3/viewport.
