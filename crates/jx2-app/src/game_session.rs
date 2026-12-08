@@ -2819,6 +2819,37 @@ impl GameSession {
         true
     }
 
+    /// Active combat styles only: `skill_type % 100` in `-1..=2` (`0x0046c30b..0x0046c3a1`).
+    fn is_active_combat_skill(&self, skill_id: u16) -> bool {
+        self.sim
+            .world
+            .skills
+            .get(skill_id)
+            .is_some_and(|def| matches!(def.skill_type % 100, -1..=2))
+    }
+
+    /// Client playability policy (`U-22-23-2`): prefer skill `1`, else the lowest learned active skill.
+    fn try_auto_select_default_skill(&mut self) {
+        if self.selected_skill.is_some() {
+            return;
+        }
+        if self.is_active_combat_skill(1) && self.select_skill(1) {
+            return;
+        }
+        let candidates: Vec<u16> = self
+            .sim
+            .world
+            .local_skills
+            .learned_levels()
+            .map(|(skill_id, _)| skill_id)
+            .collect();
+        for skill_id in candidates {
+            if self.is_active_combat_skill(skill_id) && self.select_skill(skill_id) {
+                return;
+            }
+        }
+    }
+
     /// Uses the selected skill for an admitted target or ground command. Legacy anchor: 0x0040c925.
     pub fn handle_combat_action(
         &mut self,
@@ -3515,6 +3546,10 @@ impl GameSession {
             }
             _ => self.sim.apply_decoded_server_packet(&packet),
         };
+
+        if matches!(packet, ServerPacket::PlayerAttrSync(_)) {
+            self.try_auto_select_default_skill();
+        }
 
         let after_local_dw_id = self.local_player_dw_id();
         if matches!(packet, ServerPacket::PlayerNormalSync(_)) {

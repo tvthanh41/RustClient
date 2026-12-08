@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 66 | 40 | 0 | 26 |
+| 66 | 41 | 0 | 25 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -48,7 +48,7 @@
 | [TASK-22-09-01](Task-22-09-01.md) | `LOW` | Wire `Escape` key on `KUiSelServer` to request exit matching `Cancel` (`0x00660d40`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-06-01](Task-22-06-01.md) |
 | [TASK-22-22-01](Task-22-22-01.md) | `HIGH` | Render and bind F3 3D paperdoll external texture in `pak_skin_atlas_tests::render_host_to_png` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-22B](Task-22-22B.md) |
 | [TASK-22-23-01](Task-22-23-01.md) | `CRITICAL` | Emit 18-byte `C2S 0x23` `MoveTo` (`param_z = subworld_id`) for live click-to-move instead of `C2S 0x24` (Sit) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-22-01](Task-22-22-01.md) |
-| [TASK-22-23-02](Task-22-23-02.md) | `CRITICAL` | Auto-select a default active skill when `S2C 0x32` skills sync (`U-22-23-2`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-23-01](Task-22-23-01.md) |
+| [TASK-22-23-02](Task-22-23-02.md) | `CRITICAL` | Auto-select a default active skill when `S2C 0x32` skills sync (`U-22-23-2`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-23-01](Task-22-23-01.md) |
 | [TASK-22-24-01](Task-22-24-01.md) | `CRITICAL` | Fix `MaterialFile::parse` bogus length check and raise `MAX_BONES_PER_PALETTE` to `192` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-22-01](Task-22-22-01.md) |
 | [TASK-22-24-02](Task-22-24-02.md) | `CRITICAL` | Animate unmapped child bones (`FL_Bone*`) through their animated parent chain in `Model3D::evaluate_pose` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-22-01](Task-22-22-01.md) |
 | [TASK-22-24-03](Task-22-24-03.md) | `CRITICAL` | Draw each material subset with its own texture and blend mode in `jx2-render` (`SceneMeshItem`, `EntityRenderPipeline`) | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-24-01](Task-22-24-01.md), [TASK-22-24-02](Task-22-24-02.md) |

@@ -581,3 +581,90 @@ fn session_replay_links_cast_projectile_and_authoritative_feedback() {
         "0x96 status must remain visible in RenderFrame after local 0x2a death"
     );
 }
+
+#[test]
+fn skill_sync_auto_selects_default_active_skill() {
+    let sim = WorldSimulation::new(real_vfs()).expect("WorldSimulation::new must succeed");
+    let mut session = GameSession::new(sim);
+    feed_s2c(&mut session, &sync_world_packet(100, ACTIVE_CENTER));
+    feed_s2c(
+        &mut session,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, ACTIVE_MPS),
+    );
+    assert!(session.selected_skill.is_none());
+
+    // Non-active (passive) skills must not be auto-selected.
+    let passive_id = (1..=u16::MAX)
+        .find(|&id| {
+            session
+                .sim
+                .world
+                .skills
+                .get(id)
+                .is_some_and(|def| !matches!(def.skill_type % 100, -1..=2))
+                && session.sim.world.skills.is_valid_skill_level(id, 1)
+        })
+        .expect("real VFS must contain at least one non-active skill");
+    let passive_val = (u32::from(passive_id) | (1u32 << 16)) as i32;
+    feed_s2c(
+        &mut session,
+        &ServerPacket::PlayerAttrSync(S2cPlayerAttrSync {
+            attr_id: 3,
+            value: passive_val,
+        }),
+    );
+    assert!(session.selected_skill.is_none());
+
+    let skill_val = (u32::from(SKILL_ID) | (u32::from(SKILL_LEVEL) << 16)) as i32;
+    feed_s2c(
+        &mut session,
+        &ServerPacket::PlayerAttrSync(S2cPlayerAttrSync {
+            attr_id: 3,
+            value: skill_val,
+        }),
+    );
+    assert_eq!(session.selected_skill, Some((SKILL_ID, SKILL_LEVEL)));
+}
+
+#[test]
+fn skill_sync_keeps_existing_selection() {
+    let sim = WorldSimulation::new(real_vfs()).expect("WorldSimulation::new must succeed");
+    let mut session = GameSession::new(sim);
+    feed_s2c(&mut session, &sync_world_packet(100, ACTIVE_CENTER));
+    feed_s2c(
+        &mut session,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, ACTIVE_MPS),
+    );
+    assert!(session.selected_skill.is_none());
+
+    let other_skill_id = (1..=u16::MAX)
+        .find(|&id| {
+            id != SKILL_ID
+                && session
+                    .sim
+                    .world
+                    .skills
+                    .get(id)
+                    .is_some_and(|def| matches!(def.skill_type % 100, -1..=2))
+                && session.sim.world.skills.is_valid_skill_level(id, 1)
+        })
+        .expect("real VFS must contain another active combat skill");
+
+    session
+        .sim
+        .world
+        .local_skills
+        .apply_learned_level(other_skill_id, 1);
+    assert!(session.select_skill(other_skill_id));
+    assert_eq!(session.selected_skill, Some((other_skill_id, 1)));
+
+    let skill_val = (u32::from(SKILL_ID) | (u32::from(SKILL_LEVEL) << 16)) as i32;
+    feed_s2c(
+        &mut session,
+        &ServerPacket::PlayerAttrSync(S2cPlayerAttrSync {
+            attr_id: 3,
+            value: skill_val,
+        }),
+    );
+    assert_eq!(session.selected_skill, Some((other_skill_id, 1)));
+}
