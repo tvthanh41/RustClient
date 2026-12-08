@@ -4,6 +4,7 @@ mod item_protection;
 mod party;
 mod player_interact;
 mod quest_log;
+mod role_status_hud;
 mod shop;
 mod skill_screen;
 mod stall;
@@ -129,6 +130,10 @@ pub use player_interact::PLAYER_SOCIAL_MENU_DRAW_TAG;
 pub use quest_log::{
     compose_legacy_quest_log_layout, prepare_legacy_task_cancel_layout,
     LEGACY_F11_QUEST_FRAME_HASH, LEGACY_F11_QUEST_PAGE_HASH, LEGACY_TASK_CANCEL_HASH,
+};
+pub use role_status_hud::{
+    bind_legacy_role_status_widgets, draw_legacy_role_status_overlay,
+    prepare_legacy_role_status_layout, sync_role_status_hud, LEGACY_ROLE_STATUS_HASH,
 };
 pub use shop::{
     LEGACY_SHOP_BUY_MODAL_HASH, LEGACY_SHOP_PANEL_HASH, LEGACY_SHOP_REPAIR_MODAL_HASH,
@@ -406,6 +411,7 @@ fn is_persistent_world_hud(hash: u32) -> bool {
             skill_screen::LEGACY_QUICKBAR_HASH
                 | crate::minimap::LEGACY_MINIMAP_HASH
                 | party::LEGACY_PARTY_HUD_HASH
+                | role_status_hud::LEGACY_ROLE_STATUS_HASH
         )
 }
 
@@ -559,6 +565,12 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
     if let Some(party_hud) = load_optional_layout(archives, party::LEGACY_PARTY_HUD_HASH) {
         docs.push(party::prepare_legacy_party_hud_layout(&party_hud));
     }
+    if let Some(mut role_status) =
+        load_optional_layout(archives, role_status_hud::LEGACY_ROLE_STATUS_HASH)
+    {
+        role_status_hud::prepare_legacy_role_status_layout(&mut role_status);
+        docs.push(role_status);
+    }
     if let (Some(gframe), Some(gt0), Some(gt1), Some(gt2), Some(gt3)) = (
         load_optional_layout(archives, guild::LEGACY_GUILD_PANEL_HASH),
         load_optional_layout(archives, guild::LEGACY_GUILD_TAB_HASHES[0]),
@@ -637,6 +649,7 @@ fn bind_legacy_world_screen(
     });
     chat::bind_legacy_chat_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     party::bind_legacy_party_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
+    role_status_hud::bind_legacy_role_status_widgets(screen);
     guild::bind_legacy_guild_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     trade::bind_legacy_trade_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     stall::bind_legacy_stall_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
@@ -703,6 +716,7 @@ fn ensure_quickbar_open(
     ensure_persistent_hud_open(shell, pak_source, skill_screen::LEGACY_QUICKBAR_HASH);
     ensure_persistent_hud_open(shell, pak_source, crate::minimap::LEGACY_MINIMAP_HASH);
     ensure_persistent_hud_open(shell, pak_source, party::LEGACY_PARTY_HUD_HASH);
+    ensure_persistent_hud_open(shell, pak_source, role_status_hud::LEGACY_ROLE_STATUS_HASH);
     if let Some(hud) = shell
         .screens_mut()
         .iter_mut()
@@ -1208,6 +1222,7 @@ fn bind_legacy_screen_widgets(screen: &mut OpenScreen) {
     bind_legacy_connect_info_widgets(screen, &ConnectInfoStage::Hidden);
     bind_legacy_system_menu_widgets(screen);
     bind_legacy_options_widgets(screen);
+    role_status_hud::bind_legacy_role_status_widgets(screen);
 }
 
 fn has_legacy_connect_info(shell: &DawnUiShell) -> bool {
@@ -9020,6 +9035,8 @@ impl ScreenHost {
                     crate::minimap::sync_minimap_widgets(
                         screen, map_name, player_mps, flag_mps, None,
                     );
+                } else if screen.hash == role_status_hud::LEGACY_ROLE_STATUS_HASH {
+                    role_status_hud::sync_role_status_hud(screen, &world.session);
                 }
             }
             self.sync_legacy_party_hud_visibility();
@@ -9315,6 +9332,12 @@ impl ScreenHost {
                                 local_dw_id,
                             );
                         }
+                    } else if screen.hash == role_status_hud::LEGACY_ROLE_STATUS_HASH {
+                        role_status_hud::draw_legacy_role_status_overlay(
+                            screen,
+                            &world.session,
+                            part,
+                        );
                     } else if party::is_party_panel_hash(screen.hash) {
                         if let Some(party_view) = party_view.as_ref() {
                             party::draw_party_overlay(

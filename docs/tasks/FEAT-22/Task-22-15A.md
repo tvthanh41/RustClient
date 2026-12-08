@@ -1,6 +1,6 @@
 # TASK-22-15A: Load, normalize, open, and bind top-left persistent player HUD `KUiRoleStatus` (`0x96211aae`) vitals & bars
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Severity:** `HIGH`
 - **Complexity:** `[Complexity: High]`
 - **Origin:** Planned (FEAT-22, Live Audit Track 4 `T4-04`)
@@ -51,11 +51,11 @@ Expect: all tests pass, 0 failed (`missing == 0` in `pak_skin_atlas_tests`).
 - `ScreenLayer::Hud` layering (owned by `TASK-22-19`)
 
 ## Done when
-- [ ] `KUiRoleStatus` (`0x96211aae`) opens on world entry with all real INI quirks normalized, `Img18`/`StatusPic*` hidden, vitals/level bound, and `ShadowColor` masks rendered
-- [ ] `role_status_hud_tests` passes (production caller: `ScreenHost::ensure_persistent_hud_open`, `tick`, `draw_list`)
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --lib --test role_status_hud_tests --test pak_skin_atlas_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test role_status_hud_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
-- [ ] No field/state is written but never read
+- [x] `KUiRoleStatus` (`0x96211aae`) opens on world entry with all real INI quirks normalized, `Img18`/`StatusPic*` hidden, vitals/level bound, and `ShadowColor` masks rendered
+- [x] `role_status_hud_tests` passes (production caller: `ScreenHost::ensure_persistent_hud_open`, `tick`, `draw_list`)
+- [x] Scoped tests pass: `cargo test -p jx2-screens --lib --test role_status_hud_tests --test pak_skin_atlas_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test role_status_hud_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
+- [x] No field/state is written but never read
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-08: Completed and approved (loaded, normalized, opened, and bound KUiRoleStatus 0x96211aae vitals, level, and spliced ShadowColor bars; 46 scoped tests with missing==0 + clippy + fmt green).
