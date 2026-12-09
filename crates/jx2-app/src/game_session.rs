@@ -2841,10 +2841,21 @@ impl GameSession {
         self.sit_requested
     }
 
-    /// `Switch([[horse]])`: queues `C2S 0x24` Mount/Dismount from the local riding flag (`entity_flags & 0x2`).
+    /// `Switch([[horse]])`: verifies non-blocking state and equipped horse in slot `0xa` (`0x00516d22`),
+    /// then queues `C2S 0x24` Mount (`5`) / Dismount (`6`) from unified riding state.
     pub fn toggle_mount(&mut self) -> Option<bool> {
         let key = self.sim.world.local_player?;
-        let riding = self.sim.world.get(key)?.entity_flags & 0x2 != 0;
+        let actor = self.sim.world.get(key)?;
+        if self.sit_requested
+            || matches!(
+                actor.doing,
+                NpcDoing::Death | NpcDoing::Corpse | NpcDoing::Special4 | NpcDoing::SpecialSkill
+            )
+        {
+            return None;
+        }
+        self.equipment_view()?.equipped(EquipmentSlot::new(0xa))?;
+        let riding = actor.equipment.is_riding || (actor.entity_flags & 0x2 != 0);
         self.queue_immed_command(if riding {
             IMMED_CMD_DISMOUNT
         } else {

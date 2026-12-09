@@ -481,6 +481,7 @@ impl WorldSyncHandler {
                     let exp = &mut entity.player_normal_sync_mirror.experience;
                     *exp = (*exp & 0xffff_ffff_ffff_0000) | u64::from(value);
                 }
+                0x1e => apply_player_state_flags(entity, value),
                 0x1f => entity.stat_sync.combat_attrs.attack_speed = i32::from(value as i16),
                 0x2c => {
                     let (walk, run) = ((value & 0xff) as u8, (value >> 8) as u8);
@@ -519,7 +520,7 @@ impl WorldSyncHandler {
                 0x02 => entity.equipment.ids.leg = value as i16,
                 0x03 => {
                     entity.equipment.ids.horse = (value as i16).max(0);
-                    entity.equipment.is_riding = entity.equipment.ids.horse > 0;
+                    entity.set_riding(entity.equipment.ids.horse > 0);
                 }
                 0x04 => {
                     let raw = value as i16;
@@ -839,6 +840,7 @@ impl WorldSyncHandler {
         if p.kind == 5 {
             entity.figure = p.series as u8; // S2C 0x24 +0x18 is the player body figure (evidence §4)
             entity.equipment = equipment_from_raw(&p.equipment);
+            entity.set_riding(entity.equipment.ids.horse > 0);
             entity.relation_byte_210 = Some(p.aux_flags_57_5d[0] as i8);
             entity.relation_mode_211 = Some((p.aux_flags_57_5d[1] & 0x0f) as i8);
             entity.relation_submode_212 = Some((p.aux_flags_57_5d[1] >> 4) as i8);
@@ -1341,7 +1343,7 @@ impl WorldSyncHandler {
             }
             5 | 6 => {
                 if let Some(entity) = world.get_mut(key) {
-                    set_flag(&mut entity.entity_flags, 0x2, p.cmd_state == 5);
+                    entity.set_riding(p.cmd_state == 5);
                 }
                 self.stats.updated += 1;
             }
@@ -1748,8 +1750,7 @@ fn apply_attack_cast_state(world: &mut WorldState, key: EntityKey, decoded: &Dec
 fn apply_player_state_flags(entity: &mut WorldEntity, flags: u16) {
     set_flag(&mut entity.entity_flags, 0x4, flags & 0x0002 != 0);
     entity.set_run_mode(flags & 0x0004 != 0);
-    // Flag 0x2; reconciled pull-based by WorldRenderBridge::reconcile_active_entities.
-    set_flag(&mut entity.entity_flags, 0x2, flags & 0x0008 != 0);
+    entity.set_riding(flags & 0x0008 != 0);
     // Flag 0x2000; reconciled pull-based by WorldRenderBridge::reconcile_active_entities.
     set_flag(&mut entity.entity_flags, 0x2000, flags & 0x0010 != 0);
     set_flag(&mut entity.entity_flags, 0x800, flags & 0x0020 != 0);

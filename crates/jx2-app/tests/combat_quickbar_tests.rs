@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use jx2_app::{CombatAction, CombatInputOutcome, GameSession};
 use jx2_combat::QuickBarSlotEntry;
-use jx2_item::{default_profile_rooms, EquipmentSlot, ItemKey, ROOM_BAG};
+use jx2_item::{default_profile_rooms, EquipmentSlot, ItemKey, ROOM_BAG, ROOM_EQUIP};
 use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
 use jx2_protocol::{
     C2sNpcImmedCommandSync, C2sSetQuickBar, C2sUseItem, ClientPacket, ItemGridCoord,
@@ -274,7 +274,7 @@ fn setup_quickbar_session() -> (GameSession, IsometricCamera) {
     let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation::new must succeed");
     let mut session = GameSession::new(sim);
     let rooms = default_profile_rooms();
-    let slots = vec![EquipmentSlot::new(0)];
+    let slots = vec![EquipmentSlot::new(0), EquipmentSlot::new(0xa)];
     session
         .configure_items(&vfs, &rooms, &slots)
         .expect("configure_items must succeed");
@@ -404,6 +404,22 @@ fn quickbar_skill_slot_selects_skill() {
 #[test]
 fn sit_and_mount_toggles_emit_immed_commands() {
     let (mut session, _) = setup_quickbar_session();
+    let catalog = session.item_catalog().expect("item_catalog configured");
+    let horse = (1..=100u16)
+        .map(|particular| ItemKey {
+            genre: 0,
+            detail: 105,
+            particular,
+        })
+        .find(|&key| catalog.get(key).is_some())
+        .expect("horse item in catalog");
+    assert!(
+        session.feed_network_frame(&encode_s2c_frame(&item_sync_packet(
+            9001,
+            horse,
+            ItemGridCoord::new(ROOM_EQUIP, 0, 0xa),
+        )))
+    );
 
     assert!(session.toggle_sit());
     assert!(!session.toggle_sit());

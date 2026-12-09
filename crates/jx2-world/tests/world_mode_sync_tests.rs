@@ -2,8 +2,8 @@
 //! across `S2C 0x24`, `0x23`, `0x34`, and `0x65` (TASK-11-06-58).
 
 use jx2_protocol::npc::{
-    NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, S2cNpcTagValueSync, S2cNpcTongSync,
-    S2cSyncWorld,
+    NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, S2cNpcSecondarySync,
+    S2cNpcTagValueSync, S2cNpcTongSync, S2cSyncWorld,
 };
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{EncodePacket, PacketWriter, ProtocolDispatcher};
@@ -311,4 +311,139 @@ fn mode_and_tong_fields_follow_0x24_0x23_0x34_0x65_contracts() {
     );
     assert!(world.get_by_dw_id(888_888).is_none());
     assert_eq!(world.entity_count(), count_before);
+}
+
+#[test]
+fn s2c_0x34_tag_0x1e_and_mount_sync_keep_riding_flags_unified() {
+    let mut dispatcher = ProtocolDispatcher::new();
+    let mut sync = WorldSyncHandler::new();
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+
+    deliver_wire(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        &S2cSyncWorld {
+            subworld_id: 1,
+            region_id: 0,
+            weather: 0,
+            reserved: [0; 4],
+        },
+        0,
+    );
+    deliver_wire(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        &player_normal(101, 0, 0),
+        1,
+    );
+    let local_key = world.get_by_dw_id(101).expect("local player spawned");
+    assert!(!world.get(local_key).unwrap().equipment.is_riding);
+    assert_eq!(world.get(local_key).unwrap().entity_flags & 0x2, 0);
+
+    // S2C 0x34 tag 0x1e with bit 0x0008 sets both entity_flags & 0x2 and equipment.is_riding.
+    deliver_wire(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        &S2cNpcTagValueSync {
+            npc_id: 101,
+            pairs: vec![(0x1e, 0x0009)],
+        },
+        2,
+    );
+    let local = world.get(local_key).unwrap();
+    assert!(local.equipment.is_riding);
+    assert_ne!(local.entity_flags & 0x2, 0);
+
+    // S2C 0x34 tag 0x1e clearing bit 0x0008 clears both fields.
+    deliver_wire(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        &S2cNpcTagValueSync {
+            npc_id: 101,
+            pairs: vec![(0x1e, 0x0001)],
+        },
+        3,
+    );
+    let local = world.get(local_key).unwrap();
+    assert!(!local.equipment.is_riding);
+    assert_eq!(local.entity_flags & 0x2, 0);
+
+    // S2C 0x34 tag 0x03 (> 0 / 0) keeps both fields synchronized.
+    deliver_wire(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        &S2cNpcTagValueSync {
+            npc_id: 101,
+            pairs: vec![(0x03, 15)],
+        },
+        4,
+    );
+    let local = world.get(local_key).unwrap();
+    assert!(local.equipment.is_riding);
+    assert_ne!(local.entity_flags & 0x2, 0);
+
+    deliver_wire(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        &S2cNpcTagValueSync {
+            npc_id: 101,
+            pairs: vec![(0x03, 0)],
+        },
+        5,
+    );
+    let local = world.get(local_key).unwrap();
+    assert!(!local.equipment.is_riding);
+    assert_eq!(local.entity_flags & 0x2, 0);
+
+    // S2C 0x27 cmd 5 / 6 keeps both fields synchronized.
+    deliver_wire(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        &S2cNpcSecondarySync {
+            id: 101,
+            cmd_state: 5,
+            param1: 0,
+            param2: 0,
+            param3: 0,
+            flag: 1,
+        },
+        6,
+    );
+    let local = world.get(local_key).unwrap();
+    assert!(local.equipment.is_riding);
+    assert_ne!(local.entity_flags & 0x2, 0);
+
+    deliver_wire(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        &S2cNpcSecondarySync {
+            id: 101,
+            cmd_state: 6,
+            param1: 0,
+            param2: 0,
+            param3: 0,
+            flag: 1,
+        },
+        7,
+    );
+    let local = world.get(local_key).unwrap();
+    assert!(!local.equipment.is_riding);
+    assert_eq!(local.entity_flags & 0x2, 0);
+
+    // S2C 0x24 with horse appearance word > 0 sets both fields on a kind-5 player.
+    let mut remote_pkt = npc_normal(202, 5, 0, 0, 0);
+    remote_pkt.equipment.equip_word_2c = 7;
+    deliver_wire(&mut dispatcher, &mut sync, &mut world, &remote_pkt, 8);
+    let remote_key = world.get_by_dw_id(202).expect("remote player spawned");
+    let remote = world.get(remote_key).unwrap();
+    assert!(remote.equipment.is_riding);
+    assert_ne!(remote.entity_flags & 0x2, 0);
 }

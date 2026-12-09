@@ -178,7 +178,7 @@ pub struct EntityEquipment {
     /// Six auxiliary appearance slot words.
     pub extra_slots: [u16; 6],
     pub is_riding: bool,
-    /// Wire appearance row ids (`S2C 0x34` tags `0x00..=0x09`, `S2C 0x24` kind 5); `horse > 0` implies `is_riding`.
+    /// Wire appearance row ids (`S2C 0x34` tags `0x00..=0x09`, `S2C 0x24` kind 5); `is_riding` is governed by `WorldEntity::set_riding` (keeping `ids.horse` intact across dismount/remount).
     pub ids: PlayerEquipmentIds,
 }
 
@@ -516,6 +516,18 @@ pub struct WorldEntity {
 impl WorldEntity {
     /// Server `KNpc` flag `0x100` = `bRunMode` (`C2S 0x24` cmd 3/4, `S2C 0x23 +0x3d` bit `0x0004`).
     pub const ENTITY_FLAG_RUN_MODE: u32 = 0x100;
+    /// Server `KNpc` flag `0x2` = `bRideHorse` (`S2C 0x34` tag `0x1e`, `S2C 0x23 +0x3d` bit `0x0008`, `S2C 0x27` cmd `5 | 6`).
+    pub const ENTITY_FLAG_RIDE_HORSE: u32 = 0x2;
+
+    /// Legacy `0x0050ab70` (`S2C 0x34` tag `0x1e`) keeps `KNpc+0x2f0` (`Flag 0x2`) and visual mount state unified; see docs/evidence/mount-sync-skillbar-and-cast-gates.md §1.
+    pub fn set_riding(&mut self, riding: bool) {
+        self.equipment.is_riding = riding;
+        if riding {
+            self.entity_flags |= Self::ENTITY_FLAG_RIDE_HORSE;
+        } else {
+            self.entity_flags &= !Self::ENTITY_FLAG_RIDE_HORSE;
+        }
+    }
 
     /// Single writer for run mode: keeps `run_mode`, the raw flag mirror, and active `Walk`/`Run` doing in step.
     pub fn set_run_mode(&mut self, running: bool) {

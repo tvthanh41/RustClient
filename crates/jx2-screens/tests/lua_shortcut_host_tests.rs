@@ -4,12 +4,13 @@ use std::sync::{Arc, OnceLock};
 use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::GameSession;
+use jx2_item::{ItemKey, ROOM_EQUIP};
 use jx2_nav::{MapRegionRect, ObstacleGrid, WorldPathGraph};
 use jx2_protocol::npc::S2cSyncWorld;
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
-    C2sNpcImmedCommandSync, ClientPacket, NpcCommandKind, ProtocolDispatcher, S2cPlayerShowChat,
-    ServerPacket,
+    C2sNpcImmedCommandSync, ClientPacket, ItemGridCoord, NpcCommandKind, ProtocolDispatcher,
+    S2cItemSync, S2cPlayerShowChat, ServerPacket,
 };
 use jx2_render::{IsometricCamera, WorldMpsCoord};
 use jx2_screens::host::{world_item_layouts, ScreenHost, PLAYER_SOCIAL_MENU_DRAW_TAG};
@@ -973,6 +974,32 @@ fn switch_sit_and_horse_reach_session() {
             tong_name_id: 0,
         })),
     );
+    let horse = {
+        let catalog = host
+            .world_session()
+            .and_then(|s| s.item_catalog())
+            .expect("item_catalog configured");
+        (1..=100u16)
+            .map(|particular| ItemKey {
+                genre: 0,
+                detail: 105,
+                particular,
+            })
+            .find(|&key| catalog.get(key).is_some())
+            .expect("real VFS catalog must contain a horse item (detail 105)")
+    };
+    feed_s2c(
+        &mut host,
+        &ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            9001,
+            horse.genre,
+            horse.detail,
+            horse.particular,
+            1,
+            0,
+            ItemGridCoord::new(ROOM_EQUIP, 0, 0xa),
+        ))),
+    );
     let metrics = FixedMetrics { per_char: 8 };
     let _ = host
         .world_session_mut()
@@ -981,7 +1008,11 @@ fn switch_sit_and_horse_reach_session() {
 
     let sit_res = click_at(&mut host, 60.0, 22.0, 10, &metrics);
     assert!(sit_res.consumed);
-    let horse_res = click_at(&mut host, 60.0, 58.0, 20, &metrics);
+    let blocked_horse_res = click_at(&mut host, 60.0, 58.0, 20, &metrics);
+    assert!(blocked_horse_res.consumed);
+    let stand_res = click_at(&mut host, 60.0, 22.0, 30, &metrics);
+    assert!(stand_res.consumed);
+    let horse_res = click_at(&mut host, 60.0, 58.0, 40, &metrics);
     assert!(horse_res.consumed);
 
     let outbound = host
@@ -994,6 +1025,13 @@ fn switch_sit_and_horse_reach_session() {
             ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync {
                 npc_id: 1001,
                 cmd_kind: NpcCommandKind::from(2),
+                param_x: 0,
+                param_y: 0,
+                param_z: 0,
+            }),
+            ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync {
+                npc_id: 1001,
+                cmd_kind: NpcCommandKind::from(1),
                 param_x: 0,
                 param_y: 0,
                 param_z: 0,

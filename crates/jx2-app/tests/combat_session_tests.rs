@@ -9,15 +9,16 @@ use std::time::{Duration, Instant};
 use jx2_app::game_loop::TICK_DURATION;
 use jx2_app::{CombatAction, CombatInputOutcome, GameSession};
 use jx2_combat::CastDecision;
+use jx2_item::{default_profile_rooms, EquipmentSlot, ItemKey, ROOM_EQUIP};
 use jx2_protocol::npc::{
     NpcCommandKind, NpcNormalEquipRaw, PackedNpcPosition, S2cNpcCommandSync, S2cNpcDeathSync,
-    S2cNpcNormalSync, S2cNpcPosMinSync,
+    S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcTagValueSync,
 };
 use jx2_protocol::player::{AntiAddictionState, S2cPlayerAttrSync, S2cPlayerNormalSync};
 use jx2_protocol::{
-    C2sSetQuickBar, ClientPacket, CombatStatusPayload, MissileSyncPhase, ProtocolDispatcher,
-    S2cCombatFeedback, S2cCombatStatus, S2cMissileRemove, S2cMissileSync, S2cSyncWorld,
-    ServerPacket, WireAttackTarget,
+    C2sNpcImmedCommandSync, C2sSetQuickBar, ClientPacket, CombatStatusPayload, ItemGridCoord,
+    MissileSyncPhase, ProtocolDispatcher, S2cCombatFeedback, S2cCombatStatus, S2cItemSync,
+    S2cMissileRemove, S2cMissileSync, S2cSyncWorld, ServerPacket, WireAttackTarget,
 };
 use jx2_render::{IsometricCamera, RegionCoord};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
@@ -667,4 +668,140 @@ fn skill_sync_keeps_existing_selection() {
         }),
     );
     assert_eq!(session.selected_skill, Some((other_skill_id, 1)));
+}
+
+#[test]
+fn toggle_mount_requires_horse_slot_and_tracks_s2c_0x34_riding_state() {
+    let vfs = real_vfs();
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation::new must succeed");
+    let mut session = GameSession::new(sim);
+    let rooms = default_profile_rooms();
+    let slots = vec![EquipmentSlot::new(0xa)];
+    session
+        .configure_items(&vfs, &rooms, &slots)
+        .expect("configure_items must succeed");
+    feed_s2c(&mut session, &sync_world_packet(100, ACTIVE_CENTER));
+    feed_s2c(
+        &mut session,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, ACTIVE_MPS),
+    );
+    let _ = session.drain_outbound_packets();
+
+    // Without a horse in slot 0xa, toggle_mount returns None and emits nothing.
+    assert_eq!(session.toggle_mount(), None);
+    assert!(session.drain_outbound_packets().is_empty());
+
+    // Equip a horse in slot 0xa (ROOM_EQUIP, 0, 10).
+    let catalog = session.item_catalog().expect("item_catalog configured");
+    let horse = (1..=100u16)
+        .map(|particular| ItemKey {
+            genre: 0,
+            detail: 105,
+            particular,
+        })
+        .find(|&key| catalog.get(key).is_some())
+        .expect("real VFS catalog must contain a horse item (detail 105)");
+    feed_s2c(
+        &mut session,
+        &ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            9001,
+            horse.genre,
+            horse.detail,
+            horse.particular,
+            1,
+            0,
+            ItemGridCoord::new(ROOM_EQUIP, 0, 0xa),
+        ))),
+    );
+
+    // Mounted via S2C 0x34 tag 0x03 -> toggle_mount emits C2S 0x24 cmd=6 (Dismount).
+    feed_s2c(
+        &mut session,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![(0x03, 15)],
+        }),
+    );
+    assert_eq!(session.toggle_mount(), Some(false));
+    assert_eq!(
+        session.drain_outbound_packets(),
+        vec![ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync {
+            npc_id: LOCAL_PLAYER_ID,
+            cmd_kind: NpcCommandKind::from(6),
+            param_x: 0,
+            param_y: 0,
+            param_z: 0,
+        })]
+    );
+
+    // S2C 0x34 tag 0x1e clears bit 0x0008 -> toggle_mount emits C2S 0x24 cmd=5 (Mount).
+    feed_s2c(
+        &mut session,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![(0x1e, 0x0001)],
+        }),
+    );
+    assert_eq!(session.toggle_mount(), Some(true));
+    assert_eq!(
+        session.drain_outbound_packets(),
+        vec![ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync {
+            npc_id: LOCAL_PLAYER_ID,
+            cmd_kind: NpcCommandKind::from(5),
+            param_x: 0,
+            param_y: 0,
+            param_z: 0,
+        })]
+    );
+
+    // S2C 0x34 tag 0x1e sets bit 0x0008 -> toggle_mount emits C2S 0x24 cmd=6 (Dismount).
+    feed_s2c(
+        &mut session,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![(0x1e, 0x0009)],
+        }),
+    );
+    assert_eq!(session.toggle_mount(), Some(false));
+    assert_eq!(
+        session.drain_outbound_packets(),
+        vec![ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync {
+            npc_id: LOCAL_PLAYER_ID,
+            cmd_kind: NpcCommandKind::from(6),
+            param_x: 0,
+            param_y: 0,
+            param_z: 0,
+        })]
+    );
+
+    // Blocking doing state (Death / Corpse / Special4 / SpecialSkill) returns None.
+    let key = session.sim.world.local_player.expect("local player");
+    session.sim.world.get_mut(key).unwrap().doing = NpcDoing::Special4;
+    assert_eq!(session.toggle_mount(), None);
+    assert!(session.drain_outbound_packets().is_empty());
+
+    session.sim.world.get_mut(key).unwrap().doing = NpcDoing::SpecialSkill;
+    assert_eq!(session.toggle_mount(), None);
+    assert!(session.drain_outbound_packets().is_empty());
+
+    // Local sit_requested also blocks mounting/dismounting until standing back up.
+    session.sim.world.get_mut(key).unwrap().doing = NpcDoing::Stand;
+    assert!(session.toggle_sit());
+    let _ = session.drain_outbound_packets();
+    assert_eq!(session.toggle_mount(), None);
+    assert!(session.drain_outbound_packets().is_empty());
+
+    assert!(!session.toggle_sit());
+    let _ = session.drain_outbound_packets();
+    assert_eq!(session.toggle_mount(), Some(false));
+    assert_eq!(
+        session.drain_outbound_packets(),
+        vec![ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync {
+            npc_id: LOCAL_PLAYER_ID,
+            cmd_kind: NpcCommandKind::from(6),
+            param_x: 0,
+            param_y: 0,
+            param_z: 0,
+        })]
+    );
 }
