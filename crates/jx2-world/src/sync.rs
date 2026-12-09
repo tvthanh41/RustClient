@@ -632,6 +632,7 @@ impl WorldSyncHandler {
             // `0x23` does not transmit five-element series: keep Unknown on spawn; only 0x24 sets it.
             series: FiveElementSeries::Unknown,
             camp: p.camp,
+            route: p.camp,
             current_camp: current_camp_from_camp(p.camp),
             // Name update: copy unconditionally on spawn, guarded on update for robustness.
             name: p.name.clone(),
@@ -813,6 +814,7 @@ impl WorldSyncHandler {
         entity.kind = NpcKind::from_raw(i32::from(p.kind));
         entity.series = FiveElementSeries::from_raw(i32::from(p.series));
         entity.camp = p.camp;
+        entity.route = p.camp;
         entity.current_camp = current_camp_from_camp(p.camp);
         // 0x24 writes raw NPC +0xb0 (VA 0x004e3740).
         entity.custom_camp = Some(p.aux_c7);
@@ -1626,6 +1628,7 @@ impl WorldSyncHandler {
             kind,
             series: FiveElementSeries::Unknown,
             camp: 0,
+            route: 0,
             current_camp: 0,
             name: String::new(),
             title: String::new(),
@@ -1788,6 +1791,7 @@ fn apply_player_fields(entity: &mut WorldEntity, p: &S2cPlayerNormalSync) {
     entity.sex = p.sex;
     entity.figure = p.figure;
     entity.camp = p.camp;
+    entity.route = p.camp;
     entity.current_camp = current_camp_from_camp(p.camp);
     // Non-empty display name updates entity name; empty preserves existing.
     if !p.name.is_empty() {

@@ -55,6 +55,7 @@ fn synthetic_entity(dw_id: u32, spatial: MapCellCoord) -> WorldEntity {
         kind: NpcKind::Player,
         series: FiveElementSeries::Metal,
         camp: 0,
+        route: 0,
         current_camp: 0,
         name: format!("Entity_{dw_id}"),
         title: String::new(),

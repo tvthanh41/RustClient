@@ -223,6 +223,7 @@ fn spawn_test_entity(
         kind,
         series: FiveElementSeries::Metal,
         camp: 0,
+        route: 0,
         current_camp: 0,
         name: "TestEntity".into(),
         title: String::new(),

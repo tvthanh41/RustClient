@@ -19,6 +19,7 @@ pub fn test_entity(kind: NpcKind, doing: NpcDoing, key_seed: u64) -> WorldEntity
         kind,
         series: FiveElementSeries::Metal,
         camp: 1,
+        route: 0,
         current_camp: 1,
         name: "RelationProbe".into(),
         title: String::new(),

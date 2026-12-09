@@ -31,6 +31,7 @@ fn create_test_entity(
         kind: NpcKind::Player,
         series: FiveElementSeries::Metal,
         camp: 0,
+        route: 0,
         current_camp: 0,
         name: "TestHero".into(),
         title: String::new(),

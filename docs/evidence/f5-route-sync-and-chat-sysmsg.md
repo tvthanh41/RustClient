@@ -43,3 +43,7 @@ All 318 callers of `CoreDataChanged(0x28)` (`0x0040a900 → 0x006336e0 → 0x006
 
 - **U-1** `S2C 0x3e` (`0x005e5fd0`, friend/online notice, seen 1× in pcap), `S2C 0x2a` (`0x004e5480`, death/revive notice) and `S2C 0x32/0x33` feedback notices (`0x004e79cb..0x004e7be3`, `0x004e9bb4`) also reach `CoreDataChanged(0x28)` but are out of scope; record as follow-up, not tasked.
 - **U-2** Whether the GM channel is subscribed at the moment `channel_id == 0xffffffff` arrives is not observed; the remap must fall back to `System` source when it is not.
+
+## Addendum (2026-12-09)
+
+- **Correction to §1 row 4 (Location):** The `SkillNum=14` copy of `0xf2ac33c8` (`技能树_丐帮净衣.ini`) is located in `shiina.pak` (`off=0x241e156`, `usz=6985`), not `update_c.pak` (an older 11-skill copy resides in `ui.pak`, `off=0x70f4d`, `usz=6467`). `0xdb793830` (`技能树_无路线.ini`) is located in `ui.pak` (`off=0x7519c`, `usz=2037`).

@@ -203,6 +203,7 @@ fn base_entity(dw_id: u32, kind: NpcKind, level: u16) -> WorldEntity {
         kind,
         series: FiveElementSeries::Metal,
         camp: 1,
+        route: 0,
         current_camp: 1,
         name: "TestEntity".into(),
         title: String::new(),

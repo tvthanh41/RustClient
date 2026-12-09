@@ -4,7 +4,7 @@ use std::sync::Arc;
 use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::GameSession;
-use jx2_protocol::npc::S2cSyncWorld;
+use jx2_protocol::npc::{PackedNpcPosition, S2cNpcPosMinSync, S2cSyncWorld};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
     C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, C2sSetQuickBar, ClientPacket, ProtocolDispatcher,
@@ -15,7 +15,9 @@ use jx2_screens::npc_dialog_panel::{NPC_MSG_SEL_HASH, NPC_TALK_INFO_HASH};
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{DawnUiShell, DrawItem, LayoutLoader, RectI, SpriteKey};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
-use jx2_world::{RegionCoord, SkillDef, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+use jx2_world::{
+    RegionCoord, SkillDef, SkillTable, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE,
+};
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 const F5_SKILLS_HASH: u32 = 0x4A58_3505;
@@ -1210,5 +1212,69 @@ fn f5_learn_skill_decline_and_talk_rejection_leave_state_unchanged() {
             .local_skills
             .base_level(26),
         Some(2)
+    );
+}
+
+#[test]
+fn f5_route_11_keeps_branch_after_0x25_and_shows_learned_levels() {
+    let vfs = pak_vfs(&[
+        "shiina.pak",
+        "update_c.pak",
+        "settings_c.pak",
+        "settings.pak",
+        "ui.pak",
+        "image.pak",
+    ]);
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut host = world_host(&vfs, make_shell());
+    bind_local_player_with_route(&mut host, 11);
+    let pos = PackedNpcPosition {
+        mps_x: 128,
+        mps_y: 128,
+        life_percent: 100,
+        dir: 0,
+        flag_bit30: false,
+    };
+    feed_s2c(
+        &mut host,
+        &ServerPacket::NpcPosMinSync(S2cNpcPosMinSync {
+            id: 1001,
+            position: pos,
+            flags1: 0x1010,
+            flags2: 0,
+        }),
+    );
+    feed_learned_skill_raw(&mut host, 103, 4);
+    let session = host.world_session_mut().expect("world session");
+    assert_eq!(session.sim.world.local_equip_context().unwrap().route, 11);
+    assert_eq!(SkillTable::branch_layout_hash(11), 0xf2ac_33c8);
+    let ids = session
+        .sim
+        .world
+        .skills
+        .branch_skill_ids(11)
+        .expect("route 11 tree")
+        .to_vec();
+    assert_eq!(
+        (ids.len(), ids[0], ids[10], ids[11], ids[13]),
+        (14, 103, 113, 2328, 2330)
+    );
+    let name = session
+        .sim
+        .world
+        .skills
+        .display_name(103)
+        .expect("skill 103 name")
+        .to_string();
+    assert_eq!(
+        host.handle_input(&key_down(KeyCode::F5, false), 10, &metrics)
+            .opened,
+        Some(F5_SKILLS_HASH)
+    );
+    let draw = host.draw_list(10, &metrics);
+    let expected = format!("{name} LV 4");
+    assert!(
+        draw.texts().any(|t| t.text.starts_with(&expected)),
+        "row 0 must read {expected:?}"
     );
 }

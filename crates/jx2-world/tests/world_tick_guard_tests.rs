@@ -14,6 +14,7 @@ fn create_entity(dw_id: u32, spatial: MapCellCoord, walk_speed: u16) -> WorldEnt
         kind: NpcKind::Player,
         series: FiveElementSeries::Metal,
         camp: 0,
+        route: 0,
         current_camp: 0,
         name: format!("Entity{dw_id}"),
         title: String::new(),

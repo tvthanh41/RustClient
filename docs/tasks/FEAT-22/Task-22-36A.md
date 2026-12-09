@@ -1,6 +1,6 @@
 # TASK-22-36A: Keep the local skill-tree route in `WorldEntity.route`, separate from `camp`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, Live Playtest Remediation — user issue #4, F5 shows one icon)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2h — stop and re-plan before exceeding 3h
@@ -128,12 +128,13 @@ Expect: 2 passed (existing `f5_route_sync_switches_branch_membership` + new), 0 
 - F5 layout/label overflow (TASK-22-36B); `0x23 +0x0a` → `current_camp` mapping.
 
 ## Done when
-- [ ] After `0x23` route `11`, `0x25` `flags1=0x1010`, `0x6d` `value3=3`: `camp` is `0` then `3`, `local_equip_context().route` stays `11`.
-- [ ] Test `route_vs_camp_sync_tests::route_survives_0x25_and_0x6d_camp_overwrites` passes (production caller: `WorldSyncHandler::handle_packet -> on_npc_pos_min_sync / on_npc_min_sync -> WorldState::local_equip_context -> sync_legacy_f5_route_layout`).
-- [ ] Test `f5_route_11_keeps_branch_after_0x25_and_shows_learned_levels` passes (route 11 → hash `0xf2ac33c8`, 14 ids, level `4` row).
-- [ ] Scoped tests pass: `cargo test -p jx2-world --lib` and `--test route_vs_camp_sync_tests --test stat_equip_sync_tests --test network_sync_tests --test world_relation_custom_camp_tests`; `cargo test -p jx2-screens --test skill_screen_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-world --lib --test route_vs_camp_sync_tests -- -D warnings`; `cargo clippy -p jx2-screens --test skill_screen_tests -- -D warnings`; `cargo fmt -p jx2-world -p jx2-screens -- --check`.
-- [ ] Sweep: `git grep -n "route: entity.camp" -- crates` returns 0 hits; `git grep -n -E "route: p\.camp|entity\.route = p\.camp" -- crates/jx2-world/src` returns exactly 3 hits.
-- [ ] No field/state is written but never read (`WorldEntity.route` is read by `local_equip_context`).
+- [x] After `0x23` route `11`, `0x25` `flags1=0x1010`, `0x6d` `value3=3`: `camp` is `0` then `3`, `local_equip_context().route` stays `11`.
+- [x] Test `route_vs_camp_sync_tests::route_survives_0x25_and_0x6d_camp_overwrites` passes (production caller: `WorldSyncHandler::handle_packet -> on_npc_pos_min_sync / on_npc_min_sync -> WorldState::local_equip_context -> sync_legacy_f5_route_layout`).
+- [x] Test `f5_route_11_keeps_branch_after_0x25_and_shows_learned_levels` passes (route 11 → hash `0xf2ac33c8`, 14 ids, level `4` row).
+- [x] Scoped tests pass: `cargo test -p jx2-world --lib` and `--test route_vs_camp_sync_tests --test stat_equip_sync_tests --test network_sync_tests --test world_relation_custom_camp_tests`; `cargo test -p jx2-screens --test skill_screen_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-world --lib --test route_vs_camp_sync_tests -- -D warnings`; `cargo clippy -p jx2-screens --test skill_screen_tests -- -D warnings`; `cargo fmt -p jx2-world -p jx2-screens -- --check`.
+- [x] Sweep: `git grep -n "route: entity.camp" -- crates` returns 0 hits; `git grep -n -E "route: p\.camp|entity\.route = p\.camp" -- crates/jx2-world/src` returns exactly 3 hits.
+- [x] No field/state is written but never read (`WorldEntity.route` is read by `local_equip_context`).
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-09: Separated `WorldEntity::route` from `camp`, switched `local_equip_context().route` to `entity.route`, added `route_vs_camp_sync_tests.rs` & `f5_route_11_keeps_branch_after_0x25_and_shows_learned_levels` (`shiina.pak`), and appended evidence addendum; `review-11-1` approved.

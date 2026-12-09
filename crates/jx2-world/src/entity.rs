@@ -351,7 +351,10 @@ pub struct WorldEntity {
     pub figure: u8,
     pub kind: NpcKind,
     pub series: FiveElementSeries,
+    /// Relation camp, rewritten by `0x25` (`flags1 & 7`) and `0x6d` (`value3`); see docs/evidence/f5-route-sync-and-chat-sysmsg.md §1.
     pub camp: u8,
+    /// Skill-tree route (`KNpc+0xaa`), written only by `0x23 +0x0a` and `0x24 +0x42`; see docs/evidence/f5-route-sync-and-chat-sysmsg.md §1.
+    pub route: u8,
     /// Current camp identifier (`KNpc+0xab`), consumed by
     /// `overhead_color::NameColorPalette::resolve_name_color` (`0x004f9edc`).
     pub current_camp: u8,

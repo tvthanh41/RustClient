@@ -21,6 +21,7 @@ fn create_cast_world() -> (WorldState, EntityKey) {
         kind: NpcKind::Player,
         series: FiveElementSeries::Metal,
         camp: 1,
+        route: 0,
         current_camp: 1,
         name: "Caster".into(),
         title: String::new(),

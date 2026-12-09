@@ -17,6 +17,7 @@ fn spawn_test_entity(world: &mut WorldState, dw_id: u32, is_local: bool) -> Enti
         kind: NpcKind::Player,
         series: FiveElementSeries::Metal,
         camp: 1,
+        route: 0,
         current_camp: 1,
         name: format!("Entity-{dw_id}"),
         title: String::new(),
