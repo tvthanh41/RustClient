@@ -62,11 +62,20 @@ impl SettingsSink for FailingSink {
         self.mode
     }
 
+    fn resolution(&self) -> (u32, u32) {
+        (1024, 768)
+    }
+
     fn master_volume(&self) -> u8 {
         self.volume
     }
 
-    fn apply_and_save(&mut self, _mode: WindowMode, _master_volume: u8) -> Result<(), String> {
+    fn apply_and_save(
+        &mut self,
+        _mode: WindowMode,
+        _resolution: (u32, u32),
+        _master_volume: u8,
+    ) -> Result<(), String> {
         Err(self.err.to_string())
     }
 }
@@ -180,14 +189,14 @@ fn options_apply_once_and_cancel_discards_draft() {
     audio.save_config().expect("save audio.ini");
 
     let config = AppConfig::from_file(&config_path).expect("load config.ini");
-    let recorded: Rc<RefCell<Vec<WindowMode>>> = Rc::new(RefCell::new(Vec::new()));
+    let recorded = Rc::new(RefCell::new(Vec::new()));
     let recorded_cb = Rc::clone(&recorded);
     let sink = LiveSettingsSink::new(
         config,
         config_path.clone(),
         Rc::new(RefCell::new(audio)),
-        move |mode| {
-            recorded_cb.borrow_mut().push(mode);
+        move |mode, res| {
+            recorded_cb.borrow_mut().push((mode, res));
         },
     );
 
@@ -263,7 +272,10 @@ fn options_apply_once_and_cancel_discards_draft() {
         &mut next_ts,
         &metrics,
     );
-    assert_eq!(*recorded.borrow(), vec![WindowMode::Borderless]);
+    assert_eq!(
+        *recorded.borrow(),
+        vec![(WindowMode::Borderless, (800, 600))]
+    );
     assert_eq!(screen_hashes(&host), vec![SYSTEM_MENU_HASH]);
     assert_eq!(
         AppConfig::from_file(&config_path)
@@ -315,7 +327,10 @@ fn options_apply_once_and_cancel_discards_draft() {
         &metrics,
     );
     assert_eq!(screen_hashes(&host), vec![SYSTEM_MENU_HASH]);
-    assert_eq!(*recorded.borrow(), vec![WindowMode::Borderless]);
+    assert_eq!(
+        *recorded.borrow(),
+        vec![(WindowMode::Borderless, (800, 600))]
+    );
     assert_eq!(
         AppConfig::from_file(&config_path)
             .expect("reload config.ini")
@@ -349,7 +364,10 @@ fn options_apply_once_and_cancel_discards_draft() {
     );
     let _ = host.handle_input(&esc_down(), next_ts(), &metrics);
     assert_eq!(screen_hashes(&host), vec![SYSTEM_MENU_HASH]);
-    assert_eq!(*recorded.borrow(), vec![WindowMode::Borderless]);
+    assert_eq!(
+        *recorded.borrow(),
+        vec![(WindowMode::Borderless, (800, 600))]
+    );
 
     // Failing sink keeps OPTIONS_SCREEN_HASH open and displays StatusText error.
     host.set_settings_sink(Box::new(FailingSink {
@@ -409,14 +427,14 @@ fn world_mode_system_menu_opens_options_and_exits() {
     audio.save_config().expect("save audio.ini");
 
     let config = AppConfig::from_file(&config_path).expect("load config.ini");
-    let recorded: Rc<RefCell<Vec<WindowMode>>> = Rc::new(RefCell::new(Vec::new()));
+    let recorded = Rc::new(RefCell::new(Vec::new()));
     let recorded_cb = Rc::clone(&recorded);
     let sink = LiveSettingsSink::new(
         config,
         config_path.clone(),
         Rc::new(RefCell::new(audio)),
-        move |mode| {
-            recorded_cb.borrow_mut().push(mode);
+        move |mode, res| {
+            recorded_cb.borrow_mut().push((mode, res));
         },
     );
 
@@ -479,7 +497,10 @@ fn world_mode_system_menu_opens_options_and_exits() {
     );
 
     assert_eq!(screen_hashes(&host), vec![SYSTEM_MENU_HASH]);
-    assert_eq!(*recorded.borrow(), vec![WindowMode::Borderless]);
+    assert_eq!(
+        *recorded.borrow(),
+        vec![(WindowMode::Borderless, (800, 600))]
+    );
     assert_eq!(
         AppConfig::from_file(&config_path)
             .expect("reload config.ini")

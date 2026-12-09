@@ -516,9 +516,9 @@ fn full_playable_runtime_loop_e2e_synthetic_vfs_and_mock_audio() {
         config,
         config_path,
         Rc::clone(&audio),
-        |_mode: WindowMode| {},
+        |_mode: WindowMode, _res: (u32, u32)| {},
     );
-    sink.apply_and_save(WindowMode::Windowed, 42)
+    sink.apply_and_save(WindowMode::Windowed, (1024, 768), 42)
         .expect("apply_and_save");
     assert_eq!(
         login_host

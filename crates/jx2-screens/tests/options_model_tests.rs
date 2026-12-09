@@ -70,14 +70,14 @@ fn live_sink_applies_persists_and_preserves_login_section() {
     audio.save_config().expect("save initial audio.ini");
 
     let config = AppConfig::from_file(&config_path).expect("load config.ini");
-    let recorded: Rc<RefCell<Vec<WindowMode>>> = Rc::new(RefCell::new(Vec::new()));
+    let recorded = Rc::new(RefCell::new(Vec::new()));
     let recorded_cb = Rc::clone(&recorded);
     let mut sink = LiveSettingsSink::new(
         config,
         config_path.clone(),
         Rc::new(RefCell::new(audio)),
-        move |mode| {
-            recorded_cb.borrow_mut().push(mode);
+        move |mode, res| {
+            recorded_cb.borrow_mut().push((mode, res));
         },
     );
 
@@ -88,12 +88,16 @@ fn live_sink_applies_persists_and_preserves_login_section() {
     )
     .expect("append [login] section after startup");
 
-    sink.apply_and_save(WindowMode::Borderless, 30)
+    sink.apply_and_save(WindowMode::Borderless, (1280, 960), 30)
         .expect("apply_and_save succeeds");
 
-    assert_eq!(*recorded.borrow(), vec![WindowMode::Borderless]);
+    assert_eq!(
+        *recorded.borrow(),
+        vec![(WindowMode::Borderless, (1280, 960))]
+    );
     let reloaded_cfg = AppConfig::from_file(&config_path).expect("reload config.ini");
     assert_eq!(reloaded_cfg.mode, WindowMode::Borderless);
+    assert_eq!((reloaded_cfg.width, reloaded_cfg.height), (1280, 960));
 
     let raw = fs::read_to_string(&config_path).expect("read raw config.ini");
     assert!(
@@ -121,26 +125,30 @@ fn live_sink_rolls_back_on_config_write_failure() {
         .expect("audio config root");
     audio.set_volume(Bus::Master, 60);
 
-    let recorded: Rc<RefCell<Vec<WindowMode>>> = Rc::new(RefCell::new(Vec::new()));
+    let recorded = Rc::new(RefCell::new(Vec::new()));
     let recorded_cb = Rc::clone(&recorded);
     let mut sink = LiveSettingsSink::new(
         AppConfig::default(),
         bad_config_path,
         Rc::new(RefCell::new(audio)),
-        move |m| {
-            recorded_cb.borrow_mut().push(m);
+        move |m, r| {
+            recorded_cb.borrow_mut().push((m, r));
         },
     );
 
     let err = sink
-        .apply_and_save(WindowMode::Borderless, 30)
+        .apply_and_save(WindowMode::Borderless, (1280, 960), 30)
         .expect_err("directory config_path must fail save");
     assert!(err.starts_with("SAVE FAILED:"), "unexpected error: {err}");
     assert_eq!(
         *recorded.borrow(),
-        vec![WindowMode::Borderless, WindowMode::Windowed]
+        vec![
+            (WindowMode::Borderless, (1280, 960)),
+            (WindowMode::Windowed, (800, 600)),
+        ]
     );
     assert_eq!(sink.window_mode(), WindowMode::Windowed);
+    assert_eq!(sink.resolution(), (800, 600));
     assert_eq!(sink.master_volume(), 60);
 }
 
@@ -160,30 +168,35 @@ fn live_sink_rolls_back_memory_and_disk_on_audio_write_failure() {
     audio.set_volume(Bus::Master, 60);
 
     let config = AppConfig::from_file(&config_path).expect("load config.ini");
-    let recorded: Rc<RefCell<Vec<WindowMode>>> = Rc::new(RefCell::new(Vec::new()));
+    let recorded = Rc::new(RefCell::new(Vec::new()));
     let recorded_cb = Rc::clone(&recorded);
     let mut sink = LiveSettingsSink::new(
         config,
         config_path.clone(),
         Rc::new(RefCell::new(audio)),
-        move |mode| {
-            recorded_cb.borrow_mut().push(mode);
+        move |mode, res| {
+            recorded_cb.borrow_mut().push((mode, res));
         },
     );
 
     let err = sink
-        .apply_and_save(WindowMode::Borderless, 30)
+        .apply_and_save(WindowMode::Borderless, (1280, 960), 30)
         .expect_err("UserData file blocker must fail audio save");
     assert!(err.starts_with("SAVE FAILED:"), "unexpected error: {err}");
     assert_eq!(
         *recorded.borrow(),
-        vec![WindowMode::Borderless, WindowMode::Windowed]
+        vec![
+            (WindowMode::Borderless, (1280, 960)),
+            (WindowMode::Windowed, (800, 600)),
+        ]
     );
     assert_eq!(sink.window_mode(), WindowMode::Windowed);
+    assert_eq!(sink.resolution(), (800, 600));
     assert_eq!(sink.master_volume(), 60);
 
     let reloaded = AppConfig::from_file(&config_path).expect("reload config.ini after rollback");
     assert_eq!(reloaded.mode, WindowMode::Windowed);
+    assert_eq!((reloaded.width, reloaded.height), (800, 600));
 }
 
 #[test]
@@ -220,4 +233,221 @@ Left=0\nTop=0\nWidth=360\nHeight=260\n\
     model.set_mode(WindowMode::ExclusiveFullscreen);
     model.sync_widgets(screen);
     assert_eq!(widget_text(screen, "ModeLabel"), "MODE: FULLSCREEN");
+}
+
+#[test]
+fn cycle_resolution_wraps_and_reset_defaults() {
+    let ini = b"\
+[Main]\n\
+._WndType=WndWindow\n\
+Left=0\nTop=0\nWidth=360\nHeight=260\n\
+[ModeLabel]\n\
+._WndType=WndText\n._Parent=Main\nLeft=0\nTop=0\nWidth=200\nHeight=20\n\
+[VolLabel]\n\
+._WndType=WndText\n._Parent=Main\nLeft=0\nTop=20\nWidth=200\nHeight=20\n\
+[StatusText]\n\
+._WndType=WndText\n._Parent=Main\nLeft=0\nTop=40\nWidth=200\nHeight=20\n\
+[BtnResolution]\n\
+._WndType=WndLabeledBtn\n._Parent=Main\nLeft=0\nTop=60\nWidth=200\nHeight=20\n";
+    let doc = parse_layout(ini, OPTIONS_SCREEN_HASH);
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(vec![doc]),
+        (800, 600),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(shell.open(OPTIONS_SCREEN_HASH));
+    let screen = shell
+        .screens_mut()
+        .iter_mut()
+        .find(|s| s.hash == OPTIONS_SCREEN_HASH)
+        .expect("options screen open");
+
+    let mut model = OptionsScreen::default();
+    model.sync_widgets(screen);
+    assert_eq!(
+        widget_text(screen, "BtnResolution"),
+        "Độ phân giải 1024x768"
+    );
+
+    for expected in [
+        "Độ phân giải 1280x960",
+        "Độ phân giải 1920x1080",
+        "Độ phân giải 800x600",
+        "Độ phân giải 1024x768",
+    ] {
+        model.cycle_resolution();
+        model.sync_widgets(screen);
+        assert_eq!(widget_text(screen, "BtnResolution"), expected);
+    }
+
+    model.set_mode(WindowMode::Borderless);
+    model.cycle_resolution();
+    model.adjust_volume(-40);
+    model.reset_defaults();
+    model.sync_widgets(screen);
+    assert_eq!(widget_text(screen, "ModeLabel"), "MODE: WINDOWED");
+    assert_eq!(
+        widget_text(screen, "BtnResolution"),
+        "Độ phân giải 1024x768"
+    );
+    assert_eq!(widget_text(screen, "VolLabel"), "VOLUME: 100");
+}
+
+fn open_test_options_shell(ini: &[u8]) -> DawnUiShell {
+    let doc = parse_layout(ini, OPTIONS_SCREEN_HASH);
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(vec![doc]),
+        (800, 600),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(shell.open(OPTIONS_SCREEN_HASH));
+    shell
+}
+
+struct StubResolutionSink((u32, u32));
+
+impl SettingsSink for StubResolutionSink {
+    fn window_mode(&self) -> WindowMode {
+        WindowMode::Windowed
+    }
+
+    fn resolution(&self) -> (u32, u32) {
+        self.0
+    }
+
+    fn master_volume(&self) -> u8 {
+        100
+    }
+
+    fn apply_and_save(
+        &mut self,
+        _mode: WindowMode,
+        _resolution: (u32, u32),
+        _master_volume: u8,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn load_resolutions_from_screen_parses_valid_entries() {
+    let ini = b"\
+[Main]\n\
+._WndType=WndWindow\n\
+Left=0\nTop=0\nWidth=360\nHeight=260\n\
+[BtnResolution]\n\
+._WndType=WndLabeledBtn\n._Parent=Main\nLeft=0\nTop=60\nWidth=200\nHeight=20\n\
+[Resolutions]\n\
+._WndType=WndText\n._Parent=Main\n\
+Count=3\n\
+Name_0=640x480\n\
+Name_1=invalid\n\
+Name_2=1600x900\n";
+    let mut shell = open_test_options_shell(ini);
+    let screen = shell
+        .screens_mut()
+        .iter_mut()
+        .find(|s| s.hash == OPTIONS_SCREEN_HASH)
+        .expect("options screen open");
+
+    let mut model = OptionsScreen::default();
+    model.load_resolutions_from_screen(screen);
+
+    for expected in [
+        "Độ phân giải 640x480",
+        "Độ phân giải 1600x900",
+        "Độ phân giải 640x480",
+    ] {
+        model.cycle_resolution();
+        model.sync_widgets(screen);
+        assert_eq!(widget_text(screen, "BtnResolution"), expected);
+    }
+}
+
+#[test]
+fn load_resolutions_from_screen_keeps_builtin_when_absent_or_empty() {
+    let absent_ini = b"\
+[Main]\n\
+._WndType=WndWindow\n\
+Left=0\nTop=0\nWidth=360\nHeight=260\n\
+[BtnResolution]\n\
+._WndType=WndLabeledBtn\n._Parent=Main\nLeft=0\nTop=60\nWidth=200\nHeight=20\n";
+    let empty_count_ini = b"\
+[Main]\n\
+._WndType=WndWindow\n\
+Left=0\nTop=0\nWidth=360\nHeight=260\n\
+[BtnResolution]\n\
+._WndType=WndLabeledBtn\n._Parent=Main\nLeft=0\nTop=60\nWidth=200\nHeight=20\n\
+[Resolutions]\n\
+._WndType=WndText\n._Parent=Main\n\
+Count=0\n";
+    let unparseable_ini = b"\
+[Main]\n\
+._WndType=WndWindow\n\
+Left=0\nTop=0\nWidth=360\nHeight=260\n\
+[BtnResolution]\n\
+._WndType=WndLabeledBtn\n._Parent=Main\nLeft=0\nTop=60\nWidth=200\nHeight=20\n\
+[Resolutions]\n\
+._WndType=WndText\n._Parent=Main\n\
+Count=2\n\
+Name_0=bad\n\
+Name_1=100x100\n";
+
+    for ini in [
+        absent_ini.as_slice(),
+        empty_count_ini.as_slice(),
+        unparseable_ini.as_slice(),
+    ] {
+        let mut shell = open_test_options_shell(ini);
+        let screen = shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == OPTIONS_SCREEN_HASH)
+            .expect("options screen open");
+
+        let mut model = OptionsScreen::default();
+        model.load_resolutions_from_screen(screen);
+        model.cycle_resolution();
+        model.sync_widgets(screen);
+        assert_eq!(
+            widget_text(screen, "BtnResolution"),
+            "Độ phân giải 1280x960"
+        );
+    }
+}
+
+#[test]
+fn cycle_resolution_unknown_draft_jumps_to_first_entry() {
+    let ini = b"\
+[Main]\n\
+._WndType=WndWindow\n\
+Left=0\nTop=0\nWidth=360\nHeight=260\n\
+[BtnResolution]\n\
+._WndType=WndLabeledBtn\n._Parent=Main\nLeft=0\nTop=60\nWidth=200\nHeight=20\n";
+    let mut shell = open_test_options_shell(ini);
+    let screen = shell
+        .screens_mut()
+        .iter_mut()
+        .find(|s| s.hash == OPTIONS_SCREEN_HASH)
+        .expect("options screen open");
+
+    let mut model = OptionsScreen::default();
+    let sink = StubResolutionSink((1366, 768));
+    model.open_from(Some(&sink));
+    model.sync_widgets(screen);
+    assert_eq!(
+        widget_text(screen, "BtnResolution"),
+        "Độ phân giải 1366x768"
+    );
+
+    model.cycle_resolution();
+    model.sync_widgets(screen);
+    assert_eq!(widget_text(screen, "BtnResolution"), "Độ phân giải 800x600");
+
+    model.cycle_resolution();
+    model.sync_widgets(screen);
+    assert_eq!(
+        widget_text(screen, "BtnResolution"),
+        "Độ phân giải 1024x768"
+    );
 }

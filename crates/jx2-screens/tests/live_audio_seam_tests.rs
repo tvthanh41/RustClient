@@ -210,7 +210,7 @@ fn live_settings_sink_and_screen_host_share_single_audio_engine() {
         config,
         config_path,
         Rc::clone(&audio),
-        |_mode: WindowMode| {},
+        |_mode: WindowMode, _res: (u32, u32)| {},
     );
 
     let director = host.audio_director().expect("audio director attached");
@@ -219,7 +219,7 @@ fn live_settings_sink_and_screen_host_share_single_audio_engine() {
         "ScreenHost and LiveSettingsSink must share the exact same AudioEngine Rc"
     );
 
-    sink.apply_and_save(WindowMode::Windowed, 35)
+    sink.apply_and_save(WindowMode::Windowed, (1024, 768), 35)
         .expect("apply_and_save");
 
     assert_eq!(

@@ -289,7 +289,7 @@ impl ScreenApp {
             config,
             config_path,
             Rc::clone(&audio),
-            move |mode| win_ref.borrow_mut().set_fullscreen(mode),
+            move |mode, (w, h)| win_ref.borrow_mut().apply_display_settings(mode, w, h),
         )));
 
         Ok((host, active_source))

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use jx2_app::config::{AppConfig, WindowMode};
+use jx2_app::config::{AppConfig, WindowMode, LEGACY_RESOLUTIONS, RESOLUTION_1024X768};
 use jx2_audio::{AudioEngine, Bus, DEFAULT_RAMP};
 use jx2_ui::layout::{RawValue, WndClass};
 use jx2_ui::tree::WidgetFlags;
@@ -27,6 +27,10 @@ pub const SCRIPT_OPT_VOL_DEC: &str = "OptVolDec()";
 pub const SCRIPT_OPT_VOL_INC: &str = "OptVolInc()";
 pub const SCRIPT_OPT_APPLY: &str = "OptApply()";
 pub const SCRIPT_OPT_CANCEL: &str = "OptCancel()";
+// TODO(FEAT-22-29-04): bind BtnResolution and dispatch OptResNext() in host.rs.
+pub const SCRIPT_OPT_RES_NEXT: &str = "OptResNext()";
+// TODO(FEAT-22-29-04): bind BtnDefaultMode and dispatch OptDefault() in host.rs.
+pub const SCRIPT_OPT_DEFAULT: &str = "OptDefault()";
 
 const OPTIONS_INI: &[u8] = b"\
 [Main]\n\
@@ -166,22 +170,28 @@ pub(crate) fn options_layout() -> LayoutDoc {
 /// Persistence and live-state boundary for [`OptionsScreen`].
 pub trait SettingsSink {
     fn window_mode(&self) -> WindowMode;
+    fn resolution(&self) -> (u32, u32);
     fn master_volume(&self) -> u8;
-    fn apply_and_save(&mut self, mode: WindowMode, master_volume: u8) -> Result<(), String>;
+    fn apply_and_save(
+        &mut self,
+        mode: WindowMode,
+        resolution: (u32, u32),
+        master_volume: u8,
+    ) -> Result<(), String>;
 }
 
 /// Single shared `AudioEngine` owned across `LiveSettingsSink` and `WorldAudioDirector`.
 pub type SharedAudioEngine = std::rc::Rc<std::cell::RefCell<AudioEngine>>;
 
-/// Live [`SettingsSink`] backed by `config.ini`, `AudioEngine`, and a window-mode callback.
-pub struct LiveSettingsSink<F: FnMut(WindowMode)> {
+/// Live [`SettingsSink`] backed by `config.ini`, `AudioEngine`, and a display-settings (mode+resolution) callback.
+pub struct LiveSettingsSink<F: FnMut(WindowMode, (u32, u32))> {
     config: AppConfig,
     config_path: PathBuf,
     audio: SharedAudioEngine,
     apply_window: F,
 }
 
-impl<F: FnMut(WindowMode)> LiveSettingsSink<F> {
+impl<F: FnMut(WindowMode, (u32, u32))> LiveSettingsSink<F> {
     pub fn new(
         config: AppConfig,
         config_path: PathBuf,
@@ -197,17 +207,27 @@ impl<F: FnMut(WindowMode)> LiveSettingsSink<F> {
     }
 }
 
-impl<F: FnMut(WindowMode)> SettingsSink for LiveSettingsSink<F> {
+impl<F: FnMut(WindowMode, (u32, u32))> SettingsSink for LiveSettingsSink<F> {
     fn window_mode(&self) -> WindowMode {
         self.config.mode
+    }
+
+    fn resolution(&self) -> (u32, u32) {
+        (self.config.width, self.config.height)
     }
 
     fn master_volume(&self) -> u8 {
         self.audio.borrow().volume(Bus::Master)
     }
 
-    fn apply_and_save(&mut self, mode: WindowMode, master_volume: u8) -> Result<(), String> {
+    fn apply_and_save(
+        &mut self,
+        mode: WindowMode,
+        resolution: (u32, u32),
+        master_volume: u8,
+    ) -> Result<(), String> {
         let prev_mode = self.config.mode;
+        let prev_res = (self.config.width, self.config.height);
         let prev_vol = self.audio.borrow().volume(Bus::Master);
         let vol = master_volume.min(100);
 
@@ -218,9 +238,13 @@ impl<F: FnMut(WindowMode)> SettingsSink for LiveSettingsSink<F> {
         }
         let mut prev_config = self.config.clone();
         prev_config.mode = prev_mode;
+        prev_config.width = prev_res.0;
+        prev_config.height = prev_res.1;
 
-        (self.apply_window)(mode);
+        (self.apply_window)(mode, resolution);
         self.config.mode = mode;
+        self.config.width = resolution.0;
+        self.config.height = resolution.1;
         {
             let mut audio = self.audio.borrow_mut();
             audio.set_volume(Bus::Master, vol);
@@ -229,7 +253,7 @@ impl<F: FnMut(WindowMode)> SettingsSink for LiveSettingsSink<F> {
         }
 
         if let Err(e) = self.config.save_to_file(&self.config_path) {
-            (self.apply_window)(prev_mode);
+            (self.apply_window)(prev_mode, prev_res);
             self.config = prev_config;
             let mut audio = self.audio.borrow_mut();
             audio.set_volume(Bus::Master, prev_vol);
@@ -241,7 +265,7 @@ impl<F: FnMut(WindowMode)> SettingsSink for LiveSettingsSink<F> {
         if let Err(e) = audio_save {
             self.config = prev_config;
             let _ = self.config.save_to_file(&self.config_path);
-            (self.apply_window)(prev_mode);
+            (self.apply_window)(prev_mode, prev_res);
             let mut audio = self.audio.borrow_mut();
             audio.set_volume(Bus::Master, prev_vol);
             audio.update(DEFAULT_RAMP);
@@ -256,6 +280,8 @@ impl<F: FnMut(WindowMode)> SettingsSink for LiveSettingsSink<F> {
 #[derive(Debug, Clone)]
 pub struct OptionsScreen {
     draft_mode: WindowMode,
+    draft_resolution: (u32, u32),
+    resolutions: Vec<(u32, u32)>,
     draft_volume: u8,
     status: String,
 }
@@ -264,6 +290,8 @@ impl Default for OptionsScreen {
     fn default() -> Self {
         Self {
             draft_mode: WindowMode::Windowed,
+            draft_resolution: RESOLUTION_1024X768,
+            resolutions: LEGACY_RESOLUTIONS.to_vec(),
             draft_volume: 100,
             status: String::new(),
         }
@@ -275,10 +303,12 @@ impl OptionsScreen {
         match sink {
             Some(s) => {
                 self.draft_mode = s.window_mode();
+                self.draft_resolution = s.resolution();
                 self.draft_volume = s.master_volume().min(100);
             }
             None => {
                 self.draft_mode = WindowMode::Windowed;
+                self.draft_resolution = RESOLUTION_1024X768;
                 self.draft_volume = 100;
             }
         }
@@ -287,6 +317,44 @@ impl OptionsScreen {
 
     pub fn set_mode(&mut self, mode: WindowMode) {
         self.draft_mode = mode;
+    }
+
+    // TODO(FEAT-22-29-04): call from legacy Options open path in host.rs.
+    /// Reads `[Resolutions]` `Count` / `Name_n` (`0xa6e77a63`); keeps the built-in list when absent or empty.
+    pub fn load_resolutions_from_screen(&mut self, screen: &OpenScreen) {
+        let Some(id) = screen.tree.find("Resolutions") else {
+            return;
+        };
+        let Some(widget) = screen.tree.widget(id) else {
+            return;
+        };
+        let count = widget.props.get_i32("Count").unwrap_or(0).max(0);
+        let parsed: Vec<(u32, u32)> = (0..count)
+            .filter_map(|n| widget.props.get_text(&format!("Name_{n}")))
+            .filter_map(|name| jx2_app::config::parse_resolution(&name))
+            .collect();
+        if !parsed.is_empty() {
+            self.resolutions = parsed;
+        }
+    }
+
+    // TODO(FEAT-22-29-04): call from OptResNext() dispatch in host.rs.
+    /// Selects the next entry of `resolutions`, wrapping; an unknown draft jumps to the first entry.
+    pub fn cycle_resolution(&mut self) {
+        let next = self
+            .resolutions
+            .iter()
+            .position(|r| *r == self.draft_resolution)
+            .map_or(0, |idx| (idx + 1) % self.resolutions.len());
+        self.draft_resolution = self.resolutions[next];
+    }
+
+    // TODO(FEAT-22-29-04): call from OptDefault() dispatch in host.rs.
+    /// `BtnDefaultMode`: windowed, `1024x768`, volume `100`.
+    pub fn reset_defaults(&mut self) {
+        self.draft_mode = WindowMode::Windowed;
+        self.draft_resolution = RESOLUTION_1024X768;
+        self.draft_volume = 100;
     }
 
     pub fn adjust_volume(&mut self, delta: i16) {
@@ -327,7 +395,7 @@ impl OptionsScreen {
             self.status = "SETTINGS UNAVAILABLE".to_string();
             return false;
         };
-        match s.apply_and_save(self.draft_mode, self.draft_volume) {
+        match s.apply_and_save(self.draft_mode, self.draft_resolution, self.draft_volume) {
             Ok(()) => {
                 self.status.clear();
                 true
@@ -348,6 +416,14 @@ impl OptionsScreen {
         set_text(screen, "ModeLabel", mode_label);
         let vol_label = format!("VOLUME: {}", self.draft_volume);
         set_text(screen, "VolLabel", &vol_label);
+        set_text(
+            screen,
+            "BtnResolution",
+            &format!(
+                "Độ phân giải {}x{}",
+                self.draft_resolution.0, self.draft_resolution.1
+            ),
+        );
         set_text(screen, "StatusText", self.status.as_str());
 
         let is_windowed = self.draft_mode == WindowMode::Windowed;

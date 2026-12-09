@@ -304,10 +304,13 @@ fn open_legacy_sprite_source(data_dir: &Path) -> Rc<RefCell<PakSpriteSource>> {
         .expect("legacy PAKs present")
 }
 
+type AppliedSettingsLog = Rc<RefCell<Vec<(WindowMode, (u32, u32), u8)>>>;
+
 struct RecordingSettingsSink {
     mode: WindowMode,
+    resolution: (u32, u32),
     volume: u8,
-    applied: Rc<RefCell<Vec<(WindowMode, u8)>>>,
+    applied: AppliedSettingsLog,
 }
 
 impl SettingsSink for RecordingSettingsSink {
@@ -315,14 +318,26 @@ impl SettingsSink for RecordingSettingsSink {
         self.mode
     }
 
+    fn resolution(&self) -> (u32, u32) {
+        self.resolution
+    }
+
     fn master_volume(&self) -> u8 {
         self.volume
     }
 
-    fn apply_and_save(&mut self, mode: WindowMode, master_volume: u8) -> Result<(), String> {
+    fn apply_and_save(
+        &mut self,
+        mode: WindowMode,
+        resolution: (u32, u32),
+        master_volume: u8,
+    ) -> Result<(), String> {
         self.mode = mode;
+        self.resolution = resolution;
         self.volume = master_volume;
-        self.applied.borrow_mut().push((mode, master_volume));
+        self.applied
+            .borrow_mut()
+            .push((mode, resolution, master_volume));
         Ok(())
     }
 }
@@ -1264,9 +1279,10 @@ fn legacy_scr01_02_10_bindings_interactions_and_screenshot_gate() {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    let applied_settings: Rc<RefCell<Vec<(WindowMode, u8)>>> = Rc::new(RefCell::new(Vec::new()));
+    let applied_settings: AppliedSettingsLog = Rc::new(RefCell::new(Vec::new()));
     host_roles.set_settings_sink(Box::new(RecordingSettingsSink {
         mode: WindowMode::Windowed,
+        resolution: (1024, 768),
         volume: 80,
         applied: Rc::clone(&applied_settings),
     }));
@@ -1479,8 +1495,8 @@ fn legacy_scr01_02_10_bindings_interactions_and_screenshot_gate() {
     assert_eq!(apply_opt.closed, Some(LEGACY_OPTIONS_HASH));
     assert_eq!(
         *applied_settings.borrow(),
-        vec![(WindowMode::Borderless, 80)],
-        "BtnOk must apply and save (Borderless, 80)"
+        vec![(WindowMode::Borderless, (1024, 768), 80)],
+        "BtnOk must apply and save (Borderless, 1024x768, 80)"
     );
 
     // Verify zero missing sprite/jpeg keys across standalone legacy layouts too.
