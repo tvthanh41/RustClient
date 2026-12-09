@@ -11,6 +11,8 @@ use jx2_render::{
     SceneLayer, ScreenCoord, MAT4_IDENTITY,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+
+mod player_equip_common;
 use jx2_world::{
     entity_world_mps, entity_world_transform, load_npc_registry, mps_to_map,
     resolve_available_clip, EntityKey, EntityVisualModel, NameColorPalette, NpcDoing, NpcKind,
@@ -166,6 +168,7 @@ fn scene_transform_and_overlay_share_world_position() {
         player.equipment.is_riding = true;
         player.dir = 0;
         player.map_z = 32;
+        player_equip_common::arm_with_dual_sabers(player, bridge.registry());
     }
 
     let npc1_dw_id = 0x2001;

@@ -12,7 +12,7 @@ use jx2_nav::VisualPositionReconciler;
 use jx2_render::coords::map_to_mps;
 use jx2_render::{
     calculate_isometric_sort_key, BlendMode, CharacterBodyType, IsometricCamera, LogicalAction,
-    Model3D, NpcResRegistry, PaperdollCharacter, SceneLayer, SceneQueue,
+    Model3D, NpcResRegistry, PaperdollCharacter, PlayerEquipmentIds, SceneLayer, SceneQueue,
 };
 use jx2_vfs::VirtualFileSystem;
 
@@ -57,6 +57,7 @@ pub enum VisualRequestKey {
     Player {
         body_type: CharacterBodyType,
         mounted: bool,
+        equipment: PlayerEquipmentIds,
         action: LogicalAction,
     },
     NormalNpc {
@@ -76,6 +77,7 @@ impl VisualRequestKey {
             Self::Player {
                 body_type: selection.body_type,
                 mounted: entity.equipment.is_riding,
+                equipment: entity.equipment.ids,
                 action,
             }
         } else {

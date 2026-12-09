@@ -8,8 +8,8 @@
 //!
 //! Out-of-range figure IDs fall back to `StandardMale`.
 //!
-//! Equipment mapping from numeric wire IDs to display names is tracked under
-//! `TODO(FEAT-14-EQUIP)` and `TODO(FEAT-11-05A)`; defaults are used in the interim.
+//! Wire equipment row IDs (`EntityEquipment::ids`) are resolved via
+//! `NpcResRegistry::resolve_player_paperdoll_by_ids`.
 //! Scene assembly and visual lifecycle are integrated via [`crate::render_bridge::WorldRenderBridge`].
 
 use std::sync::Arc;
@@ -17,7 +17,7 @@ use std::sync::Arc;
 use jx2_render::{
     read_vfs_gbk, AnimationSetFile, AnimationTrackData, CharacterBodyType, LogicalAction,
     MaterialFile, MeshFile, Model3D, NpcResRegistry, PaperdollCharacter, PartMeshRef,
-    PlayerPaperdollResolvedRes,
+    PlayerEquipmentIds, PlayerPaperdollResolvedRes,
 };
 use jx2_vfs::VirtualFileSystem;
 
@@ -97,18 +97,15 @@ pub fn select_player_body(figure: u8, wire_sex: u8) -> PlayerBodySelection {
     }
 }
 
-/// Why the part set is the registry's declared default.
+/// Summary of nonzero legacy raw appearance words on `EntityEquipment` for diagnostics.
 ///
-/// `EntityEquipment` carries raw numeric appearance words with no verified
-/// ID-to-display-name mapping, so a builder cannot select real item parts yet.
-/// `raw_words_present` is derived from the entity's own structure (no copy of
-/// it is stored) and lets the bridge report the limitation.
+/// `raw_words_present` counts nonzero legacy `S2C 0x24` raw words (distinct from
+/// `EntityEquipment::ids`, which drives `resolve_player_paperdoll_by_ids`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlayerEquipmentNote {
     /// Number of nonzero raw appearance words carried by the entity.
     pub raw_words_present: usize,
-    /// `true` when raw words were present but could not select any part.
-    /// `TODO(FEAT-14-EQUIP)`: replace with verified slot mapping in FEAT-14/16.
+    /// `true` when nonzero legacy raw words are present on `EntityEquipment`.
     pub unmapped_raw_equipment: bool,
 }
 
@@ -156,7 +153,7 @@ pub struct PlayerVisualRequest<'a> {
     pub sex: u8,
     /// Mount state (`KNpc+0x2f0`, mirrored by `EntityEquipment::is_riding`).
     pub mounted: bool,
-    /// Raw equipment words; read for reporting only.
+    /// Player equipment state (`ids` drives paperdoll resolution; raw words feed diagnostics).
     pub equipment: &'a EntityEquipment,
     /// Action whose clip and animation set are selected.
     pub action: LogicalAction,
@@ -172,6 +169,18 @@ impl<'a> PlayerVisualRequest<'a> {
             equipment: &entity.equipment,
             action: entity.doing.to_logical_action(),
         }
+    }
+
+    /// Row ids for the registry: mount state follows `mounted`, coats are always shown (U-22-33B-1).
+    fn equipment_ids(&self) -> PlayerEquipmentIds {
+        let mut ids = self.equipment.ids;
+        ids.show_coat = true;
+        ids.horse = match (self.mounted, ids.horse) {
+            (false, _) => 0,
+            (true, h) if h > 0 => h,
+            (true, _) => 1,
+        };
+        ids
     }
 }
 
@@ -218,7 +227,7 @@ pub struct PlayerVisualModel {
     pub resolved: PlayerPaperdollResolvedRes,
     /// Body identity selection derived from the wire figure/sex bytes.
     pub selection: PlayerBodySelection,
-    /// Explanation of why default parts were selected instead of raw equipment.
+    /// Diagnostic count of legacy raw appearance words carried by `EntityEquipment`.
     pub equipment_note: PlayerEquipmentNote,
     /// Mount composition and the rider anchor actually in effect.
     pub mount: PlayerMountComposition,
@@ -228,8 +237,8 @@ pub struct PlayerVisualModel {
 
 /// Builds a player paperdoll on the CPU from real VFS assets.
 ///
-/// Steps: figure selection, registry default-loadout resolution, `mesh`/`mtl`
-/// and body/mount animation reads, per-part `Model3D` construction, clip
+/// Steps: figure selection, equipment-ID paperdoll resolution
+/// (`resolve_player_paperdoll_by_ids`), `mesh`/`mtl` and body/mount animation reads, per-part `Model3D` construction, clip
 /// assignment (mount clips are set on the mount separately because
 /// [`PaperdollCharacter::set_clip`] only touches head/body/leg), then one
 /// `update(0.0)` to establish part and socket transforms.
@@ -256,33 +265,25 @@ pub fn build_player_visual(
         );
     }
     let equipment_note = PlayerEquipmentNote::from_equipment(request.equipment);
-    if equipment_note.unmapped_raw_equipment {
-        tracing::debug!(
-            body_type = selection.body_type.as_str(),
-            raw_words = equipment_note.raw_words_present,
-            "player paperdoll uses the declared default loadout: raw equipment words have no \
-             verified ID-to-display-name mapping (TODO(FEAT-14-EQUIP))"
-        );
-    }
 
     let body_type = selection.body_type;
     let body_name = body_type.as_str();
-    let resolved = registry.resolve_default_player_paperdoll(
-        vfs,
-        body_type,
-        request.mounted,
-        Some("单刀1c"), // TODO(FEAT-22-33B): superseded by resolve_player_paperdoll_by_ids
-        request.action,
-    )?;
+    let ids = request.equipment_ids();
+    let resolved =
+        registry.resolve_player_paperdoll_by_ids(vfs, body_type, &ids, request.action)?;
 
-    // The declared default loadout must provide the character parts, and the
-    // mount must exist when the entity is mounted. The registry resolves an
-    // absent table to `None` instead of erroring, so an incomplete loadout is
-    // rejected here rather than returned as a usable-but-incomplete paperdoll.
-    // Weapon sides stay legitimately optional.
-    require_part(resolved.head.as_ref(), body_name, PlayerPartKind::Head)?;
-    require_part(resolved.body.as_ref(), body_name, PlayerPartKind::Body)?;
-    require_part(resolved.leg.as_ref(), body_name, PlayerPartKind::Leg)?;
+    // Head/body/leg parts are required unless the slot is suppressed by a coat override
+    // (`coat_* < 0`); mount is required when mounted. Weapon sides stay legitimately optional.
+    let suppressed = |coat: i16| coat < 0;
+    if !suppressed(ids.coat_head) {
+        require_part(resolved.head.as_ref(), body_name, PlayerPartKind::Head)?;
+    }
+    if !suppressed(ids.coat_body) {
+        require_part(resolved.body.as_ref(), body_name, PlayerPartKind::Body)?;
+    }
+    if !suppressed(ids.coat_leg) {
+        require_part(resolved.leg.as_ref(), body_name, PlayerPartKind::Leg)?;
+    }
     if request.mounted {
         require_part(resolved.mount.as_ref(), body_name, PlayerPartKind::Mount)?;
     }

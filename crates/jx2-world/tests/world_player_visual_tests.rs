@@ -13,8 +13,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use jx2_render::{
     read_vfs_gbk, AnimationSetFile, CharacterBodyType, LogicalAction, NpcResRegistry,
-    PaperdollCharacter,
+    PaperdollCharacter, PlayerEquipmentIds,
 };
+
+mod player_equip_common;
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
     body_type_for_figure, build_player_visual, load_npc_registry, select_player_body,
@@ -178,13 +180,14 @@ fn registry_with_missing_part(registry: &NpcResRegistry, slot: PlayerPartKind) -
         .get_mut(CharacterBodyType::StandardMale.as_str())
         .expect("标准男主角 row");
     let missing = format!("__missing_{slot}.txt");
-    match slot {
-        PlayerPartKind::Head => entry.head_table = missing,
-        PlayerPartKind::Body => entry.body_table = missing,
-        PlayerPartKind::Leg => entry.leg_table = missing,
-        PlayerPartKind::Mount => entry.mount_table = missing,
+    let orig_table = match slot {
+        PlayerPartKind::Head => std::mem::replace(&mut entry.head_table, missing),
+        PlayerPartKind::Body => std::mem::replace(&mut entry.body_table, missing),
+        PlayerPartKind::Leg => std::mem::replace(&mut entry.leg_table, missing),
+        PlayerPartKind::Mount => std::mem::replace(&mut entry.mount_table, missing),
         other => panic!("not a loadout slot: {other}"),
-    }
+    };
+    mutated.equipment_part_rows.remove(&orig_table);
     mutated
 }
 
@@ -364,7 +367,9 @@ fn player_body_selection_covers_identity_and_unknown_figure() {
 fn mounted_player_uses_rider_and_weapon_sockets() {
     let vfs = real_vfs();
     let registry = real_registry(&vfs);
-    let equipment = EntityEquipment::default();
+    let mut armed = player_entity();
+    player_equip_common::arm_with_dual_sabers(&mut armed, &registry);
+    let equipment = armed.equipment;
 
     let unmounted = build_player_visual(
         &vfs,
@@ -550,6 +555,7 @@ fn unmapped_equipment_is_explicit_default() {
         equip_word_2c: 14,
         extra_slots: [1, 2, 3, 4, 5, 6],
         is_riding: false,
+        ids: Default::default(),
     };
     let raw_before = raw.clone();
 
@@ -582,11 +588,13 @@ fn unmapped_equipment_is_explicit_default() {
     // Raw IDs never select parts: the declared default is used either way.
     assert_eq!(raw_visual.resolved, plain_visual.resolved);
     let declared = registry
-        .resolve_default_player_paperdoll(
+        .resolve_player_paperdoll_by_ids(
             &vfs,
             raw_visual.selection.body_type,
-            false,
-            Some("单刀1c"),
+            &PlayerEquipmentIds {
+                show_coat: true,
+                ..PlayerEquipmentIds::default()
+            },
             LogicalAction::NormalStand,
         )
         .expect("declared default loadout");
@@ -728,12 +736,26 @@ fn player_missing_required_parts_are_errors() {
         other => panic!("mounted build without a mount table must fail, got {other:?}"),
     }
 
-    // Weapon sides are legitimately optional: removing the default weapon entry
-    // yields a successful build instead of an unresolved-part error.
-    let mut no_default_weapon = registry.clone();
-    no_default_weapon.weapons.remove("单刀1c");
-    build_player_visual(&vfs, &no_default_weapon, &request(false))
-        .expect("absent weapon sides must not fail the build");
+    // Weapon sides are legitimately optional: clearing weapon rows while a
+    // weapon is equipped yields a successful build with no weapon meshes.
+    let mut armed_entity = player_entity();
+    player_equip_common::arm_with_dual_sabers(&mut armed_entity, &registry);
+    let mut no_weapon = registry.clone();
+    no_weapon.weapon_rows.clear();
+    let unarmed_build = build_player_visual(
+        &vfs,
+        &no_weapon,
+        &PlayerVisualRequest {
+            figure: 0,
+            sex: 1,
+            mounted: false,
+            equipment: &armed_entity.equipment,
+            action: LogicalAction::NormalStand,
+        },
+    )
+    .expect("absent weapon sides must not fail the build");
+    assert!(unarmed_build.resolved.left_weapon.is_none());
+    assert!(unarmed_build.resolved.right_weapon.is_none());
 }
 
 /// `TASK-11-06-18`: non-finite renderer-consumed data is rejected for every
@@ -742,7 +764,9 @@ fn player_missing_required_parts_are_errors() {
 fn player_nonfinite_geometry_is_rejected() {
     let vfs = real_vfs();
     let registry = real_registry(&vfs);
-    let equipment = EntityEquipment::default();
+    let mut armed = player_entity();
+    player_equip_common::arm_with_dual_sabers(&mut armed, &registry);
+    let equipment = armed.equipment;
     let request = |mounted: bool| PlayerVisualRequest {
         figure: 0,
         sex: 1,

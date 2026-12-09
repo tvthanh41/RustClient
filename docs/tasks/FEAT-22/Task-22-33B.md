@@ -1,6 +1,6 @@
 # TASK-22-33B: Sync `S2C 0x34`/`0x24` player appearance into `EntityEquipment` and build equipped player visuals
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, Live Playtest Remediation — issue #2 in-game paperdoll shows the default outfit)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 3h — stop and re-plan before exceeding 4.5h
@@ -134,11 +134,12 @@ Expect: 7 passed, 0 failed.
 - `NpcResRegistry` logic (TASK-22-33A); skinning/material (TASK-22-32A/B); `S2C 0x23` movement/route fields (TASK-22-34A, TASK-22-36A).
 
 ## Done when
-- [ ] After `S2C 0x34` tag `0x04 = 19`, `entity.equipment.ids.weapon == 19`; `VisualRequestKey::Player` differs and the cached paperdoll is rebuilt with `right_weapon` only.
-- [ ] Tests `build_player_visual_uses_equipment_ids`, `visual_request_key_changes_with_equipment` pass (production caller: `WorldSyncHandler::on_npc_tag_value_sync -> VisualRequestKey::from_entity -> RenderBridge::reconcile_active_entities -> build_player_visual -> resolve_player_paperdoll_by_ids`).
-- [ ] Scoped tests pass: `cargo test -p jx2-world --lib` and `--test player_equip_appearance_tests --test world_player_visual_tests --test render_bridge_cache_tests --test render_bridge_tests --test world_visual_assembly_tests --test world_visual_transform_tests --test network_sync_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-world --lib --test player_equip_appearance_tests -- -D warnings`; `cargo check -p jx2-app -p jx2-screens`; `cargo fmt -p jx2-world -- --check`.
-- [ ] Sweep: `git grep -n "TODO(FEAT-22-33B)" -- crates` returns 0 hits; `git grep -n "单刀1c" -- crates/jx2-world/src` returns 0 hits.
-- [ ] No field/state is written but never read (`ids` read by the key and the builder; tag `0x0b` deliberately not stored).
+- [x] After `S2C 0x34` tag `0x04 = 19`, `entity.equipment.ids.weapon == 19`; `VisualRequestKey::Player` differs and the cached paperdoll is rebuilt with `right_weapon` only.
+- [x] Tests `build_player_visual_uses_equipment_ids`, `visual_request_key_changes_with_equipment` pass (production caller: `WorldSyncHandler::on_npc_tag_value_sync -> VisualRequestKey::from_entity -> RenderBridge::reconcile_active_entities -> build_player_visual -> resolve_player_paperdoll_by_ids`).
+- [x] Scoped tests pass: `cargo test -p jx2-world --lib` and `--test player_equip_appearance_tests --test world_player_visual_tests --test render_bridge_cache_tests --test render_bridge_tests --test world_visual_assembly_tests --test world_visual_transform_tests --test world_visual_animation_tests --test network_sync_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-world --lib --test player_equip_appearance_tests -- -D warnings`; `cargo check -p jx2-app -p jx2-screens`; `cargo fmt -p jx2-world -- --check`.
+- [x] Sweep: `git grep -n "TODO(FEAT-22-33B)" -- crates` returns 0 hits; `git grep -n "单刀1c" -- crates/jx2-world/src` returns 0 hits.
+- [x] No field/state is written but never read (`ids` read by the key and the builder; tag `0x0b` deliberately not stored).
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-09: Synced `S2C 0x34` (`0x00..=0x09`) & `S2C 0x24` kind-5 player appearance into `EntityEquipment::ids`, wired `VisualRequestKey::Player` & `DurationIdentity::Player` & `build_player_visual`, re-baselined visual tests, and added 8 `player_equip_appearance_tests`; `review-6-2` approved.

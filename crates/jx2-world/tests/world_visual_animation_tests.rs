@@ -25,6 +25,8 @@ use jx2_render::{
     LogicalAction, PaperdollCharacter, SkeletalPose, SkeletalTrack, VertexMorphTrack,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+
+mod player_equip_common;
 use jx2_world::{
     action_mapping, advance_model, advance_paperdoll, build_player_visual, clip_metadata_from_clip,
     full_action_inventory, load_normal_npc_model, load_npc_registry, sanitize_frame_delta_ms,
@@ -418,7 +420,10 @@ fn same_action_advances_pose_without_restart() {
 
     // Player body path: advancing half the real stand clip must reach the
     // independently recorded pose (`TASK-11-06-21` L2).
-    let equipment = EntityEquipment::default();
+    let mut equipment = EntityEquipment::default();
+    player_equip_common::arm_equipment_with_dual_sabers(&mut equipment, &registry);
+    // Unset base body (-1) selects the default `m2_bd_mod` mesh recorded in `BODY_T0_R0`/`BODY_THALF_R0`.
+    equipment.ids.body = -1;
     let unmounted_request = PlayerVisualRequest {
         figure: 0,
         sex: 1,
@@ -494,7 +499,8 @@ fn same_action_advances_pose_without_restart() {
     );
 
     // Player paperdoll path: body clip gate preserves elapsed, mount untouched.
-    let equipment_mounted = EntityEquipment::default();
+    let mut equipment_mounted = EntityEquipment::default();
+    player_equip_common::arm_equipment_with_dual_sabers(&mut equipment_mounted, &registry);
     let request = PlayerVisualRequest {
         figure: 0,
         sex: 1,
@@ -873,7 +879,10 @@ fn equal_elapsed_time_produces_equal_pose() {
 
     // Player partitions reach the independently expected moving pose on
     // head, body and leg (`TASK-11-06-21` L2).
-    let equipment = EntityEquipment::default();
+    let mut equipment = EntityEquipment::default();
+    player_equip_common::arm_equipment_with_dual_sabers(&mut equipment, &registry);
+    // Unset base body (-1) selects the default `m2_bd_mod` mesh recorded in `BODY_THALF_R0`.
+    equipment.ids.body = -1;
     let request = PlayerVisualRequest {
         figure: 0,
         sex: 1,
@@ -1065,7 +1074,8 @@ fn clip_metadata_matches_real_asset_manifest() {
     // Body and mount metadata use the player/mount's own clip, timing and
     // declared playback speed (`TASK-11-06-21` L1). The old tautology
     // (`a != b || a == b`) and the standalone NPC speed input are gone.
-    let equipment = EntityEquipment::default();
+    let mut equipment = EntityEquipment::default();
+    player_equip_common::arm_equipment_with_dual_sabers(&mut equipment, &registry);
     let mounted = build_player_visual(
         &vfs,
         &registry,

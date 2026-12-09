@@ -20,6 +20,7 @@ use jx2_protocol::player::{RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::social::S2cTeamSync;
 use jx2_protocol::{S2cCombatFeedback, S2cMissileSync, WireAttackTarget};
 use jx2_render::coords::{mps_to_map, WorldMpsCoord};
+use jx2_render::PlayerEquipmentIds;
 
 use crate::entity::{
     ActiveCastState, CharacterStatSync, EffectiveDamageSync, EntityEquipment, EntityKey,
@@ -388,9 +389,10 @@ impl WorldSyncHandler {
 
     /// `0x34` `S2C_NpcTagValueSync` (`VA 0x004eab50 -> 0x005087b0`): updates `KNpc+0x210`,
     /// `KNpc+0x108` (`kind`), `KNpc+0x211`/`+0x212`, `KNpc+0x36c..+0x378` (`effective_damage`),
-    /// local EXP `0x0a`/`0x0e..=0x0f`, local vitals `0x10..=0x19`, stat/equip tags `0x1a`,
-    /// `0x2f..=0x38`, `0x48`, `0x4f`, and combat/speed/element tags `0x1f`, `0x2c`, `0x3b..=0x3f`,
-    /// `0x42`, `0x72..=0x7b`, `0x82..=0x87`, `0x89..=0x8a`.
+    /// paperdoll appearance tags `0x00..=0x09` (`0x0b` ignored, U-22-33B-2), local EXP
+    /// `0x0a`/`0x0e..=0x0f`, local vitals `0x10..=0x19`, stat/equip tags `0x1a`, `0x2f..=0x38`,
+    /// `0x48`, `0x4f`, and combat/speed/element tags `0x1f`, `0x2c`, `0x3b..=0x3f`, `0x42`,
+    /// `0x72..=0x7b`, `0x82..=0x87`, `0x89..=0x8a`.
     fn on_npc_tag_value_sync(&mut self, world: &mut WorldState, p: &S2cNpcTagValueSync) {
         let Some(key) = world.get_by_dw_id(p.npc_id) else {
             return;
@@ -512,6 +514,35 @@ impl WorldSyncHandler {
                 0x87 => entity.stat_sync.combat_attrs.accuracy_bonus = i32::from(value as i16),
                 0x89 => entity.stat_sync.combat_attrs.armor_pierce = i32::from(value as i16),
                 0x8a => entity.stat_sync.combat_attrs.dmg_negation = i32::from(value as i16),
+                0x00 => entity.equipment.ids.body = value as i16,
+                0x01 => entity.equipment.ids.head = value as i16,
+                0x02 => entity.equipment.ids.leg = value as i16,
+                0x03 => {
+                    entity.equipment.ids.horse = (value as i16).max(0);
+                    entity.equipment.is_riding = entity.equipment.ids.horse > 0;
+                }
+                0x04 => {
+                    let raw = value as i16;
+                    let weapon = raw & 0x1ff;
+                    let ids = &mut entity.equipment.ids;
+                    (ids.weapon, ids.weapon_hand_mode) = if weapon == 0x1ff || weapon <= 0 {
+                        (0, 0)
+                    } else {
+                        (weapon, ((raw as u16 & 0xc000) >> 14) as u8)
+                    };
+                }
+                0x05 => entity.equipment.ids.coat_head = value as i16,
+                0x06 => entity.equipment.ids.coat_body = value as i16,
+                0x07 => entity.equipment.ids.coat_leg = value as i16,
+                0x08 | 0x09 => {
+                    let ids = &mut entity.equipment.ids;
+                    let body = if value == 0 { 0 } else { (value as i16).max(0) };
+                    ids.coat_body = body;
+                    ids.coat_leg = if value == 0 { 0 } else { -1 };
+                    if tag == 0x08 {
+                        ids.coat_head = if value == 0 { 0 } else { -1 };
+                    }
+                }
                 _ => {}
             }
         }
@@ -804,6 +835,7 @@ impl WorldSyncHandler {
         // Paperdoll block and mode/+0x25c/+0x260/+0x264 fields apply to Player (kind 5) only;
         // extra appearance slots apply to all kinds.
         if p.kind == 5 {
+            entity.figure = p.series as u8; // S2C 0x24 +0x18 is the player body figure (evidence §4)
             entity.equipment = equipment_from_raw(&p.equipment);
             entity.relation_byte_210 = Some(p.aux_flags_57_5d[0] as i8);
             entity.relation_mode_211 = Some((p.aux_flags_57_5d[1] & 0x0f) as i8);
@@ -1817,6 +1849,19 @@ fn player_life_percent(p: &S2cPlayerNormalSync) -> u8 {
 
 /// Converts the wire paperdoll block into [`EntityEquipment`].
 fn equipment_from_raw(raw: &NpcNormalEquipRaw) -> EntityEquipment {
+    let s = raw.slots_19_21;
+    let ids = PlayerEquipmentIds {
+        head: s[0],
+        coat_head: s[1],
+        body: s[2],
+        coat_body: s[3],
+        weapon: if s[4] > 0 { s[4] & 0x1ff } else { 0 },
+        weapon_hand_mode: raw.equip_byte_27,
+        leg: raw.equip_word_28,
+        coat_leg: raw.equip_word_2a,
+        horse: raw.equip_word_2c.max(0),
+        show_coat: true, // U-22-33B-1
+    };
     EntityEquipment {
         slots_19_21: raw.slots_19_21,
         packed_23: raw.packed_23,
@@ -1826,7 +1871,7 @@ fn equipment_from_raw(raw: &NpcNormalEquipRaw) -> EntityEquipment {
         equip_word_2a: raw.equip_word_2a,
         equip_word_2c: raw.equip_word_2c,
         extra_slots: raw.extra_slots,
-        // `TODO(FEAT-11-05A)`: mount/riding flag mapping.
-        is_riding: false,
+        is_riding: ids.horse > 0,
+        ids,
     }
 }

@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use jx2_render::{
-    read_vfs_gbk, AnimationSetFile, CharacterBodyType, LogicalAction, RegionCoord, ANI_EOF_SENTINEL,
+    read_vfs_gbk, AnimationSetFile, CharacterBodyType, LogicalAction, PlayerEquipmentIds,
+    RegionCoord, ANI_EOF_SENTINEL,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
@@ -129,6 +130,7 @@ fn visual_cache_tracks_resource_identity_and_generation() {
         VisualRequestKey::Player {
             body_type: CharacterBodyType::SexyFemale,
             mounted: false,
+            equipment: PlayerEquipmentIds::default(),
             action: LogicalAction::NormalStand,
         }
     );
@@ -146,6 +148,7 @@ fn visual_cache_tracks_resource_identity_and_generation() {
         VisualRequestKey::Player {
             body_type: CharacterBodyType::SexyFemale,
             mounted: true,
+            equipment: PlayerEquipmentIds::default(),
             action: LogicalAction::NormalStand,
         }
     );
@@ -168,6 +171,7 @@ fn visual_cache_tracks_resource_identity_and_generation() {
         VisualRequestKey::Player {
             body_type: CharacterBodyType::SexyFemale,
             mounted: true,
+            equipment: PlayerEquipmentIds::default(),
             action: LogicalAction::Run,
         }
     );
@@ -214,6 +218,7 @@ fn visual_cache_tracks_resource_identity_and_generation() {
         VisualRequestKey::Player {
             body_type: CharacterBodyType::MuscularMale,
             mounted: false,
+            equipment: PlayerEquipmentIds::default(),
             action: LogicalAction::NormalStand,
         }
     );

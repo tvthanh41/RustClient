@@ -42,6 +42,7 @@ enum DurationIdentity {
     Player {
         body_type: CharacterBodyType,
         mounted: bool,
+        weapon: i16,
     },
     NormalNpc {
         display_type: String,
@@ -53,6 +54,7 @@ fn duration_identity(entity: &WorldEntity, templates: &NpcTemplateTable) -> Dura
         DurationIdentity::Player {
             body_type: select_player_body(entity.figure, entity.sex).body_type,
             mounted: entity.equipment.is_riding,
+            weapon: entity.equipment.ids.weapon,
         }
     } else {
         let display_type = templates

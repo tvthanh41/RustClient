@@ -20,6 +20,8 @@ use jx2_render::{
     SceneLayer,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+
+mod player_equip_common;
 use jx2_world::{
     apply_paperdoll_world_transform, entity_world_mps, entity_world_transform, load_npc_registry,
     wooden_dummy_expectation, EntityKey, EntityVisualModel, FiveElementSeries, NameColorPalette,
@@ -383,10 +385,15 @@ fn framed_packet_replay_produces_expected_scene_and_overhead() {
         10,
     );
 
+    let player_key = world.get_by_dw_id(LOCAL_PLAYER_ID).expect("local player");
+    player_equip_common::arm_with_dual_sabers(
+        world.get_mut(player_key).expect("local player"),
+        bridge.registry(),
+    );
+
     bridge.advance_visuals(&world, 50.0);
     let frame = bridge.collect_scene(&world, &camera, &palette, &options);
 
-    let player_key = world.get_by_dw_id(LOCAL_PLAYER_ID).expect("local player");
     let dummy_a_key = world.get_by_dw_id(DUMMY_A_ID).expect("DummyA");
     let dummy_b_key = world.get_by_dw_id(DUMMY_B_ID).expect("DummyB");
 

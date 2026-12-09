@@ -1,6 +1,7 @@
 use jx2_protocol::npc::NpcMinFlags;
 use jx2_protocol::player::AntiAddictionState;
 use jx2_render::coords::{map_to_mps, MapCellCoord, WorldMpsCoord};
+use jx2_render::PlayerEquipmentIds;
 use slotmap::new_key_type;
 
 use crate::action_duration::{
@@ -177,6 +178,8 @@ pub struct EntityEquipment {
     /// Six auxiliary appearance slot words.
     pub extra_slots: [u16; 6],
     pub is_riding: bool,
+    /// Wire appearance row ids (`S2C 0x34` tags `0x00..=0x09`, `S2C 0x24` kind 5); `horse > 0` implies `is_riding`.
+    pub ids: PlayerEquipmentIds,
 }
 
 /// Gameplay mirror of player normal sync fields.

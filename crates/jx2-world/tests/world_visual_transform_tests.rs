@@ -7,6 +7,8 @@ use jx2_render::{
     LogicalAction, NpcResRegistry, MAT4_IDENTITY, Z_ELEVATION_FACTOR, Z_ELEVATION_SHIFT,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+
+mod player_equip_common;
 use jx2_world::{
     apply_paperdoll_world_transform, build_player_visual, entity_world_transform,
     load_npc_registry, mps_to_map, EntityEquipment, EntityKey, FiveElementSeries, MapCellCoord,
@@ -251,7 +253,9 @@ fn dir64_world_transform_matches_movement_trig_and_elevation() {
 fn apply_paperdoll_world_transform_syncs_mount_and_weapons_without_advancing_time() {
     let vfs = real_vfs();
     let registry = real_registry(&vfs);
-    let equipment = EntityEquipment::default();
+    let mut armed = synthetic_entity(0, MapCellCoord::default());
+    player_equip_common::arm_with_dual_sabers(&mut armed, &registry);
+    let equipment = armed.equipment;
 
     let mut visual = build_player_visual(
         &vfs,
