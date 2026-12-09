@@ -1883,6 +1883,7 @@ fn handle_login_submit(shell: &mut DawnUiShell, login: &mut LoginState) -> Optio
         .unwrap_or(SubmitAttempt::Ignored);
     match attempt {
         SubmitAttempt::Ready(realm, account, password) => {
+            tracing::info!(realm = %realm.name, addr = %realm.addr, "login submitted");
             login.authenticated_account = Some(account.clone());
             login.bishop.submit_login(realm.addr, account, password);
             open_connect_info_progress(shell, login, ConnectInfoStage::ConnectingAccount)
@@ -8832,6 +8833,7 @@ impl ScreenHost {
                             result_code,
                             ..
                         } => {
+                            tracing::warn!(?result_code, %message, "Bishop auth failed");
                             login.authenticated_account = None;
                             login.screen.on_auth_failed(&message);
                             let info_id = auth_error_info_string_id(result_code);
@@ -8844,6 +8846,7 @@ impl ScreenHost {
                             );
                         }
                         BishopEvent::AuthVerified { result, .. } => {
+                            tracing::info!("Bishop auth verified");
                             if let Some(acct) = result.account_str().filter(|s| !s.is_empty()) {
                                 login.authenticated_account = Some(acct.to_string());
                             }
@@ -8855,6 +8858,7 @@ impl ScreenHost {
                             );
                         }
                         BishopEvent::RoleList { roles, .. } => {
+                            tracing::info!(role_count = roles.len(), "Bishop role list received");
                             login.role_select.set_roles(roles);
                             let _ = close_connect_info(&mut self.shell, login);
                             for hash in [
@@ -8982,6 +8986,7 @@ impl ScreenHost {
                             }
                         }
                         BishopEvent::EnterGameInfo { info, .. } => {
+                            tracing::info!(ip = %std::net::Ipv4Addr::from(info.game_ip), port = info.game_port, "Bishop enter-game info; connecting GameServer");
                             login.pending_enter_info = Some(info.clone());
                             if self.world_bootstrap.is_none() {
                                 login
@@ -8997,6 +9002,7 @@ impl ScreenHost {
                             } else if let Err(err) =
                                 self.game_transport.connect(login.bishop.runtime(), &info)
                             {
+                                tracing::warn!(%err, "GameServer connect rejected");
                                 login.role_select.on_enter_failed(&err.to_string());
                                 let modal_msg = login.connect_info.strings().get(2).to_string();
                                 let _ = open_connect_info_error(
@@ -9008,6 +9014,7 @@ impl ScreenHost {
                             }
                         }
                         BishopEvent::EnterGameFailed { message, .. } => {
+                            tracing::warn!(%message, "Bishop enter-game failed");
                             if login.bishop.has_live_link() {
                                 login.role_select.on_enter_failed(&message);
                                 let modal_msg = login.connect_info.strings().get(4).to_string();
@@ -9059,6 +9066,7 @@ impl ScreenHost {
         for event in self.game_transport.poll() {
             match event {
                 GameTransportEvent::Failed { message, .. } => {
+                    tracing::warn!(%message, "GameServer connection failed");
                     if let Some(login) = self.login.as_mut() {
                         login.role_select.on_enter_failed(&message);
                         let modal_msg = login.connect_info.strings().get(2).to_string();
@@ -9079,6 +9087,7 @@ impl ScreenHost {
                     }
                 }
                 GameTransportEvent::Connected { initial_frame, .. } => {
+                    tracing::info!(initial_len = initial_frame.len(), "GameServer connected");
                     let Some((vfs, tables)) = self
                         .world_bootstrap
                         .as_ref()
@@ -9117,6 +9126,7 @@ impl ScreenHost {
                     })();
 
                     if let Err(err) = init_result {
+                        tracing::warn!(%err, "world init failed");
                         self.game_transport.disconnect();
                         self.world = None;
                         if let Some(login) = self.login.as_mut() {
@@ -9485,8 +9495,27 @@ impl ScreenHost {
             if self.game_transport.is_connected() {
                 if let Some(world) = self.world.as_mut() {
                     for packet in world.session.drain_outbound_packets() {
-                        if let Ok(bytes) = self.protocol_dispatcher.encode_c2s(&packet) {
-                            let _ = self.game_transport.send_frame(bytes.to_vec());
+                        match self.protocol_dispatcher.encode_c2s(&packet) {
+                            Ok(bytes) => {
+                                let (opcode, len) = (packet.opcode(), bytes.len());
+                                if matches!(
+                                    packet,
+                                    ClientPacket::SyncTime { .. } | ClientPacket::NpcCommandSync(_)
+                                ) {
+                                    tracing::debug!(opcode, len, "C2S sent");
+                                } else {
+                                    tracing::info!(opcode, len, "C2S sent");
+                                }
+                                if !self.game_transport.send_frame(bytes.to_vec()) {
+                                    tracing::warn!(
+                                        opcode,
+                                        "C2S dropped: GameServer channel closed"
+                                    );
+                                }
+                            }
+                            Err(err) => {
+                                tracing::warn!(opcode = packet.opcode(), ?err, "C2S encode failed")
+                            }
                         }
                     }
                     // Keepalive fires 3s after SyncEnd (`z_unpacked.exe` 0x0048a038).

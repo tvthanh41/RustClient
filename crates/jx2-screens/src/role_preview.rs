@@ -631,6 +631,12 @@ impl RolePreviewRenderer {
         None
     }
 
+    fn note_missing_asset(&mut self, path: &str, why: &'static str, err: &dyn std::fmt::Display) {
+        if self.missing_textures.insert(hash_gbk_path(path)) {
+            tracing::warn!(path, why, error = %err, "role preview asset fallback");
+        }
+    }
+
     fn load_mesh_and_material(
         &mut self,
         device: &wgpu::Device,
@@ -640,27 +646,31 @@ impl RolePreviewRenderer {
         mtl_path: &str,
         anim: Option<&(Arc<AnimationSetFile>, String)>,
     ) -> Option<Model3D> {
-        let mesh_bytes = read_vfs_gbk(vfs, mesh_path).ok()?;
-        let mesh = Arc::new(MeshFile::parse(&mesh_bytes).ok()?);
+        let mesh = match read_vfs_gbk(vfs, mesh_path)
+            .map_err(|e| e.to_string())
+            .and_then(|b| MeshFile::parse(&b).map_err(|e| e.to_string()))
+        {
+            Ok(m) => Arc::new(m),
+            Err(err) => {
+                self.note_missing_asset(mesh_path, "mesh unreadable; model skipped", &err);
+                return None;
+            }
+        };
 
         let material = match read_vfs_gbk(vfs, mtl_path) {
             Ok(bytes) => match MaterialFile::parse(&bytes) {
                 Ok(parsed) => Some(Arc::new(parsed)),
                 Err(err) => {
-                    tracing::warn!(
-                        path = %mtl_path,
-                        error = %err,
-                        "role preview .mtl failed; using flat material"
+                    self.note_missing_asset(
+                        mtl_path,
+                        "material unreadable; flat material used",
+                        &err,
                     );
                     None
                 }
             },
             Err(err) => {
-                tracing::warn!(
-                    path = %mtl_path,
-                    error = %err,
-                    "role preview .mtl failed; using flat material"
-                );
+                self.note_missing_asset(mtl_path, "material unreadable; flat material used", &err);
                 None
             }
         };

@@ -81,6 +81,7 @@ impl GameServerTransport {
         self.disconnect();
         let attempt_id = self.active_attempt;
         let addr = SocketAddr::from((Ipv4Addr::from(info.game_ip), info.game_port));
+        tracing::info!(attempt_id, %addr, "GameServer connecting");
         let (out_tx, out_rx) = unbounded_channel::<Vec<u8>>();
         self.outbound_tx = Some(out_tx);
 

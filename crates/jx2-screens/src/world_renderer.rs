@@ -69,6 +69,16 @@ pub struct WorldGpuRenderer {
 }
 
 impl WorldGpuRenderer {
+    fn note_missing_texture(&mut self, hash: u32, why: &'static str) {
+        if self.missing_textures.insert(hash) {
+            tracing::warn!(
+                texture_hash = format_args!("{hash:#010x}"),
+                why,
+                "texture fallback"
+            );
+        }
+    }
+
     pub fn new(ctx: &GraphicsContext, dims: (u32, u32)) -> Self {
         let width = dims.0.max(1);
         let height = dims.1.max(1);
@@ -165,7 +175,9 @@ impl WorldGpuRenderer {
                 self.uploaded_map_id = Some(grid.map_id());
             }
             if map_changed || self.uploaded_map_generation != inputs.map_generation {
-                let _ = sync_region_textures_to_atlas(grid, vfs, &mut self.atlas, ctx.queue());
+                let uploaded =
+                    sync_region_textures_to_atlas(grid, vfs, &mut self.atlas, ctx.queue());
+                tracing::info!(map_id = ?grid.map_id(), uploaded, "terrain textures uploaded");
                 self.uploaded_map_generation = inputs.map_generation;
             }
             let quads = self
@@ -249,7 +261,10 @@ impl WorldGpuRenderer {
                                 true
                             });
                         if !uploaded {
-                            self.missing_textures.insert(hash);
+                            self.note_missing_texture(
+                                hash,
+                                "entity texture missing or undecodable",
+                            );
                         }
                     }
                 }
@@ -399,7 +414,7 @@ impl WorldGpuRenderer {
             if let Some(dims) = uploaded {
                 return Some((tex_hash, dims));
             }
-            self.missing_textures.insert(tex_hash);
+            self.note_missing_texture(tex_hash, ".spr frame 0 upload failed");
             return None;
         }
 
@@ -428,13 +443,13 @@ impl WorldGpuRenderer {
                         .find_map(|emitter| emitter.spr_path.filter(|p| !p.is_empty()))
                 });
             let Some(spr_path) = spr_path else {
-                self.missing_textures.insert(raw_hash);
+                self.note_missing_texture(raw_hash, ".3e has no emitter spr");
                 return None;
             };
 
             let tex_hash = hash_gbk_path(&spr_path);
             if tex_hash == 0 {
-                self.missing_textures.insert(raw_hash);
+                self.note_missing_texture(raw_hash, ".3e spr hash is 0");
                 return None;
             }
             if self.tex_cache.get_view(tex_hash).is_some() {
@@ -458,12 +473,15 @@ impl WorldGpuRenderer {
                 self.missile_3e_spr_hashes.insert(raw_hash, tex_hash);
                 return Some((tex_hash, dims));
             }
-            self.missing_textures.insert(tex_hash);
+            self.note_missing_texture(tex_hash, ".3e spr upload failed");
             self.missing_textures.insert(raw_hash);
             return None;
         }
 
-        self.missing_textures.insert(jx2_vfs::hash_bytes(sfx_raw));
+        self.note_missing_texture(
+            jx2_vfs::hash_bytes(sfx_raw),
+            "unsupported missile sfx extension",
+        );
         None
     }
 

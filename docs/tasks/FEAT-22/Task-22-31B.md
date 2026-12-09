@@ -1,6 +1,6 @@
 # TASK-22-31B: Add rate-safe trace points for session, protocol, item/NPC/move rejections, resize, and asset fallbacks
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, Live Playtest Remediation — diagnostics)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2h — stop and re-plan before exceeding 3h
@@ -140,11 +140,12 @@ Run: `cargo test -p jx2-screens --test diagnostic_logging_tests` — Expect: 1 p
 - `jx2-protocol`, `jx2-net`, `jx2-world` (no calls added); any `Cargo.toml`; the existing `tracing::*!` calls (`Disconnected`, `feed_tcp_frame` split/decode warns); `diagnostics.rs` (TASK-22-31A).
 
 ## Done when
-- [ ] A live session log shows `login submitted`, `Bishop role list received`, `GameServer connecting/connected`, `S2C SyncWorld`/`SyncEnd`, `C2S sent`, `window resized`, and one `S2C opcode has no parser` per unknown opcode.
-- [ ] Test `unknown_s2c_opcode_warns_once_per_session_and_names_the_opcode` passes (production caller: `ScreenHost::tick -> GameSession::feed_tcp_frame -> trace_s2c_packet`).
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --test diagnostic_logging_tests --test client_bootstrap_tests --test world_gpu_composite_tests --test role_preview_tests` and `cargo test -p jx2-app --test session_burst_handshake_tests --lib`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-app --lib -- -D warnings`; `cargo clippy -p jx2-screens --lib --bin jx2-client --test diagnostic_logging_tests -- -D warnings`; `cargo fmt -p jx2-app -p jx2-screens -- --check`.
-- [ ] Sweep: `git grep -n "let _ = sync_region_textures_to_atlas" -- crates` returns 0 hits; every `missing_textures.insert` in `world_renderer.rs`/`role_preview.rs` is inside `note_missing_*` or paired with one.
-- [ ] No field/state is written but never read (`warned_unknown_s2c` is read by `insert` in `trace_s2c_packet`).
+- [x] A live session log shows `login submitted`, `Bishop role list received`, `GameServer connecting/connected`, `S2C SyncWorld`/`SyncEnd`, `C2S sent`, `window resized`, and one `S2C opcode has no parser` per unknown opcode.
+- [x] Test `unknown_s2c_opcode_warns_once_per_session_and_names_the_opcode` passes (production caller: `ScreenHost::tick -> GameSession::feed_tcp_frame -> trace_s2c_packet`).
+- [x] Scoped tests pass: `cargo test -p jx2-screens --test diagnostic_logging_tests --test client_bootstrap_tests --test world_gpu_composite_tests --test role_preview_tests` and `cargo test -p jx2-app --test session_burst_handshake_tests --lib`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-app --lib -- -D warnings`; `cargo clippy -p jx2-screens --lib --bin jx2-client --test diagnostic_logging_tests -- -D warnings`; `cargo fmt -p jx2-app -p jx2-screens -- --check`.
+- [x] Sweep: `git grep -n "let _ = sync_region_textures_to_atlas" -- crates` returns 0 hits; every `missing_textures.insert` in `world_renderer.rs`/`role_preview.rs` is inside `note_missing_*` or paired with one.
+- [x] No field/state is written but never read (`warned_unknown_s2c` is read by `insert` in `trace_s2c_packet`).
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-09: Added rate-safe INFO/WARN/DEBUG trace points across `game_transport.rs`, `host.rs`, `game_session.rs`, `main.rs`, `world_renderer.rs`, `role_preview.rs` and `diagnostic_logging_tests.rs`; `review-2-1` approved.

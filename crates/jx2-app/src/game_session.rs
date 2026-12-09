@@ -5,7 +5,7 @@
 //! executes fixed 18 TPS simulation steps, and produces one CPU [`RenderFrame`] per frame.
 //! GPU upload and sub-tick interpolation remain outside `FEAT-11`.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::fmt;
 use std::num::NonZeroU16;
 use std::time::{Duration, Instant};
@@ -340,6 +340,7 @@ pub struct GameSession {
     last_automation_outcome: AutomationOutcome,
     sync_end_received: bool,
     last_sync_time_tick: Option<u32>,
+    warned_unknown_s2c: HashSet<u8>,
 }
 
 impl GameSession {
@@ -401,6 +402,7 @@ impl GameSession {
             last_automation_outcome: AutomationOutcome::default(),
             sync_end_received: false,
             last_sync_time_tick: None,
+            warned_unknown_s2c: HashSet::new(),
         }
     }
 
@@ -1812,6 +1814,7 @@ impl GameSession {
     /// Confirms option `index` in an active `Say` dialogue, queuing and returning `C2S 0x55/0x01` or `C2S 0x65`.
     pub fn npc_dialog_confirm_option(&mut self, index: usize) -> Option<ClientPacket> {
         let pkt = self.npc_dialog.confirm_option(index)?;
+        tracing::info!(index, opcode = pkt.opcode(), "NPC dialog option confirmed");
         self.outbound_packets.push(pkt.clone());
         Some(pkt)
     }
@@ -3038,6 +3041,35 @@ impl GameSession {
         self.feed_network_frame_inner(frame).unwrap_or(false)
     }
 
+    // Traffic stays at debug; transitions are info; an unparsed opcode warns once per session.
+    fn trace_s2c_packet(&mut self, packet: &ServerPacket, frame_len: usize) {
+        match packet {
+            ServerPacket::RawUnknown { opcode, payload } => {
+                if self.warned_unknown_s2c.insert(*opcode) {
+                    tracing::warn!(
+                        opcode = format_args!("{opcode:#04x}"),
+                        len = payload.len() + 1,
+                        "S2C opcode has no parser"
+                    );
+                }
+            }
+            ServerPacket::SyncWorld(p) => tracing::info!(
+                subworld_id = p.subworld_id,
+                region_id = p.region_id,
+                "S2C SyncWorld"
+            ),
+            ServerPacket::SyncEnd => tracing::info!(
+                learned_skills = self.sim.world.local_skills.learned_levels().count(),
+                "S2C SyncEnd"
+            ),
+            ServerPacket::OpenUiSync(p) => {
+                tracing::info!(ui_id = p.ui_id, param = p.param, "S2C OpenUiSync")
+            }
+            ServerPacket::ItemMoveRejected(_) => tracing::warn!("S2C ItemMoveRejected"),
+            other => tracing::debug!(opcode = other.opcode(), len = frame_len, "S2C packet"),
+        }
+    }
+
     fn feed_network_frame_inner(
         &mut self,
         frame: &[u8],
@@ -3055,6 +3087,7 @@ impl GameSession {
                 return Err(err);
             }
         };
+        self.trace_s2c_packet(&packet, frame.len());
 
         let applied = match &packet {
             ServerPacket::SyncEnd => {
@@ -3195,6 +3228,7 @@ impl GameSession {
             }
             ServerPacket::PlayerShowChat(p) => match p.as_dialog_view() {
                 Some(PlayerShowChatDialogView::Talk { pages, .. }) => {
+                    tracing::info!("NPC Talk dialog opened");
                     self.npc_dialog.open_talk(pages);
                     true
                 }
@@ -3206,6 +3240,7 @@ impl GameSession {
                 }) => {
                     if !self.try_intercept_wayout_say(dialog_param, &question, &options) {
                         let speaker_npc_id = self.npc_dialog.last_talk_npc_id();
+                        tracing::info!(dialog_param, "NPC Say dialog opened");
                         self.npc_dialog.open_say_standard(
                             speaker_npc_id,
                             None,
@@ -3740,23 +3775,23 @@ impl GameSession {
         let seller_locked = self.seller_stall.is_stalling()
             || self.local_player_stall_state().is_some_and(|s| s != 0);
         let Some(session) = self.items.as_mut() else {
-            return false;
+            return reject_local("move", item_id, "no item session");
         };
         if session.pending_move.is_some() {
-            return false;
+            return reject_local("move", item_id, "move pending");
         }
         let Some(placed) = session.inventory.item(item_id) else {
-            return false;
+            return reject_local("move", item_id, "unknown item");
         };
         let src = placed.location;
         if src == target || src.room == ROOM_SWAP_SCRATCH || target.room == ROOM_SWAP_SCRATCH {
-            return false;
+            return reject_local("move", item_id, "same cell or swap scratch");
         }
         if src.room == ROOM_STALL_BUY || target.room == ROOM_STALL_BUY {
-            return false;
+            return reject_local("move", item_id, "stall-buy room");
         }
         if seller_locked && (src.room == ROOM_STALL_SELL || target.room == ROOM_STALL_SELL) {
-            return false;
+            return reject_local("move", item_id, "seller stall locked");
         }
         if (src.room == ROOM_STORAGE && self.storage.validate_storage_coord(src.x, src.y).is_err())
             || (target.room == ROOM_STORAGE
@@ -3765,18 +3800,18 @@ impl GameSession {
                     .validate_storage_coord(target.x, target.y)
                     .is_err())
         {
-            return false;
+            return reject_local("move", item_id, "storage coord invalid");
         }
         let Some(target_room) = session.inventory.room_view(target.room) else {
-            return false;
+            return reject_local("move", item_id, "no target room");
         };
         if target.x >= target_room.width || target.y >= target_room.height {
-            return false;
+            return reject_local("move", item_id, "target outside room");
         }
 
         if target.room == ROOM_EQUIP {
             if target.x != 0 {
-                return false;
+                return reject_local("move", item_id, "equip column not 0");
             }
             let slot = EquipmentSlot::new(target.y);
             let equip_view = EquipmentView::new(&session.inventory, &session.equipment_slots);
@@ -3789,7 +3824,7 @@ impl GameSession {
                 _ => false,
             };
             if !allowed {
-                return false;
+                return reject_local("move", item_id, "equip not allowed");
             }
         }
 
@@ -3806,25 +3841,25 @@ impl GameSession {
     /// Queues a `C2S 0x26/0x02` bag item use request without mutating inventory (`0x004ff550`).
     pub fn request_use_bag_item(&mut self, item_id: u32) -> bool {
         if self.is_bag_sort_active() {
-            return false;
+            return reject_local("use", item_id, "bag sort active");
         }
         let Some(session) = self.items.as_ref() else {
-            return false;
+            return reject_local("use", item_id, "no item session");
         };
         if session.pending_move.is_some() {
-            return false;
+            return reject_local("use", item_id, "move pending");
         }
         let Some(placed) = session.inventory.item(item_id) else {
-            return false;
+            return reject_local("use", item_id, "unknown item");
         };
         if placed.location.room != ROOM_BAG {
-            return false;
+            return reject_local("use", item_id, "not in bag");
         }
         let Some(bag) = session.inventory.room_view(ROOM_BAG) else {
-            return false;
+            return reject_local("use", item_id, "no bag room");
         };
         if placed.location.x >= bag.width || placed.location.y >= bag.height {
-            return false;
+            return reject_local("use", item_id, "cell outside bag");
         }
         // S2C 0x31 byte +0x11 (`series`) bit 0x80 maps to client disabled item flag 0x10.
         if placed
@@ -3833,15 +3868,15 @@ impl GameSession {
             .as_ref()
             .is_some_and(|d| (d.fields[0x04] & 0x80) != 0)
         {
-            return false;
+            return reject_local("use", item_id, "item disabled");
         }
         let key = placed.item.key;
         let usable = (key.genre == 1 && key.detail <= 7 && key.detail != 5) || key.genre == 2;
         if !usable {
-            return false;
+            return reject_local("use", item_id, "genre not usable");
         }
         let Ok(pkt) = C2sUseItem::new(ROOM_BAG, placed.location.x, placed.location.y) else {
-            return false;
+            return reject_local("use", item_id, "C2sUseItem rejected");
         };
         self.outbound_packets.push(ClientPacket::UseItem(pkt));
         true
@@ -4535,6 +4570,14 @@ impl GameSession {
     pub fn sync_reconciler_events(&mut self) {
         let events = self.sim.sync.take_reconcile_events();
         let has_clear_all = events.iter().any(|e| e.kind == ReconcileKind::ClearAll);
+        let local_dw_id = self.local_player_dw_id();
+        for e in events.iter().filter(|e| e.kind == ReconcileKind::HardSnap) {
+            if Some(e.dw_id) == local_dw_id {
+                tracing::info!(old_mps = ?e.old_mps, new_mps = ?e.new_mps, "server hard-snapped the local player");
+            } else {
+                tracing::debug!(dw_id = e.dw_id, old_mps = ?e.old_mps, new_mps = ?e.new_mps, "server hard-snapped entity");
+            }
+        }
         self.reconciler.apply_events(events);
         if has_clear_all {
             self.reset_session_combat_state();
@@ -4575,6 +4618,7 @@ impl GameSession {
         let Some((spatial, cur_mps, map_z, doing, immobilize_root, attr_c2)) =
             self.local_player_move_snapshot()
         else {
+            tracing::debug!("click-move ignored: no local player");
             return false;
         };
 
@@ -4583,6 +4627,12 @@ impl GameSession {
 
         // Blocking gates (VA 0x0049d35b..0x0049d4a6) must precede auto-move cancellation (0x0049d678).
         if doing.blocks_client_move() || immobilize_root || (attr_c2 & 1) != 0 {
+            tracing::info!(
+                ?doing,
+                immobilize_root,
+                attr_c2,
+                "click-move blocked by local state"
+            );
             return false;
         }
 
@@ -5837,4 +5887,9 @@ fn resolve_show_chat_text(table: &StringResourceTable, p: &S2cPlayerShowChat) ->
         p.msg.split('\0').next().unwrap_or_default().to_owned()
     };
     Some(strip_color_tags(&raw_text))
+}
+
+fn reject_local(action: &'static str, item_id: u32, reason: &'static str) -> bool {
+    tracing::info!(action, item_id, reason, "item request rejected locally");
+    false
 }

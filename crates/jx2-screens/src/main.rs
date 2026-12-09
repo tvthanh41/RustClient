@@ -306,7 +306,15 @@ impl ScreenApp {
             config,
             config_path,
             Rc::clone(&audio),
-            move |mode, (w, h)| win_ref.borrow_mut().apply_display_settings(mode, w, h),
+            move |mode, (w, h)| {
+                tracing::info!(
+                    ?mode,
+                    width = w,
+                    height = h,
+                    "options: apply display settings"
+                );
+                win_ref.borrow_mut().apply_display_settings(mode, w, h)
+            },
         )));
 
         Ok((host, active_source))
@@ -492,7 +500,15 @@ impl ApplicationHandler for ScreenApp {
                 active.window.borrow().request_redraw();
             }
             WindowEvent::Resized(new_size) => {
+                let size_changed = active.surface_size != (new_size.width, new_size.height);
                 active.surface_size = (new_size.width, new_size.height);
+                if size_changed {
+                    tracing::info!(
+                        width = new_size.width,
+                        height = new_size.height,
+                        "window resized"
+                    );
+                }
                 if new_size.width == 0 || new_size.height == 0 {
                     return;
                 }
