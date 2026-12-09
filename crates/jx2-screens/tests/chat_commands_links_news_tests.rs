@@ -410,7 +410,16 @@ fn ctrl_click_f4_bag_and_f3_equip_inserts_item_link_without_drag_and_click_shows
     );
     h.now_ms += 16;
     h.host.tick(h.now_ms);
-    while h.c2s_rx.try_recv().is_ok() {}
+    assert!(
+        wait_for_c2s(&mut h.host, &h.c2s_rx, &mut h.now_ms, |pkt| {
+            matches!(
+                pkt,
+                ClientPacket::ExtendChat(C2sExtendChat::ChannelCostToggle { channel_id: 1, .. })
+            )
+        })
+        .is_some(),
+        "expected ChannelCostToggle for channel_id 1"
+    );
 
     // Open F4 and Ctrl+Click + drag past threshold on bag cell (0, 0).
     press_key(&mut h.host, AppKeyCode::F4, &mut h.now_ms, &metrics);

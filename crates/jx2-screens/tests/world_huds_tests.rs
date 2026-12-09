@@ -19,8 +19,8 @@ use jx2_protocol::bishop::{
 use jx2_protocol::npc::NpcMinFlags;
 use jx2_protocol::player::{AntiAddictionState, RoleSex};
 use jx2_protocol::{
-    C2sTradeCmd, ClientPacket, ProtocolDispatcher, S2cNpcMinSync, S2cPlayerNormalSync,
-    S2cSyncWorld, S2cTeamSync, ServerPacket, TeamSubCmd,
+    C2sExtendChat, C2sTradeCmd, ClientPacket, ProtocolDispatcher, S2cNpcMinSync,
+    S2cPlayerNormalSync, S2cSyncWorld, S2cTeamSync, ServerPacket, TeamSubCmd,
 };
 use jx2_screens::bishop_session::RealmEntry;
 use jx2_screens::host::{
@@ -460,12 +460,19 @@ fn spawn_mock_game_server(
         let _ = peer_writer
             .write_packet(BytesMut::from(&player_bytes[..]))
             .await;
+        let sync_end_bytes = dispatcher.encode_s2c(&ServerPacket::SyncEnd).unwrap();
+        let _ = peer_writer
+            .write_packet(BytesMut::from(&sync_end_bytes[..]))
+            .await;
         loop {
             tokio::select! {
                 read_res = peer_reader.read_packet() => {
                     match read_res {
                         Ok(frame) => {
                             if let Ok(pkt) = dispatcher.decode_c2s(&frame) {
+                                if matches!(pkt, ClientPacket::SyncTime { .. }) {
+                                    continue;
+                                }
                                 let _ = c2s_tx.send(pkt);
                             }
                         }
@@ -1202,20 +1209,38 @@ fn real_pak_world_entry_opens_system_status_and_hides_gather_progress() {
             .contains(WidgetFlags::HIDDEN));
     }
 
-    // Wait for local_player from S2cPlayerNormalSync and establish authoritative party leader state.
+    // Wait for local_player and SyncEnd, then establish authoritative party leader state.
     let local_deadline = Instant::now() + Duration::from_secs(5);
-    while host
+    while !host
         .world_session()
-        .and_then(|s| s.sim.world.local_player)
-        .is_none()
+        .is_some_and(|s| s.sim.world.local_player.is_some() && s.sync_end_received())
     {
         now_ms += 16;
         host.tick(now_ms);
         assert!(
             Instant::now() < local_deadline,
-            "timed out waiting for local_player"
+            "timed out waiting for local_player and SyncEnd"
         );
         std::thread::sleep(Duration::from_millis(10));
+    }
+    let mut sub_count = 0usize;
+    let drain_deadline = Instant::now() + Duration::from_secs(3);
+    while sub_count < 38 {
+        now_ms += 16;
+        host.tick(now_ms);
+        while let Ok(pkt) = c2s_rx.try_recv() {
+            if matches!(
+                pkt,
+                ClientPacket::ExtendChat(C2sExtendChat::SubscribeChannel { .. })
+            ) {
+                sub_count += 1;
+            }
+        }
+        assert!(
+            Instant::now() < drain_deadline,
+            "timed out draining initial SubscribeChannel packets"
+        );
+        std::thread::sleep(Duration::from_millis(5));
     }
     send_s2c_and_wait(
         &mut host,

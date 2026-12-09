@@ -115,7 +115,8 @@ fn enter_world_frame1_and_frame2_demux_sync_world_items_and_sync_end() {
     assert!(session.sync_end_received());
 
     let frame2_outbound = session.drain_outbound_packets();
-    assert_eq!(frame2_outbound, vec![ClientPacket::SyncEnd]);
+    assert_eq!(frame2_outbound.len(), 39);
+    assert_eq!(frame2_outbound[0], ClientPacket::SyncEnd);
 }
 
 #[test]

@@ -626,6 +626,14 @@ impl ConnectedWorldHarness {
             c2s_rx,
             now_ms,
         };
+        harness.send_s2c_raw_and_wait(encode_s2c(&ServerPacket::SyncEnd), |session| {
+            session.sync_end_received()
+        });
+        harness.now_ms = harness.now_ms.saturating_add(16);
+        harness.host.tick(harness.now_ms);
+        for _ in 0..39 {
+            let _ = harness.pump_one_outbound();
+        }
         harness.send_s2c_raw_and_wait(
             encode_s2c(&player_normal_sync_packet(1001, HERO_A_NAME)),
             |session| session.sim.world.local_player.is_some(),
@@ -654,9 +662,16 @@ impl ConnectedWorldHarness {
     fn pump_one_outbound(&mut self) -> Vec<u8> {
         self.now_ms = self.now_ms.saturating_add(16);
         self.host.tick(self.now_ms);
-        self.c2s_rx
-            .recv_timeout(Duration::from_secs(3))
-            .expect("expected outbound C2S packet on loopback peer")
+        loop {
+            let frame = self
+                .c2s_rx
+                .recv_timeout(Duration::from_secs(3))
+                .expect("expected outbound C2S packet on loopback peer");
+            if frame.first() == Some(&0x20) {
+                continue;
+            }
+            return frame;
+        }
     }
 
     fn pump_n_outbound(&mut self, count: usize) -> Vec<Vec<u8>> {
@@ -667,10 +682,13 @@ impl ConnectedWorldHarness {
         for _ in 0..8 {
             self.host.tick(self.now_ms);
             self.now_ms += 16;
-            assert!(
-                self.c2s_rx.try_recv().is_err(),
-                "expected zero outbound C2S packets"
-            );
+            while let Ok(frame) = self.c2s_rx.try_recv() {
+                assert_eq!(
+                    frame.first(),
+                    Some(&0x20),
+                    "expected zero outbound C2S packets"
+                );
+            }
             std::thread::sleep(Duration::from_millis(5));
         }
     }

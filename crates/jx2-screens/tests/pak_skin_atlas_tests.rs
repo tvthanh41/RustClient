@@ -1586,6 +1586,9 @@ fn spawn_mock_game_server_recording(rt: &Runtime) -> (u16, mpsc::Receiver<Client
         let _ = peer_writer.write_packet(BytesMut::from(&bytes[..])).await;
         while let Ok(frame) = peer_reader.read_packet().await {
             if let Ok(pkt) = dispatcher.decode_c2s(&frame) {
+                if matches!(pkt, ClientPacket::SyncTime { .. }) {
+                    continue;
+                }
                 let _ = c2s_tx.send(pkt);
             }
         }
@@ -1606,6 +1609,29 @@ fn feed_world_s2c(host: &mut ScreenHost, packet: &ServerPacket) {
         session.feed_network_frame(&bytes),
         "S2C packet must apply cleanly"
     );
+}
+
+fn feed_sync_end_and_drain(
+    host: &mut ScreenHost,
+    c2s_rx: &mpsc::Receiver<ClientPacket>,
+    now_ms: &mut u32,
+) {
+    feed_world_s2c(host, &ServerPacket::SyncEnd);
+    *now_ms += 16;
+    host.tick(*now_ms);
+    let mut sub_count = 0usize;
+    while sub_count < 38 {
+        let pkt = c2s_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("expected initial SubscribeChannel C2S packet");
+        if matches!(
+            pkt,
+            ClientPacket::ExtendChat(C2sExtendChat::SubscribeChannel { .. })
+        ) {
+            sub_count += 1;
+        }
+    }
+    while c2s_rx.try_recv().is_ok() {}
 }
 
 fn feed_learned_skill_raw(host: &mut ScreenHost, skill_id: u16, level: u16) {
@@ -1887,6 +1913,7 @@ fn legacy_scr03_04_05_bindings_interactions_and_screenshot_gate() {
     );
     now_ms += 16;
     host.tick(now_ms);
+    feed_sync_end_and_drain(&mut host, &c2s_rx, &mut now_ms);
 
     let (equip_key, bag_key, bag_key_2, branch_skills) = {
         let session = host.world_session_mut().expect("session");
@@ -3008,6 +3035,7 @@ fn legacy_scr06_07_08_bindings_interactions_and_screenshot_gate() {
             tong_name_id: 0,
         })),
     );
+    feed_sync_end_and_drain(&mut host, &c2s_rx, &mut now_ms);
     {
         let session = host.world_session_mut().unwrap();
         let mut grid = ObstacleGrid::with_bounds(MapRegionRect::new(0, 0, 3, 0));
@@ -4037,6 +4065,7 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
     );
     now_ms += 16;
     host.tick(now_ms);
+    feed_sync_end_and_drain(&mut host, &c2s_rx, &mut now_ms);
 
     // 1. SCR-09 Multichannel Chat (0x181bce67 + 0x0c294e41):
     //    - Verify WndMain sits at y=530 below ChatRoom_List (354..474) and channel tabs (504..523)

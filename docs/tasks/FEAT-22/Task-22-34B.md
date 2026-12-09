@@ -1,6 +1,6 @@
 # TASK-22-34B: Hold outbound packets until SyncEnd, then subscribe chat channels and toggle channel cost
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, Live Playtest Remediation — issue #9 protocol review, chat cannot send)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2h — stop and re-plan before exceeding 3h
@@ -111,11 +111,12 @@ Expect: all pass, 0 failed.
 - `GameSession::drain_outbound_packets` semantics (existing tests drain before SyncEnd); QuickBar/Sit/Mount/PK wiring (TASK-22-34C).
 
 ## Done when
-- [ ] After `S2C 0x21`: queue is `0x22` then the 38 subscribes in the order above; before it `drain_sendable_outbound_packets()` is empty.
-- [ ] Test `notify_channel_after_sync_end_queues_cost_toggle_and_unlocks_send` passes (production caller: `ScreenHost::tick -> GameSession::drain_sendable_outbound_packets`; `feed_network_frame_inner -> ChatStore::apply_chat_channel`).
-- [ ] Scoped tests pass: `cargo test -p jx2-app --lib`; `cargo test -p jx2-app --test chat_session_sync_tests --test session_burst_handshake_tests --test overhead_chat_bubble_tests --test movement_e2e_tests`; `cargo test -p jx2-screens --test live_burst_handshake_tests --test chat_screen_tests --test chat_commands_links_news_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-app --lib --test chat_session_sync_tests --test session_burst_handshake_tests -- -D warnings`; `cargo clippy -p jx2-screens --lib --test live_burst_handshake_tests -- -D warnings`; `cargo fmt -p jx2-app -p jx2-screens -- --check`
-- [ ] Sweep: `git grep -n "drain_outbound_packets" -- crates/jx2-screens/src` returns 0 hits; `git grep -n "SubscribeChannel" -- "crates/jx2-app/src"` returns only `game_session.rs`.
-- [ ] No field/state is written but never read.
+- [x] After `S2C 0x21`: queue is `0x22` then the 38 subscribes in the order above; before it `drain_sendable_outbound_packets()` is empty.
+- [x] Test `notify_channel_after_sync_end_queues_cost_toggle_and_unlocks_send` passes (production caller: `ScreenHost::tick -> GameSession::drain_sendable_outbound_packets`; `feed_network_frame_inner -> ChatStore::apply_chat_channel`).
+- [x] Scoped tests pass: `cargo test -p jx2-app --lib`; `cargo test -p jx2-app --test chat_session_sync_tests --test session_burst_handshake_tests --test overhead_chat_bubble_tests --test movement_e2e_tests`; `cargo test -p jx2-screens --test live_burst_handshake_tests --test chat_screen_tests --test chat_commands_links_news_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-app --lib --test chat_session_sync_tests --test session_burst_handshake_tests -- -D warnings`; `cargo clippy -p jx2-screens --lib --test live_burst_handshake_tests -- -D warnings`; `cargo fmt -p jx2-app -p jx2-screens -- --check`
+- [x] Sweep: `git grep -n "drain_outbound_packets" -- crates/jx2-screens/src` returns 0 hits; `git grep -n "SubscribeChannel" -- "crates/jx2-app/src"` returns only `game_session.rs`.
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-09: Gated outbound packets on `SyncEnd` via `drain_sendable_outbound_packets`, queued 38 `C2S 0x71 sub=2` subscribes + `sub=6` cost toggles, updated `jx2-screens` loopback & `economy_legacy_common` tests; `review-8-3` approved.

@@ -27,7 +27,8 @@ use jx2_protocol::bishop::{
 };
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
-    ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemSync, S2cSyncWorld, ServerPacket,
+    C2sExtendChat, ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemSync, S2cSyncWorld,
+    ServerPacket,
 };
 use jx2_screens::bishop_session::RealmEntry;
 use jx2_screens::host::{
@@ -246,6 +247,9 @@ pub fn spawn_mock_game_server_recording(rt: &Runtime) -> (u16, mpsc::Receiver<Cl
         let _ = peer_writer.write_packet(BytesMut::from(&bytes[..])).await;
         while let Ok(frame) = peer_reader.read_packet().await {
             if let Ok(pkt) = dispatcher.decode_c2s(&frame) {
+                if matches!(pkt, ClientPacket::SyncTime { .. }) {
+                    continue;
+                }
                 let _ = c2s_tx.send(pkt);
             }
         }
@@ -395,8 +399,21 @@ pub fn enter_legacy_economy_world(data_dir: &Path) -> LegacyEconomyHarness {
             tong_name_id: 0,
         })),
     );
+    feed_world_s2c(&mut host, &ServerPacket::SyncEnd);
     now_ms += 16;
     host.tick(now_ms);
+    let mut sub_count = 0usize;
+    while sub_count < 38 {
+        let pkt = c2s_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("expected initial C2S packet during legacy world entry");
+        if matches!(
+            pkt,
+            ClientPacket::ExtendChat(C2sExtendChat::SubscribeChannel { .. })
+        ) {
+            sub_count += 1;
+        }
+    }
     {
         let session = host.world_session_mut().unwrap();
         let local_key = session.sim.world.local_player.expect("local player");

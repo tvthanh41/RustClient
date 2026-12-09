@@ -297,6 +297,14 @@ fn connected_slash_whisper_falls_through_translate_ex_and_gm_routes_unchanged() 
     );
     h.now_ms += 16;
     h.host.tick(h.now_ms);
+    assert!(
+        wait_for_c2s(&mut h.host, &h.c2s_rx, &mut h.now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::ExtendChat(C2sExtendChat::ChannelCostToggle { channel_id: 1, .. })
+        ))
+        .is_some(),
+        "NotifyChannelId for Nearby must emit ChannelCostToggle"
+    );
     while h.c2s_rx.try_recv().is_ok() {}
 
     // Enter submit of `/Alice xin chao` falls through TranslateEx to whisper parsing.
@@ -962,6 +970,14 @@ fn alt_digit_say_phrase_dispatches_registered_phrase_and_skips_empty_slot() {
     );
     h.now_ms += 16;
     h.host.tick(h.now_ms);
+    assert!(
+        wait_for_c2s(&mut h.host, &h.c2s_rx, &mut h.now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::ExtendChat(C2sExtendChat::ChannelCostToggle { channel_id: 1, .. })
+        ))
+        .is_some(),
+        "NotifyChannelId for Nearby must emit ChannelCostToggle"
+    );
     while h.c2s_rx.try_recv().is_ok() {}
 
     // 1. Alt + 1 dispatches registered ASCII phrase to active Nearby channel (channel_id = 1).

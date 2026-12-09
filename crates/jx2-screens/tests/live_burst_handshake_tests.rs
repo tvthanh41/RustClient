@@ -411,6 +411,10 @@ fn live_enter_world_burst_sends_single_sync_end_3s_keepalive_and_disconnect_chat
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(host.is_in_world(), "host must enter world on Frame #1");
+    assert!(
+        drain_received(&raw_c2s_rx, Duration::from_millis(100)).is_empty(),
+        "nothing may be sent before SyncEnd"
+    );
     {
         let session = host.world_session().expect("world session");
         assert_ne!(
@@ -458,7 +462,26 @@ fn live_enter_world_burst_sends_single_sync_end_3s_keepalive_and_disconnect_chat
         .recv_timeout(Duration::from_secs(5))
         .expect("expected outbound C2S SyncEnd [0x22]");
     let mut all_outbound = vec![first_c2s];
-    all_outbound.extend(drain_received(&raw_c2s_rx, Duration::from_millis(50)));
+    all_outbound.extend(drain_received(&raw_c2s_rx, Duration::from_millis(300)));
+
+    assert_eq!(
+        all_outbound[0].as_slice(),
+        [0x22],
+        "first outbound frame must be C2S 0x22 SyncEnd"
+    );
+    let subscribe_frames: Vec<&Vec<u8>> = all_outbound[1..]
+        .iter()
+        .filter(|f| f.len() >= 6 && f[0] == 0x71 && f[5] == 0x02)
+        .collect();
+    assert_eq!(
+        subscribe_frames.len(),
+        38,
+        "must send 38 C2S 0x71 sub=2 channel subscribes after SyncEnd, got {}",
+        subscribe_frames.len()
+    );
+    let mut expected_first_sub = vec![0x71, 0x25, 0x00, 0x00, 0x00, 0x02, 0x43, 0xcb, 0x6e];
+    expected_first_sub.resize(expected_first_sub.len() + 29, 0);
+    assert_eq!(subscribe_frames[0], &expected_first_sub);
 
     let sync_end_frames: Vec<&Vec<u8>> = all_outbound
         .iter()

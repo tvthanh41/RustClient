@@ -276,6 +276,18 @@ fn build_runtime() -> Runtime {
         .expect("build runtime")
 }
 
+async fn read_non_keepalive_frame(
+    reader: &mut FramedReader<tokio::net::tcp::OwnedReadHalf>,
+) -> Result<Vec<u8>, TransportError> {
+    loop {
+        let frame = reader.read_packet().await?;
+        if frame.first() == Some(&0x20) {
+            continue;
+        }
+        return Ok(frame.to_vec());
+    }
+}
+
 #[test]
 fn only_the_selected_role_enters_when_the_game_peer_is_ready() {
     let rt = build_runtime();
@@ -407,18 +419,36 @@ fn only_the_selected_role_enters_when_the_game_peer_is_ready() {
                 .expect("send ordered QuickBarSync");
         }
 
-        let frame1 = peer_reader.read_packet().await.expect("read outbound 1");
-        let frame2 = peer_reader.read_packet().await.expect("read outbound 2");
+        let sync_end_bytes = dispatcher
+            .encode_s2c(&ServerPacket::SyncEnd)
+            .expect("encode SyncEnd");
+        peer_writer
+            .write_packet(BytesMut::from(&sync_end_bytes[..]))
+            .await
+            .expect("send SyncEnd");
+
+        for _ in 0..39 {
+            let _ = read_non_keepalive_frame(&mut peer_reader)
+                .await
+                .expect("drain initial SyncEnd/SubscribeChannel C2S frame");
+        }
+
+        let frame1 = read_non_keepalive_frame(&mut peer_reader)
+            .await
+            .expect("read outbound 1");
+        let frame2 = read_non_keepalive_frame(&mut peer_reader)
+            .await
+            .expect("read outbound 2");
         received_both_tx
             .send(())
             .expect("signal outbound frames received");
-        let eof = peer_reader.read_packet().await;
+        let eof = read_non_keepalive_frame(&mut peer_reader).await;
         assert!(
             matches!(eof, Err(TransportError::ConnectionReset)),
             "expected EOF (ConnectionReset) after disconnect_active_sessions, got {eof:?}"
         );
 
-        (frame1.to_vec(), frame2.to_vec())
+        (frame1, frame2)
     });
 
     let fonts = startup_fonts().expect("startup fonts");
@@ -580,6 +610,25 @@ fn only_the_selected_role_enters_when_the_game_peer_is_ready() {
         &metrics,
     );
     assert_eq!(f4_res.opened, Some(F4_INVENTORY_HASH));
+
+    let sync_end_deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        if host
+            .world_session_mut()
+            .is_some_and(|s| s.sync_end_received())
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < sync_end_deadline,
+            "timed out waiting for sync_end_received"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+        now_ms = now_ms.saturating_add(16);
+        host.tick(now_ms);
+    }
+    now_ms = now_ms.saturating_add(16);
+    host.tick(now_ms);
 
     let (expected_1, expected_2) = {
         let mut dispatcher = ProtocolDispatcher::new();

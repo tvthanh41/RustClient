@@ -4,8 +4,8 @@ use std::sync::Arc;
 use jx2_app::GameSession;
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
-    EncodePacket, PacketWriter, ProtocolDispatcher, S2cChatChannel, S2cDynChannelSync,
-    S2cNewTongHandler, S2cPlayerShowChat, S2cSyncWorld, ServerPacket,
+    C2sExtendChat, ClientPacket, EncodePacket, PacketWriter, ProtocolDispatcher, S2cChatChannel,
+    S2cDynChannelSync, S2cNewTongHandler, S2cPlayerShowChat, S2cSyncWorld, ServerPacket,
 };
 use jx2_render::RegionCoord;
 use jx2_social::{
@@ -433,4 +433,180 @@ fn local_player_switch_clears_chat_view_and_updates_self_whisper_name() {
         ),
         Ok(())
     );
+}
+
+#[test]
+fn sync_end_queues_sync_end_then_38_subscribes_in_pcap_order() {
+    let vfs = real_vfs();
+    let mut session = GameSession::new(WorldSimulation::new(vfs).expect("WorldSimulation::new"));
+    bind_local_player(&mut session, 1001, "HeroOne");
+
+    assert!(session.feed_network_frame(&encode_s2c(&ServerPacket::SyncEnd)));
+    let outbound = session.drain_outbound_packets();
+    assert_eq!(outbound.len(), 39);
+    assert_eq!(outbound[0], ClientPacket::SyncEnd);
+
+    let expected_names = [
+        "Cận",
+        "Thế giới",
+        "GM",
+        "Thành",
+        "Bang hội",
+        "Custom",
+        "Thôn trang",
+        "tài nguyên",
+        "Pháo đài",
+        "Chiến trường",
+        "Thôn trang",
+        "Thôn trang",
+        "tài nguyên",
+        "tài nguyên",
+        "Pháo đài",
+        "Pháo đài",
+        "Chiến trường",
+        "Chiến trường",
+        "Tống",
+        "Liêu",
+        "Kết hôn",
+        "Tuyền Châu",
+        "Thành Đô",
+        "Tương Dương",
+        "Phe công",
+        "Phe thủ_",
+        "Phe công",
+        "Phe thủ_",
+        "Phe công",
+        "Phe thủ_",
+        "Chiến trường",
+        "Chiến trường",
+        "Chiến trường",
+        "Tống",
+        "Liêu",
+        "Đại Lý",
+        "Thổ Phồn",
+        "Tây Hạ",
+    ];
+    let actual_names: Vec<&str> = outbound[1..]
+        .iter()
+        .map(|pkt| match pkt {
+            ClientPacket::ExtendChat(C2sExtendChat::SubscribeChannel { channel_name }) => {
+                channel_name.as_str()
+            }
+            other => panic!("expected SubscribeChannel, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(actual_names, expected_names);
+
+    let mut dispatcher = ProtocolDispatcher::new();
+    let wire_first = dispatcher
+        .encode_c2s(&outbound[1])
+        .expect("encode first SubscribeChannel")
+        .to_vec();
+    let mut expected_first = parse_hex("71 25 00 00 00 02 43 cb 6e");
+    expected_first.resize(expected_first.len() + 29, 0);
+    assert_eq!(wire_first, expected_first);
+
+    let wire_26 = dispatcher
+        .encode_c2s(&outbound[26])
+        .expect("encode SubscribeChannel[26]")
+        .to_vec();
+    assert!(wire_26.starts_with(&parse_hex("71 25 00 00 00 02 50 68 65 20 74 68 f1 5f")));
+}
+
+#[test]
+fn sendable_drain_holds_everything_before_sync_end() {
+    let vfs = real_vfs();
+    let mut session = GameSession::new(WorldSimulation::new(vfs).expect("WorldSimulation::new"));
+    bind_local_player(&mut session, 1001, "HeroOne");
+
+    assert_eq!(
+        session.request_chat_send(
+            &ChatSendRequest::Whisper {
+                target: "Other".to_string(),
+                text: "Hi".to_string(),
+            },
+            1000,
+        ),
+        Ok(())
+    );
+    assert!(session.drain_sendable_outbound_packets().is_empty());
+
+    assert!(session.feed_network_frame(&encode_s2c(&ServerPacket::SyncEnd)));
+    let outbound = session.drain_sendable_outbound_packets();
+    assert_eq!(outbound.len(), 40);
+    assert_eq!(outbound[0], ClientPacket::SyncEnd);
+    assert!(matches!(
+        &outbound[1],
+        ClientPacket::ExtendChat(C2sExtendChat::Whisper { .. })
+    ));
+}
+
+#[test]
+fn notify_channel_after_sync_end_queues_cost_toggle_and_unlocks_send() {
+    let vfs = real_vfs();
+    let mut session = GameSession::new(WorldSimulation::new(vfs).expect("WorldSimulation::new"));
+    bind_local_player(&mut session, 1001, "HeroOne");
+
+    assert_eq!(
+        session.request_chat_send(
+            &ChatSendRequest::Channel {
+                channel_id: 1,
+                text: "Hi".to_string(),
+            },
+            1000,
+        ),
+        Err(ChatSendError::ChannelNotSubscribed)
+    );
+
+    assert!(session.feed_network_frame(&encode_s2c(&ServerPacket::SyncEnd)));
+    let _ = session.drain_sendable_outbound_packets();
+
+    assert!(
+        session.feed_network_frame(&encode_s2c(&ServerPacket::ChatChannel(
+            S2cChatChannel::NotifyChannelId {
+                channel_name: "Cận".to_string(),
+                channel_id: 1,
+                cost: 0,
+                flag: 1,
+            },
+        )))
+    );
+    let outbound = session.drain_sendable_outbound_packets();
+    assert_eq!(
+        outbound,
+        vec![ClientPacket::ExtendChat(C2sExtendChat::ChannelCostToggle {
+            channel_id: 1,
+            param: 1,
+        })]
+    );
+    let mut dispatcher = ProtocolDispatcher::new();
+    let wire = dispatcher
+        .encode_c2s(&outbound[0])
+        .expect("encode ChannelCostToggle")
+        .to_vec();
+    assert_eq!(wire, parse_hex("71 0d 00 00 00 06 01 00 00 00 01 00 00 00"));
+
+    assert_eq!(
+        session.request_chat_send(
+            &ChatSendRequest::Channel {
+                channel_id: 1,
+                text: "Hi".to_string(),
+            },
+            1000,
+        ),
+        Ok(())
+    );
+    let _ = session.drain_sendable_outbound_packets();
+
+    assert!(
+        session.feed_network_frame(&encode_s2c(&ServerPacket::ChatChannel(
+            S2cChatChannel::NotifyChannelId {
+                channel_name: String::new(),
+                channel_id: 0xffff_ffff,
+                cost: 0,
+                flag: 0,
+            },
+        )))
+    );
+    assert!(session.drain_sendable_outbound_packets().is_empty());
 }

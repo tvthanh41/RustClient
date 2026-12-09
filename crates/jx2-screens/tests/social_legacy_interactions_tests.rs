@@ -484,6 +484,14 @@ fn legacy_chat_recall_ring_and_enter_to_send() {
     );
     h.now_ms += 16;
     h.host.tick(h.now_ms);
+    assert!(
+        wait_for_c2s(&mut h.host, &h.c2s_rx, &mut h.now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::ExtendChat(C2sExtendChat::ChannelCostToggle { channel_id: 1, .. })
+        ))
+        .is_some(),
+        "NotifyChannelId for Nearby must emit ChannelCostToggle"
+    );
     while h.c2s_rx.try_recv().is_ok() {}
 
     // Send two messages using Enter to focus and Enter to send (advancing past the 1s send cooldown).

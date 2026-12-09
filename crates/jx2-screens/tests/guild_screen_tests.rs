@@ -675,6 +675,38 @@ impl ConnectedWorldHarness {
             now_ms = now_ms.saturating_add(16);
         }
 
+        s2c_tx
+            .send(encode_s2c(&ServerPacket::SyncEnd))
+            .expect("queue SyncEnd");
+        let sync_end_deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            now_ms = now_ms.saturating_add(16);
+            host.tick(now_ms);
+            if host
+                .world_session_mut()
+                .is_some_and(|s| s.sync_end_received())
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < sync_end_deadline,
+                "timed out waiting for sync_end_received"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        now_ms = now_ms.saturating_add(16);
+        host.tick(now_ms);
+        let mut drained = 0usize;
+        while drained < 39 {
+            let frame = c2s_rx
+                .recv_timeout(Duration::from_secs(3))
+                .expect("expected initial SyncEnd/SubscribeChannel C2S frame");
+            if frame.first() == Some(&0x20) {
+                continue;
+            }
+            drained += 1;
+        }
+
         Self {
             _rt: rt,
             host,
@@ -708,9 +740,16 @@ impl ConnectedWorldHarness {
     fn pump_outbound(&mut self) -> Vec<u8> {
         self.now_ms = self.now_ms.saturating_add(16);
         self.host.tick(self.now_ms);
-        self.c2s_rx
-            .recv_timeout(Duration::from_secs(3))
-            .expect("expected outbound C2S packet on loopback peer")
+        loop {
+            let frame = self
+                .c2s_rx
+                .recv_timeout(Duration::from_secs(3))
+                .expect("expected outbound C2S packet on loopback peer");
+            if frame.first() == Some(&0x20) {
+                continue;
+            }
+            return frame;
+        }
     }
 
     fn assert_no_outbound(&mut self) {
@@ -719,10 +758,13 @@ impl ConnectedWorldHarness {
         std::thread::sleep(Duration::from_millis(25));
         self.now_ms = self.now_ms.saturating_add(16);
         self.host.tick(self.now_ms);
-        assert!(
-            self.c2s_rx.try_recv().is_err(),
-            "unexpected C2S frame received by peer"
-        );
+        while let Ok(frame) = self.c2s_rx.try_recv() {
+            assert_eq!(
+                frame.first(),
+                Some(&0x20),
+                "unexpected C2S frame received by peer"
+            );
+        }
         assert!(
             self.host
                 .world_session_mut()

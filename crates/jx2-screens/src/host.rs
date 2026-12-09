@@ -9494,7 +9494,7 @@ impl ScreenHost {
 
             if self.game_transport.is_connected() {
                 if let Some(world) = self.world.as_mut() {
-                    for packet in world.session.drain_outbound_packets() {
+                    for packet in world.session.drain_sendable_outbound_packets() {
                         match self.protocol_dispatcher.encode_c2s(&packet) {
                             Ok(bytes) => {
                                 let (opcode, len) = (packet.opcode(), bytes.len());

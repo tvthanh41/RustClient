@@ -25,7 +25,7 @@ use jx2_protocol::npc::{PackedNpcPosition, S2cNpcPosMinSync, S2cSyncWorld};
 use jx2_protocol::obj::{S2cObjAddSync, S2cObjSyncPayload};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::social::{C2sNotify, C2sNotifyEnvelope, S2cPlayerShowChat};
-use jx2_protocol::{ClientPacket, ProtocolDispatcher, ServerPacket};
+use jx2_protocol::{C2sExtendChat, ClientPacket, ProtocolDispatcher, ServerPacket};
 use jx2_render::coords::RegionCoord;
 use jx2_render::map_data::ObstacleKind;
 use jx2_screens::bishop_session::RealmEntry;
@@ -705,6 +705,9 @@ fn spawn_mock_game_server(
         let mut dispatcher = ProtocolDispatcher::new();
         while let Ok(frame) = reader.read_packet().await {
             if let Ok(pkt) = dispatcher.decode_c2s(&frame) {
+                if matches!(pkt, ClientPacket::SyncTime { .. }) {
+                    continue;
+                }
                 let _ = c2s_tx.send(pkt);
             }
         }
@@ -862,8 +865,10 @@ fn connected_tick_flushes_outbound_packets_after_tick_and_return_to_login_resets
         },
     ))));
 
+    let sync_end = encode_s2c(&ServerPacket::SyncEnd);
+
     let (game_addr, c2s_rx) =
-        spawn_mock_game_server(&rt, first_sync, vec![player_sync, ground_obj]);
+        spawn_mock_game_server(&rt, first_sync, vec![player_sync, ground_obj, sync_end]);
     let bishop_addr = spawn_mock_bishop_server(&rt, game_addr.port());
 
     let (_tmp, audio_vfs, audio) = setup_audio_fixture("connected_flush");
@@ -948,9 +953,9 @@ fn connected_tick_flushes_outbound_packets_after_tick_and_return_to_login_resets
         now_ms += 16;
         host.tick(now_ms);
         if host.is_in_world()
-            && host
-                .world_session()
-                .is_some_and(|s| s.sim.world.ground_objects.get(4242).is_some())
+            && host.world_session().is_some_and(|s| {
+                s.sim.world.ground_objects.get(4242).is_some() && s.sync_end_received()
+            })
         {
             break;
         }
@@ -968,7 +973,21 @@ fn connected_tick_flushes_outbound_packets_after_tick_and_return_to_login_resets
     assert!(host.last_render_frame().is_some());
     assert_eq!(audio.borrow().current_music_hash(), Some(map100_hash));
 
-    // Drain any initial C2S packets sent during login.
+    // Drain initial C2S packets sent during login (SyncEnd + BoxOperation + 38 SubscribeChannel).
+    now_ms += 16;
+    host.tick(now_ms);
+    let mut sub_count = 0usize;
+    while sub_count < 38 {
+        let pkt = c2s_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("expected initial SubscribeChannel C2S packet");
+        if matches!(
+            pkt,
+            ClientPacket::ExtendChat(C2sExtendChat::SubscribeChannel { .. })
+        ) {
+            sub_count += 1;
+        }
+    }
     while c2s_rx.try_recv().is_ok() {}
 
     // Request pickup of out-of-range object 4242 (distance = 256 > 200): sets pending_pickup_obj_id

@@ -28,16 +28,16 @@ use jx2_nav::{
 };
 use jx2_protocol::{
     encode_item_lock_password_slot, C2sBoxOperation, C2sCommonInputNumber, C2sCommonInputString,
-    C2sExchangeMoney, C2sItemLockOp, C2sNewTongHandler, C2sNotify, C2sNotifyBig, C2sNotifyEnvelope,
-    C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sPlayerAddProperty, C2sPlayerBuyCmd,
-    C2sPlayerMoveItem, C2sRandomTaskCallBack, C2sRepairItem, C2sSellItem, C2sSeparateItem,
-    C2sStallBuy, C2sStallMarkPrice, C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall,
-    C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync,
-    C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange, C2sUseItem, ClientPacket,
-    ItemGridCoord, NpcCommandKind, PlayerShowChatDialogView, S2cChatChannel, S2cItemCountSync,
-    S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync, S2cNewTongHandler,
-    S2cOpenUiSync, S2cPlayerShowChat, S2cQuickBarSync, S2cTaskProgressPacked, S2cTaskProgressText,
-    S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
+    C2sExchangeMoney, C2sExtendChat, C2sItemLockOp, C2sNewTongHandler, C2sNotify, C2sNotifyBig,
+    C2sNotifyEnvelope, C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sPlayerAddProperty,
+    C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sRandomTaskCallBack, C2sRepairItem, C2sSellItem,
+    C2sSeparateItem, C2sStallBuy, C2sStallMarkPrice, C2sStallSetSellAdv, C2sStallSetSellState,
+    C2sStallViewStall, C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem,
+    C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange, C2sUseItem,
+    ClientPacket, ItemGridCoord, NpcCommandKind, PlayerShowChatDialogView, S2cChatChannel,
+    S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync,
+    S2cNewTongHandler, S2cOpenUiSync, S2cPlayerShowChat, S2cQuickBarSync, S2cTaskProgressPacked,
+    S2cTaskProgressText, S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
 };
 use jx2_render::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
 pub use jx2_world::LocalStatAllocationState;
@@ -71,6 +71,49 @@ use crate::trade::{TradeError, TradePanelView, TradeSessionState, TradeStage};
 
 const NPC_FLAG_REJECT_PARTY_INVITES: u32 = 0x20;
 const NPC_FLAG_TEAM_FLAG_0X40: u32 = 0x40;
+/// Subscribe order sent after `C2S 0x22` (docs/evidence/live-protocol-and-movement-audit.md P-1).
+const DEFAULT_CHANNEL_SUBSCRIPTIONS: [&str; 38] = [
+    "Cận",
+    "Thế giới",
+    "GM",
+    "Thành",
+    "Bang hội",
+    "Custom",
+    "Thôn trang",
+    "tài nguyên",
+    "Pháo đài",
+    "Chiến trường",
+    "Thôn trang",
+    "Thôn trang",
+    "tài nguyên",
+    "tài nguyên",
+    "Pháo đài",
+    "Pháo đài",
+    "Chiến trường",
+    "Chiến trường",
+    "Tống",
+    "Liêu",
+    "Kết hôn",
+    "Tuyền Châu",
+    "Thành Đô",
+    "Tương Dương",
+    "Phe công",
+    "Phe thủ_",
+    "Phe công",
+    "Phe thủ_",
+    "Phe công",
+    "Phe thủ_",
+    "Chiến trường",
+    "Chiến trường",
+    "Chiến trường",
+    "Tống",
+    "Liêu",
+    "Đại Lý",
+    "Thổ Phồn",
+    "Tây Hạ",
+];
+/// `param` of every `C2S 0x71 sub=6` in the pcap (frames #49..#51 zero-based).
+const CHANNEL_COST_TOGGLE_PARAM: u32 = 1;
 /// `C2S 0x24` sub-commands (server `0x005ab1b0` dispatch); these are not `NpcCommandKind` movement ids.
 const IMMED_CMD_RUN: u8 = 3;
 const IMMED_CMD_WALK: u8 = 4;
@@ -3113,6 +3156,12 @@ impl GameSession {
                 // Single owner of C2S 0x22 handshake reply (docs/evidence/gameserver-s2c-demux-and-handshake.md §4).
                 self.sync_end_received = true;
                 self.outbound_packets.push(ClientPacket::SyncEnd);
+                self.outbound_packets
+                    .extend(DEFAULT_CHANNEL_SUBSCRIPTIONS.iter().map(|name| {
+                        ClientPacket::ExtendChat(C2sExtendChat::SubscribeChannel {
+                            channel_name: (*name).to_string(),
+                        })
+                    }));
                 true
             }
             ServerPacket::SyncTime { client_tick, .. } => {
@@ -3333,6 +3382,17 @@ impl GameSession {
             ServerPacket::ChatChannel(p) => {
                 let local_name = self.local_player_name().map(str::to_owned);
                 self.chat.apply_chat_channel(p);
+                if let S2cChatChannel::NotifyChannelId { channel_id, .. } = p {
+                    if self.sync_end_received && *channel_id != jx2_social::WHISPER_CHANNEL_SENTINEL
+                    {
+                        self.outbound_packets.push(ClientPacket::ExtendChat(
+                            C2sExtendChat::ChannelCostToggle {
+                                channel_id: *channel_id,
+                                param: CHANNEL_COST_TOGGLE_PARAM,
+                            },
+                        ));
+                    }
+                }
                 let bubble_target = match p {
                     S2cChatChannel::ChannelMessage {
                         sender,
@@ -4625,6 +4685,18 @@ impl GameSession {
             .map(ClientPacket::NpcRequest)
             .collect();
         out.append(&mut self.outbound_packets);
+        out
+    }
+
+    /// Drains what the server accepts now: nothing before `S2C 0x21`, then `C2S 0x22` first.
+    ///
+    /// Server `NetStatus=2` ignores every non-`0x22` packet (`0x00486a82`); held packets stay queued.
+    pub fn drain_sendable_outbound_packets(&mut self) -> Vec<ClientPacket> {
+        if !self.sync_end_received {
+            return Vec::new();
+        }
+        let mut out = self.drain_outbound_packets();
+        out.sort_by_key(|packet| !matches!(packet, ClientPacket::SyncEnd));
         out
     }
 
