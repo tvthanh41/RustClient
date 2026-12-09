@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use jx2_app::config::AppConfig;
+use jx2_app::config::{AppConfig, WindowMode};
 use jx2_app::window::AppWindow;
 use jx2_audio::AudioEngine;
 use jx2_item::ItemAttributeTables;
@@ -26,8 +26,9 @@ use jx2_ui::render::{
 use jx2_ui::{DrawList, UiError, F3_PAPERDOLL_TEXTURE_ID};
 use jx2_vfs::{hash_virtual_path, FindFileMode, Vfs, VfsConfig};
 use winit::application::ApplicationHandler;
-use winit::event::WindowEvent;
+use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 use winit::window::WindowId;
 
 const CLEAR_COLOR: wgpu::Color = wgpu::Color {
@@ -59,6 +60,7 @@ struct ActiveWindow {
     active_sprite_keys: Vec<SpriteKey>,
     started_at: Instant,
     surface_size: (u32, u32),
+    modifiers: ModifiersState,
 }
 
 enum FrameDrawLists {
@@ -70,7 +72,20 @@ struct ScreenApp {
     state: Option<ActiveWindow>,
     fatal_error: Option<Box<dyn Error>>,
     preview: Option<ArchivePreview>,
+    display: DisplayCli,
     install_root: InstallRoot,
+}
+
+/// Display overrides from `--windowed` / `--resolution WxH`.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct DisplayCli {
+    windowed: bool,
+    resolution: Option<(u32, u32)>,
+}
+
+struct CliOptions {
+    display: DisplayCli,
+    preview: Option<ArchivePreview>,
 }
 
 struct ArchivePreview {
@@ -78,37 +93,55 @@ struct ArchivePreview {
     archives: Vec<PathBuf>,
 }
 
-impl ArchivePreview {
-    fn from_args() -> Result<Option<Self>, Box<dyn Error>> {
-        let mut args = std::env::args_os().skip(1);
-        let Some(flag) = args.next() else {
-            return Ok(None);
-        };
-        let usage = "Usage: jx2-client --preview-ui <virtual-layout-path> <highest-priority.pak> [more.pak ...]";
-        if flag != "--preview-ui" {
-            return Err(usage.into());
+impl CliOptions {
+    fn parse_from<I: IntoIterator<Item = std::ffi::OsString>>(
+        args: I,
+    ) -> Result<Self, Box<dyn Error>> {
+        let usage = "Usage: jx2-client [--windowed] [--resolution <W>x<H>] [--preview-ui <virtual-layout-path> <highest-priority.pak> [more.pak ...]]";
+        let mut display = DisplayCli::default();
+        let mut preview = None;
+        let mut args = args.into_iter();
+        while let Some(flag) = args.next() {
+            match flag.to_string_lossy().as_ref() {
+                "--windowed" => display.windowed = true,
+                "--resolution" => {
+                    let raw = args.next().ok_or(usage)?;
+                    display.resolution = Some(
+                        jx2_app::config::parse_resolution(&raw.to_string_lossy()).ok_or(usage)?,
+                    );
+                }
+                "--preview-ui" => {
+                    let layout = args
+                        .next()
+                        .and_then(|path| path.into_string().ok())
+                        .ok_or(usage)?;
+                    let archives: Vec<_> = args.by_ref().map(PathBuf::from).collect();
+                    if layout.trim().is_empty() || archives.is_empty() {
+                        return Err(usage.into());
+                    }
+                    preview = Some(ArchivePreview {
+                        layout_hash: hash_virtual_path(&layout),
+                        archives,
+                    });
+                }
+                _ => return Err(usage.into()),
+            }
         }
-        let layout = args
-            .next()
-            .and_then(|path| path.into_string().ok())
-            .ok_or(usage)?;
-        let archives: Vec<_> = args.map(PathBuf::from).collect();
-        if layout.trim().is_empty() || archives.is_empty() {
-            return Err(usage.into());
-        }
-        Ok(Some(Self {
-            layout_hash: hash_virtual_path(&layout),
-            archives,
-        }))
+        Ok(Self { display, preview })
     }
 }
 
 impl ScreenApp {
-    fn new(preview: Option<ArchivePreview>, install_root: InstallRoot) -> Self {
+    fn new(
+        preview: Option<ArchivePreview>,
+        display: DisplayCli,
+        install_root: InstallRoot,
+    ) -> Self {
         Self {
             state: None,
             fatal_error: None,
             preview,
+            display,
             install_root,
         }
     }
@@ -116,10 +149,18 @@ impl ScreenApp {
     fn init_window(
         event_loop: &ActiveEventLoop,
         preview: Option<&ArchivePreview>,
+        display: &DisplayCli,
         install_root: &InstallRoot,
     ) -> Result<ActiveWindow, Box<dyn Error>> {
         let config_path = install_root.config_ini_path();
         let mut config = AppConfig::from_file_or_default(&config_path);
+        if display.windowed {
+            config.mode = WindowMode::Windowed;
+        }
+        if let Some((w, h)) = display.resolution {
+            config.width = w;
+            config.height = h;
+        }
         if preview.is_some() {
             config.title = "Archive Layout Preview".into();
         }
@@ -194,6 +235,7 @@ impl ScreenApp {
             active_sprite_keys: Vec::new(),
             started_at: Instant::now(),
             surface_size,
+            modifiers: ModifiersState::empty(),
         })
     }
 
@@ -386,7 +428,12 @@ impl ApplicationHandler for ScreenApp {
         if self.state.is_some() {
             return;
         }
-        match Self::init_window(event_loop, self.preview.as_ref(), &self.install_root) {
+        match Self::init_window(
+            event_loop,
+            self.preview.as_ref(),
+            &self.display,
+            &self.install_root,
+        ) {
             Ok(active) => self.state = Some(active),
             Err(err) => {
                 self.fatal_error = Some(err);
@@ -408,10 +455,24 @@ impl ApplicationHandler for ScreenApp {
             return;
         }
 
+        if let WindowEvent::ModifiersChanged(ref modifiers) = event {
+            active.modifiers = modifiers.state();
+        }
+
         match event {
             WindowEvent::CloseRequested => {
                 active.host.disconnect_active_sessions();
                 event_loop.exit();
+            }
+            WindowEvent::KeyboardInput {
+                event: ref key_ev, ..
+            } if key_ev.state == ElementState::Pressed
+                && !key_ev.repeat
+                && active.modifiers.alt_key()
+                && key_ev.physical_key == PhysicalKey::Code(KeyCode::Enter) =>
+            {
+                active.window.borrow_mut().toggle_fullscreen();
+                active.window.borrow().request_redraw();
             }
             WindowEvent::Resized(new_size) => {
                 active.surface_size = (new_size.width, new_size.height);
@@ -438,6 +499,7 @@ impl ApplicationHandler for ScreenApp {
                 let metrics = FontMetrics::new(&active.fonts);
                 let _ = active.host.handle_window_event(&event, now_ms, &metrics);
                 active.window.borrow().request_redraw();
+                active.window.borrow_mut().flush_pending_resize();
             }
             WindowEvent::RedrawRequested => {
                 if active.surface_size.0 == 0 || active.surface_size.1 == 0 {
@@ -607,6 +669,7 @@ impl ApplicationHandler for ScreenApp {
             if active.surface_size.0 > 0 && active.surface_size.1 > 0 {
                 active.window.borrow().request_redraw();
             }
+            active.window.borrow_mut().flush_pending_resize();
         }
     }
 }
@@ -674,9 +737,13 @@ fn init_diagnostics(logs_dir: &Path) {
     }));
 }
 
-fn run(preview: Option<ArchivePreview>, install_root: InstallRoot) -> Result<(), Box<dyn Error>> {
+fn run(
+    preview: Option<ArchivePreview>,
+    display: DisplayCli,
+    install_root: InstallRoot,
+) -> Result<(), Box<dyn Error>> {
     let event_loop = EventLoop::new()?;
-    let mut app = ScreenApp::new(preview, install_root);
+    let mut app = ScreenApp::new(preview, display, install_root);
     event_loop.run_app(&mut app)?;
     if let Some(err) = app.fatal_error {
         return Err(err);
@@ -686,12 +753,12 @@ fn run(preview: Option<ArchivePreview>, install_root: InstallRoot) -> Result<(),
 
 fn main() -> Result<(), Box<dyn Error>> {
     // Parse CLI flags before creating logs/ or opening a display event loop.
-    let preview = ArchivePreview::from_args()?;
+    let cli = CliOptions::parse_from(std::env::args_os().skip(1))?;
     let install_root = InstallRoot::from_process_env();
     let logs_dir = install_root.logs_dir();
     init_diagnostics(&logs_dir);
 
-    if let Err(err) = run(preview, install_root) {
+    if let Err(err) = run(cli.preview, cli.display, install_root) {
         tracing::error!("Fatal error: {err}");
         append_log_line(&logs_dir, &format!("FATAL: {err}"));
         return Err(err);
@@ -847,5 +914,34 @@ mod tests {
             resolve_legacy_sprite_dir(&install_root, font_dir.as_deref()),
             Some(temp_root.path.join("data"))
         );
+    }
+
+    #[test]
+    fn cli_parses_windowed_and_resolution() {
+        let args = ["--windowed", "--resolution", "1024x768"]
+            .into_iter()
+            .map(std::ffi::OsString::from);
+        let parsed = CliOptions::parse_from(args).expect("parse --windowed --resolution");
+        assert!(parsed.display.windowed);
+        assert_eq!(parsed.display.resolution, Some((1024, 768)));
+        assert!(parsed.preview.is_none());
+    }
+
+    #[test]
+    fn cli_rejects_bad_resolution() {
+        let args = ["--resolution", "0x0"]
+            .into_iter()
+            .map(std::ffi::OsString::from);
+        assert!(CliOptions::parse_from(args).is_err());
+    }
+
+    #[test]
+    fn cli_still_parses_preview_ui() {
+        let args = ["--preview-ui", "\\ui\\x.ini", "a.pak"]
+            .into_iter()
+            .map(std::ffi::OsString::from);
+        let parsed = CliOptions::parse_from(args).expect("parse --preview-ui");
+        let preview = parsed.preview.expect("preview present");
+        assert_eq!(preview.archives.len(), 1);
     }
 }

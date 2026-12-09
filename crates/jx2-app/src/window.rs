@@ -133,7 +133,6 @@ impl AppWindow {
     }
 
     /// Switches display mode and physical client size (docs/evidence/display-mode-and-resolution-settings.md §2).
-    // TODO(FEAT-22-29-02): called by `Alt+Enter`, the CLI flags, and the options sink.
     pub fn apply_display_settings(&mut self, mode: WindowMode, width: u32, height: u32) {
         let width = width.clamp(MIN_WIDTH, MAX_WIDTH);
         let height = height.clamp(MIN_HEIGHT, MAX_HEIGHT);

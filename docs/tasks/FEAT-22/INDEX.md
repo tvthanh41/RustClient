@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 66 | 55 | 0 | 11 |
+| 66 | 56 | 0 | 10 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -65,7 +65,7 @@
 | [TASK-22-28-03](Task-22-28-03.md) | `HIGH` | Resolve normal-NPC weapons and mounts in `jx2-render` (blocked: `U-22-3`, `U-22-4`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-28-01](Task-22-28-01.md) |
 | [TASK-22-28-04](Task-22-28-04.md) | `HIGH` | Attach and render normal-NPC weapons and mounts in the live world (blocked: `U-22-3`, `U-22-4`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-28-02](Task-22-28-02.md), [TASK-22-28-03](Task-22-28-03.md) |
 | [TASK-22-29-01](Task-22-29-01.md) | `HIGH` | Add runtime display-mode and resolution switching (`apply_display_settings`, `toggle_fullscreen`, `parse_resolution`) to `AppWindow` / `config.rs` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-22-01](Task-22-22-01.md) |
-| [TASK-22-29-02](Task-22-29-02.md) | `HIGH` | Add `--windowed`/`--resolution`, `Alt+Enter`, and deferred resize to the client binary | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-29-01](Task-22-29-01.md) |
+| [TASK-22-29-02](Task-22-29-02.md) | `HIGH` | Add `--windowed`/`--resolution`, `Alt+Enter`, and deferred resize to the client binary | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-29-01](Task-22-29-01.md) |
 | [TASK-22-29-03](Task-22-29-03.md) | `HIGH` | Carry `(width, height)` through `SettingsSink`, `LiveSettingsSink`, and `OptionsScreen` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-29-02](Task-22-29-02.md), [TASK-22-23-01](Task-22-23-01.md) |
 | [TASK-22-29-04](Task-22-29-04.md) | `HIGH` | Enable `BtnResolution` / `BtnPopMenu` / `BtnDefaultMode` in the options screen | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-29-03](Task-22-29-03.md) |
 | [TASK-22-29-05](Task-22-29-05.md) | `HIGH` | Keep non-`AutoAglin` UI roots on screen when the viewport shrinks (`DawnUiShell::resize`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-22-01](Task-22-22-01.md) |
