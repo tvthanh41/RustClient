@@ -115,8 +115,12 @@ const DEFAULT_CHANNEL_SUBSCRIPTIONS: [&str; 38] = [
 /// `param` of every `C2S 0x71 sub=6` in the pcap (frames #49..#51 zero-based).
 const CHANNEL_COST_TOGGLE_PARAM: u32 = 1;
 /// `C2S 0x24` sub-commands (server `0x005ab1b0` dispatch); these are not `NpcCommandKind` movement ids.
+const IMMED_CMD_STAND: u8 = 1;
+const IMMED_CMD_SIT: u8 = 2;
 const IMMED_CMD_RUN: u8 = 3;
 const IMMED_CMD_WALK: u8 = 4;
+const IMMED_CMD_MOUNT: u8 = 5;
+const IMMED_CMD_DISMOUNT: u8 = 6;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct TeamSyncSnapshot {
@@ -386,6 +390,7 @@ pub struct GameSession {
     last_automation_outcome: AutomationOutcome,
     sync_end_received: bool,
     last_sync_time_tick: Option<u32>,
+    sit_requested: bool,
     warned_unknown_s2c: HashSet<u8>,
 }
 
@@ -448,6 +453,7 @@ impl GameSession {
             last_automation_outcome: AutomationOutcome::default(),
             sync_end_received: false,
             last_sync_time_tick: None,
+            sit_requested: false,
             warned_unknown_s2c: HashSet::new(),
         }
     }
@@ -2816,14 +2822,43 @@ impl GameSession {
         true
     }
 
+    /// `Switch([[sit]])`: queues `C2S 0x24` Sit/Stand (server `0x005ab1b0`); returns `true` when now sitting.
+    pub fn toggle_sit(&mut self) -> bool {
+        if self.local_player_dw_id().is_none() {
+            return false;
+        }
+        self.sit_requested = !self.sit_requested;
+        self.queue_immed_command(if self.sit_requested {
+            IMMED_CMD_SIT
+        } else {
+            IMMED_CMD_STAND
+        });
+        self.sit_requested
+    }
+
+    /// `Switch([[horse]])`: queues `C2S 0x24` Mount/Dismount from the local riding flag (`entity_flags & 0x2`).
+    pub fn toggle_mount(&mut self) -> Option<bool> {
+        let key = self.sim.world.local_player?;
+        let riding = self.sim.world.get(key)?.entity_flags & 0x2 != 0;
+        self.queue_immed_command(if riding {
+            IMMED_CMD_DISMOUNT
+        } else {
+            IMMED_CMD_MOUNT
+        });
+        Some(!riding)
+    }
+
     fn queue_run_mode_command(&mut self, running: bool) {
-        let Some(npc_id) = self.local_player_dw_id() else {
-            return;
-        };
-        let cmd = if running {
+        self.queue_immed_command(if running {
             IMMED_CMD_RUN
         } else {
             IMMED_CMD_WALK
+        });
+    }
+
+    fn queue_immed_command(&mut self, cmd: u8) {
+        let Some(npc_id) = self.local_player_dw_id() else {
+            return;
         };
         self.outbound_packets
             .push(ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync {
@@ -2877,6 +2912,7 @@ impl GameSession {
         self.selected_skill = None;
         self.pending_pickup_obj_id = None;
         self.pending_chase_attack = None;
+        self.sit_requested = false;
     }
 
     /// Selects a learned skill by ID if its learned level is valid (`0x0048abf0`).
@@ -2998,11 +3034,9 @@ impl GameSession {
                     )
                 }
             }
-            crate::CombatAction::ShortcutUseItem(slot) => {
-                CombatInputOutcome::QuickBarTriggered(slot)
-            }
-            crate::CombatAction::ShortcutUseItemByPage { slot, .. } => {
-                CombatInputOutcome::QuickBarTriggered(slot)
+            crate::CombatAction::ShortcutUseItem(slot) => self.trigger_quickbar_slot(0, slot),
+            crate::CombatAction::ShortcutUseItemByPage { slot, page } => {
+                self.trigger_quickbar_slot(page.wrapping_sub(1), slot)
             }
             crate::CombatAction::OpenScreen(screen) => CombatInputOutcome::ScreenRequested(screen),
         }
@@ -3031,6 +3065,24 @@ impl GameSession {
         let pkt = jx2_protocol::C2sSetQuickBar::new(col, page, entry_type, sub_param, entry_id);
         self.outbound_packets.push(ClientPacket::SetQuickBar(pkt));
         Some(pkt)
+    }
+
+    /// Uses the item (`entry_type 5`, `entry_id` = item id) or selects the skill (`entry_type 4`, low 16 bits) bound at `(page, col)`.
+    fn trigger_quickbar_slot(&mut self, page: u8, col: u8) -> CombatInputOutcome {
+        if let Some(entry) = self.quickbar.get(page, col) {
+            match entry.entry_type {
+                5 => {
+                    if let Ok(item_id) = u32::try_from(entry.entry_id) {
+                        let _ = self.request_use_bag_item(item_id);
+                    }
+                }
+                4 => {
+                    let _ = self.select_skill(entry.entry_id as u16);
+                }
+                _ => {}
+            }
+        }
+        CombatInputOutcome::QuickBarTriggered(col)
     }
 
     /// Clears an observed QuickBar slot through the existing packet path. Legacy anchor: 0x00417e37.
@@ -4929,6 +4981,7 @@ impl GameSession {
             Ok(pkt) => {
                 self.outbound_packets
                     .push(ClientPacket::NpcCommandSync(pkt));
+                self.sit_requested = false;
                 self.pending_waypoint_sync = None;
                 self.storage.close_local();
                 self.shop.close_local();

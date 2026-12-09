@@ -4,11 +4,15 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use jx2_app::GameSession;
+use jx2_app::{CombatAction, CombatInputOutcome, GameSession};
 use jx2_combat::QuickBarSlotEntry;
+use jx2_item::{default_profile_rooms, EquipmentSlot, ItemKey, ROOM_BAG};
 use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
-use jx2_protocol::{C2sSetQuickBar, ClientPacket, ProtocolDispatcher, S2cSyncWorld, ServerPacket};
-use jx2_render::RegionCoord;
+use jx2_protocol::{
+    C2sNpcImmedCommandSync, C2sSetQuickBar, C2sUseItem, ClientPacket, ItemGridCoord,
+    NpcCommandKind, ProtocolDispatcher, S2cItemSync, S2cSyncWorld, ServerPacket,
+};
+use jx2_render::{IsometricCamera, RegionCoord, WorldMpsCoord};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
 
@@ -249,4 +253,281 @@ fn quickbar_resets_on_sync_world_and_player_switch_but_preserves_same_owner_resy
     assert!(session.quickbar.get(2, 3).is_some());
     assert!(session.feed_network_frame(&encode_s2c_frame(&sync_world_packet(101, center))));
     assert_eq!(session.quickbar.get(2, 3), None);
+}
+
+fn quickbar_item_vfs() -> Arc<VirtualFileSystem> {
+    let client_path = Path::new(REAL_CLIENT_DIR);
+    let data_dir = client_path.join("data");
+    let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+    for pak_name in ["update_c.pak"]
+        .into_iter()
+        .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+    {
+        let archive = PakArchive::open(data_dir.join(pak_name)).expect("open pak");
+        vfs.add_package(archive);
+    }
+    Arc::new(vfs)
+}
+
+fn setup_quickbar_session() -> (GameSession, IsometricCamera) {
+    let vfs = quickbar_item_vfs();
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation::new must succeed");
+    let mut session = GameSession::new(sim);
+    let rooms = default_profile_rooms();
+    let slots = vec![EquipmentSlot::new(0)];
+    session
+        .configure_items(&vfs, &rooms, &slots)
+        .expect("configure_items must succeed");
+    let center = RegionCoord::new(3, 3);
+    assert!(session.feed_network_frame(&encode_s2c_frame(&sync_world_packet(100, center))));
+    assert!(session.feed_network_frame(&encode_s2c_frame(&player_sync_packet(0x1001, "HeroA"))));
+    let _ = session.drain_outbound_packets();
+    let camera = IsometricCamera::new(1024, 768);
+    (session, camera)
+}
+
+fn item_sync_packet(item_id: u32, key: ItemKey, coord: ItemGridCoord) -> ServerPacket {
+    ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+        item_id,
+        key.genre,
+        key.detail,
+        key.particular,
+        1,
+        0,
+        coord,
+    )))
+}
+
+#[test]
+fn quickbar_item_slot_uses_bag_item() {
+    let (mut session, camera) = setup_quickbar_session();
+    let potion = ItemKey {
+        genre: 1,
+        detail: 0,
+        particular: 1,
+    };
+    let item_id = 7001;
+    assert!(
+        session.feed_network_frame(&encode_s2c_frame(&item_sync_packet(
+            item_id,
+            potion,
+            ItemGridCoord::new(ROOM_BAG, 2, 1),
+        )))
+    );
+    assert!(session
+        .assign_quickbar(0, 0, 5, 0, item_id as i32)
+        .is_some());
+    let _ = session.drain_outbound_packets();
+
+    let outcome =
+        session.handle_combat_action(CombatAction::ShortcutUseItem(0), &camera, None, None);
+    assert_eq!(outcome, CombatInputOutcome::QuickBarTriggered(0));
+    assert_eq!(
+        session.drain_outbound_packets(),
+        vec![ClientPacket::UseItem(
+            C2sUseItem::new(ROOM_BAG, 2, 1).expect("valid C2sUseItem")
+        )]
+    );
+}
+
+#[test]
+fn quickbar_page_is_one_based_for_by_page() {
+    let (mut session, camera) = setup_quickbar_session();
+    let potion = ItemKey {
+        genre: 1,
+        detail: 0,
+        particular: 1,
+    };
+    let item_id = 7002;
+    assert!(
+        session.feed_network_frame(&encode_s2c_frame(&item_sync_packet(
+            item_id,
+            potion,
+            ItemGridCoord::new(ROOM_BAG, 1, 0),
+        )))
+    );
+    assert!(session
+        .assign_quickbar(0, 1, 5, 0, item_id as i32)
+        .is_some());
+    assert!(session
+        .assign_quickbar(2, 1, 5, 0, item_id as i32)
+        .is_some());
+    let _ = session.drain_outbound_packets();
+
+    // 1-based page == 0 is a no-op (must not saturate to page 0).
+    let zero_page = session.handle_combat_action(
+        CombatAction::ShortcutUseItemByPage { slot: 1, page: 0 },
+        &camera,
+        None,
+        None,
+    );
+    assert_eq!(zero_page, CombatInputOutcome::QuickBarTriggered(1));
+    assert!(session.drain_outbound_packets().is_empty());
+
+    let wrong_page = session.handle_combat_action(
+        CombatAction::ShortcutUseItemByPage { slot: 1, page: 2 },
+        &camera,
+        None,
+        None,
+    );
+    assert_eq!(wrong_page, CombatInputOutcome::QuickBarTriggered(1));
+    assert!(session.drain_outbound_packets().is_empty());
+
+    let right_page = session.handle_combat_action(
+        CombatAction::ShortcutUseItemByPage { slot: 1, page: 3 },
+        &camera,
+        None,
+        None,
+    );
+    assert_eq!(right_page, CombatInputOutcome::QuickBarTriggered(1));
+    assert_eq!(
+        session.drain_outbound_packets(),
+        vec![ClientPacket::UseItem(
+            C2sUseItem::new(ROOM_BAG, 1, 0).expect("valid C2sUseItem")
+        )]
+    );
+}
+
+#[test]
+fn quickbar_skill_slot_selects_skill() {
+    let (mut session, camera) = setup_quickbar_session();
+    session.sim.world.local_skills.apply_learned_level(26, 3);
+    assert!(session.assign_quickbar(0, 2, 4, 0, 26).is_some());
+    let _ = session.drain_outbound_packets();
+
+    let outcome =
+        session.handle_combat_action(CombatAction::ShortcutUseItem(2), &camera, None, None);
+    assert_eq!(outcome, CombatInputOutcome::QuickBarTriggered(2));
+    assert_eq!(session.selected_skill, Some((26, 3)));
+}
+
+#[test]
+fn sit_and_mount_toggles_emit_immed_commands() {
+    let (mut session, _) = setup_quickbar_session();
+
+    assert!(session.toggle_sit());
+    assert!(!session.toggle_sit());
+    assert_eq!(session.toggle_mount(), Some(true));
+    let key = session.sim.world.local_player.expect("local player");
+    session
+        .sim
+        .world
+        .get_mut(key)
+        .expect("local entity")
+        .entity_flags |= 0x2;
+    assert_eq!(session.toggle_mount(), Some(false));
+
+    assert_eq!(
+        session.drain_outbound_packets(),
+        vec![
+            ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync {
+                npc_id: 0x1001,
+                cmd_kind: NpcCommandKind::from(2),
+                param_x: 0,
+                param_y: 0,
+                param_z: 0,
+            }),
+            ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync {
+                npc_id: 0x1001,
+                cmd_kind: NpcCommandKind::from(1),
+                param_x: 0,
+                param_y: 0,
+                param_z: 0,
+            }),
+            ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync {
+                npc_id: 0x1001,
+                cmd_kind: NpcCommandKind::from(5),
+                param_x: 0,
+                param_y: 0,
+                param_z: 0,
+            }),
+            ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync {
+                npc_id: 0x1001,
+                cmd_kind: NpcCommandKind::from(6),
+                param_x: 0,
+                param_y: 0,
+                param_z: 0,
+            }),
+        ]
+    );
+}
+
+#[test]
+fn sit_clears_on_move_and_reset_and_ignores_pre_spawn() {
+    let sim = WorldSimulation::new(real_vfs()).expect("WorldSimulation::new must succeed");
+    let mut session = GameSession::new(sim);
+
+    // Pre-spawn toggle_sit() is a no-op and must not invert the first live toggle.
+    assert!(!session.toggle_sit());
+    assert!(session.drain_outbound_packets().is_empty());
+
+    let center = RegionCoord::new(3, 3);
+    assert!(session.feed_network_frame(&encode_s2c_frame(&sync_world_packet(100, center))));
+    assert!(session.feed_network_frame(&encode_s2c_frame(&player_sync_packet(0x1001, "HeroA"))));
+    let _ = session.drain_outbound_packets();
+
+    assert!(session.toggle_sit());
+    assert_eq!(
+        session.drain_outbound_packets(),
+        vec![ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync {
+            npc_id: 0x1001,
+            cmd_kind: NpcCommandKind::from(2),
+            param_x: 0,
+            param_y: 0,
+            param_z: 0,
+        })]
+    );
+
+    // Moving via request_click_move clears sit_requested so the next toggle_sit() emits Sit (2), not Stand (1).
+    let player_mps = (3 * 512 + 128, 3 * 1024 + 128);
+    let camera = IsometricCamera::with_focus(player_mps.0, player_mps.1, 1024, 768);
+    let move_screen =
+        camera.world_to_screen(WorldMpsCoord::new_2d(player_mps.0 + 64, player_mps.1 + 32));
+    assert!(session.request_click_move(&camera, move_screen));
+    let move_pkts = session.drain_outbound_packets();
+    assert!(move_pkts
+        .iter()
+        .any(|pkt| matches!(pkt, ClientPacket::NpcCommandSync(_))));
+
+    assert!(session.toggle_sit());
+    assert_eq!(
+        session.drain_outbound_packets(),
+        vec![ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync {
+            npc_id: 0x1001,
+            cmd_kind: NpcCommandKind::from(2),
+            param_x: 0,
+            param_y: 0,
+            param_z: 0,
+        })]
+    );
+
+    // Local-player switch and SyncWorld ClearAll reset sit_requested so the next toggle_sit() emits Sit (2).
+    assert!(session.feed_network_frame(&encode_s2c_frame(&player_sync_packet(0x2002, "HeroB"))));
+    let _ = session.drain_outbound_packets();
+    assert!(session.toggle_sit());
+    assert_eq!(
+        session.drain_outbound_packets(),
+        vec![ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync {
+            npc_id: 0x2002,
+            cmd_kind: NpcCommandKind::from(2),
+            param_x: 0,
+            param_y: 0,
+            param_z: 0,
+        })]
+    );
+
+    assert!(session.feed_network_frame(&encode_s2c_frame(&sync_world_packet(101, center))));
+    assert!(session.feed_network_frame(&encode_s2c_frame(&player_sync_packet(0x2002, "HeroB"))));
+    let _ = session.drain_outbound_packets();
+    assert!(session.toggle_sit());
+    assert_eq!(
+        session.drain_outbound_packets(),
+        vec![ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync {
+            npc_id: 0x2002,
+            cmd_kind: NpcCommandKind::from(2),
+            param_x: 0,
+            param_y: 0,
+            param_z: 0,
+        })]
+    );
 }

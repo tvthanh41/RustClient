@@ -7649,6 +7649,14 @@ impl ScreenHost {
                                 let _ = world.session.toggle_run_mode();
                                 result.redraw = true;
                             }
+                            SwitchTarget::Sit => {
+                                let _ = world.session.toggle_sit();
+                                result.redraw = true;
+                            }
+                            SwitchTarget::Horse => {
+                                let _ = world.session.toggle_mount();
+                                result.redraw = true;
+                            }
                             SwitchTarget::TradeAutoReject => {
                                 let next = !world.session.trade_auto_reject();
                                 world.session.set_trade_auto_reject(next);

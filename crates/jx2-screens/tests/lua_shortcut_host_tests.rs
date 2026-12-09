@@ -7,10 +7,14 @@ use jx2_app::GameSession;
 use jx2_nav::{MapRegionRect, ObstacleGrid, WorldPathGraph};
 use jx2_protocol::npc::S2cSyncWorld;
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
-use jx2_protocol::{ProtocolDispatcher, S2cPlayerShowChat, ServerPacket};
+use jx2_protocol::{
+    C2sNpcImmedCommandSync, ClientPacket, NpcCommandKind, ProtocolDispatcher, S2cPlayerShowChat,
+    ServerPacket,
+};
 use jx2_render::{IsometricCamera, WorldMpsCoord};
 use jx2_screens::host::{world_item_layouts, ScreenHost, PLAYER_SOCIAL_MENU_DRAW_TAG};
 use jx2_screens::npc_dialog_panel::NPC_MSG_SEL_HASH;
+use jx2_screens::script_bridge::{classify_switch_target, SwitchTarget};
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{
     parse_layout, DawnUiShell, DrawItem, LayoutDoc, LayoutLoader, ShellResult, WidgetId,
@@ -878,4 +882,129 @@ fn lua_open_system_dismisses_npc_dialog_and_player_menu_without_desync() {
     assert_eq!(f10_sys.opened, Some(SYSTEM_MENU_HASH));
     assert!(host.shell().has_modal());
     assert!(screen_hashes(&host).contains(&SYSTEM_MENU_HASH));
+}
+
+#[test]
+fn switch_sit_and_horse_reach_session() {
+    assert_eq!(classify_switch_target("pk"), SwitchTarget::Unsupported);
+
+    let vfs = item_vfs();
+    let custom_doc = parse_layout(
+        b"[Main]\n\
+          ._WndType=WndWindow\n\
+          Left=0\n\
+          Top=0\n\
+          Width=200\n\
+          Height=140\n\
+          \n\
+          [BtnSit]\n\
+          ._WndType=WndButton\n\
+          ._Parent=Main\n\
+          Left=10\n\
+          Top=10\n\
+          Width=110\n\
+          Height=24\n\
+          Script=Switch([[sit]])\n\
+          \n\
+          [BtnHorse]\n\
+          ._WndType=WndButton\n\
+          ._Parent=Main\n\
+          Left=10\n\
+          Top=46\n\
+          Width=110\n\
+          Height=24\n\
+          Script=Switch([[horse]])\n",
+        CUSTOM_SCRIPT_PANEL_HASH,
+    );
+    let mut host = world_host_with_extra(&vfs, Some(custom_doc));
+    feed_s2c(
+        &mut host,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 100,
+            region_id: RegionCoord::new(0, 0).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    feed_s2c(
+        &mut host,
+        &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+            player_id: 1001,
+            sex: u8::from(RoleSex::Male),
+            figure: 1,
+            level: 40,
+            camp: 1,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 0,
+            stat_17: 0,
+            stat_19: 0,
+            stat_1b: 0,
+            stat_1d: 0,
+            field_1f: 100,
+            life: 100,
+            field_27: 0,
+            mana: 0,
+            field_2f: 0,
+            attr_11_raw: 0,
+            field_33: 0,
+            map_x: 128,
+            map_y: 128,
+            state_flags: 0x0001,
+            bag_silver: 0,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "Player1001".to_owned(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        })),
+    );
+    let metrics = FixedMetrics { per_char: 8 };
+    let _ = host
+        .world_session_mut()
+        .expect("world session")
+        .drain_outbound_packets();
+
+    let sit_res = click_at(&mut host, 60.0, 22.0, 10, &metrics);
+    assert!(sit_res.consumed);
+    let horse_res = click_at(&mut host, 60.0, 58.0, 20, &metrics);
+    assert!(horse_res.consumed);
+
+    let outbound = host
+        .world_session_mut()
+        .expect("world session")
+        .drain_outbound_packets();
+    assert_eq!(
+        outbound,
+        vec![
+            ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync {
+                npc_id: 1001,
+                cmd_kind: NpcCommandKind::from(2),
+                param_x: 0,
+                param_y: 0,
+                param_z: 0,
+            }),
+            ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync {
+                npc_id: 1001,
+                cmd_kind: NpcCommandKind::from(5),
+                param_x: 0,
+                param_y: 0,
+                param_z: 0,
+            }),
+        ]
+    );
 }

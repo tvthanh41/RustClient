@@ -1,6 +1,6 @@
 # TASK-22-34C: Wire QuickBar `1..=8` activation and Sit/Mount (`C2S 0x24`) hotkeys
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, Live Playtest Remediation — issue #9 nothing in game works: QuickBar hotkeys and stance keys are no-ops)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2h — stop and re-plan before exceeding 3h
@@ -138,12 +138,13 @@ Expect: all pass, 0 failed.
 - `Switch([[pk]])` / `C2sPkCommand` wiring (U-22-34C-1); `Switch([[run]])` and run-mode state (TASK-22-34A); host outbound gating (TASK-22-34B); `request_use_bag_item` admission rules (TASK-22-38).
 
 ## Done when
-- [ ] With item id `N` bound at page 0 col 0, pressing `ShortcutUseItem(0)` queues `C2S 0x26/0x02` for `N`'s bag cell; `ShortcutUseItemByPage { page: 3 }` reads QuickBar page index `2`.
-- [ ] `V` queues `C2S 0x24` cmd `2` then `1`; `M` queues cmd `5`, or `6` while `entity_flags & 0x2` is set.
-- [ ] Tests `quickbar_item_slot_uses_bag_item`, `sit_and_mount_toggles_emit_immed_commands`, `switch_sit_and_horse_reach_session` pass (production caller: `ScreenHost` key event -> `ScriptHostCommand` -> `GameSession::handle_combat_action` / `toggle_sit` / `toggle_mount` -> outbound queue -> host drain).
-- [ ] Scoped tests pass: the Step 6 commands plus `cargo test -p jx2-app --lib`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-app --lib --test combat_quickbar_tests -- -D warnings`; `cargo clippy -p jx2-screens --lib --test lua_shortcut_host_tests -- -D warnings`; `cargo fmt -p jx2-app -p jx2-screens -- --check`.
-- [ ] Sweep: `git grep -n "QuickBarTriggered(slot)" -- crates/jx2-app/src` returns 0 hits; `sit_requested` is read by `toggle_sit` and written by `request_click_move`.
-- [ ] No field/state is written but never read (`sit_requested` is read by `toggle_sit`).
+- [x] With item id `N` bound at page 0 col 0, pressing `ShortcutUseItem(0)` queues `C2S 0x26/0x02` for `N`'s bag cell; `ShortcutUseItemByPage { page: 3 }` reads QuickBar page index `2`.
+- [x] `V` queues `C2S 0x24` cmd `2` then `1`; `M` queues cmd `5`, or `6` while `entity_flags & 0x2` is set.
+- [x] Tests `quickbar_item_slot_uses_bag_item`, `sit_and_mount_toggles_emit_immed_commands`, `switch_sit_and_horse_reach_session` pass (production caller: `ScreenHost` key event -> `ScriptHostCommand` -> `GameSession::handle_combat_action` / `toggle_sit` / `toggle_mount` -> outbound queue -> host drain).
+- [x] Scoped tests pass: the Step 6 commands plus `cargo test -p jx2-app --lib`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-app --lib --test combat_quickbar_tests -- -D warnings`; `cargo clippy -p jx2-screens --lib --test lua_shortcut_host_tests -- -D warnings`; `cargo fmt -p jx2-app -p jx2-screens -- --check`.
+- [x] Sweep: `git grep -n "QuickBarTriggered(slot)" -- crates/jx2-app/src` returns 0 hits; `sit_requested` is read by `toggle_sit` and written by `request_click_move`.
+- [x] No field/state is written but never read (`sit_requested` is read by `toggle_sit`).
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-09: Implemented QuickBar activation (`trigger_quickbar_slot`, 1-based `ByPage` via `wrapping_sub(1)`) and Sit/Mount `C2S 0x24` (`toggle_sit`, `toggle_mount`, `SwitchTarget::{Sit,Horse}`); fixed review-9-1 findings (`sit_requested` reset & pre-spawn guard, sit-move-sit/reset tests, `page: 0` test, reverted unintended `lua_shortcut_host_tests.rs` diff); scoped tests passed (`jx2-app` 3+4+1+7+7=22 passed, `jx2-screens` 36+4+8+4=52 passed), clippy & fmt clean, sweep 0 hits.

@@ -162,10 +162,12 @@ pub enum OpenTarget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SwitchTarget {
     Run,
+    Sit,
+    Horse,
     TradeAutoReject,
     ShowPlayerName,
     ShowPlayerLife,
-    Unsupported, // sit, horse, pk, etc. (no wire sender yet)
+    Unsupported, // pk (U-22-34C-1), unknown targets
 }
 
 const OPEN_TARGET_TABLE: &[(&str, OpenTarget)] = &[
@@ -186,6 +188,8 @@ const OPEN_TARGET_TABLE: &[(&str, OpenTarget)] = &[
 
 const SWITCH_TARGET_TABLE: &[(&str, SwitchTarget)] = &[
     ("run", SwitchTarget::Run),
+    ("sit", SwitchTarget::Sit),
+    ("horse", SwitchTarget::Horse),
     ("trade", SwitchTarget::TradeAutoReject),
     ("showplayername", SwitchTarget::ShowPlayerName),
     ("showplayerlife", SwitchTarget::ShowPlayerLife),

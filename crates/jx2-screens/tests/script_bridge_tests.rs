@@ -284,8 +284,8 @@ fn classify_open_and_switch_targets_cover_all_variants_case_insensitively() {
         classify_switch_target("showplayerlife"),
         SwitchTarget::ShowPlayerLife
     );
-    assert_eq!(classify_switch_target("sit"), SwitchTarget::Unsupported);
-    assert_eq!(classify_switch_target("horse"), SwitchTarget::Unsupported);
+    assert_eq!(classify_switch_target("sit"), SwitchTarget::Sit);
+    assert_eq!(classify_switch_target("horse"), SwitchTarget::Horse);
     assert_eq!(classify_switch_target("pk"), SwitchTarget::Unsupported);
 }
 
