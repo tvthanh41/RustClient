@@ -76,6 +76,10 @@ pub enum ServerPacket {
         server_tick: u32,
     },
     SyncEnd,
+    /// `S2C 0x60` (5 B, `0x004eb830`): server frame counter sent with every 55 ms tick.
+    SyncFrame {
+        frame: u32,
+    },
     SyncWorld(S2cSyncWorld),
     PlayerNormalSync(Box<S2cPlayerNormalSync>),
     PlayerAttrSync(S2cPlayerAttrSync),
@@ -151,6 +155,7 @@ impl ServerPacket {
         match self {
             Self::SyncTime { .. } => S2cOpcode::SyncTime as u8,
             Self::SyncEnd => S2cOpcode::SyncEnd as u8,
+            Self::SyncFrame { .. } => S2cOpcode::SyncFrame as u8,
             Self::SyncWorld(p) => p.opcode(),
             Self::PlayerNormalSync(p) => p.opcode(),
             Self::PlayerAttrSync(p) => p.opcode(),
@@ -232,6 +237,11 @@ impl EncodePacket for ServerPacket {
             }
             Self::SyncEnd => {
                 writer.write_u8(S2cOpcode::SyncEnd as u8);
+                Ok(())
+            }
+            Self::SyncFrame { frame } => {
+                writer.write_u8(S2cOpcode::SyncFrame as u8);
+                writer.write_u32_le(*frame);
                 Ok(())
             }
             Self::SyncWorld(p) => p.encode(writer),
@@ -511,6 +521,12 @@ impl ProtocolDispatcher {
             Ok(S2cOpcode::SyncEnd) => {
                 let _opcode = reader.read_u8()?;
                 Ok(ServerPacket::SyncEnd)
+            }
+            Ok(S2cOpcode::SyncFrame) => {
+                let _opcode = reader.read_u8()?;
+                Ok(ServerPacket::SyncFrame {
+                    frame: reader.read_u32_le()?,
+                })
             }
             Ok(S2cOpcode::SyncWorld) => {
                 S2cSyncWorld::decode(&mut reader).map(ServerPacket::SyncWorld)

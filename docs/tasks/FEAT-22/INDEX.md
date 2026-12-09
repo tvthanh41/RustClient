@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 85 | 75 | 0 | 10 |
+| 85 | 76 | 0 | 9 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -83,7 +83,7 @@
 | [TASK-22-34A](Task-22-34A.md) | `CRITICAL` | Unify `run_mode`, emit `C2S 0x24` run/walk, and fix local-player snap/`S2C 0x27` stance reconciliation | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-31B](Task-22-31B.md), [TASK-22-33B](Task-22-33B.md) |
 | [TASK-22-34B](Task-22-34B.md) | `CRITICAL` | Gate outbound packets on `SyncEnd` and send the post-login `C2S 0x71` channel subscription handshake | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-34A](Task-22-34A.md) |
 | [TASK-22-34C](Task-22-34C.md) | `CRITICAL` | Wire QuickBar `1..=8` activation and Sit/Mount (`C2S 0x24`) hotkeys | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-34B](Task-22-34B.md) |
-| [TASK-22-35A](Task-22-35A.md) | `HIGH` | Decode `S2C 0x60` `SyncFrame`, handle `S2C 0x28` type 8, and retire misnamed S2C placeholders | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-34C](Task-22-34C.md) |
+| [TASK-22-35A](Task-22-35A.md) | `HIGH` | Decode `S2C 0x60` `SyncFrame`, handle `S2C 0x28` type 8, and retire misnamed S2C placeholders | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-34C](Task-22-34C.md) |
 | [TASK-22-36A](Task-22-36A.md) | `CRITICAL` | Separate `WorldEntity::route` (`KNpc+0xaa`) from `camp` so F5 loads the real route skill tree | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-34A](Task-22-34A.md) |
 | [TASK-22-36B](Task-22-36B.md) | `HIGH` | Clip/fit `WndLabeledBtn` labels and bind F5 route header and no-route text | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-36A](Task-22-36A.md) |
 | [TASK-22-37A](Task-22-37A.md) | `CRITICAL` | Add `S2C 0x5d`/`0x66`/`0x64` system-message codecs and retire `NpcHurtSync`/`NpcAttackSync` placeholders | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-35A](Task-22-35A.md) |

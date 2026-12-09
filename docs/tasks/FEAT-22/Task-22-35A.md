@@ -1,6 +1,6 @@
 # TASK-22-35A: Decode `S2C 0x60` `SyncFrame`, consume `S2C 0x28` type 8, and rename unverified `0x61/0x63/0x68/0x69` placeholders
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, Live Playtest Remediation — issue #9 protocol review: live S2C opcodes decoded as `RawUnknown`, misnamed placeholders)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 1.5h — stop and re-plan before exceeding 2.5h
@@ -114,11 +114,12 @@ Expect: all pass, 0 failed.
 - `0x5d`, `0x64`, `0x66` codecs and renames (TASK-22-37A); the shichen clock and `TODO(FEAT-22-14B)` (U-22-35-2); payload decoding of `0x69/0x70/0x8d/0x92` (U-22-35-1); `as_dialog_view` itself (type 8 intentionally stays `None`).
 
 ## Done when
-- [ ] `ProtocolDispatcher::decode_s2c(&[0x60, 4, 3, 2, 1])` returns `ServerPacket::SyncFrame { frame: 0x0102_0304 }` and re-encodes byte-identically.
-- [ ] Tests `sync_frame_0x60_round_trips_as_typed_packet` and `show_chat_type_8_is_consumed_without_opening_a_dialog` pass (production caller: `GameSession::feed_network_frame -> ProtocolDispatcher::decode_s2c -> match &packet`).
-- [ ] Scoped tests pass: `cargo test -p jx2-protocol --lib` and the Step 6 commands.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-protocol --lib --test s2c_opcode_table_tests -- -D warnings`; `cargo clippy -p jx2-app --lib --test npc_dialog_session_tests -- -D warnings`; `cargo check -p jx2-world -p jx2-screens`; `cargo fmt -p jx2-protocol -p jx2-app -- --check`.
-- [ ] Sweep: `git grep -n -E "NpcRunSync|NpcStandSync|NpcSitSync|NpcRideSync" -- crates` returns 0 hits.
-- [ ] No field/state is written but never read (`SyncFrame.frame` is only decoded; recorded as U-22-35-2, no session field added).
+- [x] `ProtocolDispatcher::decode_s2c(&[0x60, 4, 3, 2, 1])` returns `ServerPacket::SyncFrame { frame: 0x0102_0304 }` and re-encodes byte-identically.
+- [x] Tests `sync_frame_0x60_round_trips_as_typed_packet` and `show_chat_type_8_is_consumed_without_opening_a_dialog` pass (production caller: `GameSession::feed_network_frame -> ProtocolDispatcher::decode_s2c -> match &packet`).
+- [x] Scoped tests pass: `cargo test -p jx2-protocol --lib` and the Step 6 commands.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-protocol --lib --test s2c_opcode_table_tests -- -D warnings`; `cargo clippy -p jx2-app --lib --test npc_dialog_session_tests -- -D warnings`; `cargo check -p jx2-world -p jx2-screens`; `cargo fmt -p jx2-protocol -p jx2-app -- --check`.
+- [x] Sweep: `git grep -n -E "NpcRunSync|NpcStandSync|NpcSitSync|NpcRideSync" -- crates` returns 0 hits.
+- [x] No field/state is written but never read (`SyncFrame.frame` is only decoded; recorded as U-22-35-2, no session field added).
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-09: Renamed `0x61/0x63/0x68/0x69` to `Unverified0x..`, added `ServerPacket::SyncFrame` (`0x60`) codec & `S2C 0x28` type-8 handling, and added protocol/session tests; `review-10-1` approved.

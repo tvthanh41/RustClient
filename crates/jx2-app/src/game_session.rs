@@ -3220,6 +3220,7 @@ impl GameSession {
                 self.last_sync_time_tick = Some(*client_tick);
                 true
             }
+            ServerPacket::SyncFrame { .. } => true,
             ServerPacket::QuickBarSync(p) => {
                 self.handle_quickbar_sync(*p);
                 true
@@ -3382,6 +3383,13 @@ impl GameSession {
                         if let Some(clean) = resolve_show_chat_text(&self.string_resources, p) {
                             self.news_marquee.push(clean, self.session_clock_ms);
                         }
+                        true
+                    }
+                    8 => {
+                        tracing::debug!(
+                            msg = %p.msg,
+                            "S2C 0x28 type 8 (U-22-35-3): consumed without a dialog"
+                        );
                         true
                     }
                     _ => self.sim.apply_decoded_server_packet(&packet),

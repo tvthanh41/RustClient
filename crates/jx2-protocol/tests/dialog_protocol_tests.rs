@@ -90,6 +90,12 @@ fn test_player_show_chat_talk_and_say_views_plus_say_select() {
     // Non-dialogue msg_type returns None
     let sys_chat = S2cPlayerShowChat::new(9, 0xffff_ffff, "System notice");
     assert_eq!(sys_chat.as_dialog_view(), None);
+    let type_8_chat = S2cPlayerShowChat {
+        msg_type: 8,
+        msg: "Open('nvnHall', 0)".to_string(),
+        ..sys_chat
+    };
+    assert_eq!(type_8_chat.as_dialog_view(), None);
 
     // C2sNotifyBig::say_select (0x55 sub 0x01, 10 bytes)
     let reply = C2sNotifyBig::say_select(1, 0xdead_beef);

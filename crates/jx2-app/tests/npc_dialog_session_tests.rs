@@ -711,3 +711,23 @@ fn scenario_7_local_close_manual_move_sync_world_and_death_emit_zero_dialog_pack
     assert_eq!(session.common_input_view(), None);
     assert!(session.drain_outbound_packets().is_empty());
 }
+
+#[test]
+fn show_chat_type_8_is_consumed_without_opening_a_dialog() {
+    let (mut session, _camera) = setup_session();
+    let chat_before = session.chat_view().messages.len();
+    let type_8_pkt = S2cPlayerShowChat {
+        msg_type: 8,
+        color: 0xdead_beef,
+        flag1: 0,
+        flag2: 0,
+        reserved: 0,
+        msg: "Open('nvnHall', 0)".to_owned(),
+    };
+    assert!(feed_session_packet(
+        &mut session,
+        &ServerPacket::PlayerShowChat(type_8_pkt)
+    ));
+    assert_eq!(session.npc_dialog_view(), None);
+    assert_eq!(session.chat_view().messages.len(), chat_before);
+}

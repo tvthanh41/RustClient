@@ -115,19 +115,19 @@ fn eight_remediated_s2c_opcodes_match_z_unpacked_evidence() {
         S2cOpcode::SyncFrame.length_spec(),
         PacketLengthSpec::Fixed(5)
     );
-    assert_eq!(S2cOpcode::NpcRunSync.length_spec(), var_default);
-    assert_eq!(S2cOpcode::NpcStandSync.length_spec(), var_default);
+    assert_eq!(S2cOpcode::Unverified0x61.length_spec(), var_default);
+    assert_eq!(S2cOpcode::Unverified0x63.length_spec(), var_default);
     assert_eq!(S2cOpcode::NpcAttackSync.length_spec(), var_default);
     assert_eq!(
         S2cOpcode::NpcHurtSync.length_spec(),
         PacketLengthSpec::Fixed(135)
     );
     assert_eq!(
-        S2cOpcode::NpcSitSync.length_spec(),
+        S2cOpcode::Unverified0x68.length_spec(),
         PacketLengthSpec::Fixed(2)
     );
     assert_eq!(
-        S2cOpcode::NpcRideSync.length_spec(),
+        S2cOpcode::Unverified0x69.length_spec(),
         PacketLengthSpec::Fixed(5)
     );
 
@@ -206,4 +206,19 @@ fn table_only_s2c_opcodes_validate_and_dispatch_as_raw_unknown() {
 
     assert_eq!(dispatcher.stats().unknown_s2c_opcodes, 12);
     assert_eq!(dispatcher.stats().error_count, 0);
+}
+
+#[test]
+fn sync_frame_0x60_round_trips_as_typed_packet() {
+    let mut dispatcher = ProtocolDispatcher::new();
+    let packet = ServerPacket::SyncFrame { frame: 0x0102_0304 };
+    let frame = dispatcher.encode_s2c(&packet).expect("encode").to_vec();
+    assert_eq!(frame, vec![0x60, 0x04, 0x03, 0x02, 0x01]);
+    assert_eq!(dispatcher.decode_s2c(&frame).expect("decode"), packet);
+}
+
+#[test]
+fn unverified_placeholders_keep_evidence_sizes() {
+    assert_eq!(S2cOpcode::try_from(0x69), Ok(S2cOpcode::Unverified0x69));
+    assert_eq!(S2cOpcode::Unverified0x69.name(), "S2C_Unverified0x69");
 }
