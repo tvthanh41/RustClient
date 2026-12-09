@@ -1,9 +1,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
+use jx2_screens::diagnostics::*;
 use jx2_screens::host::open_legacy_sprite_source;
 use jx2_vfs::{hash_virtual_path, MAGIC_PACK, PAK_HEADER_SIZE};
+use tracing::Level;
+use tracing_subscriber::fmt::writer::BoxMakeWriter;
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -97,4 +101,105 @@ fn jx2_client_binary_rejects_unknown_cli_flag_cleanly() {
         !temp.path().join("logs").exists(),
         "expected logs directory not to be created on CLI parse failure"
     );
+}
+
+#[test]
+fn log_filter_precedence_is_cli_then_jx2_then_rust_log() {
+    let cli = build_log_filter(Some("warn"), Some("debug"), Some("trace"));
+    assert_eq!(cli.source, "--log-level");
+
+    let jx2 = build_log_filter(None, Some("debug"), Some("trace"));
+    assert_eq!(jx2.source, "JX2_LOG");
+
+    let rust = build_log_filter(None, None, Some("trace"));
+    assert_eq!(rust.source, "RUST_LOG");
+
+    let default = build_log_filter(None, Some("  "), None);
+    assert_eq!(default.source, "default");
+    assert!(default.directives.starts_with("info,wgpu=warn"));
+}
+
+#[test]
+fn log_filter_bare_level_keeps_noisy_targets_warn_and_invalid_falls_back() {
+    let debug = build_log_filter(Some("debug"), None, None);
+    assert!(debug
+        .targets
+        .would_enable("jx2_screens::host", &Level::DEBUG));
+    assert!(!debug
+        .targets
+        .would_enable("wgpu_core::device", &Level::INFO));
+
+    let invalid = build_log_filter(Some("a=nope"), None, None);
+    assert!(invalid.invalid.is_some());
+    assert_eq!(invalid.source, "default");
+}
+
+#[test]
+fn format_utc_stamp_matches_known_epochs() {
+    assert_eq!(format_utc_stamp(0), "19700101-000000");
+    assert_eq!(format_utc_stamp(951_782_400 + 3661), "20000229-010101");
+    assert_eq!(format_utc_stamp(1_700_000_000), "20231114-221320");
+    assert_eq!(format_utc_stamp(4_102_444_800), "21000101-000000");
+}
+
+#[test]
+fn rotate_logs_renames_nonempty_and_keeps_newest_ten() {
+    let temp = TempDirGuard::new("rotate_logs");
+    let dir = temp.path();
+    let live = dir.join("jx2-client.log");
+    fs::write(&live, "x").expect("write live log");
+    for nn in 0..12 {
+        fs::write(
+            dir.join(format!("jx2-client-20200101-0000{nn:02}.log")),
+            "old",
+        )
+        .expect("write rotated log");
+    }
+
+    rotate_logs(&live, "20261209-010203", 10).expect("rotate logs");
+    assert!(!live.exists());
+    assert!(dir.join("jx2-client-20261209-010203.log").exists());
+
+    let remaining: Vec<String> = fs::read_dir(dir)
+        .expect("read dir")
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.starts_with("jx2-client-") && n.ends_with(".log"))
+        .collect();
+    assert_eq!(remaining.len(), 10);
+    for gone in ["000000", "000001", "000002"] {
+        assert!(!dir.join(format!("jx2-client-20200101-{gone}.log")).exists());
+    }
+
+    fs::write(&live, "").expect("write empty live log");
+    rotate_logs(&live, "20261209-020304", 10).expect("rotate empty log");
+    assert!(live.exists());
+    assert!(!dir.join("jx2-client-20261209-020304.log").exists());
+
+    assert_eq!(
+        resolve_log_path(Some(Path::new("a/b.log")), dir),
+        PathBuf::from("a/b.log")
+    );
+    assert_eq!(resolve_log_path(None, dir), dir.join("jx2-client.log"));
+}
+
+#[test]
+fn file_log_keeps_game_info_and_drops_gpu_info_noise() {
+    let temp = TempDirGuard::new("file_log_filter");
+    let log_path = temp.path().join("jx2-client.log");
+    let file = fs::File::create(&log_path).expect("create log file");
+    let subscriber = build_subscriber(
+        BoxMakeWriter::new(Mutex::new(file)),
+        build_log_filter(None, None, None).targets,
+    );
+
+    tracing::subscriber::with_default(subscriber, || {
+        tracing::info!("mine");
+        tracing::info!(target: "wgpu_core::device", "noisy");
+        tracing::warn!(target: "wgpu_core::device", "loud");
+    });
+
+    let content = fs::read_to_string(&log_path).expect("read filtered log");
+    assert!(content.contains("mine"));
+    assert!(!content.contains("noisy"));
+    assert!(content.contains("loud"));
 }

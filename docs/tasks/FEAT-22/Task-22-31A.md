@@ -1,6 +1,6 @@
 ﻿# TASK-22-31A: Write a rotated, filter-controlled file log (debug and release) with startup banner and panic/fatal capture
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, Live Playtest Remediation — diagnostics)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 1.5h — stop and re-plan before exceeding 2.5h
@@ -140,11 +140,12 @@ Run: `cargo test -p jx2-screens --test client_bootstrap_tests` — Expect: 7 pas
 - `tracing::*!` call sites outside `main.rs` (TASK-22-31B); any `Cargo.toml`/`Cargo.lock`; `--windowed`/`--resolution`/`--preview-ui` semantics (CLI parse still precedes log-dir creation).
 
 ## Done when
-- [ ] Each start writes `<install_root>/logs/jx2-client.log` (debug and release) starting with the `=== jx2-client … ===` banner; the prior non-empty log becomes `jx2-client-YYYYMMDD-HHMMSS.log`; only the newest 10 rotated files remain.
-- [ ] Precedence `--log-level` > `JX2_LOG` > `RUST_LOG`; `--log-file` overrides the path; panic hook and `FATAL:` line write to `ActiveLog.path`.
-- [ ] Test `file_log_keeps_game_info_and_drops_gpu_info_noise` passes (production caller: `main -> init_diagnostics -> build_subscriber`).
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --test client_bootstrap_tests` and `cargo test -p jx2-screens --bin jx2-client`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens --bin jx2-client --test client_bootstrap_tests -- -D warnings`; `cargo fmt -p jx2-screens -- --check`.
-- [ ] Sweep: `git grep -n "parse_rust_log_level" -- crates` returns 0 hits; `LogFilter.invalid`/`ActiveLog.warnings` are read by `log_startup`.
+- [x] Each start writes `<install_root>/logs/jx2-client.log` (debug and release) starting with the `=== jx2-client … ===` banner; the prior non-empty log becomes `jx2-client-YYYYMMDD-HHMMSS.log`; only the newest 10 rotated files remain.
+- [x] Precedence `--log-level` > `JX2_LOG` > `RUST_LOG`; `--log-file` overrides the path; panic hook and `FATAL:` line write to `ActiveLog.path`.
+- [x] Test `file_log_keeps_game_info_and_drops_gpu_info_noise` passes (production caller: `main -> init_diagnostics -> build_subscriber`).
+- [x] Scoped tests pass: `cargo test -p jx2-screens --test client_bootstrap_tests` and `cargo test -p jx2-screens --bin jx2-client`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens --bin jx2-client --test client_bootstrap_tests -- -D warnings`; `cargo fmt -p jx2-screens -- --check`.
+- [x] Sweep: `git grep -n "parse_rust_log_level" -- crates` returns 0 hits; `LogFilter.invalid`/`ActiveLog.warnings` are read by `log_startup`.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-09: Completed `jx2_screens::diagnostics` rotated file logging, `--log-level`/`--log-file` CLI flags, startup banner, panic/FATAL capture, and 5 new bootstrap tests; `review-1-1` approved.
