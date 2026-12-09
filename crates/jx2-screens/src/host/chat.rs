@@ -148,8 +148,7 @@ pub(crate) fn compose_legacy_chat_layout(
             cloned
                 .explicit
                 .insert("Top", RawValue::text((bar_top - main_top).to_string()));
-            // Strip AutoAglin from reparented WndMain so apply_auto_align_children does not
-            // overwrite Top=(bar_top - main_top) with vertical centering inside Main.
+            // Main carries the bottom anchor; a second AutoAglin on WndMain would shift the toolbar twice (evidence §1.3).
             for bag in std::iter::once(&mut cloned.explicit).chain(cloned.resolved.iter_mut()) {
                 bag.insert("AutoAglin", RawValue::text("0"));
                 bag.insert("XAglinType", RawValue::text("0"));

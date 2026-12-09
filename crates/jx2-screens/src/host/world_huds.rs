@@ -148,6 +148,11 @@ pub fn prepare_legacy_interactive_bar_layout(doc: &mut LayoutDoc) {
             .any(|name| sec.name.eq_ignore_ascii_case(name))
     });
     if let Some(root_idx) = find_section_ci(doc, "WndMain") {
+        // PAK authors XAglinType=0 but hardcodes 544+(W-800) in _01..03; right-anchor it (evidence §2).
+        let root = &mut doc.sections[root_idx];
+        for bag in std::iter::once(&mut root.explicit).chain(root.resolved.iter_mut()) {
+            bag.insert("XAglinType", RawValue::text("1"));
+        }
         let main_name = Arc::clone(&doc.sections[root_idx].name);
         for (idx, sec) in doc.sections.iter_mut().enumerate() {
             if idx == root_idx || sec.parent.is_some() {

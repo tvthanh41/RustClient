@@ -1,6 +1,6 @@
 # TASK-22-40B: Normalize the HUD `AutoAglin` quirks and prove every persistent HUD and modal follows its legacy anchor across resolutions
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, Live Playtest Remediation — user issue #5: minimap and 12-icon toolbar keep 800x600 positions after a resolution change)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2.5h — stop and re-plan before exceeding 3.5h
@@ -120,11 +120,12 @@ Run: `cargo test -p jx2-screens --test hud_resolution_anchoring_tests` — Expec
 - `crates/jx2-ui/**` (TASK-22-40A); `_01..03` sections and authored `Left/Top`; `compose_legacy_chat_layout` width/height/`WndMain_NN`; `world_huds_tests.rs`, `hud_zorder_layering_tests.rs`, `INDEX.md`, `docs/evidence/**`.
 
 ## Done when
-- [ ] All 11 HUDs (`MiniMap x=649+(W-800)`; toolbar `y=base+(H-600)`; `_01..03` at 1024x768, 1280x800, 1920x1080) and `Options` stay in-bounds and return to authored rects on 800x600.
-- [ ] `KUiInteractiveBar` `[WndMain]` has `XAglinType=1` after `prepare_legacy_interactive_bar_layout`.
-- [ ] Both Step 3 tests pass (production caller: `ScreenHost::handle_window_event -> DawnUiShell::resize -> UiTree::apply_layout`).
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --test hud_resolution_anchoring_tests --test world_huds_tests --test chat_legacy_layout_tests --test hud_zorder_layering_tests --test skill_bar_hud_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test hud_resolution_anchoring_tests -- -D warnings`; `cargo fmt -p jx2-screens -- --check`
-- [ ] Sweep: `git grep -n "apply_auto_align_children" -- crates/jx2-screens` = 0 hits; `git grep -n "AutoAglin\|XAglinType" -- crates/jx2-screens/src` hits only `chat.rs` and `world_huds.rs`; no write-only fields.
+- [x] All 11 HUDs (`MiniMap x=649+(W-800)`; toolbar `y=base+(H-600)`; `_01..03` at 1024x768, 1280x800, 1920x1080) and `Options` stay in-bounds and return to authored rects on 800x600.
+- [x] `KUiInteractiveBar` `[WndMain]` has `XAglinType=1` after `prepare_legacy_interactive_bar_layout`.
+- [x] Both Step 3 tests pass (production caller: `ScreenHost::handle_window_event -> DawnUiShell::resize -> UiTree::apply_layout`).
+- [x] Scoped tests pass: `cargo test -p jx2-screens --test hud_resolution_anchoring_tests --test world_huds_tests --test chat_legacy_layout_tests --test hud_zorder_layering_tests --test skill_bar_hud_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test hud_resolution_anchoring_tests -- -D warnings`; `cargo fmt -p jx2-screens -- --check`
+- [x] Sweep: `git grep -n "apply_auto_align_children" -- crates/jx2-screens` = 0 hits; `git grep -n "AutoAglin\|XAglinType" -- crates/jx2-screens/src` hits only `chat.rs` and `world_huds.rs`; no write-only fields.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-09: Set `KUiInteractiveBar` `XAglinType=1`, updated `chat.rs` comment, and added `hud_resolution_anchoring_tests.rs` verifying 11 HUDs, `KUiPlayerBar`, and `Options` across 8 resolutions; `review-19-1` approved.

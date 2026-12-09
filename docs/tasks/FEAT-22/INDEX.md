@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 85 | 84 | 0 | 1 |
+| 85 | 85 | 0 | 0 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -92,4 +92,4 @@
 | [TASK-22-39](Task-22-39.md) | `CRITICAL` | Lay out `KUiMsgSel` below the prompt with shared row geometry, `\n` handling, hover, and scrolling | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-38](Task-22-38.md) |
 | [TASK-22-39-01](Task-22-39-01.md) | `CRITICAL` | Wire `KUiMsgSel` hover, wheel, and arrow scrolling in `host.rs` and add real-layout seam tests | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-39](Task-22-39.md) |
 | [TASK-22-40A](Task-22-40A.md) | `CRITICAL` | Implement legacy `AutoAlignAxis` on roots and children and separate `Image=` tiers from exact-size `_NN` overrides | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-36B](Task-22-36B.md) |
-| [TASK-22-40B](Task-22-40B.md) | `HIGH` | Normalize `KUiInteractiveBar`/chat+`KUiPlayerBar` anchoring and add the multi-resolution HUD regression suite | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-40A](Task-22-40A.md), [TASK-22-34B](Task-22-34B.md) |
+| [TASK-22-40B](Task-22-40B.md) | `HIGH` | Normalize `KUiInteractiveBar`/chat+`KUiPlayerBar` anchoring and add the multi-resolution HUD regression suite | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-40A](Task-22-40A.md), [TASK-22-34B](Task-22-34B.md) |
