@@ -2,10 +2,10 @@ use jx2_protocol::npc::{
     NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, S2cNpcTagValueSync,
 };
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
-use jx2_protocol::{ProtocolDispatcher, S2cItemSessionReset, ServerPacket};
+use jx2_protocol::{split_s2c_tcp_frame, ProtocolDispatcher, S2cItemSessionReset, ServerPacket};
 use jx2_world::{
-    LocalEquipContext, LocalStatAllocationState, NpcDoing, NpcTemplateTable, RegionCoord,
-    WorldState, WorldSyncHandler,
+    CombatAttrSync, LocalEquipContext, LocalStatAllocationState, NpcDoing, NpcTemplateTable,
+    RegionCoord, WorldState, WorldSyncHandler,
 };
 
 fn setup_world() -> (WorldState, WorldSyncHandler) {
@@ -154,7 +154,7 @@ fn projections_are_none_before_player_normal_sync_and_populate_after() {
     assert_eq!(
         world.local_stat_allocation_state(),
         Some(LocalStatAllocationState {
-            confirmed_remain_points: None,
+            confirmed_remain_points: Some(0),
             confirmed_base_stats: [25, 30, 35, 40, 45],
             effective_stats: [25, 30, 35, 40, 45],
             anti_addiction: fatigue,
@@ -200,7 +200,7 @@ fn tag_value_sync_updates_base_effective_and_equip_modifiers_independently() {
             .local_stat_allocation_state()
             .unwrap()
             .confirmed_remain_points,
-        None
+        Some(0)
     );
 
     // Local S2C 0x34 updates 0x1a, 0x2f..=0x33, 0x34..=0x38, 0x48, and 0x4f.
@@ -252,4 +252,258 @@ fn tag_value_sync_updates_base_effective_and_equip_modifiers_independently() {
     assert_eq!(reset_stats.confirmed_remain_points, None);
     assert_eq!(reset_stats.confirmed_base_stats, [0; 5]);
     assert_eq!(reset_stats.effective_stats, [0; 5]);
+}
+
+const ENTER_WORLD_FRAME1: &[u8] =
+    include_bytes!("../../jx2-protocol/tests/fixtures/enter_world_frame1.bin");
+const ENTER_WORLD_FRAME2: &[u8] =
+    include_bytes!("../../jx2-protocol/tests/fixtures/enter_world_frame2.bin");
+const ENTER_WORLD_FRAME3: &[u8] =
+    include_bytes!("../../jx2-protocol/tests/fixtures/enter_world_frame3.bin");
+
+#[test]
+fn enter_world_frame_populates_combat_tags() {
+    let (mut world, mut sync) = setup_world();
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    for (tick_base, frame) in [ENTER_WORLD_FRAME1, ENTER_WORLD_FRAME2, ENTER_WORLD_FRAME3]
+        .into_iter()
+        .enumerate()
+    {
+        let split = split_s2c_tcp_frame(frame);
+        assert_eq!(split.error, None);
+        for (i, raw) in split.packets.iter().enumerate() {
+            if let Ok(pkt) = dispatcher.decode_s2c(raw) {
+                sync.handle_packet(&mut world, &pkt, (tick_base as u64) * 100 + i as u64);
+            }
+        }
+    }
+
+    let local_key = world.local_player.expect("local_player should be spawned");
+    let entity = world.get(local_key).expect("local entity should exist");
+    assert_eq!(entity.stat_sync.combat_attrs.attack_speed, 100);
+    assert_eq!(entity.stat_sync.combat_attrs.walk_speed_attr, Some(5));
+    assert_eq!(entity.stat_sync.combat_attrs.run_speed_attr, Some(14));
+    assert_eq!(entity.stat_sync.combat_attrs.fatal_strike, 1);
+    assert_eq!(entity.stat_sync.unspent_stat_points, Some(0));
+}
+
+#[test]
+fn synthetic_tags_decode_all_arms() {
+    let (mut world, mut sync) = setup_world();
+    deliver_encoded(
+        &mut world,
+        &mut sync,
+        player_sync_packet(
+            1001,
+            2,
+            RoleSex::Male,
+            1,
+            80,
+            [20, 20, 20, 20, 20],
+            AntiAddictionState::default(),
+        ),
+        1,
+    );
+
+    deliver_encoded(
+        &mut world,
+        &mut sync,
+        ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: 1001,
+            pairs: vec![
+                (0x1f, 125),
+                (0x2c, 0x1007),
+                (0x3b, 42),
+                (0x3c, 0x0300),
+                (0x3d, 0x0a14),
+                (0x3e, 33),
+                (0x3f, 1),
+                (0x42, 110),
+                (0x72, 11),
+                (0x73, 21),
+                (0x74, 12),
+                (0x75, 22),
+                (0x76, 13),
+                (0x77, 23),
+                (0x78, 14),
+                (0x79, 24),
+                (0x7a, 15),
+                (0x7b, 25),
+                (0x82, 5),
+                (0x83, 15),
+                (0x84, 6),
+                (0x85, 16),
+                (0x86, 7),
+                (0x87, 8),
+                (0x89, 9),
+                (0x8a, 10),
+            ],
+        }),
+        2,
+    );
+
+    let local_key = world.local_player.unwrap();
+    let entity = world.get(local_key).unwrap();
+    assert_eq!(entity.walk_speed, 7);
+    assert_eq!(entity.run_speed, 16);
+    assert_eq!(
+        entity.stat_sync.combat_attrs,
+        CombatAttrSync {
+            fixed_damage: 42,
+            outer_def_pct: 10,
+            outer_def_flat: 33,
+            inner_def_pct: 20,
+            inner_def_flat: 1,
+            fatal_strike: 3,
+            crit_rate: 5,
+            crit_def: 6,
+            crit_dmg_bonus: 15,
+            crit_dmg_red: 16,
+            armor_pierce: 9,
+            dmg_negation: 10,
+            cast_speed: 110,
+            attack_speed: 125,
+            dodge_bonus: 7,
+            accuracy_bonus: 8,
+            element_attack: [11, 12, 13, 14, 15],
+            element_defend: [21, 22, 23, 24, 25],
+            walk_speed_attr: Some(7),
+            run_speed_attr: Some(16),
+        }
+    );
+}
+
+#[test]
+fn exp_tags_compose_64_bit_value() {
+    let (mut world, mut sync) = setup_world();
+    deliver_encoded(
+        &mut world,
+        &mut sync,
+        player_sync_packet(
+            1001,
+            2,
+            RoleSex::Male,
+            1,
+            80,
+            [20, 20, 20, 20, 20],
+            AntiAddictionState::default(),
+        ),
+        1,
+    );
+
+    deliver_encoded(
+        &mut world,
+        &mut sync,
+        ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: 1001,
+            pairs: vec![(0x0a, 0x0001), (0x0e, 0x0002), (0x0f, 0x0003)],
+        }),
+        2,
+    );
+
+    let local_key = world.local_player.unwrap();
+    assert_eq!(
+        world
+            .get(local_key)
+            .unwrap()
+            .player_normal_sync_mirror
+            .experience,
+        (1u64 << 32) | (2u64 << 16) | 3u64
+    );
+
+    deliver_encoded(
+        &mut world,
+        &mut sync,
+        ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: 1001,
+            pairs: vec![(0x0a, 0xffff)],
+        }),
+        3,
+    );
+
+    assert_eq!(
+        world
+            .get(local_key)
+            .unwrap()
+            .player_normal_sync_mirror
+            .experience,
+        (0xffff_ffffu64 << 32) | (2u64 << 16) | 3u64
+    );
+}
+
+#[test]
+fn unspent_points_default_to_zero_after_player_sync() {
+    let (mut world, mut sync) = setup_world();
+    let pkt = || {
+        player_sync_packet(
+            1001,
+            2,
+            RoleSex::Male,
+            1,
+            80,
+            [20, 20, 20, 20, 20],
+            AntiAddictionState::default(),
+        )
+    };
+
+    deliver_encoded(&mut world, &mut sync, pkt(), 1);
+    assert_eq!(
+        world
+            .local_stat_allocation_state()
+            .unwrap()
+            .confirmed_remain_points,
+        Some(0)
+    );
+
+    deliver_encoded(
+        &mut world,
+        &mut sync,
+        ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: 1001,
+            pairs: vec![(0x1a, 7)],
+        }),
+        2,
+    );
+    assert_eq!(
+        world
+            .local_stat_allocation_state()
+            .unwrap()
+            .confirmed_remain_points,
+        Some(7)
+    );
+
+    // Subsequent S2C 0x23 preserves already-synced unspent_stat_points.
+    deliver_encoded(&mut world, &mut sync, pkt(), 3);
+    assert_eq!(
+        world
+            .local_stat_allocation_state()
+            .unwrap()
+            .confirmed_remain_points,
+        Some(7)
+    );
+
+    // After ItemSessionReset clears it to None, S2C 0x23 restores Some(0).
+    deliver_encoded(
+        &mut world,
+        &mut sync,
+        ServerPacket::ItemSessionReset(S2cItemSessionReset { raw_value: 0 }),
+        4,
+    );
+    assert_eq!(
+        world
+            .local_stat_allocation_state()
+            .unwrap()
+            .confirmed_remain_points,
+        None
+    );
+
+    deliver_encoded(&mut world, &mut sync, pkt(), 5);
+    assert_eq!(
+        world
+            .local_stat_allocation_state()
+            .unwrap()
+            .confirmed_remain_points,
+        Some(0)
+    );
 }

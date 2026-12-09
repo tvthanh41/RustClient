@@ -270,6 +270,32 @@ pub struct EffectiveDamageSync {
     pub inner_max: Option<i32>,
 }
 
+/// F3 combat attributes from `S2C 0x34` (`z_unpacked.exe 0x508bf8..0x50a4c5`); see
+/// docs/evidence/f3-attribute-pad-and-hud-zorder.md Addendum 2 §1.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CombatAttrSync {
+    pub fixed_damage: i32,
+    pub outer_def_pct: i32,
+    pub outer_def_flat: i32,
+    pub inner_def_pct: i32,
+    pub inner_def_flat: i32,
+    pub fatal_strike: i32,
+    pub crit_rate: i32,
+    pub crit_def: i32,
+    pub crit_dmg_bonus: i32,
+    pub crit_dmg_red: i32,
+    pub armor_pierce: i32,
+    pub dmg_negation: i32,
+    pub cast_speed: i32,
+    pub attack_speed: i32,
+    pub dodge_bonus: i32,
+    pub accuracy_bonus: i32,
+    pub element_attack: [i32; 5],
+    pub element_defend: [i32; 5],
+    pub walk_speed_attr: Option<u8>,
+    pub run_speed_attr: Option<u8>,
+}
+
 /// Server-confirmed character stats and equip modifiers (`S2C 0x23` + `S2C 0x34`).
 /// See `docs/evidence/character-equip-and-stat-actions.md` §1.2, §2.1.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -281,6 +307,8 @@ pub struct CharacterStatSync {
     pub equip_level_reduction: i16, // S2C 0x34 tag 0x4f (KNpc.attr[0xe4], 0x00509ace)
     pub external_injury: i32, // GetData(1)+0x30 (0x00733900)
     pub internal_injury: i32, // GetData(1)+0x34 (0x00733900)
+    // TODO(FEAT-22-30-03): read by `WorldState::local_combat_attributes`.
+    pub combat_attrs: CombatAttrSync,
 }
 
 /// Authoritative local absolute vitals from `S2C 0x23` + `S2C 0x34` tags `0x10..=0x19`.

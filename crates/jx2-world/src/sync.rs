@@ -388,7 +388,9 @@ impl WorldSyncHandler {
 
     /// `0x34` `S2C_NpcTagValueSync` (`VA 0x004eab50 -> 0x005087b0`): updates `KNpc+0x210`,
     /// `KNpc+0x108` (`kind`), `KNpc+0x211`/`+0x212`, `KNpc+0x36c..+0x378` (`effective_damage`),
-    /// local vitals `0x10..=0x19`, and stat/equip tags `0x1a`, `0x2f..=0x38`, `0x48`, `0x4f`.
+    /// local EXP `0x0a`/`0x0e..=0x0f`, local vitals `0x10..=0x19`, stat/equip tags `0x1a`,
+    /// `0x2f..=0x38`, `0x48`, `0x4f`, and combat/speed/element tags `0x1f`, `0x2c`, `0x3b..=0x3f`,
+    /// `0x42`, `0x72..=0x7b`, `0x82..=0x87`, `0x89..=0x8a`.
     fn on_npc_tag_value_sync(&mut self, world: &mut WorldState, p: &S2cNpcTagValueSync) {
         let Some(key) = world.get_by_dw_id(p.npc_id) else {
             return;
@@ -464,6 +466,52 @@ impl WorldSyncHandler {
                     entity.relation_mode_211 = Some((value & 0x0f) as i8);
                     entity.relation_submode_212 = Some(((value >> 4) & 0x0f) as i8);
                 }
+                0x0a if is_local => {
+                    let hi32 = i32::from(value as i16) as u32;
+                    let exp = &mut entity.player_normal_sync_mirror.experience;
+                    *exp = (u64::from(hi32) << 32) | (*exp & 0x0000_0000_ffff_ffff);
+                }
+                0x0e if is_local => {
+                    let exp = &mut entity.player_normal_sync_mirror.experience;
+                    *exp = (*exp & 0xffff_ffff_0000_ffff) | (u64::from(value) << 16);
+                }
+                0x0f if is_local => {
+                    let exp = &mut entity.player_normal_sync_mirror.experience;
+                    *exp = (*exp & 0xffff_ffff_ffff_0000) | u64::from(value);
+                }
+                0x1f => entity.stat_sync.combat_attrs.attack_speed = i32::from(value as i16),
+                0x2c => {
+                    let (walk, run) = ((value & 0xff) as u8, (value >> 8) as u8);
+                    entity.stat_sync.combat_attrs.walk_speed_attr = Some(walk);
+                    entity.stat_sync.combat_attrs.run_speed_attr = Some(run);
+                    entity.walk_speed = u16::from(walk);
+                    entity.run_speed = u16::from(run);
+                }
+                0x3b => entity.stat_sync.combat_attrs.fixed_damage = i32::from(value as i16),
+                0x3c => entity.stat_sync.combat_attrs.fatal_strike = i32::from((value as i16) >> 8),
+                0x3d => {
+                    entity.stat_sync.combat_attrs.outer_def_pct = i32::from((value as i16) >> 8);
+                    entity.stat_sync.combat_attrs.inner_def_pct = i32::from(value & 0xff);
+                }
+                0x3e => entity.stat_sync.combat_attrs.outer_def_flat = i32::from(value as i16),
+                0x3f => entity.stat_sync.combat_attrs.inner_def_flat = i32::from(value as i16),
+                0x42 => entity.stat_sync.combat_attrs.cast_speed = i32::from(value as i16),
+                0x72..=0x7b => {
+                    let idx = usize::from((tag - 0x72) / 2);
+                    if tag % 2 == 0 {
+                        entity.stat_sync.combat_attrs.element_attack[idx] = i32::from(value as i16);
+                    } else {
+                        entity.stat_sync.combat_attrs.element_defend[idx] = i32::from(value as i16);
+                    }
+                }
+                0x82 => entity.stat_sync.combat_attrs.crit_rate = i32::from(value as i16),
+                0x83 => entity.stat_sync.combat_attrs.crit_dmg_bonus = i32::from(value as i16),
+                0x84 => entity.stat_sync.combat_attrs.crit_def = i32::from(value as i16),
+                0x85 => entity.stat_sync.combat_attrs.crit_dmg_red = i32::from(value as i16),
+                0x86 => entity.stat_sync.combat_attrs.dodge_bonus = i32::from(value as i16),
+                0x87 => entity.stat_sync.combat_attrs.accuracy_bonus = i32::from(value as i16),
+                0x89 => entity.stat_sync.combat_attrs.armor_pierce = i32::from(value as i16),
+                0x8a => entity.stat_sync.combat_attrs.dmg_negation = i32::from(value as i16),
                 _ => {}
             }
         }
@@ -622,6 +670,7 @@ impl WorldSyncHandler {
             overhead_feedback: Default::default(),
             effective_damage: EffectiveDamageSync::default(),
             stat_sync: CharacterStatSync {
+                unspent_stat_points: Some(0),
                 confirmed_base: initial_stats_from_player_sync(p),
                 effective: initial_stats_from_player_sync(p),
                 ..Default::default()
@@ -1713,6 +1762,7 @@ fn apply_player_fields(entity: &mut WorldEntity, p: &S2cPlayerNormalSync) {
     let initial_stats = initial_stats_from_player_sync(p);
     entity.stat_sync.confirmed_base = initial_stats;
     entity.stat_sync.effective = initial_stats;
+    entity.stat_sync.unspent_stat_points.get_or_insert(0);
     apply_player_vital_sync(&mut entity.vital_sync, p);
 }
 
