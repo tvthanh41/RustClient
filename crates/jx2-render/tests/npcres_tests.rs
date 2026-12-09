@@ -4,8 +4,8 @@ use std::path::Path;
 
 use jx2_render::{
     build_preview_view_proj, build_preview_world_transform, CharacterBodyType, CharacterTypeEntry,
-    LogicalAction, NormalNpcEntry, NpcResRegistry, PartMeshRef, PlayerEquipmentQuery,
-    PlayerPartKind, WeaponEntry,
+    LogicalAction, NormalNpcEntry, NormalNpcMountEntry, NpcResRegistry, PartMeshRef,
+    PlayerEquipmentQuery, PlayerPartKind, WeaponEntry,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 
@@ -48,6 +48,7 @@ fn test_synthetic_normal_npc_resolution() {
             weapon1: String::new(),
             slot2: String::new(),
             weapon2: String::new(),
+            mount: None,
         },
     );
 
@@ -127,8 +128,10 @@ fn test_synthetic_player_paperdoll_resolution() {
             weapon_name: "单刀1c".to_string(),
             left_mesh: None,
             left_mtl: None,
+            left_ani: None,
             right_mesh: Some(r"\image\item\weapon\wea_bla_003.mesh".to_string()),
             right_mtl: Some(r"\image\item\weapon\wea_bla_003.mtl".to_string()),
+            right_ani: None,
         },
     );
 
@@ -723,4 +726,171 @@ fn real_shiina_basic_action_table_is_not_empty() {
         registry.basic_actions.len()
     );
     assert_eq!(registry.basic_actions["奔跑"], "行走02");
+}
+
+#[test]
+fn parse_weapons_uses_positional_columns_for_duplicate_material_header() {
+    let mut tsv = String::from(
+        "Weapon\t左手模型文件\t左手贴图文件\t左手动作\t右手模型文件\t左手贴图文件\t右手动作\n",
+    );
+    tsv.push_str(
+        "双持测试\tl_mesh.mesh\tl_mtl.mtl\tl_ani.ani\tr_mesh.mesh\tr_mtl.mtl\tr_ani.ani\n",
+    );
+    for i in 0..600 {
+        tsv.push_str(&format!("filler_{i}\tm{i}.mesh\tt{i}.mtl\t\t\t\t\n"));
+    }
+    tsv.push_str("tail_weapon_601\ttail_l.mesh\ttail_l.mtl\t\ttail_r.mesh\ttail_r.mtl\t\n");
+
+    let tab = jx2_data::TabDocument::parse(&tsv).expect("parse weapons tab");
+    let mut registry = NpcResRegistry::new_empty();
+    registry.parse_weapons(&tab);
+
+    let w = registry.weapons.get("双持测试").expect("双持测试 present");
+    assert_eq!(w.left_mesh.as_deref(), Some("l_mesh.mesh"));
+    assert_eq!(w.left_mtl.as_deref(), Some("l_mtl.mtl"));
+    assert_eq!(w.left_ani.as_deref(), Some("l_ani.ani"));
+    assert_eq!(w.right_mesh.as_deref(), Some("r_mesh.mesh"));
+    assert_eq!(w.right_mtl.as_deref(), Some("r_mtl.mtl"));
+    assert_eq!(w.right_ani.as_deref(), Some("r_ani.ani"));
+    assert_ne!(w.left_mtl, w.right_mtl);
+
+    assert!(registry.weapons.contains_key("tail_weapon_601"));
+}
+
+#[test]
+fn armed_npc_resolves_left_and_right_weapons_by_pair() {
+    let mut registry = NpcResRegistry::new_empty();
+    registry.character_types.insert(
+        "带刀守卫".to_string(),
+        CharacterTypeEntry {
+            display_type: "带刀守卫".to_string(),
+            is_player: false,
+            base_dir: r"\image\npc\guard".to_string(),
+            shadow_size: 2,
+            height: 180.0,
+            scale: 100.0,
+            head_table: String::new(),
+            body_table: String::new(),
+            leg_table: String::new(),
+            mount_table: String::new(),
+            body_action_dir: String::new(),
+            mount_action_dir: String::new(),
+        },
+    );
+    registry.normal_npcs.insert(
+        "带刀守卫".to_string(),
+        NormalNpcEntry {
+            display_type: "带刀守卫".to_string(),
+            mesh: "guard.mesh".to_string(),
+            mtl: "guard.mtl".to_string(),
+            ani: "guard.ani".to_string(),
+            slot1: "S_HL".to_string(),
+            weapon1: "WeaponA".to_string(),
+            slot2: "S_HR".to_string(),
+            weapon2: "WeaponA".to_string(),
+            mount: None,
+        },
+    );
+    registry.weapons.insert(
+        "WeaponA".to_string(),
+        WeaponEntry {
+            weapon_name: "WeaponA".to_string(),
+            left_mesh: Some(r"\image\item\left.mesh".to_string()),
+            left_mtl: Some(r"\image\item\left.mtl".to_string()),
+            left_ani: Some(r"\image\item\left.ani".to_string()),
+            right_mesh: Some(r"\image\item\right.mesh".to_string()),
+            right_mtl: Some(r"\image\item\right.mtl".to_string()),
+            right_ani: Some(r"\image\item\right.ani".to_string()),
+        },
+    );
+
+    let resolved = registry
+        .resolve_normal_npc("带刀守卫", LogicalAction::NormalStand)
+        .expect("resolve armed npc");
+    assert_eq!(resolved.weapons.len(), 2);
+    assert_eq!(resolved.weapons[0].socket_name, "S_HL");
+    assert_eq!(resolved.weapons[0].mesh_path, r"\image\item\left.mesh");
+    assert_eq!(resolved.weapons[0].mtl_path, r"\image\item\left.mtl");
+    assert_eq!(
+        resolved.weapons[0].ani_path.as_deref(),
+        Some(r"\image\item\left.ani")
+    );
+    assert_eq!(resolved.weapons[1].socket_name, "S_HR");
+    assert_eq!(resolved.weapons[1].mesh_path, r"\image\item\right.mesh");
+    assert_eq!(resolved.weapons[1].mtl_path, r"\image\item\right.mtl");
+    assert_eq!(
+        resolved.weapons[1].ani_path.as_deref(),
+        Some(r"\image\item\right.ani")
+    );
+}
+
+#[test]
+fn mounted_npc_resolves_mount_and_mounted_clip() {
+    let mut registry = NpcResRegistry::new_empty();
+    for (name, mount) in [("骑兵", Some("horse01".to_string())), ("步兵", None)] {
+        registry.character_types.insert(
+            name.to_string(),
+            CharacterTypeEntry {
+                display_type: name.to_string(),
+                is_player: false,
+                base_dir: r"\image\npc\soldier".to_string(),
+                shadow_size: 2,
+                height: 180.0,
+                scale: 100.0,
+                head_table: String::new(),
+                body_table: String::new(),
+                leg_table: String::new(),
+                mount_table: String::new(),
+                body_action_dir: String::new(),
+                mount_action_dir: String::new(),
+            },
+        );
+        registry.normal_npcs.insert(
+            name.to_string(),
+            NormalNpcEntry {
+                display_type: name.to_string(),
+                mesh: "soldier.mesh".to_string(),
+                mtl: "soldier.mtl".to_string(),
+                ani: "soldier.ani".to_string(),
+                slot1: String::new(),
+                weapon1: String::new(),
+                slot2: String::new(),
+                weapon2: String::new(),
+                mount,
+            },
+        );
+    }
+    registry.normal_npc_mounts.insert(
+        "horse01".to_string(),
+        NormalNpcMountEntry {
+            horse_name: "horse01".to_string(),
+            mesh_path: r"\image\player\RD_HORSE_001.mesh".to_string(),
+            mtl_path: r"..\RD_HORSE_001a.mtl".to_string(),
+            ani_dir: r"\image\player\RD_HORSE\".to_string(),
+        },
+    );
+    registry
+        .basic_actions
+        .insert("普通站立".to_string(), "站立01".to_string());
+    registry
+        .mounted_basic_actions
+        .insert("普通站立".to_string(), "骑马空手站立".to_string());
+
+    let mounted = registry
+        .resolve_normal_npc("骑兵", LogicalAction::NormalStand)
+        .expect("resolve mounted npc");
+    let mount_ref = mounted.mount.as_ref().expect("mount must be Some");
+    assert_eq!(mount_ref.mesh_path, r"\image\player\RD_HORSE_001.mesh");
+    assert_eq!(mount_ref.mtl_path, r"..\RD_HORSE_001a.mtl");
+    assert_eq!(
+        mount_ref.ani_path,
+        r"\image\player\RD_HORSE\骑马空手站立.Ani"
+    );
+    assert_eq!(mounted.clip_name, "骑马空手站立");
+
+    let unmounted = registry
+        .resolve_normal_npc("步兵", LogicalAction::NormalStand)
+        .expect("resolve unmounted npc");
+    assert_eq!(unmounted.mount, None);
+    assert_eq!(unmounted.clip_name, "站立01");
 }

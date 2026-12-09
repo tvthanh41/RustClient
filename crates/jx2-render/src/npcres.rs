@@ -158,6 +158,34 @@ pub struct PartMeshRef {
     pub mtl_path: String,
 }
 
+/// Resolved weapon attachment for a normal NPC (`0x005f04f1..0x005f0965`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NormalNpcWeaponRef {
+    pub socket_name: String,
+    pub mesh_path: String,
+    pub mtl_path: String,
+    pub ani_path: Option<String>,
+}
+
+/// Entry in `\settings\npcres\普通npc坐骑类型表.txt`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NormalNpcMountEntry {
+    pub horse_name: String,
+    pub mesh_path: String,
+    pub mtl_path: String,
+    pub ani_dir: String,
+}
+
+/// Resolved peer-slot mount for a normal NPC (`0x005f3430`, `0x005f2701..0x005f27ce`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NormalNpcMountRef {
+    pub mesh_path: String,
+    pub mtl_path: String,
+    pub ani_dir: String,
+    pub ani_path: String,
+    pub clip_name: String,
+}
+
 /// Resolved resource bundle for a standard NPC / monster.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NormalNpcResolvedRes {
@@ -175,6 +203,10 @@ pub struct NormalNpcResolvedRes {
     pub height: f32,
     /// Animation playback speed percentage (typically 100).
     pub speed_percent: u32,
+    /// Resolved weapon attachments for this NPC.
+    pub weapons: Vec<NormalNpcWeaponRef>,
+    /// Resolved peer-slot mount for this NPC, if mounted.
+    pub mount: Option<NormalNpcMountRef>,
 }
 
 /// Equipment loadout query for player paperdoll resolution.
@@ -263,6 +295,8 @@ pub struct NormalNpcEntry {
     pub slot2: String,
     /// Weapon 2 name.
     pub weapon2: String,
+    /// Optional mount horse name (`坐骑` column).
+    pub mount: Option<String>,
 }
 
 /// Entry in `\settings\npcres\武器图形类型表.txt`.
@@ -274,10 +308,14 @@ pub struct WeaponEntry {
     pub left_mesh: Option<String>,
     /// Left-hand material path.
     pub left_mtl: Option<String>,
+    /// Left-hand animation path.
+    pub left_ani: Option<String>,
     /// Right-hand mesh path.
     pub right_mesh: Option<String>,
     /// Right-hand material path.
     pub right_mtl: Option<String>,
+    /// Right-hand animation path.
+    pub right_ani: Option<String>,
 }
 
 /// Central registry managing all character and NPC display resources.
@@ -291,8 +329,10 @@ pub struct NpcResRegistry {
     pub normal_npc_speeds: HashMap<(String, String), u32>,
     /// `基本动作表.txt`: key = `基础动作` (or legacy `Doing`), value = `马下动作名` (or legacy `动画名`).
     pub basic_actions: HashMap<String, String>,
-    // TODO(FEAT-22-28-03): read by mounted normal-NPC clip resolution.
+    /// `基本动作表.txt`: key = `基础动作`, value = `马上动作名`.
     pub mounted_basic_actions: HashMap<String, String>,
+    /// `普通npc坐骑类型表.txt`: key = `horse`.
+    pub normal_npc_mounts: HashMap<String, NormalNpcMountEntry>,
     /// Equipment part tables: key = `(table_filename, equip_name)`, value = `(mesh, mtl)`.
     pub equipment_parts: HashMap<(String, String), (String, String)>,
     /// Row-ordered equipment part tables: key = `table_filename`, index = 0-based `TabDocument` row (`KTabFile` row `part_id + 2`), value = `(mesh, mtl)`.
@@ -343,6 +383,13 @@ impl NpcResRegistry {
         let basic_act_tab = TabDocument::parse(&basic_act_text)
             .map_err(|e| RenderError::NpcResError(format!("基本动作表.txt parse error: {e}")))?;
         registry.parse_basic_actions(&basic_act_tab);
+
+        // Optional: 普通npc坐骑类型表.txt (absent in settings.pak-only fixtures)
+        if let Ok(bytes) = read_vfs_gbk(vfs, r"\settings\npcres\普通npc坐骑类型表.txt") {
+            if let Ok(tab) = TabDocument::parse(&decode_gbk_text(&bytes)) {
+                registry.parse_normal_npc_mounts(&tab);
+            }
+        }
 
         // 5. 武器图形类型表.txt
         let wea_bytes = read_vfs_gbk(vfs, r"\settings\npcres\武器图形类型表.txt")?;
@@ -424,7 +471,7 @@ impl NpcResRegistry {
         let ani_path = format!(r"{}\{}", base_dir, npc_entry.ani.trim_start_matches('\\'));
 
         let action_name = action.as_str();
-        let clip_name = self
+        let mut clip_name = self
             .basic_actions
             .get(action_name)
             .cloned()
@@ -436,6 +483,58 @@ impl NpcResRegistry {
             .copied()
             .unwrap_or(100);
 
+        let mount = npc_entry
+            .mount
+            .as_deref()
+            .and_then(|m| self.normal_npc_mounts.get(m))
+            .map(|entry| {
+                let clip = self
+                    .mounted_basic_actions
+                    .get(action_name)
+                    .or_else(|| self.mounted_basic_actions.get("普通站立"))
+                    .cloned()
+                    .unwrap_or_else(|| "骑马空手站立".to_string());
+                let mount_ani_path = format!(
+                    r"{}\{}.Ani",
+                    entry.ani_dir.trim_end_matches(['\\', '/']),
+                    clip
+                );
+                clip_name = clip.clone();
+                NormalNpcMountRef {
+                    mesh_path: entry.mesh_path.clone(),
+                    mtl_path: entry.mtl_path.clone(),
+                    ani_dir: entry.ani_dir.clone(),
+                    ani_path: mount_ani_path,
+                    clip_name: clip,
+                }
+            });
+
+        let mut weapons = Vec::new();
+        for (slot, weapon_name, is_first) in [
+            (&npc_entry.slot1, &npc_entry.weapon1, true),
+            (&npc_entry.slot2, &npc_entry.weapon2, false),
+        ] {
+            if slot.is_empty() || weapon_name.is_empty() {
+                continue;
+            }
+            let Some(weap) = self.weapons.get(weapon_name) else {
+                continue;
+            };
+            let (mesh, mtl, ani) = if is_first {
+                (&weap.left_mesh, &weap.left_mtl, &weap.left_ani)
+            } else {
+                (&weap.right_mesh, &weap.right_mtl, &weap.right_ani)
+            };
+            if let (Some(mesh_path), Some(mtl_path)) = (mesh, mtl) {
+                weapons.push(NormalNpcWeaponRef {
+                    socket_name: slot.clone(),
+                    mesh_path: mesh_path.clone(),
+                    mtl_path: mtl_path.clone(),
+                    ani_path: ani.clone(),
+                });
+            }
+        }
+
         Ok(NormalNpcResolvedRes {
             mesh_path,
             mtl_path,
@@ -444,6 +543,8 @@ impl NpcResRegistry {
             scale: char_entry.scale,
             height: char_entry.height,
             speed_percent,
+            weapons,
+            mount,
         })
     }
 
@@ -979,6 +1080,7 @@ impl NpcResRegistry {
         let col_w1 = tab.find_column("武器名称1");
         let col_s2 = tab.find_column("插槽2");
         let col_w2 = tab.find_column("武器名称2");
+        let col_mount = tab.find_column("坐骑");
 
         for row in 0..tab.row_count() {
             let display_type = match col_disp.and_then(|c| tab.get_str(row, c)) {
@@ -1031,6 +1133,12 @@ impl NpcResRegistry {
                 .trim()
                 .to_string();
 
+            let mount = col_mount
+                .and_then(|c| tab.get_str(row, c))
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+
             self.normal_npcs.insert(
                 display_type.clone(),
                 NormalNpcEntry {
@@ -1042,6 +1150,7 @@ impl NpcResRegistry {
                     weapon1,
                     slot2,
                     weapon2,
+                    mount,
                 },
             );
         }
@@ -1142,57 +1251,67 @@ impl NpcResRegistry {
             .insert(table_name.to_string(), rows);
     }
 
-    /// Parses `武器图形类型表.txt` into `weapons`.
-    pub fn parse_weapons(&mut self, tab: &TabDocument) {
-        let col_weapon = tab.find_column("Weapon");
-        let col_l_mesh = tab.find_column("左手模型文件");
-        let col_l_mtl = tab.find_column("左手贴图文件");
-        let col_r_mesh = tab.find_column("右手模型文件");
-        // Column 5 may be named "右手贴图文件" or "左手贴图文件"
-        let col_r_mtl = tab.find_column("右手贴图文件").or_else(|| {
-            if tab.col_count() > 5 {
-                Some(5)
-            } else {
-                None
+    /// Parses `普通npc坐骑类型表.txt` (`horse | mesh | mtl | ani`, `ani` is a directory), first-row-wins.
+    pub fn parse_normal_npc_mounts(&mut self, tab: &TabDocument) {
+        let (Some(c_horse), Some(c_mesh), Some(c_mtl), Some(c_ani)) = (
+            tab.find_column("horse"),
+            tab.find_column("mesh"),
+            tab.find_column("mtl"),
+            tab.find_column("ani"),
+        ) else {
+            return;
+        };
+        for row in 0..tab.row_count() {
+            let cell = |c: usize| tab.get_str(row, c).unwrap_or("").trim().to_string();
+            let horse_name = cell(c_horse);
+            let mesh_path = cell(c_mesh);
+            if horse_name.is_empty() || mesh_path.is_empty() {
+                continue;
             }
-        });
+            self.normal_npc_mounts
+                .entry(horse_name.clone())
+                .or_insert(NormalNpcMountEntry {
+                    horse_name,
+                    mesh_path,
+                    mtl_path: cell(c_mtl),
+                    ani_dir: cell(c_ani),
+                });
+        }
+    }
+
+    /// Parses `武器图形类型表.txt` into `weapons` using positional columns (first-row-wins).
+    pub fn parse_weapons(&mut self, tab: &TabDocument) {
+        let col_count = tab.col_count();
+        if col_count == 0 {
+            return;
+        }
 
         for row in 0..tab.row_count() {
-            let weapon_name = match col_weapon.and_then(|c| tab.get_str(row, c)) {
-                Some(s) if !s.trim().is_empty() => s.trim().to_string(),
-                _ => continue,
+            let opt_cell = |col: usize| -> Option<String> {
+                if col >= col_count {
+                    return None;
+                }
+                tab.get_str(row, col)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
             };
 
-            let left_mesh = col_l_mesh
-                .and_then(|c| tab.get_str(row, c))
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| s.trim().to_string());
+            let Some(weapon_name) = opt_cell(0) else {
+                continue;
+            };
 
-            let left_mtl = col_l_mtl
-                .and_then(|c| tab.get_str(row, c))
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| s.trim().to_string());
-
-            let right_mesh = col_r_mesh
-                .and_then(|c| tab.get_str(row, c))
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| s.trim().to_string());
-
-            let right_mtl = col_r_mtl
-                .and_then(|c| tab.get_str(row, c))
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| s.trim().to_string());
-
-            self.weapons.insert(
-                weapon_name.clone(),
-                WeaponEntry {
+            self.weapons
+                .entry(weapon_name.clone())
+                .or_insert(WeaponEntry {
                     weapon_name,
-                    left_mesh,
-                    left_mtl,
-                    right_mesh,
-                    right_mtl,
-                },
-            );
+                    left_mesh: opt_cell(1),
+                    left_mtl: opt_cell(2),
+                    left_ani: opt_cell(3),
+                    right_mesh: opt_cell(4),
+                    right_mtl: opt_cell(5),
+                    right_ani: opt_cell(6),
+                });
         }
     }
 
