@@ -131,7 +131,8 @@ pub struct S2cPlayerNormalSync {
     /// `+0x11` high 32-bit experience dword (`-> KNpc+0x38a4`,
     /// `VA 0x004e2c67`). Two independent 32-bit fields, never one `i64`.
     pub exp_high: u32,
-    /// Five `u16` stats at `+0x15..+0x1f` (semantics not individually confirmed).
+    /// Five `u16` stats at `+0x15..+0x1f` in wire order `[Str, Dex, Eng, Vit, Ins]`
+    /// (docs/evidence/character-equip-and-stat-actions.md Addendum 2026-12-08).
     pub stat_15: u16,
     pub stat_17: u16,
     pub stat_19: u16,
@@ -544,34 +545,32 @@ impl DecodePacket for S2cPlayerAttr2Sync {
     }
 }
 
-/// Gói tin `C2S_PlayerAddProperty` (`0x28`, 11 bytes)
-///
-/// Client gửi lệnh phân bổ điểm tiềm năng vào 5 thuộc tính:
-/// Sức mạnh, Thân pháp, Gân cốt, Nội công, Linh hoạt.
+/// `C2S_PlayerAddProperty` (`0x28`, 11 bytes): potential points added per slot `[Str, Dex, Eng, Vit, Ins]`
+/// (docs/evidence/character-equip-and-stat-actions.md Addendum 2026-12-08).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct C2sPlayerAddProperty {
     pub add_strength: i16,
-    pub add_vitality: i16,
     pub add_dexterity: i16,
     pub add_energy: i16,
+    pub add_vitality: i16,
     pub add_insight: i16,
 }
 
 impl C2sPlayerAddProperty {
-    /// Builds `C2S_PlayerAddProperty` (`0x28`, 11 bytes) in order `[Str, Vit, Dex, Eng, Ins]`.
+    /// Builds `C2S_PlayerAddProperty` (`0x28`, 11 bytes) in order `[Str, Dex, Eng, Vit, Ins]`.
     /// Rejects negative deltas (`z_unpacked.exe 0x00734400`; server `0x006681d8` has no `< 1000` cap).
     pub fn new(
         add_strength: i16,
-        add_vitality: i16,
         add_dexterity: i16,
         add_energy: i16,
+        add_vitality: i16,
         add_insight: i16,
     ) -> Result<Self, ProtocolError> {
         if [
             add_strength,
-            add_vitality,
             add_dexterity,
             add_energy,
+            add_vitality,
             add_insight,
         ]
         .iter()
@@ -583,9 +582,9 @@ impl C2sPlayerAddProperty {
         }
         Ok(Self {
             add_strength,
-            add_vitality,
             add_dexterity,
             add_energy,
+            add_vitality,
             add_insight,
         })
     }
@@ -602,9 +601,9 @@ impl EncodePacket for C2sPlayerAddProperty {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
         writer.write_u8(self.opcode());
         writer.write_i16_le(self.add_strength);
-        writer.write_i16_le(self.add_vitality);
         writer.write_i16_le(self.add_dexterity);
         writer.write_i16_le(self.add_energy);
+        writer.write_i16_le(self.add_vitality);
         writer.write_i16_le(self.add_insight);
         Ok(())
     }
@@ -621,15 +620,15 @@ impl DecodePacket for C2sPlayerAddProperty {
             });
         }
         let add_strength = reader.read_i16_le()?;
-        let add_vitality = reader.read_i16_le()?;
         let add_dexterity = reader.read_i16_le()?;
         let add_energy = reader.read_i16_le()?;
+        let add_vitality = reader.read_i16_le()?;
         let add_insight = reader.read_i16_le()?;
         Ok(Self {
             add_strength,
-            add_vitality,
             add_dexterity,
             add_energy,
+            add_vitality,
             add_insight,
         })
     }

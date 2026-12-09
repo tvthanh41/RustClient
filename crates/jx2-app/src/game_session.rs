@@ -690,7 +690,7 @@ impl GameSession {
         true
     }
 
-    /// Dispatches `C2S 0x28` (`[Str, Vit, Dex, Eng, Ins]`) followed by `C2S 0x26/0x0e` resync.
+    /// Dispatches `C2S 0x28` (`[Str, Dex, Eng, Vit, Ins]`) followed by `C2S 0x26/0x0e` resync.
     ///
     /// Never mutates confirmed stats locally; awaits `S2C 0x34` confirmation.
     pub fn request_add_property(&mut self, deltas: [i16; 5]) -> bool {

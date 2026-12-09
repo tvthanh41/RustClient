@@ -394,7 +394,7 @@ fn test_player_attr2_sync_10_bytes() {
 
 #[test]
 fn test_player_add_property_11_bytes() {
-    let packet = C2sPlayerAddProperty::new(10, 5, 15, 0, 20).unwrap();
+    let packet = C2sPlayerAddProperty::new(10, 5, 15, 25, 20).unwrap();
     assert_eq!(packet.opcode(), 0x28);
 
     let mut writer = PacketWriter::new();
@@ -403,9 +403,15 @@ fn test_player_add_property_11_bytes() {
 
     assert_eq!(bytes.len(), 11, "C2S_PlayerAddProperty must be 11 bytes");
     assert_eq!(bytes[0], 0x28);
+    assert_eq!(&bytes[1..11], &[10, 0, 5, 0, 15, 0, 25, 0, 20, 0]);
 
     let mut reader = PacketReader::new(&bytes);
     let decoded = C2sPlayerAddProperty::decode(&mut reader).unwrap();
+    assert_eq!(decoded.add_strength, 10);
+    assert_eq!(decoded.add_dexterity, 5);
+    assert_eq!(decoded.add_energy, 15);
+    assert_eq!(decoded.add_vitality, 25);
+    assert_eq!(decoded.add_insight, 20);
     assert_eq!(decoded, packet);
     assert!(reader.is_empty());
 

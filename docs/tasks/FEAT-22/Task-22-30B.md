@@ -1,6 +1,6 @@
 # TASK-22-30B: Remove the F3 stat permutation and align the wire order to `[Str, Dex, Eng, Vit, Ins]`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, Live Client Playtest Remediation — F3 attributes, stat order)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 1.0h — stop and re-plan before exceeding 2.0h
@@ -67,11 +67,12 @@ Expect: all pass, 0 failed.
 - Rows `_txt5.._txt19`, 5-element widgets, `TxtNextLevelExp`, `_txt1` clip (TASK-22-30C); `combat_attrs` (TASK-22-30-01/02).
 
 ## Done when
-- [ ] F3 rows `_txt20.._txt24` show `[1609, 513, 425, 1048, 295]` as `Sức mạnh`, `Thân pháp`, `Nội công`, `Gân cốt`, `Linh hoạt`; `+` on row 1 sends `C2sPlayerAddProperty { add_dexterity: 1, .. }`.
-- [ ] Test (the `~531-638` test in `f3_character_sheet_tests.rs`, renamed `f3_stat_rows_are_wire_order_and_plus_targets_dexterity`) passes (production caller: `ItemScreenController::handle_pointer -> StatAllocationDraft::on_add -> GameSession` stat commit -> `C2sPlayerAddProperty`).
-- [ ] Scoped tests pass: `cargo test -p jx2-protocol --lib --test player_tests --test dispatcher_integration_tests`; `cargo test -p jx2-world --test stat_equip_sync_tests`; `cargo test -p jx2-app --test stat_allocation_session_tests`; `cargo test -p jx2-ui --lib --test item_screen_geometry_tests`; `cargo test -p jx2-screens --test f3_character_sheet_tests --test f3_stat_allocation_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-protocol --lib --test player_tests --test dispatcher_integration_tests -- -D warnings`; `cargo clippy -p jx2-world --test stat_equip_sync_tests -- -D warnings`; `cargo clippy -p jx2-app --test stat_allocation_session_tests -- -D warnings`; `cargo clippy -p jx2-ui --lib --test item_screen_geometry_tests -- -D warnings`; `cargo clippy -p jx2-screens --test f3_character_sheet_tests --test f3_stat_allocation_tests -- -D warnings`; `cargo fmt -p jx2-protocol -p jx2-world -p jx2-app -p jx2-ui -p jx2-screens -- --check`
-- [ ] Sweep: `git grep -n "LEGACY_STAT_WIRE_ORDER" -- crates` returns 0 hits; `git grep -n "add_vitality" -- crates` returns only `crates/jx2-protocol/src/player.rs` and `crates/jx2-screens/tests/f3_character_sheet_tests.rs`.
-- [ ] No field/state is written but never read.
+- [x] F3 rows `_txt20.._txt24` show `[1609, 513, 425, 1048, 295]` as `Sức mạnh`, `Thân pháp`, `Nội công`, `Gân cốt`, `Linh hoạt`; `+` on row 1 sends `C2sPlayerAddProperty { add_dexterity: 1, .. }`.
+- [x] Test (the `~531-638` test in `f3_character_sheet_tests.rs`, renamed `f3_stat_rows_are_wire_order_and_plus_targets_dexterity`) passes (production caller: `ItemScreenController::handle_pointer -> StatAllocationDraft::on_add -> GameSession` stat commit -> `C2sPlayerAddProperty`).
+- [x] Scoped tests pass: `cargo test -p jx2-protocol --lib --test player_tests --test dispatcher_integration_tests`; `cargo test -p jx2-world --test stat_equip_sync_tests`; `cargo test -p jx2-app --test stat_allocation_session_tests`; `cargo test -p jx2-ui --lib --test item_screen_geometry_tests`; `cargo test -p jx2-screens --test f3_character_sheet_tests --test f3_stat_allocation_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-protocol --lib --test player_tests --test dispatcher_integration_tests -- -D warnings`; `cargo clippy -p jx2-world --test stat_equip_sync_tests -- -D warnings`; `cargo clippy -p jx2-app --test stat_allocation_session_tests -- -D warnings`; `cargo clippy -p jx2-ui --lib --test item_screen_geometry_tests -- -D warnings`; `cargo clippy -p jx2-screens --test f3_character_sheet_tests --test f3_stat_allocation_tests -- -D warnings`; `cargo fmt -p jx2-protocol -p jx2-world -p jx2-app -p jx2-ui -p jx2-screens -- --check`
+- [x] Sweep: `git grep -n "LEGACY_STAT_WIRE_ORDER" -- crates` returns 0 hits; `git grep -n "add_vitality" -- crates` returns only `crates/jx2-protocol/src/player.rs` and `crates/jx2-screens/tests/f3_character_sheet_tests.rs`.
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-09: Implemented Task-22-30B (aligned `C2sPlayerAddProperty` and F3 rows/clicks to `[Str, Dex, Eng, Vit, Ins]`, removed `LEGACY_STAT_WIRE_ORDER`); scoped tests passed (`jx2-protocol` 18+13+15, `jx2-world` 6, `jx2-app` 5, `jx2-ui` 149+2, `jx2-screens` 5+10), scoped clippy `-D warnings` and `cargo fmt --check` clean.

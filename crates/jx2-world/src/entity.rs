@@ -301,8 +301,8 @@ pub struct CombatAttrSync {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CharacterStatSync {
     pub unspent_stat_points: Option<i32>, // S2C 0x34 tag 0x1a (local player only, 0x005090e9)
-    pub confirmed_base: [i32; 5], // [Str, Vit, Dex, Eng, Ins] — 0x23 +0x15..+0x1d & 0x34 0x2f..=0x33
-    pub effective: [i32; 5], // [Str, Vit, Dex, Eng, Ins] — 0x23 +0x15..+0x1d & 0x34 0x34..=0x38
+    pub confirmed_base: [i32; 5], // [Str, Dex, Eng, Vit, Ins] — 0x23 +0x15..+0x1d & 0x34 0x2f..=0x33
+    pub effective: [i32; 5], // [Str, Dex, Eng, Vit, Ins] — 0x23 +0x15..+0x1d & 0x34 0x34..=0x38
     pub allowed_weapon_mask: u32, // S2C 0x34 tag 0x48 (KNpc.attr[0x33], 0x005099d5)
     pub equip_level_reduction: i16, // S2C 0x34 tag 0x4f (KNpc.attr[0xe4], 0x00509ace)
     pub external_injury: i32, // GetData(1)+0x30 (0x00733900)

@@ -268,7 +268,7 @@ fn sr5_silent_server_rejection_keeps_authoritative_values_on_resync() {
 fn sr6_partial_slot_acceptance_reconciles_cleanly() {
     let mut session = setup_session_with_local_player([20, 15, 10, 12, 8], 3);
 
-    // Client requests Str +2 and Vit +2 when server remain = 3.
+    // Client requests Str +2 and Dex +2 when server remain = 3.
     assert!(session.request_add_property([2, 2, 0, 0, 0]));
     let packets = session.drain_outbound_packets();
     assert_eq!(packets.len(), 2);
@@ -277,7 +277,7 @@ fn sr6_partial_slot_acceptance_reconciles_cleanly() {
         vec![0x28, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0]
     );
 
-    // Server commits Str +2 (remain -> 1) and silently drops Vit +2 (1 < 2).
+    // Server commits Str +2 (remain -> 1) and silently drops Dex +2 (1 < 2).
     send_tag(&mut session, 0x1a, 1);
     send_tag(&mut session, 0x2f, 22);
     send_tag(&mut session, 0x30, 15);

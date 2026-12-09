@@ -368,15 +368,15 @@ fn legacy_f3_renders_25_vietnamese_text_attrs_rows_with_exact_geometry_and_color
     let mut host = real_vfs_and_legacy_f3_host();
     open_legacy_f3(&mut host, &metrics);
 
-    // Distinct wire stats [Str=11, Vit=22, Dex=33, Eng=44, Ins=55] and distinct HP/MP/damage.
+    // Distinct wire stats [Str=11, Dex=22, Eng=33, Vit=44, Ins=55] and distinct HP/MP/damage.
     let mut sync = match player_sync_packet("ThanhLong", u8::from(RoleSex::Male), 60, 12_345) {
         ServerPacket::PlayerNormalSync(p) => p,
         _ => unreachable!(),
     };
     sync.stat_15 = 11; // Str (wire 0)
-    sync.stat_17 = 22; // Vit (wire 1)
-    sync.stat_19 = 33; // Dex (wire 2)
-    sync.stat_1b = 44; // Eng (wire 3)
+    sync.stat_17 = 22; // Dex (wire 1)
+    sync.stat_19 = 33; // Eng (wire 2)
+    sync.stat_1b = 44; // Vit (wire 3)
     sync.stat_1d = 55; // Ins (wire 4)
     sync.life = 820;
     sync.field_1f = 1200; // max_life
@@ -487,15 +487,15 @@ fn legacy_f3_renders_25_vietnamese_text_attrs_rows_with_exact_geometry_and_color
         .move_speed;
     assert_eq!(rows[18][1].text.as_ref(), expected_speed.to_string());
 
-    // Rows 19..=23 (_txt20.._txt24): wire order [0=Str, 2=Dex, 3=Eng, 1=Vit, 4=Ins].
+    // Rows 19..=23 (_txt20.._txt24): direct wire order [0=Str, 1=Dex, 2=Eng, 3=Vit, 4=Ins].
     assert!(rows[19][0].text.contains("Sức mạnh"));
     assert_eq!(rows[19][1].text.as_ref(), "11"); // _txt20 Sức mạnh (Str, wire 0)
     assert!(rows[20][0].text.contains("Thân pháp"));
-    assert_eq!(rows[20][1].text.as_ref(), "33"); // _txt21 Thân pháp (Dex, wire 2)
+    assert_eq!(rows[20][1].text.as_ref(), "22"); // _txt21 Thân pháp (Dex, wire 1)
     assert!(rows[21][0].text.contains("Nội công"));
-    assert_eq!(rows[21][1].text.as_ref(), "44"); // _txt22 Nội công (Base Energy, wire 3)
+    assert_eq!(rows[21][1].text.as_ref(), "33"); // _txt22 Nội công (Base Energy, wire 2)
     assert!(rows[22][0].text.contains("Gân cốt"));
-    assert_eq!(rows[22][1].text.as_ref(), "22"); // _txt23 Gân cốt (Vit, wire 1)
+    assert_eq!(rows[22][1].text.as_ref(), "44"); // _txt23 Gân cốt (Vit, wire 3)
     assert!(rows[23][0].text.contains("Linh hoạt"));
     assert_eq!(rows[23][1].text.as_ref(), "55"); // _txt24 Linh hoạt (Ins, wire 4)
 
@@ -528,7 +528,7 @@ fn legacy_f3_renders_25_vietnamese_text_attrs_rows_with_exact_geometry_and_color
 }
 
 #[test]
-fn legacy_f3_stat_row_1_click_modifies_dex_wire_index_2_not_vit() {
+fn f3_stat_rows_are_wire_order_and_plus_targets_dexterity() {
     let metrics = FixedMetrics { per_char: 7 };
     let mut host = real_vfs_and_legacy_f3_host();
     open_legacy_f3(&mut host, &metrics);
@@ -538,22 +538,36 @@ fn legacy_f3_stat_row_1_click_modifies_dex_wire_index_2_not_vit() {
         _ => unreachable!(),
     };
     sync.stat_15 = 10; // Str (wire 0)
-    sync.stat_17 = 20; // Vit (wire 1)
-    sync.stat_19 = 30; // Dex (wire 2)
-    sync.stat_1b = 40; // Eng (wire 3)
+    sync.stat_17 = 20; // Dex (wire 1)
+    sync.stat_19 = 30; // Eng (wire 2)
+    sync.stat_1b = 40; // Vit (wire 3)
     sync.stat_1d = 50; // Ins (wire 4)
     feed_s2c(&mut host, &ServerPacket::PlayerNormalSync(sync));
     feed_s2c(
         &mut host,
         &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
             npc_id: LOCAL_PLAYER_ID,
-            pairs: vec![(0x1a, 5)],
+            pairs: vec![
+                (0x1a, 5),
+                (0x34, 1609),
+                (0x35, 513),
+                (0x36, 425),
+                (0x37, 1048),
+                (0x38, 295),
+            ],
         }),
     );
     let _ = host
         .world_session_mut()
         .expect("session")
         .drain_outbound_packets();
+
+    let rows = legacy_f3_text_attrs_rows(&host, &metrics);
+    assert_eq!(rows[19][1].text.as_ref(), "1609");
+    assert_eq!(rows[20][1].text.as_ref(), "513");
+    assert_eq!(rows[21][1].text.as_ref(), "425");
+    assert_eq!(rows[22][1].text.as_ref(), "1048");
+    assert_eq!(rows[23][1].text.as_ref(), "295");
 
     let (row1_add_pt, row1_sub_pt, ok_pt) = {
         let f3 = host
@@ -596,7 +610,7 @@ fn legacy_f3_stat_row_1_click_modifies_dex_wire_index_2_not_vit() {
         )
     };
 
-    // Click '+' twice on legacy row 1 (Thân pháp -> wire 2 = Dex), then '-' once -> net +1 Dex.
+    // Click '+' twice on legacy row 1 (Thân pháp -> wire 1 = Dex), then '-' once -> net +1 Dex.
     click_point(&mut host, row1_add_pt.0, row1_add_pt.1, 110, &metrics);
     click_point(&mut host, row1_add_pt.0, row1_add_pt.1, 120, &metrics);
     click_point(&mut host, row1_sub_pt.0, row1_sub_pt.1, 130, &metrics);
@@ -604,17 +618,17 @@ fn legacy_f3_stat_row_1_click_modifies_dex_wire_index_2_not_vit() {
     let draft_rows = legacy_f3_text_attrs_rows(&host, &metrics);
     assert_eq!(
         draft_rows[20][1].text.as_ref(),
-        "31",
-        "row 1 (Thân pháp, _txt21) must stage Dex from 30 -> 31"
+        "21",
+        "row 1 (Thân pháp, _txt21) must stage Dex from 20 -> 21"
     );
     assert_eq!(
         draft_rows[22][1].text.as_ref(),
-        "20",
-        "row 3 (Gân cốt, _txt23 / Vit wire 1) must remain untouched at 20"
+        "40",
+        "row 3 (Gân cốt, _txt23 / Vit wire 3) must remain untouched at 40"
     );
     assert_eq!(draft_rows[24][1].text.as_ref(), "4");
 
-    // Confirm dispatches C2sPlayerAddProperty with add_dexterity=1 (wire 2) and add_vitality=0 (wire 1).
+    // Confirm dispatches C2sPlayerAddProperty with add_dexterity=1 (wire 1).
     click_point(&mut host, ok_pt.0, ok_pt.1, 140, &metrics);
     let outbound = host
         .world_session_mut()
@@ -626,14 +640,14 @@ fn legacy_f3_stat_row_1_click_modifies_dex_wire_index_2_not_vit() {
                 pkt,
                 ClientPacket::PlayerAddProperty(C2sPlayerAddProperty {
                     add_strength: 0,
-                    add_vitality: 0,
                     add_dexterity: 1,
                     add_energy: 0,
+                    add_vitality: 0,
                     add_insight: 0,
                 })
             )
         }),
-        "expected C2sPlayerAddProperty with add_dexterity=1 (wire 2), got {outbound:?}"
+        "expected C2sPlayerAddProperty with add_dexterity=1 (wire 1), got {outbound:?}"
     );
 }
 

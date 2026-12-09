@@ -775,9 +775,7 @@ pub const DEFAULT_STAT_CAP: i32 = 350;
 pub const FATIGUE_LOCK_SECS: u32 = 0x4650;
 
 const STAT_COUNT: usize = 5;
-const STAT_LABELS: [&str; STAT_COUNT] = ["Str", "Vit", "Dex", "Eng", "Ins"];
-/// Legacy F3 base-stat display order mapped to wire `[Str=0, Vit=1, Dex=2, Eng=3, Ins=4]` (see `docs/evidence/f3-attribute-pad-and-hud-zorder.md`).
-const LEGACY_STAT_WIRE_ORDER: [usize; STAT_COUNT] = [0, 2, 3, 1, 4];
+const STAT_LABELS: [&str; STAT_COUNT] = ["Str", "Dex", "Eng", "Vit", "Ins"];
 const LEGACY_TEXT_ATTR_ROWS: usize = 25;
 
 /// Action emitted by [`StatAllocationDraft`] for screen host dispatch.
@@ -1674,7 +1672,7 @@ impl ItemScreenController {
                     (val, attr_text_color)
                 }
                 19..=23 => {
-                    let wire_idx = LEGACY_STAT_WIRE_ORDER[i - 19];
+                    let wire_idx = i - 19;
                     let val = if drafting {
                         self.stat_draft.draft_base[wire_idx].to_string()
                     } else if let Some(s) = stat_state.as_ref() {
@@ -1868,18 +1866,9 @@ impl ItemScreenController {
             return false;
         };
 
-        let legacy_mode = has_legacy_image(screen);
-        let to_wire_idx = |row_idx: usize| -> usize {
-            if legacy_mode {
-                LEGACY_STAT_WIRE_ORDER[row_idx]
-            } else {
-                row_idx
-            }
-        };
-
         match hit {
             StatHit::Add(row_idx) => {
-                let idx = to_wire_idx(row_idx);
+                let idx = row_idx;
                 if modifiers.shift {
                     if let Some(state) = state.as_ref() {
                         if StatAllocationDraft::is_fatigued(state) {
@@ -1901,7 +1890,7 @@ impl ItemScreenController {
                 }
             }
             StatHit::Sub(row_idx) => {
-                let idx = to_wire_idx(row_idx);
+                let idx = row_idx;
                 self.stat_draft.shift_bulk_stat = None;
                 self.shift_bulk_input.clear();
                 if let Some(state) = state.as_ref() {

@@ -304,7 +304,7 @@ fn sp2_shift_bulk_plus_sub_undo_and_confirm_dispatches_net_deltas() {
     let add_buttons = button_rects_with_label(&host, &initial_draw, "+");
     let sub_buttons = button_rects_with_label(&host, &initial_draw, "-");
 
-    // Hold Shift and click +Vit (index 1) to enter Shift-bulk mode.
+    // Hold Shift and click +Dex (index 1) to enter Shift-bulk mode.
     let _ = host.handle_keyboard_input(
         PhysicalKey::Code(WinitKeyCode::ShiftLeft),
         ElementState::Pressed,
@@ -342,7 +342,7 @@ fn sp2_shift_bulk_plus_sub_undo_and_confirm_dispatches_net_deltas() {
     let bulk_prompt_draw = host.draw_list(43, &metrics);
     assert!(stat_alloc_texts(&host, &bulk_prompt_draw)
         .iter()
-        .any(|t| t == "Bulk Vit: 10_"));
+        .any(|t| t == "Bulk Dex: 10_"));
 
     let _ = host.handle_keyboard_input(
         PhysicalKey::Code(WinitKeyCode::Enter),
@@ -354,7 +354,7 @@ fn sp2_shift_bulk_plus_sub_undo_and_confirm_dispatches_net_deltas() {
     );
     assert!(drain_encoded_outbound(&mut host).is_empty());
 
-    // Three -Vit clicks bring Vit delta from +10 to +7.
+    // Three -Dex clicks bring Dex delta from +10 to +7.
     for t in [50, 55, 60] {
         click_rect(&mut host, sub_buttons[1], t, &metrics);
     }
@@ -363,7 +363,7 @@ fn sp2_shift_bulk_plus_sub_undo_and_confirm_dispatches_net_deltas() {
     let draft_draw = host.draw_list(65, &metrics);
     let draft_texts = stat_alloc_texts(&host, &draft_draw);
     assert!(draft_texts.iter().any(|t| t == "Remain: 8"));
-    assert!(draft_texts.iter().any(|t| t == "Vit: 27"));
+    assert!(draft_texts.iter().any(|t| t == "Dex: 27"));
 
     let confirm_rect = button_rects_with_label(&host, &draft_draw, "Confirm")[0];
     click_rect(&mut host, confirm_rect, 70, &metrics);
@@ -402,7 +402,7 @@ fn sp3_undo_all_or_cancel_resets_draft_and_emits_only_resync() {
         vec![vec![0x26, 0x0e, 0x00, 0x00, 0x00, 0x00]]
     );
 
-    // Path B: +Dex twice then click Cancel.
+    // Path B: +Eng twice then click Cancel.
     click_rect(&mut host, add_buttons[2], 50, &metrics);
     click_rect(&mut host, add_buttons[2], 55, &metrics);
     assert!(drain_encoded_outbound(&mut host).is_empty());
@@ -415,7 +415,7 @@ fn sp3_undo_all_or_cancel_resets_draft_and_emits_only_resync() {
     let after_draw = host.draw_list(65, &metrics);
     let after_texts = stat_alloc_texts(&host, &after_draw);
     assert!(after_texts.iter().any(|t| t == "Remain: 5"));
-    assert!(after_texts.iter().any(|t| t == "Dex: 10"));
+    assert!(after_texts.iter().any(|t| t == "Eng: 10"));
 }
 
 #[test]
@@ -432,7 +432,7 @@ fn sr1_stat_cap_350_blocks_add() {
     let add_buttons = button_rects_with_label(&host, &initial_draw, "+");
     let confirm_rect = button_rects_with_label(&host, &initial_draw, "Confirm")[0];
 
-    // Vit is already at 350: +Vit is a no-op locally and Confirm emits nothing.
+    // Dex is already at 350: +Dex is a no-op locally and Confirm emits nothing.
     click_rect(&mut host, add_buttons[1], 30, &metrics);
     click_rect(&mut host, confirm_rect, 35, &metrics);
     assert!(drain_encoded_outbound(&mut host).is_empty());
@@ -683,7 +683,7 @@ fn escape_during_shift_bulk_cancels_prompt_without_closing_f3() {
     );
     assert!(stat_alloc_texts(&host, &host.draw_list(43, &metrics))
         .iter()
-        .any(|t| t == "Bulk Vit: 10_"));
+        .any(|t| t == "Bulk Dex: 10_"));
 
     let esc_res = host.handle_keyboard_input(
         PhysicalKey::Code(WinitKeyCode::Escape),
@@ -707,7 +707,7 @@ fn escape_during_shift_bulk_cancels_prompt_without_closing_f3() {
     let after_esc_texts = stat_alloc_texts(&host, &host.draw_list(50, &metrics));
     assert!(!after_esc_texts.iter().any(|t| t.starts_with("Bulk ")));
     assert!(after_esc_texts.iter().any(|t| t == "Remain: 15"));
-    assert!(after_esc_texts.iter().any(|t| t == "Vit: 20"));
+    assert!(after_esc_texts.iter().any(|t| t == "Dex: 20"));
 
     // Next Escape with no active bulk prompt closes F3 normally via SmartEsc.
     let close_res = host.handle_keyboard_input(
